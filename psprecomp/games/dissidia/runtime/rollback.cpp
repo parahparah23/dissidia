@@ -537,6 +537,7 @@ uint16_t noise_words(uint32_t line) { auto it = noise_w.find(line); return it ==
 // (actor + status). Rebuilt once per frame (the objects live for the fight; a module the rule flags leave out is a null word).
 struct SimRange { uint32_t lo, hi; };
 std::vector<SimRange> g_sim_ranges; uint32_t g_sim_ranges_frame = 0xFFFFFFFEu;
+size_t g_orb_from = ~size_t(0);   // g_sim_ranges[g_orb_from..]: the EX Force sphere ranges (orb_line)
 const std::vector<SimRange>& sim_ranges() {
     const uint32_t f = P_frame();
     if (f == g_sim_ranges_frame) return g_sim_ranges;
@@ -563,7 +564,34 @@ const std::vector<SimRange>& sim_ranges() {
         static const uint32_t MOD_LEN[20] = {0x130, 0x130, 0x10, 0x10, 0x18, 0x18, 0x308, 0x308, 0x10, 0x10, 0x2C, 0x2C, 0xDC, 0xDC, 0x14, 0, 0x18, 0x18, 0x19C, 0x19C};
         for (int w = 0; w < 20; w++) if (MOD_LEN[w]) add(r32(ref + 4u * w), MOD_LEN[w]);
     }
+    // (12 Dec, fault_corrupt_learn: after the injected drift every resync "repaired" the hash, left 600-930 lines whole because their pointer words differ, and the
+    // copies split again 60-300 frames later on fighter1.assist_gauge, 30 apart = one 3-EX sphere; once B's game thread hung in the re-simulation of a resync.)
+    // The EX Force spheres (CRYSTAL_MANAGER *(0x08ABBDF8): pool header +0xDC with its lists / buckets / scan cursors, the EX Core manager +0x16C, the fighter
+    // entries +0x1B8; the sphere array *(pool+8) count *(pool+4) x 0x74; the fighter entries *(mgr+0x1C0) x 0x48; the EX Cores *(mgr+0x19C) x 0xE0) link each
+    // other by pointer: left out, a resync patched a sphere's state line but not its list line (mixed spheres). As checked structures they are patched word by
+    // word, their pointers into each other too (shared_ptr: inside a sim range). The billboard buffer index +0xC0 (presentation) stays out.
+    // PSPRECOMP_ROLLBACK_RS_ORBS_OLD=1: left out, as before.
+    // (The by-design learning skips these ranges, orb_line: a free sphere slot's words are leftovers that differ per copy at the learning resyncs, ~+0x1C..+0x70
+    // of most slots; learned, a sphere spawned there later was never patched again, orb_fix2 12 Dec: ~150 such words kept per resync, the copies parted again.)
+    static const bool orbs_old = std::getenv("PSPRECOMP_ROLLBACK_RS_ORBS_OLD") != nullptr;
+    const uint32_t mgr = r32(0x08ABBDF8u);
+    const size_t orb_from = g_sim_ranges.size();
+    struct OrbMark { size_t from; ~OrbMark() { g_orb_from = from; } } orb_mark{orb_from};
+    if (!orbs_old && okp(mgr)) {
+        add(mgr, 0xC0u); add(mgr + 0xC4u, 0x1C4u - 0xC4u);
+        const uint32_t pool = mgr + 0xDCu, base = r32(pool + 8u), cnt = r32(pool + 4u);
+        if (cnt > 0 && cnt <= 2048u) add(base, cnt * 0x74u);
+        const uint32_t fb = r32(mgr + 0x1C0u), fn = r32(mgr + 0x1BCu);
+        if (fn > 0 && fn <= 4u) add(fb, fn * 0x48u);
+        const uint32_t cb = r32(mgr + 0x19Cu), cn = r32(mgr + 0x198u);
+        if (cn > 0 && cn <= 16u) add(cb, cn * 0xE0u);
+    }
     return g_sim_ranges;
+}
+bool orb_line(uint32_t line) {   // a line of the EX Force sphere ranges (sim_ranges): never learned as by-design
+    const std::vector<SimRange>& v = sim_ranges(); const uint32_t a = 0x08000000u + line * 64u;
+    for (size_t i = g_orb_from; i < v.size(); i++) if (a + 64u > v[i].lo && a < v[i].hi) return true;
+    return false;
 }
 bool struct_line(uint32_t line) {
     if (noise_lines()) return false;
@@ -2436,7 +2464,7 @@ void guest_pump() {
                 for (uint32_t l = 0; l < 64; l++) if (k.second >> l & 1) {
                     const uint32_t line = k.first * 64 + l; const uint8_t* mine = g.snap.line(line);
                     uint16_t wm = 0;
-                    if (!struct_line(line)) { at += LINE; continue; }
+                    if (!struct_line(line) || orb_line(line)) { at += LINE; continue; }
                     for (int w = 0; w < 16; w++) { uint32_t t, m; std::memcpy(&t, &bytes[at + 4 * w], 4); std::memcpy(&m, mine + 4 * w, 4); if (t != m) wm |= static_cast<uint16_t>(1u << w); }
                     if (wm) noise_w[line] |= wm;
                     at += LINE;
@@ -2906,7 +2934,18 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     rs_service();   // resync messages (every pass; never waits)
     mark_io_foreign();
-    const bool logic = dissidia_fight_logic_frame();
+    // Issue #223 (12 Dec): a pass of a held fight (a summon / EX Mode cut-in: no fighter steps, so battle_running() is false) that would be a gameplay pass otherwise
+    // (no 30 Hz logic, or its logic-now pass) is recorded, predicted and re-simulated like one. It was a marker record + barrier delivered on the real pad: lock step
+    // for the whole cut-in, one frame per one-way trip (net_summon_100, SIMLAG 100: fps min 8.1-8.3; now 29.9-30). The re-simulated hold passes are exact
+    // (mp_rb_summon_mixed, 30 v 240 fps, FORCE=7 over a summon: 0 VERIFY differences). File IO in such a pass still makes a loading barrier (the gameplay rule).
+    // The hold is not detected from game state (battle_running() counts display ticks), so each copy may class a frame differently; that is fine here: the class
+    // only decides how this copy records and delivers the frame, never what the frame does. PSPRECOMP_ROLLBACK_HOLD_LOGIC_OLD=1: barrier + real pad, as before.
+    static const bool hold_logic = std::getenv("PSPRECOMP_ROLLBACK_HOLD_LOGIC_OLD") == nullptr;
+    const int pb0 = hold_logic ? dissidia_l30_pass_bits() : 1;
+    const uint32_t f_now = P_frame();
+    const bool hold_as_logic = hold_logic && !P_tt() && !learning && !(pb0 & 1) && (!(pb0 & 2) || (pb0 & 4)) && f_now != 0xFFFFFFFFu && f_now > 0 && battle_phase() == 3;
+    const bool logic = dissidia_fight_logic_frame() || hold_as_logic;
+    if (hold_as_logic) { static int nh = 0; if (nh++ < 8) std::fprintf(stderr, "[ROLLBACK] hold pass at frame %u recorded as a gameplay pass (issue #223)\n", f_now); }
     if (!P_tt()) dissidia_orb_digest(P_frame(), logic ? 'p' : 'd');   // (PSPRECOMP_ORBDIG, 1v1: the spheres at the start of every pass: p gameplay, d not a gameplay frame)
     if (learning) {
         // around every gameplay pass: what changes before it runs was written by other threads (or by the drawn-only passes, which are not re-run: not state either)

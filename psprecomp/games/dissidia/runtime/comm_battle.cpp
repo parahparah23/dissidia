@@ -940,12 +940,17 @@ void test_summon(uint32_t frame) {
 // Test aid PSPRECOMP_NETLINK_TEST_CRYSTAL_STOP=<from>-<to>[,...] (12 Dec, rollback QA: the EX Force sphere manager's stop switch, manager *(0x08ABBDF8) +0xDA, which the game
 // sets at an EX Burst / KO (FUN_08ABB5BC) and clears after it (FUN_08ABB570)): set at <from>, cleared at <to> + 1, in the frame's pass before its input, live and re-simulated
 // alike, so a forced rollback over such a frame has to replay the frames before it with the switch as they had it (tagteam_test mp_rb_crystal_stop).
+// A leading "B:" (or "A:") applies the ranges on that fighter's copy only: the copies' spheres part on purpose, a resync has to repair the whole sphere pool
+// (tagteam_test mp_rb_orb_resync).
 void test_crystal_stop(uint32_t frame) {
     struct W { uint32_t from, to; };
-    static const std::vector<W> ws = [] { std::vector<W> v; if (const char* e = std::getenv("PSPRECOMP_NETLINK_TEST_CRYSTAL_STOP")) for (const char* q = e; *q;) {
+    static int only = -1;   // -1 both copies, 0 the first fighter's, 1 the second's
+    static const std::vector<W> ws = [] { std::vector<W> v; if (const char* e = std::getenv("PSPRECOMP_NETLINK_TEST_CRYSTAL_STOP")) {
+        if ((e[0] == 'A' || e[0] == 'B') && e[1] == ':') { only = e[0] == 'B' ? 1 : 0; e += 2; }
+        for (const char* q = e; *q;) {
         unsigned f = 0, t = 0; if (std::sscanf(q, "%u-%u", &f, &t) == 2) v.push_back({f, t});
-        const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } return v; }();
-    if (ws.empty()) return;
+        const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } } return v; }();
+    if (ws.empty() || (only >= 0 && g_link.local != only)) return;
     const uint32_t mgr = r32(0x08ABBDF8u);
     if (mgr < 0x08800000u || mgr >= 0x0A000000u) return;
     for (const W& w : ws) {

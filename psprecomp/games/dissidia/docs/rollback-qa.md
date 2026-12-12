@@ -571,7 +571,25 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    mixed-rate scenarios now run 120 s with `rss_from=50`, `rss_mb_min=30` as `det_force_30v240`); after a split in `ex15s` r3 the copies resynced
    every ~70 frames (1950, 2030, 2100, ...; the first fighter's `no request now: second fighter 0, ... wait -573062540 ms` only says that copy does not
    ask, the second fighter asked and was served): each resync repaired the hash, but ~2300 lines were left whole (their pointer words differ: the
-   spheres sit in other pool objects on each copy), so the split came back. Not a resync bug; with the sphere fix there is no such split.
+   spheres sit in other pool objects on each copy), so the split came back. With the sphere fix that split no longer starts, but any other split (an injected
+   fault, a real one) still left the spheres apart after its resync: see the next paragraph.
+   **Resync leaves the EX Force spheres apart / mixed (12 Dec, `fault_corrupt_learn` in `all1v1h` and `cl1`, FIXED).** After the injected drift every resync
+   "repaired" the checked hash but left 600-930 lines whole ("their pointer words differ"); the copies split again 60-300 frames later on `fighterN.assist_gauge`
+   (the EX gauge, 30 apart = one 3-EX sphere), and twice the patched copy hung: once in the re-simulation of the resync (`all1v1h` r0, no "done"), once right
+   after it (`cl1` r3: the GE ran display-list garbage, then the UI task looped in FUN_088DBE64, the HUD keyframe walker: `PSPRECOMP_ROLLBACK_WATCHDOG=1`). The
+   sphere pool links its spheres by pointer (free list `pool+0x1C/+0x20`, three bucket lists `+0x44..+0x6C`, all pointing into the sphere array), so the resync
+   patched a sphere's state lines and kept its list lines, and the by-design learning (the first resyncs, frames 263 / 383) had learned the free slots' leftover
+   words (+0x1C..+0x70 of most slots differ per copy until a sphere is spawned there; ~150 such words kept per resync). **Fix:** the CRYSTAL_MANAGER (minus the
+   billboard buffer index +0xC0), the sphere array, the fighter entries and the EX Cores are checked structures (`sim_ranges`): patched word by word, their
+   pointers into each other too, and never learned as by-design (`orb_line`). Opt-out `PSPRECOMP_ROLLBACK_RS_ORBS_OLD=1`. Check `tagteam_test.py
+   mp_rb_orb_resync` (runs the new scenario `det_orb_resync`: random pads, B alone stops its spheres over frames 900-1000 with
+   `PSPRECOMP_NETLINK_TEST_CRYSTAL_STOP=B:900-1000`, the new `B:` / `A:` prefix; a resync asked for at 1100 with `PSPRECOMP_ROLLBACK_RESYNC_AT`; from 60 frames
+   after the last resync both copies' pool header, counts, EX Core manager, sphere RNG and sphere positions must agree, `[ORBX]` at `PSPRECOMP_ORBDIG=2`): PASS with
+   the fix (0 of ~970 frames differ), FAIL with the opt-out (bucket lists differ, or the copies keep splitting and resyncing; one opt-out run's patched copy hung
+   after the resync). The fighter entries hold per-copy leftover words (+0x00 high bytes, +0x14, +0x44, +0x30 a heap pointer) the game does not compare.
+   Other suite findings from `all1v1h` (12 Dec, 22 of 28): `fault_corrupt_300` / `fault_corrupt_pad_300` `no_noop_rollbacks` = the injected fault's own lines
+   (93 on B only, inside the fault window): the check skips scenarios with `PSPRECOMP_ROLLBACK_CORRUPT*` now; `net_30v60_100` `no_memory_growth` 27.2 MB/min = the
+   host-cache warm-up of the mixed-rate fights: 120 s, `rss_from=50` now; `net_reorder` / `fault_corrupt_pad_lag` `fps` = the cut-in lock step above (#223).
 
 0. **A cut-in that holds the fight runs in lock step (issue #223; `net_jit` `fps` min 7.3, 11 Dec).** While the game holds the fight (a summon cut-in, ~1.3 s),
    no fighter steps, so `dissidia_fight_logic_frame()` is false. Every frame delivered in such a pass becomes a barrier
@@ -579,7 +597,22 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    one-way trip: 150-280 ms of logic per frame and 7.3 fps at SIMLAG 100,80,0. The other net runs passed only because no hold happened in them.
    Options (issue): a summon's cut-in always plays out the same (user note), so its frames can be predicted, or fed the same fixed pad words on both copies,
    given a hold test from battle state rather than pass counts; for other holds, record the passes like gameplay passes with a barrier only on file IO.
-   Not fixed; the check is left as it is (it measures a real cost).
+   **FIXED 12 Dec (option 1, `rollback.cpp` `hold_as_logic`).** Fixed pad words through the hold (option 4) need both copies to agree which frames are held, and
+   they cannot: the hold is seen through `battle_running()`, which counts display ticks (60), so a 30 fps and a 240 fps copy enter it at different frames. Instead a
+   pass of a held fight that would otherwise be a gameplay pass (no 30 Hz logic, or its logic-now pass) is recorded, predicted and re-simulated like one; file IO
+   in it still makes a loading barrier (the gameplay rule). The class only decides how a copy records and delivers the frame, never what the frame does, so the
+   copies need not agree on it. The re-simulated hold passes are exact: `mp_rb_summon_mixed` (30 v 240 fps, FORCE=7 over a summon) 0 VERIFY differences, full-state
+   VERIFY noise as in any forced run. New scenario `net_summon_100` (SIMLAG 100,20,0, a summon by each side via `PSPRECOMP_NETLINK_TEST_SUMMON` at frames 840 / 1590,
+   new suite check `holds_happened`): fps min 8.1-8.3 before (FAIL), 29.9-30.0 after. Opt-out `PSPRECOMP_ROLLBACK_HOLD_LOGIC_OLD=1`; check `tagteam_test.py
+   mp_rb_hold_lag` (runs `net_summon_100`; fails with the opt-out).
+   Side finding: `det_summon_30v240` / `det_summon_lt_30v240` never summoned. They pressed R + Circle on a timer while the random pads ran, and a fighter caught in a
+   stage trap (a Banish Trap at the 20 s cue, user) or busy in an attack does not summon; 0 holds in `all1v1h`. They use the test aid at frames 840 / 1590 now
+   and require 2 holds per copy (`min_holds`). With real summons their 240 fps copy steps 25-70 MB as the summon assets load and free (37-65 MB/min in the
+   50-120 s window, the old hold path alike; a 180 s run plateaued at ~4 MB/min, but its random pads KO'd a fighter and a rematch started): `rss_mb_min` 90 there.
+   Validation (12 Dec, `rbqa1211/hv1`, `hv2`): `mp_rb_hold_lag` PASS (FAIL with the opt-out), `mp_rb_summon_mixed`, `mp_rb_cutin`, `mp_rb_crystal_stop` PASS,
+   `mp_rb_hold_guess` PASS (it checks the barrier path, so it runs with `PSPRECOMP_ROLLBACK_HOLD_LOGIC_OLD=1` now), `det_summon_30v240` 2 holds per copy,
+   `resim_exact` 0, `det_exmode_30v240`, `det_force7_30`, `net_jit` PASS. On a loaded host `no_stall` read 2-6 s gaps in `det_summon_30v240` while both copies
+   logged a check every 10 frames throughout (the suite times lines when it reads them).
 
 1. **Copies split and stay split; no out-of-sync report** (`net_*`, 74 % of runs diverge, 48 % end diverged). Command: `rollback_suite.py run --only net_100 --repeats 5`.
    Evidence: `runs/base_net/net_100_r*/result.json` (`divergence_frames`, `unrepaired_at_end`), `runs/base_net/net_0_r2` (no lag: first differing check at frame 780, 217 differing checks, 27 resyncs done

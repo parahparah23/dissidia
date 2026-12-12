@@ -31,6 +31,7 @@ check's dir is copied back so the summary is unchanged; "placement:" lists where
 difference is rerun locally (a desktop timing or ssh problem must not fail the merge).
 Needs Xvfb locally. Exit status 0 = pass."""
 import argparse
+import json
 import os
 import re
 import signal
@@ -1036,7 +1037,8 @@ def check_mp_rb_hold_guess(a, out):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_NET_LINK_LOG=1', 'PSPRECOMP_TEST_STALL=12:4', 'PSPRECOMP_ROLLBACK_MISPREDICT_HOLD=10'] + list(a.env_extra)
+    # (12 Dec, issue #223: hold passes are recorded as gameplay passes by default now, so the barrier path this checks runs only with PSPRECOMP_ROLLBACK_HOLD_LOGIC_OLD=1)
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_NET_LINK_LOG=1', 'PSPRECOMP_TEST_STALL=12:4', 'PSPRECOMP_ROLLBACK_MISPREDICT_HOLD=10', 'PSPRECOMP_ROLLBACK_HOLD_LOGIC_OLD=1'] + list(a.env_extra)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'plain', '--secs', '45',
            '--slot', str(lock[0]), '--out', out, '--env', ' '.join(env)]
     r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MP_FPS='90'))
@@ -1136,6 +1138,101 @@ def check_mp_rb_crystal_stop(a, out):
         v.check(not bad, 'copy %s: every stood sphere state equals its first pass%s' % (side, ' (differ at frames %s)' % bad[:8] if bad else ''))
         dif = [l for l in ls if re.search(r'\[ROLLBACK\] check at frame \d+ differs', l)]
         v.check(not dif, 'copy %s: no check differed%s' % (side, ': ' + dif[0][:160] if dif else ''))
+    return v.ok, v.lines
+
+def orbx_stood(path):
+    """frame -> the [ORBX] words (PSPRECOMP_ORBDIG=2) at the end of the frame's last pass on that copy"""
+    st, out = {}, {}
+    for l in log_lines(path):
+        m = re.match(r'\[ORBX\] f(\d+) (\w)([se])( FULL)?(.*)', l)
+        if not m:
+            continue
+        if m.group(4):
+            st = dict(re.findall(r' (\S+?)=([0-9A-F]+)', m.group(5)))
+        else:
+            for k, _o, n in re.findall(r' (\S+?):([0-9A-F]+)>([0-9A-F]+)', m.group(5)):
+                st[k] = n
+        if m.group(3) == 'e':
+            out[int(m.group(1))] = dict(st)
+    return out
+
+
+def check_mp_rb_orb_resync(a, out):
+    """12 Dec (1v1 rollback, fault_corrupt_learn / ex15s: the copies split again 60-300 frames after every 'repaired' resync, on a fighter's EX gauge 30 apart =
+    one 3-EX sphere, and once the patched copy hung): the EX Force spheres (CRYSTAL_MANAGER *(0x08ABBDF8): pool header with its free list, bucket lists and scan
+    cursors, the sphere array, fighter entries, EX Cores) link each other by pointer, so a resync left their lines whole ('their pointer words differ') and patched
+    the rest, and the by-design learning had learned the free slots' leftover words: the copies' spheres stayed apart (or mixed). They are checked structures now
+    (rollback.cpp sim_ranges), patched word by word with their pointers into each other, and never learned as by-design (orb_line).
+    Runs rollback_suite.py's det_orb_resync (random pads, 30 fps both; B alone stops its spheres over frames 900-1000; a resync asked for at 1100; PSPRECOMP_ORBDIG=2).
+    Passes when the suite run passes (copies alive, repaired in time, agree at the end), the copies' sphere lists parted after B's stop (pool header list words:
+    live spheres, the case this is about), and from 60 frames after the last resync on both copies agree on the pool header, sphere counts, EX Core manager, the
+    sphere RNG and the spheres' positions on every frame both confirmed (>= 300; the fighter entries hold per-copy leftovers and are not compared).
+    PSPRECOMP_ROLLBACK_RS_ORBS_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = dict(os.environ, RBQA_WORK=os.path.abspath(a.work), RBQA_SLOT0=str(lock[0]), RBQA_ENV=';'.join(a.env_extra))
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rollback_suite.py'), 'run', '--only', 'det_orb_resync', '--repeats', '1', '--jobs', '1', '--out', out]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    lock[1].close()
+    txt = r.stdout + r.stderr
+    run = os.path.join(out, 'det_orb_resync_r0')
+    m = re.search(r'\[suite\] (PASS|FAIL|ERROR)\s+det_orb_resync r0 (\[.*?\])', txt)
+    v.check(bool(m) and m.group(1) == 'PASS', 'the suite run passes (%s)' % (m.group(1) + ' ' + m.group(2) if m else 'no result: ' + txt[-200:].replace('\n', ' | ')))
+    last_rs, pos, ox = 0, {}, {}
+    shared = re.compile(r'(h[0-9A-F]{2}|st\d|c[0-9A-F]{2}|rng3)$')
+    lists = re.compile(r'h(1C|20|4[4-9A-F]|5[0-9A-F]|6[0-9A-F])$')   # the free list and the bucket lists: pointers into the sphere array (live spheres)
+    for side in 'AB':
+        path = os.path.join(run, 'run_%s.log' % side)
+        ls = log_lines(path)
+        pos[side] = {}
+        for l in ls:
+            mm = re.search(r'\[ORBSTOOD\] f(\d+) all \w+ pos (\w+)', l)
+            if mm: pos[side][int(mm.group(1))] = mm.group(2)
+            mm = re.search(r'resync from the state after frame (\d+): done', l)
+            if mm: last_rs = max(last_rs, int(mm.group(1)))
+        ox[side] = orbx_stood(path)
+        if side == 'B':
+            v.check(any('test: sphere manager stopped' in l for l in ls), 'copy B stopped its spheres on cue')
+    def differs(f):
+        A, B = ox['A'][f], ox['B'][f]
+        return [k for k in A if shared.match(k) and A.get(k) != B.get(k)] + (['pos'] if pos['A'].get(f) != pos['B'].get(f) else [])
+    both = sorted(f for f in set(ox['A']) & set(ox['B']) if f in pos['A'] and f in pos['B'])
+    v.check(any(k for f in both if 900 <= f < 1100 for k in differs(f) if lists.match(k)), "the copies' sphere lists parted after copy B's stop (live spheres)")
+    v.check(last_rs >= 1000, 'a resync was done after the stop (last from frame %d)' % last_rs)
+    c = [f for f in both if f >= last_rs + 60]
+    bad = [f for f in c if differs(f)]
+    v.check(len(c) >= 300, 'frames compared after the last resync + 60 (%d)' % len(c))
+    v.check(not bad, "the copies' spheres agree after the resync%s" % (' (differ at %d frames, first %d: %s)' % (len(bad), bad[0], differs(bad[0])[:8]) if bad else ''))
+    return v.ok, v.lines
+
+def check_mp_rb_hold_lag(a, out):
+    """12 Dec (issue #223, 1v1 rollback): a pass of a held fight (a summon / EX Mode cut-in: no fighter steps) was a marker record + barrier delivered on the real
+    pad, so the whole cut-in ran in lock step: one frame per one-way trip, ~8 fps at 100 ms one way. Such passes are recorded, predicted and re-simulated like
+    gameplay passes now (rollback.cpp hold_as_logic). Runs rollback_suite.py's net_summon_100 (SIMLAG 100,20,0, 30 fps both, random pads, a summon by each side at
+    frames 840 / 1590 via PSPRECOMP_NETLINK_TEST_SUMMON). Passes when the suite run passes: both copies held the fight twice (holds_happened) and the fps stayed
+    >= 93 % of 30 through the cut-ins, no split, no stall. PSPRECOMP_ROLLBACK_HOLD_LOGIC_OLD=1 (--env) makes it fail (fps min ~8)."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = dict(os.environ, RBQA_WORK=os.path.abspath(a.work), RBQA_SLOT0=str(lock[0]), RBQA_ENV=';'.join(a.env_extra))
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rollback_suite.py'), 'run', '--only', 'net_summon_100', '--repeats', '1', '--jobs', '1', '--out', out]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    lock[1].close()
+    txt = r.stdout + r.stderr
+    m = re.search(r'\[suite\] (PASS|FAIL|ERROR)\s+net_summon_100 r0 (\[.*?\])', txt)
+    v.check(bool(m) and m.group(1) == 'PASS', 'the suite run passes (%s)' % (m.group(1) + ' ' + m.group(2) if m else 'no result: ' + txt[-200:].replace('\n', ' | ')))
+    try:
+        res = json.load(open(os.path.join(out, 'net_summon_100_r0', 'result.json')))
+        ck = {c['name']: c for c in res.get('checks', [])}
+        v.check(ck.get('holds_happened', {}).get('ok', False), 'both copies held the fight twice (%s)' % ck.get('holds_happened', {}).get('value'))
+        v.check(ck.get('fps', {}).get('ok', False), 'fps through the cut-ins (%s)' % ck.get('fps', {}).get('value'))
+    except (OSError, ValueError) as e:
+        v.check(False, 'result.json: %s' % e)
     return v.ok, v.lines
 
 RB_FFA_ENV = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_ROLLBACK_WATCHDOG=1']
@@ -1634,7 +1731,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -1691,7 +1788,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'ge_garbage'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_intro_replay', 'mp_rb_finish_ph4']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'ge_garbage'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_intro_replay', 'mp_rb_finish_ph4']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

@@ -322,8 +322,11 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
         C.append(ck('agree_at_end', unrep == 0 and (M['checks_agree'] and True), unrep, 0))
     if sc.get('max_divergences') is not None:
         C.append(ck('divergences', M['divergences'] <= sc['max_divergences'], M['divergences'], '<=%d' % sc['max_divergences']))
-    elif not fault_expect and exp not in ('corrupt',):
+    elif not fault_expect and exp not in ('corrupt', 'orb'):   # (orb: det_orb_resync parts the copies' spheres on purpose)
         C.append(ck('no_divergence', M['divergences'] == 0, M['divergences'], 0, 'first at frame %s' % M['first_differ_frame']))
+    if sc.get('min_holds'):   # (12 Dec) a scenario built around cut-in holds (scripted summons): each copy must have held the fight that often, or it tested nothing
+        nh = {side: sum(1 for (t, k, g) in tails[side].ev if k == 'cutin0') for side in tails}
+        C.append(ck('holds_happened', all(n >= sc['min_holds'] for n in nh.values()), nh, '>=%d per copy' % sc['min_holds'], '"no fighter stepped for a while" (a cut-in held the fight)'))
     if sc.get('verify'):
         C.append(ck('resim_exact', cnt['verify'] == 0, cnt['verify'], 0, 'VERIFY lines: a re-simulation with unchanged pads gave a different hash'))
         need = sc.get('min_rollbacks', 5)
@@ -406,12 +409,14 @@ def scenarios():
                env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
     L.append(S('det_force_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 fps / B 240 fps (8 root passes per logic frame)', secs=120, rss_from=50, rss_mb_min=30, fps_b=240, fps_target={'A': 30, 'B': 240},
                env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))   # (fps limit: see det_force_30v60)
+    # (12 Dec, memory) a summon loads and frees its assets in steps of 25-70 MB on the 240 fps copy inside the 50-120 s window (37-65 MB/min measured, the old hold
+    # path alike); a 180 s run plateaued at ~4 MB/min after them (and longer fights risk the random pads' KO, which starts a rematch): rss_mb_min 90 here.
     # (12 Dec) a summon cut-in on cue at mixed rates: the work save's Vaan (one right of Lightning) has a manual summon; A summons at 20 s, B at 45 s. The copies split
     # when the cut-in ended one frame apart (the 240 fps copy ended the hold in a drawn-only pass, docs/rollback-qa.md known failure 00).
-    L.append(S('det_summon_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 / B 240 fps, Vaan vs Vaan, a manual summon by each (R, R + Circle) at 20 / 45 s', secs=120, rss_from=50, rss_mb_min=30, fps_b=240, fps_target={'A': 30, 'B': 240},
-               pick='right', timeline=[(20, 'summon', 'A'), (45, 'summon', 'B')], env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
-    L.append(S('det_summon_lt_30v240', 'determinism', ['determinism'], 'FORCE=7, A 30 / B 240 fps, Lightning vs Lightning, R + Circle by each at 20 / 45 s', secs=120, rss_from=50, rss_mb_min=30, fps_b=240, fps_target={'A': 30, 'B': 240},
-               timeline=[(20, 'summon', 'A'), (45, 'summon', 'B')], env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
+    L.append(S('det_summon_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 / B 240 fps, Vaan vs Vaan, a summon by each at frames 840 / 1590 (test aid TEST_SUMMON: the timed R + Circle missed whenever the fighter was trapped or busy)', secs=120, rss_from=50, rss_mb_min=90, fps_b=240, fps_target={'A': 30, 'B': 240},
+               pick='right', env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_NETLINK_TEST_SUMMON': '0:840:28,1:1590:28'}, min_holds=2, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
+    L.append(S('det_summon_lt_30v240', 'determinism', ['determinism'], 'FORCE=7, A 30 / B 240 fps, Lightning vs Lightning, a summon by each at frames 840 / 1590 (test aid)', secs=120, rss_from=50, rss_mb_min=90, fps_b=240, fps_target={'A': 30, 'B': 240},
+               env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_NETLINK_TEST_SUMMON': '0:840:28,1:1590:28'}, min_holds=2, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
     # (12 Dec) the EX Mode activation pause on cue at mixed rates: both EX gauges kept full over frames 400-2000 (test aid PSPRECOMP_NETLINK_TEST_EXFULL), R + Square by A at
     # 25 s and by B at 45 s (EX Mode and summons are separate holds; this one needs no save setup).
     L.append(S('det_exmode_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 / B 240 fps, EX Mode entered on cue by each (gauge kept full, R + Square) at 25 / 45 s', secs=120, rss_from=50, rss_mb_min=30, fps_b=240,
@@ -439,6 +444,10 @@ def scenarios():
                limits={'min_fps_frac': 0.35, 'max_stall': 5.0}))
     L.append(S('net_mobile_lobby', 'net', [], 'net_mobile from the first packet on (lobby, match start, fight); the timed walk does not survive it yet',
                secs=90, timeout=900, env={'PSPRECOMP_NET_SIM_ALL': '1'}, lag_from_start=('250,150,20', '250,150,50')))
+    # (12 Dec, issue #223) a summon cut-in on cue under lag: the game holds the fight ~1.3 s per summon; every frame of the hold used to be a barrier delivered on the
+    # real pad (lock step: one frame per one-way trip, ~8 fps at 100 ms). Vaan vs Vaan (work save: manual summon), A summons at 20 s, B at 45 s.
+    L.append(S('net_summon_100', 'net', ['net'], 'SIMLAG 100,20,0, a summon by each at frames 840 / 1590 (test aid; cut-in holds under lag, issue #223)', simlag='100,20,0', secs=70,
+               pick='right', env={'PSPRECOMP_NETLINK_TEST_SUMMON': '0:840:28,1:1590:28'}, min_holds=2))
     L.append(S('net_30v60_100', 'net', ['net', 'all'], 'SIMLAG 100,20,2, A 30 fps / B 60 fps', simlag=LAGS['100'], secs=120, rss_from=50, fps_b=60, fps_target={'A': 30, 'B': 60}))
     # 3 soak
     sched = []
@@ -450,6 +459,11 @@ def scenarios():
     # 4 faults
     # (11 Dec) the corrupt scenarios run 90 s with the memory window from 40 s: in 60 s fights both copies (the uncorrupted one alike) grew 27-31 MB/min after 20 s and
     # flattened by ~50 s (388 -> 422 MB, 15 MB/min in the last 8 s): the GE warm-up det_force showed (rollback-qa.md), not the resyncs.
+    # (12 Dec) the EX Force spheres after a resync (tagteam_test mp_rb_orb_resync reads its logs): B alone stops its spheres over frames 900-1000 (the copies' sphere
+    # pools part: lists, cursors, positions; random pads, so the fight has live spheres by then), a resync is asked for at 1100; it must patch the whole pool
+    # (rollback.cpp sim_ranges / orb_line; PSPRECOMP_ROLLBACK_RS_ORBS_OLD=1 = left mixed: the copies stay apart or the patched copy hangs).
+    L.append(S('det_orb_resync', 'fault', ['fault'], 'B stops its EX Force spheres over frames 900-1000, a resync at 1100: the pools must agree after it', secs=60, rss_mb_min=40,
+               env={'PSPRECOMP_NETLINK_TEST_CRYSTAL_STOP': 'B:900-1000', 'PSPRECOMP_ROLLBACK_RESYNC_AT': '1100', 'PSPRECOMP_ORBDIG': '2', 'PSPRECOMP_ROLLBACK_WATCHDOG': '1'}, expect='orb'))
     L.append(S('fault_corrupt_300', 'fault', ['smoke', 'fault', 'all'], 'ROLLBACK_CORRUPT=300 (fighter drifts on B for 40 frames): detected and repaired by a resync', secs=90, rss_from=40,
                env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '300'}, expect='corrupt'))
     # (11 Dec) the drift spans the second by-design learning (planned ~120 frames after the first, frame ~383): it must wait until the copies agree, or the split
