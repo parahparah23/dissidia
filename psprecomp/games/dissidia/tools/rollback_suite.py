@@ -298,7 +298,9 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     C.append(ck('no_drawsync_timeout', cnt['drawsync'] == 0 and cnt['ge_limit'] == 0, [cnt['drawsync'], cnt['ge_limit']], 0))
     C.append(ck('rb_resim_stepped', cnt['resim_nostep'] == 0, cnt['resim_nostep'], 0, 'a re-simulation of 3+ frames that left the state hash unchanged (the game was in its loading loop: the scene ran with the pause filter, no fighter stepped)'))
     envs = [sc.get('env', {}), sc.get('env_a', {}), sc.get('env_b', {})]
-    if not rb_off and not any(k.startswith('PSPRECOMP_ROLLBACK_FORCE') for e in envs for k in e):
+    # (12 Dec) and not with an injected fault: ROLLBACK_CORRUPT / CORRUPT_PAD make B's live pass differ from what a re-simulation with the same pads does, by design
+    # (fault_corrupt_300 / fault_corrupt_pad_300: 93 lines on B only, all in the fault window)
+    if not rb_off and not any(k.startswith(('PSPRECOMP_ROLLBACK_FORCE', 'PSPRECOMP_ROLLBACK_CORRUPT')) for e in envs for k in e):
         # (11 Dec, ffa_rb_100) a late word of a player out of the FFA differed from the guess but changed no stream (the out player's word is read as 0):
         # each such word started a rollback with unchanged pads, and A's re-simulations redid 306,794 lines differently. PSPRECOMP_TTRB_UNUSED_OLD=1 makes this fail.
         C.append(ck('no_noop_rollbacks', cnt['noop_redo'] == 0, cnt['noop_redo'], 0, 'REDO totals: no line redone differently by a rollback with unchanged pads (only forced rollbacks have unchanged pads)'))
@@ -437,7 +439,7 @@ def scenarios():
                limits={'min_fps_frac': 0.35, 'max_stall': 5.0}))
     L.append(S('net_mobile_lobby', 'net', [], 'net_mobile from the first packet on (lobby, match start, fight); the timed walk does not survive it yet',
                secs=90, timeout=900, env={'PSPRECOMP_NET_SIM_ALL': '1'}, lag_from_start=('250,150,20', '250,150,50')))
-    L.append(S('net_30v60_100', 'net', ['net', 'all'], 'SIMLAG 100,20,2, A 30 fps / B 60 fps', simlag=LAGS['100'], fps_b=60, fps_target={'A': 30, 'B': 60}))
+    L.append(S('net_30v60_100', 'net', ['net', 'all'], 'SIMLAG 100,20,2, A 30 fps / B 60 fps', simlag=LAGS['100'], secs=120, rss_from=50, fps_b=60, fps_target={'A': 30, 'B': 60}))
     # 3 soak
     sched = []
     cycle = ['100,20,2', '0,0,0', '200,50,5', '50,10,0', '150,40,3']
