@@ -161,6 +161,54 @@ bool g_enabled = true, g_log = false, g_padtest = false, g_lat = false, g_log2 =
 bool ok(uint32_t a, uint32_t n = 4) { return a >= 0x08800000u && a + n < 0x0A000000u; }
 uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
 void wr(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
+// PSPRECOMP_ORBDIG=2 (12 Dec, the 30 v 240 sphere split): everything the sphere / EX Core update reads or keeps, logged on every pass (start and end,
+// gameplay / drawn-only / replayed) as the words that changed since the previous line ([ORBX] f<frame> <kind><s|e> name:old>new ...): the crystal
+// manager's switches (+0x00/+0x60/+0xB4/+0xD8.. bytes; +0xDA = stopped, +0xDB = its Update ran this frame), its vertex double buffer, the actor list head,
+// the frame step / slow-motion object / timer, the three RNG words, the sphere pool header (scan cursors +0x70.., buckets, lists), a count of spheres
+// per state, the fighters' sphere entries (point, intake range, core flag, ...) and the fighters' credit counters / state words, the EX Core manager
+// (manager +0x16C) and its cores (state, counters).
+int orbdig_level() { static const int l = [] { const char* e = std::getenv("PSPRECOMP_ORBDIG"); return e ? std::atoi(e) : 0; }(); return l; }
+void orb_watch(uint32_t frame, char kind, bool end) {
+    if (!g_ram) return;
+    std::vector<std::pair<std::string, uint32_t>> v; v.reserve(160);
+    auto add = [&](const char* n, uint32_t a) { v.emplace_back(n, ok(a, 4) ? rd(a) : 0xFFFFFFFFu); };
+    auto addv = [&](const std::string& n, uint32_t val) { v.emplace_back(n, val); };
+    const uint32_t mgr = rd(0x08ABBDF8u); if (!ok(mgr, 0x200)) return;
+    add("m00", mgr); add("m60", mgr + 0x60u); add("mB4", mgr + 0xB4u); add("mB4+C", mgr + 0xC0u); add("mB4+18", mgr + 0xCCu); add("mB4+1C", mgr + 0xD0u); add("mD8", mgr + 0xD8u);
+    add("mA8", mgr + 0xA8u); add("m1A4+8", mgr + 0x1ACu); add("m1A4+C", mgr + 0x1B0u);
+    { const uint32_t g = rd(0x089D4958u); addv("actors", ok(g, 0x10) ? rd(g + 0xCu) : 0xFFFFFFFFu); }
+    add("step", 0x089D5EACu); { const uint32_t so = rd(0x089D5EA8u); addv("slow0", ok(so, 12) ? rd(so) : 0); addv("slow4", ok(so, 12) ? rd(so + 4u) : 0); addv("slow8", ok(so, 12) ? rd(so + 8u) : 0); }
+    { const uint32_t tm = rd(0x089D69E0u); addv("tm18", ok(tm, 0x20) ? rd(tm + 0x18u) : 0); }
+    add("rng", 0x09AF84D0u); add("rng2", 0x09AFB89Cu); add("rng3", 0x09B6B824u);
+    const uint32_t pool = mgr + 0xDCu;
+    for (uint32_t o = 0; o < 0x80u; o += 4) { char n[16]; std::snprintf(n, sizeof n, "h%02X", o); add(n, pool + o); }
+    { const uint32_t base = rd(pool + 8u), cnt = rd(pool + 4u); uint32_t hist[8] = {};
+      if (ok(base, 4) && cnt > 0 && cnt <= 2048u && ok(base, cnt * 0x74u)) for (uint32_t i = 0; i < cnt; i++) { const uint32_t st = rd(base + i * 0x74u + 4u) & 0xFFFFu; hist[st < 8 ? st : 0]++; }
+      for (int k = 1; k < 8; k++) { char n[8]; std::snprintf(n, sizeof n, "st%d", k); addv(n, hist[k]); } }
+    { const uint32_t fe = mgr + 0x1B8u, fb = rd(fe + 8u), fn = rd(fe + 4u); addv("fents", fn);
+      if (ok(fb, 4) && fn > 0 && fn <= 4u && ok(fb, fn * 0x48u)) for (uint32_t i = 0; i < fn; i++) {
+        const uint32_t e = fb + i * 0x48u; char n[24];
+        for (uint32_t o = 0; o < 0x48u; o += 4) { std::snprintf(n, sizeof n, "e%u+%02X", i, o); add(n, e + o); }
+        const uint32_t f = rd(e + 0x38u);
+        if (ok(f, 0x1300)) { static const uint32_t fo[] = {0x100, 0x104, 0x108, 0x380, 0x384, 0x388, 0x38C, 0x3A0, 0x490, 0x542, 0x5B0, 0x5B4, 0x10C8, 0x12A4};
+          for (uint32_t o : fo) { std::snprintf(n, sizeof n, "f%u+%X", i, o); add(n, f + o); } }
+      } }
+    { const uint32_t cm = mgr + 0x16Cu; for (uint32_t o = 0; o < 0x38u; o += 4) { char n[16]; std::snprintf(n, sizeof n, "c%02X", o); add(n, cm + o); }
+      const uint32_t cb = rd(cm + 0x30u), cn = rd(cm + 0x2Cu);
+      if (ok(cb, 4) && cn > 0 && cn <= 16u && ok(cb, cn * 0xE0u)) for (uint32_t i = 0; i < cn; i++) {
+        static const uint32_t co[] = {0x10, 0x14, 0x20, 0x2C, 0x30, 0x34, 0x38, 0x48, 0x54, 0x5C, 0xD4, 0xD8}; char n[24];
+        for (uint32_t o : co) { std::snprintf(n, sizeof n, "k%u+%02X", i, o); add(n, cb + i * 0xE0u + o); } } }
+    static std::vector<std::pair<std::string, uint32_t>> last;
+    std::string out; bool fresh = last.size() != v.size();
+    for (size_t i = 0; i < v.size(); i++) {
+        if (!fresh && last[i].first == v[i].first && last[i].second == v[i].second) continue;
+        if (!fresh && last[i].first != v[i].first) { fresh = true; break; }
+        char b[64]; std::snprintf(b, sizeof b, " %s:%X>%X", v[i].first.c_str(), fresh ? 0u : last[i].second, v[i].second); out += b;
+    }
+    if (fresh) { out.clear(); for (auto& p : v) { char b[64]; std::snprintf(b, sizeof b, " %s=%X", p.first.c_str(), p.second); out += b; } }
+    if (!out.empty()) std::fprintf(stderr, "[ORBX] f%u %c%c%s%s\n", frame, kind, end ? 'e' : 's', fresh ? " FULL" : "", out.c_str());
+    last = std::move(v);
+}
 // Diagnostic PSPRECOMP_ORBDIG=1 (12 Dec, FFA rollback splits = an EX Force sphere absorbed a frame apart): at the start of every pass (kind p = first
 // pass, r = re-simulated) a digest of the sphere pool (CRYSTAL_MANAGER *(0x08ABBDF8) + 0xDC: header 0x80 bytes with the scan cursors, array *(pool+8)
 // of *(pool+4) 0x74-byte particles, state s16 at +4), the particle library's RNG word 0x09B6B824 and the frame step 0x089D5EAC. Diff the two copies'
@@ -179,6 +227,7 @@ void orb_digest(uint32_t frame, char kind) {
         hp = fnv(hp, i); hp = fnv(hp, st); for (uint32_t o = 8; o < 0x14u; o += 4) hp = fnv(hp, rd(p + o));
     }
     std::fprintf(stderr, "[ORBDIG] f%u %c rng3 %08X dt %08X act %d hdr %08X all %08X pos %08X\n", frame, kind, rd(0x09B6B824u), rd(0x089D5EACu), act, hh, ha, hp);
+    if (orbdig_level() >= 2) orb_watch(frame, kind, false);
     // PSPRECOMP_ORBDIG_DUMP=<from>-<to>: every word of every live sphere at the start of the passes of those frames (p / r passes only; [ORBW] f<frame> <kind> <index>: 29 words)
     static uint32_t dlo = 1, dhi = 0;
     static const bool dparsed = [] { if (const char* e = std::getenv("PSPRECOMP_ORBDIG_DUMP")) std::sscanf(e, "%u-%u", &dlo, &dhi); return true; }();
@@ -1296,8 +1345,13 @@ void ctrl_all_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 }  // namespace
 void dissidia_orb_digest(uint32_t frame, char kind) { orb_digest(frame, kind); }
+void dissidia_orb_pass_end(uint32_t frame, char kind) { if (orbdig_level() >= 2) orb_watch(frame, kind, true); }   // rollback.cpp: after a pass (p live, r replayed)
 // PSPRECOMP_ORBDIG: the spheres' hash for rollback.cpp's frame records (high word: every live sphere's 0x74 bytes + the third LCG, low word: state +
 // position), logged as [ORBSTOOD] when a frame's state is final (comm_battle.cpp), so the copies' spheres compare on the states that stood.
+void dissidia_orb_first(uint32_t frame, uint64_t orb) {   // the spheres after a live first pass (a same-pads replay must give the same [ORBSTOOD])
+    static const bool on = std::getenv("PSPRECOMP_ORBDIG") != nullptr;
+    if (on) std::fprintf(stderr, "[ORBFIRST] f%u all %08X pos %08X stop %u\n", frame, static_cast<uint32_t>(orb >> 32), static_cast<uint32_t>(orb), g_ram && ok(rd(0x08ABBDF8u), 0x200) ? (rd(rd(0x08ABBDF8u) + 0xD8u) >> 16) & 0xFFu : 0u);
+}
 uint64_t dissidia_orb_hash() {
     static const bool on = std::getenv("PSPRECOMP_ORBDIG") != nullptr;
     if (!on || !g_ram) return 0;
@@ -1305,6 +1359,9 @@ uint64_t dissidia_orb_hash() {
     const uint32_t pool = mgr + 0xDCu, base = rd(pool + 8u), cnt = rd(pool + 4u);
     auto fnv = [](uint32_t h, uint32_t w) { for (int i = 0; i < 4; i++) { h ^= (w >> (8 * i)) & 0xFFu; h *= 16777619u; } return h; };
     uint32_t ha = fnv(2166136261u, rd(0x09B6B824u)), hp = 2166136261u;
+    for (uint32_t o = 0; o < 0x80u; o += 4) ha = fnv(ha, rd(pool + o));   // the pool header (lists, buckets, scan cursors) ...
+    for (uint32_t o = 0; o < 0x38u; o += 4) ha = fnv(ha, rd(mgr + 0x16Cu + o));   // ... the EX Core manager's timers / counters
+    ha = fnv(ha, rd(mgr + 0xD8u) & 0x00FFFFFFu);   // ... and the manager's enable / stop bytes (+0xDB, "Update ran", left out: it is cleared on every pass)
     if (ok(base, 4) && cnt > 0 && cnt <= 2048u && ok(base, cnt * 0x74u)) for (uint32_t i = 0; i < cnt; i++) {
         const uint32_t p = base + i * 0x74u; const uint32_t st = rd(p + 4u) & 0xFFFFu; if (st == 0) continue;
         ha = fnv(ha, i); for (uint32_t o = 0; o < 0x74u; o += 4) ha = fnv(ha, rd(p + o));

@@ -541,6 +541,35 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    opt-out (B ends the cut-in at 700, A at 701). Still open, separate: 30v240 EX Mode fights split with no hold (`det_exmode_30v240`, 3 of 4 in `ex6hr`; first value
    apart `fighter0.camctl` or a fighter's position; `PSPRECOMP_ROLLBACK_CAMDIFF=1` showed no drawn-only change of the camera controllers). Every suite run now records
    3 frames per copy at each split (`desync_A_f<frame>/`, `desync_B_f<frame>/`, `PSPRECOMP_ROLLBACK_DESYNCSHOT`).
+   **EX Mode split = EX Force spheres taken a frame apart (12 Dec, `rbqa1211/sm0/ex13orb` .. `ex18x`, FIXED).** The first hashed difference is a fighter's
+   `block1000` / EX gauge (`G+0x18`, hashed as `assist_gauge`): one 3-EX sphere credited a frame earlier on one copy. Ruled out: the EX Mode drain
+   (FUN_08AEC000, 16.67 / frame, identical on both copies, `PSPRECOMP_NETLINK_TEST_EXLOG=<from>-<to>`), drawn-only passes changing the spheres or the
+   sphere RNG (0 of all drawn-only passes in every run), the camera, the sphere manager's stop switch (+0xDA, `MEM_WATCH=09AE9D34`, `MASK=00FF0000`: it
+   flips twice a fight, same frame and gameplay pass on both copies). Decompiled: the CRYSTAL_MANAGER task (UpdateFirst 08ABAEF4 every pass clears +0xDB;
+   Update 08ABAF14, gameplay passes only: FUN_08ABBC48 -> FUN_08ABE214 moves the spheres, FUN_08ABFE70 = the intake; UpdateLast 08ABAF34 builds the
+   billboards when Update did not run). Intake (FUN_08ABFE70): the free spheres sit in 3 distance buckets (pool +0x4C / +0x58 / +0x64) scanned in slices
+   by cursors (pool +0x70.., periods 10 / 20 / 30 frames); a sphere within a fighter's intake range starts homing (one draw of the particle RNG
+   0x09B6B824, FUN_08ABCC04), at most 3 per fighter per frame. The range (fighter entry +0x10, FUN_08AC0894 / 08AC0A40) = base + ability 0x81 (EX Intake
+   Range), a fixed value while attacking / in a damage state unless abilities 0xEE / 0xEA, none under 0xEC: the wiki's gain / no-gain rules. The entry's
+   point is the fighter's +0x100 position. Every caller of 0x09B6B824 is in this code (spawn, homing start, EX Cores). Found with `[ORBSTOOD]` (sphere
+   hash per confirmed frame) and the pool header in `[ORBDIG]`: the copies' sphere pool header parts 4 frames after a slow motion of the
+   "1 frame, gap, long" kind ends (5 of 5 split runs checked: e.g. slow motion 1780..1790 -> header apart from 1794); one copy's header stays put for
+   ~4 frames while the other's moves (a scan or a pass of the update one copy runs and the other does not), later the cursors run 1-2 frames apart,
+   the RNG draws shift and a sphere is taken a frame apart; the hash split follows 480-1830 frames later.
+   **Cause:** the sphere manager word `mgr+0xD8` (0x09AE9D34) was in LiveKeep's `P_WORDS` (kept as the live frame had it, for the update-ran byte
+   +0xDB), but the same word holds the stop switch +0xDA (set by FUN_08ABB5BC at an EX Burst / KO slow motion, cleared by FUN_08ABB570). When a live
+   pass set +0xDA and a rollback then replayed the frames before it, the replays ran with the sphere update stopped (`[ORBX]` `mD8:1000101>10101` on the
+   replays of 1856-1858 after live 1860 in `ex18x` r5): the scan cursors and EX Cores skipped those frames on one copy only. **Fix** (`rollback.cpp`
+   `P_WMASK`): keep only byte +0xDB of that word live; +0xD8..+0xDA come from the snapshot. Opt-out `PSPRECOMP_ROLLBACK_PARITY_D8_OLD=1`. Check
+   `mp_rb_crystal_stop` (30 v 30, `PSPRECOMP_ROLLBACK_FORCE=7`, the new test aid `PSPRECOMP_NETLINK_TEST_CRYSTAL_STOP=<from>-<to>[,...]` sets +0xDA over
+   those frames on both copies; every confirmed frame's sphere hash `[ORBSTOOD]` must equal its first pass `[ORBFIRST]`): PASS with the fix, FAIL with
+   the opt-out (copy A differs at 503, 524, 552, 573, 706, 727). Diagnostics: `PSPRECOMP_ORBDIG=1` (`[ORBDIG]` per pass, `[ORBFIRST]`, `[ORBSTOOD]`),
+   `=2` adds `[ORBX]` (every word the sphere / EX Core update reads or keeps, per pass start / end, as changes), `PSPRECOMP_ORBDIG_DUMP=<from>-<to>`
+   (`[ORBW]` per sphere, `[ORBF]` per fighter entry). Tools: `rbqa1211/scripts/orbcmp2.py`, `orbw.py`,
+   `hdrshift.py` (the first `r` digest after an undo carries the frame the rollback started in: the tools skip it).
+   Side findings: `no_memory_growth` failed 7 of 8 70 s runs at 30 v 240 (a warm-up of host-side caches that flattens after ~80 s, both copies; the
+   mixed-rate scenarios now run 120 s with `rss_from=50`, `rss_mb_min=30` as `det_force_30v240`); after a split in `ex15s` r3 no resync was ever
+   requested (`no request now: ... wait -573062540 ms`: the wait is negative), so the split stayed (open).
 
 0. **A cut-in that holds the fight runs in lock step (issue #223; `net_jit` `fps` min 7.3, 11 Dec).** While the game holds the fight (a summon cut-in, ~1.3 s),
    no fighter steps, so `dissidia_fight_logic_frame()` is false. Every frame delivered in such a pass becomes a barrier

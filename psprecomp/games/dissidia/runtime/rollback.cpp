@@ -45,6 +45,8 @@
 #include "psp_scheduler.h"
 void ge_draw_record_frames(int n, const char* dir);   // psp_ge_draw.cpp (the HOLDREC diagnostic)
 void dissidia_orb_digest(uint32_t frame, char kind);
+void dissidia_orb_pass_end(uint32_t frame, char kind);   // tagteam_net.cpp (PSPRECOMP_ORBDIG=2)
+void dissidia_orb_first(uint32_t frame, uint64_t orb);   // tagteam_net.cpp (PSPRECOMP_ORBDIG: [ORBFIRST] after a live first pass)
 uint64_t dissidia_orb_hash();   // tagteam_net.cpp (PSPRECOMP_ORBDIG: the spheres, kept per frame record)   // tagteam_net.cpp (PSPRECOMP_ORBDIG)
 
 bool dissidia_fight_logic_frame();   // framerate.cpp
@@ -1556,6 +1558,14 @@ constexpr uint32_t P_LINES[] = {0x09AF67C0u, 0x09AF6800u, 0x09AF6A00u};
 // frames had: after an odd count the live frame returned into the other buffer (Deck RBTGT: 12 of 152 returns wrong, all right after rollbacks; the HUD flicker).
 constexpr uint32_t P_WORDS[] = {0x08C11660u, 0x09AE9D1Cu, 0x09AE9D34u};
 static const bool wkeep = pkeep && !(std::getenv("PSPRECOMP_ROLLBACK_PARITY_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_PARITY_KEEP")[0] == '0');
+// (12 Dec, 1v1 30 v 240 EX Mode splits, docs/rollback-qa.md known failure 00) 0x09AE9D1C is the EX Force sphere manager's billboard double-buffer index (manager
+// *(0x08ABBDF8) = 0x09AE9C5C, +0xC0), a true parity word. 0x09AE9D34 is the same manager's +0xD8..+0xDB: only +0xDB ("Update ran this frame", cleared by
+// UpdateFirst on every pass, set by Update) toggles per frame; +0xDA is the stop switch (FUN_08ABB5BC sets it at a KO, FUN_08ABB570 clears it) and +0xD8 / +0xD9
+// are enable flags. Keeping the whole word live ran every replayed frame of a window that held a stop or a resume with the live frame's switch: the replays
+// skipped (or ran) the sphere motion, the intake scan and the EX Cores, so a copy's spheres, intake cursors and the particle RNG left its first pass and the
+// other copy's, and a sphere was taken a frame apart later. Only +0xDB is kept now. PSPRECOMP_ROLLBACK_PARITY_D8_OLD=1: the whole word as before.
+static const uint32_t P_WMASK[3] = {0xFFFFFFFFu, 0xFFFFFFFFu, std::getenv("PSPRECOMP_ROLLBACK_PARITY_D8_OLD") ? 0xFFFFFFFFu : 0xFF000000u};
+inline uint32_t pw_merge(int k, uint32_t cur, uint32_t keep) { return (cur & ~P_WMASK[k]) | (keep & P_WMASK[k]); }
 // ... and the display-list buffers the scene task builds into (both halves of the GU double buffer and the game's own list areas, measured with TASKDIFF): the re-simulated
 // frames' lists are dropped, but they were written over the list the live frame had just built (the GE then drew a partial frame: 436 of 3593 draws). Put back after.
 constexpr uint32_t P_RANGES[2][2] = {{0x0997D000u, 0x09983000u}, {0x09AF0000u, 0x09AF4800u}};
@@ -1592,11 +1602,11 @@ struct LiveKeep {
     }
     void before_pass() {
         if (pkeep) for (int k = 0; k < 3; k++) std::memcpy(g_ram + (P_LINES[k] & 0x07FFFFFFu), pres[k], LINE);
-        if (wkeep) for (int k = 0; k < 3; k++) w32(P_WORDS[k], pwords[k]);
+        if (wkeep) for (int k = 0; k < 3; k++) w32(P_WORDS[k], pw_merge(k, r32(P_WORDS[k]), pwords[k]));
     }
     void restore() {
         if (pkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_LINES[k] & 0x07FFFFFFu; std::memcpy(g_ram + o, pres[k], LINE); std::memcpy(shadow + o, pres[k], LINE); h_set(o / LINE, pres[k]); }
-        if (wkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_WORDS[k] & 0x07FFFFFFu; w32(P_WORDS[k], pwords[k]); std::memcpy(shadow + o, g_ram + o, 4); const uint32_t lo = o & ~(LINE - 1u); h_set(lo / LINE, shadow + lo); }
+        if (wkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_WORDS[k] & 0x07FFFFFFu; w32(P_WORDS[k], pw_merge(k, r32(P_WORDS[k]), pwords[k])); std::memcpy(shadow + o, g_ram + o, 4); const uint32_t lo = o & ~(LINE - 1u); h_set(lo / LINE, shadow + lo); }
         if (skeep) for (size_t i = 0; i < sl.size(); i++) { const uint32_t o = sl[i] * LINE; const uint8_t* b = slist.data() + i * LINE;
             if (std::memcmp(g_ram + o, b, LINE)) { std::memcpy(g_ram + o, b, LINE); std::memcpy(shadow + o, b, LINE); h_set(sl[i], b); } }
         if (lkeep) { size_t at = 0; for (auto& r : P_RANGES) { const uint32_t o0 = r[0] & 0x07FFFFFFu, n = r[1] - r[0];
@@ -1910,7 +1920,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         P_resim_post(recs[i].frame);
         gu_note("r");
         std::vector<uint32_t> oldv = std::move(recs[i].vals);
-        recs[i].hash = state_hash(&recs[i].vals); recs[i].orb = dissidia_orb_hash();   // (the state after the record's own pass, as it was hashed originally)
+        recs[i].hash = state_hash(&recs[i].vals); recs[i].orb = dissidia_orb_hash(); if (!P_tt()) dissidia_orb_pass_end(recs[i].frame, 'r');   // (the state after the record's own pass, as it was hashed originally)
         dissidia_netplay_ring_capture(recs[i].frame + 1);   // (netplay.cpp, WIDE only: the raw words for the dump of a mismatch)
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) fw_compare(recs[i].frame);
         fw_record(recs[i].frame);   // (the re-simulated state replaces the played one)
@@ -2642,7 +2652,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         chainchk::check("after the re-simulated pass (resync) of", recs[i].frame);
         if (!g_jm) nsw::apply(recs[i].nsw);   // (journal: the full re-simulation runs the flips itself, as in rollback())
         P_resim_post(recs[i].frame);
-        recs[i].hash = state_hash(&recs[i].vals); recs[i].orb = dissidia_orb_hash();
+        recs[i].hash = state_hash(&recs[i].vals); recs[i].orb = dissidia_orb_hash(); if (!P_tt()) dissidia_orb_pass_end(recs[i].frame, 'r');
         dissidia_netplay_ring_capture(recs[i].frame + 1);
         Undo u; scan_fast(&u);
         recs[i].u = std::move(u); stamp_full(recs[i], 's');
@@ -3118,7 +3128,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         recs.push_back(Rec{frame}); recs.back().step_first = step_first;
         recs.back().u = std::move(u); recs.back().fchg.swap(g_fchg); recs.back().nsw.swap(nsw::cur); nsw::cur.clear();
         const double th0 = now_ms();
-        recs.back().hash = state_hash(&recs.back().vals); recs.back().orb = dissidia_orb_hash(); dissidia_netplay_ring_capture(recs.back().frame + 1); stamp_full(recs.back()); fw_record(recs.back().frame); if (recs.back().frame % 300 == 0 && fw_on()) fighter_foreign_log("frame check");
+        recs.back().hash = state_hash(&recs.back().vals); recs.back().orb = dissidia_orb_hash(); if (!P_tt()) { dissidia_orb_pass_end(recs.back().frame, 'p'); dissidia_orb_first(recs.back().frame, recs.back().orb); } dissidia_netplay_ring_capture(recs.back().frame + 1); stamp_full(recs.back()); fw_record(recs.back().frame); if (recs.back().frame % 300 == 0 && fw_on()) fighter_foreign_log("frame check");
         {   // diagnostic PSPRECOMP_ROLLBACK_POSLOG=1: after every live gameplay pass both fighters' positions (what this copy shows) and the rollbacks so far; the owner's own copy
             // has the true path of its fighter, so diffing the other copy's line of the same frame shows how far a guessed / corrected frame put that fighter
             static const bool poslog = std::getenv("PSPRECOMP_ROLLBACK_POSLOG") != nullptr;
