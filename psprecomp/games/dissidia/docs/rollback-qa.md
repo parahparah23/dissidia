@@ -563,7 +563,7 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    `P_WMASK`): keep only byte +0xDB of that word live; +0xD8..+0xDA come from the snapshot. Opt-out `PSPRECOMP_ROLLBACK_PARITY_D8_OLD=1`. Check
    `mp_rb_crystal_stop` (30 v 30, `PSPRECOMP_ROLLBACK_FORCE=7`, the new test aid `PSPRECOMP_NETLINK_TEST_CRYSTAL_STOP=<from>-<to>[,...]` sets +0xDA over
    those frames on both copies; every confirmed frame's sphere hash `[ORBSTOOD]` must equal its first pass `[ORBFIRST]`): PASS with the fix, FAIL with
-   the opt-out (copy A differs at 503, 524, 552, 573, 706, 727). Diagnostics: `PSPRECOMP_ORBDIG=1` (`[ORBDIG]` per pass, `[ORBFIRST]`, `[ORBSTOOD]`),
+   the opt-out (copy A differs at 503, 524, 552, 573, 706, 727). `det_exmode_30v240` after the fix: 8 of 8 PASS, no differing check (`rbqa1211/sm0/ex19fix`; before: 6 of 8 split in `ex17da`). Diagnostics: `PSPRECOMP_ORBDIG=1` (`[ORBDIG]` per pass, `[ORBFIRST]`, `[ORBSTOOD]`),
    `=2` adds `[ORBX]` (every word the sphere / EX Core update reads or keeps, per pass start / end, as changes), `PSPRECOMP_ORBDIG_DUMP=<from>-<to>`
    (`[ORBW]` per sphere, `[ORBF]` per fighter entry). Tools: `rbqa1211/scripts/orbcmp2.py`, `orbw.py`,
    `hdrshift.py` (the first `r` digest after an undo carries the frame the rollback started in: the tools skip it).
