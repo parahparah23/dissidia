@@ -568,8 +568,10 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    (`[ORBW]` per sphere, `[ORBF]` per fighter entry). Tools: `rbqa1211/scripts/orbcmp2.py`, `orbw.py`,
    `hdrshift.py` (the first `r` digest after an undo carries the frame the rollback started in: the tools skip it).
    Side findings: `no_memory_growth` failed 7 of 8 70 s runs at 30 v 240 (a warm-up of host-side caches that flattens after ~80 s, both copies; the
-   mixed-rate scenarios now run 120 s with `rss_from=50`, `rss_mb_min=30` as `det_force_30v240`); after a split in `ex15s` r3 no resync was ever
-   requested (`no request now: ... wait -573062540 ms`: the wait is negative), so the split stayed (open).
+   mixed-rate scenarios now run 120 s with `rss_from=50`, `rss_mb_min=30` as `det_force_30v240`); after a split in `ex15s` r3 the copies resynced
+   every ~70 frames (1950, 2030, 2100, ...; the first fighter's `no request now: second fighter 0, ... wait -573062540 ms` only says that copy does not
+   ask, the second fighter asked and was served): each resync repaired the hash, but ~2300 lines were left whole (their pointer words differ: the
+   spheres sit in other pool objects on each copy), so the split came back. Not a resync bug; with the sphere fix there is no such split.
 
 0. **A cut-in that holds the fight runs in lock step (issue #223; `net_jit` `fps` min 7.3, 11 Dec).** While the game holds the fight (a summon cut-in, ~1.3 s),
    no fighter steps, so `dissidia_fight_logic_frame()` is false. Every frame delivered in such a pass becomes a barrier
