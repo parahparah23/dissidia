@@ -873,7 +873,15 @@ void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
     }
     if (game && gate_open && (g_lag_us || g_jitter_us || g_loss_pct)) {
         if (g_loss_pct && (int)(lag_rand() % 100) < g_loss_pct) return;
-        const int64_t due = now_us() + g_lag_us + (g_jitter_us ? (int64_t)(lag_rand() % (uint32_t)g_jitter_us) : 0);
+        int64_t due = now_us() + g_lag_us + (g_jitter_us ? (int64_t)(lag_rand() % (uint32_t)g_jitter_us) : 0);
+        // PSPRECOMP_NET_SIMSPIKE=<extra one-way ms>,<length ms>,<every ms> (test aid, 13 Dec: a phone on a mobile network): every <every> ms, for <length> ms,
+        // each received game packet is held <extra> ms more, in order (a queue that backs up, as a real lag spike: nothing overtakes). The phase is per copy.
+        static int sp_x = -1, sp_len = 0, sp_every = 0; static int64_t sp_t0 = 0, sp_last = 0;
+        if (sp_x < 0) { sp_x = 0; if (const char* e = std::getenv("PSPRECOMP_NET_SIMSPIKE")) { std::sscanf(e, "%d,%d,%d", &sp_x, &sp_len, &sp_every); sp_x = std::max(0, sp_x); sp_t0 = now_us(); ANOTE("test network: lag spikes of +%d ms one-way for %d ms every %d ms", sp_x, sp_len, sp_every); } }
+        if (sp_x > 0 && sp_every > 0) {
+            const int64_t ph = (now_us() - sp_t0) % ((int64_t)sp_every * 1000);
+            if (ph < (int64_t)sp_len * 1000) { due += (int64_t)sp_x * 1000 * (ph + 1) / ((int64_t)sp_len * 1000) + (int64_t)sp_x * 1000 / 2; due = std::max(due, sp_last); sp_last = due; }
+        }
         auto at = g_delayed.end();
         while (at != g_delayed.begin() && std::prev(at)->due > due) --at;
         g_delayed.insert(at, Delayed{due, std::vector<uint8_t>(d, d + n), from});

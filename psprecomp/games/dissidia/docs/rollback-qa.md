@@ -943,3 +943,31 @@ and "header BAD" at the RP6's teardown (2 of 14 teardowns in the logs). With F9 
 **On the RP6 (d7a7e9ed, xdev vs host, FFA rollback, host 120 / RP6 240 fps):** the host stalls at 600, the RP6 takes its loading-loop rollback on a drawn-only
 frame with 30 Hz logic on (F9's case): no re-simulation stepped nothing; a forced resync at 900 with no by-design learning (F10's case) left the RP6's
 on-screen byte as it was ("patched [1 1 0] final [0 1 0]"); NETSYNC 2855 frames, 0 mismatched.
+
+### 13 Dec: FFA F12, lag once the RP6 went on mobile data (desktop vs RP6, build 989bed23)
+
+**Symptom.** The desktop (FFA, rollback on, 30 Hz logic) dropped to 22-24 fps once the RP6 went from Wi-Fi to mobile data. Its CPU and GPU were mostly idle; the HITCH frames took 50-94 ms with ~4 ms of game-thread CPU. The game thread slept in the lock-step's short-wait loop for the RP6's words.
+
+**Measured on the host** (two copies, `mp_diverge.py --mode ffa --net lan`, `PSPRECOMP_NET_SIMLAG=100,80,1`): about 14 fps in long stretches of the battle, with frames held 200-300 ms. The new `[TTWAIT]` line (every 5 s: held/short/ms per reason, `tagteam_net.cpp` `tt_wait_report`) showed what held them. Almost all of it was **tag-event** frames (`rb_unsettled_impl`: call-in loads, entrance I/O, xas-due, late-q, pre-plan, KO swap), 7.6-8.5 s of 60 s. The depth bound (8 frames) added the rest, a few 270 ms waits on the bigger jitter peaks. Tag-event frames are never guessed, because re-simulating across that host-side work split the copies before; that stays. At input delay 0 the word for such a frame is sent in the same frame, so each of these frames cost one one-way trip.
+
+**Fix** (`rbt_event_delay_step`). While a tag-event window is open (unsettled, HP-0 finish near, intro line window), the input delay rises at once to exactly how late this copy's words arrive at the latest player (its own lateness report; nothing when the words are not late). Only the window's first frame waits. After the window the delay falls by one every 2 frames, with no stall either way. Outside the windows the delay stays as `rbt_delay_step` sets it (0 unless the words arrive more than `g_rb_max - 2` frames late). Results at SIMLAG 100,80,1:
+- Tag-event wait: 7.6/8.5 s down to 1.5/1.6 s.
+- All held time: 10.0/11.2 s down to 4.5/4.3 s.
+- Battle fps: about 27-28 (was 14 in the long stretches).
+- NETSYNC: 0 mismatches.
+
+Opt-out: `PSPRECOMP_TTRB_EVDELAY_OLD=1`. Check: `tagteam_test.py` `mp_rb_event_delay` (fix PASS; opt-out FAIL with 12.4 s held for tag events).
+
+**Worst case** (the user's bar: 600 ms ping spikes and 50 % loss). The new test aid `PSPRECOMP_NET_SIMSPIKE=<extra one-way ms>,<length ms>,<every ms>` holds every received game packet that much longer, in order, during each spike; on both copies, 300 ms each gives a 600 ms ping. The lag is applied from the battle start through `PSPRECOMP_NET_SIMLAG_FILE`, written by `~/dissidia/rbqa1211/scripts/lag_at_battle.sh`. Results:
+
+| run | profile | NETSYNC | battle fps |
+|---|---|---|---|
+| worst3 | SIMLAG 40,20,50 + SIMSPIKE 300,1500,8000 | 0 mismatches | 25-30 |
+| lossonly | 50 % loss only | 0 mismatches | 30 |
+| spikeonly | spikes only | 0 mismatches | 24-28 |
+
+A first combined run (worst2) sat at 14 fps with 54 ms of game CPU per frame while another pair ran. Run alone (worst3), it did not repeat, so that was host load.
+
+Still open:
+- With 50 % loss from the start (worst1), the **lobby walk** did not reach Party Select in time. The menus and lobby still need a loss test of their own.
+- A 600 ms spike is longer than the 8-frame window (267 ms at 30 Hz), so each spike still costs one stall of the difference. Raising `PSPRECOMP_ROLLBACK_MAX` would trade that for longer re-simulations, which is worse on the phones.

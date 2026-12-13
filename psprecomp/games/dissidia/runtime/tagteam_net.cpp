@@ -498,6 +498,7 @@ uint32_t want_cap() {
     return c;
 }
 bool g_ts_slipping = false; double g_ts_slipped_ms = 0, g_ts_debt_ms = 0;
+uint32_t g_ev_delay = 0, g_ev_delay_F = 0;   // the input delay a tag event window raised (rbt_event_delay_step)
 uint32_t g_rbt_delay = 0, g_rbt_delay_next = 0; int64_t g_rbt_delay_lower_ms = 0; bool g_rbt_proper = false; uint32_t g_rbt_delay_told = 0;
 uint64_t g_rbt_rollbacks = 0, g_rbt_frames = 0, g_rbt_predicted = 0, g_rbt_decided_waits = 0;
 std::map<uint32_t, std::map<Mac, Word>> g_pred;                 // frame -> player -> the word predicted for it
@@ -568,7 +569,7 @@ void reset(uint32_t obj) {
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
     g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
-    g_ts.clear(); g_battle_ms0 = now_ms(); g_ts_slipping = false; g_ts_slipped_ms = g_ts_debt_ms = 0; g_rbt_delay = g_rb_delay; g_rbt_delay_next = 0; g_rbt_delay_lower_ms = 0; g_rbt_proper = false; g_rbt_delay_told = 0;
+    g_ts.clear(); g_battle_ms0 = now_ms(); g_ts_slipping = false; g_ts_slipped_ms = g_ts_debt_ms = 0; g_rbt_delay = g_rb_delay; g_ev_delay = 0; g_ev_delay_F = 0; g_rbt_delay_next = 0; g_rbt_delay_lower_ms = 0; g_rbt_proper = false; g_rbt_delay_told = 0;
     g_pm_state = 0; g_pm_sel = 0; g_pm_prev = g_pm_mask = 0; g_pm_stick_prev = 0; g_my_forfeit = 0; g_forfeit_at.clear(); g_forfeit_done.clear(); g_sj.clear(); g_sj_seq = 0; g_sched_forfeit.clear();
     for (int k = 0; k < 2; k++) { g_streams[k].s.clear(); g_streams[k].last = 0; }   // the extras' pads (2+) are registered by tagteam.cpp when they are made
     for (int k = 2; k < MAX_STREAMS; k++) if (g_streams[k].gen != dissidia_tagteam_battle_gen()) { g_streams[k].s.clear(); g_streams[k].pad = g_streams[k].ctrl = 0; g_streams[k].last = 0; }
@@ -608,6 +609,25 @@ void ts_late_note(TsPeer& p, int late) {
 }
 int ts_late_here(const TsPeer& p) { return std::min(p.late_cur, p.late_prev); }
 
+// (13 Dec, the RP6 on a mobile network) Why frames are held: every 5 s of a battle with held frames, a [TTWAIT] line gives per reason the frames
+// held a whole game frame ("held"), the frames a short wait saved ("short") and the ms waited in the short-wait loop. Reasons: own input not
+// sampled far enough ahead, the host's roster, a pending rollback before a strict frame, plain lock-step (no rollback), outside a root pass,
+// a tag event in flight, the lead frames of an intro, a strict frame (KO near / intro due), warm-up or barrier, the depth bound, a player never
+// heard, other, a frame given up by the lock-step's slip rule.
+enum { WR_OWN, WR_ROSTER, WR_PENDING, WR_LOCKSTEP, WR_OUTSIDE, WR_EVENT, WR_INTRO, WR_STRICT, WR_BARRIER, WR_DEPTH, WR_UNHEARD, WR_OTHER, WR_SLIP, WR_N };
+const char* const g_ww_name[WR_N] = {"own-input", "roster", "pending", "lockstep", "outside", "tag-event", "intro-lead", "strict", "barrier", "depth", "unheard", "other", "slip"};
+uint64_t g_ww_held[WR_N] = {}, g_ww_short[WR_N] = {}; double g_ww_ms[WR_N] = {}; int64_t g_ww_t = 0;
+void tt_wait_report() {
+    const int64_t t = now_ms();
+    if (g_ww_t == 0) { g_ww_t = t; return; }
+    if (t - g_ww_t < 5000) return;
+    g_ww_t = t;
+    std::string o; uint64_t any = 0;
+    for (int i = 0; i < WR_N; i++) { if (!g_ww_held[i] && !g_ww_short[i]) continue; any++; char b[96]; std::snprintf(b, sizeof b, " %s %llu/%llu/%.0fms", g_ww_name[i], (unsigned long long)g_ww_held[i], (unsigned long long)g_ww_short[i], g_ww_ms[i]); o += b; }
+    if (any) std::fprintf(stderr, "[TTWAIT] frame %u (held/short/ms, 5 s):%s\n", g_F, o.c_str());
+    std::memset(g_ww_held, 0, sizeof g_ww_held); std::memset(g_ww_short, 0, sizeof g_ww_short); for (double& d : g_ww_ms) d = 0;
+}
+
 // The input delay of a rollback tag battle, as the 1-on-1 pad link's (comm_battle.cpp rb_auto_delay): none while every other player gets this copy's
 // words in time to guess at most g_rb_max - 2 frames ahead; else what the latest of them needs (from its sustained lateness report), at most 8.
 // Up at once, down by one after 3 s of a lower need, checked once a second. PSPRECOMP_ROLLBACK_DELAY_AUTO=0 / PSPRECOMP_TTRB_DELAY_AUTO=0: the fixed
@@ -637,6 +657,29 @@ void rbt_delay_step() {
         } else g_rbt_delay_lower_ms = 0;
     }
     if (g_rbt_delay > 0) ge_draw_net_icon(1, 300);
+}
+
+// (13 Dec, the RP6 on a mobile network: FFA at ~14-24 fps) The frames of a tag event (a call-in's loads, its entrance, a KO swap, the HP-0 finish, an intro
+// line's timers) are not guessed (rb_unsettled_impl, tagteam.cpp): each waits for every player's word. At input delay 0 that word was sent at the same frame,
+// so every one of them cost a one-way trip (SIMLAG 100,80,1: 128 such frames held 70-150 ms each, up to 2.1 s of 5 s). While such a window is open the input
+// delay is raised at once to exactly how late this copy's words arrive at the latest player (the least that has them there in time; nothing when they are
+// not late), so only the window's first frame waits. Outside the windows rollback hides the latency and the delay stays as low as rbt_delay_step needs (0
+// unless the words arrive more than g_rb_max - 2 frames late). Back down by one every 2 frames once the window is over (a rise repeats the sample, a drop
+// skips one: no stall either way).
+// PSPRECOMP_TTRB_EVDELAY_OLD=1: off.
+void rbt_event_delay_step() {
+    static const bool old = std::getenv("PSPRECOMP_TTRB_EVDELAY_OLD") != nullptr;
+    static const bool event_predict = std::getenv("PSPRECOMP_TTRB_EVENT_PREDICT") != nullptr;
+    if (old || !g_rbt_proper) { g_ev_delay = 0; return; }
+    const bool win = (!event_predict && dissidia_tagteam_rb_unsettled()) || dissidia_tagteam_rb_finish_near() || dissidia_tagteam_rb_intro_window();
+    if (win) {
+        const int64_t t = now_ms();
+        int worst = -1;
+        for (auto& [m, p] : g_ts) if (t - p.heard_ms < 3000 && p.peer_late > worst) worst = p.peer_late;
+        const uint32_t want = static_cast<uint32_t>(std::clamp(worst, 0, 8));
+        if (want > g_ev_delay) { static int nlog = 0; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: tag event window: input delay %u -> %u for it (this copy's words arrive %d frames late)\n", g_F, std::max(g_rbt_delay, g_ev_delay), std::max(g_rbt_delay, want), worst); g_ev_delay = want; }
+        g_ev_delay_F = g_F;
+    } else if (g_ev_delay > 0 && g_F >= g_ev_delay_F + 2) { g_ev_delay--; g_ev_delay_F = g_F; }
 }
 
 // Time sync of a rollback tag battle (as the pad link's, comm_battle.cpp): half the difference between how late another player's frames arrive here and
@@ -982,7 +1025,8 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     const bool rbt = g_rbt_cfg && dissidia_rb_ready();   // rollback engine tracking (the warm-up lock-step is over): no input delay then; before it the lock-step's own lead
     if (rbt) rbt_delay_step();   // (10 Dec: the input delay follows how late this copy's words arrive, as in a 1-on-1; was the fixed g_rb_delay)
-    const int delay = rbt ? static_cast<int>(g_rbt_delay) : (g_delivered == 0 ? g_start : g_floor);   // the lead the next frame needs: the battle starts at g_start, later the floor
+    if (rbt) rbt_event_delay_step();
+    const int delay = rbt ? static_cast<int>(std::max(g_rbt_delay, g_ev_delay)) : (g_delivered == 0 ? g_start : g_floor);   // the lead the next frame needs: the battle starts at g_start, later the floor
     dissidia_netplay_note_delay(g_start);
     if (g_log) {   // calls / deliveries / waits per 5 s of wall time
         static uint32_t calls = 0, d0 = 0, w0 = 0; static auto t0 = std::chrono::steady_clock::now(); calls++;
@@ -1067,9 +1111,10 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     send_window();
     // deliver frame F when the own input has run `delay` frames ahead and every driver's word for F is here
     bool ready = g_seq > g_F + static_cast<uint32_t>(delay);
+    int wreason = ready ? -1 : WR_OWN;   // (13 Dec) why this frame is held, for the 5 s [TTWAIT] line
     Mac missing{};
     const bool roster = dissidia_tagteam_roster_ready();   // a member waits for the host's roster before its first frame
-    if (!roster) { ready = false; if (!g_roster_wait_logged) { g_roster_wait_logged = true; std::fprintf(stderr, "[TTLOCK] frame %u: waiting for the host's roster\n", g_F); } }
+    if (!roster) { ready = false; wreason = WR_ROSTER; if (!g_roster_wait_logged) { g_roster_wait_logged = true; std::fprintf(stderr, "[TTLOCK] frame %u: waiting for the host's roster\n", g_F); } }
     if (roster && g_F == 0 && !start_barrier_ok()) { ctx->r[2] = 1; return; }   // the start barrier (above): a plain wait, no net pause countdown
     auto drivers_here = [&]() {   // every driver's word for frame F is here (else: who is missing)
         for (int s = 0; s < MAX_STREAMS; s++) {
@@ -1099,13 +1144,16 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (fin_near && !outside) { static uint32_t told = 0xFFFFFFFFu; if (told != g_gen) { told = g_gen; std::fprintf(stderr, "[TTLOCK] frame %u: a slot fighter is at HP 0: lock step with every earlier word real until the KO is through\n", g_F); } }
     if (intro_due && !outside) { static uint64_t n = 0; if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: an intro line is due: lock step with every earlier word real (%llu frames so far)\n", g_F, (unsigned long long)n); }
     auto all_here = [&]() { if (!drivers_here()) return false; if (!strict) return true; rb_floor_update(); return g_rb_floor == g_F && g_rb_from == 0xFFFFFFFFu; };
-    if (strict && g_rb_from != 0xFFFFFFFFu) ready = false;
+    if (strict && g_rb_from != 0xFFFFFFFFu) { if (ready) wreason = WR_PENDING; ready = false; }
     else if (ready && !predicted && !all_here()) {
         // A short wait before the frame is given up, as the pad link of plain battles has (comm_battle.cpp): a word that is a few ms
         // late no longer costs a whole frame (33 ms of standstill), only its own lateness. The own window goes out again every 8 ms
         // meanwhile (the peer may be waiting for it). PSPRECOMP_TTLOCK_SHORTWAIT_MS (default 25, 0 = the old behaviour).
         const auto t0 = std::chrono::steady_clock::now(); auto sent = t0;
         const Mac late_one = missing;   // the player whose word is not here
+        wreason = !rbt ? WR_LOCKSTEP : outside ? WR_OUTSIDE : !settled ? WR_EVENT : intro_lead ? WR_INTRO : (fin_near || intro_due) ? WR_STRICT : !dissidia_rb_predict_ok(g_rb_floor) ? WR_BARRIER
+                : g_F - g_rb_floor >= g_rb_max ? WR_DEPTH : !predictable(g_F) ? WR_UNHEARD : WR_OTHER;
+        struct WaitWhy { int& r; std::chrono::steady_clock::time_point a = std::chrono::steady_clock::now(); ~WaitWhy() { g_ww_ms[r] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); } } wait_why_{wreason};
         ready = false;
         // A rollback battle waits longer before it answers 'wait': that answer drops the game into its loading loop, whose passes step the simulation differently (see above).
         // (2 s: a frame delivered in the loading loop does not step the simulation as a normal pass does - ffa_lan 3 Dec: a hit-stop one frame apart after the slow copy's
@@ -1129,11 +1177,13 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         // ahead of a player (see g_slack above): this frame is given up once
         for (auto& [m, q] : g_late) {
             if (late_count(m) < g_late_min || !ahead_of(m)) continue;   // (2 holds in 5 s, as for a longer lead: each hold is a pause, and one frame given up ends them)
-            g_slips++; q.clear(); ready = false; missing = m;
+            g_slips++; q.clear(); ready = false; missing = m; wreason = WR_SLIP;
             if (g_log || g_slips <= 4) std::fprintf(stderr, "[TTLOCK] frame %u: one frame given up (this copy ran ahead of %s)\n", g_F, mac_str(m).c_str());
             break;
         }
     }
+    if (wreason >= 0) { if (ready) g_ww_short[wreason]++; else g_ww_held[wreason]++; }
+    tt_wait_report();
     if (!ready) {
         g_waits++; g_quiet_t0 = std::chrono::steady_clock::now();
         if (rbt) ge_draw_net_icon(0, 1500, true);   // the lag spike icon (top-right): a rollback battle held a frame for a player's input
