@@ -554,6 +554,9 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   first-pass / restored / current bytes of frame-list lines still stale at expiry) showed those lines are valid older-frame commands (camera matrices 1 ulp
   off, bone matrices) at the heads of both main lists (0x09844B80 / 0x0989D000 +0x140): ending there dropped most of every frame for ~5 frames after each
   rollback (444-690 ends per unforced run, 7000-9500 per forced run). Only a CALL into a re-laid-out block is the hazard.
+- **FFA "RESULT: no entry on either copy" was the harness budget.** ffa7 r3 (ffa_rb_100) and deskffa1 r2 / r3 (forced ffa_rb_0) had 0 mismatched frames
+  and no result: the humans were out and the CPUs fought on (battles of 380-610 s; deskffa1 r2 ran 18205 frames = 607 s), past mp_diverge's hard budget of
+  3 x `secs` (600 s). FFA now gets 5 x `secs` (1000 s, inside the 1500 s scenario timeout); `MPD_FFA_HARD_OLD=1` = 3 x.
 - **no_noop_rollbacks in forced FFA runs was a suite bug.** The check skips forced-rollback scenarios by their env, but the forced FFA batches set
   `ROLLBACK_FORCE` through `RBQA_ENV`, which it did not read: it failed every ffa5 / ffa6 run on the forced rollbacks' by-design differences. It reads
   `RBQA_ENV` / `RBQA_ENV_B` now.

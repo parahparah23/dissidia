@@ -362,7 +362,9 @@ def main(argv):
         # battle still progresses (compared frames rising) up to 3x. A real mismatch / DESYNC ends the fight at once (never waited out).
         sc = m.load_scale()
         end = time.time() + a.secs * sc
-        hard = time.time() + a.secs * max(sc, 1.0) * 3
+        # (13 Dec: a free-for-all runs on after the humans are out, CPU against CPU: ffa_rb_100 / ffa_rb_0 fights took 380-610 s of battle, and 3 of 8
+        # clean runs (0 mismatched frames) failed "RESULT: no entry" at the 3 x secs hard budget. FFA gets 5 x secs. MPD_FFA_HARD_OLD=1: 3 x.)
+        hard = time.time() + a.secs * max(sc, 1.0) * (5 if a.mode == 'ffa' and not os.environ.get('MPD_FFA_HARD_OLD') else 3)
         if sc > 1.0:
             log('host load %.1f on %d cores: fight budget %.0f s (x%.1f), up to %.0f s while progressing' % (os.getloadavg()[0], os.cpu_count() or 0, a.secs * sc, sc, hard - time.time()))
         last_frames, last_prog = None, time.time()
