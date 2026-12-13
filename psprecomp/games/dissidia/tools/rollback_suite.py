@@ -479,6 +479,11 @@ def scenarios():
         sched.append([20 + i, 'lag', cycle[(i // 40) % len(cycle)]])
     L.append(S('soak_10min', 'soak', ['soak'], '10 minute fight, random pads, lag changes every 40 s (SIMLAG file)', secs=600, timeline=sched, timeout=1500,
                limits={'rss_mb_min': 8.0, 'repair_s': 15.0}, rss_mb_min=8.0, battle_must_last=True))
+    # (13 Dec, user: "do a fight over and over again without restarting and see if the memory leaks") 30 min of fights in one process: the random pads end a
+    # match every ~3 min and the rematch starts the next; the soak (3 fights) kept ~15 MB after each KO (post-KO lows 416 -> 433 MB). Read the RSS at each
+    # match end (rss_series) to see whether the lows keep rising. No lag changes, so only the fight count varies.
+    L.append(S('soak_rematch', 'soak', ['soak'], '30 minutes of fights in one process (rematch after each KO), random pads, no lag: memory after each KO', secs=1800, timeout=2400,
+               limits={'rss_mb_min': 8.0, 'repair_s': 15.0}, rss_mb_min=8.0))
     # 4 faults
     # (11 Dec) the corrupt scenarios run 90 s with the memory window from 40 s: in 60 s fights both copies (the uncorrupted one alike) grew 27-31 MB/min after 20 s and
     # flattened by ~50 s (388 -> 422 MB, 15 MB/min in the last 8 s): the GE warm-up det_force showed (rollback-qa.md), not the resyncs.
