@@ -2,8 +2,8 @@
 
 Dissidia 012's "Communications" mode was written for two or more PSPs talking over ad-hoc WiFi. The native build
 emulates that layer on top of UDP, so players on the same network, on one machine, or across the internet can play
-each other. It is **experimental**: a full match has been played between two instances on one machine, and nothing
-has been tested with more than two players, with real WiFi/LAN hardware between machines, or across the internet.
+each other: 1-on-1, Group Battle (with watchers), Tag Team 2 vs 2 / 3 vs 3 and Free-for-all, tested between PCs, Steam Decks
+and Android devices over LAN, Wi-Fi and the internet.
 
 The code is generic runtime code (`runtime/src/hle/psp_hle_adhoc.cpp`), not Dissidia-specific. The only game-specific
 part is the frame-rate rule in `runtime/framerate.cpp`.
@@ -630,7 +630,7 @@ Result, in the goals' order:
   a function the analysis did not find (`[LOOKUP_MISS]`). Group Battle works.
 - Infrastructure (WiFi access point) mode: the game does not use it.
 
-## Rollback netcode (ON by default since 11 Dec; Settings > Network > "Rollback netcode"; issue #66)
+## Rollback netcode (opt-in, off by default since 12 Dec; Settings > Network > "Rollback netcode"; issue #66)
 
 **Opt-in (12 Dec, user, v0.1.37)**: `rollback_setting()` (runtime/src/psp_settings.cpp) is off unless settings.ini has `net_rollback=1` (the player chose On), in every game mode, while the 1-on-1 / FFA / 3v3 rollback QA failures are open (it was on by default on 11 Dec only, never released). At start-up, before anything else of settings.ini is applied (so also with no settings.ini at all), On sets `PSPRECOMP_ROLLBACK`, `PSPRECOMP_TTROLLBACK` and `PSPRECOMP_TAGTEAM_FFA_ROLLBACK` to 1 and Off sets them to 0; a variable already in the environment wins. The settings row lost "(experimental)" and its warning. Offline the engine's hooks (root runner, sim-task RNG, GE sublist guard, sound task) pass through: they act only in an online rollback battle.
 

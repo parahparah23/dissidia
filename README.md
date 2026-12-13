@@ -1,112 +1,122 @@
 # Dissidia 012 Duodecim Recompiled
 
-Dissidia 012 Duodecim (PSP) recompiled into a native PC and Android game: no emulator. It runs at up to 240 fps, with HD textures,
-ray-traced lighting and reflections, Japanese voices, cloud saves, online multiplayer and its own modding tools for new characters.
+Dissidia 012 Duodecim (PSP), recompiled into a native game for PC, Steam Deck and Android. No emulator.
 
-You need **your own copy of the game** as an `.iso` or `.cso` file. Nothing from the game is included here or in the downloads: the
-installer builds the game on your device from your disc.
-<img width="3411" height="1233" alt="image-4" src="https://github.com/user-attachments/assets/ef26636b-42f1-4121-8e01-2cc1fe99d479" />
+You need **your own copy of the game** (`.iso` or `.cso`). No game data is included here or in the downloads: the installer
+builds the game on your device from your copy.
+
+<img width="3411" height="1233" alt="Dissidia 012 Duodecim Recompiled screenshots" src="https://github.com/user-attachments/assets/ef26636b-42f1-4121-8e01-2cc1fe99d479" />
 
 ## Install
 
-Download **one** file for your device. These links always point at the newest release.
+Download **one** file for your device (newest release):
 
-| Your device | Download |
+| Device | Download |
 |---|---|
 | **Windows** PC | [DissidiaRecomp-Setup-windows-x86_64.exe](https://github.com/schindlershadow/dissidia/releases/download/v0.1.36/DissidiaRecomp-Setup-windows-x86_64.exe) |
 | **Linux** PC / **Steam Deck** | [DissidiaRecomp-Setup-linux-x86_64](https://github.com/schindlershadow/dissidia/releases/download/v0.1.36/DissidiaRecomp-Setup-linux-x86_64) |
 | **Android** phone / handheld | [DissidiaRecomp-Setup-android.apk](https://github.com/schindlershadow/dissidia/releases/download/v0.1.36/DissidiaRecomp-Setup-android.apk) |
 
-Then:
+1. **Run the setup.**
+   - **Windows:** double-click the `.exe`. If SmartScreen warns you, click **More info > Run anyway**.
+   - **Linux / Steam Deck** (Desktop Mode): right-click the file > Properties > Permissions > tick **Is executable**, then double-click it.
+   - **Android:** open the `.apk` and allow your browser or file manager to install apps.
+2. **Pick your game file** when asked.
+3. **Choose extras** (all optional): HD textures, Japanese voices (needs an undub disc image), save import, **Add to Steam**.
+4. **Wait for the build.** The setup translates and compiles your copy of the game: a few minutes to half an hour. Keep the device
+   plugged in and awake.
+5. **Play** from the shortcut the setup made (Start Menu, app menu, Steam or your Android home screen).
 
-1. **Run it.**
-   - Windows: double-click the `.exe`. If SmartScreen warns you, click **More info > Run anyway**.
-   - Linux / Steam Deck (Desktop Mode): right-click the file > Properties > Permissions > tick **Is executable**, then double-click it.
-     Or in a terminal: `chmod +x DissidiaRecomp-Setup-linux-x86_64 && ./DissidiaRecomp-Setup-linux-x86_64`
-   - Android: open the `.apk` and allow your browser or file manager to install apps when asked.
-2. **Pick your game file** (`.iso` or `.cso`) when the setup asks for it.
-3. **Choose your extras** (all optional): HD textures, Japanese voices (needs an undub disc image), importing saves, and **Add to Steam**.
-4. **Wait while it builds.** It translates your copy of the game and compiles it: a few minutes to half an hour depending on the machine.
-   Keep the device plugged in and awake.
-5. **Play.** Use the shortcut the setup made (Start Menu, application menu, Steam or your Android home screen).
+The game's shortcut checks for updates when you launch it, and the setup app can also uninstall the game.
 
-- **Frame rates** above the PSP's 30: any multiple of 30 up to 240, with game logic, UI and EX Burst timing scaled to match ([docs/frame-rate.md](psprecomp/games/dissidia/docs/frame-rate.md)).
-- **HD textures** from community packs (on by default when present) and **undub audio** (Japanese voices and movies extracted from an undub disc) ([texture packs](psprecomp/games/dissidia/docs/texture-packs.md), [audio](psprecomp/games/dissidia/docs/audio.md)).
-- **Cloud save sync** between devices through a folder, WebDAV or Google Drive ([docs/cloud-sync.md](psprecomp/games/dissidia/docs/cloud-sync.md)).
-- **Discord Rich Presence**: your Discord profile shows the mode, the fighters and the stage ([docs/discord.md](psprecomp/games/dissidia/docs/discord.md)).
-- **Cross-region saves** and **internet multiplayer** (below).
-- A headless battle test harness for checking moves at different frame rates ([docs/testing.md](psprecomp/games/dissidia/docs/testing.md)).
-
-Something went wrong? The setup writes `setup.log` into the install folder: attach it to a
-[bug report](https://github.com/schindlershadow/dissidia/issues).
-
-All releases and their change notes: [Releases page](https://github.com/schindlershadow/dissidia/releases).
-
-### Which game file works
-
-The European PSN release (`ULES01505`) is the one the project is built against; the US UMD (`ULUS10566`) works too. `.iso` and `.cso`
-are read directly. Other formats (ZSO, DAX, `.bin`, PSN `.PBP`) need converting to `.iso` first, for example with
+**Game files that work:** the European PSN release (`ULES01505`, the one the project is built against) and the US UMD (`ULUS10566`).
+`.iso` and `.cso` are read directly; convert other formats (ZSO, DAX, `.bin`, PSN `.PBP`) to `.iso` first, for example with
 `maxcso --decompress`.
+
+**Problems?** Attach the setup's `setup.log` (in the install folder) to a [bug report](https://github.com/schindlershadow/dissidia/issues).
+Change notes for every version are on the [Releases page](https://github.com/schindlershadow/dissidia/releases).
 
 ## Features
 
-- **High frame rates**: any multiple of 30 up to 240 fps, with game logic, UI and EX Burst timing scaled to match
-  ([details](psprecomp/games/dissidia/docs/frame-rate.md)).
-- **Any resolution and screen shape**: render scale, widescreen, ultrawide and tall / folding-phone screens with the HUD moved to the edges.
-- **HD textures**: the Dissidia Recomp HD pack (downloaded in the setup), plus your own texture pack files (.zip; on a PC also .7z / .rar); install several and switch between them in Settings
-  ([texture packs](psprecomp/games/dissidia/docs/texture-packs.md)).
-- **Better lighting**: ray-traced shadows and reflections (Vulkan with a ray-tracing GPU), attacks that light up the stage, SSAO, HDR and anti-aliasing.
-- **Japanese voices and movies** from an undub disc ([audio](psprecomp/games/dissidia/docs/audio.md)).
-- **Cloud save sync** between your devices through a folder, WebDAV or Google Drive
-  ([cloud sync](psprecomp/games/dissidia/docs/cloud-sync.md)).
-- **Saves from any region**: a US, European or Japanese save works with any disc ([savedata](psprecomp/games/dissidia/docs/savedata.md)).
-- **Online multiplayer** (experimental), below.
-- **Controllers, keyboard and touch**: gamepads work out of the box; Android has touch controls with an editable layout.
-- **Settings in the game**: from the title screen, the start menu or the battle pause menu.
-- **New characters and moves**: the Move Studio and Blender add-on, below.
-- **ISO patch mods**: community `.xdelta` patches for the disc install as mods you can switch off and on
-  ([details](psprecomp/games/dissidia/docs/xdelta-mods.md)).
+**Graphics and performance**
+- Up to 240 fps (any multiple of 30), with game logic, menus and EX Burst timing kept correct ([frame rate](psprecomp/games/dissidia/docs/frame-rate.md))
+- Any resolution and screen shape: render scale, widescreen, ultrawide (HUD spread to the edges) and tall / folding-phone screens
+- HD textures: the Dissidia Recomp HD pack from the setup, plus your own packs; install several and switch in Settings
+  ([texture packs](psprecomp/games/dissidia/docs/texture-packs.md))
+- Vulkan or OpenGL; ray-traced shadows and reflections on GPUs that support it, SSAO, HDR and anti-aliasing
 
-### Controls
+**Game modes**
+- **Tag Team Battle**: 2 vs 2, 3 vs 3 and Free-for-all, offline and online
+- **Training**: CPU behaviour options (stand, guard, dodge, recovery), frame data, hitboxes, cancel windows, input history and position
+  reset ([training](psprecomp/games/dissidia/docs/training.md))
+- Opponent Info for every fighter, job bonuses for every Tag Team fighter, and the Bartz D1 moves as an optional mod
 
-Gamepads work out of the box. Keyboard: arrow keys to move, **X / Z / A / S** for the face buttons, **Q / W** for the shoulders,
-**Space** = Start, **Tab** = Select, **Esc** = Settings (or **Guide** / **L3 + R3** on a pad).
+**Play anywhere**
+- Controllers work out of the box, with remapping, vibration and Steam Input; keyboard and optional mouse camera; touch controls on
+  Android ([controllers](psprecomp/games/dissidia/docs/controllers.md), [Steam Deck](psprecomp/games/dissidia/docs/steamdeck.md))
+- Cloud save sync between devices through a folder, WebDAV or Google Drive ([cloud sync](psprecomp/games/dissidia/docs/cloud-sync.md))
+- Saves from any region (US, EU or JP) work with any disc ([savedata](psprecomp/games/dissidia/docs/savedata.md))
+- Japanese voices and movies from an undub disc ([audio](psprecomp/games/dissidia/docs/audio.md))
+- Discord Rich Presence ([discord](psprecomp/games/dissidia/docs/discord.md))
+- An in-game settings menu, from the title screen, the start menu or the battle pause menu
+  ([settings](psprecomp/games/dissidia/docs/settings-menu.md))
 
-## Multiplayer (experimental)
+**Mods**
+- New characters and new moves with the Move Studio and the Blender add-on (below)
+- Community `.xdelta` ISO patches install as mods you can switch on and off ([xdelta mods](psprecomp/games/dissidia/docs/xdelta-mods.md))
 
-Communications mode works over the internet instead of PSP ad-hoc WiFi. The game connects to a party server, so there is no port to
-forward: open Communications mode and everyone in the same room shows up in the lobby. The default room is public; set your own room
-name under Settings > Network to play with friends only. A LAN mode is on the same page.
+## Controls
 
-So far a full match has been played between two copies on one machine; more than two players, real LANs and long distances are untested,
-and high latency may make a match unplayable. Everyone in a session runs at the lowest frame rate any player chose.
-More: [multiplayer.md](psprecomp/games/dissidia/docs/multiplayer.md).
+| Keyboard | PSP |
+|---|---|
+| Arrow keys | D-pad |
+| **X** / **Z** / **A** / **S** | Cross / Circle / Square / Triangle |
+| **Q** / **W** | L / R |
+| **Space** / **Tab** | Start / Select |
+| **Esc** or **F1** | Settings (on a pad: **Guide**, or **L3 + R3**) |
+
+Everything can be remapped in Settings > Controls.
+
+## Online play
+
+Communications mode works over the internet instead of the PSP's ad-hoc WiFi. Open Communications mode and everyone in the same room
+shows up in the lobby: the game connects through a party server, so no port forwarding is needed. The default room is public; to play
+with friends only, set the same room name under **Settings > Network**. LAN play is on the same page.
+
+- Online modes: 1-on-1, Group Battle (with watchers), Tag Team 2 vs 2 and 3 vs 3, and Free-for-all.
+- Everyone needs the same game version. Supported mods (such as the Bartz D1 moves) are sent to players who don't have them.
+- Everyone in a match plays at the lowest frame rate any player chose.
+- **Network Delay** (default Auto) trades input delay for smoothness on slow connections.
+- **Rollback netcode** is an opt-in test (Settings > Network, off by default). Every player in a match must use the same setting.
+- Live matches, history and replays can be watched on the [spectator site](https://dissidia.schindlershadow.com/watch)
+  (Settings > Network > Spectator Site to opt out or change your name).
+
+Details: [multiplayer.md](psprecomp/games/dissidia/docs/multiplayer.md).
 
 ## Making characters
 
-A character is one folder in `mods/`: its menu pictures, moves and models as files you can read and edit. Added characters only run in
-this native build (on a PSP or in PPSSPP only changes to the game's own characters work).
+A character is one folder in `mods/`: menu pictures, moves and models as files you can read and edit. Added characters run only in
+this native build, not on a PSP or in PPSSPP. Up to 6 characters can be added.
 
-1. **Start in the Move Studio.** Open `studio/index.html`, set the mods folder and your game ISO, then pick **+ New character…**. Give
-   them a name, a series and the retail character they are built on (its skeleton, animations, voice and moves are the starting point).
-2. **Make their moves**: copy moves from any character, place events on the timeline, tune each hit's damage and knock-back, edit the
-   effects, and press **Save**. The **Character** tab sets the name, slot and menu pictures.
-3. **Give them a body and animations** in Blender with the add-on: import the character from its folder, model or retarget, then
-   **Save moves to folder**.
-4. **Play.** Every folder in `mods/` is built in when the game starts, and the new character is on the Quick Battle grid. Delete the
-   folder (or set `"enabled": false` in its `mod.json`) to take them out.
+1. **Create** them in the Move Studio: open `studio/index.html`, set the mods folder and your game ISO, and pick **+ New character…**.
+   Choose a name, a series and the retail character to build on (its skeleton, animations, voice and moves are the start).
+2. **Make moves**: copy moves from any character, place events on the timeline, tune damage and knock-back, edit effects, **Save**.
+   The **Character** tab sets the name, slot and menu pictures.
+3. **Model and animate** in Blender with the add-on: import the character's folder, model or retarget, then **Save moves to folder**.
+4. **Play**: every folder in `mods/` is built in when the game starts, and the character appears on the Quick Battle grid. Delete
+   the folder (or set `"enabled": false` in its `mod.json`) to remove them.
 5. **Share** by zipping the folder. It holds data only, no scripts; anything borrowed from the retail game is read from the other
    player's own disc.
 
-To change one of the game's own characters, pick them in the Studio, edit, and press **Save as mod**. Up to 6 characters can be added.
+To change one of the game's own characters, pick them in the Studio, edit, and press **Save as mod**.
 
-More: [mods/README.md](mods/README.md) (folder layout, command-line tools), [studio/README.md](studio/README.md) (the Move Studio),
-[blender/README.md](blender/README.md) (the Blender add-on), [docs/](psprecomp/games/dissidia/docs/README.md) (roster, formats, events,
-audio, how the build works).
+More: [mods/README.md](mods/README.md) (folder layout, command-line tools), [studio/README.md](studio/README.md),
+[blender/README.md](blender/README.md), and the [technical docs](psprecomp/games/dissidia/docs/README.md) (roster, file formats,
+events, audio, how the build works).
 
 ## Building from source
 
-Most people should use the installer above. To build from a checkout instead (Linux or macOS, about 8 GB of disk), put your game at
+Most people should use the installer. To build from a checkout instead (Linux or macOS, about 8 GB of disk), put your game at
 `~/dissidia/game.iso`, then:
 
 ```bash
@@ -114,17 +124,20 @@ git clone https://github.com/schindlershadow/dissidia ~/dissidia/repo
 ~/dissidia/repo/psprecomp/games/dissidia/tools/install.sh ~/dissidia/game.iso
 ```
 
-It installs the build tools (with `apt` or Homebrew, plus Rust), extracts and decrypts the game and compiles it; if it stops part-way, run
-it again. Play with `~/dissidia/work/play.sh`; update with the same command plus `--update`. Every step and runtime option:
-[native-build.md](psprecomp/games/dissidia/docs/native-build.md). The installer and release pipeline:
-[installer.md](psprecomp/docs/installer.md). Android builds: [android.md](psprecomp/docs/android.md).
+This installs the build tools (`apt` or Homebrew, plus Rust), extracts and decrypts the game and compiles it; if it stops part-way, run
+it again. Play with `~/dissidia/work/play.sh`; update with the same command plus `--update`.
+
+More: [native-build.md](psprecomp/games/dissidia/docs/native-build.md) (every step and runtime option),
+[installer.md](psprecomp/docs/installer.md) (the installer and release pipeline), [android.md](psprecomp/docs/android.md),
+[testing.md](psprecomp/games/dissidia/docs/testing.md) (the test harnesses).
 
 ## About
 
-This started as a fork of [PSPRecomp](https://github.com/wizardengineer/psprecomp) (a static recompiler and runtime for PSP games) and has
-grown into its own project; everything Dissidia-specific lives in `psprecomp/games/dissidia/`. It was developed with heavy use of an AI
-assistant (Claude, by Anthropic), which did most of the reverse engineering and wrote most of the code, under my direction and testing.
-Findings in the docs carry a confidence (confirmed / inferred / medium / low); inferred ones are educated guesses from disassembly.
+This started as a fork of [PSPRecomp](https://github.com/wizardengineer/psprecomp), a static recompiler and runtime for PSP games, and
+has grown into its own project; everything Dissidia-specific lives in `psprecomp/games/dissidia/`. It was developed with heavy use of
+an AI assistant (Claude, by Anthropic), which did most of the reverse engineering and wrote most of the code, under my direction and
+testing. Findings in the docs carry a confidence (confirmed / inferred / medium / low); inferred ones are educated guesses from
+disassembly.
 
 Not in this repository: game data (bring your own disc), texture packs (downloaded by the setup from their authors' releases),
 third-party mod ports and game artwork.
@@ -138,6 +151,7 @@ third-party mod ports and game artwork.
 - [D012FFRT](https://github.com/Niosa/D012FFRT) (Niosa): the community HD texture pack under our upscales.
 - [atracdenc](https://github.com/dcherednik/atracdenc): ATRAC3 encoding for new BGM.
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR): the EASU / RCAS upscale filter (MIT; `psprecomp/runtime/third_party/fsr1`, ported to GLSL in `psp_post.cpp`).
+- [ARM astc-encoder](https://github.com/ARM-software/astc-encoder): ASTC decoding for the phone texture format (Apache-2.0; `psprecomp/runtime/third_party/astcenc`).
 - Fonts: Cinzel and Crimson Text (SIL Open Font License).
 - Everyone in the Dissidia modding community without whom this work could never have happened.
 
