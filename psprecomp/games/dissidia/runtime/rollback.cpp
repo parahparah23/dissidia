@@ -723,7 +723,7 @@ bool g_in_root = false;
 // statistics
 struct Stats {
     uint64_t frames = 0, undo_n = 0, undo_bytes = 0, undo_lines = 0, late = 0, scan_us = 0, scan_n = 0, t_hot = 0, t_act = 0, t_far = 0, t_hash = 0, n_hot = 0, n_act = 0, n_far = 0;   // (t_*: microseconds spent per part, n_*: pages looked at)
-    uint64_t rollbacks = 0, resim_frames = 0, resim_us = 0, restore_us = 0, max_depth = 0, no_rec = 0, resim_nostep = 0;
+    uint64_t rollbacks = 0, resim_frames = 0, resim_us = 0, restore_us = 0, max_depth = 0, no_rec = 0, resim_nostep = 0, nostep_tt_held = 0;
     uint64_t far_barriers = 0, new_hot_active = 0, new_hot_cold = 0, gap_io = 0;   // pages that became hot: in a 64 KB block that already had a hot page / in a block that had none
     uint64_t ge_wait_us = 0, ge_waits = 0, ge_resim_wait_us = 0, ge_resim_waits = 0;
     uint64_t hist[10] = {}, barriers = 0, crossed = 0, resyncs = 0, rs_lines = 0, rs_diff_lines = 0, rs_applied = 0, load_passes = 0, full_resyncs = 0, refused = 0, verify_full_n = 0, verify_full_bad = 0;
@@ -1955,6 +1955,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     }
     const double t0 = now_ms();
     std::vector<uint32_t> old_hash, old_fh; for (size_t i = j; i < recs.size(); i++) { old_hash.push_back(recs[i].hash); old_fh.push_back(g_jm ? recs[i].fh_nf : recs[i].fh_all); }   // (journal: the hash of the state it restores, live lines left out)
+    std::vector<uint32_t> old_clk; for (size_t i = j; i < recs.size(); i++) old_clk.push_back(recs[i].vals.empty() ? 0u : recs[i].vals[0]);   // (13 Dec) battle_clock (state value 0) of each pass as first played: the tag-run no-step check
     pd_forget_from(from);
     const bool verify = force_every() || forced_for != 0xFFFFFFFFu;
     Redo redo; redo.begin(j);   // (what the undo will put back, as it is now)
@@ -2059,7 +2060,17 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         // checks agreed) only a re-simulation of passes that did step when they were first played counts. PSPRECOMP_ROLLBACK_NOSTEP_ANY=1: any unchanged re-simulation, as before.
         static const bool any_old = std::getenv("PSPRECOMP_ROLLBACK_NOSTEP_ANY") != nullptr;
         bool stepped_before = false; for (size_t k = 1; k < old_hash.size(); k++) stepped_before |= old_hash[k] != old_hash[0];
-        if (same && (stepped_before || any_old)) { st.resim_nostep++; static int nl = 0; if (nl++ < 20) std::fprintf(stderr, "[ROLLBACK] RESIM STEPPED NOTHING: frames %u..%u re-simulated (%zu passes), the state hash %08X never changed%s\n", recs[j].frame, recs.back().frame, n, recs[j].hash, g_rb_from_m2 ? " (taken in a loading pass)" : ""); }
+        // (13 Dec, ffa19: 6 false reports in FFA, NETSYNC_RING clean) the hash holds per-machine words (fighterN.lockblk, the camera), so in tag runs it can change in the
+        // original passes while the game held the battle clock (a BREAK freeze): judge tag runs by battle_clock itself. PSPRECOMP_ROLLBACK_NOSTEP_TTHASH_OLD=1: by the hash, as before.
+        static const bool tthash_old = std::getenv("PSPRECOMP_ROLLBACK_NOSTEP_TTHASH_OLD") != nullptr;
+        if (P_tt() && !tthash_old && !any_old) {
+            bool clk_same = true; for (size_t i = j + 1; i < recs.size(); i++) clk_same &= !recs[i].vals.empty() && !recs[j].vals.empty() && recs[i].vals[0] == recs[j].vals[0];
+            bool clk_before = false; for (size_t k = 1; k < old_clk.size(); k++) clk_before |= old_clk[k] != old_clk[0];
+            { bool hs = true; for (size_t i = j + 1; i < recs.size(); i++) hs &= recs[i].hash == recs[j].hash; bool hb = false; for (size_t k = 1; k < old_hash.size(); k++) hb |= old_hash[k] != old_hash[0];
+              if (hs && hb && !(clk_same && clk_before)) { st.nostep_tt_held++; static int nh = 0; if (nh++ < 20) std::fprintf(stderr, "[ROLLBACK] no-step check: frames %u..%u: the state hash never changed and changed when first played, but the battle clock %s (%08X, first played %08X..%08X): not counted\n", recs[j].frame, recs.back().frame, clk_same ? "held in the original passes too" : "stepped", recs[j].vals.empty() ? 0u : recs[j].vals[0], old_clk.front(), old_clk.back()); } }
+            same = clk_same; stepped_before = clk_before;
+        }
+        if (same && (stepped_before || any_old)) { st.resim_nostep++; static int nl = 0; if (nl++ < 20) std::fprintf(stderr, "[ROLLBACK] RESIM STEPPED NOTHING: frames %u..%u re-simulated (%zu passes), the state hash %08X never changed (battle clock %08X, first played %08X..%08X)%s\n", recs[j].frame, recs.back().frame, n, recs[j].hash, recs[j].vals.empty() ? 0u : recs[j].vals[0], old_clk.front(), old_clk.back(), g_rb_from_m2 ? " (taken in a loading pass)" : ""); }
     }
     P_resim_end();
     if (timer_ok) w32(timer_obj + 0x18u, live_dt);   // (the real frame's pacing again)
