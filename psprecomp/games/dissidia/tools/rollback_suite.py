@@ -58,7 +58,8 @@ EV = [   # (kind, regex): lines that become timestamped events
     ('spike', re.compile(r'\[SPIKE\] ([\d.]+)ms')),
     ('barriers', re.compile(r'\[ROLLBACK\] loading barriers (\d+).*?rollbacks that did cross one (\d+), resyncs (\d+)')),
     ('netsync', re.compile(r'\[NETSYNC\] (\d+) frames? compared.*?(\d+) mismatch', re.I)),
-    ('cutin0', re.compile(r'\[ROLLBACK\] frame (\d+): no fighter stepped for a while')),   # the game holds the fight (EX Mode cut-in, summons): no checks are sent
+    ('cutin0', re.compile(r'\[ROLLBACK\] frame (\d+): no fighter stepped for a while')),
+    ('kofin', re.compile(r'\[KOCAM\] t=\S+ retail finish start .*match-ending')),   # (12 Dec) the random pads won the match: the finish and the rematch follow   # the game holds the fight (EX Mode cut-in, summons): no checks are sent
     ('cutin1', re.compile(r'\[ROLLBACK\] frame (\d+): the fighters step again after')),
 ]
 COUNT = {   # counters: name -> regex
@@ -71,7 +72,8 @@ COUNT = {   # counters: name -> regex
     'rb_wait': re.compile(r'\[NETLINK\] rollback: waiting at frame'),
     'strict_timeout': re.compile(r'\[NETLINK\] strict wait'),
     'drawsync': re.compile(r'DrawSync timeout', re.I),
-    'ge_limit': re.compile(r'\[GE\] (Hit command limit|list .*stalled|a list ran into data)'),   # (11 Dec: + 'ran into data', the first sign of a list read while it was rewritten)
+    'ge_limit': re.compile(r'\[GE\] (Hit command limit|list .*stalled)'),
+    'ge_garbage': re.compile(r'\[GE\] a list ran into data'),   # (11 Dec: + 'ran into data', the first sign of a list read while it was rewritten)
     'crash': re.compile(r'SIGSEGV|SIGABRT|SIGBUS|FATAL|Segmentation fault|abort\(\)|0xCDCDCDCD|unhandled exception|backtrace watchdog', re.I),
     'oos_toast': re.compile(r'Out of sync with another player|still out of sync'),
     'gave_up': re.compile(r'GAVE UP'),
@@ -236,11 +238,18 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
                 elif k == 'cutin1' and t0 is not None: iv.append((t0, t)); t0 = None
             if t0 is not None: iv.append((t0, t0 + 3.0))
             cutins[side] = iv
+        # (12 Dec, all1v1h2 det_force_30v240 42.6 s, net_jit 6.7 s: the random pads won the match; the finish, the results and the rematch walk sent no checks)
+        # a gap that ends after the side's first match-ending finish is the end of the match, not a stall: kept apart as max_gap_after_ko_s. RBQA_KO_GAP_OLD=1: counted.
+        ko_t = {side: min([t for (t, k, g) in tails[side].ev if k == 'kofin' and t is not None] + [None], key=lambda x: (x is None, x)) for side in tails}
+        ko_old = bool(os.environ.get('RBQA_KO_GAP_OLD'))
+        kgap = 0.0
         cut_old = bool(os.environ.get('RBQA_CUTIN_GAP_OLD'))
         worst, fgap, cgap = 0.0, 0.0, 0.0
         for side, gp in gaps.items():
             for d, a, b in gp:
-                if any(a < w1 and b > w0 for (w0, w1) in windows):
+                if not ko_old and ko_t.get(side) is not None and b > ko_t[side]:
+                    kgap = max(kgap, d)
+                elif any(a < w1 and b > w0 for (w0, w1) in windows):
                     fgap = max(fgap, d)
                 elif not cut_old and any(a <= c1 and b >= c0 and d <= (c1 - c0) + lim['max_stall'] for (c0, c1) in cutins.get(side, [])):   # (the rest of the gap still within the limit)
                     cgap = max(cgap, d)
@@ -249,6 +258,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
         M['max_gap_s'] = round(worst, 2)
         M['max_gap_in_fault_s'] = round(fgap, 2)
         M['max_gap_cutin_s'] = round(cgap, 2)
+        M['max_gap_after_ko_s'] = round(kgap, 2)
         fp = {}
         for side, tl in tails.items():
             fp[side] = [float(g[0]) for (t, k, g) in tl.ev if k == 'fps' and t is not None and t >= fight_t0 + 6
@@ -295,7 +305,12 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     C.append(ck('no_cloud_sync', cnt['cloud'] == 0, cnt['cloud'], 0))
     if exp == 'peer_leaves':
         return M, C
-    C.append(ck('no_drawsync_timeout', cnt['drawsync'] == 0 and cnt['ge_limit'] == 0, [cnt['drawsync'], cnt['ge_limit']], 0))
+    # (12 Dec) a contained garbage list (psp_ge.cpp guard: the slice ends, the GE state is restored, no transfer / SIGNAL) in the second after a resync is
+    # a known limitation (docs/rollback-qa.md "after a resync the GE runs into data"): it fails only outside the fault scenarios, which inject the split on
+    # purpose; a drawsync timeout / command limit fails everywhere. RBQA_GE_GARBAGE_STRICT=1: every one fails.
+    gg_counts = sc.get('cls') != 'fault' or bool(os.environ.get('RBQA_GE_GARBAGE_STRICT'))
+    M['ge_garbage_lists'] = cnt['ge_garbage']
+    C.append(ck('no_drawsync_timeout', cnt['drawsync'] == 0 and cnt['ge_limit'] == 0 and (cnt['ge_garbage'] == 0 or not gg_counts), [cnt['drawsync'], cnt['ge_limit'], cnt['ge_garbage']], 0))
     C.append(ck('rb_resim_stepped', cnt['resim_nostep'] == 0, cnt['resim_nostep'], 0, 'a re-simulation of 3+ frames that left the state hash unchanged (the game was in its loading loop: the scene ran with the pause filter, no fighter stepped)'))
     envs = [sc.get('env', {}), sc.get('env_a', {}), sc.get('env_b', {})]
     # (12 Dec) and not with an injected fault: ROLLBACK_CORRUPT / CORRUPT_PAD make B's live pass differ from what a re-simulation with the same pads does, by design

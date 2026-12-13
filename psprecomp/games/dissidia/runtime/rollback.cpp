@@ -1285,15 +1285,16 @@ void apply_undo(const Undo& u) {
 // Diagnostic (PSPRECOMP_ROLLBACK_WATCHDOG): a GE list ran into data after a CALL to `t` (psp_ge.cpp g_ge_garbage_probe): how its lines were last written / undone.
 void ge_garbage_probe(uint32_t t) {
     if (g_lcls.empty() || !t) return;
+    const bool around = t & 1u; t &= ~1u;   // (bit 0: the lines around a list's first unknown command, the first unknown at line 4)
     const uint32_t base = (t & 0x07FFFFFFu) & ~(LINE - 1u);
-    std::fprintf(stderr, "[GEPROBE] CALL target %08X at frame %u%s (line: class / last change frame / last undo frame / flags; class p=pass R=re-sim g=gap w=wait l=load d=drawn D=draw task o=other thread/IO T=live task):", t, P_frame(), g_resim_on ? " RESIM" : "");
+    std::fprintf(stderr, around ? "[GEPROBE] lines around the first unknown command, from %08X," : "[GEPROBE] CALL target %08X at frame %u%s (line: class / last change frame / last undo frame / flags; class p=pass R=re-sim g=gap w=wait l=load d=drawn D=draw task o=other thread/IO T=live task):", t, P_frame(), g_resim_on ? " RESIM" : "");
     for (uint32_t k = 0; k < 8; k++) {
         const uint32_t off = base + k * LINE, l = off / LINE; if (off >= OFF_SPAN) break;
         std::fprintf(stderr, " %08X:%c/%u/%u%s%s%s%s%s", 0x08000000u + off, g_lcls[l] ? g_lcls[l] : '?', g_lfr[l], g_lundo[l], g_lsu[l] > g_lsw[l] ? " UNDONE-LAST" : "", eligible(off >> PAGE_SHIFT) ? "" : " NOT-TRACKED", is_foreign(l) ? " foreign" : "", pres_line(l) ? " pres" : "", gelist_line(l) ? " gelist" : "");
     }
     {   // who holds the target address (first 4 probes): every aligned word in user RAM / high RAM / VRAM equal to it, with its line's history
         static int scans = 0;
-        if (scans++ < 4) {
+        if (!around && scans++ < 4) {
             std::fprintf(stderr, "\n[GEPROBE]   words holding %08X:", t);
             int hits = 0; const uint32_t want = t, want2 = t & 0x07FFFFFFu;
             const uint32_t ranges[3][2] = {{0x00800000u, 0x03E00000u}, {0x04000000u, 0x04200000u}, {0x04800000u, 0x08000000u}};

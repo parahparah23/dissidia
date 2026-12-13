@@ -357,12 +357,12 @@ GeListResult ge_process_display_list(
     // at its start. PSPRECOMP_GE_GARBAGE_OLD=1: keep whatever it left.
     static const bool garbage_old = std::getenv("PSPRECOMP_GE_GARBAGE_OLD") != nullptr;
     struct GarbageGuard {
-        GeState snap; int unk = 0; const int* cmds; const bool on;
+        GeState snap; int unk = 0; uint32_t pc0 = 0; const int* cmds; const bool on;   // (pc0: the first unknown command, for g_ge_garbage_probe)
         GarbageGuard(bool o, const int* c) : cmds(c), on(o) { if (on) snap = g_ge_state; }
         ~GarbageGuard() {
             if (!on || unk < 3) return;
             static int n = 0; if (n++ < 20) { extern uint32_t g_ge_cur_list_info[4]; std::fprintf(stderr, "[GE] a list ran into data (%d unknown commands): GE state restored to the start of the slice (uid %u, enqueued at restore epoch %u, now %u%s%s)\n", unk, g_ge_cur_list_info[0], g_ge_cur_list_info[1], g_ge_cur_list_info[2], (g_ge_cur_list_info[3] & 1u) ? ", state-only re-simulated list" : ", live list", (g_ge_cur_list_info[3] & 2u) ? ", a re-simulation is running" : ""); }
-            if (g_ge_garbage_probe && n <= 20) g_ge_garbage_probe(ge_nav_last_call());
+            if (g_ge_garbage_probe && n <= 20) { const uint32_t c = ge_nav_last_call(); if (c) g_ge_garbage_probe(c); if (pc0) g_ge_garbage_probe(((pc0 & ~0x3Fu) - 0x100u) | 1u); }   // (bit 0: around the first unknown command)
             g_ge_state = snap; g_ge_state_gen += 2;
         }
     } garbage_guard(!garbage_old, &cmd_count);
@@ -1255,7 +1255,7 @@ GeListResult ge_process_display_list(
 
         default:
             // Log-once for truly unknown commands
-            if (cmd != 0xFF) garbage_guard.unk++;
+            if (cmd != 0xFF && !garbage_guard.unk++) garbage_guard.pc0 = pc;
             if (garbage_drop && garbage_guard.unk >= 3) {
                 static int ge_n = 0; if (ge_n++ < 50) std::fprintf(stderr, "[GE_GARBAGE_END] list 0x%08X ended at pc 0x%08X: %d unknown commands (cmd 0x%02X data 0x%06X)\n", list_addr, pc, garbage_guard.unk, cmd, data);
                 g_total_lists++;

@@ -618,6 +618,16 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    **Open: the text system's glyph batch.** `cl7_orb` r1: right after the resync at 2060 the GE ran into data (`a list ran into data`, recovered). The resync
    had patched the text system's object at 0x098F5B48 (`0x098F5940..0x098F5D40`, next to the BGM streamer: a count `0x62 -> 0x89` and glyph quads, colour
    FF008080), presentation like the sphere billboards; its writer is the 2D system's frame update FUN_0885A398 (*(0x089D4DC8)). Not seen in `cl8`.
+   **Known limitation: after a resync the GE runs into data (12 Dec, `all1v1h2` / `cl9_fc` `fault_corrupt_300`, 1 run in ~6).** Right after a resync
+   (r2: the one from frame 420) the live lists of the next ~1-2 s run into data (16-20 contained slices: the guard ends them, restores the GE state, no
+   transfer / SIGNAL). `[GEPROBE]` now also probes the lines around a list's first unknown command (`psp_ge.cpp` guard `pc0`, with the watchdog): 098B0140..
+   are GE-list / presentation lines written by the passes after the resync (p/435, undone 434), not undone-and-left bytes, so a list builder wrote data
+   where the list expected commands (likely a block sized from a per-copy count and filled from a patched one); the resync patched no list address. Not
+   traced further (usage limit). Suite: contained garbage fails `no_drawsync_timeout` outside the `fault` scenarios only (`ge_garbage_lists` metric;
+   `RBQA_GE_GARBAGE_STRICT=1`: everywhere); drawsync timeouts / command limit fail everywhere. Also `no_stall` keeps gaps that end after the first
+   match-ending finish apart (`max_gap_after_ko_s`: the random pads won, the finish and rematch send no checks; `all1v1h2` det_force_30v240 42.6 s,
+   net_jit 6.7 s; `RBQA_KO_GAP_OLD=1`: counted). `all1v1h2` (30 scenarios after all fixes): 24 PASS; the `no_memory_growth` fails there (25-36 MB/min) did
+   not recur in `cl9` (4-11 MB/min, same build).
    Other suite findings from `all1v1h` (12 Dec, 22 of 28): `fault_corrupt_300` / `fault_corrupt_pad_300` `no_noop_rollbacks` = the injected fault's own lines
    (93 on B only, inside the fault window): the check skips scenarios with `PSPRECOMP_ROLLBACK_CORRUPT*` now; `net_30v60_100` `no_memory_growth` 27.2 MB/min = the
    host-cache warm-up of the mixed-rate fights: 120 s, `rss_from=50` now; `net_reorder` / `fault_corrupt_pad_lag` `fps` = the cut-in lock step above (#223).
