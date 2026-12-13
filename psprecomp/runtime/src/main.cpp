@@ -84,6 +84,39 @@ extern RECOMP_FUNC void entry(uint8_t* rdram, recomp_context* ctx);
 /// - Event loop runs AFTER module_start returns (module_start spawns threads)
 
 #include "psp_x86_level.h"
+#if defined(__GLIBC__)
+#include <malloc.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+// Fixed mmap threshold (13 Dec, docs/rollback-qa.md "Memory steps"). The GE vertex ring is orphaned with glBufferData at each wrap (~10 times
+// a second at 60 fps) and the NVIDIA driver mallocs a fresh 8.5 MB block each time. glibc's dynamic threshold rises to 8.5 MB at the first
+// free, so from then on those blocks come from a heap arena, and freed ones are held there: the process grew ~14 MB/min with 26-33 MB
+// steps that failed the rollback suite's no_memory_growth (soak1 14.5 MB/min; soak4 with the threshold fixed at 4 MB: 4.6 MB/min).
+// A fixed threshold keeps every block of 4 MB or more in its own mapping, given back at free. PSPRECOMP_MALLOC_THRESHOLD_OLD = glibc's
+// dynamic threshold. PSPRECOMP_MALLOC_SELFTEST=1: frees one 8.5 MB block (raising a dynamic threshold), then makes and frees two more
+// and logs the bytes the arenas hold free (tagteam_test.py malloc_threshold).
+static void psp_malloc_threshold_init() {
+    const bool old = std::getenv("PSPRECOMP_MALLOC_THRESHOLD_OLD") != nullptr;
+    if (!old) mallopt(M_MMAP_THRESHOLD, 4 << 20);
+    std::fprintf(stderr, "[MEM] malloc mmap threshold %s\n", old ? "dynamic (glibc default, MALLOC_THRESHOLD_OLD)" : "fixed at 4 MB");
+    const char* st = std::getenv("PSPRECOMP_MALLOC_SELFTEST");
+    if (!(st && st[0] == '1')) return;
+    const size_t n = 8704u * 1024u;
+    void* p = std::malloc(n);
+    if (p) { std::memset(p, 1, n); std::free(p); }
+    void* a = std::malloc(n); void* b = std::malloc(n);
+    void* pin = std::malloc(4096);   // a later small block above them, as the render thread's other allocations are: the heap top cannot be trimmed back past it
+    if (a) std::memset(a, 1, n);
+    if (b) std::memset(b, 1, n);
+    const size_t before = mallinfo2().fordblks;
+    std::free(a); std::free(b);
+    const size_t held = mallinfo2().fordblks - before;
+    std::free(pin);
+    std::fprintf(stderr, "[MALLOC_SELFTEST] two freed 8704 KB blocks: %zu KB held free in the arenas (%s; blocks %p %p %p, pin %p)\n", held / 1024,
+                 held >= n ? "kept by the process" : "given back", p, a, b, pin);
+}
+#endif
 #ifdef __ANDROID__
 #include <android/log.h>
 #include <unistd.h>
@@ -110,6 +143,9 @@ int main(int argc, char* argv[]) {
     psp_try_exec_v3(argv);
 #endif
     psp_startup_mark("main() entered");
+#if defined(__GLIBC__)
+    psp_malloc_threshold_init();
+#endif
     SDL_SetMainReady();
 #ifdef __ANDROID__
     psp_android_init();

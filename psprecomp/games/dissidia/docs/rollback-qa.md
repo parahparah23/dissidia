@@ -534,6 +534,17 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   mostly freed at the KO, ~15 MB kept per fight (post-KO lows 416 -> 433 MB). A live-bytes tracer (`rbqa1211/scripts/livealloc.so`: live bytes per
   call site of every malloc block >= `LIVE_MIN`, dumped every `LIVE_DUMP` s) shows the heap blocks of 4 KB or more flat (~270 MB in a fight, 126 MB
   after the KO) while the process grew 421 -> 584 MB: not malloc. `soak_rematch` (30 min of fights in one process) reads the post-KO lows over ~9 fights.
+- **Memory steps: the driver's orphaned vertex ring, held by glibc (fixed).** `bigalloc.so` with `BIGALLOC_MB=8` (soak3): an 8.5 MB malloc ~10 times a
+  second on the render thread, from the NVIDIA driver under `flush_batch()`'s `glBufferData` (the GE vertex ring orphaned at each wrap). glibc's dynamic
+  mmap threshold rises to 8.5 MB at the first free, so later blocks come from a heap arena and freed ones are held there (the 26 / 33 MB steps are 3-4 of
+  them; livealloc missed them because they are freed). soak4 with `GLIBC_TUNABLES=glibc.malloc.mmap_threshold=4194304`: 14.5 -> 4.6 MB/min on B,
+  13.8 -> 3.1 on A, `no_memory_growth` passes, render list +0.3 ms. The runtime now fixes the threshold at 4 MB at start-up on glibc
+  (`runtime/src/main.cpp`; `PSPRECOMP_MALLOC_THRESHOLD_OLD` = dynamic); check `tagteam_test.py malloc_threshold` (`PSPRECOMP_MALLOC_SELFTEST=1`: two freed
+  8.5 MB blocks under a pinned heap top must not be held; the opt-out holds 17 MB). Smaller steps at fight starts remain (+17-36 MB, freed at the KO).
+- **Desktop 60 fps fails are OpenGL.** Suite runs on the desktop are offscreen, SDL's offscreen driver has no Vulkan window, so the game falls back to GL on
+  the 7900 GRE; there the render thread takes 10-15 ms a frame with rollback on or off (lock-step `mode_rb0_0` 12.5 ms; host GTX 1660 ~3 ms), and a 60 fps
+  copy runs ~50 fps (`det_force_30v60`, `net_30v60_100` fail `fps` alone too, `desk_fps1`). Run the 60 fps scenarios on this host. The `[PERF]` GPU clock
+  read the idle iGPU (fixed 1ac789fd: the card with the most VRAM).
 - **Host load invalidates results.** 6 game pairs at once on this host gave copies a median of 4 fps (GPU contention on the GTX 1660) and failures that are
   not real; keep it to about 4 pairs. Long lists run on the desktop (`rbqa1211/scripts/desk1v1.sh`: `tt_remote` prepares `~/dissidia/reg_remote` there,
   results rsync back to `rbqa1211/<run>`).
