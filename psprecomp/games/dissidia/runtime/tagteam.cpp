@@ -3776,14 +3776,14 @@ bool kofskip_phase4() {
     return !old && g_bs && rd(g_bs + 72u) == 4u && dissidia_battle_age() - g_kofskip_age < 4.f && ffa_held_ko_only();
 }
 float g_exbdbg_since = -2.f; int g_exbdbg_why = 0;
-bool exb_busy() {
-    if (exb_running()) { g_exbdbg_why = 1; return true; }
-    if (finish_busy()) { g_exbdbg_why = 2; return true; }
-    g_exbdbg_why = 0;
-    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOEXBBUSY") != nullptr; if (off || !g_bs) return false;
-    static uint32_t gen = ~0u; static float since = -1.f;
-    const float age = dissidia_battle_age();
-    if (gen != g_battle_gen) { gen = g_battle_gen; since = -1.f; }
+// The "about to burst" part's timer: 13 Dec (ffa22 r8, F4 'extras' split at frame 13337): it was a function static, set by whichever call came first and never
+// part of the rollback state. An extra's burst chance flag stayed up after its burst (414.8 s); the timer's 660-tick cap ran out 14 ticks apart on the two
+// copies (A had re-simulated across that moment), so the [KOFIX] safety net booked a KO'd extra 7 frames apart and the extras split. Now the timer is advanced
+// once per simulated frame (exbb_frame_update, the KO-flow gate in tt_frame) and saved with the tag rollback state; exb_busy() only reads it.
+// PSPRECOMP_TAGTEAM_EXBSINCE_OLD=1: the old function static.
+float g_exbb_since = -1.f; uint32_t g_exbb_gen = ~0u;
+static const bool g_exbb_old = std::getenv("PSPRECOMP_TAGTEAM_EXBSINCE_OLD") != nullptr;
+static bool exbb_pre(float age) {
     bool pre = false;
     if (const char* fk = std::getenv("PSPRECOMP_TAGTEAM_EXBFAKE")) { float f0 = 0, f1 = 0; if (std::sscanf(fk, "%f:%f", &f0, &f1) == 2 && age >= f0 * 60.f && age < f1 * 60.f) { pre = true; static bool lg = false; if (!lg && g_log) { lg = true; std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst window (debug EXBFAKE) on\n", age / 60.0f); } } }   // debug: "<from s>:<to s>" = the chance / start window is on (tests the gates)
     auto chk = [&](uint32_t a) {
@@ -3798,11 +3798,53 @@ bool exb_busy() {
     // for the whole 660-tick wait (RP6 26 Nov, FFA: ~23 s instead of ~9 s). PSPRECOMP_TAGTEAM_EXBKOCHANCE_OLD=1: old.
     static const bool koold = std::getenv("PSPRECOMP_TAGTEAM_EXBKOCHANCE_OLD") != nullptr;
     if (pre && !koold && g_bs && rd(g_bs + 72u) == 4u && !std::getenv("PSPRECOMP_TAGTEAM_EXBFAKE")) pre = false;
+    return pre;
+}
+static void exbb_cap_log(float since, float age) {   // (check mp_rb_exbb_since) once per timer start: the burst-chance hold ran out
+    static float last = -2.f; if (since == last) return; last = since;
+    static int n = 0; if (n++ < 40) std::fprintf(stderr, "[EXBB] t=%.2fs the burst-chance hold ran out (timer from %.2fs, %s)\n", age / 60.0f, since / 60.0f, dissidia_rb_resim_active() ? "re-simulated" : "live");
+}
+void exbb_frame_update() {
+    if (g_exbb_old || !g_bs || std::getenv("PSPRECOMP_TAGTEAM_NOEXBBUSY")) return;
+    if (g_exbb_gen != g_battle_gen) { g_exbb_gen = g_battle_gen; g_exbb_since = -1.f; }
+    if (exb_running() || finish_busy()) return;   // (as the old timer: a running burst / finish left it as it was)
+    const float age = dissidia_battle_age();
+    const float was = g_exbb_since;
+    if (!exbb_pre(age)) g_exbb_since = -1.f; else if (g_exbb_since < 0.f) g_exbb_since = age;
+    // diagnostic PSPRECOMP_TAGTEAM_EXBB_LOG=1 (F4, ffa22 r8: the copies' timers started 14 ticks apart): every change of the timer with each fighter's inputs
+    static const bool lg = std::getenv("PSPRECOMP_TAGTEAM_EXBB_LOG") != nullptr;
+    if (lg && was != g_exbb_since) {
+        std::string in; char b[96];
+        auto add = [&](uint32_t a) { if (!ok(a, 0x12D0)) return; std::snprintf(b, sizeof b, " %08X(al %d f %02X o %d s %u)", a, alive(a) ? 1 : 0, g_ram[(a + 0x5B2u) & 0x07FFFFFFu], rd(a + 0x784u) == a ? 1 : 0, rd(a + 0x788u)); in += b; };
+        for (uint32_t k = 0; k < 2; k++) add(srd(g_bs + 56u + 4u * k));
+        for (int i = 0; i < g_nextra; i++) if (g_extra[i].started) add(g_extra[i].actor);
+        static int n = 0; if (n++ < 400) std::fprintf(stderr, "[EXBB] t=%.2fs frame %u%s: timer %.2f -> %.2f | bs72 %u |%s\n", age / 60.0f, dissidia_ttnet_frame(), dissidia_rb_resim_active() ? " resim" : "", was / 60.0f, g_exbb_since / 60.0f, rd(g_bs + 72u), in.c_str());
+    }
+}
+bool exb_busy() {
+    if (exb_running()) { g_exbdbg_why = 1; return true; }
+    if (finish_busy()) { g_exbdbg_why = 2; return true; }
+    g_exbdbg_why = 0;
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOEXBBUSY") != nullptr; if (off || !g_bs) return false;
+    static const float kExbBusyMax = 660.f;   // ticks: longer than the CPU chance's own safety cut (600)
+    const float age = dissidia_battle_age();
+    if (!g_exbb_old) {
+        if (!exbb_pre(age)) return false;
+        g_exbdbg_since = g_exbb_since; g_exbdbg_why = 3;
+        if (g_exbb_gen != g_battle_gen || g_exbb_since < 0.f) return true;   // (this frame's update has not run yet: the chance has just come up)
+        const bool b = age - g_exbb_since < kExbBusyMax;
+        if (!b) exbb_cap_log(g_exbb_since, age);
+        return b;
+    }
+    static uint32_t gen = ~0u; static float since = -1.f;
+    if (gen != g_battle_gen) { gen = g_battle_gen; since = -1.f; }
+    const bool pre = exbb_pre(age);
     if (!pre) { since = -1.f; return false; }
     if (since < 0.f) since = age;
     g_exbdbg_since = since; g_exbdbg_why = 3;
-    static const float kExbBusyMax = 660.f;   // ticks: longer than the CPU chance's own safety cut (600)
-    return age - since < kExbBusyMax;
+    const bool b = age - since < kExbBusyMax;
+    if (!b) exbb_cap_log(since, age);
+    return b;
 }
 // The EX Burst rule of the tag battle: "freeze" (default: the fighters outside the burst are held under the stage until it ends, as
 // retail hides them) or "fight" (they play on, on the stage). A battle-wide rule: in a lock-step battle every machine must use the
@@ -17042,7 +17084,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         // re-simulation never replays: re-simulated across a KO, the retail finish was taken back at another moment and both fighters went into the finish
         // state, VERIFY 3 Dec). Lock step keeps the old every-frame call. PSPRECOMP_TTRB_KO_EVERYFRAME=1: old with rollback too.
         static const bool every = tt_getenv_("PSPRECOMP_TTRB_KO_EVERYFRAME") != nullptr;
-        if (every || !dissidia_ttrb_mode() || dissidia_fight_logic_frame() || dissidia_rb_resim_active()) { { TtStep s_("tf:ko_watch"); ko_watch(); } ko_oneround(); }
+        if (every || !dissidia_ttrb_mode() || dissidia_fight_logic_frame() || dissidia_rb_resim_active()) { exbb_frame_update(); { TtStep s_("tf:ko_watch"); ko_watch(); } ko_oneround(); }
     }
     if (g_log && tt_getenv_("PSPRECOMP_TAGTEAM_HUDWATCH")) { TtStep s_("tf:hud_watch"); hud_watch(); }
     if (!g_swap_req) return;
@@ -17385,6 +17427,7 @@ template <class S> void all(S& z) {
     z.pod(g_called); z.pod(g_brv_prev); z.pod(g_brv_booked);
     z.pod(g_tds_gen); z.pod(g_tds_prev); z.pod(g_tds_last);
     z.pod(g_k1_since_dead); z.pod(g_k1_prev_bs); z.pod(g_k1_handled); z.pod(g_k1_lastStock); z.pod(g_k1_fin_gen); z.pod(g_k1_fin_since); z.map(g_k1_kf_since); z.map(g_k1_mk_since); z.pod(g_k1_kf_gen); z.pod(g_k1_mk_gen);
+    z.pod(g_exbb_since); z.pod(g_exbb_gen);   // (exb_busy's chance timer, 13 Dec F4)
     z.pod(g_kw_prev); z.pod(g_kw_prev_rev); z.pod(g_kw_snap); z.pod(g_kw_prev_bs); z.pod(g_kw_pend_T);
     z.map(g_oobt_since); z.pod(g_oobt_gen); z.pod(g_oobt_tested); z.pod(g_oobt_next_chk);
     z.pod(g_exs_gen); z.pod(g_exs_lastph); z.pod(g_exs_until); z.map(g_exs_since);

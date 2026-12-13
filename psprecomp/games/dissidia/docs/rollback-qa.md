@@ -918,5 +918,20 @@ Fix: a re-simulated pass is never drawn-only (both the drawn-only gate and the h
 `PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD=1`. Check `mp_rb_resync_camshown` (forced resync `PSPRECOMP_ROLLBACK_RESYNC_AT=700` plus test aid `PSPRECOMP_ROLLBACK_TEST_NOLEARN=1` on B (on the Pixel every by-design learning was postponed while split, so the line was never learned and the resync patched it); `ROLLBACK_CORRUPT` moves
 nothing in a tag battle, its fighter pointer `0x089D6A10` is empty there).
 
+Checks on the host (a869b6d9 + the fps fix): `mp_rb_loadresim_l30` PASS, with `PSPRECOMP_L30_RESIM_DRAWN_OLD=1` FAIL ("RESIM STEPPED NOTHING: frames 600..607",
+57 mismatched frames, the Pixel's symptom). It needs both copies above 30 fps: in a tag battle one 30 fps player runs everyone at 30 (the mixed-rate rule is 1-on-1
+only), so with A at 30 the first version never had 30 Hz logic on. `mp_rb_resync_camshown` PASS, with `PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD=1` FAIL (B's own byte
+patched 1 -> 0).
+
+**F4 in ffa22 (12 forced runs with the allocation log):** one 'extras' split (r8, frames 13337-13339, repaired by B's resync, 0 mismatched at the end). Not an
+address split: the allocation sequences of both copies are identical through the fight. The [KOFIX] safety net booked a KO'd extra (HP 0, still acting) 14 ticks
+earlier on B (426.73 s) than on A (426.97 s). Its timer starts when `exb_busy()` turns false; an extra's burst chance (414.80 s) kept `exb_busy()` true until its
+660-tick cap, and the copies' cap timers started at 414.73 s (B) and 414.97 s (A). That timer was a function static outside the rollback state; it is now
+advanced once per simulated frame and saved with the tag state (opt-out `PSPRECOMP_TAGTEAM_EXBSINCE_OLD=1`). Not proven as the cause: `exb_busy()` runs every
+simulated frame, so a forced-rollback run with a fake chance window (EXBFAKE 20:40) gave the same timer on both copies with the old code too; one of the chance
+inputs (+0x5B2 bit 0x10, the EX state at +0x784, an extra's started flag, bs+72) most likely differed for a few frames. Diagnostic
+`PSPRECOMP_TAGTEAM_EXBB_LOG=1` logs every timer change with each fighter's inputs, for the next forced batch. The other 11 runs: KOFIX at the same tick on both
+copies; 4 failed only on the F5 GE-garbage count, 1 on a lobby walk timeout.
+
 **F11, RP6 menu text missing after the Pixel forfeited** (phase 3 -> 8 without a result screen): open. Menu strings are sceFont text objects from
 `FUN_0887D868` and the node ring at 0x08BFCC0C; leads: the forfeit teardown leaves battle text objects referenced, or rollbacks leak text-object lines.

@@ -1746,13 +1746,14 @@ def check_mp_rb_loadresim_l30(a, out):
     """13 Dec (RP6 vs Pixel FFA F9: the Pixel, 30 Hz logic at 240 fps, "RESIM STEPPED NOTHING: frames 505..512", then 40+ resyncs and heavy lag): a rollback taken
     in the loading loop on a drawn-only displayed frame re-simulated every pass as drawn-only (the scene-list hook turned the playing filter (1, 1) into (4, 4); its
     30 Hz gate had no re-simulation exemption, unlike the global step / slow-motion / UI gates). mp_rb_loadresim_tt stalls B, so the 30 fps copy A waits, where
-    30 Hz logic is off. Here A stalls 4 s at lock-step frame 600 (PSPRECOMP_TTRB_TEST_STALL, A only), B runs at 240 fps (30 Hz logic) and takes its loading-loop
+    30 Hz logic is off. Here A (120 fps) stalls 4 s at lock-step frame 600 (PSPRECOMP_TTRB_TEST_STALL, A only), B runs at 240 fps (30 Hz logic; a tag battle with
+    a 30 fps player runs everyone at 30, so A must be above 30 too) and takes its loading-loop
     rollbacks on drawn-only frames only (test aid PSPRECOMP_ROLLBACK_TEST_M2_DRAWN=1, B only). Passes when B took such a rollback, no re-simulation stepped
     nothing and NETSYNC has 0 mismatches on both copies. PSPRECOMP_L30_RESIM_DRAWN_OLD=1 (--env) makes it fail (RESIM STEPPED NOTHING on B)."""
     v = Verdict()
     env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'ffa', '--net', 'lan',
-           '--slow', 'none', '--kolist', 'none', '--secs', '70', '--walk', a.walk, '--fps-b', '240', '--env', ' '.join(env), '--env-a', 'PSPRECOMP_TTRB_TEST_STALL=600:4000',
+           '--slow', 'none', '--kolist', 'none', '--secs', '70', '--walk', a.walk, '--fps-a', '120', '--fps-b', '240', '--env', ' '.join(env), '--env-a', 'PSPRECOMP_TTRB_TEST_STALL=600:4000',
            '--env-b', 'PSPRECOMP_ROLLBACK_TEST_M2_DRAWN=1']
     r = subprocess.run(cmd, capture_output=True, text=True)
     v.check(r.returncode == 0, 'mp_diverge rc %d (NETSYNC clean)' % r.returncode)
@@ -1760,6 +1761,7 @@ def check_mp_rb_loadresim_l30(a, out):
     v.check(any('[TTRB] test: stall of' in l for l in la), 'copy A: the test stall ran')
     tk = [l for l in lb if 'test: M2_DRAWN: loading-loop rollback' in l]
     v.check(bool(tk), 'copy B: a loading-loop rollback was taken on a drawn-only frame (%s)' % (tk[0][:100] if tk else 'none'))
+    v.check(any(re.search(r'pass bits (2|3)\b', l) for l in tk), 'copy B: 30 Hz logic was on at that take (pass bits 2 or 3)')
     for side, lines in (('A', la), ('B', lb)):
         ns = [l for l in lines if 'RESIM STEPPED NOTHING' in l]
         v.check(not ns, 'copy %s: %d re-simulations stepped nothing (%s)' % (side, len(ns), ns[0][:100] if ns else 'none'))
