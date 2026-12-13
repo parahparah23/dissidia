@@ -878,3 +878,25 @@ Not yet run: real devices (Deck / RP6 were claimed by other sessions; `rollback_
 - ffa18 (NETSYNC_WIDE) was invalid: WIDE compares each machine's own `fighter0.lockblk`, so every FFA run reports a split at frame 0. Use `PSPRECOMP_NETSYNC_RING` for FFA.
 - deskffa5 failed in the lobby: UDP 48960 was taken on the desktop at the time.
 - `PSPRECOMP_NETLINK_TEST_HPFLOOR=1` (c32b8bc2) heals a slot fighter below half HP, so long memory runs are not ended by a real KO. The game has no time limit; RP6 run2 ended on a real KO from the harness's hits.
+
+### 13 Dec: FFA F8 (camera frozen in the sky, dark sky) root cause and fix
+RP6 (Kain) vs Pixel (mobile) FFA, tag rollback on. Kain's attack broke the CPU extra Kuja (BRV 3 -> 0 at 49.30 s) and its HP hit KO'd him one tick later.
+On both copies the camera manager's on byte `*0x08B3D6B8 +0x8BC` went 1 -> 0 at that kill and stayed 0 for the rest of the battle (RETDUMP at 46.37 / 49.33 / 120.5 s,
+memory dump of the broken game in `~/dissidia/rbqa1211/ffacam`). With it at 0, `FUN_08B3CA24` (the manager's per-frame update) returns at once: no camera controller
+is stepped, so every camera stays where it was (Kain's in the sky at y 45).
+
+Who writes it: a fighter's damage handler runs a break hit stop (three 24-byte records at handler +680, stepped by `FUN_08ADFD84` from `FUN_08AE09C4`, busy test
+`FUN_08ADFDDC`, early end `FUN_08ADFD3C`). Its state 1 (`FUN_08ADF614`) switches the manager off, clears `*(0x089D69F8)+89`, darkens the stage (`FUN_088A28E8(1,1)`)
+and sets slow-motion channel 3 to 0; state 3 (`FUN_08ADF81C`) undoes all of it. The runtime steps an extra's handler copy from the extras loop in the
+`FUN_08AFD424` hook, behind an `alive()` gate: once the extra was KO'd the handler was no longer stepped and state 3 never ran (the dark sky is the
+`FUN_088A28E8(1,1)` part; SLOWWATCH released channel 3 at 54.4 s but not the rest). The Pixel's later report (camera broken on both devices after an extra's
+EX Burst) is the same thing: at 120.5 s another extra was broken and KO'd by one attack. The kill camera, cam_snap / cam_restore and the re-aim at the killer
+were not involved (an offline repro of those alone never froze).
+
+Fix: a KO'd extra whose break records are busy has its hit stop ended at once through retail's own path (`FUN_08ADFD3C`, then `FUN_08ADFD84` until idle; no BRV
+refill). Battle state only. Opt-out `PSPRECOMP_TAGTEAM_BRKSTOP_DEAD_OLD=1`. Check `sp_brkstop_dead` (test aid `PSPRECOMP_TAGTEAM_TEST_BRKKO=1`: from 8 s the extras'
+BRV is held at 1, the first extra caught in its hit stop is KO'd there; the check wants `+0x8BC == 1` 2 s later).
+
+Side findings: `exb_busy()` treats the burst-chance bit (`+0x5B2 & 0x10`) on any fighter as a burst about to start, so the log said "KO inside an EX Burst" with no
+burst running (harmless here: the kill camera started in the same tick). ffa21 (8 forced FFA runs with an allocation log): 0 NETSYNC mismatches in all 8 and no
+F4 address split, so F4 has had no data since the F3 fix.

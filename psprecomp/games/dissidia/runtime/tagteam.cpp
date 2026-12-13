@@ -893,6 +893,13 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t size = static_cast<uint32_t>(ctx->r[5]), heap = static_cast<uint32_t>(ctx->r[4]), ra = static_cast<uint32_t>(ctx->r[31]);
     g_orig_alloc(rdram, ctx);
     if (g_in_load && std::getenv("PSPRECOMP_TAGTEAM_LOADHEAPLOG")) std::fprintf(stderr, "[LOADHEAP] heap %08X size %u -> %08X (ra %08X)\n", heap, size, static_cast<uint32_t>(ctx->r[2]), ra);
+    {   // diagnostic PSPRECOMP_TAGTEAM_HEAPLOG=<lo>-<hi> (hex, 13 Dec, FFA F4: the 4th CPU spawned 0x60 higher on one copy): every allocation whose block lands in [lo, hi),
+        // with the lock-step frame and whether a rollback re-simulation made it, so two copies' logs can be diffed for the first allocation that differs
+        static uint32_t lo = 0, hi = 0; static bool init = false;
+        if (!init) { init = true; if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_HEAPLOG")) { char* q = nullptr; lo = static_cast<uint32_t>(std::strtoul(e, &q, 16)); if (q && *q == '-') hi = static_cast<uint32_t>(std::strtoul(q + 1, nullptr, 16)); } }
+        const uint32_t p = static_cast<uint32_t>(ctx->r[2]);
+        if (hi && p >= lo && p < hi) { static int n = 0; if (n++ < 200000) std::fprintf(stderr, "[HEAPLOG] f %u%s heap %08X size %X -> %08X ra %08X\n", dissidia_ttnet_frame(), dissidia_rb_resim_active() ? " resim" : "", heap, size, p, ra); }
+    }
     {   // A fighter's actor block (0x12D0 bytes) starts zeroed on every machine: the constructor leaves unused words / padding alone, so a machine whose heap held
         // other data there (a pack's files loaded online, an earlier battle) compared different from one with a fresh heap, from NETSYNC frame 0 (Deck vs desktop /
         // phones, 28 Nov: 32 fields, all inside the fighter struct, fighter0.script F100FFFF vs 0000FFFF = stale motion data in a padding halfword).
@@ -13366,6 +13373,33 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
     for (int i = 0; i < g_nextra; i++) {
         Extra& e = g_extra[i];
         static const bool hpm = std::getenv("PSPRECOMP_TAGTEAM_HPMATRIX") != nullptr;   // the matrix harness uses the down list for AI gating
+        // 13 Dec (RP6 FFA, F8: "my camera became detached ... stuck in the sky", "the sky is now also perma dark"): a hit that BREAKS an extra starts its damage handler's break
+        // hit stop (records at handler +680, stepped by FUN_08ADFD84 from FUN_08AE09C4). Its state 1 (FUN_08ADF614) switches the camera manager off (*0x08B3D6B8 +0x8BC = 0),
+        // clears *(0x089D69F8)+89, darkens the stage (FUN_088A28E8(1,1)) and sets slow-motion channel 3 to 0; state 3 (FUN_08ADF81C) undoes it. When the same attack's HP hit
+        // then KOs the extra, the alive() gate below stopped calling its handler, so state 3 never ran: no camera update for the rest of the battle (every controller frozen)
+        // and a dark sky. A KO'd extra's busy break hit stop is now ended at once through retail's own end path (FUN_08ADFD3C, then the records step to idle; no BRV refill). Battle state only (lock-step / rollback
+        // safe). PSPRECOMP_TAGTEAM_BRKSTOP_DEAD_OLD=1: old (left as it was).
+        if (g_log && mode == 8 && std::getenv("PSPRECOMP_TAGTEAM_TEST_BRKKO")) {   // test aid (check_brkstop_dead): from 8 s the extras' BRV is held at 1 (the next hit breaks them); the first extra caught in its break hit stop (records busy, camera manager off) is KO'd there (HP 0), like the RP6 Jump hit; 2 s later the manager's on byte is logged
+            static uint32_t done_gen = ~0u; static float rep_at = -1.f; const uint32_t mgr = rd(0x08B3D6B8u);
+            if (done_gen != g_battle_gen && e.started && e.slot_actor == slot && ok(e.actor, 0x12D0) && alive(e.actor) && dissidia_battle_age() >= 480.f) { const uint32_t sb = rd(e.actor + 0x52Cu); if (ok(sb, 0x40) && (rd(sb + 0x14u) & 0xFFFFu) > 1u) wr(sb + 0x14u, (rd(sb + 0x14u) & 0xFFFF0000u) | 1u); }   // from 8 s: BRV 1, the next hit breaks it
+            if (done_gen != g_battle_gen && e.started && e.slot_actor == slot && ok(e.actor, 0x12D0) && alive(e.actor) && afd_h_of[i] && afd_h_sz[i] >= 0x300u && afd_mod_src[i] == m && ok(mgr, 0x900) && g_ram[(mgr + 0x8BCu) & 0x07FFFFFFu] == 0) {
+                const uint32_t sp1 = static_cast<uint32_t>(ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp1 - 0x100u); const bool busy = call(0x08ADFDDCu, afd_h_of[i] + 680u) == 1u; g_ctx->r[29] = static_cast<int32_t>(sp1);
+                const uint32_t st = rd(e.actor + 0x52Cu);
+                if (busy && ok(st, 0x40)) { done_gen = g_battle_gen; wr(st + 0xCu, rd(st + 0x8u)); rep_at = dissidia_battle_age() + 120.f; std::fprintf(stderr, "[BRKKO] t=%.2fs test: extra %s %08X KO'd inside its break hit stop (camera manager off)\n", dissidia_battle_age() / 60.0f, role_of(e.actor), e.actor); }
+            }
+            if (rep_at >= 0.f && dissidia_battle_age() >= rep_at && ok(mgr, 0x900)) { rep_at = -1.f; std::fprintf(stderr, "[BRKKO] t=%.2fs 2 s after the KO: camera manager on %u\n", dissidia_battle_age() / 60.0f, static_cast<unsigned>(g_ram[(mgr + 0x8BCu) & 0x07FFFFFFu])); }
+        }
+        if (mode == 8 && e.started && e.slot_actor == slot && ok(e.actor, 0x12D0) && !(hpm ? hp_pos(e.actor) : alive(e.actor)) && !std::getenv("PSPRECOMP_TAGTEAM_BRKSTOP_DEAD_OLD")
+            && afd_h_of[i] && afd_h_sz[i] >= 0x300u && afd_mod_src[i] == m && ok(afd_h_of[i] + 680u, 72)) {
+            const uint32_t rec = afd_h_of[i] + 680u;
+            const uint32_t sp0 = static_cast<uint32_t>(ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
+            if (call(0x08ADFDDCu, rec) == 1u) {   // the KO ends the break: retail's own early end (FUN_08ADFD3C: timers 0, +20 = 1), then the records step to idle (state 3 = FUN_08ADF81C's unfreeze)
+                call(0x08ADFD3Cu, rec);
+                for (int k = 0; k < 4 && call(0x08ADFDDCu, rec) == 1u; k++) call(0x08ADFD84u, rec);
+                static int said = 0; if (g_log && said++ < 20) std::fprintf(stderr, "[BRKSTOP] t=%.2fs KO'd extra %s %08X: its break hit stop ended (records %u %u %u, camera manager on %u)\n", dissidia_battle_age() / 60.0f, role_of(e.actor), e.actor, rd(rec + 8u), rd(rec + 32u), rd(rec + 56u), ok(rd(0x08B3D6B8u), 0x900) ? static_cast<unsigned>(g_ram[(rd(0x08B3D6B8u) + 0x8BCu) & 0x07FFFFFFu]) : 9u);
+            }
+            g_ctx->r[29] = static_cast<int32_t>(sp0);
+        }
         if (!e.started || e.slot_actor != slot || !ok(e.actor, 0x12D0) || !(hpm ? hp_pos(e.actor) : alive(e.actor))) continue;
         if (mode == 9) {   // experiment: the extra's own combat module (actor+0x1C8, built by its constructor) is walked like a slot's, every frame
             const uint32_t own = rd(e.actor + 0x1C8u);
