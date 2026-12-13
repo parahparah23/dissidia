@@ -567,6 +567,20 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   and no word of them parted; the hit table (`g_hits`, `g_hframe`, `g_exb_lasthit`, `g_chase_int`) is in the ttser save. Open: the writer and pass type of
   bit 0x1000 on each copy (`ffa9`: `TTRB_TRACEW` of every extra's +0x380 and AiPad words, `MEM_WATCH_MASK=00001000`, `HITREGLOG` / `HITFLAGS`).
   Candidates: the brain tick gate (`phase == 3 || kofskip_phase4()`, `slot_comes_back`; `g_rebuild`, `g_banter_q` not in ttser) and live-only frame-end steps.
+- **F7: the battle freezes after a CPU tag-in (open).** deskffa1 r2 (t=53.5 s) and deskffa3 r0 (t=41.4 s), 2 of 12 forced desktop runs, none of ~24 host
+  runs: right after a CPU fighter falls and its tag-in comes in (`[CPUTAG] ... fell: its tag-in CLOUD comes in`; in deskffa3 r0 both CPU extras were
+  down at once), the battle clock (`*0x089D6A10 + 96`) stops for good. The game keeps running (brain ticks, lock cycles, streamed reads, the tag-in's
+  scripts 240 -> 102 -> 1), both copies stay in sync (0 mismatched frames), no damage lands and the fight never ends; the rollback holds every
+  prediction from then on (`entrance-io`: 24 battle-seconds after the entrance's last file read, which never pass). Next: the battle phase word
+  (`+72`) and the tag-in state at the freeze.
+- **Battle clock one step apart under heavy diagnostics (ffa9 r2 / r3).** With `PSPRECOMP_MEM_WATCH` (a compare on every dispatch) the forced runs split
+  at frames 486 and 891 on `battle_clock` 2.0 apart (one copy one clock step ahead), with every fighter field after it. Not seen without the write
+  watch; a timing-sensitive split under load. Kept in mind, not counted as an issue yet.
+- **Memory, item 12 (continued).** With the malloc fix the in-fight growth is the rollback shadow's first touch (128 MB calloc, freed at the KO; soak5),
+  but the 30-minute soaks still rise ~3 MB/min outside malloc (rematch3: anon 332 -> 375 MB in 12 min with malloc in use / held free flat).
+  rematch4 (`smaps_sampler.py`): ~30 MB in 10.7 min per copy, most of it in anonymous mappings that grow by gigabytes of address space (2.5 -> 8.2 GB in
+  4 min, then new ones) with ~2 MB resident per GB; malloc's mmapped total is flat, so they are mapped directly, most likely by the NVIDIA driver.
+  rematch5 samples the driver's per-process GPU memory (`rbqa1211/scripts/gpumem_sampler.sh`) to see whether it is a GL object leak.
 - **FFA "RESULT: no entry on either copy" was the harness budget.** ffa7 r3 (ffa_rb_100) and deskffa1 r2 / r3 (forced ffa_rb_0) had 0 mismatched frames
   and no result: the humans were out and the CPUs fought on (battles of 380-610 s; deskffa1 r2 ran 18205 frames = 607 s), past mp_diverge's hard budget of
   3 x `secs` (600 s). FFA now gets 5 x `secs` (1000 s, inside the 1500 s scenario timeout); `MPD_FFA_HARD_OLD=1` = 3 x.
