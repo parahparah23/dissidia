@@ -92,7 +92,7 @@ COUNT = {   # counters: name -> regex
 }
 
 
-PREFIXES = ('[GAME]', '[NETLINK]', '[ROLLBACK]', '[FPS]', '[SPIKE]', '[GE]', '[NETSYNC]', '[CLOUD]', '[NETPLAY]', '[GE_', 'DrawSync')
+PREFIXES = ('[GAME]', '[NETLINK]', '[ROLLBACK]', '[FPS]', '[SPIKE]', '[GE]', '[NETSYNC]', '[CLOUD]', '[NETPLAY]', '[GE_', 'DrawSync', '[KOCAM]')   # ([KOCAM]: kofin, the match-ending finish)
 CRASHKW = re.compile(r'SIGSEGV|SIGABRT|SIGBUS|FATAL|Segmentation|abort\(\)|0xCDCDCDCD|DrawSync timeout|unhandled exception|backtrace watchdog')
 
 
