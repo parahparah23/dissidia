@@ -96,6 +96,14 @@ extern RECOMP_FUNC void entry(uint8_t* rdram, recomp_context* ctx);
 // A fixed threshold keeps every block of 4 MB or more in its own mapping, given back at free. PSPRECOMP_MALLOC_THRESHOLD_OLD = glibc's
 // dynamic threshold. PSPRECOMP_MALLOC_SELFTEST=1: frees one 8.5 MB block (raising a dynamic threshold), then makes and frees two more
 // and logs the bytes the arenas hold free (tagteam_test.py malloc_threshold).
+// (13 Dec: the release toolchain links against an older glibc without mallinfo2 (2.33+): "undefined symbol: mallinfo2" on the desktop build)
+static size_t psp_malloc_free_bytes() {
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
+    return mallinfo2().fordblks;
+#else
+    return static_cast<size_t>(static_cast<unsigned int>(mallinfo().fordblks));
+#endif
+}
 static void psp_malloc_threshold_init() {
     const bool old = std::getenv("PSPRECOMP_MALLOC_THRESHOLD_OLD") != nullptr;
     if (!old) mallopt(M_MMAP_THRESHOLD, 4 << 20);
@@ -109,9 +117,9 @@ static void psp_malloc_threshold_init() {
     void* pin = std::malloc(4096);   // a later small block above them, as the render thread's other allocations are: the heap top cannot be trimmed back past it
     if (a) std::memset(a, 1, n);
     if (b) std::memset(b, 1, n);
-    const size_t before = mallinfo2().fordblks;
+    const size_t before = psp_malloc_free_bytes();
     std::free(a); std::free(b);
-    const size_t held = mallinfo2().fordblks - before;
+    const size_t held = psp_malloc_free_bytes() - before;
     std::free(pin);
     std::fprintf(stderr, "[MALLOC_SELFTEST] two freed 8704 KB blocks: %zu KB held free in the arenas (%s; blocks %p %p %p, pin %p)\n", held / 1024,
                  held >= n ? "kept by the process" : "given back", p, a, b, pin);
