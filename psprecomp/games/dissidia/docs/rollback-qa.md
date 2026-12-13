@@ -600,6 +600,11 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   +0x380 bit 21 that the trace shows apart in many runs (passing ones too) is the viewer-side bit netplay.cpp `viewer_mask` leaves out, not a cause.
   ffa16: TRACEW items `a<hex>` (absolute) and two dereferences (cd269e5a) on fighter 0's lock block (+0xFC target, +0x108 mode, handler +0x1C
   selector / +0x28 cursor) and the HUD flag.
+  ffa16 (8 runs): 5 in sync, 2 in sync but past the harness budget (the snapshots + traces run the game at ~1/3 speed), r3 split at 6320
+  (fighter0.block800). The "HUD flag" 0x08C15BD4 is a pad button word (single PSP button bits, written by FUN_0890D090; hudwatch2 write watch):
+  its edges sit one frame apart between the copies in passing runs too (a sampling artifact of TRACEW), not a cause. The retail lock-cycle
+  selector (fighter 0's lock block +0x130 -> +0x1C) parts first in r3 (frame 6157, A 1 / B 2, for 163 frames) and never in passing runs; then
+  +0x2FC / +0x300 (6246). Around it the human pressed L with an EX core out (retail moves the selector to the core itself; tick_hook steers it).
 - **F7: the battle freezes after a CPU tag-in (open).** deskffa1 r2 (t=53.5 s) and deskffa3 r0 (t=41.4 s), 2 of 12 forced desktop runs, none of ~24 host
   runs: right after a CPU fighter falls and its tag-in comes in (`[CPUTAG] ... fell: its tag-in CLOUD comes in`; in deskffa3 r0 both CPU extras were
   down at once), the battle clock (`*0x089D6A10 + 96`) stops for good. The game keeps running (brain ticks, lock cycles, streamed reads, the tag-in's
