@@ -224,7 +224,7 @@ const std::string& texpack_start_id();
 std::vector<size_t> texpack_deletable();
 void apply_texpack_index(int i);
 void texpack_delete_confirm();
-bool rollback_setting();
+int rollback_setting();   // 0 off, 1 1-on-1 and Group Battle (default), 2 every mode
 void texpacks_refresh();
 std::string texpack_mods();
 void texpack_install_choose();
@@ -1491,17 +1491,16 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = d == PSP_NETPLAY_AUTO_DELAY ? "Auto" : std::to_string(d) + (d == 1 ? " frame" : " frames");
             m.can_dec = d > PSP_NETPLAY_AUTO_DELAY;
             m.can_inc = d < PSP_NETPLAY_MAX_DELAY;
-            m.help = "Network delay for online battles\nYour button presses take effect this many battle frames later (one frame is 33 ms at 30 fps), and in return the other player's input has that much longer to arrive, so the battle does not stall at higher pings. A rough guide: one frame per 70 ms of round-trip ping at 30 fps (per 35 ms at 60 fps); 3 frames each handled a 200 ms round trip in tests. Both players should pick the same value (the delays of both players add up). Auto (the default) picks it at the start of every battle from the measured ping, so a good connection gets 1 frame and a slow one gets what it needs. Cannot be changed during an online session. With Rollback netcode on, online battles ignore this setting (no input delay there). Saved.";
+            m.help = "Network delay for online battles\nYour button presses take effect this many battle frames later (one frame is 33 ms at 30 fps), and in return the other player's input has that much longer to arrive, so the battle does not stall at higher pings. A rough guide: one frame per 70 ms of round-trip ping at 30 fps (per 35 ms at 60 fps); 3 frames each handled a 200 ms round trip in tests. Both players should pick the same value (the delays of both players add up). Auto (the default) picks it at the start of every battle from the measured ping, so a good connection gets 1 frame and a slow one gets what it needs. Cannot be changed during an online session. Battles that use rollback (Rollback netcode: 1-on-1 fights and Group Battle by default) ignore this setting (no input delay there). Saved.";
             break;
         }
         case ROW_NET_ROLLBACK: {
-            const bool on = rollback_setting();
+            const int mode = rollback_setting();
             m.label = "Rollback netcode";
-            m.value = on ? "On" : "Off";
-            m.can_dec = on;
-            m.can_inc = !on;
-            m.help = on ? "Rollback netcode\nOn: online battles hide lag by guessing the other players' buttons and replaying the last frames when a guess was wrong, in every online game mode (1-on-1, Group Battle, Tag Team, Free-for-all); Network Delay does not apply to them. Still being tested: some modes can stall or desync. Every player in a match must use the same setting. Takes effect after a restart. Saved."
-                       : "Rollback netcode\nOff (the default): online battles use lock-step with the Network Delay setting (each frame waits for every player's buttons). On: rollback in every online game mode (1-on-1, Group Battle, Tag Team, Free-for-all), still being tested. Every player in a match must use the same setting. Takes effect after a restart. Saved.";
+            m.value = mode == 0 ? "Off" : mode == 2 ? "All modes" : "1-on-1";
+            m.can_dec = mode > 0;
+            m.can_inc = mode < 2;
+            m.help = "Rollback netcode\n1-on-1 (the default): 1-on-1 fights and Group Battle hide lag by guessing the other player's buttons and replaying the last frames when a guess was wrong; Network Delay does not apply to them. Tag Team and Free-for-all use lock-step with Network Delay. All modes: rollback in Tag Team and Free-for-all too (still being tested there: they can stall or desync). Off: lock-step with Network Delay everywhere (each frame waits for every player's buttons). Every player in a match must use the same setting. Takes effect after a restart. Saved.";
             break;
         }
         case ROW_NET_STATUS:
@@ -2755,11 +2754,14 @@ void apply_upnp(bool on) {
     save("net_upnp", on ? "1" : "0");
     g_upnp_status = psp_upnp_status();
 }
-// Opt-in (12 Dec, user: off by default in every game mode for v0.1.37; on 11 Dec only): on only when the player saved "1".
-bool rollback_setting() { auto it = g_saved.find("net_rollback"); return it != g_saved.end() && it->second == "1"; }
-void apply_rollback(bool on) {
-    if (on == rollback_setting()) return;
-    save("net_rollback", on ? "1" : "0");   // read at the next start (the engine's hooks are installed then): PSPRECOMP_ROLLBACK / PSPRECOMP_TTROLLBACK
+// 13 Dec (user, v0.1.37): rollback by default in 1-on-1 and Group Battle (the comm battle link, PSPRECOMP_ROLLBACK); Tag Team and Free-for-all (PSPRECOMP_TTROLLBACK,
+// PSPRECOMP_TAGTEAM_FFA_ROLLBACK) only with "All modes" while their rollback QA is open. Saved net_rollback: "0" Off, "all" All modes, anything else (none, "1" from older
+// builds, "1v1") 1-on-1. (12 Dec: opt-in everywhere; 11 Dec only: on everywhere.)
+int rollback_setting() { auto it = g_saved.find("net_rollback"); if (it == g_saved.end()) return 1; return it->second == "0" ? 0 : it->second == "all" ? 2 : 1; }
+void apply_rollback(int mode) {
+    mode = std::clamp(mode, 0, 2);
+    if (mode == rollback_setting()) return;
+    save("net_rollback", mode == 0 ? "0" : mode == 2 ? "all" : "1v1");   // read at the next start (the engine's hooks are installed then): PSPRECOMP_ROLLBACK / PSPRECOMP_TTROLLBACK
 }
 void apply_ping(bool on) {
     if (on == ge_draw_ping_overlay()) return;
@@ -2941,7 +2943,7 @@ void change(int d) {   // left / right on the selected row
         break;
     }
     case ROW_NET_UPNP: apply_upnp(d > 0); break;
-    case ROW_NET_ROLLBACK: apply_rollback(d > 0); break;
+    case ROW_NET_ROLLBACK: apply_rollback(rollback_setting() + (d > 0 ? 1 : -1)); break;
     case ROW_NET_PING: apply_ping(d > 0); break;
     case ROW_NET_AUTOSYNC: apply_autosync(d > 0); break;
     case ROW_TOUCH: {
@@ -4313,7 +4315,7 @@ void confirm_row() {
     case ROW_SPEC_BG: { const bool on = !psp_rank_bg_on(); save("spectate_bg", on ? "1" : "0"); setenv_bg(on); psp_rank_bg_set(on); break; }
     case ROW_NET_UPNP: apply_upnp(!psp_upnp_enabled()); break;
     case ROW_NET_UPNP_STATUS: break;
-    case ROW_NET_ROLLBACK: apply_rollback(!rollback_setting()); break;
+    case ROW_NET_ROLLBACK: apply_rollback((rollback_setting() + 1) % 3); break;
     case ROW_NET_PING: apply_ping(!ge_draw_ping_overlay()); break;
     case ROW_NET_AUTOSYNC: apply_autosync(!psp_netplay_auto_report()); break;
     case ROW_DISCORD_STATUS: break;
@@ -4671,11 +4673,12 @@ void psp_settings_load_early() {
     { auto co = g_saved.find("cloud_offer"); g_cloud_offer_on = co == g_saved.end() || co->second != "0"; }
     { auto ca = g_saved.find("crash_report_ask"); g_crash_ask = ca == g_saved.end() || ca->second != "0"; }
     if (!std::getenv("PSPRECOMP_VSYNC")) psp_plat::setenv_("PSPRECOMP_VSYNC", "1");   // default: VSync on (a saved vsync value below wins)
-    {   // Rollback netcode: opt-in (12 Dec; on by default 11 Dec only), On when the player saved "1"; the environment wins both ways
+    {   // Rollback netcode (13 Dec): 1-on-1 by default (PSPRECOMP_ROLLBACK=1; the tag / FFA switches 0), All modes = all three 1, Off = all three 0; the environment wins
         const char* env_rb = std::getenv("PSPRECOMP_ROLLBACK");   // (PSPRECOMP_ROLLBACK=0 in the environment = off everywhere: the tag / FFA switches follow it)
-        const char* rb = (env_rb && env_rb[0] == '0') ? "0" : rollback_setting() ? "1" : "0";
-        for (const char* v : {"PSPRECOMP_ROLLBACK", "PSPRECOMP_TTROLLBACK", "PSPRECOMP_TAGTEAM_FFA_ROLLBACK"})   // (FFA too: 10 Dec, user: every game mode)
-            if (!std::getenv(v)) psp_plat::setenv_(v, rb);
+        const int mode = (env_rb && env_rb[0] == '0') ? 0 : rollback_setting();
+        if (!std::getenv("PSPRECOMP_ROLLBACK")) psp_plat::setenv_("PSPRECOMP_ROLLBACK", mode >= 1 ? "1" : "0");
+        for (const char* v : {"PSPRECOMP_TTROLLBACK", "PSPRECOMP_TAGTEAM_FFA_ROLLBACK"})
+            if (!std::getenv(v)) psp_plat::setenv_(v, mode == 2 ? "1" : "0");
     }
     if (g_saved.empty()) return;
     std::string applied;

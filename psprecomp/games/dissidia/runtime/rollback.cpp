@@ -3934,8 +3934,8 @@ void dissidia_rollback_install(uint8_t* rdram) {
     if (!rb::gestale_old()) { ::g_ge_stale_line = rb::ge_stale_line; ::g_ge_stale_test = rb::gstale_test; }   // (stale GE-list lines, see g_gstale; the test op: psp_ge.cpp PSPRECOMP_GE_STALE_SELFTEST)
     const char* e = std::getenv("PSPRECOMP_ROLLBACK_PROBE");
     g_probe = e ? std::atoi(e) : 0;
-    // PSPRECOMP_ROLLBACK=1 (1v1) or PSPRECOMP_TTROLLBACK=1 (tag) turns it on; the settings set both from the Rollback netcode row at start-up (opt-in: off unless
-    // settings.ini has net_rollback=1; on by default 11 Dec only); the settings loader runs at every start, so a harness copy without net_rollback in its settings.ini gets it off.
+    // PSPRECOMP_ROLLBACK=1 (1v1) or PSPRECOMP_TTROLLBACK=1 (tag) turns it on; the settings set both from the Rollback netcode row at start-up (13 Dec: ROLLBACK=1 by
+    // default, TTROLLBACK only with net_rollback=all); the settings loader runs at every start, so a harness copy without net_rollback in its settings.ini gets the 1-on-1 default.
     const char* ttr = std::getenv("PSPRECOMP_TTROLLBACK");
     const bool engine = ((e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] != '0') || (ttr && ttr[0] != '0');
     if (g_probe < 1 && !engine) return;

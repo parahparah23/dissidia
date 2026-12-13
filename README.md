@@ -88,7 +88,8 @@ with friends only, set the same room name under **Settings > Network**. LAN play
 - Everyone needs the same game version. Supported mods (such as the Bartz D1 moves) are sent to players who don't have them.
 - Each player keeps their own frame rate in a fight, in every mode. Online menus run at 30.
 - **Network Delay** (default Auto) trades input delay for smoothness on slow connections.
-- **Rollback netcode** is an opt-in test (Settings > Network, off by default). Every player in a match must use the same setting.
+- **Rollback netcode** (Settings > Network) is on by default for 1-on-1 fights and Group Battle. Tag Team and Free-for-all use lock-step
+  unless you pick **All modes** (still being tested there). Every player in a match must use the same setting.
 - Live matches, history and replays can be watched on the [spectator site](https://dissidia.schindlershadow.com/watch)
   (Settings > Network > Spectator Site to opt out or change your name).
 
