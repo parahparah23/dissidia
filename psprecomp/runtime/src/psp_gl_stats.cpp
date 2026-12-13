@@ -110,6 +110,7 @@ void gl_stats_frame() {
     if (dt < 1.0) return;
     uint64_t total = 0, draws = 0, unif = 0, upload = 0, binds = 0, state = 0, sync = 0, tex = 0;
     std::vector<std::pair<uint64_t, const char*>> top;
+    static uint64_t pending[kMaxFns]; for (int i = 0; i < g_nctr; i++) pending[i] = g_ctr[i].n;
     for (int i = 0; i < g_nctr; i++) {
         Counter& c = g_ctr[i];
         if (!c.name || !c.n) continue;
@@ -129,6 +130,25 @@ void gl_stats_frame() {
                  || starts(c.name, "glDepth") || starts(c.name, "glCull") || starts(c.name, "glColorMask")
                  || starts(c.name, "glViewport") || starts(c.name, "glScissor") || starts(c.name, "glStencil")) state += c.n;
         c.n = 0;
+    }
+    // [GLOBJ] (13 Dec, item 12: GPU memory per process +5 MiB/min over a 30 min rematch soak on NVIDIA): running totals of the
+    // calls that make and free GL objects / storage, every 10 s, so a create without a matching delete shows as a growing gap.
+    {
+        static uint64_t cum[kMaxFns] = {};
+        static double since = 0; since += dt;
+        for (int i = 0; i < g_nctr; i++) if (g_ctr[i].name) cum[i] += pending[i];
+        if (since >= 10.0) {
+            since = 0;
+            char b[1500]; int o = std::snprintf(b, sizeof b, "[GLOBJ] totals:");
+            for (int i = 0; i < g_nctr && o < 1400; i++) {
+                const char* nm = g_ctr[i].name;
+                if (!nm || !cum[i]) continue;
+                if (starts(nm, "glGen") || starts(nm, "glCreate") || starts(nm, "glDelete") || starts(nm, "glFenceSync")
+                    || !std::strcmp(nm, "glBufferData") || starts(nm, "glTexImage") || starts(nm, "glTexStorage") || starts(nm, "glRenderbufferStorage"))
+                    o += std::snprintf(b + o, sizeof b - o, " %s=%llu", nm, (unsigned long long)cum[i]);
+            }
+            std::fprintf(stderr, "%s\n", b);
+        }
     }
     std::sort(top.begin(), top.end(), [](auto& a, auto& b) { return a.first > b.first; });
     const double f = frames ? frames : 1;
