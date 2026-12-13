@@ -567,6 +567,14 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   and no word of them parted; the hit table (`g_hits`, `g_hframe`, `g_exb_lasthit`, `g_chase_int`) is in the ttser save. Open: the writer and pass type of
   bit 0x1000 on each copy (`ffa9`: `TTRB_TRACEW` of every extra's +0x380 and AiPad words, `MEM_WATCH_MASK=00001000`, `HITREGLOG` / `HITFLAGS`).
   Candidates: the brain tick gate (`phase == 3 || kofskip_phase4()`, `slot_comes_back`; `g_rebuild`, `g_banter_q` not in ttser) and live-only frame-end steps.
+  **Not the only path (deskffa4, ffa10).** deskffa4 r0 (split at frame 9969) and r2 (130 mismatched frames), ffa10 r2 (10538): the first words to part
+  are again fighter0.pos / body / blocks 000, 100, 300, but every extra's +0x380 (`TTRB_TRACEW`, last value per final frame) matched up to the split;
+  in ffa10 r2 an extra's +0x380 parted 4 frames after it (a consequence). No `[REDOS]` for the forced window just before (the structures came back
+  exactly), so the source is state outside `struct_line`. In deskffa4 r0 a `[LOCKFIX]` ran on B only at the split and rewrote fighter0's lock
+  (+0x2FC / +0x300), but block200 (+0x2FC) parts a frame after the position: a consequence too (the lock governor's state is in ttser:
+  `g_lockmem`, `g_lg_*`, `g_lock_press_t`). Next: `PSPRECOMP_TTRB_SNAP=1` (the whole guest RAM of each of the last 16 frames, written at the first
+  mismatch; ring 8 -> 16 in 2879b602) with `PSPRECOMP_TTRB_SNAP_DIR` in the run dir (not /tmp: a tmpfs with a per-user quota), diffed with
+  `tools/ttsnap_diff.py` (ffa11).
 - **F7: the battle freezes after a CPU tag-in (open).** deskffa1 r2 (t=53.5 s) and deskffa3 r0 (t=41.4 s), 2 of 12 forced desktop runs, none of ~24 host
   runs: right after a CPU fighter falls and its tag-in comes in (`[CPUTAG] ... fell: its tag-in CLOUD comes in`; in deskffa3 r0 both CPU extras were
   down at once), the battle clock (`*0x089D6A10 + 96`) stops for good. The game keeps running (brain ticks, lock cycles, streamed reads, the tag-in's
@@ -582,6 +590,11 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   rematch4 (`smaps_sampler.py`): ~30 MB in 10.7 min per copy, most of it in anonymous mappings that grow by gigabytes of address space (2.5 -> 8.2 GB in
   4 min, then new ones) with ~2 MB resident per GB; malloc's mmapped total is flat, so they are mapped directly, most likely by the NVIDIA driver.
   rematch5 samples the driver's per-process GPU memory (`rbqa1211/scripts/gpumem_sampler.sh`) to see whether it is a GL object leak.
+  rematch5 (30 min, build 808b922c, host GTX 1660): per process GPU memory 522 -> 652 MiB (~5 MiB/min), address space 6 -> 55 GB, resident
+  424 -> 577 MB; threads stay at 10-11. So GL / the driver keeps allocating. Not the GPU vertex cache: it is keyed by the decode cache's entries,
+  which are capped at 64 MB (cleared together, `ge_decode_cache_generation`), and the soak's decode cache reached only 18 MB. `PSPRECOMP_GL_STATS=1`
+  now prints `[GLOBJ]` every 10 s (running totals of every GL create / delete / storage call, 657c3f50) to find the object kind that grows;
+  desksoak1 runs the same soak on the desktop's AMD GPU (`rbqa1211/scripts/desksoak.sh`, smaps + DRM fdinfo) to see whether it is NVIDIA-only.
 - **FFA "RESULT: no entry on either copy" was the harness budget.** ffa7 r3 (ffa_rb_100) and deskffa1 r2 / r3 (forced ffa_rb_0) had 0 mismatched frames
   and no result: the humans were out and the CPUs fought on (battles of 380-610 s; deskffa1 r2 ran 18205 frames = 607 s), past mp_diverge's hard budget of
   3 x `secs` (600 s). FFA now gets 5 x `secs` (1000 s, inside the 1500 s scenario timeout); `MPD_FFA_HARD_OLD=1` = 3 x.
