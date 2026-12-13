@@ -464,6 +464,10 @@ def scenarios():
     # real pad (lock step: one frame per one-way trip, ~8 fps at 100 ms). Vaan vs Vaan (work save: manual summon), A summons at 20 s, B at 45 s.
     L.append(S('net_summon_100', 'net', ['net'], 'SIMLAG 100,20,0, a summon by each at frames 840 / 1590 (test aid; cut-in holds under lag, issue #223)', simlag='100,20,0', secs=70,
                pick='right', env={'PSPRECOMP_NETLINK_TEST_SUMMON': '0:840:28,1:1590:28'}, min_holds=2))
+    # (12 Dec, RP6 60 fps vs host 30 fps on Wi-Fi, ping 5 ms: one copy started the fight ~7.5 frames ahead; theirs arrived at the depth bound there, time sync took that for a
+    # long link and never slowed down, and the other copy held 2 frames of input delay for ~30 s) B hitches 240 ms once at frame 300 (its 30 Hz schedule restarts: ~7.2 frames behind)
+    L.append(S('net_ts_lead', 'net', ['net', 'all'], 'no lag, B hitches 240 ms at frame 300 (one copy ~7 frames ahead on a short link): time sync must slow A at once', secs=60,
+               env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}))
     L.append(S('net_30v60_100', 'net', ['net', 'all'], 'SIMLAG 100,20,2, A 30 fps / B 60 fps', simlag=LAGS['100'], secs=120, rss_from=50, fps_b=60, fps_target={'A': 30, 'B': 60}))
     # 3 soak
     sched = []

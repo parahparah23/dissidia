@@ -17316,6 +17316,10 @@ template <class S> void all(S& z) {
     static const bool ground_old = std::getenv("PSPRECOMP_TTRB_GROUND_OLD") != nullptr;
     if (!ground_old) { z.pod(g_ground_gen); z.map(g_lastg); z.map(g_prevg); z.map(g_gsamp); z.map(g_lastg_t); z.map(g_gmeta); z.pod(g_gstart_set); z.pod(g_gstart_x); z.pod(g_gstart_z);
                        z.pod(g_side_start); z.pod(g_side_start_set); z.vec(g_spawn); z.pod(g_spawn_tried); z.pod(g_spawn_pick_n); }
+    // (12 Dec, FFA rollback ffa1: the phantom-step guard's frame stamp. g_hpb_vic / g_hpb_att came back with the frame but g_hpb_frame kept the newest pass's value, so in a
+    // re-simulation g_hframe - g_hpb_frame went negative and a real HP step could be taken for a phantom one.) PSPRECOMP_TTRB_HPBFRAME_OLD=1: not restored, as before.
+    static const bool hpbf_old = std::getenv("PSPRECOMP_TTRB_HPBFRAME_OLD") != nullptr;
+    if (!hpbf_old) z.pod(g_hpb_frame);
     if (m & 0x4000) { z.vec(g_vbanks); z.set(g_vbank_chars); z.set(g_vbank_released); z.set(g_snd_released); z.set(g_fx_released); z.map(g_fx_holder); z.map(g_own_load); z.map(g_gone_since); z.map(g_unref_since); z.map(g_callbank_hold); z.map(g_ahead); }
 }
 }  // namespace ttser
@@ -17412,6 +17416,11 @@ void dissidia_tagteam_rb_host_load(const std::vector<uint8_t>& in) {
     uint32_t pn = 0; r.pod(pn);
     if (r.ok && r.at + pn <= in.size()) dissidia_pause_host_load(in.data() + r.at, pn);
     if (!r.ok) { static int n = 0; if (n++ < 5) std::fprintf(stderr, "[TTRB] host state record too short (%zu bytes): not fully restored\n", in.size()); }
+    // test aid PSPRECOMP_TTRB_TEST_STAMPS=1 (mp_rb_hpb_frame): after each restore, the phantom-step guard's stamp against the frame counter (a stamp newer than the
+    // counter comes from a frame the rollback undid: the re-simulation's HP step can be skipped as a phantom one)
+    static const bool stamps = std::getenv("PSPRECOMP_TTRB_TEST_STAMPS") != nullptr;
+    if (stamps) { static int n = 0, bad = 0; n++; if (g_hpb_frame > g_hframe) bad++;
+                  if (g_hpb_frame > g_hframe || n % 50 == 0) std::fprintf(stderr, "[TTRB] test: restore %d: HP step stamp %d, frame counter %d%s (%d newer so far)\n", n, g_hpb_frame, g_hframe, g_hpb_frame > g_hframe ? ": NEWER" : "", bad); }
 }
 // A player forfeits an online tag battle (pause menu > Forfeit, docs "Batch twenty-nine"). Called by the lock-step on EVERY other machine at the same lock-step frame,
 // before that frame's input words are delivered (tagteam_net.cpp). Lock-step state only: the forfeiter's rows are used up (nobody comes in for him: comms_next_entry,

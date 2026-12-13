@@ -1268,6 +1268,69 @@ def check_mp_rb_orb_billboard(a, out):
     v.check(len(kept) >= 1 and not patched, 'the player kept its billboard words (kept %s, patched %s)' % (kept, patched))
     return v.ok, v.lines
 
+def check_mp_rb_ts_lead(a, out):
+    """12 Dec (RP6 at 60 fps against the host at 30 on Wi-Fi, ping 5 ms: the RP6 showed the DELAY icon for most of the fight). The host started the fight ~7.5 frames
+    ahead; the RP6's frames arrived at the depth bound there (7.3-7.6 late), which time sync took for a long link (11 Dec net_mobile pin) and so never slowed down,
+    while the RP6 held 2 frames of input delay until a drift put the lateness under the bound ~860 frames later. Pinned now needs a trip that explains the lateness
+    (half the ping plus its jitter >= 3 frames; comm_battle.cpp). Runs rollback_suite.py's net_ts_lead (no lag, B hitches 240 ms at frame 300: ~7 frames behind).
+    Passes when the suite run passes, A starts slowing down within 90 frames of the hitch and is even again within 400. PSPRECOMP_ROLLBACK_TS_PINTRIP_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = dict(os.environ, RBQA_WORK=os.path.abspath(a.work), RBQA_SLOT0=str(lock[0]), RBQA_ENV=';'.join(list(a.env_extra)))
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rollback_suite.py'), 'run', '--only', 'net_ts_lead', '--repeats', '1', '--jobs', '1', '--out', out]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    lock[1].close()
+    txt = r.stdout + r.stderr
+    m = re.search(r'\[suite\] (PASS|FAIL|ERROR)\s+net_ts_lead r0 (\[.*?\])', txt)
+    v.check(bool(m) and m.group(1) == 'PASS', 'the suite run passes (%s)' % (m.group(1) + ' ' + m.group(2) if m else 'no result: ' + txt[-200:].replace('\n', ' | ')))
+    try:
+        la = open(os.path.join(out, 'net_ts_lead_r0', 'run_A.log'), errors='replace').read()
+        lb = open(os.path.join(out, 'net_ts_lead_r0', 'run_B.log'), errors='replace').read()
+    except OSError:
+        la = lb = ''
+    v.check('test: a 240 ms hitch at frame 300' in lb, 'B hitched at frame 300')
+    slow = [int(f) for f in re.findall(r'\[NETLINK\] frame (\d+): time sync: this copy runs [\d.]+ frames ahead', la)]
+    even = [int(f) for f in re.findall(r'\[NETLINK\] frame (\d+): time sync: even', la)]
+    s0 = next((f for f in slow if f >= 300), None)
+    e0 = next((f for f in even if s0 is not None and f >= s0), None)
+    v.check(s0 is not None and s0 <= 390, 'A slows down within 90 frames of the hitch (first at %s)' % s0)
+    v.check(e0 is not None and e0 <= 700, 'A is even again within 400 frames (at %s)' % e0)
+    return v.ok, v.lines
+
+def check_mp_rb_hpb_frame(a, out):
+    """12 Dec (FFA forced rollback ffa2 r0: split at frame 4590, fighter0.assist_bar 7000 / 8500): the phantom-step guard (tagteam.cpp hpstep, 26 Nov) skips a slot
+    fighter's HP step that comes within 20 frames of another attacker's HP hit on the same victim. Its victim / attacker came back with the frame but its frame stamp
+    (g_hpb_frame) did not: in the re-simulation the stamp was the first pass's own later hit, the guard read '0 frames after extraE's hit' and skipped the real HP step
+    (the first pass had booked it: 349 damage, the assist gauge drain). Runs rollback_suite.py's ffa_rb_0 with PSPRECOMP_ROLLBACK_FORCE=7 (host only) and
+    PSPRECOMP_TTRB_TEST_STAMPS=1 (after each restore, the stamp against the frame counter). Passes when >= 100 restores were logged and no stamp was newer
+    than the counter. PSPRECOMP_TTRB_HPBFRAME_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = dict(os.environ, RBQA_WORK=os.path.abspath(a.work), RBQA_SLOT0=str(lock[0]), RBQA_ENV=';'.join(['PSPRECOMP_ROLLBACK_FORCE=7', 'PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1', 'PSPRECOMP_TTRB_TEST_STAMPS=1'] + list(a.env_extra)))
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rollback_suite.py'), 'run', '--only', 'ffa_rb_0', '--repeats', '1', '--jobs', '1', '--out', out]
+    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    lock[1].close()
+    txt = r.stdout + r.stderr
+    m = re.search(r'\[suite\] (PASS|FAIL|ERROR)\s+ffa_rb_0 r0 (\[.*?\])', txt)
+    v.check(bool(m) and m.group(1) != 'ERROR', 'the suite run ran (%s; no_noop_rollbacks fails under FORCE by design)' % (m.group(1) + ' ' + m.group(2) if m else 'no result: ' + txt[-200:].replace('\n', ' | ')))
+    logs = ''
+    for sd in ('A', 'B'):
+        try:
+            logs += open(os.path.join(out, 'ffa_rb_0_r0', 'run_%s.log' % sd), errors='replace').read()
+        except OSError:
+            pass
+    n = max([int(x) for x in re.findall(r'\[TTRB\] test: restore (\d+):', logs)] or [0])
+    newer = len(re.findall(r'\[TTRB\] test: restore \d+: .*: NEWER', logs))
+    v.check(n >= 100, 'restores logged (%d)' % n)
+    v.check(newer == 0, 'no restored HP step stamp newer than the frame counter (%d)' % newer)
+    return v.ok, v.lines
+
 def check_mp_rb_fx_block(a, out):
     """12 Dec (det_orb_resync / mp_rb_orb_resync, ~1 run in 6-8: the patched copy hung in the re-simulation in the model layer walk, a particle emitter whose
     pool had been patched with the host's other object at that address): each copy sub-allocates its effects in its own order, and a resync patched effect
@@ -1797,7 +1860,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_orb_billboard': check_mp_rb_orb_billboard, 'mp_rb_fx_block': check_mp_rb_fx_block, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_orb_billboard': check_mp_rb_orb_billboard, 'mp_rb_fx_block': check_mp_rb_fx_block, 'mp_rb_ts_lead': check_mp_rb_ts_lead, 'mp_rb_hpb_frame': check_mp_rb_hpb_frame, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -1854,7 +1917,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'ge_garbage'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_orb_billboard', 'mp_rb_fx_block', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_intro_replay', 'mp_rb_finish_ph4']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'ge_garbage'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_orb_billboard', 'mp_rb_fx_block', 'mp_rb_ts_lead', 'mp_rb_hpb_frame', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_intro_replay', 'mp_rb_finish_ph4']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

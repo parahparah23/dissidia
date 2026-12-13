@@ -1123,7 +1123,14 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         // is below the bound (where the clock offset is what the measure sees), and giving up an episode that did not bring the lead down (a budget of 100 ms per frame of lead).
         // PSPRECOMP_ROLLBACK_TS_PIN_OLD=1: always slow down while ahead (old).
         static const bool pin_old = std::getenv("PSPRECOMP_ROLLBACK_TS_PIN_OLD") != nullptr;
-        const bool pinned = !pin_old && (g_link.ts_local >= static_cast<double>(g_rb_max) - 1.0 || frame < g_link.ts_mute_until);
+        // (12 Dec, RP6 at 60 fps against this host at 30, ping 5 ms: the user saw the DELAY icon for most of the fight) The host started its battle ~7.5 frames before the
+        // RP6, so theirs arrived 7.3-7.6 frames late there: at the bound, read as a long link, and the lead was never slowed off; the RP6 saw its own frames arrive 8 late
+        // and held 2 frames of input delay until a drift put the lateness under the bound (frame 1094 of the fight). The lateness is a long link's only when the trip can
+        // explain it: pinned needs half the ping plus its jitter at 3 frames or more (net_mobile: ~400 ms; Wi-Fi: a few ms). PSPRECOMP_ROLLBACK_TS_PINTRIP_OLD=1: any lateness at the bound.
+        static const bool pintrip_old = std::getenv("PSPRECOMP_ROLLBACK_TS_PINTRIP_OLD") != nullptr;
+        const int ts_rtt = psp_adhoc_ping_ms();
+        const bool trip_long = pintrip_old || ts_rtt < 0 || (ts_rtt / 2.0 + std::max(0, psp_adhoc_ping_jitter_ms())) >= 3.0 * (1000.0 / 30.0);
+        const bool pinned = !pin_old && ((trip_long && g_link.ts_local >= static_cast<double>(g_rb_max) - 1.0) || frame < g_link.ts_mute_until);
         if (g_link.ts_slipping && !pin_old) {
             g_link.ts_ep_ms += 3.0;
             if (pinned || g_link.ts_ep_ms > 100.0 * std::max(1.0, g_link.ts_ep_adv)) {
