@@ -462,7 +462,9 @@ def scenarios():
     # (12 Dec) the EX Force spheres after a resync (tagteam_test mp_rb_orb_resync reads its logs): B alone stops its spheres over frames 900-1000 (the copies' sphere
     # pools part: lists, cursors, positions; random pads, so the fight has live spheres by then), a resync is asked for at 1100; it must patch the whole pool
     # (rollback.cpp sim_ranges / orb_line; PSPRECOMP_ROLLBACK_RS_ORBS_OLD=1 = left mixed: the copies stay apart or the patched copy hangs).
-    L.append(S('det_orb_resync', 'fault', ['fault'], 'B stops its EX Force spheres over frames 900-1000, a resync at 1100: the pools must agree after it', secs=60, rss_mb_min=40,
+    # (12 Dec: 90 s, rss_from 40 as fault_corrupt_300: in 60 s the slope had 4 points after warm-up and the 10-18 MB step at the resync (its buffers, freed but
+    # not given back) alone read as 45-130 MB/min in 2 of 5 runs, with and without the billboard test aid)
+    L.append(S('det_orb_resync', 'fault', ['fault'], 'B stops its EX Force spheres over frames 900-1000, a resync at 1100: the pools must agree after it', secs=90, rss_from=40, rss_mb_min=40,
                env={'PSPRECOMP_NETLINK_TEST_CRYSTAL_STOP': 'B:900-1000', 'PSPRECOMP_ROLLBACK_RESYNC_AT': '1100', 'PSPRECOMP_ORBDIG': '2', 'PSPRECOMP_ROLLBACK_WATCHDOG': '1'}, expect='orb'))
     L.append(S('fault_corrupt_300', 'fault', ['smoke', 'fault', 'all'], 'ROLLBACK_CORRUPT=300 (fighter drifts on B for 40 frames): detected and repaired by a resync', secs=90, rss_from=40,
                env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '300'}, expect='corrupt'))

@@ -587,6 +587,20 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    after the last resync both copies' pool header, counts, EX Core manager, sphere RNG and sphere positions must agree, `[ORBX]` at `PSPRECOMP_ORBDIG=2`): PASS with
    the fix (0 of ~970 frames differ), FAIL with the opt-out (bucket lists differ, or the copies keep splitting and resyncing; one opt-out run's patched copy hung
    after the resync). The fighter entries hold per-copy leftover words (+0x00 high bytes, +0x14, +0x44, +0x30 a heap pointer) the game does not compare.
+   **Follow-up: the sphere billboard buffer (12 Dec, `rbqa1211/cl2`, `cl3_*`, `cl4_*`; FIXED).** With the fix above `fault_corrupt_300` hung or drew GE garbage
+   right after a resync in 4 of 8 runs (`cl2`: the re-simulation stuck in the model layer walk FUN_0894A7AC -> FUN_0894BA60 -> FUN_08957344; `cl3_holdold` r2 / r3:
+   `[GE] Hit command limit` / `a list ran into data` in the list at 0x0989D000 right after the resync, the "commands" vertex colours 0xEFFF0040 / 0x4FFF8040);
+   with `RS_ORBS_OLD` 0 of 4. The manager's billboard vertex buffer at +0xB4 (+0 on, +0x0C index = +0xC0, +0x10 / +0x14 the vertex count of each buffer,
+   +0x18 / +0x1C the two buffers; FUN_08ABABDC hands out buffer[index == 0], FUN_08ABAA94 stores the count and flips the index, from FUN_08ABBC48) shares lines with
+   the checked words, and `rs_apply` patches every differing non-pointer word of a checked line, inside a range or not: leaving +0xC0 out of the range did
+   nothing. The index and counts came from the other copy, the vertices stayed this copy's, and the next draw submitted a count that did not match its
+   buffer. **Fix:** +0xB4..+0xD3 are kept per copy (`orb_bb_word`; logged `N EX sphere billboard buffer words kept`). Opt-out
+   `PSPRECOMP_ROLLBACK_RS_ORBBB_OLD=1` (patched, logs RSINV: `resync_invariants` fails). `cl4`: `fault_corrupt_300` 6 of 6 PASS, 0 GE errors (opt-out: 3 of 4
+   FAIL `resync_invariants`). Check `tagteam_test.py mp_rb_orb_billboard`: `det_orb_resync` with the test aid `PSPRECOMP_ROLLBACK_TEST_BBSERVE=1` (the serving
+   copy's snapshot, not its memory, has the index's bit 1 set or cleared, so the player always gets a differing billboard word): PASS 2 of 2 (kept at both
+   resyncs), FAIL with the opt-out. `det_orb_resync` runs 90 s with `rss_from=40` now (in 60 s the 10-18 MB step at the resync alone read as 45-130 MB/min).
+   **Still open:** `mp_rb_orb_resync` (no aid) hung once after the forced resync at 1094 with both fixes (B in the model layer walk again, r1=0894BC00); being
+   bisected with `RS_PATCHLOG`.
    Other suite findings from `all1v1h` (12 Dec, 22 of 28): `fault_corrupt_300` / `fault_corrupt_pad_300` `no_noop_rollbacks` = the injected fault's own lines
    (93 on B only, inside the fault window): the check skips scenarios with `PSPRECOMP_ROLLBACK_CORRUPT*` now; `net_30v60_100` `no_memory_growth` 27.2 MB/min = the
    host-cache warm-up of the mixed-rate fights: 120 s, `rss_from=50` now; `net_reorder` / `fault_corrupt_pad_lag` `fps` = the cut-in lock step above (#223).

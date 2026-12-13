@@ -569,7 +569,7 @@ const std::vector<SimRange>& sim_ranges() {
     // The EX Force spheres (CRYSTAL_MANAGER *(0x08ABBDF8): pool header +0xDC with its lists / buckets / scan cursors, the EX Core manager +0x16C, the fighter
     // entries +0x1B8; the sphere array *(pool+8) count *(pool+4) x 0x74; the fighter entries *(mgr+0x1C0) x 0x48; the EX Cores *(mgr+0x19C) x 0xE0) link each
     // other by pointer: left out, a resync patched a sphere's state line but not its list line (mixed spheres). As checked structures they are patched word by
-    // word, their pointers into each other too (shared_ptr: inside a sim range). The billboard buffer index +0xC0 (presentation) stays out.
+    // word, their pointers into each other too (shared_ptr: inside a sim range). The billboard buffer +0xB4..+0xD3 (presentation) stays out (orb_bb_word).
     // PSPRECOMP_ROLLBACK_RS_ORBS_OLD=1: left out, as before.
     // (The by-design learning skips these ranges, orb_line: a free sphere slot's words are leftovers that differ per copy at the learning resyncs, ~+0x1C..+0x70
     // of most slots; learned, a sphere spawned there later was never patched again, orb_fix2 12 Dec: ~150 such words kept per resync, the copies parted again.)
@@ -578,7 +578,7 @@ const std::vector<SimRange>& sim_ranges() {
     const size_t orb_from = g_sim_ranges.size();
     struct OrbMark { size_t from; ~OrbMark() { g_orb_from = from; } } orb_mark{orb_from};
     if (!orbs_old && okp(mgr)) {
-        add(mgr, 0xC0u); add(mgr + 0xC4u, 0x1C4u - 0xC4u);
+        add(mgr, 0xB4u); add(mgr + 0xD4u, 0x1C4u - 0xD4u);   // (+0xB4..+0xD3: the billboard buffer, orb_bb_word)
         const uint32_t pool = mgr + 0xDCu, base = r32(pool + 8u), cnt = r32(pool + 4u);
         if (cnt > 0 && cnt <= 2048u) add(base, cnt * 0x74u);
         const uint32_t fb = r32(mgr + 0x1C0u), fn = r32(mgr + 0x1BCu);
@@ -587,6 +587,18 @@ const std::vector<SimRange>& sim_ranges() {
         if (cn > 0 && cn <= 16u) add(cb, cn * 0xE0u);
     }
     return g_sim_ranges;
+}
+// (12 Dec, fault_corrupt_300 hangs / GE garbage after a resync, 4 of 8 runs; none with RS_ORBS_OLD) The manager's billboard vertex buffer (+0xB4: +0 on, +0x0C index
+// (= +0xC0), +0x10/+0x14 vertex count of each buffer, +0x18/+0x1C the two buffers; FUN_08ababdc hands out buffer[index == 0], FUN_08abaa94 stores the count and flips
+// the index) is presentation, per copy. Its words share lines with the checked words around them and rs_apply patches a checked line's differing words whether
+// or not they sit inside a range: the index and counts came from the other copy, the vertices stayed this copy's, and the next draw submitted a count that did not
+// match its buffer (the GE read into data: "a list ran into data" / command limit, once a hang in the model layer walk). Kept as they are.
+// PSPRECOMP_ROLLBACK_RS_ORBBB_OLD=1: patched, as before (logs RSINV).
+bool orb_bb_old() { static const bool v = std::getenv("PSPRECOMP_ROLLBACK_RS_ORBBB_OLD") != nullptr; return v; }
+bool orb_bb_word(uint32_t a) {
+    if (g_orb_from == ~size_t(0) || g_orb_from >= g_sim_ranges.size()) return false;
+    const uint32_t mgr = r32(0x08ABBDF8u);
+    return mgr >= 0x08800000u && mgr < 0x0A000000u && a >= mgr + 0xB4u && a < mgr + 0xD4u;
 }
 bool orb_line(uint32_t line) {   // a line of the EX Force sphere ranges (sim_ranges): never learned as by-design
     const std::vector<SimRange>& v = sim_ranges(); const uint32_t a = 0x08000000u + line * 64u;
@@ -2238,6 +2250,15 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
                 return;
             }
             g_host.on = true; g_host.id = id; g_host.t_start = now_ms();
+            {   // (test aid, 12 Dec, tagteam_test mp_rb_orb_billboard) PSPRECOMP_ROLLBACK_TEST_BBSERVE=1: the served state (this snapshot, not the game's memory) has the
+                // EX sphere billboard buffer index changed (bit 1), so the player always gets a differing billboard word (orb_bb_word: kept; ORBBB_OLD: patched, RSINV)
+                static const bool bbs = std::getenv("PSPRECOMP_ROLLBACK_TEST_BBSERVE") != nullptr;
+                const uint32_t mgr = r32(0x08ABBDF8u), a = mgr + 0xC0u, ln = (a - 0x08000000u) / LINE, pg = ln / 64;
+                if (bbs && !(id & NOISE_FLAG) && mgr >= 0x08800000u && mgr < 0x0A000000u && pg < g_host.snap.slot.size() && g_host.snap.slot[pg] >= 0) {
+                    uint8_t* q = const_cast<uint8_t*>(g_host.snap.line(ln)) + (a & (LINE - 1)); q[0] ^= 2u;   // (bit 1: 2 / 3 always differ from the player's 0 / 1; the game reads it as == 0 or not, like 1)
+                    std::fprintf(stderr, "[ROLLBACK] test: serving frame %u with the EX sphere billboard index at %08X changed\n", id & ~NOISE_FLAG, a);
+                }
+            }
             g_host.hashes.assign(pages.size() * 64, 0);
             for (size_t i = 0; i < pages.size(); i++) for (uint32_t l = 0; l < 64; l++) {
                 const uint32_t ln = pages[i] * 64 + l;
@@ -2598,7 +2619,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     catch_up_scan();
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     chainchk::check("after the undo", recs[j].frame);
-    uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0;
+    uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0, bb_kept = 0, bb_patched = 0;
     // (11 Dec, fault_corrupt_300 r3: the resync at frame 480 patched 89 words of the records at 0x09A94000-0x09A96FFF (the task FUN_088A5C34's table: written by
     // 088A5D18 / 088A983C in the census) and kept their 17 differing pointer words; the records then held this copy's blocks with the host's sizes and flags, and the
     // next pass of that task stopped in the game's 'libc: something wrong' loop.) A line whose pointer words differ holds another object on this copy: it is left
@@ -2631,6 +2652,9 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
                 uint32_t theirs_w, mine_w; std::memcpy(&theirs_w, &bytes[at + w], 4); std::memcpy(&mine_w, g_ram + off + w, 4);
                 const bool ptrw = is_ptr_word(theirs_w) || is_ptr_word(mine_w);
                 const bool sptr = ptrw && sl_line && theirs_w != mine_w && !(nw >> (w / 4) & 1) && sptr_ok(0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w);
+                const bool bbw = sl_line && theirs_w != mine_w && orb_bb_word(0x08000000u + static_cast<uint32_t>(off + w));   // (the sphere billboard buffer: per copy)
+                if (bbw && orb_bb_old()) bb_patched++;
+                if (bbw && !orb_bb_old()) { bb_kept++; continue; }
                 if ((ptrw && !sptr) || theirs_w == mine_w || (nw >> (w / 4) & 1)) {
                     static const bool pl = std::getenv("PSPRECOMP_ROLLBACK_RS_PATCHLOG") != nullptr; static uint32_t sk_id = 0xFFFFFFFFu, sk_n = 0;   // (diagnostic: differing words left as they are)
                     if (pl && theirs_w != mine_w) { if (sk_id != g.id) { sk_id = g.id; sk_n = 0; } if (sk_n++ < 200) std::fprintf(stderr, "[RSPATCH] frame %u: %08X %08X == %08X kept (%s)\n", g.f, 0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w, (nw >> (w / 4) & 1) ? "by-design word" : "pointer"); }
@@ -2650,6 +2674,8 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     }
     st.rs_applied += applied;
     if (mixed_lines) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines patched beside differing pointer words (mixed records)\n", g.f, mixed_lines);
+    if (bb_patched) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u EX sphere billboard buffer words patched (index / vertex counts: per copy)\n", g.f, bb_patched);
+    if (bb_kept) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u EX sphere billboard buffer words kept (per copy)\n", g.f, bb_kept);
     {   // (11 Dec) the patched state of frame f against the host's check of that frame: equal = the resync repaired every checked value and a later
         // split comes from memory the resync does not touch (the re-simulation reads it); different = a checked value the patch missed (named)
         if (!g.learn) { std::vector<uint32_t> pg = hot; std::sort(pg.begin(), pg.end()); rs_dump("guest", g.f, pg, [](uint32_t p, const void*) -> const uint8_t* { return g_ram + (static_cast<size_t>(p) << PAGE_SHIFT); }, nullptr); }
