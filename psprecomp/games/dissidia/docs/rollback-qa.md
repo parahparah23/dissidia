@@ -495,6 +495,38 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
 - **Latent (not these runs):** `gauge_sm_hook` (framerate.cpp) keeps its per-machine accumulator in host statics a rollback never puts back; it
   only acts when 30 Hz logic is off (`g_ticks < 2`).
 
+### 13 Dec: a lead the time sync never took off, input delay for it, the phantom-step stamp, host load
+
+- **RP6 vs host: input delay for most of the fight (user report).** The intro plays with 8 frames of input delay, so the faster copy (the RP6 at 60 fps)
+  can enter the fight up to 8 frames ahead. The time sync (`comm_battle.cpp`; adv = (ts_local - ts_remote) / 2, slow 3 ms per frame while adv > 0.75
+  until < 0.25) treated the lead as "pinned" (lateness >= `g_rb_max - 1`, the rule for a mobile link whose one-way trip is long) and never slowed, and
+  `rb_auto_delay` turned the peer's lateness into 3-6 frames of input delay. Three fixes:
+  - pinned only when the trip really is long (one-way trip + jitter >= 3 frames, `ts_trip_long`); on a LAN the lead is taken off
+    (`PSPRECOMP_ROLLBACK_TS_PINTRIP_OLD=1` = old);
+  - the delay pick subtracts the part of the peer's lateness that is our lead the time sync will take off (`behind = (ts_remote - ts_local) / 2`,
+    when > 0.5 and the trip is short; `PSPRECOMP_ROLLBACK_DELAY_LEAD_OLD=1` = old);
+  - the give-up budget (100 ms x lead, then 600 frames muted) followed the lead at the start of an episode, so a lead that grew while slowing gave up
+    early and stayed: it follows the episode's peak now, and a given-up episode does not restart at once (`PSPRECOMP_ROLLBACK_TS_PEAK_OLD=1` = old).
+  On the RP6 after the fix: delay 0 for the whole fight, even by frame 411, 246 checks with 0 differing. Scenarios `net_ts_lead`
+  (`PSPRECOMP_TEST_TS_HITCH=300:240`: B hitches 240 ms at frame 300) and `net_ts_start` (`150:330`: the intro case), checks `mp_rb_ts_lead` /
+  `mp_rb_ts_start`; each opt-out fails one of them (a 260 ms hitch left a 6.7-frame lead, under the pin bound, so `net_ts_start` uses 330 ms).
+- **FFA, a friendly hit's HP step on one copy only (phantom-step guard): the guard's frame stamp was not rolled back.** `hpstep_core` (tagteam.cpp) skips
+  a second HP step for the same victim / attacker within 20 frames of `g_hpb_frame`; `g_hpb_vic` / `g_hpb_att` were in the host save, `g_hpb_frame`
+  was not, so after a rollback the stamp could be newer than the replayed frame and the guard dropped (or let through) a step the first pass took.
+  `ttser::all` saves it now (`PSPRECOMP_TTRB_HPBFRAME_OLD=1` = old). Check `mp_rb_hpb_frame` (forced FFA, test aid `PSPRECOMP_TTRB_TEST_STAMPS=1`:
+  logs the stamp against the frame counter at restores; >= 100 restores, none with the stamp newer).
+- **Still open in FFA:** a redone friendly hit with 0 damage on A and 542 on B (ffa1 r0 frame 1666: the HP step ran but spent no BRV; the slot
+  fighter had BRV 0 on A, 1265 on B); an extras split after rapid lock switching (ffa1 r3 frame 8793: A logged a `[LOCKCHG]` at 292.27 that B never did);
+  fighter 0 `block300/500/1000` (ffa3 r0 frame 12809, no `[REDOS]` word in the 60 frames before: not a same-pads replay error). Batch `ffa4`
+  (`PSPRECOMP_ROLLBACK_RS_PATCHLOG=1`) logs the words each resync patches.
+- **Host load invalidates results.** 6 game pairs at once on this host gave copies a median of 4 fps (GPU contention on the GTX 1660) and failures that are
+  not real; keep it to about 4 pairs. Long lists run on the desktop (`rbqa1211/scripts/desk1v1.sh`: `tt_remote` prepares `~/dissidia/reg_remote` there,
+  results rsync back to `rbqa1211/<run>`).
+- **Memory steps (`no_memory_growth` on `net_30v60_100`, `det_force7_30`).** The guest's 128 MB is flat. The growth is one host anonymous mapping
+  (26 MB on A, 33 MB on B) that appears at once, at a different time on each copy, and is freed at the KO; `[heap]` grows 4 MB. Sampler:
+  `rbqa1211/scripts/smaps_sampler.py <run dir> <out.jsonl>` (per mapping, anon split by size). Allocation tracer: `rbqa1211/scripts/bigalloc.so`
+  (`RBQA_ENV="LD_PRELOAD=<path>;BIGALLOC_MB=16"`, `[BIGALLOC]` lines with a backtrace for every allocation >= 16 MB).
+
 ## Known failures (open, ranked by severity)
 
 Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> --repeats 5` (logs in the run dir: `run_A.log`, `run_B.log`, `result.json`).
