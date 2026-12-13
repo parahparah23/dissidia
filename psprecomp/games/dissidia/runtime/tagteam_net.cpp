@@ -427,11 +427,16 @@ const bool g_snap_f_init = [] { for (uint32_t& f : g_snap_f) f = 0xFFFFFFFFu; re
 // diagnostic PSPRECOMP_TTRB_TRACEW=<slot>:<hex off>[><hex off2>],... (11 Dec): those words after every pass (live and re-simulated), logged once the frame is final
 // (every word up to it real: no rollback can redo it) as [TRACEW] f=<frame> <words>, so the two copies' lines diff to the first frame a word differs.
 std::map<uint32_t, std::vector<uint32_t>> g_trw;
-const std::vector<std::array<uint32_t, 4>>& trw_spec() {   // {slot, off, deref, off2}
-    static const std::vector<std::array<uint32_t, 4>> v = [] { std::vector<std::array<uint32_t, 4>> r; const char* e = std::getenv("PSPRECOMP_TTRB_TRACEW"); if (!e) return r;
+const std::vector<std::array<uint32_t, 5>>& trw_spec() {   // {slot, off, derefs, off2, off3}
+    static const std::vector<std::array<uint32_t, 5>> v = [] { std::vector<std::array<uint32_t, 5>> r; const char* e = std::getenv("PSPRECOMP_TTRB_TRACEW"); if (!e) return r;
         std::string t(e); size_t p = 0; while (p < t.size()) { size_t q = t.find(',', p); if (q == std::string::npos) q = t.size(); const std::string it = t.substr(p, q - p); p = q + 1;
-            unsigned sl = 0, off = 0, off2 = 0; const bool xtra = !it.empty() && it[0] == 'x', sph = !it.empty() && it[0] == 's'; if (std::sscanf(it.c_str() + ((xtra || sph) ? 1 : 0), "%u:%x", &sl, &off) != 2) continue; if (xtra) sl |= 0x100u; /* x<n>: the n-th tag extra */ if (sph) sl |= 0x200u; /* s<n>: the n-th EX Force sphere (13 Dec) */ const size_t g = it.find('>'); const bool d = g != std::string::npos && std::sscanf(it.c_str() + g + 1, "%x", &off2) == 1;
-            r.push_back({sl, off, d ? 1u : 0u, off2}); }
+            unsigned sl = 0, off = 0; const bool xtra = !it.empty() && it[0] == 'x', sph = !it.empty() && it[0] == 's', abs = !it.empty() && it[0] == 'a';
+            if (abs) { if (std::sscanf(it.c_str() + 1, "%x", &off) != 1) continue; sl = 0x400u; }   /* a<hex>: an absolute guest address (13 Dec) */
+            else if (std::sscanf(it.c_str() + ((xtra || sph) ? 1 : 0), "%u:%x", &sl, &off) != 2) continue;
+            if (xtra) sl |= 0x100u; /* x<n>: the n-th tag extra */ if (sph) sl |= 0x200u; /* s<n>: the n-th EX Force sphere (13 Dec) */
+            unsigned o[2] = {}; uint32_t nd = 0; size_t g = it.find('>');   // up to two dereferences: <item>>off2>off3 (13 Dec)
+            while (g != std::string::npos && nd < 2 && std::sscanf(it.c_str() + g + 1, "%x", &o[nd]) == 1) { nd++; g = it.find('>', g + 1); }
+            r.push_back({sl, off, nd, o[0], o[1]}); }
         return r; }();
     return v;
 }
@@ -439,7 +444,8 @@ void trw_note(uint32_t f) {   // the words now = the state after frame f
     const auto& sp = trw_spec(); if (sp.empty()) return;
     const uint32_t bs = rd(BATTLE_PTR); std::vector<uint32_t> v;
     uint32_t xa[4] = {}, xf[4] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf, 4);
-    for (const auto& e : sp) { uint32_t a = (e[0] & 0x200u) ? dissidia_tagteam_exsphere(static_cast<int>(e[0] & 0xFFu)) : (e[0] & 0x100u) ? ((e[0] & 0xFFu) < static_cast<uint32_t>(nx) ? xa[e[0] & 0xFFu] : 0u) : ok(bs, 0x100) ? rd(bs + 56u + 4u * (e[0] & 1u)) : 0; if (ok(a)) a += e[1]; if (e[2] && ok(a)) a = rd(a) + e[3]; v.push_back(ok(a) ? rd(a) : 0xDEADDEADu); }
+    for (const auto& e : sp) { uint32_t a = (e[0] & 0x400u) ? 0u : (e[0] & 0x200u) ? dissidia_tagteam_exsphere(static_cast<int>(e[0] & 0xFFu)) : (e[0] & 0x100u) ? ((e[0] & 0xFFu) < static_cast<uint32_t>(nx) ? xa[e[0] & 0xFFu] : 0u) : ok(bs, 0x100) ? rd(bs + 56u + 4u * (e[0] & 1u)) : 0;
+        if ((e[0] & 0x400u) || ok(a)) a += e[1]; if (e[2] >= 1 && ok(a)) a = rd(a) + e[3]; if (e[2] >= 2 && ok(a)) a = rd(a) + e[4]; v.push_back(ok(a) ? rd(a) : 0xDEADDEADu); }
     g_trw[f] = std::move(v);
 }
 void trw_flush(uint32_t below) {   // frames < below are final
