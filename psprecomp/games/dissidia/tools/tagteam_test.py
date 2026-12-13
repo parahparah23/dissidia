@@ -1273,7 +1273,9 @@ def check_mp_rb_ts_lead(a, out):
     ahead; the RP6's frames arrived at the depth bound there (7.3-7.6 late), which time sync took for a long link (11 Dec net_mobile pin) and so never slowed down,
     while the RP6 held 2 frames of input delay until a drift put the lateness under the bound ~860 frames later. Pinned now needs a trip that explains the lateness
     (half the ping plus its jitter >= 3 frames; comm_battle.cpp). Runs rollback_suite.py's net_ts_lead (no lag, B hitches 240 ms at frame 300: ~7 frames behind).
-    Passes when the suite run passes, A starts slowing down within 90 frames of the hitch and is even again within 400. PSPRECOMP_ROLLBACK_TS_PINTRIP_OLD=1 (--env) makes it fail."""
+    Passes when the suite run passes, A starts slowing down within 90 frames of the hitch and is even again within 400, and B adds no input delay for the lead
+    (the delay pick leaves out the part of the lateness that is B running behind on a short link: the time sync takes it off). PSPRECOMP_ROLLBACK_TS_PINTRIP_OLD=1
+    or PSPRECOMP_ROLLBACK_DELAY_LEAD_OLD=1 (--env) makes it fail."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -1298,6 +1300,8 @@ def check_mp_rb_ts_lead(a, out):
     e0 = next((f for f in even if s0 is not None and f >= s0), None)
     v.check(s0 is not None and s0 <= 390, 'A slows down within 90 frames of the hitch (first at %s)' % s0)
     v.check(e0 is not None and e0 <= 700, 'A is even again within 400 frames (at %s)' % e0)
+    ups = [(int(f), int(d)) for f, d in re.findall(r'\[NETLINK\] frame (\d+): input delay \d+ -> (\d+)', lb) if int(f) >= 300 and int(d) > 0]
+    v.check(not ups, 'B adds no input delay for running behind (%s)' % ups[:3])
     return v.ok, v.lines
 
 def check_mp_rb_hpb_frame(a, out):

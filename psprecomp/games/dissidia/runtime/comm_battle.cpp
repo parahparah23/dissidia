@@ -257,6 +257,11 @@ bool watchers_ok() { return g_link.spectators == 0 || g_link.watchers.size() >= 
 // d = L - (g_rb_max - 2) (one frame of margin), never below PSPRECOMP_ROLLBACK_DELAY. Measured 10 Dec, Deck vs Pixel on Wi-Fi: the ping rule this
 // replaces (half the ping plus its jitter) went to 8 frames at every battle start on a ~400 ms ping spike and took ~60 s to come back down, while
 // neither copy ever waited (the guesses cover ~230 ms). PSPRECOMP_ROLLBACK_DELAY_PING=1: the ping rule; PSPRECOMP_ROLLBACK_DELAY_AUTO=0: off.
+// The trip of the link is long enough to explain a lateness at the depth bound (half the ping plus its jitter >= 3 frames; see the time sync's pinned)
+bool ts_trip_long() {
+    const int rtt = psp_adhoc_ping_ms();
+    return rtt < 0 || (rtt / 2.0 + std::max(0, psp_adhoc_ping_jitter_ms())) >= 3.0 * (1000.0 / 30.0);
+}
 uint32_t rb_auto_delay() {
     static const bool off = std::getenv("PSPRECOMP_ROLLBACK_DELAY_AUTO") && std::getenv("PSPRECOMP_ROLLBACK_DELAY_AUTO")[0] == '0';
     static const bool ping_rule = std::getenv("PSPRECOMP_ROLLBACK_DELAY_PING") && std::getenv("PSPRECOMP_ROLLBACK_DELAY_PING")[0] == '1';
@@ -269,7 +274,18 @@ uint32_t rb_auto_delay() {
         d = static_cast<int>(std::ceil(one_way_ms / (1000.0 / 30.0))) + 2 - (static_cast<int>(g_rb_max) - 1);
     } else {
         if (g_link.peer_late < 0) return g_rb_delay;
-        d = g_link.peer_late - (static_cast<int>(g_rb_max) - 2);
+        int late = g_link.peer_late;
+        // (12 Dec, RP6 60 fps vs host 30 fps, ping 5 ms) The intro plays with 8 frames of input delay, so the faster copy enters the fight up to 8 frames ahead: this copy's
+        // frames arrive ~8 late there from the clock lead alone, and the pick at the battle proper was 2 frames, shed one per 3 s (9 s of DELAY on the RP6 with the
+        // time sync fix, 36 s before it). On a short link the time sync slows the copy ahead off that lead within a few seconds, so the part of the lateness that is
+        // this copy running behind is not input delay. PSPRECOMP_ROLLBACK_DELAY_LEAD_OLD=1: the whole lateness, as before.
+        static const bool lead_old = std::getenv("PSPRECOMP_ROLLBACK_DELAY_LEAD_OLD") != nullptr;
+        static const bool ts_off = std::getenv("PSPRECOMP_ROLLBACK_TIMESYNC") && std::getenv("PSPRECOMP_ROLLBACK_TIMESYNC")[0] == '0';
+        if (!lead_old && !ts_off && g_link.ts_have_local && g_link.ts_have_remote && !ts_trip_long()) {
+            const double behind = (g_link.ts_remote - g_link.ts_local) / 2.0;
+            if (behind > 0.5) late -= static_cast<int>(std::floor(behind));
+        }
+        d = late - (static_cast<int>(g_rb_max) - 2);
     }
     return static_cast<uint32_t>(std::clamp(d, static_cast<int>(g_rb_delay), 8));
 }
@@ -1128,19 +1144,25 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         // and held 2 frames of input delay until a drift put the lateness under the bound (frame 1094 of the fight). The lateness is a long link's only when the trip can
         // explain it: pinned needs half the ping plus its jitter at 3 frames or more (net_mobile: ~400 ms; Wi-Fi: a few ms). PSPRECOMP_ROLLBACK_TS_PINTRIP_OLD=1: any lateness at the bound.
         static const bool pintrip_old = std::getenv("PSPRECOMP_ROLLBACK_TS_PINTRIP_OLD") != nullptr;
-        const int ts_rtt = psp_adhoc_ping_ms();
-        const bool trip_long = pintrip_old || ts_rtt < 0 || (ts_rtt / 2.0 + std::max(0, psp_adhoc_ping_jitter_ms())) >= 3.0 * (1000.0 / 30.0);
+        const bool trip_long = pintrip_old || ts_trip_long();
         const bool pinned = !pin_old && ((trip_long && g_link.ts_local >= static_cast<double>(g_rb_max) - 1.0) || frame < g_link.ts_mute_until);
+        // (12 Dec, net_ts_lead: a lead that appeared at once (one 240 ms hitch on the other copy) shows up in the smoothed measure over ~1 s: the episode started at a lead
+        // of 1.07 frames, its budget (107 ms) ran out while the measure still rose to 4.5, and the time sync gave up and was muted for 600 frames (even at frame 1062).
+        // The budget follows the highest lead of the episode; nothing starts again in the frame of a give-up. PSPRECOMP_ROLLBACK_TS_PEAK_OLD=1: the first lead, as before.
+        static const bool peak_old = std::getenv("PSPRECOMP_ROLLBACK_TS_PEAK_OLD") != nullptr;
+        bool gave_up = false;
         if (g_link.ts_slipping && !pin_old) {
             g_link.ts_ep_ms += 3.0;
+            if (!peak_old) g_link.ts_ep_adv = std::max(g_link.ts_ep_adv, adv);
             if (pinned || g_link.ts_ep_ms > 100.0 * std::max(1.0, g_link.ts_ep_adv)) {
+                gave_up = !peak_old;
                 g_link.ts_slipping = false;
                 if (!pinned) g_link.ts_mute_until = frame + 600;
                 static int ng = 0; if (ng++ < 10) std::fprintf(stderr, "[NETLINK] frame %u: time sync: gave up slowing down (%s; %.0f ms in this episode, lead %.2f frames, theirs arrive %.2f late here)\n", frame, pinned ? "arrival lateness is at the depth bound" : "the lead did not come down", g_link.ts_ep_ms, adv, g_link.ts_local);
                 g_link.ts_ep_ms = 0;
             }
         }
-        if (!g_link.ts_slipping && adv > 0.75 && !pinned) { g_link.ts_slipping = true; g_link.ts_ep_ms = 0; g_link.ts_ep_adv = adv; if (nlog++ < 40) std::fprintf(stderr, "[NETLINK] frame %u: time sync: this copy runs %.2f frames ahead (theirs arrive %.2f late here, mine %.2f there): slowing down\n", frame, adv, g_link.ts_local, g_link.ts_remote); }
+        if (!g_link.ts_slipping && adv > 0.75 && !pinned && !gave_up) { g_link.ts_slipping = true; g_link.ts_ep_ms = 0; g_link.ts_ep_adv = adv; if (nlog++ < 40) std::fprintf(stderr, "[NETLINK] frame %u: time sync: this copy runs %.2f frames ahead (theirs arrive %.2f late here, mine %.2f there): slowing down\n", frame, adv, g_link.ts_local, g_link.ts_remote); }
         else if (g_link.ts_slipping && adv < 0.25) { g_link.ts_slipping = false; if (nlog++ < 40) std::fprintf(stderr, "[NETLINK] frame %u: time sync: even (%.2f frames ahead; %.0f ms slipped so far)\n", frame, adv, g_link.ts_slipped_ms); }
         if (g_link.ts_slipping) {
             const double ms = 3.0;
