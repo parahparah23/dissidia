@@ -407,8 +407,8 @@ def scenarios():
     # 1 determinism / exactness: forced rollbacks with unchanged pads
     L.append(S('det_force7_30', 'determinism', ['smoke', 'determinism', 'all'], 'forced rollback (4 frames) every 7 frames, unchanged pads, no lag, 30 fps both: re-simulated hash == original',
                secs=60, env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20))
-    L.append(S('det_force5_start', 'determinism', ['determinism', 'all'], 'FORCE=5 from the first frames on (fight start, loading passes)', secs=45,
-               env={'PSPRECOMP_ROLLBACK_FORCE': '5'}, verify=True, min_rollbacks=20))
+    L.append(S('det_force5_start', 'determinism', ['determinism', 'all'], 'FORCE=5 from the first frames on (fight start, loading passes)', secs=90, rss_from=40,
+               env={'PSPRECOMP_ROLLBACK_FORCE': '5'}, verify=True, min_rollbacks=20))   # (12 Dec: 45 s never got past the fight-start warm-up, ~+20 MB in 40 s: 24 / 43 MB/min on the same build)
     # (11 Dec) A 1-on-1 fight has no loading barrier any more: the rollback engine starts once the battle proper runs (after the fight-start loads; release
     # regression: 'loading barriers 0', forced_rollbacks_ran 0). Only tag battles load during the fight (call-ins, rebuilds) and roll back across those loads
     # by design, so the barrier test runs as a 2v2 tag fight (mp_diverge's KO list brings the call-ins). RBQA_BARRIER_1V1_OLD=1: the old 1-on-1 form.
