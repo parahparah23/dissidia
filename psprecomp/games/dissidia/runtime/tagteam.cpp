@@ -13225,7 +13225,7 @@ void hitreg_hook(uint8_t* rdram, recomp_context* ctx) {
         // An enemy hits the assist actor of an Assist Off call (user: "the assist should not lock in this case, it should just switch with the CPU getting hit"): the call ends
         // in this frame, the partner takes the assist's place and the hit is registered on the partner instead (no hit on the assist: no assist break / Assist Lock).
         if (const uint32_t P = ao8_hit_switch(vic, att)) { if (P == 0xFFFFFFFFu) { ctx->r[2] = 0; return; } wr(info + 28u, P); vic = P; }
-        if (g_log && std::getenv("PSPRECOMP_TAGTEAM_HITREGLOG")) { static int c = 0; if (c++ < 200) std::fprintf(stderr, "[HITREG] t=%.2fs att %s %08X hit %s %08X (frame %d, foe %08X)\n", dissidia_battle_age() / 60.0f, role_of(att), att, ok(vic, 0x12D0) ? role_of(vic) : "?", vic, g_hframe, rd(att + 0x300u)); }
+        if (g_log && std::getenv("PSPRECOMP_TAGTEAM_HITREGLOG")) { static int c = 0; if (c++ < 5000) std::fprintf(stderr, "[HITREG] t=%.2fs att %s %08X hit %s %08X (frame %d, foe %08X)\n", dissidia_battle_age() / 60.0f, role_of(att), att, ok(vic, 0x12D0) ? role_of(vic) : "?", vic, g_hframe, rd(att + 0x300u)); }
         // Friendly fire is allowed (a Holy that hits the attacker's own team mate hurts him). The hit is recorded like any other so the damage steps book
         // it on the fighter actually hit; before, only hits on the other side were recorded and the damage of Bartz's Holy on Tifa went to his default
         // victim (his foe, the player: BRV 0 / break, 18 Nov device log). [FRIENDLY] is information only.
