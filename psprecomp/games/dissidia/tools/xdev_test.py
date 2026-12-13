@@ -406,6 +406,34 @@ def run_pair(a, name, out, work, slot, relay_port):
         end = time.time() + a.secs * sc
         hard = time.time() + a.secs * max(sc, 1.0) * 3
         last_frames, last_prog, last_chk = None, time.time(), time.time()
+        if a.forfeit:
+            # (13 Dec F11: RP6 menu without text after the other player forfeited) as mp_diverge --forfeit / --menu-shot: after a short fight this copy forfeits
+            # from the pause menu; then each copy must be back at the menu, and both are screenshot there (the RP6 through adb screencap)
+            m.BTN['start'] = 0x8
+            m.exercise(A, B, 12)
+            fc = {'A': A, 'B': B}[a.forfeit]
+            ovl = '[OVL] resident overlay id=2 (menu)'
+            n_pre = {c.side: c.text().count(ovl) for c in (A, B)}
+            for k in ('start', 'down', 'cross', 'right', 'cross'):
+                fc.cmd('B %X 400' % m.BTN[k]); time.sleep(1.5)
+            if '[TTPAUSE] frame' not in fc.text() or 'FORFEIT confirmed' not in fc.text():
+                fc.cmd('B %X 400' % m.BTN['cross']); time.sleep(1.5)
+            fend = time.time() + max(a.menu_shot, 30) * sc
+            for c in (A, B):
+                while time.time() < fend and c.text().count(ovl) <= n_pre[c.side]:
+                    time.sleep(1.0)
+                back = c.text().count(ovl) > n_pre[c.side]
+                log('%s: copy %s back at the menu %s' % (name, c.side, back))
+                if not back: bad.append('FORFEIT: copy %s did not get back to the menu' % c.side)
+            time.sleep(8 * sc)
+            m.shot(A, out, 'menu')
+            if isinstance(B, XCopy) and B.serial:
+                with open(os.path.join(out, 'menu_B.png'), 'wb') as f:
+                    subprocess.run(['adb', '-s', B.serial, 'exec-out', 'screencap', '-p'], stdout=f, timeout=60)
+            else:
+                m.shot(B, out, 'menu')
+            res['forfeit'] = True
+            raise StopIteration
         while True:
             m.exercise(A, B, 5)
             if name == 'deck' and time.time() - last_chk > 40:   # the user may start their game on the Deck meanwhile: leave at once
@@ -432,6 +460,8 @@ def run_pair(a, name, out, work, slot, relay_port):
         bad = d.compare(ea, eb, a.min_frames, False)
         if 'Google Drive sync on' in A.text() + B.text():
             bad.append('CLOUD: a copy synced to Google Drive')
+    except StopIteration:
+        pass
     except (RuntimeError, OSError) as e:
         bad.append('run failed: %s' % e)
     finally:
@@ -982,6 +1012,8 @@ def main(argv):
     ap.add_argument('--neg', action='store_true')
     ap.add_argument('--neg-kind', choices=('auto', 'perturb'), default='auto', help='auto = PSPRECOMP_DMATH_OLD=1 when the binary has it (the old C-library maths: differs only where the libms differ), perturb = PSPRECOMP_NET_PERTURB=600 (always differs)')
     ap.add_argument('--probe', action='store_true')
+    ap.add_argument('--forfeit', choices=('A', 'B'), default=None, help='pair mode: after a short fight this copy forfeits from the pause menu; both copies must get back to the menu, where both are screenshot (menu_A.png / menu_B.png; 13 Dec F11)')
+    ap.add_argument('--menu-shot', type=float, default=90, help='with --forfeit: most seconds to wait for each copy to be back at the menu')
     ap.add_argument('--lobby', action='store_true', help='with --all: stop as soon as every copy is in the battle (lock-step frame > 0 on each): the lobby -> battle step only')
     ap.add_argument('--all', action='store_true', help='one match with all ready targets at once (default mode team3)')
     a = ap.parse_args(argv)
