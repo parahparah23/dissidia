@@ -590,7 +590,10 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   restored tag clock, reset them and let the spheres spin through the pause (ffa13 r3: spin restart at frame 1634 on A, 1645 on B, 11 frames =
   the 66 degrees). Fix: the map is saved / restored with `dissidia_pause_host_save` / `_load` (opt-out `PSPRECOMP_ROLLBACK_PAUSEALL_SAVE_OLD=1`).
   Check: `mp_rb_hpb_frame` (`PSPRECOMP_TTRB_TEST_PAUSEALL=1`: every restore counts actor clocks newer than the tag clock): 0 with the fix, 1516 /
-  891 restores with one under the opt-out. Confirmation batch: ffa14.
+  891 restores with one under the opt-out. ffa14 (6 forced runs): 5 in sync (ffa13 before the fix: 1 of 4), the spheres equal in every run.
+  r5 split at frame 8675 on fighter 0's position 3 frames after a forced redo and right after the host's human lock-mode switch (2 -> 1), with the
+  sphere trace equal: a lock-switch path (F4's first case). The client saw the mismatch 15+ frames late, so its 16-frame ring kept one frame up to
+  it: ring 32 (847b593b). ffa15 traces fighter 0's lock words (+0x2FC / +0x300).
 - **F7: the battle freezes after a CPU tag-in (open).** deskffa1 r2 (t=53.5 s) and deskffa3 r0 (t=41.4 s), 2 of 12 forced desktop runs, none of ~24 host
   runs: right after a CPU fighter falls and its tag-in comes in (`[CPUTAG] ... fell: its tag-in CLOUD comes in`; in deskffa3 r0 both CPU extras were
   down at once), the battle clock (`*0x089D6A10 + 96`) stops for good. The game keeps running (brain ticks, lock cycles, streamed reads, the tag-in's
