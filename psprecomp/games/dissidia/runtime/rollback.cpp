@@ -22,7 +22,10 @@
 #include <execinfo.h>
 #include <pthread.h>
 #include <unistd.h>
-#include <sys/stat.h>
+#endif
+#ifndef _WIN32
+#include <sys/stat.h>   // ::mkdir for PSPRECOMP_ROLLBACK_HOLDREC (Android too)
+#include <unistd.h>
 #endif
 #include <chrono>
 #if defined(__SSE2__)
@@ -489,9 +492,11 @@ bool rb_fight_on() {
     if (old || !P_mode() || battle_phase() != 3) return false;
     ++n;
     if (held == 0) {   // PSPRECOMP_ROLLBACK_HOLDREC=<dir> (diagnostic, 12 Dec): record 40 presented frames at the start of each of the first 3 holds (<dir>/<pid>_hold<k>/), to see what holds the fight
+#ifndef _WIN32
         static const char* rec = std::getenv("PSPRECOMP_ROLLBACK_HOLDREC");
         if (rec && stretches < 3) { const std::string d = std::string(rec) + "/" + std::to_string(::getpid()) + "_hold" + std::to_string(stretches);
                                     ::mkdir(rec, 0755); ::mkdir(d.c_str(), 0755); ge_draw_record_frames(40, d.c_str()); }
+#endif
     }
     if (held++ == 0 && ++stretches <= 64) std::fprintf(stderr, "[ROLLBACK] frame %u: no fighter stepped for a while (a cut-in?), the fight goes on (phase 3, linked; %llu passes so far)\n", P_frame(), (unsigned long long)n);
     return true;
