@@ -866,3 +866,15 @@ Not yet run: real devices (Deck / RP6 were claimed by other sessions; `rollback_
 - That fight ended at frame ~2265 ('match end', full HP) before the test KO at 14000: not yet explained.
 - xdev_test.py plain mode ended a long `--plain-ko` fight 60 s in (and would call a stall at 150 s) because it looked only at the fight count; it now waits while a copy still fights (365e147f).
 - ffa17 (ffa_rb_0 x8 forced, lockhold fix): 5/8, no lock-switch split. Fails: r3 battle-clock split at frame 11167 (one copy's clock stopped, 20 fields); r7 a new 1-field 'extras' split at frame 9793; r2/r3 a GE list 'ran into data'.
+
+### 13 Dec: FFA F3 (battle clock behind after a guessed KO) root cause and fix
+
+- ffa17 r3: B guessed a match-ending KO. Its correction came in a mask-2 pass, i.e. a rollback taken in the game's loading loop after a "not delivered" answer.
+  The re-simulation of 11166..11170 ran with the loop's pause filter still on. Tag/FFA runs were excluded from `load_resim_fix` (the fix that sets the network object `+5860` and the scene filter `+0x28/+0x2C` to the playing values for the re-sim), so it stepped nothing. B ended 5 battle-clock steps behind A.
+- The "finish starts in a pass with guessed words" warning in that run was a false alarm: it fired after the stand-down, when empty words flow. `dissidia_ttrb_pass_confirmed()` now returns true once `g_standdown` is set (c32b8bc2).
+- Fix (65266307): `load_resim_fix` and the RESIM STEPPED NOTHING detector cover tag runs too. Opt-out: `PSPRECOMP_ROLLBACK_LOADRESIM_TT_OLD=1`.
+- Test aid: `PSPRECOMP_TTRB_TEST_STALL=<frame>:<ms>` stalls a copy once per battle in a root pass, which makes the peer take a mask-2 rollback.
+- Check: `mp_rb_loadresim_tt` (mp_diverge FFA LAN, B stalls 4 s at frame 600). It passes with the fix and fails with the opt-out ("a loading-loop re-simulation ran with the playing filter (none)").
+- ffa18 (NETSYNC_WIDE) was invalid: WIDE compares each machine's own `fighter0.lockblk`, so every FFA run reports a split at frame 0. Use `PSPRECOMP_NETSYNC_RING` for FFA.
+- deskffa5 failed in the lobby: UDP 48960 was taken on the desktop at the time.
+- `PSPRECOMP_NETLINK_TEST_HPFLOOR=1` (c32b8bc2) heals a slot fighter below half HP, so long memory runs are not ended by a real KO. The game has no time limit; RP6 run2 ended on a real KO from the harness's hits.
