@@ -970,7 +970,8 @@ def check_ge_stale(a, out):
     line could point into a block a model swap re-laid out ('a list ran into data' after rollbacks in every forced FFA run). rollback.cpp marks those lines
     (g_gstale); psp_ge.cpp runs them (valid older commands) but skips a CALL from one whose target is not a list. The self-test
     (PSPRECOMP_GE_STALE_SELFTEST=1) runs a synthetic list on a private copy of memory, its second line (CALL sub-list, CALL into data) marked: the
-    sub-list must run and the data CALL be skipped; once the line is written again both are called. PSPRECOMP_ROLLBACK_GESTALE_OLD=1 (--env) makes it fail."""
+    sub-list must run and the data CALL (commands, then a JUMP into data) be skipped; once the line is written again both are called; a list that JUMPs
+    onto a stale line holding data must end there. PSPRECOMP_ROLLBACK_GESTALE_OLD=1 (--env) makes it fail."""
     v = Verdict()
     lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), '2v2', ['PSPRECOMP_GE_STALE_SELFTEST=1'] + a.env_extra, 4)])[0])
     st = [l for l in lines if '[GE_STALE_SELFTEST]' in l]
@@ -981,6 +982,7 @@ def check_ge_stale(a, out):
     v.check('stale line 1: sub-list CALL run' in l, 'a stale line still runs (its CALL into a real sub-list is followed, no frame dropped)')
     v.check('garbage CALL skipped' in l, 'a CALL from a stale line into data is skipped')
     v.check('written again: garbage CALL run' in l, 'once the line is written again its CALLs run as before')
+    v.check('JUMP onto a stale data line: list ended' in l, 'a list that enters a stale line holding data ends there (its TRANSFER does not run)')
     return v.ok, v.lines
 
 

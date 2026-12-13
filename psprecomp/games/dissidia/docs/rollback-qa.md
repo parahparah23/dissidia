@@ -546,9 +546,12 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   list buffers back to the window's start (an older frame's list) and the replay does not rewrite every list line (draw-only tasks are not re-run), so
   a list called a block a model swap had re-laid out. Fix: each GE-list line an undo changes is marked stale (`rollback.cpp g_gstale`); any write the
   journal sees (game, draw, live tasks, other threads; also through the live line maps before the next take, `dissidia_rbj_line_marked`) clears it;
-  marks expire 6 gameplay passes after the rollback. The GE runs stale lines, but a CALL / JUMP in one first walks its target
-  (`psp_ge.cpp ge_target_is_list`: RET / END / FINISH / CALL / JUMP before any command the interpreter does not know, or 2048 known words); if the target
-  is not a list the CALL is skipped / the JUMP ends the list (`[GE_STALE_SKIP]`). Journal mode only. `PSPRECOMP_ROLLBACK_GESTALE_OLD=1` = off; check
+  marks expire 6 gameplay passes after the rollback. The GE runs stale lines, but walks what it would run first (`psp_ge.cpp ge_walk_is_list`:
+  follows JUMPs, CALLs and BASE / OFFSETADDR / ORIGIN; a list reaches RET / END / FINISH, the stall address or 1024 words before any command the
+  interpreter does not know): when the pc enters a stale line (straight path only: each CALL is walked when it runs; no list = the list ends,
+  `[GE_STALE_END]`) and at a CALL / JUMP in one (its whole target; no list = the CALL is skipped / the JUMP ends the list, `[GE_STALE_SKIP]`).
+  A first walk (5c26cc27) took a JUMP as the end of a list and only checked CALL / JUMP targets: deskffa2 (4 forced runs) still had 1-24 lists in data
+  per run, from a stale CALL into the texture heap whose target JUMPed into vertex data, and a JUMP onto stale data in the main list buffer. Journal mode only. `PSPRECOMP_ROLLBACK_GESTALE_OLD=1` = off; check
   `tagteam_test.py ge_stale` (`PSPRECOMP_GE_STALE_SELFTEST=1`). Stats in the rollback summary (`[ROLLBACK] stale GE-list lines: ...`).
   The first version (111f1ebb) ended a list at the first stale line it entered: wrong. `PSPRECOMP_ROLLBACK_GESTALE_DIAG=1` (logs `[GESTALE]` with the
   first-pass / restored / current bytes of frame-list lines still stale at expiry) showed those lines are valid older-frame commands (camera matrices 1 ulp

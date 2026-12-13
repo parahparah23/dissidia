@@ -333,33 +333,56 @@ static void ge_garbage_selftest() {
 }
 
 // Stale GE-list lines (13 Dec, FFA F5; docs/rollback-qa.md). After a rollback the list buffers hold an older frame's list where the re-simulation did not
-// rewrite them (the game module marks those lines, g_ge_stale_line). Their commands are valid list bytes (a camera matrix 1 ulp off, older bone matrices) and
-// run as before: ending the list there dropped most of each frame for ~5 frames after every rollback (111f1ebb). The one hazard is a CALL or JUMP in such a
-// line whose target block was re-laid out in the window (Cecil's form change: the old mesh list's address now holds vertex data): the GE then ran data.
-// So a CALL / JUMP from a stale line first walks its target: a list reaches RET / END / FINISH / another CALL or JUMP before any command the interpreter does
-// not know (or runs 2048 known words). If not, the CALL is skipped / the JUMP ends the list ([GE_STALE_SKIP]). PSPRECOMP_ROLLBACK_GESTALE_OLD=1: no hook.
+// rewrite them (the game module marks those lines, g_ge_stale_line). Their commands are mostly valid list bytes (a camera matrix 1 ulp off, older bone
+// matrices) and run as before: ending the list at any of them dropped most of each frame for ~5 frames after every rollback (111f1ebb). The hazard is
+// running into data from there: a CALL whose target block a model swap re-laid out (its first words may still be commands, then a JUMP into vertex
+// data), or a JUMP onto list bytes that are no list any more. So when the pc enters a stale line, and at a CALL / JUMP in one, the GE first walks what
+// it would run (ge_walk_is_list: follows JUMPs, CALLs (not on entering a line: each CALL is walked when it runs) and BASE / OFFSETADDR / ORIGIN; a list
+// reaches RET / END / FINISH, the stall address or 1024 words before any command the interpreter does not know). If it is no list: a CALL is
+// skipped, otherwise the list ends ([GE_STALE_SKIP] / [GE_STALE_END]).
+// PSPRECOMP_ROLLBACK_GESTALE_OLD=1: no hook.
 static constexpr uint32_t GE_KNOWN_CMDS[8] = { 0xFFFDDFF7u, 0xFDCFFDFFu, 0xF9FB3FFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF3FFFFFu, 0xFFFDFFFFu, 0x00005FFFu };   // (the cases of ge_process_display_list's switch)
 static inline bool ge_cmd_known(uint8_t c) { return (GE_KNOWN_CMDS[c >> 5] >> (c & 31)) & 1u; }
-static bool ge_target_is_list(uint8_t* rdram, uint32_t target) {
-    for (uint32_t i = 0; i < 2048u; i++) {
-        const uint8_t c = static_cast<uint8_t>(psp_mem_read<uint32_t>(rdram, target + 4u * i) >> 24);
-        if (c == GE_CMD_RET || c == GE_CMD_END || c == GE_CMD_FINISH || c == GE_CMD_CALL || c == GE_CMD_JUMP) return true;
-        if (!ge_cmd_known(c) && c != 0xFF) return false;
+static bool ge_walk(uint8_t* rdram, uint32_t pc, uint32_t base, uint32_t off, uint32_t stall, int depth, int& budget, bool calls) {
+    while (budget-- > 0) {
+        if (depth == 0 && stall != 0 && pc >= stall) return true;   // (the part of the list the CPU has not written yet)
+        const uint32_t w = psp_mem_read<uint32_t>(rdram, pc); const uint8_t c = static_cast<uint8_t>(w >> 24); const uint32_t d = w & 0x00FFFFFFu;
+        if (!ge_cmd_known(c)) { if (c == 0xFF) { pc += 4; continue; } return false; }
+        switch (c) {
+        case GE_CMD_RET: case GE_CMD_END: case GE_CMD_FINISH: return true;
+        case GE_CMD_BASE: base = (d << 8) & 0xFF000000u; break;
+        case GE_CMD_OFFSETADDR: off = d << 8; break;
+        case GE_CMD_ORIGIN: off = pc; break;
+        case GE_CMD_JUMP: pc = (off + (base | (d & 0x00FFFFFCu))) & 0x0FFFFFFFu; continue;
+        case GE_CMD_CALL:
+            if (!calls) break;   // (the entry walk: a CALL's target is walked when that CALL runs)
+            if (depth >= 3) return true;
+            if (!ge_walk(rdram, (off + (base | (d & 0x00FFFFFCu))) & 0x0FFFFFFFu, base, off, stall, depth + 1, budget, true)) return false;
+            break;   // (RET gives back base / offset)
+        default: break;
+        }
+        pc += 4;
     }
     return true;
 }
+static bool ge_walk_is_list(uint8_t* rdram, uint32_t pc, uint32_t stall, bool calls = true) { int budget = 1024; return ge_walk(rdram, pc, g_ge_state.base_addr, g_ge_state.offset_addr, stall, 0, budget, calls); }
 uint64_t g_ge_stale_skips = 0;
 static void ge_stale_refused(uint32_t list_addr, uint32_t pc, uint32_t target, char kind) {
     g_ge_stale_skips++;
-    static int n = 0; if (n++ < 50) std::fprintf(stderr, "[GE_STALE_SKIP] list 0x%08X pc 0x%08X: %s to 0x%08X from a line an undo put back, the target is not a list (%s)\n",
-        list_addr, pc, kind == 'C' ? "CALL" : "JUMP", target, kind == 'C' ? "CALL skipped" : "list ended");
+    static int n = 0; if (n++ < 50) {
+        if (kind == 'E') std::fprintf(stderr, "[GE_STALE_END] list 0x%08X ended at pc 0x%08X: a line an undo put back, what follows is not a list\n", list_addr, pc);
+        else std::fprintf(stderr, "[GE_STALE_SKIP] list 0x%08X pc 0x%08X: %s to 0x%08X from a line an undo put back, the target is not a list (%s)\n",
+            list_addr, pc, kind == 'C' ? "CALL" : "JUMP", target, kind == 'C' ? "CALL skipped" : "list ended");
+    }
 }
 
 // PSPRECOMP_GE_STALE_SELFTEST=1 (regression check ge_stale, tools/tagteam_test.py): once, on the first list, a synthetic list in a private zeroed copy of the
-// address space: line 0 sixteen NOPs, line 1 CALL S (a sub-list: a 1x1 TRANSFER SRC -> D, RET), CALL G (data: a TRANSFER SRC -> D2, then unknown words), END.
+// address space: line 0 sixteen NOPs, line 1 CALL S (a sub-list: a 1x1 TRANSFER SRC -> D, RET), CALL G0 (NOPs, then a JUMP to G: a TRANSFER SRC -> D2,
+// then unknown words: data), END.
 // Line 1 is marked stale through the game module (rollback.cpp gstale_test, the marks an undo makes): the list must run on (S runs, D written) and skip
-// the CALL into G (D2 not written). After the line is written again (the mark cleared) G is called as before (D2 written; the garbage guard ends the
-// list). With PSPRECOMP_ROLLBACK_GESTALE_OLD=1 there is no hook and G runs. One [GE_STALE_SELFTEST] line.
+// the CALL into G0 (D2 not written). After the line is written again (the mark cleared) G is called as before (D2 written; the garbage guard ends the
+// list). A second list JUMPs onto a stale line holding data (a TRANSFER, then unknown words): it must end there. With PSPRECOMP_ROLLBACK_GESTALE_OLD=1
+// there is no hook: G runs, and so does the stale line's TRANSFER. One [GE_STALE_SELFTEST] line.
 static void ge_stale_selftest() {
     static bool done = false; if (done) return; done = true;
     const char* e = std::getenv("PSPRECOMP_GE_STALE_SELFTEST"); if (!e || e[0] != '1') return;
@@ -375,7 +398,9 @@ static void ge_stale_selftest() {
     };
     for (uint32_t i = 0; i < 16; i++) w32(L + 4u * i, 0x00000000u);
     w32(L + 0x40u, 0x10000000u | ((S >> 8) & 0x0F0000u)); w32(L + 0x44u, 0x0A000000u | (S & 0xFFFFFFu));   // BASE + CALL S
-    w32(L + 0x48u, 0x10000000u | ((G >> 8) & 0x0F0000u)); w32(L + 0x4Cu, 0x0A000000u | (G & 0xFFFFFFu));   // BASE + CALL G
+    const uint32_t G0 = 0x0BFE0C00u;   // (G0: commands, then a JUMP into G: the walk must follow it)
+    w32(L + 0x48u, 0x10000000u | ((G0 >> 8) & 0x0F0000u)); w32(L + 0x4Cu, 0x0A000000u | (G0 & 0xFFFFFFu));   // BASE + CALL G0
+    w32(G0, 0x00000000u); w32(G0 + 4u, 0x00000000u); w32(G0 + 8u, 0x10000000u | ((G >> 8) & 0x0F0000u)); w32(G0 + 12u, 0x08000000u | (G & 0xFFFFFFu));   // NOP, NOP, BASE, JUMP G
     w32(L + 0x50u, 0x0C000000u);   // END
     w32(xfer(S, D), 0x0B000000u);   // RET
     { const uint32_t g = xfer(G, D2); for (uint32_t i = 0; i < 4; i++) w32(g + 4u * i, 0xF0000000u | i); }   // (unknown commands)
@@ -386,9 +411,18 @@ static void ge_stale_selftest() {
     if (g_ge_stale_test) g_ge_stale_test(L + 0x40u, 0);
     (void)ge_process_display_list(fake, L, 0);
     const bool g2 = r32(D2) == 0xC0FFEE22u;
+    // Entering a stale line that holds data: list L2 JUMPs to its line 2 (a TRANSFER SRC -> D3, then unknown words), marked stale: the list must end on
+    // entering it (D3 not written).
+    const uint32_t L2 = 0x0BFE4000u, D3 = 0x0BFE5000u;
+    w32(L2, 0x10000000u | ((L2 >> 8) & 0x0F0000u)); w32(L2 + 4u, 0x08000000u | ((L2 + 0x80u) & 0xFFFFFFu));   // BASE, JUMP line 2
+    { const uint32_t g = xfer(L2 + 0x80u, D3); for (uint32_t i = 0; i < 4; i++) w32(g + 4u * i, 0xF0000000u | i); }
+    if (g_ge_stale_test) g_ge_stale_test(L2 + 0x80u, 1);
+    (void)ge_process_display_list(fake, L2, 0);
+    if (g_ge_stale_test) g_ge_stale_test(L2 + 0x80u, 0);
+    const bool e1 = r32(D3) == 0xC0FFEE22u;
     g_dbg_rdram = keep_dbg;
-    std::fprintf(stderr, "[GE_STALE_SELFTEST] %s; stale line 1: sub-list CALL %s, garbage CALL %s; written again: garbage CALL %s\n",
-        g_ge_stale_test ? "hook on" : "no hook (GESTALE_OLD)", s1 ? "run" : "NOT RUN", g1 ? "RUN" : "skipped", g2 ? "run" : "NOT RUN");
+    std::fprintf(stderr, "[GE_STALE_SELFTEST] %s; stale line 1: sub-list CALL %s, garbage CALL %s; written again: garbage CALL %s; JUMP onto a stale data line: %s\n",
+        g_ge_stale_test ? "hook on" : "no hook (GESTALE_OLD)", s1 ? "run" : "NOT RUN", g1 ? "RUN" : "skipped", g2 ? "run" : "NOT RUN", e1 ? "its TRANSFER RUN" : "list ended");
     std::free(fake);
 }
 
@@ -439,8 +473,17 @@ GeListResult ge_process_display_list(
     // Clear log-once flags for this list (allow re-warn per list)
     // Actually, keep across lists to avoid spam -- only clear on init
 
+    uint32_t stale_ln = 0xFFFFFFFFu;   // (g_ge_stale_line: checked once each time the pc enters a 64-byte line)
     while (cmd_count < GE_MAX_COMMANDS) {
         g_ge_cur_pc = pc;
+        if (g_ge_stale_line && (pc >> 6) != stale_ln) {
+            stale_ln = pc >> 6;
+            if (g_ge_stale_line(pc) && !ge_walk_is_list(rdram, pc, stall_addr, false)) {
+                ge_stale_refused(list_addr, pc, pc, 'E');
+                g_total_lists++;
+                return GeListResult{pc, true, prim_count};
+            }
+        }
         // Stall check
         if (stall_addr != 0 && pc >= stall_addr) {
             if (g_ge_trace) {
@@ -709,7 +752,7 @@ GeListResult ge_process_display_list(
 
         case GE_CMD_JUMP: {
             uint32_t target = resolve_addr(data & 0x00FFFFFC);
-            if (g_ge_stale_line && g_ge_stale_line(pc) && !ge_target_is_list(rdram, target)) {   // (stale line, target is not a list: see ge_target_is_list)
+            if (g_ge_stale_line && g_ge_stale_line(pc) && !ge_walk_is_list(rdram, target, stall_addr)) {   // (stale line, target is not a list: see ge_walk_is_list)
                 ge_stale_refused(list_addr, pc, target, 'J');
                 g_total_lists++;
                 return GeListResult{pc, true, prim_count};
@@ -728,7 +771,7 @@ GeListResult ge_process_display_list(
             }
             if (g_ge_stale_line && g_ge_stale_line(pc)) {
                 const uint32_t t = resolve_addr(data & 0x00FFFFFC);
-                if (!ge_target_is_list(rdram, t)) { ge_stale_refused(list_addr, pc, t, 'C'); break; }   // (the CALL is skipped, the list goes on)
+                if (!ge_walk_is_list(rdram, t, stall_addr)) { ge_stale_refused(list_addr, pc, t, 'C'); break; }   // (the CALL is skipped, the list goes on)
             }
             call_stack[stack_ptr].pc = pc + 4;
             call_stack[stack_ptr].offset_addr =
