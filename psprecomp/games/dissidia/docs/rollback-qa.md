@@ -519,6 +519,21 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   fighter had BRV 0 on A, 1265 on B); an extras split after rapid lock switching (ffa1 r3 frame 8793: A logged a `[LOCKCHG]` at 292.27 that B never did);
   fighter 0 `block300/500/1000` (ffa3 r0 frame 12809, no `[REDOS]` word in the 60 frames before: not a same-pads replay error). Batch `ffa4`
   (`PSPRECOMP_ROLLBACK_RS_PATCHLOG=1`) logs the words each resync patches.
+- **FFA: the break rules' end-of-frame step never ran in a replay (fixed, da367470).** `ffa4` r0 split at frame 7559 on the battle clock (B in a world pause A
+  was not in: a BREAK one frame apart). Back from there: Cloud's BRV (status +0x14, an extra's BRV is not in the sync hash) differed from t=228.6 s, 25 s
+  earlier, and A's forced rollback 922 (frames 6828..6831, same pads) gave `[REDOS] 09D4C704 first pass 03BD0057, re-sim 03BD0027` (base 957 / current 87
+  against 39). The extras' and slot fighters' break guards (`xbreak_guard` / `sbreak_guard`: a hit's BRV loss in a break given back, the last-frame BRV
+  `g_xbrv_last` / `g_sbrv_last`) ran in `dissidia_tagteam_frame_end`, the game's FRAME_END hook; a re-simulated pass runs the root task pump only
+  (`run_resim_pass`), so the replayed hit kept its 24 BRV loss and the next live frame gave back a phantom 12 against the stale last value. Now
+  `tt_break_end_step` also runs after every re-simulated pass (`dissidia_ttrb_resim_post`); `PSPRECOMP_TTRB_RESIM_BREAK_OLD=1` = old. Check:
+  `mp_rb_hpb_frame` also sets `PSPRECOMP_TTRB_TEST_BRVLAST=1` (at each rollback's end, every extra's last-frame BRV against its BRV now): the fix 0
+  stale, the opt-out 449. Forced FFA (`ffa5`, `ffa6`): 7 of 8 runs in sync (before: `ffa4` 1 of 3, earlier batches 3 of 12); the one split (`ffa5` r3,
+  fighter0.block000 at 2224) had no `[REDOS]` miss but the by-design sound words before it. Probably also the redone friendly hit with 0 damage (ffa1 r0).
+  `PSPRECOMP_ROLLBACK_RS_PATCHLOG=<n>` raises the patch log's cap (300 per resync by default, which the pool lines fill before the fighters').
+- **Memory steps, continued.** The 10-minute soak (B at 60 fps, 3 fights): ~3.75 MB/min between steps, one ~32 MB step per fight at a random time,
+  mostly freed at the KO, ~15 MB kept per fight (post-KO lows 416 -> 433 MB). A live-bytes tracer (`rbqa1211/scripts/livealloc.so`: live bytes per
+  call site of every malloc block >= `LIVE_MIN`, dumped every `LIVE_DUMP` s) shows the heap blocks of 4 KB or more flat (~270 MB in a fight, 126 MB
+  after the KO) while the process grew 421 -> 584 MB: not malloc. `soak_rematch` (30 min of fights in one process) reads the post-KO lows over ~9 fights.
 - **Host load invalidates results.** 6 game pairs at once on this host gave copies a median of 4 fps (GPU contention on the GTX 1660) and failures that are
   not real; keep it to about 4 pairs. Long lists run on the desktop (`rbqa1211/scripts/desk1v1.sh`: `tt_remote` prepares `~/dissidia/reg_remote` there,
   results rsync back to `rbqa1211/<run>`).
