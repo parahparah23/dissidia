@@ -5478,14 +5478,18 @@ static long long sys_read_ll(const std::string& path) {
     std::fclose(f);
     return v;
 }
-// amdgpu exposes VRAM and load in sysfs; returns the first card that has them.
+// amdgpu exposes VRAM and load in sysfs; returns the card with the most VRAM (a desktop with an iGPU and a dGPU lists the
+// iGPU first: its 600 MHz / 0 % busy were logged for runs drawn on the dGPU). PSPRECOMP_PERF_GPU_FIRST_OLD = the first card.
 static std::string sys_amdgpu_dir() {
     static std::string dir = [] {
+        static const bool first = std::getenv("PSPRECOMP_PERF_GPU_FIRST_OLD") != nullptr;
+        std::string best; long long best_v = 0;
         for (int i = 0; i < 8; ++i) {
             std::string d = "/sys/class/drm/card" + std::to_string(i) + "/device/";
-            if (sys_read_ll(d + "mem_info_vram_total") > 0) return d;
+            const long long v = sys_read_ll(d + "mem_info_vram_total");
+            if (v > best_v) { best = d; best_v = v; if (first) break; }
         }
-        return std::string();
+        return best;
     }();
     return dir;
 }
