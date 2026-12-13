@@ -78,9 +78,10 @@ def find_rp6():
     """adb serial of the RP6 (mdns name adb-c2aba36c..., or 192.168.2.53 / .55 (since 10 Dec) :port, or $XDEV_RP6 = its address); NEVER the Shield (192.168.2.37)."""
     out = subprocess.run(['adb', 'devices'], capture_output=True, text=True, timeout=20).stdout
     ips = tuple(x + ':' for x in os.environ.get('XDEV_RP6', '192.168.2.53,192.168.2.55').split(','))
-    for l in out.splitlines():
-        if ('c2aba36c' in l or l.startswith(ips)) and l.rstrip().endswith('device'):
-            return l.split()[0]
+    # (13 Dec: a second mdns entry 'adb-c2aba36c-Ntb0xC (2)._adb-tls-connect._tcp' has a space in its name: split on the tab, prefer the plain entry)
+    found = [l.split('\t')[0] for l in out.splitlines() if ('c2aba36c' in l or l.startswith(ips)) and l.rstrip().endswith('device')]
+    if found:
+        return sorted(found, key=lambda x: (' ' in x, x))[0]
     mm = re.search(r'(\S*c2aba36c\S*)\s', subprocess.run(['adb', 'mdns', 'services'], capture_output=True, text=True, timeout=20).stdout)
     if mm:
         return mm[1]
@@ -282,6 +283,8 @@ class XCopy(m.Copy):
             return
         dev = ANDROID_DEV
         self.adb('shell', 'am force-stop ' + ANDROID_PKG)
+        if not getattr(self, 'env_old', None):   # (start failed before the device's env.txt was looked at: nothing of ours is on it)
+            return
         if os.path.exists(self.env_old):
             self.adb('push', self.env_old, dev + '/env.txt')
             self.adb('shell', 'chmod 666 ' + dev + '/env.txt')
@@ -462,8 +465,9 @@ def run_pair(a, name, out, work, slot, relay_port):
             bad.append('CLOUD: a copy synced to Google Drive')
     except StopIteration:
         pass
-    except (RuntimeError, OSError) as e:
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
         bad.append('run failed: %s' % e)
+        log('%s: run failed: %s' % (name, e))
     finally:
         A.stop()
         B.stop()
