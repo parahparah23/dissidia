@@ -594,6 +594,12 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   r5 split at frame 8675 on fighter 0's position 3 frames after a forced redo and right after the host's human lock-mode switch (2 -> 1), with the
   sphere trace equal: a lock-switch path (F4's first case). The client saw the mismatch 15+ frames late, so its 16-frame ring kept one frame up to
   it: ring 32 (847b593b). ffa15 traces fighter 0's lock words (+0x2FC / +0x300).
+  ffa15 (8 forced runs): 6 in sync (with ffa14: 11 of 14; before the fix 1 of 4). r4 split at 2371: fighter 0's lock target (+0x2FC / +0x300)
+  moved one frame apart (B 2370, A 2371), a retail retarget (no L press), with a HUD / lock-reticle flag 0x08C15BD4 (0x8000) set on A only 23
+  frames before. r6 split at 2346: an object (matrix) and a callback queue at 0x09C3B6xx filled on one copy only, from before frame 2327. The
+  +0x380 bit 21 that the trace shows apart in many runs (passing ones too) is the viewer-side bit netplay.cpp `viewer_mask` leaves out, not a cause.
+  ffa16: TRACEW items `a<hex>` (absolute) and two dereferences (cd269e5a) on fighter 0's lock block (+0xFC target, +0x108 mode, handler +0x1C
+  selector / +0x28 cursor) and the HUD flag.
 - **F7: the battle freezes after a CPU tag-in (open).** deskffa1 r2 (t=53.5 s) and deskffa3 r0 (t=41.4 s), 2 of 12 forced desktop runs, none of ~24 host
   runs: right after a CPU fighter falls and its tag-in comes in (`[CPUTAG] ... fell: its tag-in CLOUD comes in`; in deskffa3 r0 both CPU extras were
   down at once), the battle clock (`*0x089D6A10 + 96`) stops for good. The game keeps running (brain ticks, lock cycles, streamed reads, the tag-in's
