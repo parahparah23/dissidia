@@ -86,7 +86,7 @@ with friends only, set the same room name under **Settings > Network**. LAN play
 
 - Online modes: 1-on-1, Group Battle (with watchers), Tag Team 2 vs 2 and 3 vs 3, and Free-for-all.
 - Everyone needs the same game version. Supported mods (such as the Bartz D1 moves) are sent to players who don't have them.
-- Each player keeps their own frame rate in a fight. In Tag Team battles, one player at 30 fps puts everyone at 30. Online menus run at 30.
+- Each player keeps their own frame rate in a fight, in every mode. Online menus run at 30.
 - **Network Delay** (default Auto) trades input delay for smoothness on slow connections.
 - **Rollback netcode** is an opt-in test (Settings > Network, off by default). Every player in a match must use the same setting.
 - Live matches, history and replays can be watched on the [spectator site](https://dissidia.schindlershadow.com/watch)
