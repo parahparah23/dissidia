@@ -1939,6 +1939,7 @@ ActorSeen g_actor_seen[24];
 // (Communications Mode) battle waits for the other players, and the requested rate can differ per machine, so a frame-end pause ended on a
 // different battle frame on each machine (the other fighters would start moving a few frames apart: a split).
 uint32_t g_pause_keep = 0; float g_pause_from = 0.f, g_pause_until = -1.f;
+std::unordered_map<uint32_t, std::pair<float, float>> g_pauseall_seen;   // [PAUSEALL] (actor_dt_hook): per non-fighter actor its first / last update (tag clock)
 void pause_match_impl(uint32_t keep, float seconds) { g_pause_keep = keep; g_pause_from = dissidia_tagteam_age(); g_pause_until = seconds > 0.f ? g_pause_from + seconds * 60.f : -1.f; }
 bool match_paused_impl() { const float a = dissidia_tagteam_age(); if (a < g_pause_from) g_pause_until = -1.f; return a < g_pause_until; }   // (a new battle: the clock went back)
 // PSPRECOMP_MT_SNAP=1 (experiment): a move's motion time (actor +0x1A8) sums the step every update. At 90 / 150 / 180 / 210 fps the step
@@ -2166,7 +2167,7 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ok(actor) && actor != g_pause_keep && g_ram[(actor + 0x542u) & 0x07FFFFFFu] != 0 && !std::getenv("PSPRECOMP_TAGTEAM_PAUSEALL_OLD")) {
         // 2 Dec (battle-flow): everything but the banter pauses: assists, projectiles, summons, cores ... (other kinds than fighters) that existed before the pause started stand still too and
         // resume exactly (dt 0 changes no state). Objects born during the pause (the entrance's own) keep running. A clock per actor address: first update seen / last update seen (kept every frame).
-        static std::unordered_map<uint32_t, std::pair<float, float>> seen; const float now = dissidia_tagteam_age();
+        auto& seen = g_pauseall_seen; const float now = dissidia_tagteam_age();   // (rollback: saved with the pause, dissidia_pause_host_save)
         auto it = seen.find(actor);
         if (it == seen.end() || now - it->second.second > 30.f || now < it->second.second) it = seen.insert_or_assign(actor, std::make_pair(now, now)).first;
         else it->second.second = now;
@@ -3233,22 +3234,41 @@ bool dissidia_in_battle_overlay() { return overlay_id() == 1; }   // texpack_dow
 
 // Rollback (tagteam.cpp dissidia_tagteam_rb_host_save): the match pause (a call-in's entrance) and the held intro flow are simulation state of the frame; a rollback
 // puts them back with the frame (they end by comparing against the tag clock, which is restored too).
+// (13 Dec, rollback QA F3 / F4, ffa12 r4 / ffa13 r3) ... and [PAUSEALL]'s per-actor clock (g_pauseall_seen): during a call-in's pause it holds every non-fighter actor
+// whose first update came before the pause, and it restarts an actor's clock when the tag clock is older than its last update. A rollback puts the tag clock back, so
+// the copy that rolled back restarted the clocks of the actors it had just seen: they counted as born in the pause and ran through it. An EX Force sphere then spun
+// 11 frames longer on that copy, and its anchor (FUN_08831994, through the spin matrix) came out 1 ulp apart: the copies parted on fighter0 frames later. Saved and
+// restored with the frame now. PSPRECOMP_ROLLBACK_PAUSEALL_SAVE_OLD=1: not saved, as before.
+static bool pauseall_save_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_PAUSEALL_SAVE_OLD") == nullptr; return on; }
 void dissidia_pause_host_save(std::vector<uint8_t>* out) {
-    out->resize(sizeof g_pause_keep + sizeof g_pause_from + sizeof g_pause_until + sizeof g_hold_flow + sizeof g_hold_dt);
+    constexpr size_t kHead = sizeof g_pause_keep + sizeof g_pause_from + sizeof g_pause_until + sizeof g_hold_flow + sizeof g_hold_dt;
+    const size_t ns = pauseall_save_on() ? g_pauseall_seen.size() : 0u;
+    out->resize(kHead + (pauseall_save_on() ? 4u + ns * 12u : 0u));
     uint8_t* p = out->data();
     std::memcpy(p, &g_pause_keep, sizeof g_pause_keep); p += sizeof g_pause_keep;
     std::memcpy(p, &g_pause_from, sizeof g_pause_from); p += sizeof g_pause_from;
     std::memcpy(p, &g_pause_until, sizeof g_pause_until); p += sizeof g_pause_until;
     std::memcpy(p, &g_hold_flow, sizeof g_hold_flow); p += sizeof g_hold_flow;
-    std::memcpy(p, &g_hold_dt, sizeof g_hold_dt);
+    std::memcpy(p, &g_hold_dt, sizeof g_hold_dt); p += sizeof g_hold_dt;
+    if (!pauseall_save_on()) return;
+    const uint32_t n32 = static_cast<uint32_t>(ns); std::memcpy(p, &n32, 4); p += 4;
+    for (const auto& kv : g_pauseall_seen) { std::memcpy(p, &kv.first, 4); std::memcpy(p + 4, &kv.second.first, 4); std::memcpy(p + 8, &kv.second.second, 4); p += 12; }
 }
+// test aid (TTRB_TEST_PAUSEALL, tagteam.cpp): [PAUSEALL] actor clocks whose last update is later than the tag clock `now` (after a restore: from an undone frame)
+int dissidia_pauseall_newer(float now, size_t* total) { int k = 0; for (const auto& kv : g_pauseall_seen) if (kv.second.second > now) k++; if (total) *total = g_pauseall_seen.size(); return k; }
 void dissidia_pause_host_load(const uint8_t* p, size_t n) {
-    if (n < sizeof g_pause_keep + sizeof g_pause_from + sizeof g_pause_until + sizeof g_hold_flow + sizeof g_hold_dt) return;
+    constexpr size_t kHead = sizeof g_pause_keep + sizeof g_pause_from + sizeof g_pause_until + sizeof g_hold_flow + sizeof g_hold_dt;
+    if (n < kHead) return;
     std::memcpy(&g_pause_keep, p, sizeof g_pause_keep); p += sizeof g_pause_keep;
     std::memcpy(&g_pause_from, p, sizeof g_pause_from); p += sizeof g_pause_from;
     std::memcpy(&g_pause_until, p, sizeof g_pause_until); p += sizeof g_pause_until;
     std::memcpy(&g_hold_flow, p, sizeof g_hold_flow); p += sizeof g_hold_flow;
-    std::memcpy(&g_hold_dt, p, sizeof g_hold_dt);
+    std::memcpy(&g_hold_dt, p, sizeof g_hold_dt); p += sizeof g_hold_dt;
+    if (!pauseall_save_on() || n < kHead + 4u) return;
+    uint32_t n32 = 0; std::memcpy(&n32, p, 4); p += 4;
+    if (n < kHead + 4u + static_cast<size_t>(n32) * 12u) return;
+    g_pauseall_seen.clear();
+    for (uint32_t i = 0; i < n32; i++, p += 12) { uint32_t a; float f0, f1; std::memcpy(&a, p, 4); std::memcpy(&f0, p + 4, 4); std::memcpy(&f1, p + 8, 4); g_pauseall_seen[a] = {f0, f1}; }
 }
 
 // rb_journal.cpp: is fn one of the pause-filter tasks that change gameplay (l30_skip_list)?

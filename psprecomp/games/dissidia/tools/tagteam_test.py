@@ -1388,13 +1388,17 @@ def check_mp_rb_hpb_frame(a, out):
     13 Dec (forced FFA ffa4 r0: Cloud broken on one copy 25 s after a replay): the break rules' end-of-frame step (an extra's BRV loss in its break given back, its
     last-frame BRV) ran at the game's frame end only, which a re-simulated pass never reaches; the replayed hit kept its loss and the guard's last value went stale.
     The same run also sets PSPRECOMP_TTRB_TEST_BRVLAST=1 (at the end of each rollback, every extra's last-frame BRV against its BRV now) and passes only with >= 1
-    rollback checked and none stale. PSPRECOMP_TTRB_RESIM_BREAK_OLD=1 (--env) makes it fail."""
+    rollback checked and none stale. PSPRECOMP_TTRB_RESIM_BREAK_OLD=1 (--env) makes it fail.
+    13 Dec (forced FFA ffa12 r4 / ffa13 r3: an EX Force sphere spun 11 frames longer on the copy that rolled back, its anchor came out 1 ulp apart, fighter0
+    parted later): [PAUSEALL]'s per-actor clocks (framerate.cpp g_pauseall_seen, which decide what a call-in's pause holds) were not in the rollback save, so a
+    rollback left them at the undone frames' times. The same run sets PSPRECOMP_TTRB_TEST_PAUSEALL=1 (after each restore, every actor clock against the restored
+    tag clock) and passes only with >= 100 restores checked and no clock newer. PSPRECOMP_ROLLBACK_PAUSEALL_SAVE_OLD=1 (--env) makes it fail."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = dict(os.environ, RBQA_WORK=os.path.abspath(a.work), RBQA_SLOT0=str(lock[0]), RBQA_ENV=';'.join(['PSPRECOMP_ROLLBACK_FORCE=7', 'PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1', 'PSPRECOMP_TTRB_TEST_STAMPS=1', 'PSPRECOMP_TTRB_TEST_BRVLAST=1'] + list(a.env_extra)))
+    env = dict(os.environ, RBQA_WORK=os.path.abspath(a.work), RBQA_SLOT0=str(lock[0]), RBQA_ENV=';'.join(['PSPRECOMP_ROLLBACK_FORCE=7', 'PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1', 'PSPRECOMP_TTRB_TEST_STAMPS=1', 'PSPRECOMP_TTRB_TEST_BRVLAST=1', 'PSPRECOMP_TTRB_TEST_PAUSEALL=1'] + list(a.env_extra)))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rollback_suite.py'), 'run', '--only', 'ffa_rb_0', '--repeats', '1', '--jobs', '1', '--out', out]
     r = subprocess.run(cmd, capture_output=True, text=True, env=env)
     lock[1].close()
@@ -1408,13 +1412,17 @@ def check_mp_rb_hpb_frame(a, out):
         except OSError:
             pass
     n = max([int(x) for x in re.findall(r'\[TTRB\] test: restore (\d+):', logs)] or [0])
-    newer = len(re.findall(r'\[TTRB\] test: restore \d+: .*: NEWER', logs))
+    newer = len(re.findall(r'\[TTRB\] test: restore \d+: HP step stamp .*: NEWER', logs))
     v.check(n >= 100, 'restores logged (%d)' % n)
     v.check(newer == 0, 'no restored HP step stamp newer than the frame counter (%d)' % newer)
     rbn = max([int(x) for x in re.findall(r"\[TTRB\] test: rollback (\d+): \d+ extras' last-frame BRV checked", logs)] or [0])
     stale = sum(int(x) for x in re.findall(r"\[TTRB\] test: rollback \d+: \d+ extras' last-frame BRV checked, (\d+) stale", logs))
     v.check(rbn >= 1, "rollbacks with the extras' last-frame BRV checked (%d)" % rbn)
     v.check(stale == 0, "no extra's last-frame BRV stale after a rollback (%d)" % stale)
+    pn = max([int(x) for x in re.findall(r'\[TTRB\] test: restore (\d+): \d+ actor clocks', logs)] or [0])
+    pbad = len(re.findall(r'\[TTRB\] test: restore \d+: \d+ actor clocks, \d+ newer than the tag clock: NEWER', logs))
+    v.check(pn >= 100, 'restores with the [PAUSEALL] actor clocks checked (%d)' % pn)
+    v.check(pbad == 0, 'no [PAUSEALL] actor clock newer than the restored tag clock (%d restores with one)' % pbad)
     return v.ok, v.lines
 
 def check_mp_rb_fx_block(a, out):

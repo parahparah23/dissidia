@@ -17484,6 +17484,7 @@ void tt_state_sig(const char* when) {
     std::fprintf(stderr, "[TTSIG] battle %u %s: host %08X guest %08X (%d fighters, %d extras)\n", g_battle_gen, when, static_cast<uint32_t>(h1 ^ (h1 >> 32)), static_cast<uint32_t>(h2 ^ (h2 >> 32)), n, g_nextra);
 }
 void dissidia_pause_host_save(std::vector<uint8_t>* out);   // framerate.cpp: the match pause / held intro flow
+int dissidia_pauseall_newer(float now, size_t* total);   // framerate.cpp (test aid)
 void dissidia_pause_host_load(const uint8_t* p, size_t n);
 void dissidia_tagteam_rb_host_save(std::vector<uint8_t>* out) {
     out->clear();
@@ -17505,6 +17506,11 @@ void dissidia_tagteam_rb_host_load(const std::vector<uint8_t>& in) {
     static const bool stamps = std::getenv("PSPRECOMP_TTRB_TEST_STAMPS") != nullptr;
     if (stamps) { static int n = 0, bad = 0; n++; if (g_hpb_frame > g_hframe) bad++;
                   if (g_hpb_frame > g_hframe || n % 50 == 0) std::fprintf(stderr, "[TTRB] test: restore %d: HP step stamp %d, frame counter %d%s (%d newer so far)\n", n, g_hpb_frame, g_hframe, g_hpb_frame > g_hframe ? ": NEWER" : "", bad); }
+    // test aid PSPRECOMP_TTRB_TEST_PAUSEALL=1 (mp_rb_pauseall): after each restore, the [PAUSEALL] actor clocks (framerate.cpp) against the restored tag clock: a last
+    // update later than it is one an undone frame left (the clock restarted, the actor then ran through a call-in's pause on this copy only)
+    static const bool pall = std::getenv("PSPRECOMP_TTRB_TEST_PAUSEALL") != nullptr;
+    if (pall) { static int n = 0, bad = 0; n++; size_t tot = 0; const int k = dissidia_pauseall_newer(dissidia_tagteam_age(), &tot); if (k) bad++;
+                if (k || n % 50 == 0) std::fprintf(stderr, "[TTRB] test: restore %d: %zu actor clocks, %d newer than the tag clock%s (%d restores with one so far)\n", n, tot, k, k ? ": NEWER" : "", bad); }
 }
 // A player forfeits an online tag battle (pause menu > Forfeit, docs "Batch twenty-nine"). Called by the lock-step on EVERY other machine at the same lock-step frame,
 // before that frame's input words are delivered (tagteam_net.cpp). Lock-step state only: the forfeiter's rows are used up (nobody comes in for him: comms_next_entry,
