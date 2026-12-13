@@ -583,6 +583,14 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   +0x100 / +0x110 through that matrix (y = 12.5 + 0.9 * up.y, up.y 1 - ulps by the angle). The two copies' spin was 66 degrees (11 frames) out of
   phase in every snapshot and the forced windows did not change it, so the phase parted earlier. Diagnostics (d259aebe):
   `PSPRECOMP_TAGTEAM_EXSPHERE_WATCH=<off>` (watch on the first sphere's word) and `TTRB_TRACEW` items `s<k>:<off>` (ffa13).
+  **Root cause (ffa13 r3, fixed b58af1e9): the pause-all actor clocks were not in the rollback save.** The sphere's step is the actor time step
+  FUN_08838300, 0 while the actor's +904 / +908 match the global pause masks 0x089C7FD8 / DC. framerate.cpp `actor_dt_hook` ([PAUSEALL]) keeps a
+  per-actor map (first / last update by the tag clock) to hold non-fighter actors born before a call-in's match pause, and resets an actor's entry
+  when `now < last`. That map lived outside the pause host state, so after a rollback the copy that rolled back saw every clock newer than the
+  restored tag clock, reset them and let the spheres spin through the pause (ffa13 r3: spin restart at frame 1634 on A, 1645 on B, 11 frames =
+  the 66 degrees). Fix: the map is saved / restored with `dissidia_pause_host_save` / `_load` (opt-out `PSPRECOMP_ROLLBACK_PAUSEALL_SAVE_OLD=1`).
+  Check: `mp_rb_hpb_frame` (`PSPRECOMP_TTRB_TEST_PAUSEALL=1`: every restore counts actor clocks newer than the tag clock): 0 with the fix, 1516 /
+  891 restores with one under the opt-out. Confirmation batch: ffa14.
 - **F7: the battle freezes after a CPU tag-in (open).** deskffa1 r2 (t=53.5 s) and deskffa3 r0 (t=41.4 s), 2 of 12 forced desktop runs, none of ~24 host
   runs: right after a CPU fighter falls and its tag-in comes in (`[CPUTAG] ... fell: its tag-in CLOUD comes in`; in deskffa3 r0 both CPU extras were
   down at once), the battle clock (`*0x089D6A10 + 96`) stops for good. The game keeps running (brain ticks, lock cycles, streamed reads, the tag-in's
