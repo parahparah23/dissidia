@@ -103,6 +103,7 @@ void dissidia_rb_fw_dump(uint32_t frame);
 void dissidia_rb_full_scan_next();                         // rollback.cpp: the next gameplay pass scans every page (tag events)
 void dissidia_spectate_frame_confirmed(uint32_t frame);     // spectate.cpp: the spectator publisher reads confirmed state only
 int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max);   // tagteam.cpp
+uint32_t dissidia_tagteam_exsphere(int k);   // tagteam.cpp
 extern uint32_t g_mem_watch_tag;   // runtime psp_dispatch.cpp: the frame [MEM_WATCH] lines name
 void psp_mem_watch_set(uint32_t addr);                     // runtime psp_dispatch.cpp: diagnostic write watch                  // rollback.cpp: diagnostic (FWORDS)                       // tagteam.cpp: a tag event (KO, call-in, rebuild, swap) is in flight              // rollback.cpp: no rollback across this frame (lock step until the words before it are real)
 bool dissidia_rb_resim_active();
@@ -429,7 +430,7 @@ std::map<uint32_t, std::vector<uint32_t>> g_trw;
 const std::vector<std::array<uint32_t, 4>>& trw_spec() {   // {slot, off, deref, off2}
     static const std::vector<std::array<uint32_t, 4>> v = [] { std::vector<std::array<uint32_t, 4>> r; const char* e = std::getenv("PSPRECOMP_TTRB_TRACEW"); if (!e) return r;
         std::string t(e); size_t p = 0; while (p < t.size()) { size_t q = t.find(',', p); if (q == std::string::npos) q = t.size(); const std::string it = t.substr(p, q - p); p = q + 1;
-            unsigned sl = 0, off = 0, off2 = 0; const bool xtra = !it.empty() && it[0] == 'x'; if (std::sscanf(it.c_str() + (xtra ? 1 : 0), "%u:%x", &sl, &off) != 2) continue; if (xtra) sl |= 0x100u; /* x<n>: the n-th tag extra */ const size_t g = it.find('>'); const bool d = g != std::string::npos && std::sscanf(it.c_str() + g + 1, "%x", &off2) == 1;
+            unsigned sl = 0, off = 0, off2 = 0; const bool xtra = !it.empty() && it[0] == 'x', sph = !it.empty() && it[0] == 's'; if (std::sscanf(it.c_str() + ((xtra || sph) ? 1 : 0), "%u:%x", &sl, &off) != 2) continue; if (xtra) sl |= 0x100u; /* x<n>: the n-th tag extra */ if (sph) sl |= 0x200u; /* s<n>: the n-th EX Force sphere (13 Dec) */ const size_t g = it.find('>'); const bool d = g != std::string::npos && std::sscanf(it.c_str() + g + 1, "%x", &off2) == 1;
             r.push_back({sl, off, d ? 1u : 0u, off2}); }
         return r; }();
     return v;
@@ -438,7 +439,7 @@ void trw_note(uint32_t f) {   // the words now = the state after frame f
     const auto& sp = trw_spec(); if (sp.empty()) return;
     const uint32_t bs = rd(BATTLE_PTR); std::vector<uint32_t> v;
     uint32_t xa[4] = {}, xf[4] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf, 4);
-    for (const auto& e : sp) { uint32_t a = (e[0] & 0x100u) ? ((e[0] & 0xFFu) < static_cast<uint32_t>(nx) ? xa[e[0] & 0xFFu] : 0u) : ok(bs, 0x100) ? rd(bs + 56u + 4u * (e[0] & 1u)) : 0; if (ok(a)) a += e[1]; if (e[2] && ok(a)) a = rd(a) + e[3]; v.push_back(ok(a) ? rd(a) : 0xDEADDEADu); }
+    for (const auto& e : sp) { uint32_t a = (e[0] & 0x200u) ? dissidia_tagteam_exsphere(static_cast<int>(e[0] & 0xFFu)) : (e[0] & 0x100u) ? ((e[0] & 0xFFu) < static_cast<uint32_t>(nx) ? xa[e[0] & 0xFFu] : 0u) : ok(bs, 0x100) ? rd(bs + 56u + 4u * (e[0] & 1u)) : 0; if (ok(a)) a += e[1]; if (e[2] && ok(a)) a = rd(a) + e[3]; v.push_back(ok(a) ? rd(a) : 0xDEADDEADu); }
     g_trw[f] = std::move(v);
 }
 void trw_flush(uint32_t below) {   // frames < below are final

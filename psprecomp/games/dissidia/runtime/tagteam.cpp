@@ -16000,6 +16000,36 @@ void dissidia_tagteam_test_brvlast() {
 // F7 diagnostic (13 Dec, docs/rollback-qa.md): in 2 of 12 forced FFA desktop runs the battle clock (bs + 96) stopped for good right after a CPU tag-in while
 // the game kept running. When a fight's clock has not moved for 300 frame ends, one [CLOCKSTALL] line per battle: the battle object's words, the slow-motion
 // channels (*0x08A62280), the tag-in / finish state and a [STATE] line. Log only (g_log); PSPRECOMP_TAGTEAM_CLOCKSTALL=0: off.
+void psp_mem_watch_set(uint32_t addr);   // runtime/src/psp_dispatch.cpp (diagnostic watch)
+// diagnostic PSPRECOMP_TAGTEAM_EXSPHERE_WATCH=<word offset, hex, default 104> (13 Dec, ffa12 r4: an EX Force sphere's +0x104 (y) was 1 ulp apart on the two
+// copies, from its camera-facing rotation, and fighter0 parted 13 frames later): once 8 s into a battle, the first fighter's sphere block (a heap block whose
+// second word is the sphere manager *(0x08ABBDF8) + 0x60; its +0x20.. point at the spheres) is found and [MEM_WATCH] armed on its first sphere's word, to
+// name the writer. Log only.
+// The k-th EX Force sphere of the first fighter's sphere block (see exsphere_watch), 0 when none; found once per battle (TTRB_TRACEW item s<k>:<off>).
+uint32_t exsphere_at(int k) {
+    static uint32_t gen = ~0u, blk = 0; static float tried = -1.f;
+    if (!g_bs || k < 0 || k > 5) return 0u;
+    if (gen != g_battle_gen) { gen = g_battle_gen; blk = 0; tried = -1.f; }
+    const uint32_t mgr = rd(0x08ABBDF8u);
+    if (!blk && ok(mgr, 0x100) && dissidia_battle_age() - tried >= 60.f) { tried = dissidia_battle_age();
+        for (uint32_t a = 0x09C00000u; a < 0x09FF0000u; a += 4)
+            if (rd(a + 4u) == mgr + 0x60u && rd(a + 8u) == mgr + 0xDCu && ok(rd(a), 0x12D0) && ok(rd(a + 0x20u), 0x200)) { blk = a; break; } }
+    if (!blk || rd(blk + 4u) != mgr + 0x60u) return 0u;
+    const uint32_t sp = rd(blk + 0x20u + 4u * static_cast<uint32_t>(k)); return ok(sp, 0x600) ? sp : 0u;
+}
+void exsphere_watch() {
+    static const char* e = std::getenv("PSPRECOMP_TAGTEAM_EXSPHERE_WATCH"); if (!e || !g_bs) return;
+    static uint32_t gen = ~0u; if (gen == g_battle_gen || dissidia_battle_age() < 8.f * 60.f) return;
+    const uint32_t mgr = rd(0x08ABBDF8u); if (!ok(mgr, 0x100)) return;
+    gen = g_battle_gen;
+    const uint32_t off = static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0x104u;
+    for (uint32_t a = 0x09C00000u; a < 0x09FF0000u; a += 4) {
+        if (rd(a + 4u) != mgr + 0x60u || rd(a + 8u) != mgr + 0xDCu) continue;
+        const uint32_t own = rd(a), sp = rd(a + 0x20u); if (!ok(own, 0x12D0) || !ok(sp, 0x200)) continue;
+        std::fprintf(stderr, "[EXSPHW] t=%.2fs sphere block %08X (owner %08X char %d, manager %08X): watching sphere %08X +%X\n", dissidia_battle_age() / 60.0f, a, own, actor_char(own), mgr, sp, off);
+        psp_mem_watch_set(sp + off); return; }
+    std::fprintf(stderr, "[EXSPHW] t=%.2fs no sphere block found (manager %08X)\n", dissidia_battle_age() / 60.0f, mgr);
+}
 void clock_stall_check() {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_CLOCKSTALL") && std::getenv("PSPRECOMP_TAGTEAM_CLOCKSTALL")[0] == '0';
     static uint32_t gen = ~0u, same = 0; static float last = -1.f; static bool said = false;
@@ -16034,6 +16064,7 @@ void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     TtStep tt_step_("frame_end");
     g_fe_ctr++;
     clock_stall_check();
+    exsphere_watch();
     if (g_bs && chasefx_log_rate()) {   // debug (PSPRECOMP_TAGTEAM_CHASEFX_RATE=1): the battle clock's advance per frame while a chase slows the battle (chase slow-motion channel < 1)
         static float pclk = 0.f; const uint32_t mg = rd(0x08A62280u); const float c1 = ok(mg, 0x40) ? rdf(mg + 8u) : 2.f; const float clk = rdf(g_bs + 96u);
         if (c1 < 1.99f && c1 > 0.f) std::fprintf(stderr, "[CHASEFX] rate t=%.3f ch1 %.3f clock +%.4f\n", dissidia_battle_age() / 60.f, c1, clk - pclk);
@@ -17016,6 +17047,7 @@ bool dissidia_tagteam_comms_battle() { return comms_battle(); }
 // netplay.cpp (PSPRECOMP_NETSYNC_WIDE=1, the desync check's extra fields): the extras in spawn order (0 = an empty entry), bit 0 of flags[i] = started.
 // max: how many the caller has room for (11 Dec: the extras compare and the rollback's sim lines asked for 4, but a 3v3 has up to 8, so the
 // 5th and later, e.g. a team mate who takes a slot, were never compared or resynced; x19_team3, 4271).
+uint32_t dissidia_tagteam_exsphere(int k) { return exsphere_at(k); }   // (TTRB_TRACEW s<k>:<off>, tagteam_net.cpp)
 int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max) {
     int n = 0;
     for (int i = 0; i < g_nextra && n < max; i++) { out[n] = g_extra[i].actor; flags[n] = (g_extra[i].started ? 1u : 0u) | (g_extra[i].callin ? 2u : 0u); n++; }
