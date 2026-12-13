@@ -898,7 +898,7 @@ def run_1v1(sc, out, slot):
 def run_tag(sc, out, slot):
     """Tag team through mp_diverge.py (its own walk, relay and compare), then the rollback checks on its logs."""
     env = dict(sc['env'])
-    # (rollback is opt-in through the settings (net_rollback=1, 12 Dec); set explicitly so a run does not depend on the copy's settings.ini. A baseline's ROLLBACK=0 turns all three off.)
+    # (the settings default to 1-on-1 rollback (net_rollback, 13 Dec); set explicitly so a run does not depend on the copy's settings.ini. A baseline's ROLLBACK=0 turns all three off.)
     rb = '0' if env.get('PSPRECOMP_ROLLBACK') == '0' else '1'
     for k in ('PSPRECOMP_ROLLBACK', 'PSPRECOMP_TTROLLBACK', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK'): env.setdefault(k, rb)
     if sc.get('simlag'):

@@ -2755,13 +2755,13 @@ void apply_upnp(bool on) {
     g_upnp_status = psp_upnp_status();
 }
 // 13 Dec (user, v0.1.37): rollback by default in 1-on-1 and Group Battle (the comm battle link, PSPRECOMP_ROLLBACK); Tag Team and Free-for-all (PSPRECOMP_TTROLLBACK,
-// PSPRECOMP_TAGTEAM_FFA_ROLLBACK) only with "All modes" while their rollback QA is open. Saved net_rollback: "0" Off, "all" All modes, anything else (none, "1" from older
-// builds, "1v1") 1-on-1. (12 Dec: opt-in everywhere; 11 Dec only: on everywhere.)
-int rollback_setting() { auto it = g_saved.find("net_rollback"); if (it == g_saved.end()) return 1; return it->second == "0" ? 0 : it->second == "all" ? 2 : 1; }
+// PSPRECOMP_TAGTEAM_FFA_ROLLBACK) only with "All modes" while their rollback QA is open. Saved net_rollback: "off" Off, "all" All modes, anything else 1-on-1: none,
+// "1v1", and the older builds' "0" / "1" (user: a player who had it off in v0.1.36, the default there, gets it on too). (12 Dec: opt-in everywhere; 11 Dec only: on everywhere.)
+int rollback_setting() { auto it = g_saved.find("net_rollback"); if (it == g_saved.end()) return 1; return it->second == "off" ? 0 : it->second == "all" ? 2 : 1; }
 void apply_rollback(int mode) {
     mode = std::clamp(mode, 0, 2);
     if (mode == rollback_setting()) return;
-    save("net_rollback", mode == 0 ? "0" : mode == 2 ? "all" : "1v1");   // read at the next start (the engine's hooks are installed then): PSPRECOMP_ROLLBACK / PSPRECOMP_TTROLLBACK
+    save("net_rollback", mode == 0 ? "off" : mode == 2 ? "all" : "1v1");   // read at the next start (the engine's hooks are installed then): PSPRECOMP_ROLLBACK / PSPRECOMP_TTROLLBACK
 }
 void apply_ping(bool on) {
     if (on == ge_draw_ping_overlay()) return;
