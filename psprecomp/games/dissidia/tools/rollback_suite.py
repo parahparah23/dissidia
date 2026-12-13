@@ -468,9 +468,9 @@ def scenarios():
     # long link and never slowed down, and the other copy held 2 frames of input delay for ~30 s) B hitches 240 ms once at frame 300 (its 30 Hz schedule restarts: ~7.2 frames behind)
     L.append(S('net_ts_lead', 'net', ['net', 'all'], 'no lag, B hitches 240 ms at frame 300 (one copy ~7 frames ahead on a short link): time sync must slow A at once', secs=90, rss_from=40,
                env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}))
-    # (12 Dec, the RP6 case itself: the lead comes out of the intro, which plays with 8 frames of input delay) B hitches 260 ms at frame 150, in the intro: ~7.8 frames behind at the battle proper
-    L.append(S('net_ts_start', 'net', ['net', 'all'], 'no lag, B hitches 260 ms at frame 150 (intro): A ~8 frames ahead at the battle proper on a short link; no input delay for it', secs=90, rss_from=40,
-               env_b={'PSPRECOMP_TEST_TS_HITCH': '150:260'}))
+    # (12 Dec, the RP6 case itself: the lead comes out of the intro, which plays with 8 frames of input delay) B hitches 330 ms at frame 150, in the intro: ~8 frames behind (the intro delay caps it; 260 ms gave 6.7, under the bound) at the battle proper
+    L.append(S('net_ts_start', 'net', ['net', 'all'], 'no lag, B hitches 330 ms at frame 150 (intro): A ~8 frames ahead at the battle proper on a short link; no input delay for it', secs=90, rss_from=40,
+               env_b={'PSPRECOMP_TEST_TS_HITCH': '150:330'}))
     L.append(S('net_30v60_100', 'net', ['net', 'all'], 'SIMLAG 100,20,2, A 30 fps / B 60 fps', simlag=LAGS['100'], secs=120, rss_from=50, fps_b=60, fps_target={'A': 30, 'B': 60}))
     # 3 soak
     sched = []

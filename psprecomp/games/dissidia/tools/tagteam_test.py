@@ -1272,7 +1272,7 @@ def check_mp_rb_ts_start(a, out):
     """12 Dec (RP6 at 60 fps against the host at 30, ping 5 ms: DELAY for most of the fight). The intro plays with 8 frames of input delay, so the faster copy entered
     the fight ~7.9 frames ahead: time sync took the lateness at the depth bound for a long link and never slowed down (comm_battle.cpp pinned: now needs a long trip),
     and the RP6 picked 2 frames of input delay for its own frames arriving 8 late (rb_auto_delay: now leaves out the part that is this copy running behind).
-    Runs rollback_suite.py's net_ts_start (no lag, B hitches 260 ms at frame 150, in the intro). Passes when the suite run passes, A starts slowing down by
+    Runs rollback_suite.py's net_ts_start (no lag, B hitches 330 ms at frame 150, in the intro). Passes when the suite run passes, A starts slowing down by
     frame 270 and is even by 700, and B picks no input delay at the battle proper and adds none. PSPRECOMP_ROLLBACK_TS_PINTRIP_OLD=1 or
     PSPRECOMP_ROLLBACK_DELAY_LEAD_OLD=1 (--env) makes it fail."""
     v = Verdict()
@@ -1292,7 +1292,7 @@ def check_mp_rb_ts_start(a, out):
         lb = open(os.path.join(out, 'net_ts_start_r0', 'run_B.log'), errors='replace').read()
     except OSError:
         la = lb = ''
-    v.check('test: a 260 ms hitch at frame 150' in lb, 'B hitched at frame 150')
+    v.check('test: a 330 ms hitch at frame 150' in lb, 'B hitched at frame 150')
     slow = [int(f) for f in re.findall(r'\[NETLINK\] frame (\d+): time sync: this copy runs [\d.]+ frames ahead', la)]
     even = [int(f) for f in re.findall(r'\[NETLINK\] frame (\d+): time sync: even', la)]
     s0 = slow[0] if slow else None
