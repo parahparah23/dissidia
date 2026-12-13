@@ -1215,7 +1215,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (static const int snap_n = [] { const char* e = std::getenv("PSPRECOMP_TTRB_SNAP"); return e ? std::max(1, std::atoi(e)) : 0; }(); snap_n && rbt && g_F > 0) {
         constexpr uint32_t SLO = 0x08800000u, SHI = 0x0A000000u; static bool flushed = false;
         // (every n-th frame, confirmed or not: a copy that runs ahead on guesses is rarely confirmed at a multiple of n; a later rollback over it drops it, snap_drop_from)
-        if (!flushed && g_rb_from == 0xFFFFFFFFu && (g_F - 1) % static_cast<uint32_t>(snap_n) == 0) {
+        if (!flushed && g_rb_from == 0xFFFFFFFFu && (g_F - 1) % static_cast<uint32_t>(snap_n) == 0 && g_F - 1 <= psp_netplay_first_mismatch()) {   // (13 Dec: none after the first mismatch, so both copies keep the frames up to it; they flush at different times)
             auto& b = g_snap[g_snap_at]; b.assign(g_ram + (SLO & 0x07FFFFFFu), g_ram + (SHI & 0x07FFFFFFu)); g_snap_f[g_snap_at] = g_F - 1; g_snap_at = (g_snap_at + 1) % SNAP_RING;
         }
         if (!flushed && psp_netplay_first_mismatch() != 0xFFFFFFFFu && g_rb_floor >= g_F) {   // (once every word up to now is real: no rollback can drop a snapshot after this)
