@@ -2054,7 +2054,7 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
     static const bool hrl = std::getenv("PSPRECOMP_L30_HOLDRUNLOG") != nullptr;
     static bool hrl_fought = false;   // (only holds after the fighters have stepped: not the intro)
     if (hrl && overlay_id() == 1) { if (battle_running()) hrl_fought = true; else if (hrl_fought && l30_active()) hold_runlog(ctx); }
-    if (g_hold_flow && ctx->r[5] == 1 && ctx->r[6] == 1 && (!l30_active() || g_l30_logic_now) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
+    if (g_hold_flow && ctx->r[5] == 1 && ctx->r[6] == 1 && (!l30_active() || g_l30_logic_now || (dissidia_rb_resim_active() && !std::getenv("PSPRECOMP_L30_RESIM_DRAWN_OLD"))) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
         std::vector<std::pair<uint32_t, uint32_t>> saved;
         uint32_t t = r32(static_cast<uint32_t>(ctx->r[4]) + 4u);
         for (int i = 0; i < 200 && ok(t); i++, t = r32(t + 52u)) { const uint32_t f = r32(t); if ((f >= 0x08841000u && f < 0x08842000u) || f == 0x08B3C41Cu || f == 0x08B3C43Cu) { saved.push_back({t, r32(t + 40u)}); w32(t + 40u, r32(t + 40u) | 4u); } }
@@ -2072,7 +2072,11 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
     // PSPRECOMP_L30_PAUSEDRAW_OLD=1: as before.
     static const bool pausedraw_old = std::getenv("PSPRECOMP_L30_PAUSEDRAW_OLD") != nullptr;
     const bool paused_filter = !pausedraw_old && ctx->r[5] == 2 && ctx->r[6] == 2;
-    if (l30_active() && !g_l30_logic_now && ((ctx->r[5] == 1 && ctx->r[6] == 1) || paused_filter) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
+    // (13 Dec, RP6 vs Pixel FFA F9: the Pixel (30 Hz logic at 240 fps) took a rollback in a loading pass on a drawn-only displayed frame; g_l30_logic_now holds for
+    // the whole frame, so all 8 re-simulated passes ran the battle as drawn-only (4, 4): nothing stepped ("RESIM STEPPED NOTHING"), the copy stayed 8 clock steps behind
+    // and 40+ resyncs followed (the lag). A re-simulated pass is a gameplay frame, as at the global step / slow-motion / UI gates. PSPRECOMP_L30_RESIM_DRAWN_OLD=1: as before.)
+    static const bool resim_drawn_old = std::getenv("PSPRECOMP_L30_RESIM_DRAWN_OLD") != nullptr;
+    if (l30_active() && !g_l30_logic_now && (resim_drawn_old || !dissidia_rb_resim_active()) && ((ctx->r[5] == 1 && ctx->r[6] == 1) || paused_filter) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
         if (paused_filter) { static int nl = 0; if (nl++ < 3) std::fprintf(stderr, "[L30] drawn-only frame of a paused battle (a cut-in): pause-time tasks run on 30 Hz frames only\n"); }
         ctx->r[5] = paused_filter ? 6 : 4; ctx->r[6] = paused_filter ? 6 : 4;   // a drawn-only frame: the battle runs as if paused
         static const bool none = std::getenv("PSPRECOMP_L30_NONE") != nullptr;   // experiment: no battle task at all on drawn-only frames

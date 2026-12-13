@@ -2744,6 +2744,13 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     chainchk::check("after the undo", recs[j].frame);
     uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0, bb_kept = 0, bb_patched = 0;
+    // (13 Dec, RP6 vs Pixel FFA, "the camera on pixel has disconnected from the player") Every fighter's camera controller (camera manager *0x08B3D6B8 +0x6D0[8])
+    // holds one per-viewer byte, +0x125 "this is the on-screen camera" (docs/battle-engine/camera-hud.md 1.1). The Pixel's own controller had it at 1 until the first
+    // resync (frame 816), then 0 for the rest of the battle: the line was patched with the host's copy, where that fighter is not the one on screen, so the Pixel's camera
+    // no longer followed its fighter. Those bytes are now kept as this copy had them (the netplay hash already leaves them out). PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD=1: patched.
+    static const bool camshown_old = std::getenv("PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD") != nullptr;
+    uint32_t cs_addr[8] = {}; uint8_t cs_val[8] = {}; int cs_n = 0;
+    { const uint32_t mgr = r32(0x08B3D6B8u); if (is_ptr_word(mgr)) for (uint32_t k = 0; k < 8; k++) { const uint32_t c = r32(mgr + 0x6D0u + 4u * k); if (is_ptr_word(c)) { cs_addr[cs_n] = c + 0x125u; cs_val[cs_n] = g_ram[(c + 0x125u) & 0x07FFFFFFu]; cs_n++; } } }
     // (11 Dec, fault_corrupt_300 r3: the resync at frame 480 patched 89 words of the records at 0x09A94000-0x09A96FFF (the task FUN_088A5C34's table: written by
     // 088A5D18 / 088A983C in the census) and kept their 17 differing pointer words; the records then held this copy's blocks with the host's sizes and flags, and the
     // next pass of that task stopped in the game's 'libc: something wrong' loop.) A line whose pointer words differ holds another object on this copy: it is left
@@ -2859,6 +2866,12 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
             at += LINE;
         }
     }
+    {   uint32_t cs_fixed = 0;   // (the per-viewer on-screen camera bytes, see cs_addr)
+        std::string bef, aft, fin;
+        for (int q = 0; q < cs_n; q++) { char t[8]; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(cs_val[q])); bef += t; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(g_ram[cs_addr[q] & 0x07FFFFFFu])); aft += t; }
+        if (!camshown_old) for (int q = 0; q < cs_n; q++) { const size_t o = cs_addr[q] & 0x07FFFFFFu; if (g_ram[o] != cs_val[q]) { g_ram[o] = cs_val[q]; shadow[o] = cs_val[q]; h_set(static_cast<uint32_t>(o / LINE), shadow + (o / LINE) * LINE); cs_fixed++; } }
+        for (int q = 0; q < cs_n; q++) { char t[8]; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(g_ram[cs_addr[q] & 0x07FFFFFFu])); fin += t; }
+        if (cs_n) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: on-screen camera bytes (+0x125) before [%s] patched [%s] final [%s]%s\n", g.f, bef.c_str(), aft.c_str(), fin.c_str(), camshown_old ? " (RS_CAMSHOWN_OLD: left patched)" : (cs_fixed ? ": kept as this copy had them" : "")); }
     st.rs_applied += applied;
     if (mixed_lines) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines patched beside differing pointer words (mixed records)\n", g.f, mixed_lines);
     if (fx_lines || fx_hdr_lines) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing lines of %zu handle-heap blocks left whole (%u header lines; blocks: %u allocated before the fight, %u another allocation there (header differs), %u header not compared, %u with a line left whole, %u header line only)\n", g.f, fx_lines + fx_hdr_lines, fx_blocks.size(), fx_hdr_lines, fx_why[4], fx_why[1], fx_why[2], fx_why[3], fx_why[0]);
@@ -3056,7 +3069,12 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (tracking && !g_resim_on && !P_tt() && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2) { st.load_passes++; g_stale_shadow = true; }   // (a mask-2 pass is mostly the game's wait loop after a handler answer of 'not delivered', not a load: only the file IO / hard calls in it make the fight unsteady)
         if (tracking && !learning && !g_resim_on && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2 && ctx->r[6] == 2 && P_mode() && rb_fight_on() && !g_guest.ready) {
             uint32_t from;
-            if (P_take(&from)) {
+            // test aid PSPRECOMP_ROLLBACK_TEST_M2_DRAWN=1 (13 Dec F9): with 30 Hz logic a loading-loop rollback is taken only on a drawn-only displayed frame (pass bit 4 clear)
+            static const bool m2_drawn = std::getenv("PSPRECOMP_ROLLBACK_TEST_M2_DRAWN") != nullptr;
+            const int pbits = dissidia_l30_pass_bits();
+            if (m2_drawn && (pbits & 2) && (pbits & 4)) {}
+            else if (P_take(&from)) {
+                if (m2_drawn) { static int nl = 0; if (nl++ < 20) std::fprintf(stderr, "[ROLLBACK] test: M2_DRAWN: loading-loop rollback from frame %u taken with pass bits %d\n", from, pbits); }
                 mark_io_foreign();
                 Undo extra; scan_fast(&extra);   // (what changed since the last recorded pass belongs to its record, as at the start of a gameplay pass)
                 if (!recs.empty()) append_undo(recs.back().u, extra, C_LOAD);
@@ -3309,6 +3327,10 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (noise_at[0] == 0 && !learning) { noise_at[0] = frame + 40; noise_at[1] = frame + 160; }
         // (a request freezes both copies for up to 2-4 s: not while the game is still loading, a loading barrier within the last 90 frames postpones it; PSPRECOMP_ROLLBACK_NOISE_EARLY=1 = old)
         static const bool early = std::getenv("PSPRECOMP_ROLLBACK_NOISE_EARLY") != nullptr;
+        // test aid PSPRECOMP_ROLLBACK_TEST_NOLEARN=1 (13 Dec F10, check mp_rb_resync_camshown): no by-design learning at all, as on a copy that stayed split
+        // through both learning frames (the Pixel: every learning was postponed, so a resync patched the per-viewer lines too)
+        static const bool test_nolearn = std::getenv("PSPRECOMP_ROLLBACK_TEST_NOLEARN") != nullptr;
+        if (test_nolearn) for (int k = 0; k < 2; k++) if (noise_at[k] && frame == noise_at[k] && !P_rs_host()) { noise_at[k] = frame + 1000000u; std::fprintf(stderr, "[ROLLBACK] test: NOLEARN: by-design learning at frame %u skipped\n", frame); }
         for (int k = 0; k < 2; k++) if (noise_at[k] && frame == noise_at[k] && !P_rs_host()) {
             if (!early && frame < barrier + 90 && frame < 3000) { noise_at[k] = frame + 30; if (k == 0 && noise_at[1] < noise_at[0] + 120) noise_at[1] = noise_at[0] + 120; continue; }
             // (11 Dec, fault_corrupt_300 r1: the second learning ran at frame 383 while the copies were still split; the fighter lines that differed were learned as

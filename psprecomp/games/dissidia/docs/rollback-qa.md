@@ -900,3 +900,23 @@ BRV is held at 1, the first extra caught in its hit stop is KO'd there; the chec
 Side findings: `exb_busy()` treats the burst-chance bit (`+0x5B2 & 0x10`) on any fighter as a burst about to start, so the log said "KO inside an EX Burst" with no
 burst running (harmless here: the kill camera started in the same tick). ffa21 (8 forced FFA runs with an allocation log): 0 NETSYNC mismatches in all 8 and no
 F4 address split, so F4 has had no data since the F3 fix.
+
+### 13 Dec: FFA F9 / F10 / F11 (RP6 vs Pixel on mobile data, build ac79032a: heavy lag, desync, Pixel camera detached, RP6 menu text gone)
+**F9, heavy lag + desync.** The Pixel (30 Hz logic at 240 fps; the RP6 is not) ran out of guesses at the depth bound (frame 513, floor 505) on the relay and took
+its rollback from 505 in a loading (mask-2) pass. The F3 fix ran, but all 8 re-simulated passes stepped nothing ("RESIM STEPPED NOTHING ... battle clock 43427332"):
+`g_l30_logic_now` holds for the whole displayed frame, and the scene-list hook in `framerate.cpp` (`task_run_hook`) turned the playing filter (1, 1) set by
+`scene_filter_play` into drawn-only (4, 4), so no fighter and no clock stepped. The global step / slow-motion / UI gates already let a re-simulated pass through
+as a gameplay frame; this gate did not. The copy stayed 8 clock steps behind and 40+ resyncs followed (each left ~434 pointer lines whole: F4) = the lag; the
+HUD flashing was most likely the held frames. 7 of 9 loading-loop rollbacks on the Pixel stepped fine (taken on a gameplay frame), 505 and 528 did not.
+Fix: a re-simulated pass is never drawn-only (both the drawn-only gate and the hold-flow gate). Opt-out `PSPRECOMP_L30_RESIM_DRAWN_OLD=1`. Check
+`mp_rb_loadresim_l30` (A stalls at 600; B at 240 fps takes its loading-loop rollbacks only on drawn-only frames, test aid `PSPRECOMP_ROLLBACK_TEST_M2_DRAWN=1`).
+`mp_rb_loadresim_tt` could not see it: the copy that waited ran at 30 fps.
+
+**F10, the Pixel's camera detached from its fighter.** Every camera controller (actor +0x5AC, pointers at camera manager +0x6D0[8]) has a per-viewer byte
++0x125 "this is the on-screen camera": 1 only on the copy whose player owns it. The resync at frame 816 patched the Pixel's own controller line with the host's
+(+0x124 word 00000100 -> 00010000), so its camera stopped following. Fix: the resync keeps each controller's +0x125 as this copy had it (the shadow too). Opt-out
+`PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD=1`. Check `mp_rb_resync_camshown` (forced resync `PSPRECOMP_ROLLBACK_RESYNC_AT=700` plus test aid `PSPRECOMP_ROLLBACK_TEST_NOLEARN=1` on B (on the Pixel every by-design learning was postponed while split, so the line was never learned and the resync patched it); `ROLLBACK_CORRUPT` moves
+nothing in a tag battle, its fighter pointer `0x089D6A10` is empty there).
+
+**F11, RP6 menu text missing after the Pixel forfeited** (phase 3 -> 8 without a result screen): open. Menu strings are sceFont text objects from
+`FUN_0887D868` and the node ring at 0x08BFCC0C; leads: the forfeit teardown leaves battle text objects referenced, or rollbacks leak text-object lines.

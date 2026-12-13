@@ -271,6 +271,7 @@ def main(argv):
     ap.add_argument('--env-a', default='')
     ap.add_argument('--env-b', default='')
     ap.add_argument('--shots', action='store_true')
+    ap.add_argument('--menu-shot', type=float, default=0, help='with --forfeit: wait up to N s for each copy to be back at the menu after the forfeit, then screenshot it (menu_A.png / menu_B.png in --out; 13 Dec F11, menu text missing on the copy that did not forfeit)')
     ap.add_argument('--forfeit', choices=('A', 'B'), default=None, help='forfeit test: after a short fight this copy opens the pause menu and forfeits (Start, Down, Cross, Right, Cross); BOTH copies must then end the match as a forfeit (no NETPAUSE / peer-left wait); the usual comparison is skipped')
     ap.add_argument('--walk', choices=('fast', 'old'), default=None, help='how both copies reach the lobby / fight: fast = tools/mp_fast.py (no menu walk, event-driven; the default), old = the recorded title -> start menu -> Communications walk (also MP_WALK=walk)')
     ap.add_argument('--ff', type=int, default=None, help='fast walk: menus at N x real time until the battle (default 4; 0 = real time)')
@@ -372,6 +373,7 @@ def main(argv):
             m.BTN['start'] = 0x8
             exercise(A, B, 12, a.lpress)
             fc = {'A': A, 'B': B}[a.forfeit]
+            n_pre = {nm: c.text().count('[OVL] resident overlay id=2 (menu)') for nm, c in (('A', A), ('B', B))}
             for k in ('start', 'down', 'cross', 'right', 'cross'):   # (a held press of 400 ms: one lock-step sample at least, whatever the frame rate)
                 fc.cmd('B %X 400' % m.BTN[k]); time.sleep(1.5)
             if '[TTPAUSE] frame' not in fc.text() or 'FORFEIT confirmed' not in fc.text():
@@ -383,6 +385,17 @@ def main(argv):
                 log('%s: ends %d, NETPAUSE %d, peer-left %d, forfeits-at %d' % (nm, ends(t), t.count('[NETPAUSE]'), t.count('the peer has left'), t.count('forfeits at lock-step')))
                 if not ends(t) and not (a.mode == 'ffa' and nm != a.forfeit): bad.append('FORFEIT: copy %s did not end the match' % nm)
                 if '[NETPAUSE]' in t or 'the peer has left' in t: bad.append('FORFEIT: copy %s showed the disconnect pause / peer-left' % nm)
+            if a.menu_shot > 0:
+                # (13 Dec F11) back at the menu = the menu overlay is resident again after the forfeit; 8 s more for the menu's own fade-in
+                end = time.time() + a.menu_shot * sc
+                for nm, c in (('A', A), ('B', B)):
+                    while time.time() < end and c.text().count('[OVL] resident overlay id=2 (menu)') <= n_pre[nm]:
+                        time.sleep(1.0)
+                    back = c.text().count('[OVL] resident overlay id=2 (menu)') > n_pre[nm]
+                    log('%s: back at the menu %s (menu overlay loads %d, %d before the forfeit)' % (nm, back, c.text().count('[OVL] resident overlay id=2 (menu)'), n_pre[nm]))
+                time.sleep(8 * sc)
+                for c in (A, B):
+                    m.shot(c, out, 'menu')
             raise StopIteration
         while True:
             exercise(A, B, 5, a.lpress)

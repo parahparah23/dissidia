@@ -1742,6 +1742,57 @@ def check_mp_rb_loadresim_tt(a, out):
     return v.ok, v.lines
 
 
+def check_mp_rb_loadresim_l30(a, out):
+    """13 Dec (RP6 vs Pixel FFA F9: the Pixel, 30 Hz logic at 240 fps, "RESIM STEPPED NOTHING: frames 505..512", then 40+ resyncs and heavy lag): a rollback taken
+    in the loading loop on a drawn-only displayed frame re-simulated every pass as drawn-only (the scene-list hook turned the playing filter (1, 1) into (4, 4); its
+    30 Hz gate had no re-simulation exemption, unlike the global step / slow-motion / UI gates). mp_rb_loadresim_tt stalls B, so the 30 fps copy A waits, where
+    30 Hz logic is off. Here A stalls 4 s at lock-step frame 600 (PSPRECOMP_TTRB_TEST_STALL, A only), B runs at 240 fps (30 Hz logic) and takes its loading-loop
+    rollbacks on drawn-only frames only (test aid PSPRECOMP_ROLLBACK_TEST_M2_DRAWN=1, B only). Passes when B took such a rollback, no re-simulation stepped
+    nothing and NETSYNC has 0 mismatches on both copies. PSPRECOMP_L30_RESIM_DRAWN_OLD=1 (--env) makes it fail (RESIM STEPPED NOTHING on B)."""
+    v = Verdict()
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'ffa', '--net', 'lan',
+           '--slow', 'none', '--kolist', 'none', '--secs', '70', '--walk', a.walk, '--fps-b', '240', '--env', ' '.join(env), '--env-a', 'PSPRECOMP_TTRB_TEST_STALL=600:4000',
+           '--env-b', 'PSPRECOMP_ROLLBACK_TEST_M2_DRAWN=1']
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    v.check(r.returncode == 0, 'mp_diverge rc %d (NETSYNC clean)' % r.returncode)
+    la, lb = log_lines(os.path.join(out, 'run_A.log')), log_lines(os.path.join(out, 'run_B.log'))
+    v.check(any('[TTRB] test: stall of' in l for l in la), 'copy A: the test stall ran')
+    tk = [l for l in lb if 'test: M2_DRAWN: loading-loop rollback' in l]
+    v.check(bool(tk), 'copy B: a loading-loop rollback was taken on a drawn-only frame (%s)' % (tk[0][:100] if tk else 'none'))
+    for side, lines in (('A', la), ('B', lb)):
+        ns = [l for l in lines if 'RESIM STEPPED NOTHING' in l]
+        v.check(not ns, 'copy %s: %d re-simulations stepped nothing (%s)' % (side, len(ns), ns[0][:100] if ns else 'none'))
+        mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
+        ds = sum(1 for l in lines if l.startswith('[NETSYNC] DESYNC'))
+        v.check(ds == 0 and (not mm or mm[-1] == 0), 'copy %s: NETSYNC desyncs %d (mismatched %s)' % (side, ds, mm[-1] if mm else 'no count'))
+    return v.ok, v.lines
+
+
+def check_mp_rb_resync_camshown(a, out):
+    """13 Dec (RP6 vs Pixel FFA: "the camera on pixel has disconnected from the player"): every fighter's camera controller holds a per-viewer byte, +0x125 "this is
+    the on-screen camera". The first resync the Pixel applied patched its own controller's line with the host's copy (where that fighter is not on screen): 1 -> 0, and
+    the Pixel's camera stopped following its fighter for the rest of the battle. Two copies (mp_diverge.py ffa lan, rollback on, 60 s), copy B's fighter drifts for 40
+    B asks for a resync at frame 700 (PSPRECOMP_ROLLBACK_RESYNC_AT=700) and learns no by-design lines (test aid PSPRECOMP_ROLLBACK_TEST_NOLEARN=1), both B only, as on the Pixel where every learning was postponed while split; the on-screen byte differs between the copies by design, so that resync
+    patches it. ROLLBACK_CORRUPT moves nothing in a tag battle: its fighter pointer is empty there). Passes when B applied a resync whose camera bytes line ends
+    with the bytes it had before (final == before). PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD=1 (--env) makes it fail (final == the host's)."""
+    v = Verdict()
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'ffa', '--net', 'lan',
+           '--slow', 'none', '--kolist', 'none', '--secs', '60', '--walk', a.walk, '--env', ' '.join(env), '--env-b', 'PSPRECOMP_ROLLBACK_RESYNC_AT=700 PSPRECOMP_ROLLBACK_TEST_NOLEARN=1']
+    subprocess.run(cmd, capture_output=True, text=True)
+    lb = log_lines(os.path.join(out, 'run_B.log'))
+    done = [l for l in lb if re.search(r'\[ROLLBACK\] resync from the state after frame \d+: done', l)]
+    v.check(bool(done), 'copy B applied a resync (%s)' % (done[0][:110] if done else 'none'))
+    cam = [re.search(r'before \[([\d ]*)\] patched \[([\d ]*)\] final \[([\d ]*)\]', l) for l in lb if 'on-screen camera bytes (+0x125)' in l]
+    cam = [m for m in cam if m]
+    v.note('camera byte lines: %s' % '; '.join('before %s patched %s final %s' % m.groups() for m in cam[:4]))
+    v.check(bool(cam), 'the resync logged the camera controllers\' on-screen bytes')
+    v.check(cam and any(m.group(1) != m.group(2) for m in cam), 'the patch would change at least one on-screen byte (the case the fix is for)')
+    v.check(cam and all(m.group(1) == m.group(3) for m in cam), 'after every resync each on-screen byte is as this copy had it (final == before)')
+    return v.ok, v.lines
+
+
 def check_mp_rb_intro_replay(a, out):
     """11 Dec (ffa_rb_100 after the KO-mark fix, split at frame 1343: fighter0 +0x10D8 0 vs 2.0f): a called-in fighter's intro line (intro_load / intro_play /
     intro_free, host-side work on the sound objects at timers the rollback host state keeps) was replayed by a re-simulation that crossed its frame ("intro line
@@ -2050,7 +2101,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'sp_brkstop_dead': check_sp_brkstop_dead, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_orb_billboard': check_mp_rb_orb_billboard, 'mp_rb_fx_block': check_mp_rb_fx_block, 'mp_rb_ts_lead': check_mp_rb_ts_lead, 'mp_rb_ts_start': check_mp_rb_ts_start, 'mp_rb_hpb_frame': check_mp_rb_hpb_frame, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'mp_rb_loadresim_tt': check_mp_rb_loadresim_tt, 'mp_rb_peer_left_ko': check_mp_rb_peer_left_ko, 'mp_rb_lockhold_journal': check_mp_rb_lockhold_journal, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage, 'malloc_threshold': check_malloc_threshold, 'ge_stale': check_ge_stale}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'sp_brkstop_dead': check_sp_brkstop_dead, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_orb_billboard': check_mp_rb_orb_billboard, 'mp_rb_fx_block': check_mp_rb_fx_block, 'mp_rb_ts_lead': check_mp_rb_ts_lead, 'mp_rb_ts_start': check_mp_rb_ts_start, 'mp_rb_hpb_frame': check_mp_rb_hpb_frame, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'mp_rb_loadresim_tt': check_mp_rb_loadresim_tt, 'mp_rb_loadresim_l30': check_mp_rb_loadresim_l30, 'mp_rb_resync_camshown': check_mp_rb_resync_camshown, 'mp_rb_peer_left_ko': check_mp_rb_peer_left_ko, 'mp_rb_lockhold_journal': check_mp_rb_lockhold_journal, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage, 'malloc_threshold': check_malloc_threshold, 'ge_stale': check_ge_stale}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -2107,7 +2158,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'sp_brkstop_dead', 'ge_garbage', 'malloc_threshold', 'ge_stale'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_orb_billboard', 'mp_rb_fx_block', 'mp_rb_ts_lead', 'mp_rb_ts_start', 'mp_rb_hpb_frame', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_intro_replay', 'mp_rb_finish_ph4', 'mp_rb_loadresim_tt', 'mp_rb_peer_left_ko', 'mp_rb_lockhold_journal']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'sp_brkstop_dead', 'ge_garbage', 'malloc_threshold', 'ge_stale'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_orb_billboard', 'mp_rb_fx_block', 'mp_rb_ts_lead', 'mp_rb_ts_start', 'mp_rb_hpb_frame', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_intro_replay', 'mp_rb_finish_ph4', 'mp_rb_loadresim_tt', 'mp_rb_loadresim_l30', 'mp_rb_resync_camshown', 'mp_rb_peer_left_ko', 'mp_rb_lockhold_journal']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}
