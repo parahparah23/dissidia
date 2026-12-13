@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <utility>
 #include <atomic>
+#include <memory>
 #include <thread>
 #include <functional>
 #if defined(__GLIBC__) || defined(__APPLE__)   // backtraces for the watchdog (not on Android API < 33 or Windows)
@@ -132,6 +133,9 @@ void psp_ge_take_list_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out);  
 
 uint8_t* psp_rmap_set(uint8_t* map);   // runtime psp_memory.cpp (diagnostic read map: only a read-marking recomp.h fills it)
 void psp_rwatch_dump(const char* why);   // (its read watch, PSPRECOMP_RWATCH)
+bool dissidia_rbj_line_marked(uint32_t line);   // rb_journal.cpp (stale GE-list lines, rb::ge_stale_line)
+extern bool (*g_ge_stale_line)(uint32_t pc);   // psp_ge.cpp
+extern void (*g_ge_stale_test)(uint32_t addr, int op);
 namespace chainchk { void check(const char* where, uint32_t frame); void hang(); void taskpool(); void install_taskfree(); }   // (diagnostic, below)
 void dissidia_heapcheck_one(const uint8_t* rdram, const char* when);
 void render_queue_dump(const char* why);   // psp_render_queue.cpp (diagnostic PSPRECOMP_ROLLBACK_GEQ_DUMP)   // hooks_models.cpp (PSPRECOMP_HEAPCHECK_ONE)
@@ -750,8 +754,43 @@ uint32_t line_contrib(uint32_t line, const uint8_t* p) {
     h ^= (line + 1u) * 0x9E3779B1u; h *= 0x85EBCA6Bu; h ^= h >> 13;
     return h ? h : 1u;
 }
+// Stale GE-list lines (13 Dec, FFA F5; docs/rollback-qa.md). An undo puts the display-list buffers back to the window's start: an older frame's list, whose CALLs
+// can point into a block that a model swap in the window re-laid out (Cecil's form change: the old mesh list's address now holds vertex data). The
+// re-simulation does not rebuild every list line (the draw-only tasks are not re-run), so the GE ran those older bytes after the rollback and ran into data
+// (3 of 10 unforced ffa_rb_100 runs, 20-27 lists each; every forced FFA run). Each GE-list line an undo changed is marked stale; any write the tracker sees
+// clears it (the line then holds bytes of the current timeline); the GE ends a list whose pc enters a stale line (psp_ge.cpp g_ge_stale_line), so it never
+// runs list bytes no pass of this timeline wrote. Marks expire GESTALE_PASSES gameplay passes after the rollback (a line rewritten with the same bytes is
+// not seen by the page scan). PSPRECOMP_ROLLBACK_GESTALE_OLD=1: off (the GE runs them, the garbage guard contains what follows).
+constexpr uint32_t GESTALE_PASSES = 6;
+std::unique_ptr<std::atomic<uint64_t>[]> g_gstale; std::atomic<uint32_t> g_gstale_n{0};
+uint32_t g_gstale_until = 0; uint64_t g_gstale_marked = 0, g_gstale_cleared = 0; std::atomic<uint64_t> g_gstale_ended{0};
+bool gestale_old() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_GESTALE_OLD") && std::getenv("PSPRECOMP_ROLLBACK_GESTALE_OLD")[0] == '1'; return o; }
+constexpr size_t GESTALE_WORDS = 0x08000000u / 64u / 64u;
+void gstale_alloc() { if (!g_gstale) { g_gstale.reset(new std::atomic<uint64_t>[GESTALE_WORDS]); for (size_t i = 0; i < GESTALE_WORDS; i++) g_gstale[i].store(0, std::memory_order_relaxed); } }
+void gstale_reset() { if (!g_gstale || !g_gstale_n.load(std::memory_order_relaxed)) return; for (size_t i = 0; i < GESTALE_WORDS; i++) g_gstale[i].store(0, std::memory_order_relaxed); g_gstale_n.store(0, std::memory_order_relaxed); }
+void gstale_mark(uint32_t line) {
+    gstale_alloc();
+    std::atomic<uint64_t>& w = g_gstale[line >> 6]; const uint64_t b = 1ull << (line & 63);
+    if (!(w.fetch_or(b, std::memory_order_relaxed) & b)) { g_gstale_n.fetch_add(1, std::memory_order_relaxed); g_gstale_marked++; }
+}
+inline void gstale_clear(uint32_t line) {
+    if (!g_gstale_n.load(std::memory_order_relaxed)) return;
+    std::atomic<uint64_t>& w = g_gstale[line >> 6]; const uint64_t b = 1ull << (line & 63);
+    if (w.load(std::memory_order_relaxed) & b) { w.fetch_and(~b, std::memory_order_relaxed); g_gstale_n.fetch_sub(1, std::memory_order_relaxed); g_gstale_cleared++; }
+}
+void gstale_test(uint32_t addr, int op) { const uint32_t line = (addr & 0x07FFFFFFu) / 64u; if (op) gstale_mark(line); else gstale_clear(line); }   // (self-test: mark / write a line)
+// (render thread) does the GE's pc lie in a stale line?
+bool ge_stale_line(uint32_t pc) {
+    if (!g_gstale_n.load(std::memory_order_relaxed)) return false;
+    const uint32_t off = pc & 0x07FFFFFFu, line = off / 64u;
+    if (!(g_gstale[line >> 6].load(std::memory_order_relaxed) >> (line & 63) & 1)) return false;
+    if (dissidia_rbj_line_marked(line)) return false;   // (written in this pass, before the journal's next take: the current timeline's bytes)
+    g_gstale_ended.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
 bool is_foreign(uint32_t line);
 void h_set(uint32_t line, const uint8_t* newbytes) {   // the shadow's line now holds newbytes
+    gstale_clear(line);
     const uint32_t c = line_contrib(line, newbytes), o = lhash[line];
     if (c == o) return;
     lhash[line] = c; h_all ^= o ^ c; phash[line >> 6] ^= o ^ c;
@@ -1001,6 +1040,7 @@ void journal_scan(Undo* u) {
     static std::vector<uint32_t> game, task, live, draw;
     dissidia_rbj_take(0x00800000u, OFF_SPAN, &game, &task, &live, &draw);
     if (!pres.empty()) for (uint32_t l : draw) pres[l >> 6] |= 1ull << (l & 63);
+    if (g_gstale_n.load(std::memory_order_relaxed)) for (const auto* v : {&game, &task, &live, &draw}) for (uint32_t l : *v) gstale_clear(l);   // (stale GE-list lines: written again)
     if (!g_lcls.empty()) for (uint32_t l : draw) if (l < g_lcls.size()) { g_lcls[l] = 'D'; g_lfr[l] = P_frame(); }   // (diagnostic: a draw-only task wrote it)   // (the scene's draw-only tasks wrote it: presentation, never patched by a resync)
     auto sync_live = [](const std::vector<uint32_t>& v, const std::vector<uint32_t>* except) {
         size_t k = 0;
@@ -1388,6 +1428,7 @@ void log_stats(const char* why) {
         if (!T.diff_pages.empty()) { std::fprintf(stderr, "[ROLLBACK] REDO different-with-unchanged-pads by page:"); int k = 0; for (auto& [pg, c] : T.diff_pages) if (k++ < 40) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (pg << 12), c); std::fprintf(stderr, "\n"); }
     }
     std::fprintf(stderr, "[ROLLBACK] GE waits: %llu before restores (%.1f ms), %llu after re-simulated passes (%.1f ms)\n", (unsigned long long)st.ge_waits, st.ge_wait_us / 1000.0, (unsigned long long)st.ge_resim_waits, st.ge_resim_wait_us / 1000.0);
+    std::fprintf(stderr, "[ROLLBACK] stale GE-list lines%s: %llu marked after an undo, %llu written again, %llu list fetches ended on one (%u marked now)\n", gestale_old() ? " (off: GESTALE_OLD)" : "", (unsigned long long)g_gstale_marked, (unsigned long long)g_gstale_cleared, (unsigned long long)g_gstale_ended.load(), g_gstale_n.load());
     std::fprintf(stderr, "[ROLLBACK] GEUNDO: %llu GE-only line changes recorded for undo this battle; COLD_PASS: %llu cold-page changes found between passes filed with the pass; CATCHUP: %llu lines found by the scans before an undo\n", (unsigned long long)g_geundo_lines, (unsigned long long)g_cold_lines, (unsigned long long)g_catchup_lines); g_geundo_lines = 0; g_cold_lines = 0; g_catchup_lines = 0;
     std::fprintf(stderr, "[ROLLBACK] steady gate (%u frames): restarted by %llu loading passes, %llu barriers, %llu hard calls, %llu other\n", steady_n(), (unsigned long long)g_unsteady_by[0], (unsigned long long)g_unsteady_by[1], (unsigned long long)g_unsteady_by[2], (unsigned long long)g_unsteady_by[3]);
     hle_log_totals();
@@ -1525,6 +1566,7 @@ struct Redo {
         for (size_t i = 0; i < line.size(); i++) std::memcpy(&pre[i * LINE], g_ram + static_cast<size_t>(line[i]) * LINE, LINE);
     }
     void restored() { old.resize(line.size() * LINE); for (size_t i = 0; i < line.size(); i++) std::memcpy(&old[i * LINE], g_ram + static_cast<size_t>(line[i]) * LINE, LINE); }
+    void mark_gestale() { for (size_t i = 0; i < line.size(); i++) if (gelist_line(line[i]) && std::memcmp(&pre[i * LINE], &old[i * LINE], LINE) != 0) gstale_mark(line[i]); }
     void note_new(const Undo& u) { for (auto& [o, n] : u.r) for (uint32_t k = 0; k < n; k += LINE) newl.push_back((o + k) / LINE); }
     void finish(uint32_t f0, uint32_t f1, bool pads_same) {
         RedoTotals& T = g_redo; T.rb++;
@@ -1928,6 +1970,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     chainchk::check("after the undo", recs[j].frame);
     redo.restored();
+    if (!gestale_old() && g_jm) { gstale_reset(); redo.mark_gestale(); g_gstale_until = g_age + GESTALE_PASSES; }   // (stale GE-list lines, see g_gstale)
     if (sdiff::on()) sdiff::compare(recs[j].frame, 0, [&](uint32_t ln) { return redo.idx.count(ln) != 0; }, recs[j].frame, recs.back().frame);
     gu_note("undone");
     std::unordered_set<uint32_t> rewritten;
@@ -3261,6 +3304,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     if (st.frames && st.frames % 600 == 0) log_stats("running");
     g_phase = 3;
     g_age++;
+    if (g_age >= g_gstale_until) gstale_reset();   // (stale GE-list marks expire)
     if (g_age % 600 == 0) {
         const size_t before = fdyn_list.size(); expire_dyn();
         std::fprintf(stderr, "[ROLLBACK] foreign set at pass %u: learned %u, IO/GE %zu (was %zu; +%llu IO +%llu GE added, %llu expired, %llu not added at the cap since the last line; %llu expired in all)\n", g_age, [] { uint32_t c = 0; for (uint64_t w : foreign) c += __builtin_popcountll(w); return c; }(),
@@ -3818,6 +3862,7 @@ void install() {
 
 void dissidia_rollback_install(uint8_t* rdram) {
     g_ram = rdram;
+    if (!rb::gestale_old()) { ::g_ge_stale_line = rb::ge_stale_line; ::g_ge_stale_test = rb::gstale_test; }   // (stale GE-list lines, see g_gstale; the test op: psp_ge.cpp PSPRECOMP_GE_STALE_SELFTEST)
     const char* e = std::getenv("PSPRECOMP_ROLLBACK_PROBE");
     g_probe = e ? std::atoi(e) : 0;
     // PSPRECOMP_ROLLBACK=1 (1v1) or PSPRECOMP_TTROLLBACK=1 (tag) turns it on; the settings set both from the Rollback netcode row at start-up (on by default since 11 Dec,

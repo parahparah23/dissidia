@@ -196,6 +196,10 @@ static inline void ge_nav_note(uint32_t from, uint32_t to, char kind, int depth)
 // Diagnostic hook for the game module (rollback: who last wrote the lines a garbage list was entered from): called with the last CALL target before the first
 // unknown command of a list that ran into data. nullptr = none.
 void (*g_ge_garbage_probe)(uint32_t call_target) = nullptr;
+// Game module hook (rollback, 13 Dec): true when the list word at pc lies in a line that holds bytes an undo put back and no pass of the current timeline wrote
+// again (an older frame's list). The interpreter ends such a list at that line instead of running it (its CALLs can point into re-laid-out blocks). nullptr = none.
+bool (*g_ge_stale_line)(uint32_t pc) = nullptr;
+void (*g_ge_stale_test)(uint32_t addr, int op) = nullptr;   // (the same module: op 1 marks the line of addr stale, 0 = written again; PSPRECOMP_GE_STALE_SELFTEST)
 static uint32_t ge_nav_last_call() { for (unsigned i = 0; i < 8; i++) { const auto& e = g_nav_ring[(g_nav_n - 1u - i) & 7]; if (e.kind == 'C') return e.to; } return 0; }
 static void ge_nav_dump(uint32_t pc) {
     static int dumps = 0;
@@ -328,6 +332,35 @@ static void ge_garbage_selftest() {
     std::free(fake);
 }
 
+// PSPRECOMP_GE_STALE_SELFTEST=1 (regression check ge_stale, tools/tagteam_test.py): once, on the first list, a synthetic list in a private zeroed copy of the
+// address space: line 0 sixteen NOPs, line 1 a 1x1 block TRANSFER into main RAM, END. Line 1 is marked stale through the game module (rollback.cpp
+// gstale_test, the marks an undo makes): the list must end at line 1 with the word not written; after the line is written again (the mark cleared) it runs
+// and writes it. With PSPRECOMP_ROLLBACK_GESTALE_OLD=1 there is no hook and the stale list runs. One [GE_STALE_SELFTEST] line.
+static void ge_stale_selftest() {
+    static bool done = false; if (done) return; done = true;
+    const char* e = std::getenv("PSPRECOMP_GE_STALE_SELFTEST"); if (!e || e[0] != '1') return;
+    uint8_t* fake = static_cast<uint8_t*>(std::calloc(0x08000000u, 1)); if (!fake) return;
+    auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(fake + (a & 0x07FFFFFFu), &v, 4); };
+    auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, fake + (a & 0x07FFFFFFu), 4); return v; };
+    const uint32_t L = 0x0BFE0000u, SRC = 0x0BFE1000u, D = 0x0BFE2000u;   // (top of user RAM, below the stacks' lists: no real list runs from here)
+    w32(SRC, 0xC0FFEE22u);
+    const uint32_t xfer[] = { 0xB2FE1000u, 0xB30B0001u, 0xB4FE2000u, 0xB50B0001u, 0xEB000000u, 0xEC000000u, 0xEE000000u, 0xEA000001u, 0x0C000000u };   // TRANSFER SRC -> D, 1x1, 32 bpp; END
+    for (uint32_t i = 0; i < 16; i++) w32(L + 4u * i, 0x00000000u);
+    for (size_t i = 0; i < sizeof(xfer) / 4; i++) w32(L + 0x40u + 4u * (uint32_t)i, xfer[i]);
+    uint8_t* const keep_dbg = g_dbg_rdram;
+    if (g_ge_stale_test) g_ge_stale_test(L + 0x40u, 1);
+    const GeListResult r1 = ge_process_display_list(fake, L, 0);
+    const bool w1 = r32(D) == 0xC0FFEE22u; w32(D, 0);
+    if (g_ge_stale_test) g_ge_stale_test(L + 0x40u, 0);
+    const GeListResult r2 = ge_process_display_list(fake, L, 0);
+    const bool w2 = r32(D) == 0xC0FFEE22u;
+    g_dbg_rdram = keep_dbg;
+    std::fprintf(stderr, "[GE_STALE_SELFTEST] %s; stale line 1: list %s (stopped at +0x%X), transfer %s; written again: transfer %s (stopped at +0x%X)\n",
+        g_ge_stale_test ? "hook on" : "no hook (GESTALE_OLD)", r1.stopped_pc == L + 0x40u ? "ended at the stale line" : "ran on", r1.stopped_pc - L,
+        w1 ? "WRITTEN" : "not run", w2 ? "written" : "NOT RUN", r2.stopped_pc - L);
+    std::free(fake);
+}
+
 GeListResult ge_process_display_list(
     uint8_t* rdram,
     uint32_t list_addr,
@@ -335,6 +368,7 @@ GeListResult ge_process_display_list(
 ) {
     g_dbg_rdram = rdram;
     ge_garbage_selftest();
+    ge_stale_selftest();
     psp_prof::Scope prof_list(psp_prof::S_LIST);
     // Whatever way this list yields (END, stall, error), submit its pending
     // batched draw before returning to the queue.
@@ -374,8 +408,17 @@ GeListResult ge_process_display_list(
     // Clear log-once flags for this list (allow re-warn per list)
     // Actually, keep across lists to avoid spam -- only clear on init
 
+    uint32_t stale_ln = 0xFFFFFFFFu;   // (g_ge_stale_line: checked once per 64-byte line the pc enters)
     while (cmd_count < GE_MAX_COMMANDS) {
         g_ge_cur_pc = pc;
+        if (g_ge_stale_line && (pc >> 6) != stale_ln) {
+            stale_ln = pc >> 6;
+            if (g_ge_stale_line(pc)) {
+                static int sn = 0; if (sn++ < 50) std::fprintf(stderr, "[GE_STALE_END] list 0x%08X ended at pc 0x%08X: the line holds list bytes an undo put back, not written again since\n", list_addr, pc);
+                g_total_lists++;
+                return GeListResult{pc, true, prim_count};
+            }
+        }
         // Stall check
         if (stall_addr != 0 && pc >= stall_addr) {
             if (g_ge_trace) {

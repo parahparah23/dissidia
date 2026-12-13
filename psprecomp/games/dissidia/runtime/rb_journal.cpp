@@ -344,6 +344,12 @@ bool dissidia_rbj_journal(bool on) {
 // The lines written since the last call, in [lo, hi): game = the game thread's (state; the live tasks' excluded),
 // Called on the game thread between passes. Line numbers are offset >> 6, ascending in each vector.
 // task = the live tasks' (game thread), live = other threads' and file reads' (asynchronous writers), draw = the scene's draw-only tasks' (also in game).
+// (render thread, rollback.cpp ge_stale_line) a writer marked the line since the journal's last take: it holds bytes the current pass wrote
+bool dissidia_rbj_line_marked(uint32_t line) {
+    using namespace rbj;
+    if (!g_jmap || line >= PSP_WMAP_LINES) return false;
+    return (g_jmap[line] | g_dmap[line] | g_lmap[line] | psp_wmap_other[line]) != 0;
+}
 void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live, std::vector<uint32_t>* draw) {
     using namespace rbj;
     game->clear(); task->clear(); live->clear(); draw->clear();
