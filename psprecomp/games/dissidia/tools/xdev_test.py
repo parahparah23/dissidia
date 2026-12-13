@@ -812,9 +812,9 @@ def run_plain(a, cs, names, out, res, desc):
                 log('plain: fights seen per copy %s (watched %s), %.0f s' % (sig, tuple(s['watched'] for s in st), now - t_b))
             if min(sig) >= want + 1 and max(sig) == min(sig):   # N fights done (the next one started on every copy)
                 break
-            if now - last_change > 60 and min(sig) >= want and max(sig) == min(sig):   # the Group Battle ended after the last fight (no next start)
+            if now - last_change > 60 and min(sig) >= want and max(sig) == min(sig) and not fighting:   # the Group Battle ended after the last fight (no next start; no copy still in it: a long --plain-ko fight plays on)
                 break
-            if now - last_change > 150:
+            if now - last_change > (150 if not fighting else max(150, a.secs)):   # (in a fight: a long --plain-ko fight is no stall before --secs)
                 bad.append('STALL: no new fight on any copy for 150 s (fights per copy %s)%s' % (sig, ''.join('; SILENT ' + x for x in res.get('silent', []))))
                 for c in cs:
                     shoot(c, 'stall_' + c.side)
