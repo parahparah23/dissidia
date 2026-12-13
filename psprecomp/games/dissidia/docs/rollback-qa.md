@@ -557,6 +557,16 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   first-pass / restored / current bytes of frame-list lines still stale at expiry) showed those lines are valid older-frame commands (camera matrices 1 ulp
   off, bone matrices) at the heads of both main lists (0x09844B80 / 0x0989D000 +0x140): ending there dropped most of every frame for ~5 frames after each
   rollback (444-690 ends per unforced run, 7000-9500 per forced run). Only a CALL into a re-laid-out block is the hazard.
+- **F3 / F4 (ffa8 r1, split at frame 2118 on fighter0.pos + extras): the origin is a CPU extra's hit flag, 37 frames earlier.** At frame 2081 extra
+  `09D7BDD0` (spawn index 2) hits fighter 0: `[DMG] lf 2081 ... module step (flags 00000B48 -> 00000948)` on A, `00001B48 -> 00001948` on B (bit 0x1000,
+  set in the hit registration FUN_08838734 when the hit info's script +0x2E equals the attacker's +0x180 and the hit object at param_4+0x24 is not kind 1).
+  B's extra then chains script 10020 -> 10021 (brain `+0x540` 0x400 pressed on B only); at the split its body pushes fighter 0 (break stagger, script 700),
+  so fighter0.pos is a symptom. Not caught earlier: the extras hash has no `+0x380` (netplay.cpp `k_extra_fields`), `[REDOS]` compares only the window's
+  end (the bit is transient; 2081 falls between A's forced windows 2075..2078 and 2082..2085), and the brains are outside `sim_ranges`. Ruled out: `+0xD00`
+  is the voice slot's time-since-start (FUN_0884E9B0 adds dt, read only by the voice cooldown FUN_0884EA08): by design; the camera controllers are undone
+  and no word of them parted; the hit table (`g_hits`, `g_hframe`, `g_exb_lasthit`, `g_chase_int`) is in the ttser save. Open: the writer and pass type of
+  bit 0x1000 on each copy (`ffa9`: `TTRB_TRACEW` of every extra's +0x380 and AiPad words, `MEM_WATCH_MASK=00001000`, `HITREGLOG` / `HITFLAGS`).
+  Candidates: the brain tick gate (`phase == 3 || kofskip_phase4()`, `slot_comes_back`; `g_rebuild`, `g_banter_q` not in ttser) and live-only frame-end steps.
 - **FFA "RESULT: no entry on either copy" was the harness budget.** ffa7 r3 (ffa_rb_100) and deskffa1 r2 / r3 (forced ffa_rb_0) had 0 mismatched frames
   and no result: the humans were out and the CPUs fought on (battles of 380-610 s; deskffa1 r2 ran 18205 frames = 607 s), past mp_diverge's hard budget of
   3 x `secs` (600 s). FFA now gets 5 x `secs` (1000 s, inside the 1500 s scenario timeout); `MPD_FFA_HARD_OLD=1` = 3 x.
