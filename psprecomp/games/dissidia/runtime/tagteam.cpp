@@ -10184,14 +10184,15 @@ void finstart_hook(uint8_t* rdram, recomp_context* ctx) {
         // words (*0x089D69F8: +80 / +84 judges, +88 / +89 switches, +180 decided winner) and the caller. Read only. PSPRECOMP_FINDIAG=0: off.
         static const bool off = std::getenv("PSPRECOMP_FINDIAG") && std::getenv("PSPRECOMP_FINDIAG")[0] == '0';
         if (!off) {
-            char b[640]; int n = std::snprintf(b, sizeof b, "[FINDIAG] finish start (ra %08X, %s, tag bs %08X):", static_cast<uint32_t>(ctx->r[31]), mid ? "mid-battle KO" : "match end", g_bs);
+            char b[760]; int n = std::snprintf(b, sizeof b, "[FINDIAG] finish start (ra %08X, %s, tag bs %08X):", static_cast<uint32_t>(ctx->r[31]), mid ? "mid-battle KO" : "match end", g_bs);
             const uint32_t rb = rd(0x089D6A10u);
             if (ok(rb, 0x100)) { n += std::snprintf(b + n, sizeof b - n, " phase %u", rd(rb + 72u));
                 for (uint32_t k = 0; k < 2 && n < 500; k++) { const uint32_t a = srd(rb + 56u + 4u * k); if (!ok(a, 0x12D0)) { n += std::snprintf(b + n, sizeof b - n, " | f%u -", k); continue; }
                     const uint32_t st = rd(a + 0x52Cu);
-                    n += std::snprintf(b + n, sizeof b - n, " | f%u %08X char %d hp %d/%u script %d +388 %08X +38C %08X", k, a, actor_char(a), ok(st, 0x40) ? static_cast<int>(rd(st + 0xCu)) : -1, rd(a + 0x10B0u), static_cast<int>(static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu)), rd(a + 0x388u), rd(a + 0x38Cu)); } }
+                    n += std::snprintf(b + n, sizeof b - n, " | f%u %08X char %d hp %d/%u (live %d: damage taken %d) script %d +388 %08X +38C %08X", k, a, actor_char(a), ok(st, 0x40) ? static_cast<int>(rd(st + 0xCu)) : -1, rd(a + 0x10B0u),
+                        hp_eff(a), ok(st, 0x40) ? static_cast<int>(rd(st + 0x8u)) : -1, static_cast<int>(static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu)), rd(a + 0x388u), rd(a + 0x38Cu)); } }
             const uint32_t po = rd(0x089D69F8u);
-            if (ok(po, 0x200) && n < 560) n += std::snprintf(b + n, sizeof b - n, " | pair %08X +80 %08X +84 %08X +88 %02X +89 %02X +180 %08X", po, rd(po + 80u), rd(po + 84u), g_ram[(po + 88u) & 0x07FFFFFFu], g_ram[(po + 89u) & 0x07FFFFFFu], rd(po + 180u));
+            if (ok(po, 0x200) && n < 680) n += std::snprintf(b + n, sizeof b - n, " | pair %08X +80 %08X +84 %08X +88 %02X +89 %02X +180 %08X", po, rd(po + 80u), rd(po + 84u), g_ram[(po + 88u) & 0x07FFFFFFu], g_ram[(po + 89u) & 0x07FFFFFFu], rd(po + 180u));
             std::fprintf(stderr, "%s\n", b);
         }
     }

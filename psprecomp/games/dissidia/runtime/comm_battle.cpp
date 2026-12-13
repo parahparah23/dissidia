@@ -990,6 +990,23 @@ void test_crystal_stop(uint32_t frame) {
         static int nl = 0; if (nl++ < 16) std::fprintf(stderr, "[NETLINK] test: sphere manager %s at frame %u\n", frame == w.from ? "stopped" : "running again", frame);
     }
 }
+// Test aid PSPRECOMP_NETLINK_TEST_HPFLOOR=1 (13 Dec, RP6 memory runs: the pad exercise's own hits KO'd a fighter ~75 s into a fight meant to last minutes): at every
+// lock-step frame, in the simulation (also in a re-simulation, so every copy and every replay does the same), a fighter below half its HP has its damage taken put
+// back to 0 (status +0x8 / +0x20 / the high half of +0x0, as the KOLIST mark writes them). Off once the test KO fired, so the fight still ends at NETLINK_TEST_KO.
+void test_hpfloor(uint32_t frame) {
+    static const bool on = std::getenv("PSPRECOMP_NETLINK_TEST_HPFLOOR") != nullptr;
+    if (!on || g_link.ko_done) return;
+    const uint32_t bs = r32(0x089D6A10u);
+    if (bs < 0x08800000u || bs >= 0x0A000000u) return;
+    for (uint32_t k = 0; k < 2; k++) {
+        const uint32_t a = r32(bs + 56u + 4u * k); if (a < 0x08800000u || a >= 0x0A000000u) continue;
+        const uint32_t st = r32(a + 0x52Cu); if (st < 0x08800000u || st >= 0x0A000000u) continue;
+        const int32_t hp = static_cast<int32_t>(r32(st + 0xCu)), d = static_cast<int32_t>(r32(st + 0x8u));
+        if (hp <= 0 || d <= 0 || hp - d >= hp / 2) continue;
+        w32(st + 0x8u, 0u); w32(st + 0x20u, 0u); w32(st + 0x0u, r32(st + 0x0u) & 0xFFFFu);
+        static int nl = 0; if (nl++ < 20) std::fprintf(stderr, "[NETLINK] test: frame %u: slot %u fighter %08X healed (HP %d of %d -> full)\n", frame, k, a, hp - d, hp);
+    }
+}
 void test_ko(uint32_t frame, bool resim = false) {
     static const long at = std::getenv("PSPRECOMP_NETLINK_TEST_KO") ? std::atol(std::getenv("PSPRECOMP_NETLINK_TEST_KO")) : -1;
     static const char* const ks = std::getenv("PSPRECOMP_NETLINK_TEST_KO_SLOT");
@@ -1087,7 +1104,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     if (frame == 0 && (g_link.state == Link::NONE || g_link.frame > 0 || g_link.watcher)) begin(net, false);   // a new battle
     if (g_link.rb && g_link.rb_proper && g_delay > 0) ge_draw_net_icon(1, 300);   // the input delay icon (top-right) while rollback needs input delay
     g_link.frame = frame;
-    test_ko(frame); test_exfull(frame); test_summon(frame); test_crystal_stop(frame);
+    test_ko(frame); test_exfull(frame); test_hpfloor(frame); test_summon(frame); test_crystal_stop(frame);
     if (g_link.state == Link::GAME || g_link.state == Link::NONE) { g_orig(rdram, ctx); return; }
 
     if (g_link.state == Link::ANNOUNCING) {
@@ -1290,7 +1307,7 @@ void watch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (frame == 0 && (g_link.state == Link::NONE || g_link.frame > 0 || !g_link.watcher)) begin(net, true);
     g_link.frame = frame;
-    test_ko(frame); test_exfull(frame); test_summon(frame); test_crystal_stop(frame);
+    test_ko(frame); test_exfull(frame); test_hpfloor(frame); test_summon(frame); test_crystal_stop(frame);
     if (g_link.state == Link::GAME || g_link.state == Link::NONE) { g_orig_watch(rdram, ctx); return; }
     if (now_us() - g_link.sent_us > 30000) send_watch();
     const int64_t t0 = now_us();
@@ -1414,7 +1431,7 @@ void dissidia_comm_rb_resim_pre(uint32_t frame) {
     g_link.used[frame] = {remote, real};
     inject(g_link.local, rb_own_pad(frame));
     inject(1 - g_link.local, remote);
-    test_ko(frame, true); test_exfull(frame); test_summon(frame); test_crystal_stop(frame);
+    test_ko(frame, true); test_exfull(frame); test_hpfloor(frame); test_summon(frame); test_crystal_stop(frame);
     if (g_link.local == 0) padlog('r', frame, rb_own_pad(frame), remote); else padlog('r', frame, remote, rb_own_pad(frame));
     dissidia_netplay_frame_delivered_rb(frame + 1);   // (before the pass: the emitters run inside it)
     g_link.rb_frames++;

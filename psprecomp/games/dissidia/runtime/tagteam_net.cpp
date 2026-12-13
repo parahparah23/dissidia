@@ -1451,7 +1451,11 @@ bool dissidia_ttrb_take(uint32_t* from) {   // a late real word differed from th
 bool dissidia_ttrb_frame_guessed() { return g_frame_guessed; }
 bool dissidia_ttrb_frame_wrong() { return g_frame_wrong; }
 // The pass running now has only real words, and every frame before it too (rollback tag battles; true when rollback is off).
-bool dissidia_ttrb_pass_confirmed() { if (!g_rbt_cfg || !g_running) return true; rb_floor_update(); return !g_frame_guessed && g_rb_floor + 1 >= g_F; }
+// (13 Dec) Once the decision is confirmed and the lock step stood down (g_standdown: every word before the deciding frame real; from there every fighter gets an
+// empty word on every machine, by rule), nothing is guessed any more: confirmed. Before, the frame counter running on past the floor made finstart_hook's
+// "WARNING: the match-ending finish starts in a pass with guessed words" fire on such finishes (ffa17 r3 B, mp_rb tests): a false alarm that pointed at the
+// finish instead of the real split.
+bool dissidia_ttrb_pass_confirmed() { if (!g_rbt_cfg || !g_running || g_standdown) return true; rb_floor_update(); return !g_frame_guessed && g_rb_floor + 1 >= g_F; }
 bool dissidia_ttrb_pads_changed(bool clear) { const bool c = g_pads_changed; if (clear) g_pads_changed = false; return c; }
 void dissidia_ttrb_resim_begin() { dissidia_input_heading_save(); g_F_real = g_F; g_age_real = dissidia_battle_age(); }
 // A re-simulated frame: the words of every stream (real if they are here by now, else guessed again), as delivered the first time; the frame number and the battle clock as
