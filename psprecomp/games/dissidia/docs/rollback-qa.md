@@ -986,3 +986,22 @@ Still open:
 |---|---|---|---|
 | fix | 30-130 ms | 0 mismatches | PASS |
 | opt-out | 1.8-4.1 s, the desktop's pattern | | FAIL |
+
+### 13 Dec: FFA F14, level-100 fighters shown as Lv 1 in the FFA lobby, CPUs at level 1 (desktop vs RP6, build 95bffd7e)
+
+**Symptom.** The FFA menu showed the user's Kain (24) and Terra (11) as Lv 1, and every CPU was built from base level 1. The fight itself used level 100: `[JOBPROBE] lv 100`, 6999 max HP on both copies.
+
+**Cause.** `adj_local()` (tagteam.cpp) also read a byte table at `0x08BCE343 + id` as Customization > Adjust Level whenever the character record's own byte (+0xD5, the real Adjust Level since 7 Dec "Update 5") was 0. The live RAM of the user's desktop save shows the table is not Adjust Level:
+- the table holds `8:1 11:1 24:1`;
+- the records say Kain level 100 (+1 = 0x64) and Terra level 100, both with +0xD5 0.
+
+So the desktop sent "levels 1" for both rows. `adj_level_of` took that as the adjusted level for the line-up, and `ffa_min_player_level` used it as the CPU base.
+
+**Fix.** Only the record byte counts. The test aid `PSPRECOMP_TAGTEAM_TEST_ADJLV` now also writes +0xD5; `PSPRECOMP_TAGTEAM_TEST_ADJTBL=<n>` plants only the old table. Opt-out: `PSPRECOMP_TAGTEAM_ADJTBL_OLD=1`.
+
+**Check.** `tagteam_test.py` `mp_adjtbl_ignored` (FFA, same save on both copies, table planted at 1):
+- with the fix: PASS (no level sent, no adjusted-level line);
+- with the opt-out: FAIL (copy A sends level 1);
+- `mp_adjlv_owner` (real Adjust Level 10 through +0xD5) still passes.
+
+**Same match: "Firion one-shot at full HP".** Not a bug. Kain went 228 -> 2428 -> 7337 BRV in half a second, right after slot 1's tag-in; the opponent's BRV had refilled to its base 667 by the next 1 s sample, which fits a break plus stage BRV. Kain then hit the full-HP (6999) fighter with 7621 BRV. Both copies logged identical numbers.

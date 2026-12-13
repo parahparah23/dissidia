@@ -463,6 +463,11 @@ std::vector<NetPlayer> group_players() {
 uint32_t adj_local(int c) {
     if (!g_ram || c <= 0 || c >= 0x40) return 0;
     for (uint32_t i = 0; i < 48; i++) { const uint32_t r = 0x08BAFC90u + i * 0x778u; if (g_ram[r & 0x07FFFFFFu] != c) continue; const uint8_t a = g_ram[(r + 0xD5u) & 0x07FFFFFFu]; if (a >= 1 && a <= 100) return a; break; }
+    // (13 Dec, the user's level-100 Kain / Terra shown and fought as L1 in the FFA lobby, every CPU at base level 1) That table is not Adjust Level: the save has
+    // Kain 24 / Terra 11 / id 8 at 1 there while their records say level 100, +0xD5 0 (not adjusted). Only the record byte counts now. PSPRECOMP_TAGTEAM_ADJTBL_OLD=1:
+    // the table is read too when the record byte is 0, as before.
+    static const bool tbl_old = std::getenv("PSPRECOMP_TAGTEAM_ADJTBL_OLD") != nullptr;
+    if (!tbl_old) return 0;
     const uint8_t t = g_ram[(0x08BCE343u + c) & 0x07FFFFFFu]; return (t >= 1 && t <= 100) ? t : 0;
 }
 // The level a character fights at when a player adjusted it (Customization > Adjust Level): the lowest entry any machine of the group reports for it (0 = none).
@@ -988,7 +993,11 @@ std::string char_code_of(int charId) {
 static void test_adj_patch() {
     if (const char* bf = std::getenv("PSPRECOMP_TAGTEAM_SAVEBLOB")) { static int tick = 0; if (g_ram && ++tick == 60) { if (FILE* f = std::fopen(bf, "wb")) { std::fwrite(g_ram + (0x08BAFC90u & 0x07FFFFFFu), 1, 0x40000u, f); std::fclose(f); std::fprintf(stderr, "[SAVEBLOB] wrote %s\n", bf); } } }   // debug: the loaded save's RAM image (0x08BAFC90 + 256 KB), for diffing two states of a save
     // PSPRECOMP_TAGTEAM_TEST_ADJLV=n: the Adjust Level table (byte per character id at 0x08BCE343 + id; 0 = not adjusted, found by diffing the live "Ender" save) set to n for every character
-    if (const char* ea = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJLV")) { if (g_ram) for (uint32_t c = 1; c < 0x40; c++) gw_b(g_ram, (0x08BCE343u + c) & 0x07FFFFFFu) = static_cast<uint8_t>(std::atoi(ea)); }
+    // (13 Dec) and in every character record's Adjust Level byte (+0xD5), the one adj_local reads now
+    if (const char* ea = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJLV")) { if (g_ram) { for (uint32_t c = 1; c < 0x40; c++) gw_b(g_ram, (0x08BCE343u + c) & 0x07FFFFFFu) = static_cast<uint8_t>(std::atoi(ea));
+        for (uint32_t i = 0; i < 48; i++) { const uint32_t r = 0x08BAFC90u + i * 0x778u; const uint8_t ch = g_ram[r & 0x07FFFFFFu]; if (ch >= 1 && ch < 0x40) gw_b(g_ram, (r + 0xD5u) & 0x07FFFFFFu) = static_cast<uint8_t>(std::atoi(ea)); } } }
+    // PSPRECOMP_TAGTEAM_TEST_ADJTBL=n (13 Dec): only the old table at 0x08BCE343 set to n (the user's desktop save has 1 there for Kain / Terra): no level may change
+    if (const char* et = std::getenv("PSPRECOMP_TAGTEAM_TEST_ADJTBL")) { if (g_ram) for (uint32_t c = 1; c < 0x40; c++) gw_b(g_ram, (0x08BCE343u + c) & 0x07FFFFFFu) = static_cast<uint8_t>(std::atoi(et)); }
     if (std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP") && g_ram) { static int n = 0; if (n++ < 3) { std::string t; for (uint32_t c = 0; c < 0x40; c++) { char b[4]; std::snprintf(b, sizeof b, "%02X", g_ram[(0x08BCE343u + c) & 0x07FFFFFFu]); t += b; } std::fprintf(stderr, "[ADJTBL] %s\n", t.c_str()); } }
     if (const char* e2 = std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWLV")) { const uint32_t base = rd(0x089D8508u); if (ok(base, 0x3000)) { const unsigned v = static_cast<unsigned>(std::atoi(e2)); for (uint32_t r = 0; r < 2; r++) for (uint32_t i = 0; i < 5; i++) { const uint32_t row = base + 10216u + 104u * r + 20u * i; if (g_ram[row & 0x07FFFFFFu]) { std::fprintf(stderr, "[ROWLV] row %u.%u char %d level %d -> %u\n", r, i, g_ram[row & 0x07FFFFFFu], g_ram[(row + 1u) & 0x07FFFFFFu], v); gw_b(g_ram, (row + 1u) & 0x07FFFFFFu) = static_cast<uint8_t>(v); } } } }
    // test aid PSPRECOMP_TAGTEAM_TEST_ADJ="value:off1,off2,..." (hex offsets): bytes of the save records (finding where Customization > Adjust Level keeps its value)
