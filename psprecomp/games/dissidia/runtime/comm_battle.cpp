@@ -760,6 +760,11 @@ Pad rb_predict(uint32_t frame) {   // the newest real pad before this frame, rep
 // A frame of a rollback battle: never wait for the other copy's pad unless it is more than g_rb_max frames behind.
 void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = false, int64_t max_wait_us = 25000) {
     g_link.net = net;
+    // Test aid (13 Dec), PSPRECOMP_NETLINK_TEST_FIGHTER_LAG=<player>:<ms>: that fighter's copy takes <ms> more per frame (a slower device), so the other copy runs ahead
+    // on guesses and reaches the match-ending KO first (desksoak2; tagteam_test mp_rb_peer_left_ko).
+    static const int lag_pl = [] { const char* e = std::getenv("PSPRECOMP_NETLINK_TEST_FIGHTER_LAG"); return e ? std::atoi(e) : -1; }();
+    static const int lag_fms = [] { const char* e = std::getenv("PSPRECOMP_NETLINK_TEST_FIGHTER_LAG"); const char* c = e ? std::strchr(e, ':') : nullptr; return c ? std::atoi(c + 1) : 0; }();
+    if (lag_pl >= 0 && lag_fms > 0 && static_cast<int>(g_link.local) == lag_pl) std::this_thread::sleep_for(std::chrono::milliseconds(lag_fms));
     bool predict_ok = false;   // (re-evaluated as the floor moves)
     const int64_t t0 = now_us();
     bool alive = true;
@@ -800,6 +805,16 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
             w32(net + N_FRAME, frame + 1);
             ctx->r[2] = 0;
             return;
+        }
+        // (13 Dec, desksoak2 on the desktop: the other copy reached the KO first, played its finish and left; this slower copy was at frame 6405, the frame
+        // the finish starts at, and quit with "the other player left the battle": no rematch.) The other copy leaves at its finish, so its real pads cover
+        // every frame up to the KO: play on them (confirmed frames, the same fight) until this copy's own finish starts (the branch above), and quit only
+        // when they run out first. PSPRECOMP_ROLLBACK_PEERLEFT_PLAY_OLD=1: quit at once as before.
+        static const bool pl_old = std::getenv("PSPRECOMP_ROLLBACK_PEERLEFT_PLAY_OLD") != nullptr;
+        if (!pl_old && g_link.theirs.count(frame) && g_link.rb_floor > frame) {
+            static uint32_t told = 0;
+            if (told != g_link.tag) { told = g_link.tag; std::fprintf(stderr, "[NETLINK] frame %u: the other copy left (its pads are in up to frame %u); this copy plays them up to its own finish\n", frame, g_link.rb_floor - 1); }
+            alive = true;
         }
     }
     if (!alive) return quit(ctx, net, "the other player left the battle");

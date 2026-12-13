@@ -610,6 +610,12 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
 - **Battle clock one step apart under heavy diagnostics (ffa9 r2 / r3).** With `PSPRECOMP_MEM_WATCH` (a compare on every dispatch) the forced runs split
   at frames 486 and 891 on `battle_clock` 2.0 apart (one copy one clock step ahead), with every fighter field after it. Not seen without the write
   watch; a timing-sensitive split under load. Kept in mind, not counted as an issue yet.
+- **1v1 item 14: the slower copy quit at the other's KO (fixed).** desksoak2 (soak_rematch on the desktop) FAILED `battle_not_ended_early`: copy B
+  reached the match-ending KO, played its finish and sent its LEAVE while A (slower: ~29 ms a frame with GL_STATS) was at frame 6405, the frame the
+  finish starts at; comm_battle.cpp's rollback path quit at once ("the other player left the battle"), since A's own finish had not started, and the
+  rematch never came (desksoak1 had 4 fights). The leaver's real pads cover every frame up to its KO, so the slower copy now plays them (confirmed frames)
+  until its own finish starts, and quits only when they run out. Opt-out `PSPRECOMP_ROLLBACK_PEERLEFT_PLAY_OLD=1`. Check `mp_rb_peer_left_ko` (mp_fast
+  plain 1v1, rollback, `NETLINK_TEST_KO=300`, new test aid `PSPRECOMP_NETLINK_TEST_FIGHTER_LAG=0:40` slows A): passes; with the opt-out A quits at 293.
 - **Memory, item 12 (continued).** With the malloc fix the in-fight growth is the rollback shadow's first touch (128 MB calloc, freed at the KO; soak5),
   but the 30-minute soaks still rise ~3 MB/min outside malloc (rematch3: anon 332 -> 375 MB in 12 min with malloc in use / held free flat).
   rematch4 (`smaps_sampler.py`): ~30 MB in 10.7 min per copy, most of it in anonymous mappings that grow by gigabytes of address space (2.5 -> 8.2 GB in
