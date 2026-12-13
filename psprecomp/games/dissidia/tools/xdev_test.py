@@ -413,7 +413,7 @@ def run_pair(a, name, out, work, slot, relay_port):
             # (13 Dec F11: RP6 menu without text after the other player forfeited) as mp_diverge --forfeit / --menu-shot: after a short fight this copy forfeits
             # from the pause menu; then each copy must be back at the menu, and both are screenshot there (the RP6 through adb screencap)
             m.BTN['start'] = 0x8
-            m.exercise(A, B, 12)
+            m.exercise(A, B, a.forfeit_after)
             fc = {'A': A, 'B': B}[a.forfeit]
             ovl = '[OVL] resident overlay id=2 (menu)'
             n_pre = {c.side: c.text().count(ovl) for c in (A, B)}
@@ -1017,6 +1017,7 @@ def main(argv):
     ap.add_argument('--neg-kind', choices=('auto', 'perturb'), default='auto', help='auto = PSPRECOMP_DMATH_OLD=1 when the binary has it (the old C-library maths: differs only where the libms differ), perturb = PSPRECOMP_NET_PERTURB=600 (always differs)')
     ap.add_argument('--probe', action='store_true')
     ap.add_argument('--forfeit', choices=('A', 'B'), default=None, help='pair mode: after a short fight this copy forfeits from the pause menu; both copies must get back to the menu, where both are screenshot (menu_A.png / menu_B.png; 13 Dec F11)')
+    ap.add_argument('--forfeit-after', type=float, default=12, help='with --forfeit: seconds of fighting before the forfeit')
     ap.add_argument('--menu-shot', type=float, default=90, help='with --forfeit: most seconds to wait for each copy to be back at the menu')
     ap.add_argument('--lobby', action='store_true', help='with --all: stop as soon as every copy is in the battle (lock-step frame > 0 on each): the lobby -> battle step only')
     ap.add_argument('--all', action='store_true', help='one match with all ready targets at once (default mode team3)')

@@ -935,3 +935,11 @@ copies; 4 failed only on the F5 GE-garbage count, 1 on a lobby walk timeout.
 
 **F11, RP6 menu text missing after the Pixel forfeited** (phase 3 -> 8 without a result screen): open. Menu strings are sceFont text objects from
 `FUN_0887D868` and the node ring at 0x08BFCC0C; leads: the forfeit teardown leaves battle text objects referenced, or rollbacks leak text-object lines.
+Not reproduced: host forfeit runs (rollback on and off, `mp_diverge.py --forfeit B --menu-shot 90`), RP6 vs host (`xdev_test.py --forfeit A`, d7a7e9ed), and RP6
+vs host with an F9-style desync first (`PSPRECOMP_L30_RESIM_DRAWN_OLD=1`, `--forfeit-after 60`): every menu drew all its text, the text-object ring was back to
+its boot state, the teardown's model pool header ok. What only the user's match had: a split that 40+ resyncs never repaired (3,000 frames; the RP6 served them)
+and "header BAD" at the RP6's teardown (2 of 14 teardowns in the logs). With F9 fixed that split should not come back; a retest on the new APK decides.
+
+**On the RP6 (d7a7e9ed, xdev vs host, FFA rollback, host 120 / RP6 240 fps):** the host stalls at 600, the RP6 takes its loading-loop rollback on a drawn-only
+frame with 30 Hz logic on (F9's case): no re-simulation stepped nothing; a forced resync at 900 with no by-design learning (F10's case) left the RP6's
+on-screen byte as it was ("patched [1 1 0] final [0 1 0]"); NETSYNC 2855 frames, 0 mismatched.
