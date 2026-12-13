@@ -59,9 +59,9 @@ Both are in `runtime/src/psp_settings.cpp` (dialog kinds 5 and 6, standing alone
 `psp_settings_cloud_prompt_window(load)`; the menu pauses the game, so nothing is asked in the middle of a fight.
 
 * **Offer.** On the first *Load* list of a run, when cloud sync is running in this session but no provider is chosen and `cloud_offer` is not `0` in
-  settings.ini: "Sync your saves with the cloud?" with *Sign in with Google Drive* (first; sets the provider, opens Settings > Cloud and starts the
-  device sign-in), *WebDAV server*, *A folder another program syncs* (both set the provider and open Settings > Cloud for the details), *Not now*
-  and *Do not show me this again* (`cloud_offer=0`). Asked once per run. Not shown in `PSPRECOMP_NO_SAVE` runs (cloud is off there).
+  settings.ini: "Sync your saves with the cloud?" with *Google Drive* (sets the provider, opens Settings > Cloud and starts the device sign-in),
+  *Not now* (also Back) and *Never* (`cloud_offer=0`). One line of text; WebDAV and a synced folder are chosen in Settings > Cloud (13 Dec: five
+  buttons ran off the screen). Asked once per run. Not shown in `PSPRECOMP_NO_SAVE` runs (cloud is off there).
 * **Conflict popup.** A save changed on two devices (`status().items` with `Action::Conflict`, found by a sync) opens "Save conflict: <slot>" the next
   time a save list is open: the two copies side by side (`runtime/src/hle/psp_conflict_view.cpp`): when saved (newer marked), player, play time (from the
   save's description) and, from the game module's summary, characters, highest level (and whose), all levels added, experience, abilities learned;

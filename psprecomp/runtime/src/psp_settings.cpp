@@ -3651,7 +3651,8 @@ bool conflict_prepare() {   // the first conflict not asked yet: its comparison 
     return true;
 }
 std::vector<std::string> cloud_prompt_buttons() {
-    if (g_dlg_kind == 5) return {"Google Drive", "WebDAV", "A folder", "Not now", "Never ask again"};
+    // (13 Dec, user: five buttons ran off the screen) Google Drive only; WebDAV and a synced folder are set up in Settings > Cloud
+    if (g_dlg_kind == 5) return {"Google Drive", "Not now", "Never"};
     std::vector<std::string> b = {"Keep this device", "Use the cloud"};
     if (g_conflict_more > 0) b.push_back("Keep newer of each");
     b.push_back("Decide later");
@@ -3659,10 +3660,7 @@ std::vector<std::string> cloud_prompt_buttons() {
 }
 std::string cloud_prompt_text() {
     if (g_dlg_kind == 6) return g_conflict_cmp.text;
-    return "Keep your saves safe and the same on every device (PC, Steam Deck, phone): the game can sync them through the cloud.\n"
-           "Google Drive is the easiest: sign in once with a code. Saves go into a Drive folder only this game can see; nothing else in your Drive is read.\n"
-           "Google Drive signs in with a code; WebDAV (Nextcloud...) and a folder another program syncs are set up on the next page.\n"
-           "Not now asks again next time; Never ask again (\"Do not show me this again\") stops this question. You can change everything in Settings > Cloud.";
+    return "Keep your saves the same on every device. More options in Settings > Cloud.";
 }
 void cloud_prompt_close() { g_dlg_open = false; g_dlg_kind = 0; g_dlg_hover = -1; g_dirty = true; }
 void conflict_resolve_all_newer() {
@@ -3678,16 +3676,16 @@ void cloud_prompt_choose(int i) {
     g_dlg_hover = -1;
     if (g_dlg_kind == 5) {
         std::fprintf(stderr, "[CLOUD] offer answer: %s\n", b[size_t(i)].c_str());
-        if (i <= 2) {
+        if (i == 0) {
             cloud_load();
-            g_cloud.provider = i == 0 ? psp_cloud_svc::Provider::Google : i == 1 ? psp_cloud_svc::Provider::WebDav : psp_cloud_svc::Provider::Folder;
+            g_cloud.provider = psp_cloud_svc::Provider::Google;
             cloud_apply();
             cloud_prompt_close();
             open_category(PAGE_CLOUD);   // the page asks for what the choice needs (a folder, the server and login); Google starts its sign-in here
             if (i == 0 && psp_cloud_svc::initialised() && !getenv("PSPRECOMP_TEST_NO_SIGNIN")) psp_cloud_svc::signin_start();
             return;
         }
-        if (i == 4) { g_cloud_offer_on = false; save("cloud_offer", "0"); }
+        if (i == 2) { g_cloud_offer_on = false; save("cloud_offer", "0"); }
         cloud_prompt_close();
         set_open(false);
         return;
@@ -3930,7 +3928,7 @@ void set_open(bool open) {
         std::fprintf(stderr, "[SETTINGS] menu open (game paused)\n");
     } else {
         if (!g_open.load() || g_closing) return;
-        if (g_dlg_open) { dialog_choose(int(dialog_buttons().size()) - 1); return; }   // Back / Esc on the question = Later (the crash question: Not now)
+        if (g_dlg_open) { dialog_choose(g_dlg_kind == 5 ? 1 : int(dialog_buttons().size()) - 1); return; }   // Back / Esc on the question = Later (the crash question: Not now; the cloud offer: Not now, not Never)
         if (g_restart_pending && !g_should_exit.load() && !g_edit.active) {   // changes that need a restart: ask before closing
             g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1;
             return;
