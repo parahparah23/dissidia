@@ -15929,6 +15929,69 @@ const char* tt_getenv_(const char* name) {
     static std::unordered_map<const char*, const char*> cache; auto it = cache.find(name); if (it != cache.end()) return it->second;
     const char* v = std::getenv(name); cache.emplace(name, v); return v;
 }
+// The break rules' end-of-frame step: the slot fighters' and the extras' break guards (a hit's BRV loss given back, the end of a break, the refill
+// start), and each fighter's BRV of this frame that the next frame's guard compares with. It ran in dissidia_tagteam_frame_end only, the game's frame end
+// (FRAME_END), which a rollback's re-simulated pass does not reach (it runs the root task pump alone): a replayed hit on a broken extra kept its BRV loss,
+// the copy that rolled back had the extra 48 BRV lower (13 Dec, forced FFA ffa4 r0: Cloud's status +0x14, [REDOS] 03BD0057 / 03BD0027 at frames
+// 6828..6831), its next live frame gave a phantom 12 BRV back against the stale last value, and 30 s later the copies broke him on different frames.
+// Now also run after every re-simulated pass (dissidia_tagteam_resim_frame_end, from tagteam_net.cpp). PSPRECOMP_TTRB_RESIM_BREAK_OLD=1: frame end only, as before.
+void tt_break_end_step() {
+    if (g_ram && g_bs && g_nextra && !breakrule_old()) {   // slot fighters' breaks, every mode (sbreak_guard)
+        for (uint32_t k = 0; k < 2; k++) { const uint32_t S = srd(g_bs + 56u + 4u * k); if (!ok(S, 0x12D0)) continue;
+            uint32_t h = 0; for (const auto& p : g_hstate_pairs) if (p.first == S) h = p.second;
+            if (!h) if (auto it = g_slot_hdl.find(S); it != g_slot_hdl.end()) h = it->second;
+            if (h) sbreak_guard(S, h);
+            g_sbrv_last[S] = static_cast<int>(xbrv(S)); }
+    }
+    if (g_ram && g_bs && g_nextra && !tt_getenv_("PSPRECOMP_TAGTEAM_NOXBREAK")) {   // extras' breaks: losses undone, the end of the break, the BRV of this frame
+        for (const auto& kv : g_extra_hdl) { const uint32_t a = kv.first; if (!ok(a, 0x12D0)) continue;
+            if (g_log && ok(kv.second, 0x310)) { static std::map<uint32_t, uint32_t> hs; const uint32_t st = rd(kv.second + 8u); auto f = hs.find(a); if (f == hs.end() || f->second != st) { static int n = 0; if (n++ < 200) std::fprintf(stderr, "[XBRKST] t=%.2fs %s handler %08X state %u -> %u (BRV %u%s) {%s}\n", dissidia_battle_age() / 60.0f, role_of(a), kv.second, f == hs.end() ? 99u : f->second, st, xbrv(a), g_xbroken.count(a) ? ", marked broken" : "", brv_line()); hs[a] = st; } }
+            std::map<uint32_t, float>& s_mark_t = g_xbrk_mark_t;   // when a break was marked by the rule below (for the end-of-break fallback; namespace state for the rollback host save)
+            if (!g_xbroken.count(a) && xbrv(a) == 0u && g_xbrv_last.count(a) && g_xbrv_last[a] > 0 && !tt_getenv_("PSPRECOMP_TAGTEAM_NOANYXBREAK")
+                && [&] { uint32_t f[8]; const int nf = all_fighters(f); for (int i = 0; i < nf; i++) if (f[i] != a && hit_victim_of(f[i]) == a) return true; return false; }()) {   // (taken to 0 by a hit, not by its own HP attack)
+                // broken (handler state 3) by a hit the hit-reaction hooks did not see (another extra's attack, e.g. the partner's BRV attack on the enemy's extra): the same
+                // break rules from now on, no new break until the BRV is back and the refill after 4.96 s (device log 1118_2124: Bartz broken at 196.6 s and again by the
+                // partner at 205.7 s; never marked, his BRV stayed at 0..45 for 17 s and every hit broke him again)
+                g_xbroken.insert(a); g_xbrv_last[a] = static_cast<int>(xbrv(a)); g_xbreak_t0[a] = dissidia_battle_age(); g_xbreak_show[a] = dissidia_battle_age();
+                s_mark_t[a] = dissidia_battle_age();
+                if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs %s broken (BRV %d -> 0, handler state %u): no new break until it is back at %u\n", dissidia_battle_age() / 60.0f, role_of(a), g_xbrv_last[a], ok(kv.second, 0x310) ? rd(kv.second + 8u) : 99u, xbase(a));
+            }
+            if (auto mt = s_mark_t.find(a); mt != s_mark_t.end()) {
+                if (!g_xbroken.count(a)) s_mark_t.erase(mt);
+                else if (dissidia_battle_age() - mt->second >= 7.0f * 60.f && xbase(a) > 0 && xbrv(a) < xbase(a)) {   // the retail refill did not bring it back: back at base now (retail's break ends ~5-6 s in)
+                    xbrv_set(a, xbase(a)); g_xbrv_last[a] = static_cast<int>(xbase(a)); g_xbroken.erase(a); s_mark_t.erase(mt);
+                    if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs %s: break over after 7 s, BRV set back to its base %u\n", dissidia_battle_age() / 60.0f, role_of(a), xbase(a));
+                }
+            }
+            xbreak_guard(a);
+            {   // the broken phase (handler state 3) lasts 4.96 s in retail (a broken slot fighter, headless); an extra's ended only when it stopped being hit
+                // (~10 s): at that age its refill starts the way retail starts it, FUN_08AE1270(handler, 4, 1, 1)
+                auto t = g_xbreak_t0.find(a); const uint32_t h = kv.second;
+                if (t != g_xbreak_t0.end() && g_xbroken.count(a) && ok(h, 0x310) && rd(h + 8u) == 3u && dissidia_battle_age() - t->second >= 298.f && !tt_getenv_("PSPRECOMP_TAGTEAM_NOBREAKCAP")) {
+                    const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
+                    call(0x08AE1270u, h, 4u, 1u, 1u); g_ctx->r[29] = static_cast<int32_t>(sp0); g_xbreak_t0.erase(t);
+                    if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs %s: broken for 4.96 s, the refill starts (state %u)\n", dissidia_battle_age() / 60.0f, role_of(a), rd(h + 8u)); } }
+            if (g_xbroken.count(a) && xbase(a) > 0 && xbrv(a) >= xbase(a)) { g_xbroken.erase(a); if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs %s: break over (BRV back at %u)\n", dissidia_battle_age() / 60.0f, role_of(a), xbase(a)); }
+            g_xbrv_last[a] = static_cast<int>(xbrv(a)); }
+    }
+    if (g_ram && g_bs && g_nextra) for (int k = 0; k < 2; k++) { const uint32_t v = srd(g_bs + 56u + 4u * k); g_brv_prev[k] = ok(v, 0x12D0) && ok(rd(v + 0x52Cu), 0x20) ? rdh(rd(v + 0x52Cu) + 0x14u) : 0u; g_brv_booked[k] = 0; }
+}
+void dissidia_tagteam_resim_frame_end() {
+    static const bool old = std::getenv("PSPRECOMP_TTRB_RESIM_BREAK_OLD") != nullptr;
+    if (!old) tt_break_end_step();
+}
+// test aid PSPRECOMP_TTRB_TEST_BRVLAST=1 (tagteam_test.py mp_rb_hpb_frame): at the end of each rollback every extra's last-frame BRV (what the next frame's break guard
+// compares with) against its BRV now; a stale one means the replayed passes did not run the break step (PSPRECOMP_TTRB_RESIM_BREAK_OLD=1).
+void dissidia_tagteam_test_brvlast() {
+    static const bool on = std::getenv("PSPRECOMP_TTRB_TEST_BRVLAST") != nullptr;
+    if (!on || !g_ram || !g_bs || !g_nextra) return;
+    static int n = 0, total = 0; n++;
+    int checked = 0, stale = 0;
+    for (const auto& kv : g_extra_hdl) { const uint32_t a = kv.first; if (!ok(a, 0x12D0)) continue; const auto it = g_xbrv_last.find(a); if (it == g_xbrv_last.end()) continue;
+        checked++; if (it->second != static_cast<int>(xbrv(a))) { stale++; if (total + stale <= 40) std::fprintf(stderr, "[TTRB] test: rollback %d: %s %08X last-frame BRV %d, BRV now %u: STALE\n", n, role_of(a), a, it->second, xbrv(a)); } }
+    total += stale;
+    if (stale || n % 50 == 0) std::fprintf(stderr, "[TTRB] test: rollback %d: %d extras' last-frame BRV checked, %d stale (%d stale so far)\n", n, checked, stale, total);
+}
 void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     if (hitch_ms() > 0.0) {   // hitch aid: the game thread's wall time between two frame ends, with the tag team steps that ran in it
         static std::chrono::steady_clock::time_point last; static double lastc = 0; static bool have = false; const auto now = std::chrono::steady_clock::now(); const double cnow = thr_cpu_ms();
@@ -15989,45 +16052,7 @@ void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     if (g_ram && tt_getenv_("PSPRECOMP_TAGTEAM_GROUPLOG")) { static std::string last; char b[96]; const uint32_t i1 = 0x09AFDFB0u + 0x25u + 0x38u; std::snprintf(b, sizeof b, "idx %u cnt %u res %u %u %u | t0 idx %u res %u %u", g_ram[(i1 - 7u) & 0x07FFFFFFu], g_ram[(i1 - 6u) & 0x07FFFFFFu], g_ram[(i1 - 5u) & 0x07FFFFFFu], g_ram[(i1 - 4u) & 0x07FFFFFFu], g_ram[(i1 - 3u) & 0x07FFFFFFu], g_ram[(0x09AFDFB0u + 0x25u - 7u) & 0x07FFFFFFu], g_ram[(0x09AFDFB0u + 0x25u - 5u) & 0x07FFFFFFu], g_ram[(0x09AFDFB0u + 0x25u - 4u) & 0x07FFFFFFu]);
         if (last != b) { last = b; std::fprintf(stderr, "[GROUPLOG] frame %u: %s\n", g_fe_ctr, b); std::fprintf(stderr, "[GROUPLOG]   08B82480:"); for (uint32_t a = 0x08B82480u; a < 0x08B82510u; a++) std::fprintf(stderr, "%s%02X", (a & 15u) ? "" : " | ", g_ram[a & 0x07FFFFFFu]); std::fprintf(stderr, "\n"); } }
     if (g_ram) { TtStep s_("breakshot_poll"); breakshot_poll(); brk_poll(); }
-    if (g_ram && g_bs && g_nextra && !breakrule_old()) {   // slot fighters' breaks, every mode (sbreak_guard)
-        for (uint32_t k = 0; k < 2; k++) { const uint32_t S = srd(g_bs + 56u + 4u * k); if (!ok(S, 0x12D0)) continue;
-            uint32_t h = 0; for (const auto& p : g_hstate_pairs) if (p.first == S) h = p.second;
-            if (!h) if (auto it = g_slot_hdl.find(S); it != g_slot_hdl.end()) h = it->second;
-            if (h) sbreak_guard(S, h);
-            g_sbrv_last[S] = static_cast<int>(xbrv(S)); }
-    }
-    if (g_ram && g_bs && g_nextra && !tt_getenv_("PSPRECOMP_TAGTEAM_NOXBREAK")) {   // extras' breaks: losses undone, the end of the break, the BRV of this frame
-        for (const auto& kv : g_extra_hdl) { const uint32_t a = kv.first; if (!ok(a, 0x12D0)) continue;
-            if (g_log && ok(kv.second, 0x310)) { static std::map<uint32_t, uint32_t> hs; const uint32_t st = rd(kv.second + 8u); auto f = hs.find(a); if (f == hs.end() || f->second != st) { static int n = 0; if (n++ < 200) std::fprintf(stderr, "[XBRKST] t=%.2fs %s handler %08X state %u -> %u (BRV %u%s) {%s}\n", dissidia_battle_age() / 60.0f, role_of(a), kv.second, f == hs.end() ? 99u : f->second, st, xbrv(a), g_xbroken.count(a) ? ", marked broken" : "", brv_line()); hs[a] = st; } }
-            std::map<uint32_t, float>& s_mark_t = g_xbrk_mark_t;   // when a break was marked by the rule below (for the end-of-break fallback; namespace state for the rollback host save)
-            if (!g_xbroken.count(a) && xbrv(a) == 0u && g_xbrv_last.count(a) && g_xbrv_last[a] > 0 && !tt_getenv_("PSPRECOMP_TAGTEAM_NOANYXBREAK")
-                && [&] { uint32_t f[8]; const int nf = all_fighters(f); for (int i = 0; i < nf; i++) if (f[i] != a && hit_victim_of(f[i]) == a) return true; return false; }()) {   // (taken to 0 by a hit, not by its own HP attack)
-                // broken (handler state 3) by a hit the hit-reaction hooks did not see (another extra's attack, e.g. the partner's BRV attack on the enemy's extra): the same
-                // break rules from now on, no new break until the BRV is back and the refill after 4.96 s (device log 1118_2124: Bartz broken at 196.6 s and again by the
-                // partner at 205.7 s; never marked, his BRV stayed at 0..45 for 17 s and every hit broke him again)
-                g_xbroken.insert(a); g_xbrv_last[a] = static_cast<int>(xbrv(a)); g_xbreak_t0[a] = dissidia_battle_age(); g_xbreak_show[a] = dissidia_battle_age();
-                s_mark_t[a] = dissidia_battle_age();
-                if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs %s broken (BRV %d -> 0, handler state %u): no new break until it is back at %u\n", dissidia_battle_age() / 60.0f, role_of(a), g_xbrv_last[a], ok(kv.second, 0x310) ? rd(kv.second + 8u) : 99u, xbase(a));
-            }
-            if (auto mt = s_mark_t.find(a); mt != s_mark_t.end()) {
-                if (!g_xbroken.count(a)) s_mark_t.erase(mt);
-                else if (dissidia_battle_age() - mt->second >= 7.0f * 60.f && xbase(a) > 0 && xbrv(a) < xbase(a)) {   // the retail refill did not bring it back: back at base now (retail's break ends ~5-6 s in)
-                    xbrv_set(a, xbase(a)); g_xbrv_last[a] = static_cast<int>(xbase(a)); g_xbroken.erase(a); s_mark_t.erase(mt);
-                    if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs %s: break over after 7 s, BRV set back to its base %u\n", dissidia_battle_age() / 60.0f, role_of(a), xbase(a));
-                }
-            }
-            xbreak_guard(a);
-            {   // the broken phase (handler state 3) lasts 4.96 s in retail (a broken slot fighter, headless); an extra's ended only when it stopped being hit
-                // (~10 s): at that age its refill starts the way retail starts it, FUN_08AE1270(handler, 4, 1, 1)
-                auto t = g_xbreak_t0.find(a); const uint32_t h = kv.second;
-                if (t != g_xbreak_t0.end() && g_xbroken.count(a) && ok(h, 0x310) && rd(h + 8u) == 3u && dissidia_battle_age() - t->second >= 298.f && !tt_getenv_("PSPRECOMP_TAGTEAM_NOBREAKCAP")) {
-                    const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
-                    call(0x08AE1270u, h, 4u, 1u, 1u); g_ctx->r[29] = static_cast<int32_t>(sp0); g_xbreak_t0.erase(t);
-                    if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs %s: broken for 4.96 s, the refill starts (state %u)\n", dissidia_battle_age() / 60.0f, role_of(a), rd(h + 8u)); } }
-            if (g_xbroken.count(a) && xbase(a) > 0 && xbrv(a) >= xbase(a)) { g_xbroken.erase(a); if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs %s: break over (BRV back at %u)\n", dissidia_battle_age() / 60.0f, role_of(a), xbase(a)); }
-            g_xbrv_last[a] = static_cast<int>(xbrv(a)); }
-    }
-    if (g_ram && g_bs && g_nextra) for (int k = 0; k < 2; k++) { const uint32_t v = srd(g_bs + 56u + 4u * k); g_brv_prev[k] = ok(v, 0x12D0) && ok(rd(v + 0x52Cu), 0x20) ? rdh(rd(v + 0x52Cu) + 0x14u) : 0u; g_brv_booked[k] = 0; }
+    tt_break_end_step();   // the break rules' end-of-frame step (also run after every re-simulated pass: dissidia_tagteam_resim_frame_end)
     if (g_sweep_due && rdram && ctx) tag_sweep_now(rdram, ctx);   // the frame after retail's teardown (retail destroys the fighters in one go)
     if (g_ram && tt_getenv_("PSPRECOMP_TAGTEAM_HEAPCHECK")) {   // debug: <hex heap object>: walk its block chain (object+20, next +0 strictly increasing, ends at object+4) every frame, report the first break
         static const uint32_t H = static_cast<uint32_t>(std::strtoul(tt_getenv_("PSPRECOMP_TAGTEAM_HEAPCHECK"), nullptr, 16)); static bool broken = false; static uint32_t frames = 0; frames++;
