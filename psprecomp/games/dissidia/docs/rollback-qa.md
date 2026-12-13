@@ -1005,3 +1005,15 @@ So the desktop sent "levels 1" for both rows. `adj_level_of` took that as the ad
 - `mp_adjlv_owner` (real Adjust Level 10 through +0xD5) still passes.
 
 **Same match: "Firion one-shot at full HP".** Not a bug. Kain went 228 -> 2428 -> 7337 BRV in half a second, right after slot 1's tag-in; the opponent's BRV had refilled to its base 667 by the next 1 s sample, which fits a break plus stage BRV. Kain then hit the full-HP (6999) fighter with 7621 BRV. Both copies logged identical numbers.
+
+### 13 Dec: FFA F15 (open), the HP bar stays up at a KO while the number shows 0 (desktop vs RP6, build 95bffd7e)
+
+**Symptom.** At each slot KO in the match, the victim's HP number showed 0 at once, but the HP bar did not go all the way down. Display only: both copies had identical HP and BRV.
+
+**Seen in the log.** The whole side panel stops updating for a while after a slot KO, not just the HP bar.
+- Final hit, t=163.4: the killer's BRV panel stayed at 7742 for 2.5 s while the real BRV was 0. Only the `[PANELFIX]` safety net put it right (t=165.9).
+- Earlier KO, t=135.7: the same, stuck at 1183 until t=138.2.
+
+The number reads the live HP. The bar moves through the retail panel update and its drain animation, which seems to stall.
+
+**Not yet reproduced offline.** Both test aids that set up a lethal hit, `TEST_KILLHUMAN` and `NATKO`, write status +0xC. The panel takes its maximum from +0xC, so the bar reads full anyway and the screenshots prove nothing. A clean repro needs a lethal hit from full HP that leaves +0xC alone, for example by raising only the killer's BRV.
