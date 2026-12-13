@@ -3153,6 +3153,12 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         g_stale_io.clear();
         calibrate();
         g_hh_id0[0] = r32(0x09B4D420u + 16u); g_hh_id0[1] = r32(0x09B4CF80u + 16u);
+        // (13 Dec, desktop vs RP6 FFA, the second battle of a session: no frame guessed for its first ~40 s, every late word waited for one-way; [TTWAIT]
+        // "barrier" 4 s of every 5 s) The barrier frame was never reset between battles (stop() reset load_barrier only): the new battle's frame numbers
+        // start at 0 again, so nothing was predicted until they passed the last barrier of the battle before. Both barriers start at 0 with each battle now.
+        // PSPRECOMP_ROLLBACK_BARRIER_KEEP_OLD=1: kept, as before. Test aid PSPRECOMP_ROLLBACK_TEST_STALE_BARRIER=<frame>: the barrier a battle before left.
+        if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_TEST_STALE_BARRIER")) { barrier = std::max<uint32_t>(barrier, static_cast<uint32_t>(std::atoi(e))); std::fprintf(stderr, "[ROLLBACK] test: STALE_BARRIER: barrier %u before the battle starts\n", barrier); }
+        { static const bool keep_old = std::getenv("PSPRECOMP_ROLLBACK_BARRIER_KEEP_OLD") != nullptr; if (barrier || load_barrier) std::fprintf(stderr, "[ROLLBACK] barrier %u / loading barrier %u left from the battle before: %s\n", barrier, load_barrier, keep_old ? "kept (BARRIER_KEEP_OLD)" : "reset"); if (!keep_old) barrier = load_barrier = 0; }
         tracking = true; learning = true; logic_passes = 0; st = Stats{}; g_redo = RedoTotals{}; g_hard = HardStats{}; g_hle_tot.clear(); g_hle_passes.clear(); g_steady_from = 0; g_unsteady_by[0] = g_unsteady_by[1] = g_unsteady_by[2] = g_unsteady_by[3] = 0; g_cur_frame = 0xFFFFFFFFu;
         psp_hle_set_call_hook(hard_hook);
         g_jm = journal_wanted() && dissidia_rbj_journal(true);

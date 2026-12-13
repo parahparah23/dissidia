@@ -971,3 +971,18 @@ A first combined run (worst2) sat at 14 fps with 54 ms of game CPU per frame whi
 Still open:
 - With 50 % loss from the start (worst1), the **lobby walk** did not reach Party Select in time. The menus and lobby still need a loss test of their own.
 - A 600 ms spike is longer than the 8-frame window (267 ms at 30 Hz), so each spike still costs one stall of the difference. Raising `PSPRECOMP_ROLLBACK_MAX` would trade that for longer re-simulations, which is worse on the phones.
+
+### 13 Dec: FFA F13, the second battle of a session runs in lock step for ~40 s (desktop vs RP6, build 661791cd)
+
+**Symptom.** Still under 30 fps on both devices after the F12 fix. It got better about 40 s into the battle. The desktop's `[TTWAIT]` lines blamed "barrier" for 3.6-4.3 s of every 5 s, from frame 441 to about 1240. Over the same stretch the predicted-frame count stood still and NETSYNC had 0 mismatches.
+
+**Cause.** `rollback.cpp` `barrier` (nothing is predicted until the confirmed frames reach it) was never reset between battles; `stop()` reset `load_barrier` only. Each battle numbers its frames from 0 again, so in the session's second battle `dissidia_rb_predict_ok` was false until its frames passed the last barrier of battle 1 (frame ~1213 there). Until then, every frame whose word was late waited a full one-way trip. This hits every rematch, 1v1 included. The host tests ran one battle per process, so they never saw it.
+
+**Fix.** Both barriers are reset when tracking starts. If one was left over, a line logs "barrier N / loading barrier M left from the battle before: reset". Opt-out: `PSPRECOMP_ROLLBACK_BARRIER_KEEP_OLD=1`. Test aid: `PSPRECOMP_ROLLBACK_TEST_STALE_BARRIER=<frame>` plants the barrier that a battle before would leave.
+
+**Check.** `tagteam_test.py` `mp_rb_stale_barrier` (FFA, SIMLAG 60,20,1, stale barrier 1500):
+
+| | barrier waits per 5 s | NETSYNC | result |
+|---|---|---|---|
+| fix | 30-130 ms | 0 mismatches | PASS |
+| opt-out | 1.8-4.1 s, the desktop's pattern | | FAIL |
