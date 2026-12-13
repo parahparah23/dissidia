@@ -299,8 +299,9 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     C.append(ck('rb_resim_stepped', cnt['resim_nostep'] == 0, cnt['resim_nostep'], 0, 'a re-simulation of 3+ frames that left the state hash unchanged (the game was in its loading loop: the scene ran with the pause filter, no fighter stepped)'))
     envs = [sc.get('env', {}), sc.get('env_a', {}), sc.get('env_b', {})]
     # (12 Dec) and not with an injected fault: ROLLBACK_CORRUPT / CORRUPT_PAD make B's live pass differ from what a re-simulation with the same pads does, by design
-    # (fault_corrupt_300 / fault_corrupt_pad_300: 93 lines on B only, all in the fault window)
-    if not rb_off and not any(k.startswith(('PSPRECOMP_ROLLBACK_FORCE', 'PSPRECOMP_ROLLBACK_CORRUPT')) for e in envs for k in e):
+    # (fault_corrupt_300 / fault_corrupt_pad_300: 93 lines on B only, all in the fault window). The same for det_orb_resync's injected split (CRYSTAL_STOP on B
+    # alone) and forced resync (RESYNC_AT): its re-simulation starts from the patched state (12 Dec: 30 lines in 3 of 16 runs, with and without the sphere ranges)
+    if not rb_off and not any(k.startswith(('PSPRECOMP_ROLLBACK_FORCE', 'PSPRECOMP_ROLLBACK_CORRUPT', 'PSPRECOMP_NETLINK_TEST_CRYSTAL_STOP', 'PSPRECOMP_ROLLBACK_RESYNC_AT')) for e in envs for k in e):
         # (11 Dec, ffa_rb_100) a late word of a player out of the FFA differed from the guess but changed no stream (the out player's word is read as 0):
         # each such word started a rollback with unchanged pads, and A's re-simulations redid 306,794 lines differently. PSPRECOMP_TTRB_UNUSED_OLD=1 makes this fail.
         C.append(ck('no_noop_rollbacks', cnt['noop_redo'] == 0, cnt['noop_redo'], 0, 'REDO totals: no line redone differently by a rollback with unchanged pads (only forced rollbacks have unchanged pads)'))

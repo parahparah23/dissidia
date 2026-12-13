@@ -537,6 +537,7 @@ uint16_t noise_words(uint32_t line) { auto it = noise_w.find(line); return it ==
 // (actor + status). Rebuilt once per frame (the objects live for the fight; a module the rule flags leave out is a null word).
 struct SimRange { uint32_t lo, hi; };
 std::vector<SimRange> g_sim_ranges; uint32_t g_sim_ranges_frame = 0xFFFFFFFEu;
+uint32_t g_hh_id0[2] = {0, 0};   // the effect pool's / sound heap's next handle id when the battle's tracking started (rs_apply fx_block: older blocks were allocated before the fight)
 size_t g_orb_from = ~size_t(0);   // g_sim_ranges[g_orb_from..]: the EX Force sphere ranges (orb_line)
 const std::vector<SimRange>& sim_ranges() {
     const uint32_t f = P_frame();
@@ -2259,6 +2260,38 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
                     std::fprintf(stderr, "[ROLLBACK] test: serving frame %u with the EX sphere billboard index at %08X changed\n", id & ~NOISE_FLAG, a);
                 }
             }
+            {   // (test aid, 12 Dec, tagteam_test mp_rb_fx_block) PSPRECOMP_ROLLBACK_TEST_FXSERVE=1: in the served state (this snapshot, not the game's memory) the
+                // first snapshot line of a used effect pool block allocated before the fight (an arena) with a non-pointer word gets that word changed (^ 1): the
+                // other copy's object at that address, as when the copies sub-allocated their effects in another order (rs_apply fx_block: the line stays the
+                // player's; RS_FXBLOCK_OLD: patched, RSINV)
+                static const bool fxs = std::getenv("PSPRECOMP_ROLLBACK_TEST_FXSERVE") != nullptr;
+                Snap& sn = g_host.snap;
+                auto in_snap = [&](uint32_t a) { const uint32_t ln = (a - 0x08000000u) / LINE; return (ln >> 6) < sn.slot.size() && sn.slot[ln >> 6] >= 0; };
+                auto sp = [&](uint32_t a) { return const_cast<uint8_t*>(sn.line((a - 0x08000000u) / LINE)) + (a & (LINE - 1)); };
+                auto sr32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, sp(a), 4); return v; };
+                if (fxs && !(id & NOISE_FLAG)) {
+                    uint32_t n = 0, done = 0;
+                    for (uint32_t b = sr32(0x09B4D420u + 12u); b && n < 200000u && !done; ++n, b = sr32(b + 16u)) {
+                        if ((b & 0x3Fu) || !is_ptr_word(b)) break;
+                        const uint32_t sz = sr32(b + 4u), e = b + 64u + sz;
+                        if ((b < 0x0B800000u && e > 0x0B810000u) || !sr32(b + 8u) || !g_hh_id0[0] || sr32(b) >= g_hh_id0[0]) continue;
+                        for (uint32_t a = b + 64u; a + 64u <= e && !done; a += 64u) {
+                            if (!in_snap(a)) { a = ((a + 4096u) & ~4095u) - 64u; continue; }   // (the next page)
+                            const uint32_t ln = (a - 0x08000000u) / LINE;
+                            bool ptrs = false; for (uint32_t w = 0; w < 64u; w += 4) ptrs |= is_ptr_word(sr32(a + w));
+                            if (ptrs || rs_line_out(ln) || noise_bit(ln) || struct_line(ln)) continue;   // (a line the player compares and the line rules patch)
+                            for (uint32_t w = 0; w < 64u; w += 4) {
+                                const uint32_t v = sr32(a + w);
+                                if (!v || is_ptr_word(v) || is_ptr_word(v ^ 1u)) continue;
+                                const uint32_t nv = v ^ 1u; std::memcpy(sp(a + w), &nv, 4); done = a + w;
+                                break;
+                            }
+                        }
+                    }
+                    if (done) std::fprintf(stderr, "[ROLLBACK] test: serving frame %u with a word of the setup's effect pool block changed at %08X\n", id & ~NOISE_FLAG, done);
+                    else std::fprintf(stderr, "[ROLLBACK] test: serving frame %u: no effect pool block to change\n", id & ~NOISE_FLAG);
+                }
+            }
             g_host.hashes.assign(pages.size() * 64, 0);
             for (size_t i = 0; i < pages.size(); i++) for (uint32_t l = 0; l < 64; l++) {
                 const uint32_t ln = pages[i] * 64 + l;
@@ -2414,6 +2447,7 @@ void learn_words_report() {
 }
 void guest_compare_page(uint32_t pg, const std::array<uint16_t, 64>& h) {
     GuestSess& g = g_guest;
+    g.theirs[pg] = h;   // (rs_apply: a handle-heap block header line that was not fetched is equal only if its page was compared, fx_block)
     uint64_t mask = 0;
     for (uint32_t l = 0; l < 64; l++) {
         const uint32_t line = pg * 64 + l;
@@ -2626,6 +2660,63 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     // whole, not mixed. The checked structures (struct_line: fighters, gauges, battle state) are still patched word by word. PSPRECOMP_ROLLBACK_RS_PTRLINE_OLD=1: mixed, as before.
     static const bool ptrline_old = std::getenv("PSPRECOMP_ROLLBACK_RS_PTRLINE_OLD") != nullptr;
     uint32_t sptr_words = 0, zero_lines = 0;
+    // (12 Dec, det_orb_resync / mp_rb_orb_resync: about 1 run in 6-8, with or without the sphere ranges, the patched copy hung in the re-simulation in the
+    // model layer walk FUN_0894A7AC -> FUN_0894BA60 -> FUN_08957344, a particle emitter: its pool at 0BCFB180 had been patched with the host's object at that
+    // address, 0x20-byte float records: +0x1C capacity / count 00040004 -> 3F216CAA, so the pool-full test never fired.) The effect pool and the sound heap are
+    // handle heaps (hooks_models.cpp: 64-byte headers {+0 id, +4 size, +8 used / locked, +12 prev, +16 next}, 0x40 aligned, so a header is one line) and each
+    // copy allocates its effects in its own order: the same address holds another object on the other copy. Most words a resync patched were there (r0:
+    // 34,849 of 42,395) and lines without pointer words were patched word by word: two effects mixed. The pool at 0BCFB180 sat inside one block, id 2,
+    // 0BCCEFC0..0BD2F000 (~390 KB, allocated at boot): the game sub-allocates its effect objects inside such arenas, so a block's header says nothing about
+    // them. Blocks allocated before the fight (id below the heap's next id when the tracking started, g_hh_id0: the arenas and effect packages) stay this
+    // copy's. A block allocated in the fight is patched only when its header (id, size, flags: the same allocation) is the same on both copies and none of its
+    // fetched lines is one the rules below leave whole. Header lines are never patched (allocator state); the gap blocks of the region 2 bridges are not
+    // blocks; a header line that was not fetched counts as equal only when its page was compared and its hash matches. (Tag team: a character loaded mid-battle
+    // puts its package here after id0; tag battles do not resync this way.) PSPRECOMP_ROLLBACK_RS_FXBLOCK_OLD=1: patched by the line rules, as before (logs
+    // RSINV for the lines of blocks allocated before the fight or whose header differs).
+    static const bool fxb_old = std::getenv("PSPRECOMP_ROLLBACK_RS_FXBLOCK_OLD") != nullptr;
+    static const bool zl_old0 = std::getenv("PSPRECOMP_ROLLBACK_RS_ZEROLINE_OLD") != nullptr;
+    struct HBlk { uint32_t hdr, end; int8_t keep, why, heap; };   // keep -1 = not decided; why 1 header differs, 2 header not compared, 3 a line left whole, 4 allocated before the fight
+    std::vector<HBlk> hb;
+    for (int hi = 0; hi < 2; hi++) {
+        const uint32_t heap = hi ? 0x09B4CF80u : 0x09B4D420u;
+        uint32_t n = 0;
+        for (uint32_t b = r32(heap + 12u); b && n < 200000u; ++n, b = r32(b + 16u)) {
+            if ((b & 0x3Fu) || !is_ptr_word(b)) break;
+            const uint32_t e = b + 64u + r32(b + 4u);
+            if (b < 0x0B800000u && e > 0x0B810000u) continue;   // (a bridge's gap block: spans other memory up to region 2)
+            hb.push_back({b, e, -1, 0, static_cast<int8_t>(hi)});
+        }
+    }
+    std::sort(hb.begin(), hb.end(), [](const HBlk& x, const HBlk& y) { return x.hdr < y.hdr; });
+    std::unordered_map<uint32_t, const uint8_t*> tl;   // line -> the host's bytes
+    for (auto& [k, bytes] : g.need) { size_t at = 0; for (uint32_t l = 0; l < 64; l++) if (k.second >> l & 1) { if (at + LINE <= bytes.size()) tl[k.first * 64 + l] = &bytes[at]; at += LINE; } }
+    auto blk_of = [&](uint32_t a) -> HBlk* {
+        auto it = std::upper_bound(hb.begin(), hb.end(), a, [](uint32_t v, const HBlk& b) { return v < b.hdr; });
+        if (it == hb.begin()) return nullptr;
+        --it; return a < it->end ? &*it : nullptr;
+    };
+    auto line_whole = [&](const uint8_t* t8, uint32_t line) {   // (the ptr-line / zero-line rules below)
+        const uint16_t nw = noise_words(line); const size_t off = static_cast<size_t>(line) * LINE;
+        bool pd = false, tz = true, mz = true;
+        for (int w = 0; w < 64; w += 4) { uint32_t t, m; std::memcpy(&t, t8 + w, 4); std::memcpy(&m, g_ram + off + w, 4); tz &= t == 0; mz &= m == 0; if (t == m || (nw >> (w / 4) & 1)) continue; if (is_ptr_word(t) || is_ptr_word(m)) pd = true; }
+        return (pd && !ptrline_old) || (tz != mz && !zl_old0);
+    };
+    auto blk_keep = [&](HBlk& b) -> bool {
+        if (b.keep >= 0) return b.keep != 0;
+        const uint32_t hl = (b.hdr - 0x08000000u) / LINE;
+        int why = 0;
+        const uint32_t myid = r32(b.hdr), id0 = g_hh_id0[static_cast<int>(b.heap)];
+        if (id0 && myid < id0) why = 4;   // (an arena / package of the setup: the game sub-allocates its effect objects inside, in each copy's order)
+        else if (auto t = tl.find(hl); t != tl.end()) { if (std::memcmp(t->second, g_ram + static_cast<size_t>(hl) * LINE, 12) != 0) why = 1; }
+        else {
+            auto th = g.theirs.find(hl / 64);
+            const uint16_t h = th == g.theirs.end() ? 0 : th->second[hl & 63];
+            if (!h || (hl >> 6) >= g.snap.slot.size() || hash15(g.snap.line(hl), hl, false) != (h & 0xFFFEu)) why = 2;
+        }
+        for (uint32_t line = hl + 1; !why && 0x08000000u + static_cast<uint64_t>(line) * LINE < b.end; line++) { auto it = tl.find(line); if (it != tl.end() && line_whole(it->second, line)) why = 3; }
+        b.keep = why ? 1 : 0; b.why = static_cast<int8_t>(why); return why != 0;
+    };
+    uint32_t fx_lines = 0, fx_hdr_lines = 0, fx_mixed = 0; std::unordered_set<uint32_t> fx_blocks; uint32_t fx_why[5] = {0, 0, 0, 0, 0};
     for (auto& [k, bytes] : g.need) {
         size_t at = 0;
         for (uint32_t l = 0; l < 64; l++) if (k.second >> l & 1) {
@@ -2634,6 +2725,12 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
             const uint16_t nw = noise_words(static_cast<uint32_t>(off / LINE));
             const bool sl_line = struct_line(static_cast<uint32_t>(off / LINE));
             if (!sl_line) {
+                if (HBlk* b = hb.empty() ? nullptr : blk_of(0x08000000u + static_cast<uint32_t>(off))) {
+                    const bool hdr_line = 0x08000000u + static_cast<uint32_t>(off) == b->hdr;
+                    const bool keep = blk_keep(*b) || hdr_line;
+                    if (keep && !fxb_old) { (hdr_line ? fx_hdr_lines : fx_lines)++; if (fx_blocks.insert(b->hdr).second) fx_why[b->why]++; at += LINE; continue; }
+                    if (fxb_old && (b->why == 1 || b->why == 4) && !line_whole(&bytes[at], static_cast<uint32_t>(off / LINE))) fx_mixed++;
+                }
                 bool ptr_diff = false, other = false;
                 for (int w = 0; w < 64; w += 4) { uint32_t t, m; std::memcpy(&t, &bytes[at + w], 4); std::memcpy(&m, g_ram + off + w, 4); if (t == m || (nw >> (w / 4) & 1)) continue; if (is_ptr_word(t) || is_ptr_word(m)) ptr_diff = true; else other = true; }
                 if (ptr_diff && !ptrline_old) { ptr_lines++; at += LINE; continue; }
@@ -2674,6 +2771,9 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     }
     st.rs_applied += applied;
     if (mixed_lines) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines patched beside differing pointer words (mixed records)\n", g.f, mixed_lines);
+    if (fx_lines || fx_hdr_lines) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing lines of %zu handle-heap blocks left whole (%u header lines; blocks: %u allocated before the fight, %u another allocation there (header differs), %u header not compared, %u with a line left whole, %u header line only)\n", g.f, fx_lines + fx_hdr_lines, fx_blocks.size(), fx_hdr_lines, fx_why[4], fx_why[1], fx_why[2], fx_why[3], fx_why[0]);
+    { int shown = 0; for (const HBlk& b : hb) if (fx_blocks.count(b.hdr) && shown++ < 6) std::fprintf(stderr, "[ROLLBACK]     handle-heap block %08X..%08X id %u flags %08X (%s)\n", b.hdr, b.end, r32(b.hdr), r32(b.hdr + 8u), b.why == 4 ? "allocated before the fight" : b.why == 1 ? "header differs" : b.why == 2 ? "header not compared" : b.why == 3 ? "a line left whole" : "header line"); }
+    if (fx_mixed) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines of handle-heap blocks patched that hold another copy's objects (allocated before the fight, or the header differs)\n", g.f, fx_mixed);
     if (bb_patched) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u EX sphere billboard buffer words patched (index / vertex counts: per copy)\n", g.f, bb_patched);
     if (bb_kept) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u EX sphere billboard buffer words kept (per copy)\n", g.f, bb_kept);
     {   // (11 Dec) the patched state of frame f against the host's check of that frame: equal = the resync repaired every checked value and a later
@@ -2944,6 +3044,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (stale_assets) for (auto& [a, n] : g_stale_io) mark_asset(a & 0x07FFFFFFu, n);
         g_stale_io.clear();
         calibrate();
+        g_hh_id0[0] = r32(0x09B4D420u + 16u); g_hh_id0[1] = r32(0x09B4CF80u + 16u);
         tracking = true; learning = true; logic_passes = 0; st = Stats{}; g_redo = RedoTotals{}; g_hard = HardStats{}; g_hle_tot.clear(); g_hle_passes.clear(); g_steady_from = 0; g_unsteady_by[0] = g_unsteady_by[1] = g_unsteady_by[2] = g_unsteady_by[3] = 0; g_cur_frame = 0xFFFFFFFFu;
         psp_hle_set_call_hook(hard_hook);
         g_jm = journal_wanted() && dissidia_rbj_journal(true);

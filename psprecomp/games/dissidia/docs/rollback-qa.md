@@ -599,8 +599,25 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
    FAIL `resync_invariants`). Check `tagteam_test.py mp_rb_orb_billboard`: `det_orb_resync` with the test aid `PSPRECOMP_ROLLBACK_TEST_BBSERVE=1` (the serving
    copy's snapshot, not its memory, has the index's bit 1 set or cleared, so the player always gets a differing billboard word): PASS 2 of 2 (kept at both
    resyncs), FAIL with the opt-out. `det_orb_resync` runs 90 s with `rss_from=40` now (in 60 s the 10-18 MB step at the resync alone read as 45-130 MB/min).
-   **Still open:** `mp_rb_orb_resync` (no aid) hung once after the forced resync at 1094 with both fixes (B in the model layer walk again, r1=0894BC00); being
-   bisected with `RS_PATCHLOG`.
+   **The model layer hang: the effect arenas (12 Dec, `rbqa1211/cl6_*`, `cl7_*`, `cl8_*`; FIXED).** `mp_rb_orb_resync` (no aid) hung once after the forced
+   resync at 1094 with both fixes, and `det_orb_resync` with `RS_ORBS_OLD` hung the same way (1 of 4): not the sphere ranges. The hung resync (`cl6_orbsold` r1,
+   frame 1910, `RS_PATCHLOG`) had patched a particle emitter's pool (FUN_08957344: pool r10 = 0BCFB180, first 0xA0-byte particle r11 = 0BCFB1B0) with the host's
+   object at that address, 0x20-byte float records: +0x1C capacity / count `00040004 -> 3F216CAA`, so the pool-full test never fired (analysis with a Fable advisor
+   agent). Most words a resync patches are in the effect pool's region 2 bridge (`cl6_orb` r0: 34,849 of 42,395): the effect pool and the sound heap are handle
+   heaps (hooks_models.cpp: 64-byte headers {id, size, used / locked, prev, next}, 0x40 aligned) and the game sub-allocates its effect objects inside one block
+   allocated at boot (id 2, 0BCCEFC0..0BD2F000, ~390 KB) in each copy's order, so lines without pointer words were patched word by word: two effects mixed.
+   **Fix (`rs_apply` fx_block):** blocks allocated before the fight (id below the heap's next id when the tracking started, `g_hh_id0`) stay each copy's; a block
+   allocated in the fight is patched only when its header (id, size, flags) is the same on both copies and none of its fetched lines is one the ptr-line /
+   zero-line rules leave whole; header lines are never patched; the bridges' gap blocks are not blocks (logged `N differing lines of M handle-heap blocks left
+   whole` and the blocks). Opt-out `PSPRECOMP_ROLLBACK_RS_FXBLOCK_OLD=1` (logs RSINV). Check `tagteam_test.py mp_rb_fx_block`: `det_orb_resync` with the test aid
+   `PSPRECOMP_ROLLBACK_TEST_FXSERVE=1` (the serving copy's snapshot, not its memory, has one non-pointer word of a setup block's line changed): PASS (the player
+   kept 786-787 arena lines at each resync), FAIL with the opt-out (`resync_invariants`, 13 lines patched). `cl8`: `det_orb_resync` 6 runs and
+   `fault_corrupt_300` 4 runs, no hang and no GE error, every split repaired (only kept block: id 2). `no_noop_rollbacks` skips scenarios with
+   `NETLINK_TEST_CRYSTAL_STOP` / `ROLLBACK_RESYNC_AT` now (their resync re-simulates from the patched state: 30 lines in 3 of 16 `det_orb_resync` runs, with and
+   without the sphere ranges). Tag team: a character loaded mid-battle puts its package here after `g_hh_id0` (tag battles do not resync this way).
+   **Open: the text system's glyph batch.** `cl7_orb` r1: right after the resync at 2060 the GE ran into data (`a list ran into data`, recovered). The resync
+   had patched the text system's object at 0x098F5B48 (`0x098F5940..0x098F5D40`, next to the BGM streamer: a count `0x62 -> 0x89` and glyph quads, colour
+   FF008080), presentation like the sphere billboards; its writer is the 2D system's frame update FUN_0885A398 (*(0x089D4DC8)). Not seen in `cl8`.
    Other suite findings from `all1v1h` (12 Dec, 22 of 28): `fault_corrupt_300` / `fault_corrupt_pad_300` `no_noop_rollbacks` = the injected fault's own lines
    (93 on B only, inside the fault window): the check skips scenarios with `PSPRECOMP_ROLLBACK_CORRUPT*` now; `net_30v60_100` `no_memory_growth` 27.2 MB/min = the
    host-cache warm-up of the mixed-rate fights: 120 s, `rss_from=50` now; `net_reorder` / `fault_corrupt_pad_lag` `fps` = the cut-in lock step above (#223).
