@@ -571,8 +571,9 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   runs: right after a CPU fighter falls and its tag-in comes in (`[CPUTAG] ... fell: its tag-in CLOUD comes in`; in deskffa3 r0 both CPU extras were
   down at once), the battle clock (`*0x089D6A10 + 96`) stops for good. The game keeps running (brain ticks, lock cycles, streamed reads, the tag-in's
   scripts 240 -> 102 -> 1), both copies stay in sync (0 mismatched frames), no damage lands and the fight never ends; the rollback holds every
-  prediction from then on (`entrance-io`: 24 battle-seconds after the entrance's last file read, which never pass). Next: the battle phase word
-  (`+72`) and the tag-in state at the freeze.
+  prediction from then on (`entrance-io`: 24 battle-seconds after the entrance's last file read, which never pass). Diagnostic: `[CLOCKSTALL]`
+  (tagteam.cpp `clock_stall_check`, log only; `PSPRECOMP_TAGTEAM_CLOCKSTALL=0` = off): once per battle, when the fight's clock (phase 3) has not moved for
+  300 frame ends, the battle object's words, the slow-motion channels (`*0x08A62280`), the tag-in / finish state and a `[STATE]` line.
 - **Battle clock one step apart under heavy diagnostics (ffa9 r2 / r3).** With `PSPRECOMP_MEM_WATCH` (a compare on every dispatch) the forced runs split
   at frames 486 and 891 on `battle_clock` 2.0 apart (one copy one clock step ahead), with every fighter field after it. Not seen without the write
   watch; a timing-sensitive split under load. Kept in mind, not counted as an issue yet.

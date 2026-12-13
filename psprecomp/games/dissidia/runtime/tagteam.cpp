@@ -14076,10 +14076,15 @@ void ml_events(float agt) {
     if (std::fabs(x - px) > 0.05f || std::fabs(z - pz) > 0.05f || scr != lscr || !stick || ph != 3u || !alive(hh)) { if (stuck) { lines++; std::fprintf(stderr, "[EVT] t=%.2fs human moves again (script %d)\n", ts, scr); stuck = false; } px = x; pz = z; lscr = scr; still_t = ag; }
     else if (!stuck && ag - still_t >= 120.f && nres++ < 150) { stuck = true; lines++; std::fprintf(stderr, "[EVT] t=%.2fs human FROZEN?: stick (%d,%d) held but %s %08X has not moved or changed script for %.1f s: script %d +380 %08X +908 %08X decided+126B %u lock+126 %u pad_driven %d exb_busy %d (why %d) finish_busy %d phase %u buttons %04X\n", ts, lx, ly, role_of(hh), hh, (ag - still_t) / 60.0f, scr, rd(hh + 0x380u), rd(hh + 908u), cur[2], cur[3], static_cast<int>(cur[4]), exb_busy() ? 1 : 0, g_exbdbg_why, finish_busy() ? 1 : 0, ph, btn & 0xFFFFu); }
 }
-// [STATE]: every 10 s of battle time one line with every fighter.
+// [STATE]: every 10 s of battle time one line with every fighter (ml_state_now: one line now, CLOCKSTALL).
+void ml_state_line(float ag);
 void ml_state(float ag) {
     static uint32_t gen = ~0u; static float next = 600.f; if (gen != g_battle_gen) { gen = g_battle_gen; next = 600.f; }
     if (ag < next) return; next = ag + 600.f;
+    ml_state_line(ag);
+}
+void ml_state_now() { ml_state_line(dissidia_battle_age()); }
+void ml_state_line(float ag) {
     std::fprintf(stderr, "[STATE] t=%.1fs phase %u human %08X exb %d fin %d extras %d cost %.2f ms in %ld calls |", ag / 60.0f, rd(g_bs + 72u), lock_local_human(), exb_running() ? 1 : 0, finish_busy() ? 1 : 0, g_nextra, g_ml_cost_s * 1000.0, g_ml_calls);
     for (uint32_t a : all_fighters_any()) { const uint32_t t = rd(a + 0x2FCu), L = rd(a + 0x5ACu);
         std::fprintf(stderr, " [%s %08X c%d s%u (%.1f,%.1f,%.1f) hp %d brv %d scr %d +380 %08X dec %u lock %s %08X%s%s%s%s]", role_of(a), a, actor_char(a), side_of(a), rdf(a + 0x80u), rdf(a + 0x84u), rdf(a + 0x88u), hp_eff(a), brv_of(a), static_cast<int>(static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu)), rd(a + 0x380u), g_ram[(a + 0x126Bu) & 0x07FFFFFFu], ok(t, 0x12D0) ? role_of(t) : "-", t, is_down(a) ? " down" : "", ml_park(a), ok(L, 0x200) && rd(L + 252u) ? " ov" : "", pad_driven(a) ? " pad" : ""); }
@@ -15992,6 +15997,27 @@ void dissidia_tagteam_test_brvlast() {
     total += stale;
     if (stale || n % 50 == 0) std::fprintf(stderr, "[TTRB] test: rollback %d: %d extras' last-frame BRV checked, %d stale (%d stale so far)\n", n, checked, stale, total);
 }
+// F7 diagnostic (13 Dec, docs/rollback-qa.md): in 2 of 12 forced FFA desktop runs the battle clock (bs + 96) stopped for good right after a CPU tag-in while
+// the game kept running. When a fight's clock has not moved for 300 frame ends, one [CLOCKSTALL] line per battle: the battle object's words, the slow-motion
+// channels (*0x08A62280), the tag-in / finish state and a [STATE] line. Log only (g_log); PSPRECOMP_TAGTEAM_CLOCKSTALL=0: off.
+void clock_stall_check() {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_CLOCKSTALL") && std::getenv("PSPRECOMP_TAGTEAM_CLOCKSTALL")[0] == '0';
+    static uint32_t gen = ~0u, same = 0; static float last = -1.f; static bool said = false;
+    if (off || !g_log || !g_bs || !ok(g_bs, 0x100)) return;
+    if (gen != g_battle_gen) { gen = g_battle_gen; same = 0; last = -1.f; said = false; }
+    const float clk = rdf(g_bs + 96u);
+    if (clk != last || clk <= 0.f || rd(g_bs + 72u) != 3u) { last = clk; same = 0; return; }   // (the fight only: the finish and result scenes stop the clock by design)
+    if (++same != 300 || said) return;
+    said = true;
+    std::fprintf(stderr, "[CLOCKSTALL] battle clock %.2f unchanged for 300 frame ends (frame end %u): phase %u, late-q %zu (ready %d), entrance io at %.2f, finish busy %d, exb %d, extras %d | bs:",
+        clk / 60.f, g_fe_ctr, rd(g_bs + 72u), g_late_q.size(), g_late_ready ? 1 : 0, g_entr_io_age / 60.f, finish_busy() ? 1 : 0, exb_running() ? 1 : 0, g_nextra);
+    for (uint32_t o = 0; o < 0x100u; o += 4) std::fprintf(stderr, " %X:%08X", o, rd(g_bs + o));
+    const uint32_t mg = rd(0x08A62280u);
+    std::fprintf(stderr, " | slow-mo mgr %08X:", mg);
+    if (ok(mg, 0x40)) for (uint32_t o = 0; o < 0x40u; o += 4) std::fprintf(stderr, " %X:%08X", o, rd(mg + o));
+    std::fprintf(stderr, "\n");
+    ml_state_now();
+}
 void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     if (hitch_ms() > 0.0) {   // hitch aid: the game thread's wall time between two frame ends, with the tag team steps that ran in it
         static std::chrono::steady_clock::time_point last; static double lastc = 0; static bool have = false; const auto now = std::chrono::steady_clock::now(); const double cnow = thr_cpu_ms();
@@ -16007,6 +16033,7 @@ void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     }
     TtStep tt_step_("frame_end");
     g_fe_ctr++;
+    clock_stall_check();
     if (g_bs && chasefx_log_rate()) {   // debug (PSPRECOMP_TAGTEAM_CHASEFX_RATE=1): the battle clock's advance per frame while a chase slows the battle (chase slow-motion channel < 1)
         static float pclk = 0.f; const uint32_t mg = rd(0x08A62280u); const float c1 = ok(mg, 0x40) ? rdf(mg + 8u) : 2.f; const float clk = rdf(g_bs + 96u);
         if (c1 < 1.99f && c1 > 0.f) std::fprintf(stderr, "[CHASEFX] rate t=%.3f ch1 %.3f clock +%.4f\n", dissidia_battle_age() / 60.f, c1, clk - pclk);
