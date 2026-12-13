@@ -541,6 +541,18 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   13.8 -> 3.1 on A, `no_memory_growth` passes, render list +0.3 ms. The runtime now fixes the threshold at 4 MB at start-up on glibc
   (`runtime/src/main.cpp`; `PSPRECOMP_MALLOC_THRESHOLD_OLD` = dynamic); check `tagteam_test.py malloc_threshold` (`PSPRECOMP_MALLOC_SELFTEST=1`: two freed
   8.5 MB blocks under a pinned heap top must not be held; the opt-out holds 17 MB). Smaller steps at fight starts remain (+17-36 MB, freed at the KO).
+- **F5: stale display-list lines after an undo (fix).** The containment of 12 Dec stops garbage from writing memory, but the GE still ran into data after
+  rollbacks: every forced FFA run, and 3 of 10 unforced `ffa_rb_100` runs (alltag, 20-27 lists each). Cause as traced on 12 Dec: the undo puts the
+  list buffers back to the window's start (an older frame's list) and the replay does not rewrite every list line (draw-only tasks are not re-run), so
+  a list called a block a model swap had re-laid out. Fix: each GE-list line an undo changes is marked stale (`rollback.cpp g_gstale`); any write the
+  journal sees (game, draw, live tasks, other threads; also through the live line maps before the next take, `dissidia_rbj_line_marked`) clears it; the GE
+  ends a list whose pc enters a stale line (`psp_ge.cpp g_ge_stale_line`, `[GE_STALE_END]`); marks expire 6 gameplay passes after the rollback.
+  Journal mode only. `PSPRECOMP_ROLLBACK_GESTALE_OLD=1` = off; check `tagteam_test.py ge_stale` (`PSPRECOMP_GE_STALE_SELFTEST=1`). Stats in the rollback
+  summary (`[ROLLBACK] stale GE-list lines: ...`).
+- **no_noop_rollbacks in forced FFA runs was a suite bug.** The check skips forced-rollback scenarios by their env, but the forced FFA batches set
+  `ROLLBACK_FORCE` through `RBQA_ENV`, which it did not read: it failed every ffa5 / ffa6 run on the forced rollbacks' by-design differences. It reads
+  `RBQA_ENV` / `RBQA_ENV_B` now.
+- **det_force7_30 memory measured the warm-up** (memfix1, with the malloc fix): 384 -> 408 MB in its 64 s fight. Now 90 s measured from 40 s, like det_force5_start.
 - **Desktop 60 fps fails are OpenGL.** Suite runs on the desktop are offscreen, SDL's offscreen driver has no Vulkan window, so the game falls back to GL on
   the 7900 GRE; there the render thread takes 10-15 ms a frame with rollback on or off (lock-step `mode_rb0_0` 12.5 ms; host GTX 1660 ~3 ms), and a 60 fps
   copy runs ~50 fps (`det_force_30v60`, `net_30v60_100` fail `fps` alone too, `desk_fps1`). Run the 60 fps scenarios on this host. The `[PERF]` GPU clock

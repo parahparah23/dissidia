@@ -313,6 +313,9 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     C.append(ck('no_drawsync_timeout', cnt['drawsync'] == 0 and cnt['ge_limit'] == 0 and (cnt['ge_garbage'] == 0 or not gg_counts), [cnt['drawsync'], cnt['ge_limit'], cnt['ge_garbage']], 0))
     C.append(ck('rb_resim_stepped', cnt['resim_nostep'] == 0, cnt['resim_nostep'], 0, 'a re-simulation of 3+ frames that left the state hash unchanged (the game was in its loading loop: the scene ran with the pause filter, no fighter stepped)'))
     envs = [sc.get('env', {}), sc.get('env_a', {}), sc.get('env_b', {})]
+    # (13 Dec) and the diagnostic RBQA_ENV / RBQA_ENV_B variables: forced FFA runs set ROLLBACK_FORCE there (ffa5 / ffa6), and no_noop_rollbacks failed in every
+    # one of them on the forced rollbacks' by-design differences
+    envs += [{kv.partition('=')[0].strip(): kv.partition('=')[2] for kv in filter(None, os.environ.get(n_, '').split(';'))} for n_ in ('RBQA_ENV', 'RBQA_ENV_B')]
     # (12 Dec) and not with an injected fault: ROLLBACK_CORRUPT / CORRUPT_PAD make B's live pass differ from what a re-simulation with the same pads does, by design
     # (fault_corrupt_300 / fault_corrupt_pad_300: 93 lines on B only, all in the fault window). The same for det_orb_resync's injected split (CRYSTAL_STOP on B
     # alone) and forced resync (RESYNC_AT): its re-simulation starts from the patched state (12 Dec: 30 lines in 3 of 16 runs, with and without the sphere ranges)
@@ -406,7 +409,7 @@ def scenarios():
     L = []
     # 1 determinism / exactness: forced rollbacks with unchanged pads
     L.append(S('det_force7_30', 'determinism', ['smoke', 'determinism', 'all'], 'forced rollback (4 frames) every 7 frames, unchanged pads, no lag, 30 fps both: re-simulated hash == original',
-               secs=60, env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20))
+               secs=90, rss_from=40, env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20))   # (13 Dec: 60 s measured only the warm-up, 24 MB in 64 s: 28.5 / 36 MB/min with the malloc fix; as det_force5_start)
     L.append(S('det_force5_start', 'determinism', ['determinism', 'all'], 'FORCE=5 from the first frames on (fight start, loading passes)', secs=90, rss_from=40,
                env={'PSPRECOMP_ROLLBACK_FORCE': '5'}, verify=True, min_rollbacks=20))   # (12 Dec: 45 s never got past the fight-start warm-up, ~+20 MB in 40 s: 24 / 43 MB/min on the same build)
     # (11 Dec) A 1-on-1 fight has no loading barrier any more: the rollback engine starts once the battle proper runs (after the fight-start loads; release
