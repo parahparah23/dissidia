@@ -2000,7 +2000,12 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     gu_note("undone");
     std::unordered_set<uint32_t> rewritten;
     const double t1 = now_ms();
-    const bool load_resim_fix = !loadresim_off() && g_rb_from_m2 && !P_tt();   // (see net_go_flag, scene_filter_play)
+    // (13 Dec, ffa17 r3: battle_clock split at frame 11167) The tag / FFA provider was left out (!P_tt()), but its net hook takes the same 'not delivered' path
+    // (tagteam_net.cpp: a decided battle waits for the words before the deciding frame, and a strict / outside frame waits too), so the loading loop's pause filter and
+    // 'frames flow' byte were in place while a mask-2 rollback re-simulated: copy B re-simulated 11166..11170 after a guessed match-ending KO and stepped nothing (clock
+    // 46A02153 throughout), 5 steps behind A from then on. Tag battles now get the same fix. PSPRECOMP_ROLLBACK_LOADRESIM_TT_OLD=1: tag / FFA left out, as before.
+    static const bool loadresim_tt_old = std::getenv("PSPRECOMP_ROLLBACK_LOADRESIM_TT_OLD") != nullptr;
+    const bool load_resim_fix = !loadresim_off() && g_rb_from_m2 && (!P_tt() || !loadresim_tt_old);   // (see net_go_flag, scene_filter_play)
     if (load_resim_fix) net_go_flag(from);
     g_resim_on = true; g_ge_resim = true; ::g_rb_tex_event = false;
     P_pads_changed(true);
@@ -2048,7 +2053,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) std::fprintf(stderr, "[ROLLBACK] VERIFY: frame %u hash %08X after the re-simulation, %08X before\n", recs[i].frame, recs[i].hash, old_hash[i - j]);
         if (verify && !P_pads_changed(false)) { st.verify_full_n++; if ((g_jm ? recs[i].fh_nf : recs[i].fh_all) != old_fh[i - j]) { st.verify_full_bad++; if (st.verify_full_bad <= 30) std::fprintf(stderr, "[ROLLBACK] VERIFY-FULL: frame %u full hash %08X after the re-simulation, %08X before (exact %d)\n", recs[i].frame, g_jm ? recs[i].fh_nf : recs[i].fh_all, old_fh[i - j], (int)recs[i].fh_exact); } }
     }
-    if (n >= 3 && !P_tt()) {   // a re-simulation that stepped nothing: the hashed state (it holds the battle clock) is the same after every re-simulated pass (suite check rb_resim_stepped)
+    if (n >= 3 && (!P_tt() || !loadresim_tt_old)) {   // (13 Dec: tag / FFA too) a re-simulation that stepped nothing: the hashed state (it holds the battle clock) is the same after every re-simulated pass (suite check rb_resim_stepped)
         bool same = true; for (size_t i = j + 1; i < recs.size(); i++) same &= recs[i].hash == recs[j].hash;
         // (11 Dec, net_jit: 33 false reports while the game itself held the fight, e.g. a cut-in: the hash had not changed in the original passes either, and both copies'
         // checks agreed) only a re-simulation of passes that did step when they were first played counts. PSPRECOMP_ROLLBACK_NOSTEP_ANY=1: any unchanged re-simulation, as before.

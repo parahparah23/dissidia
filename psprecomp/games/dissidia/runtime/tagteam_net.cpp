@@ -949,6 +949,13 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     // says, which no re-simulation repeats: the copies ended one battle-clock step apart (tag QA 3 Dec: same_lan at a KO, unlocked at frame 559, both "clock differs by one step").
     // Now such a call delivers its frame in lock step (every earlier word real, no re-simulation pending, this frame's words real) and is a barrier.
     // PSPRECOMP_TTRB_OUTSIDE_OLD=1: the old answer.
+    // Test aid PSPRECOMP_TTRB_TEST_STALL=<frame>:<ms> (13 Dec, check mp_rb_loadresim_tt): at that lock-step frame (in a root pass, once per battle) this copy sleeps
+    // <ms> before it answers, like a SIGSTOP of the process: the other copy runs out of guesses, waits past the loading-loop threshold and takes its next rollback
+    // in a loading (mask-2) pass. Give it to one copy only (mp_diverge --env-b).
+    { static long sf = -1, sms = 0; static bool parsed = false; if (!parsed) { parsed = true; if (const char* e = std::getenv("PSPRECOMP_TTRB_TEST_STALL")) std::sscanf(e, "%ld:%ld", &sf, &sms); }
+      static uint32_t done_gen = 0xFFFFFFFFu;
+      if (sf >= 0 && g_rbt_cfg && done_gen != g_gen && g_F == static_cast<uint32_t>(sf) && dissidia_rb_in_root_pass()) {
+          done_gen = g_gen; std::fprintf(stderr, "[TTRB] test: stall of %ld ms at frame %u\n", sms, g_F); std::this_thread::sleep_for(std::chrono::milliseconds(sms)); } }
     static const bool outside_old = std::getenv("PSPRECOMP_TTRB_OUTSIDE_OLD") != nullptr;
     const bool outside = g_rbt_cfg && dissidia_rb_ready() && !dissidia_rb_in_root_pass();
     if (outside) { static int n = 0; if (n++ < 40) std::fprintf(stderr, "[TTLOCK] net update outside a root pass at frame %u (rb floor %u, clock %08X): %s\n", g_F, g_rb_floor, clock_now(), outside_old ? "answered without delivering a frame" : "lock step"); oc_clock = clock_now(); oc_left = 1; }
