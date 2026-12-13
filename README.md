@@ -22,12 +22,12 @@ Download **one** file for your device (newest release):
    - **Linux / Steam Deck** (Desktop Mode): right-click the file > Properties > Permissions > tick **Is executable**, then double-click it.
    - **Android:** open the `.apk` and allow your browser or file manager to install apps.
 2. **Pick your game file** when asked.
-3. **Choose extras** (all optional): HD textures, Japanese voices (needs an undub disc image), save import, **Add to Steam**.
+3. **Choose extras** (all optional): HD textures, Japanese voices (needs an undub disc image), save import, **Add to Steam** (PC).
 4. **Wait for the build.** The setup translates and compiles your copy of the game: a few minutes to half an hour. Keep the device
    plugged in and awake.
 5. **Play** from the shortcut the setup made (Start Menu, app menu, Steam or your Android home screen).
 
-The game's shortcut checks for updates when you launch it, and the setup app can also uninstall the game.
+On a PC the game's shortcut checks for updates each time you start it; on Android the setup app shows a notification when an update is out. The setup app can also uninstall the game.
 
 **Game files that work:** the European PSN release (`ULES01505`, the one the project is built against) and the US UMD (`ULUS10566`).
 `.iso` and `.cso` are read directly; convert other formats (ZSO, DAX, `.bin`, PSN `.PBP`) to `.iso` first, for example with
@@ -39,24 +39,25 @@ Change notes for every version are on the [Releases page](https://github.com/sch
 ## Features
 
 **Graphics and performance**
-- Up to 240 fps (any multiple of 30), with game logic, menus and EX Burst timing kept correct ([frame rate](psprecomp/games/dissidia/docs/frame-rate.md))
+- High frame rates: any multiple of 30 up to 240, or Unlocked (the default, with VSync), with game logic, menus and EX Burst timing kept correct ([frame rate](psprecomp/games/dissidia/docs/frame-rate.md))
 - Any resolution and screen shape: render scale, widescreen, ultrawide (HUD spread to the edges) and tall / folding-phone screens
 - HD textures: the Dissidia Recomp HD pack from the setup, plus your own packs; install several and switch in Settings
   ([texture packs](psprecomp/games/dissidia/docs/texture-packs.md))
-- Vulkan or OpenGL; ray-traced shadows and reflections on GPUs that support it, SSAO, HDR and anti-aliasing
+- Vulkan or OpenGL; ray-traced shadows and reflections (Vulkan, on GPUs with ray tracing), ambient occlusion, HDR output and anti-aliasing
 
 **Game modes**
 - **Tag Team Battle**: 2 vs 2, 3 vs 3 and Free-for-all, offline and online
 - **Training**: CPU behaviour options (stand, guard, dodge, recovery), frame data, hitboxes, cancel windows, input history and position
   reset ([training](psprecomp/games/dissidia/docs/training.md))
-- Opponent Info for every fighter, job bonuses for every Tag Team fighter, and the Bartz D1 moves as an optional mod
+- In Tag Team modes: Opponent Info for every fighter, and job bonuses for every fighter
+- The Bartz D1 moves as an optional mod (needs a Dissidia Final Fantasy disc image)
 
 **Play anywhere**
 - Controllers work out of the box, with remapping, vibration and Steam Input; keyboard and optional mouse camera; touch controls on
   Android ([controllers](psprecomp/games/dissidia/docs/controllers.md), [Steam Deck](psprecomp/games/dissidia/docs/steamdeck.md))
 - Cloud save sync between devices through a folder, WebDAV or Google Drive ([cloud sync](psprecomp/games/dissidia/docs/cloud-sync.md))
 - Saves from any region (US, EU or JP) work with any disc ([savedata](psprecomp/games/dissidia/docs/savedata.md))
-- Japanese voices and movies from an undub disc ([audio](psprecomp/games/dissidia/docs/audio.md))
+- Japanese voices, in the movies too, from an undub disc ([audio](psprecomp/games/dissidia/docs/audio.md))
 - Discord Rich Presence ([discord](psprecomp/games/dissidia/docs/discord.md))
 - An in-game settings menu, from the title screen, the start menu or the battle pause menu
   ([settings](psprecomp/games/dissidia/docs/settings-menu.md))
@@ -85,7 +86,7 @@ with friends only, set the same room name under **Settings > Network**. LAN play
 
 - Online modes: 1-on-1, Group Battle (with watchers), Tag Team 2 vs 2 and 3 vs 3, and Free-for-all.
 - Everyone needs the same game version. Supported mods (such as the Bartz D1 moves) are sent to players who don't have them.
-- Everyone in a match plays at the lowest frame rate any player chose.
+- Each player keeps their own frame rate in a fight. In Tag Team battles, one player at 30 fps puts everyone at 30. Online menus run at 30.
 - **Network Delay** (default Auto) trades input delay for smoothness on slow connections.
 - **Rollback netcode** is an opt-in test (Settings > Network, off by default). Every player in a match must use the same setting.
 - Live matches, history and replays can be watched on the [spectator site](https://dissidia.schindlershadow.com/watch)
@@ -96,7 +97,7 @@ Details: [multiplayer.md](psprecomp/games/dissidia/docs/multiplayer.md).
 ## Making characters
 
 A character is one folder in `mods/`: menu pictures, moves and models as files you can read and edit. Added characters run only in
-this native build, not on a PSP or in PPSSPP. Up to 6 characters can be added.
+this native build, not on a PSP or in PPSSPP. Up to 29 added characters load at once.
 
 1. **Create** them in the Move Studio: open `studio/index.html`, set the mods folder and your game ISO, and pick **+ New character…**.
    Choose a name, a series and the retail character to build on (its skeleton, animations, voice and moves are the start).
