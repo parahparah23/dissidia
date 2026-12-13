@@ -858,3 +858,11 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
 - **Extras beyond the 4th not compared / resynced** (3v3: up to 8 extras): now all 16.
 
 Not yet run: real devices (Deck / RP6 were claimed by other sessions; `rollback_suite.py device` is ready), `det_force` at 30v1000 and the EX Burst / summon chord runs, `gate_*` repeat counts, tag 2v2 through the suite's own `tag2_*` scenarios.
+
+### 13 Dec: 1v1 working; memory and fps left as issues #225 / #226
+
+- desk1v1_1213b (the 8 scenarios that failed in desk1v1_1213, one pair at a time on the desktop): 6/8 PASS. Every `no_memory_growth` check passes alone (0-18 MB/min), so the earlier memory fails were two pairs sharing the machine. The 2 fails are fps only: the 60 fps copy against a 30 fps peer (det_force_30v60 median 40 fps, net_30v60_100 median 55). `[PERF]` puts the time in rendering (GE list 16.7 ms per frame on the headless EGL-device path; logic 2.8 ms), not the rollback. Issue #226.
+- RP6 (Adreno) vs host, plain 1v1, rollback on: 156 checks, 0 differ. dumpsys meminfo every 20 s: menus 306 MB, battle loaded 507 MB, +40 s 518 MB, after the finish 485 MB. Graphics stays at 180 MB; the in-fight growth is in the native heap (183 -> 192 MB, freed at the end), so on Android it is our allocations, not the driver. Issue #225 (with the desktop soak numbers: after-fight low rises ~30 MB per rematch).
+- That fight ended at frame ~2265 ('match end', full HP) before the test KO at 14000: not yet explained.
+- xdev_test.py plain mode ended a long `--plain-ko` fight 60 s in (and would call a stall at 150 s) because it looked only at the fight count; it now waits while a copy still fights (365e147f).
+- ffa17 (ffa_rb_0 x8 forced, lockhold fix): 5/8, no lock-switch split. Fails: r3 battle-clock split at frame 11167 (one copy's clock stopped, 20 fields); r7 a new 1-field 'extras' split at frame 9793; r2/r3 a GE list 'ran into data'.
