@@ -575,6 +575,14 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   `g_lockmem`, `g_lg_*`, `g_lock_press_t`). Next: `PSPRECOMP_TTRB_SNAP=1` (the whole guest RAM of each of the last 16 frames, written at the first
   mismatch; ring 8 -> 16 in 2879b602) with `PSPRECOMP_TTRB_SNAP_DIR` in the run dir (not /tmp: a tmpfs with a per-user quota), diffed with
   `tools/ttsnap_diff.py` (ffa11).
+  **ffa12 r4 named a source: an EX Force sphere's spin.** With the snapshots kept up to the first mismatch (4f0a4a40; ffa11's two copies wrote
+  rings that did not overlap), the only game word that parted at frame 15342 was a sphere's anchor +0x104 (y 13.4, 41566665 / 41566666); 12 frames
+  later fighter0's sub-block (+0x27B0) and then its body. The sphere (the fighter's sphere block: heap block {owner, manager *(0x08ABBDF8) + 0x60,
+  + 0xDC}, six 0x610-byte spheres from +0x20) spins: FUN_08AB69CC -> FUN_08AB6E64 turns its direction +0x90 a fixed step a frame (6 degrees, the
+  rate from the actor's time step FUN_08838300), FUN_0883D074 builds its matrix from +0x80 / +0x90 / +0xA0, and FUN_08831994 sets the anchors
+  +0x100 / +0x110 through that matrix (y = 12.5 + 0.9 * up.y, up.y 1 - ulps by the angle). The two copies' spin was 66 degrees (11 frames) out of
+  phase in every snapshot and the forced windows did not change it, so the phase parted earlier. Diagnostics (d259aebe):
+  `PSPRECOMP_TAGTEAM_EXSPHERE_WATCH=<off>` (watch on the first sphere's word) and `TTRB_TRACEW` items `s<k>:<off>` (ffa13).
 - **F7: the battle freezes after a CPU tag-in (open).** deskffa1 r2 (t=53.5 s) and deskffa3 r0 (t=41.4 s), 2 of 12 forced desktop runs, none of ~24 host
   runs: right after a CPU fighter falls and its tag-in comes in (`[CPUTAG] ... fell: its tag-in CLOUD comes in`; in deskffa3 r0 both CPU extras were
   down at once), the battle clock (`*0x089D6A10 + 96`) stops for good. The game keeps running (brain ticks, lock cycles, streamed reads, the tag-in's
@@ -595,6 +603,10 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   which are capped at 64 MB (cleared together, `ge_decode_cache_generation`), and the soak's decode cache reached only 18 MB. `PSPRECOMP_GL_STATS=1`
   now prints `[GLOBJ]` every 10 s (running totals of every GL create / delete / storage call, 657c3f50) to find the object kind that grows;
   desksoak1 runs the same soak on the desktop's AMD GPU (`rbqa1211/scripts/desksoak.sh`, smaps + DRM fdinfo) to see whether it is NVIDIA-only.
+  Result: desksoak1 (AMD, desktop) grew 3.6 / 3.5 MB/min resident, like the NVIDIA soaks (rematch3-5: 3.0-4.2), so not NVIDIA-only; desksoak2
+  (`GL_STATS=1`) shows no GL object leak: textures are made and deleted at the same rate (~3 a second, each with mipmaps), 267 alive the whole run,
+  buffers / framebuffers / VAOs flat. The GPU memory growth on NVIDIA is the driver keeping memory from the texture churn. (The desktop's smaps
+  sampler never matched a game process: it now logs what it sees.)
 - **FFA "RESULT: no entry on either copy" was the harness budget.** ffa7 r3 (ffa_rb_100) and deskffa1 r2 / r3 (forced ffa_rb_0) had 0 mismatched frames
   and no result: the humans were out and the CPUs fought on (battles of 380-610 s; deskffa1 r2 ran 18205 frames = 607 s), past mp_diverge's hard budget of
   3 x `secs` (600 s). FFA now gets 5 x `secs` (1000 s, inside the 1500 s scenario timeout); `MPD_FFA_HARD_OLD=1` = 3 x.
