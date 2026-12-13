@@ -605,6 +605,12 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   its edges sit one frame apart between the copies in passing runs too (a sampling artifact of TRACEW), not a cause. The retail lock-cycle
   selector (fighter 0's lock block +0x130 -> +0x1C) parts first in r3 (frame 6157, A 1 / B 2, for 163 frames) and never in passing runs; then
   +0x2FC / +0x300 (6246). Around it the human pressed L with an EX core out (retail moves the selector to the core itself; tick_hook steers it).
+  **Root cause (Fable advisor, verified): lockhold.cpp wrote guest memory with a raw memcpy.** Its `wr()` (the hold-L-for-the-EX-core lock writes the
+  selector, handler +28 = 2) bypassed the write journal (gw.h). In r3 only B logged `[LOCKHOLD] ... L held 24 ... lock on the EX core`, for A's human: B
+  had guessed "L still down" past a 4-frame tap. The rollback put the hold state (`dissidia_lockhold_host_save`) and `g_cycs` back but the selector 2
+  stayed in guest memory, and the re-simulated `tick_hook` adopted it (`retail moved the selector to 2`, `sel != g_cyc`). Fix: `wr()` through
+  `gw_memcpy` (opt-out `PSPRECOMP_LOCKHOLD_GW_OLD=1`). Check `mp_rb_lockhold_journal` (`PSPRECOMP_LOCKHOLD_TEST_WMARK=1`: lockhold rewrites the
+  selector through `wr()` on an unmarked line and counts lines left unmarked): 2000 / 0 with the fix, 2000 / 2000 under the opt-out.
 - **F7: the battle freezes after a CPU tag-in (open).** deskffa1 r2 (t=53.5 s) and deskffa3 r0 (t=41.4 s), 2 of 12 forced desktop runs, none of ~24 host
   runs: right after a CPU fighter falls and its tag-in comes in (`[CPUTAG] ... fell: its tag-in CLOUD comes in`; in deskffa3 r0 both CPU extras were
   down at once), the battle clock (`*0x089D6A10 + 96`) stops for good. The game keeps running (brain ticks, lock cycles, streamed reads, the tag-in's

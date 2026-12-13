@@ -11,6 +11,7 @@
 #include "psp_game_module.h"
 #include "psp_runtime.h"
 #include "recomp.h"
+#include "gw.h"
 #include "hle/psp_hle.h"
 #include <cstdint>
 #include <cstdio>
@@ -34,7 +35,11 @@ constexpr float HOLD_AGE = 24.f;   // 0.4 s in battle-age units (1/60 s)
 
 uint8_t* g_r = nullptr;
 uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_r + (a & 0x07FFFFFFu), 4); return v; }
-void wr(uint32_t a, uint32_t v) { std::memcpy(g_r + (a & 0x07FFFFFFu), &v, 4); }
+// (13 Dec, ffa16 r3: the hold-L core lock's selector write h1+28 was a raw memcpy, unseen by the rollback write journal. A rollback put the hold state and
+// the lock cycle (g_cycs) back but left the guessed selector 2 in guest memory, and the re-simulated tick took it over: the copy that guessed "L still down"
+// locked on the EX core alone; fighter 0's lock and then its position split 160 frames later.) Through the journal now (gw.h); PSPRECOMP_LOCKHOLD_GW_OLD=1: raw.
+void wr(uint32_t a, uint32_t v) { static const bool old = std::getenv("PSPRECOMP_LOCKHOLD_GW_OLD") != nullptr;
+    if (old) std::memcpy(g_r + (a & 0x07FFFFFFu), &v, 4); else gw_memcpy(g_r, g_r + (a & 0x07FFFFFFu), &v, 4); }
 bool ok(uint32_t a, uint32_t n) { return psp_guest_user_ok(a, n); }
 bool env(const char* n) { return std::getenv(n) != nullptr; }
 
@@ -104,6 +109,13 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     if (h.last >= 0.f && now < h.last) { h = Hold(); h.gen = gen; }   // the age restarted (a new battle)
     if (h.last >= 0.f && now == h.last) return;                        // same step, already looked at
     const float dt = h.last < 0.f ? 0.f : now - h.last; h.last = now;
+    if (static const bool tw = env("PSPRECOMP_LOCKHOLD_TEST_WMARK"); tw) {   // test aid (tagteam_test mp_rb_lockhold_journal): a write by wr() must mark its line in the journal
+        const uint32_t L0 = rd(owner + ACT_LOCKBLK), q = ok(L0, 0x200) ? rd(L0 + 304u) : 0u; const uint8_t* m = psp_wmap_get();
+        if (m && ok(q, 0x40)) { const uint32_t ln = ((q + 28u) & 0x07FFFFFFu) >> 6;
+            if (!m[ln]) { static int n = 0, bad = 0; wr(q + 28u, rd(q + 28u)); n++; if (!m[ln]) bad++;
+                if (bad == 1 && !m[ln]) std::fprintf(stderr, "[LOCKHOLD] test: journal: the selector write at %08X left its line unmarked\n", q + 28u);
+                if (n % 100 == 0) std::fprintf(stderr, "[LOCKHOLD] test: journal: %d writes checked, %d left unmarked\n", n, bad); } }
+    }
     const bool down = (rd(ctrl) & BTN_L) != 0;
     if (lg) { static int pl = -1; if ((down ? 1 : 0) != pl) { pl = down ? 1 : 0; std::fprintf(stderr, "[LOCKHOLD] t=%.2f ctrl L %s\n", now / 60.0f, down ? "DOWN" : "up"); } }
     h.calls++;
