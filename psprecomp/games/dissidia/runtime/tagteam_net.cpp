@@ -421,7 +421,7 @@ uint32_t g_rb_floor = 0;               // the first frame not every driver's wor
 uint32_t g_noguess_ring[64] = {};             // per frame (mod 64): the frame number, top bit = delivered with guesses forbidden
 uint32_t g_noguess_F = 0xFFFFFFFFu;          // the newest frame delivered with guesses forbidden (a tag event in flight, HP-0 finish, intro line due)
 // diagnostic PSPRECOMP_TTRB_SNAP (below, in the delivery): the ring of guest-RAM snapshots; a rollback from frame F drops those of frames >= F (re-simulated since)
-constexpr int SNAP_RING = 16;   // (13 Dec: 8 -> 16; with PSPRECOMP_TTRB_SNAP=1 the mismatch is reported a few frames late and 8 could all be past the split; 24 MB each, only when the diagnostic is on)
+constexpr int SNAP_RING = 32;   // (13 Dec: 16 -> 32: ffa14 r5's client ran 15+ frames past the split before it saw the mismatch, so its ring of 16 kept one frame up to it; earlier 8 -> 16; with PSPRECOMP_TTRB_SNAP=1 the mismatch is reported a few frames late and 8 could all be past the split; 24 MB each, only when the diagnostic is on)
 std::vector<uint8_t> g_snap[SNAP_RING]; uint32_t g_snap_f[SNAP_RING]; int g_snap_at = 0;
 const bool g_snap_f_init = [] { for (uint32_t& f : g_snap_f) f = 0xFFFFFFFFu; return true; }();
 // diagnostic PSPRECOMP_TTRB_TRACEW=<slot>:<hex off>[><hex off2>],... (11 Dec): those words after every pass (live and re-simulated), logged once the frame is final
@@ -1211,7 +1211,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (rbt && g_F > 0) { rb_floor_update(); if (g_rb_floor >= g_F && g_rb_from == 0xFFFFFFFFu) dissidia_spectate_frame_confirmed(g_F - 1); }
     if (rbt && g_F > 0 && !trw_spec().empty()) { trw_note(g_F - 1); trw_flush(std::min(g_rb_floor, g_rb_from)); }   // (diagnostic TRACEW)
     // diagnostic PSPRECOMP_TTRB_SNAP=<n> (11 Dec, FFA splits after rollbacks that name another word each run): every n-th frame whose state is confirmed here (as for
-    // the spectator) the whole guest RAM 0x08800000..0x0A000000 goes into a ring of the last 16 (SNAP_RING); at the first NETSYNC mismatch the ring is written to
+    // the spectator) the whole guest RAM 0x08800000..0x0A000000 goes into a ring of the last 32 (SNAP_RING); at the first NETSYNC mismatch the ring is written to
     // PSPRECOMP_TTRB_SNAP_DIR (default /tmp) as ttsnap_<pid>_<frame>.bin, so the two copies' memory at the same confirmed frames can be diffed (tools/ttsnap_diff.py).
     if (static const int snap_n = [] { const char* e = std::getenv("PSPRECOMP_TTRB_SNAP"); return e ? std::max(1, std::atoi(e)) : 0; }(); snap_n && rbt && g_F > 0) {
         constexpr uint32_t SLO = 0x08800000u, SHI = 0x0A000000u; static bool flushed = false;
