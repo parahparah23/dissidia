@@ -545,10 +545,15 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   rollbacks: every forced FFA run, and 3 of 10 unforced `ffa_rb_100` runs (alltag, 20-27 lists each). Cause as traced on 12 Dec: the undo puts the
   list buffers back to the window's start (an older frame's list) and the replay does not rewrite every list line (draw-only tasks are not re-run), so
   a list called a block a model swap had re-laid out. Fix: each GE-list line an undo changes is marked stale (`rollback.cpp g_gstale`); any write the
-  journal sees (game, draw, live tasks, other threads; also through the live line maps before the next take, `dissidia_rbj_line_marked`) clears it; the GE
-  ends a list whose pc enters a stale line (`psp_ge.cpp g_ge_stale_line`, `[GE_STALE_END]`); marks expire 6 gameplay passes after the rollback.
-  Journal mode only. `PSPRECOMP_ROLLBACK_GESTALE_OLD=1` = off; check `tagteam_test.py ge_stale` (`PSPRECOMP_GE_STALE_SELFTEST=1`). Stats in the rollback
-  summary (`[ROLLBACK] stale GE-list lines: ...`).
+  journal sees (game, draw, live tasks, other threads; also through the live line maps before the next take, `dissidia_rbj_line_marked`) clears it;
+  marks expire 6 gameplay passes after the rollback. The GE runs stale lines, but a CALL / JUMP in one first walks its target
+  (`psp_ge.cpp ge_target_is_list`: RET / END / FINISH / CALL / JUMP before any command the interpreter does not know, or 2048 known words); if the target
+  is not a list the CALL is skipped / the JUMP ends the list (`[GE_STALE_SKIP]`). Journal mode only. `PSPRECOMP_ROLLBACK_GESTALE_OLD=1` = off; check
+  `tagteam_test.py ge_stale` (`PSPRECOMP_GE_STALE_SELFTEST=1`). Stats in the rollback summary (`[ROLLBACK] stale GE-list lines: ...`).
+  The first version (111f1ebb) ended a list at the first stale line it entered: wrong. `PSPRECOMP_ROLLBACK_GESTALE_DIAG=1` (logs `[GESTALE]` with the
+  first-pass / restored / current bytes of frame-list lines still stale at expiry) showed those lines are valid older-frame commands (camera matrices 1 ulp
+  off, bone matrices) at the heads of both main lists (0x09844B80 / 0x0989D000 +0x140): ending there dropped most of every frame for ~5 frames after each
+  rollback (444-690 ends per unforced run, 7000-9500 per forced run). Only a CALL into a re-laid-out block is the hazard.
 - **no_noop_rollbacks in forced FFA runs was a suite bug.** The check skips forced-rollback scenarios by their env, but the forced FFA batches set
   `ROLLBACK_FORCE` through `RBQA_ENV`, which it did not read: it failed every ffa5 / ffa6 run on the forced rollbacks' by-design differences. It reads
   `RBQA_ENV` / `RBQA_ENV_B` now.

@@ -758,8 +758,8 @@ uint32_t line_contrib(uint32_t line, const uint8_t* p) {
 // can point into a block that a model swap in the window re-laid out (Cecil's form change: the old mesh list's address now holds vertex data). The
 // re-simulation does not rebuild every list line (the draw-only tasks are not re-run), so the GE ran those older bytes after the rollback and ran into data
 // (3 of 10 unforced ffa_rb_100 runs, 20-27 lists each; every forced FFA run). Each GE-list line an undo changed is marked stale; any write the tracker sees
-// clears it (the line then holds bytes of the current timeline); the GE ends a list whose pc enters a stale line (psp_ge.cpp g_ge_stale_line), so it never
-// runs list bytes no pass of this timeline wrote. Marks expire GESTALE_PASSES gameplay passes after the rollback (a line rewritten with the same bytes is
+// clears it (the line then holds bytes of the current timeline). The GE runs stale lines (older-frame commands, display only) but checks the target of a
+// CALL / JUMP in one before following it (psp_ge.cpp g_ge_stale_line, ge_target_is_list): it never runs into a re-laid-out block from such a line. Marks expire GESTALE_PASSES gameplay passes after the rollback (a line rewritten with the same bytes is
 // not seen by the page scan). PSPRECOMP_ROLLBACK_GESTALE_OLD=1: off (the GE runs them, the garbage guard contains what follows).
 constexpr uint32_t GESTALE_PASSES = 6;
 std::unique_ptr<std::atomic<uint64_t>[]> g_gstale; std::atomic<uint32_t> g_gstale_n{0};
@@ -767,7 +767,26 @@ uint32_t g_gstale_until = 0; uint64_t g_gstale_marked = 0, g_gstale_cleared = 0;
 bool gestale_old() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_GESTALE_OLD") && std::getenv("PSPRECOMP_ROLLBACK_GESTALE_OLD")[0] == '1'; return o; }
 constexpr size_t GESTALE_WORDS = 0x08000000u / 64u / 64u;
 void gstale_alloc() { if (!g_gstale) { g_gstale.reset(new std::atomic<uint64_t>[GESTALE_WORDS]); for (size_t i = 0; i < GESTALE_WORDS; i++) g_gstale[i].store(0, std::memory_order_relaxed); } }
-void gstale_reset() { if (!g_gstale || !g_gstale_n.load(std::memory_order_relaxed)) return; for (size_t i = 0; i < GESTALE_WORDS; i++) g_gstale[i].store(0, std::memory_order_relaxed); g_gstale_n.store(0, std::memory_order_relaxed); }
+// Diagnostic PSPRECOMP_ROLLBACK_GESTALE_DIAG=1: lines of the frame lists (0x09844000..0x098F0000) still stale when the marks expire: the first pass's bytes, the
+// restored ones, the bytes now and how the line was last written ([GESTALE], 200 lines at most).
+bool pres_line(uint32_t line);
+bool gestale_diag() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_GESTALE_DIAG") && std::getenv("PSPRECOMP_ROLLBACK_GESTALE_DIAG")[0] == '1'; return on; }
+struct GsDiag { uint32_t frame; uint8_t first[64], restored[64]; };
+std::unordered_map<uint32_t, GsDiag> g_gsd; int g_gsd_logged = 0;
+void gstale_diag_report() {
+    if (g_gsd.empty()) return;
+    for (auto& [l, d] : g_gsd) {
+        if (!g_gstale || !(g_gstale[l >> 6].load(std::memory_order_relaxed) >> (l & 63) & 1) || g_gsd_logged >= 200) continue;
+        g_gsd_logged++;
+        const uint8_t* now = g_ram + static_cast<size_t>(l) * 64u;
+        auto hex = [](const uint8_t* b) { std::string o; char t[12]; for (int w = 0; w < 16; w++) { uint32_t v; std::memcpy(&v, b + 4 * w, 4); std::snprintf(t, sizeof t, " %08X", v); o += t; } return o; };
+        char h[96] = "-"; if (!g_lcls.empty()) std::snprintf(h, sizeof h, "%c/%u/undo %u", g_lcls[l] ? g_lcls[l] : '?', g_lfr[l], g_lundo[l]);
+        std::fprintf(stderr, "[GESTALE] line %08X still stale at expiry / the next rollback (rollback at %u, now %u, last %s%s%s)\n  first pass%s\n  restored  %s\n  now       %s\n",
+                     0x08000000u + l * 64u, d.frame, P_frame(), h, pres_line(l) ? " pres" : "", std::memcmp(now, d.restored, 64) ? " NOW-DIFFERS-FROM-RESTORED" : "", hex(d.first).c_str(), hex(d.restored).c_str(), hex(now).c_str());
+    }
+    g_gsd.clear();
+}
+void gstale_reset() { if (gestale_diag()) gstale_diag_report(); if (!g_gstale || !g_gstale_n.load(std::memory_order_relaxed)) return; for (size_t i = 0; i < GESTALE_WORDS; i++) g_gstale[i].store(0, std::memory_order_relaxed); g_gstale_n.store(0, std::memory_order_relaxed); }
 void gstale_mark(uint32_t line) {
     gstale_alloc();
     std::atomic<uint64_t>& w = g_gstale[line >> 6]; const uint64_t b = 1ull << (line & 63);
@@ -1428,7 +1447,7 @@ void log_stats(const char* why) {
         if (!T.diff_pages.empty()) { std::fprintf(stderr, "[ROLLBACK] REDO different-with-unchanged-pads by page:"); int k = 0; for (auto& [pg, c] : T.diff_pages) if (k++ < 40) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (pg << 12), c); std::fprintf(stderr, "\n"); }
     }
     std::fprintf(stderr, "[ROLLBACK] GE waits: %llu before restores (%.1f ms), %llu after re-simulated passes (%.1f ms)\n", (unsigned long long)st.ge_waits, st.ge_wait_us / 1000.0, (unsigned long long)st.ge_resim_waits, st.ge_resim_wait_us / 1000.0);
-    std::fprintf(stderr, "[ROLLBACK] stale GE-list lines%s: %llu marked after an undo, %llu written again, %llu list fetches ended on one (%u marked now)\n", gestale_old() ? " (off: GESTALE_OLD)" : "", (unsigned long long)g_gstale_marked, (unsigned long long)g_gstale_cleared, (unsigned long long)g_gstale_ended.load(), g_gstale_n.load());
+    std::fprintf(stderr, "[ROLLBACK] stale GE-list lines%s: %llu marked after an undo, %llu written again, %llu CALL/JUMPs from one checked (%u marked now)\n", gestale_old() ? " (off: GESTALE_OLD)" : "", (unsigned long long)g_gstale_marked, (unsigned long long)g_gstale_cleared, (unsigned long long)g_gstale_ended.load(), g_gstale_n.load());
     std::fprintf(stderr, "[ROLLBACK] GEUNDO: %llu GE-only line changes recorded for undo this battle; COLD_PASS: %llu cold-page changes found between passes filed with the pass; CATCHUP: %llu lines found by the scans before an undo\n", (unsigned long long)g_geundo_lines, (unsigned long long)g_cold_lines, (unsigned long long)g_catchup_lines); g_geundo_lines = 0; g_cold_lines = 0; g_catchup_lines = 0;
     std::fprintf(stderr, "[ROLLBACK] steady gate (%u frames): restarted by %llu loading passes, %llu barriers, %llu hard calls, %llu other\n", steady_n(), (unsigned long long)g_unsteady_by[0], (unsigned long long)g_unsteady_by[1], (unsigned long long)g_unsteady_by[2], (unsigned long long)g_unsteady_by[3]);
     hle_log_totals();
@@ -1566,7 +1585,13 @@ struct Redo {
         for (size_t i = 0; i < line.size(); i++) std::memcpy(&pre[i * LINE], g_ram + static_cast<size_t>(line[i]) * LINE, LINE);
     }
     void restored() { old.resize(line.size() * LINE); for (size_t i = 0; i < line.size(); i++) std::memcpy(&old[i * LINE], g_ram + static_cast<size_t>(line[i]) * LINE, LINE); }
-    void mark_gestale() { for (size_t i = 0; i < line.size(); i++) if (gelist_line(line[i]) && std::memcmp(&pre[i * LINE], &old[i * LINE], LINE) != 0) gstale_mark(line[i]); }
+    void mark_gestale(uint32_t frame) {
+        for (size_t i = 0; i < line.size(); i++) if (gelist_line(line[i]) && std::memcmp(&pre[i * LINE], &old[i * LINE], LINE) != 0) {
+            gstale_mark(line[i]);
+            const uint32_t a = 0x08000000u + line[i] * LINE;
+            if (gestale_diag() && a >= 0x09844000u && a < 0x098F0000u && g_gsd.size() < 64 && g_gsd_logged < 200) { GsDiag d; d.frame = frame; std::memcpy(d.first, &pre[i * LINE], 64); std::memcpy(d.restored, &old[i * LINE], 64); g_gsd[line[i]] = d; }
+        }
+    }
     void note_new(const Undo& u) { for (auto& [o, n] : u.r) for (uint32_t k = 0; k < n; k += LINE) newl.push_back((o + k) / LINE); }
     void finish(uint32_t f0, uint32_t f1, bool pads_same) {
         RedoTotals& T = g_redo; T.rb++;
@@ -1970,7 +1995,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     chainchk::check("after the undo", recs[j].frame);
     redo.restored();
-    if (!gestale_old() && g_jm) { gstale_reset(); redo.mark_gestale(); g_gstale_until = g_age + GESTALE_PASSES; }   // (stale GE-list lines, see g_gstale)
+    if (!gestale_old() && g_jm) { gstale_reset(); redo.mark_gestale(recs[j].frame); g_gstale_until = g_age + GESTALE_PASSES; }   // (stale GE-list lines, see g_gstale)
     if (sdiff::on()) sdiff::compare(recs[j].frame, 0, [&](uint32_t ln) { return redo.idx.count(ln) != 0; }, recs[j].frame, recs.back().frame);
     gu_note("undone");
     std::unordered_set<uint32_t> rewritten;

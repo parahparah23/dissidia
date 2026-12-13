@@ -966,10 +966,11 @@ def check_ge_garbage(a, out):
 
 
 def check_ge_stale(a, out):
-    """13 Dec (FFA F5, docs/rollback-qa.md): the GE must not run display-list bytes an undo put back and no pass of the current timeline wrote again (an older
-    frame's list, whose CALLs pointed into a block a model swap re-laid out: 'a list ran into data' after rollbacks in every forced FFA run). rollback.cpp marks
-    such lines (g_gstale); psp_ge.cpp ends a list at one. The self-test (PSPRECOMP_GE_STALE_SELFTEST=1) runs a synthetic list on a private copy of memory with
-    its second line (a block transfer) marked: the list must end there, and run once the line is written again. PSPRECOMP_ROLLBACK_GESTALE_OLD=1 (--env) makes it fail."""
+    """13 Dec (FFA F5, docs/rollback-qa.md): after an undo the display-list buffers hold an older frame's list where no pass rewrote them; a CALL in such a
+    line could point into a block a model swap re-laid out ('a list ran into data' after rollbacks in every forced FFA run). rollback.cpp marks those lines
+    (g_gstale); psp_ge.cpp runs them (valid older commands) but skips a CALL from one whose target is not a list. The self-test
+    (PSPRECOMP_GE_STALE_SELFTEST=1) runs a synthetic list on a private copy of memory, its second line (CALL sub-list, CALL into data) marked: the
+    sub-list must run and the data CALL be skipped; once the line is written again both are called. PSPRECOMP_ROLLBACK_GESTALE_OLD=1 (--env) makes it fail."""
     v = Verdict()
     lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), '2v2', ['PSPRECOMP_GE_STALE_SELFTEST=1'] + a.env_extra, 4)])[0])
     st = [l for l in lines if '[GE_STALE_SELFTEST]' in l]
@@ -977,8 +978,9 @@ def check_ge_stale(a, out):
         return v.ok, v.lines
     l = st[0]
     v.note(l.strip())
-    v.check('list ended at the stale line' in l and 'transfer not run' in l, 'a list ends at a line holding undone list bytes (its transfer does not run)')
-    v.check('written again: transfer written' in l, 'once the line is written again the list runs it')
+    v.check('stale line 1: sub-list CALL run' in l, 'a stale line still runs (its CALL into a real sub-list is followed, no frame dropped)')
+    v.check('garbage CALL skipped' in l, 'a CALL from a stale line into data is skipped')
+    v.check('written again: garbage CALL run' in l, 'once the line is written again its CALLs run as before')
     return v.ok, v.lines
 
 
