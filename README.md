@@ -1,6 +1,6 @@
 # Dissidia 012 Duodecim Recompiled
 
-Dissidia 012 Duodecim (PSP), recompiled into a native game for PC, Steam Deck and Android. No emulator.
+Dissidia 012 Duodecim (PSP), recompiled into a native game for PC, Steam Deck and Android. No emulator. https://dissidia.schindlershadow.com
 
 You need **your own copy of the game** (`.iso` or `.cso`). No game data is included here or in the downloads: the installer
 builds the game on your device from your copy.
@@ -44,9 +44,17 @@ Change notes for every version are on the [Releases page](https://github.com/sch
 - HD textures: the Dissidia Recomp HD pack from the setup, plus your own packs; install several and switch in Settings
   ([texture packs](psprecomp/games/dissidia/docs/texture-packs.md))
 - Vulkan or OpenGL; ray-traced shadows and reflections (Vulkan, on GPUs with ray tracing), ambient occlusion, HDR output and anti-aliasing
+  <img width="924" height="1024" alt="image" src="https://github.com/user-attachments/assets/a3859890-f597-47ec-9072-84580993f20e" />
+  <img width="2048" height="859" alt="image" src="https://github.com/user-attachments/assets/04351488-ff8a-45a2-8992-cacc45365728" />
+
 
 **Game modes**
 - **Tag Team Battle**: 2 vs 2, 3 vs 3 and Free-for-all, offline and online
+
+https://github.com/user-attachments/assets/7d6b4027-0d1e-4408-b9d3-4469f7246c71
+
+Full video: [![Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50)
+
 - **Training**: CPU behaviour options (stand, guard, dodge, recovery), frame data, hitboxes, cancel windows, input history and position
   reset ([training](psprecomp/games/dissidia/docs/training.md))
 - In Tag Team modes: Opponent Info for every fighter, and job bonuses for every fighter
@@ -92,7 +100,11 @@ with friends only, set the same room name under **Settings > Network**. LAN play
 - **Rollback netcode** (Settings > Network) is on by default for 1-on-1 fights and Group Battle. Tag Team and Free-for-all use lock-step
   unless you pick **All modes** (still being tested there). Every player in a match must use the same setting.
 - Live matches, history and replays can be watched on the [spectator site](https://dissidia.schindlershadow.com/watch)
-  (Settings > Network > Spectator Site to opt out or change your name).
+  <img width="988" height="1024" alt="image" src="https://github.com/user-attachments/assets/153f62e4-4beb-4eb3-b6ab-52365d12e031" />
+
+- Global Ranking system
+  <img width="1280" height="900" alt="image" src="https://github.com/user-attachments/assets/3fcae312-3ed9-4069-9f46-b03d798bf82f" />
+
 
 Details: [multiplayer.md](psprecomp/games/dissidia/docs/multiplayer.md).
 
