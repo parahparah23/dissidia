@@ -391,6 +391,7 @@ void gb_read_local(bool setup_screen = false) {   // setup_screen: the Tournamen
 // 58 * party + 6 * row) is the room member id that claimed the row (the host's claim handler FUN_08A7140C refuses a second claim). The room view's own id is at view + 0x210
 // (view = **0x08A6D7E0, as FUN_08AB6D58 reads it). PSPRECOMP_TAGTEAM_FFAGRP_OLD=1: the cursor heuristic.
 uint32_t rrow_addr(int party, int row) { return 0x09B6E056u + 58u * static_cast<uint32_t>(party) + 6u * static_cast<uint32_t>(row); }
+bool ffarow_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFAROW_OLD") != nullptr || std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") != nullptr; return !old && dissidia_tagteam_lobby_is_ffa(); }
 bool ffagrp_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") != nullptr; return !old && dissidia_tagteam_lobby_is_ffa(); }
 int room_my_id() {
     if (!g_ram) return -1;
@@ -401,6 +402,12 @@ int room_my_id() {
 void gb_read_regs(int cursor_row) {   // called while the Tournament setup screen is up (tagteam_menu.cpp); cursor_row = the local cursor's row in the left column, -1 = elsewhere
     if (!g_ram) return;
     NetPlayer m = g_me; m.n = 0; std::memset(m.regs, 0, sizeof m.regs);
+    // 14 Dec (#231 step 2a, FFAROW; docs/ffa-roster-picks.md): the online Free-for-all reads its party column from the row table itself, all five rows, an empty row as char 0, so the
+    // own-row bits stay the real rows when a later member's planned row sits above a row nobody has picked yet (GB_REGS stops at the first empty word: C's row 1 above an empty row 0
+    // was never his). PSPRECOMP_TAGTEAM_FFAROW_OLD=1: GB_REGS as before.
+    if (ffarow_on() && (g_me.party == 0 || g_me.party == 1)) {
+        for (int i = 0; i < 5; i++) { const uint8_t* e = g_ram + (rrow_addr(g_me.party, i) & 0x07FFFFFFu); const uint8_t c = (e[1] > 0 && e[1] <= 0x3F && static_cast<int8_t>(e[0]) >= 0) ? e[1] : 0; m.regs[i] = c; if (c) m.n = i + 1; }
+    } else
     for (int i = 0; i < 5; i++) { const uint32_t c = rd(GB_REGS + 4u * static_cast<uint32_t>(i)); if (c == 0u || c > 60u) break; m.regs[m.n++] = static_cast<uint8_t>(c); }
     uint8_t own = g_me.own_mask;
     for (int i = 0; i < 5; i++) if (i >= m.n || (i < g_me.n && g_me.regs[i] != m.regs[i])) own &= static_cast<uint8_t>(~(1u << i));   // a row that went away or changed
