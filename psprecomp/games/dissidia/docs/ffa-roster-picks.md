@@ -1,0 +1,57 @@
+# Online FFA picks from our roster (issue #231): design and work log
+
+Branch `rbqa-fixes-1211`, worktree `~/code/dissidia-rbmerge/psprecomp` (game code `games/dissidia`), host build
+`cd ~/dissidia/work_rel1211 && nice cmake --build build -j8 --target psprecomp_runtime` (touch the changed sources first after a fast-forward).
+Read this file first when continuing; update the "Work log" section after every step, commit and push right away.
+
+## Why
+
+Online free-for-all walks retail's Group Battle setup screen under our players screen. Every human is joined into retail's Party A / B (seat parity:
+seats 0 / 2 = A, 1 / 3 = B), and a fighter pick goes through retail's own row claim: the picker opens retail's Player Select on a row of his party's column,
+the host's claim handler (hook 0x08A7161C, `tagteam_menu.cpp`) writes the character into the row table at `0x09B6E056 + 58*party + 6*row` (byte 0 owner =
+room member id, byte 1 char, byte 2 job) only if that row's owner byte is already the picker. Retail mirrors the local column into `GB_REGS` 0x09B6F2B4;
+`gb_read_regs` (`tagteam.cpp`) turns that into `g_me.regs / own_mask`, our beacon, and the host's roster (`[TTCPU] roster`). So our "roster" is itself read
+back from retail's rows, and every reader downstream (slot drivers `slot_driver_mac`, `party_order`, `stage_index`, job bytes, `orec_begin_battle`) sits on
+retail's row layout.
+
+Bugs of this class: the next-free-row race of two party mates (below), the owner guessed from the cursor (`FFAGRP`, 9 Dec), a party mate's first pick deciding
+who drives the slot fighters (F23 / F24), the old Group Battle menu flashing through (`[FFAFLASH]`).
+
+## Facts found (14 Dec)
+
+- Retail needs both parties non-empty at Enter Battle (FUN_08A7046C; forced, the match ends at once "Round 0, 0 - 0"). docs/tag-team.md ~5005.
+- The party data table (0x09B18E50, `[0x089D7F38]`) and everything after it (party records, matchup block, round list) are built from the table blocks each
+  machine sends for ITS OWN rows (owner byte == its id): FUN_08AB78E8 -> FUN_088F6D80 per row, FUN_088F6FFC / FUN_088F715C to the host, which sends the
+  56284-byte table to all (docs/tag-team.md ~4329, ~5057). So every fielded fighter needs a real row in the row table, owned by a human.
+- Rows written straight into the row table work: `bp_inject_rows` (`tagteam.cpp`) writes the host's CPU rows (owner = a human of that party) on every machine,
+  every setup frame, and retail fields them.
+- Retail's column must be filled from row 0 upward: a pick on row 1 above an empty row 0 is taken by the host ([FFAGRP] ... takes char ... slot 1) but never
+  becomes the picker's own row (he asks again until mp_menus gives up). Tried and reverted 14 Dec (rollback-qa.md "#231 step 2a").
+- The race: two party mates picking at the same moment both ask for the next free row by the roster's count (row 0); one is refused and asks again
+  (`mp_menus.py --mode ffa --battle --n 3 --tag --concurrent`). The 9 Dec table search in the pick code never runs (the line before replaces row -1).
+
+## Design
+
+1. **Own picks in our beacon.** Each player publishes the character (and job) of his MAIN and TAG-IN in new beacon bytes (beacon version 10, length > 48).
+   They come from the local picker's result, not from retail's rows.
+2. **One column layout, computed the same on every machine.** For party p: the mains of p's members in seat order (members with a main), then their tag-ins in
+   seat order. Contiguous from row 0 by construction; deterministic from the beacons, no host plan needed.
+3. **Every machine writes that layout into its row table every setup frame** (owner byte = the member's room id, char, job), like `bp_inject_rows`, and
+   clears rows past it. `GB_REGS`, `gb_read_regs`, the roster and every reader then see the same, race-free layout.
+4. **Retail's claim is not used for FFA picks.** The local Player Select result goes to (1); the host claim handler no longer writes rows for FFA.
+5. Old path behind `PSPRECOMP_TAGTEAM_FFAROSTER_OLD=1`. Regression checks: a new `mp_ffa_concurrent_picks` (3 copies, `--concurrent`) and the existing
+   `mp_ffa_group_picks`, `mp_ffa_dup_pick`, `mp_ffa_stage_row`, `mp_ttdrv_roster`, `mp_ffa_own_tagin`, `mp_ffa_onlook` (docs/testing.md).
+
+## Open questions (answer in order)
+
+- Q1: where does the LOCAL machine see its Player Select result (the character chosen on YES) before / without the host's claim? Candidates: `GB_REGS`
+  written on YES (comment at `GB_REGS`), the claim message itself (the client side of 0x08A7161C's sender), or the Player Select screen object.
+- Q2: does opening Player Select need a row reserved by the host (owner byte), or can it open on a row we choose locally and only report the result?
+  If it needs a reservation: reserve a private row per member (row = his planned row) through our own write, not retail's request.
+- Q3: when the layout moves rows (A picks his main after C: C's main moves from row 0 to row 1), does retail's setup screen keep working (its row lists,
+  screen +290 / +302 counts, GB_REGS)? `bp_inject_rows` rewrites rows freely, which suggests yes.
+- Q4: jobs: row byte 2 is what retail carries into the battle's team record; the layout writes each row's job from the owner's beacon.
+
+## Work log
+
+- 14 Dec: design written; mapping of the pick path (see "Why"); planned-rows attempt reverted (rollback-qa.md "#231 step 2a").
