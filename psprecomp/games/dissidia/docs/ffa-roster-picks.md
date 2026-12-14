@@ -75,4 +75,17 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
     under row 3). Tag-ins are back to the first free row from m. Planning them needs the host to compact the column before Enter (next step).
   - `mp_menus.py --tag-copies 0,2` picks tag-ins on some copies only (makes the gap case).
   - ffarow4: concurrent_picks, stage_row, group_picks, dup_pick, ttdrv_roster, own_tagin, onlook all PASS; concurrent_picks with FFAROW_OLD FAILs (rows 0 / 0).
-- Next: host-side gap compaction before Enter Battle (rewrite rows + broadcast 0x17 via FUN_08A71F78), then planned tag-ins, then the Design above.
+- Host-side gap compaction dropped (user, 14 Dec: our own picks, no retail grouping). The FFAROW stopgap goes to main on its own (branch ffa-pick-rows).
+- 14 Dec, the Design above, as FFAROSTER (opt-out `PSPRECOMP_TAGTEAM_FFAROSTER_OLD=1`; FFAROW_OLD / FFAGRP_OLD turn it off too):
+  - Q1 answered (decompiled FUN_08AA06A4, the Player Select result handler, 08aa0000.c): result 2 = YES: char = FUN_08A81188(panel), row = screen object
+    +0x154 -> +0x81B8; it writes `GB_REGS[row] = char` locally and calls FUN_08AB4A70(obj, row, char, 0) (client: reserve type 5 + claim type 6),
+    FUN_08AB4B4C, FUN_08AB5170 (type 8), FUN_08AB51F4. Result 3 = taken back: FUN_08AB4A70(obj, row, -1). Every sender returns at once when
+    FUN_08AB6DAC() == 1 (the host / offline), so FUN_08AB4A70's arguments are the pick on every machine, host included.
+  - Q2: no reservation is needed to open Player Select (`add_cpu_direct` opens it on any row); FFAROSTER opens it on a row nobody holds (row 4 while the
+    layout is shorter).
+  - Code: tagteam.cpp `ffaroster_on`, NetPlayer `rid / pick_main / pick_tag`, beacon v10 bytes 18-20 = {0x80 | room id, main, tag} (FFA only; a human has at
+    most 2 own rows there, so CPU-settings slots 1-2 are free), `ffa_inject_layout()` (every setup frame, before `gb_read_regs`: per party, mains in retail's
+    member-list order, then tag-ins; owner = room id, job from the beacon, rows past it emptied, GB_REGS mirrored; `[FFAROSTER] party P ...` on change),
+    `dissidia_tagteam_ffa_pick`. tagteam_menu.cpp: pick on a free row, hooks 0x08AB4A70 (records the pick, no send), 0x08AB5008 / 0x08AB5170 (no send) while the
+    FFA screen is up; `ffao_set_job` updates the beacon's job.
+  - `mp_ffa_concurrent_picks` now asserts: one MAIN and one TAG-IN ask per copy, the same final `[FFAROSTER]` columns on every copy, mates' four rows mains first.

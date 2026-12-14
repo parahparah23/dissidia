@@ -786,11 +786,11 @@ def check_mp_ffa_group_picks(a, out):
 
 
 def check_mp_ffa_concurrent_picks(a, out):
-    """Online free-for-all, THREE copies (seats 0 and 2 share Party A's retail column), every copy picks at the same moment (mp_menus.py --concurrent). 14 Dec (#231 step 2a,
-    FFAROW, docs/ffa-roster-picks.md): the row of a first MAIN pick is planned from the roster (member k of a party column takes row k), so the two party mates' first MAIN asks
-    are different rows. Before, both asked for the next free row by the roster's count (row 0): one was refused and had to ask again. Asserts: the fight starts, the party mates'
-    first MAIN rows differ, NETSYNC 0 mismatched. PSPRECOMP_TAGTEAM_FFAROW_OLD=1 (--env) makes it fail. (Tag-ins are not planned: two tag-in asks at the same moment can still
-    collide; the refused one asks again.)"""
+    """Online free-for-all, THREE copies (seats 0 and 2 share Party A's retail column), every copy picks at the same moment (mp_menus.py --concurrent). 14 Dec (#231
+    FFAROSTER, docs/ffa-roster-picks.md): the picks are our own (beacon), retail's row claim is not used and every machine writes the same party columns, so no pick is
+    refused and asked again. Asserts: the fight starts, every copy asked for its MAIN and its TAG-IN exactly once, every copy logs the same final [FFAROSTER] column
+    per party, the two party mates hold four rows (mains first), NETSYNC 0 mismatched. PSPRECOMP_TAGTEAM_FFAROSTER_OLD=1 (--env) makes it fail (no roster columns;
+    before: two tag-in asks at the same moment collided and the refused one asked again)."""
     import fcntl
     v = Verdict()
     os.makedirs(out, exist_ok=True)
@@ -809,12 +809,17 @@ def check_mp_ffa_concurrent_picks(a, out):
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the three-copy free-for-all with concurrent picks reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
-    first, party = {}, {}
+    first, party, cols = {}, {}, {}
     for side in 'ABC':
         path = os.path.join(out, 'run_%s.log' % side)
         lines = log_lines(path) if os.path.exists(path) else []
         asks = [int(m.group(1)) for l in lines for m in [re.search(r"\[ONLINEMS\] free-for-all: MAIN -> the game's Player Select on row (\d)", l)] if m]
         first[side] = asks[0] if asks else None
+        tags = [l for l in lines if "[ONLINEMS] free-for-all: TAG-IN -> the game's Player Select" in l]
+        v.check(len(asks) == 1 and len(tags) == 1, 'copy %s asked for its MAIN / TAG-IN once each (%d / %d)' % (side, len(asks), len(tags)))
+        for l in lines:
+            m = re.match(r'\[FFAROSTER\] party (\d) \((\d) member\(s\)\): (\d) row\(s\)(.*)', l)
+            if m: cols.setdefault(side, {})[int(m.group(1))] = (int(m.group(3)), m.group(4).strip())
         grp = [l for l in lines if l.startswith('[TTCPU] group:')]
         m = re.search(r'\[me (?:host )?party (\d)', grp[-1]) if grp else None
         party[side] = int(m.group(1)) if m else None
@@ -823,8 +828,11 @@ def check_mp_ffa_concurrent_picks(a, out):
         v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
     mates = [s_ for s_ in 'ABC' if party[s_] is not None and list(party.values()).count(party[s_]) == 2]
     v.check(len(mates) == 2, 'two copies share a party column: %s' % party)
-    if len(mates) == 2:
-        v.check(None not in (first[mates[0]], first[mates[1]]) and first[mates[0]] != first[mates[1]], 'the party mates %s / %s first asked for different MAIN rows (%s / %s; PSPRECOMP_TAGTEAM_FFAROW_OLD=1 fails)' % (mates[0], mates[1], first[mates[0]], first[mates[1]]))
+    v.check(len(cols) == 3 and all(cols[x] == cols['A'] for x in 'ABC'), 'every copy logs the same final [FFAROSTER] columns (%s)' % cols)
+    if len(mates) == 2 and cols.get('A'):
+        mc = cols['A'].get(party[mates[0]], (0, ''))
+        roles = re.findall(r'\((main|tag-in)\)', mc[1])
+        v.check(mc[0] == 4 and roles == ['main', 'main', 'tag-in', 'tag-in'], 'the party mates %s / %s hold four rows, mains first (%s; PSPRECOMP_TAGTEAM_FFAROSTER_OLD=1 fails)' % (mates[0], mates[1], mc))
     return v.ok, v.lines
 
 
