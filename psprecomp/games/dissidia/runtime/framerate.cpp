@@ -46,6 +46,7 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
+bool dissidia_ttnet_rollback_cfg();   // tagteam_net.cpp
 float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per battle frame; the match pause runs on it)
 #include "psp_netplay.h"
 #include "psp_ge_draw.h"
@@ -1322,8 +1323,10 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // Not in the tag team's N-player lock-step (10 Dec): there team3 at 30 vs 120 fps split on the battle clock at the same frame in 3 of 4 desktop runs (0 of 2 with the
         // old rule); only the 1-on-1 link was measured. (13 Dec, user: tag battles keep every player's own rate too.) The split was a summon cut-in ending a frame early on
         // the fast copy (pause-time tasks on every displayed frame; fixed in task_run_hook, PSPRECOMP_L30_PAUSEDRAW_OLD), seen in 3v3 30 v 120 at the summon's frame.
-        // PSPRECOMP_NET_MIXED30_TAG=0: tag battles keep the slowest player's rate again.
-        static const bool mixed30_tag = [] { const char* v = std::getenv("PSPRECOMP_NET_MIXED30_TAG"); return !(v && v[0] == '0'); }();
+        // PSPRECOMP_NET_MIXED30_TAG=0: tag battles keep the slowest player's rate again. Lock-step only (14 Dec, rollback QA: with tag rollback on, mixed rates split
+        // mp_rb_ground_guess / mp_rb_crystal_stop / mp_rb_loadresim_l30), so with tag rollback configured tag battles keep the slowest rate; PSPRECOMP_NET_MIXED30_TAG=1 forces it.
+        static const char* mt_env = std::getenv("PSPRECOMP_NET_MIXED30_TAG");
+        const bool mixed30_tag = mt_env ? mt_env[0] != '0' : !dissidia_ttnet_rollback_cfg();
         const bool mixed_ok = mixed30 && (mixed30_tag || !dissidia_ttnet_running());
         const bool own_rate = (cap > 30 || (mixed_ok && cap >= 30)) && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
         note_negotiated_rate(cap, own_rate);

@@ -267,7 +267,7 @@ only, which is exactly what a rollback's re-simulation runs, and forced rollback
 frame-rate parity tests, which differ between two plain 30 fps runs as well.) This was measured on the 1-on-1 link only: in the
 tag team's N-player lock-step, team3 at 30 against 120 fps split on the battle clock at the same frame in 3 of 4 desktop runs (0 of 2
 with the old rule), so tag battles kept the old rule until 13 Dec. The cause was a summon cut-in ending a frame early on the faster copy (pause-time tasks ran on every
-displayed frame, fixed in `task_run_hook`, `PSPRECOMP_L30_PAUSEDRAW_OLD=1` = old); since then tag battles keep every player's own rate too (`PSPRECOMP_NET_MIXED30_TAG=0` = the old rule). `PSPRECOMP_NET_MIXED30=0` brings the old rule back everywhere;
+displayed frame, fixed in `task_run_hook`, `PSPRECOMP_L30_PAUSEDRAW_OLD=1` = old); since then lock-step tag battles keep every player's own rate too. With tag rollback configured (Rollback netcode "All modes", `PSPRECOMP_TTROLLBACK=1`) they keep the slowest player's rate: mixed rates split tag rollback (14 Dec: `mp_rb_ground_guess`, `mp_rb_crystal_stop`, `mp_rb_loadresim_l30` fail, pass with the old rule). `PSPRECOMP_NET_MIXED30_TAG=0|1` forces either rule. `PSPRECOMP_NET_MIXED30=0` brings the old rule back everywhere;
 `PSPRECOMP_NET_SAME_FPS=1` always uses the lowest rate. It returns to the player's own setting when the group ends. The agreed rate is logged (`[FPS] negotiated frame rate`); since 10 Dec it is not shown on screen. This logic is in
 `runtime/framerate.cpp` (`psp_adhoc_group_fps_cap()`).
 

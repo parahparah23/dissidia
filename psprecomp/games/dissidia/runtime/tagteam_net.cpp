@@ -1480,6 +1480,8 @@ bool dissidia_ttnet_roster_all_acked() {   // the host: every member has the ros
 std::string dissidia_ttnet_roster_ack_text() { char b[64]; std::snprintf(b, sizeof b, "roster %zu, gear %zu, gear sent %u, roster sent %u", g_roster_acked.size(), g_gear_acked.size(), g_gear_calls, g_roster_calls); return b; }
 void dissidia_ttnet_roster_pump() { roster_step(); }   // the pre-battle VS page (the lock-step is not running yet): the host's roster goes out / comes in now, so the page can show the real line-up on every machine
 bool dissidia_ttnet_running() { return g_running; }
+// Tag rollback is configured (PSPRECOMP_TTROLLBACK on, i.e. Rollback netcode "All modes"): framerate.cpp keeps the slowest player's rate then (mixed rates split tag rollback).
+bool dissidia_ttnet_rollback_cfg() { return g_rbt_cfg_base || g_rbt_cfg; }
 // Our lock-step will run the tag battles of a group (the switch and the game functions; the same on every machine of the group).
 bool dissidia_ttnet_enabled() { return g_enabled && g_orig_dispatch && g_pack && g_unpack && g_ctrl_read && g_orig_ctrl_all && g_ctrl_update; }
 uint32_t dissidia_ttnet_frame() { return g_running ? g_F : 0; }
