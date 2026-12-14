@@ -382,11 +382,19 @@ static void ge_stale_refused(uint32_t list_addr, uint32_t pc, uint32_t target, c
 // PSPRECOMP_GE_RESIM_WALK_OLD=1: old (only stale lines are checked).
 extern uint32_t g_ge_cur_list_info[4];
 static bool ge_resim_list() { static const bool old = std::getenv("PSPRECOMP_GE_RESIM_WALK_OLD") != nullptr; return !old && (g_ge_cur_list_info[3] & 1u); }
+// (14 Dec, #236 part 2) Live lists too, once a rollback restored state (restore epoch > 0): ffa_rb_100 r6/r7 on 846980b5, live lists 0x09844B80 /
+// 0x0989D000 CALLed 0x0BBD3C60 / 0x0BBC6540, data by then, from unmarked lines. Lists of a battle that never rolled back are untouched.
+// PSPRECOMP_GE_LIVE_WALK_OLD=1: old (re-simulated lists only).
+static bool ge_walk_targets() {
+    if (ge_resim_list()) return true;
+    static const bool old = std::getenv("PSPRECOMP_GE_LIVE_WALK_OLD") != nullptr || std::getenv("PSPRECOMP_GE_RESIM_WALK_OLD") != nullptr;
+    return !old && g_ge_cur_list_info[2] != 0;
+}
 uint64_t g_ge_resim_skips = 0;
 static void ge_resim_refused(uint32_t list_addr, uint32_t pc, uint32_t target, char kind) {
     g_ge_resim_skips++;
-    static int n = 0; if (n++ < 50) std::fprintf(stderr, "[GE_RESIM_SKIP] list 0x%08X pc 0x%08X: %s to 0x%08X in a re-simulated list, the target is not a list (%s)\n",
-        list_addr, pc, kind == 'C' ? "CALL" : "JUMP", target, kind == 'C' ? "CALL skipped" : "list ended");
+    static int n = 0; if (n++ < 50) std::fprintf(stderr, "[GE_RESIM_SKIP] list 0x%08X pc 0x%08X: %s to 0x%08X in a %s list, the target is not a list (%s)\n",
+        list_addr, pc, kind == 'C' ? "CALL" : "JUMP", target, (g_ge_cur_list_info[3] & 1u) ? "re-simulated" : "live", kind == 'C' ? "CALL skipped" : "list ended");
 }
 
 // PSPRECOMP_GE_STALE_SELFTEST=1 (regression check ge_stale, tools/tagteam_test.py): once, on the first list, a synthetic list in a private zeroed copy of the
@@ -439,9 +447,14 @@ static void ge_stale_selftest() {
     w32(D2, 0);
     { const uint32_t keep = g_ge_cur_list_info[3]; g_ge_cur_list_info[3] = 1u; (void)ge_process_display_list(fake, L3, 0); g_ge_cur_list_info[3] = keep; }
     const bool r1 = r32(D2) == 0xC0FFEE22u;
+    // (#236 part 2) the same CALL from a live list after a rollback (restore epoch 1): skipped too (PSPRECOMP_GE_LIVE_WALK_OLD=1: RUN)
+    w32(D2, 0);
+    { const uint32_t k3 = g_ge_cur_list_info[3], k2 = g_ge_cur_list_info[2]; g_ge_cur_list_info[3] = 0u; g_ge_cur_list_info[2] = 1u;
+      (void)ge_process_display_list(fake, L3, 0); g_ge_cur_list_info[3] = k3; g_ge_cur_list_info[2] = k2; }
+    const bool v1 = r32(D2) == 0xC0FFEE22u;
     g_dbg_rdram = keep_dbg;
-    std::fprintf(stderr, "[GE_STALE_SELFTEST] %s; stale line 1: sub-list CALL %s, garbage CALL %s; written again: garbage CALL %s; JUMP onto a stale data line: %s; re-simulated list, garbage CALL: %s\n",
-        g_ge_stale_test ? "hook on" : "no hook (GESTALE_OLD)", s1 ? "run" : "NOT RUN", g1 ? "RUN" : "skipped", g2 ? "run" : "NOT RUN", e1 ? "its TRANSFER RUN" : "list ended", r1 ? "RUN" : "skipped");
+    std::fprintf(stderr, "[GE_STALE_SELFTEST] %s; stale line 1: sub-list CALL %s, garbage CALL %s; written again: garbage CALL %s; JUMP onto a stale data line: %s; re-simulated list, garbage CALL: %s; live list after a rollback, garbage CALL: %s\n",
+        g_ge_stale_test ? "hook on" : "no hook (GESTALE_OLD)", s1 ? "run" : "NOT RUN", g1 ? "RUN" : "skipped", g2 ? "run" : "NOT RUN", e1 ? "its TRANSFER RUN" : "list ended", r1 ? "RUN" : "skipped", v1 ? "RUN" : "skipped");
     std::free(fake);
 }
 
@@ -776,7 +789,7 @@ GeListResult ge_process_display_list(
                 g_total_lists++;
                 return GeListResult{pc, true, prim_count};
             }
-            if (ge_resim_list() && !ge_walk_is_list(rdram, target, stall_addr)) { ge_resim_refused(list_addr, pc, target, 'J'); g_total_lists++; return GeListResult{pc, true, prim_count}; }
+            if (ge_walk_targets() && !ge_walk_is_list(rdram, target, stall_addr)) { ge_resim_refused(list_addr, pc, target, 'J'); g_total_lists++; return GeListResult{pc, true, prim_count}; }
             ge_nav_note(pc, target, 'J', stack_ptr);
             pc = target - 4;  // -4 because pc += 4 at end of loop
             break;
@@ -793,7 +806,7 @@ GeListResult ge_process_display_list(
                 const uint32_t t = resolve_addr(data & 0x00FFFFFC);
                 if (!ge_walk_is_list(rdram, t, stall_addr)) { ge_stale_refused(list_addr, pc, t, 'C'); break; }   // (the CALL is skipped, the list goes on)
             }
-            if (ge_resim_list()) {
+            if (ge_walk_targets()) {
                 const uint32_t t = resolve_addr(data & 0x00FFFFFC);
                 if (!ge_walk_is_list(rdram, t, stall_addr)) { ge_resim_refused(list_addr, pc, t, 'C'); break; }
             }

@@ -1278,7 +1278,7 @@ Usage is limited: small fixes only; anything major gets written up here and on i
 | #235 | mp_rb_intro_replay | **fixed** (see below) | - |
 | #234 | mp_rb_crystal_stop | **fixed (check)** (see below) | - |
 | #233 | mp_rb_ground_guess | open: reproduces only on the Merge PRs build | diff TTRB_SNAP snapshots from a failing run on ~/dissidia/work_rel0137 (asked for) |
-| #236 | rollback_suite ffa_rb_100 | **fixed (option a)**, needs a suite rerun | ffa_rb_100 x10 to confirm |
+| #236 | rollback_suite ffa_rb_100 | 8/10 on 846980b5 (r6/r7 live lists); **part 2** walks live lists after a rollback too | ffa_rb_100 x10 on part 2 |
 | #225 | no_memory_growth (mp_rb_ts_lead, det_force7_30, net_0, net_mobile, net_ts_start, fault_corrupt_*) | open (known) | memory work, major: not started |
 
 ### #235 (fixed): the intro timers' strict frame never happened
@@ -1328,6 +1328,14 @@ Both are #229 work.
 (ge_walk_is_list): a CALL into no list is skipped, a JUMP ends the list (`[GE_RESIM_SKIP]`). Live lists are unchanged. PSPRECOMP_GE_RESIM_WALK_OLD=1 = old.
 The ge_stale self-test has a new case (a re-simulated list CALLs data from an unmarked line): the check passes, and fails with the opt-out. Still to do:
 rollback_suite ffa_rb_100 x10 to confirm no ge_garbage is left.
+
+**#236 result on 846980b5 + part 2 (14 Dec).** The Merge PRs session's ffa_rb_100 x10 on 846980b5: 8 PASS, 2 FAIL (r6, r7: no_drawsync_timeout,
+ge_garbage 1 each; logs ~/dissidia/rbcheck_ffa100_846/ffa_rb_100_r6/run_B.log:31982, r7 run_B.log:23362). Both were LIVE lists (0 GE_RESIM_SKIP):
+list 0x09844B80 CALL from 0x0984E298 -> 0x0BBD3C60 (unknown 0xF0 6 words in), list 0x0989D000 CALL from 0x098A7E04 -> 0x0BBC6540, i.e. the same
+0x0BBxxxxx sub-list blocks as r2, called from a line that was not marked stale. Part 2 (psp_ge.cpp ge_walk_targets): once a rollback restored state
+(restore epoch g_ge_cur_list_info[2] > 0) live lists walk their CALL / JUMP targets too; a battle that never rolled back is untouched. Log
+`[GE_RESIM_SKIP] ... in a live list`. PSPRECOMP_GE_LIVE_WALK_OLD=1 = old (RESIM_WALK_OLD turns off both). ge_stale self-test: new case (the L3
+CALL from a live list at epoch 1); check passes, fails with the opt-out (~/dissidia/rbqa1211/gelive_new / gelive_old).
 
 ### #233 update 2 (14 Dec): not fixed by 24d7a01d; reproduces on one build only
 

@@ -1196,6 +1196,7 @@ def check_ge_stale(a, out):
     v.check('written again: garbage CALL run' in l, 'once the line is written again its CALLs run as before')
     v.check('JUMP onto a stale data line: list ended' in l, 'a list that enters a stale line holding data ends there (its TRANSFER does not run)')
     v.check('re-simulated list, garbage CALL: skipped' in l, 'a state-only re-simulated list skips a CALL into data from an unmarked line (#236; PSPRECOMP_GE_RESIM_WALK_OLD=1 fails it)')
+    v.check('live list after a rollback, garbage CALL: skipped' in l, 'a live list after a rollback skips a CALL into data from an unmarked line (#236 part 2; PSPRECOMP_GE_LIVE_WALK_OLD=1 fails it)')
     return v.ok, v.lines
 
 
