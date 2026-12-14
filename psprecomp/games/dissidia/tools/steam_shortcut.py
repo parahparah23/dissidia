@@ -17,7 +17,8 @@ machine (<steam>/userdata/<id>/config):
         logo.png    -> <id>_logo.png + <id>.json (logo pinned bottom left)    icon.png -> <id>_icon.png (+ shortcut icon)
 
 Steam keeps its shortcut list in memory and writes it back when it exits, so it must not be running while the file
-is changed: if it is, this asks to close it (steam -shutdown), waits, writes, and starts it again. Never from Game
+is changed (the same for localconfig.vdf, where Steam Input is switched off for the shortcut once, unless
+--keep-steam-input): if it is, this asks to close it (steam -shutdown), waits, writes, and starts it again. Never from Game
 Mode (Steam *is* the session there), so run it in Desktop Mode.
 """
 import argparse
@@ -210,7 +211,114 @@ def update_user(cfg, a, launcher, match_dirs, log):
         f.write(data)
     os.replace(tmp, path)
     log("  wrote %s, artwork in %s" % (path, grid))
+    if not a.keep_steam_input:
+        steam_input_off(cfg, aid, a, log)
     return uid
+
+# ------------------------------------------------------------------ Steam Input off (localconfig.vdf)
+# Steam picks the controller layout from the focused window and sees focus only on X11 windows, so for our native Wayland
+# window it applies the desktop layout and its virtual pad sends the game nothing. With Steam Input off for the shortcut
+# Steam leaves the pad alone and the game reads it directly. The per-game switch is
+# UserLocalConfigStore/apps/"<signed app id>"/UseSteamControllerConfig "0" in <cfg>/localconfig.vdf (text KeyValues).
+# Set only when the shortcut has no value yet, so a choice made later in Steam's game properties wins.
+
+def _vdf_tokens(t):
+    """(kind, start, end, text) for every quoted string, { and } in text KeyValues; // comments skipped."""
+    i, n = 0, len(t)
+    while i < n:
+        c = t[i]
+        if c == '"':
+            j = i + 1
+            while j < n and t[j] != '"':
+                j += 2 if t[j] == "\\" else 1
+            yield ("s", i, j + 1, t[i + 1:j])
+            i = j + 1
+        elif c in "{}":
+            yield (c, i, i + 1, c)
+            i += 1
+        elif c == "/" and t.startswith("//", i):
+            e = t.find("\n", i)
+            i = n if e < 0 else e
+        else:
+            i += 1
+
+
+def _vdf_find(t, path):
+    """Spans of the block at path (a list of keys from the root): returns (open_brace_end, close_brace_start) of the
+    deepest block found and how many keys of path matched."""
+    toks = list(_vdf_tokens(t))
+    lo, hi, depth_found = 0, len(t), 0
+    k = 0
+    while depth_found < len(path):
+        found = None
+        depth = 0
+        while k < len(toks):
+            kind, a, b, txt = toks[k]
+            if kind == "{":
+                depth += 1
+            elif kind == "}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif depth == 0 and txt.lower() == path[depth_found].lower() and k + 1 < len(toks) and toks[k + 1][0] == "{":
+                found = k + 1
+                break
+            elif depth == 0 and k + 1 < len(toks) and toks[k + 1][0] == "s":
+                k += 1                                               # skip a key's value
+            k += 1
+        if found is None:
+            return lo, hi, depth_found
+        d, m = 0, found
+        while m < len(toks):
+            if toks[m][0] == "{":
+                d += 1
+            elif toks[m][0] == "}":
+                d -= 1
+                if d == 0:
+                    break
+            m += 1
+        lo, hi = toks[found][2], toks[m][1]
+        k = found + 1
+        depth_found += 1
+    return lo, hi, depth_found
+
+
+def steam_input_off(cfg, aid, a, log):
+    path = os.path.join(cfg, "localconfig.vdf")
+    if not os.path.exists(path):
+        log("  note: no localconfig.vdf yet: Steam Input not switched off (do it in the game's Steam properties)")
+        return
+    with open(path, encoding="utf-8", errors="surrogateescape") as f:
+        t = f.read()
+    key = str(aid)
+    lo, hi, got = _vdf_find(t, ["UserLocalConfigStore", "apps", key])
+    if got == 0:
+        log("  note: localconfig.vdf has no UserLocalConfigStore block: Steam Input left as it is")
+        return
+    if got == 3:
+        if any(x[0] == "s" and x[3].lower() == "usesteamcontrollerconfig" for x in _vdf_tokens(t[lo:hi])):
+            log("  Steam Input setting for the shortcut already set: kept")
+            return
+        new = t[:hi] + '\t\t\t"UseSteamControllerConfig"\t\t"0"\n\t\t' + t[hi:]
+    elif got == 2:
+        new = t[:hi] + '\t"%s"\n\t\t{\n\t\t\t"UseSteamControllerConfig"\t\t"0"\n\t\t}\n\t' % key + t[hi:]
+    else:
+        new = t[:hi] + '\t"apps"\n\t{\n\t\t"%s"\n\t\t{\n\t\t\t"UseSteamControllerConfig"\t\t"0"\n\t\t}\n\t}\n' % key + t[hi:]
+    chk_lo, chk_hi, chk = _vdf_find(new, ["UserLocalConfigStore", "apps", key])
+    if chk != 3 or new.count("{") - new.count("}") != t.count("{") - t.count("}"):
+        log("  warning: could not edit localconfig.vdf safely: Steam Input left as it is")
+        return
+    if a.dry_run:
+        log("  (dry run) would switch Steam Input off for the shortcut in %s" % path)
+        return
+    bak = path + ".before-tredecim"
+    if not os.path.exists(bak):
+        shutil.copyfile(path, bak)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write(new)
+    os.replace(tmp, path)
+    log("  Steam Input off for the shortcut (the game reads the pad itself; change it in the game's Steam properties)")
 
 # ------------------------------------------------------------------ Steam process
 
@@ -370,6 +478,7 @@ def main():
     ap.add_argument("--steam-dir", default=None)
     ap.add_argument("--icon", default=None, help="icon.png to use when --art has none")
     ap.add_argument("--pic1", default=None, help="the disc's PIC1.PNG: when --art lacks the pictures they are drawn from it (steam_art.py: capsule, wide capsule, hero, logo, icon); if that fails it is used plain for the wide capsule and the hero banner")
+    ap.add_argument("--keep-steam-input", action="store_true", help="leave Steam Input on for the shortcut (by default it is switched off once: Steam cannot see a Wayland game window focused, so its virtual pad would send nothing)")
     ap.add_argument("--yes", action="store_true", help="close Steam without asking if it is running")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--remove", action="store_true", help="uninstall: remove our shortcut(s) and their pictures instead of adding one")
