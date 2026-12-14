@@ -1277,8 +1277,8 @@ Usage is limited: small fixes only; anything major gets written up here and on i
 |---|---|---|---|
 | #235 | mp_rb_intro_replay | **fixed** (see below) | - |
 | #234 | mp_rb_crystal_stop | **fixed (check)** (see below) | - |
-| #233 | mp_rb_ground_guess | open, major (not started) | see the #233 notes below |
-| #236 | rollback_suite ffa_rb_100 | open, needs a repro (not started) | 1 of 4 draw-sync timeouts; rerun `rollback_suite.py --only ffa_rb_100` with the wait logged |
+| #233 | mp_rb_ground_guess | probably fixed by 24d7a01d? (see notes) | 5 of 5 PASS on 8ba3a972 here; waiting for the Merge PRs session's reruns on its build |
+| #236 | rollback_suite ffa_rb_100 | open, = #229 family (see notes) | not a draw-sync timeout: one contained GE garbage event in a re-simulated list |
 | #225 | no_memory_growth (mp_rb_ts_lead, det_force7_30, net_0, net_mobile, net_ts_start, fault_corrupt_*) | open (known) | memory work, major: not started |
 
 ### #235 (fixed): the intro timers' strict frame never happened
@@ -1305,3 +1305,21 @@ each time. The re-simulation after a forced wrong guess (MISPREDICT_ONE, 2v2 LAN
 intermittent: one run passed with MIXED30_TAG=0. Same family as #224 (replays with unchanged pads are not exact). Next steps: run with the per-frame
 TTRB_SNAP / FWDUMP diagnostics on the first split (frame ~433) to name the guest range that is not restored, then find who writes it (TRACEW).
 Logs: ~/dissidia/fullreg_1214c/mp_rb_ground_guess/mp_rb_ground_guess/run_{A,B}.log.
+
+### #233 update (14 Dec, later)
+
+On 8ba3a972 (with the #235 intro-timer fix) mp_rb_ground_guess passed 5 of 5 runs here (1 solo with TTRB_SNAP, 2 + 2 in parallel), with 0 rollback
+"check differs" and no resync. The regression's two failing runs were on dea63845 / a3500088, before 24d7a01d. 2v2 call-ins have intro lines, so the
+missing strict intro frame is a likely cause. Asked the Merge PRs session to rerun it twice on its own build (~/dissidia/work_rel0137). If that passes
+too, close #233 as fixed by 24d7a01d; if not, run it with `--env PSPRECOMP_TTRB_SNAP=1 --env PSPRECOMP_TTRB_SNAP_DIR=<run dir>/snap` and diff with
+tools/ttsnap_diff.py.
+
+### #236 (open): it is the #229 / F5 GE family, not a draw-sync timeout
+
+fullreg_1214c/rs_ffa_rb_100/ffa_rb_100_r2/run_B.log line 28142: `[GE] a list ran into data (3 unknown commands): GE state restored to the start of the
+slice (... state-only re-simulated list, a re-simulation is running)`. List 0x0989D000 CALLs from 0x098AD55C to 0x0BBE2B94, and that block holds data
+(cmd 0xB6). The CALL line was not marked stale, so the stale-line guard (psp_ge.cpp ge_walk_is_list) did not check it. The event is contained (GE state
+restored, nothing drawn wrong for long), but rollback_suite counts any ge_garbage outside the fault class in no_drawsync_timeout. Not a fix: refusing CALL
+targets outside RAM, because 0x08000000-0x0BFFFFFF is all valid guest RAM here (the PSP slim's 64 MB). Options: (a) walk every CALL target in a
+re-simulated list before running it (ge_walk_is_list, costs some CPU in re-simulated lists only), (b) mark the lines a CALL points into as stale too.
+Both are #229 work.
