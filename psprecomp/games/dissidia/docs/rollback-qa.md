@@ -1071,3 +1071,20 @@ So the desktop sent "levels 1" for both rows. `adj_level_of` took that as the ad
 **Test aid.** `PSPRECOMP_TAGTEAM_TEST_FINQUIT=<s>`: exit that many wall seconds after the match-ending finish starts. The test script's clock stops with the battle, so a run that ends the match needs it to stop.
 
 **Check.** `sp_ffa_finpark` (baseline single-player list): ffa4, no tag-ins (`TEST_FFANOTAG`), `KOLIST=cpu:5,extra0:11,extra1:15`. The slot CPU that fell at 5 s must have no "comes back" line, no `[KOFINFALL]`, no `parked 1->0`, and x ~5000 in the finish. It passes with the fix; with the opt-out all three fail (x 4.0 in the finish). Screenshots 15-22 s: the old build shows the fallen CPU standing next to the winner, the fixed build only the winner.
+
+### 13 Dec: F19 (fixed), "Chase slow: Chasers only" slowed everyone (since 4 Dec)
+
+**Symptom.** User: "the "Chase slow": Chasers only option does not work. everyone is still slowed. this used to work awhile ago".
+
+**Cause.** spectate.cpp (4 Dec, f7513b01) registered its own wrapper of the chase start FUN_08AB6348 from `dissidia_spectate_install`, which runs after `dissidia_tagteam_install`. It replaced tagteam.cpp's `chase_hook`, so tag team never saw a real chase start: `g_chase_ctl_now` stayed 0 and no step compensation, chase camera fix or chase state cleanup ran. The desktop log had 20 chases and 0 `[CHASE] start` lines. The forced-chase check `sp_chase_noslow` did not see it: FORCECHASE sets the controller itself.
+
+**Fix.** spectate.cpp does not register when tag team's wrapper is in place (`dissidia_tagteam_chase_hooked()`); that wrapper already passes every start on (`dissidia_spectate_chase_note`). Opt-out: `PSPRECOMP_SPECTATE_CHASEHOOK_OLD=1`.
+
+**Check.** `sp_chase_real` (baseline single-player list): ffa4 at 120 fps, the CPUs' own chases. Fix: 4 chases, 8 `[CHASE] start` lines, 178 of 7444 out-of-chase rows slowed (all at the chase's hit states 4/5/7, where another slow channel, the blow's hit stop, is down). Opt-out: 0 `[CHASE] start` lines for 3 chases, no compensation. The check allows up to 5 % slowed rows.
+
+### 13 Dec: FFA menu requests (user)
+
+- "remove cpu fill option from FFA in both online and offline": the single player Free-for-all lobby no longer has CPU FILL / CPU STRENGTH, and a saved "on" counts as off there (`sp_fill_strength`). Online the rows were already hidden; the "CPU fill on" texts are now also hidden in a Free-for-all (online, CPU teams added on the players screen set the lobby's fill byte). Opt-out `PSPRECOMP_TAGTEAM_FFAFILL_OLD=1`. Check: `sp_group_regress` (tt_sp_regress.py) checks the Free-for-all lobby rows; fails with the opt-out.
+- "in offline FFA menu, the cursor starts at P2": the players screen opens on P1 (`ffa_first_slot`, log `[FFACUR]`). Opt-out `PSPRECOMP_TAGTEAM_FFACUR_OLD=1`. Seen with menu_shots.py (title, Battle Mode, Tag Team Battle, Free-for-all): cursor on P1 MAIN. No automated check (the regression rigs skip the players screen).
+- "a lot of features from online FFA menu that isnt in the offline one": compared (read-only survey). Offline already has jobs, per-slot strength, teams, Random and Off. Added: P1's level after the main / tag-in names like the online screen (opt-out `PSPRECOMP_TAGTEAM_FFASPLV_OLD=1`). Online-only by nature: READY / host, player names, loading screens.
+- "why do the enemies have so many tag-ins? FFA should only have 2 fighters total per player": the desktop logs (two matches) show each CPU player with its main and one tag-in (P2 Laguna, P3 Tidus, P4 Garland; earlier Cloud, Vaan, Tidus), 2 fighters per player. Not reproduced; asked the user which fighters they saw.

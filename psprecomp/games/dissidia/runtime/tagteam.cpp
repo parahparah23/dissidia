@@ -17989,6 +17989,7 @@ void mirrorlook_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_orig_mirrorlook(rdram, ctx);
 }
+bool dissidia_tagteam_chase_hooked() { return g_orig_chase != nullptr; }   // spectate.cpp: tag team wraps the chase start (it passes every start on to the spectator)
 void dissidia_tagteam_install(uint8_t* rdram) {
     dissidia_ttnet_install(rdram);
     const char* e = std::getenv("PSPRECOMP_TAGTEAM");
@@ -18166,6 +18167,7 @@ bool dissidia_tagteam_sp_mode();   // below
 // Single player: the player is the lobby's host (no beacon: the switches the battle reads are set locally).
 bool lobby_sp() { return dissidia_tagteam_sp_mode(); }
 int sp_fill_strength() { if (g_ffa_cur_str) return g_ffa_cur_str; static const char* tf = std::getenv("PSPRECOMP_TAGTEAM_TEST_SPFILL"); if (tf && !comms_battle()) return std::clamp(std::atoi(tf), 0, 9);   // (test aid: single player CPU fill on at this strength without the lobby)
+    if (lobby_sp() && g_lobby_init && g_lobby.mode == 3 && !std::getenv("PSPRECOMP_TAGTEAM_FFAFILL_OLD")) return 0;   // 13 Dec (user): no CPU fill in the Free-for-all (the row is gone; a saved "on" stays off)
     return (lobby_sp() && g_lobby_init) ? lobby_fill_strength() : 0; }
 // ---- Single player Free-for-all player setup (docs/tag-team.md "Mode select, full-screen lobby, Free-for-all players"): P1 is the human (his fighters come from his party), P2..P4 are CPU
 // slots {on, main (0 = random), tag-in (0 = none), strength 1-9}. P2 = the enemy fighter of the Tournament screen's round 1 (forced to its main with dissidia_tagteam_ffa_enemy_char, always on),

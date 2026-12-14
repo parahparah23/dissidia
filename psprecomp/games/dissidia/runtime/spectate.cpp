@@ -1336,11 +1336,16 @@ static std::string delete_my_matches() {
     if (!k.have) return "nothing shared yet";
     return psp_spectate_cfg::http_delete_matches(base, psp_spectate_cfg::id_hex(k), psp_spectate_cfg::token_hex(k));
 }
+bool dissidia_tagteam_chase_hooked();   // tagteam.cpp: its wrapper of the chase start (FUN_08AB6348) is registered
 void dissidia_spectate_install(uint8_t* rdram) {
     g_ram = rdram; psp_spectate_cfg::set_delete_hook(delete_my_matches);
     if ((g_orig_bullet = dissidia_ovl_battle_lookup(0x08AD2AF4u))) psp_dispatch_register(0x08AD2AF4u, bullet_hook);
     if ((g_orig_banner = psp_dispatch_probe_lookup(0x08856D70u))) psp_dispatch_register(0x08856D70u, banner_hook);
-    if (!std::getenv("PSPRECOMP_SPECTATE_CHASE_HEURISTIC") && (g_orig_chase = dissidia_ovl_battle_lookup(0x08AB6348u))) { psp_dispatch_register(0x08AB6348u, chase_hook); g_chase_real = true; g_chase_compare = std::getenv("PSPRECOMP_SPECTATE_CHASE_COMPARE") != nullptr; }   // the game's own Chase start (the state heuristic stays as the fallback / PSPRECOMP_SPECTATE_CHASE_HEURISTIC=1)
+    // 13 Dec (user: "the Chase slow: Chasers only option does not work. everyone is still slowed"): this registration (4 Dec) came after tagteam.cpp's own wrapper of the chase start and replaced it, so
+    // tag team never saw a chase start (no "chasers only" step, no chase camera fixes). tagteam.cpp's wrapper already passes every start on (dissidia_spectate_chase_note): with it in place this
+    // one is not registered. PSPRECOMP_SPECTATE_CHASEHOOK_OLD=1: old (registered anyway).
+    if (!std::getenv("PSPRECOMP_SPECTATE_CHASE_HEURISTIC") && dissidia_tagteam_chase_hooked() && !std::getenv("PSPRECOMP_SPECTATE_CHASEHOOK_OLD")) { g_chase_real = true; g_chase_compare = std::getenv("PSPRECOMP_SPECTATE_CHASE_COMPARE") != nullptr; }
+    else if (!std::getenv("PSPRECOMP_SPECTATE_CHASE_HEURISTIC") && (g_orig_chase = dissidia_ovl_battle_lookup(0x08AB6348u))) { psp_dispatch_register(0x08AB6348u, chase_hook); g_chase_real = true; g_chase_compare = std::getenv("PSPRECOMP_SPECTATE_CHASE_COMPARE") != nullptr; }   // the game's own Chase start (the state heuristic stays as the fallback / PSPRECOMP_SPECTATE_CHASE_HEURISTIC=1)
     if (!std::getenv("PSPRECOMP_SPECTATE_NOBANTER")) {   // banter lines (the streamed intro / tag-in quotes)
         if ((g_orig_lload = dissidia_ovl_battle_lookup(0x08B0D7F4u))) psp_dispatch_register(0x08B0D7F4u, line_load_hook);
         if ((g_orig_lplay = dissidia_ovl_battle_lookup(0x08B0D938u))) psp_dispatch_register(0x08B0D938u, line_play_hook);
