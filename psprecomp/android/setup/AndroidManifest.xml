@@ -35,5 +35,11 @@
         <provider android:name="org.psprecomp.setup.ShareProvider" android:authorities="org.psprecomp.setup.logs" android:exported="false" android:grantUriPermissions="true" />
         <!-- the daily background check for updates (a notification only; see UpdateCheckService) -->
         <service android:name="org.psprecomp.setup.UpdateCheckService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
+        <!-- the app was updated: notify at once when the built game is now older -->
+        <receiver android:name="org.psprecomp.setup.UpdatedReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
