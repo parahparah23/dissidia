@@ -1522,7 +1522,7 @@ public class SetupActivity extends Activity {
                 JSONObject st = r.plan.optJSONObject(Math.min(step, r.plan.length() - 1));
                 double base = st == null ? 0 : st.optDouble("base"), w = st == null ? 1 : st.optDouble("weight", 1);
                 track.set(step, (float) ((f - base) / Math.max(0.0001, w)), false);
-                BuildService.update(SetupActivity.this, title, s + " · " + Math.round(f * 100) + "%", Math.round(f * 100));
+                BuildService.update(SetupActivity.this, title + " · " + Math.round(f * 100) + "%", s, Math.round(f * 100));
             }
 
             public void finished(boolean ok, String error, String note) {
@@ -1577,7 +1577,7 @@ public class SetupActivity extends Activity {
             st.remove("texture_file_name");
         }
         saveState();
-        if (!resumed) BuildService.finished(this, true, r.kind.equals("extras") ? "The extras are in place." : "Open the setup app and install the game.");
+        if (!resumed) BuildService.finished(this, true, r.kind.equals("extras") ? "The extras are in place." : "Tap to install");
         if (r.kind.equals("extras")) {
             extrasMode = false;
             backdrop.setMood(BackdropView.MOOD_GOLD);

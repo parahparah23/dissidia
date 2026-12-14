@@ -161,15 +161,14 @@ public class UpdateCheckService extends JobService {
         String key = null, title = null, text = null;
         if (cmpVersion(latest, have) > 0) {
             key = "app:" + latest;
-            title = "Setup app update available";
-            text = "Version " + latest + " is available (you have " + have + ")."
-                    + (!built.isEmpty() && !newFp.isEmpty() && !newFp.equals(built) ? " The game needs updating afterwards too (no disc needed)." : "");
+            title = "Update available: v" + latest;
+            text = "Tap to update" + (!built.isEmpty() && !newFp.isEmpty() && !newFp.equals(built) ? ", then update the game" : "");
         } else {
             String now = installedFingerprint(files);
             if (!built.isEmpty() && !now.isEmpty() && !now.equals(built)) {
                 key = "game:" + now;
                 title = "Game update available";
-                text = "Open Dissidia Recomp Setup and choose Update the game (no disc needed).";
+                text = "Tap to update (no disc needed)";
             }
         }
         if (key == null) return;
@@ -189,7 +188,7 @@ public class UpdateCheckService extends JobService {
         PendingIntent pi = PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(ctx, CHANNEL) : new Notification.Builder(ctx);
         b.setSmallIcon(ctx.getResources().getIdentifier("ic_stat_crystal", "drawable", ctx.getPackageName())).setContentTitle(title).setContentText(text)
-                .setStyle(new Notification.BigTextStyle().bigText(text)).setContentIntent(pi).setAutoCancel(true);
+                .setContentIntent(pi).setAutoCancel(true);
         nm.notify(JOB_ID, b.build());
         return true;
     }

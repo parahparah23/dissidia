@@ -160,7 +160,7 @@ final class BuildRunner {
                 final Listener l = listener;
                 if (l != null) ui.post(() -> { if (listener == l) l.finished(false, error, note); });
             }
-            if (listener == null) BuildService.finished(app, ok, ok ? "Open the setup app and install the game." : error);
+            if (listener == null) BuildService.finished(app, ok, ok ? "Tap to install" : error);
         }
     }
 
