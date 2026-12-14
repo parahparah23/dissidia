@@ -2539,8 +2539,22 @@ static uint32_t menu_pad_inner(uint32_t raw) {
     }
     if (dissidia_tagteam_result_active()) return raw;
     static std::atomic<int> hold{0};   // a button that closed a dialog stays down for a few polls: the screen under it must not see it
-    if (g_dlg_open.load(std::memory_order_relaxed)) { hold.store(12, std::memory_order_relaxed); return 0u; }
+    // 13 Dec (user: "offline: I did a FFA then went to 2v2 but it skipped the screenshotted screen where I can set cpu team mates"): the 12-poll hold below ends
+    // while a slow press is still down, and retail's screen then sees that Cross as a new press. Closing the single-player Battle Lobby with the setup screen's
+    // cursor on Enter Battle (where it opens) started the battle. Now the buttons that closed one of our dialogs stay hidden from retail until they are released
+    // (as the online lobby's g_swallow_close above). PSPRECOMP_TAGTEAM_DLGSWALLOW_OLD=1: only the 12 polls.
+    static uint32_t dlg_held = 0; static int64_t dlg_held_t = 0; static bool dlg_was = false;
+    static const bool dlg_swallow_old = std::getenv("PSPRECOMP_TAGTEAM_DLGSWALLOW_OLD") != nullptr;
+    const bool dlg_now = g_dlg_open.load(std::memory_order_relaxed);
+    if (dlg_was && !dlg_now && !dlg_swallow_old) { dlg_held = raw & (BTN_CIRCLE | BTN_CROSS); dlg_held_t = steady_ms(); }
+    dlg_was = dlg_now;
+    if (dlg_now) { hold.store(12, std::memory_order_relaxed); return 0u; }
     if (const int h = hold.load(std::memory_order_relaxed); h > 0) { hold.store(h - 1, std::memory_order_relaxed); return 0u; }
+    if (dlg_held) {
+        dlg_held &= raw;   // (a released button is let go for good)
+        if (dlg_held && steady_ms() - dlg_held_t < 3000) { static int64_t logged_t = 0; if (logged_t != dlg_held_t) { logged_t = dlg_held_t; std::fprintf(stderr, "[DLGSWALLOW] the press that closed a dialog is still down after the hold: hidden from the screen until released (%04X)\n", (unsigned)dlg_held); } raw &= ~dlg_held; }
+        else dlg_held = 0;
+    }
     if (int ic = g_inject_circle.load(std::memory_order_relaxed); ic > 0) { g_inj_why = "Circle for retail's setup screen (INJECT_OLD)"; g_inject_circle.store(ic - 1, std::memory_order_relaxed); raw = (ic >= 3 && ic <= 5) ? (raw | BTN_CIRCLE) : (raw & ~BTN_CIRCLE); }
     if (int il = g_inject_late.load(std::memory_order_relaxed); il > 0) { g_inj_why = "list confirm Cross after the Mode Select (INJECT_OLD)"; g_inject_late.store(il - 1, std::memory_order_relaxed); raw = (il >= 3 && il <= 5) ? (raw | BTN_CROSS) : (raw & ~BTN_CROSS); }
     return raw;
@@ -2554,7 +2568,17 @@ void dissidia_tagteam_inject_log(const char* who, uint32_t before, uint32_t afte
     if (added != last) { if (added) std::fprintf(stderr, "[INJECT] %s adds pad bits %04X to the player's pad (%04X -> %04X): %s\n", who, added, before, after, why ? why : "unknown"); last = added; }
 }
 void dissidia_tagteam_inject_why(const char* why) { g_inj_why = why; }
+// test aid PSPRECOMP_TAGTEAM_TEST_DLGSWALLOW=1 (regression check sp_dlg_swallow): on the first pad poll, run the real filter through a dialog closed by a Cross that stays
+// down for 20 polls, then a release and a new press; logs how many held polls reached the screen and whether the new press did ([DLGSWALLOW] self-test).
+void dlg_swallow_selftest() {
+    static bool done = false; if (done || !std::getenv("PSPRECOMP_TAGTEAM_TEST_DLGSWALLOW") || g_dlg_open.load()) return; done = true;
+    g_dlg_open = true; for (int i = 0; i < 3; i++) menu_pad_inner(BTN_CROSS);
+    g_dlg_open = false; int leaked = 0; for (int i = 0; i < 20; i++) if (menu_pad_inner(BTN_CROSS) & BTN_CROSS) leaked++;
+    menu_pad_inner(0u); const bool fresh = (menu_pad_inner(BTN_CROSS) & BTN_CROSS) != 0; menu_pad_inner(0u);
+    std::fprintf(stderr, "[DLGSWALLOW] self-test: the held Cross that closed a dialog reached the screen on %d of 20 polls; a new press after the release %s\n", leaked, fresh ? "passed" : "was blocked");
+}
 uint32_t dissidia_tagteam_menu_pad(uint32_t raw) {
+    dlg_swallow_selftest();
     g_inj_why = nullptr;
     const uint32_t out = menu_pad_inner(raw);
     dissidia_tagteam_inject_log("tag menu pad filter", raw, out, g_inj_why);

@@ -9368,6 +9368,39 @@ void teams_audit() {
         const bool tf = ok(t, 0x12D0) && std::find(f, f + n, t) != f + n;
         std::fprintf(stderr, "[TEAMSAUDIT] t=%.1fs %s %08X c%d P%d team %d hp %d -> target %08X (P%d team %d)%s%s\n", age / 60.0f, role_of(a), a, actor_char(a), ffa_team_player(a) + 1, fighter_team(a), hp_eff(a), t, tf ? ffa_team_player(t) + 1 : 0, tf ? fighter_team(t) : -1, tf && !foes(t, a) ? " ALLY-TARGETED" : "", pad_driven(a) ? " (human)" : ""); }
 }
+// CLKWATCH (13 Dec, desktop 2v2: "cloud of darkness on my team is going insane. teleporting and moving in fast forward": the partner's actor clock +0x3C8 stayed at 16.67
+// after a chain of chases, x17 speed). The actor clock is the product of 6 channels (+0x1250 + 4 * ch, FUN_08B34CB0(actor, ch, value)); ch0 = the chase (40 in its start,
+// 15 in slow motion, 1.0 at its end, also when it ends from state 4), ch1 = slows / hit stops (< 1), ch3 = 5.0 for ~1 s in some moves. Traced reversals (3 x 600 s CPU 2v2,
+// docs/rollback-qa.md F20) all put ch0 back, and 16.67 is no value the chase writes, so the writer is still unknown. No reset here (a reset would also cut retail's own
+// ch3 5.0): a clock above 1.5 for 3 s with no chase running is LOGGED with the 6 channels and the last writer of each ([CLKWATCH], always on, once per actor and battle).
+// The clock writers' hooks (clkw / clkch, below) feed g_clk_last; PSPRECOMP_TAGTEAM_CLKLOG=1 also prints every change ([CLKSET] / [CLKCH]).
+struct ClkLast { uint32_t ra = 0; float t = 0.f; float v = 0.f; };
+std::map<uint32_t, std::array<ClkLast, 7>> g_clk_last;   // actor -> per channel 0..5 (6 = a direct clock write) the last caller, time, value
+void clock_watch() {
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_CLKWATCH_OFF") != nullptr;
+    if (!g_bs || off) return;
+    static std::map<uint32_t, float> high_since; static std::set<std::pair<uint32_t, uint32_t>> told; static uint32_t gen = ~0u;
+    if (gen != g_battle_gen) { gen = g_battle_gen; high_since.clear(); g_clk_last.clear(); }
+    const bool chase = g_chase_ctl_now && ok(g_chase_ctl_now, 0x40) && rd(g_chase_ctl_now) != 0;
+    const float now = dissidia_battle_age() / 60.0f;
+    // test aid PSPRECOMP_TAGTEAM_TEST_CLKSTICK=<s> (regression check sp_clkwatch): at that battle second, retail's channel setter puts slot 1's ch5 at 16.67 and leaves it
+    if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_CLKSTICK"); e && g_ctx) { static uint32_t stuck_gen = ~0u; const uint32_t S = srd(g_bs + 60u);
+        if (stuck_gen != g_battle_gen && now >= static_cast<float>(std::atof(e)) && ok(S, 0x12D0)) if (FuncPtr fs = psp_dispatch_probe_lookup(0x08B34CB0u)) { stuck_gen = g_battle_gen;   /* (through dispatch, as retail calls it: the CLKWATCH hook sees it) */
+            const recomp_context sv = *g_ctx; g_ctx->r[4] = static_cast<int32_t>(S); g_ctx->r[5] = 5; g_ctx->f[12] = 16.67f; g_ctx->r[31] = 0x08800000; fs(g_ram, g_ctx); *g_ctx = sv;
+            std::fprintf(stderr, "[CLKWATCH] t=%.2fs test: slot 1 %08X ch5 -> 16.67 (TEST_CLKSTICK), clock %.3f\n", now, S, rdf(S + 0x3C8u)); } }
+    uint32_t f[8]; const int n = all_fighters(f);
+    for (int i = 0; i < n; i++) for (int k = 0; k < 2; k++) {
+        const uint32_t a = k ? (ok(f[i], 0x12D0) ? rd(f[i] + 0x1108u) : 0u) : f[i];
+        if (!ok(a, 0x12D0)) continue;
+        const float c = rdf(a + 0x3C8u);
+        if (chase || !(c > 1.5f && c < 1000.f)) { high_since.erase(a); continue; }
+        auto it = high_since.emplace(a, now).first;
+        if (now - it->second < 3.f || !told.insert({g_battle_gen, a}).second) continue;
+        std::string w; if (auto L = g_clk_last.find(a); L != g_clk_last.end()) for (int ch = 0; ch < 7; ch++) if (L->second[ch].ra) { char b2[96]; std::snprintf(b2, sizeof b2, " %s%d=%.3f by %08X at %.2fs", ch < 6 ? "ch" : "direct", ch < 6 ? ch : 0, L->second[ch].v, L->second[ch].ra, L->second[ch].t); w += b2; }
+        std::fprintf(stderr, "[CLKWATCH] t=%.2fs %s %08X (c%d): actor clock %.3f for %.1f s with no chase running, channels [%.3f %.3f %.3f %.3f %.3f %.3f]; last writers:%s\n", now, k ? "assist of" : role_of(a), a, actor_char(a), c, now - it->second,
+                     rdf(a + 0x1250u), rdf(a + 0x1254u), rdf(a + 0x1258u), rdf(a + 0x125Cu), rdf(a + 0x1260u), rdf(a + 0x1264u), w.empty() ? " none seen" : w.c_str());
+    }
+}
 // (rollback: the state of ko_oneround lives here so rollback.cpp can save / restore it with the frame: dissidia_tagteam_rb_host_save)
 int g_k1_since_dead = -1; uint32_t g_k1_prev_bs = 0; bool g_k1_handled[2] = {false, false}; uint8_t g_k1_lastStock[2] = {1, 1};
 uint32_t g_k1_fin_gen = 0xFFFFFFFFu; float g_k1_fin_since = 0.f; std::map<uint32_t, float> g_k1_kf_since, g_k1_mk_since; uint32_t g_k1_kf_gen = ~0u, g_k1_mk_gen = ~0u;
@@ -9375,6 +9408,7 @@ void ko_oneround() {
     teams_audit();
     ledger_step();   // the KO ledger (tally, jobs) sees every fall before it is handled
     ko_finish_fall();   // a match-ending KO: the loser falls during the finish (KOFINFALL)
+    clock_watch();   // a raised actor clock with no chase running: logged with its channels and writers (CLKWATCH)
     if (g_oneround && g_tagin && g_bs && g_nextra == 0 && !g_decided && !std::getenv("PSPRECOMP_TAGTEAM_NOEARLYFORFEIT") && !std::getenv("PSPRECOMP_TAGTEAM_NOFORFEITEND") && !psp_adhoc_in_session()) {
         // Forfeit before any extra stands (the opening banter / entrance pause: the partners are spawned only after it): the same decision as below, or retail went on to
         // the Tournament's next round ("proceed to next battle"). Only a fallen fighter with live HP in the finish phase (no lethal-hit mark), as below.
@@ -17989,6 +18023,34 @@ void mirrorlook_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_orig_mirrorlook(rdram, ctx);
 }
+// CLKWATCH (always on; PSPRECOMP_TAGTEAM_CLKWATCH_OFF=1: not hooked) + debug PSPRECOMP_TAGTEAM_CLKLOG=1: every retail writer of an actor clock (actor +0x3C8): FUN_08AB677C, FUN_08B34D24 (actor + parts), FUN_089F3FF8, FUN_089F40F4.
+// Logs a0's clock before -> after the call, the caller and the chase controller's state ([CLKSET])
+constexpr uint32_t kClkW[4] = {0x08AB677Cu, 0x08B34D24u, 0x089F3FF8u, 0x089F40F4u};
+FuncPtr g_orig_clkw[4] = {};
+template <int I> void clkw_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; const uint32_t a = static_cast<uint32_t>(ctx->r[4]), ra = static_cast<uint32_t>(ctx->r[31]);
+    const bool act = ok(a, 0x12D0); const float before = act ? rdf(a + 0x3C8u) : -1.f;
+    g_orig_clkw[I](rdram, ctx);
+    const float after = act ? rdf(a + 0x3C8u) : -1.f;
+    if (act && before != after && I == 0) g_clk_last[a][6] = {ra, dissidia_battle_age() / 60.0f, after};   // (FUN_08AB677C: a direct write; FUN_08B34D24 is the channel setter's own last step)
+    static const bool trace = std::getenv("PSPRECOMP_TAGTEAM_CLKLOG") != nullptr;
+    if (act && before != after && trace)
+        std::fprintf(stderr, "[CLKSET] t=%.2fs w%08X %s %08X (c%d) clock %.3f -> %.3f ra %08X chase ctl %08X state %u\n", dissidia_battle_age() / 60.0f, kClkW[I], role_of(a), a, actor_char(a),
+                     before, after, ra, g_chase_ctl_now, g_chase_ctl_now && ok(g_chase_ctl_now, 0x40) ? rd(g_chase_ctl_now) : 0u);
+}
+// FUN_08B34CB0(actor, channel 0..5, value): actor +0x1250 + 4*channel = value, clock = product of the 6 channels ([CLKCH])
+FuncPtr g_orig_clkch = nullptr;
+void clkch_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; const uint32_t a = static_cast<uint32_t>(ctx->r[4]), ch = static_cast<uint32_t>(ctx->r[5]), ra = static_cast<uint32_t>(ctx->r[31]); const float v = ctx->f[12];
+    const bool act = ok(a, 0x12D0); const float before = act && ch < 6 ? rdf(a + 0x1250u + 4 * ch) : -1.f;
+    g_orig_clkch(rdram, ctx);
+    if (!act || before == v) return;
+    if (ch < 6) g_clk_last[a][ch] = {ra, dissidia_battle_age() / 60.0f, v};
+    static const bool trace = std::getenv("PSPRECOMP_TAGTEAM_CLKLOG") != nullptr; if (!trace) return;
+    const uint32_t c = 0x09AEEFB0u;
+    std::fprintf(stderr, "[CLKCH] t=%.2fs %s %08X (c%d) ch%u %.3f -> %.3f clock %.3f [%.2f %.2f %.2f %.2f %.2f %.2f] ra %08X ctl state %u +28 %08X +32 %08X\n", dissidia_battle_age() / 60.0f, role_of(a), a, actor_char(a), ch, before, v,
+                 rdf(a + 0x3C8u), rdf(a + 0x1250u), rdf(a + 0x1254u), rdf(a + 0x1258u), rdf(a + 0x125Cu), rdf(a + 0x1260u), rdf(a + 0x1264u), ra, rd(c), rd(c + 28), rd(c + 32));
+}
 bool dissidia_tagteam_chase_hooked() { return g_orig_chase != nullptr; }   // spectate.cpp: tag team wraps the chase start (it passes every start on to the spectator)
 void dissidia_tagteam_install(uint8_t* rdram) {
     dissidia_ttnet_install(rdram);
@@ -18070,6 +18132,9 @@ void dissidia_tagteam_install(uint8_t* rdram) {
         if (!std::getenv("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hudref = fn(0x089DEDB0u); if (g_orig_hudref) psp_dispatch_register(0x089DEDB0u, hudref_hook); } }
     if (!g_orig_accui && !std::getenv("PSPRECOMP_TAGTEAM_NOACCUI")) { g_orig_accui = fn(0x089E1FD0u); if (g_orig_accui) psp_dispatch_register(0x089E1FD0u, accui_hook); }
     if (!g_orig_chase) { g_orig_chase = fn(0x08AB6348u); if (g_orig_chase) psp_dispatch_register(0x08AB6348u, chase_hook); }
+    if (!std::getenv("PSPRECOMP_TAGTEAM_CLKWATCH_OFF") && !g_orig_clkw[0]) { const FuncPtr h[4] = {clkw_hook<0>, clkw_hook<1>, clkw_hook<2>, clkw_hook<3>};
+        for (int i = 0; i < 4; ++i) if ((g_orig_clkw[i] = fn(kClkW[i]))) psp_dispatch_register(kClkW[i], h[i]); if (std::getenv("PSPRECOMP_TAGTEAM_CLKLOG")) std::fprintf(stderr, "[CLKSET] hooked %d writers\n", 4);
+        if ((g_orig_clkch = fn(0x08B34CB0u))) psp_dispatch_register(0x08B34CB0u, clkch_hook); }
     if (std::getenv("PSPRECOMP_TAGTEAM_EXBFXLOG") && !g_orig_partc) { g_orig_partc = fn(0x0887D868u); if (g_orig_partc) psp_dispatch_register(0x0887D868u, partc_dbg_hook); }
     if (std::getenv("PSPRECOMP_TAGTEAM_EXBBGLOG") && !g_orig_bgstep) { g_orig_bgstep = fn(0x08A3624Cu); if (g_orig_bgstep) psp_dispatch_register(0x08A3624Cu, bgstep_dbg_hook); }
     if (const char* w = std::getenv("PSPRECOMP_TAGTEAM_EXBFN"); w && !g_exbfn_addr[0]) { static const FuncPtr hk[4] = {exbfn_dbg_hook<0>, exbfn_dbg_hook<1>, exbfn_dbg_hook<2>, exbfn_dbg_hook<3>}; int k = 0;

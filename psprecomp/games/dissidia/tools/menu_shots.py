@@ -2,7 +2,7 @@
 """qol-menus screenshots: settings pages (PSPRECOMP_TEST_OPEN_PAGE) or the start menu with a chosen save.
   menu_shots.py settings PAGE OUT.png            e.g. mods / modsinst / netadv / ctrl / ctrladv / gfx / gfxadv
   menu_shots.py start OUTDIR [--ms0 DIR]        title -> load save -> Battle Mode list, screenshots
-      --nav down,up,...   a shot after each key;  --tag N  N downs, Cross (Mode Select), back, Training;  --comm  Communications > Tag Team Battle screens
+      --nav down,up,...   a shot after each key (key@MS: held MS ms);  --tag N  N downs, Cross (Mode Select), back, Training;  --comm  Communications > Tag Team Battle screens
   Needs a work folder (MENU_WORK, default ~/dissidia/work_qol_menus) and BT_GPU=1 / BT_WINDOW=960x544 (window shots show the game layer rows and the settings screens).
   --ms0 with a save that has Labyrinth locked: see docs/tag-team.md "Always reachable". Tests never use cloud.ini (battle_test.Game drops it from the ms0 copy).
 """
@@ -81,7 +81,11 @@ def main():
             save_shot(g, outd + '/battle_list.png', True)
             if '--nav' in sys.argv:   # walk the list with the given keys, a shot after each
                 for i, k in enumerate(sys.argv[sys.argv.index('--nav') + 1].split(',')):
-                    g.step(k, wait=0.5); save_shot(g, outd + '/nav_%02d_%s.png' % (i, k), True)
+                    if '@' in k:   # key@MS: held that long (a slow press: the 13 Dec lobby-close swallow check)
+                        kn, ms = k.split('@'); g.press(kn, ms=int(ms)); time.sleep(0.12); g.settle(quiet=0.5)
+                    else:
+                        g.step(k, wait=0.5)
+                    save_shot(g, outd + '/nav_%02d_%s.png' % (i, k.replace('@', '_')), True)
             elif '--tag' in sys.argv:   # the Tag Team Battle row (index 3 on a list without Labyrinth, 4 with it): Mode Select, back, then Training
                 idx = int(sys.argv[sys.argv.index('--tag') + 1])
                 for i in range(idx): g.step('down', wait=0.5)

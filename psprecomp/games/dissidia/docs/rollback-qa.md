@@ -1088,3 +1088,52 @@ So the desktop sent "levels 1" for both rows. `adj_level_of` took that as the ad
 - "in offline FFA menu, the cursor starts at P2": the players screen opens on P1 (`ffa_first_slot`, log `[FFACUR]`). Opt-out `PSPRECOMP_TAGTEAM_FFACUR_OLD=1`. Seen with menu_shots.py (title, Battle Mode, Tag Team Battle, Free-for-all): cursor on P1 MAIN. No automated check (the regression rigs skip the players screen).
 - "a lot of features from online FFA menu that isnt in the offline one": compared (read-only survey). Offline already has jobs, per-slot strength, teams, Random and Off. Added: P1's level after the main / tag-in names like the online screen (opt-out `PSPRECOMP_TAGTEAM_FFASPLV_OLD=1`). Online-only by nature: READY / host, player names, loading screens.
 - "why do the enemies have so many tag-ins? FFA should only have 2 fighters total per player": the desktop logs (two matches) show each CPU player with its main and one tag-in (P2 Laguna, P3 Tidus, P4 Garland; earlier Cloud, Vaan, Tidus), 2 fighters per player. Not reproduced; asked the user which fighters they saw.
+
+### 13 Dec: F20 (open, detector in), a team mate moves in fast forward after a chain of chases (desktop, offline 2v2)
+
+**Symptom.** User: "look at battle state right now, for some reason cloud of darkness on my team is going insane. teleporting and moving in fast forward". Live read over the
+debug socket: the partner extra's actor clock (+0x3C8) at 16.67, everyone else 1.0, no chase running. Before it: six chases slotC <-> extraP at 339-348 s, several started while
+one was running (reversals), the last one ended from state 4.
+
+**Clock model (traced 13 Dec).** Actor step = actor clock x global step (0x089D5EAC). The clock is the product of 6 channels at +0x1250 + 4 * ch; FUN_08B34CB0(actor, ch, value)
+sets one and recomputes the clock (through FUN_08B34D24, which also sets the actor's parts at +0xD64). FUN_08AB677C, FUN_089F3FF8 and FUN_089F40F4 also write +0x3C8. All of
+them are reached only through dispatch (function pointers), so a `psp_dispatch_register` wrapper sees every write. Channels seen in CPU battles:
+
+| channel | caller (ra) | value | when |
+|---|---|---|---|
+| ch0 chase | 08AB5CF0 | 40 | chase state 2 (start) |
+| ch0 | 08AB5F08 / 08AB5F50 | 1, then 15 | state 4 (slow motion) |
+| ch0 | 08AB604C / 08AB61FC | 1 | end from state 5 / 7 |
+| ch0 | 08AB5868 | 1 | the chase ends from state 4 |
+| ch1 slows | 08A3FEEC / 08A3FF08 | 0..0.6, then 1 | hit stops, slows |
+| ch3 | 08B042C8, 08B03104/14 / 08B023F8, 08B024C4/D4 | 5, then 1 | ~1.1 s in some moves (fighter and assist) |
+
+**What was ruled out.** `tools/clock_trace.py 2v2 --runs 3 --seconds 600 --fps 120` (the same pair as the desktop: slotC c31 vs extraP c15): 37 chases, 13 reversals (a start
+while one runs, also slotC <-> extraP), 3 ends from state 4: every chaser's ch0 went back to 1.0. Our chase start wrapper (`chase_hook`) does not touch the controller (+28 / +32
+are retail's). 16.67 is no value the chase writes (40 / 15), so the writer of the desktop case is not the chase controller's normal path. Still unknown.
+
+**First patch withdrawn.** A reset of any clock above 1.5 with no chase running (`chase_clock_fix`, uncommitted) was a symptom patch (user: "that feels like a symptom patch.
+maybe our implementation is the problem") and also wrong: it cut retail's own ch3 5.0 short. Removed.
+
+**In now: CLKWATCH (always on, log only).** The 4 clock writers and the channel setter are wrapped (`clkw_hook`, `clkch_hook`) and remember the last caller / time / value of each
+channel per actor. A clock above 1.5 for 3 s with no chase running logs once per actor and battle: `[CLKWATCH] t=... actor clock X for N s with no chase running, channels [...];
+last writers: chN=V by RA at T`. The next time it happens on a device, its log names the caller. Opt-out `PSPRECOMP_TAGTEAM_CLKWATCH_OFF=1` (no hooks, no detector).
+`PSPRECOMP_TAGTEAM_CLKLOG=1` also prints every change (`[CLKCH]`, `[CLKSET]`); `clock_trace.py --report LOG` summarises a log. Test aid `PSPRECOMP_TAGTEAM_TEST_CLKSTICK=<s>`:
+retail's setter (through dispatch) leaves slot 1's ch5 at 16.67. Check `sp_clkwatch` (baseline).
+
+**Harness gotcha.** A `fast_start.py` rerun into an out dir that a killed run left behind can fail with "Connection refused" (the game never comes up and the old log stays);
+use a fresh out dir (`clock_trace.py` always does).
+
+### 13 Dec: F21 (fixed), offline FFA then 2v2: the CPU team setup screen was skipped (desktop)
+
+**Symptom.** User: "offline: I did a FFA then went to 2v2 but it skipped the screenshotted screen where I can set cpu team mates. I had to forefit then go back to it" (the Quick
+Battle Party setup screen with the CPU STR rows and Enter Battle).
+
+**Cause.** Not the FFA. The single player Battle Lobby is drawn over retail's setup screen, whose cursor opens on Enter Battle (row 5). After any of our dialogs closes, the pad
+filter hid the pad for 12 polls only (~0.2 s). A Cross held longer than that reached the screen as a new press: in the desktop log the lobby closed ("lobby closed by a press 4000")
+and the setup screen went straight from state 2 to 5 (Enter Battle) with the cursor on row 5. On the second try (a quick tap) the screen stayed in state 2. The online lobby already
+had a release-based swallow (`g_swallow_close`, 7 Dec), single player did not.
+
+**Fix.** The buttons (Cross / Circle) down at the poll a dialog closes stay hidden from retail until released (3 s cap), after the 12-poll hold; log `[DLGSWALLOW]`. Opt-out
+`PSPRECOMP_TAGTEAM_DLGSWALLOW_OLD=1`. Check `sp_dlg_swallow` (baseline): runtime self-test `PSPRECOMP_TAGTEAM_TEST_DLGSWALLOW=1` through the real filter. Fix: the held
+Cross reaches the screen on 0 of 20 polls, a new press passes; old: 8 of 20.
