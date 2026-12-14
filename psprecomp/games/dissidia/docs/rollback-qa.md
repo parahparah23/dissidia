@@ -1347,3 +1347,21 @@ work_rel1211 (1 m 46 s) mine FAILs too (gg_rebuilt: extras from frame 1256). The
 identical, so the earlier 7 PASSes ran on a stale incremental object: an older version of some file is "good". Lesson: after a fast-forward over other
 sessions' commits, touch the runtime sources before trusting an incremental build for an intermittent check.
 Next: `git bisect` 32011877 (the check was added, 11 Dec) .. HEAD with tools/bisect_gg.sh (build, then the check twice in parallel; a FAIL = bad).
+
+### #233 update 4 (14 Dec): bisect + first findings (next session: start here)
+
+- **Bisect** (tools/bisect_gg.sh, log ~/dissidia/rbqa1211/bisect/): first bad = c2f2ab42 (12 Dec), but that commit only made the NETSYNC extras hash
+  include the body root (+0x110..+0x118). It is when the split became VISIBLE, not its cause. With PSPRECOMP_NETSYNC_XBODY_OLD=1 on HEAD it still fails
+  (ggxb1: battle_clock from frame 670, 1 of 2 runs). So the bug is older than the check, or the check never ran clean.
+- **Resyncs at 433 / 553 are normal** in this test (they happen in passing runs too).
+- **The real split (rbcheck_ggsnap_1, snapshots in ~/dissidia/rbcheck_ggsnap_1/snap, diff in ~/dissidia/rbqa1211/fr1214/ggsnap_diff.txt):**
+  frame 760 battle_clock A 708.0 (stopped) vs B 710.0: A paused. At about frame 757 A (the copy that gets the forced wrong guesses, MISPREDICT_ONE) breaks
+  extra char 20 (`[TAGTEAM] t=25.23s extraP broken (BRV 0)`, `[BRKEVT] ... BRV 162 -> 0 handler state 99 -> 3`, re-run in many passes), while B has the same
+  fighter at BRV 0 only at 25.97 s without a break (`BRV0 ... handler state 0 -> 0`). The break's pause stops A's clock.
+- **Earliest divergence in RAM:** frame 735 `09D6C300 +00 09E05BA0/09E05C00` and frame 756 `089D2980.. +0C/+2C 09E05F20/09E05F80`, both 0x60 apart:
+  **one copy made one more (or one less) 0x60-byte heap allocation around frames 733-735**, so later objects sit at other addresses. Also flags at
+  09C90D40..09C92680 (+04/+24/+34, 0/1) part from frame 733. Suspects: an allocation made in a played pass that the re-simulation does not undo or repeat
+  (effect / sound / hit-reaction objects), i.e. a heap write outside the rollback's restore. Next: find the allocator that owns 0x09E05xxx (TRACEW or a
+  write watch on 09D6C300 from frame 725 on copy A, `PSPRECOMP_TTRB_WATCH`), and see what allocated the 0x60 block on one copy only.
+- Checked and NOT the cause: the break-rule globals (g_xbroken, g_xbrv_last, g_xbreak_t0, g_xbreak_show, g_xbrk_mark_t, g_sbrv_last), the hit table
+  (g_hits, g_nhits, g_hframe): all in the rollback host save. g_xstep_att / g_xstep_vic / g_react_att are not saved but only live inside one step.
