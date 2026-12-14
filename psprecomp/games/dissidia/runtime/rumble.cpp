@@ -39,7 +39,7 @@ using S = PspRumbleStep;
 const char* g_why = ""; char g_vals[96] = "";
 template <size_t N> void play(const S (&p)[N], float prio) {
     static const bool lg = [] { const char* e = std::getenv("PSPRECOMP_RUMBLE_LOG"); return e && *e && *e != '0'; }();
-    if (lg) std::fprintf(stderr, "[RUMBLE] event %s (priority %.2f, %zu steps) %s\n", g_why, static_cast<double>(prio), N, g_vals);
+    if (lg) std::fprintf(stderr, "[RUMBLE] t=%u ms event %s (priority %.2f, %zu steps) %s\n", static_cast<unsigned>(SDL_GetTicks()), g_why, static_cast<double>(prio), N, g_vals);
     psp_rumble_pattern(p, static_cast<int>(N), prio);
 }
 }  // namespace

@@ -104,7 +104,7 @@ void play_step(const PspRumbleStep& r) {
         if (r.low <= 0.f && r.high <= 0.f) { device_stop(); done = true; }
         else done = device_vibrate(std::max(r.low, r.high) * k, r.ms + 20);
     }
-    if (g_log) std::fprintf(stderr, "[RUMBLE] low %.2f high %.2f %d ms x%.2f -> %s\n", r.low, r.high, r.ms, k, done ? "played" : "no vibration device");
+    if (g_log) std::fprintf(stderr, "[RUMBLE] t=%u ms low %.2f high %.2f %d ms x%.2f -> %s\n", static_cast<unsigned>(SDL_GetTicks()), r.low, r.high, r.ms, k, done ? "played" : "no vibration device");
 }
 }  // namespace
 
