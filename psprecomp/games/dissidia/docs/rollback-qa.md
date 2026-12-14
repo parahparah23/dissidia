@@ -1339,3 +1339,11 @@ extraP handler state 2 -> 0 at 33.30 s, then the extras hash at 1002). The break
 g_xbrk_mark_t, g_sbrv_last) is all in the rollback host save, so that is not it. Still to find out: what differs between the two builds/work dirs
 (generated code from a fresh pipeline vs the old output/, or the save in ms0). Next: snapshots from a failing run on work_rel0137
 (`--env PSPRECOMP_TTRB_SNAP=1 --env PSPRECOMP_TTRB_SNAP_DIR=<out>/snap`, asked of the Merge PRs session), then tools/ttsnap_diff.py <run dir>.
+
+### #233 update 3 (14 Dec): it reproduces here too; my passes came from a stale object
+
+Their binary in a scratch work dir with my files (~/dissidia/rbqa1211/w0137) FAILs; and after touching every runtime / game-module source and rebuilding
+work_rel1211 (1 m 46 s) mine FAILs too (gg_rebuilt: extras from frame 1256). The two source trees and the generated code (output/, overlays/) are
+identical, so the earlier 7 PASSes ran on a stale incremental object: an older version of some file is "good". Lesson: after a fast-forward over other
+sessions' commits, touch the runtime sources before trusting an incremental build for an intermittent check.
+Next: `git bisect` 32011877 (the check was added, 11 Dec) .. HEAD with tools/bisect_gg.sh (build, then the check twice in parallel; a FAIL = bad).
