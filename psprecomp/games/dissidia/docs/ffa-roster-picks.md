@@ -55,3 +55,14 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
 ## Work log
 
 - 14 Dec: design written; mapping of the pick path (see "Why"); planned-rows attempt reverted (rollback-qa.md "#231 step 2a").
+- 14 Dec, step 2a again (FFAROW, opt-out `PSPRECOMP_TAGTEAM_FFAROW_OLD=1`):
+  - The "gap" failure was OUR reader: `gb_read_regs` read `GB_REGS` and stopped at the first empty word, so a row above an empty row 0 was never the picker's.
+    Online FFA now reads its column from the row table itself (all five rows, empty = char 0; `ffarow_on()`, tagteam.cpp).
+  - Pick rows planned by SEAT (tagteam_menu.cpp, the ffao pick code, `[FFAROW]` log): member k of a party (k = his seat index among the same-parity seats)
+    takes row k for his MAIN; a TAG-IN the first free row from m (= humans of that parity) up. Seat, not the party beacons: those lag (first try: C counted
+    himself "member 0 of 1" and asked for row 0 too).
+  - Effect: the party's row 0 / slot fighter is always the first seat's main, whoever picks first (before: the first picker's). mp_ffa_stage_row expects the
+    old layout (C picks first and drives slot 0), so it now runs with FFAROW_OLD to keep stage_index under test.
+  - New check `mp_ffa_concurrent_picks` (3 copies, `mp_menus.py --concurrent`): the party mates' first MAIN rows differ; fails with FFAROW_OLD.
+  - Still open in this step: concurrent TAG-IN asks can still collide (refused, asked again).
+  - Test run in progress: ~/dissidia/rbqa1211/ffarow3 (concurrent, stage_row, group_picks, dup_pick, ttdrv_roster, own_tagin, onlook) and ffarow3_old.

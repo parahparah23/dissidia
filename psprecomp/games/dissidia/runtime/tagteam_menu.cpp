@@ -2419,10 +2419,26 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
             }
             else if (human && rows[id].local && list) {
                 int row = g_ffao_fld == 1 ? rows[id].main_row : g_ffao_fld == 3 ? rows[id].tag_row : -2;
-                if (row == -1) row = rows[id].nrows;   // the next free row of his party's column
-                if (row == -1 && !std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") && (rows[id].party == 0 || rows[id].party == 1)) {   // 9 Dec: the first row nobody holds in the retail table itself (the lobby roster's count lags by a beacon: two members asked for the same row, one was refused)
-                    for (int r = 0; r < 5; r++) { const uint32_t e = 0x09B6E056u + 58u * uint32_t(rows[id].party) + 6u * uint32_t(r); if (static_cast<int8_t>(g_ram[e & 0x07FFFFFFu]) < 0) { row = r; break; } }
+                // 14 Dec (#231 step 2a, FFAROW; docs/ffa-roster-picks.md): the row of a first pick is planned from our roster, not raced for. Member k of a party column (seat order,
+                // the same on every machine) takes row k for his MAIN (every human needs a main before Enter Battle, so rows 0..m-1 are all filled by then: no gap reaches retail);
+                // a TAG-IN takes the first row from m up that nobody holds in the row table. The column is read from the row table with gaps (gb_read_regs), so a planned row
+                // above an empty one is still his. Before: the next free row by the roster's count (it lags a beacon): two party mates picking at once both asked for row 0 and
+                // one was refused (mp_menus --concurrent); the 9 Dec table search below never ran (row was no longer -1). PSPRECOMP_TAGTEAM_FFAROW_OLD=1: old.
+                static const bool rowold = std::getenv("PSPRECOMP_TAGTEAM_FFAROW_OLD") != nullptr || std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") != nullptr;
+                const int pty = rows[id].party;
+                auto row_free = [&](int r) { const uint32_t e = 0x09B6E056u + 58u * uint32_t(pty) + 6u * uint32_t(r); return static_cast<int8_t>(g_ram[e & 0x07FFFFFFu]) < 0; };
+                if (row == -1 && !rowold && (pty == 0 || pty == 1)) {
+                    // k / m by SEAT (the humans' rows are in seat order from the first frame; the party join is the seat's parity, ps_screen_hook), not by the members' party
+                    // beacons: those lag (C counted himself "member 0 of 1" before A's party arrived and asked for row 0 too)
+                    int k = 0, m = 0, hs = 0, me = -1; for (int j = 0; j < n; j++) if (rows[j].kind == 0) { if (j == id) me = hs; hs++; }
+                    if (me >= 0) for (int q = 0; q < hs; q++) if ((q & 1) == (me & 1)) { if (q < me) k++; m++; }
+                    if (g_ffao_fld == 1 && k < 5) row = k;
+                    else if (g_ffao_fld == 3) { for (int r = m; r < 5; r++) if (row_free(r)) { row = r; break; } }
+                    std::fprintf(stderr, "[FFAROW] %s of party %d member %d of %d: planned row %d\n", g_ffao_fld == 1 ? "MAIN" : "TAG-IN", pty, k, m, row);
                 }
+                if (row == -1 && rowold) row = rows[id].nrows;   // the next free row of his party's column (old)
+                if (row == -1 && !std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") && (pty == 0 || pty == 1)) { for (int r = 0; r < 5; r++) if (row_free(r)) { row = r; break; } }   // 9 Dec: the first row nobody holds
+                if (row == -1) row = rows[id].nrows;
                 if (g_ffao_fld == 3 && !rows[id].main) row = -2;
                 if (row >= 0 && row < 5) { g_ffao_pick_req.store(row); std::fprintf(stderr, "[ONLINEMS] free-for-all: %s -> the game's Player Select on row %d\n", g_ffao_fld == 1 ? "MAIN" : "TAG-IN", row); }
             }
