@@ -1221,6 +1221,8 @@ A second bug showed up after that: the cycle's wrap wrote every slot fighter tha
 cycle stuck on one opponent. An extra now gets `slot_enemy` (the first slot foe). Opt-out for both `PSPRECOMP_TAGTEAM_EXTRAL_OLD=1`.
 
 **Checks.** `mp_extra_lock_ffa` (mp_menus ffa n3, C picks first so the host drives an extra) and `mp_extra_lock_2v2` (mp_fast team2 n3). L is pressed 5 times on the
-copy that drives the extra. They pass when every copy sees that extra's lock change on at least 4 presses and no copy logs a mismatch.
+copy that drives the extra. They pass when every copy sees that extra's lock change on at least 4 presses and no copy logs a mismatch. Only the FFA check fails
+with EXTRAL_OLD (copy A: 0 changes). The 2v2 one passes with it too: in that run the 2v2 partner's override was cleared by other code before the presses
+(`[LOCKCHG] ... override X->00000000` at 19.5 s), so it is a guard only. The user's 2v2 report is not reproduced by it.
 
 Still open (documented limit): the HUD and the local-player marks (bs+84, +0x5B0 bit 4) follow the retail seat, not the extra (fix with #231/#232).

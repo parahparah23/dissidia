@@ -2196,7 +2196,8 @@ def _mp_extra_lock(a, out, mode):
     override look target of its CPU set-up (+252); retail's character handler calls the L toggle only while +252 is 0, so the extra's L did nothing. Then the
     cycle's wrap put the last slot fighter back as its foe (FFA: stuck on one opponent). 3 copies via mp_menus --mode ffa --n 3 --tag / mp_fast --mode team2 --n 3, L pressed 5
     times on the copy that drives an extra (`[TTLOCK] view: chase camera on the extra this machine drives X`). Passes when every copy sees that extra's lock
-    change on at least 4 presses (`[LOCKCHG] ... X: lock A->B`, A != B, one per press) and no copy logs a mismatch. PSPRECOMP_TAGTEAM_EXTRAL_OLD=1 (--env) makes it fail."""
+    change on at least 4 presses (`[LOCKCHG] ... X: lock A->B`, A != B, one per press) and no copy logs a mismatch. PSPRECOMP_TAGTEAM_EXTRAL_OLD=1 (--env) makes the
+    FFA variant fail; the 2v2 variant passes with it too (the partner's override was cleared by other code first): a guard only."""
     import socket
     v = Verdict()
     lock = mp_slot()
