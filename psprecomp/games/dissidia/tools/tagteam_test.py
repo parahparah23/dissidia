@@ -259,6 +259,60 @@ def check_ffa_ko(a, out):
     return v.ok, v.lines
 
 
+def check_ffa_ko_hud(a, out):
+    """F15 (13 Dec): FFA single player, the human is KO'd by a real lethal hit (TEST_KILLHUMAN: 50 HP through the damage word, the others at 9000 BRV). Under the kill camera's slow motion
+    the red damage ghost of his HP bar drains at the normal pace (it stood at the old HP for the whole kill camera: user "the hud not have the hp bar all the way down"), and the
+    killer's BRV panel loses the lethal hit's spend at once instead of the [PANELFIX] reconcile 2.5 s later; a big panel switching fighter starts no red ghost. Reads the
+    PSPRECOMP_TAGTEAM_KOHUDDBG trace. PSPRECOMP_TAGTEAM_KOHUD_OLD=1 or PSPRECOMP_TAGTEAM_PANELSWITCH_GHOST_OLD=1 (--env) makes it fail."""
+    v = Verdict()
+    secs = 44
+    for attempt in (1, 2):
+        d = os.path.join(out, 'run%d' % attempt)
+        lines = log_lines(fast_wait([fast_run(a, d, 'ffa4', ['PSPRECOMP_TAGTEAM_TEST_KILLHUMAN=3', 'PSPRECOMP_TAGTEAM_KOHUDDBG=1'] + a.env_extra, secs)])[0])
+        ko, kl = first_t(lines, r'\[KOEVT\] t=([\d.]+)s LETHAL HP hit: victim slotH ')
+        if ko is not None:
+            break
+        v.note('attempt %d: no lethal hit on the human within %d s (the foes are CPUs: timing varies); %s' % (attempt, secs, 'retrying with more time' if attempt == 1 else 'giving up'))
+        secs = int(secs * 1.6)
+    if not v.check(ko is not None, 'the human was KO\'d by a lethal hit ([KOEVT] LETHAL HP hit: victim slotH)'):
+        return v.ok, v.lines
+    m = re.search(r' by (\S+) ([0-9A-F]{8}) ', kl)
+    killer = '%s %s' % (m.group(1), m.group(2)) if m else '?'
+    # the side 0 panel's ghost (w: +0x1C on, +0x24 HP shown, +0x28 timer) in the trace that follows this hit (+N = age units after it)
+    i0 = lines.index(kl)
+    ghost = []
+    for l in lines[i0:]:
+        if l.startswith('[KOEVT]') and l is not kl and 'LETHAL' in l:
+            break
+        mm = re.match(r'\[KOHUDBAR\] \+(\d+) \| side 0 hp (-?\d+).*? w:((?: [0-9A-F]{8}){13})', l)
+        if mm:
+            w = mm.group(3).split()
+            ghost.append((int(mm.group(1)), w[7] == '00000001'))
+    off = [n for n, on in ghost if not on and n > 0]
+    slow = any(re.search(r'\[KOHUDDBG\] \+\d+ .*slow 0\.0[0-9]', l) for l in lines[i0:i0 + 4000])
+    v.note('kill camera slow motion seen: %s; side 0 ghost samples %d, first off at +%s' % (slow, len(ghost), off[0] if off else '-'))
+    v.check(len(ghost) >= 5 and any(on for _, on in ghost[:3]), 'the human\'s HP bar shows a damage ghost right after the hit (%d samples)' % len(ghost))
+    v.check(bool(off) and off[0] <= 90, 'the ghost has drained within 90 age units of the hit, under the slow motion (first off at +%s; the old HUD kept it for the whole kill camera, ~300+)' % (off[0] if off else 'never'))
+    late = [l for l in lines if re.search(r'\[PANELFIX\] t=([\d.]+)s side \d \(' + re.escape(killer) + r'\)', l) and ko <= float(re.search(r't=([\d.]+)s', l).group(1)) <= ko + 4.0]
+    fixed = [l for l in lines if re.search(r'\[KOPANEL\] t=([\d.]+)s side \d \(' + re.escape(killer) + r'\)', l) and ko <= float(re.search(r't=([\d.]+)s', l).group(1)) <= ko + 1.0]
+    v.note('killer %s: %d [KOPANEL] within 1 s, %d [PANELFIX] within 4 s' % (killer, len(fixed), len(late)))
+    v.check(not late, 'the killer\'s BRV panel does not wait for the 2.5 s [PANELFIX] reconcile after his lethal hit (%d fixes)' % len(late))
+    # (13 Dec, user: "switching targets shows the red part of the bar for the diff of hp of the new target") a big panel changing fighter starts no damage ghost
+    hits = set()
+    for l in lines:
+        mh = re.match(r'\[HPDMG\] t=[\d.]+s .*\(HP (\d+) -> (\d+) of', l)
+        if mh:
+            hits.add((int(mh.group(1)), int(mh.group(2))))
+    sw = []
+    for l in lines:
+        mg = re.match(r'\[GHOSTSTART\] t=[\d.]+s side \d from HP (\d+) to (-?\d+) after a switch', l)
+        if mg and (int(mg.group(1)), max(0, int(mg.group(2)))) not in hits:   # (a real hit landing just after the switch is a real ghost)
+            sw.append(l)
+    v.note('%d panel switches reset ([PANELGHOST]), %d ghosts started right after a switch' % (len([l for l in lines if l.startswith('[PANELGHOST]')]), len(sw)))
+    v.check(not sw, 'no red damage ghost starts when a big panel switches fighter (%s)' % (sw[0].strip() if sw else 'none'))
+    return v.ok, v.lines
+
+
 def check_ffa_tagin(a, out):
     """FFA single player, the human's own tag-in: sped up only when nobody else on the stage has anyone to fight (case A: the two other CPUs out for good), the normal 20 s delay while
     others fight each other (case B). KOLIST puts the human's HP at 0 (fall + tag-in booking at a known second)."""
@@ -2172,7 +2226,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'sp_brkstop_dead': check_sp_brkstop_dead, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_orb_billboard': check_mp_rb_orb_billboard, 'mp_rb_fx_block': check_mp_rb_fx_block, 'mp_rb_ts_lead': check_mp_rb_ts_lead, 'mp_rb_ts_start': check_mp_rb_ts_start, 'mp_rb_hpb_frame': check_mp_rb_hpb_frame, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'mp_rb_loadresim_tt': check_mp_rb_loadresim_tt, 'mp_rb_loadresim_l30': check_mp_rb_loadresim_l30, 'mp_rb_resync_camshown': check_mp_rb_resync_camshown, 'mp_rb_event_delay': check_mp_rb_event_delay, 'mp_rb_stale_barrier': check_mp_rb_stale_barrier, 'mp_adjtbl_ignored': check_mp_adjtbl_ignored, 'mp_rb_peer_left_ko': check_mp_rb_peer_left_ko, 'mp_rb_lockhold_journal': check_mp_rb_lockhold_journal, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage, 'malloc_threshold': check_malloc_threshold, 'ge_stale': check_ge_stale}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_ko_hud': check_ffa_ko_hud, 'sp_ffa_tagin': check_ffa_tagin, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'sp_brkstop_dead': check_sp_brkstop_dead, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_orb_billboard': check_mp_rb_orb_billboard, 'mp_rb_fx_block': check_mp_rb_fx_block, 'mp_rb_ts_lead': check_mp_rb_ts_lead, 'mp_rb_ts_start': check_mp_rb_ts_start, 'mp_rb_hpb_frame': check_mp_rb_hpb_frame, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'mp_rb_loadresim_tt': check_mp_rb_loadresim_tt, 'mp_rb_loadresim_l30': check_mp_rb_loadresim_l30, 'mp_rb_resync_camshown': check_mp_rb_resync_camshown, 'mp_rb_event_delay': check_mp_rb_event_delay, 'mp_rb_stale_barrier': check_mp_rb_stale_barrier, 'mp_adjtbl_ignored': check_mp_adjtbl_ignored, 'mp_rb_peer_left_ko': check_mp_rb_peer_left_ko, 'mp_rb_lockhold_journal': check_mp_rb_lockhold_journal, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage, 'malloc_threshold': check_malloc_threshold, 'ge_stale': check_ge_stale}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -2229,7 +2283,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'sp_brkstop_dead', 'ge_garbage', 'malloc_threshold', 'ge_stale'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_orb_billboard', 'mp_rb_fx_block', 'mp_rb_ts_lead', 'mp_rb_ts_start', 'mp_rb_hpb_frame', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_intro_replay', 'mp_rb_finish_ph4', 'mp_rb_loadresim_tt', 'mp_rb_loadresim_l30', 'mp_rb_resync_camshown', 'mp_rb_event_delay', 'mp_rb_stale_barrier', 'mp_adjtbl_ignored', 'mp_rb_peer_left_ko', 'mp_rb_lockhold_journal']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'sp_ffa_ko_hud', 'sp_brkstop_dead', 'ge_garbage', 'malloc_threshold', 'ge_stale'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_own_tagin', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_orb_billboard', 'mp_rb_fx_block', 'mp_rb_ts_lead', 'mp_rb_ts_start', 'mp_rb_hpb_frame', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_intro_replay', 'mp_rb_finish_ph4', 'mp_rb_loadresim_tt', 'mp_rb_loadresim_l30', 'mp_rb_resync_camshown', 'mp_rb_event_delay', 'mp_rb_stale_barrier', 'mp_adjtbl_ignored', 'mp_rb_peer_left_ko', 'mp_rb_lockhold_journal']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

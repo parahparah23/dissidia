@@ -3903,6 +3903,7 @@ bool park_referenced(uint32_t a, float age, float due) {
     if (ref) { static int n = 0; static uint32_t last = 0; if (last != a && n++ < 40) std::fprintf(stderr, "[CORPSE] t=%.1fs %08X is still the human's lock / camera foe: parking waits\n", age / 60.0f, a); last = a; }
     return ref;
 }
+uint32_t g_lethal_vic = 0, g_lethal_att = 0, g_lethal_gen = ~0u; float g_lethal_t0 = -1.f;   // the last lethal HP hit: victim, attacker, battle, age (the KO panel catch-up below, KOHUDDBG)
 bool slot_comes_back(uint32_t a);   // (below) a fallen slot fighter whose tag-in / rebuild is pending, or who stays down while the others fight on
 bool standing(uint32_t a) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_STANDING_OLD") != nullptr; return alive(a) && (old || (!is_down(a) && !g_kd_held.count(a))); }
 
@@ -5982,7 +5983,9 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
             const uint32_t hst = ok(H, 0x12D0) ? rd(H + 0x52Cu) : 0u;
             if (ok(hst, 0x40) && alive(H)) {
                 done_gen = g_battle_gen;
-                wr(hst + 0xCu, 50u);
+                // (13 Dec) 50 HP through the damage word +0x8, max HP +0xC kept (the old +0xC = 50 also made the HP bar's max 50: its damage ghost then drained ~100x slower
+                // than in a real battle, check_ffa_ko_hud). PSPRECOMP_TAGTEAM_TEST_KILLHUMAN_MAX=1: the old +0xC write.
+                if (std::getenv("PSPRECOMP_TAGTEAM_TEST_KILLHUMAN_MAX")) wr(hst + 0xCu, 50u); else { const int32_t mx = static_cast<int32_t>(rd(hst + 0xCu)); if (mx > 50) wr(hst + 0x8u, static_cast<uint32_t>(mx - 50)); }
                 uint32_t f[6]; const int n = all_fighters(f);
                 for (int i = 0; i < n; i++) if (f[i] != H) { const uint32_t st = ok(f[i], 0x12D0) ? rd(f[i] + 0x52Cu) : 0u; if (ok(st, 0x40)) wrh(st + 0x14u, 9000u); }
                 std::fprintf(stderr, "[TEST] t=%.2fs human %08X left at 50 HP, the others at 9000 BRV: the next HP attack on him is lethal\n", dissidia_battle_age() / 60.0f, H);
@@ -6915,6 +6918,7 @@ static void hpstep_core(uint8_t* rdram, recomp_context* ctx, uint32_t forced) {
     hp_hit_indicator(a, ratt, dmg_hp0, hold && g_ko_mark.count(a) != 0);
     if (ok(a, 0x12D0) && dmg_hp0 > 0 && hp_eff(a) <= 0) {   // always on (27 Nov doubleko): every lethal HP hit, to read a KO off a device log; the booking lines follow from the KO flow
         ret_dump("lethal HP hit (KO)"); static int kc = 0; if (kc++ < 400) std::fprintf(stderr, "[KOEVT] t=%.2fs LETHAL HP hit: victim %s %08X (char %d s%u) hp %d -> %d (pending damage %d) by %s %08X (char %d), %s victim of this attack, victim script %d, held %d, KO mark %d\n", dissidia_battle_age() / 60.0f, role_of(a), a, actor_char(a), side_of(a), dmg_hp0, hp_eff(a), ok(st, 0x40) ? static_cast<int>(rd(st + 0x8u)) : -1, ok(ratt, 0x12D0) ? role_of(ratt) : "?", ratt, ok(ratt, 0x12D0) ? actor_char(ratt) : -1, forced ? "a further" : "the first", static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu), hold ? 1 : 0, g_ko_mark.count(a) ? 1 : 0); }
+    if (ok(a, 0x12D0) && dmg_hp0 > 0 && hp_eff(a) <= 0) { g_lethal_vic = a; g_lethal_att = ratt; g_lethal_t0 = dissidia_battle_age(); g_lethal_gen = g_battle_gen; }
     g_hp_last_victim = a; g_hpb_vic = a; g_hpb_att = ratt; g_hpb_frame = g_hframe;
     static int n = 0;
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_HPSTEPLOG") && n++ < 400) std::fprintf(stderr, "[HPSTEP] t=%.2fs r4 %08X msg %08X actor %s %08X (handler %08X h+16 %s %08X) r6 %08X r7 %08X r8 %08X: hp %d -> %d pend %d -> %d\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(ctx->r[4]), m, ok(a, 0x12D0) ? role_of(a) : "?", a, h, ok(h, 0x40) && ok(rd(h), 0x12D0) ? role_of(rd(h)) : "-", ok(h, 0x40) ? rd(h) : 0u, static_cast<uint32_t>(ctx->r[6]), static_cast<uint32_t>(ctx->r[7]), static_cast<uint32_t>(ctx->r[8]), hp0, ok(st, 0x40) ? static_cast<int>(rd(st + 0xCu)) : -1, pd0, ok(st, 0x40) ? static_cast<int>(rd(st + 0x8u)) : -1);
@@ -11311,6 +11315,12 @@ void break_word_reconcile(uint32_t side, uint32_t P);
 void hudref_hook(uint8_t* rdram, recomp_context* ctx) {
     TtStep tt_step_("hudref_hook");
     g_ram = rdram; g_ctx = ctx; g_hud = static_cast<uint32_t>(ctx->r[4]);
+    if (g_log && g_lethal_vic && std::getenv("PSPRECOMP_TAGTEAM_KOHUDDBG")) {   // debug: the HUD after a lethal hit
+        const float a0 = dissidia_battle_age(), d = a0 - g_lethal_t0; static float last = -1.f;
+        if (d >= 0.f && d < 400.f && (last > a0 || a0 - last >= 6.f)) { last = a0; const uint32_t st = rd(g_lethal_vic + 0x52Cu), mg = rd(0x08A62280u);
+            std::fprintf(stderr, "[KOHUDDBG] +%.0f victim %08X +8 %d +C %d +20 %d +0 %08X | att %08X brv %d | panel %d %d | slow %.2f %.2f %.2f phase %u\n", d, g_lethal_vic, ok(st, 0x40) ? static_cast<int32_t>(rd(st + 8u)) : -1, ok(st, 0x40) ? static_cast<int32_t>(rd(st + 0xCu)) : -1, ok(st, 0x40) ? static_cast<int32_t>(rd(st + 0x20u)) : -1, ok(st, 0x40) ? rd(st) : 0u,
+                g_lethal_att, ok(g_lethal_att, 0x12D0) ? brv_of(g_lethal_att) : -1, panel_shown(0), panel_shown(1), ok(mg, 0x40) ? static_cast<double>(rdf(mg + 4u)) : -1.0, ok(mg, 0x40) ? static_cast<double>(rdf(mg + 8u)) : -1.0, ok(mg, 0x40) ? static_cast<double>(rdf(mg + 12u)) : -1.0, g_bs ? rd(g_bs + 72u) : 99u); }
+    }
     static uint32_t lastP[2] = {}, T[2] = {}, last_bs = 0;
     static uint32_t prev_sh[2] = {}; static int stab[2] = {}, waited[2] = {};   // hud updates the shown number has not moved for (a retail roll is still running while it moves)
     if (last_bs != g_battle_gen) { last_bs = g_battle_gen; lastP[0] = lastP[1] = 0; if (!std::getenv("PSPRECOMP_TAGTEAM_BATTLERESET_OLD")) { T[0] = T[1] = 0; prev_sh[0] = prev_sh[1] = 0; stab[0] = stab[1] = 0; waited[0] = waited[1] = 0; } }   // (9 Dec: the settle counters per battle too)
@@ -11399,6 +11409,7 @@ void hudref_hook(uint8_t* rdram, recomp_context* ctx) {
             // The error shown - real is what matters: regen keeps rolling the shown number (so it is never "still") while an offset from a spend / steal that never reached the panel stays constant
             // (device: shown 3670 vs real 1155 for 20 s; shown 3319 vs 0 after an HP attack on the enemy partner). A fix goes out once the error has stayed within a 150 band for 150 age units.
             static int emin[2] = {}, emax[2] = {}; static float t0[2] = {-1.f, -1.f}; static uint32_t pp[2] = {}; static uint32_t gen[2] = {};
+            static float ko_fixed = -1.f; static const bool kohud_old = std::getenv("PSPRECOMP_TAGTEAM_KOHUD_OLD") != nullptr;
             const int shown2 = static_cast<int32_t>(rd(pg + 4u)), e = shown2 - real; const float age2 = dissidia_battle_age();
             { static int after[2] = {}; if (g_log && std::getenv("PSPRECOMP_TAGTEAM_PANELDBG2") && after[sd] > 0) { after[sd]--; std::fprintf(stderr, "[PANELDBG2] age %.1f side %u shown %d real %d +8 %d row %d %d\n", age2, side, shown2, real, static_cast<int32_t>(rd(pg + 8u)), static_cast<int32_t>(rd(0x09B6C160u + 16u * static_cast<uint32_t>(panel_ch(side)))), static_cast<int32_t>(rd(0x09B6C160u + 16u * static_cast<uint32_t>(panel_ch(side)) + 4u))); }
               if (sd < 2 && std::getenv("PSPRECOMP_TAGTEAM_PANELDBG2") && age2 - t0[sd] >= 149.f && std::abs(e) > 40) after[sd] = 12; }
@@ -11410,6 +11421,16 @@ void hudref_hook(uint8_t* rdram, recomp_context* ctx) {
             if (e < emin[sd]) emin[sd] = e; if (e > emax[sd]) emax[sd] = e;
             if (std::abs(e) <= 40) { emin[sd] = emax[sd] = e; t0[sd] = age2; }   // the 2.5 s are counted from when the error became large: a steal / spend after a calm spell must not fire at once (its retail report lands ~8 age units later: the fix + that report = double correction)
             else if (emax[sd] - emin[sd] > 150) { emin[sd] = emax[sd] = e; t0[sd] = age2; }
+            // KO catch-up (13 Dec, F15): a lethal HP hit's BRV spend is never reported to the panel (retail ends the round there; in FFA / tag the battle goes on), so the killer's
+            // panel kept his old BRV under the kill camera's slow motion until this reconcile fired 2.5 s later (user: Kain 7742 on real 0 at a slot KO). Within 2 s of a lethal hit
+            // the killer's panel is set to his real BRV once the error has held for 6 age units (once per hit). PSPRECOMP_TAGTEAM_KOHUD_OLD=1: the 150-unit wait as before.
+            else if (!kohud_old && g_lethal_gen == g_battle_gen && P == g_lethal_att && age2 >= g_lethal_t0 && age2 - g_lethal_t0 < 120.f && age2 - t0[sd] >= 6.f && std::abs(e) > 40 && ko_fixed != g_lethal_t0) {
+                ko_fixed = g_lethal_t0;
+                if (g_log) std::fprintf(stderr, "[KOPANEL] t=%.2fs side %u (%s %08X): lethal hit %.2f s ago, panel shows %d, real BRV %d -> set\n", age2 / 60.0f, side, role_of(P), P, (age2 - g_lethal_t0) / 60.0f, shown2, real);
+                panel_set_silent(side, std::min(9999, std::max(0, real)));
+                if (P != S) T[sd] = static_cast<uint32_t>(real);
+                emin[sd] = emax[sd] = 0; t0[sd] = age2;
+            }
             else if (age2 - t0[sd] >= 150.f && std::abs(e) > 40 && !std::getenv("PSPRECOMP_TAGTEAM_NOPANELFIX")) {
                 if (g_log) std::fprintf(stderr, "[PANELFIX] t=%.2fs side %u (%s %08X): panel shows %d, real BRV %d -> report %d\n", age2 / 60.0f, side, role_of(P), P, shown2, real, real - shown2);
                 panel_send(side, real - shown2);   // the retail HUD reaches the real number as a roll; the next fix waits for the error to stay put again
@@ -11668,11 +11689,69 @@ void frame(recomp_context* c, uint32_t a0) {
     if (assist_off_now()) { hide_assist(native_panel(P, 0)); hide_assist(native_panel(P, 1)); }   // Assist off: the bottom panels take the gauges' place (as the plugin)
     else move_gauges(c, P);   // Assist on: the gauge beside the Bravery number
 }
+float g_panel_switch_age[2] = {-1.f, -1.f};   // battle age the fighter on each big panel last changed (root_hook)
 void root_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]);
+    {   // Panel switch (13 Dec, user: "switching targets shows the red part of the bar for the diff of hp of the new target"): the native panel's HP bar keeps the HP it showed last
+        // (bar +0x10 = panel +0x20) and starts its red damage ghost whenever the HP it reads is lower; in FFA / 3v3 the big panel changes fighter (lock target, spectating), so a
+        // new fighter with less HP than the last one played as damage. When the fighter a panel shows changes, its last HP is set to the new fighter's and a running ghost is
+        // stopped, before the panel's update reads it. View only. PSPRECOMP_TAGTEAM_PANELSWITCH_GHOST_OLD=1: off.
+        static const bool old = std::getenv("PSPRECOMP_TAGTEAM_PANELSWITCH_GHOST_OLD") != nullptr;
+        static uint32_t lastf[2] = {}; static uint32_t lgen = ~0u;
+        if (lgen != g_battle_gen) { lgen = g_battle_gen; lastf[0] = lastf[1] = 0; }
+        if (g_bs && g_nextra && ok(a0, 0x800)) for (uint32_t sd = 0; sd < 2; sd++) {
+            const uint32_t f = hud_panel_fighter(sd); if (!ok(f, 0x12D0)) continue;
+            if (!old && lastf[sd] && lastf[sd] != f) {
+                const uint32_t np = native_panel(a0 + 0x1DCu, static_cast<int>(sd)), st = rd(f + 0x52Cu);
+                if (ok(st, 0x40)) { const int32_t hp = std::max(0, static_cast<int32_t>(rd(st + 0xCu)) - std::max(0, static_cast<int32_t>(rd(st + 0x8u))));
+                    if (g_log) { static int n = 0; if (n++ < 200) std::fprintf(stderr, "[PANELGHOST] t=%.2fs side %u panel %s %08X -> %s %08X: last HP %d -> %d, ghost %s\n", dissidia_battle_age() / 60.0f, sd, ok(lastf[sd], 0x12D0) ? role_of(lastf[sd]) : "?", lastf[sd], role_of(f), f, static_cast<int32_t>(rd(np + 0x20u)), hp, rd(np + 0x1Cu) == 1u ? "stopped" : "off"); }
+                    wr(np + 0x20u, static_cast<uint32_t>(hp)); wr(np + 0x1Cu, 0u); }
+            }
+            if (lastf[sd] != f) g_panel_switch_age[sd] = dissidia_battle_age();
+            lastf[sd] = f;
+        }
+    }
     g_orig_root(rdram, ctx);
+    if (g_log && g_bs && ok(a0, 0x800)) {   // [GHOSTSTART]: a native panel's red damage ghost started; 'after a switch' = within 0.2 s of the panel's fighter changing (check sp_ffa_ko_hud)
+        static uint32_t pon[2] = {}; static uint32_t pg2 = ~0u; if (pg2 != g_battle_gen) { pg2 = g_battle_gen; pon[0] = pon[1] = 0; }
+        for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t np = native_panel(a0 + 0x1DCu, static_cast<int>(sd)), on = rd(np + 0x1Cu) == 1u ? 1u : 0u; const float t = dissidia_battle_age();
+            if (on && !pon[sd]) { static int n = 0; if (n++ < 300) std::fprintf(stderr, "[GHOSTSTART] t=%.2fs side %u from HP %.0f to %d%s\n", t / 60.0f, sd, static_cast<double>(rf(np + 0x24u)), static_cast<int32_t>(rd(np + 0x20u)), g_panel_switch_age[sd] >= 0.f && t - g_panel_switch_age[sd] < 12.f ? " after a switch" : ""); }
+            pon[sd] = on; }
+    }
+    {   // KO catch-up, HP bar (13 Dec, F15): a hit's red 'damage' part of a native panel's HP bar is a ghost (panel +0x1C on, +0x24 the HP it shows, +0x28 its timer) that
+        // retail moves by the slow-motion factor each frame: under a kill camera's slow motion (channel 0 at 0.02, factor 0.01) the red bar stood at the old HP for the whole
+        // kill camera while the HP number already read 0 (user: "the hud not have the hp bar all the way down"). Within 20 s of a lethal hit in a tag-team battle, while channel
+        // 0 is slowed, what retail moved the ghost by this frame (timer up, HP down) is scaled to the normal speed (x 2 / slow), the HP not below the panel's HP: the bar drains
+        // at its usual pace while the fight stays slowed. View only (HUD memory). PSPRECOMP_TAGTEAM_KOHUD_OLD=1: off.
+        static const bool kohud_old = std::getenv("PSPRECOMP_TAGTEAM_KOHUD_OLD") != nullptr;
+        static float ptm[2] = {-1.f, -1.f}, phv[2] = {}; static uint32_t pgen = ~0u; static float logged = -1.f;
+        if (pgen != g_battle_gen) { pgen = g_battle_gen; ptm[0] = ptm[1] = -1.f; }
+        const uint32_t mg = rd(0x08A62280u); const float sl = ok(mg, 0x40) ? rdf(mg + 4u) : 2.0f, t = dissidia_battle_age();
+        const bool win = !kohud_old && g_bs && ok(a0, 0x800) && g_lethal_gen == g_battle_gen && t >= g_lethal_t0 && t - g_lethal_t0 < 1200.f && sl > 0.001f && sl < 1.99f;
+        for (int sd = 0; sd < 2; sd++) {
+            const uint32_t np = native_panel(a0 + 0x1DCu, sd); const bool on = rd(np + 0x1Cu) == 1u; float tm = rf(np + 0x28u), hv = rf(np + 0x24u);
+            if (win && on && ptm[sd] >= 0.f && tm >= ptm[sd]) {
+                const float k = 2.0f / sl - 1.0f, floor_hp = static_cast<float>(std::max(0, static_cast<int32_t>(rd(np + 12u))));
+                tm += (tm - ptm[sd]) * k; wrf(np + 0x28u, tm);
+                if (hv < phv[sd] && hv > floor_hp) { hv = std::max(floor_hp, hv - (phv[sd] - hv) * k); wrf(np + 0x24u, hv); }
+                if (g_log && logged != g_lethal_t0) { logged = g_lethal_t0; std::fprintf(stderr, "[KOHUD] t=%.2fs side %d HP bar's damage ghost at normal speed under slow motion %.2f (lethal hit %.2f s ago)\n", t / 60.0f, sd, static_cast<double>(sl), (t - g_lethal_t0) / 60.0f); }
+            }
+            ptm[sd] = on ? tm : -1.f; phv[sd] = hv;
+        }
+    }
     frame(ctx, a0);
+    if (g_log && g_lethal_vic && std::getenv("PSPRECOMP_TAGTEAM_KOHUDDBG")) {   // debug: the native panels' HP bars after a lethal hit
+        const float t = dissidia_battle_age(), d = t - g_lethal_t0; static float last = -1.f;
+        if (d >= 0.f && d < 400.f && (last > t || t - last >= 6.f)) { last = t; const uint32_t P = a0 + 0x1DCu;
+            std::fprintf(stderr, "[KOHUDBAR] +%.0f", d);
+            for (int sd = 0; sd < 2; sd++) { const uint32_t np = native_panel(P, sd), hb = rd(np + 0x34u), gh = rd(np + 0xD4u);
+                std::fprintf(stderr, " | side %d hp %d", sd, static_cast<int32_t>(rd(np + 12u)));
+                if (ok(hb, 0x40)) std::fprintf(stderr, " bar %08X sc %.3f %.3f", hb, static_cast<double>(rf(hb + 0x18u)), static_cast<double>(rf(hb + 0x1Cu)));
+                if (ok(gh, 0x40)) std::fprintf(stderr, " ghost %08X sc %.3f fl %04X", gh, static_cast<double>(rf(gh + 0x18u)), rd(gh + 32u) & 0xFFFFu);
+                std::fprintf(stderr, " w:"); for (uint32_t o = 0; o < 0x34; o += 4) std::fprintf(stderr, " %08X", rd(np + o)); }
+            std::fprintf(stderr, "\n"); }
+    }
 }
 void txt_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;

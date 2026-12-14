@@ -1006,14 +1006,32 @@ So the desktop sent "levels 1" for both rows. `adj_level_of` took that as the ad
 
 **Same match: "Firion one-shot at full HP".** Not a bug. Kain went 228 -> 2428 -> 7337 BRV in half a second, right after slot 1's tag-in; the opponent's BRV had refilled to its base 667 by the next 1 s sample, which fits a break plus stage BRV. Kain then hit the full-HP (6999) fighter with 7621 BRV. Both copies logged identical numbers.
 
-### 13 Dec: FFA F15 (open), the HP bar stays up at a KO while the number shows 0 (desktop vs RP6, build 95bffd7e)
+### 13 Dec: FFA F15 (fixed), the HP bar stays up at a KO while the number shows 0, and target switches show a red bar (desktop vs RP6, build 95bffd7e)
 
-**Symptom.** At each slot KO in the match, the victim's HP number showed 0 at once, but the HP bar did not go all the way down. Display only: both copies had identical HP and BRV.
+**Symptom.** At each slot KO in the match, the victim's HP number showed 0 at once, but the HP bar did not go all the way down. The killer's BRV panel also kept his old BRV for 2.5 s. Display only: both copies had identical HP and BRV. Also (user, same day): switching targets showed a red part on the bar the size of the HP difference to the new target.
 
-**Seen in the log.** The whole side panel stops updating for a while after a slot KO, not just the HP bar.
-- Final hit, t=163.4: the killer's BRV panel stayed at 7742 for 2.5 s while the real BRV was 0. Only the `[PANELFIX]` safety net put it right (t=165.9).
-- Earlier KO, t=135.7: the same, stuck at 1183 until t=138.2.
+**How the HP bar works** (FUN_089E6450, bar object = native panel + 0x10):
+- Status +0xC is the max HP and +0x8 the damage taken; neither drains. The HP shown is +0xC - +0x8 (FUN_089E96DC).
+- The bar keeps the HP it showed last (panel +0x20). When the HP it reads is lower, it starts a red "damage ghost": +0x1C = 1, +0x24 = the old HP (float), +0x28 a timer.
+- Each frame the timer and the ghost move by the frame step times the slow-motion factor. After the timer's delay the ghost drains by step x max HP / const, and stops at the real HP.
 
-The number reads the live HP. The bar moves through the retail panel update and its drain animation, which seems to stall.
+**Cause 1, the red bar at a KO.** A lethal hit starts the kill camera's slow motion (channel 0 at 0.02, factor 0.01). The ghost then moves 100x slower and stood at the old HP for the whole kill camera (~5 s), while the number already read 0.
 
-**Not yet reproduced offline.** Both test aids that set up a lethal hit, `TEST_KILLHUMAN` and `NATKO`, write status +0xC. The panel takes its maximum from +0xC, so the bar reads full anyway and the screenshots prove nothing. A clean repro needs a lethal hit from full HP that leaves +0xC alone, for example by raising only the killer's BRV.
+**Cause 2, the killer's BRV.** Retail never reports a lethal HP hit's BRV spend to the panel (in 1v1 the round ends there). Only the `[PANELFIX]` settle reconcile put it right, 150 age units later.
+
+**Cause 3, target switches.** The big panel changes fighter (lock target, spectating) but keeps the last HP of the old one. A new fighter with less HP reads as damage, so the ghost plays for the difference.
+
+**Fix (tagteam.cpp).**
+- `root_hook`, after the HUD update: within 20 s of a lethal hit, while channel 0 is slowed, whatever retail moved the ghost by this frame (timer up, HP down) is scaled by 2 / slow. The ghost HP never goes below the panel's HP. `[KOHUD]` logs it.
+- Settle reconcile in `hudref_hook`: within 2 s of a lethal hit, the killer's panel is set to his real BRV once the error has held for 6 age units, once per hit (`[KOPANEL]`).
+- `root_hook`, before the HUD update: when a big panel's fighter changes, the bar's last HP is set to the new fighter's and a running ghost is stopped (`[PANELGHOST]`).
+- All three are HUD memory only (view only), the fight itself is untouched.
+- Opt-outs: `PSPRECOMP_TAGTEAM_KOHUD_OLD=1` (KO ghost + KO panel), `PSPRECOMP_TAGTEAM_PANELSWITCH_GHOST_OLD=1` (switches).
+
+**Test aid change.** `TEST_KILLHUMAN` now leaves 50 HP through the damage word +0x8 and keeps the max HP. Writing 50 into +0xC made the bar's max 50, so its ghost drained 100x slower than in a real battle. `PSPRECOMP_TAGTEAM_TEST_KILLHUMAN_MAX=1` restores the old write. `sp_ffa_ko` still passes.
+
+**Check.** `sp_ffa_ko_hud` (baseline single-player list) reads the `PSPRECOMP_TAGTEAM_KOHUDDBG=1` trace (`[KOHUDBAR]` / `[KOHUDDBG]`) and `[GHOSTSTART]`:
+- the victim's ghost is gone within 90 age units of the lethal hit (fix: +20; opt-out: +380);
+- no `[PANELFIX]` for the killer within 4 s;
+- no ghost starts right after a panel switch unless an `[HPDMG]` matches it.
+- It passes with the fix. It fails with each opt-out: KOHUD_OLD at "first off at +380"; PANELSWITCH_GHOST_OLD at "side 1 from HP 9972 to 9316 after a switch".
