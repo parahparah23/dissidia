@@ -343,27 +343,30 @@ static void ge_garbage_selftest() {
 // PSPRECOMP_ROLLBACK_GESTALE_OLD=1: no hook.
 static constexpr uint32_t GE_KNOWN_CMDS[8] = { 0xFFFDDFF7u, 0xFDCFFDFFu, 0xF9FB3FFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF3FFFFFu, 0xFFFDFFFFu, 0x00005FFFu };   // (the cases of ge_process_display_list's switch)
 static inline bool ge_cmd_known(uint8_t c) { return (GE_KNOWN_CMDS[c >> 5] >> (c & 31)) & 1u; }
+static uint32_t g_ge_slice_stall = 0;   // (diagnostic: the stall of the slice running now)
+static char g_walk_why = 0; static uint32_t g_walk_at = 0;   // (diagnostic, [GE_WALK_WHY]: where and why the last walk stopped: S stall, R RET/END/FINISH, U unknown, D depth, B budget)
 static bool ge_walk(uint8_t* rdram, uint32_t pc, uint32_t base, uint32_t off, uint32_t stall, int depth, int& budget, bool calls) {
     while (budget-- > 0) {
-        if (depth == 0 && stall != 0 && pc >= stall) return true;   // (the part of the list the CPU has not written yet)
+        g_walk_at = pc;
+        if (depth == 0 && stall != 0 && pc >= stall) { g_walk_why = 'S'; return true; }   // (the part of the list the CPU has not written yet)
         const uint32_t w = psp_mem_read<uint32_t>(rdram, pc); const uint8_t c = static_cast<uint8_t>(w >> 24); const uint32_t d = w & 0x00FFFFFFu;
-        if (!ge_cmd_known(c)) { if (c == 0xFF) { pc += 4; continue; } return false; }
+        if (!ge_cmd_known(c)) { if (c == 0xFF) { pc += 4; continue; } g_walk_why = 'U'; return false; }
         switch (c) {
-        case GE_CMD_RET: case GE_CMD_END: case GE_CMD_FINISH: return true;
+        case GE_CMD_RET: case GE_CMD_END: case GE_CMD_FINISH: g_walk_why = 'R'; return true;
         case GE_CMD_BASE: base = (d << 8) & 0xFF000000u; break;
         case GE_CMD_OFFSETADDR: off = d << 8; break;
         case GE_CMD_ORIGIN: off = pc; break;
         case GE_CMD_JUMP: pc = (off + (base | (d & 0x00FFFFFCu))) & 0x0FFFFFFFu; continue;
         case GE_CMD_CALL:
             if (!calls) break;   // (the entry walk: a CALL's target is walked when that CALL runs)
-            if (depth >= 3) return true;
+            if (depth >= 3) { g_walk_why = 'D'; return true; }
             if (!ge_walk(rdram, (off + (base | (d & 0x00FFFFFCu))) & 0x0FFFFFFFu, base, off, stall, depth + 1, budget, true)) return false;
             break;   // (RET gives back base / offset)
         default: break;
         }
         pc += 4;
     }
-    return true;
+    g_walk_why = 'B'; return true;
 }
 static bool ge_walk_is_list(uint8_t* rdram, uint32_t pc, uint32_t stall, bool calls = true) { int budget = 1024; return ge_walk(rdram, pc, g_ge_state.base_addr, g_ge_state.offset_addr, stall, 0, budget, calls); }
 uint64_t g_ge_stale_skips = 0;
@@ -464,6 +467,7 @@ GeListResult ge_process_display_list(
     uint32_t stall_addr
 ) {
     g_dbg_rdram = rdram;
+    g_ge_slice_stall = stall_addr;
     ge_garbage_selftest();
     ge_stale_selftest();
     psp_prof::Scope prof_list(psp_prof::S_LIST);
@@ -493,6 +497,15 @@ GeListResult ge_process_display_list(
         ~GarbageGuard() {
             if (!on || unk < 3) return;
             static int n = 0; if (n++ < 20) { extern uint32_t g_ge_cur_list_info[4]; std::fprintf(stderr, "[GE] a list ran into data (%d unknown commands): GE state restored to the start of the slice (uid %u, enqueued at restore epoch %u, now %u%s%s)\n", unk, g_ge_cur_list_info[0], g_ge_cur_list_info[1], g_ge_cur_list_info[2], (g_ge_cur_list_info[3] & 1u) ? ", state-only re-simulated list" : ", live list", (g_ge_cur_list_info[3] & 2u) ? ", a re-simulation is running" : ""); }
+            if (n <= 20) {   // (14 Dec, #236) why the walk let this list's last CALL through: re-walk it as the CALL did (stall of the slice) and with no stall
+                extern uint8_t* g_dbg_rdram; const uint32_t c = ge_nav_last_call();
+                if (c && g_dbg_rdram) {
+                    const bool on = ge_walk_targets(); const bool v1 = ge_walk_is_list(g_dbg_rdram, c, g_ge_slice_stall); const char w1 = g_walk_why; const uint32_t a1 = g_walk_at;
+                    const bool v0 = ge_walk_is_list(g_dbg_rdram, c, 0); const char w0 = g_walk_why; const uint32_t a0 = g_walk_at;
+                    std::fprintf(stderr, "[GE_WALK_WHY] last CALL 0x%08X: walk %s now, slice stall 0x%08X: %s (%c at 0x%08X), no stall: %s (%c at 0x%08X); ge state base 0x%08X off 0x%08X\n",
+                        c, on ? "on" : "OFF", g_ge_slice_stall, v1 ? "list" : "NOT a list", w1, a1, v0 ? "list" : "NOT a list", w0, a0, g_ge_state.base_addr, g_ge_state.offset_addr);
+                }
+            }
             if (g_ge_garbage_probe && n <= 20) { const uint32_t c = ge_nav_last_call(); if (c) g_ge_garbage_probe(c); if (pc0) g_ge_garbage_probe(((pc0 & ~0x3Fu) - 0x100u) | 1u); }   // (bit 0: around the first unknown command)
             g_ge_state = snap; g_ge_state_gen += 2;
         }

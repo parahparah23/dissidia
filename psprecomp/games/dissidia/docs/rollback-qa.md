@@ -1278,7 +1278,7 @@ Usage is limited: small fixes only; anything major gets written up here and on i
 | #235 | mp_rb_intro_replay | **fixed** (see below) | - |
 | #234 | mp_rb_crystal_stop | **fixed (check)** (see below) | - |
 | #233 | mp_rb_ground_guess | open: reproduces only on the Merge PRs build | diff TTRB_SNAP snapshots from a failing run on ~/dissidia/work_rel0137 (asked for) |
-| #236 | rollback_suite ffa_rb_100 | 8/10 on 846980b5 (r6/r7 live lists); **part 2** walks live lists after a rollback too | x6 on 98a20d3b 6 PASS (no garbage case hit); ffa_rb_100 x10 on part 2 |
+| #236 | rollback_suite ffa_rb_100 | 8/10 on 846980b5 (r6/r7 live lists); **part 2** walks live lists after a rollback too | x10 on 2f4ea8ba 9/10 (r8: walk let a live CALL through, cause unknown); [GE_WALK_WHY] diagnostic added | next failure's [GE_WALK_WHY] line |
 | #225 | no_memory_growth (mp_rb_ts_lead, det_force7_30, net_0, net_mobile, net_ts_start, fault_corrupt_*) | open (known) | memory work, major: not started |
 
 ### #235 (fixed): the intro timers' strict frame never happened
@@ -1338,6 +1338,14 @@ list 0x09844B80 CALL from 0x0984E298 -> 0x0BBD3C60 (unknown 0xF0 6 words in), li
 CALL from a live list at epoch 1); check passes, fails with the opt-out (~/dissidia/rbqa1211/gelive_new / gelive_old).
 ffa_rb_100 x6 on 98a20d3b (~/dissidia/rbqa1211/ffa100_live): 6 PASS, 0 ge_garbage, but also 0 GE_RESIM_SKIP: the garbage case (2 in 10
 before) did not come up, so these runs show the walk costs nothing visible, not that it catches the r6/r7 case. Next: the Merge session's x10 on it.
+
+**#236 x10 on 2f4ea8ba (Merge PRs session, ~/dissidia/rbcheck_ffa100_2f4): 9 PASS, 1 FAIL.** r8 run_B.log:15514: live list 0x0989D000, CALL
+0x098AB058 -> 0x0BB92A54 (SIGNALs, then unknown 0xB6 at 0x0BB92C28, 117 words in), restore epoch 325, and 0 GE_RESIM_SKIP in all 20 logs: the walk
+was on (epoch > 0) and still let this target through. Not explained yet. Ruled out: the stall early-out (the interpreter stalls at any pc >= stall too,
+so the slice's stall cannot lie below a target it ran), 0xB6 being "known" to the walk (it is not), plain SIGNAL / END pairs (the list ran on past
+them). Next step = diagnostic [GE_WALK_WHY] (psp_ge.cpp, on every "ran into data"): re-walks the last CALL target with the slice's stall and with none,
+prints the verdicts and where / why each walk stopped (S stall, R RET/END/FINISH, U unknown, D depth, B budget) and whether the walk is on. Hand the
+next ffa_rb_100 failure's [GE_WALK_WHY] line back here. (Note: base / offset printed are the state at the garbage, not at the CALL.)
 
 ### #233 update 2 (14 Dec): not fixed by 24d7a01d; reproduces on one build only
 
