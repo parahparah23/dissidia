@@ -1207,3 +1207,20 @@ refused`). `[FFADUP] Player Select on row N: the player's own rows (mask M) stay
 
 **Check.** `mp_ffa_dup_pick` (3 copies, mp_menus ffa --tag, A's tag-in cursor on its own main; passes when A's two own rows hold different characters; fails with
 FFADUP_OLD: `{1: 31, 3: 31}`).
+
+### 14 Dec: F26 (fixed), online FFA / 2v2: the human who drives an extra could not lock on
+
+User (desktop as the third human of an FFA, and the same in 2v2): "desktop cannot lock on"; "I was being treated as a spectator". The third human sits on a retail
+spectator seat and drives an extra (stream 2+). The extra's lock block kept the override look target of its CPU set-up (+252). Retail's character handler
+(FUN_08ADAD54 at 08ADB070) calls the L toggle FUN_08B3AFD4 only while +252 is 0, and the toggle returns at once while it is set. A seat fighter has it cleared at the
+pad handover; the extra never had. LOCKTRACE showed no L-handler call at all for the extra's block (`[LOCKTRACE] ... extra N's L handler` now logs every call).
+
+**Fix.** On the press of the extra's L (its controller word, the synced stream: the same step on every copy) lockhold.cpp clears +252
+(`dissidia_tagteam_extra_lpress`, `[EXTRAL] ... override target X cleared`). Retail's release handling and lock_mode_hook's cycle then run as for a seat fighter.
+A second bug showed up after that: the cycle's wrap wrote every slot fighter that is not the owner into the foe word, so for an extra the last one won and the
+cycle stuck on one opponent. An extra now gets `slot_enemy` (the first slot foe). Opt-out for both `PSPRECOMP_TAGTEAM_EXTRAL_OLD=1`.
+
+**Checks.** `mp_extra_lock_ffa` (mp_menus ffa n3, C picks first so the host drives an extra) and `mp_extra_lock_2v2` (mp_fast team2 n3). L is pressed 5 times on the
+copy that drives the extra. They pass when every copy sees that extra's lock change on at least 4 presses and no copy logs a mismatch.
+
+Still open (documented limit): the HUD and the local-player marks (bs+84, +0x5B0 bit 4) follow the retail seat, not the extra (fix with #231/#232).

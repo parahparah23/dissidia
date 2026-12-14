@@ -25,6 +25,8 @@ float dissidia_battle_age();                    // framerate.cpp
 uint32_t dissidia_tagteam_battle_gen();          // tagteam.cpp
 void dissidia_tagteam_lockhold_core(uint32_t owner);   // tagteam.cpp: keeps the tag team's lock cycle state in step (selector now on the EX core)
 
+bool dissidia_tagteam_human_extra(uint32_t actor);   // tagteam.cpp: a started extra driven by a human (online)
+bool dissidia_tagteam_extra_lpress(uint32_t actor);   // tagteam.cpp: the press of a human-driven extra's L (clears its stale lock override)
 namespace {
 constexpr uint32_t ACT_BRAIN = 0x5C4u, ACT_LOCKBLK = 0x5ACu, ACT_CTRL = 0x5A0u, LOCK_NEAREST_CORE = 0x08B40A50u;
 constexpr uint32_t BTN_L = 0x10000u;   // the controller's own held word (+0, a 64-bit mask in the game's bit order: L 0x10000, R 0x20000, Square 0x8000 ..., not the PSP SceCtrl mask)
@@ -54,7 +56,7 @@ uint32_t call2(recomp_context* ctx, uint32_t addr, uint32_t a0, uint32_t a1) {
     return v;
 }
 
-struct Hold { int calls = 0; float last = -1.f, age = 0.f; bool fired = false, swallow = false; uint32_t gen = ~0u; };
+struct Hold { int calls = 0; float last = -1.f, age = 0.f; bool fired = false, swallow = false; uint32_t gen = ~0u; bool ldown = false; };   // ldown: EXTRAL below
 std::map<uint32_t, Hold> g_hold;   // by fighter
 FuncPtr g_orig_lhandler = nullptr;
 constexpr uint32_t LOCK_L_HANDLER = 0x08B3AFD4u;   // the lock block's L toggle, called by the character handler when L is released (a0 = lock block, +248 = its fighter)
@@ -118,6 +120,14 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     }
     const bool down = (rd(ctrl) & BTN_L) != 0;
     if (lg) { static int pl = -1; if ((down ? 1 : 0) != pl) { pl = down ? 1 : 0; std::fprintf(stderr, "[LOCKHOLD] t=%.2f ctrl L %s\n", now / 60.0f, down ? "DOWN" : "up"); } }
+    // [EXTRAL] 14 Dec (user, online FFA / 2v2, the human who drives an extra: "desktop cannot lock on"; "I was being treated as a spectator"). The extra's lock
+    // block kept the override look target of its CPU set-up (+252), and retail's character handler calls the L toggle only while +252 is 0, so its L did nothing
+    // (LOCKTRACE: no call at all). On the press of the extra's L (its controller word, the synced stream: the same step on every copy) the override is cleared
+    // (tagteam.cpp dissidia_tagteam_extra_lpress); retail's own release handling and our cycle (lock_mode_hook) then work as for a seat fighter.
+    // PSPRECOMP_TAGTEAM_EXTRAL_OLD=1: old.
+    { static const bool xl_old = env("PSPRECOMP_TAGTEAM_EXTRAL_OLD");
+      if (!xl_old && down && !h.ldown && dissidia_tagteam_human_extra(owner)) dissidia_tagteam_extra_lpress(owner);
+      h.ldown = down; }
     h.calls++;
     // (a gap longer than 4 age units, e.g. a load, counts as one step at most)
     if (down) { if (h.age == 0.f && !h.fired) h.swallow = false; if (!h.fired) h.age += dt < 4.f ? dt : 4.f; } else { h.age = 0.f; h.fired = false; h.calls = 0; }

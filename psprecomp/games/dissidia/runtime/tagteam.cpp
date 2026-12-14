@@ -4093,6 +4093,9 @@ void lt_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t mode0 = ok(L, 0x200) ? rd(L + 264u) : 0u;
     g_orig_lt_h(rdram, ctx);
     if (!g_bs || !ok(L, 0x200)) return;
+    for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].driver >= 0 && g_extra[i].actor == rd(L + 248u)) {   // 14 Dec: a human-driven extra's block, every call
+        static int nx = 0; if (nx++ < 300) std::fprintf(stderr, "[LOCKTRACE] t=%.2fs extra %d's L handler: lock %08X mode %u -> %u, owner-test %u, button-event calls %u last %u, +252 %08X\n", dissidia_battle_age() / 60.f, i, L, mode0, rd(L + 264u), g_lt_own_res, g_lt_btn_calls, g_lt_btn_res, rd(L + 252u));
+    }
     const uint32_t hum = srd(g_bs + 56u + 4u * rd(g_bs + 84u)), HL = ok(hum, 0x12D0) ? rd(hum + 0x5ACu) : 0u;
     if (dissidia_battle_age() >= 1290.f && L != HL) { static int nm = 0; if (nm++ % 30 == 0 && nm < 400) std::fprintf(stderr, "[LOCKTRACE] t=%.2fs L handler of lock %08X (owner %08X, mode %u), the human's lock block is %08X (human %08X)\n", dissidia_battle_age() / 60.f, L, rd(L + 248u), rd(L + 264u), HL, hum); }
     if (L != HL || dissidia_battle_age() < 300.f) return;
@@ -4126,6 +4129,7 @@ void control_foe_hook(uint8_t* rdram, recomp_context* ctx) {
 
 // FUN_08B3B3EC(block, mode, flag): L toggles the human's lock through it. Tag battle: with a second enemy alive, the press that would
 // release the lock first moves the lock to that enemy (the retail cycle selector, handler [1] +28 = 1); the next press releases it.
+bool is_extra_actor(uint32_t a);
 void lock_mode_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     const uint32_t L = static_cast<uint32_t>(ctx->r[4]), mode = static_cast<uint32_t>(ctx->r[5]);
@@ -4157,7 +4161,11 @@ void lock_mode_hook(uint8_t* rdram, recomp_context* ctx) {
             }
             const bool wrap = cyc != 0 && !std::getenv("PSPRECOMP_TAGTEAM_LOCKRELEASE");   // the end of the cycle goes straight back to the foe (a release in between made it 3 presses back to the main enemy with an EX core out)
             cyc = 0; g_cyc_target = 0; wr(h1 + 28u, 0);               // the next lock starts on the foe again
-            for (int k = 0; k < 2; k++) { const uint32_t sa = srd(g_bs + 56u + 4u * k); if (sa != owner && ok(sa, 0x12D0)) wr(owner + 0x300u, sa); }   // the foe is the slot opponent again
+            // the foe is the slot opponent again. 14 Dec [EXTRAL]: an extra has two slot fighters that are not itself (FFA: both its foes) and the loop left the LAST one, the
+            // one the cycle had just shown, so the cycle stuck on it: an extra gets the first slot foe (slot_enemy). PSPRECOMP_TAGTEAM_EXTRAL_OLD=1: old.
+            static const bool xw_old = std::getenv("PSPRECOMP_TAGTEAM_EXTRAL_OLD") != nullptr;
+            if (!xw_old && is_extra_actor(owner)) { const uint32_t se = slot_enemy(owner); if (se != owner && ok(se, 0x12D0)) wr(owner + 0x300u, se); }
+            else for (int k = 0; k < 2; k++) { const uint32_t sa = srd(g_bs + 56u + 4u * k); if (sa != owner && ok(sa, 0x12D0)) wr(owner + 0x300u, sa); }
             if (lockdead_on() && many_foes()) { const uint32_t fw = rd(owner + 0x300u);   // ... unless that fighter is dead / held out (its tag-in pending): then the nearest standing enemy (the lock would sit on the body)
                 if (!ok(fw, 0x12D0) || !standing(fw) || lock_word_bad(fw, owner, 0u)) { const uint32_t ne = nearest_standing_enemy(owner);
                     if (ne) { wr(owner + 0x300u, ne); static int c = 0; if (c++ < 40) std::fprintf(stderr, "[LOCKDEAD] t=%.2fs %s %08X: lock cycle wrap: slot opponent %08X is not standing -> nearest standing enemy %08X\n", dissidia_battle_age() / 60.0f, role_of(owner), owner, fw, ne); } } }
@@ -15772,6 +15780,20 @@ void agw_wrap(uint8_t* rdram, recomp_context* ctx, FuncPtr orig, uint32_t addr) 
 }
 
 bool is_extra_actor(uint32_t a) { for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].actor == a) return true; return false; }
+}  // namespace
+// [EXTRAL] (lockhold.cpp, on the press of a human-driven extra's L): its lock block's override look target (+252, LOCK_SET by the CPU set-up / a call-in) is cleared.
+// Retail's character handler calls the L toggle FUN_08B3AFD4 on the release only while +252 is 0 (FUN_08ADAD54 at 08ADB070), and the toggle itself returns at
+// once while it is set; a seat fighter has it cleared at the pad handover ("pad-driven now" above), the extra never had. Not while a chase pair holds the block.
+bool dissidia_tagteam_extra_lpress(uint32_t P) {
+    if (!ok(P, 0x12D0)) return false;
+    const uint32_t L = rd(P + 0x5ACu); if (!ok(L, 0x200) || rd(L + 248u) != P || chase_pair_holds(P)) return false;
+    const uint32_t ov = rd(L + 252u); if (!ov) return false;
+    wr(L + 252u, 0u);
+    static int n = 0; if (n++ < 100) std::fprintf(stderr, "[EXTRAL] t=%.2fs extra %08X: L pressed: lock block %08X override target %08X cleared (retail's L toggle runs again)\n", dissidia_battle_age() / 60.0f, P, L, ov);
+    return true;
+}
+bool dissidia_tagteam_human_extra(uint32_t a) { for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].driver >= 0 && g_extra[i].actor == a) return true; return false; }
+namespace {
 void agguard_end(const uint32_t* f, const float* g0, int n, const uint32_t* vic) {
     float drop = 0.f; int vi = -1;
     for (int i = 0; i < n; i++) { bool isv = false; for (int k = 0; k < 3; k++) if (vic[k] == f[i]) isv = true; if (isv) { if (vi < 0 && is_extra_actor(f[i])) vi = i; continue; }
