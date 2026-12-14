@@ -1347,6 +1347,15 @@ them). Next step = diagnostic [GE_WALK_WHY] (psp_ge.cpp, on every "ran into data
 prints the verdicts and where / why each walk stopped (S stall, R RET/END/FINISH, U unknown, D depth, B budget) and whether the walk is on. Hand the
 next ffa_rb_100 failure's [GE_WALK_WHY] line back here. (Note: base / offset printed are the state at the garbage, not at the CALL.)
 
+**x10 on b6fed6bb (Merge PRs session, ~/dissidia/rbcheck_ffa100_b6f): 9 PASS, 0 ge_garbage in all 10** (so no [GE_WALK_WHY] line yet). The 1 FAIL (r7,
+"no entry on either copy") is not the pending tag-in it looks like: the "[KOSRC] ... tag-in is pending" lines are the normal FFA state after seat 1's
+fighter is out for good at 46 s (the others fight on; r0 runs the same way to its finish at 307 s). Copy A goes silent at battle t=116.6 s: no more log
+lines from ANY thread (game, [FPS], [ATRAC]), run_A.log last written 76 s before run_B.log; no crash report, no OOM in the kernel log. B then gets no
+packets, logs "[LINKQUEUE] ... second finish of one match", closes the link (PtpClose) and leaves (bs+72 = 7). So: a whole-process freeze of A (new,
+1 in 10, cause unknown; every thread stopping at once hints at a lock all of them take, e.g. the stderr lock). Next: rerun with
+RBQA_ENV='PSPRECOMP_TAGTEAM_HANGDUMP=1' (the game-thread backtrace watchdog), or attach gdb to the silent copy (`gdb -p PID -batch -ex "thread apply all bt"`)
+before the run ends.
+
 ### #233 update 2 (14 Dec): not fixed by 24d7a01d; reproduces on one build only
 
 On the Merge PRs session's build of the same tree (~/dissidia/work_rel0137, fresh pipeline.sh --skip-analyze from 8ba3a972) it FAILs 2 of 2
