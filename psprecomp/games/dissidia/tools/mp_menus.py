@@ -38,6 +38,7 @@ def main(argv):
     ap.add_argument('--same-tag', action='store_true', help='free-for-all: every human picks the SAME tag-in (the first character of the picker, with --tag)')
     ap.add_argument('--main-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the MAIN (default: the copy index, 0 with --same-main)')
     ap.add_argument('--tag-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the TAG-IN (given: no Down Down first; default: Down Down + the copy index)')
+    ap.add_argument('--pick-order', default='', help='free-for-all: comma list of copy indexes, the order the copies pick in (2,0,1: C first; default 0,1,2..)')
     ap.add_argument('--concurrent', action='store_true', help='free-for-all: every copy picks at the same time (the race of two players of one party column on the next free row)')
     ap.add_argument('--probe-job', action='store_true', help='debug: team flow, at the setup screen B presses R (Job Settings), FIRSTCALL phases / ROWDUMP show the job screen')
     ap.add_argument('--job', action='store_true', help='free-for-all: every human sets a job (copy k: k+1 steps from Freelancer)')
@@ -322,11 +323,15 @@ def ffa_flow(a, cs, S, out):
         for t in ths: t.join()
         if errs: raise RuntimeError('concurrent picks failed: %r' % (errs,))
     else:
-        for i, c in enumerate(cs):   # one copy at a time, each step confirmed by the log (the game's own Player Select: Cross opens it, a Right makes it another character, Cross, YES)
-            pick_main(i, c)
+        # MP_FFA_PICK_ORDER=2,0,1 (or a.pick_order): the copies pick in this order (14 Dec: a member of the host's party picking first takes the party's
+        # first row, so the host is the party's second human, a spectator at the start: the desktop / Pixel / RP6 white screen)
+        po = getattr(a, 'pick_order', '') or os.environ.get('MP_FFA_PICK_ORDER', '')
+        order = [int(x) for x in po.split(',') if x.strip()] if po else list(range(len(cs)))
+        for i in order:   # one copy at a time, each step confirmed by the log (the game's own Player Select: Cross opens it, a Right makes it another character, Cross, YES)
+            pick_main(i, cs[i])
         if a.tag:
-            for i, c in enumerate(cs):
-                pick_tag(i, c)
+            for i in order:
+                pick_tag(i, cs[i])
     f.log('fighters picked')
     if a.job:
         for i, c in enumerate(cs):

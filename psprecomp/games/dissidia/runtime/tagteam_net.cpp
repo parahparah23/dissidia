@@ -69,6 +69,7 @@ bool dissidia_tagteam_stream_out(int s);        // tagteam.cpp: that stream's fi
 bool dissidia_tagteam_ffa_battle();            // tagteam.cpp: this battle is a Free-for-all (the host's roster: the same on every machine)
 bool dissidia_tagteam_decided();               // tagteam.cpp: the battle is decided (a side has nobody left; made from lock-step state, the same frame on every machine)
 bool dissidia_tagteam_comms_battle();          // tagteam.cpp: a Communications Mode tag battle (every machine of the group agrees)
+bool dissidia_tagteam_slot_driver_mac(int side, uint8_t mac[6]);   // tagteam.cpp: the owner of side's stage row in the host's roster (plan step 1, 14 Dec)
 bool dissidia_tagteam_roster_host();           // tagteam.cpp: this machine is the room's host (its roster decides the battle)
 bool dissidia_tagteam_roster_ready();          // tagteam.cpp: this machine has the battle's agreed roster
 int dissidia_tagteam_roster_pack(uint8_t* out, int max);
@@ -592,6 +593,23 @@ void reset(uint32_t obj) {
         const uint32_t p = mode == 0 ? (i < me ? i : i + 1) : i;
         if (p < 2) g_streams[p].s.push_back({0, true, m});
     }
+    // 14 Dec (plan step 1): the host's roster decides who drives each slot from frame 0 (the owner of the side's stage row), not retail's session order.
+    // The same on every machine; logged when the two disagree. PSPRECOMP_TTLOCK_ROSTERDRV_OLD=1: the session's drivers as before.
+    if (std::getenv("PSPRECOMP_TTLOCK_TEST_SWAPDRV")) { std::swap(g_streams[0].s, g_streams[1].s); std::fprintf(stderr, "[TTDRV] test: the session's slot drivers swapped\n"); }   // test aid: a session order that is not the roster's
+    { static const bool old = std::getenv("PSPRECOMP_TTLOCK_ROSTERDRV_OLD") != nullptr;
+      Mac ro[2]; bool rok[2];
+      for (int k = 0; k < 2; k++) rok[k] = dissidia_tagteam_slot_driver_mac(k, ro[k].data());
+      std::fprintf(stderr, "[TTDRV] battle %u: roster's stage-row owners %s %s\n", dissidia_tagteam_battle_gen(), rok[0] ? mac_str(ro[0]).c_str() : "-", rok[1] ? mac_str(ro[1]).c_str() : "-");
+      for (int k = 0; k < 2 && !old; k++) {
+          if (!rok[k]) continue;
+          const Mac rm = ro[k];
+          const bool had = !g_streams[k].s.empty();
+          if (had && g_streams[k].s[0].mac == rm) continue;
+          std::fprintf(stderr, "[TTDRV] battle %u: slot %d is driven by %s (the owner of its stage row in the roster), not %s (retail's session order)\n",
+                       dissidia_tagteam_battle_gen(), k, mac_str(rm).c_str(), had ? mac_str(g_streams[k].s[0].mac).c_str() : "-");
+          g_streams[k].s.clear(); g_streams[k].s.push_back({0, true, rm});
+      } }
+    std::fprintf(stderr, "[TTDRV] battle %u: slot drivers %s %s\n", dissidia_tagteam_battle_gen(), g_streams[0].s.empty() ? "-" : mac_str(g_streams[0].s[0].mac).c_str(), g_streams[1].s.empty() ? "-" : mac_str(g_streams[1].s[0].mac).c_str());
     std::fprintf(stderr, "[TTLOCK] battle %u: own lock-step from frame %u (game object %08X: %s, local player %u, %u peer(s)); slot 0 %s, slot 1 %s; input delay %d\n",
                  dissidia_tagteam_battle_gen(), g_F, obj, mode == 0 ? "fighter" : "spectator", me, n,
                  g_streams[0].s.empty() ? "-" : mac_str(g_streams[0].s[0].mac).c_str(), g_streams[1].s.empty() ? "-" : mac_str(g_streams[1].s[0].mac).c_str(), g_start);

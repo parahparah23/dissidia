@@ -1153,3 +1153,44 @@ without a chase. Log `[CHASESTEAL] ... refused`. Battle state only. Opt-out `PSP
 **Check.** `sp_chase_steal` (baseline): 2v2, CPUs fighting, `FORCECHASE=slot1 FORCECHASE_FOE=slot0 FORCECHASE_AT=10` + `FORCECHAIN=10.4` (FORCECHAIN now goes through the same
 refusal). Fix: the start is refused, no recovery, the first chase ends on its own, both extras keep starting moves (3 and 4 in the next 19 s); old: the extras' chase takes
 over and the first pair is recovered out of theirs. `sp_chase_real`, `sp_chase_noslow`, `sp_clkwatch` still pass.
+
+### 14 Dec: F23 (open, cause found), online FFA: the host froze on a white screen, the two others fought without it (desktop host, RP6, Pixel)
+
+**Symptom.** User: "I started FFA a game between desktop, rp6 and pixel and it just froze on a white screen on desktop and the other 2 left the game". The RP6 and the Pixel
+reached the battle and waited at the start barrier (`[TTLOCK] frame 0: waiting for Ender to enter the battle`). After 30 s they started without the desktop, fought, and left.
+The desktop (the host) stopped after the Opponent Info page: no `[SNDPOOL] banter start`, no `[TTLOCK] battle`. It faded to white, then its GE frame counter stopped. One host
+thread ran at 100 % CPU.
+
+**Cause (from a gdb dump of the frozen game and its memory over the debug socket).** The game thread spun in `FUN_0887DBD4` (frame pump `FUN_088EC010`, loading screen
+`FUN_0888C4C8`). That function frees the text system's items (`[0x089D6998]` = 0x08BEE94C) into a ring of 470 slots (head word text+0x10000-7496 = 0x08BFCC04, cursor -7492).
+A free walks the ring to the first empty slot and has no exit when none is empty. The ring was full: 469 distinct items and the junk word `003FE000` in slot 208. So the last
+real free found no room. It is the same kind of fault as the 11 Dec Group Battle freeze (multiplayer.md "Sound windows: lines, not pages", rings A / B of the same text
+system), but a different ring, outside a fight and without rollback. That session's desktop had played an offline tag battle (5 v 5 against CPUs, 2 extras) before the online
+match; the RP6 and the Pixel were on their first match. Who wrote `003FE000` into the ring is not found yet. The value looks like a heap size (retail's 4 MB volatile heap at
+0x08400000, which the runtime moves to a 6 MB host block).
+
+**Not the cause: the host as a spectator.** The Pixel (in the host's party) picked first, so its fighter took party A's first row, and the host was the party's second human:
+a spectator at the start. A local 3-copy FFA with the same layout (`mp_menus.py --pick-order 2,0,1`: C picks first) reaches the battle on every copy.
+
+**Diagnostic.** `[POOLGEN] match N setup / teardown: text item ring 08BFCC04: E of 470 slots empty, J junk (first V at slot i)` at every battle setup and teardown (off with
+`PSPRECOMP_TAGTEAM_NOPOOLGEN=1`). It shows from which match on the ring holds junk.
+
+### 14 Dec: F24 (fixed), online FFA: party mates with the same characters swapped owners (found while working on F23)
+
+**Plan step 1 (user: drivers from our roster).** The lock-step took the slot fighters' first drivers from retail's session (the first human of each retail party). Now
+`reset()` in `tagteam_net.cpp` takes them from the host's roster: the owner of each side's stage row (`dissidia_tagteam_slot_driver_mac`). `[TTDRV] battle N: roster's
+stage-row owners ...`, `[TTDRV] battle N: slot drivers ...`, and `[TTDRV] ... slot k is driven by X (the owner of its stage row in the roster), not Y (retail's session order)`
+when the two differ. Opt-out `PSPRECOMP_TTLOCK_ROSTERDRV_OLD=1`. Test aid `PSPRECOMP_TTLOCK_TEST_SWAPDRV=1` (the session's drivers swapped on every copy). Steps 2 and 3 of
+the plan are issues #231 (own players screen, no retail parties) and #232 (no Group Battle session).
+
+**The bug it showed.** The 3-copy FFA where C picks first, with A and C on the same two characters (column 30 31 31 30 of C, A, C, A), logged a disagreement: the roster named A
+the owner of slot 0, retail's session named C, and C was right (its row 1 is on the stage). `stage_index` took the first row with the stage character. `party_order` sorts the
+rows by owner (seat order, host first), so that was A's row 4. The same lookup also put C's slot fighter on A's FFA seat (`[TEAMS] fighter ... char 30 sits on seat 0`)
+and chose whose rows the slot's tag-ins come from (`slot_owner_filter`). Older than step 1: only the driver change made it visible.
+
+**Fix.** Every row keeps its record row (`TagEntry::row`). With several rows of the stage character, `stage_index` takes the one already fielded (the order marks), else
+the lowest record row (retail fields the column's first row at the start). Opt-out `PSPRECOMP_TAGTEAM_STAGEROW_OLD=1`.
+
+**Checks.** `mp_ttdrv_roster` (2 copies, team2, SWAPDRV: both copies' slot drivers are the roster's owners; fails with ROSTERDRV_OLD). `mp_ffa_stage_row` (3 copies, FFA,
+C picks first, the same characters: no disagreement, slot 0 is driven by C on every copy; fails with STAGEROW_OLD). Tools: `mp_menus.py --pick-order` /
+`MP_FFA_PICK_ORDER` (the order the copies pick in).

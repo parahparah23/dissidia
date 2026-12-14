@@ -1972,6 +1972,20 @@ void pool_gen_log(const char* what) {
     uint32_t tot, fr, lg2; dissidia_fx_pool_free(g_ram, &tot, &fr, &lg2);
     std::fprintf(stderr, "[POOLGEN] match %d %s: model pool %s%u of %u KB used (%u blocks, header %s), effect pool free %u KB (largest %u KB), %zu own-loaded chars, %zu leftover, %d extras, bs %08X\n",
                  gen, what, known ? "" : "UNKNOWN ", used >> 10, dissidia_model_pool_size() >> 10, blocks, hk ? "ok" : "BAD", fr >> 10, lg2 >> 10, g_own_load.size(), g_leftover_load.size(), g_nextra, g_bs);
+    // 14 Dec (desktop white screen: online FFA after an offline battle in the same session): the game thread spun for ever in FUN_0887DBD4, which frees text-system items
+    // (text system [0x089D6998]) into a ring of 470 slots (head word text+0x10000-7496, cursor -7492; a free takes the first empty slot after a full walk). The ring was
+    // full: 469 items and the junk word 003FE000 in one slot, so the last real free found no room. The census shows from which match on the ring holds junk or runs full.
+    {
+        const uint32_t txt = rd(0x089D6998u);
+        if (ok(txt, 0x10000)) {
+            const uint32_t hw = txt + 0x10000u - 7496u, head = rd(hw), cur = rd(hw + 4u);
+            uint32_t n = 0, freeN = 0, junk = 0, jv = 0, ji = 0; uint32_t p = head;
+            while (ok(p, 8) && n < 2048) { const uint32_t v = rd(p); if (!v) freeN++; else if (v < txt || v >= txt + 0x10000u) { if (!junk++) { jv = v; ji = n; } } n++; p = rd(p + 4u); if (p == head) break; }
+            char jbuf[64] = ""; if (junk) std::snprintf(jbuf, sizeof jbuf, " (first %08X at slot %u)", jv, ji);
+            std::fprintf(stderr, "[POOLGEN] match %d %s: text item ring %08X: %u of %u slots empty, %u junk%s (cursor %08X)\n", gen, what, hw, freeN, n, junk,
+                         junk ? jbuf : "", cur);
+        }
+    }
 }
 // Everything the last match loaded, released before the next one is set up (idempotent; also after a forfeit / left battle, where the teardown never ran: the stale
 // state still holds the loaded characters in g_own_load, which reset_battle_state() then forgot - their models stayed resident for good). PSPRECOMP_TAGTEAM_NOSTALEREL=1: off.
@@ -3051,7 +3065,7 @@ int party_order(int party, TagEntry* out, int max) {
         const PartyList l = read_party(party);
         std::vector<uint8_t> used(ps.size(), 0);   // rows already matched, per player (bit per row)
         for (int i = 0; i < l.n; i++) {
-            TagEntry e{l.ids[i], -1, false, false};
+            TagEntry e{l.ids[i], -1, false, false}; e.row = static_cast<int8_t>(i);   // (14 Dec: every row keeps its record row: stage_index picks the stage row by it when two rows share the character)
             if (ffagrp_on() && i < 5) {   // 9 Dec: the record's i-th member IS the column's i-th row: its owner is the player whose own-row bit i is set (two group mates with the same character no longer swap rows; they used to be matched by character id, first player first)
                 for (size_t k = 0; k < ps.size() && e.owner < 0; k++) {
                     if (ps[k]->party != party || i >= ps[k]->n || ps[k]->regs[i] != l.ids[i] || !((ps[k]->own_mask >> i) & 1) || ((used[k] >> i) & 1)) continue;
@@ -3091,12 +3105,29 @@ int party_order(int party, TagEntry* out, int max) {
     return n;
 }
 // The index of the side's fighter on the stage in its order list (first entry with its character), -1 = not in it.
+uint32_t g_order_used[2] = {0, 0}; uint32_t g_order_gen = 0xFFFFFFFFu;
+void order_reset() { if (g_order_gen != g_battle_gen) { g_order_gen = g_battle_gen; g_order_used[0] = g_order_used[1] = 0; } }
 int stage_index(int party, const TagEntry* l, int n) {
     if (!g_bs) return -1;
     const uint32_t stage = srd(g_bs + 56u + 4u * static_cast<uint32_t>(party));
     const int sc = ok(stage, 0x12D0) ? actor_char(stage) : -1;
-    for (int i = 0; i < n; i++) if (l[i].charId == sc) return i;
-    return -1;
+    // 14 Dec (3-copy FFA, two party mates with the same two characters, rows 30 31 31 30 of C, A, C, A): the first row with the stage character was taken, here A's
+    // row 4 for C's fielded row 1. The slot driver ([TTDRV]), the slot fighter's FFA seat ([TEAMS]) and the slot's own tag-ins (slot_owner_filter) then named A.
+    // Several rows with the character: the one already fielded (the order marks), else the lowest record row (retail fields the column's first row at the start).
+    // PSPRECOMP_TAGTEAM_STAGEROW_OLD=1: the first row with the character, as before.
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_STAGEROW_OLD") != nullptr;
+    int best = -1, cnt = 0;
+    for (int i = 0; i < n; i++) if (l[i].charId == sc) { cnt++; if (best < 0) best = i; }
+    if (old || cnt < 2) return best;
+    order_reset();
+    auto better = [&](int i, int b) {
+        const bool fi = (g_order_used[party] >> i) & 1, fb = (g_order_used[party] >> b) & 1;
+        if (fi != fb) return fi;
+        const int ri = l[i].row < 0 ? 99 : l[i].row, rb = l[b].row < 0 ? 99 : l[b].row;
+        return ri < rb;
+    };
+    for (int i = 0; i < n; i++) if (l[i].charId == sc && i != best && better(i, best)) best = i;
+    return best;
 }
 
 // ---- Owner records: every character record of a lock-step tag battle comes from the party OWNER's save (docs "Owner records") ----
@@ -3177,8 +3208,6 @@ void log_order(int side) {
 // only (the order list, the fighters standing on the stage), the same on every machine of the lock-step.
 bool comms_handover() { return comms_battle() && dissidia_ttnet_enabled(); }
 int all_fighters(uint32_t out[6]); bool alive(uint32_t a);   // below
-uint32_t g_order_used[2] = {0, 0}; uint32_t g_order_gen = 0xFFFFFFFFu;
-void order_reset() { if (g_order_gen != g_battle_gen) { g_order_gen = g_battle_gen; g_order_used[0] = g_order_used[1] = 0; } }
 // 6 Dec (Deck + RP6 online: the RP6 forfeited, the Deck's tag team went off when the RP6 left the group, and the forfeiter's next member (Terra) still came in from the retail party,
 // the match went on): a side put out by a forfeit stays out for this battle (nobody comes in, whatever the group / party data say afterwards). PSPRECOMP_TAGTEAM_FFOUT_OLD=1: old.
 bool g_ffout[2] = {false, false}; uint32_t g_ffout_gen = 0xFFFFFFFFu;
@@ -17432,6 +17461,8 @@ int dissidia_tagteam_forfeit_win_side() {
     return !old && g_forfeit_win_gen == g_battle_gen ? g_forfeit_win_side : -1;
 }
 bool dissidia_tagteam_ffa_battle() { return ffa_now() != 0; }
+namespace { bool slot_driver_mac(int side, uint8_t mac[6]); }
+bool dissidia_tagteam_slot_driver_mac(int side, uint8_t mac[6]) { return slot_driver_mac(side, mac); }
 // ---- rollback support (tagteam_net.cpp / rollback.cpp) ----
 // The tag machinery keeps its state in host variables, not in the guest RAM the rollback engine restores. Two parts:
 //  - a signature of the state that changes at discrete events (an extra made / started / downed, a call-in or swap queued, a KO handled, the decision): when it changes
@@ -18396,6 +18427,19 @@ int ffa_seat_of(uint32_t a) {
     g_ffa_seat[a] = seat; g_ffa_fid_seat[fid] = seat;
     if (g_log) std::fprintf(stderr, "[TEAMS] fighter %08X (fid %d, char %d) sits on seat %d (%s)\n", a, fid, actor_char(a), seat, owner >= 0 && owner < humans ? "driven by that player" : "CPU");
     return seat;
+}
+// 14 Dec (desktop / RP6 / Pixel FFA, plan step 1): the lock-step takes the slot fighters' first drivers from the host's roster, not from the order of retail's
+// session (the first human of each retail party, who is not always the owner of the row on the stage: a party mate who picks first takes the column's first row).
+// The driver of slot k = the owner of side k's stage row (party_order / stage_index, owners are players_sorted indexes), the same on every machine. false = no
+// roster here or the stage row is a CPU's (then the session's driver stays).
+bool slot_driver_mac(int side, uint8_t mac[6]) {
+    if (!comms_battle() || !g_bs || side < 0 || side > 1) return false;
+    TagEntry l[10]; const int n = party_order(side, l, 10); const int st = stage_index(side, l, n);
+    if (st < 0 || l[st].is_cpu || l[st].owner < 0) return false;
+    std::vector<NetPlayer> tmp; const std::vector<const NetPlayer*> ps = players_sorted(snap_or_live(tmp));
+    if (l[st].owner >= static_cast<int>(ps.size())) return false;
+    std::memcpy(mac, ps[static_cast<size_t>(l[st].owner)]->mac, 6);
+    return true;
 }
 int ffa_seat_of_fid(int fid) { const auto it = g_ffa_fid_seat.find(fid); return it != g_ffa_fid_seat.end() && g_ffa_seat_gen == g_battle_gen ? it->second : fid; }
 int ffa_key_of(uint32_t a) {
