@@ -1137,3 +1137,19 @@ had a release-based swallow (`g_swallow_close`, 7 Dec), single player did not.
 **Fix.** The buttons (Cross / Circle) down at the poll a dialog closes stay hidden from retail until released (3 s cap), after the 12-poll hold; log `[DLGSWALLOW]`. Opt-out
 `PSPRECOMP_TAGTEAM_DLGSWALLOW_OLD=1`. Check `sp_dlg_swallow` (baseline): runtime self-test `PSPRECOMP_TAGTEAM_TEST_DLGSWALLOW=1` through the real filter. Fix: the held
 Cross reaches the screen on 0 of 20 polls, a new press passes; old: 8 of 20.
+
+### 14 Dec: F22 (fixed), a chase is cut off when two other fighters start one (desktop, offline 2v2)
+
+**Symptom.** User: "look at the game state / looks like chases are broken". Desktop log: at 160.57 s the human (slotH) started a chase on slotC; at 160.88 s extraE started one
+on extraP. Retail has ONE chase controller (09AEEFB0: states, the pair at +28 / +32, the slow motion, the chase camera), and a second `FUN_08AB6348` re-points it at the new
+pair. Our 19 Nov recovery (`chase_interrupt_step`, tag-team.md "Cecil and Terra stopped moving") then pulled the human and slotC out of their chase so they would not freeze:
+the human's chase ended after 0.3 s. Not new: the same in the CPU traces (clkrev3, 155.68 s). It shows in normal play since 758b9dc6 (F19), because before that tag team never
+saw a real chase start (spectate.cpp's hook had replaced ours).
+
+**Fix.** While a chase runs, a chase start by a different pair is refused in `chase_hook` (`chase_steal_refused`): the running chase keeps the controller and ends as retail
+ends it. A reversal (the same two fighters) still goes through. The refused attacker's follow-up in `FUN_08B3526C` (`FUN_08B35018` / `FUN_08B333F0`) still runs: its hit plays out
+without a chase. Log `[CHASESTEAL] ... refused`. Battle state only. Opt-out `PSPRECOMP_TAGTEAM_CHASESTEAL_OLD=1`. Two chases at once (a second controller) is a GitHub issue.
+
+**Check.** `sp_chase_steal` (baseline): 2v2, CPUs fighting, `FORCECHASE=slot1 FORCECHASE_FOE=slot0 FORCECHASE_AT=10` + `FORCECHAIN=10.4` (FORCECHAIN now goes through the same
+refusal). Fix: the start is refused, no recovery, the first chase ends on its own, both extras keep starting moves (3 and 4 in the next 19 s); old: the extras' chase takes
+over and the first pair is recovered out of theirs. `sp_chase_real`, `sp_chase_noslow`, `sp_clkwatch` still pass.

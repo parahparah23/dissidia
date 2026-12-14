@@ -11273,9 +11273,24 @@ void chase_interrupt_step(uint8_t* rdram, recomp_context* ctx) {
         if (g_log) std::fprintf(stderr, "[CHASE]   after: mode %u flag281 %u\n", rd(lb + 264u), rd(lb + 281u) & 0xFFu);
     }
 }
+// CHASESTEAL (14 Dec, desktop offline 2v2, user: "looks like chases are broken"): retail has ONE chase controller (09AEEFB0). With 4 fighters a second pair's chase start
+// (here extraE on extraP 0.3 s into the human's chase on slotC) re-pointed it at the new pair; chase_interrupt_step then recovered the first pair: the human's chase was
+// cut off after 0.3 s. Since 758b9dc6 (F19) tag team sees every real chase start, so this now happens in normal play. Now a start by a different pair while a chase runs
+// is refused: the running chase keeps the controller (a reversal, the same two fighters, still goes through). The refused attacker's own follow-up (FUN_08B35018 /
+// FUN_08B333F0 in FUN_08B3526C) still runs. Battle state only (the same on every machine). PSPRECOMP_TAGTEAM_CHASESTEAL_OLD=1: old (the new pair takes the controller).
+bool chase_steal_refused(uint32_t ctl, uint32_t att, uint32_t opp) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_CHASESTEAL_OLD") != nullptr;
+    if (old || !ok(ctl, 0x40) || rd(ctl) == 0) return false;
+    const uint32_t pa = rd(ctl + 28u), po = rd(ctl + 32u);
+    if ((att == pa && opp == po) || (att == po && opp == pa)) return false;
+    std::fprintf(stderr, "[CHASESTEAL] t=%.2fs chase start %s %08X -> %s %08X refused: the chase %s %08X / %s %08X runs (state %u)\n", dissidia_battle_age() / 60.0f,
+                 ok(att, 0x12D0) ? role_of(att) : "?", att, ok(opp, 0x12D0) ? role_of(opp) : "?", opp, ok(pa, 0x12D0) ? role_of(pa) : "?", pa, ok(po, 0x12D0) ? role_of(po) : "?", po, rd(ctl));
+    return true;
+}
 void chase_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     const uint32_t att = static_cast<uint32_t>(ctx->r[5]), opp = static_cast<uint32_t>(ctx->r[6]);
+    if (chase_steal_refused(static_cast<uint32_t>(ctx->r[4]), att, opp)) return;
     dissidia_spectate_chase_note(static_cast<uint32_t>(ctx->r[4]), att, opp);   // the spectator's CHASE event (spectate.cpp; read only; this wrapper replaced its own on the same address)
     if (g_log) std::fprintf(stderr, "[CHASE] t=%.2fs start: ctl %08X attacker %s %08X opponent %s %08X\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(ctx->r[4]), ok(att, 0x12D0) ? role_of(att) : "?", att, ok(opp, 0x12D0) ? role_of(opp) : "?", opp);
     g_chase_ctl_now = static_cast<uint32_t>(ctx->r[4]);
@@ -16723,9 +16738,10 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
             for (int i = 0; i < nf && !a; i++) if (f[i] != pa && f[i] != po && alive(f[i])) a = f[i];
             for (int i = 0; i < nf && a && !foe; i++) if (f[i] != pa && f[i] != po && f[i] != a && foes(f[i], a) && alive(f[i])) foe = f[i];
             if (a && foe) { const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
-                g_chase_ctl_now = ctl; g_chase_ctl = ctl; g_chase_att = a; g_chase_opp = foe; g_chase_t0 = dissidia_battle_age();
+                if (chase_steal_refused(ctl, a, foe)) { call(0x08B35018u, a); call(0x08B35018u, foe); call(0x08B333F0u, a); }   // (as retail's attacker: its follow-up runs after the start call)
+                else { g_chase_ctl_now = ctl; g_chase_ctl = ctl; g_chase_att = a; g_chase_opp = foe; g_chase_t0 = dissidia_battle_age();
                 chase_pair_start(a, foe); chase_camera(a, foe);
-                call(0x08AB6348u, ctl, a, foe, 0); call(0x08B35018u, a); call(0x08B35018u, foe); call(0x08B333F0u, a);
+                call(0x08AB6348u, ctl, a, foe, 0); call(0x08B35018u, a); call(0x08B35018u, foe); call(0x08B333F0u, a); }
                 g_ctx->r[29] = static_cast<int32_t>(sp0);
                 std::fprintf(stderr, "[FORCECHAIN] t=%.2fs chained chase %s %08X -> %s %08X over the running %s %08X / %s %08X\n", dissidia_battle_age() / 60.0f, role_of(a), a, role_of(foe), foe, role_of(pa), pa, role_of(po), po); }
         }

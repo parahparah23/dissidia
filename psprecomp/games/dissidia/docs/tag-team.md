@@ -3591,6 +3591,8 @@ Host regression passes; a multiplayer tag battle was NOT re-run with the rigs af
 - **Fix (`chase_interrupt_step` recovery, `PSPRECOMP_TAGTEAM_NOCHASEFULLREC=1` = old).** A fighter that was in a chase and is no longer in the running one is recovered
   when its lock block still has +281 OR its +1457 bit 0x80 is still set, and gets the rest of retail's per-fighter end: +1457 &= 0x7F, +900 &= ~0x8000, +1336 = 0,
   `FUN_08B34CB0(actor, 0, 1.0)`. Log `[CHASE]   chase state of X cleared: +1457 .. +900 .. +1336 .. speed factor 0 (+0x1250) v -> 1`. Battle state only (lock-step safe).
+- **Superseded 14 Dec (rollback-qa.md "F22").** A different pair's chase start is now refused while a chase runs (`chase_steal_refused`, opt-out
+  `PSPRECOMP_TAGTEAM_CHASESTEAL_OLD=1`), so a chained chase by two other fighters no longer happens; the recovery stays for the opt-out and for leftovers.
 - **Test aids.** `PSPRECOMP_TAGTEAM_FORCECHAIN=<s>`: at battle time s, while a chase runs, a second chase by two fighters outside it is started on the same controller
   (with `FORCECHASE=cpu FORCECHASE_AT=<s0>` for the first one). `PSPRECOMP_TAGTEAM_CHASECHK=1`: every 2 s each fighter's script, +1457 bit and speed factor 0.
 - **Reproduced and fixed on the host** (headless GL, `sp_cpu_walk.txt`, Jecht + Terra (CPU partner) vs Lightning + Vaan, `FORCECHASE=cpu FORCECHASE_AT=20 FORCECHAIN=20.4
