@@ -1275,10 +1275,10 @@ Usage is limited: small fixes only; anything major gets written up here and on i
 
 | Issue | Check | State | Next step |
 |---|---|---|---|
-| #235 | mp_rb_intro_replay | **fixed** (see below) | - |
-| #234 | mp_rb_crystal_stop | **fixed (check)** (see below) | - |
+| #235 | mp_rb_intro_replay | **fixed** (see below); issue closed 14 Dec | - |
+| #234 | mp_rb_crystal_stop | **fixed (check)** (see below); issue closed 14 Dec | - |
 | #233 | mp_rb_ground_guess | open: reproduces only on the Merge PRs build | diff TTRB_SNAP snapshots from a failing run on ~/dissidia/work_rel0137 (asked for) |
-| #236 | rollback_suite ffa_rb_100 | 8/10 on 846980b5 (r6/r7 live lists); **part 2** walks live lists after a rollback too | x10 on 2f4ea8ba 9/10 (r8: walk let a live CALL through, cause unknown); [GE_WALK_WHY] diagnostic added | next failure's [GE_WALK_WHY] line |
+| #236 | rollback_suite ffa_rb_100 | **fixed** (parts 1-2, 98a20d3b): 0 ge_garbage in 20 of 20 runs on b6fed6bb; issue closed 14 Dec | - |
 | #225 | no_memory_growth (mp_rb_ts_lead, det_force7_30, net_0, net_mobile, net_ts_start, fault_corrupt_*) | open (known) | memory work, major: not started |
 
 ### #235 (fixed): the intro timers' strict frame never happened
