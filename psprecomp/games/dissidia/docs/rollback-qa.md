@@ -1260,3 +1260,23 @@ Test aids: `PSPRECOMP_RUMBLE_EVENTS=key=pct,...` and `PSPRECOMP_TEST_OPEN_PAGE=v
 
 **Check.** `sp_rumble`: a 1v1 where the player taps Circle next to the CPU. It passes when every landed Bravery hit plays 0.3+ on a motor, no "assist call" fires,
 and a second run with brv_landed=0 logs strength 0 % and plays nothing. It fails with BRV_OLD (12 of 12 weak, 0.16) and with ASSIST_OLD (62 assist calls).
+
+## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
+
+Any session can pick this up. Keep this section up to date after every step (what was tried, the result, the next step), commit and push at once.
+Usage is limited: small fixes only; anything major gets written up here and on its issue, not started.
+
+- Branch `rbqa-fixes-1211`, based on `release-0.1.37-rb2` 6f3a46ab (main dea63845 + a3500088: with tag rollback on, tag battles keep the slowest player's
+  rate). Worktree `~/code/dissidia-rbmerge/psprecomp`, host build `cd ~/dissidia/work_rel1211 && nice cmake --build build -j8 --target psprecomp_runtime`.
+- Run one check: `cd games/dissidia && PSPRECOMP_CLOUD=0 RBQA_WORK=1 nice python3 tools/tagteam_test.py --work ~/dissidia/work_rel1211 --out ~/dissidia/rbqa1211/fr1214/<name> --only <name>`.
+  One game pair at a time while the Merge PRs session runs anything (host limit ~4 pairs).
+- Regression logs (Merge PRs session): `~/dissidia/fullreg_1214` (first run), `~/dissidia/fullreg_1214c` (on a3500088), `~/dissidia/fullreg_1214b/rollback/<scenario>_r0`.
+- Tag / FFA rollback is OFF by default in v0.1.37 (Rollback netcode = 1-on-1), so none of these affects the default release.
+
+| Issue | Check | State | Next step |
+|---|---|---|---|
+| #235 | mp_rb_intro_replay | in progress | confirm the tag-event window covers every intro timer frame; then fix the check or the log |
+| #234 | mp_rb_crystal_stop | open | sphere state differs from its first pass at frames 1035/1158/1245 (30 fps both): find the sphere field outside the rollback state (ORBDIG dumps) |
+| #233 | mp_rb_ground_guess | open | NETSYNC split after a forced wrong guess, field fighter1.block300 (from frame 922) or extras (907); intermittent |
+| #236 | rollback_suite ffa_rb_100 | open | 1 of 4 draw-sync timeouts; needs a repro with the wait logged |
+| #225 | no_memory_growth (mp_rb_ts_lead, det_force7_30, net_0, net_mobile, net_ts_start, fault_corrupt_*) | open (known) | memory work, major: not started |
