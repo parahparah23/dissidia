@@ -1278,7 +1278,7 @@ Usage is limited: small fixes only; anything major gets written up here and on i
 | #235 | mp_rb_intro_replay | **fixed** (see below) | - |
 | #234 | mp_rb_crystal_stop | **fixed (check)** (see below) | - |
 | #233 | mp_rb_ground_guess | probably fixed by 24d7a01d? (see notes) | 5 of 5 PASS on 8ba3a972 here; waiting for the Merge PRs session's reruns on its build |
-| #236 | rollback_suite ffa_rb_100 | open, = #229 family (see notes) | not a draw-sync timeout: one contained GE garbage event in a re-simulated list |
+| #236 | rollback_suite ffa_rb_100 | **fixed (option a)**, needs a suite rerun | ffa_rb_100 x10 to confirm |
 | #225 | no_memory_growth (mp_rb_ts_lead, det_force7_30, net_0, net_mobile, net_ts_start, fault_corrupt_*) | open (known) | memory work, major: not started |
 
 ### #235 (fixed): the intro timers' strict frame never happened
@@ -1323,3 +1323,8 @@ restored, nothing drawn wrong for long), but rollback_suite counts any ge_garbag
 targets outside RAM, because 0x08000000-0x0BFFFFFF is all valid guest RAM here (the PSP slim's 64 MB). Options: (a) walk every CALL target in a
 re-simulated list before running it (ge_walk_is_list, costs some CPU in re-simulated lists only), (b) mark the lines a CALL points into as stale too.
 Both are #229 work.
+
+**#236 fix (option a).** psp_ge.cpp: in a state-only re-simulated list (g_ge_cur_list_info[3] & 1) every CALL / JUMP target is walked first
+(ge_walk_is_list): a CALL into no list is skipped, a JUMP ends the list (`[GE_RESIM_SKIP]`). Live lists are unchanged. PSPRECOMP_GE_RESIM_WALK_OLD=1 = old.
+The ge_stale self-test has a new case (a re-simulated list CALLs data from an unmarked line): the check passes, and fails with the opt-out. Still to do:
+rollback_suite ffa_rb_100 x10 to confirm no ge_garbage is left.
