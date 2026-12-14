@@ -1277,8 +1277,8 @@ Usage is limited: small fixes only; anything major gets written up here and on i
 |---|---|---|---|
 | #235 | mp_rb_intro_replay | **fixed** (see below) | - |
 | #234 | mp_rb_crystal_stop | **fixed (check)** (see below) | - |
-| #233 | mp_rb_ground_guess | open | NETSYNC split after a forced wrong guess, field fighter1.block300 (from frame 922) or extras (907); intermittent |
-| #236 | rollback_suite ffa_rb_100 | open | 1 of 4 draw-sync timeouts; needs a repro with the wait logged |
+| #233 | mp_rb_ground_guess | open, major (not started) | see the #233 notes below |
+| #236 | rollback_suite ffa_rb_100 | open, needs a repro (not started) | 1 of 4 draw-sync timeouts; rerun `rollback_suite.py --only ffa_rb_100` with the wait logged |
 | #225 | no_memory_growth (mp_rb_ts_lead, det_force7_30, net_0, net_mobile, net_ts_start, fault_corrupt_*) | open (known) | memory work, major: not started |
 
 ### #235 (fixed): the intro timers' strict frame never happened
@@ -1296,3 +1296,12 @@ It is a 1v1 check (mp_fast plain, both 30 fps), not tag, and it had no desync (n
 fullreg_1214c) were each re-simulated with CHANGED pads (`[ROLLBACK] REDO frames N..N (pads changed)`: a real late word from the peer besides the forced rollbacks):
 a different input gives a different sphere state, so stood != first pass there is correct. The check now leaves out frames redone with changed pads. Both
 regression logs pass with it (A/B, fullreg_1214 and fullreg_1214c: 0 bad of ~1300), and PSPRECOMP_ROLLBACK_PARITY_D8_OLD=1 still fails it (frames 503..727).
+
+### #233 (open, major, not started): mp_rb_ground_guess splits after forced wrong guesses
+
+fullreg_1214c run_B: `[ROLLBACK] check at frame N differs ... asking the host for a resync` three times (frames 433, 553, 922), and the host (A) served a resync
+each time. The re-simulation after a forced wrong guess (MISPREDICT_ONE, 2v2 LAN, one copy slowed) is not exact. After the frame-921 resync,
+`fighter1.block300` still differed for frames 922-924 (20 NETSYNC frames in all). In fullreg_1214 the first field was `extras` from frame 907. It is
+intermittent: one run passed with MIXED30_TAG=0. Same family as #224 (replays with unchanged pads are not exact). Next steps: run with the per-frame
+TTRB_SNAP / FWDUMP diagnostics on the first split (frame ~433) to name the guest range that is not restored, then find who writes it (TRACEW).
+Logs: ~/dissidia/fullreg_1214c/mp_rb_ground_guess/mp_rb_ground_guess/run_{A,B}.log.
