@@ -163,6 +163,8 @@ def pack_apk(adir, work, libmain, run, say, env):
                for n in ("libhook_impl.so", "libmain_hook.so", "libfile_redirect_hook.so", "libgsl_alloc_hook.so")
                if os.path.isfile(os.path.join(adir, "deps", "deps", "lib", n))), [])
         + (["--lib", "assets/shaders.pack=" + os.path.join(adir, "shaders.pack")] if os.path.isfile(os.path.join(adir, "shaders.pack")) else [])   # shaders compiled at start ("Preparing graphics")
+        # what the game was built from: the game compares it with the latest release and says when it is out of date (UpdateNotice.java)
+        + (["--lib", "assets/build_fingerprint.txt=" + os.path.join(adir, "build_fingerprint.txt")] if os.path.isfile(os.path.join(adir, "build_fingerprint.txt")) else [])
         + ["-o", apk], env=env)
     return apk
 
