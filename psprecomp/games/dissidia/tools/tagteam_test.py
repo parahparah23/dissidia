@@ -1382,7 +1382,13 @@ def check_mp_rb_crystal_stop(a, out):
             if m: fi[int(m.group(1))] = (m.group(2), m.group(3))
             m = re.search(r'\[ORBSTOOD\] f(\d+) all (\w+) pos (\w+)', l)
             if m: sd[int(m.group(1))] = (m.group(2), m.group(3))
-        c = sorted(set(fi) & set(sd)); bad = [f for f in c if fi[f] != sd[f]]
+        # (14 Dec, #234) a frame re-simulated with changed pads (a real late word from the peer, not a forced rollback) may differ from its first pass:
+        # the input was different. Only frames whose re-simulation had the same pads are compared.
+        chg = set()
+        for l in ls:
+            m = re.search(r'\[ROLLBACK\] REDO frames (\d+)\.\.(\d+) \(pads changed\)', l)
+            if m: chg.update(range(int(m.group(1)), int(m.group(2)) + 1))
+        c = sorted((set(fi) & set(sd)) - chg); bad = [f for f in c if fi[f] != sd[f]]
         v.check(len(c) >= 800, 'copy %s: frames compared first pass / stood (%d)' % (side, len(c)))
         v.check(not bad, 'copy %s: every stood sphere state equals its first pass%s' % (side, ' (differ at frames %s)' % bad[:8] if bad else ''))
         dif = [l for l in ls if re.search(r'\[ROLLBACK\] check at frame \d+ differs', l)]

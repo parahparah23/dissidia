@@ -1276,7 +1276,7 @@ Usage is limited: small fixes only; anything major gets written up here and on i
 | Issue | Check | State | Next step |
 |---|---|---|---|
 | #235 | mp_rb_intro_replay | **fixed** (see below) | - |
-| #234 | mp_rb_crystal_stop | open | sphere state differs from its first pass at frames 1035/1158/1245 (30 fps both): find the sphere field outside the rollback state (ORBDIG dumps) |
+| #234 | mp_rb_crystal_stop | **fixed (check)** (see below) | - |
 | #233 | mp_rb_ground_guess | open | NETSYNC split after a forced wrong guess, field fighter1.block300 (from frame 922) or extras (907); intermittent |
 | #236 | rollback_suite ffa_rb_100 | open | 1 of 4 draw-sync timeouts; needs a repro with the wait logged |
 | #225 | no_memory_growth (mp_rb_ts_lead, det_force7_30, net_0, net_mobile, net_ts_start, fault_corrupt_*) | open (known) | memory work, major: not started |
@@ -1289,3 +1289,10 @@ clears it in the same frame. So `dissidia_tagteam_rb_intro_fire()` (age >= timer
 The test aid MISPREDICT_INTRO also never fired in the call-in window (that window is unsettled since 661791cd), so only the missing log line showed it.
 Note: the battle age counts 1/60 s ticks, not seconds. **Fix:** a timer within the next frame step (age + 2.5 ticks) fires now; PSPRECOMP_TTRB_INTRO_NEXT_OLD=1 = old.
 New diagnostic `[TTINTRO] frame F: intro timer fires: rbt .. settled .. intro_due .. strict ..` (first 40). mp_rb_intro_replay passes (fullreg_1214c failed with the old rule).
+
+### #234 (fixed, the check was wrong): mp_rb_crystal_stop compared frames re-simulated with changed pads
+
+It is a 1v1 check (mp_fast plain, both 30 fps), not tag, and it had no desync (no ROLLBACK check differed on either copy). The three frames (1035, 1158, 1245 in
+fullreg_1214c) were each re-simulated with CHANGED pads (`[ROLLBACK] REDO frames N..N (pads changed)`: a real late word from the peer besides the forced rollbacks):
+a different input gives a different sphere state, so stood != first pass there is correct. The check now leaves out frames redone with changed pads. Both
+regression logs pass with it (A/B, fullreg_1214 and fullreg_1214c: 0 bad of ~1300), and PSPRECOMP_ROLLBACK_PARITY_D8_OLD=1 still fails it (frames 503..727).
