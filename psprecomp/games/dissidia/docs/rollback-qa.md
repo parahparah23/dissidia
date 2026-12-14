@@ -1194,3 +1194,16 @@ the lowest record row (retail fields the column's first row at the start). Opt-o
 **Checks.** `mp_ttdrv_roster` (2 copies, team2, SWAPDRV: both copies' slot drivers are the roster's owners; fails with ROSTERDRV_OLD). `mp_ffa_stage_row` (3 copies, FFA,
 C picks first, the same characters: no disagreement, slot 0 is driven by C on every copy; fails with STAGEROW_OLD). Tools: `mp_menus.py --pick-order` /
 `MP_FFA_PICK_ORDER` (the order the copies pick in).
+
+### 14 Dec: F25 (fixed), online FFA: one player could pick the same fighter as main and tag-in
+
+User (desktop, RP6, Pixel): "FFA let me pick 4 of the same fighters". Each player had taken Lightning as both main and tag-in. The 9 Dec group-picks change (`[FFAGRP]`,
+`tagteam_menu.cpp`) cleared all five words of `0x09B6F2B4` when the Player Select was created, so nothing was greyed out, and the host's slot handler had no uniqueness
+test. That was meant for group mates, who share one retail party column.
+
+**Fix.** The picker now keeps the player's OWN other rows greyed out (the local lobby row's `own_mask`, without the row being picked). The group mates' rows stay free, so
+group mates can still share a fighter. The host also refuses a slot when the same member already holds that character on another row of the side (`[FFADUP] host: ...
+refused`). `[FFADUP] Player Select on row N: the player's own rows (mask M) stay greyed out`. Opt-out `PSPRECOMP_TAGTEAM_FFADUP_OLD=1`.
+
+**Check.** `mp_ffa_dup_pick` (3 copies, mp_menus ffa --tag, A's tag-in cursor on its own main; passes when A's two own rows hold different characters; fails with
+FFADUP_OLD: `{1: 31, 3: 31}`).

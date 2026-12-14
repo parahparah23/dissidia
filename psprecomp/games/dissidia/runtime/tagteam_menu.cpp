@@ -152,7 +152,7 @@ std::atomic<bool> g_dlg_open{false};
 std::atomic<int> g_inject_cross{0};
 void add_cpu_direct(uint8_t* rdram, recomp_context* ctx, uint32_t screen);
 void sp_enter_battle(uint8_t* rdram, recomp_context* ctx, uint32_t screen);
-bool g_ffao_seen = false, g_ffao_pick_nl = false; std::atomic<bool> g_ffao_own{false}, g_ffao_list{false}, g_ffao_picking{false}; std::atomic<int64_t> g_ffao_pick_ms{0}; std::atomic<int> g_ffao_pick_req{-1}; std::atomic<bool> g_ffao_enter_req{false}; int64_t g_ffao_setup_ms = 0;   // the online Free-for-all screen (below)
+bool g_ffao_seen = false, g_ffao_pick_nl = false; std::atomic<bool> g_ffao_own{false}, g_ffao_list{false}, g_ffao_picking{false}; std::atomic<int64_t> g_ffao_pick_ms{0}; std::atomic<int> g_ffao_pick_req{-1}; int g_ffao_pick_row = -1; std::atomic<bool> g_ffao_enter_req{false}; int64_t g_ffao_setup_ms = 0;   // the online Free-for-all screen (below)
 bool ffao_active();
 std::atomic<bool> g_add_cpu_direct{false};   // 26 Nov: "Add CPU" (L on the free row): the screen's own Cross step is called (no press) before the next update
 const char* g_inj_why = nullptr;   // 26 Nov: why the pad filter is about to add bits to the player's pad (always-on [INJECT] log in dissidia_tagteam_menu_pad)
@@ -1479,7 +1479,7 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_ffao_picking.load()) { static int64_t pk = 0; if (pk != g_ffao_pick_ms.load()) { pk = g_ffao_pick_ms.load(); g_ffao_pick_nl = false; }   // my pick is over when the setup screen shows its list AGAIN after it left it (the list still shows for a few frames after the request)
             if (!(st0 == 7u || st0 == 2u)) g_ffao_pick_nl = true; else if (g_ffao_pick_nl) g_ffao_picking.store(false); }
         if (st0 == 7u || st0 == 2u) {
-            if (const int k = g_ffao_pick_req.exchange(-1); k >= 0) { g_ffao_picking.store(true); g_ffao_pick_ms.store(steady_ms()); w32(screen + SCR_ROW, static_cast<uint32_t>(k)); w32(screen + 31944u, static_cast<uint32_t>(k)); w32(screen + SCR_COLUMN, 0u); add_cpu_direct(rdram, ctx, screen); }
+            if (const int k = g_ffao_pick_req.exchange(-1); k >= 0) { g_ffao_pick_row = k; g_ffao_picking.store(true); g_ffao_pick_ms.store(steady_ms()); w32(screen + SCR_ROW, static_cast<uint32_t>(k)); w32(screen + 31944u, static_cast<uint32_t>(k)); w32(screen + SCR_COLUMN, 0u); add_cpu_direct(rdram, ctx, screen); }
             else if (g_ffao_enter_req.exchange(false)) { dissidia_tagteam_sp_write_round_online(screen); sp_enter_battle(rdram, ctx, screen); }   // 7 Dec: the host's stage / rules / judgement into the round blocks first (they were never written online: stage 0, no rules)
         }
     }
@@ -2736,7 +2736,13 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
         if (ovl_menu_lookup(0x08AA0D48u)) psp_dispatch_register(0x08AA0D48u, [](uint8_t* rdram, recomp_context* ctx) {
             static FuncPtr o = ovl_menu_lookup(0x08AA0D48u);
             if (r32(OVL_BASE) == 2 && !onlineflow_old() && ffao_active()) {
-                uint32_t sv[5]; for (int i = 0; i < 5; i++) { sv[i] = r32(0x09B6F2B4u + 4u * i); w32(0x09B6F2B4u + 4u * i, 0u); }
+                // 14 Dec (user: "FFA let me pick 4 of the same fighters"; "it should not allow a player to select the same fighter twice"): the player's OWN other row stays
+                // greyed out (his main while he picks the tag-in and back), the group mates' rows do not. PSPRECOMP_TAGTEAM_FFADUP_OLD=1: none greyed (9 Dec).
+                static const bool dup_old = std::getenv("PSPRECOMP_TAGTEAM_FFADUP_OLD") != nullptr;
+                uint8_t own = 0; if (!dup_old) { LobbyRow lr[16]; const int h = dissidia_tagteam_lobby_roster(lr); for (int i = 0; i < h; i++) if (lr[i].local) own = lr[i].own_mask; }
+                const int prow = g_ffao_pick_row;
+                uint32_t sv[5]; for (int i = 0; i < 5; i++) { sv[i] = r32(0x09B6F2B4u + 4u * i); if (!((own >> i) & 1u) || i == prow) w32(0x09B6F2B4u + 4u * i, 0u); }
+                if (!dup_old && (own & ~(prow >= 0 ? (1u << prow) : 0u) & 31u)) std::fprintf(stderr, "[FFADUP] Player Select on row %d: the player's own rows (mask %02X) stay greyed out\n", prow, own);
                 o(rdram, ctx);
                 for (int i = 0; i < 5; i++) w32(0x09B6F2B4u + 4u * i, sv[i]);
                 static int n = 0; if (n++ < 6) std::fprintf(stderr, "[FFAGRP] Player Select created with no character of the party column greyed out (column %u %u %u %u %u)\n", sv[0], sv[1], sv[2], sv[3], sv[4]);
@@ -2752,7 +2758,11 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
                 if (side >= 0 && side <= 1 && slot >= 0 && slot <= 4) {
                     const uint32_t e = 0x09B6E056u + 58u * static_cast<uint32_t>(side) + 6u * static_cast<uint32_t>(slot);
                     const recomp_context save = *ctx;
-                    if (static_cast<int8_t>(g_ram[e & 0x07FFFFFFu]) == id) {
+                    bool dup = false;   // 14 Dec: the same member already has the character on another row of the side (see FFADUP above)
+                    if (!std::getenv("PSPRECOMP_TAGTEAM_FFADUP_OLD")) for (int s2 = 0; s2 < 5; s2++) { if (s2 == slot) continue; const uint32_t e2 = 0x09B6E056u + 58u * static_cast<uint32_t>(side) + 6u * static_cast<uint32_t>(s2);
+                        if (static_cast<int8_t>(g_ram[e2 & 0x07FFFFFFu]) == id && static_cast<int8_t>(g_ram[(e2 + 1u) & 0x07FFFFFFu]) == ch) dup = true; }
+                    if (dup) std::fprintf(stderr, "[FFADUP] host: member %d already has char %d on side %d: slot %d refused\n", id, ch, side, slot);
+                    if (!dup && static_cast<int8_t>(g_ram[e & 0x07FFFFFFu]) == id) {
                         gw_b(g_ram, (e + 1u) & 0x07FFFFFFu) = static_cast<uint8_t>(ch);
                         if (FuncPtr f = ovl_menu_lookup(0x08A71F78u)) { ctx->r[4] = save.r[4]; ctx->r[5] = save.r[5]; ctx->r[6] = side; ctx->r[7] = slot; f(rdram, ctx); }
                         std::fprintf(stderr, "[FFAGRP] host: member %d takes char %d on side %d slot %d (no uniqueness test)\n", id, ch, side, slot);
