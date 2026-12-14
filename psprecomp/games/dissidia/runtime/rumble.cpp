@@ -99,9 +99,15 @@ void dissidia_rumble_frame(uint8_t* rdram, bool running) {
         static const S sw[] = {{0.15f, 0.1f, 90}, {0.3f, 0.25f, 90}, {0.5f, 0.45f, 110}, {0.8f, 0.7f, 170}};
         g_why = "EX Mode"; play(sw, 0.7f);
     }
-    if (g_prev.assist >= 0.f && assist < g_prev.assist - 5.f && !hit && !burst) {   // the assist gauge spent: an assist called
-        static const S dt[] = {{0.f, 0.4f, 55}, {0.f, 0.f, 55}, {0.f, 0.4f, 55}};
-        g_why = "assist call"; play(dt, 0.3f);
+    // 14 Dec (user: "controller vibration seems to be like 7 secs late"; "not all of them are delayed but most are"; "I didnt call any assist"): the assist
+    // gauge also falls slowly without a call (5-7 a frame, idle), and every frame of that fall counted as an "assist call": the double tap restarted each frame
+    // (313 of 327 events in the desktop log) and, at priority 0.30, kept the hit feedback (0.15-0.25) out the whole time. A call spends a whole share of the
+    // gauge in one step ([AGAUGE]: -500 at once), so only a fall of 300+ in one frame is a call now. PSPRECOMP_RUMBLE_ASSIST_OLD=1: old (any fall of 5+).
+    { static const bool as_old = std::getenv("PSPRECOMP_RUMBLE_ASSIST_OLD") != nullptr;
+      if (g_prev.assist >= 0.f && assist < g_prev.assist - (as_old ? 5.f : 300.f) && !hit && !burst) {   // the assist gauge spent: an assist called
+          static const S dt[] = {{0.f, 0.4f, 55}, {0.f, 0.f, 55}, {0.f, 0.4f, 55}};
+          g_why = "assist call"; play(dt, 0.3f);
+      }
     }
     g_prev = Prev{a, hp, brv, ex, assist, exmode, burst};
 }
