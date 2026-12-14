@@ -2428,12 +2428,21 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
                 const int pty = rows[id].party;
                 auto row_free = [&](int r) { const uint32_t e = 0x09B6E056u + 58u * uint32_t(pty) + 6u * uint32_t(r); return static_cast<int8_t>(g_ram[e & 0x07FFFFFFu]) < 0; };
                 if (row == -1 && !rowold && (pty == 0 || pty == 1)) {
-                    // k / m by SEAT (the humans' rows are in seat order from the first frame; the party join is the seat's parity, ps_screen_hook), not by the members' party
-                    // beacons: those lag (C counted himself "member 0 of 1" before A's party arrived and asked for row 0 too)
-                    int k = 0, m = 0, hs = 0, me = -1; for (int j = 0; j < n; j++) if (rows[j].kind == 0) { if (j == id) me = hs; hs++; }
-                    if (me >= 0) for (int q = 0; q < hs; q++) if ((q & 1) == (me & 1)) { if (q < me) k++; m++; }
-                    if (g_ffao_fld == 1 && k < 5) row = k;
+                    // k / m from retail's own party member list: 0x09B6E020 + 12 * party (room member ids, s16, join order), count at +10 (read by the host's row reservation
+                    // FUN_08A7140C, decompiled), sent to every machine: k = this machine's index (room member id, view + 0x210), m = its count. Not the seat (the party retail
+                    // gives does not always follow the seat parity the join posts: gap2) nor the party beacons (they lag: C counted himself "member 0 of 1").
+                    int k = -1, m = 0, myid = -1; {
+                        const uint32_t pp = r32(0x08A6D7E0u); const uint32_t view = okp(pp) ? r32(pp) : 0u; if (okp(view)) myid = static_cast<int>(r32(view + 0x210u));
+                        const uint32_t L = 0x09B6E020u + 12u * static_cast<uint32_t>(pty); int16_t cnt; std::memcpy(&cnt, g_ram + ((L + 10u) & 0x07FFFFFFu), 2);
+                        m = std::clamp<int>(cnt, 0, 5); std::string ids;
+                        for (int q = 0; q < m; q++) { int16_t v; std::memcpy(&v, g_ram + ((L + 2u * uint32_t(q)) & 0x07FFFFFFu), 2); ids += " " + std::to_string(v); if (v == myid) k = q; }
+                        std::fprintf(stderr, "[FFAROW] party %d member list:%s (count %d), me %d\n", pty, ids.c_str(), m, myid);
+                    }
+                    if (k < 0) {}   // not in the list yet: the 9 Dec table search below
+                    else if (g_ffao_fld == 1) row = k;
                     else if (g_ffao_fld == 3) { for (int r = m; r < 5; r++) if (row_free(r)) { row = r; break; } }
+                    // (TAG-IN: the first free row from m up. A planned m + k removed the tag-in race too (conc6), but a lower mate without a tag-in leaves a gap and retail's
+                    // Enter Battle never starts with one (gap4): needs the host to close gaps first, docs/ffa-roster-picks.md.)
                     std::fprintf(stderr, "[FFAROW] %s of party %d member %d of %d: planned row %d\n", g_ffao_fld == 1 ? "MAIN" : "TAG-IN", pty, k, m, row);
                 }
                 if (row == -1 && rowold) row = rows[id].nrows;   // the next free row of his party's column (old)
