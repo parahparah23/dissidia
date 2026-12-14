@@ -1160,6 +1160,11 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (rbt && (!settled || fin_near || intro_due || intro_lead)) g_noguess_F = g_F;
     g_noguess_ring[g_F & 63] = (rbt && (!settled || fin_near || intro_due || intro_lead)) ? (g_F | 0x80000000u) : g_F;   // (the newest frame no guess was allowed in: rollback.cpp's FORCE_BARRIER test only crosses barriers a real rollback can)
     if (fin_near && !outside) { static uint32_t told = 0xFFFFFFFFu; if (told != g_gen) { told = g_gen; std::fprintf(stderr, "[TTLOCK] frame %u: a slot fighter is at HP 0: lock step with every earlier word real until the KO is through\n", g_F); } }
+    {   // (14 Dec, #235) diagnostic: every frame an intro timer fires in, how it is delivered (mp_rb_intro_replay expects strict; since 661791cd the tag-event window also holds)
+        static uint32_t last = 0xFFFFFFFFu;
+        if (dissidia_tagteam_rb_intro_fire() && last != g_F) { last = g_F; static int n = 0; if (n++ < 40) std::fprintf(stderr, "[TTINTRO] frame %u: intro timer fires: rbt %d settled %d fin_near %d intro_due %d strict %d outside %d pending %d\n",
+            g_F, int(rbt), int(settled), int(fin_near), int(intro_due), int(strict), int(outside), int(g_rb_from != 0xFFFFFFFFu)); }
+    }
     if (intro_due && !outside) { static uint64_t n = 0; if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: an intro line is due: lock step with every earlier word real (%llu frames so far)\n", g_F, (unsigned long long)n); }
     auto all_here = [&]() { if (!drivers_here()) return false; if (!strict) return true; rb_floor_update(); return g_rb_floor == g_F && g_rb_from == 0xFFFFFFFFu; };
     if (strict && g_rb_from != 0xFFFFFFFFu) { if (ready) wreason = WR_PENDING; ready = false; }

@@ -17556,7 +17556,11 @@ bool dissidia_tagteam_rb_intro_due() { static const bool old = std::getenv("PSPR
 // pass. dissidia_tagteam_rb_intro_fire: a timer runs in this frame (no lead). PSPRECOMP_TTRB_INTRO_FIRE_OLD=1: strict over the whole window, as before.
 bool dissidia_tagteam_rb_intro_fire() {
     if (!g_bs) return false;
-    const float age = dissidia_battle_age();
+    // (14 Dec, #235) the timer is checked by the lock-step BEFORE the frame's update, and the update that crosses it plays and clears it at once: with the plain age
+    // the net layer never saw a timer fire ([TTINTRO] logged none, mp_rb_intro_replay never got its strict frame). A timer that falls within the next frame step
+    // (2.5 ticks of the battle age, which counts 1/60 s: a 30 Hz step and a margin) fires now. PSPRECOMP_TTRB_INTRO_NEXT_OLD=1: the plain age (old).
+    static const bool next_old = std::getenv("PSPRECOMP_TTRB_INTRO_NEXT_OLD") != nullptr;
+    const float age = dissidia_battle_age() + (next_old ? 0.f : 2.5f);
     return (g_intro_pend_A && age >= g_intro_pend_at) || (g_intro_play_at > 0.f && age >= g_intro_play_at) || (g_intro_free_at > 0.f && age >= g_intro_free_at);
 }
 bool dissidia_tagteam_rb_intro_fire_old() { static const bool old = std::getenv("PSPRECOMP_TTRB_INTRO_FIRE_OLD") != nullptr; return old; }

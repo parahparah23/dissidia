@@ -1275,8 +1275,17 @@ Usage is limited: small fixes only; anything major gets written up here and on i
 
 | Issue | Check | State | Next step |
 |---|---|---|---|
-| #235 | mp_rb_intro_replay | in progress | confirm the tag-event window covers every intro timer frame; then fix the check or the log |
+| #235 | mp_rb_intro_replay | **fixed** (see below) | - |
 | #234 | mp_rb_crystal_stop | open | sphere state differs from its first pass at frames 1035/1158/1245 (30 fps both): find the sphere field outside the rollback state (ORBDIG dumps) |
 | #233 | mp_rb_ground_guess | open | NETSYNC split after a forced wrong guess, field fighter1.block300 (from frame 922) or extras (907); intermittent |
 | #236 | rollback_suite ffa_rb_100 | open | 1 of 4 draw-sync timeouts; needs a repro with the wait logged |
 | #225 | no_memory_growth (mp_rb_ts_lead, det_force7_30, net_0, net_mobile, net_ts_start, fault_corrupt_*) | open (known) | memory work, major: not started |
+
+### #235 (fixed): the intro timers' strict frame never happened
+
+The lock-step decides a frame BEFORE its update, and the update that crosses an intro timer (g_intro_pend_at / g_intro_play_at / g_intro_free_at) runs it and
+clears it in the same frame. So `dissidia_tagteam_rb_intro_fire()` (age >= timer) was never true when tagteam_net.cpp asked, and d815ad43's strict frame
+(every earlier word real, nothing pending) was never delivered: a re-simulation could still cross a call-in's intro line (the 11 Dec frame-1343 split).
+The test aid MISPREDICT_INTRO also never fired in the call-in window (that window is unsettled since 661791cd), so only the missing log line showed it.
+Note: the battle age counts 1/60 s ticks, not seconds. **Fix:** a timer within the next frame step (age + 2.5 ticks) fires now; PSPRECOMP_TTRB_INTRO_NEXT_OLD=1 = old.
+New diagnostic `[TTINTRO] frame F: intro timer fires: rbt .. settled .. intro_due .. strict ..` (first 40). mp_rb_intro_replay passes (fullreg_1214c failed with the old rule).
