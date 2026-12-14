@@ -39,6 +39,7 @@
 #include "gw.h"
 #include "net_pause.h"
 #include "psp_ge_draw.h"
+#include "psp_platform.h"
 
 #include <algorithm>
 #include <array>
@@ -700,7 +701,7 @@ bool compare_checks(recomp_context* ctx, uint32_t net, std::map<uint32_t, uint32
                 static const char* shot = std::getenv("PSPRECOMP_ROLLBACK_DESYNCSHOT"); static int nshots = 0; static uint32_t last = 0;
                 if (shot && nshots < 6 && (nshots == 0 || it->first >= last + 60)) {
                     nshots++; const std::string d = std::string(shot) + "_f" + std::to_string(it->first);
-                    ::mkdir(d.c_str(), 0755); ge_draw_record_frames(3, d.c_str());
+                    psp_plat::mkdir_(d.c_str()); ge_draw_record_frames(3, d.c_str());
                     std::fprintf(stderr, "[ROLLBACK] split at frame %u: 3 frames recorded to %s\n", it->first, d.c_str());
                 }
                 if (shot) last = it->first;
