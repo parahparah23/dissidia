@@ -39,6 +39,7 @@ def main(argv):
     ap.add_argument('--main-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the MAIN (default: the copy index, 0 with --same-main)')
     ap.add_argument('--tag-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the TAG-IN (given: no Down Down first; default: Down Down + the copy index)')
     ap.add_argument('--pick-order', default='', help='free-for-all: comma list of copy indexes, the order the copies pick in (2,0,1: C first; default 0,1,2..)')
+    ap.add_argument('--tag-copies', default='', help='free-for-all, with --tag: comma list of the copy indexes that pick a tag-in (default: every copy; 14 Dec #231: "1,2" = the host has none, a gap below the party mate\'s planned tag-in row)')
     ap.add_argument('--concurrent', action='store_true', help='free-for-all: every copy picks at the same time (the race of two players of one party column on the next free row)')
     ap.add_argument('--probe-job', action='store_true', help='debug: team flow, at the setup screen B presses R (Job Settings), FIRSTCALL phases / ROWDUMP show the job screen')
     ap.add_argument('--job', action='store_true', help='free-for-all: every human sets a job (copy k: k+1 steps from Freelancer)')
@@ -309,13 +310,15 @@ def ffa_flow(a, cs, S, out):
         else:
             raise RuntimeError('copy %s never registered its tag-in' % c.side)
         time.sleep(1.0)
+    tag_set = {int(x) for x in a.tag_copies.split(',') if x.strip()} if a.tag_copies else None
+    def tag_on(i): return tag_set is None or i in tag_set
     if a.concurrent:   # every copy at once: a main then (with --tag) a tag-in each, in a thread per copy (the real race of two players of one party column)
         import threading
         errs = []
         def both_picks(i, c):
             try:
                 pick_main(i, c)
-                if a.tag: pick_tag(i, c)
+                if a.tag and tag_on(i): pick_tag(i, c)
             except Exception as e:
                 errs.append((c.side, e))
         ths = [threading.Thread(target=both_picks, args=(i, c)) for i, c in enumerate(cs)]
@@ -331,7 +334,7 @@ def ffa_flow(a, cs, S, out):
             pick_main(i, cs[i])
         if a.tag:
             for i in order:
-                pick_tag(i, cs[i])
+                if tag_on(i): pick_tag(i, cs[i])
     f.log('fighters picked')
     if a.job:
         for i, c in enumerate(cs):

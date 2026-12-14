@@ -65,4 +65,14 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
     old layout (C picks first and drives slot 0), so it now runs with FFAROW_OLD to keep stage_index under test.
   - New check `mp_ffa_concurrent_picks` (3 copies, `mp_menus.py --concurrent`): the party mates' first MAIN rows differ; fails with FFAROW_OLD.
   - Still open in this step: concurrent TAG-IN asks can still collide (refused, asked again).
-  - Test run in progress: ~/dissidia/rbqa1211/ffarow3 (concurrent, stage_row, group_picks, dup_pick, ttdrv_roster, own_tagin, onlook) and ffarow3_old.
+  - Test run ffarow3 showed the seat plan wrong in two ways, fixed below.
+- 14 Dec, step 2a findings (decompiled FUN_08A709EC host dispatcher, FUN_08A7140C reserve, FUN_08A7161C claim, FUN_08AB619C row-taken test):
+  - Seat k is wrong: retail's party is not always the join parity the seat assumes (gap2), and the roster order differs early. k / m now come from retail's
+    own party member list `0x09B6E020 + 12*party` (s16 room ids in join order, count at +10), my id = `*(*0x08A6D7E0) + 0x210`.
+  - The race is on the CLIENT: reserve (type 5) and claim (type 6) go out together only at YES; if a mate's row update lands first the client closes its
+    Player Select and the player must pick again. Host-side re-seat hooks in 08A7140C / 08A7161C never fired; removed.
+  - Planned tag-in rows (m + k) removed the tag-in race too (conc6), but retail never starts Enter Battle with a gap in the column (gap4: row 2 empty
+    under row 3). Tag-ins are back to the first free row from m. Planning them needs the host to compact the column before Enter (next step).
+  - `mp_menus.py --tag-copies 0,2` picks tag-ins on some copies only (makes the gap case).
+  - ffarow4: concurrent_picks, stage_row, group_picks, dup_pick, ttdrv_roster, own_tagin, onlook all PASS; concurrent_picks with FFAROW_OLD FAILs (rows 0 / 0).
+- Next: host-side gap compaction before Enter Battle (rewrite rows + broadcast 0x17 via FUN_08A71F78), then planned tag-ins, then the Design above.
