@@ -1278,7 +1278,7 @@ Usage is limited: small fixes only; anything major gets written up here and on i
 | #235 | mp_rb_intro_replay | **fixed** (see below) | - |
 | #234 | mp_rb_crystal_stop | **fixed (check)** (see below) | - |
 | #233 | mp_rb_ground_guess | open: reproduces only on the Merge PRs build | diff TTRB_SNAP snapshots from a failing run on ~/dissidia/work_rel0137 (asked for) |
-| #236 | rollback_suite ffa_rb_100 | 8/10 on 846980b5 (r6/r7 live lists); **part 2** walks live lists after a rollback too | ffa_rb_100 x10 on part 2 |
+| #236 | rollback_suite ffa_rb_100 | 8/10 on 846980b5 (r6/r7 live lists); **part 2** walks live lists after a rollback too | x6 on 98a20d3b 6 PASS (no garbage case hit); ffa_rb_100 x10 on part 2 |
 | #225 | no_memory_growth (mp_rb_ts_lead, det_force7_30, net_0, net_mobile, net_ts_start, fault_corrupt_*) | open (known) | memory work, major: not started |
 
 ### #235 (fixed): the intro timers' strict frame never happened
@@ -1336,6 +1336,8 @@ list 0x09844B80 CALL from 0x0984E298 -> 0x0BBD3C60 (unknown 0xF0 6 words in), li
 (restore epoch g_ge_cur_list_info[2] > 0) live lists walk their CALL / JUMP targets too; a battle that never rolled back is untouched. Log
 `[GE_RESIM_SKIP] ... in a live list`. PSPRECOMP_GE_LIVE_WALK_OLD=1 = old (RESIM_WALK_OLD turns off both). ge_stale self-test: new case (the L3
 CALL from a live list at epoch 1); check passes, fails with the opt-out (~/dissidia/rbqa1211/gelive_new / gelive_old).
+ffa_rb_100 x6 on 98a20d3b (~/dissidia/rbqa1211/ffa100_live): 6 PASS, 0 ge_garbage, but also 0 GE_RESIM_SKIP: the garbage case (2 in 10
+before) did not come up, so these runs show the walk costs nothing visible, not that it catches the r6/r7 case. Next: the Merge session's x10 on it.
 
 ### #233 update 2 (14 Dec): not fixed by 24d7a01d; reproduces on one build only
 
