@@ -1277,7 +1277,7 @@ Usage is limited: small fixes only; anything major gets written up here and on i
 |---|---|---|---|
 | #235 | mp_rb_intro_replay | **fixed** (see below) | - |
 | #234 | mp_rb_crystal_stop | **fixed (check)** (see below) | - |
-| #233 | mp_rb_ground_guess | probably fixed by 24d7a01d? (see notes) | 5 of 5 PASS on 8ba3a972 here; waiting for the Merge PRs session's reruns on its build |
+| #233 | mp_rb_ground_guess | open: reproduces only on the Merge PRs build | diff TTRB_SNAP snapshots from a failing run on ~/dissidia/work_rel0137 (asked for) |
 | #236 | rollback_suite ffa_rb_100 | **fixed (option a)**, needs a suite rerun | ffa_rb_100 x10 to confirm |
 | #225 | no_memory_growth (mp_rb_ts_lead, det_force7_30, net_0, net_mobile, net_ts_start, fault_corrupt_*) | open (known) | memory work, major: not started |
 
@@ -1328,3 +1328,14 @@ Both are #229 work.
 (ge_walk_is_list): a CALL into no list is skipped, a JUMP ends the list (`[GE_RESIM_SKIP]`). Live lists are unchanged. PSPRECOMP_GE_RESIM_WALK_OLD=1 = old.
 The ge_stale self-test has a new case (a re-simulated list CALLs data from an unmarked line): the check passes, and fails with the opt-out. Still to do:
 rollback_suite ffa_rb_100 x10 to confirm no ge_garbage is left.
+
+### #233 update 2 (14 Dec): not fixed by 24d7a01d; reproduces on one build only
+
+On the Merge PRs session's build of the same tree (~/dissidia/work_rel0137, fresh pipeline.sh --skip-analyze from 8ba3a972) it FAILs 2 of 2
+(~/dissidia/rbcheck_gg_1: first split frame 1002, extras hash, then fighter0.body.x from 1003, 225 NETSYNC frames, B asked for 5 resyncs;
+~/dissidia/rbcheck_gg_2: extras at 1577-1579). On work_rel1211 (incremental build of the same sources) it PASSES 7 of 7 (niced, un-niced, solo,
+2 in parallel). Same sim maths A2AF5168, same forced guesses (frames 405-424). Both splits come just after an extra's break ends ([XBRKST]
+extraP handler state 2 -> 0 at 33.30 s, then the extras hash at 1002). The break-rule state (g_xbroken, g_xbrv_last, g_xbreak_t0, g_xbreak_show,
+g_xbrk_mark_t, g_sbrv_last) is all in the rollback host save, so that is not it. Still to find out: what differs between the two builds/work dirs
+(generated code from a fresh pipeline vs the old output/, or the save in ms0). Next: snapshots from a failing run on work_rel0137
+(`--env PSPRECOMP_TTRB_SNAP=1 --env PSPRECOMP_TTRB_SNAP_DIR=<out>/snap`, asked of the Merge PRs session), then tools/ttsnap_diff.py <run dir>.
