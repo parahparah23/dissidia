@@ -1226,3 +1226,37 @@ with EXTRAL_OLD (copy A: 0 changes). The 2v2 one passes with it too: in that run
 (`[LOCKCHG] ... override X->00000000` at 19.5 s), so it is a guard only. The user's 2v2 report is not reproduced by it.
 
 Still open (documented limit): the HUD and the local-player marks (bs+84, +0x5B0 bit 4) follow the retail seat, not the extra (fix with #231/#232).
+
+### 14 Dec: F27 (fixed), online FFA / 2v2: fighters other than the two slot fighters wore the default outfit
+
+User (desktop = Kain, online): "kain's skin is not the one I picked". Retail syncs the outfit of its two seat fighters only. Every other fighter (an extra,
+a tag-in) spawned with `dissidia_tagteam_ffa_char_look` = 0 online, because a copy has no other player's save.
+
+**Fix (ONLOOK).** Each player sends the outfits of their own rows: beacon byte 39 (`look2`: the first two own rows, one nibble each; not when the
+host has 5 CPU-party rows, which use that byte) and roster record byte 54. The outfit is read from the save: base [0x089D712C] + 0xF58 + 0x778*i + 0x774,
+where i is the char's index in the 0x089CBC98 table. An extra wears its driver's outfit (`g_look_driver` = Late::driver around the spawn). Any other
+fighter wears the outfit of the char's one owner (`[ONLOOK] char C: outfit L (its owner's pick)`). Opt-out `PSPRECOMP_TAGTEAM_ONLOOK_OLD=1`.
+
+**Check.** `mp_ffa_onlook` (mp_menus ffa n3 --tag, test aid `PSPRECOMP_TAGTEAM_TEST_SAVELOOK=3`): every `[LOOKPLAN]` says "asked 3" on every copy and no copy
+logs a mismatch. It fails with ONLOOK_OLD.
+
+### 14 Dec: F28 (fixed), vibration late or missing, online and offline (desktop)
+
+User: "controller vibration seems to be like 7 secs late"; "its NOT online only"; "I didnt call any asisst"; "my assist gauge draining should not cause a
+vibration"; "im not sure if brv attacks are making vibration but I cant feel anything"; "add sliders in settings for vibration str of each event in a submenu".
+
+**Cause 1, the assist gauge.** rumble.cpp read any fall of 5+ in the assist bar (status +0x1C) as an assist call. The bar also drains by itself (5-7 a frame), so the
+"assist call" double tap restarted every frame (313 of 327 events in the desktop log). At priority 0.30 it blocked the hit feedback (0.15-0.25), which played
+late or not at all. A real call spends 300+ in one frame ([AGAUGE]: -500 at once), so only that counts now. Opt-out `PSPRECOMP_RUMBLE_ASSIST_OLD=1`.
+
+**Cause 2, Bravery hits too weak.** They did fire (42 "Bravery hit landed" events in the desktop log). They played only the high motor, at 0.12-0.32 for
+40-70 ms (×0.75 at Medium), too weak and too short for a pad motor to spin up. Both Bravery patterns (landed and taken) now use both motors at 0.3-0.75 for
+75-150 ms. Opt-out `PSPRECOMP_RUMBLE_BRV_OLD=1`.
+
+**Sliders.** Settings > Controls > Vibration Strength has one slider per event (0-200 % in 10 % steps, saved as `vibration.<key>` in settings.ini; 0 % = that event
+never vibrates). It comes on top of the Vibration level. The runtime core stays generic (`psp_rumble_event` / `psp_rumble_event_pattern`): the game module
+registers its 11 events (ko, hp_taken, broken, brv_taken, hp_landed, brv_landed, break_bonus, ex_mode, burst_own, burst_other, assist) with labels and help.
+Test aids: `PSPRECOMP_RUMBLE_EVENTS=key=pct,...` and `PSPRECOMP_TEST_OPEN_PAGE=vib`.
+
+**Check.** `sp_rumble`: a 1v1 where the player taps Circle next to the CPU. It passes when every landed Bravery hit plays 0.3+ on a motor, no "assist call" fires,
+and a second run with brv_landed=0 logs strength 0 % and plays nothing. It fails with BRV_OLD (12 of 12 weak, 0.16) and with ASSIST_OLD (62 assist calls).

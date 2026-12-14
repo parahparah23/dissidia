@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <string>
 #include <vector>
 
 SDL_GameController* psp_rumble_p1_pad();   // psp_event_loop.cpp: the controller player 1 reads (nullptr: keyboard / none)
@@ -88,6 +89,71 @@ void psp_rumble_pattern(const PspRumbleStep* steps, int n, float priority) {
     g_req.prio = priority; g_req.fresh = true;
     g_busy_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(total);
     g_busy_prio = priority;
+}
+
+// Per-event strength (psp_rumble.h).
+namespace {
+struct Ev { std::string key, label, help; int pct = 100; };
+std::mutex& ev_m() { static std::mutex m; return m; }
+std::vector<Ev>& evs() {
+    static std::vector<Ev> v;
+    static bool init = false;
+    if (!init) {   // test aid: PSPRECOMP_RUMBLE_EVENTS="key=pct,..."
+        init = true;
+        if (const char* e = std::getenv("PSPRECOMP_RUMBLE_EVENTS")) {
+            std::string all(e);
+            size_t i = 0;
+            while (i < all.size()) {
+                size_t j = all.find(',', i); if (j == std::string::npos) j = all.size();
+                const std::string kv = all.substr(i, j - i);
+                const size_t q = kv.find('=');
+                if (q != std::string::npos) { Ev ev; ev.key = kv.substr(0, q); ev.pct = std::clamp(std::atoi(kv.c_str() + q + 1), 0, 200); v.push_back(ev); }
+                i = j + 1;
+            }
+        }
+    }
+    return v;
+}
+int ev_find(const char* key) { auto& v = evs(); for (size_t i = 0; i < v.size(); i++) if (v[i].key == key) return int(i); return -1; }
+// The listed events are the labelled ones; a strength loaded before the game registered its event sits unlabelled until then.
+int ev_index(int id) { auto& v = evs(); int n = 0; for (size_t i = 0; i < v.size(); i++) if (!v[i].label.empty() && n++ == id) return int(i); return -1; }
+}  // namespace
+
+int psp_rumble_event(const char* key, const char* label, const char* help) {
+    std::lock_guard<std::mutex> lk(ev_m());
+    auto& v = evs();
+    int i = ev_find(key);
+    if (i < 0) { v.push_back(Ev{key, "", "", 100}); i = int(v.size()) - 1; }
+    if (v[size_t(i)].label.empty()) {   // keep register order for the listing: move it behind the labelled ones
+        Ev e = v[size_t(i)]; e.label = label ? label : key; e.help = help ? help : "";
+        v.erase(v.begin() + i);
+        size_t at = 0; while (at < v.size() && !v[at].label.empty()) at++;
+        v.insert(v.begin() + long(at), e);
+        i = int(at);
+    }
+    return i;   // labelled events sit first in register order, so the index is the id
+}
+int psp_rumble_event_count() { std::lock_guard<std::mutex> lk(ev_m()); int n = 0; for (auto& e : evs()) n += !e.label.empty(); return n; }
+const char* psp_rumble_event_key(int id) { std::lock_guard<std::mutex> lk(ev_m()); const int i = ev_index(id); return i < 0 ? "" : evs()[size_t(i)].key.c_str(); }
+const char* psp_rumble_event_label(int id) { std::lock_guard<std::mutex> lk(ev_m()); const int i = ev_index(id); return i < 0 ? "" : evs()[size_t(i)].label.c_str(); }
+const char* psp_rumble_event_help(int id) { std::lock_guard<std::mutex> lk(ev_m()); const int i = ev_index(id); return i < 0 ? "" : evs()[size_t(i)].help.c_str(); }
+int psp_rumble_event_pct(int id) { std::lock_guard<std::mutex> lk(ev_m()); const int i = ev_index(id); return i < 0 ? 100 : evs()[size_t(i)].pct; }
+void psp_rumble_set_event_pct(int id, int pct) { std::lock_guard<std::mutex> lk(ev_m()); const int i = ev_index(id); if (i >= 0) evs()[size_t(i)].pct = std::clamp(pct, 0, 200); }
+void psp_rumble_set_event_pct_key(const char* key, int pct) {
+    std::lock_guard<std::mutex> lk(ev_m());
+    static const bool test = std::getenv("PSPRECOMP_RUMBLE_EVENTS") != nullptr;   // the test aid wins over saved settings
+    int i = ev_find(key);
+    if (i >= 0 && test) return;
+    if (i < 0) { evs().push_back(Ev{key, "", "", 100}); i = int(evs().size()) - 1; }
+    evs()[size_t(i)].pct = std::clamp(pct, 0, 200);
+}
+void psp_rumble_event_pattern(int id, const PspRumbleStep* steps, int n, float priority) {
+    const float k = static_cast<float>(psp_rumble_event_pct(id)) / 100.f;
+    if (k <= 0.f || n <= 0 || !steps) return;   // 0 %: this event never vibrates (and never cuts another short)
+    PspRumbleStep sc[8];
+    n = std::min(n, 8);
+    for (int i = 0; i < n; i++) sc[i] = PspRumbleStep{std::min(1.f, steps[i].low * k), std::min(1.f, steps[i].high * k), steps[i].ms};
+    psp_rumble_pattern(sc, n, priority);
 }
 
 void psp_rumble(float low, float high, int ms) { const PspRumbleStep st{low, high, ms}; psp_rumble_pattern(&st, 1, std::max(low, high)); }

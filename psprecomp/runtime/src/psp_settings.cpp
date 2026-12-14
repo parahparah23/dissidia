@@ -268,6 +268,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MEN
            ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
            ROW_PM0, ROW_PM_END = ROW_PM0 + 31,      // Controller Layout sub-menu: one row per action: press Cross, then the button
            ROW_PM_INFO, ROW_PM_NOPAD, ROW_PM_RESET, ROW_KM_RESET, ROW_KM_FIXED, ROW_PADMAP_PAGE,
+           ROW_VIB_PAGE, ROW_VIB_RESET, ROW_VIBEV0, ROW_VIBEV_END = ROW_VIBEV0 + 15,   // Vibration Strength sub-menu: one slider per event a game names (psp_rumble_event)
            ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // Cheats tab: rows a game module adds (psp_settings_add_cheat)
            ROW_SEC_WINDOW, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
            ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
@@ -287,11 +288,11 @@ int p1_index(const std::vector<std::pair<std::string, std::string>>& v);
 int g_sel = 0;
 // Pages: the categories shown in the sidebar, and the sub-menus a row can open (PAGE_HDR under Image, PAGE_RT under Effects).
 enum Page { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_IMAGE, PAGE_EFFECTS, PAGE_CONTROLS, PAGE_NETWORK, PAGE_CLOUD, PAGE_SYSTEM, PAGE_GPU, PAGE_DEBUG, PAGE_MODS,
-            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_MODINST, PAGE_ADV_NET, PAGE_ADV_CTRL, PAGE_ADV_GFX, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGE_CHEATS, PAGES };
+            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_MODINST, PAGE_ADV_NET, PAGE_ADV_CTRL, PAGE_ADV_GFX, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGE_CHEATS, PAGE_VIB, PAGES };
 constexpr int k_env_cats = 11;   // = EC_COUNT (psp_env_options.inc)
 const char* const k_page_names[PAGES] = {"Display", "Graphics", "Image", "Effects", "Controls", "Network", "Cloud", "System", "Drivers", "Debug", "Mods", "Saves",
                                          "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue", "Controller Layout", "Install / Remove Mods", "Advanced", "Advanced", "Advanced",
-                                         "Camera", "Input", "Timing", "Graphics", "Effects tuning", "Vulkan", "Textures", "Audio / video", "Game data", "Game logs", "Engine logs", "Cheats"};
+                                         "Camera", "Input", "Timing", "Graphics", "Effects tuning", "Vulkan", "Textures", "Audio / video", "Game data", "Game logs", "Engine logs", "Cheats", "Vibration Strength"};
 int g_page = 0;                        // the category (an index into page_list()): L / R, Q / E or Tab, the sidebar
 int g_sub = -1;                        // the open sub-menu page, -1 = none
 int g_sel_page[PAGES] = {};
@@ -318,7 +319,7 @@ bool on_gfx() { return page_id() == PAGE_GRAPHICS || page_id() == PAGE_ADV_GFX; 
 bool on_net() { return page_id() == PAGE_NETWORK || page_id() == PAGE_ADV_NET; }
 bool on_mods() { return page_id() == PAGE_MODS || page_id() == PAGE_MODINST; }
 // Sidebar icon of a page (settings_render.inc draw_icon).
-int page_icon(int page) { return page <= PAGE_SAVES ? page : page == PAGE_MODINST ? PAGE_MODS : page == PAGE_ADV_NET ? PAGE_NETWORK : page == PAGE_ADV_CTRL ? PAGE_CONTROLS : page == PAGE_ADV_GFX ? PAGE_GRAPHICS : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page == PAGE_CHEATS ? 12 : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
+int page_icon(int page) { return page <= PAGE_SAVES ? page : page == PAGE_MODINST ? PAGE_MODS : page == PAGE_ADV_NET ? PAGE_NETWORK : page == PAGE_ADV_CTRL ? PAGE_CONTROLS : page == PAGE_ADV_GFX ? PAGE_GRAPHICS : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP || page == PAGE_VIB ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page == PAGE_CHEATS ? 12 : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
 int g_ring_next = -1;                  // vertex upload mode saved for the next launch (-1 = unchanged)
 bool g_quit_armed = false;
 bool g_dirty = true;
@@ -1033,6 +1034,25 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                 m.label = g_dbg_groups[k];
                 m.value = std::to_string(on) + " of " + std::to_string(n) + " on";
                 m.help = g_dbg_groups[k] + "\nThe " + g_dbg_groups[k] + " switches (debug). Press Cross to open.";
+            }
+            out.push_back(std::move(m));
+            continue;
+        }
+        if (r == ROW_VIB_PAGE || r == ROW_VIB_RESET || (r >= ROW_VIBEV0 && r <= ROW_VIBEV_END)) {   // Vibration Strength (14 Dec)
+            if (r == ROW_VIB_PAGE) {
+                m.label = "Vibration Strength";
+                const int n = psp_rumble_event_count();
+                int changed = 0; for (int i = 0; i < n; i++) changed += psp_rumble_event_pct(i) != 100;
+                m.value = !n ? "-" : changed ? std::to_string(changed) + " changed" : "All 100%";
+                m.help = "Vibration strength per event\nPress Cross to set how strongly each event vibrates (knocked out, HP attack taken, Bravery attack landed, EX Burst, ...): 0% turns that event off, 200% doubles it (up to the motor's limit). On top of the Vibration level above. Saved.";
+            } else if (r == ROW_VIB_RESET) {
+                m.label = "Reset all to 100%";
+                m.help = "Reset\nEvery event back to 100%.";
+            } else {
+                const int i = int(r - ROW_VIBEV0);
+                m.label = psp_rumble_event_label(i);
+                m.value = std::to_string(psp_rumble_event_pct(i)) + "%";
+                m.help = std::string(psp_rumble_event_help(i)) + "\n0% turns it off, 100% is the default, 200% doubles it (up to the motor's limit). Left / right: 10% steps. Saved.";
             }
             out.push_back(std::move(m));
             continue;
@@ -2252,6 +2272,9 @@ bool slider_of(Row r, int* steps, int* cur) {
     case ROW_PROMPTS: *steps = 6; *cur = std::clamp(psp_input_prompt_setting() + 1, 0, 5); return true;
     case ROW_CHORD: *steps = 3; *cur = chord_level(); return true;
     case ROW_VIBRATION: *steps = 4; *cur = psp_rumble_level(); return true;
+    case ROW_VIBEV0: case ROW_VIBEV0 + 1: case ROW_VIBEV0 + 2: case ROW_VIBEV0 + 3: case ROW_VIBEV0 + 4: case ROW_VIBEV0 + 5: case ROW_VIBEV0 + 6: case ROW_VIBEV0 + 7:
+    case ROW_VIBEV0 + 8: case ROW_VIBEV0 + 9: case ROW_VIBEV0 + 10: case ROW_VIBEV0 + 11: case ROW_VIBEV0 + 12: case ROW_VIBEV0 + 13: case ROW_VIBEV0 + 14: case ROW_VIBEV_END:
+        *steps = 21; *cur = std::clamp(psp_rumble_event_pct(int(r - ROW_VIBEV0)) / 10, 0, 20); return true;
     case ROW_P1_PAD: { const auto v = p1_choices(); *steps = int(v.size()); *cur = p1_index(v); return true; }
     default: return false;
     }
@@ -2259,7 +2282,8 @@ bool slider_of(Row r, int* steps, int* cur) {
 psp_sddialog::SetKind row_kind(Row r) {
     using K = psp_sddialog::SetKind;
     if (is_ext_row(r)) { const auto& v = g_saves.rows(); const size_t i = size_t(r - ROW_EXT0); return i < v.size() ? v[i].kind : K::Info; }
-    if (r == ROW_CLOUD_CONFLICTS || r == ROW_KEYS_INFO || r == ROW_PADMAP_PAGE) return K::Submenu;
+    if (r == ROW_CLOUD_CONFLICTS || r == ROW_KEYS_INFO || r == ROW_PADMAP_PAGE || r == ROW_VIB_PAGE) return K::Submenu;
+    if (r == ROW_VIB_RESET) return K::Action;
     if (r >= ROW_KEYMAP0 && r <= ROW_KEYMAP_END) return K::Action;
     if (r >= ROW_PM0 && r <= ROW_PM_END) return K::Action;
     if (r == ROW_PM_RESET || r == ROW_KM_RESET) return K::Action;
@@ -2877,6 +2901,15 @@ void change(int d) {   // left / right on the selected row
     case ROW_MOUSE_CAM:
         if ((d > 0) != psp_ctrl_mouse_camera()) { psp_ctrl_set_mouse_camera(d > 0); save("mouse_camera", d > 0 ? "1" : "0"); }
         break;
+    case ROW_VIBEV0: case ROW_VIBEV0 + 1: case ROW_VIBEV0 + 2: case ROW_VIBEV0 + 3: case ROW_VIBEV0 + 4: case ROW_VIBEV0 + 5: case ROW_VIBEV0 + 6: case ROW_VIBEV0 + 7:
+    case ROW_VIBEV0 + 8: case ROW_VIBEV0 + 9: case ROW_VIBEV0 + 10: case ROW_VIBEV0 + 11: case ROW_VIBEV0 + 12: case ROW_VIBEV0 + 13: case ROW_VIBEV0 + 14: case ROW_VIBEV_END: {
+        const int i = int(g_rows[size_t(g_sel)] - ROW_VIBEV0);
+        const int v = std::clamp((psp_rumble_event_pct(i) / 10 + d) * 10, 0, 200);
+        psp_rumble_set_event_pct(i, v);
+        save((std::string("vibration.") + psp_rumble_event_key(i)).c_str(), std::to_string(v));
+        if (v > 0 && psp_rumble_level() > 0) { const PspRumbleStep st{0.6f, 0.6f, 150}; psp_rumble_event_pattern(i, &st, 1, 1.f); }   // a taste of the new strength
+        break;
+    }
     case ROW_VIBRATION: {
         const int v = std::clamp(psp_rumble_level() + d, 0, 3);
         psp_rumble_set_level(v);
@@ -3271,7 +3304,7 @@ void build_rows() {
         add(ROW_RT); add(ROW_RT_SOFT); add(ROW_RT_CHAR); add(ROW_RT_REFL); add(ROW_RT_REFL_FX);
         break;
     case PAGE_CONTROLS:
-        add(ROW_SEC_PAD); add(ROW_PROMPTS); add(ROW_VIBRATION); add(ROW_PADMAP_PAGE);
+        add(ROW_SEC_PAD); add(ROW_PROMPTS); add(ROW_VIBRATION); if (psp_rumble_event_count() > 0) add(ROW_VIB_PAGE); add(ROW_PADMAP_PAGE);
         add(ROW_SEC_KEYBOARD); add(ROW_KEYS_INFO); if (!g_touch_ui) add(ROW_MOUSE_CAM);
         if (g_touch_ui) { add(ROW_SEC_TOUCH); add(ROW_TOUCH); add(ROW_TOUCH_EDIT); }
         add(ROW_SUB_ADV_CTRL);
@@ -3378,6 +3411,10 @@ void build_rows() {
         if (voice_row_wanted()) add(ROW_VOICE);
         add(ROW_UPDATES); add(ROW_RESET_DEFAULTS);
         add(ROW_SEC_SESSION); add(ROW_QUIT);
+        break;
+    case PAGE_VIB:
+        add(ROW_SEC_PAD); for (int i = 0; i < psp_rumble_event_count() && i < 16; i++) add(Row(ROW_VIBEV0 + i));
+        add(ROW_VIB_RESET);
         break;
     case PAGE_CHEATS:
         add(ROW_SEC_CHEATS); for (size_t i = 0; i < g_cheats.size() && i < 16; i++) add(Row(ROW_CHEAT0 + int(i)));
@@ -4160,6 +4197,8 @@ void confirm_row() {
         if (rr == ROW_PM_RESET) { if (g_pm_pad.present) padmap::reset(g_pm_pad.guid); g_pm_note = "Back to the default layout"; g_pm_note_at = now_ms(); psp_input_remap_changed(); g_dirty = true; return; }
         if (rr == ROW_KM_RESET) { padmap::reset_keys(); psp_input_remap_changed(); g_dirty = true; return; }
         if (rr == ROW_PADMAP_PAGE) { enter_sub(PAGE_PADMAP); return; }
+        if (rr == ROW_VIB_PAGE) { enter_sub(PAGE_VIB); return; }
+        if (rr == ROW_VIB_RESET) { for (int i = 0; i < psp_rumble_event_count(); i++) if (psp_rumble_event_pct(i) != 100) { psp_rumble_set_event_pct(i, 100); save((std::string("vibration.") + psp_rumble_event_key(i)).c_str(), "100"); } g_dirty = true; return; }
     }
     if (is_ext_row(g_rows[size_t(g_sel)])) {
         if (!g_saves_env) return;
@@ -4728,6 +4767,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("button_prompts")) != g_saved.end()) put("PSPRECOMP_BUTTON_PROMPTS", it->second);
     if ((it = g_saved.find("mouse_camera")) != g_saved.end()) psp_ctrl_set_mouse_camera(it->second == "1");
     if ((it = g_saved.find("vibration")) != g_saved.end()) psp_rumble_set_level(std::atoi(it->second.c_str()));
+    for (const auto& kv : g_saved) if (kv.first.rfind("vibration.", 0) == 0 && kv.first.size() > 10) psp_rumble_set_event_pct_key(kv.first.c_str() + 10, std::atoi(kv.second.c_str()));
     if ((it = g_saved.find("lr_buttons")) != g_saved.end()) put("PSPRECOMP_LR_TRIGGERS", it->second == "triggers" ? "1" : "0");
     if ((it = g_saved.find("chord_ms")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_CHORD_MS", it->second);
     if ((it = g_saved.find("p1_controller")) != g_saved.end()) put("PSPRECOMP_P1_CONTROLLER", it->second);
@@ -5027,7 +5067,7 @@ void psp_settings_tick() {
             else { test_begin(); if (const char* v = std::getenv("PSPRECOMP_TEST_TESTCONTROLS_VIEW")) g_test.view = std::atoi(v) ? 1 : 0; done = true; }
         }
     }
-    {   // test rigs: PSPRECOMP_TEST_OPEN_PAGE=padmap|keys|net|netspec|netpro[:<seconds after start>] opens Settings > Controls > Controller Layout / Keyboard Controls, or Settings > Network (netspec / netpro select the Spectator Site / PPSSPP Compatible section) by itself
+    {   // test rigs: PSPRECOMP_TEST_OPEN_PAGE=padmap|keys|vib|net|netspec|netpro[:<seconds after start>] opens Settings > Controls > Controller Layout / Keyboard Controls, or Settings > Network (netspec / netpro select the Spectator Site / PPSSPP Compatible section) by itself
         static const char* spec = std::getenv("PSPRECOMP_TEST_OPEN_PAGE");
         static int stage = 0;
         if (spec && spec[0] && stage < 2) {
@@ -5038,7 +5078,7 @@ void psp_settings_tick() {
                 if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
                 else if (!g_closing) {
                     static const struct { const char* name; int cat, sub; } k_pages[] = {{"modsinst", PAGE_MODS, PAGE_MODINST}, {"mods", PAGE_MODS, -1}, {"netadv", PAGE_NETWORK, PAGE_ADV_NET},
-                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfx", PAGE_GRAPHICS, -1}};   // (9 Dec: the Mods / Advanced sub-menus)
+                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfx", PAGE_GRAPHICS, -1}, {"vib", PAGE_CONTROLS, PAGE_VIB}};   // (9 Dec: the Mods / Advanced sub-menus)
                     int pick = -1;
                     for (int k = 0; k < int(sizeof k_pages / sizeof k_pages[0]) && pick < 0; k++) { const size_t n = std::strlen(k_pages[k].name); if (!std::strncmp(spec, k_pages[k].name, n) && (!spec[n] || spec[n] == ':')) pick = k; }
                     if (pick >= 0) {
