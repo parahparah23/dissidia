@@ -1356,6 +1356,10 @@ packets, logs "[LINKQUEUE] ... second finish of one match", closes the link (Ptp
 RBQA_ENV='PSPRECOMP_TAGTEAM_HANGDUMP=1' (the game-thread backtrace watchdog), or attach gdb to the silent copy (`gdb -p PID -batch -ex "thread apply all bt"`)
 before the run ends.
 
+**Hang hunt x10 on b6fed6bb with HANGDUMP (Merge PRs session, ~/dissidia/rbcheck_ffa100_hang): 9 PASS, no freeze caught, 0 ge_garbage (20 of 20 clean
+on b6fed6bb).** The FAIL (r8) is a pre-battle harness walk timeout ("the battle group (A start + YES)"), both copies alive. The freeze rate so far is ~1 in
+20. gdb cannot attach without root here (ptrace_scope 1): ~/dissidia/gdb_frozen.sh (run by the user with sudo) backtraces any copy silent >= 20 s.
+
 ### #233 update 2 (14 Dec): not fixed by 24d7a01d; reproduces on one build only
 
 On the Merge PRs session's build of the same tree (~/dissidia/work_rel0137, fresh pipeline.sh --skip-analyze from 8ba3a972) it FAILs 2 of 2
