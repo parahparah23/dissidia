@@ -152,7 +152,7 @@ std::atomic<bool> g_dlg_open{false};
 std::atomic<int> g_inject_cross{0};
 void add_cpu_direct(uint8_t* rdram, recomp_context* ctx, uint32_t screen);
 void sp_enter_battle(uint8_t* rdram, recomp_context* ctx, uint32_t screen);
-bool g_ffao_seen = false, g_ffao_pick_nl = false; std::atomic<bool> g_ffao_own{false}, g_ffao_list{false}, g_ffao_picking{false}; std::atomic<int64_t> g_ffao_pick_ms{0}; std::atomic<int> g_ffao_pick_req{-1}; int g_ffao_pick_row = -1; std::atomic<bool> g_ffao_enter_req{false}; int64_t g_ffao_setup_ms = 0;   // the online Free-for-all screen (below)
+bool g_ffao_seen = false, g_ffao_pick_nl = false; std::atomic<bool> g_ffao_own{false}, g_ffao_list{false}, g_ffao_picking{false}; std::atomic<int64_t> g_ffao_pick_ms{0}; std::atomic<int> g_ffao_pick_req{-1}; std::atomic<bool> g_ffao_pick_tag{false}; int g_ffao_pick_row = -1; std::atomic<bool> g_ffao_enter_req{false}; int64_t g_ffao_setup_ms = 0;   // the online Free-for-all screen (below)
 bool ffao_active();
 std::atomic<bool> g_add_cpu_direct{false};   // 26 Nov: "Add CPU" (L on the free row): the screen's own Cross step is called (no press) before the next update
 const char* g_inj_why = nullptr;   // 26 Nov: why the pad filter is about to add bits to the player's pad (always-on [INJECT] log in dissidia_tagteam_menu_pad)
@@ -2292,6 +2292,7 @@ void ffao_set_job(const FfaoRow& r, bool tag, int job) {   // the job of ONE fig
     const int row = tag ? r.tag_row : r.main_row;
     if ((r.party != 0 && r.party != 1) || row < 0 || row >= 5) return;
     gw_b(g_ram, (0x09B6E056u + 58u * uint32_t(r.party) + 6u * uint32_t(row) + 2u) & 0x07FFFFFFu) = static_cast<uint8_t>(job & 15);
+    if (dissidia_tagteam_ffaroster_on()) dissidia_tagteam_set_my_job(tag ? r.job : (job & 15), tag ? (job & 15) : r.job_tag);   // FFAROSTER: the layout writes byte 2 from the beacon's jobs every frame
     std::fprintf(stderr, "[ONLINEMS] free-for-all: JOB of the %s: %s\n", tag ? "tag-in" : "main", kFfaoJob[job & 15]);
 }
 void ffao_set_cpus(uint8_t L[10], int humans, int c) {   // the host's CPU team count: the lobby's team count and CPU fill (the battle fills the free places with CPU teams)
@@ -2449,6 +2450,12 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
                 if (row == -1 && !std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") && (pty == 0 || pty == 1)) { for (int r = 0; r < 5; r++) if (row_free(r)) { row = r; break; } }   // 9 Dec: the first row nobody holds
                 if (row == -1) row = rows[id].nrows;
                 if (g_ffao_fld == 3 && !rows[id].main) row = -2;
+                if (row != -2 && dissidia_tagteam_ffaroster_on() && (pty == 0 || pty == 1)) {   // FFAROSTER (#231, tagteam.cpp ffaroster_on): the pick is ours; Player Select opens on a row nobody holds (row 4 while the layout is shorter), its result goes in my beacon
+                    int sr = -1; for (int r = 4; r >= 0 && sr < 0; r--) if (row_free(r)) sr = r;
+                    if (sr < 0) sr = g_ffao_fld == 1 ? rows[id].main_row : rows[id].tag_row;
+                    row = sr; g_ffao_pick_tag = g_ffao_fld == 3;
+                    std::fprintf(stderr, "[FFAROSTER] %s pick: Player Select on the free row %d\n", g_ffao_fld == 1 ? "MAIN" : "TAG-IN", row);
+                }
                 if (row >= 0 && row < 5) { g_ffao_pick_req.store(row); std::fprintf(stderr, "[ONLINEMS] free-for-all: %s -> the game's Player Select on row %d\n", g_ffao_fld == 1 ? "MAIN" : "TAG-IN", row); }
             }
         }
@@ -2800,6 +2807,23 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
             }
             o(rdram, ctx);
         });
+    }
+    // FFAROSTER (#231): the client's row reserve + claim at Player Select's YES (FUN_08AB4A70(obj, row, char, flag); char -1 = taken back) and its row value posts
+    // (types 7 / 8: FUN_08AB5008 / FUN_08AB5170) are not sent while the online Free-for-all screen is up: the result is this player's own pick, sent in his beacon,
+    // and every machine writes the columns itself (tagteam.cpp ffa_inject_layout). Called on the host too (its senders do nothing there), so the host's pick is caught the same way.
+    if (FuncPtr o0 = ovl_menu_lookup(0x08AB4A70u)) { (void)o0; psp_dispatch_register(0x08AB4A70u, [](uint8_t* rdram, recomp_context* ctx) {
+        static FuncPtr o = ovl_menu_lookup(0x08AB4A70u);
+        if (dissidia_tagteam_ffaroster_on() && ffao_active()) {
+            const int row = static_cast<int16_t>(ctx->r[5] & 0xFFFF), ch = static_cast<int16_t>(ctx->r[6] & 0xFFFF);
+            if (g_ffao_picking.load() && row == g_ffao_pick_row) dissidia_tagteam_ffa_pick(g_ffao_pick_tag.load(), ch);
+            else std::fprintf(stderr, "[FFAROSTER] row %d char %d: retail's reserve / claim not sent (not my open pick)\n", row, ch);
+            return;
+        }
+        o(rdram, ctx);
+    }); }
+    for (uint32_t fa : {0x08AB5008u, 0x08AB5170u}) if (ovl_menu_lookup(fa)) {
+        if (fa == 0x08AB5008u) psp_dispatch_register(fa, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(0x08AB5008u); if (dissidia_tagteam_ffaroster_on() && ffao_active()) return; o(rdram, ctx); });
+        else psp_dispatch_register(fa, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(0x08AB5170u); if (dissidia_tagteam_ffaroster_on() && ffao_active()) return; o(rdram, ctx); });
     }
     if (std::getenv("PSPRECOMP_TTMENUS_POSTLOG")) {   // debug: the screens' message post FUN_08A6FC24(owner, code, rec, size)
         static FuncPtr o = ovl_menu_lookup(0x08A6FC24u);

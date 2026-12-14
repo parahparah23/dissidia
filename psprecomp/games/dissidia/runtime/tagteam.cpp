@@ -312,7 +312,7 @@ bool g_pair_defer = false; float g_pair_defer_t0 = 0.f;   // KOFREEZE: the pair 
 float g_kolist_late = -1.f;   // test aid KOLIST_LATE: the KO flow waits 30 ticks (the finish is up by then)
 uint8_t g_pair_on = 0, g_pair_on2 = 0; bool g_pair_have = false;
 float g_kodiff_late = -1.f, g_kodiff_kolate = -1.f, g_kobrv0_until = -1.f; uint32_t g_kobrv0_h = 0; float g_kobrv0_dump = -1.f;
-constexpr uint8_t kTagNetVersion = 9;   // 9: + the host's battle lobby (bytes 40-47, docs "Battle lobby"); 8: + 3 v 3 (roster flags bit 3); 7: the host's rules carry free-for-all (roster flags bit 2; a version-6 build would ignore it and split); 6: + the host's CPU party (bytes 24-39, docs "Proper PvE"); 5: + the CPU rows' STRENGTH / LEVEL / TYPE (bytes 16-23); 4: the battle runs on the N-player lock-step of tagteam_net.cpp (a version-3/4 build keeps the plain 1v1)
+constexpr uint8_t kTagNetVersion = 10;   // 10: + online FFA's own picks (bytes 18-20, #231 FFAROSTER); 9: + the host's battle lobby (bytes 40-47, docs "Battle lobby"); 8: + 3 v 3 (roster flags bit 3); 7: the host's rules carry free-for-all (roster flags bit 2; a version-6 build would ignore it and split); 6: + the host's CPU party (bytes 24-39, docs "Proper PvE"); 5: + the CPU rows' STRENGTH / LEVEL / TYPE (bytes 16-23); 4: the battle runs on the N-player lock-step of tagteam_net.cpp (a version-3/4 build keeps the plain 1v1)
 constexpr int kTagNetLen = 48;
 bool g_group_mode = false;
 // The local player's Group Battle data (found by diffing two machines and a party swap, 16 Nov):
@@ -327,6 +327,7 @@ struct NetPlayer { int party = -1; bool host = false, local = false; uint8_t mod
     uint8_t adj_row[5] = {}; uint8_t job = 0, job_tag = 0, cpu_job[4] = {}, ready = 0;   // adj: this player's Adjust Level entries (char, level) in beacon bytes 34..39 (7 Dec)
        // 6 Dec: the jobs of this player's main / tag-in rows (beacon bytes 27 / 28) and, from the host, the CPU teams' jobs (bytes 30..33): the online Free-for-all players screen's live JOB columns
     int bp_n = 0; uint8_t bp_regs[5] = {}; uint8_t bp_cfg[5][3] = {{5,0,0},{5,0,0},{5,0,0},{5,0,0},{5,0,0}};
+    uint8_t rid = 0xFF, pick_main = 0, pick_tag = 0;   // 14 Dec (#231 FFAROSTER): online FFA, his room member id and his own picks (beacon bytes 18-20)
     uint8_t lobby[8] = {}; };   // the host's battle lobby (beacon bytes 40-47; lobby[0] == 'L' when set)   // cfg[row] = {STRENGTH 1-9, LEVEL 0 = Auto / 1-100, TYPE 0 = Random / 1-8} of a CPU row. mac: the player's ad-hoc MAC (who drives a fighter in the lock-step, tagteam_net.cpp)
 bool g_room_host = false;    // 5 Dec (online menus): this machine created a room (a started host matching), before any party exists: its lobby (mode) goes out in the beacons and it may set it
 NetPlayer g_me;              // this player (party / host read every sync, regs while the setup screen runs)
@@ -393,6 +394,11 @@ void gb_read_local(bool setup_screen = false) {   // setup_screen: the Tournamen
 uint32_t rrow_addr(int party, int row) { return 0x09B6E056u + 58u * static_cast<uint32_t>(party) + 6u * static_cast<uint32_t>(row); }
 bool ffarow_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFAROW_OLD") != nullptr || std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") != nullptr; return !old && dissidia_tagteam_lobby_is_ffa(); }
 bool ffagrp_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") != nullptr; return !old && dissidia_tagteam_lobby_is_ffa(); }
+// 14 Dec (#231 FFAROSTER, docs/ffa-roster-picks.md): online FFA picks are our own. Each player's Player Select result (main, tag-in) goes in his beacon (bytes 18-20, with
+// his room member id), retail's row reserve / claim is not sent, and every machine writes the same party columns into the row table every setup frame
+// (ffa_inject_layout: per party, the mains of its members in retail's member-list order, then their tag-ins). No race (nobody asks the host for a row), no gap.
+// PSPRECOMP_TAGTEAM_FFAROSTER_OLD=1 (or FFAROW_OLD / FFAGRP_OLD): retail's claims as before.
+bool ffaroster_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFAROSTER_OLD") != nullptr; return !old && ffarow_on(); }
 int room_my_id() {
     if (!g_ram) return -1;
     const uint32_t pp = rd(0x08A6D7E0u); if (!ok(pp, 4)) return -1;
@@ -446,6 +452,7 @@ bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
         if (b <= 100) p.cfg[r][1] = b;
     }
     std::memcpy(p.lobby, d + 40, 8);
+    if (ffaroster_on() && (d[18] & 0x80u)) { p.rid = d[18] & 0x0Fu; p.pick_main = d[19] <= 0x3F ? d[19] : 0; p.pick_tag = d[20] <= 0x3F ? d[20] : 0; }   // (FFAROSTER: a human has at most 2 own rows here, so the CPU-settings slots 1-2 are free)
     p.bp_n = std::min<int>(d[24], 5);
     p.look2 = p.bp_n >= 5 ? 0 : d[39];   // (byte 39 is the host's 5th CPU-party row's level when it has 5)
     if (p.bp_n == 0) for (int r = 0; r < 5; r++) p.adj_row[r] = (d[34 + r] >= 1 && d[34 + r] <= 100) ? d[34 + r] : 0;   // the adjusted level of each registered row (d[9..13]), 0 = none
@@ -518,9 +525,9 @@ void mp_sync_mode() {
     uint8_t d[48];
     uint8_t d0[16][48]; int lens[16] = {};
     const int n = psp_adhoc_group_game_data(d0, lens, 16);
-    if (n == 0 && !psp_adhoc_in_session()) { g_me.n = 0; std::memset(g_me.regs, 0, sizeof g_me.regs); g_me.cpu_mask = 0; g_me.own_mask = 0; g_me.bp_n = 0; g_mode_pick = 0; g_me.party = -1; g_me.host = false; }   // out of the group: nothing carries over to the next room
-    static uint8_t last_key[64] = {}; static uint8_t serial = 0;
-    uint8_t key[64] = {static_cast<uint8_t>(g_me.party & 0xFF), static_cast<uint8_t>(g_me.host), g_me.host ? g_mode_pick : static_cast<uint8_t>(0), static_cast<uint8_t>(g_me.n)};
+    if (n == 0 && !psp_adhoc_in_session()) { g_me.n = 0; std::memset(g_me.regs, 0, sizeof g_me.regs); g_me.cpu_mask = 0; g_me.own_mask = 0; g_me.bp_n = 0; g_mode_pick = 0; g_me.party = -1; g_me.host = false; g_me.pick_main = g_me.pick_tag = 0; }   // out of the group: nothing carries over to the next room
+    static uint8_t last_key[68] = {}; static uint8_t serial = 0;
+    uint8_t key[68] = {static_cast<uint8_t>(g_me.party & 0xFF), static_cast<uint8_t>(g_me.host), g_me.host ? g_mode_pick : static_cast<uint8_t>(0), static_cast<uint8_t>(g_me.n)};
     std::memcpy(key + 4, g_me.regs, 5); key[9] = g_me.cpu_mask; key[10] = g_me.own_mask;
     for (int r = 0; r < 5; r++) { key[11 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][0] : 0); key[16 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][1] : 0); key[21 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][2] : 0); }
     key[26] = static_cast<uint8_t>(g_me.host ? g_me.bp_n : 0); std::memcpy(key + 27, g_me.bp_regs, 5);
@@ -532,6 +539,7 @@ void mp_sync_mode() {
       g_me.look2 = lk; key[55] = lk; }
     key[62] = g_me.ready; key[56] = g_me.job; key[57] = g_me.job_tag; for (int k = 0; k < 4; k++) key[58 + k] = g_me.host ? g_me.cpu_job[k] : 0;
     uint8_t lob[8] = {}; dissidia_tagteam_lobby_encode(lob); if (g_me.host) std::memcpy(key + 47, lob, 8);
+    if (ffaroster_on()) { const int rid = room_my_id(); g_me.rid = rid >= 0 ? static_cast<uint8_t>(rid) : 0xFF; key[64] = g_me.rid; key[65] = g_me.pick_main; key[66] = g_me.pick_tag; }
     if (std::memcmp(key, last_key, sizeof key) != 0) { std::memcpy(last_key, key, sizeof key); serial++; }
     g_me.serial = serial; g_me.mode = key[2];
     std::memset(d, 0, sizeof d);
@@ -545,6 +553,7 @@ void mp_sync_mode() {
     if ((g_me.host || g_room_host) && g_me.bp_n == 0) for (int k = 0; k < 4; k++) d[30 + k] = g_me.cpu_job[k];
     if (!g_me.host || g_me.bp_n == 0) for (int r = 0; r < 5; r++) d[34 + r] = g_me.adj_row[r];
     if (!(g_me.host && g_me.bp_n >= 5)) d[39] = g_me.look2;
+    if (ffaroster_on() && g_me.rid < 16) { d[18] = static_cast<uint8_t>(0x80u | g_me.rid); d[19] = g_me.pick_main; d[20] = g_me.pick_tag; }
     psp_adhoc_set_game_data(d, kTagNetLen);
     bool any = local, all_know = true;
     for (int i = 0; i < n && i < 16; i++) {
@@ -3063,6 +3072,43 @@ void bp_inject_rows() {
     }
     if (n != g_bp_inj_n || (n ? cp : -1) != g_bp_inj_cp) std::fprintf(stderr, "[TTBP] CPU party %d: %d row(s) in the setup screen's row table (owner id %d)\n", cp, n, oid);
     g_bp_inj_cp = n ? cp : -1; g_bp_inj_n = n;
+}
+// FFAROSTER (above): the party columns from the players' own picks, written on every machine, every setup frame (like bp_inject_rows). Owner byte = the member's room id
+// (retail builds each fielded row's table block on its owner's machine at Enter Battle). Rows past the layout go back to empty. GB_REGS (retail's mirror of the local
+// party's column) follows.
+uint32_t g_ffa_lay_sig[2] = {0, 0};
+void ffa_inject_layout() {
+    if (!g_ram || !ffaroster_on()) return;
+    const std::vector<NetPlayer> pl = group_players();
+    const int myid = room_my_id();
+    for (int p = 0; p < 2; p++) {
+        const uint32_t L = 0x09B6E020u + 12u * static_cast<uint32_t>(p); int16_t cnt; std::memcpy(&cnt, g_ram + ((L + 10u) & 0x07FFFFFFu), 2);
+        const int m = std::clamp<int>(cnt, 0, 5);
+        struct Ent { uint8_t id, ch, job; bool tag; }; std::vector<Ent> lay;
+        std::vector<const NetPlayer*> mem;
+        for (int q = 0; q < m; q++) {
+            int16_t v; std::memcpy(&v, g_ram + ((L + 2u * static_cast<uint32_t>(q)) & 0x07FFFFFFu), 2);
+            const NetPlayer* who = nullptr;
+            for (const NetPlayer& np : pl) if ((np.local ? myid : (np.rid < 16 ? int(np.rid) : -1)) == v) { who = &np; break; }
+            mem.push_back(who);
+            if (who && who->pick_main) lay.push_back(Ent{static_cast<uint8_t>(v), who->pick_main, static_cast<uint8_t>(who->job & 15), false});
+        }
+        for (int q = 0; q < m; q++) { const NetPlayer* who = mem[static_cast<size_t>(q)];
+            if (who && who->pick_main && who->pick_tag && who->pick_tag != who->pick_main) lay.push_back(Ent{static_cast<uint8_t>(who->local ? myid : who->rid), who->pick_tag, static_cast<uint8_t>(who->job_tag & 15), true}); }
+        if (lay.size() > 5) lay.resize(5);
+        uint32_t sig = 2166136261u; for (const Ent& e : lay) sig = (sig ^ (e.id | e.ch << 8 | e.job << 16 | (e.tag ? 1u << 24 : 0u))) * 16777619u; sig ^= static_cast<uint32_t>(lay.size());
+        for (int r = 0; r < 5; r++) {
+            uint8_t* e = g_ram + (rrow(p, r) & 0x07FFFFFFu);
+            if (r < static_cast<int>(lay.size())) {
+                const Ent& x = lay[static_cast<size_t>(r)];
+                if (e[0] != x.id || e[1] != x.ch) { e[3] = e[4] = e[5] = 0; }
+                e[0] = x.id; e[1] = x.ch; e[2] = x.job;
+            } else if (e[0] != 0xFF || e[1] != 0xFF) { e[0] = e[1] = e[2] = 0xFF; e[3] = e[4] = e[5] = 0; }
+        }
+        if (p == g_me.party) for (int r = 0; r < 5; r++) wr(GB_REGS + 4u * static_cast<uint32_t>(r), r < static_cast<int>(lay.size()) ? lay[static_cast<size_t>(r)].ch : 0u);
+        if (sig != g_ffa_lay_sig[p]) { g_ffa_lay_sig[p] = sig; std::string o; for (size_t r = 0; r < lay.size(); r++) o += " row " + std::to_string(r) + "=member " + std::to_string(lay[r].id) + " char " + std::to_string(lay[r].ch) + (lay[r].tag ? " (tag-in)" : " (main)");
+            std::fprintf(stderr, "[FFAROSTER] party %d (%d member(s)): %zu row(s)%s\n", p, m, lay.size(), o.c_str()); }
+    }
 }
 int party_order(int party, TagEntry* out, int max) {
     if (party < 0 || party > 1 || max <= 0) return 0;
@@ -18891,6 +18937,14 @@ int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t
 }
 int dissidia_tagteam_bp_party();
 void dissidia_tagteam_set_my_ready(bool on) { if ((g_me.ready != 0) == on) return; g_me.ready = on ? 1 : 0; mp_sync_mode(); }   // 6 Dec (round 5): the Ready button of the online FFA players screen, in this player's beacon (byte 29)
+bool dissidia_tagteam_ffaroster_on() { return ffaroster_on(); }
+void dissidia_tagteam_ffa_pick(bool tag, int ch) {   // FFAROSTER: this player's own Player Select result (ch <= 0: the pick is taken back; a main taken back takes the tag-in with it)
+    const uint8_t c = ch > 0 && ch <= 0x3F ? static_cast<uint8_t>(ch) : 0;
+    if (tag) g_me.pick_tag = c; else { g_me.pick_main = c; if (!c) g_me.pick_tag = 0; }
+    if (tag && c && c == g_me.pick_main) g_me.pick_tag = 0;   // (never main and tag-in the same fighter: F25)
+    std::fprintf(stderr, "[FFAROSTER] my %s pick: char %d (main %d, tag-in %d)\n", tag ? "TAG-IN" : "MAIN", ch, g_me.pick_main, g_me.pick_tag);
+    mp_sync_mode();
+}
 void dissidia_tagteam_set_my_job(int job, int tag_job) { if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_JOBS")) { int a = 0, b = 0; if (std::sscanf(e, "%d,%d", &a, &b) == 2) { job = a; tag_job = b; } }   /* (test aid: this copy's main / tag-in job) */
     const uint8_t j = static_cast<uint8_t>(std::clamp(job, 0, 15)), t = static_cast<uint8_t>(std::clamp(tag_job, 0, 15)); if (g_me.job == j && g_me.job_tag == t) return; g_me.job = j; g_me.job_tag = t; mp_sync_mode(); }
 void dissidia_tagteam_set_cpu_jobs(const uint8_t jin[4]) { uint8_t j[4]; std::memcpy(j, jin, 4); if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_CPUJOBS")) { unsigned v[4] = {0, 0, 0, 0}; if (std::sscanf(e, "%x,%x,%x,%x", &v[0], &v[1], &v[2], &v[3]) >= 1) for (int k = 0; k < 4; k++) j[k] = static_cast<uint8_t>(v[k]); }   /* (test aid: the CPU teams' jobs, hex bytes: main low nibble, tag-in high) */
@@ -18924,7 +18978,7 @@ void dissidia_tagteam_lobby_seats(int seat[4]) {
     std::vector<NetPlayer> tmp; const int humans = static_cast<int>(players_sorted(snap_or_live(tmp)).size());
     for (int i = 0; i < 4; i++) seat[i] = i < humans ? i : -1;
 }
-void dissidia_tagteam_gb_setup_frame(int cursor_row) { test_adj_patch(); g_snap_valid = false; gb_read_local(true); gb_read_regs(cursor_row); bp_inject_rows(); {   /* 5 Dec: the lobby is applied whenever it differs from what was applied (a host twice in a row kept the previous room's switches: the once-per-host flag stayed set); PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1: old */
+void dissidia_tagteam_gb_setup_frame(int cursor_row) { test_adj_patch(); g_snap_valid = false; gb_read_local(true); ffa_inject_layout(); gb_read_regs(cursor_row); bp_inject_rows(); {   /* 5 Dec: the lobby is applied whenever it differs from what was applied (a host twice in a row kept the previous room's switches: the once-per-host flag stayed set); PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1: old */
         static bool applied = false; static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD") != nullptr;
         if (g_me.host) { lobby_init_host(); if (old) { if (!applied) { applied = true; lobby_apply(); } } else { const std::string k = lobby_to_ini(g_lobby) + (lobby_sp() ? "s" : "o"); if (k != g_lobby_applied) { g_lobby_applied = k; lobby_apply(); } } } else applied = false; } lobby_write_round(); }   // the setup screen runs: no battle, its snapshot is over
 int dissidia_tagteam_local_regs(uint8_t out[5]) { std::memcpy(out, g_me.regs, 5); return g_me.n; }
