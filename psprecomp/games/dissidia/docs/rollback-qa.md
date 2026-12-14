@@ -1035,3 +1035,22 @@ So the desktop sent "levels 1" for both rows. `adj_level_of` took that as the ad
 - no `[PANELFIX]` for the killer within 4 s;
 - no ghost starts right after a panel switch unless an `[HPDMG]` matches it.
 - It passes with the fix. It fails with each opt-out: KOHUD_OLD at "first off at +380"; PANELSWITCH_GHOST_OLD at "side 1 from HP 9972 to 9316 after a switch".
+
+### 13 Dec: F16 (fixed), the opponent's HP bar stays full on an ultrawide screen with Spread HUD (desktop, offline FFA, build 02563146)
+
+**Symptom.** User: "I did an offline match on desktop and hit terra 2 times with an hp move but her hp bar still shows full. strangely when I pause the game I can see the hp bar correctly missing hp". The HP number went down; the bar stayed full. Also seen at 8252 / 10263.
+
+**Not rollback, not tag team.** The desktop runs `widescreen=1` (650 px wide picture) with Spread HUD on (`PSPRECOMP_WIDE_HUD`, default 1). Repro in 2v2 and FFA, slot fighter or extra alike: the right panel's bar stayed full at any HP. With the same picture, Spread HUD off (0) or "HP Bars Centred" (2) drew it right, and so did 480 px.
+
+**Cause.** The slanted HP bar is drawn full length (1 px lines of the HUD atlas). Its lost part is then cut off by huge solid quads of the atlas (uv 110-111 / 32-33, rotated squares reaching far past the screen, e.g. x -240..468 y 49..756), drawn right after the bar's own pieces. They are not inside the HUD strips, so Spread HUD left them centred while it moved the bar to the screen edge: the cut landed off the bar and the bar showed full. The pause menu puts the HUD sides back in the middle (`dissidia_hud_pause_opened`), so there it was right.
+
+**Fix (runtime/src/psp_ge_vertex.cpp, Spread HUD shift).**
+- A solid quad of the same texture as the HUD-strip draw just before it, larger than the screen and reaching into the bottom strip, takes that draw's shift (log: `-> right cover`).
+- The same for a solid quad 200+ px wide across the middle that starts from the previous piece's edge (the gauge row under the HP bar: x 121..377 after 377..413).
+- Opt-out: `PSPRECOMP_WIDE_HUD_COVER_OLD=1`.
+
+**Test aids (tagteam.cpp).** `PSPRECOMP_TAGTEAM_TEST_DMGLOCK=<s>`: from that second, every 4 s the fighter on the human's opposing big panel loses 1500 HP through +0x8 (not below 1000). `PSPRECOMP_TAGTEAM_TEST_DMGLOCK_EXTRA=1`: the human's lock is first put on a living extra. `PSPRECOMP_TAGTEAM_BARDBG=1`: a `[BARDBG]` line per 0.5 s with each big panel's fighter, HP and the bar's last HP.
+
+**Check.** `sp_wide_hp_bar` (baseline single-player list): 2v2 at 650x272 (`BT_WIDESCREEN=1`), DMGLOCK from 14 s, a screenshot at 31 s (about 20 % HP). It counts the bright bar pixels on the right HP bar's rows (a full bar has about 530). Fix: 174 (GL), 168 (renderer=vulkan); `PSPRECOMP_WIDE_HUD_COVER_OLD=1`: 560, fails.
+
+**Assist gauge, same match (not a bug).** The human's assist gauge went 5326 -> 0 at 143.07 s right after the partner Vaan's script; the user confirmed: an EX Burst by them takes the assist gauge.

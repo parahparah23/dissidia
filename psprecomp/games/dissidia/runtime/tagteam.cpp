@@ -5992,6 +5992,21 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
             }
         }
     }
+    // test aid PSPRECOMP_TAGTEAM_TEST_DMGLOCK=<s>: from that battle second, every 4 s the fighter on the human's opposing big panel (its lock target) loses 1500 HP through the
+    // damage word +0x8 (not below 1000), so the panel's HP bar must shrink (check sp_wide_hp_bar). Test only (no env = no code run).
+    if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_TEST_DMGLOCK")) {
+        static uint32_t dgen = ~0u; static float next = 0.f;
+        if (dgen != g_battle_gen) { dgen = g_battle_gen; next = static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_TEST_DMGLOCK"))) * 60.f; }
+        static const bool to_extra = std::getenv("PSPRECOMP_TAGTEAM_TEST_DMGLOCK_EXTRA") != nullptr;   // =1: the human's lock (+0x2FC) is first put on a living extra
+        if (to_extra && dissidia_battle_age() >= next - 30.f) { const uint32_t H = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u));
+            for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && alive(g_extra[i].actor) && ok(H, 0x12D0)) { wr(H + 0x2FCu, g_extra[i].actor); break; } }
+        if (dissidia_battle_age() >= next) { next = dissidia_battle_age() + 240.f;
+            const uint32_t hs = rd(g_bs + 84u) & 1u, T = g_nextra ? hud_panel_fighter(1u - hs) : srd(g_bs + 56u + 4u * (1u - hs)), st = ok(T, 0x12D0) ? rd(T + 0x52Cu) : 0u;
+            if (ok(st, 0x40) && alive(T)) { const int32_t mx = static_cast<int32_t>(rd(st + 0xCu)), dm = std::max(0, static_cast<int32_t>(rd(st + 0x8u)));
+                if (mx - dm - 1500 >= 1000) { wr(st + 0x8u, static_cast<uint32_t>(dm + 1500));
+                    std::fprintf(stderr, "[TEST] t=%.2fs DMGLOCK %s %08X HP %d -> %d of %d\n", dissidia_battle_age() / 60.0f, role_of(T), T, mx - dm, mx - dm - 1500, mx); } }
+        }
+    }
     if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_KOLIST")) {   // debug: "<who>:<s>,<who>:<s>,...": HP 0 (status +0xC = 0) on that fighter at each battle age; who = human, cpu, enemy2, partner (again in each battle)
         static std::vector<std::pair<std::string, float>> list; static std::vector<int> list_by; static size_t next = 0; static uint32_t bs_seen = 0; static float last_age = 1e9f;
         const float age_now = dissidia_battle_age(); const bool restarted = age_now < last_age; last_age = age_now;
@@ -11741,6 +11756,16 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     frame(ctx, a0);
+    if (g_log && g_bs && ok(a0, 0x800) && std::getenv("PSPRECOMP_TAGTEAM_BARDBG")) {   // debug: each big panel's fighter vs the fighter its HP bar object reads (bar +4) and the bar scale
+        static float last = -1.f; const float t = dissidia_battle_age();
+        if (last > t || t - last >= 30.f) { last = t; std::fprintf(stderr, "[BARDBG] t=%.2fs", t / 60.0f);
+            for (int sd = 0; sd < 2; sd++) { const uint32_t np = native_panel(a0 + 0x1DCu, sd), f = hud_panel_fighter(static_cast<uint32_t>(sd)), bf = rd(np + 0x14u), hb = rd(np + 0x34u);
+                const uint32_t st = ok(f, 0x12D0) ? rd(f + 0x52Cu) : 0u;
+                std::fprintf(stderr, " | side %d panel %s %08X hp %d/%d shown %d last %d bar+4 %08X%s +0 %02X sc %.3f", sd, ok(f, 0x12D0) ? role_of(f) : "-", f,
+                    ok(st, 0x40) ? static_cast<int32_t>(rd(st + 0xCu)) - static_cast<int32_t>(rd(st + 0x8u)) : -1, ok(st, 0x40) ? static_cast<int32_t>(rd(st + 0xCu)) : -1,
+                    static_cast<int32_t>(rd(np + 12u)), static_cast<int32_t>(rd(np + 0x20u)), bf, (bf == f || bf == st) ? "" : " (OTHER)", rd(np + 0x10u) & 0xFFu, ok(hb, 0x40) ? static_cast<double>(rf(hb + 0x18u)) : -1.0); }
+            std::fprintf(stderr, "\n"); }
+    }
     if (g_log && g_lethal_vic && std::getenv("PSPRECOMP_TAGTEAM_KOHUDDBG")) {   // debug: the native panels' HP bars after a lethal hit
         const float t = dissidia_battle_age(), d = t - g_lethal_t0; static float last = -1.f;
         if (d >= 0.f && d < 400.f && (last > t || t - last >= 6.f)) { last = t; const uint32_t P = a0 + 0x1DCu;

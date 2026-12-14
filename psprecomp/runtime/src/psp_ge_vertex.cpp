@@ -774,6 +774,7 @@ static float g_whud_k_top = 1.0f, g_whud_k_bottom = 1.0f;   // the part of the s
 void ge_set_wide_hud(int top_rows, int bottom_rows, float shift, float k_top, float k_bottom) {
     g_whud_top = top_rows; g_whud_bottom = bottom_rows; g_whud_shift = shift; g_whud_k_top = k_top; g_whud_k_bottom = k_bottom;
 }
+static uint64_t g_whud_prev_id = 0; static float g_whud_prev_sx = 0.0f, g_whud_prev_x[2] = {0.0f, 0.0f};   // the last HUD-strip draw: texture, shift, x range (pre-shift)
 static float whud_side(float x, bool upper) { return (x < 240.0f ? -g_whud_shift : g_whud_shift) * (upper ? g_whud_k_top : g_whud_k_bottom); }
 void ge_wide_hud_config(int span, int box_min_h, bool keep_vram) { g_whud_span = span; g_whud_box_h = box_min_h; g_whud_keep_vram = keep_vram; }
 void ge_wide_hud_add_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx) {
@@ -1123,6 +1124,16 @@ void ge_transform_vertices(
             } else if (!zone && tid && g_whud_free_frames && miny >= float(g_whud_top) && maxy <= float(272 - g_whud_bottom) && !whud_registered(tid)) {
                 whud_mark_free(tid);   // drawn entirely between the strips: not HUD (an animation that only crosses into the middle does not count)
             }
+            // The HP bars' cover (13 Dec, user: "hit terra 2 times with an hp move but her hp bar still shows full. strangely when I pause the game I can see the hp bar
+            // correctly missing hp"): the lost part of a (slanted) HP bar is cut off by huge solid quads of the HUD atlas (rotated squares reaching far past the screen)
+            // drawn right after the bar's own pieces; outside the strips they stayed centred while the bar went to the edge, so the bar showed full (the pause menu
+            // puts the sides back in the middle). Such a quad reaching into the bottom strip takes the shift of the HUD piece drawn just before it.
+            // PSPRECOMP_WIDE_HUD_COVER_OLD=1: the old way.
+            static const bool cover_old = std::getenv("PSPRECOMP_WIDE_HUD_COVER_OLD") != nullptr;
+            const bool solid = u1 - u0 <= 1.5f && v1 - v0 <= 1.5f;
+            bool cover = false;
+            if (!cover_old && !anchored && tid && tid == g_whud_prev_id && g_whud_prev_sx != 0.0f && solid && g_whud_bottom && maxy >= float(272 - g_whud_bottom) &&
+                (maxx - minx > 480.0f || maxy - miny > 272.0f)) { cover = true; zone = false; sx = g_whud_prev_sx; why = " cover"; }
             const bool was_zone = zone;
             if (zone && tid && g_whud_free_frames && !whud_registered(tid) && whud_is_free(tid)) { zone = false; why = " free"; }
             if (zone && g_whud_mid_dx > 0.0f && miny >= float(272 - g_whud_bottom) && miny < g_whud_mid_row && std::fabs(0.5f * (minx + maxx) - 240.0f) <= g_whud_mid_dx) {
@@ -1137,7 +1148,15 @@ void ge_transform_vertices(
                 auto in_box = [&](const float* b) { return b[2] >= b[0] && minx >= b[0] - 2.0f && maxx <= b[2] + 2.0f && miny >= b[1] - 2.0f && maxy <= b[3] + 2.0f; };
                 bool centre = false;
                 float frac = 1.0f;   // how much of the shift (glide pieces: less near the middle)
-                if (minx < 240.0f - float(g_whud_span) && maxx > 240.0f + float(g_whud_span)) {   // across the middle
+                // The HP bars' cover (13 Dec, user: "hit terra 2 times with an hp move but her hp bar still shows full. strangely when I pause the game I can see the hp bar
+                // correctly missing hp"): the lost part of an HP bar is hidden by a solid 256 px wide quad of the HUD atlas drawn right after the bar piece it belongs to,
+                // from the HP boundary (sharing that piece's edge) across the middle. As a draw across the middle it stayed centred while its bar went to the edge, so the
+                // bar showed full (the pause menu puts the sides back in the middle). Such a quad in the bottom strip goes with the side of the piece it starts from.
+                // PSPRECOMP_WIDE_HUD_COVER_OLD=1: centred (the old way).
+                const bool edge_cover = !cover_old && !top && tid && tid == g_whud_prev_id && g_whud_prev_sx != 0.0f && solid && maxx - minx >= 200.0f &&
+                                        (std::fabs(minx - g_whud_prev_x[1]) <= 1.5f || std::fabs(maxx - g_whud_prev_x[0]) <= 1.5f);
+                if (edge_cover) { sx = g_whud_prev_sx; centre = true; why = " cover"; }
+                else if (minx < 240.0f - float(g_whud_span) && maxx > 240.0f + float(g_whud_span)) {   // across the middle
                     centre = true; why = " span";
                     if (top && g_whud_box_h > 0 && maxy - miny >= float(g_whud_box_h)) {   // a box (the move name's): its text stays inside it
                         g_whud_box[0][0] = minx; g_whud_box[0][1] = miny; g_whud_box[0][2] = maxx; g_whud_box[0][3] = maxy; why = " box";
@@ -1155,8 +1174,9 @@ void ge_transform_vertices(
                 }
                 if (!centre) sx = whud_side(cx, miny < 136.0f) * frac;   // (top-strip text stacking lower still counts as top)
             }
+            if (!cover) { g_whud_prev_id = zone ? tid : 0; g_whud_prev_sx = sx; g_whud_prev_x[0] = minx; g_whud_prev_x[1] = maxx; }   // (the HP bars' cover above)
             static const bool whud_log = std::getenv("PSPRECOMP_WIDE_HUD_LOG") != nullptr;
-            if (whud_log && (was_zone || anchored || (tex && maxy < 140.0f)))
+            if (whud_log && (was_zone || anchored || cover || (tex && maxy < 140.0f)))
                 std::fprintf(stderr, "[WHUD] x[%.1f,%.1f] y[%.1f,%.1f] tex=%06X id=%016llX uv[%.0f,%.0f][%.0f,%.0f] a=%d st=%d -> %s%s\n", minx, maxx, miny, maxy, tex,
                              (unsigned long long)tid, u0, u1, v0, v1,
                              verts[0].has_color ? int(verts[0].color[3]) : -1, state.stencil_test_enable ? 1 : 0,
