@@ -1054,3 +1054,20 @@ So the desktop sent "levels 1" for both rows. `adj_level_of` took that as the ad
 **Check.** `sp_wide_hp_bar` (baseline single-player list): 2v2 at 650x272 (`BT_WIDESCREEN=1`), DMGLOCK from 14 s, a screenshot at 31 s (about 20 % HP). It counts the bright bar pixels on the right HP bar's rows (a full bar has about 530). Fix: 174 (GL), 168 (renderer=vulkan); `PSPRECOMP_WIDE_HUD_COVER_OLD=1`: 560, fails.
 
 **Assist gauge, same match (not a bug).** The human's assist gauge went 5326 -> 0 at 143.07 s right after the partner Vaan's script; the user confirmed: an EX Burst by them takes the assist gauge.
+
+### 13 Dec: F17 (fixed), a fighter KO'd earlier comes back and falls again when the match ends (desktop, offline FFA)
+
+**Symptom.** User: "when I killed the last enemy, cloud spawnin in doing his death animation".
+
+**Log (desktop, `f16b_end.log`).** Cloud (slot 1, 09D26850) was out for good at 261.5 s and parked at (5000, 5000). Terra KO'd Vaan (an extra, the last foe) at 389.92 s. The FFA end code then handed the match-ending KO to retail on Cloud: `[SPECTATE] ... comes back next to` the winner, `[EVT] slotC ... parked 1->0`, then `[KOFINFALL]` started his fall script 1210 with the KO line.
+
+**Cause.** Retail can only finish a match on a slot fighter's KO, so the FFA code picks the fallen slot fighter as the loser. `ffa_out_unpark` brought its parked body back beside the winner so the finish camera would not frame empty space. `ko_finish_fall` then saw a slot fighter at 0 HP outside a fall script and played the fall.
+
+**Fix (tagteam.cpp).**
+- `ffa_out_unpark`: a fighter already parked stays parked (log `[FINPARK]`). The finish camera frames the last KO'd fighter, so nothing is missing from the shot.
+- `ko_finish_fall` skips that fighter, so no second fall and no KO line.
+- Opt-out: `PSPRECOMP_TAGTEAM_FINPARK_OLD=1`.
+
+**Test aid.** `PSPRECOMP_TAGTEAM_TEST_FINQUIT=<s>`: exit that many wall seconds after the match-ending finish starts. The test script's clock stops with the battle, so a run that ends the match needs it to stop.
+
+**Check.** `sp_ffa_finpark` (baseline single-player list): ffa4, no tag-ins (`TEST_FFANOTAG`), `KOLIST=cpu:5,extra0:11,extra1:15`. The slot CPU that fell at 5 s must have no "comes back" line, no `[KOFINFALL]`, no `parked 1->0`, and x ~5000 in the finish. It passes with the fix; with the opt-out all three fail (x 4.0 in the finish). Screenshots 15-22 s: the old build shows the fallen CPU standing next to the winner, the fixed build only the winner.

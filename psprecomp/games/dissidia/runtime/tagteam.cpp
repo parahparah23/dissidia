@@ -7241,9 +7241,14 @@ void ffa_out_park(uint32_t S, float age) {
     if (g_log) std::fprintf(stderr, "[SPECTATE] t=%.1fs fighter %08X (c%d) is out for good: leaves the stage in 4 s\n", age / 60.0f, S, actor_char(S));
 }
 // The match is decided and the retail finish takes the KO'd body that left the stage (ffa_out_park): it comes back next to a fighter still standing, or its finish camera would frame the void.
+std::set<std::pair<uint32_t, uint32_t>> g_finpark;   // (battle gen, fighter): stays parked through the match-ending finish (FINPARK)
 void ffa_out_unpark(uint32_t S) {
     if (g_log) std::fprintf(stderr, "[SPECTATE] decided: loser %08X x %.1f spectate %d\n", S, ok(S, 0x12D0) ? rdf(S + 0x80u) : -1.f, ffa_spectate_on() ? 1 : 0);
     if (!ffa_spectate_on() || !ok(S, 0x12D0) || std::fabs(rdf(S + 0x80u) - 5000.f) > 500.f) return;
+    // FINPARK (13 Dec, desktop FFA: "when I killed the last enemy, cloud spawnin in doing his death animation"): a fighter that fell earlier and has left the stage stays away; the
+    // finish plays on the last fall (an extra's) without a second body coming back to fall again (ko_finish_fall skips it). PSPRECOMP_TAGTEAM_FINPARK_OLD=1: old (it comes back).
+    static const bool fp_old = std::getenv("PSPRECOMP_TAGTEAM_FINPARK_OLD") != nullptr;
+    if (!fp_old) { g_finpark.insert({g_battle_gen, S}); if (g_log) std::fprintf(stderr, "[FINPARK] %08X (c%d) fell earlier and left the stage: it stays away for the finish\n", S, actor_char(S)); return; }
     for (size_t i = 0; i < g_park.size(); i++) if (g_park[i].first == S) { g_park.erase(g_park.begin() + static_cast<long>(i)); break; }
     uint32_t f[6]; const int n = all_fighters(f); uint32_t w = 0;
     for (int i = 0; i < n; i++) if (f[i] != S && ok(f[i], 0x12D0) && standing(f[i]) && std::fabs(rdf(f[i] + 0x80u) - 5000.f) > 500.f) { w = f[i]; break; }
@@ -9332,11 +9337,20 @@ void frozen_fix() {
 // PSPRECOMP_TAGTEAM_KOFINFALL_OLD=1: old.
 void ko_finish_fall() {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_KOFINFALL_OLD") != nullptr;
-    if (old || !g_bs || rd(g_bs + 72u) != 4u || g_midfin_gen == g_battle_gen || (!g_nextra && !ffa_now())) return;
+    if (!g_bs || rd(g_bs + 72u) != 4u || g_midfin_gen == g_battle_gen || (!g_nextra && !ffa_now())) return;
+    // test aid PSPRECOMP_TAGTEAM_TEST_FINQUIT=<s>: exit that many wall seconds after the match-ending finish starts (phase 4, not a mid-battle KO cam: ko_finish_fall's own gate). The test script's clock stops with the
+    // battle, so its quit never comes in a run that ends the match (check sp_ffa_finpark). Test only (no env = no code run).
+    if (std::getenv("PSPRECOMP_TAGTEAM_TEST_FINQUIT")) {
+        static std::chrono::steady_clock::time_point t0{}; static bool armed = false;
+        if (!armed) { armed = true; t0 = std::chrono::steady_clock::now(); std::fprintf(stderr, "[TEST] t=%.2fs FINQUIT armed\n", dissidia_battle_age() / 60.0f); }
+        if (armed && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() >= std::atof(std::getenv("PSPRECOMP_TAGTEAM_TEST_FINQUIT"))) {
+            std::fprintf(stderr, "[TEST] t=%.2fs FINQUIT: exit\n", dissidia_battle_age() / 60.0f); std::fflush(stderr); std::fflush(stdout); std::_Exit(0); }
+    }
+    if (old) return;
     std::set<std::pair<uint32_t, uint32_t>>& fired = g_hs_kff_fired;
     for (uint32_t k = 0; k < 2; k++) {
         const uint32_t S = srd(g_bs + 56u + 4u * k);
-        if (!ok(S, 0x12D0) || hp_eff(S) > 0) continue;
+        if (!ok(S, 0x12D0) || hp_eff(S) > 0 || g_finpark.count({g_battle_gen, S})) continue;
         const int sc = static_cast<int16_t>(rd(S + 0x180u) & 0xFFFFu);
         if (sc >= 1200 && sc < 1300) continue;
         if (fired.insert({g_battle_gen, S}).second) { if (g_log) std::fprintf(stderr, "[KOFINFALL] t=%.2fs slot %u %08X (char %d): match-ending finish with the fighter at hp %d, script %d: fall started\n", dissidia_battle_age() / 60.0f, k, S, actor_char(S), hp_eff(S), sc); defeat_start(S); }
