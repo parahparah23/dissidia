@@ -1396,3 +1396,16 @@ Next: `git bisect` 32011877 (the check was added, 11 Dec) .. HEAD with tools/bis
   write watch on 09D6C300 from frame 725 on copy A, `PSPRECOMP_TTRB_WATCH`), and see what allocated the 0x60 block on one copy only.
 - Checked and NOT the cause: the break-rule globals (g_xbroken, g_xbrv_last, g_xbreak_t0, g_xbreak_show, g_xbrk_mark_t, g_sbrv_last), the hit table
   (g_hits, g_nhits, g_hframe): all in the rollback host save. g_xstep_att / g_xstep_vic / g_react_att are not saved but only live inside one step.
+
+### 14 Dec: #231 step 2a tried (planned pick rows) and reverted: retail's party column must fill from row 0
+
+- The race: online FFA, two party mates (seats 0 / 2 share Party A's column) picking at the same moment both ask for the next free row by the roster's count
+  (row 0); the host refuses one, it asks again (mp_menus.py --ffa --n 3 --tag --concurrent, ~/dissidia/rbqa1211/conc_old_1: copy C asked rows 0, 2, 3).
+  The 9 Dec table search in the pick code (tagteam_menu.cpp, "the first row nobody holds in the retail table itself") never runs: the line before it already
+  replaced row -1 with nrows (6 Dec 2e486cda vs 9 Dec 2e673f9b).
+- Tried: member k of a party (seat order) takes row k for his MAIN. Concurrent picks then no longer collide (conc_new: A row 0, C row 1 at once; a check
+  mp_ffa_concurrent_picks passed, failed with the opt-out). But mp_ffa_stage_row (C picks first) broke: C's row 1 above an empty row 0 is taken by the host
+  ([FFAGRP] ... takes char ... slot 1, five times) but never shows up as C's own row, C asks again until mp_menus gives up (~/dissidia/rbqa1211/ffarow_reg).
+  So retail's column (GB_REGS mirror / own rows) only knows rows filled from 0 up: no plan can leave a gap while picks go through retail's rows. Reverted.
+- For #231: this is the reason to take picks off retail's rows altogether (roster-only picks, rows written by the host at Enter Battle in order 0..n-1).
+  The concurrent-pick race itself only costs a second press today. Test recipe kept: mp_menus.py --concurrent (3 copies) + the stage_row order.
