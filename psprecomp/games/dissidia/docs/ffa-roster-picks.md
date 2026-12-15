@@ -106,3 +106,11 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
   - roster6: concurrent_picks x2 PASS.
   - roster7: all 7 PASS (concurrent_picks, stage_row, group_picks, dup_pick, ttdrv_roster, own_tagin, onlook); with FFAROSTER_OLD concurrent_picks FAILs (C's
     tag-in asked twice). #231 done on the pick side. Next: #232 (no retail Group Battle session at all).
+- 15 Dec, goal set with the user for #232 (replaces the narrower "own party membership" plan; remaining #231 baseline + Android build skipped for now):
+  - Not limited by retail Group Battle at all: our own teams (free N teams of M, host-set; FFA = teams of 1) that never share a retail side, and 10+ players.
+  - Battle: in-battle ally / enemy (lock-on, damage, assist, HUD marks, results) from OUR team table, not retail's two sides. Win = last team standing.
+  - 10+ players by rotation: a host setting for fighters on stage (cap 6 for now, memory), the rest wait; rotate in on KO and by tag-in; host switch
+    "no tag-in without a KO"; tag-in balance rules to be proposed as options in the design doc.
+  - Room: keep retail's ad-hoc room only if it allows 10+ members, else our own. Modes: FFA + team modes. Plain retail 1v1 Group Battle stays compatible.
+  - Picks: decompile retail's Player Select and call it properly (no spare-row / muted-sender tricks).
+  - Order: design doc first (repo docs/own-session.md + a live Claude Doc), FFA first, then N-of-M teams, then rotation / 10+.
