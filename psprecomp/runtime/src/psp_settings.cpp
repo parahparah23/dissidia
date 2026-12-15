@@ -5202,7 +5202,11 @@ void psp_settings_tick() {
     if (on_gfx() && g_texpack.download_check) {   // the download's source check answered: the Download row appears (or stays away)
         static int shown = 0;
         const int now = g_texpack.download_check();
-        if (now != shown) { shown = now; g_sel_page[page_id()] = g_sel; build_rows(); g_dirty = true; }
+        if (now != shown) {
+            shown = now; g_sel_page[page_id()] = g_sel; build_rows(); g_dirty = true;
+            std::fprintf(stderr, "[SETTINGS] download row (%s): %s\n", g_texpack.download_name ? g_texpack.download_name : "?",
+                         std::find(g_rows.begin(), g_rows.end(), ROW_TEXPACK_DOWNLOAD) != g_rows.end() ? "shown" : "hidden");
+        }
     }
     if (page_id() == PAGE_SAVES && g_saves_env && !g_edit.active) {   // file window answers, cloud status, questions
         g_saves.set_sel(g_sel);              // (before tick: an answer from the file window may open another level with its own cursor)

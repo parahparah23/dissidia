@@ -89,7 +89,8 @@ bool source_ok(const std::string& mods_dir, std::string* why) {
     fs::create_directories(dir, ec);
     const fs::path f = dir / ".check-d012hd.ini";
     std::string err;
-    if (!psp_download_to_file(kCheckUrl, f.u8string(), {}, &err)) { *why = "the pack could not be reached (" + err + ")"; return false; }
+    const char* test_url = std::getenv("PSPRECOMP_TEST_TEXPACK_CHECK_URL");   // tests: the failure path (the download itself never moves)
+    if (!psp_download_to_file(test_url && *test_url ? test_url : kCheckUrl, f.u8string(), {}, &err)) { *why = "the pack could not be reached (" + err + ")"; return false; }
     std::ifstream in(f, std::ios::binary);
     std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
