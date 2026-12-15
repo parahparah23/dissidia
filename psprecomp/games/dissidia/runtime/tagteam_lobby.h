@@ -30,3 +30,6 @@ int dissidia_tagteam_lobby_cpu_party(uint8_t regs[5], int* party);
 void dissidia_tagteam_lobby_seats(int seat_player[4]);
 uint8_t dissidia_tagteam_lobby_teams_get();
 void dissidia_tagteam_lobby_teams_set(uint8_t packed);
+int dissidia_tagteam_lobby_stagecap();              // tagteam.cpp (15 Dec): the Teams mode's ON STAGE: fighters at once (0 = every seat, up to 6; else 4 / 3)
+void dissidia_tagteam_lobby_stagecap_step(int dir);  // the host steps it (Everyone -> 4 -> 3)
+bool dissidia_tagteam_teamplay_seat_teams(int nseat, int* out, bool log);   // tagteam.cpp: the Teams mode's seats' teams (players by seat, then the CPU rows); false = not the Teams mode

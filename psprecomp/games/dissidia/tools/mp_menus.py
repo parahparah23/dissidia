@@ -30,6 +30,7 @@ def main(argv):
     ap.add_argument('--env-b', default='')
     ap.add_argument('--env-c', default='', help='extra env for the third copy only')
     ap.add_argument('--probe-ps', action='store_true', help='debug: at Party Select, FIRSTCALL phases (idle, then B right+cross) to find the join functions')
+    ap.add_argument('--on-stage', type=int, default=0, choices=[0, 3, 4], help='Teams mode: the Battle Lobby\'s ON STAGE (fighters at once; the other seats wait)')
     ap.add_argument('--round-secs', type=int, default=420, help='--rematch: how long a round may take to come back to the players screen')
     ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-4)')
     ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
@@ -420,6 +421,14 @@ def ffa_flow(a, cs, S, out):
         S.press(A, 'cross', gap=1.0)
         time.sleep(2.0); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'h_A_battle_lobby')
         for c in cs[1:]: m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'h_%s_waiting' % c.side)
+        if getattr(a, 'on_stage', 0) and rnd == 0:   # --on-stage N (15 Dec, Teams mode): the lobby's last row, ON STAGE: Right once = 4 fighters, twice = 3
+            want = {4: 'ON STAGE 4 fighters', 3: 'ON STAGE 3 fighters'}[a.on_stage]
+            S.press(A, 'up', gap=0.6)
+            for _ in range(2):
+                if f.count(A, re.escape(want)) > 0: break
+                S.press(A, 'right', gap=0.8)
+            S.wait(lambda: f.count(A, re.escape(want)) > 0, 10, 'the lobby ' + want)
+            time.sleep(1.0); m.shot(A, out, 'h2_A_battle_lobby_on_stage')
         for _ in range(6):
             S.press(A, 'select', gap=1.5)
             if f.count(A, r'the Battle Lobby is done') > n_lob: break

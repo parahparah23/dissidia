@@ -320,3 +320,12 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Check `mp_rotate_teams` now also asserts that no player seat got the default team. It now requires seat 4 to rotate in (seat 5 only
     while its team still fights). PASS; FAIL with `TEAMSEEN_OLD` (4 seats on the default).
   - mp_menus `--round-secs`: the rotation check gives a round 900 s.
+- 15 Dec, the host's ON STAGE row (Battle Lobby, Teams mode only): Everyone (up to 6) / 4 fighters / 3 fighters.
+  - Lobby beacon byte 6 bits 6-7 (`LobbyCfg::stagecap`). The battle setup caps the stage to it; the other seats wait and rotate in.
+  - The row is hidden with `PSPRECOMP_TAGTEAM_ROTATE_OLD=1`. `PSPRECOMP_TAGTEAM_TEST_STAGECAP` stays as a test aid.
+  - mp_menus `--on-stage 4|3` sets it (the lobby's last row, Right). `mp_rotate_teams` now uses the row and asserts the host's
+    "4 fighters on the stage (the lobby's ON STAGE)". PASS; FAIL with `ROTATE_OLD` (no row).
+- 15 Dec, Battle Lobby panel in the Teams mode: it grouped the seats by the old Free-for-all layout (the host under team B, CPU rows as
+  A / E / F). It now uses the same seats' teams the roster sends (players in seat order, then the CPU rows), and "On stage" reads
+  "4 of 6" under a cap. Opt-out `PSPRECOMP_TAGTEAM_TEAMSPANEL_OLD=1`. `mp_rotate_teams` asserts the panel's
+  "[TTLOBBY] Teams panel: the seats' teams" matches the host's layout on every copy. PASS; FAIL with the opt-out.
