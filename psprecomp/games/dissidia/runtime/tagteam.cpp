@@ -32,6 +32,7 @@
 #include <chrono>
 #if !defined(__ANDROID__) && !defined(_WIN32)
 #include <execinfo.h>
+uint32_t dissidia_tagteam_raw_pad();   // tagteam_menu.cpp
 #endif
 #if defined(_WIN32)   // debug-only helpers (hang dumps, write watches, backtraces) do nothing on Windows
 static inline int backtrace(void**, int) { return 0; }
@@ -2184,6 +2185,13 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     lockev_install();
     if (!g_orig_rule && std::getenv("PSPRECOMP_TAGTEAM_RULELOG")) { g_orig_rule = fn(0x08A040BCu); if (g_orig_rule) psp_dispatch_register(0x08A040BCu, rule_hook); }
     if (!g_orig_vspage) { g_orig_vspage = fn(0x08AF324Cu); if (g_orig_vspage) psp_dispatch_register(0x08AF324Cu, vs_page_hook); }
+    if (std::getenv("PSPRECOMP_OWNSTART_PROBE")) {   // #232 spike 0.2a: who lets the VS page go on (FUN_08AF306C sets +0x71, FUN_08AF359C sets +0x73)
+        static FuncPtr o71 = nullptr, o73 = nullptr;
+        if (!o71) { o71 = fn(0x08AF306Cu); if (o71) psp_dispatch_register(0x08AF306Cu, [](uint8_t* r, recomp_context* c) { std::fprintf(stderr, "[OWNSTART] VS page +0x71 set (FUN_08AF306C a0 %08X) ra %08X\n", static_cast<uint32_t>(c->r[4]), static_cast<uint32_t>(c->r[31])); o71(r, c); }); }
+        static FuncPtr oc2 = nullptr;
+        if (!oc2) { oc2 = fn(0x08AF71E0u); if (oc2) psp_dispatch_register(0x08AF71E0u, [](uint8_t* r, recomp_context* c) { const uint32_t a = static_cast<uint32_t>(c->r[4]); const uint32_t st0 = rd(a + 0x16Cu); oc2(r, c); static uint32_t n = 0, np = 0; const bool pr = dissidia_tagteam_raw_pad() != 0 && np < 40; if (pr) np++; if (n++ % 60 == 0 || pr || rd(a + 0x16Cu) != st0) { const uint32_t pm = rd(0x089D6008u); std::string sl; char b[16]; for (uint32_t o = 0; o < 0xA0u; o += 4) { std::snprintf(b, sizeof b, " %08X", ok(pm, 0x200) ? rd(pm + 0xC0u + o) : 0u); sl += b; } std::fprintf(stderr, "[OWNSTART] loading card %08X state 2 tick #%u: state %u -> %u; raw pad %08X; pad mgr %08X slots 0-1:%s\n", a, n, st0, rd(a + 0x16Cu), dissidia_tagteam_raw_pad(), pm, sl.c_str()); } }); }
+        if (!o73) { o73 = fn(0x08AF359Cu); if (o73) psp_dispatch_register(0x08AF359Cu, [](uint8_t* r, recomp_context* c) { std::fprintf(stderr, "[OWNSTART] VS page +0x73 set (FUN_08AF359C a0 %08X) ra %08X\n", static_cast<uint32_t>(c->r[4]), static_cast<uint32_t>(c->r[31])); o73(r, c); }); }
+    }
     if (!g_orig_oppinfo && !std::getenv("PSPRECOMP_OPPINFO_ALL_OLD")) { g_orig_oppinfo = fn(0x08AF94D8u); if (g_orig_oppinfo) psp_dispatch_register(0x08AF94D8u, oppinfo_hook); }
     if (!g_orig_stock) { g_orig_stock = fn(0x08B33914u); if (g_orig_stock) psp_dispatch_register(0x08B33914u, stock_hook); }
     if (!g_orig_hpstep) { g_orig_hpstep = fn(0x08AEFF40u); if (g_orig_hpstep) psp_dispatch_register(0x08AEFF40u, hpstep_hook); }
@@ -18122,6 +18130,10 @@ void vs_page_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]);
     g_vs_stamp = g_fe_ctr; g_vs_obj = a0;
     { static uint32_t lg = 0; if (g_log && (g_fe_ctr - lg > 90)) { lg = g_fe_ctr; std::fprintf(stderr, "[TTVS] page tick obj %08X g_bs %08X late_q %d planned %d/%d\n", a0, g_bs, int(g_late_q.size()), int(g_planned_gen == g_battle_gen), int(g_roster_ok)); } }
+    if (static const bool op = std::getenv("PSPRECOMP_OWNSTART_PROBE") != nullptr; op) {   // #232 spike 0.2a: the session root's state machine during the VS page (root +0x1658 / +0x165C, net object flags)
+        static uint32_t ls = ~0u, lp = ~0u, lf = ~0u; const uint32_t root = rd(0x089D8364u); const uint32_t st = ok(root, 0x1700) ? rd(root + 0x1658u) : 0xFFu, pv = ok(root, 0x1700) ? rd(root + 0x165Cu) : 0xFFu, fl = ok(root, 0x1700) ? rd(root + 0x10D8u + 0x10u) : 0xFFu;
+        static uint32_t lb = ~0u; const uint32_t ld = ok(a0, 0x80) ? rd(a0 + 0x30u) : 0u; const uint32_t bytes = (ok(a0, 0x80) ? rd(a0 + 0x70u) : 0u) ^ (ok(ld, 0x180) ? (rd(ld + 0x16Cu) << 28) | (rd(ld + 0x170u) & 0xFFu) << 20 : 0u);
+        if (st != ls || pv != lp || fl != lf || bytes != lb) { ls = st; lp = pv; lf = fl; lb = bytes; std::fprintf(stderr, "[OWNSTART] VS page %08X: root %08X state %u (last run %u), net object flags %X; page +0x70..73 (^ card +0x16C<<28, +0x170<<20) %08X +0x5C %u +0x60 %u +0x64 %u\n", a0, root, st, pv, fl, bytes, ok(a0, 0x80) ? rd(a0 + 0x5Cu) : 0u, ok(a0, 0x80) ? rd(a0 + 0x60u) : 0u, ok(a0, 0x80) ? rd(a0 + 0x64u) : 0u); } }
     if (g_bs && !g_late_q.empty() && g_planned_gen != g_battle_gen && rd(g_bs + 72) == 0 && !std::getenv("PSPRECOMP_TAGTEAM_VSPAGE_OLD")) {
         if (comms_battle() && !g_roster_ok) dissidia_ttnet_roster_pump();   // a member: the host's roster first
         plan_late(rdram, ctx);

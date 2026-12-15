@@ -152,6 +152,7 @@ std::atomic<bool> g_dlg_open{false};
 std::atomic<int> g_inject_cross{0};
 void add_cpu_direct(uint8_t* rdram, recomp_context* ctx, uint32_t screen);
 void sp_enter_battle(uint8_t* rdram, recomp_context* ctx, uint32_t screen);
+bool ownstart_test(uint8_t* rdram, recomp_context* ctx, uint32_t screen);
 bool g_ffao_seen = false, g_ffao_pick_nl = false; std::atomic<bool> g_ffao_own{false}, g_ffao_list{false}, g_ffao_picking{false}; std::atomic<int64_t> g_ffao_pick_ms{0}; std::atomic<int> g_ffao_pick_req{-1}; std::atomic<bool> g_ffao_pick_tag{false}, g_ffao_dlg{false}; /* g_ffao_dlg: my FFA Player Select is open (set when it opens, cleared by its result) */ int g_ffao_pick_row = -1; std::atomic<bool> g_ffao_enter_req{false}; int64_t g_ffao_setup_ms = 0;   // the online Free-for-all screen (below)
 bool ffao_active();
 std::atomic<bool> g_add_cpu_direct{false};   // 26 Nov: "Add CPU" (L on the free row): the screen's own Cross step is called (no press) before the next update
@@ -1480,7 +1481,7 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
             if (!(st0 == 7u || st0 == 2u)) g_ffao_pick_nl = true; else if (g_ffao_pick_nl) g_ffao_picking.store(false); }
         if (st0 == 7u || st0 == 2u) {
             if (const int k = g_ffao_pick_req.exchange(-1); k >= 0) { g_ffao_pick_row = k; g_ffao_picking.store(true); g_ffao_dlg.store(true); g_ffao_pick_ms.store(steady_ms()); w32(screen + SCR_ROW, static_cast<uint32_t>(k)); w32(screen + 31944u, static_cast<uint32_t>(k)); w32(screen + SCR_COLUMN, 0u); add_cpu_direct(rdram, ctx, screen); }
-            else if (g_ffao_enter_req.exchange(false)) { dissidia_tagteam_sp_write_round_online(screen); sp_enter_battle(rdram, ctx, screen); }   // 7 Dec: the host's stage / rules / judgement into the round blocks first (they were never written online: stage 0, no rules)
+            else if (g_ffao_enter_req.exchange(false)) { dissidia_tagteam_sp_write_round_online(screen); if (!ownstart_test(rdram, ctx, screen)) sp_enter_battle(rdram, ctx, screen); }   // 7 Dec: the host's stage / rules / judgement into the round blocks first (they were never written online: stage 0, no rules)
         }
     }
     dissidia_tagteam_gb_setup_frame(r32(screen + SCR_COLUMN) == 0u ? static_cast<int>(r32(screen + SCR_ROW)) : -1);
@@ -1645,6 +1646,27 @@ void ffa_prefill(uint32_t screen, const uint8_t* rows, int n, int only) {
         sl[0] = 1; sl[1] = pick; if (sl[2] == pick) sl[2] = 0;
         dissidia_tagteam_ffa_set(i, sl);
     }
+}
+// #232 spike 0.2a (docs/own-session.md): PSPRECOMP_TEST_OWNSTART_TABLES=<dir> (setup.bin + party.bin written by PSPRECOMP_OWNSTART_DUMP on the host): the online
+// Free-for-all's Enter Battle skips retail's Communications Enter (the members' sync phases FUN_08AB5F38 / 5F70 / 5F14, the row blocks FUN_08AB78E8, the host's
+// table send): this machine writes both tables itself, calls Enter Battle and arms g_ownstart_armed: while armed the members' sync waits
+// (FUN_08AB5F38 / 5F70 / 5F14) answer ready, the session sends (FUN_08AB5790) and the row blocks (FUN_08AB78E8) are skipped, so retail's own state-37 handler sets
+// Enter confirmed (P + 0x8058), fades out and leaves (38 -> 48 -> 49 -> FUN_08A9D72C -> FUN_08AB74FC, the mode-5 start; disarmed there). [OWNSTART] logs it.
+bool g_ownstart_armed = false;
+bool ownstart_test(uint8_t* rdram, recomp_context* ctx, uint32_t screen) {
+    const char* dir = std::getenv("PSPRECOMP_TEST_OWNSTART_TABLES"); if (!dir) return false;
+    const uint32_t st = r32(0x089D8508u), pt = r32(0x089D7F38u), app = r32(0x08AA3F44u), P = okp(app) ? r32(app + 0x154u) : 0u, root = r32(0x089D8364u);
+    if (!okp(st) || !okp(pt) || !okp(P)) { std::fprintf(stderr, "[OWNSTART] test start: no table / app (%08X %08X %08X), retail's Enter\n", st, pt, P); return false; }
+    std::vector<uint8_t> a(0x2A80u), b(56284u); bool ok = true;
+    for (auto& e : {std::make_pair(std::string(dir) + "/setup.bin", &a), std::make_pair(std::string(dir) + "/party.bin", &b)}) {
+        FILE* f = std::fopen(e.first.c_str(), "rb"); if (!f || std::fread(e.second->data(), 1, e.second->size(), f) != e.second->size()) ok = false; if (f) std::fclose(f); }
+    if (!ok) { std::fprintf(stderr, "[OWNSTART] test start: tables in %s not readable, retail's Enter\n", dir); return false; }
+    std::fprintf(stderr, "[OWNSTART] test start: app %08X state %u next %u sub %u flags %08X, root %08X state %u: tables written, Enter confirmed, exit route (no sync phases, no row blocks)\n",
+        app, r32(P + 0x910u), r32(P + 0x914u), r32(P + 0x91Cu), r32(P + 0x81B4u), root, okp(root) ? r32(root + 0x1658u) : 0u);
+    std::memcpy(rdram + (st & 0x07FFFFFFu), a.data(), a.size()); std::memcpy(rdram + (pt & 0x07FFFFFFu), b.data(), b.size());
+    g_ownstart_armed = true;
+    sp_enter_battle(rdram, ctx, screen);   // retail's own Enter path runs on (state 37's handler FUN_08A9F904): the hooks below answer its sync waits and skip its row blocks
+    return true;
 }
 // 26 Nov: Enter Battle without a press: what the list does on Cross with the cursor on Enter Battle (ovl_menu 0x08AABCD8): the row's select animation (FUN_088D9F5C(M + 0x6C, 5, 1)),
 // sound 0x11, M + 0x624 = 1 (the result the screen reports: 1 = Enter Battle) and M + 4 = 5 (its own leave: 5 tears down, 6 reports the result) = FUN_08AAB8B4(screen, 0).
@@ -2470,6 +2492,11 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
     ffao_draw(list, host, rows, n, humans, L, sel, busy, g_ffao_started, prog);
 }
 void online_flow_tick() {   // every pad poll
+    // 15 Dec (#232 spike 0.2a): the players screen lets go of the pad once the menu overlay is gone. Before, only ffao_tick let go (after 0.4 s without a setup
+    // screen tick, in the menus); a start that leaves the setup screen without retail's fade gap kept the pad in battle (the host's Cross never reached the VS card).
+    // PSPRECOMP_TAGTEAM_FFAOPAD_OLD=1: old.
+    static const bool ffaopad_old = std::getenv("PSPRECOMP_TAGTEAM_FFAOPAD_OLD") != nullptr;
+    if (g_ram && !ffaopad_old && r32(OVL_BASE) != 2) ffao_off("the menu overlay is gone");
     if (onlineflow_old() || !g_ram || r32(OVL_BASE) != 2 || !dissidia_tagteam_menu_mode_on()) { if (g_om_open) { g_om_open = false; g_ms_room = false; if (g_dlg_mode == 5) { g_dlg_open = false; g_dlg_mode = 0; } } return; }
     const bool hosting = psp_adhoc_matching_hosting();
     if (std::getenv("PSPRECOMP_TTMENUS_LOG")) { static int64_t lt = 0; const int64_t nw = steady_ms(); if (nw - lt > 1000) { lt = nw; uint8_t mm[5][6]; std::fprintf(stderr, "[ONLINEMS] tick: hosting %d in_session %d rooms %d\n", hosting, psp_adhoc_in_session(), psp_adhoc_matching_rooms(mm, 5)); } }
@@ -2773,9 +2800,23 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
             okp(root) ? r32(root + 0x804u) : 0u, okp(root) ? r32(root + 0x1644u) : 0u, okp(root) ? r32(root + 0x1658u) : 0u, bs, r32(r32(0x089D8140u) + 0x1Cu) & 1u);
         dump("setup table", r32(0x089D8508u), 0x2A80u);
         dump("party table", r32(0x089D7F38u), 56284u);
+        if (g_ownstart_armed) { g_ownstart_armed = false; std::fprintf(stderr, "[OWNSTART] test start reached retail's mode-5 start: disarmed\n"); }
+        if (const char* dir = std::getenv("PSPRECOMP_OWNSTART_DUMP")) {   // the two tables as files (spike 0.2a: an own start from them)
+            const std::pair<const char*, std::pair<uint32_t, uint32_t>> t[2] = {{"setup.bin", {r32(0x089D8508u), 0x2A80u}}, {"party.bin", {r32(0x089D7F38u), 56284u}}};
+            for (const auto& e : t) if (okp(e.second.first)) { const std::string p = std::string(dir) + "/" + e.first, tmp = p + ".tmp" + std::to_string(r32(0x089D8364u) ? r32(r32(0x089D8364u) + 0x1644u) : 0u); if (FILE* f = std::fopen(tmp.c_str(), "wb")) { std::fwrite(rdram + (e.second.first & 0x07FFFFFFu), 1, e.second.second, f); std::fclose(f); std::rename(tmp.c_str(), p.c_str());   /* (every copy of a test writes the same tables: whole files only) */ std::fprintf(stderr, "[OWNSTART] wrote %s\n", p.c_str()); } }
+        }
         o(rdram, ctx);
     });
     psp_dispatch_register(SETUP_TICK, setup_tick_hook);
+    // #232 spike 0.2a (ownstart_test): while an own start is armed, retail's Communications Enter path is answered here (sync waits ready, no sends, no row blocks)
+    if (std::getenv("PSPRECOMP_TEST_OWNSTART_TABLES")) {
+#define OWNSTART_READY(A) if (ovl_menu_lookup(A)) psp_dispatch_register(A, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(A); if (g_ownstart_armed) { static int n = 0; if (n++ < 3) std::fprintf(stderr, "[OWNSTART] %08X (members' sync wait): ready\n", A); ctx->r[2] = 1; return; } o(rdram, ctx); });
+#define OWNSTART_SKIP(A, W) if (ovl_menu_lookup(A)) psp_dispatch_register(A, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(A); if (g_ownstart_armed) { std::fprintf(stderr, "[OWNSTART] %08X (%s) skipped (a1 %d)\n", A, W, static_cast<int>(ctx->r[5])); ctx->r[2] = 0; return; } o(rdram, ctx); });
+        OWNSTART_READY(0x08AB5F38u) OWNSTART_READY(0x08AB5F70u) OWNSTART_READY(0x08AB5F14u)
+        OWNSTART_SKIP(0x08AB5790u, "session send") OWNSTART_SKIP(0x08AB78E8u, "row blocks")
+#undef OWNSTART_READY
+#undef OWNSTART_SKIP
+    }
     // 27 Nov (user: the retail "Please select a battle format" dialog of the online Group Battle should not show in the tag modes): the host's dialog (Tournament /
     // Round-Robin 3 / 5 Rounds) is answered by its own confirm at its first frame, with Tournament (the only format the tag tally supports). PSPRECOMP_TAGTEAM_FMTDLG_OLD=1: the dialog stays.
     if (!std::getenv("PSPRECOMP_TAGTEAM_FMTDLG_OLD") && (g_orig_fmt = ovl_menu_lookup(FMT_DLG))) psp_dispatch_register(FMT_DLG, fmt_dlg_hook);

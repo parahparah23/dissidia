@@ -142,3 +142,15 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   52BB0675) are byte-identical on all three copies, per KB too. Per machine only: the local index (A 0, B 1, C 0 = the spectator, clamped from -1)
   and the root's local peer (+0x1644: 0 / 1 / 2); root +0x804 = 2 players, +0x1658 = 6 (tables done) on all. So an own start needs only the two
   tables from the host (~67 KB on the side channel) plus each machine's own index; the per-row exchange can go.
+- 15 Dec, spike 0.2a (own start from the host's tables; `PSPRECOMP_TEST_OWNSTART_TABLES=<dir>` with files from `PSPRECOMP_OWNSTART_DUMP=<dir>`):
+  the host writes both tables itself and calls Enter Battle; while armed, the members' sync waits (FUN_08AB5F38 / 5F70 / 5F14) answer ready and the
+  session sends (FUN_08AB5790) are skipped, so retail's own state-37 handler fades out and leaves (37 > 38 > 48 > 49 > FUN_08AB74FC, mode 5).
+  Forcing state 38 by hand stalled (own4: no fade). own5-own11: both copies loaded the battle, but the host stayed on the VS card. That card is the
+  battle overlay's page FUN_08AF324C; it goes on when page +0x71 and +0x73 are both 1. Sub-page 3 (+0x30, the party-battle loading card, state table
+  0x08AFBD84) waits in state 2 (FUN_08AF71E0) for Cross on pad slot 0 (mgr `*0x089D6008` + 0xC0, mask 4). The harness's Cross reached the host's raw
+  pad, but our menu pad filter returned 0: the Free-for-all players screen still owned the pad (`g_ffao_own`). It only let go after 0.4 s without a
+  setup screen tick while the menu overlay was loaded, and this start has no such gap. Fix: `online_flow_tick` lets go once the menu overlay is gone
+  (`PSPRECOMP_TAGTEAM_FFAOPAD_OLD=1`: old). own12: the own start reaches `[TTLOCK] start` on both copies, NETSYNC 1023 frames, 0 mismatched.
+  Check `mp_own_start` (two runs: a normal start writes the tables, then an own start from them): PASS; with FFAOPAD_OLD: FAIL (run 2 never starts).
+  The party table at the start is not byte-equal to the file (the host still sends it over PTP, and the member's rows land in it). Not needed yet.
+  Next: spike 0.1 (Player Select panel opened locally, no posts), then 0.3 (our own record exchange in place of the PTP table send).

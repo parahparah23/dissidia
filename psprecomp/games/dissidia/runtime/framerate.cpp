@@ -902,11 +902,17 @@ void dissidia_training_overlay(bool paused_hint); bool dissidia_training_paused(
 uint32_t dissidia_roster_pad(uint32_t raw); void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx);
 namespace {
 uint32_t jecht_grid_filter(uint32_t raw) {
+    static const bool chain_log = std::getenv("PSPRECOMP_PADCHAIN_LOG") != nullptr;   // debug: each filter's output while a button is down
+    const uint32_t r0 = raw;
     raw = dissidia_walk_filter(raw);   // direct_battle.cpp: test-only pad record / replay of the menu walk (a no-op unless asked for)
+    const uint32_t r1 = raw;
     raw = dissidia_tagteam_pad(raw);   // tagteam.cpp: takes the swap button out of the input in a tag battle
+    const uint32_t r2 = raw;
     raw = dissidia_tagteam_menu_pad(raw);
+    const uint32_t r3 = raw;
     raw = dissidia_training_pad(raw);
     raw = dissidia_roster_pad(raw);   // roster.cpp: L / R switch the pages of the character grid
+    if (chain_log && (r0 & 0x4000u) && overlay_id() == 1) { static int n = 0; if (n++ < 200) std::fprintf(stderr, "[PADCHAIN] raw %08X walk %08X tag %08X menu %08X training+roster %08X\n", r0, r1, r2, r3, raw); }
     if (l30_active()) {   // 30 Hz logic: the pad changes only on gameplay frames (the PSP reads it once per 30 Hz frame);
         static uint32_t shown = 0, latched = 0;            // a press that came and went between two of them is shown once (latched)
         latched |= raw & ~shown;
