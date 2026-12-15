@@ -2451,7 +2451,12 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
                 if (row == -1) row = rows[id].nrows;
                 if (g_ffao_fld == 3 && !rows[id].main) row = -2;
                 if (row != -2 && dissidia_tagteam_ffaroster_on() && (pty == 0 || pty == 1)) {   // FFAROSTER (#231, tagteam.cpp ffaroster_on): the pick is ours; Player Select opens on a row nobody holds (row 4 while the layout is shorter), its result goes in my beacon
-                    int sr = -1; for (int r = 4; r >= 0 && sr < 0; r--) if (row_free(r)) sr = r;
+                    // (roster5: a shared free row 4 still had C's open Player Select closed by retail's posts for that row; each member of the party gets his own
+                    // free row from the bottom: 4 - k, k = his index in retail's member list)
+                    int kk = 0; { const uint32_t pp = r32(0x08A6D7E0u); const uint32_t view = okp(pp) ? r32(pp) : 0u; const int me = okp(view) ? static_cast<int>(r32(view + 0x210u)) : -1;
+                        const uint32_t L = 0x09B6E020u + 12u * static_cast<uint32_t>(pty); int16_t cnt; std::memcpy(&cnt, g_ram + ((L + 10u) & 0x07FFFFFFu), 2);
+                        for (int q = 0; q < std::clamp<int>(cnt, 0, 5); q++) { int16_t v; std::memcpy(&v, g_ram + ((L + 2u * uint32_t(q)) & 0x07FFFFFFu), 2); if (v == me) kk = q; } }
+                    int sr = -1; for (int r = 4 - kk; r >= 0 && sr < 0; r--) if (row_free(r)) sr = r;
                     if (sr < 0) sr = g_ffao_fld == 1 ? rows[id].main_row : rows[id].tag_row;
                     row = sr; g_ffao_pick_tag = g_ffao_fld == 3;
                     std::fprintf(stderr, "[FFAROSTER] %s pick: Player Select on the free row %d\n", g_ffao_fld == 1 ? "MAIN" : "TAG-IN", row);

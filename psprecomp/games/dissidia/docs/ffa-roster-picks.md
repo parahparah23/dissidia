@@ -100,4 +100,7 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
   - roster4: same 6 PASS but about twice as slow, concurrent_picks FAIL (A asked twice for both): `g_ffao_picking` stays set seconds after YES, so the layout
     (and the "own row" line the harness waits for) came late and the harness picked again. The wait now ends at the pick's result (`g_ffao_dlg`, cleared in
     the 0x08AB4A70 hook).
-  - roster5 (full pick set + FFAROSTER_OLD) running.
+  - roster5: timing back to normal, 6 PASS; concurrent_picks still FAIL: C's dialog on the shared free row 4 was closed while its own table was frozen, after
+    retail's relayed posts (ids 0x7C = FUN_08AB4CD0 round settings for rows 0-4, 0xE0 = FUN_08AB6AD0); not muted (they carry the rules). Each party member now
+    opens Player Select on his own free row from the bottom (4 - k, k = his index in retail's member list), as the old planned rows kept them apart.
+  - roster6: concurrent_picks x2 PASS. roster7 (full pick set + FFAROSTER_OLD) running.
