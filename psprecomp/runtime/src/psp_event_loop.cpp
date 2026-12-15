@@ -1039,8 +1039,21 @@ int psp_runtime_init_sdl() {
         const char* drv = std::getenv("SDL_VIDEODRIVER");
         const char* rr = std::getenv("PSPRECOMP_RENDERER");
         const bool want_vk = rr && (!std::strcmp(rr, "vulkan") || !std::strcmp(rr, "vk"));
-        if (want_vk && wl && wl[0] && !(drv && drv[0]) && !std::getenv("GAMESCOPE_WAYLAND_DISPLAY"))
+        if (want_vk && wl && wl[0] && !(drv && drv[0]) && !std::getenv("GAMESCOPE_WAYLAND_DISPLAY")) {
             SDL_SetHint(SDL_HINT_VIDEODRIVER, "wayland,x11");
+            // Steam sees the focused game window only through X11: with a native Wayland window it thinks the game is in the
+            // background, gives the pad its desktop layout and Steam's virtual pad (28de:11ff) sends the game nothing. So under
+            // Steam read the real pads directly (clear Steam's IGNORE_DEVICES list, which hides them) and hide the virtual ones,
+            // or a pad would count twice whenever Steam does route it. PSPRECOMP_STEAM_VIRTUAL_PADS=1 keeps Steam's pads.
+            const char* sid = std::getenv("SteamAppId");
+            const char* keep = std::getenv("PSPRECOMP_STEAM_VIRTUAL_PADS");
+            if (sid && sid[0] && std::strcmp(sid, "0") != 0 && !(keep && keep[0] && keep[0] != '0')) {
+                SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, "", SDL_HINT_OVERRIDE);
+                SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "", SDL_HINT_OVERRIDE);
+                SDL_SetHintWithPriority("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "0", SDL_HINT_OVERRIDE);
+                std::fprintf(stderr, "[PAD] Steam launch, native Wayland window: reading the real pads directly (Steam's virtual pads hidden; PSPRECOMP_STEAM_VIRTUAL_PADS=1 to keep them)\n");
+            }
+        }
     }
 #endif
     // PSPRECOMP_NO_PADS=1: no game controllers at all (test copies on a machine where the user plays: they must never open or read the user's pad).
