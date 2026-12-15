@@ -177,6 +177,9 @@ def main():
     os.makedirs(os.path.join(assets, "fonts"))
     for fn in ("Cinzel.ttf", "NotoSans-Regular.ttf", "NotoSans-Bold.ttf", "OFL-Cinzel.txt", "OFL-NotoSans.txt"):
         shutil.copy2(os.path.join(REPO, "runtime", "assets", "fonts", fn), os.path.join(assets, "fonts", fn))
+    # licences (15 Dec): every component's notice and full licence text in one file, read from the pinned source tarballs
+    run([sys.executable, "-I", os.path.join(HERE, "third_party_notices.py"), "--versions", os.path.join(REPO, "toolchain", "versions.json"),
+         "--source-cache", cache, "-o", os.path.join(assets, "THIRD-PARTY-NOTICES.txt")])
     run([sys.executable, "-I", os.path.join(REPO, "android", "make_skeleton.py"), "--sdk", sdk, "--no-sdl",
          "--package", "org.psprecomp.setup", "--label", "Dissidia Recomp Setup", "--manifest", os.path.join(REPO, "android", "setup", "AndroidManifest.xml"),
          "--extra-java", os.path.join(REPO, "android", "setup", "java"), "--icon-res", os.path.join(REPO, "android", "icon", "setup_res"),

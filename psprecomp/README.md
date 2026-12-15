@@ -364,6 +364,10 @@ checked with adversarial sub-agent verification before they are banked.
   dispatch-table/context-struct architecture
 - [PPSSPP](https://github.com/hrydgard/ppsspp) — PSP emulator, used as a behavioral oracle
   (observable behavior only)
+- [VCKing101/Dissidia012-pc](https://github.com/VCKing101/Dissidia012-pc) — VCKing101's native Dissidia 012 port (MIT): the
+  button prompt drawing, the online pad link design, controls extras, analogue walking, cheats and research notes
+  (see `games/dissidia/docs/related-projects.md`)
+- [D012HD](https://github.com/Niosa/D012HD) — Niosai's HD texture pack (CC BY-SA 4.0), the base of the game's HD textures
 
 ## License
 

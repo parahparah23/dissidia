@@ -168,13 +168,13 @@ static std::string unlock_all() {
 }
 
 void dissidia_cheats_register() {
-    psp_settings_add_cheat({"Unlock Everything", "Every cheat below in one go: PP Catalogue, all characters Lv100 mastered, all items, summons, max gil / PP / KP.", unlock_all, avail});
+    psp_settings_add_cheat({"Unlock Everything", "Every cheat below in one go: PP Catalogue, all characters Lv100 mastered, all items, summons, max gil / PP / KP. (Summons, PP and KP found by VCKing101, Dissidia012-pc, github.com/VCKing101/Dissidia012-pc.)", unlock_all, avail});
     psp_settings_add_cheat({"All Equipment x99", "Every weapon, shield, helm and armour, 99 of each.", all_equip, avail});
     psp_settings_add_cheat({"All Accessories x99", "Every accessory, 99 of each.", all_acc, avail});
     psp_settings_add_cheat({"Max Gil", "Sets your gil to 9,999,999.", max_gil, avail});
-    psp_settings_add_cheat({"Max PP", "Sets your PP to 9,999,999.", max_pp, avail});
-    psp_settings_add_cheat({"Max KP", "Sets your KP to 9,999,999.", max_kp, avail});
-    psp_settings_add_cheat({"All Summons", "Every summonstone, with 10 uses.", all_summons, avail});
+    psp_settings_add_cheat({"Max PP", "Sets your PP to 9,999,999. (Found by VCKing101, Dissidia012-pc, github.com/VCKing101/Dissidia012-pc.)", max_pp, avail});
+    psp_settings_add_cheat({"Max KP", "Sets your KP to 9,999,999. (Found by VCKing101, Dissidia012-pc, github.com/VCKing101/Dissidia012-pc.)", max_kp, avail});
+    psp_settings_add_cheat({"All Summons", "Every summonstone, with 10 uses. (Found by VCKing101, Dissidia012-pc, github.com/VCKing101/Dissidia012-pc.)", all_summons, avail});
     psp_settings_add_cheat({"Complete PP Catalogue", "Buys every PP Catalogue item: characters, costumes, modes, music, icons...", catalogue, avail});
     psp_settings_add_cheat({"All Characters Lv100", "Every character to level 100 with every ability learned and mastered (equipment is kept).", level100, avail});
 }

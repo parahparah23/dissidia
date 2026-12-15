@@ -107,6 +107,15 @@ struct PspCheat {
 };
 void psp_settings_add_cheat(const PspCheat& cheat);
 
+/// A game module's entry on System > Credits (up to 24): `name` is the row's label, `by` its value (the author), `help` what this
+/// project took from it and under which licence (the first line is the help title; long text scrolls). Strings must stay valid.
+struct PspCredit {
+    const char* name;
+    const char* by;
+    const char* help;
+};
+void psp_settings_add_credit(const PspCredit& credit);
+
 /// A game module remembers a value of its own in settings.ini (any thread; call rarely): `psp_settings_saved_value` is what the file held at the
 /// last read or save ("" = nothing saved), `psp_settings_save_value` stores one and rewrites the file.
 std::string psp_settings_saved_value(const char* key);

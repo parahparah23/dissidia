@@ -486,7 +486,7 @@ static void append_extras(std::vector<Step>& p, const Layout& l, const std::stri
 std::vector<Step> plan_install(const Layout& l, const std::string& iso, const std::string& workdir, const Options& o) {
     Step x;
     x.label = "Reading your game file";
-    x.explain = "Reads the game's files out of your disc image.";
+    x.explain = "Reads the game's files out of your disc image (its EBOOT.BIN is decrypted with John-K's pspdecrypt, GPL-3.0).";
     x.argv = {l.python, l.setup_script, iso, workdir};
     x.env = {{"PSPRECOMP_TOOLCHAIN", l.toolchain}, {"PYTHONUNBUFFERED", "1"}};
     x.weight = 0.08;
@@ -611,7 +611,7 @@ std::vector<Step> plan_install_android(const Layout& l, const std::string& iso, 
     fs::create_directories(join(workdir, "tmp"), ec);
     Step x;
     x.label = "Reading your game file";
-    x.explain = "Reads the game's files out of your disc image.";
+    x.explain = "Reads the game's files out of your disc image (its EBOOT.BIN is decrypted with John-K's pspdecrypt, GPL-3.0).";
     x.argv = {l.python, l.setup_script, iso, workdir, "--pspdecrypt", l.pspdecrypt};
     x.env = android_env(l, workdir);
     x.weight = 0.10;

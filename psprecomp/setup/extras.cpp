@@ -51,7 +51,7 @@ std::vector<Extra> make_extras() {
         e.feature = "hd_textures";
         e.title = "HD textures (Dissidia Recomp HD)";
         e.help = "Downloads the HD texture pack (about 1.3 GB): the Dissidia 012 HD Enhanced Project plus our own AI upscales. "
-                 "Credits: original textures by Niosai (github.com/Niosa/D012HD, CC BY-SA 4.0); AI upscales by schindlershadow made with Real-ESRGAN (Xintao Wang et al.). "
+                 "Credits: original textures by Niosai (github.com/Niosa/D012HD, CC BY-SA 4.0); AI upscales by schindlershadow made with Real-ESRGAN (Xintao Wang et al., github.com/xinntao/Real-ESRGAN, BSD-3-Clause). "
                  "The game uses one pack, picked in Settings > Graphics > Texture Pack.";
         e.android_help = " On a phone it is about 0.9 GB (the textures come in the phone GPU format ASTC). WiFi is best; needs about 2 GB free while unpacking.";
         e.icon = "texture";
@@ -161,7 +161,8 @@ std::vector<Extra> make_extras() {
         e.need_bytes = 1LL << 30;
         e.feature = "jp_audio";
         e.title = "Japanese voices (undub)";
-        e.help = "Adds the Japanese voices and movies from a second disc image (an undub ISO) that you pick next.";
+        e.help = "Adds the Japanese voices and movies from a second disc image (an undub ISO) that you pick next. "
+                 "Credit: the movies keep the English picture with the Japanese sound, VCKing101's method (github.com/VCKing101/Dissidia012-pc, MIT).";
         e.icon = "voice";
         e.disc = {"undub_iso", "The undub file", "Japanese voices", "A second disc image",
                   "A .iso or .cso of a Japanese or undub Dissidia 012. It is only read once; your own disc stays the base.",

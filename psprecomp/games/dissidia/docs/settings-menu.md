@@ -114,6 +114,13 @@ The screen is drawn by up to 8 threads in horizontal bands (`PSPRECOMP_SETTINGS_
 
 - `psp_settings_request_open()` (any thread) opens the menu from a game's own menu entry.
 - `psp_settings_add_debug_toggle`, `set_frame_rate_hook`, `set_voice_hook`, `set_texpack_hook` as before (`include/psp_settings.h`).
+- `psp_settings_add_credit({name, by, help})` (15 Dec): a row on **System > Credits** (shown once a game adds one; up to 24). Dissidia's
+  list is `games/dissidia/runtime/credits.cpp`, the same as the Credits section of the top-level README (keep them in step); it carries
+  VCKing101's MIT notice, as their button prompt code ships in the game. Rows whose feature builds on someone else's work also end their
+  help with a `Credit:` line (Button Prompts, L / R Buttons, Player 1 Controller, Keyboard Controls, Network, Rollback netcode, Voice
+  Language, Texture Pack, Download a GPU driver, the PP / KP / summons cheats; the setup's Japanese voices and HD textures extras and its
+  disc reading step). The Libraries row points to `THIRD-PARTY-NOTICES.txt` (`release/third_party_notices.py`: every bundled and
+  compiled-in component with its full licence text; PC release `licenses/`, Android setup app assets).
 
 ## Status
 
