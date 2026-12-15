@@ -18966,6 +18966,27 @@ uint64_t dissidia_tagteam_ffa_taken(bool tag) {
     if (mine) m |= 1ull << mine;
     return m & ~1ull;
 }
+// 15 Dec (#232 phase 1): two players who pick the same fighter in the same moment (each Player Select greyed it out only once the other's beacon was in).
+// Every copy sees both beacons, so the rule needs no message of its own: the lower room member id keeps the fighter (the host is 0), the other copy takes its
+// own pick back and says so on screen; the fighter is then greyed out on its Player Select. PSPRECOMP_TAGTEAM_PICKRACE_OLD=1: both keep it (old).
+// Returns the fighter this copy gave up (0 = none).
+int dissidia_tagteam_ffa_pick_conflicts() {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_PICKRACE_OLD") != nullptr;
+    if (old || !ffaroster_on() || g_me.rid >= 16 || (!g_me.pick_main && !g_me.pick_tag)) return 0;
+    for (int f = 0; f < 2; f++) {
+        const uint8_t mine = f ? g_me.pick_tag : g_me.pick_main; if (!mine) continue;
+        for (const NetPlayer& p : group_players()) {
+            if (p.local || p.rid >= 16 || p.rid >= g_me.rid) continue;
+            if (p.pick_main != mine && !(p.pick_main && p.pick_tag == mine)) continue;
+            std::fprintf(stderr, "[PICKRACE] member %u also picked char %d (%s): the lower member id keeps it, my %s pick goes back\n", p.rid, mine, char_label(mine, true).c_str(), f ? "TAG-IN" : "MAIN");
+            dissidia_tagteam_ffa_pick(f != 0, -1);
+            char b[96]; std::snprintf(b, sizeof b, "%s was taken by another player at the same moment. Pick again.", char_label(mine, true).c_str());
+            ge_draw_toast(b, 3500);
+            return mine;
+        }
+    }
+    return 0;
+}
 void dissidia_tagteam_ffa_pick(bool tag, int ch) {   // FFAROSTER: this player's own Player Select result (ch <= 0: the pick is taken back; a main taken back takes the tag-in with it)
     const uint8_t c = ch > 0 && ch <= 0x3F ? static_cast<uint8_t>(ch) : 0;
     if (tag) g_me.pick_tag = c; else { g_me.pick_main = c; if (!c) g_me.pick_tag = 0; }

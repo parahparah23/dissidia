@@ -744,6 +744,8 @@ def check_mp_ffa_group_picks(a, out):
     Asserts: every copy's [TTVS] line-up has the same fighters (names stripped), every human-driven extra has the same side on every copy, no 'NO owner record', NETSYNC 0 mismatched,
     each of A / C owns two rows in the final [TTCPU] group line. PSPRECOMP_TAGTEAM_FFAGRP_OLD=1 (--env) makes it fail."""
     import fcntl
+    # (15 Dec, #232: the tag-ins are the default picks (third row, one per copy); the old fixed cursors landed on a fighter another player had as his main,
+    # which the FFA Player Select now greys out (user 15 Dec: nobody shares a fighter in FFA), so the pick could not be made)
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     lock = None
@@ -757,7 +759,7 @@ def check_mp_ffa_group_picks(a, out):
         v.check(False, 'no free port slot')
         return v.ok, v.lines
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
-           '--main-rights', '0,3,1', '--tag-rights', '1,2,0', '--secs', '60', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)]
+           '--main-rights', '0,3,1', '--secs', '60', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the three-copy free-for-all with swapped group picks reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
@@ -844,6 +846,8 @@ def check_mp_ffa_own_tagin(a, out):
     Asserts: rc 0; every copy logs the own tag-in line; the human-driven extras (char, side) are the same on every copy and there are 2; NETSYNC 0 mismatched on every copy; no 'NO owner record'.
     PSPRECOMP_TAGTEAM_FFAOWN_OLD=1 (--env) makes it fail (no own tag-in comes in). Not covered: the "You"-row verdict (FFAYOU) needs the result screen, which this short fight does not reach."""
     import fcntl
+    # (15 Dec, #232: the tag-ins are the default picks (third row, one per copy); the old fixed cursors landed on a fighter another player had as his main,
+    # which the FFA Player Select now greys out (user 15 Dec: nobody shares a fighter in FFA), so the pick could not be made)
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     lock = None
@@ -858,7 +862,7 @@ def check_mp_ffa_own_tagin(a, out):
         return v.ok, v.lines
     env = ' '.join(['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_KOLIST=extra1:12', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_CALLIN_DELAY=4', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
-           '--main-rights', '0,3,1', '--tag-rights', '1,2,0', '--secs', '60', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--main-rights', '0,3,1', '--secs', '60', '--slot', str(lock[0]), '--out', out, '--env', env]
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the three-copy free-for-all with a knocked-out extra reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
@@ -994,6 +998,78 @@ def check_mp_ffa_own_session(a, out):
     for k in range(2):
         rk = [c[k] for c in crcs if len(c) > k]
         v.check(len(rk) == 3 and len(set(rk)) == 1, 'match %d: the same party table on every copy (%s)' % (k + 1, ', '.join(rk)))
+    return v.ok, v.lines
+
+
+def check_mp_ffa_own_pick(a, out):
+    """#232 phase 1 (docs/own-session.md spike 0.1, now the default): the online Free-for-all's Player Select runs as retail's LOCAL one. During the trip
+    the Communications bits of the app flags (P + 0x81B4 & 0x201) are clear and retail's group row arbiter FUN_08A9C984 is skipped, so the panel sends
+    nothing and claims no group row; the YES char is read from P + 0x804C and goes into our beacon (dissidia_tagteam_ffa_pick). 3 copies, main + tag-in
+    each (mp_menus ffa --n 3 --tag). Asserts per copy: at least 2 "[OWNPICK] Player Select YES"; no [POST] and no retail reserve / claim
+    (FUN_08AB4A70) inside any trip; every trip ends back on the setup screen; [TTLOCK] start; NETSYNC 0.
+    PSPRECOMP_TAGTEAM_OWNPICK_OLD=1 (--env): retail's online Player Select, no [OWNPICK] trip, the check fails."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TTMENUS_POSTLOG=1'] + list(a.env_extra))   # (the [POST] lines: every message post of the screens)
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
+           '--secs', '10', '--slot', str(lock[0]), '--out', out, '--env', env]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    lock[1].close()
+    v.check(r.returncode == 0, 'the three-copy free-for-all reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
+    for side in 'ABC':
+        path = os.path.join(out, 'run_%s.log' % side)
+        lines = log_lines(path) if os.path.exists(path) else []
+        yes = sum('[OWNPICK] Player Select YES' in l for l in lines)
+        trips = back = posts = claims = 0; inside = False
+        for l in lines:
+            if '[OWNPICK] Player Select trip' in l: inside = True; trips += 1
+            elif '[OWNPICK] back on the setup screen' in l: inside = False; back += 1
+            elif inside and l.startswith('[POST]'): posts += 1
+            elif inside and '[OWNPICK] retail reserve / claim' in l: claims += 1
+        v.note('copy %s: %d trips, %d YES, %d back, %d posts and %d claims inside' % (side, trips, yes, back, posts, claims))
+        v.check(yes >= 2, 'copy %s: main and tag-in picked on the local Player Select (%d YES)' % (side, yes))
+        v.check(trips >= 2 and back == trips, 'copy %s: every trip ended on the setup screen (%d / %d)' % (side, back, trips))
+        v.check(posts == 0 and claims == 0, 'copy %s: nothing sent from inside a trip (%d posts, %d claims)' % (side, posts, claims))
+        v.check(any('[TTLOCK] start' in l for l in lines), 'copy %s: [TTLOCK] start' % side)
+        mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
+        v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
+    return v.ok, v.lines
+
+
+def check_mp_ffa_pick_race(a, out):
+    """#232 phase 1 (15 Dec): two players who pick the same fighter in the same moment both kept it (each Player Select greyed it out only once the
+    other's beacon was in; user 15 Dec: in FFA nobody shares a fighter). Rule (tagteam.cpp dissidia_tagteam_ffa_pick_conflicts, no message of its own):
+    the lower room member id keeps the fighter, the other copy takes its pick back with an on-screen notice. 3 copies pick the SAME main at the same
+    time (mp_menus ffa --n 3 --concurrent --same-main); the harness may stall after that (two players without a main), so its exit code is not checked.
+    Asserts: the host (member 0) has no [PICKRACE] line and keeps its main; copies B and C each log [PICKRACE] and end with no main.
+    PSPRECOMP_TAGTEAM_PICKRACE_OLD=1 (--env): all three keep it, the check fails."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ' '.join(['PSPRECOMP_CLOUD=0'] + list(a.env_extra))
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--concurrent',
+           '--same-main', '--secs', '5', '--slot', str(lock[0]), '--out', out, '--env', env]
+    try:
+        subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        pass
+    lock[1].close()
+    for side in 'ABC':
+        path = os.path.join(out, 'run_%s.log' % side)
+        lines = log_lines(path) if os.path.exists(path) else []
+        race = [l for l in lines if '[PICKRACE]' in l]
+        mains = [int(m.group(1)) for l in lines for m in [re.search(r'\[FFAROSTER\] my MAIN pick: char (-?\d+)', l)] if m]
+        v.note('copy %s: MAIN picks %s, %d race line(s)' % (side, mains, len(race)))
+        if side == 'A':
+            v.check(not race and bool(mains) and mains[-1] > 0, 'copy A (host): keeps its main (%s), no race line' % (mains[-1] if mains else 'none'))
+        else:
+            v.check(bool(race), 'copy %s: gave the shared fighter up ([PICKRACE])' % side)
+            v.check(bool(mains) and mains[-1] <= 0, 'copy %s: ends with no main (%s)' % (side, mains[-1] if mains else 'none'))
     return v.ok, v.lines
 
 
@@ -2328,7 +2404,7 @@ def check_mp_ffa_stage_row(a, out):
         return v.ok, v.lines
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
            '--main-rights', '0,3,1', '--tag-rights', '1,2,0', '--pick-order', '2,0,1', '--secs', '30', '--slot', str(lock[0]), '--out', out,
-           '--env', ' '.join(['PSPRECOMP_TAGTEAM_FFAROW_OLD=1'] + a.env_extra)]   # (#231 step 2a: the planned rows put the first seat on row 0, so the stage character is always on its first row; the old layout keeps stage_index under test)
+           '--env', ' '.join(['PSPRECOMP_TAGTEAM_FFAROW_OLD=1', 'PSPRECOMP_TAGTEAM_OWNPICK_OLD=1'] + a.env_extra)]   # (15 Dec: A and C sharing a fighter only exists on retail's online Player Select; the FFA default (own pick) greys it out)   # (#231 step 2a: the planned rows put the first seat on row 0, so the stage character is always on its first row; the old layout keeps stage_index under test)
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'mp_menus exit 0 (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
@@ -2476,13 +2552,15 @@ def check_mp_ffa_onlook(a, out):
     wore the default outfit; the pick lives in the player's own save, which the other copies cannot see. Each player now sends his own rows' outfits (beacon
     byte 39, roster byte 54) and an extra wears its driver's. 3 copies via mp_menus ffa --tag, every copy's save wears outfit 3 (PSPRECOMP_TAGTEAM_TEST_SAVELOOK=3).
     Passes when every copy decides outfit 3 for the extra (`[LOOKPLAN] ... (asked 3)`) and no copy logs a mismatch. PSPRECOMP_TAGTEAM_ONLOOK_OLD=1 (--env) makes it fail."""
+    # (15 Dec, #232: the tag-ins are the default picks (third row, one per copy); the old fixed cursors landed on a fighter another player had as his main,
+    # which the FFA Player Select now greys out (user 15 Dec: nobody shares a fighter in FFA), so the pick could not be made)
     v = Verdict()
     lock = mp_slot()
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
-           '--main-rights', '0,3,2', '--tag-rights', '2,2,3', '--secs', '15', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(['PSPRECOMP_TAGTEAM_TEST_SAVELOOK=3'] + a.env_extra)]
+           '--main-rights', '0,3,2', '--secs', '15', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(['PSPRECOMP_TAGTEAM_TEST_SAVELOOK=3'] + a.env_extra)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'mp_menus exit 0 (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
@@ -2755,7 +2833,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_concurrent_picks': check_mp_ffa_concurrent_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'mp_own_start': check_mp_own_start, 'mp_own_records': check_mp_own_records, 'mp_ffa_own_session': check_mp_ffa_own_session, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_ko_hud': check_ffa_ko_hud, 'sp_wide_hp_bar': check_wide_hp_bar, 'sp_ffa_tagin': check_ffa_tagin, 'sp_ffa_finpark': check_ffa_finpark, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_chase_real': check_chase_real, 'sp_chase_steal': check_chase_steal, 'sp_dlg_swallow': check_dlg_swallow, 'sp_clkwatch': check_clkwatch, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'sp_brkstop_dead': check_sp_brkstop_dead, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_orb_billboard': check_mp_rb_orb_billboard, 'mp_rb_fx_block': check_mp_rb_fx_block, 'mp_rb_ts_lead': check_mp_rb_ts_lead, 'mp_rb_ts_start': check_mp_rb_ts_start, 'mp_rb_hpb_frame': check_mp_rb_hpb_frame, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_ttdrv_roster': check_mp_ttdrv_roster, 'mp_ffa_stage_row': check_mp_ffa_stage_row, 'mp_ffa_dup_pick': check_mp_ffa_dup_pick, 'mp_extra_lock_ffa': check_mp_extra_lock_ffa, 'mp_extra_lock_2v2': check_mp_extra_lock_2v2, 'mp_ffa_onlook': check_mp_ffa_onlook, 'sp_rumble': check_sp_rumble, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'mp_rb_loadresim_tt': check_mp_rb_loadresim_tt, 'mp_rb_loadresim_l30': check_mp_rb_loadresim_l30, 'mp_rb_resync_camshown': check_mp_rb_resync_camshown, 'mp_rb_event_delay': check_mp_rb_event_delay, 'mp_rb_stale_barrier': check_mp_rb_stale_barrier, 'mp_adjtbl_ignored': check_mp_adjtbl_ignored, 'mp_rb_peer_left_ko': check_mp_rb_peer_left_ko, 'mp_rb_lockhold_journal': check_mp_rb_lockhold_journal, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage, 'malloc_threshold': check_malloc_threshold, 'ge_stale': check_ge_stale}
+    ext = {'sp_job_bonus': check_sp_job_bonus, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_concurrent_picks': check_mp_ffa_concurrent_picks, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'mp_own_start': check_mp_own_start, 'mp_own_records': check_mp_own_records, 'mp_ffa_own_session': check_mp_ffa_own_session, 'mp_ffa_own_pick': check_mp_ffa_own_pick, 'mp_ffa_pick_race': check_mp_ffa_pick_race, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_ko_hud': check_ffa_ko_hud, 'sp_wide_hp_bar': check_wide_hp_bar, 'sp_ffa_tagin': check_ffa_tagin, 'sp_ffa_finpark': check_ffa_finpark, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_chase_real': check_chase_real, 'sp_chase_steal': check_chase_steal, 'sp_dlg_swallow': check_dlg_swallow, 'sp_clkwatch': check_clkwatch, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'sp_brkstop_dead': check_sp_brkstop_dead, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_orb_billboard': check_mp_rb_orb_billboard, 'mp_rb_fx_block': check_mp_rb_fx_block, 'mp_rb_ts_lead': check_mp_rb_ts_lead, 'mp_rb_ts_start': check_mp_rb_ts_start, 'mp_rb_hpb_frame': check_mp_rb_hpb_frame, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_ttdrv_roster': check_mp_ttdrv_roster, 'mp_ffa_stage_row': check_mp_ffa_stage_row, 'mp_ffa_dup_pick': check_mp_ffa_dup_pick, 'mp_extra_lock_ffa': check_mp_extra_lock_ffa, 'mp_extra_lock_2v2': check_mp_extra_lock_2v2, 'mp_ffa_onlook': check_mp_ffa_onlook, 'sp_rumble': check_sp_rumble, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'mp_rb_loadresim_tt': check_mp_rb_loadresim_tt, 'mp_rb_loadresim_l30': check_mp_rb_loadresim_l30, 'mp_rb_resync_camshown': check_mp_rb_resync_camshown, 'mp_rb_event_delay': check_mp_rb_event_delay, 'mp_rb_stale_barrier': check_mp_rb_stale_barrier, 'mp_adjtbl_ignored': check_mp_adjtbl_ignored, 'mp_rb_peer_left_ko': check_mp_rb_peer_left_ko, 'mp_rb_lockhold_journal': check_mp_rb_lockhold_journal, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage, 'malloc_threshold': check_malloc_threshold, 'ge_stale': check_ge_stale}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -2812,7 +2890,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'sp_ffa_ko_hud', 'sp_wide_hp_bar', 'sp_ffa_finpark', 'sp_chase_real', 'sp_chase_steal', 'sp_dlg_swallow', 'sp_clkwatch', 'sp_brkstop_dead', 'sp_rumble', 'ge_garbage', 'malloc_threshold', 'ge_stale'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_concurrent_picks', 'mp_ffa_own_tagin', 'mp_own_start', 'mp_own_records', 'mp_ffa_own_session', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_orb_billboard', 'mp_rb_fx_block', 'mp_rb_ts_lead', 'mp_rb_ts_start', 'mp_rb_hpb_frame', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_intro_replay', 'mp_rb_finish_ph4', 'mp_rb_loadresim_tt', 'mp_rb_loadresim_l30', 'mp_rb_resync_camshown', 'mp_rb_event_delay', 'mp_rb_stale_barrier', 'mp_adjtbl_ignored', 'mp_rb_peer_left_ko', 'mp_rb_lockhold_journal', 'mp_ttdrv_roster', 'mp_ffa_stage_row', 'mp_ffa_dup_pick', 'mp_extra_lock_ffa', 'mp_extra_lock_2v2', 'mp_ffa_onlook']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'build_fresh', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_field_camera', 'sp_job_bonus', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'sp_ffa_ko_hud', 'sp_wide_hp_bar', 'sp_ffa_finpark', 'sp_chase_real', 'sp_chase_steal', 'sp_dlg_swallow', 'sp_clkwatch', 'sp_brkstop_dead', 'sp_rumble', 'ge_garbage', 'malloc_threshold', 'ge_stale'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_concurrent_picks', 'mp_ffa_own_tagin', 'mp_own_start', 'mp_own_records', 'mp_ffa_own_session', 'mp_ffa_own_pick', 'mp_ffa_pick_race', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_orb_billboard', 'mp_rb_fx_block', 'mp_rb_ts_lead', 'mp_rb_ts_start', 'mp_rb_hpb_frame', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_intro_replay', 'mp_rb_finish_ph4', 'mp_rb_loadresim_tt', 'mp_rb_loadresim_l30', 'mp_rb_resync_camshown', 'mp_rb_event_delay', 'mp_rb_stale_barrier', 'mp_adjtbl_ignored', 'mp_rb_peer_left_ko', 'mp_rb_lockhold_journal', 'mp_ttdrv_roster', 'mp_ffa_stage_row', 'mp_ffa_dup_pick', 'mp_extra_lock_ffa', 'mp_extra_lock_2v2', 'mp_ffa_onlook']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

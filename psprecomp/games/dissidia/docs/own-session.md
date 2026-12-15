@@ -213,3 +213,19 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   with RESET_OLD: FAIL (match 2 never starts).
   Also found: the OWNSTART probe's `dissidia_tagteam_raw_pad` declaration was inside a desktop-only #if, so the Android (and Windows) build broke;
   fixed in 8539002b.
+- 15 Dec, phase 1: the local Player Select (spike 0.1) is the default for the online Free-for-all's pick dialog (`PSPRECOMP_TAGTEAM_OWNPICK_OLD=1`:
+  retail's online Player Select). Check `mp_ffa_own_pick` (3 copies, main + tag-in, [POST] logging on): every pick a local trip, no post and no
+  retail claim inside any trip, battle, NETSYNC 0: PASS; OWNPICK_OLD: FAIL.
+  FFA set with it (ffaset_pick1): 4 FAILs, all from test picks that the 15 Dec rule (nobody shares a fighter in FFA) now greys out: group_picks,
+  own_tagin and onlook had fixed tag-in cursors on another player's main (the old 14 Dec rule let group mates share), so the pick could never be made
+  and the harness stalled. They now use the default tag-ins (third row, one per copy). stage_row tests two players sharing a fighter on the old row
+  layout (FFAROW_OLD), which only exists on retail's online Player Select: it runs with OWNPICK_OLD. ffaset_pick2: all PASS.
+- 15 Dec, pick race (user 15 Dec: nobody shares a fighter in FFA; open item from spike 0.1): two players who pick the same fighter in the same moment
+  both kept it (each panel greys a fighter only once the other's beacon is in). tagteam.cpp `dissidia_tagteam_ffa_pick_conflicts` (from ffao_tick, while
+  no Player Select of mine is open): every copy sees both beacons, so no message is needed: the lower room member id keeps the fighter (the host is 0),
+  the other copy takes its pick back ([PICKRACE]) with a toast "<name> was taken by another player at the same moment. Pick again."
+  (`PSPRECOMP_TAGTEAM_PICKRACE_OLD=1`: old). Check `mp_ffa_pick_race` (3 copies pick the same main at once: A keeps it, B and C give it up): PASS; PICKRACE_OLD: FAIL.
+- Next (phase 1): retail's Party Select still runs hidden in FFA ([PARTYSEL]: every seat joins Party A or B by the screen's own join message). It fills
+  the party record DAT_09B6E050 (0xEA0: header, 2 sides x 5 slots {member, char, seat, b3-b5}, team names; menu-multilobby.md 5.1-5.3) through join /
+  claim messages and the host's 0x14 broadcast. Plan: the host builds that record from our plan (the FFAROW layout) and every copy writes it, no join
+  or claim message; then the setup screen goes too (Enter Battle straight from our players screen into retail's row step FUN_08AB78E8).

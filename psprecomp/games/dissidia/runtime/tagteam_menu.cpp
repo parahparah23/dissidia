@@ -108,7 +108,7 @@ void dissidia_tagteam_sp_get_cfg(int row, uint8_t out[3]);
 void dissidia_tagteam_sp_set_cfg(int row, const uint8_t in[3]);
 
 void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);   // own_session.cpp
-uint64_t dissidia_tagteam_ffa_taken(bool tag);   // tagteam.cpp
+uint64_t dissidia_tagteam_ffa_taken(bool tag); int dissidia_tagteam_ffa_pick_conflicts();   // tagteam.cpp
 namespace {
 
 using dissidia::LayerColor;
@@ -2188,10 +2188,11 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[DIRECTBACK] Free-for-all: back from the battle, the app leaves for the players screen without a retail screen shown\n");
         }
     }
-    // #232 spike 0.1 (docs/own-session.md), PSPRECOMP_TEST_OWNPICK=1: my Free-for-all Player Select runs as retail's local one. From the pick request until the app is back
+    // #232 spike 0.1 (docs/own-session.md), (was PSPRECOMP_TEST_OWNPICK=1) my Free-for-all Player Select runs as retail's local one. From the pick request until the app is back
     // on the setup screen, the Communications bits of the app's flags (P + 0x81B4: 0x200 Group Battle, 0x1 online; 0x80 stays: the panel then enforces its greyed-out fighters, the group row arbiter FUN_08A9C984 is skipped) are clear, so retail's own Player Select code
     // (state 40 FUN_08A99984, state 41 FUN_08AA06A4) sends nothing and writes no group row; the result is read from P + 0x804C when the app leaves state 41.
-    static const bool ownpick = std::getenv("PSPRECOMP_TEST_OWNPICK") != nullptr;
+    // 15 Dec (#232 phase 1): on by default for the online Free-for-all's own pick dialog (g_ffao_picking + g_ffao_dlg); PSPRECOMP_TAGTEAM_OWNPICK_OLD=1: retail's online Player Select.
+    static const bool ownpick = !std::getenv("PSPRECOMP_TAGTEAM_OWNPICK_OLD");
     static uint32_t op_bits = 0; bool& op_mask = g_ownpick_mask; static uint32_t op_before = 0;
     if (ownpick && okp(P)) {
         if (!op_mask && g_ffao_picking.load() && g_ffao_dlg.load() && (before == 38 || before == 40) && (r32(P + 0x81B4u) & 0x201u)) {
@@ -2416,6 +2417,7 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
     g_layer.tag("ffao"); g_layer.publish();
 }
 void ffao_tick() {   // every pad poll, from online_flow_tick
+    if (g_ffao_own.load() && !g_ffao_dlg.load()) dissidia_tagteam_ffa_pick_conflicts();   // #232: same fighter picked by two players at once: the lower member id keeps it (tagteam.cpp)
     const int64_t now = steady_ms();
     if (!ffao_active()) { g_ffao_seen = false; ffao_off("the lobby is no longer Free-for-all"); g_ffao_lobby = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_was_ps = false; return; }
     const bool ps = now - g_ffao_ps_ms < 400, setup = now - g_ffao_setup_ms < 400, list = setup && g_ffao_list.load();
@@ -2844,7 +2846,7 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
         o(rdram, ctx);
     });
     psp_dispatch_register(SETUP_TICK, setup_tick_hook);
-    if (std::getenv("PSPRECOMP_TEST_OWNPICK")) {   // #232 spike 0.1: retail's group row arbiter FUN_08A9C984 (every Player Select tick; it sets P + 0x81B4 bit 0x200 from the session) does not run in my local trip
+    if (!std::getenv("PSPRECOMP_TAGTEAM_OWNPICK_OLD")) {   // #232 spike 0.1 (phase 1: default): retail's group row arbiter FUN_08A9C984 (every Player Select tick; it sets P + 0x81B4 bit 0x200 from the session) does not run in my local trip
         static FuncPtr o = ovl_menu_lookup(0x08A9C984u);
         if (o) psp_dispatch_register(0x08A9C984u, [](uint8_t* rdram, recomp_context* ctx) { if (g_ownpick_mask) { static int n = 0; if (n++ < 2) std::fprintf(stderr, "[OWNPICK] group row arbiter FUN_08A9C984 skipped (local trip)\n"); return; } o(rdram, ctx); });
     }
@@ -2934,7 +2936,7 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
         static FuncPtr o = ovl_menu_lookup(0x08AB4A70u);
         if (dissidia_tagteam_ffaroster_on() && ffao_active()) {
             const int row = static_cast<int16_t>(ctx->r[5] & 0xFFFF), ch = static_cast<int16_t>(ctx->r[6] & 0xFFFF);
-            if (static const bool opl = std::getenv("PSPRECOMP_TEST_OWNPICK") != nullptr; opl) std::fprintf(stderr, "[OWNPICK] retail reserve / claim FUN_08AB4A70(row %d, char %d) called, ra %08X, app flags %08X\n", row, ch, static_cast<uint32_t>(ctx->r[31]), [] { const uint32_t a = r32(0x08AA3F44u), q = okp(a) ? r32(a + 0x154u) : 0u; return okp(q) ? r32(q + 0x81B4u) : 0u; }());
+            if (static const bool opl = !std::getenv("PSPRECOMP_TAGTEAM_OWNPICK_OLD"); opl) std::fprintf(stderr, "[OWNPICK] retail reserve / claim FUN_08AB4A70(row %d, char %d) called, ra %08X, app flags %08X\n", row, ch, static_cast<uint32_t>(ctx->r[31]), [] { const uint32_t a = r32(0x08AA3F44u), q = okp(a) ? r32(a + 0x154u) : 0u; return okp(q) ? r32(q + 0x81B4u) : 0u; }());
             if (g_ffao_picking.load() && row == g_ffao_pick_row) { g_ffao_dlg.store(false); dissidia_tagteam_ffa_pick(g_ffao_pick_tag.load(), ch); }
             else std::fprintf(stderr, "[FFAROSTER] row %d char %d: retail's reserve / claim not sent (not my open pick)\n", row, ch);
             return;
