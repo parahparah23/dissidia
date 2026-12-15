@@ -93,13 +93,13 @@ of the three, and can turn manual tag-ins off (KO only). All decided from battle
 | 6 | Bravery cost | off | on | outgoing BRV to stage BRV, incoming at base | stage BRV `*0x08AE7CA0` +8 |
 | 7 | Tags per KO | off | 1 / 2 / unlimited | at most N tags between two KOs | none |
 
-Outgoing fighters keep their HP on the bench; another team's waiting fighter enters only on a KO.
+Outgoing fighters keep HP, BRV, assist bar and EX bar on the bench and come back with them (rule 6, if the host turns it on, takes the BRV); another team's waiting fighter enters only on a KO.
 
 **Tag-in menu (button combos, the fight keeps running; proposal, confirm on a device).** Hold SELECT: a strip over the HUD shows the bench in
-queue order (face, name, HP; greyed with the reason when a tag is not allowed: cooldown s, no assist bar, not neutral, KO only). While held:
+queue order (face, name, HP, BRV, assist bar, EX bar; greyed with the reason when a tag is not allowed: cooldown s, no assist bar, not neutral, KO only). While held:
 d-pad up / down moves, or Triangle / Circle / Cross / Square pick bench places 1-4; the stick still moves the fighter. Release SELECT = confirm
-(the tag starts on the first frame the rules allow; refused = refusal sound + reason). A tap of SELECT tags the first in the queue (today's SELECT
-tag). The strip is driven only by the synced pad words of the fighter's stream: same choice, same frame on every machine; only drawing is local.
+(the tag starts on the first frame the rules allow; refused = refusal sound + reason). A tap, or a hold released with nothing chosen, does
+nothing (that is how a player views the bench and its stats); today's instant SELECT tag goes away in these modes. No accept by the chosen player. The strip is driven only by the synced pad words of the fighter's stream: same choice, same frame on every machine; only drawing is local.
 
 **Notice for the chosen player.** A human bench member who is chosen gets, until he is on stage: a full-width "YOU'RE UP" banner with his face,
 a sound no other event uses, a screen-edge flash in his colour, rumble where available. Other machines: a small marker on his bench entry.
@@ -123,4 +123,4 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
 - 15 Dec: goal set with the user (ffa-roster-picks.md Work log); research (Player Select panel and app flags, net dispatcher called offline,
   TeamModel, room max 10, 3v3 at 6 on stage); this design. Next: spikes 0.1-0.3, waiting for the user's go.
 - 15 Dec, user: rollback by default with lock-step fallback; tag-in default = neutral + cooldown + one assist bar (host can change / disable each);
-  a non-pausing tag-in menu by button combos; an unmissable notice for the chosen player; every team's cooldown visible to all.
+  a non-pausing tag-in menu by button combos (hold SELECT; a tap / empty hold does nothing; no accept); benched fighters keep HP / BRV / assist / EX; an unmissable notice for the chosen player; every team's cooldown visible to all.
