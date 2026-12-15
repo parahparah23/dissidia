@@ -2865,3 +2865,4 @@ bool dissidia_test_fastboot_left() { return g_fb_step >= 3; }   // direct_battle
 bool dissidia_test_fastboot_pushed() { return g_fb_pushed; }
 bool dissidia_test_fastcomm() { return g_fb_comm; }   // direct_battle.cpp: the Communications list was launched (the pad is the harness's)   // direct_battle.cpp: the Quick Battle app has been pushed
 bool dissidia_test_fastboot_on() { return fb_cfg().on; }
+bool dissidia_tagteam_ffao_picking() { return g_ffao_picking.load() && steady_ms() - g_ffao_pick_ms.load() < 60000; }   // FFAROSTER (tagteam.cpp ffa_inject_layout): this machine's Player Select is open for an FFA pick

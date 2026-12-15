@@ -3079,6 +3079,9 @@ void bp_inject_rows() {
 uint32_t g_ffa_lay_sig[2] = {0, 0};
 void ffa_inject_layout() {
     if (!g_ram || !ffaroster_on()) return;
+    // (roster3: retail closes an open Player Select when its party column changes, row 0 here while C picked on row 4, so C had to pick again. The layout waits
+    // while this machine's own pick is open and lands right after it; only rows matter at Enter Battle, and every pick is in the beacons meanwhile.)
+    if (dissidia_tagteam_ffao_picking()) { static int64_t lg = 0; const int64_t nw = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); if (nw - lg > 2000) { lg = nw; std::fprintf(stderr, "[FFAROSTER] layout waits: my Player Select is open\n"); } return; }
     const std::vector<NetPlayer> pl = group_players();
     const int myid = room_my_id();
     for (int p = 0; p < 2; p++) {
