@@ -337,6 +337,7 @@ uint8_t g_mode_pick = 0;     // the host's fighters-per-side choice (encoded as 
 }  // namespace
 void dissidia_tagteam_lobby_encode(uint8_t out[8]);   // the battle lobby (below): the host's settings as beacon bytes 40-47
 bool dissidia_tagteam_lobby_get(uint8_t out[10]);   // (defined below, global)
+bool dissidia_tagteam_ownteams_on();   // below (15 Dec)
 bool dissidia_tagteam_teamplay_seat_teams(int nseat, int* out);   // below (15 Dec, the Teams mode: the seats' teams)
 int dissidia_tagteam_lobby_size();   // below: the lobby's size byte (the Free-for-all's team count 3 / 4)
 bool dissidia_tagteam_lobby_is_ffa();   // below: the room's lobby (the host's, or the beacon's) says Free-for-all, online free-for-all flow on
@@ -8502,7 +8503,7 @@ void ffa_result_build() {
     // 2 Dec (ffa-nteams): rows of one team stand together (the team ranked by its best member), and share a place; the winner is the team model's. With every player his own team nothing changes.
     { std::vector<size_t> g; std::vector<int> seen; for (size_t i : ord) { const int t = rows[i].team; if (std::find(seen.begin(), seen.end(), t) != seen.end()) continue; seen.push_back(t); for (size_t j : ord) if (rows[j].team == t) g.push_back(j); } ord = g;
       int rank = 0; seen.clear(); for (size_t i : ord) { const int t = rows[i].team; if (std::find(seen.begin(), seen.end(), t) == seen.end()) { seen.push_back(t); rank++; } rows[i].place = rank; } }
-    R.n = static_cast<int>(std::min<size_t>(rows.size(), 4));
+    R.n = static_cast<int>(std::min<size_t>(rows.size(), dissidia_tagteam_ownteams_on() ? 6 : 4));   // (15 Dec, own teams: six rows in a Free-for-all of six)
     int wt = (byf && !(comms_battle() && team_model().custom)) || std::getenv("PSPRECOMP_TAGTEAM_TEAMS_OLD") ? -1 : g_ffa_win_team; { bool fw = false; for (const FfaResRow& q : rows) if (q.team == wt) fw = true; if (!fw) wt = -1; }   // (online: rows are told apart by position, the default teams: the first row wins as before)
     R.win_team = wt >= 0 && !rows.empty() ? wt : (R.n ? rows[ord[0]].team : -1);
     for (int i = 0; i < R.n; i++) { R.rows[i] = rows[ord[static_cast<size_t>(i)]]; if (R.rows[i].you) { R.you_won = R.rows[i].team == R.win_team && (wt >= 0 || R.rows[i].place == 1); R.you_fell = !R.rows[i].alive; } }

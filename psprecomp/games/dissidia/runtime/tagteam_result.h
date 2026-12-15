@@ -31,7 +31,7 @@ struct FfaResult {
     bool you_won = false, you_fell = false;
     int n = 0;
     int win_team = -1;    // the winning team (team model)
-    FfaResRow rows[4];    // by placing order
+    FfaResRow rows[8];    // by placing order (15 Dec, own teams: up to six fighters; 8 = kMaxPlayers)
 };
 int dissidia_tagteam_ffa_actor_key(uint32_t actor);   // tagteam.cpp: the FfaResRow::key a fighter body belongs to (0 = not a Free-for-all)
 bool dissidia_tagteam_ffa_result(FfaResult* out);   // tagteam.cpp: the snapshot of the Free-for-all battle that was just decided (false: none)

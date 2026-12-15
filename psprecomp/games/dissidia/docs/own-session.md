@@ -266,3 +266,6 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Harness: `mp_menus.py --mode teams --my-team A:0,B:1 --cpu-teams 0,1,2,2` makes the picks on the players screen like a player.
   - Found on the way: a list comprehension's `x` in my first `--team-edit` code (now gone) shadowed the harness's `x` module inside
     `to_battle` (comprehensions are inlined since Python 3.12), so every mp_menus battle broke; three FFA checks failed for that reason only.
+  - Checks: `mp_teams_mode` PASS, FAIL with `PSPRECOMP_TAGTEAM_OWNTEAMS_OLD=1` (no Teams row). The 4-seat FFA checks re-run clean after the
+    harness fix: `mp_ffa_cpu_damage`, `mp_ffa_group_picks`, `mp_ffa_own_session`, `mp_ffa6_teams` all PASS.
+  - Result screen: up to six rows (37 px apart when more than four), P5 / P6 colours, heading "Teams" in the Teams mode (was four rows).

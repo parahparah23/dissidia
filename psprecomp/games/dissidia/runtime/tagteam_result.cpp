@@ -6,6 +6,7 @@
 // and the Cross SE; the retail scene's own requests are muted while it is up (its background music plays on).
 // PSPRECOMP_TAGTEAM_FFA_RESULT_OLD=1: the old bent retail result (tagteam.cpp ffa_result_tick).
 #include "tagteam_result.h"
+#include "tagteam_lobby.h"
 #include "gim_decode.h"
 #include "menu_layer.h"
 #include "package_mods.h"
@@ -89,7 +90,7 @@ float label(const std::string& s, float em, float x, float base, LayerColor c, f
     return w;
 }
 float ease_out(float t) { t = std::clamp(t, 0.f, 1.f); return 1.f - (1.f - t) * (1.f - t) * (1.f - t); }
-LayerColor slot_col(int slot) { static const LayerColor c[4] = {{66, 110, 235, 1.f}, {222, 62, 74, 1.f}, {44, 168, 96, 1.f}, {232, 168, 36, 1.f}}; return c[std::clamp(slot, 0, 3)]; }
+LayerColor slot_col(int slot) { static const LayerColor c[6] = {{66, 110, 235, 1.f}, {222, 62, 74, 1.f}, {44, 168, 96, 1.f}, {232, 168, 36, 1.f}, {150, 60, 190, 1.f}, {30, 160, 170, 1.f}}; return c[std::clamp(slot, 0, 5)]; }   // (P5 / P6: 15 Dec)
 const char* look_name(int lk) { switch (lk) { case 1: return "Normal"; case 2: return "Alt 1"; case 3: return "Alt 2"; case 4: return "DLC 1"; case 5: return "DLC 2"; default: return lk > 0 ? "DLC" : ""; } }
 
 // ---- the timeline: rows come in from the last place to the first (each: its band, then its counts run up), then the banner ----
@@ -109,7 +110,7 @@ void draw_row(const FfaResRow& r, int i, int n, float t, float a_all) {   // (i 
     const float t0 = row_t(n, i), k = (t - t0) / kSlide;
     if (k <= 0.f) return;
     const float e = ease_out(k), slide = (1.f - e) * (i % 2 ? 150.f : -150.f), a = std::min(1.f, k * 2.2f) * a_all;
-    const float y = 44.f + 40.f * static_cast<float>(i), h = 37.f, x0 = 4.f + slide, x1 = 476.f + slide;
+    const float step = n > 4 ? 37.f : 40.f, y = 44.f + step * static_cast<float>(i), h = step - 3.f, x0 = 4.f + slide, x1 = 476.f + slide;   // (15 Dec: six rows fit above the bottom edge)
     const LayerColor sc = slot_col(r.slot);
     const bool first = r.place == 1;
     // the band: the retail result's party bands (navy for you, crimson for the others), fading out at its inner end, a pale line over and under
@@ -175,7 +176,7 @@ void draw_screen(const FfaResult& R, float t, float white) {
     g_L.band(0.f, 0.f, 480.f, 272.f, [&](float x, float y) { const float dx = (x - 240.f) / 240.f, dy = (y - 136.f) / 136.f; return LayerColor{0.f, 0.f, 0.f, std::clamp((dx * dx + dy * dy - 0.35f) * 0.45f, 0.f, 0.55f)}; });
     g_L.pin_here(1);   // (the ground is the costly part of a whole frame: kept, a whole frame gets it back as a copy)
     // the heading: the pale "Tournament" label of the retail result, ours says what this is; below it the band across the screen (retail: Player Party | score | Enemy Party)
-    { const std::string h = "Free-for-all"; const float w = tw(h, 7.4f); label(h, 7.4f, 240.f - w / 2.f, 13.f, LayerColor{236, 240, 255, 1.f}); }
+    { const std::string h = dissidia_tagteam_lobby_teamplay() ? "Teams" : "Free-for-all"; const float w = tw(h, 7.4f); label(h, 7.4f, 240.f - w / 2.f, 13.f, LayerColor{236, 240, 255, 1.f}); }
     const float ba = std::min(1.f, t / 300.f);
     g_L.band(0.f, 20.f, 480.f, 36.f, [&](float x, float y) {
         const float u = x / 480.f, v = (y - 20.f) / 16.f, edge = std::min(u, 1.f - u) < 0.05f ? std::min(u, 1.f - u) / 0.05f : 1.f;
