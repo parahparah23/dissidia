@@ -91,6 +91,21 @@ our result -> back to our room. Retail Group Battle stays only for plain 1v1 / r
    rotation on KO / tag-in, the tag-in menu + chosen-player notice + cooldowns shown to all, KO-only switch, `kMaxPlayers` 32; check `mp_rotate_12` on the 10-player rig split with the desktop.
 4. Cleanup: FFAROW / FFAROSTER / FFAGRP and the join posts stay behind their opt-outs until the user retires them.
 
+## Phase 3 plan (15 Dec, after phase 2)
+
+Rotation first inside retail's room (10 members), the own room (32) after; every step with `PSPRECOMP_TAGTEAM_ROTATE_OLD` unless named.
+
+1. Seats beyond the stage: `kMaxPlayers` 8 -> 16, the roster's wide layout ('W') for every seat (not only six), the Teams players screen as a
+   scrolling list (up to 10 rows today: the room's limit). Seat = player (humans in agreed order, CPU teams after); on stage = the first
+   fighters of each team up to the host's cap (2..6), round-robin over the teams.
+2. The waiting line: one queue per TEAM (seat order). A KO of a team's fighter calls the team's next waiting seat in (the existing call-in path:
+   `queue_member` / `g_late_q` / rebuild), driven by that seat's player; the fallen player goes to the end of his team's line (no retail party
+   order). Check `mp_rotate_teams` (3 humans + CPUs, cap 4, KOs by `PSPRECOMP_TTNET_LOWHP`: every waiting seat enters, its driver drives it, NETSYNC 0).
+3. The team is out when its line is empty and nobody of it stands; the last team standing wins (today's decided rule, by team).
+4. Tag-in menu (SELECT combos, non-pausing), the chosen player's notice, team cooldowns shown to all, "no tag-in without a KO" switch
+   (rules in the section below).
+5. Own room (32 members, `PSPRECOMP_TAGTEAM_OWNROOM_OLD`): our beacons + relay, Party Select / setup screen no longer hosted; then 10+ players.
+
 ## Tag-in rules, menu and notices (user, 15 Dec)
 
 Default: a manual tag-in needs neutral, an expired team cooldown and one full assist bar, which it consumes. The host can change or turn off each
