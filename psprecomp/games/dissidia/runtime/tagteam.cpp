@@ -32,8 +32,8 @@
 #include <chrono>
 #if !defined(__ANDROID__) && !defined(_WIN32)
 #include <execinfo.h>
-uint32_t dissidia_tagteam_raw_pad();   // tagteam_menu.cpp
 #endif
+uint32_t dissidia_tagteam_raw_pad();   // tagteam_menu.cpp
 #if defined(_WIN32)   // debug-only helpers (hang dumps, write watches, backtraces) do nothing on Windows
 static inline int backtrace(void**, int) { return 0; }
 static inline char** backtrace_symbols(void* const*, int) { return nullptr; }

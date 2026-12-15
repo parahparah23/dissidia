@@ -48,6 +48,7 @@ def main(argv):
     ap.add_argument('--accept-delay', type=float, default=0, help='seconds the host waits after the entry request before accepting (the joiner must keep waiting in the room)')
     ap.add_argument('--idle-peers', type=int, default=0, help='extra copies that only sit in the relay room (an idle stranger on the public relay: they beacon but never join a room); MP_NETMODE=internet runs')
     ap.add_argument('--oppinfo', type=int, default=0, help='free-for-all: on the Opponent Info page press Square this many times on every copy (screenshot after each)')
+    ap.add_argument('--rematch', type=int, default=0, help='free-for-all: after the first battle starts, this many more matches (fight to the end, Cross through the result, READY / DONE / lobby again); the fight must end by itself: --cpus 1 and --env PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True)
@@ -366,74 +367,94 @@ def ffa_flow(a, cs, S, out):
         S.press(A, 'cross', gap=0.8)
     time.sleep(1.0); m.shot(A, out, 'g_A_players_host')
     for c in cs[1:]: m.shot(c, out, 'g_%s_players_member' % c.side)
-    if not goto(A, 101): raise RuntimeError('no DONE row')
-    S.press(A, 'cross', gap=1.0)   # (round 5: before anybody is ready DONE must do nothing)
-    time.sleep(1.5); m.shot(A, out, 'g2_A_done_not_ready'); m.shot(cs[-1], out, 'g2_%s_not_ready' % cs[-1].side)
-    for c in cs[1:]:   # 11 Dec (xdev ffa, laptop): the setup list re-opened under the cursor (back to row 1) and ate the Cross: each READY is confirmed by its log line, retried
-        for attempt in range(6):
-            n0 = f.count(c, r'free-for-all: READY on')
-            if not goto(c, 102):   # (the players screen lets go for ~6 s after the picks, every run: no cursor then; wait it out)
-                f.log('%s: no READY row yet (attempt %d)' % (c.side, attempt + 1)); time.sleep(3.0 * m.SCALE); continue
-            S.press(c, 'cross', gap=1.0)
-            try:
-                m.wait(lambda c=c, n0=n0: f.count(c, r'free-for-all: READY on') > n0, 5, 'READY ' + c.side); break
-            except RuntimeError:
-                f.log('%s: READY not taken (attempt %d)' % (c.side, attempt + 1))
-        else:
-            raise RuntimeError('copy %s never got READY' % c.side)
-    time.sleep(1.5); m.shot(A, out, 'g3_A_all_ready'); m.shot(cs[-1], out, 'g3_%s_ready' % cs[-1].side)
-    S.press(A, 'cross', gap=1.0)
-    time.sleep(2.0); m.shot(A, out, 'h_A_battle_lobby')
-    for c in cs[1:]: m.shot(c, out, 'h_%s_waiting' % c.side)
-    for _ in range(6):
-        S.press(A, 'select', gap=1.5)
-        if f.has(A, r'the Battle Lobby is done'): break
-    S.wait(lambda: f.has(A, r'the Battle Lobby is done'), 15, 'the lobby closed')
-    done = threading.Event()
-    oi_hold = threading.Event()   # --oppinfo: no Cross while the page is stepped through
-    def nexter():
-        while not done.wait(3.0):
-            if oi_hold.is_set(): continue
+    def to_battle(rnd):   # DONE / READY / the Battle Lobby / Enter Battle; rnd > 0 (--rematch): every log wait counts only lines after the previous round
+        n_lob = f.count(A, r'the Battle Lobby is done'); n_start = {c.side: f.count(c, r'\[TTLOCK\] start') for c in cs}
+        def started(c): return (x.in_battle(c) if rnd == 0 else f.count(c, r'\[TTLOCK\] start') > n_start[c.side])
+        if not goto(A, 101): raise RuntimeError('no DONE row')
+        S.press(A, 'cross', gap=1.0)   # (round 5: before anybody is ready DONE must do nothing)
+        time.sleep(1.5); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'g2_A_done_not_ready'); m.shot(cs[-1], out, ('r%d_' % rnd if rnd else '') + 'g2_%s_not_ready' % cs[-1].side)
+        for c in cs[1:]:   # 11 Dec (xdev ffa, laptop): the setup list re-opened under the cursor (back to row 1) and ate the Cross: each READY is confirmed by its log line, retried
+            for attempt in range(6):
+                n0 = f.count(c, r'free-for-all: READY on')
+                if not goto(c, 102):   # (the players screen lets go for ~6 s after the picks, every run: no cursor then; wait it out)
+                    f.log('%s: no READY row yet (attempt %d)' % (c.side, attempt + 1)); time.sleep(3.0 * m.SCALE); continue
+                S.press(c, 'cross', gap=1.0)
+                try:
+                    m.wait(lambda c=c, n0=n0: f.count(c, r'free-for-all: READY on') > n0, 5, 'READY ' + c.side); break
+                except RuntimeError:
+                    f.log('%s: READY not taken (attempt %d)' % (c.side, attempt + 1))
+            else:
+                raise RuntimeError('copy %s never got READY' % c.side)
+        time.sleep(1.5); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'g3_A_all_ready'); m.shot(cs[-1], out, ('r%d_' % rnd if rnd else '') + 'g3_%s_ready' % cs[-1].side)
+        S.press(A, 'cross', gap=1.0)
+        time.sleep(2.0); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'h_A_battle_lobby')
+        for c in cs[1:]: m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'h_%s_waiting' % c.side)
+        for _ in range(6):
+            S.press(A, 'select', gap=1.5)
+            if f.count(A, r'the Battle Lobby is done') > n_lob: break
+        S.wait(lambda: f.count(A, r'the Battle Lobby is done') > n_lob, 15, 'the lobby closed')
+        done = threading.Event()
+        oi_hold = threading.Event()   # --oppinfo: no Cross while the page is stepped through
+        def nexter():
+            while not done.wait(3.0):
+                if oi_hold.is_set(): continue
+                for c in cs:
+                    if f.count(c, r'\[POOLGEN\] match') > 0 and not started(c):
+                        try: c.cmd('B %X 120' % m.BTN['cross'])
+                        except OSError: pass
+        threading.Thread(target=nexter, daemon=True).start()
+        if getattr(a, 'oppinfo', 0):   # --oppinfo N: the Opponent Info page, stepped through with Square on every copy
+            def oi_shots():
+                for c in cs:
+                    t_end = time.time() + 180
+                    while time.time() < t_end and not f.has(c, r'\[OPPINFO\] page'): time.sleep(0.2)
+                oi_hold.set()
+                time.sleep(1.5)
+                for c in cs: m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'oi0_%s' % c.side)
+                for k in range(1, a.oppinfo + 1):
+                    for c in cs:
+                        try: c.cmd('B 8000 30')
+                        except OSError: pass
+                    time.sleep(1.5)
+                    for c in cs: m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'oi%d_%s' % (k, c.side))
+                oi_hold.clear()
+            threading.Thread(target=oi_shots, daemon=True).start()
+        if a.result:   # --result: the pre-battle roster page, shot from a member (the last copy) and the host as soon as its line-up is logged
+            def vs_shots():
+                t_end = time.time() + 150
+                while time.time() < t_end and not f.has(cs[0], r'\[TTVS\] line-up'): time.sleep(0.2)
+                for k in range(6):
+                    for c in (cs[-1], cs[0]): m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'vs%d_%s' % (k, c.side))
+            threading.Thread(target=vs_shots, daemon=True).start()
+        try:
+            end = time.time() + 120 * m.SCALE
+            while time.time() < end and not all(started(c) for c in cs):
+                time.sleep(2.0)
+            if not all(started(c) for c in cs):
+                for c in cs: m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'stuck_%s' % c.side)
+                raise RuntimeError('the battle never started')
+        finally:
+            done.set()
+        if a.ff:
+            for c in cs: c.cmd('FF 0')
+        f.log('in the lock-step battle')
+    to_battle(0)
+    for rnd in range(1, a.rematch + 1):   # --rematch N: fight to the end (needs a way to end it: --cpus 1 + PSPRECOMP_TAGTEAM_DEBUG_LOWHP), Cross through the result until each copy is back on the players screen, again
+        n_back = {c.side: f.count(c, r'back from the battle') for c in cs}
+        def back(c): return f.count(c, r'back from the battle') > n_back[c.side]
+        t_end = time.time() + 420 * m.SCALE
+        while time.time() < t_end and not all(back(c) for c in cs):
             for c in cs:
-                if f.count(c, r'\[POOLGEN\] match') > 0 and not x.in_battle(c):
+                if not back(c):
                     try: c.cmd('B %X 120' % m.BTN['cross'])
                     except OSError: pass
-    threading.Thread(target=nexter, daemon=True).start()
-    if getattr(a, 'oppinfo', 0):   # --oppinfo N: the Opponent Info page, stepped through with Square on every copy
-        def oi_shots():
-            for c in cs:
-                t_end = time.time() + 180
-                while time.time() < t_end and not f.has(c, r'\[OPPINFO\] page'): time.sleep(0.2)
-            oi_hold.set()
-            time.sleep(1.5)
-            for c in cs: m.shot(c, out, 'oi0_%s' % c.side)
-            for k in range(1, a.oppinfo + 1):
-                for c in cs:
-                    try: c.cmd('B 8000 30')
-                    except OSError: pass
-                time.sleep(1.5)
-                for c in cs: m.shot(c, out, 'oi%d_%s' % (k, c.side))
-            oi_hold.clear()
-        threading.Thread(target=oi_shots, daemon=True).start()
-    if a.result:   # --result: the pre-battle roster page, shot from a member (the last copy) and the host as soon as its line-up is logged
-        def vs_shots():
-            t_end = time.time() + 150
-            while time.time() < t_end and not f.has(cs[0], r'\[TTVS\] line-up'): time.sleep(0.2)
-            for k in range(6):
-                for c in (cs[-1], cs[0]): m.shot(c, out, 'vs%d_%s' % (k, c.side))
-        threading.Thread(target=vs_shots, daemon=True).start()
-    try:
-        end = time.time() + 120 * m.SCALE
-        while time.time() < end and not all(x.in_battle(c) for c in cs):
-            time.sleep(2.0)
-        if not all(x.in_battle(c) for c in cs):
-            for c in cs: m.shot(c, out, 'stuck_%s' % c.side)
-            raise RuntimeError('the battle never started')
-    finally:
-        done.set()
-    if a.ff:
-        for c in cs: c.cmd('FF 0')
-    f.log('in the lock-step battle')
+            time.sleep(3.0)
+        if not all(back(c) for c in cs):
+            for c in cs: m.shot(c, out, 'r%d_notback_%s' % (rnd, c.side))
+            raise RuntimeError('round %d: not every copy came back to the players screen' % rnd)
+        f.log('round %d: every copy is back on the players screen' % rnd)
+        time.sleep(2.0)
+        to_battle(rnd)
     if a.post_cross:
         t_end = time.time() + a.post_cross; k = 0
         while time.time() < t_end:
