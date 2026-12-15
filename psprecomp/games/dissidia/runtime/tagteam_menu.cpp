@@ -2821,10 +2821,11 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
         }
         o(rdram, ctx);
     }); }
-    for (uint32_t fa : {0x08AB5008u, 0x08AB5170u}) if (ovl_menu_lookup(fa)) {
-        if (fa == 0x08AB5008u) psp_dispatch_register(fa, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(0x08AB5008u); if (dissidia_tagteam_ffaroster_on() && ffao_active()) return; o(rdram, ctx); });
-        else psp_dispatch_register(fa, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(0x08AB5170u); if (dissidia_tagteam_ffaroster_on() && ffao_active()) return; o(rdram, ctx); });
-    }
+    // (and the row posts the host relays to every member inside type 0x16: ids 0x61 / 0x62 / 0x160 from FUN_08AB4B4C / FUN_08AB51F4 / FUN_08AB508C. roster2: everybody
+    // picks on the same free row, so A's "row 4 = char 30" post closed C's open Player Select on row 4 as taken by another member.)
+#define FFAROSTER_MUTE(A) if (ovl_menu_lookup(A)) psp_dispatch_register(A, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(A); if (dissidia_tagteam_ffaroster_on() && ffao_active()) return; o(rdram, ctx); });
+    FFAROSTER_MUTE(0x08AB5008u) FFAROSTER_MUTE(0x08AB5170u) FFAROSTER_MUTE(0x08AB4B4Cu) FFAROSTER_MUTE(0x08AB51F4u) FFAROSTER_MUTE(0x08AB508Cu)
+#undef FFAROSTER_MUTE
     if (std::getenv("PSPRECOMP_TTMENUS_POSTLOG")) {   // debug: the screens' message post FUN_08A6FC24(owner, code, rec, size)
         static FuncPtr o = ovl_menu_lookup(0x08A6FC24u);
         if (o) psp_dispatch_register(0x08A6FC24u, [](uint8_t* rdram, recomp_context* ctx) {
