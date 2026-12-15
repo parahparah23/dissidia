@@ -107,6 +107,7 @@ void dissidia_tagteam_sp_assist_toggle();
 void dissidia_tagteam_sp_get_cfg(int row, uint8_t out[3]);
 void dissidia_tagteam_sp_set_cfg(int row, const uint8_t in[3]);
 
+void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);   // own_session.cpp
 uint64_t dissidia_tagteam_ffa_taken(bool tag);   // tagteam.cpp
 namespace {
 
@@ -2193,6 +2194,7 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     g_orig_qb_frame(rdram, ctx);
+    if (static const bool orc = std::getenv("PSPRECOMP_TEST_OWNREC") != nullptr; orc) dissidia_ownrec_pump(rdram);   // #232 spike 0.3 (own_session.cpp)
     if (ownpick && op_mask && okp(P)) {
         const int after = static_cast<int>(r32(P + 0x910u));
         if (before == 40 && after == 41) w32(P + 0x804Cu, 0xFFFFFFFFu);   // the panel is open (state 40 read its start cursor from here): a sentinel for the result
@@ -2813,8 +2815,10 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
     // #232 spike 0.2 (docs/own-session.md): PSPRECOMP_OWNSTART_PROBE=1 logs, at retail's Communications battle start FUN_08AB74FC(local index), what the battle is
     // started from: the setup table *0x089D8508 (0x2A80 bytes), the party data table *0x089D7F38 (56284 bytes), whole and per 1 KB, and the session root's
     // fields, so the copies can be compared ([OWNSTART]: what is the same everywhere, what is per machine).
-    if (std::getenv("PSPRECOMP_OWNSTART_PROBE") && ovl_menu_lookup(0x08AB74FCu)) psp_dispatch_register(0x08AB74FCu, [](uint8_t* rdram, recomp_context* ctx) {
+    dissidia_own_session_install(rdram);   // own_session.cpp (#232 spike 0.3: PSPRECOMP_TEST_OWNREC)
+    if ((std::getenv("PSPRECOMP_OWNSTART_PROBE") || std::getenv("PSPRECOMP_TEST_OWNREC")) && ovl_menu_lookup(0x08AB74FCu)) psp_dispatch_register(0x08AB74FCu, [](uint8_t* rdram, recomp_context* ctx) {
         static FuncPtr o = ovl_menu_lookup(0x08AB74FCu);
+        if (static const bool orc = std::getenv("PSPRECOMP_TEST_OWNREC") != nullptr; orc) { dissidia_ownrec_compare(rdram); if (!std::getenv("PSPRECOMP_OWNSTART_PROBE")) { o(rdram, ctx); return; } }
         auto h = [&](uint32_t a, uint32_t n) { uint32_t x = 2166136261u; for (uint32_t i = 0; i < n; i++) x = (x ^ rdram[(a + i) & 0x07FFFFFFu]) * 16777619u; return x; };
         auto dump = [&](const char* what, uint32_t a, uint32_t n) {
             if (!okp(a)) { std::fprintf(stderr, "[OWNSTART] %s: no table (%08X)\n", what, a); return; }

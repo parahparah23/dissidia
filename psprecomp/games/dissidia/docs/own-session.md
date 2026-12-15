@@ -170,3 +170,11 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   its group mode (FUN_08A80D8C's 9th argument = P + 0x81B4 bit 0x80), so the trip now clears only 0x201 and keeps 0x80; retail's group rows
   (0x09B6F2B4) are blanked while the panel is built, so only our list greys. mp_ffa_dup_pick with PSPRECOMP_TEST_OWNPICK=1: PASS (A's tag-in skipped
   its own main), 0 posts inside the trips. Open: two players who pick the same fighter in the same moment (the beacons cross); phase 1 lets the host decide.
+- 15 Dec, spike 0.3 (`PSPRECOMP_TEST_OWNREC=1`, new runtime/own_session.cpp): the party table *0x089D7F38 (56284 bytes) is a 0x70C header and
+  2 parties x 5 rows of 0x1548 bytes; the row block (p, r) sits at 0x70C + p * 0x6A68 + r * 0x1548 (5448 bytes = retail's PTP record message). Each
+  machine builds its own rows in retail's row step FUN_08AB78E8 with FUN_088F6D80 or FUN_088F6A58 alone (by a session flag; both hooked). Every block
+  this machine builds also goes on side channel 6 to every member (960-byte chunks, CRC, resent until acknowledged). At retail's mode-5 start
+  (FUN_08AB74FC) each machine compares what it received with the bytes retail's transfer left in its table. rec2 (mp_menus ffa --n 3 --tag): every
+  copy received 4 blocks, all SAME bytes. Check `mp_own_records`: PASS. So the record exchange can move to our channel; the 0x70C header (built by
+  the host, FUN_088F6E20) and the setup table still come from the host. Next: phase 1 (FFA on our own session): the host builds the header + setup
+  table, everybody writes the blocks it got, the own start from 0.2a, no Party Select / setup screen / row exchange.
