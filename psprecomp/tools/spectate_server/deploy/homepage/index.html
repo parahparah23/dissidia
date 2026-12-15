@@ -106,7 +106,7 @@ footer button{font:inherit;color:inherit;background:none;border:0;padding:0;curs
 </main>
 <script>
 // The background has two looks. With the viewer's own game disc: the game's select-screen portraits and series logos, decoded from that disc in this browser and kept in its
-// IndexedDB 'dissidia-art' (shared with /watch, which fills it too; /watch/homeart.js reads a disc picked here). Without it: ORIGINAL art only, the /watch stand-in figures
+// IndexedDB 'dissidia-art' (shared with /watch, which fills it too; /watch/homeart.js keeps a disc picked here as /watch does: handle or extracted data). Without it: ORIGINAL art only, the /watch stand-in figures
 // (fighters/<id>.webp, rendered by spectator/web/tools/home_figures) on a wall of crystal shards. Nothing is uploaded; only the game id is checked here (UMD_DATA.BIN).
 (function(){var KEY='dissidia-home-disc',HIDE='dissidia-home-disc-hide';
 var IDS={'ULUS-10566':1,'ULES-01505':1,'NPJH-50377':1};
@@ -157,14 +157,18 @@ var n='';for(var j=0;j<v.getUint8(i+32);j++)n+=String.fromCharCode(v.getUint8(i+
 if(n.indexOf('UMD_DATA.BIN')===0)return rd(file,v.getUint32(i+2,true)*2048,10).then(function(d){var s='';for(var j=0;j<10;j++)s+=String.fromCharCode(d.getUint8(j));return s});
 i+=L}throw 0})}
 var fi=document.getElementById('discfile'),txt=document.getElementById('disctxt'),ld=document.getElementById('discload');
-ld.onclick=function(){fi.click()};
+// Chromium: the file picker gives a handle the viewer can remember (no second pick in /watch); other browsers: the file input
+ld.onclick=function(){if(!window.showOpenFilePicker){fi.click();return}
+showOpenFilePicker({types:[{description:'PSP disc image',accept:{'application/x-iso9660-image':['.iso']}}]}).then(function(h){return h[0].getFile().then(function(f){use(f,h[0])})},function(){})};
 document.getElementById('discno').onclick=function(){try{sessionStorage.setItem(HIDE,'1')}catch(e){}document.getElementById('disc').hidden=true};
-fi.onchange=function(){var file=fi.files[0];fi.value='';if(!file)return;
-gameId(file).then(function(id){if(!IDS[id])throw 0;txt.textContent='Reading the pictures from your disc...';ld.disabled=true;
-return import('/watch/homeart.js?v='+Date.now()).then(function(m){return m.cacheFromFile(file)}).then(function(){try{localStorage.setItem(KEY,JSON.stringify({id:id,name:file.name}))}catch(e){}
+fi.onchange=function(){var file=fi.files[0];fi.value='';if(file)use(file,null)};
+// kept the way /watch keeps a disc (/watch/homeart.js keepDisc: the remembered handle, or the viewer's data saved in this browser), then the pictures
+function use(file,handle){
+gameId(file).then(function(id){if(!IDS[id])throw 0;txt.textContent='Reading your disc...';ld.disabled=true;
+return import('/watch/homeart.js?v='+Date.now()).then(function(m){return m.keepDisc(file,handle,function(t){txt.textContent=t})}).then(function(){try{localStorage.setItem(KEY,JSON.stringify({id:id,name:file.name}))}catch(e){}
 return loadArt()}).then(function(a){art=a;ld.disabled=false;look()},function(){ld.disabled=false;txt.innerHTML='<span class="err">The pictures could not be read from that disc.</span> Try again, or load it in the viewer.'})}).catch(function(){
-txt.innerHTML='<span class="err">That file is not a Dissidia 012 disc image.</span> Pick the ISO of your own copy (USA, Europe or Japan).'})};
-document.getElementById('discforget').onclick=function(){try{localStorage.setItem(KEY,'off');sessionStorage.removeItem(HIDE)}catch(e){}clearArt().then(function(){art={};look()})};
+txt.innerHTML='<span class="err">That file is not a Dissidia 012 disc image.</span> Pick the ISO of your own copy (USA, Europe or Japan).'})}
+document.getElementById('discforget').onclick=function(){try{localStorage.setItem(KEY,'off');sessionStorage.removeItem(HIDE)}catch(e){}import('/watch/homeart.js?v='+Date.now()).then(function(m){return m.forgetAll()}).catch(function(){return clearArt()}).then(function(){art={};look()})};
 })();
 // optional live counter: silently stays hidden when the spectator server does not answer
 (function(){var el=document.getElementById('live'),tx=document.getElementById('livetxt');
