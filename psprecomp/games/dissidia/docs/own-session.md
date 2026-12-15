@@ -178,3 +178,13 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   copy received 4 blocks, all SAME bytes. Check `mp_own_records`: PASS. So the record exchange can move to our channel; the 0x70C header (built by
   the host, FUN_088F6E20) and the setup table still come from the host. Next: phase 1 (FFA on our own session): the host builds the header + setup
   table, everybody writes the blocks it got, the own start from 0.2a, no Party Select / setup screen / row exchange.
+- 15 Dec, phase 1 step 1 (FFA online; `PSPRECOMP_TAGTEAM_OWNSESSION_OLD=1`: retail's exchange): retail's setup exchange (net state 8, FUN_089080C0,
+  started by FUN_088F6A24 -> FUN_089072DC) runs on our side channel. Probe first (p1probe2): at Enter Battle all three copies already hold the same
+  setup table *0x089D8508 and the same party header, and the rows are still empty; the rows are built by FUN_08AB78E8 just before the exchange.
+  own_session.cpp now hooks the state 8 tick. On its first frame each guest sends the rows the slot owner table *0x089D7F40 gives to its member id
+  (DAT_089D7F44) as record blocks. The host waits until every row owned by a guest (entry > 0) is in, writes those rows into its table, and sends the
+  whole 0xDBDC-byte table back in 59 chunks ('OB', CRC, resent every 10 frames until each peer acknowledges with 'OC'). A guest writes the host's
+  table once it is complete. Each machine then does retail's end of state 8: owner vtable +0x2C ("setup received"), then net state 6. The ready
+  barrier (state 9) and the start stay retail's for now.
+  ownsess1 (mp_menus ffa --n 3 --tag): host has every guest row on frame 12, done on frame 23; guests done on frame 12; party table crc 202C27AA on
+  all three; [TTLOCK] start, NETSYNC 0. Check `mp_ffa_own_session`: PASS.

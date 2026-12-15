@@ -1483,7 +1483,13 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
             if (!(st0 == 7u || st0 == 2u)) g_ffao_pick_nl = true; else if (g_ffao_pick_nl) g_ffao_picking.store(false); }
         if (st0 == 7u || st0 == 2u) {
             if (const int k = g_ffao_pick_req.exchange(-1); k >= 0) { g_ffao_pick_row = k; g_ffao_picking.store(true); g_ffao_dlg.store(true); g_ffao_pick_ms.store(steady_ms()); w32(screen + SCR_ROW, static_cast<uint32_t>(k)); w32(screen + 31944u, static_cast<uint32_t>(k)); w32(screen + SCR_COLUMN, 0u); add_cpu_direct(rdram, ctx, screen); }
-            else if (g_ffao_enter_req.exchange(false)) { dissidia_tagteam_sp_write_round_online(screen); if (!ownstart_test(rdram, ctx, screen)) sp_enter_battle(rdram, ctx, screen); }   // 7 Dec: the host's stage / rules / judgement into the round blocks first (they were never written online: stage 0, no rules)
+            else if (g_ffao_enter_req.exchange(false)) { dissidia_tagteam_sp_write_round_online(screen);
+            if (static const bool pr = std::getenv("PSPRECOMP_OWNSTART_PROBE") != nullptr; pr) {   // #232 phase 1 probe: what each machine holds at Enter Battle, before retail's transfers
+                auto h = [&](uint32_t a, uint32_t n) { uint32_t x = 2166136261u; for (uint32_t i = 0; i < n; i++) x = (x ^ rdram[(a + i) & 0x07FFFFFFu]) * 16777619u; return x; };
+                const uint32_t st = r32(0x089D8508u), pt = r32(0x089D7F38u); std::string rows; char b[40];
+                if (okp(pt)) for (uint32_t k = 0; k < 10; k++) { std::snprintf(b, sizeof b, " %u/%u:%08X", k / 5, k % 5, h(pt + 0x70Cu + 0x6A68u * (k / 5) + 0x1548u * (k % 5), 0x1548u)); rows += b; }
+                std::fprintf(stderr, "[OWNSTART] at Enter Battle: setup table %08X, party header %08X, rows%s\n", okp(st) ? h(st, 0x2A80u) : 0u, okp(pt) ? h(pt, 0x70Cu) : 0u, rows.c_str());
+            } if (!ownstart_test(rdram, ctx, screen)) sp_enter_battle(rdram, ctx, screen); }   // 7 Dec: the host's stage / rules / judgement into the round blocks first (they were never written online: stage 0, no rules)
         }
     }
     dissidia_tagteam_gb_setup_frame(r32(screen + SCR_COLUMN) == 0u ? static_cast<int>(r32(screen + SCR_ROW)) : -1);
@@ -2980,3 +2986,4 @@ bool dissidia_test_fastboot_pushed() { return g_fb_pushed; }
 bool dissidia_test_fastcomm() { return g_fb_comm; }   // direct_battle.cpp: the Communications list was launched (the pad is the harness's)   // direct_battle.cpp: the Quick Battle app has been pushed
 bool dissidia_test_fastboot_on() { return fb_cfg().on; }
 bool dissidia_tagteam_ffao_picking() { return g_ffao_dlg.load() && g_ffao_picking.load() && steady_ms() - g_ffao_pick_ms.load() < 60000; }   // (roster4: g_ffao_picking alone stays set seconds after YES; the harness gave up and picked again)   // FFAROSTER (tagteam.cpp ffa_inject_layout): this machine's Player Select is open for an FFA pick
+bool dissidia_tagteam_ffao_on() { return ffao_active(); }   // own_session.cpp (#232 phase 1): the online Free-for-all flow is running
