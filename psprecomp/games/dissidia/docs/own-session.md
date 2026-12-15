@@ -229,3 +229,10 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   the party record DAT_09B6E050 (0xEA0: header, 2 sides x 5 slots {member, char, seat, b3-b5}, team names; menu-multilobby.md 5.1-5.3) through join /
   claim messages and the host's 0x14 broadcast. Plan: the host builds that record from our plan (the FFAROW layout) and every copy writes it, no join
   or claim message; then the setup screen goes too (Enter Battle straight from our players screen into retail's row step FUN_08AB78E8).
+- 15 Dec, what retail still sends in an FFA online run (own_pick logs, [POST] by code): the host 157 x code 0x12 (FUN_08AB5D58: the setup screen's
+  Battle Lobby rule fields, member status record), 3 x code 3 (room lock), one profile blob (0xE) and two code 0 per copy, plus the Party Select joins
+  (type 1, posted by us). Picks, row claims, the setup exchange and the ready barrier are ours.
+  Decision for phase 1: Party Select and the setup screen stay as hidden hosts for now. The Player Select panel (app states 38-41) lives inside the
+  setup screen's app, and Party Select's member lists (0x09B6E020) feed the planned rows; replacing them only pays off with our own room (no 5-per-party /
+  8-watcher limit), so they move to phase 3 (own room). Phase 2 next: N teams of M on the team table (online FFA teams exist since 3 Dec: the host's
+  Battle Lobby TEAMS row -> roster 'M' byte -> TeamModel; 4 seats, 2 bits per seat).
