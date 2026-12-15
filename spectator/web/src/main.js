@@ -13,6 +13,7 @@ import { memory } from './memory.js';
 import { mePage, finishDiscordLink } from './ui/me.js';
 import { startFeed, alerts } from './alerts.js';
 import { wantPerf, startPerfHud } from './perfhud.js';
+import { discKnown } from './art.js';
 
 // back from Discord's sign-in (#access_token=...): link the account, then show My matches
 if (/^#access_token=|^#error=/.test(location.hash)) { const frag = location.hash; history.replaceState(null, '', location.pathname + location.search + '#/me'); finishDiscordLink(frag).then((res) => { location.hash = '#/me?discord=' + res; }); }
@@ -52,5 +53,7 @@ async function route() {
   main.append('Not found.');
 }
 addEventListener('hashchange', route);
+// a disc loaded or forgotten switches the game's pictures on or off (src/art.js): rebuild the page, except a match being watched (its viewer follows the disc itself)
+{ let known = discKnown(); isoState.on(() => { const k = discKnown(); if (k === known) return; known = k; if (!/^#\/(live|file|match)/.test(location.hash)) route(); }); }
 export { main };
 route();

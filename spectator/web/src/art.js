@@ -5,7 +5,13 @@ import { FACE, PORTRAIT, STAGE_TEX, ICON_TEX, ICON_NONE, ICON_UPPER } from './ar
 
 const OURS = 'https://raw.githubusercontent.com/schindlershadow/dissidia-hd-textures/4bcab7ce568ef34f9657b8c143597f2c8d549a25/textures/';
 const FFRT = 'https://raw.githubusercontent.com/Niosa/D012FFRT/cc3a1b103c664affca1a0e25067601919cad5689/';
-export const artOn = () => { try { return localStorage.getItem('dissidia-art') !== 'off'; } catch (e) { return true; } };
+const setting = () => { try { return localStorage.getItem('dissidia-art') !== 'off'; } catch (e) { return true; } };
+/** the viewer's own disc is known in this browser: loaded / saved here ('dissidia-disc', iso/state.js) or checked on the homepage ('dissidia-home-disc'; 'off' = forgotten there) */
+export const discKnown = () => { try { const h = localStorage.getItem('dissidia-home-disc'); return !!localStorage.getItem('dissidia-disc') || (!!h && h !== 'off'); } catch (e) { return false; } };
+/** the game's pictures (D012FFRT portraits / logos, our stage upscales) only for a viewer who has the game; without a disc the page shows original art only */
+export const artOn = () => setting() && discKnown();
+/** no disc: the ORIGINAL stand-in figure (rendered by tools/home_figures) in place of a fighter's portrait */
+const standinURL = (char) => (setting() && !discKnown() && char >= 1 && char <= 33 && char !== 23 ? import.meta.env.BASE_URL + 'fighters/' + char + '.webp' : null);
 
 export const faceURL = (char) => (artOn() && FACE[char] ? FFRT + 'characters/' + FACE[char] : null);
 export const portraitURL = (char) => (artOn() && PORTRAIT[char] ? FFRT + 'characters/' + PORTRAIT[char] : null);
@@ -72,9 +78,10 @@ export function backdrop(root, { random: useRandom = true } = {}) {
   const random = useRandom ? randomFighters() : [];   // for a page (or a player) with no fighter of its own; the same two for as long as the page is open
   return {
     set(chars) {
-      let list = [...new Set(chars)].filter((c) => portraitURL(c)).slice(0, 2); if (!list.length) list = random.filter((c) => portraitURL(c));   // (at most one per side)
-      const k = list.join(); if (k === key) return; key = k;
-      el.dataset.count = list.length; el.replaceChildren(...list.map((c, i) => { const img = artImg(portraitURL(c), 'bg-p bg-p' + i); img.fetchPriority = 'low'; img.dataset.char = c; return img; }));
+      const pic = (c) => portraitURL(c) || standinURL(c);
+      let list = [...new Set(chars)].filter((c) => pic(c)).slice(0, 2); if (!list.length) list = random.filter((c) => pic(c));   // (at most one per side)
+      const k = list.join() + (artOn() ? 'a' : 's'); if (k === key) return; key = k;
+      el.dataset.count = list.length; el.replaceChildren(...list.map((c, i) => { const img = artImg(pic(c), 'bg-p bg-p' + i + (portraitURL(c) ? '' : ' bg-standin')); img.fetchPriority = 'low'; img.dataset.char = c; return img; }));
     },
   };
 }

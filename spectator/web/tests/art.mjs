@@ -4,8 +4,10 @@ import { start, page, shot } from './lib2.mjs';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const env = await start({ art: true }); let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const api = async (u) => (await fetch(`http://127.0.0.1:${env.mockPort}${u}`)).json();
-async function open(hash, { broken = false, live = true, w = 1440, h = 900 } = {}) {
+async function open(hash, { broken = false, live = true, w = 1440, h = 900, disc = true } = {}) {
   const p = await page(env, { w, h, mobile: w < 700 }); p.asked = [];
+  // the game's pictures need the viewer's own disc (src/art.js): a disc record as /watch saves it
+  if (disc) await p.addInitScript(() => localStorage.setItem('dissidia-disc', JSON.stringify({ name: 'test.iso', size: 1, id: 't' })));
   await p.route('https://raw.githubusercontent.com/**', (r) => { p.asked.push(r.request().url()); return broken ? r.fulfill({ status: 404 }) : r.fulfill({ status: 200, contentType: 'image/png', body: PNG }); });
   // give every human player of the mock a friend-card icon, as a game that sends one would
   await p.route('**/api/**', async (r) => {
@@ -18,7 +20,13 @@ async function open(hash, { broken = false, live = true, w = 1440, h = 900 } = {
   await p.goto(env.url + hash); return p;
 }
 try {
-  let p = await open('#/history'); await p.waitForSelector('.hrow .stage-art');
+  // no disc: original art only (stand-in figures behind the pages), nothing from the packs, no pack credit
+  let p = await open('#/players', { disc: false }); await p.waitForSelector('.bg-art img.bg-standin'); await p.waitForSelector('.pr-name');
+  ok(p.asked.length === 0, 'no disc: no picture is asked from GitHub (' + p.asked.length + ')');
+  ok(await p.$eval('.bg-art img', (e) => /\/fighters\/\d+\.webp$/.test(e.src)), 'no disc: the stand-in figures are behind the page');
+  ok(await p.$eval('.art-credit', (e) => e.hidden), 'no disc: the D012FFRT credit is not shown');
+  await shot(p, 'art_nodisc_players'); await p.context().close();
+  p = await open('#/history'); await p.waitForSelector('.hrow .stage-art'); ok(await p.$eval('.art-credit', (e) => !e.hidden), 'disc: the D012FFRT credit is shown');
   ok((await p.$$('.hrow .stage-art')).length > 0, 'history rows have the stage picture');
   ok((await p.$$('.hrow img.picon')).length > 0, "history rows show the players' icons");
   await p.waitForSelector('.hrow .ci-s[data-icon="hd"] img'); ok(true, 'fighter faces without a disc');
