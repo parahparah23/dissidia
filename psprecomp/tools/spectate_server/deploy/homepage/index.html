@@ -50,7 +50,8 @@ background:linear-gradient(180deg,rgba(29,42,116,.95),rgba(13,20,64,.95));box-sh
 .feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:40px 0 0;padding:0;list-style:none;text-align:left}
 .feat li{padding:12px 16px 12px 34px;position:relative;font-size:.95rem;color:var(--mist);background:rgba(8,12,40,.55);border-left:2px solid var(--gold-3)}
 .feat li:before{content:'';position:absolute;left:13px;top:19px;width:8px;height:8px;background:var(--crystal);transform:rotate(45deg)}
-footer{margin-top:44px;color:#8a92c4;font-size:.85rem}
+/* the footer breaks out of the 760 px column so the credit line stays on one line on wide screens */
+footer{margin:44px calc(50% - min(50vw - 20px, 640px)) 0;color:#8a92c4;font-size:.85rem}
 footer a{color:inherit}
 /* background: a tilted wall of the series logos, and two fighters picked at random (one per side, never on top of each other). The pictures load from GitHub; none is stored here. */
 main{position:relative;z-index:1}
@@ -85,8 +86,7 @@ mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98
 <a class="btn" href="https://schindlershadow.com">schindlershadow.com</a>
 </nav>
 <ul class="feat"><li>Native performance, high frame rates</li><li>Online ad-hoc battles and tag teams</li><li>Watch any online match live in your browser</li></ul>
-<footer>Fan project, not affiliated with Square Enix. Final Fantasy and Dissidia are trademarks of their owners.<br>
-Character portraits and series logos: <a href="https://github.com/Niosa/D012FFRT">Dissidia 012 Final Fantasy HD Enhanced Project</a> by Niosai and contributors (<a href="https://github.com/Niosa/D012FFRT/blob/cc3a1b103c664affca1a0e25067601919cad5689/AUTHORS">authors</a>, <a href="https://github.com/Niosa/D012FFRT/blob/cc3a1b103c664affca1a0e25067601919cad5689/NOTICE">notice and third-party credits</a>), <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>, shown unchanged.</footer>
+<footer>Fan project, not affiliated with Square Enix · Art: <a href="https://github.com/Niosa/D012FFRT">D012FFRT</a> by Niosai and contributors, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> · <a href="/watch/audio/CREDITS.txt">Credits</a></footer>
 </main>
 <script>
 // the background pictures (same packs and pinned commits as /watch); one that cannot be loaded removes itself
