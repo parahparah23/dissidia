@@ -527,7 +527,6 @@ def legacy_install(mods):
 
 def installed_version(mods, man):
     """The version of the install in <mods>/<folder>: 0 for one made before versions, None when the mod is not installed (included_mod.py)."""
-    import included_mod
     return included_mod.installed_version(mods, man['folder'], legacy_install)
 
 
@@ -584,7 +583,6 @@ def cmd_install(a):
     if not a.d1 and not a.if_outdated:
         raise SystemExit('install: --d1 <Dissidia 1 disc image> is needed')
     if a.if_outdated:       # an app update / a launch: refresh an install made by an older release (included_mod.py, docs/installer.md)
-        import included_mod
         mods = os.path.join(a.work, 'mods')
         if not included_mod.update_gate(a, 'd1_moves', 'Bartz\'s Dissidia 1 moves', mods, man['folder'], man.get('version', 1), 'd1',
                                         find_disc=find_d1_disc, legacy=legacy_install, pending=lambda m: dlc_pending(m, man)):
