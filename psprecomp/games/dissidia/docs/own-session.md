@@ -253,3 +253,16 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Checks (in `--baseline`): `sp_ffa6_teams` (FFA 6 + `TEAMS=0,0,1,1,2,2`: model of 6 / 3 teams, fids 0..5, hits only between teams; offline run:
     16 hits, none inside a team) and `mp_ffa6_teams` (the online run above). Assist bodies take fid 6.. (as fid 4.. in a FFA of four).
   - Open: CPU teams P5 / P6 reuse the JOB of P3 / P4 (the beacon carries four CPU jobs); the host has no team editor for six seats yet (test aid only).
+- 15 Dec, phase 2 step 2: the Teams mode (user's choice, asked here: "New 'Teams' mode"). The Battle Lobby TEAMS row stays hidden in the
+  Free-for-all (user, 6 Dec: no team controls there).
+  - Mode Select: a fourth row "Teams" (online only, with own teams on). Inside it is a Free-for-all with the lobby flag `teamplay`
+    (lobby byte 6 bit 5).
+  - Players screen: every row shows a TEAM pill. On his own row a player moves Left from MAIN to the TEAM field; Cross / Square = next /
+    previous team (A-D). The host changes a CPU row's team with Cross. DONE is refused while everybody is on one team.
+  - Wire: a human's team is in his beacon (byte 18 bits 4-6 = team + 1, next to the room id); the CPU rows' teams are in the host's lobby
+    byte 7 (2 bits each). Not picked = seat % 2.
+  - Battle: the host turns the seats' teams into the layout ('M', and 'W' for six seats) at the roster, so the battle is the same as a
+    Free-for-all with a layout (`[TEAMS] Teams mode: the seats' teams ...`).
+  - Harness: `mp_menus.py --mode teams --my-team A:0,B:1 --cpu-teams 0,1,2,2` makes the picks on the players screen like a player.
+  - Found on the way: a list comprehension's `x` in my first `--team-edit` code (now gone) shadowed the harness's `x` module inside
+    `to_battle` (comprehensions are inlined since Python 3.12), so every mp_menus battle broke; three FFA checks failed for that reason only.

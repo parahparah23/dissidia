@@ -9,7 +9,12 @@ struct LobbyRow {
     bool host = false, local = false;
     bool ready = false;         // the online FFA players screen's Ready button (beacon byte 29)
     uint8_t job = 0, job_tag = 0;   // the jobs of his main / tag-in rows (beacon bytes 27 / 28)
+    uint8_t team = 0xFF;            // 15 Dec (the Teams mode): his picked team (0xFF = not picked: seat % 2)
 };
+// 15 Dec (#232 phase 2, the Teams mode; tagteam.cpp)
+bool dissidia_tagteam_lobby_teamplay(); void dissidia_tagteam_lobby_teamplay_set(bool on, int humans);
+int dissidia_tagteam_cpu_row_team(int k); void dissidia_tagteam_cpu_row_team_step(int k, int dir);
+void dissidia_tagteam_set_my_team(int t); int dissidia_tagteam_my_team();
 // tagteam.cpp: the room's players in the AGREED order (party, first own character, MAC: the order every machine's battle uses), up to 16; returns the count
 int dissidia_tagteam_lobby_roster(LobbyRow out[16]);
 void dissidia_tagteam_set_my_job(int job, int tag_job);

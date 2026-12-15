@@ -11,8 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mp_test as m
 import mp_fast as f
 
-MODE_NAMES = {'team2': 'Team 2 vs 2', 'team3': 'Team 3 vs 3', 'tagduel': 'Tag Duel', 'ffa': 'Free-for-all'}   # the Mode Select's row names ([ONLINEMS] sel N (name))
-MODES = {'team2': 0, 'team3': 1, 'ffa': 2, 'tagduel': 99}   # row of the Mode Select since 9 Dec (kLobbyModes: Team 2 vs 2, Team 3 vs 3, Free-for-all; Duel and Tag Duel removed); the walk matches MODE_NAMES
+MODE_NAMES = {'team2': 'Team 2 vs 2', 'team3': 'Team 3 vs 3', 'tagduel': 'Tag Duel', 'ffa': 'Free-for-all', 'teams': 'Teams'}   # the Mode Select's row names ([ONLINEMS] sel N (name))
+MODES = {'team2': 0, 'team3': 1, 'ffa': 2, 'teams': 3, 'tagduel': 99}   # row of the Mode Select since 9 Dec (kLobbyModes: Team 2 vs 2, Team 3 vs 3, Free-for-all; Duel and Tag Duel removed); the walk matches MODE_NAMES
 
 
 def main(argv):
@@ -32,7 +32,8 @@ def main(argv):
     ap.add_argument('--probe-ps', action='store_true', help='debug: at Party Select, FIRSTCALL phases (idle, then B right+cross) to find the join functions')
     ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-4)')
     ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
-    ap.add_argument('--team-edit', default='', help='free-for-all: the host sets this team layout ("0,1,0,1,2,2") with the Battle Lobby TEAMS row itself (Cross, Right per step, Down per seat, Circle; 15 Dec)')
+    ap.add_argument('--my-team', default='', help='--mode teams: each copy picks its team on the players screen, "A:0,B:1" (TEAM field: Left from MAIN, Cross = next team; 15 Dec)')
+    ap.add_argument('--cpu-teams', default='', help='--mode teams: the host sets the CPU rows\' teams, "1,0,2,2" in row order (Cross on the CPU row = next team)')
     ap.add_argument('--ffa-teams', type=int, default=4, help='free-for-all: the most teams the players screen holds (6 with our own teams, 15 Dec; four -> six is one press)')
     ap.add_argument('--old-party', action='store_true', help='free-for-all: the old Party Select presses (PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD runs)')
     ap.add_argument('--tag', action='store_true', help='free-for-all: every human also picks a tag-in')
@@ -118,7 +119,7 @@ def main(argv):
                 except RuntimeError as ex:
                     f.log('no Mode Select: %s' % ex)
         time.sleep(1.5); m.shot(A, out, '4_A_room')
-        if a.mode == 'ffa' and a.battle and not a.old_party:   # the free-for-all flow (docs "Online menu flow"): no Party Select presses, the players screen
+        if a.mode in ('ffa', 'teams') and a.battle and not a.old_party:   # the free-for-all flow (docs "Online menu flow"): no Party Select presses, the players screen
             return ffa_flow(a, cs, S, out)
         S.press(B, 'down', 'down', 'cross')
         S.wait(lambda: f.has(B, r'match \d+ event 1 '), 25, 'B: the room is listed')
@@ -367,6 +368,33 @@ def ffa_flow(a, cs, S, out):
             f.log('the players screen is full (%d rows): no CPU team added' % rows(A)); break
         if not goto(A, 100): raise RuntimeError('no ADD CPU TEAM row')
         S.press(A, 'cross', gap=0.8)
+    if a.my_team or a.cpu_teams:   # --mode teams (15 Dec): the TEAM picks, as a player makes them (each press waits for its own log line)
+        L = 'ABCD'
+        def cur_id(c):
+            r = re.findall(r'ffao cursor row id (-?\d+)', c.text()); return int(r[-1]) if r else None
+        for spec in [x_ for x_ in a.my_team.split(',') if x_]:
+            side, t = spec.split(':'); c = next(cc for cc in cs if cc.side == side); t = int(t)
+            for _ in range(8):   # his own row: the host's is row 0, a member's is the only row id below 100 he can reach
+                cid = cur_id(c)
+                if cid is not None and cid < 100 and (c is not A or cid == 0): break
+                S.press(c, 'up', gap=0.4)
+            for _ in range(4): S.press(c, 'left', gap=0.3)
+            for _ in range(5):
+                got = re.findall(r'Teams: my team -> ([A-F-])', c.text())
+                if got and got[-1] == L[t]: break
+                S.press(c, 'cross', gap=0.6)
+            got = re.findall(r'Teams: my team -> ([A-F-])', c.text())
+            f.log('%s: my team %s' % (side, got[-1] if got else '?'))
+            for _ in range(4): S.press(c, 'right', gap=0.3)
+        h = int((re.findall(r'ffao cursor row id -?\d+ \(\d+ rows, (\d+) humans', A.text()) or ['0'])[-1])
+        for k, t in enumerate([int(v_) for v_ in a.cpu_teams.split(',') if v_ != '']):
+            if not goto(A, h + k): raise RuntimeError('no CPU row %d' % (h + k))
+            for _ in range(5):
+                got = re.findall(r'Teams: CPU team %d -> team ([A-D])' % (k + 1), A.text())
+                if got and got[-1] == L[t]: break
+                S.press(A, 'cross', gap=0.6)
+            got = re.findall(r'Teams: CPU team %d -> team ([A-D])' % (k + 1), A.text())
+            f.log('CPU team %d: team %s' % (k + 1, got[-1] if got else '?'))
     time.sleep(1.0); m.shot(A, out, 'g_A_players_host')
     for c in cs[1:]: m.shot(c, out, 'g_%s_players_member' % c.side)
     def to_battle(rnd):   # DONE / READY / the Battle Lobby / Enter Battle; rnd > 0 (--rematch): every log wait counts only lines after the previous round
@@ -390,20 +418,6 @@ def ffa_flow(a, cs, S, out):
         time.sleep(1.5); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'g3_A_all_ready'); m.shot(cs[-1], out, ('r%d_' % rnd if rnd else '') + 'g3_%s_ready' % cs[-1].side)
         S.press(A, 'cross', gap=1.0)
         time.sleep(2.0); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'h_A_battle_lobby')
-        if a.team_edit and rnd == 0:   # --team-edit: the TEAMS row (needs PSPRECOMP_TEST_LOBBYROWS=1 on the host for the row list); seat i starts on team i, Right = next team
-            rl = re.findall(r'\[TTLOBBYROWS\] [^:]*: (.*)', A.text())
-            names = rl[-1].strip().split(',') if rl else []
-            if 'TEAMS' not in names: raise RuntimeError('no TEAMS row in the Battle Lobby (%s)' % names)
-            want = [int(x) for x in a.team_edit.split(',')]
-            for _ in range(names.index('TEAMS')): S.press(A, 'down', gap=0.4)
-            S.press(A, 'cross', gap=0.6)
-            for i, t in enumerate(want):
-                for _ in range((t - i) % len(want)): S.press(A, 'right', gap=0.4)
-                if i + 1 < len(want): S.press(A, 'down', gap=0.4)
-            time.sleep(0.8); m.shot(A, out, 'h2_A_team_edit')
-            S.press(A, 'circle', gap=0.8)
-            for _ in range(names.index('TEAMS')): S.press(A, 'up', gap=0.4)
-            time.sleep(0.8); m.shot(A, out, 'h3_A_teams_set')
         for c in cs[1:]: m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'h_%s_waiting' % c.side)
         for _ in range(6):
             S.press(A, 'select', gap=1.5)
