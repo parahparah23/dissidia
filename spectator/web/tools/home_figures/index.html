@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>home figures</title>
+<body style="margin:0;background:#334">
+<script type="module">
+// Renders the ORIGINAL procedural stand-in figures (src/view3d) to transparent pictures for the homepage's no-disc look (tools/home_figures/render.mjs).
+import * as THREE from 'three';
+import { createStandIn, STANDIN_IDS } from '../../src/view3d/standins.js';
+const W = 640, H = 900;
+const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); r.setSize(W, H); r.setClearColor(0, 0); r.outputColorSpace = THREE.SRGBColorSpace; document.body.appendChild(r.domElement);
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xc8d4ff, 0x20264a, 1.5));
+const key = new THREE.DirectionalLight(0xfff0d0, 2.6); key.position.set(-2, 4, 4); scene.add(key);
+const rim = new THREE.DirectionalLight(0x7fd8ff, 2.2); rim.position.set(3, 2.5, -3); scene.add(rim);
+const cam = new THREE.PerspectiveCamera(24, W / H, 0.1, 100);
+window.render = async (id, pose = 'intro', t = 1.2) => {
+  const si = await createStandIn(id, 1); scene.add(si.object);
+  si.object.rotation.y = -0.45;
+  if (pose !== 'idle') si.play(pose);
+  const s = { x: 0, y: 0, z: 0, script: -1 }; for (let k = 0; k < Math.round(t * 60); k++) si.update(s, 1 / 60);
+  si.trail.mesh.visible = false; if (si.trailL) si.trailL.mesh.visible = false;
+  const box = new THREE.Box3().setFromObject(si.mesh, true), c = box.getCenter(new THREE.Vector3()), sz = box.getSize(new THREE.Vector3());
+  const h = Math.max(sz.y, sz.x * H / W) * 1.08, d = h / 2 / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+  cam.position.set(c.x, c.y + h * 0.04, c.z + d); cam.lookAt(c.x, c.y, c.z);
+  r.render(scene, cam); const url = r.domElement.toDataURL('image/png');
+  scene.remove(si.object); si.dispose && si.dispose(); return url;
+};
+window.ids = STANDIN_IDS; window.ready = true;
+</script>

@@ -68,9 +68,22 @@ main{position:relative;z-index:1}
 -webkit-mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%);-webkit-mask-composite:source-in;
 mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%);mask-composite:intersect}
 .fighter.r{right:0}.fighter.l{left:0;transform:scaleX(-1)}
+.tile img.sh{width:100%;height:100%;left:0;top:0}
+.nodisc .wall{opacity:.16}.nodisc .fighter{opacity:.5}
+/* the disc banner: a slim bar over the top of the page (no extra height); the disc is read in this browser only */
+.disc{position:fixed;top:0;left:0;right:0;z-index:3;display:flex;align-items:center;justify-content:center;gap:12px;padding:7px 14px;font-size:.92rem;line-height:1.25;color:var(--mist);
+border-bottom:1px solid rgba(217,180,90,.35);background:linear-gradient(90deg,rgba(31,44,120,.85),rgba(12,18,64,.92) 60%,rgba(31,44,120,.85))}
+.disc[hidden]{display:none}.disc b{color:var(--gold-1);font:700 .8rem var(--disp);letter-spacing:.08em}
+.disc button{flex:none;min-height:32px;padding:0 12px;font:700 .68rem var(--disp);letter-spacing:.14em;text-transform:uppercase;color:#1a1230;border:0;cursor:pointer;clip-path:var(--clip);--cut:8px;background:linear-gradient(180deg,#f6dc8c,#c79a3c)}
+.disc button.no{color:var(--gold-0);background:rgba(13,20,64,.9);box-shadow:inset 0 0 0 1px rgba(217,180,90,.55)}
+.disc .err{color:#ff9b9b}.disc .short{display:none}
+footer button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted}
+@media (max-width:760px){.disc{font-size:.8rem;gap:8px;padding:6px 10px}.disc .long,.disc b{display:none}.disc .short{display:inline}}
 @media (max-width:900px){.fighter{max-width:100%;height:64vh;opacity:.2}.fighter.l{display:none}.wall{--tw:max(116px,13vmax)}}
 </style></head>
 <body><div class="bg" id="bg" aria-hidden="true"><div class="wall" id="wall"></div><div class="shade"></div></div>
+<div class="disc" id="disc" hidden role="region" aria-label="Game disc"><span><b>Have the game?</b> <span class="long" id="disctxt">Load your Dissidia 012 ISO to see the real character art. It is read in this browser only, never uploaded.</span><span class="short">Load your ISO for the real art</span></span>
+<button type="button" id="discload">Load your disc</button><button type="button" class="no" id="discno">Not now</button><input type="file" id="discfile" accept=".iso,application/x-iso9660-image" hidden></div>
 <main>
 <svg class="crystal" viewBox="0 0 64 96" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff4cf"/><stop offset="1" stop-color="#a47c2c"/></linearGradient></defs>
 <path d="M32 2 52 30 32 94 12 30z" fill="url(#g)"/><path d="M32 2 52 30H12z" fill="#fff" opacity=".55"/><path d="M32 94 12 30h20z" fill="#000" opacity=".22"/><path d="M32 2 20 30 32 94" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width=".8"/></svg>
@@ -86,26 +99,60 @@ mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98
 <a class="btn" href="https://schindlershadow.com">schindlershadow.com</a>
 </nav>
 <ul class="feat"><li>Native performance, high frame rates</li><li>Online ad-hoc battles and tag teams</li><li>Watch any online match live in your browser</li></ul>
-<footer>Fan project, not affiliated with Square Enix · Art: <a href="https://github.com/Niosa/D012FFRT">D012FFRT</a> by Niosai and contributors, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> · <a href="/watch/audio/CREDITS.txt">Credits</a></footer>
+<footer><span id="plain">Fan project, not affiliated with Square Enix. Final Fantasy and Dissidia are trademarks of their owners.</span><span id="credit" hidden>Fan project, not affiliated with Square Enix · Art: <a href="https://github.com/Niosa/D012FFRT">D012FFRT</a> by Niosai and contributors, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> · <a href="/watch/audio/CREDITS.txt">Credits</a> · <button type="button" id="discforget">Forget disc</button></span></footer>
 </main>
 <script>
-// the background pictures (same packs and pinned commits as /watch); one that cannot be loaded removes itself
-(function(){var B='https://raw.githubusercontent.com/Niosa/D012FFRT/cc3a1b103c664affca1a0e25067601919cad5689/';
-function img(src,cls,gone){var i=document.createElement('img');i.alt='';i.className=cls||'';i.decoding='async';i.referrerPolicy='no-referrer';i.onerror=function(){(gone||i).remove()};i.src=B+src;return i}
-var logos='1 2 3 4 5 6 7 8 9 x 11 12 13 012'.split(' '),wall=document.getElementById('wall');
+// The background has two looks. With the viewer's own game disc (checked here, or loaded once in /watch): the game's character portraits and series logos, from the
+// D012FFRT pack on GitHub (same pinned commit as /watch), credited in the footer. Without it: ORIGINAL art only, the /watch stand-in figures (fighters/<id>.webp,
+// rendered by spectator/web/tools/home_figures) on a wall of crystal shards. The disc never leaves the browser: only its game id (UMD_DATA.BIN) is read.
+(function(){var B='https://raw.githubusercontent.com/Niosa/D012FFRT/cc3a1b103c664affca1a0e25067601919cad5689/',KEY='dissidia-home-disc',HIDE='dissidia-home-disc-hide';
+var IDS={'ULUS-10566':1,'ULES-01505':1,'NPJH-50377':1};
+function ls(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function hasDisc(){var h=ls(KEY);return h!=='off'&&!!(h||ls('dissidia-disc'))}   // 'off': forgotten here (a disc saved by /watch stays saved there)
+function img(src,cls){var i=document.createElement('img');i.alt='';i.className=cls||'';i.decoding='async';i.referrerPolicy='no-referrer';i.onerror=function(){i.remove()};i.src=src;return i}
+// crystal shards for the no-disc wall: three tile designs in the page's gold, drawn in SVG
+function svg(b){return 'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 352 200"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff4cf"/><stop offset="1" stop-color="#a47c2c"/></linearGradient></defs><g fill="url(#g)" stroke="#fff4cf" stroke-width="2" stroke-linejoin="round">'+b+'</g></svg>')}
+var C=function(x,y,h,w){return '<path d="M'+x+' '+(y-h)+' '+(x+w)+' '+(y-h*.55)+' '+x+' '+y+' '+(x-w)+' '+(y-h*.55)+'z"/><path d="M'+x+' '+(y-h)+' '+(x+w)+' '+(y-h*.55)+'H'+(x-w)+'z" fill="#fff" fill-opacity=".45"/>'};
+var SH=[svg(C(176,180,160,34)),svg(C(140,182,120,24)+C(200,176,156,32)+C(246,184,92,19)),
+svg('<path d="M176 14 192 84 262 100 192 116 176 186 160 116 90 100 160 84z"/><path d="M96 30l5 18 18 5-18 5-5 18-5-18-18-5 18-5zM258 136l4 14 14 4-14 4-4 14-4-14-14-4 14-4z" fill="#fff4cf"/>')];
+var logos='1 2 3 4 5 6 7 8 9 x 11 12 13 012'.split(' '),wall=document.getElementById('wall'),bg=document.getElementById('bg'),disc=false,per=0;
+function tile(r,k){return disc?img(B+'logos/ff'+logos[(r*5+(k%per)*3)%logos.length]+'logo.png'):img(SH[(r*2+(k%per))%SH.length],'sh')}
 // enough rows to reach past the bottom of the tilted wall, each run wider than the wall; rebuilt only when the screen outgrows it
-var per=0;
 function row(r){var el=document.createElement('div');el.className='row';
-for(var k=0;k<per*2;k++){var t=document.createElement('div');t.className='tile';var i=img('logos/ff'+logos[(r*5+(k%per)*3)%logos.length]+'logo.png');i.onerror=function(){this.remove()};t.appendChild(i);el.appendChild(t)}
+for(var k=0;k<per*2;k++){var t=document.createElement('div');t.className='tile';t.appendChild(tile(r,k));el.appendChild(t)}
 wall.appendChild(el);
 var run=el.offsetWidth/2;el.style.animationDuration=Math.round(run/14)+'s';el.style.animationDelay=-((r*37)%101)+'s'}   // 14 px a second
 function fill(){var probe=wall.querySelector('.tile'),w=probe?probe.offsetWidth*1.1:0;
 if(per&&per*w<wall.offsetWidth){wall.textContent='';per=0}
 if(!per){per=1;row(0);w=wall.querySelector('.tile').offsetWidth*1.1;wall.textContent='';per=Math.ceil(wall.offsetWidth/w)+1}
 for(var r=wall.children.length;r<60&&wall.offsetHeight<innerHeight+.24*Math.max(innerWidth,innerHeight)+.1*wall.offsetWidth;r++)row(r)}
-fill();addEventListener('resize',fill);
-var f='warrioroflight/wolmenuport.png garland/garlandmenuport.png firion/firionmenuport.png emperor/emperormenuport.png onionknight/oknightmenuport.png cloudofdarkness/codmenuport.png cecil/cecilmenuport.png golbez/golbezmenuport.png bartz/bartzmenuport.png exdeath/exdeathmenuport.png terra/terramenuport.png kefka/kefkamenuport.png cloud/cloudmenuport.png sephiroth/sephmenuport.png squall/squallmenu1.png ultimecia/ultimeciamenuport.png zidane/zidanemenuport.png kuja/kujamenuport.png tidus/tidusmenuport.png jecht/jechtmenuport.png shantotto/shantottomenuport.png gabranth/gabranthmenuport.png kain/kainmenuport.png gilgamesh/gilgameshmenuport.png tifa/tifamenuport.png laguna/lagunamenuport.png yuna/yunamenuport.png prishe/prishemenuport.png vaan/vaanmenuport.png lightning/lightningmenuport.png'.split(' ');
-['r','l'].forEach(function(side){document.getElementById('bg').appendChild(img('characters/'+f.splice(Math.floor(Math.random()*f.length),1)[0],'fighter '+side))})})();
+var ports='warrioroflight/wolmenuport.png garland/garlandmenuport.png firion/firionmenuport.png emperor/emperormenuport.png onionknight/oknightmenuport.png cloudofdarkness/codmenuport.png cecil/cecilmenuport.png golbez/golbezmenuport.png bartz/bartzmenuport.png exdeath/exdeathmenuport.png terra/terramenuport.png kefka/kefkamenuport.png cloud/cloudmenuport.png sephiroth/sephmenuport.png squall/squallmenu1.png ultimecia/ultimeciamenuport.png zidane/zidanemenuport.png kuja/kujamenuport.png tidus/tidusmenuport.png jecht/jechtmenuport.png shantotto/shantottomenuport.png gabranth/gabranthmenuport.png kain/kainmenuport.png gilgamesh/gilgameshmenuport.png tifa/tifamenuport.png laguna/lagunamenuport.png yuna/yunamenuport.png prishe/prishemenuport.png vaan/vaanmenuport.png lightning/lightningmenuport.png'.split(' ');
+var stand='1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 24 25 26 27 28 29 30 31 32 33'.split(' ');
+function look(){disc=hasDisc();document.body.classList.toggle('nodisc',!disc);
+document.getElementById('plain').hidden=disc;document.getElementById('credit').hidden=!disc;
+document.getElementById('disc').hidden=disc||!!(function(){try{return sessionStorage.getItem(HIDE)}catch(e){return null}})();
+wall.textContent='';per=0;fill();
+[].slice.call(bg.querySelectorAll('.fighter')).forEach(function(e){e.remove()});
+var f=(disc?ports:stand).slice();
+['r','l'].forEach(function(side){var p=f.splice(Math.floor(Math.random()*f.length),1)[0];bg.appendChild(img(disc?B+'characters/'+p:'fighters/'+p+'.webp','fighter '+side))})}
+look();addEventListener('resize',fill);
+// the disc: only the game id in UMD_DATA.BIN (root directory of the ISO 9660 image) is read, with Blob.slice
+function rd(file,off,len){return file.slice(off,off+len).arrayBuffer().then(function(b){return new DataView(b)})}
+function gameId(file){return rd(file,0x8000,2048).then(function(v){
+if(String.fromCharCode(v.getUint8(1),v.getUint8(2),v.getUint8(3),v.getUint8(4),v.getUint8(5))!=='CD001')throw 0;
+var lba=v.getUint32(156+2,true),len=v.getUint32(156+10,true);return rd(file,lba*2048,Math.min(len,65536))}).then(function(v){
+for(var i=0;i<v.byteLength;){var L=v.getUint8(i);if(!L){i=(Math.floor(i/2048)+1)*2048;continue}
+var n='';for(var j=0;j<v.getUint8(i+32);j++)n+=String.fromCharCode(v.getUint8(i+33+j));
+if(n.indexOf('UMD_DATA.BIN')===0)return rd(file,v.getUint32(i+2,true)*2048,10).then(function(d){var s='';for(var j=0;j<10;j++)s+=String.fromCharCode(d.getUint8(j));return s});
+i+=L}throw 0})}
+var fi=document.getElementById('discfile'),txt=document.getElementById('disctxt');
+document.getElementById('discload').onclick=function(){fi.click()};
+document.getElementById('discno').onclick=function(){try{sessionStorage.setItem(HIDE,'1')}catch(e){}document.getElementById('disc').hidden=true};
+fi.onchange=function(){var file=fi.files[0];fi.value='';if(!file)return;
+gameId(file).then(function(id){if(!IDS[id])throw 0;try{localStorage.setItem(KEY,JSON.stringify({id:id,name:file.name}))}catch(e){}look()}).catch(function(){
+txt.innerHTML='<span class="err">That file is not a Dissidia 012 disc image.</span> Pick the ISO of your own copy (USA, Europe or Japan).'})};
+document.getElementById('discforget').onclick=function(){try{localStorage.setItem(KEY,'off');sessionStorage.removeItem(HIDE)}catch(e){}look()};
+})();
 // optional live counter: silently stays hidden when the spectator server does not answer
 (function(){var el=document.getElementById('live'),tx=document.getElementById('livetxt');
 function tick(){fetch('/watch/api/live',{cache:'no-store'}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(j){
