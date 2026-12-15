@@ -188,3 +188,15 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   barrier (state 9) and the start stay retail's for now.
   ownsess1 (mp_menus ffa --n 3 --tag): host has every guest row on frame 12, done on frame 23; guests done on frame 12; party table crc 202C27AA on
   all three; [TTLOCK] start, NETSYNC 0. Check `mp_ffa_own_session`: PASS.
+  Opt-out run (ownsess1_old, OWNSESSION_OLD=1): FAIL as it should. The FFA set (cpu_damage, group_picks, concurrent_picks, own_tagin, dup_pick,
+  stage_row, onlook, mp_own_start) with the own exchange: 8 / 8 PASS (ffaset_own1).
+- 15 Dec, phase 1 step 2: the ready barrier (net state 9) on our channel, for a session whose setup exchange was ours (same opt-out). Retail:
+  FUN_08907300(root, seconds) starts it (magic 0x12345, timer +0x168C, PTP channel 2: guests send the magic, the host answers with a 64-byte table);
+  FUN_08908628 ticks it; all ready -> owner +0x34, else event 4, timer out -> event 3, state 6. Ours (side channel 7): the start hook sets retail's
+  fields and state 9 without the PTP ops; the tick keeps retail's link check (FUN_08907C0C, lost link -> event 5), sends 'RY' to every peer every
+  5 frames, answers 'RY' with 'RA', and finishes once every peer has sent either (owner +0x34, state 6); retail's timer and event 3 stay. For 2 s
+  after its barrier a machine still answers 'RY' from the net tick (FUN_08907F14), so a peer that lost its packets is not left waiting.
+  (EBOOT-internal calls like FUN_0890E794 -> FUN_08907F14 go through RECOMP_LOOKUP, so these hooks see them.)
+  ownsess2: every copy done in 1-2 frames, [TTLOCK] start, NETSYNC 0; `mp_ffa_own_session` (now also asserts the barrier): PASS.
+  Left on retail's PTP in an FFA online battle: the connect handshake and the link check. Next: a second match in the harness (the post-battle
+  barrier re-run, FUN_08AB4930) and the check's "two matches" from the plan.

@@ -12,6 +12,7 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <string>
 #include <cstdint>
@@ -23,7 +24,7 @@
 #include <vector>
 
 namespace {
-constexpr uint16_t CH_OWNREC = 6;
+constexpr uint16_t CH_OWNREC = 6, CH_OWNBAR = 7;
 constexpr uint32_t kPartyTablePtr = 0x089D7F38u, kRowOff = 0x70Cu, kPartySz = 0x6A68u, kRowSz = 0x1548u, kChunk = 960u;
 constexpr uint32_t kChunks = (kRowSz + kChunk - 1) / kChunk;
 using Mac = std::array<uint8_t, 6>;
@@ -163,6 +164,18 @@ static bool ownx_packet(const uint8_t src[6], const uint8_t* buf, int n) {
     return false;
 }
 
+static void w32(uint32_t a, uint32_t v) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &v, 4); }
+// The net object's owner (root + 0x1660) vtable slot `slot` (its this-adjust at slot - 4), as retail calls it; arg >= 0 = a second argument.
+static void owner_call(uint8_t* rd, recomp_context* ctx, uint32_t root, uint32_t slot, int arg) {
+    const uint32_t own = r32(root + 0x1660); if (!okp(own)) return;
+    const uint32_t vt = r32(own), fn = r32(vt + slot); int16_t adj; std::memcpy(&adj, g_ram + ((vt + slot - 4) & 0x07FFFFFFu), 2);
+    FuncPtr f = psp_dispatch_probe_lookup(fn);
+    if (!f) { std::fprintf(stderr, "[OWNSESSION] owner +0x%X %08X not found\n", slot, fn); return; }
+    const recomp_context saved = *ctx;
+    ctx->r[4] = static_cast<int32_t>(own + static_cast<uint32_t>(static_cast<int32_t>(adj))); ctx->r[5] = arg; ctx->r[29] = static_cast<int32_t>(saved.r[29] - 256);
+    f(rd, ctx); *ctx = saved;
+}
+
 // One frame of our state 8 (root = the battle net object *0x089D8364). Returns false when retail's exchange should run instead.
 static bool ownx_tick(uint8_t* rd, recomp_context* ctx, uint32_t root) {
     g_ram = rd;
@@ -207,19 +220,32 @@ static bool ownx_tick(uint8_t* rd, recomp_context* ctx, uint32_t root) {
     }
     // done: retail's end of state 8 (FUN_089080C0): the owner's "setup received" (vtable +0x2C), then state 6
     g_x.done = true;
-    const uint32_t own = r32(root + 0x1660);
-    if (okp(own)) {
-        const uint32_t vt = r32(own), fn = r32(vt + 0x2C); int16_t adj; std::memcpy(&adj, g_ram + ((vt + 0x28) & 0x07FFFFFFu), 2);
-        if (FuncPtr f = psp_dispatch_probe_lookup(fn)) {
-            const recomp_context saved = *ctx;
-            ctx->r[4] = static_cast<int32_t>(own + static_cast<uint32_t>(static_cast<int32_t>(adj))); ctx->r[29] = static_cast<int32_t>(saved.r[29] - 256);
-            f(rd, ctx); *ctx = saved;
-        } else std::fprintf(stderr, "[OWNSESSION] owner +0x2C %08X not found\n", fn);
-    }
-    std::memcpy(g_ram + ((root + 0x1658) & 0x07FFFFFFu), "\x06\0\0\0", 4);
+    owner_call(rd, ctx, root, 0x2C, -1);
+    w32(root + 0x1658, 6);
     std::fprintf(stderr, "[OWNSESSION] setup exchange done in %u frame(s): party table crc %08X, net state 6\n", g_x.frames, crc32(table(), kTableSz));
     g_rx.clear(); g_mine.clear();
     return true;
+}
+
+// ---- Phase 1 step 2: the ready barrier (net state 9) on our channel, for a session whose setup exchange was ours ----
+// Retail: FUN_08907300(root, seconds) starts it (magic 0x12345, timer +0x168C, guests send the magic to the host over PTP channel 2, the host answers
+// with a 64-byte table), FUN_08908628 ticks it; all ready -> owner +0x34, else event 4; timer out -> event 3; every end sets state 6.
+// Ours: every machine at the barrier sends 'RY' to every peer every 5 frames; 'RY' is answered with 'RA'; a peer that sent either is ready. Done when
+// every peer is. A machine keeps answering for 2 s after it is through (the net tick FUN_08907F14), so a peer that missed its 'RY' still gets an 'RA'.
+namespace {
+struct Barrier { bool on = false; uint32_t root = 0, frames = 0, n = 0; std::set<Mac> ready; int64_t linger_until = 0; };
+Barrier g_b;
+int64_t now_ms() { return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
+}
+static bool barrier_own(uint32_t root) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OWNSESSION_OLD") != nullptr; return !old && g_x.done && g_x.root == root; }
+static void barrier_packets() {
+    uint8_t src[6], buf[16]; int n;
+    while ((n = psp_adhoc_side_recv(CH_OWNBAR, src, buf, sizeof buf)) >= 0) {
+        if (n < 2 || buf[0] != 'R' || (buf[1] != 'Y' && buf[1] != 'A')) continue;
+        Mac m; std::memcpy(m.data(), src, 6);
+        if (g_b.on && g_b.ready.insert(m).second) std::fprintf(stderr, "[OWNSESSION] barrier: %s is ready ('R%c')\n", mac_str(src).c_str(), buf[1]);
+        if (buf[1] == 'Y' && (g_b.on || now_ms() < g_b.linger_until)) { const uint8_t a[2] = {'R', 'A'}; psp_adhoc_side_send(src, CH_OWNBAR, a, 2); }
+    }
 }
 
 // Install (from tagteam_menu.cpp): the record builder hook (spike 0.3) and our state 8.
@@ -232,6 +258,47 @@ void dissidia_own_session_install(uint8_t* rdram) {
             if (!ownx_tick(rd, ctx, root)) { if (g_x.root == root) g_x = Xchg{}; o8(rd, ctx); }
         }); }
     } else std::fprintf(stderr, "[OWNSESSION] FUN_089080C0 not found: retail's setup exchange stays\n");
+    static FuncPtr ob0 = psp_dispatch_probe_lookup(0x08907300u), ob1 = psp_dispatch_probe_lookup(0x08908628u), otk = psp_dispatch_probe_lookup(0x08907F14u), olive = psp_dispatch_probe_lookup(0x08907C0Cu);
+    if (ob0 && ob1 && otk && olive) {
+        static bool done = false;
+        if (!done) { done = true;
+            psp_dispatch_register(0x08907300u, [](uint8_t* rd, recomp_context* ctx) {   // barrier start
+                g_ram = rd; const uint32_t root = static_cast<uint32_t>(ctx->r[4]);
+                if (!barrier_own(root)) { ob0(rd, ctx); return; }
+                float k; std::memcpy(&k, g_ram + (0x089C9F54u & 0x07FFFFFFu), 4); const float t = static_cast<float>(static_cast<int32_t>(ctx->r[5])) * k;
+                w32(root + 0x1690, 0x12345u); std::memcpy(g_ram + ((root + 0x168C) & 0x07FFFFFFu), &t, 4); std::memset(g_ram + ((root + 0x1694) & 0x07FFFFFFu), 0, 0x40);
+                w32(root + 0x16D4, 0); w32(root + 0x1658, 9);
+                const uint32_t n = g_b.n + 1; g_b = Barrier{}; g_b.on = true; g_b.root = root; g_b.n = n;
+                std::fprintf(stderr, "[OWNSESSION] ready barrier %u on our channel (retail's state 9 skipped), timer %.0f\n", n, t);
+            });
+            psp_dispatch_register(0x08908628u, [](uint8_t* rd, recomp_context* ctx) {   // barrier tick
+                g_ram = rd; const uint32_t root = static_cast<uint32_t>(ctx->r[4]);
+                if (!g_b.on || g_b.root != root) { ob1(rd, ctx); return; }
+                { const recomp_context saved = *ctx; ctx->r[29] = static_cast<int32_t>(saved.r[29] - 256); olive(rd, ctx); *ctx = saved; }   // retail's link check (lost -> event 5)
+                if (r32(root + 0x1658) != 9) { g_b.on = false; return; }
+                barrier_packets();
+                uint8_t macs[16][6]; const int k = std::min(16, psp_adhoc_group_macs(macs, nullptr, 16)); int have = 0;
+                for (int i = 0; i < k; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); if (g_b.ready.count(m)) have++; if ((g_b.frames % 5) == 0) { const uint8_t y[2] = {'R', 'Y'}; psp_adhoc_side_send(macs[i], CH_OWNBAR, y, 2); } }
+                g_b.frames++;
+                if (have >= k) {
+                    g_b.on = false; g_b.linger_until = now_ms() + 2000;
+                    owner_call(rd, ctx, root, 0x34, -1); w32(root + 0x1658, 6);
+                    std::fprintf(stderr, "[OWNSESSION] ready barrier %u done in %u frame(s): %d peer(s) ready, net state 6\n", g_b.n, g_b.frames, k);
+                    return;
+                }
+                float t; std::memcpy(&t, g_ram + ((root + 0x168C) & 0x07FFFFFFu), 4);
+                if (t > 0.0f) {
+                    float d; std::memcpy(&d, g_ram + ((r32(0x089D69E0u) + 0x18) & 0x07FFFFFFu), 4); t -= d; std::memcpy(g_ram + ((root + 0x168C) & 0x07FFFFFFu), &t, 4);
+                    if (t <= 0.0f) { g_b.on = false; owner_call(rd, ctx, root, 0x1C, 3); w32(root + 0x1658, 6); std::fprintf(stderr, "[OWNSESSION] ready barrier %u timed out: %d of %d peer(s) ready\n", g_b.n, have, k); return; }
+                }
+                if ((g_b.frames % 300) == 0) std::fprintf(stderr, "[OWNSESSION] ready barrier %u still waiting (frame %u): %d of %d peer(s) ready\n", g_b.n, g_b.frames, have, k);
+            });
+            psp_dispatch_register(0x08907F14u, [](uint8_t* rd, recomp_context* ctx) {   // the net tick: answer late 'RY's after our barrier
+                otk(rd, ctx); g_ram = rd;
+                if (!g_b.on && g_b.linger_until && now_ms() < g_b.linger_until) barrier_packets();
+            });
+        }
+    } else std::fprintf(stderr, "[OWNSESSION] barrier functions not found: retail's ready barrier stays\n");
     if (!std::getenv("PSPRECOMP_TEST_OWNREC")) return;
     // FUN_08AB78E8 calls FUN_088F6D80 (which calls FUN_088F6A58 and adds two fields) or FUN_088F6A58 alone, by a session flag: both are hooked
     static FuncPtr o = psp_dispatch_probe_lookup(0x088F6D80u), o2 = psp_dispatch_probe_lookup(0x088F6A58u);

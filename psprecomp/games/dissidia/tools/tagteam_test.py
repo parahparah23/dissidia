@@ -983,6 +983,9 @@ def check_mp_ffa_own_session(a, out):
         v.note('copy %s: %s' % (side, done[-1] if done else 'no own exchange'))
         v.check(bool(done), 'copy %s: the setup exchange ran on our channel' % side)
         if done: crcs.append(done[-1])
+        bar = [l for l in lines if re.search(r'\[OWNSESSION\] ready barrier \d+ done', l)]
+        v.check(bool(bar), 'copy %s: the ready barrier ran on our channel (step 2)' % side)
+        v.check(not any('ready barrier' in l and 'timed out' in l for l in lines), 'copy %s: no barrier timeout' % side)
         v.check(any('[TTLOCK] start' in l for l in lines), 'copy %s: [TTLOCK] start' % side)
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
         v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
