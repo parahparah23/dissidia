@@ -20,6 +20,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileReader;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URLConnection;
 import java.net.URL;
@@ -127,10 +128,39 @@ public class UpdateCheckService extends JobService {
         return 0;
     }
 
+    /** The fingerprint the setup app would build with now, read from its APK payload (correct right after an app update, before the payload is unpacked). */
+    static String apkFingerprint(Context ctx) {
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(new File(ctx.getApplicationInfo().nativeLibraryDir, "libpayload.so"))) {
+            java.util.zip.ZipEntry e = z.getEntry("android/build_fingerprint.txt");
+            if (e == null) return "";
+            BufferedReader r = new BufferedReader(new InputStreamReader(z.getInputStream(e), "UTF-8"));
+            String l = r.readLine();
+            return l == null ? "" : l.trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** No network: the setup app is newer than the built game (it was updated, the game was not). */
+    static void checkGame(Context ctx) {
+        File files = ctx.getFilesDir();
+        File ini = new File(files, "install.ini");
+        if ("0".equals(iniValue(ini, "check_updates"))) return;
+        String built = iniValue(ini, "built_fp");
+        String now = apkFingerprint(ctx);
+        if (now.isEmpty()) now = installedFingerprint(files);
+        if (built.isEmpty() || now.isEmpty() || now.equals(built)) return;
+        String key = "game:" + now;
+        SharedPreferences sp = ctx.getSharedPreferences("updates", Context.MODE_PRIVATE);
+        if (key.equals(sp.getString("notified", ""))) return;
+        if (notify(ctx, "Game update available", "Tap to update (no disc needed)")) sp.edit().putString("notified", key).apply();
+    }
+
     static void check(Context ctx) throws Exception {
         File files = ctx.getFilesDir();
         File ini = new File(files, "install.ini");
         if ("0".equals(iniValue(ini, "check_updates"))) return;   // the player turned update checks off
+        checkGame(ctx);   // works offline too
         String url = MANIFEST;
         String over = readLine(new File(files, "manifest_url.txt"));   // the debug switch the app has too
         if (!over.isEmpty()) url = over;
@@ -161,15 +191,15 @@ public class UpdateCheckService extends JobService {
         String key = null, title = null, text = null;
         if (cmpVersion(latest, have) > 0) {
             key = "app:" + latest;
-            title = "Setup app update available";
-            text = "Version " + latest + " is available (you have " + have + ")."
-                    + (!built.isEmpty() && !newFp.isEmpty() && !newFp.equals(built) ? " The game needs updating afterwards too (no disc needed)." : "");
+            title = "Update available: v" + latest;
+            text = "Tap to update" + (!built.isEmpty() && !newFp.isEmpty() && !newFp.equals(built) ? ", then update the game" : "");
         } else {
-            String now = installedFingerprint(files);
+            String now = apkFingerprint(ctx);
+            if (now.isEmpty()) now = installedFingerprint(files);
             if (!built.isEmpty() && !now.isEmpty() && !now.equals(built)) {
                 key = "game:" + now;
                 title = "Game update available";
-                text = "Open Dissidia Recomp Setup and choose Update the game (no disc needed).";
+                text = "Tap to update (no disc needed)";
             }
         }
         if (key == null) return;
@@ -189,7 +219,7 @@ public class UpdateCheckService extends JobService {
         PendingIntent pi = PendingIntent.getActivity(ctx, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(ctx, CHANNEL) : new Notification.Builder(ctx);
         b.setSmallIcon(ctx.getResources().getIdentifier("ic_stat_crystal", "drawable", ctx.getPackageName())).setContentTitle(title).setContentText(text)
-                .setStyle(new Notification.BigTextStyle().bigText(text)).setContentIntent(pi).setAutoCancel(true);
+                .setContentIntent(pi).setAutoCancel(true);
         nm.notify(JOB_ID, b.build());
         return true;
     }
