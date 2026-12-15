@@ -1,3 +1,4 @@
+import { analyticsOff, setAnalyticsOff } from '../analytics.js';
 import { h, $, icon, logoSvg } from './dom.js';
 import { settings, set } from '../settings.js';
 import { readReplayFile } from '../protocol.js';
@@ -79,6 +80,9 @@ export function buildShell(root, { onReplayFile }) {
       h('label', { class: 'field' }, h('span', null, 'Live delay'), sel('delay', [['0.25', '0.25 s (lowest)'], ['0.4', '0.4 s'], ['0.8', '0.8 s (smoothest)']])),
       notifyState() === 'default' ? h('button', { class: 'btn small', type: 'button', id: 'notify-me', onclick: async (e) => { await askNotify(); e.target.remove(); } }, 'Notify me when a match starts') : null,
       forget,
+      h('label', { class: 'field', title: 'Anonymous counts of which pages are opened and how fast they load: no cookies, no names, no address stored. Off when your browser asks sites not to track you.' },
+        h('span', null, 'Usage statistics'), (() => { const c = h('select', { 'aria-label': 'analytics' }, h('option', { value: 'on' }, 'Share anonymous counts'), h('option', { value: 'off' }, 'Off'));
+          c.value = analyticsOff() ? 'off' : 'on'; c.addEventListener('change', () => setAnalyticsOff(c.value === 'off')); return c; })()),
       isoSupported() ? null : h('small', { style: { color: 'var(--dim)' } }, 'Your browser reads the ISO through a file input.')));
   gear.querySelector('select[aria-label=delay]').addEventListener('change', (e) => set({ delay: +e.target.value }));
   const gearBtn = h('button', { class: 'btn small', type: 'button', 'aria-expanded': 'false', 'aria-label': 'Settings' }, h('span', { html: icon.gear }), h('span', { class: 'lbl' }, 'Settings'));

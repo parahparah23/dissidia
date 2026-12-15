@@ -1,4 +1,4 @@
-// "No disc loaded" banner: shown after the restore attempt, hidden by Not now (session) / Don't show again (localStorage) / a loaded disc; opens the ISO popup. Screenshots desktop + phone.
+// "No disc loaded" banner: shown after the restore attempt, hidden by Not now (session) / an older Don't show again (localStorage) / a loaded disc; opens the ISO popup. Screenshots desktop + phone.
 import { start, page, shot } from './lib2.mjs';
 const env = await start(); let fail = 0;
 const ok = (c, m) => { if (!c) { fail++; console.log('FAIL', m); } else console.log('ok', m); };
@@ -15,9 +15,10 @@ try {
   await q.goto(env.url + '#/history'); await q.waitForSelector('#iso-banner:not([hidden])'); await q.waitForSelector('.hrow');
   const box = await q.$eval('#iso-banner', (e) => { const r = e.getBoundingClientRect(); return [r.height, e.scrollWidth <= e.clientWidth]; });
   ok(box[0] < 60, 'compact on phones (' + box[0] + ' px)'); await shot(q, 's7_banner_phone');
-  await q.check('#iso-banner-never'); await q.click('#iso-banner-no');
+  // (15 Dec: the banner matches the homepage's, without "Don't show again"; the choice an older version stored is still honoured)
+  await q.evaluate(() => localStorage.setItem('dissidia-isobanner-never', '1'));
   await q.reload(); await q.waitForFunction(() => window.__spectator.isoState.restored);
-  ok(await q.$eval('#iso-banner', (e) => e.hidden) && await q.evaluate(() => localStorage.getItem('dissidia-isobanner-never') === '1'), "Don't show again persists in localStorage");
+  ok(await q.$eval('#iso-banner', (e) => e.hidden), "an older Don't show again (localStorage) is still honoured");
   await q.evaluate(() => { localStorage.removeItem('dissidia-isobanner-never'); sessionStorage.clear(); });
   await q.reload(); await q.waitForSelector('#iso-banner:not([hidden])');
   await q.evaluate(() => { const s = window.__spectator.isoState; s.ready = true; s.emit(); });

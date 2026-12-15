@@ -16,6 +16,7 @@ import { wantPerf, startPerfHud } from './perfhud.js';
 import { discKnown } from './art.js';
 import { loadCachedMenuArt, buildMenuArt, clearMenuArt, menuArtReady, menuArtCurrent, onMenuArt } from './menuart.js';
 import { isoGet } from './iso/isofs.js';
+import { pageView, timing } from './analytics.js';
 
 // back from Discord's sign-in (#access_token=...): link the account, then show My matches
 if (/^#access_token=|^#error=/.test(location.hash)) { const frag = location.hash; history.replaceState(null, '', location.pathname + location.search + '#/me'); finishDiscordLink(frag).then((res) => { location.hash = '#/me?discord=' + res; }); }
@@ -26,7 +27,11 @@ const { main, mark } = buildShell(document.getElementById('app'), {
 });
 // test hook only: lets the Playwright suite hand an ISO File to the viewer (nothing is bundled or committed)
 window.__spectator = { useIsoFile, alerts, isoState, persist, keepCopy, restoreIso };
-startFeed(); restoreIso();
+startFeed();
+// the saved disc is opened once the first page is up (it can take a moment: a handle's permission, or ~300 MB of saved data), not before it
+let restoring = null;
+const restoreLater = () => { if (restoring) return; restoring = restoreIso().then(() => timing('disc', { via: isoState.ready ? isoState.via || 'file' : 'none' })); };
+setTimeout(restoreLater, 3000);   // (a page that fails to render must not keep the disc away)
 if (wantPerf()) startPerfHud(); addEventListener('hashchange', () => { if (wantPerf()) startPerfHud(); });
 
 const routes = [
@@ -37,6 +42,7 @@ const routes = [
   [/^#\/players(?:\?(.*))?$/, (m, r) => playersPage(r, new URLSearchParams(m[1] || ''))],
   [/^#\/player\/(.+)$/, (m, r) => playerPage(r, decodeURIComponent(m[1]))],
   [/^#\/me(?:\?(.*))?$/, (m, r) => mePage(r, new URLSearchParams(m[1] || ''))],
+  [/^#\/stats(?:\?(.*))?$/, (m, r) => import('./ui/stats.js').then((x) => x.statsPage(r, new URLSearchParams(m[1] || '')))],
   [/^#\/file$/, (m, r) => import('./ui/match.js').then((x) => x.filePage(r))],
   [/^#\/debug(?:\/([a-z]+))?(?:\?(.*))?$/, (m, r) => import('./debug/index.js').then((x) => x.debugPage(r, m[1], new URLSearchParams(m[2] || '')))],
 ];
@@ -50,6 +56,8 @@ async function route() {
     const m = re.exec(hash); if (!m) continue;
     const d = await fn(m, main); if (my !== token) { if (d) d(); return; } dispose = d || null;
     if (!/^#\/(live|file)/.test(hash)) document.title = 'Dissidia 012 Spectator';
+    pageView(hash, { disc: isoState.ready ? isoState.via || 'file' : '' });
+    (window.requestIdleCallback || setTimeout)(restoreLater);
     return;
   }
   main.append('Not found.');

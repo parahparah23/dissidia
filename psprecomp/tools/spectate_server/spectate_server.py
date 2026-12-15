@@ -16,6 +16,7 @@ import ranking as R
 import ranknotify as RN
 import identity as ID
 from store import Store, unpack_records
+from analytics import Analytics
 
 log = logging.getLogger("spectate")
 TICK = 1 / 30
@@ -442,6 +443,9 @@ class Server:
     def __init__(self, cfg):
         self.cfg = cfg
         self.store = Store(os.path.expanduser(cfg["db_path"]))
+        # anonymous page counts and load timings (analytics.py): a separate file next to the database
+        self.analytics = Analytics(os.path.join(os.path.dirname(os.path.expanduser(cfg["db_path"])), "analytics.db")) if cfg.get("analytics", True) else None
+        self.beacon_buckets = {}
         self.live = {}
         self.alias = {}                      # match_id (int) -> Live
         self.ended_keys = {}                 # live key -> time it ended (so a refresh of a finished, unsaved match gets 410 instead of 404)
@@ -981,7 +985,7 @@ class Server:
     async def reply(self, w, code, body, ctype="application/json", extra=None, head=False, cors=True):
         if not isinstance(body, (bytes, bytearray)):
             body = json.dumps(body, separators=(",", ":")).encode()
-        reason = {200: "OK", 301: "Moved Permanently", 204: "No Content", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
+        reason = {200: "OK", 301: "Moved Permanently", 204: "No Content", 304: "Not Modified", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
                   413: "Payload Too Large", 429: "Too Many Requests", 503: "Service Unavailable"}.get(code, "OK")
         h = ["HTTP/1.1 %d %s" % (code, reason), "Content-Type: " + ctype, "Content-Length: %d" % len(body), "X-Content-Type-Options: nosniff"]
         if self.cfg["cors"] and cors:
@@ -1007,6 +1011,21 @@ class Server:
             await self.reply(w, 200, dict(self.m, live=len(self.live), viewers=len(self.viewers), uptime=int(time.time() - self.t0),
                                           **{"db_" + k: v for k, v in self.store.stats().items()}))
             return True
+        if path == "/api/beacon" and method == "POST":   # analytics.py: anonymous counts from the viewer and the homepage
+            b = self.beacon_buckets.get(ip)
+            if b is None:
+                if len(self.beacon_buckets) > 20000: self.beacon_buckets.clear()
+                b = self.beacon_buckets[ip] = Bucket(0.5, 30)
+            if self.analytics and b.take() and len(body) <= 16384 and hd.get("dnt") != "1" and hd.get("sec-gpc") != "1":
+                await loop.run_in_executor(None, self.analytics.record, body, ip, hd.get("user-agent", ""))
+            await self.reply(w, 204, b""); return True
+        if path == "/api/analytics" and method in ("GET", "HEAD"):   # the summary, for the admin key only (#/stats in the viewer)
+            ak = self.cfg["admin_key"]
+            if not ak or not hmac.compare_digest(hd.get("authorization", ""), "Bearer " + ak) or not self.analytics:
+                await self.reply(w, 401, {"error": "auth"}); return True
+            try: days = int(q.get("days", 30))
+            except ValueError: days = 30
+            await self.reply(w, 200, await loop.run_in_executor(None, self.analytics.summary, days), extra=["Cache-Control: no-store"], head=head); return True
         if path == "/api/live":
             await self.reply(w, 200, {"matches": self.live_headers(q.get("debug") == "1")}, head=head); return True
         if path.startswith("/api/live/") and len(path) > 10:
@@ -1095,7 +1114,7 @@ class Server:
         if path.startswith("/api/") or path.startswith("/ws/"):
             await self.reply(w, 404, {"error": "not_found"}); return True
         if method in ("GET", "HEAD"):
-            await self.serve_static(w, path, head)
+            await self.serve_static(w, path, head, hd)
             return True
         await self.reply(w, 405, {"error": "method"}); return True
 
@@ -1545,7 +1564,7 @@ class Server:
         t = calendar.timegm(time.strptime(v[:10], "%Y-%m-%d"))
         return t + 86400 if end else t
 
-    async def serve_static(self, w, path, head):
+    async def serve_static(self, w, path, head, hd=None):
         if not self.static:
             await self.reply(w, 404, {"error": "no_static"}); return
         rel = path.lstrip("/") or "index.html"
@@ -1559,12 +1578,22 @@ class Server:
             fp = os.path.join(self.static, "index.html")       # SPA fallback
             if not os.path.isfile(fp):
                 await self.reply(w, 404, {"error": "not_found"}); return
-        data = await asyncio.get_running_loop().run_in_executor(None, lambda: open(fp, "rb").read())
         ct = mimetypes.guess_type(fp)[0] or "application/octet-stream"
         if ct.startswith("text/") or ct in ("application/javascript", "application/json"): ct += "; charset=utf-8"
-        extra = ["Cache-Control: " + ("no-cache" if fp.endswith(".html") else "public, max-age=3600")]
+        # Caching (15 Dec): files Vite names by content (assets/<name>-<hash>.<ext>) never change: a year, immutable. The rest (index.html,
+        # models, stages, audio, homeart.js) carry a validator, so a browser whose copy is older than max-age gets a 304, not the file again.
+        st = os.stat(fp)
+        etag = '"%x-%x"' % (st.st_size, int(st.st_mtime))
+        hashed = rel.startswith("assets/") and re.search(r"-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$", rel) is not None
+        extra = ["Cache-Control: " + ("no-cache" if fp.endswith(".html") else "public, max-age=31536000, immutable" if hashed else "public, max-age=3600"),
+                 "ETag: " + etag, "Last-Modified: " + time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(st.st_mtime))]
         if fp.endswith(".html"):
             extra.append("Content-Security-Policy: " + PAGE_CSP)
+        hd = hd or {}
+        inm, ims = hd.get("if-none-match"), hd.get("if-modified-since")
+        if (inm and etag in [t.strip() for t in inm.split(",")]) or (not inm and ims == extra[2][len("Last-Modified: "):]):
+            await self.reply(w, 304, b"", ct, extra, head=True); return
+        data = await asyncio.get_running_loop().run_in_executor(None, lambda: open(fp, "rb").read())
         await self.reply(w, 200, data, ct, extra, head=head)
 
     # ------------------------------------------------------------ websockets

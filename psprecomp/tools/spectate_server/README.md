@@ -68,6 +68,18 @@ Names are only what the client sent (HELLO display_name / header player names; `
 only). Only the publisher id + token (needed for the tag check) are kept; matches link to publisher ids for "delete my matches".
 Retention: `keep_days` (90), `max_matches`, `max_db_mb` (oldest first, hourly or `purge`). In-progress matches are lost on a hard crash. On SIGTERM (restart/redeploy) live matches are *suspended* (table `suspended`) and reloaded as live matches at the next start: a publisher that keeps sending resumes the SAME match (no idle data for `idle_timeout_s` -> finished as usual). If a match was already stored as unfinished (no RESULT) and a match with the same key starts within `resume_window_s` (600) with ticks that continue, the new segment is appended to the stored match instead of creating another.
 
+## Site analytics and caching (15 Dec 2026)
+
+- `POST /api/beacon`: anonymous page counts and load timings from the viewer (`spectator/web/src/analytics.js`) and the homepage. Stored in
+  `analytics.db` next to the database (`analytics.py`): page kind (never a name or match id: anything unknown is `other`), referring host,
+  screen class, touch or not, disc state, timings (first byte, page shown, saved disc ready, first 3D figure). A visitor is
+  sha256(day salt + address + browser)[:16]; the salt is random per UTC day and the previous day's is deleted, so hashes can not be linked
+  across days. No address and no cookie are stored. DNT / Sec-GPC requests are dropped; 0.5 beacons/s per address (burst 30); rows older
+  than 400 days are deleted. `"analytics": false` in the config turns it off.
+- `GET /api/analytics?days=N` (Bearer admin key): the summary the viewer's `#/stats` page shows. CLI: `python3 analytics.py <analytics.db> [days]`.
+- Static files: `assets/<name>-<hash>.*` are `max-age=31536000, immutable`; everything else carries ETag + Last-Modified and answers
+  304 to If-None-Match / If-Modified-Since (index.html stays `no-cache`, so a deploy is seen at once).
+
 ## Ops
 JSON config (`spectate_server.example.json`; `--config` or `$SPECTATE_CONFIG`), stderr logs (journald) with a stats line per minute,
 `/healthz`. CLI: `serve | tokens | revoke P | unrevoke P | purge | stats | merge ID ID ...` (`merge` joins stored matches of one key into the first id in tick order, keeps the final RESULT, deletes the others; run it with the server stopped or idle). The web app is read from `static_dir` on every request, so a web-only update needs no restart (`NO_RESTART=1 deploy/install.sh user`); `install.sh user` otherwise restarts the server and asks first when `/api/live` shows live matches.

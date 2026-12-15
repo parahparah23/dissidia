@@ -396,3 +396,12 @@ table.data .series { height: 24px; margin-left: 10px; }
   .me-row .stage-cell { justify-content: flex-end; }
 }
 .me-devs li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+
+/* #/stats (ui/stats.js): daily visitors, thin bars on a baseline */
+.stat-bars { display: flex; align-items: flex-end; gap: 2px; height: 140px; margin-top: 10px; border-bottom: 1px solid var(--line, rgba(255,255,255,.18)); }
+.stat-bar { flex: 1; max-width: 28px; height: 100%; display: flex; align-items: flex-end; min-width: 3px; cursor: default; }
+.stat-bars { justify-content: center; }
+table.data td.num { white-space: nowrap; }
+.stat-bar i { display: block; width: 100%; background: var(--gold-2); border-radius: 4px 4px 0 0; opacity: .85; }
+.stat-bar:hover i, .stat-bar:focus i { opacity: 1; outline: 2px solid var(--gold-0); outline-offset: 1px; }
+.stat-bars-axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); margin-top: 4px; }

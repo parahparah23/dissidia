@@ -3,6 +3,7 @@ import { listPlayers, getPlayer, charName, costumeLabel } from '../protocol.js';
 import { matchRow, emptyState, spinner, faceIcon } from './common.js';
 import { lobbyEvents } from '../alerts.js';
 import { webglOK } from '../settings.js';
+import { timing } from '../analytics.js';
 import { isoState } from '../iso/state.js';
 import { reducedMotion } from '../settings.js';
 import { demoList, demoSimulate, demoReset } from '../demo.js';
@@ -46,6 +47,7 @@ function riseEffect(o, from, to) {
 }
 
 export function playersPage(root, params) {
+  if (webglOK()) import('./podium.js').catch(() => {});   // the 3D code starts loading with the page, not after the list
   const demo = !!params && params.get('demo') === '1';
   const fetchPlayers = demo ? demoList : listPlayers;
   document.title = 'Players - Dissidia 012 Spectator';
@@ -85,7 +87,7 @@ export function playersPage(root, params) {
     podium.dataset.count = three.length;
     if (!pod && !podLoading && webglOK() && three.length) {
       podLoading = true;
-      try { const m = await import('./podium.js'); if (!alive) return; pod = m.createPodium(stage, { onReady: (i, iso) => { podium.dataset.mode = '3d'; podium.dataset.models = iso ? 'iso' : 'standin'; } }); podium.dataset.mode = '3d'; podium.dataset.still = pod.still ? '1' : '0'; }
+      try { const m = await import('./podium.js'); if (!alive) return; pod = m.createPodium(stage, { onReady: (i, iso) => { timing('fig3d', { models: iso ? 'iso' : 'standin' }); podium.dataset.mode = '3d'; podium.dataset.models = iso ? 'iso' : 'standin'; } }); podium.dataset.mode = '3d'; podium.dataset.still = pod.still ? '1' : '0'; }
       catch (e) { console.warn('3D podium unavailable', e); podium.dataset.mode = 'static'; } finally { podLoading = false; }
     } else if (!pod && !webglOK()) podium.dataset.mode = 'static';
     if (pod) pod.set(three);
@@ -125,6 +127,7 @@ export function playersPage(root, params) {
 }
 
 export function playerPage(root, name) {
+  if (webglOK()) import('./podium.js').catch(() => {});   // the 3D code starts loading with the page, not after the player's data
   document.title = `${name} - Dissidia 012 Spectator`;
   const body = h('div', null, spinner());
   root.append(h('a', { class: 'btn small', href: '#/players' }, 'All players'), body);
@@ -139,7 +142,7 @@ export function playerPage(root, name) {
     hero.hidden = false; caption.replaceChildren(`Plays ${charName(tc.char)} · ${costumeLabel(tc.costume)}`);
     try {
       const m = await import('./podium.js'); if (!alive) return;
-      pod = m.createPodium(stage, { solo: true, onReady: (i, iso) => { hero.dataset.models = iso ? 'iso' : 'standin'; caption.replaceChildren(`Plays ${charName(tc.char)} · ${costumeLabel(tc.costume)}` + (iso ? '' : ' (placeholder figure: load your own game ISO to see the real outfit)')); } }); pod.set([p]);
+      pod = m.createPodium(stage, { solo: true, onReady: (i, iso) => { timing('fig3d', { models: iso ? 'iso' : 'standin' }); hero.dataset.models = iso ? 'iso' : 'standin'; caption.replaceChildren(`Plays ${charName(tc.char)} · ${costumeLabel(tc.costume)}` + (iso ? '' : ' (placeholder figure: load your own game ISO to see the real outfit)')); } }); pod.set([p]);
     } catch (e) { console.warn('3D figure unavailable', e); hero.hidden = true; }
   };
   getPlayer(name).then((p) => {
