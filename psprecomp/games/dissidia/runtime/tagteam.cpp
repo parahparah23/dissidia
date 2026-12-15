@@ -18953,6 +18953,19 @@ int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t
 int dissidia_tagteam_bp_party();
 void dissidia_tagteam_set_my_ready(bool on) { if ((g_me.ready != 0) == on) return; g_me.ready = on ? 1 : 0; mp_sync_mode(); }   // 6 Dec (round 5): the Ready button of the online FFA players screen, in this player's beacon (byte 29)
 bool dissidia_tagteam_ffaroster_on() { return ffaroster_on(); }
+// #232 (user, 15 Dec: "greying out fighters someone else already took: only in FFA"): the fighters my online FFA Player Select must grey out. Every other
+// player's main and tag-in (their beacons) and my own other pick (my main while I pick the tag-in, my tag-in while I pick the main). Bit c = char c (1..63).
+uint64_t dissidia_tagteam_ffa_taken(bool tag) {
+    uint64_t m = 0;
+    for (const NetPlayer& p : group_players()) {
+        if (p.local) continue;
+        if (p.pick_main) m |= 1ull << p.pick_main;
+        if (p.pick_main && p.pick_tag) m |= 1ull << p.pick_tag;
+    }
+    const uint8_t mine = tag ? g_me.pick_main : g_me.pick_tag;
+    if (mine) m |= 1ull << mine;
+    return m & ~1ull;
+}
 void dissidia_tagteam_ffa_pick(bool tag, int ch) {   // FFAROSTER: this player's own Player Select result (ch <= 0: the pick is taken back; a main taken back takes the tag-in with it)
     const uint8_t c = ch > 0 && ch <= 0x3F ? static_cast<uint8_t>(ch) : 0;
     if (tag) g_me.pick_tag = c; else { g_me.pick_main = c; if (!c) g_me.pick_tag = 0; }

@@ -107,6 +107,7 @@ void dissidia_tagteam_sp_assist_toggle();
 void dissidia_tagteam_sp_get_cfg(int row, uint8_t out[3]);
 void dissidia_tagteam_sp_set_cfg(int row, const uint8_t in[3]);
 
+uint64_t dissidia_tagteam_ffa_taken(bool tag);   // tagteam.cpp
 namespace {
 
 using dissidia::LayerColor;
@@ -2181,13 +2182,13 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     // #232 spike 0.1 (docs/own-session.md), PSPRECOMP_TEST_OWNPICK=1: my Free-for-all Player Select runs as retail's local one. From the pick request until the app is back
-    // on the setup screen, the Communications bits of the app's flags (P + 0x81B4: 0x200 Group Battle, 0x80 group rows, 0x20 1-on-1 link, 0x1 online) are clear, so retail's own Player Select code
+    // on the setup screen, the Communications bits of the app's flags (P + 0x81B4: 0x200 Group Battle, 0x1 online; 0x80 stays: the panel then enforces its greyed-out fighters, the group row arbiter FUN_08A9C984 is skipped) are clear, so retail's own Player Select code
     // (state 40 FUN_08A99984, state 41 FUN_08AA06A4) sends nothing and writes no group row; the result is read from P + 0x804C when the app leaves state 41.
     static const bool ownpick = std::getenv("PSPRECOMP_TEST_OWNPICK") != nullptr;
     static uint32_t op_bits = 0; bool& op_mask = g_ownpick_mask; static uint32_t op_before = 0;
     if (ownpick && okp(P)) {
-        if (!op_mask && g_ffao_picking.load() && g_ffao_dlg.load() && (before == 38 || before == 40) && (r32(P + 0x81B4u) & 0x2A1u)) {
-            op_bits = r32(P + 0x81B4u) & 0x2A1u; op_before = r32(P + 0x804Cu); op_mask = true; w32(P + 0x81B4u, r32(P + 0x81B4u) & ~0x2A1u);
+        if (!op_mask && g_ffao_picking.load() && g_ffao_dlg.load() && (before == 38 || before == 40) && (r32(P + 0x81B4u) & 0x201u)) {
+            op_bits = r32(P + 0x81B4u) & 0x201u; op_before = r32(P + 0x804Cu); op_mask = true; w32(P + 0x81B4u, r32(P + 0x81B4u) & ~0x201u);
             std::fprintf(stderr, "[OWNPICK] Player Select trip (state %d): Communications bits %03X cleared, local panel (char before %d)\n", before, op_bits, static_cast<int>(op_before));
         }
     }
@@ -2860,6 +2861,21 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
     if (!std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD")) {
         if (ovl_menu_lookup(0x08AA0D48u)) psp_dispatch_register(0x08AA0D48u, [](uint8_t* rdram, recomp_context* ctx) {
             static FuncPtr o = ovl_menu_lookup(0x08AA0D48u);
+            if (g_ownpick_mask && r32(OVL_BASE) == 2 && ffao_active()) {   // #232 spike 0.1, the local panel: FFA greys out every fighter another player took and my own other pick (user, 15 Dec)
+                const uint32_t save_a0 = static_cast<uint32_t>(ctx->r[4]);
+                uint32_t sv[5]; for (int i = 0; i < 5; i++) { sv[i] = r32(0x09B6F2B4u + 4u * i); w32(0x09B6F2B4u + 4u * i, 0u); }   // (retail's group rows grey nothing: our list below does)
+                o(rdram, ctx);
+                for (int i = 0; i < 5; i++) w32(0x09B6F2B4u + 4u * i, sv[i]);
+                const uint32_t app = save_a0, P = okp(app) ? r32(app + 0x154u) : 0u, panel = okp(P) ? r32(P + 0x92Cu) : 0u;
+                const uint64_t taken = dissidia_tagteam_ffa_taken(g_ffao_pick_tag.load());
+                std::string list;
+                if (FuncPtr grey = ovl_menu_lookup(0x08A810A4u); grey && okp(panel)) {
+                    const recomp_context sv = *ctx;
+                    for (int c = 1; c < 64; c++) if ((taken >> c) & 1ull) { ctx->r[4] = static_cast<int32_t>(panel); ctx->r[5] = 1; ctx->r[6] = c; grey(rdram, ctx); *ctx = sv; list += " " + std::to_string(c); }
+                }
+                std::fprintf(stderr, "[OWNPICK] Player Select (%s) opened: greyed out (taken):%s\n", g_ffao_pick_tag.load() ? "TAG-IN" : "MAIN", list.empty() ? " none" : list.c_str());
+                return;
+            }
             if (r32(OVL_BASE) == 2 && !onlineflow_old() && ffao_active()) {
                 // 14 Dec (user: "FFA let me pick 4 of the same fighters"; "it should not allow a player to select the same fighter twice"): the player's OWN other row stays
                 // greyed out (his main while he picks the tag-in and back), the group mates' rows do not. PSPRECOMP_TAGTEAM_FFADUP_OLD=1: none greyed (9 Dec).

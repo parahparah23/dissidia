@@ -164,3 +164,9 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   FUN_08AB4A70 calls inside any trip (163 posts elsewhere in the run), [TTLOCK] start, NETSYNC 0 mismatched. Not yet tried: Customization (result 5),
   a disconnect during the pick (FUN_08AA1C1C's online branch is off while the bits are clear), the grey-out of taken fighters (bit 0x80 off: none).
   Next: spike 0.3 (our own record exchange in place of the host's 56 KB PTP table send), then phase 1 (FFA on these pieces, the #231 post mutes go).
+- 15 Dec, user: fighters someone else already took are greyed out on Player Select only in FFA; other modes may allow duplicates as long as nothing breaks.
+  Spike 0.1 grey-out: the list is ours (tagteam.cpp `dissidia_tagteam_ffa_taken`: every other player's main and tag-in from the beacons, plus my own
+  other pick), set with retail's FUN_08A810A4(panel, 1, char) after the panel is built (FUN_08AA0D48 hook). The panel only enforces a greyed fighter in
+  its group mode (FUN_08A80D8C's 9th argument = P + 0x81B4 bit 0x80), so the trip now clears only 0x201 and keeps 0x80; retail's group rows
+  (0x09B6F2B4) are blanked while the panel is built, so only our list greys. mp_ffa_dup_pick with PSPRECOMP_TEST_OWNPICK=1: PASS (A's tag-in skipped
+  its own main), 0 posts inside the trips. Open: two players who pick the same fighter in the same moment (the beacons cross); phase 1 lets the host decide.
