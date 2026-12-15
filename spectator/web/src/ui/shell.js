@@ -95,7 +95,7 @@ export function buildShell(root, { onReplayFile }) {
       h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click(), title: 'Open a saved replay file (works offline)' }, h('span', { html: icon.save }), h('span', { class: 'lbl' }, 'Open replay')),
       gearBtn), fileIn), gear);
   const main = h('main', { id: 'main', tabindex: '-1' });
-  const foot = h('footer', { class: 'foot' }, 'Fan-made viewer \u00b7 ', h('a', { href: audioUrl('CREDITS.txt'), target: '_blank', rel: 'noopener' }, 'Credits'), ' \u00b7 ', h('a', { href: '#/debug', class: 'foot-dbg', title: 'Developer tools' }, 'debug'));
+  const foot = h('footer', { class: 'foot' }, 'Fan-made viewer \u00b7 Portraits: ', h('a', { href: 'https://github.com/Niosa/D012FFRT', target: '_blank', rel: 'noopener' }, 'D012FFRT'), ' by Niosai and contributors (', h('a', { href: 'https://creativecommons.org/licenses/by-sa/4.0/', target: '_blank', rel: 'noopener' }, 'CC BY-SA 4.0'), ') \u00b7 ', h('a', { href: audioUrl('CREDITS.txt'), target: '_blank', rel: 'noopener' }, 'Credits'), ' \u00b7 ', h('a', { href: '#/debug', class: 'foot-dbg', title: 'Developer tools' }, 'debug'));
   // s7: no disc loaded = reduced experience: a slim banner under the header (never over a match). Shown only after the saved disc had its chance to load; hidden the moment a disc is ready.
   const BAN_NEVER = 'dissidia-isobanner-never', BAN_SESSION = 'dissidia-isobanner-hide';
   const banHidden = () => { try { return localStorage.getItem(BAN_NEVER) === '1' || sessionStorage.getItem(BAN_SESSION) === '1'; } catch (e) { return false; } };
