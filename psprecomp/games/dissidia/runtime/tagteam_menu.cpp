@@ -1653,6 +1653,7 @@ void ffa_prefill(uint32_t screen, const uint8_t* rows, int n, int only) {
 // (FUN_08AB5F38 / 5F70 / 5F14) answer ready, the session sends (FUN_08AB5790) and the row blocks (FUN_08AB78E8) are skipped, so retail's own state-37 handler sets
 // Enter confirmed (P + 0x8058), fades out and leaves (38 -> 48 -> 49 -> FUN_08A9D72C -> FUN_08AB74FC, the mode-5 start; disarmed there). [OWNSTART] logs it.
 bool g_ownstart_armed = false;
+bool g_ownpick_mask = false;   // #232 spike 0.1 (qb_frame_hook): my Player Select trip runs with the Communications bits clear
 bool ownstart_test(uint8_t* rdram, recomp_context* ctx, uint32_t screen) {
     const char* dir = std::getenv("PSPRECOMP_TEST_OWNSTART_TABLES"); if (!dir) return false;
     const uint32_t st = r32(0x089D8508u), pt = r32(0x089D7F38u), app = r32(0x08AA3F44u), P = okp(app) ? r32(app + 0x154u) : 0u, root = r32(0x089D8364u);
@@ -2179,7 +2180,31 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[DIRECTBACK] Free-for-all: back from the battle, the app leaves for the players screen without a retail screen shown\n");
         }
     }
+    // #232 spike 0.1 (docs/own-session.md), PSPRECOMP_TEST_OWNPICK=1: my Free-for-all Player Select runs as retail's local one. From the pick request until the app is back
+    // on the setup screen, the Communications bits of the app's flags (P + 0x81B4: 0x200 Group Battle, 0x80 group rows, 0x20 1-on-1 link, 0x1 online) are clear, so retail's own Player Select code
+    // (state 40 FUN_08A99984, state 41 FUN_08AA06A4) sends nothing and writes no group row; the result is read from P + 0x804C when the app leaves state 41.
+    static const bool ownpick = std::getenv("PSPRECOMP_TEST_OWNPICK") != nullptr;
+    static uint32_t op_bits = 0; bool& op_mask = g_ownpick_mask; static uint32_t op_before = 0;
+    if (ownpick && okp(P)) {
+        if (!op_mask && g_ffao_picking.load() && g_ffao_dlg.load() && (before == 38 || before == 40) && (r32(P + 0x81B4u) & 0x2A1u)) {
+            op_bits = r32(P + 0x81B4u) & 0x2A1u; op_before = r32(P + 0x804Cu); op_mask = true; w32(P + 0x81B4u, r32(P + 0x81B4u) & ~0x2A1u);
+            std::fprintf(stderr, "[OWNPICK] Player Select trip (state %d): Communications bits %03X cleared, local panel (char before %d)\n", before, op_bits, static_cast<int>(op_before));
+        }
+    }
     g_orig_qb_frame(rdram, ctx);
+    if (ownpick && op_mask && okp(P)) {
+        const int after = static_cast<int>(r32(P + 0x910u));
+        if (before == 40 && after == 41) w32(P + 0x804Cu, 0xFFFFFFFFu);   // the panel is open (state 40 read its start cursor from here): a sentinel for the result
+        if (before == 41 && after != 41) {
+            // (P + 0x804C is -1 while the panel is open, below: the state-41 handler writes the YES char there, 0 when the pick is taken back, nothing on a cancel)
+            const uint32_t v = r32(P + 0x804Cu); const int ch = static_cast<int>(v);
+            std::fprintf(stderr, "[OWNPICK] Player Select %s: char %d (before %d)\n", v == 0xFFFFFFFFu ? "cancelled" : v == 0u ? "taken back" : "YES", ch, static_cast<int>(op_before));
+            g_ffao_dlg.store(false);
+            if (v == 0xFFFFFFFFu) w32(P + 0x804Cu, op_before);
+            else dissidia_tagteam_ffa_pick(g_ffao_pick_tag.load(), v == 0u ? -1 : ch);
+        }
+        if (after == 36 || after == 37 || after < 4) { w32(P + 0x81B4u, r32(P + 0x81B4u) | op_bits); op_mask = false; std::fprintf(stderr, "[OWNPICK] back on the setup screen (state %d): bits %03X restored\n", after, op_bits); }
+    }
     if (g_ffa_walk_t0 && okp(P)) {   // [FFAWALK]: every app state change of the start, and a note every 5 s while it sits
         static int last_st = -1; static int64_t last_note = 0; const int st = static_cast<int>(r32(P + 0x910u)), sub = static_cast<int>(r32(P + 0x91Cu)); const int64_t nw = steady_ms();
         if (st != last_st) { last_st = st; last_note = nw; ffawalk_log(("app state change, sub " + std::to_string(sub)).c_str(), st); }
@@ -2808,6 +2833,10 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
         o(rdram, ctx);
     });
     psp_dispatch_register(SETUP_TICK, setup_tick_hook);
+    if (std::getenv("PSPRECOMP_TEST_OWNPICK")) {   // #232 spike 0.1: retail's group row arbiter FUN_08A9C984 (every Player Select tick; it sets P + 0x81B4 bit 0x200 from the session) does not run in my local trip
+        static FuncPtr o = ovl_menu_lookup(0x08A9C984u);
+        if (o) psp_dispatch_register(0x08A9C984u, [](uint8_t* rdram, recomp_context* ctx) { if (g_ownpick_mask) { static int n = 0; if (n++ < 2) std::fprintf(stderr, "[OWNPICK] group row arbiter FUN_08A9C984 skipped (local trip)\n"); return; } o(rdram, ctx); });
+    }
     // #232 spike 0.2a (ownstart_test): while an own start is armed, retail's Communications Enter path is answered here (sync waits ready, no sends, no row blocks)
     if (std::getenv("PSPRECOMP_TEST_OWNSTART_TABLES")) {
 #define OWNSTART_READY(A) if (ovl_menu_lookup(A)) psp_dispatch_register(A, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(A); if (g_ownstart_armed) { static int n = 0; if (n++ < 3) std::fprintf(stderr, "[OWNSTART] %08X (members' sync wait): ready\n", A); ctx->r[2] = 1; return; } o(rdram, ctx); });
@@ -2879,6 +2908,7 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
         static FuncPtr o = ovl_menu_lookup(0x08AB4A70u);
         if (dissidia_tagteam_ffaroster_on() && ffao_active()) {
             const int row = static_cast<int16_t>(ctx->r[5] & 0xFFFF), ch = static_cast<int16_t>(ctx->r[6] & 0xFFFF);
+            if (static const bool opl = std::getenv("PSPRECOMP_TEST_OWNPICK") != nullptr; opl) std::fprintf(stderr, "[OWNPICK] retail reserve / claim FUN_08AB4A70(row %d, char %d) called, ra %08X, app flags %08X\n", row, ch, static_cast<uint32_t>(ctx->r[31]), [] { const uint32_t a = r32(0x08AA3F44u), q = okp(a) ? r32(a + 0x154u) : 0u; return okp(q) ? r32(q + 0x81B4u) : 0u; }());
             if (g_ffao_picking.load() && row == g_ffao_pick_row) { g_ffao_dlg.store(false); dissidia_tagteam_ffa_pick(g_ffao_pick_tag.load(), ch); }
             else std::fprintf(stderr, "[FFAROSTER] row %d char %d: retail's reserve / claim not sent (not my open pick)\n", row, ch);
             return;

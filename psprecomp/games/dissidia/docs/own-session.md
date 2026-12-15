@@ -154,3 +154,13 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   Check `mp_own_start` (two runs: a normal start writes the tables, then an own start from them): PASS; with FFAOPAD_OLD: FAIL (run 2 never starts).
   The party table at the start is not byte-equal to the file (the host still sends it over PTP, and the member's rows land in it). Not needed yet.
   Next: spike 0.1 (Player Select panel opened locally, no posts), then 0.3 (our own record exchange in place of the PTP table send).
+- 15 Dec: the FFA pick set with the FFAOPAD fix (mp_ffa_concurrent_picks, stage_row, group_picks, dup_pick, mp_ttdrv_roster, mp_ffa_own_tagin, mp_ffa_onlook): 7 / 7 PASS.
+- 15 Dec, spike 0.1 (`PSPRECOMP_TEST_OWNPICK=1`, tagteam_menu.cpp qb_frame_hook): my Free-for-all Player Select as retail's local one. From the pick request
+  (app state 38 / 40) until the app is back on the setup screen (36), bits 0x2A1 of P + 0x81B4 are clear (seen set: 0x81; 0x80 = group rows, whose
+  FUN_08AA21F4 path claims rows). Retail's row arbiter FUN_08A9C984 runs every state-41 tick and sets 0x200 again from the session, so it is skipped
+  during the trip. The result: P + 0x804C is set to -1 once the panel is open (state 40 reads its start cursor there); when the app leaves 41 it holds
+  the YES char, 0 (taken back) or still -1 (cancelled: the old value goes back). A hook on FUN_08A9A460 for the result code never fired (that call does
+  not go through the dispatch table). pick7 (mp_menus ffa --n 3 --tag): main + tag-in picks from the local panel on all three copies, 0 posts and 0
+  FUN_08AB4A70 calls inside any trip (163 posts elsewhere in the run), [TTLOCK] start, NETSYNC 0 mismatched. Not yet tried: Customization (result 5),
+  a disconnect during the pick (FUN_08AA1C1C's online branch is off while the bits are clear), the grey-out of taken fighters (bit 0x80 off: none).
+  Next: spike 0.3 (our own record exchange in place of the host's 56 KB PTP table send), then phase 1 (FFA on these pieces, the #231 post mutes go).
