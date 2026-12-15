@@ -103,14 +103,14 @@ export function buildShell(root, { onReplayFile }) {
   // s7: no disc loaded = reduced experience: a slim banner under the header (never over a match). Shown only after the saved disc had its chance to load; hidden the moment a disc is ready.
   const BAN_NEVER = 'dissidia-isobanner-never', BAN_SESSION = 'dissidia-isobanner-hide';
   const banHidden = () => { try { return localStorage.getItem(BAN_NEVER) === '1' || sessionStorage.getItem(BAN_SESSION) === '1'; } catch (e) { return false; } };
-  const never = h('input', { type: 'checkbox', id: 'iso-banner-never', 'aria-label': "Don't show again" });
-  const banLoad = h('button', { class: 'btn small primary', type: 'button', id: 'iso-banner-load' }, h('span', { class: 'lbl' }, h('span', { class: 'ib-long' }, 'Load your game disc'), h('span', { class: 'ib-short' }, 'Load disc')));
-  const banNo = h('button', { class: 'btn small', type: 'button', id: 'iso-banner-no' }, h('span', { class: 'lbl' }, 'Not now'));
-  const banner = h('div', { class: 'iso-banner', id: 'iso-banner', role: 'region', 'aria-label': 'Reduced experience without a game disc', hidden: true },
+  // same banner as the homepage's (deploy/homepage): one line, gold heading, gold load button, plain "Not now" (hides it for this browser session)
+  const never = { checked: false };   // an earlier "Don't show again" (BAN_NEVER) is still honoured
+  const banLoad = h('button', { class: 'ib-btn', type: 'button', id: 'iso-banner-load' }, 'Load your disc');
+  const banNo = h('button', { class: 'ib-btn no', type: 'button', id: 'iso-banner-no' }, 'Not now');
+  const banner = h('div', { class: 'iso-banner', id: 'iso-banner', role: 'region', 'aria-label': 'Game disc', hidden: true },
     h('div', { class: 'iso-banner-in' },
-      h('span', { class: 'ib-ico', html: icon.file }),
-      h('p', null, h('b', null, 'Reduced experience. '), h('span', { class: 'ib-long' }, 'Without your game disc you get stand-in figures and simple stages instead of the real characters, stages, sounds and music.'), h('span', { class: 'ib-short' }, 'Reduced experience')),
-      h('label', { class: 'ib-never' }, never, h('span', null, "Don't show again")), banLoad, banNo));
+      h('p', null, h('b', null, 'Have the game? '), h('span', { class: 'ib-long' }, 'Load your Dissidia 012 ISO to see the real characters, stages, sounds and music. It is read in this browser only, never uploaded.'), h('span', { class: 'ib-short' }, 'Have the game?')),
+      banLoad, banNo));
   const refreshBanner = () => { banner.hidden = !(isoState.restored && !isoState.ready && !isoState.busy && !banHidden()); };
   banLoad.addEventListener('click', () => isoHelp());
   banNo.addEventListener('click', () => { try { if (never.checked) localStorage.setItem(BAN_NEVER, '1'); else sessionStorage.setItem(BAN_SESSION, '1'); } catch (e) { /* private mode */ } refreshBanner(); });

@@ -259,23 +259,20 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 #app > footer.foot { flex: none; }
 
 /* ------------------------------------------------------------------ s7: "no disc loaded" banner (under the header, above the content) */
-.iso-banner { border-bottom: 1px solid rgba(217,180,90,.35); background: linear-gradient(90deg, rgba(31,44,120,.55), rgba(12,18,64,.7) 60%, rgba(31,44,120,.55)); }
+.iso-banner { border-bottom: 1px solid rgba(217,180,90,.35); background: linear-gradient(90deg, rgba(31,44,120,.85), rgba(12,18,64,.92) 60%, rgba(31,44,120,.85)); }
 .iso-banner[hidden] { display: none; }
-.iso-banner-in { max-width: 1240px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 12px; }
-.iso-banner p { margin: 0; flex: 1; min-width: 0; font-size: .95rem; line-height: 1.25; color: var(--mist); }
-.iso-banner p b { color: var(--gold-1); font-family: var(--font-display); letter-spacing: .06em; font-weight: 700; }
-.iso-banner .ib-ico { width: 22px; height: 22px; flex: none; color: var(--gold-1); } .iso-banner .ib-ico svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.iso-banner-in { max-width: 1240px; margin: 0 auto; padding: 7px 14px; display: flex; align-items: center; justify-content: center; gap: 12px; }
+.iso-banner p { margin: 0; min-width: 0; font-size: .92rem; line-height: 1.25; color: var(--mist); }
+.iso-banner p b { color: var(--gold-1); font: 700 .8rem var(--font-display); letter-spacing: .08em; }
 .iso-banner .ib-short { display: none; }
-.ib-never { display: inline-flex; align-items: center; gap: 6px; font-size: .82rem; color: var(--dim); white-space: nowrap; cursor: pointer; }
-.ib-never input { accent-color: var(--gold-1); width: 16px; height: 16px; }
+.ib-btn { flex: none; min-height: 32px; padding: 0 12px; font: 700 .68rem var(--font-display); letter-spacing: .14em; text-transform: uppercase; color: #1a1230; border: 0; cursor: pointer;
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); background: linear-gradient(180deg, #f6dc8c, #c79a3c); }
+.ib-btn.no { color: var(--gold-0, #fff4cf); background: rgba(13,20,64,.9); box-shadow: inset 0 0 0 1px rgba(217,180,90,.55); }
+.ib-btn:hover { filter: brightness(1.15); } .ib-btn:focus-visible { outline: 2px solid var(--crystal, #7fd8ff); outline-offset: 2px; }
 @media (max-width: 760px) {
   .iso-banner-in { padding: 6px 10px; gap: 8px; }
-  .iso-banner .ib-long, .iso-banner .ib-ico { display: none; } .iso-banner .ib-short { display: inline; }
   .iso-banner p { font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .iso-banner p b { display: none; }
-  .iso-banner .btn { min-height: 34px; padding: 0 10px; font-size: .72rem; }
-  .ib-never span { display: none; }
-  .iso-banner .btn .lbl { display: inline; }
+  .iso-banner .ib-long, .iso-banner p b { display: none; } .iso-banner .ib-short { display: inline; }
 }
 
 .hrow.fresh { animation: fresh-in .6s ease-out; } @keyframes fresh-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
