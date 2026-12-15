@@ -137,3 +137,8 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   TeamModel, room max 10, 3v3 at 6 on stage); this design. Next: spikes 0.1-0.3, waiting for the user's go.
 - 15 Dec, user: rollback by default with lock-step fallback; tag-in default = neutral + cooldown + one assist bar (host can change / disable each);
   a non-pausing tag-in menu by button combos (hold SELECT; a tap / empty hold does nothing; no accept); benched fighters keep HP / BRV / assist / EX; an unmissable notice for the chosen player; every team's cooldown visible to all.
+- 15 Dec, spike 0.2 step 1 (probe `PSPRECOMP_OWNSTART_PROBE=1`, tagteam_menu.cpp, `[OWNSTART]` at retail's FUN_08AB74FC; run ~/dissidia/rbqa1211/own1,
+  mp_menus ffa n3 --tag --battle): the setup table `*0x089D8508` (0x2A80 bytes, hash 50416CDF) and the party table `*0x089D7F38` (56284 bytes,
+  52BB0675) are byte-identical on all three copies, per KB too. Per machine only: the local index (A 0, B 1, C 0 = the spectator, clamped from -1)
+  and the root's local peer (+0x1644: 0 / 1 / 2); root +0x804 = 2 players, +0x1658 = 6 (tables done) on all. So an own start needs only the two
+  tables from the host (~67 KB on the side channel) plus each machine's own index; the per-row exchange can go.

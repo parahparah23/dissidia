@@ -2757,6 +2757,24 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
         (void)o_se;
     }
     if (!g_orig_tick) { std::fprintf(stderr, "[TTCPU] setup screen hook not installed\n"); return; }
+    // #232 spike 0.2 (docs/own-session.md): PSPRECOMP_OWNSTART_PROBE=1 logs, at retail's Communications battle start FUN_08AB74FC(local index), what the battle is
+    // started from: the setup table *0x089D8508 (0x2A80 bytes), the party data table *0x089D7F38 (56284 bytes), whole and per 1 KB, and the session root's
+    // fields, so the copies can be compared ([OWNSTART]: what is the same everywhere, what is per machine).
+    if (std::getenv("PSPRECOMP_OWNSTART_PROBE") && ovl_menu_lookup(0x08AB74FCu)) psp_dispatch_register(0x08AB74FCu, [](uint8_t* rdram, recomp_context* ctx) {
+        static FuncPtr o = ovl_menu_lookup(0x08AB74FCu);
+        auto h = [&](uint32_t a, uint32_t n) { uint32_t x = 2166136261u; for (uint32_t i = 0; i < n; i++) x = (x ^ rdram[(a + i) & 0x07FFFFFFu]) * 16777619u; return x; };
+        auto dump = [&](const char* what, uint32_t a, uint32_t n) {
+            if (!okp(a)) { std::fprintf(stderr, "[OWNSTART] %s: no table (%08X)\n", what, a); return; }
+            std::string o; char b[24]; for (uint32_t k = 0; k < n; k += 1024u) { std::snprintf(b, sizeof b, " %08X", h(a + k, std::min(1024u, n - k))); o += b; }
+            std::fprintf(stderr, "[OWNSTART] %s %08X (%u bytes): hash %08X, per KB:%s\n", what, a, n, h(a, n), o.c_str());
+        };
+        const uint32_t root = r32(0x089D8364u), bs = r32(0x089D6A10u);
+        std::fprintf(stderr, "[OWNSTART] FUN_08AB74FC(local index %d): root %08X peers %u local peer %u state %u; bs %08X; online flag %u\n", static_cast<int>(ctx->r[4]), root,
+            okp(root) ? r32(root + 0x804u) : 0u, okp(root) ? r32(root + 0x1644u) : 0u, okp(root) ? r32(root + 0x1658u) : 0u, bs, r32(r32(0x089D8140u) + 0x1Cu) & 1u);
+        dump("setup table", r32(0x089D8508u), 0x2A80u);
+        dump("party table", r32(0x089D7F38u), 56284u);
+        o(rdram, ctx);
+    });
     psp_dispatch_register(SETUP_TICK, setup_tick_hook);
     // 27 Nov (user: the retail "Please select a battle format" dialog of the online Group Battle should not show in the tag modes): the host's dialog (Tournament /
     // Round-Robin 3 / 5 Rounds) is answered by its own confirm at its first frame, with Tournament (the only format the tag tally supports). PSPRECOMP_TAGTEAM_FMTDLG_OLD=1: the dialog stays.
