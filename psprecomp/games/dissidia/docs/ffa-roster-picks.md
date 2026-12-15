@@ -114,3 +114,4 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
   - Room: keep retail's ad-hoc room only if it allows 10+ members, else our own. Modes: FFA + team modes. Plain retail 1v1 Group Battle stays compatible.
   - Picks: decompile retail's Player Select and call it properly (no spare-row / muted-sender tricks).
   - Order: design doc first (repo docs/own-session.md + a live Claude Doc), FFA first, then N-of-M teams, then rotation / 10+.
+- 15 Dec: #232 design written: docs/own-session.md (+ Claude Doc https://claude.ai/artifact/XvttYMB9SEK2VZmDy4pZwR). Next: its spikes 0.1-0.3.

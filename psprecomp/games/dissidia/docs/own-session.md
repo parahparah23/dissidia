@@ -1,0 +1,107 @@
+# Online tag modes on our own session (issue #232): design and work log
+
+Branch `rbqa-fixes-1211`, worktree `~/code/dissidia-rbmerge/psprecomp`. Live copy for comments (Claude Doc):
+https://claude.ai/artifact/XvttYMB9SEK2VZmDy4pZwR. Read this file first when continuing; update the Work log after every step, commit and push.
+Follows docs/ffa-roster-picks.md (#231, FFAROSTER picks).
+
+## Goal (user, 15 Dec 2026)
+
+- Online FFA and the team modes are not limited by retail's Group Battle: our own teams (host sets N teams of M; FFA = teams of 1) that never
+  share a retail side or party.
+- In battle every ally / enemy decision (lock-on, damage, assist, HUD marks, results) comes from our team table. Last team standing wins.
+- 10+ players by rotation: the host sets the fighters on stage (cap 6 for now, memory; to be lifted later), the rest wait; a waiting fighter
+  comes in on a KO or by tag-in; host switch "no tag-in without a KO"; tag-in balance rules: options below, the user picks.
+- Room: retail's ad-hoc room only while it holds enough members (it holds 10); past that our own.
+- Picks: retail's Player Select called properly (no spare rows, no muted senders).
+- Plain retail 1v1 Group Battle stays compatible with unmodded PSP / PPSSPP.
+- Order: this design, then FFA, then N-of-M teams, then rotation / 10+. Every step: an `_OLD` opt-out and a tagteam_test.py check that fails with it.
+
+## Where retail limits us today
+
+| Retail piece | Limit | Effect |
+| --- | --- | --- |
+| Matching room (`max=10` in every log) | 10 members | no 11th player |
+| Party member lists `0x09B6E020 + 12*p` (5 s16 ids + count at +10) | 2 parties of 5 | FFA opponents of one seat parity share a party ("same team" bugs) |
+| Join posts (`ps_screen_hook`, FUN_08A6FC24) | seat parity decides the party | gap2 |
+| Row table `0x09B6E056 + 58*p + 6*row` | 5 rows a party, from row 0 | pick races, gaps refused, [FFAFLASH], F23 / F24 |
+| Ready test FUN_08A7046C | both parties non-empty | forced dummy joins |
+| Per-row table blocks at Enter Battle (FUN_08AB78E8 -> FUN_088F6D80 on the owner) | every fighter needs a human-owned row | `bp_inject_rows` |
+| Player Select in the comms app (flag 0x200) | reserve / claim / row posts | FFAROSTER mutes and spare row 4 - k |
+| Battle sides (2) | retail record / reserve / result tables | fed only; ally / enemy already from `TeamModel` |
+
+Already ours: the lock-step (tagteam_net.cpp replaces the net dispatcher), `comms_battle()` (= our roster snapshot + ad-hoc session), the result
+screen, the FFA team model (tagteam_teams.h; online always the default).
+
+## Research findings (15 Dec, `~/dissidia/ghidra_out`, `ghidra_out_menu`)
+
+**Player Select is a local widget.** It is a state of the Quick Battle app (ovl_menu, app `*0x08AA3F44`, P = app + 0x154); the online setup
+screen is the same app with comms flags in `P + 0x81B4`. The picker is a 0x2C-byte panel: FUN_08A80D24 (construct), FUN_08A80D8C (init: heap,
+layout block P + 0x930, initial char, look), FUN_08A80E34 (run, result 2 YES / 3 taken back / 4 unchanged / 5 Customization), FUN_08A81188 (char),
+FUN_08A81204 (cursor state), FUN_08A810A4(panel, 1, char) (grey out), FUN_08A80D40 (close); built by FUN_08AA0D48, freed by FUN_08A9A4CC.
+Network posts come only from the app flags: 0x20 (1-on-1 comms) and 0x200 (Group Battle) add FUN_08AB4A70 / 4B4C / 5170 / 51F4 / 5008 / 508C
+(FUN_08A9E0E8, FUN_08AA06A4); 0x80 greys out GB_REGS. With no comms bit, YES only writes P + 0x804C. Offline FFA already uses this route.
+
+**A battle can start without the Group Battle session.** Offline FFA: app state 16 -> party records (`ffa_fill_party`) -> 28 -> `sp_enter_battle`
+(`[DIRECTSTART]`). Retail's battle root FUN_08907F14 calls the net dispatcher FUN_0890C5BC (object at root + 0x10D8) every frame, offline too, and
+holds the frame on 1; tagteam_net.cpp replaces that dispatcher, so the lock-step (and rollback) can drive an offline-started battle (spike 0.2).
+To replace: the PTP setup + 20 KB per-player blocks (ports 0x64-0x66), the loading / Enter Battle sync, the return to the room.
+
+**Allies are ours in the FFA.** `TeamModel` (`kMaxPlayers = 8`) answers foes / allies / decided / winner. Online it is the default; 2v2 / 3v3 use
+retail sides. Still 2-sided: HUD panels and VS card by game side, FFA result at most 4 rows, local-player marks (bs+84, +0x5B0 bit 4).
+
+**Limits.** Room `max=10`; relay rooms 32. 3v3 fields 6 at once (`g_extra[10]`); 10-human 3v3 with 5 call-ins a side was in sync (battle heap
+peak 2871 of 6614 KB); model pool 5.8 of 32 MB in a 3v3. Rotation pieces exist: KO call-in (`g_late_q`, rebuilds), SELECT tag, Tag Duel's
+assist-call tag (`xas_build`, `tagduel_swap`).
+
+## Architecture
+
+Our room -> host's match plan -> picks (local Player Select panel, result in the beacon) -> record exchange (each human's fighter records on
+the side channel) -> battle start on every machine (Quick Battle direct start, start barrier) -> lock-step + TeamModel (allies, rotation) ->
+our result -> back to our room. Retail Group Battle stays only for plain 1v1 / retail Group Battle (PPSSPP-compatible).
+
+- Session state (new, `tagteam_session.cpp`): members (MAC, nickname, room id, seat), host, plan, picks, jobs; beacons + host plan packets.
+- Match plan: teams (`kMaxPlayers` 8 -> 32), on-stage count, tag-in rule set, stage, rules, judgement, CPU teams.
+- Line-up: per team, fighters in order; on stage = the first fighter of each team up to the cap; rotation fills a free place from the queue.
+- Records: each human builds his fighters' records (FUN_088F6D80) once and sends them; CPU records from the host's builder.
+- In battle: lock-step streams, drivers from the line-up, every decision from `TeamModel`; retail's 2 sides get one slot fighter each.
+
+## Phases
+
+0. Spikes (2-3 days): (1) local Player Select, `PSPRECOMP_TAGTEAM_OWNPICK_OLD`, check `mp_ffa_own_pick` (no type 5 / 6 / 8 / 0x16 posts);
+   (2) offline-started lock-step, `PSPRECOMP_TAGTEAM_OWNSTART_OLD`, check `mp_own_start` (NETSYNC 0 over 1800 frames, rollback on / off);
+   (3) own record exchange, `PSPRECOMP_TAGTEAM_OWNREC_OLD`, check `mp_own_records` (bytes equal retail's per-row block).
+1. FFA on our own session (4-6 days, `PSPRECOMP_TAGTEAM_OWNSESSION_OLD`): retail room screen as the way in; no Party Select / setup screen;
+   check `mp_ffa_own_session` (3 copies, two matches, no [PARTYSEL] / join lines). The mp_ffa_* pick set moves over or retires with its path.
+2. N teams of M (3-5 days, `PSPRECOMP_TAGTEAM_OWNTEAMS_OLD`): host team editor, TeamModel online, 2v2 / 3v3 moved, HUD / VS / result by our
+   teams; check `mp_teams_2v2v2`.
+3. Rotation and 10+ (1-2 weeks, `PSPRECOMP_TAGTEAM_ROTATE_OLD`, `PSPRECOMP_TAGTEAM_OWNROOM_OLD`): own room (32), on-stage cap (<= 6), queues,
+   rotation on KO / tag-in, KO-only switch, `kMaxPlayers` 32; check `mp_rotate_12` on the 10-player rig split with the desktop.
+4. Cleanup: FFAROW / FFAROSTER / FFAGRP and the join posts stay behind their opt-outs until the user retires them.
+
+## Tag-in rule options (user picks; recommended default 1 + 2, 3 as a host option)
+
+| # | Rule | How | Stops | Cost | Existing code |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Neutral only | not in hitstun, broken, attacking, EX Burst | combo / break escape | "tag did nothing" feel | hitstun / break reads |
+| 2 | Team cooldown | N s after any tag / rotation (5 / 8 / 12) | rapid swapping | a timer per team | EX Burst wait |
+| 3 | Assist-call tag | bench fighter enters via his assist; Assist Lock cancels | safe tags under pressure | Assist on; re-test Tag Duel in 3+ teams | `xas_build`, `tagduel_swap` |
+| 4 | Bravery cost | outgoing BRV to stage BRV, incoming at base | banking BRV | changes BRV economy | stage BRV `*0x08AE7CA0` +8 |
+| 5 | Tags per KO | at most N tags between two KOs | endless swaps | HUD counter | none |
+| 6 | KO only (agreed host switch) | no tag-in without a KO | all manual swaps | - | KO call-in |
+
+## Open questions and risks
+
+- Biggest risk: spike 0.2. Fallback: retail Group Battle as a start shell with a fixed two-row layout (keeps the 10 cap).
+- Battle mode (`bs+0x4C`) differences: pause, CPU, result flow, net pause; spike 0.2 lists every mode check hit.
+- What the 20 KB PTP blocks carry beyond the records (spike 0.3 compares bytes).
+- The panel outside its app (heap app + 0x138, layout block); fallback: the app's state 4 / 5 with the comms bits clear.
+- Looks / DLC and the Customization trip (result 5) from a locally opened panel (`QB_DETOUR` offline).
+- More than 6 on stage: not measured; later.
+- 10+ checks need the 10-player rig split with the desktop (this host: ~4 game pairs).
+- Rollback across rotations (rollback-qa "Still open"): rollback off for rotation battles until fixed (other session's area).
+- Mixed builds: a new beacon version; older builds refused clearly.
+
+## Work log
+
+- 15 Dec: goal set with the user (ffa-roster-picks.md Work log); research (Player Select panel and app flags, net dispatcher called offline,
+  TeamModel, room max 10, 3v3 at 6 on stage); this design. Next: spikes 0.1-0.3, waiting for the user's go on the design and the tag-in default.
