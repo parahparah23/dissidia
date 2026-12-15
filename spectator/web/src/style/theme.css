@@ -76,7 +76,7 @@ h1 { font-size: clamp(1.4rem, 3.2vw, 2.1rem); } h2 { font-size: 1.15rem; } h3 { 
 .logo b { display: block; letter-spacing: .32em; font-size: 1.05rem; line-height: 1; font-weight: 900; text-shadow: 0 0 12px rgba(255,214,106,.35); }
 .logo small { display: block; letter-spacing: .5em; font-size: .6rem; color: var(--mist); margin-top: 3px; }
 .nav { display: flex; gap: 4px; margin-left: 8px; }
-.nav a { font-family: var(--font-display); letter-spacing: .14em; font-size: .78rem; text-transform: uppercase; color: var(--mist); padding: 10px 14px; position: relative; }
+.nav a { white-space: nowrap; font-family: var(--font-display); letter-spacing: .14em; font-size: .78rem; text-transform: uppercase; color: var(--mist); padding: 10px 14px; position: relative; }
 .nav a::after { content: ''; position: absolute; left: 14px; right: 14px; bottom: 4px; height: 2px; background: var(--gold-1); transform: scaleX(0); transition: transform .3s var(--ease); box-shadow: 0 0 8px var(--gold-1); }
 .nav a:hover, .nav a[aria-current="page"] { color: var(--gold-0); }
 .nav a[aria-current="page"]::after, .nav a:hover::after { transform: scaleX(1); }
@@ -175,7 +175,8 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
   .top-in { gap: 10px; padding: 8px 12px; flex-wrap: wrap; }
   .logo small { display: none; }
   .nav { order: 5; width: 100%; margin: 0; overflow-x: auto; }
-  .nav a { padding: 8px 10px; font-size: .7rem; }
+  .nav a { padding: 8px 8px; font-size: .68rem; letter-spacing: .1em; white-space: nowrap; } .nav a::after { left: 8px; right: 8px; }
+  @media (max-width: 380px) { .nav a { padding: 8px 5px; letter-spacing: .06em; } .nav a::after { left: 5px; right: 5px; } }
   .hrow .plate-in { grid-template-columns: 1fr 80px; } .hrow .plate-in > :nth-child(3) { grid-column: 1 / -1; grid-row: 2; } .hrow .plate-in > :nth-child(4) { display: none; }
   main { padding: 16px 12px 60px; }
   .grid { grid-template-columns: 1fr; }
@@ -375,7 +376,7 @@ table.data .series { height: 24px; margin-left: 10px; }
 .mc-who:has(.ci-s img, .ci-s canvas) > .ci-s { grid-row: span 2; }
 
 /* 9 Dec: rows no longer stretch across a 1200 px+ page (a wide blank gap between the name and the numbers); My matches fits a phone */
-.rows { max-width: 1040px; }
+.rows { max-width: 1040px; margin-inline: auto; }   /* 15 Dec: centred on wide pages (the lists sat against the left edge) */
 .plate.narrow { max-width: 640px; }
 .stat-grid { max-width: 820px; }
 .me, .me > * { min-width: 0; }

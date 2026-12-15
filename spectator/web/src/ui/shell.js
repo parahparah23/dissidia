@@ -7,7 +7,7 @@ import { artOn } from '../art.js';
 import { bellButton, askNotify, notifyState, onSoundChange } from '../alerts.js';
 import { isoState, pickIso, isoSupported, keepCopy, canKeepCopy, useSavedDisc, forgetDisc } from '../iso/state.js';
 
-const links = [['#/', 'Live', /^#\/(live\/.*)?$/], ['#/history', 'History', /^#\/(history|match)/], ['#/players', 'Players', /^#\/player/], ['#/me', 'My matches', /^#\/me/]];
+const links = [['/', 'Home', /^$/], ['#/', 'Live', /^#\/(live\/.*)?$/], ['#/history', 'History', /^#\/(history|match)/], ['#/players', 'Players', /^#\/player/], ['#/me', 'My matches', /^#\/me/]];
 export function buildShell(root, { onReplayFile }) {
   const nav = h('nav', { class: 'nav', 'aria-label': 'Main' }, links.map(([href, label]) => h('a', { href }, label)));
   const fileIn = h('input', { type: 'file', accept: '.json,.gz,.json.gz,application/json', hidden: true, id: 'replay-file', 'aria-label': 'Open a replay file' });
