@@ -329,3 +329,11 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   A / E / F). It now uses the same seats' teams the roster sends (players in seat order, then the CPU rows), and "On stage" reads
   "4 of 6" under a cap. Opt-out `PSPRECOMP_TAGTEAM_TEAMSPANEL_OLD=1`. `mp_rotate_teams` asserts the panel's
   "[TTLOBBY] Teams panel: the seats' teams" matches the host's layout on every copy. PASS; FAIL with the opt-out.
+- 15 Dec, result rows for rotated seats, and the CPU level of a slot rotation:
+  - Every seat that rotated in gets its own result row (key 120 + seat, its P number, its team). A slot body that rotated is keyed
+    by (body, character) so its stats do not merge with the fallen fighter's. That fighter's row keeps the seat he had (it showed the
+    new seat's P number). Opt-out `PSPRECOMP_TAGTEAM_ROTRES_OLD=1`.
+  - A CPU seat rotating into a SLOT had no CPU record (Gilgamesh came in at Lv1 / 1000 HP). It is now a CPU fill of its side, so it gets
+    the host's strength and the CPUs' level, as an extra's rotation does. Opt-out `PSPRECOMP_TAGTEAM_ROTLVL_OLD=1`.
+  - `mp_rotate_teams` asserts a result row for every rotated seat and no CPU row at Lv1. PASS; FAIL with `ROTRES_OLD` (rows
+    missing) and with `ROTLVL_OLD` (GILGAMESH CPU Lv1).
