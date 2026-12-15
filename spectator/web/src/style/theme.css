@@ -337,6 +337,9 @@ main:has(.bg-art) { position: relative; z-index: 0; }
   mask-image: linear-gradient(90deg, transparent 2%, #000 16%, #000 84%, transparent 98%), linear-gradient(180deg, transparent 3%, #000 15%); mask-composite: intersect; }
 /* one fighter per side, each in less than half the width: they never overlap (see-through figures on top of each other read as a mess) */
 .bg-p0 { right: 0; } .bg-p1 { left: 0; height: 82%; opacity: .24; transform: scaleX(-1); }
+/* no disc: the stand-in figures (tall 640x900 pictures) stand at the screen's edges, half out of the page column, so the lists and cards do not hide them */
+.bg-p.bg-standin { aspect-ratio: 640 / 900; max-width: none; opacity: .42; -webkit-mask-image: none; mask-image: none; }
+.bg-p0.bg-standin { right: max(-6vw, calc((1480px - 100vw) / 2 - 2vw)); } .bg-p1.bg-standin { left: max(-6vw, calc((1480px - 100vw) / 2 - 2vw)); opacity: .32; }
 @media (max-width: 900px) { .bg-p0 { height: 70%; max-width: 100%; opacity: .26; } .bg-p1 { display: none; } }
 .mt-head { display: flex; align-items: center; min-width: 0; max-width: 100%; } .mt-head > div { min-width: 0; }
 @media (max-width: 760px) { .mt-head .stage-art { display: none; } }
@@ -359,7 +362,8 @@ main:has(.bg-art) { position: relative; z-index: 0; }
 .crop { display: inline-block; position: relative; overflow: hidden; vertical-align: middle; flex: none; height: 1.2em; }
 .crop .crop-img { position: absolute; max-width: none !important; max-height: none !important; }
 .crop .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.series { height: 18px; margin-left: 6px; border-radius: 3px; opacity: .9; mix-blend-mode: screen; }   /* the disc's plates have a black ground */
+.series { height: 18px; margin-left: 6px; border-radius: 3px; opacity: .9; }
+.series-d { mix-blend-mode: screen; }   /* Chaos' plates have a black ground */
 table.data .series { height: 24px; margin-left: 10px; }
 .hrow .sides .side > span, .me-row .sides .side > span, .who { white-space: nowrap; }
 .lt-rank { height: 1.6em; } .lt-win { height: 1.1em; }

@@ -22,7 +22,8 @@ async function open(hash, { broken = false, live = true, w = 1440, h = 900, disc
   if (disc && menu) {
     await p.evaluate(async (b64) => { const blob = await (await fetch('data:image/png;base64,' + b64)).blob(); const keys = [];
       for (let c = 1; c <= 32; c++) if (c !== 23) keys.push('portrait/' + c, 'face/' + c, 'strip/' + c);
-      for (const s of ['2', '3', '4', '5', '6', '7', '8', '9', 'x', '12', '012']) keys.push('logo/' + s);
+      for (const s of ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'x', '11', '12', '13']) keys.push('logo/' + s + '/w', 'logo/' + s + '/d');
+      keys.push('v/2');
       await new Promise((res, rej) => { const r = indexedDB.open('dissidia-art', 1); r.onupgradeneeded = () => r.result.createObjectStore('img');
         r.onsuccess = () => { const t = r.result.transaction('img', 'readwrite'); keys.forEach((k) => t.objectStore('img').put(blob, k)); t.oncomplete = () => { r.result.close(); res(); }; t.onerror = rej; }; r.onerror = rej; });
     }, PNG.toString('base64'));

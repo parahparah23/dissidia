@@ -110,7 +110,7 @@ footer button{font:inherit;color:inherit;background:none;border:0;padding:0;curs
 var IDS={'ULUS-10566':1,'ULES-01505':1,'NPJH-50377':1};
 function ss(k){try{return sessionStorage.getItem(k)}catch(e){return null}}
 function img(src,cls){var i=document.createElement('img');i.alt='';i.className=cls||'';i.decoding='async';i.onerror=function(){i.remove()};i.src=src;return i}
-// the disc's pictures saved in this browser: key -> blob URL ('portrait/<id>', 'logo/<series>')
+// the disc's pictures saved in this browser: key -> blob URL ('portrait/<id>', 'logo/<series>/<w|d>')
 function loadArt(){return new Promise(function(res){var art={};try{var r=indexedDB.open('dissidia-art',1);
 r.onupgradeneeded=function(){r.result.createObjectStore('img')};
 r.onsuccess=function(){var db=r.result,t=db.transaction('img','readonly'),st=t.objectStore('img'),ks=st.getAllKeys(),vs=st.getAll();

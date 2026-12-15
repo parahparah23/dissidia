@@ -49,10 +49,13 @@ function crop(url, [W, H], [x, y, w, h], cls, alt = '', keepText = false) {
 
 // the game a fighter comes from (the select screen's logo plates; 012 = Dissidia itself; the disc has no Final Fantasy I plate)
 const SERIES = '- 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 x x 11 12 - 4 5 7 8 x 11 12 13 012 7'.split(' ');
+// Chaos' fighters (their series plate is the black one): the villains of 1-22, Gilgamesh and Feral Chaos
+const CHAOS = new Set([2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 32]);
 const seriesName = (s) => (s === '012' ? 'Dissidia 012' : 'Final Fantasy ' + ({ 1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V', 6: 'VI', 7: 'VII', 8: 'VIII', 9: 'IX', x: 'X', 11: 'XI', 12: 'XII', 13: 'XIII' })[s]);
 export function seriesLogo(char) {
   const s = SERIES[char]; if (!artOn() || !s || s === '-') return null;
-  const el = crop(menuURL('logo/' + s), [128, 64], [0, 0, 128, 64], 'series'); if (el) el.title = seriesName(s); return el;
+  const dark = CHAOS.has(char), url = menuURL('logo/' + s + (dark ? '/d' : '/w')) || menuURL('logo/' + s + (dark ? '/w' : '/d'));
+  const el = crop(url, [128, 64], [0, 0, 128, 64], url === menuURL('logo/' + s + '/d') ? 'series series-d' : 'series'); if (el) el.title = seriesName(s); return el;
 }
 /** the fighter's name in the select screen's lettering: not taken from the disc (yet), so the name stays text */
 export const nameArt = () => null;

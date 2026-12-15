@@ -6,15 +6,21 @@
 import { decodeGIM } from './iso/gim.js';
 
 const DB = 'dissidia-art', ST = 'img', PACK = (n) => `menu/menu_pk_free_battle_gim_${n}.bin`;
-export const MENU_PACKS = [0, 1, 2, 3].map(PACK);
-// series logos: the select screen's dark plates (black ground, shown with mix-blend-mode: screen); the disc has none for Final Fantasy I, XI and XIII
-const LOGO = { 2: [2, 90], 3: [2, 91], 4: [3, 0], 5: [3, 1], 6: [3, 2], 7: [3, 3], 8: [3, 4], 9: [3, 5], x: [3, 6], 12: [3, 8], '012': [3, 9] };
+// series logo plates: white for Cosmos' fighters ('w'), black for Chaos' ('d', shown with mix-blend-mode: screen). Final Fantasy I's two are in the language pack (pack 4 below,
+// entries 111 / 124); Dissidia 012 has only the black one. There is no black plate for XI and XIII (no Chaos fighter comes from them).
+const LOGO_W = { 1: [4, 111], 2: [2, 77], 3: [2, 78], 4: [2, 79], 5: [2, 80], 6: [2, 81], 7: [2, 82], 8: [2, 83], 9: [2, 84], x: [2, 85], 11: [2, 86], 12: [2, 87], 13: [2, 88] };
+const LOGO_D = { 1: [4, 124], 2: [2, 90], 3: [2, 91], 4: [3, 0], 5: [3, 1], 6: [3, 2], 7: [3, 3], 8: [3, 4], 9: [3, 5], x: [3, 6], 12: [3, 8], '012': [3, 9] };
+const LANG_PACK = ['en', 'jp', 'fr', 'de', 'it', 'es'].map((L) => `menu/${L}/menu_lpk_free_battle_gim_0.bin`);
+export const MENU_PACKS = [0, 1, 2, 3].map(PACK).concat(LANG_PACK[0]);
 const portraitAt = (c) => (c <= 11 ? [0, 11 + c] : c <= 23 ? [1, c - 12] : c <= 32 ? [2, c - 24] : null);
 export const FIGHTERS = Array.from({ length: 32 }, (_, i) => i + 1).filter((c) => c !== 23);
 
 const urls = new Map(), subs = new Set();
 export const menuURL = (key) => urls.get(key) || null;
 export const menuArtReady = () => urls.size > 0;
+/** the saved pictures are of the current set (bump CACHE_V when what buildMenuArt() makes changes: the next disc load rebuilds them) */
+const CACHE_V = 'v/2';
+export const menuArtCurrent = () => urls.has(CACHE_V);
 export const onMenuArt = (f) => { subs.add(f); return () => subs.delete(f); };
 const emit = () => subs.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
 
@@ -47,11 +53,13 @@ async function png(g) {
 }
 /** read the packs with `read(path) -> Uint8Array` (isofs isoGet), keep the pictures in this browser; resolves to how many */
 export async function buildMenuArt(read) {
-  const packs = []; for (const p of MENU_PACKS) packs.push(parsePack(await read(p)));
+  const packs = []; for (const p of MENU_PACKS.slice(0, 4)) packs.push(parsePack(await read(p)));
+  packs.push(() => null); for (const p of LANG_PACK) { try { packs[4] = parsePack(await read(p)); break; } catch (e) { /* not this language on this disc */ } }
   const want = []; const at = (key, pk, i) => want.push([key, pk, i]);
   for (const c of FIGHTERS) { const p = portraitAt(c); at('portrait/' + c, p[0], p[1]); at('face/' + c, 2, 11 + c); at('strip/' + c, 3, 50 + c); }
-  for (const [s, [pk, i]] of Object.entries(LOGO)) at('logo/' + s, pk, i);
-  const out = new Map();
+  for (const [s, [pk, i]] of Object.entries(LOGO_W)) at('logo/' + s + '/w', pk, i);
+  for (const [s, [pk, i]] of Object.entries(LOGO_D)) at('logo/' + s + '/d', pk, i);
+  const out = new Map([[CACHE_V, new Blob(['1'])]]);
   for (const [key, pk, i] of want) { const g = packs[pk](i); if (!g) continue; try { out.set(key, await png(g)); } catch (e) { console.warn('menu picture', key, e); } }
   try { const db = await idb(); await tx(db, 'readwrite', (s) => { s.clear(); for (const [k, b] of out) s.put(b, k); }); db.close(); } catch (e) { /* kept in memory only */ }
   setAll(out); return out.size;
