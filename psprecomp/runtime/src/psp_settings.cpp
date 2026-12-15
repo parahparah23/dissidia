@@ -2608,7 +2608,7 @@ bool texpack_download_wanted() {
     if (!g_texpack.download || !g_texpack.download_id) return false;
     for (const PspTexPack& p : g_texpacks)
         if (p.id == g_texpack.download_id || (g_texpack.download_name && p.name == g_texpack.download_name)) return false;
-    return true;
+    return !g_texpack.download_check || g_texpack.download_check() == 1;   // the source is there as checked (the row appears once it is known)
 }
 void texpack_download_start() {
     if (!g_texpack.download || g_tpi_picking || g_tpi_busy.exchange(true)) return;
@@ -5199,6 +5199,11 @@ void psp_settings_tick() {
     }
     if (on_mods() && !g_installers.empty()) mod_install_tick();
     if (g_tpi_picking || g_tpi_busy || g_tpi_finished) texpack_install_tick();
+    if (on_gfx() && g_texpack.download_check) {   // the download's source check answered: the Download row appears (or stays away)
+        static int shown = 0;
+        const int now = g_texpack.download_check();
+        if (now != shown) { shown = now; g_sel_page[page_id()] = g_sel; build_rows(); g_dirty = true; }
+    }
     if (page_id() == PAGE_SAVES && g_saves_env && !g_edit.active) {   // file window answers, cloud status, questions
         g_saves.set_sel(g_sel);              // (before tick: an answer from the file window may open another level with its own cursor)
         if (g_saves.tick(t)) saves_sync(0);

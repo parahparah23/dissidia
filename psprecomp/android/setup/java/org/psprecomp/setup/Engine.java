@@ -28,6 +28,8 @@ final class Engine {
     static native boolean saveState(String file, String text);
     static native String plan(String kind, String iso, String workdir, String options, String installedOptions);
     static native String extrasJson();
+    // an extra is not offered, and why (the app's source check, SetupActivity.checkSources); setup/extras.h set_extra_problem
+    static native void setExtraProblem(String key, String why);
     static native String[] extrasNeedingDisc(String options, String installedOptions);
     static native String discProblem(String extraKey, String path);
     static native String startStep(int i);

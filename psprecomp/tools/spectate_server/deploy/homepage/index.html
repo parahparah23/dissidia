@@ -69,6 +69,8 @@ main{position:relative;z-index:1}
 mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%);mask-composite:intersect}
 .fighter.r{right:0}.fighter.l{left:0;transform:scaleX(-1)}
 .tile img.sh{width:100%;height:100%;left:0;top:0}
+/* the disc's logo plates are 128x64 with the logo in the left 90 px: crop the tile to it so the wall has no gaps */
+.wall.logos .tile{aspect-ratio:90/64}.tile img.lg{width:142.2%;height:100%;left:0;top:0}
 .nodisc .wall{opacity:.16}.nodisc .fighter{opacity:.5}
 .fighter.port{height:min(64vh,600px)}
 /* the disc banner: a slim bar over the top of the page (no extra height); the disc is read in this browser only */
@@ -124,7 +126,7 @@ var C=function(x,y,h,w){return '<path d="M'+x+' '+(y-h)+' '+(x+w)+' '+(y-h*.55)+
 var SH=[svg(C(176,180,160,34)),svg(C(140,182,120,24)+C(200,176,156,32)+C(246,184,92,19)),
 svg('<path d="M176 14 192 84 262 100 192 116 176 186 160 116 90 100 160 84z"/><path d="M96 30l5 18 18 5-18 5-5 18-5-18-18-5 18-5zM258 136l4 14 14 4-14 4-4 14-4-14-14-4 14-4z" fill="#fff4cf"/>')];
 var wall=document.getElementById('wall'),bg=document.getElementById('bg'),art={},logos=[],ports=[],disc=false,per=0;
-function tile(r,k){return disc?img(logos[(r*5+(k%per)*3)%logos.length],'sh'):img(SH[(r*2+(k%per))%SH.length],'sh')}
+function tile(r,k){return disc?img(logos[(r*5+(k%per)*3)%logos.length],'lg'):img(SH[(r*2+(k%per))%SH.length],'sh')}
 // enough rows to reach past the bottom of the tilted wall, each run wider than the wall; rebuilt only when the screen outgrows it
 function row(r){var el=document.createElement('div');el.className='row';
 for(var k=0;k<per*2;k++){var t=document.createElement('div');t.className='tile';t.appendChild(tile(r,k));el.appendChild(t)}
@@ -139,7 +141,7 @@ function look(){logos=[];ports=[];Object.keys(art).forEach(function(k){if(k.inde
 disc=ports.length>1&&logos.length>0;document.body.classList.toggle('nodisc',!disc);
 document.getElementById('plain').hidden=disc;document.getElementById('credit').hidden=!disc;
 document.getElementById('disc').hidden=disc||!!ss(HIDE);
-wall.textContent='';per=0;fill();
+wall.classList.toggle('logos',disc);wall.textContent='';per=0;fill();
 [].slice.call(bg.querySelectorAll('.fighter')).forEach(function(e){e.remove()});
 var f=(disc?ports:stand).slice();
 ['r','l'].forEach(function(side){var p=f.splice(Math.floor(Math.random()*f.length),1)[0];bg.appendChild(img(disc?p:'fighters/'+p+'.webp','fighter '+side+(disc?' port':'')))})}

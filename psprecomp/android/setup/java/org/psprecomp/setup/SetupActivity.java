@@ -613,6 +613,62 @@ public class SetupActivity extends Activity {
             if (d != null) Options.discKeys.add(d.optString("key"));
             if (x.optBoolean("action")) Options.actionKeys.add(x.optString("key"));
         }
+        checkSources();
+    }
+
+    private boolean sourcesChecked;
+    /** Extras that depend on a download (the HD textures' community pack; setup/extras.h check_url) are offered only while it is there as
+     *  checked: fetched here (the bundled Python has no network on the phone); a failure goes to the engine (setExtraProblem), which then
+     *  leaves the extra out of the list and of the install plan. Runs once per app start, off the UI thread. */
+    private void checkSources() {
+        if (sourcesChecked) return;
+        sourcesChecked = true;
+        final ArrayList<String[]> checks = new ArrayList<>();
+        for (int i = 0; i < extras.length(); i++) {
+            JSONObject x = extras.optJSONObject(i);
+            if (!x.optString("check_url").isEmpty()) checks.add(new String[]{x.optString("key"), x.optString("check_url"), x.optString("check_sha256")});
+        }
+        if (checks.isEmpty()) return;
+        new Thread(() -> {
+            boolean changed = false;
+            for (String[] c : checks) {
+                String why = sourceProblem(c[1], c[2]);
+                Log.i("setup", "source check " + c[0] + ": " + (why.isEmpty() ? "ok" : why));
+                if (!why.isEmpty()) { Engine.setExtraProblem(c[0], why); changed = true; }
+            }
+            if (!changed) return;
+            ui.post(() -> {
+                try { extras = new JSONArray(Engine.extrasJson()); } catch (Exception e) { return; }
+                if (page != null && (page.id.equals("options") || page.id.equals("extras")) && rebuildPage != null) rebuildPage.run();
+            });
+        }, "setup-source-check").start();
+    }
+
+    /** "" when url answers with exactly the content of this sha256, else why not. */
+    static String sourceProblem(String url, String sha256) {
+        try {
+            java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            h.setConnectTimeout(15000);
+            h.setReadTimeout(20000);
+            h.setInstanceFollowRedirects(true);
+            int code = h.getResponseCode();
+            if (code != 200) return "the pack could not be reached (HTTP " + code + ")";
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            try (InputStream in = h.getInputStream()) {
+                byte[] buf = new byte[1 << 16];
+                long got = 0;
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    md.update(buf, 0, n);
+                    if ((got += n) > (4 << 20)) return "the pack is not the checked version";
+                }
+            }
+            StringBuilder hex = new StringBuilder();
+            for (byte b : md.digest()) hex.append(String.format(Locale.ROOT, "%02x", b));
+            return hex.toString().equals(sha256) ? "" : "the pack is not the checked version";
+        } catch (Exception e) {
+            return "the pack could not be reached (" + e.getMessage() + ")";
+        }
     }
 
     private JSONObject extra(String key) {

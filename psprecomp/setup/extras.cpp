@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <set>
 #include <thread>
 #include <vector>
@@ -35,24 +36,32 @@ std::string esc(const std::string& s) {
     return o + "\"";
 }
 
+// the checked commit of the community texture pack (fetch_textures.py PACK_REF)
+constexpr const char* kPackRef = "584cdcdb4f61134bac2c37b7357c2eea654836d9";
+
 // ---- the list. Order = order on the pages and of the install steps.
 std::vector<Extra> make_extras() {
     std::vector<Extra> v;
 
-    {   // HD textures: our pack (D012FFRT + our upscales), downloaded into mods/texpacks/recomp-hd. Several packs can be installed side by
+    {   // HD textures: our pack (the D012HD community pack + our upscales), downloaded into mods/texpacks/recomp-hd. Several packs can be installed side by
         // side (mods/texpacks/<id>, runtime/include/psp_texpacks.h); the game applies one, picked in Settings > Graphics > Texture Pack.
         Extra e;
         e.key = "hd_textures";
         e.need_bytes = 3LL << 30;
         e.feature = "hd_textures";
         e.title = "HD textures (Dissidia Recomp HD)";
-        e.help = "Downloads the HD texture pack (about 1.3 GB): D012FFRT plus our own AI upscales. "
-                 "Credits: D012FFRT by Niosa (github.com/Niosa/D012FFRT); AI upscales by schindlershadow made with Real-ESRGAN (Xintao Wang et al.). "
+        e.help = "Downloads the HD texture pack (about 1.3 GB): the Dissidia 012 HD Enhanced Project plus our own AI upscales. "
+                 "Credits: original textures by Niosai (github.com/Niosa/D012HD, CC BY-SA 4.0); AI upscales by schindlershadow made with Real-ESRGAN (Xintao Wang et al.). "
                  "The game uses one pack, picked in Settings > Graphics > Texture Pack.";
         e.android_help = " On a phone it is about 0.9 GB (the textures come in the phone GPU format ASTC). WiFi is best; needs about 2 GB free while unpacking.";
         e.icon = "texture";
         e.def = "1";
         e.reapply = Extra::Redo;
+        // Offered only while the pinned community pack is still on GitHub as checked (its old home was wiped on 15 Dec 2026): the desktop
+        // wizard asks fetch_textures.py --check-source, the Android app fetches check_url itself (its Python has no network) and reports
+        // a failure with set_extra_problem. Same values as fetch_textures.py PACK_REF / PACK_INI_SHA256.
+        e.check_url = std::string("https://raw.githubusercontent.com/Niosa/D012HD/") + kPackRef + "/textures.ini";
+        e.check_sha256 = "e531575b3e79d391dac6eb6a7522d172b11af145df0731bf585d600bfe8f266a";
         // Our pack: mods/texpacks/recomp-hd in the game's folder (Android: the game's own copy; the work folder keeps none), or the one pack
         // an older release kept in mods/textures (fetch_textures.py moves it into texpacks the next time it runs): no new download for it.
         e.present = [](const ExtraCtx& c) {
@@ -87,12 +96,12 @@ std::vector<Extra> make_extras() {
             std::error_code ec;
             fs::create_directories(mods, ec);
             const std::vector<std::pair<std::string, std::string>> files = {
-                {"https://codeload.github.com/Niosa/D012FFRT/zip/main", join(mods, ".d012ffrt.zip")},
+                {std::string("https://codeload.github.com/Niosa/D012HD/zip/") + kPackRef, join(mods, ".d012hd.zip")},
                 // phones: our upscales as ASTC (the repository's astc branch, about half the PNGs' size; issue #145)
                 {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/astc", join(mods, ".hdtextures.zip")}};
             p.push_back(c.download("Downloading the HD textures", "Downloads the Dissidia Recomp HD textures (about 0.9 GB). WiFi is best.", files, 0.25));
             p.push_back(c.tool("Unpacking the HD textures", "Unpacks the textures into the mods folder.", "fetch_textures.py",
-                               {c.workdir, "--pack", "ai", "--format", "astc", "--consume-zips", "--zip", join(mods, ".d012ffrt.zip"), "--ids-zip", join(mods, ".hdtextures.zip")}, 0.06));
+                               {c.workdir, "--pack", "ai", "--format", "astc", "--consume-zips", "--zip", join(mods, ".d012hd.zip"), "--ids-zip", join(mods, ".hdtextures.zip")}, 0.06));
         };
         v.push_back(e);
     }
@@ -231,17 +240,33 @@ const std::vector<Extra>& extras() {
     return list;
 }
 
+namespace {
+std::map<std::string, std::string>& problem_cache() { static std::map<std::string, std::string> m; return m; }
+std::mutex& problem_mu() { static std::mutex m; return m; }
+std::function<std::string(const Extra&)>& source_checker() { static std::function<std::string(const Extra&)> f; return f; }
+}  // namespace
+
 const std::string& extra_problem(const Extra& e) {
-    static std::map<std::string, std::string> cache;
     static const std::string none;
-    if (!e.problem) return none;
+    std::lock_guard<std::mutex> lk(problem_mu());   // the desktop wizard warms this up on a thread (the source check is a download)
+    auto& cache = problem_cache();
     auto it = cache.find(e.key);
-    if (it == cache.end()) {
-        it = cache.emplace(e.key, e.problem()).first;
-        std::fprintf(stderr, "[setup] %s check: %s\n", e.key.c_str(), it->second.empty() ? "ok" : it->second.c_str());
-    }
+    if (it != cache.end()) return it->second;
+    if (!e.problem && (e.check_url.empty() || !source_checker())) return none;
+    std::string why = e.problem ? e.problem() : std::string();
+    if (why.empty() && !e.check_url.empty() && source_checker()) why = source_checker()(e);
+    it = cache.emplace(e.key, why).first;
+    std::fprintf(stderr, "[setup] %s check: %s\n", e.key.c_str(), it->second.empty() ? "ok" : it->second.c_str());
     return it->second;
 }
+
+void set_extra_problem(const std::string& key, const std::string& why) {
+    std::lock_guard<std::mutex> lk(problem_mu());
+    problem_cache()[key] = why;
+    std::fprintf(stderr, "[setup] %s check: %s\n", key.c_str(), why.empty() ? "ok" : why.c_str());
+}
+
+void set_source_checker(std::function<std::string(const Extra&)> f) { source_checker() = std::move(f); }
 
 const Extra* find_extra(const std::string& key) {
     for (const Extra& e : extras())
@@ -409,7 +434,8 @@ std::string extras_json(const Layout& l, bool android) {
         if (!first) o += ",";
         first = false;
         o += "{\"key\":" + esc(e.key) + ",\"title\":" + esc(e.title) + ",\"help\":" + esc(e.help + (android ? e.android_help : "")) + ",\"icon\":" + esc(e.icon) +
-             ",\"def\":" + esc(e.def) + ",\"parent\":" + esc(e.parent) + ",\"action\":" + (e.action ? "true" : "false") + ",\"available\":" + (offered(e, l, android) ? "true" : "false") + ",\"choices\":[";
+             ",\"def\":" + esc(e.def) + ",\"parent\":" + esc(e.parent) + ",\"action\":" + (e.action ? "true" : "false") + ",\"available\":" + (offered(e, l, android) ? "true" : "false") +
+             ",\"check_url\":" + esc(e.check_url) + ",\"check_sha256\":" + esc(e.check_sha256) + ",\"choices\":[";
         for (size_t i = 0; i < e.choices.size(); i++)
             o += (i ? "," : "") + std::string("{\"value\":") + esc(e.choices[i].value) + ",\"label\":" + esc(e.choices[i].label) + ",\"help\":" + esc(e.choices[i].help) + "}";
         o += "]";

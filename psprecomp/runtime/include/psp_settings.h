@@ -56,6 +56,9 @@ struct PspTexPackHook {
     const char* download_name = nullptr;
     const char* download_help = nullptr;
     bool (*download)(const std::string& mods_dir, std::atomic<int>* pct, std::string* err) = nullptr;
+    // Is what `download` fetches there as checked? 1 = yes, 0 = not known yet (the first call starts the check), -1 = no. The row is
+    // offered only at 1 (null: always). Asked from the menu thread; it must not block.
+    int (*download_check)() = nullptr;
 };
 void psp_settings_set_texpack_hook(const PspTexPackHook& hook);
 

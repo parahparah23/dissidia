@@ -38,6 +38,7 @@
 #include <string>
 #include <functional>
 #include <vector>
+#include <thread>
 
 #include "../runtime/src/hle/psp_savedata_dialog.h"
 #include "../runtime/src/hle/psp_savemgr.h"
@@ -2084,6 +2085,31 @@ int main(int argc, char** argv) {
     App app;
     app.layout = layout;
     app.layout_problem = layout.problem();
+    if (app.layout_problem.empty() && shots.empty()) {
+        // Extras that depend on a download (the HD textures' community pack) are offered only while it is there as checked
+        // (setup/extras.h check_url): fetch_textures.py --check-source answers; started now so the Options page finds the answer ready.
+        setup::set_source_checker([layout](const setup::Extra& e) {
+            setup::Proc p;
+            if (!p.start({layout.python, (fs::path(layout.game_dir) / "tools/fetch_textures.py").string(), "--check-source", e.check_url, e.check_sha256},
+                         {{"PYTHONUNBUFFERED", "1"}}, ""))
+                return std::string("the check could not run: ") + p.error();
+            std::string line, why = "the check gave no answer";
+            const auto t0 = std::chrono::steady_clock::now();
+            while (p.busy()) {
+                while (p.read_line(line))
+                    if (line.rfind("SOURCE ", 0) == 0) why = line == "SOURCE OK" ? "" : line.substr(line.rfind("SOURCE BAD ", 0) == 0 ? 11 : 7);
+                if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(25)) { p.kill(); return std::string("the check timed out"); }
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            while (p.read_line(line))
+                if (line.rfind("SOURCE ", 0) == 0) why = line == "SOURCE OK" ? "" : line.substr(line.rfind("SOURCE BAD ", 0) == 0 ? 11 : 7);
+            return why;
+        });
+        std::thread([] {
+            for (const setup::Extra& e : setup::extras())
+                if (!e.check_url.empty()) setup::extra_problem(e);
+        }).detach();
+    }
     app.state = state;
     app.state_file = state_file;
     app.workdir = state.workdir;

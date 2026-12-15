@@ -161,7 +161,7 @@ of the fork.
      `games/dissidia/update_key.pub`, store the seed as the GitHub secret `RELEASE_SIGNING_KEY`; the workflow then signs
      (`release/sign_manifest.py sign`) and fails if the key is committed but the secret is not. Rotating the key needs one release
      signed with the old key that ships the new `update_key.pub`. Tests: `games/dissidia/tools/test_update_signature.py`.
-7. **HD textures** (task 5) hooks in as an options page and a download step (Niosa / D012FFRT pack plus our upscales into `mods/texpacks/recomp-hd`).
+7. **HD textures** (task 5) hooks in as an options page and a download step (the D012HD community pack plus our upscales into `mods/texpacks/recomp-hd`).
 8. **Android**: runtime-only app; the PC wizard exports a game bundle (compiled `libpsprecomp_game.so` + data) to copy over. Separate task.
    Findings: zig can target `aarch64-linux-android`, so the same bundle idea cross-compiles the generated code and the core on the PC
    (the player's PC, not the phone; no on-device compiler). The large items are not the toolchain: the renderer uses desktop

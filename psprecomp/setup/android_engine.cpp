@@ -212,6 +212,7 @@ JNI(jstring, bootstrap)(JNIEnv* e, jclass, jstring jlib, jstring jfiles, jobject
 
 // The extras (setup/extras.cpp) as JSON: the app's Options page is made from it, so a new extra appears there without Java changes.
 JNI(jstring, extrasJson)(JNIEnv* e, jclass) { return jstr(e, setup::extras_json(g_layout, true)); }
+JNI(void, setExtraProblem)(JNIEnv* e, jclass, jstring key, jstring why) { setup::set_extra_problem(str(e, key), str(e, why)); }
 
 // The extras that need their disc picked first (prev = installed options for Change extras, null for an install).
 JNI(jobjectArray, extrasNeedingDisc)(JNIEnv* e, jclass, jstring jopts, jstring jprev) {

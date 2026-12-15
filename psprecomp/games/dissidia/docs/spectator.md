@@ -406,7 +406,7 @@ Complaint after the blockout2 merge: "Stages on Simple are laggy now". Measured 
 - The match header ends with the sender's own friend card (after `header_rev`; older servers stop before it): u16 player icon (`user_iconNNN`, 0 = none), u32 play time in seconds, str message (<= 200 bytes).
   The server keeps it per publisher (`pub_cards`), shows it on the player's page, and drops it with the name (anonymise, delete, erase profile).
 - Where it is in the game: `spectate.cpp own_card()`.
-- The web app's pictures (`spectator/web/src/art.js`) are loaded by the viewer's browser from GitHub at pinned commits (Niosa/D012FFRT, schindlershadow/dissidia-hd-textures); none is in the repository or on the server.
+- The web app's pictures (`spectator/web/src/art.js`) used to be loaded from GitHub (a community texture pack, schindlershadow/dissidia-hd-textures); they are now read from the viewer's own disc (`src/menuart.js`); none is in the repository or on the server.
 - Used: fighter faces, select portraits (behind the pages; random ones where a page has no fighter of its own), stage pictures, player icons (lists, name tags, HUD, log, results),
   series logos (history, player page), name lettering and eye strips (match intro, `ui/intro.js`), eye strips (versus banner on live cards), WIN and 1st-5th lettering (results, podium).
   `crop()` cuts the used part out of a file; the crop boxes are measured for the pinned commits, so re-measure when a pin moves.
