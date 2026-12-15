@@ -41,10 +41,23 @@ FUN_08A81204 (cursor state), FUN_08A810A4(panel, 1, char) (grey out), FUN_08A80D
 Network posts come only from the app flags: 0x20 (1-on-1 comms) and 0x200 (Group Battle) add FUN_08AB4A70 / 4B4C / 5170 / 51F4 / 5008 / 508C
 (FUN_08A9E0E8, FUN_08AA06A4); 0x80 greys out GB_REGS. With no comms bit, YES only writes P + 0x804C. Offline FFA already uses this route.
 
-**A battle can start without the Group Battle session.** Offline FFA: app state 16 -> party records (`ffa_fill_party`) -> 28 -> `sp_enter_battle`
-(`[DIRECTSTART]`). Retail's battle root FUN_08907F14 calls the net dispatcher FUN_0890C5BC (object at root + 0x10D8) every frame, offline too, and
-holds the frame on 1; tagteam_net.cpp replaces that dispatcher, so the lock-step (and rollback) can drive an offline-started battle (spike 0.2).
-To replace: the PTP setup + 20 KB per-player blocks (ports 0x64-0x66), the loading / Enter Battle sync, the return to the room.
+**Battle start: a mode-5 start launched by us (corrected 15 Dec, decompiled).** The net dispatcher FUN_0890C5BC runs only in a Communications
+battle: offline the session root `DAT_089D8364` (and the net manager `DAT_089D8360`) are 0, FUN_0890E794 never reaches FUN_08907F14. A Quick
+Battle (bs+0x4C = 4) ignores the frame hold and drives slot 1 with the CPU brain (actor+0x5C4, FUN_08A64400). A Communications battle is
+bs+0x4C == 5: FUN_0888C4C8 (08880000.c:7835) calls FUN_08907000(root, ...) -> FUN_0890C43C (+0x40 player / spectator, +0x44 local index,
++0x354 / +0x358 counts) -> FUN_0890C640 (+0x48 frame 0, flags 1 then 3, FUN_088720B4(1) / FUN_088720E4: both pad slots in lock-step mode,
+slot +0x50 = 1); FUN_08889138 (08880000.c:5630) holds the frame on a dispatcher return of 1 (phase 0x10, bs+0x5C saved; 900 held frames ->
+the UI object root+0x1660 vtbl+0x1C(5)); fighters 0 / 1 bound to pad objects 0 / 1 (FUN_088729A0); teardown FUN_08906F6C (PDP close) and
+FUN_089072AC(root, 1) -> FUN_0890C7B0 (net off). Comms pause menu DAT_08B212E8 / FUN_08B20BC8 (QB: DAT_08B1FE60); comms result screens
+(08b00000.c 3474, 3849 menu 0x13, 4417, 5098). Retail's start: the setup app's exit FUN_08A9D72C (P+0x8058 = Enter confirmed, P+0x81B4 bit 0 =
+online) copies the app's setup into the table `DAT_089D8508` (FUN_0891B8C0, FUN_0891B96C) and calls FUN_08AB74FC(local index =
+FUN_08AB47BC(app + 0x894)): FUN_088F6FB0, FUN_08889ED4(2, FUN_08AB74E0 -> FUN_08AB70BC comms post-battle, 1), FUN_0888964C(bs, 5, idx, 0, 0)
+(bs+0x4C, bs+0x54 local slot, bs+0x740), FUN_08889808(bs) (FUN_0891BA84 validates the table, FUN_088650A4 starts the battle task). Party
+table at Enter Battle: FUN_08AB78E8, online flag = DAT_089D8140 + 0x1C bit 0 (set at comms entry, menu 089e0000.c:3392): FUN_088F6D80 (online)
+/ FUN_088F6A58 per row, FUN_088F6FFC, then FUN_088F6A24(0) -> FUN_089072DC(root) (root+0x1658 = 8; 6 = tables done). RNG: gameplay LCG
+0x09AF84D0 seeded in FUN_0888C4C8 from DAT_09AFDE48 = table + 0x20C8 (FUN_088FB028), so the seed comes with the host's table.
+So our start = a mode-5 start from the Communications lobby (root kept as transport only), with our own table on every machine; not a QB start.
+To replace: the PTP setup + 20 KB per-player blocks (ports 0x64-0x66), the row-table exchange, the loading sync, the return to the room.
 
 **Allies are ours in the FFA.** `TeamModel` (`kMaxPlayers = 8`) answers foes / allies / decided / winner. Online it is the default; 2v2 / 3v3 use
 retail sides. Still 2-sided: HUD panels and VS card by game side, FFA result at most 4 rows, local-player marks (bs+84, +0x5B0 bit 4).
@@ -68,7 +81,7 @@ our result -> back to our room. Retail Group Battle stays only for plain 1v1 / r
 ## Phases
 
 0. Spikes (2-3 days): (1) local Player Select, `PSPRECOMP_TAGTEAM_OWNPICK_OLD`, check `mp_ffa_own_pick` (no type 5 / 6 / 8 / 0x16 posts);
-   (2) offline-started lock-step, `PSPRECOMP_TAGTEAM_OWNSTART_OLD`, check `mp_own_start` (NETSYNC 0 over 1800 frames, rollback on / off);
+   (2) own mode-5 start (no Party Select / setup screen / row exchange), `PSPRECOMP_TAGTEAM_OWNSTART_OLD`, check `mp_own_start` (NETSYNC 0 over 1800 frames, rollback on / off);
    (3) own record exchange, `PSPRECOMP_TAGTEAM_OWNREC_OLD`, check `mp_own_records` (bytes equal retail's per-row block).
 1. FFA on our own session (4-6 days, `PSPRECOMP_TAGTEAM_OWNSESSION_OLD`): retail room screen as the way in; no Party Select / setup screen;
    check `mp_ffa_own_session` (3 copies, two matches, no [PARTYSEL] / join lines). The mp_ffa_* pick set moves over or retires with its path.
@@ -108,7 +121,7 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
 
 ## Open questions and risks
 
-- Biggest risk: spike 0.2. Fallback: retail Group Battle as a start shell with a fixed two-row layout (keeps the 10 cap).
+- Biggest risk: spike 0.2 (starting mode 5 outside the setup app's exit; the session root's peer slots hold 16, the game's matching 10). Fallback: retail Group Battle as a start shell with a fixed two-row layout (keeps the 10 cap).
 - Battle mode (`bs+0x4C`) differences: pause, CPU, result flow, net pause; spike 0.2 lists every mode check hit.
 - What the 20 KB PTP blocks carry beyond the records (spike 0.3 compares bytes).
 - The panel outside its app (heap app + 0x138, layout block); fallback: the app's state 4 / 5 with the comms bits clear.
