@@ -200,3 +200,4 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   ownsess2: every copy done in 1-2 frames, [TTLOCK] start, NETSYNC 0; `mp_ffa_own_session` (now also asserts the barrier): PASS.
   Left on retail's PTP in an FFA online battle: the connect handshake and the link check. Next: a second match in the harness (the post-battle
   barrier re-run, FUN_08AB4930) and the check's "two matches" from the plan.
+  (User, 15 Dec: the "COM" under Lightning on the HUD is her Commander paradigm, not a CPU label. Not a bug; dropped from the open items.)
