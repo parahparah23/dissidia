@@ -452,7 +452,7 @@ bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
         if (b <= 100) p.cfg[r][1] = b;
     }
     std::memcpy(p.lobby, d + 40, 8);
-    if (ffaroster_on() && (d[18] & 0x80u)) { p.rid = d[18] & 0x0Fu; p.pick_main = d[19] <= 0x3F ? d[19] : 0; p.pick_tag = d[20] <= 0x3F ? d[20] : 0; }   // (FFAROSTER: a human has at most 2 own rows here, so the CPU-settings slots 1-2 are free)
+    if ((d[18] & 0x80u) && __builtin_popcount(p.own_mask) <= 2 && !std::getenv("PSPRECOMP_TAGTEAM_FFAROSTER_OLD")) { p.rid = d[18] & 0x0Fu; p.pick_main = d[19] <= 0x3F ? d[19] : 0; p.pick_tag = d[20] <= 0x3F ? d[20] : 0; }   // (FFAROSTER: only online FFA writes them, where a human has at most 2 own rows, so CPU-settings slots 1-2 are free; no ffaroster_on() here: the lobby lookup parses the beacons, it recursed)
     p.bp_n = std::min<int>(d[24], 5);
     p.look2 = p.bp_n >= 5 ? 0 : d[39];   // (byte 39 is the host's 5th CPU-party row's level when it has 5)
     if (p.bp_n == 0) for (int r = 0; r < 5; r++) p.adj_row[r] = (d[34 + r] >= 1 && d[34 + r] <= 100) ? d[34 + r] : 0;   // the adjusted level of each registered row (d[9..13]), 0 = none

@@ -89,3 +89,9 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
     `dissidia_tagteam_ffa_pick`. tagteam_menu.cpp: pick on a free row, hooks 0x08AB4A70 (records the pick, no send), 0x08AB5008 / 0x08AB5170 (no send) while the
     FFA screen is up; `ffao_set_job` updates the beacon's job.
   - `mp_ffa_concurrent_picks` now asserts: one MAIN and one TAG-IN ask per copy, the same final `[FFAROSTER]` columns on every copy, mates' four rows mains first.
+  - roster1: every copy hung at the room screen: `parse_player` called `ffaroster_on()`, whose lobby lookup parses the beacons (endless recursion). Bytes 18-20 are
+    now parsed on the marker alone (only FFA writes it).
+  - roster2: layout right on all 3 copies (same columns, mains first, NETSYNC 0), group_picks PASS, but C's first MAIN Player Select was closed: the host relays
+    each member's row posts inside type 0x16 (ids 0x61 / 0x62 / 0x160 from FUN_08AB4B4C / 51F4 / 508C), and everybody picks on row 4, so A's "row 4 = char 30"
+    closed C's open dialog on row 4. Those three are muted too while the FFA screen is up.
+  - roster3 (full pick set + FFAROSTER_OLD) running.
