@@ -284,3 +284,30 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Checks: `mp_teams_mode` PASS, FAIL with `PSPRECOMP_TAGTEAM_OWNTEAMS_OLD=1` (no Teams row). The 4-seat FFA checks re-run clean after the
     harness fix: `mp_ffa_cpu_damage`, `mp_ffa_group_picks`, `mp_ffa_own_session`, `mp_ffa6_teams` all PASS.
   - Result screen: up to six rows (37 px apart when more than four), P5 / P6 colours, heading "Teams" in the Teams mode (was four rows).
+- 15 Dec, Teams result screen (bugs seen in a full Teams match: "LAGUNA (P5) wins", team C's two rows at places 1 and 2, "DEFEATED..." over rows 5-6):
+  - The result rows of seats 5-6 (keys 104/105) were left out of the team lookup (only keys 100-103 were), so each was a team of its own.
+    Now every seat counts in its team: teammates share one place.
+  - The heading names the winning team when it has more than one row ("Team C wins", "Team A  (your team)  wins").
+  - With more than four rows the rows sit 35 px apart from y 42 (end above the Continue prompt), and the VICTORY / DEFEATED banner goes
+    small to the right of the heading band, not over the rows.
+  - `PSPRECOMP_TAGTEAM_RESULT_DEMO` takes up to six rows and `main:tag:team` (a team battle's layout without a match).
+  - Opt-out `PSPRECOMP_TAGTEAM_TEAMRES_OLD=1`. Check `mp_teams_result` (2 humans + 4 CPU rows, A B | A B C C, played to the end): PASS; FAIL with
+    the opt-out (1 row at place 1, heading "FIRION (P6) wins").
+  - New test aid `PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1` (with `DEBUG_LOWHP`): from then on no fighter has more than 300 HP, tag-ins too
+    (stateless, every tick), so battles of six end inside the harness window.
+- 15 Dec, phase 3 step 1: rotation (more seats than fighters on the stage).
+  - `TeamModel::kMaxPlayers` is 16. In the Teams mode the seats' teams cover every seat (players + CPU rows), not only the stage's.
+  - The host's stage size is a test aid for now (`PSPRECOMP_TAGTEAM_TEST_STAGECAP=3|4|6`, Teams mode only); the host UI comes next.
+    With rotation on and a stage of 3-4, each side starts with one extra (the second queued partner is dropped).
+  - Seats without a body wait. When a fighter falls and its team has a waiting seat, that seat comes in first (before the fallen
+    fighter's own tag-in):
+    - an extra's place: a player's seat as his own fighter (he drives it), a CPU seat as a CPU of the host's strength;
+    - a slot fighter's place: after the call-in delay, into the slot; `slot_handover` gives the slot to that player's pad (or the AI).
+      The slot's fid moves to the new seat, and the seat that fell there never comes back.
+  - The battle ends when one team is left with no waiting seats.
+  - State `g_rot_called`, `g_rot_char` and `g_rot_slot` is in the rollback snapshot.
+  - Opt-out `PSPRECOMP_TAGTEAM_ROTATE_OLD=1`. Check `mp_rotate_teams` (3 humans + 3 CPU rows, A B A | B A B, stage 4).
+  - Run rot5: four fighters started, seat 4 came into a fallen slot and seat 5 into a fallen extra's place. Team B won, all three copies
+    went back to the players screen, and the second match started. NETSYNC 0.
+  - Open: the result rows hold only the stage's four fighters, not the rotated seats (rows are keyed by fid); the fallen player goes to
+    the end of the line (user rule) is not done; the host's stage-size UI; human waiting seats (more humans than the stage).

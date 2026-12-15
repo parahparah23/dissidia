@@ -106,11 +106,19 @@ void face_crop(int ch, float x, float y, float w, float h, float a, bool strip) 
     g_L.image(px, iw, ih, 0, 0, sw, sh, x, y, w, h, a);
 }
 
+std::string res_head(const FfaResult& R, int n) {   // the heading: who won (15 Dec: a team battle names the team)
+    std::string head;
+      int mates = 0; for (int i = 0; i < n; i++) if (R.rows[i].team == R.win_team) mates++;
+      if (n > 0 && mates > 1 && R.win_team >= 0 && R.win_team < 8 && dissidia_tagteam_teamres_on()) head = std::string("Team ") + static_cast<char>('A' + R.win_team) + (R.you_won ? "  (your team)" : "") + "  wins";   // (15 Dec: a team battle names the team)
+      else if (n > 0) { const FfaResRow& w = R.rows[0]; head = dissidia_tagteam_char_name(w.ch) + " (P" + std::to_string(w.slot + 1) + ")" + (w.you ? "  (you)" : "") + "  wins"; }
+    return head;
+}
 void draw_row(const FfaResRow& r, int i, int n, float t, float a_all) {   // (i = the row's position in the list: teammates share a place, so the place cannot place the row)
     const float t0 = row_t(n, i), k = (t - t0) / kSlide;
     if (k <= 0.f) return;
     const float e = ease_out(k), slide = (1.f - e) * (i % 2 ? 150.f : -150.f), a = std::min(1.f, k * 2.2f) * a_all;
-    const float step = n > 4 ? 37.f : 40.f, y = 44.f + step * static_cast<float>(i), h = step - 3.f, x0 = 4.f + slide, x1 = 476.f + slide;   // (15 Dec: six rows fit above the bottom edge)
+    const bool tight = n > 4 && dissidia_tagteam_teamres_on();   // (15 Dec: six rows end above the Continue prompt)
+    const float step = n > 4 ? (tight ? 35.f : 37.f) : 40.f, y = (tight ? 42.f : 44.f) + step * static_cast<float>(i), h = step - 3.f, x0 = 4.f + slide, x1 = 476.f + slide;   // (15 Dec: six rows fit above the bottom edge)
     const LayerColor sc = slot_col(r.slot);
     const bool first = r.place == 1;
     // the band: the retail result's party bands (navy for you, crimson for the others), fading out at its inner end, a pale line over and under
@@ -183,8 +191,7 @@ void draw_screen(const FfaResult& R, float t, float white) {
         const bool l = u < 0.5f; const float c = 1.f - 0.45f * v;
         return LayerColor{(l ? 20.f : 120.f) * c + 20.f, (l ? 28.f : 24.f) * c + 10.f, (l ? 120.f : 76.f) * c + 20.f, 0.92f * ba * edge};
     });
-    { std::string head;
-      if (n > 0) { const FfaResRow& w = R.rows[0]; head = dissidia_tagteam_char_name(w.ch) + " (P" + std::to_string(w.slot + 1) + ")" + (w.you ? "  (you)" : "") + "  wins"; }
+    { const std::string head = res_head(R, n);
       const float w = tw(head, 8.2f); label(head, 8.2f, 240.f - w / 2.f, 32.f, LayerColor{255, 255, 255, ba}); }
     for (int i = n - 1; i >= 0; i--) draw_row(R.rows[i], i, n, t, 1.f);
     // the banner: VICTORY! / DEFEATED... / DRAW, popping in (retail: it glows in over the rows)
@@ -193,13 +200,14 @@ void draw_screen(const FfaResult& R, float t, float white) {
         const float k = std::clamp((t - tb) / 380.f, 0.f, 1.f), e = ease_out(k), sc = 0.7f + 0.3f * e + 0.06f * std::sin(std::min(1.f, k) * 3.14159f);
         const bool win = R.you_won; const GimImage* g = l1();
         const int bx0 = 5, bx1 = win ? 184 : 216, by0 = win ? 3 : 60, by1 = win ? 42 : 98;
-        const float bw = static_cast<float>(bx1 - bx0 + 1) * 0.95f * sc, bh = static_cast<float>(by1 - by0 + 1) * 0.95f * sc, cx = 240.f, cy = 226.f;
+        const bool top = n > 4 && dissidia_tagteam_teamres_on();   // (15 Dec: six rows fill the screen: the banner goes small to the heading band's right)
+        const float bs = top ? 0.5f : 1.f, bw = static_cast<float>(bx1 - bx0 + 1) * 0.95f * sc * bs, bh = static_cast<float>(by1 - by0 + 1) * 0.95f * sc * bs, cx = top ? 404.f : 240.f, cy = top ? 26.f : 226.f;
         // the light streak behind it
-        spr(p0(), 100, 236, 252, 254, 240.f - 150.f * e, cy - 5.f, 300.f * e, 12.f, 0.85f * e);
+        spr(p0(), 100, 236, 252, 254, cx - 150.f * bs * e, cy - 5.f * bs, 300.f * bs * e, 12.f * bs, 0.85f * e);
         if (g) spr(g, bx0, by0, bx1, by1, cx - bw / 2.f, cy - bh / 2.f, bw, bh, e);
-        else label(win ? "VICTORY!" : "DEFEATED...", 24.f, cx - tw(win ? "VICTORY!" : "DEFEATED...", 24.f) / 2.f, cy + 8.f, LayerColor{255, 255, 255, e});
+        else label(win ? "VICTORY!" : "DEFEATED...", 24.f * bs, cx - tw(win ? "VICTORY!" : "DEFEATED...", 24.f * bs) / 2.f, cy + 8.f * bs, LayerColor{255, 255, 255, e});
         const float fl = std::clamp(1.f - (t - tb) / 700.f, 0.f, 1.f);   // a flare as it lands
-        if (fl > 0.f) spr(p0(), 4, 213, 50, 252, cx - 30.f, cy - 26.f, 60.f, 52.f, fl);
+        if (fl > 0.f) spr(p0(), 4, 213, 50, 252, cx - 30.f * bs, cy - 26.f * bs, 60.f * bs, 52.f * bs, fl);
     }
     // the prompt, when it is over
     if (t >= ready_t(n)) {
@@ -248,7 +256,7 @@ uint32_t dissidia_tagteam_result_pad(uint32_t raw) {
         const int ph = dissidia_tagteam_result_phase();
         if (!ph || !dissidia_tagteam_ffa_result(&g.R) || g.R.n < 2) return raw;
         g.stage = 1; g.phase = ph; g.t0 = now_ms(); g.skip_to = 0.f; make_cues(g.R); g.pending.clear();
-        std::fprintf(stderr, "[FFARES] the result screen is up (%s), %d fighters, you %s\n", ph == 1 ? "over the retail result scene" : "over the retail end-of-battle list", g.R.n, g.R.you_won ? "won" : "did not win");
+        std::fprintf(stderr, "[FFARES] the result screen is up (%s), %d fighters, you %s, heading '%s'\n", ph == 1 ? "over the retail result scene" : "over the retail end-of-battle list", g.R.n, g.R.you_won ? "won" : "did not win", res_head(g.R, g.R.n).c_str());
         return 0u;
     }
     const int n = g.R.n;

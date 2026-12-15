@@ -30,6 +30,7 @@ def main(argv):
     ap.add_argument('--env-b', default='')
     ap.add_argument('--env-c', default='', help='extra env for the third copy only')
     ap.add_argument('--probe-ps', action='store_true', help='debug: at Party Select, FIRSTCALL phases (idle, then B right+cross) to find the join functions')
+    ap.add_argument('--round-secs', type=int, default=420, help='--rematch: how long a round may take to come back to the players screen')
     ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-4)')
     ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
     ap.add_argument('--my-team', default='', help='--mode teams: each copy picks its team on the players screen, "A:0,B:1" (TEAM field: Left from MAIN, Cross = next team; 15 Dec)')
@@ -472,9 +473,14 @@ def ffa_flow(a, cs, S, out):
     for rnd in range(1, a.rematch + 1):   # --rematch N: fight to the end (needs a way to end it: --cpus 1 + PSPRECOMP_TAGTEAM_DEBUG_LOWHP), Cross through the result until each copy is back on the players screen, again
         n_back = {c.side: f.count(c, r'back from the battle') for c in cs}
         def back(c): return f.count(c, r'back from the battle') > n_back[c.side]
-        t_end = time.time() + 420 * m.SCALE
+        t_end = time.time() + a.round_secs * m.SCALE
+        n_res = {c.side: f.count(c, r'\[FFARES\] the result screen is up') for c in cs}; res_shot = set()
         while time.time() < t_end and not all(back(c) for c in cs):
             for c in cs:
+                if c.side not in res_shot and f.count(c, r'\[FFARES\] the result screen is up') > n_res[c.side]:   # (15 Dec: the own result screen, once its rows are in, before Cross skips it)
+                    res_shot.add(c.side); time.sleep(4.0); m.shot(c, out, 'r%d_result_%s' % (rnd, c.side))
+                if not back(c) and c.side not in res_shot and f.count(c, r'\[FFARES\] result of the battle') > 0 and f.count(c, r'\[FFARES\] the result screen is up') <= n_res[c.side]:
+                    continue   # (the result is decided, its screen not up yet: no Cross that would skip it)
                 if not back(c):
                     try: c.cmd('B %X 120' % m.BTN['cross'])
                     except OSError: pass
