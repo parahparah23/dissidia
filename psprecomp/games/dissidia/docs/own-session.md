@@ -236,3 +236,20 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   setup screen's app, and Party Select's member lists (0x09B6E020) feed the planned rows; replacing them only pays off with our own room (no 5-per-party /
   8-watcher limit), so they move to phase 3 (own room). Phase 2 next: N teams of M on the team table (online FFA teams exist since 3 Dec: the host's
   Battle Lobby TEAMS row -> roster 'M' byte -> TeamModel; 4 seats, 2 bits per seat).
+- 15 Dec, phase 2 step 1 (a Free-for-all of six on the team model, `PSPRECOMP_TAGTEAM_OWNTEAMS_OLD`):
+  - Measured first: online FFA teams on 4 seats already work (host `LOBBY_TEAMS=0,0,1,1`, 2 humans + 2 CPUs: both copies "4 players, 2 teams
+    (assigned)", only cross-team hits, NETSYNC 0).
+  - `ffa_now()` can be 6: offline `PSPRECOMP_TAGTEAM_FFA=6` (sets the 3 v 3 spawn too); online the host's roster flags FFA + bit 3 (3 v 3 spawn)
+    = six. The second extra of a side gets fid 4 + side, so the seats 0..5 are fixed by game side and order.
+  - Online: the FFA players screen holds up to 6 teams (ADD CPU TEAM goes 4 -> 6; a FFA of 5 is not offered), lobby size > 4 = FFA 6, three
+    fighters per game side. The host's wide layout (more than 4 seats) goes in a new roster tail `'W' n ids` after `'M'`; `team_model()` uses it.
+    Test aid `PSPRECOMP_TAGTEAM_TEST_FFA6=1`; `LOBBY_TEAMS` with more than 4 numbers fills the wide layout.
+  - `[HPDMG]` lines carry `[teams a>b]` in a Free-for-all; offline FFA 6 logs `[TEAMS] fighter ... is fid N`.
+  - Players screen: up to six rows (P5 purple, P6 teal), smaller rows once the ADD row would not fit; VS screen: six cards, teams E / F.
+  - Bug found on the way: online both extras of a side were first seen in the same frame (before either is in the stage list), so both got fid 2;
+    the second one now takes 4 + side whenever 2 + side is taken.
+  - First online run (2 humans + 4 CPU teams, `0,1,0,1,2,2`): both copies "6 players, 3 teams (assigned)", the member got the wide layout,
+    lock-step NETSYNC 0 over 1900 frames.
+  - Checks (in `--baseline`): `sp_ffa6_teams` (FFA 6 + `TEAMS=0,0,1,1,2,2`: model of 6 / 3 teams, fids 0..5, hits only between teams; offline run:
+    16 hits, none inside a team) and `mp_ffa6_teams` (the online run above). Assist bodies take fid 6.. (as fid 4.. in a FFA of four).
+  - Open: CPU teams P5 / P6 reuse the JOB of P3 / P4 (the beacon carries four CPU jobs); the host has no team editor for six seats yet (test aid only).

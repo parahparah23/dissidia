@@ -32,6 +32,8 @@ def main(argv):
     ap.add_argument('--probe-ps', action='store_true', help='debug: at Party Select, FIRSTCALL phases (idle, then B right+cross) to find the join functions')
     ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-4)')
     ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
+    ap.add_argument('--team-edit', default='', help='free-for-all: the host sets this team layout ("0,1,0,1,2,2") with the Battle Lobby TEAMS row itself (Cross, Right per step, Down per seat, Circle; 15 Dec)')
+    ap.add_argument('--ffa-teams', type=int, default=4, help='free-for-all: the most teams the players screen holds (6 with our own teams, 15 Dec; four -> six is one press)')
     ap.add_argument('--old-party', action='store_true', help='free-for-all: the old Party Select presses (PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD runs)')
     ap.add_argument('--tag', action='store_true', help='free-for-all: every human also picks a tag-in')
     ap.add_argument('--same-main', action='store_true', help='free-for-all: every human picks the SAME main (the first character of the picker; 9 Dec: the game must allow it for players of one party column)')
@@ -361,7 +363,7 @@ def ffa_flow(a, cs, S, out):
     def rows(c):   # (`ffao cursor row id N (R rows, H humans)`: a full screen (4 rows) has no ADD CPU TEAM row)
         r = re.findall(r'ffao cursor row id -?\d+ \((\d+) rows', c.text()); return int(r[-1]) if r else 0
     for k in range(a.cpus):
-        if rows(A) >= 4:   # 11 Dec (xdev ffa on devices): the host's saved lobby had CPU FILL on, its fill row took the 4th seat already
+        if rows(A) >= a.ffa_teams:   # 11 Dec (xdev ffa on devices): the host's saved lobby had CPU FILL on, its fill row took the 4th seat already
             f.log('the players screen is full (%d rows): no CPU team added' % rows(A)); break
         if not goto(A, 100): raise RuntimeError('no ADD CPU TEAM row')
         S.press(A, 'cross', gap=0.8)
@@ -388,6 +390,20 @@ def ffa_flow(a, cs, S, out):
         time.sleep(1.5); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'g3_A_all_ready'); m.shot(cs[-1], out, ('r%d_' % rnd if rnd else '') + 'g3_%s_ready' % cs[-1].side)
         S.press(A, 'cross', gap=1.0)
         time.sleep(2.0); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'h_A_battle_lobby')
+        if a.team_edit and rnd == 0:   # --team-edit: the TEAMS row (needs PSPRECOMP_TEST_LOBBYROWS=1 on the host for the row list); seat i starts on team i, Right = next team
+            rl = re.findall(r'\[TTLOBBYROWS\] [^:]*: (.*)', A.text())
+            names = rl[-1].strip().split(',') if rl else []
+            if 'TEAMS' not in names: raise RuntimeError('no TEAMS row in the Battle Lobby (%s)' % names)
+            want = [int(x) for x in a.team_edit.split(',')]
+            for _ in range(names.index('TEAMS')): S.press(A, 'down', gap=0.4)
+            S.press(A, 'cross', gap=0.6)
+            for i, t in enumerate(want):
+                for _ in range((t - i) % len(want)): S.press(A, 'right', gap=0.4)
+                if i + 1 < len(want): S.press(A, 'down', gap=0.4)
+            time.sleep(0.8); m.shot(A, out, 'h2_A_team_edit')
+            S.press(A, 'circle', gap=0.8)
+            for _ in range(names.index('TEAMS')): S.press(A, 'up', gap=0.4)
+            time.sleep(0.8); m.shot(A, out, 'h3_A_teams_set')
         for c in cs[1:]: m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'h_%s_waiting' % c.side)
         for _ in range(6):
             S.press(A, 'select', gap=1.5)

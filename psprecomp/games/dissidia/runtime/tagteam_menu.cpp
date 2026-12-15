@@ -44,6 +44,8 @@ uint8_t dissidia_tagteam_local_own_mask();
 int dissidia_tagteam_local_regs(uint8_t out[5]);
 int dissidia_tagteam_group_size();
 bool dissidia_tagteam_is_host();
+int dissidia_tagteam_lobby_team_of(int seat); void dissidia_tagteam_lobby_team_step(int seat, int nseat, int dir);   // tagteam.cpp (15 Dec, own teams: six seats)
+bool dissidia_tagteam_ownteams_on();   // tagteam.cpp: 15 Dec (#232 phase 2) own teams on (PSPRECOMP_TAGTEAM_OWNTEAMS_OLD=1: off)
 bool dissidia_tagteam_lobby_is_ffa(); int dissidia_tagteam_ffa_seat(int* total); void dissidia_tagteam_lobby_flags_get(bool* go, bool* busy); void dissidia_tagteam_lobby_flags_set(bool go, bool busy);
 void dissidia_tagteam_room_host_set(bool on); int dissidia_tagteam_room_type(const uint8_t mac[6]); bool dissidia_tagteam_menu_mode_on();   // tagteam.cpp (online menus, 5 Dec)
 bool dissidia_tagteam_lobby_editable();   // the host, or single player
@@ -404,7 +406,8 @@ const LobbyMode kLobbyModes[] = {
 constexpr int kLobbyModeCount = sizeof kLobbyModes / sizeof kLobbyModes[0];
 int lobby_mode_index(const uint8_t* L) { for (int i = 0; i < kLobbyModeCount; i++) if (kLobbyModes[i].mode == L[0] && (L[0] == 3 || kLobbyModes[i].size == L[1])) return i; return 0; }
 int lobby_needed(const uint8_t*) { return 2; }   // players the room needs: party members fill the other places in team and free-for-all battles
-int lobby_fighters(const uint8_t* L, int players) { return L[0] == 1 ? 2 * L[1] : L[0] == 3 ? (L[2] ? 4 : std::clamp(players, 2, 4)) : 2; }   // (CPU fill: free-for-all of four)   // fighters on the stage at once
+int ffa_seats_max() { return dissidia_tagteam_ownteams_on() ? 6 : 4; }   // teams on the online Free-for-all screen: six with our own teams (a Free-for-all of six fighters), else four
+int lobby_fighters(const uint8_t* L, int players) { return L[0] == 1 ? 2 * L[1] : L[0] == 3 ? (L[2] ? (L[1] > 4 && ffa_seats_max() > 4 ? 6 : 4) : std::clamp(players, 2, 4)) : 2; }   // (CPU fill: free-for-all of four)   // fighters on the stage at once
 // 13 Dec (user: "remove cpu fill option from FFA in both online and offline"; "in offline FFA menu, the cursor starts at P2 for some reason. this should be P1"). PSPRECOMP_TAGTEAM_FFAFILL_OLD=1: the CPU FILL row / text in the
 // Free-for-all again; PSPRECOMP_TAGTEAM_FFACUR_OLD=1: the players screen opens on P2 again.
 bool ffa_fill_hidden() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_FFAFILL_OLD") != nullptr; return !o; }
@@ -412,8 +415,8 @@ int ffa_first_slot() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_FFAC
 std::string lobby_summary(const uint8_t* L) {
     return std::string(kLobbyModes[lobby_mode_index(L)].label) + "  /  " + kStages[std::min<int>(L[4], 34)] + "  /  " + kRules[std::min<int>(L[5], 5)] + "  /  " + kJudge[std::min<int>(L[6], 4)];
 }
-const LayerColor kTeamCol[4] = {{40, 110, 230, 1.f}, {220, 60, 70, 1.f}, {50, 170, 90, 1.f}, {230, 160, 30, 1.f}};
-const char kTeamLetter[4] = {'A', 'B', 'C', 'D'};
+const LayerColor kTeamCol[6] = {{40, 110, 230, 1.f}, {220, 60, 70, 1.f}, {50, 170, 90, 1.f}, {230, 160, 30, 1.f}, {150, 60, 190, 1.f}, {30, 160, 170, 1.f}};   // (E / F: 15 Dec, own teams)
+const char kTeamLetter[6] = {'A', 'B', 'C', 'D', 'E', 'F'};
 constexpr int kLobbyRows = 12;   // MODE, STAGE, RULES, JUDGMENT, EX BURST, ASSIST, CPU FILL, CPU STRENGTH, PLAYERS (single player free-for-all), ALL CPUs
 int g_all_str = 5;   // the ALL CPUs row's strength (1..9)
 uint32_t g_sp_screen_last = 0;
@@ -442,7 +445,8 @@ std::string lobby_value(int r, const uint8_t* L) {
     case 5: return std::getenv("PSPRECOMP_TAGTEAM_ASSISTLABEL_OLD") ? (L[8] ? "On" : "Off") : (L[8] ? "Normal" : "Partner");
     case 6: return L[2] ? "On" : "Off";
     case 10: return L[9] ? "Chasers only" : "Everyone (retail)";
-    case 11: { const uint8_t t = dissidia_tagteam_lobby_teams_get(); if (!t) return "Free-for-all  >"; std::string v; for (int i = 0; i < 4; i++) { if (i) v += " "; v += kTeamLetter[teams_unpack_one(t, i) & 3]; } return v + "  >"; }
+    case 11: { const int ns = (L[1] > 4 && L[2] && ffa_seats_max() > 4) ? 6 : 4; bool deflt = true; for (int i = 0; i < ns; i++) if (dissidia_tagteam_lobby_team_of(i) != i) deflt = false;
+               if (deflt) return "Free-for-all  >"; std::string v; for (int i = 0; i < ns; i++) { if (i) v += " "; v += kTeamLetter[std::clamp(dissidia_tagteam_lobby_team_of(i), 0, 5)]; } return v + "  >"; }   // (15 Dec: six seats)
     case 8: return "P1 + " + std::to_string(dissidia_tagteam_ffa_players() - 1) + " CPU  >";
     case 9: return kStrName[std::clamp(g_all_str, 1, 9) - 1];
     default: return kStrName[std::clamp<int>(L[3], 1, 9) - 1];
@@ -788,8 +792,8 @@ void modesel_draw_body(bool group_online) {
 
 // ---- The Free-for-all player setup (single player): up to four players, each with his own colour. P1 is you (his characters are the first two rows of your party from Party Select),
 // P2..P4 are CPU slots with a main character, a tag-in character and a strength. Random (main 0) = a character picked by CPU fill's picker.
-const LayerColor kSlotCol[4] = {{40, 90, 220, 1.f}, {210, 50, 60, 1.f}, {40, 160, 80, 1.f}, {220, 150, 20, 1.f}};
-const char* const kSlotName[4] = {"P1", "P2", "P3", "P4"};
+const LayerColor kSlotCol[6] = {{40, 90, 220, 1.f}, {210, 50, 60, 1.f}, {40, 160, 80, 1.f}, {220, 150, 20, 1.f}, {150, 60, 190, 1.f}, {30, 160, 170, 1.f}};   // (P5 / P6: 15 Dec, own teams)
+const char* const kSlotName[6] = {"P1", "P2", "P3", "P4", "P5", "P6"};
 int g_ffa_after = 0;   // a Free-for-all battle started from the flow: 1 = started, 2 = the setup screen went away (the battle ran), 0 = off
 // 25 Nov: Cross on a MAIN (or P1's tag-in) of the players screen opens the game's own selector: the injected Circle(s) take retail's setup screen back to CPU Select (P2..P4) or, with a second one
 // 1.8 s later, to Party Select (P1); the picks the player makes there come back as the players screen opens again (ffa_prefill: only what changed in retail is taken over). PSPRECOMP_TAGTEAM_FFA_GRIDMAIN=1: the grid instead.
@@ -1039,10 +1043,10 @@ int tv_collect(const uint8_t* L, std::vector<TvGroup>& out) {
         t.ch = fr >= 0 ? q.regs[fr] : 0; t.cpu = fr >= 0 && ((q.cpu_mask >> fr) & 1);
         for (int k = 0; k < q.n && t.nres < 4; k++) if (k != fr && q.regs[k] && (!q.own_mask || ((q.own_mask >> k) & 1))) t.res[t.nres++] = q.regs[k]; return t; };
     if (L[0] == 3) {   // the seats grouped by team
-        int seat[4]; dissidia_tagteam_lobby_seats(seat); const uint8_t tb = dissidia_tagteam_lobby_teams_get();
+        int seat[6] = {-1, -1, -1, -1, -1, -1}; dissidia_tagteam_lobby_seats(seat); { int hm = 0; for (int i = 0; i < 4; i++) if (seat[i] >= 0) hm = i + 1; for (int i = 4; i < 6; i++) seat[i] = i < np && hm >= 4 ? i : -1; }   // (seats 5 / 6: humans past four)
         const int nseat = lobby_fighters(L, np);
-        for (int sidx = 0; sidx < nseat && sidx < 4; sidx++) {
-            const int t = teams_unpack_one(tb, sidx) & 3; TvGroup* g = nullptr;
+        for (int sidx = 0; sidx < nseat && sidx < 6; sidx++) {
+            const int t = std::clamp(dissidia_tagteam_lobby_team_of(sidx), 0, 5); TvGroup* g = nullptr;
             for (TvGroup& x : out) if (x.title.size() == 1 && x.title[0] == kTeamLetter[t]) g = &x;
             if (!g) { out.push_back(TvGroup{std::string(1, kTeamLetter[t]), kTeamCol[t], {}}); g = &out.back(); }
             TvMember m; if (seat[sidx] >= 0) m = member(seat[sidx], sidx); else { m.seat = sidx; m.empty = true; m.cpu = L[2] != 0; m.name = L[2] ? "CPU fighter" : "waiting for a player"; }
@@ -1119,14 +1123,12 @@ void lobby_dialog(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float a
     if (g_lob_row >= rows) g_lob_row = rows - 1;
     if (g_lob_team_edit && (!host || sp || L[0] != 3)) g_lob_team_edit = false;
     if (g_lob_team_edit) {   // the seats: Up / Down pick one, Left / Right / Cross change its team, Circle is done (the layout is the host's: the beacon carries it to everybody)
-        char nm0[16][32]; uint8_t ch0[16]; int8_t pa0[16]; bool ho0[16]; const int nseat = std::clamp(lobby_fighters(L, dissidia_tagteam_lobby_players(nm0, ch0, pa0, ho0)), 2, 4);
+        char nm0[16][32]; uint8_t ch0[16]; int8_t pa0[16]; bool ho0[16]; const int nseat = std::clamp(lobby_fighters(L, dissidia_tagteam_lobby_players(nm0, ch0, pa0, ho0)), 2, ffa_seats_max());
         if (g_lob_team_seat >= nseat) g_lob_team_seat = nseat - 1;
         if (pressed & BTN_UP) { g_lob_team_seat = (g_lob_team_seat + nseat - 1) % nseat; play_se(rdram, ctx, 1); }
         if (pressed & BTN_DOWN) { g_lob_team_seat = (g_lob_team_seat + 1) % nseat; play_se(rdram, ctx, 1); }
-        if (pressed & (BTN_LEFTK | BTN_RIGHT | BTN_CROSS)) {
-            int t[4]; const uint8_t cur = dissidia_tagteam_lobby_teams_get(); for (int i = 0; i < 4; i++) t[i] = teams_unpack_one(cur, i);
-            t[g_lob_team_seat] = (t[g_lob_team_seat] + ((pressed & BTN_LEFTK) ? 3 : 1)) & 3;
-            dissidia_tagteam_lobby_teams_set(teams_pack(t, 4)); play_se(rdram, ctx, 1);
+        if (pressed & (BTN_LEFTK | BTN_RIGHT | BTN_CROSS)) {   // (15 Dec, own teams: six seats cycle over six teams; four seats as before)
+            dissidia_tagteam_lobby_team_step(g_lob_team_seat, nseat, (pressed & BTN_LEFTK) ? -1 : 1); play_se(rdram, ctx, 1);
         }
         if (pressed & (BTN_CIRCLE | BTN_OPEN)) { g_lob_team_edit = false; play_se(rdram, ctx, 1); }
         pressed = 0u;
@@ -1214,7 +1216,8 @@ void lobby_dialog(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float a
         g_layer.text("On stage  " + std::to_string(lobby_fighters(L, np)), true, 6.2f, cx0 + 104.f, 62.f, np >= need ? LayerColor{40, 120, 60, 1.f} : LayerColor{190, 100, 20, 1.f});
         tv_draw(L, cx0, 68.f, cx1, style_old() ? 224.f : 202.f, false, 1.f, g_lob_team_edit ? g_lob_team_seat : -1);
         if (np < need && L[0] != 3) g_layer.text("Waiting for " + std::to_string(need - np) + " more player(s)", true, 5.6f, cx0 + 10.f, style_old() ? 226.f : 211.f, LayerColor{190, 100, 20, 1.f});
-        else if (L[0] == 3) { const uint8_t tb = dissidia_tagteam_lobby_teams_get(); if (tb && !teams_usable(tb, std::clamp(lobby_fighters(L, np), 2, 4))) g_layer.text("Needs two teams: the default is used", true, 5.6f, cx0 + 10.f, 211.f, LayerColor{190, 50, 40, 1.f}); }
+        else if (L[0] == 3) { const int nsx = std::clamp(lobby_fighters(L, np), 2, ffa_seats_max()); bool seen[6] = {}; int k = 0, nd = 0; for (int i = 0; i < nsx; i++) { const int t = std::clamp(dissidia_tagteam_lobby_team_of(i), 0, 5); if (t != i) nd++; if (!seen[t]) { seen[t] = true; k++; } }
+                              if (nd && k < 2) g_layer.text("Needs two teams: the default is used", true, 5.6f, cx0 + 10.f, 211.f, LayerColor{190, 50, 40, 1.f}); }
     }
     if (g_lob_team_edit) { gs_footer("Up/Down: fighter   Left/Right: team   Circle: done"); (void)have; return; }
     gs_footer(g_ffa_flow && sp && L[0] == 3 ? "Up/Down: row   Left/Right: change   Cross: start the battle   Circle: back" : host ? (g_lob_flow && sp && L[0] != 3 && !menuback_old() ? "Up/Down: row   Left/Right: change   Cross: done   Circle: back" : "Up/Down: row   Left/Right: change   Cross / Circle: done") : "Set by the host   Circle: close", style_old() ? std::string() : (help.empty() ? std::string("Left/Right: change the value of the selected row") : help));
@@ -2337,9 +2340,9 @@ int ffao_rows(FfaoRow* out, uint8_t L[10], int* humans) {
         }
     }
     uint8_t l[10] = {3, 4, 0, 5, 0, 0, 0, 0, 0, 1}; dissidia_tagteam_lobby_get(l); std::memcpy(L, l, 10);
-    const int T = std::clamp<int>(l[1], 2, 4), c = l[2] ? std::max(0, T - h) : 0;
+    const int T = std::clamp<int>(l[1], 2, ffa_seats_max()), c = l[2] ? std::max(0, T - h) : 0;
     uint8_t cj[4]; if (dissidia_tagteam_lobby_editable()) std::memcpy(cj, g_ffao_cpu_job, 4); else dissidia_tagteam_get_cpu_jobs(cj);
-    for (int i = 0; i < c && n < 4; i++) { FfaoRow& r = out[n++]; r = FfaoRow{}; r.kind = 1; r.job = cj[i & 3] & 15; r.job_tag = cj[i & 3] >> 4; }
+    for (int i = 0; i < c && n < ffa_seats_max(); i++) { FfaoRow& r = out[n++]; r = FfaoRow{}; r.kind = 1; r.job = cj[i & 3] & 15; r.job_tag = cj[i & 3] >> 4; }
     if (humans) *humans = h;
     return n;
 }
@@ -2353,7 +2356,7 @@ void ffao_set_job(const FfaoRow& r, bool tag, int job) {   // the job of ONE fig
     std::fprintf(stderr, "[ONLINEMS] free-for-all: JOB of the %s: %s\n", tag ? "tag-in" : "main", kFfaoJob[job & 15]);
 }
 void ffao_set_cpus(uint8_t L[10], int humans, int c) {   // the host's CPU team count: the lobby's team count and CPU fill (the battle fills the free places with CPU teams)
-    c = std::clamp(c, 0, 4 - humans); L[2] = c > 0; L[1] = static_cast<uint8_t>(c > 0 ? humans + c : 4); L[0] = 3; dissidia_tagteam_lobby_set(L);
+    c = std::clamp(c, 0, ffa_seats_max() - humans); L[2] = c > 0; L[1] = static_cast<uint8_t>(c > 0 ? humans + c : 4); L[0] = 3; dissidia_tagteam_lobby_set(L);
 }
 std::string ffao_lv_suffix(int ch) { const int lv = std::getenv("PSPRECOMP_TAGTEAM_FFALV_OFF") ? 0 : dissidia_tagteam_char_level(ch); return lv > 0 ? "  Lv" + std::to_string(lv) : std::string(); }   // 7 Dec: the fighter's (adjusted) level, live like the other columns
 void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, const uint8_t L[10], const std::vector<int>& sel, bool lobby_busy, bool started, float prog) {
@@ -2379,17 +2382,19 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
     const float xa = 24.f, xb = 456.f, cx[6] = {0.f, 26.f, 104.f, 182.f, 260.f, 338.f};
     const char* head[6] = {"", "MAIN", "JOB", "TAG-IN", "JOB", "STRENGTH"};
     for (int f = 1; f < 6; f++) g_layer.text(head[f], true, 5.6f, cx[f] + 36.f, 42.f, LayerColor{80, 84, 140, 1.f});
-    const int teams = std::min(4, n); std::string help;
+    const int teams = std::min(ffa_seats_max(), n); std::string help;
+    const bool tight = teams > 4 || (host && n >= 4 && ffa_seats_max() > 4);   // (15 Dec, own teams: up to six rows and the ADD row above DONE: smaller rows)
+    const float step = tight ? 23.f : 36.f, rh = tight ? 21.f : 32.f, ty = tight ? 8.f : 10.f, vy = tight ? 18.f : 25.f, ny = tight ? 16.f : 22.f;
     for (int p = 0; p < teams; p++) {
-        const FfaoRow& r = rows[p]; const float y = 46.f + 36.f * float(p), h = 32.f; const bool human = r.kind == 0;
+        const FfaoRow& r = rows[p]; const float y = 46.f + step * float(p), h = rh; const bool human = r.kind == 0;
         const bool cur = !sel.empty() && sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)] == p;
         const bool mine = human && r.local, editable = mine || (r.kind == 1 && host);
         gs_card(xa, y, xb, y + h);
         const LayerColor col = kSlotCol[p];
         g_layer.band(xa, y, xa + 30.f, y + h, [&](float, float) { return col; });
-        g_layer.text(kSlotName[p], true, 10.f, xa + 4.f, y + 22.f, LayerColor{255, 255, 255, 1.f});
+        g_layer.text(kSlotName[p], true, tight ? 8.f : 10.f, xa + 4.f, y + ny, LayerColor{255, 255, 255, 1.f});
         std::string who = human ? (r.local ? std::string("You") : std::string(r.name)) + (r.host ? "  (host)" : r.ready ? "  - READY" : "  - not ready") : std::string("CPU team");
-        g_layer.text(who, true, 5.4f, xa + 36.f, y + 10.f, editable || !human ? LayerColor{110, 114, 160, 1.f} : LayerColor{150, 150, 170, 1.f});
+        g_layer.text(who, true, tight ? 4.8f : 5.4f, xa + 36.f, y + ty, editable || !human ? LayerColor{110, 114, 160, 1.f} : LayerColor{150, 150, 170, 1.f});
         std::string vals[6];
         if (human) { vals[1] = r.main ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.main)) + ffao_lv_suffix(r.main) : "..."; vals[2] = r.main ? kFfaoJob[r.job & 15] : "-"; vals[3] = r.tag ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.tag)) + ffao_lv_suffix(r.tag) : "None"; vals[4] = r.tag ? kFfaoJob[r.job_tag & 15] : "-"; }
         else { vals[1] = "Random"; vals[2] = kFfaoJob[r.job & 15]; vals[3] = "Random"; vals[4] = kFfaoJob[r.job_tag & 15]; vals[5] = kStrName[std::clamp<int>(L[3], 1, 9) - 1]; }
@@ -2397,14 +2402,14 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
             if (vals[f].empty()) continue;
             const bool fsel = cur && g_ffao_fld == f && ((human && mine && f <= 4) || (!human && host && f == 5));
             const float fx0 = cx[f] + 36.f - 6.f, fx1 = (f == 5 ? xb : cx[f + 1] + 36.f) - 6.f;
-            if (fsel) g_layer.band(fx0, y + 12.f, fx1, y + h - 3.f, [&](float, float yy) { return LayerColor{90 + 40 * (yy - y) / h, 96 + 40 * (yy - y) / h, 200.f, 1.f}; });
+            if (fsel) g_layer.band(fx0, y + (tight ? 9.f : 12.f), fx1, y + h - (tight ? 1.f : 3.f), [&](float, float yy) { return LayerColor{90 + 40 * (yy - y) / h, 96 + 40 * (yy - y) / h, 200.f, 1.f}; });
             const bool grey = human ? !mine : !host;
             float em = 6.4f; { const float mw = (f == 5 ? xb : cx[f + 1] + 36.f) - (cx[f] + 36.f) - 8.f, tw = g_layer.text(vals[f], true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); if (tw > mw) em *= mw / tw; }   // (long names shrink to their column)
-            g_layer.text(vals[f], true, em, cx[f] + 36.f, y + 25.f, fsel ? LayerColor{255, 255, 255, 1.f} : grey ? LayerColor{140, 140, 160, 1.f} : LayerColor{40, 42, 65, 1.f});
+            g_layer.text(vals[f], true, tight ? std::min(em, 5.6f) : em, cx[f] + 36.f, y + vy, fsel ? LayerColor{255, 255, 255, 1.f} : grey ? LayerColor{140, 140, 160, 1.f} : LayerColor{40, 42, 65, 1.f});
             if (cur && g_ffao_fld == f && (f == 2 || f == 4) && human && mine) { const int j = (f == 2 ? r.job : r.job_tag) & 15; help = std::string(kFfaoJob[j]) + ": " + kFfaoFx[j]; }
         }
     }
-    if (host && n < 4) gs_row(170.f, 310.f, 46.f + 36.f * float(teams) + 2.f, 15.f, !sel.empty() && sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)] == 100, "+ ADD CPU TEAM", "", false, 6.6f);
+    if (host && n < ffa_seats_max()) gs_row(170.f, 310.f, 46.f + step * float(teams) + 2.f, tight ? 13.f : 15.f, !sel.empty() && sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)] == 100, "+ ADD CPU TEAM", "", false, 6.6f);
     if (!host) { bool me = false; for (int i = 0; i < n; i++) if (rows[i].kind == 0 && rows[i].local) me = rows[i].ready; if (me) { g_layer.band(170.f, 205.f, 310.f, 219.f, [&](float, float) { return LayerColor{170, 172, 190, 1.f}; }); const float w = g_layer.text("READY", true, 7.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text("READY", true, 7.2f, 240.f - w / 2.f, 215.f, LayerColor{110, 112, 135, 1.f}); } else gs_row(170.f, 310.f, 205.f, 14.f, !sel.empty() && sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)] == 102, "READY", "", false, 7.2f); }
     if (host) gs_row(170.f, 310.f, 205.f, 14.f, !sel.empty() && sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)] == 101, "DONE", "", false, 7.2f);
     std::string st;
@@ -2447,7 +2452,7 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
     { bool rdy = false; for (int i = 0; i < n; i++) if (rows[i].kind == 0 && rows[i].local) rdy = rows[i].ready; if (rdy && ffao_my_sig(rows, n) != g_ffao_rsig) { dissidia_tagteam_set_my_ready(false); std::fprintf(stderr, "[ONLINEMS] free-for-all: my row changed: READY cleared\n"); } }
     std::vector<int> sel;
     if (!host) { for (int i = 0; i < n; i++) if (rows[i].kind == 0 && rows[i].local) sel.push_back(i); sel.push_back(102); }
-    else { for (int i = 0; i < n; i++) if ((rows[i].kind == 0 && rows[i].local) || rows[i].kind == 1) sel.push_back(i); if (n < 4) sel.push_back(100); sel.push_back(101); }
+    else { for (int i = 0; i < n; i++) if ((rows[i].kind == 0 && rows[i].local) || rows[i].kind == 1) sel.push_back(i); if (n < ffa_seats_max()) sel.push_back(100); sel.push_back(101); }
     const uint32_t b = g_raw_pad.load(std::memory_order_relaxed); uint32_t pressed = dir_repeat(b, b & ~g_prev_buttons, true); g_prev_buttons = b;
     g_ffao_own.store(true);
     { static bool rl = false; static int lc = -9; if (list && !rl) std::fprintf(stderr, "[ONLINEMS] free-for-all: setup screen ready, picks enabled\n"); rl = list;
@@ -2470,7 +2475,7 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
         if (cpu && (pressed & (BTN_LEFTK | BTN_RIGHT))) { L[3] = static_cast<uint8_t>(std::clamp<int>(L[3] + ((pressed & BTN_RIGHT) ? 1 : -1), 1, 9)); L[0] = 3; dissidia_tagteam_lobby_set(L); }
         if (cpu && (pressed & BTN_SQUARE)) { const int c = std::max(0, std::min(4, std::clamp<int>(L[1], 2, 4)) - humans); ffao_set_cpus(L, humans, c - 1); }
         if (pressed & BTN_CROSS) {
-            if (id == 100) { const int c = L[2] ? std::max(0, std::min(4, std::clamp<int>(L[1], 2, 4)) - humans) : 0; ffao_set_cpus(L, humans, c + 1); }
+            if (id == 100) { const int mx = ffa_seats_max(); const int c = L[2] ? std::max(0, std::min(mx, std::clamp<int>(L[1], 2, mx)) - humans) : 0; ffao_set_cpus(L, humans, humans + c + 1 == 5 ? c + 2 : c + 1); }   // (own teams: four teams -> six, a Free-for-all of five is not offered)
             else if (id == 102) { bool me = false, has = false; for (int i = 0; i < n; i++) if (rows[i].kind == 0 && rows[i].local) { me = rows[i].ready; has = rows[i].main > 0; } if (has) { dissidia_tagteam_set_my_ready(!me); g_ffao_rsig = ffao_my_sig(rows, n); std::fprintf(stderr, "[ONLINEMS] free-for-all: READY %s\n", !me ? "on" : "off"); } }
             else if (id == 101) {
                 bool all = humans >= 2 && list; for (int i = 0; i < n; i++) if (rows[i].kind == 0 && (!rows[i].main || (!rows[i].host && !rows[i].local && !rows[i].ready))) all = false;

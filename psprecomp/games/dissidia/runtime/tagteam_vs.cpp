@@ -174,7 +174,7 @@ void ffa_screen(const VsLineup& L, float a) {
     g_vl.band(166.f, 55.f, 314.f, 79.f, [&](float x, float y) { const float e = std::min({x - 166.f, 314.f - x, y - 55.f, 79.f - y}); const float v = (y - 55.f) / 24.f; return LayerColor{34.f + 14.f * v, 32.f + 14.f * v, 84.f + 18.f * v, a * std::clamp(e / 14.f, 0.f, 1.f)}; });
     { const char* t = "FFA Tag Team"; label(t, 7.6f, 240.f - tw(t, 7.6f) / 2.f, 71.f, LayerColor{255, 255, 255, a}); }
     panel_ground(a, 176.f);
-    const int n = std::max(1, std::min(4, int(L.ffa_list.size())));
+    const int n = std::max(1, std::min(dissidia_tagteam_ownteams_on() ? 6 : 4, int(L.ffa_list.size())));   // (15 Dec, own teams: six cards in a Free-for-all of six)
     // 3 Dec (lobby-rework): with a team layout the cards stand grouped by team (stable inside a team), each with its team letter; without one nothing changes
     std::vector<int> ord; for (int i = 0; i < n; i++) ord.push_back(i);
     std::vector<int> tm(size_t(n), -1); bool teamed = false;
@@ -201,15 +201,15 @@ void ffa_screen(const VsLineup& L, float a) {
         if (teamed && prev_team != -2 && tm[size_t(i)] != prev_team) xcur += big;
         prev_team = tm[size_t(i)];
         const VsCard& c = L.ffa_list[size_t(i)]; const float x0 = xcur, x1 = x0 + cw; xcur += cw + gap;
-        static const LayerColor pc[4] = {{50, 90, 220, 1.f}, {214, 60, 66, 1.f}, {70, 160, 90, 1.f}, {214, 170, 50, 1.f}};
-        static const LayerColor tcol[4] = {{40, 110, 230, 1.f}, {220, 60, 70, 1.f}, {50, 170, 90, 1.f}, {230, 160, 30, 1.f}};
+        static const LayerColor pc[8] = {{50, 90, 220, 1.f}, {214, 60, 66, 1.f}, {70, 160, 90, 1.f}, {214, 170, 50, 1.f}, {150, 60, 190, 1.f}, {30, 160, 170, 1.f}, {50, 90, 220, 1.f}, {214, 60, 66, 1.f}};   // (P5 / P6, team E / F: 15 Dec)
+        static const LayerColor tcol[8] = {{40, 110, 230, 1.f}, {220, 60, 70, 1.f}, {50, 170, 90, 1.f}, {230, 160, 30, 1.f}, {150, 60, 190, 1.f}, {30, 160, 170, 1.f}, {120, 120, 130, 1.f}, {90, 90, 100, 1.f}};
         if (teamed && tm[size_t(i)] >= 0) {   // the team's coloured plate above the card, the letter in it
-            const LayerColor tc = tcol[tm[size_t(i)] & 3]; const std::string tl = std::string("TEAM ") + char('A' + (tm[size_t(i)] & 3));
+            const LayerColor tc = tcol[tm[size_t(i)] & 7]; const std::string tl = std::string("TEAM ") + char('A' + (tm[size_t(i)] & 7));
             g_vl.band(x0, 79.f, x1, 83.f, [&](float, float) { return LayerColor{tc.r, tc.g, tc.b, a}; });
             g_vl.text(tl, true, 5.2f, x1 - 3.f - tw(tl, 5.2f), 82.6f, LayerColor{255, 255, 255, a});
         }
-        g_vl.band(x0, 83.f, x1, 172.f, [&](float, float y) { const float v = (y - 83.f) / 89.f; return LayerColor{pc[seatno[size_t(i)] & 3].r * (0.45f + 0.2f * (1 - v)), pc[seatno[size_t(i)] & 3].g * (0.45f + 0.2f * (1 - v)), pc[seatno[size_t(i)] & 3].b * (0.45f + 0.2f * (1 - v)), 0.92f * a}; });
-        g_vl.band(x0, 83.f, x0 + 14.f, 97.f, [&](float, float) { return LayerColor{pc[seatno[size_t(i)] & 3].r, pc[seatno[size_t(i)] & 3].g, pc[seatno[size_t(i)] & 3].b, a}; });
+        g_vl.band(x0, 83.f, x1, 172.f, [&](float, float y) { const float v = (y - 83.f) / 89.f; return LayerColor{pc[seatno[size_t(i)] & 7].r * (0.45f + 0.2f * (1 - v)), pc[seatno[size_t(i)] & 7].g * (0.45f + 0.2f * (1 - v)), pc[seatno[size_t(i)] & 7].b * (0.45f + 0.2f * (1 - v)), 0.92f * a}; });
+        g_vl.band(x0, 83.f, x0 + 14.f, 97.f, [&](float, float) { return LayerColor{pc[seatno[size_t(i)] & 7].r, pc[seatno[size_t(i)] & 7].g, pc[seatno[size_t(i)] & 7].b, a}; });
         g_vl.text("P" + std::to_string(seatno[size_t(i)] + 1), true, 7.f, x0 + 2.f, 94.f, LayerColor{255, 255, 255, a});   // (the seat's number: P1 .. P4 in line-up order)
         const std::string who = c.who.empty() ? (c.cpu ? "CPU" : "Player") : c.who;
         const int mj = (c.cpu && !c.job_known) ? (cj[cpu_i & 3] & 15) : c.job; if (c.cpu) cpu_i++;
