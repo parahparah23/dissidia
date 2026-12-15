@@ -152,7 +152,7 @@ std::atomic<bool> g_dlg_open{false};
 std::atomic<int> g_inject_cross{0};
 void add_cpu_direct(uint8_t* rdram, recomp_context* ctx, uint32_t screen);
 void sp_enter_battle(uint8_t* rdram, recomp_context* ctx, uint32_t screen);
-bool g_ffao_seen = false, g_ffao_pick_nl = false; std::atomic<bool> g_ffao_own{false}, g_ffao_list{false}, g_ffao_picking{false}; std::atomic<int64_t> g_ffao_pick_ms{0}; std::atomic<int> g_ffao_pick_req{-1}; std::atomic<bool> g_ffao_pick_tag{false}; int g_ffao_pick_row = -1; std::atomic<bool> g_ffao_enter_req{false}; int64_t g_ffao_setup_ms = 0;   // the online Free-for-all screen (below)
+bool g_ffao_seen = false, g_ffao_pick_nl = false; std::atomic<bool> g_ffao_own{false}, g_ffao_list{false}, g_ffao_picking{false}; std::atomic<int64_t> g_ffao_pick_ms{0}; std::atomic<int> g_ffao_pick_req{-1}; std::atomic<bool> g_ffao_pick_tag{false}, g_ffao_dlg{false}; /* g_ffao_dlg: my FFA Player Select is open (set when it opens, cleared by its result) */ int g_ffao_pick_row = -1; std::atomic<bool> g_ffao_enter_req{false}; int64_t g_ffao_setup_ms = 0;   // the online Free-for-all screen (below)
 bool ffao_active();
 std::atomic<bool> g_add_cpu_direct{false};   // 26 Nov: "Add CPU" (L on the free row): the screen's own Cross step is called (no press) before the next update
 const char* g_inj_why = nullptr;   // 26 Nov: why the pad filter is about to add bits to the player's pad (always-on [INJECT] log in dissidia_tagteam_menu_pad)
@@ -1479,7 +1479,7 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_ffao_picking.load()) { static int64_t pk = 0; if (pk != g_ffao_pick_ms.load()) { pk = g_ffao_pick_ms.load(); g_ffao_pick_nl = false; }   // my pick is over when the setup screen shows its list AGAIN after it left it (the list still shows for a few frames after the request)
             if (!(st0 == 7u || st0 == 2u)) g_ffao_pick_nl = true; else if (g_ffao_pick_nl) g_ffao_picking.store(false); }
         if (st0 == 7u || st0 == 2u) {
-            if (const int k = g_ffao_pick_req.exchange(-1); k >= 0) { g_ffao_pick_row = k; g_ffao_picking.store(true); g_ffao_pick_ms.store(steady_ms()); w32(screen + SCR_ROW, static_cast<uint32_t>(k)); w32(screen + 31944u, static_cast<uint32_t>(k)); w32(screen + SCR_COLUMN, 0u); add_cpu_direct(rdram, ctx, screen); }
+            if (const int k = g_ffao_pick_req.exchange(-1); k >= 0) { g_ffao_pick_row = k; g_ffao_picking.store(true); g_ffao_dlg.store(true); g_ffao_pick_ms.store(steady_ms()); w32(screen + SCR_ROW, static_cast<uint32_t>(k)); w32(screen + 31944u, static_cast<uint32_t>(k)); w32(screen + SCR_COLUMN, 0u); add_cpu_direct(rdram, ctx, screen); }
             else if (g_ffao_enter_req.exchange(false)) { dissidia_tagteam_sp_write_round_online(screen); sp_enter_battle(rdram, ctx, screen); }   // 7 Dec: the host's stage / rules / judgement into the round blocks first (they were never written online: stage 0, no rules)
         }
     }
@@ -2815,7 +2815,7 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
         static FuncPtr o = ovl_menu_lookup(0x08AB4A70u);
         if (dissidia_tagteam_ffaroster_on() && ffao_active()) {
             const int row = static_cast<int16_t>(ctx->r[5] & 0xFFFF), ch = static_cast<int16_t>(ctx->r[6] & 0xFFFF);
-            if (g_ffao_picking.load() && row == g_ffao_pick_row) dissidia_tagteam_ffa_pick(g_ffao_pick_tag.load(), ch);
+            if (g_ffao_picking.load() && row == g_ffao_pick_row) { g_ffao_dlg.store(false); dissidia_tagteam_ffa_pick(g_ffao_pick_tag.load(), ch); }
             else std::fprintf(stderr, "[FFAROSTER] row %d char %d: retail's reserve / claim not sent (not my open pick)\n", row, ch);
             return;
         }
@@ -2865,4 +2865,4 @@ bool dissidia_test_fastboot_left() { return g_fb_step >= 3; }   // direct_battle
 bool dissidia_test_fastboot_pushed() { return g_fb_pushed; }
 bool dissidia_test_fastcomm() { return g_fb_comm; }   // direct_battle.cpp: the Communications list was launched (the pad is the harness's)   // direct_battle.cpp: the Quick Battle app has been pushed
 bool dissidia_test_fastboot_on() { return fb_cfg().on; }
-bool dissidia_tagteam_ffao_picking() { return g_ffao_picking.load() && steady_ms() - g_ffao_pick_ms.load() < 60000; }   // FFAROSTER (tagteam.cpp ffa_inject_layout): this machine's Player Select is open for an FFA pick
+bool dissidia_tagteam_ffao_picking() { return g_ffao_dlg.load() && g_ffao_picking.load() && steady_ms() - g_ffao_pick_ms.load() < 60000; }   // (roster4: g_ffao_picking alone stays set seconds after YES; the harness gave up and picked again)   // FFAROSTER (tagteam.cpp ffa_inject_layout): this machine's Player Select is open for an FFA pick

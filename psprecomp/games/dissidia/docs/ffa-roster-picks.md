@@ -97,4 +97,7 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
   - roster3: 6 of 7 PASS (stage_row, group_picks, dup_pick, ttdrv_roster, own_tagin, onlook); concurrent_picks: C's first MAIN Player Select still closed, in
     the very frame the layout first wrote A's main into party 0 row 0 on C: retail closes an open Player Select when its party column changes. The layout now
     waits while this machine's own Player Select is open (`dissidia_tagteam_ffao_picking`, capped at 60 s) and lands right after.
-  - roster4 (full pick set + FFAROSTER_OLD) running.
+  - roster4: same 6 PASS but about twice as slow, concurrent_picks FAIL (A asked twice for both): `g_ffao_picking` stays set seconds after YES, so the layout
+    (and the "own row" line the harness waits for) came late and the harness picked again. The wait now ends at the pick's result (`g_ffao_dlg`, cleared in
+    the 0x08AB4A70 hook).
+  - roster5 (full pick set + FFAROSTER_OLD) running.
