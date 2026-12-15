@@ -68,7 +68,7 @@ export function matchRow(m) {
       h('div', { class: 'when' }, h('b', { style: { color: 'var(--gold-1)', fontFamily: 'var(--font-display)', letterSpacing: '.08em' } }, modeName(m.mode)), h('br'), fmtAgo(m.startedAt)),
       h('div', { class: 'when stage-cell' }, stageArt(m.stage), h('span', null, stageName(m.stage), h('br'), `${fmtClock(m.duration || 0)} ${m.result && m.result.reason === 'time' ? 'time up' : 'KO finish'}`)),
       h('div', { class: 'sides' }, sides.map((s) => h('span', { class: 'side' + (s.win ? ' win' : ''), style: { '--tc': teamColor(s.team) } },
-        s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId), seriesLogo(f.charId)), f.human ? h('small', { style: { color: 'var(--dim)' } }, ' ', ...playerBits(f)) : null]).flat()))),
+        s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId), s.fs.length <= 3 ? seriesLogo(f.charId) : null), f.human ? h('small', { style: { color: 'var(--dim)' } }, ' ', ...playerBits(f)) : null]).flat()))),
       h('div', { class: 'when' }, `${m.fighters.length} fighters`),
       h('span', { class: 'btn small' }, h('span', { html: icon.play }), h('span', { class: 'lbl' }, 'Replay'))));
   return el;

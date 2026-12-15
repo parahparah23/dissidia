@@ -14,6 +14,8 @@ import { mePage, finishDiscordLink } from './ui/me.js';
 import { startFeed, alerts } from './alerts.js';
 import { wantPerf, startPerfHud } from './perfhud.js';
 import { discKnown } from './art.js';
+import { loadCachedMenuArt, buildMenuArt, clearMenuArt, menuArtReady, onMenuArt } from './menuart.js';
+import { isoGet } from './iso/isofs.js';
 
 // back from Discord's sign-in (#access_token=...): link the account, then show My matches
 if (/^#access_token=|^#error=/.test(location.hash)) { const frag = location.hash; history.replaceState(null, '', location.pathname + location.search + '#/me'); finishDiscordLink(frag).then((res) => { location.hash = '#/me?discord=' + res; }); }
@@ -54,6 +56,13 @@ async function route() {
 }
 addEventListener('hashchange', route);
 // a disc loaded or forgotten switches the game's pictures on or off (src/art.js): rebuild the page, except a match being watched (its viewer follows the disc itself)
-{ let known = discKnown(); isoState.on(() => { const k = discKnown(); if (k === known) return; known = k; if (!/^#\/(live|file|match)/.test(location.hash)) route(); }); }
+const rebuild = () => { if (!/^#\/(live|file|match)/.test(location.hash)) route(); };
+{ let known = discKnown(); isoState.on(() => { const k = discKnown(); if (k === known) return; known = k; if (!k) clearMenuArt(); rebuild(); }); }
+// the select-screen pictures come from the viewer's own disc (src/menuart.js): from this browser's copy at once, and read from the disc when one is loaded (once per disc)
+onMenuArt(rebuild);
+{ let built = ''; const want = () => { const k = isoState.ready ? isoState.name : ''; if (!k || k === built) return; built = k;
+  const go = (n) => buildMenuArt(isoGet).catch((e) => { if (n < 3) return new Promise((r) => setTimeout(r, 1500 * (n + 1))).then(() => go(n + 1)); console.warn('menu pictures not read from the disc', e); if (!menuArtReady()) built = ''; });
+  go(0); };   // retried: a read can fail while the viewer is busy copying the disc into this browser
+  loadCachedMenuArt().then(() => { isoState.on(want); want(); }); }
 export { main };
 route();

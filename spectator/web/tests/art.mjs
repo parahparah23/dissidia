@@ -4,7 +4,7 @@ import { start, page, shot } from './lib2.mjs';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const env = await start({ art: true }); let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const api = async (u) => (await fetch(`http://127.0.0.1:${env.mockPort}${u}`)).json();
-async function open(hash, { broken = false, live = true, w = 1440, h = 900, disc = true } = {}) {
+async function open(hash, { broken = false, live = true, w = 1440, h = 900, disc = true, menu = true } = {}) {
   const p = await page(env, { w, h, mobile: w < 700 }); p.asked = [];
   // the game's pictures need the viewer's own disc (src/art.js): a disc record as /watch saves it
   if (disc) await p.addInitScript(() => localStorage.setItem('dissidia-disc', JSON.stringify({ name: 'test.iso', size: 1, id: 't' })));
@@ -17,25 +17,35 @@ async function open(hash, { broken = false, live = true, w = 1440, h = 900, disc
     walk(j); return r.fulfill({ response: res, json: j });
   });
   if (!live) await p.routeWebSocket(/\/ws\/lobby/, () => {});
-  await p.goto(env.url + hash); return p;
+  await p.goto(env.url + hash);
+  // the select-screen pictures as a disc leaves them in this browser (src/menuart.js: IndexedDB 'dissidia-art'): 1x1 stand-ins, then a reload picks them up
+  if (disc && menu) {
+    await p.evaluate(async (b64) => { const blob = await (await fetch('data:image/png;base64,' + b64)).blob(); const keys = [];
+      for (let c = 1; c <= 32; c++) if (c !== 23) keys.push('portrait/' + c, 'face/' + c, 'strip/' + c);
+      for (const s of ['2', '3', '4', '5', '6', '7', '8', '9', 'x', '12', '012']) keys.push('logo/' + s);
+      await new Promise((res, rej) => { const r = indexedDB.open('dissidia-art', 1); r.onupgradeneeded = () => r.result.createObjectStore('img');
+        r.onsuccess = () => { const t = r.result.transaction('img', 'readwrite'); keys.forEach((k) => t.objectStore('img').put(blob, k)); t.oncomplete = () => { r.result.close(); res(); }; t.onerror = rej; }; r.onerror = rej; });
+    }, PNG.toString('base64'));
+    await p.reload();
+  }
+  return p;
 }
 try {
   // no disc: original art only (stand-in figures behind the pages), nothing from the packs, no pack credit
   let p = await open('#/players', { disc: false }); await p.waitForSelector('.bg-art img.bg-standin'); await p.waitForSelector('.pr-name');
   ok(p.asked.length === 0, 'no disc: no picture is asked from GitHub (' + p.asked.length + ')');
   ok(await p.$eval('.bg-art img', (e) => /\/fighters\/\d+\.webp$/.test(e.src)), 'no disc: the stand-in figures are behind the page');
-  ok(await p.$eval('.art-credit', (e) => e.hidden), 'no disc: the D012FFRT credit is not shown');
   await shot(p, 'art_nodisc_players'); await p.context().close();
-  p = await open('#/history'); await p.waitForSelector('.hrow .stage-art'); ok(await p.$eval('.art-credit', (e) => !e.hidden), 'disc: the D012FFRT credit is shown');
+  p = await open('#/history'); await p.waitForSelector('.hrow .stage-art');
   ok((await p.$$('.hrow .stage-art')).length > 0, 'history rows have the stage picture');
   ok((await p.$$('.hrow img.picon')).length > 0, "history rows show the players' icons");
   await p.waitForSelector('.hrow .ci-s[data-icon="hd"] img'); ok(true, 'fighter faces without a disc');
-  ok(p.asked.every((u) => /\/(Niosa\/D012FFRT|schindlershadow\/dissidia-hd-textures)\/[0-9a-f]{40}\//.test(u)), 'pictures come only from the two packs, at pinned commits');
+  ok(p.asked.every((u) => /\/schindlershadow\/dissidia-hd-textures\/[0-9a-f]{40}\//.test(u)), 'pictures from GitHub come only from our upscales, at a pinned commit (the fighters are from the disc)');
   await p.context().close();
   p = await open('#/history', { w: 390, h: 800 }); await p.waitForSelector('.hrow .stage-art');
   ok(await p.$eval('.hrow .ci-s img', (e) => e.getBoundingClientRect().width > 10), 'phone: the faces are shown in the list');
   await shot(p, 'art_history_phone'); await p.context().close();
-  p = await open('#/history', { broken: true }); await p.waitForSelector('.hrow'); await p.waitForFunction(() => !document.querySelector('.hrow .stage-art, .hrow img.picon, .hrow .ci-s img'));
+  p = await open('#/history', { broken: true }); await p.waitForSelector('.hrow'); await p.waitForFunction(() => !document.querySelector('.hrow .stage-art, .hrow img.picon'));
   ok(true, 'a picture that cannot be loaded leaves nothing behind'); await p.context().close();
   const pl = (await api('/api/players?limit=1')).players[0];
   p = await open('#/player/' + encodeURIComponent(pl.id || pl.name)); await p.waitForSelector('.bg-art img'); await p.waitForSelector('.pl-title img.picon');

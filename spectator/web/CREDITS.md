@@ -39,6 +39,6 @@ Without an ISO the viewer plays bundled **CC0** music and sound effects (`public
 | `src/audio/vendor/sndbank.js`, `sharedsnd.js` (SSCF / PS-ADPCM sound banks, cue -> bank table) | this project (`studio/`) | the project's own licence | made ES modules; table of the 233 banks of the disc, no audio |
 | `src/audio/synth.js` (hit, break, KO, EX, summon, menu ticks, ambient loop) | this project | the project's own licence | generated with WebAudio oscillators / noise, no samples; nothing is copied from any recording |
 
-## Character portraits, icons and series logos
+## Character portraits, faces and series logos
 
-Not bundled: loaded at run time from https://github.com/Niosa/D012FFRT (pinned commit), the "Dissidia 012 Final Fantasy HD Enhanced Project" by Niosai and contributors, CC BY-SA 4.0, shown unchanged. Its licence requires the full attribution chain (AUTHORS + NOTICE, including ajb3art, eldi13, Kenney, DDO1_Models, Rozalin) to stay visible: it is in the page footer and in `public/audio/CREDITS.txt`, and must not be removed while the art is used.
+Read from the viewer's own disc in the browser (`src/menuart.js`, the free battle menu packs) and kept in that browser's IndexedDB, shared with the homepage. Nothing of it is in this repository or on the server. Without a disc: the original stand-in figures (`public/fighters`, rendered by `tools/home_figures`).

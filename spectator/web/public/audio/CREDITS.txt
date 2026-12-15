@@ -5,17 +5,10 @@ Attribution is not required; it is given here anyway. This is a fan-made viewer;
 to, Square Enix or the game. Licences were read from each source page on 3 Dec 2026.
 The files here are re-encodes (Ogg Opus; sound effects are also mono, trimmed, normalised) of the originals; see tools/build_audio.sh.
 
-ARTWORK (loaded from GitHub at pinned commits, not bundled; can be turned off in the settings)
-  Character portraits, icons and series logos come from the "Dissidia 012 Final Fantasy HD Enhanced Project" (D012FFRT),
-  https://github.com/Niosa/D012FFRT , licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), shown unchanged.
-  Original textures / project founder: Niosai. Contributors: see
-  https://github.com/Niosa/D012FFRT/blob/cc3a1b103c664affca1a0e25067601919cad5689/AUTHORS
-  Third-party artwork credited by that project (NOTICE): ajb3art (https://www.deviantart.com/ajb3art); Chaos and Cosmos logos by
-  eldi13 (https://www.deviantart.com/eldi13); HUD icons partly from Kenney (https://kenney.nl/assets/input-prompts); "Blitzball"
-  (https://skfb.ly/oGpLW) by DDO1_Models, CC BY 4.0; support: Rozalin. Full notice:
-  https://github.com/Niosa/D012FFRT/blob/cc3a1b103c664affca1a0e25067601919cad5689/NOTICE
-  Stage pictures come from https://github.com/schindlershadow/dissidia-hd-textures , upscales built on that same pack.
-  The underlying characters, logos and game art are Square Enix property; no rights in them are claimed or granted here.
+ARTWORK
+  Fighter portraits, faces and series logos are read from the viewer's OWN game disc, in the browser, and kept in that browser only (nothing is uploaded or
+  hosted here). Without a disc the site shows original stand-in figures drawn for this project. Stage pictures and result lettering come from
+  https://github.com/schindlershadow/dissidia-hd-textures (shown only with a disc). The characters, logos and game art are Square Enix property.
 
 MUSIC (music/*.ogg)
   witches.ogg    "Encounter With The Witches"   Juhani Junkala (SubspaceAudio)   JRPG Pack 5 [Action]   https://opengameart.org/content/jrpg-pack-5-action   CC0

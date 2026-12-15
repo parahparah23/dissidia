@@ -8,5 +8,7 @@ const strip = (p) => p.slice(root.length);
 export default defineConfig({
   base,
   server: { proxy: { [root + '/api']: { target, rewrite: strip }, [root + '/ws']: { target: target.replace(/^http/, 'ws'), ws: true, rewrite: strip } } },
-  build: { target: 'es2020', chunkSizeWarningLimit: 700, rollupOptions: { output: { manualChunks: { three: ['three'] } } } },
+  // homeart: a second entry for the site's homepage (deploy/homepage), at a FIXED path (/watch/homeart.js) the static page can import
+  build: { target: 'es2020', chunkSizeWarningLimit: 700, rollupOptions: { input: { index: 'index.html', homeart: 'src/homeart.js' }, preserveEntrySignatures: 'strict',
+    output: { manualChunks: { three: ['three'] }, entryFileNames: (c) => (c.name === 'homeart' ? 'homeart.js' : 'assets/[name]-[hash].js') } } },
 });
