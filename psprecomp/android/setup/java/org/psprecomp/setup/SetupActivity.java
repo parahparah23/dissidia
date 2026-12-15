@@ -826,6 +826,43 @@ public class SetupActivity extends Activity {
 
     // ------------------------------------------------------------------------------------------------------------- home
 
+    // The installed extras whose update needs their disc again (Engine.extrasNeedingUpdateDisc): null = not checked since the last build.
+    private String[] updDisc;
+    private boolean updDiscBusy;
+
+    private void checkUpdateDiscs() {
+        if (updDisc != null || updDiscBusy || !installed()) return;
+        updDiscBusy = true;
+        final String w = stWorkdir();
+        new Thread(() -> {
+            String[] k;
+            try {
+                k = Engine.extrasNeedingUpdateDisc(w);
+            } catch (Throwable t) {
+                k = new String[0];
+            }
+            final String[] keys = k;
+            ui.post(() -> {
+                updDiscBusy = false;
+                updDisc = keys;
+                if (keys.length > 0 && page != null && page.id.equals("home")) refreshPage();
+            });
+        }, "setup-extra-update-check").start();
+    }
+
+    /** "Update <extra>": Change extras with only that extra's disc picked again (no rebuild; the copy to the game follows). */
+    private void beginExtraUpdate(String key) {
+        JSONObject x = extra(key);
+        if (x == null) return;
+        extrasMode = true;
+        workdir = stWorkdir();
+        opt = Options.from(st);
+        opt.clearDiscs();
+        opt.set(key, "1");
+        pickExtra = x;
+        beginPick(PICK_DISC, this::backHome);
+    }
+
     private void showHome() {
         Page p = new Page(this, "home");
         backdrop.setMood(BackdropView.MOOD_CRYSTAL);
@@ -852,8 +889,20 @@ public class SetupActivity extends Activity {
             if (upd)
                 p.card(new Card(this, Card.ACTION, Icons.REFRESH, "Update the game", "Rebuilds from the files on this device.").style(Card.STYLE_PRIMARY).pulse())
                         .onClick(v -> { workdir = stWorkdir(); startPlan("rebuild", "", Options.from(st), null); });
+            boolean extraUpd = false;
+            if (!upd) {   // after the game itself is current: an extra whose update needs its disc again (e.g. Bartz's Dissidia 1 moves)
+                checkUpdateDiscs();
+                if (updDisc != null) for (final String k : updDisc) {
+                    JSONObject x = extra(k), disc = x == null ? null : x.optJSONObject("disc");
+                    if (disc == null) continue;
+                    extraUpd = true;
+                    p.card(new Card(this, Card.ACTION, iconOf(x.optString("icon")), "Update " + x.optString("title"),
+                            "This version has an update for it: pick your " + disc.optString("title") + " again to apply it. No rebuild."))
+                            .style(Card.STYLE_PRIMARY).pulse().onClick(v -> beginExtraUpdate(k));
+                }
+            }
             Card ins = p.card(new Card(this, Card.ACTION, Icons.INSTALL, "Install the game", "Installs the built game as an app."));
-            if (!upd) ins.style(Card.STYLE_PRIMARY);
+            if (!upd && !extraUpd) ins.style(Card.STYLE_PRIMARY);
             ins.onClick(v -> installGame(new File(stWorkdir(), "android/dissidia.apk").getPath(), false));
             saveApkCard(p);
             final boolean isFull = "full".equals(buildProfile());
@@ -1609,6 +1658,7 @@ public class SetupActivity extends Activity {
             return;
         }
         if (r.kind.startsWith("demo")) { go(this::showDone); return; }   // the test plan built nothing
+        updDisc = null;   // what was built may have changed which extras are current: checked again on the start page
         hideGameFromGallery(false, true);
         // remember what was built (install.ini)
         if (r.kind.equals("install")) {

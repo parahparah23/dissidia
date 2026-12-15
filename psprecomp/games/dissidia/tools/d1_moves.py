@@ -46,6 +46,7 @@ import d1_objx  # noqa: E402
 import package_extract as pe  # noqa: E402
 import roster_mainbin as rm  # noqa: E402
 import voice_bank as vb  # noqa: E402
+import included_mod  # noqa: E402  (the update contract of included mods)
 
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
 D1_VOICE_BANK = 0xDD2E4D13      # D1 has no package path list for it: Bartz's battle bank (SSCF bank id 18100), by CRC
@@ -518,19 +519,16 @@ def convert_old_install(mods, man):
     return on
 
 
-def installed_version(mods, man):
-    """The version of the install in <mods>/<folder>: 0 for one made before versions (the folder form without installed_version, or the older
-    loose files + retail_moves.txt line), None when the mod is not installed at all."""
-    mj = os.path.join(mods, man['folder'], 'mod.json')
-    if os.path.exists(mj):
-        try:
-            return int(json.load(open(mj, encoding='utf-8')).get('installed_version', 0))
-        except (ValueError, TypeError):
-            return 0
+def legacy_install(mods):
+    """The older loose files + retail_moves.txt line (before the mod folder): installed, version 0."""
     rt = os.path.join(mods, 'retail_moves.txt')
-    if os.path.exists(rt) and any(l.replace('#off# ', '', 1).split()[:1] == [man['folder']] for l in open(rt, encoding='utf-8').read().splitlines()):
-        return 0
-    return None
+    return os.path.exists(rt) and any(l.replace('#off# ', '', 1).split()[:1] == ['bartz-dff'] for l in open(rt, encoding='utf-8').read().splitlines())
+
+
+def installed_version(mods, man):
+    """The version of the install in <mods>/<folder>: 0 for one made before versions, None when the mod is not installed (included_mod.py)."""
+    import included_mod
+    return included_mod.installed_version(mods, man['folder'], legacy_install)
 
 
 def dlc_pending(mods, man):
@@ -543,22 +541,33 @@ def dlc_pending(mods, man):
 
 
 def find_d1_disc(near):
-    """The Dissidia 1 (USA) image next to `near` (a disc image or folder the player picked earlier, e.g. their Dissidia 012 image), or ''."""
+    """The Dissidia 1 (USA) image next to `near` (a disc image or folder the player picked earlier, e.g. their Dissidia 012 image), or
+    in a folder below it (two levels: ROMs/PSP/Dissidia Final Fantasy (USA)/<image>.iso is a common layout), or ''."""
     if not near:
         return ''
     d = near if os.path.isdir(near) else os.path.dirname(near)
     if not d or not os.path.isdir(d):
         return ''
-    try:
-        names = sorted(n for n in os.listdir(d) if n.lower().endswith('.iso'))[:40]
-    except OSError:
-        return ''
-    for n in names:
-        p = os.path.join(d, n)
+    cands, dirs = [], [(d, 0)]
+    while dirs and len(cands) < 200:       # breadth first: the images in the folder itself are tried before those in its subfolders
+        cur, depth = dirs.pop(0)
+        try:
+            ents = sorted(os.scandir(cur), key=lambda e: e.name.lower())
+        except OSError:
+            continue
+        for e in ents:
+            try:
+                if e.is_file() and e.name.lower().endswith('.iso'):
+                    cands.append(e.path)
+                elif depth < 2 and e.is_dir(follow_symlinks=False) and not e.name.startswith('.'):
+                    dirs.append((e.path, depth + 1))
+            except OSError:
+                continue
+    for p in cands[:200]:
         try:
             if os.path.getsize(p) > 32768 and IsoPackage(p).disc_id()[0] == D1_DISC_ID:
                 return p
-        except (OSError, SystemExit, struct.error, KeyError):
+        except (OSError, SystemExit, struct.error, KeyError, ValueError):
             continue
     return ''
 
@@ -574,29 +583,12 @@ def cmd_install(a):
     man = json.load(open(os.path.join(PATCH_DIR, 'manifest.json'), encoding="utf-8"))
     if not a.d1 and not a.if_outdated:
         raise SystemExit('install: --d1 <Dissidia 1 disc image> is needed')
-    if a.if_outdated:       # run by an app update: refresh an install made by an older release, leave a current (or missing) one alone
-        have = installed_version(os.path.join(a.work, 'mods'), man)
-        if have is None:
-            print('Bartz\'s Dissidia 1 moves are not installed: nothing to update')
+    if a.if_outdated:       # an app update / a launch: refresh an install made by an older release (included_mod.py, docs/installer.md)
+        import included_mod
+        mods = os.path.join(a.work, 'mods')
+        if not included_mod.update_gate(a, 'd1_moves', 'Bartz\'s Dissidia 1 moves', mods, man['folder'], man.get('version', 1), 'd1',
+                                        find_disc=find_d1_disc, legacy=legacy_install, pending=lambda m: dlc_pending(m, man)):
             return
-        if have >= man.get('version', 1) and not dlc_pending(os.path.join(a.work, 'mods'), man):
-            print('Bartz\'s Dissidia 1 moves are up to date (version %d)' % have)
-            return
-        if not a.d1:        # the disc the install was made from (recorded in its mod.json; the wizard's own copy of the path is dropped after a run)
-            try:
-                a.d1 = json.load(open(os.path.join(a.work, 'mods', man['folder'], 'mod.json'), encoding='utf-8')).get('source_disc', '')
-            except (OSError, ValueError):
-                a.d1 = ''
-        if not a.d1 or not os.path.exists(a.d1):       # an older install never recorded its disc (or it moved): look next to the 012 one
-            a.d1 = find_d1_disc(getattr(a, 'near', '')) or a.d1
-        if not a.d1:
-            raise SystemExit('Bartz\'s Dissidia 1 moves (version %d) have an update (version %d): run the setup\'s Change extras and pick the '
-                             'Dissidia 1 disc image again' % (have, man.get('version', 1)))
-        if not os.path.exists(a.d1) and not a.d1.startswith('fd:'):
-            raise SystemExit('Bartz\'s Dissidia 1 moves (version %d) have an update (version %d), but the Dissidia 1 disc image %s is not '
-                             'there any more: run the setup\'s Change extras and pick it again' % (have, man.get('version', 1), a.d1))
-        print('updating Bartz\'s Dissidia 1 moves from version %d to %d%s' % (have, man.get('version', 1),
-              ' (and the DLC outfit)' if have >= man.get('version', 1) else ''), flush=True)
     d12 = pe.Package(discdir.disc_dir(a.work))
     d1 = IsoPackage(a.d1)
     disc, title = d1.disc_id()        # Dissidia 012 has obj/p_fiv100.objx too: the disc's own id tells the games apart
@@ -689,8 +681,7 @@ def cmd_install(a):
         fh.write(txt)
     with open(mj_p, 'w', encoding='utf-8') as fh:
         json.dump({'name': man['display'], 'display': man['display'], 'enabled': enabled, 'kind': 'retail',
-                   'installed_version': man.get('version', 1),
-                   **({'source_disc': os.path.abspath(a.d1)} if not a.d1.startswith('fd:') else {}),
+                   **included_mod.mod_json_fields(man.get('version', 1), a.d1),
                    'character': {'name': 'Bartz', 'code': man['code']}}, fh, indent=1)
         fh.write('\n')
     print('PROGRESS 90', flush=True)
@@ -709,6 +700,7 @@ def main(argv):
         if argv[0] == 'install':
             ap.add_argument('--work', required=True, help='the installed game folder (disc0/, mods/)')
             ap.add_argument('--near', default='', help='with --if-outdated: a disc image or folder to look next to for the Dissidia 1 disc when the install does not know it')
+            ap.add_argument('--check', action='store_true', help='with --if-outdated: only print NEED_DISC / UPDATE_READY, change nothing')
             ap.add_argument('--if-outdated', action='store_true', help='only when the installed mod is older than the shipped patches (app updates)')
             cmd_install(ap.parse_args(argv[1:]))
         else:

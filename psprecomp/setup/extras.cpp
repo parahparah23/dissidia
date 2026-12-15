@@ -382,12 +382,36 @@ std::string migrate_included_mods(const Layout& l, const std::string& workdir, c
         if (!pr.start(st.argv, st.env, "")) continue;
         std::string line;
         while (pr.busy()) {
-            while (pr.read_line(line)) if (line.compare(0, 5, "NOTE:") == 0 || line.find("have an update") != std::string::npos) notes += line + "\n";
+            while (pr.read_line(line)) if (line.compare(0, 5, "NOTE:") == 0 || line.compare(0, 10, "NEED_DISC ") == 0 || line.find("have an update") != std::string::npos) notes += line + "\n";
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
-        while (pr.read_line(line)) if (line.compare(0, 5, "NOTE:") == 0 || line.find("have an update") != std::string::npos) notes += line + "\n";
+        while (pr.read_line(line)) if (line.compare(0, 5, "NOTE:") == 0 || line.compare(0, 10, "NEED_DISC ") == 0 || line.find("have an update") != std::string::npos) notes += line + "\n";
     }
     return notes;
+}
+
+std::vector<std::string> extras_needing_update_disc(const Layout& l, const std::string& workdir, bool android) {
+    ExtraCtx ctx{l, workdir, android, ""};
+    std::vector<Step> steps;
+    plan_update_extra_steps(steps, ctx, Options());
+    std::vector<std::string> keys;
+    for (Step st : steps) {
+        st.argv.push_back("--check");   // the tool only reports (NEED_DISC <key> ... / UPDATE_READY / up to date), nothing is changed
+        Proc pr;
+        if (!pr.start(st.argv, st.env, "")) continue;
+        std::string line;
+        auto take = [&] {
+            while (pr.read_line(line))
+                if (line.compare(0, 10, "NEED_DISC ") == 0) {
+                    const std::string k = line.substr(10, line.find(' ', 10) - 10);
+                    if (find_extra(k) && std::find(keys.begin(), keys.end(), k) == keys.end()) keys.push_back(k);
+                }
+        };
+        for (int i = 0; pr.busy() && i < 1500; i++) { take(); std::this_thread::sleep_for(std::chrono::milliseconds(20)); }   // at most ~30 s
+        if (pr.busy()) pr.kill();
+        take();
+    }
+    return keys;
 }
 
 std::vector<std::string> extras_needing_disc(const Layout& l, bool android, const Options& now, const Options* prev) {
