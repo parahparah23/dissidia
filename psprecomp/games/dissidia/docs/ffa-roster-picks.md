@@ -103,4 +103,6 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
   - roster5: timing back to normal, 6 PASS; concurrent_picks still FAIL: C's dialog on the shared free row 4 was closed while its own table was frozen, after
     retail's relayed posts (ids 0x7C = FUN_08AB4CD0 round settings for rows 0-4, 0xE0 = FUN_08AB6AD0); not muted (they carry the rules). Each party member now
     opens Player Select on his own free row from the bottom (4 - k, k = his index in retail's member list), as the old planned rows kept them apart.
-  - roster6: concurrent_picks x2 PASS. roster7 (full pick set + FFAROSTER_OLD) running.
+  - roster6: concurrent_picks x2 PASS.
+  - roster7: all 7 PASS (concurrent_picks, stage_row, group_picks, dup_pick, ttdrv_roster, own_tagin, onlook); with FFAROSTER_OLD concurrent_picks FAILs (C's
+    tag-in asked twice). #231 done on the pick side. Next: #232 (no retail Group Battle session at all).
