@@ -63,7 +63,7 @@ our result -> back to our room. Retail Group Battle stays only for plain 1v1 / r
 - Match plan: teams (`kMaxPlayers` 8 -> 32), on-stage count, tag-in rule set, stage, rules, judgement, CPU teams.
 - Line-up: per team, fighters in order; on stage = the first fighter of each team up to the cap; rotation fills a free place from the queue.
 - Records: each human builds his fighters' records (FUN_088F6D80) once and sends them; CPU records from the host's builder.
-- In battle: lock-step streams, drivers from the line-up, every decision from `TeamModel`; retail's 2 sides get one slot fighter each.
+- In battle: rollback by default, plain lock-step as the fallback (same streams); drivers from the line-up, every decision from `TeamModel`; retail's 2 sides get one slot fighter each.
 
 ## Phases
 
@@ -75,19 +75,36 @@ our result -> back to our room. Retail Group Battle stays only for plain 1v1 / r
 2. N teams of M (3-5 days, `PSPRECOMP_TAGTEAM_OWNTEAMS_OLD`): host team editor, TeamModel online, 2v2 / 3v3 moved, HUD / VS / result by our
    teams; check `mp_teams_2v2v2`.
 3. Rotation and 10+ (1-2 weeks, `PSPRECOMP_TAGTEAM_ROTATE_OLD`, `PSPRECOMP_TAGTEAM_OWNROOM_OLD`): own room (32), on-stage cap (<= 6), queues,
-   rotation on KO / tag-in, KO-only switch, `kMaxPlayers` 32; check `mp_rotate_12` on the 10-player rig split with the desktop.
+   rotation on KO / tag-in, the tag-in menu + chosen-player notice + cooldowns shown to all, KO-only switch, `kMaxPlayers` 32; check `mp_rotate_12` on the 10-player rig split with the desktop.
 4. Cleanup: FFAROW / FFAROSTER / FFAGRP and the join posts stay behind their opt-outs until the user retires them.
 
-## Tag-in rule options (user picks; recommended default 1 + 2, 3 as a host option)
+## Tag-in rules, menu and notices (user, 15 Dec)
 
-| # | Rule | How | Stops | Cost | Existing code |
+Default: a manual tag-in needs neutral, an expired team cooldown and one full assist bar, which it consumes. The host can change or turn off each
+of the three, and can turn manual tag-ins off (KO only). All decided from battle state only.
+
+| # | Rule | Default | Host can | How | Existing code |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Neutral only | not in hitstun, broken, attacking, EX Burst | combo / break escape | "tag did nothing" feel | hitstun / break reads |
-| 2 | Team cooldown | N s after any tag / rotation (5 / 8 / 12) | rapid swapping | a timer per team | EX Burst wait |
-| 3 | Assist-call tag | bench fighter enters via his assist; Assist Lock cancels | safe tags under pressure | Assist on; re-test Tag Duel in 3+ teams | `xas_build`, `tagduel_swap` |
-| 4 | Bravery cost | outgoing BRV to stage BRV, incoming at base | banking BRV | changes BRV economy | stage BRV `*0x08AE7CA0` +8 |
-| 5 | Tags per KO | at most N tags between two KOs | endless swaps | HUD counter | none |
-| 6 | KO only (agreed host switch) | no tag-in without a KO | all manual swaps | - | KO call-in |
+| 1 | Neutral only | on | off | not in hitstun, broken, attacking, EX Burst | hitstun / break reads |
+| 2 | Team cooldown | on, 8 s | 5 / 8 / 12 s or off | after any tag / KO rotation; shown to every team | EX Burst wait |
+| 3 | Assist bar cost | on, 1 bar | off | a tag consumes one full bar; less = refused | `agauge_of`, [AGAUGE] |
+| 4 | KO only | off | on | no manual tag-in | KO call-in |
+| 5 | Assist-call tag | off | on | bench fighter enters via his assist; Assist Lock cancels | `xas_build`, `tagduel_swap` |
+| 6 | Bravery cost | off | on | outgoing BRV to stage BRV, incoming at base | stage BRV `*0x08AE7CA0` +8 |
+| 7 | Tags per KO | off | 1 / 2 / unlimited | at most N tags between two KOs | none |
+
+Outgoing fighters keep their HP on the bench; another team's waiting fighter enters only on a KO.
+
+**Tag-in menu (button combos, the fight keeps running; proposal, confirm on a device).** Hold SELECT: a strip over the HUD shows the bench in
+queue order (face, name, HP; greyed with the reason when a tag is not allowed: cooldown s, no assist bar, not neutral, KO only). While held:
+d-pad up / down moves, or Triangle / Circle / Cross / Square pick bench places 1-4; the stick still moves the fighter. Release SELECT = confirm
+(the tag starts on the first frame the rules allow; refused = refusal sound + reason). A tap of SELECT tags the first in the queue (today's SELECT
+tag). The strip is driven only by the synced pad words of the fighter's stream: same choice, same frame on every machine; only drawing is local.
+
+**Notice for the chosen player.** A human bench member who is chosen gets, until he is on stage: a full-width "YOU'RE UP" banner with his face,
+a sound no other event uses, a screen-edge flash in his colour, rumble where available. Other machines: a small marker on his bench entry.
+
+**Team cooldown for everyone.** A ring timer on every team's HUD panel and tag-strip entry, the same value on every machine, a ready cue at 0.
 
 ## Open questions and risks
 
@@ -98,10 +115,12 @@ our result -> back to our room. Retail Group Battle stays only for plain 1v1 / r
 - Looks / DLC and the Customization trip (result 5) from a locally opened panel (`QB_DETOUR` offline).
 - More than 6 on stage: not measured; later.
 - 10+ checks need the 10-player rig split with the desktop (this host: ~4 game pairs).
-- Rollback across rotations (rollback-qa "Still open"): rollback off for rotation battles until fixed (other session's area).
+- Rollback is the default (user, 15 Dec) with lock-step as the fallback; its open issues (e.g. re-simulating across a call-in, rollback-qa "Still open") are being fixed by the rollback session; every check runs with rollback on and with the fallback.
 - Mixed builds: a new beacon version; older builds refused clearly.
 
 ## Work log
 
 - 15 Dec: goal set with the user (ffa-roster-picks.md Work log); research (Player Select panel and app flags, net dispatcher called offline,
-  TeamModel, room max 10, 3v3 at 6 on stage); this design. Next: spikes 0.1-0.3, waiting for the user's go on the design and the tag-in default.
+  TeamModel, room max 10, 3v3 at 6 on stage); this design. Next: spikes 0.1-0.3, waiting for the user's go.
+- 15 Dec, user: rollback by default with lock-step fallback; tag-in default = neutral + cooldown + one assist bar (host can change / disable each);
+  a non-pausing tag-in menu by button combos; an unmissable notice for the chosen player; every team's cooldown visible to all.
