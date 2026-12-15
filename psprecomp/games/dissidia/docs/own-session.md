@@ -201,3 +201,15 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   Left on retail's PTP in an FFA online battle: the connect handshake and the link check. Next: a second match in the harness (the post-battle
   barrier re-run, FUN_08AB4930) and the check's "two matches" from the plan.
   (User, 15 Dec: the "COM" under Lightning on the HUD is her Commander paradigm, not a CPU label. Not a bug; dropped from the open items.)
+- 15 Dec, two matches in one room. mp_menus.py `--rematch N`: after a fight it presses Cross until each copy logs "back from the battle"
+  (the players screen with the picks kept, READY reset), then READY / DONE / the lobby / Enter Battle again; every wait counts only new log lines.
+  A fight that ends by itself: 3 humans + 1 CPU team, PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10 and PSPRECOMP_TTNET_LOWHP=0:900,1:900,2:900 with
+  LOWHP_HP=1 (with --tag the tag-ins kept a 3-human fight going for over 7 minutes). After the fight, retail runs the ready barrier three more
+  times (barriers 2-4); all ran on our channel.
+  Bug found (rematch5): white screen at the second Enter Battle on every copy. Our exchange was keyed on the net object, which a room keeps, so
+  match 2 found match 1's exchange "done", did nothing, and state 8 never ended. Fix: a hook on FUN_089072DC (retail's start of state 8) starts
+  ours over (`PSPRECOMP_TAGTEAM_OWNSESSION_RESET_OLD=1`: old). `mp_ffa_own_session` now plays two matches (3 humans + CPU, the flow above) and
+  asserts both exchanges, the same party table per match on every copy (2DC87329 / FD23B719), two [TTLOCK] starts, NETSYNC 0: PASS (ownsess3);
+  with RESET_OLD: FAIL (match 2 never starts).
+  Also found: the OWNSTART probe's `dissidia_tagteam_raw_pad` declaration was inside a desktop-only #if, so the Android (and Windows) build broke;
+  fixed in 8539002b.

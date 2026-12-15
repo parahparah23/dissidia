@@ -959,37 +959,41 @@ def check_mp_own_records(a, out):
 
 
 def check_mp_ffa_own_session(a, out):
-    """#232 phase 1 step 1 (docs/own-session.md, own_session.cpp): the online Free-for-all's setup exchange runs on our side channel instead of retail's PTP
-    state 8: each guest sends its own party rows, the host merges them and sends its whole party table back; every machine then does retail's end of state 8
-    (owner "setup received", net state 6). 3 copies via mp_menus ffa --tag. Asserts: rc 0; every copy logs "[OWNSESSION] setup exchange done" with the
-    same party table crc on all three; [TTLOCK] start and NETSYNC 0 on every copy. PSPRECOMP_TAGTEAM_OWNSESSION_OLD=1 (--env): retail's exchange, no
-    [OWNSESSION] line, the check fails."""
+    """#232 phase 1 (docs/own-session.md, own_session.cpp): the online Free-for-all's setup exchange (net state 8) and ready barrier (net state 9) run on
+    our side channel instead of retail's PTP: each guest sends its own party rows, the host merges them and sends its whole party table back, then
+    retail's end of state 8 (owner "setup received", state 6); the barrier is 'RY' / 'RA' between all peers. Two matches in one room (the plan's
+    "two matches"): 3 humans + 1 CPU team, every human at 1 HP 30 s in (PSPRECOMP_TTNET_LOWHP) so the CPU ends the fight, Cross through the result,
+    READY / DONE / lobby again (mp_menus --rematch 1). Asserts: rc 0; per copy two "[OWNSESSION] setup exchange done" lines, each round the same party
+    table crc on all three; barriers done, none timed out; two [TTLOCK] starts; NETSYNC 0.
+    Opt-outs (--env) that must FAIL: PSPRECOMP_TAGTEAM_OWNSESSION_OLD=1 (retail's exchange: no [OWNSESSION] line);
+    PSPRECOMP_TAGTEAM_OWNSESSION_RESET_OLD=1 (15 Dec bug: the second match found the first one's exchange done, state 8 never ended, white screen)."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0'] + list(a.env_extra))
-    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
-           '--secs', '15', '--slot', str(lock[0]), '--out', out, '--env', env]
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TTNET_LOWHP=0:900,1:900,2:900', 'PSPRECOMP_TTNET_LOWHP_HP=1'] + list(a.env_extra))
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--cpus', '1',
+           '--rematch', '1', '--secs', '15', '--slot', str(lock[0]), '--out', out, '--env', env]
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
-    v.check(r.returncode == 0, 'the three-copy free-for-all reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
+    v.check(r.returncode == 0, 'two matches of the three-copy free-for-all (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
     crcs = []
     for side in 'ABC':
         path = os.path.join(out, 'run_%s.log' % side)
         lines = log_lines(path) if os.path.exists(path) else []
         done = [m.group(2) for l in lines for m in [re.search(r'\[OWNSESSION\] setup exchange done in (\d+) frame\(s\): party table crc ([0-9A-F]{8})', l)] if m]
-        v.note('copy %s: %s' % (side, done[-1] if done else 'no own exchange'))
-        v.check(bool(done), 'copy %s: the setup exchange ran on our channel' % side)
-        if done: crcs.append(done[-1])
-        bar = [l for l in lines if re.search(r'\[OWNSESSION\] ready barrier \d+ done', l)]
-        v.check(bool(bar), 'copy %s: the ready barrier ran on our channel (step 2)' % side)
+        v.note('copy %s: exchanges %s' % (side, done))
+        v.check(len(done) >= 2, 'copy %s: both setup exchanges ran on our channel (%d)' % (side, len(done)))
+        crcs.append(done)
+        v.check(any(re.search(r'\[OWNSESSION\] ready barrier \d+ done', l) for l in lines), 'copy %s: the ready barrier ran on our channel' % side)
         v.check(not any('ready barrier' in l and 'timed out' in l for l in lines), 'copy %s: no barrier timeout' % side)
-        v.check(any('[TTLOCK] start' in l for l in lines), 'copy %s: [TTLOCK] start' % side)
+        v.check(sum('[TTLOCK] start' in l for l in lines) >= 2, 'copy %s: two [TTLOCK] starts' % side)
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
         v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
-    v.check(len(crcs) == 3 and len(set(crcs)) == 1, 'the same party table on every copy (%s)' % ', '.join(crcs))
+    for k in range(2):
+        rk = [c[k] for c in crcs if len(c) > k]
+        v.check(len(rk) == 3 and len(set(rk)) == 1, 'match %d: the same party table on every copy (%s)' % (k + 1, ', '.join(rk)))
     return v.ok, v.lines
 
 

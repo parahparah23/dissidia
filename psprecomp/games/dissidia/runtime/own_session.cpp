@@ -258,6 +258,16 @@ void dissidia_own_session_install(uint8_t* rdram) {
             if (!ownx_tick(rd, ctx, root)) { if (g_x.root == root) g_x = Xchg{}; o8(rd, ctx); }
         }); }
     } else std::fprintf(stderr, "[OWNSESSION] FUN_089080C0 not found: retail's setup exchange stays\n");
+    // Retail starts every setup exchange with FUN_089072DC(root, seconds) (state 8): a new one begins here, also for the next match on the same net object
+    // (round 2 of a room used to find the first match's exchange "done" and never finish state 8: white screen at the second Enter Battle).
+    if (static FuncPtr o72 = psp_dispatch_probe_lookup(0x089072DCu); o72) {
+        static bool done = false;
+        if (!done) { done = true; psp_dispatch_register(0x089072DCu, [](uint8_t* rd, recomp_context* ctx) {
+            o72(rd, ctx);
+            static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OWNSESSION_RESET_OLD") != nullptr;
+            if (!old && g_x.on) { std::fprintf(stderr, "[OWNSESSION] retail starts a new setup exchange: ours starts over\n"); g_x = Xchg{}; }
+        }); }
+    }
     static FuncPtr ob0 = psp_dispatch_probe_lookup(0x08907300u), ob1 = psp_dispatch_probe_lookup(0x08908628u), otk = psp_dispatch_probe_lookup(0x08907F14u), olive = psp_dispatch_probe_lookup(0x08907C0Cu);
     if (ob0 && ob1 && otk && olive) {
         static bool done = false;
