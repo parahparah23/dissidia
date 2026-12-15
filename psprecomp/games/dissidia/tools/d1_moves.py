@@ -606,6 +606,12 @@ def cmd_install(a):
                 a.d1 = ''
         if not a.d1 or not os.path.exists(a.d1):       # an older install never recorded its disc (or it moved): look next to the 012 one
             a.d1 = find_d1_disc(getattr(a, 'near', '')) or a.d1
+        if getattr(a, 'check', False):   # only say whether the update can run by itself (the Android app asks for the disc when it cannot)
+            if a.d1 and (os.path.exists(a.d1) or a.d1.startswith('fd:')):
+                print('UPDATE_READY d1_moves have=%d latest=%d' % (have, man.get('version', 1)))
+            else:
+                print('NEED_DISC d1_moves have=%d latest=%d' % (have, man.get('version', 1)))
+            return
         if not a.d1:
             need_disc(have, man.get('version', 1), 'Bartz\'s Dissidia 1 moves (version %d) have an update (version %d): the Dissidia 1 disc '
                       'image is needed again (pick it when the setup asks, or in Change extras)' % (have, man.get('version', 1)))
@@ -726,6 +732,7 @@ def main(argv):
         if argv[0] == 'install':
             ap.add_argument('--work', required=True, help='the installed game folder (disc0/, mods/)')
             ap.add_argument('--near', default='', help='with --if-outdated: a disc image or folder to look next to for the Dissidia 1 disc when the install does not know it')
+            ap.add_argument('--check', action='store_true', help='with --if-outdated: only print NEED_DISC / UPDATE_READY, change nothing')
             ap.add_argument('--if-outdated', action='store_true', help='only when the installed mod is older than the shipped patches (app updates)')
             cmd_install(ap.parse_args(argv[1:]))
         else:

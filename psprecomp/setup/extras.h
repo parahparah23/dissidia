@@ -104,6 +104,10 @@ void plan_update_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Op
 // (the setup then asks for it: Screen::DiscNeeded).
 std::string migrate_included_mods(const Layout& l, const std::string& workdir, const std::string& near_disc);
 
+// The installed extras that have an update in this release which cannot run by itself: their disc image is needed again (the Android
+// app: a picked disc is only a descriptor, nothing to find later). Runs each update step with --check (changes nothing). Keys, in order.
+std::vector<std::string> extras_needing_update_disc(const Layout& l, const std::string& workdir, bool android);
+
 // The extras that still need their disc picked before `now` can be applied (prev as above): their keys, in order.
 std::vector<std::string> extras_needing_disc(const Layout& l, bool android, const Options& now, const Options* prev);
 

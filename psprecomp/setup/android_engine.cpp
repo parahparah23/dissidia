@@ -223,6 +223,8 @@ JNI(jobjectArray, extrasNeedingDisc)(JNIEnv* e, jclass, jstring jopts, jstring j
 
 // Is the picked file the right disc for this extra (setup/extras.cpp ExtraDisc::check: the Dissidia 1 / undub checks)? "" = yes, else
 // what is wrong with it. The path may be "fd:N"; the descriptor's offset is not moved.
+// The extras whose update needs their disc picked again (Bartz's Dissidia 1 moves after an app update): keys; blocking (worker thread).
+JNI(jobjectArray, extrasNeedingUpdateDisc)(JNIEnv* e, jclass, jstring jwork) { return to_array(e, setup::extras_needing_update_disc(g_layout, str(e, jwork), true)); }
 JNI(jstring, discProblem)(JNIEnv* e, jclass, jstring key, jstring path) { return jstr(e, setup::extra_disc_problem(str(e, key), str(e, path))); }
 
 // Looks for the extra's disc in the folder of the first image (a real path): "" = none, ask the player.

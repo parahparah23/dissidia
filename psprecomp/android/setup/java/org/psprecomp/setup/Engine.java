@@ -51,6 +51,8 @@ final class Engine {
     static native String[] explainFailure(String step, String stage, String error, String tail, String workdir, int code, boolean cancelled);
     // the disc an extra needs, looked for in the folder of the first image (a real path): "" = none
     static native String findExtraDisc(String key, String nearFile);
+    /** The installed extras whose update in this release needs their disc picked again (keys); blocking, call from a worker thread. */
+    static native String[] extrasNeedingUpdateDisc(String workdir);
     // Report an issue (the game's psp_report.cpp): files = rel, path, rel, path ...; facts = key, value ...
     static native String[] reportPreview(String version, String spaceDir, String[] files, String[] facts);
     static native String reportBuild(String version, String spaceDir, String[] files, String[] facts, String title, String desc, String outZip);
