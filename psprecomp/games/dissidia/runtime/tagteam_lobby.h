@@ -14,7 +14,8 @@ struct LobbyRow {
 int dissidia_tagteam_lobby_roster(LobbyRow out[16]);
 void dissidia_tagteam_set_my_job(int job, int tag_job);
 bool dissidia_tagteam_ffaroster_on();   // #231 FFAROSTER: online FFA picks are our own (tagteam.cpp ffaroster_on)
-void dissidia_tagteam_ffa_pick(bool tag, int ch);   // FFAROSTER: this player's Player Select result for his main / tag-in (ch <= 0: taken back)   // this player's jobs (main row, tag-in row), sent in his beacon
+void dissidia_tagteam_ffa_pick(bool tag, int ch);
+bool dissidia_tagteam_ffao_picking();   // FFAROSTER: this machine's Player Select is open for an FFA pick (tagteam_menu.cpp)   // FFAROSTER: this player's Player Select result for his main / tag-in (ch <= 0: taken back)   // this player's jobs (main row, tag-in row), sent in his beacon
 void dissidia_tagteam_set_my_ready(bool on);
 void dissidia_tagteam_set_cpu_jobs(const uint8_t j[4]);   // the host's random jobs of the CPU teams
 void dissidia_tagteam_get_cpu_jobs(uint8_t out[4]);

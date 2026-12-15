@@ -94,4 +94,7 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
   - roster2: layout right on all 3 copies (same columns, mains first, NETSYNC 0), group_picks PASS, but C's first MAIN Player Select was closed: the host relays
     each member's row posts inside type 0x16 (ids 0x61 / 0x62 / 0x160 from FUN_08AB4B4C / 51F4 / 508C), and everybody picks on row 4, so A's "row 4 = char 30"
     closed C's open dialog on row 4. Those three are muted too while the FFA screen is up.
-  - roster3 (full pick set + FFAROSTER_OLD) running.
+  - roster3: 6 of 7 PASS (stage_row, group_picks, dup_pick, ttdrv_roster, own_tagin, onlook); concurrent_picks: C's first MAIN Player Select still closed, in
+    the very frame the layout first wrote A's main into party 0 row 0 on C: retail closes an open Player Select when its party column changes. The layout now
+    waits while this machine's own Player Select is open (`dissidia_tagteam_ffao_picking`, capped at 60 s) and lands right after.
+  - roster4 (full pick set + FFAROSTER_OLD) running.
