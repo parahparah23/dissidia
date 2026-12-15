@@ -311,3 +311,12 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
     went back to the players screen, and the second match started. NETSYNC 0.
   - Open: the result rows hold only the stage's four fighters, not the rotated seats (rows are keyed by fid); the fallen player goes to
     the end of the line (user rule) is not done; the host's stage-size UI; human waiting seats (more humans than the stage).
+- 15 Dec, Teams mode: the host lost the players' teams at the battle start.
+  - A player's team rides in his beacon next to his pick row (byte 18). He drops the row once the picks are done, so the battle's group
+    snapshot had no team, and the seats fell back to the default (`seat & 1`). In a 3-player run, C (team A) sat on seat 1 and played
+    for team B.
+  - Fix: the host remembers each player's last team seen in his beacon, by MAC, and uses it when the beacon has none. A log line per seat
+    says where the team came from. Opt-out `PSPRECOMP_TAGTEAM_TEAMSEEN_OLD=1`.
+  - Check `mp_rotate_teams` now also asserts that no player seat got the default team. It now requires seat 4 to rotate in (seat 5 only
+    while its team still fights). PASS; FAIL with `TEAMSEEN_OLD` (4 seats on the default).
+  - mp_menus `--round-secs`: the rotation check gives a round 900 s.

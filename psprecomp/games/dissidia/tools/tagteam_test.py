@@ -1058,7 +1058,8 @@ def check_mp_rotate_teams(a, out):
     """15 Dec (#232 phase 3 step 1, rotation): a Teams battle of 3 humans + 3 CPU rows (teams A B A | B A B) on a stage of 4 (host test aid
     PSPRECOMP_TAGTEAM_TEST_STAGECAP=4): four fighters start (one extra a side), seats 4 and 5 wait; when a fighter of a team falls, its team's waiting
     seat comes in ("[ROTATE] ... waiting seat 4/5 ... comes in"), the same on every copy; the last team standing wins, every copy goes back to the
-    players screen, NETSYNC 0. PSPRECOMP_TAGTEAM_ROTATE_OLD=1 (--env) fails it (six fighters start, nobody rotates)."""
+    players screen, NETSYNC 0; the host has every player's own team (PSPRECOMP_TAGTEAM_TEAMSEEN_OLD=1 fails that: the pick row and the team are gone from
+    the beacon at the battle's start, so the seats fell back to the default). PSPRECOMP_TAGTEAM_ROTATE_OLD=1 (--env) fails it (six fighters start, nobody rotates)."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -1079,7 +1080,11 @@ def check_mp_rotate_teams(a, out):
         for sd in rot:
             if sd in b1: break
             b1.append(sd)
-        v.check(sorted(b1) == ['4', '5'], 'copy %s: waiting seats 4 and 5 rotated in (%s)' % (side, ','.join(b1) or 'none'))
+        v.check('4' in b1 and set(b1) <= {'4', '5'}, 'copy %s: waiting seats rotated in (%s; seat 5 only when its team still fights)' % (side, ','.join(b1) or 'none'))
+        if side == 'A':   # (15 Dec: the players' teams come from their beacons, the last one seen when the pick row is gone; never the seat default)
+            st = [l for l in lines if re.search(r'\[TEAMS\] Teams mode: seat \d+ \((me|player)\)', l)]
+            dflt = [l.strip() for l in st if l.rstrip().endswith('(default)')]
+            v.check(len(st) >= 3 and not dflt, "the host has every player's own team (%d seat line(s), %d default%s)" % (len(st), len(dflt), (': ' + dflt[0][-60:]) if dflt else ''))
         if first is None: first = b1
         else: v.check(b1 == first, 'copy %s: the same rotation order as copy A' % side)
         drop = [l for l in lines if 'a second partner was queued' in l]

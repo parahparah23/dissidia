@@ -341,6 +341,12 @@ bool dissidia_tagteam_lobby_get(uint8_t out[10]);   // (defined below, global)
 bool dissidia_tagteam_ownteams_on();   // below (15 Dec)
 bool dissidia_tagteam_teamplay_seat_teams(int nseat, int* out);   // below (15 Dec, the Teams mode: the seats' teams)
 int dissidia_tagteam_lobby_size();   // below: the lobby's size byte (the Free-for-all's team count 3 / 4)
+// 15 Dec (Teams mode): each player's last team seen in his beacon, by MAC. The team rides beside his pick row (byte 18), which he drops once the picks are
+// done, so the battle's snapshot of the group may have no team: the host's seats' teams fall back to the last one seen. PSPRECOMP_TAGTEAM_TEAMSEEN_OLD=1: off.
+#include <array>
+std::map<std::array<uint8_t, 6>, uint8_t>& team_seen() { static std::map<std::array<uint8_t, 6>, uint8_t> m; return m; }
+void team_seen_note(const uint8_t* mac, uint8_t t) { std::array<uint8_t, 6> k; std::memcpy(k.data(), mac, 6); team_seen()[k] = t; }
+uint8_t team_seen_get(const uint8_t* mac) { if (std::getenv("PSPRECOMP_TAGTEAM_TEAMSEEN_OLD")) return 0xFF; std::array<uint8_t, 6> k; std::memcpy(k.data(), mac, 6); const auto it = team_seen().find(k); return it == team_seen().end() ? 0xFF : it->second; }
 bool dissidia_tagteam_lobby_is_ffa();   // below: the room's lobby (the host's, or the beacon's) says Free-for-all, online free-for-all flow on
 namespace {
 std::vector<NetPlayer> g_snap;   // the group as it was when this battle was set up (every spawn decision of the battle uses it)
@@ -478,7 +484,7 @@ std::vector<NetPlayer> group_players() {
     std::vector<NetPlayer> v; NetPlayer me = g_me; me.local = true; psp_adhoc_local_mac(me.mac); v.push_back(me);
     uint8_t d[16][48]; int lens[16] = {}; uint8_t macs[16][6] = {};
     const int n = psp_adhoc_group_game_data(d, lens, 16, macs);
-    for (int i = 0; i < n && i < 16; i++) { NetPlayer p; if (parse_player(d[i], lens[i], p)) { std::memcpy(p.mac, macs[i], 6); v.push_back(p); } }
+    for (int i = 0; i < n && i < 16; i++) { NetPlayer p; if (parse_player(d[i], lens[i], p)) { std::memcpy(p.mac, macs[i], 6); if (p.team != 0xFF) team_seen_note(p.mac, p.team); v.push_back(p); } }
     return v;
 }
 // The adjusted level of a character on THIS machine (Customization > Adjust Level), 0 = none. Found 7 Dec by driving the Adjust Level screen headless on a copy of the Deck's save and
@@ -19048,7 +19054,8 @@ bool dissidia_tagteam_teamplay_seat_teams(int nseat, int* out) {
     if (!dissidia_tagteam_lobby_teamplay()) return false;
     std::vector<NetPlayer> tmp; const auto ps = players_sorted(snap_or_live(tmp)); const int h = static_cast<int>(ps.size());
     for (int sidx = 0; sidx < nseat; sidx++) {
-        if (sidx < h) { const NetPlayer& p = *ps[static_cast<size_t>(sidx)]; const uint8_t t = p.local ? g_me.team : p.team; out[sidx] = t < 4 ? t : (sidx & 1); }
+        if (sidx < h) { const NetPlayer& p = *ps[static_cast<size_t>(sidx)]; uint8_t t = p.local ? g_me.team : p.team; const bool seen = t >= 4 && !p.local && team_seen_get(p.mac) < 4; if (seen) t = team_seen_get(p.mac); out[sidx] = t < 4 ? t : (sidx & 1);
+            std::fprintf(stderr, "[TEAMS] Teams mode: seat %d (%s) team %c (%s)\n", sidx, p.local ? "me" : "player", 'A' + out[sidx], t >= 4 ? "default" : seen ? "last seen in his beacon" : "his beacon"); }
         else out[sidx] = dissidia_tagteam_cpu_row_team(sidx - h);
     }
     return true;
