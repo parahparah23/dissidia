@@ -416,6 +416,26 @@ int main() {
             Options none;
             CHECK(plan_update(l, "/w", none, uu).size() == 2);              // on or not: an older install is migrated whatever the options say
         }
+        {   // every included mod (an extra whose tool has an `install` step: it builds a mod folder) must also update itself: update_steps
+            // runs `<tool> install --work W --if-outdated ...` (docs/installer.md "Included mods"), else an app update leaves it behind
+            for (const Extra& x : extras()) {
+                if (!x.steps || !x.parent.empty()) continue;
+                Options on; on.set(x.key, "1");
+                if (!x.disc.key.empty()) on.set(x.disc.key, "/disc.iso");
+                std::vector<Step> st;
+                x.steps(ExtraCtx{l, "/w", false}, on, st);
+                bool mod = false;
+                for (const Step& s1 : st) if (s1.argv.size() > 2 && s1.argv[2] == "install") mod = true;
+                if (!mod) continue;
+                CHECK(x.update_steps != nullptr);
+                if (!x.update_steps) { std::fprintf(stderr, "included mod without update_steps: %s\n", x.key.c_str()); continue; }
+                std::vector<Step> us;
+                x.update_steps(ExtraCtx{l, "/w", false}, on, us);
+                bool gated = false;
+                for (const Step& s1 : us) gated = gated || (s1.optional && std::find(s1.argv.begin(), s1.argv.end(), "--if-outdated") != s1.argv.end());
+                CHECK(gated);
+            }
+        }
         e.set("d1_iso", "");
         CHECK(plan_extras(l, "/w", prev, e).empty());                     // no disc picked: nothing
         CHECK(extras_needing_disc(l, false, e, &prev) == std::vector<std::string>{"d1_moves"});   // the wizard asks for it

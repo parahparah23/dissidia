@@ -841,7 +841,7 @@ public class SetupActivity extends Activity {
                     if (disc == null) continue;
                     extraUpd = true;
                     p.card(new Card(this, Card.ACTION, iconOf(x.optString("icon")), "Update " + x.optString("title"),
-                            "This version has an update for it: pick your " + disc.optString("eyebrow") + " again to apply it. No rebuild."))
+                            "This version has an update for it: pick your " + disc.optString("title") + " again to apply it. No rebuild."))
                             .style(Card.STYLE_PRIMARY).pulse().onClick(v -> beginExtraUpdate(k));
                 }
             }

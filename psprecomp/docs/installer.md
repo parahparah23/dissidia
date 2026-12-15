@@ -204,6 +204,30 @@ storage (streaks, sprites from other screens, text swapped). On ES the ring now 
 (found by bisecting: legacy renderer fine, `PSPRECOMP_GE_SYNC=1` fine, a ring that never wraps fine). (3) speed: `glBufferSubData` into the ring cost ~0.5 ms per call on Adreno (battle: upload 62 of 77 ms per frame, 11 fps); ES now defaults to the unsynchronised mapping (`PSPRECOMP_GE_RING=map`): the RP6 holds 30 fps at 4x render scale, 60 fps in the 120 fps mode at 4x (user, 2026-11-10). `<work folder>/env.txt` (KEY=VALUE lines) sets `PSPRECOMP_*` flags on Android.
 `android/redeploy.sh <adb serial>` rebuilds the library + APK on the build machine and reinstalls.
 
+## Included mods (how they update)
+
+An included mod is one the installer builds from patches shipped in the release plus the player's own files (today: Bartz's
+Dissidia 1 moves, `tools/d1_moves.py`, extra `d1_moves`). The release cannot ship its result, so every app update that changes the
+mod has to rebuild it on the player's machine. Every included mod follows the same contract (`games/dissidia/tools/included_mod.py`):
+
+- **Version.** The tool has a version, bumped with every change to the mod's files. Its install writes `installed_version` and,
+  when the source is a real path, `source_disc` into `<mods>/<folder>/mod.json` (`included_mod.mod_json_fields`).
+- **`<tool> install --work W --if-outdated [--near FILE] [--check]`** is the extra's `Extra::update_steps` (`setup/extras.cpp`).
+  `included_mod.update_gate` does the deciding part. Not installed, or up to date: nothing happens. Otherwise the source disc is the
+  recorded one, or one found next to or two folders under `--near` (the player's Dissidia 012 image). With none it prints
+  `NEED_DISC <extra key> have=N latest=M` and exits 1. `--check` only prints `NEED_DISC` / `UPDATE_READY` and changes nothing.
+- **Where it runs.** Desktop: after every app update (an optional step of `plan_update`) and before every launch through the app
+  (`migrate_included_mods`). Android: a picked disc is only a descriptor (`fd:N`), so nothing can find it again. The start page runs
+  every update step with `--check` (`extras_needing_update_disc`, JNI `Engine.extrasNeedingUpdateDisc`).
+- **Asking for the disc.** A `NEED_DISC` line opens the desktop's **Mod update** page (`Screen::DiscNeeded`: Choose the disc / Not now),
+  or shows an **Update <extra>** card on the Android start page. Both run that extra's own install with the picked disc (Change
+  extras, no rebuild). The page and card texts come from the extra's entry, so a new included mod needs no UI code.
+- **A new included mod** sets `update_steps` on its `Extra` and calls `included_mod.update_gate` from its `install --if-outdated`.
+  `setup/tests/test_install.cpp` fails for any extra whose tool has an `install` step but no gated (`--if-outdated`, optional) update step.
+
+Not included mods: the HD texture pack updates itself in the game (`hashes.txt`, one texture at a time); the Japanese voices are
+extracted data with no version.
+
 ## Verification of milestone 1
 
 The dev build (`pipeline.sh`) still produces the same `build/psprecomp_runtime` (it now links `psprecomp_core` + the generated
