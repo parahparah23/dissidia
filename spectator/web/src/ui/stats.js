@@ -8,7 +8,7 @@ const KEY = 'dissidia-admin-key';
 const getKey = () => { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } };
 const ms = (v) => (v == null ? '-' : v >= 1000 ? (v / 1000).toFixed(1) + ' s' : v + ' ms');
 const LOADS = [['page_shown', 'Page shown (all visits)'], ['page_shown_downloaded', 'Page shown, files downloaded'], ['page_shown_cached', 'Page shown, files from cache'],
-  ['first_byte', 'First byte'], ['disc_restored', 'Saved disc ready'], ['figure_3d', '3D figure drawn']];
+  ['first_byte', 'First byte'], ['dns', '  of it: name lookup (DNS)'], ['connect', '  of it: connecting'], ['tls', '  of it: TLS'], ['server_wait', '  of it: server answer'], ['disc_restored', 'Saved disc ready'], ['figure_3d', '3D figure drawn']];
 
 function table(head, rows, wide) {
   return h('div', { class: 'plate' + (wide ? '' : ' narrow'), style: { margin: '0 auto 18px', maxWidth: wide ? '820px' : null } }, h('div', { class: 'plate-in' }, h('table', { class: 'data' },
