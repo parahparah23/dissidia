@@ -543,24 +543,41 @@ def dlc_pending(mods, man):
 
 
 def find_d1_disc(near):
-    """The Dissidia 1 (USA) image next to `near` (a disc image or folder the player picked earlier, e.g. their Dissidia 012 image), or ''."""
+    """The Dissidia 1 (USA) image next to `near` (a disc image or folder the player picked earlier, e.g. their Dissidia 012 image), or
+    in a folder below it (two levels: ROMs/PSP/Dissidia Final Fantasy (USA)/<image>.iso is a common layout), or ''."""
     if not near:
         return ''
     d = near if os.path.isdir(near) else os.path.dirname(near)
     if not d or not os.path.isdir(d):
         return ''
-    try:
-        names = sorted(n for n in os.listdir(d) if n.lower().endswith('.iso'))[:40]
-    except OSError:
-        return ''
-    for n in names:
-        p = os.path.join(d, n)
+    cands, dirs = [], [(d, 0)]
+    while dirs and len(cands) < 200:       # breadth first: the images in the folder itself are tried before those in its subfolders
+        cur, depth = dirs.pop(0)
+        try:
+            ents = sorted(os.scandir(cur), key=lambda e: e.name.lower())
+        except OSError:
+            continue
+        for e in ents:
+            try:
+                if e.is_file() and e.name.lower().endswith('.iso'):
+                    cands.append(e.path)
+                elif depth < 2 and e.is_dir(follow_symlinks=False) and not e.name.startswith('.'):
+                    dirs.append((e.path, depth + 1))
+            except OSError:
+                continue
+    for p in cands[:200]:
         try:
             if os.path.getsize(p) > 32768 and IsoPackage(p).disc_id()[0] == D1_DISC_ID:
                 return p
-        except (OSError, SystemExit, struct.error, KeyError):
+        except (OSError, SystemExit, struct.error, KeyError, ValueError):
             continue
     return ''
+
+
+def need_disc(have, latest, why):
+    """The update cannot run without the disc: one line the setup reads (NEED_DISC d1_moves ...) to ask the player for it, then the reason."""
+    print('NEED_DISC d1_moves have=%d latest=%d' % (have, latest), flush=True)
+    raise SystemExit(why)
 
 
 def cmd_install(a):
@@ -590,11 +607,11 @@ def cmd_install(a):
         if not a.d1 or not os.path.exists(a.d1):       # an older install never recorded its disc (or it moved): look next to the 012 one
             a.d1 = find_d1_disc(getattr(a, 'near', '')) or a.d1
         if not a.d1:
-            raise SystemExit('Bartz\'s Dissidia 1 moves (version %d) have an update (version %d): run the setup\'s Change extras and pick the '
-                             'Dissidia 1 disc image again' % (have, man.get('version', 1)))
+            need_disc(have, man.get('version', 1), 'Bartz\'s Dissidia 1 moves (version %d) have an update (version %d): the Dissidia 1 disc '
+                      'image is needed again (pick it when the setup asks, or in Change extras)' % (have, man.get('version', 1)))
         if not os.path.exists(a.d1) and not a.d1.startswith('fd:'):
-            raise SystemExit('Bartz\'s Dissidia 1 moves (version %d) have an update (version %d), but the Dissidia 1 disc image %s is not '
-                             'there any more: run the setup\'s Change extras and pick it again' % (have, man.get('version', 1), a.d1))
+            need_disc(have, man.get('version', 1), 'Bartz\'s Dissidia 1 moves (version %d) have an update (version %d), but the Dissidia 1 '
+                      'disc image %s is not there any more: pick it again when the setup asks, or in Change extras' % (have, man.get('version', 1), a.d1))
         print('updating Bartz\'s Dissidia 1 moves from version %d to %d%s' % (have, man.get('version', 1),
               ' (and the DLC outfit)' if have >= man.get('version', 1) else ''), flush=True)
     d12 = pe.Package(discdir.disc_dir(a.work))

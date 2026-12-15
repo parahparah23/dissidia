@@ -100,6 +100,8 @@ void plan_update_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Op
 // Runs those steps now, one after the other, before the game starts (every launch: an older install of an included mod, also one made by
 // a release from before versions, is migrated by itself; the tools do nothing when nothing is outdated). Returns the notes the tools
 // printed that need the player's attention ("" = none).
+// A line "NEED_DISC <extra key> ..." among them means that extra has an update but its disc image was not found
+// (the setup then asks for it: Screen::DiscNeeded).
 std::string migrate_included_mods(const Layout& l, const std::string& workdir, const std::string& near_disc);
 
 // The extras that still need their disc picked before `now` can be applied (prev as above): their keys, in order.

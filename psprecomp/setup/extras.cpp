@@ -357,10 +357,10 @@ std::string migrate_included_mods(const Layout& l, const std::string& workdir, c
         if (!pr.start(st.argv, st.env, "")) continue;
         std::string line;
         while (pr.busy()) {
-            while (pr.read_line(line)) if (line.compare(0, 5, "NOTE:") == 0 || line.find("have an update") != std::string::npos) notes += line + "\n";
+            while (pr.read_line(line)) if (line.compare(0, 5, "NOTE:") == 0 || line.compare(0, 10, "NEED_DISC ") == 0 || line.find("have an update") != std::string::npos) notes += line + "\n";
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
-        while (pr.read_line(line)) if (line.compare(0, 5, "NOTE:") == 0 || line.find("have an update") != std::string::npos) notes += line + "\n";
+        while (pr.read_line(line)) if (line.compare(0, 5, "NOTE:") == 0 || line.compare(0, 10, "NEED_DISC ") == 0 || line.find("have an update") != std::string::npos) notes += line + "\n";
     }
     return notes;
 }

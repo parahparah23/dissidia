@@ -228,7 +228,7 @@ struct Browser {
 };
 
 // -------------------------------------------------------------------------------------------------------------- app
-enum class Screen { Welcome, PickInfo, PickIso, PickUndub, Waiting, InstallDir, BrowseDir, TypePath, Options, Build, Done, Failed, Checking, UpdateAvail, Message, Report, ReportText, Interrupted, ResetConfirm, UninstallConfirm };
+enum class Screen { Welcome, PickInfo, PickIso, PickUndub, Waiting, InstallDir, BrowseDir, TypePath, Options, Build, Done, Failed, Checking, UpdateAvail, Message, Report, ReportText, Interrupted, ResetConfirm, UninstallConfirm, DiscNeeded };
 // What a file/folder pick is for.
 enum class Pick { Iso, Disc, Dir };   // Disc: the second disc image of an extra (pick_extra; setup/extras.cpp)
 
@@ -308,6 +308,10 @@ struct App {
     std::string pick_extra;   // Pick::Disc: the key of the extra whose disc is picked
     const setup::Extra* picked_extra() const { return setup::find_extra(pick_extra); }
     Screen before_pick = Screen::Welcome;
+    // An included mod with an update whose disc image could not be found (d1_moves.py: NEED_DISC): the DiscNeeded page asks for it,
+    // the pick then re-runs that extra's install with the new disc. disc_note: why the page opened (shown on it).
+    bool disc_refresh = false, disc_skip = false, update_needs_disc = false, play_after_msg = false;
+    std::string disc_note;
 
     // Every page is drawn by the game's Settings screen renderer. The extras' rows come from the shared list (setup/extras.cpp, also the
     // Android app's), then the desktop's own options.
@@ -598,6 +602,18 @@ struct App {
                       row("Cancel", "Go back without changing anything.")};
             break;
         }
+        case Screen::DiscNeeded: {
+            p.title = "BARTZ UPDATE";
+            p.tab = "Disc needed";
+            const std::string why = disc_note.empty() ? std::string("Bartz's Dissidia 1 moves have an update in this release.") : disc_note;
+            p.rows = {row("Dissidia 1 disc not found", why + " The update is made from your own Dissidia 1 (2008) disc image, and it was not found "
+                                                         "where the moves were installed from, nor in or under the folder of your Dissidia 012 disc."),
+                      row("Choose the Dissidia 1 disc", "Pick your Dissidia Final Fantasy (USA) .iso. The moves are rebuilt from it (about a minute) and "
+                                                        "its place is remembered for the next updates."),
+                      row(launch_mode ? "Not now: play" : "Not now", "Keeps the older moves. Online, players with the newer version may not receive "
+                                                                      "them from you. You are asked again next time.")};
+            break;
+        }
         case Screen::Message:
             p.title = msg_title;
             p.tab = "Info";
@@ -851,6 +867,7 @@ struct App {
         while (proc.read_line(line)) {
             std::fprintf(stderr, "%s\n", line.c_str());
             log_line(line);
+            if (line.compare(0, 19, "NEED_DISC d1_moves ") == 0) update_needs_disc = true;
             setup::feed_line(prog, plan, line, now_ms());
             dirty = true;
         }
@@ -862,7 +879,9 @@ struct App {
             if (code != 0 || !prog.error.empty()) {
                 if (opt_step) {   // e.g. no Steam installed: told at the end, the install itself is fine
                     std::string why = prog.error.empty() ? prog.last_line : prog.error;
-                    step_note = "Not added to Steam" + (why.empty() ? std::string(".") : ": " + why);
+                    const std::string lbl = plan[(size_t)prog.step].label;
+                    step_note = lbl.find("Steam") != std::string::npos ? "Not added to Steam" + (why.empty() ? std::string(".") : ": " + why)
+                                                                       : lbl + ": not done" + (why.empty() ? std::string(".") : ": " + why);
                     log_line("optional step failed: " + step_note);
                     prog.error.clear();
                 } else {
@@ -901,11 +920,22 @@ struct App {
                     if (!step_note.empty()) shortcut_note += ". " + step_note;
                     if (!auto_disc_note.empty()) shortcut_note += ". " + auto_disc_note;
                 }
-                if (extras_run) {
+                if (extras_run && disc_refresh) {   // the moves rebuilt from the disc picked on the DiscNeeded page
+                    disc_refresh = false;
+                    extras_mode = false;
+                    msg_title = "BARTZ UPDATED";
+                    msg_text = "Bartz's Dissidia 1 moves are up to date.";
+                    play_after_msg = launch_mode;
+                    go(Screen::Message);
+                } else if (extras_run) {
                     extras_mode = false;
                     msg_title = "DONE";
                     msg_text = (step_note.empty() ? std::string("The extras are in place.") : step_note);
                     go(Screen::Message);
+                } else if (updating && update_needs_disc) {   // the app is updated, the moves could not be: ask for the disc now
+                    update_needs_disc = false;
+                    disc_note = "The app is updated, but Bartz's Dissidia 1 moves could not be updated with it.";
+                    go(Screen::DiscNeeded, 1);
                 } else go(Screen::Done);
             }
             dirty = true;
@@ -979,8 +1009,17 @@ struct App {
         std::string err;
         {   // an older install of an included mod (Bartz's Dissidia 1 moves ...) is brought up to date before every start
             const std::string wd = state.workdir.empty() ? workdir : state.workdir;
-            const std::string notes = setup::migrate_included_mods(layout, wd, state.iso);
-            if (!notes.empty()) std::fprintf(stderr, "%s", notes.c_str());
+            if (!disc_skip) {
+                const std::string notes = setup::migrate_included_mods(layout, wd, state.iso);
+                if (!notes.empty()) std::fprintf(stderr, "%s", notes.c_str());
+                if (notes.find("NEED_DISC d1_moves ") != std::string::npos) {   // an update that needs the Dissidia 1 disc again: ask, do not start silently
+                    if (logf == nullptr) log_open(wd);
+                    log_line(notes);
+                    disc_note.clear();
+                    go(Screen::DiscNeeded, 1);
+                    return;
+                }
+            }
         }
         if (!setup::launch_game(state.workdir.empty() ? workdir : state.workdir, &err)) {
             fail(err);
@@ -1061,6 +1100,7 @@ struct App {
                 return;
             }
             if (e) opt.set(e->disc.key, path);
+            if (disc_refresh) { start_disc_refresh(path); return; }
             go_options();
             start_install_or_ask();
         } else {
@@ -1113,6 +1153,28 @@ struct App {
         (void)what;
         return false;
 #endif
+    }
+
+    // DiscNeeded: "Not now". The game starts with the older moves (launch), or the finished update's page comes next.
+    void skip_disc() {
+        disc_refresh = false;
+        disc_skip = true;   // not asked again in this run
+        if (launch_mode) play(); else go(updating ? Screen::Done : Screen::Welcome);
+    }
+
+    // The Dissidia 1 disc picked on the DiscNeeded page: the extra's own install step with it (no rebuild; the path is recorded in
+    // mods/bartz-dff/mod.json, so the next updates find it by themselves).
+    void start_disc_refresh(const std::string& path) {
+        workdir = state.workdir;
+        setup::Options prev = state.options;
+        prev.clear_discs(); prev.import_saves.clear(); prev.import_dlc.clear(); prev.steam = false; prev.android = false;
+        setup::Options o = prev;
+        o.set("d1_moves", "1");
+        o.set("d1_iso", path);
+        extras_mode = true;
+        plan = setup::plan_extras(layout, workdir, prev, o);
+        if (plan.empty()) { disc_refresh = false; extras_mode = false; go(Screen::Welcome); return; }
+        start_plan(false, false, false, true);
     }
 
     void begin_steam() {   // only the Steam shortcut, for the installed game
@@ -1346,9 +1408,10 @@ struct App {
             break;
         case Screen::Message: {
             if (quit_after_msg) { quit = true; break; }
+            if (play_after_msg) { play_after_msg = false; play(); break; }
             const Screen back = msg_back;
             msg_back = Screen::Welcome;
-            if (back == Screen::PickInfo) begin_pick(msg_pick, Screen::Options); else go(back);
+            if (back == Screen::PickInfo) begin_pick(msg_pick, disc_refresh ? Screen::DiscNeeded : Screen::Options); else go(back);
             break;
         }
         case Screen::Done:
@@ -1379,6 +1442,10 @@ struct App {
         }
         case Screen::Interrupted:
             if (sel == 0) begin_report(Screen::Welcome); else go(Screen::Welcome);
+            break;
+        case Screen::DiscNeeded:
+            if (sel == 1) { disc_refresh = true; pick_extra = "d1_moves"; opt = state.options; opt.clear_discs(); begin_pick(Pick::Disc, Screen::DiscNeeded); }
+            else if (sel == 2) skip_disc();
             break;
         case Screen::Report:
             if (sel == 0) {
@@ -1425,13 +1492,17 @@ struct App {
         case Screen::Failed:
         case Screen::Message: {
             if (quit_after_msg) { quit = true; break; }
+            if (play_after_msg) { play_after_msg = false; play(); break; }
             const Screen back = msg_back;
             msg_back = Screen::Welcome;
-            if (back == Screen::PickInfo) begin_pick(msg_pick, Screen::Options); else go(back);
+            if (back == Screen::PickInfo) begin_pick(msg_pick, disc_refresh ? Screen::DiscNeeded : Screen::Options); else go(back);
             break;
         }
         case Screen::UpdateAvail:
             if (launch_mode) play(); else go(Screen::Welcome);
+            break;
+        case Screen::DiscNeeded:
+            skip_disc();
             break;
         case Screen::Report:
             if (!rep_working) go(rep_back);
@@ -2114,6 +2185,7 @@ int main(int argc, char** argv) {
         app.pick = Pick::Iso; app.go(Screen::PickInfo, 0); shot("2c_pick_info");
         app.pick = Pick::Disc; app.pick_extra = "jp_audio"; app.go(Screen::PickInfo, 0); shot("2d_pick_info_undub");
         app.pick_extra = "d1_moves"; app.go(Screen::PickInfo, 0); shot("2e_pick_info_d1");
+        app.go(Screen::DiscNeeded, 1); shot("2g_disc_needed");
         app.msg_title = "WRONG DISC";   // a refused pick (setup::d1_disc_problem's words for a Dissidia 012 image)
         app.msg_text = "This is Dissidia 012, DISSIDIA duodecim FINAL FANTASY (ULUS10566). The moves come from the first game: pick your "
                        "Dissidia Final Fantasy (2008, USA, ULUS-10437) disc image instead.";
