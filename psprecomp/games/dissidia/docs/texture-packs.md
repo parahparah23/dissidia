@@ -191,10 +191,15 @@ mods folder, or in its shipped mod folder's `install/textures/`. The log lists e
 **Download Dissidia Recomp HD** (same page, only while that pack is not installed: neither `texpacks/recomp-hd` nor a pack named so)
 downloads and installs our pack from the game itself (`games/dissidia/runtime/texpack_download.cpp`, the game module's `PspTexPackHook::download`):
 the D012HD and dissidia-hd-textures zips from codeload.github.com are streamed to `<mods>/texpacks/.dl-*.zip` (`psp_download_to_file`, the HTTP
-client's body sink: about 1.3 GB, never in memory), built into `texpacks/recomp-hd` by `psp_texpacks_install_parts` (Niosa's pack folder without
+client's body sink: about 1.3 GB, never in memory), built into `texpacks/recomp-hd` by `psp_texpacks_install_parts` (the community pack's folder without
 its .psd / .svg / .lnk sources, plus the `textures/<id>.png` files flat: the same layout as `fetch_textures.py --pack ai`) and deleted. Progress
 (downloads 0-80 %, unpacking 80-100 %) and the result share the install status row. Needs a build with mbedTLS (HTTPS); about 3 GB free while it
 unpacks.
+The row appears only once the pinned community pack is confirmed unchanged (`download_check`: its textures.ini at `PACK_REF`, by sha256, on
+a thread when the page first opens); the log says `[TEXPACK] HD pack source check: ok` or why not, and `[SETTINGS] download row (...): shown | hidden`.
+`PSPRECOMP_TEST_TEXPACK_CHECK_URL=<url>` checks another URL instead (tests of the hidden case; the download itself never moves).
+`tools/test_fetch_textures.py` (run by the pull request check) fails when the pin differs between fetch_textures.py, setup/extras.cpp and
+this file.
 
 **Install a Texture Pack** (same page, always there) opens the system file picker (Android: the document picker, whose pick is copied to
 `<mods>/.picked-texpack` first; without a picker, e.g. Steam Deck game mode, the newest .zip / .7z / .rar in the mods folder) and installs the
