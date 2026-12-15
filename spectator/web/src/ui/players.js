@@ -151,10 +151,10 @@ export function playerPage(root, name) {
       h('div', { class: 'page-head', style: { marginTop: '14px' } }, h('div', null, h('div', { class: 'eyebrow' }, p.rank ? `Rank #${p.rank}` : 'Unranked'), h('h1', { class: 'pl-title' }, playerIcon(p.icon, 'picon big'), p.name), cardLine(p))),
       hero,
       h('div', { class: 'stat-grid' }, ...[['Rating', p.rank ? p.rating.score.toFixed(1) : '-'], ['Matches', p.matches], ['Wins', p.wins], ['Losses', p.losses ?? p.matches - p.wins], ['Win rate', winRate(p)]].map(([l, v]) => h('div', { class: 'plate' }, h('div', { class: 'plate-in stat' }, h('b', null, v), h('span', null, l))))),
-      h('h2', { style: { margin: '18px 0 8px' } }, 'Most played'),
+      h('h2', { class: 'sec-h narrow', style: { margin: '18px auto 8px' } }, 'Most played'),
       h('div', { class: 'plate narrow' }, h('div', { class: 'plate-in' }, h('table', { class: 'data' }, h('thead', null, h('tr', null, h('th', null, 'Character'), h('th', { style: { textAlign: 'right' } }, 'Matches'))),
         h('tbody', null, chars.slice(0, 6).map(([c, n]) => h('tr', null, h('td', null, faceIcon(+c, tc && tc.char === +c ? tc.costume : 1), charName(+c), seriesLogo(+c)), h('td', { class: 'num' }, fmtNum(n)))))))),
-      h('h2', { style: { margin: '22px 0 10px' } }, 'Recent battles'), h('div', { class: 'rows' }, (p.recent || []).map(matchRow)));
+      h('h2', { class: 'sec-h', style: { margin: '22px auto 10px' } }, 'Recent battles'), h('div', { class: 'rows' }, (p.recent || []).map(matchRow)));
     drawHero(p); bg.set(favourites(p));
   }).catch((e) => body.replaceChildren(emptyState('Player not found', e.message)));
   return () => { alive = false; offIso(); if (pod) pod.dispose(); };

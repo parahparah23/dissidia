@@ -381,8 +381,10 @@ table.data .series { height: 24px; margin-left: 10px; }
 
 /* 9 Dec: rows no longer stretch across a 1200 px+ page (a wide blank gap between the name and the numbers); My matches fits a phone */
 .rows { max-width: 1040px; margin-inline: auto; }   /* 15 Dec: centred on wide pages (the lists sat against the left edge) */
-.plate.narrow { max-width: 640px; }
-.stat-grid { max-width: 820px; }
+.plate.narrow { max-width: 640px; margin-inline: auto; }
+.stat-grid { max-width: 820px; margin-inline: auto; }
+/* a section heading lines up with its centred block: .rows (1040) or a narrow plate (640) */
+.sec-h { max-width: 1040px; } .sec-h.narrow { max-width: 640px; }
 .me, .me > * { min-width: 0; }
 @media (max-width: 760px) {
   .me-row .plate-in { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 10px; }
