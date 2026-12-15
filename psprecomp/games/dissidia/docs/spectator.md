@@ -416,3 +416,21 @@ Anyone can type anything into them. The server keeps printable characters only (
 marks, byte limits) and stores them with parameterised SQL. The web app inserts them as text nodes only: never pass server data to `innerHTML` or the `html:` attribute of `h()`.
 HTML pages are sent with a `Content-Security-Policy` that blocks inline and foreign scripts (`PAGE_CSP`). Tests: `test_hostile_player_text`, the end of `spectator/web/tests/art.mjs`.
 There is no word filter: offensive but harmless text is shown as typed.
+
+## Only fights between players; Group Battle rooms of 3+ (15 Dec 2026)
+- **Group Battle owners.** In a Group Battle room of 3+ members each copy sent its own view of a fight: the opponent's owner was unknown
+  (`owner_pid`'s "the other player" fallback needs a room of two), so the site showed a CPU opponent and every copy hashed its own match id
+  (matches 62-65 of 11 Dec: one fight, four records; the watching members' copies even claimed a fighter). `spectate.cpp` `fight_macs()` now
+  reads the fighters the game handed its pad exchange when the fight started (`*(0x089D8364) + 0x10D8`, count `+852`, MAC `+76 + 84 * i`):
+  a fighter's copy lists only the OTHER fighter (count 1), a watcher's lists both in side order (count 2). Every copy then agrees on the
+  owners and the match id and the server merges the views (watchers' copies included). One `[SPECSITE] owners:` line per fight logs who drives
+  what. `PSPRECOMP_SPECTATE_FIGHTMAC_OLD=1` = old. Check: `mp_fast.py --mode plain --n 3` with a local `spectate_sink.py`: all three copies log
+  the same `match ... begins` id.
+- **Only player vs player.** A fight without players' fighters on two opposing teams (against CPUs, co-op against CPUs included) is not
+  sent (`[SPECSITE] fight not published`; `PSPRECOMP_SPECTATE_CPU_OLD=1` or the `PSPRECOMP_SPECTATE_OFFLINE` test aid keep sending). The server
+  neither lists nor stores one (`spectate_server.humans_opposed`; config `store_cpu_matches: true` = old), for older game builds.
+- **Watchers are not in the fight.** Ranking and the W/L stats leave out a member who drove no fighter (`ranking.py`: rating-record players
+  with no characters).
+- **Clean-up of stored data:** `psprecomp/tools/spectate_server/cleanup_views.py [--db PATH] [--apply]` (dry run by default) merges the views
+  of one fight (the two views whose RESULT ends on the same tick are the fighters) and deletes stored fights against CPUs.
+- **Site:** Group Battle matches name the room size and who watched (match page, history rows).

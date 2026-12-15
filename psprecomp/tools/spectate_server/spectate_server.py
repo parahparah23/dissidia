@@ -43,6 +43,13 @@ def now_m():
 # The page shows player-typed names and messages. It inserts them as text only; this is the second line: no inline or foreign script can run in it.
 PAGE_CSP = "script-src 'self' 'wasm-unsafe-eval' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
 
+
+def humans_opposed(info):
+    """15 Dec (user: only human games are recorded and ranked): True when players' fighters stand on at least two different teams. A fighter
+    counts as a player's when its owner is a pid of INFO.players (255 = CPU); a fight against CPUs, co-op against CPUs included, is False."""
+    pids = {p.get("pid") for p in info.get("players", [])}
+    return len({f.get("team") for f in info.get("fighters", []) if f.get("owner", 255) != 255 and f.get("owner") in pids}) >= 2
+
 class Bucket:
     __slots__ = ("rate", "burst", "t", "ts")
 
@@ -810,6 +817,9 @@ class Server:
         if lm.result is None:
             self.m["dropped_unfinished"] += 1
             log.info("match %s not stored: no result (disconnect / timeout / game closed)", lm.key); return
+        if not self.cfg.get("store_cpu_matches") and not humans_opposed(lm.info):
+            self.m["dropped_cpu"] = self.m.get("dropped_cpu", 0) + 1
+            log.info("match %s not stored: fewer than two players on opposing sides (a fight against CPUs)", lm.key); return
         contrib = [(k, p.slot) for k, p in lm.pubs.items() if not p.optout]
         if not contrib:
             self.m["optout_deleted"] += 1; self.m["dropped_short"] += 1; return        # everybody opted out: nothing is stored
@@ -921,15 +931,18 @@ class Server:
 
     def is_debug(self, lm): return any(k in self.debug_pubs for k in lm.pubs)
 
+    def shown(self, lm):   # a fight against CPUs (an older game build still sends them) is not listed: it is never stored either (finish)
+        return bool(self.cfg.get("store_cpu_matches")) or humans_opposed(lm.info)
+
     def live_headers(self, debug=False):
         t = now_m()
         return [W.header(lm.info, True, len(lm.viewers) + len(lm.cviewers), max(lm.last_tick, 0) / S.TICK_HZ, extra={"link": lm.link(self.links), "snap": lm.snap()}) for lm in
-                sorted(self.live.values(), key=lambda x: x.started, reverse=True) if lm.first_tick is not None and t - lm.last_tick_rx < 10 and self.is_debug(lm) == debug]
+                sorted(self.live.values(), key=lambda x: x.started, reverse=True) if lm.first_tick is not None and t - lm.last_tick_rx < 10 and self.is_debug(lm) == debug and self.shown(lm)]
 
     def listing(self, debug=False):
         t = now_m()
         return [lm.listing() for lm in sorted(self.live.values(), key=lambda x: x.started, reverse=True)
-                if lm.first_tick is not None and t - lm.last_tick_rx < 10 and self.is_debug(lm) == debug]
+                if lm.first_tick is not None and t - lm.last_tick_rx < 10 and self.is_debug(lm) == debug and self.shown(lm)]
 
     # ------------------------------------------------------------ http
     async def http(self, reader, writer):

@@ -65,7 +65,7 @@ export function matchRow(m) {
   const sides = sidesOf(m);
   const el = h('a', { class: 'plate link-plate hrow', href: `#/match/${encodeURIComponent(m.id)}` },
     h('div', { class: 'plate-in' },
-      h('div', { class: 'when' }, h('b', { style: { color: 'var(--gold-1)', fontFamily: 'var(--font-display)', letterSpacing: '.08em' } }, modeName(m.mode)), h('br'), fmtAgo(m.startedAt)),
+      h('div', { class: 'when' }, h('b', { style: { color: 'var(--gold-1)', fontFamily: 'var(--font-display)', letterSpacing: '.08em' } }, modeName(m.mode)), m.mode === 'group' && m.roomSize ? h('small', { class: 'room-n', title: m.watchers && m.watchers.length ? `Watching: ${m.watchers.join(', ')}` : '' }, ` · room of ${m.roomSize}`) : null, h('br'), fmtAgo(m.startedAt)),
       h('div', { class: 'when stage-cell' }, stageArt(m.stage), h('span', null, stageName(m.stage), h('br'), `${fmtClock(m.duration || 0)} ${m.result && m.result.reason === 'time' ? 'time up' : 'KO finish'}`)),
       h('div', { class: 'sides' }, sides.map((s) => h('span', { class: 'side' + (s.win ? ' win' : ''), style: { '--tc': teamColor(s.team) } },
         s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId), s.fs.length <= 3 ? seriesLogo(f.charId) : null), f.human ? h('small', { style: { color: 'var(--dim)' } }, ' ', ...playerBits(f)) : null]).flat()))),

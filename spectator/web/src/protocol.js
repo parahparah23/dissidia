@@ -121,6 +121,8 @@ export function fromWireMatch(w) {
     id: String(pick(w, 'id', 'match_id', 'm')), mode, stage: pick(w, 'stage', 'stage_id') | 0, startedAt, endedAt: pick(w, 'endedAt') || (startedAt && dur ? startedAt + dur * 1000 : 0),
     live: !!w.live, viewers: w.viewers | 0, rules, limit: rules.time || 0, fighters, teams, result: normResult(w.result, fighters), summary: w.summary || null,
     active: w.active || 1, duration: dur, fps: TICK_HZ, snap: w.snap || null, mySlot: w.my_slot, others: w.others, link: w.link || null,
+    // the room's members who drove no fighter (a Group Battle's watchers): named on the match page and the cards
+    watchers: players.filter((p) => p.name && !(w.fighters || []).some((f) => pick(f, 'owner', 'pid') === p.pid)).map((p) => p.name), roomSize: players.length,
   };
 }
 export function normResult(r, fighters = []) {

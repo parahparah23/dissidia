@@ -37,7 +37,8 @@ export class MatchView {
     this.camBar = h('div', { class: 'cambar', role: 'toolbar', 'aria-label': 'Camera and view' }); this.stage.append(this.camBar);
     this.feed = h('div', { class: 'sr-only', 'aria-live': 'polite' });
     this.title = h('div', { class: 'page-head' }, h('div', { class: 'mt-head' }, stageArt(match.stage), h('div', null, h('div', { class: 'eyebrow' }, mode === 'live' ? 'Live now' : 'Replay'), h('h1', null, `${modeName(match.mode)} · ${stageName(match.stage)}`),
-      h('p', { class: 'sub-fighters' }, ...fighterLine(match)))));
+      h('p', { class: 'sub-fighters' }, ...fighterLine(match)),
+      match.mode === 'group' ? h('p', { class: 'sub-room' }, `Group Battle room of ${match.roomSize || '?'}`, match.watchers && match.watchers.length ? ` · watching: ${match.watchers.join(', ')}` : '') : null)));
     root.append(this.title, h('div', { class: 'match-wrap' }, this.frame, this.feed));
     if (mode === 'replay') this.buildReplayBar();
     this.log = new EventLog({ match, session, getMode: () => this.mode }); this.wrap = root.querySelector('.match-wrap'); this.wrap.append(this.log.el);
