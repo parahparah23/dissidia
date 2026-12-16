@@ -184,6 +184,10 @@ bool renderer_vulkan_available(std::string* why) {
     return false;
 #endif
 }
+// ASTC texture pack files as GPU blocks (psp_ge_texture.cpp astc_gpu, issue #145): read at the first replacement, so a change applies at
+// the next start. On unless astc_gpu=0 is saved (or PSPRECOMP_TEXPACK_ASTC_GPU=0 is set).
+bool astc_gpu_at_start() { const char* e = std::getenv("PSPRECOMP_TEXPACK_ASTC_GPU"); return !(e && e[0] == '0'); }
+bool astc_gpu_choice() { auto it = g_saved.find("astc_gpu"); return it != g_saved.end() ? it->second != "0" : astc_gpu_at_start(); }
 bool renderer_vulkan_choice() {
     if (!renderer_vulkan_available(nullptr)) return false;
     auto it = g_saved.find("renderer");
@@ -263,6 +267,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MEN
            ROW_TEXPACK_DEL,                                         // Graphics page: delete an installed texture pack (pick, then confirm twice)
            ROW_TEXPACK_INSTALL, ROW_TEXPACK_INSTALL_STATUS,         // Graphics page: install a pack archive with the file picker, and how it went
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
+           ROW_ASTC_GPU,                                            // Graphics > Advanced: ASTC pack files as GPU blocks (issue #145)
            ROW_CLOUD_CONFLICTS,                 // Cloud page: saves waiting for a choice (opens Saves)
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
            ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
@@ -1211,6 +1216,14 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                            : "Graphics API: Vulkan unavailable\n" + why + " OpenGL is used.";
             break;
         }
+        case ROW_ASTC_GPU: {
+            const bool on = astc_gpu_choice();
+            m.label = "Compressed Textures on the GPU";
+            m.value = std::string(on ? "On" : "Off") + (on != astc_gpu_at_start() ? "  (next start)" : "");
+            m.can_dec = on; m.can_inc = !on;
+            m.help = "Compressed textures on the GPU (PSPRECOMP_TEXPACK_ASTC_GPU)\nTexture packs stored as ASTC (the phone download of Dissidia Recomp HD) are handed to the GPU as they are, where the GPU supports ASTC: much less memory and no decoding while the game loads. Off decodes them on the CPU, as before: only for a device whose driver draws them wrong. GPUs without ASTC always decode on the CPU. Takes effect the next time the game starts. On by default. Saved.";
+            break;
+        }
         case ROW_VOLUME: {
             const int v = psp_audio_master_volume();
             m.label = "Master Volume";
@@ -1777,7 +1790,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             break;
         case ROW_SUB_ADV_GFX:
             m.label = "Advanced";
-            m.help = "Advanced graphics settings\nThe graphics API, and installing or deleting a texture pack from a file. Press Cross to open.";
+            m.help = "Advanced graphics settings\nThe graphics API, compressed textures on the GPU, and installing or deleting a texture pack from a file. Press Cross to open.";
             break;
         case ROW_SUB_RT: {
             static const char* const k_rq[4] = {"Off", "Low", "Medium", "High"};
@@ -2303,7 +2316,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     switch (r) {
     case ROW_RT_REFL_FX:
     case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_SOFT: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_HDR_SCENE: case ROW_CLOUD_AUTO:
-    case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_KEEPLOGS: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
+    case ROW_ASTC_GPU: case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_KEEPLOGS: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
     case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
@@ -2862,6 +2875,7 @@ void change(int d) {   // left / right on the selected row
         break;
     }
     case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) save("renderer", d > 0 ? "vulkan" : "gl"); break;   // left: OpenGL, right: Vulkan
+    case ROW_ASTC_GPU: save("astc_gpu", d > 0 ? "1" : "0"); break;
     case ROW_GPU: {
         const std::string cur = gpu_choice();
         const std::vector<std::string> ids = gpu_ids(cur);
@@ -3270,6 +3284,7 @@ void build_rows() {
         add(ROW_SEC_TEX); add(ROW_TEXPACK_INSTALL);
         { std::lock_guard<std::mutex> lk(g_tpi_mu); if (!g_tpi_text.empty()) add(ROW_TEXPACK_INSTALL_STATUS); }
         if (!texpack_deletable().empty()) add(ROW_TEXPACK_DEL);
+        add(ROW_ASTC_GPU);
         if (renderer_row_wanted()) { add(ROW_SEC_ENGINE); add(ROW_RENDERER); }
         break;
     case PAGE_IMAGE:
@@ -4279,6 +4294,7 @@ void confirm_row() {
         apply_fps((fps_index() + 1) % g_fps.count);
         break;
     case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) save("renderer", renderer_vulkan_choice() ? "gl" : "vulkan"); break;
+    case ROW_ASTC_GPU: save("astc_gpu", astc_gpu_choice() ? "0" : "1"); break;
     case ROW_GPU: {   // cycles round: system, each installed driver
         const std::string cur = gpu_choice();
         const std::vector<std::string> ids = gpu_ids(cur);
@@ -4763,6 +4779,8 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("spectate_bg")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_SPECTATE_BG", it->second);
     if ((it = g_saved.find("spectate_server")) != g_saved.end() && !it->second.empty() && !std::getenv("PSPRECOMP_SPECTATE_SERVER")) put("PSPRECOMP_SPECTATE_SERVER", it->second);
     if ((it = g_saved.find("renderer")) != g_saved.end() && (it->second == "gl" || it->second == "vulkan")) put("PSPRECOMP_RENDERER", it->second);
+    if ((it = g_saved.find("astc_gpu")) != g_saved.end() && (it->second == "0" || it->second == "1") && !std::getenv("PSPRECOMP_TEXPACK_ASTC_GPU"))
+        put("PSPRECOMP_TEXPACK_ASTC_GPU", it->second);   // (an explicit env, e.g. a test's A/B, wins)
     if ((it = g_saved.find("gpu_driver")) != g_saved.end()) {
         if (it->second.empty()) psp_plat::unsetenv_("PSPRECOMP_GPU_DRIVER");
         else put("PSPRECOMP_GPU_DRIVER", it->second);

@@ -120,7 +120,8 @@ desktop GPUs do not), an `.astc` replacement is not decoded: the loader keeps th
 the binder uploads its levels with `glCompressedTexImage2D` (`src/psp_astc_gl.cpp`; the Vulkan layer takes it as
 `VK_FORMAT_ASTC_*_UNORM_BLOCK` images without colour-attachment usage). The log says which at the first replacement:
 `[TEX] ASTC texture pack files: uploaded as GPU blocks (...)` or `decoded on the CPU (...)`. `PSPRECOMP_TEXPACK_ASTC_GPU=0` keeps
-the CPU decode. Compressed textures cannot `glGenerateMipmap`, so the files carry their mip levels: `texpack_astc.py` (default; `--no-mips`
+the CPU decode; the player's switch is **Settings > Graphics > Advanced > Compressed Textures on the GPU** (on by default, `astc_gpu=` in
+settings.ini, applied at the next start; an explicit `PSPRECOMP_TEXPACK_ASTC_GPU` in the environment wins over the saved value). Compressed textures cannot `glGenerateMipmap`, so the files carry their mip levels: `texpack_astc.py` (default; `--no-mips`
 for the old files) appends, after level 0's blocks, a 16-byte tail header (`PRMP`, version 1, the count of extra levels, 10 zero bytes)
 and levels 1..n down to 1x1 (each `max(1, w >> i)` x `max(1, h >> i)`, level 0's block size, a box filter of the level above with straight
 alpha, like `glGenerateMipmap`), about +33% file size. The `.astc` name, `hashes.txt`, the updater and the downloads stay as they were, and
