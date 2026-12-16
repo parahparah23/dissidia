@@ -115,6 +115,7 @@ void dissidia_tagteam_sp_assist_toggle();
 void dissidia_tagteam_sp_get_cfg(int row, uint8_t out[3]);
 void dissidia_tagteam_sp_set_cfg(int row, const uint8_t in[3]);
 
+int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max);   // tagteam.cpp: the room's overflow members (16 Dec, #232 room page)
 void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);   // own_session.cpp
 uint64_t dissidia_tagteam_ffa_taken(bool tag); int dissidia_tagteam_ffa_pick_conflicts();   // tagteam.cpp
 namespace {
@@ -2642,6 +2643,64 @@ void room_list_draw() {   // the room search's rows (retail: y 74 + 18 n, 14 hig
     if (n != last_n || t0 != last_t) { last_n = n; last_t = t0; std::fprintf(stderr, "[ONLINEMS] room list: %d room(s), first room type %s\n", n, room_type_text(t0)); }
 }
 
+// ---- The room screen's page 2 (16 Dec, #232, user: "retail screens sized for 10 never see more than 10: can we modify them so the host can see all players including
+// overflow"). Retail's room screen draws its ten member slots from the room record (ten 0xF0 cards, sent to every member as they are), so it cannot grow. Members past the
+// game's ten (overflow members, docs/own-session.md "Own room design") are listed on a page 2 of our own, drawn over the retail slots in their look: R shows it, L or any
+// other button goes back to retail's page (whose cursor then shows again). A hint at the bottom says how many more there are. Every copy in the room draws it (the overflow
+// members flag themselves in their beacons). PSPRECOMP_TAGTEAM_ROOMPAGE_OLD=1: off.
+int g_room_page = 0;
+void rb_icon(uint16_t icon, bool cpu, float x, float y, float s);   // below (the players screen's friend card icon)
+void room_slot(int idx, float a, const std::string* name, uint16_t icon) {   // one slot in retail's place: idx 0-9 (two columns of five), number disc + bar
+    const int col = idx / 5, row = idx % 5;
+    const float nx = col ? 275.f : 42.f, bx0 = col ? 294.f : 62.f, bx1 = col ? 455.f : 226.f, cy = 74.f + 23.1f * float(row), y0 = cy - 8.f, y1 = cy + 8.f;
+    const bool on = name != nullptr;
+    g_layer.band(bx0, y0, bx1, y1, [&](float x, float y) {   // the bar: rounded ends, a white rim, lavender (a member) or pale grey (empty)
+        const float r = 8.f, dx = std::min(x - bx0, bx1 - x), dy = std::fabs(y - cy), lim = dx < r ? std::sqrt(std::max(0.f, r * r - (r - dx) * (r - dx))) : r;
+        const float m = std::clamp((lim - dy) * 1.5f, 0.f, 1.f); if (m <= 0.f) return LayerColor{0, 0, 0, 0};
+        const float t = (y - y0) / 16.f; LayerColor c = lim - dy < 1.2f ? LayerColor{250, 250, 255, 1.f} : on ? LayerColor{214 - 24 * t, 212 - 24 * t, 236 - 16 * t, 1.f} : LayerColor{226 - 14 * t, 226 - 14 * t, 236 - 10 * t, 1.f};
+        c.a = a * m; return c;
+    });
+    const float ncx = nx + 8.f;
+    g_layer.band(ncx - 9.f, cy - 9.f, ncx + 9.f, cy + 9.f, [&](float x, float y) {   // the number disc
+        const float d = std::sqrt((x - ncx) * (x - ncx) + (y - cy) * (y - cy)); const float m = std::clamp((8.6f - d) * 1.5f, 0.f, 1.f); if (m <= 0.f) return LayerColor{0, 0, 0, 0};
+        const float t = (y - cy + 8.f) / 16.f; LayerColor c = d > 7.2f ? LayerColor{250, 250, 255, 1.f} : LayerColor{226 - 30 * t, 226 - 30 * t, 240 - 20 * t, 1.f}; c.a = a * m; return c;
+    });
+    char num[8]; std::snprintf(num, sizeof num, "%d", idx + 11);
+    { const float w = g_layer.text(num, true, 8.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(num, true, 8.f, ncx - w / 2.f, cy + 3.f, LayerColor{40, 40, 60, a}); }
+    if (!on) return;
+    rb_icon(icon, false, bx0 + 6.f, cy - 6.5f, 13.f);
+    g_layer.text(*name, true, 7.6f, bx0 + 24.f, cy + 2.8f, LayerColor{30, 30, 50, a});
+}
+uint32_t room_page_tick(uint32_t raw) {   // every pad poll (menu_pad_inner): returns the pad the retail screen sees
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ROOMPAGE_OLD") != nullptr;
+    static uint32_t prev = 0; const uint32_t edge = raw & ~prev; prev = raw;
+    if (old || !g_ram || r32(OVL_BASE) != 2 || !dissidia_tagteam_menu_mode_on()) { g_room_page = 0; return raw; }
+    const bool in_room = ((psp_adhoc_matching_hosting() && g_om_done) || psp_adhoc_matching_joined()) && !psp_adhoc_overflow_host(nullptr)
+        && !g_ffao_own.load() && steady_ms() - g_ffao_ps_ms > 400 && steady_ms() - g_ffao_setup_ms > 400;   // (not ffao_active(): the host's lobby beacon makes that true from the room's creation on)
+    std::string names[10]; uint16_t icons[10] = {};
+    const int n = in_room ? std::min(10, dissidia_tagteam_room_overflow(names, icons, 10)) : 0;
+    { static int ln = -1; static std::string lk; std::string k; for (int i = 0; i < n; i++) k += (i ? ", " : "") + names[i];
+      if (n != ln || k != lk) { ln = n; lk = k; if (in_room || n) std::fprintf(stderr, "[ROOMPAGE] room screen: %d member(s) past the game's ten%s%s\n", n, n ? ": " : "", k.c_str()); } }
+    if (n <= 0) { g_room_page = 0; return raw; }
+    const int was = g_room_page;
+    if (edge & BTN_R) g_room_page = 1; else if (edge & BTN_L) g_room_page = 0; else if (edge) g_room_page = 0;
+    if (g_room_page != was) std::fprintf(stderr, "[ROOMPAGE] page %d (%s)\n", g_room_page + 1, g_room_page ? "members 11 on" : "retail's 1-10");
+    ge_draw_set_game_layer_ttl(120); g_layer.begin(std::max(2, psp_sddialog::output_scale()));
+    if (g_room_page == 1) {
+        g_layer.band(36.f, 62.f, 462.f, 178.f, [&](float, float y) { const float t = (y - 62.f) / 116.f; return LayerColor{238 - 10 * t, 238 - 10 * t, 246 - 6 * t, 0.97f}; });   // over retail's slots
+        for (int i = 0; i < 10; i++) room_slot(i, 1.f, i < n ? &names[i] : nullptr, i < n ? icons[i] : 0);
+    }
+    {   // the hint: the right end of retail's "Customize" header (its text ends near x 385): which page the R / L key shows
+        char t[32]; if (g_room_page) std::snprintf(t, sizeof t, "L  1-10"); else std::snprintf(t, sizeof t, "R  11-%d", 10 + n);
+        const float w = g_layer.text(t, true, 6.6f, 0, 0, LayerColor{0, 0, 0, 0}, true), x1 = 454.f, x0 = x1 - w - 10.f, y0 = 42.f, y1 = 54.f, cy = (y0 + y1) / 2.f;
+        g_layer.band(x0, y0, x1, y1, [&](float x, float y) { const float r = 6.f, dx = std::min(x - x0, x1 - x), dy = std::fabs(y - cy), lim = dx < r ? std::sqrt(std::max(0.f, r * r - (r - dx) * (r - dx))) : r;
+            const float m = std::clamp((lim - dy) * 1.5f, 0.f, 1.f); return LayerColor{50, 46, 130, 0.92f * m}; });
+        g_layer.text(t, true, 6.6f, x0 + 5.f, cy + 2.4f, LayerColor{255, 255, 255, 1.f});
+    }
+    g_layer.tag("roompage"); g_layer.publish();
+    return raw & ~(BTN_L | BTN_R);
+}
+
 // ---- The online Free-for-all players screen (6 Dec, branch tt-online-menus; PSPRECOMP_TAGTEAM_FFAMENU_OLD=1 / ONLINEFLOW_OLD=1: the old flow) ----
 // The single player Free-for-all screen's layout, live over the room: one row per team (every human has one team, up to 2 characters: MAIN and TAG-IN; CPU teams follow, up to 4
 // teams in all). Everybody's rows update in real time: the characters are the members' own rows of the group (their beacons), the CPU teams / strength / team count are the
@@ -3208,6 +3267,7 @@ void dissidia_tagteam_main_tick_seen() { g_main_seen_ms = steady_ms(); }   // me
 void dissidia_menu_rows_fade_tick();
 static uint32_t menu_pad_inner(uint32_t raw) {
     trip_tick(); online_flow_tick(); dissidia_menu_rows_fade_tick();
+    raw = room_page_tick(raw);
     if (ms_log()) { static uint32_t prev = 0; const uint32_t e = raw & ~prev; prev = raw; if (e & (BTN_UP | BTN_DOWN)) g_ms_press_t = std::chrono::steady_clock::now(); }
     g_raw_pad.store(raw, std::memory_order_relaxed);
     if (g_ffao_own.load(std::memory_order_relaxed)) return (raw & BTN_CIRCLE) ? BTN_CIRCLE : 0u;   // the online Free-for-all screen has the pad (Circle goes to the game: leave)

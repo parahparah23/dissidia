@@ -195,6 +195,7 @@ struct Ptp {
     std::deque<int> accept_q;  // listener only
     int parent = 0;
     uint32_t cid = 0;  // connection id: carried in SYN, echoed in SYNACK
+    bool abandoned = false;   // a non-blocking connect told the game "would block": the game opens a new socket to the same place (h_PtpOpen adopts this one)
     // 16 Dec (overflow members, a game module's own room): a shadow connection is an overflow member's link to one of our listeners. The game
     // never accepts it; it gets a copy of the stream our game sends to the listener's first member (the mirror source, whose bytes are kept
     // in hist so a late shadow gets them all), and what it sends is acknowledged and dropped.
@@ -2141,6 +2142,22 @@ void h_PtpOpen(uint8_t* rdram, recomp_context* ctx) {  // (smac*, sport, dmac*, 
     p.rexmt_cnt = (int)ARG(6);
     p.last_syn = now_us();
     p.cid = (uint32_t)(now_us() ^ ((uint64_t)p.id << 20) ^ 0x5bd1e995u);
+    // 16 Dec (11 copies, 4 over ssh, through a relay: the room host stuck on "Preparing for online battle..."): a connect that was still in its handshake
+    // after h_PtpConnect's wait told the game "would block"; the game took that as a failure and opened a NEW socket to the same port without closing the
+    // old one. Both handshakes then completed, and the host's game accepted two links from that member on one port and never went on. The new socket now
+    // takes over the abandoned one (its connection id, and its state when the handshake already finished), so the peer sees one connection.
+    // PSPRECOMP_ADHOC_PTP_ADOPT_OLD=1: a fresh connection (old).
+    static const bool adopt_old = std::getenv("PSPRECOMP_ADHOC_PTP_ADOPT_OLD") != nullptr;
+    if (!adopt_old) for (auto it = g_ptp.begin(); it != g_ptp.end(); ++it) {
+        Ptp& q = it->second;
+        if (!q.abandoned || q.parent || q.smac != p.smac || q.sport != p.sport || q.dmac != p.dmac || q.dport != p.dport) continue;
+        if (!(q.s == Ptp::SYN_SENT || (q.s == Ptp::ESTAB && q.snd_next == 0 && q.rcv_next == 0 && q.sendq.empty()))) continue;
+        const int old_id = q.id; Ptp a = std::move(q); g_ptp.erase(it);
+        a.id = p.id; a.abandoned = false; a.bufsize = p.bufsize; a.rexmt_us = p.rexmt_us; a.rexmt_cnt = p.rexmt_cnt;
+        if (a.s == Ptp::SYN_SENT) { a.last_syn = now_us(); ptp_send_pkt(a, P_SYN, a.cid, 0); }
+        ALOG("ptp %d takes over ptp %d (%s:%u, %s): the game reopened after a would-block connect", a.id, old_id, mac_str(a.dmac).c_str(), a.dport, a.s == Ptp::ESTAB ? "already connected" : "handshake goes on");
+        const int id = a.id; g_ptp[id] = std::move(a); ret(ctx, id); return;
+    }
     ptp_send_pkt(p, P_SYN, p.cid, 0);
     int id = p.id;
     g_ptp[id] = std::move(p);
@@ -2159,8 +2176,11 @@ void h_PtpConnect(uint8_t*, recomp_context* ctx) {  // (id, timeout, nonblock)
     wait_for(nb ? std::min<uint32_t>(timeout ? timeout : 1500000u, 1500000u) : timeout, [&] { return st() != Ptp::SYN_SENT; });
     std::lock_guard<std::mutex> lk(g_mu);
     Ptp::S s = st();
+    // (test aid PSPRECOMP_ADHOC_PTPCONNECT_WOULDBLOCK_TEST=1: the first non-blocking connect to each peer port says "would block" whatever its state, as over a slow link)
+    static const bool wb_test = std::getenv("PSPRECOMP_ADHOC_PTPCONNECT_WOULDBLOCK_TEST") != nullptr; static std::set<std::pair<Mac, uint16_t>> wb_done;
+    if (wb_test && nb && (s == Ptp::ESTAB || s == Ptp::SYN_SENT)) { auto it = g_ptp.find(id); if (it != g_ptp.end() && wb_done.insert({it->second.dmac, it->second.dport}).second) { it->second.abandoned = true; ret(ctx, E_WOULD_BLOCK); return; } }
     if (s == Ptp::ESTAB) ret(ctx, 0);
-    else if (s == Ptp::SYN_SENT) ret(ctx, nb ? E_WOULD_BLOCK : E_TIMEOUT);
+    else if (s == Ptp::SYN_SENT) { if (nb) { auto it = g_ptp.find(id); if (it != g_ptp.end()) it->second.abandoned = true; } ret(ctx, nb ? E_WOULD_BLOCK : E_TIMEOUT); }
     else ret(ctx, E_REFUSED);
 }
 void h_PtpAccept(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*, port*, timeout, nonblock)
@@ -2491,6 +2511,11 @@ int psp_adhoc_group_fps_cap() {
 bool psp_adhoc_matching_hosting() {
     std::lock_guard<std::mutex> lk(g_mu);
     for (auto& [id, m] : g_match) if (m.started && m.mode == 1) return true;
+    return false;
+}
+bool psp_adhoc_matching_joined() {   // a client-mode matching is in a room: its host accepted it (ESTAB), or took it as an overflow member (REQ_OF with g_overflow_is)
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto& [id, m] : g_match) if (m.started && m.mode == 2) for (auto& [mac, p] : m.peers) if (p.s == MPeer::ESTAB || (g_overflow_is && mac == g_overflow_host && p.s == MPeer::REQ_OF)) return true;
     return false;
 }
 int psp_adhoc_matching_serial() {   // matchings created so far (a new room changes it; a rematch in the same room does not)

@@ -300,6 +300,9 @@ def ffa_flow(a, cs, S, out):
         S.wait(lambda i=i, c=c: f.count(A, r'match \d+ event 2 ') >= i or f.has(c, r'\[OWNROOM\] this copy is an overflow member'), 20, 'entry request (%s)' % c.side, lambda c=c: S.press(c, 'cross'), 2.5)
         f.log('%s joined the room%s' % (c.side, ' (as an overflow member: the room is full)' if f.has(c, r'\[OWNROOM\] this copy is an overflow member') else ''))
     time.sleep(1.0); m.shot(A, out, '6_A_room_full')
+    if f.has(A, r'\[ROOMPAGE\] room screen: [1-9]'):   # 16 Dec (#232): members past the game's ten: the room screen's page 2 (R), back with L
+        S.press(A, 'r', gap=1.0); m.shot(A, out, '6b_A_room_page2'); S.press(A, 'l', gap=1.0)
+        f.log('room page 2: %s' % ('shown' if f.has(A, r'\[ROOMPAGE\] page 2') else 'NOT shown'))
     S.press(A, 'up', 'cross'); time.sleep(0.8)
     bg = r'joined group "\d+"'
     S.wait(lambda: all(f.has(c, bg) for c in cs), 30, 'the battle group', lambda: S.press(A, 'cross'), 2.0)

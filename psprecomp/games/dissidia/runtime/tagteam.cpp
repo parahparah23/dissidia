@@ -322,7 +322,7 @@ constexpr uint32_t GB_LOCAL_PTR = 0x089D7F3Cu;   // EBOOT: the local player's gr
 constexpr uint32_t GB_MEMBER = 0x089D7F44u;      // EBOOT: 0 on the room's host, 1 on the other members
 constexpr uint32_t GB_REGS = 0x09B6F2B4u;        // the characters this player registered on the Tournament setup screen (5 words, the left
                                                  // column's rows, 0 = empty; zeroed when the screen opens, a row is written on its YES)
-struct NetPlayer { int party = -1; bool host = false, local = false; uint8_t mode = 0, serial = 0, cpu_mask = 0, own_mask = 0; int n = 0; uint8_t regs[5] = {}; uint8_t mac[6] = {};
+struct NetPlayer { int party = -1; bool host = false, local = false, overflow = false; uint8_t mode = 0, serial = 0, cpu_mask = 0, own_mask = 0; int n = 0; uint8_t regs[5] = {}; uint8_t mac[6] = {};
     uint8_t cfg[5][3] = {{5,0,0},{5,0,0},{5,0,0},{5,0,0},{5,0,0}};
     // The CPU party (docs "Proper PvE"): only the host's counts. Up to 5 CPU rows for the party OPPOSITE the host's (no human of it needed): characters and settings, bytes 24-39 of the beacon.
     uint8_t look2 = 0;   // 14 Dec [ONLOOK]: the outfit (LOOK 1-8 from his own save) of his first / second own row, low / high nibble (beacon byte 39, roster byte 54)
@@ -458,6 +458,7 @@ int cfg_slot(uint8_t own_mask, int row) { if (row < 0 || row > 4 || !((own_mask 
 bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
     if (len < kTagNetLen || d[0] != 'T' || d[1] != 'T' || d[2] != kTagNetVersion) return false;
     p.party = d[4] <= 1 ? d[4] : -1; p.host = (d[5] & 1) != 0; p.mode = d[6]; p.serial = d[7];
+    p.overflow = (d[3] & 2u) != 0; if (p.overflow && (d[22] & 0xC0u) == 0xC0u) p.icon = static_cast<uint16_t>(((d[22] & 3u) << 8) | d[23]);   // 16 Dec (#232 room page): an overflow member (beacon byte 3 bit 1) and its card icon
     p.n = std::min<int>(d[8], 5); for (int i = 0; i < 5; i++) p.regs[i] = i < p.n ? d[9 + i] : 0;
     p.cpu_mask = static_cast<uint8_t>(d[14] & ((1u << p.n) - 1u)); p.own_mask = static_cast<uint8_t>(d[15] & ((1u << p.n) - 1u));
     for (int r = 0; r < 5; r++) {   // the CPU settings: slot k = the k-th own row after the player's first (two bytes: strength << 4 | type, level)
@@ -485,6 +486,7 @@ bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
     return true;
 }
 // Every player of the group (this one first, then the others as the network layer lists them), from the beacon bytes.
+bool roompage_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_ROOMPAGE_OLD") != nullptr; return o; }
 std::vector<NetPlayer> group_players() {
     std::vector<NetPlayer> v; NetPlayer me = g_me; me.local = true; psp_adhoc_local_mac(me.mac); v.push_back(me);
     uint8_t d[16][48]; int lens[16] = {}; uint8_t macs[16][6] = {};
@@ -590,11 +592,15 @@ void mp_sync_mode() {
     if (!g_me.host || g_me.bp_n == 0) for (int r = 0; r < 5; r++) d[34 + r] = g_me.adj_row[r];
     if (!(g_me.host && g_me.bp_n >= 5)) d[39] = g_me.look2;
     if (ffaroster_on() && g_me.rid < 16) { d[18] = static_cast<uint8_t>(0x80u | g_me.rid | (ownteams_on() && g_me.team < 7 ? (g_me.team + 1u) << 4 : 0u)); d[19] = g_me.pick_main; d[20] = g_me.pick_tag; if (g_me.host || g_room_host) d[21] = g_me.cpu_seed; if (const uint16_t ic = own_card_icon()) { d[22] = static_cast<uint8_t>(0xC0u | (ic >> 8)); d[23] = static_cast<uint8_t>(ic & 0xFFu); } }
+    // 16 Dec (#232, user: "retail screens sized for 10 never see more than 10: can we modify them so the host can see all players including overflow"): an overflow
+    // member says so in its beacon (byte 3 bit 1) with its card icon, so every copy in the room can list it on the room screen's page 2 (tagteam_menu.cpp room_page).
+    // PSPRECOMP_TAGTEAM_ROOMPAGE_OLD=1: no flag (no page 2).
+    if (!roompage_old() && psp_adhoc_overflow_host(nullptr)) { d[3] |= 2u; if (!(d[18] & 0x80u)) if (const uint16_t ic = own_card_icon()) { d[22] = static_cast<uint8_t>(0xC0u | (ic >> 8)); d[23] = static_cast<uint8_t>(ic & 0xFFu); } }
     psp_adhoc_set_game_data(d, kTagNetLen);
     bool any = local, all_know = true;
     for (int i = 0; i < n && i < 16; i++) {
         if (lens[i] < 4 || d0[i][0] != 'T' || d0[i][1] != 'T' || d0[i][2] != kTagNetVersion || lens[i] < kTagNetLen) { all_know = false; continue; }
-        if (d0[i][3]) any = true;
+        if (d0[i][3] & 1u) any = true;
     }
     const bool on = n > 0 && any && all_know;
     if (on != g_group_mode || (n > 0 && any && !all_know)) {
@@ -20299,3 +20305,14 @@ void ownroom_rewrite(uint8_t* r, size_t len, const uint8_t* own, const uint8_t* 
 struct OwnRoomReg { OwnRoomReg() { if (!std::getenv("PSPRECOMP_TAGTEAM_OWNROOM_OLD")) { psp_adhoc_set_overflow_hooks(ownroom_allow, ownroom_joined); psp_adhoc_set_overflow_room_rewrite(ownroom_rewrite); } } } g_ownroom_reg;
 }
 bool dissidia_tagteam_overflow_member() { return g_overflow_member.load(); }
+
+// 16 Dec (#232 room page): the room's overflow members (past the game's 10) from their beacons: nickname and card icon. tagteam_menu.cpp draws them on the room screen's page 2.
+int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max) {
+    int k = 0;
+    for (const NetPlayer& p : group_players()) {
+        if (p.local || !p.overflow) continue;
+        if (k < max) { std::string nk = psp_adhoc_peer_nick(p.mac); if (nk.empty()) nk = "Player"; names[k] = nk; icons[k] = p.icon; }
+        k++;
+    }
+    return k;
+}

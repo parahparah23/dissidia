@@ -592,3 +592,15 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
 - **16 Dec, harness for 10+ humans.** `mp_menus.py --n` now takes up to 12 copies (A-L; copies past the 8th get ports outside the slot's range). With `--remote N`, the last N copies run on the desktop (`xdev_test.XCopy`), and every copy goes through a local relay room (internet mode).
   - Smoke rm1: 4 copies (C, D on the desktop), Teams 2 v 2 to the lock-step battle; NETSYNC 0 mismatches on all four (776-2897 frames compared).
   - The remote copies' screenshots stay on the desktop (shot errors in the log are harmless).
+- **16 Dec, 11 / 12 humans (h11, h12) and two fixes.**
+  - h11 (7 copies here + 4 on the desktop): everyone, the overflow member K included, joined the room and the battle group. Every copy then stuck on retail's "Preparing for online battle...".
+    - Cause (runtime, generic): D's first non-blocking PTP connect was still in its handshake after the runtime's 1.5 s wait, so it got "would block". The game took that as a failure and opened a new socket to the same port without closing the old one. Both handshakes completed, so the host's game accepted 28 links instead of 27 (D's port 100 twice) and never went on.
+    - Fix (`PSPRECOMP_ADHOC_PTP_ADOPT_OLD`): the new socket takes over the abandoned one (its connection id; its state when the handshake already finished), so the peer sees one connection. Check `mp_ptp_reopen` (test aid `PSPRECOMP_ADHOC_PTPCONNECT_WOULDBLOCK_TEST=1`: the first non-blocking connect to each port would-blocks).
+  - h12 (8 + 4, two overflow members K, L): the room, battle group, players screen and picks all opened on all 12. Picks stopped at copy D: the players screen had only 4 human rows (A, B, L, C).
+    - Cause: human rows come from retail's setup rows. The host's lobby size (Teams, 4) gave 2 rows per party, and retail's row table holds at most 5 rows per party (10 in all), so an overflow member never owns a retail row.
+    - Next step (plan step 3): with more humans than retail's rows, seats come from the beacons (rid / picks) and the start from our own tables, not retail's setup rows.
+  - Room screen page 2 (user: "retail screens sized for 10 never see more than 10: can we modify them so the host can see all players including overflow"; `PSPRECOMP_TAGTEAM_ROOMPAGE_OLD`).
+    - Retail's ten slots can't grow: the room record is ten 0xF0 cards and goes to every member as it is.
+    - So members past the ten get a page 2 of our own in the retail slot look, numbered 11-20, with nickname and card icon. R shows it; L or any other button goes back. A pill at the right of the "Customize" header shows "R 11-n" / "L 1-10".
+    - Overflow members flag themselves in the beacon (byte 3 bit 1, plus the icon in bytes 22-23), so the host and every member draw it.
+    - mp_room_overflow checks it on the host and a member (rp1 PASS).
