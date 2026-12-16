@@ -5107,6 +5107,7 @@ struct RebuildJob {
     uint32_t A = 0, L = 0, B = 0, ctrl = 0, assist = 0, foe = 0, rev = 0; uint8_t flags = 0; uint32_t stock = 0;
     int hp = 0, brv = 0, charId = 0; float x = 0, y = 0, z = 0; uint32_t lockmode = 0; float since = 0; int waited = 0;
     bool own_stats = false;   // a member called in: his own max HP / base BRV once built (not the KO'd one's)
+    float ex = -1.f, ag = -1.f;   // a member back from the bench: his EX / assist gauges (status +0x18 / +0x1C) once built, -1 = the constructor's
     bool newlb = false; uint8_t view125 = 0;   // the rebuilt fighter keeps the constructor's NEW lock block (made for its character); view125: the shown-camera byte of the old one
     uint32_t lbw[6] = {};     // the old lock block's +0x100 (dt source), +0x120 (pad object), +0x126 (camera input byte), +252 (override target), +276, +356: logged, +0x100 / +0x126 carried to a new block
     bool was_pad = false;     // the old body was pad-driven when the rebuild began (same on every machine; the new body's brain is not yet)
@@ -5704,6 +5705,7 @@ void rebuild_frame() {
             const int mx = static_cast<int>(rd(j.A + 0x10B0u)), dm = (mx > j.hp && j.hp > 0 && !std::getenv("PSPRECOMP_TAGTEAM_NOMAXFIX")) ? mx - j.hp : 0;
             wr(st + 0xCu, static_cast<uint32_t>(dm ? mx : j.hp)); wr(st + 0x8u, static_cast<uint32_t>(dm)); if (dm) { wr(st + 0x20u, static_cast<uint32_t>(dm)); wr(st + 0x0u, (rd(st + 0x0u) & 0xFFFFu) | (static_cast<uint32_t>(dm) << 16)); }
             wr(st + 0x14u, job_brv(j.A, static_cast<uint32_t>(j.brv)));
+            if (j.ex >= 0.f || j.ag >= 0.f) { if (j.ex >= 0.f) wrf(st + 0x18u, std::clamp(j.ex, 0.f, 10000.f)); if (j.ag >= 0.f) wrf(st + 0x1Cu, std::clamp(j.ag, 0.f, 10000.f)); if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs rebuild %08X: gauges from the bench: EX %.0f, assist %.0f\n", dissidia_battle_age() / 60.0f, j.A, j.ex, j.ag); }
         }
         g_ctx->r[29] = static_cast<int32_t>(sp0);
         if (auto hh = g_extra_hdl.find(j.A); hh != g_extra_hdl.end() && ok(hh->second, 0x40) && ok(st, 0x40)) wr(hh->second + 28u, rdh(st + 20u));   // the handler copy's last reported BRV = the member's own (else FUN_08AE090C reports the difference every frame)
@@ -9256,9 +9258,12 @@ bool tag_live() { return g_nextra > 0 || (g_bs && tagduel_now()); }
 // SELECT on a side's pad slot (the lock-step's word for that side: the same frame on every machine) rebuilds the slot fighter as the side's next
 // bench member (the next order entry not fielded); the one going out keeps his HP / BRV on the bench (g_bench) and his entry is free again, so a
 // later swap or a KO call-in brings him back with that HP. A KO brings the next member in (the slot call-in, same battle); a side with nobody left loses.
-struct BenchRec { int hp = 0; int brv = 0; };
+struct BenchRec { int hp = 0; int brv = 0; float ex = -1.f, ag = -1.f; };   // ex / ag (16 Dec, user: "players tagged out should keep their stats"): the EX gauge (status +0x18) and assist gauge (+0x1C) when he went out, -1 = not kept
 std::map<int, BenchRec> g_bench;   // side * 64 + char -> his HP / BRV when he went out
 uint32_t g_bench_gen = 0xFFFFFFFFu;
+bool bench_gauge_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_BENCHGAUGE_OLD") != nullptr; return o; }   // =1: the bench keeps HP / BRV only (the gauges came back as the constructor's)
+void bench_gauges(uint32_t S, BenchRec& r, float ag_paid) { const uint32_t st = rd(S + 0x52Cu); if (bench_gauge_old() || !ok(st, 0x40)) return; r.ex = rdf(st + 0x18u); r.ag = ag_paid >= 0.f ? ag_paid : rdf(st + 0x1Cu); }
+void bench_give(RebuildJob& j, const BenchRec& r) { if (bench_gauge_old()) return; j.ex = r.ex; j.ag = r.ag; }
 bool bench_take(int side, int ch, BenchRec* out) {
     if (g_bench_gen != g_battle_gen) { g_bench_gen = g_battle_gen; g_bench.clear(); }
     auto it = g_bench.find(side * 64 + ch); if (it == g_bench.end()) return false;
@@ -9285,12 +9290,13 @@ bool tagduel_swap(int sd, const char* how, const float* spot) {   // spot: where
     if (pick < 0) { std::fprintf(stderr, "[TAGDUEL] t=%.1fs side %d %s: no swap, nobody on the bench\n", age / 60.f, sd, how); return false; }
     const int sc = actor_char(S);
     const uint32_t sts = rd(S + 0x52Cu);
-    BenchRec out; out.hp = hp_eff(S); out.brv = ok(sts, 0x40) ? static_cast<int>(rd(sts + 0x14u)) : 0;
+    BenchRec out; out.hp = hp_eff(S); out.brv = ok(sts, 0x40) ? static_cast<int>(rd(sts + 0x14u)) : 0; bench_gauges(S, out, -1.f);
     const int nc = l[pick].charId;
     BenchRec in; const bool known = bench_take(sd, nc, &in);
     const int b0 = static_cast<int>(rd(S + 0x10ACu) & 0xFFFFu);
     if (!rebuild_begin(S, nc, known ? in.hp : static_cast<int>(rd(S + 0x10B0u)), known ? in.brv : ((b0 << 16) | b0))) { std::fprintf(stderr, "[TAGDUEL] t=%.1fs side %d: rebuild refused\n", age / 60.f, sd); if (known) g_bench[sd * 64 + nc] = in; return false; }
     g_rebuild.back().own_stats = !known;   // a member coming in for the first time: his own full HP / base BRV
+    if (known) bench_give(g_rebuild.back(), in);
     { RebuildJob& j = g_rebuild.back(); if (spot) { j.x = spot[0]; j.y = spot[1]; j.z = spot[2]; } else { j.x = rdf(S + 0x80u); j.y = rdf(S + 0x84u); j.z = rdf(S + 0x88u); } }   // (not the call-in start spot rebuild_begin picks)
     g_bench[sd * 64 + sc] = out;
     if (st >= 0) g_order_used[sd] &= ~(1u << st);   // the one going out can come back
@@ -9506,12 +9512,12 @@ void teamtag_tick() {
             if (local) teamtag_fx(2, s, ui.empty() ? std::string(why) : ui);
             std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d %08X (team %d): tag-in to place %d refused: %s (bench %d: %s; assist %.0f)\n", age / 60.f, s, A, team, place + 1, why, nb, bl.empty() ? "empty" : bl.c_str(), asg); continue; }
         const BenchE e = bn[place]; const int sd = s < 2 ? s : static_cast<int>(side_of(A) & 1u), sc = actor_char(A), seat = ffa_seat_of(A), hum = dissidia_tagteam_humans_now();
-        BenchRec out; out.hp = hp_eff(A); out.brv = static_cast<int>(rd(st + 0x14u));
+        BenchRec out; out.hp = hp_eff(A); out.brv = static_cast<int>(rd(st + 0x14u)); bench_gauges(A, out, (!free_tag && !(g_tmrule & 16u)) ? std::max(0.f, asg - 5000.f) : -1.f);   // (the bar the tag-in costs is his)
         BenchRec in; const bool known = bench_take(sd, e.ch, &in);
         const int b0 = static_cast<int>(rd(A + 0x10ACu) & 0xFFFFu);
         const bool cpu_in = !e.own && e.seat >= hum && !std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_LVL_OLD"); if (cpu_in) g_fill_keys.push_back(sd * 64 + e.ch);   // (a CPU seat: a CPU fill record of the host's strength and level, made by the rebuild; after it: Lv1)
         if (!rebuild_begin(A, e.ch, known ? in.hp : static_cast<int>(rd(A + 0x10B0u)), known ? in.brv : ((b0 << 16) | b0))) { if (known) g_bench[sd * 64 + e.ch] = in; if (cpu_in) g_fill_keys.pop_back(); std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d: rebuild refused\n", age / 60.f, s); continue; }
-        { RebuildJob& j = g_rebuild.back(); j.own_stats = !known; j.x = rdf(A + 0x80u); j.y = rdf(A + 0x84u); j.z = rdf(A + 0x88u); if (!std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_BANTER_OLD")) j.entr = char_label(e.ch, true); }   // (16 Dec, user: "tag ins should play their banter like they currently do in old tag team modes": the call-in's entrance (call line, pose, intro line, JOINS banner). =1: none (a quick tag)
+        { RebuildJob& j = g_rebuild.back(); j.own_stats = !known; if (known) bench_give(j, in); j.x = rdf(A + 0x80u); j.y = rdf(A + 0x84u); j.z = rdf(A + 0x88u); if (!std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_BANTER_OLD")) j.entr = char_label(e.ch, true); }   // (16 Dec, user: "tag ins should play their banter like they currently do in old tag team modes": the call-in's entrance (call line, pose, intro line, JOINS banner). =1: none (a quick tag)
         g_bench_max[sd * 64 + sc] = static_cast<int>(rd(A + 0x10B0u)); g_bench[sd * 64 + sc] = out;
         if (!free_tag && !(g_tmrule & 16u) && ok(st, 0x40)) wrf(st + 0x1Cu, asg - 5000.f);
         if (team >= 0 && team < kMaxPlayers) g_tmenu_last[team] = age;
@@ -10285,7 +10291,7 @@ void ko_oneround() {
         if (cid && rebuild_begin(c.S, cid, static_cast<int>(rd(c.S + 0x10B0u)), static_cast<int>(((rd(c.S + 0x10ACu) & 0xFFFFu) << 16) | (rd(c.S + 0x10ACu) & 0xFFFFu)))) {
             g_rebuild.back().own_stats = true;
             g_rebuild.back().entr = char_label(cid, true);
-            if (BenchRec br; (tagduel_now() || teamtag_on()) && bench_take(static_cast<int>(side_of(c.S)), cid, &br)) { g_rebuild.back().own_stats = false; g_rebuild.back().hp = br.hp; g_rebuild.back().brv = br.brv;
+            if (BenchRec br; (tagduel_now() || teamtag_on()) && bench_take(static_cast<int>(side_of(c.S)), cid, &br)) { g_rebuild.back().own_stats = false; g_rebuild.back().hp = br.hp; g_rebuild.back().brv = br.brv; bench_give(g_rebuild.back(), br);
                 std::fprintf(stderr, "[TAGDUEL] t=%.1fs %s comes back from the bench with hp %d\n", age / 60.0f, char_label(cid, true).c_str(), br.hp); }
             g_ko_mark.erase(c.S);
             const auto rsl = g_rot_slot.find(c.S); const int rot_seat = rsl != g_rot_slot.end() ? rsl->second : -1;

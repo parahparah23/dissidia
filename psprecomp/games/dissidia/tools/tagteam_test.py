@@ -1172,7 +1172,7 @@ def check_mp_tag_menu(a, out):
     the rebuild began: Lv1). The strip (the menu drawn on screen) is drawn on copy A with place 1 lit and not on copy C;
     PSPRECOMP_TAGTEAM_TAGMENU_STRIP_OLD=1 fails that line (no strip). The one who tagged in plays the call-in's entrance (banter; TAGMENU_BANTER_OLD=1
     fails it), copy A's toast says his tag went through and copy B's says why his was refused (the toasts came with the 16 Dec look), and copy A's reserve
-    list shows the KO order (TAGTEAM_KOORDER_OLD=1 fails it). Every copy shows the tagging team's cooldown ring (TAGTEAM_CDRING_OFF=1 fails it)."""
+    list shows the KO order (TAGTEAM_KOORDER_OLD=1 fails it). Every copy shows the tagging team's cooldown ring (TAGTEAM_CDRING_OFF=1 fails it). The fighter tagged out comes back (KO call-in) with his EX / assist gauges, the same on every copy (TAGTEAM_BENCHGAUGE_OLD=1 fails it)."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -1185,7 +1185,7 @@ def check_mp_tag_menu(a, out):
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the battle ended and every copy came back to the players screen (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
-    first = None
+    first = None; gb_a = []
     for side in 'ABC':
         path = os.path.join(out, 'run_%s.log' % side)
         lines = log_lines(path) if os.path.exists(path) else []
@@ -1222,6 +1222,10 @@ def check_mp_tag_menu(a, out):
         gil = re.search(r"waiting seat 4 \(CPU, ([^)]+)\)", tin[0]).group(1) if tin else None
         v.check(bool(res) and bool(gil) and re.search(r'\| \d+\. P\d+ %s\S* CPU Lv(\d+) ' % re.escape(gil), res[0]) is not None and not re.search(r'\| \d+\. P\d+ %s\S* CPU Lv1 ' % re.escape(gil), res[0]),
                 'copy %s: the CPU that tagged in has its row at the CPUs\' level, not Lv1 (%s)' % (side, gil or 'none'))
+        gb = [re.sub(r't=[\d.]+s rebuild [0-9A-F]{8}: ', '', l.strip()) for l in lines if 'gauges from the bench:' in l]   # (16 Dec: the fighter who went out comes back with his EX / assist gauges)
+        v.check(bool(gb), 'copy %s: a fighter back from the bench got his gauges back (%s)' % (side, gb[0][-40:] if gb else 'none'))
+        if side == 'A': gb_a = gb
+        else: v.check(gb == gb_a, 'copy %s: the same bench gauges as copy A' % side)
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
         v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
     return v.ok, v.lines

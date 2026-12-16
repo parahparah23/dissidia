@@ -437,3 +437,8 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   N ticks of the wait) makes copy A's tag-in wait, then be refused "not while attacking or being hit" after 240 ticks, with both toasts, nobody
   tagged in, NETSYNC 0. tn1 PASS; tn2 (`PSPRECOMP_TAGTEAM_TAGMENU_NEUTRAL_OLD=1`) FAIL. The real busy test was seen working in a run (a tag-in
   waited 0.7 s, then went through).
+- 16 Dec: benched fighters keep their EX and assist gauges too (user: "players tagged out should keep their stats"; only HP / BRV were kept).
+  BenchRec holds status +0x18 / +0x1C when he goes out (a menu tag-in's assist bar comes off his gauge); the rebuild writes them back when he
+  stands, for menu tag-ins, Tag Duel swaps and KO call-ins (`PSPRECOMP_TAGTEAM_BENCHGAUGE_OLD=1` = HP / BRV only). `mp_tag_menu` asserts it
+  (Lightning back at 71 s with EX 2000, assist 2000, the same on every copy): tmc7 PASS, tmc7o (opt-out) FAIL.
+  - APK of 73fc5ddc built: ~/dissidia/tt/dissidia_teams_73fc5ddc.apk. Not installed: the RP6 had no adb service on the network, the Deck was offline.
