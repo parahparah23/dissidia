@@ -620,7 +620,7 @@ Result, in the goals' order:
 
 ## Not implemented
 
-- **TODO (large, not started; user 26 Nov): rollback netcode for high-ping play.** Players on mobile / carrier-grade NAT links play through the relay at 150-250 ms, where input delay (Network Delay) alone stalls or feels sluggish. See "Rollback: what it would need" below; the tag team lock-step (`tagteam_net.cpp`) would need the same snapshot / predict / re-simulate layer.
+- **DONE 11-13 Dec (see "Rollback netcode" below: on by default for 1-on-1 and Group Battle since 13 Dec; tag team / FFA opt-in, open items in tag-team.md). Original text: TODO (large, not started; user 26 Nov): rollback netcode for high-ping play.** Players on mobile / carrier-grade NAT links play through the relay at 150-250 ms, where input delay (Network Delay) alone stalls or feels sluggish. See "Rollback: what it would need" below; the tag team lock-step (`tagteam_net.cpp`) would need the same snapshot / predict / re-simulate layer.
 
 - `sceNetAdhocDiscover*` and game mode (`sceNetAdhocctlCreateEnterGameMode` and friends): the game imports Discover but
   nothing in Communications mode was seen to need it.
