@@ -357,3 +357,8 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
     old owner's side's machines. A rotation now sets it only on the machine whose own player drives the slot (opt-out
     `PSPRECOMP_TAGTEAM_ROTPLAYERBIT_OLD=1`). Repeat runs rhum3 + rhum4: PASS, 0 mismatches. `mp_rotate_humans` asserts the bit is off on
     every copy after a rotation (the AI drives it there); the opt-out fails that line.
+- 15 Dec (night): regression `mp_rotate_teams` + `mp_teams_result` PASS on the rotation build (rotreg2); `mp_rotate_humans` PASS twice (rhum3/rhum4).
+  Next: the tag-in menu (phase 4). Input: every fighter's synced 16-bit game word reaches its own pad slot (slots 0 / 1; an extra's pad slot of
+  ours, stream 2 + n, tagteam_net.cpp), SceCtrlData buttons at +68 as Tag Duel's `tagduel_swap_tick` reads them for the slots: the menu runs on
+  those words, the same frame on every machine; only the strip is drawn locally. Base for the swap itself: `tagduel_swap` (bench HP / BRV kept).
+  Bench in the Teams mode = the player's own unplayed fighters + his team's waiting seats (a waiting player is chosen: his notice).
