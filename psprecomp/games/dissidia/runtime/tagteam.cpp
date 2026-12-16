@@ -2377,7 +2377,8 @@ void start_extra(Extra& e) {
         // gets the same block (CPU or not), so the heap stays the same on every machine whoever drives it.
         const int idx = static_cast<int>(&e - g_extra), stream = 2 + idx;
         const bool padtest = dissidia_ttnet_padtest() && !comms_battle() && e.side == (rd(g_bs + 84u) & 1u) && idx < 2;
-        const bool human = e.driver >= 0 || padtest;
+        static const bool humanai = std::getenv("PSPRECOMP_TAGTEAM_TEST_HUMANAI") != nullptr;   // test aid (15 Dec): human-driven fighters fight as the AI (battles of humans end in tests)
+        const bool human = (e.driver >= 0 && !humanai) || padtest;
         uint32_t src = 0, src_pad = 0;
         for (uint32_t k = 0; k < 2 && !src; k++) { const uint32_t c = rd(srd(g_bs + 56u + 4u * k) + 0x5A0u); if (ok(c, 0x50) && rd(c + 0x48u) == 1u) src = c; }
         for (uint32_t k = 0; k < 2 && !src_pad; k++) { const uint32_t c = rd(srd(g_bs + 56u + 4u * k) + 0x5A0u); if (ok(c, 0x50) && rd(c + 0x48u) == 0u) src_pad = c; }
@@ -3855,6 +3856,11 @@ int ffa_teams_in(int* sole) {
         if (std::find(g_ffa_down.begin(), g_ffa_down.end(), x) != g_ffa_down.end() || std::find(g_ffa_out_last.begin(), g_ffa_out_last.end(), x) != g_ffa_out_last.end()) continue;
         const int t = fighter_team(x); bool dup = false; for (int k = 0; k < nt; k++) if (teams[k] == t) dup = true; if (!dup && nt < kMaxPlayers + 8) teams[nt++] = t; }
     { std::vector<uint32_t> pa; ffa_pending_actors(pa); for (uint32_t x : pa) { const int t = fighter_team(x); bool dup = false; for (int k = 0; k < nt; k++) if (teams[k] == t) dup = true; if (!dup && nt < kMaxPlayers + 8) teams[nt++] = t; } }
+    // 15 Dec (#232 rotation, hum3: 4 humans A B A B, ON STAGE 3): team B's slot fighter fell while B's seat 3 was still waiting to rotate in, and the
+    // battle was decided for A at once ("only team 0 is left in"): the waiting seats were not counted here (ffa_keep counts them). A team with a seat
+    // still waiting is in. Synced state only (rotation table). PSPRECOMP_TAGTEAM_ROTKEEP_OLD=1: old (the stage and the pending tag-ins only).
+    static const bool rotkeep_old = std::getenv("PSPRECOMP_TAGTEAM_ROTKEEP_OLD") != nullptr;
+    if (!rotkeep_old) { std::vector<int> wt; rot_waiting_teams(wt); for (int t : wt) { bool dup = false; for (int k = 0; k < nt; k++) if (teams[k] == t) dup = true; if (!dup && nt < kMaxPlayers + 8) teams[nt++] = t; } }
     if (sole) *sole = nt == 1 ? teams[0] : -1;
     return nt;
 }
@@ -7317,13 +7323,23 @@ std::map<int, int> g_rot_in;   // seats that came in: seat -> character (the res
 std::map<uint64_t, int> g_rot_body;   // (and below g_rot_fid_seat0: a rotated slot's fid -> the seat it had first, for the fallen fighter's own row)
 std::map<int, int> g_rot_fid_seat0;   // a slot body rotated to a seat: (actor << 8 | char) -> seat (its result key 120 + seat)
 bool rotres_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ROTRES_OLD") != nullptr; return !old; }
-void rot_reset_gen() { if (g_rot_gen != g_battle_gen) { g_rot_gen = g_battle_gen; g_rot_called.clear(); g_rot_char.clear(); g_rot_in.clear(); g_rot_body.clear(); g_rot_fid_seat0.clear(); } }
+// 15 Dec (#232, user: "if the player selected more than one fighter they should still be able to use them"): a seat whose fighter falls while another seat of
+// its team comes in, and that still has a fighter it has not played (a player's next own row; a CPU extra's tag-in), goes to the END of its team's line
+// (g_rot_back: seat -> its place, after every seat that never played) instead of having played for good. g_rot_next: a CPU seat's fighter for its next turn.
+// Battle state only (in the rollback snapshot). PSPRECOMP_TAGTEAM_ROTBACK_OLD=1: old (a seat that fell has played).
+std::map<int, int> g_rot_back; std::map<int, int> g_rot_next; int g_rot_seq = 0;
+std::map<int, int> g_rot_seat_key0;   // a seat that started on the stage and went back in the line: seat -> its own result row (the key it started with), for its next fighters
+bool rotback_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ROTBACK_OLD") != nullptr; return !old; }
+void rot_reset_gen() { if (g_rot_gen != g_battle_gen) { g_rot_gen = g_battle_gen; g_rot_called.clear(); g_rot_char.clear(); g_rot_in.clear(); g_rot_body.clear(); g_rot_fid_seat0.clear(); g_rot_back.clear(); g_rot_next.clear(); g_rot_seq = 0; g_rot_seat_key0.clear(); } }
 int ffa_seat_of(uint32_t a);
 void rot_touch() { uint32_t f[12]; const int nf = all_fighters(f); for (int i = 0; i < nf; i++) ffa_seat_of(f[i]); }   // (every body on the stage has its seat registered before a seat counts as waiting)
-bool rot_waiting(int seat) { rot_reset_gen(); return !ffa_seat_taken(seat) && !g_rot_called.count(seat); }
+bool rot_waiting(int seat) { rot_reset_gen(); return g_rot_back.count(seat) || (!ffa_seat_taken(seat) && !g_rot_called.count(seat)); }
 void rot_waiting_teams(std::vector<int>& teams) { if (!rotate_on()) return; rot_touch(); const TeamModel& m = team_model(); for (int s = 0; s < m.n; s++) if (rot_waiting(s)) teams.push_back(m.team[s]); }
 int rot_seat_char(int seat) {   // the character a waiting seat brings: a player's first own row (as ffa_player_char), a CPU seat's pick (as a CPU fill, by the seat)
-    rot_reset_gen(); const auto it = g_rot_char.find(seat); if (it != g_rot_char.end()) return it->second;
+    rot_reset_gen();
+    if (g_rot_back.count(seat)) { if (seat < dissidia_tagteam_humans_now()) { for (int sd = 0; sd < 2; sd++) { TagEntry l[10]; const int n = party_order(sd, l, 10); const int i = comms_next_entry(sd, l, n, seat); if (i >= 0) return l[i].charId; } return 0; }
+                                  const auto nx = g_rot_next.find(seat); return nx != g_rot_next.end() ? nx->second : 0; }   // (a seat back in the line: its next fighter)
+    const auto it = g_rot_char.find(seat); if (it != g_rot_char.end()) return it->second;
     std::vector<NetPlayer> tmp; const std::vector<const NetPlayer*> ps = players_sorted(snap_or_live(tmp)); int c = 0;
     if (seat < static_cast<int>(ps.size())) { const NetPlayer& p = *ps[static_cast<size_t>(seat)];
         for (int r = 0; r < p.n && !c; r++) if (((p.own_mask >> r) & 1) && !((p.cpu_mask >> r) & 1)) c = p.regs[r];
@@ -7343,9 +7359,23 @@ int rot_peek(uint32_t a, int* seat_out) {   // the waiting seat of the fallen fi
     static uint32_t logged = 0; const bool lg = g_log && logged != a; if (lg) logged = a;
     if (!rotate_on()) { if (lg && ownteams_on() && comms_battle() && ffa_now()) std::fprintf(stderr, "[ROTATE] off for %08X: custom %d, model %d players, stage %d\n", a, team_model().custom, team_model().n, ffa_now()); return 0; }
     rot_touch(); const TeamModel& m = team_model(); const int t = fighter_team(a);
-    for (int s = 0; s < m.n; s++) if (m.team[s] == t && rot_waiting(s)) { const int c = rot_seat_char(s); if (c) { *seat_out = s; return c; } }
+    { int best = -1, bk = 0, bc = 0; for (int s = 0; s < m.n; s++) if (m.team[s] == t && rot_waiting(s)) { const auto b = g_rot_back.find(s); const int k = b != g_rot_back.end() ? b->second : 0;   // (the seats that never played first, then the line's end in order)
+          if (best >= 0 && k >= bk) continue; const int c = rot_seat_char(s); if (c) { best = s; bk = k; bc = c; } }
+      if (best >= 0) { *seat_out = best; return bc; } }
     if (lg) { std::fprintf(stderr, "[ROTATE] %08X (team %d) falls: no waiting seat of its team; seats:", a, t); for (int s = 0; s < m.n; s++) std::fprintf(stderr, " %d:t%d%s%s", s, m.team[s], ffa_seat_taken(s) ? " taken" : "", g_rot_called.count(s) ? " called" : ""); std::fprintf(stderr, "\n"); }
     return 0;
+}
+// The fallen fighter `a`'s seat when another seat of its team comes in for it: back to the end of the line if it has a fighter left, else it has played.
+void rot_back_push(uint32_t a, float age) {
+    const int seat = ffa_seat_of(a); rot_reset_gen(); if (seat < 0) return;
+    int c = 0;
+    if (rotback_on()) {
+        if (seat < dissidia_tagteam_humans_now()) { for (int sd = 0; sd < 2 && !c; sd++) { TagEntry l[10]; const int n = party_order(sd, l, 10); const int i = comms_next_entry(sd, l, n, seat); if (i >= 0) c = l[i].charId; } }
+        else if (extra_of(a)) { c = cputag_peek(a); if (c) { g_cputag_used.insert(ffa_fid_of(a)); g_rot_next[seat] = c; } }
+    }
+    if (c) { g_rot_back[seat] = ++g_rot_seq; g_rot_called.erase(seat); const int k = ffa_key_of(a); if (k >= 100 && k < 120 && !g_rot_seat_key0.count(seat)) g_rot_seat_key0[seat] = k; }   // (its next fighter is on its own row)
+    else { g_rot_back.erase(seat); g_rot_called.insert(seat); }
+    std::fprintf(stderr, "[ROTATE] t=%.1fs seat %d (%08X, team %d) %s\n", age / 60.0f, seat, a, fighter_team(a), c ? ("goes to the end of its team's line with " + char_label(c, true) + " left").c_str() : "has played (no fighter left)");
 }
 void ffa_pending_actors(std::vector<uint32_t>& out) {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFA_PENDING_OLD") != nullptr; if (old || !ffa_now()) return;
@@ -8498,6 +8528,9 @@ void ffa_result_build() {
                     const int c = l[i].charId, o = l[i].owner; if (c <= 0 || o < 0) continue;
                     if (!first_seen.count(o)) { first_seen.insert(o); continue; }
                     int rk = -1; for (const Fi& f : fl) if (f.key >= 100 && f.key < 110 && ffa_seat_of_fid(f.key - 100) == o) rk = f.key;
+                    if (rotres_on() && rotback_on() && g_rot_gen == g_battle_gen && !g_rot_in.empty()) {   // (15 Dec, rotation: the seat's own row: the row it started on (its fid's first seat), else 120 + seat)
+                        rk = -1; for (const Fi& f : fl) if (f.key >= 100 && f.key < 110) { const auto s0 = g_rot_fid_seat0.find(f.key - 100); if ((s0 != g_rot_fid_seat0.end() ? s0->second : ffa_seat_of_fid(f.key - 100)) == o) rk = f.key; }
+                        if (rk < 0) for (const Fi& f : fl) if (f.key == 120 + o) rk = f.key; }
                     if (rk < 0) continue;
                     if ((mask >> i) & 1) { net_tag[rk] = c; continue; }
                     std::vector<int>& pv = plan_by_key[rk]; if (std::find(pv.begin(), pv.end(), c) == pv.end()) pv.push_back(c);
@@ -9619,6 +9652,10 @@ void ko_oneround() {
         }
     }
     // (before the return below: a battle of one fighter per side has no extras but takes the test aid too)
+    if (static const bool humanai = std::getenv("PSPRECOMP_TAGTEAM_TEST_HUMANAI") != nullptr; humanai && comms_handover() && g_bs) {   // test aid (15 Dec): the slots' players hand them to the AI at second 1, the same frame on every machine
+        static uint32_t ai_gen = ~0u;
+        if (ai_gen != g_battle_gen && dissidia_battle_age() >= 60.f) { ai_gen = g_battle_gen; for (uint32_t k = 0; k < 2; k++) { const uint32_t S = srd(g_bs + 56u + 4u * k); if (ok(S, 0x12D0)) slot_handover(S, -1); } std::fprintf(stderr, "[TAGTEAM] test: the human fighters fight as the AI (TEST_HUMANAI)\n"); }
+    }
     if (static const char* lowhp = std::getenv("PSPRECOMP_TAGTEAM_DEBUG_LOWHP"); lowhp) {   // test aid: every fighter at 300 HP at this battle second (the same frame on every machine), so a battle ends fast
         static uint32_t done_gen = ~0u;
         if (done_gen != g_battle_gen && g_bs && dissidia_battle_age() >= std::atof(lowhp) * 60.f) {
@@ -9771,7 +9808,7 @@ void ko_oneround() {
             }
         }
         if (!te && ffa_now() && !ffa_sp_tags()) { int rs = -1; const int rc = rot_peek(S, &rs);   // 15 Dec (#232 phase 3): the fallen slot fighter's team has a waiting seat: it comes into the slot
-            if (rc) { rot_reset_gen(); g_rot_called.insert(rs); const int tm = team_of(side_of(S)); const float dly = !ffa_nobody_fights_on(S) ? call_in_delay() / 60.f : slot_fall_delay();
+            if (rc) { rot_reset_gen(); rot_back_push(S, age); g_rot_back.erase(rs); g_rot_next.erase(rs); g_rot_called.insert(rs); const int tm = team_of(side_of(S)); const float dly = !ffa_nobody_fights_on(S) ? call_in_delay() / 60.f : slot_fall_delay();
                 if (rs >= dissidia_tagteam_humans_now() && !std::getenv("PSPRECOMP_TAGTEAM_ROTLVL_OLD")) g_fill_keys.push_back(static_cast<int>(side_of(S) & 1u) * 64 + rc);   // (a CPU seat: a CPU fill record of the host's strength and level, as a CPU's tag-in; else Lv1)
                 g_slot_callin.push_back({S, age + dly * 60.f, tm, age}); g_ffa_slot_tag[S] = rc; g_rot_slot[S] = rs; side_entry_mark(side_of(S), age + dly * 60.f);
                 if (!std::getenv("PSPRECOMP_TAGTEAM_NODEFEAT")) { defeat_start(S); wr(S + 0x380u, rd(S + 0x380u) | 2u); g_defeat_hold[S] = 46.0f; }
@@ -9989,8 +10026,16 @@ void ko_oneround() {
                 std::fprintf(stderr, "[TAGDUEL] t=%.1fs %s comes back from the bench with hp %d\n", age / 60.0f, char_label(cid, true).c_str(), br.hp); }
             g_ko_mark.erase(c.S);
             const auto rsl = g_rot_slot.find(c.S); const int rot_seat = rsl != g_rot_slot.end() ? rsl->second : -1;
-            if (rot_seat >= 0) { g_rot_slot.erase(rsl); g_ffa_slot_tag.erase(c.S); g_ffa_slot_pl.erase(c.S); rot_seat_set(c.S, rot_seat); rot_reset_gen(); g_rot_in[rot_seat] = cid; g_rot_body[(static_cast<uint64_t>(c.S) << 8) | static_cast<uint64_t>(cid & 0xFF)] = rot_seat; const int hum = dissidia_tagteam_humans_now();
-                slot_handover(c.S, rot_seat < hum ? rot_seat : -1);   // (a player's seat: his pad drives the slot; a CPU seat: the AI)
+            if (rot_seat >= 0) { g_rot_slot.erase(rsl); g_ffa_slot_tag.erase(c.S); g_ffa_slot_pl.erase(c.S); rot_seat_set(c.S, rot_seat); rot_reset_gen(); if (!rotback_on() || (!g_rot_in.count(rot_seat) && !g_rot_seat_key0.count(rot_seat))) g_rot_in[rot_seat] = cid;   /* (a seat back from the line: its row keeps its first fighter) */ g_rot_body[(static_cast<uint64_t>(c.S) << 8) | static_cast<uint64_t>(cid & 0xFF)] = rot_seat; const int hum = dissidia_tagteam_humans_now();
+                if (rot_seat < hum && rotback_on()) { int drv = -1; for (int sd = 0; sd < 2; sd++) if (comms_next_char(sd, &drv, true, rot_seat)) break; }   // (his row is fielded: his own tag-in later is his NEXT row)
+                slot_handover(c.S, rot_seat < hum && !std::getenv("PSPRECOMP_TAGTEAM_TEST_HUMANAI") ? rot_seat : -1);   // (a player's seat: his pad drives the slot; a CPU seat: the AI)
+                // (15 Dec, rhum2: copies split A+C / B+D 6 s after a rotation into slot 0: its +0x5B0 bit 2 "this actor is the player" came from the old body, set on the
+                // machines of the side whose own player had stood there. The rebuild keeps that bit from the old body; a rotation changes who drives the slot, so it is now
+                // set only on the machine whose own player drives it (none for a CPU seat / the test's AI). PSPRECOMP_TAGTEAM_ROTPLAYERBIT_OLD=1: old (the old body's).)
+                if (!std::getenv("PSPRECOMP_TAGTEAM_ROTPLAYERBIT_OLD") && !g_rebuild.empty() && g_rebuild.back().A == c.S) {
+                    const bool mine = rot_seat < hum && !std::getenv("PSPRECOMP_TAGTEAM_TEST_HUMANAI") && rot_seat == my_player_index();
+                    const uint8_t was = g_rebuild.back().flags; g_rebuild.back().flags = static_cast<uint8_t>(mine ? (was | 4u) : (was & ~4u));
+                    std::fprintf(stderr, "[ROTATE] slot %08X: 'is the player' bit %d -> %d on this machine\n", c.S, (was >> 2) & 1, mine ? 1 : 0); }
                 std::fprintf(stderr, "[ROTATE] t=%.1fs seat %d comes into slot %08X: %s (%s)\n", age / 60.0f, rot_seat, c.S, char_label(cid, true).c_str(), rot_seat < hum ? "that player drives it" : "CPU"); }
             else if (fts != g_ffa_slot_tag.end()) { const int fp = g_ffa_slot_pl.count(c.S) ? g_ffa_slot_pl[c.S] : ffa_player_of(c.S); g_ffa_slot_pl.erase(c.S); if (fp == 0) { g_called[c.team]++; g_fsb[0].called++; ffa_owner_set(cid, 0); if (ffa_pkey(0)) g_ffa_stats[ffa_pkey(0)].tag = cid; } else { ffa_tag_mark_used(fp); if (fp >= 0 && fp < kMaxPlayers) g_fsb[fp].called++; } g_ffa_slot_tag.erase(c.S); }   // (P2 / the human: his own tag-in; the team reserve counts only the human's)
             else note_called(c.team, fsb_player(c.S));
@@ -10170,8 +10215,8 @@ void ko_oneround() {
         if (!exb_busy() && age - std::max(d.since, g_side_entry[d.side & 1u]) >= call_in_delay() && has_res && !entrance_busy()) {   // somebody came in meanwhile: the wait started again; never during another entrance
             const int cid = g_nextra < 10 ? (rtc ? rtc : ctc ? ctc : otc ? otc : ftg ? fcid : next_member_char(team_of(d.side), false)) : 0;
             if (cid && rtc) {   // (15 Dec) rotation: a player's seat comes in as his own (his first row, he drives it); a CPU seat as a CPU of the host's strength, with that seat
-                rot_reset_gen(); g_rot_called.insert(rseat); const int hum = dissidia_tagteam_humans_now();
-                g_rot_in[rseat] = cid; std::fprintf(stderr, "[ROTATE] t=%.1fs %08X (team %d) fell: waiting seat %d (%s, %s) comes in\n", age / 60.0f, d.actor, fighter_team(d.actor), rseat, rseat < hum ? "player" : "CPU", char_label(cid, true).c_str());
+                rot_reset_gen(); rot_back_push(d.actor, age); g_rot_back.erase(rseat); g_rot_next.erase(rseat); g_rot_called.insert(rseat); const int hum = dissidia_tagteam_humans_now();
+                if (!rotback_on() || (!g_rot_in.count(rseat) && !g_rot_seat_key0.count(rseat))) g_rot_in[rseat] = cid; std::fprintf(stderr, "[ROTATE] t=%.1fs %08X (team %d) fell: waiting seat %d (%s, %s) comes in\n", age / 60.0f, d.actor, fighter_team(d.actor), rseat, rseat < hum ? "player" : "CPU", char_label(cid, true).c_str());
                 if (rseat < hum) { g_ffaown_take = rseat; queue_member(d, cid); g_ffaown_take = -1; }
                 else { if (g_cputag_gen != g_battle_gen) { g_cputag_gen = g_battle_gen; g_cputag.clear(); g_cputag_used.clear(); g_cputag_fid_of_char.clear(); g_cputag_seat_of_char.clear(); }
                        g_cputag_fid_of_char[cid] = 20 + rseat; g_cputag_seat_of_char[cid] = rseat; g_fill_keys.push_back(static_cast<int>(d.side) * 64 + cid); g_cputag_call = true; queue_member(d, cid); g_cputag_call = false; }
@@ -17852,7 +17897,7 @@ template <class S> void all(S& z) {
     z.map(g_ko_swap_at); z.map(g_defeat_hold); z.map(g_ko_first);
     z.vec(g_downrec); z.vec(g_slot_callin); z.vec(g_sp_wait); z.vec(g_park); z.vec(g_down); z.vec(g_ffa_down);
     z.set(g_ko_mark); z.set(g_kd_held); z.set(g_kc_shown); z.set(g_ko_husk); z.set(g_out_park);
-    z.map(g_xbrv_last); z.map(g_sbrv_last); z.map(g_cycs); z.pod(g_hframe); z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_rot_slot); z.set(g_rot_called); z.map(g_rot_char); z.pod(g_rot_gen); z.map(g_rot_in); z.map(g_rot_body); z.map(g_rot_fid_seat0); z.map(g_sum_used);
+    z.map(g_xbrv_last); z.map(g_sbrv_last); z.map(g_cycs); z.pod(g_hframe); z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_rot_slot); z.set(g_rot_called); z.map(g_rot_char); z.pod(g_rot_gen); z.map(g_rot_in); z.map(g_rot_body); z.map(g_rot_fid_seat0); z.map(g_rot_back); z.map(g_rot_next); z.pod(g_rot_seq); z.map(g_rot_seat_key0); z.map(g_sum_used);
     z.pod(g_called); z.pod(g_brv_prev); z.pod(g_brv_booked);
     z.pod(g_tds_gen); z.pod(g_tds_prev); z.pod(g_tds_last);
     z.pod(g_k1_since_dead); z.pod(g_k1_prev_bs); z.pod(g_k1_handled); z.pod(g_k1_lastStock); z.pod(g_k1_fin_gen); z.pod(g_k1_fin_since); z.map(g_k1_kf_since); z.map(g_k1_mk_since); z.pod(g_k1_kf_gen); z.pod(g_k1_mk_gen);
@@ -17931,7 +17976,7 @@ template <class S> void battle(S& z) {
     z.pod(g_side_entry); z.pod(g_phase_hold_until); z.pod(g_entrant); z.pod(g_entrant_until); z.pod(g_entrant_banter);
     z.map(g_ko_swap_at); z.map(g_defeat_hold); z.map(g_ko_first); z.vec(g_downrec); z.vec(g_slot_callin); z.vec(g_sp_wait); z.vec(g_park); z.vec(g_down);
     z.vec(g_ffa_down); z.set(g_ko_mark); z.set(g_kd_held); z.set(g_kc_shown); z.set(g_ko_husk); z.set(g_out_park); z.map(g_xbrv_last); z.map(g_sbrv_last); z.map(g_cycs);
-    z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_rot_slot); z.set(g_rot_called); z.map(g_rot_char); z.pod(g_rot_gen); z.map(g_rot_in); z.map(g_rot_body); z.map(g_rot_fid_seat0); z.map(g_sum_used); z.pod(g_called); z.pod(g_brv_prev); z.pod(g_brv_booked); z.pod(g_tds_gen);
+    z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_rot_slot); z.set(g_rot_called); z.map(g_rot_char); z.pod(g_rot_gen); z.map(g_rot_in); z.map(g_rot_body); z.map(g_rot_fid_seat0); z.map(g_rot_back); z.map(g_rot_next); z.pod(g_rot_seq); z.map(g_rot_seat_key0); z.map(g_sum_used); z.pod(g_called); z.pod(g_brv_prev); z.pod(g_brv_booked); z.pod(g_tds_gen);
     z.pod(g_tds_prev); z.pod(g_tds_last); z.pod(g_k1_since_dead); z.pod(g_k1_prev_bs); z.pod(g_k1_handled); z.pod(g_k1_lastStock); z.pod(g_k1_fin_gen);
     z.pod(g_k1_fin_since); z.map(g_k1_kf_since); z.map(g_k1_mk_since); z.pod(g_k1_kf_gen); z.pod(g_k1_mk_gen); z.pod(g_kw_prev); z.pod(g_kw_prev_rev); z.pod(g_kw_snap);
     z.pod(g_kw_prev_bs); z.pod(g_kw_pend_T); z.map(g_oobt_since); z.pod(g_oobt_gen); z.pod(g_oobt_tested); z.pod(g_oobt_next_chk); z.pod(g_exs_gen); z.pod(g_exs_lastph);
@@ -18692,7 +18737,7 @@ bool slot_driver_mac(int side, uint8_t mac[6]) {
     std::memcpy(mac, ps[static_cast<size_t>(l[st].owner)]->mac, 6);
     return true;
 }
-void rot_seat_set(uint32_t a, int seat) { const int was = ffa_seat_of(a); rot_reset_gen(); if (was >= 0) g_rot_called.insert(was); if (was >= 0 && !g_rot_fid_seat0.count(ffa_fid_of(a))) g_rot_fid_seat0[ffa_fid_of(a)] = was;   /* (the seat that fell there has played: it never comes back) */ g_ffa_seat[a] = seat; g_ffa_fid_seat[ffa_fid_of(a)] = seat; }   // (15 Dec: a slot rotated to another seat)
+void rot_seat_set(uint32_t a, int seat) { const int was = ffa_seat_of(a); rot_reset_gen(); if (was >= 0 && !g_rot_back.count(was)) g_rot_called.insert(was); if (was >= 0 && !g_rot_fid_seat0.count(ffa_fid_of(a))) g_rot_fid_seat0[ffa_fid_of(a)] = was;   /* (the seat that fell there has played: it never comes back) */ g_ffa_seat[a] = seat; g_ffa_fid_seat[ffa_fid_of(a)] = seat; }   // (15 Dec: a slot rotated to another seat)
 int ffa_seat_of_fid(int fid) { const auto it = g_ffa_fid_seat.find(fid); return it != g_ffa_fid_seat.end() && g_ffa_seat_gen == g_battle_gen ? it->second : fid; }
 int ffa_key_of(uint32_t a) {
     if (!ok(a, 0x12D0)) return 0;
@@ -18700,7 +18745,7 @@ int ffa_key_of(uint32_t a) {
         if (ffa_by_fighter() && !ffa_bychar_old()) { const int p = ffa_player_of(a); if (p >= 0) return ffa_pkey(p); }   // (single player custom FFA: the fighter = his player, never his character)
         return ffa_main_of(actor_char(a));
     }
-    if (!g_rot_body.empty() && g_rot_gen == g_battle_gen && rotres_on()) { const auto it = g_rot_body.find((static_cast<uint64_t>(a) << 8) | static_cast<uint64_t>(actor_char(a) & 0xFF)); if (it != g_rot_body.end()) return 120 + it->second; }   // (15 Dec: a slot rotated to a waiting seat is that seat's row)
+    if (!g_rot_body.empty() && g_rot_gen == g_battle_gen && rotres_on()) { const auto it = g_rot_body.find((static_cast<uint64_t>(a) << 8) | static_cast<uint64_t>(actor_char(a) & 0xFF)); if (it != g_rot_body.end()) { const auto k0 = rotback_on() ? g_rot_seat_key0.find(it->second) : g_rot_seat_key0.end(); return k0 != g_rot_seat_key0.end() ? k0->second : 120 + it->second; } }   // (15 Dec: a slot rotated to a waiting seat is that seat's row)
     return 100 + ffa_fid_of(a);
 }
 int ffa_pkey(int p) { return (ffa_sp_tags() && !ffa_bychar_old() && ffa_by_fighter() && p >= 0) ? 200 + p : (p >= 0 && p < kMaxPlayers ? g_ffa_main[p] : 0); }

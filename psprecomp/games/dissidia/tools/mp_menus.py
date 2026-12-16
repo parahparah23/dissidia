@@ -31,6 +31,7 @@ def main(argv):
     ap.add_argument('--env-c', default='', help='extra env for the third copy only')
     ap.add_argument('--probe-ps', action='store_true', help='debug: at Party Select, FIRSTCALL phases (idle, then B right+cross) to find the join functions')
     ap.add_argument('--on-stage', type=int, default=0, choices=[0, 3, 4], help='Teams mode: the Battle Lobby\'s ON STAGE (fighters at once; the other seats wait)')
+    ap.add_argument('--fight', action='store_true', help='in battle every copy attacks (forward + Square) until its result is in')
     ap.add_argument('--round-secs', type=int, default=420, help='--rematch: how long a round may take to come back to the players screen')
     ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-4)')
     ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
@@ -304,7 +305,7 @@ def ffa_flow(a, cs, S, out):
         ri = int(a.tag_rights.split(',')[i]) if a.tag_rights else 0 if a.same_tag else i
         for attempt in range(5):
             n0 = own(c); fixcur(c)
-            S.press(c, 'left', 'left', 'left', 'left', 'right', 'right', gap=0.3)   # the TAG-IN field of his own row (MAIN, JOB, TAG-IN)
+            S.press(c, 'left', 'left', 'left', 'left', 'left', 'right', 'right', *(['right'] if a.mode == 'teams' else []), gap=0.3)   # the TAG-IN field of his own row (MAIN, JOB, TAG-IN; Teams mode: TEAM first)
             S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
             S.press(c, *((['down', 'down'] if not a.tag_rights else []) + ['right'] * ri), gap=0.4) if (ri or not a.tag_rights) else None
             S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
@@ -443,6 +444,17 @@ def ffa_flow(a, cs, S, out):
                         try: c.cmd('B %X 120' % m.BTN['cross'])
                         except OSError: pass
         threading.Thread(target=nexter, daemon=True).start()
+        if getattr(a, 'fight', False):   # --fight (15 Dec): human fighters attack (forward + Square, now and then Triangle-less dash) until this copy's result is in: battles of humans only end
+            n_res0 = {c.side: f.count(c, r'\[FFARES\] result of the battle') for c in cs}
+            def fighter():
+                k = 0
+                while not done.wait(0.7):
+                    k += 1
+                    for c in cs:
+                        if not started(c) or f.count(c, r'\[FFARES\] result of the battle') > n_res0[c.side]: continue
+                        try: c.cmd('B %X 450' % (0x10 | 0x8000) if k % 3 else 'B %X 200' % 0x8000)
+                        except OSError: pass
+            threading.Thread(target=fighter, daemon=True).start()
         if getattr(a, 'oppinfo', 0):   # --oppinfo N: the Opponent Info page, stepped through with Square on every copy
             def oi_shots():
                 for c in cs:

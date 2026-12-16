@@ -337,3 +337,22 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
     the host's strength and the CPUs' level, as an extra's rotation does. Opt-out `PSPRECOMP_TAGTEAM_ROTLVL_OLD=1`.
   - `mp_rotate_teams` asserts a result row for every rotated seat and no CPU row at Lv1. PASS; FAIL with `ROTRES_OLD` (rows
     missing) and with `ROTLVL_OLD` (GILGAMESH CPU Lv1).
+- 15 Dec (later): more humans than the stage, and "back of the line".
+  - Bug: in a 4-human A B A B battle on a stage of 3, team B's slot fighter fell while B's seat 3 still waited, and the battle was decided
+    for A at once ("only team 0 is left in"). `ffa_teams_in` counted the stage and the pending tag-ins but not the seats still waiting to
+    rotate in. Now a team with a waiting seat is in. Opt-out `PSPRECOMP_TAGTEAM_ROTKEEP_OLD=1`.
+  - User's rule: "if the player selected more than one fighter they should still be able to use them". A fallen seat that still has a
+    fighter (a player's next own row; a CPU extra's tag-in) goes to the END of its team's line when another seat comes in for it
+    (`g_rot_back`, in the rollback snapshot); seats that never played come first, then the line in order. A seat with nothing left has
+    played. Opt-out `PSPRECOMP_TAGTEAM_ROTBACK_OLD=1` (a fallen seat has played, as before).
+  - A player rotating into a SLOT now fields his party row, so his own tag-in later is his NEXT row, not the same fighter again.
+  - Result rows: a seat coming back keeps ONE row (the row it started on, else 120 + seat); its second fighter is that row's tag. Before,
+    Golbez landed on Yuna's row (the fid's seat had changed) and the first rotated fighter's row was overwritten.
+  - Test aid `PSPRECOMP_TAGTEAM_TEST_HUMANAI=1`: every human fighter is AI-driven (the copies have no pads), so human-only battles end.
+    `mp_menus.py --tag` now works in the Teams mode (the TEAM field is left of MAIN); `--fight` presses forward + Square (no hits: kept
+    for debugging only).
+  - New check `mp_rotate_humans` (baseline).
+  - Open: `mp_rotate_humans` run 2 split the copies A+C / B+D (NETSYNC "extras" from frame 860, 6 s after seat 3 rotated into slot 0;
+    runs hum4, hum5, rhum1 had 0 mismatches). The slot's +0x5B0 bit 2 ("this actor is the player") came from the old body, set on the
+    old owner's side's machines. A rotation now sets it only on the machine whose own player drives the slot (opt-out
+    `PSPRECOMP_TAGTEAM_ROTPLAYERBIT_OLD=1`). Whether that was the split's cause is being checked with repeat runs.
