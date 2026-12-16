@@ -6,14 +6,27 @@ name: Release (Dissidia Recomp)
 # game's tools. No game data or game-derived code is in a release: the player's machine builds the game from their own disc.
 #
 # Trigger: push a tag vX.Y.Z (publishes a release) or run it by hand (builds and uploads workflow artifacts only).
+#
+# Two kinds of release (docs/installer.md "Separate installer and game releases"): a release has an installer part (the wizard program,
+# DissidiaRecomp[.exe]) and a game part (everything else), and players download only the part that changed.
+#   tag vX.Y.Z            a game release: builds the game part (and the Android app). It reuses the published installer part unless
+#                         release/components.json has an installer version that is not published yet; then it builds both.
+#   tag installer-vX.Y.Z  an installer release: builds only the wizard, with the published game part (no recompiler, no core, no
+#                         Android app). X.Y.Z must be release/components.json's installer.version.
+# Either way the install test runs, and manifest.json lists both parts (the one not built points at the release that built it).
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', 'installer-v*']
   workflow_dispatch:
     inputs:
       version:
         description: 'Version string for a manual build (no release is published)'
         default: '0.0.0-dev'
+      kind:
+        description: 'game (build the game part) or installer (build only the installer, reuse the published game part)'
+        type: choice
+        options: [game, installer]
+        default: game
 
 defaults:
   run:
@@ -21,10 +34,62 @@ defaults:
 
 env:
   VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+  # job conditions cannot read env, so they repeat this expression
+  KIND: ${{ (startsWith(github.ref_name, 'installer-v') || inputs.kind == 'installer') && 'installer' || 'game' }}
 
 jobs:
+  previous:
+    # The published release's signed manifest.json (releases/latest): which installer and game parts exist, so the build jobs know what
+    # to reuse. A release from before the split has no parts: then a game release builds both, and an installer release cannot be made.
+    runs-on: ubuntu-22.04
+    outputs:
+      reuse_installer: ${{ steps.plan.outputs.reuse_installer }}
+      game_version: ${{ steps.plan.outputs.game_version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Plan
+        id: plan
+        run: |
+          mkdir -p prev
+          if python3 release/fetch_part.py manifest --url "https://github.com/${{ github.repository }}/releases/latest/download/manifest.json" -o prev/manifest.json; then
+            :
+          else
+            echo "no published manifest (first release?)"; echo '{}' > prev/manifest.json
+          fi
+          python3 - "$KIND" "${VERSION}" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, re, sys
+          kind, version = sys.argv[1], sys.argv[2]
+          prev = json.load(open("prev/manifest.json")).get("components") or {}
+          want = json.load(open("release/components.json"))["installer"]["version"]
+          pub = (prev.get("installer") or {}).get("version")
+          game = (prev.get("game") or {}).get("version")
+          key = lambda v: tuple(int(x) for x in v.split("."))
+          if kind == "installer":
+              v = re.sub(r"^installer-v", "", version)
+              if v != want and not version.startswith("0.0.0"):
+                  sys.exit("tag %s: release/components.json says installer %s" % (version, want))
+              if not game:
+                  sys.exit("the published release has no game part (from before the split): make a game release first")
+              if pub and key(want) <= key(pub):
+                  sys.exit("installer %s is already published (%s): bump release/components.json installer.version" % (want, pub))
+              print("game_version=" + game)
+              print("reuse_installer=false")
+          else:
+              reuse = pub == want
+              print("reuse_installer=" + ("true" if reuse else "false"))
+              print("game_version=")
+              print("installer: %s (published %s)" % ("reused" if reuse else "built " + want, pub), file=sys.stderr)
+          PY
+          cat "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: previous-manifest
+          path: psprecomp/prev/manifest.json
+
   recompiler-windows:
     # the Rust recompiler for the Windows release is built natively (the rest is cross-built from Linux with the zig bundle)
+    # (not for an installer release: it reuses the published game part, recompiler included)
+    if: ${{ !(startsWith(github.ref_name, 'installer-v') || inputs.kind == 'installer') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,9 +110,14 @@ jobs:
           path: psprecomp/target/release/psprecomp.exe
 
   build-linux:
+    needs: previous
     runs-on: ${{ fromJSON(vars.CI_BUILD_RUNNER || '["dissidia-build"]') }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: previous-manifest
+          path: psprecomp/prev
       - uses: dtolnay/rust-toolchain@stable
         if: runner.environment == 'github-hosted'
       - name: Build dependencies of the bundle (SDL2 loads these libraries at run time; only their headers are needed here)
@@ -88,7 +158,18 @@ jobs:
         run: |
           BUNDLE=""
           if [ "${{ steps.bundle.outputs.cache-hit }}" = "true" ] || [ "${{ steps.localbundle.outputs.hit }}" = "true" ]; then BUNDLE="--bundle work/bundle-linux-x86_64"; fi
-          python3 release/build_release.py --platform linux-x86_64 --version "${VERSION#v}" --work work $BUNDLE
+          PART=""
+          if [ "$KIND" = installer ]; then
+            python3 release/fetch_part.py part --manifest prev/manifest.json --component game --platform linux-x86_64 -o prev/game
+            PART="--game-from $(ls prev/game/DissidiaRecomp-game-*-linux-x86_64.*)"
+          else
+            PART="--version ${VERSION#v}"
+            if [ "${{ needs.previous.outputs.reuse_installer }}" = true ]; then
+              python3 release/fetch_part.py part --manifest prev/manifest.json --component installer --platform linux-x86_64 -o prev/installer
+              PART="$PART --installer-from prev/installer"
+            fi
+          fi
+          python3 release/build_release.py --platform linux-x86_64 --work work $PART $BUNDLE
       - name: Keep the toolchain bundle
         if: runner.environment == 'self-hosted' && steps.localbundle.outputs.hit != 'true'
         run: python3 release/ci_bundle.py save --platform linux-x86_64 --key ${{ hashFiles('psprecomp/toolchain/**') }} --work work
@@ -133,9 +214,15 @@ jobs:
 
   build-windows:
     runs-on: ${{ fromJSON(vars.CI_BUILD_RUNNER || '["dissidia-build"]') }}
-    needs: recompiler-windows
+    needs: [previous, recompiler-windows]
+    # recompiler-windows is skipped in an installer release
+    if: ${{ !cancelled() && needs.previous.result == 'success' && (needs.recompiler-windows.result == 'success' || needs.recompiler-windows.result == 'skipped') }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: previous-manifest
+          path: psprecomp/prev
       - uses: dtolnay/rust-toolchain@stable
         if: runner.environment == 'github-hosted'
       - name: Build dependencies of the bundle (SDL2 loads these libraries at run time; only their headers are needed here)
@@ -158,6 +245,7 @@ jobs:
           done
           [ -n "$ok" ]
       - uses: actions/download-artifact@v4
+        if: env.KIND == 'game'
         with:
           name: recompiler-windows
           path: psprecomp/recompiler-windows
@@ -181,7 +269,18 @@ jobs:
         run: |
           BUNDLE=""
           if [ "${{ steps.bundle.outputs.cache-hit }}" = "true" ] || [ "${{ steps.localbundle.outputs.hit }}" = "true" ]; then BUNDLE="--bundle work/bundle-windows-x86_64"; fi
-          python3 release/build_release.py --platform windows-x86_64 --version "${VERSION#v}" --work work --recompiler recompiler-windows/psprecomp.exe $BUNDLE
+          PART=""
+          if [ "$KIND" = installer ]; then
+            python3 release/fetch_part.py part --manifest prev/manifest.json --component game --platform windows-x86_64 -o prev/game
+            PART="--game-from $(ls prev/game/DissidiaRecomp-game-*-windows-x86_64.*)"
+          else
+            PART="--version ${VERSION#v} --recompiler recompiler-windows/psprecomp.exe"
+            if [ "${{ needs.previous.outputs.reuse_installer }}" = true ]; then
+              python3 release/fetch_part.py part --manifest prev/manifest.json --component installer --platform windows-x86_64 -o prev/installer
+              PART="$PART --installer-from prev/installer"
+            fi
+          fi
+          python3 release/build_release.py --platform windows-x86_64 --work work $PART $BUNDLE
       - name: Keep the toolchain bundle
         if: runner.environment == 'self-hosted' && steps.localbundle.outputs.hit != 'true'
         run: python3 release/ci_bundle.py save --platform windows-x86_64 --key ${{ hashFiles('psprecomp/toolchain/**') }} --work work
@@ -200,6 +299,8 @@ jobs:
     # The Android setup app (DissidiaRecomp-Setup-<version>-android.apk): an Android app (native views + the C++ install engine over JNI) that builds the game ON the phone from the player's own disc.
     # It carries its own compiler (zig), recompiler, Python and the prebuilt Android core, so nothing but the APK is downloaded.
     # Design and the verified steps: docs/android.md "Building on the phone".
+    # Not in an installer release: the APK carries everything and is not split yet (docs/installer.md, phase 2); the published one stays.
+    if: ${{ !(startsWith(github.ref_name, 'installer-v') || inputs.kind == 'installer') }}
     runs-on: ${{ fromJSON(vars.CI_BUILD_RUNNER || '["dissidia-build"]') }}
     steps:
       - uses: actions/checkout@v4
@@ -231,10 +332,15 @@ jobs:
 
   manifest:
     # manifest.json (what the updaters download first) lists every platform's asset, so it is made once all of them exist, then signed.
-    needs: [build-linux, build-windows, android-app]
+    needs: [previous, build-linux, build-windows, android-app]
+    if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-windows.result == 'success' && (needs.android-app.result == 'success' || needs.android-app.result == 'skipped') }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: previous-manifest
+          path: psprecomp/prev
       - uses: actions/download-artifact@v4
         with:
           name: release-files-linux
@@ -244,6 +350,7 @@ jobs:
           name: release-files-windows
           path: psprecomp/dist
       - uses: actions/download-artifact@v4
+        if: env.KIND == 'game'
         with:
           name: release-android
           path: psprecomp/dist
@@ -252,8 +359,11 @@ jobs:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           mkdir -p manifest-out
-          python3 release/make_manifest.py --version "${VERSION#v}" --repo "${{ github.repository }}" --tag "$VERSION" \
-            --assets dist -o manifest-out/manifest.json
+          # the part this release does not build, and the keys of installs from before the split, come from the published manifest
+          VER=""
+          if [ "$KIND" = game ]; then VER="--version ${VERSION#v}"; fi
+          python3 release/make_manifest.py $VER --repo "${{ github.repository }}" --tag "$VERSION" \
+            --previous prev/manifest.json --assets dist -o manifest-out/manifest.json
           # Signed manifest (docs/installer.md "Signed manifests"). A committed public key without the secret would ship
           # releases that no install accepts, so that combination fails here.
           if [ -f games/dissidia/update_key.pub ] && [ -z "$RELEASE_SIGNING_KEY" ]; then
@@ -267,8 +377,8 @@ jobs:
           path: psprecomp/manifest-out/*
 
   publish:
-    if: github.event_name == 'push'
-    needs: [build-linux, build-windows, android-app, manifest, install-test]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.manifest.result == 'success' && needs.install-test.result == 'success' }}
+    needs: [previous, build-linux, build-windows, android-app, manifest, install-test]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -285,9 +395,14 @@ jobs:
           name: release-files-windows
           path: psprecomp/dist
       - uses: actions/download-artifact@v4
+        if: env.KIND == 'game'
         with:
           name: release-android
           path: psprecomp/dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: previous-manifest
+          path: psprecomp/prev
       - uses: actions/download-artifact@v4
         with:
           name: release-manifest
@@ -296,7 +411,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 release/make_notes.py --tag "$VERSION" -o notes.md
+          SETUPV=""
+          if [ "$KIND" = installer ]; then SETUPV="--setup-version ${{ needs.previous.outputs.game_version }}"; fi
+          python3 release/make_notes.py --tag "$VERSION" $SETUPV -o notes.md
           # The .sha256 / .fp files are build-time leftovers (manifest.json carries the signed hashes and fingerprints): not published, so the
           # asset list stays short.
           # Stable-named copies of the setup files, so .../releases/latest/download/DissidiaRecomp-Setup-<platform> (the README's links)
@@ -305,4 +422,9 @@ jobs:
             case "$f" in *.sha256|*.fp) continue ;; esac
             cp "$f" "dist/$(basename "$f" | sed -E 's/^DissidiaRecomp-Setup-[0-9][0-9.]*-/DissidiaRecomp-Setup-/')"
           done
+          # An installer release builds no APK, but .../releases/latest/download/DissidiaRecomp-Setup-android.apk must still work: the
+          # published one again, under its stable name only (manifest.json keeps pointing at the release that built it).
+          if [ "$KIND" = installer ]; then
+            python3 release/fetch_part.py android --manifest prev/manifest.json -o dist/DissidiaRecomp-Setup-android.apk
+          fi
           find dist -type f ! -name '*.sha256' ! -name '*.fp' -print0 | xargs -0 gh release create "$VERSION" --repo "${{ github.repository }}" --title "$VERSION" --notes-file notes.md

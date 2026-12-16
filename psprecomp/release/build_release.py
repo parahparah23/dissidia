@@ -3,6 +3,12 @@
 
   build_release.py --platform linux-x86_64|windows-x86_64 --version V --work DIR
                    [--bundle DIR] [--recompiler FILE] [--jobs N] [--no-archive] [--check-only]
+                   [--installer-from DIR | --game-from ARCHIVE]
+
+A release ships two parts (docs/installer.md "Separate installer and game releases"): the installer (the wizard program) and the
+game (everything else). A game release reuses the published installer with --installer-from (a dir holding its DissidiaRecomp[.exe]
+and component.json: release/fetch_part.py part --component installer); an installer release reuses the published game part with
+--game-from (its component archive) and builds only the wizard (steps 1, 4, 5, 6). Without either, both parts are built.
 
 Runs on a Linux host (Windows is cross-built; its recompiler comes from a Windows runner via --recompiler since cargo builds it
 natively there). This is what the GitHub workflow runs per platform (.github/workflows/release.yml) and what can be run by hand
@@ -37,7 +43,7 @@ def run(cmd, env=None, cwd=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--platform", required=True, choices=["linux-x86_64", "windows-x86_64"])
-    ap.add_argument("--version", required=True)
+    ap.add_argument("--version", help="the game part's version (not with --game-from)")
     ap.add_argument("--work", required=True)
     ap.add_argument("--bundle")
     ap.add_argument("--recompiler")
@@ -46,7 +52,27 @@ def main():
     ap.add_argument("--check-only", action="store_true",
                     help="build the runtime core and the setup wizard for the platform, then stop (no recompiler needed, nothing assembled): the pull request check")
     ap.add_argument("--android-sdk", help="an Android SDK dir (ndk, build-tools, platforms; see build_android_sdk.py): adds the Android part to the release")
+    ap.add_argument("--installer-from", help="dir with the published installer's DissidiaRecomp[.exe] and component.json: reuse it, build no wizard")
+    ap.add_argument("--game-from", help="the published game component archive: reuse it, build only the wizard (an installer release)")
     a = ap.parse_args()
+    if a.installer_from and a.game_from:
+        sys.exit("build_release: --installer-from and --game-from build nothing new together")
+    if not a.game_from and not a.version:
+        sys.exit("build_release: --version is needed when the game part is built")
+    if a.game_from:   # the folder and Setup carry the game version: the one inside the reused part
+        import tarfile, zipfile, json
+        g = os.path.abspath(a.game_from)
+        if g.endswith(".zip"):
+            with zipfile.ZipFile(g) as z:
+                cj = json.loads(z.read(next(n for n in z.namelist() if n.count("/") == 1 and n.endswith("/component.json"))))
+        else:
+            with tarfile.open(g) as t:
+                cj = json.load(t.extractfile(next(n for n in t.getnames() if n.count("/") == 1 and n.endswith("/component.json"))))
+        if cj.get("component") != "game":
+            sys.exit("build_release: %s is not a game part" % g)
+        a.version = cj["version"]
+        comp = json.load(open(os.path.join(REPO, "release", "components.json")))
+        print("build_release: installer %s with the published game part %s" % (comp["installer"]["version"], a.version))
     plat = a.platform
     win = plat.startswith("windows")
     cross = plat != "linux-x86_64"
@@ -78,13 +104,62 @@ def main():
 
     # the recompiler (a Windows one has to be passed in)
     rec = a.recompiler
-    if not rec:
+    if a.game_from:
+        rec = None
+    elif not rec:
         if cross and not a.check_only:
             sys.exit("build_release: pass --recompiler for %s (built natively on a Windows runner)" % plat)
         run(["cargo", "build", "--release", "-p", "psp-cli"], cwd=REPO)
         rec = os.path.join(REPO, "target", "release", "psprecomp")
-    rec = os.path.abspath(rec)
+    if rec:
+        rec = os.path.abspath(rec)
+    sdk = sdk_v3 = stub = None
+    if not a.game_from:
+        sdk, sdk_v3, stub = build_core(a, plat, win, work, j, rec, tcfile, env)
+    wizard = None
+    if a.installer_from:
+        d = os.path.abspath(a.installer_from)
+        wizard = os.path.join(d, "DissidiaRecomp" + (".exe" if win else ""))
+        if not os.path.isfile(wizard) or not os.path.isfile(os.path.join(d, "component.json")):
+            sys.exit("build_release: %s needs DissidiaRecomp%s and component.json (release/fetch_part.py part --component installer)"
+                     % (d, ".exe" if win else ""))
+    else:
+        wizard = build_wizard(work, plat, win, j, tcfile, env)
 
+    if a.check_only:
+        print("build_release: %s core and wizard build (check only)" % plat)
+        return
+
+    android_part = None
+    if a.android_sdk and not a.game_from:
+        android_part = build_android(a, work, cross, bundle, stub, env)
+
+    # 5. assemble
+    asm = os.path.join(work, "DissidiaRecomp-%s-%s" % (a.version, plat))
+    cmd = [sys.executable, "-I", os.path.join(HERE, "assemble.py"), "--platform", plat,
+           "--out", asm, "--wizard", wizard, "--cache", os.path.join(work, "cache")]
+    if a.game_from:   # an installer release: the game part as published, a new installer part
+        cmd += ["--game-from", os.path.abspath(a.game_from), "--component-archives", "installer", "--no-archive"]
+    else:
+        cmd += ["--version", a.version, "--recompiler", rec, "--toolchain", bundle, "--sdk", sdk]
+        cmd += ["--component-archives", "game" if a.installer_from else "installer,game"]
+        if a.installer_from:
+            cmd += ["--installer-meta", os.path.join(os.path.abspath(a.installer_from), "component.json")]
+        if a.no_archive:
+            cmd.append("--no-archive")
+        if android_part:
+            cmd += ["--android-part", android_part]
+        if sdk_v3:
+            cmd += ["--sdk-v3", sdk_v3]
+    run(cmd)
+
+    # 6. single-file release: the wizard with the assembled folder appended (setup/payload.h); the archives stay too
+    single = os.path.join(work, "DissidiaRecomp-Setup-%s-%s%s" % (a.version, plat, ".exe" if win else ""))
+    run([sys.executable, "-I", os.path.join(HERE, "make_single.py"), "--wizard", wizard, "--release-dir", asm,
+         "--version", a.version, "-o", single])
+
+
+def build_core(a, plat, win, work, j, rec, tcfile, env):
     # 2. header stub
     stub = os.path.join(work, "stub")
     shutil.rmtree(stub, ignore_errors=True)
@@ -125,22 +200,22 @@ def main():
              "-DPSPRECOMP_REQUIRE_VULKAN=ON", "-DPSPRECOMP_RELEASE_VERSION=" + a.version], env=env)
         run(["cmake", "--build", core3, "-j", j, "--target", "psprecomp_core"], env=env)
         run(["cmake", "--install", core3, "--component", "sdk", "--prefix", sdk_v3], env=env)
+    return sdk, sdk_v3, stub
 
+
+def build_wizard(work, plat, win, j, tcfile, env):
     # 4. wizard
     wiz = os.path.join(work, "setup-" + plat)
     shutil.rmtree(wiz, ignore_errors=True)
     run(["cmake", "-S", os.path.join(REPO, "setup"), "-B", wiz, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
          "-DCMAKE_TOOLCHAIN_FILE=" + tcfile, "-DCMAKE_EXE_LINKER_FLAGS=-s"], env=env)
     run(["cmake", "--build", wiz, "-j", j], env=env)
-    wizard = os.path.join(wiz, "psprecomp_setup" + (".exe" if win else ""))
+    return os.path.join(wiz, "psprecomp_setup" + (".exe" if win else ""))
 
-    if a.check_only:
-        print("build_release: %s core and wizard build (check only)" % plat)
-        return
 
+def build_android(a, work, cross, bundle, stub, env):
     # 4b. Android part (the same for every platform's archive: arm64 libraries built with the NDK, built once per work dir)
-    android_part = None
-    if a.android_sdk:
+    if True:
         android_part = os.path.join(work, "android-part")
         stamp = os.path.join(android_part, "java.sha1")   # the skeleton's extra Java sources (android/game_java): a change rebuilds the part
         import glob, hashlib
@@ -160,25 +235,7 @@ def main():
                  "--ninja", shutil.which("ninja", path=env["PATH"]),
                  "--stub", os.path.join(stub, "out"), "--work", os.path.join(work, "android-work"), "--out", android_part], env=env)
             open(stamp, "w").write(h.hexdigest() + "\n")
-
-    # 5. assemble
-    cmd = [sys.executable, "-I", os.path.join(HERE, "assemble.py"), "--platform", plat, "--version", a.version,
-           "--out", os.path.join(work, "DissidiaRecomp-%s-%s" % (a.version, plat)), "--wizard", wizard, "--recompiler", rec,
-           "--toolchain", bundle, "--sdk", sdk, "--cache", os.path.join(work, "cache")]
-    if a.no_archive:
-        cmd.append("--no-archive")
-    if android_part:
-        cmd += ["--android-part", android_part]
-    if sdk_v3:
-        cmd += ["--sdk-v3", sdk_v3]
-    run(cmd)
-
-    # 6. single-file release: the wizard with the assembled folder appended (setup/payload.h); the archives stay too
-    asm = os.path.join(work, "DissidiaRecomp-%s-%s" % (a.version, plat))
-    single = os.path.join(work, "DissidiaRecomp-Setup-%s-%s%s" % (a.version, plat, ".exe" if win else ""))
-    run([sys.executable, "-I", os.path.join(HERE, "make_single.py"), "--wizard", wizard, "--release-dir", asm,
-         "--version", a.version, "-o", single])
-
+    return android_part
 
 if __name__ == "__main__":
     main()

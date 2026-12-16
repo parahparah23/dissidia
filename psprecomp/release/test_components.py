@@ -160,6 +160,30 @@ def main():
     r = subprocess.run([sys.executable, UPDATE, "apply", "--root", root, "--manifest", "file://" + mbad, "--components"], capture_output=True, text=True)
     check(r.returncode == 1 and rj(root)["components"]["game"]["version"] == "0.2.1", "... and apply changes nothing")
 
+    # what the release workflow reuses: release/fetch_part.py on C's (signed) manifest
+    FETCH = os.path.join(HERE, "fetch_part.py")
+    sys.path.insert(0, os.path.join(REPO, "games", "dissidia", "tools"))
+    import ed25519
+    seed = bytes(range(32)); keyf = os.path.join(base, "key.pub")
+    open(keyf, "w").write(ed25519.public_key(seed).hex() + "\n")
+    body = open(mC, "rb").read(); open(mC + ".sig", "w").write(ed25519.sign(seed, body).hex() + "\n")
+    got = os.path.join(base, "fetched.json")
+    run([sys.executable, "-I", FETCH, "manifest", "--url", "file://" + mC, "--key", keyf, "-o", got])
+    check(open(got, "rb").read() == body, "fetch_part manifest: signed manifest fetched")
+    open(mC + ".sig", "w").write(ed25519.sign(seed, body + b" ").hex() + "\n")
+    r = subprocess.run([sys.executable, "-I", FETCH, "manifest", "--url", "file://" + mC, "--key", keyf, "-o", got + "2"], capture_output=True, text=True)
+    check(r.returncode != 0 and not os.path.exists(got + "2"), "fetch_part manifest: a bad signature is refused")
+    fi = os.path.join(base, "fetch_inst")
+    run([sys.executable, "-I", FETCH, "part", "--manifest", got, "--component", "installer", "--platform", PLAT, "-o", fi])
+    check(open(os.path.join(fi, "DissidiaRecomp")).read() == "wizard two\n" and
+          json.load(open(os.path.join(fi, "component.json")))["version"] == "1.0.1", "fetch_part part installer: wizard and component.json")
+    fg = os.path.join(base, "fetch_game")
+    arch = run([sys.executable, "-I", FETCH, "part", "--manifest", got, "--component", "game", "--platform", PLAT, "-o", fg]).strip()
+    check(os.path.basename(arch).startswith("DissidiaRecomp-game-0.2.1-"), "fetch_part part game: the archive (" + arch + ")")
+    r = subprocess.run([sys.executable, "-I", FETCH, "part", "--manifest", got, "--component", "game", "--platform", "windows-x86_64", "-o", fg],
+                       capture_output=True, text=True)
+    check(r.returncode == 2, "fetch_part part: exit 2 for a part the release lacks")
+
     # 4. an install from before the split
     old = os.path.join(base, "old"); install(os.path.join(A, "DissidiaRecomp-0.2.0-%s.tar.xz" % PLAT), old)
     j = rj(old); del j["components"]; json.dump(j, open(os.path.join(old, "release.json"), "w"))
