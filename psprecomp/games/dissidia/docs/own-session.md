@@ -355,4 +355,5 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Open: `mp_rotate_humans` run 2 split the copies A+C / B+D (NETSYNC "extras" from frame 860, 6 s after seat 3 rotated into slot 0;
     runs hum4, hum5, rhum1 had 0 mismatches). The slot's +0x5B0 bit 2 ("this actor is the player") came from the old body, set on the
     old owner's side's machines. A rotation now sets it only on the machine whose own player drives the slot (opt-out
-    `PSPRECOMP_TAGTEAM_ROTPLAYERBIT_OLD=1`). Whether that was the split's cause is being checked with repeat runs.
+    `PSPRECOMP_TAGTEAM_ROTPLAYERBIT_OLD=1`). Repeat runs rhum3 + rhum4: PASS, 0 mismatches. `mp_rotate_humans` asserts the bit is off on
+    every copy after a rotation (the AI drives it there); the opt-out fails that line.

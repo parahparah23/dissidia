@@ -1114,7 +1114,8 @@ def check_mp_rotate_humans(a, out):
     player who still has a fighter goes to the END of his team's line and comes back with it later ("[ROTATE] ... goes to the end of its team's line
     with X left", then that seat comes in again); the same order on every copy, NETSYNC 0; the result has one row per player, with the fighter he came
     back with as his tag ("+X"). PSPRECOMP_TAGTEAM_ROTKEEP_OLD=1 (--env) fails it (a team whose seats still waited counted as out: the battle was decided
-    before the waiting seat came in); PSPRECOMP_TAGTEAM_ROTBACK_OLD=1 fails it (a fallen seat had played: nobody went back in the line)."""
+    before the waiting seat came in); PSPRECOMP_TAGTEAM_ROTBACK_OLD=1 fails it (a fallen seat had played: nobody went back in the line);
+    PSPRECOMP_TAGTEAM_ROTPLAYERBIT_OLD=1 fails the 'is the player' line (the slot kept the old body's +0x5B0 bit 2 on the old owner's side: one run split A+C / B+D)."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -1155,6 +1156,8 @@ def check_mp_rotate_humans(a, out):
         v.check(len(rows) == 4 and len(set(pn)) == 4, 'copy %s: one result row per player (%s)' % (side, ' '.join('%s %s%s' % (p, c, '+' + t if t else '') for p, c, t in rows) or 'no result'))
         bad = [c for _, c in again if not any(t and c.startswith(t) for _, _, t in rows)]
         v.check(bool(rows) and not bad, 'copy %s: the fighter a player came back with is his row\'s tag (%s)' % (side, ','.join(bad) or 'ok'))
+        pb = [m.group(1) for m in (re.search(r"'is the player' bit \d -> (\d) on this machine", l) for l in lines) if m]   # (TEST_HUMANAI: the AI drives every rotated slot)
+        v.check(bool(pb) and set(pb) == {'0'}, "copy %s: a slot a seat rotated into is not 'the player' on a machine whose pad does not drive it (%s)" % (side, ','.join(pb) or 'no line'))
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
         v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
     return v.ok, v.lines
