@@ -532,3 +532,12 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Test aid `PSPRECOMP_ADHOC_MAXPEERS_TEST=n` makes the room smaller.
   - Check mp_room_overflow (room of 3, 4 copies): PASS. OWNROOM_OLD fails it.
   - Next: step 2 (the overflow member's players screen as the host's guest, beacon reads up to 32).
+- 16 Dec, own room step 2 experiment (run or3; room of 3, 4 copies; `PSPRECOMP_ADHOC_OVERFLOW_PROMOTE=1`, off by default):
+  - When the host starts, the runtime sends each overflow member an accept with the room data, the game's last data message ("EXIT") and a bye.
+  - The overflow member's game then follows the room into the battle group like a member (its 3 PTP links to the host's ports 100-102 connect).
+  - The host's game then deletes the room ("Room has been deleted due to a connection error"): the PTP links of a MAC that is not in its room break it.
+  - So overflow members cannot go through retail's battle group. Way forward:
+    - the host's runtime keeps their PTP links away from its game;
+    - they start from the host's tables (the own start, spike 0.2a), sent to them by side message, without retail's Party Select / setup screen.
+    - To find out first: can a copy whose game sits on the "waiting for the host" screen run the own start, or does it need the setup screen's state?
+  - The harness counts a copy that logs `[OWNROOM] this copy is an overflow member` as joined.

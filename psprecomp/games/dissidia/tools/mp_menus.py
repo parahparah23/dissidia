@@ -275,8 +275,8 @@ def ffa_flow(a, cs, S, out):
         S.press(c, 'down', 'down', 'cross')
         S.wait(lambda c=c: f.has(c, r'match \d+ event 1 '), 25, 'the room is listed (%s)' % c.side)
         time.sleep(0.3)
-        S.wait(lambda i=i: f.count(A, r'match \d+ event 2 ') >= i, 20, 'entry request (%s)' % c.side, lambda c=c: S.press(c, 'cross'), 2.5)
-        f.log('%s joined the room' % c.side)
+        S.wait(lambda i=i, c=c: f.count(A, r'match \d+ event 2 ') >= i or f.has(c, r'\[OWNROOM\] this copy is an overflow member'), 20, 'entry request (%s)' % c.side, lambda c=c: S.press(c, 'cross'), 2.5)
+        f.log('%s joined the room%s' % (c.side, ' (as an overflow member: the room is full)' if f.has(c, r'\[OWNROOM\] this copy is an overflow member') else ''))
     time.sleep(1.0); m.shot(A, out, '6_A_room_full')
     S.press(A, 'up', 'cross'); time.sleep(0.8)
     bg = r'joined group "\d+"'

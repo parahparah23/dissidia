@@ -164,6 +164,7 @@ struct Match {
     uint32_t cb = 0;
     bool started = false;
     std::vector<uint8_t> hello_opt;
+    std::vector<uint8_t> last_acc, last_data;   // 16 Dec (overflow members): the game's latest accept payload / data message, replayed to overflow members when the room starts
     std::map<Mac, MPeer> peers;
     int64_t next_hello = 0, next_ping = 0;
     uint32_t data_id = 1;
@@ -1877,6 +1878,19 @@ void h_MStop(uint8_t*, recomp_context* ctx) {
     Match* m = find_match((int)ARG(0));
     if (!m) { ret(ctx, E_INVALID_ARG); return; }
     MLOG(*m, "stopped (%zu peer(s), %zu unacknowledged data)", m->peers.size(), m->outq.size());
+    // 16 Dec (a game module's own room): when the room's host starts (stops its matching after its members got their last data message),
+    // the overflow members get what a member got: an accept with the room data, that last message, a bye. Their games then follow the
+    // room into the next group like any member. EXPERIMENT, off unless PSPRECOMP_ADHOC_OVERFLOW_PROMOTE=1: run or3 (16 Dec) showed the host's game
+    // deletes the room ("connection error") when the promoted member's PTP links reach it, so by default they are cancelled.
+    static const bool promote = std::getenv("PSPRECOMP_ADHOC_OVERFLOW_PROMOTE") != nullptr;
+    if (promote && m->mode == 1 && !m->last_data.empty())
+        for (auto& [mac, p] : m->peers) if (p.s == MPeer::OVERFLOW) {
+            const std::vector<uint8_t>& acc = m->last_acc.empty() ? m->hello_opt : m->last_acc;
+            MLOG(*m, "overflow member %s: accept (%zu bytes), the last data message (%zu bytes), bye", mac_str(mac).c_str(), acc.size(), m->last_data.size());
+            for (int rep = 0; rep < (match_rel() ? 2 : 1); rep++) {
+                match_send(*m, mac, MO_ACCEPT, acc); match_send(*m, mac, MO_DATA, m->last_data, m->data_id + 0x40000000u); match_send(*m, mac, MO_BYE, {}); }
+            p.s = MPeer::HELLO;   // (done: no cancel below)
+        }
     for (auto& [mac, p] : m->peers)
         for (int rep = 0; rep < (match_rel() ? 2 : 1); rep++) {   // sent twice: a lost bye / cancel left the other side waiting for its time-out
             if (p.s == MPeer::ESTAB) match_send(*m, mac, MO_BYE, {});
@@ -1914,7 +1928,7 @@ void h_MSelect(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*, optlen, opt
     auto it = m->peers.find(mac);
     int64_t t = now_us();
     if (it != m->peers.end() && it->second.s == MPeer::REQ_BY) {
-        it->second.s = MPeer::ACCEPTED; it->second.last_seen = t; it->second.acc = o; it->second.state_at = it->second.tx_at = t;
+        it->second.s = MPeer::ACCEPTED; it->second.last_seen = t; it->second.acc = o; m->last_acc = o; it->second.state_at = it->second.tx_at = t;
         MLOG(*m, "accept sent to %s (%zu bytes of room data)", mac_str(mac).c_str(), o.size());
         match_send(*m, mac, MO_ACCEPT, o);
     } else if (m->mode != 1) {
@@ -1953,6 +1967,7 @@ void h_MSendData(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*, datalen, 
     const uint32_t did = m->data_id++;
     MLOG(*m, "data %u sent to %s: %s", did, mac_str(mac).c_str(), data_tag(d).c_str());
     match_send(*m, mac, MO_DATA, d, did);
+    m->last_data = d;
     if (match_rel()) { const int64_t t = now_us(); m->outq.push_back({mac, did, d, t, t + MATCH_REXMT_US, 0}); }
     ret(ctx, 0);
 }
