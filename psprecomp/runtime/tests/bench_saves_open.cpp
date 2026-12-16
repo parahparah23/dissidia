@@ -7,6 +7,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <thread>
+#ifndef _WIN32
+#include <unistd.h>   // mkdtemp (macOS declares it only here)
+#endif
 namespace fs = std::filesystem;
 using Clk = std::chrono::steady_clock;
 static double ms(Clk::time_point a) { return std::chrono::duration<double, std::milli>(Clk::now() - a).count(); }

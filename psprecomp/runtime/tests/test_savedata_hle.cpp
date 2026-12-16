@@ -11,6 +11,9 @@ void psp_cloud_glue_after_save() {}
 
 #include <sys/mman.h>
 #include <cstdlib>
+#ifndef _WIN32
+#include <unistd.h>   // mkdtemp (macOS declares it only here)
+#endif
 
 // ---- stubs for the runtime services psp_hle_utility.cpp links against ----
 bool psp_png_decode_rgba(const uint8_t*, size_t, std::vector<uint8_t>&, int&, int&, std::string*) { return false; }

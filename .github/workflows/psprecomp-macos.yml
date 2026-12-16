@@ -52,5 +52,6 @@ jobs:
       - name: Host tests
         run: |
           targets=$(ninja -C work/core -t targets all | sed -n 's/^\(test_[a-z0-9_]*\):.*/\1/p' | sort -u)
-          cmake --build work/core -j "$(sysctl -n hw.ncpu)" --target $targets
+          # -k 0: keep going after a failed file, so one run lists every Mac build error
+          cmake --build work/core -j "$(sysctl -n hw.ncpu)" --target $targets -- -k 0
           ctest --test-dir work/core --output-on-failure --timeout 300

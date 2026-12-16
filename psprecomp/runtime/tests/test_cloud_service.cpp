@@ -10,6 +10,9 @@
 #include <chrono>
 #include <thread>
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <unistd.h>   // mkdtemp (macOS declares it only here)
+#endif
 
 using namespace psp_cloud;
 namespace svc = psp_cloud_svc;

@@ -7,6 +7,9 @@
 #include "cloud_fixture.h"
 
 #include <algorithm>
+#ifndef _WIN32
+#include <unistd.h>   // mkdtemp (macOS declares it only here)
+#endif
 
 using namespace psp_cloud;
 
