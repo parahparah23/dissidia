@@ -1686,13 +1686,36 @@ void ps_screen_hook(uint8_t* rdram, recomp_context* ctx) {
         { const uint32_t tw = r32(sc + 0x224u); float tf; std::memcpy(&tf, &tw, 4); if (tf > 0.f && tf < 5000.f) { g_ffao_t = tf; g_ffao_t0 = std::max(g_ffao_t0, tf); } }   // the screen's countdown (a float, counts down); read only
         const uint32_t blk = r32(0x089D7F3Cu); const uint32_t party = okp(blk) ? r32(blk + 0x18u) : 0xFFFFFFFFu; const bool seated = party <= 1u;
         static int64_t last = 0; const int64_t nw = steady_ms(); int total = 0; const int seat = dissidia_tagteam_ffa_seat(&total);
-        if (!seated && total >= 2 && total >= psp_adhoc_group_size() && g_ps_ca + g_ps_cb < total && nw - last > 800) {
+        // 16 Dec (own room, overflow members): our seats (beacons) can be more than the game's room members, whose joins alone it places; a join
+        // restarts its 10 s countdown, so posting on while the room table (DAT_09B6DF08, menu-multilobby.md 5.2: 10 x 0x1C entries, id at +0x1A;
+        // +0x118 two party lists {5 ids, count}; +0x140 watcher count) has every member placed kept the countdown from ever ending (run or5).
+        // PSPRECOMP_TAGTEAM_OWNROOM_OLD=1: old.
+        { static uint32_t lc = 0xFFFFFFFFu, la = 0xFFFFFFFFu; static bool cd = false; const uint32_t c = r32(0x09B6EEF0u), ar = r32(0x09B6EEF4u);   // (16 Dec, own room: the room's result code / countdown, logged on change)
+          if (c != lc || ar != la) { lc = c; la = ar; std::string tb; char t[16];
+              for (uint32_t i = 0; i < 10; i++) { int16_t id; std::memcpy(&id, g_ram + ((0x09B6DF08u + i * 0x1Cu + 0x1Au) & 0x07FFFFFFu), 2); std::snprintf(t, sizeof t, " %d", id); tb += t; }
+              tb += " | parties"; for (uint32_t k = 0; k < 12; k++) { int16_t v; std::memcpy(&v, g_ram + ((0x09B6DF08u + 0x118u + 2 * k) & 0x07FFFFFFu), 2); std::snprintf(t, sizeof t, " %d", v); tb += t; }
+              std::fprintf(stderr, "[OWNROOM] Party Select result code %u arg %u; room table ids%s\n", c, ar, tb.c_str()); }
+          if (g_ffao_t > 0.f && !cd) { cd = true; std::fprintf(stderr, "[OWNROOM] Party Select countdown running (%.0f)\n", g_ffao_t); } }
+        bool all_placed = false; int mem = 0;
+        if (!std::getenv("PSPRECOMP_TAGTEAM_OWNROOM_OLD")) {
+            const uint32_t rt = 0x09B6DF08u;
+            for (uint32_t i = 0; i < 10; i++) { int16_t id; std::memcpy(&id, g_ram + ((rt + i * 0x1Cu + 0x1Au) & 0x07FFFFFFu), 2); if (id >= 0) mem++; }
+            uint16_t c0, c1, cw; std::memcpy(&c0, g_ram + ((rt + 0x118u + 10u) & 0x07FFFFFFu), 2); std::memcpy(&c1, g_ram + ((rt + 0x118u + 22u) & 0x07FFFFFFu), 2); std::memcpy(&cw, g_ram + ((rt + 0x140u) & 0x07FFFFFFu), 2);
+            all_placed = mem >= 2 && c0 + c1 + cw >= mem && mem < psp_adhoc_group_size();   // (overflow members only: more humans in the group than room members; total counts CPU seats too, run os3)
+            static bool told = false; if (all_placed && !told) { told = true; std::fprintf(stderr, "[OWNROOM] Party Select: the game's %d room members are all placed (%d humans with the overflow members): no more join messages\n", mem, psp_adhoc_group_size()); }
+        }
+        if (!seated && !all_placed && total >= 2 && total >= psp_adhoc_group_size() && g_ps_ca + g_ps_cb < total && nw - last > 800) {
             last = nw; FuncPtr post = ovl_menu_lookup(FMT_POST); const uint32_t owner = r32(r32(FMT_OWNER_PTR));
             if (post && owner) {
                 const recomp_context save = *ctx; const uint32_t rec = static_cast<uint32_t>(save.r[29]) - 2048u; const uint32_t want = seat & 1;
-                w32(rec, (want << 16) | static_cast<uint32_t>(seat));   // {order u16, party u16}: seen with real joins A = 0, B (second, Party B) = 0x00010001, C (third, Party A) = 2
+                uint32_t mid = static_cast<uint32_t>(seat);   // 16 Dec (own room): the join carries the game's member id (the net session root's local peer, +0x1644), which is the
+                // seat only while every seat is a room member: with overflow members counted, member 2 was posted as "3" and never placed (run or8). OWNROOM_OLD: the seat.
+                // (only with overflow members, fewer room members than seats: the other paths expect the seat numbers in the party lists; a member id there
+                //  broke the rematch of mp_ffa_own_session, run os1)
+                if (!std::getenv("PSPRECOMP_TAGTEAM_OWNROOM_OLD") && mem >= 2 && mem < psp_adhoc_group_size()) { const uint32_t root = r32(0x089D8364u); if (okp(root) && r32(root + 0x1644u) < 10u) mid = r32(root + 0x1644u); }
+                w32(rec, (want << 16) | mid);   // {order u16, party u16}: seen with real joins A = 0, B (second, Party B) = 0x00010001, C (third, Party A) = 2
                 ctx->r[4] = static_cast<int32_t>(owner); ctx->r[5] = 1; ctx->r[6] = static_cast<int32_t>(rec); ctx->r[7] = 4; post(rdram, ctx); *ctx = save;
-                std::fprintf(stderr, "[ONLINEMS] free-for-all: seat %d of %d joins Party %c by the screen's own join message (no pad)\n", seat, total, want ? 'B' : 'A');
+                std::fprintf(stderr, "[ONLINEMS] free-for-all: seat %d of %d (member %u) joins Party %c by the screen's own join message (no pad)\n", seat, total, mid, want ? 'B' : 'A');
             }
         }
     }

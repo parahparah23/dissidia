@@ -1910,9 +1910,10 @@ void h_MStop(uint8_t*, recomp_context* ctx) {
     MLOG(*m, "stopped (%zu peer(s), %zu unacknowledged data)", m->peers.size(), m->outq.size());
     // 16 Dec (a game module's own room): when the room's host starts (stops its matching after its members got their last data message),
     // the overflow members get what a member got: an accept with the room data, that last message, a bye. Their games then follow the
-    // room into the next group like any member. EXPERIMENT, off unless PSPRECOMP_ADHOC_OVERFLOW_PROMOTE=1: run or3 (16 Dec) showed the host's game
-    // deletes the room ("connection error") when the promoted member's PTP links reach it, so by default they are cancelled.
-    static const bool promote = std::getenv("PSPRECOMP_ADHOC_OVERFLOW_PROMOTE") != nullptr;
+    // room into the next group like any member; their links there are shadows (no game sees them, they get the mirrored member's stream) and
+    // their game module takes that member's card (runs or3-or9, 16 Dec). On whenever the game module set the overflow hooks;
+    // PSPRECOMP_ADHOC_OVERFLOW_PROMOTE=0: they are cancelled at the start.
+    static const bool promote = !(std::getenv("PSPRECOMP_ADHOC_OVERFLOW_PROMOTE") && std::atoi(std::getenv("PSPRECOMP_ADHOC_OVERFLOW_PROMOTE")) == 0);
     if (promote && m->mode == 1 && !m->last_data.empty()) {
         g_mirror_set = false;
         for (auto& [mac, p] : m->peers) if (p.s == MPeer::ESTAB) { g_mirror_mac = mac; g_mirror_set = true; break; }

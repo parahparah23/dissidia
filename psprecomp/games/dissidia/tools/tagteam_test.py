@@ -1367,9 +1367,9 @@ def check_mp_tag_neutral(a, out):
 
 
 def check_mp_room_overflow(a, out):
-    """16 Dec (#232 own room, step 5.1): a join past the room's size is kept as an overflow member (in the ad-hoc group, not in the game's room).
-    The room is made 3 big (PSPRECOMP_ADHOC_MAXPEERS_TEST=3), 4 copies join: the host keeps D as an overflow member and D learns it.
-    The players screen / battle of overflow members are later steps, so the run's own result is not checked (D never enters the room).
+    """16 Dec (#232 own room, steps 5.1-5.2): a join past the room's size is kept as an overflow member (in the ad-hoc group, not in the game's room).
+    The room is made 3 big (PSPRECOMP_ADHOC_MAXPEERS_TEST=3), 4 copies join a Team 3 vs 3: the host keeps D as an overflow member, D takes the mirrored
+    member's card at the start, all four copies reach the battle with the same six seats, each its own fighter, NETSYNC 0.
     PSPRECOMP_TAGTEAM_OWNROOM_OLD=1 fails it (a full room refuses the join as retail does)."""
     v = Verdict()
     lock = mp_slot()
@@ -1377,8 +1377,8 @@ def check_mp_room_overflow(a, out):
         v.check(False, 'no free port slot')
         return v.ok, v.lines
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_ADHOC_MAXPEERS_TEST=3'] + list(a.env_extra))
-    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team3', '--battle', '--n', '4',
-           '--secs', '10', '--slot', str(lock[0]), '--out', out, '--env', env]
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team3', '--battle', '--n', '4', '--my-team', 'A:0,B:1,C:0,D:1',
+           '--secs', '30', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
         subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
@@ -1389,6 +1389,20 @@ def check_mp_room_overflow(a, out):
     v.check(any('kept as an overflow member' in l for l in la), 'copy A (host): the 4th join is kept as an overflow member')
     v.check(not any('room full' in l and 'refused' in l for l in la), 'copy A (host): no join refused')
     v.check(any('[OWNROOM] this copy is an overflow member' in l for l in ld), 'copy D: knows it is an overflow member')
+    v.check(any('[OWNROOM] room data: card' in l for l in ld), 'copy D: takes the mirrored member\'s card in the room data')
+    lay = {}
+    for side in 'ABCD':
+        path = os.path.join(out, 'run_%s.log' % side)
+        lines = log_lines(path) if os.path.exists(path) else []
+        v.check(any('[TTLOCK] start' in l for l in lines), 'copy %s: in the battle' % side)
+        t = [re.search(r'\[TEAMS\] (\d+) players, 2 teams: ([\d,]+)', l) for l in lines]; t = [m for m in t if m]
+        lay[side] = t[-1].group(2) if t else None
+        nm = [re.search(r'NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l) for l in lines]; nm = [m for m in nm if m]
+        v.check(bool(nm) and int(nm[-1].group(2)) == 0 and int(nm[-1].group(1)) > 300, 'copy %s: NETSYNC mismatched %s' % (side, nm[-1].group(2) if nm else 'no count'))
+        own = [l for l in lines if "is this player's own" in l]
+        lay[side + 'own'] = re.search(r'\(char (\d+)\)', own[-1]).group(1) if own else None
+    v.check(lay['A'] is not None and len(lay['A'].split(',')) == 6 and all(lay[s] == lay['A'] for s in 'BCD'), 'every copy builds the same six seats (%s)' % lay['A'])
+    v.check(len({lay[s + 'own'] for s in 'ABCD'} - {None}) == 4, 'every copy has its own fighter (%s)' % ','.join(str(lay[s + 'own']) for s in 'ABCD'))
     return v.ok, v.lines
 
 

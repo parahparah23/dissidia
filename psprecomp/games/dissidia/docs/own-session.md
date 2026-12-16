@@ -561,3 +561,18 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Result: D's game opens Party Select, and all 4 copies reach the players screen; no room deleted.
   - Now stuck at "picks enabled": the hidden Party Select waits for 4 seats' join messages, and the host's game has 3 members.
   - Next: the party record written from our plan on every copy, with no join messages (the phase 1 plan below, "Next (phase 1)"). Retail's 2 x 5 Party Select cannot hold 10+ anyway.
+- 16 Dec, own room step 2 done (runs or6-or9; promotion now on whenever the game module sets the overflow hooks; runtime opt-out `PSPRECOMP_ADHOC_OVERFLOW_PROMOTE=0`, game opt-out OWNROOM_OLD):
+  - or7: the host's game answered result code 1 ("not all placed") after its 3 members joined.
+  - or8 (room table logged on each code change) showed why: Party B held ids 1 and **3**, member 2 never placed.
+    - Our hidden Party Select join carried our seat number as the member id. That only matched while every seat was a room member.
+    - Fix: the join carries the game's member id, the net session root's local peer (`*0x089D8364 + 0x1644`).
+  - Also: no more join messages once the game's room table has every member placed. Each join restarts its 10 s countdown, so repeated joins kept it from ending.
+  - or9: result code 0, countdown, setup screen, players screen, battle on all 4 copies. TEAMS layout the same everywhere, each copy its own fighter, NETSYNC 0.
+  - mp_room_overflow now checks all of that: PASS (ro4). OWNROOM_OLD fails it (roo4).
+  - Next: 10+ humans for real (11+ copies on this host and the desktop .131); seats past 10 and `kMaxPlayers`; the rotation / on-stage cap.
+- 16 Dec, regression (reg1: mp_team_preset, mp_cpu_lineup, mp_teams_mode, mp_ffa_group_picks PASS; mp_ffa_own_session FAIL).
+  - Two fixes from it, so the own-room code only acts when there are overflow members:
+    - the member id in the join is used only then: the other paths expect seat numbers in the party lists;
+    - "fewer room members than humans" now compares with `psp_adhoc_group_size()`. `total` counts CPU seats.
+  - mp_ffa_own_session's round-2 failure turned out intermittent: os5 with the hooks off failed, os6 with them on passed. Listed as intermittent in docs/testing.md; root cause still open.
+  - mp_room_overflow PASS again (ro6).
