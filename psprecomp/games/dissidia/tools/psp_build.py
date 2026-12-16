@@ -303,6 +303,12 @@ def main():
             env["ZIG_GLOBAL_CACHE_DIR"] = os.path.join(work, ".zig-cache")   # libc++ etc. are built once per work folder
             env.pop("CC", None)
             env.pop("CXX", None)
+        # A macOS bundle (ALPHA, toolchain/build_bundle_macos.py) compiles with the Xcode Command Line Tools' clang: the SDK and
+        # Apple's frameworks only come with them.
+        if sys.platform == "darwin" and not a.no_compile and \
+                subprocess.run(["xcrun", "--find", "clang"], capture_output=True).returncode != 0:
+            die("the Xcode Command Line Tools are needed to build the game on a Mac: run  xcode-select --install  in Terminal, "
+                "then start the installer again")
         pc = os.path.join(tc, "lib", "pkgconfig")
         if os.path.isdir(pc):
             env["PKG_CONFIG_PATH"] = os.pathsep.join([pc, env.get("PKG_CONFIG_PATH", "")]).rstrip(os.pathsep)

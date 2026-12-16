@@ -87,7 +87,7 @@ def main():
     comps = {}
     for fn in sorted(os.listdir(a.assets)):
         path = os.path.join(a.assets, fn)
-        cm = re.fullmatch(r"DissidiaRecomp-(installer|game)-(.+)-((?:linux|windows)-x86_64)\.(tar\.xz|zip)", fn)
+        cm = re.fullmatch(r"DissidiaRecomp-(installer|game)-(.+)-((?:linux|windows)-x86_64|darwin-(?:arm64|x86_64))\.(tar\.xz|zip)", fn)
         if cm:
             meta = read_component_json(path)
             comp, ver, plat = cm.group(1), cm.group(2), cm.group(3)

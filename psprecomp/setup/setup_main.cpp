@@ -443,7 +443,12 @@ struct App {
                 p.tab = "Welcome";
                 p.rows = {row("Install the game",
                               "Builds the game on this computer from your own copy of Dissidia 012 (EU or US, ISO or CSO). "
-                              "Nothing from the game is downloaded or shipped with this program. It takes a while."),
+                              "Nothing from the game is downloaded or shipped with this program. It takes a while."
+#ifdef __APPLE__
+                              " The Mac version is an untested ALPHA: it may not build or run. It needs the Xcode Command Line Tools "
+                              "(run  xcode-select --install  in Terminal first). Please report what happens."
+#endif
+                              ),
                           row("Report an issue", "Tell the developer what went wrong. You see exactly what is sent before it goes."),
                           row("Quit")};
             }
@@ -719,6 +724,8 @@ struct App {
         pr.facts.push_back({"installer_screen", std::to_string((int)screen)});
 #ifdef _WIN32
         pr.facts.push_back({"installer_platform", "windows"});
+#elif defined(__APPLE__)
+        pr.facts.push_back({"installer_platform", "macos"});
 #else
         pr.facts.push_back({"installer_platform", "linux"});
 #endif
