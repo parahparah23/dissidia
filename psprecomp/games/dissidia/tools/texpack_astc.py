@@ -6,7 +6,13 @@ PSNR, --min-psnr), so world art shrinks to ~3.6 bits per pixel while text and fi
 did not change (fnv1a64 in the out dir's .astc_src) is not encoded again. Writes <out>/hashes.txt (<id> <fnv1a64 of the .astc>,
 the format the game's updater reads, texpack_download.cpp).
 
-  texpack_astc.py --astcenc ~/tools/astc/src/build/Source/astcenc-avx2 SRC_DIR OUT_DIR [-j 8] [--min-psnr 40]
+  texpack_astc.py --astcenc ~/tools/astc/src/build/Source/astcenc-avx2 SRC_DIR OUT_DIR [-j 8] [--min-psnr 40] [--no-mips]
+
+Mip levels (default on): after level 0 each file carries its smaller levels, so a GPU with ASTC samples the blocks as they are
+(no CPU decode, no glGenerateMipmap, which compressed textures cannot do). Layout after level 0's blocks: "PRMP", version 1, the
+count of extra levels, 10 zero bytes, then levels 1..n (each max(1, w >> i) x max(1, h >> i), level 0's block size, down to 1x1).
+Readers of the plain .astc container (older game builds, astcenc -dl) decode level 0 and ignore the tail. Each level is a 2x2 box
+filter of the one above (straight alpha, like glGenerateMipmap). About +33% file size. runtime/src/psp_astc.cpp psp_astc_levels.
 """
 import argparse, concurrent.futures as cf, hashlib, os, shutil, subprocess, sys, tempfile
 
@@ -36,7 +42,53 @@ def psnr(a, b):
     return 99.0 if mse < 1e-6 else 10 * np.log10(255.0 ** 2 / mse)
 
 
-def encode(astcenc, src, dst, min_psnr, quality):
+def _area_axis(a, n, axis):
+    """Resample axis `axis` of a float array to n samples, each the mean over the source span it covers (area / box filter)."""
+    m = a.shape[axis]
+    if m == n:
+        return a
+    edges = np.arange(n + 1) * (m / n)
+    c = np.concatenate([np.zeros_like(np.take(a, [0], axis)), np.cumsum(a, axis=axis)], axis=axis)
+
+    def at(x):   # integral of the source from 0 to x (linear inside a sample)
+        i = np.minimum(np.floor(x).astype(int), m - 1)
+        f = (x - i).reshape([-1 if k == axis else 1 for k in range(a.ndim)])
+        return np.take(c, i, axis) + f * np.take(a, i, axis)
+    s = at(edges)
+    return (np.take(s, np.arange(1, n + 1), axis) - np.take(s, np.arange(n), axis)) / (m / n)
+
+
+def box_down(a):
+    """One mip step of a float RGBA array: size max(1, n >> 1) on each axis (as GL sizes levels), each pixel the mean of the
+    source area it covers (a 2x2 box for even sizes; straight alpha, like glGenerateMipmap)."""
+    h, w = a.shape[:2]
+    a = _area_axis(a, max(1, h >> 1), 0)
+    return _area_axis(a, max(1, w >> 1), 1)
+
+
+def mip_tail(astcenc, ref, blk, quality, td):
+    """The PRMP tail (header + levels 1..n) for an RGBA uint8 picture, encoded in block size blk."""
+    lv = ref.astype(np.float64)
+    out = []
+    while lv.shape[0] > 1 or lv.shape[1] > 1:
+        lv = box_down(lv)
+        i = len(out) + 1
+        png = os.path.join(td, "mip%d.png" % i); o = os.path.join(td, "mip%d.astc" % i)
+        Image.fromarray(np.clip(np.rint(lv), 0, 255).astype(np.uint8), "RGBA").save(png)
+        subprocess.run([astcenc, "-cl", png, o, blk, quality, "-silent", "-j", "1"], check=True)
+        data = open(o, "rb").read()
+        bx, by = (int(v) for v in blk.split("x"))
+        assert lv.shape[:2] == (max(1, ref.shape[0] >> i), max(1, ref.shape[1] >> i)), (lv.shape, ref.shape, i)
+        want = ((lv.shape[1] + bx - 1) // bx) * ((lv.shape[0] + by - 1) // by) * 16
+        if len(data) != 16 + want:
+            raise RuntimeError("astcenc wrote %d bytes for a %dx%d level, expected %d" % (len(data), lv.shape[1], lv.shape[0], 16 + want))
+        out.append(data[16:])
+    if not out:
+        return b""
+    return b"PRMP" + bytes([1, len(out)]) + bytes(10) + b"".join(out)
+
+
+def encode(astcenc, src, dst, min_psnr, quality, mips=True):
     ref = np.asarray(Image.open(src).convert("RGBA"))
     with tempfile.TemporaryDirectory() as td:
         last = None
@@ -49,6 +101,10 @@ def encode(astcenc, src, dst, min_psnr, quality):
             if q >= min_psnr:
                 break
         shutil.copyfile(last[0], dst + ".tmp")
+        if mips:
+            tail = mip_tail(astcenc, ref, last[1], quality, td)
+            with open(dst + ".tmp", "ab") as fh:
+                fh.write(tail)
         os.replace(dst + ".tmp", dst)
         return last[1], last[2]
 
@@ -60,6 +116,7 @@ def main():
     ap.add_argument("-j", type=int, default=os.cpu_count())
     ap.add_argument("--min-psnr", type=float, default=40.0)
     ap.add_argument("--quality", default="-medium")
+    ap.add_argument("--no-mips", action="store_true", help="level 0 only (the files of the first ASTC pack)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     state_f = os.path.join(a.out, ".astc_src")
@@ -74,7 +131,9 @@ def main():
     for i in ids:
         h = sha_file(os.path.join(a.src, i + ".png"))
         src_hash[i] = h
-        if state.get(i, [None])[0] != h or not os.path.isfile(os.path.join(a.out, i + ".astc")):
+        st = state.get(i, [None])
+        mips_ok = (len(st) >= 4 and st[3] == "m") != a.no_mips   # (a file of the other kind is made again)
+        if st[0] != h or not mips_ok or not os.path.isfile(os.path.join(a.out, i + ".astc")):
             todo.append(i)
     for f in os.listdir(a.out):   # textures removed from the source
         if f.endswith(".astc") and f[:-5] not in src_hash:
@@ -82,11 +141,11 @@ def main():
     print("texpack_astc: %d textures, %d to encode" % (len(ids), len(todo)), flush=True)
     counts = {}
     with cf.ThreadPoolExecutor(a.j) as ex:
-        futs = {ex.submit(encode, a.astcenc, os.path.join(a.src, i + ".png"), os.path.join(a.out, i + ".astc"), a.min_psnr, a.quality): i for i in todo}
+        futs = {ex.submit(encode, a.astcenc, os.path.join(a.src, i + ".png"), os.path.join(a.out, i + ".astc"), a.min_psnr, a.quality, not a.no_mips): i for i in todo}
         for n, f in enumerate(cf.as_completed(futs), 1):
             i = futs[f]
             blk, q = f.result()
-            state[i] = [src_hash[i], blk, "%.1f" % q]
+            state[i] = [src_hash[i], blk, "%.1f" % q, "-" if a.no_mips else "m"]
             counts[blk] = counts.get(blk, 0) + 1
             if n % 100 == 0 or n == len(todo):
                 print("  %d/%d %s" % (n, len(todo), counts), flush=True)

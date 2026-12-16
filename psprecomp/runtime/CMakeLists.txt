@@ -283,6 +283,7 @@ set(RUNTIME_SOURCES
     src/psp_ge_texture.cpp
     src/psp_tex_pack.cpp
     src/psp_astc.cpp
+    src/psp_astc_gl.cpp   # ASTC pack files as GPU blocks (issue #145)
     src/psp_texpacks.cpp
     src/psp_download.cpp
     src/psp_fx_manifest.cpp
@@ -659,6 +660,10 @@ add_executable(test_tex_pack_ppsspp tests/test_tex_pack_ppsspp.cpp src/psp_tex_p
 target_include_directories(test_tex_pack_ppsspp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_tex_pack_ppsspp PRIVATE ZLIB::ZLIB $<$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<PLATFORM_ID:Android>>>:pthread>)
 add_test(NAME tex_pack_ppsspp COMMAND test_tex_pack_ppsspp)
+add_executable(test_astc_levels tests/test_astc_levels.cpp src/psp_tex_pack.cpp src/psp_astc.cpp ${PSP_ASTCENC_SOURCES})
+target_include_directories(test_astc_levels PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(test_astc_levels PRIVATE ZLIB::ZLIB $<$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<PLATFORM_ID:Android>>>:pthread>)
+add_test(NAME astc_levels COMMAND test_astc_levels)
 add_executable(test_refl_table tests/test_refl_table.cpp src/psp_refl_table.cpp)
 target_include_directories(test_refl_table PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME refl_table COMMAND test_refl_table)
@@ -886,6 +891,15 @@ if(PSPRECOMP_TOOLCHAIN_JSON)
     install(FILES "${PSPRECOMP_TOOLCHAIN_JSON}" DESTINATION . COMPONENT sdk)
 endif()
 install(DIRECTORY ${PSP_GAME_INCLUDE_DIR}/ DESTINATION include COMPONENT sdk FILES_MATCHING PATTERN "*.h")
+
+# ASTC texture-pack files as GPU blocks on a real GL driver (issue #145). Skips without a display or without ASTC in the driver;
+# Mesa's llvmpipe has ASTC: xvfb-run ctest -R astc_gl on a machine without a GPU that does.
+if(NOT ANDROID)
+    add_executable(test_astc_gl tests/test_astc_gl.cpp src/psp_astc_gl.cpp src/psp_astc.cpp src/glad.c ${PSP_ASTCENC_SOURCES})
+    target_include_directories(test_astc_gl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(test_astc_gl PRIVATE PkgConfig::SDL2)
+    add_test(NAME astc_gl COMMAND test_astc_gl)
+endif()
 
 # Vulkan backend foundation (docs/VULKAN_PORT.md). Standalone test: headless device + clear/readback, and with --window
 # an SDL Vulkan swapchain. These dev-machine tests need the system Vulkan headers; the loader (psp_vk_loader.cpp) opens libvulkan at run time.

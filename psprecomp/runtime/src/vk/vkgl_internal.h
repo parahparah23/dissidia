@@ -187,6 +187,10 @@ void* buf_map(GLuint id, size_t off, size_t len);
 void tex_image(GLuint id, int level, GLenum ifmt, int w, int h, GLenum fmt, GLenum type, const void* data);
 void tex_subimage(GLuint id, int level, int x, int y, int w, int h, GLenum fmt, GLenum type, const void* data);
 void tex_genmips(GLuint id);
+// ASTC LDR blocks (glCompressedTexImage2D with GL_COMPRESSED_RGBA_ASTC_*_KHR; texture packs, issue #145).
+VkFormat astc_vk_format(GLenum ifmt);            // VK_FORMAT_ASTC_*_UNORM_BLOCK, or VK_FORMAT_UNDEFINED
+bool astc_supported(GLenum ifmt);                // the device samples it (feature on, format usable)
+void tex_compressed_image(GLuint id, int level, GLenum ifmt, int w, int h, size_t size, const void* data);
 void rbo_storage(GLuint id, GLenum ifmt, int w, int h);
 bool link_program(Program& p);
 void draw_arrays(GLenum mode, GLint first, GLsizei count);

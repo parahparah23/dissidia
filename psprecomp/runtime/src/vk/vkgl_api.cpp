@@ -200,6 +200,9 @@ static void APIENTRY f_TexSubImage2D(GLenum, GLint level, GLint x, GLint y, GLsi
     tex_subimage(st().unit_tex[st().active_unit], level, x, y, w, h, fmt, type, data);
 }
 static void APIENTRY f_GenerateMipmap(GLenum) { tex_genmips(st().unit_tex[st().active_unit]); }
+static void APIENTRY f_CompressedTexImage2D(GLenum, GLint level, GLenum ifmt, GLsizei w, GLsizei h, GLint, GLsizei size, const void* data) {
+    tex_compressed_image(st().unit_tex[st().active_unit], level, ifmt, w, h, (size_t)size, data);
+}
 
 // ---- framebuffers ----
 static void APIENTRY f_GenFramebuffers(GLsizei n, GLuint* ids) { for (GLsizei i = 0; i < n; i++) ids[i] = obj_gen_fbo(); }
@@ -368,7 +371,7 @@ static void install() {
     SET(EnableVertexAttribArray); SET(DisableVertexAttribArray);
     SET(GenTextures); SET(DeleteTextures); SET(ActiveTexture); SET(BindTexture); SET(TexParameteri); SET(TexParameterf);
     SET(GenSamplers); SET(DeleteSamplers); SET(BindSampler); SET(SamplerParameteri); SET(SamplerParameterf);
-    SET(TexImage2D); SET(TexSubImage2D); SET(GenerateMipmap);
+    SET(TexImage2D); SET(TexSubImage2D); SET(GenerateMipmap); SET(CompressedTexImage2D);
     SET(GenFramebuffers); SET(DeleteFramebuffers); SET(BindFramebuffer); SET(FramebufferTexture2D); SET(FramebufferRenderbuffer);
     SET(CheckFramebufferStatus); SET(GenRenderbuffers); SET(DeleteRenderbuffers); SET(BindRenderbuffer); SET(RenderbufferStorage);
     SET(BlitFramebuffer); SET(ReadBuffer); SET(DrawBuffers); SET(ReadPixels); SET(Clear); SET(Finish); SET(Flush);
@@ -411,6 +414,7 @@ bool requested() {
 }
 bool active() { return g_active; }
 bool device_info(DeviceInfo* out) { return g_active && core_device_info(out); }
+bool astc_ldr(unsigned gl_format) { return g_active && astc_supported((GLenum)gl_format); }
 void set_profile(bool on) { if (g_active) core_set_profile(on); }
 bool take_perf(PerfSample* out) { return g_active && core_take_perf(out); }
 

@@ -112,8 +112,27 @@ each .astc is unpacked, then its .png deleted; `PSPRECOMP_NO_ASTC_MIGRATE=1` tur
 branch directly. PCs: the installer's Options page shows "Smaller HD textures (ASTC)" under HD textures only when this PC passes
 `psp_astc_selftest` (CPUID SSE4.1 + POPCNT, a known picture decoded right, <= 30 ms per megapixel; `psprecomp_setup --astc-check
 [FILE]` runs it alone). With it on, `fetch_textures.py --format astc` downloads the astc branch and no PNGs of ours. The x86 decoder
-is built with SSE4.1 (`psp_astc_cpu_ok` keeps other CPUs away from it). Not done yet: handing the ASTC blocks to
-the GPU as they are (no CPU decode, less GPU memory), which needs the GL and Vulkan texture paths to take compressed uploads.
+is built with SSE4.1 (`psp_astc_cpu_ok` keeps other CPUs away from it).
+
+**ASTC blocks straight to the GPU (16 Dec).** Where the renderer samples ASTC LDR (Vulkan `textureCompressionASTC_LDR` and the
+4x4 / 5x5 / 6x6 formats, OpenGL ES 3.2, or `GL_KHR_texture_compression_astc_ldr`: phones, Intel GPUs, Mesa llvmpipe; most AMD / NVIDIA
+desktop GPUs do not), an `.astc` replacement is not decoded: the loader keeps the file (the decoded-image cache then holds ~8x more) and
+the binder uploads its levels with `glCompressedTexImage2D` (`src/psp_astc_gl.cpp`; the Vulkan layer takes it as
+`VK_FORMAT_ASTC_*_UNORM_BLOCK` images without colour-attachment usage). The log says which at the first replacement:
+`[TEX] ASTC texture pack files: uploaded as GPU blocks (...)` or `decoded on the CPU (...)`. `PSPRECOMP_TEXPACK_ASTC_GPU=0` keeps
+the CPU decode. Compressed textures cannot `glGenerateMipmap`, so the files carry their mip levels: `texpack_astc.py` (default; `--no-mips`
+for the old files) appends, after level 0's blocks, a 16-byte tail header (`PRMP`, version 1, the count of extra levels, 10 zero bytes)
+and levels 1..n down to 1x1 (each `max(1, w >> i)` x `max(1, h >> i)`, level 0's block size, a box filter of the level above with straight
+alpha, like `glGenerateMipmap`), about +33% file size. The `.astc` name, `hashes.txt`, the updater and the downloads stay as they were, and
+a reader of the plain container (older builds, `astcenc -dl`) decodes level 0 and ignores the tail. A file is taken as blocks when it has
+the levels the texture needs, or needs none (at most 2x the original and anisotropic filtering off: the binder's own mip rule), so the
+first phone pack (level 0 only) keeps the CPU decode for the larger upscales until the `astc` branch is converted again with mips.
+Textures the game module redraws (button symbols) and watched ones (`psp_texpack_watch`) always get pixels. If the driver reports an
+error on one of the first 8 compressed uploads, ASTC files are decoded on the CPU for the rest of the run. Tests:
+`tests/test_astc_levels.cpp` (tail parsing, damaged tails, the loader's blocks / pixels choice; each level's decode against astcenc's),
+`tests/test_astc_gl.cpp` (the real upload on a GL driver with ASTC: every level drawn = our CPU decode, a minified draw reads the
+pre-built level, a level-0-only texture stays complete; `xvfb-run` with llvmpipe, skips without ASTC). Not tested in this change: the
+Vulkan layer's compressed upload (llvmpipe's Vulkan has no ASTC) and the game on a phone.
 
 ## Hand-redrawn pieces
 

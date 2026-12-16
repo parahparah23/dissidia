@@ -76,6 +76,52 @@ bool psp_astc_decode_rgba(const uint8_t* d, size_t len, std::vector<uint8_t>& rg
     return true;
 }
 
+size_t psp_astc_level_bytes(int bx, int by, int w, int h) {
+    if (bx <= 0 || by <= 0 || w <= 0 || h <= 0) return 0;
+    return (size_t)((w + bx - 1) / bx) * (size_t)((h + by - 1) / by) * 16u;
+}
+
+unsigned psp_astc_gl_format(int bx, int by) {
+    // GL_COMPRESSED_RGBA_ASTC_4x4_KHR (0x93B0) .. 12x12 (0x93BD), in this order (KHR_texture_compression_astc_ldr)
+    static const int kDims[14][2] = {{4, 4}, {5, 4}, {5, 5}, {6, 5}, {6, 6}, {8, 5}, {8, 6}, {8, 8}, {10, 5}, {10, 6}, {10, 8}, {10, 10}, {12, 10}, {12, 12}};
+    for (int i = 0; i < 14; i++) if (kDims[i][0] == bx && kDims[i][1] == by) return 0x93B0u + (unsigned)i;
+    return 0;
+}
+
+bool psp_astc_levels(const uint8_t* d, size_t len, PspAstcLevels& o, std::string* err) {
+    auto fail = [&](const char* m) { if (err) *err = m; return false; };
+    o = PspAstcLevels{};
+    if (!psp_astc_is(d, len)) return fail("not an ASTC file");
+    o.bx = d[4]; o.by = d[5];
+    o.w = d[7] | d[8] << 8 | d[9] << 16;
+    o.h = d[10] | d[11] << 8 | d[12] << 16;
+    const int z = d[13] | d[14] << 8 | d[15] << 16;
+    if (d[6] != 1 || z != 1 || o.w <= 0 || o.h <= 0 || o.w > 16384 || o.h > 16384) return fail("unsupported ASTC size");
+    if (!psp_astc_gl_format(o.bx, o.by)) return fail("ASTC block size not supported");
+    const size_t l0 = psp_astc_level_bytes(o.bx, o.by, o.w, o.h);
+    if (len < 16 + l0) return fail("ASTC file cut short");
+    o.levels = 1; o.data[0] = d + 16; o.size[0] = l0;
+    // Tail: "PRMP", version 1, count of extra levels, 10 zero bytes; then the levels, nothing after them.
+    size_t p = 16 + l0;
+    if (len - p < 16 || std::memcmp(d + p, "PRMP", 4) != 0) return true;   // a plain .astc (trailing bytes of another kind are ignored, like before)
+    const int ver = d[p + 4], n = d[p + 5];
+    bool ok = ver == 1 && n >= 1 && n < kPspAstcMaxLevels;
+    p += 16;
+    int w = o.w, h = o.h;
+    PspAstcLevels t = o;
+    for (int i = 1; ok && i <= n; i++) {
+        w = std::max(1, w >> 1); h = std::max(1, h >> 1);
+        const size_t sz = psp_astc_level_bytes(o.bx, o.by, w, h);
+        if (len - p < sz) { ok = false; break; }
+        t.data[i] = d + p; t.size[i] = sz; t.levels = i + 1;
+        p += sz;
+    }
+    if (ok && p != len) ok = false;
+    if (!ok) { o.tail_bad = true; return true; }   // level 0 is still good
+    o = t;
+    return true;
+}
+
 // A 12x12 picture in 6x6 blocks (made with astcenc -thorough) and the fnv1a64 of its decoded RGBA (astcenc -dl).
 namespace {
 const uint8_t kTestAstc[80] = {
