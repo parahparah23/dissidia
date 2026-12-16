@@ -11,7 +11,9 @@ mkfifo "$T/hold"
 python3 -I tests/cloud_fake_server.py < "$T/hold" > "$T/srv.out" 2> "$T/srv.err" &
 SRV=$!
 exec 9>"$T/hold"
-for i in $(seq 50); do grep -q READY "$T/srv.out" 2>/dev/null && break; sleep 0.1; done
+# up to 30 s: python's first start on a fresh CI machine (macOS runners) can take several seconds
+for i in $(seq 300); do grep -q READY "$T/srv.out" 2>/dev/null && break; sleep 0.1; done
+if ! grep -q READY "$T/srv.out" 2>/dev/null; then echo "fake server did not start; its stderr:"; cat "$T/srv.err"; exit 1; fi
 read -r _ PORT < "$T/srv.out"
 "$T/test" "$PORT" || { echo "--- server stderr:"; cat "$T/srv.err"; exit 1; }
 "$T/test_svc" "$PORT" || { echo "--- server stderr:"; cat "$T/srv.err"; exit 1; }
