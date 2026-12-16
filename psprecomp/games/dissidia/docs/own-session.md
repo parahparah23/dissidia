@@ -442,3 +442,8 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   stands, for menu tag-ins, Tag Duel swaps and KO call-ins (`PSPRECOMP_TAGTEAM_BENCHGAUGE_OLD=1` = HP / BRV only). `mp_tag_menu` asserts it
   (Lightning back at 71 s with EX 2000, assist 2000, the same on every copy): tmc7 PASS, tmc7o (opt-out) FAIL.
   - APK of 73fc5ddc built: ~/dissidia/tt/dissidia_teams_73fc5ddc.apk. Not installed: the RP6 had no adb service on the network, the Deck was offline.
+- 16 Dec: a CPU seat can take a player's extra through the tag-in menu (it was refused "a CPU can't take your place yet"): the extra's stream
+  stops (no driver), the player's camera lets go of it (as at its KO), and the rebuild hands the body to the AI (`apply_drive` 2, CPU_MODE, the
+  same path as a slot going to the AI). `PSPRECOMP_TAGTEAM_TAGMENU_CPUXTRA_OLD=1` = refused. New check `mp_tag_cpu_extra` (3 humans A B A + 2 CPU
+  rows on team A, ON STAGE 3, copy C's extra calls team A's next CPU seat): tx1 PASS (KEFKA comes in, "is now AI-driven", then attacks team B's
+  fighter), tx2 (opt-out) FAIL.

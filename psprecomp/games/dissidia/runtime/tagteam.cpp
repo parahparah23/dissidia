@@ -9405,6 +9405,7 @@ bool teamtag_neutral(uint32_t A) {
 }
 // Test aid (16 Dec, check mp_tag_neutral): PSPRECOMP_TAGTEAM_TEST_NOTNEUTRAL=N counts the fighter as busy for the first N ticks of a tag-in's wait (the same on every copy).
 bool teamtag_busy(uint32_t A, int waited) { static const int tn = [] { const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_NOTNEUTRAL"); return e ? std::atoi(e) : 0; }(); return !teamtag_neutral(A) || waited < tn; }
+bool teamtag_cpuxtra_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_CPUXTRA_OLD") != nullptr; return o; }   // =1: a CPU seat cannot take a player's extra (16 Dec: it can; the AI drives the body)
 bool teamtag_neutral_rule() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_NEUTRAL_OLD") != nullptr; return !old && !(g_tmrule & 32u); }
 // The tag-in cooldown left for fighter a's team, 1..0 of the whole (-1: none / not Teams), from the synced bench copy's team (view only).
 float teamtag_cd_team(int team, int* secs);
@@ -9499,7 +9500,7 @@ void teamtag_tick() {
         else if (g_tmrule & 1u) { why = "the host set tag-ins to KO only"; ui = "tag-ins on KO only (host rule)"; }
         else if (s >= 2 && (extras_old || !extra_of(A) || extra_of(A)->driver < 0 || !extra_of(A)->pad)) why = extras_old ? "an extra's tag-in is off (TAGMENU_EXTRA_OLD)" : "not a player's extra";
         else if (place >= nb) { why = "nobody at that bench place"; ui = nb ? "nobody at that place" : "nobody on the bench"; }
-        else if (s >= 2 && !bn[place].own && bn[place].seat >= dissidia_tagteam_humans_now()) { why = "a CPU seat cannot take a player's extra yet (slot fighters only)"; ui = "a CPU can't take your place yet"; }
+        else if (s >= 2 && !bn[place].own && bn[place].seat >= dissidia_tagteam_humans_now() && teamtag_cpuxtra_old()) { why = "a CPU seat cannot take a player's extra yet (slot fighters only)"; ui = "a CPU can't take your place yet"; }
         else if (!alive(A) || g_ko_mark.count(A) || is_down(A)) { why = "the fighter is down"; ui = "your fighter is down"; }
         else if (is_rebuilding(A) || exb_in(A)) { why = "busy (his own rebuild or EX Burst)"; ui = "not during your EX Burst or entrance"; }
         else if ((entrance_busy() || exb_busy()) && (waitold || g_tmenu_wait[s] >= kTagWaitTicks)) { why = "busy (an entrance, a rebuild or an EX Burst)"; ui = "another entrance took too long"; }
@@ -9535,6 +9536,11 @@ void teamtag_tick() {
             rot_seat_set(A, e.seat); if (!g_rot_in.count(e.seat) && !g_rot_seat_key0.count(e.seat)) g_rot_in[e.seat] = e.ch; g_rot_body[(static_cast<uint64_t>(A) << 8) | static_cast<uint64_t>(e.ch & 0xFF)] = e.seat;
             if (e.seat >= hum && std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_LVL_OLD")) g_fill_keys.push_back(sd * 64 + e.ch);   // (old: after the rebuild began: Lv1)
             if (s < 2) slot_handover(A, e.seat < hum ? e.seat : -1);
+            else if (Extra* x = extra_of(A); x && e.seat >= hum) {   // (16 Dec: a CPU seat takes a player's extra: its stream stops, the player's camera lets go of it (as at its KO), the AI drives the rebuilt body)
+                x->driver = -1; x->charId = e.ch; dissidia_ttnet_set_driver(s, nullptr, dissidia_ttnet_frame());
+                if (x->camslot >= 0) { const uint32_t mgr = dissidia_camera_manager(); if (mgr) wr(mgr + 0x6D0u + 4u * static_cast<uint32_t>(x->camslot), 0u); x->camslot = -1; }
+                g_rebuild.back().drive = 2;
+                std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d: a CPU seat takes the extra: no pad drives it now, the AI does\n", age / 60.f, s); }
             else if (Extra* x = extra_of(A)) {   // (a player's extra: its stream goes to the waiting player; the pad controller stays)
                 std::vector<const NetPlayer*> ps = players_sorted(g_snap); x->driver = e.seat; x->charId = e.ch;
                 if (e.seat < static_cast<int>(ps.size())) dissidia_ttnet_set_driver(s, ps[static_cast<size_t>(e.seat)]->mac, dissidia_ttnet_frame()); }
@@ -9563,7 +9569,7 @@ void teamtag_view(float cd, bool free_tag) {
                 const auto b = g_bench.find(side * 64 + bn[k].ch); v.notes.push_back(b != g_bench.end() ? "HP " + std::to_string(b->second.hp) : std::string());
                 if (b != g_bench.end()) { const auto mx = g_bench_max.find(side * 64 + bn[k].ch); v.hp.push_back(b->second.hp); v.hp_max.push_back(mx != g_bench_max.end() ? mx->second : b->second.hp); v.brv.push_back(b->second.brv & 0xFFFF); }
                 else { v.hp.push_back(-1); v.hp_max.push_back(-1); v.brv.push_back(-1); }
-                v.blocked.push_back(s >= 2 && !bn[k].own && bn[k].seat >= hum ? "CPU can't take your place" : ""); }
+                v.blocked.push_back(s >= 2 && !bn[k].own && bn[k].seat >= hum && teamtag_cpuxtra_old() ? "CPU can't take your place" : ""); }
             const float age = dissidia_battle_age(); const uint32_t st = rd(A + 0x52Cu); const float asg = ok(st, 0x40) ? rdf(st + 0x1Cu) : 0.f;
             if (g_tmrule & 1u) v.block = "KO only (host rule)";
             else if (nb == 0) v.block = "nobody on the bench";
