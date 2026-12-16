@@ -392,3 +392,15 @@ leave the published APK in place). Plan: the APK becomes the shell (Java, instal
 recompiler, zig, Python, `game/`) is a separate verified download (`components.game.platforms.android-aarch64`) unpacked into the
 app's work folder; the existing build-fingerprint check then offers "Update the game" without a new APK. Handover prompt:
 `ANDROID_PARTS_PROMPT.md`.
+
+## macOS releases (later; decided 16 Dec, issue #151)
+
+Not built: the toolchain bundle, `assemble.py`, the wizard and `update.py` cover Linux and Windows only, and macOS has only the
+build check (`.github/workflows/psprecomp-macos.yml`, manual: GitHub's hosted Mac runners, arm64 above all, often never pick a job up).
+
+Decision (user): when Mac releases exist, a busy Mac runner must never hold up a release. So the Mac part is **not** a job of
+`psprecomp-release.yml`: a separate workflow runs on `release: published`, builds the macOS game part (and installer part, when
+`release/components.json` says so), uploads it to that release with `gh release upload`, and re-signs `manifest.json` with the
+`darwin-*` entries added (the same merge as `make_manifest.py --previous`). Windows, Linux and Android ship as soon as the release
+publishes; if no Mac runner is free the workflow times out (`timeout-minutes`) and is re-run by hand later, and until then Mac installs
+keep the last published Mac part. A self-hosted Mac runner, when there is one, goes first in its `runs-on` list.

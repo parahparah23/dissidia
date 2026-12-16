@@ -6,6 +6,8 @@ name: macOS build check
 # Dissidia game module, and the host unit tests (ctest). Nothing is run against the game and nothing is published.
 # The Vulkan backend is off on Apple (runtime/CMakeLists.txt: it would need MoltenVK), so this is the OpenGL 3.3 build.
 
+# Releases: when Mac releases exist, they are added by a separate workflow after a release publishes, never as a release job
+# (docs/installer.md "macOS releases"), so a busy Mac runner cannot hold a release up.
 # Manual only for now: GitHub never assigned a hosted macOS runner to the first runs (16 Dec, "not acquired by Runner of type hosted
 # even after multiple attempts", arm64 and Intel), so on pull requests it would only fail. Add pull_request / push triggers back once a run goes through.
 on:
