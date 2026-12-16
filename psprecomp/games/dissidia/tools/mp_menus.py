@@ -494,8 +494,9 @@ def ffa_flow(a, cs, S, out):
             def nrows():
                 import json
                 ok2, st = ev(A, 'state')
-                try: return len(json.loads(st)['rows']) if ok2 else 0
-                except ValueError: return 0
+                try: return len(json.loads(st).get('rows', [])) if ok2 else -1   # (-1: {"screen":false}, the players screen is not up yet)
+                except ValueError: return -1
+            S.wait(lambda: nrows() >= 0, 30, 'the host players screen (tt.state)')   # 16 Dec: right after the lobby rows (--on-stage, TAG rules) the screen can still be closed: state had no 'rows' (KeyError)
             n0 = nrows()
             if n0 >= a.ffa_teams: f.log('the players screen is full (%d rows): no CPU team added' % n0); break
             ok_, r_ = ev(A, 'add_cpu')

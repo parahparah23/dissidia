@@ -1693,7 +1693,7 @@ def check_mp_teams12(a, out):
         nrows = len(re.findall(r' \| \d+\. P\d+ ', res[0])) if res else 0
         v.check(nrows > 6, 'copy %s: the result lists %d rows (more than six)' % (side, nrows))
         v.check(any(re.search(r'\[FFARES\] result rows 1-6 of \d+ shown \(page 1 of 2\)', l) for l in lines), 'copy %s: the result screen pages its rows (page 1 of 2)' % side)
-        if side == 'A': v.check(any(re.search(r'players screen: rows 7-12 of 12 shown', l) for l in lines), 'copy A (host): the players screen scrolled to rows 7-12')
+        if side == 'A': v.check(any(re.search(r'players screen: rows ([7-9]|1[01])-12 of 12 shown', l) for l in lines), 'copy A (host): the players screen scrolled to the last rows (7-12; roster B fits five or six, by the team ribbons)')
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
         v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
     return v.ok, v.lines
@@ -3521,7 +3521,8 @@ def check_mp_team_stale_ffa(a, out):
     """Online Team 2v2 whose host has an old Free-for-all saved as its lobby (settings.ini tagteam_lobby, as after an earlier online FFA): the host picks Team 2 vs 2 in the room (tools/mp_menus.py,
     the real menus) and the battle must run the TEAM logic on both copies: the host's lobby is mode 1 ([LOBBY] host: mode 1) and the setup block says g_ffa 0 / custom-FFA 0 (9 Dec, user list "FFA
     behaviour appearing in online 2v2": FFA HUD layout, CPUs of one team fighting; cause: the mode choice was dropped after a first online match, fixed 5 Dec by the room-host flow).
-    PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1 (--env) is the old flow."""
+    PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1 (--env) is the old flow. 16 Dec: with the Teams preset the host's lobby is mode 3 + preset and both copies build two teams of two;
+    TEAMSPRESET_OLD runs keep the old mode 1 / g_ffa 0 / no [FFA] expectations."""
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     lock = mp_slot()
@@ -3533,9 +3534,20 @@ def check_mp_team_stale_ffa(a, out):
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the two-copy Team 2v2 with a stale FFA lobby reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
+    preset = not any('TEAMSPRESET_OLD' in e or 'OWNTEAMS_OLD' in e for e in a.env_extra)
+    first = None
     for side in 'AB':
         path = os.path.join(out, 'run_%s.log' % side)
         lines = log_lines(path) if os.path.exists(path) else []
+        if preset:   # 16 Dec: Team 2 vs 2 is the Teams mode with a preset (lobby mode 3, the FFA engine with teams), so the stale FFA must give way to the preset's two teams of two
+            if side == 'A':
+                v.check(any('[ONLINEMS] chosen: mode 3 size 4 (Team 2 vs 2)' in l for l in lines) and any('[LOBBY] Teams preset: Team 2 vs 2' in l for l in lines), "the host's lobby is the Team 2 vs 2 preset, not the stale Free-for-all")
+            lay = [m.group(1) for l in lines for m in [re.search(r'\[TEAMS\] 4 players, 2 teams: ([\d,]+)', l)] if m]
+            v.check(bool(lay) and lay[0].split(',').count('0') == 2 and lay[0].split(',').count('1') == 2, 'copy %s: the battle builds two teams of two (%s)' % (side, lay[0] if lay else 'none'))
+            if lay:
+                if first is None: first = lay[0]
+                else: v.check(lay[0] == first, 'copy %s: the same layout as copy A' % side)
+            continue
         sb = [l for l in lines if '[TAGTEAM] setup block:' in l]
         v.check(bool(sb) and all('custom-FFA 0 g_ffa 0' in l for l in sb), 'copy %s: every setup block runs the team logic (custom-FFA 0 g_ffa 0; %d blocks)%s' % (side, len(sb), '' if not sb else ': ' + sb[-1][-90:]))
         if side == 'A':
