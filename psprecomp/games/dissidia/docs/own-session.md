@@ -487,3 +487,11 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - JOBMENU_OLD (clo_JOBMENU): Knight is taken, no drawer.
   - ROSTERB_OLD (clo_ROSTERB): no slide.
   Next: own room (32 members) and 10+ human players.
+- 16 Dec: Team 2v2 / 3v3 now run on the Teams mode with a preset (lobby byte 5 bits 4-5; opt-out PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD).
+  - Mode Select online: Team 2v2/3v3 opens the Teams players screen with two teams of P.
+  - The host fills the free places with CPU rows, balanced between the teams.
+  - Teams are A/B only; there is no ADD row and no ON STAGE row.
+  - DONE needs P and P.
+  New check mp_team_preset (4 humans, team 3), in the baseline:
+  - It PASSes: layout 0,1,0,1,0,1 on all 4 copies, NETSYNC 0.
+  - TEAMSPRESET_OLD fails it.

@@ -16,6 +16,7 @@ struct LobbyRow {
 bool dissidia_tagteam_lobby_teamplay(); void dissidia_tagteam_lobby_teamplay_set(bool on, int humans);
 int dissidia_tagteam_cpu_row_team(int k); void dissidia_tagteam_cpu_row_team_step(int k, int dir);
 void dissidia_tagteam_set_my_team(int t); int dissidia_tagteam_my_team();
+int dissidia_tagteam_lobby_preset(); void dissidia_tagteam_lobby_preset_set(int p); bool dissidia_tagteam_presets_old();   // 16 Dec: Team 2 vs 2 / 3 vs 3 on the Teams mode
 // tagteam.cpp: the room's players in the AGREED order (party, first own character, MAC: the order every machine's battle uses), up to 16; returns the count
 int dissidia_tagteam_lobby_roster(LobbyRow out[16]);
 void dissidia_tagteam_set_my_job(int job, int tag_job);

@@ -124,7 +124,8 @@ def main(argv):
                 except RuntimeError as ex:
                     f.log('no Mode Select: %s' % ex)
         time.sleep(1.5); m.shot(A, out, '4_A_room')
-        if a.mode in ('ffa', 'teams') and a.battle and not a.old_party:   # the free-for-all flow (docs "Online menu flow"): no Party Select presses, the players screen
+        preset = a.mode in ('team2', 'team3') and 'PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD' not in a.env and 'PSPRECOMP_TAGTEAM_OWNTEAMS_OLD' not in a.env   # 16 Dec: online 2v2 / 3v3 are the Teams mode with a preset
+        if (a.mode in ('ffa', 'teams') or preset) and a.battle and not a.old_party:   # the free-for-all flow (docs "Online menu flow"): no Party Select presses, the players screen
             return ffa_flow(a, cs, S, out)
         S.press(B, 'down', 'down', 'cross')
         S.wait(lambda: f.has(B, r'match \d+ event 1 '), 25, 'B: the room is listed')
@@ -307,7 +308,7 @@ def ffa_flow(a, cs, S, out):
         ri = int(a.tag_rights.split(',')[i]) if a.tag_rights else 0 if a.same_tag else i
         for attempt in range(5):
             n0 = own(c); fixcur(c)
-            S.press(c, 'left', 'left', 'left', 'left', 'left', 'right', 'right', *(['right'] if a.mode == 'teams' else []), gap=0.3)   # the TAG-IN field of his own row (MAIN, JOB, TAG-IN; Teams mode: TEAM first)
+            S.press(c, 'left', 'left', 'left', 'left', 'left', 'right', 'right', *(['right'] if a.mode in ('teams', 'team2', 'team3') else []), gap=0.3)   # the TAG-IN field of his own row (MAIN, JOB, TAG-IN; Teams mode: TEAM first)
             S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
             S.press(c, *((['down', 'down'] if not a.tag_rights else []) + ['right'] * ri), gap=0.4) if (ri or not a.tag_rights) else None
             S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
