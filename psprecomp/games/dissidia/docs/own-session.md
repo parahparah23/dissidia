@@ -137,6 +137,17 @@ Steps:
    - Players screen: 16 rows (`FfaoRow rows[16]` already), the scrolling list from mp_teams12.
 5. Check `mp_room_12`: 12 copies (split with the desktop .131 for > 8), a Teams match of 6 v 6 with cap 3, NETSYNC 0. OWNROOM_OLD fails it (the 10th member is refused).
 
+## Fighters per player (user, 16 Dec: "in preset game modes other than FFA, each player can have more then 2 fighters. the host should be able to set the limit")
+
+Plan (after the 12-human battle start; `PSPRECOMP_TAGTEAM_FIGHTERS_OLD` = main + tag-in only):
+- Modes: Team 2 vs 2, Team 3 vs 3 and Teams (not Free-for-all: main + tag-in there).
+- Host's lobby setting "Fighters per player", 1-5, default 2. It goes out in the lobby beacon bytes, so every copy uses the same limit.
+- Players screen: a player's row gets one slot per allowed fighter (MAIN, TAG-IN, 3RD, ...), each picked with the game's Player Select and the job drawer.
+  The picks travel in the beacon (bytes for fighters 3-5 to be found: the 48-byte beacon is nearly full, so maybe the side channel).
+- Battle: a player's fighters queue in pick order behind his tag-in. They enter by the same tag-in / rotation paths (KO, tag-in menu), driven by that player.
+  The result screen lists every fighter of a player.
+- Check: a Team 2 vs 2 with limit 3, every human picks 3. All three of one player enter in order on KOs (`PSPRECOMP_TTNET_LOWHP`), NETSYNC 0. FIGHTERS_OLD fails it.
+
 ## Tag-in rules, menu and notices (user, 15 Dec)
 
 Default: a manual tag-in needs neutral, an expired team cooldown and one full assist bar, which it consumes. The host can change or turn off each
