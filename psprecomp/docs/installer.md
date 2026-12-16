@@ -315,3 +315,42 @@ the install) stays in the per-user folder. `PSPRECOMP_SETUP_NO_RELOCATE=1` keeps
 
 Naming: players see **Dissidia Recomp** (window titles, release files `DissidiaRecomp-*`, program `DissidiaRecomp[.exe]`, unpack folder
 `DissidiaRecomp`). Internal names (crates, `psprecomp` recompiler binary, `PSPRECOMP_*` variables, CMake targets) are unchanged.
+
+## Separate installer and game releases (design, 16 Dec; not built yet)
+
+Goal (user): the installer and the game can each be released on their own, and players only update the part that changed. Today one
+tag builds, tests and publishes everything with one version: the PC archive holds the wizard and the game parts, the Android setup APK
+holds both too, and the README's Setup links (`releases/latest/download/DissidiaRecomp-Setup-<platform>`) need every release to carry
+the Setup files.
+
+**Two components, two versions.**
+- *installer*: `DissidiaRecomp[.exe]` (the wizard; it reads its release version from `release.json`, so the binary itself carries
+  none), the single-file Setup builds, and (phase 2) the Android setup app's shell. Tags `installer-vA.B.C`.
+- *game*: `bin/psprecomp`, `toolchain/`, `sdk/`, `game/` (with `game/tools/update.py`), `python/` (Windows), `licenses/`. Tags `vX.Y.Z`,
+  as now, so the release numbering and notes continue.
+- The contract between them is an integer `layout_api` (what `setup/install.h` "Layout" expects): the installer states the one it
+  speaks, the game part the lowest it needs. A game release that needs a newer installer says so in the manifest, and the updater
+  updates the installer first.
+
+**Releases.** A tag builds and tests only its component (the install test, ISO install + Quick Battle, runs for both kinds: it is the
+only end-to-end check). Every release still lists every file players can download: the other component's files are copied
+forward from the previous release (downloaded and uploaded again, not rebuilt), so `releases/latest/download/...` keeps working.
+The single-file Setup is the installer with a game payload appended (`release/make_single.py`): a game release re-packs it with the
+new game part and the unchanged wizard binary (no compile); an installer release packs the new wizard with the current game part.
+
+**Manifest.** Each release's `manifest.json` carries both components (`components.installer`, `components.game`, per platform:
+asset, url, sha256, size, version; the game's `rebuild_fingerprint` / `relink_fingerprint` / `bundle_version`, `layout_api`): the
+release job starts from the previous release's signed manifest and replaces its own component. For installs from before the split the
+manifest keeps today's keys (`version` = the game version, `platforms.<plat>` = a combined archive re-packed from both components,
+no compile), so they update once to a build whose updater knows components; the combined archive can be dropped later.
+
+**PC updater.** `release.json` gets a `components` map (version + file list per component). `update.py check` reports each component
+(`UPDATE component=game version=.. rebuild=.. relink=..`, `component=installer ...`); `apply --component C` downloads only that
+component's archive and replaces only its files (the running wizard is moved aside as now, and restarts after an installer update).
+
+**Android (phase 2).** The APK becomes the shell (Java, install engine); the game part (prebuilt Android core, recompiler, zig, Python,
+`game/`) is a separate verified download (`components.game.android-aarch64`) unpacked into the app's work folder, after which the existing
+build-fingerprint check offers "Update the game". Until then Android stays one APK, built on every release.
+
+**Phases.** 1: component manifest + `update.py` + wizard (PC), CI split into two workflows with copy-forward and the bridge for old
+installs. 2: Android game-part download. 3: drop the combined archive once old installs have moved over.
