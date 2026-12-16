@@ -96,6 +96,8 @@ def main():
             c = comps.setdefault(comp, {"version": ver, "platforms": {}})
             if c["version"] != ver:
                 sys.exit("%s: two %s versions in one release (%s, %s)" % (fn, comp, c["version"], ver))
+            if meta.get("commit"):   # the source commit (release/check_parts.py plan: a reused installer must match its sources)
+                c["commit"] = meta["commit"]
             if comp == "installer":
                 c["layout_api"] = int(meta.get("layout_api", 1))
             else:
