@@ -315,10 +315,13 @@ def ffa_flow(a, cs, S, out):
     f.log('picks enabled')
     def own(c): return f.count(c, r"is this player's own")
     def pick_main(i, c):
-        ri = int(a.main_rights.split(',')[i]) if a.main_rights else 0 if a.same_main else i
+        spec = a.main_rights.split(',')[i] if a.main_rights else ''
+        dn = spec.startswith('d')   # (16 Dec, 12 copies: "d3" = Down, then 3 Rights: the picker's top row does not wrap, its right end was a taken fighter)
+        ri = int(spec.lstrip('d') or 0) if a.main_rights else 0 if a.same_main else i
         for attempt in range(5):
             n0 = own(c)
             S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
+            if dn: S.press(c, 'down', gap=0.4)
             if ri: S.press(c, *(['right'] * ri), gap=0.4)
             S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
             try:

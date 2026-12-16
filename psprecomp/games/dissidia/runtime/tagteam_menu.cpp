@@ -164,6 +164,7 @@ std::atomic<int> g_inject_cross{0};
 void add_cpu_direct(uint8_t* rdram, recomp_context* ctx, uint32_t screen);
 void sp_enter_battle(uint8_t* rdram, recomp_context* ctx, uint32_t screen);
 bool ownstart_test(uint8_t* rdram, recomp_context* ctx, uint32_t screen);
+std::atomic<int> g_ffao_pick_clear{-1};   // (16 Dec, #232) party * 8 + row of a held row the next Player Select opens on: cleared on this machine first (the layout waits meanwhile)
 bool g_ffao_seen = false, g_ffao_pick_nl = false; std::atomic<bool> g_ffao_own{false}, g_ffao_list{false}, g_ffao_picking{false}; std::atomic<int64_t> g_ffao_pick_ms{0}; std::atomic<int> g_ffao_pick_req{-1}; std::atomic<bool> g_ffao_pick_tag{false}, g_ffao_dlg{false}; /* g_ffao_dlg: my FFA Player Select is open (set when it opens, cleared by its result) */ int g_ffao_pick_row = -1; std::atomic<bool> g_ffao_enter_req{false}; int64_t g_ffao_setup_ms = 0;   // the online Free-for-all screen (below)
 bool ffao_active();
 std::atomic<bool> g_add_cpu_direct{false};   // 26 Nov: "Add CPU" (L on the free row): the screen's own Cross step is called (no press) before the next update
@@ -1823,7 +1824,7 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_ffao_picking.load()) { static int64_t pk = 0; if (pk != g_ffao_pick_ms.load()) { pk = g_ffao_pick_ms.load(); g_ffao_pick_nl = false; }   // my pick is over when the setup screen shows its list AGAIN after it left it (the list still shows for a few frames after the request)
             if (!(st0 == 7u || st0 == 2u)) g_ffao_pick_nl = true; else if (g_ffao_pick_nl) g_ffao_picking.store(false); }
         if (st0 == 7u || st0 == 2u) {
-            if (const int k = g_ffao_pick_req.exchange(-1); k >= 0) { g_ffao_pick_row = k; g_ffao_picking.store(true); g_ffao_dlg.store(true); g_ffao_pick_ms.store(steady_ms()); w32(screen + SCR_ROW, static_cast<uint32_t>(k)); w32(screen + 31944u, static_cast<uint32_t>(k)); w32(screen + SCR_COLUMN, 0u); add_cpu_direct(rdram, ctx, screen); }
+            if (const int k = g_ffao_pick_req.exchange(-1); k >= 0) { if (const int pc = g_ffao_pick_clear.exchange(-1); pc >= 0 && pc % 8 == k) { uint8_t* e = g_ram + ((0x09B6E056u + 58u * uint32_t(pc / 8) + 6u * uint32_t(k)) & 0x07FFFFFFu); e[0] = e[1] = e[2] = 0xFF; e[3] = e[4] = e[5] = 0; std::fprintf(stderr, "[FFAROSTER] row %d of party %d cleared on this machine for my Player Select (more members than free rows)\n", k, pc / 8); } g_ffao_pick_row = k; g_ffao_picking.store(true); g_ffao_dlg.store(true); g_ffao_pick_ms.store(steady_ms()); w32(screen + SCR_ROW, static_cast<uint32_t>(k)); w32(screen + 31944u, static_cast<uint32_t>(k)); w32(screen + SCR_COLUMN, 0u); add_cpu_direct(rdram, ctx, screen); }
             else if (g_ffao_enter_req.exchange(false)) { dissidia_tagteam_sp_write_round_online(screen);
             if (static const bool pr = std::getenv("PSPRECOMP_OWNSTART_PROBE") != nullptr; pr) {   // #232 phase 1 probe: what each machine holds at Enter Battle, before retail's transfers
                 auto h = [&](uint32_t a, uint32_t n) { uint32_t x = 2166136261u; for (uint32_t i = 0; i < n; i++) x = (x ^ rdram[(a + i) & 0x07FFFFFFu]) * 16777619u; return x; };
@@ -3218,6 +3219,10 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
                         for (int q = 0; q < std::clamp<int>(cnt, 0, 5); q++) { int16_t v; std::memcpy(&v, g_ram + ((L + 2u * uint32_t(q)) & 0x07FFFFFFu), 2); if (v == me) kk = q; } }
                     int sr = -1; for (int r = 4 - kk; r >= 0 && sr < 0; r--) if (row_free(r)) sr = r;
                     if (sr < 0) sr = g_ffao_fld == 1 ? rows[id].main_row : rows[id].tag_row;
+                    // 16 Dec (#232, 12 humans: G, 4th of a party of 5, got row -1 and could never pick): more members than free rows. The pick is ours (beacon) and this
+                    // machine's layout waits while it is open (ffa_inject_layout), so the Player Select opens on the member's own scratch row even when another pick holds it.
+                    // PSPRECOMP_TAGTEAM_SEATSBEACON_OLD=1: none (old).
+                    if (sr < 0 && !std::getenv("PSPRECOMP_TAGTEAM_SEATSBEACON_OLD")) { sr = std::clamp(4 - kk, 0, 4); g_ffao_pick_clear.store(pty * 8 + sr); }   // (retail refuses a row another member owns: it is cleared here first)
                     row = sr; g_ffao_pick_tag = g_ffao_fld == 3;
                     std::fprintf(stderr, "[FFAROSTER] %s pick: Player Select on the free row %d\n", g_ffao_fld == 1 ? "MAIN" : "TAG-IN", row);
                 }

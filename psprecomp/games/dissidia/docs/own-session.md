@@ -622,3 +622,13 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Members waiting for the start count as in the room (`psp_adhoc_matching_joined`: REQ_OF too).
   - mp_room_overflow checks 4 players on the host and on member B (rp5 PASS). The ROOMPAGE_OLD run (rpo) fails the page and count checks.
   - Also (seats from beacons, in progress, `PSPRECOMP_TAGTEAM_SEATSBEACON_OLD`): in the Free-for-all / Teams lobby, every placed human and every overflow member is a seat (`players_sorted`), and the players screen takes up to `ffa_seats_max()` human rows (was 4).
+- **16 Dec, 12 humans in battle (h12g).** 8 copies here + 4 on the desktop, 2 of them overflow members.
+  - Room, page 2, battle group, players screen with 12 human rows, every pick, READY, DONE, then the lock-step battle.
+  - Every copy builds "12 players, 2 teams: 0,1,0,1,0,1,0,0,1,1,1,0". NETSYNC 0 on A, B, G, K, L (1348-11947 frames).
+  - Fixes on the way (`PSPRECOMP_TAGTEAM_SEATSBEACON_OLD`):
+    - the players screen's human rows were capped at 4;
+    - a member past a party's free setup rows (G: 4th of 5) got row -1 and could never pick. Now the Player Select opens on the member's own scratch row: retail refuses a row another member owns, so this machine clears it first, and the layout waits while the pick is open.
+  - Harness: `--main-rights` takes "dN" (Down, then N Rights). The picker's top row does not wrap.
+  - Open:
+    - K and L (overflow) both took member 1's card at the start (they mirror B), so they claim member 1's rows: the stage showed A, L, B, K. Overflow members need their own ids (10, 11, ...) for seats and picks.
+    - Then a long battle with low HP (as mp_teams12) to see every seat rotate in, and the check `mp_room_12`.
