@@ -419,24 +419,22 @@ game part is in place; it keeps its own game part across APK updates (`files/gam
 the last pre-split APK (0.1.39) is three months old *and* the reports (`dissidia-reports`) show no setup app below 1.0.0 for a month.
 Until then the key costs nothing: it names the same file as the installer's entry.
 
-**Device check (16 Dec, NVIDIA SHIELD TV, Android 11, setup app 0.1.25 installed).** Done: the APK (1.0.0, 68 MB, was 155 MB) and the
-game part (90 MB zip, 468 MB unpacked) build with `build_android_app.py --parts shell,game`, the engine included; the dynamically
-linked recompiler runs on the device as `libmusl.so <data folder>/psprecomp --version` (in the app's `run-as` context); the 0.1.25
-app's own updater, against a test manifest made by `make_manifest.py` (throwaway key swapped into its payload), offered the new APK
-under the old key, downloaded it and verified it (`android-check` / `android-verify` OK). Stopped there (the device was in use;
-everything was restored to 0.1.25). **Not tested on device:** the new app's first start (game part download, unpack, switch), a
-game-only update, an app-only update, the rebuild, a Quick Battle; this SHIELD also has only ~1 GB free, too little for a build.
-Steps (a phone with ~3 GB free and a built game):
-1. Make a throwaway key (`games/dissidia/tools/ed25519.py keygen`); build `pack_setup_app.py shell ... --update-key <pub>` for
-   installer 1.0.0 and 1.0.1 (raise `installer.version` in a scratch copy) and `pack_setup_app.py game` for two versions (change one
-   file of `game/tools` in a copy for the second, so the fingerprint changes).
-2. R1 = APK 1.0.0 + game A, `make_manifest.py --base-url file:///data/user/0/org.psprecomp.setup/files/testrel/R1 --previous`
-   a stub with `"version"` above the installed app's; sign; copy into `files/testrel/R1` with `run-as`; `files/manifest_url.txt`
-   = its manifest url (apps from before the split refuse cleartext http; the new app accepts `http://127.0.0.1` with `adb reverse`).
-   Copy the test key over `files/release-*/game/update_key.pub` of the old app.
-3. Old app: Check for updates -> Update now -> install. New app: first start shows "Build tools needed" and downloads game A:
-   `files/game_part.txt` = `game-A`, `files/release-*` gone, start page offers **Update the game**; run it, install, Quick Battle.
-4. R2 = game B only (`--previous` R1): Check for updates offers "Build tools B"; after it, `dumpsys package org.psprecomp.setup`
-   shows the same `lastUpdateTime` (no APK install), `files/game-A` gone, **Update the game** offered; rebuild, Quick Battle.
-5. R3 = APK 1.0.1 only (`--previous` R2): one APK install; `files/game-B` and `files/game_part.txt` unchanged, `update/update.log`
-   shows no game part download; no rebuild offered.
+**Device check (16 Dec, NVIDIA SHIELD TV, Android 11, coming from setup app 0.1.25).** Throwaway key, `file://` test manifests made
+by `make_manifest.py --previous` and signed, staged in `files/testrel` with `run-as`, `files/manifest_url.txt` pointing at them.
+- Build: `build_android_app.py --parts shell,game` makes the APK (1.0.0, 68 MB, was 155 MB) and the game part (90 MB zip, 468 MB
+  unpacked), the engine included.
+- Migration: the 0.1.25 app's own updater offered the 1.0.0 APK under the old key, downloaded and verified it; installed. The new
+  app's first start downloaded, verified and unpacked game part A by itself (`files/game_part.txt` = `game-A`, `files/release-*`
+  gone, "Build tools updated."); the next check said up to date.
+- The recompiler runs in the app process (`untrusted_app`) through the loader: `libmusl.so files/game-A/android/bin/psprecomp
+  --version` prints its version.
+- R2, game part only: Check for updates offered "Build tools B ... No app install"; after Update, `game_part.txt` = `game-B`,
+  `files/game-A` and the zip gone, the changed `game/tools` file in place, `lastUpdateTime` unchanged (no APK install).
+- R3, APK 1.0.1 only: offered "Setup app 1.0.1" only; Android's install confirmation, Install; versionCode 1000001, `game-B` and
+  `game_part.txt` unchanged, no game part download in `update/update.log`, the new APK's `libshell.so` unpacked to a new
+  `files/shell-*` (old one removed); the next check said up to date. Found here: the downloaded APK (65 MB) stayed in `files/update`
+  (also so before the split); the app now deletes it at start (compiled, **not run on device**).
+- **Not tested on device:** **Update the game** after a game part change, the rebuild and a Quick Battle (this SHIELD has ~1 GB free,
+  too little for a build, and no built game). Steps on a phone with ~3 GB free: build the game with the new app (game part A), then
+  stage R2 as above (game B with one `game/tools` file changed): after the part update the start page offers **Update the game**;
+  run it, install, Quick Battle.

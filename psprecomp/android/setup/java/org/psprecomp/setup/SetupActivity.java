@@ -591,6 +591,7 @@ public class SetupActivity extends Activity {
         needPart = problem.isEmpty() && Engine.gamePartVersion().isEmpty();
         if (problem.isEmpty() && !needPart) problem = Engine.layoutProblem();
         loadState();
+        new File(updDir(), "dissidia-setup.apk").delete();   // an earlier app update's download (65 MB); its install session had its own copy
         prepared = true;
         loadExtras();
         go(this::showHome);
