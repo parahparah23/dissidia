@@ -11,6 +11,10 @@ Where the "what changed" part comes from, first match wins:
      are left out. Items starting with "Fix" go under Fixes;
   3. commits made straight to main (not in a PR) are listed under "Other changes", filtered the same way.
 --to builds the notes for an untagged ref (a preview: `make_notes.py --tag v9.9.9 --to origin/main`).
+
+An installer release (tag installer-vX.Y.Z, docs/installer.md "Separate installer and game releases") lists the changes to setup/ since
+the last published installer release (or, before the first one, the last published game release), and --setup-version names the game
+version in its Setup files (they carry the published game part).
 """
 import argparse
 import json
@@ -46,7 +50,7 @@ def git(*a):
 
 
 def vkey(t):
-    return tuple(int(x) for x in t.lstrip("v").split("."))
+    return tuple(int(x) for x in re.sub(r"^(installer-)?v", "", t).split("."))
 
 
 def published_tags(repo):
@@ -77,15 +81,27 @@ def main():
     ap.add_argument("--tag", required=True)
     ap.add_argument("--to", help="build the notes up to this ref instead of the tag (preview)")
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
+    ap.add_argument("--setup-version", help="the version in the Setup file names (default: the tag's; an installer release: the game part's)")
     ap.add_argument("-o", "--output", default="-")
     a = ap.parse_args()
     head = a.to or a.tag
-    tags = [t for t in git("tag", "--list", "v*").split() if re.fullmatch(r"v\d+(\.\d+)*", t)]
+    inst = a.tag.startswith("installer-v")
     pub = published_tags(a.repo)
-    earlier = sorted((t for t in tags if vkey(t) < vkey(a.tag) and (pub is None or t in pub)), key=vkey)
-    prev = earlier[-1] if earlier else None
 
-    out = INSTALL.format(v=a.tag.lstrip("v")) + "\n"
+    def last_before(pattern, tag=None):
+        tags = [t for t in git("tag", "--list").split() if re.fullmatch(pattern, t) and (pub is None or t in pub)]
+        if tag:
+            tags = [t for t in tags if vkey(t) < vkey(tag)]
+        return sorted(tags, key=vkey)[-1] if tags else None
+
+    paths = []
+    if inst:
+        prev = last_before(r"installer-v\d+(\.\d+)*", a.tag) or last_before(r"v\d+(\.\d+)*")
+        paths = ["--", "setup"]
+    else:
+        prev = last_before(r"v\d+(\.\d+)*", a.tag)
+
+    out = INSTALL.format(v=a.setup_version or a.tag.lstrip("v")) + "\n"
     curated = os.path.join(HERE, "notes", a.tag + ".md")
     if os.path.exists(curated):   # hand-written notes lead (what's new first), the download table follows
         out = open(curated).read().rstrip() + "\n\n" + out
@@ -97,7 +113,7 @@ def main():
             item = item.rstrip(".")
             (fixes if re.match(r"(?i)fix", item) else new).append(item)
 
-        for line in git("log", "--first-parent", "--pretty=%H%x09%P%x09%s", rng).splitlines():
+        for line in git("log", "--first-parent", "--pretty=%H%x09%P%x09%s", rng, *paths).splitlines():
             sha, parents, subj = (line.split("\t") + ["", "", ""])[:3]
             m = re.match(r"Merge pull request #(\d+)", subj)
             if m:
@@ -116,7 +132,9 @@ def main():
                     add(title)
             elif len(parents.split()) == 1 and not INTERNAL.match(subj):
                 other.append(subj.rstrip("."))
-        out += "## What's new" + (" since %s" % prev if prev else "") + "\n"
+        out += "## What's new" + (" in the installer" if inst else "") + (" since %s" % prev if prev else "") + "\n"
+        if inst:
+            out += "This release updates only the installer (the setup wizard and its updater screens); the game part is unchanged.\n\n"
         if new:
             out += "\n".join("- " + s for s in new) + "\n"
         if fixes:
