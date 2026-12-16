@@ -2691,7 +2691,7 @@ uint32_t room_page_tick(uint32_t raw) {   // every pad poll (menu_pad_inner): re
         for (int i = 0; i < 10; i++) room_slot(i, 1.f, i < n ? &names[i] : nullptr, i < n ? icons[i] : 0);
     }
     {   // the hint: the right end of retail's "Customize" header (its text ends near x 385): which page the R / L key shows
-        char t[32]; if (g_room_page) std::snprintf(t, sizeof t, "L  1-10"); else std::snprintf(t, sizeof t, "R  11-%d", 10 + n);
+        char t[32]; if (g_room_page) std::snprintf(t, sizeof t, "L  1-10"); else if (n == 1) std::snprintf(t, sizeof t, "R  11"); else std::snprintf(t, sizeof t, "R  11-%d", 10 + n);
         const float w = g_layer.text(t, true, 6.6f, 0, 0, LayerColor{0, 0, 0, 0}, true), x1 = 454.f, x0 = x1 - w - 10.f, y0 = 42.f, y1 = 54.f, cy = (y0 + y1) / 2.f;
         g_layer.band(x0, y0, x1, y1, [&](float x, float y) { const float r = 6.f, dx = std::min(x - x0, x1 - x), dy = std::fabs(y - cy), lim = dx < r ? std::sqrt(std::max(0.f, r * r - (r - dx) * (r - dx))) : r;
             const float m = std::clamp((lim - dy) * 1.5f, 0.f, 1.f); return LayerColor{50, 46, 130, 0.92f * m}; });
