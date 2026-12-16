@@ -20283,3 +20283,12 @@ void tt_ffa_tag_io(std::vector<int>* v, bool save) {
 int dissidia_game_rand() { return game_rand_impl(); }
 void dissidia_tagteam_cpu_plan_menu(const int* chars, int nc, uint8_t main_out[12], uint8_t tag_out[12]) { cpu_plan_menu_impl(chars, nc, main_out, tag_out); }
 void dissidia_tagteam_set_cpu_seed(uint8_t s) { set_cpu_seed_impl(s); }
+// 16 Dec (#232 own room, phase 3 step 5.1; PSPRECOMP_TAGTEAM_OWNROOM_OLD=1: a full room refuses the join as retail does): a join past the game's room
+// size (retail max 10) is kept by the runtime as an overflow member: in the ad-hoc group (beacons, our streams), never in the game's matching room.
+namespace {
+std::atomic<bool> g_overflow_member{false};
+bool ownroom_allow(const uint8_t*) { return true; }
+void ownroom_joined(const uint8_t* h) { g_overflow_member.store(true); std::fprintf(stderr, "[OWNROOM] this copy is an overflow member of %02X:%02X:%02X:%02X:%02X:%02X (the room is full)\n", h[0], h[1], h[2], h[3], h[4], h[5]); }
+struct OwnRoomReg { OwnRoomReg() { if (!std::getenv("PSPRECOMP_TAGTEAM_OWNROOM_OLD")) psp_adhoc_set_overflow_hooks(ownroom_allow, ownroom_joined); } } g_ownroom_reg;
+}
+bool dissidia_tagteam_overflow_member() { return g_overflow_member.load(); }

@@ -74,7 +74,8 @@ constexpr int M_HELLO = 1, M_REQUEST = 2, M_LEAVE = 3, M_DENY = 4, M_CANCEL = 5,
               M_ESTABLISHED = 7, M_TIMEOUT = 8, M_BYE = 10, M_DATA = 11, M_DATA_ACK = 12, M_DATA_TIMEOUT = 13;
 // ---- matching wire ops ----
 constexpr uint8_t MO_HELLO = 1, MO_JOIN = 2, MO_ACCEPT = 3, MO_CANCEL = 4, MO_ESTAB = 5, MO_BYE = 6,
-                  MO_DATA = 7, MO_DATA_ACK = 8, MO_PING = 9;
+                  MO_DATA = 7, MO_DATA_ACK = 8, MO_PING = 9,
+                  MO_OVERFLOW = 10;   // ours (16 Dec): the room is full, the request is kept as an overflow member (a game module's own room)
 
 // ---- wire packet types ----
 constexpr uint8_t T_BEACON = 1, T_PDP = 2, T_MATCH = 3, T_PTP = 4, T_RELAY = 5, T_FRAG = 6, T_PUNCH = 7;   // 7: direct path (never through the relay)
@@ -141,7 +142,7 @@ struct Ev {  // queued guest callback
 };
 
 struct MPeer {
-    enum S { HELLO, REQ_BY, REQ_OF, ACCEPTED, ESTAB } s = HELLO;
+    enum S { HELLO, REQ_BY, REQ_OF, ACCEPTED, ESTAB, OVERFLOW } s = HELLO;   // OVERFLOW: host side, a join past maxpeers the game module took (the game never hears of it)
     std::vector<uint8_t> opt;
     int64_t last_seen = 0, last_event = 0, first_seen = 0;   // first_seen: the room list's order (psp_adhoc_matching_rooms)
     bool parent = false;
@@ -432,6 +433,12 @@ int established_count(Match& m) {
 // ---- side channel (psp_adhoc_side_*): PDP to the reserved port, handed to the game module, never to the game ----
 void (*g_side_handler)(const uint8_t mac[6], const uint8_t* data, size_t len) = nullptr;
 bool (*g_match_filter)(const uint8_t mac[6]) = nullptr;
+// 16 Dec (a game module's own room past the game's maxpeers): allow(mac) on the host when a join comes to a full room (true = keep it as an
+// overflow member, answered MO_OVERFLOW, no event to the game); joined(host) on the joining side when its host answers so (its game keeps
+// waiting for an answer). Both run under g_mu: they must not call back into this layer.
+bool (*g_overflow_allow)(const uint8_t mac[6]) = nullptr;
+void (*g_overflow_joined)(const uint8_t host[6]) = nullptr;
+Mac g_overflow_host{}; bool g_overflow_is = false;
 
 void handle_match(const Mac& src, const uint8_t* body, size_t len) {
     if (len < 6 + 2 + 1 + 4) return;
@@ -466,6 +473,16 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
         }
         case MO_JOIN: {
             if (client) break;
+            int held = 0; for (auto& [k2, p2] : m.peers) if (k2 != src && (p2.s == MPeer::REQ_BY || p2.s == MPeer::ACCEPTED || p2.s == MPeer::ESTAB)) held++;
+            if (held >= m.maxpeers - 1 && g_overflow_allow) {   // (the game takes its requests in when the battle starts: pending ones fill the room too)
+                MPeer& p = m.peers[src];
+                if (p.s == MPeer::OVERFLOW || (p.s == MPeer::HELLO && g_overflow_allow(src.data()))) {
+                    if (p.s != MPeer::OVERFLOW) MLOG(m, "request from %s: room full (%d established), kept as an overflow member", mac_str(src).c_str(), held);
+                    p.s = MPeer::OVERFLOW; p.opt = payload; p.last_seen = t; p.state_at = t;
+                    match_send(m, src, MO_OVERFLOW, {}); break;
+                }
+                if (p.s == MPeer::HELLO && p.last_seen == 0) m.peers.erase(src);
+            }
             if (established_count(m) >= m.maxpeers - 1) { MLOG(m, "request from %s refused: room full (%d established)", mac_str(src).c_str(), established_count(m)); match_send(m, src, MO_CANCEL, {}); break; }
             MPeer& p = m.peers[src];
             if (p.s == MPeer::REQ_BY || p.s == MPeer::ESTAB) { p.last_seen = t; break; }
@@ -538,6 +555,12 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
                 m.outq.erase(o);
             } else MLOG(m, "data %u acknowledged by %s", extra, mac_str(src).c_str());
             queue_match(m, M_DATA_ACK, src, {});
+            break;
+        }
+        case MO_OVERFLOW: {   // our request reached a full room whose host keeps us as an overflow member
+            if (it == m.peers.end() || it->second.s != MPeer::REQ_OF) break;
+            it->second.heard = true; it->second.last_seen = t;
+            if (!g_overflow_is || g_overflow_host != src) { MLOG(m, "%s keeps us as an overflow member (its room is full)", mac_str(src).c_str()); g_overflow_is = true; g_overflow_host = src; if (g_overflow_joined) g_overflow_joined(src.data()); }
             break;
         }
         case MO_PING: {   // extra 1: the sender holds us as a pending request, 0: as established
@@ -1829,6 +1852,8 @@ void h_MCreate(uint8_t* rdram, recomp_context* ctx) {
     m.mode = (int)ARG(0); m.maxpeers = (int)ARG(1); m.port = (int)ARG(2); m.rxbuf = (int)ARG(3);
     m.hello_us = ARG(4); m.ping_us = ARG(5); m.init_count = (int)ARG(6); m.msg_us = ARG(7);
     m.cb = r32(rdram, static_cast<uint32_t>(ctx->r[29]));  // 9th argument is on the stack
+    if (const char* e = std::getenv("PSPRECOMP_ADHOC_MAXPEERS_TEST"); e && std::atoi(e) >= 2 && std::atoi(e) < m.maxpeers) {   // test aid: a smaller room (overflow tests with few copies)
+        ANOTE("matching: maxpeers %d -> %d (PSPRECOMP_ADHOC_MAXPEERS_TEST)", m.maxpeers, std::atoi(e)); m.maxpeers = std::atoi(e); }
     ANOTE("matching %d created: mode=%d max=%d port=%d hello=%uus ping=%uus cb=0x%08X", m.id, m.mode, m.maxpeers,
           m.port, m.hello_us, m.ping_us, m.cb);
     int id = m.id;
@@ -1855,7 +1880,7 @@ void h_MStop(uint8_t*, recomp_context* ctx) {
     for (auto& [mac, p] : m->peers)
         for (int rep = 0; rep < (match_rel() ? 2 : 1); rep++) {   // sent twice: a lost bye / cancel left the other side waiting for its time-out
             if (p.s == MPeer::ESTAB) match_send(*m, mac, MO_BYE, {});
-            else if (p.s == MPeer::REQ_BY || p.s == MPeer::REQ_OF || p.s == MPeer::ACCEPTED) match_send(*m, mac, MO_CANCEL, {});
+            else if (p.s == MPeer::REQ_BY || p.s == MPeer::REQ_OF || p.s == MPeer::ACCEPTED || p.s == MPeer::OVERFLOW) match_send(*m, mac, MO_CANCEL, {});
         }
     m->peers.clear(); m->outq.clear(); m->started = false;
     ret(ctx, 0);
@@ -1868,7 +1893,7 @@ void h_MDelete(uint8_t*, recomp_context* ctx) {
         for (auto& [mac, p] : m->peers)
             for (int rep = 0; rep < (match_rel() ? 2 : 1); rep++) {
                 if (p.s == MPeer::ESTAB) match_send(*m, mac, MO_BYE, {});
-                else if (match_rel() && (p.s == MPeer::REQ_BY || p.s == MPeer::REQ_OF || p.s == MPeer::ACCEPTED)) match_send(*m, mac, MO_CANCEL, {});
+                else if (match_rel() && (p.s == MPeer::REQ_BY || p.s == MPeer::REQ_OF || p.s == MPeer::ACCEPTED || p.s == MPeer::OVERFLOW)) match_send(*m, mac, MO_CANCEL, {});
             }
         g_match.erase((int)ARG(0));
     } else ANOTE("matching %d delete: no such matching", (int)ARG(0));
@@ -2311,6 +2336,23 @@ void psp_adhoc_side_set_handler(void (*handler)(const uint8_t mac[6], const uint
 }
 void psp_adhoc_set_modinfo(size_t (*local)(uint8_t* buf, size_t max), void (*on_peer)(const uint8_t mac[6], const uint8_t* data, size_t len), void (*tick)(void)) {
     psp_adhoc_pro::set_modinfo(local, on_peer, tick);
+}
+void psp_adhoc_set_overflow_hooks(bool (*allow)(const uint8_t mac[6]), void (*joined)(const uint8_t host[6])) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_overflow_allow = allow; g_overflow_joined = joined;
+}
+int psp_adhoc_overflow_members(uint8_t (*macs)[6], int max) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    int k = 0;
+    for (auto& [id, m] : g_match) for (auto& [mac, p] : m.peers) if (p.s == MPeer::OVERFLOW) { if (k < max && macs) std::memcpy(macs[k], mac.data(), 6); k++; }
+    return k;
+}
+bool psp_adhoc_overflow_host(uint8_t host[6]) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    bool live = false;   // still pending with that host (a cancel / start / leave ends it)
+    if (g_overflow_is) for (auto& [id, m] : g_match) { auto it = m.peers.find(g_overflow_host); if (it != m.peers.end() && it->second.s == MPeer::REQ_OF) live = true; }
+    if (live && host) std::memcpy(host, g_overflow_host.data(), 6);
+    return live;
 }
 void psp_adhoc_set_match_filter(bool (*allow)(const uint8_t mac[6])) {
     std::lock_guard<std::mutex> lk(g_mu);

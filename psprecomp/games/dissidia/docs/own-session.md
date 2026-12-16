@@ -523,3 +523,12 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Measured: retail's room is max=10 (sceNetAdhocMatchingCreate); the relay allows 32.
   - Plan: members past 9 become overflow members (ad-hoc group + beacons, not in the game's matching room) and start from the host's tables.
   - Next: step 1 (runtime join hook).
+- 16 Dec, own room step 1 (runtime join hook; opt-out PSPRECOMP_TAGTEAM_OWNROOM_OLD):
+  - `psp_adhoc_set_overflow_hooks` (generic). When a join reaches a full room, the matching host may keep it as an overflow member:
+    - it is answered with our MO_OVERFLOW (op 10) and pinged as pending;
+    - no event reaches the host's game;
+    - the joiner's game keeps waiting for an answer, and its game module is told.
+  - "Full" counts pending requests too: retail's host takes every request in at once when the battle starts, so counting only established members never filled the room (run or1).
+  - Test aid `PSPRECOMP_ADHOC_MAXPEERS_TEST=n` makes the room smaller.
+  - Check mp_room_overflow (room of 3, 4 copies): PASS. OWNROOM_OLD fails it.
+  - Next: step 2 (the overflow member's players screen as the host's guest, beacon reads up to 32).
