@@ -3281,12 +3281,15 @@ def check_mp_ffa_dup_pick(a, out):
            '--main-rights', '0,3,1', '--tag-rights', '0,2,0', '--secs', '10', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)]
     subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
-    own = {}
-    for l in log_lines(os.path.join(out, 'run_A.log')):
+    own = {}; la = log_lines(os.path.join(out, 'run_A.log'))
+    for l in la:
         m = re.search(r"\[TTCPU\] row (\d+) \(char (\d+)\) is this player's own", l)
         if m: own[int(m.group(1))] = int(m.group(2))
-    v.check(len(own) >= 2, 'copy A owns two rows (%s)' % own)
-    v.check(len(set(own.values())) == len(own), "copy A's rows hold different characters (%s)" % own)
+    # 16 Dec: the own Player Select opens on the row's previous fighter (A's main), which is greyed, so the tag-in may stay unpicked: the rule is the grey-out itself
+    mains = [int(m.group(1)) for l in la for m in [re.search(r'\[FFAROSTER\] my MAIN pick: char (\d+)', l)] if m]
+    grey = [l for l in la if 'Player Select (TAG-IN) opened: greyed out' in l]
+    v.check(bool(mains) and bool(grey) and str(mains[-1]) in grey[-1].split('(taken):')[-1].split(), "copy A's own main (%s) is greyed out on its tag-in Player Select (%s)" % (mains[-1] if mains else None, grey[-1].split('opened: ')[-1] if grey else 'no TAG-IN panel line'))
+    v.check(len(set(own.values())) == len(own) and len(own) >= 1, "copy A's rows hold different characters (%s)" % own)
     return v.ok, v.lines
 
 

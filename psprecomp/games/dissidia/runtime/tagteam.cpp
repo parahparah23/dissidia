@@ -19673,7 +19673,8 @@ uint64_t dissidia_tagteam_ffa_taken_slot(int slot) {
         if (p.pick_main && p.pick_tag) m |= 1ull << p.pick_tag;
         if (p.pick_main) for (int x = 0; x < 3 && x + 3 <= fpp; x++) if (p.xp[x] && p.xp[x] <= 0x3F) m |= 1ull << p.xp[x];
     }
-    if (slot != 0 && g_me.pick_main) m |= 1ull << g_me.pick_main;
+    static const bool dup_old = std::getenv("PSPRECOMP_TAGTEAM_FFADUP_OLD") != nullptr;   // (16 Dec: the own Player Select honours FFADUP_OLD too: his own main not greyed)
+    if (slot != 0 && g_me.pick_main && !dup_old) m |= 1ull << g_me.pick_main;
     if (slot != 1 && g_me.pick_tag) m |= 1ull << g_me.pick_tag;
     for (int x = 0; x < 3 && x + 3 <= fpp; x++) if (slot != 2 + x && g_me.xp[x]) m |= 1ull << g_me.xp[x];
     return m & ~1ull;
