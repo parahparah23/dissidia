@@ -1,0 +1,5 @@
+{
+ "_doc": "The two parts of a release (docs/installer.md \"Separate installer and game releases\"). installer.version: bump with every installer release (tag installer-v<version>). installer.layout_api: what the wizard understands of a release folder (setup/install.h Layout, update.py's output); bump when a game part could need the new wizard. game.min_layout_api: the lowest installer layout_api the game part works with; raise it in the same change as a game part that needs a newer wizard.",
+ "installer": {"version": "1.0.0", "layout_api": 1},
+ "game": {"min_layout_api": 1}
+}
