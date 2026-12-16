@@ -656,7 +656,7 @@ std::vector<Step> plan_extras_android(const Layout& l, const std::string& workdi
 #endif
 
 std::vector<std::string> update_check_argv(const Layout& l) {
-    std::vector<std::string> a = {l.python, l.update_script, "check", "--root", l.root};
+    std::vector<std::string> a = {l.python, l.update_script, "check", "--root", l.root, "--components"};   // the installer and the game by parts
     if (const char* m = std::getenv("PSPRECOMP_MANIFEST_URL")) { a.push_back("--manifest"); a.push_back(m); }
     return a;
 }
@@ -685,6 +685,9 @@ UpdateInfo parse_update_line(const std::string& line) {
         u.relink = field("relink") == "1";
         u.url = field("url");
         u.sha256 = field("sha256");
+        u.parts = field("parts");
+        u.installer = field("installer");
+        if (u.installer == "-") u.installer.clear();
     } else if (line.compare(0, 5, "ERROR") == 0) {
         u.error = line.size() > 6 ? line.substr(6) : "unknown error";
     }
@@ -694,8 +697,9 @@ UpdateInfo parse_update_line(const std::string& line) {
 std::vector<Step> plan_update(const Layout& l, const std::string& workdir, const Options& o, const UpdateInfo& u, const std::string& near_disc) {
     Step d;
     d.label = "Downloading the update";
-    d.explain = "Downloads the new release and replaces the program files. Your saves are untouched.";
-    d.argv = {l.python, l.update_script, "apply", "--root", l.root};
+    d.explain = !u.game_part() ? "Downloads the new installer and replaces it. The game and your saves are untouched."
+                               : "Downloads the new release and replaces the program files. Your saves are untouched.";
+    d.argv = {l.python, l.update_script, "apply", "--root", l.root, "--components"};
     if (const char* m = std::getenv("PSPRECOMP_MANIFEST_URL")) { d.argv.push_back("--manifest"); d.argv.push_back(m); }
     d.env = {{"PYTHONUNBUFFERED", "1"}};
     d.weight = u.rebuild ? 0.10 : 0.60;

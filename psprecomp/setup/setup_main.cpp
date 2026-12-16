@@ -588,11 +588,19 @@ struct App {
             break;
         case Screen::UpdateAvail: {
             p.title = "UPDATE AVAILABLE";
-            p.tab = upd.version;
-            std::string help = "Version " + upd.version + " is available (you have " + upd.current + "). Download size: " +
-                               human_size((uintmax_t)upd.size) + ".";
-            help += upd.rebuild ? " The game has to be built again afterwards, as at installation." :
-                    upd.relink ? " The game is relinked afterwards (a short step)." : " Only program files change.";
+            std::string help;
+            if (!upd.game_part()) {   // installer only (update.py --components): the game stays as it is
+                p.tab = "Installer " + upd.installer;
+                help = "A new version of this installer (" + upd.installer + ") is available. The game stays at version " + upd.current +
+                       ". Download size: " + human_size((uintmax_t)upd.size) + ". It is used the next time you open the installer.";
+            } else {
+                p.tab = upd.version;
+                help = "Version " + upd.version + " is available (you have " + upd.current + ")" +
+                       (upd.installer_part() ? ", with a new installer (" + upd.installer + ")" : std::string()) + ". Download size: " +
+                       human_size((uintmax_t)upd.size) + ".";
+                help += upd.rebuild ? " The game has to be built again afterwards, as at installation." :
+                        upd.relink ? " The game is relinked afterwards (a short step)." : " Only program files change.";
+            }
             p.rows = {row("Update now", help), row(launch_mode ? "Not now: play" : "Not now", "You can update later from the start screen."),
                       row("What's new", "Shows the release notes of this version before you update.")};
             break;

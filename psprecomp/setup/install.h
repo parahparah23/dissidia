@@ -133,6 +133,11 @@ struct UpdateInfo {
     std::string version, current, error, url, sha256;
     long long size = 0;
     bool rebuild = false, relink = false;
+    // installer / game split (update.py --components): which parts are newer ("installer", "game", or both, comma separated; empty from an
+    // updater or manifest from before the split = the whole release) and the new installer's version ("" = the installer stays)
+    std::string parts, installer;
+    bool game_part() const { return parts.empty() || parts.find("game") != std::string::npos; }
+    bool installer_part() const { return parts.find("installer") != std::string::npos; }
 };
 // argv of "update.py check" / the parse of its one output line.
 std::vector<std::string> update_check_argv(const Layout& l);
