@@ -638,3 +638,5 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Its pick lives only in its beacon (a party column holds five rows), so the players screen falls back to the beacon pick. Before, READY was refused with "pick a fighter first" (h12m).
   - Harness: an overflow copy's pick counts from "my MAIN pick". `--fight` now keeps attacking during the battle; its thread used to stop at the battle start, so h12h/h12n had no hits.
   - h12n: all 12 picked, READY, DONE, lock-step battle; "12 players, 2 teams" identical on all; NETSYNC 0 over 7764 frames.
+  - h12o (with `--fight`): team B's 4 waiting fighters came in one by one on KOs (the KO order emptied), NETSYNC 0 over 47,845 frames.
+  - New check `mp_room_12` (ext only, needs the desktop): r12a PASS (408 s); r12o with `SEATSBEACON_OLD` FAIL ("copy K: its pick is in its beacon").
