@@ -65,7 +65,7 @@ bool use_astc() {
 const Download kDownloads[] = {
     {"https://codeload.github.com/Niosa/D012HD/zip/584cdcdb4f61134bac2c37b7357c2eea654836d9", ".dl-d012hd.zip", 220ull << 20},
     {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/main", ".dl-hdtextures.zip", 1150ull << 20},
-    {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/astc", ".dl-hdtextures.zip", 560ull << 20},
+    {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/astc", ".dl-hdtextures.zip", 880ull << 20},   // (with mip levels since 16 Dec: ~920 MB, ASTC barely compresses)
 };
 // The pinned pack must still be on GitHub as checked before the row is offered (its old home, D012FFRT, had every texture replaced by
 // one photo on 15 Dec 2026): its textures.ini at that commit, by sha256. Same values as tools/fetch_textures.py PACK_REF / PACK_INI_SHA256.
@@ -294,7 +294,7 @@ void autoupdate(const fs::path dir) {
 
 [[maybe_unused]] void migrate_to_astc(const fs::path& dir) {
     std::error_code ec;
-    const uint64_t need = 800ull << 20;   // the zip (about 690 MB) while it unpacks; each .png freed makes room for its .astc
+    const uint64_t need = 1100ull << 20;   // the zip (about 920 MB with the mip levels) while it unpacks; each .png freed makes room for its .astc
     const fs::space_info sp = fs::space(dir, ec);
     if (!ec && sp.available < need) {
         std::fprintf(stderr, "[TEXUPDATE] ASTC switch skipped: %llu MB free, %llu MB needed\n", (unsigned long long)(sp.available >> 20), (unsigned long long)(need >> 20));

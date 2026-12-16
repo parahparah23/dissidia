@@ -100,7 +100,7 @@ raises the number of PPSSPP lookups logged (default 400 with `PSPRECOMP_TEXPACK_
 ### ASTC on phones (issue #145)
 
 Android downloads our upscales from the repository's `astc` branch instead of `main`: the same ids as `textures/<id>.astc` (ARM's
-`.astc` container), 687 MB instead of 1,265 MB of PNGs. `tools/texpack_astc.py SRC OUT` converts a folder (ARM astc-encoder,
+`.astc` container), 920 MB with their mip levels (687 MB before 16 Dec) instead of 1,265 MB of PNGs. `tools/texpack_astc.py SRC OUT` converts a folder (ARM astc-encoder,
 `~/tools/astc`): each texture gets the largest block (6x6, 5x5, 4x4) that keeps the alpha-weighted PSNR at 40 dB or more; it is
 incremental and writes `hashes.txt` for the updater. After changing PNGs on `main`, convert again and commit the result on `astc`.
 
