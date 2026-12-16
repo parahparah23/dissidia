@@ -569,7 +569,7 @@ def ffa_flow(a, cs, S, out):
         for c in cs[1:]: m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'h_%s_waiting' % c.side)
         if getattr(a, 'on_stage', 0) and rnd == 0:   # --on-stage N (15 Dec, Teams mode): the lobby's row ON STAGE (above the four tag rows): Right once = 4 fighters, twice = 3
             want = {4: 'ON STAGE 4 fighters', 3: 'ON STAGE 3 fighters'}[a.on_stage]
-            for _ in range(1 if 'TAGRULEROWS_OLD' in a.env else 5): S.press(A, 'up', gap=0.6)   # 16 Dec: TAG-IN / TAG COOLDOWN / TAG COST / TAG TIMING now follow ON STAGE
+            for _ in range((1 if 'TAGRULEROWS_OLD' in a.env else 5) + (0 if 'FIGHTERS_OLD' in a.env else 1)): S.press(A, 'up', gap=0.6)   # 16 Dec: TAG-IN / TAG COOLDOWN / TAG COST / TAG TIMING now follow ON STAGE; FIGHTERS is the last row
             for _ in range(2):
                 if f.count(A, re.escape(want)) > 0: break
                 S.press(A, 'right', gap=0.8)
