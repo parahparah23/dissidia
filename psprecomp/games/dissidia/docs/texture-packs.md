@@ -100,7 +100,7 @@ raises the number of PPSSPP lookups logged (default 400 with `PSPRECOMP_TEXPACK_
 ### ASTC on phones (issue #145)
 
 Android downloads our upscales from the repository's `astc` branch instead of `main`: the same ids as `textures/<id>.astc` (ARM's
-`.astc` container), 687 MB instead of 1,265 MB of PNGs. `tools/texpack_astc.py SRC OUT` converts a folder (ARM astc-encoder,
+`.astc` container), 920 MB with their mip levels (687 MB before 16 Dec) instead of 1,265 MB of PNGs. `tools/texpack_astc.py SRC OUT` converts a folder (ARM astc-encoder,
 `~/tools/astc`): each texture gets the largest block (6x6, 5x5, 4x4) that keeps the alpha-weighted PSNR at 40 dB or more; it is
 incremental and writes `hashes.txt` for the updater. After changing PNGs on `main`, convert again and commit the result on `astc`.
 
@@ -120,7 +120,8 @@ desktop GPUs do not), an `.astc` replacement is not decoded: the loader keeps th
 the binder uploads its levels with `glCompressedTexImage2D` (`src/psp_astc_gl.cpp`; the Vulkan layer takes it as
 `VK_FORMAT_ASTC_*_UNORM_BLOCK` images without colour-attachment usage). The log says which at the first replacement:
 `[TEX] ASTC texture pack files: uploaded as GPU blocks (...)` or `decoded on the CPU (...)`. `PSPRECOMP_TEXPACK_ASTC_GPU=0` keeps
-the CPU decode. Compressed textures cannot `glGenerateMipmap`, so the files carry their mip levels: `texpack_astc.py` (default; `--no-mips`
+the CPU decode; the player's switch is **Settings > Graphics > Advanced > Compressed Textures on the GPU** (on by default, `astc_gpu=` in
+settings.ini, applied at the next start; an explicit `PSPRECOMP_TEXPACK_ASTC_GPU` in the environment wins over the saved value). Compressed textures cannot `glGenerateMipmap`, so the files carry their mip levels: `texpack_astc.py` (default; `--no-mips`
 for the old files) appends, after level 0's blocks, a 16-byte tail header (`PRMP`, version 1, the count of extra levels, 10 zero bytes)
 and levels 1..n down to 1x1 (each `max(1, w >> i)` x `max(1, h >> i)`, level 0's block size, a box filter of the level above with straight
 alpha, like `glGenerateMipmap`), about +33% file size. The `.astc` name, `hashes.txt`, the updater and the downloads stay as they were, and
