@@ -652,6 +652,49 @@ uint8_t team_of(Cur& c, uint8_t raw_team) {   // teams are numbered by first app
     return c.teammap[raw_team];
 }
 
+// The 0x778 character record a fighter was built from (docs/research/vcking101/roster-and-save.md 1.6/1.7): the fighter keeps it at actor+0x30C
+// (a pointer, or a copy), the two slot fighters also at the per-side battle setup 0x09AFB8A0 + side*0x1060. 0 = not found.
+uint32_t fighter_record(const FInfo& f) {
+    if (!f.actor || !ok(f.actor) || f.ch <= 0) return 0;
+    const uint32_t p = r32(f.actor + 0x30Cu);
+    if (ok(p) && r8(p) == uint8_t(f.ch) && r8(p + 1u) >= 1u && r8(p + 1u) <= 100u) return p;
+    if (r8(f.actor + 0x30Cu) == uint8_t(f.ch) && r8(f.actor + 0x30Du) >= 1u && r8(f.actor + 0x30Du) <= 100u) return f.actor + 0x30Cu;
+    const uint32_t bo = r32(BATTLE_PTR);
+    for (uint32_t k = 0; k < 2 && ok(bo); k++) {
+        const uint32_t sb = 0x09AFB8A0u + k * 0x1060u;
+        if (r32(bo + 56u + 4u * k) == f.actor && r8(sb) == uint8_t(f.ch)) return sb;
+    }
+    return 0;
+}
+// Match details after the friend card (an older server stops before them): u8 count, then {u8 type, u16 len, bytes}.
+//   type 1 rules: u8 judgement (0x09AFDE52: 0 none, 1 Cosmos, 2 Chaos, 3 double, 4 random), 4 bytes rule header 0x09AFDE50, u8 n, s16[n] rule scalers 0x09AFDE6E
+//          (referee.md "Global rule scalers").
+//   type 2 a fighter's build: u8 fid, u8 level (record +1, or the set's override +0xC5), u8 set, u16 equipment[4] (set +0x9A: weapon, arm, head, body),
+//          u8 n, u16 accessory[n] (set +0xA2, n = record +0x775), u8 assist char, u8 assist costume (set +0xB8/+0xB9), u16 summonstone (set +0xBA, 0xFFFF none),
+//          u16 ATK (actor +0x109C), u16 DEF (+0x10A0), u32 HP max (+0x10B0), u16 base BRV (+0x10AC). IDs 0xFFFF = empty slot.
+void put_details(Buf& b, Cur& c) {
+    static const bool off = std::getenv("PSPRECOMP_SPECTATE_DETAILS_OLD") != nullptr;
+    if (off) return;
+    std::vector<Buf> ent;
+    { Buf t; p8(t, r8(0x09AFDE52u)); for (uint32_t k = 0; k < 4; k++) p8(t, r8(0x09AFDE50u + k)); p8(t, 21); for (uint32_t k = 0; k < 21; k++) p16(t, r16(0x09AFDE6Eu + 2u * k)); t.insert(t.begin(), 1); ent.push_back(t); }
+    for (int i = 0; i < c.nf; i++) {
+        const FInfo& f = c.fi[i]; const uint32_t rec = fighter_record(f); if (!rec) continue;
+        const int set = std::min<int>(4, std::max<int>(0, int8_t(r8(rec + 0x773u)))); const uint32_t s = rec + 0x10u + uint32_t(set) * 0xC6u;
+        Buf t; p8(t, 2); p8(t, uint32_t(i)); const uint8_t ov = r8(s + 0xC5u); p8(t, (ov >= 1 && ov <= 100) ? ov : r8(rec + 1u)); p8(t, uint32_t(set));
+        for (uint32_t k = 0; k < 4; k++) p16(t, r16(s + 0x9Au + 2u * k));
+        const uint32_t na = std::min<uint32_t>(10u, r8(rec + 0x775u)); p8(t, na); for (uint32_t k = 0; k < na; k++) p16(t, r16(s + 0xA2u + 2u * k));
+        p8(t, r8(s + 0xB8u)); p8(t, r8(s + 0xB9u)); { const uint8_t st = r8(s + 0xBAu); p16(t, st == 0xFFu ? 0xFFFFu : st); }
+        p16(t, r32(f.actor + 0x109Cu) & 0xFFFFu); p16(t, r32(f.actor + 0x10A0u) & 0xFFFFu); p32(t, r32(f.actor + 0x10B0u)); p16(t, r32(f.actor + 0x10ACu) & 0xFFFFu);
+        ent.push_back(t);
+        if (log_on()) { std::fprintf(stderr, "[SPECSITE] build f%d: rec %08X%s lv %u set %d equip", i, rec, rec == f.actor + 0x30Cu ? " (copy)" : "", t[2], set);
+            for (uint32_t k = 0; k < 4; k++) std::fprintf(stderr, " %04X", r16(s + 0x9Au + 2u * k));
+            std::fprintf(stderr, " acc %u assist %u stone %u atk %u def %u hp %u brv %u\n", na, r8(s + 0xB8u), r8(s + 0xBAu), r32(f.actor + 0x109Cu), r32(f.actor + 0x10A0u), r32(f.actor + 0x10B0u), r32(f.actor + 0x10ACu) & 0xFFFF); }
+    }
+    p8(b, uint32_t(ent.size()));
+    for (const Buf& t : ent) { p8(b, t[0]); p16(b, uint32_t(t.size() - 1)); b.insert(b.end(), t.begin() + 1, t.end()); }
+    if (log_on()) { std::fprintf(stderr, "[SPECSITE] rules: judgement %u scalers", r8(0x09AFDE52u)); for (uint32_t k = 0; k < 21; k++) std::fprintf(stderr, " %d", int16_t(r16(0x09AFDE6Eu + 2u * k))); std::fprintf(stderr, "\n"); }
+}
+
 // the header payload of the current match (3.2)
 Buf build_header(Cur& c) {
     Buf b; p8(b, 1); p8(b, c.mode); p8(b, uint32_t(c.nf)); p8(b, uint32_t(c.teams));
@@ -674,6 +717,7 @@ Buf build_header(Cur& c) {
     }
     p8(b, c.header_rev & 0xFF);   // header_rev (a reader that does not know it stops before it)
     { const Card card = own_card(); p16(b, card.icon); p32(b, card.play_s); pstr(b, card.message, 200); }   // the sender's friend card (an older server stops before it)
+    put_details(b, c);
     return b;
 }
 uint8_t my_rank(const std::vector<Player>& v) { for (size_t i = 0; i < v.size(); i++) if (v[i].self) return uint8_t(i); return 0; }

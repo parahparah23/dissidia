@@ -921,6 +921,28 @@ class TResume(unittest.TestCase):
             self.assertEqual([(p["play_s"], p["msg"]) for p in mine], [(840885, "Sweet Meats")])
         finally: s.stop()
 
+    def test_match_details(self):
+        """rules / judgement and each fighter's build (spectate.cpp put_details) reach the match header; a broken trailer is ignored"""
+        build = {"level": 100, "set": 0, "equip": [0x19A, 0x224, 0x229, 0x232], "acc": [1, 3, 2], "assist": 18, "assist_costume": 1, "stone": 3,
+                 "atk": 180, "def": 184, "hp": 9844, "brv": 1076}
+        rules = {"judgement": 2, "rule_header": [0, 0, 2, 0], "scalers": [100] * 6 + [2, 100, 100, 20, 25, 10] + [100] * 8 + [5]}
+        m = FP.gen_match(914, 1, 10); h = m["header"]; h["card"] = {"icon": 44}; h["rev"] = 1; h["details"] = rules; h["fighters"][0]["build"] = build
+        got = S.parse_header(S.enc_header(h))
+        self.assertEqual(got["details"]["judgement_name"], "chaos"); self.assertEqual(got["details"]["scalers"][9], 20)
+        self.assertEqual(got["fighters"][0]["build"], build); self.assertNotIn("build", got["fighters"][1])
+        self.assertEqual(S.parse_header(S.enc_header(h)[:-5])["fighters"][0]["fid"], 0)   # cut short: still a header
+        s = Srv(min_store_frames=100)
+        try:
+            http = "http://127.0.0.1:%d" % s.http
+            asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [m], http=http, creds=[FP.register(http)], speed=3.0))
+            deadline = time.time() + 20
+            while time.time() < deadline and s.j("/api/matches")[1]["total"] < 1: time.sleep(0.5)
+            mid = s.j("/api/matches")[1]["matches"][0]["id"]
+            for path in ("/api/matches", "/api/matches/%d" % mid):
+                c, d = s.j(path); hd = d["matches"][0] if "matches" in d else d.get("header", d)
+                self.assertEqual(hd.get("details", {}).get("judgement"), 2, path); self.assertEqual(hd["fighters"][0].get("build", {}).get("stone"), 3, path)
+        finally: s.stop()
+
     def test_hostile_player_text(self):
         """names and messages are player-typed: controls, bidi overrides and mark stacks are removed, and the page forbids injected script"""
         self.assertEqual(S.clean_name("a\u202eb\nc\x1b[2J\u200bd\u3164"), "abc[2Jd")

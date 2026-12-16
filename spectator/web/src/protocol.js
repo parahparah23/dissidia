@@ -110,6 +110,7 @@ export function fromWireMatch(w) {
       slot: pick(p, 'fid') ?? i, name: p.name || (pl && pl.name) || '', player: p.player || (pl && pl.name) || (human ? p.name || '' : ''), team: pick(p, 'team') | 0,
       charId: pick(p, 'char_id', 'char', 'charId') | 0, costume: pick(p, 'costume') ?? 1, role: p.role | 0, charName: name,
       hpMax: pick(p, 'hp_max', 'hpMax') || 1000, brvMax: pick(p, 'brv_base', 'brvMax') || 1000, human: !!human, order: pick(p, 'party_pos', 'order') | 0, picon: (pl && pl.icon) || p.picon || 0,
+      build: p.build || null,   // level, stats, equipment, accessories, summonstone, assist (ui/details.js)
     };
   });
   fighters.sort((a, b) => a.slot - b.slot);
@@ -122,6 +123,7 @@ export function fromWireMatch(w) {
     live: !!w.live, viewers: w.viewers | 0, rules, limit: rules.time || 0, fighters, teams, result: normResult(w.result, fighters), summary: w.summary || null,
     active: w.active || 1, duration: dur, fps: TICK_HZ, snap: w.snap || null, mySlot: w.my_slot, others: w.others, link: w.link || null,
     // the room's members who drove no fighter (a Group Battle's watchers): named on the match page and the cards
+    details: w.details || null,   // rules + Judgement (ui/details.js)
     watchers: players.filter((p) => p.name && !(w.fighters || []).some((f) => pick(f, 'owner', 'pid') === p.pid)).map((p) => p.name), roomSize: players.length,
   };
 }

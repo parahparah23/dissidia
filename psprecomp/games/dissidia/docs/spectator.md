@@ -434,3 +434,21 @@ There is no word filter: offensive but harmless text is shown as typed.
 - **Clean-up of stored data:** `psprecomp/tools/spectate_server/cleanup_views.py [--db PATH] [--apply]` (dry run by default) merges the views
   of one fight (the two views whose RESULT ends on the same tick are the fighters) and deletes stored fights against CPUs.
 - **Site:** Group Battle matches name the room size and who watched (match page, history rows).
+
+## Match details: rules, Judgement and builds (15 Dec 2026)
+
+The game sends the room's rules and Judgement and each fighter's build after the friend card in MATCH_HEADER (layout: `tools/spectate_server/PROTOCOL_V2.md`
+"Match details"). The match page shows them in a collapsed **Rules & builds** panel under the match log (`spectator/web/src/ui/details.js`): Judgement, the rule values that
+differ from Official (all 21 on request), and per fighter level, HP / BRV / ATK / DEF, the four equipment slots, accessories, summonstone and assist.
+
+Names, effects and icons come from the viewer's own disc (`spectator/web/src/gamedata.js`), never from the server:
+
+* `general_archive/main/main.bin` -> `system.bin` (ARC): `item` = 104-byte records from +16 (`+0` id, `+2` name index, `+4` help index, `+12` slot 0..3, `+14` level,
+  `+60/62/64/66` s16 ATK / DEF / HP / BRV); `acsr` = 68-byte records (`+0` id, `+2` name, `+4` help, `+19` condition type, 255 = plain).
+* `general_archive/main/en/main_lang.bin` (MPK): `item.bin`, `accessory.bin`, `party_command.bin` (mess layout) and `item_help.bin`, `accessory_help.bin` ("UTF8" layout:
+  `"UTF8"`, u32 count, u16 word starts; record i = u16 byte length + words XOR `KEY[(i+j)%16]` = UTF-8 with markup: `0x10`+5 bytes colour on, `0x1B 0x00` colour off, `0x1E 0x00`+u16 icon glyph).
+  Names carry a glyph tag `0x1E` + one char (condition accessories: `(type+1)<<8 | 1`), stripped for display.
+* Summonstone names: the stone id's runtime record (`FUN_088C6CA4`, dumped with `PSPRECOMP_TAGTEAM_STONETAB=1`) has the `party_command.bin` index at `+4`; the id -> index
+  table is `STONE_NAME` in gamedata.js (ids 0..0x0B are the AUTO stones).
+* Icons: `menu/en/menu_lpk_customize_gim_0.bin` entry 6 (the customization screen's sheet: slot icons weapon / arm / head / body at y 96, accessory rings at y 76).
+* Without a disc the panel shows the numbers and `Weapon #410`-style ids. Test: `spectator/web/tests/s22_details.mjs` (`ISO=` for the disc half).

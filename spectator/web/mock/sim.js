@@ -207,6 +207,11 @@ export function header(info) {
   const out = { id: info.id, mode: MODE_CODE[info.mode] || 9, stage_id: info.stage, team_count: Math.max(...info.fighters.map((f) => f.team)) + 1, rules: info.rules, fighters, players,
     start_unix: Math.floor(info.startedAt / 1000), live: info.live, viewers: info.viewers };
   if (info.endedAt) out.duration = info.duration;
+  // match details (ui/details.js): rules + Judgement, and a build per fighter from real item ids (the names come from the viewer's disc)
+  { const n = (info.seed | 0) || info.id.length; out.details = { judgement: n % 5, rule_header: [0, 0, n % 5, 0], scalers: [100, 100, 100, 100, n % 3 ? 100 : 150, 100, 2, 100, 100, n % 2 ? 20 : 30, 25, 10, 100, 100, 100, 100, 100, 100, 100, 100, 5] };
+    const SETS = [[0x19A, 0x224, 0x229, 0x232], [0xB1, 0x118, 0x138, 0x145], [0xB1, 0x118, 0x126, 0x146], [0x19A, 0xFFFF, 0x229, 0x232]];
+    fighters.forEach((f, i) => { f.build = { level: 100 - ((n + i) % 3) * 10, set: 0, equip: SETS[(n + i) % 4], acc: [1, 3, 2, 10, 97].slice(0, 2 + ((n + i) % 4)), assist: [18, 14, 9, 255][(n + i) % 4], assist_costume: 1,
+      stone: [3, 28, 0xFFFF, 12][(n + i) % 4], atk: 170 + i, def: 175 + i, hp: 9600 + 40 * i, brv: 1030 + 10 * i }; }); }
   if (info.result) out.result = { end_kind: info.result.reason === 'time' ? 2 : 1, winner_team: info.result.winner, end_tick: Math.round(info.result.duration * 30), fighters: info.result.stats.map((x) => ({ fid: x.slot, hp_left: x.hp, ko_count: x.kills, hp_damage_dealt: x.damage, brv_damage_dealt: x.brvDealt, breaks: x.breaks })) };
   return out;
 }

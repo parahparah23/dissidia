@@ -266,7 +266,7 @@ class Live:
             players.append({"pid": p["pid"], "rank": p["rank"], "team": p["team"], "name": nm, "flags": p["flags"] & 6})
             if not (srcs and not live and nm == "Player %d" % (p["pid"] + 1)): players[-1].update(self.cards.get(p["pid"], {}))   # not for an opted-out player
         info = {"match": self.key, "mode": h["mode"], "mode_name": S.MODES[h["mode"]], "stage": h["stage"], "tick_hz": S.TICK_HZ,
-                "rules": h["rules"], "teams": h["teams"], "players": players, "fighters": h["fighters"], "used": self.used, "started": self.started}
+                "rules": h["rules"], "teams": h["teams"], "players": players, "fighters": h["fighters"], "used": self.used, "started": self.started, **({"details": h["details"]} if h.get("details") else {})}
         self.info = info
         self.records[0] = S.rec_info(info)
 

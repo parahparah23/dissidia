@@ -6,6 +6,7 @@ import { CHARS } from '../protocol.js';
 import { STAGE_MAP } from '../stages.js';   // (not stagemodel.js: that pulls three.js into the front page)
 import { banterStems } from '../banter/stems.js';
 import { MENU_PACKS } from '../menuart.js';
+import { GAMEDATA_FILES } from '../gamedata.js';
 
 export const EXTRACT_VERSION = 1;
 const groups = [];
@@ -18,6 +19,8 @@ registerExtractGroup({ id: 'chars', label: 'Characters', estMB: 100, names: () =
 registerExtractGroup({ id: 'costumes', label: 'Other costumes', estMB: 160, lazy: true, names: () => Object.values(CHARS).flatMap(([, code]) => [`obj/p_${code}_2p.gmo`, `obj/p_${code}_3p.gmo`]) });
 // the select screen's picture packs: portraits, face tiles, face strips and series logos (src/menuart.js)
 registerExtractGroup({ id: 'menu', label: 'Menu pictures', estMB: 3.3, names: () => MENU_PACKS.slice() });
+// match details: item / accessory names, help and stats, summonstone names, the customization icon sheet (src/gamedata.js)
+registerExtractGroup({ id: 'gamedata', label: 'Item names and icons', estMB: 1.2, names: () => GAMEDATA_FILES.slice() });
 // stage maps (the 3D stage and the 2D map render come from these)
 registerExtractGroup({ id: 'stages', label: 'Stages', estMB: 11, names: () => [...new Set(Object.values(STAGE_MAP).filter(Boolean))].map((n) => `map/${n}.gmo`) });
 // audio: the audio module's own list of disc files (src/audio/disc_files.js, AUDIO_DISC_FILES). Explicit PACKAGE.BIN paths and the per-character voice / per-stage banks are expanded here from the

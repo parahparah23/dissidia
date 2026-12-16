@@ -6,6 +6,7 @@ import { h, fmtClock, icon } from './dom.js';
 import { Session } from '../session.js';
 import { Hud } from './hud.js';
 import { EventLog } from './eventlog.js';
+import { DetailsPanel, hasDetails } from './details.js';
 import { MatchAudio } from '../audio/player.js';
 import { musicPicker } from '../audio/musicpick.js';
 import { BanterLayer } from '../banter/ui.js';
@@ -43,6 +44,7 @@ export class MatchView {
     if (mode === 'replay') this.buildReplayBar();
     this.log = new EventLog({ match, session, getMode: () => this.mode }); this.wrap = root.querySelector('.match-wrap'); this.wrap.append(this.log.el);
     this.music = musicPicker(); this.wrap.append(this.music.el);   // under the match log
+    this.details = hasDetails(match) ? new DetailsPanel(match) : null; if (this.details) this.wrap.append(this.details.el);   // rules + builds (ui/details.js)
     this.fx = null; this.viewer = null;
     this.gov = new Governor(() => this.applyQuality());
     this.unsubSettings = onSettings((st) => { if (this.fx) this.fx.setLevel(fxLevel()); if (st.quality !== this._q) { this._q = st.quality; this.applyQuality(); } });
@@ -277,6 +279,6 @@ export class MatchView {
   }
   dispose() {
     this.disposed = true; if (this._vic) cancelAnimationFrame(this._vic); if (this.coarse) { const vv = window.visualViewport; if (vv) vv.removeEventListener('resize', this.fit); removeEventListener('resize', this.fit); removeEventListener('orientationchange', this._rot); if (screen.orientation && screen.orientation.removeEventListener) screen.orientation.removeEventListener('change', this._rot); document.documentElement.classList.remove('pfs-lock'); } this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
-    this.audio.dispose(); this.music.dispose(); if (this.banter) this.banter.dispose(); this.unsubSettings(); if (this.unChar) this.unChar(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
+    this.audio.dispose(); this.music.dispose(); if (this.details) this.details.dispose(); if (this.banter) this.banter.dispose(); this.unsubSettings(); if (this.unChar) this.unChar(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
   }
 }
