@@ -115,6 +115,6 @@ older server stops before them). Sent by `spectate.cpp put_details`, parsed by `
 * **type 1, rules:** `u8 judgement` (0 none, 1 Cosmos, 2 Chaos, 3 double, 4 random; game byte `0x09AFDE52`), 4 bytes rule header (`0x09AFDE50`),
   `u8 n`, `s16[n]` rule scalers (`0x09AFDE6E`, the 21 values of referee.md "Global rule scalers"). Web header: `details: {judgement, judgement_name, rule_header, scalers}`.
 * **type 2, one fighter's build:** `u8 fid, u8 level, u8 set, u16 equipment[4]` (weapon, arm, head, body; 0xFFFF empty), `u8 n, u16 accessory[n]`,
-  `u8 assist char, u8 assist costume, u16 summonstone` (0xFFFF none), `u16 ATK, u16 DEF, u32 HP max, u16 base BRV`. Web header: `fighters[fid].build`.
+  `u8 assist char, u8 assist costume, u16 summonstone` (0xFFFF none), `u16 ATK, u16 DEF, u32 HP max, u16 base BRV`, then (newer clients) `u8 job` (0..15 Freelancer .. Sage, 0xFF none), `u8 n`, `u8 advanced job[n]` (the team's, up to 3). Web header: `fighters[fid].build`.
   Read from the fighter's character record (`actor+0x30C`, the 0x778 save-layout record; set = `+0x10 + 0xC6*record[0x773]`) and the actor's stats
   (`+0x109C` ATK, `+0x10A0` DEF, `+0x10B0` HP, `+0x10AC` BRV). `PSPRECOMP_SPECTATE_DETAILS_OLD=1` leaves the trailer out.

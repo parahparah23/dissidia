@@ -66,6 +66,8 @@ export class DetailsPanel {
       h('div', { class: 'md-stats' }, stat('HP', b.hp), stat('BRV', b.brv), stat('ATK', b.atk), stat('DEF', b.def)),
       h('div', { class: 'md-eq' }, equip),
       accs.length ? h('div', { class: 'md-acc' }, h('span', { class: 'md-k' }, `Accessories (${accs.length})`), h('div', { class: 'md-acc-list' }, accs)) : null,
+      b.job != null ? h('div', { class: 'md-line md-job' }, h('span', { class: 'md-k' }, 'Job'), this.item(this.jobInfo(b.job, gd, false), 'job')) : null,
+      b.adv_jobs && b.adv_jobs.length ? h('div', { class: 'md-line md-job' }, h('span', { class: 'md-k' }, 'Adv. jobs'), h('div', { class: 'md-acc-list' }, b.adv_jobs.map((j) => this.item(this.jobInfo(j, gd, true), 'job')))) : null,
       h('div', { class: 'md-line' }, h('span', { class: 'md-k' }, 'Summon'), h('b', null, stone || 'None')),
       h('div', { class: 'md-line' }, h('span', { class: 'md-k' }, 'Assist'), b.assist && b.assist !== 255 ? h('b', { class: 'md-assist' }, faceIcon(b.assist, b.assist_costume || 1), charName(b.assist)) : h('b', null, 'None')));
   }
@@ -75,6 +77,10 @@ export class DetailsPanel {
     const main = ['ATK', 'DEF', 'BRV', 'HP'][it.slot] || 'ATK';   // the slot's own stat first (weapon ATK, arm DEF, head BRV, body HP)
     const lines = [['ATK', it.atk], ['DEF', it.def], ['HP', it.hp], ['BRV', it.brv]].filter(([, v]) => v).sort((a, b) => (b[0] === main) - (a[0] === main)).map(([k, v]) => `${k} ${fmt(v)}`);
     return { name: it.name, lines, help: it.help, icon: gd.icons[['weapon', 'arm', 'head', 'body'][it.slot] || 'weapon'], slot: SLOT_NAMES[slot], level: it.level };
+  }
+  jobInfo(j, gd, adv) {
+    const jb = gd && gd.jobs && gd.jobs[j];
+    return jb ? { name: jb.name, lines: [], help: jb.bonus, icon: null, slot: adv ? "Advanced job held by the team" : 'Job (party bonus)' } : { name: `Job ${j}`, lines: [], help: [], icon: null, slot: adv ? 'Advanced job' : 'Job' };
   }
   accInfo(id, gd) {
     const a = gd && gd.accs.get(id);

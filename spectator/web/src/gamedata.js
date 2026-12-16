@@ -6,14 +6,15 @@
 //     type (255 = a plain accessory)}.
 //   general_archive/main/<lang>/main_lang.bin (MPK): item.bin / accessory.bin / party_command.bin (names, the mess text layout) and item_help.bin / accessory_help.bin ("UTF8" layout).
 //   menu/en/menu_lpk_customize_gim_0.bin (menu pak) entry 6: the customization screen's icon sheet (slot icons, accessory rings).
+//   text/en/mess_pk_party_setting_0.bin (mess pak): entry 2 = job names 0..15 (Freelancer .. Sage), entry 3 = each job's bonus line ("WR: ATK +3").
 // Summonstones: the stone id's parameter record (FUN_088C6CA4, built at runtime) names its party_command.bin entry; STONE_NAME below is that id -> entry table (numbers only).
 import { isoHas, isoGet } from './iso/isofs.js';
 import { isoState, onDisc } from './iso/state.js';
 import { decodeGIM } from './iso/gim.js';
 
 const KEY = [0xED98, 0x90AB, 0x5E28, 0x8442, 0x32B1, 0x2DDA, 0xA657, 0xC8BF, 0x0033, 0x579A, 0xF227, 0x4B4C, 0x36A7, 0x927D, 0x739D, 0x84CE];
-const MAIN = 'general_archive/main/main.bin', LANG = (l) => `general_archive/main/${l}/main_lang.bin`, ICONS = 'menu/en/menu_lpk_customize_gim_0.bin';
-export const GAMEDATA_FILES = [MAIN, LANG('en'), ICONS];
+const MAIN = 'general_archive/main/main.bin', LANG = (l) => `general_archive/main/${l}/main_lang.bin`, ICONS = 'menu/en/menu_lpk_customize_gim_0.bin', JOBS = 'text/en/mess_pk_party_setting_0.bin';
+export const GAMEDATA_FILES = [MAIN, LANG('en'), ICONS, JOBS];
 /** summonstone id -> party_command.bin entry (the stone record's +4; read with PSPRECOMP_TAGTEAM_STONETAB). 0x00..0x0B are the AUTO stones. */
 const STONE_NAME = { 0: 37, 1: 23, 2: 27, 3: 33, 4: 31, 5: 15, 6: 25, 7: 35, 8: 17, 9: 19, 10: 29, 11: 21, 12: 36, 13: 22, 14: 26, 15: 32, 16: 30, 17: 14, 18: 24, 19: 34, 20: 16,
   21: 18, 22: 28, 23: 20, 24: 50, 25: 51, 26: 61, 27: 52, 28: 49, 29: 46, 30: 47, 31: 48, 32: 57, 33: 55, 34: 58, 35: 54, 36: 53, 37: 56, 38: 59, 39: 60, 40: 38, 41: 39, 42: 40, 43: 41,
@@ -70,7 +71,9 @@ function cleanHelp(r, dec) {
   return dec.decode(new Uint8Array(o)).replace(/　/g, ' ').replace(/\u0001(?=\s*(\n|$))/g, '').replace(/\u0001/g, ' ').replace(/[ \t]+/g, ' ').split('\n').map((l) => l.trim()).filter(Boolean);
 }
 /** a name without the game's glyph tags (0x1E + one glyph char) */
-const cleanName = (s) => (s || '').replace(/\u001e[\s\S]/g, '').replace(/[\u0000-\u001f]/g, '').trim();
+const cleanName = (s) => cleanLines(s).join(' ');
+/** UTF-16 mess text -> lines: 0x10 + 2 chars starts a coloured run, 0x1B ends it, 0x1E + 1 char is a glyph tag */
+const cleanLines = (s) => (s || '').replace(/\u0010[\s\S]{2}/g, '').replace(/\u001e[\s\S]/g, '').replace(/\u3000/g, ' ').replace(/[\u0000-\u0009\u000b-\u001f]/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
 
 let data = null, loading = null; const subs = new Set();
 export const gameData = () => data;
@@ -107,7 +110,9 @@ export async function loadGameData() {
       { const t = sys.get('acsr'); for (let o = 16; o + 68 <= t.length; o += 68) accs.set(u16(t, o), { name: cleanName(aname[u16(t, o + 2)]), help: ahelp[u16(t, o + 4)] || [], cond: t[o + 19] !== 255 }); }
       const stones = new Map(Object.entries(STONE_NAME).map(([id, k]) => [+id, cleanName(pcmd[k])]));
       let icons = {}; try { if (isoHas(ICONS)) icons = cutIcons(menuEntry(await isoGet(ICONS), 6)); } catch (e) { console.warn('details icons:', e); }
-      return { items, accs, stones, icons };
+      let jobs = []; try { if (isoHas(JOBS)) { const pk = await isoGet(JOBS), nm = messRecords(menuEntry(pk, 2)), bon = messRecords(menuEntry(pk, 3));
+        jobs = Array.from({ length: 16 }, (_, i) => ({ name: cleanName(nm[i]), bonus: cleanLines(bon[i]).map((l, k) => (k ? l : l.replace(/^[A-Z]{2}: /, ''))) })); } } catch (e) { console.warn('details jobs:', e); }
+      return { items, accs, stones, icons, jobs };
     } catch (e) { console.warn('match details: could not read the game data from the disc', e); return null; }
   })();
   const got = await loading; loading = null; data = got; emit(); return data;

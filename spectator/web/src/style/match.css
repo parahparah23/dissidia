@@ -393,3 +393,4 @@ i.md-ic { background: rgba(255,255,255,.07); width: 14px; height: 14px; margin: 
 .md-tip { position: absolute; z-index: 30; background: linear-gradient(180deg, var(--ink-3), var(--ink-1)); border: 1px solid var(--gold-3); box-shadow: 0 8px 24px rgba(0,0,0,.5); padding: 8px 10px;
   font-size: .86rem; line-height: 1.3; display: grid; gap: 3px; pointer-events: none; }
 .md-tip > b { color: var(--gold-0); } .md-tip-k { color: var(--dim); font-size: .78rem; } .md-tip-st { color: var(--gold-1); font-variant-numeric: tabular-nums; }
+.md-job .md-item, .md-job .md-acc-list { flex: 1; min-width: 0; }

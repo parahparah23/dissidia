@@ -62,6 +62,7 @@ int psp_stage_id();
 struct TtSpecFighter { uint32_t actor; uint8_t side, role, started, human; int8_t ch; uint8_t mac[6]; };
 int dissidia_tagteam_spectate_fighters(TtSpecFighter* out, int max);
 uint32_t dissidia_tagteam_battle_gen();
+int dissidia_tagteam_fighter_job(uint32_t actor, int ch, uint8_t adv[3], int* nadv);
 bool dissidia_tagteam_roster_pending();
 uint32_t dissidia_tagteam_break_handler(uint32_t actor);
 bool dissidia_ttnet_running();
@@ -671,7 +672,7 @@ uint32_t fighter_record(const FInfo& f) {
 //          (referee.md "Global rule scalers").
 //   type 2 a fighter's build: u8 fid, u8 level (record +1, or the set's override +0xC5), u8 set, u16 equipment[4] (set +0x9A: weapon, arm, head, body),
 //          u8 n, u16 accessory[n] (set +0xA2, n = record +0x775), u8 assist char, u8 assist costume (set +0xB8/+0xB9), u16 summonstone (set +0xBA, 0xFFFF none),
-//          u16 ATK (actor +0x109C), u16 DEF (+0x10A0), u32 HP max (+0x10B0), u16 base BRV (+0x10AC). IDs 0xFFFF = empty slot.
+//          u16 ATK (actor +0x109C), u16 DEF (+0x10A0), u32 HP max (+0x10B0), u16 base BRV (+0x10AC), u8 job (0..15, 0xFF none), u8 n, u8 advanced job[n]. IDs 0xFFFF = empty slot.
 void put_details(Buf& b, Cur& c) {
     static const bool off = std::getenv("PSPRECOMP_SPECTATE_DETAILS_OLD") != nullptr;
     if (off) return;
@@ -685,10 +686,12 @@ void put_details(Buf& b, Cur& c) {
         const uint32_t na = std::min<uint32_t>(10u, r8(rec + 0x775u)); p8(t, na); for (uint32_t k = 0; k < na; k++) p16(t, r16(s + 0xA2u + 2u * k));
         p8(t, r8(s + 0xB8u)); p8(t, r8(s + 0xB9u)); { const uint8_t st = r8(s + 0xBAu); p16(t, st == 0xFFu ? 0xFFFFu : st); }
         p16(t, r32(f.actor + 0x109Cu) & 0xFFFFu); p16(t, r32(f.actor + 0x10A0u) & 0xFFFFu); p32(t, r32(f.actor + 0x10B0u)); p16(t, r32(f.actor + 0x10ACu) & 0xFFFFu);
+        uint8_t adv[3]; int nadv = 0; const int job = dissidia_tagteam_fighter_job(f.actor, f.ch, adv, &nadv);   // the job (group / tag battles) and the team's advanced jobs
+        p8(t, job < 0 ? 0xFFu : uint32_t(job)); p8(t, uint32_t(std::max(0, std::min(3, nadv)))); for (int k = 0; k < nadv && k < 3; k++) p8(t, adv[k]);
         ent.push_back(t);
         if (log_on()) { std::fprintf(stderr, "[SPECSITE] build f%d: rec %08X%s lv %u set %d equip", i, rec, rec == f.actor + 0x30Cu ? " (copy)" : "", t[2], set);
             for (uint32_t k = 0; k < 4; k++) std::fprintf(stderr, " %04X", r16(s + 0x9Au + 2u * k));
-            std::fprintf(stderr, " acc %u assist %u stone %u atk %u def %u hp %u brv %u\n", na, r8(s + 0xB8u), r8(s + 0xBAu), r32(f.actor + 0x109Cu), r32(f.actor + 0x10A0u), r32(f.actor + 0x10B0u), r32(f.actor + 0x10ACu) & 0xFFFF); }
+            std::fprintf(stderr, " acc %u assist %u stone %u atk %u def %u hp %u brv %u job %d adv %d\n", na, r8(s + 0xB8u), r8(s + 0xBAu), r32(f.actor + 0x109Cu), r32(f.actor + 0x10A0u), r32(f.actor + 0x10B0u), r32(f.actor + 0x10ACu) & 0xFFFF, job, nadv); }
     }
     p8(b, uint32_t(ent.size()));
     for (const Buf& t : ent) { p8(b, t[0]); p16(b, uint32_t(t.size() - 1)); b.insert(b.end(), t.begin() + 1, t.end()); }

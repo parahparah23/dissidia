@@ -200,6 +200,10 @@ def parse_details(p, r, fighters):
                 b["acc"] = [q.u16() for _ in range(q.u8())]
                 b["assist"], b["assist_costume"], b["stone"] = q.u8(), q.u8(), q.u16()
                 b["atk"], b["def"], b["hp"], b["brv"] = q.u16(), q.u16(), q.u32(), q.u16()
+                if q.o < len(body):   # the job (group / tag battles; 0..15, 255 none) and the team's advanced jobs (sent since the job field was added)
+                    j = q.u8(); adv = [q.u8() for _ in range(min(q.u8(), 3))]
+                    if j < 16: b["job"] = j
+                    if adv: b["adv_jobs"] = [a for a in adv if a < 16]
                 if fid < len(fighters): fighters[fid]["build"] = b
     except (Bad, ValueError, struct.error, IndexError):
         pass
@@ -318,7 +322,8 @@ def enc_header(h):
         for f in h["fighters"]:
             b = f.get("build")
             if b: ents.append(bytes([2, f["fid"], b["level"], b["set"]]) + struct.pack("<4H", *b["equip"]) + bytes([len(b["acc"])]) + struct.pack("<%dH" % len(b["acc"]), *b["acc"])
-                              + struct.pack("<BBHHHIH", b["assist"], b["assist_costume"], b["stone"], b["atk"], b["def"], b["hp"], b["brv"]))
+                              + struct.pack("<BBHHHIH", b["assist"], b["assist_costume"], b["stone"], b["atk"], b["def"], b["hp"], b["brv"])
+                              + (bytes([b.get("job", 255), len(b.get("adv_jobs", []))] + b.get("adv_jobs", [])) if "job" in b or "adv_jobs" in b else b""))
         p += bytes([len(ents)]) + b"".join(e[:1] + struct.pack("<H", len(e) - 1) + e[1:] for e in ents)
     return p
 

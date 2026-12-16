@@ -451,4 +451,7 @@ Names, effects and icons come from the viewer's own disc (`spectator/web/src/gam
 * Summonstone names: the stone id's runtime record (`FUN_088C6CA4`, dumped with `PSPRECOMP_TAGTEAM_STONETAB=1`) has the `party_command.bin` index at `+4`; the id -> index
   table is `STONE_NAME` in gamedata.js (ids 0..0x0B are the AUTO stones).
 * Icons: `menu/en/menu_lpk_customize_gim_0.bin` entry 6 (the customization screen's sheet: slot icons weapon / arm / head / body at y 96, accessory rings at y 76).
+* Jobs (group and tag battles): the game sends the fighter's job (`dissidia_tagteam_fighter_job` in tagteam.cpp: `job_for_char`, the same team records the job bonuses
+  use; -1 outside party battles) and the team's advanced jobs. Names = `text/en/mess_pk_party_setting_0.bin` entry 2 (0..15 Freelancer .. Sage), bonus lines = entry 3
+  (UTF-16 mess markup: `0x10` + 2 chars colour on, `0x1B` off). No job icon: the game draws those as font glyphs.
 * Without a disc the panel shows the numbers and `Weapon #410`-style ids. Test: `spectator/web/tests/s22_details.mjs` (`ISO=` for the disc half).

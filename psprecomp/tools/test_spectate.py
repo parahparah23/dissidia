@@ -930,6 +930,9 @@ class TResume(unittest.TestCase):
         got = S.parse_header(S.enc_header(h))
         self.assertEqual(got["details"]["judgement_name"], "chaos"); self.assertEqual(got["details"]["scalers"][9], 20)
         self.assertEqual(got["fighters"][0]["build"], build); self.assertNotIn("build", got["fighters"][1])
+        h["fighters"][1]["build"] = dict(build, job=9, adv_jobs=[12, 14])   # with a job and advanced jobs; an entry without them (older client) has neither key
+        self.assertEqual(S.parse_header(S.enc_header(h))["fighters"][1]["build"]["job"], 9); self.assertEqual(S.parse_header(S.enc_header(h))["fighters"][1]["build"]["adv_jobs"], [12, 14])
+        self.assertNotIn("job", S.parse_header(S.enc_header(h))["fighters"][0]["build"]); del h["fighters"][1]["build"]
         self.assertEqual(S.parse_header(S.enc_header(h)[:-5])["fighters"][0]["fid"], 0)   # cut short: still a header
         s = Srv(min_store_frames=100)
         try:
