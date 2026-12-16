@@ -434,7 +434,9 @@ by `make_manifest.py --previous` and signed, staged in `files/testrel` with `run
   `game_part.txt` unchanged, no game part download in `update/update.log`, the new APK's `libshell.so` unpacked to a new
   `files/shell-*` (old one removed); the next check said up to date. Found here: the downloaded APK (65 MB) stayed in `files/update`
   (also so before the split); the app now deletes it at start (compiled, **not run on device**).
-- **Not tested on device:** **Update the game** after a game part change, the rebuild and a Quick Battle (this SHIELD has ~1 GB free,
-  too little for a build, and no built game). Steps on a phone with ~3 GB free: build the game with the new app (game part A), then
-  stage R2 as above (game B with one `game/tools` file changed): after the part update the start page offers **Update the game**;
-  run it, install, Quick Battle.
+- RP6 (Retroid Pocket 6, Android 13, setup app 0.1.39 with a built game): installed the 1.0.0 test APK over it; its first start
+  downloaded the game part and removed `files/release-*`, then offered **Update the game**. The rebuild ran the recompiler through
+  the loader in the app (8812 functions; the unchanged output reused the cached objects, about a minute in all), Android's update
+  confirmation installed the game, and `android_battle.py` reached a Quick Battle (Vulkan, in battle after 12 s). A game-part-only
+  update (0.3.1) then offered **Update the game** again. The RP6 was put back to 0.1.39 with its data afterwards.
+- Not tested on device: the APK cleanup at start (above), and a full rebuild with no cached objects.
