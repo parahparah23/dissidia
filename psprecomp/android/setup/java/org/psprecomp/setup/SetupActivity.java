@@ -894,7 +894,7 @@ public class SetupActivity extends Activity {
             em.setMode(ProgressEmblem.DONE);
             em.setFraction(1);
             p.head(upd ? "Update ready" : "Ready", "Dissidia 012", upd
-                    ? "The app was updated. Update the game to rebuild it: no disc needed, about 5 minutes."
+                    ? "The app or its build tools were updated. Update the game to rebuild it: no disc needed, about 5 minutes."
                     : "The game is built. Install it, change extras or build it again.");
             if (upd)
                 p.card(new Card(this, Card.ACTION, Icons.REFRESH, "Update the game", "Rebuilds from the files on this device.").style(Card.STYLE_PRIMARY).pulse())
@@ -2214,9 +2214,9 @@ public class SetupActivity extends Activity {
 
     /** Fetches the notes of the releases between the installed and the offered version (GitHub API, one request, nothing about the player is sent). */
     private void loadNotes() {
-        final String ver = upd.optString("version"), cur = upd.optString("current");
-        if (ver.equals(notesFor)) return;
-        notesFor = ver;
+        final String ver = upd.optString("version"), cur = upd.optString("current"), part = upd.optString("part", "game");
+        if ((part + ver).equals(notesFor)) return;
+        notesFor = part + ver;
         notesText = null;
         final File dir = updDir();
         new Thread(() -> {
@@ -2229,18 +2229,20 @@ public class SetupActivity extends Activity {
                 if (!root.isEmpty() && new Downloader().fetch(over.isEmpty() ? RELEASES_API : over.split("\n")[0].trim(), f, null) == null) {
                     String[] base = Engine.checkArgv("", "", "");   // [0] python
                     StringBuilder sb = new StringBuilder();
-                    for (String l : Engine.runTool(new String[]{base[0], root + "/game/tools/release_notes.py", "--file", f.getPath(), "--current", cur, "--version", ver}, workdir, 20000)) {
+                    boolean ok = false;
+                    for (String l : Engine.runTool(new String[]{base[0], root + "/game/tools/release_notes.py", "--file", f.getPath(), "--current", cur, "--version", ver, "--part", part}, workdir, 20000)) {
+                        if (l.equals("EXIT 0")) ok = true;
                         if (l.startsWith("EXIT ") || l.startsWith("ERROR ")) continue;
                         sb.append(l).append('\n');
                     }
-                    text = sb.toString().trim();
+                    text = ok ? sb.toString().trim() : "";   // a game part older than --part prints its usage: no notes then
                 }
             } catch (Exception e) {
                 updateLog("notes: " + e);
             }
             final String t = text;
             ui.post(() -> {
-                if (!ver.equals(notesFor)) return;
+                if (!(part + ver).equals(notesFor)) return;
                 notesText = t;
                 if (page != null && page.id.equals("update-avail")) present(rebuildPage, 0, false);
             });

@@ -126,6 +126,9 @@ of the fork.
      exists it is used as written; otherwise each merged PR gives the bullets of its `## Release notes` section (the PR template asks
      for one, in players' words; "none" leaves the PR out) or its title, CI / tooling / docs / test PRs and the `no-release-notes`
      label are skipped, and "Fix..." items go under Fixes. Preview: `python3 release/make_notes.py --tag vX.Y.Z --to origin/main`.
+     The update pages show these bodies (`games/dissidia/tools/release_notes.py`, the part above the table): a game update the releases
+     `vX.Y.Z` between the installed and the offered version, an Android setup app update (`--part installer`) the releases that uploaded
+     `DissidiaRecomp-Setup-<version>-android.apk` (an `installer-v` release, or a game release that built the app). Nothing to do by hand.
    - **Release contents** (`assemble.py`): the wizard, `bin/psprecomp`, the trimmed bundle, the SDK, `game/` (whitelist: analysis
      metadata, game.toml, overlay tomls, features.ini, fx_shaders, `tools/*.py|json|txt` without tests), embedded Python on Windows
      (pinned in `toolchain/versions.json`; its `._pth` gets `..\game\tools` added), `licenses/`, `release.json` (version,
@@ -439,4 +442,6 @@ by `make_manifest.py --previous` and signed, staged in `files/testrel` with `run
   the loader in the app (8812 functions; the unchanged output reused the cached objects, about a minute in all), Android's update
   confirmation installed the game, and `android_battle.py` reached a Quick Battle (Vulkan, in battle after 12 s). A game-part-only
   update (0.3.1) then offered **Update the game** again. The RP6 was put back to 0.1.39 with its data afterwards.
+- RP6, release notes on the update page (test app and game part from this tree, a test `releases.json` via `files/releases_url.txt`):
+  an app update showed "Setup app 1.0.1" with its release's notes, a game part update "v0.3.1" with its own.
 - Not tested on device: the APK cleanup at start (above), and a full rebuild with no cached objects.

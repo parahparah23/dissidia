@@ -45,6 +45,10 @@ jobs:
         run: python3 release/check_parts.py pr --base "origin/${{ github.base_ref }}"
       - name: Release parts test
         run: python3 release/test_components.py
+      - name: Updater tests (manifest signature, release notes for game and setup app updates)
+        run: |
+          python3 games/dissidia/tools/test_update_signature.py
+          python3 games/dissidia/tools/test_release_notes.py
 
   core-and-wizard:
     name: ${{ matrix.platform }} core + wizard
