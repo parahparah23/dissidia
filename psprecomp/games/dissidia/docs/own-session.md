@@ -433,3 +433,7 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
     members-only "host's tag-in rules" line).
   - Known: retail's accessory messages ("Counterattack initialized!") stack down the top-left and cross the left row for a few seconds (the old
     strip did the same).
+- 16 Dec: check `mp_tag_neutral` for the TAG TIMING rule: a test aid (`PSPRECOMP_TAGTEAM_TEST_NOTNEUTRAL=N`, the fighter counts as busy for the first
+  N ticks of the wait) makes copy A's tag-in wait, then be refused "not while attacking or being hit" after 240 ticks, with both toasts, nobody
+  tagged in, NETSYNC 0. tn1 PASS; tn2 (`PSPRECOMP_TAGTEAM_TAGMENU_NEUTRAL_OLD=1`) FAIL. The real busy test was seen working in a run (a tag-in
+  waited 0.7 s, then went through).
