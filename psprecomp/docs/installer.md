@@ -393,14 +393,43 @@ recompiler, zig, Python, `game/`) is a separate verified download (`components.g
 app's work folder; the existing build-fingerprint check then offers "Update the game" without a new APK. Handover prompt:
 `ANDROID_PARTS_PROMPT.md`.
 
-## macOS releases (later; decided 16 Dec, issue #151)
+## macOS releases (ALPHA; 16 Dec, issue #151)
 
-Not built: the toolchain bundle, `assemble.py`, the wizard and `update.py` cover Linux and Windows only, and macOS has only the
-build check (`.github/workflows/psprecomp-macos.yml`, manual: GitHub's hosted Mac runners, arm64 above all, often never pick a job up).
+Status: **alpha, untested.** The Mac parts are built in CI on GitHub's macOS runners; nobody has run them on a Mac in game. The
+wizard says so on its welcome page, the manifest entries carry `"alpha": true`, the download is named `...-ALPHA.tar.xz`, and the
+release notes get a "macOS (alpha)" section (`release/notes/macos-alpha.md`).
 
-Decision (user): when Mac releases exist, a busy Mac runner must never hold up a release. So the Mac part is **not** a job of
-`psprecomp-release.yml`: a separate workflow runs on `release: published`, builds the macOS game part (and installer part, when
-`release/components.json` says so), uploads it to that release with `gh release upload`, and re-signs `manifest.json` with the
-`darwin-*` entries added (the same merge as `make_manifest.py --previous`). Windows, Linux and Android ship as soon as the release
-publishes; if no Mac runner is free the workflow times out (`timeout-minutes`) and is re-run by hand later, and until then Mac installs
-keep the last published Mac part. A self-hosted Mac runner, when there is one, goes first in its `runs-on` list.
+**Platforms.** `darwin-arm64` (Apple silicon, macOS 11+) and `darwin-x86_64` (Intel, macOS 10.15+), each built natively on a Mac of
+that architecture (`macos-15`, `macos-15-intel`).
+
+**Toolchain.** `toolchain/build_bundle_macos.py`, not zig: SDL2 and the runtime need Apple's frameworks, which only the macOS SDK
+has, so the compiler is the Xcode Command Line Tools' clang, on the build Mac and on the player's Mac. The player installs them once
+(`xcode-select --install`; `psp_build.py` stops with that instruction when they are missing). The bundle pins cmake, ninja, the
+architecture and the deployment target (`-mmacosx-version-min`), and brings static zlib, FreeType, SDL2, mbedTLS, libavcodec and
+pspdecrypt. The C++ library is the system libc++, whose ABI is stable across Xcode versions, so the core built in CI links with the
+player's code. `toolchain.json`: `zig_target` `<arch>-macos`, `zig` `apple-clang` (the ABI identity `psp_build.py` compares). No
+Vulkan (it would need MoltenVK): OpenGL only. Python is the system `python3` (also from the Command Line Tools).
+
+**Release layout.** As Linux, minus `sdk_v3/` and `python/`. There is no single-file Setup: data appended to a signed Mach-O breaks
+its code signature (arm64 runs only signed code), so the "setup" is the combined archive. The player unpacks it, clears the
+quarantine flag (`xattr -dr com.apple.quarantine <folder>`; the files are not notarized) and runs `DissidiaRecomp`. Updates use the
+same parts and `update.py --components` as Linux.
+
+**Never holds up a release** (user's decision). The Mac parts are **not** built by `psprecomp-release.yml`. A release publishes
+without them, and `.github/workflows/psprecomp-macos-release.yml` adds them afterwards:
+- It runs when the release workflow finishes (`workflow_run`: a release published with the workflow's `GITHUB_TOKEN` sends no
+  `release` event), on a release published by hand, by hand for a tag, and every 4 hours.
+- `release/mac_parts.py plan` lists, for the newest release (or the given tag), the Mac platforms whose installer or game entry is
+  missing from its manifest. Nothing missing: the run ends at once. So it keeps retrying until the newest release has its Mac parts;
+  a build that fails or never gets a runner (GitHub's arm64 Macs are often busy) is tried again by the next run, and the job is
+  `continue-on-error`.
+- `mac_parts.py build` builds each missing part from the commit that built it for Linux / Windows (the part's `commit` in the
+  manifest, checked out as a git worktree): both parts from one commit in one build; from two commits, the game part first and then
+  the installer with it; one part, with the other's published Mac part (`fetch_part.py`).
+- `mac_parts.py merge` adds the entries (only for a part whose version is still the release's) to that release's manifest, which
+  is signed again; the archives, stable-named copies (`DissidiaRecomp-Setup-macos-<arch>-ALPHA.tar.xz`) and the manifest are
+  uploaded with `gh release upload --clobber`.
+- A newer release drops the old Mac game entry when it builds a new game part (`make_manifest.py --previous` replaces that part
+  whole), so Mac installs see no update until the Mac workflow has added the new one; a reused part keeps its Mac entries.
+- Checks without a release: `psprecomp-macos.yml` with `release_build` builds a whole Mac release and keeps it as a workflow
+  artifact; `release/test_mac_parts.py` (plan, merge, the build steps chosen) runs in the pull request check.
