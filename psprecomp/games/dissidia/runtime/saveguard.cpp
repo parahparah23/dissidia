@@ -15,6 +15,7 @@
 #include <vector>
 
 extern void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode, bool after, int32_t result);
+void dissidia_net_records_put_back(uint8_t* rdram, bool release);   // roster.cpp: a received pack's characters as before the pack
 
 namespace {
 constexpr uint32_t kTab = 0x08BAFC90u, kStride = 0x778u, kChars = 31u, kAbil = 0x3C0u, kAbilEnd = 0x600u;
@@ -50,6 +51,7 @@ void hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t resul
                 std::fprintf(stderr, "[SAVEGUARD] TEST: record of char %u damaged on purpose (level 0, char %u's abilities)\n", id, other);
                 check_and_restore(ram); std::fprintf(stderr, "[SAVEGUARD] TEST: char %u level now %u\n", id, rec(ram, id - 1)[1]); } } }
         return; }
+    dissidia_net_records_put_back(ram, false);   // 16 Dec: a received pack never changes the save (its characters gain nothing in that room)
     if (g_snap.size() != kChars * kStride) { take(ram); return; }   // first save without a load seen: nothing to compare with
     check_and_restore(ram);
     take(ram);
