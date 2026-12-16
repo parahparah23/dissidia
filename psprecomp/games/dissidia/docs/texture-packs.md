@@ -127,12 +127,30 @@ alpha, like `glGenerateMipmap`), about +33% file size. The `.astc` name, `hashes
 a reader of the plain container (older builds, `astcenc -dl`) decodes level 0 and ignores the tail. A file is taken as blocks when it has
 the levels the texture needs, or needs none (at most 2x the original and anisotropic filtering off: the binder's own mip rule), so the
 first phone pack (level 0 only) keeps the CPU decode for the larger upscales until the `astc` branch is converted again with mips.
-Textures the game module redraws (button symbols) and watched ones (`psp_texpack_watch`) always get pixels. If the driver reports an
+Watched textures (`psp_texpack_watch`: the title and UI sheets) always get pixels. A sheet the game module redraws (button symbols)
+drops its blocks when the redraw happens; the redraw starts from the game's own pixels (until 16 Dec every texture of a prompt sheet's
+size, 128x128 / 64x64 / 512x512 / 128x32 originals, i.e. most character and stage art, was kept on the CPU). If the driver reports an
 error on one of the first 8 compressed uploads, ASTC files are decoded on the CPU for the rest of the run. Tests:
 `tests/test_astc_levels.cpp` (tail parsing, damaged tails, the loader's blocks / pixels choice; each level's decode against astcenc's),
 `tests/test_astc_gl.cpp` (the real upload on a GL driver with ASTC: every level drawn = our CPU decode, a minified draw reads the
 pre-built level, a level-0-only texture stays complete; `xvfb-run` with llvmpipe, skips without ASTC). Not tested in this change: the
 Vulkan layer's compressed upload (llvmpipe's Vulkan has no ASTC) and the game on a phone.
+
+**Phone and desktop test (16 Dec).** The whole pack converted with mips: 687 MB -> 920 MB (+34%, 19 min at `-j 8`). RP6 (Adreno 740,
+the player's settings: Turnip, aniso 16x, 120 fps), the same fast-start fight with blocks / with `PSPRECOMP_TEXPACK_ASTC_GPU=0`:
+- Vulkan: `uploaded as GPU blocks (Vulkan textureCompressionASTC_LDR)`, every `<id>.astc` hit as blocks (42 of 57 hits; the others are
+  the community pack's PNGs and the watched title sheet), no `[VKGL]` or driver errors. Process PSS ~510-530 MB against ~820 MB (575-617
+  after the system trimmed it), GL mtrack 23 MB against 286 MB, `slow load` lines 25 against 55, decoded-image cache 34 against 85 MB,
+  the same frame rate (106-118 fps). A 2.5 min busy fight grew 23 MB (CPU decode: 42 MB), no OOM in 11 launches.
+- GLES (`PSPRECOMP_RENDERER=gl`): `uploaded as GPU blocks (OpenGL ES 3.2)`, 41 of 56 as blocks, PSS 415 against 459 MB, same fps.
+- Pictures (fights, menus, the Nintendo button symbols) the same in both modes; one all-white 80 s frame in one GLES run was not seen
+  again in nine shots 60-100 s of a rerun (a move's flash).
+- The first pack's level-0-only files on the RP6: no file is taken as blocks (aniso 16x needs mips): the CPU decode as before.
+Desktops: NVIDIA GL `decoded on the CPU (the GL driver has no ASTC)`; RADV Vulkan reports `textureCompressionASTC_LDR = false`
+(vulkaninfo, RX 7900 and the Ryzen iGPU; a Deck is RADV too). **Mesa's GL drivers without ASTC hardware (radeonsi, llvmpipe) still list
+`GL_KHR_texture_compression_astc_ldr`**: Mesa decodes the blocks itself at upload, so an AMD PC or a Deck on the GL renderer takes the
+blocks path. It draws right (radeonsi, the desktop's iGPU) and no hitch was measured, but the GPU memory saving does not apply there.
+Not tested: the Pixel, the Deck itself, a Vulkan window on the desktop.
 
 ## Hand-redrawn pieces
 
