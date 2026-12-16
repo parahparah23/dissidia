@@ -42,7 +42,7 @@ def run(cmd, env=None, cwd=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--platform", required=True, choices=["linux-x86_64", "windows-x86_64"])
+    ap.add_argument("--platform", required=True, choices=["linux-x86_64", "windows-x86_64", "darwin-arm64", "darwin-x86_64"])
     ap.add_argument("--version", help="the game part's version (not with --game-from)")
     ap.add_argument("--work", required=True)
     ap.add_argument("--bundle")
@@ -75,7 +75,8 @@ def main():
         print("build_release: installer %s with the published game part %s" % (comp["installer"]["version"], a.version))
     plat = a.platform
     win = plat.startswith("windows")
-    cross = plat != "linux-x86_64"
+    mac = plat.startswith("darwin")   # ALPHA: built natively on a Mac of that architecture (docs/installer.md "macOS releases")
+    cross = plat not in ("linux-x86_64", "darwin-arm64", "darwin-x86_64")
     work = os.path.abspath(a.work)
     os.makedirs(work, exist_ok=True)
     j = str(a.jobs)
@@ -83,9 +84,9 @@ def main():
     # 1. bundle
     bundle = os.path.abspath(a.bundle) if a.bundle else os.path.join(work, "bundle-" + plat)
     if not a.bundle:
-        run([sys.executable, "-I", os.path.join(REPO, "toolchain", "build_bundle.py"), plat, "--out", bundle,
+        run([sys.executable, "-I", os.path.join(REPO, "toolchain", "build_bundle_macos.py" if mac else "build_bundle.py"), plat, "--out", bundle,
              "--cache", os.path.join(work, "cache")])
-    if a.bundle:   # a bundle built or cached on another runner / directory: point its generated files at where it is now
+    if a.bundle and not mac:   # a bundle built or cached on another runner / directory: point its generated files at where it is now
         sys.path.insert(0, os.path.join(REPO, "toolchain"))
         import relocate_bundle
         relocate_bundle.relocate(bundle)
@@ -139,7 +140,9 @@ def main():
     cmd = [sys.executable, "-I", os.path.join(HERE, "assemble.py"), "--platform", plat,
            "--out", asm, "--wizard", wizard, "--cache", os.path.join(work, "cache")]
     if a.game_from:   # an installer release: the game part as published, a new installer part
-        cmd += ["--game-from", os.path.abspath(a.game_from), "--component-archives", "installer", "--no-archive"]
+        cmd += ["--game-from", os.path.abspath(a.game_from), "--component-archives", "installer"]
+        if not mac:   # a Mac release's "setup" is the combined archive (no single file: see below)
+            cmd.append("--no-archive")
     else:
         cmd += ["--version", a.version, "--recompiler", rec, "--toolchain", bundle, "--sdk", sdk]
         cmd += ["--component-archives", "game" if a.installer_from else "installer,game"]
@@ -153,13 +156,18 @@ def main():
             cmd += ["--sdk-v3", sdk_v3]
     run(cmd)
 
-    # 6. single-file release: the wizard with the assembled folder appended (setup/payload.h); the archives stay too
+    # 6. single-file release: the wizard with the assembled folder appended (setup/payload.h); the archives stay too.
+    # Not on macOS: data appended to a signed Mach-O breaks its code signature (arm64 runs only signed code), so a Mac player
+    # unpacks the combined archive instead.
+    if mac:
+        return
     single = os.path.join(work, "DissidiaRecomp-Setup-%s-%s%s" % (a.version, plat, ".exe" if win else ""))
     run([sys.executable, "-I", os.path.join(HERE, "make_single.py"), "--wizard", wizard, "--release-dir", asm,
          "--version", a.version, "-o", single])
 
 
 def build_core(a, plat, win, work, j, rec, tcfile, env):
+    vk = [] if plat.startswith("darwin") else ["-DPSPRECOMP_REQUIRE_VULKAN=ON"]   # no Vulkan on Apple (it would need MoltenVK)
     # 2. header stub
     stub = os.path.join(work, "stub")
     shutil.rmtree(stub, ignore_errors=True)
@@ -183,7 +191,7 @@ def build_core(a, plat, win, work, j, rec, tcfile, env):
     shutil.rmtree(sdk, ignore_errors=True)
     run(["cmake", "-S", os.path.join(REPO, "runtime"), "-B", core, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
          "-DCMAKE_TOOLCHAIN_FILE=" + tcfile, "-DPSPRECOMP_OUTPUT_DIR=" + os.path.join(stub, "out"),
-         "-DPSPRECOMP_REQUIRE_VULKAN=ON", "-DPSPRECOMP_RELEASE_VERSION=" + a.version], env=env)   # fail instead of shipping an OpenGL-only release (v0.1.10 did)
+         "-DPSPRECOMP_RELEASE_VERSION=" + a.version] + vk, env=env)   # fail instead of shipping an OpenGL-only release (v0.1.10 did)
     run(["cmake", "--build", core, "-j", j, "--target", "psprecomp_core"], env=env)
     run(["cmake", "--install", core, "--component", "sdk", "--prefix", sdk], env=env)
 
@@ -207,8 +215,9 @@ def build_wizard(work, plat, win, j, tcfile, env):
     # 4. wizard
     wiz = os.path.join(work, "setup-" + plat)
     shutil.rmtree(wiz, ignore_errors=True)
+    strip = [] if plat.startswith("darwin") else ["-DCMAKE_EXE_LINKER_FLAGS=-s"]   # (ld64: -s is obsolete; the Mac wizard stays as linked)
     run(["cmake", "-S", os.path.join(REPO, "setup"), "-B", wiz, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
-         "-DCMAKE_TOOLCHAIN_FILE=" + tcfile, "-DCMAKE_EXE_LINKER_FLAGS=-s"], env=env)
+         "-DCMAKE_TOOLCHAIN_FILE=" + tcfile] + strip, env=env)
     run(["cmake", "--build", wiz, "-j", j], env=env)
     return os.path.join(wiz, "psprecomp_setup" + (".exe" if win else ""))
 

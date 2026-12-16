@@ -19,7 +19,7 @@ The result is what the wizard (setup/install.h "Layout") expects, flat:
   toolchain/              the portable compiler bundle (toolchain/build_bundle.py), trimmed
   sdk/                    prebuilt runtime core + headers + link project + toolchain.json
   game/                   games/dissidia: game.toml, overlay tomls, analysis/, features.ini, fx_shaders/, tools/*.py, d1_moves/, net_packs.json
-  python/                 embedded Python (Windows only; Linux uses python3 from PATH)
+  python/                 embedded Python (Windows only; Linux and macOS use python3 from PATH)
   licenses/               third-party licenses
   release.json            version, platform, bundle identity, sha256 of every file (the updater diffs against it)
 
@@ -195,7 +195,7 @@ def write_archive(arch, top, root, select, win, extra=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--platform", required=True, choices=["linux-x86_64", "windows-x86_64"])
+    ap.add_argument("--platform", required=True, choices=["linux-x86_64", "windows-x86_64", "darwin-arm64", "darwin-x86_64"])
     ap.add_argument("--version", help="the game part's version (not with --game-from: the part's own)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--wizard", required=True)

@@ -12,6 +12,11 @@ name: macOS build check
 # even after multiple attempts", arm64 and Intel), so on pull requests it would only fail. Add pull_request / push triggers back once a run goes through.
 on:
   workflow_dispatch:
+    inputs:
+      release_build:
+        description: 'Also build a whole macOS release (bundle, core, wizard, archive) the way psprecomp-macos-release.yml does (ALPHA; slow)'
+        type: boolean
+        default: false
 
 concurrency:
   group: macos-${{ github.ref }}
@@ -55,3 +60,50 @@ jobs:
           # -k 0: keep going after a failed file, so one run lists every Mac build error
           cmake --build work/core -j "$(sysctl -n hw.ncpu)" --target $targets -- -k 0
           ctest --test-dir work/core --output-on-failure --timeout 300
+
+  release-build:
+    # The macOS release path (ALPHA, docs/installer.md "macOS releases"): the toolchain bundle (toolchain/build_bundle_macos.py) and
+    # release/build_release.py for darwin-<arch>, as psprecomp-macos-release.yml runs them after a release. Nothing is published:
+    # the archive is kept as a workflow artifact for a tester with a Mac.
+    if: ${{ inputs.release_build }}
+    name: macOS ${{ matrix.arch }} release build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: x86_64, runner: macos-15-intel }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tools
+        run: brew install xz
+      - name: Toolchain bundle cache
+        id: bundle
+        uses: actions/cache@v4
+        with:
+          path: psprecomp/work-mac/bundle-darwin-${{ matrix.arch }}
+          key: macbundle-darwin-${{ matrix.arch }}-${{ hashFiles('psprecomp/toolchain/versions.json', 'psprecomp/toolchain/build_bundle_macos.py', 'psprecomp/toolchain/build_bundle.py') }}
+      - name: Toolchain bundle
+        if: steps.bundle.outputs.cache-hit != 'true'
+        run: python3 toolchain/build_bundle_macos.py darwin-${{ matrix.arch }} --out work-mac/bundle-darwin-${{ matrix.arch }} --cache work-mac/cache
+      - name: Release build
+        run: python3 release/build_release.py --platform darwin-${{ matrix.arch }} --version 0.0.0-mac --work work-mac --bundle work-mac/bundle-darwin-${{ matrix.arch }}
+      - name: The wizard starts
+        run: |
+          d=work-mac/DissidiaRecomp-0.0.0-mac-darwin-${{ matrix.arch }}
+          ls -la "$d" "$d/toolchain" work-mac/*.tar.xz
+          file "$d/DissidiaRecomp" "$d/bin/psprecomp" "$d/toolchain/bin/pspdecrypt"
+          otool -L "$d/DissidiaRecomp"
+          # every page rendered without a window (setup_main.cpp --screenshots): the Mac wizard runs and draws
+          mkdir -p "$RUNNER_TEMP/shots"
+          perl -e 'alarm 300; exec @ARGV' "$d/DissidiaRecomp" --screenshots "$RUNNER_TEMP/shots"
+          ls "$RUNNER_TEMP/shots" | head -40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release-${{ matrix.arch }}
+          path: |
+            psprecomp/work-mac/DissidiaRecomp-*darwin-${{ matrix.arch }}.tar.xz
+            ${{ runner.temp }}/shots

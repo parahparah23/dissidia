@@ -1,0 +1,152 @@
+name: macOS parts (alpha)
+
+# The macOS parts of a release: ALPHA, built in CI but never run in game (no Mac to test on). Design: psprecomp/docs/installer.md
+# "macOS releases". This is deliberately NOT a job of psprecomp-release.yml: a release publishes without its Mac parts, and this
+# workflow adds them afterwards, so a busy or failing Mac runner never holds a release up or fails it.
+#
+# It retries until the newest release has every Mac part: it runs when the release workflow finishes, when a release is published by
+# hand, and every 4 hours; each run builds only what is still missing (release/mac_parts.py plan) and exits at once when nothing is.
+# A Mac build that fails or never gets a runner (GitHub's arm64 Macs are often busy) is simply tried again by the next run.
+# Each part is built from the commit that built it for Linux / Windows (its "commit" in manifest.json), added to that release with
+# `gh release upload`, and the release's manifest.json is merged and signed again.
+on:
+  workflow_run:   # (a release published by the release workflow's GITHUB_TOKEN sends no "release" event)
+    workflows: ['Release (Dissidia Recomp)']
+    types: [completed]
+  release:
+    types: [published]
+  schedule:
+    - cron: '23 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to add the Mac parts to (default: the latest release)'
+        default: ''
+
+concurrency:
+  group: macos-parts
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: psprecomp
+
+jobs:
+  plan:
+    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      todo: ${{ steps.plan.outputs.todo }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which release, and which Mac parts it lacks
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          TAG="$IN_TAG"
+          [ -n "$TAG" ] || TAG=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name)
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          mkdir -p prev
+          python3 release/fetch_part.py manifest --url "https://github.com/${{ github.repository }}/releases/download/$TAG/manifest.json" -o prev/manifest.json
+          echo "todo=$(python3 release/mac_parts.py plan --manifest prev/manifest.json)" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-manifest
+          path: psprecomp/prev/manifest.json
+
+  build:
+    needs: plan
+    if: ${{ needs.plan.outputs.todo != '' && needs.plan.outputs.todo != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.todo) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    continue-on-error: true   # never a red mark on anything else: the next run tries again
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # each part is built from its own commit (git worktree)
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-manifest
+          path: psprecomp/prev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tools
+        run: brew install xz
+      - name: Toolchain bundle cache
+        id: bundle
+        uses: actions/cache@v4
+        with:
+          path: psprecomp/work-mac/bundle-${{ matrix.platform }}
+          key: macbundle-${{ matrix.platform }}-${{ hashFiles('psprecomp/toolchain/versions.json', 'psprecomp/toolchain/build_bundle_macos.py', 'psprecomp/toolchain/build_bundle.py') }}
+      - name: Toolchain bundle
+        if: steps.bundle.outputs.cache-hit != 'true'
+        run: python3 toolchain/build_bundle_macos.py ${{ matrix.platform }} --out work-mac/bundle-${{ matrix.platform }} --cache work-mac/cache
+      - name: Build the missing parts
+        run: python3 release/mac_parts.py build --manifest prev/manifest.json --platform ${{ matrix.platform }} --work work-mac --bundle work-mac/bundle-${{ matrix.platform }} -o dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-parts-${{ matrix.platform }}
+          path: psprecomp/dist/*
+          if-no-files-found: ignore
+
+  merge:
+    needs: [plan, build]
+    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.todo != '' && needs.plan.outputs.todo != '[]' }}
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true   # no Mac part built this time
+        with:
+          pattern: mac-parts-*
+          merge-multiple: true
+          path: psprecomp/dist
+      - name: Add the Mac parts to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          if [ ! -d dist ] || [ -z "$(ls dist)" ]; then
+            echo "::warning::no Mac part was built this time (a build failed or got no runner); the next scheduled run tries again"; exit 0
+          fi
+          ls -la dist
+          mkdir -p out
+          # the release's manifest as it is now (not the plan's copy: nothing else may have changed it since, but read it again anyway)
+          python3 release/fetch_part.py manifest --url "https://github.com/${{ github.repository }}/releases/download/$TAG/manifest.json" -o out/current.json
+          python3 release/mac_parts.py merge --manifest out/current.json --assets dist --repo "${{ github.repository }}" --tag "$TAG" -o out/manifest.json > out/uploads.txt
+          if [ -f games/dissidia/update_key.pub ] && [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "games/dissidia/update_key.pub is committed but the RELEASE_SIGNING_KEY secret is not set"; exit 1
+          fi
+          if [ -n "$RELEASE_SIGNING_KEY" ]; then python3 release/sign_manifest.py sign out/manifest.json; fi
+          # stable names, so .../releases/latest/download/DissidiaRecomp-Setup-macos-<arch>-ALPHA.tar.xz reaches the newest one
+          for f in dist/DissidiaRecomp-[0-9]*-darwin-*.tar.xz; do
+            [ -f "$f" ] || continue
+            arch=$(basename "$f" .tar.xz | sed -E 's/.*-darwin-//')
+            cp "$f" "out/DissidiaRecomp-Setup-macos-$arch-ALPHA.tar.xz"
+            echo "out/DissidiaRecomp-Setup-macos-$arch-ALPHA.tar.xz" >> out/uploads.txt
+          done
+          xargs gh release upload "$TAG" --repo "${{ github.repository }}" --clobber < out/uploads.txt
+          if [ -f out/manifest.json.sig ]; then
+            gh release upload "$TAG" --repo "${{ github.repository }}" --clobber out/manifest.json out/manifest.json.sig
+          else
+            gh release upload "$TAG" --repo "${{ github.repository }}" --clobber out/manifest.json
+          fi
+          left=$(python3 release/mac_parts.py plan --manifest out/manifest.json)
+          if [ "$left" != "[]" ]; then echo "::warning::still missing after this run: $left (the next scheduled run tries again)"; fi
+          # the release notes get a short macOS section once
+          body=$(gh release view "$TAG" --repo "${{ github.repository }}" --json body --jq .body)
+          if ! printf '%s' "$body" | grep -q "macOS (alpha)"; then
+            printf '%s\n\n%s\n' "$body" "$(cat release/notes/macos-alpha.md)" > out/notes.md
+            gh release edit "$TAG" --repo "${{ github.repository }}" --notes-file out/notes.md
+          fi
