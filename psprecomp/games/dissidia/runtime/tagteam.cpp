@@ -9629,7 +9629,16 @@ void teamtag_tick() {
     static const bool extras_old = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_EXTRA_OLD") != nullptr;
     static const bool waitold = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_WAIT_OLD") != nullptr;   // (16 Dec: a player's extra uses the menu too; =1: slot fighters only)
     for (int s = 0; s < 16; s++) {
-        const int place = g_tmenu_req[s]; if (place < 0) { g_tmenu_wait[s] = 0; continue; } g_tmenu_req[s] = -1;
+        int place = g_tmenu_req[s]; if (place < 0) { g_tmenu_wait[s] = 0; continue; } g_tmenu_req[s] = -1;
+        // 16 Dec (reg232d mp_tag_neutral): a tag-in that waited for an entrance (place + 16) starts the neutral wait from 0: the shared counter skipped its line and toast
+        // and cut its time. PSPRECOMP_TAGTEAM_TAGWAIT2_OLD=1: the shared count (old).
+        static const bool wait2old = std::getenv("PSPRECOMP_TAGTEAM_TAGWAIT2_OLD") != nullptr;
+        // Test aid PSPRECOMP_TAGTEAM_TEST_TAGENTR=<frames>: a tag-in's first wait counts as an entrance for that many frames (once per request: bit 32 = the neutral wait has started over).
+        static const int tent = [] { const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_TAGENTR"); return e ? std::atoi(e) : 0; }();
+        int tbit = place & 32; const bool after_ent = (place & 16) != 0; place &= 15;
+        const bool tbusy = tent > 0 && !tbit && g_tmenu_wait[s] < tent && (after_ent || g_tmenu_wait[s] == 0);
+        auto ent_busy = [&] { return entrance_busy() || exb_busy() || tbusy; };
+        if (after_ent && !tbit && !wait2old && !ent_busy()) { g_tmenu_wait[s] = 0; tbit = 32; }   // (once per request: a later entrance during the neutral wait keeps its count, so it still ends)
         const uint32_t A = s < 2 ? srd(g_bs + 56u + 4u * static_cast<uint32_t>(s)) : (s - 2 < g_nextra ? g_extra[s - 2].actor : 0u);
         BenchE bn[8]; const int nb = ok(A, 0x12D0) ? teamtag_bench(A, bn, 8) : 0;
         const int team = ok(A, 0x12D0) ? fighter_team(A) : -1; const uint32_t st = ok(A, 0x12D0) ? rd(A + 0x52Cu) : 0u; const float asg = ok(st, 0x40) ? rdf(st + 0x1Cu) : 0.f;
@@ -9642,11 +9651,11 @@ void teamtag_tick() {
         else if (s >= 2 && !bn[place].own && bn[place].seat >= dissidia_tagteam_humans_now() && teamtag_cpuxtra_old()) { why = "a CPU seat cannot take a player's extra yet (slot fighters only)"; ui = "a CPU can't take your place yet"; }
         else if (!alive(A) || g_ko_mark.count(A) || is_down(A)) { why = "the fighter is down"; ui = "your fighter is down"; }
         else if (is_rebuilding(A) || exb_in(A)) { why = "busy (his own rebuild or EX Burst)"; ui = "not during your EX Burst or entrance"; }
-        else if ((entrance_busy() || exb_busy()) && (waitold || g_tmenu_wait[s] >= kTagWaitTicks)) { why = "busy (an entrance, a rebuild or an EX Burst)"; ui = "another entrance took too long"; }
-        else if (entrance_busy() || exb_busy()) { if (!g_tmenu_wait[s]) { std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d: the tag-in waits for another entrance / EX Burst to end\n", age / 60.f, s); if (local) teamtag_fx(0, s, "after the entrance that is running"); } g_tmenu_wait[s]++; g_tmenu_req[s] = static_cast<int8_t>(place); continue; }   // (16 Dec, tm2: two tags on one frame: the second waited, not refused; up to kTagWaitTicks. PSPRECOMP_TAGTEAM_TAGMENU_WAIT_OLD=1: refused)
+        else if (ent_busy() && (waitold || g_tmenu_wait[s] >= kTagWaitTicks)) { why = "busy (an entrance, a rebuild or an EX Burst)"; ui = "another entrance took too long"; }
+        else if (ent_busy()) { if (!g_tmenu_wait[s]) { std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d: the tag-in waits for another entrance / EX Burst to end\n", age / 60.f, s); if (local) teamtag_fx(0, s, "after the entrance that is running"); } g_tmenu_wait[s]++; g_tmenu_req[s] = static_cast<int8_t>(place | 16 | tbit); continue; }   // (16 Dec, tm2: two tags on one frame: the second waited, not refused; up to kTagWaitTicks. PSPRECOMP_TAGTEAM_TAGMENU_WAIT_OLD=1: refused)
         else if (team >= 0 && team < kMaxPlayers && age - g_tmenu_last[team] < cd * 60.f) { why = "the team's cooldown is running"; char b[48]; std::snprintf(b, sizeof b, "team cooldown: %.0f s left", std::ceil((cd * 60.f - (age - g_tmenu_last[team])) / 60.f)); ui = b; }
         else if (!free_tag && !(g_tmrule & 16u) && asg < 5000.f) { why = "no full assist bar"; ui = "needs one full assist bar"; }
-        else if (teamtag_neutral_rule() && teamtag_busy(A, g_tmenu_wait[s]) && g_tmenu_wait[s] < kTagWaitTicks) { if (!g_tmenu_wait[s]) { std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d: the tag-in waits until the fighter can act (neutral only)\n", age / 60.f, s); if (local) teamtag_fx(0, s, "when your fighter can act"); } g_tmenu_wait[s]++; g_tmenu_req[s] = static_cast<int8_t>(place); continue; }
+        else if (teamtag_neutral_rule() && teamtag_busy(A, g_tmenu_wait[s]) && g_tmenu_wait[s] < kTagWaitTicks) { if (!g_tmenu_wait[s]) { std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d: the tag-in waits until the fighter can act (neutral only)\n", age / 60.f, s); if (local) teamtag_fx(0, s, "when your fighter can act"); } g_tmenu_wait[s]++; g_tmenu_req[s] = static_cast<int8_t>(place | tbit); continue; }
         else if (teamtag_neutral_rule() && teamtag_busy(A, g_tmenu_wait[s])) { why = "not in neutral (the host's TAG TIMING rule)"; ui = "not while attacking or being hit"; }
         if (why) { std::string bl; for (int k = 0; k < nb; k++) bl += std::string(k ? ", " : "") + char_label(bn[k].ch, true) + (bn[k].own ? " (own)" : " (seat " + std::to_string(bn[k].seat) + ")");
             if (local) teamtag_fx(2, s, ui.empty() ? std::string(why) : ui);

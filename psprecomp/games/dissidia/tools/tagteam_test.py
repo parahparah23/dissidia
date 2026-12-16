@@ -1341,13 +1341,14 @@ def check_mp_tag_neutral(a, out):
     """16 Dec (#232, the TAG TIMING rule "Neutral only", the default): the mp_tag_menu layout, copy A asks a tag-in while his fighter counts as busy
     (test aid PSPRECOMP_TAGTEAM_TEST_NOTNEUTRAL=300: busy for the first 300 ticks of the wait, on every copy). The tag-in waits (log + "waits" toast),
     then after 240 ticks it is refused "not while attacking or being hit" (log + toast), nobody tags in, and the copies stay in sync.
-    PSPRECOMP_TAGTEAM_TAGMENU_NEUTRAL_OLD=1 (--env: no neutral rule) fails it (the tag-in goes through at once)."""
+    PSPRECOMP_TAGTEAM_TAGMENU_NEUTRAL_OLD=1 (--env: no neutral rule) fails it (the tag-in goes through at once). 16 Dec: the tag-in first waits 60 frames for an
+    entrance (TEST_TAGENTR); PSPRECOMP_TAGTEAM_TAGWAIT2_OLD=1 (the shared wait count) fails it: no neutral-wait line."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_NOTNEUTRAL=300', 'PSPRECOMP_TAGTEAM_TAGMENU_FREE=1'] + list(a.env_extra))
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_NOTNEUTRAL=300', 'PSPRECOMP_TAGTEAM_TAGMENU_FREE=1', 'PSPRECOMP_TAGTEAM_TEST_TAGENTR=60'] + list(a.env_extra))   # (16 Dec: TAGENTR: the tag-in waits for an entrance first; TAGWAIT2_OLD then skips the neutral wait's line)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '3', '--cpus', '3',
            '--ffa-teams', '6', '--my-team', 'A:0,B:1,C:0', '--cpu-teams', '1,0,1', '--on-stage', '4', '--post-cross', '25',
            '--tagmenu', '9:0:tri', '--slot', str(lock[0]), '--out', out, '--env', env]
@@ -3302,7 +3303,7 @@ def _mp_extra_lock(a, out, mode):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    extra = ['--main-rights', '0,3,1', '--tag-rights', '1,2,0', '--pick-order', '2,0,1'] if mode == 'ffa' else []
+    extra = ['--main-rights', '0,3,1', '--tag-rights', '4,2,1', '--pick-order', '2,0,1'] if mode == 'ffa' else []   # (16 Dec: the FFA greys every taken fighter (15 Dec rule); the tag-in cursor starts on the copy's main: C +1, A +4, B +2 land on free ones)
     if mode == 'ffa':
         cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', mode, '--battle', '--n', '3', '--tag',
                '--secs', '40', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)] + extra
