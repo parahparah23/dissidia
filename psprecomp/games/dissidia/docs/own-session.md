@@ -106,6 +106,30 @@ Rotation first inside retail's room (10 members), the own room (32) after; every
    (rules in the section below).
 5. Own room (32 members, `PSPRECOMP_TAGTEAM_OWNROOM_OLD`): our beacons + relay, Party Select / setup screen no longer hosted; then 10+ players.
 
+## Own room design (16 Dec, phase 3 step 5, `PSPRECOMP_TAGTEAM_OWNROOM_OLD`)
+
+Measured / read:
+- Retail creates its room with `sceNetAdhocMatchingCreate` max=10 (host mode=1 and members mode=2 in every run's log).
+- The runtime refuses the 10th join ("room full").
+- The relay allows 32 players per room.
+- Beacons (48 bytes, our game data) reach everyone connected to the same ad-hoc group, whether or not they are in the matching room.
+  - `group_players()` reads at most 16 of them.
+- Retail's room screen, Party Select (2 x 5) and the watcher list (8) are sized for 10, so the game must never see more than 9 matching members.
+
+Plan: members 1-9 join retail's room as today (the way in and the 1v1 path stay retail). Members 10+ are **overflow members**:
+- They are in the ad-hoc group (beacons, our lock-step streams) but not in the game's matching room.
+- Their own game shows our players screen as a guest of the host.
+
+Steps:
+1. Runtime (generic, no game code):
+   - A game-module hook may let the matching host accept a join past `maxpeers`. Such a join is answered and kept in the group, but no M_REQUEST / M_ESTABLISHED reaches the game.
+   - On the joining side, the hook tells the game module that it is an overflow member.
+   - `group_game_data` goes to 32.
+2. tagteam: overflow members get a beacon role byte. The host lists them on the players screen (rows past 10, scrolling), and their picks / jobs / ready travel by beacon as today.
+3. Start: overflow members take the own start from the host's tables (spike 0.2a path, `mp_own_start`) instead of retail's exchange. Seats past 10 and `kMaxPlayers` 16 -> 32.
+4. Rotation: on-stage cap and waiting lines (steps 1-3 of the Phase 3 plan) take over; the rest wait off stage.
+5. Check `mp_room_12`: 12 copies (split with the desktop .131 for > 8), a Teams match of 6 v 6 with cap 3, NETSYNC 0. OWNROOM_OLD fails it (the 10th member is refused).
+
 ## Tag-in rules, menu and notices (user, 15 Dec)
 
 Default: a manual tag-in needs neutral, an expired team cooldown and one full assist bar, which it consumes. The host can change or turn off each
@@ -495,3 +519,7 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   New check mp_team_preset (4 humans, team 3), in the baseline:
   - It PASSes: layout 0,1,0,1,0,1 on all 4 copies, NETSYNC 0.
   - TEAMSPRESET_OLD fails it.
+- 16 Dec: own room design written (section "Own room design").
+  - Measured: retail's room is max=10 (sceNetAdhocMatchingCreate); the relay allows 32.
+  - Plan: members past 9 become overflow members (ad-hoc group + beacons, not in the game's matching room) and start from the host's tables.
+  - Next: step 1 (runtime join hook).
