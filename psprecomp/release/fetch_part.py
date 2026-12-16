@@ -3,7 +3,7 @@
 
   fetch_part.py manifest  --url URL -o manifest.json            the latest manifest (signature checked with the committed key)
   fetch_part.py part      --manifest FILE --component installer|game --platform P -o DIR
-  fetch_part.py android   --manifest FILE -o FILE               the Android setup app of the release that built it
+  fetch_part.py android   --manifest FILE -o FILE               the Android setup app (the installer part's APK) of the release that built it
 
 `part` downloads that part's component archive (sha256 from the manifest) into DIR and prints its path; for the installer it also
 unpacks the wizard program and component.json next to it (DIR/DissidiaRecomp[.exe], DIR/component.json). Exit 2 when the manifest
@@ -82,7 +82,8 @@ def main():
 
     man = json.load(open(a.manifest))
     if a.cmd == "android":
-        e = (man.get("platforms") or {}).get("android-aarch64")
+        e = ((man.get("components") or {}).get("installer") or {}).get("platforms", {}).get("android-aarch64") \
+            or (man.get("platforms") or {}).get("android-aarch64")   # a manifest from before the split
         if not e:
             sys.exit("fetch_part: the manifest has no Android setup app")
         download(e["url"], a.output, e["sha256"])

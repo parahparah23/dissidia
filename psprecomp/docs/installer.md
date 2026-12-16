@@ -318,17 +318,17 @@ the install) stays in the per-user folder. `PSPRECOMP_SETUP_NO_RELOCATE=1` keeps
 Naming: players see **Dissidia Recomp** (window titles, release files `DissidiaRecomp-*`, program `DissidiaRecomp[.exe]`, unpack folder
 `DissidiaRecomp`). Internal names (crates, `psprecomp` recompiler binary, `PSPRECOMP_*` variables, CMake targets) are unchanged.
 
-## Separate installer and game releases (16 Dec; PC built, Android not yet)
+## Separate installer and game releases (16 Dec; PC and Android built)
 
 Goal (user): the installer and the game can each be released on their own, and players download only the part that changed.
 
 Status: the PC side (assembly, manifest, updater, wizard, release workflow) is built and checked by `release/test_components.py`
 (fake toolchain; releases with both parts, game only, installer only; a refused layout; installs from before the split, also with
-main's old updater). **Not yet run on the real release runners, and not tested in game.** Android is phase 2 (below).
+main's old updater). **Not yet run on the real release runners, and not tested in game.** Android: below.
 
 **Two parts.**
 - *installer*: the wizard program `DissidiaRecomp[.exe]` only (it reads its release version from `release.json`, so the binary itself
-  carries none). Version in `release/components.json` `installer.version`; tags `installer-vA.B.C`.
+  carries none), and on Android the setup app's APK (below). Version in `release/components.json` `installer.version`; tags `installer-vA.B.C`.
 - *game*: everything else: `bin/psprecomp`, `toolchain/`, `sdk/`, `sdk_v3/`, `game/` (with `game/tools/update.py`, so the updater
   itself ships with the game part), `python/` (Windows), `android/`, `licenses/`. Tags `vX.Y.Z`, as before.
 - The contract between them is an integer: `installer.layout_api` (what the wizard understands of a release folder: `setup/install.h`
@@ -387,8 +387,56 @@ A manifest without `components` falls back to the combined archive.
 An installer-only release does not reach a pre-split install until it has taken step 1 (its game version did not change).
 Phase 3 drops the combined archive once old installs have moved over.
 
-**Android (phase 2, not built).** Today the setup APK carries everything and is built only by game releases (installer releases
-leave the published APK in place). Plan: the APK becomes the shell (Java, install engine), and the game part (prebuilt Android core,
-recompiler, zig, Python, `game/`) is a separate verified download (`components.game.platforms.android-aarch64`) unpacked into the
-app's work folder; the existing build-fingerprint check then offers "Update the game" without a new APK. Handover prompt:
-`ANDROID_PARTS_PROMPT.md`.
+**Android (phase 2, built 16 Dec; see "Device check" below for what ran on a phone).** The setup app is split the same way
+(docs/android.md "How it works"):
+- *installer, `android-aarch64`*: the APK `DissidiaRecomp-Setup-<installer version>-android.apk` (+ `.component.json` for
+  `make_manifest.py`). Same version stream as the wizard (one `installer.version`, one `layout_api`): the engine is `setup/`'s code, so
+  a change there rebuilds both anyway, and the game part's `min_layout_api` guards both. `installer.sources` lists the app's sources
+  (`android/setup/`, the engine, the APK build scripts, `android/versions.json` and `toolchain/versions.json` = the pinned zig, Python,
+  pspdecrypt). The APK holds what Android must execute from the app's lib folder (zig, Python, pspdecrypt, the musl loader, the
+  engine), Python's library and the update checker (it must run before any game part is installed). `versionCode` comes from the
+  installer version (`make_skeleton.py`: 1.0.0 = 1000000, above every APK from before the split: 0.1.39 = 1039).
+- *game, `android-aarch64`*: `DissidiaRecomp-game-<version>-android-aarch64.zip`, built by every game release: the recompiler (run
+  through the loader, so it can live outside the APK), the core, zig's headers, the NDK sysroot, `game/`, `build_fingerprint.txt`,
+  `component.json` (`component, version, platform, min_layout_api, build_fingerprint, commit`). Its manifest entry carries
+  `build_fingerprint`. No Python library here: it is the APK's.
+- A seed copy of the game part in the APK was considered and left out: the first start needs a network once (the APK itself is a
+  download too), and a seed would put the game part back into every APK.
+- CI (`android-app` job): a game release builds the game part, and the APK only when it builds the installer; an installer release
+  builds only the APK. `make_manifest.py --previous` carries the part (and platform) a release did not build. A release that builds
+  no APK uploads the published one again under its stable name.
+- Tests: `release/test_components.py` part 5 (manifest merge across the first split release, a game-only and an app-only release, the
+  old key, and the app's checker: first start, part-only update, app-only update, signatures, layout).
+
+**Android migration (phase 3 condition).** Apps from before the split (0.1.39 and older) run their own `update.py android-check`: it
+reads only `version` (vs. their versionName) and `platforms.android-aarch64`, and installs that APK. `make_manifest.py` keeps that key
+pointing at the newest setup app (this release's or carried over) with the newest game part's `build_fingerprint` (the built game's
+`UpdateNotice` compares it). So an old app updates once to the new app (the old APK's payload is not kept: the new app has none to
+reuse); its first start downloads the game part, and the fingerprint (it now hashes the dynamically linked recompiler) differs, so
+**Update the game** rebuilds once from the files on the phone (no disc). The new app removes the old `files/release-*` unpack once a
+game part is in place; it keeps its own game part across APK updates (`files/game_part.txt`). Phase 3 may drop
+`platforms.android-aarch64` (with the desktop combined archives) when no app older than the split is expected: at the earliest when
+the last pre-split APK (0.1.39) is three months old *and* the reports (`dissidia-reports`) show no setup app below 1.0.0 for a month.
+Until then the key costs nothing: it names the same file as the installer's entry.
+
+**Device check (16 Dec, NVIDIA SHIELD TV, Android 11, setup app 0.1.25 installed).** Done: the APK (1.0.0, 68 MB, was 155 MB) and the
+game part (90 MB zip, 468 MB unpacked) build with `build_android_app.py --parts shell,game`, the engine included; the dynamically
+linked recompiler runs on the device as `libmusl.so <data folder>/psprecomp --version` (in the app's `run-as` context); the 0.1.25
+app's own updater, against a test manifest made by `make_manifest.py` (throwaway key swapped into its payload), offered the new APK
+under the old key, downloaded it and verified it (`android-check` / `android-verify` OK). Stopped there (the device was in use;
+everything was restored to 0.1.25). **Not tested on device:** the new app's first start (game part download, unpack, switch), a
+game-only update, an app-only update, the rebuild, a Quick Battle; this SHIELD also has only ~1 GB free, too little for a build.
+Steps (a phone with ~3 GB free and a built game):
+1. Make a throwaway key (`games/dissidia/tools/ed25519.py keygen`); build `pack_setup_app.py shell ... --update-key <pub>` for
+   installer 1.0.0 and 1.0.1 (raise `installer.version` in a scratch copy) and `pack_setup_app.py game` for two versions (change one
+   file of `game/tools` in a copy for the second, so the fingerprint changes).
+2. R1 = APK 1.0.0 + game A, `make_manifest.py --base-url file:///data/user/0/org.psprecomp.setup/files/testrel/R1 --previous`
+   a stub with `"version"` above the installed app's; sign; copy into `files/testrel/R1` with `run-as`; `files/manifest_url.txt`
+   = its manifest url (apps from before the split refuse cleartext http; the new app accepts `http://127.0.0.1` with `adb reverse`).
+   Copy the test key over `files/release-*/game/update_key.pub` of the old app.
+3. Old app: Check for updates -> Update now -> install. New app: first start shows "Build tools needed" and downloads game A:
+   `files/game_part.txt` = `game-A`, `files/release-*` gone, start page offers **Update the game**; run it, install, Quick Battle.
+4. R2 = game B only (`--previous` R1): Check for updates offers "Build tools B"; after it, `dumpsys package org.psprecomp.setup`
+   shows the same `lastUpdateTime` (no APK install), `files/game-A` gone, **Update the game** offered; rebuild, Quick Battle.
+5. R3 = APK 1.0.1 only (`--previous` R2): one APK install; `files/game-B` and `files/game_part.txt` unchanged, `update/update.log`
+   shows no game part download; no rebuild offered.

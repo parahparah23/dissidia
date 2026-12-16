@@ -3,8 +3,7 @@
 
   make_manifest.py --version V --repo owner/name --assets DIR [--tag vV] [--previous manifest.json] [-o manifest.json]
 
-DIR holds DissidiaRecomp-<version>-<platform>.tar.xz / .zip (+ .sha256) and, for Android, DissidiaRecomp-Setup-<version>-android.apk (+ .fp, the build
-fingerprint of the app's contents, written by android/pack_setup_app.py). The manifest is what the updater downloads first (a few KB):
+DIR holds DissidiaRecomp-<version>-<platform>.tar.xz / .zip (+ .sha256) and the parts below. The manifest is what the updater downloads first (a few KB):
 
   {"schema": 1, "version": "...", "min_wizard_version": 1, "published": "<utc>",
    "platforms": {"linux-x86_64": {"asset": name, "url": ..., "sha256": ..., "size": ..., "bundle_version": N,
@@ -21,6 +20,13 @@ into "components":
   "components": {"installer": {"version": .., "layout_api": N, "platforms": {<platform>: {asset, url, sha256, size}}},
                  "game": {"version": .., "min_layout_api": N, "platforms": {<platform>: {asset, url, sha256, size, bundle_version,
                           rebuild_fingerprint, relink_fingerprint}}}}
+
+Android (android/pack_setup_app.py): the setup app DissidiaRecomp-Setup-<installer version>-android.apk (+ .component.json) is the
+installer part's "android-aarch64" platform, DissidiaRecomp-game-<v>-android-aarch64.zip (component.json at its root) the game part's,
+whose entry carries "build_fingerprint" (the app rebuilds the game when it differs from the last build's). Apps from before the split
+read only "version" and "platforms.android-aarch64" and install that APK: it is the newest setup app (this release's or carried over)
+with the newest game part's build_fingerprint (the built game's UpdateNotice compares it), so they update to the new app once, and
+that app then downloads the game part.
 
 A release builds one part: --previous (the last release's manifest) gives the other part, its entries pointing at the release that
 built it, and the keys of installs from before the split ("version", "platforms": the combined archive, the Android APK) when this
@@ -59,8 +65,8 @@ def read_release_json(path):
 
 def read_component_json(path):
     if path.endswith(".zip"):
-        with zipfile.ZipFile(path) as z:
-            name = next(n for n in z.namelist() if n.endswith("/component.json") and n.count("/") == 1)
+        with zipfile.ZipFile(path) as z:   # one top folder (desktop parts) or none (the Android game part)
+            name = next(n for n in z.namelist() if n == "component.json" or (n.endswith("/component.json") and n.count("/") == 1))
             return json.loads(z.read(name))
     with tarfile.open(path) as t:
         name = next(n for n in t.getnames() if n.endswith("/component.json") and n.count("/") == 1)
@@ -87,10 +93,12 @@ def main():
     comps = {}
     for fn in sorted(os.listdir(a.assets)):
         path = os.path.join(a.assets, fn)
-        cm = re.fullmatch(r"DissidiaRecomp-(installer|game)-(.+)-((?:linux|windows)-x86_64)\.(tar\.xz|zip)", fn)
-        if cm:
-            meta = read_component_json(path)
-            comp, ver, plat = cm.group(1), cm.group(2), cm.group(3)
+        cm = (re.fullmatch(r"DissidiaRecomp-(installer|game)-(.+)-((?:linux|windows)-x86_64)\.(tar\.xz|zip)", fn)
+              or re.fullmatch(r"DissidiaRecomp-(game)-(.+)-(android-aarch64)\.(zip)", fn))
+        am = re.fullmatch(r"DissidiaRecomp-Setup-(.+)-android\.apk", fn)
+        if cm or am:
+            meta = read_component_json(path) if cm else json.load(open(path + ".component.json"))
+            comp, ver, plat = cm.groups()[:3] if cm else ("installer", am.group(1), "android-aarch64")
             if meta.get("component") != comp or meta.get("version") != ver or meta.get("platform") != plat:
                 sys.exit("%s: its component.json says %s %s %s" % (fn, meta.get("component"), meta.get("version"), meta.get("platform")))
             c = comps.setdefault(comp, {"version": ver, "platforms": {}})
@@ -104,16 +112,9 @@ def main():
                 c["min_layout_api"] = int(meta.get("min_layout_api", 1))
             e = {"asset": fn, "url": url(fn), "sha256": sha256(path), "size": os.path.getsize(path)}
             if comp == "game":
-                for k in ("bundle_version", "rebuild_fingerprint", "relink_fingerprint"):
+                for k in (("build_fingerprint",) if plat == "android-aarch64" else ("bundle_version", "rebuild_fingerprint", "relink_fingerprint")):
                     e[k] = meta[k]
             c["platforms"][plat] = e
-            continue
-        am = re.fullmatch(r"DissidiaRecomp-Setup-(.+)-android\.apk", fn)
-        if am:   # the Android setup app: updated by installing the new APK (games/dissidia/tools/update.py android-check)
-            if am.group(1) != a.version:
-                sys.exit("%s: version %s does not match --version %s" % (fn, am.group(1), a.version))
-            fp = open(path + ".fp").read().strip() if os.path.isfile(path + ".fp") else ""
-            plats["android-aarch64"] = {"asset": fn, "url": url(fn), "sha256": sha256(path), "size": os.path.getsize(path), "build_fingerprint": fp}
             continue
         m = re.fullmatch(r"DissidiaRecomp-(.+)-((?:linux|windows)-x86_64)\.(tar\.xz|zip)", fn)
         if not m:
@@ -132,7 +133,19 @@ def main():
     if not plats:
         plats = prev.get("platforms", {})
     for comp, c in (prev.get("components") or {}).items():
-        comps.setdefault(comp, c)
+        if comp not in comps:
+            comps[comp] = c
+        elif comps[comp]["version"] == c["version"]:   # the same part, a platform this release did not build (e.g. the APK)
+            for plat, e in c.get("platforms", {}).items():
+                comps[comp]["platforms"].setdefault(plat, e)
+    # the key Android apps from before the split read: the newest setup app, with the newest game part's fingerprint
+    shell = (comps.get("installer") or {}).get("platforms", {}).get("android-aarch64")
+    gpart = (comps.get("game") or {}).get("platforms", {}).get("android-aarch64")
+    if shell:
+        plats = dict(plats)
+        plats["android-aarch64"] = dict(shell, build_fingerprint=(gpart or {}).get("build_fingerprint", ""))
+    elif "android-aarch64" in (prev.get("platforms") or {}) and "android-aarch64" not in plats:   # no split app published yet
+        plats = dict(plats, **{"android-aarch64": prev["platforms"]["android-aarch64"]})
     if not plats and not comps:
         sys.exit("no release archives found in " + a.assets)
     if "installer" in comps and "game" in comps and comps["game"].get("min_layout_api", 1) > comps["installer"].get("layout_api", 1):

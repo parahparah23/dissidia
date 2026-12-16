@@ -18,6 +18,10 @@ final class Engine {
     static native String layoutProblem();
     static native boolean feature(String name);
     static native String payloadFingerprint();
+    /** The installed game part's version ("" = none yet: the app downloads one first). */
+    static native String gamePartVersion();
+    /** Unpacks a downloaded, verified game part zip and switches to it (the old one stays in use on failure). "" or why not. */
+    static native String installPart(String zip, ProgressCb cb);
     static native String gameDir();
     /** The game's disc files are still on the device (the game folder, or an older install's work folder). */
     static native boolean discPresent(String work);
@@ -40,10 +44,10 @@ final class Engine {
     static native void noteDownload(double fraction, String detail);
     static native String progress();
     static native void clearError();
+    /** update_check.py check (android/setup/updater/): current = the installed game part's version. */
     static native String[] checkArgv(String manifest, String sig, String current);
     static native String[] verifyArgv(String file, String sha256, long size);
     static native String[] runTool(String[] argv, String workdir, int timeoutMs);
-    static native String parseUpdate(String line);
     static native void inheritFd(int fd);
     static native long freeSpace(String path);
     // free space an install / the extras need (setup/install.cpp needed_bytes) and the failure text when `workdir` has less ("" = enough)

@@ -20,6 +20,7 @@ struct Layout {
     std::string self;   // this program (the import-saves step runs it again)
     std::string root, python, setup_script, build_script, update_script, recompiler, toolchain, sdk, game_dir;
     std::string pspdecrypt, zig, android_dir, lib_dir;   // Android only (find_layout_android): the tools in the app's native-library folder, the Android part
+    std::string shell_dir;   // Android only: the app's own unpacked files (Python's library, the update checker); root is the game part
     // Empty string when everything needed is there, else a message naming what is missing.
     std::string problem() const;
 };
@@ -108,19 +109,21 @@ struct UninstallResult {
 std::vector<std::string> uninstall_targets(const std::string& workdir);
 UninstallResult uninstall(const Layout& l, const std::string& workdir, const UninstallOptions& o);
 #ifdef __ANDROID__
-// The setup app: the release folder is the unpacked payload (files/release); the executables are the app's lib*.so (lib_dir).
-Layout find_layout_android(const std::string& root, const std::string& lib_dir);
+// The setup app (docs/installer.md "Separate installer and game releases", Android): root is the unpacked game part (files/game-<v>,
+// "" when none is installed yet), shell_dir the APK's own files (files/shell-<hash>: python/, updater/); the executables are the
+// app's lib*.so (lib_dir). The recompiler is in the game part (android/bin/psprecomp) and runs through lib_dir/libmusl.so.
+Layout find_layout_android(const std::string& root, const std::string& lib_dir, const std::string& shell_dir);
 // Read the disc image, translate + compile the game ON this device with the bundled zig (psp_build.py --android), copy the game's
 // files to Android/media/<package>/game. The built APK is installed by the wizard afterwards (Java PackageInstaller).
 std::vector<Step> plan_install_android(const Layout& l, const std::string& iso, const std::string& workdir, const Options& o);
 constexpr const char* kGamePackage = "org.psprecomp.game";
 std::string android_game_dir();
 EnvList android_env(const Layout& l, const std::string& workdir);   // PYTHONHOME etc. for the bundled Python
-// update.py android-check / android-verify (see games/dissidia/tools/update.py)
+// the APK's update checker: update_check.py check / verify (android/setup/updater/update_check.py); current = the game part's version
 std::vector<std::string> android_check_argv(const Layout& l, const std::string& manifest, const std::string& sig, const std::string& current);
 std::vector<std::string> android_verify_argv(const Layout& l, const std::string& file, const std::string& sha256, long long size);
 constexpr const char* kManifestUrl = "https://github.com/schindlershadow/dissidia/releases/latest/download/manifest.json";
-std::string android_payload_fingerprint(const Layout& l);   // android/build_fingerprint.txt of the unpacked payload ("" if absent)
+std::string android_payload_fingerprint(const Layout& l);   // android/build_fingerprint.txt of the game part ("" if absent)
 // The game build again (translate + compile + copy) from the already extracted work folder, after the app was updated.
 // Only the extras of `o` on a built game, then the copy to the game's folder (no rebuild).
 std::vector<Step> plan_extras_android(const Layout& l, const std::string& workdir, const Options& prev, const Options& o);

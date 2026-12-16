@@ -81,11 +81,15 @@ Layout find_layout(const std::string& root) {
 std::string Layout::problem() const {
 #ifdef __ANDROID__
     const std::pair<const std::string*, const char*> need_a[] = {
-        {&python, "libpython.so"}, {&recompiler, "libpsprecomp.so"}, {&pspdecrypt, "libpspdecrypt.so"}, {&zig, "libzig.so"},
-        {&setup_script, "game/tools/setup_from_iso.py"}, {&build_script, "game/tools/psp_build.py"}};
+        {&python, "libpython.so"}, {&pspdecrypt, "libpspdecrypt.so"}, {&zig, "libzig.so"}};
     for (auto& n : need_a)
         if (!is_file(*n.first)) return std::string("this app is incomplete: ") + n.second + " is missing";
-    if (!is_file(join(sdk, "lib/libpsprecomp_core.a"))) return "this app is incomplete: the game core (android/sdk) is missing";
+    if (root.empty()) return "the build tools (the game part) are not downloaded yet";
+    const std::pair<const std::string*, const char*> need_g[] = {
+        {&recompiler, "android/bin/psprecomp"}, {&setup_script, "game/tools/setup_from_iso.py"}, {&build_script, "game/tools/psp_build.py"}};
+    for (auto& n : need_g)
+        if (!is_file(*n.first)) return std::string("the game part is incomplete: ") + n.second + " is missing";
+    if (!is_file(join(sdk, "lib/libpsprecomp_core.a"))) return "the game part is incomplete: the game core (android/sdk) is missing";
     return "";
 #endif
     if (python.empty()) return "Python 3 was not found (install python3; Windows releases include it)";
@@ -548,12 +552,13 @@ std::vector<Step> plan_android_install(const Layout& l, const std::string& workd
 bool android_build_exists(const std::string& workdir) { return is_file(join(workdir, "android/dissidia.apk")); }
 
 #ifdef __ANDROID__
-Layout find_layout_android(const std::string& root, const std::string& lib_dir) {
+Layout find_layout_android(const std::string& root, const std::string& lib_dir, const std::string& shell_dir) {
     Layout l;
     l.root = root;
     l.lib_dir = lib_dir;
+    l.shell_dir = shell_dir;
     l.python = join(lib_dir, "libpython.so");
-    l.recompiler = join(lib_dir, "libpsprecomp.so");
+    l.recompiler = join(root, "android/bin/psprecomp");
     l.pspdecrypt = join(lib_dir, "libpspdecrypt.so");
     l.zig = join(lib_dir, "libzig.so");
     l.android_dir = join(root, "android");
@@ -566,18 +571,19 @@ Layout find_layout_android(const std::string& root, const std::string& lib_dir) 
 }
 
 std::vector<std::string> android_check_argv(const Layout& l, const std::string& manifest, const std::string& sig, const std::string& current) {
-    return {l.python, l.update_script, "android-check", "--manifest", manifest, "--sig", sig, "--key", join(l.game_dir, "update_key.pub"), "--current", current};
+    return {l.python, join(l.shell_dir, "updater/update_check.py"), "check", "--manifest", manifest, "--sig", sig, "--game", current};
 }
 
 std::vector<std::string> android_verify_argv(const Layout& l, const std::string& file, const std::string& sha256, long long size) {
-    return {l.python, l.update_script, "android-verify", "--file", file, "--sha256", sha256, "--size", std::to_string(size)};
+    return {l.python, join(l.shell_dir, "updater/update_check.py"), "verify", "--file", file, "--sha256", sha256, "--size", std::to_string(size)};
 }
 
 std::string android_game_dir() { return std::string("/sdcard/Android/media/") + kGamePackage + "/game"; }
 
 EnvList android_env(const Layout& l, const std::string& workdir) {
-    EnvList e = {{"PYTHONUNBUFFERED", "1"}, {"PYTHONDONTWRITEBYTECODE", "1"}, {"PYTHONHOME", join(l.root, "python")},
-            {"PSPRECOMP_ANDROID_DEVICE", "1"}, {"PSPRECOMP_ZIG", l.zig}, {"HOME", workdir},
+    // PSPRECOMP_EXE_LOADER: the tools start the recompiler (a file of the game part, so not executable on Android) through musl's loader
+    EnvList e = {{"PYTHONUNBUFFERED", "1"}, {"PYTHONDONTWRITEBYTECODE", "1"}, {"PYTHONHOME", join(l.shell_dir, "python")},
+            {"PSPRECOMP_ANDROID_DEVICE", "1"}, {"PSPRECOMP_ZIG", l.zig}, {"PSPRECOMP_EXE_LOADER", join(l.lib_dir, "libmusl.so")}, {"HOME", workdir},
             {"TMPDIR", join(workdir, "tmp")}, {"ZIG_LIB_DIR", join(l.android_dir, "zig-lib")}};
     // One copy of the disc files: they live only in the game's folder (tools/discdir.py). PSPRECOMP_DISC_HOME_OLD=1 in the app's
     // environment: the old layout (disc0 in the work folder, copied at the end); PSPRECOMP_KEEP_BUILD=1: no clean-up after the build.

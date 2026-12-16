@@ -9,10 +9,11 @@ name: Release (Dissidia Recomp)
 #
 # Two kinds of release (docs/installer.md "Separate installer and game releases"): a release has an installer part (the wizard program,
 # DissidiaRecomp[.exe]) and a game part (everything else), and players download only the part that changed.
-#   tag vX.Y.Z            a game release: builds the game part (and the Android app). It reuses the published installer part unless
-#                         release/components.json has an installer version that is not published yet; then it builds both.
-#   tag installer-vX.Y.Z  an installer release: builds only the wizard, with the published game part (no recompiler, no core, no
-#                         Android app). X.Y.Z must be release/components.json's installer.version.
+#   tag vX.Y.Z            a game release: builds the game part (desktop and Android). It reuses the published installer part (the
+#                         wizard and the Android setup app) unless release/components.json has an installer version that is not
+#                         published yet; then it builds both.
+#   tag installer-vX.Y.Z  an installer release: builds only the wizard and the Android setup app (the APK), with the published game part
+#                         (no recompiler, no core). X.Y.Z must be release/components.json's installer.version.
 # Either way the install test runs, and manifest.json lists both parts (the one not built points at the release that built it).
 on:
   push:
@@ -277,11 +278,12 @@ jobs:
           path: psprecomp/dist/*
 
   android-app:
-    # The Android setup app (DissidiaRecomp-Setup-<version>-android.apk): an Android app (native views + the C++ install engine over JNI) that builds the game ON the phone from the player's own disc.
-    # It carries its own compiler (zig), recompiler, Python and the prebuilt Android core, so nothing but the APK is downloaded.
-    # Design and the verified steps: docs/android.md "Building on the phone".
-    # Not in an installer release: the APK carries everything and is not split yet (docs/installer.md, phase 2); the published one stays.
-    if: ${{ !(startsWith(github.ref_name, 'installer-v') || inputs.kind == 'installer') }}
+    # The Android parts (docs/installer.md "Separate installer and game releases", Android; docs/android.md "Building on the phone"):
+    #   DissidiaRecomp-Setup-<installer version>-android.apk   the setup app (Java pages, the install engine, zig, Python, pspdecrypt):
+    #                                                          the installer part's Android platform; built when the installer is
+    #   DissidiaRecomp-game-<version>-android-aarch64.zip      the game part the app downloads (recompiler, Android core, NDK sysroot,
+    #                                                          game/): built by every game release
+    needs: previous
     runs-on: ${{ fromJSON(vars.CI_BUILD_RUNNER || '["dissidia-build"]') }}
     steps:
       - uses: actions/checkout@v4
@@ -299,12 +301,19 @@ jobs:
           pip install patchelf
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "build-tools;34.0.0" "platforms;android-34"
-      - name: Build the setup app
-        run: python3 release/build_android_app.py --sdk "$ANDROID_HOME" --work work-android --version "${VERSION#v}" -o "work-android/DissidiaRecomp-Setup-${VERSION#v}-android.apk"
+      - name: Build the Android parts
+        run: |
+          if [ "$KIND" = installer ]; then PARTS=shell; ARGS=""
+          else
+            PARTS=game; ARGS="--version ${VERSION#v}"
+            if [ "${{ needs.previous.outputs.reuse_installer }}" != true ]; then PARTS=shell,game; fi
+          fi
+          rm -rf work-android/out
+          python3 release/build_android_app.py --sdk "$ANDROID_HOME" --work work-android --parts "$PARTS" $ARGS --out work-android/out
       - name: Collect
         run: |
           mkdir dist
-          cp work-android/DissidiaRecomp-Setup-*-android.apk* dist/
+          cp work-android/out/* dist/
           ls -la dist
       - uses: actions/upload-artifact@v4
         with:
@@ -331,7 +340,6 @@ jobs:
           name: release-files-windows
           path: psprecomp/dist
       - uses: actions/download-artifact@v4
-        if: env.KIND == 'game'
         with:
           name: release-android
           path: psprecomp/dist
@@ -376,7 +384,6 @@ jobs:
           name: release-files-windows
           path: psprecomp/dist
       - uses: actions/download-artifact@v4
-        if: env.KIND == 'game'
         with:
           name: release-android
           path: psprecomp/dist
@@ -400,12 +407,12 @@ jobs:
           # Stable-named copies of the setup files, so .../releases/latest/download/DissidiaRecomp-Setup-<platform> (the README's links)
           # always reaches the newest one. The versioned files stay: manifest.json points at them.
           for f in dist/DissidiaRecomp-Setup-*; do
-            case "$f" in *.sha256|*.fp) continue ;; esac
+            case "$f" in *.sha256|*.fp|*.component.json) continue ;; esac
             cp "$f" "dist/$(basename "$f" | sed -E 's/^DissidiaRecomp-Setup-[0-9][0-9.]*-/DissidiaRecomp-Setup-/')"
           done
-          # An installer release builds no APK, but .../releases/latest/download/DissidiaRecomp-Setup-android.apk must still work: the
-          # published one again, under its stable name only (manifest.json keeps pointing at the release that built it).
-          if [ "$KIND" = installer ]; then
+          # A release that reuses the installer builds no APK, but .../releases/latest/download/DissidiaRecomp-Setup-android.apk must still
+          # work: the published one again, under its stable name only (manifest.json keeps pointing at the release that built it).
+          if ! ls dist/DissidiaRecomp-Setup-*-android.apk >/dev/null 2>&1; then
             python3 release/fetch_part.py android --manifest prev/manifest.json -o dist/DissidiaRecomp-Setup-android.apk
           fi
-          find dist -type f ! -name '*.sha256' ! -name '*.fp' -print0 | xargs -0 gh release create "$VERSION" --repo "${{ github.repository }}" --title "$VERSION" --notes-file notes.md
+          find dist -type f ! -name '*.sha256' ! -name '*.fp' ! -name '*.component.json' -print0 | xargs -0 gh release create "$VERSION" --repo "${{ github.repository }}" --title "$VERSION" --notes-file notes.md
