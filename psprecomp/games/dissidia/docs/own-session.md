@@ -130,7 +130,7 @@ Steps:
 4. Rotation: on-stage cap and waiting lines (steps 1-3 of the Phase 3 plan) take over; the rest wait off stage.
 4b. Seats past 12 (16 Dec plan, `PSPRECOMP_TAGTEAM_SEATS16_OLD`): up to 16 seats, of which at most 12 are CPU rows (with 10+ humans few CPUs are
    needed, so the beacon's CPU-row teams, bytes 25-26 for rows 5-12, stay as they are). Changes:
-   - lobby size: 4 bits today (0-15). Lobby byte 2 bit 1 = "+16", so size 16 = size bits 0 + that bit.
+   - lobby size: 4 bits today (0-15). Lobby byte 5 bit 6 = "+16" (byte 2 bits 1-3 went to FIGHTERS), so size 16 = size bits 0 + that bit.
    - `ffa_seats_max()` 12 -> 16, the roster's seat count cap (`R.n`, 12) -> 16, the CPU seat loops (`k < 12` in `ffa_seat_of`) by humans + CPU rows.
    - `group_players()` reads up to 32 beacons (arrays of 16 today).
    - Arrays sized for fighters on the stage (`all_fighters` f[12], assist-gauge snapshots) stay: the stage holds at most 6.
@@ -657,3 +657,17 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Fix: with 6+ humans and no CPU fill the host sets six seats (g_ffa 6, 3 a side); under rotation the stage size alone decides the extras per side.
   - r12b (first half only, g_ffa 6 with the drop still there): 4 fighters spawned while every copy ran the 6-seat flags, and the copies split into two hash groups at frame 1594 (by the slot's 'is the player' bit). r12s with STAGE6_OLD: NETSYNC 0, fails only the new six-fighters check. r12c with both halves: PASS (380 s), 2 slots + 4 extras on the stage, NETSYNC 0 on all 12 copies.
   - `mp_room_12` checks the host's "free-for-all of up to 6" line.
+- 16 Dec, order entries past 9 (`PSPRECOMP_TAGTEAM_ORDER32_OLD`):
+  - `order_mark` marked entries 0-9 only (a party's rows). With 12 players a side lists 12+ entries, and FIGHTERS adds up to 3 a player, so entry 10+ never counted as fielded and could come in again. It now marks up to 31 (the bits of `g_order_used`), and `kOrderMax` is 32 (6 players a side x 5 = 30).
+  - The late-spawn loop now stops at the extras table's size (`g_extra[10]`, no bound before).
+  - New check `mp_order32` (Team 3 vs 3, FIGHTERS 5, 6 copies).
+  - o32 (first run) never reached the battle: with 6 players x 5 fighters nearly every fighter is taken and the picker walk stopped on greyed-out ones. New test-aid event `xpick 3|4|5 <char>` (claims a free fighter by id, refused when taken) and harness `--extra-ev` (tries the next free char). The order check uses it.
+  - o32c with ORDER32_OLD FAIL, the bug itself: entries 10 and 11 came in twice.
+  - o32b PASS (650 s): entries 11 and 12 of side 1 and entry 11 of side 0 came in once each, the same 12 entries on all 6 copies, NETSYNC 0.
+- 16 Dec, seats past 12 (`PSPRECOMP_TAGTEAM_SEATS16_OLD`, plan 4b):
+  - The Teams mode holds up to 16 seats: `ffa_seats_max()` 16, the roster's seat cap `R.n` 16, `lobby_fighters` up to the seat max, and the lobby size's +16 bit in byte 5 bit 6.
+  - CPU rows stay at 12 or fewer: their teams (beacon bytes 25-26) and the CPU plans hold 12. The ADD row hides at 12 CPU rows.
+  - Order lists hold 32 entries, so with 8 players a side and a high FIGHTERS limit the last picks are left out (8 x 4 = 32 fits; 8 x 5 = 40 does not).
+  - Harness: `mp_menus.py` names up to P (16 copies), remote UDP ports stride 64 per slot. New check `mp_room_16` (8 copies here + 8 on the desktop).
+  - r16a: copies G-P never picked (the picker's top row has six free fighters); the harness's `--main-rights` now takes `dd<n>` (two rows down). r16b PASS (522 s; 4 copies here + 12 on the desktop, `TT_ROOM16_REMOTE=12`): all 16 picked, the same 16 seats, six on the stage, NETSYNC 0. r16o with SEATS16_OLD FAIL: copies M-P (no seat past 12) never got a row to pick on, so the battle never started.
+

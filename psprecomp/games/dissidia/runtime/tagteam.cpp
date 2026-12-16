@@ -557,6 +557,7 @@ int save_look(int charId) {
 }
 bool ownteams_on();   // below (15 Dec, own teams)
 uint16_t g_lobby_cputeams2 = 0;   // 16 Dec (#232, Teams of up to 12 seats): the host's CPU rows 5-12 teams, 2 bits each (beacon bytes 25-26)
+bool seats16_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_SEATS16_OLD") != nullptr; return o; }   // (16 Dec, #232: the Teams mode holds up to 16 seats; =1: 12)
 bool teams12_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_TEAMS12_OLD") != nullptr; return o; }   // =1: the Teams mode holds six seats, as before
 // 16 Dec (menu redesign, user: "Add the players icon from their player card with their name"): this player's friend card icon (as spectate.cpp's own_card: the save block
 // *0x089D712C holds the card at +0x1FDD8 "FRNDCARD", +36 u16 the icon table index; the table *0x089D780C, 8-byte entries, +2 = N of user_iconNNN.gim). 0 = none.
@@ -3381,7 +3382,9 @@ int all_fighters(uint32_t out[6]); bool alive(uint32_t a);   // below
 // the match went on): a side put out by a forfeit stays out for this battle (nobody comes in, whatever the group / party data say afterwards). PSPRECOMP_TAGTEAM_FFOUT_OLD=1: old.
 bool g_ffout[2] = {false, false}; uint32_t g_ffout_gen = 0xFFFFFFFFu;
 bool ffout_side(int side) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFOUT_OLD") != nullptr; return !old && g_ffout_gen == g_battle_gen && side >= 0 && side < 2 && g_ffout[side]; }
-void order_mark(int side, int i) { order_reset(); if (side >= 0 && side < 2 && i >= 0 && i < 10) g_order_used[side] |= 1u << i; }
+// 16 Dec (#232): marks up to entry 31 (was 9: a party's rows; with 12 players a side lists 12+ entries and FIGHTERS adds up to 3 a player, so entries
+// 10+ were never marked fielded and could come in again). PSPRECOMP_TAGTEAM_ORDER32_OLD=1: entries 0-9 only.
+void order_mark(int side, int i) { static const bool o32 = std::getenv("PSPRECOMP_TAGTEAM_ORDER32_OLD") != nullptr; order_reset(); if (side >= 0 && side < 2 && i >= 0 && i < (o32 ? 10 : 32)) { g_order_used[side] |= 1u << i; if (i >= 10 && g_log) std::fprintf(stderr, "[ORDER32] side %d: entry %d marked fielded\n", side, i); } }
 // The next entry of the side's order list that comes in (user rule): the first one not fielded yet that is a CPU row or a player's who is
 // not driving a fighter standing on the stage; -1 = nobody (the side goes on with fewer, or is out).
 // 11 Dec (user, RP6 + Deck + Pixel online Free-for-all: "where did Warrior of Light come from? everyone should only have 2 fighters at most in FFA", the RP6 and the Pixel showed
@@ -6078,6 +6081,7 @@ void corepick_hook(uint8_t* rdram, recomp_context* ctx) {
 // The late spawns (the partners / call-ins queued in g_late_q): one fighter each, registrations kept until they are started.
 void spawn_late_queue() {
     for (const Late& l : g_late_q) {
+        if (g_nextra >= static_cast<int>(sizeof g_extra / sizeof g_extra[0])) { std::fprintf(stderr, "[TAGTEAM] late spawn of side %u dropped: the extras table is full (%d)\n", l.side, g_nextra); continue; }   // (16 Dec: bound; rotation with many seats)
         Extra& e = g_extra[g_nextra];
         { const int od = g_look_driver; g_look_driver = l.driver; e.actor = spawn_fighter(g_bs, l.side, l.foe, l.cpu_side, l.info_slot, l.slot_actor); g_look_driver = od; } e.side = l.side; e.foe = l.foe; e.slot_actor = l.slot_actor; e.started = false; e.callin = l.callin; e.charId = l.charId; e.replaced = false; e.driver = l.driver; e.pad = 0; e.camslot = -1; e.hp_carry = l.hp; e.brv_carry = l.brv; e.quiet = l.quiet;
         if (e.actor) { e.undo = g_last_undo; g_nextra++; if (g_pre_hold && !l.callin && !std::getenv("PSPRECOMP_BANTER_NOHIDE")) { wr(e.actor + 900u, rd(e.actor + 900u) | 0x1000u); g_hide_new[e.actor] = -1.f; } portrait_prepare(l.charId); }
@@ -8755,7 +8759,7 @@ void ffa_result_build() {
     // 2 Dec (ffa-nteams): rows of one team stand together (the team ranked by its best member), and share a place; the winner is the team model's. With every player his own team nothing changes.
     { std::vector<size_t> g; std::vector<int> seen; for (size_t i : ord) { const int t = rows[i].team; if (std::find(seen.begin(), seen.end(), t) != seen.end()) continue; seen.push_back(t); for (size_t j : ord) if (rows[j].team == t) g.push_back(j); } ord = g;
       int rank = 0; seen.clear(); for (size_t i : ord) { const int t = rows[i].team; if (std::find(seen.begin(), seen.end(), t) == seen.end()) { seen.push_back(t); rank++; } rows[i].place = rank; } }
-    R.n = static_cast<int>(std::min<size_t>(rows.size(), dissidia_tagteam_ownteams_on() ? (!teams12_old() ? 12 : 6) : 4));   // (16 Dec: the Teams mode, up to 12 seats; not by the lobby: a member's lobby is gone by the result, t12a showed 6 rows there and 12 on the host)   // (15 Dec, own teams: six rows in a Free-for-all of six)
+    R.n = static_cast<int>(std::min<size_t>(rows.size(), dissidia_tagteam_ownteams_on() ? (!teams12_old() ? (seats16_old() ? 12 : 16) : 6) : 4));   /* (16 Dec, SEATS16: up to 16 seats; _OLD = 12) */   // (16 Dec: the Teams mode, up to 12 seats; not by the lobby: a member's lobby is gone by the result, t12a showed 6 rows there and 12 on the host)   // (15 Dec, own teams: six rows in a Free-for-all of six)
     int wt = (byf && !(comms_battle() && team_model().custom)) || std::getenv("PSPRECOMP_TAGTEAM_TEAMS_OLD") ? -1 : g_ffa_win_team; { bool fw = false; for (const FfaResRow& q : rows) if (q.team == wt) fw = true; if (!fw) wt = -1; }   // (online: rows are told apart by position, the default teams: the first row wins as before)
     R.win_team = wt >= 0 && !rows.empty() ? wt : (R.n ? rows[ord[0]].team : -1);
     for (int i = 0; i < R.n; i++) { R.rows[i] = rows[ord[static_cast<size_t>(i)]]; if (R.rows[i].you) { R.you_won = R.rows[i].team == R.win_team && (wt >= 0 || R.rows[i].place == 1); R.you_fell = !R.rows[i].alive; } }
@@ -19336,13 +19340,13 @@ int dissidia_tagteam_ffa_human_chars(uint8_t out[2]) {
 void dissidia_tagteam_lobby_encode(uint8_t out[8]) {
     std::memset(out, 0, 8);
     if (!(g_me.host || g_room_host) || !g_lobby_init) return;
-    out[0] = 'L'; out[1] = static_cast<uint8_t>(g_lobby.mode | (g_lobby.size << 4)); out[2] = static_cast<uint8_t>((g_lobby.cpu_fill & 1) | ((g_lobby.fpp & 7) << 1) | (g_lobby.cpu_str << 4));
-    out[3] = g_lobby.stage; out[4] = static_cast<uint8_t>((g_lobby.rules & 7) | ((g_lobby.tagrule & 31) << 3)); out[5] = static_cast<uint8_t>((g_lobby.judge & 7) | (((g_lobby.tagrule >> 5) & 1) << 3) | ((g_lobby.preset & 3) << 4)); out[6] = static_cast<uint8_t>((g_lobby.exb & 1) | ((g_lobby.assist & 1) << 1) | ((g_lobby.noslow & 1) << 2) | ((g_lobby.go & 1) << 3) | ((g_lobby.busy & 1) << 4) | ((g_lobby.teamplay & 1) << 5) | ((g_lobby.stagecap & 3) << 6));
+    out[0] = 'L'; out[1] = static_cast<uint8_t>(g_lobby.mode | ((g_lobby.size & 15) << 4)); out[2] = static_cast<uint8_t>((g_lobby.cpu_fill & 1) | ((g_lobby.fpp & 7) << 1) | (g_lobby.cpu_str << 4));
+    out[3] = g_lobby.stage; out[4] = static_cast<uint8_t>((g_lobby.rules & 7) | ((g_lobby.tagrule & 31) << 3)); out[5] = static_cast<uint8_t>((g_lobby.judge & 7) | (((g_lobby.tagrule >> 5) & 1) << 3) | ((g_lobby.preset & 3) << 4) | (((g_lobby.size >> 4) & 1) << 6));   /* (16 Dec, SEATS16: byte 5 bit 6 = size + 16) */ out[6] = static_cast<uint8_t>((g_lobby.exb & 1) | ((g_lobby.assist & 1) << 1) | ((g_lobby.noslow & 1) << 2) | ((g_lobby.go & 1) << 3) | ((g_lobby.busy & 1) << 4) | ((g_lobby.teamplay & 1) << 5) | ((g_lobby.stagecap & 3) << 6));
     out[7] = g_lobby.teams;   // 3 Dec (lobby-rework): the online Free-for-all's team layout (tagteam_teams.h teams_pack; 0 = every seat his own team)
 }
 bool lobby_decode(const uint8_t* in, LobbyCfg& c) {
     if (in[0] != 'L') return false;
-    c.mode = in[1] & 15; c.size = in[1] >> 4; c.cpu_fill = in[2] & 1; c.fpp = (in[2] >> 1) & 7; c.cpu_str = std::clamp<uint8_t>(in[2] >> 4, 1, 9);
+    c.mode = in[1] & 15; c.size = static_cast<uint8_t>((in[1] >> 4) | (((in[5] >> 6) & 1) << 4)); c.cpu_fill = in[2] & 1; c.fpp = (in[2] >> 1) & 7; c.cpu_str = std::clamp<uint8_t>(in[2] >> 4, 1, 9);
     c.stage = std::min<uint8_t>(in[3], 34); c.rules = std::min<uint8_t>(in[4] & 7, 5); c.judge = std::min<uint8_t>(in[5] & 7, 4); c.tagrule = static_cast<uint8_t>((in[4] >> 3) | (((in[5] >> 3) & 1) << 5)); c.preset = (in[5] >> 4) & 3; c.exb = in[6] & 1; c.assist = (in[6] >> 1) & 1; c.noslow = (in[6] >> 2) & 1; c.go = (in[6] >> 3) & 1; c.busy = (in[6] >> 4) & 1; c.teamplay = (in[6] >> 5) & 1; c.stagecap = (in[6] >> 6) & 3; c.teams = in[7];
     // (1 vs 1 Duel is back: user 22 Nov "add duel back in for now")
     return c.mode <= 4;

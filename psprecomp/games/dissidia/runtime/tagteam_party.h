@@ -15,7 +15,7 @@ struct TagEntry {
     int8_t row = -1;  // 9 Dec: the column row / record index this entry came from (the in-battle record match), -1 = unknown
 };
 
-constexpr int kOrderMax = 24;   // 16 Dec (#232 FIGHTERS): the most entries of an order list (was 10: a party's five rows; now up to five fighters per player)
+constexpr int kOrderMax = 32;   // (16 Dec: 32 = the bits of g_order_used; 6 players a side x FIGHTERS 5 = 30) 16 Dec (#232 FIGHTERS): the most entries of an order list (was 10: a party's five rows; now up to five fighters per player)
 
 // Party 0 = A, 1 = B (in a battle the party = the battle side). In a battle: the record's order; in the menus: the players' rows,
 // players sorted by (party, own character). Returns the number of entries written (up to `max`).

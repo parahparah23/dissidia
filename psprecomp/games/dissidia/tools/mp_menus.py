@@ -34,7 +34,7 @@ def main(argv):
     ap.add_argument('--on-stage', type=int, default=0, choices=[0, 3, 4], help='Teams mode: the Battle Lobby\'s ON STAGE (fighters at once; the other seats wait)')
     ap.add_argument('--fight', action='store_true', help='in battle every copy attacks (forward + Square) until its result is in')
     ap.add_argument('--round-secs', type=int, default=420, help='--rematch: how long a round may take to come back to the players screen')
-    ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-12; past 10 the extra members join the room as overflow members, #232)')
+    ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-16; past 10 the extra members join the room as overflow members, #232)')
     ap.add_argument('--remote', type=int, default=0, help='16 Dec (#232, 10+ humans): the LAST N copies run on the desktop (xdev_test.XCopy, ssh); every copy then goes through a local relay (internet mode)')
     ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
     ap.add_argument('--my-team', default='', help='--mode teams: each copy picks its team on the players screen, "A:0,B:1" (TEAM field: Left from MAIN, Cross = next team; 15 Dec)')
@@ -49,6 +49,7 @@ def main(argv):
     ap.add_argument('--tag-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the TAG-IN (given: no Down Down first; default: Down Down + the copy index)')
     ap.add_argument('--pick-order', default='', help='free-for-all: comma list of copy indexes, the order the copies pick in (2,0,1: C first; default 0,1,2..)')
     ap.add_argument('--tag-copies', default='', help='free-for-all, with --tag: comma list of the copy indexes that pick a tag-in (default: every copy; 14 Dec #231: "1,2" = the host has none, a gap below the party mate\'s planned tag-in row)')
+    ap.add_argument('--extra-ev', action='store_true', help='with --extra: claim picks 3.. by char id over the event socket (event xpick, the next free char), no picker walk (16 Dec: with a high FIGHTERS limit most fighters are taken)')
     ap.add_argument('--same-extra', action='store_true', help='with --extra: every copy picks the SAME extra fighters, all copies at once (16 Dec: the pick race of picks 3-5)')
     ap.add_argument('--concurrent', action='store_true', help='free-for-all: every copy picks at the same time (the race of two players of one party column on the next free row)')
     ap.add_argument('--probe-job', action='store_true', help='debug: team flow, at the setup screen B presses R (Job Settings), FIRSTCALL phases / ROWDUMP show the job screen')
@@ -69,9 +70,9 @@ def main(argv):
     if a.menus:
         m.FAST = False
     udp = 49600 + 64 * a.slot
-    names = 'ABCDEFGHIJKL'[:max(2, a.n)]
+    names = 'ABCDEFGHIJKLMNOP'[:max(2, a.n)]   # (16 Dec, SEATS16: up to 16)
     # (copies past the 8th: debug / UDP ports outside the slot's own range, which holds 8)
-    ports = [udp + 8 * k if k < 8 else 56000 + 32 * a.slot + 8 * (k - 8) for k in range(len(names))]
+    ports = [udp + 8 * k if k < 8 else 56000 + 64 * a.slot + 8 * (k - 8) for k in range(len(names))]
     nloc = len(names) - max(0, min(a.remote, len(names) - 1))
     relay = None
     if nloc < len(names):   # (16 Dec, #232: copies on the desktop; one relay room for all, as xdev_test --all)
@@ -318,12 +319,12 @@ def ffa_flow(a, cs, S, out):
     def own(c): return f.count(c, r"is this player's own") + (f.count(c, r"my (MAIN|TAG-IN) pick: char [1-9]") if f.has(c, r"this copy is an overflow member") else 0)   # (16 Dec: an overflow member's pick is in its beacon only: the party columns hold five rows)
     def pick_main(i, c):
         spec = a.main_rights.split(',')[i] if a.main_rights else ''
-        dn = spec.startswith('d')   # (16 Dec, 12 copies: "d3" = Down, then 3 Rights: the picker's top row does not wrap, its right end was a taken fighter)
+        dn = len(spec) - len(spec.lstrip('d'))   # (16 Dec, 12 copies: "d3" = Down, then 3 Rights: the picker's top row does not wrap, its right end was a taken fighter; "dd3" = two Downs)
         ri = int(spec.lstrip('d') or 0) if a.main_rights else 0 if a.same_main else i
         for attempt in range(5):
             n0 = own(c)
             S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
-            if dn: S.press(c, 'down', gap=0.4)
+            if dn: S.press(c, *(['down'] * dn), gap=0.4)
             if ri: S.press(c, *(['right'] * ri), gap=0.4)
             S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
             try:
@@ -383,6 +384,17 @@ def ffa_flow(a, cs, S, out):
                 return (True, fh.read(int(h[3:])).decode(errors='replace')) if h.startswith('OK ') else (False, h[4:])
         names = ['3RD', '4TH', '5TH']
         def extras(i, c):
+            if a.extra_ev:
+                for xk in range(a.extra):
+                    ok_ = False
+                    for t in range(40):
+                        ch = 2 + (5 * i + 3 * xk + t) % 30
+                        try: r_ = ev1(c, 'xpick %d %d' % (3 + xk, ch))
+                        except OSError as e: r_ = (False, str(e))
+                        if r_[0]: ok_ = True; f.log('%s: event xpick %d char %d -> %s' % (c.side, 3 + xk, ch, r_)); break
+                    if not ok_: raise RuntimeError('copy %s: no free fighter for pick %d (%s)' % (c.side, 3 + xk, r_))
+                    time.sleep(1.5)
+                return
             for xk in range(a.extra):
                 for attempt in range(5):
                     n0 = f.count(c, r'\[FIGHTERS\] my %s pick: char [1-9]' % names[xk])
