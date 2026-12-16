@@ -949,10 +949,10 @@ GLuint ge_texture_bind(
     psp_texpack_take_pending();
     std::vector<uint8_t> pack_astc;    // an .astc replacement kept as GPU blocks (issue #145): its file
     if (pack_on && !replaced) {
-        // Blocks unless the binder needs the pixels: textures the game module redraws (button symbols) and watched ones.
-        const PspTexEditKeyedFn ekeyed = psp_texpack_editor_keyed();
+        // Blocks unless the binder needs the pixels (watched textures). A button-symbol redraw starts from the game's own pixels and
+        // drops the blocks below; the editor's size test alone would keep every texture of a prompt sheet's size (128x128, 64x64 ...) on the CPU.
         PspTexWant want;
-        want.blocks_ok = astc_gpu() && !(ekeyed && psp_texpack_editor() && ekeyed(width, height)) && !psp_texpack_is_watched(tid);
+        want.blocks_ok = astc_gpu() && !psp_texpack_is_watched(tid);
         want.orig_w = width; want.orig_h = height; want.mips_always = aniso_applied() > 1.f;
         PspTexReplacement rep;
         replaced = psp_texpack_load_replacement_ex(tid, want, rep);
@@ -1061,7 +1061,7 @@ GLuint ge_texture_bind(
             const std::string pkey = psp_texpack_ppsspp_key(ppsspp_tex());
             std::vector<uint8_t> ed;
             int ew = 0, eh = 0;
-            if (edit(pkey, rgba.data(), width, height, ed, ew, eh)) { pack_px.swap(ed); pack_w = ew; pack_h = eh; edited = true; }
+            if (edit(pkey, rgba.data(), width, height, ed, ew, eh)) { pack_px.swap(ed); pack_w = ew; pack_h = eh; edited = true; pack_astc.clear(); }
         }
         if (!edited) rgba.clear();
     }
