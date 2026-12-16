@@ -963,7 +963,9 @@ def check_mp_own_records(a, out):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_TEST_OWNREC=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra))
+    # (16 Dec: with the own setup exchange (phase 1, the default) retail's PTP transfer is skipped and the blocks are dropped when it ends, so the compare
+    # saw 0 blocks: the measure needs retail's transfer, OWNSESSION_OLD)
+    env = ' '.join(['PSPRECOMP_TEST_OWNREC=1', 'PSPRECOMP_TAGTEAM_OWNSESSION_OLD=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
            '--secs', '15', '--slot', str(lock[0]), '--out', out, '--env', env]
     r = subprocess.run(cmd, capture_output=True, text=True)
