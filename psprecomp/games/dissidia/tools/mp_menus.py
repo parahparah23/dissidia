@@ -49,6 +49,7 @@ def main(argv):
     ap.add_argument('--tag-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the TAG-IN (given: no Down Down first; default: Down Down + the copy index)')
     ap.add_argument('--pick-order', default='', help='free-for-all: comma list of copy indexes, the order the copies pick in (2,0,1: C first; default 0,1,2..)')
     ap.add_argument('--tag-copies', default='', help='free-for-all, with --tag: comma list of the copy indexes that pick a tag-in (default: every copy; 14 Dec #231: "1,2" = the host has none, a gap below the party mate\'s planned tag-in row)')
+    ap.add_argument('--same-extra', action='store_true', help='with --extra: every copy picks the SAME extra fighters, all copies at once (16 Dec: the pick race of picks 3-5)')
     ap.add_argument('--concurrent', action='store_true', help='free-for-all: every copy picks at the same time (the race of two players of one party column on the next free row)')
     ap.add_argument('--probe-job', action='store_true', help='debug: team flow, at the setup screen B presses R (Job Settings), FIRSTCALL phases / ROWDUMP show the job screen')
     ap.add_argument('--job-adv', action='store_true', help='with --job: the first copy first tries an advanced job in the job drawer (refused), Circle, then its pick (16 Dec)')
@@ -381,7 +382,7 @@ def ffa_flow(a, cs, S, out):
                 so.sendall(('G tt.%s\n' % cmd).encode()); fh = so.makefile('rb'); h = fh.readline().decode(errors='replace').strip()
                 return (True, fh.read(int(h[3:])).decode(errors='replace')) if h.startswith('OK ') else (False, h[4:])
         names = ['3RD', '4TH', '5TH']
-        for i, c in enumerate(cs):
+        def extras(i, c):
             for xk in range(a.extra):
                 for attempt in range(5):
                     n0 = f.count(c, r'\[FIGHTERS\] my %s pick: char [1-9]' % names[xk])
@@ -389,19 +390,31 @@ def ffa_flow(a, cs, S, out):
                     except OSError as e: r_ = (False, str(e))
                     f.log('%s: event pick %d -> %s' % (c.side, 3 + xk, r_))
                     time.sleep((2.5 + 2 * attempt) * m.SCALE)
-                    S.press(c, *(['down'] * (2 + xk) + ['right'] * i), gap=0.4)
-                    for step in range(10):   # (a greyed-out fighter refuses Cross and the picker stays open: one Right and again)
+                    S.press(c, *(['down'] * (2 + xk) + ['right'] * (0 if a.same_extra else i)), gap=0.4)
+                    for step in range(1 if a.same_extra else 10):   # (a greyed-out fighter refuses Cross and the picker stays open: one Right and again)
                         S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5); time.sleep(1.0)
-                        if f.count(c, r'\[FIGHTERS\] my %s pick: char [1-9]' % names[xk]) > n0: break
+                        if f.count(c, r'\[FIGHTERS\] my %s pick: char [1-9]' % names[xk]) > n0 or (a.same_extra and f.has(c, r'\[PICKRACE\].*my %s pick goes back' % names[xk])): break
                         S.press(c, 'right', gap=0.4)
                     try:
-                        m.wait(lambda c=c, n0=n0, xk=xk: f.count(c, r'\[FIGHTERS\] my %s pick: char [1-9]' % names[xk]) > n0, 10 + 8 * attempt, '%s pick %s' % (names[xk], c.side))
+                        m.wait(lambda c=c, n0=n0, xk=xk: f.count(c, r'\[FIGHTERS\] my %s pick: char [1-9]' % names[xk]) > n0 or (a.same_extra and f.has(c, r'\[PICKRACE\]')), 10 + 8 * attempt, '%s pick %s' % (names[xk], c.side))
                         break
                     except RuntimeError:
                         m.shot(c, out, 'xfail_%d' % xk)
                 else:
                     raise RuntimeError('copy %s never registered its %s pick' % (c.side, names[xk]))
                 time.sleep(1.0)
+        if a.same_extra:   # all copies at once (threads), the race of one fighter
+            import threading
+            xerrs = []
+            def run_x(i, c):
+                try: extras(i, c)
+                except Exception as e: xerrs.append((c.side, e))
+            ths = [threading.Thread(target=run_x, args=(i, c)) for i, c in enumerate(cs)]
+            for t in ths: t.start()
+            for t in ths: t.join()
+            if xerrs: raise RuntimeError('same-extra picks failed: %r' % (xerrs,))
+        else:
+            for i, c in enumerate(cs): extras(i, c)
         if a.job:   # (the job of each extra pick: copy k, pick 3 + x: job k + 5 + x)
             for i, c in enumerate(cs):
                 for xk in range(a.extra): f.log('%s: event job %d -> %s' % (c.side, 3 + xk, ev1(c, 'job %d %d' % (3 + xk, i + 5 + xk))))

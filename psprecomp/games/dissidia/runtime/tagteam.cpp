@@ -667,6 +667,7 @@ bool g_duel = false;   // the battle lobby's 1 vs 1 Duel: one character each, th
 bool g_ffa_auto = false;   // the battle lobby's Free-for-all: online, the host sets g_ffa from the players in the room at the battle setup (one fighter each)
 bool comms_battle();
 int three_now();   // 3 v 3 (below)
+bool stage6_old() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_STAGE6_OLD") != nullptr; return v; }   // (16 Dec, #232: 6+ humans, ON STAGE every seat = six on the stage; _OLD = four)
 bool duel_now();   // 1 vs 1 Duel (below)
 bool tagduel_now();   // Tag Duel (below)
 bool tag_live();   // the tag KO flow runs (extras on the stage, or a Tag Duel)
@@ -2176,6 +2177,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
                 const int n = static_cast<int>(g_snap.size());
                 g_ffa = g_shared_fill ? (dissidia_tagteam_lobby_size() == 3 ? 3 : 4) : ((n == 3) ? 3 : 4);
                 if (g_shared_fill && dissidia_tagteam_lobby_size() > 4 && ownteams_on()) { g_ffa = 6; g_three = 1; }
+                if (!g_shared_fill && n >= 6 && ownteams_on() && !stage6_old()) { g_ffa = 6; g_three = 1; std::fprintf(stderr, "[ROTATE] host: %d players, six seats on the stage (ON STAGE decides below)\n", n); }   // (16 Dec, #232: six or more humans fill six seats, not four; the rest wait for a turn)
                 if (const int lc = dissidia_tagteam_lobby_stagecap(); lc && ownteams_on() && !std::getenv("PSPRECOMP_TAGTEAM_ROTATE_OLD") && lc < g_ffa) { g_ffa = lc; g_three = 0; std::fprintf(stderr, "[ROTATE] host: %d fighters on the stage (the lobby's ON STAGE)\n", lc); }
                 if (const char* cap = std::getenv("PSPRECOMP_TAGTEAM_TEST_STAGECAP"); cap && dissidia_tagteam_lobby_teamplay()) { const int c = std::atoi(cap); if (c == 3 || c == 4 || c == 6) { g_ffa = c; g_three = c == 6 ? 1 : 0; std::fprintf(stderr, "[ROTATE] host: %d fighters on the stage (test aid)\n", c); } }   // (15 Dec, phase 3: the host's on-stage cap; seats beyond it wait)   // 15 Dec (#232 phase 2): six teams = a Free-for-all of six (the 3 v 3 spawn, the team model decides)   // 6 Dec: with CPU fill the host's team count (3 or 4) decides   // (two players: no player left for the extras, so none is added: a duel; CPU fill: CPUs up to four)
                 std::fprintf(stderr, "[FFA] %d player(s) in the room: free-for-all of up to %d, one fighter per player%s\n", n, g_ffa, g_shared_fill ? ", CPUs fill the rest" : "");
@@ -17105,7 +17107,7 @@ namespace { void plan_late(uint8_t* rdram, recomp_context* ctx) {
                     if (g_log) std::fprintf(stderr, "[TAGTEAM] team %d extra: not in a free-for-all of %d, dropped\n", team, ffa_now());
                     continue;
                 }
-                if (l.side < 2 && !l.callin && ++per_side_seen[l.side] >= 2 && (comms_battle() ? (fighters_per_side(static_cast<int>(l.side)) < 3 || (rotate_on() && ffa_now() < 6)) : !three_now())) {   // (15 Dec, rotation: a stage of 3-4 has one extra a side; the other seats wait)
+                if (l.side < 2 && !l.callin && ++per_side_seen[l.side] >= 2 && (comms_battle() ? ((rotate_on() && !stage6_old()) ? ffa_now() < 6 : (fighters_per_side(static_cast<int>(l.side)) < 3 || (rotate_on() && ffa_now() < 6))) : !three_now())) {   // (15 Dec, rotation: a stage of 3-4 has one extra a side; the other seats wait)
                     if (g_log) std::fprintf(stderr, "[TAGTEAM] side %u: a second partner was queued, but the side fields fewer than three: dropped\n", l.side);
                     continue;
                 }
@@ -19684,14 +19686,17 @@ void dissidia_tagteam_ffa_pick_x(int k, int ch) {
 // Returns the fighter this copy gave up (0 = none).
 int dissidia_tagteam_ffa_pick_conflicts() {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_PICKRACE_OLD") != nullptr;
-    if (old || !ffaroster_on() || g_me.rid >= 16 || (!g_me.pick_main && !g_me.pick_tag)) return 0;
-    for (int f = 0; f < 2; f++) {
-        const uint8_t mine = f ? g_me.pick_tag : g_me.pick_main; if (!mine) continue;
+    static const bool xold = std::getenv("PSPRECOMP_TAGTEAM_XRACE_OLD") != nullptr;   // (16 Dec, FIGHTERS: picks 3-5 race too; _OLD = main and tag-in only)
+    if (old || !ffaroster_on() || g_me.rid >= 16 || (!g_me.pick_main && !g_me.pick_tag && (xold || (!g_me.xp[0] && !g_me.xp[1] && !g_me.xp[2])))) return 0;
+    static const char* nm[5] = {"MAIN", "TAG-IN", "3RD", "4TH", "5TH"};
+    for (int f = 0; f < (xold ? 2 : 5); f++) {
+        const uint8_t mine = f == 0 ? g_me.pick_main : f == 1 ? g_me.pick_tag : g_me.xp[f - 2]; if (!mine) continue;
         for (const NetPlayer& p : group_players()) {
             if (p.local || p.rid >= 16 || p.rid >= g_me.rid) continue;
-            if (p.pick_main != mine && !(p.pick_main && p.pick_tag == mine)) continue;
-            std::fprintf(stderr, "[PICKRACE] member %u also picked char %d (%s): the lower member id keeps it, my %s pick goes back\n", p.rid, mine, char_label(mine, true).c_str(), f ? "TAG-IN" : "MAIN");
-            dissidia_tagteam_ffa_pick(f != 0, -1);
+            const bool hit = p.pick_main == mine || (p.pick_main && p.pick_tag == mine) || (!xold && p.pick_main && (p.xp[0] == mine || p.xp[1] == mine || p.xp[2] == mine));
+            if (!hit) continue;
+            std::fprintf(stderr, "[PICKRACE] member %u also picked char %d (%s): the lower member id keeps it, my %s pick goes back\n", p.rid, mine, char_label(mine, true).c_str(), nm[f]);
+            if (f < 2) dissidia_tagteam_ffa_pick(f != 0, -1); else dissidia_tagteam_ffa_pick_x(f - 2, -1);
             char b[96]; std::snprintf(b, sizeof b, "%s was taken by another player at the same moment. Pick again.", char_label(mine, true).c_str());
             ge_draw_toast(b, 3500);
             return mine;
