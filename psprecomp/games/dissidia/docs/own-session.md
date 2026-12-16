@@ -454,3 +454,31 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   `mp_teams12` (3 humans + 9 CPUs, two teams of six, rematch): t12c PASS. t12o (opt-out) FAIL. t12b failed only on NETSYNC: one copy split in
   the rematch at frame 2492, on a CPU that rotated into a player's slot, seen from the copy on the other team. Logged as intermittent in
   docs/testing.md.
+- 16 Dec, menu redesign (user's pick: mock-up B + J2), the CPU line-up, the harness events. Retail look: the menus now use a shared retail Group Battle
+  look (tagteam_menu.cpp la_* helpers): the wing / crest art from menu_pk_network, chamfered plates with a light sweep, a serif title that slides in,
+  a gliding hand. Opt-out `PSPRECOMP_TAGTEAM_MENULOOK_OLD`. The parts:
+  - Job drawer (J2, `PSPRECOMP_TAGTEAM_JOBMENU_OLD`): Cross on a JOB field slides in a drawer listing the 16 jobs; a single-player CPU also gets
+    Random. The advanced jobs are greyed with their combination; Cross on one shakes the drawer and refuses it. A tooltip shows the job's power.
+    Applied to the online players screen and the single-player FFA screen. CPU jobs are drawn from the basic jobs only.
+  - CPU line-up (`PSPRECOMP_TAGTEAM_CPUPLAN_OLD`; user: "The random CPUs should use the games rng, it was not random before"): the host draws a
+    seed with the game's rand() each round. Beacon bytes: 30-33 (the CPU jobs) + byte 21 (free under FFAROSTER). Every copy shuffles the free
+    characters with it. The players screen shows each CPU row's fighter and tag-in. In battle, fill_pick (k-th fill), rot_seat_char (seat -
+    humans), the CPU tag-ins and the VS page's tag-in plan take the line-up. Offline, fill_pick draws from rand().
+  - Roster B (`PSPRECOMP_TAGTEAM_ROSTERB_OLD`): rows grouped by team under a team ribbon, with a divider between teams; a row slides to its new
+    place when its team changes. Friend card icons (beacon bytes 22-23) and fighter face strips; a breathing glow on the rows this copy may edit
+    (the host's also on the CPU rows). No description box. The TEAM pill is at the right of the row (Right from the tag-in JOB).
+  - Harness events (user: "event based actions so harnesses don't have to menu walk"): runtime `G <text>` debug socket command plus the game
+    handler `tt.<action>`; see docs/testing.md "Players screen actions by event". mp_menus uses them (`MP_EVENTS_OLD=1`: presses). First run
+    cp1 (presses) failed: in the Teams mode "Left x4, Right" lands on MAIN, so the job presses opened Player Select. The events avoid that.
+    New check `mp_cpu_lineup`.
+  Runs. cl1-cl4 failed and were fixed on the way:
+  - cl1: the harness counted rows from the cursor log line; it now asks `tt.state`.
+  - cl2: the fill order is not the seat order. A CPU now sits on the seat of its line-up row (ffa_seat_of).
+  - cl3/cl4/cp2: members built another seed. Three causes, each fixed:
+    - party leaders also carry the host bit; `cpu_plan_host` prefers the room host, i.e. the copy that sends a seed;
+    - the host's roster record replaced the snapshot without the seed; roster_adopt now keeps the seed;
+    - the battle beacon has no byte 21; every copy now keeps the seed it saw on the players screen (`g_plan_seen`).
+  - cl5: no new draw for the rematch; the redraw now also runs back on the setup screen.
+
+  cl6: PASS (22/22). Same line-up on every copy; the battle line-up and seats 3-5 match the screen; round 2 drew another line-up;
+  NETSYNC 0. test_debug_socket passes (73 tests, incl. G).

@@ -37,6 +37,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Host's tag-in rules (Teams: the KO-only rule reaches every copy through the host's roster, a menu tag is refused for it, the four rule rows in the host's lobby, no desync) | `tagteam_test.py --only mp_tag_rules` (in `--baseline`; `--env PSPRECOMP_TAGTEAM_TAGRULEROWS_OLD=1` fails the rows line; `--env PSPRECOMP_TAGTEAM_TAGRULESYNC_OLD=1` fails B / C and NETSYNC) |
 | Tag-in TAG TIMING "Neutral only" (a tag-in asked while the fighter is busy waits, then after 4 s is refused with a toast; nobody tags in; no desync; test aid `PSPRECOMP_TAGTEAM_TEST_NOTNEUTRAL=N`) | `tagteam_test.py --only mp_tag_neutral` (in `--baseline`; `--env PSPRECOMP_TAGTEAM_TAGMENU_NEUTRAL_OLD=1` fails it) |
 | Tag-in menu: a CPU seat takes a player's extra (the extra's stream stops, the AI drives the rebuilt body, it fights the other team; same lines on every copy, NETSYNC 0) | `tagteam_test.py --only mp_tag_cpu_extra` (in `--baseline`; `--env PSPRECOMP_TAGTEAM_TAGMENU_CPUXTRA_OLD=1` fails it) |
+| The CPU line-up, the job drawer, roster B (16 Dec): 3 humans (A B A) + 3 CPU rows (B A B), jobs through the drawer (the host's Knight refused), low HP, one rematch. The host draws the line-up with the game's rand() each round; every copy's players screen shows the same CPU fighters / tag-ins; CPU seats 3-5 bring them in battle; round 2 has another line-up; rows slide on a team change; NETSYNC 0 | `tagteam_test.py --only mp_cpu_lineup` (in `--baseline`; ~10 min; `--env PSPRECOMP_TAGTEAM_CPUPLAN_OLD=1`, `PSPRECOMP_TAGTEAM_JOBMENU_OLD=1` or `PSPRECOMP_TAGTEAM_ROSTERB_OLD=1` fails it) |
 | Teams of up to 12 seats (3 humans + 9 CPU rows, two teams of six): the 12-seat layout the same on every copy, the lobby panel line, waiting seats 7+ come in by rotation, more than 6 result rows in pages of six (page 1 of 2), the host's players screen scrolls to rows 7-12, NETSYNC 0 | `tagteam_test.py --only mp_teams12` (in `--baseline`; ~16 min; `--env PSPRECOMP_TAGTEAM_TEAMS12_OLD=1` fails it). Intermittent: t12b (16 Dec) split one copy in the rematch at frame 2492 (fighter0.block300 + extras, the copy on the other team of a CPU that rotated into a player's slot); the rerun passed. Rerun alone before blaming a change |
 | Tag-in menu with players only (4 humans with tag-ins, stage of 3: a player's extra tags his own fighter in, a waiting player tags in for a team mate) | `tagteam_test.py --only mp_tag_menu_players` (in `--baseline`; `--env PSPRECOMP_TAGTEAM_TAGMENU_EXTRA_OLD=1` or `TAGMENU_WAIT_OLD=1` fails it: menu tags play the entrance, so a second tag on the same frame must wait) |
 | Story 000 overworld camera: no battle free hold on the field (the camera came off the walker) and the right stick turns the camera there | `tagteam_test.py --only sp_field_camera` (in `--baseline`; `tools/field_cam_test.py`: menus to the 000 overworld from the work save, stick walks with `PSPRECOMP_CAMF_LOG`; `--env PSPRECOMP_CAM_HOLD_FIELD_OLD=1` or `PSPRECOMP_CAM_STICK_FIELD_OLD=1` makes it fail) | ~2 min |
@@ -581,6 +582,29 @@ the remote game's env; fallback `--menu-walk` on both, `--direct` / `BT_BOOT=rep
   screens' own presses, Square / Select on the setup screen), `run.sh --quick-battle` / `quick_battle.py` (a user feature that lands in
   Player Select, not a test start).
 - `squall_revolver_drive.txt` is a stick recording played in a fight, not a way to reach one.
+
+## Players screen actions by event (`G tt.<action>`, 16 Dec)
+
+The online players screen (Free-for-all / Teams) takes its actions over the debug socket, so a harness does not walk the menus with button presses
+(user, 16 Dec: "Add event based actions so harnesses don't have to menu walk with button inputs"). The runtime's `G <text>` command hands the text to the
+game's handler (`psp_debug_socket_set_game_handler`, game code in `tagteam_menu.cpp`); the players screen runs the action on its next tick, as the press
+it stands for, so the same code runs as for a player, and the socket replies `OK <len>` + text or `ERR <reason>`:
+
+| Action | What it does |
+|---|---|
+| `tt.state` | JSON: screen up, host, rows (kind, local, main, tag, job, job_tag, team, ready), cursor, field, job drawer open (`{"screen":false}` when the screen is not up) |
+| `tt.pick main` / `tt.pick tag` | opens the game's Player Select for the own MAIN / TAG-IN (the character grid itself is still pressed) |
+| `tt.job main <0-15>` / `tt.job tag <0-15>` | sets the job through the job drawer; an advanced job (10-15) is refused: `ERR advanced_job:_combine_...` |
+| `tt.team <0-5>` | the own team (Teams mode) |
+| `tt.cpu_team <k> <0-3>` | CPU row k's team (host) |
+| `tt.strength <1-9>` | the CPU strength (host) |
+| `tt.add_cpu` / `tt.remove_cpu` | a CPU row more / less (host) |
+| `tt.ready` | READY on / off (member) |
+| `tt.done` | DONE (host; the Battle Lobby opens when everybody is ready) |
+
+`mp_menus.py` uses them for jobs, teams, CPU rows, READY and DONE (helper `ev(c, cmd)`, retried while the screen is not up); `MP_EVENTS_OLD=1` goes back to
+the press walk. From a shell: `printf 'G tt.state\n' | nc -q1 127.0.0.1 <debug port>`. `PSPRECOMP_TAGTEAM_EVENTS_OFF=1`: the game registers no handler.
+Every action logs `[EVENT] tt.<action> -> OK|ERR <reply>`.
 
 ## Skipping the menu walk (`--direct`, the default)
 

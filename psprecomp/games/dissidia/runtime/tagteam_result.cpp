@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -250,6 +251,28 @@ void make_cues(const FfaResult& R) {
     if (R.you_won) g.cues.push_back({banner_t(n), 400005u});   // (retail's jingle of a win; a defeat has the defeat music only)
 }
 }  // namespace
+
+// 16 Dec (menu redesign, user: "follow the retail design language"): the retail Group Battle menu art for the online menus (tagteam_menu.cpp):
+// 0 the silver wing watermark, 1 the dark crest, 2 the party setting parts (glove, gem, hexagon plate), 3 the framed emblem panel.
+const dissidia::GimImage* dissidia_menu_art(int which) {
+    static Img im[4];
+    static const char* const pk[4] = {"menu/menu_pk_network_gim_0.bin", "menu/menu_pk_network_gim_0.bin", "menu/menu_pk_party_setting_gim_0.bin", "menu/menu_pk_party_setting_gim_0.bin"};
+    static const int en[4] = {3, 2, 5, 10};
+    if (which < 0 || which > 3) return nullptr;
+    return load_img(im[which], pk[which], en[which]);
+}
+// 16 Dec (menu redesign, user: "Add the players icon from their player card with their name"): a friend card's player icon, menu/jp/collection/user_icon/user_iconNNN.gim (64 x 64)
+const dissidia::GimImage* dissidia_user_icon(int n) {
+    static std::map<int, Img> cache;
+    if (n < 1 || n > 999) return nullptr;
+    Img& im = cache[n];
+    if (!im.tried) {
+        im.tried = true; std::vector<uint8_t> b; char path[64]; std::snprintf(path, sizeof path, "menu/jp/collection/user_icon/user_icon%03d.gim", n);
+        if (dissidia::read_asset(psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA"), dissidia_mods_dir(), path, &b) && !b.empty()) { std::string err; if (!dissidia::gim_decode(b.data(), b.size(), 0, &im.g, &err)) std::fprintf(stderr, "[MENULOOK] %s: %s\n", path, err.c_str()); }
+        else std::fprintf(stderr, "[MENULOOK] %s: not read\n", path);
+    }
+    return im.g.w > 0 ? &im.g : nullptr;
+}
 
 bool dissidia_tagteam_result_active() { return g.stage != 0; }
 bool dissidia_tagteam_result_mute_scene(uint32_t ra) { return g.stage != 0 && ra >= 0x08B543D0u && ra < 0x08B57700u; }

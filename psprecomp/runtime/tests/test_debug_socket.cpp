@@ -221,6 +221,22 @@ static void test_fast_forward(uint8_t* rdram) {
     ASSERT_STR_EQ(r.header, "OK 0\n", "F still reaches the function-count dump");
 }
 
+static bool test_game_handler(const char* cmd, std::string* reply) {
+    if (std::strcmp(cmd, "ping") == 0) { *reply = "pong"; return true; }
+    *reply = "no such action"; return false;
+}
+static void test_game_events(uint8_t* rdram) {   // 16 Dec: G <text> goes to the game's handler
+    PspDebugReply r = psp_debug_handle_line("G ping", rdram, TEST_RDRAM_SIZE);
+    ASSERT_STR_EQ(r.header, "ERR no-game-handler\n", "G without a handler");
+    psp_debug_socket_set_game_handler(test_game_handler);
+    r = psp_debug_handle_line("G ping", rdram, TEST_RDRAM_SIZE);
+    ASSERT_STR_EQ(r.header, "OK 4\n", "G ping replies OK 4");
+    ASSERT_TRUE(std::string(r.payload.begin(), r.payload.end()) == "pong", "G ping payload");
+    r = psp_debug_handle_line("G  other", rdram, TEST_RDRAM_SIZE);
+    ASSERT_STR_EQ(r.header, "ERR no_such_action\n", "G failure is an ERR, spaces folded");
+    psp_debug_socket_set_game_handler(nullptr);
+}
+
 static void test_screenshot_hooks(uint8_t* rdram) {
     PspDebugReply r;
 
@@ -424,6 +440,7 @@ int main() {
     test_write_read_roundtrip(rdram.data());
     test_buttons(rdram.data());
     test_fast_forward(rdram.data());
+    test_game_events(rdram.data());
     test_screenshot_hooks(rdram.data());
     test_info_json(rdram.data());
     test_concurrent_clients(rdram.data());

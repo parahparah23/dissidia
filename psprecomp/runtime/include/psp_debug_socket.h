@@ -21,6 +21,7 @@
 ///     B   <hexmask> <decms>   -- inject button mask for <ms> milliseconds
 ///     LOGLS                   -- list the game folder's log files (JSON); LOGGET / LOGGZ <name> <offset> <len>
 ///                                read a slice raw / gzipped (see the log pull block in psp_debug_socket.cpp)
+///     G   <text>              -- a game event action (psp_debug_socket_set_game_handler)
 ///     S   <path>              -- screenshot: render thread writes a TGA to
 ///                                <path>; OK once written, ERR on timeout
 ///
@@ -59,6 +60,11 @@ struct PspDebugHooks {
     /// Whole-window capture (V command), drawable size.
     bool (*capture_window)(const char* path, int timeout_ms) = nullptr;
 };
+
+/// 16 Dec: a game's own event actions (G <text>): the game registers one handler; it returns true and a reply payload (OK), or false and a reason (ERR).
+/// Lets test harnesses drive the game's menus by action ("set my team", "ready") instead of walking them with button presses. Unset: ERR no-game-handler.
+using PspDebugGameHandler = bool (*)(const char* cmd, std::string* reply);
+void psp_debug_socket_set_game_handler(PspDebugGameHandler fn);
 
 /// Install the providers used by the I and S commands.
 /// Safe to call before or after psp_debug_socket_start.

@@ -49,6 +49,7 @@ def main(argv):
     ap.add_argument('--tag-copies', default='', help='free-for-all, with --tag: comma list of the copy indexes that pick a tag-in (default: every copy; 14 Dec #231: "1,2" = the host has none, a gap below the party mate\'s planned tag-in row)')
     ap.add_argument('--concurrent', action='store_true', help='free-for-all: every copy picks at the same time (the race of two players of one party column on the next free row)')
     ap.add_argument('--probe-job', action='store_true', help='debug: team flow, at the setup screen B presses R (Job Settings), FIRSTCALL phases / ROWDUMP show the job screen')
+    ap.add_argument('--job-adv', action='store_true', help='with --job: the first copy first tries an advanced job in the job drawer (refused), Circle, then its pick (16 Dec)')
     ap.add_argument('--job', action='store_true', help='free-for-all: every human sets a job (copy k: k+1 steps from Freelancer)')
     ap.add_argument('--result', action='store_true', help='free-for-all: after the battle starts wait for the result screen (use --env with PSPRECOMP_TTNET_LOWHP=1:600,2:600,3:600 PSPRECOMP_TTNET_LOWHP_HP=0), shoot every ~0.7 s from A and the last copy, then Cross')
     ap.add_argument('--post-cross', type=float, default=0, help='free-for-all: after the battle starts press Cross on every copy every 3 s for this long (the fight ends by itself with PSPRECOMP_TAGTEAM_DEBUG_LOWHP=<s>), shoot every 10 s')
@@ -344,14 +345,48 @@ def ffa_flow(a, cs, S, out):
             for i in order:
                 if tag_on(i): pick_tag(i, cs[i])
     f.log('fighters picked')
-    if a.job:
+    EV = os.environ.get('MP_EVENTS_OLD') != '1'   # 16 Dec (user: "event based actions so harnesses don't have to menu walk"): the players screen's actions over the debug socket (G tt.<action>); MP_EVENTS_OLD=1: the press walk
+    def ev(c, cmd, secs=20.0):
+        """One players screen action on copy c: (ok, reply). Retried while the screen is not up yet / busy."""
+        import socket
+        end = time.time() + secs * m.SCALE; last = (False, 'no reply')
+        while time.time() < end:
+            try:
+                with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
+                    so.sendall(('G tt.%s\n' % cmd).encode()); fh = so.makefile('rb'); h = fh.readline().decode(errors='replace').strip()
+                    last = (True, fh.read(int(h[3:])).decode(errors='replace')) if h.startswith('OK ') else (False, h[4:])
+            except OSError as e:
+                last = (False, str(e))
+            if last[0] or last[1] not in ('not-on-players-screen', 'timeout', 'the_battle_is_starting'): break
+            time.sleep(0.5)
+        f.log('%s: event %s -> %s %s' % (c.side, cmd, 'OK' if last[0] else 'ERR', last[1][:120]))
+        return last
+    if a.job and EV:
+        for i, c in enumerate(cs):
+            if a.job_adv and c is cs[0]:
+                ok_, r_ = ev(c, 'job main 10')
+                if ok_: raise RuntimeError('the advanced job Knight was taken: %s' % r_)
+            ev(c, 'job main %d' % (i + 1))
+            if a.tag: ev(c, 'job tag %d' % (i + 3))
+        f.log('jobs set')
+    elif a.job:
+        drawer = 'PSPRECOMP_TAGTEAM_JOBMENU_OLD' not in a.env   # 16 Dec: Cross on a JOB field opens the job drawer (Down to the job, Cross sets it)
+        def set_job(c, steps):
+            if not drawer: S.press(c, *(['cross'] * steps), gap=0.5); return
+            S.press(c, 'cross', gap=0.6)
+            if a.job_adv and c is cs[0]:   # an advanced job (Knight, 10 Downs) is refused: the drawer stays open, Circle closes it, then the real pick
+                S.press(c, *(['down'] * 10), gap=0.25); S.press(c, 'cross', gap=0.6); m.shot(c, out, 'f0_%s_job_advanced' % c.side)
+                S.press(c, 'circle', gap=0.6); S.press(c, 'cross', gap=0.6)
+            S.press(c, *(['down'] * steps), gap=0.25)
+            m.shot(c, out, 'f0_%s_job_drawer' % c.side)
+            S.press(c, 'cross', gap=0.6)
         for i, c in enumerate(cs):
             fixcur(c)
             S.press(c, 'left', 'left', 'left', 'left', 'right', gap=0.3)   # the main's JOB
-            S.press(c, *(['cross'] * (i + 1)), gap=0.5)
+            set_job(c, i + 1)
             if a.tag:
                 S.press(c, 'right', 'right', gap=0.4)              # the tag-in's JOB
-                S.press(c, *(['cross'] * (i + 3)), gap=0.5)
+                set_job(c, i + 3)
                 S.press(c, 'left', 'left', 'left', gap=0.4)
             else:
                 S.press(c, 'left', gap=0.4)
@@ -368,6 +403,17 @@ def ffa_flow(a, cs, S, out):
     def rows(c):   # (`ffao cursor row id N (R rows, H humans)`: a full screen (4 rows) has no ADD CPU TEAM row)
         r = re.findall(r'ffao cursor row id -?\d+ \((\d+) rows', c.text()); return int(r[-1]) if r else 0
     for k in range(a.cpus):
+        if EV:
+            def nrows():
+                import json
+                ok2, st = ev(A, 'state')
+                try: return len(json.loads(st)['rows']) if ok2 else 0
+                except ValueError: return 0
+            n0 = nrows()
+            if n0 >= a.ffa_teams: f.log('the players screen is full (%d rows): no CPU team added' % n0); break
+            ok_, r_ = ev(A, 'add_cpu')
+            if not ok_: raise RuntimeError('add_cpu: ' + r_)
+            S.wait(lambda n0=n0: nrows() > n0, 10, 'a CPU row added'); continue
         if rows(A) >= a.ffa_teams:   # 11 Dec (xdev ffa on devices): the host's saved lobby had CPU FILL on, its fill row took the 4th seat already
             f.log('the players screen is full (%d rows): no CPU team added' % rows(A)); break
         if not goto(A, 100): raise RuntimeError('no ADD CPU TEAM row')
@@ -378,6 +424,8 @@ def ffa_flow(a, cs, S, out):
             r = re.findall(r'ffao cursor row id (-?\d+)', c.text()); return int(r[-1]) if r else None
         for spec in [x_ for x_ in a.my_team.split(',') if x_]:
             side, t = spec.split(':'); c = next(cc for cc in cs if cc.side == side); t = int(t)
+            if EV:
+                ok_, r_ = ev(c, 'team %d' % t); f.log('%s: my team %s' % (side, r_[-1] if ok_ else '?')); continue
             for _ in range(8):   # his own row: the host's is row 0, a member's is the only row id below 100 he can reach
                 cid = cur_id(c)
                 if cid is not None and cid < 100 and (c is not A or cid == 0): break
@@ -392,6 +440,8 @@ def ffa_flow(a, cs, S, out):
             for _ in range(4): S.press(c, 'right', gap=0.3)
         h = int((re.findall(r'ffao cursor row id -?\d+ \(\d+ rows, (\d+) humans', A.text()) or ['0'])[-1])
         for k, t in enumerate([int(v_) for v_ in a.cpu_teams.split(',') if v_ != '']):
+            if EV:
+                ok_, r_ = ev(A, 'cpu_team %d %d' % (k, t)); f.log('CPU team %d: team %s' % (k + 1, r_[-1] if ok_ else '?')); continue
             if not goto(A, h + k): raise RuntimeError('no CPU row %d' % (h + k))
             for _ in range(5):
                 got = re.findall(r'Teams: CPU team %d -> team ([A-D])' % (k + 1), A.text())
@@ -404,12 +454,18 @@ def ffa_flow(a, cs, S, out):
     def to_battle(rnd):   # DONE / READY / the Battle Lobby / Enter Battle; rnd > 0 (--rematch): every log wait counts only lines after the previous round
         n_lob = f.count(A, r'the Battle Lobby is done'); n_start = {c.side: f.count(c, r'\[TTLOCK\] start') for c in cs}
         def started(c): return (x.in_battle(c) if rnd == 0 else f.count(c, r'\[TTLOCK\] start') > n_start[c.side])
-        if not goto(A, 101): raise RuntimeError('no DONE row')
-        S.press(A, 'cross', gap=1.0)   # (round 5: before anybody is ready DONE must do nothing)
+        if EV: ev(A, 'done'); time.sleep(1.0)
+        else:
+            if not goto(A, 101): raise RuntimeError('no DONE row')
+            S.press(A, 'cross', gap=1.0)   # (round 5: before anybody is ready DONE must do nothing)
         time.sleep(1.5); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'g2_A_done_not_ready'); m.shot(cs[-1], out, ('r%d_' % rnd if rnd else '') + 'g2_%s_not_ready' % cs[-1].side)
         for c in cs[1:]:   # 11 Dec (xdev ffa, laptop): the setup list re-opened under the cursor (back to row 1) and ate the Cross: each READY is confirmed by its log line, retried
             for attempt in range(6):
                 n0 = f.count(c, r'free-for-all: READY on')
+                if EV:
+                    ok_, r_ = ev(c, 'ready')
+                    try: m.wait(lambda c=c, n0=n0: f.count(c, r'free-for-all: READY on') > n0, 5, 'READY ' + c.side); break
+                    except RuntimeError: f.log('%s: READY not taken (attempt %d)' % (c.side, attempt + 1)); continue
                 if not goto(c, 102):   # (the players screen lets go for ~6 s after the picks, every run: no cursor then; wait it out)
                     f.log('%s: no READY row yet (attempt %d)' % (c.side, attempt + 1)); time.sleep(3.0 * m.SCALE); continue
                 S.press(c, 'cross', gap=1.0)
@@ -420,7 +476,8 @@ def ffa_flow(a, cs, S, out):
             else:
                 raise RuntimeError('copy %s never got READY' % c.side)
         time.sleep(1.5); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'g3_A_all_ready'); m.shot(cs[-1], out, ('r%d_' % rnd if rnd else '') + 'g3_%s_ready' % cs[-1].side)
-        S.press(A, 'cross', gap=1.0)
+        if EV: ev(A, 'done'); time.sleep(1.0)
+        else: S.press(A, 'cross', gap=1.0)
         time.sleep(2.0); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'h_A_battle_lobby')
         for c in cs[1:]: m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'h_%s_waiting' % c.side)
         if getattr(a, 'on_stage', 0) and rnd == 0:   # --on-stage N (15 Dec, Teams mode): the lobby's row ON STAGE (above the four tag rows): Right once = 4 fighters, twice = 3

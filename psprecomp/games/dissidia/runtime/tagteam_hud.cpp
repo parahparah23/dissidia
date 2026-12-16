@@ -770,6 +770,13 @@ void tagmenu_draw(double tnow) {
 }
 
 }  // namespace
+// 16 Dec (menu redesign): the face strips for the online menus (tagteam_menu.cpp draws them on its own layer); mirrored = the strip facing the other way
+const dissidia::GimImage* dissidia_face_strip(const std::string& code, bool mirrored) {
+    const dissidia::GimImage* g = face(code); if (!g || !mirrored) return g;
+    Face& fc = g_faces[code];
+    if (fc.flipped.w == 0) { fc.flipped = fc.img; const int W = fc.img.w; for (int yy = 0; yy < fc.img.h; yy++) for (int xx = 0; xx < W; xx++) fc.flipped.rgba[static_cast<size_t>(yy) * W + xx] = fc.img.rgba[static_cast<size_t>(yy) * W + (W - 1 - xx)]; }
+    return &fc.flipped;
+}
 
 void tagteam_hud_tagmenu(const TagHudMenu& m) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     const double t = now_s();

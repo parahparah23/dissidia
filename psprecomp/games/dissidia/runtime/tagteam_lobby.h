@@ -10,6 +10,7 @@ struct LobbyRow {
     bool ready = false;         // the online FFA players screen's Ready button (beacon byte 29)
     uint8_t job = 0, job_tag = 0;   // the jobs of his main / tag-in rows (beacon bytes 27 / 28)
     uint8_t team = 0xFF;            // 15 Dec (the Teams mode): his picked team (0xFF = not picked: seat % 2)
+    uint16_t icon = 0;              // 16 Dec (menu redesign): his friend card icon (user_iconNNN.gim), 0 = none
 };
 // 15 Dec (#232 phase 2, the Teams mode; tagteam.cpp)
 bool dissidia_tagteam_lobby_teamplay(); void dissidia_tagteam_lobby_teamplay_set(bool on, int humans);
