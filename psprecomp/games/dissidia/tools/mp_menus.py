@@ -30,6 +30,7 @@ def main(argv):
     ap.add_argument('--env-b', default='')
     ap.add_argument('--env-c', default='', help='extra env for the third copy only')
     ap.add_argument('--probe-ps', action='store_true', help='debug: at Party Select, FIRSTCALL phases (idle, then B right+cross) to find the join functions')
+    ap.add_argument('--tagmenu', default='', help='Teams mode (15 Dec): the tag-in menu, "SECS:COPY:FACE;...": SECS after that copy\'s first battle started it holds SELECT with FACE (tri / circle / cross / square = bench place 1-4; tap = SELECT alone) for 0.4 s')
     ap.add_argument('--on-stage', type=int, default=0, choices=[0, 3, 4], help='Teams mode: the Battle Lobby\'s ON STAGE (fighters at once; the other seats wait)')
     ap.add_argument('--fight', action='store_true', help='in battle every copy attacks (forward + Square) until its result is in')
     ap.add_argument('--round-secs', type=int, default=420, help='--rematch: how long a round may take to come back to the players screen')
@@ -444,6 +445,17 @@ def ffa_flow(a, cs, S, out):
                         try: c.cmd('B %X 120' % m.BTN['cross'])
                         except OSError: pass
         threading.Thread(target=nexter, daemon=True).start()
+        if getattr(a, 'tagmenu', '') and rnd == 0:   # --tagmenu: SELECT + a face button on one copy at a set time of the first battle
+            faces = {'tri': 0x1000, 'circle': 0x2000, 'cross': 0x4000, 'square': 0x8000, 'tap': 0}
+            def tagmenu(spec):
+                secs, ci, face = spec.split(':'); c = cs[int(ci)]
+                while not done.is_set() and not started(c): time.sleep(0.2)
+                t0 = time.time()
+                while time.time() - t0 < float(secs) * m.SCALE: time.sleep(0.2)
+                try: c.cmd('B %X %d' % (0x1 | faces[face], 400)); f.log('tag-in menu: copy %s SELECT+%s' % (c.side, face))
+                except OSError: pass
+            for spec in a.tagmenu.split(';'):
+                threading.Thread(target=tagmenu, args=(spec,), daemon=True).start()
         if getattr(a, 'fight', False):   # --fight (15 Dec): human fighters attack (forward + Square, now and then Triangle-less dash) until this copy's result is in: battles of humans only end
             n_res0 = {c.side: f.count(c, r'\[FFARES\] result of the battle') for c in cs}
             def fighter():

@@ -65,7 +65,8 @@
 #include <thread>
 #include <vector>
 
-bool dissidia_tagteam_stream_out(int s);        // tagteam.cpp: that stream's fighter is out for good and parked (FFA): its pad word is neutral
+bool dissidia_tagteam_stream_out(int s);
+uint32_t dissidia_tagteam_tagmenu_buttons(int s, uint32_t buttons);   // tagteam.cpp: the tag-in menu (Teams mode) reads every stream's synced buttons; SELECT + faces are kept from the game while held        // tagteam.cpp: that stream's fighter is out for good and parked (FFA): its pad word is neutral
 bool dissidia_tagteam_ffa_battle();            // tagteam.cpp: this battle is a Free-for-all (the host's roster: the same on every machine)
 bool dissidia_tagteam_decided();               // tagteam.cpp: the battle is decided (a side has nobody left; made from lock-step state, the same frame on every machine)
 bool dissidia_tagteam_comms_battle();          // tagteam.cpp: a Communications Mode tag battle (every machine of the group agrees)
@@ -949,7 +950,7 @@ Word sample_local(recomp_context* ctx) {
     return (guest_call(ctx, g_pack, g_obj, buf) & 0xFFFFu) | hd;
 }
 
-void write_pad(recomp_context* ctx, uint32_t slot, Word w) {
+void write_pad(recomp_context* ctx, uint32_t slot, Word w, int stream = -1) {
     const uint32_t buf = static_cast<uint32_t>(ctx->r[29]) - 64u;
     // 12 Dec (forced-rollback FFA splits, STARTDIFF): NET_UNPACK writes only bytes 0..9 of the SceCtrlData (time stamp, buttons, the two stick
     // bytes); its reserved bytes 10..15 kept whatever the stack held there, and the copy below put them in the fighter's pad slot (+64..+79).
@@ -960,6 +961,7 @@ void write_pad(recomp_context* ctx, uint32_t slot, Word w) {
     guest_call(ctx, g_unpack, g_obj, buf, w & 0xFFFFu);
     dissidia_input_sync_heading(slot, g_heading_old ? 0u : w);
     for (uint32_t o = 0; o < 16; o += 4) wr(slot + 64u + o, rd(buf + o));
+    if (stream >= 0) { const uint32_t b = rd(slot + 68u), nb = dissidia_tagteam_tagmenu_buttons(stream, b); if (nb != b) wr(slot + 68u, nb); }   // (15 Dec: the tag-in menu: SELECT + a face button is a bench pick, not an attack)
 }
 
 // The effect LCG (0x09AFB89C) is seeded per machine and drawn from by cosmetic code whose amount depends on the local view (camera, visibility, effects shown):
@@ -1287,7 +1289,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         g_used[g_F][s] = w;
         if (g_lat && w != st.last) std::fprintf(stderr, "[TTLAT] frame %u stream %d word %04X (was %04X)\n", g_F, s, w, st.last);
         st.last = w;
-        write_pad(ctx, st.pad, w);
+        write_pad(ctx, st.pad, w, s);
     }
     {   // test aid PSPRECOMP_TTLOCK_TESTDIP=<from s>:<to s>:<ms>: every delivered frame between those wall seconds of the battle costs <ms> more (a phone's dip)
         static const char* dip = std::getenv("PSPRECOMP_TTLOCK_TESTDIP"); static int64_t t0 = 0; static uint32_t gen = 0xFFFFFFFFu;
@@ -1565,7 +1567,7 @@ void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
         if (w && dissidia_tagteam_stream_out(s)) w = 0;   // (as the delivery does: a player who is out in FFA spectating drives nothing)
         auto& u = g_used[f]; if (u[s] != w) g_pads_changed = true; u[s] = w;
         st.last = w;
-        write_pad(ctx, st.pad, w);
+        write_pad(ctx, st.pad, w, s);
     }
     reseed_fx(f);
     g_rbt_frames++;

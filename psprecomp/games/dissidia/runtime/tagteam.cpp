@@ -9310,6 +9310,97 @@ void tagduel_swap_tick() {
         if (tagduel_swap(sd, "SELECT", nullptr)) last[sd] = age;
     }
 }
+// ---- 15 Dec (#232 phase 4): the tag-in menu (Teams mode; user's rules, docs/own-session.md "Tag-in menu") ----
+// Hold SELECT, pick a bench place with Triangle / Circle / Cross / Square (places 1-4), release SELECT: the fighter tags out and the chosen one comes in at
+// his spot. A tap, or a hold released with nothing chosen, does nothing. The menu reads each fighter's SYNCED pad word (tagteam_net.cpp write_pad calls
+// teamtag_buttons for every stream, re-simulations included), so the same choice lands on the same frame on every machine; while SELECT is held the game
+// sees neither SELECT nor the face buttons (no attack from a pick). Bench of a fighter: his player's own unplayed fighters, then his team's waiting seats
+// in line order. Rules (defaults): not while busy (down, an entrance, a rebuild, an EX Burst, a KO), a team cooldown (PSPRECOMP_TAGTEAM_TAGMENU_CD=<s>,
+// default 10), one assist bar (5000 of the gauge's 10000; test aid PSPRECOMP_TAGTEAM_TAGMENU_FREE=1: none). The one going out keeps HP / BRV (g_bench).
+// A waiting seat that comes in sends the player who went out to the end of his team's line. Slot fighters only for now (an extra's pick is refused, logged).
+// Battle state only (in the rollback snapshot). PSPRECOMP_TAGTEAM_TAGMENU_OLD=1: off.
+bool teamtag_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_OLD") != nullptr; return !old && ownteams_on() && comms_battle() && ffa_now() && team_model().custom; }
+struct TagMenu { uint8_t held = 0; int8_t sel = -1; uint8_t mask = 0; uint8_t pad_ = 0; };
+TagMenu g_tmenu[16]; int8_t g_tmenu_req[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}; uint32_t g_tmenu_gen = 0xFFFFFFFFu; float g_tmenu_last[kMaxPlayers] = {};
+void teamtag_reset_gen() { if (g_tmenu_gen != g_battle_gen) { g_tmenu_gen = g_battle_gen; for (TagMenu& m : g_tmenu) m = TagMenu(); for (int8_t& r : g_tmenu_req) r = -1; for (float& t : g_tmenu_last) t = -1e9f; } }
+uint32_t teamtag_buttons(int s, uint32_t b) {
+    if (s < 0 || s >= 16 || !g_bs || !teamtag_on()) return b;
+    teamtag_reset_gen(); TagMenu& m = g_tmenu[s];
+    const uint8_t face = static_cast<uint8_t>((b >> 12) & 0xFu);   // bit 0 Triangle, 1 Circle, 2 Cross, 3 Square
+    if (b & 1u) {   // SELECT held: the menu is open
+        if (!m.held) { m.held = 1; m.sel = -1; }
+        const uint8_t edge = static_cast<uint8_t>(face & ~m.mask);
+        for (int k = 0; k < 4; k++) if (edge & (1u << k)) { m.sel = static_cast<int8_t>(k); std::fprintf(stderr, "[TAGMENU] t=%.2fs stream %d: bench place %d chosen\n", dissidia_battle_age() / 60.f, s, k + 1); }
+        m.mask = static_cast<uint8_t>(m.mask | face);
+        return b & ~(1u | 0xF000u);
+    }
+    if (m.held) { m.held = 0;
+        if (m.sel >= 0) { g_tmenu_req[s] = m.sel; std::fprintf(stderr, "[TAGMENU] t=%.2fs stream %d: SELECT released: tag-in to bench place %d asked\n", dissidia_battle_age() / 60.f, s, m.sel + 1); }
+        else std::fprintf(stderr, "[TAGMENU] t=%.2fs stream %d: SELECT released with nothing chosen: nothing\n", dissidia_battle_age() / 60.f, s);
+        m.sel = -1; }
+    m.mask = static_cast<uint8_t>(m.mask & face);   // (a face button pressed in the menu stays off for the game until it is let go)
+    return m.mask ? (b & ~(static_cast<uint32_t>(m.mask) << 12)) : b;
+}
+struct BenchE { int ch; int seat; bool own; };
+// The bench of fighter `a`: his player's own next unplayed fighter, then his team's waiting seats (the seats that never played first, then the line in order).
+int teamtag_bench(uint32_t a, BenchE* out, int max) {
+    int n = 0; const int seat = ffa_seat_of(a), hum = dissidia_tagteam_humans_now(); if (seat < 0) return 0;
+    if (seat < hum) { order_reset(); bool got = false;
+        for (int sd = 0; sd < 2 && !got; sd++) { TagEntry l[10]; const int ln = party_order(sd, l, 10); order_seed(sd, l, ln);
+            for (int i = 0; i < ln && !got; i++) if (!((g_order_used[sd] >> i) & 1) && l[i].owner == seat && !l[i].is_cpu && l[i].charId != actor_char(a) && info_for_char(l[i].charId)) { if (n < max) out[n++] = {l[i].charId, seat, true}; got = true; } } }
+    if (rotate_on()) { rot_touch(); const TeamModel& m = team_model(); const int t = fighter_team(a);
+        std::vector<std::pair<int, int>> w; for (int s = 0; s < m.n; s++) if (s != seat && m.team[s] == t && rot_waiting(s)) { const auto b = g_rot_back.find(s); w.push_back({b != g_rot_back.end() ? b->second : 0, s}); }
+        std::sort(w.begin(), w.end());
+        for (const auto& kv : w) { const int c = rot_seat_char(kv.second); if (c && n < max) out[n++] = {c, kv.second, false}; } }
+    return n;
+}
+void teamtag_tick() {
+    if (!g_bs || !teamtag_on() || g_decided || rd(g_bs + 72) == 0) return;
+    teamtag_reset_gen(); if (g_bench_gen != g_battle_gen) { g_bench_gen = g_battle_gen; g_bench.clear(); }
+    const float age = dissidia_battle_age();
+    static const float cd = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_CD") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_CD"))) : 10.f;
+    static const bool free_tag = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_FREE") != nullptr;
+    for (int s = 0; s < 16; s++) {
+        const int place = g_tmenu_req[s]; if (place < 0) continue; g_tmenu_req[s] = -1;
+        const uint32_t A = s < 2 ? srd(g_bs + 56u + 4u * static_cast<uint32_t>(s)) : (s - 2 < g_nextra ? g_extra[s - 2].actor : 0u);
+        BenchE bn[8]; const int nb = ok(A, 0x12D0) ? teamtag_bench(A, bn, 8) : 0;
+        const int team = ok(A, 0x12D0) ? fighter_team(A) : -1; const uint32_t st = ok(A, 0x12D0) ? rd(A + 0x52Cu) : 0u; const float asg = ok(st, 0x40) ? rdf(st + 0x1Cu) : 0.f;
+        const char* why = nullptr;
+        if (!ok(A, 0x12D0)) why = "no fighter on that stream";
+        else if (s >= 2) why = "an extra's tag-in is not there yet (slot fighters only)";
+        else if (place >= nb) why = "nobody at that bench place";
+        else if (!alive(A) || g_ko_mark.count(A) || is_down(A)) why = "the fighter is down";
+        else if (is_rebuilding(A) || entrance_busy() || exb_busy() || exb_in(A)) why = "busy (an entrance, a rebuild or an EX Burst)";
+        else if (team >= 0 && team < kMaxPlayers && age - g_tmenu_last[team] < cd * 60.f) why = "the team's cooldown is running";
+        else if (!free_tag && asg < 5000.f) why = "no full assist bar";
+        if (why) { std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d %08X (team %d): tag-in to place %d refused: %s (bench %d, assist %.0f)\n", age / 60.f, s, A, team, place + 1, why, nb, asg); continue; }
+        const BenchE e = bn[place]; const int sd = s, sc = actor_char(A), seat = ffa_seat_of(A), hum = dissidia_tagteam_humans_now();
+        BenchRec out; out.hp = hp_eff(A); out.brv = static_cast<int>(rd(st + 0x14u));
+        BenchRec in; const bool known = bench_take(sd, e.ch, &in);
+        const int b0 = static_cast<int>(rd(A + 0x10ACu) & 0xFFFFu);
+        const bool cpu_in = !e.own && e.seat >= hum && !std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_LVL_OLD"); if (cpu_in) g_fill_keys.push_back(sd * 64 + e.ch);   // (a CPU seat: a CPU fill record of the host's strength and level, made by the rebuild; after it: Lv1)
+        if (!rebuild_begin(A, e.ch, known ? in.hp : static_cast<int>(rd(A + 0x10B0u)), known ? in.brv : ((b0 << 16) | b0))) { if (known) g_bench[sd * 64 + e.ch] = in; if (cpu_in) g_fill_keys.pop_back(); std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d: rebuild refused\n", age / 60.f, s); continue; }
+        { RebuildJob& j = g_rebuild.back(); j.own_stats = !known; j.x = rdf(A + 0x80u); j.y = rdf(A + 0x84u); j.z = rdf(A + 0x88u); j.entr = char_label(e.ch, true); }
+        g_bench[sd * 64 + sc] = out;
+        if (!free_tag && ok(st, 0x40)) wrf(st + 0x1Cu, asg - 5000.f);
+        if (team >= 0 && team < kMaxPlayers) g_tmenu_last[team] = age;
+        order_reset();
+        if (seat >= 0 && seat < hum) for (int q = 0; q < 2; q++) { TagEntry l[10]; const int ln = party_order(q, l, 10); for (int i = 0; i < ln; i++) if (l[i].owner == seat && l[i].charId == sc && ((g_order_used[q] >> i) & 1)) g_order_used[q] &= ~(1u << i); }   // (the one going out can come back)
+        if (e.own) { int drv = -1; for (int q = 0; q < 2; q++) if (comms_next_char(q, &drv, true, seat)) break;
+            std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d (team %d): %s tags out (hp %d brv %d), his own %s tags in (%s)\n", age / 60.f, s, team, char_label(sc, true).c_str(), out.hp, out.brv, char_label(e.ch, true).c_str(), known ? "from the bench" : "fresh"); }
+        else {
+            rot_reset_gen();
+            if (seat >= 0) { g_rot_back[seat] = ++g_rot_seq; g_rot_called.erase(seat); const int k = ffa_key_of(A); if (k >= 100 && k < 120 && !g_rot_seat_key0.count(seat)) g_rot_seat_key0[seat] = k; }   // (he goes to the end of the line: he has a fighter left, the one going out)
+            g_rot_back.erase(e.seat); g_rot_next.erase(e.seat); g_rot_called.insert(e.seat);
+            rot_seat_set(A, e.seat); if (!g_rot_in.count(e.seat) && !g_rot_seat_key0.count(e.seat)) g_rot_in[e.seat] = e.ch; g_rot_body[(static_cast<uint64_t>(A) << 8) | static_cast<uint64_t>(e.ch & 0xFF)] = e.seat;
+            if (e.seat < hum) { int drv = -1; for (int q = 0; q < 2; q++) if (comms_next_char(q, &drv, true, e.seat)) break; }
+            else if (std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_LVL_OLD")) g_fill_keys.push_back(sd * 64 + e.ch);   // (old: after the rebuild began: Lv1)
+            slot_handover(A, e.seat < hum ? e.seat : -1);
+            { const bool mine = e.seat < hum && e.seat == my_player_index(); RebuildJob& j = g_rebuild.back(); j.flags = static_cast<uint8_t>(mine ? (j.flags | 4u) : (j.flags & ~4u)); }
+            std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d (team %d): seat %d's %s tags out (hp %d brv %d) to the end of the line; waiting seat %d (%s, %s) tags in\n", age / 60.f, s, team, seat, char_label(sc, true).c_str(), out.hp, out.brv, e.seat, e.seat < hum ? "player" : "CPU", char_label(e.ch, true).c_str());
+        }
+    }
+}
 // ---- out of the map: teleport back (user, 26 Nov: "if a player is outside the map and they should not be, teleport them back into the map") ----
 // Per frame, every fighter on the stage (slot fighters + started extras, any side / mode) is checked against what the battle has learned of the map (the ground samples
 // of ground_track(): fighters' own standing spots): NaN position, far below the lowest known floor (> 25 m), or > 45 m from any usable sample. After 0.5 s (30 battle ticks) of
@@ -9683,6 +9774,7 @@ void ko_oneround() {
     }
     if (!g_oneround || !g_tagin || !g_bs || !tag_live()) return;
     tagduel_swap_tick();
+    teamtag_tick();
     if (std::getenv("PSPRECOMP_TAGTEAM_BSDIFF")) {   // debug: the setup object's words that changed during the last frames (at the KO and after)
         static uint32_t snap[0x1400 / 4]; static int shown = 0; static bool have = false; static float lastage = -1;
         const float a = dissidia_battle_age();
@@ -10022,7 +10114,7 @@ void ko_oneround() {
         if (cid && rebuild_begin(c.S, cid, static_cast<int>(rd(c.S + 0x10B0u)), static_cast<int>(((rd(c.S + 0x10ACu) & 0xFFFFu) << 16) | (rd(c.S + 0x10ACu) & 0xFFFFu)))) {
             g_rebuild.back().own_stats = true;
             g_rebuild.back().entr = char_label(cid, true);
-            if (BenchRec br; tagduel_now() && bench_take(static_cast<int>(side_of(c.S)), cid, &br)) { g_rebuild.back().own_stats = false; g_rebuild.back().hp = br.hp; g_rebuild.back().brv = br.brv;
+            if (BenchRec br; (tagduel_now() || teamtag_on()) && bench_take(static_cast<int>(side_of(c.S)), cid, &br)) { g_rebuild.back().own_stats = false; g_rebuild.back().hp = br.hp; g_rebuild.back().brv = br.brv;
                 std::fprintf(stderr, "[TAGDUEL] t=%.1fs %s comes back from the bench with hp %d\n", age / 60.0f, char_label(cid, true).c_str(), br.hp); }
             g_ko_mark.erase(c.S);
             const auto rsl = g_rot_slot.find(c.S); const int rot_seat = rsl != g_rot_slot.end() ? rsl->second : -1;
@@ -16773,6 +16865,7 @@ uint32_t ffa_spectate_target() {
 }  // namespace
 // ffa-spectate-online: the fighter of lock-step stream `s` (0 / 1 = the slot fighters, 2 + i = the extras) is out for good and parked off the stage: its synced pad word is delivered as neutral on every machine
 // (battle state only: the body's park position), so a parked body never acts on an input of its (spectating) player.
+uint32_t dissidia_tagteam_tagmenu_buttons(int s, uint32_t b) { return teamtag_buttons(s, b); }   // tagteam_net.cpp write_pad: the tag-in menu's view of a stream's buttons (15 Dec)
 bool dissidia_tagteam_stream_out(int s) {
     if (!g_bs || !ffa_spectate_on()) return false;
     const uint32_t a = s < 2 ? srd(g_bs + 56u + 4u * static_cast<uint32_t>(s)) : (s - 2 < g_nextra ? g_extra[s - 2].actor : 0u);
@@ -17897,7 +17990,7 @@ template <class S> void all(S& z) {
     z.map(g_ko_swap_at); z.map(g_defeat_hold); z.map(g_ko_first);
     z.vec(g_downrec); z.vec(g_slot_callin); z.vec(g_sp_wait); z.vec(g_park); z.vec(g_down); z.vec(g_ffa_down);
     z.set(g_ko_mark); z.set(g_kd_held); z.set(g_kc_shown); z.set(g_ko_husk); z.set(g_out_park);
-    z.map(g_xbrv_last); z.map(g_sbrv_last); z.map(g_cycs); z.pod(g_hframe); z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_rot_slot); z.set(g_rot_called); z.map(g_rot_char); z.pod(g_rot_gen); z.map(g_rot_in); z.map(g_rot_body); z.map(g_rot_fid_seat0); z.map(g_rot_back); z.map(g_rot_next); z.pod(g_rot_seq); z.map(g_rot_seat_key0); z.map(g_sum_used);
+    z.map(g_xbrv_last); z.map(g_sbrv_last); z.map(g_cycs); z.pod(g_hframe); z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_rot_slot); z.set(g_rot_called); z.map(g_rot_char); z.pod(g_rot_gen); z.map(g_rot_in); z.map(g_rot_body); z.map(g_rot_fid_seat0); z.map(g_rot_back); z.map(g_rot_next); z.pod(g_rot_seq); z.map(g_rot_seat_key0); z.pod(g_tmenu); z.pod(g_tmenu_req); z.pod(g_tmenu_gen); z.pod(g_tmenu_last); z.map(g_sum_used);
     z.pod(g_called); z.pod(g_brv_prev); z.pod(g_brv_booked);
     z.pod(g_tds_gen); z.pod(g_tds_prev); z.pod(g_tds_last);
     z.pod(g_k1_since_dead); z.pod(g_k1_prev_bs); z.pod(g_k1_handled); z.pod(g_k1_lastStock); z.pod(g_k1_fin_gen); z.pod(g_k1_fin_since); z.map(g_k1_kf_since); z.map(g_k1_mk_since); z.pod(g_k1_kf_gen); z.pod(g_k1_mk_gen);
@@ -17976,7 +18069,7 @@ template <class S> void battle(S& z) {
     z.pod(g_side_entry); z.pod(g_phase_hold_until); z.pod(g_entrant); z.pod(g_entrant_until); z.pod(g_entrant_banter);
     z.map(g_ko_swap_at); z.map(g_defeat_hold); z.map(g_ko_first); z.vec(g_downrec); z.vec(g_slot_callin); z.vec(g_sp_wait); z.vec(g_park); z.vec(g_down);
     z.vec(g_ffa_down); z.set(g_ko_mark); z.set(g_kd_held); z.set(g_kc_shown); z.set(g_ko_husk); z.set(g_out_park); z.map(g_xbrv_last); z.map(g_sbrv_last); z.map(g_cycs);
-    z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_rot_slot); z.set(g_rot_called); z.map(g_rot_char); z.pod(g_rot_gen); z.map(g_rot_in); z.map(g_rot_body); z.map(g_rot_fid_seat0); z.map(g_rot_back); z.map(g_rot_next); z.pod(g_rot_seq); z.map(g_rot_seat_key0); z.map(g_sum_used); z.pod(g_called); z.pod(g_brv_prev); z.pod(g_brv_booked); z.pod(g_tds_gen);
+    z.map(g_bench); z.map(g_ffa_slot_tag); z.map(g_ffa_slot_pl); z.map(g_rot_slot); z.set(g_rot_called); z.map(g_rot_char); z.pod(g_rot_gen); z.map(g_rot_in); z.map(g_rot_body); z.map(g_rot_fid_seat0); z.map(g_rot_back); z.map(g_rot_next); z.pod(g_rot_seq); z.map(g_rot_seat_key0); z.pod(g_tmenu); z.pod(g_tmenu_req); z.pod(g_tmenu_gen); z.pod(g_tmenu_last); z.map(g_sum_used); z.pod(g_called); z.pod(g_brv_prev); z.pod(g_brv_booked); z.pod(g_tds_gen);
     z.pod(g_tds_prev); z.pod(g_tds_last); z.pod(g_k1_since_dead); z.pod(g_k1_prev_bs); z.pod(g_k1_handled); z.pod(g_k1_lastStock); z.pod(g_k1_fin_gen);
     z.pod(g_k1_fin_since); z.map(g_k1_kf_since); z.map(g_k1_mk_since); z.pod(g_k1_kf_gen); z.pod(g_k1_mk_gen); z.pod(g_kw_prev); z.pod(g_kw_prev_rev); z.pod(g_kw_snap);
     z.pod(g_kw_prev_bs); z.pod(g_kw_pend_T); z.map(g_oobt_since); z.pod(g_oobt_gen); z.pod(g_oobt_tested); z.pod(g_oobt_next_chk); z.pod(g_exs_gen); z.pod(g_exs_lastph);

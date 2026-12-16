@@ -362,3 +362,17 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   ours, stream 2 + n, tagteam_net.cpp), SceCtrlData buttons at +68 as Tag Duel's `tagduel_swap_tick` reads them for the slots: the menu runs on
   those words, the same frame on every machine; only the strip is drawn locally. Base for the swap itself: `tagduel_swap` (bench HP / BRV kept).
   Bench in the Teams mode = the player's own unplayed fighters + his team's waiting seats (a waiting player is chosen: his notice).
+- 16 Dec (night): tag-in menu, first part (slot fighters, Teams mode). Opt-out `PSPRECOMP_TAGTEAM_TAGMENU_OLD=1`.
+  - Input: tagteam_net.cpp `write_pad` hands every stream's unpacked buttons to `dissidia_tagteam_tagmenu_buttons` (live and replayed frames alike).
+    SELECT held opens the menu; Triangle / Circle / Cross / Square pick bench place 1-4; releasing SELECT asks for the tag. A tap, or a release with
+    nothing chosen, does nothing. While SELECT is held the game sees neither SELECT nor the face buttons; a face button pressed in the menu stays
+    off for the game until it is let go. State in the rollback snapshot.
+  - Bench (`teamtag_bench`): the player's own next unplayed fighter, then the team's waiting seats in line order.
+  - Rules (`teamtag_tick`): not while down / busy; team cooldown 10 s (`PSPRECOMP_TAGTEAM_TAGMENU_CD=<s>`); one assist bar (5000), taken
+    (test aid `PSPRECOMP_TAGTEAM_TAGMENU_FREE=1`). The fighter going out keeps HP / BRV (`g_bench`, also read by the rotation's slot call-in). A
+    waiting seat that tags in sends the player going out to the end of the line; his own row is free again, so he comes back with that fighter.
+  - A CPU seat tagging in gets its CPU fill record before the rebuild (else Lv1). Opt-out `PSPRECOMP_TAGTEAM_TAGMENU_LVL_OLD=1`.
+  - tm1 run: the tap did nothing; Lightning tagged out, Gilgamesh (seat 4, CPU) in, same frame on every copy; place 2 refused; Gilgamesh fell
+    and Lightning came back from the line with hp 9844; NETSYNC 0. `mp_menus.py --tagmenu SECS:COPY:FACE;...`; check `mp_tag_menu` (baseline).
+  - Still to do: extras (refused for now), the strip drawn over the HUD, the chosen player's notice + sound, cooldowns shown to all, the
+    host's rule rows (neutral only, cooldown, assist bar, "no tag-in without a KO").
