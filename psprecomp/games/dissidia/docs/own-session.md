@@ -632,3 +632,9 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Open:
     - K and L (overflow) both took member 1's card at the start (they mirror B), so they claim member 1's rows: the stage showed A, L, B, K. Overflow members need their own ids (10, 11, ...) for seats and picks.
     - Then a long battle with low HP (as mp_teams12) to see every seat rotate in, and the check `mp_room_12`.
+- **16 Dec, overflow members' own ids and picks (h12h-h12n, commit 03110974; `PSPRECOMP_TAGTEAM_SEATSBEACON_OLD`).**
+  - An overflow member is room member 10 + its index among the overflow members (MAC order, never decreases). The index resets when the matching serial changes, so it no longer drops during the room-to-battle transition. The serial is read lazily: reading it inside the join hook (under the ad-hoc lock) deadlocked K in h12i.
+  - Its game is the mirrored member's game, so its Player Select opens on the row whose owner byte is that game's own id. Retail opens no other row: K was refused in h12j/h12k. Its game column comes from the party lists.
+  - Its pick lives only in its beacon (a party column holds five rows), so the players screen falls back to the beacon pick. Before, READY was refused with "pick a fighter first" (h12m).
+  - Harness: an overflow copy's pick counts from "my MAIN pick". `--fight` now keeps attacking during the battle; its thread used to stop at the battle start, so h12h/h12n had no hits.
+  - h12n: all 12 picked, READY, DONE, lock-step battle; "12 players, 2 teams" identical on all; NETSYNC 0 over 7764 frames.
