@@ -1409,7 +1409,8 @@ def check_mp_room_overflow(a, out):
 def check_mp_team_preset(a, out):
     """16 Dec (#232, 2v2 / 3v3 onto Teams): online Team 3 vs 3 runs on the Teams mode with a preset: 4 humans (A B A B) on the players screen, the host adds two CPU rows and
     puts one on each team, DONE goes through with teams of three, the battle builds a 6-seat layout of two teams of three on every copy (everybody on the stage), NETSYNC 0.
-    PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD=1 fails it (retail's party flow, no preset)."""
+    PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD=1 fails it (retail's party flow, no preset). 16 Dec: also the host places every member and locks the room at once,
+    no copy posts its own join; PSPRECOMP_TAGTEAM_FASTPS_OLD=1 fails it."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -1425,10 +1426,13 @@ def check_mp_team_preset(a, out):
     for side in 'ABCD':
         path = os.path.join(out, 'run_%s.log' % side)
         lines = log_lines(path) if os.path.exists(path) else []
+        v.check(not any('joins Party' in l for l in lines), 'copy %s: posts no join of its own' % side)
         if side == 'A':
             v.check(any('Team 3 vs 3: the Teams mode with two teams of 3' in l for l in lines), 'copy A (host): Team 3 vs 3 is the Teams mode with a preset')
             v.check(any('Team 3 vs 3: 2 CPU row(s) for 4 player(s)' in l for l in lines), 'copy A (host): two CPU rows fill the teams')
             v.check(not any('DONE refused' in l for l in lines), 'copy A (host): DONE was not refused')
+            v.check(any("[FASTPS] host placed the room's members at once" in l for l in lines), 'copy A (host): places every member itself (no hidden Party Select joins)')
+            v.check(any('[FASTPS] all 4 members placed: the host locks the room now' in l for l in lines), 'copy A (host): locks the room at once (no 10 s countdown)')
         lay = [m.group(1) for l in lines for m in [re.search(r'\[TEAMS\] 6 players, 2 teams: ([\d,]+)', l)] if m]
         v.check(bool(lay) and lay[0].split(',').count('0') == 3 and lay[0].split(',').count('1') == 3, 'copy %s: the battle builds two teams of three (%s)' % (side, lay[0] if lay else 'none'))
         if lay:

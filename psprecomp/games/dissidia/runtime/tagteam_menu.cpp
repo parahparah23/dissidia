@@ -1704,7 +1704,39 @@ void ps_screen_hook(uint8_t* rdram, recomp_context* ctx) {
             all_placed = mem >= 2 && c0 + c1 + cw >= mem && mem < psp_adhoc_group_size();   // (overflow members only: more humans in the group than room members; total counts CPU seats too, run os3)
             static bool told = false; if (all_placed && !told) { told = true; std::fprintf(stderr, "[OWNROOM] Party Select: the game's %d room members are all placed (%d humans with the overflow members): no more join messages\n", mem, psp_adhoc_group_size()); }
         }
-        if (!seated && !all_placed && total >= 2 && total >= psp_adhoc_group_size() && g_ps_ca + g_ps_cb < total && nw - last > 800) {
+        // 16 Dec (user: "hidden Party Select step: can we get rid of this? And that loading screen"): the game's host (member 0) places every room member
+        // itself in one go (the same {id, party} pairs the members' own joins gave: id k, party k & 1) as soon as the room table is complete (result code 6),
+        // and locks the room (type 3) the moment the game says all are placed (code 0), instead of the 10 s countdown. The members post nothing.
+        // PSPRECOMP_TAGTEAM_FASTPS_OLD=1: every member joins itself and the countdown runs (old).
+        static const bool fastps_old = std::getenv("PSPRECOMP_TAGTEAM_FASTPS_OLD") != nullptr;
+        if (!fastps_old) {
+            const uint32_t root = r32(0x089D8364u); const bool ghost = okp(root) && r32(root + 0x1644u) == 0u;
+            const uint32_t rt = 0x09B6DF08u; int n = 0; bool placed[10] = {};
+            for (uint32_t i = 0; i < 10; i++) { int16_t id; std::memcpy(&id, g_ram + ((rt + i * 0x1Cu + 0x1Au) & 0x07FFFFFFu), 2); if (id >= 0 && id < 10) n = std::max(n, id + 1); }
+            for (uint32_t sd = 0; sd < 2; sd++) { uint16_t c; std::memcpy(&c, g_ram + ((rt + 0x118u + sd * 12u + 10u) & 0x07FFFFFFu), 2);
+                for (uint32_t k = 0; k < std::min<uint32_t>(c, 5u); k++) { int16_t id; std::memcpy(&id, g_ram + ((rt + 0x118u + sd * 12u + 2u * k) & 0x07FFFFFFu), 2); if (id >= 0 && id < 10) placed[id] = true; } }
+            const uint32_t code = r32(0x09B6EEF0u);
+            static int64_t lpost = 0; static bool locked = false;
+            static int64_t prev_seen = 0; if (nw - prev_seen > 2000) { locked = false; lpost = 0; } prev_seen = nw;
+            FuncPtr post = ovl_menu_lookup(FMT_POST); const uint32_t owner = r32(r32(FMT_OWNER_PTR));
+            if (ghost && post && owner && n >= 2 && nw - lpost > 300) {
+                int all = 0; for (int k = 0; k < n; k++) all += placed[k];
+                if (all < n) {
+                    lpost = nw; const recomp_context save = *ctx; const uint32_t rec = static_cast<uint32_t>(save.r[29]) - 2048u; std::string who;
+                    for (int k = 0; k < n; k++) if (!placed[k]) {
+                        w32(rec, (static_cast<uint32_t>(k & 1) << 16) | static_cast<uint32_t>(k));
+                        ctx->r[4] = static_cast<int32_t>(owner); ctx->r[5] = 1; ctx->r[6] = static_cast<int32_t>(rec); ctx->r[7] = 4; post(rdram, ctx); *ctx = save;
+                        who += ' '; who += std::to_string(k); who += (k & 1) ? 'B' : 'A';
+                    }
+                    std::fprintf(stderr, "[FASTPS] host placed the room's members at once:%s\n", who.c_str());
+                } else if (code == 0u && !locked) {
+                    locked = true; const recomp_context save = *ctx; const uint32_t rec = static_cast<uint32_t>(save.r[29]) - 2048u; w32(rec, 0u);
+                    ctx->r[4] = static_cast<int32_t>(owner); ctx->r[5] = 3; ctx->r[6] = static_cast<int32_t>(rec); ctx->r[7] = 0; post(rdram, ctx); *ctx = save;
+                    std::fprintf(stderr, "[FASTPS] all %d members placed: the host locks the room now (no 10 s countdown)\n", n);
+                }
+            }
+        }
+        if (fastps_old && !seated && !all_placed && total >= 2 && total >= psp_adhoc_group_size() && g_ps_ca + g_ps_cb < total && nw - last > 800) {
             last = nw; FuncPtr post = ovl_menu_lookup(FMT_POST); const uint32_t owner = r32(r32(FMT_OWNER_PTR));
             if (post && owner) {
                 const recomp_context save = *ctx; const uint32_t rec = static_cast<uint32_t>(save.r[29]) - 2048u; const uint32_t want = seat & 1;

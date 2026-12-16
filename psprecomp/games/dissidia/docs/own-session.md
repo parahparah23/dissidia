@@ -128,6 +128,13 @@ Steps:
 2. tagteam: overflow members get a beacon role byte. The host lists them on the players screen (rows past 10, scrolling), and their picks / jobs / ready travel by beacon as today.
 3. Start: overflow members take the own start from the host's tables (spike 0.2a path, `mp_own_start`) instead of retail's exchange. Seats past 10 and `kMaxPlayers` 16 -> 32.
 4. Rotation: on-stage cap and waiting lines (steps 1-3 of the Phase 3 plan) take over; the rest wait off stage.
+4b. Seats past 12 (16 Dec plan, `PSPRECOMP_TAGTEAM_SEATS16_OLD`): up to 16 seats, of which at most 12 are CPU rows (with 10+ humans few CPUs are
+   needed, so the beacon's CPU-row teams, bytes 25-26 for rows 5-12, stay as they are). Changes:
+   - lobby size: 4 bits today (0-15). Lobby byte 2 bit 1 = "+16", so size 16 = size bits 0 + that bit.
+   - `ffa_seats_max()` 12 -> 16, the roster's seat count cap (`R.n`, 12) -> 16, the CPU seat loops (`k < 12` in `ffa_seat_of`) by humans + CPU rows.
+   - `group_players()` reads up to 32 beacons (arrays of 16 today).
+   - Arrays sized for fighters on the stage (`all_fighters` f[12], assist-gauge snapshots) stay: the stage holds at most 6.
+   - Players screen: 16 rows (`FfaoRow rows[16]` already), the scrolling list from mp_teams12.
 5. Check `mp_room_12`: 12 copies (split with the desktop .131 for > 8), a Teams match of 6 v 6 with cap 3, NETSYNC 0. OWNROOM_OLD fails it (the 10th member is refused).
 
 ## Tag-in rules, menu and notices (user, 15 Dec)
@@ -576,3 +583,9 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
     - "fewer room members than humans" now compares with `psp_adhoc_group_size()`. `total` counts CPU seats.
   - mp_ffa_own_session's round-2 failure turned out intermittent: os5 with the hooks off failed, os6 with them on passed. Listed as intermittent in docs/testing.md; root cause still open.
   - mp_room_overflow PASS again (ro6).
+- **16 Dec, hidden Party Select quick win (FASTPS, `PSPRECOMP_TAGTEAM_FASTPS_OLD`).** Before, each copy posted its own type-1 join to the host one at a time. Once all were placed, retail waited out a 10 s countdown before the room locked, which is why the "loading" screen sat there ~5 s.
+  - Now the game host (member id 0) posts the type-1 joins for every unplaced room member at once ({id, id&1}). As soon as the result code says all are placed (0), it posts the type-3 lock (no 10 s countdown). The other copies post no join of their own.
+  - Players screen -> picks enabled: ~5 s -> ~0 s.
+  - Checks: mp_team_preset gained "posts no join of its own" + the two host `[FASTPS]` lines (FASTPS_OLD fails it). mp_room_overflow, mp_cpu_lineup, mp_ffa_group_picks and mp_ffa_own_session pass.
+  - mp_teams_mode failed once with 0 hits at all (not a same-team hit: the CPUs didn't land a hit in the window; reg1 passed with only 1 hit). Reruns: two with FASTPS passed (2 and 6 hits), and one with FASTPS_OLD passed (4). So it is intermittent: the hits check needs at least one hit in the window.
+  - The full removal of the step (write the party record on every copy, skip the screen) is not needed for now: the step costs no visible time any more.
