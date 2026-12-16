@@ -482,3 +482,8 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
 
   cl6: PASS (22/22). Same line-up on every copy; the battle line-up and seats 3-5 match the screen; round 2 drew another line-up;
   NETSYNC 0. test_debug_socket passes (73 tests, incl. G).
+  Opt-outs, each FAILs mp_cpu_lineup as it should:
+  - CPUPLAN_OLD (clo_CPUPLAN): no rand() draw, no CPU rows shown.
+  - JOBMENU_OLD (clo_JOBMENU): Knight is taken, no drawer.
+  - ROSTERB_OLD (clo_ROSTERB): no slide.
+  Next: own room (32 members) and 10+ human players.
