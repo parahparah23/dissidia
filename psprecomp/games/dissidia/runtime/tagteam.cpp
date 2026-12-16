@@ -375,6 +375,8 @@ std::map<int, int> g_sp_char_str;   // single player: charId -> strength of the 
 int sp_ffa_slot_char(int side, int team, bool* off);   // below: single player Free-for-all slot P3 (team 0) / P4 (team 1): its character (0 = none / off, -1 = not a custom free-for-all)
 int sp_fill_strength();   // below (battle lobby): single player CPU fill (0 = off, else the CPUs' strength)
 uint8_t lobby_fill_strength();   // below, outside the unnamed namespace (the host lobby: 0 = CPU fill off)
+bool dissidia_tagteam_overflow_member(); void dissidia_tagteam_overflow_member_clear();   // (end of file)
+int overflow_index();   // below
 namespace {
 uint8_t host_mode_byte();   // below (the host's fighters-per-side byte)
 // Single player: the CPU rows of the player's own party, set on the Tournament setup screen (tagteam_menu.cpp; docs/tag-team.md "Single player: CPU rows").
@@ -418,6 +420,9 @@ bool ffagrp_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFAGRP
 bool ffaroster_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFAROSTER_OLD") != nullptr; return !old && ffarow_on(); }
 int room_my_id() {
     if (!g_ram) return -1;
+    // 16 Dec (#232, h12g: the two overflow members took member 1's card at the start, so they and member 1 all claimed member 1's rows): an overflow member is
+    // room member 10 + its index among the overflow members (MAC order), not the member it mirrors. PSPRECOMP_TAGTEAM_SEATSBEACON_OLD=1: the mirrored id (old).
+    if (!std::getenv("PSPRECOMP_TAGTEAM_SEATSBEACON_OLD") && dissidia_tagteam_overflow_member()) { const int k = overflow_index(); if (k >= 0) return 10 + k; }
     const uint32_t pp = rd(0x08A6D7E0u); if (!ok(pp, 4)) return -1;
     const uint32_t view = rd(pp); if (!ok(view, 0x214)) return -1;
     const uint32_t id = rd(view + 0x210u); return id < 16u ? static_cast<int>(id) : -1;
@@ -488,7 +493,7 @@ bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
 // Every player of the group (this one first, then the others as the network layer lists them), from the beacon bytes.
 bool roompage_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_ROOMPAGE_OLD") != nullptr; return o; }
 std::vector<NetPlayer> group_players() {
-    std::vector<NetPlayer> v; NetPlayer me = g_me; me.local = true; psp_adhoc_local_mac(me.mac); v.push_back(me);
+    std::vector<NetPlayer> v; NetPlayer me = g_me; me.local = true; psp_adhoc_local_mac(me.mac); me.overflow = !roompage_old() && dissidia_tagteam_overflow_member(); v.push_back(me);
     uint8_t d[16][48]; int lens[16] = {}; uint8_t macs[16][6] = {};
     const int n = psp_adhoc_group_game_data(d, lens, 16, macs);
     for (int i = 0; i < n && i < 16; i++) { NetPlayer p; if (parse_player(d[i], lens[i], p)) { std::memcpy(p.mac, macs[i], 6); if (p.team != 0xFF) team_seen_note(p.mac, p.team); v.push_back(p); } }
@@ -596,7 +601,8 @@ void mp_sync_mode() {
     // member says so in its beacon (byte 3 bit 1) with its card icon, so every copy in the room can list it on the room screen's page 2 (tagteam_menu.cpp room_page).
     // PSPRECOMP_TAGTEAM_ROOMPAGE_OLD=1: no flag (no page 2).
     if (!roompage_old()) if (const int rc = psp_adhoc_matching_room_count(); rc > 0) d[3] |= static_cast<uint8_t>(std::min(rc, 63) << 2);   // (the room host: players in the room, bits 2-7; user: "a count of total connected players on that screen")
-    if (!roompage_old() && psp_adhoc_overflow_host(nullptr)) { d[3] |= 2u; if (!(d[18] & 0x80u)) if (const uint16_t ic = own_card_icon()) { d[22] = static_cast<uint8_t>(0xC0u | (ic >> 8)); d[23] = static_cast<uint8_t>(ic & 0xFFu); } }
+    dissidia_tagteam_overflow_member_clear();   // (only when this copy made or searched a new room since it joined as an overflow member)
+    if (!roompage_old() && (psp_adhoc_overflow_host(nullptr) || dissidia_tagteam_overflow_member())) { d[3] |= 2u; if (!(d[18] & 0x80u)) if (const uint16_t ic = own_card_icon()) { d[22] = static_cast<uint8_t>(0xC0u | (ic >> 8)); d[23] = static_cast<uint8_t>(ic & 0xFFu); } }
     psp_adhoc_set_game_data(d, kTagNetLen);
     bool any = local, all_know = true;
     for (int i = 0; i < n && i < 16; i++) {
@@ -19646,6 +19652,7 @@ int dissidia_tagteam_lobby_roster(LobbyRow out[16]) {
         std::string nick = p.local ? "You" : "Player";
         if (!p.local) for (int i = 0; i < nm; i++) if (!std::memcmp(macs[i], p.mac, 6) && nicks[i][0]) nick = nicks[i];
         std::snprintf(r.name, 32, "%s", nick.c_str()); r.n = static_cast<uint8_t>(std::min(p.n, 5)); std::memcpy(r.regs, p.regs, 5); r.cpu_mask = p.cpu_mask; r.own_mask = p.own_mask;
+        r.pick_main = p.local ? g_me.pick_main : p.pick_main; r.pick_tag = p.local ? g_me.pick_tag : p.pick_tag;
         r.icon = p.local ? own_card_icon() : p.icon; r.party = static_cast<int8_t>(p.party); r.host = p.host || (p.local && (g_me.host || g_room_host)); r.local = p.local; r.job = p.local ? g_me.job : p.job; r.job_tag = p.local ? g_me.job_tag : p.job_tag; r.ready = p.local ? g_me.ready != 0 : p.ready != 0; r.team = p.local ? g_me.team : p.team; k++;
     }
     return k;
@@ -20298,8 +20305,9 @@ void dissidia_tagteam_set_cpu_seed(uint8_t s) { set_cpu_seed_impl(s); }
 // size (retail max 10) is kept by the runtime as an overflow member: in the ad-hoc group (beacons, our streams), never in the game's matching room.
 namespace {
 std::atomic<bool> g_overflow_member{false};
+int g_overflow_serial = -1;   // the matching serial when this copy joined as an overflow member (the group is briefly just us between the room and the battle group: not a reset)
 bool ownroom_allow(const uint8_t*) { return true; }
-void ownroom_joined(const uint8_t* h) { g_overflow_member.store(true); std::fprintf(stderr, "[OWNROOM] this copy is an overflow member of %02X:%02X:%02X:%02X:%02X:%02X (the room is full)\n", h[0], h[1], h[2], h[3], h[4], h[5]); }
+void ownroom_joined(const uint8_t* h) { g_overflow_serial = -1; g_overflow_member.store(true);   /* (called under the runtime's lock: the serial is read on the next beacon build) */ std::fprintf(stderr, "[OWNROOM] this copy is an overflow member of %02X:%02X:%02X:%02X:%02X:%02X (the room is full)\n", h[0], h[1], h[2], h[3], h[4], h[5]); }
 // The room record (docs/battle-engine/menu-multilobby.md 3.4): ten 0xF0-byte member cards, the card's first 6 bytes its MAC; every game finds its
 // member id by its own MAC. An overflow member promoted at the start gets the stream of one member (the host's choice): it takes that member's card.
 void ownroom_rewrite(uint8_t* r, size_t len, const uint8_t* own, const uint8_t* as) {
@@ -20310,6 +20318,19 @@ void ownroom_rewrite(uint8_t* r, size_t len, const uint8_t* own, const uint8_t* 
 struct OwnRoomReg { OwnRoomReg() { if (!std::getenv("PSPRECOMP_TAGTEAM_OWNROOM_OLD")) { psp_adhoc_set_overflow_hooks(ownroom_allow, ownroom_joined); psp_adhoc_set_overflow_room_rewrite(ownroom_rewrite); } } } g_ownroom_reg;
 }
 bool dissidia_tagteam_overflow_member() { return g_overflow_member.load(); }
+void dissidia_tagteam_overflow_member_clear() { if (g_overflow_member.load() && g_overflow_serial < 0) { g_overflow_serial = psp_adhoc_matching_serial(); return; }
+    if (g_overflow_member.load() && psp_adhoc_matching_serial() != g_overflow_serial && g_overflow_member.exchange(false)) std::fprintf(stderr, "[OWNROOM] no longer an overflow member (a new room)\n"); }
+// This overflow member's index among the room's overflow members (their beacons' flag, MAC order; -1 = not one). Its room member id is 10 + this.
+int g_overflow_hi = 0;   // the highest index seen (reset with the membership)
+int overflow_index() {
+    if (!g_overflow_member.load()) { g_overflow_hi = 0; return -1; }
+    uint8_t me[6]; psp_adhoc_local_mac(me); int k = 0;
+    uint8_t d[16][48]; int lens[16] = {}; uint8_t macs[16][6] = {}; const int n = psp_adhoc_group_game_data(d, lens, 16, macs);
+    for (int i = 0; i < n && i < 16; i++) if (lens[i] >= 4 && d[i][0] == 'T' && d[i][1] == 'T' && (d[i][3] & 2u) && std::memcmp(macs[i], me, 6) < 0) k++;
+    if (k < g_overflow_hi) k = g_overflow_hi; g_overflow_hi = k;   // (never down: between the room and the battle group the other flags vanish for a moment)
+    static int last = -2; if (k != last) { last = k; std::fprintf(stderr, "[OWNROOM] overflow index %d: room member id %d\n", k, 10 + k); }
+    return k;
+}
 
 // 16 Dec (#232 room page): the room's overflow members (past the game's 10) from their beacons: nickname and card icon. tagteam_menu.cpp draws them on the room screen's page 2.
 int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max) {

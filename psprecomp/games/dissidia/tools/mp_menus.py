@@ -313,7 +313,7 @@ def ffa_flow(a, cs, S, out):
     for c in cs: m.shot(c, out, 'e_%s_players_preparing' % c.side)
     S.wait(lambda: all(f.has(c, r'setup screen ready') for c in cs), 60, 'picks enabled on every copy')
     f.log('picks enabled')
-    def own(c): return f.count(c, r"is this player's own")
+    def own(c): return f.count(c, r"is this player's own") + (f.count(c, r"my (MAIN|TAG-IN) pick: char [1-9]") if f.has(c, r"this copy is an overflow member") else 0)   # (16 Dec: an overflow member's pick is in its beacon only: the party columns hold five rows)
     def pick_main(i, c):
         spec = a.main_rights.split(',')[i] if a.main_rights else ''
         dn = spec.startswith('d')   # (16 Dec, 12 copies: "d3" = Down, then 3 Rights: the picker's top row does not wrap, its right end was a taken fighter)
@@ -622,7 +622,15 @@ def ffa_flow(a, cs, S, out):
                 for c in cs: m.shot(c, out, 'pc%02d_%s' % (k, c.side))
         for c in cs: m.shot(c, out, 'post_%s' % c.side)
         return 0
-    time.sleep(a.secs)
+    if a.fight:   # (16 Dec: --fight was parsed and never used) every copy runs forward and attacks, so HP drops and the waiting seats rotate in
+        t_end = time.time() + a.secs
+        while time.time() < t_end:
+            for c in cs:
+                try: c.cmd('B %X 600' % m.BTN['up']); c.cmd('B %X 120' % 0x8000)   # (Square)
+                except OSError: pass
+            time.sleep(0.8)
+    else:
+        time.sleep(a.secs)
     for c in cs: m.shot(c, out, 'i_%s_battle' % c.side)
     return 0
 

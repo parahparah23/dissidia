@@ -116,6 +116,7 @@ void dissidia_tagteam_sp_get_cfg(int row, uint8_t out[3]);
 void dissidia_tagteam_sp_set_cfg(int row, const uint8_t in[3]);
 
 int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max); int dissidia_tagteam_room_count();   // tagteam.cpp: the room's overflow members (16 Dec, #232 room page)
+bool dissidia_tagteam_overflow_member();   // tagteam.cpp: this copy joined as an overflow member (16 Dec, #232)
 void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);   // own_session.cpp
 uint64_t dissidia_tagteam_ffa_taken(bool tag); int dissidia_tagteam_ffa_pick_conflicts();   // tagteam.cpp
 namespace {
@@ -2754,6 +2755,8 @@ int ffao_rows(FfaoRow* out, uint8_t L[10], int* humans) {
     for (int i = 0; i < h; i++) {
         FfaoRow& r = out[n++]; r = FfaoRow{}; r.kind = 0; r.local = lr[i].local; r.host = lr[i].host; r.nrows = lr[i].n; r.party = lr[i].party; std::snprintf(r.name, 32, "%s", lr[i].name);
         int k = 0; for (int b = 0; b < 5; b++) if ((lr[i].own_mask >> b) & 1) { if (k == 0) { r.main_row = b; r.main = lr[i].regs[b]; } else if (k == 1) { r.tag_row = b; r.tag = lr[i].regs[b]; } k++; }
+        // (16 Dec, #232 h12m: an overflow member's pick never lands on a retail row, the party columns hold five: its row showed no fighter and READY was refused. The beacon pick stands in.)
+        if (!sb_old && r.main == 0 && lr[i].pick_main) { r.main = lr[i].pick_main; if (lr[i].pick_tag && r.tag == 0) r.tag = lr[i].pick_tag; }
         r.ready = lr[i].ready; r.job = lr[i].job; r.job_tag = lr[i].job_tag; r.team = lr[i].team; r.icon = lr[i].icon;   // the others' jobs come in their beacons (live); his own are read from his row table entries (byte 2: the game carries them into the battle's team record)
         if (r.local && (r.party == 0 || r.party == 1)) {
             if (r.main_row >= 0) r.job = ffao_row_job(r.party, r.main_row);
@@ -3187,7 +3190,12 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
                 // above an empty one is still his. Before: the next free row by the roster's count (it lags a beacon): two party mates picking at once both asked for row 0 and
                 // one was refused (mp_menus --concurrent); the 9 Dec table search below never ran (row was no longer -1). PSPRECOMP_TAGTEAM_FFAROW_OLD=1: old.
                 static const bool rowold = std::getenv("PSPRECOMP_TAGTEAM_FFAROW_OLD") != nullptr || std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") != nullptr;
-                const int pty = rows[id].party;
+                int pty = rows[id].party; int gid_own = -1;
+                // (16 Dec, #232: an overflow member's game is the member it mirrors, in THAT member's party column; the Player Select opens in the game's own column,
+                // so the row search / clear use the party whose retail member list holds the game's own member id. PSPRECOMP_TAGTEAM_SEATSBEACON_OLD=1: the beacon's party.)
+                if (!std::getenv("PSPRECOMP_TAGTEAM_SEATSBEACON_OLD")) { const uint32_t pp0 = r32(0x08A6D7E0u); const uint32_t vw = okp(pp0) ? r32(pp0) : 0u; const int gid = okp(vw) ? static_cast<int>(r32(vw + 0x210u)) : -1; gid_own = gid;
+                    for (int q = 0; q < 2 && gid >= 0; q++) { const uint32_t Lq = 0x09B6E020u + 12u * uint32_t(q); int16_t cq; std::memcpy(&cq, g_ram + ((Lq + 10u) & 0x07FFFFFFu), 2);
+                        for (int j = 0; j < std::clamp<int>(cq, 0, 5); j++) { int16_t v; std::memcpy(&v, g_ram + ((Lq + 2u * uint32_t(j)) & 0x07FFFFFFu), 2); if (v == gid && q != pty) { std::fprintf(stderr, "[FFAROSTER] my game's column is party %d (member %d), not %d\n", q, gid, pty); pty = q; } } } }
                 auto row_free = [&](int r) { const uint32_t e = 0x09B6E056u + 58u * uint32_t(pty) + 6u * uint32_t(r); return static_cast<int8_t>(g_ram[e & 0x07FFFFFFu]) < 0; };
                 if (row == -1 && !rowold && (pty == 0 || pty == 1)) {
                     // k / m from retail's own party member list: 0x09B6E020 + 12 * party (room member ids, s16, join order), count at +10 (read by the host's row reservation
@@ -3222,6 +3230,8 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
                     // 16 Dec (#232, 12 humans: G, 4th of a party of 5, got row -1 and could never pick): more members than free rows. The pick is ours (beacon) and this
                     // machine's layout waits while it is open (ffa_inject_layout), so the Player Select opens on the member's own scratch row even when another pick holds it.
                     // PSPRECOMP_TAGTEAM_SEATSBEACON_OLD=1: none (old).
+                    // (an overflow member: its game is the mirrored member, retail opens only that member's own row: the row whose owner byte is the game's id; no clear)
+                    if (!std::getenv("PSPRECOMP_TAGTEAM_SEATSBEACON_OLD") && dissidia_tagteam_overflow_member() && gid_own >= 0) { for (int r = 0; r < 5; r++) { const uint32_t e = 0x09B6E056u + 58u * uint32_t(pty) + 6u * uint32_t(r); if (g_ram[e & 0x07FFFFFFu] == static_cast<uint8_t>(gid_own)) { sr = r; std::fprintf(stderr, "[FFAROSTER] overflow member: Player Select on my game's own row %d (member %d)\n", r, gid_own); break; } } }
                     if (sr < 0 && !std::getenv("PSPRECOMP_TAGTEAM_SEATSBEACON_OLD")) { sr = std::clamp(4 - kk, 0, 4); g_ffao_pick_clear.store(pty * 8 + sr); }   // (retail refuses a row another member owns: it is cleared here first)
                     row = sr; g_ffao_pick_tag = g_ffao_fld == 3;
                     std::fprintf(stderr, "[FFAROSTER] %s pick: Player Select on the free row %d\n", g_ffao_fld == 1 ? "MAIN" : "TAG-IN", row);
