@@ -376,3 +376,15 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
     and Lightning came back from the line with hp 9844; NETSYNC 0. `mp_menus.py --tagmenu SECS:COPY:FACE;...`; check `mp_tag_menu` (baseline).
   - Still to do: extras (refused for now), the strip drawn over the HUD, the chosen player's notice + sound, cooldowns shown to all, the
     host's rule rows (neutral only, cooldown, assist bar, "no tag-in without a KO").
+- 16 Dec: tag-in menu for a player's EXTRA too (opt-out `PSPRECOMP_TAGTEAM_TAGMENU_EXTRA_OLD=1`): the body is rebuilt in place; his own next fighter
+  keeps his pad; a waiting player gets the stream (`dissidia_ttnet_set_driver`, the pad controller stays). A CPU waiting seat cannot take a player's
+  extra yet (refused, logged: the pad controller would have to become an AI one); a CPU extra has no pad, so no menu.
+  - tm2 (4 humans, tag-ins, ON STAGE 3): the slot's own tag-in and a waiting player's tag-in worked on every copy (NETSYNC 0), but the extra's
+    tag asked on the same frame was refused "busy" (the slot's rebuild). A tag blocked only by ANOTHER fighter's entrance / rebuild / EX Burst now
+    waits up to 3 s. Opt-out `PSPRECOMP_TAGTEAM_TAGMENU_WAIT_OLD=1`. New check `mp_tag_menu_players` (baseline).
+  - tmp1/tmp2: each menu tag played the full entrance (~4 s), so a third tag asked on the same frame waited past the cap, and the party row
+    of a player whose fighter still stood was not marked (`comms_next_char` skips him): his bench came up empty after a tag-out. Now a menu tag
+    has no entrance (as Tag Duel's swap; opt-out `PSPRECOMP_TAGTEAM_TAGMENU_ENTR_OLD=1`), the wait is up to 6 s, the rows are marked / freed
+    by owner and character, and a refusal logs the bench. The check runs with `TAGMENU_CD=0` (which copy is on which team follows the MACs;
+    the team cooldown refused a team mate's tag in tmp2, as it should).
+  - `mp_tag_menu_players` PASS (tmp3); EXTRA_OLD fails it; ENTR_OLD + WAIT_OLD together fail it (tmp4_both); either alone passes.
