@@ -116,9 +116,11 @@ of the fork.
      metadata alone (no game bytes; `data_b64` is now optional in the JSON and a normal `recompile` refuses an unhydrated file).
      The three non-fingerprint headers are byte-identical to the ones of a real output (checked). The core is then built with
      `PSPRECOMP_OUTPUT_DIR=<stub>`, so CI needs no game.
-   - `.github/workflows/release.yml`: on a `v*` tag (or by hand for artifacts only) a Windows job builds the recompiler, an Ubuntu
-     job installs SDL2's build headers, builds both platforms with `build_release.py`, writes `manifest.json`
-     (`release/make_manifest.py`) and a `publish` job runs `gh release create` with the archives and the manifest.
+   - `.github/workflows/psprecomp-release.yml`: on a `v*` tag (a game release) or an `installer-v*` tag (an installer release), or by
+     hand (input `kind`; builds and uploads workflow artifacts only, never publishes). A `previous` job fetches the published signed
+     manifest and decides what to reuse (`release/check_parts.py plan`); a Windows job builds the recompiler (game releases), the
+     build jobs run `build_release.py` per platform, the install test runs, `manifest.json` is written (`release/make_manifest.py
+     --previous`) and signed, and a `publish` job runs `gh release create`. The two kinds: "Separate installer and game releases" below.
    - **Release notes** (`release/make_notes.py`, run by the `publish` job): the install table, then what changed since the last
      *published* release (a tag whose build failed has no release, so its changes roll into the next). If `release/notes/<tag>.md`
      exists it is used as written; otherwise each merged PR gives the bullets of its `## Release notes` section (the PR template asks
@@ -346,6 +348,17 @@ over.
 **Updater and wizard.** `update.py check|apply --components` (the wizard passes it): `UPDATE version=<game> ... parts=installer,game
 installer=<v>`; apply downloads every part first, then installs the installer first, replacing and removing only that part's files.
 A manifest without `components` falls back to the combined archive.
+
+**Automated checks.**
+- Pull requests (`psprecomp-pr-check.yml`, job `release-parts`): `release/check_parts.py pr` fails a change that touches the
+  installer's sources (`installer.sources` in `release/components.json`: `setup/` without its tests and the Android engine, and the
+  runtime files the wizard compiles) without raising `installer.version`, a version that goes down, an invalid `components.json`, and
+  a `game.min_layout_api` above the published installer's `layout_api` without a new installer. `release/test_components.py` runs too.
+- Releases (`previous` job, `release/check_parts.py plan`): each part records its source commit (`component.json`, the manifest);
+  a game release refuses to reuse a published installer whose sources changed since that commit unless the version was raised (then
+  it builds both); an installer tag must match `installer.version`, must be newer than the published one and needs a published game
+  part.
+- When the wizard starts compiling a new file, add it to `installer.sources`.
 
 **Making a release.**
 - *Game release* (most releases): tag `vX.Y.Z` as before. It reuses the published installer part (fetched with

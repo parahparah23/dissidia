@@ -59,6 +59,10 @@ These decisions are accumulated from 18+ completed plans. Violating them causes 
 - `thread_local PspThread* g_current` -- each OS thread knows its PspThread without shared lookup
 - NO game-specific data in runtime core: per-game code lives in `games/<id>/runtime/` (selected by `-DPSPRECOMP_GAME`, default `dissidia`), per-game choices in `games/<id>/game.toml`, binary facts in generated headers (`recomp_module.h`, `recomp_game_config.h`). A fix that only works for one title belongs in its game module, never in `runtime/src`
 
+### Releases
+- A release has two parts with their own versions (`release/components.json`): the installer (the wizard program) and the game (everything else). Tag `vX.Y.Z` releases the game, `installer-vX.Y.Z` the installer; players download only the newer part (docs/installer.md "Separate installer and game releases")
+- A change to the installer's sources (`installer.sources`: `setup/`, the runtime files the wizard compiles) MUST raise `installer.version` in the same change; the PR check (`release/check_parts.py pr`) fails otherwise. A game part that needs a newer wizard raises `game.min_layout_api` (and the installer's `layout_api`)
+
 ### Emitter/IR
 - Mid-entry dispatch: wrapper sets `ctx->entry_point`, parent switch dispatches to label, clears before goto
 - Branch/jump IR stores absolute u32 target addresses (not raw offsets)

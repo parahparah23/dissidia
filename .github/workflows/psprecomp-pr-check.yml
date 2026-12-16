@@ -31,6 +31,21 @@ defaults:
     working-directory: psprecomp
 
 jobs:
+  release-parts:
+    # The installer / game release parts (docs/installer.md "Separate installer and game releases"): a change to the installer's sources
+    # must raise release/components.json installer.version (else the next release ships the old installer), and the part assembly,
+    # manifest merge and updater (incl. installs from before the split) are tested with a fake toolchain. Python + git only.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Installer version raised when the installer changed
+        if: github.event_name == 'pull_request'
+        run: python3 release/check_parts.py pr --base "origin/${{ github.base_ref }}"
+      - name: Release parts test
+        run: python3 release/test_components.py
+
   core-and-wizard:
     name: ${{ matrix.platform }} core + wizard
     # The maintainer's self-hosted runner (faster, keeps the toolchain bundle); pull requests from forks always use GitHub's runners.

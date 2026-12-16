@@ -47,6 +47,8 @@ jobs:
       game_version: ${{ steps.plan.outputs.game_version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # check_parts.py compares the installer sources with the commit the published installer was built from
       - name: Plan
         id: plan
         run: |
@@ -56,30 +58,9 @@ jobs:
           else
             echo "no published manifest (first release?)"; echo '{}' > prev/manifest.json
           fi
-          python3 - "$KIND" "${VERSION}" >> "$GITHUB_OUTPUT" <<'PY'
-          import json, re, sys
-          kind, version = sys.argv[1], sys.argv[2]
-          prev = json.load(open("prev/manifest.json")).get("components") or {}
-          want = json.load(open("release/components.json"))["installer"]["version"]
-          pub = (prev.get("installer") or {}).get("version")
-          game = (prev.get("game") or {}).get("version")
-          key = lambda v: tuple(int(x) for x in v.split("."))
-          if kind == "installer":
-              v = re.sub(r"^installer-v", "", version)
-              if v != want and not version.startswith("0.0.0"):
-                  sys.exit("tag %s: release/components.json says installer %s" % (version, want))
-              if not game:
-                  sys.exit("the published release has no game part (from before the split): make a game release first")
-              if pub and key(want) <= key(pub):
-                  sys.exit("installer %s is already published (%s): bump release/components.json installer.version" % (want, pub))
-              print("game_version=" + game)
-              print("reuse_installer=false")
-          else:
-              reuse = pub == want
-              print("reuse_installer=" + ("true" if reuse else "false"))
-              print("game_version=")
-              print("installer: %s (published %s)" % ("reused" if reuse else "built " + want, pub), file=sys.stderr)
-          PY
+          # what to build and reuse, and the guards (tag matches release/components.json, no installer version published twice, no reused
+          # installer whose sources changed since it was built): release/check_parts.py plan
+          python3 release/check_parts.py plan --kind "$KIND" --version "$VERSION" --manifest prev/manifest.json >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:

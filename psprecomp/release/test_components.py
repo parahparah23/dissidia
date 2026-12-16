@@ -137,7 +137,7 @@ def main():
 
     # C: installer only, built from B's game archive
     C = os.path.join(base, "C"); os.makedirs(C)
-    im2 = os.path.join(base, "installer-meta2.json"); json.dump({"version": "1.0.1", "layout_api": 1}, open(im2, "w"))
+    im2 = os.path.join(base, "installer-meta2.json"); json.dump({"version": "1.0.1", "layout_api": 1, "commit": "c0ffee"}, open(im2, "w"))
     outC = assemble(C, "DissidiaRecomp-0.2.1-" + PLAT, ["--wizard", w2, "--game-from", os.path.join(B, "DissidiaRecomp-game-0.2.1-%s.tar.xz" % PLAT),
                                                          "--installer-meta", im2, "--component-archives", "installer", "--no-archive"])
     check(os.path.islink(os.path.join(outC, "toolchain", "bin", "cc")), "C: the reused game part keeps its symlinks (the Setup payload)")
@@ -159,6 +159,9 @@ def main():
     check(updater(root, "check", mbad).startswith("ERROR"), "a game needing a newer installer layout: check says so")
     r = subprocess.run([sys.executable, UPDATE, "apply", "--root", root, "--manifest", "file://" + mbad, "--components"], capture_output=True, text=True)
     check(r.returncode == 1 and rj(root)["components"]["game"]["version"] == "0.2.1", "... and apply changes nothing")
+
+    check(all(e.get("commit") for e in (mC["components"]["installer"], mC["components"]["game"])) if isinstance(mC, dict) else
+          all(json.load(open(mC))["components"][k].get("commit") for k in ("installer", "game")), "the manifest records each part's source commit")
 
     # what the release workflow reuses: release/fetch_part.py on C's (signed) manifest
     FETCH = os.path.join(HERE, "fetch_part.py")

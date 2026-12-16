@@ -219,15 +219,19 @@ def main():
     if os.path.isdir(out):
         shutil.rmtree(out)
     comps = json.load(open(os.path.join(a.repo, "release", "components.json")))
-    inst = {"version": comps["installer"]["version"], "layout_api": int(comps["installer"]["layout_api"])}
+    commit = os.environ.get("GITHUB_SHA") or (subprocess.run(["git", "-C", a.repo, "rev-parse", "HEAD"], capture_output=True, text=True)
+                                              .stdout.strip())   # the sources a part is built from (release/check_parts.py plan)
+    a.commit = commit
+    inst = {"version": comps["installer"]["version"], "layout_api": int(comps["installer"]["layout_api"]), "commit": commit}
     if a.installer_meta:
         im = json.load(open(a.installer_meta))
-        inst = {"version": im["version"], "layout_api": int(im.get("layout_api", 1))}
+        inst = {"version": im["version"], "layout_api": int(im.get("layout_api", 1)), "commit": im.get("commit", "")}
     if a.game_from:
         gm = unpack_part(a.game_from, out)
         if gm.get("component") != "game" or gm.get("platform") != a.platform:
             die("%s is the %s part for %s, not the game part for %s" % (a.game_from, gm.get("component"), gm.get("platform"), a.platform))
         a.version = gm["version"]
+        a.commit = gm.get("commit", "")
         game_min_layout = int(gm.get("min_layout_api", 1))
         meta = json.load(open(os.path.join(out, "toolchain", "toolchain.json")))
         shutil.copy2(a.wizard, os.path.join(out, "DissidiaRecomp" + exe))
@@ -366,7 +370,7 @@ def finish(a, out, win, meta, inst, game_min_layout):
     rebuild_fp = fingerprint(lambda r: r.startswith(("bin/psprecomp", "game/analysis/", "game/overlay_", "game/tools/"))
                              or r in ("game/game.toml", "toolchain/toolchain.json"))
     relink_fp = fingerprint(lambda r: r.startswith("sdk"))
-    components = {"installer": dict(inst), "game": {"version": a.version, "min_layout_api": game_min_layout}}
+    components = {"installer": dict(inst), "game": {"version": a.version, "min_layout_api": game_min_layout, "commit": a.commit}}
     rj = {"version": a.version, "platform": a.platform, "bundle_version": meta["bundle_version"], "zig_target": meta["zig_target"],
           "rebuild_fingerprint": rebuild_fp, "relink_fingerprint": relink_fp, "manifest_url": a.manifest_url, "files": files,
           "components": components}
@@ -379,7 +383,7 @@ def finish(a, out, win, meta, inst, game_min_layout):
         if comp not in ("installer", "game"):
             die("--component-archives: %s is not a part" % comp)
         ver = inst["version"] if comp == "installer" else a.version
-        cm = {"component": comp, "version": ver, "platform": a.platform,
+        cm = {"component": comp, "version": ver, "platform": a.platform, "commit": inst["commit"] if comp == "installer" else a.commit,
               "files": {r: v for r, v in files.items() if component_of(r) == comp}}
         if comp == "installer":
             cm["layout_api"] = inst["layout_api"]
