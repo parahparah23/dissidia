@@ -20289,6 +20289,13 @@ namespace {
 std::atomic<bool> g_overflow_member{false};
 bool ownroom_allow(const uint8_t*) { return true; }
 void ownroom_joined(const uint8_t* h) { g_overflow_member.store(true); std::fprintf(stderr, "[OWNROOM] this copy is an overflow member of %02X:%02X:%02X:%02X:%02X:%02X (the room is full)\n", h[0], h[1], h[2], h[3], h[4], h[5]); }
-struct OwnRoomReg { OwnRoomReg() { if (!std::getenv("PSPRECOMP_TAGTEAM_OWNROOM_OLD")) psp_adhoc_set_overflow_hooks(ownroom_allow, ownroom_joined); } } g_ownroom_reg;
+// The room record (docs/battle-engine/menu-multilobby.md 3.4): ten 0xF0-byte member cards, the card's first 6 bytes its MAC; every game finds its
+// member id by its own MAC. An overflow member promoted at the start gets the stream of one member (the host's choice): it takes that member's card.
+void ownroom_rewrite(uint8_t* r, size_t len, const uint8_t* own, const uint8_t* as) {
+    for (int i = 0; i < 10 && size_t(i + 1) * 0xF0 <= len; i++) if (std::memcmp(r + i * 0xF0, as, 6) == 0) {
+        std::memcpy(r + i * 0xF0, own, 6); std::fprintf(stderr, "[OWNROOM] room data: card %d (the mirrored member) now carries this copy's MAC\n", i); return; }
+    std::fprintf(stderr, "[OWNROOM] room data: the mirrored member has no card\n");
+}
+struct OwnRoomReg { OwnRoomReg() { if (!std::getenv("PSPRECOMP_TAGTEAM_OWNROOM_OLD")) { psp_adhoc_set_overflow_hooks(ownroom_allow, ownroom_joined); psp_adhoc_set_overflow_room_rewrite(ownroom_rewrite); } } } g_ownroom_reg;
 }
 bool dissidia_tagteam_overflow_member() { return g_overflow_member.load(); }

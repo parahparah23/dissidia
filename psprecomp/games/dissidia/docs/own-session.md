@@ -552,3 +552,12 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Next:
     - find the member list in the room data / the game's room record, so the game module can add the overflow member locally (its own entry only);
     - make the host's players screen count only members it can seat.
+- 16 Dec, own room step 2c (the overflow member takes the mirrored member's card; opt-in `PSPRECOMP_ADHOC_OVERFLOW_PROMOTE=1`; run or5):
+  - Room record layout (menu-multilobby.md 3.4): ten 0xF0-byte member cards; each game finds its member id by its own MAC.
+  - At the start, the host's runtime picks one established member as the mirror and sends its MAC in MO_OVERFLOW before the accept.
+  - The joiner's runtime hands the room data to the game module (`psp_adhoc_set_overflow_room_rewrite`, generic).
+  - tagteam puts this copy's MAC on that member's card: "[OWNROOM] room data: card 2 ... now carries this copy's MAC".
+  - The host's shadow links mirror exactly that member's stream.
+  - Result: D's game opens Party Select, and all 4 copies reach the players screen; no room deleted.
+  - Now stuck at "picks enabled": the hidden Party Select waits for 4 seats' join messages, and the host's game has 3 members.
+  - Next: the party record written from our plan on every copy, with no join messages (the phase 1 plan below, "Next (phase 1)"). Retail's 2 x 5 Party Select cannot hold 10+ anyway.

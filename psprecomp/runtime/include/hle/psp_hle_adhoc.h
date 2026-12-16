@@ -95,6 +95,9 @@ void psp_adhoc_set_match_filter(bool (*allow)(const uint8_t mac[6]));
 // overflow member (no event to the game, the joiner's game keeps waiting); joined(host) runs on the joiner when its host does so. Both are
 // called with the layer's lock held: they must not call into this layer. nullptr = off (retail: the join is refused).
 void psp_adhoc_set_overflow_hooks(bool (*allow)(const uint8_t mac[6]), void (*joined)(const uint8_t host[6]));
+// Joiner side, when the host promotes us at its start: the host mirrors one member's stream to us; rewrite(room, len, own, as) lets the game
+// module adjust the room data so its game takes that member's place (called under the lock, like the hooks above).
+void psp_adhoc_set_overflow_room_rewrite(void (*rewrite)(uint8_t* room, size_t len, const uint8_t own[6], const uint8_t as[6]));
 int psp_adhoc_overflow_members(uint8_t (*macs)[6], int max);   // host: the overflow members' MACs, returns their count
 bool psp_adhoc_overflow_host(uint8_t host[6]);                  // joiner: true (and the host's MAC) while it is an overflow member
 
