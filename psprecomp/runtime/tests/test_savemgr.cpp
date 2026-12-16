@@ -25,6 +25,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#ifndef _WIN32
+#include <unistd.h>   // mkdtemp (macOS declares it only here)
+#endif
 
 namespace fs = std::filesystem;
 using psp_sddialog::SetKind;
@@ -736,7 +739,7 @@ static void test_real(const fs::path& T) {
         std::string r;
         for (auto& s : psp_savemgr::scan(root))
             for (auto& f : fs::directory_iterator(s.path))
-                r += f.path().string() + ":" + std::to_string(f.file_size()) + ":" + std::to_string(f.last_write_time().time_since_epoch().count()) + ";";
+                r += f.path().string() + ":" + std::to_string(f.file_size()) + ":" + std::to_string((long long)f.last_write_time().time_since_epoch().count()) + ";";
         return r;
     };
     const std::string snap0 = snap();
