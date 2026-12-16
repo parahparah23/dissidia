@@ -2031,10 +2031,25 @@ def mp_slot():
         f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return n, f
         except OSError:
-            f.close()
+            f.close(); continue
+        if slot_ports_free(n): return n, f
+        print('slot %d: its ports are in use by copies outside this run (another session?): skipped' % n, flush=True)
+        f.close()
     return None
+
+
+def slot_ports_free(n):
+    """16 Dec: the flock only keeps out runs that share this /tmp; another session's copies on the same slot's ports joined our rooms (reg232d). True when the
+    slot's UDP ports (mp_menus / mp_fast: 49600 + 64n + 8k, span 4) and debug ports (9760 + 8n + k) can all be bound."""
+    import socket
+    for kind, ports in ((socket.SOCK_DGRAM, [49600 + 64 * n + q for q in range(64)]), (socket.SOCK_STREAM, [9760 + 8 * n + k for k in range(8)])):
+        for p in ports:
+            so = socket.socket(socket.AF_INET, kind)
+            try: so.bind(('0.0.0.0', p))
+            except OSError: return False
+            finally: so.close()
+    return True
 
 
 def check_mp_team_lobby(a, out):
