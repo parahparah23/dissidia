@@ -2513,9 +2513,14 @@ bool psp_adhoc_matching_hosting() {
     for (auto& [id, m] : g_match) if (m.started && m.mode == 1) return true;
     return false;
 }
-bool psp_adhoc_matching_joined() {   // a client-mode matching is in a room: its host accepted it (ESTAB), or took it as an overflow member (REQ_OF with g_overflow_is)
+int psp_adhoc_matching_room_count() {   // host: the players in its room (itself, accepted members, overflow members); 0 when not hosting
     std::lock_guard<std::mutex> lk(g_mu);
-    for (auto& [id, m] : g_match) if (m.started && m.mode == 2) for (auto& [mac, p] : m.peers) if (p.s == MPeer::ESTAB || (g_overflow_is && mac == g_overflow_host && p.s == MPeer::REQ_OF)) return true;
+    for (auto& [id, m] : g_match) if (m.started && m.mode == 1) { int n = 1; for (auto& [mac, p] : m.peers) if (p.s == MPeer::REQ_BY || p.s == MPeer::ACCEPTED || p.s == MPeer::ESTAB || p.s == MPeer::OVERFLOW) n++; return n; }   // (REQ_BY: a game accepts its room's joins only at the start)
+    return 0;
+}
+bool psp_adhoc_matching_joined() {   // a client-mode matching is in a room: its host accepted it (ESTAB) or holds its join (REQ_OF, an overflow member too)
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto& [id, m] : g_match) if (m.started && m.mode == 2) for (auto& [mac, p] : m.peers) if (p.s == MPeer::ESTAB || p.s == MPeer::REQ_OF) return true;   // (REQ_OF: our join waits for the host's start: retail's "Please wait while the members are finalized"; an overflow member waits the same way)
     return false;
 }
 int psp_adhoc_matching_serial() {   // matchings created so far (a new room changes it; a rematch in the same room does not)

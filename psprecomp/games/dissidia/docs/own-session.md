@@ -604,3 +604,10 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
     - So members past the ten get a page 2 of our own in the retail slot look, numbered 11-20, with nickname and card icon. R shows it; L or any other button goes back. A pill at the right of the "Customize" header shows "R 11-n" / "L 1-10".
     - Overflow members flag themselves in the beacon (byte 3 bit 1, plus the icon in bytes 22-23), so the host and every member draw it.
     - mp_room_overflow checks it on the host and a member (rp1 PASS).
+- **16 Dec, player count on the room screen** (user: "can you also put a count of total connected players on that screen somewhere" / "yes also show the number of players on clients"; behind `PSPRECOMP_TAGTEAM_ROOMPAGE_OLD` too).
+  - Host: an "N players" pill at the title bar's right end, counting itself + held / accepted joins + overflow members (runtime `psp_adhoc_matching_room_count`; joins still pending count too, because the game accepts its room only at the start).
+  - Members (overflow members too): retail never shows them the slots, only "Entered <host>'s room. Please wait while the members are finalized.". They get "Players in the room: N" inside that dialog, from the host's beacon (byte 3 bits 2-7).
+  - Page 2 is the host's only (the slots are his screen).
+  - Members waiting for the start count as in the room (`psp_adhoc_matching_joined`: REQ_OF too).
+  - mp_room_overflow checks 4 players on the host and on member B (rp5 PASS). The ROOMPAGE_OLD run (rpo) fails the page and count checks.
+  - Also (seats from beacons, in progress, `PSPRECOMP_TAGTEAM_SEATSBEACON_OLD`): in the Free-for-all / Teams lobby, every placed human and every overflow member is a seat (`players_sorted`), and the players screen takes up to `ffa_seats_max()` human rows (was 4).

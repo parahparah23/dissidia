@@ -322,7 +322,7 @@ constexpr uint32_t GB_LOCAL_PTR = 0x089D7F3Cu;   // EBOOT: the local player's gr
 constexpr uint32_t GB_MEMBER = 0x089D7F44u;      // EBOOT: 0 on the room's host, 1 on the other members
 constexpr uint32_t GB_REGS = 0x09B6F2B4u;        // the characters this player registered on the Tournament setup screen (5 words, the left
                                                  // column's rows, 0 = empty; zeroed when the screen opens, a row is written on its YES)
-struct NetPlayer { int party = -1; bool host = false, local = false, overflow = false; uint8_t mode = 0, serial = 0, cpu_mask = 0, own_mask = 0; int n = 0; uint8_t regs[5] = {}; uint8_t mac[6] = {};
+struct NetPlayer { int party = -1; bool host = false, local = false, overflow = false; uint8_t room_count = 0; uint8_t mode = 0, serial = 0, cpu_mask = 0, own_mask = 0; int n = 0; uint8_t regs[5] = {}; uint8_t mac[6] = {};
     uint8_t cfg[5][3] = {{5,0,0},{5,0,0},{5,0,0},{5,0,0},{5,0,0}};
     // The CPU party (docs "Proper PvE"): only the host's counts. Up to 5 CPU rows for the party OPPOSITE the host's (no human of it needed): characters and settings, bytes 24-39 of the beacon.
     uint8_t look2 = 0;   // 14 Dec [ONLOOK]: the outfit (LOOK 1-8 from his own save) of his first / second own row, low / high nibble (beacon byte 39, roster byte 54)
@@ -458,7 +458,7 @@ int cfg_slot(uint8_t own_mask, int row) { if (row < 0 || row > 4 || !((own_mask 
 bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
     if (len < kTagNetLen || d[0] != 'T' || d[1] != 'T' || d[2] != kTagNetVersion) return false;
     p.party = d[4] <= 1 ? d[4] : -1; p.host = (d[5] & 1) != 0; p.mode = d[6]; p.serial = d[7];
-    p.overflow = (d[3] & 2u) != 0; if (p.overflow && (d[22] & 0xC0u) == 0xC0u) p.icon = static_cast<uint16_t>(((d[22] & 3u) << 8) | d[23]);   // 16 Dec (#232 room page): an overflow member (beacon byte 3 bit 1) and its card icon
+    p.room_count = static_cast<uint8_t>(d[3] >> 2); p.overflow = (d[3] & 2u) != 0; if (p.overflow && (d[22] & 0xC0u) == 0xC0u) p.icon = static_cast<uint16_t>(((d[22] & 3u) << 8) | d[23]);   // 16 Dec (#232 room page): an overflow member (beacon byte 3 bit 1) and its card icon
     p.n = std::min<int>(d[8], 5); for (int i = 0; i < 5; i++) p.regs[i] = i < p.n ? d[9 + i] : 0;
     p.cpu_mask = static_cast<uint8_t>(d[14] & ((1u << p.n) - 1u)); p.own_mask = static_cast<uint8_t>(d[15] & ((1u << p.n) - 1u));
     for (int r = 0; r < 5; r++) {   // the CPU settings: slot k = the k-th own row after the player's first (two bytes: strength << 4 | type, level)
@@ -595,6 +595,7 @@ void mp_sync_mode() {
     // 16 Dec (#232, user: "retail screens sized for 10 never see more than 10: can we modify them so the host can see all players including overflow"): an overflow
     // member says so in its beacon (byte 3 bit 1) with its card icon, so every copy in the room can list it on the room screen's page 2 (tagteam_menu.cpp room_page).
     // PSPRECOMP_TAGTEAM_ROOMPAGE_OLD=1: no flag (no page 2).
+    if (!roompage_old()) if (const int rc = psp_adhoc_matching_room_count(); rc > 0) d[3] |= static_cast<uint8_t>(std::min(rc, 63) << 2);   // (the room host: players in the room, bits 2-7; user: "a count of total connected players on that screen")
     if (!roompage_old() && psp_adhoc_overflow_host(nullptr)) { d[3] |= 2u; if (!(d[18] & 0x80u)) if (const uint16_t ic = own_card_icon()) { d[22] = static_cast<uint8_t>(0xC0u | (ic >> 8)); d[23] = static_cast<uint8_t>(ic & 0xFFu); } }
     psp_adhoc_set_game_data(d, kTagNetLen);
     bool any = local, all_know = true;
@@ -3069,8 +3070,12 @@ int humans_in_party(int party) { std::vector<NetPlayer> t; int n = 0; for (const
 bool ffa_seat_less(const NetPlayer* a, const NetPlayer* b) { const bool ha = a->host || (a->local && (g_me.host || g_room_host)), hb = b->host || (b->local && (g_me.host || g_room_host)); if (ha != hb) return ha; return std::memcmp(a->mac, b->mac, 6) < 0; }
 bool ffa_seat_order() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FFASEAT_OLD") != nullptr; return !old && dissidia_tagteam_lobby_is_ffa(); }
 std::vector<const NetPlayer*> players_sorted(const std::vector<NetPlayer>& pl) {
-    std::vector<const NetPlayer*> v; for (const NetPlayer& p : pl) if (p.party >= 0 && p.n > 0) v.push_back(&p);
-    if (ffa_seat_order()) { std::sort(v.begin(), v.end(), ffa_seat_less); return v; }
+    // 16 Dec (#232, 12 humans: the Teams players screen had 4 human rows): in the seat-ordered lobbies (Free-for-all / Teams) a human is a seat once the room placed him
+    // (party) or he is an overflow member; retail's setup rows (n) are only the first 2..5 per party. PSPRECOMP_TAGTEAM_SEATSBEACON_OLD=1: rows needed (old).
+    static const bool sb_old = std::getenv("PSPRECOMP_TAGTEAM_SEATSBEACON_OLD") != nullptr;
+    const bool so = ffa_seat_order();
+    std::vector<const NetPlayer*> v; for (const NetPlayer& p : pl) if ((p.party >= 0 && p.n > 0) || (so && !sb_old && (p.party >= 0 || p.overflow))) v.push_back(&p);
+    if (so) { std::sort(v.begin(), v.end(), ffa_seat_less); return v; }
     // (party, the player's first own character, MAC): the rows are the party's column, the same for every member of the party
     // (1 Dec: the first own ROW, not the character id: the rows are the Tournament's / the Battle Lobby's order of the party, e.g. Kain Yuna Laguna Vaan Lightning (24 28 27 30 31) where the id order would put Laguna before Yuna)
     auto first_own = [](const NetPlayer* p) { if (std::getenv("PSPRECOMP_TAGTEAM_SORT_CHAR")) { for (int i = 0; i < p->n; i++) if ((p->own_mask >> i) & 1) return static_cast<int>(p->regs[i]); return 999; } for (int i = 0; i < p->n; i++) if ((p->own_mask >> i) & 1) return i; return 999; };
@@ -20315,4 +20320,11 @@ int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max)
         k++;
     }
     return k;
+}
+// 16 Dec (#232, user: "can you also put a count of total connected players on that screen somewhere"): the players in the room (retail members + overflow
+// members, the host included): the host's own count, a member's from the host's beacon (byte 3 bits 2-7). 0 = not known.
+int dissidia_tagteam_room_count() {
+    if (const int rc = psp_adhoc_matching_room_count(); rc > 0) return rc;
+    for (const NetPlayer& p : group_players()) if (!p.local && p.host && p.room_count) return p.room_count;
+    return 0;
 }

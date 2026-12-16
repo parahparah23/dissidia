@@ -115,7 +115,7 @@ void dissidia_tagteam_sp_assist_toggle();
 void dissidia_tagteam_sp_get_cfg(int row, uint8_t out[3]);
 void dissidia_tagteam_sp_set_cfg(int row, const uint8_t in[3]);
 
-int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max);   // tagteam.cpp: the room's overflow members (16 Dec, #232 room page)
+int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max); int dissidia_tagteam_room_count();   // tagteam.cpp: the room's overflow members (16 Dec, #232 room page)
 void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);   // own_session.cpp
 uint64_t dissidia_tagteam_ffa_taken(bool tag); int dissidia_tagteam_ffa_pick_conflicts();   // tagteam.cpp
 namespace {
@@ -2675,30 +2675,47 @@ uint32_t room_page_tick(uint32_t raw) {   // every pad poll (menu_pad_inner): re
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ROOMPAGE_OLD") != nullptr;
     static uint32_t prev = 0; const uint32_t edge = raw & ~prev; prev = raw;
     if (old || !g_ram || r32(OVL_BASE) != 2 || !dissidia_tagteam_menu_mode_on()) { g_room_page = 0; return raw; }
-    const bool in_room = ((psp_adhoc_matching_hosting() && g_om_done) || psp_adhoc_matching_joined()) && !psp_adhoc_overflow_host(nullptr)
+    const bool in_room = ((psp_adhoc_matching_hosting() && g_om_done) || psp_adhoc_matching_joined()) 
         && !g_ffao_own.load() && steady_ms() - g_ffao_ps_ms > 400 && steady_ms() - g_ffao_setup_ms > 400;   // (not ffao_active(): the host's lobby beacon makes that true from the room's creation on)
     std::string names[10]; uint16_t icons[10] = {};
     const int n = in_room ? std::min(10, dissidia_tagteam_room_overflow(names, icons, 10)) : 0;
     { static int ln = -1; static std::string lk; std::string k; for (int i = 0; i < n; i++) k += (i ? ", " : "") + names[i];
       if (n != ln || k != lk) { ln = n; lk = k; if (in_room || n) std::fprintf(stderr, "[ROOMPAGE] room screen: %d member(s) past the game's ten%s%s\n", n, n ? ": " : "", k.c_str()); } }
-    if (n <= 0) { g_room_page = 0; return raw; }
+    const int total = in_room ? dissidia_tagteam_room_count() : 0;   // (user: "a count of total connected players on that screen")
+    { static int lt = -1; if (total != lt) { lt = total; if (in_room) std::fprintf(stderr, "[ROOMPAGE] players in the room: %d\n", total); } }
+    // A member (an overflow member too) never sees retail's slots: until the start it waits on "Entered <host>'s room. Please wait while the members are finalized."
+    // It gets the count inside that dialog; page 2 is the host's (the slots are his screen only).
+    const bool host_screen = psp_adhoc_matching_hosting();
+    if (!host_screen) {
+        if (total <= 0) return raw;
+        ge_draw_set_game_layer_ttl(120); g_layer.begin(std::max(2, psp_sddialog::output_scale()));
+        char t[48]; std::snprintf(t, sizeof t, "Players in the room: %d", total);
+        const float w = g_layer.text(t, true, 7.6f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 7.6f, (kScrW - w) / 2.f, 172.f, LayerColor{60, 60, 110, 1.f});
+        g_layer.tag("roompage"); g_layer.publish();
+        return raw;
+    }
+    if (n <= 0) g_room_page = 0;
+    if (n <= 0 && total <= 0) return raw;
     const int was = g_room_page;
-    if (edge & BTN_R) g_room_page = 1; else if (edge & BTN_L) g_room_page = 0; else if (edge) g_room_page = 0;
+    if (n > 0) { if (edge & BTN_R) g_room_page = 1; else if (edge & BTN_L) g_room_page = 0; else if (edge) g_room_page = 0; }
     if (g_room_page != was) std::fprintf(stderr, "[ROOMPAGE] page %d (%s)\n", g_room_page + 1, g_room_page ? "members 11 on" : "retail's 1-10");
     ge_draw_set_game_layer_ttl(120); g_layer.begin(std::max(2, psp_sddialog::output_scale()));
     if (g_room_page == 1) {
         g_layer.band(36.f, 62.f, 462.f, 178.f, [&](float, float y) { const float t = (y - 62.f) / 116.f; return LayerColor{238 - 10 * t, 238 - 10 * t, 246 - 6 * t, 0.97f}; });   // over retail's slots
         for (int i = 0; i < 10; i++) room_slot(i, 1.f, i < n ? &names[i] : nullptr, i < n ? icons[i] : 0);
     }
-    {   // the hint: the right end of retail's "Customize" header (its text ends near x 385): which page the R / L key shows
-        char t[32]; if (g_room_page) std::snprintf(t, sizeof t, "L  1-10"); else if (n == 1) std::snprintf(t, sizeof t, "R  11"); else std::snprintf(t, sizeof t, "R  11-%d", 10 + n);
-        const float w = g_layer.text(t, true, 6.6f, 0, 0, LayerColor{0, 0, 0, 0}, true), x1 = 454.f, x0 = x1 - w - 10.f, y0 = 42.f, y1 = 54.f, cy = (y0 + y1) / 2.f;
+    // The pills at the right end of retail's "Customize" header (its text ends near x 385): the page key (with members past ten), then the player count left of it.
+    auto pill = [&](const char* t, float x1, bool dark, float y0 = 42.f) -> float {
+        const float w = g_layer.text(t, true, 6.6f, 0, 0, LayerColor{0, 0, 0, 0}, true), x0 = x1 - w - 10.f, y1 = y0 + 12.f, cy = (y0 + y1) / 2.f;
         g_layer.band(x0, y0, x1, y1, [&](float x, float y) { const float r = 6.f, dx = std::min(x - x0, x1 - x), dy = std::fabs(y - cy), lim = dx < r ? std::sqrt(std::max(0.f, r * r - (r - dx) * (r - dx))) : r;
-            const float m = std::clamp((lim - dy) * 1.5f, 0.f, 1.f); return LayerColor{50, 46, 130, 0.92f * m}; });
-        g_layer.text(t, true, 6.6f, x0 + 5.f, cy + 2.4f, LayerColor{255, 255, 255, 1.f});
-    }
+            const float m = std::clamp((lim - dy) * 1.5f, 0.f, 1.f); return dark ? LayerColor{50, 46, 130, 0.92f * m} : LayerColor{246, 246, 252, 0.95f * m}; });
+        g_layer.text(t, true, 6.6f, x0 + 5.f, cy + 2.4f, dark ? LayerColor{255, 255, 255, 1.f} : LayerColor{40, 42, 80, 1.f});
+        return x0;
+    };
+    if (n > 0) { char t[32]; if (g_room_page) std::snprintf(t, sizeof t, "L  1-10"); else if (n == 1) std::snprintf(t, sizeof t, "R  11"); else std::snprintf(t, sizeof t, "R  11-%d", 10 + n); pill(t, 454.f, true); }
+    if (total > 0) { char t[32]; std::snprintf(t, sizeof t, "%d player%s", total, total == 1 ? "" : "s"); pill(t, 474.f, false, 23.f); }   // (the count: the title bar's right end, under "Cancel wireless")
     g_layer.tag("roompage"); g_layer.publish();
-    return raw & ~(BTN_L | BTN_R);
+    return n > 0 ? raw & ~(BTN_L | BTN_R) : raw;
 }
 
 // ---- The online Free-for-all players screen (6 Dec, branch tt-online-menus; PSPRECOMP_TAGTEAM_FFAMENU_OLD=1 / ONLINEFLOW_OLD=1: the old flow) ----
@@ -2731,7 +2748,8 @@ int ffao_row_team(const FfaoRow* rows, int n, int p) {
     return dissidia_tagteam_cpu_row_team(p - h);
 }
 int ffao_rows(FfaoRow* out, uint8_t L[10], int* humans) {
-    LobbyRow lr[16]; const int h = std::min(4, dissidia_tagteam_lobby_roster(lr)); int n = 0;
+    static const bool sb_old = std::getenv("PSPRECOMP_TAGTEAM_SEATSBEACON_OLD") != nullptr;   // (16 Dec, #232: 12 humans had 4 rows: the human rows went to 4 at most)
+    LobbyRow lr[16]; const int h = std::min(sb_old ? 4 : ffa_seats_max(), dissidia_tagteam_lobby_roster(lr)); int n = 0;
     for (int i = 0; i < h; i++) {
         FfaoRow& r = out[n++]; r = FfaoRow{}; r.kind = 0; r.local = lr[i].local; r.host = lr[i].host; r.nrows = lr[i].n; r.party = lr[i].party; std::snprintf(r.name, 32, "%s", lr[i].name);
         int k = 0; for (int b = 0; b < 5; b++) if ((lr[i].own_mask >> b) & 1) { if (k == 0) { r.main_row = b; r.main = lr[i].regs[b]; } else if (k == 1) { r.tag_row = b; r.tag = lr[i].regs[b]; } k++; }

@@ -43,7 +43,8 @@ std::string psp_adhoc_peer_nick(const uint8_t* mac);   // a group member's nickn
 /// Room menus: this copy hosts a room; the rooms a searching copy lists (MACs, the game's list order); the beacon game bytes of any heard player.
 bool psp_adhoc_matching_hosting();
 bool psp_adhoc_matching_active();
-bool psp_adhoc_matching_joined();   // a client is in a room (accepted, or an overflow member)
+bool psp_adhoc_matching_joined();
+int psp_adhoc_matching_room_count();   // host: players in its room incl. itself and overflow members (0 = not hosting)   // a client is in a room (accepted, or an overflow member)
 int psp_adhoc_matching_serial();   // matchings created so far: changes with every new room (0 in PPSSPP-compatible mode)
 int psp_adhoc_matching_rooms(uint8_t (*macs)[6], int max);
 int psp_adhoc_peer_game_data(const uint8_t mac[6], uint8_t out[48]);

@@ -1372,7 +1372,7 @@ def check_mp_room_overflow(a, out):
     member's card at the start, all four copies reach the battle with the same six seats, each its own fighter, NETSYNC 0.
     PSPRECOMP_TAGTEAM_OWNROOM_OLD=1 fails it (a full room refuses the join as retail does).
     16 Dec (user: "retail screens sized for 10 never see more than 10: can we modify them so the host can see all players including overflow"): the room screen's page 2
-    lists D on the host and on a member (B); R on the host shows it. PSPRECOMP_TAGTEAM_ROOMPAGE_OLD=1 fails those checks (no page 2)."""
+    lists D on the host and on a member (B); R on the host shows it; both count 4 players in the room (user: "a count of total connected players on that screen"). PSPRECOMP_TAGTEAM_ROOMPAGE_OLD=1 fails those checks (no page 2)."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -1396,6 +1396,8 @@ def check_mp_room_overflow(a, out):
     v.check(any("[ROOMPAGE] room screen: 1 member(s) past the game's ten: D" in l for l in la), 'copy A (host): the room screen lists D past the ten (page 2)')
     v.check(any("[ROOMPAGE] room screen: 1 member(s) past the game's ten: D" in l for l in lb), 'copy B (member): the room screen lists D past the ten (page 2)')
     v.check(any('[ROOMPAGE] page 2' in l for l in la), 'copy A (host): R shows page 2')
+    v.check(any('[ROOMPAGE] players in the room: 4' in l for l in la), 'copy A (host): the room screen counts 4 players')
+    v.check(any('[ROOMPAGE] players in the room: 4' in l for l in lb), 'copy B (member): the room screen counts 4 players (from the host\'s beacon)')
     lay = {}
     for side in 'ABCD':
         path = os.path.join(out, 'run_%s.log' % side)
