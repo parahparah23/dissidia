@@ -423,9 +423,9 @@ def ffa_flow(a, cs, S, out):
         S.press(A, 'cross', gap=1.0)
         time.sleep(2.0); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'h_A_battle_lobby')
         for c in cs[1:]: m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'h_%s_waiting' % c.side)
-        if getattr(a, 'on_stage', 0) and rnd == 0:   # --on-stage N (15 Dec, Teams mode): the lobby's last row, ON STAGE: Right once = 4 fighters, twice = 3
+        if getattr(a, 'on_stage', 0) and rnd == 0:   # --on-stage N (15 Dec, Teams mode): the lobby's row ON STAGE (above the four tag rows): Right once = 4 fighters, twice = 3
             want = {4: 'ON STAGE 4 fighters', 3: 'ON STAGE 3 fighters'}[a.on_stage]
-            S.press(A, 'up', gap=0.6)
+            for _ in range(1 if 'TAGRULEROWS_OLD' in a.env else 5): S.press(A, 'up', gap=0.6)   # 16 Dec: TAG-IN / TAG COOLDOWN / TAG COST / TAG TIMING now follow ON STAGE
             for _ in range(2):
                 if f.count(A, re.escape(want)) > 0: break
                 S.press(A, 'right', gap=0.8)

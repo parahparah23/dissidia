@@ -417,3 +417,19 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
     powers, Opponent Info, spectating, overhead bars, HP feed) - all run; nothing to port. Commit da69338a.
   - Next: cooldowns shown to everyone (ring on the team panels), the host rule rows (neutral only, cooldown, assist bar, no tag-in without a
     KO), the neutral-only rule, then the own room / 10+ players.
+- 16 Dec (user: "show enemy reserve(s) on the other side of the screen; the tag-in wait timer next to all reserves; the reserve list needs to
+  look high quality"): the reserve rows are glass rows in the team's colour - a label chip, the NEXT fighter's face larger and framed, the rest
+  after it, the team's cooldown ring at the outer end. Yours on the left (IF KO'D, else TEAM X), every other team's on the right, stacked
+  (`PSPRECOMP_TAGTEAM_TAGMENU_KOORDER_OLD=1` = no per-team rows, `PSPRECOMP_TAGTEAM_RESERVE_LOOK_OLD=1` = the old strip). The faces are cropped
+  to the frame's aspect from the portrait's end (the whole 128x32 strip squashed the face and showed the strip art). Cooldown rings also sit
+  beside each team panel (`PSPRECOMP_TAGTEAM_TAGMENU_CDRING_OFF=1`), and turn into a green READY pulse.
+  - Host rule rows in the Teams lobby: TAG-IN (Menu + KO / KO only), TAG COOLDOWN (10/5/8/12/15/20 s / Off), TAG COST (1 assist bar / Free),
+    TAG TIMING (Neutral only / Any time); remembered in settings.ini (`tagteam_tagrule`), sent in the lobby beacon
+    (`PSPRECOMP_TAGTEAM_TAGRULEROWS_OLD=1` hides them). The neutral rule waits for the fighter, then refuses "not while attacking or being hit".
+  - New check `mp_tag_rules` found a desync: members read the host's beacon at the battle's start and got 0 ("menu + KO") while the host
+    had KO only. Fix: the rule travels in the host's roster (tail 'G'), like the team layout (`PSPRECOMP_TAGTEAM_TAGRULESYNC_OLD=1` = old:
+    tr2 FAIL, ~292 mismatched frames). tr1 PASS. mp_menus.py `--on-stage` now steps up past the four tag rows.
+  - The reserve frames now match the portrait (NEXT 36x15, the rest 28x12). tm11: NETSYNC 0; tmc6 `mp_tag_menu` PASS (its copy compare skips the
+    members-only "host's tag-in rules" line).
+  - Known: retail's accessory messages ("Counterattack initialized!") stack down the top-left and cross the left row for a few seconds (the old
+    strip did the same).

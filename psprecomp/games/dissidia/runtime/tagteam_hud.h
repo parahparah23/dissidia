@@ -25,6 +25,8 @@ struct TagHudFighter {
     bool stone_auto = false;    // an AUTO stone (label "A") rather than a manual one ("R+O")
     bool stone_used = false;    // its use is spent (the orb is greyed)
     bool has_assist = true;     // the fighter has an assist (actor +0x1108); without one retail never fills the gauge: drawn dim
+    float tag_cd = -1.f;        // Teams mode: his team's tag-in cooldown left, 1..0 of the whole (< 0: none running); a ring beside the panel
+    int tag_cd_s = 0;           // ... in whole seconds
 };
 // 16 Dec (#232): the tag-in menu's strip (Teams mode), drawn while this machine's player holds SELECT: the bench in pick order (Triangle, Circle,
 // Cross, Square), the chosen place lit, and a reason line when a tag is not allowed now. View only.
@@ -44,6 +46,8 @@ struct TagHudReserve {
     std::vector<std::string> codes;   // their file codes (face strips), same order
     int side = 0;
     float countdown = -1.f;           // seconds until this side's next member is called in (< 0: nobody is waiting)
+    int team = -1;                    // Teams mode: the team (A.. = 0..): the row's colour and its cooldown ring's key
+    float cd = -1.f; int cd_s = 0;    // Teams mode: the team's tag-in cooldown left (1..0, < 0 none) and seconds
     std::string label = "RESERVE";    // the strip's word (Teams mode: "IF KO'D", the order who comes in when this machine's fighter falls)
 };
 
@@ -96,6 +100,8 @@ void tagteam_hud_tagmenu(const TagHudMenu& m);   // the tag-in menu's strip (on 
 /// What became of this machine's tag-in request (16 Dec): 0 it waits (another entrance runs), 1 it went through (text: who comes in), 2 refused (text: why),
 /// 3 you were chosen (a waiting player of this machine tags in; text: the one he replaces). An animated toast where the strip was. View only.
 void tagteam_hud_tagmenu_result(int kind, const std::string& text);
+/// Teams mode: the tag-in cooldown of the teams of the two big (retail) panels' fighters, as TagHudFighter::tag_cd (< 0: none). View only.
+void tagteam_hud_team_cd(float left, int left_s, float right, int right_s);
 void tagteam_hud_clear();
 
 // HP damage indicator (presentation only): one call per HP hit on any fighter. side = the victim's / attacker's HUD side (0 = the human's team, left).

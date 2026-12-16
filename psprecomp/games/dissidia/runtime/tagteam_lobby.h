@@ -32,4 +32,7 @@ uint8_t dissidia_tagteam_lobby_teams_get();
 void dissidia_tagteam_lobby_teams_set(uint8_t packed);
 int dissidia_tagteam_lobby_stagecap();              // tagteam.cpp (15 Dec): the Teams mode's ON STAGE: fighters at once (0 = every seat, up to 6; else 4 / 3)
 void dissidia_tagteam_lobby_stagecap_step(int dir);  // the host steps it (Everyone -> 4 -> 3)
+int dissidia_tagteam_lobby_tagrule();               // tagteam.cpp (16 Dec, #232): the host's tag-in rules (Teams mode): bit 0 KO only, bits 1-3 cooldown index, bit 4 free (no assist bar), bit 5 any time (not neutral only)
+void dissidia_tagteam_lobby_tagrule_step(int which, int dir);   // the host steps one: 0 TAG-IN, 1 TAG COOLDOWN, 2 TAG COST, 3 TAG TIMING
+int dissidia_tagteam_tagrule_cd_secs(int rule);     // the cooldown index's seconds (0 = off)
 bool dissidia_tagteam_teamplay_seat_teams(int nseat, int* out, bool log);   // tagteam.cpp: the Teams mode's seats' teams (players by seat, then the CPU rows); false = not the Teams mode
