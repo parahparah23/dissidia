@@ -410,3 +410,10 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
     IF KO'D list) worked the bench out itself; `rot_seat_char` picks a CPU seat's fighter lazily and caches it, so the moment each machine's
     player opened the menu decided the pick. Fix: the synced tick works every stream's bench out each tick (`g_tmenu_bv`), the view reads only
     that (`PSPRECOMP_TAGTEAM_TAGMENU_VIEWCACHE_OLD=1` = old). Also: the wait counter is a uint8_t, so the old 360-tick cap never fired (now 240).
+  - Results: tm6 / tm7 NETSYNC 0 on every copy; tmc3 `mp_tag_menu` PASS (strip, entrance, toasts, KO order); tmc3_vc (VIEWCACHE_OLD) FAIL:
+    GILGAMESH vs PRISHE again, 1499 mismatched frames. Cards gained the compact stats (user: "show hp, brv, etc in a compact way"): the retail
+    HP bar, HP and BRV numbers, FRESH for a fighter who never played. User asked that every older tag-team feature be in Teams (kill cam
+    etc.): checked in the Teams runs' logs (kill cam for slot and extra KOs, entrances / banters, assist calls, lock-on indicator, jobs and job
+    powers, Opponent Info, spectating, overhead bars, HP feed) - all run; nothing to port. Commit da69338a.
+  - Next: cooldowns shown to everyone (ring on the team panels), the host rule rows (neutral only, cooldown, assist bar, no tag-in without a
+    KO), the neutral-only rule, then the own room / 10+ players.
