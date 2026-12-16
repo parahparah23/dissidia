@@ -64,6 +64,11 @@ std::string dissidia_package_dir();
 std::string dissidia_voice_jp_dir();
 void dissidia_mods_net_possible();
 bool dissidia_mods_add_override(uint8_t* rdram, const std::string& asset, const std::string& file, uint32_t size);
+bool dissidia_mods_remove_override(uint8_t* rdram, const std::string& asset);   // hooks_io.cpp: the asset served as before the pack
+bool dissidia_net_tables_save(uint8_t* rdram);       // roster.cpp: the ability / level tables before the first pack goes in
+void dissidia_net_tables_applied(uint8_t* rdram);    // roster.cpp: ... and as a pack left them
+bool dissidia_net_tables_restore(uint8_t* rdram);    // roster.cpp: put them back (false: a table the game loaded again was left)
+bool dissidia_in_battle_overlay();                    // framerate.cpp: a fight is loaded
 int dissidia_retail_moves_state(const std::string& folder);
 bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t cmd, uint8_t type, uint8_t phase, uint8_t owner, int cp, int cp_mastered, int ap, int after = -1);
 bool dissidia_chrl_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t>& entries);
@@ -213,6 +218,15 @@ std::vector<Download> g_dl;
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_activate_pending{false};
 Mac g_own{};
+// 16 Dec (user): a received pack is only for the room it came in. Per pack: the assets on_pump redirected to the received files (taken out
+// again by drop_packs), and since when no player in the group uses it (0 = someone does). PSPRECOMP_NETPACK_KEEP=1: kept until the game
+// is restarted, as before.
+std::vector<std::vector<std::string>> g_applied_files;
+std::vector<int64_t> g_unused_since;
+std::set<Mac> g_group_now;   // the players in this player's ad-hoc group right now (worker): one who left counts at once, not after kPeerGoneUs
+constexpr int64_t kDropUs = 3000000;   // unused this long (the group list can blink while a room is joined) before the pack goes
+bool keep_packs() { static const bool k = std::getenv("PSPRECOMP_NETPACK_KEEP") != nullptr; return k; }
+std::atomic<bool> g_no_undo{false};   // the tables could not be saved before a pack went in: nothing is taken out (half an undo is worse)
 
 size_t file_slot(int p, int f) {
     size_t n = 0;
@@ -291,6 +305,8 @@ void refresh_local() {   // worker, once: what this player has and uses
     g_file_ok = ok; g_file_src = src; g_pack_state = st; g_use = use; g_use_exact = exact; g_share = share; g_serve = std::move(serve);
     g_want_active.assign(P.size(), false);
     g_active.assign(P.size(), false);
+    g_applied_files.assign(P.size(), {});
+    g_unused_since.assign(P.size(), 0);
 }
 
 int pack_by_name(const uint8_t* name, uint16_t ver) {
@@ -375,15 +391,17 @@ std::string refusal(const Mac& m) {   // g_mu held
         if (!g_use[idx] && !(g_pack_state[idx] == 1 && g_active[idx]))
             return std::string("that player's ") + packs()[idx].name + (state == 1 ? " is not received yet" : " cannot be sent (and this game does not have it)");
     }
-    // A pack applied from an earlier lobby of this session stays in the game's tables and files (it cannot be taken out again): a player who does not use it
-    // any more (turned the mod off, or never had it) fights with other tables, so the two would desync at the first Bartz move. Say so instead of starting.
+    // A pack applied for another player of the group stays in the game's tables and files until no player in the group uses it (on_pump takes it
+    // out then, outside a fight): a player who does not use it (turned the mod off, or never had it) fights with other tables, so the two would
+    // desync at the first Bartz move. Say so instead of starting.
     static const bool stale_old = std::getenv("PSPRECOMP_NETPACK_STALE_OLD") != nullptr;
     if (!stale_old)
         for (size_t i = 0; i < g_active.size(); i++) {
             if (!g_active[i] || g_use[i]) continue;
             bool theirs = false;
             for (auto [idx, state] : p.uses) theirs = theirs || idx == (int)i;
-            if (!theirs) return std::string("this game still has ") + packs()[i].name + " from an earlier lobby (restart the game: that player does not use it)";
+            if (!theirs) return std::string("this game still has ") + packs()[i].name + (keep_packs() ? " from an earlier lobby (restart the game: that player does not use it)"
+                                                                                                        : " from another player of the group (it goes once no player of the group uses it)");
         }
     for (size_t i = 0; i < g_use.size(); i++)
         if (g_use[i] && !p.ready.count((int)i))
@@ -551,6 +569,8 @@ void worker() {
         psp_adhoc_group_peers(peers, 32, &npeers, g_own.data());
         {
             std::lock_guard<std::mutex> lk(g_mu);
+            g_group_now.clear();
+            for (size_t i = 0; i < npeers && i < 32; i++) { Mac pm; std::memcpy(pm.data(), peers[i], 6); g_group_now.insert(pm); }
             while (!g_inbox.empty()) {
                 auto [m, b] = std::move(g_inbox.front());
                 g_inbox.pop_front();
@@ -637,14 +657,64 @@ void worker() {
 }
 
 // ---- game thread (psp_adhoc_pump): apply what a player in the group uses and this player now has ----
+// Take every applied pack out again (files, tables, taught moves) when one of them is no longer used by any player of the group and no fight is
+// loaded; the ones still in use go back in at once (activate pending). The verified files stay in the cache for the next room.
+void drop_packs(uint8_t* rdram) {
+    if (keep_packs() || g_no_undo.load()) return;
+    std::vector<int> drop;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        const int64_t t = now_us();
+        bool due = false;
+        auto in = [](size_t i) { return g_active[i] || !g_applied_files[i].empty(); };   // applied, or partly (a pack that failed half way)
+        for (size_t i = 0; i < g_active.size(); i++) {
+            if (!in(i)) { g_unused_since[i] = 0; continue; }
+            bool used = false;
+            for (const auto& [m, p] : g_peers) if (g_group_now.count(m)) for (auto [idx, st] : p.uses) used = used || idx == (int)i;
+            if (used) { g_unused_since[i] = 0; continue; }
+            if (!g_unused_since[i]) g_unused_since[i] = t;
+            due = due || t - g_unused_since[i] >= kDropUs;
+        }
+        if (!due) return;
+        for (size_t i = 0; i < g_active.size(); i++) if (in(i)) drop.push_back((int)i);
+    }
+    if (dissidia_in_battle_overlay()) return;   // never under a loaded fight: its fighters hold the records and files
+    std::vector<std::vector<std::string>> files;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (int i : drop) files.push_back(g_applied_files[i]);
+    }
+    bool ok = true;
+    for (const auto& fl : files) for (const std::string& a : fl) ok = dissidia_mods_remove_override(rdram, a) && ok;
+    ok = dissidia_net_tables_restore(rdram) && ok;
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (int i : drop) {
+        g_active[i] = false;
+        g_applied_files[i].clear();
+        g_unused_since[i] = 0;
+        bool used = false;
+        for (const auto& [m, p] : g_peers) if (g_group_now.count(m)) for (auto [idx, st] : p.uses) used = used || idx == i;
+        g_want_active[i] = used;
+        if (used) g_activate_pending = true;
+        std::fprintf(stderr, "[NETPACK] %s v%d taken out%s: %s\n", packs()[i].name, packs()[i].version,
+                     ok ? "" : " (not everything: see above)",
+                     used ? "still used by a player of the group, applied again" : "no player of the group uses it any more (this player's own mods only)");
+    }
+}
+
 void on_pump(uint8_t* rdram) {
     if (!g_started.exchange(true)) std::thread(worker).detach();
+    drop_packs(rdram);
     if (!g_activate_pending.exchange(false)) return;
     std::vector<int> todo;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         for (size_t i = 0; i < g_want_active.size(); i++)
             if (g_want_active[i] && g_pack_state[i] == 1 && !g_active[i] && !g_use[i]) todo.push_back((int)i);
+    }
+    if (!todo.empty() && !keep_packs() && !g_no_undo.load() && !dissidia_net_tables_save(rdram)) {
+        g_no_undo = true;
+        std::fprintf(stderr, "[NETPACK] the ability tables could not be saved: received packs stay in until the game is restarted\n");
     }
     for (int i : todo) {
         const NetPack& p = packs()[i];
@@ -670,6 +740,7 @@ void on_pump(uint8_t* rdram) {
                     if (o) { file = mf; size = (uint32_t)out.size(); }
                 }
                 ok = dissidia_mods_add_override(rdram, p.files[f].path, file, size);
+                if (ok) { std::lock_guard<std::mutex> lk(g_mu); g_applied_files[i].push_back(p.files[f].path); }
             }
             // src 1: this player's own install of the pack, served since boot
         }
@@ -691,6 +762,7 @@ void on_pump(uint8_t* rdram) {
             dissidia_ablt_dump(rdram, "after the online pack", ids.data(), ids.size());
             if (ok) dissidia_retail_moves_session(p.name, p.charId, ids);
         }
+        dissidia_net_tables_applied(rdram);
         std::lock_guard<std::mutex> lk(g_mu);
         if (ok) g_active[i] = true; else g_pack_state[i] = 2;
         std::fprintf(stderr, "[NETPACK] %s v%d %s for this session\n", p.name, p.version, ok ? "applied" : "could NOT be applied (no match with players who use it)");

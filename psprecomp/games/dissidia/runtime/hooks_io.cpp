@@ -976,16 +976,42 @@ void dissidia_gameplay_mods_note() { g_gameplay_loaded.store(true); }
 // net_packs.cpp, game thread: serve `file` for `asset` from now on (a verified pack received online). The entry moves to
 // fresh virtual sectors past every other override, in the patched index and in the game's in-memory copy.
 extern bool dissidia_index_set_entry(uint8_t* rdram, uint32_t crc, uint32_t sector, uint32_t size_flags);
+// What each online override replaced (the first add of an asset: a second one replaces the online copy, not the install), so the pack can
+// be taken out again when its room is over (dissidia_mods_remove_override).
+static std::map<std::string, dissidia::PackageMods::OverrideUndo> g_net_undo;
 bool dissidia_mods_add_override(uint8_t* rdram, const std::string& asset, const std::string& file, uint32_t size) {
     std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
     if (!g_built) return false;
     dissidia::IndexEntry e;
-    if (!g_mods.add_override(asset, file, size, &e)) return false;
-    if (!dissidia_index_set_entry(rdram, e.crc, e.sector, e.size_flags)) return false;
+    dissidia::PackageMods::OverrideUndo u;
+    if (!g_mods.add_override(asset, file, size, &e, &u)) return false;
+    const std::string key = dissidia::normalize_asset_path(asset);
+    const bool first = !g_net_undo.count(key);
+    if (first) g_net_undo[key] = u;
+    if (!dissidia_index_set_entry(rdram, e.crc, e.sector, e.size_flags)) {   // the game's index has no such entry: put ours back as it was
+        dissidia::IndexEntry back;
+        g_mods.restore_override(u, &back);
+        if (first) g_net_undo.erase(key);
+        return false;
+    }
     g_active = true;
     { std::lock_guard<std::mutex> l2(g_lt_mu); g_by_sector.clear(); }
     std::fprintf(stderr, "[MODS] online pack: %s now served from %s (%u B, sector %u)\n", asset.c_str(), file.c_str(), size, e.sector);
     return true;
+}
+// net_packs.cpp, game thread: stop serving the online copy of `asset`; the entry reads as before the pack came (retail, or this player's own
+// mod). False if there was no online copy or the game's index has no such entry.
+bool dissidia_mods_remove_override(uint8_t* rdram, const std::string& asset) {
+    std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
+    auto it = g_net_undo.find(dissidia::normalize_asset_path(asset));
+    if (it == g_net_undo.end()) return false;
+    dissidia::IndexEntry e;
+    if (!g_mods.restore_override(it->second, &e)) return false;
+    g_net_undo.erase(it);
+    { std::lock_guard<std::mutex> l2(g_lt_mu); g_by_sector.clear(); }
+    const bool ok = dissidia_index_set_entry(rdram, e.crc, e.sector, e.size_flags);
+    std::fprintf(stderr, "[MODS] online pack: %s served as before the pack again (sector %u)%s\n", asset.c_str(), e.sector, ok ? "" : ", NOT in the game's index");
+    return ok;
 }
 std::string dissidia_package_dir() { return g_data_dir; }
 void dissidia_add_asset_patch(const std::string& asset, std::function<bool(std::vector<uint8_t>&)> edit) {
