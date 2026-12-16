@@ -1463,7 +1463,7 @@ def check_mp_fighters_pp(a, out):
         return v.ok, v.lines
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_FPP=3', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--battle', '--n', '4',
-           '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--extra', '1', '--secs', '240', '--fight', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--extra', '1', '--job', '--secs', '240', '--fight', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
         subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
     except subprocess.TimeoutExpired:
@@ -1481,6 +1481,12 @@ def check_mp_fighters_pp(a, out):
     v.check(bool(ent['A']) and all(ent[c] == ent['A'] for c in 'BCD'), 'every copy brings in the same order entries (%d on A)' % len(ent['A']))
     came = [int(m.group(1)) for m in (re.search(r'order entry \d+ \(char (\d+)', l) for l in ent['A']) if m]
     v.check(any(ch in came for ch in third.values() if ch), 'a 3rd pick came in on a KO (entries %s, 3rd picks %s)' % (came, sorted(third.values())))
+    xj = {}
+    for c in 'ABCD':
+        for m in (re.search(r'\[FIGHTERS\] my pick 3\'s job: (\d+) \(char (\d+)\)', l) for l in L[c]):
+            if m: xj[int(m.group(2))] = int(m.group(1))
+    fj = [(int(m.group(1)), int(m.group(2))) for m in (re.search(r'\[FIGHTERS\] char (\d+) \(pick 3\) fights with job (\d+)', l) for c in 'ABCD' for l in L[c]) if m]
+    v.check(bool(fj) and all(xj.get(ch) == j for ch, j in fj) and len({ch for ch, _ in fj} & set(came)) > 0, '3rd picks fight with their owner\'s job (set %s, fought %s; PSPRECOMP_TAGTEAM_XJOB_OLD=1 = default job)' % (xj, sorted(set(fj))))
     for c in 'ABCD':
         nm = [re.search(r'NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l) for l in L[c]]; nm = [m for m in nm if m]
         v.check(bool(nm) and int(nm[-1].group(2)) == 0 and int(nm[-1].group(1)) > 300, 'copy %s: NETSYNC mismatched %s' % (c, nm[-1].group(2) if nm else 'no count'))

@@ -12,6 +12,7 @@ struct LobbyRow {
     uint8_t team = 0xFF;            // 15 Dec (the Teams mode): his picked team (0xFF = not picked: seat % 2)
     uint16_t icon = 0;              // 16 Dec (menu redesign): his friend card icon (user_iconNNN.gim), 0 = none
     uint8_t xp[3] = {};             // 16 Dec (#232 FIGHTERS): his picks 3-5 (0 = none)
+    uint8_t xj[3] = {};             // (and their jobs)
     uint8_t pick_main = 0, pick_tag = 0;   // 16 Dec (#232): his FFAROSTER picks (beacon bytes 19-20; own: g_me): an overflow member has no retail row for them
 };
 // 15 Dec (#232 phase 2, the Teams mode; tagteam.cpp)

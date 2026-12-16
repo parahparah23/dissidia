@@ -119,7 +119,7 @@ int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max)
 bool dissidia_tagteam_overflow_member();   // tagteam.cpp: this copy joined as an overflow member (16 Dec, #232)
 void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);   // own_session.cpp
 uint64_t dissidia_tagteam_ffa_taken(bool tag); int dissidia_tagteam_ffa_pick_conflicts();   // tagteam.cpp
-uint64_t dissidia_tagteam_ffa_taken_slot(int slot); void dissidia_tagteam_ffa_pick_x(int k, int ch);   // tagteam.cpp (16 Dec, #232 FIGHTERS: picks 3-5)
+uint64_t dissidia_tagteam_ffa_taken_slot(int slot); void dissidia_tagteam_ffa_pick_x(int k, int ch); void dissidia_tagteam_ffa_xjob(int k, int j);   // tagteam.cpp (16 Dec, #232 FIGHTERS: picks 3-5)
 namespace {
 
 using dissidia::LayerColor;
@@ -2744,7 +2744,7 @@ bool ffao_active() {
     return last && now - last < 2000 && !std::getenv("PSPRECOMP_TAGTEAM_FFAFLASH_OLD") && dissidia_tagteam_group_on();
 }
 void ffao_off(const char* why) { if (g_ffao_own.exchange(false)) { std::fprintf(stderr, "[FFAFLASH] the players screen let go of the setup screen: %s\n", why); g_layer.clear(); } }   // (the layer lives 1 s: when the screen lets go it goes at once)
-struct FfaoRow { int x[3] = {}; int kind = 0; int main = 0, tag = 0, main_row = -1, tag_row = -1, nrows = 0, party = -1, job = 0, job_tag = 0; bool local = false, host = false, ready = false; char name[32] = {}; uint8_t team = 0xFF; uint16_t icon = 0; };   // kind 0 human, 1 CPU, 2 add, 3 done
+struct FfaoRow { int x[3] = {}, xj[3] = {}; int kind = 0; int main = 0, tag = 0, main_row = -1, tag_row = -1, nrows = 0, party = -1, job = 0, job_tag = 0; bool local = false, host = false, ready = false; char name[32] = {}; uint8_t team = 0xFF; uint16_t icon = 0; };   // kind 0 human, 1 CPU, 2 add, 3 done
 uint8_t g_ffao_cpu_job[4] = {0, 0, 0, 0}; bool g_ffao_cpu_job_set = false;
 uint8_t ffao_row_job(int party, int row) { return std::min<int>(15, g_ram[(0x09B6E056u + 58u * uint32_t(party) + 6u * uint32_t(row) + 2u) & 0x07FFFFFFu]); }
 // 15 Dec (the Teams mode): the team of players screen row p (humans first in seat order, then the CPU rows): a human's pick (unpicked: seat % 2), a CPU row's from the host's lobby
@@ -2762,7 +2762,7 @@ int ffao_rows(FfaoRow* out, uint8_t L[10], int* humans) {
         int k = 0; for (int b = 0; b < 5; b++) if ((lr[i].own_mask >> b) & 1) { if (k == 0) { r.main_row = b; r.main = lr[i].regs[b]; } else if (k == 1) { r.tag_row = b; r.tag = lr[i].regs[b]; } k++; }
         // (16 Dec, #232 h12m: an overflow member's pick never lands on a retail row, the party columns hold five: its row showed no fighter and READY was refused. The beacon pick stands in.)
         if (!sb_old && r.main == 0 && lr[i].pick_main) { r.main = lr[i].pick_main; if (lr[i].pick_tag && r.tag == 0) r.tag = lr[i].pick_tag; }
-        for (int q = 0; q < 3; q++) r.x[q] = lr[i].xp[q];   // (16 Dec, FIGHTERS: picks 3-5)
+        for (int q = 0; q < 3; q++) { r.x[q] = lr[i].xp[q]; r.xj[q] = lr[i].xj[q] & 15; }   // (16 Dec, FIGHTERS: picks 3-5)
         r.ready = lr[i].ready; r.job = lr[i].job; r.job_tag = lr[i].job_tag; r.team = lr[i].team; r.icon = lr[i].icon;   // the others' jobs come in their beacons (live); his own are read from his row table entries (byte 2: the game carries them into the battle's team record)
         if (r.local && (r.party == 0 || r.party == 1)) {
             if (r.main_row >= 0) r.job = ffao_row_job(r.party, r.main_row);
@@ -2931,7 +2931,7 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
             if (xsel) la_plate(cx0 - 1.f, cx1 + 1.f, y + 1.5f, h - 3.f, 1, 4.f);
             if (ch) rb_face(ch, cx0 + 1.f, y + 3.f, cx1 - cx0 - 2.f, h - 6.f, 1.f);
             else { g_layer.band(cx0 + 1.f, y + 3.f, cx1 - 1.f, y + h - 3.f, [&](float, float) { return LayerColor{200, 204, 225, mine ? 0.8f : 0.45f}; }); const float w = g_layer.text("+", true, 7.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text("+", true, 7.f, (cx0 + cx1) / 2.f - w / 2.f, y + h * 0.5f + 2.5f, xsel ? LayerColor{255, 255, 255, 1.f} : LayerColor{110, 114, 160, 1.f}); }
-            if (xsel && ch) { const std::string nm = dissidia_tagteam_char_name(static_cast<uint8_t>(ch)); const float w = g_layer.text(nm, true, 4.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(nm, true, 4.2f, std::min(xb - w, (cx0 + cx1) / 2.f - w / 2.f), y + h + 4.f, LayerColor{40, 42, 90, 1.f}); }
+            if (xsel && ch) { const std::string nm = dissidia_tagteam_char_name(static_cast<uint8_t>(ch)) + "  /  " + kFfaoJob[r.xj[q] & 15]; const float w = g_layer.text(nm, true, 4.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(nm, true, 4.2f, std::min(xb - w, (cx0 + cx1) / 2.f - w / 2.f), y + h + 4.f, LayerColor{40, 42, 90, 1.f}); }
         }
         // the right column: the team pill (Teams mode)
         if (teamplay) {
@@ -3083,6 +3083,13 @@ void ffao_events(FfaoRow* rows, int n, const std::vector<int>& sel, bool host, i
     if (verb == "pick" && a1[0] >= '3' && a1[0] <= '5' && !a1[1]) { const int k = a1[0] - '3'; if (k + 3 > dissidia_tagteam_lobby_fpp()) { finish(false, "the host's FIGHTERS limit is " + std::to_string(dissidia_tagteam_lobby_fpp())); return; }
         if (own < 0 || !rows[own].main) { finish(false, "pick a main first"); return; } if (!aim(own, 7 + k)) { finish(false, "no own row"); return; } pressed |= BTN_CROSS; finish(true, std::string(k == 0 ? "3rd" : k == 1 ? "4th" : "5th") + ": Player Select"); return; }   // (16 Dec, FIGHTERS)
     if (verb == "pick") { const bool tg = std::strcmp(a1, "tag") == 0; if (own < 0 || !aim(own, tg ? 3 : 1)) { finish(false, "no own row"); return; } pressed |= BTN_CROSS; finish(true, tg ? "tag-in: Player Select" : "main: Player Select"); return; }
+    if (verb == "job" && a1[0] >= '3' && a1[0] <= '5' && !a1[1]) {   // (16 Dec, FIGHTERS: the job of pick 3-5, through its chip's drawer)
+        const int k = a1[0] - '3'; if (own < 0 || !rows[own].x[k]) { finish(false, "no fighter there"); return; } if (y < 0 || y > 15) { finish(false, "job 0-15"); return; }
+        aim(own, 7 + k); jobmenu_open(rows[own].xj[k], rows[own].x[k], false, false, own, 7 + k); g_jm.t0 -= 1000; g_jm.cur = y;
+        const int j = jobmenu_input(nullptr, nullptr, BTN_CROSS);
+        if (j >= 0 && j < 16) { dissidia_tagteam_ffa_xjob(k, j); finish(true, kFfaoJob[j]); } else { jobmenu_close(); finish(false, job_advanced(y) ? std::string("advanced job: combine ") + kJobCombo[y] : std::string("refused")); }
+        return;
+    }
     if (verb == "job") {
         const bool tg = std::strcmp(a1, "tag") == 0; if (own < 0) { finish(false, "no own row"); return; }
         const int ch = tg ? rows[own].tag : rows[own].main; if (ch <= 0) { finish(false, "no fighter there"); return; }
@@ -3162,7 +3169,7 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
     ffao_events(rows, n, sel, host, humans, L, pressed);   // 16 Dec: a harness's queued action (debug socket G tt.<action>)
     if (jobmenu_up() && g_jm.slot >= 0 && g_jm.slot < n && rows[g_jm.slot].local && !g_ffao_started) {   // 16 Dec: the job drawer has the pad
         const int j = jobmenu_input(nullptr, nullptr, pressed); pressed = 0;
-        if (j >= 0 && j < 16) ffao_set_job(rows[g_jm.slot], g_jm.tag, j);
+        if (j >= 0 && j < 16) { if (g_jm.field >= 7) dissidia_tagteam_ffa_xjob(g_jm.field - 7, j); else ffao_set_job(rows[g_jm.slot], g_jm.tag, j); }   // (16 Dec, FIGHTERS: a pick 3-5's chip)
     } else if (jobmenu_up() && !g_jm.closing) jobmenu_close();
     if (!g_ffao_started && !sel.empty() && !(busy && !host)) {
         g_ffao_cur = std::clamp(g_ffao_cur, 0, int(sel.size()) - 1);
@@ -3177,6 +3184,7 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
         if (g_ffao_fld >= 7 && g_ffao_fld - 7 >= xn) g_ffao_fld = 4;
         if (human && (pressed & BTN_RIGHT)) g_ffao_fld = g_ffao_fld == 6 ? 1 : (g_ffao_fld == 4 && xn > 0) ? 7 : (g_ffao_fld >= 7) ? (g_ffao_fld < 6 + xn ? g_ffao_fld + 1 : (tplay && rows[id].local) ? 6 : 1) : (g_ffao_fld == 4 && rosterb_on() && tplay && rows[id].local) ? 6 : std::min(4, g_ffao_fld + 1);   // (16 Dec: the TEAM pill is at the right end of the row now)
         else if (human && (pressed & BTN_LEFTK)) g_ffao_fld = g_ffao_fld == 6 ? 6 : (g_ffao_fld >= 7) ? (g_ffao_fld == 7 ? 4 : g_ffao_fld - 1) : (g_ffao_fld == 1 && tplay && rows[id].local) ? 6 : std::max(1, g_ffao_fld - 1);
+        if (human && g_ffao_fld >= 7 && rows[id].local && (pressed & BTN_CROSS) && rows[id].x[g_ffao_fld - 7] > 0 && !jobmenu_old()) { jobmenu_open(rows[id].xj[g_ffao_fld - 7], rows[id].x[g_ffao_fld - 7], false, false, id, g_ffao_fld); play_se(nullptr, nullptr, 1); pressed &= ~BTN_CROSS; }   // (a chip with a fighter: Cross = its job drawer; Square takes the fighter back)
         if (human && g_ffao_fld >= 7 && rows[id].local && (pressed & BTN_SQUARE)) { if (rows[id].x[g_ffao_fld - 7]) dissidia_tagteam_ffa_pick_x(g_ffao_fld - 7, -1); pressed &= ~BTN_SQUARE; }   // (Square: that pick taken back)
         if (g_ffao_fld == 6 && !(tplay && human && rows[id].local)) g_ffao_fld = 1;
         if (human && g_ffao_fld == 6 && (pressed & (BTN_CROSS | BTN_SQUARE))) { dissidia_tagteam_set_my_team(dissidia_tagteam_lobby_preset() ? (ffao_row_team(rows, n, id) ^ 1) & 1 : (ffao_row_team(rows, n, id) + ((pressed & BTN_SQUARE) ? 3 : 1)) & 3); pressed &= ~(BTN_CROSS | BTN_SQUARE); }   // (16 Dec: a preset has teams A and B)

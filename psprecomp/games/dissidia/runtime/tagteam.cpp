@@ -8768,6 +8768,7 @@ void ffa_result_build() {
 uint8_t job_of_char(int ch) {   // the battle's own team records (read_party: ids + jobs; identical on every machine), then the CPU map
     if (ffa_now() && !comms_battle() && ffa_sp_jobs_on()) { const int j = ffa_sp_job_of_char(ch); if (j >= 0 && j < 16) return static_cast<uint8_t>(j); }
     if (g_bs) for (int sd = 0; sd < 2; sd++) { const PartyList pl = read_party(sd); for (int i = 0; i < pl.n && i < 8; i++) if (pl.ids[i] == ch && pl.jobs[i] < 16) return pl.jobs[i]; }
+    if (g_bs && g_snap_valid && !std::getenv("PSPRECOMP_TAGTEAM_XJOB_OLD")) if (const int fpp = fighters_battle_fpp(); fpp > 2) for (const NetPlayer& p : g_snap) for (int x = 0; x < 3 && x + 3 <= fpp; x++) if (p.xp[x] == ch && p.xj[x] < 16) { static std::set<int> said; static uint32_t sg = ~0u; if (sg != g_battle_gen) { sg = g_battle_gen; said.clear(); } if (g_log && said.insert(ch).second) std::fprintf(stderr, "[FIGHTERS] char %d (pick %d) fights with job %d\n", ch, x + 3, p.xj[x]); return p.xj[x]; }   // (16 Dec, FIGHTERS: picks 3-5 are not in the records: the roster's jobs)
     if (g_char_job_gen != g_battle_gen) return 0xFF; const auto it = g_char_job.find(ch); return it == g_char_job.end() ? 0xFF : it->second; }
 bool seat_jobs(int seat, uint8_t& mj, uint8_t& tj, int* humans = nullptr) {   // (debug log only) the beacon's view
     std::vector<NetPlayer> tmp; const std::vector<const NetPlayer*> ps = players_sorted(snap_or_live(tmp)); const int hum = static_cast<int>(ps.size()); mj = tj = 0;
@@ -19662,6 +19663,13 @@ uint64_t dissidia_tagteam_ffa_taken_slot(int slot) {
     for (int x = 0; x < 3 && x + 3 <= fpp; x++) if (slot != 2 + x && g_me.xp[x]) m |= 1ull << g_me.xp[x];
     return m & ~1ull;
 }
+// FIGHTERS (16 Dec, #232): the job of this player's pick 3 + k (the job drawer on its chip). Goes out with the pick (fighters_pack) and in the host's roster.
+void dissidia_tagteam_ffa_xjob(int k, int j) {
+    if (k < 0 || k > 2 || j < 0 || j > 15 || !g_me.xp[k]) return;
+    g_me.xj[k] = static_cast<uint8_t>(j);
+    std::fprintf(stderr, "[FIGHTERS] my pick %d's job: %d (char %d)\n", k + 3, j, g_me.xp[k]);
+    mp_sync_mode();
+}
 // FIGHTERS (16 Dec, #232): this player's pick 3 + k (k 0..2; ch <= 0: taken back). Goes out in his beacon (fighters_pack).
 void dissidia_tagteam_ffa_pick_x(int k, int ch) {
     if (k < 0 || k > 2) return;
@@ -19715,7 +19723,7 @@ int dissidia_tagteam_lobby_roster(LobbyRow out[16]) {
         std::string nick = p.local ? "You" : "Player";
         if (!p.local) for (int i = 0; i < nm; i++) if (!std::memcmp(macs[i], p.mac, 6) && nicks[i][0]) nick = nicks[i];
         std::snprintf(r.name, 32, "%s", nick.c_str()); r.n = static_cast<uint8_t>(std::min(p.n, 5)); std::memcpy(r.regs, p.regs, 5); r.cpu_mask = p.cpu_mask; r.own_mask = p.own_mask;
-        r.pick_main = p.local ? g_me.pick_main : p.pick_main; r.pick_tag = p.local ? g_me.pick_tag : p.pick_tag; std::memcpy(r.xp, p.local ? g_me.xp : p.xp, 3);
+        r.pick_main = p.local ? g_me.pick_main : p.pick_main; r.pick_tag = p.local ? g_me.pick_tag : p.pick_tag; std::memcpy(r.xp, p.local ? g_me.xp : p.xp, 3); std::memcpy(r.xj, p.local ? g_me.xj : p.xj, 3);
         r.icon = p.local ? own_card_icon() : p.icon; r.party = static_cast<int8_t>(p.party); r.host = p.host || (p.local && (g_me.host || g_room_host)); r.local = p.local; r.job = p.local ? g_me.job : p.job; r.job_tag = p.local ? g_me.job_tag : p.job_tag; r.ready = p.local ? g_me.ready != 0 : p.ready != 0; r.team = p.local ? g_me.team : p.team; k++;
     }
     return k;

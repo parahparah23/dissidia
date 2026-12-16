@@ -402,6 +402,9 @@ def ffa_flow(a, cs, S, out):
                 else:
                     raise RuntimeError('copy %s never registered its %s pick' % (c.side, names[xk]))
                 time.sleep(1.0)
+        if a.job:   # (the job of each extra pick: copy k, pick 3 + x: job k + 5 + x)
+            for i, c in enumerate(cs):
+                for xk in range(a.extra): f.log('%s: event job %d -> %s' % (c.side, 3 + xk, ev1(c, 'job %d %d' % (3 + xk, i + 5 + xk))))
         f.log('extra fighters picked')
     f.log('fighters picked')
     EV = os.environ.get('MP_EVENTS_OLD') != '1'   # 16 Dec (user: "event based actions so harnesses don't have to menu walk"): the players screen's actions over the debug socket (G tt.<action>); MP_EVENTS_OLD=1: the press walk
