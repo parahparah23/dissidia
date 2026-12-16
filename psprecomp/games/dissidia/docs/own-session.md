@@ -589,3 +589,6 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Checks: mp_team_preset gained "posts no join of its own" + the two host `[FASTPS]` lines (FASTPS_OLD fails it). mp_room_overflow, mp_cpu_lineup, mp_ffa_group_picks and mp_ffa_own_session pass.
   - mp_teams_mode failed once with 0 hits at all (not a same-team hit: the CPUs didn't land a hit in the window; reg1 passed with only 1 hit). Reruns: two with FASTPS passed (2 and 6 hits), and one with FASTPS_OLD passed (4). So it is intermittent: the hits check needs at least one hit in the window.
   - The full removal of the step (write the party record on every copy, skip the screen) is not needed for now: the step costs no visible time any more.
+- **16 Dec, harness for 10+ humans.** `mp_menus.py --n` now takes up to 12 copies (A-L; copies past the 8th get ports outside the slot's range). With `--remote N`, the last N copies run on the desktop (`xdev_test.XCopy`), and every copy goes through a local relay room (internet mode).
+  - Smoke rm1: 4 copies (C, D on the desktop), Teams 2 v 2 to the lock-step battle; NETSYNC 0 mismatches on all four (776-2897 frames compared).
+  - The remote copies' screenshots stay on the desktop (shot errors in the log are harmless).

@@ -34,7 +34,8 @@ def main(argv):
     ap.add_argument('--on-stage', type=int, default=0, choices=[0, 3, 4], help='Teams mode: the Battle Lobby\'s ON STAGE (fighters at once; the other seats wait)')
     ap.add_argument('--fight', action='store_true', help='in battle every copy attacks (forward + Square) until its result is in')
     ap.add_argument('--round-secs', type=int, default=420, help='--rematch: how long a round may take to come back to the players screen')
-    ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-4)')
+    ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-12; past 10 the extra members join the room as overflow members, #232)')
+    ap.add_argument('--remote', type=int, default=0, help='16 Dec (#232, 10+ humans): the LAST N copies run on the desktop (xdev_test.XCopy, ssh); every copy then goes through a local relay (internet mode)')
     ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
     ap.add_argument('--my-team', default='', help='--mode teams: each copy picks its team on the players screen, "A:0,B:1" (TEAM field: Left from MAIN, Cross = next team; 15 Dec)')
     ap.add_argument('--cpu-teams', default='', help='--mode teams: the host sets the CPU rows\' teams, "1,0,2,2" in row order (Cross on the CPU row = next team)')
@@ -66,14 +67,33 @@ def main(argv):
     if a.menus:
         m.FAST = False
     udp = 49600 + 64 * a.slot
-    names = 'ABCD'[:max(2, a.n)]
-    ports = [udp + 8 * k for k in range(len(names))]
+    names = 'ABCDEFGHIJKL'[:max(2, a.n)]
+    # (copies past the 8th: debug / UDP ports outside the slot's own range, which holds 8)
+    ports = [udp + 8 * k if k < 8 else 56000 + 32 * a.slot + 8 * (k - 8) for k in range(len(names))]
+    nloc = len(names) - max(0, min(a.remote, len(names) - 1))
+    relay = None
+    if nloc < len(names):   # (16 Dec, #232: copies on the desktop; one relay room for all, as xdev_test --all)
+        import fcntl, subprocess, xdev_test as x, mp_diverge as d
+        xl = open('/tmp/xdev_run.lock', 'w')   # (the desktop's xdev dirs: one run at a time)
+        fcntl.flock(xl, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        okd, why = x.probe('desktop')   # (wakes it)
+        if not okd:
+            raise RuntimeError('the desktop cannot run copies: %s' % why)
+        rport = 47900 + a.slot
+        relay = subprocess.Popen([d.build_relay(), '--port', str(rport), '--bind', '0.0.0.0'], stdout=open(os.path.join(out, 'relay.log'), 'w'), stderr=subprocess.STDOUT, start_new_session=True)
+        time.sleep(0.5)
+        net = {'MP_NETMODE': 'internet', 'PSPRECOMP_ADHOC_SERVER': '%s:%d' % (x.HOST_IP, rport), 'PSPRECOMP_ADHOC_ROOM': 'mpm%d_%d' % (a.slot, os.getpid())}
     cs = []
     for k, s in enumerate(names):
-        m.PORT[s] = 9760 + 8 * a.slot + k
-        e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), 'PSPRECOMP_ADHOC_PEERS': ','.join('127.0.0.1:%d' % pp for q, pp in enumerate(ports) if q != k),
+        m.PORT[s] = 9760 + 8 * a.slot + k if k < 8 else 9300 + 8 * a.slot + (k - 8)
+        peers = {} if relay else {'PSPRECOMP_ADHOC_PEERS': ','.join('127.0.0.1:%d' % pp for q, pp in enumerate(ports) if q != k)}
+        e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), **peers, **(net if relay else {}),
              **({} if a.menus else {'PSPRECOMP_TEST_FAST_COMM_TAG': '1'}), 'PSPRECOMP_TTMENUS_TEST': '1', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env), **(kv(a.env_b) if k == 1 else {}), **(kv(a.env_c) if k == 2 else {})}
-        cs.append(m.Copy(s, work, out, e))
+        if k >= nloc:
+            e.update(PSPRECOMP_CLOUD='0', PSPRECOMP_TTMENUS_TEST='1', MP_FPS='30', MP_RS='1')
+            cs.append(x.XCopy(s, work, out, e, 'desktop', '%d_%s' % (os.getpid(), s), 9800 + k))
+        else:
+            cs.append(m.Copy(s, work, out, e))
     A, B = cs[0], cs[1]
     idle = []
     for k in range(a.idle_peers):
@@ -236,6 +256,8 @@ def main(argv):
     finally:
         for c in cs + idle:
             c.stop()
+        if relay:
+            relay.terminate()
 
 
 def host_pick_mode(A, S, out, mode, wait=15):
