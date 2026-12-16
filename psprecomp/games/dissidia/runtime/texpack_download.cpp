@@ -50,7 +50,7 @@ namespace fs = std::filesystem;
 struct Download {
     const char* url;
     const char* file;
-    uint64_t expect;   // about how big it is (codeload often sends no Content-Length): the progress estimate
+    uint64_t expect;   // about how big it is, used only when measured_bytes cannot ask GitHub (codeload often sends no Content-Length)
 };
 // Phones get our upscales as ASTC (the repository's "astc" branch: textures/<id>.astc, made by tools/texpack_astc.py), about half
 // the size of the PNGs (issue #145); desktops keep the PNGs. PSPRECOMP_TEXPACK_FORMAT=png|astc picks one (tests).
@@ -64,9 +64,46 @@ bool use_astc() {
 }
 const Download kDownloads[] = {
     {"https://codeload.github.com/Niosa/D012HD/zip/584cdcdb4f61134bac2c37b7357c2eea654836d9", ".dl-d012hd.zip", 220ull << 20},
-    {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/main", ".dl-hdtextures.zip", 1150ull << 20},
-    {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/astc", ".dl-hdtextures.zip", 880ull << 20},   // (with mip levels since 16 Dec: ~920 MB, ASTC barely compresses)
+    {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/main", ".dl-hdtextures.zip", 1210ull << 20},
+    {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/astc", ".dl-hdtextures.zip", 880ull << 20},
 };
+
+// The bytes a codeload zip holds, measured: GitHub's tree API lists every file of that commit / branch with its size (one request,
+// ~0.5 MB), so a download's progress and the space it needs follow the pack as it is (16 Dec: its mip levels made the ASTC pack 920 MB,
+// more than the 800 MiB the ASTC switch then asked for). 0 when it cannot be known (offline, the API's rate limit, a truncated list):
+// the caller then uses d.expect. PNG and ASTC files barely compress, so the zip is about this size.
+uint64_t tree_bytes(const std::string& json) {
+    if (json.find("\"truncated\":true") != std::string::npos) return 0;
+    uint64_t sum = 0;
+    size_t files = 0;
+    for (size_t at = 0; (at = json.find("\"size\":", at)) != std::string::npos; files++) {   // (only files carry a size)
+        at += 7;
+        sum += std::strtoull(json.c_str() + at, nullptr, 10);
+    }
+    return files ? sum : 0;
+}
+uint64_t measured_bytes(const Download& d, const fs::path& tmp_dir) {
+    // https://codeload.github.com/<owner>/<repo>/zip/<ref> -> https://api.github.com/repos/<owner>/<repo>/git/trees/<ref>?recursive=1
+    static const std::string pre = "https://codeload.github.com/";
+    const std::string u = d.url;
+    const size_t z = u.find("/zip/");
+    if (u.compare(0, pre.size(), pre) != 0 || z == std::string::npos) return 0;
+    const std::string api = "https://api.github.com/repos/" + u.substr(pre.size(), z - pre.size()) + "/git/trees/" + u.substr(z + 5) + "?recursive=1";
+    const fs::path f = tmp_dir / ".dl-tree.json";
+    std::string err;
+    std::error_code ec;
+    if (!psp_download_to_file(api, f.u8string(), {}, &err)) {
+        std::fprintf(stderr, "[TEXUPDATE] size of %s not known (%s): about %llu MB assumed\n", d.url, err.c_str(), (unsigned long long)(d.expect >> 20));
+        return 0;
+    }
+    std::ifstream in(f, std::ios::binary);
+    const std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    fs::remove(f, ec);
+    const uint64_t n = tree_bytes(json);
+    std::fprintf(stderr, "[TEXUPDATE] %s: %llu MB%s\n", d.url, (unsigned long long)(n >> 20), n ? "" : " (not known: the estimate is used)");
+    return n;
+}
 // The pinned pack must still be on GitHub as checked before the row is offered (its old home, D012FFRT, had every texture replaced by
 // one photo on 15 Dec 2026): its textures.ini at that commit, by sha256. Same values as tools/fetch_textures.py PACK_REF / PACK_INI_SHA256.
 constexpr const char* kCheckUrl = "https://raw.githubusercontent.com/Niosa/D012HD/584cdcdb4f61134bac2c37b7357c2eea654836d9/textures.ini";
@@ -78,8 +115,8 @@ std::string (*g_mods_fn)() = nullptr;
 
 constexpr int kDownloadPct = 80;   // the downloads are 0-80 %, unpacking 80-100 %
 
-bool fetch(const Download& d, const fs::path& to, uint64_t before, uint64_t all, std::atomic<int>* pct, std::string* err) {
-    const uint64_t cap = d.expect - (d.expect >> 6);   // an estimate never reaches its end early
+bool fetch(const Download& d, uint64_t expect, const fs::path& to, uint64_t before, uint64_t all, std::atomic<int>* pct, std::string* err) {
+    const uint64_t cap = expect - (expect >> 6);   // an estimate never reaches its end early
     return psp_download_to_file(d.url, to.u8string(), [&](uint64_t got) { pct->store(int((before + std::min(got, cap)) * kDownloadPct / all)); }, err);
 }
 
@@ -121,11 +158,16 @@ bool download_recomp_hd(const std::string& mods_dir, std::atomic<int>* pct, std:
     fs::create_directories(packs, ec);
     uint64_t all = 0, before = 0;
     const Download* want[2] = {&kDownloads[0], &kDownloads[use_astc() ? 2 : 1]};
-    for (const Download* d : want) all += d->expect;
+    uint64_t expect[2];
+    for (int i = 0; i < 2; i++) {
+        const uint64_t m = measured_bytes(*want[i], packs);
+        expect[i] = m ? m : want[i]->expect;
+        all += expect[i];
+    }
     auto cleanup = [&] { for (const Download* d : want) fs::remove(packs / d->file, ec); };
-    for (const Download* d : want) {
-        if (!fetch(*d, packs / d->file, before, all, pct, err)) { cleanup(); return false; }
-        before += d->expect;
+    for (int i = 0; i < 2; i++) {
+        if (!fetch(*want[i], expect[i], packs / want[i]->file, before, all, pct, err)) { cleanup(); return false; }
+        before += expect[i];
     }
     PspTexPackPart pack;   // the community pack as it is, without its sources (its LICENSE, NOTICE, AUTHORS and Credits.txt stay)
     pack.zip = (packs / kDownloads[0].file).u8string();
@@ -294,7 +336,8 @@ void autoupdate(const fs::path dir) {
 
 [[maybe_unused]] void migrate_to_astc(const fs::path& dir) {
     std::error_code ec;
-    const uint64_t need = 1100ull << 20;   // the zip (about 920 MB with the mip levels) while it unpacks; each .png freed makes room for its .astc
+    const uint64_t zip_bytes = measured_bytes(kDownloads[2], dir.parent_path());
+    const uint64_t need = (zip_bytes ? zip_bytes : kDownloads[2].expect) + (128ull << 20);   // the zip while it unpacks (each .png freed makes room for its .astc)
     const fs::space_info sp = fs::space(dir, ec);
     if (!ec && sp.available < need) {
         std::fprintf(stderr, "[TEXUPDATE] ASTC switch skipped: %llu MB free, %llu MB needed\n", (unsigned long long)(sp.available >> 20), (unsigned long long)(need >> 20));

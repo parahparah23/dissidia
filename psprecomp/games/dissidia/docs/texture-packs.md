@@ -232,7 +232,9 @@ the D012HD and dissidia-hd-textures zips from codeload.github.com are streamed t
 client's body sink: about 1.3 GB, never in memory), built into `texpacks/recomp-hd` by `psp_texpacks_install_parts` (the community pack's folder without
 its .psd / .svg / .lnk sources, plus the `textures/<id>.png` files flat: the same layout as `fetch_textures.py --pack ai`) and deleted. Progress
 (downloads 0-80 %, unpacking 80-100 %) and the result share the install status row. Needs a build with mbedTLS (HTTPS); about 3 GB free while it
-unpacks.
+unpacks. Each zip's size, for the progress bar and the size cap, is measured before it downloads: the sum of the blob sizes in GitHub's
+tree API for that ref (`measured_bytes`, log `[TEXUPDATE] <url>: N MB`); if that fails (offline, rate limit, truncated tree) the `expect`
+in `kDownloads` is used. `migrate_to_astc` checks free space the same way (zip + 128 MB).
 The row appears only once the pinned community pack is confirmed unchanged (`download_check`: its textures.ini at `PACK_REF`, by sha256, on
 a thread when the page first opens); the log says `[TEXPACK] HD pack source check: ok` or why not, and `[SETTINGS] download row (...): shown | hidden`.
 `PSPRECOMP_TEST_TEXPACK_CHECK_URL=<url>` checks another URL instead (tests of the hidden case; the download itself never moves).
