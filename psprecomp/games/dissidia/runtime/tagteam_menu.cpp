@@ -2852,6 +2852,9 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
     if (total <= view) want = 0.f; else if (cur_id >= 0 && cur_id < 100) { if (cur_y - rib - 2.f < want) want = std::max(0.f, cur_y - rib - 2.f); if (cur_y + rh > want + view) want = cur_y + rh - view; } else if (cur_id >= 100) want = std::max(0.f, total - view);
     want = std::clamp(want, 0.f, std::max(0.f, total - view));
     g_rb.scroll += (want - g_rb.scroll) * std::min(1.f, dt * 14.f); if (std::fabs(want - g_rb.scroll) < 0.3f) g_rb.scroll = want;
+    // the same rows-shown line as the old screen once the scroll settles (display order; mp_teams12 reads it)
+    if (total > view && g_rb.scroll == want) { int a = -1, b = -1; for (int k = 0; k < n; k++) { const float y = ty[ord[size_t(k)]] - want; if (y >= -0.5f && y + rh <= view + 0.5f) { if (a < 0) a = k; b = k; } }
+        static int la = -1, lb = -1; if (a >= 0 && (a != la || b != lb)) { la = a; lb = b; std::fprintf(stderr, "[ONLINEMS] players screen: rows %d-%d of %d shown\n", a + 1, b + 1, n); } }
     // each row's y slides toward its place (a team change moves it; ~0.25 s, eased)
     for (int p = 0; p < n && p < 16; p++) {
         if (!g_rb.have[p]) { g_rb.have[p] = true; g_rb.y[p] = ty[p]; g_rb.born[p] = now; }
