@@ -361,7 +361,7 @@ def ffa_flow(a, cs, S, out):
     def cursor(c):
         r = re.findall(r'ffao cursor row id (-?\d+)', c.text()); return int(r[-1]) if r else None
     def goto(c, want):
-        for _ in range(8):
+        for _ in range(16):   # (16 Dec: up to 12 seats in the Teams mode)
             if cursor(c) == want: return True
             S.press(c, 'down', gap=0.4)
         return cursor(c) == want

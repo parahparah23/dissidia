@@ -447,3 +447,10 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   same path as a slot going to the AI). `PSPRECOMP_TAGTEAM_TAGMENU_CPUXTRA_OLD=1` = refused. New check `mp_tag_cpu_extra` (3 humans A B A + 2 CPU
   rows on team A, ON STAGE 3, copy C's extra calls team A's next CPU seat): tx1 PASS (KEFKA comes in, "is now AI-driven", then attacks team B's
   fighter), tx2 (opt-out) FAIL.
+- 16 Dec: Teams of up to 12 seats (`PSPRECOMP_TAGTEAM_TEAMS12_OLD=1` = six). The host adds CPU rows past six. CPU rows 5-12 carry their
+  team in beacon bytes 25-26 when the host has no CPU party (the lobby key grows to 70 bytes). The players screen shows six rows at a time and
+  scrolls with the cursor ("N MORE ABOVE / BELOW"). The lobby panel lists all 12 seats. The result shows pages of six rows that change every
+  4 s. The players screen title in Teams is now "TEAMS / Pick your fighter and your team"; the FFA title was being reused. New check
+  `mp_teams12` (3 humans + 9 CPUs, two teams of six, rematch): t12c PASS. t12o (opt-out) FAIL. t12b failed only on NETSYNC: one copy split in
+  the rematch at frame 2492, on a CPU that rotated into a player's slot, seen from the copy on the other team. Logged as intermittent in
+  docs/testing.md.

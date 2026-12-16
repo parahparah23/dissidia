@@ -90,11 +90,12 @@ float label(const std::string& s, float em, float x, float base, LayerColor c, f
     return w;
 }
 float ease_out(float t) { t = std::clamp(t, 0.f, 1.f); return 1.f - (1.f - t) * (1.f - t) * (1.f - t); }
-LayerColor slot_col(int slot) { static const LayerColor c[6] = {{66, 110, 235, 1.f}, {222, 62, 74, 1.f}, {44, 168, 96, 1.f}, {232, 168, 36, 1.f}, {150, 60, 190, 1.f}, {30, 160, 170, 1.f}}; return c[std::clamp(slot, 0, 5)]; }   // (P5 / P6: 15 Dec)
+LayerColor slot_col(int slot) { static const LayerColor c[12] = {{66, 110, 235, 1.f}, {222, 62, 74, 1.f}, {44, 168, 96, 1.f}, {232, 168, 36, 1.f}, {150, 60, 190, 1.f}, {30, 160, 170, 1.f}, {200, 80, 150, 1.f}, {110, 120, 40, 1.f}, {90, 90, 110, 1.f}, {170, 100, 50, 1.f}, {60, 120, 160, 1.f}, {130, 60, 90, 1.f}}; return c[std::clamp(slot, 0, 11)]; }   // (P7-P12: 16 Dec)   // (P5 / P6: 15 Dec)
 const char* look_name(int lk) { switch (lk) { case 1: return "Normal"; case 2: return "Alt 1"; case 3: return "Alt 2"; case 4: return "DLC 1"; case 5: return "DLC 2"; default: return lk > 0 ? "DLC" : ""; } }
 
 // ---- the timeline: rows come in from the last place to the first (each: its band, then its counts run up), then the banner ----
 constexpr float kRow0 = 100.f, kRowStep = 420.f, kSlide = 180.f, kCount = 300.f;   // 5 Dec: about 2.5x quicker (the retail pace was 450 / 1000 / 280 / 620)
+int shown_n(const FfaResult& R) { return std::min(R.n, 6); }   // (16 Dec: the rows on screen at once)
 float row_t(int n, int i) { return kRow0 + static_cast<float>(n - 1 - i) * kRowStep; }   // the moment row i (0 = 1st) starts
 float banner_t(int n) { return kRow0 + static_cast<float>(n) * kRowStep + 120.f; }
 float ready_t(int n) { return banner_t(n) + 450.f; }
@@ -176,7 +177,7 @@ void draw_row(const FfaResRow& r, int i, int n, float t, float a_all) {   // (i 
 void draw_screen(const FfaResult& R, float t, float white) {
     g_L.snap_cool_max = 8;   // (a dropped incremental frame: only a few whole frames, not seconds of them)
     g_L.begin(std::max(2, psp_sddialog::output_scale())); g_L.use_pin(1);
-    const int n = R.n;
+    const int n = shown_n(R), n_all = R.n;   // (16 Dec: more than six rows go in pages of six)
     // the ground: an opaque dark base (the swirl is partly transparent: the retail scene under it must not show), the retail result's swirl, a dark vignette
     g_L.band(0.f, 0.f, 480.f, 272.f, [&](float, float) { return LayerColor{14.f, 10.f, 9.f, 1.f}; });
     if (const GimImage* g = p2()) spr(g, 0, 110, 511, 110 + 290, 0.f, 0.f, 480.f, 272.f, 1.f);
@@ -193,7 +194,14 @@ void draw_screen(const FfaResult& R, float t, float white) {
     });
     { const std::string head = res_head(R, n);
       const float w = tw(head, 8.2f); label(head, 8.2f, 240.f - w / 2.f, 32.f, LayerColor{255, 255, 255, ba}); }
-    for (int i = n - 1; i >= 0; i--) draw_row(R.rows[i], i, n, t, 1.f);
+    {   // 16 Dec (Teams of up to 12 seats): six rows at a time; once the first six have landed, the pages take turns every 4 s (each fades in)
+        const int pages = (n_all + 5) / 6; int page = 0; float a_pg = 1.f;
+        if (pages > 1 && t > ready_t(n) + 2500.f) { const float u = t - (ready_t(n) + 2500.f); page = (static_cast<int>(u / 4000.f) + 1) % pages; a_pg = std::min(1.f, std::fmod(u, 4000.f) / 250.f); }
+        static int lp = -1; if (pages > 1 && page != lp) { lp = page; std::fprintf(stderr, "[FFARES] result rows %d-%d of %d shown (page %d of %d)\n", page * 6 + 1, std::min(n_all, page * 6 + 6), n_all, page + 1, pages); }
+        if (page == 0 && a_pg >= 1.f && t <= ready_t(n) + 2500.f) { for (int i = n - 1; i >= 0; i--) draw_row(R.rows[i], i, n, t, 1.f); }
+        else { const int b = page * 6, m = std::min(6, n_all - b); for (int i = m - 1; i >= 0; i--) draw_row(R.rows[b + i], i, n, 1e9f, a_pg); }
+        if (pages > 1) { char pg[40]; std::snprintf(pg, sizeof pg, "Rows %d-%d of %d", page * 6 + 1, std::min(n_all, page * 6 + 6), n_all); label(pg, 5.4f, 8.f, 266.f, LayerColor{214, 220, 250, 1.f}); }
+    }
     // the banner: VICTORY! / DEFEATED... / DRAW, popping in (retail: it glows in over the rows)
     const float tb = banner_t(n);
     if (t >= tb) {
@@ -237,7 +245,7 @@ struct State {
 FuncPtr g_orig_req = nullptr;
 float timeline() { return static_cast<float>(now_ms() - g.t0); }
 void make_cues(const FfaResult& R) {
-    g.cues.clear(); g.next_cue = 0; const int n = R.n;
+    g.cues.clear(); g.next_cue = 0; const int n = shown_n(R);
     for (int i = n - 1; i >= 0; i--) { const float t = row_t(n, i); g.cues.push_back({t, 10028u}); g.cues.push_back({t + 150.f, 10025u}); g.cues.push_back({t + 300.f, 10029u}); }
     if (R.you_won) g.cues.push_back({banner_t(n), 400005u});   // (retail's jingle of a win; a defeat has the defeat music only)
 }
@@ -259,7 +267,7 @@ uint32_t dissidia_tagteam_result_pad(uint32_t raw) {
         std::fprintf(stderr, "[FFARES] the result screen is up (%s), %d fighters, you %s, heading '%s'\n", ph == 1 ? "over the retail result scene" : "over the retail end-of-battle list", g.R.n, g.R.you_won ? "won" : "did not win", res_head(g.R, g.R.n).c_str());
         return 0u;
     }
-    const int n = g.R.n;
+    const int n = shown_n(g.R);
     if (g.stage == 1) {
         float t = timeline();
         if (edge & CROSS) {
