@@ -69,6 +69,8 @@ bool dissidia_net_tables_save(uint8_t* rdram);       // roster.cpp: the ability 
 void dissidia_net_tables_applied(uint8_t* rdram);    // roster.cpp: ... and as a pack left them
 bool dissidia_net_tables_restore(uint8_t* rdram);    // roster.cpp: put them back (false: a table the game loaded again was left)
 bool dissidia_in_battle_overlay();                    // framerate.cpp: a fight is loaded
+void dissidia_net_records_hold(uint8_t* rdram, int charId);         // roster.cpp: the pack's character gains nothing in this room
+void dissidia_net_records_put_back(uint8_t* rdram, bool release);   // roster.cpp: ... its save record as before the pack
 int dissidia_retail_moves_state(const std::string& folder);
 bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t cmd, uint8_t type, uint8_t phase, uint8_t owner, int cp, int cp_mastered, int ap, int after = -1);
 bool dissidia_chrl_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t>& entries);
@@ -687,6 +689,7 @@ void drop_packs(uint8_t* rdram) {
     bool ok = true;
     for (const auto& fl : files) for (const std::string& a : fl) ok = dissidia_mods_remove_override(rdram, a) && ok;
     ok = dissidia_net_tables_restore(rdram) && ok;
+    dissidia_net_records_put_back(rdram, true);
     std::lock_guard<std::mutex> lk(g_mu);
     for (int i : drop) {
         g_active[i] = false;
@@ -718,6 +721,7 @@ void on_pump(uint8_t* rdram) {
     }
     for (int i : todo) {
         const NetPack& p = packs()[i];
+        dissidia_net_records_hold(rdram, p.charId);
         bool ok = true;
         for (size_t f = 0; f < p.files.size() && ok; f++) {
             int src;
