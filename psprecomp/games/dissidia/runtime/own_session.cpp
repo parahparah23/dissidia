@@ -23,6 +23,7 @@
 #include <set>
 #include <vector>
 
+bool dissidia_tagteam_overflow_member(); int overflow_index();   // tagteam.cpp (16 Dec: an overflow member's own id)
 namespace {
 constexpr uint16_t CH_OWNREC = 6, CH_OWNBAR = 7;
 constexpr uint32_t kPartyTablePtr = 0x089D7F38u, kRowOff = 0x70Cu, kPartySz = 0x6A68u, kRowSz = 0x1548u, kChunk = 960u;
@@ -127,7 +128,10 @@ struct Xchg {
 };
 Xchg g_x;
 int8_t owner_of(int p, int r) { const uint32_t t = r32(kOwnerTablePtr); return okp(t) ? static_cast<int8_t>(g_ram[(t + static_cast<uint32_t>(p * 5 + r)) & 0x07FFFFFFu]) : -1; }
-int own_id() { return static_cast<int8_t>(g_ram[kOwnIdAddr & 0x07FFFFFFu]); }
+// 16 Dec (reg232 mp_room_overflow): an overflow member is room member 10+k (his rows carry that id), not the member his game mirrors. PSPRECOMP_TAGTEAM_OVFROW_OLD=1: the game's byte.
+int own_id() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OVFROW_OLD") != nullptr;
+    if (!old && dissidia_tagteam_overflow_member()) { const int k = overflow_index(); if (k >= 0) return 10 + k; }
+    return static_cast<int8_t>(g_ram[kOwnIdAddr & 0x07FFFFFFu]); }
 uint8_t* table() { const uint32_t t = r32(kPartyTablePtr); return okp(t) ? g_ram + (t & 0x07FFFFFFu) : nullptr; }
 
 void send_table(const uint8_t mac[6]) {

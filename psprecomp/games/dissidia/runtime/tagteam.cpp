@@ -3186,7 +3186,14 @@ void ffa_inject_layout() {
             mem.push_back(who);
             if (who && who->pick_main) lay.push_back(Ent{static_cast<uint8_t>(v), who->pick_main, static_cast<uint8_t>(who->job & 15), false});
         }
-        for (int q = 0; q < m; q++) { const NetPlayer* who = mem[static_cast<size_t>(q)];
+        // 16 Dec (reg232 mp_room_overflow): an overflow member (room member 10+k, not in retail's member list) had no row, so his pick never reached the battle and his
+        // seat fought with the mirrored member's fighter. He joins his beacon's party (else party 1) after its retail members. PSPRECOMP_TAGTEAM_OVFROW_OLD=1: no row (old).
+        static const bool ovf_old = std::getenv("PSPRECOMP_TAGTEAM_OVFROW_OLD") != nullptr;
+        if (!ovf_old) { std::vector<const NetPlayer*> ov;
+            for (const NetPlayer& np : pl) { const int id = np.local ? myid : int(np.rid); if (id >= 10 && id < 16 && ((np.party == 0 || np.party == 1) ? np.party : 1) == p) ov.push_back(&np); }
+            std::sort(ov.begin(), ov.end(), [&](const NetPlayer* x, const NetPlayer* y) { return (x->local ? myid : x->rid) < (y->local ? myid : y->rid); });
+            for (const NetPlayer* who : ov) { mem.push_back(who); if (who->pick_main) lay.push_back(Ent{static_cast<uint8_t>(who->local ? myid : who->rid), who->pick_main, static_cast<uint8_t>(who->job & 15), false}); } }
+        for (int q = 0; q < static_cast<int>(mem.size()); q++) { const NetPlayer* who = mem[static_cast<size_t>(q)];
             if (who && who->pick_main && who->pick_tag && who->pick_tag != who->pick_main) lay.push_back(Ent{static_cast<uint8_t>(who->local ? myid : who->rid), who->pick_tag, static_cast<uint8_t>(who->job_tag & 15), true}); }
         if (lay.size() > 5) lay.resize(5);
         uint32_t sig = 2166136261u; for (const Ent& e : lay) sig = (sig ^ (e.id | e.ch << 8 | e.job << 16 | (e.tag ? 1u << 24 : 0u))) * 16777619u; sig ^= static_cast<uint32_t>(lay.size());
