@@ -42,6 +42,7 @@ def main(argv):
     ap.add_argument('--ffa-teams', type=int, default=4, help='free-for-all: the most teams the players screen holds (6 with our own teams, 15 Dec; four -> six is one press)')
     ap.add_argument('--old-party', action='store_true', help='free-for-all: the old Party Select presses (PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD runs)')
     ap.add_argument('--tag', action='store_true', help='free-for-all: every human also picks a tag-in')
+    ap.add_argument('--extra', type=int, default=0, help='Teams mode with the host\'s FIGHTERS above 2 (16 Dec, #232; env PSPRECOMP_TAGTEAM_TEST_FPP): every human picks this many more fighters (3rd..) after the tag-in (event pick 3.., then Down 2+k and the copy index in Rights in the picker)')
     ap.add_argument('--same-main', action='store_true', help='free-for-all: every human picks the SAME main (the first character of the picker; 9 Dec: the game must allow it for players of one party column)')
     ap.add_argument('--same-tag', action='store_true', help='free-for-all: every human picks the SAME tag-in (the first character of the picker, with --tag)')
     ap.add_argument('--main-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the MAIN (default: the copy index, 0 with --same-main)')
@@ -373,6 +374,35 @@ def ffa_flow(a, cs, S, out):
         if a.tag:
             for i in order:
                 if tag_on(i): pick_tag(i, cs[i])
+    if a.extra:   # 16 Dec (#232 FIGHTERS): picks 3.. over the event socket (it opens the Player Select on that field), then the picker walk
+        import socket
+        def ev1(c, cmd):
+            with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
+                so.sendall(('G tt.%s\n' % cmd).encode()); fh = so.makefile('rb'); h = fh.readline().decode(errors='replace').strip()
+                return (True, fh.read(int(h[3:])).decode(errors='replace')) if h.startswith('OK ') else (False, h[4:])
+        names = ['3RD', '4TH', '5TH']
+        for i, c in enumerate(cs):
+            for xk in range(a.extra):
+                for attempt in range(5):
+                    n0 = f.count(c, r'\[FIGHTERS\] my %s pick: char [1-9]' % names[xk])
+                    try: r_ = ev1(c, 'pick %d' % (3 + xk))
+                    except OSError as e: r_ = (False, str(e))
+                    f.log('%s: event pick %d -> %s' % (c.side, 3 + xk, r_))
+                    time.sleep((2.5 + 2 * attempt) * m.SCALE)
+                    S.press(c, *(['down'] * (2 + xk) + ['right'] * i), gap=0.4)
+                    for step in range(10):   # (a greyed-out fighter refuses Cross and the picker stays open: one Right and again)
+                        S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5); time.sleep(1.0)
+                        if f.count(c, r'\[FIGHTERS\] my %s pick: char [1-9]' % names[xk]) > n0: break
+                        S.press(c, 'right', gap=0.4)
+                    try:
+                        m.wait(lambda c=c, n0=n0, xk=xk: f.count(c, r'\[FIGHTERS\] my %s pick: char [1-9]' % names[xk]) > n0, 10 + 8 * attempt, '%s pick %s' % (names[xk], c.side))
+                        break
+                    except RuntimeError:
+                        m.shot(c, out, 'xfail_%d' % xk)
+                else:
+                    raise RuntimeError('copy %s never registered its %s pick' % (c.side, names[xk]))
+                time.sleep(1.0)
+        f.log('extra fighters picked')
     f.log('fighters picked')
     EV = os.environ.get('MP_EVENTS_OLD') != '1'   # 16 Dec (user: "event based actions so harnesses don't have to menu walk"): the players screen's actions over the debug socket (G tt.<action>); MP_EVENTS_OLD=1: the press walk
     def ev(c, cmd, secs=20.0):

@@ -779,7 +779,7 @@ void rb_receive() {
 // answers every copy with 'TA' (the host may not have seen the last answer). A member delivers no lock-step frame before it has it.
 Mac g_roster_from{}; bool g_roster_from_set = false;   // the MAC the host's roster ('TR') came from = the host
 void roster_step() {
-    uint8_t src[6], rb[1024]; int n;
+    uint8_t src[6], rb[2048]; int n;   // (16 Dec: the roster with the FIGHTERS tail is up to ~1 KB)
     {   // 7 Dec (rematch hang): a member's late 'TA' / 'TK' answers keep arriving during a battle (the host sends until each answers), so the host's ack lists were full again when the NEXT battle's VS page began
         // (they were only cleared at the lock-step start): the host thought the member had the new roster, never sent it ("roster 1" at once), the member waited 10 s with no line-up. Cleared once per battle.
         static uint32_t gen = ~0u; if (gen != dissidia_tagteam_battle_gen() && !std::getenv("PSPRECOMP_TTNET_ROSTERGEN_OLD")) { gen = dissidia_tagteam_battle_gen(); g_roster_acked.clear(); g_gear_acked.clear(); g_gear_calls = 0; g_roster_calls = 0; g_roster_wait_logged = false; }
@@ -829,7 +829,7 @@ void roster_step() {
         }
     }
     if (!host || (g_roster_calls++ % 2) != 0) return;
-    uint8_t out[5 + 56 * 16 + 32]; const int len = dissidia_tagteam_roster_pack(out, sizeof out);
+    uint8_t out[5 + 56 * 16 + 32 + 2 + 8 * 16]; const int len = dissidia_tagteam_roster_pack(out, sizeof out);   // (16 Dec: + the FIGHTERS tail)
     if (len <= 0) return;
     uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
     for (int i = 0; i < k && i < 16; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); if (std::find(g_roster_acked.begin(), g_roster_acked.end(), m) == g_roster_acked.end()) psp_adhoc_side_send(macs[i], CH_ROSTER, out, len); }
