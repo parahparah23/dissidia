@@ -49,6 +49,8 @@ jobs:
         run: |
           python3 games/dissidia/tools/test_update_signature.py
           python3 games/dissidia/tools/test_release_notes.py
+      - name: Mac parts workflow helper (plan / build steps / merge)
+        run: python3 release/test_mac_parts.py
 
   core-and-wizard:
     name: ${{ matrix.platform }} core + wizard
