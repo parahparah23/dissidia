@@ -541,3 +541,14 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
     - they start from the host's tables (the own start, spike 0.2a), sent to them by side message, without retail's Party Select / setup screen.
     - To find out first: can a copy whose game sits on the "waiting for the host" screen run the own start, or does it need the setup screen's state?
   - The harness counts a copy that logs `[OWNROOM] this copy is an overflow member` as joined.
+- 16 Dec, own room step 2b (shadow links; still opt-in with `PSPRECOMP_ADHOC_OVERFLOW_PROMOTE=1`; run or4):
+  - The host's runtime keeps a promoted overflow member's PTP links away from its game (shadow connections).
+  - Each shadow gets a copy of the stream the game sends to that port's first member (history included); what it sends is acknowledged and dropped.
+  - Result: the host's game no longer deletes the room; A, B and C reach the players screen.
+  - The host's screen waits at "Loading 30%" with seat 0 of 4 retrying its Party A join, because it counts D's beacon.
+  - D's game connects its 3 links and gets the 64-byte handshake reply, but never opens Party Select (B opens it right after that reply).
+  - D then deletes the room ("connection error").
+  - Likely cause: D is not in the room's member list. Its game got the room data in the accept, which lists only the room's real members.
+  - Next:
+    - find the member list in the room data / the game's room record, so the game module can add the overflow member locally (its own entry only);
+    - make the host's players screen count only members it can seat.

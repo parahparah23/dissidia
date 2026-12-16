@@ -44,6 +44,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <set>
 #include <mutex>
 #include <random>
 #include <string>
@@ -194,6 +195,11 @@ struct Ptp {
     std::deque<int> accept_q;  // listener only
     int parent = 0;
     uint32_t cid = 0;  // connection id: carried in SYN, echoed in SYNACK
+    // 16 Dec (overflow members, a game module's own room): a shadow connection is an overflow member's link to one of our listeners. The game
+    // never accepts it; it gets a copy of the stream our game sends to the listener's first member (the mirror source, whose bytes are kept
+    // in hist so a late shadow gets them all), and what it sends is acknowledged and dropped.
+    bool shadow = false;
+    std::vector<uint8_t> hist;
 };
 
 std::mutex g_mu;
@@ -440,6 +446,8 @@ bool (*g_match_filter)(const uint8_t mac[6]) = nullptr;
 bool (*g_overflow_allow)(const uint8_t mac[6]) = nullptr;
 void (*g_overflow_joined)(const uint8_t host[6]) = nullptr;
 Mac g_overflow_host{}; bool g_overflow_is = false;
+std::set<Mac> g_overflow_macs;          // host: overflow members promoted at the start (their links become shadow connections)
+std::map<int, int> g_mirror_src;        // host: listener id -> its first member's connection (the stream the shadows get)
 
 void handle_match(const Mac& src, const uint8_t* body, size_t len) {
     if (len < 6 + 2 + 1 + 4) return;
@@ -682,6 +690,18 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
             }
         for (auto& [id, l] : g_ptp) {
             if (l.s != Ptp::LISTEN || l.sport != dport) continue;
+            if (g_overflow_macs.count(src)) {   // an overflow member: a shadow link the game never sees
+                Ptp c;
+                c.id = g_next_ptp++; c.s = Ptp::ESTAB; c.smac = g_mac; c.dmac = src; c.sport = dport; c.dport = sport;
+                c.bufsize = l.bufsize; c.rexmt_us = l.rexmt_us; c.rexmt_cnt = l.rexmt_cnt; c.parent = l.id; c.cid = cid; c.last_progress = t; c.shadow = true;
+                auto ms = g_mirror_src.find(l.id); auto src_it = ms == g_mirror_src.end() ? g_ptp.end() : g_ptp.find(ms->second);
+                if (src_it != g_ptp.end()) c.sendq.insert(c.sendq.end(), src_it->second.hist.begin(), src_it->second.hist.end());
+                const int child = c.id; const size_t replay = c.sendq.size();
+                ptp_send_pkt(c, P_SYNACK, 0, 0);
+                g_ptp[child] = std::move(c);
+                ALOG("ptp %d: overflow member %s:%u -> shadow %d (mirrors the first member's stream, %zu bytes so far)", l.id, mac_str(src).c_str(), sport, child, replay);
+                return;
+            }
             Ptp c;
             c.id = g_next_ptp++;
             c.s = Ptp::ESTAB; c.smac = g_mac; c.dmac = src; c.sport = dport; c.dport = sport;
@@ -691,6 +711,7 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
             ptp_send_pkt(c, P_SYNACK, 0, 0);
             g_ptp[child] = std::move(c);
             g_ptp[lid].accept_q.push_back(child);
+            if (!g_overflow_macs.empty() && !g_mirror_src.count(lid)) g_mirror_src[lid] = child;   // (only while there are overflow members)
             ALOG("ptp %d: incoming connection from %s:%u -> child %d", lid, mac_str(src).c_str(), sport, child);
             return;
         }
@@ -738,6 +759,7 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
             }
             p->ooo.erase(it);
         }
+        if (p->shadow) p->rxq.clear();   // an overflow member's bytes: acknowledged, never read
         ptp_send_pkt(*p, P_ACK, 0, p->rcv_next);
         break;
     }
@@ -1887,6 +1909,7 @@ void h_MStop(uint8_t*, recomp_context* ctx) {
         for (auto& [mac, p] : m->peers) if (p.s == MPeer::OVERFLOW) {
             const std::vector<uint8_t>& acc = m->last_acc.empty() ? m->hello_opt : m->last_acc;
             MLOG(*m, "overflow member %s: accept (%zu bytes), the last data message (%zu bytes), bye", mac_str(mac).c_str(), acc.size(), m->last_data.size());
+            g_overflow_macs.insert(mac); g_mirror_src.clear();
             for (int rep = 0; rep < (match_rel() ? 2 : 1); rep++) {
                 match_send(*m, mac, MO_ACCEPT, acc); match_send(*m, mac, MO_DATA, m->last_data, m->data_id + 0x40000000u); match_send(*m, mac, MO_BYE, {}); }
             p.s = MPeer::HELLO;   // (done: no cancel below)
@@ -2175,6 +2198,13 @@ void h_PtpSend(uint8_t* rdram, recomp_context* ctx) {  // (id, data, size*, time
     if (it == g_ptp.end() || it->second.s != Ptp::ESTAB) { ret(ctx, E_NOT_CONNECTED); return; }
     uint32_t n = (uint32_t)std::min<size_t>(len, space());
     it->second.sendq.insert(it->second.sendq.end(), gp(rdram, data), gp(rdram, data) + n);
+    if (n && it->second.parent) {   // the mirror source: keep the bytes, copy them to the listener's shadow links
+        auto ms = g_mirror_src.find(it->second.parent);
+        if (ms != g_mirror_src.end() && ms->second == id) {
+            Ptp& srcp = it->second; srcp.hist.insert(srcp.hist.end(), gp(rdram, data), gp(rdram, data) + n);
+            for (auto& [sid, sp] : g_ptp) if (sp.shadow && sp.parent == srcp.parent && sp.s == Ptp::ESTAB) sp.sendq.insert(sp.sendq.end(), gp(rdram, data), gp(rdram, data) + n);
+        }
+    }
     psp_netplay_trace_ptp("send", id, gp(rdram, data), n);
     if (n) g_ptp_data_us = now_us();
     w32(rdram, sizep, n);
