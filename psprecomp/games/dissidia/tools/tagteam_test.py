@@ -1169,7 +1169,10 @@ def check_mp_tag_menu(a, out):
     (a CPU of team A) in, on every copy the same frame; copy B's SELECT + Circle (bench place 2: nobody) is refused. When team A's fighter in that slot falls
     later, seat 0 comes back from the line with his bench HP. The CPU that tagged in fights at the CPUs' level (its result row is not Lv1); NETSYNC 0.
     PSPRECOMP_TAGTEAM_TAGMENU_OLD=1 (--env) fails it (no menu); PSPRECOMP_TAGTEAM_TAGMENU_LVL_OLD=1 fails the level line (the CPU record was asked for after
-    the rebuild began: Lv1)."""
+    the rebuild began: Lv1). The strip (the menu drawn on screen) is drawn on copy A with place 1 lit and not on copy C;
+    PSPRECOMP_TAGTEAM_TAGMENU_STRIP_OLD=1 fails that line (no strip). The one who tagged in plays the call-in's entrance (banter; TAGMENU_BANTER_OLD=1
+    fails it), copy A's toast says his tag went through and copy B's says why his was refused (the toasts came with the 16 Dec look), and copy A's reserve
+    list shows the KO order (TAGTEAM_KOORDER_OLD=1 fails it)."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -1189,13 +1192,24 @@ def check_mp_tag_menu(a, out):
         b1 = []
         for l in lines:
             if '[FFARES] result of the battle' in l: break
-            if '[TAGMENU]' in l or re.search(r'\[ROTATE\] t=', l): b1.append(re.sub(r'\b0[0-9A-F]{7}\b,? ?', '', l.strip()))
-        tm = [l for l in b1 if '[TAGMENU]' in l]
+            if '[TAGMENU]' in l or re.search(r'\[ROTATE\] t=', l) or re.search(r'\[TAGTEAM\] entrance of [0-9A-F]{8}: (pose|warp-in)', l): b1.append(re.sub(r'\b0[0-9A-F]{7}\b,? ?', '', l.strip()))
+        local = lambda l: '[TAGMENU] strip:' in l or 'toast' in l or 'KO order shown' in l   # (per machine: the strip, the toasts and the KO order are this copy's own)
+        strip = [l for l in b1 if '[TAGMENU] strip:' in l]
+        tm = [l for l in b1 if '[TAGMENU]' in l and not local(l)]
+        toasts = [l for l in b1 if 'toast' in l]
+        if side == 'A':
+            v.check(any(re.search(r'toast tagged in: \S+ \(\S+\) tags in', l) for l in toasts), "copy A: the toast said his tag-in went through (%s)" % ('; '.join(t[-50:] for t in toasts) or 'no toast'))
+            ko = [l for l in b1 if 'KO order shown:' in l]
+            v.check(any(re.search(r'KO order shown: \S', l) and '(nobody)' not in l for l in ko), "copy A: the reserve list shows who comes in if he is KO'd (%s)" % (ko[0][-60:] if ko else 'no KO order line'))
+        if side == 'B': v.check(any('toast refused: nobody at that place' in l for l in toasts), "copy B: the toast said why his tag-in was refused (%s)" % ('; '.join(t[-50:] for t in toasts) or 'no toast'))
+        if side == 'A': v.check(any(re.search(r'strip: [1-9]\d* on the bench, place 1 lit', l) for l in strip), 'copy A: the strip was drawn with bench place 1 lit (%s)' % (strip[-1][-60:] if strip else 'no strip line'))
+        if side == 'C': v.check(not strip, 'copy C (held nothing): no strip drawn (%d lines)' % len(strip))
         v.check(any('SELECT released with nothing chosen: nothing' in l for l in tm), 'copy %s: a SELECT tap does nothing' % side)
         tin = [l for l in tm if re.search(r"seat 0's \S+ tags out .* to the end of the line; waiting seat 4 \(CPU, ", l)]
         v.check(bool(tin), "copy %s: SELECT + Triangle tagged seat 0 out to the end of the line and waiting seat 4 in (%s)" % (side, tin[0][-80:] if tin else 'no tag'))
         v.check(any('refused: nobody at that bench place' in l for l in tm), 'copy %s: bench place 2 (nobody) is refused' % side)
         i0 = next((i for i, l in enumerate(b1) if tin and l == tin[0]), None)
+        v.check(i0 is not None and any('[TAGTEAM] entrance of' in l for l in b1[i0 + 1:i0 + 40]), 'copy %s: the fighter who tagged in played his entrance (call line, pose, intro line)' % side)
         later = [l for l in b1[i0 + 1:]] if i0 is not None else []
         if any(re.search(r'\(team 0\) fell', l) for l in later):
             v.check(any(re.search(r'waiting seat 0 \(player, ', l) for l in later), 'copy %s: seat 0 came back from the line when his team\'s fighter fell' % side)
@@ -1216,8 +1230,9 @@ def check_mp_tag_menu_players(a, out):
     player, where there is one). The extra's own tag-in comes in (two tags asked on one frame: the second waits for the first's rebuild), a waiting player
     tags in for a team mate and his machine drives that body; the same lines on every copy, NETSYNC 0. PSPRECOMP_TAGTEAM_TAGMENU_EXTRA_OLD=1 (--env) fails
     the extra line (slot fighters only). Two fixes keep a second tag on the same frame from being refused as busy: a menu tag has no entrance, and a tag
-    blocked by another fighter's entrance waits (up to 6 s): --env PSPRECOMP_TAGTEAM_TAGMENU_ENTR_OLD=1 --env PSPRECOMP_TAGTEAM_TAGMENU_WAIT_OLD=1 fails it
-    (tmp4_both); either one alone passes (tmp3_wait, tmp4_entr: the tags waited for the entrances)."""
+    blocked by another fighter's entrance waits (up to 240 ticks): since the menu tags play the call-in's entrance again (16 Dec, the user's banter rule),
+    --env PSPRECOMP_TAGTEAM_TAGMENU_WAIT_OLD=1 fails it (the second tag is refused as busy; tmp4_both had shown it with the entrances on);
+    TAGMENU_BANTER_OLD=1 with WAIT_OLD=1 passes (no entrances: nothing to wait for)."""
     v = Verdict()
     lock = mp_slot()
     if not lock:

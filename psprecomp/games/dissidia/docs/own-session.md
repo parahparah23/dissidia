@@ -129,6 +129,21 @@ d-pad up / down moves, or Triangle / Circle / Cross / Square pick bench places 1
 (the tag starts on the first frame the rules allow; refused = refusal sound + reason). A tap, or a hold released with nothing chosen, does
 nothing (that is how a player views the bench and its stats); today's instant SELECT tag goes away in these modes. No accept by the chosen player. The strip is driven only by the synced pad words of the fighter's stream: same choice, same frame on every machine; only drawing is local.
 
+**The strip as built (16 Dec, user: "very high quality with animations and transparent", "the controller icons from the automatic controller
+settings", "obvious if the player cannot tag in", "the assist icon as well as player name", "the reserve list should show the order of tag-ins if a
+player was KO'd; maybe the animation can expand from it").** `tagteam_hud.cpp` `tagmenu_draw`: translucent glass at the bottom centre; the header
+shows SELECT and the place buttons as the pad in use shows them (Controls > Button Prompts, Automatic = the device player 1 used last,
+`psp_input_prompts()`: Xbox A/B/X/Y, Nintendo, PlayStation shapes, keyboard keys); one card per bench place with the face button, the character's
+face strip, his name, whose he is (YOU / nickname / CPU) and bench HP. The cards grow out of their face strips in the top-left reserve list, which
+in Teams mode reads "IF KO'D" (the order who comes in when this machine's fighter falls: the team's waiting line, then his own next fighter) and
+shrink back into it on release; the chosen card lifts and glows and its frame slides between cards. Blocked: the glass and frame turn red, a pulsing
+"CAN'T TAG IN: <reason>" chip, the cards greyed with a red X over the button; a single blocked card (a CPU cannot take a player's extra) is greyed
+with its own reason. After the release a toast says what happened: TAG-IN WAITS (another entrance runs), TAG-IN (who comes in), CAN'T TAG IN with
+the reason (red flash and a shake), YOU'RE IN! on the chosen waiting player's machine. Sounds: the game's menu SE (cursor on open / pick, confirm on
+a tag, buzzer on a refusal; `PSPRECOMP_TAGTEAM_TAGMENU_SE_OFF=1` none). A menu tag plays the call-in's entrance (call line, pose, intro line, JOINS
+banner) as the older tag modes do (`PSPRECOMP_TAGTEAM_TAGMENU_BANTER_OLD=1`: a quick tag without it). Opt-outs: `TAGMENU_LOOK_OLD` (the first
+opaque strip), `TAGMENU_STRIP_OLD` (no strip), `KOORDER_OLD` (the old reserve list).
+
 **Notice for the chosen player.** A human bench member who is chosen gets, until he is on stage: a full-width "YOU'RE UP" banner with his face,
 a sound no other event uses, a screen-edge flash in his colour, rumble where available. Other machines: a small marker on his bench entry.
 
@@ -388,3 +403,10 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
     by owner and character, and a refusal logs the bench. The check runs with `TAGMENU_CD=0` (which copy is on which team follows the MACs;
     the team cooldown refused a team mate's tag in tmp2, as it should).
   - `mp_tag_menu_players` PASS (tmp3); EXTRA_OLD fails it; ENTR_OLD + WAIT_OLD together fail it (tmp4_both); either alone passes.
+- 16 Dec (strip, user's look requests): the strip as described under "The strip as built" (controller prompt icons, glass, cards growing out of the
+  IF KO'D list, red blocked state, toasts, menu SE, entrance/banter back on menu tags). `mp_tag_menu` gained the strip, entrance, toast and KO-order
+  lines (tmc2: the first strip PASS, STRIP_OLD FAIL). `mp_tag_menu_players` PASS with the entrances on (tmp5).
+  - tm5 (screenshots) found a DESYNC at the tag-in: waiting CPU seat 4 was GILGAMESH on A / C, PRISHE on B. Cause: the view (strip, and the new
+    IF KO'D list) worked the bench out itself; `rot_seat_char` picks a CPU seat's fighter lazily and caches it, so the moment each machine's
+    player opened the menu decided the pick. Fix: the synced tick works every stream's bench out each tick (`g_tmenu_bv`), the view reads only
+    that (`PSPRECOMP_TAGTEAM_TAGMENU_VIEWCACHE_OLD=1` = old). Also: the wait counter is a uint8_t, so the old 360-tick cap never fired (now 240).
