@@ -99,6 +99,14 @@ public:
     /// entry as it must now read in the game's in-memory index. False if the asset is not in the index.
     bool add_override(const std::string& asset, const std::string& file, uint32_t size, IndexEntry* out);
 
+    /// What add_override replaced, so it can be put back (a pack received online is only for the room it came in).
+    struct OverrideUndo { uint32_t crc = 0; IndexEntry entry; bool had = false; Override prev; };
+    /// add_override that also fills `undo` with the entry and the override (if any) it replaced.
+    bool add_override(const std::string& asset, const std::string& file, uint32_t size, IndexEntry* out, OverrideUndo* undo);
+    /// Put back what add_override replaced: the index entry as it was, and the earlier override of that asset (or none).
+    /// `out` gets the entry as it must now read in the game's in-memory index. False if the entry is gone.
+    bool restore_override(const OverrideUndo& undo, IndexEntry* out);
+
     /// Serve the bytes [start, start+size) of PACKAGE.BIN from `file` without an index entry (data an xdelta mod
     /// appended past the last entry, which its code reads by offset). Call after build() with a package_size that
     /// already included the region, so relocated entries were placed past it. False if it overlaps an override.

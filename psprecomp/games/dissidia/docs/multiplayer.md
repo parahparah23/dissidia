@@ -481,8 +481,18 @@ own checksum unaffected) was seen with and without the fix (1 of 2 runs each, fr
 A player who uses a known pack (today: Bartz's Dissidia 1 moves, `mods/bartz-dff`) can play online with players who
 never installed it: as soon as both are in the same lobby, the other game fetches what it needs from that player
 (about 760 KB: the moveset, the models and the voice bank, as deltas against the retail 012 files every player has),
-caches it in `<mods>/.net_cache/`, and uses it for that session. A player's own characters are not changed by it.
+caches it in `<mods>/.net_cache/`, and uses it while a player of the group uses it. A player's own characters are not changed by it.
 Only the player who wants the moves needs the Dissidia 1 disc.
+
+The pack is only for that room (16 Dec). Once no player in this player's ad-hoc group uses it (the room was left, or the
+others turned the mod off) for 3 s, and no fight is loaded, `net_packs.cpp drop_packs` takes it out again: the PACKAGE
+index entries are put back as they read before the pack (retail, or this player's own mod of that file:
+`PackageMods::restore_override`, host test `tests/test_package_mods_undo.cpp`), and the 'ablt' records, the 'chrl' / 'amas'
+rows and the moves taught this session go back to the copy saved before the first pack went in (`roster.cpp
+dissidia_net_tables_save / _restore`; a table the game has loaded again since is left as it is). The cache files stay
+for the next room, and a pack still in use by another player of the group goes back in at once. Moves a save learnt while the
+pack was in stay in the save as inert placeholders, as for a mod that is switched off. The host blocks a pack made
+(a few KB) stay allocated. `PSPRECOMP_NETPACK_KEEP=1`: the old behaviour (kept until the game is restarted).
 
 Nothing a peer sends is trusted. The packs a game accepts are compiled into it (`games/dissidia/net_packs.json` ->
 `runtime/net_packs.inc`, written by `tools/netpack.py record`): every file with its size and SHA-256, the SHA-256 of the
