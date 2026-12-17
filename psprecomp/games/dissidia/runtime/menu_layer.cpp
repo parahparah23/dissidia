@@ -136,7 +136,7 @@ bool MenuLayer::gate() {
     cum_.push_back(hh_);
     if (aborted_) return false;
     if (pin_skip_ && k < pin_skip_) { if (hh_ != pin_cum_[k]) { aborted_ = true; pin_ok_ = false; } return false; }   // the pinned ground: its pixels are in px_
-    if (inc_ && k < snap_n_) { if (hh_ != snap_cum_[k]) { aborted_ = true; } return false; }   // the unchanged start: its pixels are in px_ already
+    if (inc_ && k < snap_n_) { if (hh_ != snap_cum_[k]) { aborted_ = true; abort_k_ = int(k); } return false; }   // the unchanged start: its pixels are in px_ already
     if (streak_ >= 1 && !fd_done_ && (k >= last_cum_.size() || last_cum_[k] != hh_)) {   // the first primitive that differs from the last frame: from here on it animates
         fd_done_ = true;
         if (k > 0 && !g_inc_off && incremental && snap_cool_ <= 0 && (!snap_ok_ || k >= snap_n_ + 4)) take_snapshot(k);
@@ -165,6 +165,19 @@ void MenuLayer::pin_here(uint64_t key) {   // the primitives drawn so far are th
     std::memcpy(pin_bb_, px_bb_, sizeof pin_bb_); pin_x0_ = rs_x0_; pin_x1_ = rs_x1_;
 }
 
+bool MenuLayer::late_old() { static const bool v = std::getenv("PSPRECOMP_MENULATE_OLD") != nullptr; return v; }
+void MenuLayer::late(std::function<void()> f) {
+    if (!cache_on_ || late_old()) { f(); return; }   // (a hash-only pass queues too: its key must be the drawing pass's)
+    late_.push_back(Late{std::move(f), opacity, zk_, zx_, zy_, sx_});
+}
+void MenuLayer::run_late() {
+    if (late_.empty()) return;
+    std::vector<Late> q; q.swap(late_);
+    const float op = opacity, zk = zk_, zx = zx_, zy = zy_, sx = sx_;
+    for (Late& l : q) { opacity = l.op; zk_ = l.zk; zx_ = l.zx; zy_ = l.zy; sx_ = l.sx; l.f(); }
+    opacity = op; zk_ = zk; zx_ = zx; zy_ = zy; sx_ = sx;
+}
+
 void MenuLayer::begin_raw(int scale) {
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     cache_on_ = dry_ = false;
@@ -172,7 +185,7 @@ void MenuLayer::begin_raw(int scale) {
     const int nw = std::max(480, design_w) * s_, nh = 272 * s_;
     if (nw != w_ || nh != h_) px_ok_ = false;
     w_ = nw; h_ = nh;
-    px_ok_ = false; snap_ok_ = false; inc_ = false; inframe_ = false;   // (px_ may be at the snapshot state: a full clear)
+    px_ok_ = false; snap_ok_ = false; inc_ = false; inframe_ = false; late_.clear();   // (px_ may be at the snapshot state: a full clear)
     clear_px();
     copies_.clear();
     zk_ = 1.f; zx_ = zy_ = 0.f; sx_ = 0.f; opacity = 1.f;
@@ -196,7 +209,7 @@ void MenuLayer::begin(int scale) {
         if (!inc_) { snap_ok_ = false; clear_px(); }
         inframe_ = true;
     }
-    aborted_ = false; fd_done_ = false; pin_skip_ = 0; cum_.clear(); if (snap_cool_ > 0 && !dry_) snap_cool_--;
+    aborted_ = false; fd_done_ = false; pin_skip_ = 0; cum_.clear(); if (snap_cool_ > 0 && !dry_) snap_cool_--; late_.clear();
     copies_.clear();
     zk_ = 1.f; zx_ = zy_ = 0.f; sx_ = 0.f; opacity = 1.f;
     hh_ = 0xcbf29ce484222325ull ^ uint64_t(s_); tag_ = nullptr; t_begin_ = std::chrono::steady_clock::now();
@@ -435,6 +448,7 @@ void MenuLayer::publish_baked(const std::vector<uint32_t>& img, int w, int h) {
 
 void MenuLayer::publish() {
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
+    run_late();
     if (!cache_on_) {   // not cached (raw / opted out): rasterised and handed over
         if (g_old) { const auto out = bake(); ge_draw_set_game_layer_copies(copies_.data(), int(copies_.size())); ge_draw_set_game_layer(out->data(), w_, h_); }
         else {
@@ -461,10 +475,17 @@ void MenuLayer::publish() {
         else { ge_draw_game_layer_touch(); hot_ = true; wet_key_ = key; }
     } else if (aborted_ || (inc_ && cum_.size() < snap_n_)) {   // the part taken to be unchanged was not: this frame is lost, the next one is drawn whole
         snap_ok_ = false; px_ok_ = false; streak_ = 0; hot_ = true; wet_key_ = 0; ge_draw_game_layer_touch();
-        drops_ = std::min(drops_ + 1, 6); snap_cool_ = std::min(30 << drops_, snap_cool_max);   // (a screen whose start keeps changing: no snapshot for a while, longer each time)
-        if (g_log) std::fprintf(stderr, "[MENUFPS] %s: incremental frame dropped (the unchanged start changed)\n", tag_ ? tag_ : name);
+        inc_ok_ = 0; drops_ = std::min(drops_ + 1, 6); snap_cool_ = std::min(30 << drops_, snap_cool_max);   // (a screen whose start keeps changing: no snapshot for a while, longer each time)
+        if (g_log) std::fprintf(stderr, "[MENUFPS] %s: incremental frame dropped (the unchanged start changed at primitive %d of %zu kept)\n", tag_ ? tag_ : name, abort_k_, snap_n_);
     } else {
         rastered = true;
+        // 16 Dec (MENULATE): drops_ only grew (to 6) and the layer is shared by every screen, so after a few screen changes each drop paused the incremental
+        // frames for 30 << 6 = 1920 frames (a minute at a device's 30 fps), all of them full rasters. A new screen (tag) or 30 good incremental frames in a row
+        // start the count again. PSPRECOMP_MENULATE_OLD=1: old.
+        if (!late_old()) {
+            if (tag_ != last_tag_) { last_tag_ = tag_; drops_ = 0; snap_cool_ = 0; inc_ok_ = 0; }
+            else if (inc_ && snap_ok_ && ++inc_ok_ >= 30) { drops_ = 0; inc_ok_ = 0; }
+        }
         const bool maskable = out_ok_ && pub_serial_ == ge_draw_game_layer_serial();   // the held image is the last out_, whole
         {   // px_ -> out_: where px_ or the last image differ from the state they are measured against (zero, or the snapshot)
             const bool e1 = px_bb_[2] >= px_bb_[0] && px_bb_[3] >= px_bb_[1];

@@ -63,6 +63,7 @@ def main(argv):
     ap.add_argument('--oppinfo', type=int, default=0, help='free-for-all: on the Opponent Info page press Square this many times on every copy (screenshot after each)')
     ap.add_argument('--rematch', type=int, default=0, help='free-for-all: after the first battle starts, this many more matches (fight to the end, Cross through the result, READY / DONE / lobby again); the fight must end by itself: --cpus 1 and --env PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10')
     ap.add_argument('--nav-probe', action='store_true', help='free-for-all (16 Dec): after the picks the host walks MAIN / JOB / TAG-IN with Left / Right on his own row, then Right / Left between ADD CPU TEAM and DONE (tagteam_test mp_ffa_nav)')
+    ap.add_argument('--lobby-idle', type=float, default=0, help='Teams mode (16 Dec): the host sits this many seconds in the first Battle Lobby, nothing pressed, between two tt.state markers (tagteam_test mp_menu_late)')
     ap.add_argument('--ps-idle', type=float, default=0, help='free-for-all (16 Dec): after the picks every copy sits this many seconds on the players screen, nothing pressed, between two tt.state markers (tagteam_test mp_menu_cache)')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
     a = ap.parse_args(argv)
@@ -319,6 +320,21 @@ def ffa_flow(a, cs, S, out):
     for c in cs: m.shot(c, out, 'e_%s_players_preparing' % c.side)
     S.wait(lambda: all(f.has(c, r'setup screen ready') for c in cs), 60, 'picks enabled on every copy')
     f.log('picks enabled')
+    def ev(c, cmd, secs=20.0):
+        """One players screen action on copy c: (ok, reply). Retried while the screen is not up yet / busy."""
+        import socket
+        end = time.time() + secs * m.SCALE; last = (False, 'no reply')
+        while time.time() < end:
+            try:
+                with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
+                    so.sendall(('G tt.%s\n' % cmd).encode()); fh = so.makefile('rb'); h = fh.readline().decode(errors='replace').strip()
+                    last = (True, fh.read(int(h[3:])).decode(errors='replace')) if h.startswith('OK ') else (False, h[4:])
+            except OSError as e:
+                last = (False, str(e))
+            if last[0] or last[1] not in ('not-on-players-screen', 'timeout', 'the_battle_is_starting'): break
+            time.sleep(0.5)
+        f.log('%s: event %s -> %s %s' % (c.side, cmd, 'OK' if last[0] else 'ERR', last[1][:120]))
+        return last
     lobby_first = [False]
     def set_on_stage():   # --on-stage N (15 Dec, Teams mode): the lobby's row ON STAGE (above the four tag rows): Right once = 4 fighters, twice = 3
         want = {4: 'ON STAGE 4 fighters', 3: 'ON STAGE 3 fighters'}[a.on_stage]
@@ -334,6 +350,7 @@ def ffa_flow(a, cs, S, out):
             m.shot(A, out, 'e2_A_lobby_first')
             lobby_first[0] = 'LOBBYONCE_OLD' not in a.env and not os.environ.get('PSPRECOMP_TAGTEAM_LOBBYONCE_OLD')   # (LOBBYONCE: no second lobby after DONE, its rows are set here)
             if lobby_first[0] and getattr(a, 'on_stage', 0): set_on_stage()
+            if a.lobby_idle: time.sleep(a.lobby_idle); f.log('first Battle Lobby idle done')   # (the window: the lobby's open / closed lines; tt.state has no answer while it is up)
             for _ in range(6):
                 if f.has(A, r'the first Battle Lobby is closed'): break
                 S.press(A, 'select', gap=1.5)
@@ -456,21 +473,6 @@ def ffa_flow(a, cs, S, out):
         f.log('extra fighters picked')
     f.log('fighters picked')
     EV = os.environ.get('MP_EVENTS_OLD') != '1'   # 16 Dec (user: "event based actions so harnesses don't have to menu walk"): the players screen's actions over the debug socket (G tt.<action>); MP_EVENTS_OLD=1: the press walk
-    def ev(c, cmd, secs=20.0):
-        """One players screen action on copy c: (ok, reply). Retried while the screen is not up yet / busy."""
-        import socket
-        end = time.time() + secs * m.SCALE; last = (False, 'no reply')
-        while time.time() < end:
-            try:
-                with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
-                    so.sendall(('G tt.%s\n' % cmd).encode()); fh = so.makefile('rb'); h = fh.readline().decode(errors='replace').strip()
-                    last = (True, fh.read(int(h[3:])).decode(errors='replace')) if h.startswith('OK ') else (False, h[4:])
-            except OSError as e:
-                last = (False, str(e))
-            if last[0] or last[1] not in ('not-on-players-screen', 'timeout', 'the_battle_is_starting'): break
-            time.sleep(0.5)
-        f.log('%s: event %s -> %s %s' % (c.side, cmd, 'OK' if last[0] else 'ERR', last[1][:120]))
-        return last
     if a.job and EV:
         for i, c in enumerate(cs):
             if a.job_adv and c is cs[0]:

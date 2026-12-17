@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -34,6 +35,12 @@ public:
     void pin_here(uint64_t key);
     const char* name = "layer";   // log label (the layer); tag() names the screen drawn this frame
     void tag(const char* t) { tag_ = t; }
+    // 16 Dec (RP6 / Pixel: "menus still 10fps"): an animated part (the hand's bob, a row's light sweep, a breathing glow) drawn in the middle of a frame
+    // made everything after it change, so the incremental frame redrew most of the screen (88 ms at 4x on the RP6). late() queues it with the layer state
+    // of the call (opacity, zoom, shift) and publish() draws the queue last: a frame where only those parts move redraws just their boxes. Not cached /
+    // raw frames draw it at once. PSPRECOMP_MENULATE_OLD=1: drawn where called (and the old stepped animations, late_old()).
+    void late(std::function<void()> f);
+    static bool late_old();
     // A screen that writes pixels itself (blend): note() its parameters, then draw only if want_raster() (false in a hash-only pass and for the unchanged
     // leading part of an animated screen, whose pixels are already there).
     bool want_raster() { return gate(); }
@@ -122,7 +129,7 @@ private:
     // Incremental frames: once a screen animates, px_ is kept at the state after its first snap_n_ primitives (snap_, the part that did not change in the
     // last two frames); the next frame skips those primitives (checked by their running hash) and draws only the rest.
     bool inc_ = false, snap_ok_ = false, aborted_ = false, fd_done_ = false, inframe_ = false;
-    int streak_ = 0, snap_cool_ = 0, drops_ = 0; size_t snap_n_ = 0; double last_area_ = 0.0;
+    int streak_ = 0, snap_cool_ = 0, drops_ = 0, abort_k_ = -1, inc_ok_ = 0; const char* last_tag_ = nullptr; size_t snap_n_ = 0; double last_area_ = 0.0;
     std::vector<uint64_t> cum_, last_cum_, snap_cum_;
     std::vector<float> snap_;
     // the pinned ground
@@ -142,6 +149,9 @@ private:
     float zk_ = 1.f, zx_ = 0.f, zy_ = 0.f, sx_ = 0.f;
     std::vector<float> px_;   // r, g, b (0..255, not premultiplied), a (0..1)
     std::vector<GeLayerCopy> copies_;
+    struct Late { std::function<void()> f; float op, zk, zx, zy, sx; };
+    std::vector<Late> late_;
+    void run_late();
 };
 
 inline const bool g_simd_rows = psp_simd::level() > 0;   // PSPRECOMP_SIMD=0: the scalar per-pixel loops

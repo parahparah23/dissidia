@@ -545,7 +545,11 @@ void la_plate(float x0, float x1, float y, float h, int style, float c = -1.f) {
     });
 }
 // the light sweep over a plate, at phase p (0..1)
-void la_shine(float x0, float x1, float y, float h, float p, float c = -1.f) {
+void la_shine_now(float x0, float x1, float y, float h, float p, float c);
+// (16 Dec, MENULATE) drawn last in the frame (MenuLayer::late), so its sweep redraws only the plate; the phase in 12 steps only for the old cache
+float la_shine_p(int64_t ms) { const float t = float(ms) / 450.f; return dissidia::MenuLayer::late_old() ? std::floor(t * 12.f) / 12.f : t; }
+void la_shine(float x0, float x1, float y, float h, float p, float c = -1.f) { g_layer.late([=] { la_shine_now(x0, x1, y, h, p, c); }); }
+void la_shine_now(float x0, float x1, float y, float h, float p, float c) {
     if (c < 0.f) c = h * 0.5f;
     const float cy = y + h / 2.f, w = x1 - x0, sx = x0 - 0.2f * w + p * 1.4f * w;
     g_layer.band(std::max(x0, sx - 0.12f * w - h), y, std::min(x1, sx + 0.12f * w + h), y + h, [&](float x, float yy) {
@@ -613,8 +617,11 @@ void la_hand(float tx, float ty) {
     const int64_t now = steady_ms(); const float dt = g_la.hand_ms ? std::min(0.1f, float(now - g_la.hand_ms) / 1000.f) : 1.f; g_la.hand_ms = now;
     if (g_la.hy < 0.f) { g_la.hx = tx; g_la.hy = ty; }
     else { const float k = std::min(1.f, dt * 16.f); g_la.hx += (tx - g_la.hx) * k; g_la.hy += (ty - g_la.hy) * k; if (std::fabs(tx - g_la.hx) < 0.3f) g_la.hx = tx; if (std::fabs(ty - g_la.hy) < 0.3f) g_la.hy = ty; }
-    const float bob = 1.6f * std::sin(float((now / 125) % 8) * 0.785398f);
-    dissidia_menu_draw_hand(g_layer, g_la.hx + bob, g_la.hy, 1.f);
+    // (16 Dec, MENULATE: drawn last and smooth, one bob a second; MENULATE_OLD: eight steps, drawn here)
+    const bool lo = dissidia::MenuLayer::late_old();
+    const float bob = 1.6f * std::sin(lo ? float((now / 125) % 8) * 0.785398f : float(now % 1000) / 1000.f * 6.2832f);
+    const float hx = g_la.hx + bob, hy = g_la.hy;
+    g_layer.late([=] { dissidia_menu_draw_hand(g_layer, hx, hy, 1.f); });
 }
 void la_row(float x0, float x1, float y, float h, bool sel, const std::string& name, const std::string& val, bool arrows, float em) {
     const int idx = g_la.row++; const float e = la_ease((la_t() - 0.08f - 0.035f * float(idx)) / 0.22f), keep = g_layer.opacity;
@@ -623,7 +630,7 @@ void la_row(float x0, float x1, float y, float h, bool sel, const std::string& n
     la_plate(x0, x1, y, h, sel ? 1 : 0, std::min(9.f, h * 0.5f));
     if (sel) {   // the light sweep once when the cursor lands
         if (std::fabs(g_la.sel_y - y) > 0.5f || std::fabs(g_la.sel_x - x0) > 0.5f) { g_la.sel_y = y; g_la.sel_x = x0; g_la.sel_t = steady_ms(); }
-        const float p = std::floor(float(steady_ms() - g_la.sel_t) / 450.f * 12.f) / 12.f;
+        const float p = la_shine_p(steady_ms() - g_la.sel_t);
         if (p < 1.f) la_shine(x0, x1, y, h, p, std::min(9.f, h * 0.5f));
     }
     const LayerColor tc = sel ? LayerColor{255, 255, 255, 1.f} : LayerColor{40, 42, 66, 1.f};
@@ -1119,7 +1126,7 @@ void jobmenu_draw() {
         if (sel) {
             const float sx = g_jm.shake_t && now - g_jm.shake_t < 300 ? 2.2f * std::sin(float(now - g_jm.shake_t) / 300.f * 18.85f) * (1.f - float(now - g_jm.shake_t) / 300.f) : 0.f;
             la_plate(x0 + 8.f + sx, x0 + W - 6.f + sx, y - 0.5f, step - 0.6f, adv ? 0 : 1, 5.f);
-            if (!adv) { const float p = std::floor(float(now - g_jm.move_t) / 450.f * 12.f) / 12.f; if (p < 1.f) la_shine(x0 + 8.f, x0 + W - 6.f, y - 0.5f, step - 0.6f, p, 5.f); }
+            if (!adv) { const float p = la_shine_p(now - g_jm.move_t); if (p < 1.f) la_shine(x0 + 8.f, x0 + W - 6.f, y - 0.5f, step - 0.6f, p, 5.f); }
             cur_y = y;
         }
         const std::string nm = j >= 16 ? std::string("Random") : std::string(kFfaoJob[j]);
@@ -2889,7 +2896,7 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
         g_layer.opacity = keep;
     }
     // rows
-    static const bool mc_old = std::getenv("PSPRECOMP_MENUCACHE_OLD") != nullptr; const float glow_p = mc_old ? float((now / 100) % 16) / 16.f : float((now / 125) % 8) / 8.f, glow = 0.5f + 0.5f * std::sin(glow_p * 6.2832f);   // (16 steps: the frame cache keeps every pose; 16 Dec: 8 on the hand bob's 125 ms tick, so hand x glow = 8 pictures a second, all in the cache at 4x)
+    static const bool mc_old = std::getenv("PSPRECOMP_MENUCACHE_OLD") != nullptr; const float glow_p = mc_old ? float((now / 100) % 16) / 16.f : dissidia::MenuLayer::late_old() ? float((now / 125) % 8) / 8.f : float(now % 1000) / 1000.f, glow = 0.5f + 0.5f * std::sin(glow_p * 6.2832f);   // (16 steps: the frame cache keeps every pose; 16 Dec: 8 on the hand bob's 125 ms tick, so hand x glow = 8 pictures a second, all in the cache at 4x)
     float hand_x = -1.f, hand_y = -1.f;
     for (int k = 0; k < n; k++) {
         const int p = ord[size_t(k)]; const FfaoRow& r = rows[p]; const bool human = r.kind == 0, mine = human && r.local, editable = mine || (r.kind == 1 && host);
@@ -2899,12 +2906,15 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
         g_layer.opacity = keep * a * bi; if (bi < 1.f) g_layer.set_shift(24.f * (1.f - bi));
         if (editable) {   // the glow: a soft halo that breathes around the rows this copy may change
             const LayerColor gc = cur ? LayerColor{120, 200, 255, 1.f} : LayerColor{255, 214, 110, 1.f}; const float ga = (cur ? 0.55f : 0.35f) + 0.3f * glow;
-            g_layer.band(xa - 5.f, y - 4.f, xb + 5.f, y + h + 4.f, [&](float x, float yv) {
+            auto halo = [=](float bx0, float by0, float bx1, float by1) { g_layer.band(bx0, by0, bx1, by1, [&](float x, float yv) {
                 const float dx = std::max({xa - x, x - xb, 0.f}), dy = std::max({y - yv, yv - (y + h), 0.f}), d = std::sqrt(dx * dx + dy * dy);
-                if (d <= 0.f) return LayerColor{0, 0, 0, 0}; return LayerColor{gc.r, gc.g, gc.b, ga * std::clamp(1.f - d / 4.5f, 0.f, 1.f)}; });
+                if (d <= 0.f) return LayerColor{0, 0, 0, 0}; return LayerColor{gc.r, gc.g, gc.b, ga * std::clamp(1.f - d / 4.5f, 0.f, 1.f)}; }); };
+            // (16 Dec, MENULATE: it breathes every frame, so it is drawn last, as its four rim strips (the inside is clear); MENULATE_OLD: one box, here)
+            if (dissidia::MenuLayer::late_old()) halo(xa - 5.f, y - 4.f, xb + 5.f, y + h + 4.f);
+            else g_layer.late([=] { halo(xa - 5.f, y - 4.f, xb + 5.f, y); halo(xa - 5.f, y + h, xb + 5.f, y + h + 4.f); halo(xa - 5.f, y, xa, y + h); halo(xb, y, xb + 5.f, y + h); });
         }
         la_plate(xa, xb, y, h, 0, 5.f);
-        if (cur) { const float p2 = std::floor(float(now - g_la.sel_t) / 450.f * 12.f) / 12.f; if (std::fabs(g_la.sel_y - y) > 0.5f) { g_la.sel_y = y; g_la.sel_t = now; } if (p2 < 1.f) la_shine(xa, xb, y, h, p2, 5.f); }
+        if (cur) { const float p2 = la_shine_p(now - g_la.sel_t); if (std::fabs(g_la.sel_y - y) > 0.5f) { g_la.sel_y = y; g_la.sel_t = now; } if (p2 < 1.f) la_shine(xa, xb, y, h, p2, 5.f); }
         // the seat chip (team colour in the Teams mode), the icon and the name
         const LayerColor chip = teamplay ? kTeamCol[std::clamp(ffao_row_team(rows, n, p), 0, 5)] : kSlotCol[p % 6];
         g_layer.band(xa + 3.f, y + 2.f, xa + 17.f, y + h - 2.f, [&](float, float yv) { const float t = (yv - y) / h; return LayerColor{chip.r * (1.1f - 0.3f * t), chip.g * (1.1f - 0.3f * t), chip.b * (1.1f - 0.3f * t), 1.f}; });
