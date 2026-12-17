@@ -183,6 +183,7 @@ float step_for(int rate, uint64_t i) {
 }
 int g_fx_period = 1;               // updates per effect-component step at 30 Hz pacing: g_rate / 30
 bool g_scope_all = false, g_log = false;
+bool net_menu30_old() { static const bool v = std::getenv("PSPRECOMP_NET_MENU30_OLD") != nullptr; return v; }
 std::atomic<int> g_menu_fps{60};   // Display > Menu Frame Cap (PSPRECOMP_MENU_FPS; 30 = menus as on the PSP)
 int g_switch_logs = 0;
 int g_rm_log_left = 300;
@@ -1342,7 +1343,10 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_scope_all || overlay_id() == 1) {
             rate = g_target.load(std::memory_order_relaxed);
             if (cap > 0 && cap < rate && !own_rate) rate = cap;   // never above what the slowest player asked for
-        } else if (overlay_id() == 2 && cap == 0 && !dissidia_ttnet_running()) {
+        } else if (overlay_id() == 2 && !dissidia_ttnet_running() && (cap == 0 || !net_menu30_old())) {
+            // 16 Dec (RP6, user: "limited to 30 fps ... in network modes, no idea why it does that, remove it"): connected menus were held at 30. Nothing in the
+            // menus is lock-stepped (the rooms and our screens sync through the beacons; the UI stepper is scaled by ui_param_hook), so they follow the Menu Frame
+            // Cap online too (not while the tag team's lock-step runs). PSPRECOMP_NET_MENU30_OLD=1: 30 while connected, as before.
             rate = g_menu_fps.load(std::memory_order_relaxed);   // Menu Frame Cap
             if (rate >= kUnlocked) rate = 240;
         }
