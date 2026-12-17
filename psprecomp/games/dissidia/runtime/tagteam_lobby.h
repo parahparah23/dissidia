@@ -37,6 +37,8 @@ uint8_t dissidia_tagteam_lobby_teams_get();
 void dissidia_tagteam_lobby_teams_set(uint8_t packed);
 int dissidia_tagteam_lobby_stagecap();              // tagteam.cpp (15 Dec): the Teams mode's ON STAGE: fighters at once (0 = every seat, up to 6; else 4 / 3)
 void dissidia_tagteam_lobby_stagecap_step(int dir);  // the host steps it (Everyone -> 4 -> 3)
+// 16 Dec (FIGHTERS): from 3 up a TEAM total shared by the members (budget_on); team_budget: per team the fighters humans + CPU main reserve (hard) / all used, and each CPU row's count
+bool dissidia_tagteam_budget_on(); void dissidia_tagteam_team_budget(int m, const int* hn, const int* ht, int nh, const int* ct, int nc, int hard_out[8], int used_out[8], int cpu_out[12]);
 int dissidia_tagteam_lobby_fpp(); void dissidia_tagteam_lobby_fpp_step(int dir);   // 16 Dec (#232): FIGHTERS per player in the Teams mode (1-5, default 2)
 int dissidia_tagteam_lobby_tagrule();               // tagteam.cpp (16 Dec, #232): the host's tag-in rules (Teams mode): bit 0 KO only, bits 1-3 cooldown index, bit 4 free (no assist bar), bit 5 any time (not neutral only)
 void dissidia_tagteam_lobby_tagrule_step(int which, int dir);   // the host steps one: 0 TAG-IN, 1 TAG COOLDOWN, 2 TAG COST, 3 TAG TIMING
