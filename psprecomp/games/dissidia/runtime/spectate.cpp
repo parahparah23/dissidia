@@ -62,6 +62,7 @@ int psp_stage_id();
 struct TtSpecFighter { uint32_t actor; uint8_t side, role, started, human; int8_t ch; uint8_t mac[6]; };
 int dissidia_tagteam_spectate_fighters(TtSpecFighter* out, int max);
 uint32_t dissidia_tagteam_battle_gen();
+int dissidia_tagteam_fighter_job(uint32_t actor, int ch, uint8_t adv[3], int* nadv);
 bool dissidia_tagteam_roster_pending();
 uint32_t dissidia_tagteam_break_handler(uint32_t actor);
 bool dissidia_ttnet_running();
@@ -591,6 +592,25 @@ uint32_t g_ordinal = 0; std::string g_ordinal_key;
 bool in_fight() { const uint32_t bo = r32(BATTLE_PTR); return ok(bo) && (r32(bo + 0x38u) || r32(bo + 0x3Cu)); }
 int actor_costume(uint32_t a) { const uint32_t info = r32(a + 0x2F8u); return ok(info) ? r8(info + 7u) : 0xFF; }
 
+// An online fight's two fighters, as the game handed them to its pad exchange when the fight started (FUN_08907000 -> FUN_0890C43C): the exchange
+// object is *(0x089D8364) + 0x10D8, fighter count at +852, fighter i's 6-byte MAC at +76 + 84 * i, fighter i = side i on every copy (lobby.md
+// "Starting the fight"; seen 15 Dec in a 3-copy Group Battle: a FIGHTER's copy lists only the other fighter (count 1), a watcher's lists both). The opponent's owner in a Group Battle of 3+ members comes from here: owner_pid's own fallback ("the other player")
+// only works with two players in the room, so each copy sent the other fighter as a CPU and the two copies hashed different match ids
+// (matches 64 / 65, 11 Dec). Returns 2 (watcher: both, side order), 1 (fighter: the other fighter's MAC in out[0]) or 0. PSPRECOMP_SPECTATE_FIGHTMAC_OLD=1 = old (no list).
+int fight_macs(uint8_t out[2][6]) {
+    static const bool old = std::getenv("PSPRECOMP_SPECTATE_FIGHTMAC_OLD") != nullptr;
+    if (old || !psp_adhoc_in_session()) return 0;
+    const uint32_t net = r32(0x089D8364u);
+    if (!ok(net)) return 0;
+    const uint32_t x = net + 0x10D8u;
+    const uint32_t n = r32(x + 852u);
+    if (n != 1u && n != 2u) return 0;
+    for (uint32_t i = 0; i < n; i++) {
+        std::memcpy(out[i], g_ram + ((x + 76u + 84u * i) & 0x07FFFFFFu), 6);
+        if (!(out[i][0] | out[i][1] | out[i][2] | out[i][3] | out[i][4] | out[i][5])) return 0;
+    }
+    return (n == 2u && !std::memcmp(out[0], out[1], 6)) ? 0 : int(n);
+}
 int gather(FInfo* out) {   // the fighters of this battle in fid order
     int n = 0;
     if (dissidia_tagteam_battle_gen() && g_ram) {
@@ -604,9 +624,12 @@ int gather(FInfo* out) {   // the fighters of this battle in fid order
         }
     }
     const uint32_t bo = r32(BATTLE_PTR);
+    uint8_t fm[2][6] = {}; const int nfm = fight_macs(fm);
     for (int k = 0; k < 2 && ok(bo); k++) {
         const uint32_t a = r32(bo + 56u + 4u * k); FInfo& f = out[n++]; f = FInfo{}; f.team = uint8_t(k); f.slot = true; f.actor = ok(a) ? a : 0;
         if (f.actor) { f.human = dissidia_fighter_human(a) ? 1 : 0; f.ch = dissidia_fighter_char_id(a); }
+        if (f.actor && f.human && nfm == 2) std::memcpy(f.mac, fm[k], 6);   // a watcher: side k is the k-th fighter of the game's own list
+        else if (f.actor && f.human && nfm == 1 && !dissidia_fighter_local(a)) std::memcpy(f.mac, fm[0], 6);   // a fighter: the other side is the other fighter
     }
     return n;
 }
@@ -628,6 +651,51 @@ uint8_t owner_pid(const std::vector<Player>& pl, const FInfo& f) {
 uint8_t team_of(Cur& c, uint8_t raw_team) {   // teams are numbered by first appearance in fid order, so every client agrees whatever its own slot order is
     if (!c.team_set[raw_team]) { c.team_set[raw_team] = true; c.teammap[raw_team] = uint8_t(c.nteam_assigned++); }
     return c.teammap[raw_team];
+}
+
+// The 0x778 character record a fighter was built from (docs/research/vcking101/roster-and-save.md 1.6/1.7): the fighter keeps it at actor+0x30C
+// (a pointer, or a copy), the two slot fighters also at the per-side battle setup 0x09AFB8A0 + side*0x1060. 0 = not found.
+uint32_t fighter_record(const FInfo& f) {
+    if (!f.actor || !ok(f.actor) || f.ch <= 0) return 0;
+    const uint32_t p = r32(f.actor + 0x30Cu);
+    if (ok(p) && r8(p) == uint8_t(f.ch) && r8(p + 1u) >= 1u && r8(p + 1u) <= 100u) return p;
+    if (r8(f.actor + 0x30Cu) == uint8_t(f.ch) && r8(f.actor + 0x30Du) >= 1u && r8(f.actor + 0x30Du) <= 100u) return f.actor + 0x30Cu;
+    const uint32_t bo = r32(BATTLE_PTR);
+    for (uint32_t k = 0; k < 2 && ok(bo); k++) {
+        const uint32_t sb = 0x09AFB8A0u + k * 0x1060u;
+        if (r32(bo + 56u + 4u * k) == f.actor && r8(sb) == uint8_t(f.ch)) return sb;
+    }
+    return 0;
+}
+// Match details after the friend card (an older server stops before them): u8 count, then {u8 type, u16 len, bytes}.
+//   type 1 rules: u8 judgement (0x09AFDE52: 0 none, 1 Cosmos, 2 Chaos, 3 double, 4 random), 4 bytes rule header 0x09AFDE50, u8 n, s16[n] rule scalers 0x09AFDE6E
+//          (referee.md "Global rule scalers").
+//   type 2 a fighter's build: u8 fid, u8 level (record +1, or the set's override +0xC5), u8 set, u16 equipment[4] (set +0x9A: weapon, arm, head, body),
+//          u8 n, u16 accessory[n] (set +0xA2, n = record +0x775), u8 assist char, u8 assist costume (set +0xB8/+0xB9), u16 summonstone (set +0xBA, 0xFFFF none),
+//          u16 ATK (actor +0x109C), u16 DEF (+0x10A0), u32 HP max (+0x10B0), u16 base BRV (+0x10AC), u8 job (0..15, 0xFF none), u8 n, u8 advanced job[n]. IDs 0xFFFF = empty slot.
+void put_details(Buf& b, Cur& c) {
+    static const bool off = std::getenv("PSPRECOMP_SPECTATE_DETAILS_OLD") != nullptr;
+    if (off) return;
+    std::vector<Buf> ent;
+    { Buf t; p8(t, r8(0x09AFDE52u)); for (uint32_t k = 0; k < 4; k++) p8(t, r8(0x09AFDE50u + k)); p8(t, 21); for (uint32_t k = 0; k < 21; k++) p16(t, r16(0x09AFDE6Eu + 2u * k)); t.insert(t.begin(), 1); ent.push_back(t); }
+    for (int i = 0; i < c.nf; i++) {
+        const FInfo& f = c.fi[i]; const uint32_t rec = fighter_record(f); if (!rec) continue;
+        const int set = std::min<int>(4, std::max<int>(0, int8_t(r8(rec + 0x773u)))); const uint32_t s = rec + 0x10u + uint32_t(set) * 0xC6u;
+        Buf t; p8(t, 2); p8(t, uint32_t(i)); const uint8_t ov = r8(s + 0xC5u); p8(t, (ov >= 1 && ov <= 100) ? ov : r8(rec + 1u)); p8(t, uint32_t(set));
+        for (uint32_t k = 0; k < 4; k++) p16(t, r16(s + 0x9Au + 2u * k));
+        const uint32_t na = std::min<uint32_t>(10u, r8(rec + 0x775u)); p8(t, na); for (uint32_t k = 0; k < na; k++) p16(t, r16(s + 0xA2u + 2u * k));
+        p8(t, r8(s + 0xB8u)); p8(t, r8(s + 0xB9u)); { const uint8_t st = r8(s + 0xBAu); p16(t, st == 0xFFu ? 0xFFFFu : st); }
+        p16(t, r32(f.actor + 0x109Cu) & 0xFFFFu); p16(t, r32(f.actor + 0x10A0u) & 0xFFFFu); p32(t, r32(f.actor + 0x10B0u)); p16(t, r32(f.actor + 0x10ACu) & 0xFFFFu);
+        uint8_t adv[3]; int nadv = 0; const int job = dissidia_tagteam_fighter_job(f.actor, f.ch, adv, &nadv);   // the job (group / tag battles) and the team's advanced jobs
+        p8(t, job < 0 ? 0xFFu : uint32_t(job)); p8(t, uint32_t(std::max(0, std::min(3, nadv)))); for (int k = 0; k < nadv && k < 3; k++) p8(t, adv[k]);
+        ent.push_back(t);
+        if (log_on()) { std::fprintf(stderr, "[SPECSITE] build f%d: rec %08X%s lv %u set %d equip", i, rec, rec == f.actor + 0x30Cu ? " (copy)" : "", t[2], set);
+            for (uint32_t k = 0; k < 4; k++) std::fprintf(stderr, " %04X", r16(s + 0x9Au + 2u * k));
+            std::fprintf(stderr, " acc %u assist %u stone %u atk %u def %u hp %u brv %u job %d adv %d\n", na, r8(s + 0xB8u), r8(s + 0xBAu), r32(f.actor + 0x109Cu), r32(f.actor + 0x10A0u), r32(f.actor + 0x10B0u), r32(f.actor + 0x10ACu) & 0xFFFF, job, nadv); }
+    }
+    p8(b, uint32_t(ent.size()));
+    for (const Buf& t : ent) { p8(b, t[0]); p16(b, uint32_t(t.size() - 1)); b.insert(b.end(), t.begin() + 1, t.end()); }
+    if (log_on()) { std::fprintf(stderr, "[SPECSITE] rules: judgement %u scalers", r8(0x09AFDE52u)); for (uint32_t k = 0; k < 21; k++) std::fprintf(stderr, " %d", int16_t(r16(0x09AFDE6Eu + 2u * k))); std::fprintf(stderr, "\n"); }
 }
 
 // the header payload of the current match (3.2)
@@ -652,6 +720,7 @@ Buf build_header(Cur& c) {
     }
     p8(b, c.header_rev & 0xFF);   // header_rev (a reader that does not know it stops before it)
     { const Card card = own_card(); p16(b, card.icon); p32(b, card.play_s); pstr(b, card.message, 200); }   // the sender's friend card (an older server stops before it)
+    put_details(b, c);
     return b;
 }
 uint8_t my_rank(const std::vector<Player>& v) { for (size_t i = 0; i < v.size(); i++) if (v[i].self) return uint8_t(i); return 0; }
@@ -796,6 +865,29 @@ void begin_match(Cur& c) { g_nsnd.store(0);
     c.nf = n; c.joined = 0; c.nraw = n;
     for (int k = 0; k < n; k++) { c.fi[k] = raw[ord[k]]; c.rawidx[k] = ord[k]; c.fi[k].team = team_of(c, raw[ord[k]].team); }
     c.teams = std::max(2, c.nteam_assigned);
+    // 15 Dec (user): only fights between humans are published (the site's history and ranking are for human games): at least two players' fighters on
+    // different teams. A fight against CPUs, co-op against CPUs included, is not sent at all (PSPRECOMP_SPECTATE_OFFLINE test rigs and
+    // PSPRECOMP_SPECTATE_CPU_OLD=1 keep the old behaviour: every fight is sent).
+    {
+        static const bool keep = std::getenv("PSPRECOMP_SPECTATE_OFFLINE") != nullptr || std::getenv("PSPRECOMP_SPECTATE_CPU_OLD") != nullptr;
+        int first_team = -1; bool opposed = false; int humans = 0;
+        for (int i = 0; i < c.nf; i++) {
+            if (owner_pid(c.players, c.fi[i]) == 0xFF) continue;
+            humans++;
+            if (first_team < 0) first_team = c.fi[i].team; else if (c.fi[i].team != first_team) opposed = true;
+        }
+        {   // one line per fight: who drives each fighter (the owner is what the site shows and ranks)
+            uint8_t fm[2][6] = {}; const int nfm = fight_macs(fm); std::string o;
+            for (int i = 0; i < c.nf; i++) { char t[96]; std::snprintf(t, sizeof t, " f%d team %d human %d local %d mac %02x%02x%02x owner %d;", i, c.fi[i].team, c.fi[i].human,
+                c.fi[i].actor ? int(dissidia_fighter_local(c.fi[i].actor)) : -1, c.fi[i].mac[3], c.fi[i].mac[4], c.fi[i].mac[5], int(owner_pid(c.players, c.fi[i]))); o += t; }
+            std::string pl; for (const Player& p : c.players) { char t[48]; std::snprintf(t, sizeof t, " %02x%02x%02x%s", p.mac[3], p.mac[4], p.mac[5], p.self ? "(me)" : ""); pl += t; }
+            std::fprintf(stderr, "[SPECSITE] owners:%s players%s; fight list %d (%02x%02x%02x %02x%02x%02x)\n", o.c_str(), pl.c_str(), nfm, fm[0][3], fm[0][4], fm[0][5], fm[1][3], fm[1][4], fm[1][5]);
+        }
+        if (!keep && !opposed) {
+            std::fprintf(stderr, "[SPECSITE] fight not published: %d human fighter(s), %s (only fights between players are sent)\n", humans, humans >= 2 ? "all on one team" : "the rest are CPUs");
+            g_done_battle = g_battles_seen; c.waiting = false; c.active = false; return;
+        }
+    }
     int set = 0;
     const bool tag = dissidia_tagteam_battle_gen() != 0 && c.nf > 2;
     const int gsz = psp_adhoc_group_size();

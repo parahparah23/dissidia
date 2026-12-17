@@ -11,7 +11,7 @@ Design (documented in PROTOCOL_V2.md "Ranking and identity"):
     replays / name: match, date, mode, per participant team, placement, pseudonymous publisher id, characters + costumes; the result. No names,
     no replay data, no Discord id. Rankings are computed ONLY from these, so deleting replays never moves anybody.
   * Which matches count: FINISHED (a RESULT that is not `incomplete`), with HUMAN players on at least TWO different teams
-    (>= 2 humans that oppose each other). A human is an entry of INFO.players. CPUs (fighters whose owner is 255, and every CPU-filled side) are IGNORED: they do not appear in the rated teams and a team that
+    (>= 2 humans that oppose each other). A human is an entry of INFO.players that drove a fighter (15 Dec: a Group Battle watcher, no fighter, is not in the fight at all). CPUs (fighters whose owner is 255, and every CPU-filled side) are IGNORED: they do not appear in the rated teams and a team that
     holds no human is dropped. Two humans on the same team against CPUs is co-op, not rated.
   * Teams / placements: a team's placement is the best (lowest) `placement` of its humans from RESULT.players; if the placements are
     missing or all equal it is `winner_team` (winner 1, everybody else 2); a draw (winner 255 and no usable placement) ties all teams.
@@ -61,7 +61,7 @@ def match_teams(m, key):
     """m: rating record {players:[{pid,team,pub,placement,chars}], win, finished}. key(player) -> entity key or None (a human nobody can be identified for:
     rated for this match only, never listed). -> (teams, placements) of the humans of one finished match, or None when it is not rateable."""
     if not m["finished"]: return None
-    humans = m["players"]
+    humans = [p for p in m["players"] if p.get("chars")]   # 15 Dec: a member who drove no fighter (a Group Battle watcher) is not in the fight
     by_team = {}
     for p in humans: by_team.setdefault(p["team"], []).append(p)
     if len(humans) < 2 or len(by_team) < 2: return None
@@ -89,6 +89,7 @@ def compute(records, resolve, min_rated=MIN_RATED):
         if m["finished"] and len(m["players"]) >= 2:
             win = m["win"]
             for p in m["players"]:
+                if not p.get("chars"): continue   # 15 Dec: a Group Battle watcher (drove no fighter) gets no match / win / loss
                 k = key(p)
                 if not k: continue
                 e = get(k)

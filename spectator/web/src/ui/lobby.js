@@ -12,6 +12,7 @@ export function lobbyPage(root) {
   const idle = idlePanel();
   root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Now playing'), h('h1', null, 'Live Battles'), h('p', null, 'Pick a match to watch it as it happens.')), count), h('div', { class: 'rule' }), grid, idle.el);
   backdrop(root).set([]);
+  idle.show(true);   // the latest battles do not wait for the live list (hidden again only when matches are live)
   const cards = new Map(); let got = false;
   const apply = (list) => {
     got = true;

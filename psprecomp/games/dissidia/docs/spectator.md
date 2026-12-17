@@ -416,3 +416,42 @@ Anyone can type anything into them. The server keeps printable characters only (
 marks, byte limits) and stores them with parameterised SQL. The web app inserts them as text nodes only: never pass server data to `innerHTML` or the `html:` attribute of `h()`.
 HTML pages are sent with a `Content-Security-Policy` that blocks inline and foreign scripts (`PAGE_CSP`). Tests: `test_hostile_player_text`, the end of `spectator/web/tests/art.mjs`.
 There is no word filter: offensive but harmless text is shown as typed.
+
+## Only fights between players; Group Battle rooms of 3+ (15 Dec 2026)
+- **Group Battle owners.** In a Group Battle room of 3+ members each copy sent its own view of a fight: the opponent's owner was unknown
+  (`owner_pid`'s "the other player" fallback needs a room of two), so the site showed a CPU opponent and every copy hashed its own match id
+  (matches 62-65 of 11 Dec: one fight, four records; the watching members' copies even claimed a fighter). `spectate.cpp` `fight_macs()` now
+  reads the fighters the game handed its pad exchange when the fight started (`*(0x089D8364) + 0x10D8`, count `+852`, MAC `+76 + 84 * i`):
+  a fighter's copy lists only the OTHER fighter (count 1), a watcher's lists both in side order (count 2). Every copy then agrees on the
+  owners and the match id and the server merges the views (watchers' copies included). One `[SPECSITE] owners:` line per fight logs who drives
+  what. `PSPRECOMP_SPECTATE_FIGHTMAC_OLD=1` = old. Check: `mp_fast.py --mode plain --n 3` with a local `spectate_sink.py`: all three copies log
+  the same `match ... begins` id.
+- **Only player vs player.** A fight without players' fighters on two opposing teams (against CPUs, co-op against CPUs included) is not
+  sent (`[SPECSITE] fight not published`; `PSPRECOMP_SPECTATE_CPU_OLD=1` or the `PSPRECOMP_SPECTATE_OFFLINE` test aid keep sending). The server
+  neither lists nor stores one (`spectate_server.humans_opposed`; config `store_cpu_matches: true` = old), for older game builds.
+- **Watchers are not in the fight.** Ranking and the W/L stats leave out a member who drove no fighter (`ranking.py`: rating-record players
+  with no characters).
+- **Clean-up of stored data:** `psprecomp/tools/spectate_server/cleanup_views.py [--db PATH] [--apply]` (dry run by default) merges the views
+  of one fight (the two views whose RESULT ends on the same tick are the fighters) and deletes stored fights against CPUs.
+- **Site:** Group Battle matches name the room size and who watched (match page, history rows).
+
+## Match details: rules, Judgement and builds (15 Dec 2026)
+
+The game sends the room's rules and Judgement and each fighter's build after the friend card in MATCH_HEADER (layout: `tools/spectate_server/PROTOCOL_V2.md`
+"Match details"). The match page shows them in a collapsed **Rules & builds** panel under the match log (`spectator/web/src/ui/details.js`): Judgement, the rule values that
+differ from Official (all 21 on request), and per fighter level, HP / BRV / ATK / DEF, the four equipment slots, accessories, summonstone and assist.
+
+Names, effects and icons come from the viewer's own disc (`spectator/web/src/gamedata.js`), never from the server:
+
+* `general_archive/main/main.bin` -> `system.bin` (ARC): `item` = 104-byte records from +16 (`+0` id, `+2` name index, `+4` help index, `+12` slot 0..3, `+14` level,
+  `+60/62/64/66` s16 ATK / DEF / HP / BRV); `acsr` = 68-byte records (`+0` id, `+2` name, `+4` help, `+19` condition type, 255 = plain).
+* `general_archive/main/en/main_lang.bin` (MPK): `item.bin`, `accessory.bin`, `party_command.bin` (mess layout) and `item_help.bin`, `accessory_help.bin` ("UTF8" layout:
+  `"UTF8"`, u32 count, u16 word starts; record i = u16 byte length + words XOR `KEY[(i+j)%16]` = UTF-8 with markup: `0x10`+5 bytes colour on, `0x1B 0x00` colour off, `0x1E 0x00`+u16 icon glyph).
+  Names carry a glyph tag `0x1E` + one char (condition accessories: `(type+1)<<8 | 1`), stripped for display.
+* Summonstone names: the stone id's runtime record (`FUN_088C6CA4`, dumped with `PSPRECOMP_TAGTEAM_STONETAB=1`) has the `party_command.bin` index at `+4`; the id -> index
+  table is `STONE_NAME` in gamedata.js (ids 0..0x0B are the AUTO stones).
+* Icons: `menu/en/menu_lpk_customize_gim_0.bin` entry 6 (the customization screen's sheet: slot icons weapon / arm / head / body at y 96, accessory rings at y 76).
+* Jobs (group and tag battles): the game sends the fighter's job (`dissidia_tagteam_fighter_job` in tagteam.cpp: `job_for_char`, the same team records the job bonuses
+  use; -1 outside party battles) and the team's advanced jobs. Names = `text/en/mess_pk_party_setting_0.bin` entry 2 (0..15 Freelancer .. Sage), bonus lines = entry 3
+  (UTF-16 mess markup: `0x10` + 2 chars colour on, `0x1B` off). No job icon: the game draws those as font glyphs.
+* Without a disc the panel shows the numbers and `Weapon #410`-style ids. Test: `spectator/web/tests/s22_details.mjs` (`ISO=` for the disc half).

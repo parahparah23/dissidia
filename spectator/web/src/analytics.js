@@ -36,7 +36,9 @@ export function pageView(hash, extra) {
   if (first) {
     first = false;
     const nav = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
-    if (nav) { d.ttfb = ms(nav.responseStart); if (nav.domContentLoadedEventEnd > 0) d.dcl = ms(nav.domContentLoadedEventEnd); d.xfer = nav.transferSize | 0; d.cached = nav.transferSize === 0 ? 1 : 0; }
+    if (nav) { d.ttfb = ms(nav.responseStart); if (nav.domContentLoadedEventEnd > 0) d.dcl = ms(nav.domContentLoadedEventEnd);
+      // where the time to the first byte went: name lookup, connection, TLS, the server's answer (0 when a connection was reused)
+      d.dns = ms(nav.domainLookupEnd - nav.domainLookupStart); d.conn = ms(nav.connectEnd - nav.connectStart); d.tls = nav.secureConnectionStart > 0 ? ms(nav.connectEnd - nav.secureConnectionStart) : 0; d.wait = ms(nav.responseStart - nav.requestStart); d.xfer = nav.transferSize | 0; d.cached = nav.transferSize === 0 ? 1 : 0; }
     d.page = ms(performance.now());   // first page content, from the start of the navigation
     try { const r = document.referrer && new URL(document.referrer); if (r && r.host !== location.host) d.ref = r.host; } catch (e) { /* ignore */ }
   }

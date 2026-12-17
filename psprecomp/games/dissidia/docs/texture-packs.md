@@ -54,7 +54,7 @@ Notes: ids of textures with partly uninitialised guest memory can differ between
 runtime (text strips) produce a new id per distinct content. Stats are logged as `[TEXPACK]` lines.
 
 
-## PPSSPP-style packs (the D012HD community pack)
+## PPSSPP-style packs
 
 A pack folder that has a PPSSPP `textures.ini` is used as it is, no conversion: `[options] hash = xxh64 | xxh32` and `ignoreAddress`, and
 `[hashes]` lines `<24 hex> = relative/file.png`. (`hash = quick` is not supported and turns this off.) The runtime computes PPSSPP's key at
@@ -72,30 +72,28 @@ disables it; `PSPRECOMP_TEXPACK_LOG=1` logs the first 400 lookups as `[TEXPACK] 
 check a pack against the game (a miss on a texture the pack is known to replace points at one of the unimplemented parts).
 The hash functions are unit-tested (`test_tex_pack_ppsspp`); **no hit has been seen in the real game yet**.
 
-`tools/fetch_textures.py <workdir>` downloads Niosa/D012HD (pinned to a checked commit, `PACK_REF`; offered only while `--check-source` finds it unchanged) from GitHub into `<workdir>/mods/texpacks/recomp-hd` (the installer wizard does this when
-"HD texture pack" is on). The pack has no stated license and is not bundled; it was made for the US release (ULUS10566).
+No PPSSPP-style pack is downloaded by the installers or the game: the player adds one (below, "installing your own pack").
 
 ## Pack entries without a file
 
-A textures.ini may list textures the pack does not ship: the community pack (then D012FFRT, now D012HD) has about 220 of its ~1050 `[hashes]` lines pointing to a PNG that is
-not in the download (names without `.png`, DLC/test art, `ui/selogo.png`, `ui/opencredits.png`...). The loader checks every entry once at start,
+A textures.ini may list textures the pack does not ship: one pack we tested has about 220 of its ~1050 `[hashes]` lines pointing to a PNG that is
+not in the download (names without `.png`, DLC/test art...). The loader checks every entry once at start,
 drops those and logs `[TEXPACK] N pack entries point to a file the pack does not contain (ignored)`; before, such a texture logged `HIT` and then
 `bad replacement ...: unreadable (using original)`. Those textures stay original either way.
 
 ## Precedence and pixel-repeated pack entries
 
-The runtime looks a texture up in the id-named files (`<id>.png`, see above) first and in a PPSSPP `textures.ini` pack second. About 45% of
-The community pack's files (360 of 808, counted when it was D012FFRT) are only the original with every pixel repeated 2x or 4x, so they look as blocky as the PSP art (item icons,
-`ui/equipmenticons.png`, many character textures). `tools/texpack_extract.py` + `tools/texpack_upscale.py` produce real upscales of the same
+The runtime looks a texture up in the id-named files (`<id>.png`, see above) first and in a PPSSPP `textures.ini` pack second. In one pack we
+tested about 45% of the files (360 of 808) were only the original with every pixel repeated 2x or 4x, so they look as blocky as the PSP art. `tools/texpack_extract.py` + `tools/texpack_upscale.py` produce real upscales of the same
 textures under our ids; because id files win, they replace those entries without editing the foreign pack. `PSPRECOMP_TEXPACK_LOG_MAX=N`
 raises the number of PPSSPP lookups logged (default 400 with `PSPRECOMP_TEXPACK_LOG=1`).
 
 ## The extra textures repository
 
-`tools/fetch_textures.py` (run by the wizard when "HD texture pack" is on) installs two things into `<workdir>/mods/texpacks/recomp-hd`: Niosa's pack
-(about 200 MB) and our own upscales from https://github.com/schindlershadow/dissidia-hd-textures (3,366 `<id>.png` files, about 1.1 GB, built with
-`texpack_extract.py` and `texpack_upscale.py`; its README and `manifest.json` say what each file is). Total download about 1.3 GB, on disk about
-1.4 GB. If the second download fails the first is still installed; `--no-ids` skips it, `--ids-zip FILE` uses a local archive.
+`tools/fetch_textures.py` (run by the wizard when "HD texture pack" is on) installs our own upscales from
+https://github.com/schindlershadow/dissidia-hd-textures into `<workdir>/mods/texpacks/recomp-hd` (3,366 `<id>.png` files, about 1.1 GB, built with
+`texpack_extract.py` and `texpack_upscale.py`; its README and `manifest.json` say what each file is). It is the only pack the installers and the game
+download. `--ids-zip FILE` uses a local archive.
 
 ### ASTC on phones (issue #145)
 
@@ -151,7 +149,7 @@ hash"), so the runtime implements PPSSPP's `StableQuickTexHash` (`psp_texpack_qu
 a size multiple of 64, add/xor over 32-bit words otherwise; alignment comes from the guest address) and PPSSPP's `LookupWildcard` chain
 (palette-only, no address, address-only, content-only keys). `ignoreAddress` is ignored with `hash=quick`, as in PPSSPP.
 
-No third-party pack is offered for download except the D012HD community pack under our upscales. A player installs a pack they downloaded themselves from
+No third-party pack is offered for download. A player installs a pack they downloaded themselves from
 the installers: **Add your own texture pack** (PC wizard and Android setup app, both from `setup/extras.cpp`), then pick the archive. It is an
 action, not a state: the switch is off again after the run, and turning it on again adds another pack.
 `fetch_textures.py <work> --pack file --zip <archive> [--name <file name>]` (Android: `fd:N` from the picker, `--name` its display name):
@@ -190,16 +188,13 @@ mods folder, or in its shipped mod folder's `install/textures/`. The log lists e
 
 **Download Dissidia Recomp HD** (same page, only while that pack is not installed: neither `texpacks/recomp-hd` nor a pack named so)
 downloads and installs our pack from the game itself (`games/dissidia/runtime/texpack_download.cpp`, the game module's `PspTexPackHook::download`):
-the D012HD and dissidia-hd-textures zips from codeload.github.com are streamed to `<mods>/texpacks/.dl-*.zip` (`psp_download_to_file`, the HTTP
-client's body sink: about 1.3 GB, never in memory), built into `texpacks/recomp-hd` by `psp_texpacks_install_parts` (the community pack's folder without
-its .psd / .svg / .lnk sources, plus the `textures/<id>.png` files flat: the same layout as `fetch_textures.py --pack ai`) and deleted. Progress
-(downloads 0-80 %, unpacking 80-100 %) and the result share the install status row. Needs a build with mbedTLS (HTTPS); about 3 GB free while it
+the dissidia-hd-textures zip from codeload.github.com is streamed to `<mods>/texpacks/.dl-hdtextures.zip` (`psp_download_to_file`, the HTTP
+client's body sink: about 1.1 GB, never in memory), built into `texpacks/recomp-hd` by `psp_texpacks_install_parts` (the `textures/<id>.png`
+files flat: the same layout as `fetch_textures.py --pack ai`) and deleted. Progress
+(downloads 0-80 %, unpacking 80-100 %) and the result share the install status row. Needs a build with mbedTLS (HTTPS); about 2.5 GB free while it
 unpacks.
-The row appears only once the pinned community pack is confirmed unchanged (`download_check`: its textures.ini at `PACK_REF`, by sha256, on
-a thread when the page first opens); the log says `[TEXPACK] HD pack source check: ok` or why not, and `[SETTINGS] download row (...): shown | hidden`.
-`PSPRECOMP_TEST_TEXPACK_CHECK_URL=<url>` checks another URL instead (tests of the hidden case; the download itself never moves).
-`tools/test_fetch_textures.py` (run by the pull request check) fails when the pin differs between fetch_textures.py, setup/extras.cpp and
-this file.
+`tools/test_fetch_textures.py` (run by the pull request check) fails when fetch_textures.py, setup/extras.cpp or this file downloads from any
+GitHub repository but schindlershadow/dissidia-hd-textures.
 
 **Install a Texture Pack** (same page, always there) opens the system file picker (Android: the document picker, whose pick is copied to
 `<mods>/.picked-texpack` first; without a picker, e.g. Steam Deck game mode, the newest .zip / .7z / .rar in the mods folder) and installs the

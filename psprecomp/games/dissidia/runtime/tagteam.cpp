@@ -17942,6 +17942,15 @@ int dissidia_tagteam_spectate_fighters(TtSpecFighter* out, int max) {
 }
 bool dissidia_tagteam_roster_pending() { return g_ram && g_bs && (!g_late_q.empty() || !g_late_load.empty() || g_pre_hold); }   // spectate.cpp: the start-of-battle partners are not all in yet (the spectator header has a fixed fighter count: wait)
 uint32_t dissidia_tagteam_battle_gen() { return g_battle_gen; }
+// spectator (spectate.cpp put_details): the job a fighter fights with (0..15 = Freelancer .. Sage, -1 none / unknown) and his team's advanced jobs now
+// (up to 3, job_adv_list), from the same tables the job bonuses use (job_for_char: the battle's team records, the online Free-for-all CPU jobs).
+int dissidia_tagteam_fighter_job(uint32_t actor, int ch, uint8_t adv[3], int* nadv) {
+    adv[0] = adv[1] = adv[2] = 0xFF; *nadv = 0;
+    if (!g_ram || !g_bs || ch <= 0) return -1;
+    const int j = job_for_char(ch, actor);
+    if (actor && ok(actor, 0x12D0)) { const bool ffa = ffa_now() && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_FFAPOWERS_OLD"); *nadv = job_adv_list(ffa, ffa ? ffa_seat_of(actor) : static_cast<int>(side_of(actor)), adv); }
+    return j >= 0 && j < 16 ? j : -1;
+}
 uint32_t dissidia_tagteam_break_handler(uint32_t actor) { return g_ram ? brk_handler(actor) : 0u; }   // spectate.cpp (read only): the fighter's damage handler (state +8: 3 / 4 = in a break)
 void dissidia_tagteam_lockhold_core(uint32_t owner) { if (g_bs && g_nextra) { cyc_of(owner).cyc = 2; cyc_of(owner).target = 0; } }   // lockhold.cpp: the tag team lock cycle state follows the selector now on the EX core
 // Debug (PSPRECOMP_TAGTEAM_EXBFXLOG=1): every effect the game starts (FUN_088A9DE8(manager, id, node, a3, a4) -> handle) while an EX Burst runs, with the

@@ -189,6 +189,8 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 @media (forced-colors: active) { .plate, .btn { border: 1px solid CanvasText; } }
 
 .sub-fighters { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub-room { margin: 2px 0 0; color: var(--dim); font-size: .85em; }
+.room-n { color: var(--dim); font-weight: 400; letter-spacing: 0; font-family: var(--font-body, inherit); }
 .page-head > div { min-width: 0; max-width: 100%; }
 
 /* My matches */

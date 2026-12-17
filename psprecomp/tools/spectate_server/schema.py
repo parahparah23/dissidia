@@ -174,8 +174,40 @@ def parse_header(p):
         if msg: card["msg"] = msg
         for pl in players:
             if pl["flags"] & 1: pl.update(card)
+    details = parse_details(p, r, fighters) if r.o < len(p) else None
     return {"mode": mode if mode in MODES else 9, "stage": stage, "teams": teams, "rules": rules, "room_hash": room_hash,
-            "roster_hash": roster_hash, "ordinal": ordinal, "start_unix": start, "players": players, "fighters": fighters, "rev": rev}
+            "roster_hash": roster_hash, "ordinal": ordinal, "start_unix": start, "players": players, "fighters": fighters, "rev": rev,
+            **({"details": details} if details else {})}
+
+
+JUDGEMENT = {0: "none", 1: "cosmos", 2: "chaos", 3: "double", 4: "random"}
+
+
+def parse_details(p, r, fighters):
+    """Match details after the friend card (spectate.cpp put_details): u8 count, then {u8 type, u16 len, bytes}. Type 1 = rules (judgement, the
+    rule header bytes, the 21 rule scalers of referee.md), type 2 = one fighter's build (level, set, equipment, accessories, assist, summonstone,
+    ATK / DEF / HP / BRV): put on that fighter as "build". Unknown types are skipped; a short or broken entry ends the walk. Returns the rules dict."""
+    out = {}
+    try:
+        for _ in range(r.u8()):
+            typ, ln = r.u8(), r.u16(); body = r.raw(ln); q = Rd(body)
+            if typ == 1:
+                j = q.u8(); hdr = list(q.raw(4)); n = q.u8()
+                out = {"judgement": j, "judgement_name": JUDGEMENT.get(j, "?"), "rule_header": hdr,
+                       "scalers": [struct.unpack_from("<h", q.raw(2))[0] for _ in range(n)]}
+            elif typ == 2:
+                fid = q.u8(); b = {"level": q.u8(), "set": q.u8(), "equip": [q.u16() for _ in range(4)]}
+                b["acc"] = [q.u16() for _ in range(q.u8())]
+                b["assist"], b["assist_costume"], b["stone"] = q.u8(), q.u8(), q.u16()
+                b["atk"], b["def"], b["hp"], b["brv"] = q.u16(), q.u16(), q.u32(), q.u16()
+                if q.o < len(body):   # the job (group / tag battles; 0..15, 255 none) and the team's advanced jobs (sent since the job field was added)
+                    j = q.u8(); adv = [q.u8() for _ in range(min(q.u8(), 3))]
+                    if j < 16: b["job"] = j
+                    if adv: b["adv_jobs"] = [a for a in adv if a < 16]
+                if fid < len(fighters): fighters[fid]["build"] = b
+    except (Bad, ValueError, struct.error, IndexError):
+        pass
+    return out
 
 
 def parse_hb(p):
@@ -283,6 +315,16 @@ def enc_header(h):
         p += struct.pack("<BBBBBBHHB", f["fid"], f["team"], f["owner"], f["char"], f["costume"], f["role"], f["hp_max"], f["brv_base"], f["party_pos"]) + enc_str(f.get("char_name", ""))
     if h.get("rev") is not None: p += bytes([h["rev"] & 0xFF])
     if h.get("card"): p += struct.pack("<HI", h["card"].get("icon", 0), h["card"].get("play_s", 0)) + enc_str(h["card"].get("msg", ""))
+    if h.get("card") and (h.get("details") or any("build" in f for f in h["fighters"])):   # match details (parse_details), after the card
+        ents = []
+        if h.get("details"):
+            d = h["details"]; ents.append(bytes([1]) + bytes([d["judgement"]]) + bytes(d["rule_header"]) + bytes([len(d["scalers"])]) + struct.pack("<%dh" % len(d["scalers"]), *d["scalers"]))
+        for f in h["fighters"]:
+            b = f.get("build")
+            if b: ents.append(bytes([2, f["fid"], b["level"], b["set"]]) + struct.pack("<4H", *b["equip"]) + bytes([len(b["acc"])]) + struct.pack("<%dH" % len(b["acc"]), *b["acc"])
+                              + struct.pack("<BBHHHIH", b["assist"], b["assist_costume"], b["stone"], b["atk"], b["def"], b["hp"], b["brv"])
+                              + (bytes([b.get("job", 255), len(b.get("adv_jobs", []))] + b.get("adv_jobs", [])) if "job" in b or "adv_jobs" in b else b""))
+        p += bytes([len(ents)]) + b"".join(e[:1] + struct.pack("<H", len(e) - 1) + e[1:] for e in ents)
     return p
 
 

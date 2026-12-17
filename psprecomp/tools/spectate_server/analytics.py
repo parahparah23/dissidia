@@ -79,7 +79,7 @@ class Analytics:
                 k = e.get("k")
                 if k == "view":
                     page = e.get("p") if e.get("p") in PAGES else "other"
-                    data = {n: _num(e.get(n)) for n in ("ttfb", "dcl", "page", "cached") if _num(e.get(n)) is not None}
+                    data = {n: _num(e.get(n)) for n in ("ttfb", "dcl", "page", "cached", "dns", "conn", "tls", "wait") if _num(e.get(n)) is not None}
                     xf = _num(e.get("xfer"), 1 << 30)
                     if xf is not None: data["xfer"] = xf
                     disc = e.get("disc") if e.get("disc") in DISC else ""
@@ -125,7 +125,8 @@ class Analytics:
             "screens": [{"screen": s or "?", "mobile": bool(m), "visitors": u} for s, m, u in screens],
             "disc": [{"disc": d or "no disc", "visitors": u} for d, u in discs],
             "load": {
-                "first_byte": dist(d.get("ttfb") for d in lj), "page_shown": dist(d.get("page") for d in lj),
+                "first_byte": dist(d.get("ttfb") for d in lj), "dns": dist(d.get("dns") for d in lj), "connect": dist(d.get("conn") for d in lj),
+                "tls": dist(d.get("tls") for d in lj), "server_wait": dist(d.get("wait") for d in lj), "page_shown": dist(d.get("page") for d in lj),
                 "page_shown_cached": dist(d.get("page") for d in lj if d.get("cached") == 1),
                 "page_shown_downloaded": dist(d.get("page") for d in lj if d.get("cached") == 0),
                 "disc_restored": dist(d.get("ms") for d in tj.get("disc", []) if d.get("via") not in (None, "none")),

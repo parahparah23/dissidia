@@ -230,6 +230,12 @@ class T(unittest.TestCase):
         for mode in sorted(S.MODES):
             if mode == 0: continue
             m, (live, texts), (_r, pubs_) = self.run_match(100 + mode, mode, 3)
+            hdr = m["header"]
+            from spectate_server import humans_opposed
+            if not humans_opposed(hdr):   # 15 Dec: a fight against CPUs (mode 6 = co-op vs CPU) is neither listed nor stored
+                s.wait_line("not stored: fewer than two players")
+                c, d = s.j("/api/matches?mode=%d" % mode); self.assertEqual(d["total"], 0, "mode %d (vs CPU) stored" % mode)
+                continue
             s.wait_line("stored match")
             got, evs = decode_stream(live, m["n"])
             self.assertEqual(len(got), len(m["ticks"]), "mode %d ticks" % mode)
@@ -913,6 +919,31 @@ class TResume(unittest.TestCase):
             time.sleep(1)
             mine = [p for p in s.j("/api/players")[1]["players"] if p.get("icon") == 44]
             self.assertEqual([(p["play_s"], p["msg"]) for p in mine], [(840885, "Sweet Meats")])
+        finally: s.stop()
+
+    def test_match_details(self):
+        """rules / judgement and each fighter's build (spectate.cpp put_details) reach the match header; a broken trailer is ignored"""
+        build = {"level": 100, "set": 0, "equip": [0x19A, 0x224, 0x229, 0x232], "acc": [1, 3, 2], "assist": 18, "assist_costume": 1, "stone": 3,
+                 "atk": 180, "def": 184, "hp": 9844, "brv": 1076}
+        rules = {"judgement": 2, "rule_header": [0, 0, 2, 0], "scalers": [100] * 6 + [2, 100, 100, 20, 25, 10] + [100] * 8 + [5]}
+        m = FP.gen_match(914, 1, 10); h = m["header"]; h["card"] = {"icon": 44}; h["rev"] = 1; h["details"] = rules; h["fighters"][0]["build"] = build
+        got = S.parse_header(S.enc_header(h))
+        self.assertEqual(got["details"]["judgement_name"], "chaos"); self.assertEqual(got["details"]["scalers"][9], 20)
+        self.assertEqual(got["fighters"][0]["build"], build); self.assertNotIn("build", got["fighters"][1])
+        h["fighters"][1]["build"] = dict(build, job=9, adv_jobs=[12, 14])   # with a job and advanced jobs; an entry without them (older client) has neither key
+        self.assertEqual(S.parse_header(S.enc_header(h))["fighters"][1]["build"]["job"], 9); self.assertEqual(S.parse_header(S.enc_header(h))["fighters"][1]["build"]["adv_jobs"], [12, 14])
+        self.assertNotIn("job", S.parse_header(S.enc_header(h))["fighters"][0]["build"]); del h["fighters"][1]["build"]
+        self.assertEqual(S.parse_header(S.enc_header(h)[:-5])["fighters"][0]["fid"], 0)   # cut short: still a header
+        s = Srv(min_store_frames=100)
+        try:
+            http = "http://127.0.0.1:%d" % s.http
+            asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [m], http=http, creds=[FP.register(http)], speed=3.0))
+            deadline = time.time() + 20
+            while time.time() < deadline and s.j("/api/matches")[1]["total"] < 1: time.sleep(0.5)
+            mid = s.j("/api/matches")[1]["matches"][0]["id"]
+            for path in ("/api/matches", "/api/matches/%d" % mid):
+                c, d = s.j(path); hd = d["matches"][0] if "matches" in d else d.get("header", d)
+                self.assertEqual(hd.get("details", {}).get("judgement"), 2, path); self.assertEqual(hd["fighters"][0].get("build", {}).get("stone"), 3, path)
         finally: s.stop()
 
     def test_hostile_player_text(self):

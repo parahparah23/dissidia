@@ -48,7 +48,7 @@ bool psp_texpacks_install(const std::string& mods_dir, const std::string& archiv
 // The folder name an archive's file name gets ("My Pack v2 (US).zip" -> "my-pack-v2-us"); tools/fetch_textures.py pack_id() does the same.
 std::string psp_texpacks_id_for(const std::string& file_name);
 
-// One downloaded archive a pack is built from (psp_texpacks_install_parts; e.g. a game's own pack made of a community pack plus upscales).
+// One downloaded archive a pack is built from (psp_texpacks_install_parts; e.g. a game's own pack of upscales).
 struct PspTexPackPart {
     std::string zip;                          // a .zip file
     bool ids_flat = false;                    // false: the folder holding its textures.ini (as psp_texpacks_install); true: only the

@@ -180,7 +180,7 @@ tick();setInterval(function(){if(!document.hidden)tick()},30000)})();
 // Global Privacy Control or the viewer's Settings > Usage statistics
 addEventListener('load',function(){setTimeout(function(){try{
 if(navigator.doNotTrack==='1'||navigator.globalPrivacyControl===true||localStorage.getItem('dissidia-noanalytics')==='1'||!navigator.sendBeacon)return;
-var n=performance.getEntriesByType('navigation')[0]||{},e={k:'view',p:'home',ttfb:Math.round(n.responseStart||0),dcl:Math.round(n.domContentLoadedEventEnd||0),page:Math.round(performance.now()),cached:n.transferSize===0?1:0,xfer:n.transferSize|0};
+var n=performance.getEntriesByType('navigation')[0]||{},e={k:'view',p:'home',ttfb:Math.round(n.responseStart||0),dcl:Math.round(n.domContentLoadedEventEnd||0),page:Math.round(performance.now()),cached:n.transferSize===0?1:0,xfer:n.transferSize|0,dns:Math.round((n.domainLookupEnd||0)-(n.domainLookupStart||0)),conn:Math.round((n.connectEnd||0)-(n.connectStart||0)),tls:n.secureConnectionStart>0?Math.round(n.connectEnd-n.secureConnectionStart):0,wait:Math.round((n.responseStart||0)-(n.requestStart||0))};
 try{var r=document.referrer&&new URL(document.referrer);if(r&&r.host!==location.host)e.ref=r.host}catch(x){}
 navigator.sendBeacon('/watch/api/beacon',new Blob([JSON.stringify({v:1,ev:[e],w:screen.width,h:screen.height,mobile:matchMedia('(pointer: coarse)').matches})],{type:'text/plain'}))}catch(x){}},0)});
 </script></body></html>

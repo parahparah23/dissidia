@@ -106,3 +106,15 @@ Endpoints (publisher headers as in C; 401 bad token, 429 `rank_per_pub_hour` = 2
 * UDP ACK (0x82) gets a trailing `u8 rflags` after `echo_seq` (payload >= 24 bytes): bit0 = events are waiting, so a running game polls at once. (A finished match is rated after the last ACK, so the game also polls when it is back in the menus.)
 Erase profile deletes the rank rows of the install. Tests: `psprecomp/tools/test_spectate_ranknotify.py`.
 Clients: the game (`rank_fx.cpp`, in-game effects at the title / start menu only), Android `RankJob` (JobScheduler, ~20 min), desktop helper `psprecomp_runtime --rank-poll` (systemd user timer / XDG autostart / Windows Task Scheduler), see games/dissidia/docs/spectator.md "Rank notifications".
+
+## Match details after the friend card (15 Dec 2026)
+
+MATCH_HEADER may carry, after the friend card, `u8 count` then `count` entries `{u8 type, u16 len, len bytes}` (a reader skips types it does not know; an
+older server stops before them). Sent by `spectate.cpp put_details`, parsed by `schema.parse_details`, kept in the stored INFO and served in the web header.
+
+* **type 1, rules:** `u8 judgement` (0 none, 1 Cosmos, 2 Chaos, 3 double, 4 random; game byte `0x09AFDE52`), 4 bytes rule header (`0x09AFDE50`),
+  `u8 n`, `s16[n]` rule scalers (`0x09AFDE6E`, the 21 values of referee.md "Global rule scalers"). Web header: `details: {judgement, judgement_name, rule_header, scalers}`.
+* **type 2, one fighter's build:** `u8 fid, u8 level, u8 set, u16 equipment[4]` (weapon, arm, head, body; 0xFFFF empty), `u8 n, u16 accessory[n]`,
+  `u8 assist char, u8 assist costume, u16 summonstone` (0xFFFF none), `u16 ATK, u16 DEF, u32 HP max, u16 base BRV`, then (newer clients) `u8 job` (0..15 Freelancer .. Sage, 0xFF none), `u8 n`, `u8 advanced job[n]` (the team's, up to 3). Web header: `fighters[fid].build`.
+  Read from the fighter's character record (`actor+0x30C`, the 0x778 save-layout record; set = `+0x10 + 0xC6*record[0x773]`) and the actor's stats
+  (`+0x109C` ATK, `+0x10A0` DEF, `+0x10B0` HP, `+0x10AC` BRV). `PSPRECOMP_SPECTATE_DETAILS_OLD=1` leaves the trailer out.

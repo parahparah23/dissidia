@@ -69,7 +69,7 @@ bool psp_texpack_upscale(uint64_t id, const uint8_t* rgba, int w, int h,
 /// PSPRECOMP_TEX_REPLACE_FILTER: 0 = keep the game's filter, 1 = linear, 2 = nearest.
 int psp_texpack_replace_filter();
 
-/// ---- PPSSPP-compatible packs (e.g. Niosa's D012FFRT) ----
+/// ---- PPSSPP-compatible packs ----
 /// A pack folder with a PPSSPP `textures.ini` ([options] hash = xxh64|xxh32, ignoreAddress; [hashes] <24 hex> = file.png) is used
 /// directly: at texture-bind time the runtime computes PPSSPP's key from the same guest memory (cache key from address, size
 /// register and palette hash + the content hash over the raw, still swizzled bytes) and looks it up there. PSPRECOMP_TEX_PPSSPP=0

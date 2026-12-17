@@ -170,9 +170,6 @@ The same list is in the game under Settings > System > Credits, and each setting
   L / R on the triggers, the player 1 controller choice and one key per two-button move; analogue walking and the world map camera's follow
   dead zone; the summons, PP and KP cheats; Japanese movies with the English picture; and their research notes
   (`games/dissidia/docs/research/vcking101/`, with their licence). Details: `games/dissidia/docs/related-projects.md`.
-- [D012HD](https://github.com/Niosa/D012HD) (Niosai, CC BY-SA 4.0): the Dissidia 012 Final Fantasy HD Enhanced Project, the community
-  HD texture pack (original textures by Niosai; artwork credits ajb3art and eldi13; some alternate HUD icons from [Kenney](https://kenney.nl))
-  that our HD pack is built on, with our upscales of the textures it does not cover.
 - [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang et al., BSD-3-Clause): the model our HD texture upscales were made with.
 - [DissidiaDecompProject](https://github.com/RocherBrockas/DissidiaDecompProject) (Pierre Brossy / RocherBrockas, MIT): file format notes,
   the stage geometry (DES4, notes by Sky Noxt) and the text cipher.
