@@ -251,7 +251,7 @@ def check_sp_job_slot(a, out):
                 return int(m[1]), int(m[2])
         return -1, -1
     v.check(any(re.search(r'\[JOBHIT\] actor \S+ char \d+ job 2 effect 1102 base effects: 135\* .*\| offence: 135\[\d+ (\d+)', l) and int(re.search(r'offence: 135\[\d+ (\d+)', l)[1]) >= 50 for l in lm) and probe(lm, 2) != (-1, -1),
-            "Monk slot fighter (P1): BRV attack offence %% (effect 135) +50 in his ability block (physical attack x1.5)")
+            "Monk slot fighter (P1): BRV attack offence % (effect 135) +50 in his ability block (physical attack x1.5)")
     ex, asg = probe(ln, 14)
     v.check(asg == 10000, 'Ninja slot fighter (P1): assist gauge filled (%d)' % asg)
     ex, asg = probe(lt, 3)

@@ -8917,11 +8917,12 @@ void job_hits(uint32_t A, int job) {
     std::fprintf(stderr, "[JOBHIT] actor %08X char %d job %d effect %d base effects:%s | all set:%s | offence:%s\n", A, actor_char(A), job, eid, e.c_str(), all.c_str(), pr.c_str());
 }
 void jobfx_probe(const std::vector<uint32_t>& acts, float age) {   // debug (log): what a job does to the fighter who has it (status +0x18 EX gauge, +0x1C assist gauge, HP) one second after the body is first seen
-    static std::map<uint32_t, float> first; static std::set<uint32_t> done; static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; first.clear(); done.clear(); }
+    static std::map<uint64_t, float> first; static std::set<uint64_t> done; static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; first.clear(); done.clear(); }
     for (uint32_t A : acts) {
         const int c = actor_char(A); if (c <= 0) continue;
-        if (!first.count(A)) first[A] = age;
-        if (done.count(A) || age - first[A] < 60.f) continue; done.insert(A);
+        static const bool fx_old = std::getenv("PSPRECOMP_TAGTEAM_JOBFX_OLD") != nullptr; const uint64_t key = (static_cast<uint64_t>(A) << 8) | (fx_old ? 0u : static_cast<uint8_t>(c));   // (actor, char): a tag-in reuses the fallen one's actor (JOBFX_OLD: by actor, as before)
+        if (!first.count(key)) first[key] = age;
+        if (done.count(key) || age - first[key] < 60.f) continue; done.insert(key);
         const int seat = ffa_jseat_actor(A); int mj = job_of_char(c);
         if (mj > 15 && comms_battle()) { std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); if (seat >= hq) { uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); mj = cj[std::max(0, std::min(3, seat - hq))] & 15; g_char_job[c] = static_cast<uint8_t>(mj); } }   // (a CPU team's main: the host's random job)
         const uint32_t st = rd(A + 0x52Cu); float ex = -1.f, as = -1.f; if (ok(st, 0x40)) { uint32_t a = rd(st + 0x18u), b = rd(st + 0x1Cu); std::memcpy(&ex, &a, 4); std::memcpy(&as, &b, 4); }
