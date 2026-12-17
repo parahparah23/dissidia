@@ -24,12 +24,6 @@ void dissidia_credits_register() {
         "WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT "
         "HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, "
         "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."});
-    psp_settings_add_credit({"D012HD", "Niosai",
-        "Niosai - Dissidia 012 Final Fantasy HD Enhanced Project\n"
-        "github.com/Niosa/D012HD, the community HD texture pack, original textures by Niosai (CC BY-SA 4.0); its artwork credits "
-        "ajb3art and eldi13, and some alternate HUD icons come from kenney.nl.\n"
-        "Our HD texture pack (Dissidia Recomp HD, Graphics > Texture Pack) is this pack, with our own AI upscales (Real-ESRGAN) of the "
-        "textures it does not cover. Its LICENSE, NOTICE, AUTHORS and Credits.txt are installed with it."});
     psp_settings_add_credit({"DissidiaDecompProject", "RocherBrockas, Sky Noxt",
         "Pierre Brossy (RocherBrockas) - DissidiaDecompProject\n"
         "github.com/RocherBrockas/DissidiaDecompProject (MIT): notes on the game's file formats, the stage geometry (DES4) and the text "

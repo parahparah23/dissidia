@@ -153,9 +153,8 @@ def main():
     out += ["", "COMPILED INTO THE GAME FROM THIS REPOSITORY", ""]
     for name, lic, use, _ in IN_REPO:
         out += [name, "  license: %s" % lic, "  use:     %s" % use, ""]
-    out += ["The game's HD texture pack is not part of a release: the setup downloads it. It builds on the Dissidia 012 Final Fantasy",
-            "HD Enhanced Project by Niosai (github.com/Niosa/D012HD, CC BY-SA 4.0), whose LICENSE, NOTICE, AUTHORS and Credits.txt are",
-            "installed with it.", ""]
+    out += ["The game's HD texture pack (our own AI upscales, github.com/schindlershadow/dissidia-hd-textures) is not part of a release:",
+            "the setup downloads it.", ""]
     bar = "=" * 100
     out += ["", "FULL LICENSE TEXTS", ""]
     for name, lic, _, rel in IN_REPO:

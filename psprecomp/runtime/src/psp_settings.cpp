@@ -1262,8 +1262,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Texture pack\nWhich installed HD texture pack replaces the game's textures, or Off. Install more packs with the setup "
                      "(HD textures, or Add your own texture pack); a pack installed later is used until you pick another here. Takes effect the next "
                      "time the game starts."
-                     "\nCredit: the HD textures (Dissidia Recomp HD) build on the Dissidia 012 Final Fantasy HD Enhanced Project, original textures by "
-                     "Niosai (github.com/Niosa/D012HD, CC BY-SA 4.0), with our own AI upscales of the textures it does not cover.";
+                     "\nCredit: the HD textures (Dissidia Recomp HD) are our own AI upscales, made with Real-ESRGAN (Xintao Wang et al.).";
             break;
         }
         case ROW_TEXPACK_INSTALL: {
