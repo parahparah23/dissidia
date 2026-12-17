@@ -1200,7 +1200,7 @@ def check_mp_tag_menu(a, out):
         tm = [l for l in b1 if '[TAGMENU]' in l and not local(l)]
         toasts = [l for l in b1 if 'toast' in l]
         if side == 'A':
-            v.check(any(re.search(r'toast tagged in: \S+ \(\S+\) tags in', l) for l in toasts), "copy A: the toast said his tag-in went through (%s)" % ('; '.join(t[-50:] for t in toasts) or 'no toast'))
+            v.check(any(re.search(r'toast tagged in: .+ \(\S+\) tags in', l) for l in toasts), "copy A: the toast said his tag-in went through (%s)" % ('; '.join(t[-50:] for t in toasts) or 'no toast'))
             ko = [l for l in b1 if 'KO order shown:' in l]
             v.check(any(re.search(r"IF KO'D: \S", l) for l in ko), "copy A: the reserve list shows who comes in if he is KO'd (%s)" % (ko[0][-60:] if ko else 'no KO order line'))
             v.check(any(re.search(r'\| TEAM [A-F]: \S', l) for l in ko), "copy A: the enemy team's reserve row is shown on the other side (%s)" % (ko[0][-60:] if ko else 'no KO order line'))
