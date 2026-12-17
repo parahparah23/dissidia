@@ -1,10 +1,9 @@
 // games/dissidia/runtime/texpack_download.cpp — Settings > Graphics > Download Dissidia Recomp HD.
 //
 // The game's own HD texture pack, the one the installers' "HD textures" downloads (tools/fetch_textures.py --pack ai), installed from the
-// game when it is missing: the community pack D012HD (original textures by Niosai, CC BY-SA 4.0, a PPSSPP pack, github.com/Niosa/D012HD,
-// pinned to a checked commit) plus our own upscales of the other textures
-// (github.com/schindlershadow/dissidia-hd-textures, <id>.png files), into <mods>/texpacks/recomp-hd (runtime/include/psp_texpacks.h).
-// Both zips are streamed to disk (psp_download_to_file: about 1.3 GB, never in memory), unpacked with psp_texpacks_install_parts and deleted.
+// game when it is missing: our own upscales (github.com/schindlershadow/dissidia-hd-textures, <id>.png files), into
+// <mods>/texpacks/recomp-hd (runtime/include/psp_texpacks.h). The zip is streamed to disk (psp_download_to_file: about 1.1 GB, never in
+// memory), unpacked with psp_texpacks_install_parts and deleted.
 // Registered on the texture pack hook by hooks_io.cpp.
 #include "texpack_download.h"
 
@@ -13,7 +12,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <iterator>
 #include <vector>
 #include <cstdio>
 #include <chrono>
@@ -29,7 +27,6 @@
 #include "psp_tex_pack.h"
 
 bool dissidia_in_battle_overlay();   // framerate.cpp
-namespace psp_cloud { std::string sha256_hex(const std::vector<uint8_t>& data); }   // hle/psp_cloudsync.cpp
 namespace {
 // (user 10 Dec) A pack update waits while a fight is loaded (the battle overlay is up) and carries on in the menus: applying
 // files mid-fight made the Pixel hitch. Checked before each file.
@@ -63,19 +60,9 @@ bool use_astc() {
 #endif
 }
 const Download kDownloads[] = {
-    {"https://codeload.github.com/Niosa/D012HD/zip/584cdcdb4f61134bac2c37b7357c2eea654836d9", ".dl-d012hd.zip", 220ull << 20},
     {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/main", ".dl-hdtextures.zip", 1150ull << 20},
     {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/astc", ".dl-hdtextures.zip", 560ull << 20},
 };
-// The pinned pack must still be on GitHub as checked before the row is offered (its old home, D012FFRT, had every texture replaced by
-// one photo on 15 Dec 2026): its textures.ini at that commit, by sha256. Same values as tools/fetch_textures.py PACK_REF / PACK_INI_SHA256.
-constexpr const char* kCheckUrl = "https://raw.githubusercontent.com/Niosa/D012HD/584cdcdb4f61134bac2c37b7357c2eea654836d9/textures.ini";
-constexpr const char* kCheckSha256 = "e531575b3e79d391dac6eb6a7522d172b11af145df0731bf585d600bfe8f266a";
-std::atomic<int> g_check{0};          // 1 ok, -1 failed, 0 not known
-std::atomic<bool> g_check_started{false};
-std::string g_mods_for_check;         // where the small file is fetched to (set before the first check)
-std::string (*g_mods_fn)() = nullptr;
-
 constexpr int kDownloadPct = 80;   // the downloads are 0-80 %, unpacking 80-100 %
 
 bool fetch(const Download& d, const fs::path& to, uint64_t before, uint64_t all, std::atomic<int>* pct, std::string* err) {
@@ -83,63 +70,22 @@ bool fetch(const Download& d, const fs::path& to, uint64_t before, uint64_t all,
     return psp_download_to_file(d.url, to.u8string(), [&](uint64_t got) { pct->store(int((before + std::min(got, cap)) * kDownloadPct / all)); }, err);
 }
 
-bool source_ok(const std::string& mods_dir, std::string* why) {
-    const fs::path dir = fs::u8path(mods_dir) / "texpacks";
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    const fs::path f = dir / ".check-d012hd.ini";
-    std::string err;
-    const char* test_url = std::getenv("PSPRECOMP_TEST_TEXPACK_CHECK_URL");   // tests: the failure path (the download itself never moves)
-    if (!psp_download_to_file(test_url && *test_url ? test_url : kCheckUrl, f.u8string(), {}, &err)) { *why = "the pack could not be reached (" + err + ")"; return false; }
-    std::ifstream in(f, std::ios::binary);
-    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    in.close();
-    fs::remove(f, ec);
-    if (psp_cloud::sha256_hex(data) != kCheckSha256) { *why = "the pack is not the checked version"; return false; }
-    return true;
-}
-
-int check_source() {
-    if (!g_check_started.exchange(true)) {
-        if (!psp_download_available()) { g_check = -1; return -1; }
-        std::string mods = g_mods_for_check;
-        std::thread([mods] {
-            std::string why;
-            const bool ok = source_ok(mods, &why);
-            std::fprintf(stderr, "[TEXPACK] HD pack source check: %s\n", ok ? "ok" : why.c_str());
-            g_check = ok ? 1 : -1;
-        }).detach();
-    }
-    return g_check.load();
-}
-
 bool download_recomp_hd(const std::string& mods_dir, std::atomic<int>* pct, std::string* err) {
     if (!psp_download_available()) { *err = "this build can not download over https"; return false; }
-    if (std::string why; !source_ok(mods_dir, &why)) { *err = "the HD texture pack is not offered right now: " + why; return false; }
     const fs::path packs = fs::u8path(mods_dir) / "texpacks";
     std::error_code ec;
     fs::create_directories(packs, ec);
-    uint64_t all = 0, before = 0;
-    const Download* want[2] = {&kDownloads[0], &kDownloads[use_astc() ? 2 : 1]};
-    for (const Download* d : want) all += d->expect;
-    auto cleanup = [&] { for (const Download* d : want) fs::remove(packs / d->file, ec); };
-    for (const Download* d : want) {
-        if (!fetch(*d, packs / d->file, before, all, pct, err)) { cleanup(); return false; }
-        before += d->expect;
-    }
-    PspTexPackPart pack;   // the community pack as it is, without its sources (its LICENSE, NOTICE, AUTHORS and Credits.txt stay)
-    pack.zip = (packs / kDownloads[0].file).u8string();
-    pack.skip_suffixes = {".psd", ".lnk", ".svg"};
+    const Download& d = kDownloads[use_astc() ? 1 : 0];
+    auto cleanup = [&] { fs::remove(packs / d.file, ec); };
+    if (!fetch(d, packs / d.file, 0, d.expect, pct, err)) { cleanup(); return false; }
     PspTexPackPart ids;    // our upscales: textures/<id>.png, flat (the runtime looks those up first)
-    ids.zip = (packs / want[1]->file).u8string();
+    ids.zip = (packs / d.file).u8string();
     ids.ids_flat = true;
     const char* credits =
-        "HD textures: Dissidia 012 Final Fantasy HD Enhanced Project, original textures by Niosai (https://github.com/Niosa/D012HD),\n"
-        "CC BY-SA 4.0 (LICENSE, NOTICE, AUTHORS and Credits.txt in this folder),\n"
-        "plus AI upscales of the remaining textures by schindlershadow (https://github.com/schindlershadow/dissidia-hd-textures),\n"
+        "HD textures: AI upscales by schindlershadow (https://github.com/schindlershadow/dissidia-hd-textures),\n"
         "made with Real-ESRGAN by Xintao Wang et al. (BSD-3-Clause, https://github.com/xinntao/Real-ESRGAN).\n"
         "The artwork belongs to Square Enix; this is an unofficial fan project.\n";
-    const bool ok = psp_texpacks_install_parts(mods_dir, "recomp-hd", "Dissidia Recomp HD", "ai", credits, {pack, ids}, pct, kDownloadPct, 100, err);
+    const bool ok = psp_texpacks_install_parts(mods_dir, "recomp-hd", "Dissidia Recomp HD", "ai", credits, {ids}, pct, kDownloadPct, 100, err);
     cleanup();
     return ok;
 }
@@ -150,16 +96,10 @@ void dissidia_texpack_download_register(PspTexPackHook& hook) {
     hook.download_id = "recomp-hd";
     hook.download_name = "Dissidia Recomp HD";
     hook.download_help = use_astc()
-        ? "Our HD texture pack, about 0.8 GB (WiFi is best; about 1.6 GB of free space while it unpacks), stored in the phone GPU format ASTC: the D012HD community pack "
-          "(original textures by Niosai) plus our own AI upscales of the other textures."
-        : "Our HD texture pack, about 1.3 GB (WiFi is best; about 3 GB of free space while it unpacks): the D012HD community pack "
-                         "(original textures by Niosai) plus our own AI upscales of the other textures.";
+        ? "Our HD texture pack, about 0.7 GB (WiFi is best; about 1.4 GB of free space while it unpacks), stored in the phone GPU format ASTC: "
+          "our own AI upscales of the game's textures."
+        : "Our HD texture pack, about 1.1 GB (WiFi is best; about 2.5 GB of free space while it unpacks): our own AI upscales of the game's textures.";
     hook.download = download_recomp_hd;
-    g_mods_fn = hook.mods_dir;
-    hook.download_check = +[]() -> int {
-        if (!g_check_started && g_mods_fn) g_mods_for_check = g_mods_fn();
-        return check_source();
-    };
 }
 
 // ---- automatic update of an installed recomp-hd pack (texpack_download.h) ----
@@ -281,7 +221,7 @@ void autoupdate(const fs::path dir) {
 
 // One-time move of a phone's pack from our PNG upscales to the ASTC copy (issue #145): packs installed before the ASTC branch existed.
 // Runs in the background while the game plays: each .astc is unpacked complete, then its .png is deleted and the loader told, so a
-// texture is always there in one format or the other. Niosa's files (hash-named, in their own folders) are not touched. Interrupted
+// texture is always there in one format or the other. Files of an older install not named <id>.png are not touched. Interrupted
 // (no network, killed app): the next start carries on, since any <id>.png left in the folder means "not done".
 [[maybe_unused]] bool has_flat_png(const fs::path& dir) {
     std::error_code ec;
@@ -309,7 +249,7 @@ void autoupdate(const fs::path dir) {
     ge_draw_toast("HD textures: switching to the smaller phone format in the background", 5000);
     const fs::path zip = dir.parent_path() / ".dl-hdtextures-astc.zip";
     std::string err;
-    if (!psp_download_to_file(kDownloads[2].url, zip.u8string(), nullptr, &err)) {
+    if (!psp_download_to_file(kDownloads[1].url, zip.u8string(), nullptr, &err)) {
         std::fprintf(stderr, "[TEXUPDATE] ASTC download failed: %s (tried again next start)\n", err.c_str());
         fs::remove(zip, ec);
         return;

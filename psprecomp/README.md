@@ -178,7 +178,7 @@ labels mark scope and priority.
       `.github/workflows/release.yml`) and the updater (`games/dissidia/tools/update.py`) are written. Verified on Linux with no system
       compiler (install from the ISO, unpack-and-install of a release archive); the Windows runtime core now compiles and links but
       has never been run, the GitHub workflow has not run yet, and Android is tabled ([docs/installer.md](docs/installer.md)).
-- [ ] Optional content: HD texture packs in PPSSPP format (the D012HD community pack; `games/dissidia/docs/texture-packs.md`) and Japanese voices
+- [ ] Optional content: HD texture packs (ours, and PPSSPP-format packs the player adds; `games/dissidia/docs/texture-packs.md`) and Japanese voices
       from an undub disc (`games/dissidia/docs/audio.md`); both built and linked, neither confirmed in game yet.
 - [ ] Save manager, Settings > Saves (also Triangle on the game's save list): import from PPSSPP, a PSP memory stick, a folder or an
       archive (.zip, .7z, .rar, .tar.gz) picked with the system's file dialog or the in-game browser, any region; export to a folder or a .zip;

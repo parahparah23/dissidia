@@ -739,7 +739,7 @@ void pp_init() {
         return;
     }
     if (pp.kind == 3) pp.ignore_addr = false;   // PPSSPP refuses ignoreAddress with the quick hash; the wildcard keys do the job
-    // Packs list textures they do not ship (Niosa's lists ~220 such entries): drop them now so a lookup does not
+    // Packs list textures they do not ship (one pack we saw lists ~220 such entries): drop them now so a lookup does not
     // report a hit and then fail to load the file.
     // One directory listing instead of an fopen per entry: on Android's shared storage each open costs about a millisecond, which
     // was over two seconds of start-up for a full pack. A name the listing lacks still gets the old fopen check.

@@ -2176,7 +2176,7 @@ int main(int argc, char** argv) {
     app.layout = layout;
     app.layout_problem = layout.problem();
     if (app.layout_problem.empty() && shots.empty()) {
-        // Extras that depend on a download (the HD textures' community pack) are offered only while it is there as checked
+        // Extras that depend on a third-party download (none right now) are offered only while it is there as checked
         // (setup/extras.h check_url): fetch_textures.py --check-source answers; started now so the Options page finds the answer ready.
         setup::set_source_checker([layout](const setup::Extra& e) {
             setup::Proc p;

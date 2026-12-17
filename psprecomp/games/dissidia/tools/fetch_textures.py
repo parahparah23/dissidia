@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Install an HD texture pack into an installed game (--pack):
 
-  ai     (default) "Dissidia Recomp HD": the community pack below plus our own AI upscales, downloaded, about 1.3 GB.
+  ai     (default) "Dissidia Recomp HD": our own AI upscales, downloaded, about 1.1 GB.
   file   the player's own pack archive (--zip FILE, also "fd:N" from the Android picker): a .zip, or on a PC a .7z / .rar that 7-Zip
          (7z / 7za / 7zz) or bsdtar (Windows' tar.exe) unpacks. The folder holding its textures.ini (a PPSSPP-style pack; any depth, the
          one named after the disc's id first) is installed as it is; a pack of only id-named PNGs (<16 hex digits>.png) also works.
          Nothing is downloaded or added, and the archive is never deleted.
 
-  fetch_textures.py <workdir> [--pack ai|file] [--ref <commit>] [--zip FILE] [--keep-zip] [--no-ids] [--ids-zip FILE]
-  fetch_textures.py --check-source      # is the pinned community pack still there and unchanged? "SOURCE OK" / "SOURCE BAD <why>", exit 0 / 3
+  fetch_textures.py <workdir> [--pack ai|file] [--zip FILE] [--ids-zip FILE] [--format png|astc]
+  fetch_textures.py --check-source URL SHA256   # does URL answer with exactly this content? "SOURCE OK" / "SOURCE BAD <why>", exit 0 / 3
+                                                # (setup/extras.h check_url; no extra uses it right now)
 
 Several packs can be installed side by side: each goes to <workdir>/mods/texpacks/<id> ("recomp-hd" for ours, a name made from the
 archive's file name for an own pack; installing the same one again replaces it), with .source.json ("name", "installed") and
@@ -16,22 +17,12 @@ PACK_CREDITS.txt. The game applies one, picked in Settings > Graphics > Texture 
 until the player picks another. A pack an older release installed to <workdir>/mods/textures is moved in first (it stays installed).
 The rest of this text is about the "ai" pack.
 
-The pack is Niosa/D012HD on GitHub (https://github.com/Niosa/D012HD, "Dissidia 012 Final Fantasy HD Enhanced Project", a PPSSPP
-texture pack: textures.ini + PNG files; CC BY-SA 4.0 for its own work, see its LICENSE / NOTICE / AUTHORS, which are installed with it).
-It is NOT part of this project and is not bundled in releases: this script downloads it to the player's own machine from GitHub.
-It is pinned to one checked commit (PACK_REF): on 15 Dec 2026 the pack's old home, Niosa/D012FFRT, had every texture replaced by one
-photo on main, and installs that followed main got it. Every installer asks --check-source (or does the same check itself: setup/extras.cpp
-for the Android app, games/dissidia/runtime/texpack_download.cpp in the game) before it offers the pack, and the archive's textures.ini
-is checked again before unpacking. A new pack version = new PACK_REF + PACK_INI_SHA256 here and in those two files.
-Unpacked into <workdir>/mods/textures, which is where the runtime looks for a pack (PSPRECOMP_TEXPACK overrides). The runtime reads the
-PPSSPP `textures.ini` directly (docs/texture-packs.md, "PPSSPP-style packs"): nothing has to be converted.
-
-Then it adds our own upscales from https://github.com/schindlershadow/dissidia-hd-textures (about 1.1 GB, 3,366 files named <id>.png): textures
-the pack lacks and replacements for its pixel-repeated entries. They are unpacked next to it and the runtime looks them up first
-(docs/texture-packs.md). If that download fails the pack alone is installed; --no-ids skips it.
+The pack is our own upscales from https://github.com/schindlershadow/dissidia-hd-textures (about 1.1 GB, 3,366 files named <id>.png;
+--format astc takes its astc branch instead). They are unpacked flat into mods/texpacks/recomp-hd; the runtime looks them up by id
+(docs/texture-packs.md). No third-party pack is downloaded.
 
 The pack was made for the US release (ULUS10566); other releases share most textures, a warning is printed for them.
---zip FILE uses an already downloaded archive (offline installs, tests). Re-running replaces the pack with the newest one.
+--ids-zip FILE uses an already downloaded archive of it (offline installs, the Android app, tests). Re-running replaces the pack with the newest one.
 Python 3 standard library only.
 """
 import argparse
@@ -51,16 +42,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import discdir  # noqa: E402  (where disc0 is)
 import tls  # noqa: E402  (HTTPS with the shipped CA bundle)
 
-REPO = "Niosa/D012HD"
-# The checked version of the pack and the sha256 of its textures.ini (same values in setup/extras.cpp and runtime/texpack_download.cpp)
-PACK_REF = "584cdcdb4f61134bac2c37b7357c2eea654836d9"
-PACK_INI_SHA256 = "e531575b3e79d391dac6eb6a7522d172b11af145df0731bf585d600bfe8f266a"
 CREDITS = {
     "file": "HD textures: your own texture pack, installed from %s.\n"
             "Its own credits and license, if it came with any, are in this folder. The artwork belongs to Square Enix.\n",
-    "ai": "HD textures: Dissidia 012 Final Fantasy HD Enhanced Project, original textures by Niosai (https://github.com/Niosa/D012HD),\n"
-          "CC BY-SA 4.0 (LICENSE, NOTICE, AUTHORS and Credits.txt in this folder),\n"
-          "plus AI upscales of the remaining textures by schindlershadow (https://github.com/schindlershadow/dissidia-hd-textures),\n"
+    "ai": "HD textures: AI upscales by schindlershadow (https://github.com/schindlershadow/dissidia-hd-textures),\n"
           "made with Real-ESRGAN by Xintao Wang et al. (BSD-3-Clause, https://github.com/xinntao/Real-ESRGAN).\n"
           "The artwork belongs to Square Enix; this is an unofficial fan project.\n",
 }
@@ -84,31 +69,16 @@ def http(url, timeout=60):
     return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout, context=tls.context())
 
 
-def check_source(url=None, sha256=None):
-    """Is the pinned pack still on GitHub as checked? "" = yes, else why not."""
-    url = url or "https://raw.githubusercontent.com/%s/%s/textures.ini" % (REPO, PACK_REF)
+def check_source(url, sha256):
+    """Does url answer with exactly this content (sha256)? "" = yes, else why not."""
     try:
         with http(url, 20) as r:
             data = r.read(1 << 20)
     except Exception as e:  # noqa: BLE001
-        return "the pack could not be reached (%s)" % e
-    if hashlib.sha256(data).hexdigest() != (sha256 or PACK_INI_SHA256):
-        return "the pack is not the checked version"
+        return "the download could not be reached (%s)" % e
+    if hashlib.sha256(data).hexdigest() != sha256:
+        return "the download is not the checked version"
     return ""
-
-
-def zip_ini_problem(zpath):
-    """The downloaded archive holds the checked textures.ini? "" = yes."""
-    try:
-        with zipfile.ZipFile(zpath) as z:
-            for i in z.infolist():
-                parts = [p for p in i.filename.split("/") if p]
-                if len(parts) == 2 and parts[1] == "textures.ini":
-                    with z.open(i) as f:
-                        return "" if hashlib.sha256(f.read()).hexdigest() == PACK_INI_SHA256 else "its textures.ini is not the checked version"
-    except zipfile.BadZipFile as e:
-        return "the archive is damaged (%s)" % e
-    return "the archive has no textures.ini"
 
 
 def disc_id(workdir):
@@ -228,16 +198,13 @@ def unpack_own_pack(src, tmp, did):
 
 
 def fetch_id_textures(tmp, mods, a):
-    """Our own upscales (textures/<id>.png in IDS_REPO) go next to the PPSSPP pack: flat files the runtime looks up first.
-    Returns (count, ref) or (0, None) when skipped."""
-    if a.no_ids:
-        return 0, None
+    """Our own upscales (textures/<id>.png in IDS_REPO), flat into tmp as the runtime looks them up. Returns (count, ref); dies on failure."""
     zpath = a.ids_zip
     branch = "astc" if a.format == "astc" else "main"
     want = ID_RE_ASTC if a.format == "astc" else ID_RE
     sha = branch
     if not zpath:
-        say("[textures] STEP 4/5 Looking up the extra textures")
+        say("[textures] STEP 1/2 Looking up the HD textures")
         try:
             with http("https://api.github.com/repos/%s/commits/%s" % (IDS_REPO, branch), 20) as r:
                 sha = json.loads(r.read().decode())["sha"]
@@ -245,7 +212,7 @@ def fetch_id_textures(tmp, mods, a):
             say("could not resolve %s (%s); using the branch" % (branch, e))
         url = "https://codeload.github.com/%s/zip/%s" % (IDS_REPO, sha)
         zpath = os.path.join(mods, ".hdtextures.zip")
-        say("[textures] STEP 4/5 Downloading the extra textures %s (about %s)" % (url, "0.7 GB" if a.format == "astc" else "1.1 GB"))
+        say("[textures] STEP 1/2 Downloading the HD textures %s (about %s)" % (url, "0.7 GB" if a.format == "astc" else "1.1 GB"))
         try:
             with http(url, 120) as r, open(zpath + ".part", "wb") as f:
                 total = int(r.headers.get("Content-Length") or 0)
@@ -261,14 +228,13 @@ def fetch_id_textures(tmp, mods, a):
                         say("[textures] PROGRESS %d" % pc)
                         last = pc
             os.replace(zpath + ".part", zpath)
-        except Exception as e:  # noqa: BLE001 - the Niosa pack alone still works
-            say("[textures] WARNING the extra textures could not be downloaded (%s); continuing without them" % e)
+        except Exception as e:  # noqa: BLE001
             try:
                 os.remove(zpath + ".part")
             except OSError:
                 pass
-            return 0, None
-    say("[textures] STEP 5/5 Unpacking the extra textures")
+            die("download failed: %s" % e)
+    say("[textures] STEP 2/2 Unpacking")
     n = 0
     try:
         with zipfile.ZipFile(zpath) as z:
@@ -282,8 +248,9 @@ def fetch_id_textures(tmp, mods, a):
                 if n % 200 == 0:
                     say("[textures] PROGRESS %d" % min(99, n * 100 // 3400))
     except zipfile.BadZipFile as e:
-        say("[textures] WARNING the extra textures archive is damaged (%s); continuing without them" % e)
-        return 0, None
+        die("the HD textures archive is damaged (%s); run again" % e)
+    if not n:
+        die("the HD textures archive has no textures/<id>.%s files" % ("astc" if a.format == "astc" else "png"))
     if not a.ids_zip:
         try:
             os.remove(zpath)
@@ -294,17 +261,16 @@ def fetch_id_textures(tmp, mods, a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    if sys.argv[1:2] == ["--check-source"]:   # [URL SHA256]: the installers pass their own copy of the values
+    if sys.argv[1:2] == ["--check-source"]:   # URL SHA256 (setup_main.cpp)
+        if len(sys.argv) != 4:
+            die("--check-source needs URL SHA256")
         why = check_source(*sys.argv[2:4])
         say("SOURCE OK" if not why else "SOURCE BAD " + why)
         sys.exit(0 if not why else 3)
     ap.add_argument("workdir")
     ap.add_argument("--pack", choices=["ai", "file"], default="ai", help="which pack (default ai); file = the player's own archive (--zip)")
-    ap.add_argument("--ref", default=None, help="commit of the pack (default: the checked one, PACK_REF)")
-    ap.add_argument("--zip", help="use this archive instead of downloading (--pack file: the player's pack, a path or fd:N)")
-    ap.add_argument("--keep-zip", action="store_true")
-    ap.add_argument("--consume-zips", action="store_true", help="delete the archives given with --zip / --ids-zip once unpacked (the Android app downloads them)")
-    ap.add_argument("--no-ids", action="store_true", help="skip the extra textures (%s)" % IDS_REPO)
+    ap.add_argument("--zip", help="--pack file: the player's pack archive, a path or fd:N")
+    ap.add_argument("--consume-zips", action="store_true", help="delete the archive given with --ids-zip once unpacked (the Android app downloads them)")
     ap.add_argument("--format", choices=["png", "astc"], default="png",
                     help="our upscales as PNG (main branch) or ASTC (astc branch: about half the size; phones, PCs that pass the installer's check)")
     ap.add_argument("--ids-zip", help="use this archive of %s instead of downloading" % IDS_REPO)
@@ -323,97 +289,28 @@ def main():
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     if did and did != "ULUS10566":
         say("note: this pack was made for the US release (ULUS10566); your disc is %s. Most textures are shared; the rest stay original." % did)
-    REPO_ = REPO
-    if a.ref is None:
-        a.ref = PACK_REF
-    zpath = a.zip
-    sha = a.ref
-    if not zpath:
-        say("[textures] STEP 1/3 Checking the pack on GitHub")
-        if a.ref == PACK_REF:
-            why = check_source()
-            if why:
-                die("the HD texture pack is not offered right now: %s. Nothing was changed." % why)
-        url = "https://codeload.github.com/%s/zip/%s" % (REPO_, sha)
-        zpath = os.path.join(mods, ".d012hd.zip")
-        say("[textures] STEP 2/3 Downloading %s (about 200 MB; our own upscales follow, about 1.1 GB)" % url)
-        try:
-            with http(url, 120) as r, open(zpath + ".part", "wb") as f:
-                total = int(r.headers.get("Content-Length") or 0)
-                got = 0
-                last = -1
-                while True:
-                    b = r.read(1 << 20)
-                    if not b:
-                        break
-                    f.write(b)
-                    got += len(b)
-                    pc = got * 100 // total if total else min(99, got >> 22)
-                    if pc != last:
-                        say("[textures] PROGRESS %d" % pc)
-                        last = pc
-            os.replace(zpath + ".part", zpath)
-        except Exception as e:  # noqa: BLE001
-            die("download failed: %s" % e)
-    if a.ref == PACK_REF:
-        why = zip_ini_problem(zpath)
-        if why:
-            if not a.zip:
-                try:
-                    os.remove(zpath)
-                except OSError:
-                    pass
-            die("the downloaded HD texture pack is not the checked version (%s). Nothing was changed." % why)
-    say("[textures] STEP 3/3 Unpacking")
     tmp = os.path.join(os.path.dirname(dest), ".new-" + os.path.basename(dest))   # hidden: the game skips dot folders
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
-    n = 0
     try:
-        with zipfile.ZipFile(zpath) as z:
-            names = [i for i in z.infolist() if not i.is_dir()]
-            for k, info in enumerate(names):
-                parts = [p for p in info.filename.split("/") if p]
-                if len(parts) < 2 or ".." in parts:
-                    continue
-                rel = parts[1:]                       # drop the "D012HD-<ref>/" top folder
-                if rel[-1].lower().endswith((".psd", ".lnk", ".svg")) or rel[0] in (".github", ".gitignore"):
-                    continue                          # sources and shortcuts: not used by the game
-                t = os.path.join(tmp, *rel)
-                os.makedirs(os.path.dirname(t), exist_ok=True)
-                with z.open(info) as s, open(t, "wb") as o:
-                    shutil.copyfileobj(s, o)
-                n += 1
-                if k % 50 == 0:
-                    say("[textures] PROGRESS %d" % (k * 100 // max(1, len(names))))
-    except zipfile.BadZipFile as e:
+        n_ids, ids_sha = fetch_id_textures(tmp, mods, a)
+    except SystemExit:
         shutil.rmtree(tmp, ignore_errors=True)
-        die("the pack archive is damaged (%s); run again" % e)
-    if not os.path.isfile(os.path.join(tmp, "textures.ini")):
-        shutil.rmtree(tmp, ignore_errors=True)
-        die("the archive has no textures.ini: not the expected texture pack")
-    n_ids, ids_sha = fetch_id_textures(tmp, mods, a)
+        raise
     with open(os.path.join(tmp, "PACK_CREDITS.txt"), "w") as f:
         f.write(CREDITS[a.pack])
     with open(os.path.join(tmp, ".source.json"), "w") as f:
-        json.dump({"pack": a.pack, "name": "Dissidia Recomp HD", "installed": int(time.time()), "repo": REPO_, "ref": sha, "files": n, "disc": did,
+        json.dump({"pack": a.pack, "name": "Dissidia Recomp HD", "installed": int(time.time()), "files": n_ids, "disc": did,
                    "ids_repo": IDS_REPO, "ids_ref": ids_sha, "ids_files": n_ids}, f)
     shutil.rmtree(dest, ignore_errors=True)
     os.replace(tmp, dest)
-    if not a.zip and not a.keep_zip:
+    if a.consume_zips and a.ids_zip:
         try:
-            os.remove(zpath)
+            os.remove(a.ids_zip)
         except OSError:
             pass
-    if a.consume_zips:
-        for z in (a.zip, a.ids_zip):
-            try:
-                if z:
-                    os.remove(z)
-            except OSError:
-                pass
     pngs = sum(1 for dp, _, fns in os.walk(dest) for fn in fns if fn.lower().endswith(".png"))
-    say("HD texture pack installed: %d files (%d PNG, %d of them our own upscales%s) in %s" % (n + n_ids, pngs, n_ids, " as ASTC" if a.format == "astc" else "", dest))
+    say("HD texture pack installed: %d files (%d PNG%s) in %s" % (n_ids, pngs, ", as ASTC" if a.format == "astc" else "", dest))
     say("[textures] PROGRESS 100")
     say("[textures] DONE")
     return 0

@@ -478,7 +478,7 @@ by other modders (`charmod.py new --like <code>` + the Move Studio run headless)
   "roster_mainbin.py failed (1)"; run it by hand to see why).
 - **Files from archives keep the execute bit:** the build refuses such a folder as "scripts or programs"; `chmod a-x`.
 - **Voices:** see audio.md, *A character's own voice set*: own bank id, own VOLD names, event lines.
-- **HD menu pictures:** community art made for a texture pack is often 4x of the retail slots (Niosai's pack names: `icon` = grid tile,
+- **HD menu pictures:** community art made for a texture pack is often 4x of the retail slots (common pack names: `icon` = grid tile,
   `menuport` = slide-in, `battleport` = HUD, `prebattle` = VS face, `assist` / `assistr` = face strips, `name` = name plate / text,
   `namebattle` = encounter banner). Make the avatars by downscaling them (keeps their framing; mark them `"_own": true`), then put the
   full-size files as `<mods>/textures/<id>.png` with the built GIMs' ids (`tools/texpack_id.py <gim>`, `--pack <menu pack> <entry>`; the
