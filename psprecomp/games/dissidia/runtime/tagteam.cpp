@@ -4076,6 +4076,11 @@ bool exb_field(uint32_t c) {
     static uint32_t gen = ~0u; float& t0 = g_exb_field_t0; if (gen != g_battle_gen) { gen = g_battle_gen; t0 = -1.f; }
     const float age = dissidia_battle_age(); if (t0 < 0.f) t0 = age;
     const int sc = static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu);
+    // 16 Dec (RP6: "Feral Chaos' EX Burst is cut short", ~3.3 s of battlefield): the burster leaves its burst scripts as soon as the fight in the battlefield
+    // begins (8502 -> normal moves), so the burst counted as over there and the battlefield was reset. Retail keeps it while Feral Chaos' time-limit object
+    // (*0x08A50568, FUN_08A4FD94 / FUN_08A50060: +0 = 1 on, +4 burster, +48 = 20 s in ticks) is on; Nexus Ultimus (a burst of its own) ends it. PSPRECOMP_TAGTEAM_REGNUM_OLD=1: old.
+    static const bool rd_old = std::getenv("PSPRECOMP_TAGTEAM_REGNUM_OLD") != nullptr;
+    if (!rd_old) { const uint32_t F = rd(0x08A50568u); static const float kFieldMax = 3600.f; return ok(F, 0x60) && rd(F) == 1u && rd(F + 4u) == a && age - t0 <= kFieldMax; }   // (60 s: nothing is held for ever)
     static const float kExbFieldMax = 1800.f;
     if ((sc < 8000 || sc >= 9000) || age - t0 > kExbFieldMax) { return false; }
     return true;
@@ -4087,11 +4092,6 @@ bool exb_in(uint32_t a) { const uint32_t c = rd(0x08A405E0u); return a && ok(c, 
 bool exb_running() { const uint32_t c = rd(0x08A405E0u); return ok(c, 0x300) && exb_on(c) && !std::getenv("PSPRECOMP_TAGTEAM_NOEXBDEFER"); }
 // Every tag-in (call-in, slot call-in, KO swap, pad swap, rebuild, entrance start) waits while an EX Burst runs AND while one is about to: a fighter
 // in the EX Burst chance (flag +0x5B2 bit 0x10, slow motion) or entering EX Mode / the burst (EX controller +0x784 owner == fighter, state at +4 = 1, 5, 7).
-    // 16 Dec (RP6: "Feral Chaos' EX Burst is cut short", ~3.3 s of battlefield): the burster leaves its burst scripts as soon as the fight in the battlefield
-    // begins (8502 -> normal moves), so the burst counted as over there and the battlefield was reset. Retail keeps it while Feral Chaos' time-limit object
-    // (*0x08A50568, FUN_08A4FD94 / FUN_08A50060: +0 = 1 on, +4 burster, +48 = 20 s in ticks) is on; Nexus Ultimus (a burst of its own) ends it. PSPRECOMP_TAGTEAM_REGNUM_OLD=1: old.
-    static const bool rd_old = std::getenv("PSPRECOMP_TAGTEAM_REGNUM_OLD") != nullptr;
-    if (!rd_old) { const uint32_t F = rd(0x08A50568u); static const float kFieldMax = 3600.f; return ok(F, 0x60) && rd(F) == 1u && rd(F + 4u) == a && age - t0 <= kFieldMax; }   // (60 s: nothing is held for ever)
 // The controller's running word (+0x278) only turns on at the burst's start, ~0.5 s after the chance is taken (desktop 21 Nov: Kuja's call-in began
 // in that gap and his entrance played under the burst). All of it is battle memory, the same on every machine (online lock-step). The "about to"
 // part is dropped after kExbBusyMax ticks of battle time so nothing is held forever; a running burst is held as before.
@@ -15453,6 +15453,7 @@ void xkocam_step() {
         if (ag - lg >= (std::getenv("PSPRECOMP_TAGTEAM_EXBCTLFAST") ? 4.f : 15.f) && ok(c, 0x300) && ok(S, 0x700) && (rd(c + 0x278u) != 0 || rd(S + 1232u) != 0xFFFFFFFFu)) { lg = ag;
             std::fprintf(stderr, "[EXBCTL] t=%.2fs ctl %08X +278 %u +26C %08X +270 %08X +1C8 %08X +1CC %08X +284 %u +288 %u +1E2 %u +1E4 %04X +27C %u +280 %u | sub-stage %d |", ag / 60.0f, c, rd(c + 0x278u), rd(c + 0x26Cu), rd(c + 0x270u), rd(c + 0x1C8u), rd(c + 0x1CCu), rd(c + 0x284u), rd(c + 0x288u), static_cast<unsigned>(g_ram[(c + 0x1E2u) & 0x07FFFFFFu]), rd(c + 0x1E4u) & 0xFFFFu, rd(c + 0x27Cu), rd(c + 0x280u), static_cast<int>(rd(S + 1232u)));
             uint32_t f[8]; const int nf = all_fighters(f); for (int i = 0; i < nf; i++) std::fprintf(stderr, " %s(%.1f,%.1f,%.1f sc %d fl %08X)", role_of(f[i]), rdf(f[i] + 0x80u), rdf(f[i] + 0x84u), rdf(f[i] + 0x88u), static_cast<int>(rd(f[i] + 0x180u) & 0xFFFFu), rd(f[i] + 0x380u));
+            { const uint32_t F = rd(0x08A50568u); if (ok(F, 0x60)) std::fprintf(stderr, " | Feral field %u burster %08X victim %08X timer %.1f", rd(F), rd(F + 4u), rd(F + 8u), rdf(F + 48u)); }   // (Regnum Dei's time limit object, FUN_08A4FD94 / FUN_08A50060)
             std::fprintf(stderr, "\n"); } }
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_KCAMLOG") && (mid_finish() || (g_xko.t0 >= 0.f && g_xko.gen == g_battle_gen))) {   // debug: the camera director's floats every 6 ticks during a mid-battle finish
         static float lc = -1e9f; const float a = dissidia_battle_age(); const uint32_t c = cam_director();
@@ -15491,7 +15492,6 @@ void xkocam_step() {
     if (g_xko.t0 < 0.f) return;
     if (g_xko.gen != g_battle_gen) { g_xko = XKo(); return; }
     const float age = dissidia_battle_age() - g_xko.t0; const uint32_t sm = rd(0x08A62280u);
-            { const uint32_t F = rd(0x08A50568u); if (ok(F, 0x60)) std::fprintf(stderr, " | Feral field %u burster %08X victim %08X timer %.1f", rd(F), rd(F + 4u), rd(F + 8u), rdf(F + 48u)); }   // (Regnum Dei's time limit object, FUN_08A4FD94 / FUN_08A50060)
     if (!ok(sm, 0x40)) return;
     const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
     if (g_xko.stage == 1 && age >= 140.f) { g_xko.stage = 2; g_ctx->f[12] = 0.20f; call(0x08A62020u, sm, 0u); }
@@ -18738,9 +18738,17 @@ void subst_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t e = call(0x08869AB4u, arc, name);
         char nm[24] = {}; for (int i = 0; i < 23 && g_ram[(name + i) & 0x07FFFFFFu]; i++) nm[i] = static_cast<char>(g_ram[(name + i) & 0x07FFFFFFu]);
         if (!ok(e, 12)) { std::fprintf(stderr, "[EXBSTAGE] burst sub-stage %d (%s): not in the archive\n", kk, nm); continue; }
+        // 16 Dec (RP6: Feral Chaos' EX Burst by an extra, "nobody moved" in the battlefield: the victim stood at y 10 in the air, Feral Chaos at 0,0,0): for
+        // sub-stage 2 the loading screen also loads org97.id (FUN_08899570(data, size, 0), before its sub-stage loop: the battlefield's floor) and
+        // org97_route.bin (FUN_08AA7940(*0x08AAAD80, FUN_088908E0(), data, size), after it: the CPU's routes). Without them the fighters stood on the
+        // stage's own floor under the battlefield and the CPU had no way to walk. Loaded here too. PSPRECOMP_TAGTEAM_REGNUM_OLD=1: old (the scene only).
+        static const bool rd_old = std::getenv("PSPRECOMP_TAGTEAM_REGNUM_OLD") != nullptr;
+        auto load2 = [&](uint32_t nm_addr) { return rd_old || kk != 2 ? 0u : call(0x08869AB4u, arc, nm_addr); };   // (the names in the battle overlay: "org97.id", "org97_route.bin")
+        if (const uint32_t id = load2(0x08B183E8u); ok(id, 12)) { call(0x08899570u, rd(id + 4u), rd(id + 8u), 0u); std::fprintf(stderr, "[EXBSTAGE] burst sub-stage 2: org97.id loaded (%u B)\n", rd(id + 8u)); }
         if (kk == 2) call(0x0889991Cu, 0);
         call(0x088934E0u, rd(e + 4u), rd(e + 8u), static_cast<uint32_t>(kk));
         if (kk == 2) { call(0x0889350Cu, rd(e + 4u), rd(e + 8u)); call(0x0889991Cu, 0xFFFFFFFFu); }
+        if (const uint32_t rt = load2(0x08B183F4u); ok(rt, 12)) { const uint32_t ai = rd(0x08AAAD80u); call(0x08AA7940u, ai, call(0x088908E0u, 0u), rd(rt + 4u), rd(rt + 8u)); std::fprintf(stderr, "[EXBSTAGE] burst sub-stage 2: org97_route.bin loaded (%u B)\n", rd(rt + 8u)); }
         std::fprintf(stderr, "[EXBSTAGE] burst sub-stage %d (%s, %u B) loaded for the extras (the slot fighters' records asked for %d%d%d), scene %08X\n", kk, nm, rd(e + 8u),
             g_ram[(sp + 32u) & 0x07FFFFFFu], g_ram[(sp + 33u) & 0x07FFFFFFu], g_ram[(sp + 34u) & 0x07FFFFFFu], rd(slot + 116u));
     }
@@ -18776,17 +18784,9 @@ void bgstep_dbg_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t sp0 = static_cast<uint32_t>(ctx->r[29]); ctx->r[29] = static_cast<int32_t>(sp0 - 0x40u);
         call(0x0882FC20u, a + 304u, 0xFFFFFFFFu); const float f0 = ctx->f[0];
         uint32_t vr = 0; { const uint32_t t = rd(a + 1348u) + 320u; const int16_t adj = static_cast<int16_t>(rdh(t)); const uint32_t fnp = rd(t + 4u); (void)adj; (void)fnp;
-        // 16 Dec (RP6: Feral Chaos' EX Burst by an extra, "nobody moved" in the battlefield: the victim stood at y 10 in the air, Feral Chaos at 0,0,0): for
-        // sub-stage 2 the loading screen also loads org97.id (FUN_08899570(data, size, 0), before its sub-stage loop: the battlefield's floor) and
-        // org97_route.bin (FUN_08AA7940(*0x08AAAD80, FUN_088908E0(), data, size), after it: the CPU's routes). Without them the fighters stood on the
-        // stage's own floor under the battlefield and the CPU had no way to walk. Loaded here too. PSPRECOMP_TAGTEAM_REGNUM_OLD=1: old (the scene only).
-        static const bool rd_old = std::getenv("PSPRECOMP_TAGTEAM_REGNUM_OLD") != nullptr;
-        auto load2 = [&](uint32_t nm_addr) { return rd_old || kk != 2 ? 0u : call(0x08869AB4u, arc, nm_addr); };   // (the names in the battle overlay: "org97.id", "org97_route.bin")
-        if (const uint32_t id = load2(0x08B183E8u); ok(id, 12)) { call(0x08899570u, rd(id + 4u), rd(id + 8u), 0u); std::fprintf(stderr, "[EXBSTAGE] burst sub-stage 2: org97.id loaded (%u B)\n", rd(id + 8u)); }
             if (ok(t, 8) && fnp) { if (FuncPtr f = fn(fnp)) { ctx->r[4] = static_cast<int32_t>(a + static_cast<uint32_t>(static_cast<int32_t>(adj))); f(rdram, ctx); vr = static_cast<uint32_t>(ctx->r[2]); } else vr = 0xDEAD; } }
         ctx->r[29] = static_cast<int32_t>(sp0); ctx->r[4] = static_cast<int32_t>(entry);
         if (n++ < 60 || (n % 30) == 0) std::fprintf(stderr, "[EXBBG] t=%.2fs burster %s %08X: motion frame %.1f, +424 %.1f, diff %.1f (need < 120), class virtual +320 (fn %08X) -> %u\n", dissidia_battle_age() / 60.0f, role_of(a), a, static_cast<double>(f0), static_cast<double>(rdf(a + 424u)), static_cast<double>(f0 - rdf(a + 424u)), rd(rd(a + 1348u) + 324u), vr);
-        if (const uint32_t rt = load2(0x08B183F4u); ok(rt, 12)) { const uint32_t ai = rd(0x08AAAD80u); call(0x08AA7940u, ai, call(0x088908E0u, 0u), rd(rt + 4u), rd(rt + 8u)); std::fprintf(stderr, "[EXBSTAGE] burst sub-stage 2: org97_route.bin loaded (%u B)\n", rd(rt + 8u)); }
     }
     g_orig_bgstep(rdram, ctx);
 }
@@ -20344,6 +20344,9 @@ void build_list(uint32_t page) {
         if (!have && g_list.size() < kMax) g_list.push_back({own, 1 - pside, g_ram[own & 0x07FFFFFFu], true, -1}); }
     std::fprintf(stderr, "[OPPINFO] page %08X: %d fighter(s) to show (Square steps through them)\n", page, static_cast<int>(g_list.size()));
 }
+// 16 Dec: free nodes left in the text system's rings (cache objects +0xA7F0, line nodes +0xE2B8, glyph nodes +0xF2B0): the page's texts take them, freed texts
+// give them back only through the per-frame maintenance FUN_0887DBD4 (two passes: a freed text's counter goes 0, -1, freed)
+uint32_t text_ring_free(uint32_t off) { const uint32_t m = rd(0x089D6998u); uint32_t h = rd(m + off), n = 0; const uint32_t first = h; while (h && rd(h) && n < 30000) { h = rd(h + 4u); ++n; if (h == first) break; } return n; }
 void show(uint32_t page, const Entry& e) {
     FuncPtr rl = fn(0x08AF605Cu), td = fn(0x08AF6008u), su = fn(0x08AF5DBCu), go = fn(0x08AF62ECu);
     if (!td || !su || !go) return;
@@ -20353,6 +20356,11 @@ void show(uint32_t page, const Entry& e) {
     // the stats table (+0x2E0) only redraws a cell whose value changed (FUN_08B4CDD4 caches 6 rows x 0x14 at +0xD0); clear the cache so equal values are not left blank
     for (uint32_t r = 0; r < 6; ++r) for (uint32_t k = 0; k < 4; ++k) wr(page + 0x2E0u + 0xD0u + r * 0x14u + k * 4u, 0x80000000u);
     g_ctx->r[4] = static_cast<int32_t>(page); td(g_ram, g_ctx);
+    // 16 Dec (user, RP6: "after the first page, everything was blank"): the release above only marks the page's texts free; their cache objects, line and glyph
+    // nodes go back to the rings in the text maintenance of the next two frames, and the build runs on the very next tick: page 2 found the rings empty (94 / 254 / 119
+    // free left after page 1, 0 after page 2), its texts were not made, page 3 and on stayed blank. Run the maintenance now. PSPRECOMP_OPPINFO_REBUILD_OLD=1: old.
+    static const bool rebuild_old = std::getenv("PSPRECOMP_OPPINFO_REBUILD_OLD") != nullptr;
+    if (!rebuild_old) if (FuncPtr mt = fn(0x0887E4F4u)) for (int k = 0; k < 3; ++k) { mt(g_ram, g_ctx); *g_ctx = sv; }
     wr(page + 0xF38u, 0); wr(page + 0xF3Cu, 0);   // tab count / current tab (the build appends to them)
     const uint32_t sp = static_cast<uint32_t>(g_ctx->r[29]) - 0x40u;
     g_ctx->r[29] = static_cast<int32_t>(sp);
@@ -20384,9 +20392,6 @@ void hint() {
         ge_draw_set_game_layer_ttl(200); g_hl.publish(); return;
     }
     if (g_teams.empty()) { g_hl.clear(); return; }
-// 16 Dec: free nodes left in the text system's rings (cache objects +0xA7F0, line nodes +0xE2B8, glyph nodes +0xF2B0): the page's texts take them, freed texts
-// give them back only through the per-frame maintenance FUN_0887DBD4 (two passes: a freed text's counter goes 0, -1, freed)
-uint32_t text_ring_free(uint32_t off) { const uint32_t m = rd(0x089D6998u); uint32_t h = rd(m + off), n = 0; const uint32_t first = h; while (h && rd(h) && n < 30000) { h = rd(h + 4u); ++n; if (h == first) break; } return n; }
     g_hl.begin(std::max(2, psp_sddialog::output_scale()));
     auto rect = [&](float x0, float y0, float x1, float y1, LayerColor c) { g_hl.band(x0, y0, x1, y1, [&](float, float) { return c; }); };
     auto frame = [&](float x0, float y0, float x1, float y1, float t, LayerColor c) { rect(x0, y0, x1, y0 + t, c); rect(x0, y1 - t, x1, y1, c); rect(x0, y0, x0 + t, y1, c); rect(x1 - t, y0, x1, y1, c); };
@@ -20396,11 +20401,6 @@ uint32_t text_ring_free(uint32_t off) { const uint32_t m = rd(0x089D6998u); uint
     const float x0 = 8.f, y0 = 52.f, avail = (btn ? 22.f : 34.f);
     const float rowh = std::min(12.f, avail / float(std::max<size_t>(1, nt))), fh = rowh - 2.f;
     float y = y0;
-    // 16 Dec (user, RP6: "after the first page, everything was blank"): the release above only marks the page's texts free; their cache objects, line and glyph
-    // nodes go back to the rings in the text maintenance of the next two frames, and the build runs on the very next tick: page 2 found the rings empty (94 / 254 / 119
-    // free left after page 1, 0 after page 2), its texts were not made, page 3 and on stayed blank. Run the maintenance now. PSPRECOMP_OPPINFO_REBUILD_OLD=1: old.
-    static const bool rebuild_old = std::getenv("PSPRECOMP_OPPINFO_REBUILD_OLD") != nullptr;
-    if (!rebuild_old) if (FuncPtr mt = fn(0x0887E4F4u)) for (int k = 0; k < 3; ++k) { mt(g_ram, g_ctx); *g_ctx = sv; }
     for (size_t ti = 0; ti < nt; ti++) {
         const Team& T = g_teams[ti];
         const LayerColor plate = T.mine ? LayerColor{58, 118, 88, 0.92f} : LayerColor{150, 40, 52, 0.95f};
@@ -20456,6 +20456,9 @@ void oppinfo_hook(uint8_t* rdram, recomp_context* ctx) {
         return;   // the page builds on its next tick
     } }
     g_orig_oppinfo(rdram, ctx);
+    // 16 Dec: what the build made, once per build (tests: every page must leave the rings as full as page 1 did)
+    { bool& was = oppinfo::g_was; const bool built = rd(page + 0xF34u) == 2u; if (built && !was) { uint32_t objs = 0; for (uint32_t k = 0; k < 14; ++k) if (rd(page + 4u * k)) ++objs;
+        std::fprintf(stderr, "[OPPINFO] built: page %d objs %u tabs %u free cache %u line %u glyph %u\n", oppinfo::g_cur + 1, objs, rd(page + 0xF38u), oppinfo::text_ring_free(0xA7F0u), oppinfo::text_ring_free(0xE2B8u), oppinfo::text_ring_free(0xF2B0u)); } was = built; }
     hint();
 }
 }  // namespace
@@ -20496,9 +20499,6 @@ int g_overflow_hi = 0;   // the highest index seen (reset with the membership)
 int overflow_index() {
     if (!g_overflow_member.load()) { g_overflow_hi = 0; return -1; }
     uint8_t me[6]; psp_adhoc_local_mac(me); int k = 0;
-    // 16 Dec: what the build made, once per build (tests: every page must leave the rings as full as page 1 did)
-    { bool& was = oppinfo::g_was; const bool built = rd(page + 0xF34u) == 2u; if (built && !was) { uint32_t objs = 0; for (uint32_t k = 0; k < 14; ++k) if (rd(page + 4u * k)) ++objs;
-        std::fprintf(stderr, "[OPPINFO] built: page %d objs %u tabs %u free cache %u line %u glyph %u\n", oppinfo::g_cur + 1, objs, rd(page + 0xF38u), oppinfo::text_ring_free(0xA7F0u), oppinfo::text_ring_free(0xE2B8u), oppinfo::text_ring_free(0xF2B0u)); } was = built; }
     uint8_t d[16][48]; int lens[16] = {}; uint8_t macs[16][6] = {}; const int n = psp_adhoc_group_game_data(d, lens, 16, macs);
     for (int i = 0; i < n && i < 16; i++) if (lens[i] >= 4 && d[i][0] == 'T' && d[i][1] == 'T' && (d[i][3] & 2u) && std::memcmp(macs[i], me, 6) < 0) k++;
     if (k < g_overflow_hi) k = g_overflow_hi; g_overflow_hi = k;   // (never down: between the room and the battle group the other flags vanish for a moment)
