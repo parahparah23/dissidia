@@ -49,6 +49,7 @@ int dissidia_tagteam_local_regs(uint8_t out[5]);
 int dissidia_tagteam_group_size();
 bool dissidia_tagteam_is_host();
 int dissidia_tagteam_lobby_team_of(int seat); void dissidia_tagteam_lobby_team_step(int seat, int nseat, int dir);   // tagteam.cpp (15 Dec, own teams: six seats)
+uint8_t dissidia_tagteam_cpu_row_job(int k, const uint8_t cj[4]);   // tagteam.cpp (17 Dec): CPU row k's job byte (rows 5..: from the host's seed)
 bool dissidia_tagteam_ownteams_on();   // tagteam.cpp: 15 Dec (#232 phase 2) own teams on (PSPRECOMP_TAGTEAM_OWNTEAMS_OLD=1: off)
 bool dissidia_tagteam_lobby_is_ffa(); int dissidia_tagteam_ffa_seat(int* total); void dissidia_tagteam_lobby_flags_get(bool* go, bool* busy); void dissidia_tagteam_lobby_flags_set(bool go, bool busy);
 void dissidia_tagteam_room_host_set(bool on); int dissidia_tagteam_room_type(const uint8_t mac[6]); bool dissidia_tagteam_menu_mode_on();   // tagteam.cpp (online menus, 5 Dec)
@@ -2830,10 +2831,13 @@ int ffao_rows(FfaoRow* out, uint8_t L[10], int* humans) {
     const int T = std::clamp<int>(l[1], 2, ffa_seats_max()), c = l[2] ? std::min(12, std::max(0, T - h)) : 0;
     uint8_t cj[4]; if (dissidia_tagteam_lobby_editable()) std::memcpy(cj, g_ffao_cpu_job, 4); else dissidia_tagteam_get_cpu_jobs(cj);
     uint8_t pm[12], pt[12], px[3][12]; { int hc[24]; int k = 0; for (int i = 0; i < n && k < 20; i++) { if (out[i].main) hc[k++] = out[i].main; if (out[i].tag) hc[k++] = out[i].tag; for (int q = 0; q < 3; q++) if (out[i].x[q]) hc[k++] = out[i].x[q]; } dissidia_tagteam_cpu_plan_menu(hc, k, pm, pt, px, c); }   // (16 Dec: who the CPUs are)
-    for (int i = 0; i < c && n < ffa_seats_max(); i++) { FfaoRow& r = out[n++]; r = FfaoRow{}; r.kind = 1; r.job = cj[i & 3] & 15; r.job_tag = cj[i & 3] >> 4; if (i < 12) { r.main = pm[i]; r.tag = pt[i]; if (!partypanel_old_menu()) for (int q = 0; q < 3 && q + 3 <= dissidia_tagteam_lobby_fpp(); q++) { r.x[q] = px[q][i]; r.xj[q] = cj[i & 3] >> 4; } } }   // (16 Dec, FIGHTERS: the CPU row's picks 3.., planned like its tag-in; their job = the tag-in's)
+    for (int i = 0; i < c && n < ffa_seats_max(); i++) { FfaoRow& r = out[n++]; r = FfaoRow{}; r.kind = 1; const uint8_t rj = dissidia_tagteam_cpu_row_job(i, cj); r.job = rj & 15; r.job_tag = rj >> 4; if (i < 12) { r.main = pm[i]; r.tag = pt[i]; if (!partypanel_old_menu()) for (int q = 0; q < 3 && q + 3 <= dissidia_tagteam_lobby_fpp(); q++) { r.x[q] = px[q][i]; r.xj[q] = rj >> 4; } } }   // (17 Dec: rows 5.. their own jobs, dissidia_tagteam_cpu_row_job)   // (16 Dec, FIGHTERS: the CPU row's picks 3.., planned like its tag-in; their job = the tag-in's)
     if (dissidia_tagteam_cpuedit_on()) { const CpuEdits& E = dissidia_tagteam_cpuedit(); int ci = 0;   // (16 Dec, CPU edits: the jobs players gave the CPU fighters; their characters are in the line-up already)
         for (int i = 0; i < n; i++) if (out[i].kind == 1) { if (ci < 12) for (int q = 0; q < 5; q++) if (E.job[ci][q] & 16) { const int j = E.job[ci][q] & 15; if (q == 0) out[i].job = j; else if (q == 1) out[i].job_tag = j; else out[i].xj[q - 2] = j; } ci++; } }
     if (dissidia_tagteam_budget_on()) { const FfaoBud bd = ffao_bud(out, n); int ci = 0; for (int i = 0; i < n; i++) if (out[i].kind == 1) { const int cnt = ci < 12 ? bd.cpu[ci] : 1; if (cnt < 2) out[i].tag = 0; for (int q = 0; q < 3; q++) if (cnt < 3 + q) out[i].x[q] = 0; ci++; } }   // (the CPU row shows as many fighters as its team's budget leaves it)
+    if (static const bool lg = std::getenv("PSPRECOMP_TAGTEAM_LOG") != nullptr; lg) {   // 17 Dec (debug): the CPU fighters' jobs this screen shows, char:job (mp_cpu_jobs12 compares the battle's)
+        std::string o; for (int i = 0; i < n; i++) if (out[i].kind == 1) { char t[64]; std::snprintf(t, sizeof t, " %d:%d", out[i].main, out[i].job); o += t; if (out[i].tag) { std::snprintf(t, sizeof t, " %d:%d", out[i].tag, out[i].job_tag); o += t; } for (int q = 0; q < 3; q++) if (out[i].x[q]) { std::snprintf(t, sizeof t, " %d:%d", out[i].x[q], out[i].xj[q]); o += t; } o += " |"; }
+        static std::string last; if (o != last) { last = o; std::fprintf(stderr, "[CPUJOB] players screen CPU fighters' jobs (char:job, | = next row):%s\n", o.c_str()); } }
     if (dissidia_tagteam_budget_on()) { std::string cl; for (int i = 0; i < n; i++) if (out[i].kind == 1) { char t[16]; std::snprintf(t, sizeof t, "%s%d", cl.empty() ? "" : " ", 1 + (out[i].tag ? 1 : 0) + (out[i].x[0] ? 1 : 0) + (out[i].x[1] ? 1 : 0) + (out[i].x[2] ? 1 : 0)); cl += t; }
         static std::string lastc; if (cl != lastc) { lastc = cl; std::fprintf(stderr, "[FIGHTERS] CPU rows' fighters (team budget %d): %s\n", dissidia_tagteam_lobby_fpp(), cl.c_str()); } }
     { std::string ln; for (int i = 0; i < c && i < 12; i++) { char t[24]; std::snprintf(t, sizeof t, "%s%d/%d", i ? " " : "", pm[i], pt[i]); ln += t; if (!partypanel_old_menu()) for (int q = 0; q < 3 && q + 3 <= dissidia_tagteam_lobby_fpp(); q++) { std::snprintf(t, sizeof t, "/%d", px[q][i]); ln += t; } }   /* (FIGHTERS: main/tag-in/3rd/4th/5th) */ static std::string last; if (c > 0 && ln != last && pm[0]) { last = ln; std::fprintf(stderr, "[CPUPLAN] players screen CPU rows (main/tag-in): %s\n", ln.c_str()); } }
@@ -3016,13 +3020,13 @@ void pp_open(int row, int slot, const char* how) { g_pp.open = true; g_pp.row = 
 // bit 2): an older copy never reads channel 8 and its side queue would fill. With an older copy in the group (or PARTYPANEL_OLD) the table is off and empty.
 constexpr uint16_t kChCpuEdit = 8;
 enum { CE_SET = 1, CE_DEL = 2, CE_ADD = 3 };
-enum { CE_OK = 0, CE_NOTEAM, CE_FULL, CE_TAKEN, CE_BAD, CE_FIVE, CE_ADV, CE_OFF, CE_NOANSWER, CE_PRESET, CE_ROOM };
+enum { CE_OK = 0, CE_NOTEAM, CE_FULL, CE_TAKEN, CE_BAD, CE_FIVE, CE_ADV, CE_OFF, CE_NOANSWER, CE_PRESET, CE_ROOM, CE_NOCHAR };
 const char* ce_why(int r) {
     switch (r) {
     case CE_OK: return "done"; case CE_NOTEAM: return "That CPU is on another team"; case CE_FULL: return "Your team is full"; case CE_TAKEN: return "That fighter is taken";
     case CE_BAD: return "That cannot be changed now"; case CE_FIVE: return "Five seats are not offered: ask the host"; case CE_ADV: return "Advanced jobs come from combining basic jobs";
     case CE_OFF: return "CPU editing is off: a player has an older version"; case CE_NOANSWER: return "The host did not answer"; case CE_PRESET: return "Team 2 vs 2 / 3 vs 3 sets its CPUs itself";
-    case CE_ROOM: return "The players screen is full"; default: return "Refused"; }
+    case CE_ROOM: return "The players screen is full"; case CE_NOCHAR: return "No fighter is left for a Random pick"; default: return "Refused"; }
 }
 std::atomic<uint32_t> g_ffao_eat{0};   // buttons one of our panels used: hidden from the retail screen until released (menu_pad_inner)
 struct CeState { uint32_t seq = 0, rx_seq = 0; uint8_t rx_mac[6] = {}; bool rx_have = false; int64_t sent_t = 0; uint32_t sent_h = 0;
@@ -3069,6 +3073,15 @@ int ce_apply(const uint8_t* mac, int op, int k, int q, int ch, int job) {
         if (q == cnt && bud.used[rt] >= bud.m) return CE_FULL;   // (one more fighter for the CPU: its team must have a place left)
         if (ch > 0) { uint8_t ros[40]; const int rn = dissidia_tagteam_roster(ros); bool ok = false; for (int i = 0; i < rn; i++) if (ros[i] == ch) ok = true; if (!ok) return CE_BAD;
             for (int i = 0; i < n; i++) for (int s = 0; s < 5; s++) if (pp_slot_ch(rows[i], s) == ch && !(i == h + k && s == q)) return CE_TAKEN; }
+        // 17 Dec (user: "Adding a Random fighter to a CPU when no character is left for that slot shows nothing"): a Random add left the slot to the line-up, which has no
+        // character for a slot past its plan; the host draws a fighter nobody has now (the table carries it to every copy), none left = refused with the reason.
+        // PSPRECOMP_TAGTEAM_CPURAND_OLD=1: the line-up's (maybe nobody).
+        static const bool rand_old = std::getenv("PSPRECOMP_TAGTEAM_CPURAND_OLD") != nullptr;
+        if (q == cnt && ch == 0 && !rand_old) { uint8_t ros[40]; const int rn = dissidia_tagteam_roster(ros); std::vector<int> fr;
+            for (int i = 0; i < rn; i++) { bool tk = !ros[i]; for (int r2 = 0; r2 < n && !tk; r2++) for (int s2 = 0; s2 < 5; s2++) if (pp_slot_ch(rows[r2], s2) == ros[i]) tk = true; if (!tk) fr.push_back(ros[i]); }
+            if (fr.empty()) return CE_NOCHAR;
+            static uint32_t rs = static_cast<uint32_t>(steady_ms()) * 2654435761u; rs = rs * 1664525u + 1013904223u; ch = fr[(rs >> 8) % fr.size()];
+            std::fprintf(stderr, "[CPUEDIT] Random add on CPU row %d slot %d: the host drew %s (%d free)\n", k, q, dissidia_tagteam_char_name(ch).c_str(), static_cast<int>(fr.size())); }
         if (q == cnt) { ce_store(E, k, r); E.cap[k] = static_cast<uint8_t>(cnt + 1); }
         if (ch > 0) E.ch[k][q] = static_cast<uint8_t>(ch);
         if (job >= 0) E.job[k][q] = static_cast<uint8_t>(16 + job);

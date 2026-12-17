@@ -651,6 +651,11 @@ def ffa_flow(a, cs, S, out):
         ch2 = free_chars(mc)[0]; lg('B cpu set 1 0 %d 7' % ch2, evc(mc, 'cpu set 1 0 %d 7' % ch2)); time.sleep(2.0); m.shot(mc, out, 'cpuedit_B_rows_added')
         lg('A cpu del 0 2', evc(hc, 'cpu del 0 2')); time.sleep(1.5)
         lg('A party cpu 0', evc(hc, 'party cpu 0')); time.sleep(1.0); evc(hc, 'party slot 2'); time.sleep(1.0); m.shot(hc, out, 'cpuedit_A_panel_cpu0_plus'); evc(hc, 'party close'); time.sleep(0.6)
+        # 17 Dec (user: "Adding a Random fighter to a CPU when no character is left for that slot shows nothing"): a Random add (char 0) of the 3rd, the state, then removed again
+        lg('A cpu set 0 2 0 -1 (Random add)', evc(hc, 'cpu set 0 2 0 -1')); time.sleep(2.0)
+        ok_, st_ = evc(hc, 'state'); r0 = [r for r in json.loads(st_)['rows'] if r.get('kind') == 1][:1] if ok_ else []
+        lg('A CPU 0 after the Random add', json.dumps(r0)); m.shot(hc, out, 'cpuedit_A_rows_random_add')
+        lg('A cpu del 0 2 (again)', evc(hc, 'cpu del 0 2')); time.sleep(1.5)
         lg('B party open', evc(mc, 'party open')); time.sleep(1.0); mc.cmd('B %X 400' % m.BTN['circle']); time.sleep(2.5)
         lg('B state after the Circle', evc(mc, 'state')); m.shot(mc, out, 'cpuedit_B_after_circle')
     time.sleep(1.0); m.shot(A, out, 'g_A_players_host')
