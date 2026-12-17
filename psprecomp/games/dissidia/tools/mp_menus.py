@@ -12,7 +12,7 @@ import mp_test as m
 import mp_fast as f
 TAG_HOLD = {}   # copy side -> time its --tagmenu SELECT hold ends (post-cross leaves it alone till then)
 
-MODE_NAMES = {'team2': 'Team 2 vs 2', 'team3': 'Team 3 vs 3', 'tagduel': 'Tag Duel', 'ffa': 'Free-for-all', 'teams': 'Teams'}   # the Mode Select's row names ([ONLINEMS] sel N (name))
+MODE_NAMES = {'team2': 'Team 2 vs 2', 'team3': 'Team 3 vs 3', 'tagduel': 'Tag Duel', 'ffa': 'Free-for-all', 'teams': 'Custom'}   # the Mode Select's row names ([ONLINEMS] sel N (name))
 MODES = {'team2': 0, 'team3': 1, 'ffa': 2, 'teams': 3, 'tagduel': 99}   # row of the Mode Select since 9 Dec (kLobbyModes: Team 2 vs 2, Team 3 vs 3, Free-for-all; Duel and Tag Duel removed); the walk matches MODE_NAMES
 
 
