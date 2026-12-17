@@ -3569,7 +3569,7 @@ const NetPlayer* cpu_plan_host(const std::vector<NetPlayer>& pl) {
     if (!any && g_me.host) for (const NetPlayer& p : pl) if (p.local) return &p;
     return any;
 }
-struct CpuPlan { uint32_t gen = 0xFFFFFFFFu, seed = 0, ehash = 0; bool ok = false; uint8_t main[12] = {}, tag[12] = {}, ext[3][12] = {}; int crows = -1; } g_cpuplan;
+struct CpuPlan { uint32_t gen = 0xFFFFFFFFu, seed = 0, ehash = 0; bool ok = false, all = false; uint8_t main[12] = {}, tag[12] = {}, ext[3][12] = {}; int crows = -1; } g_cpuplan;
 // 16 Dec (FIGHTERS, party panel): the CPU edits. g_cpuedit: the menus' table (the host's own; a member's copy of the host's, tagteam_menu.cpp cpuedit_pump). g_cpuedit_bat: the battle's,
 // from the host's roster (tail 'C'; the host: what it packed), so every copy's battle uses the same table. Off (no table) with PARTYPANEL_OLD or an older copy in the group.
 CpuEdits g_cpuedit, g_cpuedit_bat; bool g_cpuedit_bat_on = false;
@@ -3591,6 +3591,7 @@ bool cpu_plan_battle(int k, bool tag, int* out) {
     const CpuEdits* ced = cpuedit_battle(); const uint32_t eh = ced ? cpuedit_hash(*ced) : 0u;
     if (g_cpuplan.gen != g_battle_gen || (host && cpu_plan_seed(hp0) != g_cpuplan.seed) || g_cpuplan.crows != crows || g_cpuplan.ehash != eh) {
         g_cpuplan = CpuPlan{}; g_cpuplan.gen = g_battle_gen; g_cpuplan.crows = crows; g_cpuplan.ehash = eh;
+        { static const bool mix_old = std::getenv("PSPRECOMP_TAGTEAM_CPUJOBMIX_OLD") != nullptr; g_cpuplan.all = mix_old || dissidia_tagteam_cpuedit_all(); }   // 17 Dec (final review): "every copy knows the CPU edits", read once when the battle's plan is made (a member's snapshot comes from the host's roster, which has no such bit), fixed for the battle: a copy of an older build (no bit) uses the old CPU jobs, so every copy does; =1: the live bit, rows 5.. only (the group split its jobs)
         if (host) {
             const NetPlayer& hp = hp0; g_cpuplan.seed = cpu_plan_seed(hp);
             std::fprintf(stderr, "[CPUPLAN] seed from %s %02x%02x: CPU jobs %02X %02X %02X %02X, seed byte %02X\n", hp.local ? "this copy" : "player", hp.mac[4], hp.mac[5], hp.cpu_job[0], hp.cpu_job[1], hp.cpu_job[2], hp.cpu_job[3], hp.cpu_seed);
@@ -3628,17 +3629,17 @@ bool cpujob_old() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_CPUJOB_
 // rows 5-12 get their own jobs from the host's line-up seed (the game's rand() drew it, every copy has it: cpu_plan_seed), main job low nibble, tag-in high, basic jobs
 // only (0-9), as the host's draw. Only when every copy in the group knows this (beacon byte 22 bit 2, as the CPU edits), else row k & 3's jobs as before.
 // PSPRECOMP_TAGTEAM_CPUJOB12_OLD=1: rows 5.. repeat rows 1-4's jobs.
-uint8_t cpu_row_job_from(int k, const uint8_t cj[4], uint32_t seed) {
+uint8_t cpu_row_job_from(int k, const uint8_t cj[4], uint32_t seed, bool all) {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_CPUJOB12_OLD") != nullptr;
-    if (k < 4 || old || cpujob_old() || !dissidia_tagteam_cpuedit_all()) return cj[k & 3];
+    if (k < 4 || old || cpujob_old() || !all) return cj[k & 3];
     uint32_t x = seed ^ (static_cast<uint32_t>(k) * 0x9E3779B9u); x = (x ^ (x >> 15)) * 0x2C1B3C6Du; x = (x ^ (x >> 12)) * 0x297A2D39u; x ^= x >> 15;
     return static_cast<uint8_t>((x % 10u) | (((x >> 8) % 10u) << 4));
 }
 int cpu_job_battle(int ch) {
-    int d = 0; if (cpujob_old() || ch <= 0 || !cpu_plan_battle(0, false, &d)) return -1;
+    int d = 0; if (cpujob_old() || ch <= 0 || !cpu_plan_battle(0, false, &d) || !g_cpuplan.all) return -1;   // (no bit on some copy: the old rule, as that copy)
     const CpuEdits* ed = cpuedit_battle(); uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj);
     for (int k = 0; k < std::clamp(g_cpuplan.crows, 0, 12); k++) { const uint8_t c[5] = {g_cpuplan.main[k], g_cpuplan.tag[k], g_cpuplan.ext[0][k], g_cpuplan.ext[1][k], g_cpuplan.ext[2][k]};
-        for (int q = 0; q < 5; q++) if (c[q] == ch) { const uint8_t rj = cpu_row_job_from(k, cj, g_cpuplan.seed); return (ed && (ed->job[k][q] & 16)) ? (ed->job[k][q] & 15) : q == 0 ? (rj & 15) : (rj >> 4); } }
+        for (int q = 0; q < 5; q++) if (c[q] == ch) { const uint8_t rj = cpu_row_job_from(k, cj, g_cpuplan.seed, g_cpuplan.all); return (ed && (ed->job[k][q] & 16)) ? (ed->job[k][q] & 15) : q == 0 ? (rj & 15) : (rj >> 4); } }
     return -1;
 }
 // The menu's line-up: the host's seed (its own or its beacon), the humans' picks of the players screen.
@@ -3657,7 +3658,7 @@ uint8_t cpu_row_job_menu_impl(int k, const uint8_t cj[4]) {
     if (k < 4) return cj[k & 3];
     std::vector<NetPlayer> v = group_players(); const NetPlayer* host = cpu_plan_host(v); if (!host) return cj[k & 3];
     NetPlayer hp = *host; if (hp.local) { std::memcpy(hp.cpu_job, g_me.cpu_job, 4); hp.cpu_seed = g_me.cpu_seed; }
-    return cpu_row_job_from(k, cj, cpu_plan_seed(hp));
+    return cpu_row_job_from(k, cj, cpu_plan_seed(hp), dissidia_tagteam_cpuedit_all());
 }
 void set_cpu_seed_impl(uint8_t s) { if (g_me.cpu_seed != s) { g_me.cpu_seed = s; mp_sync_mode(); } }
 // A character for an empty place: the same on every machine (seeded by the host's roster), not one already on the stage or filled before.
