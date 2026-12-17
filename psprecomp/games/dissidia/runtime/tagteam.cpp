@@ -2149,6 +2149,15 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     g_owned.clear(); g_own_ctx = 0;
     leftover_unload_fwd();
     g_ram = rdram; test_adj_patch_fwd();
+    // 16 Dec (jobs; user: "jobs other than thief dont actually work"): the offline Free-for-all's chosen jobs were written into the team records AFTER this setup, so the two fighters retail makes
+    // here (the slot fighters: P1 and P2's mains) were initialised with the record's old jobs (their ability block had no job effect); only extras / tag-ins (built later) had them. The
+    // jobs go into the records before the setup. PSPRECOMP_TAGTEAM_JOBSLOT_OLD=1: the old order.
+    if (ffa_now() && !comms_battle() && ffa_sp_jobs_on() && !std::getenv("PSPRECOMP_TAGTEAM_JOBSLOT_OLD")) {
+        for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd;
+            for (int k = 0; k < 5; k++) { const uint8_t id = g_ram[(at + uint32_t(k)) & 0x07FFFFFFu]; if (id < 1 || id > 63) continue;
+                const int j = ffa_sp_job_by_cfg(id, true, static_cast<int>(sd), k); if (j < 0 || j > 15) continue;
+                gw_b(g_ram, (at + 5u + uint32_t(k)) & 0x07FFFFFFu) = static_cast<uint8_t>(j); if (g_log) std::fprintf(stderr, "[JOBSLOT] before the setup: team record %u member %d (char %d): job %d\n", sd, k, id, j); } }
+    }
     g_orig_setup(rdram, ctx);
     if (g_log) files_state_dump("battle setup done");
     pool_gen_log("setup");
@@ -2242,6 +2251,12 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_log && std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP")) { constexpr uint32_t kSC = 0x08BAFC90u, kSS = 0x778u; for (uint32_t i = 0; i < 48; i++) { const uint32_t r = kSC + i * kSS; if (!g_ram[r & 0x07FFFFFFu]) continue; std::string t; const uint32_t nb = std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP")[0] == '2' ? 0x778u : 0x40u; for (uint32_t o = 0; o < nb; o++) { char b[4]; std::snprintf(b, sizeof b, "%02X", g_ram[(r + o) & 0x07FFFFFFu]); t += b; if (o % 8 == 7) t += ' '; } std::fprintf(stderr, "[SAVEDUMP] record %u: %s\n", i, t.c_str()); } }
     if (g_log) {   // 6 Dec (online FFA jobs): the jobs of both team records (bytes 5.. after the ids)
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; std::string t; for (int k = 0; k < 5; k++) t += " " + std::to_string(g_ram[(at + 5u + uint32_t(k)) & 0x07FFFFFFu]); std::fprintf(stderr, "[JOBS] team record %u: jobs%s (ids %d %d %d)\n", sd, t.c_str(), g_ram[at & 0x07FFFFFFu], g_ram[(at + 1u) & 0x07FFFFFFu], g_ram[(at + 2u) & 0x07FFFFFFu]); }
+    }
+    // 16 Dec (jobs; user: "jobs other than thief dont actually work"): the Ninja's "assist gauge filled" is not applied by retail's init (job_status_bonus does it for the extras and rebuilds), so a Ninja
+    // SLOT fighter (retail's two, made by the setup above) started with an empty assist gauge. Records are the same on every machine. PSPRECOMP_TAGTEAM_JOBSLOT_OLD=1: not applied.
+    if (!std::getenv("PSPRECOMP_TAGTEAM_JOBSLOT_OLD") && !std::getenv("PSPRECOMP_TAGTEAM_JOBFX_OLD")) for (uint32_t sd = 0; sd < 2; sd++) {
+        const uint32_t A = sd ? a1 : a0, R = 0x09AFDFCEu + 0x38u * sd; const uint8_t idx = g_ram[R & 0x07FFFFFFu];
+        if (idx < 5 && g_ram[(R + 0xCu + idx) & 0x07FFFFFFu] == 14 && ok(A, 0x12D0)) { g_job_fill = true; job_status_bonus(A); }
     }
     if (g_log) {   // 4 Dec (ffa-2v2-state): what the battle block holds when the setup runs (side records' charId / level / model / look, the team structs' ids), and the Free-for-all state
         const auto rb = [&](uint32_t a) { return static_cast<int>(g_ram[a & 0x07FFFFFFu]); };
@@ -8800,6 +8815,19 @@ bool seat_jobs(int seat, uint8_t& mj, uint8_t& tj, int* humans = nullptr) {   //
     std::vector<NetPlayer> tmp; const std::vector<const NetPlayer*> ps = players_sorted(snap_or_live(tmp)); const int hum = static_cast<int>(ps.size()); mj = tj = 0;
     if (humans) *humans = comms_battle() ? hum : 1; return seat >= 0;
 }
+// 16 Dec (jobs; debug log, PSPRECOMP_TAGTEAM_JOBLOG=1): [JOBHIT] which base effects of the fighter's job (job table 0x089D771C, 18 bytes a row, effect id at +2) his ability block has set
+void job_hits(uint32_t A, int job) {
+    if (!g_log || !std::getenv("PSPRECOMP_TAGTEAM_JOBLOG") || job < 0 || job > 15) return;
+    const uint32_t tb = rd(0x089D771Cu); if (!ok(tb, 0x12u * 16u)) return; const uint32_t hnd = call(0x08835778u, A); if (!hnd) return;
+    const int eid = static_cast<int16_t>(rdh(tb + 0x12u * static_cast<uint32_t>(job) + 2u)); std::string e; char c[48];
+    if (eid >= 0) { const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u); const uint32_t pk = sp0 - 0xC0u; for (uint32_t o = 0; o < 0x34u; o += 4) wr(pk + o, 0u); call(0x088C005Cu, pk, static_cast<uint32_t>(eid));
+        const int nc = static_cast<int>(rd(pk + 0x30u));
+        for (int k = 0; k < nc && k < 4; k++) { const int bid = static_cast<int16_t>(rdh(pk + 12u * k)); const uint32_t hit = bid >= 0 ? call(0x088BF4CCu, hnd, static_cast<uint32_t>(bid)) : 0u; std::snprintf(c, sizeof c, " %d%s", bid, hit ? "*" : "-"); e += c; }
+        g_ctx->r[29] = static_cast<int32_t>(sp0); }
+    std::string all; static const int ids[] = {107, 108, 135, 288, 66, 88, 89, 90, 144, 239, 130, 131, 232, 233, 1, 10, 136};
+    for (int id : ids) if (call(0x088BF4CCu, hnd, static_cast<uint32_t>(id))) { std::snprintf(c, sizeof c, " %d", id); all += c; }
+    std::fprintf(stderr, "[JOBHIT] actor %08X char %d job %d effect %d base effects:%s | all set:%s\n", A, actor_char(A), job, eid, e.c_str(), all.c_str());
+}
 void jobfx_probe(const std::vector<uint32_t>& acts, float age) {   // debug (log): what a job does to the fighter who has it (status +0x18 EX gauge, +0x1C assist gauge, HP) one second after the body is first seen
     static std::map<uint32_t, float> first; static std::set<uint32_t> done; static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; first.clear(); done.clear(); }
     for (uint32_t A : acts) {
@@ -8809,7 +8837,7 @@ void jobfx_probe(const std::vector<uint32_t>& acts, float age) {   // debug (log
         const int seat = ffa_jseat_actor(A); int mj = job_of_char(c);
         if (mj > 15 && comms_battle()) { std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); if (seat >= hq) { uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); mj = cj[std::max(0, std::min(3, seat - hq))] & 15; g_char_job[c] = static_cast<uint8_t>(mj); } }   // (a CPU team's main: the host's random job)
         const uint32_t st = rd(A + 0x52Cu); float ex = -1.f, as = -1.f; if (ok(st, 0x40)) { uint32_t a = rd(st + 0x18u), b = rd(st + 0x1Cu); std::memcpy(&ex, &a, 4); std::memcpy(&as, &b, 4); }
-        float ex2 = ex, as2 = as;
+        float ex2 = ex, as2 = as; job_hits(A, mj);
         if (ok(st, 0x40) && mj < 16 && std::getenv("PSPRECOMP_TAGTEAM_JOBFX_OLD") && !std::getenv("PSPRECOMP_TAGTEAM_JOBFX_OFF") && std::isfinite(ex) && std::isfinite(as)) {   // 7 Dec: the job's own start bonus for the fighter who has it (spawn or tag-in, human or CPU): the gauge ones (the retail records here do not apply them: the probe saw EX / assist 0 on a Thief)
             if (mj == 3) { ex2 = std::min(10000.f, ex + 5000.f); as2 = std::min(10000.f, as + 5000.f); }   // Thief: initial EX & assist gauge +50%
             if (mj == 14) as2 = 10000.f;   // Ninja: assist gauge filled (the slow drain is not done)
