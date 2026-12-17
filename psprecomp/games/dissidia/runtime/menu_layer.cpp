@@ -516,8 +516,23 @@ void MenuLayer::publish_baked(const std::vector<uint32_t>& img, int w, int h) {
     ge_draw_set_game_layer(img.data(), w, h);
 }
 
+// 17 Dec (device test: "hud still flickering, really bad on desktop"; not seen in a log yet): with PSPRECOMP_TAGTEAM_LOG=1 every publish is watched. [HUDGAP]: the
+// battle HUD went more than 120 ms without a publish (the layer's TTL is 150 ms); [LAYERFLIP]: two layers took turns on the one game layer within 50 ms (the last
+// publish wins a frame, so turns show as flicker), counted per second. Logging only.
+static void publish_watch(const char* tag) {
+    static const bool on = std::getenv("PSPRECOMP_TAGTEAM_LOG") != nullptr; if (!on) return;
+    using clk = std::chrono::steady_clock; static clk::time_point last_any, last_battle, win0; static std::string last_tag; static int flips = 0; static std::string pair;
+    const auto now = clk::now(); const std::string t = tag ? tag : "-";
+    if (t == "battle") { if (last_battle.time_since_epoch().count() && now - last_battle > std::chrono::milliseconds(120) && now - last_battle < std::chrono::seconds(3))
+            std::fprintf(stderr, "[HUDGAP] the battle HUD was not published for %.0f ms (last layer: %s)\n", std::chrono::duration<double, std::milli>(now - last_battle).count(), last_tag.c_str());
+        last_battle = now; }
+    if (!last_tag.empty() && t != last_tag && now - last_any < std::chrono::milliseconds(50)) { flips++; pair = last_tag + "/" + t; }
+    if (now - win0 > std::chrono::seconds(1)) { if (flips >= 3) std::fprintf(stderr, "[LAYERFLIP] %d layer turns in the last second (%s)\n", flips, pair.c_str()); flips = 0; win0 = now; }
+    last_tag = t; last_any = now;
+}
 void MenuLayer::publish() {
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
+    publish_watch(tag_);
     if (gpu_) { spr_publish(); return; }
     run_late();
     if (!cache_on_) {   // not cached (raw / opted out): rasterised and handed over

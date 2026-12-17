@@ -12,8 +12,8 @@ import mp_test as m
 import mp_fast as f
 TAG_HOLD = {}   # copy side -> time its --tagmenu SELECT hold ends (post-cross leaves it alone till then)
 
-MODE_NAMES = {'team2': 'Team 2 vs 2', 'team3': 'Team 3 vs 3', 'tagduel': 'Tag Duel', 'ffa': 'Free-for-all', 'teams': 'Custom'}   # the Mode Select's row names ([ONLINEMS] sel N (name))
-MODES = {'team2': 0, 'team3': 1, 'ffa': 2, 'teams': 3, 'tagduel': 99}   # row of the Mode Select since 9 Dec (kLobbyModes: Team 2 vs 2, Team 3 vs 3, Free-for-all; Duel and Tag Duel removed); the walk matches MODE_NAMES
+MODE_NAMES = {'team1': 'Team 1 vs 1', 'team2': 'Team 2 vs 2', 'team3': 'Team 3 vs 3', 'tagduel': 'Tag Duel', 'ffa': 'Free-for-all', 'teams': 'Custom'}   # the Mode Select's row names ([ONLINEMS] sel N (name))
+MODES = {'team1': 0, 'team2': 1, 'team3': 2, 'ffa': 3, 'teams': 4, 'tagduel': 99}   # row of the Mode Select since 9 Dec (kLobbyModes: Team 2 vs 2, Team 3 vs 3, Free-for-all; Duel and Tag Duel removed); the walk matches MODE_NAMES
 
 
 def main(argv):
@@ -55,6 +55,7 @@ def main(argv):
     ap.add_argument('--tag-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the TAG-IN (given: no Down Down first; default: Down Down + the copy index)')
     ap.add_argument('--pick-order', default='', help='free-for-all: comma list of copy indexes, the order the copies pick in (2,0,1: C first; default 0,1,2..)')
     ap.add_argument('--tag-copies', default='', help='free-for-all, with --tag: comma list of the copy indexes that pick a tag-in (default: every copy; 14 Dec #231: "1,2" = the host has none, a gap below the party mate\'s planned tag-in row)')
+    ap.add_argument('--tag-ev', action='store_true', help='with --tag: open the TAG-IN Player Select over the event socket (G tt.pick tag), no field walk (17 Dec: the walk misses the field with FIGHTERS 3+)')
     ap.add_argument('--extra-ev', action='store_true', help='with --extra: claim picks 3.. by char id over the event socket (event xpick, the next free char), no picker walk (16 Dec: with a high FIGHTERS limit most fighters are taken)')
     ap.add_argument('--same-extra', action='store_true', help='with --extra: every copy picks the SAME extra fighters, all copies at once (16 Dec: the pick race of picks 3-5)')
     ap.add_argument('--concurrent', action='store_true', help='free-for-all: every copy picks at the same time (the race of two players of one party column on the next free row)')
@@ -67,6 +68,7 @@ def main(argv):
     ap.add_argument('--idle-peers', type=int, default=0, help='extra copies that only sit in the relay room (an idle stranger on the public relay: they beacon but never join a room); MP_NETMODE=internet runs')
     ap.add_argument('--oppinfo', type=int, default=0, help='free-for-all: on the Opponent Info page press Square this many times on every copy (screenshot after each)')
     ap.add_argument('--rematch', type=int, default=0, help='free-for-all: after the first battle starts, this many more matches (fight to the end, Cross through the result, READY / DONE / lobby again); the fight must end by itself: --cpus 1 and --env PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10')
+    ap.add_argument('--job-shot', action='store_true', help='players screen (17 Dec): copy A opens his job drawer, shots j_A_jobdrawer / j_A_jobdrawer_mime')
     ap.add_argument('--nav-probe', action='store_true', help='free-for-all (16 Dec): after the picks the host walks MAIN / JOB / TAG-IN with Left / Right on his own row, then Right / Left between ADD CPU TEAM and DONE (tagteam_test mp_ffa_nav)')
     ap.add_argument('--lobby-moves', type=int, default=0, help='Teams mode (16 Dec): in the first Battle Lobby the host moves the cursor down this many rows and back up, 0.7 s apart (tagteam_test mp_menu_gpu)')
     ap.add_argument('--lobby-idle', type=float, default=0, help='Teams mode (16 Dec): the host sits this many seconds in the first Battle Lobby, nothing pressed, between two tt.state markers (tagteam_test mp_menu_late)')
@@ -157,7 +159,7 @@ def main(argv):
                 except RuntimeError as ex:
                     f.log('no Mode Select: %s' % ex)
         time.sleep(1.5); m.shot(A, out, '4_A_room')
-        preset = a.mode in ('team2', 'team3') and 'PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD' not in a.env and 'PSPRECOMP_TAGTEAM_OWNTEAMS_OLD' not in a.env   # 16 Dec: online 2v2 / 3v3 are the Teams mode with a preset
+        preset = a.mode in ('team1', 'team2', 'team3') and 'PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD' not in a.env and 'PSPRECOMP_TAGTEAM_OWNTEAMS_OLD' not in a.env   # 16 Dec: online 2v2 / 3v3 are the Teams mode with a preset
         if (a.mode in ('ffa', 'teams') or preset) and a.battle and not a.old_party:   # the free-for-all flow (docs "Online menu flow"): no Party Select presses, the players screen
             return ffa_flow(a, cs, S, out)
         S.press(B, 'down', 'down', 'cross')
@@ -350,7 +352,7 @@ def ffa_flow(a, cs, S, out):
             S.press(A, 'right', gap=0.8)
         S.wait(lambda: f.count(A, re.escape(want)) > 0, 10, 'the lobby ' + want)
         time.sleep(1.0); m.shot(A, out, 'h2_A_battle_lobby_on_stage')
-    if a.mode in ('teams', 'team2', 'team3'):   # 16 Dec (LOBBYFIRST): the host's Battle Lobby opens first in the Teams mode; SELECT closes it (back to his players screen)
+    if a.mode in ('teams', 'team1', 'team2', 'team3'):   # 16 Dec (LOBBYFIRST): the host's Battle Lobby opens first in the Teams mode; SELECT closes it (back to his players screen)
         time.sleep(1.5)
         if f.has(A, r'Teams: the Battle Lobby first'):
             m.shot(A, out, 'e2_A_lobby_first')
@@ -388,13 +390,13 @@ def ffa_flow(a, cs, S, out):
         ri = int(a.tag_rights.split(',')[i]) if a.tag_rights else 0 if a.same_tag else i
         for attempt in range(5):
             n0 = own(c)
-            if a.party_test:   # (16 Dec, party panel: the TAG-IN pick is the panel's slot 2; the event opens the panel and presses Cross on it)
+            if a.party_test or a.tag_ev:   # (16 Dec, party panel: the TAG-IN pick is the panel's slot 2; the event opens the panel and presses Cross on it)
                 import socket
                 with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so: so.sendall(b'G tt.pick tag\n'); so.makefile('rb').readline()
                 time.sleep((2.5 + 2 * attempt) * m.SCALE)
             else:
                 fixcur(c)
-                S.press(c, 'left', 'left', 'left', 'left', 'left', 'right', 'right', *(['right'] if a.mode in ('teams', 'team2', 'team3') else []), gap=0.3)   # the TAG-IN field of his own row (MAIN, JOB, TAG-IN; Teams mode: TEAM first)
+                S.press(c, 'left', 'left', 'left', 'left', 'left', 'right', 'right', *(['right'] if a.mode in ('teams', 'team1', 'team2', 'team3') else []), gap=0.3)   # the TAG-IN field of his own row (MAIN, JOB, TAG-IN; Teams mode: TEAM first)
                 S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
             S.press(c, *((['down', 'down'] if not a.tag_rights else []) + ['right'] * ri), gap=0.4) if (ri or not a.tag_rights) else None
             S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
@@ -531,6 +533,13 @@ def ffa_flow(a, cs, S, out):
         r = re.findall(r'ffao cursor row id (-?\d+)', c.text()); return int(r[-1]) if r else None
     if a.ps_idle:
         ev(A, 'state'); time.sleep(a.ps_idle); ev(A, 'state'); f.log('players screen idle done')
+    if a.job_shot:   # 17 Dec: copy A opens his MAIN's job drawer on the players screen, shots of it (j_A_jobdrawer*), Down x9 to Mime, shot, Circle
+        for _ in range(8):
+            if cursor(A) == 0: break
+            S.press(A, 'up', gap=0.4)
+        S.press(A, 'left', 'left', 'left', 'left', 'left', 'right', gap=0.3); S.press(A, 'cross', gap=1.5)
+        m.shot(A, out, 'j_A_jobdrawer'); S.press(A, *(['down'] * 9), gap=0.25); time.sleep(1.0); m.shot(A, out, 'j_A_jobdrawer_mime')
+        S.press(A, 'circle', gap=1.0); f.log('job drawer shots done')
     if a.nav_probe:   # (the game logs `ffao field N` / `ffao cursor row id N` on every change; tagteam_test reads them after the NAVPROBE markers)
         ev(A, 'state')   # (marker: [EVENT] tt.state in run_A.log)
         for _ in range(8):
@@ -545,6 +554,16 @@ def ffa_flow(a, cs, S, out):
         for _ in range(8):
             if cursor(A) == 0: break
             S.press(A, 'up', gap=0.4)
+        if len(cs) > 1 and 'PSPRECOMP_TAGTEAM_TEST_FPP' in a.env:   # 17 Dec: a member's ADD CPU (row id 103, the host's FIGHTERS above 2) -> Right -> READY (102) -> Left
+            B = cs[1]
+            for _ in range(16):
+                if cursor(B) == 103: break
+                S.press(B, 'down', gap=0.4)
+            f.log('member nav: at row id %s' % cursor(B))
+            S.press(B, 'right', gap=0.6); f.log('member nav: after Right %s' % cursor(B)); S.press(B, 'left', gap=0.6); f.log('member nav: after Left %s' % cursor(B))
+            for _ in range(8):
+                if cursor(B) == 0: break
+                S.press(B, 'up', gap=0.4)
         f.log('nav probe done')
     def goto(c, want):
         for _ in range(16):   # (16 Dec: up to 12 seats in the Teams mode)
@@ -715,7 +734,8 @@ def ffa_flow(a, cs, S, out):
                 t0 = time.time()
                 while time.time() - t0 < float(secs) * m.SCALE: time.sleep(0.2)
                 TAG_HOLD[c.side] = time.time() + ms / 1000.0 + 0.3   # (17 Dec: a post-cross Cross sent mid-hold replaced this press: SELECT + face cut short)
-                try: c.cmd('B %X %d' % (0x1 | faces[face], ms)); f.log('tag-in menu: copy %s SELECT+%s for %d ms' % (c.side, face, ms))
+                mask = int(face, 16) if face.startswith('0x') else 0x1 | faces[face]   # (17 Dec: "0x100" = that button mask alone, no SELECT: L switches the lock before a tag-in)
+                try: c.cmd('B %X %d' % (mask, ms)); f.log('tag-in menu: copy %s buttons %X (%s) for %d ms' % (c.side, mask, face, ms))
                 except OSError: pass
                 if ms >= 1000: time.sleep(ms / 2000.0); m.shot(c, out, 'tagmenu_%s_%s' % (c.side, face))   # (a long hold: the strip, shot in the middle)
             for spec in a.tagmenu.split(';'):
