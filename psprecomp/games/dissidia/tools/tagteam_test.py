@@ -2052,7 +2052,8 @@ def check_mp_teams12(a, out):
         v.check(any(re.search(r'\[FFARES\] result rows 1-6 of \d+ shown \(page 1 of 2\)', l) for l in lines), 'copy %s: the result screen pages its rows (page 1 of 2)' % side)
         if side == 'A': v.check(any(re.search(r'players screen: rows ([7-9]|1[01])-12 of 12 shown', l) for l in lines), 'copy A (host): the players screen scrolled to the last rows (7-12; roster B fits five or six, by the team ribbons)')
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
-        v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
+        ds = sum(1 for l in lines if l.startswith('[NETSYNC] DESYNC'))   # (17 Dec: the count restarts each battle; a first-battle split a resync patched passed)
+        v.check(bool(mm) and mm[-1] == 0 and ds == 0, 'copy %s: NETSYNC desyncs %d in every battle (mismatched %s)' % (side, ds, mm[-1] if mm else 'no count'))
     return v.ok, v.lines
 
 
