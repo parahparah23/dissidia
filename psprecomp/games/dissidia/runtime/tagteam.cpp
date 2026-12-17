@@ -4087,6 +4087,11 @@ bool exb_in(uint32_t a) { const uint32_t c = rd(0x08A405E0u); return a && ok(c, 
 bool exb_running() { const uint32_t c = rd(0x08A405E0u); return ok(c, 0x300) && exb_on(c) && !std::getenv("PSPRECOMP_TAGTEAM_NOEXBDEFER"); }
 // Every tag-in (call-in, slot call-in, KO swap, pad swap, rebuild, entrance start) waits while an EX Burst runs AND while one is about to: a fighter
 // in the EX Burst chance (flag +0x5B2 bit 0x10, slow motion) or entering EX Mode / the burst (EX controller +0x784 owner == fighter, state at +4 = 1, 5, 7).
+    // 16 Dec (RP6: "Feral Chaos' EX Burst is cut short", ~3.3 s of battlefield): the burster leaves its burst scripts as soon as the fight in the battlefield
+    // begins (8502 -> normal moves), so the burst counted as over there and the battlefield was reset. Retail keeps it while Feral Chaos' time-limit object
+    // (*0x08A50568, FUN_08A4FD94 / FUN_08A50060: +0 = 1 on, +4 burster, +48 = 20 s in ticks) is on; Nexus Ultimus (a burst of its own) ends it. PSPRECOMP_TAGTEAM_REGNUM_OLD=1: old.
+    static const bool rd_old = std::getenv("PSPRECOMP_TAGTEAM_REGNUM_OLD") != nullptr;
+    if (!rd_old) { const uint32_t F = rd(0x08A50568u); static const float kFieldMax = 3600.f; return ok(F, 0x60) && rd(F) == 1u && rd(F + 4u) == a && age - t0 <= kFieldMax; }   // (60 s: nothing is held for ever)
 // The controller's running word (+0x278) only turns on at the burst's start, ~0.5 s after the chance is taken (desktop 21 Nov: Kuja's call-in began
 // in that gap and his entrance played under the burst). All of it is battle memory, the same on every machine (online lock-step). The "about to"
 // part is dropped after kExbBusyMax ticks of battle time so nothing is held forever; a running burst is held as before.
@@ -6042,7 +6047,8 @@ void exb_debug_start() {
             if (n >= 2) { std::strncpy(sp.who, who, 3); std::strncpy(sp.foe, n >= 3 ? foe : "", 3); specs.push_back(sp); }
             i = j + 1; } }
     const uint32_t c = rd(0x08A405E0u);
-    if (!ok(c, 0x300) || exb_on(c)) return;
+    static float last_on = -1e9f; if (ok(c, 0x300) && exb_on(c)) last_on = dissidia_battle_age();   // (a second burst waits 1 s past the last one's end: its end restore runs first)
+    if (!ok(c, 0x300) || exb_on(c) || dissidia_battle_age() - last_on < 60.f) return;
     for (auto& sp : specs) {
         if (sp.done || dissidia_battle_age() / 60.0f < sp.at) continue;
         sp.done = true;
@@ -15485,6 +15491,7 @@ void xkocam_step() {
     if (g_xko.t0 < 0.f) return;
     if (g_xko.gen != g_battle_gen) { g_xko = XKo(); return; }
     const float age = dissidia_battle_age() - g_xko.t0; const uint32_t sm = rd(0x08A62280u);
+            { const uint32_t F = rd(0x08A50568u); if (ok(F, 0x60)) std::fprintf(stderr, " | Feral field %u burster %08X victim %08X timer %.1f", rd(F), rd(F + 4u), rd(F + 8u), rdf(F + 48u)); }   // (Regnum Dei's time limit object, FUN_08A4FD94 / FUN_08A50060)
     if (!ok(sm, 0x40)) return;
     const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
     if (g_xko.stage == 1 && age >= 140.f) { g_xko.stage = 2; g_ctx->f[12] = 0.20f; call(0x08A62020u, sm, 0u); }
@@ -18769,9 +18776,17 @@ void bgstep_dbg_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t sp0 = static_cast<uint32_t>(ctx->r[29]); ctx->r[29] = static_cast<int32_t>(sp0 - 0x40u);
         call(0x0882FC20u, a + 304u, 0xFFFFFFFFu); const float f0 = ctx->f[0];
         uint32_t vr = 0; { const uint32_t t = rd(a + 1348u) + 320u; const int16_t adj = static_cast<int16_t>(rdh(t)); const uint32_t fnp = rd(t + 4u); (void)adj; (void)fnp;
+        // 16 Dec (RP6: Feral Chaos' EX Burst by an extra, "nobody moved" in the battlefield: the victim stood at y 10 in the air, Feral Chaos at 0,0,0): for
+        // sub-stage 2 the loading screen also loads org97.id (FUN_08899570(data, size, 0), before its sub-stage loop: the battlefield's floor) and
+        // org97_route.bin (FUN_08AA7940(*0x08AAAD80, FUN_088908E0(), data, size), after it: the CPU's routes). Without them the fighters stood on the
+        // stage's own floor under the battlefield and the CPU had no way to walk. Loaded here too. PSPRECOMP_TAGTEAM_REGNUM_OLD=1: old (the scene only).
+        static const bool rd_old = std::getenv("PSPRECOMP_TAGTEAM_REGNUM_OLD") != nullptr;
+        auto load2 = [&](uint32_t nm_addr) { return rd_old || kk != 2 ? 0u : call(0x08869AB4u, arc, nm_addr); };   // (the names in the battle overlay: "org97.id", "org97_route.bin")
+        if (const uint32_t id = load2(0x08B183E8u); ok(id, 12)) { call(0x08899570u, rd(id + 4u), rd(id + 8u), 0u); std::fprintf(stderr, "[EXBSTAGE] burst sub-stage 2: org97.id loaded (%u B)\n", rd(id + 8u)); }
             if (ok(t, 8) && fnp) { if (FuncPtr f = fn(fnp)) { ctx->r[4] = static_cast<int32_t>(a + static_cast<uint32_t>(static_cast<int32_t>(adj))); f(rdram, ctx); vr = static_cast<uint32_t>(ctx->r[2]); } else vr = 0xDEAD; } }
         ctx->r[29] = static_cast<int32_t>(sp0); ctx->r[4] = static_cast<int32_t>(entry);
         if (n++ < 60 || (n % 30) == 0) std::fprintf(stderr, "[EXBBG] t=%.2fs burster %s %08X: motion frame %.1f, +424 %.1f, diff %.1f (need < 120), class virtual +320 (fn %08X) -> %u\n", dissidia_battle_age() / 60.0f, role_of(a), a, static_cast<double>(f0), static_cast<double>(rdf(a + 424u)), static_cast<double>(f0 - rdf(a + 424u)), rd(rd(a + 1348u) + 324u), vr);
+        if (const uint32_t rt = load2(0x08B183F4u); ok(rt, 12)) { const uint32_t ai = rd(0x08AAAD80u); call(0x08AA7940u, ai, call(0x088908E0u, 0u), rd(rt + 4u), rd(rt + 8u)); std::fprintf(stderr, "[EXBSTAGE] burst sub-stage 2: org97_route.bin loaded (%u B)\n", rd(rt + 8u)); }
     }
     g_orig_bgstep(rdram, ctx);
 }
