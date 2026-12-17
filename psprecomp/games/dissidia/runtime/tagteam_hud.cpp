@@ -1029,8 +1029,14 @@ void lockind_draw(double tnow) {
 
 void tagteam_hud_draw(const std::vector<TagHudFighter>& fighters, const std::vector<TagHudReserve>& reserves) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     g_fighters = fighters; g_reserves = reserves;
+    // 16 Dec (device test: "reserve hud is flashing sometimes"; the KO-order log of the rows did not change): every change of the rows the HUD gets, from any
+    // path, and every hide that drops shown rows, with the time, so a device log shows a flip (PSPRECOMP_TAGTEAM_LOG=1)
+    static const bool lg = ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") != nullptr;
+    if (lg) { static std::string last; std::string now; for (const TagHudReserve& r : reserves) { now += r.side ? " R" : " L"; now += std::to_string(r.team) + ":"; for (const std::string& n : r.names) now += " " + n; }
+        if (now != last) { last = now; std::fprintf(stderr, "[RESHUD] %.2f s rows:%s\n", now_s(), now.empty() ? " (none)" : now.c_str()); } }
 }
-void tagteam_hud_hide() { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_tagmenu = TagHudMenu(); g_bigcd[0] = g_bigcd[1] = -1.f; g_cd_was.clear(); g_cd_ready.clear(); g_hits.clear(); g_fighters.clear(); g_reserves.clear(); g_overhead.clear(); g_banner.clear(); g_spec_label.clear(); g_notices.clear(); g_lockind = TagHudLockInd(); g_lock_new.clear(); g_vig_t0 = -10.0; }
+void tagteam_hud_hide() { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
+    if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") && !g_reserves.empty()) std::fprintf(stderr, "[RESHUD] %.2f s hide (the rows dropped)\n", now_s()); g_tagmenu = TagHudMenu(); g_bigcd[0] = g_bigcd[1] = -1.f; g_cd_was.clear(); g_cd_ready.clear(); g_hits.clear(); g_fighters.clear(); g_reserves.clear(); g_overhead.clear(); g_banner.clear(); g_spec_label.clear(); g_notices.clear(); g_lockind = TagHudLockInd(); g_lock_new.clear(); g_vig_t0 = -10.0; }
 
 bool tagteam_fx_draw(dissidia::MenuLayer& layer);   // tagteam_fx.cpp
 
