@@ -3237,7 +3237,10 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
                 if (all && dissidia_tagteam_lobby_teamplay()) { bool seen[6] = {}; int k = 0; for (int i = 0; i < n; i++) { const int t = std::clamp(ffao_row_team(rows, n, i), 0, 5); if (!seen[t]) { seen[t] = true; k++; } }
                     if (k < 2) { all = false; std::fprintf(stderr, "[ONLINEMS] Teams: DONE refused, everybody is on one team\n"); }
                     if (const int pr = dissidia_tagteam_lobby_preset()) { int c2[6] = {}; for (int i = 0; i < n; i++) c2[std::clamp(ffao_row_team(rows, n, i), 0, 5)]++; if (c2[0] != pr || c2[1] != pr || n != 2 * pr) { all = false; std::fprintf(stderr, "[ONLINEMS] Team %d vs %d: DONE refused, the teams are %d and %d\n", pr, pr, c2[0], c2[1]); } } }   // (15 Dec: the Teams mode needs two teams)
-                if (all) { g_dlg_mode = 2; g_lob_sp = false; g_dlg_bp = false; g_dlg_sp = false; g_dlg_open = true; g_lob_row = 0; g_ffao_lobby = true; dissidia_tagteam_lobby_flags_set(false, true); std::fprintf(stderr, "[ONLINEMS] free-for-all: DONE, the host's Battle Lobby\n"); }
+                // 16 Dec (RP6: "I got battle lobby twice before and after player select"): the Teams mode's Battle Lobby came first already (LOBBYFIRST): DONE goes straight to the battle. PSPRECOMP_TAGTEAM_LOBBYONCE_OLD=1: the lobby again.
+                static const bool once_old = std::getenv("PSPRECOMP_TAGTEAM_LOBBYONCE_OLD") != nullptr;
+                if (all && g_ffao_pre_done && !once_old) { g_ffao_lobby = true; dissidia_tagteam_lobby_flags_set(false, true); std::fprintf(stderr, "[ONLINEMS] free-for-all: DONE, the Battle Lobby was set first: straight to the battle\n"); }
+                else if (all) { g_dlg_mode = 2; g_lob_sp = false; g_dlg_bp = false; g_dlg_sp = false; g_dlg_open = true; g_lob_row = 0; g_ffao_lobby = true; dissidia_tagteam_lobby_flags_set(false, true); std::fprintf(stderr, "[ONLINEMS] free-for-all: DONE, the host's Battle Lobby\n"); }
             }
             else if (human && rows[id].local && list) {
                 const int fld_keep = g_ffao_fld, xk = g_ffao_fld >= 7 ? g_ffao_fld - 7 : -1; if (xk >= 0) g_ffao_fld = 3;   // (16 Dec, FIGHTERS: picks 3-5 open the Player Select as the TAG-IN does; the result goes to pick 3 + xk)

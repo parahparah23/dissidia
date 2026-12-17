@@ -3356,8 +3356,8 @@ def check_mp_ffa_nav(a, out):
 def check_mp_lobby_first(a, out):
     """16 Dec (device test, RP6 host, Teams: "the host was never asked how many fighters per team before the teams menu ... maybe the battle menu should
     come first while the clients are picking fighters"): 2 copies, mp_menus teams (A on team A, B on team B) to the battle. The host's Battle Lobby
-    opens when his players screen is first ready, before his own pick; it closes back to the players screen, and DONE still opens it before the go.
-    PSPRECOMP_TAGTEAM_LOBBYFIRST_OLD=1 fails it."""
+    opens when his players screen is first ready, before his own pick; it closes back to the players screen, and DONE then goes straight to the battle (no second lobby).
+    PSPRECOMP_TAGTEAM_LOBBYFIRST_OLD=1 / LOBBYONCE_OLD=1 fail it."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -3374,7 +3374,8 @@ def check_mp_lobby_first(a, out):
     op, cl, pk, dn = at(r'Teams: the Battle Lobby first'), at(r'the first Battle Lobby is closed'), at(r"is this player's own|my MAIN pick: char [1-9]"), at(r"free-for-all: DONE, the host's Battle Lobby")
     v.check(op is not None, 'host: the Battle Lobby opened first (line %s)' % op)
     v.check(op is not None and cl is not None and pk is not None and op < cl < pk, 'host: it closed before his own pick (open %s, closed %s, pick %s)' % (op, cl, pk))
-    v.check(dn is not None and (cl is None or dn > cl), 'host: DONE opened the Battle Lobby again before the go (line %s)' % dn)
+    st = at(r'DONE, the Battle Lobby was set first: straight to the battle')
+    v.check(dn is None and st is not None and cl is not None and st > cl, 'host: DONE went straight to the battle, no second Battle Lobby (straight %s, lobby again %s; LOBBYONCE)' % (st, dn))
     return v.ok, v.lines
 
 

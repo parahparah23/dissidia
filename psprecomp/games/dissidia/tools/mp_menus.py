@@ -319,10 +319,21 @@ def ffa_flow(a, cs, S, out):
     for c in cs: m.shot(c, out, 'e_%s_players_preparing' % c.side)
     S.wait(lambda: all(f.has(c, r'setup screen ready') for c in cs), 60, 'picks enabled on every copy')
     f.log('picks enabled')
+    lobby_first = [False]
+    def set_on_stage():   # --on-stage N (15 Dec, Teams mode): the lobby's row ON STAGE (above the four tag rows): Right once = 4 fighters, twice = 3
+        want = {4: 'ON STAGE 4 fighters', 3: 'ON STAGE 3 fighters'}[a.on_stage]
+        for _ in range((1 if 'TAGRULEROWS_OLD' in a.env else 5) + (0 if 'FIGHTERS_OLD' in a.env else 1)): S.press(A, 'up', gap=0.6)   # 16 Dec: TAG-IN / TAG COOLDOWN / TAG COST / TAG TIMING now follow ON STAGE; FIGHTERS is the last row
+        for _ in range(2):
+            if f.count(A, re.escape(want)) > 0: break
+            S.press(A, 'right', gap=0.8)
+        S.wait(lambda: f.count(A, re.escape(want)) > 0, 10, 'the lobby ' + want)
+        time.sleep(1.0); m.shot(A, out, 'h2_A_battle_lobby_on_stage')
     if a.mode in ('teams', 'team2', 'team3'):   # 16 Dec (LOBBYFIRST): the host's Battle Lobby opens first in the Teams mode; SELECT closes it (back to his players screen)
         time.sleep(1.5)
         if f.has(A, r'Teams: the Battle Lobby first'):
             m.shot(A, out, 'e2_A_lobby_first')
+            lobby_first[0] = 'LOBBYONCE_OLD' not in a.env and not os.environ.get('PSPRECOMP_TAGTEAM_LOBBYONCE_OLD')   # (LOBBYONCE: no second lobby after DONE, its rows are set here)
+            if lobby_first[0] and getattr(a, 'on_stage', 0): set_on_stage()
             for _ in range(6):
                 if f.has(A, r'the first Battle Lobby is closed'): break
                 S.press(A, 'select', gap=1.5)
@@ -598,15 +609,10 @@ def ffa_flow(a, cs, S, out):
         else: S.press(A, 'cross', gap=1.0)
         time.sleep(2.0); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'h_A_battle_lobby')
         for c in cs[1:]: m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'h_%s_waiting' % c.side)
-        if getattr(a, 'on_stage', 0) and rnd == 0:   # --on-stage N (15 Dec, Teams mode): the lobby's row ON STAGE (above the four tag rows): Right once = 4 fighters, twice = 3
-            want = {4: 'ON STAGE 4 fighters', 3: 'ON STAGE 3 fighters'}[a.on_stage]
-            for _ in range((1 if 'TAGRULEROWS_OLD' in a.env else 5) + (0 if 'FIGHTERS_OLD' in a.env else 1)): S.press(A, 'up', gap=0.6)   # 16 Dec: TAG-IN / TAG COOLDOWN / TAG COST / TAG TIMING now follow ON STAGE; FIGHTERS is the last row
-            for _ in range(2):
-                if f.count(A, re.escape(want)) > 0: break
-                S.press(A, 'right', gap=0.8)
-            S.wait(lambda: f.count(A, re.escape(want)) > 0, 10, 'the lobby ' + want)
-            time.sleep(1.0); m.shot(A, out, 'h2_A_battle_lobby_on_stage')
+        if getattr(a, 'on_stage', 0) and rnd == 0 and not lobby_first[0]: set_on_stage()   # (16 Dec, LOBBYONCE: set in the first lobby when it opened first)
         for _ in range(6):
+            time.sleep(1.0)   # (16 Dec, LOBBYONCE: after a first lobby DONE goes straight on: no SELECT then)
+            if f.count(A, r'the Battle Lobby is done') > n_lob: break
             S.press(A, 'select', gap=1.5)
             if f.count(A, r'the Battle Lobby is done') > n_lob: break
         S.wait(lambda: f.count(A, r'the Battle Lobby is done') > n_lob, 15, 'the lobby closed')
