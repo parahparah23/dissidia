@@ -1409,7 +1409,7 @@ def check_mp_tag_menu(a, out):
         v.check(bool(tin), "copy %s: SELECT + Triangle tagged seat 0 out to the end of the line and waiting seat 4 in (%s)" % (side, tin[0][-80:] if tin else 'no tag'))
         v.check(any('refused: nobody at that bench place' in l for l in tm), 'copy %s: bench place 2 (nobody) is refused' % side)
         r0 = next((i for i, l in enumerate(lines) if re.search(r"seat 0's \S+ tags out .* to the end of the line; waiting seat 4", l)), None)   # (16 Dec, device test: the tag-in stood at (0,0,0); TAGTEAM_TAGPOS_OLD=1 fails it)
-        rb = next((m for l in reversed(lines[max(0, (r0 or 0) - 400):r0 or 0]) for m in [re.search(r'\[TAGTEAM\] rebuild ([0-9A-F]{8}): char \d+ -> \d+ .* pos (-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\)', l)] if m), None)
+        rb = next((m for l in reversed(lines[max(0, (r0 or 0) - 400):r0 or 0]) for m in [re.search(r'\[TAGMENU\] t=\S+ ([0-9A-F]{8}) going out stands at (-?[\d.]+),(-?[\d.]+),(-?[\d.]+) ', l)] if m), None)   # (17 Dec: the outgoing fighter's live place; the rebuild's logged pos is the side's spawn spot, which only matched while he stood near it)
         tp = next((m for l in lines[r0 or 0:(r0 or 0) + 400] for m in [rb and re.search(r'\[TELEPORT\] t=\S+ %s \(char \d+\) rebuild finish: .* -> \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\)' % rb.group(1), l)] if m), None) if r0 is not None else None
         dd = math.hypot(float(tp.group(1)) - float(rb.group(2)), float(tp.group(3)) - float(rb.group(4))) if rb and tp else None
         v.check(dd is not None and dd <= 4.0, 'copy %s: the one who tagged in stands where the one going out stood (%s)' % (side, 'off by %.1f' % dd if dd is not None else 'no rebuild / finish line'))
