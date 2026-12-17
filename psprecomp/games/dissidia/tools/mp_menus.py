@@ -10,6 +10,7 @@ import argparse, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mp_test as m
 import mp_fast as f
+TAG_HOLD = {}   # copy side -> time its --tagmenu SELECT hold ends (post-cross leaves it alone till then)
 
 MODE_NAMES = {'team2': 'Team 2 vs 2', 'team3': 'Team 3 vs 3', 'tagduel': 'Tag Duel', 'ffa': 'Free-for-all', 'teams': 'Teams'}   # the Mode Select's row names ([ONLINEMS] sel N (name))
 MODES = {'team2': 0, 'team3': 1, 'ffa': 2, 'teams': 3, 'tagduel': 99}   # row of the Mode Select since 9 Dec (kLobbyModes: Team 2 vs 2, Team 3 vs 3, Free-for-all; Duel and Tag Duel removed); the walk matches MODE_NAMES
@@ -713,6 +714,7 @@ def ffa_flow(a, cs, S, out):
                 while not done.is_set() and not started(c): time.sleep(0.2)
                 t0 = time.time()
                 while time.time() - t0 < float(secs) * m.SCALE: time.sleep(0.2)
+                TAG_HOLD[c.side] = time.time() + ms / 1000.0 + 0.3   # (17 Dec: a post-cross Cross sent mid-hold replaced this press: SELECT + face cut short)
                 try: c.cmd('B %X %d' % (0x1 | faces[face], ms)); f.log('tag-in menu: copy %s SELECT+%s for %d ms' % (c.side, face, ms))
                 except OSError: pass
                 if ms >= 1000: time.sleep(ms / 2000.0); m.shot(c, out, 'tagmenu_%s_%s' % (c.side, face))   # (a long hold: the strip, shot in the middle)
@@ -790,6 +792,7 @@ def ffa_flow(a, cs, S, out):
         t_end = time.time() + a.post_cross; k = 0
         while time.time() < t_end:
             for c in cs:
+                if time.time() < TAG_HOLD.get(c.side, 0): continue   # (its --tagmenu hold is running)
                 try: c.cmd('B %X 120' % m.BTN['cross'])
                 except OSError: pass
             time.sleep(3.0); k += 1

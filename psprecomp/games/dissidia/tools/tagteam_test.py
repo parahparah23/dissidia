@@ -1326,7 +1326,11 @@ def check_mp_rotate_teams(a, out):
         if side == 'A':
             hst = [l.strip().rsplit(' ', 1)[-1] for l in lines if "[TEAMS] Teams mode: the seats' teams" in l]
         pnl = [l.strip().rsplit(' ', 1)[-1] for l in lines if '[TTLOBBY] Teams panel: the seats\' teams' in l]
-        v.check(bool(pnl) and bool(hst) and pnl[-1] == hst[0], "copy %s: the Battle Lobby's panel groups the seats as the host's layout (panel %s, host %s)" % (side, pnl[-1] if pnl else 'none', hst[0] if hst else 'none'))
+        if any('LOBBYFIRST_OLD' in x for x in a.env_extra):
+            v.check(bool(pnl) and bool(hst) and pnl[-1] == hst[0], "copy %s: the Battle Lobby's panel groups the seats as the host's layout (panel %s, host %s)" % (side, pnl[-1] if pnl else 'none', hst[0] if hst else 'none'))
+        elif side == 'A':   # (17 Dec: the host's Battle Lobby comes first, while the players pick: it has the players' seats only, the CPU rows come later; the members never open it)
+            hp = pnl[-1].split(',') if pnl else []
+            v.check(bool(hp) and bool(hst) and hst[0].split(',')[:len(hp)] == hp, "copy A: the host's Battle Lobby panel groups the players' seats as the host's layout (panel %s, host %s)" % (pnl[-1] if pnl else 'none', hst[0] if hst else 'none'))
         rch = [m.group(1) for m in (re.search(r'\[ROTATE\] t=[\d.]+s .*waiting seat \d+ \((?:player|CPU), ([^)]+)\) comes', l) for l in lines) if m]
         res = [l for l in lines if '[FFARES] result of the battle' in l]
         miss = [c for c in dict.fromkeys(rch[:len(b1)]) if not res or not re.search(r'\| \d+\. P\d+ %s[ +]' % re.escape(c), res[0])]
@@ -2035,7 +2039,11 @@ def check_mp_teams12(a, out):
         if lay:
             if first is None: first = lay[0]
             else: v.check(lay[0] == first, 'copy %s: the same layout as copy A' % side)
-        v.check(bool(lay) and any(l.strip().endswith(lay[0]) for l in tp), "copy %s: the lobby panel showed the same 12 seats' teams" % side)
+        if any('LOBBYFIRST_OLD' in x for x in a.env_extra):
+            v.check(bool(lay) and any(l.strip().endswith(lay[0]) for l in tp), "copy %s: the lobby panel showed the same 12 seats' teams" % side)
+        elif side == 'A':   # (17 Dec: the host's Battle Lobby comes first, before the CPU rows: its panel has the players' seats only; the members never open it)
+            hp = tp[-1].strip().rsplit(' ', 1)[-1].split(',') if tp else []
+            v.check(bool(lay) and bool(hp) and lay[0].split(',')[:len(hp)] == hp, "copy A: the host's lobby panel grouped the players' seats as the 12-seat layout (panel %s)" % (','.join(hp) or 'none'))
         rot = [int(m.group(1)) for l in lines for m in [re.search(r'\[ROTATE\] t=[\d.]+s .* waiting seat (\d+) \(CPU', l)] if m]
         v.check(bool(rot) and max(rot) >= 7, 'copy %s: seats past the sixth came in (waiting seats %s)' % (side, sorted(set(rot))))
         res = [l for l in lines if '[FFARES] result of the battle' in l]
