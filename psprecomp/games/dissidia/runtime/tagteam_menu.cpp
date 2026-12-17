@@ -1625,7 +1625,10 @@ void draw(uint8_t* rdram, recomp_context* ctx, uint32_t screen) {
     const uint8_t mask = dissidia_tagteam_local_cpu_mask();
     g_layer.begin(std::max(2, psp_sddialog::output_scale()));
     if (propermenu_cover()) {   // 16 Dec (user: "I can see the retail group battle screen flash sometimes ... this needs to be a proper menu"): our flow owns the screen: our background, never the retail list
-        gs_background(); gs_title(dissidia_tagteam_lobby_teamplay() ? "TEAMS" : "FREE-FOR-ALL", g_dlg_open ? "Battle Lobby" : "Please wait...");
+        // 17 Dec (desktop / RP6: the Battle Lobby showed no rows and no title): the Battle Lobby draws its own title, and a title that changes restarts the
+        // screen's entry animation (la_title), so "TEAMS" then "BATTLE LOBBY" in one frame kept every row at opacity 0. PSPRECOMP_TAGTEAM_LOBBYTITLE_OLD=1: both titles.
+        static const bool title_old = std::getenv("PSPRECOMP_TAGTEAM_LOBBYTITLE_OLD") != nullptr;
+        gs_background(); if (title_old || !(g_dlg_open && g_dlg_mode == 2)) gs_title(dissidia_tagteam_lobby_teamplay() ? "TEAMS" : "FREE-FOR-ALL", g_dlg_open ? "Battle Lobby" : "Please wait...");
         { static bool po = false; static int pm = -1; const bool o2 = g_dlg_open.load(); if (o2 != po || (o2 && g_dlg_mode != pm)) { po = o2; pm = g_dlg_mode; std::fprintf(stderr, "[TTLOBBY] setup screen dialog %s (mode %d, column %u row %d, pressed %04X)\n", o2 ? "open" : "closed", g_dlg_mode, r32(screen + SCR_COLUMN), row, pressed); } }
         if (g_dlg_open) { if (g_dlg_mode == 1) picker(rdram, ctx, opened_now ? 0u : pressed, a); else if (g_dlg_mode == 2) lobby_dialog(rdram, ctx, opened_now ? 0u : pressed, a); else dialog(rdram, ctx, opened_now ? 0u : pressed, dt, a); }
         { static int64_t lg = 0; const int64_t nw = steady_ms(); if (nw - lg > 500) { lg = nw; std::fprintf(stderr, "[PROPERMENU] the retail setup screen is covered by ours (%s)\n", g_dlg_open ? "the Battle Lobby" : "between our screens"); } }
@@ -3684,8 +3687,11 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
         const int xn = (rosterb_on() && human && rows[id].local) ? std::max(0, dissidia_tagteam_lobby_fpp() - 2) : 0;
         if (g_ffao_fld >= 7 && g_ffao_fld - 7 >= xn) g_ffao_fld = 4;
         if (partypanel_on() && human && rows[id].local && g_ffao_fld == 6 && (pressed & BTN_LEFTK)) { g_ffao_fld = 3; pressed &= ~BTN_LEFTK; }   // (16 Dec, party panel: TEAM -> PARTY)
+        // 17 Dec (user: "hovering over the team ... press left, it does nothing"): roster B draws TEAM at the right end, so Left from it goes to the field before it
+        // (the last pick chip, else the TAG-IN's JOB; the JOB skip below goes on to TAG-IN when that has no fighter). PSPRECOMP_TAGTEAM_TEAMLEFT_OLD=1: Left stays on TEAM.
+        static const bool teamleft_old = std::getenv("PSPRECOMP_TAGTEAM_TEAMLEFT_OLD") != nullptr;
         if (human && (pressed & BTN_RIGHT)) g_ffao_fld = g_ffao_fld == 6 ? 1 : (g_ffao_fld == 4 && xn > 0) ? 7 : (g_ffao_fld >= 7) ? (g_ffao_fld < 6 + xn ? g_ffao_fld + 1 : (tplay && rows[id].local) ? 6 : 1) : (g_ffao_fld == 4 && rosterb_on() && tplay && rows[id].local) ? 6 : std::min(4, g_ffao_fld + 1);   // (16 Dec: the TEAM pill is at the right end of the row now)
-        else if (human && (pressed & BTN_LEFTK)) g_ffao_fld = g_ffao_fld == 6 ? 6 : (g_ffao_fld >= 7) ? (g_ffao_fld == 7 ? 4 : g_ffao_fld - 1) : (g_ffao_fld == 1 && tplay && rows[id].local) ? 6 : std::max(1, g_ffao_fld - 1);
+        else if (human && (pressed & BTN_LEFTK)) g_ffao_fld = (g_ffao_fld == 6 && !teamleft_old && rosterb_on()) ? (xn > 0 ? 6 + xn : 4) : g_ffao_fld == 6 ? 6 : (g_ffao_fld >= 7) ? (g_ffao_fld == 7 ? 4 : g_ffao_fld - 1) : (g_ffao_fld == 1 && tplay && rows[id].local) ? 6 : std::max(1, g_ffao_fld - 1);
         // 16 Dec (user, RP6: "a blank selection between fighters"): roster B draws no JOB pill for an empty MAIN / TAG-IN, so the cursor stopped on nothing there.
         // Left / Right skip that JOB field (twice at most: field 2 then 4). PSPRECOMP_TAGTEAM_JOBSKIP_OLD=1: the old stops.
         if (static const bool js_old = std::getenv("PSPRECOMP_TAGTEAM_JOBSKIP_OLD") != nullptr; !js_old && rosterb_on() && human && rows[id].local && (pressed & (BTN_LEFTK | BTN_RIGHT)))
