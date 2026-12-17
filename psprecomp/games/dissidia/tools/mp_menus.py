@@ -37,6 +37,7 @@ def main(argv):
     ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-16; past 10 the extra members join the room as overflow members, #232)')
     ap.add_argument('--remote', type=int, default=0, help='16 Dec (#232, 10+ humans): the LAST N copies run on the desktop (xdev_test.XCopy, ssh); every copy then goes through a local relay (internet mode)')
     ap.add_argument('--cpus', type=int, default=0, help='free-for-all: CPU teams the host adds')
+    ap.add_argument('--strength', type=int, default=0, help='the CPU strength 1-9 the host sets on the players screen (event tt.strength; 0 = as the lobby has it)')
     ap.add_argument('--my-team', default='', help='--mode teams: each copy picks its team on the players screen, "A:0,B:1" (TEAM field: Left from MAIN, Cross = next team; 15 Dec)')
     ap.add_argument('--cpu-teams', default='', help='--mode teams: the host sets the CPU rows\' teams, "1,0,2,2" in row order (Cross on the CPU row = next team)')
     ap.add_argument('--ffa-teams', type=int, default=4, help='free-for-all: the most teams the players screen holds (6 with our own teams, 15 Dec; four -> six is one press)')
@@ -565,6 +566,7 @@ def ffa_flow(a, cs, S, out):
                 S.press(A, 'cross', gap=0.6)
             got = re.findall(r'Teams: CPU team %d -> team ([A-D])' % (k + 1), A.text())
             f.log('CPU team %d: team %s' % (k + 1, got[-1] if got else '?'))
+    if a.strength: ev(A, 'strength %d' % a.strength)
     time.sleep(1.0); m.shot(A, out, 'g_A_players_host')
     for c in cs[1:]: m.shot(c, out, 'g_%s_players_member' % c.side)
     def to_battle(rnd):   # DONE / READY / the Battle Lobby / Enter Battle; rnd > 0 (--rematch): every log wait counts only lines after the previous round

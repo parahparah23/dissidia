@@ -1618,6 +1618,14 @@ bool make_comms_cpu_record(uint32_t G, int charId) {
     if (const char* rl = std::getenv("PSPRECOMP_TAGTEAM_RECLOAD")) {   // test aid "file,lo,hi" (hex): overwrite this range with the same range of a memory dump taken from 0x08B80000 (RECDUMP's mem file)
         char path[400] = {}; uint32_t lo = 0, hi = 0; if (std::sscanf(rl, "%399[^,],%x,%x", path, &lo, &hi) == 3) if (FILE* ff = std::fopen(path, "rb")) { std::vector<uint8_t> d(0x80000u); const size_t got = std::fread(d.data(), 1, d.size(), ff); std::fclose(ff);
             if (got == d.size() && lo >= 0x08B80000u && hi <= 0x08C00000u) { gw_memcpy(g_ram, g_ram + (lo & 0x07FFFFFFu), d.data() + (lo - 0x08B80000u), hi - lo); std::fprintf(stderr, "[RECLOAD] loaded %08X..%08X from %s\n", lo, hi, path); } } }
+    if (const char* pe = std::getenv("PSPRECOMP_TAGTEAM_CPUEQ_PROBE")) {   // test aid (16 Dec, "the CPUs had no equipment"): once, every character's CPU record at tier/base "T,L0" (default 8,100) from the host's gear snapshot and from this machine's real save: the 4 equipment slots (set + 0x9A) of each
+        static bool done = false; if (!done) { done = true; int pt = 8, pl = 100; std::sscanf(pe, "%d,%d", &pt, &pl);
+            const std::vector<uint8_t> keep_s(g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (g_rec_scratch & 0x07FFFFFFu) + 0x1060u);
+            for (int c = 1; c <= 33; c++) for (int real = 0; real < 2; real++) { wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu); g_gear_off = real != 0;
+                const bool okp = run_cpu_record(G, static_cast<uint32_t>(c), static_cast<uint32_t>(pt), 0u, 0xFFFFFFFFu, static_cast<uint32_t>(pl), 0xFFFFFFFFu, 0xFFFFFFFFu, items, 1u, 0x5EED0000u + static_cast<uint32_t>(c) * 0x101u + side); g_gear_off = false;
+                const uint32_t r = g_rec_scratch, st = r + 0x10u + 0xC6u * (g_ram[(r + 0x773u) & 0x07FFFFFFu] > 4 ? 0u : g_ram[(r + 0x773u) & 0x07FFFFFFu]);
+                std::fprintf(stderr, "[CPUEQ] char %d tier %d base %d %s: ok %d level %d eq %d %d %d %d\n", c, pt, pl, real ? "real save" : "gear snapshot", okp ? 1 : 0, g_ram[(r + 1u) & 0x07FFFFFFu], static_cast<int16_t>(rdh(st + 0x9Au)), static_cast<int16_t>(rdh(st + 0x9Cu)), static_cast<int16_t>(rdh(st + 0x9Eu)), static_cast<int16_t>(rdh(st + 0xA0u))); }
+            gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), keep_s.data(), 0x1060u); wr(items, 0xFFFFFFFFu); wr(items + 4u, 0xFFFFFFFFu); } }
     if (!run_cpu_record(G, static_cast<uint32_t>(charId), tier, lvlArg, typeArg, L0, 0xFFFFFFFFu, 0xFFFFFFFFu, items, 1u, seed)) return false;
     if (const char* lb = std::getenv("PSPRECOMP_TAGTEAM_RECLOADBIS")) {   // test aid "memfile,reffile": which differing bytes of the other machine's memory (dump from 0x08B80000) make this machine's builder give the other's record?
         static uint32_t done_gen2 = ~0u;
@@ -1797,7 +1805,8 @@ void acc_str(uint32_t p, char* out, size_t n) {
     const uint32_t st = p + 0x10u + 0xC6u * static_cast<uint32_t>(set > 4 ? 0 : set);
     std::string a; for (int i = 0; i < 10; i++) { char t[12]; std::snprintf(t, sizeof t, " %d", static_cast<int16_t>(rdh(st + 0xA2u + 2u * i))); a += t; }
     std::string e; for (int i = 0; i < 12; i++) { char t[8]; std::snprintf(t, sizeof t, " %04X", rdh(st + 2u * i)); e += t; }
-    std::snprintf(out, n, "rec %08X char %d L%d set %d nacc %d acc[%s ] set0..:%s", p, id, lv, set, cnt, a.c_str(), e.c_str());
+    std::string q; for (int i = 0; i < 4; i++) { char t[12]; std::snprintf(t, sizeof t, " %d", static_cast<int16_t>(rdh(st + 0x9Au + 2u * i))); q += t; }   // (16 Dec: the 4 equipment slots, set + 0x9A, FUN_088B765C; -1 = empty)
+    std::snprintf(out, n, "rec %08X char %d L%d set %d eq[%s ] nacc %d acc[%s ] set0..:%s", p, id, lv, set, q.c_str(), cnt, a.c_str(), e.c_str());
 }
 void acc_log(const char* tag, uint32_t A, int side) {
     if (!g_log || !std::getenv("PSPRECOMP_TAGTEAM_ACCLOG")) return;
@@ -20311,7 +20320,7 @@ void show(uint32_t page, const Entry& e) {
     g_ctx->r[4] = static_cast<int32_t>(page); go(g_ram, g_ctx);
     gw_b(g_ram, (page + 0xF6Cu) & 0x07FFFFFFu) = 1;   // the build runs on the page's next tick
     *g_ctx = sv;
-    std::fprintf(stderr, "[OPPINFO] showing fighter %d / %d: char %d (record %08X, side %d)\n", g_cur + 1, static_cast<int>(g_list.size()), e.ch, e.rec, e.side);
+    { char rs[200]; acc_str(e.rec, rs, sizeof rs); std::fprintf(stderr, "[OPPINFO] showing fighter %d / %d: char %d (record %08X, side %d) %s\n", g_cur + 1, static_cast<int>(g_list.size()), e.ch, e.rec, e.side, rs); }   // (16 Dec: with the record's equipment, "some CPUs had no equipment" on this page)
 }
 void square_icon(float x, float y, float sz, float a) {   // the PSP Square button: a dark round plate with the pink square
     g_hl.glow(x + sz / 2.f, y + sz / 2.f, sz * 0.62f, LayerColor{20, 22, 52, 0.85f * a});
