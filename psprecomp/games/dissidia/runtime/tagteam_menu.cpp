@@ -2885,7 +2885,7 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
         g_layer.opacity = keep;
     }
     // rows
-    const float glow_p = float((now / 100) % 16) / 16.f, glow = 0.5f + 0.5f * std::sin(glow_p * 6.2832f);   // (16 steps: the frame cache keeps every pose)
+    static const bool mc_old = std::getenv("PSPRECOMP_MENUCACHE_OLD") != nullptr; const float glow_p = mc_old ? float((now / 100) % 16) / 16.f : float((now / 125) % 8) / 8.f, glow = 0.5f + 0.5f * std::sin(glow_p * 6.2832f);   // (16 steps: the frame cache keeps every pose; 16 Dec: 8 on the hand bob's 125 ms tick, so hand x glow = 8 pictures a second, all in the cache at 4x)
     float hand_x = -1.f, hand_y = -1.f;
     for (int k = 0; k < n; k++) {
         const int p = ord[size_t(k)]; const FfaoRow& r = rows[p]; const bool human = r.kind == 0, mine = human && r.local, editable = mine || (r.kind == 1 && host);
@@ -3162,7 +3162,7 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
     const uint32_t b = g_raw_pad.load(std::memory_order_relaxed); uint32_t pressed = dir_repeat(b, b & ~g_prev_buttons, true); g_prev_buttons = b;
     g_ffao_own.store(true);
     { static bool rl = false; static int lc = -9; if (list && !rl) std::fprintf(stderr, "[ONLINEMS] free-for-all: setup screen ready, picks enabled\n"); rl = list;
-      const int cid = sel.empty() ? -1 : sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)]; if (cid != lc) { lc = cid; std::fprintf(stderr, "[ONLINEMS] ffao cursor row id %d (%d rows, %d humans)\n", cid, n, humans); } }
+      const int cid = sel.empty() ? -1 : sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)]; if (cid != lc) { lc = cid; std::fprintf(stderr, "[ONLINEMS] ffao cursor row id %d (%d rows, %d humans)\n", cid, n, humans); } static int lf = -9; if (g_ffao_fld != lf) { lf = g_ffao_fld; std::fprintf(stderr, "[ONLINEMS] ffao field %d (row id %d)\n", lf, cid); } }   // (16 Dec: the field the cursor is on, for tagteam_test mp_ffa_nav)
     if (const int pr = dissidia_tagteam_lobby_preset(); pr && !g_ffao_started) {   // 16 Dec (Team P vs P on the Teams mode): two teams; the host fills each team's free places with CPU rows
         int own = -1; for (int i = 0; i < n; i++) if (rows[i].kind == 0 && rows[i].local) own = i;
         if (own >= 0 && ffao_row_team(rows, n, own) > 1) dissidia_tagteam_set_my_team(ffao_row_team(rows, n, own) & 1);
@@ -3185,6 +3185,10 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
         if (locked) { g_ffao_cur = int(sel.size()) - 1; pressed &= (BTN_CROSS | BTN_CIRCLE); }   // 6 Dec: ready = the READY button greyed, the cursor locked on it until Cross takes the ready back
         if (pressed & BTN_UP) { g_ffao_cur = (g_ffao_cur + int(sel.size()) - 1) % int(sel.size()); }
         if (pressed & BTN_DOWN) { g_ffao_cur = (g_ffao_cur + 1) % int(sel.size()); }
+        // 16 Dec (user, RP6): roster B draws ADD CPU TEAM and DONE side by side: Left / Right go between them (Down did). PSPRECOMP_TAGTEAM_BTNLR_OLD=1: Up/Down only.
+        if (static const bool lr_old = std::getenv("PSPRECOMP_TAGTEAM_BTNLR_OLD") != nullptr; !lr_old && rosterb_on() && (sel[g_ffao_cur] == 100 || sel[g_ffao_cur] == 101) && (pressed & (BTN_LEFTK | BTN_RIGHT))) {
+            const int want = (pressed & BTN_RIGHT) ? 101 : 100; for (size_t k = 0; k < sel.size(); k++) if (sel[k] == want) g_ffao_cur = static_cast<int>(k);
+            pressed &= ~(BTN_LEFTK | BTN_RIGHT); }
         const int id = sel[g_ffao_cur]; const bool human = id < 100 && rows[id].kind == 0, cpu = id < 100 && rows[id].kind == 1;
         const bool tplay = dissidia_tagteam_lobby_teamplay();   // 15 Dec (the Teams mode): field 6 = TEAM, left of MAIN on his own row
         // (16 Dec, #232 FIGHTERS: fields 7-9 = picks 3-5, after the TAG-IN's job, before the TEAM pill, up to the host's limit)
@@ -3192,6 +3196,11 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
         if (g_ffao_fld >= 7 && g_ffao_fld - 7 >= xn) g_ffao_fld = 4;
         if (human && (pressed & BTN_RIGHT)) g_ffao_fld = g_ffao_fld == 6 ? 1 : (g_ffao_fld == 4 && xn > 0) ? 7 : (g_ffao_fld >= 7) ? (g_ffao_fld < 6 + xn ? g_ffao_fld + 1 : (tplay && rows[id].local) ? 6 : 1) : (g_ffao_fld == 4 && rosterb_on() && tplay && rows[id].local) ? 6 : std::min(4, g_ffao_fld + 1);   // (16 Dec: the TEAM pill is at the right end of the row now)
         else if (human && (pressed & BTN_LEFTK)) g_ffao_fld = g_ffao_fld == 6 ? 6 : (g_ffao_fld >= 7) ? (g_ffao_fld == 7 ? 4 : g_ffao_fld - 1) : (g_ffao_fld == 1 && tplay && rows[id].local) ? 6 : std::max(1, g_ffao_fld - 1);
+        // 16 Dec (user, RP6: "a blank selection between fighters"): roster B draws no JOB pill for an empty MAIN / TAG-IN, so the cursor stopped on nothing there.
+        // Left / Right skip that JOB field (twice at most: field 2 then 4). PSPRECOMP_TAGTEAM_JOBSKIP_OLD=1: the old stops.
+        if (static const bool js_old = std::getenv("PSPRECOMP_TAGTEAM_JOBSKIP_OLD") != nullptr; !js_old && rosterb_on() && human && rows[id].local && (pressed & (BTN_LEFTK | BTN_RIGHT)))
+            for (int g = 0; g < 2 && ((g_ffao_fld == 2 && rows[id].main == 0) || (g_ffao_fld == 4 && rows[id].tag == 0)); g++)
+                g_ffao_fld = (pressed & BTN_RIGHT) ? (g_ffao_fld == 4 ? (xn > 0 ? 7 : (tplay ? 6 : 3)) : 3) : g_ffao_fld - 1;
         if (human && g_ffao_fld >= 7 && rows[id].local && (pressed & BTN_CROSS) && rows[id].x[g_ffao_fld - 7] > 0 && !jobmenu_old()) { jobmenu_open(rows[id].xj[g_ffao_fld - 7], rows[id].x[g_ffao_fld - 7], false, false, id, g_ffao_fld); play_se(nullptr, nullptr, 1); pressed &= ~BTN_CROSS; }   // (a chip with a fighter: Cross = its job drawer; Square takes the fighter back)
         if (human && g_ffao_fld >= 7 && rows[id].local && (pressed & BTN_SQUARE)) { if (rows[id].x[g_ffao_fld - 7]) dissidia_tagteam_ffa_pick_x(g_ffao_fld - 7, -1); pressed &= ~BTN_SQUARE; }   // (Square: that pick taken back)
         if (g_ffao_fld == 6 && !(tplay && human && rows[id].local)) g_ffao_fld = 1;

@@ -61,6 +61,8 @@ def main(argv):
     ap.add_argument('--idle-peers', type=int, default=0, help='extra copies that only sit in the relay room (an idle stranger on the public relay: they beacon but never join a room); MP_NETMODE=internet runs')
     ap.add_argument('--oppinfo', type=int, default=0, help='free-for-all: on the Opponent Info page press Square this many times on every copy (screenshot after each)')
     ap.add_argument('--rematch', type=int, default=0, help='free-for-all: after the first battle starts, this many more matches (fight to the end, Cross through the result, READY / DONE / lobby again); the fight must end by itself: --cpus 1 and --env PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10')
+    ap.add_argument('--nav-probe', action='store_true', help='free-for-all (16 Dec): after the picks the host walks MAIN / JOB / TAG-IN with Left / Right on his own row, then Right / Left between ADD CPU TEAM and DONE (tagteam_test mp_ffa_nav)')
+    ap.add_argument('--ps-idle', type=float, default=0, help='free-for-all (16 Dec): after the picks every copy sits this many seconds on the players screen, nothing pressed, between two tt.state markers (tagteam_test mp_menu_cache)')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True)
@@ -482,6 +484,23 @@ def ffa_flow(a, cs, S, out):
     for c in cs: m.shot(c, out, 'f_%s_players_picked' % c.side)
     def cursor(c):
         r = re.findall(r'ffao cursor row id (-?\d+)', c.text()); return int(r[-1]) if r else None
+    if a.ps_idle:
+        ev(A, 'state'); time.sleep(a.ps_idle); ev(A, 'state'); f.log('players screen idle done')
+    if a.nav_probe:   # (the game logs `ffao field N` / `ffao cursor row id N` on every change; tagteam_test reads them after the NAVPROBE markers)
+        ev(A, 'state')   # (marker: [EVENT] tt.state in run_A.log)
+        for _ in range(8):
+            if cursor(A) == 0: break
+            S.press(A, 'up', gap=0.4)
+        S.press(A, 'left', 'left', 'left', 'left', 'right', 'right', 'right', 'right', 'left', 'left', 'left', gap=0.4)
+        for _ in range(16):
+            if cursor(A) == 100: break
+            S.press(A, 'down', gap=0.4)
+        S.press(A, 'right', gap=0.6); S.press(A, 'left', gap=0.6)
+        ev(A, 'state')
+        for _ in range(8):
+            if cursor(A) == 0: break
+            S.press(A, 'up', gap=0.4)
+        f.log('nav probe done')
     def goto(c, want):
         for _ in range(16):   # (16 Dec: up to 12 seats in the Teams mode)
             if cursor(c) == want: return True

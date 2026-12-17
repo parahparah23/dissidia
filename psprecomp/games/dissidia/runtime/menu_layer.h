@@ -136,6 +136,7 @@ private:
     int px_bb_[4] = {0, 0, -1, -1}, out_bb_[4] = {0, 0, -1, -1};   // x0, y0, x1, y1 (inclusive) of what px_ / out_ hold
     mutable std::vector<uint32_t> out_;
     std::map<uint64_t, Cached> cache_;
+    std::map<uint64_t, int> seen_;   // (16 Dec) states rasterised before: the second sight is cached even when not twice in a row
     std::shared_ptr<const std::vector<uint32_t>> pub_img_;
     int s_ = 2, w_ = 0, h_ = 0;
     float zk_ = 1.f, zx_ = 0.f, zy_ = 0.f, sx_ = 0.f;

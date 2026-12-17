@@ -480,7 +480,11 @@ void MenuLayer::publish() {
         ge_draw_set_game_layer_zones(out_.data(), w_, h_, by_rows && maskable ? row_mask_.data() : nullptr);
         pub_serial_ = ge_draw_game_layer_serial(); out_ok_ = true;
         if (g_verify && key == wet_key_ && key == pub_key_ && pub_img_ && *pub_img_ != out_) std::fprintf(stderr, "[MENUFPS] VERIFY MISMATCH %s: the hash did not change but the pixels did\n", tag_ ? tag_ : name);
-        const bool stable = key == wet_key_;   // the same state twice in a row: settled, so it is kept and the next frames only hash
+        // 16 Dec (device test, RP6 / Pixel: "all menus run at 10 fps"): a slow device sees each pose of an animated screen (the players screen's 100 ms glow)
+        // about once, so "twice in a row" never held and every frame was rasterised: a state seen before is cached too. PSPRECOMP_MENUCACHE_OLD=1: old.
+        static const bool mc_old = std::getenv("PSPRECOMP_MENUCACHE_OLD") != nullptr;
+        bool again = false; if (!mc_old && key != wet_key_) { if (seen_.size() > 512) seen_.clear(); again = ++seen_[key] >= 2; }
+        const bool stable = key == wet_key_ || again;   // the same state twice in a row: settled, so it is kept and the next frames only hash
         streak_ = stable ? 0 : streak_ + 1;
         wet_key_ = key; pub_key_ = key; last_cum_ = cum_;
         if (stable) {
@@ -489,7 +493,8 @@ void MenuLayer::publish() {
             pub_img_ = c.img;
             cache_[key] = std::move(c);
             size_t bytes = 0; for (auto& kv : cache_) bytes += kv.second.img->size() * 4;
-            while (cache_.size() > 24 || bytes > (size_t(64) << 20)) {   // least recently used goes
+            const size_t cap = mc_old ? (size_t(64) << 20) : std::max(size_t(64) << 20, out_.size() * 4 * 10);   // (16 Dec: at 4-5x a picture is 8-13 MB, 64 MB held 4-7: ten at least)
+            while (cache_.size() > 24 || bytes > cap) {   // least recently used goes
                 auto old = cache_.end(); for (auto it = cache_.begin(); it != cache_.end(); ++it) if (it->first != key && (old == cache_.end() || it->second.used < old->second.used)) old = it;
                 if (old == cache_.end()) break;
                 bytes -= old->second.img->size() * 4; cache_.erase(old);
