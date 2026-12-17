@@ -3207,8 +3207,8 @@ void ce_draw(const FfaoRow* rows, int n) {
         const std::string l1 = "Remove this CPU?", l2 = "P" + std::to_string(row + 1) + " CPU and its " + std::to_string(nf) + (nf == 1 ? " fighter leave TEAM " : " fighters leave TEAM ") + kTeamLetter[t];
         const float w1 = g_layer.text(l1, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(l1, true, 9.f, x0 + (W - w1) / 2.f, y0 + 20.f, LayerColor{30, 32, 70, 1.f});
         const float w2 = g_layer.text(l2, true, 6.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(l2, true, 6.2f, x0 + (W - w2) / 2.f, y0 + 33.f, LayerColor{90, 94, 150, 1.f});
-        la_row(x0 + 16.f, x0 + 104.f, y0 + 41.f, 14.f, true, "Cross: remove", "", false, 6.2f);
-        la_row(x0 + 116.f, x0 + 204.f, y0 + 41.f, 14.f, false, "Circle: keep", "", false, 6.2f);
+        la_row(x0 + 30.f, x0 + 108.f, y0 + 41.f, 14.f, true, "Cross: remove", "", false, 6.2f);
+        la_row(x0 + 120.f, x0 + 198.f, y0 + 41.f, 14.f, false, "Circle: keep", "", false, 6.2f);
     }
 }
 const char* pp_footer(bool host, const FfaoRow* rows, int n) {
@@ -3218,7 +3218,7 @@ const char* pp_footer(bool host, const FfaoRow* rows, int n) {
         if (ok && rows[g_pp.row].kind == 0 && rows[g_pp.row].local) return "Up/Down: fighter   Cross: pick   Triangle: job   Square: remove   Circle: back";
         if (ok && ce_can_edit(rows, n, host, g_pp.row)) return "Up/Down: fighter   Cross: change / add   Triangle: job   Square: remove   Circle: back";
         return "Up/Down: fighter   Circle: back"; }
-    if (!host && dissidia_tagteam_cpuedit_on()) return "Left/Right: field   Cross: pick / party / team   Triangle: party   Square: remove CPU   Circle: leave";
+    if (!host && dissidia_tagteam_cpuedit_on()) return "Up/Down: row   Left/Right: field   Cross: pick / party / team   Triangle: party   Square: remove CPU   Circle: leave";
     return host ? "Up/Down: row   Left/Right: field   Cross: pick / add / team   Triangle: party   Square: remove CPU   Circle: leave" : "Left/Right: field   Cross: pick / party / team   Triangle: party   Circle: leave";
 }
 void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], const std::vector<int>& sel, bool lobby_busy) {
