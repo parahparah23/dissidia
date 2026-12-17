@@ -1086,7 +1086,7 @@ static int acquire_target(uint32_t key) {
     }
     const bool mainbuf = is_main_key(key);
     g_targets[slot] = make_target(key, mainbuf ? g_rs : 1.f, mainbuf ? g_wide_px : 480, mainbuf ? g_tall_px : 272);
-    std::fprintf(stderr, "[DRAW] FBO target created key=0x%06X slot=%d (%dx, %d px wide)\n",
+    std::fprintf(stderr, "[DRAW] FBO target created key=0x%06X slot=%d (%gx, %d px wide)\n",
                  key, slot, g_targets[slot].rs, g_targets[slot].w480);
     return slot;
 }

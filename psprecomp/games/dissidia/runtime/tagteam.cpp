@@ -7627,7 +7627,7 @@ int cputag_peek(uint32_t a) {
     if (!cand.empty()) { uint32_t h = 2166136261u; for (int k = 1; k < 64; k++) if (used[k]) h = (h ^ static_cast<uint32_t>(k)) * 16777619u; h = (h ^ static_cast<uint32_t>(fid * 131 + 17)) * 16777619u; c = cand[h % cand.size()]; }
     { std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); int pc = 0; if (tin == 0 ? (cpu_plan_battle(ffa_seat_of(a) - hq, true, &pc) && !used[pc]) : ((pc = cpu_plan_extra(ffa_seat_of(a) - hq, tin - 1)) > 0 && !used[pc])) c = pc; }   // (16 Dec: the line-up's tag-in; tin > 0: its pick 3 + tin - 1)
     g_cputag[fid] = c;
-    std::fprintf(stderr, "[CPUTAG] CPU fighter %08X (fid %d, char %d): tag-in %d %s\n", a, fid % 1000, actor_char(a), tin + 1, actor_char(a), c ? char_label(c, true).c_str() : "none (no character left)");
+    std::fprintf(stderr, "[CPUTAG] CPU fighter %08X (fid %d, char %d): tag-in %d %s\n", a, fid % 1000, actor_char(a), tin + 1, c ? char_label(c, true).c_str() : "none (no character left)");
     return c;
 }
 // ---- 15 Dec (#232 phase 3 step 1): rotation. In the Teams mode the room can have more seats (players + CPU teams) than fighters on the stage (the host's cap,
