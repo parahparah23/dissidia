@@ -66,6 +66,7 @@ def main(argv):
     ap.add_argument('--oppinfo', type=int, default=0, help='free-for-all: on the Opponent Info page press Square this many times on every copy (screenshot after each)')
     ap.add_argument('--rematch', type=int, default=0, help='free-for-all: after the first battle starts, this many more matches (fight to the end, Cross through the result, READY / DONE / lobby again); the fight must end by itself: --cpus 1 and --env PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10')
     ap.add_argument('--nav-probe', action='store_true', help='free-for-all (16 Dec): after the picks the host walks MAIN / JOB / TAG-IN with Left / Right on his own row, then Right / Left between ADD CPU TEAM and DONE (tagteam_test mp_ffa_nav)')
+    ap.add_argument('--lobby-moves', type=int, default=0, help='Teams mode (16 Dec): in the first Battle Lobby the host moves the cursor down this many rows and back up, 0.7 s apart (tagteam_test mp_menu_gpu)')
     ap.add_argument('--lobby-idle', type=float, default=0, help='Teams mode (16 Dec): the host sits this many seconds in the first Battle Lobby, nothing pressed, between two tt.state markers (tagteam_test mp_menu_late)')
     ap.add_argument('--ps-idle', type=float, default=0, help='free-for-all (16 Dec): after the picks every copy sits this many seconds on the players screen, nothing pressed, between two tt.state markers (tagteam_test mp_menu_cache)')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
@@ -353,7 +354,10 @@ def ffa_flow(a, cs, S, out):
             m.shot(A, out, 'e2_A_lobby_first')
             lobby_first[0] = 'LOBBYONCE_OLD' not in a.env and not os.environ.get('PSPRECOMP_TAGTEAM_LOBBYONCE_OLD')   # (LOBBYONCE: no second lobby after DONE, its rows are set here)
             if lobby_first[0] and getattr(a, 'on_stage', 0): set_on_stage()
-            if a.lobby_idle: time.sleep(a.lobby_idle); f.log('first Battle Lobby idle done')   # (the window: the lobby's open / closed lines; tt.state has no answer while it is up)
+            if a.lobby_idle: time.sleep(a.lobby_idle); f.log('first Battle Lobby idle done')
+            if a.lobby_moves:
+                for d in ['down'] * a.lobby_moves + ['up'] * a.lobby_moves: S.press(A, d, gap=0.7)
+                f.log('first Battle Lobby moves done')   # (the window: the lobby's open / closed lines; tt.state has no answer while it is up)
             for _ in range(6):
                 if f.has(A, r'the first Battle Lobby is closed'): break
                 S.press(A, 'select', gap=1.5)

@@ -130,7 +130,59 @@ void MenuLayer::take_snapshot(size_t k) {   // px_ now holds the state after the
     sb_[0] = w_; sb_[1] = h_; sb_[2] = sb_[3] = -1;
 }
 
+bool MenuLayer::sprites_on() { static const bool v = std::getenv("PSPRECOMP_MENUGPU_OLD") == nullptr && !g_old; return v; }
+bool MenuLayer::gpu_gate() {
+    spr_flush();
+    const uint64_t k = (hh_ ^ (hh_ >> 29)) * 0x9E3779B97F4A7C15ull;
+    hh_ = spr_seed_;   // (each primitive's key is its own parameters, so an unchanged primitive is found again whatever moved before it)
+    frame_k_ = (frame_k_ ^ k) * 0x100000001b3ull; cum_.push_back(k);
+    if (auto it = sprites_.find(k); it != sprites_.end()) { it->second.used = spr_frame_; if (it->second.w > 0) quads_.push_back(GeLayerQuad{k, it->second.x, it->second.y}); return false; }
+    spr_pend_ = true; spr_k_ = k;
+    px_bb_[0] = w_; px_bb_[1] = h_; px_bb_[2] = px_bb_[3] = -1;
+    return true;
+}
+void MenuLayer::spr_flush() {   // the canvas holds only the pending primitive: cut out its box, clear it
+    if (!spr_pend_) return;
+    spr_pend_ = false;
+    Spr sp; sp.used = spr_frame_;
+    if (px_bb_[2] >= px_bb_[0] && px_bb_[3] >= px_bb_[1]) {
+        sp.x = px_bb_[0]; sp.y = px_bb_[1]; sp.w = px_bb_[2] - px_bb_[0] + 1; sp.h = px_bb_[3] - px_bb_[1] + 1;
+        static thread_local std::vector<uint32_t> img; img.resize(size_t(sp.w) * size_t(sp.h));
+        for (int y = 0; y < sp.h; y++) {
+            float* row = &px_[(size_t(sp.y + y) * size_t(w_) + size_t(sp.x)) * 4];
+            psp_simd::convert_rgba(row, &img[size_t(y) * size_t(sp.w)], sp.w);
+            std::memset(row, 0, size_t(sp.w) * 16);
+        }
+        ge_draw_layer_sprite_add(spr_k_, sp.w, sp.h, img.data());
+        quads_.push_back(GeLayerQuad{spr_k_, sp.x, sp.y});
+        spr_new_++; spr_new_px_ += double(sp.w) * double(sp.h);
+    }
+    sprites_[spr_k_] = sp;
+    px_bb_[0] = w_; px_bb_[1] = h_; px_bb_[2] = px_bb_[3] = -1;
+}
+void MenuLayer::spr_publish() {
+    const auto t0 = std::chrono::steady_clock::now();
+    run_late();
+    spr_flush();
+    frame_k_ = (frame_k_ ^ hh_) * 0x100000001b3ull;   // (what was noted outside a primitive: the copies)
+    const bool same = frame_k_ == spr_pub_ && ge_draw_game_layer_serial() == spr_pub_serial_ && ge_draw_game_layer_touch();
+    if (!same) {
+        ge_draw_set_game_layer_copies(copies_.data(), int(copies_.size()));
+        ge_draw_set_game_layer_sprites(w_, h_, quads_.data(), int(quads_.size()));
+        spr_pub_ = frame_k_; spr_pub_serial_ = ge_draw_game_layer_serial();
+    }
+    if ((spr_frame_ & 31) == 0 || sprites_.size() > 4096)   // sprites not used for 90 frames go (a moving part leaves one per pose)
+        for (auto it = sprites_.begin(); it != sprites_.end();) {
+            if (it->second.used + 90 < spr_frame_ || (sprites_.size() > 4096 && it->second.used < spr_frame_)) { if (it->second.w > 0) ge_draw_layer_sprite_drop(it->first); it = sprites_.erase(it); }
+            else ++it;
+        }
+    inframe_ = false;
+    if (g_log) stat_note(std::string(name) + ":" + (tag_ ? tag_ : "-"), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_begin_).count(), same ? 1 : 0,
+                         int(quads_.size()), int(cum_.size()) - spr_new_, spr_new_px_ / (double(w_) * double(h_)), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
+
 bool MenuLayer::gate() {
+    if (gpu_) return gpu_gate();
     if (dry_) return false;
     const size_t k = cum_.size();
     cum_.push_back(hh_);
@@ -146,6 +198,7 @@ bool MenuLayer::gate() {
 
 void MenuLayer::use_pin(uint64_t key) {   // right after begin(): the pinned ground instead of its first primitives
     pin_skip_ = 0;
+    if (gpu_) return;   // (sprites: the ground is its own sprites already)
     if (!pin_ok_ || dry_ || inc_ || !cache_on_ || pin_key_ != key || pin_scale_ != s_ || pin_px_.size() != px_.size() || !cum_.empty()) return;
     for (int y = pin_bb_[1]; y <= pin_bb_[3]; y++) {
         const size_t o = (size_t(y) * size_t(w_) + size_t(pin_bb_[0])) * 4;
@@ -158,6 +211,7 @@ void MenuLayer::use_pin(uint64_t key) {   // right after begin(): the pinned gro
 }
 
 void MenuLayer::pin_here(uint64_t key) {   // the primitives drawn so far are the ground (call it after them, in a frame that rasterised them)
+    if (gpu_) return;
     if (pin_skip_) { if (cum_.size() != pin_n_) { aborted_ = true; pin_ok_ = false; } pin_skip_ = 0; return; }   // (this frame took the ground from the pin: it must have drawn exactly the pinned primitives)
     if (!cache_on_ || dry_ || inc_ || aborted_ || cum_.empty()) return;
     if (pin_ok_ && pin_key_ == key && pin_scale_ == s_ && pin_n_ == cum_.size() && pin_cum_.size() == pin_n_ && std::equal(cum_.begin(), cum_.end(), pin_cum_.begin())) return;   // already held
@@ -180,7 +234,7 @@ void MenuLayer::run_late() {
 
 void MenuLayer::begin_raw(int scale) {
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
-    cache_on_ = dry_ = false;
+    cache_on_ = dry_ = false; gpu_ = false; spr_pend_ = false;
     s_ = std::max(1, std::min(4, scale));
     const int nw = std::max(480, design_w) * s_, nh = 272 * s_;
     if (nw != w_ || nh != h_) px_ok_ = false;
@@ -194,6 +248,22 @@ void MenuLayer::begin_raw(int scale) {
 
 void MenuLayer::begin(int scale) {
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
+    if (sprites_on()) {
+        const int sc = std::max(1, std::min(4, scale));
+        s_ = sc; w_ = std::max(480, design_w) * s_; h_ = 272 * s_;
+        if (!gpu_ || px_.size() != size_t(w_) * size_t(h_) * 4) {   // (a new size, or back from a raw frame: an empty canvas, no sprite of another size)
+            px_ok_ = false; clear_px();
+            for (auto& kv : sprites_) if (kv.second.w > 0) ge_draw_layer_sprite_drop(kv.first);
+            sprites_.clear(); spr_pub_ = 0;
+        }
+        gpu_ = true; cache_on_ = true; dry_ = false; spr_pend_ = false; inframe_ = true;
+        spr_seed_ = (0xcbf29ce484222325ull ^ uint64_t(s_) ^ (uint64_t(w_) << 8)) * 0x100000001b3ull; hh_ = spr_seed_; frame_k_ = spr_seed_;
+        spr_frame_++; spr_new_ = 0; spr_new_px_ = 0; quads_.clear(); cum_.clear(); late_.clear(); copies_.clear();
+        aborted_ = false; pin_skip_ = 0;
+        zk_ = 1.f; zx_ = zy_ = 0.f; sx_ = 0.f; opacity = 1.f;
+        tag_ = nullptr; t_begin_ = std::chrono::steady_clock::now();
+        return;
+    }
     if (!frame_cache || g_old) { begin_raw(scale); return; }
     const int sc = std::max(1, std::min(4, scale));
     const bool dry = !hot_ && !g_verify;
@@ -448,6 +518,7 @@ void MenuLayer::publish_baked(const std::vector<uint32_t>& img, int w, int h) {
 
 void MenuLayer::publish() {
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
+    if (gpu_) { spr_publish(); return; }
     run_late();
     if (!cache_on_) {   // not cached (raw / opted out): rasterised and handed over
         if (g_old) { const auto out = bake(); ge_draw_set_game_layer_copies(copies_.data(), int(copies_.size())); ge_draw_set_game_layer(out->data(), w_, h_); }
@@ -526,6 +597,6 @@ void MenuLayer::publish() {
     if (g_log) stat_note(std::string(name) + ":" + (tag_ ? tag_ : "-"), std::chrono::duration<double, std::milli>(clk::now() - t_begin_).count(), rastered ? 0 : from_cache ? 2 : 1, int(cum_.size()), inc_ ? int(snap_n_) : 0, double(last_area_), std::chrono::duration<double, std::milli>(clk::now() - t_pub_).count());
 }
 
-void MenuLayer::clear() { pub_key_ = 0; inframe_ = false; ge_draw_clear_game_layer(); }
+void MenuLayer::clear() { pub_key_ = 0; spr_pub_ = 0; inframe_ = false; ge_draw_clear_game_layer(); }
 
 }  // namespace dissidia

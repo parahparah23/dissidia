@@ -215,6 +215,13 @@ bool ge_draw_game_layer_touch();
 /// destination of another size stretches. Opaque. Kept with the layer image; set them before ge_draw_set_game_layer.
 struct GeLayerCopy { float sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1; };
 void ge_draw_set_game_layer_copies(const GeLayerCopy* c, int n);
+/// Game layer from sprites (composited on the GPU, so a frame where little changes uploads little): a sprite is a small RGBA image (straight
+/// alpha, row 0 = top) kept by the runtime under `id` until dropped; a frame is a list of sprites placed at layer pixels (x, y) of a w x h
+/// layer, drawn in order ("over"). Shown, timed out and cleared like ge_draw_set_game_layer (the copies set before it go with it). Any thread.
+struct GeLayerQuad { uint64_t id; int x, y; };
+void ge_draw_layer_sprite_add(uint64_t id, int w, int h, const uint32_t* rgba);
+void ge_draw_layer_sprite_drop(uint64_t id);
+void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n);
 
 /// Present the last frame with the dialog/menu overlay now (game paused).
 /// Main (GL) thread.

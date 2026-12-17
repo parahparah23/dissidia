@@ -947,7 +947,7 @@ const MsImg& ms_bake(int sel, bool online, int sc) {
 void modesel_draw(bool group_online) {
     const int sc = std::max(2, psp_sddialog::output_scale());
     if (ms_lag_old()) { g_layer.begin_raw(sc); modesel_draw_body(group_online); g_layer.publish(); return; }
-    if (look_new()) { g_layer.begin(sc); modesel_draw_body(group_online); g_layer.tag("modesel"); g_layer.publish(); return; }   // (16 Dec: the retail look animates: the frame cache keeps the poses instead of one baked image per row)
+    if (look_new() || dissidia::MenuLayer::sprites_on()) { g_layer.begin(sc); modesel_draw_body(group_online); g_layer.tag("modesel"); g_layer.publish(); return; }   // (16 Dec: the retail look animates: the frame cache keeps the poses instead of one baked image per row)
     const int key = ms_key(g_ms_sel, group_online, sc);
     if (key == g_ms_pub_key && ge_draw_game_layer_serial() == g_ms_pub_serial && ge_draw_game_layer_touch()) return;
     const MsImg& m = ms_bake(g_ms_sel, group_online, sc);
@@ -955,7 +955,7 @@ void modesel_draw(bool group_online) {
     g_ms_pub_serial = ge_draw_game_layer_serial(); g_ms_pub_key = key;
 }
 void modesel_prebake(bool group_online) {   // one missing row's image per idle frame
-    if (ms_lag_old() || look_new()) return;
+    if (ms_lag_old() || look_new() || dissidia::MenuLayer::sprites_on()) return;   // (sprites: nothing to bake)
     const int sc = std::max(2, psp_sddialog::output_scale());
     for (int k = 0; k < ms_count(group_online); k++) if (!g_ms_cache.count(ms_key(k, group_online, sc))) { ms_bake(k, group_online, sc); return; }
 }

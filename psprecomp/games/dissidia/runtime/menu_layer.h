@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "psp_ge_draw.h"
 
@@ -41,6 +42,10 @@ public:
     // raw frames draw it at once. PSPRECOMP_MENULATE_OLD=1: drawn where called (and the old stepped animations, late_old()).
     void late(std::function<void()> f);
     static bool late_old();
+    // 16 Dec (user: "all our menus should be on gpu"; RP6 profile: 95% of the game thread in this painter): every layer published with publish() is a
+    // list of sprites, one per primitive, painted once (keyed by its parameter hash) and composited by the GPU (ge_draw_set_game_layer_sprites).
+    // A frame where nothing moved costs the hashing; a moving part costs its own box. PSPRECOMP_MENUGPU_OLD=1: the whole-layer CPU image as before.
+    static bool sprites_on();
     // A screen that writes pixels itself (blend): note() its parameters, then draw only if want_raster() (false in a hash-only pass and for the unchanged
     // leading part of an animated screen, whose pixels are already there).
     bool want_raster() { return gate(); }
@@ -99,6 +104,15 @@ private:
     void take_snapshot(size_t k);
     void restore_rows(const int bb[4]);
     void put(int x, int y, float r, float g, float b, float a);   // blend() without the dry check
+    bool gpu_gate();      // gate() in sprite mode: the previous primitive's pixels become its sprite; true = paint this one into the (clear) canvas
+    void spr_flush();
+    void spr_publish();
+    struct Spr { int x = 0, y = 0, w = 0, h = 0; uint64_t used = 0; };   // w 0: the primitive drew nothing
+    bool gpu_ = false, spr_pend_ = false;
+    uint64_t spr_k_ = 0, spr_seed_ = 0, frame_k_ = 0, spr_frame_ = 0, spr_pub_ = 0, spr_pub_serial_ = 0;
+    int spr_new_ = 0; double spr_new_px_ = 0;
+    std::unordered_map<uint64_t, Spr> sprites_;
+    std::vector<GeLayerQuad> quads_;
     void convert(int x0, int y0, int x1, int y1) const;           // px_ -> out_ for the rectangle
     void row_done(int y, int lo, int hi) {   // a row's pixels lo..hi were written by put_nb: the spans and boxes once for the row
         rs_hit(y, lo, hi);
