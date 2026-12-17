@@ -20212,7 +20212,7 @@ using dissidia::LayerColor;
 // team panel (who is on which team, which fighter the page shows). PSPRECOMP_OPPINFO_OLD=1: the first version (every fighter, small hint).
 struct Entry { uint32_t rec; int side; int ch; bool own; int team; };
 struct Team { std::string label; bool mine = false; std::vector<int> chars; std::vector<int> entry; };   // entry: index into g_list per char, -1 = no record yet
-std::vector<Entry> g_list; std::vector<Team> g_teams; int g_cur = 0; uint32_t g_page = 0, g_buf = 0, g_prev_btn = 0, g_gen = ~0u; float g_hint_t = 0;
+bool g_was = false; std::vector<Entry> g_list; std::vector<Team> g_teams; int g_cur = 0; uint32_t g_page = 0, g_buf = 0, g_prev_btn = 0, g_gen = ~0u; float g_hint_t = 0;
 dissidia::MenuLayer g_hl("oppinfo", false);
 constexpr uint32_t kSaveChars = 0x08BAFC90u, kStride = 0x778u, kMax = 12;
 uint32_t save_record(int ch) {
@@ -20384,6 +20384,9 @@ void hint() {
         ge_draw_set_game_layer_ttl(200); g_hl.publish(); return;
     }
     if (g_teams.empty()) { g_hl.clear(); return; }
+// 16 Dec: free nodes left in the text system's rings (cache objects +0xA7F0, line nodes +0xE2B8, glyph nodes +0xF2B0): the page's texts take them, freed texts
+// give them back only through the per-frame maintenance FUN_0887DBD4 (two passes: a freed text's counter goes 0, -1, freed)
+uint32_t text_ring_free(uint32_t off) { const uint32_t m = rd(0x089D6998u); uint32_t h = rd(m + off), n = 0; const uint32_t first = h; while (h && rd(h) && n < 30000) { h = rd(h + 4u); ++n; if (h == first) break; } return n; }
     g_hl.begin(std::max(2, psp_sddialog::output_scale()));
     auto rect = [&](float x0, float y0, float x1, float y1, LayerColor c) { g_hl.band(x0, y0, x1, y1, [&](float, float) { return c; }); };
     auto frame = [&](float x0, float y0, float x1, float y1, float t, LayerColor c) { rect(x0, y0, x1, y0 + t, c); rect(x0, y1 - t, x1, y1, c); rect(x0, y0, x0 + t, y1, c); rect(x1 - t, y0, x1, y1, c); };
@@ -20393,6 +20396,11 @@ void hint() {
     const float x0 = 8.f, y0 = 52.f, avail = (btn ? 22.f : 34.f);
     const float rowh = std::min(12.f, avail / float(std::max<size_t>(1, nt))), fh = rowh - 2.f;
     float y = y0;
+    // 16 Dec (user, RP6: "after the first page, everything was blank"): the release above only marks the page's texts free; their cache objects, line and glyph
+    // nodes go back to the rings in the text maintenance of the next two frames, and the build runs on the very next tick: page 2 found the rings empty (94 / 254 / 119
+    // free left after page 1, 0 after page 2), its texts were not made, page 3 and on stayed blank. Run the maintenance now. PSPRECOMP_OPPINFO_REBUILD_OLD=1: old.
+    static const bool rebuild_old = std::getenv("PSPRECOMP_OPPINFO_REBUILD_OLD") != nullptr;
+    if (!rebuild_old) if (FuncPtr mt = fn(0x0887E4F4u)) for (int k = 0; k < 3; ++k) { mt(g_ram, g_ctx); *g_ctx = sv; }
     for (size_t ti = 0; ti < nt; ti++) {
         const Team& T = g_teams[ti];
         const LayerColor plate = T.mine ? LayerColor{58, 118, 88, 0.92f} : LayerColor{150, 40, 52, 0.95f};
@@ -20444,7 +20452,7 @@ void oppinfo_hook(uint8_t* rdram, recomp_context* ctx) {
     if (pressed & 0x8000u) pend = true;
     if (pend && rd(page + 0xF34u) == 2u) { pend = false; if (g_list.size() > 1) {
         g_cur = (g_cur + 1) % static_cast<int>(g_list.size());
-        recomp_context* keep = g_ctx; g_ctx = ctx; show(page, g_list[size_t(g_cur)]); g_ctx = keep;
+        recomp_context* keep = g_ctx; g_ctx = ctx; show(page, g_list[size_t(g_cur)]); g_ctx = keep; g_was = false;
         return;   // the page builds on its next tick
     } }
     g_orig_oppinfo(rdram, ctx);
@@ -20488,6 +20496,9 @@ int g_overflow_hi = 0;   // the highest index seen (reset with the membership)
 int overflow_index() {
     if (!g_overflow_member.load()) { g_overflow_hi = 0; return -1; }
     uint8_t me[6]; psp_adhoc_local_mac(me); int k = 0;
+    // 16 Dec: what the build made, once per build (tests: every page must leave the rings as full as page 1 did)
+    { bool& was = oppinfo::g_was; const bool built = rd(page + 0xF34u) == 2u; if (built && !was) { uint32_t objs = 0; for (uint32_t k = 0; k < 14; ++k) if (rd(page + 4u * k)) ++objs;
+        std::fprintf(stderr, "[OPPINFO] built: page %d objs %u tabs %u free cache %u line %u glyph %u\n", oppinfo::g_cur + 1, objs, rd(page + 0xF38u), oppinfo::text_ring_free(0xA7F0u), oppinfo::text_ring_free(0xE2B8u), oppinfo::text_ring_free(0xF2B0u)); } was = built; }
     uint8_t d[16][48]; int lens[16] = {}; uint8_t macs[16][6] = {}; const int n = psp_adhoc_group_game_data(d, lens, 16, macs);
     for (int i = 0; i < n && i < 16; i++) if (lens[i] >= 4 && d[i][0] == 'T' && d[i][1] == 'T' && (d[i][3] & 2u) && std::memcmp(macs[i], me, 6) < 0) k++;
     if (k < g_overflow_hi) k = g_overflow_hi; g_overflow_hi = k;   // (never down: between the room and the battle group the other flags vanish for a moment)
