@@ -45,6 +45,7 @@ def main(argv):
     ap.add_argument('--tag', action='store_true', help='free-for-all: every human also picks a tag-in')
     ap.add_argument('--extra', type=int, default=0, help='Teams mode with the host\'s FIGHTERS above 2 (16 Dec, #232; env PSPRECOMP_TAGTEAM_TEST_FPP): every human picks this many more fighters (3rd..) after the tag-in (event pick 3.., then Down 2+k and the copy index in Rights in the picker)')
     ap.add_argument('--extra-copies', default='', help='with --extra: comma list of the copy indexes that pick fighters 3.. (default: every copy; 16 Dec, party panel: unequal shares of the team budget)')
+    ap.add_argument('--cpu-edit-test', action='store_true', help='16 Dec (CPU edits, after --party-test): the member B edits the CPU of its team (fighter + job), is refused a CPU of the other team and a CPU past the team budget (TEAM FULL), removes its CPU (confirm), adds a CPU to its team and gives it a job; the host removes the 3rd of the other CPU; a real Circle closes the party panel')
     ap.add_argument('--party-test', action='store_true', help='16 Dec (FIGHTERS party panel): after the picks every copy tries one pick past its team budget (event pick 4, refused), then screenshots of the party panel (own row, and on the host a CPU row)')
     ap.add_argument('--floor-test', action='store_true', help='16 Dec (FIGHTERS floor): after the mains the host moves CPU row 1 to team B (three members), steps FIGHTERS down twice (the second is refused) and back')
     ap.add_argument('--same-main', action='store_true', help='free-for-all: every human picks the SAME main (the first character of the picker; 9 Dec: the game must allow it for players of one party column)')
@@ -625,6 +626,33 @@ def ffa_flow(a, cs, S, out):
             evp(c, 'party slot 1'); time.sleep(0.8); m.shot(c, out, 'party_%s_panel_slot2' % c.side); evp(c, 'party close'); time.sleep(0.8); m.shot(c, out, 'party_%s_rows' % c.side)
         for k in range(a.cpus):
             f.log('host: party cpu %d -> %s' % (k, evp(cs[0], 'party cpu %d' % k))); time.sleep(1.5); m.shot(cs[0], out, 'party_%s_panel_cpu%d' % (cs[0].side, k)); evp(cs[0], 'party close'); time.sleep(0.8)
+    if a.cpu_edit_test:   # (16 Dec) the CPU edits: a member edits / removes / adds the CPUs of his team over the host
+        import json, socket
+        def evc(c, cmd):
+            with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
+                so.sendall(('G tt.%s\n' % cmd).encode()); fh = so.makefile('rb'); h = fh.readline().decode(errors='replace').strip()
+                return (True, fh.read(int(h[3:])).decode(errors='replace')) if h.startswith('OK ') else (False, h[4:])
+        hc, mc = cs[0], cs[1]
+        def free_chars(c, k=1):
+            ok, st = evc(c, 'state'); used = set(); ros = []
+            if ok:
+                js = json.loads(st); ros = [x for x in js.get('roster', []) if x]
+                for r in js['rows']: used |= {r['main'], r['tag']} | set(r['x'])
+            return [ch for ch in reversed(ros) if ch not in used][:k] or [0]
+        def lg(msg, r): f.log('cpuedit: %s -> %s' % (msg, r))
+        lg('B party cpu 0', evc(mc, 'party cpu 0')); time.sleep(1.5); m.shot(mc, out, 'cpuedit_B_panel_cpu0')
+        ch1 = free_chars(mc)[0]; lg('B cpu set 0 0 %d 7' % ch1, evc(mc, 'cpu set 0 0 %d 7' % ch1)); time.sleep(2.0); m.shot(mc, out, 'cpuedit_B_panel_cpu0_edited'); m.shot(hc, out, 'cpuedit_A_rows_after_B_edit')
+        lg('B cpu add (team full)', evc(mc, 'cpu add')); time.sleep(0.8); m.shot(mc, out, 'cpuedit_B_team_full'); time.sleep(1.5)
+        lg('B cpu set 1 0 (other team)', evc(mc, 'cpu set 1 0 %d -1' % free_chars(mc)[0]))
+        lg('B cpu pick 0 0 (grid)', evc(mc, 'cpu pick 0 0')); time.sleep(1.2); m.shot(mc, out, 'cpuedit_B_grid'); evc(mc, 'party close'); time.sleep(0.6)
+        lg('B cpu del 0 0 (confirm)', evc(mc, 'cpu del 0 0')); time.sleep(1.0); m.shot(mc, out, 'cpuedit_B_remove_confirm')
+        lg('B cpu confirm', evc(mc, 'cpu confirm')); time.sleep(2.0); m.shot(mc, out, 'cpuedit_B_rows_removed')
+        lg('B cpu add', evc(mc, 'cpu add')); time.sleep(2.0)
+        ch2 = free_chars(mc)[0]; lg('B cpu set 1 0 %d 7' % ch2, evc(mc, 'cpu set 1 0 %d 7' % ch2)); time.sleep(2.0); m.shot(mc, out, 'cpuedit_B_rows_added')
+        lg('A cpu del 0 2', evc(hc, 'cpu del 0 2')); time.sleep(1.5)
+        lg('A party cpu 0', evc(hc, 'party cpu 0')); time.sleep(1.0); evc(hc, 'party slot 2'); time.sleep(1.0); m.shot(hc, out, 'cpuedit_A_panel_cpu0_plus'); evc(hc, 'party close'); time.sleep(0.6)
+        lg('B party open', evc(mc, 'party open')); time.sleep(1.0); mc.cmd('B %X 400' % m.BTN['circle']); time.sleep(2.5)
+        lg('B state after the Circle', evc(mc, 'state')); m.shot(mc, out, 'cpuedit_B_after_circle')
     time.sleep(1.0); m.shot(A, out, 'g_A_players_host')
     for c in cs[1:]: m.shot(c, out, 'g_%s_players_member' % c.side)
     def to_battle(rnd):   # DONE / READY / the Battle Lobby / Enter Battle; rnd > 0 (--rematch): every log wait counts only lines after the previous round

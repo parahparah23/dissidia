@@ -14,6 +14,7 @@ struct LobbyRow {
     uint8_t xp[3] = {};             // 16 Dec (#232 FIGHTERS): his picks 3-5 (0 = none)
     uint8_t xj[3] = {};             // (and their jobs)
     uint8_t pick_main = 0, pick_tag = 0;   // 16 Dec (#232): his FFAROSTER picks (beacon bytes 19-20; own: g_me): an overflow member has no retail row for them
+    uint8_t mac[6] = {};            // (16 Dec, CPU edits: who asked the host)
 };
 // 15 Dec (#232 phase 2, the Teams mode; tagteam.cpp)
 bool dissidia_tagteam_lobby_teamplay(); void dissidia_tagteam_lobby_teamplay_set(bool on, int humans);
@@ -38,7 +39,18 @@ void dissidia_tagteam_lobby_teams_set(uint8_t packed);
 int dissidia_tagteam_lobby_stagecap();              // tagteam.cpp (15 Dec): the Teams mode's ON STAGE: fighters at once (0 = every seat, up to 6; else 4 / 3)
 void dissidia_tagteam_lobby_stagecap_step(int dir);  // the host steps it (Everyone -> 4 -> 3)
 // 16 Dec (FIGHTERS): from 3 up a TEAM total shared by the members (budget_on); team_budget: per team the fighters humans + CPU main reserve (hard) / all used, and each CPU row's count
-bool dissidia_tagteam_budget_on(); void dissidia_tagteam_team_budget(int m, const int* hn, const int* ht, int nh, const int* ct, int nc, int hard_out[8], int used_out[8], int cpu_out[12]);
+bool dissidia_tagteam_budget_on(); void dissidia_tagteam_team_budget(int m, const int* hn, const int* ht, int nh, const int* ct, int nc, int hard_out[8], int used_out[8], int cpu_out[12], const uint8_t* cap = nullptr);
+// 16 Dec (FIGHTERS, party panel; user: "allow people to edit the cpus on their team including removing fighters or the cpu entirely"): the players' edits of the CPU rows, kept by the
+// room host. Per CPU row k and fighter slot q (0 main, 1 tag-in, 2-4 the 3rd..5th): ch 0 = the line-up's fighter, else that character; job 0 = the line-up's job, 16 + j = job j;
+// cap 0 = as many fighters as the team's budget leaves it, 1-5 = at most that. A member asks the host for a change (side channel 8, tagteam_menu.cpp cpuedit_pump), the host
+// applies it and sends the table to every copy; the battle takes it from the host's roster (tail 'C'). Only when every copy in the group knows it (beacon byte 22 bit 2).
+struct CpuEdits { uint8_t cap[12] = {}; uint8_t ch[12][5] = {}; uint8_t job[12][5] = {}; };
+static_assert(sizeof(CpuEdits) == 132, "CpuEdits rides the side channel and the roster tail as 132 bytes");
+CpuEdits& dissidia_tagteam_cpuedit();          // the menus' table (the host's own, a member's copy of the host's)
+bool dissidia_tagteam_cpuedit_all();           // every other copy in the group knows the edits (and PARTYPANEL_OLD is off)
+bool dissidia_tagteam_cpuedit_on();            // the edits apply: all of the above and the FIGHTERS team budget (3 and up)
+bool dissidia_tagteam_peer_cpuedit(const uint8_t mac[6]);   // that player's copy knows them
+bool dissidia_tagteam_host_mac(uint8_t out[6]);             // the room host's MAC; false when there is none or this copy is the host
 int dissidia_tagteam_lobby_fpp(); void dissidia_tagteam_lobby_fpp_step(int dir);   // 16 Dec (#232): FIGHTERS per player in the Teams mode (1-5, default 2)
 int dissidia_tagteam_lobby_tagrule();               // tagteam.cpp (16 Dec, #232): the host's tag-in rules (Teams mode): bit 0 KO only, bits 1-3 cooldown index, bit 4 free (no assist bar), bit 5 any time (not neutral only)
 void dissidia_tagteam_lobby_tagrule_step(int which, int dir);   // the host steps one: 0 TAG-IN, 1 TAG COOLDOWN, 2 TAG COST, 3 TAG TIMING

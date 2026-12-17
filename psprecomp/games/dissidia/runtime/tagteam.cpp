@@ -334,6 +334,7 @@ struct NetPlayer { int party = -1; bool host = false, local = false, overflow = 
     uint8_t team = 0xFF;   // 15 Dec (#232 phase 2, the Teams mode): the team this player picked on the players screen (beacon byte 18 bits 4-6 = team + 1; 0xFF = not picked: seat % 2)
     uint8_t xp[3] = {}, xj[3] = {};   // 16 Dec (#232 FIGHTERS): his picks 3-5 and their jobs (fighters_pack: beacon bytes 16-17 + bits 1-7 of bytes 5 and 29; roster tail 'X')
     uint8_t rid = 0xFF, pick_main = 0, pick_tag = 0;   // 14 Dec (#231 FFAROSTER): online FFA, his room member id and his own picks (beacon bytes 18-20)
+    bool cpuedit = false;   // 16 Dec (FIGHTERS, party panel): this copy knows the CPU edits (beacon byte 22 bit 2; side channel 8, roster tail 'C')
     uint8_t lobby[8] = {}; };   // the host's battle lobby (beacon bytes 40-47; lobby[0] == 'L' when set)   // cfg[row] = {STRENGTH 1-9, LEVEL 0 = Auto / 1-100, TYPE 0 = Random / 1-8} of a CPU row. mac: the player's ad-hoc MAC (who drives a fighter in the lock-step, tagteam_net.cpp)
 bool g_room_host = false;    // 5 Dec (online menus): this machine created a room (a started host matching), before any party exists: its lobby (mode) goes out in the beacons and it may set it
 NetPlayer g_me;              // this player (party / host read every sync, regs while the setup screen runs)
@@ -487,6 +488,7 @@ bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
         if (b <= 100) p.cfg[r][1] = b;
     }
     std::memcpy(p.lobby, d + 40, 8);
+    p.cpuedit = (d[22] & 4u) != 0;   // (16 Dec: the icon form of byte 22 is 0xC0 | 2 bits, so bit 2 is free; an older build never sets it)
     if ((d[18] & 0x80u) && __builtin_popcount(p.own_mask) <= 2 && !std::getenv("PSPRECOMP_TAGTEAM_FFAROSTER_OLD")) { p.rid = d[18] & 0x0Fu; p.team = ((d[18] >> 4) & 7u) ? static_cast<uint8_t>(((d[18] >> 4) & 7u) - 1u) : 0xFF; p.pick_main = d[19] <= 0x3F ? d[19] : 0; p.pick_tag = d[20] <= 0x3F ? d[20] : 0; p.icon = (d[22] & 0xC0u) == 0xC0u ? static_cast<uint16_t>(((d[22] & 3u) << 8) | d[23]) : 0; p.cpu_seed = d[21]; if (p.cpu_mask == 0 && !std::getenv("PSPRECOMP_TAGTEAM_FIGHTERS_OLD")) fighters_unpack(d, p.xp, p.xj); }   // (FFAROSTER: only online FFA writes them, where a human has at most 2 own rows, so CPU-settings slots 1-2 are free; no ffaroster_on() here: the lobby lookup parses the beacons, it recursed)
     p.bp_n = std::min<int>(d[24], 5);
     p.cpu_teams2 = p.bp_n == 0 ? static_cast<uint16_t>(d[25] | (d[26] << 8)) : 0;
@@ -617,6 +619,7 @@ void mp_sync_mode() {
     if (!roompage_old()) if (const int rc = psp_adhoc_matching_room_count(); rc > 0) d[3] |= static_cast<uint8_t>(std::min(rc, 63) << 2);   // (the room host: players in the room, bits 2-7; user: "a count of total connected players on that screen")
     dissidia_tagteam_overflow_member_clear();   // (only when this copy made or searched a new room since it joined as an overflow member)
     if (!roompage_old() && (psp_adhoc_overflow_host(nullptr) || dissidia_tagteam_overflow_member())) { d[3] |= 2u; if (!(d[18] & 0x80u)) if (const uint16_t ic = own_card_icon()) { d[22] = static_cast<uint8_t>(0xC0u | (ic >> 8)); d[23] = static_cast<uint8_t>(ic & 0xFFu); } }
+    if (static const bool ppo = std::getenv("PSPRECOMP_TAGTEAM_PARTYPANEL_OLD") != nullptr; !ppo) d[22] |= 4u;   // 16 Dec (FIGHTERS, party panel): this copy knows the CPU edits (an older build reads byte 22 only as 0xC0 | icon)
     psp_adhoc_set_game_data(d, kTagNetLen);
     bool any = local, all_know = true;
     for (int i = 0; i < n && i < 16; i++) {
@@ -2123,6 +2126,7 @@ bool ffa_jobs_new() { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_FFA
 bool ffa_sp_jobs_on(); int ffa_sp_job_of_char(int ch); int ffa_sp_job_by_cfg(int ch, bool slot_pos_ok, int side, int idx); int ffa_jseat_actor(uint32_t a); int ffa_jseat_key(int akey);
 bool ffa_jobs_battle();   // online FFA with the new powers, or the offline FFA with jobs
 int ffa_job_resolved(int p, int f); int ffa_tag_peek(int p);
+int cpuedit_job_battle(int ch);   // below (16 Dec, CPU edits)
 void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t bs = static_cast<uint32_t>(ctx->r[4]);
     g_ram = rdram; g_ctx = ctx;
@@ -2234,7 +2238,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ffa_now() && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_FFAMENU_OLD")) {   // 5 Dec (round 4): the CPU fighters' random jobs (the host drew them, they came in his beacon: the same on every machine) into the slots no human gave a job
         uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); int ci = 0;
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; const int cnt = 5;
-            for (int k = 0; k < 5 && k < cnt; k++) { uint8_t& jb = g_ram[(at + 5u + uint32_t(k)) & 0x07FFFFFFu]; if (jb == 255 && g_ram[(at + uint32_t(k)) & 0x07FFFFFFu] != 255) jb = cj[(ci++) & 3] & 15; } }
+            for (int k = 0; k < 5 && k < cnt; k++) { uint8_t& jb = g_ram[(at + 5u + uint32_t(k)) & 0x07FFFFFFu]; if (jb == 255 && g_ram[(at + uint32_t(k)) & 0x07FFFFFFu] != 255) { jb = cj[(ci++) & 3] & 15; if (const int ej = cpuedit_job_battle(g_ram[(at + uint32_t(k)) & 0x07FFFFFFu]); ej >= 0) { jb = static_cast<uint8_t>(ej); std::fprintf(stderr, "[CPUEDIT] battle: CPU fighter char %d (team record %u member %d) fights with job %d (a player's edit)\n", g_ram[(at + uint32_t(k)) & 0x07FFFFFFu], sd, k, ej); } } } }
     }
     if (ffa_now() && !comms_battle() && ffa_sp_jobs_on()) {   // 10 Dec: the offline FFA's chosen jobs into the team records (the game's own fighters / powers read them) and the character -> job map
         if (g_char_job_gen != g_battle_gen) { g_char_job_gen = g_battle_gen; g_char_job.clear(); }
@@ -3519,7 +3523,8 @@ int game_rand_impl() {   // the game's rand(): one step of its LCG word (the hos
     s = s * 0x343FDu + 0x269EC3u; wr(W, s); return static_cast<int>((s >> 16) & 0x7FFFu);
 }
 // The line-up from a seed and the characters the humans have: main[k] / tag[k] of CPU row k (0 = none left). The same on every copy.
-void cpu_plan_from(uint32_t seed, const bool used_in[64], int rows, uint8_t main_out[12], uint8_t tag_out[12], uint8_t ext_out[3][12] = nullptr, int crows = 12) {
+void cpuedit_over(const CpuEdits& ed, const bool human[64], const std::vector<int>& cand, int crows, uint8_t main_out[12], uint8_t tag_out[12], uint8_t ext_out[3][12]);
+void cpu_plan_from(uint32_t seed, const bool used_in[64], int rows, uint8_t main_out[12], uint8_t tag_out[12], uint8_t ext_out[3][12] = nullptr, int crows = 12, const CpuEdits* ed = nullptr, const bool* human = nullptr) {
     bool used[64]; std::memcpy(used, used_in, sizeof used);
     std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);
     uint32_t s = seed ? seed : 1u;
@@ -3531,6 +3536,17 @@ void cpu_plan_from(uint32_t seed, const bool used_in[64], int rows, uint8_t main
     // They come from the END of the shuffled list (row k: 3k+x from the back) and only where that is past the tags of the crows CPU rows actually present, so a short pool (the game's
     // loadable fighters minus the humans') still gives the rows there are theirs, and never repeats a main or a tag-in.
     if (ext_out) for (int x = 0; x < 3; x++) for (int k = 0; k < 12; k++) { const int e = static_cast<int>(cand.size()) - 1 - (3 * k + x); ext_out[x][k] = (k < rows && k < crows && e > 12 + crows - 1) ? static_cast<uint8_t>(cand[static_cast<size_t>(e)]) : 0; }
+    if (ed && ext_out) cpuedit_over(*ed, human ? human : used_in, cand, crows, main_out, tag_out, ext_out);
+}
+// 16 Dec (FIGHTERS, party panel; user: "allow people to edit the cpus on their team"): the players' CPU edits (the host's table, tagteam_lobby.h CpuEdits) over the line-up.
+// An edited fighter takes its slot unless a human has that character or an earlier slot took it; a line-up fighter an edit took goes to the next character nobody has.
+// The same inputs on every copy (the table in the host's beacon-side channel / roster tail 'C', the humans' picks), so the same fighters everywhere.
+void cpuedit_over(const CpuEdits& ed, const bool human[64], const std::vector<int>& cand, int crows, uint8_t main_out[12], uint8_t tag_out[12], uint8_t ext_out[3][12]) {
+    const int R = std::clamp(crows, 0, 12); uint8_t* sl[12][5]; bool fixed[12][5] = {}, all[64] = {};
+    for (int k = 0; k < 12; k++) { sl[k][0] = &main_out[k]; sl[k][1] = &tag_out[k]; for (int x = 0; x < 3; x++) sl[k][2 + x] = &ext_out[x][k]; }
+    for (int k = 0; k < R; k++) for (int q = 0; q < 5; q++) { const int c = ed.ch[k][q]; if (c > 0 && c < 64 && !human[c] && !all[c] && playable_char(c) && info_for_char(c)) { *sl[k][q] = static_cast<uint8_t>(c); fixed[k][q] = all[c] = true; } }
+    std::vector<uint8_t*> bump; for (int k = 0; k < R; k++) for (int q = 0; q < 5; q++) { const int c = *sl[k][q]; if (fixed[k][q] || !c) continue; if (all[c]) bump.push_back(sl[k][q]); else all[c] = true; }
+    for (uint8_t* b : bump) { int sp = 0; for (int c : cand) if (c > 0 && c < 64 && !all[c] && !human[c]) { sp = c; break; } *b = static_cast<uint8_t>(sp); if (sp) all[sp] = true; }
 }
 bool budget_on(); int cpu_row_fighters(int k);   // below (16 Dec, FIGHTERS)
 bool partypanel_old() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_PARTYPANEL_OLD") != nullptr; return v; }   // 16 Dec: the CPU rows get no picks 3.. (and the players screen keeps the face chips)
@@ -3545,21 +3561,36 @@ const NetPlayer* cpu_plan_host(const std::vector<NetPlayer>& pl) {
     if (!any && g_me.host) for (const NetPlayer& p : pl) if (p.local) return &p;
     return any;
 }
-struct CpuPlan { uint32_t gen = 0xFFFFFFFFu, seed = 0; bool ok = false; uint8_t main[12] = {}, tag[12] = {}, ext[3][12] = {}; int crows = -1; } g_cpuplan;
+struct CpuPlan { uint32_t gen = 0xFFFFFFFFu, seed = 0, ehash = 0; bool ok = false; uint8_t main[12] = {}, tag[12] = {}, ext[3][12] = {}; int crows = -1; } g_cpuplan;
+// 16 Dec (FIGHTERS, party panel): the CPU edits. g_cpuedit: the menus' table (the host's own; a member's copy of the host's, tagteam_menu.cpp cpuedit_pump). g_cpuedit_bat: the battle's,
+// from the host's roster (tail 'C'; the host: what it packed), so every copy's battle uses the same table. Off (no table) with PARTYPANEL_OLD or an older copy in the group.
+CpuEdits g_cpuedit, g_cpuedit_bat; bool g_cpuedit_bat_on = false;
+bool cpuedit_empty(const CpuEdits& e) { const uint8_t* b = reinterpret_cast<const uint8_t*>(&e); for (size_t i = 0; i < sizeof e; i++) if (b[i]) return false; return true; }
+uint32_t cpuedit_hash(const CpuEdits& e) { uint32_t h = 2166136261u; const uint8_t* b = reinterpret_cast<const uint8_t*>(&e); for (size_t i = 0; i < sizeof e; i++) h = (h ^ b[i]) * 16777619u; return h; }
+// (16 Dec, mp_party_panel desync: the host's battle set-up asked for the line-up before its roster was packed, got the plan without the edits and wrote it; the member had
+// the edits from the roster. Before a roster has set the battle's table, the menus' table stands in: the host packs exactly that, and a member holds the host's copy.)
+const CpuEdits* cpuedit_battle() {
+    if (partypanel_old()) return nullptr;
+    if (g_cpuedit_bat_on) return cpuedit_empty(g_cpuedit_bat) ? nullptr : &g_cpuedit_bat;
+    return (dissidia_tagteam_cpuedit_on() && !cpuedit_empty(g_cpuedit)) ? &g_cpuedit : nullptr;
+}
 bool cpu_plan_battle(int k, bool tag, int* out) {
     *out = 0; if (cpuplan_old() || !comms_battle() || k < 0 || k >= 12) return false;
     std::vector<NetPlayer> tmp; const std::vector<NetPlayer>& pl = snap_or_live(tmp); const NetPlayer* host = cpu_plan_host(pl);
     NetPlayer hp0; if (host) { hp0 = *host; if (hp0.local) { std::memcpy(hp0.cpu_job, g_me.cpu_job, 4); hp0.cpu_seed = g_me.cpu_seed; }
         else if (g_plan_seen.ok && std::memcmp(g_plan_seen.mac, hp0.mac, 6) == 0 && std::memcmp(g_plan_seen.job, hp0.cpu_job, 4) == 0) hp0.cpu_seed = g_plan_seen.seed; }
     int crows = 0; if (!partypanel_old()) { std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); crows = std::clamp(team_model().n - hq, 0, 12); }   // (the CPU rows there are: the extras' pool guard)
-    if (g_cpuplan.gen != g_battle_gen || (host && cpu_plan_seed(hp0) != g_cpuplan.seed) || g_cpuplan.crows != crows) {
-        g_cpuplan = CpuPlan{}; g_cpuplan.gen = g_battle_gen; g_cpuplan.crows = crows;
+    const CpuEdits* ced = cpuedit_battle(); const uint32_t eh = ced ? cpuedit_hash(*ced) : 0u;
+    if (g_cpuplan.gen != g_battle_gen || (host && cpu_plan_seed(hp0) != g_cpuplan.seed) || g_cpuplan.crows != crows || g_cpuplan.ehash != eh) {
+        g_cpuplan = CpuPlan{}; g_cpuplan.gen = g_battle_gen; g_cpuplan.crows = crows; g_cpuplan.ehash = eh;
         if (host) {
             const NetPlayer& hp = hp0; g_cpuplan.seed = cpu_plan_seed(hp);
             std::fprintf(stderr, "[CPUPLAN] seed from %s %02x%02x: CPU jobs %02X %02X %02X %02X, seed byte %02X\n", hp.local ? "this copy" : "player", hp.mac[4], hp.mac[5], hp.cpu_job[0], hp.cpu_job[1], hp.cpu_job[2], hp.cpu_job[3], hp.cpu_seed);
             bool used[64] = {}; for (int sd = 0; sd < 2; sd++) { const PartyList pt = read_party(sd); for (int i = 0; i < pt.n; i++) if (pt.ids[i] > 0 && pt.ids[i] < 64) used[pt.ids[i]] = true; }
             for (const NetPlayer& hq : pl) for (int x = 0; x < 3; x++) if (hq.xp[x] > 0 && hq.xp[x] < 64) used[hq.xp[x]] = true;   // (the humans' picks 3..: no CPU takes them)
-            cpu_plan_from(cpu_plan_seed(hp), used, 12, g_cpuplan.main, g_cpuplan.tag, g_cpuplan.ext, crows); g_cpuplan.ok = true;
+            bool human[64] = {}; for (const NetPlayer& hq : pl) { const uint8_t hc[5] = {hq.pick_main, hq.pick_tag, hq.xp[0], hq.xp[1], hq.xp[2]}; for (uint8_t c : hc) if (c > 0 && c < 64) human[c] = true; }   // (the edits' check: the humans' picks, as the players screen had them)
+            cpu_plan_from(cpu_plan_seed(hp), used, 12, g_cpuplan.main, g_cpuplan.tag, g_cpuplan.ext, crows, ced, human); g_cpuplan.ok = true;
+            if (ced) { std::string o; for (int k = 0; k < crows; k++) { char t[48]; std::snprintf(t, sizeof t, "%s%d/%d/%d/%d/%d", k ? " " : "", g_cpuplan.main[k], g_cpuplan.tag[k], g_cpuplan.ext[0][k], g_cpuplan.ext[1][k], g_cpuplan.ext[2][k]); o += t; } std::fprintf(stderr, "[CPUEDIT] battle CPU rows with the players' edits (main/tag-in/3rd/4th/5th): %s\n", o.c_str()); }
             if (budget_on() && crows > 0) { std::string o; for (int k = 0; k < crows; k++) { char t[40]; std::snprintf(t, sizeof t, "%s%d", k ? " " : "", cpu_row_fighters(k)); o += t; } std::fprintf(stderr, "[CPUPLAN] battle CPU rows' fighters (main + tag-ins the chain brings; limit %d per team): %s\n", fighters_battle_fpp(), o.c_str()); }
             if (!partypanel_old() && !fighters_old() && fighters_battle_fpp() > 2) { std::string e; for (int k = 0; k < 12; k++) { char t[24]; std::snprintf(t, sizeof t, "%s%d/%d/%d", k ? " " : "", g_cpuplan.ext[0][k], g_cpuplan.ext[1][k], g_cpuplan.ext[2][k]); e += t; } std::fprintf(stderr, "[CPUPLAN] battle picks 3/4/5 per CPU row: %s\n", e.c_str()); }
             std::fprintf(stderr, "[CPUPLAN] battle line-up (seed %08X): mains %d %d %d %d %d %d, tag-ins %d %d %d %d %d %d\n", cpu_plan_seed(hp), g_cpuplan.main[0], g_cpuplan.main[1], g_cpuplan.main[2], g_cpuplan.main[3], g_cpuplan.main[4], g_cpuplan.main[5], g_cpuplan.tag[0], g_cpuplan.tag[1], g_cpuplan.tag[2], g_cpuplan.tag[3], g_cpuplan.tag[4], g_cpuplan.tag[5]);
@@ -3570,6 +3601,13 @@ bool cpu_plan_battle(int k, bool tag, int* out) {
 }
 // CPU row k's pick 3 + x (x 0..2): the same plan, the same on every copy. 0 = none (opt-out, no plan, no character left).
 int cpu_plan_extra(int k, int x) { int d = 0; if (partypanel_old() || x < 0 || x > 2 || !cpu_plan_battle(k, false, &d) || k < 0 || k >= 12) return 0; return g_cpuplan.ext[x][k]; }
+// 16 Dec (CPU edits): the job a player gave this CPU fighter (character ch) on the players screen, -1 = none (the line-up's job). The same table and plan on every copy.
+int cpuedit_job_battle(int ch) {
+    const CpuEdits* ed = cpuedit_battle(); int d = 0; if (!ed || ch <= 0 || !cpu_plan_battle(0, false, &d)) return -1;
+    for (int k = 0; k < std::clamp(g_cpuplan.crows, 0, 12); k++) { const uint8_t c[5] = {g_cpuplan.main[k], g_cpuplan.tag[k], g_cpuplan.ext[0][k], g_cpuplan.ext[1][k], g_cpuplan.ext[2][k]};
+        for (int q = 0; q < 5; q++) if (c[q] == ch && (ed->job[k][q] & 16)) return ed->job[k][q] & 15; }
+    return -1;
+}
 // The menu's line-up: the host's seed (its own or its beacon), the humans' picks of the players screen.
 void cpu_plan_menu_impl(const int* chars, int nc, uint8_t main_out[12], uint8_t tag_out[12], uint8_t ext_out[3][12], int crows) {
     std::memset(main_out, 0, 12); std::memset(tag_out, 0, 12); if (ext_out) std::memset(ext_out, 0, 36); if (cpuplan_old()) return;
@@ -3578,7 +3616,7 @@ void cpu_plan_menu_impl(const int* chars, int nc, uint8_t main_out[12], uint8_t 
     NetPlayer hp = *host; if (hp.local) { std::memcpy(hp.cpu_job, g_me.cpu_job, 4); hp.cpu_seed = g_me.cpu_seed; }
     else if (hp.cpu_seed) { std::memcpy(g_plan_seen.mac, hp.mac, 6); std::memcpy(g_plan_seen.job, hp.cpu_job, 4); g_plan_seen.seed = hp.cpu_seed; g_plan_seen.ok = true; }
     bool used[64] = {}; for (int i = 0; i < nc; i++) if (chars[i] > 0 && chars[i] < 64) used[chars[i]] = true;
-    cpu_plan_from(cpu_plan_seed(hp), used, 12, main_out, tag_out, ext_out, crows);
+    cpu_plan_from(cpu_plan_seed(hp), used, 12, main_out, tag_out, ext_out, crows, dissidia_tagteam_cpuedit_on() ? &g_cpuedit : nullptr, used);
     if (partypanel_old() && ext_out) std::memset(ext_out, 0, 36);
 }
 void set_cpu_seed_impl(uint8_t s) { if (g_me.cpu_seed != s) { g_me.cpu_seed = s; mp_sync_mode(); } }
@@ -7509,12 +7547,12 @@ bool cputag_on() { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_CPUTAG
 // The same function runs in the menus (from the players screen's rows) and in the battle (from the roster and the team model): the same counts on every copy.
 int dissidia_tagteam_humans_now();
 bool budget_on() { return !fighters_old() && !partypanel_old() && fighters_battle_fpp() >= 3; }
-void team_budget_impl(int m, const int* hn, const int* ht, int nh, const int* ct, int nc, int hard_out[8], int used_out[8], int cpu_out[12]) {
+void team_budget_impl(int m, const int* hn, const int* ht, int nh, const int* ct, int nc, int hard_out[8], int used_out[8], int cpu_out[12], const uint8_t* cap = nullptr) {   // cap: per CPU row at most (0 = 5; the players' CPU edits)
     int left[8] = {}; for (int t = 0; t < 8; t++) hard_out[t] = used_out[t] = 0;
     for (int i = 0; i < nh; i++) { const int t = std::clamp(ht[i], 0, 7); hard_out[t] += std::max(1, hn[i]); }
     for (int k = 0; k < nc && k < 12; k++) { cpu_out[k] = 1; hard_out[std::clamp(ct[k], 0, 7)]++; }
     for (int t = 0; t < 8; t++) left[t] = std::max(0, m - hard_out[t]);
-    for (bool grew = true; grew;) { grew = false; for (int k = 0; k < nc && k < 12; k++) { const int t = std::clamp(ct[k], 0, 7); if (left[t] > 0 && cpu_out[k] < 5) { cpu_out[k]++; left[t]--; grew = true; } } }
+    for (bool grew = true; grew;) { grew = false; for (int k = 0; k < nc && k < 12; k++) { const int t = std::clamp(ct[k], 0, 7); if (left[t] > 0 && cpu_out[k] < ((cap && cap[k]) ? std::clamp<int>(cap[k], 1, 5) : 5)) { cpu_out[k]++; left[t]--; grew = true; } } }
     for (int t = 0; t < 8; t++) used_out[t] = hard_out[t]; for (int k = 0; k < nc && k < 12; k++) used_out[std::clamp(ct[k], 0, 7)] += cpu_out[k] - 1;
 }
 // CPU row k's fighter count in the battle (main + tag-ins), from the roster's picks and the team model.
@@ -7525,7 +7563,7 @@ int cpu_row_fighters(int k) {
     int hn[16], ht[16], ct[12], hard[8], used[8], cpu[12]; int nn = 0;
     for (int i = 0; i < nh && i < 16; i++) { const NetPlayer& p = *ps[static_cast<size_t>(i)]; int c = 1 + (p.pick_tag ? 1 : 0); for (int x = 0; x < 3 && x + 3 <= fpp; x++) if (p.xp[x]) c++; hn[nn] = c; ht[nn] = tm.team[i]; nn++; }
     int nc = 0; for (int s2 = nh; s2 < tm.n && nc < 12; s2++) ct[nc++] = tm.team[s2];
-    team_budget_impl(fpp, hn, ht, nn, ct, nc, hard, used, cpu); return k < nc ? cpu[k] : 1;
+    const CpuEdits* ced = cpuedit_battle(); team_budget_impl(fpp, hn, ht, nn, ct, nc, hard, used, cpu, ced ? ced->cap : nullptr); return k < nc ? cpu[k] : 1;
 }
 int cputag_limit(int k) { return !budget_on() ? ((fighters_old() || partypanel_old()) ? 1 : std::max(1, fighters_battle_fpp() - 1)) : std::max(0, cpu_row_fighters(k) - 1); }   // (tag-ins the CPU row k's fighter chain brings)
 int cputag_key(int fid) { int n = 0; while (n < 5 && g_cputag_used.count(fid + 1000 * n)) n++; return fid + 1000 * n; }
@@ -8854,6 +8892,7 @@ void ffa_result_build() {
 // is one group battle, so each fall shows its own and the notice clears by itself). The powers are worked out the booking's way (FUN_0891ED04 on a
 // private copy of the scorer's party block, kept for the whole battle: the real block is only booked at the end, tally_from_ledger).
 uint8_t job_of_char(int ch) {   // the battle's own team records (read_party: ids + jobs; identical on every machine), then the CPU map
+    if (comms_battle()) if (const int ej = cpuedit_job_battle(ch); ej >= 0) return static_cast<uint8_t>(ej);   // (16 Dec: a CPU fighter's job a player chose, CPU edits)
     if (ffa_now() && !comms_battle() && ffa_sp_jobs_on()) { const int j = ffa_sp_job_of_char(ch); if (j >= 0 && j < 16) return static_cast<uint8_t>(j); }
     if (g_bs) for (int sd = 0; sd < 2; sd++) { const PartyList pl = read_party(sd); for (int i = 0; i < pl.n && i < 8; i++) if (pl.ids[i] == ch && pl.jobs[i] < 16) return pl.jobs[i]; }
     if (g_bs && g_snap_valid && !std::getenv("PSPRECOMP_TAGTEAM_XJOB_OLD")) if (const int fpp = fighters_battle_fpp(); fpp > 2) for (const NetPlayer& p : g_snap) for (int x = 0; x < 3 && x + 3 <= fpp; x++) if (p.xp[x] == ch && p.xj[x] < 16) { static std::set<int> said; static uint32_t sg = ~0u; if (sg != g_battle_gen) { sg = g_battle_gen; said.clear(); } if (g_log && said.insert(ch).second) std::fprintf(stderr, "[FIGHTERS] char %d (pick %d) fights with job %d\n", ch, x + 3, p.xj[x]); return p.xj[x]; }   // (16 Dec, FIGHTERS: picks 3-5 are not in the records: the roster's jobs)
@@ -8873,7 +8912,9 @@ void job_hits(uint32_t A, int job) {
         g_ctx->r[29] = static_cast<int32_t>(sp0); }
     std::string all; static const int ids[] = {107, 108, 135, 288, 66, 88, 89, 90, 144, 239, 130, 131, 232, 233, 1, 10, 136};
     for (int id : ids) if (call(0x088BF4CCu, hnd, static_cast<uint32_t>(id))) { std::snprintf(c, sizeof c, " %d", id); all += c; }
-    std::fprintf(stderr, "[JOBHIT] actor %08X char %d job %d effect %d base effects:%s | all set:%s\n", A, actor_char(A), job, eid, e.c_str(), all.c_str());
+    std::string pr;   // the offence % effects' entries (135 = 0x87 BRV attack %, 136 = 0x88; docs/battle-engine/damage-model.md "Offence %"): s16 params at +4, the next entry of the same id at +12
+    for (int id : {135, 136}) { uint32_t en = call(0x088BF4CCu, hnd, static_cast<uint32_t>(id)); for (int k = 0; en && ok(en, 16) && k < 6; k++) { std::snprintf(c, sizeof c, " %d[%d %d %d]", id, static_cast<int16_t>(rdh(en + 0u)), static_cast<int16_t>(rdh(en + 4u)), static_cast<int16_t>(rdh(en + 6u))); pr += c; const uint32_t nx = rd(en + 12u); if (nx == en) break; en = nx; } }
+    std::fprintf(stderr, "[JOBHIT] actor %08X char %d job %d effect %d base effects:%s | all set:%s | offence:%s\n", A, actor_char(A), job, eid, e.c_str(), all.c_str(), pr.c_str());
 }
 void jobfx_probe(const std::vector<uint32_t>& acts, float age) {   // debug (log): what a job does to the fighter who has it (status +0x18 EX gauge, +0x1C assist gauge, HP) one second after the body is first seen
     static std::map<uint32_t, float> first; static std::set<uint32_t> done; static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; first.clear(); done.clear(); }
@@ -18136,12 +18177,18 @@ bool dissidia_tagteam_roster_host() { return comms_battle() && g_me.host; }
 bool dissidia_tagteam_roster_ready() { return g_roster_ok || !comms_battle(); }
 int roster_pack_base(uint8_t* out, int max);
 // 16 Dec (#232 FIGHTERS): after the other tails, 'X' count + per player (roster order) 8 bytes: main, tag-in, picks 3-5, their jobs (the roster record has no picks), when the host's limit is above 2.
+// 16 Dec (CPU edits): then 'C' + the host's CPU edits table (tagteam_lobby.h CpuEdits) when there is one and every copy knows it; the battle's table on every copy.
 int dissidia_tagteam_roster_pack(uint8_t* out, int max) {
+    g_cpuedit_bat_on = false;
     int n = roster_pack_base(out, max); if (n <= 0 || fighters_old() || dissidia_tagteam_lobby_fpp() <= 2) return n;
     const int cnt = out[4]; if (n + 3 + 8 * cnt > max) return n;
     out[n] = 'X'; out[n + 1] = static_cast<uint8_t>(cnt); out[n + 2] = static_cast<uint8_t>(dissidia_tagteam_lobby_fpp()); n++;   // (the limit too: a member's lobby in the battle is not the host's beacon)
     for (int i = 0; i < cnt; i++) { const NetPlayer& p = g_snap[static_cast<size_t>(i)]; uint8_t* q = out + n + 2 + 8 * i; q[0] = p.pick_main; q[1] = p.pick_tag; std::memcpy(q + 2, p.xp, 3); std::memcpy(q + 5, p.xj, 3); }
-    return n + 2 + 8 * cnt;
+    int r = n + 2 + 8 * cnt;
+    if (dissidia_tagteam_cpuedit_on() && !cpuedit_empty(g_cpuedit) && r + 1 + static_cast<int>(sizeof(CpuEdits)) <= max) {
+        out[r] = 'C'; std::memcpy(out + r + 1, &g_cpuedit, sizeof(CpuEdits)); r += 1 + static_cast<int>(sizeof(CpuEdits)); g_cpuedit_bat = g_cpuedit; g_cpuedit_bat_on = true;
+        static uint32_t lh = 0; if (cpuedit_hash(g_cpuedit) != lh) { lh = cpuedit_hash(g_cpuedit); std::fprintf(stderr, "[CPUEDIT] roster: the CPU edits go to the battle (hash %08X)\n", lh); } }
+    return r;
 }
 int roster_pack_base(uint8_t* out, int max) {   // 'T' 'R' 1 flags count, then the players
     if (!g_snap_valid) return 0;
@@ -18214,13 +18261,15 @@ bool dissidia_tagteam_roster_adopt(const uint8_t* d, int n) {   // a member: the
     g_shared_teamsw.clear();
     { const int b = 5 + kRosterRec * cnt + 7; if (n >= b + 2 && d[b] == 'W' && d[b + 1] <= kMaxPlayers && n >= b + 2 + d[b + 1]) { for (int i = 0; i < d[b + 1]; i++) g_shared_teamsw += static_cast<char>(d[b + 2 + i] & 7);
         std::string t; for (char c : g_shared_teamsw) { if (!t.empty()) t += ","; t += std::to_string(int(c)); } std::fprintf(stderr, "[TEAMS] host's team layout (%d seats): %s\n", int(g_shared_teamsw.size()), t.c_str()); } }
-    g_shared_tagrule = 0; g_shared_tagrule_set = false; g_shared_fpp = 0;
+    g_shared_tagrule = 0; g_shared_tagrule_set = false; g_shared_fpp = 0; g_cpuedit_bat_on = false;
     { int b = 5 + kRosterRec * cnt + 5; if (n >= b + 2 && d[b] == 'M') { b += 2; if (n >= b + 2 && d[b] == 'W') b += 2 + d[b + 1]; }   // (16 Dec: the host's tag-in rules after the team tails)
       if (n >= b + 2 && d[b] == 'G') { g_shared_tagrule = d[b + 1] & 63; g_shared_tagrule_set = true; std::fprintf(stderr, "[TAGMENU] host's tag-in rules: %d\n", g_shared_tagrule); b += 2; }
       if (n >= b + 3 + 8 * cnt && d[b] == 'X' && d[b + 1] == cnt) {   // (16 Dec, #232 FIGHTERS: the host's limit and its copy of every player's picks)
           g_shared_fpp = std::clamp<int>(d[b + 2], 1, 5); b++;
           std::string o = " limit " + std::to_string(g_shared_fpp) + ":"; for (int i = 0; i < cnt; i++) { const uint8_t* q = d + b + 2 + 8 * i; NetPlayer& p = g_snap[static_cast<size_t>(i)]; p.pick_main = q[0]; p.pick_tag = q[1]; std::memcpy(p.xp, q + 2, 3); std::memcpy(p.xj, q + 5, 3); char t[48]; std::snprintf(t, sizeof t, " %d+%d+%d,%d,%d", q[0], q[1], q[2], q[3], q[4]); o += t; }
-          std::fprintf(stderr, "[FIGHTERS] host's roster: picks per player (main+tag-in+3rd,4th,5th):%s\n", o.c_str()); } }
+          std::fprintf(stderr, "[FIGHTERS] host's roster: picks per player (main+tag-in+3rd,4th,5th):%s\n", o.c_str());
+          const int cb = b + 2 + 8 * cnt;   // (16 Dec, CPU edits: the host's table for the battle)
+          if (n >= cb + 1 + static_cast<int>(sizeof(CpuEdits)) && d[cb] == 'C') { std::memcpy(&g_cpuedit_bat, d + cb + 1, sizeof(CpuEdits)); g_cpuedit_bat_on = true; std::fprintf(stderr, "[CPUEDIT] host's roster: the CPU edits for the battle (hash %08X)\n", cpuedit_hash(g_cpuedit_bat)); } } }
     std::fprintf(stderr, "[CPUFILL] host's CPU fill: %s\n", g_shared_fill ? ("on, strength " + std::to_string(g_shared_fill)).c_str() : "off");
     std::fprintf(stderr, "[TTCPU] host's rules: assists %s, EX Burst rule %s, free-for-all %s, 3 v 3 %s\n", (d[3] & 1) ? "on" : "off", (d[3] & 2) ? "fight" : "freeze", (d[3] & 4) ? ((d[3] & 0x10) ? "3" : ((d[3] & 8) && ownteams_on()) ? "6" : "4") : "off", (d[3] & 8) ? "on" : "off");
     if (d[3] & 0x20) std::fprintf(stderr, "[TTCPU] host's rules: 1 vs 1 Duel, no party member comes in\n");
@@ -19855,7 +19904,7 @@ int dissidia_tagteam_lobby_roster(LobbyRow out[16]) {
         const NetPlayer& p = *pp; LobbyRow& r = out[k]; r = LobbyRow{};
         std::string nick = p.local ? "You" : "Player";
         if (!p.local) for (int i = 0; i < nm; i++) if (!std::memcmp(macs[i], p.mac, 6) && nicks[i][0]) nick = nicks[i];
-        std::snprintf(r.name, 32, "%s", nick.c_str()); r.n = static_cast<uint8_t>(std::min(p.n, 5)); std::memcpy(r.regs, p.regs, 5); r.cpu_mask = p.cpu_mask; r.own_mask = p.own_mask;
+        std::snprintf(r.name, 32, "%s", nick.c_str()); std::memcpy(r.mac, p.mac, 6); r.n = static_cast<uint8_t>(std::min(p.n, 5)); std::memcpy(r.regs, p.regs, 5); r.cpu_mask = p.cpu_mask; r.own_mask = p.own_mask;
         r.pick_main = p.local ? g_me.pick_main : p.pick_main; r.pick_tag = p.local ? g_me.pick_tag : p.pick_tag; std::memcpy(r.xp, p.local ? g_me.xp : p.xp, 3); std::memcpy(r.xj, p.local ? g_me.xj : p.xj, 3);
         r.icon = p.local ? own_card_icon() : p.icon; r.party = static_cast<int8_t>(p.party); r.host = p.host || (p.local && (g_me.host || g_room_host)); r.local = p.local; r.job = p.local ? g_me.job : p.job; r.job_tag = p.local ? g_me.job_tag : p.job_tag; r.ready = p.local ? g_me.ready != 0 : p.ready != 0; r.team = p.local ? g_me.team : p.team; k++;
     }
@@ -20515,7 +20564,13 @@ void tt_ffa_tag_io(std::vector<int>* v, bool save) {
 }
 // 16 Dec (the CPU line-up): the menu's way in
 int dissidia_game_rand() { return game_rand_impl(); }
-void dissidia_tagteam_team_budget(int m, const int* hn, const int* ht, int nh, const int* ct, int nc, int hard_out[8], int used_out[8], int cpu_out[12]) { team_budget_impl(m, hn, ht, nh, ct, nc, hard_out, used_out, cpu_out); }
+void dissidia_tagteam_team_budget(int m, const int* hn, const int* ht, int nh, const int* ct, int nc, int hard_out[8], int used_out[8], int cpu_out[12], const uint8_t* cap) { team_budget_impl(m, hn, ht, nh, ct, nc, hard_out, used_out, cpu_out, cap); }
+// 16 Dec (FIGHTERS, party panel): the CPU edits' table and who in the group knows it (tagteam_menu.cpp sends / applies it)
+CpuEdits& dissidia_tagteam_cpuedit() { return g_cpuedit; }
+bool dissidia_tagteam_cpuedit_all() { const std::vector<NetPlayer> v = group_players(); if (v.size() < 2) return !partypanel_old(); for (const NetPlayer& p : v) if (!p.local && !p.cpuedit) return false; return !partypanel_old(); }
+bool dissidia_tagteam_cpuedit_on() { return !partypanel_old() && budget_on() && dissidia_tagteam_cpuedit_all(); }
+bool dissidia_tagteam_peer_cpuedit(const uint8_t mac[6]) { for (const NetPlayer& p : group_players()) if (!p.local && std::memcmp(p.mac, mac, 6) == 0) return p.cpuedit; return false; }
+bool dissidia_tagteam_host_mac(uint8_t out[6]) { std::vector<NetPlayer> v = group_players(); const NetPlayer* h = cpu_plan_host(v); if (!h) return false; std::memcpy(out, h->mac, 6); return !h->local; }   // false: none, or this copy hosts
 bool dissidia_tagteam_budget_on() { return budget_on(); }
 void dissidia_tagteam_cpu_plan_menu(const int* chars, int nc, uint8_t main_out[12], uint8_t tag_out[12], uint8_t ext_out[3][12], int crows) { cpu_plan_menu_impl(chars, nc, main_out, tag_out, ext_out, crows); }
 void dissidia_tagteam_set_cpu_seed(uint8_t s) { set_cpu_seed_impl(s); }
