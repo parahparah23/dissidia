@@ -3823,6 +3823,10 @@ void hud_update() {
                 if (nk > 0) { mine.label = "IF KO'D"; for (int i = 0; i < nk; i++) { mine.names.push_back(char_label(ko[i], false)); mine.codes.push_back(face_code(ko[i])); } }
                 else if (const std::vector<int>* l = teamtag_team_line(myt)) { mine.label = myt >= 0 ? std::string("TEAM ") + static_cast<char>('A' + myt) : "RESERVE"; for (int c : *l) { mine.names.push_back(char_label(c, false)); mine.codes.push_back(face_code(c)); } }
                 mine.cd = teamtag_cd_team(myt, &mine.cd_s); shown.push_back(mine);
+                if (static const bool ra_old = std::getenv("PSPRECOMP_TAGTEAM_RESALL_OLD") != nullptr; !ra_old && nk > 0) if (const std::vector<int>* l = teamtag_team_line(myt)) {   // (16 Dec: the team mates' reserves under his own)
+                    TagHudReserve mates; mates.side = 0; mates.team = myt; mates.label = std::string("TEAM ") + static_cast<char>('A' + myt);
+                    for (int c : *l) if (std::find(ko, ko + nk, c) == ko + nk) { mates.names.push_back(char_label(c, false)); mates.codes.push_back(face_code(c)); }
+                    if (!mates.names.empty()) shown.push_back(mates); }
                 { const TeamModel& m = team_model(); bool seen[kMaxPlayers] = {}; for (int q = 0; q < m.n; q++) { const int t = m.team[q]; if (t < 0 || t >= kMaxPlayers || t == myt || seen[t]) continue; seen[t] = true;
                     TagHudReserve r; r.side = 1; r.team = t; r.label = std::string("TEAM ") + static_cast<char>('A' + t);
                     if (const std::vector<int>* l = teamtag_team_line(t)) for (int c : *l) { r.names.push_back(char_label(c, false)); r.codes.push_back(face_code(c)); }
@@ -9629,7 +9633,10 @@ void teamtag_tick() {
         for (std::vector<int>& l : g_team_line) l.clear(); bool line_done[kMaxPlayers] = {};
         auto add = [](std::vector<int>& l, int c) { if (c > 0 && std::find(l.begin(), l.end(), c) == l.end()) l.push_back(c); };
         for (const TagBenchView& v : g_tmenu_bv) if (v.actor && v.team >= 0 && v.team < kMaxPlayers && !line_done[v.team]) { line_done[v.team] = true; for (int k = 0; k < v.n; k++) if (!v.bn[k].own) add(g_team_line[v.team], v.bn[k].ch); }
-        for (const TagBenchView& v : g_tmenu_bv) if (v.actor && v.team >= 0 && v.team < kMaxPlayers) for (int k = 0; k < v.n; k++) if (v.bn[k].own) add(g_team_line[v.team], v.bn[k].ch); }
+        for (const TagBenchView& v : g_tmenu_bv) if (v.actor && v.team >= 0 && v.team < kMaxPlayers) for (int k = 0; k < v.n; k++) if (v.bn[k].own) add(g_team_line[v.team], v.bn[k].ch); 
+        // 16 Dec (device test: "I cannot see my team mate or my enemy's team mate's reserve, it only shows tag-ins for 2 players"): a CPU seat's own tag-in
+        // (cputag_peek: the line-up's pick, the same on every machine at this tick) is in its team's line too. PSPRECOMP_TAGTEAM_RESALL_OLD=1: players' only.
+        if (static const bool ra_old = std::getenv("PSPRECOMP_TAGTEAM_RESALL_OLD") != nullptr; !ra_old) for (const TagBenchView& v : g_tmenu_bv) if (v.actor && v.team >= 0 && v.team < kMaxPlayers) { const Extra* x = extra_of(v.actor); if (x && x->driver < 0) add(g_team_line[v.team], cputag_peek(v.actor)); } }
     const float age = dissidia_battle_age();
     const float cd = teamtag_cd_secs();
     static const bool free_tag = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_FREE") != nullptr;
@@ -9672,8 +9679,9 @@ void teamtag_tick() {
         BenchRec in; const bool known = bench_take(sd, e.ch, &in);
         const int b0 = static_cast<int>(rd(A + 0x10ACu) & 0xFFFFu);
         const bool cpu_in = !e.own && e.seat >= hum && !std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_LVL_OLD"); if (cpu_in) g_fill_keys.push_back(sd * 64 + e.ch);   // (a CPU seat: a CPU fill record of the host's strength and level, made by the rebuild; after it: Lv1)
+        const float opos[3] = { rdf(A + 0x80u), rdf(A + 0x84u), rdf(A + 0x88u) }; static const bool pos_old = std::getenv("PSPRECOMP_TAGTEAM_TAGPOS_OLD") != nullptr;   // (16 Dec, device test: read after rebuild_begin the constructor had zeroed it: the tag-in stood at (0,0,0), not where the one going out stood)
         if (!rebuild_begin(A, e.ch, known ? in.hp : static_cast<int>(rd(A + 0x10B0u)), known ? in.brv : ((b0 << 16) | b0))) { if (known) g_bench[sd * 64 + e.ch] = in; if (cpu_in) g_fill_keys.pop_back(); std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d: rebuild refused\n", age / 60.f, s); continue; }
-        { RebuildJob& j = g_rebuild.back(); j.own_stats = !known; if (known) bench_give(j, in); j.x = rdf(A + 0x80u); j.y = rdf(A + 0x84u); j.z = rdf(A + 0x88u); if (!std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_BANTER_OLD")) j.entr = char_label(e.ch, true); }   // (16 Dec, user: "tag ins should play their banter like they currently do in old tag team modes": the call-in's entrance (call line, pose, intro line, JOINS banner). =1: none (a quick tag)
+        { RebuildJob& j = g_rebuild.back(); j.own_stats = !known; if (known) bench_give(j, in); if (pos_old) { j.x = rdf(A + 0x80u); j.y = rdf(A + 0x84u); j.z = rdf(A + 0x88u); } else { j.x = opos[0]; j.y = opos[1]; j.z = opos[2]; } if (!std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_BANTER_OLD")) j.entr = char_label(e.ch, true); }   // (16 Dec, user: "tag ins should play their banter like they currently do in old tag team modes": the call-in's entrance (call line, pose, intro line, JOINS banner). =1: none (a quick tag)
         g_bench_max[sd * 64 + sc] = static_cast<int>(rd(A + 0x10B0u)); g_bench[sd * 64 + sc] = out;
         if (!free_tag && !(g_tmrule & 16u) && ok(st, 0x40)) wrf(st + 0x1Cu, asg - 5000.f);
         if (team >= 0 && team < kMaxPlayers) g_tmenu_last[team] = age;
@@ -9682,7 +9690,7 @@ void teamtag_tick() {
         if (seat >= 0 && seat < hum) rows(seat, sc, false);   // (the one going out can come back: his row is free again)
         if (e.seat < hum) rows(e.seat, e.ch, true);   // (the one coming in: his row is fielded; 16 Dec, tmp1: comms_next_char skipped a player whose fighter still stood, so nothing was marked)
         if (e.own) { if (s >= 2) if (Extra* x = extra_of(A)) x->charId = e.ch;
-            std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d (team %d): %s tags out (hp %d brv %d), his own %s tags in (%s)\n", age / 60.f, s, team, char_label(sc, true).c_str(), out.hp, out.brv, char_label(e.ch, true).c_str(), known ? "from the bench" : "fresh");
+            std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d (team %d): %s tags out (hp %d brv %d), his own %s tags in (%s)\n", age / 60.f, s, team, char_label(sc, true).c_str(), out.hp, out.brv & 0xFFFF, char_label(e.ch, true).c_str(), known ? "from the bench" : "fresh");
             if (local) teamtag_fx(1, s, char_label(e.ch, true) + " tags in"); }
         else {
             rot_reset_gen();
@@ -9700,7 +9708,7 @@ void teamtag_tick() {
                 std::vector<const NetPlayer*> ps = players_sorted(g_snap); x->driver = e.seat; x->charId = e.ch;
                 if (e.seat < static_cast<int>(ps.size())) dissidia_ttnet_set_driver(s, ps[static_cast<size_t>(e.seat)]->mac, dissidia_ttnet_frame()); }
             { const bool mine = e.seat < hum && e.seat == my_player_index(); RebuildJob& j = g_rebuild.back(); j.flags = static_cast<uint8_t>(mine ? (j.flags | 4u) : (j.flags & ~4u)); }
-            std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d (team %d): seat %d's %s tags out (hp %d brv %d) to the end of the line; waiting seat %d (%s, %s) tags in\n", age / 60.f, s, team, seat, char_label(sc, true).c_str(), out.hp, out.brv, e.seat, e.seat < hum ? "player" : "CPU", char_label(e.ch, true).c_str());
+            std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d (team %d): seat %d's %s tags out (hp %d brv %d) to the end of the line; waiting seat %d (%s, %s) tags in\n", age / 60.f, s, team, seat, char_label(sc, true).c_str(), out.hp, out.brv & 0xFFFF, e.seat, e.seat < hum ? "player" : "CPU", char_label(e.ch, true).c_str());
             if (local) teamtag_fx(1, s, char_label(e.ch, true) + " (" + teamtag_seat_nick(e.seat) + ") tags in");
             if (e.seat < hum && e.seat == my_player_index()) teamtag_fx(3, s, "you tag in for " + char_label(sc, true) + " - " + char_label(e.ch, true) + " is up");
         }

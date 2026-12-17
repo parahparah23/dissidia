@@ -3636,7 +3636,7 @@ def check_mp_team_stale_ffa(a, out):
                 if first is None: first = lay[0]
                 else: v.check(lay[0] == first, 'copy %s: the same layout as copy A' % side)
             ko = [l for l in lines if 'KO order shown:' in l]   # (16 Dec, device test: the CPU seats' tag-ins are on the reserve rows too; TAGTEAM_RESALL_OLD=1 fails it)
-            rws = re.findall(r'\| TEAM ([A-F]):((?: \S+)*)', ko[-1]) if ko else []
+            rws = re.findall(r'\| TEAM ([A-F]):((?: [^|\s]+)*)', ko[-1]) if ko else []
             v.check(len([t for t, nm in rws if nm.strip()]) >= 2, "copy %s: both teams' reserve rows show the CPU seats' tag-ins (%s)" % (side, ko[-1].split('shown:')[-1].strip() if ko else 'no KO order line'))
             continue
         sb = [l for l in lines if '[TAGTEAM] setup block:' in l]
