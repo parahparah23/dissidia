@@ -2737,6 +2737,10 @@ int64_t g_ffao_go_ms = 0; int g_ffao_cur = 0, g_ffao_fld = 1; bool g_ffao_lobby 
 // "the host's go, entering the battle" a frame after "back from the battle", stepped Enter Battle on their own and sat on a blank setup screen, while the host never started a battle. A member now takes
 // only a go it has seen come on: the flag must have been off since this screen (re)opened (g_ffao_go_armed). PSPRECOMP_TAGTEAM_FFAOGO_OLD=1: old (any go).
 bool g_ffao_go_armed = false;
+// 16 Dec (device test, RP6 host, Teams: "the host was never asked how many fighters per team before the teams menu ... maybe the battle menu should come first while
+// the clients are picking fighters"): the host's Battle Lobby (FIGHTERS, ON STAGE, the tag rules) opens once when his players screen is first ready; the members pick
+// meanwhile (no busy flag); closing it goes back to the players screen, DONE then opens it again before the go as before. PSPRECOMP_TAGTEAM_LOBBYFIRST_OLD=1: old (only after DONE).
+bool g_ffao_pre = false, g_ffao_pre_done = false;
 bool ffao_active() {
     // 6 Dec (round 5): the room's lobby lookup can fail for a frame while a beacon (the host's job / row change) is being replaced; that handed the screen to the old Group Battle menu on the client. Held for 2 s.
     static int64_t last = 0; const int64_t now = steady_ms();
@@ -3125,9 +3129,9 @@ void ffao_events(FfaoRow* rows, int n, const std::vector<int>& sel, bool host, i
 void ffao_tick() {   // every pad poll, from online_flow_tick
     if (g_ffao_own.load() && !g_ffao_dlg.load()) dissidia_tagteam_ffa_pick_conflicts();   // #232: same fighter picked by two players at once: the lower member id keeps it (tagteam.cpp)
     const int64_t now = steady_ms();
-    if (!ffao_active()) { g_ffao_seen = false; ffao_off("the lobby is no longer Free-for-all"); g_ffao_lobby = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_was_ps = false; return; }
+    if (!ffao_active()) { g_ffao_seen = false; ffao_off("the lobby is no longer Free-for-all"); g_ffao_lobby = false; g_ffao_pre = false; g_ffao_pre_done = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_was_ps = false; return; }
     const bool ps = now - g_ffao_ps_ms < 400, setup = now - g_ffao_setup_ms < 400, list = setup && g_ffao_list.load();
-    if (ps && !g_ffao_was_ps) { g_ffao_lobby = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_go_armed = false; g_ffao_cur = 0; g_ffao_fld = 1; dissidia_tagteam_lobby_flags_set(false, false);
+    if (ps && !g_ffao_was_ps) { g_ffao_lobby = false; g_ffao_pre = false; g_ffao_pre_done = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_go_armed = false; g_ffao_cur = 0; g_ffao_fld = 1; dissidia_tagteam_lobby_flags_set(false, false);
         g_ffao_cpu_job_set = false; dissidia_tagteam_set_my_ready(false); std::fprintf(stderr, "[ONLINEMS] free-for-all players screen up\n"); }
     if ((ps || (setup && !cpuplan_old_menu())) && !g_ffao_cpu_job_set && dissidia_tagteam_lobby_editable()) {   // (16 Dec: also after a battle, back on the setup screen: a new line-up each round)
         g_ffao_cpu_job_set = true; static uint32_t rs = 0; rs = rs * 1664525u + 1013904223u + static_cast<uint32_t>(steady_ms()); for (int k = 0; k < 4; k++) { rs = rs * 1664525u + 1013904223u; g_ffao_cpu_job[k] = static_cast<uint8_t>(((rs >> 16) % 16) | (((rs >> 20) % 16) << 4)); }
@@ -3145,7 +3149,8 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
     bool go = false, busy = false; dissidia_tagteam_lobby_flags_get(&go, &busy);
     const bool host = dissidia_tagteam_lobby_editable();
     if (g_dlg_open) { ffao_off("the host's Battle Lobby dialog"); return; }   // the host's Battle Lobby is up
-    if (g_ffao_lobby) { g_ffao_lobby = false; dissidia_tagteam_lobby_flags_set(true, false); g_ffao_go_ms = now; g_ffao_started = true; std::fprintf(stderr, "[ONLINEMS] free-for-all: the Battle Lobby is done, go\n"); }
+    if (g_ffao_pre) { g_ffao_pre = false; g_prev_buttons = g_raw_pad.load(std::memory_order_relaxed); std::fprintf(stderr, "[ONLINEMS] Teams: the first Battle Lobby is closed: the players screen\n"); }   // (the closing press is not a press on the players screen)
+    else if (g_ffao_lobby) { g_ffao_lobby = false; dissidia_tagteam_lobby_flags_set(true, false); g_ffao_go_ms = now; g_ffao_started = true; std::fprintf(stderr, "[ONLINEMS] free-for-all: the Battle Lobby is done, go\n"); }
     { static const bool go_old = std::getenv("PSPRECOMP_TAGTEAM_FFAOGO_OLD") != nullptr; if (go_old) g_ffao_go_armed = true; else if (!go) g_ffao_go_armed = true;
       static bool told = false; if (!host && go && !g_ffao_started && !g_ffao_go_armed) { if (!told) { told = true; std::fprintf(stderr, "[ONLINEMS] free-for-all: the host's go is still the last match's: wait until it is off, then a new go\n"); } }
       else told = false; }
@@ -3163,6 +3168,10 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
     g_ffao_own.store(true);
     { static bool rl = false; static int lc = -9; if (list && !rl) std::fprintf(stderr, "[ONLINEMS] free-for-all: setup screen ready, picks enabled\n"); rl = list;
       const int cid = sel.empty() ? -1 : sel[std::clamp(g_ffao_cur, 0, int(sel.size()) - 1)]; if (cid != lc) { lc = cid; std::fprintf(stderr, "[ONLINEMS] ffao cursor row id %d (%d rows, %d humans)\n", cid, n, humans); } static int lf = -9; if (g_ffao_fld != lf) { lf = g_ffao_fld; std::fprintf(stderr, "[ONLINEMS] ffao field %d (row id %d)\n", lf, cid); } }   // (16 Dec: the field the cursor is on, for tagteam_test mp_ffa_nav)
+    { static const bool lf_old = std::getenv("PSPRECOMP_TAGTEAM_LOBBYFIRST_OLD") != nullptr;
+      if (host && list && !lf_old && !g_ffao_pre_done && !g_ffao_started && dissidia_tagteam_lobby_teamplay()) {
+          g_ffao_pre_done = true; g_ffao_pre = true; g_dlg_mode = 2; g_lob_sp = false; g_dlg_bp = false; g_dlg_sp = false; g_dlg_open = true; g_lob_row = 0;
+          std::fprintf(stderr, "[ONLINEMS] Teams: the Battle Lobby first (the members pick meanwhile)\n"); return; } }
     if (const int pr = dissidia_tagteam_lobby_preset(); pr && !g_ffao_started) {   // 16 Dec (Team P vs P on the Teams mode): two teams; the host fills each team's free places with CPU rows
         int own = -1; for (int i = 0; i < n; i++) if (rows[i].kind == 0 && rows[i].local) own = i;
         if (own >= 0 && ffao_row_team(rows, n, own) > 1) dissidia_tagteam_set_my_team(ffao_row_team(rows, n, own) & 1);

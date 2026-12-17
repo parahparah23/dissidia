@@ -318,6 +318,15 @@ def ffa_flow(a, cs, S, out):
     for c in cs: m.shot(c, out, 'e_%s_players_preparing' % c.side)
     S.wait(lambda: all(f.has(c, r'setup screen ready') for c in cs), 60, 'picks enabled on every copy')
     f.log('picks enabled')
+    if a.mode in ('teams', 'team2', 'team3'):   # 16 Dec (LOBBYFIRST): the host's Battle Lobby opens first in the Teams mode; SELECT closes it (back to his players screen)
+        time.sleep(1.5)
+        if f.has(A, r'Teams: the Battle Lobby first'):
+            m.shot(A, out, 'e2_A_lobby_first')
+            for _ in range(6):
+                if f.has(A, r'the first Battle Lobby is closed'): break
+                S.press(A, 'select', gap=1.5)
+            S.wait(lambda: f.has(A, r'the first Battle Lobby is closed'), 15, 'the first Battle Lobby closed')
+            f.log('the first Battle Lobby closed')
     def own(c): return f.count(c, r"is this player's own") + (f.count(c, r"my (MAIN|TAG-IN) pick: char [1-9]") if f.has(c, r"this copy is an overflow member") else 0)   # (16 Dec: an overflow member's pick is in its beacon only: the party columns hold five rows)
     def pick_main(i, c):
         spec = a.main_rights.split(',')[i] if a.main_rights else ''
