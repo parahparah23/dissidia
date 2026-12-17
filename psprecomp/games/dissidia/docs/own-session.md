@@ -688,3 +688,12 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
     - mp_ffa_own_session, mp_rotate_humans: PASS once no foreign copies were on their slot.
     - mp_rb_hold_lag, mp_rb_fx_block, mp_rb_ts_start: fail on the suite's fps step only (rollback checks; standing rule: rollback-step fails are the other session's).
   - reg232f (16 checks, desktop + here): 10 PASS; the 6 failures each passed alone (reg232g, tm3): mp_tag_neutral, mp_tag_cpu_extra, mp_extra_lock_ffa, mp_room_overflow, mp_ffa_own_session, mp_tag_menu (its toast regex now takes two-word names, FERAL CHAOS). Left: the rollback suite's fps step in mp_rb_hold_lag / mp_rb_fx_block / mp_rb_ts_start (the other session's).
+- 16 Dec, user test on the RP6 (host) + Pixel, APK dissidia_232.apk (8ed5dbbe), Teams mode. Logs: ~/dissidia/tt/desk_logs/232_{rp6,pixel}_{last,prev}.log (debug socket). NETSYNC 0 on both. Open items:
+  - [ ] Teams: the host is never asked for FIGHTERS before the players screen (it assumed 2); the lobby rows only come after everybody picked. User idea: the host's battle lobby first, while the members pick.
+  - [ ] Teams players screen: a blank selection between fighters (roster B).
+  - [ ] Menus at ~10 fps, laggy input; must follow the menu fps setting (MENU_FPS=120 on the Pixel). Logs: players screen 12 fps (RP6) / 18 fps (Pixel), Mode Select 86; game thread logic avg 45 ms p95 93 ms, `[FFAFLASH]` overlay gaps of 100 ms. The desktop build does 85-115 fps (logic 0.9 ms), so it is device-side work on the game thread.
+  - [ ] Players screen: from ADD CPU TEAM, Right should reach DONE (now Down).
+  - [ ] A tag-in should spawn where the tagged-out fighter stood.
+  - [ ] Reserve HUD: only shows tag-ins for 2 players; the team-mate's and the enemy team-mate's reserves are missing. It also flashes sometimes.
+  - [ ] Tag-ins / levels: the humans fought at lv 100 with max HP 6999 (Kain, Onion Knight; the same 6999 for Vaan / Lightning / Kain in the earlier b5bbacae log), the CPUs at lv 105 with ~10300. Two different fighters with the same HP looks like no save equipment online. RULES was None at the start (it touched Official for a moment in the lobby and went back). Tag-out lines show a garbage BRV (brv 43713179).
+  - [ ] TODO (user): the end of Feral Chaos's EX Burst still does not work; Jecht got stuck in the floor from it.
