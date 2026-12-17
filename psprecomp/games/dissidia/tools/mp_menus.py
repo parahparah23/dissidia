@@ -44,6 +44,9 @@ def main(argv):
     ap.add_argument('--old-party', action='store_true', help='free-for-all: the old Party Select presses (PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD runs)')
     ap.add_argument('--tag', action='store_true', help='free-for-all: every human also picks a tag-in')
     ap.add_argument('--extra', type=int, default=0, help='Teams mode with the host\'s FIGHTERS above 2 (16 Dec, #232; env PSPRECOMP_TAGTEAM_TEST_FPP): every human picks this many more fighters (3rd..) after the tag-in (event pick 3.., then Down 2+k and the copy index in Rights in the picker)')
+    ap.add_argument('--extra-copies', default='', help='with --extra: comma list of the copy indexes that pick fighters 3.. (default: every copy; 16 Dec, party panel: unequal shares of the team budget)')
+    ap.add_argument('--party-test', action='store_true', help='16 Dec (FIGHTERS party panel): after the picks every copy tries one pick past its team budget (event pick 4, refused), then screenshots of the party panel (own row, and on the host a CPU row)')
+    ap.add_argument('--floor-test', action='store_true', help='16 Dec (FIGHTERS floor): after the mains the host moves CPU row 1 to team B (three members), steps FIGHTERS down twice (the second is refused) and back')
     ap.add_argument('--same-main', action='store_true', help='free-for-all: every human picks the SAME main (the first character of the picker; 9 Dec: the game must allow it for players of one party column)')
     ap.add_argument('--same-tag', action='store_true', help='free-for-all: every human picks the SAME tag-in (the first character of the picker, with --tag)')
     ap.add_argument('--main-rights', default='', help='free-for-all: comma list, per copy the number of Rights in the Player Select for the MAIN (default: the copy index, 0 with --same-main)')
@@ -378,9 +381,15 @@ def ffa_flow(a, cs, S, out):
     def pick_tag(i, c):
         ri = int(a.tag_rights.split(',')[i]) if a.tag_rights else 0 if a.same_tag else i
         for attempt in range(5):
-            n0 = own(c); fixcur(c)
-            S.press(c, 'left', 'left', 'left', 'left', 'left', 'right', 'right', *(['right'] if a.mode in ('teams', 'team2', 'team3') else []), gap=0.3)   # the TAG-IN field of his own row (MAIN, JOB, TAG-IN; Teams mode: TEAM first)
-            S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
+            n0 = own(c)
+            if a.party_test:   # (16 Dec, party panel: the TAG-IN pick is the panel's slot 2; the event opens the panel and presses Cross on it)
+                import socket
+                with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so: so.sendall(b'G tt.pick tag\n'); so.makefile('rb').readline()
+                time.sleep((2.5 + 2 * attempt) * m.SCALE)
+            else:
+                fixcur(c)
+                S.press(c, 'left', 'left', 'left', 'left', 'left', 'right', 'right', *(['right'] if a.mode in ('teams', 'team2', 'team3') else []), gap=0.3)   # the TAG-IN field of his own row (MAIN, JOB, TAG-IN; Teams mode: TEAM first)
+                S.press(c, 'cross', gap=0.5); time.sleep((2.5 + 2 * attempt) * m.SCALE)
             S.press(c, *((['down', 'down'] if not a.tag_rights else []) + ['right'] * ri), gap=0.4) if (ri or not a.tag_rights) else None
             S.press(c, 'cross', gap=1.5); time.sleep(1.5); S.press(c, 'cross', gap=0.5)
             try:
@@ -466,11 +475,18 @@ def ffa_flow(a, cs, S, out):
             for t in ths: t.join()
             if xerrs: raise RuntimeError('same-extra picks failed: %r' % (xerrs,))
         else:
-            for i, c in enumerate(cs): extras(i, c)
+            for i, c in enumerate(cs):
+                if not a.extra_copies or i in {int(x) for x in a.extra_copies.split(',') if x.strip()}: extras(i, c)
         if a.job:   # (the job of each extra pick: copy k, pick 3 + x: job k + 5 + x)
             for i, c in enumerate(cs):
                 for xk in range(a.extra): f.log('%s: event job %d -> %s' % (c.side, 3 + xk, ev1(c, 'job %d %d' % (3 + xk, i + 5 + xk))))
         f.log('extra fighters picked')
+    if a.party_test:   # (16 Dec) the picks left the party panel open: close it, the walk below is on the rows
+        import socket
+        for c in cs:
+            try:
+                with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so: so.sendall(b'G tt.party close\n'); so.makefile('rb').readline()
+            except OSError: pass
     f.log('fighters picked')
     EV = os.environ.get('MP_EVENTS_OLD') != '1'   # 16 Dec (user: "event based actions so harnesses don't have to menu walk"): the players screen's actions over the debug socket (G tt.<action>); MP_EVENTS_OLD=1: the press walk
     if a.job and EV:
@@ -580,6 +596,31 @@ def ffa_flow(a, cs, S, out):
             got = re.findall(r'Teams: CPU team %d -> team ([A-D])' % (k + 1), A.text())
             f.log('CPU team %d: team %s' % (k + 1, got[-1] if got else '?'))
     if a.strength: ev(A, 'strength %d' % a.strength)
+    if a.floor_test:   # (16 Dec) the host's FIGHTERS never goes below the biggest team's members
+        import socket
+        def evh(c, cmd):
+            with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
+                so.sendall(('G tt.%s\n' % cmd).encode()); fh = so.makefile('rb'); h = fh.readline().decode(errors='replace').strip()
+                return (True, fh.read(int(h[3:])).decode(errors='replace')) if h.startswith('OK ') else (False, h[4:])
+        hc = cs[0]; f.log('floor: cpu_team 0 0 -> %s' % (evh(hc, 'cpu_team 0 0'),)); time.sleep(1.0)
+        f.log('floor: fpp -1 -> %s' % (evh(hc, 'fpp -1'),)); time.sleep(0.5); f.log('floor: fpp -1 again -> %s' % (evh(hc, 'fpp -1'),)); time.sleep(0.5)
+        m.shot(hc, out, 'floor_%s_refused' % hc.side)
+        f.log('floor: fpp +1 -> %s' % (evh(hc, 'fpp 1'),)); time.sleep(0.5); f.log('floor: cpu_team 0 1 -> %s' % (evh(hc, 'cpu_team 0 1'),)); time.sleep(1.0)
+    if a.party_test:   # (16 Dec) a pick past the team's budget is refused; the party panel of every copy's own row, and the host's CPU rows
+        import socket
+        def evp(c, cmd):
+            with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
+                so.sendall(('G tt.%s\n' % cmd).encode()); fh = so.makefile('rb'); h = fh.readline().decode(errors='replace').strip()
+                return (True, fh.read(int(h[3:])).decode(errors='replace')) if h.startswith('OK ') else (False, h[4:])
+        xs = {int(x) for x in a.extra_copies.split(',') if x.strip()} if a.extra_copies else set(range(len(cs)))
+        for i, c in enumerate(cs):
+            if i in xs: f.log('%s: over-budget pick 4 -> %s' % (c.side, evp(c, 'pick %d' % (3 + a.extra))))
+            time.sleep(1.0)
+        for i, c in enumerate(cs):
+            f.log('%s: party open -> %s' % (c.side, evp(c, 'party open'))); time.sleep(1.5); m.shot(c, out, 'party_%s_panel_own' % c.side)
+            evp(c, 'party slot 1'); time.sleep(0.8); m.shot(c, out, 'party_%s_panel_slot2' % c.side); evp(c, 'party close'); time.sleep(0.8); m.shot(c, out, 'party_%s_rows' % c.side)
+        for k in range(a.cpus):
+            f.log('host: party cpu %d -> %s' % (k, evp(cs[0], 'party cpu %d' % k))); time.sleep(1.5); m.shot(cs[0], out, 'party_%s_panel_cpu%d' % (cs[0].side, k)); evp(cs[0], 'party close'); time.sleep(0.8)
     time.sleep(1.0); m.shot(A, out, 'g_A_players_host')
     for c in cs[1:]: m.shot(c, out, 'g_%s_players_member' % c.side)
     def to_battle(rnd):   # DONE / READY / the Battle Lobby / Enter Battle; rnd > 0 (--rematch): every log wait counts only lines after the previous round
