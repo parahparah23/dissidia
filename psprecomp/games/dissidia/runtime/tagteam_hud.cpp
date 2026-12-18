@@ -45,6 +45,14 @@ float (*g_top_fn)(uint32_t) = nullptr;
 float top_of(uint32_t a) { return g_top_fn ? g_top_fn(a) : 2.05f; }
 double g_vig_t0 = -10.0, g_vig_dur = 0.4; float g_vig_str = 0.f; int g_vig_side = 0;
 float g_pic_shift = 0.f, g_pic_w = 480.f;   // widescreen: shift of the 480 layout on the wide canvas, canvas width
+// 18 Dec (user: "when spread ui is on can we move the tag team hud to the sides of the screen on ultrawide"): with Spread HUD on, the side panels and reserve rows go
+// toward the screen edges by the same share as the retail HUD's sides (Spread Amount); side 0 (yours) left. PSPRECOMP_TAGTEAM_SPREAD_OLD=1: kept by the 480 middle (old).
+float spread_dx(int side) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_SPREAD_OLD") != nullptr;
+    if (old || g_pic_shift <= 0.f || !ge_draw_wide_hud()) return 0.f;
+    const float d = g_pic_shift * static_cast<float>(ge_draw_wide_hud_amount()) / 100.f;
+    return side == 0 ? -d : d;
+}
 // the lock-on screen pulse (red-orange edges)
 bool g_intro_running = false;
 TagHudLockInd g_lockind; std::map<uint32_t, double> g_lock_new; double g_lock_me_new = -10.0;   // actor -> wall-clock time it newly locked on
@@ -447,7 +455,7 @@ void reserve(const TagHudReserve& r, int row, double tnow) {
         draw_face(code, fx, fy, w, hh, next ? 1.f : 0.72f, right, true);
         rframe(fx, fy, fx + w, fy + hh, 2.f, next ? 0.8f : 0.5f, next ? LayerColor{255, 255, 255, 0.85f} : LayerColor{255, 255, 255, 0.28f});
         if (next) shadow_text("NEXT", true, 4.6f, right ? fx + w - 2.f - text_w("NEXT", true, 4.6f) : fx + 2.f, fy + hh - 1.6f, LayerColor{255, 230, 140, 1.f});
-        if (r.side == 0 && row == 0) g_res_geo.push_back({code, fx, fy, w, hh});
+        if (r.side == 0 && row == 0) g_res_geo.push_back({code, fx + spread_dx(0), fy, w, hh});   // (where it is on the screen at the plain shift: the menu draws there)
     }
     if (r.cd > 0.f || g_cd_ready.count(0xC0000000u | static_cast<uint32_t>(r.team & 0xFF) | (right ? 0x100u : 0u))) { const float rx = take(12.f); cd_ring(0xC0000000u | static_cast<uint32_t>(r.team & 0xFF) | (right ? 0x100u : 0u), r.cd, r.cd_s, rx + 6.f, y + h / 2.f, tnow); }
     if (r.countdown >= 0.f) {   // (the older modes: the next member's call-in wait, under the row)
@@ -1070,6 +1078,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     static const bool vig_wide_old = ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_WIDE_OLD") != nullptr;
     const float canvas_w = (!vig_wide_old && ge_draw_widescreen()) ? static_cast<float>(std::max(480, ge_draw_widescreen_width())) : 480.f;
     g_layer.design_w = static_cast<int>(canvas_w); g_pic_shift = (canvas_w - 480.f) * 0.5f; g_pic_w = canvas_w;
+    if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOG")) { static float l0 = -1e9f, l1 = -1e9f; const float d0 = spread_dx(0), d1 = spread_dx(1); if (d0 != l0 || d1 != l1) { l0 = d0; l1 = d1; std::fprintf(stderr, "[TTSPREAD] side panels / reserves moved by %.1f (left) %.1f (right), canvas %.0f wide\n", d0, d1, canvas_w); } }
     L.lap("prep"); g_layer.begin(std::max(2, psp_sddialog::output_scale())); L.lap("begin");
     g_layer.set_shift(g_pic_shift);
     if (any) {
@@ -1083,12 +1092,12 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             // Smaller and a little see-through (user, 22 Nov: "the side HUD is too big and distracting"): the stack is zoomed to kSideZoom about the
             // panels' outer bottom corner (above the retail big panel), so it keeps its place at the screen edge.
             constexpr float kSideZoom = 0.68f;
-            g_layer.set_zoom(kSideZoom, s == 0 ? 0.f : 480.f, 173.f); g_layer.opacity = 0.85f;
+            g_layer.set_zoom(kSideZoom, s == 0 ? 0.f : 480.f, 173.f); g_layer.opacity = 0.85f; g_layer.set_shift(g_pic_shift + spread_dx(s));
             panel(f, s == 0 ? (g ? 9.f : 4.f) : 480.f - (g ? 9.f : 4.f) - 112.f, 142.f - (g ? 34.f : 27.f) * row[s]++, tnow);
-            g_layer.set_zoom(1.f, 0.f, 0.f); g_layer.opacity = 1.f;
+            g_layer.set_zoom(1.f, 0.f, 0.f); g_layer.opacity = 1.f; g_layer.set_shift(g_pic_shift);
         }
         L.lap("panels"); g_layer.set_shift(0.f); vig_draw(tnow); g_layer.set_shift(g_pic_shift); L.lap("vig"); lockind_draw(tnow); L.lap("lockind");
-        L.lap("panels"); g_res_geo.clear(); { int row[2] = {0, 0}; for (const TagHudReserve& r : g_reserves) { const float op = g_layer.opacity; if (g_tagmenu.on && r.side == 0 && !ENV_ONCE("PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD")) g_layer.opacity = 0.3f; reserve(r, row[r.side != 0]++, tnow); g_layer.opacity = op; } } L.lap("reserves");
+        L.lap("panels"); g_res_geo.clear(); { int row[2] = {0, 0}; for (const TagHudReserve& r : g_reserves) { const float op = g_layer.opacity; if (g_tagmenu.on && r.side == 0 && !ENV_ONCE("PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD")) g_layer.opacity = 0.3f; g_layer.set_shift(g_pic_shift + spread_dx(r.side)); reserve(r, row[r.side != 0]++, tnow); g_layer.set_shift(g_pic_shift); g_layer.opacity = op; } } L.lap("reserves");
         if (hpdmg_mode() > 0 && !g_hits.empty()) {   // fighters on the retail big panels (bottom corners, number beside the BRV): ours sits next to the retail pulse
             for (int s = 0; s < 2; s++) {
                 bool small = false; for (const TagHudFighter& f : g_fighters) if (f.id == g_big[s]) small = true;
