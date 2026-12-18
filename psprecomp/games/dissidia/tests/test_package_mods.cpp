@@ -312,6 +312,27 @@ int main(int argc, char** argv) {
                 CHECK(m8.bind(crc, &e2, &moved2) && !moved2 && e2.sector == e.sector);   // a second lookup keeps its place
                 CHECK(placed_ok());
             }
+            // a pack received online over a lazy model, then taken out (mod share): every model still reads its own bytes after
+            {
+                const std::string pk = d5 + "_pack.gmo";
+                spit(pk, std::vector<uint8_t>(4096, 0xEE));
+                (void)!std::system(("truncate -s 100M " + pk).c_str());
+                const uint32_t c0 = package_crc(gmos[0]);
+                IndexEntry e; PackageMods::OverrideUndo u;
+                CHECK(m8.bind(c0, &e));   // the model has a place when the pack comes: the undo keeps that place
+                CHECK(m8.add_override(gmos[0], pk, 100u << 20, &e, &u));
+                std::vector<uint8_t> b(4096); uint32_t n = 0;
+                CHECK(m8.read_package((int64_t)e.sector * kSectorSize, 4096, b.data(), &n, zero) && b[0] == 0xEE);
+                for (size_t r = 0; r < 2; r++) for (size_t i = 1; i < gmos.size(); i++) { IndexEntry x; CHECK(m8.bind(package_crc(gmos[i]), &x)); }
+                CHECK(m8.restore_override(u, &e));
+                CHECK(m8.is_lazy(c0));
+                for (size_t i = 0; i < gmos.size(); i++) {
+                    IndexEntry x; CHECK(m8.bind(package_crc(gmos[i]), &x));
+                    CHECK(m8.read_package((int64_t)x.sector * kSectorSize, 4096, b.data(), &n, zero) && b[0] == (uint8_t)(i + 1));
+                    CHECK(placed_ok());
+                }
+                (void)!std::system(("rm -f " + pk).c_str());
+            }
             (void)!std::system(("rm -rf " + d5).c_str());
         } else std::printf("SKIP lazy test: %zu fighter models in package_paths.txt\n", gmos.size());
     }

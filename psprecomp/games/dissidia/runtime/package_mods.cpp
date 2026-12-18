@@ -457,7 +457,7 @@ bool PackageMods::add_override(const std::string& asset, const std::string& file
     IndexEntry* e = nullptr;
     for (auto& x : idx.entries) if (x.crc == crc) e = &x;
     if (!e) return false;
-    {   // checked before anything changes: a refused add leaves no undo behind
+    if (!lazy_active()) {   // checked before anything changes: a refused add leaves no undo behind (the lazy window checks in bind)
         uint64_t n = (package_size_ + kSectorSize - 1) / kSectorSize;
         for (const auto& o : overrides_) if (o.crc != crc) n = std::max<uint64_t>(n, (o.start + o.span + kSectorSize - 1) / kSectorSize);
         for (const auto& x : idx.entries) n = std::max<uint64_t>(n, (uint64_t)x.sector + x.sectors());
@@ -481,7 +481,7 @@ bool PackageMods::add_override(const std::string& asset, const std::string& file
         ov.span = (uint64_t)((size + kSectorSize - 1) / kSectorSize) * kSectorSize;
         overrides_.push_back(ov);
         lazy_crcs_.insert(crc);
-        if (!bind(crc, out)) { overrides_.pop_back(); lazy_crcs_.erase(crc); return false; }
+        if (!bind(crc, out)) { overrides_.pop_back(); lazy_crcs_.erase(crc); if (undo) { if (undo->had) { overrides_.push_back(undo->prev); std::sort(overrides_.begin(), overrides_.end(), [](const Override& a, const Override& b) { return a.start < b.start; }); } if (undo->had && undo->prev.lazy) lazy_crcs_.insert(crc); *undo = OverrideUndo{}; } return false; }
         *e = *out;
         patched_ = idx.serialize();
         return true;
@@ -510,11 +510,16 @@ bool PackageMods::restore_override(const OverrideUndo& undo, IndexEntry* out) {
     const uint32_t crc = undo.crc;
     overrides_.erase(std::remove_if(overrides_.begin(), overrides_.end(), [crc](const Override& o) { return o.crc == crc; }),
                      overrides_.end());
+    const bool prev_lazy = undo.had && undo.prev.lazy;
+    if (!prev_lazy) lazy_crcs_.erase(crc);   // the pack's lazy override is gone: back to a plain (or retail) entry
     if (undo.had) {
         overrides_.push_back(undo.prev);
+        // a lazy file's saved place may belong to another file by now: it gets a new one when the game looks it up again
+        if (prev_lazy) overrides_.back().start = kUnplaced;
         std::sort(overrides_.begin(), overrides_.end(), [](const Override& a, const Override& b) { return a.start < b.start; });
     }
     *e = undo.entry;
+    if (prev_lazy) bind(crc, e);
     *out = *e;
     patched_ = idx.serialize();
     return true;
