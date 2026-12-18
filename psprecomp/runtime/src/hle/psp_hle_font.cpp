@@ -606,7 +606,7 @@ HdCanvas* hd_prepare(uint8_t* rd, uint32_t gp, uint32_t* key_out) {
     if (S <= 1) return nullptr;
     uint32_t fmt = psp_mem_read<uint32_t>(rd, gp + 0);
     int bw = psp_mem_read<uint16_t>(rd, gp + 12), bh = psp_mem_read<uint16_t>(rd, gp + 14), bpl = psp_mem_read<uint16_t>(rd, gp + 16);
-    uint32_t buf = psp_mem_read<uint32_t>(rd, gp + 20) & 0x07FFFFFFu;
+    uint32_t buf = psp_off(psp_mem_read<uint32_t>(rd, gp + 20));
     if (fmt != 0 || !buf || bw < 8 || bh < 4 || bpl < (bw + 1) / 2 || (long)bw * bh > 1024 * 256) return nullptr;
     if ((size_t)buf + (size_t)bpl * bh > PSP_MEM_SIZE) return nullptr;
     uint64_t h = hash_bytes(rd + buf, (size_t)bpl * bh);
@@ -661,7 +661,7 @@ void hd_finish(uint8_t* rd, uint32_t gp, uint32_t key, const OpenFont& f, const 
             }
         }
     }
-    uint32_t buf = psp_mem_read<uint32_t>(rd, gp + 20) & 0x07FFFFFFu;
+    uint32_t buf = psp_off(psp_mem_read<uint32_t>(rd, gp + 20));
     c.hash = hash_bytes(rd + buf, (size_t)c.bpl * c.bh);
     g_by_hash[std::make_tuple(c.bpl, c.bh, c.hash)] = key;
 }

@@ -66,7 +66,8 @@ function ftCell(words, t, seed) {
 }
 
 function ftSetup(c, v) {
-  FT.c = c; FT.tex = v.texObjs; FT.groups = ftParse(c); FT.src = new Map(); FT.shown = new Map();
+  FT.c = c; FT.tex = v.texObjs; FT.groups = ftParse(c); FT.src = new Map(); FT.shown = new Map(); FT.mouth = 0;
+  const tag = $('mouthTag'); if (tag) tag.hidden = !(v.mouthMats && v.mouthMats.length);
   for (const g of FT.groups) if (!FT.src.has(g.source)) {
     let im = null; try { im = decodeGIM(c.textures[g.source].gim); } catch (e) { /* sheet missing */ }
     FT.src.set(g.source, im);
@@ -91,13 +92,14 @@ function ftWanted(t, T) {
 function ftApply(c = S.gmo, v = view) {
   if (!c || !v || !v.texObjs) return;
   if (FT.c !== c || FT.tex !== v.texObjs) ftSetup(c, v);
-  if (!FT.groups.length) return;
+  if (!FT.groups.length) return ftMouth(v);
   const posed = S.gmo && !S.modelPose && S.motion >= 0;
   const T = posed ? ticks(S.frame) : 0, want = posed ? ftWanted(curTL(), T) : new Map();
   for (const g of FT.groups) {
     const w = want.get(g.id);
     const ov = w && g.pats.has(w[0]), pat = ov ? w[0] : g.def, t0 = ov ? w[1] : -64;   // the default runs all along: join it mid-cycle
     const cell = ftCell(g.pats.get(pat).words, T - t0, g.id * 977 + pat * 131 + t0);
+    if (cell && cell.v === 384 && cell.u >= 256 && (cell.u - 256) % 32 === 0) FT.mouth = (cell.u - 256) / 32;   // an NT mouth marker cell (ntmod/face.py MARKERS)
     const tex = FT.tex[g.target], src = FT.src.get(g.source);
     if (!cell || !tex || !src) continue;
     const k = cell.u + ',' + cell.v, prev = FT.shown.get(g);
@@ -111,6 +113,14 @@ function ftApply(c = S.gmo, v = view) {
     }
     tex.needsUpdate = true;
   }
+  ftMouth(v);
+}
+
+/* an NT model's mouth copies (gmo.js view.mouthMats): the shape the LIP group's marker cell names, or the one View options picks */
+function ftMouth(v = view) {
+  if (!v || !v.mouthMats || !v.mouthMats.length) return;
+  const pick = $('mouthPick'), forced = pick ? Number(pick.value) : -1, k = forced >= 0 ? forced : FT.mouth || 0;
+  for (const m of v.mouthMats) { m.visible = m.userData.mouth === k; const lm = typeof LIT !== 'undefined' && LIT.mats.get(m); if (lm) lm.visible = m.visible; }   // and its lit copy (lighting.js)
 }
 /* for tests and the console: the groups of the loaded model, and what each shows now */
 function ftInfo() { return FT.groups.map((g) => ({ id: g.id, label: g.label, rect: g.rect, def: g.def, pats: [...g.pats].map(([n, p]) => n + '_' + p.name), shown: FT.shown.get(g) })); }

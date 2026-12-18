@@ -52,9 +52,9 @@ uint32_t g_perturb_frame = 0xFFFFFFFFu;   // PSPRECOMP_NET_PERTURB=<frame>: nudg
 int g_shown_delay = -1;
 
 bool ok(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
-uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
-void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &f, 4); }
+uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
+float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + psp_off(a), 4); return f; }
+void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + psp_off(a), &f, 4); }
 
 // ---- the state hashed for the desync check ----
 // Per fighter: the fields the game's own checksum uses (origin position) and the ones a desync shows in first (body
@@ -576,7 +576,7 @@ void on_exchange(const uint8_t* src, const uint8_t* d, int n) {
 }
 // copy the host's chunk into the live fighter: unmasked words only, never a pointer; returns the number of words changed
 int apply_chunk(const RsChunk& c, const uint8_t* host) {
-    if (c.off >= 0x8000) { const uint32_t at = chunk_addr(c); uint32_t hv; std::memcpy(&hv, host, 4); if (!at || r32(at) == hv) return 0; gw_memcpy(g_ram, g_ram + (at & 0x07FFFFFFu), &hv, 4); return 1; }
+    if (c.off >= 0x8000) { const uint32_t at = chunk_addr(c); uint32_t hv; std::memcpy(&hv, host, 4); if (!at || r32(at) == hv) return 0; gw_memcpy(g_ram, g_ram + psp_off(at), &hv, 4); return 1; }
     const uint32_t a = rs_live_addr(c.rf); if (!ok(a)) return 0;
     int changed = 0;
     for (uint32_t i = 0; i < c.len; i += 4) {
@@ -584,7 +584,7 @@ int apply_chunk(const RsChunk& c, const uint8_t* host) {
         uint32_t hv; std::memcpy(&hv, host + i, 4); const uint32_t lv = r32(a + off);
         if (ok(hv) || psp_guest_user_ok(hv, 4) || ok(lv) || psp_guest_user_ok(lv, 4)) continue;
         const uint32_t nv = (lv & ~mask) | (hv & mask);
-        if (nv != lv) { gw_memcpy(g_ram, g_ram + ((a + off) & 0x07FFFFFFu), &nv, 4); changed++; }
+        if (nv != lv) { gw_memcpy(g_ram, g_ram + psp_off((a + off)), &nv, 4); changed++; }
     }
     return changed;
 }
@@ -687,7 +687,7 @@ void rs_test_corrupt(uint32_t frame) {
     if (std::sscanf(e, "%u:%u:%x:%u", &fr, &fi, &off, &every) < 3) return;
     if (frame < fr || (frame != fr && (!every || (frame - fr) % every))) return;
     const uint32_t a = rs_live_addr(fi); if (!ok(a)) return;
-    const uint32_t v = r32(a + off) ^ 0x00400000u; gw_memcpy(g_ram, g_ram + ((a + off) & 0x07FFFFFFu), &v, 4);
+    const uint32_t v = r32(a + off) ^ 0x00400000u; gw_memcpy(g_ram, g_ram + psp_off((a + off)), &v, 4);
     std::fprintf(stderr, "[RESYNC] TEST_CORRUPT: frame %u fighter %u +0x%X flipped (this copy only)\n", frame, fi, off);
 }
 void rs_reset() { g_plan = RsPlan(); g_plan_seq = 0; g_patch_fields.clear(); g_patch_fails = 0; g_widen = false; g_full_logged = false; g_x_events = 0; g_last_x_ms = 0; g_last_plan_ms = 0; g_logged_local.clear(); for (RawSnap& r : g_raw) r.frame = 0xFFFFFFFFu; for (int64_t& t : g_fail_t) t = 0; }

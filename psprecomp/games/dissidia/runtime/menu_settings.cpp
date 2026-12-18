@@ -12,6 +12,7 @@
 //   The selection core (list + 36) registers a confirm in its update FUN_088D80AC; FUN_088D75F0(list) is the label id of
 //   the selected row. A confirm of our row is taken back there and the settings screen opens over the paused game.
 #include "psp_runtime.h"
+#include "psp_memory.h"
 #include "recomp.h"
 #include "gw.h"
 #include "psp_settings.h"
@@ -91,12 +92,12 @@ FuncPtr g_orig_build = nullptr, g_orig_open = nullptr, g_list_add = nullptr, g_o
 bool g_in_pause_build = false;
 uint32_t g_pause_list = 0;
 
-uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-void w32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
+uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
+void w32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + psp_off(a), &v, 4); }
 uint32_t overlay_id() { return r32(OVL_BASE); }
 
 void put_utf16(uint32_t at, const char* s, size_t cap_units) {
-    uint8_t* p = g_ram + (at & 0x07FFFFFFu);
+    uint8_t* p = g_ram + psp_off(at);
     size_t i = 0;
     for (; s[i] && i + 1 < cap_units; i++) { p[2 * i] = static_cast<uint8_t>(s[i]); p[2 * i + 1] = 0; }
     p[2 * i] = p[2 * i + 1] = 0;
@@ -143,8 +144,8 @@ void core_update_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_pause_list == 0 || core != g_pause_list + 36u || r32(core + 16) != 1) return;
     if (call(g_list_value, rdram, ctx, {static_cast<int32_t>(g_pause_list)}) != ID_LABEL) return;
     const uint32_t active = 1, none = 0;
-    gw_memcpy(rdram, rdram + (core & 0x07FFFFFFu) + 12, &active, 4);
-    gw_memcpy(rdram, rdram + (core & 0x07FFFFFFu) + 16, &none, 4);
+    gw_memcpy(rdram, rdram + psp_off(core) + 12, &active, 4);
+    gw_memcpy(rdram, rdram + psp_off(core) + 16, &none, 4);
     if (!psp_settings_menu_open()) {
         std::fprintf(stderr, "[MENUSET] Settings chosen in the pause menu\n");
         psp_settings_request_open();
@@ -163,7 +164,7 @@ void text_make_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!off && ctx->r[6] && dissidia_tagteam_menu_mode_on()) {
         static const char kFrom[] = "Group Battle", kTo[] = "Tag Team Battle";
         constexpr size_t nf = sizeof kFrom - 1, nt = sizeof kTo - 1, kMax = 380;
-        const uint8_t* src = rdram + (static_cast<uint32_t>(ctx->r[6]) & 0x07FFFFFFu);
+        const uint8_t* src = rdram + psp_off(static_cast<uint32_t>(ctx->r[6]));
         std::u16string in, out;
         for (size_t i = 0; i < 500; i++) { char16_t c; std::memcpy(&c, src + 2 * i, 2); if (!c) break; in.push_back(c); }
         auto at = [&](size_t i) { if (i + nf > in.size()) return false; for (size_t k = 0; k < nf; k++) if (in[i + k] != static_cast<char16_t>(kFrom[k])) return false; return true; };
@@ -174,7 +175,7 @@ void text_make_hook(uint8_t* rdram, recomp_context* ctx) {
                 else out.push_back(in[i++]);
             }
             if (hit && out.size() <= kMax) {
-                uint8_t* d = rdram + (STR_REPL & 0x07FFFFFFu);
+                uint8_t* d = rdram + psp_off(STR_REPL);
                 std::memcpy(d, out.data(), out.size() * 2);
                 d[2 * out.size()] = d[2 * out.size() + 1] = 0;
                 ctx->r[6] = static_cast<int32_t>(STR_REPL);
@@ -359,7 +360,7 @@ void main_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t cur = state + 0xA28u;
     if (state && r32(cur + 32) == 0 && r32(cur + 36) == 6) {   // the top level's range: one more row
         const uint32_t seven = 7;
-        gw_memcpy(rdram, rdram + ((cur + 36) & 0x07FFFFFFu), &seven, 4);
+        gw_memcpy(rdram, rdram + psp_off((cur + 36)), &seven, 4);
     }
     g_main_state = state;
     g_main_seen_frames = 0;
@@ -406,7 +407,7 @@ void main_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     if (st && r32(st + 0xA28 + 36) == 7) {
         const uint32_t inst = r32(st + 0x408 + 4 * 0xE);
         float ox = kRowX[6], oy = kRowY0 + kRowPitch * 6;
-        if (inst >= 0x08800000u && inst < 0x0A000000u) { std::memcpy(&ox, rdram + ((inst + 0x10) & 0x07FFFFFFu), 4); std::memcpy(&oy, rdram + ((inst + 0x14) & 0x07FFFFFFu), 4); }
+        if (inst >= 0x08800000u && inst < 0x0A000000u) { std::memcpy(&ox, rdram + psp_off((inst + 0x10)), 4); std::memcpy(&oy, rdram + psp_off((inst + 0x14)), 4); }
         if (std::isfinite(ox) && std::isfinite(oy) && ox > 100.f && ox < 400.f && oy > 0.f && oy < 260.f)
             draw_settings_row(ox + float(kRowX[7] - kRowX[6]), oy + float(kRowPitch), r32(st + 0xA28 + 4) == 7, 1.f);
     }
@@ -522,7 +523,7 @@ bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from
         std::chrono::steady_clock::now() - g_last_sub_tick > std::chrono::milliseconds(150)) return false;
     if (dissidia_tagteam_modesel_active()) {   // the mode select has the pad
         const int r = dissidia_tagteam_modesel_frame(rdram, ctx, g_ms_group == 2);
-        if (r == 1) { const uint32_t tgt = dissidia_tagteam_modesel_target(tg->group == 1, tg->target); gw_memcpy(rdram, rdram + ((cur + 4) & 0x07FFFFFFu), &tgt, 4); g_ms_go = true; g_direct_pending = !dissidia_tagteam_inject_old(); g_ms_go_age = 0; g_ms_flow = true; g_ms_hold = !std::getenv("PSPRECOMP_TAGTEAM_MSHOLD_OFF"); dissidia_tagteam_modesel_confirm(tg->group == 1); std::fprintf(stderr, "[MENUSET] mode select: chosen, the game goes on (group %u)\n", tg->group); }
+        if (r == 1) { const uint32_t tgt = dissidia_tagteam_modesel_target(tg->group == 1, tg->target); gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tgt, 4); g_ms_go = true; g_direct_pending = !dissidia_tagteam_inject_old(); g_ms_go_age = 0; g_ms_flow = true; g_ms_hold = !std::getenv("PSPRECOMP_TAGTEAM_MSHOLD_OFF"); dissidia_tagteam_modesel_confirm(tg->group == 1); std::fprintf(stderr, "[MENUSET] mode select: chosen, the game goes on (group %u)\n", tg->group); }
         else if (r == 2) { g_ms_flow = false; dissidia_tagteam_menu_mode(false); std::fprintf(stderr, "[MENUSET] mode select: cancelled\n"); }
         return true;
     }
@@ -536,14 +537,14 @@ bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from
     const uint32_t idx = r32(cur + 4);
     if (tg->group == 1 && train_row_on()) {
         if (g_train_go) { g_train_go = false; return false; }   // (the replayed Cross: the game starts Quick Battle (1-on-1))
-        if (idx == tg->rows + 1) { dissidia_tagteam_menu_mode(false); dissidia_training_set(true); const uint32_t z = 0; gw_memcpy(rdram, rdram + ((cur + 4) & 0x07FFFFFFu), &z, 4); if (dissidia_tagteam_inject_old()) { g_train_go = true; g_train_go_age = 0; dissidia_training_inject_cross(); } else { list_confirm_direct(rdram, ctx, static_cast<uint32_t>(ctx->r[4])); g_rows_fade = true; g_rows_fade_t0 = std::chrono::steady_clock::now(); rows_fade_tick(); }   /* 26 Nov: the list's own confirm, no replayed Cross */ std::fprintf(stderr, "[MENUSET] Training chosen: Quick Battle (1-on-1)\n"); return true; }
+        if (idx == tg->rows + 1) { dissidia_tagteam_menu_mode(false); dissidia_training_set(true); const uint32_t z = 0; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &z, 4); if (dissidia_tagteam_inject_old()) { g_train_go = true; g_train_go_age = 0; dissidia_training_inject_cross(); } else { list_confirm_direct(rdram, ctx, static_cast<uint32_t>(ctx->r[4])); g_rows_fade = true; g_rows_fade_t0 = std::chrono::steady_clock::now(); rows_fade_tick(); }   /* 26 Nov: the list's own confirm, no replayed Cross */ std::fprintf(stderr, "[MENUSET] Training chosen: Quick Battle (1-on-1)\n"); return true; }
         dissidia_training_set(false);
     }
     dissidia_tagteam_menu_mode(idx == tg->rows);
     if (idx == tg->rows) {
-        if (std::getenv("PSPRECOMP_TAGTEAM_NOMODESEL")) { gw_memcpy(rdram, rdram + ((cur + 4) & 0x07FFFFFFu), &tg->target, 4); std::fprintf(stderr, "[MENUSET] Tag Team Battle chosen (group %u)\n", tg->group); dissidia_tagteam_lobby_pending(true); return false; }
+        if (std::getenv("PSPRECOMP_TAGTEAM_NOMODESEL")) { gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tg->target, 4); std::fprintf(stderr, "[MENUSET] Tag Team Battle chosen (group %u)\n", tg->group); dissidia_tagteam_lobby_pending(true); return false; }
         if (tg->group == 2 && dissidia_tagteam_onlineflow()) {   // 5 Dec (online menus): Communications > Tag Team Battle goes straight to the Group Battle screen (Create Room / Search); the host's Mode Select follows his room
-            g_ms_group = 2; gw_memcpy(rdram, rdram + ((cur + 4) & 0x07FFFFFFu), &tg->target, 4); g_ms_go = true; g_direct_pending = !dissidia_tagteam_inject_old(); g_ms_go_age = 0; g_ms_flow = false; g_ms_hold = false;
+            g_ms_group = 2; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tg->target, 4); g_ms_go = true; g_direct_pending = !dissidia_tagteam_inject_old(); g_ms_go_age = 0; g_ms_flow = false; g_ms_hold = false;
             std::fprintf(stderr, "[MENUSET] Tag Team Battle (Communications): the Group Battle screen at once, no Mode Select\n");
             return true;
         }
@@ -564,7 +565,7 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t n = r32(cur + 36) + 1u;
         if (kTagGroups[0].rows != n) { std::fprintf(stderr, "[MENUSET] Battle Mode list has %u rows (%s)\n", n, n < 4 ? "Labyrinth not unlocked" : "all"); kTagGroups[0].rows = n; }
     }
-    if (tg && r32(cur + 32) == 0 && r32(cur + 36) == tg->rows - 1) { const uint32_t e = tag_ext(tg); gw_memcpy(rdram, rdram + ((cur + 36) & 0x07FFFFFFu), &e, 4); }   // one more row (two with Training)
+    if (tg && r32(cur + 32) == 0 && r32(cur + 36) == tg->rows - 1) { const uint32_t e = tag_ext(tg); gw_memcpy(rdram, rdram + psp_off((cur + 36)), &e, 4); }   // one more row (two with Training)
     if (g_train_go && ++g_train_go_age > 120) g_train_go = false;
     {   // back from a tag battle (or its lobby): the game puts the cursor on the row it started (Group Battle / Quick Battle (Party)); put it on Tag Team Battle
         // (user 22 Nov: "returning to the main menu selects Group Battle instead of Tag Team Battle"). Once per opening of the group's sub-list.
@@ -587,17 +588,17 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
             // confirm took row 5 (Collection). Never while a Mode Select choice is waiting to be confirmed. PSPRECOMP_TAGTEAM_ROWBACK_DURING_GO=1: old.
             const bool choice_waiting = (g_ms_go || g_direct_pending) && !std::getenv("PSPRECOMP_TAGTEAM_ROWBACK_DURING_GO");
             if (tg && !choice_waiting && dissidia_tagteam_menu_mode_on() && !dissidia_tagteam_modesel_active() && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) == tg->target && !std::getenv("PSPRECOMP_TAGTEAM_NOROWBACK")) {
-                gw_memcpy(rdram, rdram + ((cur + 4) & 0x07FFFFFFu), &tg->rows, 4);
+                gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tg->rows, 4);
                 std::fprintf(stderr, "[MENUSET] group %u opened with Tag Team Battle on: cursor %u -> %u (the Tag Team Battle row)\n", tg->group, tg->target, tg->rows);
             }
             else if (tg && tg->group == 1 && train_row_on() && dissidia_training_chosen() && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) == 0) {   // back from a Training battle: the cursor on the Training row
-                const uint32_t t = tg->rows + 1; gw_memcpy(rdram, rdram + ((cur + 4) & 0x07FFFFFFu), &t, 4);
+                const uint32_t t = tg->rows + 1; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &t, 4);
             }
         }
     }
     if (g_ms_flow && tg && static_cast<int>(tg->group) == g_ms_group && !g_ms_go && !dissidia_tagteam_modesel_active() && g_ms_reopen) {
         g_ms_reopen = false; dissidia_tagteam_menu_mode(true);
-        if (dissidia_tagteam_ffa_ps_return()) { const uint32_t r = tg->rows; gw_memcpy(rdram, rdram + ((cur + 4) & 0x07FFFFFFu), &r, 4); }   // (the list cursor back on Tag Team Battle under the players screen)
+        if (dissidia_tagteam_ffa_ps_return()) { const uint32_t r = tg->rows; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &r, 4); }   // (the list cursor back on Tag Team Battle under the players screen)
         else { dissidia_tagteam_modesel_open(); std::fprintf(stderr, "[MENUSET] back from the chain: the Mode Select again (group %u)\n", tg->group); }
     }
     if (std::getenv("PSPRECOMP_MENU_SUBLOG") && st) { static std::string last; char b[128]; std::snprintf(b, sizeof b, "group %u idx %u min %u max %u state0 %u", r32(st + 0xA88), r32(cur + 4), r32(cur + 32), r32(cur + 36), r32(st)); if (last != b) { last = b; std::fprintf(stderr, "[SUBTICK] %s\n", b); } }
@@ -615,18 +616,18 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     // for the game's update the cursor is put on index 4 (past its table, quiet) and the move is translated back (none = stay, up = the row above, down = the next, wrapping to the first).
     const bool lk = tg && tg->group == 1 && tg->rows < 4 && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) >= tg->rows && !std::getenv("PSPRECOMP_TAGTEAM_ROWS_OLD");
     const uint32_t real0 = r32(cur + 4);
-    if (lk) { const uint32_t q = 4; gw_memcpy(rdram, rdram + ((cur + 4) & 0x07FFFFFFu), &q, 4); }
+    if (lk) { const uint32_t q = 4; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &q, 4); }
     const bool sw = !lk && tg && tg->group == 1 && train_row_on() && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) == tg->rows + 1;
-    if (sw) { const uint32_t v = tg->rows; gw_memcpy(rdram, rdram + ((cur + 4) & 0x07FFFFFFu), &v, 4); }
+    if (sw) { const uint32_t v = tg->rows; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &v, 4); }
     g_orig_sub_tick(rdram, ctx);
-    if (lk) { const uint32_t now = r32(cur + 4), ext = tag_ext(tg); const uint32_t v = now == 4 ? real0 : now == 3 ? real0 - 1 : (real0 >= ext ? 0u : real0 + 1); gw_memcpy(rdram, rdram + ((cur + 4) & 0x07FFFFFFu), &v, 4); }
-    if (sw) { const uint32_t now = r32(cur + 4); const uint32_t v = now == tg->rows ? tg->rows + 1 : now == tg->rows + 1 ? 0u : tg->rows; gw_memcpy(rdram, rdram + ((cur + 4) & 0x07FFFFFFu), &v, 4); }
+    if (lk) { const uint32_t now = r32(cur + 4), ext = tag_ext(tg); const uint32_t v = now == 4 ? real0 : now == 3 ? real0 - 1 : (real0 >= ext ? 0u : real0 + 1); gw_memcpy(rdram, rdram + psp_off((cur + 4)), &v, 4); }
+    if (sw) { const uint32_t now = r32(cur + 4); const uint32_t v = now == tg->rows ? tg->rows + 1 : now == tg->rows + 1 ? 0u : tg->rows; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &v, 4); }
     const uint32_t st2 = r32(menu + 320);
     const TagGroup* tg2 = tag_group(st2);
     if (tg2 && r32(st2 + 0xA58 + 36) == tag_ext(tg2)) {   // the extra row, one row under the last (the sub-list's first row is instance 0x17, rows 16 apart)
         const uint32_t inst = r32(st2 + 0x408 + 4 * tg2->first_inst);
         float ox = 271.f, oy = 101.f;
-        if (inst >= 0x08800000u && inst < 0x0A000000u) { std::memcpy(&ox, rdram + ((inst + 0x10) & 0x07FFFFFFu), 4); std::memcpy(&oy, rdram + ((inst + 0x14) & 0x07FFFFFFu), 4); }
+        if (inst >= 0x08800000u && inst < 0x0A000000u) { std::memcpy(&ox, rdram + psp_off((inst + 0x10)), 4); std::memcpy(&oy, rdram + psp_off((inst + 0x14)), 4); }
         oy += 16.f * static_cast<float>(tg2->rows);
         if (g_ms_hold) { dissidia_tagteam_modesel_draw_frozen(g_ms_group == 2); if (std::getenv("PSPRECOMP_MENU_SUBLOG")) std::fprintf(stderr, "[MSHOLD] frozen draw\n"); }
         else if (std::isfinite(ox) && std::isfinite(oy) && ox > 100.f && ox < 400.f && oy > 0.f && oy < 240.f) draw_sub_row(ox, oy, r32(st2 + 0xA58 + 4) == tg2->rows ? 0 : r32(st2 + 0xA58 + 4) == tg2->rows + 1 && tag_ext(tg2) > tg2->rows ? 1 : -1, tag_ext(tg2) > tg2->rows);
@@ -758,7 +759,7 @@ void title_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t title = static_cast<uint32_t>(ctx->r[4]);
     const uint32_t st = r32(title + 476);
     if (st && r32(st + 12) == 0 && r32(st + 8) == 0x10u && dissidia_test_fastboot_on()) {   // PSPRECOMP_TEST_FAST_BOOT: the title's intro (state 0) is not waited for: LOAD GAME
-        const uint32_t one = 1, two = 2; gw_memcpy(rdram, rdram + ((st + 76) & 0x07FFFFFFu), &one, 4); gw_memcpy(rdram, rdram + ((st + 12) & 0x07FFFFFFu), &two, 4);   // decided (state 2, cursor 1):
+        const uint32_t one = 1, two = 2; gw_memcpy(rdram, rdram + psp_off((st + 76)), &one, 4); gw_memcpy(rdram, rdram + psp_off((st + 12)), &two, 4);   // decided (state 2, cursor 1):
         std::fprintf(stderr, "[FASTBOOT] title: intro passed, LOAD GAME decided (state 2: the title's own save load request)\n");   // its state 2 asks for the load
     }
     if (st && r32(st + 12) == 4 && dissidia_test_fastboot_on()) {   // PSPRECOMP_TEST_FAST_BOOT: the title's way out (state 4, after the save loaded) waits for its two sounds
@@ -774,7 +775,7 @@ void title_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         const bool down_from_last = r32(cur) == 2 && title_pad(rdram, ctx, 3);
         const bool up_from_first = !down_from_last && r32(cur) == 0 && title_pad(rdram, ctx, 2);
         if (!psp_settings_menu_open() && (down_from_last || up_from_first)) {   // Down on EXTRAS / Up on NEW GAME
-            if (up_from_first) { const uint32_t two = 2; gw_memcpy(rdram, rdram + (cur & 0x07FFFFFFu), &two, 4); }
+            if (up_from_first) { const uint32_t two = 2; gw_memcpy(rdram, rdram + psp_off(cur), &two, 4); }
             g_title_settings = true;
             call(g_play_se, rdram, ctx, {0});
             g_title_bar = r32(st + 52);
@@ -790,7 +791,7 @@ void title_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     } else if (title_pad(rdram, ctx, 2)) {                                        // Up: the game moves from NEW GAME to EXTRAS
         leave();
         const uint32_t zero = 0;
-        gw_memcpy(rdram, rdram + (cur & 0x07FFFFFFu), &zero, 4);
+        gw_memcpy(rdram, rdram + psp_off(cur), &zero, 4);
         g_orig_title_tick(rdram, ctx);
     } else if (title_pad(rdram, ctx, 3)) {                                        // Down: the game wraps from EXTRAS to NEW GAME
         leave();
@@ -804,15 +805,15 @@ void title_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     auto origin = [&](uint32_t inst, float dx, float dy, float* x, float* y) {
         *x = dx; *y = dy;
         if (inst < 0x08800000u || inst >= 0x0A000000u) return false;
-        std::memcpy(x, rdram + ((inst + 0x10) & 0x07FFFFFFu), 4); std::memcpy(y, rdram + ((inst + 0x14) & 0x07FFFFFFu), 4);
+        std::memcpy(x, rdram + psp_off((inst + 0x10)), 4); std::memcpy(y, rdram + psp_off((inst + 0x14)), 4);
         return std::isfinite(*x) && std::isfinite(*y) && *x > 200.f && *x < 480.f && *y > 100.f && *y < 260.f;
     };
     float x2, y2, x1, y1;
     if (!origin(row2, 423.f, 240.f, &x2, &y2)) return;
     const float nx = x2 - 16.f, ny = y2 + 16.f;
     if (g_title_settings && g_title_bar >= 0x08800000u && g_title_bar < 0x0A000000u) {
-        gw_memcpy(rdram, rdram + ((g_title_bar + 0x10) & 0x07FFFFFFu), &nx, 4);
-        gw_memcpy(rdram, rdram + ((g_title_bar + 0x14) & 0x07FFFFFFu), &ny, 4);
+        gw_memcpy(rdram, rdram + psp_off((g_title_bar + 0x10)), &nx, 4);
+        gw_memcpy(rdram, rdram + psp_off((g_title_bar + 0x14)), &ny, 4);
     }
     // underline source: EXTRAS, or LOAD GAME while EXTRAS carries the bar
     const bool extras_lit = !g_title_settings && r32(cur) == 2;

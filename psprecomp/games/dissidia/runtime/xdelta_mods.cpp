@@ -17,6 +17,7 @@
 // the mod's data without its code would not work.
 
 #include "hle/psp_hle.h"
+#include "psp_memory.h"
 #include "hle/psp_hle_imports.h"   // recomp_nid_stubs (generated syscall_table.cpp)
 #include "recomp.h"
 #include "gw.h"
@@ -265,7 +266,7 @@ void dissidia_xmods_boot_patch(uint8_t* rdram) {
             std::memcpy(&len, p.data() + at + 4, 4);
             at += 8;
             if (at + len > p.size()) break;
-            gw_memcpy(rdram, rdram + (va & 0x07FFFFFFu), p.data() + at, len);
+            gw_memcpy(rdram, rdram + psp_off(va), p.data() + at, len);
             at += len;
             runs++;
         }
@@ -370,7 +371,7 @@ void learn(TailRead& r, bool overlay_only = false, bool rescan = false) {
     std::snprintf(name, sizeof name, "dyn_%08X_%llX.bin", r.addr, (unsigned long long)r.off);
     if (first && !overlay_only) {
         std::ofstream f(code + "/" + name, std::ios::binary | std::ios::trunc);
-        f.write(reinterpret_cast<const char*>(g_rdram + (r.addr & 0x07FFFFFFu)), r.size);
+        f.write(reinterpret_cast<const char*>(g_rdram + psp_off(r.addr)), r.size);
     }
     // the game's calls (j / jal) that now lead into this code: the code rewrote them
     std::set<std::string> lines;
@@ -389,12 +390,12 @@ void learn(TailRead& r, bool overlay_only = false, bool rescan = false) {
     lines.insert(buf);
     int writes = 0;
     uint32_t ovl_id;
-    std::memcpy(&ovl_id, g_rdram + (kOvlLo & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl_id, g_rdram + psp_off(kOvlLo), 4);
     if (ovl_id >= 1 && ovl_id <= 3) r.ovl_scanned |= 1u << ovl_id;
     auto scan = [&](uint32_t lo, uint32_t hi, int module) {
         for (uint32_t a = lo; a < hi; a += 4) {
             uint32_t w;
-            std::memcpy(&w, g_rdram + (a & 0x07FFFFFFu), 4);
+            std::memcpy(&w, g_rdram + psp_off(a), 4);
             if ((w >> 26) != 2 && (w >> 26) != 3) continue;
             const uint32_t t = ((a + 4) & 0xF0000000u) | ((w & 0x03FFFFFFu) << 2);
             // into this code, or anywhere else when it replaced an instruction of a compiled function that was no jump (the code
@@ -451,7 +452,7 @@ void maybe_rescan(uint32_t target) {
 void rescan_overlay(uint32_t target) {
     if (!g_rdram) return;
     uint32_t ovl_id;
-    std::memcpy(&ovl_id, g_rdram + (kOvlLo & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl_id, g_rdram + psp_off(kOvlLo), 4);
     if (ovl_id < 1 || ovl_id > 3) return;
     bool looked = false;
     {
@@ -554,13 +555,13 @@ void dissidia_xmod_checked(uint32_t addr, uint32_t len, uint32_t crc, uint32_t b
     {
         static thread_local uint32_t last_ovl = 0;
         uint32_t ovl_id;
-        std::memcpy(&ovl_id, rdram + (kOvlLo & 0x07FFFFFFu), 4);
+        std::memcpy(&ovl_id, rdram + psp_off(kOvlLo), 4);
         if (ovl_id != last_ovl) { last_ovl = ovl_id; rescan_overlay(addr); }
         if (tl_depth == 0) maybe_rescan(addr);
     }
     static int trace = std::getenv("PSPRECOMP_XMOD_TRACE") ? std::atoi(std::getenv("PSPRECOMP_XMOD_TRACE")) : 0;
     if (trace > 0) { trace--; std::fprintf(stderr, "[XMOD_TRACE] compiled 0x%08X a0=%08X a1=%08X a2=%08X sp=%08X\n", addr, ctx->r[4], ctx->r[5], ctx->r[6], ctx->r[29]); }
-    if (crc32(rdram + (addr & 0x07FFFFFFu), len) == crc) { fn(rdram, ctx); return; }
+    if (crc32(rdram + psp_off(addr), len) == crc) { fn(rdram, ctx); return; }
     static std::mutex mu;
     static std::set<uint32_t> said;
     {
@@ -581,7 +582,7 @@ bool dissidia_xmod_step(uint32_t op, uint32_t pc, uint8_t* m, recomp_context* c)
 // continue after the delay slot; 2 = a jump was taken, the function is done; 0 = run the compiled instruction.
 int dissidia_xmod_site(uint8_t* rdram, recomp_context* ctx, uint32_t site) {
     uint32_t w;
-    std::memcpy(&w, rdram + (site & 0x07FFFFFFu), 4);
+    std::memcpy(&w, rdram + psp_off(site), 4);
     const uint32_t op = w >> 26;
     if (op != 2 && op != 3) {
         static std::set<uint32_t> said;
@@ -593,7 +594,7 @@ int dissidia_xmod_site(uint8_t* rdram, recomp_context* ctx, uint32_t site) {
     }
     const uint32_t target = ((site + 4) & 0xF0000000u) | ((w & 0x03FFFFFFu) << 2);
     uint32_t ds;
-    std::memcpy(&ds, rdram + ((site + 4) & 0x07FFFFFFu), 4);
+    std::memcpy(&ds, rdram + psp_off((site + 4)), 4);
     static const bool abi = std::getenv("PSPRECOMP_XMOD_ABI") != nullptr;
     if (abi) std::fprintf(stderr, "[XMOD_ABI] site 0x%08X -> 0x%08X ra %08X s0 %08X sp %08X\n", site, target, (uint32_t)ctx->r[31], (uint32_t)ctx->r[16], (uint32_t)ctx->r[29]);
     if (op == 3) ctx->r[31] = (int32_t)(site + 8);   // a jal links before its delay slot runs, as on the PSP
@@ -671,12 +672,12 @@ bool ref_word(int m, uint32_t a, uint32_t* w) {
 bool same_as_ref(int m, uint32_t start, uint32_t size) {
     const Ref& r = g_ref[m];
     if (!r.ready || start < r.base || start + size > r.base + r.bytes.size()) return true;
-    return std::memcmp(g_rdram + (start & 0x07FFFFFFu), r.bytes.data() + (start - r.base), size) == 0;
+    return std::memcmp(g_rdram + psp_off(start), r.bytes.data() + (start - r.base), size) == 0;
 }
 
 int resident_overlay() {
     uint32_t id;
-    std::memcpy(&id, g_rdram + (kOvlLo & 0x07FFFFFFu), 4);
+    std::memcpy(&id, g_rdram + psp_off(kOvlLo), 4);
     return id >= 1 && id <= 3 ? (int)id : 0;
 }
 
@@ -779,7 +780,7 @@ void scan(int m, uint32_t lo, uint32_t hi, const char* why) {
     uint32_t last_fn = 0;
     for (uint32_t a = lo; a < hi; a += 4096) {
         const uint32_t n = std::min<uint32_t>(4096, hi - a);
-        const uint8_t* mem = g_rdram + (a & 0x07FFFFFFu);
+        const uint8_t* mem = g_rdram + psp_off(a);
         const uint8_t* ref = r.bytes.data() + (a - r.base);
         if (std::memcmp(mem, ref, n) == 0) continue;
         for (uint32_t o = 0; o + 4 <= n; o += 4) {
@@ -898,7 +899,7 @@ void dissidia_xmods_watch_begin(uint8_t* rdram) {
     }
     Ref& r = g_ref[0];
     r.base = kEbootLo;
-    r.bytes.assign(rdram + (kEbootLo & 0x07FFFFFFu), rdram + (kEbootHi & 0x07FFFFFFu));
+    r.bytes.assign(rdram + psp_off(kEbootLo), rdram + psp_off(kEbootHi));
     r.ready = true;
     struct { uint32_t nid; FuncPtr* orig; FuncPtr hook; } flush[] = {
         {0xC2DF770Eu, &g_icache_orig, icache_hook},   // sceKernelIcacheInvalidateRange
@@ -919,7 +920,7 @@ void dissidia_xmods_watch_boot() {
     if (!g_watch) return;
     if (g_static_compiled[0]) {   // the compiled set was made from the patched EBOOT: that is the reference
         Ref& r = g_ref[0];
-        r.bytes.assign(g_rdram + (kEbootLo & 0x07FFFFFFu), g_rdram + (kEbootHi & 0x07FFFFFFu));
+        r.bytes.assign(g_rdram + psp_off(kEbootLo), g_rdram + psp_off(kEbootHi));
     }
     scan(0, kEbootLo, kEbootHi, "the mod's EBOOT changes are not in this build");
     if (g_force[0]) wrap_all(0);

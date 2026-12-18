@@ -346,7 +346,7 @@ async function scanMods(cand) {                   // the character folders of a 
   FS.base = '';
   if (cand && !(await FS.exists(cand))) return null;
   let list; try { list = await FS.list(cand); } catch (e) { return null; }
-  const chars = [];
+  const chars = [], models = [];
   for (const it of list) {
     if (it.kind !== 'directory' || it.name.startsWith('_') || it.name.startsWith('.')) continue;
     const mj = (cand ? cand + '/' : '') + it.name + '/mod.json';
@@ -354,14 +354,16 @@ async function scanMods(cand) {                   // the character folders of a 
     let m = {}; try { m = await FS.json(mj); } catch (e) { /* keep */ }
     if (m.enabled === false) continue;
     const c = m.character || {};
+    if (await isModelOnlyMod((cand ? cand + '/' : '') + it.name)) { models.push({ name: it.name, label: m.display || c.name || it.name }); continue; }   // ntview.js: a model to flip to
     chars.push({ name: it.name, label: (c.name || it.name) + (m.kind === 'retail' ? ' (Modded)' : ''), kind: m.kind || 'extra', code: c.code });
   }
-  const isMods = chars.length || list.some((it) => it.name === '_template');
+  const isMods = chars.length || models.length || list.some((it) => it.name === '_template');
   if (!isMods) return null;
-  FS.base = cand; S.modsBase = cand; S.chars = chars;
+  FS.base = cand; S.modsBase = cand; S.chars = chars; S.modelMods = models;
   return chars;
 }
 function markMods() {                            // header button: a tick once a mods folder is open
+  if (typeof luSync === 'function') luSync();
   const on = !!FS.kind;
   setLoc(['openBtn', 'openBtn2'], on, 'mods folder', on ? (FS.root && FS.root.name ? FS.root.name : 'mods folder') + ': ' + S.chars.length + ' character' + (S.chars.length === 1 ? '' : 's') + '. Click to set another folder.' : null);
 }
@@ -435,7 +437,12 @@ async function findChars0() {
       return pickChar(start);
     }
   }
-  if (found !== null) { FS.base = S.modsBase = found; S.chars = []; if (viewing) return keep(); fillCharPick(); toast('No characters in this mods folder yet. Set the game ISO, change a retail character and Save to make one.'); return; }
+  if (found !== null) {
+    await scanMods(found);                          // (its model mods: a later candidate's scan may have replaced them)
+    FS.base = S.modsBase = found; S.chars = []; if (viewing) return keep(); fillCharPick();
+    if (S.modelMods.length) { toast(S.modelMods.length + ' model mod' + (S.modelMods.length > 1 ? 's' : '') + ' here. Set the game ISO: the retail characters then get a Model menu in the viewport (N flips).'); if (S.rig) ntvSetup(); return; }
+    toast('No characters in this mods folder yet. Set the game ISO, change a retail character and Save to make one.'); return;
+  }
   toast('No character mod folders here. Pick the repo\'s mods folder.');
 }
 function fillCharPick() {
@@ -525,6 +532,7 @@ function showRig() {
   setMotion(first ? first.steps[0].motion : 0);
   if (!S.readOnly && typeof mvSyncBanners === 'function') { const n = mvSyncBanners(); if (n) { derive(); setTimeout(() => toast(`${n} HP attack${n > 1 ? 's' : ''} now show${n > 1 ? '' : 's'} ${n > 1 ? 'their' : 'its'} name when ${n > 1 ? 'they land' : 'it lands'}: Save to keep it (Undo to skip).`), 400); } }
   runChecks(); renderAll(); refreshStatus();
+  ntvSetup();                                       // model mods with a file for this rig (ntview.js)
 }
 
 /* ====================================================== retail characters from the game ISO (retail.js) */
@@ -789,28 +797,32 @@ function weaponBones() {
    - system.bin 'chrp' (0x90-byte records, code at +0x74): +0x18 draw bones drawn only outside EX Mode, +0x3C only in
      EX Mode (u16 lists, 0xFFFF-ended; FUN_08ACAC60). Bartz: 72 / 73 + 74. */
 const GAMEVIS = { for: null, byCode: null };
+async function gameVisTable() {                  // every fighter's start-of-battle part lists, by code (needs the ISO; also lineup.js)
+  if (GAMEVIS.for !== ISO.index) {
+    const main = mpkNamed(await isoGet('general_archive/main/main.bin')), by = new Map();
+    const oe = main['objentry.bin'], odv = DV(oe);
+    for (let i = 0, n = odv.getUint32(4, true); i < n; i++) {
+      const o = 8 + 0x44 * i; let st = '';
+      for (let k = o + 0x34; k < o + 0x44 && oe[k]; k++) st += String.fromCharCode(oe[k]);
+      const c = st.toLowerCase().replace(/^p_/, ''); if (by.has(c) || !/^[a-z]+\d+$/.test(c)) continue;
+      const hidden = new Set(); for (let k = o + 0x0A; k < o + 0x24 && oe[k] !== 0xFF; k++) hidden.add(oe[k]);
+      by.set(c, { hidden, exOff: new Set(), exOn: new Set() });
+    }
+    const chrp = arcRead(main['system.bin']).find((e) => e.tag === 'chrp').data, cdv = DV(chrp);
+    const list = (o) => { const out = new Set(); for (let k = 0; k < 18; k++) { const v = cdv.getUint16(o + 2 * k, true); if (v === 0xFFFF) break; out.add(v); } return out; };
+    for (let r = 8; r + 0x90 <= chrp.length; r += 0x90) {
+      let c = ''; for (let k = 0; k < 8 && chrp[r + 0x74 + k]; k++) c += String.fromCharCode(chrp[r + 0x74 + k]);
+      const e = by.get(c.toLowerCase().replace(/^p_/, '')); if (e) { e.exOff = list(r + 0x18); e.exOn = list(r + 0x3C); }
+    }
+    GAMEVIS.for = ISO.index; GAMEVIS.byCode = by;
+  }
+  return GAMEVIS.byCode;
+}
 async function gameVisLoad() {
   const code = S.rig && S.rig.retail ? S.rig.retail.code : (S.mod && S.mod.character && S.mod.character.based_on) || null;
   if (!code || !(typeof ISO !== 'undefined' && ISO.index && ISO.index.size)) return;
   try {
-    if (GAMEVIS.for !== ISO.index) {
-      const main = mpkNamed(await isoGet('general_archive/main/main.bin')), by = new Map();
-      const oe = main['objentry.bin'], odv = DV(oe);
-      for (let i = 0, n = odv.getUint32(4, true); i < n; i++) {
-        const o = 8 + 0x44 * i; let st = '';
-        for (let k = o + 0x34; k < o + 0x44 && oe[k]; k++) st += String.fromCharCode(oe[k]);
-        const c = st.toLowerCase().replace(/^p_/, ''); if (by.has(c) || !/^[a-z]+\d+$/.test(c)) continue;
-        const hidden = new Set(); for (let k = o + 0x0A; k < o + 0x24 && oe[k] !== 0xFF; k++) hidden.add(oe[k]);
-        by.set(c, { hidden, exOff: new Set(), exOn: new Set() });
-      }
-      const chrp = arcRead(main['system.bin']).find((e) => e.tag === 'chrp').data, cdv = DV(chrp);
-      const list = (o) => { const out = new Set(); for (let k = 0; k < 18; k++) { const v = cdv.getUint16(o + 2 * k, true); if (v === 0xFFFF) break; out.add(v); } return out; };
-      for (let r = 8; r + 0x90 <= chrp.length; r += 0x90) {
-        let c = ''; for (let k = 0; k < 8 && chrp[r + 0x74 + k]; k++) c += String.fromCharCode(chrp[r + 0x74 + k]);
-        const e = by.get(c.toLowerCase().replace(/^p_/, '')); if (e) { e.exOff = list(r + 0x18); e.exOn = list(r + 0x3C); }
-      }
-      GAMEVIS.for = ISO.index; GAMEVIS.byCode = by;
-    }
+    await gameVisTable();
     const want = S.rig && S.rig.retail ? S.rig.retail.code : (S.mod && S.mod.character && S.mod.character.based_on) || null;
     if (want !== code) return;                                    // the character changed while this loaded
     S.gameVis = GAMEVIS.byCode.get(code) || null;
@@ -1138,7 +1150,8 @@ function tick(t) {
   camFollowTick(dt);
   if (!(typeof GCAM !== 'undefined' && GCAM.keep)) view.controls.update();   // the game camera drives it instead
   view.grid.position.set(Math.round(view.controls.target.x), 0, Math.round(view.controls.target.z));
-  fxRender(view); fxLabels();
+  if (typeof LU !== 'undefined' && LU.on) { luTick(dt); view.renderer.render(LU.scene, view.camera); }   // lineup.js: every model at once
+  else { fxRender(view); fxLabels(); }
   requestAnimationFrame(tick);
 }
 /* Follow: the camera moves with the character (its hip bone, so root motion, jumps and the dummy's travel all count),
@@ -2976,6 +2989,7 @@ $('showFx').onchange = () => { fxRefresh(); };
 }
 $('showBones').onchange = () => { if (view.bonesHelper) view.bonesHelper.visible = $('showBones').checked; };
 $('partsGame').onchange = () => updateParts();
+$('mouthPick').onchange = () => pose();
 function isTyping() { const a = document.activeElement; return !!a && (/SELECT|TEXTAREA/.test(a.tagName) || a.isContentEditable || (a.tagName === 'INPUT' && !/^(checkbox|radio|button|range|color)$/.test(a.type))); }
 document.addEventListener('keydown', (e) => {
   const typing = isTyping();

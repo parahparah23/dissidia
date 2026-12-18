@@ -309,7 +309,7 @@ static void hle_sceIoOpen(
     }
 
     const char* psp_path = reinterpret_cast<const char*>(
-        rdram + (path_ptr & PSP_ADDR_MASK));
+        rdram + psp_off(path_ptr));
 
     std::string host_path = psp_path_to_host(psp_path);
 
@@ -496,9 +496,9 @@ std::atomic<size_t> g_psp_io_game_tid{0};
 std::vector<std::pair<uint32_t, uint32_t>> g_psp_io_game_ranges;   // guest ranges the game thread's reads filled since rollback.cpp last took them (game thread only)
 void psp_io_take_game_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out) { out->swap(g_psp_io_game_ranges); g_psp_io_game_ranges.clear(); }
 static inline void note_io_range(uint32_t addr, int64_t n) {
-    if (n > 0) psp_wmark_io(addr & 0x07FFFFFFu, static_cast<uint32_t>(n));   // write journal: the calling thread's map + the file-data map
+    if (n > 0) psp_wmark_io(psp_off(addr), static_cast<uint32_t>(n));   // write journal: the calling thread's map + the file-data map
     if (n > 0 && std::hash<std::thread::id>()(std::this_thread::get_id()) == g_psp_io_game_tid.load(std::memory_order_relaxed) && g_psp_io_game_ranges.size() < 4096)
-        g_psp_io_game_ranges.push_back({addr & 0x07FFFFFFu, static_cast<uint32_t>(n)});
+        g_psp_io_game_ranges.push_back({psp_off(addr), static_cast<uint32_t>(n)});
 }
 static inline void note_io_read() {
     g_psp_io_activity++;
@@ -519,7 +519,7 @@ static void hle_sceIoRead(
         return;
     }
 
-    uint8_t* dest = rdram + (buf_ptr & PSP_ADDR_MASK);
+    uint8_t* dest = rdram + psp_off(buf_ptr);
     size = clamp_read_to_slice(it->second, size);
     ssize_t bytes_read;
     const auto io_t0 = std::chrono::steady_clock::now();
@@ -547,7 +547,7 @@ static void hle_sceIoWrite(
     // stdout/stderr: redirect to host stderr
     if (fd == 1 || fd == 2) {
         const char* src = reinterpret_cast<const char*>(
-            rdram + (buf_ptr & PSP_ADDR_MASK));
+            rdram + psp_off(buf_ptr));
         {   // the game's own console output: capped (a guest loop printing "libc: something wrong" filled 13-22 GB of log in QA runs): the first 3000 writes, then one in 1000
             static std::atomic<uint64_t> n{0};
             const uint64_t k = n.fetch_add(1);
@@ -565,7 +565,7 @@ static void hle_sceIoWrite(
         return;
     }
 
-    const uint8_t* src = rdram + (buf_ptr & PSP_ADDR_MASK);
+    const uint8_t* src = rdram + psp_off(buf_ptr);
     ssize_t written = ::write(it->second.host_fd, src, size);
     ctx->r[2] = static_cast<int32_t>(written);
     sched_yield_point();
@@ -671,7 +671,7 @@ static void hle_sceIoGetstat(
     uint32_t stat_ptr = static_cast<uint32_t>(ctx->r[5]);
 
     const char* psp_path = reinterpret_cast<const char*>(
-        rdram + (path_ptr & PSP_ADDR_MASK));
+        rdram + psp_off(path_ptr));
     std::string host_path = psp_path_to_host(psp_path);
 
     if (host_path.empty()) {
@@ -720,7 +720,7 @@ static void hle_sceIoDopen(
 ) {
     uint32_t path_ptr = static_cast<uint32_t>(ctx->r[4]);
     const char* psp_path = reinterpret_cast<const char*>(
-        rdram + (path_ptr & PSP_ADDR_MASK));
+        rdram + psp_off(path_ptr));
 
     std::string host_path = psp_path_to_host(psp_path);
     if (host_path.empty()) {
@@ -892,7 +892,7 @@ static void hle_sceIoOpenAsync(
     }
 
     const char* psp_path = reinterpret_cast<const char*>(
-        rdram + (path_ptr & PSP_ADDR_MASK));
+        rdram + psp_off(path_ptr));
 
     // Faithful fd-table cap: 64 slots minus 3 reserved on real firmware.
     if (g_fd_table.size() >= static_cast<size_t>(PSP_FD_MAX)) {
@@ -1035,7 +1035,7 @@ static void hle_sceIoReadAsync(
     }
 
     // Perform read synchronously, store result in asyncResult
-    uint8_t* dest = rdram + (buf_ptr & PSP_ADDR_MASK);
+    uint8_t* dest = rdram + psp_off(buf_ptr);
     size = clamp_read_to_slice(it->second, size);
     ssize_t bytes_read;
     const auto io_t0 = std::chrono::steady_clock::now();
@@ -1388,7 +1388,7 @@ static void hle_sceIoDevctl(
     uint32_t arg_len = static_cast<uint32_t>(ctx->r[7]);
 
     const char* dev_name = reinterpret_cast<const char*>(
-        rdram + (dev_ptr & PSP_ADDR_MASK));
+        rdram + psp_off(dev_ptr));
 
     // fatms0: MScmRegisterMSInsertEjectCallback (0x02415821)
     // PPSSPP sceIo.cpp:1894-1926 -- registers callback and fires
@@ -1494,8 +1494,8 @@ static void hle_sceIoIoctlAsync(
 static void hle_sceIoRename(
     uint8_t* rdram, recomp_context* ctx
 ) {
-    const char* a = reinterpret_cast<const char*>(rdram + (static_cast<uint32_t>(ctx->r[4]) & PSP_ADDR_MASK));
-    const char* b = reinterpret_cast<const char*>(rdram + (static_cast<uint32_t>(ctx->r[5]) & PSP_ADDR_MASK));
+    const char* a = reinterpret_cast<const char*>(rdram + psp_off(static_cast<uint32_t>(ctx->r[4])));
+    const char* b = reinterpret_cast<const char*>(rdram + psp_off(static_cast<uint32_t>(ctx->r[5])));
     std::string ha = psp_path_to_host(a), hb = psp_path_to_host(b);
     // sceIoRename's new name may be bare (no directory): PPSSPP resolves it
     // against the old path's directory.
@@ -1510,7 +1510,7 @@ static void hle_sceIoRename(
 }
 
 static void hle_sceIoMkdir(uint8_t* rdram, recomp_context* ctx) {
-    const char* p = reinterpret_cast<const char*>(rdram + (static_cast<uint32_t>(ctx->r[4]) & PSP_ADDR_MASK));
+    const char* p = reinterpret_cast<const char*>(rdram + psp_off(static_cast<uint32_t>(ctx->r[4])));
     std::string h = psp_path_to_host(p);
     int rc = h.empty() ? -1 : psp_plat::mkdir_(h.c_str(), 0755);
     if (rc != 0 && errno == EEXIST) rc = -2;
@@ -1520,7 +1520,7 @@ static void hle_sceIoMkdir(uint8_t* rdram, recomp_context* ctx) {
 }
 
 static void hle_sceIoRmdir(uint8_t* rdram, recomp_context* ctx) {
-    const char* p = reinterpret_cast<const char*>(rdram + (static_cast<uint32_t>(ctx->r[4]) & PSP_ADDR_MASK));
+    const char* p = reinterpret_cast<const char*>(rdram + psp_off(static_cast<uint32_t>(ctx->r[4])));
     std::string h = psp_path_to_host(p);
     int rc = h.empty() ? -1 : ::rmdir(h.c_str());
     ctx->r[2] = rc == 0 ? SCE_OK : SCE_ERROR_ERRNO_ENOENT;
@@ -1528,7 +1528,7 @@ static void hle_sceIoRmdir(uint8_t* rdram, recomp_context* ctx) {
 }
 
 static void hle_sceIoRemove(uint8_t* rdram, recomp_context* ctx) {
-    const char* p = reinterpret_cast<const char*>(rdram + (static_cast<uint32_t>(ctx->r[4]) & PSP_ADDR_MASK));
+    const char* p = reinterpret_cast<const char*>(rdram + psp_off(static_cast<uint32_t>(ctx->r[4])));
     std::string h = psp_path_to_host(p);
     int rc = h.empty() ? -1 : ::unlink(h.c_str());
     std::fprintf(stderr, "[HLE] sceIoRemove(\"%s\") = %d\n", p, rc);
@@ -1538,7 +1538,7 @@ static void hle_sceIoRemove(uint8_t* rdram, recomp_context* ctx) {
 
 static void hle_sceIoChstat(uint8_t* rdram, recomp_context* ctx) {
     // Attribute/time changes have no host meaning here; succeed if the path exists.
-    const char* p = reinterpret_cast<const char*>(rdram + (static_cast<uint32_t>(ctx->r[4]) & PSP_ADDR_MASK));
+    const char* p = reinterpret_cast<const char*>(rdram + psp_off(static_cast<uint32_t>(ctx->r[4])));
     std::string h = psp_path_to_host(p);
     struct stat st;
     ctx->r[2] = (!h.empty() && ::stat(h.c_str(), &st) == 0) ? SCE_OK : SCE_ERROR_ERRNO_ENOENT;
@@ -1550,7 +1550,7 @@ static void hle_sceIoChdir(
 ) {
     uint32_t path_ptr = static_cast<uint32_t>(ctx->r[4]);
     const char* psp_path = reinterpret_cast<const char*>(
-        rdram + (path_ptr & PSP_ADDR_MASK));
+        rdram + psp_off(path_ptr));
 
     std::string p(psp_path);
     for (auto& c : p) {

@@ -25,8 +25,8 @@ uint32_t dissidia_player_actor();   // framerate.cpp
 
 namespace {
 uint8_t* g_ram = nullptr;
-uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-float rdf(uint32_t a) { float v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
+uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
+float rdf(uint32_t a) { float v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 bool ok(uint32_t a, uint32_t n) { return psp_guest_user_ok(a, n); }
 
 struct Prev { uint32_t actor = 0; int hp = -1, brv = -1; float ex = -1.f, assist = -1.f; bool exmode = false, burst = false; } g_prev;
@@ -81,7 +81,7 @@ void dissidia_rumble_frame(uint8_t* rdram, bool running) {
     const int brv = static_cast<int>(rd(st + 0x14u) & 0xFFFFu);
     const int hpmax = std::max(1, static_cast<int>(rd(a + 0x10B0u)));
     const float ex = rdf(st + 0x18u), assist = rdf(st + 0x1Cu);
-    const bool exmode = ((g_ram[(a + 0x5B2u) & 0x07FFFFFFu] >> 2) & 1u) != 0;
+    const bool exmode = ((g_ram[psp_off((a + 0x5B2u))] >> 2) & 1u) != 0;
     const bool burst = burst_running();
     const bool hit = in_reaction(a);
     std::snprintf(g_vals, sizeof g_vals, "hp %d->%d brv %d->%d ex %.0f->%.0f assist %.0f->%.0f scr %d", g_prev.hp, hp, g_prev.brv, brv, static_cast<double>(g_prev.ex), static_cast<double>(ex), static_cast<double>(g_prev.assist), static_cast<double>(assist), script_of(a));

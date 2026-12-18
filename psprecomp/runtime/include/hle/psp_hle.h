@@ -180,7 +180,17 @@ uint32_t psp_kmem_bump_alloc_named_r2(uint32_t size, const char* name);
 /// Code that range-checks pointers into such a block must use psp_guest_ok(). Returns 0 when it does not fit.
 uint32_t psp_kmem_bump_alloc_hi(uint32_t size, const char* name);
 
-/// Bytes still unallocated in one region (1, 2 or 3 = high region; 0 for an unconfigured region).
+/// Bump-allocate from the extra high region (psp_memory.h). ge = true: a GE window (window A, region 4, guest 0x10000000-0x1FFFFFFF,
+/// then window B, region 6, 0x20800000-0x27FFFFFF), for blocks the GE reads (textures, vertices, display lists); false: the CPU
+/// part (region 5, 0x20000000-0x207FFFFF).
+/// Every CPU access to these blocks must go through psp_off(). Page-aligned; 0 when it does not fit.
+uint32_t psp_kmem_bump_alloc_xhi(uint32_t size, const char* name, bool ge);
+
+/// One block over the rest of high RAM and GE window A (contiguous up to guest 0x1FFFFFFF): up to 312 MB, only while window A is untouched.
+/// Room for it: psp_kmem_free_region(3) + psp_kmem_free_region(4).
+uint32_t psp_kmem_bump_alloc_hi_span(uint32_t size, const char* name);
+
+/// Bytes still unallocated in one region (1, 2, 3 = high region, 4 / 6 = the extra region's GE windows A / B, 5 = its CPU-only part; 0 for an unconfigured region).
 uint32_t psp_kmem_free_region(int region);
 
 /// True when allocating `sizes[0..n)` in order (each rounded up to 256 B, the

@@ -443,6 +443,53 @@ Dissidia:
   ~28 KB over retail); watch for `[MODELS] heap ... FAILED` with very large models and raise the extra if it appears.
 * Ceiling: `kMaxStaging` = 0x1200000 (18 MiB). A 16 MiB GMO needs ~16.9 MB file heap + ~11.7 MB pool (8.4 MB at minimum).
 
+#### Fixed layout and the extended memory (17 Dec: room for 12 NT-size fighters)
+
+The memory layout no longer depends on which mods are installed: every copy (with or without NT mods) uses the same
+layout, so netplay and rollback see the same addresses when only one player has the mods (`layout_fixed()` in
+`hooks_models.cpp`; `PSPRECOMP_MODEL_LAYOUT_OLD=1` restores the old mod-sized layout, for comparison only).
+
+The guest mapping is 512 MB (`PSP_MEM_SIZE`, `runtime/include/psp_memory.h`; the emitter's `PSP_MAP_SIZE` must match).
+Guest addresses with bit 28 or 29 set (0x10000000-0x27FFFFFF) are host-only extra memory at mapping offsets 0x08000000+
+(`psp_off`). Everything below 0x10000000 folds with 0x07FFFFFF as before.
+
+| Region | Guest range | Size | Holds |
+|---|---|---|---|
+| 1 | `0x09B80000-0x0B800000` | 28.5 MiB | model file heap (`kMaxStaging`), UserSbrk, effect allocator |
+| 3 (high RAM) | `0x0C800000-0x0FFFFFFF` | 56 MiB | tag team load heap (18.6 MB), then the start of the model pool |
+| 4 (window A) | `0x10000000-0x1FFFFFFF` | 256 MiB | the rest of the model pool: one block from high RAM on (`psp_kmem_bump_alloc_hi_span`), ~290 MB |
+| 5 (CPU part) | `0x20000000-0x207FFFFF` | 8 MiB | CPU-only blocks |
+| 6 (window B) | `0x20800000-0x27FFFFFF` | 120 MiB | volatile heap, sound heap, OBJDATA, tag team texture heap |
+
+* **Why 290 MB:** measured NT bodies (`_1p.gmo`) are 8.4 MB on average and 16.5 MB at most (Gabranth). Assist models (`_a`)
+  are 5 MB on average and 15.3 MB at most. Six players with assists means 12 characters at once: about 160 MB on average,
+  about 280 MB for the largest twelve. Geometry is 94% of a GMO.
+* **The GE reads the extra memory with full addresses.** The real GE's addresses are 28 bits: BASE, TBW and CBW give
+  bits 24-27. The game's sceGu library (0x0899C764-0x089BD8CC, e.g. `FUN_089A0520` = sceGuDrawArray) splits every
+  address with `ext rt, rs, 24, 4`. These 57 sites are the only `ext 24, 4` in the game and its overlays. The emitter
+  widens that one form to 6 bits (`psp-emitter/src/function.rs`). The block-transfer helpers `FUN_08974370` /
+  `FUN_08974630` split addresses as `srl 24; andi 0xF` instead (5 sites, the only adjacent pairs). The emitter widens
+  that pair's mask to 0x3F. Without it, textures copied into window B drew as noise once the pool passed 0x14000000.
+  `PSPRECOMP_GE_XHILOG=1` (`[GE_XHI]`) logs any GE address that still arrives without bits 28-29 in a legacy window. Address bits 28-29 then reach data bits 20-21, which the
+  hardware ignores, and the GE keeps them (`psp_ge_addr`, CLUT upper `& 0x3F000000`, TBW `>> 16 & 0x3F`). A GE address
+  with bits 28-29 clear keeps the older 28-bit windows (GE 0x00000000-0x03FFFFFF and 0x04800000-0x07FFFFFF to the extra
+  memory), for addresses built some other way.
+* **Three more 28-bit paths, found with the pool past 0x10000000** (each drew effects, HUD portraits or the corner
+  frames as noise in the all-NT 3v3, while the no-mods 3v3 was clean):
+  * `FUN_089AEF1C` (display-list copy and relocation) rebuilt VADDR addresses with `lui t7, 0x0F00`. A `game.toml` patch
+    at 0x089AF09C makes it 0x3F00.
+  * `clut_address()` (`psp_ge_texture.cpp`) returns a host offset, but `read_clut_palette` passed it to `psp_mem_read`,
+    which mapped it a second time: extra-region palettes were read from 128 MB lower. It now reads the offset directly.
+  * The tag team portrait copy (`portrait_for`, `tagteam.cpp`) moves the picture block below 0x0C000000. The block's own
+    header (+0xC, +0x10) points to its pixels and palette inside itself, and those pointers were not rewritten. The copy
+    kept drawing from the pool, and a later load reused that memory. The header is now rewritten too ("3 pointers rewritten").
+* Game objects (fighters, HUD, menus, apps) must stay below 0x10000000. Many hooks check pointers with literal
+  `< 0x0A000000` / `< 0x0C000000`. That is why the file heap is in region 1: it is the game's FILE heap and also holds the
+  Quick Battle app object.
+* **Rollback** tracks user RAM plus the blocks `dissidia_model_rb_blocks()` lists (pool, OBJDATA, texture overflow, load
+  heap). Resync page numbers are 32-bit (the 512 MB mapping has 131,072 pages). This is a wire change: both copies need this build.
+* `[MEMSUM]` (`PSPRECOMP_TAGTEAM_LOG=1`) reports pool use after each load. `[MEM] extra region:` lines give the free space per window.
+
 
 ### Status 17 Oct (VS screen, corners, ids > 34)
 

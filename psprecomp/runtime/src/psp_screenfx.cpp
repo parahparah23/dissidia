@@ -557,12 +557,15 @@ uniform float u_wave;       // water: reflection-normal tilt per unit of ripple-
 uniform float u_wave_max;   // the largest tilt (PSPRECOMP_REFL_WAVE_MAX)
 uniform int u_char_mode;    // Character Shadows: 0 Off (no ray-traced / contact shadow on fighters), 1 Soft, 2 Sharp (fighters like the stage)
 uniform int u_fmask;        // 1: mask byte 1 in the alpha of u_color marks a fighter (psp_ge_draw.cpp fighter_capture): a fighter is not shadowed by fighters
-// The mask byte is a fighter (1). Read with linear filtering where a march sample lands, so a range rather than an exact byte.
-bool fighter_at(vec2 uv) { float b = texture(u_color, uv).a * 255.0; return b > 0.5 && b < 1.5; }
+// The mask byte is a fighter: 1, or a fighter's reflective metal (psp_ge_draw.cpp fighter_tri_materials: >= 32 with both the metal and the
+// water bit). Read with linear filtering where a march sample lands, so a range rather than an exact byte.
+bool fighter_byte(float b) { return (b > 0.5 && b < 1.5) || (b > 31.5 && mod(floor(b + 0.5), 4.0) == 3.0); }
+bool fighter_at(vec2 uv) { return fighter_byte(texture(u_color, uv).a * 255.0); }
 // The surface's material from the mask byte (psp_refl_table.h psp_refl_encode): x reflectivity, y roughness, z metal, w water.
 vec4 mask_material(float a) {
     float b = floor(a * 255.0 + 0.5);
-    return vec4(floor(b / 32.0) / 7.0, mod(floor(b / 4.0), 8.0) / 7.0, mod(floor(b / 2.0), 2.0), mod(b, 2.0));
+    float metal = mod(floor(b / 2.0), 2.0);
+    return vec4(floor(b / 32.0) / 7.0, mod(floor(b / 4.0), 8.0) / 7.0, metal, mod(b, 2.0) * (1.0 - metal));   // metal + water: a fighter's metal, not water
 }
 // Water: the game animates its water by scrolling a ripple pattern, the geometry stays flat, so a reflection from the depth normal sat
 // on it as a still mirror. The ripples' brightness gradient (the scene copy, before the reflection is added) tilts the normal along the
@@ -814,7 +817,8 @@ void main() {
             // A fighter (byte 1): its triangles go in without their textures, so a see-through hair card in front of the face is the
             // mask's nearest surface while the picture shows the face a little behind it: accept the picture up to 0.25 behind
             // (the face under its own bangs was left out of the mask: self-shadowed and faceted there, issue #94)
-            bool fighter = m * 255.0 > 0.5 && m * 255.0 < 1.5;
+            float mb = floor(m * 255.0 + 0.5);
+            bool fighter = mb == 1.0 || (mb >= 32.0 && mod(mb, 4.0) == 3.0);   // a fighter, or a fighter's metal (fighter_tri_materials)
             if (abs(a - b) < tol || (fighter && a > b && a - b < 0.25 + tol)) r = m;
         }
     }
@@ -973,6 +977,7 @@ uniform float u_rt_len;     // ray length, world units
 uniform int u_fmask_dbg;     // PSPRECOMP_FMASK_DEBUG=1: tint the fighter mask
 uniform int u_char_wrap;     // fighters: wrap lighting from the point lights (PSPRECOMP_RT_CHAR_WRAP, default on)
 uniform float u_char_amt;    // how much of the light one of its own triangles takes, x the triangle's coverage
+uniform float u_rt_refl_self; // a fighter's metal: its own triangles nearer than this along the reflection ray are the surface it leaves (PSPRECOMP_RT_REFL_SELF)
 uniform float u_rt_self_len; // on a fighter, fighter triangles nearer than this along the shadow ray are its own body (PSPRECOMP_RT_SELF_LEN)
 uniform int u_rt_rays;      // shadow rays per pixel (quality level: 1, 3, 6), jittered across the light disc for a soft edge
 uniform float u_rt_soft;    // half angle of the light disc, radians-ish
@@ -1029,6 +1034,7 @@ vec4 sky_map(vec3 d) {
 // sky: the scene colour in that direction when it is on screen, else u_rt_sky.
 const char* const k_rt_refl = R"GLSL(
         if (u_use_rt_refl != 0 && !(u_refl_split != 0 && v_uv.x < 0.5)) {
+            bool refl_self = u_fmask != 0 && fighter_at(v_uv);
             float upness = dot(n, u_up);
             vec3 V = normalize(P);
             vec3 R0 = reflect(V, n);
@@ -1067,6 +1073,10 @@ const char* const k_rt_refl = R"GLSL(
                 if (!hit) { hit_t = u_rt_refl_len; break; }
                 hit_t = rayQueryGetIntersectionTEXT(rq, true);
                 uint pc = rt_tri_col[rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true) + rayQueryGetIntersectionPrimitiveIndexEXT(rq, true)];
+                // a ray leaving a fighter's metal starts from the depth-rebuilt point, a little off the body's real triangles: it can
+                // hit the very surface it leaves. Its own skinned triangles (low bit of the coverage) closer than u_rt_refl_self are
+                // passed; farther ones (an arm in front of the chest plate) are reflected
+                if (refl_self && (pc & 0x01000000u) != 0u && hit_t < u_rt_refl_self && pass < 3) { tmin = hit_t + 0.02; hit = false; continue; }
                 col = vec3(float(pc & 255u), float((pc >> 8) & 255u), float((pc >> 16) & 255u)) / 255.0;
                 float cov = float(pc >> 24) / 255.0;
                 dbg = vec3(1.0, 0.0, 0.0);       // hit, shaded by the triangle's colour
@@ -1871,6 +1881,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform3f(loc(mp.id, "u_light_w"), wl_n[0], wl_n[1], wl_n[2]);
         glUniform1f(loc(mp.id, "u_rt_len"), env_float("PSPRECOMP_RT_LEN", 40.f));
         glUniform1f(loc(mp.id, "u_rt_self_len"), env_float("PSPRECOMP_RT_SELF_LEN", 3.f));
+        glUniform1f(loc(mp.id, "u_rt_refl_self"), env_float("PSPRECOMP_RT_REFL_SELF", 0.15f));
         glUniform1i(loc(mp.id, "u_fmask_dbg"), std::getenv("PSPRECOMP_FMASK_DEBUG") ? 1 : 0); glUniform1i(loc(mp.id, "u_char_wrap"), std::getenv("PSPRECOMP_RT_CHAR_WRAP") && std::getenv("PSPRECOMP_RT_CHAR_WRAP")[0] == '0' ? 0 : 1); glUniform1f(loc(mp.id, "u_char_amt"), env_float("PSPRECOMP_RT_CHAR_AMT", 0.45f));
         { const int q = psp_rt_quality(); glUniform1i(loc(mp.id, "u_rt_rays"), q >= 3 ? 6 : q == 2 ? 3 : 1); }
         glUniform1f(loc(mp.id, "u_rt_soft"), psp_rt_soft_angle());

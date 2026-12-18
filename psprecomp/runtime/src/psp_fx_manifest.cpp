@@ -316,6 +316,7 @@ bool parse_manifest(const std::string& json, Manifest& out, std::string* err) {
                 else if (kv.second.t == JVal::Obj) {
                     if (const JVal* f = kv.second.get("file")) if (f->t == JVal::Str) ref = f->s;
                     if (const JVal* c = kv.second.get("clamp")) if (c->t == JVal::Bool) tb.clamp = c->b;
+                    if (const JVal* c = kv.second.get("material")) if (c->t == JVal::Bool) tb.material = c->b;
                 }
                 auto it = named.find(ref);
                 tb.path = it != named.end() ? it->second : ref;
@@ -415,6 +416,10 @@ uniform bool u_tex_rgba;
 uniform bool u_tex_double;
 uniform vec3 u_tex_env;
 uniform bool u_alpha_double;          // GE 2*src-alpha blend: alpha is doubled after fx_shade()
+uniform bool u_alpha_test_enable;     // GE alpha test, run by the epilogue on fx_shade()'s alpha (as the uber-shader does)
+uniform int u_alpha_test_ref;
+uniform int u_alpha_test_mask;
+uniform int u_alpha_test_func;
 
 uniform float u_fx_time;              // seconds since the FX system started
 uniform float u_fx_ticks;             // the same in ticks (60 per second)
@@ -480,6 +485,15 @@ const char* fragment_epilogue() {
 // ---- psprecomp FX shader epilogue ----
 void main() {
     vec4 c = fx_shade();
+    // Without it a clear texel still writes depth (an eyelid's open cell hides the eyeball drawn after it).
+    if (u_alpha_test_enable) {
+        int a = int(clamp(c.a, 0.0, 1.0) * 255.0 + 0.5) & u_alpha_test_mask;
+        int r = u_alpha_test_ref & u_alpha_test_mask;
+        int f = u_alpha_test_func;
+        bool pass = f == 1 || (f == 2 && a == r) || (f == 3 && a != r) || (f == 4 && a < r) ||
+                    (f == 5 && a <= r) || (f == 6 && a > r) || (f == 7 && a >= r);
+        if (!pass) discard;
+    }
     if (u_alpha_double) c.a = min(c.a * 2.0, 1.0);
     frag_color = c;
 }

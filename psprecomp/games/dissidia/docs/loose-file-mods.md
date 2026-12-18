@@ -131,3 +131,29 @@ a path missing from the list works the same. Unnamed entries are mostly `.objx`/
 
 Tests (host, no game run, need your extracted disc: `PSPRECOMP_DISC0`):
 `games/dissidia/tests/run_package_mods_test.sh` (index parsing, CRC, ranges, relocation, and the glue against the real `PACKAGE.BIN`).
+
+## HD Models: Player Only (Settings > Mods)
+
+A model mod far heavier than retail (the NT ports: ~48k triangles where retail fighters have a few thousand) costs a phone most of
+its frame: contact shadows and ray-traced reflections skin every vertex of every fighter on the CPU. With **HD Models: Player Only**
+on (saved as `player_only_models` in settings.ini; `PSPRECOMP_PLAYER_ONLY_MODELS=0/1` overrides it), only the player's fighter and
+its assist use the mod's model; the other side gets the retail one. It works on file names, for any character and any model mod
+(`runtime/player_models.cpp`):
+
+- Every override of `obj/p_<code>_<n>p.gmo` / `_a.gmo` is relocated to virtual sectors even when it would fit
+  (`PackageMods::set_keep_retail`), so the retail bytes stay readable, and its retail index entry is kept.
+- The find-by-name hook (`hooks_index.cpp`) matches a model lookup (`obj/P_GST130_2P.gmo`) against the battle setup blocks
+  (`0x09AFB8A0 + side * 0x1060`: model object id +0xF3A, assist +0xF3E; the object table entry's name at +36). A name only side 1
+  uses gets a copy of the retail entry; side 0's names, and names no side uses (menus, story scenes), keep the mod's.
+- A mirror match gives the CPU the second costume (`P_GST130_2P`), so it is told apart; two sides in the same costume both keep the
+  mod's model. Tag team's extra fighters are not matched (they keep the mod's model).
+- Online "the player" is this copy's own fighter (the game's net object: session + 0x10D8, local index +0x44;
+  `comm_battle.cpp dissidia_comm_local_side`); a watcher keeps every model. A loose-file model mod does not change matchmaking
+  (only xdelta mods do), so one player may have it and the other not. The model only changes what is drawn.
+- Checked 10 Dec, desktop, `mp_fast.py --mode duel`, Lightning vs Lightning, the mod on copy A only (B: no mods): option on
+  (A plays side 1: `[PMODELS] obj/P_GST130_1P.gmo ... retail model (this copy plays side 1, online)`) 1,306 frames compared,
+  0 mismatched; option off (A draws both NT, B both retail) 3,124 frames, 0 mismatched.
+- Checked 10 Dec on the desktop: Lightning NT vs Lightning, `[PMODELS] obj/P_GST130_2P.gmo: the other side's fighter, retail model`,
+  both fighters drawn. `PSPRECOMP_FIND_LOG=1` logs every package lookup with its caller.
+
+Game modules add such saved on/off rows to the Mods page with `psp_settings_add_mod_option` (`psp_settings.h`).

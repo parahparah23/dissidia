@@ -25,7 +25,7 @@ static constexpr uint8_t EXPECTED_A = 0xFF;
 static void write_cmd(
     uint8_t* rdram, uint32_t addr, uint32_t word
 ) {
-    uint32_t masked = addr & PSP_ADDR_MASK;
+    uint32_t masked = psp_off(addr);
     rdram[masked + 0] = (word) & 0xFF;
     rdram[masked + 1] = (word >> 8) & 0xFF;
     rdram[masked + 2] = (word >> 16) & 0xFF;

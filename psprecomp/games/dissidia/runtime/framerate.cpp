@@ -35,6 +35,7 @@
 // PSPRECOMP_FPS_SCOPE=battle|all, PSPRECOMP_FPS_LOG=1 (logic rate, dt, step and how often body poses change, every
 // 5 s, plus each switch), PSPRECOMP_FX60=0 (leave the effect components below as they are, for A/B checks).
 
+#include "psp_debug_cam.h"
 #include "psp_perfline.h"
 #include "psp_memory.h"
 #include "psp_game_module.h"
@@ -212,10 +213,10 @@ int g_win_frames = 0;
 int g_win_logic = 0;               // PSPRECOMP_FPS_LOG: gameplay frames (30 Hz logic) in the window
 uint64_t g_win_steps = 0;
 
-uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
-void w32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
-void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &f, 4); }
+uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
+float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + psp_off(a), 4); return f; }
+void w32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + psp_off(a), &v, 4); }
+void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + psp_off(a), &f, 4); }
 bool ok(uint32_t a) { return psp_guest_user_ok(a, 0x100u); }   // high RAM too (tag team pools)
 uint32_t overlay_id() { return r32(OVL_BASE); }
 
@@ -240,7 +241,7 @@ void skel_build_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ok(node) && overlay_id() == 1) {
         const uint32_t base = r32(node + 0x0Cu);
         uint32_t n = 0;
-        std::memcpy(&n, g_ram + ((node + 32u) & 0x07FFFFFFu), 2);
+        std::memcpy(&n, g_ram + psp_off((node + 32u)), 2);
         n &= 0xFFFFu;
         if (ok(base) && n >= 8 && n <= 200) {   // a character skeleton (weapons / props have few bones)
             uint32_t h = 2166136261u;
@@ -374,6 +375,8 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "poke") {   // poke <player|cpu|0..3> <hex offset into the fighter> <int value>: write one word of a fighter (finding which stat a number on the HUD comes from)
             std::string who = "player", off; long v = 0; ss >> who >> off >> v;
             ev.push_back({t, 15, static_cast<uint32_t>(std::strtoul(off.c_str(), nullptr, 16)), static_cast<uint32_t>(v), who, rel});
+        } else if (cmd == "where") {   // where: log both fighters' body root x y z ([TEST] where <i> x y z; the face-shot harness aims the debug camera from it)
+            ev.push_back({t, 41, 0, 0, "", rel});
         } else if (cmd == "place" || cmd == "home") {   // place <metres>: the player stands that far from the dummy (on the line they were on), at once
             double d = 4; ss >> d;                       // home <metres> [x z]: the same, the dummy at stage point x,z (default: where it stood at the
             std::string xz;                              // first place / home), both fighters turned to face each other (a trial's fixed start)
@@ -461,7 +464,7 @@ bool test_go() {
 // controller object (actor +0x5C4) has the virtual-pad owner flag... found by looking at what [TEST] fighters prints (see below).
 int fighter_char(uint32_t a) {
     const uint32_t info = r32(a + 0x2F8u);
-    return ok(info) ? static_cast<int8_t>(g_ram[(info + 6u) & 0x07FFFFFFu]) : -99;
+    return ok(info) ? static_cast<int8_t>(g_ram[psp_off((info + 6u))]) : -99;
 }
 uint32_t test_player() {   // the fighter under test
     uint32_t first = 0;
@@ -661,7 +664,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             static bool have = false;
             const uint32_t base = 0x08800000u, words = (0x0A000000u - 0x08800000u) / 4;
             std::vector<uint32_t> now(words);
-            std::memcpy(now.data(), g_ram + (base & 0x07FFFFFFu), words * 4ull);
+            std::memcpy(now.data(), g_ram + psp_off(base), words * 4ull);
             const double mx = std::atof(e.text.c_str());
             auto val = [](const std::vector<uint32_t>& m, uint32_t i, int enc) -> double {
                 if (enc == 0) return static_cast<double>(static_cast<int32_t>(m[i]));
@@ -689,7 +692,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             continue;
         }
         if (e.kind == 16) { psp_fx_lights_set(e.a != 0); continue; }
-        if (e.kind == 31) { gw_b(g_ram, e.a & 0x07FFFFFFu) = static_cast<uint8_t>(e.b); continue; }
+        if (e.kind == 31) { gw_b(g_ram, psp_off(e.a)) = static_cast<uint8_t>(e.b); continue; }
         if (e.kind == 32) { dissidia_training_set_opt(static_cast<int>(e.a), static_cast<int>(e.b)); continue; }   // train <row> <value>: what the Training options panel does (test aid)
         if (e.kind == 17) {   // rstick: the debug socket's right-stick injection, held until the next rstick
             g_injected_ranalog.store(e.b, std::memory_order_relaxed);
@@ -697,6 +700,11 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             continue;
         }
         if (e.kind == 30) { psp_vsync_set(e.a != 0); continue; }
+        if (e.kind == 41) {
+            for (uint32_t i = 0; i < 2; i++) if (const uint32_t a = i ? test_fighter(1) : test_player())
+                std::fprintf(stderr, "[TEST] where %u %.4f %.4f %.4f\n", i, rdf(a + 0x110u), rdf(a + 0x114u), rdf(a + 0x118u));
+            continue;
+        }
         if (e.kind == 40) { g_test_pad_live = true; std::fprintf(stderr, "[TEST] gt=%.0f pad is live from here\n", g_gt_ms); continue; }
         if (e.kind == 15) {
             const uint32_t a = (e.text.size() > 2 && e.text[0] == '0' && e.text[1] == 'x') ? static_cast<uint32_t>(std::strtoul(e.text.c_str(), nullptr, 16)) : test_fighter(e.text == "cpu" ? 1u : (!e.text.empty() && std::isdigit(static_cast<unsigned char>(e.text[0])) ? 2u + static_cast<uint32_t>(std::atoi(e.text.c_str())) : 0u));   // (a slot number too: poke 2 D60 1 = the third fighter seen)
@@ -726,7 +734,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
                     for (int w = 0; w < 2; w++) {
                         const uint32_t st = r32((w ? dm : me) + 0x52Cu);
                         if (!ok(st)) continue;
-                        uint8_t* p = g_ram + (st & 0x07FFFFFFu);
+                        uint8_t* p = g_ram + psp_off(st);
                         if (!have_stats) std::memcpy(first[w], p, sizeof first[w]); else std::memcpy(p, first[w], sizeof first[w]);
                         // +0x14 holds <initial bravery u16 hi><current u16 lo>; the first home's snapshot catches whatever the current bravery was then
                         // (0 right after a break in one run, the initial in another: a steady HP damage offset over a whole run). Every trial starts
@@ -762,7 +770,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[TEST] gt=%.0f mark%s\n", g_gt_ms, e.text.c_str());
             if (e.text.find("summon") != std::string::npos) {   // test aid: "<ms> mark summon": the player's fighter gets the summon request bit (0x10 of +0x5B3, as R + Circle sets it); the retail step may still refuse (no gauge / stone)
                 const uint32_t a = test_fighter(0);
-                if (a && ok(a)) { gw_b(g_ram, (a + 0x5B3u) & 0x07FFFFFFu) |= 0x10u; std::fprintf(stderr, "[TEST] gt=%.0f summon requested on %08X\n", g_gt_ms, a); }
+                if (a && ok(a)) { gw_b(g_ram, psp_off((a + 0x5B3u))) |= 0x10u; std::fprintf(stderr, "[TEST] gt=%.0f summon requested on %08X\n", g_gt_ms, a); }
             }
         }
         else if (e.kind == 4) {
@@ -837,8 +845,8 @@ void take_hit_hook(uint8_t* rdram, recomp_context* ctx) {
             g_par_hits[who]++;
             const uint32_t atkp = r32(rec + 0x30u), att = r32(rec + 0x20u);
             std::fprintf(stderr, "[PARHIT] %.0f %s atkp=%d react=%u flags=%X dmg=%d by=%s\n", g_gt_ms, who ? "dummy" : "player",
-                         ok(atkp) ? static_cast<int>(static_cast<int16_t>(r32(atkp) & 0xFFFFu)) : -1, static_cast<unsigned>(g_ram[(rec + 0x34u) & 0x07FFFFFFu]),
-                         r32(rec + 0x28u), static_cast<int>(r32(rec + 0x38u)), att == pa ? "player" : (ok(att) && g_ram[(att + 0x542u) & 0x07FFFFFFu] != 0 ? "object" : "other"));
+                         ok(atkp) ? static_cast<int>(static_cast<int16_t>(r32(atkp) & 0xFFFFu)) : -1, static_cast<unsigned>(g_ram[psp_off((rec + 0x34u))]),
+                         r32(rec + 0x28u), static_cast<int>(r32(rec + 0x38u)), att == pa ? "player" : (ok(att) && g_ram[psp_off((att + 0x542u))] != 0 ? "object" : "other"));
         }
     }
     g_orig_take_hit(rdram, ctx);
@@ -861,7 +869,7 @@ uint32_t g_chain_table = 0;               // chain table pointer (a0), cached fr
 struct CmbVerdict { uint64_t tick = ~0ull; int kind = 0; int start = 0, end = 0; float mt = 0; uint32_t id = 0; };   // kind 1 GOOD, 2 EARLY, 3 LATE
 CmbVerdict g_cmb_verdict;                 // best verdict of the update (GOOD beats the others)
 struct CmbElem { uint32_t id; int start, end; };
-int16_t rs16(uint32_t a) { int16_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 2); return v; }
+int16_t rs16(uint32_t a) { int16_t v; std::memcpy(&v, g_ram + psp_off(a), 2); return v; }
 // elements reachable from action `cur` in the table: calls f(next id, start, end)
 template <class F> void chain_next(uint32_t table, uint32_t cur, F f) {
     const uint32_t base = r32(table);
@@ -979,13 +987,13 @@ void gate_note(uint32_t actor, uint32_t result) {
     if (!combo_on() || !ok(actor) || !human_jecht(actor)) return;
     if (g_gate.tick != g_tick) g_gate = GateSeen{g_tick, false, false, false};
     g_gate.open |= (result & 1) != 0;
-    g_gate.lock = (g_ram[(actor + 0x196u) & 0x07FFFFFFu] & 4) != 0;
-    g_gate.latched = (g_ram[(actor + 0x5B4u) & 0x07FFFFFFu] & 2) != 0;
+    g_gate.lock = (g_ram[psp_off((actor + 0x196u))] & 4) != 0;
+    g_gate.latched = (g_ram[psp_off((actor + 0x5B4u))] & 2) != 0;
 }
 void gate_37_hook(uint8_t* rdram, recomp_context* ctx) { const uint32_t a = static_cast<uint32_t>(ctx->r[4]); g_orig_gate_37(rdram, ctx); gate_note(a, static_cast<uint32_t>(ctx->r[2])); }
 void gate_36_hook(uint8_t* rdram, recomp_context* ctx) { const uint32_t a = static_cast<uint32_t>(ctx->r[4]); g_orig_gate_36(rdram, ctx); gate_note(a, static_cast<uint32_t>(ctx->r[2])); }
 void gate_3a_hook(uint8_t* rdram, recomp_context* ctx) { const uint32_t a = static_cast<uint32_t>(ctx->r[4]); g_orig_gate_3a(rdram, ctx); gate_note(a, static_cast<uint32_t>(ctx->r[2])); }
-bool flag_window(uint32_t a) { return (g_ram[(a + 0x195u) & 0x07FFFFFFu] & 3) != 0 || (g_ram[(a + 0x194u) & 0x07FFFFFFu] & 0x80) != 0; }
+bool flag_window(uint32_t a) { return (g_ram[psp_off((a + 0x195u))] & 3) != 0 || (g_ram[psp_off((a + 0x194u))] & 0x80) != 0; }
 uint32_t g_cmb_scr[4] = {0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu};
 bool g_cmb_seen_win[4] = {};
 bool g_cmb_flag_open[4] = {};
@@ -1013,8 +1021,8 @@ void combo_frame() {
             static uint8_t last[4][16] = {};
             if (flog) {   // the per-update flag bytes +0x190..+0x19B, the follow-up list count (+0x1068) and the lockout latch, whenever they change or a button is pressed
                 uint8_t cur[16];
-                for (int k = 0; k < 12; k++) cur[k] = g_ram[(a + 0x190u + k) & 0x07FFFFFFu];
-                cur[12] = static_cast<uint8_t>(r32(a + 0x1068u) & 0xFFu); cur[13] = g_ram[(a + 0x5B4u) & 0x07FFFFFFu]; cur[14] = cur[15] = 0;
+                for (int k = 0; k < 12; k++) cur[k] = g_ram[psp_off((a + 0x190u + k))];
+                cur[12] = static_cast<uint8_t>(r32(a + 0x1068u) & 0xFFu); cur[13] = g_ram[psp_off((a + 0x5B4u))]; cur[14] = cur[15] = 0;
                 if (std::memcmp(cur, last[i], 16) != 0 || edge) {
                     std::memcpy(last[i], cur, 16);
                     std::fprintf(stderr, "[FLAGS] gt=%.0f scr=%u mt=%.1f edge=%04X b190=", g_gt_ms, r32(a + 0x540u) & 0xFFFFu, rdf(a + 0x1A8u), edge);
@@ -1260,6 +1268,7 @@ bool g_step_pending = false; float g_step_pending_nx = 0.f, g_step_forced = -1.f
 void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (dissidia_rb_resim_active()) { g_orig_global_step(rdram, ctx); return; }   // a rollback re-simulation: every pass is a gameplay frame with the game's own step (not the pacing decision of the real time)
     const uint32_t timer = r32(0x089D69E0u);
+    if (psp_debug_cam_frozen()) { wrf(FRAME_STEP, 0.0f); return; }   // debug camera (psp_debug_cam.h): the game stands still, drawn as it is
     const bool forced = g_step_forced >= 0.0f;
     const float nx = forced ? g_step_forced : ok(timer) && overlay_id() == 1 ? next_frame_step() : -1.0f;
     if (nx < 0.0f) { g_orig_global_step(rdram, ctx); return; }
@@ -1591,7 +1600,7 @@ void ui_param_hook(uint8_t* rdram, recomp_context* ctx) {
     const float k = l30_active() ? (l30_ui_every() ? step_for(g_rate, ui_idx++) * 0.5f : 1.0f) : g_ticks * 0.5f;
     const uint32_t mgr = r32(UI_MGR_PTR);
     const uint32_t ovl = overlay_id();
-    if (!g_ui_step || k == 1.0f || (ovl != 1 && ovl != 2) || !ok(mgr) || g_ram[(mgr + 33u) & 0x07FFFFFFu] != 0 || g_ram[(mgr + 34u) & 0x07FFFFFFu] != 0) { g_orig_ui_param(rdram, ctx); return; }
+    if (!g_ui_step || k == 1.0f || (ovl != 1 && ovl != 2) || !ok(mgr) || g_ram[psp_off((mgr + 33u))] != 0 || g_ram[psp_off((mgr + 34u))] != 0) { g_orig_ui_param(rdram, ctx); return; }
     const float was = rdf(UI_STEP);
     wrf(UI_STEP, was * k);
     g_orig_ui_param(rdram, ctx);
@@ -1618,7 +1627,7 @@ void root_motion_hook(uint8_t* rdram, recomp_context* ctx) {
     };
     const float t = rdf(player + 120u), pt = rdf(player + 116u), end = rdf(player + 112u);
     uint8_t saved[16];
-    std::memcpy(saved, g_ram + ((player + 16u) & 0x07FFFFFFu), 16);
+    std::memcpy(saved, g_ram + psp_off((player + 16u)), 16);
     g_orig_rootmotion(rdram, ctx);
     float d[3];
     for (int i = 0; i < 3; i++) d[i] = rdf(player + 16u + 4u * i) - [&] { float f; std::memcpy(&f, saved + 4 * i, 4); return f; }();
@@ -1631,7 +1640,7 @@ void root_motion_hook(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "[ROOTMOTION] player %08X tick=%llu time=%.3f prev=%.3f end=%.3f delta=(%.3f,%.3f,%.3f) last_mag=%.3f spike=%d\n", player,
                      (unsigned long long)g_tick, t, pt, end, d[0], d[1], d[2], prev_mag, spike ? 1 : 0);
     }
-    if (spike) gw_memcpy(g_ram, g_ram + ((player + 16u) & 0x07FFFFFFu), saved, 16);   // keep what was accumulated before
+    if (spike) gw_memcpy(g_ram, g_ram + psp_off((player + 16u)), saved, 16);   // keep what was accumulated before
     else prev_mag = mag;
 }
 
@@ -1845,7 +1854,7 @@ void fighter_log_frame() {
         g_object_time[i] = t;
         g_object_log_left--;
         std::fprintf(stderr, "[MOTION] gt=%.0f pos=%.3f,%.3f,%.3f t=%llu %08X kind=%u step=%.3f time=%.3f prev=%.3f end=%.3f len=%.3f scr=%u\n", g_gt_ms, rdf(a + 0x110u), rdf(a + 0x114u), rdf(a + 0x118u), (unsigned long long)g_tick, a,
-                     (unsigned)g_ram[(a + 0x542u) & 0x07FFFFFFu], rdf(FRAME_STEP), t, rdf(a + 0x1A4u), rdf(a + 0x1A0u), rdf(a + 0x1BCu),
+                     (unsigned)g_ram[psp_off((a + 0x542u))], rdf(FRAME_STEP), t, rdf(a + 0x1A4u), rdf(a + 0x1A0u), rdf(a + 0x1BCu),
                      r32(a + 0x540u) & 0xFFFFu);
     }
     fighter_dump_frame();
@@ -2139,11 +2148,11 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_spectate_step_actor(0);
     dissidia_lockhold_tick(rdram, ctx, actor);   // lockhold.cpp: hold L -> lock on the EX core (every battle mode; one gameplay step of the fighter)
     mt_snap(actor, ctx);
-    if (ok(actor) && g_ram[(actor + 0x542u) & 0x07FFFFFFu] != 0) dissidia_spectate_note_actor(actor);   // spectator site: assists / summoned objects / cores (read only)
+    if (ok(actor) && g_ram[psp_off((actor + 0x542u))] != 0) dissidia_spectate_note_actor(actor);   // spectator site: assists / summoned objects / cores (read only)
     bool own = false;
     if (ok(actor)) own = ((r32(actor + 0x388u) & r32(OWN_MASK0)) | (r32(actor + 0x38Cu) & r32(OWN_MASK1))) != 0;
     if (ok(actor)) {   // remember the fighters (kind 0: camera.cpp pivots on one) and, for the log, the other actors
-        const bool fighter = g_ram[(actor + 0x542u) & 0x07FFFFFFu] == 0;
+        const bool fighter = g_ram[psp_off((actor + 0x542u))] == 0;
         if (fighter) {
             int slot = -1;
             for (int i = 0; i < 4; i++) if (g_fighters[i] == actor) slot = i;
@@ -2154,7 +2163,7 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
             const double st_el = (l30_now_ms() - st_t0) / 1000.0;
             const bool stalled = st_at >= 0 && st_el >= st_at && st_el < st_at + st_len;
             if (slot >= 0) { g_fighters[slot] = actor; if (!stalled) g_fighter_seen[slot] = g_tick; }
-        } else if (g_ram[(actor + 0x542u) & 0x07FFFFFFu] == 6) {   // object kind 6 = an EX core (the dash's fixed-point target): remembered for its light
+        } else if (g_ram[psp_off((actor + 0x542u))] == 6) {   // object kind 6 = an EX core (the dash's fixed-point target): remembered for its light
             int slot = -1;
             for (int i = 0; i < 8; i++) if (g_cores[i].actor == actor) slot = i;
             if (slot < 0) for (int i = 0; i < 8 && slot < 0; i++) if (!g_cores[i].actor || g_tick - g_cores[i].seen > 4) slot = i;
@@ -2171,22 +2180,23 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     const float before = ctx->f[0];
     struct NoteDt { recomp_context* c; ~NoteDt() { g_face_dt = c->f[0]; g_face_dt_set = true; } } note_dt{ctx};   // for face_step_hook
-    if (std::getenv("PSPRECOMP_PAUSELOG") && match_paused_impl() && ok(actor) && actor != g_pause_keep) { static std::unordered_map<uint32_t, float> lgd; auto& lv = lgd[actor]; if (lv != g_pause_from + 1.f && (lv = g_pause_from + 1.f, true)) std::fprintf(stderr, "[PAUSELOG] t=%.2f actor %08X kind %u dt %.3f during the pause\n", dissidia_tagteam_age() / 60.f, actor, static_cast<unsigned>(g_ram[(actor + 0x542u) & 0x07FFFFFFu]), ctx->f[0]); }
-    if (match_paused_impl() && ok(actor) && g_ram[(actor + 0x542u) & 0x07FFFFFFu] == 0 && actor != g_pause_keep) { ctx->f[0] = 0.f; return; }
-    if (ok(actor) && actor != g_pause_keep && g_ram[(actor + 0x542u) & 0x07FFFFFFu] != 0 && !std::getenv("PSPRECOMP_TAGTEAM_PAUSEALL_OLD")) {
+    if (std::getenv("PSPRECOMP_PAUSELOG") && match_paused_impl() && ok(actor) && actor != g_pause_keep) { static std::unordered_map<uint32_t, float> lgd; auto& lv = lgd[actor]; if (lv != g_pause_from + 1.f && (lv = g_pause_from + 1.f, true)) std::fprintf(stderr, "[PAUSELOG] t=%.2f actor %08X kind %u dt %.3f during the pause\n", dissidia_tagteam_age() / 60.f, actor, static_cast<unsigned>(g_ram[psp_off((actor + 0x542u))]), ctx->f[0]); }
+    if (psp_debug_cam_frozen() && ok(actor)) { ctx->f[0] = 0.f; return; }   // debug camera: every actor stands still (an EX Burst's too: they keep their own step)
+    if (match_paused_impl() && ok(actor) && g_ram[psp_off((actor + 0x542u))] == 0 && actor != g_pause_keep) { ctx->f[0] = 0.f; return; }
+    if (ok(actor) && actor != g_pause_keep && g_ram[psp_off((actor + 0x542u))] != 0 && !std::getenv("PSPRECOMP_TAGTEAM_PAUSEALL_OLD")) {
         // 2 Dec (battle-flow): everything but the banter pauses: assists, projectiles, summons, cores ... (other kinds than fighters) that existed before the pause started stand still too and
         // resume exactly (dt 0 changes no state). Objects born during the pause (the entrance's own) keep running. A clock per actor address: first update seen / last update seen (kept every frame).
         auto& seen = g_pauseall_seen; const float now = dissidia_tagteam_age();   // (rollback: saved with the pause, dissidia_pause_host_save)
         auto it = seen.find(actor);
         if (it == seen.end() || now - it->second.second > 30.f || now < it->second.second) it = seen.insert_or_assign(actor, std::make_pair(now, now)).first;
         else it->second.second = now;
-        if (match_paused_impl() && ctx->f[0] != 0.f && it->second.first < g_pause_from) { static int lg = 0; if (g_face_log || lg++ < 12) std::fprintf(stderr, "[PAUSEALL] t=%.2f actor %08X kind %u held during the pause\n", now / 60.f, actor, static_cast<unsigned>(g_ram[(actor + 0x542u) & 0x07FFFFFFu])); ctx->f[0] = 0.f; return; }
+        if (match_paused_impl() && ctx->f[0] != 0.f && it->second.first < g_pause_from) { static int lg = 0; if (g_face_log || lg++ < 12) std::fprintf(stderr, "[PAUSEALL] t=%.2f actor %08X kind %u held during the pause\n", now / 60.f, actor, static_cast<unsigned>(g_ram[psp_off((actor + 0x542u))])); ctx->f[0] = 0.f; return; }
     }
     if (g_hold_flow && actor == g_pause_keep && ctx->f[0] == 0.f && g_hold_dt > 0.f && match_paused_impl()) ctx->f[0] = g_hold_dt;   // the held intro: the banter's fighter plays at the step the task pass was given
-    if (g_test_freeze_cpu && g_gt_started && ok(actor) && g_ram[(actor + 0x542u) & 0x07FFFFFFu] == 0 && actor != test_player()) { ctx->f[0] = 0.f; return; }
+    if (g_test_freeze_cpu && g_gt_started && ok(actor) && g_ram[psp_off((actor + 0x542u))] == 0 && actor != test_player()) { ctx->f[0] = 0.f; return; }
     if (g_ticks != 2.0f && ok(actor) && own) ctx->f[0] *= g_ticks * 0.5f;   // own clock: a fixed 2.0 per frame
     if (!own && ok(actor) && ctx->f[0] != 0.f) { const float b4 = ctx->f[0]; ctx->f[0] *= dissidia_tt_chase_actor_scale(actor, g_ticks); dissidia_tt_chase_step_log(actor, b4, ctx->f[0]); }   // tag team "chase slow: chasers only": actors outside a running chase do not take its slow motion
-    if (g_action_start_step && g_ticks < 2.0f && ok(actor) && g_ram[(actor + 0x542u) & 0x07FFFFFFu] == 0) {
+    if (g_action_start_step && g_ticks < 2.0f && ok(actor) && g_ram[psp_off((actor + 0x542u))] == 0) {
         for (int i = 0; i < 4; i++) {
             if (g_fighters[i] != actor) continue;
             if (g_action_new[i]) ctx->f[0] *= first_step() / g_ticks;
@@ -2201,7 +2211,7 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
             slot->res = ctx->f[0]; slot->own = own ? 1 : 0;
             g_actor_log_left--;
             std::fprintf(stderr, "[ACTOR] %08X kind=%u master=%08X own=%d clock=%.3f ownclock=%.3f game=%.3f ours=%.3f step=%.3f ticks=%.3f overlay=%u\n",
-                         actor, (unsigned)(g_ram[(actor + 0x542u) & 0x07FFFFFFu]), r32(actor + 0x1108u), own ? 1 : 0, rdf(actor + 0x3C8u),
+                         actor, (unsigned)(g_ram[psp_off((actor + 0x542u))]), r32(actor + 0x1108u), own ? 1 : 0, rdf(actor + 0x3C8u),
                          rdf(actor + 0x3CCu), before, ctx->f[0], rdf(FRAME_STEP), g_ticks, overlay_id());
         }
     }
@@ -2369,7 +2379,7 @@ void exb_log(const char* what, uint32_t ctl, bool ran) {
             for (int w = 0; w < 2; w++) {
                 const uint32_t a = r32(ctl + 620u + 4u * w);
                 const uint32_t info = ok(a) ? r32(a + 0x2F8u) : 0u;
-                std::fprintf(stderr, "[EXBG] burst actor%d=%08X char=%d pad-owner-ctrl=%08X\n", w, a, ok(info) ? static_cast<int8_t>(g_ram[(info + 6u) & 0x07FFFFFFu]) : -99, ok(a) ? r32(a + 0x5C4u) : 0u);
+                std::fprintf(stderr, "[EXBG] burst actor%d=%08X char=%d pad-owner-ctrl=%08X\n", w, a, ok(info) ? static_cast<int8_t>(g_ram[psp_off((info + 6u))]) : -99, ok(a) ? r32(a + 0x5C4u) : 0u);
             }
         }
         std::fprintf(stderr, "[EXBG] bt=%.0f phase %u -> %u (fps %d)\n", g_play_ms - t0, last_ph == 0xFFFFFFFFu ? 0u : last_ph, ph, g_rate);
@@ -2606,7 +2616,7 @@ void gauge_tick_hook(uint8_t* rdram, recomp_context* ctx) {
             left--;
             const uint32_t pc = r32(self + 8u);
             std::fprintf(stderr, "[GAUGE_TICK] gt=%.0f this=%08X %.2f -> %.2f (%+.3f) step=%.3f flags=%02X %02X %02X\n", g_gt_ms, self, before, after, after - before,
-                         rdf(FRAME_STEP), (unsigned)(g_ram[(pc + 1456u + 2u) & 0x07FFFFFFu]), (unsigned)(g_ram[(pc + 1456u + 5u) & 0x07FFFFFFu]), (unsigned)(g_ram[(pc + 1456u + 4u) & 0x07FFFFFFu]));
+                         rdf(FRAME_STEP), (unsigned)(g_ram[psp_off((pc + 1456u + 2u))]), (unsigned)(g_ram[psp_off((pc + 1456u + 5u))]), (unsigned)(g_ram[psp_off((pc + 1456u + 4u))]));
         }
     }
 }
@@ -2815,7 +2825,7 @@ void locus_hist_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t obj = static_cast<uint32_t>(ctx->r[4]);
     if (!fx_fix_on() || !ok(obj)) { g_orig_locus_hist(rdram, ctx); return; }
     FxStep& s = fx_step_of(obj);
-    const bool first = g_ram[(obj + 8u) & 0x07FFFFFFu] != 0;   // the history is (re)filled on its next shift
+    const bool first = g_ram[psp_off((obj + 8u))] != 0;   // the history is (re)filled on its next shift
     bool run = fx_step_due(s);
     if (first && !run) run = s.ran = true;
     const uint32_t a = r32(obj), b = r32(obj + 4u);
@@ -2828,8 +2838,8 @@ void locus_hist_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_fx_runs++;
     if (bufs && s.have && !first) {
-        gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), s.pos0, 16);
-        gw_memcpy(g_ram, g_ram + (b & 0x07FFFFFFu), s.pos0 + 16, 16);
+        gw_memcpy(g_ram, g_ram + psp_off(a), s.pos0, 16);
+        gw_memcpy(g_ram, g_ram + psp_off(b), s.pos0 + 16, 16);
     }
     {
         DtScale dt(static_cast<uint32_t>(ctx->r[5]), 2.0f);
@@ -2837,8 +2847,8 @@ void locus_hist_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     s.have = bufs;
     if (bufs) {
-        std::memcpy(s.pos0, g_ram + (a & 0x07FFFFFFu), 16);
-        std::memcpy(s.pos0 + 16, g_ram + (b & 0x07FFFFFFu), 16);
+        std::memcpy(s.pos0, g_ram + psp_off(a), 16);
+        std::memcpy(s.pos0 + 16, g_ram + psp_off(b), 16);
     }
 }
 
@@ -2929,7 +2939,7 @@ uint32_t dissidia_player_actor() {
     if (!old && psp_adhoc_in_session()) {
         uint32_t a = dissidia_tagteam_local_fighter();
         if (!a) { const uint32_t bs = r32(0x089D6A10u); if (bs >= 0x08800000u && bs < 0x0A000000u && r32(bs + 72u) != 0) a = r32(bs + 56u + 4u * (r32(bs + 84u) & 1u)); }
-        if (a && ok(a) && g_ram[(a + 0x542u) & 0x07FFFFFFu] == 0) {
+        if (a && ok(a) && g_ram[psp_off((a + 0x542u))] == 0) {
             static const bool plog = std::getenv("PSPRECOMP_CAM_PLAYERLOG") != nullptr; static uint32_t shown = 0; static int n = 0;
             if (plog && a != shown && n++ < 60) {   // test aid: the local fighter vs what the old "first fighter with a human brain" would answer
                 uint32_t o = 0; for (int i = 0; i < 4 && !o; i++) { const uint32_t f = g_fighters[i]; if (!f || !ok(f) || g_tick - g_fighter_seen[i] > 120) continue; const uint32_t b = r32(f + 0x5C4u); if (ok(b) && r32(b + 0x54u) != 0) o = f; }
@@ -2945,7 +2955,7 @@ uint32_t dissidia_player_actor() {
         const uint32_t brain = r32(a + 0x5C4u);
         if (ok(brain) && r32(brain + 0x54u) != 0) return last = a;
     }
-    return last && ok(last) && g_ram[(last + 0x542u) & 0x07FFFFFFu] == 0 ? last : 0u;
+    return last && ok(last) && g_ram[psp_off((last + 0x542u))] == 0 ? last : 0u;
 }
 
 // The fighters on stage now (updated within the last 2 s), for discord_presence.cpp: fills up to `max` actors, returns the count.
@@ -2955,7 +2965,7 @@ int dissidia_live_fighters(uint32_t* out, int max) {
     if (overlay_id() != 1) return 0;
     for (int i = 0; i < 4 && n < max; i++) {
         const uint32_t a = g_fighters[i];
-        if (!a || !ok(a) || g_tick - g_fighter_seen[i] > 120 || g_ram[(a + 0x542u) & 0x07FFFFFFu] != 0) continue;
+        if (!a || !ok(a) || g_tick - g_fighter_seen[i] > 120 || g_ram[psp_off((a + 0x542u))] != 0) continue;
         out[n++] = a;
     }
     return n;
@@ -2967,7 +2977,7 @@ int dissidia_spectate_objects(uint32_t* out, int max) { int n = 0; for (uint32_t
 int dissidia_fighter_char_id(uint32_t a) { return ok(a) ? fighter_char(a) : -99; }
 int dissidia_fighter_model_type(uint32_t a) {
     const uint32_t info = ok(a) ? r32(a + 0x2F8u) : 0u;
-    return ok(info) ? g_ram[(info + 8u) & 0x07FFFFFFu] : -1;
+    return ok(info) ? g_ram[psp_off((info + 8u))] : -1;
 }
 // The fighter this copy's player drives: actor +0x5B0 bit 0x04 (0x...35 vs 0x...31; +0x760 is only set on it too). Unlike the brain's
 // human mode (+0x54, set for every pad-driven fighter, the remote players' too) it tells the local player apart in Communications Mode
@@ -3073,6 +3083,10 @@ void dissidia_framerate_install(uint8_t* rdram) {
             // the lock-on ring (two palettes) and the off-screen target pointer
             static const uint64_t follow_ids[] = {0x53F4A5375C72ED7Dull, 0xB92A42C70CD0F644ull, 0xC905E26819480808ull};
             ge_draw_set_hud_fixed_ids(follow_ids, 3);
+            // the 3D lock-on ring at the target's feet (untextured: an 84-vertex disc and a 6-vertex strip, vertex type 0x98): not an
+            // effect light (Vulkan ray tracing lit the fighter cyan from it)
+            static const uint32_t ring_draws[][3] = {{0x98u, 3u, 84u}, {0x98u, 4u, 6u}};
+            ge_draw_set_fx_light_skip_draws(ring_draws, 2);
             // the messages ("accessory created!", "Counterattack initialized!") stack downward to about row 136: their font and frame
             ge_draw_add_hud_top_tex(FONT, 140);
             ge_draw_add_hud_top_tex(MSGLINE, 140);
@@ -3159,7 +3173,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
         if (always) return overlay_id() == 1;
         if (overlay_id() != 1 || !in_fight()) return false;
         const uint32_t mgr = r32(UI_MGR_PTR);
-        if (ok(mgr) && g_ram[(mgr + 34u) & 0x07FFFFFFu] != 0) return false;   // the UI manager's paused flag (pause menu)
+        if (ok(mgr) && g_ram[psp_off((mgr + 34u))] != 0) return false;   // the UI manager's paused flag (pause menu)
         const uint32_t bm = r32(0x08A405E0u);
         if (ok(bm) && r32(bm + 632u) != 0) return false;                      // an EX Burst phase is running
         return true;
@@ -3181,12 +3195,13 @@ void dissidia_framerate_install(uint8_t* rdram) {
         if ((g_orig_task_exec = psp_dispatch_probe_lookup(0x088413D0u))) psp_dispatch_register(0x088413D0u, task_exec_hook);
         if ((g_orig_task_draw = psp_dispatch_probe_lookup(0x088881BCu))) psp_dispatch_register(0x088881BCu, task_draw_hook);
     }
-    if (std::getenv("PSPRECOMP_TEST_PARITY") && (g_orig_take_hit = psp_dispatch_probe_lookup(0x0883A150u))) psp_dispatch_register(0x0883A150u, take_hit_hook);   // test only   // always: the debug menu switches it live
-    else std::fprintf(stderr, "[FPS] CPU brain tick not found: no Enemy AI option\n");
+    if (std::getenv("PSPRECOMP_TEST_PARITY") && (g_orig_take_hit = psp_dispatch_probe_lookup(0x0883A150u))) psp_dispatch_register(0x0883A150u, take_hit_hook);   // test only
     if (g_orig_cpu_tick) {
         psp_settings_add_debug_toggle({"Enemy AI", "Enemy AI (debug)\nOff: the CPU fighter never chooses an action; it stands and takes hits. Starts to apply about 7 s into a fight. This session only.",
                                        +[]() { return !g_dbg_no_ai; }, +[](bool on) { g_dbg_no_ai = !on; }, false, true});
     }
+    psp_settings_add_debug_toggle({"Free Camera", "Debug camera (debug)\nOn: the game stops and the camera is yours, in any moment (moves, EX Bursts, cut scenes): left stick / WASD move, right stick / arrows look, triggers / Q E down and up, START / Space let the game run or stop it, R3 / Backspace back to the game's camera. SELECT + R3 (or F5) turns it on and off from the game too. Not in multiplayer.",
+                                   +[]() { return psp_debug_cam_active(); }, +[](bool on) { psp_debug_cam_set(on); }, false, false});
     psp_settings_add_debug_toggle({"Jecht Combo Timing", "Jecht combo helper (debug)\nThe screen edge flashes green when the window for his next chain press opens, and a press says GOOD, TOO EARLY or TOO LATE with the milliseconds off. Rush, Neutral / Up 2 and 3, HP. This session only.",
                                    +[]() { return g_dbg_combo; }, +[](bool on) { g_dbg_combo = on; }, true, false});
     psp_settings_add_debug_toggle({"Frame Spread", "Slow-tick frame spread (debug)\nOn: after a gameplay frame that took 30 ms or more, one drawn-only frame is shown before the next gameplay frame (evens out the Deck's frame spikes; game time slips by a frame). Off (default since 4 Dec): no slip. Under investigation for online rollback battles. This session only.",

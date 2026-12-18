@@ -30,7 +30,7 @@ static void hle_sceKernelCreateMutex(
 
     if (name_ptr != 0) {
         const char* name = reinterpret_cast<const char*>(
-            rdram + (name_ptr & PSP_ADDR_MASK));
+            rdram + psp_off(name_ptr));
         std::strncpy(mtx->name, name, sizeof(mtx->name) - 1);
     }
 

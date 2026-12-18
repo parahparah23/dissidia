@@ -287,21 +287,21 @@ VN_INL uint32_t vaddr(int32_t base, int16_t offset) { return (uint32_t)base + (u
 VN_INL bool lv_s(float* v, uint8_t* rdram, int32_t base, int vt, int16_t offset) {
     const uint32_t a = vaddr(base, offset);
     if (a & 3) return false;
-    std::memcpy(&v[ix(1, vt & 0x7F, 0)], rdram + (a & 0x07FFFFFFu), 4);
+    std::memcpy(&v[ix(1, vt & 0x7F, 0)], rdram + PSP_OFF(a), 4);
     return true;
 }
 VN_INL bool sv_s(const float* v, uint8_t* rdram, int32_t base, int vt, int16_t offset) {
     const uint32_t a = vaddr(base, offset);
     if (a & 3) return false;
-    std::memcpy(rdram + (a & 0x07FFFFFFu), &v[ix(1, vt & 0x7F, 0)], 4);
-    psp_wmark(a & 0x07FFFFFFu);
+    std::memcpy(rdram + PSP_OFF(a), &v[ix(1, vt & 0x7F, 0)], 4);
+    psp_wmark(PSP_OFF(a));
     return true;
 }
 VN_INL bool lv_q(float* v, uint8_t* rdram, int32_t base, int vt, int16_t offset) {
     const uint32_t a = vaddr(base, offset);
     if (a & 0xF) return false;
     float t[4];
-    std::memcpy(t, rdram + (a & 0x07FFFFFFu), 16);
+    std::memcpy(t, rdram + PSP_OFF(a), 16);
     wr(v, t, 4, vt & 0x3F);
     return true;
 }
@@ -310,8 +310,8 @@ VN_INL bool sv_q(const float* v, uint8_t* rdram, int32_t base, int vt, int16_t o
     if (a & 0xF) return false;
     float t[4];
     rd(v, t, 4, vt & 0x3F);
-    std::memcpy(rdram + (a & 0x07FFFFFFu), t, 16);
-    psp_wmark(a & 0x07FFFFFFu);
+    std::memcpy(rdram + PSP_OFF(a), t, 16);
+    psp_wmark(PSP_OFF(a));
     return true;
 }
 

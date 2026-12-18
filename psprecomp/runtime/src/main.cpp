@@ -283,7 +283,7 @@ int main(int argc, char* argv[]) {
     // 4b. Populate boot module NativeModule struct in kernel memory
     //     196-byte struct at BOOT_MODULE_ADDR per PPSSPP sceKernelModule.h
     {
-        uint32_t mod_base = BOOT_MODULE_ADDR & PSP_ADDR_MASK;
+        uint32_t mod_base = psp_off(BOOT_MODULE_ADDR);
         std::memset(rdram + mod_base, 0, NATIVE_MODULE_SIZE);
 
         // +0x00: next = NULL (linked list pointer)
@@ -299,7 +299,7 @@ int main(int argc, char* argv[]) {
         // (issue #47 Phase 2: all values below come from recomp_module.h)
         const char* mod_name = RECOMP_MODULE_NAME;
         std::memcpy(
-            rdram + ((BOOT_MODULE_ADDR + 0x08) & PSP_ADDR_MASK),
+            rdram + psp_off((BOOT_MODULE_ADDR + 0x08)),
             mod_name, std::strlen(mod_name) + 1);
         // +0x24: status = 5 (MODULE_STATUS_STARTED)
         psp_mem_write<uint32_t>(rdram, BOOT_MODULE_ADDR + 0x24, 5);
@@ -400,7 +400,7 @@ int main(int argc, char* argv[]) {
     // k0+C0 = thread UID, k0+C8 = stack_top
     // k0+F8/FC = 0xFFFFFFFF (PPSSPP sentinels)
     uint32_t boot_k0 = PSP_USER_MEM_END - 1;  // 0x0BFFFFFF with Slim model
-    uint32_t boot_k0_masked = boot_k0 & PSP_ADDR_MASK;
+    uint32_t boot_k0_masked = psp_off(boot_k0);
     std::memset(rdram + boot_k0_masked, 0, 0x100);
     // k0+4 heap descriptor: the generic boot writes 0 (an unconfigured
     // PPSSPP-style k0 area, plan decision P12). Title-specific values (e.g.
@@ -420,7 +420,7 @@ int main(int argc, char* argv[]) {
             psp_alloc_kernel_memory(1024);
         if (reent_addr != 0) {
             std::memset(
-                rdram + (reent_addr & PSP_ADDR_MASK),
+                rdram + psp_off(reent_addr),
                 0, 1024);
             psp_mem_write<uint32_t>(
                 rdram, boot_k0 + 0x00, reent_addr);
@@ -447,7 +447,7 @@ int main(int argc, char* argv[]) {
         uint32_t aligned_len = (path_len + 0xFU) & ~0xFU;
         uint32_t sp = static_cast<uint32_t>(ctx.r[29]);
         sp -= aligned_len;
-        std::memcpy(rdram + (sp & PSP_ADDR_MASK),
+        std::memcpy(rdram + psp_off(sp),
             boot_path, path_len);
         ctx.r[4] = static_cast<int32_t>(path_len);   // a0 = args
         ctx.r[5] = static_cast<int32_t>(sp);          // a1 = argp
@@ -490,7 +490,7 @@ int main(int argc, char* argv[]) {
         //     psp_init_data_sections was NOT called this region is all
         //     zeroes — segment starts are code/data, never a zero page).
         bool data_loaded = false;
-        uint32_t seg0 = RECOMP_SEG0_VADDR & PSP_ADDR_MASK;
+        uint32_t seg0 = psp_off(RECOMP_SEG0_VADDR);
         for (uint32_t off = seg0; off < seg0 + 0x100; off++) {
             if (rdram[off] != 0) {
                 data_loaded = true;

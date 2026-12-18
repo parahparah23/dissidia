@@ -590,7 +590,17 @@ pub fn emit_function(func: &DecodedFunction, gen: &mut dyn Generator, imports: &
             }
 
             emit_link_write(&instrs[i], gen, instr_vaddr);
-            emit_op(&instrs[i], gen, imports, func.vaddr, func_end);
+            // `srl t, a, 24; andi t, t, 0xF` is the other way the game splits a GE address (FUN_08974370 / FUN_08974630,
+            // block transfers): keep bits 28-29 like the widened `ext 24, 4` (Ext below; runtime psp_memory.h psp_ge_addr).
+            let widened;
+            let op = match (&instrs[i], i.checked_sub(1).map(|p| &instrs[p])) {
+                (MipsOp::Andi { rt, rs, imm: 0xF }, Some(MipsOp::Srl { rd, sa: 24, .. })) if rd == rs => {
+                    widened = MipsOp::Andi { rt: *rt, rs: *rs, imm: 0x3F };
+                    &widened
+                }
+                (op, _) => op,
+            };
+            emit_op(op, gen, imports, func.vaddr, func_end);
 
             // Terminal-`jal` epilogue reconstruction (recompiler LINK/RA class):
             // if this is the function's last op and an EXTERNAL `jal`, and the
@@ -1654,6 +1664,9 @@ fn emit_op(
         MipsOp::Ext { rt, rs, pos, size } => {
             let rs_s = gen.emit_gpr_read(*rs);
             let rt_s = gen.emit_gpr_read(*rt);
+            // `ext 24, 4` is how the sceGu library splits a GE address (BASE / TBW / CBW take bits 24-27). Keep bits 28-29
+            // too: they are only ever set in the host's extra region (runtime psp_memory.h psp_ge_addr), unused by the GE.
+            let size = if *pos == 24 && *size == 4 { 6 } else { *size };
             gen.emit_raw(&format!(
                 "{rt_s} = ({rs_s} >> {pos}) & ((1u << {size}) - 1);"
             ));

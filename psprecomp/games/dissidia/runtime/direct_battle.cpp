@@ -25,6 +25,7 @@
 //                                     it is set to <to>'s entry on every poll. The assist (+0xF3E) stays as the menu picked it.
 // All are off by default; with none set the filter returns the pad state unchanged.
 #include "psp_game_module.h"
+#include "psp_memory.h"
 #include "hle/psp_hle.h"
 #include "psp_platform.h"
 #include "psp_runtime.h"
@@ -67,7 +68,7 @@ void fast_boot_title();
 namespace {
 uint8_t* g_rdram = nullptr;
 std::vector<std::pair<int, int>> g_swap;   // PSPRECOMP_TEST_CHAR_SWAP
-uint8_t* g_at(uint32_t a) { return g_rdram + (a & 0x07FFFFFFu); }
+uint8_t* g_at(uint32_t a) { return g_rdram + psp_off(a); }
 uint32_t g_w32(uint32_t a) { uint32_t v; std::memcpy(&v, g_at(a), 4); return v; }
 uint32_t save_record(int charId) {   // the save record of a charId (0 = none)
     for (uint32_t i = 0; i < 31; i++) {

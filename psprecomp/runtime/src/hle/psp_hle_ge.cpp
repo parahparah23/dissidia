@@ -91,10 +91,10 @@ static void hle_sceGeSetCallback(
     //   +12 finish_arg  (uint32)
 
     if (ptr != 0) {
-        uint32_t signal_fn  = psp_mem_read<uint32_t>(rdram, (ptr + 0)  & PSP_ADDR_MASK);
-        uint32_t signal_arg = psp_mem_read<uint32_t>(rdram, (ptr + 4)  & PSP_ADDR_MASK);
-        uint32_t finish_fn  = psp_mem_read<uint32_t>(rdram, (ptr + 8)  & PSP_ADDR_MASK);
-        uint32_t finish_arg = psp_mem_read<uint32_t>(rdram, (ptr + 12) & PSP_ADDR_MASK);
+        uint32_t signal_fn  = psp_mem_read<uint32_t>(rdram, ptr + 0);
+        uint32_t signal_arg = psp_mem_read<uint32_t>(rdram, ptr + 4);
+        uint32_t finish_fn  = psp_mem_read<uint32_t>(rdram, ptr + 8);
+        uint32_t finish_arg = psp_mem_read<uint32_t>(rdram, ptr + 12);
         ge_set_signal_callback(rdram, signal_fn, signal_arg, uid);
         ge_set_finish_callback(finish_fn, finish_arg);
 

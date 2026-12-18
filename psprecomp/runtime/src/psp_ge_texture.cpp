@@ -230,8 +230,8 @@ static void convert_4444_to_rgba(
 /// bits; CLUTADDRUPPER's data word is shifted left 8 to form bits 24-27.
 static uint32_t clut_address(const GeState& state) {
     uint32_t a = (state.clut_addr & 0xFFFFFF)
-        | ((state.clut_addr_upper << 8) & 0x0F000000);
-    return a & PSP_ADDR_MASK;
+        | ((state.clut_addr_upper << 8) & 0x3F000000);
+    return psp_off(psp_ge_addr(a));
 }
 
 /// Hash the palette bytes a CLUT4 (16 entries) / CLUT8 (256 entries) texture
@@ -251,6 +251,9 @@ static uint32_t hash_clut(const uint8_t* rdram, const GeState& state, int fmt) {
     if (addr + bytes > PSP_MEM_SIZE) return 0;
     return fnv1a_hash(rdram + addr, bytes);
 }
+
+// clut_address() is a host offset already: psp_mem_read would map it a second time (wrong for the extra region, 0x10000000 up).
+template <typename T> static inline T clut_rd(const uint8_t* rdram, uint32_t off) { T v; std::memcpy(&v, rdram + off, sizeof v); return v; }
 
 /// Read CLUT palette into RGBA8888 buffer (up to 256 entries).
 static void read_clut_palette(
@@ -276,15 +279,13 @@ static void read_clut_palette(
             continue;
         }
         if (clut_fmt == GE_CMODE_32BIT_ABGR8888) {
-            uint32_t val = psp_mem_read<uint32_t>(
-                rdram, clut_addr + i * 4);
+            uint32_t val = clut_rd<uint32_t>(rdram, clut_addr + i * 4);
             clut_rgba[i * 4 + 0] = val & 0xFF;
             clut_rgba[i * 4 + 1] = (val >> 8) & 0xFF;
             clut_rgba[i * 4 + 2] = (val >> 16) & 0xFF;
             clut_rgba[i * 4 + 3] = (val >> 24) & 0xFF;
         } else if (clut_fmt == GE_CMODE_16BIT_BGR5650) {
-            uint16_t val = psp_mem_read<uint16_t>(
-                rdram, clut_addr + i * 2);
+            uint16_t val = clut_rd<uint16_t>(rdram, clut_addr + i * 2);
             clut_rgba[i * 4 + 0] = static_cast<uint8_t>(
                 ((val & 0x1F) * 255) / 31);
             clut_rgba[i * 4 + 1] = static_cast<uint8_t>(
@@ -293,8 +294,7 @@ static void read_clut_palette(
                 (((val >> 11) & 0x1F) * 255) / 31);
             clut_rgba[i * 4 + 3] = 255;
         } else if (clut_fmt == GE_CMODE_16BIT_ABGR5551) {
-            uint16_t val = psp_mem_read<uint16_t>(
-                rdram, clut_addr + i * 2);
+            uint16_t val = clut_rd<uint16_t>(rdram, clut_addr + i * 2);
             clut_rgba[i * 4 + 0] = static_cast<uint8_t>(
                 ((val & 0x1F) * 255) / 31);
             clut_rgba[i * 4 + 1] = static_cast<uint8_t>(
@@ -304,8 +304,7 @@ static void read_clut_palette(
             clut_rgba[i * 4 + 3] = (val & 0x8000)
                                     ? 255 : 0;
         } else if (clut_fmt == GE_CMODE_16BIT_ABGR4444) {
-            uint16_t val = psp_mem_read<uint16_t>(
-                rdram, clut_addr + i * 2);
+            uint16_t val = clut_rd<uint16_t>(rdram, clut_addr + i * 2);
             clut_rgba[i * 4 + 0] = static_cast<uint8_t>(
                 ((val & 0xF) * 255) / 15);
             clut_rgba[i * 4 + 1] = static_cast<uint8_t>(
@@ -704,7 +703,7 @@ GLuint ge_texture_bind(
     uint32_t bufw_upper =
         (state.tex_bufw[0] >> 16) & 0xFF;
     psp_addr |= (bufw_upper << 24);
-    uint32_t masked_addr = psp_addr & PSP_ADDR_MASK;
+    uint32_t masked_addr = psp_off(psp_ge_addr(psp_addr));
 
     // Compute data size and hash. TEXBUFWIDTH is the row stride in texels
     // and may differ from the power-of-two texture width (fonts and render
@@ -929,7 +928,7 @@ GLuint ge_texture_bind(
         pt.mem = rdram + masked_addr;
         pt.mem_len = PSP_MEM_SIZE - masked_addr;
         if (is_pal) {
-            const uint32_t ca = clut_address(state) & PSP_ADDR_MASK;
+            const uint32_t ca = clut_address(state);
             const size_t bpe = (state.clut_format & 3) == GE_CMODE_32BIT_ABGR8888 ? 4 : 2;
             const size_t base_bytes = (size_t)((state.clut_format >> 16) & 0x1F) * 16 * bpe;
             size_t loaded = (size_t)state.clut_load_blocks * 32;

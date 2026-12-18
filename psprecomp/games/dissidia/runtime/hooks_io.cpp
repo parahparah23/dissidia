@@ -21,6 +21,8 @@
 #include "psp_quit.h"
 #include "psp_platform.h"
 #include "psp_settings.h"
+#include "psp_model_lod.h"
+#include "psp_draw_variant.h"
 #include "psp_texpacks.h"
 #include "texpack_download.h"
 #include "hle/psp_hle_io.h"
@@ -71,7 +73,10 @@ extern uint32_t dissidia_model_budget();
 extern uint32_t dissidia_net_packs_biggest_obj();   // net_packs.cpp
 
 void dissidia_xdelta_register_installer();   // xdelta_import.cpp
-void dissidia_dlc_register_installers();     // dlc_mod.cpp: Settings > Mods > Install DLC
+void dissidia_dlc_register_installers();
+void dissidia_player_models_register();   // player_models.cpp: Settings > Mods > HD Models: Player Only
+bool dissidia_player_models_on();
+void dissidia_player_models_set_retail(const std::vector<dissidia::Override>& ovs);     // dlc_mod.cpp: Settings > Mods > Install DLC
 void dissidia_modzip_register_installers();  // modzip_import.cpp: Settings > Mods > Install Mod (.zip / folder)
 std::string dissidia_dlc_remap_ms(const std::string& host);   // dlc_mod.cpp: the game's DLC files (ms0:/PSP/GAME/<id>/<hash>.edat)
 
@@ -730,6 +735,11 @@ void ensure_built(const std::string& host_info_path) {
             first = dir + "/.merged";
         }
     }
+    {
+        static bool reg = false;
+        if (!reg) { reg = true; dissidia_player_models_register(); }
+        if (dissidia_player_models_on()) g_mods.set_keep_retail(dissidia::is_fighter_model_asset);
+    }
     if (!g_mods.build(orig, (uint64_t)pst.st_size + (tail_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize, first, &log, &err,
                       g_index_capacity, rest)) {
         std::fprintf(stderr, "[MODS] cannot parse %s: %s (overrides off)\n", host_info_path.c_str(), err.c_str());
@@ -747,6 +757,36 @@ void ensure_built(const std::string& host_info_path) {
     psp_startup_mark("mods: override index built");
     std::fputs(log.c_str(), stderr);
     std::fprintf(stderr, "[MODS] %s: %zu override(s) active\n", dir.c_str(), g_mods.overrides().size());
+    dissidia_player_models_set_retail(g_mods.overrides());
+    {   // far-distance stand-ins: a replacement fighter model with a .lod file next to it (tools/model_lod.py) is drawn as the retail
+        // model while the fighter is small on screen (psp_model_lod.h). Settings > Mods row only when one is installed.
+        static const PspModOption kLodOpt{"HD Models: Simple When Far",
+            "On: a fighter with an HD model that is far away is drawn with its original model, which is much faster (4-player matches, phones). Off: always the HD model.",
+            "model_lod", true};
+        static bool lod_reg = false;
+        for (const auto& o : g_mods.overrides()) {
+            const std::string& f = o.file;
+            if (f.size() < 5 || f.compare(f.size() - 4, 4, ".gmo") != 0) continue;
+            const std::string lod = f.substr(0, f.size() - 4) + ".lod";
+            std::error_code ec;
+            if (!std::filesystem::exists(lod, ec)) continue;
+            psp_model_lod_add(lod);
+            if (!lod_reg) { lod_reg = true; psp_settings_add_mod_option(kLodOpt); }
+        }
+        if (lod_reg) psp_model_lod_set_enabled(psp_mod_option_on(kLodOpt));
+    }
+    {   // mouth copies (psp_draw_variant.h): every .face file in the obj/ folders the replaced models come from (a DLC look's
+        // model has its .face there too, under the look's name: the files are matched by content, not by name)
+        std::set<std::string> dirs;
+        for (const auto& o : g_mods.overrides())
+            if (o.file.size() > 4 && o.file.compare(o.file.size() - 4, 4, ".gmo") == 0)
+                dirs.insert(std::filesystem::path(o.file).parent_path().string());
+        for (const auto& d : dirs) {
+            std::error_code ec;
+            for (const auto& e : std::filesystem::directory_iterator(d, ec))
+                if (e.path().extension() == ".face") psp_draw_variant_add(e.path().string());
+        }
+    }
     {   // Order-independent fingerprint of what the mods replace (asset + size): two online players whose fights drift from the first frames can compare it in their logs
         uint64_t sum = 0; uint32_t named = 0, namedsum = 0;
         for (const auto& o : g_mods.overrides()) {

@@ -372,7 +372,7 @@ uint32_t ctx_set_data(AtracCtx& c, const Track& t, uint32_t buffer, uint32_t rea
         c.ringPos = t.dataOff + t.blockAlign;
         c.ringValid = c.readSize - c.ringPos;
         c.fileRead = c.readSize;
-        const uint8_t* b = rdram + (buffer & PSP_ADDR_MASK);
+        const uint8_t* b = rdram + psp_off(buffer);
         c.frame0.assign(b + t.dataOff, b + t.dataOff + t.blockAlign);
         c.segs.clear();
         c.segPush(c.ringPos, c.ringValid);
@@ -408,11 +408,11 @@ void free_ctx(int id) {
 
 // ---------------- guest memory helpers ----------------
 
-inline bool addr_ok(uint32_t a) { return a != 0 && (a & PSP_ADDR_MASK) < PSP_MEM_SIZE; }
+inline bool addr_ok(uint32_t a) { return a != 0 && psp_off(a) < PSP_MEM_SIZE; }
 inline void w32(uint8_t* rdram, uint32_t a, uint32_t v) { if (addr_ok(a)) psp_mem_write<uint32_t>(rdram, a, v); }
 
 inline bool range_ok(uint32_t a, uint64_t n) {
-    return addr_ok(a) && static_cast<uint64_t>(a & PSP_ADDR_MASK) + n <= PSP_MEM_SIZE;
+    return addr_ok(a) && static_cast<uint64_t>(psp_off(a)) + n <= PSP_MEM_SIZE;
 }
 
 // ---------------- playback logic ----------------
@@ -442,7 +442,7 @@ const uint8_t* frame_ptr(const AtracCtx& c, const uint8_t* rdram, int64_t k) {
     uint64_t off = static_cast<uint64_t>(c.dataOff) + static_cast<uint64_t>(k) * c.blockAlign;
     if (off + c.blockAlign > c.readSize || off + c.blockAlign > c.fileSize) return nullptr;
     if (off + c.blockAlign > c.bufferSize) return nullptr;
-    return rdram + (c.buffer & PSP_ADDR_MASK) + off;
+    return rdram + psp_off(c.buffer) + off;
 }
 
 uint32_t decode_data(AtracCtx& c, uint8_t* rdram, uint32_t outAddr, int* numSamples, int* finish, int* remains) {
@@ -488,7 +488,7 @@ uint32_t decode_data(AtracCtx& c, uint8_t* rdram, uint32_t outAddr, int* numSamp
         auto pop = [&](uint32_t n, bool keep) {
             if (keep)
                 for (uint32_t i = 0; i < n; i++)
-                    tmp[i] = rdram[(c.buffer & PSP_ADDR_MASK) + ((c.ringPos + i) % ringEnd)];
+                    tmp[i] = rdram[psp_off(c.buffer) + ((c.ringPos + i) % ringEnd)];
             c.ringPos = (c.ringPos + n) % ringEnd;
             c.ringValid = c.ringValid > n ? c.ringValid - n : 0;
             c.segs.front().fileOff += n;
@@ -536,13 +536,13 @@ uint32_t decode_data(AtracCtx& c, uint8_t* rdram, uint32_t outAddr, int* numSamp
     if (outAddr && ns > 0) {
         const size_t bytes = static_cast<size_t>(ns) * c.outChannels * 2;
         if (range_ok(outAddr, bytes)) {
-            uint8_t* dst = rdram + (outAddr & PSP_ADDR_MASK);
+            uint8_t* dst = rdram + psp_off(outAddr);
             if (got) {
                 std::memcpy(dst, c.pcm.data() + static_cast<size_t>(skip) * c.outChannels, bytes);
             } else {
                 std::memset(dst, 0, bytes);
             }
-            psp_wmark_range(outAddr & PSP_ADDR_MASK, static_cast<uint32_t>(bytes));
+            psp_wmark_range(psp_off(outAddr), static_cast<uint32_t>(bytes));
         }
     }
 
@@ -634,7 +634,7 @@ void hle_ReleaseAtracID(uint8_t*, recomp_context* ctx) {
 uint32_t set_data_common(uint8_t* rdram, AtracCtx& c, uint32_t buffer, uint32_t readSize, uint32_t bufferSize) {
     if (!range_ok(buffer, std::max<uint32_t>(readSize, 1))) return ERR_ILLEGAL_ADDRESS;
     Track t;
-    uint32_t e = analyze(rdram + (buffer & PSP_ADDR_MASK), readSize, t);
+    uint32_t e = analyze(rdram + psp_off(buffer), readSize, t);
     if (e) return e;
     if (c.codec && c.codec != t.codec) return ERR_WRONG_CODECTYPE;
     if (bufferSize < readSize) bufferSize = readSize;
@@ -661,7 +661,7 @@ void hle_SetHalfwayBuffer(uint8_t* rdram, recomp_context* ctx) {
 uint32_t set_and_get_id(uint8_t* rdram, uint32_t buf, uint32_t rs, uint32_t bs) {
     if (!range_ok(buf, std::max<uint32_t>(rs, 1))) return ERR_ILLEGAL_ADDRESS;
     Track t;
-    uint32_t e = analyze(rdram + (buf & PSP_ADDR_MASK), rs, t);
+    uint32_t e = analyze(rdram + psp_off(buf), rs, t);
     if (e) { std::fprintf(stderr, "[ATRAC] SetDataAndGetID failed: error 0x%08X (buf 0x%08X size %u)\n", e, buf, rs); return e; }
     int id = alloc_ctx(t.codec);
     if (id < 0) { std::fprintf(stderr, "[ATRAC] SetDataAndGetID: no free atrac id (buf 0x%08X)\n", buf); return ERR_NO_ATRACID; }
@@ -937,7 +937,7 @@ void hle_ResetPlayPosition(uint8_t* rdram, recomp_context* ctx) {
         dec_flush(*c);
         c->lastDec = -2;
         if (b1 >= c->blockAlign && range_ok(c->buffer, c->blockAlign)) {
-            dec_frame(*c, rdram + (c->buffer & PSP_ADDR_MASK));
+            dec_frame(*c, rdram + psp_off(c->buffer));
             c->lastDec = (static_cast<int64_t>(ri[0].fp) - c->dataOff) / c->blockAlign;
         }
         int64_t k = (static_cast<int64_t>(sample) + c->offsetFull()) / c->spf();

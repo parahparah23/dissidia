@@ -185,6 +185,8 @@ small.bad{color:var(--bad)}
 .viewport{position:relative;background:radial-gradient(ellipse at 50% 85%,var(--vp-glow) 0%,var(--void) 70%);border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .viewport canvas{display:block;width:100%;height:100%}
 .vp-hud{position:absolute;left:10px;top:10px;z-index:5}
+.lu-bar{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:7;display:flex;gap:10px;align-items:center;padding:6px 10px;border:1px solid var(--line-2);border-radius:var(--radius);background:color-mix(in srgb,var(--void) 85%,transparent);font-size:13px;max-width:calc(100% - 120px)}
+.lu-bar #luInfo{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* the view options as one menu (2026-11-01: "hamburger with dropdown"): a fixed list, so nothing moves with the pane width */
 .vp-hud-tog{width:30px;height:30px;padding:0;display:grid;place-items:center;border:1px solid var(--line-2);border-radius:var(--radius);background:color-mix(in srgb,var(--void) 80%,transparent);color:var(--muted);cursor:pointer}
 .vp-hud-tog:hover,.vp-hud-tog[aria-expanded=true]{color:var(--ink);background:var(--panel-2)}
@@ -207,6 +209,12 @@ small.bad{color:var(--bad)}
 .vp-cam .vp-follow:has(input:focus-visible){outline:2px solid var(--crystal);outline-offset:-2px}
 .vp-cam .ic{width:14px;height:14px}
 button.mini{padding:1px 7px;font-size:11.5px}
+/* grip.js */
+.grip-pop{position:absolute;right:10px;top:50px;z-index:6;width:300px;max-height:calc(100% - 60px);overflow:auto;box-sizing:border-box;padding:10px 12px;display:grid;gap:6px;background:var(--panel);border:1px solid var(--line-2);border-radius:8px;box-shadow:0 8px 24px #0008;font-size:12.5px}
+.grip-head{display:flex;gap:8px;align-items:center}.grip-head .grip-file{flex:1;color:var(--muted);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grip-hands{display:flex;gap:14px}.grip-hands label{display:flex;gap:4px;align-items:center;cursor:pointer}
+.grip-row{display:grid;grid-template-columns:92px 1fr 38px;gap:6px;align-items:center}.grip-row output{text-align:right;font-variant-numeric:tabular-nums}
+.grip-help{margin:2px 0;color:var(--muted);font-size:11px;line-height:1.35}.grip-btns{display:flex;justify-content:space-between}
 /* editors.js */
 .edvol{display:grid;gap:4px;margin:6px 0}
 .edvol-row{display:grid;grid-template-columns:minmax(0,88px) minmax(0,1fr) minmax(0,auto) minmax(0,52px) auto;gap:4px;align-items:center}
@@ -846,6 +854,7 @@ input.switch:disabled{opacity:.45;cursor:default}
       <select id="charPick" aria-label="Character"></select>
       <select id="rigPick" aria-label="Rig"></select>
     </div>
+    <button type="button" id="luBtn" hidden aria-pressed="false" title="Every fighter model in the mods folder at once, each with its costumes and new looks (Esc closes)">All models</button>
     <button type="button" id="reloadBtn" disabled title="Read the folder again (after saving animations from Blender)">Reload</button>
     <span class="grow"></span>
     <button type="button" class="status" id="status" hidden></button>
@@ -861,13 +870,16 @@ input.switch:disabled{opacity:.45;cursor:default}
     </section>
     <div class="center">
       <div class="viewport" id="viewport">
+        <div class="grip-pop" id="gripPanel" hidden role="dialog" aria-label="Grip editor"></div>
         <div class="vp-hud" id="hud" hidden>
           <button type="button" class="vp-hud-tog" id="hudTog" aria-expanded="false" aria-controls="hudMenu" aria-haspopup="true" title="View options" aria-label="View options"><i class="ic ic-menu" aria-hidden="true"></i></button>
+          <span class="tag char-only" id="ntvTag" hidden title="Which model the viewport shows: the game's own, or a model mod's (an NT model build in the mods folder). N cycles them; the move and the frame stay"><label>Model <select id="ntvPick" aria-label="Model shown"></select></label><button type="button" class="mini" id="gripBtn" hidden aria-expanded="false" aria-controls="gripPanel" title="Bend this NT model's fingers and thumbs on top of the retail pose the build copies; Save keeps it for the next NT build">Grip</button></span>
           <span class="tag char-only vp-cam" role="group" aria-label="Camera"><label class="vp-follow" title="Keep the camera on the character as it moves; your orbit and zoom stay as they are. Warps and other travel only move him with Dummy on (the animations keep him on the spot), and then Follow tracks him instead of the point between the two fighters"><input type="checkbox" id="camFollow"><i class="ic ic-locate-fixed" aria-hidden="true"></i>Follow</label><button type="button" class="cam-centre" id="camCentre" title="Centre the camera on the character now (F)"><i class="ic ic-crosshair" aria-hidden="true"></i>Centre</button></span>
           <div class="vp-menu" id="hudMenu" role="group" aria-label="View options">
             <span class="tag char-only tag-bones"><label><input type="checkbox" id="showBones"> Bones</label></span>
             <span class="tag char-only" title="Hit volumes on the model at the playhead: the hit windows live now (attack spheres red, clash / guard rings), the selected window's group, and the character's own hurt spheres (green). With Dummy on, also the swept attack spheres, shots and the dummy's hurt spheres"><label><input type="checkbox" id="hbOn" checked> Hitboxes</label></span>
             <span class="tag char-only tag-parts"><label><input type="checkbox" id="partsGame" checked> Parts as in game</label></span>
+            <span class="tag char-only" id="mouthTag" hidden title="An NT model's mouth shapes (NT's own face expressions). As animated: the shape the move's face events (face_texture, mouth group) pick, as in game; or always one shape"><label>Mouth <select id="mouthPick" aria-label="Mouth shape"><option value="-1">As animated</option><option value="0">Closed</option><option value="1">Half open</option><option value="2">Open</option><option value="3">Angry</option><option value="4">Pain</option></select></label></span>
             <span class="tag char-only" title="Preview the move in EX Mode: events set to EX Mode only run, those set to outside EX Mode don't, and EX-only parts (the armiger hook) show"><label><input type="checkbox" id="exOn"> EX Mode</label></span>
             <span class="tag char-only" id="gcamTag" hidden title="See it through the game's camera: the camera_include bone this animation moves (EX Bursts, some HP moves)"><label><input type="checkbox" id="gcamOn"> Game camera</label> <small id="gcamInfo" class="mono"></small></span>
             <span class="tag char-only" title="A dummy foe that takes the move's hits: juggles, knock-back and hit-stun as the game moves a hit fighter (docs/archive/hit-reaction). The attacker stays on the spot; projectiles don't hit it. Its distance, height, guard and wall are set in the Inspector"><label><input type="checkbox" id="dmOn"> Dummy</label></span>
@@ -879,6 +891,7 @@ input.switch:disabled{opacity:.45;cursor:default}
             <span class="tag char-only" title="Play the animation's sounds, voices and footsteps as the playhead passes them (shared banks need the game ISO; footsteps play on a stone floor)"><label><input type="checkbox" id="sndOn" checked> Sound</label></span>
           </div>
         </div>
+        <div class="lu-bar" id="luBar" hidden><b>All models</b> <label title="Play a move every fighter has, on all of them at once (their own motions; with the game ISO, each fighter's own list of which motion is which)">Animation <select id="luAnim" aria-label="Animation"></select></label> <label id="luMouthTag" hidden title="The mouth shape every NT model with mouth shapes shows (NT builds from 18 Dec 2026 on)">Mouth <select id="luMouth" aria-label="Mouth shape"><option value="0">Closed</option><option value="1">Half open</option><option value="2">Open</option><option value="3">Angry</option><option value="4">Pain</option></select></label> <span id="luInfo"></span><button type="button" class="mini" id="luClose">Close</button></div>
         <div class="fx-labels" id="fxLabels"></div>
         <div class="empty" id="empty">
           <div class="empty-card">
@@ -974,5 +987,8 @@ input.switch:disabled{opacity:.45;cursor:default}
 <script src="charpick.js"></script>
 <script src="layout.js"></script>
 <script src="tooltip.js"></script>
+<script src="ntview.js"></script>
+<script src="grip.js"></script>
+<script src="lineup.js"></script>
 </body>
 </html>

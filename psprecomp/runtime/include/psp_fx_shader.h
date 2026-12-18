@@ -40,6 +40,8 @@ struct TexBinding {
     std::string uniform;    // sampler2D name in the shader
     std::string path;       // PNG, relative to the manifest folder
     bool clamp = false;     // default repeat (the FFXV masks tile)
+    bool material = false;  // "material": true: a material map (R, G normal x, y; B metal; A roughness), also kept on the CPU for
+                            // the reflectivity mask of the draw's texture (psp_fx_material_map: fighters' metal reflects)
 };
 
 struct DrawEntry {
@@ -174,3 +176,10 @@ void psp_fx_timer_end();
 /// Once per presented frame (stats, screen-copy serial, hot reload).
 void psp_fx_end_frame();
 void psp_fx_shutdown();
+
+/// A material map ("material": true texture of a draw), downsampled for CPU lookups; rgba row 0 = texture row 0 (v = 0).
+struct PspFxMaterialMap { int w = 0, h = 0; std::vector<uint8_t> rgba; };
+/// The material map of the draw matching this texture-pack id, or null (none, the system off, or the Settings > Mods option
+/// "HD Models: Metal Reflections" off). Valid until the next FX reload; psp_fx_material_generation() changes with every load.
+const PspFxMaterialMap* psp_fx_material_map(uint64_t tex_id);
+uint32_t psp_fx_material_generation();

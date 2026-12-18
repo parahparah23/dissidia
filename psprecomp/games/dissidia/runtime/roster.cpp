@@ -670,7 +670,7 @@ void dissidia_roster_init(uint8_t* rdram) {
     if (!g_enabled) return;
     dissidia_gameplay_mods_note();
     for (const Entry& e : g_entries) {
-        uint8_t* dst = rdram + (e.str_addr & 0x07FFFFFFu);
+        uint8_t* dst = rdram + psp_off(e.str_addr);
         std::memset(dst, 0, 8);
         std::memcpy(dst, e.code.c_str(), e.code.size() > 7 ? 7 : e.code.size());
         std::fprintf(stderr, "[ROSTER] charId %d -> \"%s\" (string at 0x%08X)\n", e.charId, e.code.c_str(), e.str_addr);
@@ -693,14 +693,14 @@ void dissidia_roster_boot_patch(uint8_t* rdram) {
         if (t.mod != MOD_EBOOT) continue;
         for (const Entry& e : g_entries) {
             if (e.charId >= kRetailSlots) continue;      // EBOOT tables hold 35 slots
-            uint32_t at = (t.slot0 + 4u * static_cast<uint32_t>(e.charId)) & 0x07FFFFFFu;
+            uint32_t at = psp_off((t.slot0 + 4u * static_cast<uint32_t>(e.charId)));
             uint32_t val = e.str_addr;
             // The voice bank loader (FUN_088A3A94) resolves each slot's name in a bank index (a data file
             // read at boot) and never returns for a name the index does not list. A new code string has
             // no voice entry yet, so the slot reuses `like`'s (this 35-slot table is the menu-side voice; in battle the
             // fighter loader reads the extra's own voice_p_<code>_00.scd once it has cosx files, docs/audio.md).
             if (e.like >= 1 && e.like <= 33 && e.charId >= kFirstNew) {
-                uint32_t lp; std::memcpy(&lp, rdram + ((t.slot0 + 4u * static_cast<uint32_t>(e.like)) & 0x07FFFFFFu), 4);
+                uint32_t lp; std::memcpy(&lp, rdram + psp_off((t.slot0 + 4u * static_cast<uint32_t>(e.like))), 4);
                 if (lp) val = lp;
             }
             put_u32(rdram, at, val);
@@ -731,7 +731,7 @@ void dissidia_roster_patch_overlay(int mod, int64_t off, uint32_t size, uint8_t*
     };
     auto relocate = [&](const PtrTable& t, bool name_table) {
         if (t.mod != mod || !t.reloc) return;
-        uint8_t* guest = g_rdram ? g_rdram + (t.reloc & 0x07FFFFFFu) : nullptr;
+        uint8_t* guest = g_rdram ? g_rdram + psp_off(t.reloc) : nullptr;
         if (!guest) return;
         for (int id = 0; id < kRetailSlots; id++) {         // copy the retail entries that this read delivered
             int64_t at;
@@ -754,7 +754,7 @@ void dissidia_roster_patch_overlay(int mod, int64_t off, uint32_t size, uint8_t*
     for (const PtrTable& t : k_tables) relocate(t, false);
     relocate(k_name_table, true);
     if (mod == MOD_BATTLE) {   // Opponent Info text table: 35 x {text id, alt text id}, 8 bytes per charId
-        uint8_t* guest = g_rdram ? g_rdram + (DISSIDIA_TBL_OPPINFO & 0x07FFFFFFu) : nullptr;
+        uint8_t* guest = g_rdram ? g_rdram + psp_off(DISSIDIA_TBL_OPPINFO) : nullptr;
         if (guest) {
             for (int id = 0; id < kRetailSlots; id++)
                 for (int w = 0; w < 2; w++) {
@@ -817,9 +817,9 @@ constexpr uint32_t kStoryTileBase = 0x74ABu, kStoryTileExtra0 = 0x74CDu;
 bool g_story_grid = false;
 bool story_sheet(uint8_t* rdram, uint32_t obj) {   // does this grid object draw Story's tiles (sheet base entity 0x74AB)?
     if (!psp_guest_ok(obj + 40)) return false;
-    uint32_t sheet; std::memcpy(&sheet, rdram + ((obj + 28u) & 0x07FFFFFFu), 4);
+    uint32_t sheet; std::memcpy(&sheet, rdram + psp_off((obj + 28u)), 4);
     if (!psp_guest_ok(sheet + 56)) return false;
-    uint16_t b; std::memcpy(&b, rdram + ((sheet + 54u) & 0x07FFFFFFu), 2);
+    uint16_t b; std::memcpy(&b, rdram + psp_off((sheet + 54u)), 2);
     return b == kStoryTileBase;
 }
 void placer_wrap(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A7FB54: f0 -> grid tile texture
@@ -855,8 +855,8 @@ void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
         if (psp_guest_user_ok(got)) src_addr = got;
         ctx->r[2] = keep;
     }
-    const uint8_t* src = rdram + (src_addr & 0x07FFFFFFu);
-    uint8_t* dst = rdram + (GRID_TABLE_DST & 0x07FFFFFFu);
+    const uint8_t* src = rdram + psp_off(src_addr);
+    uint8_t* dst = rdram + psp_off(GRID_TABLE_DST);
     int src_rows = kGridRetailRows;
     if (src_addr != GRID_TABLE_SRC)
         while (src_rows < kGridRows) {   // a row for a charId the table does not have yet (past its end: repeats or junk)
@@ -903,7 +903,7 @@ void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
                 if (e->logo >= 0) put(2, e->logo);
             }
             if (row_no == kGridRetailRows) {   // live experiment hook: `W 0x08700100 <12 bytes + 78563412>` overrides the first extra row
-                const uint8_t* st = rdram + (0x08700100u & 0x07FFFFFFu);
+                const uint8_t* st = rdram + psp_off(0x08700100u);
                 uint32_t magic; std::memcpy(&magic, st + 12, 4);
                 if (magic == 0x12345678u) std::memcpy(row, st, 12);
             }
@@ -924,12 +924,12 @@ void vsload_dbg(uint8_t* rdram, recomp_context* ctx) {   // DEBUG: FUN_08AF6B70 
     uint32_t a0 = (uint32_t)ctx->r[4];
     for (int r = 0; r < 2; r++) {
         uint32_t base = a0 + 0x174 + 0x6a * r;
-        int16_t h[8]; std::memcpy(h, rdram + (base & 0x07FFFFFFu), 16);
+        int16_t h[8]; std::memcpy(h, rdram + psp_off(base), 16);
         std::fprintf(stderr, "[ROSTER] vsload a0=%08X rec%d: %d %d %d %d %d %d %d %d\n", a0, r, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
     }
     g_orig_vsload(rdram, ctx);
     std::fprintf(stderr, "[ROSTER] vsload done, handles:");
-    for (int k = 0; k < 11; k++) { uint32_t w; std::memcpy(&w, rdram + ((a0 + 4 * k) & 0x07FFFFFFu), 4); std::fprintf(stderr, " %08X", w); }
+    for (int k = 0; k < 11; k++) { uint32_t w; std::memcpy(&w, rdram + psp_off((a0 + 4 * k)), 4); std::fprintf(stderr, " %08X", w); }
     std::fprintf(stderr, "\n");
 }
 // DEBUG (PSPRECOMP_ROSTER_LOADLOG=1): one line per FUN_088D0810 (gim/file load request) with the path string.
@@ -937,7 +937,7 @@ FuncPtr g_orig_loadreq = nullptr;
 void loadreq_log(uint8_t* rdram, recomp_context* ctx) {
     uint32_t p = static_cast<uint32_t>(ctx->r[7]);
     char txt[97]; int n = 0;
-    if (psp_guest_ok(p)) for (; n < 96; n++) { char c = static_cast<char>(rdram[(p & 0x07FFFFFFu) + n]); if (c < 32 || c > 126) break; txt[n] = c; }
+    if (psp_guest_ok(p)) for (; n < 96; n++) { char c = static_cast<char>(rdram[psp_off(p) + n]); if (c < 32 || c > 126) break; txt[n] = c; }
     txt[n] = 0;
     std::fprintf(stderr, "[ROSTER] loadreq a1=%X a2=%X ra=%08X path=%s\n", (uint32_t)ctx->r[5], (uint32_t)ctx->r[6], (uint32_t)ctx->r[31], txt);
     g_orig_loadreq(rdram, ctx);
@@ -960,8 +960,8 @@ void charinfo_hook(uint8_t* rdram, recomp_context* ctx) {
         g_orig_charinfo(rdram, ctx);
         if (ctx->r[2] == 0) return;
         const uint32_t at = DISSIDIA_CHARINFO + 0x68u * key;
-        uint8_t* dst = rdram + (at & 0x07FFFFFFu);
-        std::memcpy(dst, rdram + (static_cast<uint32_t>(ctx->r[2]) & 0x07FFFFFFu), 0x68);
+        uint8_t* dst = rdram + psp_off(at);
+        std::memcpy(dst, rdram + psp_off(static_cast<uint32_t>(ctx->r[2])), 0x68);
         std::memcpy(dst, &key, 4);
         ctx->r[2] = static_cast<int32_t>(at);
         return;
@@ -1048,14 +1048,14 @@ constexpr bool kExtrasKnowAllAbilities = true;
 constexpr uint32_t kAbltBlockPtr = 0x089D7290u, kAbltRecsPtr = 0x089D7294u, kAbltRecBytes = 0x28u, kAbltOwnerByte = 0x1Bu;
 void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e) {
     if (!kExtrasKnowAllAbilities) return;
-    auto rd = [rdram](uint32_t a) { uint32_t v; std::memcpy(&v, rdram + (a & 0x07FFFFFFu), 4); return v; };
+    auto rd = [rdram](uint32_t a) { uint32_t v; std::memcpy(&v, rdram + psp_off(a), 4); return v; };
     const uint32_t blk = rd(kAbltBlockPtr), recs = rd(kAbltRecsPtr);
     if (!psp_guest_ok(blk) || !psp_guest_ok(recs)) return;
     const uint32_t n = rd(blk + 8u);
     if (n == 0 || n > 0x1000u) return;
     uint8_t* learned = rec + kRecAbil + kAbilLearned;
     for (uint32_t r = 0; r < n; r++) {
-        const uint8_t* a = rdram + ((recs + kAbltRecBytes * r) & 0x07FFFFFFu);
+        const uint8_t* a = rdram + psp_off((recs + kAbltRecBytes * r));
         if (a[kAbltOwnerByte] != static_cast<uint8_t>(e.charId)) continue;
         for (uint32_t i = 0; i < kAbilLearnedRows; i++) {
             uint8_t* row = learned + kAbilLearnedRow * i;
@@ -1080,16 +1080,16 @@ void saverec_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t slot = static_cast<uint32_t>(e->charId - kFirstNew);
     const uint32_t block = saverec_block();
     const uint32_t dst = (block ? block : static_cast<uint32_t>(DISSIDIA_SAVEREC)) + kSaveRec * slot;
-    uint8_t* d = rdram + (dst & 0x07FFFFFFu);
+    uint8_t* d = rdram + psp_off(dst);
     std::vector<uint8_t>& made = g_saverec_made[slot];
     if (!block) {
-        derive_saverec(d, rdram + (src & 0x07FFFFFFu), *e);    // scratch RAM: refreshed on every call, nothing kept
+        derive_saverec(d, rdram + psp_off(src), *e);    // scratch RAM: refreshed on every call, nothing kept
         learn_all_own(rdram, d, *e);
     } else if (g_saverec_state[slot] == REC_OWN) {
         // the character's own record (changed by the game, or restored from the save's sidecar)
         learn_all_own(rdram, d, *e);
     } else if (made.size() != kSaveRec || std::memcmp(d, made.data(), kSaveRec) == 0) {
-        derive_saverec(d, rdram + (src & 0x07FFFFFFu), *e);
+        derive_saverec(d, rdram + psp_off(src), *e);
         learn_all_own(rdram, d, *e);
         made.assign(d, d + kSaveRec);
     } else {
@@ -1155,12 +1155,12 @@ uint64_t fnv1a64(const uint8_t* p, size_t n) {
     for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 0x100000001B3ull; }
     return h;
 }
-uint32_t g32(const uint8_t* rdram, uint32_t a) { uint32_t v; std::memcpy(&v, rdram + (a & 0x07FFFFFFu), 4); return v; }
+uint32_t g32(const uint8_t* rdram, uint32_t a) { uint32_t v; std::memcpy(&v, rdram + psp_off(a), 4); return v; }
 bool guest_ok(uint32_t a, uint32_t n) { return psp_guest_ok(a, n); }   // as the savedata HLE (sd_ram_ok)
 std::string guest_cstr(const uint8_t* rdram, uint32_t a, size_t max) {
     std::string s;
     for (size_t i = 0; i < max && guest_ok(a + static_cast<uint32_t>(i), 1); i++) {
-        const char c = static_cast<char>(rdram[(a + i) & 0x07FFFFFFu]);
+        const char c = static_cast<char>(rdram[psp_off((a + i))]);
         if (c == 0) break;
         s += c;
     }
@@ -1303,7 +1303,7 @@ void savedata_finished(uint8_t* rdram, uint32_t p) {
             r.charId = static_cast<uint8_t>(e->charId);
             r.like = static_cast<uint8_t>(e->like);
             if (e->code.size() <= kSidecarCode) r.code = e->code;
-            const uint8_t* rec = rdram + ((block + kSaveRec * static_cast<uint32_t>(slot)) & 0x07FFFFFFu);
+            const uint8_t* rec = rdram + psp_off((block + kSaveRec * static_cast<uint32_t>(slot)));
             r.rec.assign(rec, rec + kSaveRec);
             add_who(e->charId, rec);
             recs.push_back(std::move(r));
@@ -1350,7 +1350,7 @@ void savedata_finished(uint8_t* rdram, uint32_t p) {
             move_saverec(r.rec.data(), r.charId, static_cast<uint8_t>(e->charId));
         }
         const uint32_t slot = static_cast<uint32_t>(e->charId - kFirstNew);
-        std::memcpy(const_cast<uint8_t*>(rdram) + ((block + kSaveRec * slot) & 0x07FFFFFFu), r.rec.data(), kSaveRec);
+        std::memcpy(const_cast<uint8_t*>(rdram) + psp_off((block + kSaveRec * slot)), r.rec.data(), kSaveRec);
         g_saverec_state[slot] = REC_OWN;
         add_who(e->charId, r.rec.data());
     }
@@ -1395,13 +1395,13 @@ void oppinfo_name_hook(uint8_t* rdram, recomp_context* ctx) {
     if (kind == 1 && (id & ~0xFFu) == OPPINFO_MARK && g_orig_textlit) {
         if (const Entry* e = extra_of(id & 0xFFu)) {
             uint32_t pool;
-            std::memcpy(&pool, rdram + (static_cast<uint32_t>(ctx->r[4]) & 0x07FFFFFFu), 4);
+            std::memcpy(&pool, rdram + psp_off(static_cast<uint32_t>(ctx->r[4])), 4);
             if (pool == 0) { ctx->r[2] = 0; return; }
-            uint8_t* buf = rdram + (DISSIDIA_OPPINFO_STR & 0x07FFFFFFu);
+            uint8_t* buf = rdram + psp_off(DISSIDIA_OPPINFO_STR);
             std::memset(buf, 0, 2 * 32);
             for (size_t i = 0; i < e->label.size() && i < 30; i++) { buf[2 * i] = static_cast<uint8_t>(e->label[i]); }
             uint32_t tp;
-            std::memcpy(&tp, rdram + (0x089D6998u & 0x07FFFFFFu), 4);
+            std::memcpy(&tp, rdram + psp_off(0x089D6998u), 4);
             ctx->r[4] = static_cast<int32_t>(tp); ctx->r[5] = 0; ctx->r[6] = static_cast<int32_t>(DISSIDIA_OPPINFO_STR); ctx->r[7] = -1;
             ctx->r[8] = ctx->r[9] = ctx->r[10] = ctx->r[11] = 0;
             g_orig_textlit(rdram, ctx);
@@ -1426,7 +1426,7 @@ void wc_log(const char* what, recomp_context* ctx, uint8_t* rdram) {
     uint32_t d = (uint32_t)ctx->r[4], a1 = (uint32_t)ctx->r[5], n = (uint32_t)ctx->r[6];
     if (g_wc_addr >= d && g_wc_addr < d + n) {
         uint32_t w = 0;
-        if (psp_guest_ok(a1)) std::memcpy(&w, rdram + (a1 & 0x07FFFFFFu), 4);
+        if (psp_guest_ok(a1)) std::memcpy(&w, rdram + psp_off(a1), 4);
         std::fprintf(stderr, "[ROSTER] WC %s dst=%08X src/val=%08X n=%u src[0]=%08X\n", what, d, a1, n, w);
         psp_dump_func_ring("WC");
     }
@@ -1448,7 +1448,7 @@ void list_build_hook(uint8_t* rdram, recomp_context* ctx) {
     uint32_t n = static_cast<uint32_t>(ctx->r[2]);
     std::vector<std::array<uint8_t, 8>> v;
     for (uint32_t i = 0; i < n; i++) {
-        std::array<uint8_t, 8> e; std::memcpy(e.data(), rdram + ((list + 8u * i) & 0x07FFFFFFu), 8); v.push_back(e);
+        std::array<uint8_t, 8> e; std::memcpy(e.data(), rdram + psp_off((list + 8u * i)), 8); v.push_back(e);
     }
     auto id_of = [](const std::array<uint8_t, 8>& e) { uint32_t id; std::memcpy(&id, e.data(), 4); return id; };
     if (std::getenv("PSPRECOMP_ROSTER_LISTLOG")) {   // debug: what the game's own builder returned
@@ -1477,7 +1477,7 @@ void list_build_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     const uint32_t cap = static_cast<uint32_t>(kListCap - 1);
     const uint32_t w = v.size() < cap ? static_cast<uint32_t>(v.size()) : cap;
-    for (uint32_t i = 0; i < w; i++) gw_memcpy(rdram, rdram + ((list + 8u * i) & 0x07FFFFFFu), v[i].data(), 8);
+    for (uint32_t i = 0; i < w; i++) gw_memcpy(rdram, rdram + psp_off((list + 8u * i)), v[i].data(), 8);
     if (v.size() > cap)
         std::fprintf(stderr, "[ROSTER] selectable list: %zu entries, %u in the caller's buffer, the rest kept for the 40-cell grid\n", v.size(), w);
     g_list_buf = list; g_list_full = v; g_list_written = w;
@@ -1523,11 +1523,11 @@ bool g40_log = false;
 int g_page = 0, g_pages = 1, g_layout_mode = 0;      // the page shown, pages in all, mode of the last layout
 bool g_page_internal = false;                        // layout40 called by the page switch (keeps g_page)
 
-inline uint32_t gw32(uint8_t* r, uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & 0x07FFFFFFu), 4); return v; }
-inline int16_t gr16(uint8_t* r, uint32_t a) { int16_t v; std::memcpy(&v, r + (a & 0x07FFFFFFu), 2); return v; }
-inline void gs16(uint8_t* r, uint32_t a, int16_t v) { std::memcpy(r + (a & 0x07FFFFFFu), &v, 2); }
-inline void gs32(uint8_t* r, uint32_t a, uint32_t v) { std::memcpy(r + (a & 0x07FFFFFFu), &v, 4); }
-inline void gsf(uint8_t* r, uint32_t a, float v) { std::memcpy(r + (a & 0x07FFFFFFu), &v, 4); }
+inline uint32_t gw32(uint8_t* r, uint32_t a) { uint32_t v; std::memcpy(&v, r + psp_off(a), 4); return v; }
+inline int16_t gr16(uint8_t* r, uint32_t a) { int16_t v; std::memcpy(&v, r + psp_off(a), 2); return v; }
+inline void gs16(uint8_t* r, uint32_t a, int16_t v) { std::memcpy(r + psp_off(a), &v, 2); }
+inline void gs32(uint8_t* r, uint32_t a, uint32_t v) { std::memcpy(r + psp_off(a), &v, 4); }
+inline void gsf(uint8_t* r, uint32_t a, float v) { std::memcpy(r + psp_off(a), &v, 4); }
 uint32_t gcall(FuncPtr f, uint8_t* rdram, recomp_context* ctx, uint32_t a0, uint32_t a1 = 0, uint32_t a2 = 0, uint32_t a3 = 0) {
     const recomp_context save = *ctx;
     ctx->r[4] = static_cast<int32_t>(a0); ctx->r[5] = static_cast<int32_t>(a1);
@@ -1587,8 +1587,8 @@ bool host_slot(uint8_t* rdram, recomp_context* ctx, uint32_t obj, int j) {
     const uint32_t sh = gcall(g_sheet_new, rdram, ctx, heap, 0, 0);
     if (!sh) return false;
     gcall(g_sheet_def, rdram, ctx, sh, def);
-    gw_b(rdram, (sh + 0x17) & 0x07FFFFFFu) = 0;
-    gw_b(rdram, (sh + 0x14) & 0x07FFFFFFu) |= 1;
+    gw_b(rdram, psp_off((sh + 0x17))) = 0;
+    gw_b(rdram, psp_off((sh + 0x14))) |= 1;
     // The heap's sheet list (head +0x24, tail +0x28; sheet +0x24 next, +0x28 prev) is drawn in order and the pool
     // put the new sheet at its head, under the screen's background: move it behind the last tile sheet.
     {
@@ -1605,10 +1605,10 @@ bool host_slot(uint8_t* rdram, recomp_context* ctx, uint32_t obj, int j) {
     if (!nd) { gcall(g_sheet_free, rdram, ctx, sh); return false; }
     const uint32_t ref = H_of(rdram, obj, 20);
     if (ref) {   // depth, position, scale and colour like the game's tile nodes (+0x20 flags, +0x24 owner sheet and the links stay)
-        gw_memcpy(rdram, rdram + (nd & 0x07FFFFFFu), rdram + (ref & 0x07FFFFFFu), 4);
-        gw_memcpy(rdram, rdram + ((nd + 0x10) & 0x07FFFFFFu), rdram + ((ref + 0x10) & 0x07FFFFFFu), 0x10);
-        gw_memcpy(rdram, rdram + ((nd + 0x28) & 0x07FFFFFFu), rdram + ((ref + 0x28) & 0x07FFFFFFu), 4);
-        gw_memcpy(rdram, rdram + ((nd + 0x44) & 0x07FFFFFFu), rdram + ((ref + 0x44) & 0x07FFFFFFu), 4);
+        gw_memcpy(rdram, rdram + psp_off(nd), rdram + psp_off(ref), 4);
+        gw_memcpy(rdram, rdram + psp_off((nd + 0x10)), rdram + psp_off((ref + 0x10)), 0x10);
+        gw_memcpy(rdram, rdram + psp_off((nd + 0x28)), rdram + psp_off((ref + 0x28)), 4);
+        gw_memcpy(rdram, rdram + psp_off((nd + 0x44)), rdram + psp_off((ref + 0x44)), 4);
     }
     gcall(g_node_hide, rdram, ctx, nd);
     g40.sheet[j] = sh; g40.node[j] = nd;
@@ -1652,7 +1652,7 @@ bool layout40(uint8_t* rdram, recomp_context* ctx, uint32_t obj, int mode) {
     else if (mode == 0) { if (!flag10) { ent[k++] = -2; if (gw32(rdram, obj + 0xC) == 1) ent[k++] = -3; } }
     else if (mode == 2) ent[k++] = 0x20;
     else if (mode == 5) {
-        if (gw32(rdram, obj + 4) != 0xC && rdram[(gw32(rdram, obj + 0x24) + 0xC8) & 0x07FFFFFFu] == 0) { ent[k++] = -2; ent[k++] = -3; }
+        if (gw32(rdram, obj + 4) != 0xC && rdram[psp_off((gw32(rdram, obj + 0x24) + 0xC8))] == 0) { ent[k++] = -2; ent[k++] = -3; }
     }
     {   // Pages: page 0 = every retail character the save lists + as many extras as fit; further pages = the other extras only.
         const int nspec0 = k - nchars;
@@ -1842,8 +1842,8 @@ void grid_init_hook(uint8_t* rdram, recomp_context* ctx) {
         if (!g_list_block) g_list_block = psp_kmem_bump_alloc_named(0x400, "ROSTER_GRID_LIST");
         if (g_list_block) {
             const uint32_t total = g_list_full.size() < static_cast<size_t>(kMaxChars) ? static_cast<uint32_t>(g_list_full.size()) : kMaxChars;
-            gw_memcpy(rdram, rdram + (g_list_block & 0x07FFFFFFu), rdram + (list & 0x07FFFFFFu), 8u * n);   // the caller may have edited these
-            for (uint32_t i = n; i < total; i++) gw_memcpy(rdram, rdram + ((g_list_block + 8u * i) & 0x07FFFFFFu), g_list_full[i].data(), 8);
+            gw_memcpy(rdram, rdram + psp_off(g_list_block), rdram + psp_off(list), 8u * n);   // the caller may have edited these
+            for (uint32_t i = n; i < total; i++) gw_memcpy(rdram, rdram + psp_off((g_list_block + 8u * i)), g_list_full[i].data(), 8);
             ctx->r[8] = static_cast<int32_t>(g_list_block);
             ctx->r[9] = static_cast<int32_t>(total);
             if (g40_log) std::fprintf(stderr, "[ROSTER] grid40: grid init gets %u list entries (buffer holds %u)\n", total, n);
@@ -1990,8 +1990,8 @@ bool roster_extra(int c) {
 }
 uint32_t cust_entity(int c, int kind) { return kCustExtra0 + 3u * static_cast<uint32_t>(c - kFirstNew) + static_cast<uint32_t>(kind); }
 int cust_kind(uint32_t base) { return base == kCustStrip ? 0 : base == kCustPlate ? 1 : base == kCustTile ? 2 : -1; }
-uint32_t cust_rd32(const uint8_t* rdram, uint32_t a) { uint32_t v; std::memcpy(&v, rdram + (a & 0x07FFFFFFu), 4); return v; }
-uint16_t cust_rd16(const uint8_t* rdram, uint32_t a) { uint16_t v; std::memcpy(&v, rdram + (a & 0x07FFFFFFu), 2); return v; }
+uint32_t cust_rd32(const uint8_t* rdram, uint32_t a) { uint32_t v; std::memcpy(&v, rdram + psp_off(a), 4); return v; }
+uint16_t cust_rd16(const uint8_t* rdram, uint32_t a) { uint16_t v; std::memcpy(&v, rdram + psp_off(a), 2); return v; }
 int g_cust_char = -1;      // charId the running customize binder shows (-1: none running)
 unsigned g_cust_kinds = 0; // bit k: that binder binds pictures of kind k
 FuncPtr g_orig_cust[3] = {nullptr, nullptr, nullptr};
@@ -2061,13 +2061,13 @@ constexpr uint32_t kHudParty = 0x08B4A1ACu, kHudTable = 0x08B4A7A0u, kWmExtra0 =
 FuncPtr g_orig_hud_b = nullptr, g_orig_hud_m = nullptr, g_orig_hud_cpy = nullptr, g_hud_get_a = nullptr, g_hud_get_b = nullptr, g_hud_get_c = nullptr;
 bool g_hud_in = false;
 uint16_t g_hud_assign[36] = {};   // index -> entity (0 = leave)
-uint32_t rd32g(const uint8_t* r, uint32_t a) { uint32_t v; std::memcpy(&v, r + (a & 0x07FFFFFFu), 4); return v; }
+uint32_t rd32g(const uint8_t* r, uint32_t a) { uint32_t v; std::memcpy(&v, r + psp_off(a), 4); return v; }
 void hud_memcpy_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
     g_orig_hud_cpy(rdram, ctx);
     if (g_hud_in && src == kHudTable && n == 0x46u)
         for (int i = 33; i < 36; i++)
-            if (g_hud_assign[i] && psp_guest_ok(dst + 2u * static_cast<uint32_t>(i) + 2u)) gw_memcpy(rdram, rdram + ((dst + 2u * static_cast<uint32_t>(i)) & 0x07FFFFFFu), &g_hud_assign[i], 2);
+            if (g_hud_assign[i] && psp_guest_ok(dst + 2u * static_cast<uint32_t>(i) + 2u)) gw_memcpy(rdram, rdram + psp_off((dst + 2u * static_cast<uint32_t>(i))), &g_hud_assign[i], 2);
 }
 void hud_party_wrap(uint8_t* rdram, recomp_context* ctx) {
     if (g_cur_ovl != MOD_BATTLE) { if (g_orig_hud_m) g_orig_hud_m(rdram, ctx); return; }
@@ -2083,8 +2083,8 @@ void hud_party_wrap(uint8_t* rdram, recomp_context* ctx) {
     std::memset(g_hud_assign, 0, sizeof g_hud_assign);
     auto ent = [](int c) { return static_cast<uint16_t>(kWmExtra0 + static_cast<uint32_t>(c - kFirstNew)); };
     int lead = -1, list[4] = {-1, -1, -1, -1};
-    if (lead_at) lead = rdram[lead_at & 0x07FFFFFFu];
-    for (int i = 0; i < 4 && list_at; i++) { uint16_t v; std::memcpy(&v, rdram + ((list_at + 2u * static_cast<uint32_t>(i)) & 0x07FFFFFFu), 2); list[i] = v; }
+    if (lead_at) lead = rdram[psp_off(lead_at)];
+    for (int i = 0; i < 4 && list_at; i++) { uint16_t v; std::memcpy(&v, rdram + psp_off((list_at + 2u * static_cast<uint32_t>(i))), 2); list[i] = v; }
     if (lead >= kFirstNew && lead <= 35 && roster_extra(lead)) g_hud_assign[lead] = ent(lead);
     for (int i = 0; i < 4; i++) if (list[i] >= kFirstNew && list[i] <= 34 && roster_extra(list[i])) g_hud_assign[list[i]] = ent(list[i]);
     struct Swap { uint32_t at; uint16_t old; }; Swap sw[4]; int ns = 0;
@@ -2097,14 +2097,14 @@ void hud_party_wrap(uint8_t* rdram, recomp_context* ctx) {
         g_hud_assign[f] = ent(list[i]);
         const uint32_t at = list_at + 2u * static_cast<uint32_t>(i);
         sw[ns++] = {at, static_cast<uint16_t>(list[i])};
-        const uint16_t nv = static_cast<uint16_t>(f); gw_memcpy(rdram, rdram + (at & 0x07FFFFFFu), &nv, 2);
+        const uint16_t nv = static_cast<uint16_t>(f); gw_memcpy(rdram, rdram + psp_off(at), &nv, 2);
     }
     static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
     if (dbg) { static int logged = 0; if (logged++ < 6) std::fprintf(stderr, "[ROSTER] story map bar: lead %d list %d %d %d %d (%d swaps)\n", lead, list[0], list[1], list[2], list[3], ns); }
     g_hud_in = true;
     g_orig_hud_b(rdram, ctx);
     g_hud_in = false;
-    for (int i = 0; i < ns; i++) gw_memcpy(rdram, rdram + (sw[i].at & 0x07FFFFFFu), &sw[i].old, 2);
+    for (int i = 0; i < ns; i++) gw_memcpy(rdram, rdram + psp_off(sw[i].at), &sw[i].old, 2);
 }
 void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
     { static bool once = false; if (!once) { once = true; if (std::getenv("PSPRECOMP_ROSTER_STORYLOG")) ::psp_func_trace_enable(); } }
@@ -2114,7 +2114,7 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
     if (storylog && (storyall || (ent >= 0x7400u && ent < 0x20000u))) {
         if (static_cast<uint32_t>(ctx->r[31]) == 0x08B2C564u && psp_guest_ok(static_cast<uint32_t>(ctx->r[30]) + 0x48u)) {
             std::fprintf(stderr, "[ROSTER] story party record %08X:", (uint32_t)ctx->r[30]);
-            for (int k = 0; k < 0x48; k += 4) { uint32_t w; std::memcpy(&w, rdram + ((static_cast<uint32_t>(ctx->r[30]) + k) & 0x07FFFFFFu), 4); std::fprintf(stderr, " %08X", w); }
+            for (int k = 0; k < 0x48; k += 4) { uint32_t w; std::memcpy(&w, rdram + psp_off((static_cast<uint32_t>(ctx->r[30]) + k)), 4); std::fprintf(stderr, " %08X", w); }
             std::fprintf(stderr, "\n");
         }
         std::fprintf(stderr, "[ROSTER] story bind entity 0x%04X sheet=%08X grp=%u caller=%d ra=%08X r16=%d r17=%08X r19=%d r20=%d ring: %08X %08X %08X\n", ent, (uint32_t)ctx->r[5], (uint32_t)ctx->r[6], g_caller,
@@ -2185,7 +2185,7 @@ template <int N> void trace_fn(uint8_t* rdram, recomp_context* ctx) {
     // PSPRECOMP_ROSTER_TRACE_GATE=1: only log while the guest byte at 0x08701F00 is non-zero
     // (set it live with the debug socket: `W 0x08701F00 01`), so one screen can be traced out of a long run.
     static const bool gated = std::getenv("PSPRECOMP_ROSTER_TRACE_GATE") != nullptr;
-    const bool quiet = gated && rdram[DISSIDIA_GATE & 0x07FFFFFFu] == 0;
+    const bool quiet = gated && rdram[psp_off(DISSIDIA_GATE)] == 0;
     FuncPtr fq = (g_cur_ovl == MOD_BATTLE && g_trace_batt[N]) ? g_trace_batt[N] : g_trace_menu[N] ? g_trace_menu[N] : g_trace_batt[N];
     if (quiet) { fq(rdram, ctx); return; }
     std::fprintf(stderr, "[RTRACE] %08X ovl=%d a0=%08X a1=%08X a2=%08X a3=%08X t0=%08X t1=%08X ra=%08X\n", g_trace_addr[N], g_cur_ovl,
@@ -2194,10 +2194,10 @@ template <int N> void trace_fn(uint8_t* rdram, recomp_context* ctx) {
         uint32_t p = (uint32_t)ctx->r[reg];
         if (!psp_guest_ok(p)) continue;
         std::fprintf(stderr, "[RTRACE]   r%d:", reg);
-        for (int k = 0; k < trace_words(); k++) { uint32_t w; std::memcpy(&w, rdram + (p & 0x07FFFFFFu) + 4 * k, 4); std::fprintf(stderr, " %08X", w); }
+        for (int k = 0; k < trace_words(); k++) { uint32_t w; std::memcpy(&w, rdram + psp_off(p) + 4 * k, 4); std::fprintf(stderr, " %08X", w); }
         std::fprintf(stderr, "\n");
         char txt[65]; int n = 0;
-        for (; n < 64; n++) { char c = static_cast<char>(rdram[(p & 0x07FFFFFFu) + n]); if (c < 32 || c > 126) break; txt[n] = c; }
+        for (; n < 64; n++) { char c = static_cast<char>(rdram[psp_off(p) + n]); if (c < 32 || c > 126) break; txt[n] = c; }
         txt[n] = 0;
         if (n >= 4) std::fprintf(stderr, "[RTRACE]   r%d text: %s\n", reg, txt);
     }
@@ -2214,11 +2214,11 @@ template <int N> void trace_fn(uint8_t* rdram, recomp_context* ctx) {
     if (post) {
         std::fprintf(stderr, "[RTRACE]   ret %08X v0=%08X v1=%08X\n", g_trace_addr[N], (uint32_t)ctx->r[2], (uint32_t)ctx->r[3]);
         uint32_t first = 0;      // an out parameter usually starts with a pointer to the record: dump that too
-        if (psp_guest_ok(a0)) std::memcpy(&first, rdram + (a0 & 0x07FFFFFFu), 4);
+        if (psp_guest_ok(a0)) std::memcpy(&first, rdram + psp_off(a0), 4);
         for (uint32_t p : {a0, static_cast<uint32_t>(ctx->r[2]), first}) {
             if (!psp_guest_ok(p)) continue;
             std::fprintf(stderr, "[RTRACE]   post @%08X:", p);
-            for (int k = 0; k < trace_words(); k++) { uint32_t w; std::memcpy(&w, rdram + (p & 0x07FFFFFFu) + 4 * k, 4); std::fprintf(stderr, " %08X", w); }
+            for (int k = 0; k < trace_words(); k++) { uint32_t w; std::memcpy(&w, rdram + psp_off(p) + 4 * k, 4); std::fprintf(stderr, " %08X", w); }
             std::fprintf(stderr, "\n");
         }
     }
@@ -2269,7 +2269,7 @@ float dash_factor(int charId) {
 void dash_move_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t out = static_cast<uint32_t>(ctx->r[4]), actor = static_cast<uint32_t>(ctx->r[6]);
     uint32_t ovl;
-    std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u) {                                    // not the battle overlay: its own code at this address, if any
         if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(DASH_MOVE) : nullptr) f(rdram, ctx);
         return;
@@ -2277,14 +2277,14 @@ void dash_move_hook(uint8_t* rdram, recomp_context* ctx) {
     g_dash_batt(rdram, ctx);
     if (!psp_guest_ok(actor, 0x300u) || !psp_guest_ok(out, 16u)) return;
     uint32_t info;
-    std::memcpy(&info, rdram + ((actor + ACTOR_INFO) & 0x07FFFFFFu), 4);
+    std::memcpy(&info, rdram + psp_off((actor + ACTOR_INFO)), 4);
     if (!psp_guest_ok(info, 8u)) return;
-    const float f = dash_factor(static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]));
+    const float f = dash_factor(static_cast<int8_t>(rdram[psp_off((info + 6u))]));
     if (f == 1.0f) return;
     float v[3];
-    std::memcpy(v, rdram + (out & 0x07FFFFFFu), sizeof v);   // x, y, z (w untouched)
+    std::memcpy(v, rdram + psp_off(out), sizeof v);   // x, y, z (w untouched)
     for (float& c : v) c *= f;
-    gw_memcpy(rdram, rdram + (out & 0x07FFFFFFu), v, sizeof v);
+    gw_memcpy(rdram, rdram + psp_off(out), v, sizeof v);
 }
 void dash_install() {
     bool any = false;
@@ -2333,9 +2333,9 @@ struct WarpRun { uint32_t actor = 0; float done = -1.0f, last_t = 0.0f, s[3] = {
                  float s_data[16] = {}, s_last[16] = {}, w_data[16] = {}, w_last[16] = {}; };
 WarpRun g_warp_runs[8];
 int g_warp_next = 0;
-template <class T> T guest_rd(const uint8_t* rdram, uint32_t a) { T v; std::memcpy(&v, rdram + (a & 0x07FFFFFFu), sizeof v); return v; }
+template <class T> T guest_rd(const uint8_t* rdram, uint32_t a) { T v; std::memcpy(&v, rdram + psp_off(a), sizeof v); return v; }
 bool guest_vec3(const uint8_t* rdram, uint32_t a, float* v) {
-    std::memcpy(v, rdram + (a & 0x07FFFFFFu), 3 * sizeof(float));
+    std::memcpy(v, rdram + psp_off(a), 3 * sizeof(float));
     return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
 }
 const Entry* warp_entry(int charId) {
@@ -2427,7 +2427,7 @@ bool warpabove_step(uint8_t* rdram, const Entry* e, uint32_t actor, int motion, 
     const float left = std::max(1.0f, std::ceil((w->to - t) / dt - 1e-3f));
     float o[3];
     for (int i = 0; i < 3; i++) o[i] = (E[i] - p[i]) / left;
-    gw_memcpy(rdram, rdram + (out & 0x07FFFFFFu), o, sizeof o);   // w (yaw step) untouched
+    gw_memcpy(rdram, rdram + psp_off(out), o, sizeof o);   // w (yaw step) untouched
     if (g_warp_log && left <= 1.0f)
         std::fprintf(stderr, "[WARP] actor %08X motion %d warpabove: target (%.2f %.2f %.2f) -> end (%.2f %.2f %.2f)\n", actor, motion, T[0], T[1], T[2], E[0], E[1], E[2]);
     return true;
@@ -2466,7 +2466,7 @@ void vtrack_step(uint8_t* rdram, uint32_t actor, uint32_t out, int charId) {
     const float d = std::min(std::max(ease * goal - r->applied, -lim), lim);
     oy += d;
     r->applied += d;
-    gw_memcpy(rdram, rdram + ((out + 4u) & 0x07FFFFFFu), &oy, sizeof oy);
+    gw_memcpy(rdram, rdram + psp_off((out + 4u)), &oy, sizeof oy);
     if (g_warp_log && !r->logged) {
         std::fprintf(stderr, "[VTRACK] actor %08X motion %d t %.0f: height %.2f, target %.2f -> goal %+.2f m\n", actor, motion, t, p[1], T[1], goal);
         r->logged = true;
@@ -2478,8 +2478,8 @@ void warp_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!guest_ok(actor, 0x400u) || !guest_ok(out, 16u)) return;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
     if (!guest_ok(info, 8u)) return;
-    vtrack_step(rdram, actor, out, static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]));
-    const Entry* e = warp_entry(static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]));
+    vtrack_step(rdram, actor, out, static_cast<int8_t>(rdram[psp_off((info + 6u))]));
+    const Entry* e = warp_entry(static_cast<int8_t>(rdram[psp_off((info + 6u))]));
     if (!e) return;
     const uint32_t row = guest_rd<uint32_t>(rdram, actor + ACT_SCRIPT_ROW);
     const int16_t script = guest_rd<int16_t>(rdram, actor + ACT_SCRIPT);
@@ -2496,7 +2496,7 @@ void warp_step_hook(uint8_t* rdram, recomp_context* ctx) {
     r.motion = motion;
     if (t < sp->from) return;                                  // FROM: the motion's own steps until then (e.g. a hop back first)
     float o[4];
-    std::memcpy(o, rdram + (out & 0x07FFFFFFu), sizeof o);
+    std::memcpy(o, rdram + psp_off(out), sizeof o);
     const float m = sp->flat ? std::sqrt(o[0] * o[0] + o[2] * o[2]) : std::sqrt(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
     if (!(m > 1e-6f) || r.done >= sp->travel) return;
     float p[3], T[3];
@@ -2522,7 +2522,7 @@ void warp_step_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     std::memcpy(r.e, E, sizeof E); r.have_e = true;
     for (int i = 0; i < 3; i++) if (!(sp->flat && i == 1)) o[i] = (E[i] - p[i]) * frac;   // flat: o[1] stays the step's own
-    gw_memcpy(rdram, rdram + (out & 0x07FFFFFFu), o, 3 * sizeof(float));   // w (yaw step) untouched
+    gw_memcpy(rdram, rdram + psp_off(out), o, 3 * sizeof(float));   // w (yaw step) untouched
     if (g_warp_log && (start || frac >= 1.0f))
         std::fprintf(stderr, "[WARP] actor %08X motion %d %s: pos (%.2f %.2f %.2f) target (%.2f %.2f %.2f) dist %.2f -> end (%.2f %.2f %.2f)%s\n",
                      actor, motion, start ? "start" : "arrive", p[0], p[1], p[2], T[0], T[1], T[2], d, E[0], E[1], E[2],
@@ -2587,12 +2587,12 @@ uint32_t warp_bone_pose(uint8_t* rdram, uint32_t gm, int bone, bool wrote, const
     const uint32_t at = bone >= 0 ? ex_bone_mat(rdram, gm, bone) : 0u;
     if (!at) return 0u;
     float cur[16];
-    std::memcpy(cur, rdram + (at & 0x07FFFFFFu), sizeof cur);
+    std::memcpy(cur, rdram + psp_off(at), sizeof cur);
     if (!(wrote && std::memcmp(cur, last, sizeof cur) == 0)) std::memcpy(data, cur, sizeof cur);
     return at;
 }
 void warp_bone_put(uint8_t* rdram, uint32_t at, const float* M, float* last, bool& wrote) {
-    gw_memcpy(rdram, rdram + (at & 0x07FFFFFFu), M, 64);
+    gw_memcpy(rdram, rdram + psp_off(at), M, 64);
     std::memcpy(last, M, 64);
     wrote = true;
 }
@@ -2600,7 +2600,7 @@ void warp_bone_post(uint8_t* rdram, uint32_t actor) {
     if (!guest_ok(actor, 0x400u)) return;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
     if (!guest_ok(info, 8u)) return;
-    const Entry* e = warp_entry(static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]));
+    const Entry* e = warp_entry(static_cast<int8_t>(rdram[psp_off((info + 6u))]));
     if (!e || (e->warp_sword < 0 && e->warp_wisp < 0)) return;
     const uint32_t ctrl = guest_rd<uint32_t>(rdram, actor + ACT_MODEL);
     if (!guest_ok(ctrl, 0x110u)) return;
@@ -2617,7 +2617,7 @@ void warp_bone_post(uint8_t* rdram, uint32_t actor) {
             const float* data[2] = {r.s_data, r.w_data};
             for (int k = 0; k < 2; k++) {
                 const uint32_t at = wrote[k] && bones[k] >= 0 ? ex_bone_mat(rdram, gm, bones[k]) : 0u;
-                if (at && std::memcmp(rdram + (at & 0x07FFFFFFu), last[k], 64) == 0) gw_memcpy(rdram, rdram + (at & 0x07FFFFFFu), data[k], 64);
+                if (at && std::memcmp(rdram + psp_off(at), last[k], 64) == 0) gw_memcpy(rdram, rdram + psp_off(at), data[k], 64);
             }
             r.s_wrote = r.w_wrote = false; r.fly_t = -1.0f; r.fx_motion = -1;
         }
@@ -2626,7 +2626,7 @@ void warp_bone_post(uint8_t* rdram, uint32_t actor) {
     WarpRun& r = warp_run(actor);
     if (r.fx_motion != fxm) { r.fly_t = -1.0f; r.fx_motion = fxm; }   // another warp motion: the sword is thrown anew
     float W[16], Wi[16];
-    std::memcpy(W, rdram + ((actor + ACT_WORLD) & 0x07FFFFFFu), sizeof W);
+    std::memcpy(W, rdram + psp_off((actor + ACT_WORLD)), sizeof W);
     if (!mat_inv_affine(W, Wi)) return;
     // ---- the thrown sword
     if (const uint32_t at = warp_bone_pose(rdram, gm, e->warp_sword, r.s_wrote, r.s_last, r.s_data)) {
@@ -2778,7 +2778,7 @@ int land_action_for(const uint8_t* rdram, uint32_t actor) {
     if (!guest_ok(actor, 0x400u)) return -1;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
     if (!guest_ok(info, 8u)) return -1;
-    const int charId = static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]);
+    const int charId = static_cast<int8_t>(rdram[psp_off((info + 6u))]);
     for (const Entry& e : g_entries) {
         if (e.charId != charId || e.nland == 0) continue;
         const uint32_t row = guest_rd<uint32_t>(rdram, actor + ACT_SCRIPT_ROW);
@@ -2809,7 +2809,7 @@ bool warpdash_link(uint8_t* rdram, recomp_context* ctx);   // warp dash section:
 void plya_select_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_force_rec != 0u && static_cast<uint32_t>(ctx->r[5]) == g_force_actor) {
         const uint32_t holder = guest_rd<uint32_t>(rdram, PLYA_HOLDER);
-        if (guest_ok(holder, 4u)) gw_memcpy(rdram, rdram + (holder & 0x07FFFFFFu), &g_force_table, 4);
+        if (guest_ok(holder, 4u)) gw_memcpy(rdram, rdram + psp_off(holder), &g_force_table, 4);
         ctx->r[2] = static_cast<int32_t>(g_force_rec);
         return;
     }
@@ -2822,7 +2822,7 @@ void land_hook(uint8_t* rdram, recomp_context* ctx) {
     g_touchdown(rdram, ctx);
     if (act < 0 || !g_start_action || !g_plya_select) return;
     uint32_t ovl;
-    std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u) return;                              // battle overlay not resident
     uint32_t table = 0;
     const uint32_t rec = plya_record(rdram, actor, act, &table);
@@ -2830,7 +2830,7 @@ void land_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_land_log) std::fprintf(stderr, "[LAND] actor %08X touched down: action %d NOT started (no such plya record)\n", actor, act);
         return;
     }
-    const uint8_t gate = rdram[(actor + ACT_GATE) & 0x07FFFFFFu];
+    const uint8_t gate = rdram[psp_off((actor + ACT_GATE))];
     const recomp_context after = *ctx;                  // what the handler hands back to its caller
     ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = LAND_KIND; ctx->r[6] = 0;
     g_force_actor = actor; g_force_rec = rec; g_force_table = table;
@@ -2898,7 +2898,7 @@ const Entry* chain_entry(const uint8_t* rdram, uint32_t actor) {
     if (!guest_ok(actor, 0x1070u)) return nullptr;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
     if (!guest_ok(info, 8u)) return nullptr;
-    const int cid = static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]);
+    const int cid = static_cast<int8_t>(rdram[psp_off((info + 6u))]);
     for (const Entry& e : g_entries) if (e.charId == cid && e.chain_act[0] >= 0) return &e;
     return nullptr;
 }
@@ -2909,7 +2909,7 @@ uint32_t chain_running(const uint8_t* rdram, uint32_t actor) {
 bool chain_say() { return g_chain_log || g_chain_logs < kChainFirstLogs; }
 void chain_add_hook(uint8_t* rdram, recomp_context* ctx) {
     uint32_t ovl;
-    std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u) {                                    // not the battle overlay: its own code at this address, if any
         if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(CHAIN_ADD) : nullptr) f(rdram, ctx);
         return;
@@ -2943,14 +2943,14 @@ void chain_tick(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
     const ChainPend q = *p;
     *p = ChainPend{};
     uint32_t ovl;
-    std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u || !g_start_action || !g_plya_select || !guest_ok(actor, 0x1070u)) return;
     const uint32_t now = chain_running(rdram, actor);
     if (now != q.cur) {
         if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[CHAIN] actor %08X: action %d dropped, running record %08X -> %08X since the window\n", actor, q.act, q.cur, now); }
         return;
     }
-    const uint8_t gate = rdram[(actor + ACT_GATE) & 0x07FFFFFFu];
+    const uint8_t gate = rdram[psp_off((actor + ACT_GATE))];
     const recomp_context after = *ctx;                  // what the bone pass hands back to its caller
     ctx->r[4] = static_cast<int32_t>(actor); ctx->r[5] = LAND_KIND; ctx->r[6] = 0;
     g_force_actor = actor; g_force_rec = q.rec; g_force_table = q.table;
@@ -2988,7 +2988,7 @@ const Entry* hit_entry(const uint8_t* rdram, uint32_t actor) {
     if (!guest_ok(actor, 0x1070u)) return nullptr;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
     if (!guest_ok(info, 8u)) return nullptr;
-    const int cid = static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]);
+    const int cid = static_cast<int8_t>(rdram[psp_off((info + 6u))]);
     for (const Entry& e : g_entries) if (e.charId == cid && e.hit_magi >= 0) return &e;
     return nullptr;
 }
@@ -3008,7 +3008,7 @@ int magi_pick(const uint8_t* rdram, uint32_t owner, int id) {
     if (!guest_ok(owner, 0x1070u)) return id;
     const uint32_t info = guest_rd<uint32_t>(rdram, owner + ACTOR_INFO);
     if (!guest_ok(info, 8u)) return id;
-    const int cid = static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]);
+    const int cid = static_cast<int8_t>(rdram[psp_off((info + 6u))]);
     const PickSet* e = nullptr;
     for (const Entry& x : g_entries)
         if (x.charId == cid) for (int i = 0; i < x.npick && !e; i++) if (x.picks[i].base == id) e = &x.picks[i];
@@ -3046,7 +3046,7 @@ int extra_char(const uint8_t* rdram, uint32_t actor) {
     if (!guest_ok(actor, 0x1070u)) return -1;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
     if (!guest_ok(info, 8u)) return -1;
-    const int cid = static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]);
+    const int cid = static_cast<int8_t>(rdram[psp_off((info + 6u))]);
     for (const Entry& e : g_entries) if (e.charId == cid) return cid;
     return -1;
 }
@@ -3097,7 +3097,7 @@ void magi_watch_tick(const uint8_t* rdram, uint32_t actor) {
 }
 void hit_spawn_hook(uint8_t* rdram, recomp_context* ctx) {
     uint32_t ovl;
-    std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u) {                                    // not the battle overlay: its own code at this address, if any
         if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(MAGI_SPAWN) : nullptr) f(rdram, ctx);
         return;
@@ -3193,7 +3193,7 @@ const Entry* charge_entry(const uint8_t* rdram, uint32_t actor) {
     if (!guest_ok(actor, 0x1070u)) return nullptr;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
     if (!guest_ok(info, 8u)) return nullptr;
-    const int cid = static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]);
+    const int cid = static_cast<int8_t>(rdram[psp_off((info + 6u))]);
     for (const Entry& e : g_entries) if (e.charId == cid && e.ncharge > 0) return &e;
     return nullptr;
 }
@@ -3202,7 +3202,7 @@ void charge_tick(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
     const Entry* en = charge_entry(rdram, actor);
     if (!en) return;
     uint32_t ovl;
-    std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u) return;
     ChargeRun* r = nullptr;
     for (ChargeRun& x : g_charge) if (x.actor == actor) { r = &x; break; }
@@ -3364,7 +3364,7 @@ constexpr uint32_t PLAY_FX = 0x088A9DE8u;               // EBOOT FUN_088A9DE8(fx
 FuncPtr g_orig_can_hit = nullptr, g_orig_bone_post = nullptr, g_play_fx = nullptr;
 
 inline bool ex_ok(uint32_t a, uint32_t n) { return psp_guest_ok(a, n); }
-inline uint8_t* ex_p(uint8_t* r, uint32_t a) { return r + (a & 0x07FFFFFFu); }
+inline uint8_t* ex_p(uint8_t* r, uint32_t a) { return r + psp_off(a); }
 inline uint32_t ex_r32(uint8_t* r, uint32_t a) { uint32_t v; std::memcpy(&v, ex_p(r, a), 4); return v; }
 inline uint16_t ex_r16(uint8_t* r, uint32_t a) { uint16_t v; std::memcpy(&v, ex_p(r, a), 2); return v; }
 inline float ex_rf(uint8_t* r, uint32_t a) { float v; std::memcpy(&v, ex_p(r, a), 4); return v; }
@@ -3869,7 +3869,7 @@ bool apoc_finite3(const float* v) {
 void apoc_fxdir_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t bullet = static_cast<uint32_t>(ctx->r[5]);
     uint32_t ovl;
-    std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u) {                                    // not the battle overlay: its own code at this address, if any
         if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(APOC_FXDIR) : nullptr) f(rdram, ctx);
         return;
@@ -3883,8 +3883,8 @@ void apoc_fxdir_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint16_t id = guest_rd<uint16_t>(rdram, rec);
     if (!apoc_rec_wanted(id)) return;
     float p[3], d[3];
-    std::memcpy(p, rdram + ((bullet + BUL_POS) & 0x07FFFFFFu), sizeof p);
-    std::memcpy(d, rdram + ((bullet + BUL_DIR) & 0x07FFFFFFu), sizeof d);
+    std::memcpy(p, rdram + psp_off((bullet + BUL_POS)), sizeof p);
+    std::memcpy(d, rdram + psp_off((bullet + BUL_DIR)), sizeof d);
     const float dl = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (!apoc_finite3(p) || !apoc_finite3(d) || !(dl > 1e-6f)) return;
     for (float& x : d) x /= dl;
@@ -3968,7 +3968,7 @@ void apoc_bone_post(uint8_t* rdram, uint32_t actor) {
     if (!guest_ok(actor, 0x400u)) return;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
     if (!guest_ok(info, 8u)) return;
-    const int cid = static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]);
+    const int cid = static_cast<int8_t>(rdram[psp_off((info + 6u))]);
     const Entry* e = nullptr;
     ApocSet sets[kApocSets];
     int ns = 0;
@@ -3979,7 +3979,7 @@ void apoc_bone_post(uint8_t* rdram, uint32_t actor) {
     const uint32_t gm = guest_rd<uint32_t>(rdram, ctrl + 0x0Cu);
     if (!guest_ok(gm, 0x24u)) return;
     float W[16], Wi[16];
-    std::memcpy(W, rdram + ((actor + ACT_WORLD) & 0x07FFFFFFu), sizeof W);
+    std::memcpy(W, rdram + psp_off((actor + ACT_WORLD)), sizeof W);
     if (!mat_inv_affine(W, Wi)) return;
     ApocState* s = apoc_state(actor);
     const uint32_t now = ++g_apoc_seq;
@@ -3995,7 +3995,7 @@ void apoc_bone_post(uint8_t* rdram, uint32_t actor) {
         if (!at[k]) continue;
         ApocArm& a = s->arm[k];
         float cur[16];
-        std::memcpy(cur, rdram + (at[k] & 0x07FFFFFFu), sizeof cur);
+        std::memcpy(cur, rdram + psp_off(at[k]), sizeof cur);
         if (a.wrote && std::memcmp(cur, a.last, sizeof cur) == 0) continue;     // still this pass's own matrix
         a.wrote = false;
         if (!a.bullet && cur[4] * cur[4] + cur[5] * cur[5] + cur[6] * cur[6] > 1e-6f) {
@@ -4070,7 +4070,7 @@ void apoc_bone_post(uint8_t* rdram, uint32_t actor) {
         float M[16];
         std::memcpy(M, a.last, sizeof M);
         if (now - a.freed > kApocHand) { for (int i = 0; i < 12; i++) M[i] = 0.0f; a.freed = 0; }
-        gw_memcpy(rdram, rdram + (at[k] & 0x07FFFFFFu), M, sizeof M);
+        gw_memcpy(rdram, rdram + psp_off(at[k]), M, sizeof M);
         std::memcpy(a.last, M, sizeof M);
         a.wrote = true;
     }
@@ -4088,7 +4088,7 @@ void apoc_bone_post(uint8_t* rdram, uint32_t actor) {
             l = l > 1e-12f ? kArmHoldScale / std::sqrt(l) : 0.0f;
             for (int j = 0; j < 3; j++) M[4 * r + j] *= l;
         }
-        gw_memcpy(rdram, rdram + (at[k] & 0x07FFFFFFu), M, sizeof M);
+        gw_memcpy(rdram, rdram + psp_off(at[k]), M, sizeof M);
         std::memcpy(a.last, M, sizeof M);
         a.wrote = true;
     }
@@ -4124,7 +4124,7 @@ void apoc_bone_post(uint8_t* rdram, uint32_t actor) {
         float M[16];
         for (int r = 0; r < 3; r++) { for (int j = 0; j < 3; j++) M[4 * r + j] = Rs[3 * r + j]; M[4 * r + 3] = 0.0f; }
         M[12] = pm[0]; M[13] = pm[1]; M[14] = pm[2]; M[15] = 1.0f;
-        gw_memcpy(rdram, rdram + (at[k] & 0x07FFFFFFu), M, sizeof M);
+        gw_memcpy(rdram, rdram + psp_off(at[k]), M, sizeof M);
         std::memcpy(a.last, M, sizeof M);
         a.wrote = true;
         a.rode = true;
@@ -4212,7 +4212,7 @@ int wd_char_id(const uint8_t* rdram, uint32_t actor, uint32_t* info_out = nullpt
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
     if (info_out) *info_out = info;
     if (!guest_ok(info, 8u)) return -999;
-    return static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]);
+    return static_cast<int8_t>(rdram[psp_off((info + 6u))]);
 }
 const Entry* wd_entry(const uint8_t* rdram, uint32_t actor) {
     const int charId = wd_char_id(rdram, actor);
@@ -4220,7 +4220,7 @@ const Entry* wd_entry(const uint8_t* rdram, uint32_t actor) {
     for (const Entry& e : g_entries) if (e.charId == charId && e.wd_ground >= 0) return &e;
     return nullptr;
 }
-int wd_kind(const uint8_t* rdram, uint32_t obj) { return guest_ok(obj, ACT_KIND + 1u) ? rdram[(obj + ACT_KIND) & 0x07FFFFFFu] : -1; }
+int wd_kind(const uint8_t* rdram, uint32_t obj) { return guest_ok(obj, ACT_KIND + 1u) ? rdram[psp_off((obj + ACT_KIND))] : -1; }
 bool warpdash_wanted() {
     for (const Entry& e : g_entries) if (e.wd_ground >= 0) return true;
     return false;
@@ -4328,7 +4328,7 @@ bool wd_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, const Ent
     uint32_t table = 0;
     const uint32_t rec = plya_record(rdram, actor, act, &table);
     uint32_t ok = 0;
-    const uint8_t gate = rdram[(actor + ACT_GATE) & 0x07FFFFFFu];
+    const uint8_t gate = rdram[psp_off((actor + ACT_GATE))];
     if (rec) {
         g_wd_in_start = true;
         g_force_actor = actor; g_force_rec = rec; g_force_table = table;
@@ -4352,7 +4352,7 @@ void state_set_hook(uint8_t* rdram, recomp_context* ctx) {
     const int st = ctx->r[5];
     if ((st != 0x13 && st != 0x19) || g_wd_in_start) { g_state_set(rdram, ctx); return; }
     uint32_t ovl;
-    std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     const Entry* e = ovl == 1u ? wd_entry(rdram, actor) : nullptr;
     if (!e) { g_state_set(rdram, ctx); return; }
     const uint32_t arg = static_cast<uint32_t>(ctx->r[6]) & 0xFFFFu, ra = static_cast<uint32_t>(ctx->r[31]);
@@ -4382,7 +4382,7 @@ void state_set_hook(uint8_t* rdram, recomp_context* ctx) {
 // state switch's log line (it tells the player's control 0x08B368B0 / 0x08B36834 from the CPU's 0x08ACBD38)
 void dash13_hook(uint8_t* rdram, recomp_context* ctx) {
     uint32_t ovl;
-    std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u) {
         if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(DASH13_START) : nullptr) f(rdram, ctx);
         return;
@@ -4393,14 +4393,14 @@ void dash13_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_wd_log || g_wd_dash13_logs < kWdFirstLogs) {
             g_wd_dash13_logs++;
             std::fprintf(stderr, "[WARPDASH] typed dash FUN_08A53290: actor %08X type %d, called from %08X, airborne count +0x1075 %u\n",
-                         actor, static_cast<int>(ctx->r[5]), ra, rdram[(actor + 0x1075u) & 0x07FFFFFFu]);
+                         actor, static_cast<int>(ctx->r[5]), ra, rdram[psp_off((actor + 0x1075u))]);
         }
     }
     g_dash13(rdram, ctx);
 }
 void dash_start_hook(uint8_t* rdram, recomp_context* ctx) {
     uint32_t ovl;
-    std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     const uint32_t actor = static_cast<uint32_t>(ctx->r[4]), ra = static_cast<uint32_t>(ctx->r[31]);
     const int kind = ctx->r[5];
     if (!g_wd_reached) {
@@ -4424,7 +4424,7 @@ void dash_start_hook(uint8_t* rdram, recomp_context* ctx) {
 void control_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_wd_control_logged) {
         uint32_t ovl;
-        std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+        std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
         const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
         if (ovl == 1u && wd_entry(rdram, actor)) {
             g_wd_control_logged = true;
@@ -4440,7 +4440,7 @@ void script_play_hook(uint8_t* rdram, recomp_context* ctx) {
     if (((script >= 209 && script <= 212) || (script >= 240 && script <= 244)) && (g_wd_log || g_wd_script_logs < kWdScriptLogs)) {
         const uint32_t actor = static_cast<uint32_t>(ctx->r[4]) - ACT_SCRIPTS;
         uint32_t ovl;
-        std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+        std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
         if (ovl == 1u && wd_entry(rdram, actor)) {
             g_wd_script_logs++;
             std::fprintf(stderr, "[WARPDASH] script %d on actor %08X (state %X), called from %08X\n", script, actor,
@@ -4543,7 +4543,7 @@ bool warpdash_link(uint8_t* rdram, recomp_context* ctx) {
     if (!guest_ok(buf, 0x100u)) return false;
     wd_call(g_sel_context, rdram, ctx, buf, actor, target, static_cast<uint32_t>(kind), buf);
     const uint32_t dirs = guest_rd<uint32_t>(rdram, buf + 0x78u);
-    const bool dir_on = (rdram[(actor + ACT_DIRS) & 0x07FFFFFFu] & 1u) != 0;
+    const bool dir_on = (rdram[psp_off((actor + ACT_DIRS))] & 1u) != 0;
     const bool hp = kind == 2;
     const int base = (air ? 3 : 0) + (hp ? 6 : 0);
     const uint32_t bit1 = air ? 0x20u : 0x80u, bit2 = air ? 0x40u : 0x100u;
@@ -4567,7 +4567,7 @@ bool warpdash_link(uint8_t* rdram, recomp_context* ctx) {
                      ability & 0xFFFF, cmd, hp ? "HP" : open ? "press 1" : "press 2", act, rec, rec ? "linked" : "engine selector");
     }
     if (!rec) return false;
-    gw_b(rdram, (actor + ACT_SLOT) & 0x07FFFFFFu) = static_cast<uint8_t>(slot);
+    gw_b(rdram, psp_off((actor + ACT_SLOT))) = static_cast<uint8_t>(slot);
     s.armed_until = 0;                                       // one link per warp dash
     s.used = true;
     ctx->r[2] = static_cast<int32_t>(rec);
@@ -5099,7 +5099,7 @@ void ghostpin_bone_post(uint8_t* rdram, uint32_t actor) {
     if (!guest_ok(actor, 0x400u)) return;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
     if (!guest_ok(info, 8u)) return;
-    const int cid = static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]);
+    const int cid = static_cast<int8_t>(rdram[psp_off((info + 6u))]);
     const Entry* e = nullptr;
     for (const Entry& x : g_entries) if (x.charId == cid && x.gp_first >= 0 && !x.gp_motions.empty()) { e = &x; break; }
     if (!e) return;
@@ -5115,7 +5115,7 @@ void ghostpin_bone_post(uint8_t* rdram, uint32_t actor) {
         if (r && r->wrote) {   // the motion ended: a bone still holding this pass's matrix gets the engine's pose back
             for (int k = 0; k < n; k++) {
                 const uint32_t at = ex_bone_mat(rdram, gm, e->gp_first + k);
-                if (at && std::memcmp(rdram + (at & 0x07FFFFFFu), &r->last[16 * k], 64) == 0) gw_memcpy(rdram, rdram + (at & 0x07FFFFFFu), &r->data[16 * k], 64);
+                if (at && std::memcmp(rdram + psp_off(at), &r->last[16 * k], 64) == 0) gw_memcpy(rdram, rdram + psp_off(at), &r->data[16 * k], 64);
             }
         }
         if (r) { r->motion = -1; r->wrote = false; }
@@ -5124,7 +5124,7 @@ void ghostpin_bone_post(uint8_t* rdram, uint32_t actor) {
     if (!r) { g_ghostpin_runs.push_back(GhostPinRun{}); r = &g_ghostpin_runs.back(); r->actor = actor; }
     if (static_cast<int>(r->last.size()) != 16 * n) { r->last.assign(16 * n, 0.0f); r->data.assign(16 * n, 0.0f); r->wrote = false; }
     float W[16], Wi[16], C[16];
-    std::memcpy(W, rdram + ((actor + ACT_WORLD) & 0x07FFFFFFu), sizeof W);
+    std::memcpy(W, rdram + psp_off((actor + ACT_WORLD)), sizeof W);
     const float t = guest_rd<float>(rdram, actor + ACT_MOTION_T);
     if (r->motion != m || t < r->t - 0.5f) { r->motion = m; std::memcpy(r->W0, W, sizeof W); }   // the motion starts (or starts again): where he stands now
     r->t = t;
@@ -5135,10 +5135,10 @@ void ghostpin_bone_post(uint8_t* rdram, uint32_t actor) {
         const uint32_t at = ex_bone_mat(rdram, gm, e->gp_first + k);
         if (!at) continue;
         float cur[16], M[16];
-        std::memcpy(cur, rdram + (at & 0x07FFFFFFu), sizeof cur);
+        std::memcpy(cur, rdram + psp_off(at), sizeof cur);
         if (!(wrote && std::memcmp(cur, &r->last[16 * k], 64) == 0)) std::memcpy(&r->data[16 * k], cur, 64);
         mat_mul(&r->data[16 * k], C, M);
-        gw_memcpy(rdram, rdram + (at & 0x07FFFFFFu), M, 64);
+        gw_memcpy(rdram, rdram + psp_off(at), M, 64);
         std::memcpy(&r->last[16 * k], M, 64);
     }
     r->wrote = true;
@@ -5236,7 +5236,7 @@ constexpr size_t kTxtLogMax = 400;
 std::vector<std::array<uint32_t, 3>> g_txt_seen, g_ablt_seen;
 bool battle_ovl(const uint8_t* rdram) {
     uint32_t ovl;
-    std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     return ovl == 1u;
 }
 bool txtlog_new(std::vector<std::array<uint32_t, 3>>& seen, uint32_t a, uint32_t b, uint32_t c) {
@@ -5346,8 +5346,8 @@ void exflash_bone_post(uint8_t* rdram, uint32_t actor) {
     const uint32_t at = ex_bone_mat(rdram, gm, g_exflash_bone);
     if (!at) return;
     float M[16], W[16];
-    std::memcpy(M, rdram + (at & 0x07FFFFFFu), sizeof M);
-    std::memcpy(W, rdram + ((actor + ACT_WORLD) & 0x07FFFFFFu), sizeof W);
+    std::memcpy(M, rdram + psp_off(at), sizeof M);
+    std::memcpy(W, rdram + psp_off((actor + ACT_WORLD)), sizeof W);
     const float sc = std::sqrt(M[0] * M[0] + M[1] * M[1] + M[2] * M[2]);
     const int motion = warp_motion_now(rdram, actor);
     ExFlashRun* run = nullptr;
@@ -5470,9 +5470,9 @@ int g_cpu_log_char = -1, g_cpu_lines = 0;
 constexpr int kCpuMaxLines = 30000;
 bool cpu_say() { if (g_cpu_lines >= kCpuMaxLines) return false; if (++g_cpu_lines == kCpuMaxLines) std::fprintf(stderr, "[CPU] log line limit reached, quiet from now on\n"); return true; }
 uint16_t cpu_rd16(const uint8_t* rdram, uint32_t a) { return guest_rd<uint16_t>(rdram, a); }
-void cpu_wr16(uint8_t* rdram, uint32_t a, uint16_t v) { gw_memcpy(rdram, rdram + (a & 0x07FFFFFFu), &v, 2); }
+void cpu_wr16(uint8_t* rdram, uint32_t a, uint16_t v) { gw_memcpy(rdram, rdram + psp_off(a), &v, 2); }
 bool cpu_in_ps_list(const uint8_t* rdram, int charId) {
-    for (uint32_t i = 0; i < 31; i++) if (rdram[(CPU_PS_LIST + i) & 0x07FFFFFFu] == static_cast<uint8_t>(charId)) return true;
+    for (uint32_t i = 0; i < 31; i++) if (rdram[psp_off((CPU_PS_LIST + i))] == static_cast<uint8_t>(charId)) return true;
     return false;
 }
 // a0 (side) .. a3 as the game passes them; a1 = charId, a3 & 0xFF = CPU flag
@@ -5513,7 +5513,7 @@ void cpu_req0_hook(uint8_t* rdram, recomp_context* ctx) {
                      static_cast<int16_t>(cpu_rd16(rdram, block + 0xF34u)), static_cast<int16_t>(cpu_rd16(rdram, block + 0xF36u)),
                      static_cast<int16_t>(cpu_rd16(rdram, block + 0xF38u)), what);
 }
-uint32_t cpu_ovl_id(const uint8_t* rdram) { uint32_t o; std::memcpy(&o, rdram + (OVL_BASE & 0x07FFFFFFu), 4); return o; }
+uint32_t cpu_ovl_id(const uint8_t* rdram) { uint32_t o; std::memcpy(&o, rdram + psp_off(OVL_BASE), 4); return o; }
 // true = not the battle overlay: the call went to the resident overlay's own function at that address
 bool cpu_forward(uint8_t* rdram, recomp_context* ctx, uint32_t addr) {
     const uint32_t id = cpu_ovl_id(rdram);
@@ -5531,7 +5531,7 @@ int cpu_char(const uint8_t* rdram, uint32_t actor, int* aiId = nullptr) {
     const uint32_t info = actor ? guest_rd<uint32_t>(rdram, actor + 0x2F8u) : 0u;
     if (!guest_ok(info, 8u)) return -1;
     if (aiId) *aiId = guest_rd<int16_t>(rdram, info + 2u);
-    return static_cast<int8_t>(rdram[(info + 6u) & 0x07FFFFFFu]);
+    return static_cast<int8_t>(rdram[psp_off((info + 6u))]);
 }
 struct CpuBrain { uint32_t brain = 0; int mode = -99, en = -1, c = -1; uint32_t ticks = 0, picks = 0, hits = 0; };
 CpuBrain g_cpu_brains[8];
@@ -5546,7 +5546,7 @@ void cpu_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t brain = static_cast<uint32_t>(ctx->r[4]);
     if (guest_ok(brain, 0x60u)) {
         CpuBrain& s = cpu_brain(brain);
-        const int mode = guest_rd<int32_t>(rdram, brain + 0x54u), en = rdram[brain & 0x07FFFFFFu], c = rdram[(brain + 0xCu) & 0x07FFFFFFu];
+        const int mode = guest_rd<int32_t>(rdram, brain + 0x54u), en = rdram[psp_off(brain)], c = rdram[psp_off((brain + 0xCu))];
         s.ticks++;
         if ((mode != s.mode || en != s.en || c != s.c || s.ticks % 600u == 0u) && cpu_say()) {
             const uint32_t actor = cpu_brain_actor(rdram, brain);
@@ -5609,7 +5609,7 @@ template <int K> void cpu_gate_hook(uint8_t* rdram, recomp_context* ctx) {
 // brat row codes of a command, from the table the picker uses (objdata +0xA0 + 8: id, N, rows, -, M, weights)
 std::string cpu_brat_codes(const uint8_t* rdram, uint32_t actor, int cmd) {
     const uint32_t ms = guest_rd<uint32_t>(rdram, actor + 0x390u);
-    if (!guest_ok(ms, 0xC0u) || !rdram[(ms + 0xA0u) & 0x07FFFFFFu]) return "brat not loaded";
+    if (!guest_ok(ms, 0xC0u) || !rdram[psp_off((ms + 0xA0u))]) return "brat not loaded";
     const uint32_t t = ms + 0xA8u, n = guest_rd<uint32_t>(rdram, t + 4u), rows = guest_rd<uint32_t>(rdram, t + 8u);
     const uint32_t m = guest_rd<uint32_t>(rdram, t + 16u), w = guest_rd<uint32_t>(rdram, t + 20u);
     if (n > 255u || !guest_ok(rows, n * 28u) || !guest_ok(w, m)) return "brat unreadable";
@@ -5620,7 +5620,7 @@ std::string cpu_brat_codes(const uint8_t* rdram, uint32_t actor, int cmd) {
         for (int k = 0; k < 6; k++) {
             const uint16_t off = guest_rd<uint16_t>(rdram, r + 4u + 4u * k), cnt = guest_rd<uint16_t>(rdram, r + 6u + 4u * k);
             s += k ? "/" : " ";
-            for (uint16_t j = 0; j < cnt && j < 4; j++) s += (j ? "," : "") + std::to_string(off + j < m ? rdram[(w + off + j) & 0x07FFFFFFu] : 255);
+            for (uint16_t j = 0; j < cnt && j < 4; j++) s += (j ? "," : "") + std::to_string(off + j < m ? rdram[psp_off((w + off + j))] : 255);
         }
         return s;
     }
@@ -5660,7 +5660,7 @@ void cpu_pick_hook(uint8_t* rdram, recomp_context* ctx) {
     last_sig[slot] = sig; reps[slot] = 0;
     if (!cpu_say()) return;
     const uint32_t ms = actor ? guest_rd<uint32_t>(rdram, actor + 0x390u) : 0u;
-    const bool bl = guest_ok(ms, 0xC0u) && rdram[(ms + 0xA0u) & 0x07FFFFFFu];
+    const bool bl = guest_ok(ms, 0xC0u) && rdram[psp_off((ms + 0xA0u))];
     std::fprintf(stderr, "[CPU] choice charId %d actor %08X brain %08X mode %d: request sit %d +4 %d type %d +C %d window-mode %d +14 %d "
                  "class %d +1C %d +20 %d +24 %d | objentry AI id %d, brat %s id %d rows %u | foe %s dist %.2f height %.2f (+-%.2f) "
                  "-> v0 %d%s\n", charId, actor, brain, guest_ok(brain, 0x60u) ? guest_rd<int32_t>(rdram, brain + 0x54u) : -99,
@@ -5674,7 +5674,7 @@ void cpu_pick_hook(uint8_t* rdram, recomp_context* ctx) {
         uint32_t rec = c.prec;
         float lo = 0, hi = 0, hl = 0, hh = 0;
         int cls = -1;
-        if (guest_ok(rec, 0x74u)) { lo = guest_rd<float>(rdram, rec + 0x24u); hi = guest_rd<float>(rdram, rec + 0x28u); hl = guest_rd<float>(rdram, rec + 0x2Cu); hh = guest_rd<float>(rdram, rec + 0x30u); cls = rdram[(rec + 0x0Eu) & 0x07FFFFFFu]; }
+        if (guest_ok(rec, 0x74u)) { lo = guest_rd<float>(rdram, rec + 0x24u); hi = guest_rd<float>(rdram, rec + 0x28u); hl = guest_rd<float>(rdram, rec + 0x2Cu); hh = guest_rd<float>(rdram, rec + 0x30u); cls = rdram[psp_off((rec + 0x0Eu))]; }
         switch (c.stage) {
             case 0: std::snprintf(why, sizeof why, "no plya record for its first action"); break;
             case 1: std::snprintf(why, sizeof why, "not equipped (no ability of the set gives it; plya +0x0F&4 off)"); break;
@@ -5847,7 +5847,7 @@ void dissidia_roster_grid_install() {
 // (0x08400000-0x087FFFFF) that the game locks and loads into (sceKernelVolatileMemLock).
 // The hooks are installed whether or not a roster is configured.
 namespace {
-inline uint32_t rd32(const uint8_t* rdram, uint32_t a) { uint32_t v; std::memcpy(&v, rdram + (a & 0x07FFFFFFu), 4); return v; }
+inline uint32_t rd32(const uint8_t* rdram, uint32_t a) { uint32_t v; std::memcpy(&v, rdram + psp_off(a), 4); return v; }
 
 // Copy an oversized table into a new host block and register it. False (nothing changed) if no memory is left.
 bool relocate_table(uint8_t* rdram, recomp_context* ctx, const char* tag, const char* block, uint32_t src, uint32_t size,
@@ -5857,7 +5857,7 @@ bool relocate_table(uint8_t* rdram, recomp_context* ctx, const char* tag, const 
         std::fprintf(stderr, "[ROSTER] %s: no host memory for a %u-byte table: the game's %u-byte buffer will overflow\n", tag, size, retail_bytes);
         return false;
     }
-    gw_memcpy(rdram, rdram + (buf & 0x07FFFFFFu), rdram + (src & 0x07FFFFFFu), size);
+    gw_memcpy(rdram, rdram + psp_off(buf), rdram + psp_off(src), size);
     std::fprintf(stderr, "[ROSTER] %s: %u records (%u bytes, the game's buffer holds %u) moved to 0x%08X\n",
                  tag, rd32(rdram, buf + 4), size, retail_bytes, buf);
     ctx->r[4] = static_cast<int32_t>(mgr);
@@ -5973,7 +5973,7 @@ uint8_t* ablt_record(uint8_t* rdram, uint16_t id) {             // the loaded 'a
     if (!psp_guest_ok(blk) || !psp_guest_ok(recs)) return nullptr;
     const uint32_t n = rd32(rdram, blk + 8u);
     for (uint32_t r = 0; r < n && r < 0x1000u; r++) {
-        uint8_t* a = rdram + ((recs + kAbltRecBytes * r) & 0x07FFFFFFu);
+        uint8_t* a = rdram + psp_off((recs + kAbltRecBytes * r));
         if (a[0] == (id & 0xFFu) && a[1] == (id >> 8)) return a;
     }
     return nullptr;
@@ -6002,14 +6002,14 @@ void retail_moves_placeholders(uint8_t* rdram) {
         const uint32_t bytes = 0x10u + (n + uint32_t(need.size())) * kAbltRecBytes;
         const uint32_t nb = psp_kmem_bump_alloc_named((bytes + 0xFFu) & ~0xFFu, "ROSTER_ABLT_PH");
         if (!nb) { std::fprintf(stderr, "[ROSTER] no host memory for %zu placeholder abilities\n", need.size()); return; }
-        gw_memcpy(rdram, rdram + (nb & 0x07FFFFFFu), rdram + (blk & 0x07FFFFFFu), 0x10u + n * kAbltRecBytes);
-        put_u32(rdram, kAbltBlockPtr & 0x07FFFFFFu, nb);
-        put_u32(rdram, kAbltRecsPtr & 0x07FFFFFFu, nb + 0x10u);
+        gw_memcpy(rdram, rdram + psp_off(nb), rdram + psp_off(blk), 0x10u + n * kAbltRecBytes);
+        put_u32(rdram, psp_off(kAbltBlockPtr), nb);
+        put_u32(rdram, psp_off(kAbltRecsPtr), nb + 0x10u);
         g_ablt_host_block = nb;
         g_ablt_host_rows = (((bytes + 0xFFu) & ~0xFFu) - 0x10u) / kAbltRecBytes;
         blk = nb;
     }
-    uint8_t* recs = rdram + ((blk + 0x10u) & 0x07FFFFFFu);
+    uint8_t* recs = rdram + psp_off((blk + 0x10u));
     for (const auto& nd : need) {
         const uint16_t id = nd.first;
         const uint8_t* tmpl = nullptr;   // a record of the same character (else the first): the fields the game reads
@@ -6025,7 +6025,7 @@ void retail_moves_placeholders(uint8_t* rdram) {
         std::memcpy(recs + kAbltRecBytes * at, rec, kAbltRecBytes);
         n++;
     }
-    put_u32(rdram, (blk + 8u) & 0x07FFFFFFu, n);
+    put_u32(rdram, psp_off((blk + 8u)), n);
     std::fprintf(stderr, "[ROSTER] %zu placeholder abilit%s for moves mods whose records are not loaded (kept in saves, inert)\n",
                  need.size(), need.size() == 1 ? "y" : "ies");
 }
@@ -6057,7 +6057,7 @@ void retail_moves_hide(uint8_t* rdram) {                        // after the tab
 }
 void retail_moves_teach(uint8_t* rdram, uint32_t rec, int charId) {
     if (!psp_guest_ok(rec)) return;
-    uint8_t* learned = rdram + ((rec + kRecAbil + kAbilLearned) & 0x07FFFFFFu);
+    uint8_t* learned = rdram + psp_off((rec + kRecAbil + kAbilLearned));
     for (const RetailMoves& m : g_retail_moves) {
         if (!m.on || m.charId != charId) continue;
         for (uint16_t id : m.ids) {
@@ -6107,9 +6107,9 @@ void ablt_load_hook(uint8_t* rdram, recomp_context* ctx) {
         g_orig_ablt_load(rdram, ctx);
         return;
     }
-    gw_memcpy(rdram, rdram + (buf & 0x07FFFFFFu), rdram + (src & 0x07FFFFFFu), size);
-    put_u32(rdram, ABLT_HDR & 0x07FFFFFFu, buf);
-    put_u32(rdram, ABLT_RECS & 0x07FFFFFFu, buf + 0x10u);
+    gw_memcpy(rdram, rdram + psp_off(buf), rdram + psp_off(src), size);
+    put_u32(rdram, psp_off(ABLT_HDR), buf);
+    put_u32(rdram, psp_off(ABLT_RECS), buf + 0x10u);
     g_ablt_host_block = buf;
     g_ablt_host_rows = (((size + 0xFFu) & ~0xFFu) - 0x10u) / ABLT_ROW;
     std::fprintf(stderr, "[ROSTER] ablt: %u records (%u bytes, the game's block holds %u) moved to 0x%08X\n",
@@ -6190,23 +6190,23 @@ bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t c
         const uint32_t rows = n + 32u, bytes = (0x10u + rows * ABLT_ROW + 0xFFu) & ~0xFFu;
         const uint32_t nb = psp_kmem_bump_alloc_named(bytes, "ROSTER_ABLT_NET");
         if (!nb) return false;
-        gw_memcpy(rdram, rdram + (nb & 0x07FFFFFFu), rdram + (blk & 0x07FFFFFFu), 0x10u + n * ABLT_ROW);
-        put_u32(rdram, ABLT_HDR & 0x07FFFFFFu, nb);
-        put_u32(rdram, ABLT_RECS & 0x07FFFFFFu, nb + 0x10u);
+        gw_memcpy(rdram, rdram + psp_off(nb), rdram + psp_off(blk), 0x10u + n * ABLT_ROW);
+        put_u32(rdram, psp_off(ABLT_HDR), nb);
+        put_u32(rdram, psp_off(ABLT_RECS), nb + 0x10u);
         g_ablt_host_block = nb; g_ablt_host_rows = rows;
         blk = nb;
     }
     const uint32_t recs = rd32(rdram, kAbltRecsPtr);
     uint32_t at = 0;
     while (at < n) {
-        const uint8_t* r = rdram + ((recs + ABLT_ROW * at) & 0x07FFFFFFu);
+        const uint8_t* r = rdram + psp_off((recs + ABLT_ROW * at));
         if ((r[0] | (r[1] << 8)) > id) break;
         at++;
     }
-    uint8_t* base = rdram + (recs & 0x07FFFFFFu);
+    uint8_t* base = rdram + psp_off(recs);
     std::memmove(base + ABLT_ROW * (at + 1u), base + ABLT_ROW * at, ABLT_ROW * (n - at));
     std::memcpy(base + ABLT_ROW * at, rec, kAbltRecBytes);
-    put_u32(rdram, (blk + 8u) & 0x07FFFFFFu, n + 1u);
+    put_u32(rdram, psp_off((blk + 8u)), n + 1u);
     return true;
 }
 
@@ -6228,7 +6228,7 @@ static bool level_row_set(uint8_t* rdram, uint32_t kBlk, uint32_t kIdx, const ch
         Row r{rd32(rdram, at), rd32(rdram, at + 4u), rd32(rdram, at + 12u), {}};
         const uint32_t off = rd32(rdram, at + 8u);
         if (r.cnt > 4096u || !psp_guest_ok(off) || !psp_guest_ok(off + 8u * r.cnt)) return false;
-        r.e.assign(rdram + (off & 0x07FFFFFFu), rdram + (off & 0x07FFFFFFu) + 8u * r.cnt);
+        r.e.assign(rdram + psp_off(off), rdram + psp_off(off) + 8u * r.cnt);
         if (static_cast<int>(r.cid) == charId) { r.e = entries; r.cnt = static_cast<uint32_t>(entries.size() / 8u); found = true; }
         rows.push_back(std::move(r));
     }
@@ -6237,19 +6237,19 @@ static bool level_row_set(uint8_t* rdram, uint32_t kBlk, uint32_t kIdx, const ch
     for (const Row& r : rows) total += r.e.size();
     const uint32_t nb = psp_kmem_bump_alloc_named((static_cast<uint32_t>(total) + 0xFFu) & ~0xFFu, tag[0] == 'c' ? "ROSTER_CHRL_NET" : "ROSTER_AMAS_NET");
     if (!nb) return false;
-    uint8_t* d = rdram + (nb & 0x07FFFFFFu);
-    std::memcpy(d, rdram + (blk & 0x07FFFFFFu), 16);
+    uint8_t* d = rdram + psp_off(nb);
+    std::memcpy(d, rdram + psp_off(blk), 16);
     uint32_t pos = 16u + 16u * static_cast<uint32_t>(rows.size());
     for (size_t k = 0; k < rows.size(); k++) {
-        put_u32(rdram, (nb + 16u + 16u * static_cast<uint32_t>(k)) & 0x07FFFFFFu, rows[k].cid);
-        put_u32(rdram, (nb + 20u + 16u * static_cast<uint32_t>(k)) & 0x07FFFFFFu, rows[k].cnt);
-        put_u32(rdram, (nb + 24u + 16u * static_cast<uint32_t>(k)) & 0x07FFFFFFu, nb + pos);
-        put_u32(rdram, (nb + 28u + 16u * static_cast<uint32_t>(k)) & 0x07FFFFFFu, rows[k].w3);
+        put_u32(rdram, psp_off((nb + 16u + 16u * static_cast<uint32_t>(k))), rows[k].cid);
+        put_u32(rdram, psp_off((nb + 20u + 16u * static_cast<uint32_t>(k))), rows[k].cnt);
+        put_u32(rdram, psp_off((nb + 24u + 16u * static_cast<uint32_t>(k))), nb + pos);
+        put_u32(rdram, psp_off((nb + 28u + 16u * static_cast<uint32_t>(k))), rows[k].w3);
         std::memcpy(d + pos, rows[k].e.data(), rows[k].e.size());
         pos += static_cast<uint32_t>(rows[k].e.size());
     }
-    put_u32(rdram, kBlk & 0x07FFFFFFu, nb);
-    put_u32(rdram, kIdx & 0x07FFFFFFu, nb + 16u);
+    put_u32(rdram, psp_off(kBlk), nb);
+    put_u32(rdram, psp_off(kIdx), nb + 16u);
     std::fprintf(stderr, "[NETPACK] %s row of charId %d set (%zu entries) in a new table at 0x%08X\n", tag, charId, entries.size() / 8u, nb);
     return true;
 }
@@ -6266,11 +6266,11 @@ void dissidia_ablt_dump(uint8_t* rdram, const char* tag, const uint16_t* ids, si
     if (!psp_guest_ok(blk) || !psp_guest_ok(recs)) return;
     const uint32_t n = rd32(rdram, blk + 8u);
     uint32_t h = 2166136261u;
-    for (uint32_t i = 0; i < n * kAbltRecBytes && n < 0x1000u; i++) h = (h ^ rdram[(recs + i) & 0x07FFFFFFu]) * 16777619u;
+    for (uint32_t i = 0; i < n * kAbltRecBytes && n < 0x1000u; i++) h = (h ^ rdram[psp_off((recs + i))]) * 16777619u;
     // the gameplay hash leaves out the two display text ids (+2 name, +4 help): a native install's records point at the mod's own appended text records, a
     // received pack's at the copied retail ability's (the texts are not in the pack): everything the fight reads is equal when this one is
     uint32_t g = 2166136261u;
-    for (uint32_t i = 0; i < n * kAbltRecBytes && n < 0x1000u; i++) { const uint32_t o = i % kAbltRecBytes; g = (g ^ ((o >= 2 && o < 6) ? 0u : rdram[(recs + i) & 0x07FFFFFFu])) * 16777619u; }
+    for (uint32_t i = 0; i < n * kAbltRecBytes && n < 0x1000u; i++) { const uint32_t o = i % kAbltRecBytes; g = (g ^ ((o >= 2 && o < 6) ? 0u : rdram[psp_off((recs + i))])) * 16777619u; }
     std::fprintf(stderr, "[ABLT] %s: %u records, hash %08X, without the text ids %08X\n", tag, n, h, g);
     for (size_t k = 0; k < nids; k++) {
         const uint8_t* a = ablt_record(rdram, ids[k]);
@@ -6314,7 +6314,7 @@ void dissidia_wpnp_install() {
 // Returns 1 started, 0 not started, -1 no such record / battle overlay not resident.
 int dissidia_test_action(uint8_t* rdram, recomp_context* ctx, uint32_t actor, int id) {
     uint32_t ovl;
-    std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u || !guest_ok(actor, 0x1070u)) return -1;
     if (!g_start_action) g_start_action = dissidia_ovl_battle_lookup(START_ACTION);
     if (!g_plya_select) g_plya_select = psp_dispatch_probe_lookup(PLYA_SELECT);

@@ -1,4 +1,5 @@
 #include "psp_spike.h"
+#include "psp_memory.h"
 #include <thread>
 #include <algorithm>
 #include "psp_perfline.h"
@@ -204,7 +205,7 @@ int render_queue_update_stall(int uid, uint32_t new_stall) {
 static std::mutex g_ge_ranges_mutex;
 static std::vector<std::pair<uint32_t, uint32_t>> g_ge_ranges;
 static void ge_note_list_range(uint32_t from, uint32_t to) {
-    from &= 0x07FFFFFFu; to &= 0x07FFFFFFu;
+    from = psp_off(from); to = psp_off(to);
     if (to <= from || to - from > (8u << 20)) return;
     std::lock_guard<std::mutex> lk(g_ge_ranges_mutex);
     if (g_ge_ranges.size() < 8192) g_ge_ranges.push_back({from, to - from});
@@ -217,7 +218,7 @@ void psp_ge_take_list_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out) {
 // packs, mods), so a resync must never copy them from one copy to the other (rollback.cpp: asset lines).
 static std::vector<std::pair<uint32_t, uint32_t>> g_tex_ranges;
 void psp_ge_note_tex_range(uint32_t addr, uint32_t len) {
-    addr &= 0x07FFFFFFu;
+    addr = psp_off(addr);
     if (!len || len > (8u << 20)) return;
     std::lock_guard<std::mutex> lk(g_ge_ranges_mutex);
     if (g_tex_ranges.size() < 8192) g_tex_ranges.push_back({addr, len});
@@ -266,8 +267,8 @@ int render_queue_draw_sync(int mode) {
                 g_ge_queue.size());
             { static int nd = 0; if (nd++ < 2) {
                 for (auto& q : g_ge_queue) { std::fprintf(stderr, "[GE]   pending uid %d list %08X pc %08X stall %08X stalled %d begun %d\n", q.uid, q.list_addr, q.current_pc, q.stall_addr, (int)q.stalled, (int)q.begun);
-                    { std::fprintf(stderr, "[GE]   list head:"); for (int k = 0; k < 6; k++) { uint32_t w; std::memcpy(&w, q.rdram + ((q.list_addr + 4 * k) & 0x07FFFFFFu), 4); std::fprintf(stderr, " %08X", w); }
-                      std::fprintf(stderr, " | before pc:"); for (int k = -12; k < 4; k++) { uint32_t w; std::memcpy(&w, q.rdram + ((q.current_pc + 4 * k) & 0x07FFFFFFu), 4); std::fprintf(stderr, " %08X", w); } std::fprintf(stderr, "\n"); } }
+                    { std::fprintf(stderr, "[GE]   list head:"); for (int k = 0; k < 6; k++) { uint32_t w; std::memcpy(&w, q.rdram + psp_off((q.list_addr + 4 * k)), 4); std::fprintf(stderr, " %08X", w); }
+                      std::fprintf(stderr, " | before pc:"); for (int k = -12; k < 4; k++) { uint32_t w; std::memcpy(&w, q.rdram + psp_off((q.current_pc + 4 * k)), 4); std::fprintf(stderr, " %08X", w); } std::fprintf(stderr, "\n"); } }
                 std::fprintf(stderr, "[GE]   newest enqueues (uid list stall):"); for (uint32_t k = 0; k < 16 && k < g_enq_n; k++) { const uint32_t i = (g_enq_n - 1 - k) % 16; std::fprintf(stderr, " %u:%08X/%08X/e%u%s", g_enq_hist[i][0], g_enq_hist[i][1], g_enq_hist[i][2], g_enq_hist[i][3] >> 1, (g_enq_hist[i][3] & 1) ? "R" : ""); } std::fprintf(stderr, " (now e%u)", g_ge_restore_epoch.load()); std::fprintf(stderr, "\n"); } }
         }
         return 0;

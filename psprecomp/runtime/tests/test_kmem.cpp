@@ -87,9 +87,30 @@ int main() {
         CHECK(psp_kmem_bump_alloc_hi(0, "zero") == 0, "zero-size high alloc fails");
         CHECK(psp_guest_ok(h1, 0x1800100u) && psp_guest_ok(0x0BFFFFFCu, 4) && !psp_guest_ok(0x0BFFFFFCu, 8),
               "psp_guest_ok: high block ok, RAM end exact");
-        CHECK(!psp_guest_ok(0x0C000000u) && !psp_guest_ok(0x0C7FFFFFu) && psp_guest_ok(0x0FFFFFFFu) && !psp_guest_ok(0x10000000u),
-              "psp_guest_ok: the VRAM alias gap and the mask end are rejected");
+        CHECK(!psp_guest_ok(0x0C000000u) && !psp_guest_ok(0x0C7FFFFFu) && psp_guest_ok(0x0FFFFFFFu) && !psp_guest_ok(0x28000000u),
+              "psp_guest_ok: the VRAM alias gap and the end of the extra region are rejected");
         CHECK(!psp_guest_user_ok(0x08400000u) && psp_guest_user_ok(0x08800000u), "psp_guest_user_ok: kernel area rejected");
+    }
+    // extra region: GE window A / B (regions 4 / 6) and the CPU part (region 5), offsets above the 128 MB fold
+    {
+        CHECK(psp_kmem_free_region(4) == 0x10000000u && psp_kmem_free_region(6) == 0x07800000u && psp_kmem_free_region(5) == 0x00800000u, "regions 4-6 start empty");
+        const uint32_t g1 = psp_kmem_bump_alloc_xhi(0x0F000000u, "pool", true), g2 = psp_kmem_bump_alloc_xhi(0x1800000u, "vheap", true);
+        const uint32_t c1 = psp_kmem_bump_alloc_xhi(0x100000u, "cpu", false);
+        CHECK(g1 == 0x10000000u && g2 == 0x20800000u && c1 == 0x20000000u, "window A first, a block that does not fit goes to B, CPU part apart");
+        CHECK(psp_kmem_bump_alloc_xhi(0x10000001u, "too big", true) == 0 && psp_kmem_bump_alloc_xhi(0, "zero", false) == 0, "oversize / zero fail");
+        CHECK(psp_off(g1) == 0x08000000u && psp_off(0x0FFFFFFFu) + 1u == psp_off(0x10000000u) && psp_off(0x27FFFFFFu) == 0x1FFFFFFFu && psp_off(g2) + 0x1800000u <= PSP_MEM_SIZE, "xhi maps above the 128 MB fold");
+        CHECK(psp_off(0x08800000u) == 0x00800000u && psp_off(0x48800000u) == 0x00800000u && psp_off(0x88800000u) == 0x00800000u
+              && psp_off(0x0C800000u) == 0x04800000u && psp_off(0x44000000u) == 0x04000000u, "psp_off keeps RAM, mirrors, VRAM and high RAM");
+        CHECK(psp_off(0x50000000u) == 0x08000000u && psp_off(0x2FFFFFFFu) < PSP_MEM_SIZE && psp_off(0xFFFFFFFFu) < PSP_MEM_SIZE && psp_off(0x3FFFFFFCu) < PSP_MEM_SIZE,
+              "psp_off: uncached xhi folds, any address stays inside the mapping");
+        // full GE addresses (bits 28-29 kept by the widened `ext 24, 4`) come back as they are; 28-bit ones keep the old windows
+        CHECK(psp_ge_addr(g1) == g1 && psp_ge_addr(g2) == g2 && psp_ge_addr(0x5F000000u) == 0x1F000000u && psp_ge_addr(0x14000000u) == 0x14000000u, "full GE addresses");
+        CHECK(psp_ge_addr(0x00001000u) == 0x10001000u && psp_ge_addr(0x07FFFFFCu) == 0x17FFFFFCu, "28-bit GE windows");
+        CHECK(psp_ge_addr(0x08800000u) == 0x08800000u && psp_ge_addr(0x44000000u) == 0x04000000u && psp_ge_addr(0x047FFFFFu) == 0x047FFFFFu
+              && psp_ge_addr(0x0C800000u) == 0x0C800000u && psp_ge_addr(0x0BFFFFFCu) == 0x0BFFFFFCu, "psp_ge_addr leaves the PSP's own addresses");
+        CHECK(psp_guest_ok(0x0FFFFF00u, 0x200u), "psp_guest_ok: a block across high RAM and window A");
+        CHECK(psp_kmem_bump_alloc_hi_span(0x1000u, "span") == 0, "the high RAM + window A span is refused once window A is in use");
+        CHECK(psp_guest_ok(g1, 0x0F000000u) && psp_guest_ok(g2, 0x1800000u) && !psp_guest_ok(0x27FFFFFCu, 8), "psp_guest_ok: xhi blocks ok, region end exact");
     }
     psp_kmem_log_layout("test");
 

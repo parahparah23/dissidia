@@ -6,6 +6,7 @@
 // Nothing is written to the game, to the lock-step state or to any lock-step packet. Online matches only (ad-hoc session with >= 2 players),
 // only when sharing is on and a server address is set (psp_spectate_cfg.h). Every client connects; the server elects the active publisher.
 #include "psp_discord.h"
+#include "psp_memory.h"
 #include "psp_spectate_cfg.h"
 #include "hle/psp_hle_adhoc.h"
 #include "psp_game_module.h"
@@ -76,11 +77,11 @@ namespace {
 
 uint8_t* g_ram = nullptr;
 constexpr uint32_t BATTLE_PTR = 0x089D6A10u, OVL_BASE = 0x089DD4C0u, EXB_CTRL = 0x08A405E0u;
-bool ok(uint32_t a) { return a >= 0x08800000u && a < 0x10000000u; }   // (the heap reaches 0x0F.. with the high RAM region)
-uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
-uint16_t r16(uint32_t a) { uint16_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 2); return v; }
-uint8_t r8(uint32_t a) { return g_ram[a & 0x07FFFFFFu]; }
+bool ok(uint32_t a) { return psp_guest_user_ok(a); }   // (the heap reaches 0x0F.. with the high RAM region, and the GE window)
+uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
+float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + psp_off(a), 4); return f; }
+uint16_t r16(uint32_t a) { uint16_t v; std::memcpy(&v, g_ram + psp_off(a), 2); return v; }
+uint8_t r8(uint32_t a) { return g_ram[psp_off(a)]; }
 bool log_on() { static const bool on = std::getenv("PSPRECOMP_SPECTATE_LOG") != nullptr; return on; }
 int64_t now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -427,13 +428,13 @@ std::string line_stem(uint32_t np) { std::string nm; for (uint32_t k = 0; k < 27
 uint8_t kind_of_actor(uint32_t actor) { for (unsigned i = 0; i < 8; i++) if (g_lkind[i].obj == actor) { const uint8_t k = uint8_t(g_lkind[i].actor); g_lkind[i].obj = 0; return k; } return 0; }   // (one shot)
 void line_load_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
-    uint32_t ovl; std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    uint32_t ovl; std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u) { if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(0x08B0D7F4u) : ovl == 3u ? dissidia_ovl_extra_lookup(0x08B0D7F4u) : nullptr) f(rdram, ctx); return; }
     const uint32_t obj = uint32_t(ctx->r[4]), actor = uint32_t(ctx->r[5]), kind = uint32_t(ctx->r[6]);
     dissidia_spectate_line_note_load(obj, actor);
     g_orig_lload(rdram, ctx);
     dissidia_spectate_line_note_loaded(obj);
-    if (banter_test()) { const uint32_t np = ok(obj) ? r32(obj + 12u) : 0; std::fprintf(stderr, "[SPECBANTER] load tick %.0f obj %08X actor %08X (char %d) kind %u line %s\n", dissidia_battle_age() / 2.f, obj, actor, ok(actor) ? dissidia_fighter_char_id(actor) : -1, kind, ok(np) ? reinterpret_cast<const char*>(g_ram + (np & 0x07FFFFFFu)) : "(none)"); }
+    if (banter_test()) { const uint32_t np = ok(obj) ? r32(obj + 12u) : 0; std::fprintf(stderr, "[SPECBANTER] load tick %.0f obj %08X actor %08X (char %d) kind %u line %s\n", dissidia_battle_age() / 2.f, obj, actor, ok(actor) ? dissidia_fighter_char_id(actor) : -1, kind, ok(np) ? reinterpret_cast<const char*>(g_ram + psp_off(np)) : "(none)"); }
 }
 }  // namespace
 void dissidia_spectate_line_note_loaded(uint32_t obj) {
@@ -471,7 +472,7 @@ void dissidia_spectate_line_note_play(uint32_t obj, uint32_t ra) {   // the game
 namespace {
 void line_play_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
-    uint32_t ovl; std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    uint32_t ovl; std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u) { if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(0x08B0D938u) : ovl == 3u ? dissidia_ovl_extra_lookup(0x08B0D938u) : nullptr) f(rdram, ctx); return; }
     dissidia_spectate_line_note_play(uint32_t(ctx->r[4]), uint32_t(ctx->r[31]));
     g_orig_lplay(rdram, ctx);
@@ -539,7 +540,7 @@ void trk_note(uint32_t ptr, uint8_t cls) {
 }
 FuncPtr g_orig_bullet = nullptr;
 void bullet_hook(uint8_t* rdram, recomp_context* ctx) {
-    uint32_t ovl; std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    uint32_t ovl; std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u) { if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(0x08AD2AF4u) : ovl == 3u ? dissidia_ovl_extra_lookup(0x08AD2AF4u) : nullptr) f(rdram, ctx); return; }
     static const bool test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr;   // offline log of the objects (test rigs)
     if (g_ram && (test || g_live.load(std::memory_order_relaxed))) { const uint32_t b = uint32_t(ctx->r[4]); if (ok(b) && ok(b + 0x110u)) trk_note(b, 1); }
@@ -564,7 +565,7 @@ void dissidia_spectate_chase_note(uint32_t ctl, uint32_t att, uint32_t opp) {
 }
 namespace {
 void chase_hook(uint8_t* rdram, recomp_context* ctx) {
-    uint32_t ovl; std::memcpy(&ovl, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    uint32_t ovl; std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u) { if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(0x08AB6348u) : ovl == 3u ? dissidia_ovl_extra_lookup(0x08AB6348u) : nullptr) f(rdram, ctx); return; }
     dissidia_spectate_chase_note(uint32_t(ctx->r[4]), uint32_t(ctx->r[5]), uint32_t(ctx->r[6]));
     g_orig_chase(rdram, ctx);
@@ -606,7 +607,7 @@ int fight_macs(uint8_t out[2][6]) {
     const uint32_t n = r32(x + 852u);
     if (n != 1u && n != 2u) return 0;
     for (uint32_t i = 0; i < n; i++) {
-        std::memcpy(out[i], g_ram + ((x + 76u + 84u * i) & 0x07FFFFFFu), 6);
+        std::memcpy(out[i], g_ram + psp_off((x + 76u + 84u * i)), 6);
         if (!(out[i][0] | out[i][1] | out[i][2] | out[i][3] | out[i][4] | out[i][5])) return 0;
     }
     return (n == 2u && !std::memcmp(out[0], out[1], 6)) ? 0 : int(n);

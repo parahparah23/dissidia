@@ -163,6 +163,16 @@ uint32_t package_crc(const std::string& bytes) {
     return ~c;
 }
 
+bool is_fighter_model_asset(const std::string& n) {
+    // obj/p_<code>_<digit>p.gmo or obj/p_<code>_<digit>p_a.gmo, <code> = 3 letters + 3 digits (sev100, gst130)
+    if (n.size() < 19 || n.compare(0, 6, "obj/p_") != 0) return false;
+    for (int k = 6; k < 9; k++) if (n[k] < 'a' || n[k] > 'z') return false;
+    for (int k = 9; k < 12; k++) if (n[k] < '0' || n[k] > '9') return false;
+    if (n[12] != '_' || n[13] < '1' || n[13] > '9' || n[14] != 'p') return false;
+    const std::string rest = n.substr(15);
+    return rest == ".gmo" || rest == "_a.gmo";
+}
+
 std::string normalize_asset_path(const std::string& rel) {
     std::string p;
     for (char ch : rel) p.push_back(ch == '\\' ? '/' : (char)std::tolower((unsigned char)ch));
@@ -287,7 +297,9 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
             uint32_t flags = e->flags();
             const uint32_t old_size = e->size();
             IndexEntry ne = *e;
-            if (need <= e->sectors()) {
+            const bool keep = keep_retail_ && keep_retail_(norm);
+            if (keep) { ov.has_retail = true; ov.retail = *e; }
+            if (need <= e->sectors() && !keep) {
                 ov.start = (uint64_t)e->sector * kSectorSize;
                 ov.span = (uint64_t)e->sectors() * kSectorSize;
                 // sectors() may be 0 for an empty original; keep at least `need`

@@ -149,8 +149,8 @@ double now_s() {
 }
 int64_t now_ms() { return static_cast<int64_t>(now_s() * 1000.0); }
 
-float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
-void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &f, 4); }
+float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + psp_off(a), 4); return f; }
+void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + psp_off(a), &f, 4); }
 
 bool ram_ok(uint32_t a, uint32_t n) { return psp_guest_user_ok(a, n); }
 bool rdvec(uint32_t a, float* v) {
@@ -176,7 +176,7 @@ bool cine_frame(const float* eye, const float* tgt, float* E, float* F, float* w
     uint32_t tg;
     if (!rdvec(g_cine_actor + ACT_POS, P)) return false;
     if (!ram_ok(g_cine_actor + ACT_TARGET, 4)) return false;
-    std::memcpy(&tg, g_ram + ((g_cine_actor + ACT_TARGET) & 0x07FFFFFFu), 4);
+    std::memcpy(&tg, g_ram + psp_off((g_cine_actor + ACT_TARGET)), 4);
     if (!ram_ok(tg, 0x100) || !rdvec(tg + ACT_POS, T)) return false;
     const float C[3] = {P[0], P[1] + 1.2f, P[2]};          // Noctis's chest
     float v[3] = {eye[0] - C[0], eye[1] - C[1], eye[2] - C[2]};
@@ -232,7 +232,7 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
         latched_for = g_dissidia_entr_actor; latched_at = g_dissidia_entr_pose_at;
         chain = g_dissidia_entr_tight && have_last && age - last_age < 8.f; if (chain) for (int i = 0; i < 3; i++) { base_E[i] = last_E[i]; base_F[i] = last_F[i]; }
         // toward his foe: the battle-start pose turns him to face the opponent (his facing at the start of the pose is still the fly-in's)
-        uint32_t foe; std::memcpy(&foe, g_ram + ((g_dissidia_entr_actor + 0x300u) & 0x07FFFFFFu), 4);
+        uint32_t foe; std::memcpy(&foe, g_ram + psp_off((g_dissidia_entr_actor + 0x300u)), 4);
         float T[3];
         // his model's facing (the matrix forward row); PSPRECOMP_ENTRCAM_FOE=1: toward the foe
         if (std::getenv("PSPRECOMP_ENTRCAM_FOE") && ram_ok(foe, 0x100) && rdvec(foe + ACT_POS, T)) { ld[0] = T[0] - P[0]; ld[1] = T[2] - P[2]; }
@@ -241,7 +241,7 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
             // (19 Nov: that "row" is not a facing at all - it read NaN, (0.15, 3.14), (0, 0), (1, 0) for different members. The model is drawn with the
             // actor's world matrix +0x00 / +0x330, forward = row 2 (x +0x350, z +0x358), which the game builds every tick from the forward vector +0x90;
             // tagteam.cpp face_foe() -> model_face_yaw() now turns that vector toward the foe. PSPRECOMP_ENTRCAM_OLDDIR=1: the old +0x398 row.)
-            uint32_t mo; std::memcpy(&mo, g_ram + ((g_dissidia_entr_actor + 0x398u) & 0x07FFFFFFu), 4);
+            uint32_t mo; std::memcpy(&mo, g_ram + psp_off((g_dissidia_entr_actor + 0x398u)), 4);
             if (std::getenv("PSPRECOMP_ENTRCAM_YAW")) { const float yaw = rdf(g_dissidia_entr_actor + 0x9Cu); ld[0] = std::sin(yaw); ld[1] = std::cos(yaw); }
             else if (std::getenv("PSPRECOMP_ENTRCAM_OLDDIR")) { if (ram_ok(mo, 0x300)) { ld[0] = rdf(mo + 0x240u); ld[1] = rdf(mo + 0x248u); } }
             else { ld[0] = rdf(g_dissidia_entr_actor + 0x350u); ld[1] = rdf(g_dissidia_entr_actor + 0x358u); } }
@@ -333,7 +333,7 @@ bool vic_frame(const float* eye, const float* tgt, float* E, float* F, float* w)
     return true;
 }
 
-uint32_t overlay_id() { uint32_t id; std::memcpy(&id, g_ram + (OVL_BASE & 0x07FFFFFFu), 4); return id; }
+uint32_t overlay_id() { uint32_t id; std::memcpy(&id, g_ram + psp_off(OVL_BASE), 4); return id; }
 
 // Which fighter this player's VIEW follows, without touching the simulation.
 //   The camera manager's slot table (mgr + 0x6D0 + 4 * i, 8 entries; the fighters' lock blocks, actor + 0x5AC) is
@@ -346,7 +346,7 @@ uint32_t overlay_id() { uint32_t id; std::memcpy(&id, g_ram + (OVL_BASE & 0x07FF
 //   So to show another fighter, put that slot's camera into the final eye / look-at here (view only), and leave the table,
 //   the lock blocks and +0x125 alone. dissidia_camera_set_view_slot(i) (-1 = the game's choice); PSPRECOMP_CAM_VIEW_SLOT=<i>
 //   for tests. The slot's camera is read as the update copied it at its start (one update old).
-uint32_t rd32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
+uint32_t rd32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 int g_view_slot = -2;   // -2: not read from the environment yet
 uint32_t g_view_actor = 0; float g_vf_dx = 0.f, g_vf_dz = 1.f;
 bool view_follow_frame(uint32_t eye) {
@@ -366,7 +366,7 @@ bool view_follow_frame(uint32_t eye) {
 void view_slot_frame(uint32_t eye) {
     if (g_view_slot == -2) { const char* e = std::getenv("PSPRECOMP_CAM_VIEW_SLOT"); g_view_slot = e && *e ? std::atoi(e) : -1; }
     if (g_view_slot < 0 || g_view_slot > 7 || !g_mgr) return;
-    uint32_t lb; std::memcpy(&lb, g_ram + ((g_mgr + 0x6D0u + 4u * g_view_slot) & 0x07FFFFFFu), 4);
+    uint32_t lb; std::memcpy(&lb, g_ram + psp_off((g_mgr + 0x6D0u + 4u * g_view_slot)), 4);
     if (!lb) return;
     const uint32_t s = g_mgr + 0x110u + 0x30u * static_cast<uint32_t>(g_view_slot);
     float E[3], T[3];
@@ -412,7 +412,7 @@ bool pl_pos(float* P) {
 // (zoom effects): a value that is not the one we wrote last is taken as the new base.
 float g_fov_written = 0.f, g_fov_base = 0.f;
 void apply_fov(uint8_t* rdram) {
-    uint8_t* p = rdram + ((g_mgr + 0xC0u) & 0x07FFFFFFu);
+    uint8_t* p = rdram + psp_off((g_mgr + 0xC0u));
     float f; std::memcpy(&f, p, sizeof f);
     const int off = ge_fov_offset();
     if (g_fov_written != 0.f && f == g_fov_written) f = g_fov_base;   // still ours: back to the game's value
@@ -483,7 +483,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     // the lock-on ring, see the PSP aspect); the runtime's draw_wide_x widens the drawing as before.
     static const bool wide_cull = !(std::getenv("PSPRECOMP_WIDE_CULL") && std::getenv("PSPRECOMP_WIDE_CULL")[0] == '0');   // =0: the PSP's own aspect (A/B tests)
     const bool set_wide = wide_cull && ge_draw_widescreen();
-    auto set_aspect = [&](float asp) { gw_memcpy(rdram, rdram + ((g_mgr + 0xCCu) & 0x07FFFFFFu), &asp, sizeof asp); };
+    auto set_aspect = [&](float asp) { gw_memcpy(rdram, rdram + psp_off((g_mgr + 0xCCu)), &asp, sizeof asp); };
     if (set_wide) set_aspect(480.0f / 272.0f);
     float sx = 0, sy = 0;
     bool active = psp_ctrl_right_stick(&sx, &sy);
@@ -506,7 +506,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
         }
         const uint32_t pl = g_hold_on && g_lock_fn && !field ? dissidia_player_actor() : 0;
         if (pl && ram_ok(pl, 0x5B0)) {
-            uint32_t blk; std::memcpy(&blk, g_ram + ((pl + ACT_LOCK) & 0x07FFFFFFu), 4);
+            uint32_t blk; std::memcpy(&blk, g_ram + psp_off((pl + ACT_LOCK)), 4);
             if (ram_ok(blk, 0x140)) {
                 const recomp_context saved = *ctx;
                 ctx->r[4] = static_cast<int32_t>(blk);

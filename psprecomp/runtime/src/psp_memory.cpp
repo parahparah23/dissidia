@@ -66,7 +66,7 @@ uint8_t* psp_rmap_set(uint8_t* map) { uint8_t* old = psp_rmap; psp_rmap = map; r
 uint32_t psp_rwatch_n = [] {
     uint32_t n = 0; const char* e = std::getenv("PSPRECOMP_RWATCH");
     extern uint32_t psp_rwatch_lo[4], psp_rwatch_hi[4];
-    while (e && *e && n < 4) { char* q; const unsigned long lo = std::strtoul(e, &q, 16); if (*q != '-') break; const unsigned long hi = std::strtoul(q + 1, &q, 16); psp_rwatch_lo[n] = lo & 0x07FFFFFFu; psp_rwatch_hi[n] = hi & 0x07FFFFFFu; n++; e = *q == ',' ? q + 1 : q; }
+    while (e && *e && n < 4) { char* q; const unsigned long lo = std::strtoul(e, &q, 16); if (*q != '-') break; const unsigned long hi = std::strtoul(q + 1, &q, 16); psp_rwatch_lo[n] = psp_off(lo); psp_rwatch_hi[n] = psp_off(hi); n++; e = *q == ',' ? q + 1 : q; }
     return n;
 }();
 uint32_t psp_rwatch_lo[4], psp_rwatch_hi[4];

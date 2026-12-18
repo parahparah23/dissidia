@@ -9,6 +9,7 @@
 //     another character's ability list is put back from the snapshot, with a loud [SAVEGUARD] line. Normal progress (exp, stats, a level-up, new abilities) is kept.
 // PSPRECOMP_SAVEGUARD=0: off. PSPRECOMP_SAVEGUARD_TEST=<charId>: test aid, damages that record (level 0 + another character's ability list) right after a load and runs the check.
 #include <cstdint>
+#include "psp_memory.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -19,7 +20,7 @@ extern void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode
 namespace {
 constexpr uint32_t kTab = 0x08BAFC90u, kStride = 0x778u, kChars = 31u, kAbil = 0x3C0u, kAbilEnd = 0x600u;
 std::vector<uint8_t> g_snap;   // kChars records as of the last load / save; empty = none
-inline uint8_t* rec(uint8_t* ram, uint32_t i) { return ram + ((kTab + i * kStride) & 0x07FFFFFFu); }
+inline uint8_t* rec(uint8_t* ram, uint32_t i) { return ram + psp_off((kTab + i * kStride)); }
 bool table_sane(uint8_t* ram) { return rec(ram, 0)[0] == 1 && rec(ram, 1)[0] == 2 && rec(ram, 2)[0] == 3; }
 void take(uint8_t* ram) { g_snap.assign(rec(ram, 0), rec(ram, 0) + kChars * kStride); }
 // the ability list's low bytes (the high byte is the owner's id, which a relabelled clone changes)
@@ -36,11 +37,11 @@ void hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t resul
     if (!after && !is_save) return;
     if (after && result != 0) return;
     {   // the request's data buffer must hold the live record table (listload / save use the game's own save block at 0x08BAFC40; autoload goes through a temporary buffer)
-        const uint32_t buf = *reinterpret_cast<uint32_t*>(ram + ((param + 0x74u) & 0x07FFFFFFu)), sz = *reinterpret_cast<uint32_t*>(ram + ((param + 0x7Cu) & 0x07FFFFFFu));
+        const uint32_t buf = *reinterpret_cast<uint32_t*>(ram + psp_off((param + 0x74u))), sz = *reinterpret_cast<uint32_t*>(ram + psp_off((param + 0x7Cu)));
         if (buf > kTab || kTab + kChars * kStride > buf + sz) return; }
     if (!table_sane(ram)) return;
     // only the main game data (saveName "GameData.."; the dialog's request struct: +0x4C): ExtGameData / FCard / Quest loads must not take a damaged table as the baseline
-    if (std::memcmp(ram + ((param + 0x4Cu) & 0x07FFFFFFu), "GameData", 8) != 0) return;
+    if (std::memcmp(ram + psp_off((param + 0x4Cu)), "GameData", 8) != 0) return;
     if (after) { take(ram);   // a save that loaded / was written: the new baseline
         if (const char* t = std::getenv("PSPRECOMP_SAVEGUARD_TEST")) { if (after && !is_save) {   // test aid: right after the load damage the record the way the Deck save was damaged and run the check
             const uint32_t id = static_cast<uint32_t>(std::atoi(t)), other = id == 24u ? 23u : 24u;

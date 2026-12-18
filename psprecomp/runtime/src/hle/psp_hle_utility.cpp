@@ -242,9 +242,9 @@ static void log_vram_copy(const char* who, uint32_t dst, uint32_t src, uint32_t 
 // [LABY] issue #82: bulk writes that touch the Labyrinth battle-result record area 0x09B698D8 (..0x09B69B10)
 static void laby_bulk_watch(const char* who, uint32_t dst, uint32_t n, uint32_t src, const recomp_context* ctx) {
     static int lines = 0;
-    const uint32_t d = dst & PSP_ADDR_MASK;
+    const uint32_t d = psp_off(dst);
     if (lines >= 100 || n == 0) return;
-    if (d + n <= (0x09B69800u & PSP_ADDR_MASK) || d >= (0x09B69C00u & PSP_ADDR_MASK)) return;
+    if (d + n <= psp_off(0x09B69800u) || d >= psp_off(0x09B69C00u)) return;
     lines++;
     std::fprintf(stderr, "[LABY] BULK-WRITE %s dst=%08X n=0x%X src=%08X ra=%08X\n", who, dst, n, src, static_cast<uint32_t>(ctx->r[31]));
 }
@@ -252,20 +252,20 @@ static void hle_sceKernelMemcpy(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
     log_vram_copy("sceKernelMemcpy", dst, src, n);
     laby_bulk_watch("sceKernelMemcpy", dst, n, src, ctx);
-    if (n) { std::memmove(rdram + (dst & PSP_ADDR_MASK), rdram + (src & PSP_ADDR_MASK), n); psp_wmark_range(dst & PSP_ADDR_MASK, n); }
+    if (n) { std::memmove(rdram + psp_off(dst), rdram + psp_off(src), n); psp_wmark_range(psp_off(dst), n); }
     ctx->r[2] = static_cast<int32_t>(dst);
 }
 static void hle_sceKernelMemset(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]); int c = ctx->r[5]; uint32_t n = static_cast<uint32_t>(ctx->r[6]);
     laby_bulk_watch("sceKernelMemset", dst, n, 0, ctx);
-    if (n) { std::memset(rdram + (dst & PSP_ADDR_MASK), c, n); psp_wmark_range(dst & PSP_ADDR_MASK, n); }
+    if (n) { std::memset(rdram + psp_off(dst), c, n); psp_wmark_range(psp_off(dst), n); }
     ctx->r[2] = static_cast<int32_t>(dst);
 }
 static void hle_sceDmacMemcpy(uint8_t* rdram, recomp_context* ctx) {
     uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
     log_vram_copy("sceDmacMemcpy", dst, src, n);
     laby_bulk_watch("sceDmacMemcpy", dst, n, src, ctx);
-    if (n) { std::memmove(rdram + (dst & PSP_ADDR_MASK), rdram + (src & PSP_ADDR_MASK), n); psp_wmark_range(dst & PSP_ADDR_MASK, n); }
+    if (n) { std::memmove(rdram + psp_off(dst), rdram + psp_off(src), n); psp_wmark_range(psp_off(dst), n); }
     ctx->r[2] = SCE_OK;
 }
 
@@ -346,7 +346,7 @@ static bool audio_submit(uint8_t* rdram, int source, uint32_t buf, int frames,
                          bool mono, int volL, int volR) {
     if (!buf || frames <= 0) return false;
     uint64_t bytes = static_cast<uint64_t>(frames) * (mono ? 2 : 4);
-    uint32_t off = buf & PSP_ADDR_MASK;
+    uint32_t off = psp_off(buf);
     if (off < 0x10000u || off + bytes > PSP_MEM_SIZE) return false;
     psp_audio_push(source, reinterpret_cast<const int16_t*>(rdram + off),
                    frames, mono ? 1 : 2, volL, volR);
@@ -610,7 +610,7 @@ static void hle_sceKernelLoadModule(
 ) {
     uint32_t path_ptr = static_cast<uint32_t>(ctx->r[4]);
     const char* path = reinterpret_cast<const char*>(
-        rdram + (path_ptr & PSP_ADDR_MASK));
+        rdram + psp_off(path_ptr));
 
     // Special case: BOOT.BIN self-load.
     // PPSSPP handles this via __KernelLoadExec (full restart).
@@ -632,7 +632,7 @@ static void hle_sceKernelLoadModule(
         psp_alloc_kernel_memory(NATIVE_MODULE_SIZE);
     if (mod_addr != 0) {
         std::memset(
-            rdram + (mod_addr & PSP_ADDR_MASK),
+            rdram + psp_off(mod_addr),
             0, NATIVE_MODULE_SIZE);
         // entry_addr = 0xFFFFFFFF (fake module, no entry)
         psp_mem_write<uint32_t>(
@@ -652,7 +652,7 @@ static void hle_sceKernelLoadModule(
         }
         std::strncpy(
             reinterpret_cast<char*>(
-                rdram + ((mod_addr + 0x08) & PSP_ADDR_MASK)),
+                rdram + psp_off((mod_addr + 0x08))),
             filename, 27);
     }
 
@@ -870,8 +870,8 @@ static void hle_sceKernelQueryModuleInfo(
 
     // name (28 bytes)
     std::memcpy(
-        rdram + ((info_addr + 0x44) & PSP_ADDR_MASK),
-        rdram + ((native_addr + 0x08) & PSP_ADDR_MASK),
+        rdram + psp_off((info_addr + 0x44)),
+        rdram + psp_off((native_addr + 0x08)),
         28);
 
     std::fprintf(stderr,

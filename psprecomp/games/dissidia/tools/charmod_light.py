@@ -32,9 +32,13 @@ DEFAULTS = {                        # u_* uniforms of fx_shaders/lit/character.f
     'rim_width': 0.18,                # rim width
     'rim_dir': [0.6, 0.3, -0.75],     # which side the rim is on, camera space (right and up)
     'rim_colour': '#e2efff',
+    'bump': 1.0,                      # with a material map (skins/<skin>/hd/<n>_mat.png): how much its normal map shapes the light
+    'metal': 1.0,                     # ... and how much its metal parts shine like metal (tinted reflections) instead of paint
     'face': 0.7,                      # build time, not a uniform: how round the head's shading is (0 = as modelled)
+    'skip': [],                       # build time: body texture indices left unlit (an animated eyelid texture: lit, the open
+                                      # eye's clear lid showed as a pale film). Ignored on a one-texture body
 }
-NOT_UNIFORMS = {'face'}
+NOT_UNIFORMS = {'face', 'skip'}
 
 # Named looks (mod.json body.lighting.preset): each changes some of the defaults; settings given beside the preset
 # change it further. 'cel' is the defaults. The Move Studio's Lighting panel has a copy (studio/lighting.js LIT_PRESETS).
@@ -216,22 +220,47 @@ def head_info(m, amount):
 
 
 def light_model(model_bytes, s=None):
-    """The model with normals on its body part (its warp ghosts are left as they are). s: settings() (for 'face')."""
+    """The model with normals on its body and weapon parts (its warp ghosts are left as they are). s: settings() (for 'face')."""
     import charmod_gmo as G
     m = G.Model(model_bytes)
     pi = m.slots()['body']['part']
     face = (s or DEFAULTS).get('face', DEFAULTS['face'])
     new = add_normals(m.parts[pi].to_bytes(), G.model_ranges(m), head=head_info(m, face))
     m.mm.children[m.mm.children.index(m.parts[pi])] = C.parse_chunks(new, 0, len(new))[0]
+    for i in [i for i, p in enumerate(m.parts) if p.name.startswith('wep') and i != pi]:   # weapons too (their lit draws: ntmod)
+        new = add_normals(m.parts[i].to_bytes(), G.model_ranges(m))
+        m.mm.children[m.mm.children.index(m.parts[i])] = C.parse_chunks(new, 0, len(new))[0]
     return m.to_bytes()
 
 
-def body_texture_ids(model_bytes):
-    """texture-pack ids of the body's textures (what the FX shader matches), in body texture order"""
+def body_texture_ids(model_bytes, skip=()):
+    """texture-pack ids of the body's textures (what the FX shader matches), in body texture order, without the
+    indices in skip (when the body has more than one texture)"""
     import charmod_gmo as G
     import texpack_id as TP
     m = G.Model(model_bytes)
-    return [TP.gim_id(m.texture_image(t)[4:])[0] for t in m.slots()['body']['textures']]
+    tex = m.slots()['body']['textures']
+    if len(tex) > 1:
+        tex = [t for k, t in enumerate(tex) if k not in set(skip or ())]
+    return [TP.gim_id(m.texture_image(t)[4:])[0] for t in tex]
+
+
+def material_maps(model_bytes, hd_dir, skip=()):
+    """{texture-pack id: skins/<skin>/hd/<n>_mat.png} for the lit body textures that have a material map (ntmod writes
+    one beside the HD picture: normal x, y, metal, roughness). Same order and skip as body_texture_ids; a one-texture
+    body's atlas is 1.png, so its map is 1_mat.png"""
+    import charmod_gmo as G
+    import texpack_id as TP
+    m = G.Model(model_bytes)
+    tex = m.slots()['body']['textures']
+    out = {}
+    for k, t in enumerate(tex):
+        if len(tex) > 1 and k in set(skip or ()):
+            continue
+        p = os.path.join(hd_dir, '%d_mat.png' % (1 if len(tex) == 1 else k))
+        if os.path.isfile(p):
+            out['%016x' % TP.gim_id(m.texture_image(t)[4:])[0]] = p
+    return out
 
 
 def settings(body):
@@ -250,12 +279,26 @@ def settings(body):
     return s
 
 
-def fx_draws(name, ids, s):
-    """manifest draws for one character's lit body"""
+def fx_draws(name, ids, s, mats=None, tag=''):
+    """manifest draws for one character's lit body. mats: material_maps(); a draw with one samples it as u_mat
+    (installed as fx_shaders/lit/<name>/<id>_mat.png, mat_file()). tag: in the draw names (lit/<name>/<tag><k>), 'w' for
+    the weapons"""
     import math
     def unit(v):
         n = math.sqrt(sum(x * x for x in v)) or 1.0
         return [round(x / n, 4) for x in v]
     u = {'u_' + k: (unit(v) if k.endswith('_dir') else v) for k, v in s.items() if k not in NOT_UNIFORMS}
-    return [{'name': 'lit/%s/%d' % (name, k), 'hash': '%016x' % tid, 'frag': SHADER, 'uniforms': u}
-            for k, tid in enumerate(dict.fromkeys(ids))]
+    out = []
+    for k, tid in enumerate(dict.fromkeys(ids)):
+        h = '%016x' % tid
+        d = {'name': 'lit/%s/%s%d' % (name, tag, k), 'hash': h, 'frag': SHADER, 'uniforms': dict(u, u_mat_on=0.0)}
+        if h in (mats or {}):
+            d['uniforms']['u_mat_on'] = 1.0
+            d['textures'] = {'u_mat': {'file': mat_file(name, h), 'clamp': True, 'material': True}}   # material: reflections too
+        out.append(d)
+    return out
+
+
+def mat_file(name, h):
+    """a material map's path in fx_shaders/"""
+    return 'lit/%s/%s_mat.png' % (name, h)

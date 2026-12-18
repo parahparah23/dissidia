@@ -130,8 +130,14 @@ static inline int32_t psp_cvt_w_s(uint32_t fcr31, float f) {
 using FuncPtr = void(*)(uint8_t*, recomp_context*);
 FuncPtr RECOMP_LOOKUP(uint32_t vaddr);
 
+// Guest address -> offset in the 512 MB rdram mapping (runtime psp_memory.h psp_off): the usual 0x07FFFFFF fold
+// (the PSP's mirrors) below guest 0x10000000, and guest 0x10000000-0x27FFFFFF (the host's extra region, address bits 28-29)
+// to offsets 0x08000000+. Always below PSP_MAP_SIZE, so any pointer, even garbage, stays inside the mapping.
+#define PSP_MAP_SIZE 0x20000000U
+#define PSP_WMAP_PG (PSP_MAP_SIZE >> 6)
+#define PSP_OFF(a) (((a) & 0x30000000U) ? ((((a) & 0x3FFFFFFFU) - 0x08000000U) & (PSP_MAP_SIZE - 1U)) : ((a) & 0x07FFFFFFU))
 // Memory accessors — type-safe rdram access (EMIT-13)
-// Bounds-checked: masked offset + sizeof(T) must fit within 128MB rdram.
+// Bounds-checked: masked offset + sizeof(T) must fit within the rdram mapping.
 // NULL-page guard (issue #29): checked on the UNMASKED virtual address —
 // scratchpad starts at 0x00010000 and kernel mirrors (0x08000000+) have
 // unmasked values >= 0x00010000, so only genuinely invalid low pointers hit it.
@@ -143,8 +149,8 @@ inline T psp_mem_read(uint8_t* rdram, uint32_t addr) {
     if (addr < 0x00010000U) {
         return T{};
     }
-    uint32_t off = addr & 0x07FFFFFFU;
-    if (off + sizeof(T) > 0x08000000U) {
+    uint32_t off = PSP_OFF(addr);
+    if (off + sizeof(T) > PSP_MAP_SIZE) {
         T zero{};
         return zero;
     }
@@ -164,24 +170,24 @@ extern __thread uint8_t* psp_wmap;
 #else
 extern __thread uint8_t* psp_wmap __attribute__((tls_model("initial-exec")));
 #endif
-// Each map is the line bytes (2 MB) followed by one byte per 4 KB page (32 KB, at +0x200000): the page byte says "a line of this page
+// Each map is the line bytes (PSP_MAP_SIZE / 64) followed by one byte per 4 KB page (at +PSP_WMAP_PG): the page byte says "a line of this page
 // is marked", so a reader looks at the pages written since its last look instead of the whole 2 MB (psp_wmap_take; 10 Dec: the full
 // read of five maps every gameplay frame cost 2.8 ms on a Steam Deck and 9.5 ms on a Pixel 10 Pro Fold).
-static inline void psp_wmark(uint32_t off) { uint8_t* m = psp_wmap; m[off >> 6] = 1; m[0x200000U + (off >> 12)] = 1; }
+static inline void psp_wmark(uint32_t off) { uint8_t* m = psp_wmap; m[off >> 6] = 1; m[PSP_WMAP_PG + (off >> 12)] = 1; }
 static inline void psp_wmark_range(uint32_t off, uint32_t n) {   // off already masked; n bytes (0 = nothing)
-    if (n == 0 || off >= 0x08000000U) return;
+    if (n == 0 || off >= PSP_MAP_SIZE) return;
     uint32_t end = off + n - 1;
-    if (end >= 0x08000000U || end < off) end = 0x07FFFFFFU;
+    if (end >= PSP_MAP_SIZE || end < off) end = PSP_MAP_SIZE - 1U;
     uint8_t* m = psp_wmap;
-    for (uint32_t l = off >> 6; l <= (end >> 6); l++) { m[l] = 1; m[0x200000U + (l >> 6)] = 1; }
+    for (uint32_t l = off >> 6; l <= (end >> 6); l++) { m[l] = 1; m[PSP_WMAP_PG + (l >> 6)] = 1; }
 }
 template<typename T>
 inline void psp_mem_write(uint8_t* rdram, uint32_t addr, T val) {
     if (addr < 0x00010000U) {
         return;
     }
-    uint32_t off = addr & 0x07FFFFFFU;
-    if (off + sizeof(T) > 0x08000000U) {
+    uint32_t off = PSP_OFF(addr);
+    if (off + sizeof(T) > PSP_MAP_SIZE) {
         return;
     }
     std::memcpy(rdram + off, &val, sizeof(T));
@@ -307,9 +313,9 @@ extern void vfpu_unknown_stub(recomp_context* ctx, uint8_t* rdram, uint32_t opco
 // Semantics match PPSSPP MIPSInt.cpp exactly (little-endian PSP).
 // Uses memcpy for aligned word access to avoid strict-aliasing UB.
 static inline void psp_lwl(uint8_t* rdram, int32_t& rt, uint32_t addr) {
-    uint32_t masked = addr & 0x07FFFFFFU;
+    uint32_t masked = PSP_OFF(addr);
     uint32_t aligned = masked & ~3U;
-    if (aligned + 4 > 0x08000000U) return;
+    if (aligned + 4 > PSP_MAP_SIZE) return;
     uint32_t mem;
     std::memcpy(&mem, rdram + aligned, 4);
     uint32_t shift = (masked & 3) * 8;
@@ -317,9 +323,9 @@ static inline void psp_lwl(uint8_t* rdram, int32_t& rt, uint32_t addr) {
 }
 
 static inline void psp_lwr(uint8_t* rdram, int32_t& rt, uint32_t addr) {
-    uint32_t masked = addr & 0x07FFFFFFU;
+    uint32_t masked = PSP_OFF(addr);
     uint32_t aligned = masked & ~3U;
-    if (aligned + 4 > 0x08000000U) return;
+    if (aligned + 4 > PSP_MAP_SIZE) return;
     uint32_t mem;
     std::memcpy(&mem, rdram + aligned, 4);
     uint32_t shift = (masked & 3) * 8;
@@ -327,9 +333,9 @@ static inline void psp_lwr(uint8_t* rdram, int32_t& rt, uint32_t addr) {
 }
 
 static inline void psp_swl(uint8_t* rdram, uint32_t rt, uint32_t addr) {
-    uint32_t masked = addr & 0x07FFFFFFU;
+    uint32_t masked = PSP_OFF(addr);
     uint32_t aligned = masked & ~3U;
-    if (aligned + 4 > 0x08000000U) return;
+    if (aligned + 4 > PSP_MAP_SIZE) return;
     uint32_t mem;
     std::memcpy(&mem, rdram + aligned, 4);
     uint32_t shift = (masked & 3) * 8;
@@ -339,9 +345,9 @@ static inline void psp_swl(uint8_t* rdram, uint32_t rt, uint32_t addr) {
 }
 
 static inline void psp_swr(uint8_t* rdram, uint32_t rt, uint32_t addr) {
-    uint32_t masked = addr & 0x07FFFFFFU;
+    uint32_t masked = PSP_OFF(addr);
     uint32_t aligned = masked & ~3U;
-    if (aligned + 4 > 0x08000000U) return;
+    if (aligned + 4 > PSP_MAP_SIZE) return;
     uint32_t mem;
     std::memcpy(&mem, rdram + aligned, 4);
     uint32_t shift = (masked & 3) * 8;

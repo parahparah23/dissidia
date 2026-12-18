@@ -105,7 +105,7 @@ static void hle_sceKernelCreateThread(
     uint32_t attr     = static_cast<uint32_t>(ctx->r[8]);  // t0 = arg 5
 
     const char* name = reinterpret_cast<const char*>(
-        rdram + (name_ptr & PSP_ADDR_MASK));
+        rdram + psp_off(name_ptr));
 
     // Allocate guest stack
     // psp_alloc_stack returns the LOWEST address of the block; the thread's
@@ -192,7 +192,7 @@ static void hle_sceKernelStartThread(
     const uint32_t stack_end = pt->stack_top;          // end of the stack block
     const uint32_t stack_top = stack_end - 0x100;      // k0 area = last 256 bytes
     std::memset(
-        rdram + (stack_top & PSP_ADDR_MASK), 0, 0x100);
+        rdram + psp_off(stack_top), 0, 0x100);
     psp_mem_write<int32_t>(
         rdram, stack_top + 0xC0, it->second.uid);
     psp_mem_write<uint32_t>(
@@ -215,7 +215,7 @@ static void hle_sceKernelStartThread(
         psp_alloc_kernel_memory(PSP_REENT_SIZE);
     if (reent_addr != 0) {
         std::memset(
-            rdram + (reent_addr & PSP_ADDR_MASK),
+            rdram + psp_off(reent_addr),
             0, PSP_REENT_SIZE);
         psp_mem_write<uint32_t>(
             rdram, stack_top + 0x00, reent_addr);
@@ -235,8 +235,8 @@ static void hle_sceKernelStartThread(
         uint32_t new_sp =
             static_cast<uint32_t>(pt->ctx.r[29]) - aligned_len;
         std::memcpy(
-            rdram + (new_sp & PSP_ADDR_MASK),
-            rdram + (argp & PSP_ADDR_MASK),
+            rdram + psp_off(new_sp),
+            rdram + psp_off(argp),
             static_cast<size_t>(arglen));
         pt->ctx.r[4] = arglen;
         pt->ctx.r[5] = static_cast<int32_t>(new_sp);
@@ -562,7 +562,7 @@ static void hle_sceKernelCreateCallback(
     uint32_t user_arg = static_cast<uint32_t>(ctx->r[6]);
 
     const char* name = reinterpret_cast<const char*>(
-        rdram + (name_ptr & PSP_ADDR_MASK));
+        rdram + psp_off(name_ptr));
 
     int uid = psp_next_uid();
     PspCallback cb{};

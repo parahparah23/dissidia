@@ -4,6 +4,7 @@
 // PSPRECOMP_ROLLBACK_PROBE=1 (diagnostic): per frame of the game's frame loop (FUN_088EC010), which guest memory changed outside
 // and inside the loop, as 4 KB pages / bytes, and which 64 KB blocks keep changing.
 #include "psp_game_module.h"
+#include "psp_memory.h"
 #include "psp_runtime.h"
 #include "hle/psp_hle.h"
 #include "recomp.h"
@@ -47,6 +48,7 @@
 #include <unordered_set>
 #include <vector>
 #include "psp_scheduler.h"
+const std::vector<std::pair<uint32_t, uint32_t>>& dissidia_model_rb_blocks();   // hooks_models.cpp
 void ge_draw_record_frames(int n, const char* dir);   // psp_ge_draw.cpp (the HOLDREC diagnostic)
 void dissidia_orb_digest(uint32_t frame, char kind);
 void dissidia_orb_pass_end(uint32_t frame, char kind);   // tagteam_net.cpp (PSPRECOMP_ORBDIG=2)
@@ -148,8 +150,8 @@ constexpr uint32_t RAM_LO = 0x00800000u, RAM_HI = 0x04000000u;   // offsets of t
 constexpr uint32_t PAGE = 4096;
 
 uint8_t* g_ram = nullptr;
-uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-void w32(uint32_t a, uint32_t v) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &v, 4); }
+uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
+void w32(uint32_t a, uint32_t v) { std::memcpy(g_ram + psp_off(a), &v, 4); }
 FuncPtr g_orig_pump = nullptr;
 int g_probe = 0;
 std::vector<uint8_t> g_shadow;
@@ -321,7 +323,7 @@ void probe3(uint8_t* rdram, recomp_context* ctx) {
     if (outer_on) outer_cmp(false);
     Snap& s = g_ring[n % RING];
     s.frame = n; copy_regions(s.mem); s.vals = state_vals();
-    s.sp = static_cast<uint32_t>(ctx->r[29]) & 0x07FFFFFFu; s.stack.assign(g_ram + s.sp - STACK_WIN, g_ram + s.sp);
+    s.sp = psp_off(static_cast<uint32_t>(ctx->r[29])); s.stack.assign(g_ram + s.sp - STACK_WIN, g_ram + s.sp);
     run_root(rdram, ctx, false);
     if (outer_on && n % 30 == 0) outer_cmp(true);
     g_after[n % RING] = state_vals();
@@ -365,7 +367,7 @@ void probe3(uint8_t* rdram, recomp_context* ctx) {
     {   // the fighter structs word by word: before the pass / after the real pass / after the resim
         const uint32_t battle = r32(0x089D6A10u);
         for (int f = 0; f < 2; f++) {
-            const uint32_t a = r32(battle + 56 + 4 * f) & 0x07FFFFFFu; int shown = 0;
+            const uint32_t a = psp_off(r32(battle + 56 + 4 * f)); int shown = 0;
             const std::vector<uint8_t>& pre = g_ring[first % RING].mem;
             for (uint32_t o = 0; o < 0x1100 && shown < 30; o += 4) {
                 uint32_t x, y, z; const size_t idx = a - R_LO[0] + o;
@@ -507,7 +509,7 @@ bool rb_fight_on() {
 }
 
 constexpr uint32_t LINE = 64, PAGE_SHIFT = 12;
-constexpr uint32_t OFF_SPAN = 0x08000000u;
+constexpr uint32_t OFF_SPAN = PSP_MEM_SIZE;   // (the 256 MB mapping: the model blocks can be in the extra region)
 std::vector<uint8_t> g_lcls; std::vector<uint32_t> g_lfr, g_lundo, g_lsw, g_lsu; uint32_t g_lseq = 0;   // (g_lsw / g_lsu: sequence numbers of the last change / undo)   // (diagnostic: how / when each line's last change was found, see below)
 constexpr uint32_t WARM_DEFAULT = 60;       // gameplay frames in lock step while the shared (foreign) lines are learned (2 s; PSPRECOMP_ROLLBACK_WARM)
 constexpr double ACTIVE_MS = 2.0, FAR_MS = 0.4, LEARN_SCAN_MS = 3.0;   // time budgets per frame: the non-hot pages of active blocks / the rest of memory / any page while learning (PSPRECOMP_ROLLBACK_SCAN_MS scales them)
@@ -621,7 +623,10 @@ bool struct_line(uint32_t line) {
     for (const SimRange& r : sim_ranges()) if (a + 64u > r.lo && a < r.hi) return true;
     return false;
 }
-bool eligible_ram(uint32_t page) { const uint32_t off = page << PAGE_SHIFT; return (off >= 0x00800000u && off < 0x03E00000u) || (off >= 0x04800000u && off < 0x06780000u); }   // user RAM and the model pool (high RAM below the sound heap: the sound thread shares that)
+// user RAM and the model hooks' blocks outside it (pool, file heap, OBJDATA, texture overflow: dissidia_model_rb_blocks), wherever the layout put them;
+// not the sound heap (the sound thread shares it). (Until 17 Dec: high RAM 0x0C800000-0x0E780000, where the tag team pool was.)
+std::vector<uint8_t> g_blk_pg;   // per page: in one of those blocks (filled by init_tracker)
+bool eligible_ram(uint32_t page) { const uint32_t off = page << PAGE_SHIFT; return (off >= 0x00800000u && off < 0x03E00000u) || (page < g_blk_pg.size() && g_blk_pg[page]); }   // user RAM and the model pool (high RAM below the sound heap: the sound thread shares that)
 // 12 Dec: the character texture heap is in VRAM (heap object 0x04110000, 0xF0000 bytes up to the end of VRAM; hooks_models.cpp kVramHeap): its block chain and the
 // texture blocks the game thread fills are game state like any heap. Left out, a rollback did not undo them: every re-simulated texture allocation leaked the first
 // pass's block (forced FFA th2 r0: frame 5648 got 041FBC40, its re-simulation 041FC580), the copies placed the textures differently, the leaked heap filled up and
@@ -740,13 +745,13 @@ bool log_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_LOG") != 
 // (PSPRECOMP_ROLLBACK_FULLSCAN=1, implied by PSPRECOMP_ROLLBACK_FORCE); with the sliced scan a page that changed but was not looked at yet is not in it (flagged exact=0).
 std::vector<uint32_t> lhash, phash;   // per line contribution / per 4 KB page XOR of them (the page digest: PAGEHASH)
 uint32_t h_all = 0, h_fg = 0;
-constexpr uint32_t LINE_NO_OF(uint32_t guest) { return (guest & 0x07FFFFFFu) / 64u; }
+constexpr uint32_t LINE_NO_OF(uint32_t guest) { return psp_off(guest) / 64u; }
 uint32_t line_contrib(uint32_t line, const uint8_t* p) {
     if (line == LINE_NO_OF(0x09AFB89Cu)) return 0;
     uint32_t h = 2166136261u; uint32_t any = 0;
     for (int i = 0; i < 64; i += 4) {
         uint32_t w; std::memcpy(&w, p + i, 4);
-        if (w >= 0x08800000u && w < 0x10000000u) w = 0;
+        if (w >= 0x08800000u && w < PSP_XHI_END) w = 0;
         any |= w;
         h = (h ^ w) * 16777619u; h ^= h >> 15;
     }
@@ -765,7 +770,7 @@ constexpr uint32_t GESTALE_PASSES = 6;
 std::unique_ptr<std::atomic<uint64_t>[]> g_gstale; std::atomic<uint32_t> g_gstale_n{0};
 uint32_t g_gstale_until = 0; uint64_t g_gstale_marked = 0, g_gstale_cleared = 0; std::atomic<uint64_t> g_gstale_ended{0};
 bool gestale_old() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_GESTALE_OLD") && std::getenv("PSPRECOMP_ROLLBACK_GESTALE_OLD")[0] == '1'; return o; }
-constexpr size_t GESTALE_WORDS = 0x08000000u / 64u / 64u;
+constexpr size_t GESTALE_WORDS = OFF_SPAN / 64u / 64u;   // (every line of the mapping: display lists can sit in the extra region)
 void gstale_alloc() { if (!g_gstale) { g_gstale.reset(new std::atomic<uint64_t>[GESTALE_WORDS]); for (size_t i = 0; i < GESTALE_WORDS; i++) g_gstale[i].store(0, std::memory_order_relaxed); } }
 // Diagnostic PSPRECOMP_ROLLBACK_GESTALE_DIAG=1: lines of the frame lists (0x09844000..0x098F0000) still stale when the marks expire: the first pass's bytes, the
 // restored ones, the bytes now and how the line was last written ([GESTALE], 200 lines at most).
@@ -797,11 +802,11 @@ inline void gstale_clear(uint32_t line) {
     std::atomic<uint64_t>& w = g_gstale[line >> 6]; const uint64_t b = 1ull << (line & 63);
     if (w.load(std::memory_order_relaxed) & b) { w.fetch_and(~b, std::memory_order_relaxed); g_gstale_n.fetch_sub(1, std::memory_order_relaxed); g_gstale_cleared++; }
 }
-void gstale_test(uint32_t addr, int op) { const uint32_t line = (addr & 0x07FFFFFFu) / 64u; if (op) gstale_mark(line); else gstale_clear(line); }   // (self-test: mark / write a line)
+void gstale_test(uint32_t addr, int op) { const uint32_t line = psp_off(addr) / 64u; if (op) gstale_mark(line); else gstale_clear(line); }   // (self-test: mark / write a line)
 // (render thread) does the GE's pc lie in a stale line?
 bool ge_stale_line(uint32_t pc) {
     if (!g_gstale_n.load(std::memory_order_relaxed)) return false;
-    const uint32_t off = pc & 0x07FFFFFFu, line = off / 64u;
+    const uint32_t off = psp_off(pc), line = off / 64u;
     if (!(g_gstale[line >> 6].load(std::memory_order_relaxed) >> (line & 63) & 1)) return false;
     if (dissidia_rbj_line_marked(line)) return false;   // (written in this pass, before the journal's next take: the current timeline's bytes)
     g_gstale_ended.fetch_add(1, std::memory_order_relaxed);
@@ -887,11 +892,14 @@ void snd_init(bool exact) {   // at the start of tracking: exact (journal) = lea
     static const bool learn_all = std::getenv("PSPRECOMP_ROLLBACK_SKEEP_LEARN_ALL") && std::getenv("PSPRECOMP_ROLLBACK_SKEEP_LEARN_ALL")[0] == '1';
     for (int k = 0; k < 4; k++) {
         if (exact && !pages && (learn_all || k == 2)) continue;
-        for (uint32_t a = S_RANGES[k][0]; a < S_RANGES[k][1]; a += LINE) { const uint32_t l = (a & 0x07FFFFFFu) / LINE; g_sndown[l >> 6] |= 1ull << (l & 63); set_foreign(l); }
+        for (uint32_t a = S_RANGES[k][0]; a < S_RANGES[k][1]; a += LINE) { const uint32_t l = psp_off(a) / LINE; g_sndown[l >> 6] |= 1ull << (l & 63); set_foreign(l); }
     }
 }
 
 void init_tracker() {
+    g_blk_pg.assign(OFF_SPAN >> PAGE_SHIFT, 0);
+    for (const auto& [a, n] : dissidia_model_rb_blocks())
+        for (uint32_t o = psp_off(a) & ~0xFFFu; o < psp_off(a) + n && o < OFF_SPAN; o += 0x1000u) g_blk_pg[o >> PAGE_SHIFT] = 1;
     shadow = static_cast<uint8_t*>(std::calloc(OFF_SPAN, 1));
     foreign.assign(OFF_SPAN / LINE / 64, 0);
     g_simw.assign(OFF_SPAN / LINE / 64, 0);
@@ -905,12 +913,12 @@ void init_tracker() {
     // drawn-only passes since the rollback point are an odd or even number) made the next frame draw into the frame buffer on show: one frame without fighters and HUD after ~40 % of
     // the rollbacks (measured 2 Dec, branch rollback-vis). PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN=0: undone as before.
     if (!(std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN")[0] == '0'))
-        for (uint32_t a = 0x09AF67C0u; a < 0x09AF6840u; a += LINE) set_foreign((a & 0x07FFFFFFu) / LINE);
+        for (uint32_t a = 0x09AF67C0u; a < 0x09AF6840u; a += LINE) set_foreign(psp_off(a) / LINE);
     // The GU library's context (0x09AF6800: frame counter, draw / display buffer offsets swapped every frame; also above) and its display-list double buffer (0x09AF6A00: words
     // 12-13 alternate 0x49844B80 / 0x4989D000 every frame): presentation state. Put back by a rollback, the next frame was built into the list buffer the GE was still drawing, and
     // part of it landed in the other frame buffer (the post-rollback frames with ~11 % fewer draws in the presented buffer, the RT passes built from them; 2 Dec, Deck / RP6).
     if (!(std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN")[0] == '0'))
-        set_foreign((0x09AF6A00u & 0x07FFFFFFu) / LINE);
+        set_foreign(psp_off(0x09AF6A00u) / LINE);
     g_sndown.assign(OFF_SPAN / LINE / 64, 0);   // (the sound lines: snd_init, once the tracking mode is known)
     inside_bits.assign(OFF_SPAN / LINE / 64, 0);
     g_fwritten.assign(OFF_SPAN / LINE / 64, 0);
@@ -1166,7 +1174,7 @@ void fdump(const Rec& r, char kind) {
         // that frame ('r') every word that differs is logged (address original/re-simulated): which words a re-simulation does not reproduce
         static std::vector<uint32_t> pw; static const bool pwi = [] { if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_FDUMP_WORDS")) for (const char* q = e; *q;) { char* end = nullptr; const uint32_t a = static_cast<uint32_t>(std::strtoul(q, &end, 16)); if (end == q) break; pw.push_back(a & ~0xFFFu); q = *end == ',' ? end + 1 : end; } return true; }();
         (void)pwi; static std::map<std::pair<uint32_t, uint32_t>, std::vector<uint8_t>> orig;
-        for (uint32_t pa : pw) { const uint8_t* cur = g_ram + (pa & 0x07FFFFFFu);
+        for (uint32_t pa : pw) { const uint8_t* cur = g_ram + psp_off(pa);
             if (kind == 'o') orig[{r.frame, pa}].assign(cur, cur + 4096);
             else { auto it = orig.find({r.frame, pa}); if (it == orig.end()) continue; std::string d; int n = 0;
                 for (uint32_t o2 = 0; o2 < 4096; o2 += 4) { uint32_t x, y; std::memcpy(&x, it->second.data() + o2, 4); std::memcpy(&y, cur + o2, 4); if (x != y && n++ < 60) { std::snprintf(b, sizeof b, " %08X:%08X/%08X", pa + o2, x, y); d += b; } }
@@ -1175,7 +1183,7 @@ void fdump(const Rec& r, char kind) {
         static std::map<uint32_t, std::vector<std::pair<uint32_t, std::vector<uint8_t>>>> keep;
         if (kind == 'o') { auto& v = keep[r.frame]; v.clear(); for (uint32_t pg : hot) { const uint32_t off = pg << PAGE_SHIFT; if (off < 0x04800000u) continue; v.push_back({0x08000000u + off, std::vector<uint8_t>(g_ram + off, g_ram + off + 4096)}); }
             while (keep.size() > 20) keep.erase(keep.begin()); }
-        else { auto it = keep.find(r.frame); if (it != keep.end()) for (const auto& [pa, bytes] : it->second) { const uint8_t* cur = g_ram + (pa & 0x07FFFFFFu); std::string d; int n = 0;
+        else { auto it = keep.find(r.frame); if (it != keep.end()) for (const auto& [pa, bytes] : it->second) { const uint8_t* cur = g_ram + psp_off(pa); std::string d; int n = 0;
             for (uint32_t o2 = 0; o2 < 4096; o2 += 4) { uint32_t x, y; std::memcpy(&x, bytes.data() + o2, 4); std::memcpy(&y, cur + o2, 4); if (x != y && n++ < 40) { std::snprintf(b, sizeof b, " %08X:%08X/%08X", pa + o2, x, y); d += b; } }
             if (n) std::fprintf(stderr, "[FDUMPH] frame %u page %08X: %d words differ:%s\n", r.frame, pa, n, d.c_str()); } }
     }
@@ -1210,7 +1218,7 @@ void fdump(const Rec& r, char kind) {
     }
     static const std::vector<uint32_t> pages = [] { std::vector<uint32_t> v; if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_FDUMP_PAGES")) for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16))); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } return v; }();   // guest page addresses: their lines, with the words
     for (uint32_t a : pages) {
-        const uint32_t pg = (a & 0x07FFFFFFu) >> PAGE_SHIFT;
+        const uint32_t pg = psp_off(a) >> PAGE_SHIFT;
         for (uint32_t l = 0; l < 64; l++) { const uint32_t ln = pg * 64 + l; if (!lhash[ln]) continue;
             std::string w; for (int i = 0; i < 64; i += 4) { uint32_t x; std::memcpy(&x, shadow + static_cast<size_t>(ln) * LINE + i, 4); std::snprintf(b, sizeof b, " %08X", x); w += b; }
             std::fprintf(stderr, "[FDUMPL] %c frame %u %08X:%s\n", kind, r.frame, 0x08000000u + ln * 64, w.c_str()); }
@@ -1221,9 +1229,9 @@ bool fw_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_FWORDS") !
 std::map<uint32_t, std::vector<uint8_t>> g_fw;
 void fw_snap(std::vector<uint8_t>* out) {
     out->assign(2 * 0x1300, 0);
-    uint32_t bs; std::memcpy(&bs, g_ram + (0x089D6A10u & 0x07FFFFFFu), 4);
+    uint32_t bs; std::memcpy(&bs, g_ram + psp_off(0x089D6A10u), 4);
     if (bs < 0x08800000u || bs >= 0x0A000000u) return;
-    for (int k = 0; k < 2; k++) { uint32_t a; std::memcpy(&a, g_ram + ((bs + 56u + 4u * k) & 0x07FFFFFFu), 4); if (a >= 0x08800000u && a + 0x1300u < 0x0A000000u) std::memcpy(out->data() + k * 0x1300, g_ram + (a & 0x07FFFFFFu), 0x1300); }
+    for (int k = 0; k < 2; k++) { uint32_t a; std::memcpy(&a, g_ram + psp_off((bs + 56u + 4u * k)), 4); if (a >= 0x08800000u && a + 0x1300u < 0x0A000000u) std::memcpy(out->data() + k * 0x1300, g_ram + psp_off(a), 0x1300); }
 }
 void fw_record(uint32_t frame) { if (!fw_on()) return; fw_snap(&g_fw[frame]); while (g_fw.size() > 40) g_fw.erase(g_fw.begin()); }
 void fw_dump(uint32_t frame) {   // both slot fighters as hex words (a NETSYNC difference: the two copies' dumps are diffed offline)
@@ -1239,10 +1247,10 @@ void fw_compare(uint32_t frame) {
 }
 // diagnostic: foreign lines (not undone) inside the slot fighters: simulation state there is kept from the guessed timeline by a rollback with corrected pads
 void fighter_foreign_log(const char* when) {
-    uint32_t bs; std::memcpy(&bs, g_ram + (0x089D6A10u & 0x07FFFFFFu), 4); if (bs < 0x08800000u || bs >= 0x0A000000u) return;
-    for (uint32_t k = 0; k < 2; k++) { uint32_t a; std::memcpy(&a, g_ram + ((bs + 56u + 4u * k) & 0x07FFFFFFu), 4); if (a < 0x08800000u || a >= 0x0A000000u) continue;
+    uint32_t bs; std::memcpy(&bs, g_ram + psp_off(0x089D6A10u), 4); if (bs < 0x08800000u || bs >= 0x0A000000u) return;
+    for (uint32_t k = 0; k < 2; k++) { uint32_t a; std::memcpy(&a, g_ram + psp_off((bs + 56u + 4u * k)), 4); if (a < 0x08800000u || a >= 0x0A000000u) continue;
         std::string out; char b[24]; int n = 0;
-        for (uint32_t o = 0; o < 0x1300u; o += LINE) { const uint32_t line = ((a + o) & 0x07FFFFFFu) / LINE; if (is_foreign(line)) { n++; std::snprintf(b, sizeof b, " +%03X", ((a + o) & ~(LINE - 1)) - a); out += b; } }
+        for (uint32_t o = 0; o < 0x1300u; o += LINE) { const uint32_t line = psp_off((a + o)) / LINE; if (is_foreign(line)) { n++; std::snprintf(b, sizeof b, " +%03X", ((a + o) & ~(LINE - 1)) - a); out += b; } }
         std::fprintf(stderr, "[ROLLBACK] %s: slot %u fighter %08X has %d foreign lines:%s\n", when, k, a, n, out.c_str()); }
 }
 void stamp_full(Rec& r, char kind = 'o') { r.fh_all = h_all; r.fh_nf = h_all ^ h_fg; r.fh_exact = full_mode() || g_jm; fdump(r, kind); }
@@ -1350,7 +1358,7 @@ void apply_undo(const Undo& u) {
 void ge_garbage_probe(uint32_t t) {
     if (g_lcls.empty() || !t) return;
     const bool around = t & 1u; t &= ~1u;   // (bit 0: the lines around a list's first unknown command, the first unknown at line 4)
-    const uint32_t base = (t & 0x07FFFFFFu) & ~(LINE - 1u);
+    const uint32_t base = psp_off(t) & ~(LINE - 1u);
     std::fprintf(stderr, around ? "[GEPROBE] lines around the first unknown command, from %08X," : "[GEPROBE] CALL target %08X at frame %u%s (line: class / last change frame / last undo frame / flags; class p=pass R=re-sim g=gap w=wait l=load d=drawn D=draw task o=other thread/IO T=live task):", t, P_frame(), g_resim_on ? " RESIM" : "");
     for (uint32_t k = 0; k < 8; k++) {
         const uint32_t off = base + k * LINE, l = off / LINE; if (off >= OFF_SPAN) break;
@@ -1360,7 +1368,7 @@ void ge_garbage_probe(uint32_t t) {
         static int scans = 0;
         if (!around && scans++ < 4) {
             std::fprintf(stderr, "\n[GEPROBE]   words holding %08X:", t);
-            int hits = 0; const uint32_t want = t, want2 = t & 0x07FFFFFFu;
+            int hits = 0; const uint32_t want = t, want2 = psp_off(t);
             const uint32_t ranges[3][2] = {{0x00800000u, 0x03E00000u}, {0x04000000u, 0x04200000u}, {0x04800000u, 0x08000000u}};
             for (const auto& rg : ranges) for (uint32_t o = rg[0]; o < rg[1] && hits < 24; o += 4) {
                 uint32_t v; std::memcpy(&v, g_ram + o, 4);
@@ -1708,22 +1716,22 @@ struct LiveKeep {
     std::vector<uint32_t> sl;   // the sound lines at the capture (snd_line, up to s_end) and their bytes
     std::vector<uint8_t> slist, plist;
     void capture() {
-        if (pkeep) for (int k = 0; k < 3; k++) std::memcpy(pres[k], g_ram + (P_LINES[k] & 0x07FFFFFFu), LINE);
+        if (pkeep) for (int k = 0; k < 3; k++) std::memcpy(pres[k], g_ram + psp_off(P_LINES[k]), LINE);
         if (wkeep) for (int k = 0; k < 3; k++) pwords[k] = r32(P_WORDS[k]);
-        if (skeep) { slist.clear(); sl.clear(); for (int k = 0; k < 4; k++) for (uint32_t a = S_RANGES[k][0], e = s_end(k); a < e; a += LINE) { const uint32_t l = (a & 0x07FFFFFFu) / LINE;
+        if (skeep) { slist.clear(); sl.clear(); for (int k = 0; k < 4; k++) for (uint32_t a = S_RANGES[k][0], e = s_end(k); a < e; a += LINE) { const uint32_t l = psp_off(a) / LINE;
             if (snd_line(l)) { sl.push_back(l); slist.insert(slist.end(), g_ram + l * LINE, g_ram + (l + 1) * LINE); } } }
-        if (lkeep) { plist.clear(); for (auto& r : P_RANGES) plist.insert(plist.end(), g_ram + (r[0] & 0x07FFFFFFu), g_ram + (r[1] & 0x07FFFFFFu)); }
+        if (lkeep) { plist.clear(); for (auto& r : P_RANGES) plist.insert(plist.end(), g_ram + psp_off(r[0]), g_ram + psp_off(r[1])); }
     }
     void before_pass() {
-        if (pkeep) for (int k = 0; k < 3; k++) std::memcpy(g_ram + (P_LINES[k] & 0x07FFFFFFu), pres[k], LINE);
+        if (pkeep) for (int k = 0; k < 3; k++) std::memcpy(g_ram + psp_off(P_LINES[k]), pres[k], LINE);
         if (wkeep) for (int k = 0; k < 3; k++) w32(P_WORDS[k], pw_merge(k, r32(P_WORDS[k]), pwords[k]));
     }
     void restore() {
-        if (pkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_LINES[k] & 0x07FFFFFFu; std::memcpy(g_ram + o, pres[k], LINE); std::memcpy(shadow + o, pres[k], LINE); h_set(o / LINE, pres[k]); }
-        if (wkeep) for (int k = 0; k < 3; k++) { const uint32_t o = P_WORDS[k] & 0x07FFFFFFu; w32(P_WORDS[k], pw_merge(k, r32(P_WORDS[k]), pwords[k])); std::memcpy(shadow + o, g_ram + o, 4); const uint32_t lo = o & ~(LINE - 1u); h_set(lo / LINE, shadow + lo); }
+        if (pkeep) for (int k = 0; k < 3; k++) { const uint32_t o = psp_off(P_LINES[k]); std::memcpy(g_ram + o, pres[k], LINE); std::memcpy(shadow + o, pres[k], LINE); h_set(o / LINE, pres[k]); }
+        if (wkeep) for (int k = 0; k < 3; k++) { const uint32_t o = psp_off(P_WORDS[k]); w32(P_WORDS[k], pw_merge(k, r32(P_WORDS[k]), pwords[k])); std::memcpy(shadow + o, g_ram + o, 4); const uint32_t lo = o & ~(LINE - 1u); h_set(lo / LINE, shadow + lo); }
         if (skeep) for (size_t i = 0; i < sl.size(); i++) { const uint32_t o = sl[i] * LINE; const uint8_t* b = slist.data() + i * LINE;
             if (std::memcmp(g_ram + o, b, LINE)) { std::memcpy(g_ram + o, b, LINE); std::memcpy(shadow + o, b, LINE); h_set(sl[i], b); } }
-        if (lkeep) { size_t at = 0; for (auto& r : P_RANGES) { const uint32_t o0 = r[0] & 0x07FFFFFFu, n = r[1] - r[0];
+        if (lkeep) { size_t at = 0; for (auto& r : P_RANGES) { const uint32_t o0 = psp_off(r[0]), n = r[1] - r[0];
             for (uint32_t o = 0; o < n; o += LINE) if (std::memcmp(g_ram + o0 + o, plist.data() + at + o, LINE)) { std::memcpy(g_ram + o0 + o, plist.data() + at + o, LINE); std::memcpy(shadow + o0 + o, plist.data() + at + o, LINE); h_set((o0 + o) / LINE, plist.data() + at + o); }
             at += n; } }
     }
@@ -1759,15 +1767,15 @@ void resim_trace_list(const char* tag, uint32_t frame) {
 bool loadresim_off() { static const bool old = std::getenv("PSPRECOMP_ROLLBACK_LOADRESIM_OLD") != nullptr; return old; }
 void net_go_flag(uint32_t from) {   // the 'frames flow' byte the game's pause task FUN_08889138 checks (network object *(0x089D8364) +5860): the live network task clears it while it answers 'not delivered'
     const uint32_t po = r32(0x089D8364u);
-    if (po < 0x08800000u || po >= 0x0A000000u || g_ram[(po + 5860u) & 0x07FFFFFFu] == 1) return;
-    static int nlog = 0; if (nlog++ < 20) std::fprintf(stderr, "[ROLLBACK] re-simulation from frame %u: the network task's 'frames flow' byte was %u (the game's wait state), set to 1\n", from, (unsigned)g_ram[(po + 5860u) & 0x07FFFFFFu]);
-    g_ram[(po + 5860u) & 0x07FFFFFFu] = 1; g_load_resim_fixed++;
+    if (po < 0x08800000u || po >= 0x0A000000u || g_ram[psp_off((po + 5860u))] == 1) return;
+    static int nlog = 0; if (nlog++ < 20) std::fprintf(stderr, "[ROLLBACK] re-simulation from frame %u: the network task's 'frames flow' byte was %u (the game's wait state), set to 1\n", from, (unsigned)g_ram[psp_off((po + 5860u))]);
+    g_ram[psp_off((po + 5860u))] = 1; g_load_resim_fixed++;
 }
 void scene_filter_play(uint32_t from) {
     for (uint32_t t = r32(ROOT_LIST + 4u), n = 0; t >= 0x08800000u && t < 0x0A000000u && n < 100; t = r32(t + 52u), n++) {
         if (r32(t) != 0x08865278u) continue;
         const uint32_t so = r32(t + 4u);
-        if (resim_trace()) { const uint32_t bs = r32(0x089D6A10u); std::fprintf(stderr, "[RSTRACE] scene_filter_play: node %08X obj %08X filter %X / %X bs+0x48..0x60: %X %X %X %X %X %X %X\n", t, so, r32(so + 0x28u), r32(so + 0x2Cu), r32(bs + 0x48), r32(bs + 0x4C), r32(bs + 0x50), r32(bs + 0x54), r32(bs + 0x58), r32(bs + 0x5C), r32(bs + 0x60)); const uint32_t po = r32(0x089D8364u); if (po >= 0x08800000u && po < 0x0A000000u) std::fprintf(stderr, "[RSTRACE]   pad obj %08X +4328 %X +5860 %X (b %02X) +4320..4340: %X %X %X %X %X %X %X %X\n", po, r32(po + 4328), r32(po + 5860), g_ram[(po + 5860) & 0x07FFFFFFu], r32(po + 4320), r32(po + 4324), r32(po + 4328), r32(po + 4332), r32(po + 4336), r32(po + 4340), r32(po + 4344), r32(po + 4348)); }
+        if (resim_trace()) { const uint32_t bs = r32(0x089D6A10u); std::fprintf(stderr, "[RSTRACE] scene_filter_play: node %08X obj %08X filter %X / %X bs+0x48..0x60: %X %X %X %X %X %X %X\n", t, so, r32(so + 0x28u), r32(so + 0x2Cu), r32(bs + 0x48), r32(bs + 0x4C), r32(bs + 0x50), r32(bs + 0x54), r32(bs + 0x58), r32(bs + 0x5C), r32(bs + 0x60)); const uint32_t po = r32(0x089D8364u); if (po >= 0x08800000u && po < 0x0A000000u) std::fprintf(stderr, "[RSTRACE]   pad obj %08X +4328 %X +5860 %X (b %02X) +4320..4340: %X %X %X %X %X %X %X %X\n", po, r32(po + 4328), r32(po + 5860), g_ram[psp_off((po + 5860))], r32(po + 4320), r32(po + 4324), r32(po + 4328), r32(po + 4332), r32(po + 4336), r32(po + 4340), r32(po + 4344), r32(po + 4348)); }
         if (so >= 0x08800000u && so < 0x0A000000u && (r32(so + 0x28u) != 1u || r32(so + 0x2Cu) != 1u)) {
             static int nlog = 0; if (nlog++ < 20) std::fprintf(stderr, "[ROLLBACK] re-simulation from frame %u: the scene's task filter was %X / %X (the game's wait state), run with 1 / 1\n", from, r32(so + 0x28u), r32(so + 0x2Cu));
             w32(so + 0x28u, 1u); w32(so + 0x2Cu, 1u);
@@ -2138,7 +2146,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
 // larger one is split by the ad-hoc layer, and one lost piece loses the whole message). Payloads (after the pad link's header):
 // 0 REQ id n seq(2) x n (n = 0: all) | 1 HASH id seq total n {page(2) 64 x hash(2)} | 2 NEED id n {page(2) mask(8)} | 3 DATA id page(2) mask(8) lines (<= 6) | 4 DONE id | 5 ABORT id
 // (6 VALS is the check's values, handled by the pad link). id = the frame (+ NOISE_FLAG for a learning pass).
-bool is_ptr_word(uint32_t w) { return w >= 0x08800000u && w < 0x10000000u; }
+bool is_ptr_word(uint32_t w) { return w >= 0x08800000u && w < PSP_XHI_END; }
 // A guest pointer in a line is a heap layout, which differs between the copies by design (each allocates for its own view): the words that hold one are left out of the hash and never copied
 // (the rest of the line, the floats and counters beside it, are state: the first versions skipped such lines whole and a repair left them different).
 uint16_t line_hash(const uint8_t* p) {
@@ -2183,7 +2191,7 @@ constexpr uint32_t IMAGE_LO = 0x08804000u, IMAGE_HI = 0x08B63170u;   // EBOOT + 
 bool shared_ptr(uint32_t v) {
     if (v == 0 || !is_ptr_word(v)) return true;
     if (v >= IMAGE_LO && v < IMAGE_HI) return true;
-    if (!eligible_ram((v & 0x07FFFFFFu) >> PAGE_SHIFT)) return true;   // (VRAM texture pointers: shared, as before the VRAM undo)
+    if (!eligible_ram(psp_off(v) >> PAGE_SHIFT)) return true;   // (VRAM texture pointers: shared, as before the VRAM undo)
     for (const SimRange& r : sim_ranges()) if (v >= r.lo && v < r.hi) return true;
     return false;
 }
@@ -2235,10 +2243,11 @@ uint16_t g16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)
 uint64_t g64(const uint8_t* p) { return g32(p) | (static_cast<uint64_t>(g32(p + 4)) << 32); }
 
 // A line with a guest pointer in it is a heap layout, which differs between the copies by design (each allocates for its own view): never patched.
-bool has_ptr(const uint8_t* p) { for (int i = 0; i < 64; i += 4) { uint32_t w; std::memcpy(&w, p + i, 4); if (w >= 0x08800000u && w < 0x10000000u) return true; } return false; }
-constexpr size_t PAGES_PER_PACKET = 3;     // 3 x (2 + 128) + 9 = 399 bytes
-constexpr int LINES_PER_DATA = 6;          // 6 x 64 + 14 = 398 bytes
-constexpr size_t NEEDS_PER_PACKET = 36;    // 36 x 10 + 6 = 366 bytes
+bool has_ptr(const uint8_t* p) { for (int i = 0; i < 64; i += 4) { uint32_t w; std::memcpy(&w, p + i, 4); if (w >= 0x08800000u && w < PSP_XHI_END) return true; } return false; }
+// (page numbers are 32-bit: the 512 MB mapping has 131072 pages)
+constexpr size_t PAGES_PER_PACKET = 3;     // 3 x (4 + 128) + 10 = 406 bytes
+constexpr int LINES_PER_DATA = 6;          // 6 x 64 + 17 = 401 bytes
+constexpr size_t NEEDS_PER_PACKET = 32;    // 32 x 12 + 6 = 390 bytes
 constexpr int PACKETS_PER_PASS = 24;       // sent per root pass at least (30 passes a second: 720 packets, 290 KB a second)
 constexpr double GUEST_IDLE_MS = 3500, GUEST_MAX_MS = 10000, HOST_IDLE_MS = 14000;
 
@@ -2402,12 +2411,12 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
         pe.last = now_ms();
         if (m[0] == 2 && m.size() >= 6) {   // NEED
             const uint32_t n = m[5];
-            for (uint32_t k = 0; k < n && 6 + 10 * (k + 1) <= m.size(); k++) {
-                const uint32_t pg = g16(&m[6 + 10 * k]); const uint64_t mask = g64(&m[8 + 10 * k]);
+            for (uint32_t k = 0; k < n && 6 + 12 * (k + 1) <= m.size(); k++) {
+                const uint32_t pg = g32(&m[6 + 12 * k]); const uint64_t mask = g64(&m[10 + 12 * k]);
                 if (pg >= g_host.snap.slot.size() || g_host.snap.slot[pg] < 0) continue;
                 g_host.needs_in++;
                 if (!pe.queued.insert({pg, mask}).second) continue;
-                auto o = rs_msg(3, id); p16(o, pg); p64(o, mask);
+                auto o = rs_msg(3, id); p32(o, pg); p64(o, mask);
                 for (uint32_t l = 0; l < 64; l++) if (mask >> l & 1) { const uint8_t* q = g_host.snap.line(pg * 64 + l); o.insert(o.end(), q, q + LINE); }
                 pe.out.push_back(std::move(o));
                 st.rs_lines += __builtin_popcountll(mask);
@@ -2428,7 +2437,7 @@ void host_hash_packet(size_t seq, const Mac& to) {
     const size_t first = seq * PAGES_PER_PACKET, n = std::min(PAGES_PER_PACKET, g_host.snap.pages.size() - first);
     o.push_back(static_cast<uint8_t>(n));
     for (size_t k = 0; k < n; k++) {
-        p16(o, g_host.snap.pages[first + k]);
+        p32(o, g_host.snap.pages[first + k]);
         for (uint32_t l = 0; l < 64; l++) p16(o, g_host.hashes[(first + k) * 64 + l]);
     }
     P_rs_send(to.data(), o.data(), o.size());
@@ -2446,7 +2455,7 @@ void host_pump() {
         while (budget > 0 && !pe.out.empty()) {
             const auto& o = pe.out.front();
             P_rs_send(to.data(), o.data(), o.size());
-            pe.queued.erase({g16(&o[5]), g64(&o[7])});
+            pe.queued.erase({g32(&o[5]), g64(&o[9])});
             pe.out.pop_front(); budget--; g_host.data_out++;
         }
         while (budget > 0 && !pe.resend.empty()) { host_hash_packet(pe.resend.front(), to); pe.resend.pop_front(); budget--; }
@@ -2564,18 +2573,18 @@ void guest_message(const std::vector<uint8_t>& m) {
     if (m[0] == 5) { g_guest.nak = true; guest_end(false, "the other copy has no record that far back"); return; }
     if (m[0] == 1 && m.size() >= 10) {
         const uint16_t seq = g16(&m[5]); g.total = g16(&m[7]); const uint32_t n = m[9];
-        if (!g.got.count(seq) && m.size() >= 10 + n * 130) {
+        if (!g.got.count(seq) && m.size() >= 10 + n * 132) {
             g.got.insert(seq); g.hash_in++; g.last_hash = now_ms();
             for (uint32_t k = 0; k < n; k++) {
-                const uint8_t* q = &m[10 + k * 130];
-                std::array<uint16_t, 64> h; for (int l = 0; l < 64; l++) h[l] = g16(q + 2 + 2 * l);
-                guest_compare_page(g16(q), h);   // (asks for the differing lines right away: the data starts while the other hashes are still coming)
+                const uint8_t* q = &m[10 + k * 132];
+                std::array<uint16_t, 64> h; for (int l = 0; l < 64; l++) h[l] = g16(q + 4 + 2 * l);
+                guest_compare_page(g32(q), h);   // (asks for the differing lines right away: the data starts while the other hashes are still coming)
             }
         }
-    } else if (m[0] == 3 && m.size() >= 15) {
-        const uint32_t pg = g16(&m[5]); const uint64_t mask = g64(&m[7]);
+    } else if (m[0] == 3 && m.size() >= 17) {
+        const uint32_t pg = g32(&m[5]); const uint64_t mask = g64(&m[9]);
         auto it = g.need.find({pg, mask});
-        if (it != g.need.end() && it->second.empty() && m.size() >= 15 + static_cast<size_t>(__builtin_popcountll(mask)) * LINE) { it->second.assign(m.begin() + 15, m.begin() + 15 + __builtin_popcountll(mask) * LINE); g.left--; g.data_in++; g.last_data = now_ms(); }
+        if (it != g.need.end() && it->second.empty() && m.size() >= 17 + static_cast<size_t>(__builtin_popcountll(mask)) * LINE) { it->second.assign(m.begin() + 17, m.begin() + 17 + __builtin_popcountll(mask) * LINE); g.left--; g.data_in++; g.last_data = now_ms(); }
     }
 }
 void guest_pump() {
@@ -2635,7 +2644,7 @@ void guest_pump() {
     for (int packets = 0; packets < 8 && !g.ask_q.empty(); packets++) {
         const size_t n = std::min(NEEDS_PER_PACKET, g.ask_q.size());
         auto o = rs_msg(2, g.id); o.push_back(static_cast<uint8_t>(n));
-        for (size_t k = 0; k < n; k++) { p16(o, g.ask_q[k].first); p64(o, g.ask_q[k].second); }
+        for (size_t k = 0; k < n; k++) { p32(o, g.ask_q[k].first); p64(o, g.ask_q[k].second); }
         P_rs_send(nullptr, o.data(), o.size());
         g.asked += static_cast<uint32_t>(n);
         g.ask_q.erase(g.ask_q.begin(), g.ask_q.begin() + n);
@@ -2645,8 +2654,8 @@ void guest_pump() {
 // ---- page digest (PAGEHASH): which pages differ between the two copies, for a confirmed frame ----
 // The full-state hashes of the two copies never agree (camera, HUD, audio and effect state is view state, written by non-sim tasks); the digest of every 4 KB page's hash at a confirmed
 // frame (taken at every 300th frame + 60, sent in ~330-byte packets, compared by both copies) says which memory it is, i.e. the candidates for a static exclusion list shared by both copies.
-// Payload: 8 f(4) seq(2) total(2) n(1) n x {page(2) hash(2)}; only pages whose hash is not 0 are listed.
-struct Digest { std::vector<std::pair<uint16_t, uint16_t>> e; uint32_t got_mask_n = 0; std::set<uint16_t> got; uint16_t total = 0; std::map<uint16_t, uint16_t> m; };
+// Payload: 8 f(4) seq(2) total(2) n(1) n x {page(4) hash(2)}; only pages whose hash is not 0 are listed.
+struct Digest { std::vector<std::pair<uint32_t, uint16_t>> e; uint32_t got_mask_n = 0; std::set<uint16_t> got; uint16_t total = 0; std::map<uint32_t, uint16_t> m; };
 std::map<uint32_t, std::vector<uint32_t>> pd_mine;      // frame -> page hashes as of the end of that frame's pass (a rollback to it or before drops it)
 std::map<uint32_t, Digest> pd_theirs;
 uint32_t pd_sent = 0;                                   // newest snapshot frame whose digest was sent
@@ -2666,13 +2675,13 @@ void pd_pump(uint32_t floor) {
         if (pd_out_at >= pd_out.size()) { pd_out.clear(); pd_out_at = 0; }
     } else {
         for (auto& [f, v] : pd_mine) if (f > pd_sent && floor > f + 2) {   // (confirmed: every pad up to it is real)
-            std::vector<std::pair<uint16_t, uint16_t>> e;
-            for (uint32_t p = 0; p < v.size(); p++) if (v[p]) e.push_back({static_cast<uint16_t>(p), ph16(v[p])});
-            const size_t per = 80, total = (e.size() + per - 1) / per;
+            std::vector<std::pair<uint32_t, uint16_t>> e;
+            for (uint32_t p = 0; p < v.size(); p++) if (v[p]) e.push_back({p, ph16(v[p])});
+            const size_t per = 55, total = (e.size() + per - 1) / per;
             for (size_t i = 0; i < total; i++) {
                 std::vector<uint8_t> o{8}; p32(o, f); p16(o, static_cast<uint32_t>(i)); p16(o, static_cast<uint32_t>(total));
                 const size_t n = std::min(per, e.size() - i * per); o.push_back(static_cast<uint8_t>(n));
-                for (size_t k = 0; k < n; k++) { p16(o, e[i * per + k].first); p16(o, e[i * per + k].second); }
+                for (size_t k = 0; k < n; k++) { p32(o, e[i * per + k].first); p16(o, e[i * per + k].second); }
                 pd_out.push_back(std::move(o));
             }
             pd_sent = f; pd_out_at = 0; break;
@@ -2683,18 +2692,18 @@ void pd_pump(uint32_t floor) {
         if (d.total && d.got.size() == d.total && mine != pd_mine.end()) {
             const std::vector<uint32_t>& v = mine->second;
             std::vector<uint32_t> diff; uint32_t withf = 0, n = 0;
-            std::set<uint16_t> pages; for (auto& [p, h] : d.m) pages.insert(p); for (uint32_t p = 0; p < v.size(); p++) if (v[p]) pages.insert(static_cast<uint16_t>(p));
-            for (uint16_t p : pages) {
+            std::set<uint32_t> pages; for (auto& [p, h] : d.m) pages.insert(p); for (uint32_t p = 0; p < v.size(); p++) if (v[p]) pages.insert(p);
+            for (uint32_t p : pages) {
                 n++;
                 const uint16_t a = p < v.size() ? ph16(v[p]) : 0; auto t = d.m.find(p); const uint16_t b = t == d.m.end() ? 0 : t->second;
                 if (a != b) { diff.push_back(p); if ((foreign[p] | fdyn[p]) != 0) withf++; }
             }
             pd_cmp_n++; pd_cmp_diff_pages += static_cast<uint32_t>(diff.size());
-            std::map<uint32_t, uint32_t> blk; for (uint16_t p : diff) blk[p >> 4]++;
+            std::map<uint32_t, uint32_t> blk; for (uint32_t p : diff) blk[p >> 4]++;
             std::fprintf(stderr, "[PAGEHASH] frame %u: %zu of %u pages differ between the copies (%u of them hold foreign lines); by 64 KB block:", it->first, diff.size(), n, withf);
             int k = 0; for (auto& [b, c] : blk) if (k++ < 48) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (b << 16), c);
             std::fprintf(stderr, "\n");
-            if (log_on() || diff.size() < 400) { std::fprintf(stderr, "[PAGEHASH] frame %u differing pages:", it->first); k = 0; for (uint16_t p : diff) if (k++ < 160) std::fprintf(stderr, " %08X", 0x08000000u + (static_cast<uint32_t>(p) << 12)); std::fprintf(stderr, "\n"); }
+            if (log_on() || diff.size() < 400) { std::fprintf(stderr, "[PAGEHASH] frame %u differing pages:", it->first); k = 0; for (uint32_t p : diff) if (k++ < 160) std::fprintf(stderr, " %08X", 0x08000000u + (static_cast<uint32_t>(p) << 12)); std::fprintf(stderr, "\n"); }
             it = pd_theirs.erase(it); pd_mine.erase(mine);
         } else ++it;
     }
@@ -2704,7 +2713,7 @@ void pd_message(const std::vector<uint8_t>& m) {
     const uint32_t f = g32(&m[1]); Digest& d = pd_theirs[f];
     const uint16_t seq = g16(&m[5]), total = g16(&m[7]); const uint32_t n = m[9];
     d.total = total; d.got.insert(seq);
-    for (uint32_t k = 0; k < n && 10 + 4 * (k + 1) <= m.size(); k++) d.m[g16(&m[10 + 4 * k])] = g16(&m[12 + 4 * k]);
+    for (uint32_t k = 0; k < n && 10 + 6 * (k + 1) <= m.size(); k++) d.m[g32(&m[10 + 6 * k])] = g16(&m[14 + 6 * k]);
     while (pd_theirs.size() > 3) pd_theirs.erase(pd_theirs.begin());
 }
 uint32_t g_floor_hint = 0;   // the other copy's confirmed floor (set from the hook: dissidia_comm_rb_floor)
@@ -2750,7 +2759,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     // no longer followed its fighter. Those bytes are now kept as this copy had them (the netplay hash already leaves them out). PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD=1: patched.
     static const bool camshown_old = std::getenv("PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD") != nullptr;
     uint32_t cs_addr[8] = {}; uint8_t cs_val[8] = {}; int cs_n = 0;
-    { const uint32_t mgr = r32(0x08B3D6B8u); if (is_ptr_word(mgr)) for (uint32_t k = 0; k < 8; k++) { const uint32_t c = r32(mgr + 0x6D0u + 4u * k); if (is_ptr_word(c)) { cs_addr[cs_n] = c + 0x125u; cs_val[cs_n] = g_ram[(c + 0x125u) & 0x07FFFFFFu]; cs_n++; } } }
+    { const uint32_t mgr = r32(0x08B3D6B8u); if (is_ptr_word(mgr)) for (uint32_t k = 0; k < 8; k++) { const uint32_t c = r32(mgr + 0x6D0u + 4u * k); if (is_ptr_word(c)) { cs_addr[cs_n] = c + 0x125u; cs_val[cs_n] = g_ram[psp_off((c + 0x125u))]; cs_n++; } } }
     // (11 Dec, fault_corrupt_300 r3: the resync at frame 480 patched 89 words of the records at 0x09A94000-0x09A96FFF (the task FUN_088A5C34's table: written by
     // 088A5D18 / 088A983C in the census) and kept their 17 differing pointer words; the records then held this copy's blocks with the host's sizes and flags, and the
     // next pass of that task stopped in the game's 'libc: something wrong' loop.) A line whose pointer words differ holds another object on this copy: it is left
@@ -2868,9 +2877,9 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     }
     {   uint32_t cs_fixed = 0;   // (the per-viewer on-screen camera bytes, see cs_addr)
         std::string bef, aft, fin;
-        for (int q = 0; q < cs_n; q++) { char t[8]; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(cs_val[q])); bef += t; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(g_ram[cs_addr[q] & 0x07FFFFFFu])); aft += t; }
-        if (!camshown_old) for (int q = 0; q < cs_n; q++) { const size_t o = cs_addr[q] & 0x07FFFFFFu; if (g_ram[o] != cs_val[q]) { g_ram[o] = cs_val[q]; shadow[o] = cs_val[q]; h_set(static_cast<uint32_t>(o / LINE), shadow + (o / LINE) * LINE); cs_fixed++; } }
-        for (int q = 0; q < cs_n; q++) { char t[8]; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(g_ram[cs_addr[q] & 0x07FFFFFFu])); fin += t; }
+        for (int q = 0; q < cs_n; q++) { char t[8]; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(cs_val[q])); bef += t; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(g_ram[psp_off(cs_addr[q])])); aft += t; }
+        if (!camshown_old) for (int q = 0; q < cs_n; q++) { const size_t o = psp_off(cs_addr[q]); if (g_ram[o] != cs_val[q]) { g_ram[o] = cs_val[q]; shadow[o] = cs_val[q]; h_set(static_cast<uint32_t>(o / LINE), shadow + (o / LINE) * LINE); cs_fixed++; } }
+        for (int q = 0; q < cs_n; q++) { char t[8]; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(g_ram[psp_off(cs_addr[q])])); fin += t; }
         if (cs_n) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: on-screen camera bytes (+0x125) before [%s] patched [%s] final [%s]%s\n", g.f, bef.c_str(), aft.c_str(), fin.c_str(), camshown_old ? " (RS_CAMSHOWN_OLD: left patched)" : (cs_fixed ? ": kept as this copy had them" : "")); }
     st.rs_applied += applied;
     if (mixed_lines) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines patched beside differing pointer words (mixed records)\n", g.f, mixed_lines);
@@ -2974,7 +2983,7 @@ void hard_hook(const char* name, uint8_t*, recomp_context* ctx) {
     // PSPRECOMP_ROLLBACK_ASYNC_STREAM=0: as before.
     static const bool async_stream = !(std::getenv("PSPRECOMP_ROLLBACK_ASYNC_STREAM") && std::getenv("PSPRECOMP_ROLLBACK_ASYNC_STREAM")[0] == '0');
     if (async_stream && !std::strcmp(name, "sceIoReadAsync")) {
-        const uint32_t a = static_cast<uint32_t>(ctx->r[5]) & 0x07FFFFFFu, n = static_cast<uint32_t>(ctx->r[6]);
+        const uint32_t a = psp_off(static_cast<uint32_t>(ctx->r[5])), n = static_cast<uint32_t>(ctx->r[6]);
         if (n && a + n <= OFF_SPAN) for (uint32_t l = a / LINE; l <= (a + n - 1) / LINE; l++) set_dyn(l, 0);
         g_hard.benign++; g_hard.by_name["sceIoReadAsync (stream)"]++;
         return;
@@ -2982,7 +2991,7 @@ void hard_hook(const char* name, uint8_t*, recomp_context* ctx) {
     if (!std::strncmp(name, "sceIoRead", 9) || !std::strncmp(name, "sceIoLseek", 10) || !std::strncmp(name, "sceIoWaitAsync", 14) || !std::strncmp(name, "sceIoPollAsync", 14)) {
         // a stream refill into a known foreign buffer (the BGM) changes nothing a rollback could see: no wait. (Reads: a1 = buffer, a2 = size; the others carry no memory effect.)
         bool benign = true;
-        if (!std::strncmp(name, "sceIoRead", 9)) { const uint32_t a = static_cast<uint32_t>(ctx->r[5]) & 0x07FFFFFFu, n = static_cast<uint32_t>(ctx->r[6]); if (n && a + n <= OFF_SPAN) for (uint32_t l = a / LINE; l <= (a + n - 1) / LINE; l++) if (!is_foreign(l)) { benign = false; break; } }
+        if (!std::strncmp(name, "sceIoRead", 9)) { const uint32_t a = psp_off(static_cast<uint32_t>(ctx->r[5])), n = static_cast<uint32_t>(ctx->r[6]); if (n && a + n <= OFF_SPAN) for (uint32_t l = a / LINE; l <= (a + n - 1) / LINE; l++) if (!is_foreign(l)) { benign = false; break; } }
         if (benign) { g_hard.benign++; g_hard.by_name[std::string(name) + " (benign)"]++; return; }
     }
     g_hard.calls++; g_hard.by_name[name]++;
@@ -3149,7 +3158,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         // "written by a recorded pass"; marked, a resync left it unpatched and the copies split again (host vs Deck, 3 Dec: 66 differing checks after a test
         // resync). The textures among it are caught by the GE hook on their first draw. PSPRECOMP_ROLLBACK_ASSETS_STALE=1: mark them anyway.)
         static const bool stale_assets = std::getenv("PSPRECOMP_ROLLBACK_ASSETS_STALE") && std::getenv("PSPRECOMP_ROLLBACK_ASSETS_STALE")[0] == '1';
-        if (stale_assets) for (auto& [a, n] : g_stale_io) mark_asset(a & 0x07FFFFFFu, n);
+        if (stale_assets) for (auto& [a, n] : g_stale_io) mark_asset(psp_off(a), n);
         g_stale_io.clear();
         calibrate();
         g_hh_id0[0] = r32(0x09B4D420u + 16u); g_hh_id0[1] = r32(0x09B4CF80u + 16u);
@@ -3245,22 +3254,22 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         static const bool holddiff = std::getenv("PSPRECOMP_ROLLBACK_HOLDDIFF") != nullptr;
         static std::vector<uint8_t> hd_snap; const bool hd_on = holddiff && !(pb & 1);
         constexpr uint32_t HD_LO = 0x08800000u, HD_HI = 0x0A000000u;
-        if (hd_on) hd_snap.assign(g_ram + (HD_LO & 0x07FFFFFFu), g_ram + (HD_HI & 0x07FFFFFFu));
+        if (hd_on) hd_snap.assign(g_ram + psp_off(HD_LO), g_ram + psp_off(HD_HI));
         // Diagnostic PSPRECOMP_ROLLBACK_CAMDIFF=1 (12 Dec, mixed-rate EX Mode split on fighter0.camctl): the words of the slot fighters' camera controllers (actor +0x5AC, 0x310 B)
         // that a pass which is not a gameplay frame changed ([CAMDIFF], first 60 lines); a gameplay-only controller must not change there.
         static const bool camdiff = std::getenv("PSPRECOMP_ROLLBACK_CAMDIFF") != nullptr;
         uint32_t cd_at[2] = {0, 0}; static uint32_t cd_snap[2][0x310 / 4];
         auto okp = [](uint32_t a) { return a >= 0x08800000u && a + 0x310u <= 0x0A000000u; };
-        if (camdiff) { const uint32_t bs = r32(0x089D6A10u); for (int k = 0; k < 2; k++) { const uint32_t a = okp(bs) ? r32(bs + 56 + 4 * k) : 0; cd_at[k] = okp(a) ? r32(a + 0x5ACu) : 0; if (!okp(cd_at[k])) cd_at[k] = 0; else std::memcpy(cd_snap[k], g_ram + (cd_at[k] & 0x07FFFFFFu), 0x310); } }
+        if (camdiff) { const uint32_t bs = r32(0x089D6A10u); for (int k = 0; k < 2; k++) { const uint32_t a = okp(bs) ? r32(bs + 56 + 4 * k) : 0; cd_at[k] = okp(a) ? r32(a + 0x5ACu) : 0; if (!okp(cd_at[k])) cd_at[k] = 0; else std::memcpy(cd_snap[k], g_ram + psp_off(cd_at[k]), 0x310); } }
         { struct Gap { Gap() { g_gap_pass = true; ::g_mem_watch_tag |= 0x40000000u; } ~Gap() { g_gap_pass = false; ::g_mem_watch_tag &= ~0x40000000u; } } gap; g_orig_pump(rdram, ctx); }
         if (camdiff) { static int nl = 0;
-            for (int k = 0; k < 2 && nl < 60; k++) { if (!cd_at[k]) continue; const uint32_t* b = reinterpret_cast<const uint32_t*>(g_ram + (cd_at[k] & 0x07FFFFFFu)); std::string ln;
+            for (int k = 0; k < 2 && nl < 60; k++) { if (!cd_at[k]) continue; const uint32_t* b = reinterpret_cast<const uint32_t*>(g_ram + psp_off(cd_at[k])); std::string ln;
                 for (uint32_t o = 0; o < 0x310 / 4; o++) if (cd_snap[k][o] != b[o]) { char t[48]; std::snprintf(t, sizeof t, " +%03X %08X->%08X", 4 * o, cd_snap[k][o], b[o]); ln += t; if (ln.size() > 600) break; }
                 if (!ln.empty()) { nl++; std::fprintf(stderr, "[CAMDIFF] frame %u -> %u pass bits %d -> %d fighter%d camctl %08X:%s\n", fb, P_frame(), pb, dissidia_l30_pass_bits(), k, cd_at[k], ln.c_str()); } } }
         if (hd_on && (dissidia_l30_pass_bits() & 1)) {
             static int nd = 0;
             if (nd++ < 4) {
-                const uint32_t* a = reinterpret_cast<const uint32_t*>(hd_snap.data()); const uint32_t* b = reinterpret_cast<const uint32_t*>(g_ram + (HD_LO & 0x07FFFFFFu));
+                const uint32_t* a = reinterpret_cast<const uint32_t*>(hd_snap.data()); const uint32_t* b = reinterpret_cast<const uint32_t*>(g_ram + psp_off(HD_LO));
                 const size_t n = hd_snap.size() / 4; size_t ch = 0;
                 for (size_t i = 0; i < n; i++) if (a[i] != b[i]) ch++;
                 std::fprintf(stderr, "[HOLDDIFF] frame %u -> %u (pass bits %d -> %d): the fighters step again in this pass; %zu words changed\n", fb, P_frame(), pb, dissidia_l30_pass_bits(), ch);
@@ -3321,7 +3330,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     {   // test: PSPRECOMP_ROLLBACK_CORRUPT=<frame>: the second fighter's copy moves fighter 0 a little (a desync to repair)
         static const uint32_t cf = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_CORRUPT"))) : 0xFFFFFFFFu;
         static const uint32_t cn = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT_N") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_CORRUPT_N"))) : 40u;   // (frames)
-        if (frame >= cf && frame < cf + cn && !P_rs_host()) { const uint32_t a = r32(0x089D6A10u + 0) ? r32(r32(0x089D6A10u) + 56) : 0; if (a) { float x; std::memcpy(&x, g_ram + (a & 0x07FFFFFFu) + 0x80, 4); x += 0.25f; std::memcpy(g_ram + (a & 0x07FFFFFFu) + 0x80, &x, 4); std::fprintf(stderr, "[ROLLBACK] test: fighter 0 moved by 0.25 on this copy at frame %u\n", frame); } }
+        if (frame >= cf && frame < cf + cn && !P_rs_host()) { const uint32_t a = r32(0x089D6A10u + 0) ? r32(r32(0x089D6A10u) + 56) : 0; if (a) { float x; std::memcpy(&x, g_ram + psp_off(a) + 0x80, 4); x += 0.25f; std::memcpy(g_ram + psp_off(a) + 0x80, &x, 4); std::fprintf(stderr, "[ROLLBACK] test: fighter 0 moved by 0.25 on this copy at frame %u\n", frame); } }
     }
     {   static const uint32_t rf = std::getenv("PSPRECOMP_ROLLBACK_RESYNC_AT") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_RESYNC_AT"))) : 0xFFFFFFFFu;   // test: a resync with nothing wrong (how much memory differs by design)
         if (frame == rf) P_rs_request(frame - 6); }
@@ -3442,7 +3451,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
 
 bool dissidia_rb_resim_active() { return rb::g_resim_on; }
 void dissidia_rb_line_desc(uint32_t addr, char* buf, size_t n) {   // (diagnostic, PSPRECOMP_ROLLBACK_WATCHDOG) how a line was last written / undone
-    const uint32_t off = addr & 0x07FFFFFFu, l = off / rb::LINE;
+    const uint32_t off = psp_off(addr), l = off / rb::LINE;
     if (rb::g_lcls.empty() || off >= rb::OFF_SPAN) { std::snprintf(buf, n, "-"); return; }
     std::snprintf(buf, n, "%c/%u/undo %u now %u%s", rb::g_lcls[l] ? rb::g_lcls[l] : '?', rb::g_lfr[l], rb::g_lundo[l], P_frame(), rb::eligible(off >> rb::PAGE_SHIFT) ? "" : " NOT-TRACKED");
 }
@@ -3450,7 +3459,7 @@ bool dissidia_rb_gap_pass() { return rb::g_gap_pass && !rb::g_resim_on; }
 void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len) {   // framerate.cpp: these lines are simulation state even when a drawn-only pass writes them (undone by a rollback)
     static const bool off = std::getenv("PSPRECOMP_ROLLBACK_GAPUNDO") && std::getenv("PSPRECOMP_ROLLBACK_GAPUNDO")[0] == '0';
     if (off || rb::g_gapundo.empty() || !len) return;
-    const uint32_t a = addr & 0x07FFFFFFu; if (a + len > rb::OFF_SPAN) return;
+    const uint32_t a = psp_off(addr); if (a + len > rb::OFF_SPAN) return;
     for (uint32_t l = a / rb::LINE; l <= (a + len - 1) / rb::LINE; l++) rb::g_gapundo[l >> 6] |= 1ull << (l & 63);
 }
 // hooks_models.cpp, after every heap allocation: the block's pages (and its header's) are looked at in every pass from now on. A freshly allocated block often lies
@@ -3461,7 +3470,7 @@ void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len) {   // framerate.cpp:
 void dissidia_rb_heap_block(uint32_t addr, uint32_t size) {
     static const bool off = !(std::getenv("PSPRECOMP_ROLLBACK_ALLOC_HOT") && std::getenv("PSPRECOMP_ROLLBACK_ALLOC_HOT")[0] == '1');   // opt-in: no change in the forced hang rate (4 Dec), more pages scanned
     if (off || !rb::tracking || rb::is_hot.empty() || !addr || !size) return;
-    const uint32_t lo = ((addr & 0x07FFFFFFu) - 0x20u) >> rb::PAGE_SHIFT, hi = (((addr & 0x07FFFFFFu) + size - 1u) >> rb::PAGE_SHIFT);
+    const uint32_t lo = (psp_off(addr) - 0x20u) >> rb::PAGE_SHIFT, hi = ((psp_off(addr) + size - 1u) >> rb::PAGE_SHIFT);
     if (hi >= rb::is_hot.size() || hi - lo > 1024u) return;   // (a huge block, e.g. a file buffer: left to the scan)
     for (uint32_t p = lo; p <= hi; p++) if (rb::eligible(p) && !rb::is_hot[p]) rb::mark_hot(p, false);
 }
@@ -3542,13 +3551,13 @@ std::vector<std::pair<uint32_t, uint32_t>> cur;
 struct T { uint32_t fn = 0; FuncPtr orig = nullptr; uint64_t calls = 0; std::vector<uint8_t> pages; std::vector<uint32_t> list; };
 std::vector<T> g_t; std::vector<uint8_t> g_full, g_pg;
 bool on() { static const bool off = std::getenv("PSPRECOMP_ROLLBACK_NSW") && std::getenv("PSPRECOMP_ROLLBACK_NSW")[0] == '0'; return !off; }
-bool stack_addr(uint32_t a) { return rs_stack_line(((a & 0x07FFFFFFu)) / 64u); }
+bool stack_addr(uint32_t a) { return rs_stack_line((psp_off(a)) / 64u); }
 template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
     T& t = g_t[K];
     const bool watch = on() && rb::tracking && !rb::g_resim_on && P_tt();
     if (!watch) { t.orig(rdram, ctx); return; }
     const bool full = t.calls < 120 || t.calls % 30 == 0; t.calls++;
-    const uint8_t* m = g_ram + (LO & 0x07FFFFFFu);
+    const uint8_t* m = g_ram + psp_off(LO);
     if (full) { g_full.assign(m, m + (HI - LO)); }
     else { g_pg.resize(t.list.size() * PG); for (size_t k = 0; k < t.list.size(); k++) std::memcpy(g_pg.data() + k * PG, m + t.list[k] * PG, PG); }
     t.orig(rdram, ctx);
@@ -3619,7 +3628,7 @@ template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
     const int r = rb::g_resim_on ? 1 : 0;
     const uint32_t outer = cur_task; cur_task = fn[K];
     struct Back { uint32_t v; ~Back() { cur_task = v; } } back{outer};
-    std::memcpy(before.data(), g_ram + (lo & 0x07FFFFFFu), hi - lo);
+    std::memcpy(before.data(), g_ram + psp_off(lo), hi - lo);
     // PSPRECOMP_ROLLBACK_TASKDIFF=1: on the 200th-202nd played call of each task, the whole user RAM is compared around the call ([TASKDIFF] task: changed line ranges)
     static const bool td = std::getenv("PSPRECOMP_ROLLBACK_TASKDIFF") != nullptr;
     static std::vector<uint8_t> full;
@@ -3627,15 +3636,15 @@ template <int K> void hook(uint8_t* rdram, recomp_context* ctx) {
     if (dodiff) full.assign(g_ram + 0x00800000u, g_ram + 0x02000000u);
     orig[K](rdram, ctx);
     calls[K][r]++;
-    if (std::memcmp(before.data(), g_ram + (lo & 0x07FFFFFFu), hi - lo)) {
+    if (std::memcmp(before.data(), g_ram + psp_off(lo), hi - lo)) {
         writes[K][r]++;
-        if (r && std::getenv("PSPRECOMP_ROLLBACK_ATTR_RESIM")) { std::string o2; char b2[40]; for (uint32_t o = 0; o + 4 <= hi - lo; o += 4) { uint32_t x, y; std::memcpy(&x, before.data() + o, 4); std::memcpy(&y, g_ram + ((lo + o) & 0x07FFFFFFu), 4); if (x != y) { std::snprintf(b2, sizeof b2, " %08X:%X>%X", lo + o, x, y); o2 += b2; } } std::fprintf(stderr, "[ATTRR] re-simulated task %08X (in %08X) wrote:%s\n", fn[K], cur_task, o2.c_str()); }
+        if (r && std::getenv("PSPRECOMP_ROLLBACK_ATTR_RESIM")) { std::string o2; char b2[40]; for (uint32_t o = 0; o + 4 <= hi - lo; o += 4) { uint32_t x, y; std::memcpy(&x, before.data() + o, 4); std::memcpy(&y, g_ram + psp_off((lo + o)), 4); if (x != y) { std::snprintf(b2, sizeof b2, " %08X:%X>%X", lo + o, x, y); o2 += b2; } } std::fprintf(stderr, "[ATTRR] re-simulated task %08X (in %08X) wrote:%s\n", fn[K], cur_task, o2.c_str()); }
         // PSPRECOMP_ROLLBACK_ATTR_WORDS=1: a task that is NOT re-simulated wrote there in a played pass: the words (address: before/after), 60 such calls at most
         // (=2: the re-simulated tasks too, every word, 4000 calls at most: which task owns which field of an object)
         static const int aw = std::getenv("PSPRECOMP_ROLLBACK_ATTR_WORDS") ? std::atoi(std::getenv("PSPRECOMP_ROLLBACK_ATTR_WORDS")) : 0; static int nlog = 0;
         bool sim = false; for (uint32_t s : rb::T_RESIM) sim |= fn[K] == s;
         if (aw && !r && (!sim || aw >= 2) && nlog < (aw >= 2 ? 4000 : 60)) { nlog++; std::string out; char b[48]; int nw = 0;
-            for (uint32_t o = 0; o + 4 <= hi - lo && nw < (aw >= 2 ? 4000 : 24); o += 4) { uint32_t x, y; std::memcpy(&x, before.data() + o, 4); std::memcpy(&y, g_ram + ((lo + o) & 0x07FFFFFFu), 4); if (x != y) { nw++; std::snprintf(b, sizeof b, " %08X:%08X/%08X", lo + o, x, y); out += b; } }
+            for (uint32_t o = 0; o + 4 <= hi - lo && nw < (aw >= 2 ? 4000 : 24); o += 4) { uint32_t x, y; std::memcpy(&x, before.data() + o, 4); std::memcpy(&y, g_ram + psp_off((lo + o)), 4); if (x != y) { nw++; std::snprintf(b, sizeof b, " %08X:%08X/%08X", lo + o, x, y); out += b; } }
             std::fprintf(stderr, "[ATTRW] task %08X (not re-simulated) at frame %u wrote:%s\n", fn[K], P_frame(), out.c_str()); }
     }
     if (dodiff) {
@@ -3701,9 +3710,9 @@ void install() {
 // class (n normal, g GE-only foreign, i IO foreign, f learned foreign).
 namespace chainchk {
 using rb::LINE; using rb::foreign; using rb::fdyn; using rb::fdyn_ge; using rb::eligible; using rb::asset; using rb::PAGE_SHIFT;
-inline bool gok(uint32_t a) { return (a >= 0x08800000u && a < 0x0A000000u) || (a >= 0x0C800000u && a < 0x10000000u); }
+inline bool gok(uint32_t a) { return (a >= 0x08800000u && a < 0x0A000000u) || (a >= 0x0C800000u && a < PSP_XHI_END); }
 bool on() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_CHAINCHK") != nullptr; return o; }
-char cls(uint32_t a) { const uint32_t line = (a & 0x07FFFFFFu) / LINE; if (!eligible((a & 0x07FFFFFFu) >> PAGE_SHIFT)) return 'x'; if (asset(line)) return 'a'; if (foreign[line >> 6] >> (line & 63) & 1) return 'f'; if (!(fdyn[line >> 6] >> (line & 63) & 1)) return 'n'; return (fdyn_ge[line >> 6] >> (line & 63) & 1) ? 'g' : 'i'; }
+char cls(uint32_t a) { const uint32_t line = psp_off(a) / LINE; if (!eligible(psp_off(a) >> PAGE_SHIFT)) return 'x'; if (asset(line)) return 'a'; if (foreign[line >> 6] >> (line & 63) & 1) return 'f'; if (!(fdyn[line >> 6] >> (line & 63) & 1)) return 'n'; return (fdyn_ge[line >> 6] >> (line & 63) & 1) ? 'g' : 'i'; }
 void walk(const char* what, uint32_t head, uint32_t next_off, const char* where, uint32_t frame) {
     uint32_t seen[1024]; int n = 0; uint32_t t = head;
     while (gok(t) && n < 1024) {
@@ -3715,8 +3724,8 @@ void walk(const char* what, uint32_t head, uint32_t next_off, const char* where,
 // The watchdog: each chain with every node's line class (head word's too), the first 48 nodes.
 void dump(const char* what, uint32_t head_addr, uint32_t head, uint32_t next_off) {
     if (foreign.empty()) return;
-    { const uint32_t hl = (head_addr & 0x07FFFFFFu) / LINE; std::fprintf(stderr, "[WATCHDOG]   %s (head word %08X class %c/%c%u, frame now %u):", what, head_addr, cls(head_addr), rb::g_lcls.empty() ? '?' : rb::g_lcls[hl], rb::g_lfr.empty() ? 0u : rb::g_lfr[hl], P_frame()); } uint32_t t = head;
-    for (int i = 0; i < 48 && gok(t); i++) { const uint32_t ln = ((t + next_off) & 0x07FFFFFFu) / LINE; std::fprintf(stderr, " %08X%c/%c%u", t, cls(t + next_off), rb::g_lcls.empty() ? '?' : rb::g_lcls[ln], rb::g_lfr.empty() ? 0u : rb::g_lfr[ln]); t = r32(t + next_off); }
+    { const uint32_t hl = psp_off(head_addr) / LINE; std::fprintf(stderr, "[WATCHDOG]   %s (head word %08X class %c/%c%u, frame now %u):", what, head_addr, cls(head_addr), rb::g_lcls.empty() ? '?' : rb::g_lcls[hl], rb::g_lfr.empty() ? 0u : rb::g_lfr[hl], P_frame()); } uint32_t t = head;
+    for (int i = 0; i < 48 && gok(t); i++) { const uint32_t ln = psp_off((t + next_off)) / LINE; std::fprintf(stderr, " %08X%c/%c%u", t, cls(t + next_off), rb::g_lcls.empty() ? '?' : rb::g_lcls[ln], rb::g_lfr.empty() ? 0u : rb::g_lfr[ln]); t = r32(t + next_off); }
     std::fprintf(stderr, " | end %08X\n", t);
 }
 // The task pool (11 Dec: a Group Battle fighter's copy looped in FUN_0887DA08, the task kill of root task FUN_0887E4F4, at the end of a rollback fight): its record
@@ -3750,7 +3759,7 @@ void taskfree_hook(uint8_t* rdram, recomp_context* ctx) {
         while (c++ < 1024 && t >= 0x08800000u && t < 0x0A000000u) { if (r32(t) == n) { dup = true; break; } t = r32(t + 4u); if (t == r32(TASKPOOL_A)) break; }
         if (dup || lines++ < 2000) {
             const bool ok = !(foreign.empty() || fdyn_ge.empty() || fdyn.empty());
-            const uint32_t ll = (list & 0x07FFFFFFu) / LINE, nl = (n & 0x07FFFFFFu) / LINE;
+            const uint32_t ll = psp_off(list) / LINE, nl = psp_off(n) / LINE;
             std::fprintf(stderr, "[TASKPOOL] %sfree node %08X (list %08X) frame %u phase %u%s%s, ra %08X, running task %08X fn %08X | list line %c/%c%u, node line %c/%c%u\n", dup ? "DOUBLE " : "", n, list, P_frame(),
                          rb::battle_phase(), rb::tracking ? " tracked" : "", rb::g_resim_on ? " RESIM" : "", static_cast<uint32_t>(ctx->r[31]), r32(0x089D69B0u), r32(r32(0x089D69B0u)),
                          ok ? cls(list) : '?', rb::g_lcls.empty() ? '?' : rb::g_lcls[ll], rb::g_lfr.empty() ? 0u : rb::g_lfr[ll], ok ? cls(n) : '?', rb::g_lcls.empty() ? '?' : rb::g_lcls[nl], rb::g_lfr.empty() ? 0u : rb::g_lfr[nl]);
@@ -3765,9 +3774,9 @@ void unref_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t obj = static_cast<uint32_t>(ctx->r[5]);
     static int lines = 0;
     if (lines++ < 2000) {
-        auto lc = [](uint32_t a) { const uint32_t ln = (a & 0x07FFFFFFu) / LINE; static char b[4][24]; static int i = 0; char* o = b[i++ & 3];
+        auto lc = [](uint32_t a) { const uint32_t ln = psp_off(a) / LINE; static char b[4][24]; static int i = 0; char* o = b[i++ & 3];
             std::snprintf(o, 24, "%08X %c/%c%u", a & ~(LINE - 1), (foreign.empty() || fdyn_ge.empty() || fdyn.empty()) ? '?' : cls(a), rb::g_lcls.empty() ? '?' : rb::g_lcls[ln], rb::g_lfr.empty() ? 0u : rb::g_lfr[ln]); return o; };
-        std::fprintf(stderr, "[TASKPOOL] unref obj %08X count %u list %08X (head %08X n %u) frame %u phase %u%s%s, ra %08X | lines: count %s, list %s\n", obj, rdram[(obj + 2) & 0x07FFFFFFu],
+        std::fprintf(stderr, "[TASKPOOL] unref obj %08X count %u list %08X (head %08X n %u) frame %u phase %u%s%s, ra %08X | lines: count %s, list %s\n", obj, rdram[psp_off((obj + 2))],
                      obj + 488, r32(obj + 488), r32(obj + 496), P_frame(), rb::battle_phase(), rb::tracking ? " tracked" : "", rb::g_resim_on ? " RESIM" : "", static_cast<uint32_t>(ctx->r[31]), lc(obj + 2), lc(obj + 488));
     }
     g_orig_unref(rdram, ctx);
@@ -3830,7 +3839,7 @@ bool in_fighter(uint32_t a) {
 }
 void mark(uint32_t a) {
     if (in_fighter(a)) { static int n = 0; if (n++ < 20 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task line %08X is inside a fighter: left to the undo\n", a); return; }
-    const uint32_t line = (a & 0x07FFFFFFu) / rb::LINE;
+    const uint32_t line = psp_off(a) / rb::LINE;
     rb::snd_learn(line);   // (inside the sound windows: kept by LiveKeep too)
     if (!rb::is_foreign(line)) { rb::set_foreign(line); if (marked++ < 200 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task line %08X made foreign\n", a); }
     const uint32_t pg = a & ~(PG - 1u);
@@ -3844,12 +3853,12 @@ void hook(uint8_t* rdram, recomp_context* ctx) {
     const bool full = calls < 160;
     const uint32_t SL = (HI - LO) / 8u, slo = LO + (calls % 8u) * SL;
     calls++;
-    if (full) before.assign(g_ram + (slo & 0x07FFFFFFu), g_ram + ((slo + SL) & 0x07FFFFFFu));
-    else { before.resize(pages.size() * PG); for (size_t k = 0; k < pages.size(); k++) std::memcpy(before.data() + k * PG, g_ram + (pages[k] & 0x07FFFFFFu), PG); }
+    if (full) before.assign(g_ram + psp_off(slo), g_ram + psp_off((slo + SL)));
+    else { before.resize(pages.size() * PG); for (size_t k = 0; k < pages.size(); k++) std::memcpy(before.data() + k * PG, g_ram + psp_off(pages[k]), PG); }
     orig(rdram, ctx);
-    if (full) { for (uint32_t o = 0; o < SL; o += rb::LINE) if (std::memcmp(before.data() + o, g_ram + ((slo + o) & 0x07FFFFFFu), rb::LINE)) mark(slo + o);
+    if (full) { for (uint32_t o = 0; o < SL; o += rb::LINE) if (std::memcmp(before.data() + o, g_ram + psp_off((slo + o)), rb::LINE)) mark(slo + o);
         if (calls == 160 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task: %zu pages watched after learning\n", pages.size()); }
-    else for (size_t k = 0; k < pages.size(); k++) for (uint32_t o = 0; o < PG; o += rb::LINE) if (std::memcmp(before.data() + k * PG + o, g_ram + ((pages[k] + o) & 0x07FFFFFFu), rb::LINE)) mark(pages[k] + o);
+    else for (size_t k = 0; k < pages.size(); k++) for (uint32_t o = 0; o < PG; o += rb::LINE) if (std::memcmp(before.data() + k * PG + o, g_ram + psp_off((pages[k] + o)), rb::LINE)) mark(pages[k] + o);
 }
 void install() {
     if (std::getenv("PSPRECOMP_ROLLBACK_SOUND_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_FOREIGN")[0] == '0') return;
@@ -3879,17 +3888,17 @@ void hook(uint8_t* rdram, recomp_context* ctx) {
                     const uint32_t la = arr + prev * NODE + 36u;
                     if (cut++ < 8) {
                         std::string lines; char b[64];
-                        for (uint32_t k : seen) { const uint32_t a = arr + k * NODE, ln = (a & 0x07FFFFFFu) / rb::LINE, pg = (a & 0x07FFFFFFu) >> 12;
+                        for (uint32_t k : seen) { const uint32_t a = arr + k * NODE, ln = psp_off(a) / rb::LINE, pg = psp_off(a) >> 12;
                             if (lines.size() < 900) { std::snprintf(b, sizeof b, " %u@%08X:%s%s", k, a, (rb::foreign[ln >> 6] >> (ln & 63) & 1) ? "F" : (rb::fdyn[ln >> 6] >> (ln & 63) & 1) ? "D" : "-", rb::is_hot[pg] ? "h" : "c"); lines += b; } }
-                        const uint32_t ol = (obj & 0x07FFFFFFu) / rb::LINE;
+                        const uint32_t ol = psp_off(obj) / rb::LINE;
                         std::fprintf(stderr, "[PATHGUARD] frame %u (resim %d, %llu rollbacks so far): path object %08X (line %s) nodes %08X: the chain from node %u returns to node %u after %zu nodes; link of node %u cut. Nodes (index@addr:F learned foreign / D IO-GE foreign / - undone, h hot page / c not):%s\n",
                                      P_frame(), rb::g_resim_on ? 1 : 0, static_cast<unsigned long long>(rb::st.rollbacks), obj, rb::is_foreign(ol) ? "foreign" : "undone", arr, start, i, seen.size(), prev, lines.c_str());
                     }
-                    if (prev != 0xFFFFFFFFu) { g_ram[la & 0x07FFFFFFu] = 0xFF; g_ram[(la + 1u) & 0x07FFFFFFu] = 0xFF; }
+                    if (prev != 0xFFFFFFFFu) { g_ram[psp_off(la)] = 0xFF; g_ram[psp_off((la + 1u))] = 0xFF; }
                     break;
                 }
                 const uint32_t a = arr + i * NODE + 36u;
-                const int16_t nx = static_cast<int16_t>(g_ram[a & 0x07FFFFFFu] | (g_ram[(a + 1u) & 0x07FFFFFFu] << 8));
+                const int16_t nx = static_cast<int16_t>(g_ram[psp_off(a)] | (g_ram[psp_off((a + 1u))] << 8));
                 if (nx < 0) break;
                 prev = i; i = static_cast<uint32_t>(nx);
             }
@@ -3911,13 +3920,13 @@ constexpr uint32_t CB = 0x088637A8u, LO = 0x08800000u, HI = 0x0A000000u;
 FuncPtr orig = nullptr; std::vector<uint8_t> before; int calls = 0;
 void hook(uint8_t* rdram, recomp_context* ctx) {
     if (calls >= 40) { orig(rdram, ctx); return; }
-    before.assign(g_ram + (LO & 0x07FFFFFFu), g_ram + (HI & 0x07FFFFFFu));
+    before.assign(g_ram + psp_off(LO), g_ram + psp_off(HI));
     const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]), a1 = static_cast<uint32_t>(ctx->r[5]), a2 = static_cast<uint32_t>(ctx->r[6]);
     orig(rdram, ctx);
     calls++;
     std::string out; char b[48]; uint32_t run0 = 0, runn = 0;
     for (uint32_t o = 0; o < HI - LO; o += 64) {
-        const bool d = std::memcmp(before.data() + o, g_ram + ((LO + o) & 0x07FFFFFFu), 64) != 0;
+        const bool d = std::memcmp(before.data() + o, g_ram + psp_off((LO + o)), 64) != 0;
         if (d) { if (!runn) run0 = LO + o; runn++; }
         if ((!d || o + 64 >= HI - LO) && runn) { std::snprintf(b, sizeof b, " %08X+%X", run0, runn * 64); out += b; runn = 0; }
     }

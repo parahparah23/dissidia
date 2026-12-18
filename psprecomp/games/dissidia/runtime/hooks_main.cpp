@@ -1,5 +1,6 @@
 void dissidia_cheats_register();   // cheats.cpp: System > Cheats
 #include "psp_screenfx.h"
+#include "psp_memory.h"
 #include <string>
 std::string dissidia_save_summary(const std::string& dir);   // save_summary.cpp
 #include "psp_settings.h"
@@ -137,7 +138,7 @@ FuncPtr dissidia_overlay_resolver(uint32_t vaddr) {
     if (vaddr < OVL_BASE) return dissidia_xmod_changed_code(vaddr);   // EBOOT code an xdelta mod changed
     if (vaddr >= OVL_END || !g_rdram) return nullptr;
     uint32_t id;
-    std::memcpy(&id, g_rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&id, g_rdram + psp_off(OVL_BASE), 4);
     if (id != g_last_id) {
         std::fprintf(stderr, "[OVL] resident overlay id=%u (%s)\n", id,
                      id == 1 ? "battle" : id == 2 ? "menu" : id == 3 ? "extra" : "?");

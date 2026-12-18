@@ -318,6 +318,10 @@ void ge_shader_upload_to(const ShaderUniforms& u, const GeState& state, const Ge
                     ((state.tex_env_color >> 8) & 0xFF) / 255.0f,
                     ((state.tex_env_color >> 16) & 0xFF) / 255.0f);
     if (u.u_alpha_double >= 0) glUniform1i(u.u_alpha_double, alpha_double ? 1 : 0);
+    if (u.u_alpha_test_enable >= 0) glUniform1i(u.u_alpha_test_enable, state.alpha_test_enable ? 1 : 0);
+    if (u.u_alpha_test_func >= 0) glUniform1i(u.u_alpha_test_func, state.alpha_test & 0x7);
+    if (u.u_alpha_test_ref >= 0) glUniform1i(u.u_alpha_test_ref, (state.alpha_test >> 8) & 0xFF);
+    if (u.u_alpha_test_mask >= 0) glUniform1i(u.u_alpha_test_mask, (state.alpha_test >> 16) & 0xFF);
 #ifdef PSP_GLES
     if (u.u_psize >= 0) glUniform1f(u.u_psize, g_psp_gles_point_size);
 #endif

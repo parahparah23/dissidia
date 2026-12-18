@@ -1,4 +1,5 @@
 #include "psp_spike.h"
+#include "psp_memory.h"
 #include "psp_ge_vertex.h"
 #include "psp_simd.h"
 #if defined(PSP_SIMD_X86)
@@ -283,13 +284,13 @@ namespace {
 bool decode_poscolor_fast(uint8_t* rdram, const GeState& state, int count, const VtxLayout& L, std::vector<DecodedVertex>& out) {
     const uint32_t vtype = state.vertex_type;
     const int idx_type = ge_vtype_idx(vtype);
-    auto range_ok = [](uint32_t addr, uint64_t bytes) { return addr >= 0x00010000U && (uint64_t)(addr & 0x07FFFFFFU) + bytes <= 0x08000000ULL; };
+    auto range_ok = [](uint32_t addr, uint64_t bytes) { return addr >= 0x00010000U && (uint64_t)(psp_off(addr)) + bytes <= PSP_MEM_SIZE; };
     static thread_local std::vector<uint32_t> idx;
     uint32_t max_idx = uint32_t(count - 1);
     if (idx_type != GE_VTYPE_IDX_NONE) {
         const uint32_t isz = idx_type == GE_VTYPE_IDX_8BIT ? 1u : idx_type == GE_VTYPE_IDX_16BIT ? 2u : 4u;
         if (!range_ok(state.index_addr, uint64_t(count) * isz)) return false;
-        const uint8_t* ip = rdram + (state.index_addr & 0x07FFFFFFU);
+        const uint8_t* ip = rdram + psp_off(state.index_addr);
         idx.resize(size_t(count));
         max_idx = 0;
         for (int i = 0; i < count; i++) {
@@ -302,7 +303,7 @@ bool decode_poscolor_fast(uint8_t* rdram, const GeState& state, int count, const
     if (!range_ok(state.vertex_addr, uint64_t(max_idx + 1) * uint64_t(L.stride))) return false;
     const int wn = std::min(L.wcount, 8);
     PcCtx c;
-    c.vb = rdram + (state.vertex_addr & 0x07FFFFFFU);
+    c.vb = rdram + psp_off(state.vertex_addr);
     c.idx = idx_type != GE_VTYPE_IDX_NONE ? idx.data() : nullptr;
     c.count = count; c.stride = L.stride; c.weight_off = L.weight_off; c.col_off = L.col_off; c.pos_off = L.pos_off; c.wn = wn;
     c.def_col[0] = uint8_t(state.material_ambient & 0xFF); c.def_col[1] = uint8_t((state.material_ambient >> 8) & 0xFF);
@@ -1088,7 +1089,7 @@ void ge_transform_vertices(
                     if (v.has_uv) { u0 = std::min(u0, v.uv[0]); u1 = std::max(u1, v.uv[0]); v0 = std::min(v0, v.uv[1]); v1 = std::max(v1, v.uv[1]); }
                 }
                 const uint32_t tex = state.texture_enable ? (state.tex_addr[0] & 0xFFFFFFu) : 0u;
-                const bool vram = state.texture_enable && (((state.tex_bufw[0] >> 16) & 0x0Fu) == 0x04u);
+                const bool vram = state.texture_enable && (((state.tex_bufw[0] >> 16) & 0x3Fu) == 0x04u);
                 const uint64_t id = tex ? ge_texture_id_at(tex) : 0;
                 const uint64_t key = id ^ (uint64_t(int(u0)) << 8) ^ (uint64_t(int(v0)) << 20) ^ (uint64_t(int(u1)) << 32) ^ (uint64_t(int(v1)) << 44)
                                      ^ (uint64_t(int(miny) / 8 + 64) << 56) ^ (uint64_t(tex) * 0x9E3779B97F4A7C15ull) ^ (minx < 240.0f ? 1u : 2u);
@@ -1100,7 +1101,7 @@ void ge_transform_vertices(
             }
         }
         float sx = 0.0f;   // widescreen HUD sides (ge_set_wide_hud): a centred HUD draw moved to the left / right edge
-        const bool vram_tex = g_whud_keep_vram && state.texture_enable && (((state.tex_bufw[0] >> 16) & 0x0Fu) == 0x04u);   // rendered at run time
+        const bool vram_tex = g_whud_keep_vram && state.texture_enable && (((state.tex_bufw[0] >> 16) & 0x3Fu) == 0x04u);   // rendered at run time
         if (g_whud_shift != 0.0f && wx != 1.0f && !vram_tex && !verts.empty()) {
             float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f, u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
             for (const auto& v : verts) {
@@ -1490,6 +1491,14 @@ bool decode_cache_on() {
 }
 inline uint64_t hash_bytes(const uint8_t* p, size_t n, uint64_t h) {
     size_t i = 0;
+    // four independent lanes over 32-byte blocks (one serial chain was latency-bound: ~13 % of the RP6 render thread with two NT
+    // fighters, ~12 MB of vertices hashed a frame), folded into h; then the tail as before
+    if (n >= 64) {
+        uint64_t l[4] = {h, h ^ 0x632BE59BD9B4E019ull, h ^ 0x9E3779B97F4A7C15ull, h ^ 0xC2B2AE3D27D4EB4Full};
+        for (; i + 32 <= n; i += 32)
+            for (int k = 0; k < 4; k++) { uint64_t w; std::memcpy(&w, p + i + 8 * k, 8); l[k] = (l[k] ^ w) * 0x9E3779B97F4A7C15ull; l[k] ^= l[k] >> 29; }
+        for (int k = 0; k < 4; k++) { h = (h ^ l[k]) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
+    }
     for (; i + 8 <= n; i += 8) { uint64_t w; std::memcpy(&w, p + i, 8); h = (h ^ w) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
     for (; i < n; i++) { h = (h ^ p[i]) * 0x100000001B3ull; }
     return h;
@@ -1504,13 +1513,13 @@ static const DecodeEntry* decode_cache_entry(uint8_t* rdram, const GeState& stat
     const int stride = vtx_layout(vtype).stride;
     const int idx_type = ge_vtype_idx(vtype);
     if (stride <= 0) return nullptr;
-    auto in_ram = [](uint32_t addr, uint64_t bytes) { return addr >= 0x00010000U && (uint64_t)(addr & 0x07FFFFFFU) + bytes <= 0x08000000ULL; };
+    auto in_ram = [](uint32_t addr, uint64_t bytes) { return addr >= 0x00010000U && (uint64_t)(psp_off(addr)) + bytes <= PSP_MEM_SIZE; };
     uint64_t h = 0xCBF29CE484222325ull;
     uint32_t nverts = (uint32_t)count;
     if (idx_type != GE_VTYPE_IDX_NONE) {
         const uint32_t isz = idx_type == GE_VTYPE_IDX_8BIT ? 1u : idx_type == GE_VTYPE_IDX_16BIT ? 2u : 4u;
         if (!in_ram(state.index_addr, (uint64_t)count * isz)) return nullptr;
-        const uint8_t* ip = rdram + (state.index_addr & 0x07FFFFFFU);
+        const uint8_t* ip = rdram + psp_off(state.index_addr);
         h = hash_bytes(ip, (size_t)count * isz, h);
         uint32_t mx = 0;
         if (isz == 2) { for (int i = 0; i < count; i++) { uint16_t v; std::memcpy(&v, ip + i * 2, 2); mx = std::max<uint32_t>(mx, v); } }
@@ -1519,7 +1528,7 @@ static const DecodeEntry* decode_cache_entry(uint8_t* rdram, const GeState& stat
         nverts = mx + 1;
     }
     if (!in_ram(state.vertex_addr, (uint64_t)nverts * stride)) return nullptr;
-    h = hash_bytes(rdram + (state.vertex_addr & 0x07FFFFFFU), (size_t)nverts * stride, h);
+    h = hash_bytes(rdram + psp_off(state.vertex_addr), (size_t)nverts * stride, h);
     const DecodeKey key{state.vertex_addr, idx_type != GE_VTYPE_IDX_NONE ? state.index_addr : 0u, vtype,
                         state.material_ambient, state.material_alpha, count, h};
     DecodeCache& c = decode_cache();
@@ -1589,7 +1598,7 @@ static bool decode_vertices_gpu_uncached(
 
     auto range_ok = [](uint32_t addr, uint64_t bytes) {
         if (addr < 0x00010000U) return false;
-        return (uint64_t)(addr & 0x07FFFFFFU) + bytes <= 0x08000000ULL;
+        return (uint64_t)(psp_off(addr)) + bytes <= PSP_MEM_SIZE;
     };
 
     // Indices.
@@ -1599,7 +1608,7 @@ static bool decode_vertices_gpu_uncached(
         const uint32_t isz = idx_type == GE_VTYPE_IDX_8BIT ? 1u
                            : idx_type == GE_VTYPE_IDX_16BIT ? 2u : 4u;
         if (!range_ok(state.index_addr, (uint64_t)count * isz)) return false;
-        const uint8_t* ip = rdram + (state.index_addr & 0x07FFFFFFU);
+        const uint8_t* ip = rdram + psp_off(state.index_addr);
         indices.resize(count);
         max_idx = 0;
         for (int i = 0; i < count; i++) {
@@ -1610,7 +1619,7 @@ static bool decode_vertices_gpu_uncached(
         }
     }
     if (!range_ok(state.vertex_addr, (uint64_t)(max_idx + 1) * stride)) return false;
-    const uint8_t* vb = rdram + (state.vertex_addr & 0x07FFFFFFU);
+    const uint8_t* vb = rdram + psp_off(state.vertex_addr);
 
     const int wn = std::min(L.wcount, 8);
     const bool skinned = L.wt != 0;

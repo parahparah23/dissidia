@@ -8,6 +8,7 @@
 // big patched file: only the 64 KB pieces that differ from your own file are stored while the patch runs (a phone has no
 // room for a second PACKAGE.BIN), and the retail EBOOT it compares with is the one compiled into the game.
 #include <algorithm>
+#include "psp_memory.h"
 #include <array>
 #include <atomic>
 #include <cctype>
@@ -705,10 +706,10 @@ bool eboot_patch(const std::vector<uint8_t>& patched, std::string& out, int& run
     if (!elf_loads(patched, elf)) { err = "the patched EBOOT.BIN is not a plain ELF"; return false; }
     constexpr uint32_t kLo = 0x08804000u, kSpan = 0x01400000u;   // the EBOOT's part of memory (well past its .bss)
     std::vector<uint8_t> img(kSpan, 0);
-    std::vector<uint8_t> scratch;   // psp_init_data_sections writes at (vaddr & 0x07FFFFFF): give it a buffer that reaches
-    scratch.assign((kLo & 0x07FFFFFFu) + kSpan, 0);
+    std::vector<uint8_t> scratch;   // psp_init_data_sections writes at psp_off(vaddr): give it a buffer that reaches
+    scratch.assign(psp_off(kLo) + kSpan, 0);
     psp_init_data_sections(scratch.data());
-    std::memcpy(img.data(), scratch.data() + (kLo & 0x07FFFFFFu), kSpan);
+    std::memcpy(img.data(), scratch.data() + psp_off(kLo), kSpan);
     scratch.clear();
     scratch.shrink_to_fit();
     runs = 0;
