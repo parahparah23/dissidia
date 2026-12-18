@@ -222,6 +222,7 @@ int g_look_driver = -1;   // [ONLOOK] the player (players_sorted(g_snap) index) 
 int g_look_side_val = -1;   // battle-flow: the game side of the fighter whose record / model is being made (-1 = unknown): the own look belongs to the human's side only
 void dissidia_comm_finish_started();   // comm_battle.cpp
 int lobby_rows_now(int dflt);   // below (15 Dec: the players screen's rows)
+int lobby_cpu_rows_live(int humans, bool* ok);   // below (17 Dec: the host's CPU rows, fill_pick)
 namespace {
 bool hudlock_on() { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_NOHUDLOCK") == nullptr; return on; }   // the big panels follow the human's lock-on (NOHUDLOCK=1: always the slot fighters)
 uint32_t hud_panel_fighter(uint32_t side);
@@ -3689,6 +3690,11 @@ int fill_pick(int side) {
     if (comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_FILLPICK_OLD")) { for (int c = 1; c < 64; c++) if (used[c]) h = (h ^ static_cast<uint32_t>(c)) * 16777619u; }   // 6 Dec, online: the seed is the party records' characters (the same on every machine, whatever roster each had seen by then)
     else for (const NetPlayer* q : players_sorted(snap_or_live(tmp))) { for (int i = 0; i < 6; i++) h = (h ^ q->mac[i]) * 16777619u; for (int r = 0; r < q->n; r++) h = (h ^ q->regs[r]) * 16777619u; }   // (6 Dec, online: the MACs only: a row that a slow machine had not seen yet changed the pick)
     h = (h ^ static_cast<uint32_t>(side * 31 + static_cast<int>(g_fill_keys.size()) * 7 + 1)) * 16777619u;
+    // 17 Dec (user: "CPU fill should be hidden and off already"; Team 1 vs 1 split at frame 164: each machine filled the two empty places with other CPUs): online, the
+    // Free-for-all / Custom / Team presets fill only their CPU rows (the players screen sets every CPU); a place past the rows stays empty. PSPRECOMP_TAGTEAM_FILL3_OLD=1: old.
+    if (comms_battle() && ffa_now() && !std::getenv("PSPRECOMP_TAGTEAM_FILL3_OLD")) {
+        std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); bool okc = false; const int crows = lobby_cpu_rows_live(hq, &okc);
+        if (static_cast<int>(g_fill_keys.size()) >= crows) { std::fprintf(stderr, "[CPUFILL] side %d: an empty place stays empty (%d CPU row(s)%s, all filled: the players screen sets every CPU)\n", side, crows, okc ? "" : ", no lobby"); return 0; } }
     int c = cand[h % cand.size()];
     if (!cpuplan_old()) {   // (16 Dec: the CPU line-up online, the game's rand() offline)
         int pc = 0; int nk = 0; for (int k : g_fill_keys) (void)k, nk++;
@@ -19597,6 +19603,12 @@ bool lobby_current(LobbyCfg& c) {
     return false;
 }
 bool dissidia_tagteam_teamres_on() { return teamres_on(); }
+// The host's CPU rows (the players screen's rows = the lobby's size with fill on: humans + CPU rows; the team model also counts the empty places). A member reads the host's
+// beacon: the roster snapshot has no lobby bytes. (17 Dec, fill_pick)
+int lobby_cpu_rows_live(int humans, bool* ok) {
+    LobbyCfg lc; bool okc = lobby_current(lc); if (!okc) for (const NetPlayer& q : group_players()) if (q.host) okc = lobby_decode(q.lobby, lc);
+    if (ok) *ok = okc; return okc && lc.cpu_fill ? std::clamp(static_cast<int>(lc.size) - humans, 0, 12) : 0;
+}
 int lobby_rows_now(int dflt) { LobbyCfg lc; return lobby_current(lc) ? (lc.cpu_fill ? lc.size : dissidia_tagteam_humans_now()) : dflt; }   // (15 Dec: the players screen's rows: the seats of a Teams battle)
 namespace { uint8_t lobby_teams_ffa() { LobbyCfg c; return lobby_current(c) && c.mode == 3 ? c.teams : 0; } }
 namespace { std::string lobby_teams_wide() { LobbyCfg c; return lobby_current(c) && c.mode == 3 ? g_lobby_teamsw : std::string(); } }   // (the host's own; members get it in the roster)
@@ -19667,23 +19679,26 @@ void lobby_init_host() {   // first use: the saved lobby (settings.ini), else st
         g_lobby_teamsw.clear(); { const char* r = e; while (*r) { char* end = nullptr; const long t = std::strtol(r, &end, 10); if (end == r) { r++; continue; } g_lobby_teamsw += static_cast<char>(t & 7); r = end; } }
         if (g_lobby_teamsw.size() <= 4) g_lobby_teamsw.clear(); else std::fprintf(stderr, "[LOBBY] test team layout of %d seats\n", int(g_lobby_teamsw.size()));
     }
+    if (const char* e = std::getenv("PSPRECOMP_TAGTEAM_TEST_LOBBYMODE")) { int m = 1, z = 2; if (std::sscanf(e, "%d,%d", &m, &z) == 2) { g_lobby.mode = static_cast<uint8_t>(m); g_lobby.size = static_cast<uint8_t>(z); std::fprintf(stderr, "[LOBBY] test: lobby mode %d size %d\n", m, z); } }   // test aid (17 Dec)
     if (std::getenv("PSPRECOMP_TAGTEAM_TEST_FFA6") && ownteams_on()) { g_lobby.mode = 3; g_lobby.size = 6; g_lobby.cpu_fill = 1; std::fprintf(stderr, "[LOBBY] test: a Free-for-all of six teams\n"); }   // test aid (15 Dec)
 }
 // Single player: the lobby's mode into the switches the battle reads. A Debug / env override (3 vs 3, free-for-all, 2v1 / 1v2, extras) wins over the lobby's mode.
 void sp_mode_refresh() {
     if (psp_adhoc_in_session()) return;
     const bool forced = g_dbg_three || g_dbg_ffa || g_two_v_one || g_one_v_two || std::getenv("PSPRECOMP_TAGTEAM_EXTRAS");
-    int three = g_dbg_three, ffa = g_dbg_ffa; bool duel = false, nt = false;
+    int three = g_dbg_three, ffa = g_dbg_ffa; bool duel = false, nt = false, td = false;
     if (lobby_sp()) {
         lobby_init_host();
         const LobbyCfg& c = g_lobby;
         if (!forced) {
             if (c.mode == 3) ffa = 4;
+            else if (c.mode == 1 && c.size == 1 && !std::getenv("PSPRECOMP_TAGTEAM_ONEVONE_OLD")) { duel = true; td = true; }   // 17 Dec (user: Quick Battle > Tag Team, Team 1 vs 1 against a CPU): one fighter a side in ONE battle, the party comes in on a KO (the Tag Duel flow)
             else if (c.mode == 1) three = c.size == 3 ? 1 : 0;
             else { duel = true; nt = c.mode == 0; }   // 1 vs 1 Duel (nt: no tag-ins, retail 1v1) / Tag Duel: one fighter each, the party members tag in when one falls
         }
     }
     g_duel_notag = nt;
+    if (lobby_sp() && !forced && td != g_tagduel) { g_tagduel = td; std::fprintf(stderr, "[LOBBY] single player: Team 1 vs 1 %s\n", td ? "on (one fighter a side, the party tags in on a KO)" : "off"); }
     if (three != g_three || ffa != g_ffa || duel != g_lob_duel) { g_three = three; g_ffa = ffa; g_lob_duel = duel; std::fprintf(stderr, "[LOBBY] single player switches: 3 vs 3 %d, free-for-all %d, duel %d%s\n", three, ffa, duel, forced ? " (Debug / env override)" : ""); }
     if ((g_three || g_ffa) && g_overhead == 0) overhead_default_on(g_ffa != 0);
 }
@@ -19770,7 +19785,10 @@ int dissidia_tagteam_room_type(const uint8_t mac[6]) {
     uint8_t d[48] = {}; const int n = psp_adhoc_peer_game_data(mac, d);
     if (n < kTagNetLen || d[0] != 'T' || d[1] != 'T' || d[40] != 'L') return -1;
     LobbyCfg c; if (!lobby_decode(d + 40, c)) return -1;
-    return c.mode | (c.size << 8);
+    // 17 Dec (user: "On the client side, custom game mode shows as FFA"): + the Teams flag (bit 16) and the preset (bits 17-18), so the list names Custom / Team P vs P.
+    // PSPRECOMP_TAGTEAM_ROOMTYPE_OLD=1: mode and size only (old).
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ROOMTYPE_OLD") != nullptr;
+    return c.mode | (c.size << 8) | (old || c.mode != 3 || !c.teamplay ? 0 : (1 << 16) | ((c.preset & 3) << 17));
 }
 // 6 Dec (online Free-for-all menus): the host's two menu-flow flags travel in the lobby beacon (byte 6 bits 3 / 4): busy = the host is in the Battle Lobby, go = the menus are over, everybody enters the battle.
 bool dissidia_tagteam_ownteams_on() { return ownteams_on(); }

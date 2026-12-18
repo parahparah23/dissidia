@@ -418,6 +418,7 @@ const char* const kRules[6] = {"None", "Official", "Official (Skill)", "EX Centr
 const char* const kJudge[5] = {"None", "Cosmos Judgment", "Chaos Judgment", "Double Judgment", "Random"};
 struct LobbyMode { uint8_t mode, size; const char* label; const char* help; bool teams = false; };
 bool ms_row_on(int i, bool online);   // the Mode Select's rows (below)
+bool title3_old(); const char* mode3_title(); const char* mode3_sub();   // the online mode-3 screens' title (below)
 const LobbyMode kLobbyModes[] = {
     // 9 Dec (user): 1 vs 1 Duel and Tag Duel are no longer offered (the engine code stays; PSPRECOMP_TAGTEAM_* debug overrides still reach it)
     {1, 1, "Team 1 vs 1", "One fighter a side, with tag-ins"},   // 17 Dec (user: "another premade tag team mode, 1v1 ... at the top ... the cursor on it by default"): online only (ms_row_on)
@@ -882,19 +883,19 @@ bool ps_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_FFA_PSOLD")
 int g_ps_pick = 0, g_ps_look = 0;   // the last Player Select pick (charId, 0 = none / cancelled) and its LOOK (save record +0x774)
 int g_hop_slot = -1, g_hop_field = 1;   // the cursor to restore when the players screen comes back from a retail selector
 uint8_t g_seen_p1[2] = {0xFF, 0xFF}, g_seen_pick[3] = {0xFF, 0xFF, 0xFF};   // the retail values (party's first two, CPU Select's picks) already taken over (0xFF = none yet)
-bool g_ms_first = true, g_ms_ffa = false; int g_ms_sel = 0;
+bool g_ms_first = true, g_ms_ffa = false; int g_ms_sel = 0; int g_ms_last = -1;   // (the Mode Select row last chosen, -1 = none yet this run)
 bool g_ms_room = false;   // 5 Dec (online menus): the Mode Select is the room host's, drawn after Create Room (Group Battle > Create Room > Game Type)
 const char* const kModeSelHelp[] = {
-    "One fighter a side with tag-ins (Select: the tag-in menu, a KO brings the next in). The other place is a CPU if nobody joins.",
+    "One fighter a side, the rest of the team tags in: Select brings in a tag-in, a KO the next one. Online the other place is a CPU if nobody joins.",
     "Two fighters a side: CPU rows, CPU fill or the enemy party fill the places. Party Select, then the lobby.",
     "Three fighters a side. Party Select, then the lobby.",
     "Every fighter for themselves, up to 4 players with a character each (and a tag-in). Party Select, then the Free-for-all player setup.",
     "Teams of your choice: up to 6 fighters, everybody picks a team on the players screen (the host sets the CPU teams'). The last team standing wins.",
 };
 bool onevone_old() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_ONEVONE_OLD") != nullptr; return v; }   // 17 Dec: no Team 1 vs 1 row
-bool ms_row_on(int i, bool online) {   // the Mode Select's rows: Team 1 vs 1 (a preset of the Teams mode) and Custom online only
+bool ms_row_on(int i, bool online) {   // the Mode Select's rows: Custom online only; Team 1 vs 1 (online a preset of the Teams mode)
     const bool on = online || g_ms_room;
-    if (kLobbyModes[i].mode == 1 && kLobbyModes[i].size == 1) return on && !onevone_old() && !dissidia_tagteam_presets_old() && dissidia_tagteam_ownteams_on();
+    if (kLobbyModes[i].mode == 1 && kLobbyModes[i].size == 1) return !onevone_old() && (!on || (!dissidia_tagteam_presets_old() && dissidia_tagteam_ownteams_on()));   // (17 Dec: offline too, a CPU in Quick Battle > Tag Team)
     if (i == kLobbyModeCount - 1) return on && ffa_seats_max() > 4;
     return true;
 }
@@ -914,7 +915,7 @@ int modesel_frame(uint8_t* rdram, recomp_context* ctx, bool group_online) {
     uint32_t pressed = b & ~g_prev_buttons; g_prev_buttons = b;
     uint8_t L[10] = {1, 2, 0, 5, 0, 0, 0, 0, 0, 1};
     dissidia_tagteam_lobby_get(L);
-    if (g_ms_first) { g_ms_first = false; pressed = 0; g_ms_sel = lobby_mode_index(L); if (ms_row_on(0, group_online)) g_ms_sel = 0; if (g_ms_room) std::fprintf(stderr, "[ONLINEMS] sel %d (%s)\n", g_ms_sel, kLobbyModes[g_ms_sel].label); (void)dt; }   // (17 Dec: online the cursor starts on Team 1 vs 1)
+    if (g_ms_first) { g_ms_first = false; pressed = 0; g_ms_sel = lobby_mode_index(L); if (g_ms_last >= 0 && !std::getenv("PSPRECOMP_TAGTEAM_MSLAST_OLD")) g_ms_sel = g_ms_last; else if (ms_row_on(0, group_online)) g_ms_sel = 0; if (g_ms_room) std::fprintf(stderr, "[ONLINEMS] sel %d (%s)\n", g_ms_sel, kLobbyModes[g_ms_sel].label); std::fprintf(stderr, "[MODESEL] open: cursor on %s%s\n", kLobbyModes[g_ms_sel].label, g_ms_last < 0 ? " (first time)" : " (the last chosen)"); (void)dt; }   // (17 Dec, user: the cursor starts on Team 1 vs 1 the first time, then on the last mode chosen)
     int result = 0;
     static auto last_f = now;
     if (ms_log()) { std::fprintf(stderr, "[MSLAT] frame gap %.1f ms%s\n", std::chrono::duration<double, std::milli>(now - last_f).count(), (pressed & (BTN_UP | BTN_DOWN)) ? " PRESS" : ""); last_f = now; }
@@ -931,7 +932,7 @@ int modesel_frame(uint8_t* rdram, recomp_context* ctx, bool group_online) {
     if (moves & BTN_UP) { g_ms_sel = ms_step(g_ms_sel, -1, group_online); play_se(rdram, ctx, 1); }
     else if (moves & BTN_DOWN) { g_ms_sel = ms_step(g_ms_sel, 1, group_online); play_se(rdram, ctx, 1); }
     if (g_ms_room && (moves & (BTN_UP | BTN_DOWN))) std::fprintf(stderr, "[ONLINEMS] sel %d (%s)\n", g_ms_sel, kLobbyModes[g_ms_sel].label);
-    if (pressed & BTN_CROSS) { g_ms_ffa = kLobbyModes[g_ms_sel].mode == 3; g_seen_p1[0] = g_seen_p1[1] = 0xFF; g_seen_pick[0] = g_seen_pick[1] = g_seen_pick[2] = 0xFF; g_hop_slot = -1; g_ms_hop = false; g_ms_done = false; L[0] = kLobbyModes[g_ms_sel].mode; L[1] = kLobbyModes[g_ms_sel].size; const int preset = (group_online || g_ms_room) && kLobbyModes[g_ms_sel].mode == 1 && !dissidia_tagteam_presets_old() && dissidia_tagteam_ownteams_on() ? kLobbyModes[g_ms_sel].size : 0; if (preset) { L[0] = 3; L[1] = static_cast<uint8_t>(2 * preset); L[2] = preset > 1 ? 1 : 0; g_ms_ffa = true; }   /* (17 Dec, Team 1 vs 1: no CPU fill: it put a CPU partner on each side, a different one on each machine) */ dissidia_tagteam_lobby_set(L); { LobbyRow lrt[16]; dissidia_tagteam_lobby_teamplay_set(kLobbyModes[g_ms_sel].teams || preset, std::max(1, dissidia_tagteam_lobby_roster(lrt))); } dissidia_tagteam_lobby_preset_set(preset); if (preset) std::fprintf(stderr, "[ONLINEMS] %s: the Teams mode with two teams of %d (16 Dec preset)\n", kLobbyModes[g_ms_sel].label, preset); play_se(rdram, ctx, 2); result = 1;
+    if (pressed & BTN_CROSS) { g_ms_last = g_ms_sel; g_ms_ffa = kLobbyModes[g_ms_sel].mode == 3; g_seen_p1[0] = g_seen_p1[1] = 0xFF; g_seen_pick[0] = g_seen_pick[1] = g_seen_pick[2] = 0xFF; g_hop_slot = -1; g_ms_hop = false; g_ms_done = false; L[0] = kLobbyModes[g_ms_sel].mode; L[1] = kLobbyModes[g_ms_sel].size; const int preset = (group_online || g_ms_room) && kLobbyModes[g_ms_sel].mode == 1 && !dissidia_tagteam_presets_old() && dissidia_tagteam_ownteams_on() ? kLobbyModes[g_ms_sel].size : 0; if (preset) { L[0] = 3; L[1] = static_cast<uint8_t>(2 * preset); L[2] = 1; g_ms_ffa = true; } dissidia_tagteam_lobby_set(L); { LobbyRow lrt[16]; dissidia_tagteam_lobby_teamplay_set(kLobbyModes[g_ms_sel].teams || preset, std::max(1, dissidia_tagteam_lobby_roster(lrt))); } dissidia_tagteam_lobby_preset_set(preset); if (preset) std::fprintf(stderr, "[ONLINEMS] %s: the Teams mode with two teams of %d (16 Dec preset)\n", kLobbyModes[g_ms_sel].label, preset); play_se(rdram, ctx, 2); result = 1;
         if (g_ms_ffa && !group_online && !std::getenv("PSPRECOMP_TAGTEAM_FFA_PREOLD")) {   // the Free-for-all: no Party Select first, the players screen (then the lobby) right here
             result = 0; g_ms_pre = true; g_ffa_flow = true; g_ffa_then_lobby = true; g_dlg_mode = 3; g_lob_sp = true; g_dlg_bp = false; g_dlg_sp = false; g_ffa_slot = ffa_first_slot(); g_ffa_field = 1; g_lob_row = 0;
             uint8_t p1[2] = {0, 255}; dissidia_tagteam_ffa_p1_get(p1); (void)p1;
@@ -1646,7 +1647,7 @@ void draw(uint8_t* rdram, recomp_context* ctx, uint32_t screen) {
         // 17 Dec (desktop / RP6: the Battle Lobby showed no rows and no title): the Battle Lobby draws its own title, and a title that changes restarts the
         // screen's entry animation (la_title), so "TEAMS" then "BATTLE LOBBY" in one frame kept every row at opacity 0. PSPRECOMP_TAGTEAM_LOBBYTITLE_OLD=1: both titles.
         static const bool title_old = std::getenv("PSPRECOMP_TAGTEAM_LOBBYTITLE_OLD") != nullptr;
-        gs_background(); if (title_old || !(g_dlg_open && g_dlg_mode == 2)) gs_title(dissidia_tagteam_lobby_teamplay() ? "CUSTOM" : "FREE-FOR-ALL", g_dlg_open ? "Battle Lobby" : "Please wait...");
+        gs_background(); if (title_old || !(g_dlg_open && g_dlg_mode == 2)) gs_title(title3_old() ? (dissidia_tagteam_lobby_teamplay() ? "CUSTOM" : "FREE-FOR-ALL") : mode3_title(), g_dlg_open ? "Battle Lobby" : "Please wait...");
         { static bool po = false; static int pm = -1; const bool o2 = g_dlg_open.load(); if (o2 != po || (o2 && g_dlg_mode != pm)) { po = o2; pm = g_dlg_mode; std::fprintf(stderr, "[TTLOBBY] setup screen dialog %s (mode %d, column %u row %d, pressed %04X)\n", o2 ? "open" : "closed", g_dlg_mode, r32(screen + SCR_COLUMN), row, pressed); } }
         if (g_dlg_open) { if (g_dlg_mode == 1) picker(rdram, ctx, opened_now ? 0u : pressed, a); else if (g_dlg_mode == 2) lobby_dialog(rdram, ctx, opened_now ? 0u : pressed, a); else dialog(rdram, ctx, opened_now ? 0u : pressed, dt, a); }
         { static int64_t lg = 0; const int64_t nw = steady_ms(); if (nw - lg > 500) { lg = nw; std::fprintf(stderr, "[PROPERMENU] the retail setup screen is covered by ours (%s)\n", g_dlg_open ? "the Battle Lobby" : "between our screens"); } }
@@ -2644,7 +2645,7 @@ void trip_draw(float white, bool own_frame) {
     if (own_frame) { ge_draw_set_game_layer_ttl(90); g_layer.begin(std::max(2, psp_sddialog::output_scale())); }
     else g_layer.begin(std::max(2, psp_sddialog::output_scale()));
     if (g_trip_out == 2) modesel_draw_body(g_trip_online);
-    else if (g_qb_mode == QB_START || g_ms_done || g_start_cover) { gs_background(); gs_title("FREE-FOR-ALL", "Every fighter for themselves"); const char* t = "Starting the battle..."; const float w = g_layer.text(t, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 9.f, (kScrW - w) / 2.f, 140.f, LayerColor{40, 42, 80, 1.f}); }
+    else if (g_qb_mode == QB_START || g_ms_done || g_start_cover) { gs_background(); gs_title(mode3_title(), mode3_sub()); const char* t = "Starting the battle..."; const float w = g_layer.text(t, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 9.f, (kScrW - w) / 2.f, 140.f, LayerColor{40, 42, 80, 1.f}); }
     else { const int sl = g_ffa_slot, fi = g_ffa_field, dm = g_dlg_mode; const bool fl = g_ffa_flow; g_ffa_flow = true; g_dlg_mode = 3; ffa_screen(nullptr, nullptr, 0u); g_ffa_flow = fl; g_ffa_slot = sl; g_ffa_field = fi; g_dlg_mode = dm; }
     if (white > 0.f) g_layer.band(0.f, 0.f, kScrW, 272.f, [&](float, float) { return LayerColor{255, 255, 255, std::min(1.f, white)}; });
     g_layer.tag("trip"); if (own_frame) g_layer.publish();
@@ -2673,9 +2674,14 @@ float trip_in_white() {   // the fade in after the trip back (1 = white .. 0)
 // lists each room's game type in a new column at the right of retail's list (read from the host's beacon), and the joiner follows the host's lobby in the room.
 bool onlineflow_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD") != nullptr; return o; }
 bool g_om_open = false, g_om_done = false;
+// 17 Dec (user: the client sees the Custom mode as Free-for-all): the online mode-3 screens' title names the Teams mode / its preset. PSPRECOMP_TAGTEAM_TITLE3_OLD=1: old titles.
+bool title3_old() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_TITLE3_OLD") != nullptr; return v; }
+const char* mode3_title() { if (title3_old()) return "FREE-FOR-ALL"; const int pr = dissidia_tagteam_lobby_preset(); return pr == 1 ? "TEAM 1 VS 1" : pr == 2 ? "TEAM 2 VS 2" : pr == 3 ? "TEAM 3 VS 3" : dissidia_tagteam_lobby_teamplay() ? "CUSTOM" : "FREE-FOR-ALL"; }
+const char* mode3_sub() { return !title3_old() && dissidia_tagteam_lobby_teamplay() ? "Team battle" : "Every fighter for themselves"; }
 const char* room_type_text(int t) {
     if (t < 0) return "-";
-    const int mode = t & 255, size = t >> 8;
+    const int mode = t & 255, size = (t >> 8) & 255, tp = (t >> 16) & 1, pr = (t >> 17) & 3;
+    if (mode == 3 && tp) return pr == 1 ? "1 v 1" : pr == 2 ? "2 v 2" : pr == 3 ? "3 v 3" : "Custom";   // (17 Dec: the Teams mode and its presets)
     switch (mode) { case 0: return "1 v 1"; case 1: return size == 3 ? "3 v 3" : "2 v 2"; case 2: return "Tag Duel"; case 3: return "FFA"; default: return "?"; }
 }
 void room_list_draw() {   // the room search's rows (retail: y 74 + 18 n, 14 high, host / battle format / entrants at x 97..373): the game type at the right edge
@@ -3946,7 +3952,7 @@ static uint32_t menu_pad_inner(uint32_t raw) {
             const int endt = (lim < 1000 ? 4 + 20 : ev[8].t + 40) + base0;
             if (!old_t && !std::getenv("PSPRECOMP_TAGTEAM_FFA_NOCOVER")) {   // 25 Nov (user: Party Select must never show in the Free-for-all): the screens the script passes are covered by the players screen's background
                 ge_draw_set_game_layer_ttl(160); g_layer.begin(std::max(2, psp_sddialog::output_scale()));
-                gs_background(); gs_title("FREE-FOR-ALL", "Every fighter for themselves");
+                gs_background(); gs_title(mode3_title(), mode3_sub());
                 const char* t = lim < 1000 ? "Opening the character select..." : "Starting the battle...";
                 const float w = g_layer.text(t, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(t, true, 9.f, (kScrW - w) / 2.f, 140.f, LayerColor{40, 42, 80, 1.f});
                 g_layer.tag("ffa_cover"); g_layer.publish();
