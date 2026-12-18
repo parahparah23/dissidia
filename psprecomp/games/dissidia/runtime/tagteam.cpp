@@ -1142,7 +1142,10 @@ std::string code_for_char(int charId) {
 std::string face_code(int ch, uint32_t actor = 0) {
     std::string c = code_for_char(ch);
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_FORMFACE_OLD") != nullptr;
-    if (!old && ch == 7 && c == "for100" && !(ok(actor, 0x12D0) && g_ram[(actor + 0xD60u) & 0x07FFFFFFu] == 1)) c = "for110";
+    // 18 Dec (user, players screen row "CECIL Lv1" with Kain's face: "that is not cecil"): for110 is KAIN's strip (char 24), not Cecil's Dark Knight one; Cecil has one strip,
+    // for100, in both forms. PSPRECOMP_TAGTEAM_CECILFACE_OLD=1: for110 outside Paladin form (3 Dec, wrong).
+    static const bool cecil_old = std::getenv("PSPRECOMP_TAGTEAM_CECILFACE_OLD") != nullptr;
+    if (!old && cecil_old && ch == 7 && c == "for100" && !(ok(actor, 0x12D0) && g_ram[(actor + 0xD60u) & 0x07FFFFFFu] == 1)) c = "for110";
     if (g_log && ch == 7) { static std::map<uint32_t, std::string> last; std::string& l = last[actor]; if (l != c) { l = c; std::fprintf(stderr, "[TAGTEAM] face strip of %08X (Cecil, form byte %d): %s\n", actor, ok(actor, 0x12D0) ? g_ram[(actor + 0xD60u) & 0x07FFFFFFu] : -1, c.c_str()); } }
     return c;
 }
@@ -1715,6 +1718,7 @@ bool make_sp_fill_record(uint32_t G, int charId);   // below (single player CPU 
 bool make_sp_enemy_record(uint32_t G, int charId);   // below (single player: any enemy-side fighter without a matchup record gets the retail CPU build)
 bool ffa_cpu_char(int charId, int* str);   // below (single player FFA: a fighter that is not one of the human's picks; *str = its slot's CPU strength)
 bool owner_record(uint32_t G, int ch, const uint8_t** out, int* who);   // below (lock-step tag battle: the party owner's save record of a member)
+const uint8_t* driver_block(int ch, int* side);   // below (the driver's own block of that character)
 // 18 Dec (three-player FFA, RP6 + Deck + desktop: Cecil, the RP6's extra, spawned with max HP 9971 / 6671 / 6756 -> NETSYNC extras desync from frame 164): an equipment
 // id with bit 0x8000 is not an item id but a reference (FUN_088C7FE4): kind (id >> 13) & 3 = 2 -> THIS machine's save list of made items (save +0x39F38, rows of 0x138
 // bytes), 0 / 1 -> the four item slots of side record 0 / 1 (+0x870, 0x80 bytes each, found by the id at +0). The owner's lobby block carries his made items in its own
@@ -1749,6 +1753,15 @@ uint32_t record_for_raw(uint32_t G, int newChar) {
     group_rows_dump("record_for", newChar);
     g_rec_cpu_made = false;
     if (newChar > 0 && newChar != oldChar && newChar <= 0x3F) { if (!g_rec_scratch) g_rec_scratch = psp_kmem_bump_alloc_named(0x1100u, "TAGTEAM_CHAR_RECORD"); if (make_sp_fill_record(G, newChar) || make_matchup_record(G, newChar) || make_comms_cpu_record(G, newChar) || make_sp_cpu_record(G, newChar) || make_sp_enemy_record(G, newChar)) return g_rec_scratch; }
+    if (newChar > 0 && newChar == oldChar && comms_battle() && !std::getenv("PSPRECOMP_TAGTEAM_NOSAVEREC")) {   // (a mirror: the side record is another player's block of this character)
+        int ds = -1; const uint8_t* d = driver_block(newChar, &ds);
+        if (d && std::memcmp(d, g_ram + (G & 0x07FFFFFFu), 0x778u) != 0) {
+            if (!g_rec_scratch) g_rec_scratch = psp_kmem_bump_alloc_named(0x1100u, "TAGTEAM_CHAR_RECORD");
+            if (g_rec_scratch) { gw_memcpy(g_ram, g_ram + (g_rec_scratch & 0x07FFFFFFu), g_ram + (G & 0x07FFFFFFu), 0x1060u); uint8_t* r = g_ram + (g_rec_scratch & 0x07FFFFFFu); std::memcpy(r, d, 0x778u);
+                owner_items(r, d, (G - REC_BASE) / 4192u, newChar);
+                std::fprintf(stderr, "[OWNBLK] char %d: the side record is another player's; the driver's own block (side %d, level %u)\n", newChar, ds, d[1]); return g_rec_scratch; }
+        }
+    }
     if (newChar <= 0 || newChar == oldChar || newChar > 0x3F || std::getenv("PSPRECOMP_TAGTEAM_NORECMAP")) return G;
     if (!g_rec_scratch) g_rec_scratch = psp_kmem_bump_alloc_named(0x1100u, "TAGTEAM_CHAR_RECORD");
     if (!g_rec_scratch) return G;
@@ -3411,6 +3424,17 @@ int stage_index(int party, const TagEntry* l, int n) {
 // exchange), nick = PSPRECOMP_ADHOC_NICK: two players with different saves.
 constexpr uint32_t kGrpDataPtr = 0x089D7F38u, kGrpBlk0 = 0x70Cu, kGrpBlk = 5448u, kRecSave = 0x08BAFC90u, kRecStride = 0x778u;
 std::map<int, std::vector<uint8_t>> g_orec[2];   // side -> character -> the owner's record (0x778 bytes) as the table had it at the battle setup
+// 18 Dec (FFA mirrors: "players can pick the same fighters as other players"): two players' blocks of the same character on one side were ONE g_orec entry (the last block),
+// so both fighters fought with one owner's level and gear. Every block also keeps its owner (players_sorted(snapshot) index, by the own-row rule of the line-up: the party's
+// player whose row i holds the character and is his own), and a fighter made for a known driver (g_look_driver) takes HIS block. PSPRECOMP_TAGTEAM_OWNBLK_OLD=1: by character only.
+struct OwnBlk { int ch = 0, owner = -1; std::vector<uint8_t> rec; };
+OwnBlk g_oblk[10];
+bool ownblk_old() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_OWNBLK_OLD") != nullptr; return v; }
+const uint8_t* driver_block(int ch, int* side) {   // the block of character ch owned by the fighter's driver, or nullptr
+    if (ownblk_old() || g_look_driver < 0) return nullptr;
+    for (int b = 0; b < 10; b++) if (g_oblk[b].ch == ch && g_oblk[b].owner == g_look_driver && g_oblk[b].rec.size() >= 0x1060u) { if (side) *side = b / 5; return g_oblk[b].rec.data(); }
+    return nullptr;
+}
 uint32_t ffa_min_player_level() { uint32_t mn = 0; for (int sd = 0; sd < 2; sd++) for (const auto& kv : g_orec[sd]) { uint32_t lv = kv.second.size() > 1 ? kv.second[1] : 0u; if (const uint32_t al = adj_level_of(kv.first); al && lv > al) lv = al; if (lv >= 1 && lv <= 100 && (mn == 0 || lv < mn)) mn = lv; } return mn; }
 void orec_test_item() {   // test aid PSPRECOMP_TAGTEAM_TEST_OWNITEM=<nick>:<idx>: that copy's save records wear its made item idx (0xC000 | idx) in slot 3 of the current set
     static const char* t = std::getenv("PSPRECOMP_TAGTEAM_TEST_OWNITEM"); const char* nick = std::getenv("PSPRECOMP_ADHOC_NICK");
@@ -3432,7 +3456,7 @@ void orec_test_level() {   // test aid, called from mp_sync_mode while in a grou
         p = q + 1; }
 }
 void orec_begin_battle() {
-    g_orec[0].clear(); g_orec[1].clear();
+    g_orec[0].clear(); g_orec[1].clear(); for (OwnBlk& o : g_oblk) o = OwnBlk{};
     if (std::getenv("PSPRECOMP_TTREC_OFF")) return;
     const uint32_t base = rd(kGrpDataPtr);
     if (!ok(base, kGrpBlk0 + kGrpBlk * 10u) || rd(base) != 1u) { std::fprintf(stderr, "[TTREC] the lobby's party data table is not there (pointer %08X): records come from this machine's save\n", base); return; }
@@ -3441,7 +3465,11 @@ void orec_begin_battle() {
         const uint32_t b = base + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(side * 5 + i);
         const uint8_t c = g_ram[b & 0x07FFFFFFu], lv = g_ram[(b + 1) & 0x07FFFFFFu];
         if (c == 0 || c > 0x3F || lv == 0 || lv > 100 || g_ram[(b + 0x3FBu) & 0x07FFFFFFu] != c) continue;
-        g_orec[side][c].assign(g_ram + (b & 0x07FFFFFFu), g_ram + (b & 0x07FFFFFFu) + 0x1060u); n++;   /* (17 Dec: with the block's tail, for the [OWNTAIL] diagnostic) */
+        g_orec[side][c].assign(g_ram + (b & 0x07FFFFFFu), g_ram + (b & 0x07FFFFFFu) + 0x1060u); n++;
+        { OwnBlk& o = g_oblk[side * 5 + i]; o.ch = c; o.rec = g_orec[side][c];
+          std::vector<NetPlayer> tmp; const auto ps = players_sorted(snap_or_live(tmp));
+          for (size_t k = 0; k < ps.size() && o.owner < 0; k++) if (ps[k]->party == side && i < ps[k]->n && ps[k]->regs[i] == c && ((ps[k]->own_mask >> i) & 1)) o.owner = static_cast<int>(k);
+          if (g_log) std::fprintf(stderr, "[OWNBLK] block %d (side %d row %d): char %d, owner %d\n", side * 5 + i, side, i, c, o.owner); }   /* (17 Dec: with the block's tail, for the [OWNTAIL] diagnostic) */
         if (std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP")) { std::string t; for (uint32_t o = 0; o + 16 <= kGrpBlk; o++) { bool all = true; for (uint32_t k = 0; k < 16 && all; k++) all = g_ram[(b + o + k) & 0x07FFFFFFu] == 1; if (all) { char q[16]; std::snprintf(q, sizeof q, " %X", o); t += q; o += 15; } } std::fprintf(stderr, "[BLKADJ] side %d char %d: runs of 1s at block offsets:%s\n", side, c, t.c_str()); }
         uint32_t h = 2166136261u; for (uint32_t o = 0; o < kRecStride; o++) h = (h ^ g_ram[(b + o) & 0x07FFFFFFu]) * 16777619u;
         char t[48]; std::snprintf(t, sizeof t, " %d/%d:L%u#%08X", side, c, lv, h); line += t;
@@ -3452,6 +3480,7 @@ void orec_begin_battle() {
 bool owner_record(uint32_t G, int ch, const uint8_t** out, int* who) {
     if (std::getenv("PSPRECOMP_TTREC_OFF") || !comms_battle() || G < REC_BASE) return false;
     const uint32_t side = (G - REC_BASE) / 4192u; if (side > 1u) return false;
+    if (const uint8_t* d = driver_block(ch, who)) { *out = d; return true; }
     auto it = g_orec[side].find(ch);
     if (it == g_orec[side].end() && (cpu_party_on() || ffagrp_on())) { /* 9 Dec (ffagrp_on): a Free-for-all extra is made for the side of the line-up, its owner's row may sit in the other party's column; the table is the same on every machine */ it = g_orec[1 - side].find(ch); if (it == g_orec[1 - side].end()) return false; }   // a keeper's player row fights for the other party (docs "Group Battle: a party of CPUs"): its record is in the keeper's party's blocks
     else if (it == g_orec[side].end()) return false;
@@ -20019,9 +20048,13 @@ int teamplay_team_of(const NetPlayer& who) {   // his team as the battle will ta
         uint8_t t = p.local ? g_me.team : p.team; if (t >= 4 && !p.local && team_seen_get(p.mac) < 4) t = team_seen_get(p.mac); return t < 4 ? t : static_cast<int>(i & 1u); }
     return -1;
 }
+// 18 Dec (user, FFA: "why cant players pick the same fighters as other players? they should only not be able to pick the same fighter twice"): in the free-for-all
+// nobody else's pick is taken any more (a mirror between players, like the Teams mode's between teams); one player still cannot take the same fighter twice.
+// PSPRECOMP_TAGTEAM_FFASHARE_OLD=1: every other player's picks are taken (15 Dec).
 bool pick_other_team(const NetPlayer& p) {
-    static const bool o = std::getenv("PSPRECOMP_TAGTEAM_XTEAMDUP_OLD") != nullptr;
-    if (o || !dissidia_tagteam_lobby_teamplay()) return false;
+    static const bool o = std::getenv("PSPRECOMP_TAGTEAM_XTEAMDUP_OLD") != nullptr, share_old = std::getenv("PSPRECOMP_TAGTEAM_FFASHARE_OLD") != nullptr;
+    if (!dissidia_tagteam_lobby_teamplay()) return !share_old;
+    if (o) return false;
     NetPlayer me; me.local = true; const int a = teamplay_team_of(p), b = teamplay_team_of(me);
     return a >= 0 && b >= 0 && a != b;
 }
@@ -20279,11 +20312,12 @@ std::string dissidia_tagteam_char_name(int id) { return char_label(id, true); }
 std::string dissidia_tagteam_face_code(int id) { return id > 0 && id < 64 ? face_code(id) : std::string(); }   // 16 Dec (menu redesign): the face strip code of a character (the players screen rows)
 // 7 Dec: the level a character fights at, for the online players screen: the lobby party table's level (once it exists), else this machine's own save record for its own rows, lowered
 // to the adjusted level any machine reported (Customization > Adjust Level). 0 = unknown.
-int dissidia_tagteam_char_level(int ch) {
+int dissidia_tagteam_char_level(int ch, bool own) {   // own = false: another player's pick: the party table only (this machine's save says nothing about his fighter)
     if (ch <= 0 || ch >= 0x40 || !g_ram) return 0;
     uint32_t lv = 0; const uint32_t tb = rd(0x089D7F38u);
     if (ok(tb, 0x70Cu + 5448u * 10u) && rd(tb) == 1u) for (uint32_t i = 0; i < 10 && !lv; i++) { const uint32_t b = tb + 0x70Cu + 5448u * i; if (g_ram[b & 0x07FFFFFFu] == ch && g_ram[(b + 0x3FBu) & 0x07FFFFFFu] == ch) { const uint8_t v = g_ram[(b + 1) & 0x07FFFFFFu]; if (v >= 1 && v <= 100) lv = v; } }
-    if (!lv) for (int r = 0; r < 5; r++) if (g_me.regs[r] == ch) { lv = save_level_of(ch); break; }
+    if (!lv && own) for (int r = 0; r < 5; r++) if (g_me.regs[r] == ch) { lv = save_level_of(ch); break; }
+    if (!own && !lv) return 0;
     if (const uint32_t al = adj_level_of(ch); al && (lv == 0 || al < lv)) lv = al;
     return static_cast<int>(lv);
 }

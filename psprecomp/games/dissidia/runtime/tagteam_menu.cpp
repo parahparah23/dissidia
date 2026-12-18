@@ -77,7 +77,7 @@ void dissidia_tagteam_lobby_set(const uint8_t in[10]);
 int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t parties[16], bool hosts[16]);
 void dissidia_tagteam_ffa_teams_set(const uint8_t* team, int count);
 std::string dissidia_tagteam_char_name(int id);
-int dissidia_tagteam_char_level(int ch);
+int dissidia_tagteam_char_level(int ch, bool own = true);
 void dissidia_tagteam_result_tick();
 void dissidia_tagteam_result_done();
 std::string dissidia_tagteam_char_code(int id);
@@ -1001,7 +1001,7 @@ int g_ffa_after = 0;   // a Free-for-all battle started from the flow: 1 = start
 // 1.8 s later, to Party Select (P1); the picks the player makes there come back as the players screen opens again (ffa_prefill: only what changed in retail is taken over). PSPRECOMP_TAGTEAM_FFA_GRIDMAIN=1: the grid instead.
 std::chrono::steady_clock::time_point g_cover_until{};   // the Free-for-all starts without the retail setup screen: it is covered meanwhile
 uint8_t g_roster[40] = {}; int g_roster_n = 0, g_pk_sel = 0, g_pk_field = 0, g_pk_slot = 0;
-std::string ffao_lv_suffix(int ch);   // below (the online players screen)
+std::string ffao_lv_suffix(int ch, bool mine = true);   // below (the online players screen)
 std::string slot_char_text(uint8_t c, bool tag) { return c == 254 ? std::string("Off") : c == 255 ? std::string("None") : c ? dissidia_tagteam_char_name(c) : std::string("Random"); }   // tag-in 255 = None
 bool ffa_picker_open() { return g_dlg_mode == 4; }
 std::vector<uint8_t> g_pk_opts;   // the list's entries: 0 = Random, 255 = None (tag-in only), then the roster
@@ -2890,7 +2890,11 @@ void ffao_set_job(const FfaoRow& r, bool tag, int job) {   // the job of ONE fig
 void ffao_set_cpus(uint8_t L[10], int humans, int c) {   // the host's CPU team count: the lobby's team count and CPU fill (the battle fills the free places with CPU teams)
     c = std::clamp(c, 0, std::min(12, ffa_seats_max() - humans)); L[2] = c > 0;   /* (16 Dec, SEATS16: at most 12 CPU rows: their teams / plans hold 12) */ L[1] = static_cast<uint8_t>(c > 0 ? humans + c : 4); L[0] = 3; dissidia_tagteam_lobby_set(L);
 }
-std::string ffao_lv_suffix(int ch) { const int lv = std::getenv("PSPRECOMP_TAGTEAM_FFALV_OFF") ? 0 : dissidia_tagteam_char_level(ch); return lv > 0 ? "  Lv" + std::to_string(lv) : std::string(); }   // 7 Dec: the fighter's (adjusted) level, live like the other columns
+// 18 Dec (user, players screen: another player's Cecil read "CECIL Lv1", this machine's save level of Cecil): a row that is not mine shows only the level the lobby's party
+// table has for it (none before the exchange), never this machine's save. PSPRECOMP_TAGTEAM_LVOWN_OLD=1: this machine's save for every row.
+std::string ffao_lv_suffix(int ch, bool mine) { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_LVOWN_OLD") != nullptr; const int lv = std::getenv("PSPRECOMP_TAGTEAM_FFALV_OFF") ? 0 : dissidia_tagteam_char_level(ch, mine || o);
+    if (!mine && !o && ch > 0 && ch < 64) { static uint64_t said = 0; const int sv = dissidia_tagteam_char_level(ch, true); if (sv != lv && !((said >> ch) & 1u)) { said |= 1ull << ch; std::fprintf(stderr, "[FFALV] char %d on another player's row: Lv %d, not this machine's save level %d\n", ch, lv, sv); } }
+    return lv > 0 ? "  Lv" + std::to_string(lv) : std::string(); }   // 7 Dec: the fighter's (adjusted) level, live like the other columns
 // ---- 16 Dec (user, the menu redesign, mock-up B: "group by team and add a divider between teams. When a player moves teams slide them with an animation. make it look
 // more polished than the mock up. Add the players icon from their player card with their name. ... If your not the host, put some glow affect on the row you can edit. The
 // host would get the same but for the CPUs as well. We don't need the description box"): the players screen as retail Group Battle plates. Rows grouped by team (Teams mode)
@@ -2924,11 +2928,28 @@ std::vector<int> ffao_display_order(const FfaoRow* rows, int n) {
 struct RbAnim { float y[16] = {}; bool have[16] = {}; int64_t born[16] = {}; int64_t last = 0; float scroll = 0.f; } g_rb;
 void rb_face(int ch, float x, float y, float w, float h, float a = 1.f) {   // a fighter's face strip (the Group Battle row art), a soft "?" plate without one
     const dissidia::GimImage* f = ch > 0 ? dissidia_face_strip(dissidia_tagteam_face_code(ch), false) : nullptr;
+    if (static bool dumped = false; !dumped) if (const char* dd = std::getenv("PSPRECOMP_TAGTEAM_FACEDUMP")) { dumped = true;   // test aid: every character's face strip as a .ppm (char id, face code)
+        for (int c = 1; c <= 0x3F; c++) if (const dissidia::GimImage* g = dissidia_face_strip(dissidia_tagteam_face_code(c), false); g && g->w > 0) {
+            char fn[512]; std::snprintf(fn, sizeof fn, "%s/face_%02d_%s.ppm", dd, c, dissidia_tagteam_face_code(c).c_str());
+            if (FILE* fp = std::fopen(fn, "wb")) { std::fprintf(fp, "P6 %d %d 255\n", g->w, g->h); for (int i = 0; i < g->w * g->h; i++) std::fwrite(&g->rgba[static_cast<size_t>(i)], 1, 3, fp); std::fclose(fp); } } }
     // 18 Dec (user, players screen: "the assist textures look squished"): a box narrower than the strip's 96:26 shows the strip's middle part at its own shape, not the
     // whole strip squeezed. PSPRECOMP_TAGTEAM_FACECROP_OLD=1: squeezed (old).
     static const bool crop_old = std::getenv("PSPRECOMP_TAGTEAM_FACECROP_OLD") != nullptr;
     int sw = 96; if (!crop_old && h > 0.f && w / h < 96.f / 26.f) sw = std::max(8, static_cast<int>(26.f * w / h + 0.5f));
-    if (f && f->w >= 96) { g_layer.image(f->rgba.data(), f->w, f->h, (96 - sw) / 2, 0, sw, 26, x, y, w, h, a); return; }
+    // 18 Dec (user: "your croping isnt good", Kain's face cut off): the face sits at a different place in every strip (x 25..57 of 96), so the crop is centred on the
+    // strip's face (read off the strips, PSPRECOMP_TAGTEAM_FACEDUMP), not on the strip's middle; a strip not in the table (a mod) keeps the middle.
+    // PSPRECOMP_TAGTEAM_FACEX_OLD=1: the middle always.
+    static const std::map<std::string, int> kFaceX = {{"one100", 25}, {"one200", 48}, {"two100", 42}, {"two200", 30}, {"thr100", 30}, {"thr200", 27}, {"for100", 40}, {"for110", 30},
+        {"for200", 48}, {"fiv100", 32}, {"fiv200", 48}, {"six100", 30}, {"six200", 27}, {"sev100", 38}, {"sev200", 46}, {"eht100", 46}, {"eht200", 40}, {"nin100", 34}, {"nin200", 40},
+        {"ten100", 46}, {"ten200", 48}, {"gst100", 33}, {"gst200", 48}, {"org200", 44}, {"fiv210", 40}, {"sev110", 42}, {"eht110", 40}, {"ten110", 57}, {"gst110", 36}, {"gst120", 45},
+        {"gst130", 38}, {"org210", 48}, {"sev120", 33}};
+    static const bool fx_old = std::getenv("PSPRECOMP_TAGTEAM_FACEX_OLD") != nullptr;
+    auto start = [&](int c) { int s = (96 - sw) / 2; if (!fx_old && sw < 96) { const auto it = kFaceX.find(dissidia_tagteam_face_code(c)); if (it != kFaceX.end()) s = std::clamp(it->second - sw / 2, 0, 96 - sw); } return s; };
+    const int sx = start(ch);
+    if (static bool logged = false; !logged && sw < 96 && std::getenv("PSPRECOMP_TAGTEAM_LOG")) { logged = true; std::string q;   // [FACECROP]: every character's window for this box
+        for (int c = 1; c <= 33; c++) { char b[40]; std::snprintf(b, sizeof b, " %d:%s:%d", c, dissidia_tagteam_face_code(c).c_str(), start(c)); q += b; }
+        std::fprintf(stderr, "[FACECROP] %d of 96 px across, start per char (char:strip:x):%s\n", sw, q.c_str()); }
+    if (f && f->w >= 96) { g_layer.image(f->rgba.data(), f->w, f->h, sx, 0, sw, 26, x, y, w, h, a); return; }
     g_layer.band(x, y, x + w, y + h, [&](float xx, float yy) { const float t = (yy - y) / h; return LayerColor{150 - 30 * t, 152 - 30 * t, 200 - 20 * t, 0.55f * a}; });
     g_layer.text("?", true, h * 0.55f, x + w / 2.f - h * 0.15f, y + h * 0.78f, LayerColor{255, 255, 255, 0.9f * a});
 }
@@ -3379,7 +3400,7 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
             rb_face(ch, x0 + 1.f, y + 3.f, std::min(fw, 46.f), fh, ch ? 1.f : 0.7f);
             const float tx = x0 + std::min(fw, 46.f) + 4.f;
             std::string nm = ch ? dissidia_tagteam_char_name(static_cast<uint8_t>(ch)) : (human ? (f ? "None" : "...") : "Random");
-            if (ch && human) nm += ffao_lv_suffix(ch);
+            if (ch && human) nm += ffao_lv_suffix(ch, mine);
             { float em = 5.6f; const float mw = x1 - tx - 2.f, w = g_layer.text(nm, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); if (w > mw) em *= mw / w;
               g_layer.text(nm, true, em, tx, y + h * 0.42f, fsel ? LayerColor{255, 255, 255, 1.f} : (human && !mine) ? LayerColor{90, 92, 120, 1.f} : LayerColor{36, 38, 70, 1.f}); }
             if (jsel) point(tx - 1.f, y + h * 0.55f + std::min(9.f, h * 0.36f) * 0.5f);
@@ -3427,7 +3448,10 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
     // while everybody is. PSPRECOMP_TAGTEAM_READYCUE_OLD=1: neither (old).
     static const bool cue_old = std::getenv("PSPRECOMP_TAGTEAM_READYCUE_OLD") != nullptr;
     if (host && !cue_old) { int others = 0; for (int i = 0; i < n; i++) if (rows[i].kind == 0 && !rows[i].local) others++;
-        static int last_wait = -1; if (others > 0 && wait_n == 0 && last_wait > 0) { play_se(nullptr, nullptr, 2); std::fprintf(stderr, "[TTREADY] everybody is ready: the host's chime\n"); } last_wait = others > 0 ? wait_n : -1;
+        static int last_wait = -1; if (others > 0 && wait_n == 0 && last_wait > 0) { {   // 18 Dec (user: "you picked the menu back sound for when everyone is ready? that is the worst one to use"): id 8, retail's notice-window chime (FUN_0892DC48), not 2;
+                // PSPRECOMP_TAGTEAM_READY_SE=<id> tries another, PSPRECOMP_TAGTEAM_READYSE_OLD=1: 2 (old)
+                static const int se = std::getenv("PSPRECOMP_TAGTEAM_READYSE_OLD") ? 2 : std::getenv("PSPRECOMP_TAGTEAM_READY_SE") ? std::atoi(std::getenv("PSPRECOMP_TAGTEAM_READY_SE")) : 8;
+                play_se(nullptr, nullptr, se); std::fprintf(stderr, "[TTREADY] everybody is ready: the host's chime (sound %d)\n", se); } } last_wait = others > 0 ? wait_n : -1;
         if (wait_n == 0) { const float gx0 = b2_, gx1 = b2_ + bw, ga = 0.45f + 0.4f * glow;
             g_layer.late([=] { g_layer.band(gx0 - 7.f, by - 6.f, gx1 + 7.f, by + bh + 6.f, [&](float x, float yv) {
                 // (the button's own shape: la_plate's pointed ends, c = min(9, h / 2); d = how far outside it)
@@ -3499,7 +3523,7 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
         }
         g_layer.text(who, true, tight ? 4.8f : 5.4f, xa + 36.f, y + ty, editable || !human ? LayerColor{110, 114, 160, 1.f} : LayerColor{150, 150, 170, 1.f});
         std::string vals[6];
-        if (human) { vals[1] = r.main ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.main)) + ffao_lv_suffix(r.main) : "..."; vals[2] = r.main ? kFfaoJob[r.job & 15] : "-"; vals[3] = r.tag ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.tag)) + ffao_lv_suffix(r.tag) : "None"; vals[4] = r.tag ? kFfaoJob[r.job_tag & 15] : "-"; }
+        if (human) { vals[1] = r.main ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.main)) + ffao_lv_suffix(r.main, mine) : "..."; vals[2] = r.main ? kFfaoJob[r.job & 15] : "-"; vals[3] = r.tag ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.tag)) + ffao_lv_suffix(r.tag, mine) : "None"; vals[4] = r.tag ? kFfaoJob[r.job_tag & 15] : "-"; }
         else { vals[1] = r.main ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.main)) : std::string("Random"); vals[2] = kFfaoJob[r.job & 15]; vals[3] = r.tag ? dissidia_tagteam_char_name(static_cast<uint8_t>(r.tag)) : std::string("Random"); vals[4] = kFfaoJob[r.job_tag & 15]; vals[5] = kStrName[std::clamp<int>(L[3], 1, 9) - 1]; }
         for (int f = 1; f < 6; f++) {
             if (vals[f].empty()) continue;
