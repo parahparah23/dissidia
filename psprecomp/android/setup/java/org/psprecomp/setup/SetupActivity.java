@@ -129,7 +129,8 @@ public class SetupActivity extends Activity {
     private boolean wasStopped;
     private static final long INSTALL_HINT_MS = 30000;   // no answer from Android after this: the waiting page explains what to do
     private String pendingInstallApk;
-    private JSONObject upd;
+    private JSONObject upd;          // the offer on the update page: part (installer = this app's APK, game = the game part), version, url, ...
+    private boolean needPart;        // no game part installed yet (first start, or an app from before the split): it is downloaded first
     private volatile int checkSeq = 0;
     private Downloader updDl;
     private String saveSource;   // the file the "save as" picker writes
@@ -587,12 +588,15 @@ public class SetupActivity extends Activity {
     }
 
     private void afterBootstrap() {
-        if (problem.isEmpty()) problem = Engine.layoutProblem();
+        needPart = problem.isEmpty() && Engine.gamePartVersion().isEmpty();
+        if (problem.isEmpty() && !needPart) problem = Engine.layoutProblem();
         loadState();
+        new File(updDir(), "dissidia-setup.apk").delete();   // an earlier app update's download (65 MB); its install session had its own copy
         prepared = true;
         loadExtras();
         go(this::showHome);
-        if (problem.isEmpty() && opt.checkUpdates()) beginCheck(false);   // silent; an update shows its page only from the start page
+        if (needPart) firstPart();   // the build tools come as their own download (docs/installer.md, Android)
+        else if (problem.isEmpty() && opt.checkUpdates()) beginCheck(false);   // silent; an update shows its page only from the start page
         ui.postDelayed(this::offerCrashReport, 900);
     }
 
@@ -872,7 +876,13 @@ public class SetupActivity extends Activity {
         p.hero = em;
         p.heroHeightDp = 190;
         p.onY = () -> go(this::showLogs);
-        if (!problem.isEmpty()) {
+        if (needPart) {
+            p.head("Setup", "Build tools needed", "This app downloads the tools it builds the game with (the compiler's files, the game core) "
+                    + "once, and again only when they change. Your game and saves are not touched.");
+            p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Download the build tools", "From this project's GitHub release; checked before use.")
+                    .style(Card.STYLE_PRIMARY).pulse()).onClick(v -> firstPart());
+            p.card(new Card(this, Card.ACTION, Icons.LOG, "Logs and reports", "Look at, save or share what the app wrote down.")).onClick(v -> go(this::showLogs));
+        } else if (!problem.isEmpty()) {
             em.setMode(ProgressEmblem.FAILED);
             backdrop.setMood(BackdropView.MOOD_CHAOS);
             p.head("Setup", "Something is missing", problem);
@@ -884,7 +894,7 @@ public class SetupActivity extends Activity {
             em.setMode(ProgressEmblem.DONE);
             em.setFraction(1);
             p.head(upd ? "Update ready" : "Ready", "Dissidia 012", upd
-                    ? "The app was updated. Update the game to rebuild it: no disc needed, about 5 minutes."
+                    ? "The app or its build tools were updated. Update the game to rebuild it: no disc needed, about 5 minutes."
                     : "The game is built. Install it, change extras or build it again.");
             if (upd)
                 p.card(new Card(this, Card.ACTION, Icons.REFRESH, "Update the game", "Rebuilds from the files on this device.").style(Card.STYLE_PRIMARY).pulse())
@@ -2110,7 +2120,7 @@ public class SetupActivity extends Activity {
     private JSONObject check(File dir) {
         try {
             if (readText(new File(getFilesDir(), "ui_demo"), 64).contains("update"))   // test switch: a fake offer (the update page without a download)
-                return new JSONObject("{\"available\":true,\"version\":\"0.1.99\",\"current\":\"" + appVersion() + "\",\"size\":123456789,\"url\":\"\",\"sha256\":\"\"}");
+                return new JSONObject("{\"available\":true,\"part\":\"installer\",\"version\":\"9.9.9\",\"current\":\"" + appVersion() + "\",\"size\":123456789,\"url\":\"\",\"sha256\":\"\"}");
             File man = new File(dir, "manifest.json"), sig = new File(dir, "manifest.json.sig");
             man.delete();
             sig.delete();
@@ -2121,15 +2131,31 @@ public class SetupActivity extends Activity {
             String r = d.fetch(url, man, null);
             if (r != null) return new JSONObject().put("error", r);
             d.fetch(url + ".sig", sig, null);   // a missing signature is judged by update.py (an error when this app carries a key)
-            String[] out = Engine.runTool(Engine.checkArgv(man.getPath(), sig.getPath(), appVersion()), workdir, 30000);
-            String result = "";
+            // update_check.py: one UPDATE line per newer part (part=installer: this app, first; part=game: the game part), or NOUPDATE / ERROR
+            String[] out = Engine.runTool(Engine.checkArgv(man.getPath(), sig.getPath(), Engine.gamePartVersion()), workdir, 30000);
+            JSONObject first = null, parts = new JSONObject();
+            String error = null;
+            boolean answered = false;
             for (String l : out) {
                 updateLog("check: " + l);
-                if (l.startsWith("UPDATE") || l.startsWith("NOUPDATE") || l.startsWith("ERROR")) result = l;
+                if (l.startsWith("ERROR")) { error = l.substring(5).trim(); answered = true; }
+                if (l.startsWith("NOUPDATE")) answered = true;
+                if (!l.startsWith("UPDATE ")) continue;
+                answered = true;
+                JSONObject o = new JSONObject().put("available", true);
+                for (String kv : l.substring(7).trim().split(" ")) {
+                    int eq = kv.indexOf('=');
+                    if (eq > 0) o.put(kv.substring(0, eq), kv.substring(eq + 1));
+                }
+                o.put("size", Long.parseLong(o.optString("size", "0")));
+                parts.put(o.optString("part"), o);
+                if (first == null) first = o;
             }
-            if (result.isEmpty())   // the checker did not answer (it could not run): not "no update"
+            if (!answered)   // the checker did not answer (it could not run): not "no update"
                 return new JSONObject().put("error", "the update checker did not run (Logs and reports > Updater log)");
-            return new JSONObject(Engine.parseUpdate(result));
+            JSONObject res = first != null ? first : new JSONObject().put("available", false);
+            if (error != null) res.put("error", error);
+            return res.put("parts", parts);
         } catch (Exception e) {
             try { return new JSONObject().put("error", e.toString()); } catch (Exception e2) { return new JSONObject(); }
         }
@@ -2160,15 +2186,37 @@ public class SetupActivity extends Activity {
         }
     }
 
+    /** No game part yet: check, then download the game part right away (nothing can be built without it). */
+    private void firstPart() {
+        final int seq = ++checkSeq;
+        go(this::showChecking);
+        final File dir = updDir();
+        new Thread(() -> {
+            JSONObject u = check(dir);
+            ui.post(() -> {
+                if (seq != checkSeq) return;
+                JSONObject g = u.optJSONObject("parts") == null ? null : u.optJSONObject("parts").optJSONObject("game");
+                if (g == null) {
+                    String err = u.optString("error");
+                    dialog("Build tools", "Could not download the build tools: " + (err.isEmpty() ? "the latest release has none for this app" : err), Icons.WARN,
+                            new Btn("Try again", Icons.RETRY, Card.STYLE_PRIMARY, this::firstPart), new Btn("Back", Icons.BACK, Card.STYLE_QUIET, this::backHome));
+                    return;
+                }
+                upd = g;
+                startUpdateDownload();
+            });
+        }, "setup-check").start();
+    }
+
     private static final String RELEASES_API = "https://api.github.com/repos/schindlershadow/dissidia/releases?per_page=15";
     private static final String RELEASES_PAGE = "https://github.com/schindlershadow/dissidia/releases";
     private String notesFor = "", notesText;   // the offered version the notes belong to; null while loading, "" = not available
 
     /** Fetches the notes of the releases between the installed and the offered version (GitHub API, one request, nothing about the player is sent). */
     private void loadNotes() {
-        final String ver = upd.optString("version"), cur = upd.optString("current");
-        if (ver.equals(notesFor)) return;
-        notesFor = ver;
+        final String ver = upd.optString("version"), cur = upd.optString("current"), part = upd.optString("part", "game");
+        if ((part + ver).equals(notesFor)) return;
+        notesFor = part + ver;
         notesText = null;
         final File dir = updDir();
         new Thread(() -> {
@@ -2177,21 +2225,24 @@ public class SetupActivity extends Activity {
                 File f = new File(dir, "releases.json");
                 f.delete();
                 String over = readText(new File(getFilesDir(), "releases_url.txt"), 4096).trim();   // test switch, like manifest_url.txt
-                if (new Downloader().fetch(over.isEmpty() ? RELEASES_API : over.split("\n")[0].trim(), f, null) == null) {
-                    String[] base = Engine.checkArgv("", "", "");   // [0] python, [1] update.py
+                String root = Engine.releaseRoot();   // the game part's tools (none yet: no notes)
+                if (!root.isEmpty() && new Downloader().fetch(over.isEmpty() ? RELEASES_API : over.split("\n")[0].trim(), f, null) == null) {
+                    String[] base = Engine.checkArgv("", "", "");   // [0] python
                     StringBuilder sb = new StringBuilder();
-                    for (String l : Engine.runTool(new String[]{base[0], base[1].replace("update.py", "release_notes.py"), "--file", f.getPath(), "--current", cur, "--version", ver}, workdir, 20000)) {
+                    boolean ok = false;
+                    for (String l : Engine.runTool(new String[]{base[0], root + "/game/tools/release_notes.py", "--file", f.getPath(), "--current", cur, "--version", ver, "--part", part}, workdir, 20000)) {
+                        if (l.equals("EXIT 0")) ok = true;
                         if (l.startsWith("EXIT ") || l.startsWith("ERROR ")) continue;
                         sb.append(l).append('\n');
                     }
-                    text = sb.toString().trim();
+                    text = ok ? sb.toString().trim() : "";   // a game part older than --part prints its usage: no notes then
                 }
             } catch (Exception e) {
                 updateLog("notes: " + e);
             }
             final String t = text;
             ui.post(() -> {
-                if (!ver.equals(notesFor)) return;
+                if (!(part + ver).equals(notesFor)) return;
                 notesText = t;
                 if (page != null && page.id.equals("update-avail")) present(rebuildPage, 0, false);
             });
@@ -2247,7 +2298,9 @@ public class SetupActivity extends Activity {
         hero.strokeDp = 2;
         p.hero = hero;
         p.heroHeightDp = 56;
-        p.head("Update available", "Version " + upd.optString("version"), "You have " + upd.optString("current") + ". Download: " + BuildRunner.size(upd.optLong("size")) + ".");
+        boolean part = "game".equals(upd.optString("part"));
+        p.head("Update available", (part ? "Build tools " : "Setup app ") + upd.optString("version"), "You have " + upd.optString("current") + ". Download: "
+                + BuildRunner.size(upd.optLong("size")) + "." + (part ? " No app install: the game is rebuilt from the files here if it needs it." : ""));
         if (notesText != null && notesText.isEmpty()) p.headerExtra.add(notesView());
         else p.fill = notesView();
         p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Update", "Your game and saves are not touched.").style(Card.STYLE_PRIMARY).pulse()).onClick(v -> startUpdateDownload());
@@ -2261,7 +2314,8 @@ public class SetupActivity extends Activity {
     private TextView dlText;
 
     private void startUpdateDownload() {
-        final File apk = new File(updDir(), "dissidia-setup.apk");
+        final boolean part = "game".equals(upd.optString("part"));
+        final File apk = new File(updDir(), part ? "game-part.zip" : "dissidia-setup.apk");
         final Downloader d = new Downloader();
         updDl = d;
         go(this::showDownload);
@@ -2287,6 +2341,35 @@ public class SetupActivity extends Activity {
                 if (l.equals("OK")) ok = true;
             }
             final boolean good = ok;
+            if (good && part) {   // unpacked next to the one in use, then switched to (Engine.installPart); the APK stays as it is
+                ui.post(() -> { if (dlText != null) dlText.setText("Unpacking..."); });
+                final long[] last = {0};
+                String e;
+                try {
+                    e = Engine.installPart(apk.getPath(), f -> {
+                        long now = System.currentTimeMillis();
+                        if (now - last[0] < 50) return;
+                        last[0] = now;
+                        ui.post(() -> { if (dlEmblem != null) dlEmblem.setFraction((float) f); });
+                    });
+                } catch (Throwable t) {
+                    e = t.toString();
+                }
+                apk.delete();
+                final String err = e;
+                updateLog(err.isEmpty() ? "game part " + upd.optString("version") + " installed" : "game part install failed: " + err);
+                ui.post(() -> {
+                    if (!err.isEmpty()) {
+                        dialog("Update failed", "The build tools could not be unpacked: " + err, Icons.WARN, new Btn("OK", Icons.CHECK, Card.STYLE_PRIMARY, this::backHome));
+                        return;
+                    }
+                    needPart = false;
+                    problem = Engine.layoutProblem();
+                    backHome();
+                    snack(needRebuild() ? "Build tools updated. Update the game to use them." : "Build tools updated.");
+                });
+                return;
+            }
             ui.post(() -> {
                 if (d.cancelled()) return;
                 if (good) installGame(apk.getPath(), true);
@@ -2304,7 +2387,8 @@ public class SetupActivity extends Activity {
         dlEmblem = em;
         p.hero = em;
         p.heroHeightDp = 190;
-        p.head("Updating", "Version " + upd.optString("version"), "Downloading the new version. Android then asks you to confirm. Game and saves are kept.");
+        p.head("Updating", upd.optString("version"), "game".equals(upd.optString("part")) ? "Downloading the build tools. Game and saves are kept."
+                : "Downloading the new version. Android then asks you to confirm. Game and saves are kept.");
         dlText = Theme.text(this, "Starting...", 14, Theme.GOLD_LIGHT, Theme.bodyBold);
         p.headerExtra.add(dlText);
         p.card(new Card(this, Card.ACTION, Icons.CLOSE, "Cancel", null).style(Card.STYLE_DANGER)).onClick(v -> cancel.run());

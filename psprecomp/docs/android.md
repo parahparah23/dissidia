@@ -27,10 +27,11 @@ The launcher icon is original artwork (a crystal); the setup app and the PC wiza
 
 ## Building on the phone (the setup app)
 
-`DissidiaRecomp-Setup-<version>-android.apk` (a release asset) is an Android app that builds the game **on the phone** from your own disc image and installs it.
-Nothing but the APK is downloaded, and no PC or terminal is involved.
+`DissidiaRecomp-Setup-android.apk` (a release asset) is an Android app that builds the game **on the phone** from your own disc image and installs it.
+No PC or terminal is involved. The app downloads its build tools (the game part of the release, below) itself.
 
-1. Install the setup APK (allow your browser or file manager to install apps once) and open "Dissidia Recomp Setup". The first start unpacks its tools (about a minute).
+1. Install the setup APK (allow your browser or file manager to install apps once) and open "Dissidia Recomp Setup". The first start unpacks its own files and
+   downloads the build tools (a network is needed once; "Build tools needed" on the start page tries again).
 2. **Build the game** explains what to pick, then opens Android's own file picker: choose your disc image (`.iso`/`.cso`) anywhere (SD card, Download...). The picker hands the
    app an open file, so no storage permission is needed to read it. "Use the simple browser instead" (on the page shown while the picker is open) is a built-in fallback (needs "all files access").
 3. The app asks for "all files access" once (the game reads its files from the shared folder `<storage>/Android/media/org.psprecomp.game/game`; since Android 11 no other app
@@ -61,12 +62,20 @@ by `android/build_setup_app.py`). Test switch: a file `files/ui_demo` (made with
 output (`fail` in it makes the build step fail): the pages can be checked where the tools cannot run, e.g. the x86_64 emulator, whose arm64 translation does not load
 the musl Python.
 
-How it works: the app ships, as `lib*.so` in its native-library folder (the only place an app may run files from), a static aarch64 **zig** (clang + lld in one binary; it
-compiles the game against the NDK's headers and libc++, linking with `zig ld.lld --threads=1`), the recompiler and pspdecrypt (static musl), and python-build-standalone
-(musl; its interpreter is patched to a link the app makes to Alpine's musl loader). The rest (Python's library, zig's headers, the NDK sysroot, the prebuilt Android core and libraries,
-the game's tools) is one zip, `libpayload.so`, unpacked on the first start. `games/dissidia/tools/psp_build.py --android` runs unchanged on the phone
-(`android_build.py` `device_build`). Built by `release/build_android_app.py` (CI job `android-app`); pinned inputs: `android/versions.json` ("tools"), `toolchain/versions.json`.
-Sources: the app `android/setup/` (manifest, Java pages, theme), its engine `setup/android_engine.cpp` + `setup/install.cpp`.
+How it works: two parts, released on their own (installer.md "Separate installer and game releases", Android).
+- **The app (APK, "shell")** = the installer part's Android platform, version `release/components.json` `installer.version`. It holds the Java pages, the install
+  engine and, as `lib*.so` in its native-library folder (the only place an app may run files from since Android 10), every program it executes: a static aarch64
+  **zig** (clang + lld in one binary; it compiles the game against the NDK's headers and libc++, linking with `zig ld.lld --threads=1`), pspdecrypt (static musl),
+  python-build-standalone (musl; its interpreter is patched to a link the app makes to Alpine's musl loader `libmusl.so`). `libshell.so` is a zip unpacked on the
+  first start into `files/shell-<hash>/`: Python's library and `updater/` (`android/setup/updater/update_check.py`, `ed25519.py`, the update key, `shell.json`).
+- **The game part** `DissidiaRecomp-game-<version>-android-aarch64.zip` (`components.game.platforms.android-aarch64`): the recompiler (`android/bin/psprecomp`,
+  dynamically linked musl: it is a file of the app's data folder, which Android maps but does not execute, so the tools start it as `libmusl.so psprecomp ...`,
+  `PSPRECOMP_EXE_LOADER`), zig's headers, the NDK sysroot, the prebuilt Android core and libraries, the game's tools (`game/`), `android/build_fingerprint.txt`
+  and `component.json`. The app downloads it, checks it and unpacks it next to the one in use (`files/game-<version>/`), then switches `files/game_part.txt` to it
+  (`Engine.installPart`); the old one stays in use if anything fails.
+`games/dissidia/tools/psp_build.py --android` runs unchanged on the phone (`android_build.py` `device_build`). Built by `release/build_android_app.py --parts shell,game`
+(CI job `android-app`); pinned inputs: `android/versions.json` ("tools"), `toolchain/versions.json`. Sources: the app `android/setup/` (manifest, Java pages,
+theme, updater), its engine `setup/android_engine.cpp` + `setup/install.cpp`.
 
 Status (2026-11-13): verified on a Retroid Pocket 6 (Android 13): extract, build, copy, install and the installed game booting, driven through the app's touch UI. Not yet
 verified: a first-ever install on a phone with no earlier game folder (the shared-folder fallback in `runtime/src/psp_android.cpp` needs a core built after that change),
@@ -81,15 +90,19 @@ It only hints: nothing is downloaded, and tapping the notification opens the app
 announced once. Test: put a `manifest_url.txt` (a `file:` URL of a manifest with a higher version) into the app's files folder and run
 `adb shell cmd jobscheduler run -f org.psprecomp.setup 4711`.
 
-### Updates of the setup app
+### Updates of the setup app and its build tools
 
-The app checks `manifest.json` of the latest GitHub release (the same signed manifest as the PC updater; entry `platforms.android-aarch64`) at start (silently; only the start
-screen shows an offer) and from **Check for updates**. The download goes through Android's own HTTPS stack (`Downloader`: the bundled Python is musl and has no DNS
-configuration or CA store on Android); `games/dissidia/tools/update.py android-check` verifies the manifest's Ed25519 signature (`game/update_key.pub`, the committed key) and compares
-versions, `android-verify` checks the APK's size and sha256 (a mismatch deletes the file), then the PackageInstaller installs it (Android asks to confirm; the new APK has a higher
-`versionCode`, derived from the release version by `make_skeleton.py --version`, and the same signing key, so the app and its unpacked work folder stay). The APK's contents are
-fingerprinted (`android/build_fingerprint.txt`: recompiler, analysis, tools, core, libraries, zig; also in the manifest as `build_fingerprint`): when it differs from the fingerprint
-stored with the last build, the start screen offers **Update the game** (translate + compile + copy again from the files already on the phone, no game file needed).
+The app checks `manifest.json` of the latest GitHub release (the same signed manifest as the PC updater; entries `components.installer.platforms.android-aarch64` = the
+APK and `components.game.platforms.android-aarch64` = the game part) at start (silently; only the start screen shows an offer) and from **Check for updates**. Downloads go
+through Android's own HTTPS stack (`Downloader`: the bundled Python is musl and has no DNS configuration or CA store on Android); the APK's own
+`updater/update_check.py check` verifies the manifest's Ed25519 signature (the committed `games/dissidia/update_key.pub`, packed into the APK) and lists the newer parts
+(the app first; a game part whose `min_layout_api` is above the app's `layout_api` waits for the app), `verify` checks a download's size and sha256 (a mismatch deletes it).
+- **A game-only release** downloads only the game part (no APK install); it is unpacked next to the one in use and switched to.
+- **An app-only release** is one APK install (PackageInstaller; Android asks to confirm; the new APK has a higher `versionCode`, derived from the installer version by
+  `make_skeleton.py --version`, and the same signing key, so the app's files stay): the unpacked game part is kept, nothing else is downloaded.
+The game part is fingerprinted (`android/build_fingerprint.txt`: recompiler, analysis, tools, core, libraries, the pins in `versions.json`; also in the manifest as
+`build_fingerprint`): when it differs from the fingerprint stored with the last build, the start screen offers **Update the game** (translate + compile + copy again
+from the files already on the phone, no game file needed).
 Debug switch: a file `manifest_url.txt` in the app's files folder replaces the manifest URL (the signature must still verify). CI: `manifest` job builds and signs the manifest after
 the `build` and `android-app` jobs.
 
@@ -138,7 +151,7 @@ Not yet run: the GitHub workflow, and an update against a real release.
   does not cover is still compiled when first needed (a short hitch) and recorded for the next build.
 - **Debug flags**: `<game folder>/env.txt` with `KEY=VALUE` lines sets `PSPRECOMP_*` variables (for example `PSPRECOMP_PROF=1`); the log is
   `<game folder>/last_run.log` and logcat tag `psprecomp`.
-- Updating: install the new APK over the old one (same key, so saves and settings stay); rebuild first when the release says the game changed.
+- Updating: the setup app downloads what changed (its own APK or the build tools) and offers **Update the game** when the game has to be built again.
 
 ## How it is put together
 

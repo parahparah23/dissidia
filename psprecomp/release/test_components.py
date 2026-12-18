@@ -6,6 +6,9 @@
   3. release C builds only the installer (new wizard) from B's game archive: only the wizard is replaced
   4. an install from before the split (release.json without "components") follows the old path (combined archive) once, then
      updates by parts; the new updater on such an install also works directly
+  5. Android: the setup app (APK, the installer part's android-aarch64) and the game part (zip) in the manifest across a first split
+     release, a game-only and an app-only release, the key apps from before the split read, and the app's update checker
+     (android/setup/updater/update_check.py): first start, a part-only update, an app-only update, signatures, layout
 
   python3 release/test_components.py        (Linux; writes under $TMPDIR)
 """
@@ -84,6 +87,91 @@ def updater(root, cmd, m, components=True):
 
 def rj(root):
     return json.load(open(os.path.join(root, "release.json")))
+
+
+def android_cases(base):
+    import zipfile
+    sys.path.insert(0, os.path.join(REPO, "games", "dissidia", "tools"))
+    import ed25519
+    AP = "android-aarch64"
+
+    def apk(d, v):
+        f = os.path.join(d, "DissidiaRecomp-Setup-%s-android.apk" % v)
+        open(f, "w").write("apk %s\n" % v)
+        json.dump({"component": "installer", "version": v, "platform": AP, "layout_api": 1, "commit": "a1"}, open(f + ".component.json", "w"))
+
+    def gpart(d, v, fp, min_layout=1):
+        with zipfile.ZipFile(os.path.join(d, "DissidiaRecomp-game-%s-%s.zip" % (v, AP)), "w") as z:
+            z.writestr("component.json", json.dumps({"component": "game", "version": v, "platform": AP, "min_layout_api": min_layout,
+                                                     "build_fingerprint": fp, "commit": "g1"}))
+            z.writestr("android/build_fingerprint.txt", fp + "\n")
+
+    # the published manifest of a release from before the split: an APK with everything under the old key
+    P0 = os.path.join(base, "android-p0.json")
+    json.dump({"schema": 1, "version": "0.1.39", "platforms": {AP: {"asset": "DissidiaRecomp-Setup-0.1.39-android.apk", "url": "old://apk",
+               "sha256": "0" * 64, "size": 1, "build_fingerprint": "fp0"}, PLAT: {"asset": "x", "url": "old://linux"}}}, open(P0, "w"))
+    R1 = os.path.join(base, "R1"); os.makedirs(R1); apk(R1, "1.0.0"); gpart(R1, "0.3.0", "fp1")
+    m1 = json.load(open(manifest(R1, "0.3.0", P0)))
+    ci, cg = m1["components"]["installer"], m1["components"]["game"]
+    check(ci["version"] == "1.0.0" and ci["platforms"][AP]["url"].startswith("file://" + R1 + "/DissidiaRecomp-Setup-1.0.0"), "android R1: the app is the installer's android-aarch64")
+    check(cg["platforms"][AP]["build_fingerprint"] == "fp1" and cg["platforms"][AP]["asset"].endswith("-android-aarch64.zip"), "android R1: the game part, with its fingerprint")
+    old = m1["platforms"][AP]
+    # ("version", which those apps compare with theirs, comes from the desktop combined archives every game release builds)
+    check(old["url"] == ci["platforms"][AP]["url"] and old["build_fingerprint"] == "fp1",
+          "android R1: apps from before the split are offered the new app (the built game sees the new fingerprint)")
+    check(m1["platforms"][PLAT]["url"] == "old://linux", "android R1: the desktop keys of the previous release kept")
+
+    R2 = os.path.join(base, "R2"); os.makedirs(R2); gpart(R2, "0.3.1", "fp2")
+    mf2 = manifest(R2, "0.3.1", os.path.join(R1, "manifest.json")); m2 = json.load(open(mf2))
+    check(m2["components"]["installer"]["platforms"][AP]["url"].startswith("file://" + R1 + "/"), "android R2 (game only): the app still points at R1")
+    check(m2["components"]["game"]["platforms"][AP]["url"].startswith("file://" + R2 + "/"), "android R2: the new game part")
+    check(m2["platforms"][AP]["url"].startswith("file://" + R1 + "/") and m2["platforms"][AP]["build_fingerprint"] == "fp2",
+          "android R2: the old key: R1's app, R2's fingerprint")
+
+    R3 = os.path.join(base, "R3"); os.makedirs(R3); apk(R3, "1.0.1")
+    mf3 = manifest(R3, None, mf2); m3 = json.load(open(mf3))
+    check(m3["components"]["game"]["platforms"][AP]["url"].startswith("file://" + R2 + "/") and m3["components"]["installer"]["version"] == "1.0.1"
+          and m3["platforms"][AP]["url"].startswith("file://" + R3 + "/"), "android R3 (app only): the game part points at R2, the app at R3")
+
+    # the app's checker, as the APK ships it (pack_setup_app.py shell): updater/ with ed25519.py, the key and shell.json
+    up = os.path.join(base, "updater"); os.makedirs(up)
+    shutil.copy2(os.path.join(REPO, "android", "setup", "updater", "update_check.py"), up)
+    shutil.copy2(os.path.join(REPO, "games", "dissidia", "tools", "ed25519.py"), up)
+    seed = bytes(range(1, 33))
+    open(os.path.join(up, "update_key.pub"), "w").write(ed25519.public_key(seed).hex() + "\n")
+    json.dump({"version": "1.0.0", "layout_api": 1}, open(os.path.join(up, "shell.json"), "w"))
+    UC = os.path.join(up, "update_check.py")
+
+    def plan(m, game, sign=True):
+        f = os.path.join(base, "uc.json"); json.dump(m, open(f, "w"))
+        body = open(f, "rb").read()
+        open(f + ".sig", "w").write(ed25519.sign(seed, body if sign else body + b"x").hex() + "\n")
+        return run([sys.executable, "-I", UC, "check", "--manifest", f, "--sig", f + ".sig", "--game", game]).strip().split("\n")
+
+    out = plan(m1, "")
+    check(len(out) == 1 and out[0].startswith("UPDATE part=game version=0.3.0 current=- ") and "fingerprint=fp1" in out[0], "checker: first start downloads the game part (%s)" % out)
+    out = plan(m2, "0.3.0")
+    check(len(out) == 1 and out[0].startswith("UPDATE part=game version=0.3.1 current=0.3.0 "), "checker: a game-only release is a part download, no APK (%s)" % out)
+    out = plan(m3, "0.3.1")
+    check(len(out) == 1 and out[0].startswith("UPDATE part=installer version=1.0.1 current=1.0.0 "), "checker: an app-only release is one APK, no game download (%s)" % out)
+    out = plan(m2, "0.3.1")
+    check(out == ["NOUPDATE current=1.0.0"], "checker: up to date (%s)" % out)
+    out = plan(m2, "0.3.0", sign=False)
+    check(out[0].startswith("ERROR") and "signature" in out[0], "checker: a bad signature is refused (%s)" % out)
+    need = json.loads(json.dumps(m2)); need["components"]["game"]["min_layout_api"] = 2
+    out = plan(need, "0.3.0")
+    check(out[0].startswith("ERROR") and "newer setup app" in out[0], "checker: a game part needing a newer app, none published (%s)" % out)
+    need3 = json.loads(json.dumps(m3)); need3["components"]["game"]["min_layout_api"] = 2; need3["components"]["game"]["version"] = "0.3.2"
+    out = plan(need3, "0.3.1")
+    check(len(out) == 1 and "part=installer" in out[0], "checker: ... with a newer app published: the app first (%s)" % out)
+    z = os.path.join(R2, "DissidiaRecomp-game-0.3.1-%s.zip" % AP); e = m2["components"]["game"]["platforms"][AP]
+    check(run([sys.executable, "-I", UC, "verify", "--file", z, "--sha256", e["sha256"], "--size", str(e["size"])]).strip() == "OK", "checker verify: the download matches")
+    bad = os.path.join(base, "bad.zip"); open(bad, "w").write("x")
+    r = subprocess.run([sys.executable, "-I", UC, "verify", "--file", bad, "--sha256", e["sha256"], "--size", "1"], capture_output=True, text=True)
+    check(r.returncode == 1 and not os.path.exists(bad), "checker verify: a mismatch is deleted")
+    got = os.path.join(base, "fetched.apk")
+    run([sys.executable, "-I", os.path.join(HERE, "fetch_part.py"), "android", "--manifest", mf3, "-o", got])
+    check(open(got).read() == "apk 1.0.1\n", "fetch_part android: the published app (the installer's APK)")
 
 
 def main():
@@ -220,6 +308,8 @@ def main():
     check("parts=installer,game" in line, "old install, new updater: both parts offered (" + line + ")")
     check(updater(old2, "apply", mC).endswith("[update] DONE") and open(os.path.join(old2, "DissidiaRecomp")).read() == "wizard two\n"
           and open(os.path.join(old2, "bin", "psprecomp")).read() == "recompiler two\n", "old install, new updater: both applied")
+
+    android_cases(base)
 
     if not fails:
         shutil.rmtree(base, ignore_errors=True)

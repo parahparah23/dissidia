@@ -165,20 +165,61 @@ jobjectArray to_array(JNIEnv* e, const std::vector<std::string>& v) {
 
 #define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_org_psprecomp_setup_Engine_##name
 
-// Unpacks lib/libpayload.so (the zip with Python's library, zig's lib, the NDK sysroot, the Android core, the game's tools) into
-// files/release-<version> the first time (and after an app update), links the loader the patched Python asks for, finds the tools.
-// cb.onProgress(double) is called on this thread. Returns "" or the reason it failed.
+namespace {
+std::string g_files, g_lib, g_shell;
+
+// "key": "value" of a small JSON file (component.json); "" when absent.
+std::string json_field(const fs::path& file, const std::string& key) {
+    std::ifstream f(file);
+    std::string t((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    size_t k = t.find("\"" + key + "\"");
+    if (k == std::string::npos) return "";
+    size_t a = t.find('"', t.find(':', k) + 1), b = a == std::string::npos ? a : t.find('"', a + 1);
+    return b == std::string::npos ? "" : t.substr(a + 1, b - a - 1);
+}
+
+// files/game_part.txt names the game part in use (a folder of files/); replaced with a rename, so a switch is all or nothing.
+std::string current_part() {
+    std::ifstream f(fs::path(g_files) / "game_part.txt");
+    std::string name;
+    std::getline(f, name);
+    std::error_code ec;
+    if (name.empty() || name.find('/') != std::string::npos || !fs::exists(fs::path(g_files) / name / "component.json", ec)) return "";
+    return (fs::path(g_files) / name).string();
+}
+
+void use_part(const std::string& root) {   // g_mu held
+    g_root = root;
+    g_layout = setup::find_layout_android(g_root, g_lib, g_shell);
+    g_problem = g_layout.problem();
+}
+
+// Old unpacks: other game parts, and the whole-app payloads of the setup apps from before the split (files/release-*).
+void remove_old_parts() {
+    std::error_code ec;
+    const std::string keep = fs::path(g_root).filename().string();
+    for (auto& d : fs::directory_iterator(g_files, ec)) {
+        const std::string n = d.path().filename().string();
+        if (n != keep && (n.rfind("game-", 0) == 0 || n.rfind("release-", 0) == 0)) fs::remove_all(d.path(), ec);
+    }
+}
+}  // namespace
+
+// Unpacks lib/libshell.so (the APK's own files: Python's library, the update checker) into files/shell-<version> the first time
+// (and after an app update), links the loader the patched Python asks for, and finds the game part in use (files/game_part.txt;
+// none yet: layoutProblem says so and the app downloads one, installPart). cb.onProgress(double) is called on this thread.
+// Returns "" or the reason it failed. docs/installer.md "Separate installer and game releases", Android.
 JNI(jstring, bootstrap)(JNIEnv* e, jclass, jstring jlib, jstring jfiles, jobject cb) {
     const std::string lib = str(e, jlib), files = str(e, jfiles);
     std::error_code ec;
     fs::remove(fs::path(files) / "ld-musl", ec);
     fs::create_symlink(fs::path(lib) / "libmusl.so", fs::path(files) / "ld-musl", ec);
-    fs::path zip = fs::path(lib) / "libpayload.so";
-    if (!fs::exists(zip, ec)) return jstr(e, "this app has no payload (libpayload.so)");
+    fs::path zip = fs::path(lib) / "libshell.so";
+    if (!fs::exists(zip, ec)) return jstr(e, "this app is incomplete (libshell.so is missing)");
     setup::Payload pl;
     pl.offset = 0;
     pl.size = (uint64_t)fs::file_size(zip, ec);
-    {   // the version is the size plus a checksum of the zip's tail (its central directory lists every file's CRC): a rebuilt payload is a new one
+    {   // the version is the size plus a checksum of the zip's tail (its central directory lists every file's CRC): a rebuilt one is a new one
         uint32_t h = 2166136261u;
         if (FILE* f = std::fopen(zip.string().c_str(), "rb")) {
             long tail = (long)std::min<uint64_t>(pl.size, 1 << 16);
@@ -191,7 +232,7 @@ JNI(jstring, bootstrap)(JNIEnv* e, jclass, jstring jlib, jstring jfiles, jobject
         }
         pl.version = std::to_string(pl.size) + "-" + std::to_string(h);
     }
-    fs::path dest = fs::path(files) / ("release-" + pl.version);
+    fs::path dest = fs::path(files) / ("shell-" + pl.version);
     jclass cc = cb ? e->GetObjectClass(cb) : nullptr;
     jmethodID m = cc ? e->GetMethodID(cc, "onProgress", "(D)V") : nullptr;
     int last = -1;
@@ -202,11 +243,69 @@ JNI(jstring, bootstrap)(JNIEnv* e, jclass, jstring jlib, jstring jfiles, jobject
     });
     if (!err.empty()) return jstr(e, err);
     for (auto& d : fs::directory_iterator(files, ec))   // an older unpack is not needed any more
-        if (d.path().filename().string().rfind("release-", 0) == 0 && d.path() != dest) fs::remove_all(d.path(), ec);
+        if (d.path().filename().string().rfind("shell-", 0) == 0 && d.path() != dest) fs::remove_all(d.path(), ec);
     std::lock_guard<std::mutex> lk(g_mu);
-    g_root = dest.string();
-    g_layout = setup::find_layout_android(g_root, lib);
-    g_problem = g_layout.problem();
+    g_files = files;
+    g_lib = lib;
+    g_shell = dest.string();
+    use_part(current_part());
+    if (!g_root.empty()) remove_old_parts();   // kept until a game part is in place (nothing else to build with)
+    return jstr(e, "");
+}
+
+// The version of the game part in use ("" = none installed yet).
+JNI(jstring, gamePartVersion)(JNIEnv* e, jclass) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return jstr(e, g_root.empty() ? "" : json_field(fs::path(g_root) / "component.json", "version"));
+}
+
+// Unpacks a downloaded (and verified: update_check.py verify) game part zip next to the one in use, checks its component.json,
+// then switches files/game_part.txt to it and removes the old one. "" or why not; the old part stays in use on any failure.
+JNI(jstring, installPart)(JNIEnv* e, jclass, jstring jzip, jobject cb) {
+    const fs::path zip = fs::u8path(str(e, jzip));
+    std::error_code ec;
+    if (g_files.empty()) return jstr(e, "the app is not prepared");
+    const fs::path incoming = fs::path(g_files) / "game-incoming";
+    fs::remove_all(incoming, ec);
+    setup::Payload pl;
+    pl.offset = 0;
+    pl.size = (uint64_t)fs::file_size(zip, ec);
+    if (ec) return jstr(e, "cannot read " + zip.string());
+    pl.version = "part";
+    jclass cc = cb ? e->GetObjectClass(cb) : nullptr;
+    jmethodID m = cc ? e->GetMethodID(cc, "onProgress", "(D)V") : nullptr;
+    int last = -1;
+    std::string err = setup::extract_payload(zip, pl, incoming, [&](double f) {
+        int pm = (int)(f * 1000);
+        if (pm != last && m) { last = pm; e->CallVoidMethod(cb, m, (jdouble)f); }
+        return true;
+    });
+    if (!err.empty()) return jstr(e, err);
+    const fs::path cj = incoming / "component.json";
+    const std::string comp = json_field(cj, "component"), ver = json_field(cj, "version"), plat = json_field(cj, "platform");
+    if (comp != "game" || plat != "android-aarch64" || ver.empty() || ver.find('/') != std::string::npos) {
+        fs::remove_all(incoming, ec);
+        return jstr(e, "the download is not an Android game part (" + comp + " " + plat + ")");
+    }
+    std::lock_guard<std::mutex> lk(g_mu);
+    const fs::path final_dir = fs::path(g_files) / ("game-" + ver);
+    if (final_dir.string() != g_root) {
+        fs::remove_all(final_dir, ec);
+        fs::rename(incoming, final_dir, ec);
+        if (ec) { fs::remove_all(incoming, ec); return jstr(e, "cannot move the game part in place: " + ec.message()); }
+    } else {
+        fs::remove_all(incoming, ec);   // this version is already in use
+    }
+    const fs::path ptr = fs::path(g_files) / "game_part.txt", tmp = fs::path(g_files) / "game_part.txt.new";
+    {
+        std::ofstream o(tmp, std::ios::trunc);
+        o << final_dir.filename().string() << "\n";
+        if (!o.flush()) return jstr(e, "cannot write " + tmp.string());
+    }
+    fs::rename(tmp, ptr, ec);
+    if (ec) return jstr(e, "cannot switch to the new game part: " + ec.message());
+    use_part(final_dir.string());
+    remove_old_parts();
     return jstr(e, "");
 }
 
@@ -363,7 +462,7 @@ JNI(void, clearError)(JNIEnv*, jclass) {
     g_prog.error.clear();
 }
 
-// The command lines of the updater (update.py android-check / android-verify) and the environment of the bundled Python.
+// The command lines of the update checker (android/setup/updater/update_check.py check / verify, in the APK's own files).
 JNI(jobjectArray, checkArgv)(JNIEnv* e, jclass, jstring manifest, jstring sig, jstring current) {
     return to_array(e, setup::android_check_argv(g_layout, str(e, manifest), str(e, sig), str(e, current)));
 }
@@ -395,13 +494,6 @@ JNI(jobjectArray, runTool)(JNIEnv* e, jclass, jobjectArray jargv, jstring jwork,
     while (p.read_line(line)) out.push_back(line);
     out.push_back("EXIT " + std::to_string(p.exit_code()));
     return to_array(e, out);
-}
-
-// "UPDATE version=... " -> {available, version, current, error, url, sha256, size}
-JNI(jstring, parseUpdate)(JNIEnv* e, jclass, jstring line) {
-    setup::UpdateInfo u = setup::parse_update_line(str(e, line));
-    return jstr(e, std::string("{\"available\":") + (u.available ? "true" : "false") + ",\"version\":" + json_esc(u.version) + ",\"current\":" + json_esc(u.current) +
-                       ",\"error\":" + json_esc(u.error) + ",\"url\":" + json_esc(u.url) + ",\"sha256\":" + json_esc(u.sha256) + ",\"size\":" + std::to_string(u.size) + "}");
 }
 
 // The disc image arrives as a file descriptor from Android's picker: the build tools inherit it ("fd:N", setup_from_iso.py).

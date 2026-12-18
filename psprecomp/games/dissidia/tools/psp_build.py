@@ -383,7 +383,9 @@ def main():
         step(2, "Translating the game to C++ (recompile)")
         shutil.rmtree(os.path.join(work, "output"), ignore_errors=True)
         renv = dict(env, PSPRECOMP_CROSS_MID="1")
-        run([psprecomp, "recompile", os.path.join(work, "analysis.json"), "--config", os.path.join(game, "game.toml"),
+        # Android: the recompiler is a file of the setup app's game part, started through musl's loader (setup/install.cpp android_env)
+        loader = [os.environ["PSPRECOMP_EXE_LOADER"]] if os.environ.get("PSPRECOMP_EXE_LOADER") else []
+        run(loader + [psprecomp, "recompile", os.path.join(work, "analysis.json"), "--config", os.path.join(game, "game.toml"),
              "-o", os.path.join(work, "output")], env=renv)
         rh = os.path.join(work, "output", "include", "recomp.h")
         if not os.path.isfile(rh):

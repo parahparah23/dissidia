@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
-"""Build the Android setup app (the APK that builds the game on the phone) from source, on a Linux host.
+"""Build the Android setup app's parts (the APK that builds the game on the phone, and the game part it downloads) from source, on a Linux host.
 
-  build_android_app.py --sdk ANDROID_SDK --work DIR --version V [--jobs N] [-o APK]
+  build_android_app.py --sdk ANDROID_SDK --work DIR [--parts shell,game] [--version V] [--jobs N] [--out DIR]
+
+Parts (docs/installer.md "Separate installer and game releases", Android; android/pack_setup_app.py):
+  shell  OUT/DissidiaRecomp-Setup-<installer version>-android.apk (+ .component.json): the app, the installer part's Android platform.
+         Its version (and versionCode) is release/components.json installer.version.
+  game   OUT/DissidiaRecomp-game-<V>-android-aarch64.zip: what the app downloads and builds the game with (--version V needed).
 
 ANDROID_SDK has ndk/<version of android/versions.json>, build-tools/* and platforms/android-* (sdkmanager installs them; a JDK is needed for
 javac/d8). Also needed on PATH: cargo with the aarch64-unknown-linux-musl target, cmake, ninja, python3, perl, make, patchelf (pip install patchelf).
 Everything downloaded is checked against a pinned sha256 (toolchain/versions.json, android/versions.json). Nothing here is game-derived.
 
-  1. the Android part         release/build_android_sdk.py: prebuilt core + SDL2/FreeType/FFmpeg for arm64 with the NDK, APK skeleton
-  2. recompiler               psprecomp for aarch64-linux-musl (static; runs from the app's lib folder), linked with zig
-  3. pspdecrypt               static aarch64, built with zig against pinned OpenSSL + zlib
-  4. setup app skeleton       android/setup/ (manifest, the app's Java pages, theme) + the fonts as assets
-  5. engine                   setup/'s install logic as libsetupcore.so (android/build_setup_app.py: zig + the NDK sysroot)
-  6. pack                     android/pack_setup_app.py: the APK, with the tools as lib*.so and the payload zip
+  1. the Android part         (game) release/build_android_sdk.py: prebuilt core + SDL2/FreeType/FFmpeg for arm64 with the NDK, APK skeleton
+  2. recompiler               (game) psprecomp for aarch64-linux-musl, linked with zig, dynamically: the app runs it from the game part
+                              through its musl loader (Android executes files only from the app's lib folder)
+  3. pspdecrypt               (shell) static aarch64, built with zig against pinned OpenSSL + zlib
+  4. setup app skeleton       (shell) android/setup/ (manifest, the app's Java pages, theme) + the fonts as assets
+  5. engine                   (shell) setup/'s install logic as libsetupcore.so (android/build_setup_app.py: zig + the NDK sysroot)
+  6. pack                     android/pack_setup_app.py shell / game
 """
 import argparse
 import glob
@@ -65,10 +71,18 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--sdk", required=True)
     ap.add_argument("--work", required=True)
-    ap.add_argument("--version", required=True)
+    ap.add_argument("--parts", default="shell,game")
+    ap.add_argument("--version", help="the game part's version (the release's game version)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
-    ap.add_argument("-o", "--output")
+    ap.add_argument("--out", help="where the parts go (default: --work)")
     a = ap.parse_args()
+    parts = set(p for p in a.parts.split(",") if p)
+    if parts - {"shell", "game"} or not parts:
+        sys.exit("build_android_app: --parts takes shell and/or game")
+    if "game" in parts and not a.version:
+        sys.exit("build_android_app: the game part needs --version")
+    out = os.path.abspath(a.out or a.work)
+    os.makedirs(out, exist_ok=True)
     work = os.path.abspath(a.work)
     sdk = os.path.abspath(a.sdk)
     os.makedirs(work, exist_ok=True)
@@ -106,6 +120,13 @@ def main():
             f.write(t.extractfile(ent["member"]).read())
     zenv = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=os.path.join(work, "zig-cache"))
 
+    if "game" in parts:
+        build_game(a, work, sdk, ndk, cache, zig, zig_a64, zenv, out)
+    if "shell" in parts:
+        build_shell(a, work, sdk, ndk, cache, zig, zig_a64, py_tree, musl, zenv, tv, av, j, out)
+
+
+def build_game(a, work, sdk, ndk, cache, zig, zig_a64, zenv, out):
     # ---- 1. the Android part (needs the host recompiler's header stub)
     rec_host = os.path.join(REPO, "target", "release", "psprecomp")
     run(["cargo", "build", "--release", "-p", "psp-cli"], cwd=REPO)
@@ -121,15 +142,26 @@ def main():
         run([sys.executable, "-I", os.path.join(HERE, "build_android_sdk.py"), "--sdk", sdk, "--cache", cache, "--cmake", shutil.which("cmake"),
              "--ninja", shutil.which("ninja"), "--stub", os.path.join(stub, "out"), "--work", os.path.join(work, "android-work"), "--out", part])
 
-    # ---- 2. the recompiler for the phone: static aarch64 musl, linked with zig (it adds crt + libc itself, so Rust's own are switched off)
-    wrap = os.path.join(work, "zigcc-aarch64.sh")
+    # ---- 2. the recompiler for the phone: aarch64 musl, linked dynamically with zig (it adds crt + libc itself, so Rust's own are switched
+    # off). Dynamic because it is not in the APK: the app starts it as `libmusl.so <game part>/android/bin/psprecomp ...` (a file in the
+    # app's data folder can be mapped but not executed), and musl's loader runs only dynamically linked programs.
+    wrap = os.path.join(work, "zigcc-aarch64-dyn.sh")
     with open(wrap, "w") as f:
-        f.write('#!/bin/sh\nfor a in "$@"; do case "$a" in -Wl,--fix-cortex-a53-843419) ;; *) set -- "$@" "$a";; esac; shift; done\n'
-                'exec "%s" cc -target aarch64-linux-musl "$@"\n' % zig)
+        f.write('#!/bin/sh\nfor a in "$@"; do case "$a" in -Wl,--fix-cortex-a53-843419|-static|-static-pie) ;; *) set -- "$@" "$a";; esac; shift; done\n'
+                'exec "%s" cc -target aarch64-linux-musl -dynamic "$@"\n' % zig)
     os.chmod(wrap, 0o755)
-    renv = dict(zenv, CC_aarch64_unknown_linux_musl=wrap, CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=wrap, RUSTFLAGS="-C link-self-contained=no")
+    tdir = os.path.join(work, "target-dyn")   # not target/: a static build of the same target must not be mixed with this one
+    renv = dict(zenv, CC_aarch64_unknown_linux_musl=wrap, CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=wrap, CARGO_TARGET_DIR=tdir,
+                RUSTFLAGS="-C link-self-contained=no -C target-feature=-crt-static")
     run(["cargo", "build", "--release", "-p", "psp-cli", "--target", "aarch64-unknown-linux-musl"], env=renv, cwd=REPO)
-    recompiler = os.path.join(REPO, "target", "aarch64-unknown-linux-musl", "release", "psprecomp")
+    recompiler = os.path.join(tdir, "aarch64-unknown-linux-musl", "release", "psprecomp")
+    game_zip = os.path.join(out, "DissidiaRecomp-game-%s-android-aarch64.zip" % a.version)
+    run([sys.executable, "-I", os.path.join(REPO, "android", "pack_setup_app.py"), "game", "--android-part", part, "--ndk", ndk,
+         "--zig-tree", zig_a64, "--psprecomp", recompiler, "--version", a.version, "-o", game_zip])
+
+
+def build_shell(a, work, sdk, ndk, cache, zig, zig_a64, py_tree, musl, zenv, tv, av, j, out):
+    version = json.load(open(os.path.join(REPO, "release", "components.json")))["installer"]["version"]
 
     # ---- 3. pspdecrypt: libcrypto (SHA-256, DES) and zlib, static, with zig for aarch64-linux-musl
     pdw = os.path.join(work, "pspdecrypt-build")
@@ -183,21 +215,16 @@ def main():
     run([sys.executable, "-I", os.path.join(REPO, "android", "make_skeleton.py"), "--sdk", sdk, "--no-sdl",
          "--package", "org.psprecomp.setup", "--label", "Dissidia Recomp Setup", "--manifest", os.path.join(REPO, "android", "setup", "AndroidManifest.xml"),
          "--extra-java", os.path.join(REPO, "android", "setup", "java"), "--icon-res", os.path.join(REPO, "android", "icon", "setup_res"),
-         "--extra-res", os.path.join(REPO, "android", "setup", "res"), "--assets", assets, "--api", str(av["api"]), "--version", a.version, "-o", skeleton])
+         "--extra-res", os.path.join(REPO, "android", "setup", "res"), "--assets", assets, "--api", str(av["api"]), "--version", version, "-o", skeleton])
 
     # ---- 5. the install engine
     engine = os.path.join(work, "setup_libsetupcore.so")
     run([sys.executable, "-I", os.path.join(REPO, "android", "build_setup_app.py"), "--zig", zig, "--ndk", ndk, "--out", engine, "--jobs", j], env=zenv)
 
     # ---- 6. the APK
-    out = a.output or os.path.join(work, "DissidiaRecomp-Setup-%s-android.apk" % a.version)
-    run([sys.executable, "-I", os.path.join(REPO, "android", "pack_setup_app.py"), "--android-part", part, "--ndk", ndk, "--zig-tree", zig_a64,
-         "--python-tree", py_tree, "--musl", musl, "--psprecomp", recompiler, "--pspdecrypt", pspdecrypt, "--skeleton", skeleton, "--engine", engine,
-         "-o", out])
-    import hashlib
-    h = hashlib.sha256(open(out, "rb").read()).hexdigest()
-    open(out + ".sha256", "w").write("%s  %s\n" % (h, os.path.basename(out)))
-    print("built %s (%.0f MB) sha256 %s" % (out, os.path.getsize(out) / 1e6, h))
+    apk = os.path.join(out, "DissidiaRecomp-Setup-%s-android.apk" % version)
+    run([sys.executable, "-I", os.path.join(REPO, "android", "pack_setup_app.py"), "shell", "--zig-tree", zig_a64, "--python-tree", py_tree,
+         "--musl", musl, "--pspdecrypt", pspdecrypt, "--skeleton", skeleton, "--engine", engine, "-o", apk])
 
 
 if __name__ == "__main__":

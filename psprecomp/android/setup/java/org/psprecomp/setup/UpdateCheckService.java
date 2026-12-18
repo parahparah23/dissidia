@@ -30,10 +30,10 @@ import org.json.JSONObject;
 /**
  * Once a day, in the background (JobScheduler: only on a network, survives reboots), looks at the latest release's manifest and posts a
  * notification when
- *   - a newer setup app is available, or
- *   - the game built on this device is out of date (the installed setup app builds it differently: "Update the game" on its start page).
+ *   - a newer setup app (the installer part's APK) or newer build tools (the game part) are available, or
+ *   - the game built on this device is out of date (the game part in use builds it differently: "Update the game" on its start page).
  * The check is only a hint: nothing is downloaded or installed here. Tapping the notification opens the app, whose own check verifies the
- * manifest's signature (update.py android-check) before it offers anything. Off when check_updates=0 in install.ini (Options > Check for updates).
+ * manifest's signature (updater/update_check.py) before it offers anything. Off when check_updates=0 in install.ini (Options > Check for updates).
  */
 public class UpdateCheckService extends JobService {
     private static final int JOB_ID = 4711;
@@ -99,21 +99,25 @@ public class UpdateCheckService extends JobService {
         return "";
     }
 
-    /** The build fingerprint of the setup app's unpacked payload (files/release-<hash>/android/build_fingerprint.txt): what the game would be built with now. */
+    /** The game part in use (files/game_part.txt names its folder; setup/android_engine.cpp installPart), or null. */
+    private static File gamePart(File files) {
+        String n = readLine(new File(files, "game_part.txt"));
+        return n.isEmpty() || n.contains("/") ? null : new File(files, n);
+    }
+
+    /** Its build fingerprint (android/build_fingerprint.txt): what the game would be built with now. */
     private static String installedFingerprint(File files) {
-        File[] dirs = files.listFiles();
-        String best = "";
-        long newest = -1;
-        if (dirs != null)
-            for (File d : dirs) {
-                if (!d.getName().startsWith("release-")) continue;
-                File fp = new File(d, "android/build_fingerprint.txt");
-                if (fp.isFile() && fp.lastModified() > newest) {
-                    newest = fp.lastModified();
-                    best = readLine(fp);
-                }
-            }
-        return best;
+        File d = gamePart(files);
+        return d == null ? "" : readLine(new File(d, "android/build_fingerprint.txt"));
+    }
+
+    private static String installedGameVersion(File files) {
+        File d = gamePart(files);
+        try {
+            return d == null ? "" : new JSONObject(new String(java.nio.file.Files.readAllBytes(new File(d, "component.json").toPath()), "UTF-8")).optString("version");
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private static int cmpVersion(String a, String b) {   // like update.py version_key: numeric parts compare as numbers
@@ -128,27 +132,13 @@ public class UpdateCheckService extends JobService {
         return 0;
     }
 
-    /** The fingerprint the setup app would build with now, read from its APK payload (correct right after an app update, before the payload is unpacked). */
-    static String apkFingerprint(Context ctx) {
-        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(new File(ctx.getApplicationInfo().nativeLibraryDir, "libpayload.so"))) {
-            java.util.zip.ZipEntry e = z.getEntry("android/build_fingerprint.txt");
-            if (e == null) return "";
-            BufferedReader r = new BufferedReader(new InputStreamReader(z.getInputStream(e), "UTF-8"));
-            String l = r.readLine();
-            return l == null ? "" : l.trim();
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    /** No network: the setup app is newer than the built game (it was updated, the game was not). */
+    /** No network: the game part in use is newer than the built game (it was updated, the game was not rebuilt). */
     static void checkGame(Context ctx) {
         File files = ctx.getFilesDir();
         File ini = new File(files, "install.ini");
         if ("0".equals(iniValue(ini, "check_updates"))) return;
         String built = iniValue(ini, "built_fp");
-        String now = apkFingerprint(ctx);
-        if (now.isEmpty()) now = installedFingerprint(files);
+        String now = installedFingerprint(files);
         if (built.isEmpty() || now.isEmpty() || now.equals(built)) return;
         String key = "game:" + now;
         SharedPreferences sp = ctx.getSharedPreferences("updates", Context.MODE_PRIVATE);
@@ -180,22 +170,27 @@ public class UpdateCheckService extends JobService {
         } finally {
             if (c instanceof HttpURLConnection) ((HttpURLConnection) c).disconnect();
         }
-        JSONObject m = new JSONObject(body);
-        JSONObject p = m.getJSONObject("platforms").optJSONObject("android-aarch64");
-        if (p == null) return;
-        String latest = m.getString("version");
+        JSONObject comps = new JSONObject(body).optJSONObject("components");
+        if (comps == null) return;
+        JSONObject inst = comps.optJSONObject("installer"), game = comps.optJSONObject("game");
+        JSONObject ip = inst == null || inst.optJSONObject("platforms") == null ? null : inst.optJSONObject("platforms").optJSONObject("android-aarch64");
+        JSONObject gp = game == null || game.optJSONObject("platforms") == null ? null : game.optJSONObject("platforms").optJSONObject("android-aarch64");
         String have = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+        String haveGame = installedGameVersion(files);
         String built = iniValue(ini, "built_fp");   // empty: no game built yet
-        String newFp = p.optString("build_fingerprint", "");
+        String newFp = gp == null ? "" : gp.optString("build_fingerprint", "");
 
         String key = null, title = null, text = null;
-        if (cmpVersion(latest, have) > 0) {
-            key = "app:" + latest;
-            title = "Update available: v" + latest;
-            text = "Tap to update" + (!built.isEmpty() && !newFp.isEmpty() && !newFp.equals(built) ? ", then update the game" : "");
+        if (ip != null && cmpVersion(inst.optString("version"), have) > 0) {
+            key = "app:" + inst.optString("version");
+            title = "Setup app update: v" + inst.optString("version");
+            text = "Tap to update";
+        } else if (gp != null && !haveGame.isEmpty() && cmpVersion(game.optString("version"), haveGame) > 0) {
+            key = "part:" + game.optString("version");
+            title = "Update available: v" + game.optString("version");
+            text = "Tap to download" + (!built.isEmpty() && !newFp.isEmpty() && !newFp.equals(built) ? ", then update the game (no disc needed)" : "");
         } else {
-            String now = apkFingerprint(ctx);
-            if (now.isEmpty()) now = installedFingerprint(files);
+            String now = installedFingerprint(files);
             if (!built.isEmpty() && !now.isEmpty() && !now.equals(built)) {
                 key = "game:" + now;
                 title = "Game update available";

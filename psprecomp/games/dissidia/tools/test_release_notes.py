@@ -36,6 +36,13 @@ class T(unittest.TestCase):
         self.assertEqual(rn.build(rels, "0.1.9", "0.1.10"), "")   # numeric, not string, comparison
         self.assertEqual(rn.build({"message": "rate limited"}, "0.1.1", "0.1.2"), "")
 
+    def test_installer_part(self):
+        apk = lambda v: {"assets": [{"name": "DissidiaRecomp-Setup-%s-android.apk" % v}, {"name": "DissidiaRecomp-Setup-android.apk"}]}
+        rels = [rel("v0.3.0", "- game and app 1.0.0", **apk("1.0.0")), rel("v0.3.1", "- game only", assets=[{"name": "DissidiaRecomp-Setup-android.apk"}]),
+                rel("installer-v1.0.1", "- app fix", **apk("1.0.1")), rel("v0.4.0", "- game and app 1.0.2", **apk("1.0.2"))]
+        self.assertEqual(rn.build(rels, "1.0.0", "1.0.2", part="installer"), "# Setup app 1.0.2\n• game and app 1.0.2\n\n# Setup app 1.0.1\n• app fix")
+        self.assertEqual(rn.build(rels, "0.3.0", "0.4.0"), "# v0.4.0\n• game and app 1.0.2\n\n# v0.3.1\n• game only")   # installer-v tags: not game releases
+
     def test_caps(self):
         rels = [rel("v0.2.%d" % i, "- n%d" % i) for i in range(1, 9)]
         out = rn.build(rels, "0.2.0", "0.2.8")

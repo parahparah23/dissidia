@@ -33,7 +33,9 @@ def main():
         grafted = analysis + '.grafted.json'
         json.dump(a, open(grafted, 'w')); analysis = grafted
     env = dict(os.environ, PSPRECOMP_CROSS_MID='1')
-    cmd = [PSPRECOMP, 'recompile', analysis, '-o', out] + (['--config', config] if config else [])
+    # Android: the recompiler is a file of the setup app's game part, started through musl's loader (setup/install.cpp android_env)
+    loader = [os.environ['PSPRECOMP_EXE_LOADER']] if os.environ.get('PSPRECOMP_EXE_LOADER') else []
+    cmd = loader + [PSPRECOMP, 'recompile', analysis, '-o', out] + (['--config', config] if config else [])
     subprocess.run(cmd, check=True, env=env,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

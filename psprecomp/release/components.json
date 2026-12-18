@@ -1,5 +1,5 @@
 {
- "_doc": "The two parts of a release (docs/installer.md \"Separate installer and game releases\"). installer.version: raise it in every change that touches installer.sources (the pull request check, release/check_parts.py, enforces this; the next release, game or installer-v<version> tag, then builds the new installer). installer.layout_api: what the wizard understands of a release folder (setup/install.h Layout, update.py's output); raise it when a game part could need the new wizard. game.min_layout_api: the lowest installer layout_api the game part works with; raise it in the same change as a game part that needs a newer wizard. installer.sources: what the wizard program is built from (setup/CMakeLists.txt): add a file here when the wizard starts compiling or including it.",
+ "_doc": "The two parts of a release (docs/installer.md \"Separate installer and game releases\"). installer.version: raise it in every change that touches installer.sources (the pull request check, release/check_parts.py, enforces this; the next release, game or installer-v<version> tag, then builds the new installer). installer.layout_api: what the wizard understands of a release folder (setup/install.h Layout, update.py's output); raise it when a game part could need the new wizard. game.min_layout_api: the lowest installer layout_api the game part works with; raise it in the same change as a game part that needs a newer wizard. installer.sources: what the wizard program is built from (setup/CMakeLists.txt) and what the Android setup app (the installer part's android-aarch64 platform, an APK: Java pages, the install engine, the programs it runs, the update checker) is built from (release/build_android_app.py shell): add a file here when either starts using it.",
  "installer": {
   "version": "1.0.0",
   "layout_api": 1,
@@ -10,9 +10,12 @@
    "runtime/src/hle/psp_savebackup.*", "runtime/src/hle/psp_savedata_crypto.*", "runtime/src/hle/psp_http.*",
    "runtime/src/psp_report.cpp", "runtime/include/psp_report.h", "runtime/include/psp_platform.h",
    "runtime/src/psp_astc.cpp", "runtime/include/psp_astc*.h", "runtime/third_party/astcenc/*",
-   "runtime/assets/ca/*", "runtime/assets/fonts/*", "runtime/assets/embed_*.cmake", "runtime/cmake/psp_mbedtls.cmake"
+   "runtime/assets/ca/*", "runtime/assets/fonts/*", "runtime/assets/embed_*.cmake", "runtime/cmake/psp_mbedtls.cmake",
+   "android/setup/*", "android/icon/setup_res/*", "android/build_setup_app.py", "android/make_skeleton.py", "android/apk_pack.py",
+   "android/pack_setup_app.py", "android/debug_key.json", "android/versions.json", "toolchain/versions.json", "release/build_android_app.py",
+   "games/dissidia/tools/ed25519.py", "games/dissidia/update_key.pub"
   ],
-  "not_sources": ["setup/tests/*", "setup/android_engine.cpp"]
+  "not_sources": ["setup/tests/*"]
  },
  "game": {"min_layout_api": 1}
 }
