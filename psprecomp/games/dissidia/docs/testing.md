@@ -20,6 +20,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Retail-mode VFPU arithmetic x86-64 vs aarch64 (RP6) | `tests/vfpu_retail/run.sh [iters]` (host + SSE model check); `ARM=1 ADB_SERIAL=<rp6> tests/vfpu_retail/run.sh 100000` also builds with the NDK, runs on the RP6 in /data/local/tmp (claims file first) and diffs the per-op hashes | ~3 min |
 | Spectator publisher (what an online match sends to the spectator site) | `tools/spectate_sink.py` (validating local server) + `mp_fast.py ... --env 'PSPRECOMP_SPECTATE_SERVER=127.0.0.1:PORT'`, see spectator.md | one fast online start |
 | Controllers: identities (Ally, Xbox, Steam virtual + real), remapping, Steam Input duplicates | `tools/controller_test.py ident\|flow\|steam\|remap\|remapkeys` with uinput fake pads (`tools/fake_pad.py`); see controllers.md | ~15-60 s per scenario |
+| Close-up renders of a fighter's face / hair / body parts in game (model ports, NT models, mods; before / after pictures) | `tools/part_shots.py --work W --out D --char <id> [--mods M] [--views face,face_3q,...] --full --png` (plain 1v1, CPU AI off, `home`, then the debug camera aimed in world space: `DCAM LOOK` + zoom, same views every run; `calib` view to set `--height` / `--root` for another fighter; view heights and distances scale with `--height`, so pass each fighter's own (Garland ~2.3, Onion Knight ~1.1: 1.09 x the retail rig's head-to-feet span) or the upper view lands inside a big one) | ~25 s |
 | Menus / lobby / setup screens themselves | the replay walks in `tests/replays/*_walk.txt`, `battle_test.py --menu-walk` | ~100 s |
 | A fighter runs in fast forward / slow motion outside a chase (who set its actor clock), or what a move / summon does to the clocks | `tools/clock_trace.py MODE --work W --out O [--runs N<=4] [--seconds S] [--fps F] [--env K=V]` (13 Dec): CPU battles in parallel with every retail clock writer traced (`PSPRECOMP_TAGTEAM_CLKLOG=1`), then a report per run: chases / reversals / ends, channel writes by (channel, caller, value), channels left off 1.0, `[CLKWATCH]` reports; `--report LOG...` reads existing logs (also a user's: `[CLKWATCH]` is always on). Clock model in rollback-qa.md "F20" | ~7 s + S |
 | A menu press that must be held (a slow Cross, a long hold) | `tools/menu_shots.py start OUT --nav down,cross@700,...` (`key@MS` = held MS ms, a screenshot after each key; 13 Dec) | menu walk |
@@ -202,6 +203,19 @@ Needs: Xvfb, python3 + Pillow, a save in `<work>/ms0` (Quick Battle unlocked) an
     battle_test.py actions --work W --actions 2423,2424 --rates 30,120 [--hold SQUARE --stick 128,255 --hold-ms 1500]
     battle_test.py actions --work W --all                               # every action the fighter has
 
+## Intermittent checks (a FAIL here: rerun it alone before blaming the change)
+
+Tag-team baseline checks that have failed once and passed on a rerun of the same build (`tagteam_test.py --only NAME --jobs 1`). Rerun a FAIL from this list on its own, ideally with the host otherwise idle (4 copy pairs at once is the limit; see "Host load" below). Only a FAIL that repeats counts against the change. Add a row when you find another one.
+
+| Check | How it fails | Seen | Notes |
+| --- | --- | --- | --- |
+| `mp_div_team2_internet` | NETSYNC desync, first field `fighter1.block300` (frame 442, 69 of 602 frames) | 15 Dec merge regression, 1 of 2 | Also timed out at "Party Select up" under load (4 Dec, tag-team.md). block300 = ground step / floor query area (rollback-qa.md, `mp_rb_floorq_miss`) |
+| `mp_ffa_out_predicts` | `copy A: NETSYNC mismatched 2` | 15 Dec v0.1.38 tree, 1 of 3 | Passed in the full baseline on 14 and 15 Dec; the rerun took 554 s (slow host) |
+| `mp_rb_finish_ph4` | `mp_diverge rc 1 (results agree, NETSYNC clean)` + `copy A: NETSYNC desyncs 3` | 15 Dec merge regression (2 checks + 2 other pairs running), 1 of 2 | Passed alone on the v0.1.38 tree |
+| `mp_rb_loadresim_tt` | `copy A: a loading-loop re-simulation ran with the playing filter (none)` (no loading-loop re-simulation happened at all) | 15 Dec merge regression, 1 of 2 | Passed alone on the v0.1.38 tree. Timing-dependent: it needs a rollback during a loading loop |
+
+Not intermittent (they fail every run; open rollback items, rollback-qa.md "Known failures" / HANDOFF): `mp_rb_ts_lead` (`A is even again within 400 frames (at None)`), `mp_rb_intro_replay` (`the intro window was delivered strictly`). Both failed on 14 and 15 Dec before and after the v0.1.38 merges.
+
 ## Rendering on the GPU without an X server (`BT_GPU=1`)
 
 Xvfb has no GPU driver: every run on its virtual display renders with Mesa's llvmpipe (software GL, `[RT] GL renderer: llvmpipe` in
@@ -371,6 +385,8 @@ Revolver Drive is a ground HP attack (hold the HP attack button, Triangle by def
 - Gains from attacks still work at 120 with the fix (checked: gauge 2000 -> 2930 over the attack script).
 
 ## On an Android device (`tools/android_battle.py`)
+
+Player outfit and screen-size checks (9 Dec): `--char` only picks the fighter under test; for the player's own character use the fast start, `--env PSPRECOMP_TEST_FAST_BOOT=1 --env PSPRECOMP_TEST_FB_CPU=<foe charId>` (player = `--char`), and `--env PSPRECOMP_TEST_FB_LOOK=<charId>:<look>` (else the device save's outfit is used: a DLC look shows the retail DLC model, not a mod's). The shots are the 480x272 game picture; for model detail grab the phone's real screen (`adb exec-out screencap -p`) once the tool prints "in battle". `PSPRECOMP_HIRAM_START=<hex guest address>` starts high RAM (region 3) there, to test data placed high up.
 
 Same fast start (menu-free; `--direct` = the recorded walk, `--menu-walk` = the old menu walk, `--cpu` the foe), run on a phone over adb (the runtime's debug socket through `adb forward`, the game's `last_run.log`, screenshots pulled back):
 

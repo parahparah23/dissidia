@@ -7,6 +7,7 @@
 // group member (chunks with a CRC, resent until each acknowledges it), and at retail's mode-5 start (FUN_08AB74FC) each machine compares the blocks
 // it received with what retail's transfer put in its table ([OWNREC] lines). Same bytes = our channel can replace the PTP record exchange.
 #include "psp_runtime.h"
+#include "psp_memory.h"
 #include "recomp.h"
 #include "gw.h"
 #include "hle/psp_hle.h"

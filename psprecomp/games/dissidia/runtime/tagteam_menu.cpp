@@ -11,6 +11,7 @@
 //   ovl_menu FUN_08AA8F9C(screen): the setup screen's per-frame update (runs only while it is up, not under Player Select).
 //   screen + 0x7CC4: the cursor's column (0 = the left column), screen + 0x5A4: its row there (0 = the player's own).
 #include "psp_runtime.h"
+#include "psp_memory.h"
 #include "recomp.h"
 #include "gw.h"
 #include "hle/psp_hle.h"
@@ -242,7 +243,7 @@ void fmt_dlg_hook(uint8_t* rdram, recomp_context* ctx) {
     std::fprintf(stderr, "[TTFMT] battle format dialog answered with Tournament (list %08X, owner %08X)\n", obj, owner);
 }
 
-bool okp(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
+bool okp(uint32_t a) { return a >= 0x08800000u && a < 0x0C000000u; }   // main RAM with the host heap blocks (12 Dec: a bigger volatile-memory heap put the Quick Battle app's state object at 0x0B2CE940)
 
 bool g_swallow_close = false; int64_t g_swallow_t = 0;   // the press that closes the online lobby is swallowed until released
 bool dupteam_off() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_DUPTEAM_OFF") != nullptr; return v; }   // 7 Dec: one team never has the same character twice (retail Group Battle blocks it too)
