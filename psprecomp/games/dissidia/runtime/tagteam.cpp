@@ -3783,7 +3783,8 @@ void init_reserve() {
 }
 
 uint32_t g_fe_ctr = 0, g_hud_fe = 0;   // game frames (frame end, every state) and the last one the panels were refreshed in
-uint32_t g_frame_ctr = 0, g_hud_last = 0; bool g_hud_up = false;   // the overlay is cleared when the battle stops ticking the HUD (match over, left, results screen)
+uint32_t g_frame_ctr = 0, g_hud_last = 0; bool g_hud_up = false;
+std::chrono::steady_clock::time_point g_hud_wall;   // when the panels were last refreshed (display only)   // the overlay is cleared when the battle stops ticking the HUD (match over, left, results screen)
 bool exb_running();   // below
 // Settings > Debug > Overhead HP Bars (PSPRECOMP_TAGTEAM_OVERHEAD=1: on from the start): an HP bar over each enemy of the fighter this machine
 // controls; the lock target's is brighter and shows its bravery. View only (no battle state).
@@ -3901,7 +3902,7 @@ void hud_update() {
     if (!inited) { inited = true; init_reserve(); if (g_log) { std::fprintf(stderr, "[TAGTEAM] labels:"); for (int i = 0; i <= 36; i++) { const uint32_t p = rd(0x089D6CA8u + 4u * static_cast<uint32_t>(i)); char b[9] = {}; if (ok(p, 8)) for (int k = 0; k < 8; k++) b[k] = static_cast<char>(g_ram[(p + k) & 0x07FFFFFFu]); std::fprintf(stderr, " %d=%s", i, b); } std::fprintf(stderr, "\n"); } }
     update_party_reserve();
     if (!g_hud_on) return;
-    g_hud_last = g_frame_ctr; g_hud_fe = g_fe_ctr; g_hud_up = true;
+    g_hud_last = g_frame_ctr; g_hud_fe = g_fe_ctr; g_hud_up = true; g_hud_wall = std::chrono::steady_clock::now();
     if (g_bs) { static uint32_t lg = ~0u; if (lg != g_battle_gen) { lg = g_battle_gen; std::fprintf(stderr, "[TAGHUD] t=%.1fs the tag team HUD runs (%d extra(s))\n", dissidia_battle_age() / 60.0f, g_nextra); } }
     tagteam_hud_set_intro(!intro_done()); overhead_update(); lockind_update(g_overhead != 0 && g_bs != 0);
     std::vector<TagHudFighter> fs;
@@ -17350,7 +17351,11 @@ void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
         if (ok(mg, 0x40)) { char b[200]; int n = 0; for (int ch = 0; ch < 10; ch++) { const float v = rdf(mg + 4u + 4u * ch); n += std::snprintf(b + n, sizeof b - n, " %.2f", static_cast<double>(v)); } const std::string cur = b;
             if (cur != last) { last = cur; std::fprintf(stderr, "[SLOWCH] t=%.2fs bs72 %u channels:%s\n", dissidia_battle_age() / 60.0f, g_bs ? rd(g_bs + 72u) : 99u, b); } }
     }
-    if (g_hud_up && g_fe_ctr - g_hud_fe > 4) { g_hud_up = false; tagteam_hud_set_banner(""); tagteam_hud_draw({}, {}); tagteam_hud_overhead({}, 0, false); tagteam_hud_lockind({}); }
+    // 18 Dec (user: "hud still flashing on desktop", 180 fps): the HUD is refreshed on battle ticks (30 Hz), and 4 frame ends at 180 fps are shorter than one tick,
+    // so the panels went off and on between ticks. They go only when 150 ms passed too, 1 s while the battle is still up (a tag-in's slow motion ticks every ~230 ms).
+    // PSPRECOMP_TAGTEAM_HUDHOLD_OLD=1: 4 frame ends (old).
+    static const bool hudhold_old = std::getenv("PSPRECOMP_TAGTEAM_HUDHOLD_OLD") != nullptr;
+    if (g_hud_up && g_fe_ctr - g_hud_fe > 4 && (hudhold_old || std::chrono::steady_clock::now() - g_hud_wall > std::chrono::milliseconds(g_bs ? 1000 : 150))) { g_hud_up = false; tagteam_hud_set_banner(""); tagteam_hud_draw({}, {}); tagteam_hud_overhead({}, 0, false); tagteam_hud_lockind({}); }
 }
 
 namespace { void plan_late(uint8_t* rdram, recomp_context* ctx) {
