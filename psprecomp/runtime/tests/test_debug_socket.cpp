@@ -33,6 +33,12 @@ void psp_dump_func_counts(const char*) {}
 void psp_mem_watch_set(uint32_t) {}
 void ge_draw_set_fast(bool) {}
 void ge_draw_set_fb_prefilter(bool) {}
+// debug camera (psp_debug_cam.cpp needs SDL): the DCAM commands only
+void psp_debug_cam_set(bool) {}
+void psp_debug_cam_toggle() {}
+void psp_debug_cam_toggle_freeze() {}
+void psp_debug_cam_pose(double, double, double, double, double) {}
+void psp_debug_cam_look(const double*, const double*, double) {}
 void ge_draw_set_stencil_mode(int) {}
 void ge_draw_dump_targets(const char*) {}
 void ge_draw_record_frames(int, const char*) {}
