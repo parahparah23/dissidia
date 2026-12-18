@@ -490,7 +490,10 @@ bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
     }
     std::memcpy(p.lobby, d + 40, 8);
     p.cpuedit = (d[22] & 4u) != 0;   // (16 Dec: the icon form of byte 22 is 0xC0 | 2 bits, so bit 2 is free; an older build never sets it)
-    if ((d[18] & 0x80u) && __builtin_popcount(p.own_mask) <= 2 && !std::getenv("PSPRECOMP_TAGTEAM_FFAROSTER_OLD")) { p.rid = d[18] & 0x0Fu; p.team = ((d[18] >> 4) & 7u) ? static_cast<uint8_t>(((d[18] >> 4) & 7u) - 1u) : 0xFF; p.pick_main = d[19] <= 0x3F ? d[19] : 0; p.pick_tag = d[20] <= 0x3F ? d[20] : 0; p.icon = (d[22] & 0xC0u) == 0xC0u ? static_cast<uint16_t>(((d[22] & 3u) << 8) | d[23]) : 0; p.cpu_seed = d[21]; if (p.cpu_mask == 0 && !std::getenv("PSPRECOMP_TAGTEAM_FIGHTERS_OLD")) fighters_unpack(d, p.xp, p.xj); }   // (FFAROSTER: only online FFA writes them, where a human has at most 2 own rows, so CPU-settings slots 1-2 are free; no ffaroster_on() here: the lobby lookup parses the beacons, it recursed)
+    // 17 Dec (picks 3-5 rows, XREC): a human with 3+ own rows (main, tag-in, 3rd ..) and no CPU row has only default row settings in bytes 16+ (0x50, bit 7 clear), so byte 18's
+    // FFAROSTER mark is his: before, more than 2 own rows dropped his room id / team / picks and retail skipped the battle (straight to a result screen).
+    static const bool xrec_old_p = std::getenv("PSPRECOMP_TAGTEAM_XREC_OLD") != nullptr;
+    if ((d[18] & 0x80u) && (__builtin_popcount(p.own_mask) <= 2 || (!xrec_old_p && p.cpu_mask == 0)) && !std::getenv("PSPRECOMP_TAGTEAM_FFAROSTER_OLD")) { p.rid = d[18] & 0x0Fu; p.team = ((d[18] >> 4) & 7u) ? static_cast<uint8_t>(((d[18] >> 4) & 7u) - 1u) : 0xFF; p.pick_main = d[19] <= 0x3F ? d[19] : 0; p.pick_tag = d[20] <= 0x3F ? d[20] : 0; p.icon = (d[22] & 0xC0u) == 0xC0u ? static_cast<uint16_t>(((d[22] & 3u) << 8) | d[23]) : 0; p.cpu_seed = d[21]; if (p.cpu_mask == 0 && !std::getenv("PSPRECOMP_TAGTEAM_FIGHTERS_OLD")) fighters_unpack(d, p.xp, p.xj); }   // (FFAROSTER: only online FFA writes them, where a human has at most 2 own rows, so CPU-settings slots 1-2 are free; no ffaroster_on() here: the lobby lookup parses the beacons, it recursed)
     p.bp_n = std::min<int>(d[24], 5);
     p.cpu_teams2 = p.bp_n == 0 ? static_cast<uint16_t>(d[25] | (d[26] << 8)) : 0;
     p.look2 = p.bp_n >= 5 ? 0 : d[39];   // (byte 39 is the host's 5th CPU-party row's level when it has 5)
@@ -604,7 +607,7 @@ void mp_sync_mode() {
     d[0] = 'T'; d[1] = 'T'; d[2] = kTagNetVersion; d[3] = local ? 1 : 0;
     d[4] = g_me.party >= 0 ? static_cast<uint8_t>(g_me.party) : 0xFF; d[5] = (g_me.host || g_room_host) ? 1 : 0; d[6] = key[2]; d[7] = serial;
     d[8] = static_cast<uint8_t>(g_me.n); std::memcpy(d + 9, g_me.regs, 5); d[14] = g_me.cpu_mask; d[15] = g_me.own_mask;
-    for (int r = 0; r < 5; r++) { const int k = cfg_slot(g_me.own_mask, r); if (k < 0 || k > 3) continue; d[16 + 2 * k] = static_cast<uint8_t>((g_me.cfg[r][0] << 4) | g_me.cfg[r][2]); d[17 + 2 * k] = g_me.cfg[r][1]; }
+    for (int r = 0; r < 5; r++) { const int k = cfg_slot(g_me.own_mask, r); if (k < 0 || k > 3) continue; if (k >= 1 && g_me.cpu_mask == 0 && ffaroster_on() && !std::getenv("PSPRECOMP_TAGTEAM_XREC_OLD")) continue;   /* (17 Dec: a human's rows 3+ would overwrite bytes 18-23: room id, picks, icon) */ d[16 + 2 * k] = static_cast<uint8_t>((g_me.cfg[r][0] << 4) | g_me.cfg[r][2]); d[17 + 2 * k] = g_me.cfg[r][1]; }
     if (g_me.host) { d[24] = static_cast<uint8_t>(g_me.bp_n); for (int r = 0; r < g_me.bp_n && r < 5; r++) { d[25 + r] = g_me.bp_regs[r]; d[30 + 2 * r] = static_cast<uint8_t>((g_me.bp_cfg[r][0] << 4) | g_me.bp_cfg[r][2]); d[31 + 2 * r] = g_me.bp_cfg[r][1]; } }
     if (g_me.host || g_room_host) std::memcpy(d + 40, lob, 8);
     if (!(g_me.host && g_me.bp_n > 2)) { d[27] = g_me.job; d[28] = g_me.job_tag; d[29] = g_me.ready; }
@@ -675,6 +678,7 @@ int three_now();   // 3 v 3 (below)
 bool stage6_old() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_STAGE6_OLD") != nullptr; return v; }   // (16 Dec, #232: 6+ humans, ON STAGE every seat = six on the stage; _OLD = four)
 bool duel_now();   // 1 vs 1 Duel (below)
 bool tagduel_now();   // Tag Duel (below)
+bool tag_flow();   // (below: a tag flow runs: extras, the Tag Duel or the online team tag)
 bool tag_live();   // the tag KO flow runs (extras on the stage, or a Tag Duel)
 int cpu_fill_now();   // CPU fill (below)
 bool fill_has(int side, int ch);
@@ -964,6 +968,10 @@ bool pad_driven(uint32_t a);   // below: a slot fighter played from a pad (brain
 // For an extra on a side that already has a fighter that frees the retail fighter's data (its intro camera then reads
 // nothing: eye and target 0). While an extra is being constructed the releases are skipped.
 uint32_t g_rel_obj = 0;   // the side slot object whose releases were skipped in the last extra constructor
+// 17 Dec (user, 1v1: "one of my fighters came in invisible"): the put-back covered 0x200 bytes, but the slot objects are 0x13C-byte blocks of one pool (08C019B0, 08C01AEC,
+// 08C01C28 ...): Squall's constructor made his new graphics node right after the side object, and the put-back zeroed its model / bones (model 0 for the rest of the battle).
+// PSPRECOMP_TAGTEAM_SLOTOBJ200_OLD=1: 0x200 bytes (old).
+uint32_t slotobj_span() { static const uint32_t n = std::getenv("PSPRECOMP_TAGTEAM_SLOTOBJ200_OLD") ? 0x200u : 0x13Cu; return n; }
 void rel1_hook(uint8_t* rdram, recomp_context* ctx) { if (g_in_ctor) { g_rel_obj = static_cast<uint32_t>(ctx->r[4]); if (g_log) std::fprintf(stderr, "[TAGTEAM] release (two handles) of %08X skipped\n", static_cast<uint32_t>(ctx->r[4])); return; } g_orig_rel1(rdram, ctx); }
 void rel2_hook(uint8_t* rdram, recomp_context* ctx) { if (g_in_ctor) { g_rel_obj = static_cast<uint32_t>(ctx->r[4]); if (g_log) std::fprintf(stderr, "[TAGTEAM] release (one handle) of %08X skipped\n", static_cast<uint32_t>(ctx->r[4])); return; } g_orig_rel2(rdram, ctx); }
 
@@ -1963,7 +1971,7 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
     // every chase camera on that side (2100 / 2110 animations) was evaluated against nothing and showed a fixed wide shot of the stage centre.
     if (g_rel_obj && guard) {
         static const bool keep = std::getenv("PSPRECOMP_TAGTEAM_NOSLOTOBJFIX") != nullptr;
-        for (uint32_t o = 0; o < 0x200u; o += 4) { const uint32_t a = g_rel_obj + o; if (a < SB || a >= SB + SN * 4) continue; const uint32_t was = snap[(a - SB) / 4], now = rd(a); if (was == now) continue;
+        for (uint32_t o = 0; o < slotobj_span(); o += 4) { const uint32_t a = g_rel_obj + o; if (a < SB || a >= SB + SN * 4) continue; const uint32_t was = snap[(a - SB) / 4], now = rd(a); if (was == now) continue;
             if (g_log) std::fprintf(stderr, "[SLOTOBJ] side %u object %08X +%03X: %08X -> %08X%s\n", side, g_rel_obj, o, was, now, keep ? "" : " (put back)");
             if (!keep) wr(a, was); }
     }
@@ -3235,8 +3243,16 @@ void ffa_inject_layout() {
             for (const NetPlayer* who : ov) { mem.push_back(who); if (who->pick_main) lay.push_back(Ent{static_cast<uint8_t>(who->local ? myid : who->rid), who->pick_main, static_cast<uint8_t>(who->job & 15), false}); } }
         for (int q = 0; q < static_cast<int>(mem.size()); q++) { const NetPlayer* who = mem[static_cast<size_t>(q)];
             if (who && who->pick_main && who->pick_tag && who->pick_tag != who->pick_main) lay.push_back(Ent{static_cast<uint8_t>(who->local ? myid : who->rid), who->pick_tag, static_cast<uint8_t>(who->job_tag & 15), true}); }
+        // 17 Dec (user, 1v1 RP6 + desktop: desync at the 3rd fighter's tag-in): picks 3-5 (FIGHTERS) had no row, so no owner record in the lobby's party data table and each
+        // machine built that fighter from its OWN save (different max HP / base BRV). They get the rows left after the mains and tag-ins. PSPRECOMP_TAGTEAM_XREC_OLD=1: no row (old).
+        static const bool xrec_old = std::getenv("PSPRECOMP_TAGTEAM_XREC_OLD") != nullptr;
+        if (!xrec_old) for (int x = 0, fpp = fighters_battle_fpp(); x < 3 && x + 3 <= fpp; x++) for (const NetPlayer* who : mem) {   // (only up to FIGHTERS: below it a beacon's pick bytes 3-5 are not picks)
+            if (!who || !who->pick_main) continue; const uint8_t c = who->xp[x];
+            if (!c || c > 0x3F || c == who->pick_main || c == who->pick_tag) continue;
+            lay.push_back(Ent{static_cast<uint8_t>(who->local ? myid : who->rid), c, static_cast<uint8_t>(who->xj[x] & 15), true}); }
         if (lay.size() > 5) lay.resize(5);
         uint32_t sig = 2166136261u; for (const Ent& e : lay) sig = (sig ^ (e.id | e.ch << 8 | e.job << 16 | (e.tag ? 1u << 24 : 0u))) * 16777619u; sig ^= static_cast<uint32_t>(lay.size());
+        std::string xs; for (const NetPlayer* who : mem) if (who) { char b[40]; std::snprintf(b, sizeof b, " member %d %d/%d/%d", who->local ? myid : int(who->rid), who->xp[0], who->xp[1], who->xp[2]); xs += b; sig = (sig ^ (who->xp[0] | who->xp[1] << 8 | who->xp[2] << 16)) * 16777619u; }
         for (int r = 0; r < 5; r++) {
             uint8_t* e = g_ram + (rrow(p, r) & 0x07FFFFFFu);
             if (r < static_cast<int>(lay.size())) {
@@ -3247,7 +3263,7 @@ void ffa_inject_layout() {
         }
         if (p == g_me.party) for (int r = 0; r < 5; r++) wr(GB_REGS + 4u * static_cast<uint32_t>(r), r < static_cast<int>(lay.size()) ? lay[static_cast<size_t>(r)].ch : 0u);
         if (sig != g_ffa_lay_sig[p]) { g_ffa_lay_sig[p] = sig; std::string o; for (size_t r = 0; r < lay.size(); r++) o += " row " + std::to_string(r) + "=member " + std::to_string(lay[r].id) + " char " + std::to_string(lay[r].ch) + (lay[r].tag ? " (tag-in)" : " (main)");
-            std::fprintf(stderr, "[FFAROSTER] party %d (%d member(s)): %zu row(s)%s\n", p, m, lay.size(), o.c_str()); }
+            std::fprintf(stderr, "[FFAROSTER] party %d (%d member(s)): %zu row(s)%s | picks 3-5 seen:%s (FIGHTERS %d)\n", p, m, lay.size(), o.c_str(), xs.c_str(), fighters_battle_fpp()); }
     }
 }
 int party_order(int party, TagEntry* out, int max) {
@@ -3881,6 +3897,7 @@ void hud_update() {
     update_party_reserve();
     if (!g_hud_on) return;
     g_hud_last = g_frame_ctr; g_hud_fe = g_fe_ctr; g_hud_up = true;
+    if (g_bs) { static uint32_t lg = ~0u; if (lg != g_battle_gen) { lg = g_battle_gen; std::fprintf(stderr, "[TAGHUD] t=%.1fs the tag team HUD runs (%d extra(s))\n", dissidia_battle_age() / 60.0f, g_nextra); } }
     tagteam_hud_set_intro(!intro_done()); overhead_update(); lockind_update(g_overhead != 0 && g_bs != 0);
     std::vector<TagHudFighter> fs;
     for (int i = 0; i < g_nextra; i++) {
@@ -4896,7 +4913,7 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     // 20 Nov). They stay as the constructor left them, as for a rebuild. PSPRECOMP_TAGTEAM_XASSIST_UNDOPAIR=1: the old restore (debug only).
     if (std::getenv("PSPRECOMP_TAGTEAM_XASSIST_UNDOPAIR")) { wr(REG_PAIR0, rp0); wr(REG_PAIR1, rp1); }
     std::vector<std::pair<uint32_t, uint32_t>> undo;
-    if (g_rel_obj) for (uint32_t o = 0; o < 0x200u; o += 4) { const uint32_t a = g_rel_obj + o; if (a < SB || a >= SB + SN * 4 || (a >= mem && a < mem + 0x12D0u)) continue; const uint32_t was = snap[(a - SB) / 4]; if (was != rd(a)) wr(a, was); }
+    if (g_rel_obj) for (uint32_t o = 0; o < slotobj_span(); o += 4) { const uint32_t a = g_rel_obj + o; if (a < SB || a >= SB + SN * 4 || (a >= mem && a < mem + 0x12D0u)) continue; const uint32_t was = snap[(a - SB) / 4]; if (was != rd(a)) wr(a, was); }
     // the init record, as FUN_08888354 builds it
     call(0x088CB9E8u, buf); call(0x088CBA10u, buf); call(0x088CBA54u, buf, rch);
     gw_b(g_ram, (buf + 1u) & 0x07FFFFFFu) = g_ram[(REC_BASE + 4192u * side + 1u) & 0x07FFFFFFu];
@@ -5599,6 +5616,14 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (ok(world, 0x40)) for (uint32_t p = rd(world + 20u), n = 0; p && ok(p, 0x12D0) && n < 48; p = rd(p + 0x1114u), n++) flist.push_back(p);
     // The destructor frees the brain and the lock block (and unregisters the latter from the camera): hide both from it.
     objlist_check("before the destructor", A);
+    // 17 Dec (user, 1v1: "Tagging out and in left the player tracker thing"): the fighter's Target Indicator (the cyan crystal that points at the enemy, FUN_08ACF6B4 keeps its
+    // handle at +0x760 and fades it in / out) was never stopped: the destructor dropped the handle and the old crystal stayed where the old body stood. Stopped the
+    // retail way (FUN_08ACF964(block, 0, 0): stop the effect, clear the handle). PSPRECOMP_TAGTEAM_PTRFX_OLD=1: left alone (old).
+    if (static const bool pf_old = std::getenv("PSPRECOMP_TAGTEAM_PTRFX_OLD") != nullptr; !pf_old && rd(A + 0x760u)) {
+        const uint32_t h = rd(A + 0x760u); call(0x08ACF964u, A + 0x760u, 0, 0);
+        if (g_log) std::fprintf(stderr, "[PTRFX] rebuild %08X: the old body's Target Indicator effect %08X stopped\n", A, h);
+    }
+    if (g_log && std::getenv("PSPRECOMP_TAGTEAM_PTRFXSCAN")) { std::string o; for (uint32_t k = 0; k < 0x12D0u; k += 4) { const uint32_t v = rd(A + k); if (v >= 0x09A90000u && v < 0x09AA0000u) { char b[32]; std::snprintf(b, sizeof b, " +%X=%08X", k, v); o += b; } } std::fprintf(stderr, "[PTRFX] scan %08X before the destructor:%s\n", A, o.c_str()); }   // debug: effect handles held by the actor
     if (!fresh_brain) wr(A + ACT_BRAIN, 0);
     wr(A + ACT_LOCKBLK, 0);
     g_in_ctor = true;                                   // resource releases are skipped (the old character's data may be needed again)
@@ -5668,7 +5693,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     // like spawn_fighter: the constructor resets the side's slot object (camera resource handles +0x00 / +0x0C, ids, name) whose releases were skipped;
     // without them that side's chase camera showed the wrong shot after a KO rebuild. The words go back.
     if (g_rel_obj && !std::getenv("PSPRECOMP_TAGTEAM_NOSLOTOBJFIX")) {
-        for (uint32_t o = 0; o < 0x200u; o += 4) { const uint32_t a = g_rel_obj + o; if (a < SB || a >= SB + SN * 4 || (a >= A && a < A + 0x12D0u)) continue; const uint32_t was = snap[(a - SB) / 4], now = rd(a); if (was == now) continue;
+        for (uint32_t o = 0; o < slotobj_span(); o += 4) { const uint32_t a = g_rel_obj + o; if (a < SB || a >= SB + SN * 4 || (a >= A && a < A + 0x12D0u)) continue; const uint32_t was = snap[(a - SB) / 4], now = rd(a); if (was == now) continue;
             if (g_log) std::fprintf(stderr, "[SLOTOBJ] rebuild %08X: side object %08X +%03X: %08X -> %08X (put back)\n", A, g_rel_obj, o, was, now);
             wr(a, was); }
     }
@@ -6274,6 +6299,9 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         else for (int i = 0; i < g_nextra && !tk; i++) if (g_extra[i].started && ok(g_extra[i].actor, 0x12D0) && alive(g_extra[i].actor) && !is_down(g_extra[i].actor)) tk = g_extra[i].actor;
         if (!tk && !oldt && g_extra[0].started) tk = g_extra[0].actor;
         if (tk && owner == tk) hud_update(); }
+    // 17 Dec (user: "1v1 tag team online: the tag team hud is not shown"): with no extra on the stage nobody ticked the HUD (Team 1 vs 1: one fighter a side, the rest
+    // on the bench). The first slot fighter's tick does it then. PSPRECOMP_TAGTEAM_HUDLONE_OLD=1: extras only (old).
+    else if (static const bool hl_old = std::getenv("PSPRECOMP_TAGTEAM_HUDLONE_OLD") != nullptr; !hl_old && g_bs && owner == rd(g_bs + 56u) && tag_flow()) hud_update();
     if (g_bs && pad_driven(owner) && cyc_of(owner).cyc == 1 && !std::getenv("PSPRECOMP_TAGTEAM_NOCURSORFIX")) {
         // While the lock is on the other enemy the retail lock-on cursor stays hidden: the mode handler's word +0x28 (0 -> 1 with the selector, found
         // with a before/after diff, tag-reticle) hides it; with 0 the cursor shows at the locked enemy. (+0x1C of the handler is the selector itself.)

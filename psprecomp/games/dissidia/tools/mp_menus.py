@@ -683,6 +683,7 @@ def ffa_flow(a, cs, S, out):
     def to_battle(rnd):   # DONE / READY / the Battle Lobby / Enter Battle; rnd > 0 (--rematch): every log wait counts only lines after the previous round
         n_lob = f.count(A, r'the Battle Lobby is done'); n_start = {c.side: f.count(c, r'\[TTLOCK\] start') for c in cs}
         def started(c): return (x.in_battle(c) if rnd == 0 else f.count(c, r'\[TTLOCK\] start') > n_start[c.side])
+        if EV and a.extra and rnd == 0: time.sleep(4.0 * m.SCALE)   # (17 Dec: the players screen puts the cursor back on the last pick's field a few seconds after its Player Select closed: a DONE / READY sent before that landed as a new 3RD pick)
         if EV: ev(A, 'done'); time.sleep(1.0)
         else:
             if not goto(A, 101): raise RuntimeError('no DONE row')

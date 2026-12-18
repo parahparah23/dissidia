@@ -2900,6 +2900,9 @@ bool rosterb_old() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_ROSTER
 bool rosterb_on() { return look_new() && !rosterb_old(); }
 // 16 Dec (FIGHTERS, user: "fighter 3 is way too small and shows the wrong icon"): from 3 fighters up the TAG-IN column is a PARTY cell (mini faces, n / cap) and Cross opens the party panel:
 // one full-width slot per fighter. PSPRECOMP_TAGTEAM_PARTYPANEL_OLD=1: the 20 px face chips (and no CPU picks 3.., no team budget).
+// 17 Dec (user: "1v1 tag team: do not allow players to change teams, dont even show the teams button or allow it to be selected"): Team 1 vs 1 puts each player on his own
+// team; the TEAM pill / field 6 / the team verb are gone. PSPRECOMP_TAGTEAM_TEAMLOCK1_OLD=1: shown and selectable (old).
+bool team_locked() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_TEAMLOCK1_OLD") != nullptr; return !o && dissidia_tagteam_lobby_preset() == 1; }
 bool partypanel_on() { return !partypanel_old_menu() && rosterb_on() && dissidia_tagteam_lobby_teamplay() && dissidia_tagteam_lobby_fpp() >= 3; }
 struct PartyPanel { bool open = false; int row = -1, slot = 0; } g_pp;
 bool g_pp_pick = false;   // a Cross from the panel (or a test verb): the pick opens the Player Select, never the job drawer
@@ -3296,7 +3299,7 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
     const bool pm = partypanel_on(); const FfaoBud bud = ffao_bud(rows, n);
     const int xnd = (teamplay && !pm) ? std::max(0, dissidia_tagteam_lobby_fpp() - 2) : 0; const float xcw = 22.f, xw = xnd ? xcw * float(xnd) + 6.f : 0.f;
     const float xa = 20.f, xb = 460.f, xm = 132.f, xr = 400.f, xt = xnd ? xm + (xr - xw - xm) / 2.f : 266.f, xx = xr - xw;
-    const char* heads[3] = {"MAIN  /  JOB", pm ? "PARTY" : "TAG-IN  /  JOB", teamplay ? "TEAM" : "STRENGTH"}; const float hx[3] = {xm, xt, xr};
+    const char* heads[3] = {"MAIN  /  JOB", pm ? "PARTY" : "TAG-IN  /  JOB", teamplay ? (team_locked() ? "" : "TEAM") : "STRENGTH"}; const float hx[3] = {xm, xt, xr};
     for (int i = 0; i < 3; i++) g_layer.text(heads[i], true, 4.6f, hx[i] + 2.f, top - 4.f, LayerColor{90, 94, 150, 1.f});
     if (xnd) g_layer.text(xnd == 1 ? "3RD" : xnd == 2 ? "3RD 4TH" : "3RD 4TH 5TH", true, 4.0f, xx + 1.f, top - 4.f, LayerColor{90, 94, 150, 1.f});
     // team ribbons and the divider line between teams
@@ -3378,7 +3381,7 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
             if (xsel && ch) { const std::string nm = dissidia_tagteam_char_name(static_cast<uint8_t>(ch)) + "  /  " + kFfaoJob[r.xj[q] & 15]; const float w = g_layer.text(nm, true, 4.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(nm, true, 4.2f, std::min(xb - w, (cx0 + cx1) / 2.f - w / 2.f), y + h + 4.f, LayerColor{40, 42, 90, 1.f}); }
         }
         // the right column: the team pill (Teams mode)
-        if (teamplay) {
+        if (teamplay && !team_locked()) {
             const int tm = ffao_row_team(rows, n, p); const bool tsel = cur && ((mine && g_ffao_fld == 6) || (!human && host));
             const LayerColor tc = kTeamCol[std::clamp(tm, 0, 5)];
             if (tsel && mine && g_ffao_fld == 6) point(xr - 6.f, y + h * 0.5f);
@@ -3579,7 +3582,7 @@ void ffao_events(FfaoRow* rows, int n, const std::vector<int>& sel, bool host, i
         if (std::strcmp(a1, "del") == 0 && q == 0) { g_ccf = CeConfirm{true, k, row}; std::fprintf(stderr, "[CPUEDIT] remove CPU row %d? (confirm)\n", k); finish(true, "confirm open"); return; }
         if (std::strcmp(a1, "del") == 0 || std::strcmp(a1, "set") == 0) { const int r = std::strcmp(a1, "del") == 0 ? ce_do(CE_DEL, k, q, 0, -1, rows, n, host) : ce_do(CE_SET, k, q, c, j, rows, n, host); finish(r <= 0, r < 0 ? "asked the host" : ce_why(r)); return; }
         finish(false, "cpu set|del|confirm|cancel|add|pick"); return; }
-    if (verb == "team") { if (!dissidia_tagteam_lobby_teamplay()) { finish(false, "not the Teams mode"); return; } if (dissidia_tagteam_lobby_preset() && (x < 0 || x > 1)) { finish(false, "team 0-1 (two teams)"); return; } if (x < 0 || x > 5) { finish(false, "team 0-5"); return; } dissidia_tagteam_set_my_team(x); finish(true, std::string("team ") + kTeamLetter[x]); return; }
+    if (verb == "team") { if (!dissidia_tagteam_lobby_teamplay()) { finish(false, "not the Teams mode"); return; } if (team_locked()) { finish(false, "Team 1 vs 1: the teams are fixed"); return; } if (dissidia_tagteam_lobby_preset() && (x < 0 || x > 1)) { finish(false, "team 0-1 (two teams)"); return; } if (x < 0 || x > 5) { finish(false, "team 0-5"); return; } dissidia_tagteam_set_my_team(x); finish(true, std::string("team ") + kTeamLetter[x]); return; }
     if (verb == "cpu_team") {
         if (!host) { finish(false, "host only"); return; } const int row = humans + x; if (x < 0 || row >= n || rows[row].kind != 1 || y < 0 || y > 3) { finish(false, "cpu_team <k> <0-3>"); return; }
         for (int s = 0; s < 4 && dissidia_tagteam_cpu_row_team(x) != y; s++) dissidia_tagteam_cpu_row_team_step(x, 1);
@@ -3588,8 +3591,8 @@ void ffao_events(FfaoRow* rows, int n, const std::vector<int>& sel, bool host, i
     if (verb == "strength") { if (!host) { finish(false, "host only"); return; } if (x < 1 || x > 9) { finish(false, "strength 1-9"); return; } L[3] = static_cast<uint8_t>(x); L[0] = 3; dissidia_tagteam_lobby_set(L); finish(true, kStrName[x - 1]); return; }
     if (verb == "add_cpu") { if (!host || !aim(100, 0)) { finish(false, host ? "the players screen is full" : "host only"); return; } pressed |= BTN_CROSS; finish(true, "CPU team added"); return; }
     if (verb == "remove_cpu") { int last = -1; for (int i = 0; i < n; i++) if (rows[i].kind == 1) last = i; if (!host || last < 0 || !aim(last, 5)) { finish(false, host ? "no CPU row" : "host only"); return; } pressed |= BTN_SQUARE; g_ce_noconfirm = true; finish(true, "CPU team removed"); return; }
-    if (verb == "ready") { if (host || !aim(102, 0)) { finish(false, "members only"); return; } if (own >= 0 && !rows[own].main) { finish(false, "pick a fighter first"); return; } pressed |= BTN_CROSS; finish(true, rows[own].ready ? "ready off" : "ready on"); return; }
-    if (verb == "done") { if (!host || !aim(101, 0)) { finish(false, "host only"); return; } pressed |= BTN_CROSS; finish(true, "done pressed (the Battle Lobby opens when everybody is ready)"); return; }
+    if (verb == "ready") { g_pp.open = false; if (host || !aim(102, 1)) { finish(false, "members only"); return; } if (own >= 0 && !rows[own].main) { finish(false, "pick a fighter first"); return; } pressed |= BTN_CROSS; finish(true, rows[own].ready ? "ready off" : "ready on"); return; }
+    if (verb == "done") { g_pp.open = false; if (!host || !aim(101, 1)) { finish(false, "host only"); return; } pressed |= BTN_CROSS; finish(true, "done pressed (the Battle Lobby opens when everybody is ready)"); return; }
     finish(false, "unknown action " + verb);
 }
 void ffao_tick() {   // every pad poll, from online_flow_tick
@@ -3743,6 +3746,7 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
         if (human && g_ffao_fld >= 7 && rows[id].local && (pressed & BTN_SQUARE)) { if (rows[id].x[g_ffao_fld - 7]) dissidia_tagteam_ffa_pick_x(g_ffao_fld - 7, -1); pressed &= ~BTN_SQUARE; }   // (Square: that pick taken back)
         if (partypanel_on() && !g_pp_pick && (g_ffao_fld == 4 || g_ffao_fld >= 7)) g_ffao_fld = (pressed & BTN_LEFTK) ? 3 : (tplay && human && rows[id].local) ? 6 : 1;   // (the TAG-IN pick and the chips are the party panel's now)
         if (g_ffao_fld == 6 && !(tplay && human && rows[id].local)) g_ffao_fld = 1;
+        else if (g_ffao_fld == 6 && team_locked()) g_ffao_fld = (pressed & BTN_LEFTK) ? (xn > 0 ? 6 + xn : 4) : 1;   // (Team 1 vs 1: no TEAM field, Left wraps to the last field)
         if (human && g_ffao_fld == 6 && (pressed & (BTN_CROSS | BTN_SQUARE))) {
             const int nt = dissidia_tagteam_lobby_preset() ? (ffao_row_team(rows, n, id) ^ 1) & 1 : (ffao_row_team(rows, n, id) + ((pressed & BTN_SQUARE) ? 3 : 1)) & 3;
             const FfaoBud tb = ffao_bud(rows, n);   // (16 Dec: a team never takes more fighters than its limit: the move is refused, with the reason)
