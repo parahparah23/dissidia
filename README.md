@@ -159,15 +159,38 @@ third-party mod ports and game artwork.
 
 ## Credits
 
+The same list is in the game under Settings > System > Credits, and each setting whose feature builds on someone else's work names them in its help.
+
 - [PSPRecomp](https://github.com/wizardengineer/psprecomp): the recompiler and runtime this project grew from (GPL-2.0).
 - [PPSSPP](https://github.com/hrydgard/ppsspp): VFPU maths (`psprecomp/runtime/src/vfpu_ppsspp`, GPL-2.0+), and the emulator used for every comparison and trace.
 - [DissDlcToolkit](https://github.com/adriangl/DissDlcToolkit) (adriangl): the object-table format and the DLC route.
 - [dissidia-012-sora](https://github.com/MatNyaga/dissidia-012-sora) (MatNyaga): notes on effect-package ids and CPU AI.
-- [D012HD](https://github.com/Niosa/D012HD) (original textures by Niosai, CC BY-SA 4.0): the community HD texture pack under our upscales.
+- [VCKing101/Dissidia012-pc](https://github.com/VCKing101/Dissidia012-pc) (VCKing101, MIT): the button prompt drawing (their code,
+  `games/dissidia/runtime/button_prompts.cpp`); the design of the online pad link and the direct connections, which rollback runs on;
+  L / R on the triggers, the player 1 controller choice and one key per two-button move; analogue walking and the world map camera's follow
+  dead zone; the summons, PP and KP cheats; Japanese movies with the English picture; and their research notes
+  (`games/dissidia/docs/research/vcking101/`, with their licence). Details: `games/dissidia/docs/related-projects.md`.
+- [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (Xintao Wang et al., BSD-3-Clause): the model our HD texture upscales were made with.
+- [DissidiaDecompProject](https://github.com/RocherBrockas/DissidiaDecompProject) (Pierre Brossy / RocherBrockas, MIT): file format notes,
+  the stage geometry (DES4, notes by Sky Noxt) and the text cipher.
+- Gojo's Memory Expansion: their EBOOT patch and heap map showed where tag team makes room for fighters joining mid-battle.
+- [pspdecrypt](https://github.com/John-K/pspdecrypt) (John-K, GPL-3.0): the setup runs it to decrypt the EBOOT.BIN of your own disc image.
+- [AdrenoToolsDrivers](https://github.com/K11MCH1/AdrenoToolsDrivers) (K11MCH1): the Turnip driver list of Settings > Drivers on Android,
+  loaded with [libadrenotools](https://github.com/bylaws/libadrenotools) and liblinkernsbypass (bylaws, BSD-2-Clause).
 - [atracdenc](https://github.com/dcherednik/atracdenc): ATRAC3 encoding for new BGM.
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR): the EASU / RCAS upscale filter (MIT; `psprecomp/runtime/third_party/fsr1`, ported to GLSL in `psp_post.cpp`).
 - [ARM astc-encoder](https://github.com/ARM-software/astc-encoder): ASTC decoding for the phone texture format (Apache-2.0; `psprecomp/runtime/third_party/astcenc`).
-- Fonts: Cinzel and Crimson Text (SIL Open Font License).
+- Fonts: Cinzel, Crimson Text and Noto Sans (SIL Open Font License 1.1).
+- Libraries: [SDL2](https://libsdl.org) (zlib), [FreeType](https://freetype.org) (FreeType License), [FFmpeg](https://ffmpeg.org)'s
+  libavcodec / libavutil (LGPL-2.1+), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) (Apache-2.0), [zlib](https://zlib.net),
+  [glslang](https://github.com/KhronosGroup/glslang) (BSD-3-Clause), [Vulkan Headers](https://github.com/KhronosGroup/Vulkan-Headers)
+  (Apache-2.0), [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) (MIT), [glad](https://github.com/Dav1dde/glad),
+  [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) (Project Nayuki, MIT), [XZ Embedded](https://tukaani.org/xz/embedded.html)
+  (0BSD), the Mozilla CA bundle (MPL-2.0), [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) (zlib); in the setup
+  [miniz](https://github.com/richgel999/miniz) (MIT), [portable-file-dialogs](https://github.com/samhocevar/portable-file-dialogs) (WTFPL),
+  [OpenSSL](https://openssl.org) (Apache-2.0, in pspdecrypt), and on Android [zig](https://ziglang.org), [python-build-standalone](https://github.com/astral-sh/python-build-standalone)
+  and [musl](https://musl.libc.org). Every release carries their notices and licence texts in `THIRD-PARTY-NOTICES.txt`
+  (`release/third_party_notices.py`; the PC download's `licenses/` folder, the Android setup app's assets).
 - Everyone in the Dissidia modding community without whom this work could never have happened.
 
 ## Licence

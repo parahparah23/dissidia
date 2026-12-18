@@ -617,7 +617,7 @@ public class SetupActivity extends Activity {
     }
 
     private boolean sourcesChecked;
-    /** Extras that depend on a download (the HD textures' community pack; setup/extras.h check_url) are offered only while it is there as
+    /** Extras that depend on a third-party download (none right now; setup/extras.h check_url) are offered only while it is there as
      *  checked: fetched here (the bundled Python has no network on the phone); a failure goes to the engine (setExtraProblem), which then
      *  leaves the extra out of the list and of the install plan. Runs once per app start, off the UI thread. */
     private void checkSources() {

@@ -36,32 +36,24 @@ std::string esc(const std::string& s) {
     return o + "\"";
 }
 
-// the checked commit of the community texture pack (fetch_textures.py PACK_REF)
-constexpr const char* kPackRef = "584cdcdb4f61134bac2c37b7357c2eea654836d9";
-
 // ---- the list. Order = order on the pages and of the install steps.
 std::vector<Extra> make_extras() {
     std::vector<Extra> v;
 
-    {   // HD textures: our pack (the D012HD community pack + our upscales), downloaded into mods/texpacks/recomp-hd. Several packs can be installed side by
+    {   // HD textures: our pack (our upscales, schindlershadow/dissidia-hd-textures), downloaded into mods/texpacks/recomp-hd. Several packs can be installed side by
         // side (mods/texpacks/<id>, runtime/include/psp_texpacks.h); the game applies one, picked in Settings > Graphics > Texture Pack.
         Extra e;
         e.key = "hd_textures";
         e.need_bytes = 3LL << 30;
         e.feature = "hd_textures";
         e.title = "HD textures (Dissidia Recomp HD)";
-        e.help = "Downloads the HD texture pack (about 1.3 GB): the Dissidia 012 HD Enhanced Project plus our own AI upscales. "
-                 "Credits: original textures by Niosai (github.com/Niosa/D012HD, CC BY-SA 4.0); AI upscales by schindlershadow made with Real-ESRGAN (Xintao Wang et al.). "
+        e.help = "Downloads our HD texture pack (about 1.1 GB): AI upscales of the game's textures. "
+                 "Credits: AI upscales by schindlershadow made with Real-ESRGAN (Xintao Wang et al., github.com/xinntao/Real-ESRGAN, BSD-3-Clause). "
                  "The game uses one pack, picked in Settings > Graphics > Texture Pack.";
-        e.android_help = " On a phone it is about 0.9 GB (the textures come in the phone GPU format ASTC). WiFi is best; needs about 2 GB free while unpacking.";
+        e.android_help = " On a phone it is about 0.7 GB (the textures come in the phone GPU format ASTC). WiFi is best; needs about 2 GB free while unpacking.";
         e.icon = "texture";
         e.def = "1";
         e.reapply = Extra::Redo;
-        // Offered only while the pinned community pack is still on GitHub as checked (its old home was wiped on 15 Dec 2026): the desktop
-        // wizard asks fetch_textures.py --check-source, the Android app fetches check_url itself (its Python has no network) and reports
-        // a failure with set_extra_problem. Same values as fetch_textures.py PACK_REF / PACK_INI_SHA256.
-        e.check_url = std::string("https://raw.githubusercontent.com/Niosa/D012HD/") + kPackRef + "/textures.ini";
-        e.check_sha256 = "e531575b3e79d391dac6eb6a7522d172b11af145df0731bf585d600bfe8f266a";
         // Our pack: mods/texpacks/recomp-hd in the game's folder (Android: the game's own copy; the work folder keeps none), or the one pack
         // an older release kept in mods/textures (fetch_textures.py moves it into texpacks the next time it runs): no new download for it.
         e.present = [](const ExtraCtx& c) {
@@ -84,24 +76,22 @@ std::vector<Extra> make_extras() {
             if (!c.android) {   // fetch_textures.py downloads and unpacks in one go
                 const Extra* astc = find_extra("hd_astc");
                 if (astc && o.on("hd_astc") && extra_problem(*astc).empty()) {   // our upscales as ASTC: the PNGs are not downloaded
-                    p.push_back(c.tool("Downloading the HD textures", "Downloads the Dissidia Recomp HD textures in the smaller ASTC format (about 0.9 GB).",
+                    p.push_back(c.tool("Downloading the HD textures", "Downloads the Dissidia Recomp HD textures in the smaller ASTC format (about 0.7 GB).",
                                        "fetch_textures.py", {c.workdir, "--pack", "ai", "--format", "astc"}, 0.06));
                     return;
                 }
-                p.push_back(c.tool("Downloading the HD textures", "Downloads the Dissidia Recomp HD textures (about 1.3 GB).",
+                p.push_back(c.tool("Downloading the HD textures", "Downloads the Dissidia Recomp HD textures (about 1.1 GB).",
                                    "fetch_textures.py", {c.workdir, "--pack", "ai"}, 0.06));
                 return;
             }
             const std::string mods = join(c.workdir, "mods");
             std::error_code ec;
             fs::create_directories(mods, ec);
-            const std::vector<std::pair<std::string, std::string>> files = {
-                {std::string("https://codeload.github.com/Niosa/D012HD/zip/") + kPackRef, join(mods, ".d012hd.zip")},
-                // phones: our upscales as ASTC (the repository's astc branch, about half the PNGs' size; issue #145)
+            const std::vector<std::pair<std::string, std::string>> files = {   // phones: our upscales as ASTC (the astc branch, about half the PNGs' size; issue #145)
                 {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/astc", join(mods, ".hdtextures.zip")}};
-            p.push_back(c.download("Downloading the HD textures", "Downloads the Dissidia Recomp HD textures (about 0.9 GB). WiFi is best.", files, 0.25));
+            p.push_back(c.download("Downloading the HD textures", "Downloads the Dissidia Recomp HD textures (about 0.7 GB). WiFi is best.", files, 0.25));
             p.push_back(c.tool("Unpacking the HD textures", "Unpacks the textures into the mods folder.", "fetch_textures.py",
-                               {c.workdir, "--pack", "ai", "--format", "astc", "--consume-zips", "--zip", join(mods, ".d012hd.zip"), "--ids-zip", join(mods, ".hdtextures.zip")}, 0.06));
+                               {c.workdir, "--pack", "ai", "--format", "astc", "--consume-zips", "--ids-zip", join(mods, ".hdtextures.zip")}, 0.06));
         };
         v.push_back(e);
     }
@@ -112,7 +102,7 @@ std::vector<Extra> make_extras() {
         e.feature = "hd_textures";
         e.android = false;
         e.title = "Smaller HD textures (ASTC)";
-        e.help = "Downloads our AI upscales in the compressed ASTC format instead of PNG: about 690 MB instead of 1.3 GB on disk, and they load "
+        e.help = "Downloads our AI upscales in the compressed ASTC format instead of PNG: about 690 MB instead of 1.1 GB on disk, and they load "
                  "faster. Almost no visible difference (each texture is checked against its PNG). Offered because this PC passed the check.";
         e.def = "0";
 #ifndef __ANDROID__   // a PC-only switch: the phone setup app does not link the decoder
@@ -161,7 +151,8 @@ std::vector<Extra> make_extras() {
         e.need_bytes = 1LL << 30;
         e.feature = "jp_audio";
         e.title = "Japanese voices (undub)";
-        e.help = "Adds the Japanese voices and movies from a second disc image (an undub ISO) that you pick next.";
+        e.help = "Adds the Japanese voices and movies from a second disc image (an undub ISO) that you pick next. "
+                 "Credit: the movies keep the English picture with the Japanese sound, VCKing101's method (github.com/VCKing101/Dissidia012-pc, MIT).";
         e.icon = "voice";
         e.disc = {"undub_iso", "The undub file", "Japanese voices", "A second disc image",
                   "A .iso or .cso of a Japanese or undub Dissidia 012. It is only read once; your own disc stays the base.",
