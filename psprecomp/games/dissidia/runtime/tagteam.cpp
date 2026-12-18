@@ -1715,6 +1715,35 @@ bool make_sp_fill_record(uint32_t G, int charId);   // below (single player CPU 
 bool make_sp_enemy_record(uint32_t G, int charId);   // below (single player: any enemy-side fighter without a matchup record gets the retail CPU build)
 bool ffa_cpu_char(int charId, int* str);   // below (single player FFA: a fighter that is not one of the human's picks; *str = its slot's CPU strength)
 bool owner_record(uint32_t G, int ch, const uint8_t** out, int* who);   // below (lock-step tag battle: the party owner's save record of a member)
+// 18 Dec (three-player FFA, RP6 + Deck + desktop: Cecil, the RP6's extra, spawned with max HP 9971 / 6671 / 6756 -> NETSYNC extras desync from frame 164): an equipment
+// id with bit 0x8000 is not an item id but a reference (FUN_088C7FE4): kind (id >> 13) & 3 = 2 -> THIS machine's save list of made items (save +0x39F38, rows of 0x138
+// bytes), 0 / 1 -> the four item slots of side record 0 / 1 (+0x870, 0x80 bytes each, found by the id at +0). The owner's lobby block carries his made items in its own
+// +0x870 slots (retail's exchange), so each kind-2 reference of the owner's record is pointed at a slot of the fighter's side record that holds the owner's copy: the
+// same bytes on every machine. PSPRECOMP_TAGTEAM_OWNITEM_OLD=1: old (the reference is looked up in each machine's own save).
+void owner_items(uint8_t* r, const uint8_t* ob, uint32_t side, int ch) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OWNITEM_OLD") != nullptr;
+    if (old || side > 1u) return;
+    const uint32_t T = REC_BASE + 0x1060u * side + 0x870u;
+    auto sid = [&](int k) { return static_cast<int16_t>(rdh(T + 0x80u * static_cast<uint32_t>(k))); };
+    for (uint32_t s = 0; s < 5; s++) for (uint32_t q = 0; q < 6; q++) {
+        uint8_t* e = r + 0x10u + 0xC6u * s + 0x9Au + 2u * q; const uint16_t v = static_cast<uint16_t>(e[0] | (e[1] << 8));
+        if (v == 0xFFFFu || !(v & 0x8000u) || ((v >> 13) & 3u) != 2u) continue;
+        const int idx = v & 0x1F; const uint8_t* src = nullptr;
+        for (int k = 0; k < 4 && !src; k++) if (static_cast<int16_t>(ob[0x870u + 0x80u * k] | (ob[0x871u + 0x80u * k] << 8)) == idx) src = ob + 0x870u + 0x80u * k;
+        if (!src) { std::fprintf(stderr, "[OWNITEM] char %d set %u slot %u: made item %04X is not in the owner's block: left to this machine's save\n", ch, s, q, v); continue; }
+        int id = -1;
+        for (int k = 0; k < 4 && id < 0; k++) if (sid(k) >= 0 && std::memcmp(g_ram + ((T + 0x80u * k + 2u) & 0x07FFFFFFu), src + 2, 0x7Eu) == 0) id = sid(k);   // (already there, e.g. a second set or call-in)
+        if (id < 0) for (int k = 0; k < 4 && id < 0; k++) if (sid(k) == -1) {
+            int nid = idx; for (bool used = true; used && nid < 32;) { used = false; for (int j = 0; j < 4; j++) if (sid(j) == nid) used = true; if (used) nid++; }
+            if (nid >= 32) break;
+            gw_memcpy(g_ram, g_ram + ((T + 0x80u * k) & 0x07FFFFFFu), src, 0x80u); wrh(T + 0x80u * k, static_cast<uint16_t>(nid)); id = nid;
+        }
+        if (id < 0) { std::fprintf(stderr, "[OWNITEM] char %d set %u slot %u: made item %04X: no free item slot in side record %u: left to this machine's save\n", ch, s, q, v, side); continue; }
+        const uint16_t nv = static_cast<uint16_t>((v & ~0x601Fu) | (side << 13) | static_cast<uint32_t>(id));
+        e[0] = static_cast<uint8_t>(nv & 0xFF); e[1] = static_cast<uint8_t>(nv >> 8);
+        std::fprintf(stderr, "[OWNITEM] char %d set %u slot %u: made item %04X (owner's copy, base item %d) -> side %u item slot id %d (%04X)\n", ch, s, q, v, static_cast<int16_t>(src[2] | (src[3] << 8)), side, id, nv);
+    }
+}
 uint32_t record_for_raw(uint32_t G, int newChar) {
     const int oldChar = g_ram[G & 0x07FFFFFFu];
     group_rows_dump("record_for", newChar);
@@ -1731,6 +1760,7 @@ uint32_t record_for_raw(uint32_t G, int newChar) {
         if (const uint8_t* ob = nullptr; comms_battle()) { int who = -1;
             if (owner_record(G, newChar, &ob, &who)) {   // lock-step: the party OWNER's record (his save, sent before the battle), the same bytes on every machine
                 std::memcpy(r, ob, 0x778u);
+                owner_items(r, ob, (G - REC_BASE) / 4192u, newChar);
                 // 17 Dec diagnostic (Team 1 vs 1 RP6 + desktop: Cecil, the RP6's 4th pick, tagged in fresh with base BRV 997 / HP 6756 on the desktop, 1036 / 9971 on the RP6,
                 // with the same 0x778 owner bytes; not reproduced with the saves at hand): how far the owner's block tail (0x778..0x1060) is from this machine's side-record tail
                 { int nd = 0, first = -1; for (uint32_t o = 0x778u; o < 0x1060u; o++) if (ob[o] != r[o]) { nd++; if (first < 0) first = static_cast<int>(o); }
@@ -3382,7 +3412,17 @@ int stage_index(int party, const TagEntry* l, int n) {
 constexpr uint32_t kGrpDataPtr = 0x089D7F38u, kGrpBlk0 = 0x70Cu, kGrpBlk = 5448u, kRecSave = 0x08BAFC90u, kRecStride = 0x778u;
 std::map<int, std::vector<uint8_t>> g_orec[2];   // side -> character -> the owner's record (0x778 bytes) as the table had it at the battle setup
 uint32_t ffa_min_player_level() { uint32_t mn = 0; for (int sd = 0; sd < 2; sd++) for (const auto& kv : g_orec[sd]) { uint32_t lv = kv.second.size() > 1 ? kv.second[1] : 0u; if (const uint32_t al = adj_level_of(kv.first); al && lv > al) lv = al; if (lv >= 1 && lv <= 100 && (mn == 0 || lv < mn)) mn = lv; } return mn; }
+void orec_test_item() {   // test aid PSPRECOMP_TAGTEAM_TEST_OWNITEM=<nick>:<idx>: that copy's save records wear its made item idx (0xC000 | idx) in slot 3 of the current set
+    static const char* t = std::getenv("PSPRECOMP_TAGTEAM_TEST_OWNITEM"); const char* nick = std::getenv("PSPRECOMP_ADHOC_NICK");
+    if (!t || !nick || !g_ram || g_ram[kRecSave & 0x07FFFFFFu] != 1) return;
+    char nk[32] = {}; int idx = -1; if (std::sscanf(t, "%31[^:]:%d", nk, &idx) != 2 || std::strcmp(nk, nick) != 0 || idx < 0 || idx > 31) return;
+    const uint16_t v = static_cast<uint16_t>(0xC000u | static_cast<uint32_t>(idx)); int n = 0;
+    for (uint32_t i = 0; i < 48; i++) { const uint32_t r = kRecSave + i * kRecStride; if (g_ram[r & 0x07FFFFFFu] == 0 || g_ram[(r + 1) & 0x07FFFFFFu] == 0) continue;
+        const uint32_t e = r + 0x10u + 0xC6u * std::min<uint32_t>(g_ram[(r + 0x773u) & 0x07FFFFFFu], 4u) + 0x9Au + 6u; if (rdh(e) != v) { wrh(e, v); n++; } }
+    static int w = 0; if (n && w++ < 2) std::fprintf(stderr, "[OWNITEM] TEST: %d save record(s) wear made item %04X in slot 3\n", n, v);
+}
 void orec_test_level() {   // test aid, called from mp_sync_mode while in a group
+    orec_test_item();
     static const char* t = std::getenv("PSPRECOMP_TTREC_TESTLEVEL"); const char* nick = std::getenv("PSPRECOMP_ADHOC_NICK");
     if (!t || !nick || !g_ram || g_ram[kRecSave & 0x07FFFFFFu] != 1) return;
     std::string spec = t; size_t p = 0;
