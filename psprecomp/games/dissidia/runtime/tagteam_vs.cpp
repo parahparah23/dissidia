@@ -196,7 +196,10 @@ void ffa_screen(const VsLineup& L, float a) {
     // every one is (side by side under TAG). PSPRECOMP_TAGTEAM_VSALLRES_OLD=1: old (the first only).
     static const bool allres_old = std::getenv("PSPRECOMP_TAGTEAM_VSALLRES_OLD") != nullptr;
     std::vector<char> used(res.size(), 0); std::vector<const VsCard*> tag(size_t(n), nullptr); std::vector<std::vector<const VsCard*>> more(static_cast<size_t>(n));
-    for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; if (c.cpu) continue; for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && res[k]->who == c.who) { used[k] = 1; if (!tag[size_t(i)]) tag[size_t(i)] = res[k]; else more[size_t(i)].push_back(res[k]); if (allres_old) break; } }
+    // 18 Dec (user, FFA: "why does P3 have 2 tag-ins"): a player whose main is a party member row (not the slot fighter) has that main among the reserve cards too: it is
+    // skipped once. PSPRECOMP_TAGTEAM_VSMAINRES_OLD=1: old (shown again under TAG).
+    static const bool mainres_old = std::getenv("PSPRECOMP_TAGTEAM_VSMAINRES_OLD") != nullptr;
+    for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; if (c.cpu) continue; bool skipped = false; for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && res[k]->who == c.who) { if (!mainres_old && res[k]->ch == c.ch && !skipped) { skipped = true; used[k] = 1; continue; } used[k] = 1; if (!tag[size_t(i)]) tag[size_t(i)] = res[k]; else more[size_t(i)].push_back(res[k]); if (allres_old) break; } }
     { std::string sh; for (int i = 0; i < n; i++) sh += " " + std::to_string(L.ffa_list[size_t(i)].ch) + "+" + std::to_string((tag[size_t(i)] ? 1 : 0) + int(more[size_t(i)].size()));
       static std::string last; if (sh != last) { last = sh; std::fprintf(stderr, "[TTVS] ffa cards (main+reserves shown):%s\n", sh.c_str()); } }
     uint8_t cj[4] = {0, 0, 0, 0}; dissidia_tagteam_get_cpu_jobs(cj); int cpu_i = 0;

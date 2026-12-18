@@ -653,6 +653,7 @@ std::vector<std::pair<uint32_t, uint32_t>> g_last_undo;
 std::vector<uint32_t> g_glob_snap; uint32_t g_glob_snap_for = 0;   // debug GLOBDIFF: globals (0x08800000..0x08C40000) before the last extra constructor
 int g_nextra = 0;
 uint32_t g_bs = 0;
+bool ffatag_old();   // (the plain Free-for-all's tag-in menu, below)
 bool on_fighter_list(uint32_t a, std::string* chain = nullptr);   // below (dtor_hook)
 void fighter_list_ensure(uint32_t a, const char* who);
 void retail_detach(uint32_t A, const char* who);   // below (world_unlink)
@@ -2232,7 +2233,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
             }
             if (g_me.host) std::fprintf(stderr, "[CPUFILL] host: CPU fill %s\n", g_shared_fill ? ("on, strength " + std::to_string(g_shared_fill)).c_str() : "off");
             if (g_me.host) g_shared_flags = local_rule_flags();
-            if (g_me.host) { g_shared_tagrule = static_cast<uint8_t>(dissidia_tagteam_lobby_tagrule()); g_shared_tagrule_set = dissidia_tagteam_lobby_teamplay() && !std::getenv("PSPRECOMP_TAGTEAM_TAGRULESYNC_OLD"); }
+            if (g_me.host) { g_shared_tagrule = static_cast<uint8_t>(dissidia_tagteam_lobby_tagrule()); g_shared_tagrule_set = (dissidia_tagteam_lobby_teamplay() || !ffatag_old()) && !std::getenv("PSPRECOMP_TAGTEAM_TAGRULESYNC_OLD"); }
             if (g_me.host) g_shared_teams = g_ffa ? lobby_teams_ffa() : 0;
             if (g_me.host) g_shared_teamsw = (g_ffa == 6 && ownteams_on()) ? lobby_teams_wide() : std::string();   // (15 Dec, own teams: six seats)
             if (g_me.host && g_ffa) { int st[kMaxPlayers]; const int rows_n = lobby_rows_now(g_ffa); const int ns = std::min(kMaxPlayers, std::max(g_ffa, rows_n)); if (dissidia_tagteam_teamplay_seat_teams(ns, st)) {   // (15 Dec, the Teams mode: the players' own picks)
@@ -3894,6 +3895,7 @@ void lockind_update(bool overhead_on) {
     if (snd && !li.fresh.empty()) lockind_cue();
     tagteam_hud_lockind(li);
 }
+std::string vs_owner_name(int owner);   // (below)
 bool teamtag_on(); int teamtag_ko_chars(int* out, int max); float teamtag_cd_of(uint32_t a, int* secs); float teamtag_cd_team(int team, int* secs); int teamtag_my_team(); const std::vector<int>* teamtag_team_line(int team);   // (below: the tag-in menu, 16 Dec)
 void hud_update() {
     // The reserve lists are battle state (reserve_left / next_member_char decide KOs and call-ins), so they are kept up to date with the HUD off too:
@@ -3976,7 +3978,7 @@ void hud_update() {
                 TagHudReserve mine; mine.side = 0; mine.team = myt;
                 int ko[8]; const int nk = teamtag_ko_chars(ko, 8);
                 if (nk > 0) { mine.label = "IF KO'D"; for (int i = 0; i < nk; i++) { mine.names.push_back(char_label(ko[i], false)); mine.codes.push_back(face_code(ko[i])); } }
-                else if (const std::vector<int>* l = teamtag_team_line(myt)) { mine.label = myt >= 0 ? std::string("TEAM ") + static_cast<char>('A' + myt) : "RESERVE"; for (int c : *l) { mine.names.push_back(char_label(c, false)); mine.codes.push_back(face_code(c)); } }
+                else if (const std::vector<int>* l = teamtag_team_line(myt)) { mine.label = myt >= 0 && team_model().custom ? std::string("TEAM ") + static_cast<char>('A' + myt) : "RESERVE"; for (int c : *l) { mine.names.push_back(char_label(c, false)); mine.codes.push_back(face_code(c)); } }
                 mine.cd = teamtag_cd_team(myt, &mine.cd_s); shown.push_back(mine);
                 if (static const bool ra_old = std::getenv("PSPRECOMP_TAGTEAM_RESALL_OLD") != nullptr; !ra_old && nk > 0) if (const std::vector<int>* l = teamtag_team_line(myt)) {   // (16 Dec: the team mates' reserves under his own)
                     TagHudReserve mates; mates.side = 0; mates.team = myt; mates.label = std::string("TEAM ") + static_cast<char>('A' + myt);
@@ -3984,17 +3986,25 @@ void hud_update() {
                     if (!mates.names.empty()) shown.push_back(mates); }
                 { const TeamModel& m = team_model(); bool seen[kMaxPlayers] = {}; for (int q = 0; q < m.n; q++) { const int t = m.team[q]; if (t < 0 || t >= kMaxPlayers || t == myt || seen[t]) continue; seen[t] = true;
                     TagHudReserve r; r.side = 1; r.team = t; r.label = std::string("TEAM ") + static_cast<char>('A' + t);
+                    if (!m.custom && !ffatag_old()) { std::string lb = vs_owner_name(q); for (char& ch : lb) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch))); if (lb.size() > 10) lb.resize(10); if (!lb.empty()) r.label = lb; }   // (plain FFA: one player per team)
                     if (const std::vector<int>* l = teamtag_team_line(t)) for (int c : *l) { r.names.push_back(char_label(c, false)); r.codes.push_back(face_code(c)); }
                     r.cd = teamtag_cd_team(t, &r.cd_s); if (!r.names.empty() || r.cd > 0.f) shown.push_back(r); } }
                 { static std::string lastko; std::string now; for (const TagHudReserve& r : shown) { now += " | " + r.label + ":"; for (const std::string& n : r.names) now += " " + n; } if (now != lastko) { lastko = now; if (g_log) std::fprintf(stderr, "[TAGMENU] KO order shown:%s\n", nk ? now.c_str() : (" (nobody)" + now).c_str()); } }
                 tagteam_hud_draw(fs, shown); return;
             }
             if (ffaown_on()) {   // (11 Dec, ffaown) Free-for-all: every player's own reserve: yours on the left, the other players' on the right (each player's rows are his alone)
+                // 18 Dec (user: "FFA is showing all enemies as one team, there should be a reserve for every enemy"): one row per other player, his name on it.
+                // PSPRECOMP_TAGTEAM_FFARES_OLD=1: old (all of them in one right row).
+                static const bool per_old = std::getenv("PSPRECOMP_TAGTEAM_FFARES_OLD") != nullptr;
                 shown[0].names.clear(); shown[0].codes.clear(); shown[1].names.clear(); shown[1].codes.clear();
+                std::map<int, TagHudReserve> others;
                 for (int sd = 0; sd < 2; sd++) { TagEntry l[kOrderMax]; const int n = party_order(sd, l, kOrderMax); order_seed(sd, l, n);
                     for (int i = 0; i < n; i++) { if (((g_order_used[sd] >> i) & 1) || l[i].owner < 0) continue; const bool mine = l[i].owner == me;
                         std::string nm = char_label(l[i].charId, false); if (mine) nm = "YOU NEXT: " + nm;
-                        shown[mine ? 0 : 1].names.push_back(nm); shown[mine ? 0 : 1].codes.push_back(face_code(l[i].charId)); } }
+                        TagHudReserve& dst = mine || per_old ? shown[mine ? 0 : 1] : others[l[i].owner];
+                        dst.names.push_back(nm); dst.codes.push_back(face_code(l[i].charId)); } }
+                if (!per_old && !others.empty()) { shown.resize(1); for (auto& kv : others) { TagHudReserve r = kv.second; r.side = 1; std::string lb = vs_owner_name(kv.first); for (char& ch : lb) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+                        if (lb.size() > 10) lb.resize(10); if (!lb.empty()) r.label = lb; shown.push_back(r); } }
                 tagteam_hud_draw(fs, shown); return;
             }
             for (int sd = 0; sd < 2; sd++) { const int t = team_of(static_cast<uint32_t>(sd)); if (t < 0 || t > 1) continue; TagEntry l[kOrderMax]; const int n = party_order(sd, l, kOrderMax); const int nx = comms_next_entry(sd, l, n);
@@ -9727,7 +9737,10 @@ void tagduel_swap_tick() {
 // default 10), one assist bar (5000 of the gauge's 10000; test aid PSPRECOMP_TAGTEAM_TAGMENU_FREE=1: none). The one going out keeps HP / BRV (g_bench).
 // A waiting seat that comes in sends the player who went out to the end of his team's line. A player's extra uses it too (16 Dec), except for a CPU waiting seat (refused: the pad controller would have to become an AI one).
 // Battle state only (in the rollback snapshot). PSPRECOMP_TAGTEAM_TAGMENU_OLD=1: off.
-bool teamtag_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_OLD") != nullptr; return !old && ownteams_on() && comms_battle() && ffa_now() && team_model().custom; }
+// 18 Dec (user: "FFA: why are tag-ins not allowed? put an option in battle lobby that has it on by default"): the tag-in menu ran only with a team assignment (Teams);
+// the plain Free-for-all (every player his own team) has it too now, by the lobby's TAG-IN rule (default Menu + KO; KO only = off). PSPRECOMP_TAGTEAM_FFATAG_OLD=1: Teams only.
+bool ffatag_old() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_FFATAG_OLD") != nullptr; return v; }
+bool teamtag_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_OLD") != nullptr; return !old && ownteams_on() && comms_battle() && ffa_now() && (team_model().custom || !ffatag_old()); }
 struct TagMenu { uint8_t held = 0; int8_t sel = -1; uint8_t mask = 0; uint8_t pad_ = 0; };
 TagMenu g_tmenu[16]; int8_t g_tmenu_req[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}; uint32_t g_tmenu_gen = 0xFFFFFFFFu; float g_tmenu_last[kMaxPlayers] = {}; uint8_t g_tmenu_wait[16] = {};
 uint8_t g_tmrule = 0;   // the host's tag-in rules for this battle (taken at its first menu tick; test aid PSPRECOMP_TAGTEAM_TAGRULE=<n>)
@@ -19887,7 +19900,7 @@ bool presets_old() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_TEAMSP
 int dissidia_tagteam_lobby_preset() { LobbyCfg c; if (presets_old() || !lobby_current(c) || !c.teamplay || c.mode != 3) return 0; return (c.preset == 1 && !std::getenv("PSPRECOMP_TAGTEAM_ONEVONE_OLD")) || c.preset == 2 || c.preset == 3 ? c.preset : 0; }   // (17 Dec: 1 = Team 1 vs 1)
 void dissidia_tagteam_lobby_preset_set(int p) { if (!g_me.host && !g_room_host) return; lobby_init_host(); const uint8_t v = static_cast<uint8_t>(p >= 1 && p <= 3 ? p : 0); if (g_lobby.preset != v) { g_lobby.preset = v; std::fprintf(stderr, "[LOBBY] Teams preset: %s\n", v ? (v == 2 ? "Team 2 vs 2" : "Team 3 vs 3") : "off"); } }
 bool dissidia_tagteam_presets_old() { return presets_old(); }
-int dissidia_tagteam_lobby_tagrule() { LobbyCfg c; if (!lobby_current(c) || !c.teamplay) return 0; return c.tagrule & 63; }
+int dissidia_tagteam_lobby_tagrule() { LobbyCfg c; if (!lobby_current(c) || (!c.teamplay && ffatag_old())) return 0; return c.tagrule & 63; }   // (18 Dec: the plain Free-for-all's rule too)
 void dissidia_tagteam_lobby_tagrule_step(int which, int dir) {
     if (!g_me.host && !g_room_host) return; lobby_init_host(); uint8_t& t = g_lobby.tagrule;
     if (which == 0) t ^= 1u; else if (which == 1) { const int i = ((t >> 1) & 7); const int n = (std::clamp(i, 0, 6) + dir + 7) % 7; t = static_cast<uint8_t>((t & ~14u) | (n << 1)); } else if (which == 2) t ^= 16u; else if (which == 3) t ^= 32u;
@@ -20527,6 +20540,7 @@ void build_teams(const VsLineup& L) {
     }
     for (Team& T : g_teams) if (T.mine) T.label = "YOUR TEAM";
 }
+bool g_retry = false;
 void build_list(uint32_t page) {
     g_list.clear(); g_teams.clear(); g_cur = 0;
     const uint32_t own = rd(page + 0xF40u), tgt = rd(page + 0xF44u);
@@ -20534,7 +20548,12 @@ void build_list(uint32_t page) {
     if (ok(tgt, 0x778)) g_list.push_back({tgt, pside, g_ram[tgt & 0x07FFFFFFu], false, -1});
     if (!g_buf) g_buf = psp_kmem_bump_alloc_named(kMax * 0x1060u, "OPPINFO_RECORDS");
     VsLineup L;
-    if (g_buf && g_bs && dissidia_tagteam_vs_lineup(&L)) {
+    // 18 Dec (user, 2v2: "only the host could not see all opponent info"): the host opened the page before the battle's early plan ran, so there was no lineup yet and
+    // the page kept only retail's target. g_retry: built without the lineup, built again once it is there (oppinfo_hook). PSPRECOMP_OPPINFO_RETRY_OLD=1: old (once).
+    static int test_nolineup = std::getenv("PSPRECOMP_OPPINFO_TEST_NOLINEUP") ? 1 : 0;   // test aid: the first build finds no lineup
+    const bool have_l = g_buf && g_bs && !(test_nolineup-- > 0) && dissidia_tagteam_vs_lineup(&L);
+    g_retry = !have_l && !old_mode() && !std::getenv("PSPRECOMP_OPPINFO_RETRY_OLD");
+    if (have_l) {
         const uint32_t hs = rd(g_bs + 84u) & 1u;
         if (!old_mode()) {
             build_teams(L);
@@ -20680,6 +20699,8 @@ void oppinfo_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t page = static_cast<uint32_t>(ctx->r[4]);
     using namespace oppinfo;
     if (page != g_page || g_gen != g_battle_gen) { g_page = page; g_gen = g_battle_gen; recomp_context* keep = g_ctx; g_ctx = ctx; build_list(page); g_ctx = keep; g_prev_btn = ~0u; }
+    else if (g_retry && g_cur == 0) { VsLineup t; if (dissidia_tagteam_vs_lineup(&t)) { std::fprintf(stderr, "[OPPINFO] the battle's lineup is there now: the page is built again\n");
+        recomp_context* keep = g_ctx; g_ctx = ctx; build_list(page); g_ctx = keep; } }
     uint32_t btn = 0, an = 0x8080; psp_ctrl_last_sample(&btn, &an);
     const uint32_t pressed = btn & ~g_prev_btn; g_prev_btn = btn;
     { static const bool dl = std::getenv("PSPRECOMP_OPPINFO_LOG") != nullptr; static uint32_t n = 0; if (dl && (n++ % 30 == 0 || pressed)) std::fprintf(stderr, "[OPPINFO] tick %u state %u btn %08X pressed %08X\n", n, rd(page + 0xF34u), btn, pressed); }
