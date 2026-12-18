@@ -6290,8 +6290,8 @@ bool dissidia_net_tables_save(uint8_t* rdram) {
     const uint32_t n = rd32(rdram, blk + 8u);
     if (n > 0x1000u || !psp_guest_ok(recs + n * kAbltRecBytes)) return false;
     s.ablt_blk = blk; s.ablt_recs = recs;
-    s.ablt_hdr.assign(rdram + (blk & 0x07FFFFFFu), rdram + (blk & 0x07FFFFFFu) + 16u);
-    s.ablt_bytes.assign(rdram + (recs & 0x07FFFFFFu), rdram + (recs & 0x07FFFFFFu) + n * kAbltRecBytes);
+    s.ablt_hdr.assign(rdram + psp_off(blk), rdram + psp_off(blk) + 16u);
+    s.ablt_bytes.assign(rdram + psp_off(recs), rdram + psp_off(recs) + n * kAbltRecBytes);
     s.host_block = g_ablt_host_block; s.host_rows = g_ablt_host_rows;
     s.chrl_blk = rd32(rdram, kChrlBlk); s.chrl_idx = rd32(rdram, kChrlIdx);
     s.amas_blk = rd32(rdram, kAmasBlk); s.amas_idx = rd32(rdram, kAmasIdx);
@@ -6310,17 +6310,17 @@ bool dissidia_net_tables_restore(uint8_t* rdram) {
     if (!s.taken) return false;
     bool all = true;
     if (rd32(rdram, kAbltBlockPtr) == s.post_ablt) {
-        std::memcpy(rdram + (s.ablt_blk & 0x07FFFFFFu), s.ablt_hdr.data(), s.ablt_hdr.size());
-        std::memcpy(rdram + (s.ablt_recs & 0x07FFFFFFu), s.ablt_bytes.data(), s.ablt_bytes.size());
-        put_u32(rdram, kAbltBlockPtr & 0x07FFFFFFu, s.ablt_blk);
-        put_u32(rdram, kAbltRecsPtr & 0x07FFFFFFu, s.ablt_recs);
+        std::memcpy(rdram + psp_off(s.ablt_blk), s.ablt_hdr.data(), s.ablt_hdr.size());
+        std::memcpy(rdram + psp_off(s.ablt_recs), s.ablt_bytes.data(), s.ablt_bytes.size());
+        put_u32(rdram, psp_off(kAbltBlockPtr), s.ablt_blk);
+        put_u32(rdram, psp_off(kAbltRecsPtr), s.ablt_recs);
         g_ablt_host_block = s.host_block; g_ablt_host_rows = s.host_rows;
     } else {
         all = false;
         std::fprintf(stderr, "[NETPACK] ablt table loaded again since the pack (0x%08X, the pack left 0x%08X): left as it is\n", rd32(rdram, kAbltBlockPtr), s.post_ablt);
     }
     auto rows = [&](uint32_t kb, uint32_t ki, uint32_t post, uint32_t b, uint32_t i, const char* tag) {
-        if (rd32(rdram, kb) == post) { put_u32(rdram, kb & 0x07FFFFFFu, b); put_u32(rdram, ki & 0x07FFFFFFu, i); return; }
+        if (rd32(rdram, kb) == post) { put_u32(rdram, psp_off(kb), b); put_u32(rdram, psp_off(ki), i); return; }
         all = false;
         std::fprintf(stderr, "[NETPACK] %s table loaded again since the pack: left as it is\n", tag);
     };
@@ -6341,7 +6341,7 @@ bool dissidia_net_tables_restore(uint8_t* rdram) {
 namespace { std::vector<std::pair<int, std::vector<uint8_t>>> g_net_hold; }
 static uint32_t live_save_record(uint8_t* rdram, int charId) {
     for (uint32_t i = 0; i < 31; i++) {
-        if (rdram[(0x089CBC98u + i) & 0x07FFFFFFu] != charId) continue;
+        if (rdram[psp_off((0x089CBC98u + i))] != charId) continue;
         const uint32_t so = rd32(rdram, 0x089D712Cu);
         return psp_guest_ok(so) ? so + 0xF58u + kSaveRec * i : 0u;
     }
@@ -6352,14 +6352,14 @@ void dissidia_net_records_hold(uint8_t* rdram, int charId) {
     for (const auto& h : g_net_hold) if (h.first == charId) return;
     const uint32_t r = live_save_record(rdram, charId);
     if (!r) { std::fprintf(stderr, "[NETPACK] charId %d has no save record: nothing held\n", charId); return; }
-    g_net_hold.emplace_back(charId, std::vector<uint8_t>(rdram + (r & 0x07FFFFFFu), rdram + (r & 0x07FFFFFFu) + kSaveRec));
-    std::fprintf(stderr, "[NETPACK] charId %d's save record held while the pack is in (level %u: no EXP / AP / abilities gained in this room)\n", charId, rdram[(r + 1u) & 0x07FFFFFFu]);
+    g_net_hold.emplace_back(charId, std::vector<uint8_t>(rdram + psp_off(r), rdram + psp_off(r) + kSaveRec));
+    std::fprintf(stderr, "[NETPACK] charId %d's save record held while the pack is in (level %u: no EXP / AP / abilities gained in this room)\n", charId, rdram[psp_off((r + 1u))]);
 }
 void dissidia_net_records_put_back(uint8_t* rdram, bool release) {
     for (const auto& h : g_net_hold) {
         const uint32_t r = live_save_record(rdram, h.first);
         if (!r) continue;
-        uint8_t* p = rdram + (r & 0x07FFFFFFu);
+        uint8_t* p = rdram + psp_off(r);
         if (std::memcmp(p, h.second.data(), kSaveRec) != 0) {
             std::fprintf(stderr, "[NETPACK] charId %d's save record put back as before the pack (level %u -> %u)\n", h.first, p[1], h.second[1]);
             std::memcpy(p, h.second.data(), kSaveRec);

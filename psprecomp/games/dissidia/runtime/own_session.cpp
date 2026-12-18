@@ -30,7 +30,7 @@ constexpr uint32_t kPartyTablePtr = 0x089D7F38u, kRowOff = 0x70Cu, kPartySz = 0x
 constexpr uint32_t kChunks = (kRowSz + kChunk - 1) / kChunk;
 using Mac = std::array<uint8_t, 6>;
 uint8_t* g_ram = nullptr;
-uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
+uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 bool okp(uint32_t a) { return a >= 0x08000000u && a < 0x0C000000u; }
 uint32_t crc32(const uint8_t* d, size_t n) { uint32_t c = 0xFFFFFFFFu; for (size_t i = 0; i < n; i++) { c ^= d[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); } return ~c; }
 std::string mac_str(const uint8_t* m) { char b[24]; std::snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]); return b; }
@@ -57,7 +57,7 @@ void dissidia_ownrec_offer(uint8_t* rdram, int p, int r) {
     g_ram = rdram;
     const uint32_t t = r32(kPartyTablePtr);
     if (!okp(t) || p < 0 || p > 1 || r < 0 || r > 4) return;
-    const uint8_t* b = rdram + ((t + kRowOff + kPartySz * static_cast<uint32_t>(p) + kRowSz * static_cast<uint32_t>(r)) & 0x07FFFFFFu);
+    const uint8_t* b = rdram + psp_off((t + kRowOff + kPartySz * static_cast<uint32_t>(p) + kRowSz * static_cast<uint32_t>(r)));
     Mine& m = g_mine[p * 5 + r]; m.d.assign(b, b + kRowSz); m.crc = crc32(b, kRowSz); m.acked.clear(); m.sends = 0;
     std::fprintf(stderr, "[OWNREC] my block party %d row %d built: crc %08X, sent on the side channel\n", p, r, m.crc);
 }
@@ -99,7 +99,7 @@ int dissidia_ownrec_compare(uint8_t* rdram) {
     const uint32_t t = r32(kPartyTablePtr); if (!okp(t)) return -1;
     int bad = 0, n = 0;
     for (const auto& [key, x] : g_rx) {
-        const uint8_t* b = rdram + ((t + kRowOff + kPartySz * static_cast<uint32_t>(key / 5) + kRowSz * static_cast<uint32_t>(key % 5)) & 0x07FFFFFFu);
+        const uint8_t* b = rdram + psp_off((t + kRowOff + kPartySz * static_cast<uint32_t>(key / 5) + kRowSz * static_cast<uint32_t>(key % 5)));
         const uint32_t tc = crc32(b, kRowSz);
         int first = -1, diff = 0; if (x.done) for (uint32_t i = 0; i < kRowSz; i++) if (x.d[i] != b[i]) { if (first < 0) first = static_cast<int>(i); diff++; }
         const bool same = x.done && diff == 0; if (!same) bad++; n++;
@@ -127,12 +127,12 @@ struct Xchg {
     std::vector<uint8_t> rx = std::vector<uint8_t>(kTableSz); uint64_t got = 0; uint32_t rx_crc = 0; bool rx_done = false;   // guest: the host's table
 };
 Xchg g_x;
-int8_t owner_of(int p, int r) { const uint32_t t = r32(kOwnerTablePtr); return okp(t) ? static_cast<int8_t>(g_ram[(t + static_cast<uint32_t>(p * 5 + r)) & 0x07FFFFFFu]) : -1; }
+int8_t owner_of(int p, int r) { const uint32_t t = r32(kOwnerTablePtr); return okp(t) ? static_cast<int8_t>(g_ram[psp_off((t + static_cast<uint32_t>(p * 5 + r)))]) : -1; }
 // 16 Dec (reg232 mp_room_overflow): an overflow member is room member 10+k (his rows carry that id), not the member his game mirrors. PSPRECOMP_TAGTEAM_OVFROW_OLD=1: the game's byte.
 int own_id() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OVFROW_OLD") != nullptr;
     if (!old && dissidia_tagteam_overflow_member()) { const int k = overflow_index(); if (k >= 0) return 10 + k; }
-    return static_cast<int8_t>(g_ram[kOwnIdAddr & 0x07FFFFFFu]); }
-uint8_t* table() { const uint32_t t = r32(kPartyTablePtr); return okp(t) ? g_ram + (t & 0x07FFFFFFu) : nullptr; }
+    return static_cast<int8_t>(g_ram[psp_off(kOwnIdAddr)]); }
+uint8_t* table() { const uint32_t t = r32(kPartyTablePtr); return okp(t) ? g_ram + psp_off(t) : nullptr; }
 
 void send_table(const uint8_t mac[6]) {
     uint8_t pkt[10 + kChunk];
@@ -168,11 +168,11 @@ static bool ownx_packet(const uint8_t src[6], const uint8_t* buf, int n) {
     return false;
 }
 
-static void w32(uint32_t a, uint32_t v) { std::memcpy(g_ram + (a & 0x07FFFFFFu), &v, 4); }
+static void w32(uint32_t a, uint32_t v) { std::memcpy(g_ram + psp_off(a), &v, 4); }
 // The net object's owner (root + 0x1660) vtable slot `slot` (its this-adjust at slot - 4), as retail calls it; arg >= 0 = a second argument.
 static void owner_call(uint8_t* rd, recomp_context* ctx, uint32_t root, uint32_t slot, int arg) {
     const uint32_t own = r32(root + 0x1660); if (!okp(own)) return;
-    const uint32_t vt = r32(own), fn = r32(vt + slot); int16_t adj; std::memcpy(&adj, g_ram + ((vt + slot - 4) & 0x07FFFFFFu), 2);
+    const uint32_t vt = r32(own), fn = r32(vt + slot); int16_t adj; std::memcpy(&adj, g_ram + psp_off((vt + slot - 4)), 2);
     FuncPtr f = psp_dispatch_probe_lookup(fn);
     if (!f) { std::fprintf(stderr, "[OWNSESSION] owner +0x%X %08X not found\n", slot, fn); return; }
     const recomp_context saved = *ctx;
@@ -279,8 +279,8 @@ void dissidia_own_session_install(uint8_t* rdram) {
             psp_dispatch_register(0x08907300u, [](uint8_t* rd, recomp_context* ctx) {   // barrier start
                 g_ram = rd; const uint32_t root = static_cast<uint32_t>(ctx->r[4]);
                 if (!barrier_own(root)) { ob0(rd, ctx); return; }
-                float k; std::memcpy(&k, g_ram + (0x089C9F54u & 0x07FFFFFFu), 4); const float t = static_cast<float>(static_cast<int32_t>(ctx->r[5])) * k;
-                w32(root + 0x1690, 0x12345u); std::memcpy(g_ram + ((root + 0x168C) & 0x07FFFFFFu), &t, 4); std::memset(g_ram + ((root + 0x1694) & 0x07FFFFFFu), 0, 0x40);
+                float k; std::memcpy(&k, g_ram + psp_off(0x089C9F54u), 4); const float t = static_cast<float>(static_cast<int32_t>(ctx->r[5])) * k;
+                w32(root + 0x1690, 0x12345u); std::memcpy(g_ram + psp_off((root + 0x168C)), &t, 4); std::memset(g_ram + psp_off((root + 0x1694)), 0, 0x40);
                 w32(root + 0x16D4, 0); w32(root + 0x1658, 9);
                 const uint32_t n = g_b.n + 1; g_b = Barrier{}; g_b.on = true; g_b.root = root; g_b.n = n;
                 std::fprintf(stderr, "[OWNSESSION] ready barrier %u on our channel (retail's state 9 skipped), timer %.0f\n", n, t);
@@ -300,9 +300,9 @@ void dissidia_own_session_install(uint8_t* rdram) {
                     std::fprintf(stderr, "[OWNSESSION] ready barrier %u done in %u frame(s): %d peer(s) ready, net state 6\n", g_b.n, g_b.frames, k);
                     return;
                 }
-                float t; std::memcpy(&t, g_ram + ((root + 0x168C) & 0x07FFFFFFu), 4);
+                float t; std::memcpy(&t, g_ram + psp_off((root + 0x168C)), 4);
                 if (t > 0.0f) {
-                    float d; std::memcpy(&d, g_ram + ((r32(0x089D69E0u) + 0x18) & 0x07FFFFFFu), 4); t -= d; std::memcpy(g_ram + ((root + 0x168C) & 0x07FFFFFFu), &t, 4);
+                    float d; std::memcpy(&d, g_ram + psp_off((r32(0x089D69E0u) + 0x18)), 4); t -= d; std::memcpy(g_ram + psp_off((root + 0x168C)), &t, 4);
                     if (t <= 0.0f) { g_b.on = false; owner_call(rd, ctx, root, 0x1C, 3); w32(root + 0x1658, 6); std::fprintf(stderr, "[OWNSESSION] ready barrier %u timed out: %d of %d peer(s) ready\n", g_b.n, have, k); return; }
                 }
                 if ((g_b.frames % 300) == 0) std::fprintf(stderr, "[OWNSESSION] ready barrier %u still waiting (frame %u): %d of %d peer(s) ready\n", g_b.n, g_b.frames, have, k);

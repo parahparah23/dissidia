@@ -249,7 +249,7 @@ void autoupdate(const fs::path dir) {
         changed.push_back(std::strtoull(kv.first.c_str(), nullptr, 16));
         if (changed.size() >= 32) { psp_texpack_files_changed(dir.u8string(), changed); changed.clear(); }   // shown as they arrive
     }
-    // Textures dropped from the repository: our flat <id><ext> files the list no longer has go (Niosa's files sit in subfolders).
+    // Textures dropped from the repository: our flat <id><ext> files the list no longer has go (files in subfolders are left alone).
     std::vector<fs::path> stale;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string n = it->path().filename().u8string();

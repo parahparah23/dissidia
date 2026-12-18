@@ -173,7 +173,7 @@ FuncPtr dissidia_overlay_resolver(uint32_t vaddr) {
 // overlay only (the address belongs to another function in the menu / extra overlays). PSPRECOMP_TAGTEAM_REGNUM_OLD=1: old.
 static void dissidia_feral_field_burster(uint8_t* rdram, recomp_context* ctx) {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_REGNUM_OLD") != nullptr;
-    uint32_t id; std::memcpy(&id, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    uint32_t id; std::memcpy(&id, rdram + psp_off(OVL_BASE), 4);
     if (old || id != 1) { if (FuncPtr f = dissidia_overlay_resolver(0x08A50154u)) f(rdram, ctx); return; }
     ctx->r[4] = static_cast<int32_t>(psp_mem_read<uint32_t>(rdram, 0x08A50568u));
     ctx->r[2] = static_cast<int32_t>(psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[4]) + 4u));
