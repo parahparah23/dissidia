@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write manifest.json for a GitHub Release from the archives built by build_release.py.
 
-  make_manifest.py --version V --repo owner/name --assets DIR [--tag vV] [-o manifest.json]
+  make_manifest.py --version V --repo owner/name --assets DIR [--tag vV] [--previous manifest.json] [-o manifest.json]
 
 DIR holds DissidiaRecomp-<version>-<platform>.tar.xz / .zip (+ .sha256) and, for Android, DissidiaRecomp-Setup-<version>-android.apk (+ .fp, the build
 fingerprint of the app's contents, written by android/pack_setup_app.py). The manifest is what the updater downloads first (a few KB):
@@ -12,7 +12,19 @@ fingerprint of the app's contents, written by android/pack_setup_app.py). The ma
 
 The fingerprints come from each archive's release.json: when rebuild_fingerprint differs from the installed one the game has to be
 translated and compiled again, when only relink_fingerprint differs the new core is swapped in and relinked (fast), otherwise only
-files are replaced. Python 3 standard library only.
+files are replaced.
+
+Installer and game parts (docs/installer.md "Separate installer and game releases"): DIR may also hold component archives
+DissidiaRecomp-installer-<v>-<platform>.* / DissidiaRecomp-game-<v>-<platform>.* (release/assemble.py --component-archives). They go
+into "components":
+
+  "components": {"installer": {"version": .., "layout_api": N, "platforms": {<platform>: {asset, url, sha256, size}}},
+                 "game": {"version": .., "min_layout_api": N, "platforms": {<platform>: {asset, url, sha256, size, bundle_version,
+                          rebuild_fingerprint, relink_fingerprint}}}}
+
+A release builds one part: --previous (the last release's manifest) gives the other part, its entries pointing at the release that
+built it, and the keys of installs from before the split ("version", "platforms": the combined archive, the Android APK) when this
+release has none of them. Python 3 standard library only.
 """
 import argparse
 import datetime
@@ -45,56 +57,96 @@ def read_release_json(path):
         return json.loads(t.extractfile(name).read())
 
 
+def read_component_json(path):
+    if path.endswith(".zip"):
+        with zipfile.ZipFile(path) as z:
+            name = next(n for n in z.namelist() if n.endswith("/component.json") and n.count("/") == 1)
+            return json.loads(z.read(name))
+    with tarfile.open(path) as t:
+        name = next(n for n in t.getnames() if n.endswith("/component.json") and n.count("/") == 1)
+        return json.loads(t.extractfile(name).read())
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--version", required=True)
+    ap.add_argument("--version", help="the version of the combined archives / APK in DIR (needed when there are any)")
     ap.add_argument("--repo", required=True)
     ap.add_argument("--assets", required=True)
     ap.add_argument("--tag")
+    ap.add_argument("--previous", help="the previous release's manifest.json: the parts and keys this release does not build")
     ap.add_argument("--base-url", help="download base instead of the GitHub release url (tests: file:///dir)")
     ap.add_argument("-o", "--output", default="manifest.json")
     a = ap.parse_args()
-    tag = a.tag or "v" + a.version
+    tag = a.tag or "v" + (a.version or "")
+    prev = json.load(open(a.previous)) if a.previous else {}
+
+    def url(fn):
+        return (a.base_url.rstrip("/") + "/" + fn) if a.base_url else "https://github.com/%s/releases/download/%s/%s" % (a.repo, tag, fn)
+
     plats = {}
+    comps = {}
     for fn in sorted(os.listdir(a.assets)):
+        path = os.path.join(a.assets, fn)
+        cm = re.fullmatch(r"DissidiaRecomp-(installer|game)-(.+)-((?:linux|windows)-x86_64)\.(tar\.xz|zip)", fn)
+        if cm:
+            meta = read_component_json(path)
+            comp, ver, plat = cm.group(1), cm.group(2), cm.group(3)
+            if meta.get("component") != comp or meta.get("version") != ver or meta.get("platform") != plat:
+                sys.exit("%s: its component.json says %s %s %s" % (fn, meta.get("component"), meta.get("version"), meta.get("platform")))
+            c = comps.setdefault(comp, {"version": ver, "platforms": {}})
+            if c["version"] != ver:
+                sys.exit("%s: two %s versions in one release (%s, %s)" % (fn, comp, c["version"], ver))
+            if meta.get("commit"):   # the source commit (release/check_parts.py plan: a reused installer must match its sources)
+                c["commit"] = meta["commit"]
+            if comp == "installer":
+                c["layout_api"] = int(meta.get("layout_api", 1))
+            else:
+                c["min_layout_api"] = int(meta.get("min_layout_api", 1))
+            e = {"asset": fn, "url": url(fn), "sha256": sha256(path), "size": os.path.getsize(path)}
+            if comp == "game":
+                for k in ("bundle_version", "rebuild_fingerprint", "relink_fingerprint"):
+                    e[k] = meta[k]
+            c["platforms"][plat] = e
+            continue
         am = re.fullmatch(r"DissidiaRecomp-Setup-(.+)-android\.apk", fn)
         if am:   # the Android setup app: updated by installing the new APK (games/dissidia/tools/update.py android-check)
             if am.group(1) != a.version:
                 sys.exit("%s: version %s does not match --version %s" % (fn, am.group(1), a.version))
-            path = os.path.join(a.assets, fn)
             fp = open(path + ".fp").read().strip() if os.path.isfile(path + ".fp") else ""
-            plats["android-aarch64"] = {
-                "asset": fn,
-                "url": ((a.base_url.rstrip("/") + "/" + fn) if a.base_url else "https://github.com/%s/releases/download/%s/%s" % (a.repo, tag, fn)),
-                "sha256": sha256(path),
-                "size": os.path.getsize(path),
-                "build_fingerprint": fp,
-            }
+            plats["android-aarch64"] = {"asset": fn, "url": url(fn), "sha256": sha256(path), "size": os.path.getsize(path), "build_fingerprint": fp}
             continue
         m = re.fullmatch(r"DissidiaRecomp-(.+)-((?:linux|windows)-x86_64)\.(tar\.xz|zip)", fn)
         if not m:
             continue
         if m.group(1) != a.version:
             sys.exit("%s: version %s does not match --version %s" % (fn, m.group(1), a.version))
-        path = os.path.join(a.assets, fn)
         rj = read_release_json(path)
         plats[m.group(2)] = {
-            "asset": fn,
-            "url": ((a.base_url.rstrip("/") + "/" + fn) if a.base_url else "https://github.com/%s/releases/download/%s/%s" % (a.repo, tag, fn)),
-            "sha256": sha256(path),
-            "size": os.path.getsize(path),
+            "asset": fn, "url": url(fn), "sha256": sha256(path), "size": os.path.getsize(path),
             "bundle_version": rj["bundle_version"],
             "rebuild_fingerprint": rj["rebuild_fingerprint"],
             "relink_fingerprint": rj["relink_fingerprint"],
         }
+    # the keys installs from before the split read (combined archives, APK): this release's, else the previous release's
+    version = a.version if plats else prev.get("version")
     if not plats:
+        plats = prev.get("platforms", {})
+    for comp, c in (prev.get("components") or {}).items():
+        comps.setdefault(comp, c)
+    if not plats and not comps:
         sys.exit("no release archives found in " + a.assets)
-    manifest = {"schema": 1, "version": a.version, "min_wizard_version": WIZARD_VERSION,
+    if "installer" in comps and "game" in comps and comps["game"].get("min_layout_api", 1) > comps["installer"].get("layout_api", 1):
+        sys.exit("game %s needs installer layout %d, installer %s has %d" % (comps["game"]["version"], comps["game"]["min_layout_api"],
+                 comps["installer"]["version"], comps["installer"]["layout_api"]))
+    manifest = {"schema": 1, "version": version, "min_wizard_version": WIZARD_VERSION,
                 "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "platforms": plats}
+    if comps:
+        manifest["components"] = comps
     with open(a.output, "w") as f:
         json.dump(manifest, f, indent=1, sort_keys=True)
         f.write("\n")
-    print("wrote %s: %s" % (a.output, ", ".join(sorted(plats))))
+    print("wrote %s: %s%s" % (a.output, ", ".join(sorted(plats)),
+          "".join("; %s %s (%s)" % (k, v["version"], ", ".join(sorted(v["platforms"]))) for k, v in sorted(comps.items()))))
 
 
 if __name__ == "__main__":

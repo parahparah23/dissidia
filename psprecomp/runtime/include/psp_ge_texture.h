@@ -25,6 +25,7 @@ struct TexCacheEntry {
     bool valid = false;
     bool mips = false;      // texture-pack replacement uploaded with generated mip levels
     bool replaced = false;  // texture-pack replacement / upscaled image (not the game's own texels)
+    bool astc = false;      // uploaded as ASTC blocks with MAX_LEVEL set to its last level (issue #145): reset before other uploads
     uint32_t avg_rgba = 0xFFFFFFFFu;   // average colour of the game's texels (RGBA8, R low byte); ray-traced reflections shade hits with it
     uint64_t pending_id = 0;   // a texture-pack decode (worker thread) this entry waits for: it shows the game's own texels until then
     uint64_t pack_id = 0;   // texture-pack id (psp_tex_pack.h); 0 = not computed / not a game texture

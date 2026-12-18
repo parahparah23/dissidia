@@ -36,6 +36,8 @@ struct DeviceInfo {
     double vram_total_gb = -1;   // largest device-local heap
 };
 bool device_info(DeviceInfo* out);
+/// The device samples ASTC LDR blocks of this GL_COMPRESSED_RGBA_ASTC_*_KHR format (glCompressedTexImage2D works; issue #145).
+bool astc_ldr(unsigned gl_format);
 /// GPU time, for the performance overlay. take_perf() returns the averages since its last call: gpu_ms = GPU time per frame (timestamp
 /// queries around every submission), passes = the most expensive render passes / other GPU work, per frame, largest first.
 /// set_profile(true) turns the per-pass recording on (a few timestamps per pass), off again when the overlay is closed.

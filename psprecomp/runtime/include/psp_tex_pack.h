@@ -44,6 +44,16 @@ uint64_t psp_texpack_make_id(const uint8_t* raw, size_t raw_len, int fmt, int w,
 /// (a bad file is reported once and treated as a miss).
 bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h);
 
+/// GPU ASTC (issue #145): with psp_texpack_set_gpu_astc(true) (the renderer samples ASTC LDR) an <id>.astc replacement is not decoded:
+/// psp_texpack_load_replacement_ex hands over the file (out.astc, out.rgba empty; psp_astc_levels lists its levels) when the caller
+/// allows blocks and the file has the mip levels the texture needs (any it carries, or none needed: at most 2x the original and
+/// mips_always off). Otherwise out.rgba holds the decoded pixels, as from psp_texpack_load_replacement.
+struct PspTexWant { bool blocks_ok = false; int orig_w = 0, orig_h = 0; bool mips_always = false; };
+struct PspTexReplacement { std::vector<uint8_t> rgba; std::vector<uint8_t> astc; int w = 0, h = 0; };
+void psp_texpack_set_gpu_astc(bool on);
+bool psp_texpack_gpu_astc();
+bool psp_texpack_load_replacement_ex(uint64_t id, const PspTexWant& want, PspTexReplacement& out);
+
 /// Render thread only. With async on, a replacement that is not decoded yet answers false (queued on worker threads) and the
 /// caller binds the game's own texture; psp_texpack_take_pending() then returns the id to wait for (0 = nothing pending; reading
 /// it clears it) and psp_texpack_pending_ready(id) says when the lookup should be repeated (decoded, or failed).
@@ -113,6 +123,7 @@ uint32_t psp_texpack_quick_hash(const uint8_t* p, size_t size, bool aligned);
 /// (false while the texture was not bound yet or nothing replaces it). Registering a watch turns id computation on. Any thread.
 void psp_texpack_watch(uint64_t id);
 bool psp_texpack_watching();
+bool psp_texpack_is_watched(uint64_t id);   // a watch is registered for this id
 bool psp_texpack_watched(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h);
 void psp_texpack_watch_store(uint64_t id, const uint8_t* rgba, int w, int h);   // the texture binder
 
@@ -132,6 +143,20 @@ bool psp_astc_cpu_ok();   // x86: SSE4.1 + POPCNT, which the decoder is built fo
 // The PC installer's check before it offers the ASTC pack: CPU, a known picture decoded right, and fast enough (<= 30 ms per Mpx).
 bool psp_astc_selftest(std::string* why, double* ms_per_mpx);
 bool psp_astc_decode_rgba(const uint8_t* d, size_t len, std::vector<uint8_t>& rgba, int& w, int& h, std::string* err);
+// The pack's .astc files may carry pre-built mip levels after level 0 (tools/texpack_astc.py --mips): a 16-byte "PRMP" tail header,
+// then levels 1..n in the same block size, each max(1, w >> i) x max(1, h >> i). Readers that know only the .astc container
+// (older builds, astcenc) decode level 0 and ignore the rest. psp_astc_levels lists the levels (levels = 1 without a valid tail).
+constexpr int kPspAstcMaxLevels = 16;
+struct PspAstcLevels {
+    int bx = 0, by = 0, w = 0, h = 0, levels = 0;
+    const uint8_t* data[kPspAstcMaxLevels] = {};   // block data of each level (points into the file)
+    size_t size[kPspAstcMaxLevels] = {};
+    bool tail_bad = false;                        // a tail was there but did not check out (levels = 1 then)
+};
+bool psp_astc_levels(const uint8_t* d, size_t len, PspAstcLevels& out, std::string* err);
+size_t psp_astc_level_bytes(int bx, int by, int w, int h);   // block data of one level
+/// GL_COMPRESSED_RGBA_ASTC_<bx>x<by>_KHR for a 2D block size the formats have, else 0.
+unsigned psp_astc_gl_format(int bx, int by);
 bool psp_png_decode_rgba(const uint8_t* file, size_t len, std::vector<uint8_t>& rgba, int& w, int& h,
                          std::string* err);
 void psp_texpack_scale_rgba(const uint8_t* src, int w, int h, int factor, std::vector<uint8_t>& out);

@@ -63,6 +63,7 @@
     X(glTexImage2D) \
     X(glTexSubImage2D) \
     X(glGenerateMipmap) \
+    X(glCompressedTexImage2D) \
     X(glGenFramebuffers) \
     X(glDeleteFramebuffers) \
     X(glBindFramebuffer) \
@@ -180,6 +181,7 @@ void psp_gl_table_use_gles();   // psp_gl_table.cpp
 #define glTexImage2D g_psp_gl.glTexImage2D
 #define glTexSubImage2D g_psp_gl.glTexSubImage2D
 #define glGenerateMipmap g_psp_gl.glGenerateMipmap
+#define glCompressedTexImage2D g_psp_gl.glCompressedTexImage2D
 #define glGenFramebuffers g_psp_gl.glGenFramebuffers
 #define glDeleteFramebuffers g_psp_gl.glDeleteFramebuffers
 #define glBindFramebuffer g_psp_gl.glBindFramebuffer
@@ -290,6 +292,7 @@ void psp_gl_table_use_gles();   // psp_gl_table.cpp
 #undef glTexImage2D
 #undef glTexSubImage2D
 #undef glGenerateMipmap
+#undef glCompressedTexImage2D
 #undef glGenFramebuffers
 #undef glDeleteFramebuffers
 #undef glBindFramebuffer

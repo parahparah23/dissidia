@@ -13,6 +13,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#ifndef _WIN32
+#include <unistd.h>   // mkdtemp (macOS declares it only here)
+#endif
 
 namespace fs = std::filesystem;
 using namespace psp_cloud;
@@ -258,7 +261,8 @@ int main() {
         CHECK(!unpack_save(Bytes{1, 2, 3}, T + "/unp3").empty());
         Bytes cut(blob.begin(), blob.begin() + blob.size() / 2);
         CHECK(!unpack_save(cut, T + "/unp4").empty());
-        CHECK(!fs::exists(T + "/xyz") && !fs::exists(T + "/unp2/../x"));
+        // nothing written outside unp2 (the entry was "../xyz") nor inside it. Not "T/x": macOS file systems ignore case, and T/X exists
+        CHECK(!fs::exists(T + "/xyz") && (!fs::exists(T + "/unp2") || fs::is_empty(T + "/unp2")));
     }
 
     // meta text round trip and rejection of junk

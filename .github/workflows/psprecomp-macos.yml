@@ -1,0 +1,57 @@
+name: macOS build check
+
+# Issue #151, first step: keep the runtime compiling on macOS (Apple clang, libc++, Homebrew SDL2), so the platform does not rot
+# while there is no Mac to test on. It builds what needs no game data: the header stub from the shipped analysis
+# (psprecomp recompile --headers-only, as release/build_release.py does), the runtime core library psprecomp_core with the
+# Dissidia game module, and the host unit tests (ctest). Nothing is run against the game and nothing is published.
+# The Vulkan backend is off on Apple (runtime/CMakeLists.txt: it would need MoltenVK), so this is the OpenGL 3.3 build.
+
+# Releases: when Mac releases exist, they are added by a separate workflow after a release publishes, never as a release job
+# (docs/installer.md "macOS releases"), so a busy Mac runner cannot hold a release up.
+# Manual only for now: GitHub never assigned a hosted macOS runner to the first runs (16 Dec, "not acquired by Runner of type hosted
+# even after multiple attempts", arm64 and Intel), so on pull requests it would only fail. Add pull_request / push triggers back once a run goes through.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: psprecomp
+
+jobs:
+  core-and-tests:
+    name: macOS ${{ matrix.arch }} core + host tests
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }          # Apple silicon
+          - { arch: x86_64, runner: macos-15-intel }   # Intel Macs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Dependencies (Homebrew)
+        run: brew install sdl2 freetype pkg-config ninja
+      - name: Recompiler
+        run: cargo build --release -p psp-cli
+      - name: Header stub (no game data; the same step as the release build)
+        run: |
+          mkdir -p work/stub
+          gzip -dc games/dissidia/analysis/analysis.json.gz > work/stub/analysis.json
+          PSPRECOMP_CROSS_MID=1 target/release/psprecomp recompile work/stub/analysis.json --config games/dissidia/game.toml \
+            -o work/stub/out --headers-only
+      - name: Configure
+        run: cmake -S runtime -B work/core -G Ninja -DCMAKE_BUILD_TYPE=Release -DPSPRECOMP_OUTPUT_DIR="$PWD/work/stub/out"
+      - name: Runtime core (psprecomp_core)
+        run: cmake --build work/core -j "$(sysctl -n hw.ncpu)" --target psprecomp_core
+      - name: Host tests
+        run: |
+          targets=$(ninja -C work/core -t targets all | sed -n 's/^\(test_[a-z0-9_]*\):.*/\1/p' | sort -u)
+          # -k 0: keep going after a failed file, so one run lists every Mac build error
+          cmake --build work/core -j "$(sysctl -n hw.ncpu)" --target $targets -- -k 0
+          ctest --test-dir work/core --output-on-failure --timeout 300

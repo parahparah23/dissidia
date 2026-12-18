@@ -10,6 +10,7 @@
 #include "psp_prof.h"
 #include "psp_ge_constants.h"
 #include "psp_tex_pack.h"
+#include "psp_astc_gl.h"
 #include "psp_fx_shader.h"
 #include "psp_refl_table.h"
 #include "psp_memory.h"
@@ -65,6 +66,35 @@ static float aniso_applied() {   // the max anisotropy to set, 1 when off or uns
         std::fprintf(stderr, "[TEX] anisotropic filtering %dx requested, driver max %.0f\n", want, mx);
     }
     return g_aniso_hw_max >= 2.f ? std::min(float(want), g_aniso_hw_max) : 1.f;
+}
+
+// ASTC replacements as GPU blocks (issue #145): decided once on the render thread, at the first replacement. The phone pack's
+// <id>.astc files are then uploaded as they are (glCompressedTexImage2D, their pre-built mip levels) instead of being decoded to RGBA
+// on the CPU: ~8x less texture memory and no decode. PSPRECOMP_TEXPACK_ASTC_GPU=0 keeps the CPU decode.
+static int g_astc_gpu = -1;
+static bool astc_gpu() {
+    if (g_astc_gpu >= 0) return g_astc_gpu == 1;
+    const char* e = std::getenv("PSPRECOMP_TEXPACK_ASTC_GPU");
+    std::string why = "off (PSPRECOMP_TEXPACK_ASTC_GPU=0)";
+    const bool on = !(e && e[0] == '0') && psp_astc_gpu_detect(&why);
+    g_astc_gpu = on ? 1 : 0;
+    psp_texpack_set_gpu_astc(on);
+    std::fprintf(stderr, "[TEX] ASTC texture pack files: %s (%s)\n", on ? "uploaded as GPU blocks" : "decoded on the CPU", why.c_str());
+    return on;
+}
+
+// Upload an .astc replacement to the bound texture; false when the driver refused it (then every later one is decoded on the CPU).
+static bool upload_astc(const std::vector<uint8_t>& file, int* levels) {
+    static int checks = 0;   // the first uploads are checked with glGetError (a driver that lists ASTC but refuses it)
+    const bool check = checks < 8;
+    if (check) checks++;
+    unsigned ge = 0;
+    if (psp_astc_gl_upload(file.data(), file.size(), check, levels, &ge)) return true;
+    if (ge) {
+        std::fprintf(stderr, "[TEX] the driver refused an ASTC upload (GL error 0x%x): ASTC files are decoded on the CPU from now on\n", ge);
+        g_astc_gpu = 0; psp_texpack_set_gpu_astc(false);
+    }
+    return false;
 }
 
 // ---- FNV-1a hash ----
@@ -829,6 +859,7 @@ GLuint ge_texture_bind(
         // First sight of this movie buffer (or its slot was evicted).
         if (entry.gl_tex == 0) glGenTextures(1, &entry.gl_tex);
         bind_tex2d(entry.gl_tex);
+        if (entry.astc) { glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000); entry.astc = false; }   // (the slot last held ASTC levels)
         entry.width = 0; entry.height = 0;   // force storage allocation
         upload_movie_rows(entry, rdram, masked_addr, width, height, bufw, mv_rows, mv_serial);
         entry.psp_addr = psp_addr;
@@ -915,8 +946,17 @@ GLuint ge_texture_bind(
         tid = psp_texpack_make_id(src_data, (size_t)width_bytes * height, fmt, width, height,
                                   fmt == GE_TFMT_CLUT4 ? 4 : fmt == GE_TFMT_CLUT8 ? 8 : 0, clut_rgba);
     psp_texpack_take_pending();
-    if (pack_on && !replaced)
-        replaced = psp_texpack_load_replacement(tid, pack_px, pack_w, pack_h);
+    std::vector<uint8_t> pack_astc;    // an .astc replacement kept as GPU blocks (issue #145): its file
+    if (pack_on && !replaced) {
+        // Blocks unless the binder needs the pixels (watched textures). A button-symbol redraw starts from the game's own pixels and
+        // drops the blocks below; the editor's size test alone would keep every texture of a prompt sheet's size (128x128, 64x64 ...) on the CPU.
+        PspTexWant want;
+        want.blocks_ok = astc_gpu() && !psp_texpack_is_watched(tid);
+        want.orig_w = width; want.orig_h = height; want.mips_always = aniso_applied() > 1.f;
+        PspTexReplacement rep;
+        replaced = psp_texpack_load_replacement_ex(tid, want, rep);
+        if (replaced) { pack_w = rep.w; pack_h = rep.h; if (rep.astc.empty()) pack_px.swap(rep.rgba); else pack_astc.swap(rep.astc); }
+    }
 
     // PPSSPP-style pack (textures.ini + hash-named files): its key comes from the raw guest memory, not from the decoded texels.
     // The same description of the texture gives the texture editor its key (psp_texpack_set_editor), pack or no pack.
@@ -1020,7 +1060,7 @@ GLuint ge_texture_bind(
             const std::string pkey = psp_texpack_ppsspp_key(ppsspp_tex());
             std::vector<uint8_t> ed;
             int ew = 0, eh = 0;
-            if (edit(pkey, rgba.data(), width, height, ed, ew, eh)) { pack_px.swap(ed); pack_w = ew; pack_h = eh; edited = true; }
+            if (edit(pkey, rgba.data(), width, height, ed, ew, eh)) { pack_px.swap(ed); pack_w = ew; pack_h = eh; edited = true; pack_astc.clear(); }
         }
         if (!edited) rgba.clear();
     }
@@ -1112,7 +1152,7 @@ GLuint ge_texture_bind(
     // A display list that ran into data (an unknown command before it, then garbage state) can ask for a texture of up to 32768 x 32768 (the size fields are
     // 4-bit exponents; the PSP's real maximum is 512): the driver then aborted inside vmaCreateImage (Deck, 3 Dec: libvulkan_radeon stack-smashing abort).
     // Such a texture is uploaded as one transparent pixel instead.
-    if (pack_px.empty() && (width <= 0 || height <= 0 || width > 1024 || height > 1024)) {
+    if (pack_px.empty() && pack_astc.empty() && (width <= 0 || height <= 0 || width > 1024 || height > 1024)) {
         static int warned = 0;
         if (warned++ < 8) std::fprintf(stderr, "[TEX] implausible texture %dx%d at 0x%08X (a list that ran into data?): uploaded as 1x1\n", width, height, psp_addr);
         width = height = 1; rgba.assign(4, 0);
@@ -1122,8 +1162,18 @@ GLuint ge_texture_bind(
         glGenTextures(1, &entry.gl_tex);
     }
     bind_tex2d(entry.gl_tex);
-    const bool pack_px_used = !pack_px.empty();
-    if (pack_px_used) {
+    int astc_levels = 0;
+    if (!pack_astc.empty() && !upload_astc(pack_astc, &astc_levels)) {   // (refused: decode it after all)
+        std::string err;
+        if (!psp_astc_decode_rgba(pack_astc.data(), pack_astc.size(), pack_px, pack_w, pack_h, &err)) { pack_px.clear(); replaced = false; decode_original(); }   // (then the game's own texture)
+        pack_astc.clear();
+    }
+    if (astc_levels == 0 && entry.astc) { glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000); }   // this texture object held ASTC levels
+    entry.astc = astc_levels > 0;
+    const bool pack_px_used = !pack_px.empty() || entry.astc;
+    if (entry.astc) {
+        entry.mips = astc_levels > 1;   // its own levels (the loader took it only when it needs none or has them)
+    } else if (pack_px_used) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pack_w, pack_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pack_px.data());
         // Minified replacements alias without mips; generate them when the
         // image is more than 2x the original (the game picks whether they are

@@ -1,0 +1,18 @@
+{
+ "_doc": "The two parts of a release (docs/installer.md \"Separate installer and game releases\"). installer.version: raise it in every change that touches installer.sources (the pull request check, release/check_parts.py, enforces this; the next release, game or installer-v<version> tag, then builds the new installer). installer.layout_api: what the wizard understands of a release folder (setup/install.h Layout, update.py's output); raise it when a game part could need the new wizard. game.min_layout_api: the lowest installer layout_api the game part works with; raise it in the same change as a game part that needs a newer wizard. installer.sources: what the wizard program is built from (setup/CMakeLists.txt): add a file here when the wizard starts compiling or including it.",
+ "installer": {
+  "version": "1.0.0",
+  "layout_api": 1,
+  "sources": [
+   "setup/*",
+   "games/dissidia/runtime/dlc_import.*",
+   "runtime/src/hle/psp_savedata_dialog.*", "runtime/src/hle/psp_settings_render.inc", "runtime/src/hle/psp_savemgr.*",
+   "runtime/src/hle/psp_savebackup.*", "runtime/src/hle/psp_savedata_crypto.*", "runtime/src/hle/psp_http.*",
+   "runtime/src/psp_report.cpp", "runtime/include/psp_report.h", "runtime/include/psp_platform.h",
+   "runtime/src/psp_astc.cpp", "runtime/include/psp_astc*.h", "runtime/third_party/astcenc/*",
+   "runtime/assets/ca/*", "runtime/assets/fonts/*", "runtime/assets/embed_*.cmake", "runtime/cmake/psp_mbedtls.cmake"
+  ],
+  "not_sources": ["setup/tests/*", "setup/android_engine.cpp"]
+ },
+ "game": {"min_layout_api": 1}
+}

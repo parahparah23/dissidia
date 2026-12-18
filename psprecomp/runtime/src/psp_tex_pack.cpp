@@ -91,7 +91,8 @@ struct State {
     // Decoded replacement pixels (LRU). Without it every texture-cache miss re-read and re-decoded the PNG on the
     // render thread (a 1024x1024 PNG ~15-30 ms, the 4096x4096 one far more): a visible hitch whenever a replaced
     // texture came back on screen (22 Oct, "lag when battlegen occurs"). PSPRECOMP_TEXPACK_CACHE_MB, default 384.
-    struct ReplEntry { std::vector<uint8_t> px; int w, h; std::list<uint64_t>::iterator lru; };
+    // astc: the .astc file itself (blocks for the GPU, issue #145) instead of decoded pixels (px empty then)
+    struct ReplEntry { std::vector<uint8_t> px; int w, h; std::list<uint64_t>::iterator lru; std::vector<uint8_t> astc; };
     std::unordered_map<uint64_t, ReplEntry> repl_cache;
     std::list<uint64_t> repl_lru;              // front = most recently used
     size_t repl_bytes = 0;
@@ -288,6 +289,11 @@ void psp_texpack_watch(uint64_t id) {
     g_watch_any = true;
 }
 bool psp_texpack_watching() { return g_watch_any.load(std::memory_order_relaxed); }
+bool psp_texpack_is_watched(uint64_t id) {
+    if (!g_watch_any.load(std::memory_order_relaxed)) return false;
+    std::lock_guard<std::mutex> lk(g_watch_mu);
+    return g_watch.count(id) != 0;
+}
 bool psp_texpack_watched(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
     std::lock_guard<std::mutex> lk(g_watch_mu);
     auto it = g_watch.find(id);
@@ -454,8 +460,18 @@ namespace {
 // psp_texpack_set_async(true): a replacement that is not in the decoded cache is read + decoded on a small worker pool and the
 // lookup answers "no replacement yet" (the caller shows the game's own texture and remembers psp_texpack_take_pending()); the
 // finished image is handed over by the next lookup of the same id. repl_cache itself stays render-thread only.
-struct AsyncDone { std::vector<uint8_t> px; int w = 0, h = 0; bool ok = false; std::string err; double ms = 0; size_t fsz = 0; };
-struct AsyncJob { uint64_t id; std::string path; };
+struct AsyncDone { std::vector<uint8_t> px; int w = 0, h = 0; bool ok = false; std::string err; double ms = 0; size_t fsz = 0; std::vector<uint8_t> astc; };
+// What the caller can take as GPU blocks (issue #145): an .astc file is kept compressed (not decoded) when the GPU samples ASTC and the
+// file needs no mip levels it does not have; the rule is the texture binder's own (psp_ge_texture.cpp: mips when the replacement is
+// more than 2x the original, or with anisotropic filtering).
+struct Want { bool astc = false; int orig_w = 0, orig_h = 0; bool mips_always = false; };
+struct AsyncJob { uint64_t id; std::string path; Want want; };
+std::atomic<bool> g_gpu_astc{false};
+
+bool astc_usable(const PspAstcLevels& L, const Want& w) {
+    if (L.levels > 1) return true;
+    return !w.mips_always && L.w <= 2 * w.orig_w && L.h <= 2 * w.orig_h;
+}
 struct Async {
     std::mutex mu; std::condition_variable cv;
     std::deque<AsyncJob> q; std::unordered_set<uint64_t> inflight;
@@ -466,7 +482,7 @@ std::atomic<bool> g_async_on{false};
 Async* g_async = nullptr;
 thread_local uint64_t t_pending = 0;
 
-bool read_decode(const std::string& path, AsyncDone& d) {
+bool read_decode(const std::string& path, AsyncDone& d, const Want& want = Want{}) {
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<uint8_t> file;
     if (FILE* f = std::fopen(path.c_str(), "rb")) {
@@ -477,6 +493,15 @@ bool read_decode(const std::string& path, AsyncDone& d) {
         std::fclose(f);
     }
     d.err = "unreadable"; d.fsz = file.size();
+    if (want.astc && psp_astc_is(file.data(), file.size())) {
+        PspAstcLevels L;
+        if (psp_astc_levels(file.data(), file.size(), L, &d.err) && astc_usable(L, want)) {
+            if (L.tail_bad) std::fprintf(stderr, "[TEXPACK] %s: its mip levels are damaged (level 0 used)\n", path.c_str());
+            d.w = L.w; d.h = L.h; d.astc = std::move(file); d.ok = true;
+            d.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            return true;
+        }
+    }
     d.ok = !file.empty() && (psp_astc_is(file.data(), file.size()) ? psp_astc_decode_rgba(file.data(), file.size(), d.px, d.w, d.h, &d.err)
                                                                    : psp_png_decode_rgba(file.data(), file.size(), d.px, d.w, d.h, &d.err));
     d.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -493,7 +518,7 @@ void async_worker() {
             j = std::move(a->q.front()); a->q.pop_front();
         }
         AsyncDone d;
-        read_decode(j.path, d);
+        read_decode(j.path, d, j.want);
         std::lock_guard<std::mutex> lk(a->mu);
         a->inflight.erase(j.id);
         a->done[j.id] = std::move(d);
@@ -508,12 +533,25 @@ void async_start() {
     for (int i = 0; i < n; i++) std::thread(async_worker).detach();
 }
 
+// A cached .astc kept as blocks, asked for as pixels (the caller cannot take blocks this time): decoded here, on this thread.
+bool astc_to_rgba(const std::vector<uint8_t>& f, std::vector<uint8_t>& rgba, int& w, int& h) {
+    std::string err;
+    return psp_astc_decode_rgba(f.data(), f.size(), rgba, w, h, &err);
+}
+
 // Decoded-PNG LRU shared by the id packs and the PPSSPP packs (cache id = the texture id, or a hash of the file name).
-bool load_png_cached(uint64_t id, const std::string& path, std::vector<uint8_t>& rgba, int& w, int& h) {
+// With want.astc an .astc file may come back as blocks (out.astc, out.rgba empty).
+bool load_cached(uint64_t id, const std::string& path, PspTexReplacement& out, const Want& want) {
+    out.rgba.clear(); out.astc.clear();
     if (auto c = g.repl_cache.find(id); c != g.repl_cache.end()) {
         g.repl_lru.splice(g.repl_lru.begin(), g.repl_lru, c->second.lru);
-        rgba = c->second.px; w = c->second.w; h = c->second.h;
-        return true;
+        out.w = c->second.w; out.h = c->second.h;
+        if (c->second.astc.empty()) { out.rgba = c->second.px; return true; }
+        if (want.astc) {   // (the rule again: the mips this caller needs may have changed, e.g. anisotropic filtering turned on)
+            PspAstcLevels L; std::string err;
+            if (psp_astc_levels(c->second.astc.data(), c->second.astc.size(), L, &err) && astc_usable(L, want)) { out.astc = c->second.astc; return true; }
+        }
+        return astc_to_rgba(c->second.astc, out.rgba, out.w, out.h);
     }
     AsyncDone d;
     bool have = false;
@@ -523,34 +561,45 @@ bool load_png_cached(uint64_t id, const std::string& path, std::vector<uint8_t>&
         if (auto it = g_async->done.find(id); it != g_async->done.end()) { d = std::move(it->second); g_async->done.erase(it); have = true; }
         else {
             if (g.bad.count(id)) return false;
-            if (g_async->inflight.insert(id).second) { g_async->q.push_back({id, path}); g_async->cv.notify_one(); }
+            if (g_async->inflight.insert(id).second) { g_async->q.push_back({id, path, want}); g_async->cv.notify_one(); }
             t_pending = id;
             return false;
         }
     }
-    if (!have) read_decode(path, d);
+    if (!have) read_decode(path, d, want);
     if (d.ok) {
-        rgba = std::move(d.px); w = d.w; h = d.h;
+        out.w = d.w; out.h = d.h;
+        const bool blocks = !d.astc.empty();
         if (d.ms >= g.slow_ms)
-            std::fprintf(stderr, "[TEXPACK] slow load %s: %dx%d, %zu B png, %.1f ms%s (cached now, %zu MB in cache)\n",
-                         path.c_str(), w, h, d.fsz, d.ms, have ? " (worker)" : "", (g.repl_bytes + rgba.size()) >> 20);
-        const size_t sz = rgba.size();
+            std::fprintf(stderr, "[TEXPACK] slow load %s: %dx%d, %zu B %s, %.1f ms%s (cached now, %zu MB in cache)\n",
+                         path.c_str(), d.w, d.h, d.fsz, blocks ? "astc (GPU)" : "file", d.ms, have ? " (worker)" : "",
+                         (g.repl_bytes + d.px.size() + d.astc.size()) >> 20);
+        const size_t sz = d.px.size() + d.astc.size();
         if (sz <= g.repl_budget) {
             while (g.repl_bytes + sz > g.repl_budget && !g.repl_lru.empty()) {
                 auto old_it = g.repl_cache.find(g.repl_lru.back());
-                g.repl_bytes -= old_it->second.px.size();
+                g.repl_bytes -= old_it->second.px.size() + old_it->second.astc.size();
                 g.repl_cache.erase(old_it);
                 g.repl_lru.pop_back();
             }
             g.repl_lru.push_front(id);
-            g.repl_cache[id] = State::ReplEntry{rgba, w, h, g.repl_lru.begin()};
+            g.repl_cache[id] = State::ReplEntry{d.px, d.w, d.h, g.repl_lru.begin(), d.astc};
             g.repl_bytes += sz;
         }
-        return true;
+        if (!blocks) { out.rgba = std::move(d.px); return true; }
+        if (want.astc) { out.astc = std::move(d.astc); return true; }
+        return astc_to_rgba(d.astc, out.rgba, out.w, out.h);   // (a worker result made for another caller)
     }
     std::fprintf(stderr, "[TEXPACK] bad replacement %s: %s (using original)\n", path.c_str(), d.err.c_str());
     g.bad.insert(id);
     return false;
+}
+
+bool load_png_cached(uint64_t id, const std::string& path, std::vector<uint8_t>& rgba, int& w, int& h) {
+    PspTexReplacement r;
+    if (!load_cached(id, path, r, Want{})) return false;
+    rgba = std::move(r.rgba); w = r.w; h = r.h;
+    return true;
 }
 }  // namespace
 
@@ -589,7 +638,7 @@ void apply_changed() {
     bool extra_built = false;
     for (const auto& c : v) {
         const uint64_t id = c.first;
-        if (auto it = g.repl_cache.find(id); it != g.repl_cache.end()) { g.repl_bytes -= it->second.px.size(); g.repl_lru.erase(it->second.lru); g.repl_cache.erase(it); }
+        if (auto it = g.repl_cache.find(id); it != g.repl_cache.end()) { g.repl_bytes -= it->second.px.size() + it->second.astc.size(); g.repl_lru.erase(it->second.lru); g.repl_cache.erase(it); }
         g.up_cache.erase(id);
         g.bad.erase(id);
         {   // the updater may have put an .astc (phone pack) or a .png there
@@ -639,21 +688,35 @@ bool psp_texpack_take_changed_ids(std::vector<uint64_t>& out) {
     return !out.empty();
 }
 
-bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
+void psp_texpack_set_gpu_astc(bool on) { g_gpu_astc.store(on, std::memory_order_relaxed); }
+bool psp_texpack_gpu_astc() { return g_gpu_astc.load(std::memory_order_relaxed); }
+
+bool psp_texpack_load_replacement_ex(uint64_t id, const PspTexWant& w, PspTexReplacement& out) {
     psp_spike::Scope pf_spk_(psp_spike::P_TEXPACK);
     init_once();
     apply_changed();
     if (!g.replace || !g.pack.count(id) || g.bad.count(id)) return false;
     char name[40];
-    std::snprintf(name, sizeof name, g.astc.count(id) ? "/%016llx.astc" : "/%016llx.png", (unsigned long long)id);
+    const bool is_astc = g.astc.count(id) != 0;
+    std::snprintf(name, sizeof name, is_astc ? "/%016llx.astc" : "/%016llx.png", (unsigned long long)id);
     auto xd = g.extra_dir.find(id);
-    const bool ok = load_png_cached(id, (xd != g.extra_dir.end() ? xd->second : g.dir) + name, rgba, w, h);
+    Want want;
+    want.astc = is_astc && w.blocks_ok && g_gpu_astc.load(std::memory_order_relaxed);
+    want.orig_w = w.orig_w; want.orig_h = w.orig_h; want.mips_always = w.mips_always;
+    const bool ok = load_cached(id, (xd != g.extra_dir.end() ? xd->second : g.dir) + name, out, want);
     static const bool log_ids = std::getenv("PSPRECOMP_TEXPACK_LOG_IDS") != nullptr;   // one line per id the first time it is bound
     if (ok && log_ids) {
         static std::set<uint64_t> seen;
-        if (seen.insert(id).second) std::fprintf(stderr, "[TEXPACK] id %016llx HIT %dx%d\n", (unsigned long long)id, w, h);
+        if (seen.insert(id).second) std::fprintf(stderr, "[TEXPACK] id %016llx HIT %dx%d%s\n", (unsigned long long)id, out.w, out.h, out.astc.empty() ? "" : " (ASTC blocks)");
     }
     return ok;
+}
+
+bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
+    PspTexReplacement r;
+    if (!psp_texpack_load_replacement_ex(id, PspTexWant{}, r)) return false;
+    rgba = std::move(r.rgba); w = r.w; h = r.h;
+    return true;
 }
 
 // ------------------------------------------------------- PPSSPP compatibility ----

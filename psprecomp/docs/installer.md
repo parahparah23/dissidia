@@ -116,9 +116,11 @@ of the fork.
      metadata alone (no game bytes; `data_b64` is now optional in the JSON and a normal `recompile` refuses an unhydrated file).
      The three non-fingerprint headers are byte-identical to the ones of a real output (checked). The core is then built with
      `PSPRECOMP_OUTPUT_DIR=<stub>`, so CI needs no game.
-   - `.github/workflows/release.yml`: on a `v*` tag (or by hand for artifacts only) a Windows job builds the recompiler, an Ubuntu
-     job installs SDL2's build headers, builds both platforms with `build_release.py`, writes `manifest.json`
-     (`release/make_manifest.py`) and a `publish` job runs `gh release create` with the archives and the manifest.
+   - `.github/workflows/psprecomp-release.yml`: on a `v*` tag (a game release) or an `installer-v*` tag (an installer release), or by
+     hand (input `kind`; builds and uploads workflow artifacts only, never publishes). A `previous` job fetches the published signed
+     manifest and decides what to reuse (`release/check_parts.py plan`); a Windows job builds the recompiler (game releases), the
+     build jobs run `build_release.py` per platform, the install test runs, `manifest.json` is written (`release/make_manifest.py
+     --previous`) and signed, and a `publish` job runs `gh release create`. The two kinds: "Separate installer and game releases" below.
    - **Release notes** (`release/make_notes.py`, run by the `publish` job): the install table, then what changed since the last
      *published* release (a tag whose build failed has no release, so its changes roll into the next). If `release/notes/<tag>.md`
      exists it is used as written; otherwise each merged PR gives the bullets of its `## Release notes` section (the PR template asks
@@ -315,3 +317,90 @@ the install) stays in the per-user folder. `PSPRECOMP_SETUP_NO_RELOCATE=1` keeps
 
 Naming: players see **Dissidia Recomp** (window titles, release files `DissidiaRecomp-*`, program `DissidiaRecomp[.exe]`, unpack folder
 `DissidiaRecomp`). Internal names (crates, `psprecomp` recompiler binary, `PSPRECOMP_*` variables, CMake targets) are unchanged.
+
+## Separate installer and game releases (16 Dec; PC built, Android not yet)
+
+Goal (user): the installer and the game can each be released on their own, and players download only the part that changed.
+
+Status: the PC side (assembly, manifest, updater, wizard, release workflow) is built and checked by `release/test_components.py`
+(fake toolchain; releases with both parts, game only, installer only; a refused layout; installs from before the split, also with
+main's old updater). **Not yet run on the real release runners, and not tested in game.** Android is phase 2 (below).
+
+**Two parts.**
+- *installer*: the wizard program `DissidiaRecomp[.exe]` only (it reads its release version from `release.json`, so the binary itself
+  carries none). Version in `release/components.json` `installer.version`; tags `installer-vA.B.C`.
+- *game*: everything else: `bin/psprecomp`, `toolchain/`, `sdk/`, `sdk_v3/`, `game/` (with `game/tools/update.py`, so the updater
+  itself ships with the game part), `python/` (Windows), `android/`, `licenses/`. Tags `vX.Y.Z`, as before.
+- The contract between them is an integer: `installer.layout_api` (what the wizard understands of a release folder: `setup/install.h`
+  Layout, `update.py`'s output) and `game.min_layout_api` (the lowest the game part works with). A game part that needs a newer
+  wizard than the installed one is refused by `update.py check`/`apply` (and by `make_manifest.py`, against the published installer).
+
+**Files.** `release/assemble.py --component-archives installer,game` writes `DissidiaRecomp-installer-<v>-<plat>.*` and
+`DissidiaRecomp-game-<v>-<plat>.*`, each with a `component.json`, next to the combined archive (kept for old installs). The installed
+`release.json` gets `components` (version per part).
+
+**Manifest.** `components.installer` / `components.game`, per platform asset, url, sha256, size (the game's also `bundle_version`,
+`rebuild_fingerprint`, `relink_fingerprint`). `make_manifest.py --previous` takes the part a release did not build from the published
+manifest, its urls still pointing at the release that built it (nothing is re-uploaded). The keys old installs read (`version`,
+`platforms.<plat>` = the combined archive, `platforms.android-aarch64` = the APK) are this release's when it built them, else carried
+over.
+
+**Updater and wizard.** `update.py check|apply --components` (the wizard passes it): `UPDATE version=<game> ... parts=installer,game
+installer=<v>`; apply downloads every part first, then installs the installer first, replacing and removing only that part's files.
+A manifest without `components` falls back to the combined archive.
+
+**Automated checks.**
+- Pull requests (`psprecomp-pr-check.yml`, job `release-parts`): `release/check_parts.py pr` fails a change that touches the
+  installer's sources (`installer.sources` in `release/components.json`: `setup/` without its tests and the Android engine, and the
+  runtime files the wizard compiles) without raising `installer.version`, a version that goes down, an invalid `components.json`, and
+  a `game.min_layout_api` above the published installer's `layout_api` without a new installer. `release/test_components.py` runs too.
+- Releases (`previous` job, `release/check_parts.py plan`): each part records its source commit (`component.json`, the manifest);
+  a game release refuses to reuse a published installer whose sources changed since that commit unless the version was raised (then
+  it builds both); an installer tag must match `installer.version`, must be newer than the published one and needs a published game
+  part.
+- When the wizard starts compiling a new file, add it to `installer.sources`.
+
+**Making a release.**
+- *Game release* (most releases): tag `vX.Y.Z` as before. It reuses the published installer part (fetched with
+  `release/fetch_part.py`, signature checked) unless `release/components.json` names an installer version that is not published yet:
+  then it builds both (one release, both parts updated).
+- *Installer release*: bump `installer.version` in `release/components.json` (and `layout_api` if a game part could need the new
+  wizard), commit, tag `installer-v<that version>`. It builds only the wizard, takes the published game part as it is (no recompiler,
+  core or Android app), re-packs the Setup files with it, runs the install test, and publishes. The workflow refuses a tag that does
+  not match `components.json` or an installer version that is already published.
+- Changing `setup/` without bumping `installer.version`: the next game release reuses the old published wizard and the change does
+  not ship. Bump it in the same change.
+- A game part needing a newer wizard: raise `game.min_layout_api` in the same change and make sure the installer with that
+  `layout_api` is published first (or bump both, so one game release builds both).
+- Both kinds always run the install test (ISO install + Quick Battle). Release notes: `make_notes.py` lists `setup/` changes since
+  the last installer release for an `installer-v` tag.
+- Every release still carries the four Setup files under their stable names, so `releases/latest/download/DissidiaRecomp-Setup-*`
+  works: an installer release builds no APK and uploads the published one again under its stable name only.
+
+**Migration of existing installs.** Installs from before the split have no `components` and an updater without `--components`:
+1. Their updater (`game/tools/update.py`, the old one) reads `version` + `platforms.<plat>`, i.e. the combined archive, which every
+   game release still writes. So they update as before on the first game release after the split.
+2. That update brings the new `update.py` (it is part of the game part) and a `release.json` with `components`. From then on the
+   wizard checks by parts.
+3. The new updater also handles an install without `components` directly (it counts it as installer "0" and the installed game
+   version), offering both parts.
+An installer-only release does not reach a pre-split install until it has taken step 1 (its game version did not change).
+Phase 3 drops the combined archive once old installs have moved over.
+
+**Android (phase 2, not built).** Today the setup APK carries everything and is built only by game releases (installer releases
+leave the published APK in place). Plan: the APK becomes the shell (Java, install engine), and the game part (prebuilt Android core,
+recompiler, zig, Python, `game/`) is a separate verified download (`components.game.platforms.android-aarch64`) unpacked into the
+app's work folder; the existing build-fingerprint check then offers "Update the game" without a new APK. Handover prompt:
+`ANDROID_PARTS_PROMPT.md`.
+
+## macOS releases (later; decided 16 Dec, issue #151)
+
+Not built: the toolchain bundle, `assemble.py`, the wizard and `update.py` cover Linux and Windows only, and macOS has only the
+build check (`.github/workflows/psprecomp-macos.yml`, manual: GitHub's hosted Mac runners, arm64 above all, often never pick a job up).
+
+Decision (user): when Mac releases exist, a busy Mac runner must never hold up a release. So the Mac part is **not** a job of
+`psprecomp-release.yml`: a separate workflow runs on `release: published`, builds the macOS game part (and installer part, when
+`release/components.json` says so), uploads it to that release with `gh release upload`, and re-signs `manifest.json` with the
+`darwin-*` entries added (the same merge as `make_manifest.py --previous`). Windows, Linux and Android ship as soon as the release
+publishes; if no Mac runner is free the workflow times out (`timeout-minutes`) and is re-run by hand later, and until then Mac installs
+keep the last published Mac part. A self-hosted Mac runner, when there is one, goes first in its `runs-on` list.

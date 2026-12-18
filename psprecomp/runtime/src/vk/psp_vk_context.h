@@ -49,6 +49,7 @@ public:
     const VkPhysicalDeviceProperties& props() const { return props_; }
     bool has_ray_query() const { return ray_query_; }
     bool has_multi_draw() const { return multi_draw_; }
+    bool has_astc_ldr() const { return astc_ldr_; }   // textureCompressionASTC_LDR, enabled on the device
     const std::string& device_name() const { return name_; }
 
     bool create_surface(std::string* err);
@@ -72,6 +73,7 @@ private:
     VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
     VkPhysicalDevice phys_ = VK_NULL_HANDLE;
+    bool astc_ldr_ = false;
     VkDevice dev_ = VK_NULL_HANDLE;
     VkQueue queue_ = VK_NULL_HANDLE;
     uint32_t qfam_ = 0;

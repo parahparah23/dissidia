@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check for and apply a new release of the installed runtime (the wizard runs this; the game's own files are never touched).
 
-  update.py check --root RELEASE_DIR [--manifest URL]
-  update.py apply --root RELEASE_DIR [--manifest URL]
+  update.py check --root RELEASE_DIR [--manifest URL] [--components]
+  update.py apply --root RELEASE_DIR [--manifest URL] [--components]
 
 RELEASE_DIR is the unpacked release (the folder with psprecomp_setup, release.json). The manifest is the manifest.json of a GitHub
 Release (release/make_manifest.py); by default the URL written into release.json at build time (the fork's latest release).
@@ -16,6 +16,13 @@ check   prints exactly one line and exits 0 whatever happens (a failed check mus
 apply   downloads the archive for this platform, verifies its sha256, replaces the release's files (the running wizard is moved
         aside on Windows), removes files the new release dropped and writes the new release.json last, so an interrupted update
         is simply run again. Prints "[update] PROGRESS <percent>" lines and "[update] DONE" or "[update] ERROR <message>".
+
+--components (the wizard since the installer / game split, docs/installer.md "Separate installer and game releases"): the release is
+two parts with their own versions, the installer (the wizard program) and the game (everything else). check prints the same one line
+with two more fields, parts=<installer,game> and installer=<new installer version or ->; version / current / rebuild / relink are
+the game's. apply downloads only the parts that are newer (the installer first), each its own archive, and replaces only that part's
+files. A manifest from before the split (no "components") is handled as without --components. An install from before the split
+(release.json without "components") is migrated by its first update: the combined archive brings the new release.json.
 
 The install's work folder (disc0, saves, settings.ini, mods) lives outside the release folder and is not touched.
 Signed manifests: with game/update_key.pub present, <manifest url>.sig must verify (see load_manifest).
@@ -100,6 +107,66 @@ def newer(manifest, cur):
     return p
 
 
+# ---- installer / game components ----
+INSTALLER_FILES = ("DissidiaRecomp", "DissidiaRecomp.exe")   # the installer part; every other file of a release is the game part
+
+
+def component_of(rel):
+    return "installer" if rel in INSTALLER_FILES else "game"
+
+
+def cur_components(cur):
+    """The installed parts' versions; an install from before the split counts as installer "0" (any installer is newer) and game = its version."""
+    c = cur.get("components")
+    if isinstance(c, dict) and "installer" in c and "game" in c:
+        return c
+    return {"installer": {"version": "0", "layout_api": 1}, "game": {"version": cur["version"], "min_layout_api": 1}}
+
+
+def pending(m, cur):
+    """[(component, platform entry, component info)] newer than installed, installer first; None for a manifest without components.
+    A game that needs a newer installer layout than the installer it would run with raises (nothing is changed)."""
+    comps = m.get("components")
+    if not isinstance(comps, dict):
+        return None
+    have = cur_components(cur)
+    plat = cur["platform"]
+    out = []
+    layout = int(have["installer"].get("layout_api", 1))
+    inst = comps.get("installer") or {}
+    ie = (inst.get("platforms") or {}).get(plat)
+    if ie and version_key(inst["version"]) > version_key(str(have["installer"].get("version", "0"))):
+        out.append(("installer", ie, inst))
+        layout = int(inst.get("layout_api", layout))
+    game = comps.get("game") or {}
+    ge = (game.get("platforms") or {}).get(plat)
+    if ge and version_key(game["version"]) > version_key(str(have["game"].get("version", "0"))):
+        if int(game.get("min_layout_api", 1)) > layout:
+            raise RuntimeError("game %s needs installer layout %s, the newest installer has %d" % (game["version"], game.get("min_layout_api"), layout))
+        out.append(("game", ge, game))
+    return out
+
+
+def cmd_check_components(a, cur, m):
+    todo = pending(m, cur)
+    if todo is None:
+        return False
+    have = cur_components(cur)
+    if not todo:
+        say("NOUPDATE current=%s" % have["game"]["version"])
+        return True
+    parts = [c for c, _, _ in todo]
+    g = next((e for c, e, _ in todo if c == "game"), None)
+    gi = next((i for c, _, i in todo if c == "game"), None)
+    ii = next((i for c, _, i in todo if c == "installer"), None)
+    rebuild = int(bool(g) and g.get("rebuild_fingerprint") != cur.get("rebuild_fingerprint"))
+    relink = int(bool(g) and g.get("relink_fingerprint") != cur.get("relink_fingerprint"))
+    say("UPDATE version=%s current=%s size=%d rebuild=%d relink=%d parts=%s installer=%s" % (
+        gi["version"] if gi else have["game"]["version"], have["game"]["version"], sum(e["size"] for _, e, _ in todo), rebuild, relink,
+        ",".join(parts), ii["version"] if ii else "-"))
+    return True
+
+
 def cmd_check(a):
     try:
         cur = installed(a.root)
@@ -111,6 +178,8 @@ def cmd_check(a):
             say("ERROR no manifest url")
             return 0
         m = load_manifest(a.root, url)
+        if getattr(a, "components", False) and cmd_check_components(a, cur, m):
+            return 0
         p = newer(m, cur)
         if not p:
             say("NOUPDATE current=%s" % cur["version"])
@@ -183,25 +252,10 @@ def place(src, dst):
         os.replace(src, dst)
 
 
-def cmd_apply(a):
-    cur = installed(a.root)
-    if not cur:
-        return err("%s has no release.json" % a.root)
+def download(p, dest, step, steps):
+    say("[update] STEP %d/%d Downloading %s" % (step, steps, p["asset"]))
     try:
-        m = load_manifest(a.root, a.manifest or cur["manifest_url"])
-    except Exception as e:  # noqa: BLE001
-        return err("cannot read the manifest: %s" % e)
-    p = newer(m, cur)
-    if not p:
-        say("[update] DONE (already up to date)")
-        return 0
-    stage = os.path.join(a.root, ".update")
-    shutil.rmtree(stage, ignore_errors=True)
-    os.makedirs(stage)
-    arch = os.path.join(stage, p["asset"])
-    say("[update] STEP 1/3 Downloading %s" % p["asset"])
-    try:
-        with fetch(p["url"], 60) as r, open(arch, "wb") as f:
+        with fetch(p["url"], 60) as r, open(dest, "wb") as f:
             total = int(r.headers.get("Content-Length") or p["size"])
             got = 0
             last = -1
@@ -216,10 +270,124 @@ def cmd_apply(a):
                     say("[update] PROGRESS %d" % pc)
                     last = pc
     except Exception as e:  # noqa: BLE001
-        return err("download failed: %s" % e)
+        return "download failed: %s" % e
+    if sha256_file(dest) != p["sha256"]:
+        return "the downloaded file is damaged (checksum mismatch); nothing was changed"
+    return None
+
+
+def write_release_json(root, rj):
+    with open(os.path.join(root, "release.json.tmp"), "w", encoding="utf-8") as f:
+        json.dump(rj, f, indent=1, sort_keys=True)
+    place(os.path.join(root, "release.json.tmp"), os.path.join(root, "release.json"))
+
+
+def install_component(root, rj, comp, new_dir):
+    """Put one part's files (an unpacked component archive: its files + component.json) into the release and update release.json.
+    Files of that part the new archive no longer has are removed; the other part's files are not touched."""
+    meta = json.load(open(os.path.join(new_dir, "component.json"), encoding="utf-8"))
+    if meta.get("component") != comp or meta.get("platform") != rj["platform"]:
+        raise RuntimeError("the download is the %s part for %s, not the %s part for %s" % (meta.get("component"), meta.get("platform"), comp, rj["platform"]))
+    files = meta["files"]
+    if any(component_of(rel) != comp for rel in files):
+        raise RuntimeError("the %s part lists files of the other part" % comp)
+    n = 0
+    for rel, info in files.items():
+        dst = os.path.join(root, *rel.split("/"))
+        if os.path.isfile(dst) and sha256_file(dst) == info["sha256"]:
+            continue
+        src = os.path.join(new_dir, *rel.split("/"))
+        if sha256_file(src) != info["sha256"]:
+            raise RuntimeError("%s in the download does not match its list" % rel)
+        place(src, dst)
+        n += 1
+    old = rj.get("files", {})
+    for rel in old:
+        if component_of(rel) == comp and rel not in files:
+            try:
+                os.remove(os.path.join(root, *rel.split("/")))
+            except OSError:
+                pass
+    rj["files"] = dict({k: v for k, v in old.items() if component_of(k) != comp}, **files)
+    comps = cur_components(rj)
+    if comp == "installer":
+        comps["installer"] = {"version": meta["version"], "layout_api": int(meta.get("layout_api", 1))}
+    else:
+        comps["game"] = {"version": meta["version"], "min_layout_api": int(meta.get("min_layout_api", 1))}
+        rj["version"] = meta["version"]
+        for k in ("bundle_version", "zig_target", "rebuild_fingerprint", "relink_fingerprint"):
+            if k in meta:
+                rj[k] = meta[k]
+    rj["components"] = comps
+    write_release_json(root, rj)
+    return n
+
+
+def cmd_apply_components(a, cur, m):
+    try:
+        todo = pending(m, cur)
+    except RuntimeError as e:
+        return err(str(e))
+    if todo is None:
+        return None   # a manifest from before the split: the combined archive (cmd_apply)
+    if not todo:
+        say("[update] DONE (already up to date)")
+        return 0
+    stage = os.path.join(a.root, ".update")
+    shutil.rmtree(stage, ignore_errors=True)
+    os.makedirs(stage)
+    # every download first and checked, then the parts are put in (installer first): a failed download changes nothing
+    steps = 2 * len(todo) + 1
+    got = []
+    for k, (comp, p, _) in enumerate(todo):
+        arch = os.path.join(stage, p["asset"])
+        e = download(p, arch, k + 1, steps)
+        if e:
+            return err(e)
+        got.append((comp, arch))
+    say("[update] STEP %d/%d Checking the download" % (len(todo) + 1, steps))
+    say("[update] STEP %d/%d Installing" % (len(todo) + 2, steps))
+    rj = dict(cur)
+    rj["components"] = cur_components(cur)
+    total = 0
+    for comp, arch in got:
+        new_dir = os.path.join(stage, comp)
+        try:
+            extract(arch, new_dir)
+            total += install_component(a.root, rj, comp, new_dir)
+        except Exception as e:  # noqa: BLE001
+            return err("cannot install the %s part: %s" % (comp, e))
+        say("[update] %s part %s installed" % (comp, rj["components"][comp]["version"]))
+    shutil.rmtree(stage, ignore_errors=True)
+    say("[update] %d files replaced" % total)
+    say("[update] DONE")
+    return 0
+
+
+def cmd_apply(a):
+    cur = installed(a.root)
+    if not cur:
+        return err("%s has no release.json" % a.root)
+    try:
+        m = load_manifest(a.root, a.manifest or cur["manifest_url"])
+    except Exception as e:  # noqa: BLE001
+        return err("cannot read the manifest: %s" % e)
+    if getattr(a, "components", False):
+        r = cmd_apply_components(a, cur, m)
+        if r is not None:
+            return r
+    p = newer(m, cur)
+    if not p:
+        say("[update] DONE (already up to date)")
+        return 0
+    stage = os.path.join(a.root, ".update")
+    shutil.rmtree(stage, ignore_errors=True)
+    os.makedirs(stage)
+    arch = os.path.join(stage, p["asset"])
+    e = download(p, arch, 1, 3)
+    if e:
+        return err(e)
     say("[update] STEP 2/3 Checking the download")
-    if sha256_file(arch) != p["sha256"]:
-        return err("the downloaded file is damaged (checksum mismatch); nothing was changed")
     say("[update] STEP 3/3 Installing")
     new_dir = os.path.join(stage, "new")
     try:
@@ -245,9 +413,7 @@ def cmd_apply(a):
                 os.remove(os.path.join(a.root, *rel.split("/")))
             except OSError:
                 pass
-    with open(os.path.join(a.root, "release.json.tmp"), "w", encoding="utf-8") as f:
-        json.dump(new_rj, f, indent=1, sort_keys=True)
-    place(os.path.join(a.root, "release.json.tmp"), os.path.join(a.root, "release.json"))
+    write_release_json(a.root, new_rj)
     shutil.rmtree(stage, ignore_errors=True)
     say("[update] %d files replaced" % n)
     say("[update] DONE")
@@ -318,6 +484,7 @@ def main():
     ap.add_argument("command", choices=["check", "apply"])
     ap.add_argument("--root", required=True)
     ap.add_argument("--manifest")
+    ap.add_argument("--components", action="store_true", help="the release as two parts, installer and game (see above)")
     a = ap.parse_args()
     a.root = os.path.abspath(a.root)
     return cmd_check(a) if a.command == "check" else cmd_apply(a)

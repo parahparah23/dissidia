@@ -102,7 +102,7 @@ std::vector<Extra> make_extras() {
         e.feature = "hd_textures";
         e.android = false;
         e.title = "Smaller HD textures (ASTC)";
-        e.help = "Downloads our AI upscales in the compressed ASTC format instead of PNG: about 690 MB instead of 1.1 GB on disk, and they load "
+        e.help = "Downloads our AI upscales in the compressed ASTC format instead of PNG: about 920 MB instead of 1.1 GB on disk, and they load "
                  "faster. Almost no visible difference (each texture is checked against its PNG). Offered because this PC passed the check.";
         e.def = "0";
 #ifndef __ANDROID__   // a PC-only switch: the phone setup app does not link the decoder

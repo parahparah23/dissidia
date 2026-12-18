@@ -1,5 +1,6 @@
 // Unit tests for the wizard's logic that needs no window: progress parsing, ETA, update lines, plan weights, features,
 // the disc checks of the picked Dissidia 1 / undub images (SETUP_TEST_DISCS adds real images).
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -378,6 +379,21 @@ int main() {
     UpdateInfo u = parse_update_line("UPDATE version=1.2.3 current=1.2.0 size=112233 rebuild=1 relink=0");
     CHECK(u.available && u.version == "1.2.3" && u.current == "1.2.0" && u.size == 112233 && u.rebuild && !u.relink);
     CHECK(!parse_update_line("NOUPDATE current=1.2.0").available);
+    CHECK(u.parts.empty() && u.game_part() && !u.installer_part());   // an updater from before the split: the whole release
+    {   // the installer / game split (update.py --components)
+        UpdateInfo g = parse_update_line("UPDATE version=0.2.1 current=0.2.0 size=10 rebuild=1 relink=0 parts=game installer=-");
+        CHECK(g.game_part() && !g.installer_part() && g.installer.empty());
+        UpdateInfo i = parse_update_line("UPDATE version=0.2.1 current=0.2.1 size=10 rebuild=0 relink=0 parts=installer installer=1.0.1");
+        CHECK(!i.game_part() && i.installer_part() && i.installer == "1.0.1");
+        UpdateInfo b = parse_update_line("UPDATE version=0.2.1 current=0.2.0 size=10 rebuild=0 relink=1 parts=installer,game installer=1.0.1");
+        CHECK(b.game_part() && b.installer_part() && b.relink);
+        Layout cl;
+        cl.python = "py"; cl.update_script = "/x/game/tools/update.py"; cl.root = "/x";
+        auto ca = update_check_argv(cl);
+        CHECK(std::find(ca.begin(), ca.end(), "--components") != ca.end());
+        auto ip = plan_update(cl, "/w", Options(), i);
+        CHECK(ip.size() == 1 && std::find(ip[0].argv.begin(), ip[0].argv.end(), "--components") != ip[0].argv.end());   // installer only: no build
+    }
     {
         Layout nl;
         nl.python = "py";

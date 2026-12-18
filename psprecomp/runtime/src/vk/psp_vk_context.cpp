@@ -152,6 +152,8 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     feat.samplerAnisotropy = avail.samplerAnisotropy;
     feat.dualSrcBlend = avail.dualSrcBlend;      // GE blend modes that GL expresses with dual-source
     feat.independentBlend = avail.independentBlend;
+    feat.textureCompressionASTC_LDR = avail.textureCompressionASTC_LDR;   // texture packs as ASTC blocks (issue #145; phones have it, desktop GPUs mostly not)
+    astc_ldr_ = avail.textureCompressionASTC_LDR == VK_TRUE;
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi;
     di.enabledExtensionCount = (uint32_t)dext.size(); di.ppEnabledExtensionNames = dext.data();

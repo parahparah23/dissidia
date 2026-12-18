@@ -98,7 +98,7 @@ download. `--ids-zip FILE` uses a local archive.
 ### ASTC on phones (issue #145)
 
 Android downloads our upscales from the repository's `astc` branch instead of `main`: the same ids as `textures/<id>.astc` (ARM's
-`.astc` container), 687 MB instead of 1,265 MB of PNGs. `tools/texpack_astc.py SRC OUT` converts a folder (ARM astc-encoder,
+`.astc` container), 920 MB with their mip levels (687 MB before 16 Dec) instead of 1,265 MB of PNGs. `tools/texpack_astc.py SRC OUT` converts a folder (ARM astc-encoder,
 `~/tools/astc`): each texture gets the largest block (6x6, 5x5, 4x4) that keeps the alpha-weighted PSNR at 40 dB or more; it is
 incremental and writes `hashes.txt` for the updater. After changing PNGs on `main`, convert again and commit the result on `astc`.
 
@@ -110,8 +110,46 @@ each .astc is unpacked, then its .png deleted; `PSPRECOMP_NO_ASTC_MIGRATE=1` tur
 branch directly. PCs: the installer's Options page shows "Smaller HD textures (ASTC)" under HD textures only when this PC passes
 `psp_astc_selftest` (CPUID SSE4.1 + POPCNT, a known picture decoded right, <= 30 ms per megapixel; `psprecomp_setup --astc-check
 [FILE]` runs it alone). With it on, `fetch_textures.py --format astc` downloads the astc branch and no PNGs of ours. The x86 decoder
-is built with SSE4.1 (`psp_astc_cpu_ok` keeps other CPUs away from it). Not done yet: handing the ASTC blocks to
-the GPU as they are (no CPU decode, less GPU memory), which needs the GL and Vulkan texture paths to take compressed uploads.
+is built with SSE4.1 (`psp_astc_cpu_ok` keeps other CPUs away from it).
+
+**ASTC blocks straight to the GPU (16 Dec).** Where the renderer samples ASTC LDR (Vulkan `textureCompressionASTC_LDR` and the
+4x4 / 5x5 / 6x6 formats, OpenGL ES 3.2, or `GL_KHR_texture_compression_astc_ldr`: phones, Intel GPUs, Mesa llvmpipe; most AMD / NVIDIA
+desktop GPUs do not), an `.astc` replacement is not decoded: the loader keeps the file (the decoded-image cache then holds ~8x more) and
+the binder uploads its levels with `glCompressedTexImage2D` (`src/psp_astc_gl.cpp`; the Vulkan layer takes it as
+`VK_FORMAT_ASTC_*_UNORM_BLOCK` images without colour-attachment usage). The log says which at the first replacement:
+`[TEX] ASTC texture pack files: uploaded as GPU blocks (...)` or `decoded on the CPU (...)`. `PSPRECOMP_TEXPACK_ASTC_GPU=0` keeps
+the CPU decode; the player's switch is **Settings > Graphics > Advanced > Compressed Textures on the GPU** (on by default, `astc_gpu=` in
+settings.ini, applied at the next start; an explicit `PSPRECOMP_TEXPACK_ASTC_GPU` in the environment wins over the saved value). Compressed textures cannot `glGenerateMipmap`, so the files carry their mip levels: `texpack_astc.py` (default; `--no-mips`
+for the old files) appends, after level 0's blocks, a 16-byte tail header (`PRMP`, version 1, the count of extra levels, 10 zero bytes)
+and levels 1..n down to 1x1 (each `max(1, w >> i)` x `max(1, h >> i)`, level 0's block size, a box filter of the level above with straight
+alpha, like `glGenerateMipmap`), about +33% file size. The `.astc` name, `hashes.txt`, the updater and the downloads stay as they were, and
+a reader of the plain container (older builds, `astcenc -dl`) decodes level 0 and ignores the tail. A file is taken as blocks when it has
+the levels the texture needs, or needs none (at most 2x the original and anisotropic filtering off: the binder's own mip rule), so the
+first phone pack (level 0 only) keeps the CPU decode for the larger upscales until the `astc` branch is converted again with mips.
+Watched textures (`psp_texpack_watch`: the title and UI sheets) always get pixels. A sheet the game module redraws (button symbols)
+drops its blocks when the redraw happens; the redraw starts from the game's own pixels (until 16 Dec every texture of a prompt sheet's
+size, 128x128 / 64x64 / 512x512 / 128x32 originals, i.e. most character and stage art, was kept on the CPU). If the driver reports an
+error on one of the first 8 compressed uploads, ASTC files are decoded on the CPU for the rest of the run. Tests:
+`tests/test_astc_levels.cpp` (tail parsing, damaged tails, the loader's blocks / pixels choice; each level's decode against astcenc's),
+`tests/test_astc_gl.cpp` (the real upload on a GL driver with ASTC: every level drawn = our CPU decode, a minified draw reads the
+pre-built level, a level-0-only texture stays complete; `xvfb-run` with llvmpipe, skips without ASTC). Not tested in this change: the
+Vulkan layer's compressed upload (llvmpipe's Vulkan has no ASTC) and the game on a phone.
+
+**Phone and desktop test (16 Dec).** The whole pack converted with mips: 687 MB -> 920 MB (+34%, 19 min at `-j 8`). RP6 (Adreno 740,
+the player's settings: Turnip, aniso 16x, 120 fps), the same fast-start fight with blocks / with `PSPRECOMP_TEXPACK_ASTC_GPU=0`:
+- Vulkan: `uploaded as GPU blocks (Vulkan textureCompressionASTC_LDR)`, every `<id>.astc` hit as blocks (42 of 57 hits; the others are
+  the community pack's PNGs and the watched title sheet), no `[VKGL]` or driver errors. Process PSS ~510-530 MB against ~820 MB (575-617
+  after the system trimmed it), GL mtrack 23 MB against 286 MB, `slow load` lines 25 against 55, decoded-image cache 34 against 85 MB,
+  the same frame rate (106-118 fps). A 2.5 min busy fight grew 23 MB (CPU decode: 42 MB), no OOM in 11 launches.
+- GLES (`PSPRECOMP_RENDERER=gl`): `uploaded as GPU blocks (OpenGL ES 3.2)`, 41 of 56 as blocks, PSS 415 against 459 MB, same fps.
+- Pictures (fights, menus, the Nintendo button symbols) the same in both modes; one all-white 80 s frame in one GLES run was not seen
+  again in nine shots 60-100 s of a rerun (a move's flash).
+- The first pack's level-0-only files on the RP6: no file is taken as blocks (aniso 16x needs mips): the CPU decode as before.
+Desktops: NVIDIA GL `decoded on the CPU (the GL driver has no ASTC)`; RADV Vulkan reports `textureCompressionASTC_LDR = false`
+(vulkaninfo, RX 7900 and the Ryzen iGPU; a Deck is RADV too). **Mesa's GL drivers without ASTC hardware (radeonsi, llvmpipe) still list
+`GL_KHR_texture_compression_astc_ldr`**: Mesa decodes the blocks itself at upload, so an AMD PC or a Deck on the GL renderer takes the
+blocks path. It draws right (radeonsi, the desktop's iGPU) and no hitch was measured, but the GPU memory saving does not apply there.
+Not tested: the Pixel, the Deck itself, a Vulkan window on the desktop.
 
 ## Hand-redrawn pieces
 
@@ -192,7 +230,9 @@ the dissidia-hd-textures zip from codeload.github.com is streamed to `<mods>/tex
 client's body sink: about 1.1 GB, never in memory), built into `texpacks/recomp-hd` by `psp_texpacks_install_parts` (the `textures/<id>.png`
 files flat: the same layout as `fetch_textures.py --pack ai`) and deleted. Progress
 (downloads 0-80 %, unpacking 80-100 %) and the result share the install status row. Needs a build with mbedTLS (HTTPS); about 2.5 GB free while it
-unpacks.
+unpacks. Each zip's size, for the progress bar and the size cap, is measured before it downloads: the sum of the blob sizes in GitHub's
+tree API for that ref (`measured_bytes`, log `[TEXUPDATE] <url>: N MB`); if that fails (offline, rate limit, truncated tree) the `expect`
+in `kDownloads` is used. `migrate_to_astc` checks free space the same way (zip + 128 MB).
 `tools/test_fetch_textures.py` (run by the pull request check) fails when fetch_textures.py, setup/extras.cpp or this file downloads from any
 GitHub repository but schindlershadow/dissidia-hd-textures.
 

@@ -603,6 +603,59 @@ void tex_image(GLuint id, int level, GLenum ifmt, int w, int h, GLenum fmt, GLen
     if (data) upload_region(*t, level, 0, 0, std::max(1, w), std::max(1, h), fmt, type, data);
 }
 
+// ---- ASTC blocks (texture packs, issue #145) ----
+// The image gets the full mip chain's levels like tex_image; valid_levels counts the levels uploaded (in order), so the sampler never
+// reads a missing one. No colour-attachment usage: compressed formats cannot be render targets (nor are these ever drawn into).
+VkFormat astc_vk_format(GLenum ifmt) {
+    // GL_COMPRESSED_RGBA_ASTC_4x4_KHR 0x93B0 .. 12x12 0x93BD and VK_FORMAT_ASTC_4x4_UNORM_BLOCK .. 12x12 list the block sizes in the
+    // same order; Vulkan interleaves an SRGB format after each UNORM one.
+    if (ifmt < 0x93B0u || ifmt > 0x93BDu) return VK_FORMAT_UNDEFINED;
+    return (VkFormat)((int)VK_FORMAT_ASTC_4x4_UNORM_BLOCK + 2 * (int)(ifmt - 0x93B0u));
+}
+
+bool astc_supported(GLenum ifmt) {
+    const VkFormat f = astc_vk_format(ifmt);
+    if (f == VK_FORMAT_UNDEFINED || !g().ctx.has_astc_ldr()) return false;
+    static int cache[14] = {};   // 0 not asked, 1 yes, 2 no
+    int& c = cache[ifmt - 0x93B0u];
+    if (!c) {
+        VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(g().ctx.physical(), f, &fp);
+        const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+        c = (fp.optimalTilingFeatures & need) == need ? 1 : 2;
+    }
+    return c == 1;
+}
+
+void tex_compressed_image(GLuint id, int level, GLenum ifmt, int w, int h, size_t size, const void* data) {
+    Tex* t = get_tex(id);
+    if (!t || !data || w <= 0 || h <= 0) return;
+    const VkFormat vf = astc_vk_format(ifmt);
+    if (vf == VK_FORMAT_UNDEFINED || !astc_supported(ifmt)) { std::fprintf(stderr, "[VKGL] unsupported compressed texture format 0x%x\n", ifmt); return; }
+    if (level == 0) {
+        if (!t->img.valid() || t->img.w != w || t->img.h != h || t->img.fmt != vf) {
+            defer_destroy(t->img);
+            t->img = Img{};
+            if (!create_img(t->img, vf, w, h, mip_count(w, h), VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) return;
+        }
+        t->ifmt = ifmt;
+        t->img.valid_levels = 0;
+    } else if (!t->img.valid() || t->img.fmt != vf || level >= t->img.levels || level != t->img.valid_levels) return;   // levels in order only
+    Tmr tup(&G->t_upload);
+    Img& im = t->img;
+    VkBuffer sb; size_t so;
+    uint8_t* p = (uint8_t*)stage_alloc(size, &sb, &so);   // (16-byte aligned: one ASTC block)
+    if (!p) return;
+    std::memcpy(p, data, size);
+    const bool early = im.used_serial != g().serial;
+    if (!early) { g_end_reason = "tex-upload"; end_pass(); }
+    VkCommandBuffer cb = early ? upload_cb() : main_cb();
+    barrier(cb, im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    copy_region(cb, im, level, 0, 0, w, h, sb, so);   // (an extent that is not a whole number of blocks is fine at the image edge)
+    barrier(cb, im, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (!early) im.used_serial = g().serial;
+    im.valid_levels = level + 1;
+}
+
 void tex_subimage(GLuint id, int level, int x, int y, int w, int h, GLenum fmt, GLenum type, const void* data) {
     Tex* t = get_tex(id);
     if (!t || !t->img.valid() || !data) return;
