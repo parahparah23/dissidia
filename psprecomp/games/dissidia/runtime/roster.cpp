@@ -6055,11 +6055,16 @@ void retail_moves_hide(uint8_t* rdram) {                        // after the tab
         std::fprintf(stderr, "[ROSTER] retail moves %s off: %d of %zu abilities hidden\n", m.folder.c_str(), n, m.ids.size());
     }
 }
+// 16 Dec (user): a pack received online never changes this player's save or own characters (any pack: its moves are not taught to a save
+// record, so the customize screens do not list them; the character gains nothing in that room either: dissidia_net_records_hold). The fight does not need it: the fighters' records come from their
+// owners, and a CPU fighter's from the host (checked in game: a receiver with no teaching stays in sync with a Bartz CPU, as joiner and as host).
+// PSPRECOMP_NETPACK_TEACHSAVE_OLD=1: taught into every save record while the pack is in (11 Dec .. 16 Dec).
+bool teach_save_old() { static const bool o = std::getenv("PSPRECOMP_NETPACK_TEACHSAVE_OLD") != nullptr; return o; }
 void retail_moves_teach(uint8_t* rdram, uint32_t rec, int charId) {
     if (!psp_guest_ok(rec)) return;
     uint8_t* learned = rdram + psp_off((rec + kRecAbil + kAbilLearned));
     for (const RetailMoves& m : g_retail_moves) {
-        if (!m.on || m.charId != charId) continue;
+        if (!m.on || m.charId != charId || (m.pack && !teach_save_old())) continue;
         for (uint16_t id : m.ids) {
             const uint8_t* a = ablt_record(rdram, id);
             if (!a || a[kAbltOwnerByte] != static_cast<uint8_t>(charId)) continue;   // not in this main.bin
@@ -6132,13 +6137,14 @@ int dissidia_retail_moves_state(const std::string& folder) {
 // (saverec_hook) and the fight reads them: a player who got the pack online had an untaught Bartz record, the CPU Bartz's moves differed and online
 // fights desynced (regression mp_pack_bartz_internet; both players with the mod installed stayed in sync). The ids it teaches are safe in a save that
 // later runs without the pack: every compiled-in pack's moves get inert placeholder records at boot (load_retail_moves), as for a mod switched off.
-// PSPRECOMP_NETPACK_TEACH_OLD=1: not taught (and no placeholders).
+// PSPRECOMP_NETPACK_TEACH_OLD=1: not taught (and no placeholders). 16 Dec: no longer taught to the save records at all (retail_moves_teach,
+// PSPRECOMP_NETPACK_TEACHSAVE_OLD=1 = taught again); the placeholders stay for saves that learnt them from 11 to 16 Dec.
 void dissidia_retail_moves_session(const char* folder, int charId, const std::vector<uint16_t>& ids) {
     (void)ids;
     for (RetailMoves& m : g_retail_moves)
         if (m.pack && m.folder == folder && m.charId == charId && !m.on) {
             m.on = true;
-            std::fprintf(stderr, "[NETPACK] %s: charId %d's %zu moves are taught this session, as an installed copy does%s\n", folder, charId, m.ids.size(), g_orig_saverec ? "" : " (save-record hook NOT installed)");
+            std::fprintf(stderr, "[NETPACK] %s: charId %d's %zu moves are in the game for this room%s\n", folder, charId, m.ids.size(), teach_save_old() ? (g_orig_saverec ? ", taught to the save records (TEACHSAVE_OLD)" : " (save-record hook NOT installed)") : " (not taught: this player's save and own characters stay as they are)");
         }
 }
 
@@ -6259,6 +6265,108 @@ bool dissidia_chrl_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t
 // its main.bin (roster_mainbin.sync_followup_unlocks); a received pack lacked it, the CPU Bartz's follow-ups differed and the fights desynced
 // (tag-team regression mp_pack_bartz_internet).
 bool dissidia_amas_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t>& entries) { return level_row_set(rdram, 0x089D7288u, 0x089D728Cu, "amas", charId, entries); }
+
+// 16 Dec: a pack received online is only for the room it came in (net_packs.cpp). Before the first pack is applied, the tables it changes are
+// saved: the 'ablt' records (pointers, count, every record: a placeholder made live in place, or a record inserted / the table moved to a
+// bigger host block), the 'chrl' and 'amas' blocks (a new block each, the old one is left as it was) and the moves taught this session.
+// dissidia_net_tables_restore puts all of it back. A table the game loaded again since (its pointer is not the one the pack left) is not
+// touched. The host blocks the pack made stay allocated (bump memory, a few KB per room). Game thread.
+namespace {
+struct NetTablesSnap {
+    bool taken = false;
+    uint32_t ablt_blk = 0, ablt_recs = 0, host_block = 0, host_rows = 0;
+    std::vector<uint8_t> ablt_hdr, ablt_bytes;
+    uint32_t chrl_blk = 0, chrl_idx = 0, amas_blk = 0, amas_idx = 0;
+    uint32_t post_ablt = 0, post_chrl = 0, post_amas = 0;   // the pointers as the pack left them
+};
+NetTablesSnap g_net_snap;
+constexpr uint32_t kChrlBlk = 0x089D7360u, kChrlIdx = 0x089D7364u, kAmasBlk = 0x089D7288u, kAmasIdx = 0x089D728Cu;
+}  // namespace
+bool dissidia_net_tables_save(uint8_t* rdram) {
+    NetTablesSnap& s = g_net_snap;
+    if (s.taken) return true;
+    const uint32_t blk = rd32(rdram, kAbltBlockPtr), recs = rd32(rdram, kAbltRecsPtr);
+    if (!psp_guest_ok(blk) || !psp_guest_ok(recs)) return false;
+    const uint32_t n = rd32(rdram, blk + 8u);
+    if (n > 0x1000u || !psp_guest_ok(recs + n * kAbltRecBytes)) return false;
+    s.ablt_blk = blk; s.ablt_recs = recs;
+    s.ablt_hdr.assign(rdram + (blk & 0x07FFFFFFu), rdram + (blk & 0x07FFFFFFu) + 16u);
+    s.ablt_bytes.assign(rdram + (recs & 0x07FFFFFFu), rdram + (recs & 0x07FFFFFFu) + n * kAbltRecBytes);
+    s.host_block = g_ablt_host_block; s.host_rows = g_ablt_host_rows;
+    s.chrl_blk = rd32(rdram, kChrlBlk); s.chrl_idx = rd32(rdram, kChrlIdx);
+    s.amas_blk = rd32(rdram, kAmasBlk); s.amas_idx = rd32(rdram, kAmasIdx);
+    s.taken = true;
+    std::fprintf(stderr, "[NETPACK] tables saved before the online pack (ablt %u records at 0x%08X, chrl 0x%08X, amas 0x%08X)\n", n, blk, s.chrl_blk, s.amas_blk);
+    return true;
+}
+void dissidia_net_tables_applied(uint8_t* rdram) {   // after a pack went in: the pointers it left
+    if (!g_net_snap.taken) return;
+    g_net_snap.post_ablt = rd32(rdram, kAbltBlockPtr);
+    g_net_snap.post_chrl = rd32(rdram, kChrlBlk);
+    g_net_snap.post_amas = rd32(rdram, kAmasBlk);
+}
+bool dissidia_net_tables_restore(uint8_t* rdram) {
+    NetTablesSnap& s = g_net_snap;
+    if (!s.taken) return false;
+    bool all = true;
+    if (rd32(rdram, kAbltBlockPtr) == s.post_ablt) {
+        std::memcpy(rdram + (s.ablt_blk & 0x07FFFFFFu), s.ablt_hdr.data(), s.ablt_hdr.size());
+        std::memcpy(rdram + (s.ablt_recs & 0x07FFFFFFu), s.ablt_bytes.data(), s.ablt_bytes.size());
+        put_u32(rdram, kAbltBlockPtr & 0x07FFFFFFu, s.ablt_blk);
+        put_u32(rdram, kAbltRecsPtr & 0x07FFFFFFu, s.ablt_recs);
+        g_ablt_host_block = s.host_block; g_ablt_host_rows = s.host_rows;
+    } else {
+        all = false;
+        std::fprintf(stderr, "[NETPACK] ablt table loaded again since the pack (0x%08X, the pack left 0x%08X): left as it is\n", rd32(rdram, kAbltBlockPtr), s.post_ablt);
+    }
+    auto rows = [&](uint32_t kb, uint32_t ki, uint32_t post, uint32_t b, uint32_t i, const char* tag) {
+        if (rd32(rdram, kb) == post) { put_u32(rdram, kb & 0x07FFFFFFu, b); put_u32(rdram, ki & 0x07FFFFFFu, i); return; }
+        all = false;
+        std::fprintf(stderr, "[NETPACK] %s table loaded again since the pack: left as it is\n", tag);
+    };
+    rows(kChrlBlk, kChrlIdx, s.post_chrl, s.chrl_blk, s.chrl_idx, "chrl");
+    rows(kAmasBlk, kAmasIdx, s.post_amas, s.amas_blk, s.amas_idx, "amas");
+    for (RetailMoves& m : g_retail_moves)
+        if (m.pack && m.on) {
+            m.on = false;
+            std::fprintf(stderr, "[NETPACK] %s: charId %d's moves no longer taught (placeholders again; a save that learnt them stays valid)\n", m.folder.c_str(), m.charId);
+        }
+    s = NetTablesSnap{};
+    return all;
+}
+// 16 Dec (user): a character a received pack changes gains nothing in that room (no EXP, level, AP or learnt ability: its level / mastery
+// tables are the pack's while it is in, so a level-up there would learn the pack's abilities or skip retail's). Its save record is kept as it
+// was when the pack went in: put back when the pack is taken out, and before any save is written while it is in (saveguard.cpp). Any pack,
+// any retail character. PSPRECOMP_NETPACK_RECHOLD_OLD=1: off. Game thread.
+namespace { std::vector<std::pair<int, std::vector<uint8_t>>> g_net_hold; }
+static uint32_t live_save_record(uint8_t* rdram, int charId) {
+    for (uint32_t i = 0; i < 31; i++) {
+        if (rdram[(0x089CBC98u + i) & 0x07FFFFFFu] != charId) continue;
+        const uint32_t so = rd32(rdram, 0x089D712Cu);
+        return psp_guest_ok(so) ? so + 0xF58u + kSaveRec * i : 0u;
+    }
+    return 0u;
+}
+void dissidia_net_records_hold(uint8_t* rdram, int charId) {
+    if (std::getenv("PSPRECOMP_NETPACK_RECHOLD_OLD")) return;
+    for (const auto& h : g_net_hold) if (h.first == charId) return;
+    const uint32_t r = live_save_record(rdram, charId);
+    if (!r) { std::fprintf(stderr, "[NETPACK] charId %d has no save record: nothing held\n", charId); return; }
+    g_net_hold.emplace_back(charId, std::vector<uint8_t>(rdram + (r & 0x07FFFFFFu), rdram + (r & 0x07FFFFFFu) + kSaveRec));
+    std::fprintf(stderr, "[NETPACK] charId %d's save record held while the pack is in (level %u: no EXP / AP / abilities gained in this room)\n", charId, rdram[(r + 1u) & 0x07FFFFFFu]);
+}
+void dissidia_net_records_put_back(uint8_t* rdram, bool release) {
+    for (const auto& h : g_net_hold) {
+        const uint32_t r = live_save_record(rdram, h.first);
+        if (!r) continue;
+        uint8_t* p = rdram + (r & 0x07FFFFFFu);
+        if (std::memcmp(p, h.second.data(), kSaveRec) != 0) {
+            std::fprintf(stderr, "[NETPACK] charId %d's save record put back as before the pack (level %u -> %u)\n", h.first, p[1], h.second[1]);
+            std::memcpy(p, h.second.data(), kSaveRec);
+        }
+    }
+    if (release) g_net_hold.clear();
+}
 // Log (and hash) the 'ablt' table and the given ids' records: the same table must come out of a native install of a moves mod and of a
 // pack received online (net_packs.cpp), or the two players' fights differ. Game thread.
 void dissidia_ablt_dump(uint8_t* rdram, const char* tag, const uint16_t* ids, size_t nids) {

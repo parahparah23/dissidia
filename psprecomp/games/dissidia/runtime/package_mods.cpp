@@ -404,6 +404,10 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
 }
 
 bool PackageMods::add_override(const std::string& asset, const std::string& file, uint32_t size, IndexEntry* out) {
+    return add_override(asset, file, size, out, nullptr);
+}
+
+bool PackageMods::add_override(const std::string& asset, const std::string& file, uint32_t size, IndexEntry* out, OverrideUndo* undo) {
     PackageIndex idx;
     std::string err;
     if (patched_.empty() || !idx.parse(patched_.data(), patched_.size(), &err) || size == 0 || size > kSizeMask) return false;
@@ -412,6 +416,18 @@ bool PackageMods::add_override(const std::string& asset, const std::string& file
     IndexEntry* e = nullptr;
     for (auto& x : idx.entries) if (x.crc == crc) e = &x;
     if (!e) return false;
+    {   // checked before anything changes: a refused add leaves no undo behind
+        uint64_t n = (package_size_ + kSectorSize - 1) / kSectorSize;
+        for (const auto& o : overrides_) if (o.crc != crc) n = std::max<uint64_t>(n, (o.start + o.span + kSectorSize - 1) / kSectorSize);
+        for (const auto& x : idx.entries) n = std::max<uint64_t>(n, (uint64_t)x.sector + x.sectors());
+        if ((n + (size + kSectorSize - 1) / kSectorSize) * kSectorSize > max_package_bytes()) return false;
+    }
+    if (undo) {
+        *undo = OverrideUndo{};
+        undo->crc = crc;
+        undo->entry = *e;
+        for (const auto& o : overrides_) if (o.crc == crc) { undo->had = true; undo->prev = o; }
+    }
     overrides_.erase(std::remove_if(overrides_.begin(), overrides_.end(), [crc](const Override& o) { return o.crc == crc; }),
                      overrides_.end());
     uint64_t next = (package_size_ + kSectorSize - 1) / kSectorSize;
@@ -427,6 +443,26 @@ bool PackageMods::add_override(const std::string& asset, const std::string& file
     *out = *e;
     overrides_.push_back(ov);
     std::sort(overrides_.begin(), overrides_.end(), [](const Override& a, const Override& b) { return a.start < b.start; });
+    patched_ = idx.serialize();
+    return true;
+}
+
+bool PackageMods::restore_override(const OverrideUndo& undo, IndexEntry* out) {
+    PackageIndex idx;
+    std::string err;
+    if (patched_.empty() || !idx.parse(patched_.data(), patched_.size(), &err)) return false;
+    IndexEntry* e = nullptr;
+    for (auto& x : idx.entries) if (x.crc == undo.crc) e = &x;
+    if (!e) return false;
+    const uint32_t crc = undo.crc;
+    overrides_.erase(std::remove_if(overrides_.begin(), overrides_.end(), [crc](const Override& o) { return o.crc == crc; }),
+                     overrides_.end());
+    if (undo.had) {
+        overrides_.push_back(undo.prev);
+        std::sort(overrides_.begin(), overrides_.end(), [](const Override& a, const Override& b) { return a.start < b.start; });
+    }
+    *e = undo.entry;
+    *out = *e;
     patched_ = idx.serialize();
     return true;
 }

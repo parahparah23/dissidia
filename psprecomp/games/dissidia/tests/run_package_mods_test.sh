@@ -3,8 +3,10 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 out=${TMPDIR:-/tmp}/test_package_mods
-g++ -std=c++17 -O1 -Wall -Wextra -o "$out" "$here/test_package_mods.cpp" "$here/../runtime/package_mods.cpp"
+g++ -std=c++17 -O1 -Wall -Wextra -I"$here/../../../runtime/include" -o "$out" "$here/test_package_mods.cpp" "$here/../runtime/package_mods.cpp"
 cd "$here/.."
 "$out" "$@"
+g++ -std=c++17 -O1 -Wall -Wextra -I"$here/../../../runtime/include" -o "${out}_undo" "$here/test_package_mods_undo.cpp" "$here/../runtime/package_mods.cpp"
+"${out}_undo"
 g++ -std=c++17 -O1 -I"$here/../../../runtime/include" -o "${out}_hooks" "$here/test_hooks_io.cpp" "$here/../runtime/package_mods.cpp"
 "${out}_hooks"

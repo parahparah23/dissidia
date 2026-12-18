@@ -481,8 +481,22 @@ own checksum unaffected) was seen with and without the fix (1 of 2 runs each, fr
 A player who uses a known pack (today: Bartz's Dissidia 1 moves, `mods/bartz-dff`) can play online with players who
 never installed it: as soon as both are in the same lobby, the other game fetches what it needs from that player
 (about 760 KB: the moveset, the models and the voice bank, as deltas against the retail 012 files every player has),
-caches it in `<mods>/.net_cache/`, and uses it for that session. A player's own characters are not changed by it.
+caches it in `<mods>/.net_cache/`, and uses it while a player of the group uses it. A player's own characters are not changed by it.
 Only the player who wants the moves needs the Dissidia 1 disc.
+
+The pack is only for that room (16 Dec). Once no player in this player's ad-hoc group uses it (the room was left, or the
+others turned the mod off) for 3 s, and no fight is loaded, `net_packs.cpp drop_packs` takes it out again: the PACKAGE
+index entries are put back as they read before the pack (retail, or this player's own mod of that file:
+`PackageMods::restore_override`, host test `tests/test_package_mods_undo.cpp`), and the 'ablt' records, the 'chrl' / 'amas'
+rows and the moves taught this session go back to the copy saved before the first pack went in (`roster.cpp
+dissidia_net_tables_save / _restore`; a table the game has loaded again since is left as it is). The cache files stay
+for the next room, and a pack still in use by another player of the group goes back in at once. The pack never changes this player's save or own
+characters (16 Dec, user; any pack): its moves are not taught to a save record (the customize screens do not list them, `PSPRECOMP_NETPACK_TEACHSAVE_OLD=1` = taught as
+from 11 Dec), and each character a pack changes gains nothing in that room: its save record is held as it was when the pack went in and put back when the pack
+is taken out and before any save is written (`roster.cpp dissidia_net_records_hold / _put_back`, `saveguard.cpp`; no EXP / level / AP / learnt ability, so the pack's
+level tables can neither teach its moves nor skip retail ones; `PSPRECOMP_NETPACK_RECHOLD_OLD=1` = off). Teaching is not needed for sync: the CPU fighters' records
+are built from the host's gear snapshot (`[CPUGEAR]`), checked in game as joiner and as host. The host blocks a pack made
+(a few KB) stay allocated. `PSPRECOMP_NETPACK_KEEP=1`: the old behaviour (kept until the game is restarted).
 
 Nothing a peer sends is trusted. The packs a game accepts are compiled into it (`games/dissidia/net_packs.json` ->
 `runtime/net_packs.inc`, written by `tools/netpack.py record`): every file with its size and SHA-256, the SHA-256 of the
@@ -516,7 +530,7 @@ for the same discs: rebuilding from scratch gave identical files).
 
 **Follow-ups keep their `after` (10 Dec).** A record's +6 is the ability it follows up (roster_mainbin.py `after`, from the mod's name map, e.g. Bartz's D1 follow-up `091B` after `091A`). The received record kept the copied retail record's +6 (`0906`), so the CPU Bartz's moves differed and the fight desynced (NETSYNC `extras`, `mp_pack_bartz_internet`). Each pack ability now carries an optional `after` (`net_packs.json`, written by `netpack.py record` from the entry's `after`); `PSPRECOMP_NETPACK_AFTER_OLD=1` = the copy's own. The check's fixture `~/dissidia/tt/s2/packmods_bartz` is a mods folder from `d1_moves.py install` (`bartz-dff/{mod.json,install/}`, pack v7).
 
-**Same model budget with or without the pack (11 Dec).** The model staging budget is fixed at boot. It used to follow only the installed mods' model files, so a player who received the Bartz pack online had retail's budget and the player with the mod installed a bigger one; the called-in members then loaded differently and the extras' first action started on one machine only (desync from frame ~167). The budget now also covers the largest `obj/` file of every compiled-in pack (`net_packs.inc`), and the tag-team load heap is sized for it. `PSPRECOMP_NETPACK_BUDGET_OLD=1` = old. The receiver also gets the pack's `amas` row (`netpack.py` writes it; `PSPRECOMP_NETPACK_AMAS_OLD=1` = off), and the pack's abilities are kept as placeholders in the save until the pack is applied, then taught for that session (`PSPRECOMP_NETPACK_TEACH_OLD=1` = off).
+**Same model budget with or without the pack (11 Dec).** The model staging budget is fixed at boot. It used to follow only the installed mods' model files, so a player who received the Bartz pack online had retail's budget and the player with the mod installed a bigger one; the called-in members then loaded differently and the extras' first action started on one machine only (desync from frame ~167). The budget now also covers the largest `obj/` file of every compiled-in pack (`net_packs.inc`), and the tag-team load heap is sized for it. `PSPRECOMP_NETPACK_BUDGET_OLD=1` = old. The receiver also gets the pack's `amas` row (`netpack.py` writes it; `PSPRECOMP_NETPACK_AMAS_OLD=1` = off), and the pack's abilities are kept as placeholders in the save until the pack is applied, then taught for that session (`PSPRECOMP_NETPACK_TEACH_OLD=1` = off; 16 Dec: no longer taught to the save, see above).
 
 ## Persistent desync (27 Nov)
 
