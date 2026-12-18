@@ -3856,3 +3856,12 @@ parent = "0x089BFA6C"
 [[recompile.force_mid_entries]]
 entry  = "0x089BFC34"
 parent = "0x089BFA6C"
+
+# The host's extra memory (runtime psp_memory.h): GE addresses keep bits 28-29. FUN_089AEF1C copies a model's display list and
+# relocates each VADDR by rebuilding its address from the BASE word before it as (BASE << 8) & 0x0F000000 | low 24 bits; with the
+# 28-bit mask a block above 0x10000000 never matched its source, so the copy kept the source's address, cut to 28 bits
+# (garbage effects and portraits once the model pool passed 0x14000000). Docs: docs/roster.md "Fixed layout and the extended memory".
+[[patches]]
+address = "0x089AF09C"
+instruction = "0x3C0F3F00"
+reason = "FUN_089AEF1C display-list copy: lui t7, 0x0F00 -> 0x3F00 (keep address bits 28-29)"

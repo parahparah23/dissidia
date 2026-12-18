@@ -37,6 +37,9 @@
 uint32_t dissidia_package_index_bytes(const std::string& psp_info_path);
 void dissidia_package_index_extend(bool on);
 
+bool dissidia_player_models_on();
+uint32_t dissidia_player_models_redirect(uint8_t* rdram, const std::string& path);
+
 namespace {
 
 constexpr uint32_t kRetailBase = 0x09B26BC0u;
@@ -59,7 +62,7 @@ std::string guest_cstr(uint8_t* rdram, uint32_t a) {
     std::string s;
     if (!psp_guest_ok(a)) return s;
     for (int i = 0; i < 256; i++) {
-        char c = static_cast<char>(rdram[(a + i) & 0x07FFFFFFu]);
+        char c = static_cast<char>(rdram[psp_off((a + i))]);
         if (!c) break;
         s.push_back(c);
     }
@@ -90,7 +93,7 @@ void decide(uint8_t* rdram) {
                      dissidia::kIndexExtendedBytes);
         return;
     }
-    gw_memset(rdram, rdram + (block & 0x07FFFFFFu), 0, dissidia::kIndexExtendedBytes);
+    gw_memset(rdram, rdram + psp_off(block), 0, dissidia::kIndexExtendedBytes);
     g_base = block;
     g_relocated = true;
     std::fprintf(stderr, "[MODS] package index: patched index %u B vs retail buffer %u B: relocated to host heap 0x%08X (%u B = %u entries)%s\n",
@@ -135,6 +138,11 @@ void entry_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 void find_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool flog = std::getenv("PSPRECOMP_FIND_LOG") != nullptr;   // debug: every package lookup by name, with its caller
+    if (flog) std::fprintf(stderr, "[FIND] %s ra=%08X\n", guest_cstr(rdram, static_cast<uint32_t>(ctx->r[5])).c_str(), static_cast<uint32_t>(ctx->r[31]));
+    if (dissidia_player_models_on()) {   // player_models.cpp: another side's copy of a mod's fighter model -> the retail entry
+        if (const uint32_t e = dissidia_player_models_redirect(rdram, guest_cstr(rdram, static_cast<uint32_t>(ctx->r[5])))) { ctx->r[2] = static_cast<int32_t>(e); return; }
+    }
     if (!g_relocated) { g_orig_find(rdram, ctx); return; }
     const uint32_t obj = static_cast<uint32_t>(ctx->r[4]), path = static_cast<uint32_t>(ctx->r[5]);
     if (rd32(rdram, obj + 88) != 0) {   // cached name still equal: same entry

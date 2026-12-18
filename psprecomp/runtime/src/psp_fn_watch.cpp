@@ -3,6 +3,7 @@
 // their results (v0, v1, f0, same pointer words) on exit.  PSPRECOMP_FN_WATCH_MAX caps the number
 // of logged calls per function (default 300).  PSPRECOMP_FN_WATCH_SKIP skips the first N calls.
 #include "recomp.h"
+#include "psp_memory.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,7 +39,7 @@ void words(const char* tag, uint32_t a) {
     if (!ptr_ok(a) || !g_dbg_rdram) return;
     std::fprintf(stderr, "    %s[%08X]:", tag, a);
     for (int i = 0; i < 8; i++) {
-        uint32_t w; std::memcpy(&w, g_dbg_rdram + ((a + i * 4) & 0x07FFFFFFu), 4);
+        uint32_t w; std::memcpy(&w, g_dbg_rdram + psp_off((a + i * 4)), 4);
         float f; std::memcpy(&f, &w, 4);
         std::fprintf(stderr, " %08X(%g)", w, f);
     }
@@ -60,9 +61,9 @@ static void coll_scan(FuncPtr fn, uint8_t* rdram, recomp_context* c, uint32_t a0
     const uint32_t base = (sp - 8192u) & ~15u;
     const uint32_t A1 = base, A2 = base + 256, A3 = base + 512, T0 = base + 768;
     const uint32_t t0 = (uint32_t)c->r[8], t1 = (uint32_t)c->r[9], t2 = (uint32_t)c->r[10], t3 = (uint32_t)c->r[11];
-    auto rd = [&](uint32_t a) { uint32_t w; std::memcpy(&w, rdram + (a & 0x07FFFFFFu), 4); return w; };
-    auto wr = [&](uint32_t a, uint32_t w) { std::memcpy(rdram + (a & 0x07FFFFFFu), &w, 4); };
-    auto wf = [&](uint32_t a, float f) { std::memcpy(rdram + (a & 0x07FFFFFFu), &f, 4); };
+    auto rd = [&](uint32_t a) { uint32_t w; std::memcpy(&w, rdram + psp_off(a), 4); return w; };
+    auto wr = [&](uint32_t a, uint32_t w) { std::memcpy(rdram + psp_off(a), &w, 4); };
+    auto wf = [&](uint32_t a, float f) { std::memcpy(rdram + psp_off(a), &f, 4); };
     // Original argument words (the calling function's stack arg slot is read from sp+16 by the callee)
     uint32_t sa1[32], sa2[32], st0[32];
     for (int i = 0; i < 32; i++) { sa1[i] = rd(a1 + i * 4); sa2[i] = rd(a2 + i * 4); st0[i] = rd(t0 + i * 4); }
@@ -105,9 +106,9 @@ static void coll_one(FuncPtr fn, uint8_t* rdram, recomp_context* c, uint32_t a0,
     const uint32_t base = (sp - 8192u) & ~15u;
     const uint32_t A1 = base, A2 = base + 256, A3 = base + 512, T0 = base + 768;
     const uint32_t t0 = (uint32_t)c->r[8];
-    auto rd = [&](uint32_t a) { uint32_t w; std::memcpy(&w, rdram + (a & 0x07FFFFFFu), 4); return w; };
-    auto wr = [&](uint32_t a, uint32_t w) { std::memcpy(rdram + (a & 0x07FFFFFFu), &w, 4); };
-    auto wf = [&](uint32_t a, float f) { std::memcpy(rdram + (a & 0x07FFFFFFu), &f, 4); };
+    auto rd = [&](uint32_t a) { uint32_t w; std::memcpy(&w, rdram + psp_off(a), 4); return w; };
+    auto wr = [&](uint32_t a, uint32_t w) { std::memcpy(rdram + psp_off(a), &w, 4); };
+    auto wf = [&](uint32_t a, float f) { std::memcpy(rdram + psp_off(a), &f, 4); };
     for (int i = 0; i < 32; i++) { wr(A1 + i * 4, rd(a1 + i * 4)); wr(A2 + i * 4, rd(a2 + i * 4)); wr(T0 + i * 4, rd(t0 + i * 4)); }
     wf(A2 + 0, x); wf(A2 + 4, y); wf(A2 + 8, z); wf(A2 + 16, x); wf(A2 + 20, y); wf(A2 + 24, z);
     wf(A3 + 0, dx); wf(A3 + 4, 0.f); wf(A3 + 8, dz);
@@ -133,7 +134,7 @@ void wrap(uint8_t* rdram, recomp_context* c) {
     static const bool brief = std::getenv("PSPRECOMP_FN_WATCH_BRIEF") != nullptr;
     if (log && brief) {
         if (s.addr == 0x0889CF04u && g_dbg_rdram) {
-            auto rf = [&](uint32_t a) { float f; std::memcpy(&f, g_dbg_rdram + (a & 0x07FFFFFFu), 4); return f; };
+            auto rf = [&](uint32_t a) { float f; std::memcpy(&f, g_dbg_rdram + psp_off(a), 4); return f; };
             uint32_t a2 = (uint32_t)c->r[6], a3 = (uint32_t)c->r[7];
             static const auto t0 = std::chrono::steady_clock::now();
             double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -145,7 +146,7 @@ void wrap(uint8_t* rdram, recomp_context* c) {
     if (log) {
         uint32_t sp = (uint32_t)c->r[29];
         uint32_t sw[5] = {0};
-        if (g_dbg_rdram && ptr_ok(sp)) std::memcpy(sw, g_dbg_rdram + (sp & 0x07FFFFFFu), sizeof sw);
+        if (g_dbg_rdram && ptr_ok(sp)) std::memcpy(sw, g_dbg_rdram + psp_off(sp), sizeof sw);
         std::fprintf(stderr, "[FW] %*s>%08X #%d a0=%08X a1=%08X a2=%08X a3=%08X t0=%08X t1=%08X t2=%08X t3=%08X sp=%08X [sp]=%08X %08X %08X %08X %08X f12=%g f13=%g f14=%g ra=%08X\n",
             d * 2, "", s.addr, idx, (uint32_t)c->r[4], (uint32_t)c->r[5], (uint32_t)c->r[6], (uint32_t)c->r[7],
             (uint32_t)c->r[8], (uint32_t)c->r[9], (uint32_t)c->r[10], (uint32_t)c->r[11], sp,

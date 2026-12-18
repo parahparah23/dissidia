@@ -1,4 +1,6 @@
 #include "psp_ge.h"
+#include "psp_memory.h"
+#include "psp_debug_cam.h"
 #include "psp_quit.h"
 #include "psp_ge_texture.h"
 #include "psp_prof.h"
@@ -14,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 
 // Skinning diagnostics (PSPRECOMP_SKIN_DIAG): prim sequence number at which each bone matrix slot was last written.
 uint32_t g_ge_bone_slot_last[8] = {0};
@@ -132,8 +135,8 @@ static void ge_draw_spline(uint8_t* rdram, uint32_t data) {
     if (count == 0 || count > 0xFFFF) return;
     const uint32_t at = spline_scratch(static_cast<uint32_t>(count * stride));
     if (at == 0) return;
-    uint8_t* out = rdram + (at & 0x07FFFFFFu);
-    psp_wmark_range(at & 0x07FFFFFFu, static_cast<uint32_t>(count * stride));
+    uint8_t* out = rdram + psp_off(at);
+    psp_wmark_range(psp_off(at), static_cast<uint32_t>(count * stride));
     for (int i = 0; i < count; i++) {
         const DecodedVertex& v = grid[static_cast<size_t>(order[i])];
         uint8_t* o = out + static_cast<size_t>(i) * stride;
@@ -170,9 +173,35 @@ struct GeCallStackEntry {
 /// Mirrors PPSSPP getRelativeAddress: (offsetAddr + (base | data)) & 0x0FFFFFFF.
 /// OFFSETADDR / ORIGIN shift every VADDR/IADDR/JUMP/CALL target; ignoring the
 /// offset points 3D vertex fetches at address 0.
+// PSPRECOMP_GE_XHILOG=1: a GE address with bits 28-29 clear in a legacy window of the extra region (psp_memory.h psp_ge_addr): built
+// by a path that does not keep the top bits (the sceGu library's widened `ext 24, 4` always does).
+static void ge_xhi_note(const char* what, uint32_t a, uint32_t pc) {
+    static const bool on = std::getenv("PSPRECOMP_GE_XHILOG") != nullptr; static int n = 0;
+    if (!on) return;
+    static const bool all = std::getenv("PSPRECOMP_GE_XHILOG")[0] == '3';   // =3: every 1 MB region read, by kind (a map to compare runs)
+    if (all) {
+        static std::set<uint32_t> seen3; const uint32_t r = psp_ge_addr(a) >> 20;
+        if (seen3.insert((uint32_t(uint8_t(what[0])) << 24) | (uint32_t(uint8_t(what[1])) << 16) | r).second) std::fprintf(stderr, "[GE_XHI] map %s %03X\n", what, r);
+        return;
+    }
+    if (a & 0x30000000u) return;
+    const uint32_t g = a & 0x0FFFFFFFu;
+    static const bool img = std::getenv("PSPRECOMP_GE_XHILOG")[0] == '2';   // =2: also addresses in the game image (0x08800000-0x09B80000)
+    if (img && g >= 0x08800000u && g < 0x09B80000u) {
+        static std::set<uint64_t> seen2; static int n2 = 0;
+        if (n2 < 200 && seen2.insert((uint64_t(uint8_t(what[0]) ^ uint8_t(what[1])) << 40) | (uint64_t(a >> 16) << 16) | (pc >> 16)).second) { n2++; std::fprintf(stderr, "[GE_XHI] image %s %08X pc %08X\n", what, a, pc); }
+    }
+    if ((g < 0x04000000u && g >= 0x00100000u) || (g >= 0x04800000u && g < 0x08000000u) || (g >= 0x04200000u && g < 0x04800000u && what[0] != 't'))
+        {   // one line per (kind, 1 MB of address, 64 KB of list)
+            static std::set<uint64_t> seen;
+            if (n < 300 && seen.insert((uint64_t(uint8_t(what[0]) ^ uint8_t(what[1])) << 40) | (uint64_t(a >> 20) << 16) | (pc >> 16)).second) { n++; std::fprintf(stderr, "[GE_XHI] %s %08X pc %08X\n", what, a, pc); }
+        }
+}
+extern uint32_t g_ge_cur_pc;
 static inline uint32_t resolve_addr(uint32_t data) {
-    return (g_ge_state.offset_addr
-            + (g_ge_state.base_addr | (data & 0x00FFFFFF))) & 0x0FFFFFFFu;
+    const uint32_t a = g_ge_state.offset_addr + (g_ge_state.base_addr | (data & 0x00FFFFFF));
+    ge_xhi_note("addr", a, g_ge_cur_pc);
+    return psp_ge_addr(a);   // (the extra region's GE window: psp_memory.h)
 }
 
 /// Convert 24-bit GE float data to IEEE 754 float.
@@ -313,8 +342,8 @@ static void ge_garbage_selftest() {
     static bool done = false; if (done) return; done = true;
     const char* e = std::getenv("PSPRECOMP_GE_GARBAGE_SELFTEST"); if (!e || e[0] != '1') return;
     uint8_t* fake = static_cast<uint8_t*>(std::calloc(0x08000000u, 1)); if (!fake) return;
-    auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(fake + (a & 0x07FFFFFFu), &v, 4); };
-    auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, fake + (a & 0x07FFFFFFu), 4); return v; };
+    auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(fake + psp_off(a), &v, 4); };
+    auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, fake + psp_off(a), 4); return v; };
     const uint32_t L = 0x08800000u, SRC = 0x08900000u, D1 = 0x08A00000u, D2 = 0x08A00010u;
     w32(SRC, 0xC0FFEE11u);
     const uint32_t list[] = { 0x03000000u,                                  // unknown command 1
@@ -353,11 +382,11 @@ static bool ge_walk(uint8_t* rdram, uint32_t pc, uint32_t base, uint32_t off, ui
         case GE_CMD_BASE: base = (d << 8) & 0xFF000000u; break;
         case GE_CMD_OFFSETADDR: off = d << 8; break;
         case GE_CMD_ORIGIN: off = pc; break;
-        case GE_CMD_JUMP: pc = (off + (base | (d & 0x00FFFFFCu))) & 0x0FFFFFFFu; continue;
+        case GE_CMD_JUMP: pc = psp_ge_addr(off + (base | (d & 0x00FFFFFCu))); continue;
         case GE_CMD_CALL:
             if (!calls) break;   // (the entry walk: a CALL's target is walked when that CALL runs)
             if (depth >= 3) return true;
-            if (!ge_walk(rdram, (off + (base | (d & 0x00FFFFFCu))) & 0x0FFFFFFFu, base, off, stall, depth + 1, budget, true)) return false;
+            if (!ge_walk(rdram, psp_ge_addr(off + (base | (d & 0x00FFFFFCu))), base, off, stall, depth + 1, budget, true)) return false;
             break;   // (RET gives back base / offset)
         default: break;
         }
@@ -387,8 +416,8 @@ static void ge_stale_selftest() {
     static bool done = false; if (done) return; done = true;
     const char* e = std::getenv("PSPRECOMP_GE_STALE_SELFTEST"); if (!e || e[0] != '1') return;
     uint8_t* fake = static_cast<uint8_t*>(std::calloc(0x08000000u, 1)); if (!fake) return;
-    auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(fake + (a & 0x07FFFFFFu), &v, 4); };
-    auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, fake + (a & 0x07FFFFFFu), 4); return v; };
+    auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(fake + psp_off(a), &v, 4); };
+    auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, fake + psp_off(a), 4); return v; };
     const uint32_t L = 0x0BFE0000u, S = 0x0BFE0400u, G = 0x0BFE0800u, SRC = 0x0BFE1000u, D = 0x0BFE2000u, D2 = 0x0BFE3000u;   // (top of user RAM: no real list runs from here)
     w32(SRC, 0xC0FFEE22u);
     auto xfer = [&](uint32_t at, uint32_t dst) {   // TRANSFER SRC -> dst, 1x1, 32 bpp (9 words)
@@ -845,6 +874,7 @@ GeListResult ge_process_display_list(
 
         // ---- PRIM (draw) ----
         case GE_CMD_PRIM: {
+            if (g_ge_state.texture_enable) ge_xhi_note("tex", (g_ge_state.tex_addr[0] & 0xFFFFFFu) | ((g_ge_state.tex_bufw[0] & 0xFF0000u) << 8), pc);
             int prim_type = (data >> 16) & 0x7;
             int count = data & 0xFFFF;
             prim_count++;
@@ -920,6 +950,7 @@ GeListResult ge_process_display_list(
                 g_ge_state.view_matrix[
                     g_ge_state.view_mtx_num++] =
                     data_to_float(data);
+                if (g_ge_state.view_mtx_num == 12) psp_debug_cam_view(g_ge_state.view_matrix);   // debug camera (psp_debug_cam.h)
             }
             break;
 
@@ -1067,6 +1098,7 @@ GeListResult ge_process_display_list(
             g_ge_state.clut_format = data;
             break;
         case GE_CMD_LOADCLUT:
+            ge_xhi_note("clut", (g_ge_state.clut_addr & 0xFFFFFFu) | ((g_ge_state.clut_addr_upper << 8) & 0xFF000000u), pc);
             // The palette itself is read from guest memory at texture bind; the block count is kept for the
             // PPSSPP-compatible texture pack key (psp_tex_pack.h).
             g_ge_state.clut_load_blocks = data & 0x3F;
@@ -1295,8 +1327,10 @@ GeListResult ge_process_display_list(
             // memory areas, 16 or 32 bpp (PPSSPP GPUCommon::DoBlockTransfer).
             // This is how games upload textures / vertex data into VRAM.
             const GeState& g = g_ge_state;
-            const uint32_t sbase = ((g.xfer_src & 0xFFFFF0u) | ((g.xfer_src_w & 0xFF0000u) << 8)) & 0x0FFFFFFFu;
-            const uint32_t dbase = ((g.xfer_dst & 0xFFFFF0u) | ((g.xfer_dst_w & 0xFF0000u) << 8)) & 0x0FFFFFFFu;
+            ge_xhi_note("xsrc", (g.xfer_src & 0xFFFFF0u) | ((g.xfer_src_w & 0xFF0000u) << 8), pc);
+            ge_xhi_note("xdst", (g.xfer_dst & 0xFFFFF0u) | ((g.xfer_dst_w & 0xFF0000u) << 8), pc);
+            const uint32_t sbase = psp_ge_addr((g.xfer_src & 0xFFFFF0u) | ((g.xfer_src_w & 0xFF0000u) << 8));
+            const uint32_t dbase = psp_ge_addr((g.xfer_dst & 0xFFFFF0u) | ((g.xfer_dst_w & 0xFF0000u) << 8));
             const uint32_t sstride = g.xfer_src_w & 0x3FFu, dstride = g.xfer_dst_w & 0x3FFu;
             const uint32_t sx = g.xfer_src_pos & 0x3FFu, sy = (g.xfer_src_pos >> 10) & 0x3FFu;
             const uint32_t dx = g.xfer_dst_pos & 0x3FFu, dy = (g.xfer_dst_pos >> 10) & 0x3FFu;
@@ -1307,7 +1341,7 @@ GeListResult ge_process_display_list(
             if (xfer_n++ < xfer_max)
                 std::fprintf(stderr, "[GE_XFER] 0x%08X(%u,%u,stride %u) -> 0x%08X(%u,%u,stride %u) %ux%u bpp=%u\n",
                              sbase, sx, sy, sstride, dbase, dx, dy, dstride, w, h, bpp);
-            if ((dbase & 0x0F000000u) != 0x04000000u) {
+            if ((dbase & 0x3F000000u) != 0x04000000u) {
                 static int nv_n = 0;
                 if (nv_n++ < 200)
                     std::fprintf(stderr, "[GE_XFER_NONVRAM] 0x%08X(%u,%u,stride %u) -> 0x%08X(%u,%u,stride %u) %ux%u bpp=%u\n",
@@ -1316,7 +1350,7 @@ GeListResult ge_process_display_list(
             // diagnostic (12 Dec, FFA rollback splits: a fighter word zeroed on one copy in the frame its GE ran into data): a block transfer
             // into main / high RAM from a slice that already met unknown commands is garbage writing guest memory. Logged as [GE_GARBAGE_XFER];
             // Dropped unless PSPRECOMP_GE_GARBAGE_DROP_OLD=1 (see garbage_drop at the top).
-            if (garbage_guard.unk > 0 && (dbase & 0x0F000000u) != 0x04000000u) {
+            if (garbage_guard.unk > 0 && (dbase & 0x3F000000u) != 0x04000000u) {
                 static int gx = 0; if (gx++ < 50) std::fprintf(stderr, "[GE_GARBAGE_XFER] after %d unknown commands, list 0x%08X pc 0x%08X: 0x%08X -> 0x%08X (%u,%u,stride %u) %ux%u bpp=%u%s\n",
                     garbage_guard.unk, list_addr, pc, sbase, dbase, dx, dy, dstride, w, h, bpp, garbage_drop ? " (dropped)" : "");
                 if (garbage_drop) break;

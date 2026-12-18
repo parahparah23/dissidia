@@ -20,6 +20,25 @@ uniform float u_rim;         // rim light strength
 uniform float u_rim_width;   // rim width (0..1 of the silhouette falloff)
 uniform vec3 u_rim_dir;      // which side the rim is on, camera space, unit
 uniform vec3 u_rim_colour;
+uniform float u_mat_on;      // 1 when u_mat is bound: the body's material map (R, G normal x, y; B metal; A roughness)
+uniform sampler2D u_mat;
+uniform float u_bump;        // how much the material map's normals shape the light
+uniform float u_metal;       // how much its metal parts shine like metal
+
+// the normal map's normal in world space, on a tangent frame from the screen derivatives (the vertices carry no
+// tangents): Schueler, "Normal Mapping Without Precomputed Tangents"
+vec3 lit_bump(vec3 N, vec2 nxy) {
+    vec3 dp1 = dFdx(v_fx_wpos), dp2 = dFdy(v_fx_wpos);
+    vec2 du1 = dFdx(v_texcoord), du2 = dFdy(v_texcoord);
+    vec3 p2 = cross(dp2, N), p1 = cross(N, dp1);
+    vec3 T = p2 * du1.x + p1 * du2.x;
+    vec3 B = p2 * du1.y + p1 * du2.y;
+    float m = max(dot(T, T), dot(B, B));
+    if (m < 1e-20) return N;
+    float k = inversesqrt(m);
+    vec2 t = (nxy * 2.0 - 1.0) * u_bump;
+    return normalize(T * k * t.x + B * k * t.y + N * sqrt(max(1.0 - dot(t, t), 0.05)));
+}
 
 float lit_luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 float lit_step(float x, float at, float e) { return smoothstep(at - e, at + e, x); }
@@ -29,6 +48,8 @@ vec4 fx_shade() {
     if (u_fx_has_normal == 0 || u_fx_has_world == 0) return base;
     vec3 N = fx_normal();
     if (!gl_FrontFacing) N = -N;
+    vec4 mat = u_mat_on > 0.5 ? texture(u_mat, v_texcoord) : vec4(0.5, 0.5, 0.0, 1.0);
+    if (u_mat_on > 0.5 && u_bump > 0.0) N = lit_bump(N, mat.rg);
     vec3 V = fx_view_dir();
     vec3 Nv = normalize(mat3(u_fx_view) * N);
     vec3 Vv = normalize(mat3(u_fx_view) * V);
@@ -53,6 +74,20 @@ vec4 fx_shade() {
     vec3 shadowed = rich * u_shadow;
     vec3 lit = base.rgb * u_light;
     vec3 col = mix(base.rgb, mix(shadowed, lit, t), u_key);
+
+    // metal (material map): colour from reflections tinted by the paint (sky above, ground below) and a highlight
+    // tinted the same, sharper the smoother it is, so a metal suit reads deep and glossy instead of flat paint
+    float metal = mat.b * u_metal;
+    if (metal > 0.0) {
+        vec3 R = reflect(-Vv, Nv);
+        float gloss = 1.0 - clamp(mat.a, 0.0, 1.0);
+        float env = mix(0.25, 1.35, smoothstep(-0.5, 0.9, R.y));
+        float hm = max(dot(Nv, normalize(u_key_dir + Vv)), 0.0);
+        float sp = pow(hm, mix(6.0, 80.0, gloss)) * mix(0.3, 1.6, gloss);
+        vec3 tint = clamp(mix(lum, base.rgb, 1.6), 0.0, 1.0);       // reflections off coloured metal: richer than its paint
+        vec3 mcol = tint * env * mix(0.55, 1.0, t) + tint * sp * u_light * 1.5;
+        col = mix(col, mcol, metal * u_key);
+    }
 
     // hard highlight, lit side only, on bright parts (hair, metal, skin): not on dark cloth
     vec3 H = normalize(u_key_dir + Vv);

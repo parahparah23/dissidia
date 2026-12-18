@@ -25,7 +25,8 @@ Tests: `test_fx_shader` (ctest `fx_shader_tests`, which also checks the shipped 
   * the override program is bound. Its vertex stage is the uber vertex shader compiled with
     `PSP_FX` (same GE transform, skinning, lighting and UV transform), so the geometry is the game's;
   * blend, depth, stencil, cull and colour mask stay the game's, unless the entry sets `blend` / `depth`;
-  * alpha and colour tests are **not** applied (use `discard`).
+  * the game's alpha test is applied to `fx_shade()`'s alpha (before 2×alpha), as the uber-shader does; the colour
+    test is **not** (use `discard`).
 * So that one effect's draws can be told apart, every effect layer that needs a shader needs **its own texture**.
 * Render-target textures, movies and untextured draws never match.
 
@@ -56,7 +57,11 @@ Tests: `test_fx_shader` (ctest `fx_shader_tests`, which also checks the shipped 
 
 `//` and `/* */` comments and trailing commas are accepted. Entries with no valid hash, no `frag`,
 or `enabled: false` are skipped (logged). A hash listed twice keeps its first entry. Extra
-textures are PNG (RGBA, RGB, grey or palette), mipmapped, and repeat unless `clamp` is set.
+textures are PNG (RGBA, RGB, grey or palette), mipmapped, and repeat unless `clamp` is set. A texture with
+`"material": true` is a material map of the draw's texture (R, G normal x, y; B metal; A roughness, as the
+NT models' live lighting writes it, games/dissidia/docs/character-lighting.md): the runtime also keeps it on the CPU
+(at most 256 texels a side) so that a skinned draw's metal parts go into the reflectivity mask and reflect
+(Settings > Mods "HD Models: Metal Reflections", shown when a manifest has one).
 
 ## Writing a shader
 

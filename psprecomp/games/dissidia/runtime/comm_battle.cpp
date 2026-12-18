@@ -31,6 +31,7 @@
 // sent (tests).
 
 #include "psp_game_module.h"
+#include "psp_memory.h"
 #include "psp_runtime.h"
 #include "psp_netplay.h"
 #include "hle/psp_hle.h"
@@ -145,9 +146,9 @@ uint32_t g_rb_intro_delay = 8;
 uint32_t rb_auto_delay();   // (below Link)
 uint32_t g_drop = 0;   // PSPRECOMP_NET_LINK_DROP=<percent>: drop that share of outgoing pad packets (tests)
 
-uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-void w32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
-void w8(uint32_t a, uint8_t v) { gw_b(g_ram, a & 0x07FFFFFFu) = v; }
+uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
+void w32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + psp_off(a), &v, 4); }
+void w8(uint32_t a, uint8_t v) { gw_b(g_ram, psp_off(a)) = v; }
 int64_t now_us() {
     return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -589,7 +590,7 @@ uint32_t tag_for_battle() {
     const uint32_t session = r32(SESSION);
     std::string group;
     for (uint32_t i = 0; session && i < 8; i++) {
-        const char c = static_cast<char>(g_ram[(session + SESSION_GROUP + i) & 0x07FFFFFFu]);
+        const char c = static_cast<char>(g_ram[psp_off((session + SESSION_GROUP + i))]);
         if (!c) break;
         group += c;
     }
@@ -931,7 +932,7 @@ void test_exfull(uint32_t frame) {
         static unsigned lo = 0, hi = 0; static bool rd = false; if (!rd) { rd = true; if (const char* e = std::getenv("PSPRECOMP_NETLINK_TEST_EXLOG")) std::sscanf(e, "%u-%u", &lo, &hi); }
         static uint32_t last = 0xFFFFFFFFu;
         if (frame >= lo && frame <= hi && frame != last) { last = frame; float g[2] = {0, 0}, as[2] = {0, 0}; int x[2] = {0, 0}; uint32_t h[2] = {0, 0};
-            for (int k = 0; k < 2; k++) { const uint32_t a = r32(bs + 56 + 4 * k), st = a ? r32(a + 0x52Cu) : 0; if (st) { uint32_t u = r32(st + 0x18u); std::memcpy(&g[k], &u, 4); u = r32(st + 0x1Cu); std::memcpy(&as[k], &u, 4); x[k] = (gw_b(g_ram, (a + 0x5B2u) & 0x07FFFFFFu) >> 2) & 1;
+            for (int k = 0; k < 2; k++) { const uint32_t a = r32(bs + 56 + 4 * k), st = a ? r32(a + 0x52Cu) : 0; if (st) { uint32_t u = r32(st + 0x18u); std::memcpy(&g[k], &u, 4); u = r32(st + 0x1Cu); std::memcpy(&as[k], &u, 4); x[k] = (gw_b(g_ram, psp_off((a + 0x5B2u))) >> 2) & 1;
                                           h[k] = 2166136261u; for (uint32_t o = 0x1000; o < 0x1100; o += 4) { h[k] ^= r32(a + o); h[k] *= 16777619u; } } }
             std::fprintf(stderr, "[EXLOG] frame %u gauge %.3f %.3f exmode %d %d assist %.3f %.3f b1000 %08X %08X\n", frame, g[0], g[1], x[0], x[1], as[0], as[1], h[0], h[1]); }
     }
@@ -958,14 +959,14 @@ void test_summon(uint32_t frame) {
     for (const W& w : ws) {
         if ((frame == w.at + 1 || frame == w.at + 5) && w.slot >= 0 && w.slot <= 1) {   // (what the manager did with it)
             const uint32_t a = r32(bs + 56 + 4 * w.slot), e = bs + 0x754u + 40u * w.slot; static int nf = 0;
-            if (a && nf++ < 8) { std::fprintf(stderr, "[NETLINK] test: summon request of slot %d, frame %u: bit %d, uses left %d, entry:", w.slot, frame, (gw_b(g_ram, (a + 0x5B3u) & 0x07FFFFFFu) >> 4) & 1, (int)static_cast<int16_t>(r32(a + 0x10CCu) >> 16));
+            if (a && nf++ < 8) { std::fprintf(stderr, "[NETLINK] test: summon request of slot %d, frame %u: bit %d, uses left %d, entry:", w.slot, frame, (gw_b(g_ram, psp_off((a + 0x5B3u))) >> 4) & 1, (int)static_cast<int16_t>(r32(a + 0x10CCu) >> 16));
                                  for (uint32_t o = 0; o < 40; o += 4) std::fprintf(stderr, " %08X", r32(e + o)); std::fprintf(stderr, "\n"); }
         }
         if (frame != w.at || w.slot < 0 || w.slot > 1) continue;
         const uint32_t a = r32(bs + 56 + 4 * w.slot);
         if (!a) continue;
         if (w.stone >= 0) { w32(bs + 0x754u + 40u * w.slot + 20u, static_cast<uint32_t>(w.stone)); w32(bs + 0x754u + 40u * w.slot + 24u, static_cast<uint32_t>(w.stone)); }
-        gw_b(g_ram, (a + 0x5B3u) & 0x07FFFFFFu) |= 0x10u;
+        gw_b(g_ram, psp_off((a + 0x5B3u))) |= 0x10u;
         static int nl = 0; if (nl++ < 8) std::fprintf(stderr, "[NETLINK] test: slot %d asks for a summon at frame %u (stone %d, uses left %d)\n", w.slot, frame, w.stone, (int)static_cast<int16_t>(r32(a + 0x10CCu) >> 16));
     }
 }
@@ -987,7 +988,7 @@ void test_crystal_stop(uint32_t frame) {
     if (mgr < 0x08800000u || mgr >= 0x0A000000u) return;
     for (const W& w : ws) {
         if (frame != w.from && frame != w.to + 1) continue;
-        gw_b(g_ram, (mgr + 0xDAu) & 0x07FFFFFFu) = frame == w.from ? 1u : 0u;
+        gw_b(g_ram, psp_off((mgr + 0xDAu))) = frame == w.from ? 1u : 0u;
         static int nl = 0; if (nl++ < 16) std::fprintf(stderr, "[NETLINK] test: sphere manager %s at frame %u\n", frame == w.from ? "stopped" : "running again", frame);
     }
 }
@@ -1463,6 +1464,15 @@ bool dissidia_comm_rs_theirs(uint32_t f, uint32_t* hash, std::vector<uint32_t>* 
     return true;
 }
 bool dissidia_comm_rs_split() { return g_link.rs_attempts > 0 || g_link.rs_frame != 0xFFFFFFFFu || g_link.rs_busy; }
+// player_models.cpp: this copy's fighter (0 / 1) from the game's own net object, readable while the battle loads (before begin()); -1 when there
+// is no session net or this copy watches (role 1).
+int dissidia_comm_local_side() {
+    const uint32_t ses = r32(SESSION);
+    if (ses < 0x08800000u || ses >= 0x0A000000u) return -1;
+    const uint32_t net = ses + 0x10D8u;
+    if (r32(net + N_ROLE) != 0) return -1;
+    return static_cast<int>(r32(net + N_LOCAL) & 1u);
+}
 void dissidia_comm_rs_request(uint32_t frame) { if (g_link.local == 1 && g_link.rs_frame == 0xFFFFFFFFu && !g_link.rs_busy) g_link.rs_frame = frame; }   // test / learning passes
 void dissidia_comm_rs_send(const uint8_t* data, size_t len) {
     std::vector<uint8_t> b = header(K_RS);

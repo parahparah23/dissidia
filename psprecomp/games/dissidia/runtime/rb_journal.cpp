@@ -42,7 +42,7 @@ uint8_t* g_ram = nullptr;
 constexpr uint32_t RUNNER = 0x0888245Cu, ROOT_LIST = 0x08C13B40u, CUR_TASK = 0x089D69B0u, DEFAULT_TASK = 0x088828BCu;
 FuncPtr g_orig_runner = nullptr;
 
-inline uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
+inline uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 inline void w32(uint32_t a, uint32_t v) { psp_mem_write<uint32_t>(g_ram, a, v); }   // marked: the runner's own bookkeeping belongs to its caller's writer
 
 // ---- writer maps (the census) ----

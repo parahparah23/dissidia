@@ -8,6 +8,7 @@
 //  * PSPRECOMP_RETAIL_TRACE=1: one "[RTRACE] f= clk= p0= p1=" line per frame, taken at the entry of the game's per-frame
 //    exchange (the same point a PPSSPP breakpoint logs; tools/ppsspp_trace.py compares the two).
 #include <cstdint>
+#include "psp_memory.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -35,7 +36,7 @@ uint32_t g_last = 0xFFFFFFFFu;
 Snap g_ring[kRing];
 uint32_t g_ring_n = 0;                          // snapshots stored since the battle's first frame
 bool g_reported = false;
-uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
+uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 bool user(uint32_t a) { return a >= 0x08000000u && a < 0x0C000000u; }
 
 void record(uint32_t frame) {

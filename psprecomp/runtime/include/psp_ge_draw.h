@@ -88,6 +88,9 @@ void ge_draw_set_hud_fixed_tex(const uint32_t* addrs, int n);
 // The world position (feet) of the target the lock-on ring is on, for gameplay frame `gen` (the interpolation tag's gen): newest `cur` and the frame before `prev` (null: unknown); cur null = the target has no usable position: the ring gets no offset. Game thread, every frame.
 void ge_draw_set_follow_world(uint32_t gen, const float* prev, const float cur[3]);
 void ge_draw_set_hud_fixed_tex_hash(const uint64_t* hashes, int n, const uint8_t* rdram);   // the same by content (FNV-1a of the first 256 bytes of the texture's memory): the address moves between builds
+// Untextured draws that never become an effect light (FX lights, docs/VULKAN_PORT.md): {vertex type, primitive, vertex count},
+// up to 8 (the 3D lock-on ring)
+void ge_draw_set_fx_light_skip_draws(const uint32_t (*sig)[3], int n);
 void ge_draw_set_hud_follow_scale(float k);   // 2D follow marks: move their centre about the screen centre by k (FOV change on the game side); 1 = off
 // Test harnesses: 0 draw as usual, 1 rasterizer discard, 2 skip the draw calls (lists are still processed). Applied at the next present.
 void ge_draw_request_no_raster(int mode);

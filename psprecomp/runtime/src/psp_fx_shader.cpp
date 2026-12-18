@@ -9,6 +9,7 @@
 #include "psp_ge_constants.h"
 #include "psp_ge_shader.h"
 #include "psp_tex_pack.h"
+#include "psp_settings.h"
 #include "hle/psp_hle_io.h"
 
 #include "psp_gl.h"
@@ -58,6 +59,12 @@ std::unordered_map<GLuint, ProgInfo> g_prog;
 
 struct Tex { GLuint id = 0; bool ok = false; };
 std::unordered_map<std::string, Tex> g_tex;   // by relative path
+std::unordered_map<uint64_t, std::shared_ptr<PspFxMaterialMap>> g_mat;   // by texture-pack id ("material": true textures)
+uint32_t g_mat_gen = 0;
+const PspModOption kMetalOpt{"HD Models: Metal Reflections",
+    "On: the metal parts of an HD model with a material map (Dissidia NT fighters) reflect the stage, with ray-traced or screen-space reflections. Off: they are lit but reflect nothing.",
+    "fighter_metal_refl", true};
+
 
 // stats
 uint64_t g_frames = 0, g_batches = 0, g_copies = 0;
@@ -159,12 +166,55 @@ unsigned compile_program(const psp_fx::ProgramSource& ps, std::string* log) {
     return p;
 }
 
+// The material maps of the manifest's draws, on the CPU at <= 256 texels a side (box filtered): the reflectivity mask reads one
+// value per triangle, so the full map is not needed.
+void load_materials() {
+    g_mat.clear();
+    g_mat_gen++;
+    std::unordered_map<std::string, std::shared_ptr<PspFxMaterialMap>> by_path;
+    for (const auto& d : g_reg.manifest().draws) {
+        for (const auto& tb : d.textures) {
+            if (!tb.material) continue;
+            std::shared_ptr<PspFxMaterialMap>& mp = by_path[tb.path];
+            if (!mp) {
+                std::string data, err;
+                std::vector<uint8_t> rgba;
+                int w = 0, h = 0;
+                if (!read_file(g_dir + "/" + tb.path, &data) || !psp_png_decode_rgba((const uint8_t*)data.data(), data.size(), rgba, w, h, &err)
+                    || w <= 0 || h <= 0) {
+                    log_line("material map " + tb.path + ": cannot read " + err);
+                    continue;
+                }
+                const int f = std::max(1, std::max(w, h) / 256), ow = std::max(1, w / f), oh = std::max(1, h / f);
+                mp = std::make_shared<PspFxMaterialMap>();
+                mp->w = ow; mp->h = oh; mp->rgba.assign(size_t(ow) * oh * 4, 0);
+                for (int y = 0; y < oh; y++)
+                    for (int x = 0; x < ow; x++)
+                        for (int c = 0; c < 4; c++) {
+                            unsigned s = 0;
+                            for (int j = 0; j < f; j++)
+                                for (int i = 0; i < f; i++) s += rgba[(size_t(y * f + j) * w + size_t(x * f + i)) * 4 + c];
+                            mp->rgba[(size_t(y) * ow + x) * 4 + c] = uint8_t(s / unsigned(f * f));
+                        }
+            }
+            for (uint64_t h : d.hashes) g_mat[h] = mp;
+        }
+    }
+    if (!g_mat.empty()) {
+        static bool reg = false;
+        if (!reg) { reg = true; psp_settings_add_mod_option(kMetalOpt); }
+        log_line(std::to_string(g_mat.size()) + " material map(s) for the reflectivity mask" + (psp_mod_option_on(kMetalOpt) ? "" : " (Metal Reflections off)"));
+    }
+}
+
 void unload() {
     for (unsigned p : g_reg.programs()) glDeleteProgram(p);
     for (auto& kv : g_tex) if (kv.second.id) glDeleteTextures(1, &kv.second.id);
     g_prog.clear();
     g_tex.clear();
     g_reg.clear();
+    g_mat.clear();
+    g_mat_gen++;
     ge_shader_note_external_program();
 }
 
@@ -197,6 +247,7 @@ void load() {
         compile_program,
         log_line);
     g_manifest_mtime = files_signature();
+    load_materials();
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     char b[256];
     std::snprintf(b, sizeof b, "%s: %d of %zu override(s) ready, %zu program(s), compiled in %.1f ms",
@@ -284,6 +335,17 @@ bool psp_fx_want_ids() {
     std::fprintf(stderr, "[FXSHADER] %s/manifest.json: %zu override(s) listed (texture ids on)\n", g_dir.c_str(), usable);
     return true;
 }
+
+const PspFxMaterialMap* psp_fx_material_map(uint64_t tex_id) {
+    if (!tex_id || g_want != 1) return nullptr;
+    if (!g_loaded) load();
+    if (g_mat.empty()) return nullptr;
+    static const bool on = psp_mod_option_on(kMetalOpt);   // read once: the option takes effect at the next start
+    if (!on) return nullptr;
+    auto it = g_mat.find(tex_id);
+    return it == g_mat.end() ? nullptr : it->second.get();
+}
+uint32_t psp_fx_material_generation() { return g_mat_gen; }
 
 bool psp_fx_begin_batch(const PspFxDrawIn& in, PspFxDrawOut* out) {
     if (g_want != 1) return false;

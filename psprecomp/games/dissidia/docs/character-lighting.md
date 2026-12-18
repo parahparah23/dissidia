@@ -66,22 +66,49 @@ has a copy in `studio/lighting.js` (`LIT_PRESETS`).
 | `light`, `shadow` | `#fffaf2`, `#8b889c` | tint of the lit tone and of the shadow tone |
 | `shadow_sat` | 0.3 | how much richer (more saturated) the shadow colours are |
 | `face` | 0.7 | how rounded the head's shading is (0 = as modelled); the vertices weighted to the `head` and `hair` bones. Applied when the model is built, not live in game |
+| `skip` | [] | body texture indices left unlit, e.g. `[0]` for an animated eyelid texture (lit, the open eye's clear lid showed as a pale film). Ignored on a one-texture body. Build time |
 | `spec`, `spec_size` | 0.25, 0.15 | the hard highlight on bright parts: strength and size |
 | `rim` | 0.75 | rim light strength (0 = none) |
 | `rim_width` | 0.18 | rim width |
 | `rim_dir` | `[0.6, 0.3, -0.75]` | which side the rim is on, relative to the camera (right and up) |
 | `rim_colour` | `#e2efff` | rim colour |
+| `bump` | 1.0 | with a material map: how much its normal map shapes the light (0 = the mesh's own normals) |
+| `metal` | 1.0 | with a material map: how much its metal parts shine like metal (colour from tinted reflections and a tinted highlight, sharper the smoother) instead of flat paint |
+
+### Material maps
+
+A body texture can carry a **material map**, `skins/<skin>/hd/<n>_mat.png` beside its HD picture, in the same UV
+layout: R, G = the tangent-space normal's x and y, B = metal, A = roughness. The NT model builder (`ntmod`) writes one
+from Dissidia NT's own normal and params maps. The build installs it as `fx_shaders/lit/<folder>/<id>_mat.png`,
+and the draw samples it as `u_mat`. The shader builds the tangent frame from screen-space derivatives, so the model
+needs no tangents. With a material map, ntmod paints none of the normal map's relief into the colour picture, so it
+is not shaded twice.
+
+**Metal reflections.** The map is bound with `"material": true`, so the runtime also reads it on the CPU. Each
+triangle of the body whose UV centre is metal (B >= 0.5) goes into the reflectivity mask as a reflective metal surface:
+reflectivity `PSPRECOMP_FIGHTER_REFL` (0.45) x metal, roughness from A. Its pixels then get the screen-space or
+ray-traced reflection, tinted by their own colour, like a stage's metal panels. The body reflects itself (an arm in
+the chest plate); only its own triangles within `PSPRECOMP_RT_REFL_SELF` (0.15) of the ray's start are passed, since
+the ray starts from the depth-rebuilt point, a little off the real surface, and would otherwise hit the surface it leaves. The mask byte keeps the fighter mark (reflective with both the
+metal and the water bit: no stage material uses that pair), so fighters still do not shadow themselves. Turn it
+off in Settings > Mods, *HD Models: Metal Reflections* (shown when a fighter has a material map; takes effect at
+the next start). It needs reflections on (Effects > Reflections, or Ray-Traced Reflections).
 
 It works on any body skin, whichever tool made it, and on `manikin`; a retail character's own body (`"skin":
 "retail"`) is left as it is (its textures already carry their shading). Skins made with the Blender add-on's
 *Painted lighting* option have soft lighting baked in as well; it adds to the live light. If a lit body looks too
 dark or too contrasty, lower `key` or `threshold`, or remake the skin with *Painted lighting* off.
 
+**Weapons.** ntmod treats an NT weapon like the body: its colour picture gets the occlusion bake, and with lighting
+on, its normal and params maps become a material map (half size). `ntmod.build.package` writes a draw
+`lit/<folder>/w<n>` for each weapon texture it replaces, with that map, into the package's `fx_shaders`. The build
+gives the `wep*` parts normals as well. A weapon with no normal map in its NT package is lit flat (no material map).
+
 ## What the build does
 
 `charmod_light.py`, called from `charmod.py build` when `body.lighting` is set:
 
-1. **Normals.** Each body part gets s8 vertex normals (+4 bytes a vertex), smooth across the exporter's seam
+1. **Normals.** The body part and the weapon parts (`wep*`) get s8 vertex normals (+4 bytes a vertex), smooth across the exporter's seam
    splits (UV seams, bone batches) and creased at 60°; the head's are bent towards a sphere round it (`face`). They are computed from the mesh itself, so skins made before
    this need nothing redone. They go into the built model only; the skin files are not changed.
 2. **FX shader draws.** For every body texture, a draw `lit/<folder>/<n>` in `fx_shaders/manifest.json`, matched on
@@ -115,6 +142,6 @@ LIGHT='{"bands":3}' ANGLES="0 90 180" games/dissidia/tools/char_light_preview.sh
 - Stage-matched light: the key and rim are the same on every stage. The stage's ambient colour already tints
   them; a per-stage key colour and direction is the next step.
 - Light from effects: fire spells, hit sparks and EX Mode don't light the body yet.
-- Duellum's own normal (`_N`) and emission (`_E`) maps aren't used yet (they need tangents, and a texture slot the
-  skin doesn't carry).
-- Weapons and warp ghosts are not lit.
+- Duellum's own normal (`_N`) and emission (`_E`) maps aren't used yet: only ntmod writes material maps so far.
+- An EX Mode / second form body (ntmod `ex`) gets no material map yet.
+- Warp ghosts are not lit. Weapons are lit only in ntmod builds (their material maps come from NT).

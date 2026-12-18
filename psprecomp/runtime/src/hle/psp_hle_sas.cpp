@@ -131,7 +131,7 @@ SasVoice* voice_arg(recomp_context* ctx) {
 }
 
 const uint8_t* guest_ptr(uint8_t* rdram, uint32_t addr, uint32_t len) {
-    uint32_t off = addr & PSP_ADDR_MASK;
+    uint32_t off = psp_off(addr);
     if (off + len > PSP_MEM_SIZE || off + len < off) return nullptr;
     return rdram + off;
 }
@@ -659,7 +659,7 @@ void hle_sceSasCore(uint8_t* rdram, recomp_context* ctx) {
     uint32_t out = static_cast<uint32_t>(ctx->r[5]);
     int32_t ml[SAS_GRAIN_MAX], mr[SAS_GRAIN_MAX];
     sas_render(rdram, ml, mr);
-    uint32_t off = out & PSP_ADDR_MASK;
+    uint32_t off = psp_off(out);
     uint32_t frames = static_cast<uint32_t>(g_grain);
     if (out != 0 && off + frames * 4U <= PSP_MEM_SIZE) {
         int16_t* p = reinterpret_cast<int16_t*>(rdram + off);
@@ -682,7 +682,7 @@ void hle_sceSasCoreWithMix(uint8_t* rdram, recomp_context* ctx) {
     int32_t lvol = ctx->r[6], rvol = ctx->r[7];
     int32_t ml[SAS_GRAIN_MAX], mr[SAS_GRAIN_MAX];
     sas_render(rdram, ml, mr);
-    uint32_t off = out & PSP_ADDR_MASK;
+    uint32_t off = psp_off(out);
     uint32_t frames = static_cast<uint32_t>(g_grain);
     if (out != 0 && off + frames * 4U <= PSP_MEM_SIZE) {
         int16_t* p = reinterpret_cast<int16_t*>(rdram + off);

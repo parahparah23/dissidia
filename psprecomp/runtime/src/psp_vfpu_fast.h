@@ -15,6 +15,7 @@
 // recomp_context definition.
 #pragma once
 #include <cstdint>
+#include "psp_memory.h"
 #include <cstring>
 
 #include "Core/Config.h"
@@ -109,20 +110,20 @@ inline void eat(uint32_t* c) { c[VFPU_CTRL_SPREFIX] = 0xE4u; c[VFPU_CTRL_TPREFIX
 inline bool lv_s(float* v, uint8_t* rdram, int32_t rsval, uint8_t vt, int16_t offset) {
     const uint32_t addr = (uint32_t)rsval + (uint32_t)(int32_t)(int16_t)(offset & 0xFFFC);
     if (addr & 3) return false;
-    std::memcpy(&one(v, vt & 0x7F), rdram + (addr & 0x07FFFFFFu), 4);
+    std::memcpy(&one(v, vt & 0x7F), rdram + psp_off(addr), 4);
     return true;
 }
 inline bool sv_s(float* v, uint8_t* rdram, int32_t rsval, uint8_t vt, int16_t offset) {
     const uint32_t addr = (uint32_t)rsval + (uint32_t)(int32_t)(int16_t)(offset & 0xFFFC);
     if (addr & 3) return false;
-    std::memcpy(rdram + (addr & 0x07FFFFFFu), &one(v, vt & 0x7F), 4);
+    std::memcpy(rdram + psp_off(addr), &one(v, vt & 0x7F), 4);
     return true;
 }
 inline bool lv_q(float* v, uint8_t* rdram, int32_t rsval, uint8_t vt, int16_t offset) {
     const uint32_t addr = (uint32_t)rsval + (uint32_t)(int32_t)(int16_t)(offset & 0xFFFC);
     if (addr & 0xF) return false;
     float t[4];
-    std::memcpy(t, rdram + (addr & 0x07FFFFFFu), 16);
+    std::memcpy(t, rdram + psp_off(addr), 16);
     wr(v, t, 4, vt & 0x3F);
     return true;
 }
@@ -131,7 +132,7 @@ inline bool sv_q(float* v, uint8_t* rdram, int32_t rsval, uint8_t vt, int16_t of
     if (addr & 0xF) return false;
     float t[4];
     rd(t, v, 4, vt & 0x3F);
-    std::memcpy(rdram + (addr & 0x07FFFFFFu), t, 16);
+    std::memcpy(rdram + psp_off(addr), t, 16);
     return true;
 }
 

@@ -246,6 +246,25 @@ int main(int argc, char** argv) {
         CHECK(m6.overrides().size() > 1 && m6.overrides().size() < 17);
         (void)!std::system(("rm -rf " + d3).c_str());
     }
+    // HD Models: Player Only (player_models.cpp): fighter model overrides are relocated even when they fit, and keep the retail entry
+    {
+        CHECK(is_fighter_model_asset("obj/p_gst130_2p.gmo") && is_fighter_model_asset("obj/p_fiv100_1p_a.gmo"));
+        CHECK(!is_fighter_model_asset("obj/p_fiv100.objx") && !is_fighter_model_asset("obj/p_fiv100_1p_w.gmo")
+              && !is_fighter_model_asset("obj/p_fiv100_zako.gmo") && !is_fighter_model_asset("map/org50.gmo"));
+        std::string d4 = dir + "_keep";
+        (void)!std::system(("rm -rf " + d4 + " && mkdir -p " + d4 + "/obj").c_str());
+        spit(d4 + "/obj/p_fiv100_1p.gmo", small);                       // would fit in place
+        PackageMods m7; std::string l7;
+        m7.set_keep_retail(is_fighter_model_asset);
+        CHECK(m7.build(orig, package_size, d4, &l7, &err));
+        CHECK(m7.overrides().size() == 1);
+        if (m7.overrides().size() == 1) {
+            const Override& o = m7.overrides()[0];
+            CHECK(o.relocated && o.has_retail && o.retail.sector == g0.sector && o.retail.size_flags == g0.size_flags);
+            CHECK(o.start >= package_size);                              // the retail bytes are not served from the loose file
+        }
+        (void)!std::system(("rm -rf " + d4).c_str());
+    }
     std::string rm = "rm -rf " + dir; (void)!std::system(rm.c_str());
     if (g_fail == 0) std::printf("ALL PASSED\n"); else std::printf("%d FAILED\n", g_fail);
     return g_fail ? 1 : 0;

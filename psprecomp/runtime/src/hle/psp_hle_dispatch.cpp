@@ -1,4 +1,5 @@
 #include <chrono>
+#include "psp_memory.h"
 #include <cstring>
 #include <string>
 #include "hle/psp_hle.h"
@@ -109,7 +110,7 @@ static void hle_trace_call(int slot, uint8_t* rdram,
     const char* a0_str = "";
     char a0_buf[128] = {0};
     uint32_t a0 = ctx->r[4];
-    uint32_t a0_masked = a0 & 0x07FFFFFFU;
+    uint32_t a0_masked = psp_off(a0);
     if (a0_masked >= 0x00800000U && a0_masked < 0x08000000U) {
         const char* ptr =
             reinterpret_cast<const char*>(rdram + a0_masked);

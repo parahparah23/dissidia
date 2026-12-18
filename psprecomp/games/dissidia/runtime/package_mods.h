@@ -75,7 +75,12 @@ struct Override {
     uint32_t size = 0;       // file size in bytes
     bool is_new = false;     // crc not present in the original index
     bool relocated = false;  // moved past the real end of PACKAGE.BIN
+    bool has_retail = false; // set_keep_retail matched it: `retail` is the untouched retail entry (its bytes are still served)
+    IndexEntry retail;
 };
+
+/// A fighter's model file (obj/p_<code>_<n>p.gmo, obj/p_<code>_<n>p_a.gmo): what "HD models for the player only" switches.
+bool is_fighter_model_asset(const std::string& norm);
 
 /// reader(dest, n, offset) -> bytes read (short at EOF), used for the parts of a
 /// PACKAGE.BIN read that are not overridden.
@@ -108,6 +113,10 @@ public:
     /// gives them): the files of a mod that is switched off but lies loose in the mods folder. Set before build().
     void set_skipped(const std::string& dir, std::set<std::string> rels) { skipped_[dir] = std::move(rels); }
 
+    /// Overrides of existing entries whose normalised path `keep` accepts are always moved to virtual sectors (even when they would
+    /// fit the retail span), so the retail bytes stay readable: Override::retail is their old entry. Set before build().
+    void set_keep_retail(std::function<bool(const std::string&)> keep) { keep_retail_ = std::move(keep); }
+
     /// An asset two scanned files both supply: `used` (from the earlier directory) wins over `unused`.
     struct Duplicate { uint32_t crc; std::string asset, used, unused; };
     const std::vector<Duplicate>& duplicates() const { return duplicates_; }
@@ -129,6 +138,7 @@ private:
     std::vector<uint8_t> patched_;
     std::map<std::string, std::set<std::string>> skipped_;
     std::vector<Duplicate> duplicates_;
+    std::function<bool(const std::string&)> keep_retail_;
 };
 
 /// Reads one asset by path for the game module's own use (UI theme etc.): a

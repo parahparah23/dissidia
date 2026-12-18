@@ -2,12 +2,13 @@
 // the same 0x07FFFFFF mask as psp_mem_read/psp_mem_write. The wrapper sets g_rdram per op.
 #pragma once
 #include "psp_tls.h"
+#include "psp_memory.h"
 #include <cstring>
 #include "Common/CommonTypes.h"
 namespace Memory {
 extern thread_local PSP_TLS_FAST unsigned char *g_rdram;
 inline bool IsValid4AlignedAddress(u32 a) { return (a & 3) == 0; }
-inline unsigned char *Ptr(u32 a) { return g_rdram + (a & 0x07FFFFFFu); }
+inline unsigned char *Ptr(u32 a) { return g_rdram + psp_off(a); }
 inline const unsigned char *GetPointerUnchecked(u32 a) { return Ptr(a); }
 inline unsigned char *GetPointerWriteUnchecked(u32 a) { return Ptr(a); }
 inline u32 ReadUnchecked_U32(u32 a) { u32 v; memcpy(&v, Ptr(a), 4); return v; }

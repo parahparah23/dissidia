@@ -5,6 +5,7 @@
 #include "psp_screenfx.h"
 #include "psp_gl_window.h"
 #include "psp_event_loop.h"
+#include "psp_debug_cam.h"
 #include "psp_runtime.h"
 #include "psp_render_queue.h"
 #include "psp_scheduler.h"
@@ -357,7 +358,7 @@ void publish_input() {
     g_test_buttons.store(g_kb_buttons | pad_buttons | pad_triggers, std::memory_order_relaxed);
     g_test_analog.store(lx | (static_cast<uint32_t>(ly) << 8), std::memory_order_relaxed);
     // The settings menu takes all input while open (and until it is released after closing).
-    if (psp_settings_block_input(g_kb_buttons | pad_buttons | pad_triggers)) {
+    if (psp_debug_cam_active() || psp_settings_block_input(g_kb_buttons | pad_buttons | pad_triggers)) {   // debug camera: the pad flies the camera
         g_host_buttons.store(0, std::memory_order_relaxed);
         g_host_analog.store(0x8080, std::memory_order_relaxed);
         g_host_ranalog.store(0x8080, std::memory_order_relaxed);
@@ -685,6 +686,12 @@ static void handle_sdl_event(const SDL_Event& ev) {
         if (ev.key.repeat) return;  // ignore OS key repeat
         bool down = ev.type == SDL_KEYDOWN;
         SDL_Keycode k = ev.key.keysym.sym;
+        if (down && k == SDLK_F5) { psp_debug_cam_toggle(); publish_input(); return; }   // debug camera (psp_debug_cam.h)
+        if (psp_debug_cam_active()) {
+            if (down && k == SDLK_SPACE) psp_debug_cam_toggle_freeze();
+            if (down && k == SDLK_BACKSPACE) psp_debug_cam_reset();
+            return;   // the keys fly the camera (psp_debug_cam_tick reads them), the game gets none
+        }
         if (down && (k == SDLK_F11 ||
                      ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && (ev.key.keysym.mod & KMOD_ALT)))) {
             toggle_fullscreen(SDL_GetWindowFromID(ev.key.windowID));
@@ -777,6 +784,18 @@ static void handle_sdl_event(const SDL_Event& ev) {
         }
         if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) g_l3_raw = down;
         if (!pad_allowed(ev.cbutton.which)) return;   // Controls > Player 1 Controller: another pad
+        {   // debug camera (psp_debug_cam.h): SELECT + R3 on / off; while on START runs / stops the game, R3 alone puts the camera back
+            const uint32_t held = g_pstate[ev.cbutton.which].btn;
+            const bool sel = held & (1u << SDL_CONTROLLER_BUTTON_BACK), r3 = held & (1u << SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+            if (down && sel && r3 && (ev.cbutton.button == SDL_CONTROLLER_BUTTON_BACK || ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK)) {
+                psp_debug_cam_toggle(); publish_input(); return;
+            }
+            if (psp_debug_cam_active()) {
+                if (down && ev.cbutton.button == SDL_CONTROLLER_BUTTON_START) psp_debug_cam_toggle_freeze();
+                if (down && ev.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK && !sel) psp_debug_cam_reset();
+                recompute_pad(); publish_input(); return;
+            }
+        }
         if (down && (g_last_device != 2 || g_last_pad != ev.cbutton.which)) {
             g_last_device = 2; g_last_pad = ev.cbutton.which; prompts_update();
         }
@@ -1450,6 +1469,16 @@ void psp_event_loop(uint8_t* rdram) {
         psp_rumble_pump();   // controller vibration asked for by the game (psp_rumble.h)
         mouse_camera_tick();
 
+        {   // 1a. Debug camera: fly from the held sticks / triggers / keys
+            static auto last = std::chrono::steady_clock::now();
+            const auto now = std::chrono::steady_clock::now();
+            const double dt = std::chrono::duration<double>(now - last).count(); last = now;
+            if (psp_debug_cam_active()) {
+                int16_t lt = 0, rt = 0;
+                for (auto& [id, ps] : g_pstate) if (pad_allowed(id)) { lt = std::max(lt, ps.lt); rt = std::max(rt, ps.rt); }
+                psp_debug_cam_tick(dt, g_lx_raw, g_ly_raw, g_rx_raw, g_ry_raw, lt, rt);
+            }
+        }
         // 1b. Test rigs: PSPRECOMP_TEST_SDL_EVENTS=<file> pushes keyboard / mouse events at set times (lines: "<ms since start> key <SDL key name> down|up",
         //     "<ms> mouse <x> <y> down|up|move" in window pixels); the video driver of a headless run (offscreen) has no keyboard or mouse of its own.
         test_events_pump();

@@ -139,7 +139,7 @@ static void hle_sceKernelAllocPartitionMemory(
     const char* name = "";
     if (name_ptr != 0) {
         name = reinterpret_cast<const char*>(
-            rdram + (name_ptr & PSP_ADDR_MASK));
+            rdram + psp_off(name_ptr));
     }
 
     // Align to 256 bytes
@@ -209,7 +209,7 @@ static void hle_sceKernelGetMemoryBlockAddr(
     hle_sceKernelGetBlockHeadAddr(rdram, ctx);
     uint32_t addr = static_cast<uint32_t>(ctx->r[2]);
     if (pp && addr) {
-        *reinterpret_cast<uint32_t*>(rdram + (pp & PSP_ADDR_MASK)) = addr;
+        *reinterpret_cast<uint32_t*>(rdram + psp_off(pp)) = addr;
         ctx->r[2] = 0;
     }
 }
@@ -222,7 +222,7 @@ static void hle_sceKernelGetMemoryBlockAddr(
 static void hle_sceKernelAllocMemoryBlock(uint8_t* rdram, recomp_context* ctx) {
     uint32_t name_ptr = static_cast<uint32_t>(ctx->r[4]);
     uint32_t size = static_cast<uint32_t>(ctx->r[6]);
-    const char* name = name_ptr ? reinterpret_cast<const char*>(rdram + (name_ptr & PSP_ADDR_MASK)) : "";
+    const char* name = name_ptr ? reinterpret_cast<const char*>(rdram + psp_off(name_ptr)) : "";
     uint32_t aligned = (size + 0xFF) & ~0xFFU;
     uint32_t block_addr = kmem_alloc(aligned, name);
     if (block_addr == 0) {
@@ -266,7 +266,7 @@ static void hle_sceKernelPrintf(
     uint32_t fmt_ptr = static_cast<uint32_t>(ctx->r[4]);
     if (fmt_ptr != 0) {
         const char* fmt = reinterpret_cast<const char*>(
-            rdram + (fmt_ptr & PSP_ADDR_MASK));
+            rdram + psp_off(fmt_ptr));
         static uint64_t n = 0;   // capped: a guest loop printing "libc: something wrong" wrote 4 GB of log in one QA run
         if (n < 3000 || n % 1000 == 0) std::fprintf(stderr, "[GAME] %s%s", fmt, n >= 3000 ? " (rate-limited)\n" : "");
         if (n < 20) std::fprintf(stderr, "[GAME]   (args %08X %08X %08X %08X, ra %08X)\n", static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6]),
@@ -329,7 +329,7 @@ uint32_t psp_kmem_bump_alloc_named_r2(uint32_t size, const char* name) {
 }
 
 // ---- High region (region 3): guest addresses above the 64 MB RAM ----
-// Guest memory is rdram + (addr & PSP_ADDR_MASK) over a 128 MB mapping (psp_memory.h). RAM uses offsets
+// Guest memory is rdram + psp_off(addr) over a 128 MB mapping (psp_memory.h). RAM uses offsets
 // 0x00000000-0x03FFFFFF (guest 0x08000000-0x0BFFFFFF); of the upper half only VRAM (2 MB at offset 0x04000000,
 // mirrors at most up to 0x04800000) is ever touched. So guest 0x0C800000-0x0FFFFFFF (offsets
 // 0x04800000-0x07FFFFFF, 56 MB) is mapped, unused, and addressable by the recompiled code without any change.
@@ -343,6 +343,8 @@ static uint32_t g_heap3_pos = PSP_HI_RAM_BASE;
 
 uint32_t psp_kmem_bump_alloc_hi(uint32_t size, const char* name) {
     const uint32_t aligned = (size + 0xFFFu) & ~0xFFFu;   // page-aligned: the region is touched on demand
+    static bool skip_done = false;   // debug: PSPRECOMP_HIRAM_START=<guest address> starts the region there (to test data placed high up)
+    if (!skip_done) { skip_done = true; if (const char* e = std::getenv("PSPRECOMP_HIRAM_START")) { const uint32_t a = static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) & ~0xFFFu; if (a > g_heap3_pos && a < PSP_HI_RAM_END) g_heap3_pos = a; } }
     if (size == 0 || g_heap3_pos + aligned > PSP_HI_RAM_END || g_heap3_pos + aligned < g_heap3_pos) return 0;
     const uint32_t addr = g_heap3_pos;
     g_heap3_pos += aligned;
@@ -350,8 +352,40 @@ uint32_t psp_kmem_bump_alloc_hi(uint32_t size, const char* name) {
     return addr;
 }
 
+// ---- Extra high region (psp_memory.h): region 4 = GE window A, 5 = the CPU-only part, 6 = GE window B ----
+static uint32_t g_heap4_pos = PSP_XHI_GE_BASE, g_heap5_pos = PSP_XHI_GE_END, g_heap6_pos = PSP_XHI_GE2_BASE;
+
+uint32_t psp_kmem_bump_alloc_xhi(uint32_t size, const char* name, bool ge) {
+    const uint32_t aligned = (size + 0xFFFu) & ~0xFFFu;
+    if (size == 0) return 0;
+    struct R { uint32_t* pos; uint32_t end; const char* tag; };
+    const R ge_r[2] = {{&g_heap4_pos, PSP_XHI_GE_END, " [xhi A]"}, {&g_heap6_pos, PSP_XHI_GE2_END, " [xhi B]"}};
+    const R cpu_r[1] = {{&g_heap5_pos, PSP_XHI_GE2_BASE, " [xhi cpu]"}};
+    for (const R& r : ge ? std::vector<R>(ge_r, ge_r + 2) : std::vector<R>(cpu_r, cpu_r + 1)) {
+        if (aligned > r.end - *r.pos) continue;   // (first window with room: a block never straddles two)
+        const uint32_t addr = *r.pos;
+        *r.pos += aligned;
+        g_kmem_log.push_back({std::string(name ? name : "") + r.tag, addr, aligned});
+        return addr;
+    }
+    return 0;
+}
+
+// The rest of high RAM and GE window A as one block (contiguous in guest addresses and in the mapping, up to guest 0x1FFFFFFF).
+// Only while window A is untouched.
+uint32_t psp_kmem_bump_alloc_hi_span(uint32_t size, const char* name) {
+    const uint32_t aligned = (size + 0xFFFu) & ~0xFFFu, at = g_heap3_pos;
+    if (size == 0 || g_heap4_pos != PSP_XHI_GE_BASE || aligned > PSP_XHI_GE_END - at) return 0;
+    g_heap3_pos = std::min(PSP_HI_RAM_END, at + aligned);
+    g_heap4_pos = std::max(PSP_XHI_GE_BASE, at + aligned);
+    g_kmem_log.push_back({std::string(name ? name : "") + " [hi + xhi A]", at, aligned});
+    return at;
+}
+
 uint32_t psp_kmem_free_region(int region) {
-    return region == 1 ? kmem_free_r1() : region == 2 ? kmem_free_r2() : region == 3 ? PSP_HI_RAM_END - g_heap3_pos : 0u;
+    return region == 1 ? kmem_free_r1() : region == 2 ? kmem_free_r2() : region == 3 ? PSP_HI_RAM_END - g_heap3_pos
+         : region == 4 ? PSP_XHI_GE_END - g_heap4_pos : region == 5 ? PSP_XHI_GE2_BASE - g_heap5_pos
+         : region == 6 ? PSP_XHI_GE2_END - g_heap6_pos : 0u;
 }
 
 // Claims what is left of region 1 only (Patapon's dlmalloc-override arena);
@@ -391,6 +425,10 @@ void psp_kmem_log_layout(const char* tag) {
         std::fprintf(stderr, "[MEM]   region 3 (hi) 0x%08X-0x%08X (%u KiB), used %u KiB, free %u KiB\n",
                      PSP_HI_RAM_BASE, PSP_HI_RAM_END, (PSP_HI_RAM_END - PSP_HI_RAM_BASE) >> 10,
                      (g_heap3_pos - PSP_HI_RAM_BASE) >> 10, (PSP_HI_RAM_END - g_heap3_pos) >> 10);
+    if (g_heap4_pos != PSP_XHI_GE_BASE || g_heap5_pos != PSP_XHI_GE_END || g_heap6_pos != PSP_XHI_GE2_BASE)
+        std::fprintf(stderr, "[MEM]   extra region: GE window A 0x%08X-0x%08X free %u KiB, B 0x%08X-0x%08X free %u KiB, CPU-only 0x%08X-0x%08X free %u KiB\n",
+                     PSP_XHI_GE_BASE, PSP_XHI_GE_END, (PSP_XHI_GE_END - g_heap4_pos) >> 10, PSP_XHI_GE2_BASE, PSP_XHI_GE2_END,
+                     (PSP_XHI_GE2_END - g_heap6_pos) >> 10, PSP_XHI_GE_END, PSP_XHI_GE2_BASE, (PSP_XHI_GE2_BASE - g_heap5_pos) >> 10);
     for (const auto& b : g_kmem_log)
         std::fprintf(stderr, "[MEM]   0x%08X-0x%08X %8u KiB  %s\n", b.addr, b.addr + b.size, b.size >> 10, b.name.c_str());
     for (size_t i = 0; i < g_kmem_log.size(); i++)

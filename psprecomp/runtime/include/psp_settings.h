@@ -84,6 +84,17 @@ void psp_settings_set_mods_info(std::string (*info)());
 void psp_settings_set_mod_installer(const PspModInstaller& inst);   // the only installer (replaces the others)
 void psp_settings_add_mod_installer(const PspModInstaller& inst);   // one more Install row (up to 6)
 
+/// A game module adds an on/off row to the Mods page, above the mod list (up to 8): saved in settings.ini under `key` ("1" / "0";
+/// nothing saved = `def`), read back with psp_mod_option_on. Strings must stay valid (string literals). Takes effect at the next start.
+struct PspModOption {
+    const char* label;
+    const char* help;
+    const char* key;
+    bool def = false;
+};
+void psp_settings_add_mod_option(const PspModOption& opt);
+bool psp_mod_option_on(const PspModOption& opt);
+
 /// A game module adds on/off rows to the Debug page (this session only, not saved): `get` says whether it is on, `set` switches it.
 /// Any number up to 256 (the rows' animation-slot ids; the page scrolls) (under_fx: listed right below the FX Shaders row instead of at the end); the label and help text must stay valid (string literals).
 struct PspDebugToggle {

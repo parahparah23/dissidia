@@ -8,6 +8,7 @@
 // The data is handed in by tagteam.cpp (tagteam_hud_draw, once per tick) and drawn by tagteam_layer_frame (once per frame, with the
 // effects of tagteam_fx.cpp on the same layer).
 #include "tagteam_hud.h"
+#include "psp_memory.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -481,7 +482,7 @@ void tagteam_hud_lockind(const TagHudLockInd& li) { std::lock_guard<std::recursi
     if (!spec_quiet) for (uint32_t a : li.fresh) { g_lock_new[a] = t; g_lock_me_new = t; }
     if (!spec_quiet && !li.fresh.empty() && !ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKFX_OFF") && g_hud_ram) {   // a new lock-on: a short pulse, stronger / longer for the 2nd and later enemy, brighter on the side the enemy is on
         g_vig_t0 = t; g_vig_str = li.by.size() >= 2 ? 1.f : 0.65f; g_vig_dur = (li.by.size() >= 2 ? 0.65 : 0.45) * (ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKFX_SLOW") ? std::atof(ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKFX_SLOW")) : 1.0); g_vig_side = 0;   // (_SLOW=N: test aid, N times longer)
-        float p[3]; std::memcpy(p, g_hud_ram + ((li.fresh[0] + 0x80u) & 0x07FFFFFFu), 12); p[1] += 1.0f; float sx, sy;
+        float p[3]; std::memcpy(p, g_hud_ram + psp_off((li.fresh[0] + 0x80u)), 12); p[1] += 1.0f; float sx, sy;
         if (std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2])) { if (!tagteam_fx_project(p, sx, sy)) g_vig_side = 2; else if (sx < 100.f) g_vig_side = -1; else if (sx > 380.f) g_vig_side = 1; }   // 2 = behind the camera: the bottom edge
     }
     g_lockind = li;
@@ -505,7 +506,7 @@ bool smooth_old() { static const bool o = ENV_ONCE("PSPRECOMP_TAGTEAM_HUDSMOOTH_
 int smooth_mode() { static const int m = [] { const char* e = ENV_ONCE("PSPRECOMP_INTERP"); return e && e[0] ? std::atoi(e) : 1; }(); return m; }   // the renderer's own switch: 0 off, 2 extrapolate
 bool raw_pos(uint32_t actor, float p[3]) {
     if (!g_hud_ram || !actor) return false;
-    std::memcpy(p, g_hud_ram + ((actor + 0x80u) & 0x07FFFFFFu), 12);
+    std::memcpy(p, g_hud_ram + psp_off((actor + 0x80u)), 12);
     return true;
 }
 void track_pos(uint32_t actor) {   // once per frame for every actor the HUD follows: records its position under this gameplay frame

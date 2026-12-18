@@ -45,6 +45,12 @@ soup += [(5, 5, 6), (7, 8, 7)]
 r = check(soup, 'shuffled + reversed + degenerate', max_ratio=0.75)
 print('soup: %d triangles, strip / list = %.2f' % (len(soup), r))
 
+# a card drawn from both sides on the same vertices (NT hair / cloth): every edge has 4 triangles, the strip must stay on
+# one side (the old walk crossed to the reversed copy and stopped: ~2 triangles per strip)
+both = grid + [(t[0], t[2], t[1]) for t in grid]
+r = check(both, 'double-sided grid', max_ratio=0.55)
+print('double-sided: %d triangles, strip / list = %.2f' % (len(both), r))
+
 # disconnected single triangles: no gain, list_to_strip keeps the list
 lone = [(3 * i, 3 * i + 1, 3 * i + 2) for i in range(50)]
 check(lone, 'lone triangles')

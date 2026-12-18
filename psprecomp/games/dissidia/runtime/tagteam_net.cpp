@@ -42,6 +42,7 @@
 //   PSPRECOMP_TTNET_LOWHP=<slot>:<frame>   test aid: that slot fighter's live HP -> 1 at that lock-step frame
 //   PSPRECOMP_TTPAUSE_OFF=1         no pause menu / forfeit in an online tag battle (Start does nothing, as before)
 #include "psp_ge_draw.h"
+#include "psp_memory.h"
 #include "psp_game_module.h"
 #include "psp_runtime.h"
 #include "psp_netplay.h"
@@ -161,8 +162,8 @@ uint32_t g_pu_calls = 0, g_ca_calls = 0;   // pad updates / controller updates p
 bool g_enabled = true, g_log = false, g_padtest = false, g_lat = false, g_log2 = false;
 
 bool ok(uint32_t a, uint32_t n = 4) { return a >= 0x08800000u && a + n < 0x0A000000u; }
-uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-void wr(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
+uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
+void wr(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + psp_off(a), &v, 4); }
 // PSPRECOMP_ORBDIG=2 (12 Dec, the 30 v 240 sphere split): everything the sphere / EX Core update reads or keeps, logged on every pass (start and end,
 // gameplay / drawn-only / replayed) as the words that changed since the previous line ([ORBX] f<frame> <kind><s|e> name:old>new ...): the crystal
 // manager's switches (+0x00/+0x60/+0xB4/+0xD8.. bytes; +0xDA = stopped, +0xDB = its Update ran this frame), its vertex double buffer, the actor list head,
@@ -589,7 +590,7 @@ void reset(uint32_t obj) {
     for (int k = 0; k < 2; k++) g_streams[k].pad = ok(slots, 0x200) ? slots + 96u * static_cast<uint32_t>(k) : 0;
     if (mode == 0 && me < 2) g_streams[me].s.push_back({0, true, g_me});
     for (uint32_t i = 0; i < n && i < 8; i++) {
-        Mac m; std::memcpy(m.data(), g_ram + ((obj + OFF_PEERS + 84u * i) & 0x07FFFFFFu), 6);
+        Mac m; std::memcpy(m.data(), g_ram + psp_off((obj + OFF_PEERS + 84u * i)), 6);
         const uint32_t p = mode == 0 ? (i < me ? i : i + 1) : i;
         if (p < 2) g_streams[p].s.push_back({0, true, m});
     }
@@ -1298,7 +1299,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         constexpr uint32_t SLO = 0x08800000u, SHI = 0x0A000000u; static bool flushed = false;
         // (every n-th frame, confirmed or not: a copy that runs ahead on guesses is rarely confirmed at a multiple of n; a later rollback over it drops it, snap_drop_from)
         if (!flushed && g_rb_from == 0xFFFFFFFFu && (g_F - 1) % static_cast<uint32_t>(snap_n) == 0 && g_F - 1 <= psp_netplay_first_mismatch()) {   // (13 Dec: none after the first mismatch, so both copies keep the frames up to it; they flush at different times)
-            auto& b = g_snap[g_snap_at]; b.assign(g_ram + (SLO & 0x07FFFFFFu), g_ram + (SHI & 0x07FFFFFFu)); g_snap_f[g_snap_at] = g_F - 1; g_snap_at = (g_snap_at + 1) % SNAP_RING;
+            auto& b = g_snap[g_snap_at]; b.assign(g_ram + psp_off(SLO), g_ram + psp_off(SHI)); g_snap_f[g_snap_at] = g_F - 1; g_snap_at = (g_snap_at + 1) % SNAP_RING;
         }
         if (!flushed && psp_netplay_first_mismatch() != 0xFFFFFFFFu && g_rb_floor >= g_F) {   // (once every word up to now is real: no rollback can drop a snapshot after this)
             flushed = true;
@@ -1313,7 +1314,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (rbt) dissidia_netplay_frame_delivered_rb(g_F); else dissidia_netplay_frame_delivered(g_F);
     reseed_fx(g_F);
     if (g_log2) {   // [TTSYNC2] every frame: what feeds each fighter's input path (pad words, controller, lock-block camera, camera manager slots), compare across machines
-        uint32_t f[8]; const int n = dissidia_tagteam_fighters(f, 8); auto fl = [&](uint32_t a) { float v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; };
+        uint32_t f[8]; const int n = dissidia_tagteam_fighters(f, 8); auto fl = [&](uint32_t a) { float v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; };
         auto hsh = [&](uint32_t a, uint32_t len) { uint32_t h = 2166136261u; for (uint32_t o = 0; o < len; o += 4) h = (h ^ rd(a + o)) * 16777619u; return h; };
         std::string line; char b[256];
         for (int i = 0; i < n; i++) {
@@ -1334,7 +1335,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         for (int i = 0; i < n; i++) {
             const uint32_t st = rd(f[i] + 0x52Cu); const uint32_t hp = ok(st, 0x40) ? rd(st + 0xCu) : 0u;
             for (uint32_t v : {rd(f[i] + 0x80u), rd(f[i] + 0x84u), rd(f[i] + 0x88u), hp, rd(f[i] + 0x180u) & 0xFFFFu}) h = (h ^ v) * 16777619u;
-            float x, z; std::memcpy(&x, g_ram + ((f[i] + 0x80u) & 0x07FFFFFFu), 4); std::memcpy(&z, g_ram + ((f[i] + 0x88u) & 0x07FFFFFFu), 4);
+            float x, z; std::memcpy(&x, g_ram + psp_off((f[i] + 0x80u)), 4); std::memcpy(&z, g_ram + psp_off((f[i] + 0x88u)), 4);
             std::snprintf(b, sizeof b, " [%.2f,%.2f hp %u sc %d]", x, z, hp, static_cast<int16_t>(rd(f[i] + 0x180u) & 0xFFFFu)); line += b;
         }
         std::fprintf(stderr, "[TTSYNC] frame %u n %d hash %08X rng %08X,%08X%s\n", g_F, n, h, rd(0x09AF84D0u), rd(0x09AFB89Cu), line.c_str());
@@ -1422,7 +1423,7 @@ void ctrl_all_hook(uint8_t* rdram, recomp_context* ctx) {
         // machines that show different slots must still simulate the same (the shown byte is view state)
         static const char* sh = std::getenv("PSPRECOMP_TTX_SHOWN");
         const uint32_t mgr = sh ? dissidia_camera_manager() : 0u;
-        if (mgr && g_running) for (uint32_t k = 0; k < 8; k++) { const uint32_t lb = rd(mgr + 0x6D0u + 4u * k); if (ok(lb, 0x200)) gw_b(g_ram, (lb + 0x125u) & 0x07FFFFFFu) = (k == static_cast<uint32_t>(std::atoi(sh))) ? 1 : 0; }
+        if (mgr && g_running) for (uint32_t k = 0; k < 8; k++) { const uint32_t lb = rd(mgr + 0x6D0u + 4u * k); if (ok(lb, 0x200)) gw_b(g_ram, psp_off((lb + 0x125u))) = (k == static_cast<uint32_t>(std::atoi(sh))) ? 1 : 0; }
     }
     for (int s = 2; s < MAX_STREAMS; s++) if (ok(g_streams[s].ctrl, 0x50) && ok(g_streams[s].pad, 0x60) && !stale_update(g_streams[s].ctrl)) guest_call(ctx, g_ctrl_update, g_streams[s].ctrl);
 }

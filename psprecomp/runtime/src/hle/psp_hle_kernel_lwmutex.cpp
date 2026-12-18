@@ -233,7 +233,7 @@ void hle_sceKernelCreateLwMutex(uint8_t* rdram, recomp_context* ctx) {
     m->uid = psp_next_uid();
     m->workarea = wa;
     const char* name = reinterpret_cast<const char*>(
-        rdram + (name_ptr & PSP_ADDR_MASK));
+        rdram + psp_off(name_ptr));
     std::strncpy(m->name, name, sizeof(m->name) - 1);
 
     for (uint32_t off = 0; off < WA_SIZE; off += 4) {

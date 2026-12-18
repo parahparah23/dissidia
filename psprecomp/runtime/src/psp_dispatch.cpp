@@ -1,4 +1,5 @@
 #include "psp_scheduler.h"
+#include "psp_memory.h"
 #include "psp_quit.h"
 #include "psp_tls.h"
 #include <cstring>
@@ -277,7 +278,7 @@ void psp_mem_watch_set(uint32_t addr) {
     g_mem_watch_checked = true;
     g_mem_watch_addr = addr;
     g_mem_watch_n = 0;
-    if (g_dbg_rdram) std::memcpy(&g_mem_watch_last, g_dbg_rdram + (addr & 0x07FFFFFFu), 4);
+    if (g_dbg_rdram) std::memcpy(&g_mem_watch_last, g_dbg_rdram + psp_off(addr), 4);
 }
 
 // NaN watch list (debug, issue #136): psp_nan_watch_add(addr) arms a word; at every function entry the armed words are read and the first time one holds a
@@ -322,7 +323,7 @@ void psp_trace_checkpoint(uint32_t addr) {
     }
     if (g_nanw_n && g_dbg_rdram && g_nanw_logged < 40) {
         for (int i = 0; i < g_nanw_n; i++) {
-            uint32_t cur; std::memcpy(&cur, g_dbg_rdram + (g_nanw_addr[i] & 0x07FFFFFFu), 4);
+            uint32_t cur; std::memcpy(&cur, g_dbg_rdram + psp_off(g_nanw_addr[i]), 4);
             const bool bad = (cur & 0x7F800000u) == 0x7F800000u;
             if (bad && !g_nanw_hit[i]) {
                 g_nanw_hit[i] = 1; g_nanw_logged++;
@@ -334,7 +335,7 @@ void psp_trace_checkpoint(uint32_t addr) {
     }
     if (g_mem_watch_addr && g_dbg_rdram && g_mem_watch_n < mem_watch_max()) {
         uint32_t cur;
-        std::memcpy(&cur, g_dbg_rdram + (g_mem_watch_addr & 0x07FFFFFFu), 4);
+        std::memcpy(&cur, g_dbg_rdram + psp_off(g_mem_watch_addr), 4);
         static const char* hi_env = std::getenv("PSPRECOMP_MEM_WATCH_HI");  // only log when new value's top byte == this (hex)
         const bool hi_ok = !hi_env || (cur >> 24) == (uint32_t)std::strtoul(hi_env, nullptr, 16);
         static const uint32_t from_tag = [] { const char* e = std::getenv("PSPRECOMP_MEM_WATCH_FROM"); return e ? (uint32_t)std::strtoul(e, nullptr, 0) : 0u; }();   // only report from this lock-step frame on
@@ -345,7 +346,7 @@ void psp_trace_checkpoint(uint32_t addr) {
         if (cur != g_mem_watch_last) {
             g_mem_watch_n++;
             uint32_t ra = 0, sp = 0; if (PspThread* t = sched_current_thread()) { ra = (uint32_t)t->ctx.r[31]; sp = (uint32_t)t->ctx.r[29]; }
-            { std::string st; if (sp && g_dbg_rdram) for (uint32_t o = 0; o < 0x400 && st.size() < 400; o += 4) { uint32_t w; std::memcpy(&w, g_dbg_rdram + ((sp + o) & 0x07FFFFFFu), 4); if (w >= 0x08800000u && w < 0x08B80000u && !(w & 3)) { char b[16]; std::snprintf(b, sizeof b, " %X:%08X", o, w); st += b; } }
+            { std::string st; if (sp && g_dbg_rdram) for (uint32_t o = 0; o < 0x400 && st.size() < 400; o += 4) { uint32_t w; std::memcpy(&w, g_dbg_rdram + psp_off((sp + o)), 4); if (w >= 0x08800000u && w < 0x08B80000u && !(w & 3)) { char b[16]; std::snprintf(b, sizeof b, " %X:%08X", o, w); st += b; } }
               std::fprintf(stderr, "[MEMW_STACK]%s\n", st.c_str()); }
             std::fprintf(stderr, "[MEM_WATCH] f%u %08X: %08X -> %08X  entering=0x%08X ra=%08X sp=%08X ring:",
                 g_mem_watch_tag, g_mem_watch_addr, g_mem_watch_last, cur, addr, ra, sp);
@@ -362,7 +363,7 @@ void psp_trace_checkpoint(uint32_t addr) {
         if (on < 0) on = std::getenv("PSPRECOMP_LKP_LOG") ? 1 : 0;
         if (on && addr == 0x0884808Cu && g_dbg_rdram && n < 3000) {
             if (PspThread* t = sched_current_thread()) {
-                auto rw = [&](uint32_t a) { uint32_t w = 0; if ((a & 0x0F000000u) == 0x08000000u || (a & 0x0F000000u) == 0x09000000u) std::memcpy(&w, g_dbg_rdram + (a & 0x07FFFFFFu), 4); return w; };
+                auto rw = [&](uint32_t a) { uint32_t w = 0; if ((a & 0x0F000000u) == 0x08000000u || (a & 0x0F000000u) == 0x09000000u) std::memcpy(&w, g_dbg_rdram + psp_off(a), 4); return w; };
                 uint32_t a0 = (uint32_t)t->ctx.r[4], id = (uint32_t)t->ctx.r[5];
                 uint32_t tab = rw(a0), cnt = rw(tab + 4);
                 static std::unordered_map<uint64_t, int> seen;
@@ -393,7 +394,7 @@ void psp_trace_checkpoint(uint32_t addr) {
             if (PspThread* t = sched_current_thread()) {
                 uint32_t a2 = (uint32_t)t->ctx.r[6], w = 0;
                 static std::unordered_map<uint32_t, uint32_t> aw_last;
-                if ((a2 & 0x0F000000u) == 0x08000000u || (a2 & 0x0F000000u) == 0x09000000u) std::memcpy(&w, g_dbg_rdram + ((a2 + aw_off) & 0x07FFFFFFu), 4);
+                if ((a2 & 0x0F000000u) == 0x08000000u || (a2 & 0x0F000000u) == 0x09000000u) std::memcpy(&w, g_dbg_rdram + psp_off((a2 + aw_off)), 4);
                 static const bool aw_all = std::getenv("PSPRECOMP_ARG_WATCH_ALL") != nullptr;   // log every entry, no dedupe
                 auto it = aw_last.find(a2);
                 if (!aw_all && it != aw_last.end() && it->second == w) goto aw_skip;
@@ -446,7 +447,7 @@ void psp_trace_checkpoint(uint32_t addr) {
             }
         }
         if (fc_gate && g_dbg_rdram) {
-            uint32_t ph = g_dbg_rdram[fc_gate & 0x07FFFFFFu] & 15u;
+            uint32_t ph = g_dbg_rdram[psp_off(fc_gate)] & 15u;
             if (ph || fc_phase) {
                 std::lock_guard<std::mutex> lk(fc_mx);
                 if (ph != fc_phase) {

@@ -44,7 +44,7 @@ static void hle_sceKernelCreateEventFlag(
 
     if (name_ptr != 0) {
         const char* name = reinterpret_cast<const char*>(
-            rdram + (name_ptr & PSP_ADDR_MASK));
+            rdram + psp_off(name_ptr));
         std::strncpy(ef->name, name, sizeof(ef->name) - 1);
     }
 

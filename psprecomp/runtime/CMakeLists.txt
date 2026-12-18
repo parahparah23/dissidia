@@ -270,6 +270,7 @@ set(RUNTIME_SOURCES
     src/psp_spike.cpp
     src/psp_event_loop.cpp
     src/psp_rumble.cpp
+    src/psp_debug_cam.cpp
     src/psp_padmap.cpp
     src/psp_present_sync.cpp
     src/psp_startup.cpp
@@ -290,6 +291,8 @@ set(RUNTIME_SOURCES
     src/psp_fep_log.cpp
     src/psp_ge_shader.cpp
     src/psp_ge_draw.cpp
+    src/psp_model_lod.cpp
+    src/psp_draw_variant.cpp
     src/psp_ge_viewport.cpp
     src/psp_ge_test.cpp
     src/hle/psp_hle_dispatch.cpp

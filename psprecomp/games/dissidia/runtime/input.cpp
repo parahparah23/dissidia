@@ -49,6 +49,7 @@
 // back, the sides and diagonals turn as in the game), 0 the game's follow.
 
 #include "psp_game_module.h"
+#include "psp_memory.h"
 #include "recomp.h"
 #include "gw.h"
 #include "hle/psp_hle.h"
@@ -76,8 +77,8 @@ float g_dz = 0.20f;
 bool g_full = true, g_online_old = false;   // PSPRECOMP_ANALOG_FULL, PSPRECOMP_ONLINE_INPUT_OLD
 int g_log = 0;
 
-float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + (a & 0x07FFFFFFu), 4); return f; }
-void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &f, 4); }
+float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + psp_off(a), 4); return f; }
+void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + psp_off(a), &f, 4); }
 
 // The game's own 8-way processing (the virtual D-pad bits it returns, which battle movement and the dash / step
 // commands read) needs a PSP nub's square gate: a modern stick's circular gate never reaches 78% on both axes at
@@ -112,12 +113,12 @@ void dissidia_stick_process(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t out = static_cast<uint32_t>(ctx->r[4]), in = static_cast<uint32_t>(ctx->r[5]);
     float lx = rdf(in), ly = rdf(in + 4);
     uint32_t id = 0;
-    std::memcpy(&id, g_ram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&id, g_ram + psp_off(OVL_BASE), 4);
     // An injected pad (an online battle: raw pad +0x50 == 1) is the same bytes on every copy. It must come out the same on every
     // copy too: it is never turned by this copy's camera (the sender turns its own stick before sending, comm_battle.cpp) and,
     // while our pad link runs, it is processed with the default constants whatever this copy's settings say.
     uint32_t mode = 0;
-    std::memcpy(&mode, g_ram + ((out - 0x20u + 0x50u) & 0x07FFFFFFu), 4);
+    std::memcpy(&mode, g_ram + psp_off((out - 0x20u + 0x50u)), 4);
     const bool injected = mode == 1u;
     // Online, the exchanged pads are processed the same way on every copy, whatever this copy's stick settings say; with full-angle movement off, this copy's own pads
     // (and replays) still take the game's own processing. PSPRECOMP_ONLINE_INPUT_OLD=1: old (the settings decide online too: out of sync with a copy set otherwise).
@@ -195,7 +196,7 @@ bool g_walk_sync = false;   // this walk's direction comes from the lock-step's 
 uint32_t g_last_walker = 0;          // walker of the last FUN_08B38A0C call, and whether its step was ours
 bool g_last_walk_analog = false;
 
-uint32_t rdw(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
+uint32_t rdw(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 
 // The tag team lock-step (tagteam_net.cpp) delivers every slot pad's analog heading with its input word: the stick direction quantised to round(31 * unit) per axis,
 // identical on every machine, set for the frame about to be simulated (the pads are rewritten before every simulated frame, also in a re-simulation). Walking then
@@ -259,7 +260,7 @@ void walk_replace_step(const recomp_context* ctx) {
     const uint32_t v = g_walk_sp + 0x40u;
     const float x = rdf(v), y = rdf(v + 4), z = rdf(v + 8);
     if (x == 0.f && y == 0.f && z == 0.f) return;                            // not walking this frame
-    const bool vertical = (g_ram[(g_walk_walker + 0x5B1u) & 0x07FFFFFFu] & 0x20u) != 0;
+    const bool vertical = (g_ram[psp_off((g_walk_walker + 0x5B1u))] & 0x20u) != 0;
     const float nx = g_walk_dx, nf = g_walk_dy;                              // stick: x right, y down = towards the camera
     // (11 Dec) PSPRECOMP_ANALOG_WALK_LOG logs played frames only: with rollback on by default a re-simulated pass walks the same steps again, and its repeats made
     // the two copies' logs differ (mp_analog_walk) with no difference in the game.
@@ -347,7 +348,7 @@ void dissidia_input_sync_heading(uint32_t pad, uint32_t word) {   // tagteam_net
 void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly) {
     if (!g_ram || !g_move_rel) return;
     uint32_t id = 0;
-    std::memcpy(&id, g_ram + (OVL_BASE & 0x07FFFFFFu), 4);
+    std::memcpy(&id, g_ram + psp_off(OVL_BASE), 4);
     if (id != 1) return;
     const float psi = dissidia_camera_turn();
     if (psi == 0.f) return;

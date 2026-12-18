@@ -564,5 +564,8 @@ reflection 10/16/22 steps). `PSPRECOMP_FX_DEBUG=1` logs the GPU time (desktop) a
   `PSPRECOMP_REFL_MASK_DEBUG=1` tints reflective surfaces green by their reflectivity (red: roughness, blue: metal); `PSPRECOMP_REFL_LOG=1` prints each
   surface texture id once (`[REFL] stage <id> texture <id> reflectivity <r>`) to find the one to put in `reflectivity.txt`.
   The screen-space reflection only shows what is on screen.
+  Fighters: an HD model with a material map (games/dissidia/docs/character-lighting.md "Metal reflections") puts its
+  metal triangles in the mask as reflective metal bytes that also carry the fighter mark (metal and water bits both
+  set; `fighter_at` and `mask_material` read the pair as a fighter's metal, never as water).
 - Tuning: `PSPRECOMP_SSAO_RADIUS` (0.09 of the distance to the camera), `PSPRECOMP_SSR_LEN` (0.6).
   `PSPRECOMP_FX_VIEW` is gone with the single-pass rewrite; use the `FX` socket command to compare.

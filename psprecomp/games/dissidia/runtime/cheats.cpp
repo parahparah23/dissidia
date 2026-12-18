@@ -29,7 +29,7 @@ uint8_t* g_ram = nullptr;
 constexpr uint32_t kEquip = 0x08BBE418u, kAcc = 0x08BBEEC4u, kGil = 0x08BBFA00u, kSizes = 0x08BBFA0Cu;
 constexpr uint32_t kSummons = 0x08BBF89Cu, kPP = 0x08BCCB38u, kKP = 0x08BEE31Cu, kFlagsPtr = 0x089D726Cu, kChars = 0x08BAFC90u;
 constexpr uint32_t kEquipN = 677u, kAccN = 590u, kGilMax = 9999999u;
-uint8_t* at(uint32_t a) { return g_ram + (a & 0x07FFFFFFu); }
+uint8_t* at(uint32_t a) { return g_ram + psp_off(a); }
 uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, at(a), 4); return v; }
 void wr(uint32_t a, uint32_t v) { std::memcpy(at(a), &v, 4); }
 uint16_t rd16(uint32_t a) { uint16_t v; std::memcpy(&v, at(a), 2); return v; }

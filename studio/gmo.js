@@ -67,7 +67,8 @@ function parseGMO(u8) {
   const parts = meshM.children.filter(c => c.type === 5).map(p => {
     const arrays = p.children.filter(c => c.type === 7).map(a => ({ word: u32(a.p), count: u32(a.p + 4), data: a.p + 16, name: a.name }));
     const meshes = p.children.filter(c => c.type === 6).map(m => {
-      const mesh = { material: -1, subset: [], draws: [] };
+      // mouth: an NT mouth shape's copy (meshes ...-mouth<k>, tools/ntmod/mouth.py); the game draws one at a time (facetex.js picks it)
+      const mk = /-mouth(\d+)$/.exec(m.name || ''), mesh = { material: -1, subset: [], draws: [], mouth: mk ? +mk[1] : -1 };
       for (const c of m.children) {
         if (c.type === 0x8061) mesh.material = refIndex(u32(c.p));
         else if (c.type === 0x8062) { const n = u32(c.p); for (let i = 0; i < n; i++) mesh.subset.push(u32(c.p + 4 + i * 4)); }
@@ -237,13 +238,20 @@ function buildCharacter(c, view) {
   const mats = c.materials.map(m => new THREE.MeshBasicMaterial({ map: (m.tex.length && texObjs[m.tex[0]]) || null, vertexColors: true, skinning: true, alphaTest: 0.35, side: THREE.DoubleSide, transparent: false }));
   const fallbackMat = new THREE.MeshBasicMaterial({ color: 0x8890b8, vertexColors: true, skinning: true, side: THREE.DoubleSide });
   const dv = c.dv;
-  view.partMeshes = [];
+  view.partMeshes = []; view.mouthMats = [];
+  const MOUTH = 100000;                            // triangle key of a mouth copy: material + (shape + 1) * MOUTH
+  const matOf = (key) => {
+    if (key < MOUTH) return mats[key] || fallbackMat;
+    const m = (mats[key % MOUTH] || fallbackMat).clone(); m.userData.mouth = Math.floor(key / MOUTH) - 1; m.visible = m.userData.mouth === 0;
+    view.mouthMats.push(m); return m;
+  };
   c.parts.forEach((part, pi) => {
     const ownerIdx = c.bones.findIndex(b => b.drawPart === pi), owner = ownerIdx >= 0 ? c.bones[ownerIdx] : null;
     const P = [], UV = [], COL = [], SI = [], SW = [], tris = [];
     const base = {};
     part.meshes.forEach(mesh => {
       const subset = (owner && owner.blend.length && !mesh.subset.length) ? owner.blend.map((_, i) => i) : mesh.subset;
+      const key = mesh.mouth >= 0 ? mesh.material + (mesh.mouth + 1) * MOUTH : mesh.material;
       mesh.draws.forEach(dc => {
         const arr = part.arrays[dc.array], L = vertexLayout(arr.word);
         if (!(dc.array in base)) {
@@ -277,9 +285,9 @@ function buildCharacter(c, view) {
         const b0 = base[dc.array];
         for (let k = 0; k < dc.np; k++) {
           const seq = dc.idx.slice(k * dc.vpp, (k + 1) * dc.vpp);
-          if (dc.prim === 3) for (let i = 0; i + 2 < seq.length; i += 3) tris.push([mesh.material, b0 + seq[i], b0 + seq[i + 1], b0 + seq[i + 2]]);
-          else if (dc.prim === 4) for (let i = 0; i + 2 < seq.length; i++) { const a = seq[i], b = seq[i + 1], cc = seq[i + 2]; if (a === b || b === cc || a === cc) continue; tris.push(i % 2 ? [mesh.material, b0 + b, b0 + a, b0 + cc] : [mesh.material, b0 + a, b0 + b, b0 + cc]); }
-          else if (dc.prim === 5) for (let i = 1; i + 1 < seq.length; i++) tris.push([mesh.material, b0 + seq[0], b0 + seq[i], b0 + seq[i + 1]]);
+          if (dc.prim === 3) for (let i = 0; i + 2 < seq.length; i += 3) tris.push([key, b0 + seq[i], b0 + seq[i + 1], b0 + seq[i + 2]]);
+          else if (dc.prim === 4) for (let i = 0; i + 2 < seq.length; i++) { const a = seq[i], b = seq[i + 1], cc = seq[i + 2]; if (a === b || b === cc || a === cc) continue; tris.push(i % 2 ? [key, b0 + b, b0 + a, b0 + cc] : [key, b0 + a, b0 + b, b0 + cc]); }
+          else if (dc.prim === 5) for (let i = 1; i + 1 < seq.length; i++) tris.push([key, b0 + seq[0], b0 + seq[i], b0 + seq[i + 1]]);
         }
       });
     });
@@ -293,7 +301,7 @@ function buildCharacter(c, view) {
     g.setIndex(tris.flatMap(t => t.slice(1)));
     const used = []; let start = 0;
     for (let i = 0; i <= tris.length; i++) if (i === tris.length || tris[i][0] !== tris[start][0]) { if (i > start) { const mi = tris[start][0]; let slot = used.indexOf(mi); if (slot < 0) { used.push(mi); slot = used.length - 1; } g.addGroup(start * 3, (i - start) * 3, slot); } start = i; }
-    const mesh = new THREE.SkinnedMesh(g, used.map(mi => mats[mi] || fallbackMat));
+    const mesh = new THREE.SkinnedMesh(g, used.map(matOf));
     mesh.frustumCulled = false;
     mesh.bind(skeleton, new THREE.Matrix4());
     root.add(mesh);

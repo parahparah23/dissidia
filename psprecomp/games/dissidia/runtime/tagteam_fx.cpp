@@ -2,6 +2,7 @@
 // screen: the entrance of a member coming in (a column of light, a ring on the floor, rising sparks, then a flash when he strikes his pose).
 // World points are projected with the matrices of the game's last 3D draw (ge_draw_last_view_proj). PSPRECOMP_TAGTEAM_NOFX=1 turns it off.
 #include <cmath>
+#include "psp_memory.h"
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -128,7 +129,7 @@ void tagteam_fx_frame(const uint8_t* rdram, float age) { std::lock_guard<std::re
     if (!g_ent.actor || age < 0.f) return;
     if (age >= g_ent.until) { g_ent.actor = 0; return; }
     if (age < g_ent.t0) return;
-    std::memcpy(g_fx_pos, rdram + ((g_ent.actor + 0x80u) & 0x07FFFFFFu), 12);
+    std::memcpy(g_fx_pos, rdram + psp_off((g_ent.actor + 0x80u)), 12);
     { float q[3]; if (tagteam_hud_pos(g_ent.actor, q)) std::memcpy(g_fx_pos, q, 12); }   // the interpolated scene's place (tagteam_hud.cpp)
     g_fx_have = std::isfinite(g_fx_pos[0]) && std::fabs(g_fx_pos[0]) < 2000.f;
 }

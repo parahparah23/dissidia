@@ -1,4 +1,5 @@
 #include "psp_memory.h"
+#include "psp_debug_cam.h"
 #include "psp_debug_socket.h"
 #include "psp_runtime.h"
 #include "psp_ge.h"
@@ -583,6 +584,23 @@ PspDebugReply psp_debug_handle_line(const char* line,
         // M <hex addr>: arm MEM_WATCH on a guest word (logs [MEM_WATCH] with the function ring on change)
         extern void psp_mem_watch_set(uint32_t addr);
         psp_mem_watch_set(static_cast<uint32_t>(std::strtoul(line + 2, nullptr, 16)));
+        return make_ok_empty();
+    }
+    if (std::strncmp(line, "DCAM", 4) == 0) {
+        // DCAM: debug camera on / off; DCAM 0|1; DCAM RUN (game runs / stops); DCAM POSE <yaw deg> <pitch deg> <x> <y> <z> (in the game camera's eye space); DCAM LOOK <eye xyz> <target xyz> [zoom] (world space)
+        const char* a = skip_spaces(line + 4);
+        if (*a == '\0') psp_debug_cam_toggle();
+        else if (*a == '0' || *a == '1') psp_debug_cam_set(*a == '1');
+        else if (std::strncmp(a, "RUN", 3) == 0) psp_debug_cam_toggle_freeze();
+        else if (std::strncmp(a, "POSE", 4) == 0) {
+            double v[5] = {0, 0, 0, 0, 0};
+            if (std::sscanf(a + 4, "%lf %lf %lf %lf %lf", &v[0], &v[1], &v[2], &v[3], &v[4]) != 5) return make_err("bad-args");
+            psp_debug_cam_pose(v[0], v[1], v[2], v[3], v[4]);
+        } else if (std::strncmp(a, "LOOK", 4) == 0) {   // DCAM LOOK <eye x y z> <target x y z> [zoom]: world space (the debug camera must be on)
+            double e[3], t[3], zoom = 1.0;
+            if (std::sscanf(a + 4, "%lf %lf %lf %lf %lf %lf %lf", &e[0], &e[1], &e[2], &t[0], &t[1], &t[2], &zoom) < 6) return make_err("bad-args");
+            psp_debug_cam_look(e, t, zoom);
+        } else return make_err("bad-args");
         return make_ok_empty();
     }
     if (line[0] == 'S' && line[1] == ' ') {

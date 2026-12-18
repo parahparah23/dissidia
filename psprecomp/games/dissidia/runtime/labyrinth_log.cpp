@@ -21,6 +21,7 @@
 // A write-watch (checkpoint hook of the dispatcher, only while the Labyrinth is up) diffs the hand cards' first 24 bytes and the state header at
 // every function entry and logs each change with the last function entries ("who wrote it": the writer is among the first ring entries).
 #include "psp_runtime.h"
+#include "psp_memory.h"
 #include "recomp.h"
 #include "hle/psp_hle.h"
 #include <chrono>
@@ -88,9 +89,9 @@ void lab(const char* fmt, ...) {
 }
 
 bool ok(uint32_t a) { return g_ram && (a & 0x0F000000u) >= 0x08000000u && (a & 0x0F000000u) <= 0x09000000u; }
-uint32_t rw(uint32_t a) { uint32_t v = 0; if (ok(a)) std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-uint32_t rh(uint32_t a) { uint16_t v = 0; if (ok(a)) std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 2); return v; }
-uint32_t rb(uint32_t a) { return ok(a) ? g_ram[a & 0x07FFFFFFu] : 0u; }
+uint32_t rw(uint32_t a) { uint32_t v = 0; if (ok(a)) std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
+uint32_t rh(uint32_t a) { uint16_t v = 0; if (ok(a)) std::memcpy(&v, g_ram + psp_off(a), 2); return v; }
+uint32_t rb(uint32_t a) { return ok(a) ? g_ram[psp_off(a)] : 0u; }
 uint32_t overlay_id() { return rw(OVL_BASE); }
 uint32_t scene_of(uint32_t obj) { return rw(obj + 332u); }
 uint32_t card_addr(uint32_t S, uint32_t i) { return S + CARD0 + i * CARD_STRIDE; }
@@ -135,7 +136,7 @@ void snapshot(uint32_t S) {
     g_ncards = ncards(S);
     for (uint32_t i = 0; i < g_ncards; i++) for (int k = 0; k < 24; k++) g_cardsnap[i][k] = (uint8_t)rb(card_addr(S, i) + k);
     for (uint32_t a = HDR_LO; a < HDR_HI; a += 4) g_hdrsnap[(a - HDR_LO) / 4] = rw(S + a);
-    if (g_lvl >= 2 && ok(S) && ok(S + SCENE_BYTES)) std::memcpy(g_scenesnap, g_ram + (S & 0x07FFFFFFu), SCENE_BYTES);
+    if (g_lvl >= 2 && ok(S) && ok(S + SCENE_BYTES)) std::memcpy(g_scenesnap, g_ram + psp_off(S), SCENE_BYTES);
     g_snap_ok = true;
 }
 
@@ -203,7 +204,7 @@ void watch(uint32_t entering) {
     }
     for (uint32_t i = 0; i < n; i++) {
         const uint32_t c = card_addr(S, i);
-        if (std::memcmp(g_ram + (c & 0x07FFFFFFu), g_cardsnap[i], 24) == 0) continue;
+        if (std::memcmp(g_ram + psp_off(c), g_cardsnap[i], 24) == 0) continue;
         for (uint32_t k = 0; k < 24; k += 4) {
             uint32_t o; std::memcpy(&o, &g_cardsnap[i][k], 4); const uint32_t nw = rw(c + k);
             if (o == nw) continue;
@@ -223,7 +224,7 @@ void watch(uint32_t entering) {
         }
         o = nw;
     }
-    if (g_lvl >= 2 && ok(S + SCENE_BYTES) && g_scene_lines < 400 && std::memcmp(g_ram + (S & 0x07FFFFFFu), g_scenesnap, SCENE_BYTES) != 0) {
+    if (g_lvl >= 2 && ok(S + SCENE_BYTES) && g_scene_lines < 400 && std::memcmp(g_ram + psp_off(S), g_scenesnap, SCENE_BYTES) != 0) {
         for (uint32_t a = 0; a < SCENE_BYTES && g_scene_lines < 400; a += 4) {
             if (a >= CARD0 && a < CARD0 + kMaxCards * CARD_STRIDE) continue;   // cards are watched above
             if (a >= HDR_LO && a < HDR_HI) continue;
@@ -232,7 +233,7 @@ void watch(uint32_t entering) {
             g_scene_lines++; ring_str(rs, sizeof rs);
             lab("SCENE +%u: %08X -> %08X entering=%08X %s", a, o, nw, entering, rs);
         }
-        std::memcpy(g_scenesnap, g_ram + (S & 0x07FFFFFFu), SCENE_BYTES);
+        std::memcpy(g_scenesnap, g_ram + psp_off(S), SCENE_BYTES);
     }
 }
 

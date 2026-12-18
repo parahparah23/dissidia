@@ -16,6 +16,7 @@
 // hooks_main.cpp's dissidia_stage_id) were matched to maps in the issue #2 stage runs (docs/rendering notes); ids without a
 // confirmed map (2, 13, 14, labyrinth floors) show no stage.
 #include "psp_discord.h"
+#include "psp_memory.h"
 #include "psp_screenfx.h"
 #include "psp_settings.h"
 #include "hle/psp_hle_adhoc.h"
@@ -50,7 +51,7 @@ constexpr const char* kProjectUrl = "https://github.com/schindlershadow/dissidia
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;   // loaded overlay id: 1 battle, 2 menu
 uint8_t* g_ram = nullptr;
-uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
+uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 
 // charId (1..33) -> name; the manikin ("type 5" model) of the same character
 const char* const kChars[34] = {nullptr,
@@ -108,7 +109,7 @@ std::string player_name() {
     std::string out;
     for (int i = 0; i < kNameUnits; i++) {
         uint16_t c;
-        std::memcpy(&c, g_ram + ((PLAYER_NAME + 2u * i) & 0x07FFFFFFu), 2);
+        std::memcpy(&c, g_ram + psp_off((PLAYER_NAME + 2u * i)), 2);
         if (c == 0) break;
         if (c < 0x20 || (c >= 0xD800 && c <= 0xDFFF) || c == 0xFFFF) return "";   // not text: no save loaded (or not this layout)
         if (c < 0x80) out += char(c);

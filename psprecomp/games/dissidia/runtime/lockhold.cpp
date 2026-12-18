@@ -36,12 +36,12 @@ constexpr uint32_t BTN_OTHER = 0x20000u | 0xF000u;
 constexpr float HOLD_AGE = 24.f;   // 0.4 s in battle-age units (1/60 s)
 
 uint8_t* g_r = nullptr;
-uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_r + (a & 0x07FFFFFFu), 4); return v; }
+uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_r + psp_off(a), 4); return v; }
 // (13 Dec, ffa16 r3: the hold-L core lock's selector write h1+28 was a raw memcpy, unseen by the rollback write journal. A rollback put the hold state and
 // the lock cycle (g_cycs) back but left the guessed selector 2 in guest memory, and the re-simulated tick took it over: the copy that guessed "L still down"
 // locked on the EX core alone; fighter 0's lock and then its position split 160 frames later.) Through the journal now (gw.h); PSPRECOMP_LOCKHOLD_GW_OLD=1: raw.
 void wr(uint32_t a, uint32_t v) { static const bool old = std::getenv("PSPRECOMP_LOCKHOLD_GW_OLD") != nullptr;
-    if (old) std::memcpy(g_r + (a & 0x07FFFFFFu), &v, 4); else gw_memcpy(g_r, g_r + (a & 0x07FFFFFFu), &v, 4); }
+    if (old) std::memcpy(g_r + psp_off(a), &v, 4); else gw_memcpy(g_r, g_r + psp_off(a), &v, 4); }
 bool ok(uint32_t a, uint32_t n) { return psp_guest_user_ok(a, n); }
 bool env(const char* n) { return std::getenv(n) != nullptr; }
 
@@ -81,8 +81,8 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     static const bool off = env("PSPRECOMP_TAGTEAM_LOCKHOLD_OFF");
     if (off || !owner) return;
     g_r = rdram;
-    if (env("PSPRECOMP_LOCKHOLD_LOG")) { static int n = 0; if (n++ < 12 && ok(owner, 0x12D0)) { const uint32_t b = rd(owner + ACT_BRAIN); std::fprintf(stderr, "[LOCKHOLD] tick owner %08X kind %u brain %08X mode54 %u\n", owner, g_r[(owner + 0x542u) & 0x07FFFFFFu], b, ok(b, 0x60) ? rd(b + 0x54u) : 99u); } }
-    if (!ok(owner, 0x12D0) || g_r[(owner + 0x542u) & 0x07FFFFFFu] != 0) return;   // not a fighter
+    if (env("PSPRECOMP_LOCKHOLD_LOG")) { static int n = 0; if (n++ < 12 && ok(owner, 0x12D0)) { const uint32_t b = rd(owner + ACT_BRAIN); std::fprintf(stderr, "[LOCKHOLD] tick owner %08X kind %u brain %08X mode54 %u\n", owner, g_r[psp_off((owner + 0x542u))], b, ok(b, 0x60) ? rd(b + 0x54u) : 99u); } }
+    if (!ok(owner, 0x12D0) || g_r[psp_off((owner + 0x542u))] != 0) return;   // not a fighter
     const uint32_t brain = rd(owner + ACT_BRAIN);
     if (!ok(brain, 0x60) || rd(brain + 0x54u) == 0u) return;                      // not pad-driven
     const uint32_t ctrl = rd(owner + ACT_CTRL);
@@ -98,7 +98,7 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
         static std::map<uint32_t, uint32_t> sv;
         const uint32_t w = rd(0x089D4958u);
         for (uint32_t pp = ok(w, 0x80) ? rd(w + 12u) : 0u, n = 0; ok(pp, 0x600) && n < 80; pp = rd(pp + 0x4A0u), n++) {
-            if (g_r[(pp + 0x542u) & 0x07FFFFFFu] != 6) continue;
+            if (g_r[psp_off((pp + 0x542u))] != 6) continue;
             const uint32_t st = rd(pp + 1364u), f = rd(pp + 1360u);
             if (!sv.count(pp) || sv[pp] != (st << 8 | (f & 0xFF))) { sv[pp] = st << 8 | (f & 0xFF); std::fprintf(stderr, "[LOCKHOLD] t=%.2f core %08X +1364 %u +1360 %08X\n", dissidia_battle_age() / 60.0f, pp, st, f); }
         }
@@ -113,7 +113,7 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     const float dt = h.last < 0.f ? 0.f : now - h.last; h.last = now;
     if (static const bool tw = env("PSPRECOMP_LOCKHOLD_TEST_WMARK"); tw) {   // test aid (tagteam_test mp_rb_lockhold_journal): a write by wr() must mark its line in the journal
         const uint32_t L0 = rd(owner + ACT_LOCKBLK), q = ok(L0, 0x200) ? rd(L0 + 304u) : 0u; const uint8_t* m = psp_wmap_get();
-        if (m && ok(q, 0x40)) { const uint32_t ln = ((q + 28u) & 0x07FFFFFFu) >> 6;
+        if (m && ok(q, 0x40)) { const uint32_t ln = psp_off((q + 28u)) >> 6;
             if (!m[ln]) { static int n = 0, bad = 0; wr(q + 28u, rd(q + 28u)); n++; if (!m[ln]) bad++;
                 if (bad == 1 && !m[ln]) std::fprintf(stderr, "[LOCKHOLD] test: journal: the selector write at %08X left its line unmarked\n", q + 28u);
                 if (n % 100 == 0) std::fprintf(stderr, "[LOCKHOLD] test: journal: %d writes checked, %d left unmarked\n", n, bad); } }

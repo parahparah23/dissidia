@@ -11,6 +11,7 @@
 //   ovl_menu FUN_08AA8F9C(screen): the setup screen's per-frame update (runs only while it is up, not under Player Select).
 //   screen + 0x7CC4: the cursor's column (0 = the left column), screen + 0x5A4: its row there (0 = the player's own).
 #include "psp_runtime.h"
+#include "psp_memory.h"
 #include "recomp.h"
 #include "gw.h"
 #include "hle/psp_hle.h"
@@ -187,8 +188,8 @@ float g_dlg_hold = 0.f;
 std::chrono::steady_clock::time_point g_last{};
 float g_appear = 0.f;
 
-uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + (a & 0x07FFFFFFu), 4); return v; }
-void w32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + (a & 0x07FFFFFFu), &v, 4); }
+uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
+void w32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + psp_off(a), &v, 4); }
 // ---- The online Group Battle's "Please select a battle format" dialog (27 Nov) ----
 // ovl_menu FUN_08A7AE08(list, ctx) is the dialog list's input handler (3 rows: Tournament, Round-Robin (3 Rounds), Round-Robin (5 Rounds)). Its Cross branch posts the
 // choice to the screen's listener: FUN_08A6FC24(owner, 0x0A, rec, 6), rec = {format, rounds, enabled, 7, 0, state}, sets the list's state (+184) to 2 and runs
@@ -217,14 +218,14 @@ void fmt_dlg_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t rec = static_cast<uint32_t>(save.r[29]) - 2048u;   // free stack below the handler (the callees' frames are small)
     const int32_t state = static_cast<int32_t>(r32(param + 604u));
     const uint8_t b[6] = {0, 0, static_cast<uint8_t>(state >= 0 ? 1 : 0), 7, 0, static_cast<uint8_t>(state)};   // row 0: Tournament (format 0, no rounds)
-    for (int i = 0; i < 6; i++) gw_b(g_ram, (rec + i) & 0x07FFFFFFu) = b[i];
+    for (int i = 0; i < 6; i++) gw_b(g_ram, psp_off((rec + i))) = b[i];
     ctx->r[4] = static_cast<int32_t>(owner); ctx->r[5] = 0x0A; ctx->r[6] = static_cast<int32_t>(rec); ctx->r[7] = 6; post(rdram, ctx); *ctx = save;
     w32(obj + 184u, 2u);
     ctx->r[4] = static_cast<int32_t>(obj); ctx->r[5] = 1; close(rdram, ctx); *ctx = save;
     std::fprintf(stderr, "[TTFMT] battle format dialog answered with Tournament (list %08X, owner %08X)\n", obj, owner);
 }
 
-bool okp(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
+bool okp(uint32_t a) { return a >= 0x08800000u && a < 0x0C000000u; }   // main RAM with the host heap blocks (12 Dec: a bigger volatile-memory heap put the Quick Battle app's state object at 0x0B2CE940)
 
 bool g_swallow_close = false; int64_t g_swallow_t = 0;   // the press that closes the online lobby is swallowed until released
 bool dupteam_off() { static const bool v = std::getenv("PSPRECOMP_TAGTEAM_DUPTEAM_OFF") != nullptr; return v; }   // 7 Dec: one team never has the same character twice (retail Group Battle blocks it too)
@@ -465,7 +466,7 @@ void lobby_change(int r, int dir, uint8_t* L) {
         g_all_str = std::clamp(g_all_str + dir, 1, 9); L[3] = static_cast<uint8_t>(g_all_str);
         const bool sp = dissidia_tagteam_lobby_sp(); dissidia_tagteam_all_cpu_strength(g_all_str, sp);
         if (sp && g_sp_screen_last >= 0x08800000u && g_sp_screen_last < 0x0A000000u && !std::getenv("PSPRECOMP_TAGTEAM_ALLCPU_NOENEMY"))
-            for (uint32_t i = 0; i < 5; i++) { uint8_t& t = g_ram[(g_sp_screen_last + 0xA5Bu + 0x16DCu * i) & 0x07FFFFFFu]; if (t <= 8) t = static_cast<uint8_t>(g_all_str - 1); }
+            for (uint32_t i = 0; i < 5; i++) { uint8_t& t = g_ram[psp_off((g_sp_screen_last + 0xA5Bu + 0x16DCu * i))]; if (t <= 8) t = static_cast<uint8_t>(g_all_str - 1); }
         break;
     }
     default: L[3] = static_cast<uint8_t>(std::clamp(int(L[3]) + dir, 1, 9)); break;
@@ -945,7 +946,7 @@ void ffa_screen(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
         }
         if (g_ffa_flow && !grid_main && g_ffa_field <= 2) {   // the game's own character grid (CPU Select) for every fighter field; its 1st pick comes back
             g_hop_slot = g_ffa_slot; g_hop_field = g_ffa_field;
-            if (g_sp_screen_last >= 0x08800000u && g_sp_screen_last < 0x0A000000u) for (uint32_t k = 0; k < 40u; k++) gw_b(g_ram, (g_sp_screen_last + 0x8B4u + k) & 0x07FFFFFFu) = 0;   // CPU Select starts empty: its 1st pick is the answer
+            if (g_sp_screen_last >= 0x08800000u && g_sp_screen_last < 0x0A000000u) for (uint32_t k = 0; k < 40u; k++) gw_b(g_ram, psp_off((g_sp_screen_last + 0x8B4u + k))) = 0;   // CPU Select starts empty: its 1st pick is the answer
             if (g_ms_pre) {   // still in the Mode Select: let retail's screens come now (Party Select first; P2..P4: one scripted Cross on it, then CPU Select is the player's)
                 g_ms_pre = false; g_ms_hop = true; g_dlg_open = false; g_dlg_mode = 0; g_ffa_then_lobby = false; g_ffa_flow = false; play_se(rdram, ctx, 2);
                 std::fprintf(stderr, "[FFA] players screen (Mode Select): P%d %s -> the game's %s\n", g_ffa_slot + 1, g_ffa_field == 1 ? "main" : "tag-in", "character select");
@@ -1419,27 +1420,27 @@ void ready_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t base = static_cast<uint32_t>(ctx->r[4]);
     g_orig_ready(rdram, ctx);
     if (std::getenv("PSPRECOMP_TTMENUS_PSDUMP")) {   // debug (online menus): small words of the Party Select object that changed
-        static std::vector<uint32_t> prev; static uint32_t pb = 0; std::vector<uint32_t> now(0x1000 / 4); std::memcpy(now.data(), rdram + (base & 0x07FFFFFFu), 0x1000);
+        static std::vector<uint32_t> prev; static uint32_t pb = 0; std::vector<uint32_t> now(0x1000 / 4); std::memcpy(now.data(), rdram + psp_off(base), 0x1000);
         if (pb == base && prev.size() == now.size()) { std::string o; char b[48]; for (size_t i = 0; i < now.size(); i++) if (now[i] != prev[i] && (std::getenv("PSPRECOMP_TTMENUS_PSDUMP")[0] == '2' || (now[i] < 64 && prev[i] < 64))) { std::snprintf(b, sizeof b, " +%zX:%X>%X", i * 4, prev[i], now[i]); o += b; } if (!o.empty()) std::fprintf(stderr, "[PSDUMP] %08X:%s\n", base, o.c_str()); }
         prev = now; pb = base;
     }
     {   // test aid (tools/mp_fast.py's markers, any mode): "[PARTYSEL] up" when the screen is built / its parties change, with the member counts of Party A / Party B
-        uint16_t a0, a1; std::memcpy(&a0, g_ram + ((base + 290u) & 0x07FFFFFFu), 2); std::memcpy(&a1, g_ram + ((base + 302u) & 0x07FFFFFFu), 2);
+        uint16_t a0, a1; std::memcpy(&a0, g_ram + psp_off((base + 290u)), 2); std::memcpy(&a1, g_ram + psp_off((base + 302u)), 2);
         static uint64_t last_poll = 0; static int la = -1, lb = -1; const uint64_t pl = dissidia_direct_poll();
         const bool fresh = pl > 0 ? pl - last_poll > 20 : false; last_poll = pl;
         g_ps_ca = a0; g_ps_cb = a1; g_ps_seen_ms = steady_ms();
         if (fresh || a0 != la || a1 != lb) { std::fprintf(stderr, "[PARTYSEL] %s party A %u, party B %u\n", fresh ? "up:" : "now", a0, a1); la = a0; lb = a1; }
     }
     if (ctx->r[2] != 0 || !dissidia_tagteam_group_on()) return;
-    uint16_t c0, c1; std::memcpy(&c0, g_ram + ((base + 290u) & 0x07FFFFFFu), 2); std::memcpy(&c1, g_ram + ((base + 302u) & 0x07FFFFFFu), 2);
+    uint16_t c0, c1; std::memcpy(&c0, g_ram + psp_off((base + 290u)), 2); std::memcpy(&c1, g_ram + psp_off((base + 302u)), 2);
     if ((c0 == 0) == (c1 == 0) || std::max<int>(c0, c1) < 2) return;   // the humans (two or more) all chose one party: the other is the CPU party
     const int cp = c0 == 0 ? 0 : 1;
     const uint32_t list = base + 280u + 12u * static_cast<uint32_t>(cp);
-    uint16_t cnt, id0; std::memcpy(&cnt, g_ram + ((list + 10u) & 0x07FFFFFFu), 2); std::memcpy(&id0, g_ram + (list & 0x07FFFFFFu), 2);
+    uint16_t cnt, id0; std::memcpy(&cnt, g_ram + psp_off((list + 10u)), 2); std::memcpy(&id0, g_ram + psp_off(list), 2);
     const uint16_t one = 1, stand = 0x7FFE;
-    gw_memcpy(g_ram, g_ram + ((list + 10u) & 0x07FFFFFFu), &one, 2); gw_memcpy(g_ram, g_ram + (list & 0x07FFFFFFu), &stand, 2);
+    gw_memcpy(g_ram, g_ram + psp_off((list + 10u)), &one, 2); gw_memcpy(g_ram, g_ram + psp_off(list), &stand, 2);
     ctx->r[4] = base; g_orig_ready(rdram, ctx);
-    gw_memcpy(g_ram, g_ram + ((list + 10u) & 0x07FFFFFFu), &cnt, 2); gw_memcpy(g_ram, g_ram + (list & 0x07FFFFFFu), &id0, 2);
+    gw_memcpy(g_ram, g_ram + psp_off((list + 10u)), &cnt, 2); gw_memcpy(g_ram, g_ram + psp_off(list), &id0, 2);
     static bool logged = false; if (ctx->r[2] != 0 && !logged) { logged = true; std::fprintf(stderr, "[TTBP] Party Select: the CPU party (Party %c) may be empty, the match can start\n", cp ? 'B' : 'A'); }
 }
 void enter_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -1460,7 +1461,7 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_tick(rdram, ctx);
     if (std::getenv("PSPRECOMP_TTCPU_CURDUMP")) {   // debug: small words of the screen object that changed this frame
         static std::vector<uint32_t> prev; static uint32_t prev_scr = 0;
-        std::vector<uint32_t> now(0x8000 / 4); std::memcpy(now.data(), rdram + (screen & 0x07FFFFFFu), 0x8000);
+        std::vector<uint32_t> now(0x8000 / 4); std::memcpy(now.data(), rdram + psp_off(screen), 0x8000);
         if (prev_scr == screen && prev.size() == now.size()) {
             std::string out; char b[48];
             for (size_t i = 0; i < now.size(); i++) if (now[i] != prev[i] && now[i] < 16 && prev[i] < 16) { std::snprintf(b, sizeof b, " +%zX:%u>%u", i * 4, prev[i], now[i]); out += b; }
@@ -1470,7 +1471,7 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (!dissidia_tagteam_group_on()) return;
     if (std::getenv("PSPRECOMP_TTMENUS_ROWDUMP")) {   // debug: the party row table (58 bytes per party) and the registered rows, when they change
-        static uint8_t prev[132] = {}; uint8_t now[132]; std::memcpy(now, g_ram + (0x09B6E056u & 0x07FFFFFFu), 116); std::memcpy(now + 116, g_ram + (0x09B6F2B4u & 0x07FFFFFFu), 16);
+        static uint8_t prev[132] = {}; uint8_t now[132]; std::memcpy(now, g_ram + psp_off(0x09B6E056u), 116); std::memcpy(now + 116, g_ram + psp_off(0x09B6F2B4u), 16);
         if (std::memcmp(prev, now, sizeof now)) { std::memcpy(prev, now, sizeof now); std::string o; char b[8]; for (int i = 0; i < 132; i++) { std::snprintf(b, sizeof b, "%02X%s", now[i], (i % 6 == 5) ? " " : ""); o += b; } std::fprintf(stderr, "[ROWDUMP] %s\n", o.c_str()); }
     }
     if (ffao_active()) {   // the online Free-for-all players screen is over this screen: its requests, with the screen's own steps (no press)
@@ -1538,8 +1539,8 @@ bool g_sp_layer_up = false;
 void sp_dump(uint32_t screen) {   // debug (PSPRECOMP_TTSP_CURDUMP=1): small words of the screen object and of M that changed this frame
     static std::vector<uint32_t> prev, prevm; static uint32_t prev_scr = 0;
     const uint32_t M = r32(screen + SCR_M);
-    std::vector<uint32_t> now(0x8000 / 4), nowm(0x800 / 4, 0); std::memcpy(now.data(), g_ram + (screen & 0x07FFFFFFu), 0x8000);
-    if (M >= 0x08800000u && M < 0x0A000000u) std::memcpy(nowm.data(), g_ram + (M & 0x07FFFFFFu), 0x800);
+    std::vector<uint32_t> now(0x8000 / 4), nowm(0x800 / 4, 0); std::memcpy(now.data(), g_ram + psp_off(screen), 0x8000);
+    if (M >= 0x08800000u && M < 0x0A000000u) std::memcpy(nowm.data(), g_ram + psp_off(M), 0x800);
     if (prev_scr == screen && prev.size() == now.size()) {
         std::string out; char b[48];
         for (size_t i = 0; i < now.size(); i++) if (now[i] != prev[i] && now[i] < 16 && prev[i] < 16) { std::snprintf(b, sizeof b, " +%zX:%u>%u", i * 4, prev[i], now[i]); out += b; }
@@ -1551,16 +1552,16 @@ void sp_dump(uint32_t screen) {   // debug (PSPRECOMP_TTSP_CURDUMP=1): small wor
 }
 void sp_scrdump(uint32_t screen) {   // debug (PSPRECOMP_TTSP_SCRDUMP=<file>): the setup screen object (0x8000 bytes) once, 120 ticks in
     static int tick = 0; if (++tick != 120) return;
-    if (FILE* f = std::fopen(std::getenv("PSPRECOMP_TTSP_SCRDUMP"), "wb")) { std::fwrite(g_ram + (screen & 0x07FFFFFFu), 1, 0x8000, f); std::fclose(f); }
+    if (FILE* f = std::fopen(std::getenv("PSPRECOMP_TTSP_SCRDUMP"), "wb")) { std::fwrite(g_ram + psp_off(screen), 1, 0x8000, f); std::fclose(f); }
 }
 void sp_partyscan(uint32_t screen) {   // debug (PSPRECOMP_TTSP_PARTYSCAN="c0,c1,c4"): where are the player's party members (first, second, fifth) while the screen runs
     static bool done = false; if (done) return; done = true;
     int c0 = 0, c1 = 0, c4 = 0; if (std::sscanf(std::getenv("PSPRECOMP_TTSP_PARTYSCAN"), "%d,%d,%d", &c0, &c1, &c4) != 3) return;
     for (uint32_t a = 0x08800000u; a < 0x09FF0000u; a++) {
-        if (g_ram[a & 0x07FFFFFFu] != c0) continue;
+        if (g_ram[psp_off(a)] != c0) continue;
         for (uint32_t st : {1u, 2u, 4u, 8u, 12u, 16u, 20u, 24u, 32u, 40u, 48u, 64u, 0x78u, 0x80u, 0xC6u, 0x100u, 0x778u})
-            if (g_ram[(a + st) & 0x07FFFFFFu] == c1 && g_ram[(a + 4u * st) & 0x07FFFFFFu] == c4) std::fprintf(stderr, "[TTSP] party at %08X stride %u (screen %08X, %+d): %u %u %u %u %u\n", a, st, screen, static_cast<int>(a - screen),
-                g_ram[a & 0x07FFFFFFu], g_ram[(a + st) & 0x07FFFFFFu], g_ram[(a + 2u * st) & 0x07FFFFFFu], g_ram[(a + 3u * st) & 0x07FFFFFFu], g_ram[(a + 4u * st) & 0x07FFFFFFu]);
+            if (g_ram[psp_off((a + st))] == c1 && g_ram[psp_off((a + 4u * st))] == c4) std::fprintf(stderr, "[TTSP] party at %08X stride %u (screen %08X, %+d): %u %u %u %u %u\n", a, st, screen, static_cast<int>(a - screen),
+                g_ram[psp_off(a)], g_ram[psp_off((a + st))], g_ram[psp_off((a + 2u * st))], g_ram[psp_off((a + 3u * st))], g_ram[psp_off((a + 4u * st))]);
     }
 }
 
@@ -1571,7 +1572,7 @@ constexpr uint32_t PLAYER_NAME_ADDR = 0x08BCEB40u;   // the save's player name, 
 std::string sp_player_name() {
     std::string out;
     for (int i = 0; i < 16; i++) {
-        uint16_t c; std::memcpy(&c, g_ram + ((PLAYER_NAME_ADDR + 2u * i) & 0x07FFFFFFu), 2);
+        uint16_t c; std::memcpy(&c, g_ram + psp_off((PLAYER_NAME_ADDR + 2u * i)), 2);
         if (c == 0) break;
         if (c < 0x20 || c == 0xFFFF) return "Player";
         out += c < 0x80 ? char(c) : '?';
@@ -1597,7 +1598,7 @@ void sp_format_bar(bool assists) {   // "Tournament" / "Round-Robin" -> "Assists
 // The enemy side's CPU strength of round i: the round dialog keeps its STRENGTH in the screen object, one block of 0x16DC bytes per round (found with PSPRECOMP_TTSP_CURDUMP=2 as the
 // word at +0x2134 / +0x3810 whose top byte was 4 > 3 > 2 / 4 > 5 while the dialog's STRENGTH of round 2 / 3 moved; tier = screen value - 1).
 int sp_enemy_strength(uint32_t screen, int i) {
-    const int tier = g_ram[(screen + 0xA5Bu + 0x16DCu * uint32_t(i)) & 0x07FFFFFFu];
+    const int tier = g_ram[psp_off((screen + 0xA5Bu + 0x16DCu * uint32_t(i)))];
     return tier >= 0 && tier <= 8 ? tier + 1 : 0;
 }
 void sp_row_label(int i, bool hi, const std::string& ours, const std::string& foe) {   // the stage text of matchup row i: our side on the left, the enemy's on the right
@@ -1620,13 +1621,13 @@ void sp_hide_bands() {   // the round dialog (every matchup, the lobby sets them
 // found by diffing two screen dumps with different picks); P2 stays on (random when empty), an empty P3 / P4 is Off. Strength / tag-in settings are kept.
 void ffa_prefill(uint32_t screen, const uint8_t* rows, int n, int only) {
     if (only >= 0) {   // the player opened the character grid (CPU Select) for one field: its first pick is the answer (the picks were cleared before)
-        int pick = 0; for (int i = 0; i < 5 && !pick; i++) { const int c = g_ram[(screen + 0x8B4u + 8u * uint32_t(i)) & 0x07FFFFFFu]; if (c >= 1 && c <= 33) pick = c; }
+        int pick = 0; for (int i = 0; i < 5 && !pick; i++) { const int c = g_ram[psp_off((screen + 0x8B4u + 8u * uint32_t(i)))]; if (c >= 1 && c <= 33) pick = c; }
         std::fprintf(stderr, "[FFA] character select for P%d %s: pick %d\n", only + 1, g_hop_field == 1 ? "main" : "tag-in", pick);
         if (pick) {
             if (only == 0) { uint8_t p1[2] = {0, 255}; dissidia_tagteam_ffa_p1_get(p1); const int f = g_hop_field - 1; if (f == 1 && p1[0] == pick && !dupteam_off()) { std::fprintf(stderr, "[FFA] tag-in %d is the main: not allowed\n", pick); } else p1[f] = static_cast<uint8_t>(pick); if (f == 0 && p1[1] == pick) p1[1] = 255; if (f == 1 && p1[0] == pick && dupteam_off()) p1[0] = 0; dissidia_tagteam_ffa_p1_set(p1); }
             else { uint8_t sl[4] = {1, 0, 0, 5}; dissidia_tagteam_ffa_get(only - 1, sl); if (g_hop_field == 1) { sl[0] = 1; sl[1] = static_cast<uint8_t>(pick); if (sl[2] == pick) sl[2] = 0; } else if (!(sl[1] == pick && !dupteam_off())) sl[2] = static_cast<uint8_t>(pick); dissidia_tagteam_ffa_set(only - 1, sl); }
         }
-        for (uint32_t k = 0; k < 40u; k++) gw_b(g_ram, (screen + 0x8B4u + k) & 0x07FFFFFFu) = 0;
+        for (uint32_t k = 0; k < 40u; k++) gw_b(g_ram, psp_off((screen + 0x8B4u + k))) = 0;
         return;
     }
     // legacy (the setup screen came back some other way): only what retail's screens changed is taken over
@@ -1637,7 +1638,7 @@ void ffa_prefill(uint32_t screen, const uint8_t* rows, int n, int only) {
         g_seen_p1[0] = r0; g_seen_p1[1] = r1;
     }
     for (int i = 0; i < 3; i++) {
-        const int c = g_ram[(screen + 0x8B4u + 8u * uint32_t(i)) & 0x07FFFFFFu];
+        const int c = g_ram[psp_off((screen + 0x8B4u + 8u * uint32_t(i)))];
         const uint8_t pick = (c >= 1 && c <= 33) ? static_cast<uint8_t>(c) : 0;
         if (!pick || pick == g_seen_pick[i]) { g_seen_pick[i] = pick; continue; }
         g_seen_pick[i] = pick;
@@ -1654,7 +1655,7 @@ void sp_enter_battle(uint8_t* rdram, recomp_context* ctx, uint32_t screen) {
     if (FuncPtr f = psp_dispatch_probe_lookup(0x088D9F5Cu); f && okp(r32(M + 0x6Cu))) { ctx->r[4] = static_cast<int32_t>(r32(M + 0x6Cu)); ctx->r[5] = 5; ctx->r[6] = 1; f(rdram, ctx); *ctx = save; }
     play_se(rdram, ctx, 0x11);
     if (FuncPtr f = ovl_menu_lookup(0x08AAB8B4u)) { ctx->r[4] = static_cast<int32_t>(screen); ctx->r[5] = 0; f(rdram, ctx); *ctx = save; }
-    else { gw_b(g_ram, (M + 0x624u) & 0x07FFFFFFu) = 1; w32(M + 4u, 5u); }
+    else { gw_b(g_ram, psp_off((M + 0x624u))) = 1; w32(M + 4u, 5u); }
     std::fprintf(stderr, "[FFA] setup screen: Enter Battle (the list's own step, no press)\n");
 }
 // 26 Nov (user: no injected presses): "Add CPU" (L on the free row) = what the Communications setup screen's list does on Cross with the cursor on a row other than Enter Battle
@@ -1715,8 +1716,8 @@ void sp_draw(uint8_t* rdram, recomp_context* ctx, uint32_t screen, bool hide) {
     if (std::getenv("PSPRECOMP_TTSP_GNODES")) {   // debug: the group struct's type-5 commands (CPU side) while the screen runs
         static std::string prev; const uint32_t base = r32(0x089D8508u); std::string cur; char bb[64];
         if (base >= 0x08800000u && base < 0x0A000000u) for (int i = 0; i < 10; i++) for (int j = 0; j < 23; j++) {
-            const uint32_t c = base + 104u + 744u * uint32_t(i) + 0x20u * uint32_t(j); uint16_t t; std::memcpy(&t, g_ram + (c & 0x07FFFFFFu), 2);
-            if (t == 5 || t == 0) { std::snprintf(bb, sizeof bb, " n%d.%d t%u:", i, j, t); cur += bb; for (int k = 0; k < 8; k++) { std::snprintf(bb, sizeof bb, "%d,", int(int8_t(g_ram[(c + 0x10u + k) & 0x07FFFFFFu]))); cur += bb; } }
+            const uint32_t c = base + 104u + 744u * uint32_t(i) + 0x20u * uint32_t(j); uint16_t t; std::memcpy(&t, g_ram + psp_off(c), 2);
+            if (t == 5 || t == 0) { std::snprintf(bb, sizeof bb, " n%d.%d t%u:", i, j, t); cur += bb; for (int k = 0; k < 8; k++) { std::snprintf(bb, sizeof bb, "%d,", int(int8_t(g_ram[psp_off((c + 0x10u + k))]))); cur += bb; } }
         }
         if (cur != prev) { prev = cur; std::fprintf(stderr, "[TTGN] state %u cursor %d base %08X:%s\n", state, row, base, cur.c_str()); }
     }
@@ -1840,7 +1841,7 @@ void sp_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     const bool hide = g_sp_dlg_ran && g_sp_hide_round >= 0;
     if (std::getenv("PSPRECOMP_TTSP_CURDUMP")) sp_dump(screen);
     if (std::getenv("PSPRECOMP_TTSP_PARTYSCAN")) sp_partyscan(screen);
-    if (std::getenv("PSPRECOMP_TTSP_SCRDUMP") && g_ram[(screen + 0x788u) & 0x07FFFFFFu]) sp_scrdump(screen);
+    if (std::getenv("PSPRECOMP_TTSP_SCRDUMP") && g_ram[psp_off((screen + 0x788u))]) sp_scrdump(screen);
     if (std::getenv("PSPRECOMP_TAGTEAM_NOSPCPU") || !dissidia_tagteam_sp_mode()) {
         if (g_dlg_open && (g_dlg_sp || (g_lob_sp && g_dlg_mode >= 2 && g_dlg_mode <= 4))) g_dlg_open = false;   // (not the Communications lobby: PR #129, it closed at once)
         if (hide || g_sp_layer_up) { g_layer.begin(std::max(2, psp_sddialog::output_scale())); if (hide) sp_hide_bands(); g_layer.tag("sp_hide"); g_layer.publish(); g_sp_layer_up = hide; }
@@ -1872,21 +1873,21 @@ void sel_tick_hook(uint8_t* rdram, recomp_context* ctx) {
 const uint8_t kPartyHead[0x4C] = {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0xFF,0xFF,0xFF,0xFF,0x00,0x84,0x7F,0x79,0x00,0x00,0x00,0x00,0x7E,0x78,0x76,0x7D,0x7D,0x78,0x73,0xAE,
     0xFC,0xD8,0xF4,0xF1,0xEE,0xEB,0xE9,0xE6,0x05,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00};
 void ffa_fill_party(uint32_t P, int cpu_char) {
-    uint8_t* A = g_ram + ((P + 0x7C10u) & 0x07FFFFFFu);
+    uint8_t* A = g_ram + psp_off((P + 0x7C10u));
     std::memset(A, 0, 0x13C); std::memcpy(A, kPartyHead, sizeof kPartyHead); std::memset(A + 0x4C, 0xFF, 20);
     const uint32_t save = r32(QB_SAVE_PTR);
     uint8_t blk[0x48] = {};
-    if (okp(save)) std::memcpy(blk, g_ram + ((save + QB_SAVE_PARTY_A) & 0x07FFFFFFu), sizeof blk);
+    if (okp(save)) std::memcpy(blk, g_ram + psp_off((save + QB_SAVE_PARTY_A)), sizeof blk);
     int n = 0; for (int i = 0; i < 5; i++) { const uint32_t c = blk[0x20 + 8 * i]; if (c >= 1 && c <= 40) n++; }
     if (n == 0) {   // no saved Party A: the Free-for-all's own P1 (the battle uses its own team anyway)
         uint8_t p1[2] = {0, 255}; dissidia_tagteam_ffa_p1_get(p1); const uint8_t c = p1[0] ? p1[0] : 31;
         std::memset(blk, 0, sizeof blk); blk[0] = 1; blk[2] = 1; blk[0x20] = c; blk[0x24] = 1; n = 1;
     }
     std::memcpy(A + 0xF4, blk, sizeof blk);
-    uint8_t* C = g_ram + ((P + 0x7D4Cu) & 0x07FFFFFFu);   // the CPU party: one member
+    uint8_t* C = g_ram + psp_off((P + 0x7D4Cu));   // the CPU party: one member
     std::memset(C, 0, 0x13C); C[0] = 1; std::memset(C + 8, 0xFF, 4); C[0xC] = 5; C[0xE6] = 1; C[0x104] = static_cast<uint8_t>(cpu_char);
     for (int k = 0; k < 4; k++) std::memset(C + 0x110 + 8 * k, 0xFF, 4);
-    uint8_t* L = g_ram + ((P + 0x82F8u) & 0x07FFFFFFu);   // the lineup: the party's five, then the CPU's
+    uint8_t* L = g_ram + psp_off((P + 0x82F8u));   // the lineup: the party's five, then the CPU's
     std::memset(L, 0, 0x50);
     for (int i = 0; i < 5; i++) std::memcpy(L + 8 * i, blk + 0x20 + 8 * i, 8);
     L[0x28] = static_cast<uint8_t>(cpu_char); L[0x2C] = 1; std::memset(L + 0x34, 0xFF, 4); L[0x44] = 1; std::memset(L + 0x4C, 0xFF, 4);
@@ -1955,15 +1956,15 @@ void fb_write_2v2(uint32_t P) {
     uint8_t ch[5] = {11, 24, 20, 22, 15}; int n = 0;
     if (const char* e = std::getenv("PSPRECOMP_TEST_FB_2V2")) { n = 0; for (const char* q = e; *q && n < 5; ) { ch[n++] = static_cast<uint8_t>(std::strtoul(q, const_cast<char**>(&q), 10)); if (*q == ',') q++; } } else n = 5;
     const int cpu = std::getenv("PSPRECOMP_TEST_FB_2V2_CPU") ? std::atoi(std::getenv("PSPRECOMP_TEST_FB_2V2_CPU")) : 31;
-    uint8_t* A = g_ram + ((P + 0x7C10u) & 0x07FFFFFFu);
+    uint8_t* A = g_ram + psp_off((P + 0x7C10u));
     std::memset(A, 0, 0x13C); std::memcpy(A, kPartyHead, sizeof kPartyHead); std::memset(A + 0x4C, 0xFF, 20);
     uint8_t blk[0x48] = {}; blk[0] = 1; blk[2] = 1;
     for (int i = 0; i < 5; i++) { blk[0x20 + 8 * i] = i < n ? ch[i] : 0; blk[0x24 + 8 * i] = i < n ? 1 : 0; }
     std::memcpy(A + 0xF4, blk, sizeof blk);
-    uint8_t* C = g_ram + ((P + 0x7D4Cu) & 0x07FFFFFFu);
+    uint8_t* C = g_ram + psp_off((P + 0x7D4Cu));
     std::memset(C, 0, 0x13C); C[0] = 1; std::memset(C + 8, 0xFF, 4); C[0xC] = 5; C[0xE6] = 1; C[0x104] = static_cast<uint8_t>(cpu);
     for (int k = 0; k < 4; k++) std::memset(C + 0x110 + 8 * k, 0xFF, 4);
-    uint8_t* L = g_ram + ((P + 0x82F8u) & 0x07FFFFFFu);
+    uint8_t* L = g_ram + psp_off((P + 0x82F8u));
     std::memset(L, 0, 0x50);
     for (int i = 0; i < 5; i++) std::memcpy(L + 8 * i, blk + 0x20 + 8 * i, 8);
     L[0x28] = static_cast<uint8_t>(cpu); L[0x2C] = 1; std::memset(L + 0x34, 0xFF, 4); L[0x44] = 1; std::memset(L + 0x4C, 0xFF, 4);
@@ -2006,24 +2007,24 @@ void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
         if (const char* lk = std::getenv("PSPRECOMP_TEST_FB_LOOK")) {   // test aid "<charId>:<look>[,..]": the look byte (+0x774) of that character's SAVE record, as Player Select's Square leaves it in memory
             const uint32_t save = r32(QB_SAVE_PTR);
             for (const char* q = lk; q && *q; q = std::strchr(q, ',') ? std::strchr(q, ',') + 1 : nullptr) { int ch = 0, l = 0; if (std::sscanf(q, "%d:%d", &ch, &l) != 2) break;
-                for (uint32_t i = 0; i < 31 && okp(save); i++) if (g_ram[(0x089CBC98u + i) & 0x07FFFFFFu] == ch) { gw_b(g_ram, (save + 0xF58u + 0x778u * i + 0x774u) & 0x07FFFFFFu) = static_cast<uint8_t>(l); std::fprintf(stderr, "[FASTBOOT] save record of char %d: look %d\n", ch, l); } }
+                for (uint32_t i = 0; i < 31 && okp(save); i++) if (g_ram[psp_off((0x089CBC98u + i))] == ch) { gw_b(g_ram, psp_off((save + 0xF58u + 0x778u * i + 0x774u))) = static_cast<uint8_t>(l); std::fprintf(stderr, "[FASTBOOT] save record of char %d: look %d\n", ch, l); } }
         }
-        uint8_t* A = g_ram + ((P + 0x7C10u) & 0x07FFFFFFu);   // Party A: one member, the player's fighter (the fighter record is built from its own save record)
+        uint8_t* A = g_ram + psp_off((P + 0x7C10u));   // Party A: one member, the player's fighter (the fighter record is built from its own save record)
         std::memset(A, 0, 0x13C); std::memcpy(A, kPartyHead, sizeof kPartyHead); std::memset(A + 0x4C, 0xFF, 20);
         uint8_t blk[0x48] = {}; blk[0] = 1; blk[2] = 1; blk[0x20] = static_cast<uint8_t>(c.player); blk[0x24] = 1;
         if (c.party_save) {   // PSPRECOMP_TEST_FB_PARTY_SAVE=1: the save's own Party A (what Party Select > Party A gives: up to five members), as ffa_fill_party
             const uint32_t save = r32(QB_SAVE_PTR);
             if (okp(save)) {
-                uint8_t sb[0x48]; std::memcpy(sb, g_ram + ((save + QB_SAVE_PARTY_A) & 0x07FFFFFFu), sizeof sb);
+                uint8_t sb[0x48]; std::memcpy(sb, g_ram + psp_off((save + QB_SAVE_PARTY_A)), sizeof sb);
                 int n = 0; for (int i = 0; i < 5; i++) { const uint32_t ch = sb[0x20 + 8 * i]; if (ch >= 1 && ch <= 40) n++; }
                 if (n) std::memcpy(blk, sb, sizeof blk);
             }
         }
         std::memcpy(A + 0xF4, blk, sizeof blk);
-        uint8_t* C = g_ram + ((P + 0x7D4Cu) & 0x07FFFFFFu);   // the CPU party: one member
+        uint8_t* C = g_ram + psp_off((P + 0x7D4Cu));   // the CPU party: one member
         std::memset(C, 0, 0x13C); C[0] = 1; std::memset(C + 8, 0xFF, 4); C[0xC] = 5; C[0xE6] = 1; C[0x104] = static_cast<uint8_t>(c.cpu);
         for (int k = 0; k < 4; k++) std::memset(C + 0x110 + 8 * k, 0xFF, 4);
-        uint8_t* L = g_ram + ((P + 0x82F8u) & 0x07FFFFFFu);   // the lineup: the party's five, then the CPU's
+        uint8_t* L = g_ram + psp_off((P + 0x82F8u));   // the lineup: the party's five, then the CPU's
         std::memset(L, 0, 0x50);
         for (int i = 0; i < 5; i++) std::memcpy(L + 8 * i, blk + 0x20 + 8 * i, 8);
         L[0x28] = static_cast<uint8_t>(c.cpu); L[0x2C] = 1; std::memset(L + 0x34, 0xFF, 4); L[0x44] = 1; std::memset(L + 0x4C, 0xFF, 4);
@@ -2033,9 +2034,9 @@ void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
     }
     const uint32_t screen = r32(P + 0x8044u), M = okp(screen) ? r32(screen + SCR_M) : 0u;
     if (g_fb_step == 1 && st == 29 && okp(M) && r32(M + 4u) == 2u) {
-        int n = 0; const uint8_t built = g_ram[(screen + 0xA58u) & 0x07FFFFFFu];
+        int n = 0; const uint8_t built = g_ram[psp_off((screen + 0xA58u))];
         for (uint32_t i = 0; i < 5u; i++) {   // round blocks (screen + 0xA58 + 0x16DC * i): +0 stage, +3 CPU strength tier, +4 judgement, +5 rules, +7 0x65
-            uint8_t* q = g_ram + ((screen + 0xA58u + 0x16DCu * i) & 0x07FFFFFFu);
+            uint8_t* q = g_ram + psp_off((screen + 0xA58u + 0x16DCu * i));
             if (q[7] != 0x65 || q[3] > 8) break;
             if (c.stage >= 0) q[0] = static_cast<uint8_t>(c.stage);
             if (c.strength >= 1 && c.strength <= 9) q[3] = static_cast<uint8_t>(c.strength - 1);
@@ -2043,7 +2044,7 @@ void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
             if (c.rules >= 0) q[5] = static_cast<uint8_t>(c.rules);
             n++;
         }
-        const uint8_t* q0 = g_ram + ((screen + 0xA58u) & 0x07FFFFFFu);
+        const uint8_t* q0 = g_ram + psp_off((screen + 0xA58u));
         std::fprintf(stderr, "[FASTBOOT] app state 29: %d round blocks: stage list index %d (built %d), CPU strength %d, judgement %d, rules %d; Enter Battle (the screen's own step, no press)\n", n, q0[0], built, q0[3] + 1, q0[4], q0[5]);
         sp_enter_battle(rdram, ctx, screen); g_fb_step = 2;
         return;
@@ -2171,7 +2172,7 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
         if (next == 8u || next == 0xCu) {   // YES on "Play as this character?": the pick, then back to the list instead of CPU Select
             g_ps_pick = static_cast<int>(r32(P + 0x804Cu));
             const uint32_t save = r32(QB_SAVE_PTR); g_ps_look = 0;
-            for (uint32_t i = 0; i < 31 && okp(save); i++) if (g_ram[(0x089CBC98u + i) & 0x07FFFFFFu] == g_ps_pick) { g_ps_look = g_ram[(save + 0xF58u + 0x778u * i + 0x774u) & 0x07FFFFFFu]; break; }
+            for (uint32_t i = 0; i < 31 && okp(save); i++) if (g_ram[psp_off((0x089CBC98u + i))] == g_ps_pick) { g_ps_look = g_ram[psp_off((save + 0xF58u + 0x778u * i + 0x774u))]; break; }
             // leave the way Circle does (its fade out, then 0x30): the state goes back to 5 and the next select tick reports 4 (= Circle) to the state's own code
             w32(P + 0x910u, 5u); g_sel_force = 4; g_qb_mode = QB_RETURN;
             std::fprintf(stderr, "[FFA] Player Select: YES on char %d (look %d): the app leaves to the list as on Circle (not CPU Select, state %u)\n", g_ps_pick, g_ps_look, next);
@@ -2266,7 +2267,7 @@ bool ffao_active() {
 void ffao_off(const char* why) { if (g_ffao_own.exchange(false)) { std::fprintf(stderr, "[FFAFLASH] the players screen let go of the setup screen: %s\n", why); g_layer.clear(); } }   // (the layer lives 1 s: when the screen lets go it goes at once)
 struct FfaoRow { int kind = 0; int main = 0, tag = 0, main_row = -1, tag_row = -1, nrows = 0, party = -1, job = 0, job_tag = 0; bool local = false, host = false, ready = false; char name[32] = {}; };   // kind 0 human, 1 CPU, 2 add, 3 done
 uint8_t g_ffao_cpu_job[4] = {0, 0, 0, 0}; bool g_ffao_cpu_job_set = false;
-uint8_t ffao_row_job(int party, int row) { return std::min<int>(15, g_ram[(0x09B6E056u + 58u * uint32_t(party) + 6u * uint32_t(row) + 2u) & 0x07FFFFFFu]); }
+uint8_t ffao_row_job(int party, int row) { return std::min<int>(15, g_ram[psp_off((0x09B6E056u + 58u * uint32_t(party) + 6u * uint32_t(row) + 2u))]); }
 int ffao_rows(FfaoRow* out, uint8_t L[10], int* humans) {
     LobbyRow lr[16]; const int h = std::min(4, dissidia_tagteam_lobby_roster(lr)); int n = 0;
     for (int i = 0; i < h; i++) {
@@ -2291,7 +2292,7 @@ uint32_t ffao_my_sig(const FfaoRow* rows, int n) { for (int i = 0; i < n; i++) i
 void ffao_set_job(const FfaoRow& r, bool tag, int job) {   // the job of ONE fighter (his main row or his tag-in row): byte 2 of the setup screen's row table entry
     const int row = tag ? r.tag_row : r.main_row;
     if ((r.party != 0 && r.party != 1) || row < 0 || row >= 5) return;
-    gw_b(g_ram, (0x09B6E056u + 58u * uint32_t(r.party) + 6u * uint32_t(row) + 2u) & 0x07FFFFFFu) = static_cast<uint8_t>(job & 15);
+    gw_b(g_ram, psp_off((0x09B6E056u + 58u * uint32_t(r.party) + 6u * uint32_t(row) + 2u))) = static_cast<uint8_t>(job & 15);
     std::fprintf(stderr, "[ONLINEMS] free-for-all: JOB of the %s: %s\n", tag ? "tag-in" : "main", kFfaoJob[job & 15]);
 }
 void ffao_set_cpus(uint8_t L[10], int humans, int c) {   // the host's CPU team count: the lobby's team count and CPU fill (the battle fills the free places with CPU teams)
@@ -2426,16 +2427,16 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
                 // one was refused (mp_menus --concurrent); the 9 Dec table search below never ran (row was no longer -1). PSPRECOMP_TAGTEAM_FFAROW_OLD=1: old.
                 static const bool rowold = std::getenv("PSPRECOMP_TAGTEAM_FFAROW_OLD") != nullptr || std::getenv("PSPRECOMP_TAGTEAM_FFAGRP_OLD") != nullptr;
                 const int pty = rows[id].party;
-                auto row_free = [&](int r) { const uint32_t e = 0x09B6E056u + 58u * uint32_t(pty) + 6u * uint32_t(r); return static_cast<int8_t>(g_ram[e & 0x07FFFFFFu]) < 0; };
+                auto row_free = [&](int r) { const uint32_t e = 0x09B6E056u + 58u * uint32_t(pty) + 6u * uint32_t(r); return static_cast<int8_t>(g_ram[psp_off(e)]) < 0; };
                 if (row == -1 && !rowold && (pty == 0 || pty == 1)) {
                     // k / m from retail's own party member list: 0x09B6E020 + 12 * party (room member ids, s16, join order), count at +10 (read by the host's row reservation
                     // FUN_08A7140C, decompiled), sent to every machine: k = this machine's index (room member id, view + 0x210), m = its count. Not the seat (the party retail
                     // gives does not always follow the seat parity the join posts: gap2) nor the party beacons (they lag: C counted himself "member 0 of 1").
                     int k = -1, m = 0, myid = -1; {
                         const uint32_t pp = r32(0x08A6D7E0u); const uint32_t view = okp(pp) ? r32(pp) : 0u; if (okp(view)) myid = static_cast<int>(r32(view + 0x210u));
-                        const uint32_t L = 0x09B6E020u + 12u * static_cast<uint32_t>(pty); int16_t cnt; std::memcpy(&cnt, g_ram + ((L + 10u) & 0x07FFFFFFu), 2);
+                        const uint32_t L = 0x09B6E020u + 12u * static_cast<uint32_t>(pty); int16_t cnt; std::memcpy(&cnt, g_ram + psp_off((L + 10u)), 2);
                         m = std::clamp<int>(cnt, 0, 5); std::string ids;
-                        for (int q = 0; q < m; q++) { int16_t v; std::memcpy(&v, g_ram + ((L + 2u * uint32_t(q)) & 0x07FFFFFFu), 2); ids += " " + std::to_string(v); if (v == myid) k = q; }
+                        for (int q = 0; q < m; q++) { int16_t v; std::memcpy(&v, g_ram + psp_off((L + 2u * uint32_t(q))), 2); ids += " " + std::to_string(v); if (v == myid) k = q; }
                         std::fprintf(stderr, "[FFAROW] party %d member list:%s (count %d), me %d\n", pty, ids.c_str(), m, myid);
                     }
                     if (k < 0) {}   // not in the list yet: the 9 Dec table search below
@@ -2785,10 +2786,10 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
                     const recomp_context save = *ctx;
                     bool dup = false;   // 14 Dec: the same member already has the character on another row of the side (see FFADUP above)
                     if (!std::getenv("PSPRECOMP_TAGTEAM_FFADUP_OLD")) for (int s2 = 0; s2 < 5; s2++) { if (s2 == slot) continue; const uint32_t e2 = 0x09B6E056u + 58u * static_cast<uint32_t>(side) + 6u * static_cast<uint32_t>(s2);
-                        if (static_cast<int8_t>(g_ram[e2 & 0x07FFFFFFu]) == id && static_cast<int8_t>(g_ram[(e2 + 1u) & 0x07FFFFFFu]) == ch) dup = true; }
+                        if (static_cast<int8_t>(g_ram[psp_off(e2)]) == id && static_cast<int8_t>(g_ram[psp_off((e2 + 1u))]) == ch) dup = true; }
                     if (dup) std::fprintf(stderr, "[FFADUP] host: member %d already has char %d on side %d: slot %d refused\n", id, ch, side, slot);
-                    if (!dup && static_cast<int8_t>(g_ram[e & 0x07FFFFFFu]) == id) {
-                        gw_b(g_ram, (e + 1u) & 0x07FFFFFFu) = static_cast<uint8_t>(ch);
+                    if (!dup && static_cast<int8_t>(g_ram[psp_off(e)]) == id) {
+                        gw_b(g_ram, psp_off((e + 1u))) = static_cast<uint8_t>(ch);
                         if (FuncPtr f = ovl_menu_lookup(0x08A71F78u)) { ctx->r[4] = save.r[4]; ctx->r[5] = save.r[5]; ctx->r[6] = side; ctx->r[7] = slot; f(rdram, ctx); }
                         std::fprintf(stderr, "[FFAGRP] host: member %d takes char %d on side %d slot %d (no uniqueness test)\n", id, ch, side, slot);
                     } else {

@@ -100,10 +100,10 @@ std::string mac_str(const Mac& m) {
     return b;
 }
 
-inline uint8_t* gp(uint8_t* rdram, uint32_t a) { return rdram + (a & PSP_ADDR_MASK); }
+inline uint8_t* gp(uint8_t* rdram, uint32_t a) { return rdram + psp_off(a); }
 inline Mac read_mac(uint8_t* rdram, uint32_t a) { Mac m; std::memcpy(m.data(), gp(rdram, a), 6); return m; }
-inline void w32(uint8_t* rdram, uint32_t a, uint32_t v) { std::memcpy(gp(rdram, a), &v, 4); psp_wmark_range(a & PSP_ADDR_MASK, 4); }
-inline void w16(uint8_t* rdram, uint32_t a, uint16_t v) { std::memcpy(gp(rdram, a), &v, 2); psp_wmark_range(a & PSP_ADDR_MASK, 2); }
+inline void w32(uint8_t* rdram, uint32_t a, uint32_t v) { std::memcpy(gp(rdram, a), &v, 4); psp_wmark_range(psp_off(a), 4); }
+inline void w16(uint8_t* rdram, uint32_t a, uint16_t v) { std::memcpy(gp(rdram, a), &v, 2); psp_wmark_range(psp_off(a), 2); }
 inline uint32_t r32(uint8_t* rdram, uint32_t a) { uint32_t v; std::memcpy(&v, gp(rdram, a), 4); return v; }
 inline bool is_bcast(const Mac& m) { for (auto b : m) if (b != 0xff) return false; return true; }
 
@@ -1660,7 +1660,7 @@ inline void ret(recomp_context* ctx, int32_t v) { ctx->r[2] = v; }
 void h_GetEtherAddr(uint8_t* rdram, recomp_context* ctx) {  // sceWlanGetEtherAddr / sceNetGetLocalEtherAddr
     ensure_net();
     uint32_t p = ARG(0);
-    if (p) psp_wmark_range((p) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, p), g_mac.data(), 6);
+    if (p) psp_wmark_range(psp_off(p), static_cast<uint32_t>(6)), std::memcpy(gp(rdram, p), g_mac.data(), 6);
     ret(ctx, 0);
 }
 void h_WlanSwitch(uint8_t*, recomp_context* ctx) { ret(ctx, 1); }
@@ -1669,7 +1669,7 @@ void h_EtherNtostr(uint8_t* rdram, recomp_context* ctx) {
     if (!mp || !out) { ret(ctx, E_INVALID_ARG); return; }
     Mac m = read_mac(rdram, mp);
     std::string s = mac_str(m);
-    psp_wmark_range((out) & PSP_ADDR_MASK, static_cast<uint32_t>(s.size() + 1)), std::memcpy(gp(rdram, out), s.c_str(), s.size() + 1);
+    psp_wmark_range(psp_off(out), static_cast<uint32_t>(s.size() + 1)), std::memcpy(gp(rdram, out), s.c_str(), s.size() + 1);
     ret(ctx, 0);
 }
 
@@ -1757,11 +1757,11 @@ void h_CtlGetScanInfo(uint8_t* rdram, recomp_context* ctx) {  // (int* buflen, v
     uint32_t n = std::min<uint32_t>(cap, (uint32_t)gs.size());
     for (uint32_t i = 0; i < n; i++) {
         uint32_t a = buf + i * SZ;
-        psp_wmark_range((a) & PSP_ADDR_MASK, static_cast<uint32_t>(SZ)), std::memset(gp(rdram, a), 0, SZ);
+        psp_wmark_range(psp_off(a), static_cast<uint32_t>(SZ)), std::memset(gp(rdram, a), 0, SZ);
         w32(rdram, a, i + 1 < n ? a + SZ : 0);
         w32(rdram, a + 4, 1);
-        psp_wmark_range((a + 8) & PSP_ADDR_MASK, static_cast<uint32_t>(8)), std::memcpy(gp(rdram, a + 8), gs[i].name, 8);
-        psp_wmark_range((a + 16) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 16), gs[i].mac.data(), 6);
+        psp_wmark_range(psp_off(a + 8), static_cast<uint32_t>(8)), std::memcpy(gp(rdram, a + 8), gs[i].name, 8);
+        psp_wmark_range(psp_off(a + 16), static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 16), gs[i].mac.data(), 6);
         w32(rdram, a + 24, 0);
     }
     w32(rdram, lenp, n * SZ);
@@ -1770,10 +1770,10 @@ void h_CtlGetScanInfo(uint8_t* rdram, recomp_context* ctx) {  // (int* buflen, v
 // last_seen_us is on now_us()'s clock. The game drops peers whose last_recv (game clock) is
 // more than 20 s old, so a zero here would remove every peer at once.
 void fill_peer(uint8_t* rdram, uint32_t a, const char* nick, const Mac& mac, uint32_t next, int64_t last_seen_us) {
-    psp_wmark_range((a) & PSP_ADDR_MASK, static_cast<uint32_t>(152)), std::memset(gp(rdram, a), 0, 152);
+    psp_wmark_range(psp_off(a), static_cast<uint32_t>(152)), std::memset(gp(rdram, a), 0, 152);
     w32(rdram, a, next);
-    std::strncpy((char*)gp(rdram, a + 4), nick, 127); psp_wmark_range((a + 4) & PSP_ADDR_MASK, 127);
-    psp_wmark_range((a + 132) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 132), mac.data(), 6);
+    std::strncpy((char*)gp(rdram, a + 4), nick, 127); psp_wmark_range(psp_off(a + 4), 127);
+    psp_wmark_range(psp_off(a + 132), static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 132), mac.data(), 6);
     w32(rdram, a + 140, 0x0400);
     uint64_t age = last_seen_us > 0 ? (uint64_t)std::max<int64_t>(0, now_us() - last_seen_us) : 0;
     if (peers_held()) age = std::min<uint64_t>(age, 3000000);   // pause on disconnect: the game must not time the held peer out
@@ -2000,10 +2000,10 @@ void h_PdpRecv(uint8_t* rdram, recomp_context* ctx) {  // (id, srcmac*, port*, d
     it->second.q.pop_front();
     uint32_t cap = r32(rdram, lenp);
     uint32_t n = std::min<uint32_t>(cap, (uint32_t)m.data.size());
-    psp_wmark_range((data) & PSP_ADDR_MASK, static_cast<uint32_t>(n)), std::memcpy(gp(rdram, data), m.data.data(), n);
+    psp_wmark_range(psp_off(data), static_cast<uint32_t>(n)), std::memcpy(gp(rdram, data), m.data.data(), n);
     psp_netplay_trace_ptp("pdp-recv", id, m.data.data(), n);
     w32(rdram, lenp, n);
-    if (macp) psp_wmark_range((macp) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, macp), m.src.data(), 6);
+    if (macp) psp_wmark_range(psp_off(macp), static_cast<uint32_t>(6)), std::memcpy(gp(rdram, macp), m.src.data(), 6);
     if (portp) w16(rdram, portp, m.sport);
     ret(ctx, 0);
 }
@@ -2018,10 +2018,10 @@ void h_GetPdpStat(uint8_t* rdram, recomp_context* ctx) {  // (int* buflen, void*
     for (auto& [id, s] : g_pdp) {
         if (i >= n) break;
         uint32_t a = buf + i * SZ;
-        psp_wmark_range((a) & PSP_ADDR_MASK, static_cast<uint32_t>(SZ)), std::memset(gp(rdram, a), 0, SZ);
+        psp_wmark_range(psp_off(a), static_cast<uint32_t>(SZ)), std::memset(gp(rdram, a), 0, SZ);
         w32(rdram, a, i + 1 < n ? a + SZ : 0);
         w32(rdram, a + 4, (uint32_t)id);
-        psp_wmark_range((a + 8) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 8), s.mac.data(), 6);
+        psp_wmark_range(psp_off(a + 8), static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 8), s.mac.data(), 6);
         w16(rdram, a + 14, s.port);
         uint32_t used = 0; for (auto& m : s.q) used += (uint32_t)m.data.size();
         w32(rdram, a + 16, used);
@@ -2101,7 +2101,7 @@ void h_PtpAccept(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*, port*, ti
     if (it->second.accept_q.empty()) { ret(ctx, E_WOULD_BLOCK); return; }
     int cid = it->second.accept_q.front(); it->second.accept_q.pop_front();
     Ptp& c = g_ptp[cid];
-    if (macp) psp_wmark_range((macp) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, macp), c.dmac.data(), 6);
+    if (macp) psp_wmark_range(psp_off(macp), static_cast<uint32_t>(6)), std::memcpy(gp(rdram, macp), c.dmac.data(), 6);
     if (portp) w16(rdram, portp, c.dport);
     ret(ctx, cid);
 }
@@ -2196,11 +2196,11 @@ void h_GetPtpStat(uint8_t* rdram, recomp_context* ctx) {  // (int* buflen, void*
     for (auto& [id, p] : g_ptp) {
         if (i >= n) break;
         uint32_t a = buf + i * SZ;
-        psp_wmark_range((a) & PSP_ADDR_MASK, static_cast<uint32_t>(SZ)), std::memset(gp(rdram, a), 0, SZ);
+        psp_wmark_range(psp_off(a), static_cast<uint32_t>(SZ)), std::memset(gp(rdram, a), 0, SZ);
         w32(rdram, a, i + 1 < n ? a + SZ : 0);
         w32(rdram, a + 4, (uint32_t)id);
-        psp_wmark_range((a + 8) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 8), p.smac.data(), 6);
-        psp_wmark_range((a + 14) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 14), p.dmac.data(), 6);
+        psp_wmark_range(psp_off(a + 8), static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 8), p.smac.data(), 6);
+        psp_wmark_range(psp_off(a + 14), static_cast<uint32_t>(6)), std::memcpy(gp(rdram, a + 14), p.dmac.data(), 6);
         w16(rdram, a + 20, p.sport); w16(rdram, a + 22, p.dport);
         w32(rdram, a + 24, (uint32_t)p.sendq.size());
         w32(rdram, a + 28, (uint32_t)p.rxq.size());
@@ -2514,9 +2514,9 @@ void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx) {
             ANOTE("adhocctl event %d -> handler 0x%08X", e.a, e.func);
         } else {  // callback(id, event, mac*, optlen, opt*)
             uint32_t macp = g_scratch, optp = g_scratch + 0x10;
-            psp_wmark_range((macp) & PSP_ADDR_MASK, static_cast<uint32_t>(6)), std::memcpy(gp(rdram, macp), e.mac.data(), 6);
+            psp_wmark_range(psp_off(macp), static_cast<uint32_t>(6)), std::memcpy(gp(rdram, macp), e.mac.data(), 6);
             uint32_t n = (uint32_t)std::min<size_t>(e.data.size(), SCRATCH_SIZE - 0x20);
-            if (n) psp_wmark_range((optp) & PSP_ADDR_MASK, static_cast<uint32_t>(n)), std::memcpy(gp(rdram, optp), e.data.data(), n);
+            if (n) psp_wmark_range(psp_off(optp), static_cast<uint32_t>(n)), std::memcpy(gp(rdram, optp), e.data.data(), n);
             ctx->r[4] = e.a; ctx->r[5] = e.b; ctx->r[6] = (int32_t)macp; ctx->r[7] = (int32_t)n;
             ctx->r[8] = (int32_t)optp;
         }

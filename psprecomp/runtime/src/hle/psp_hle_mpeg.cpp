@@ -122,9 +122,9 @@ void tr(const char* name, recomp_context* ctx, uint32_t ret) {
 inline uint32_t A(const recomp_context* c, int i) { return (uint32_t)c->r[4 + i]; }
 inline void RET(recomp_context* c, uint32_t v) { c->r[2] = (int32_t)v; }
 
-inline bool addr_ok(uint32_t a) { return a >= 0x00010000u && (a & PSP_ADDR_MASK) < PSP_MEM_SIZE; }
+inline bool addr_ok(uint32_t a) { return a >= 0x00010000u && psp_off(a) < PSP_MEM_SIZE; }
 inline bool range_ok(uint32_t a, uint64_t n) {
-    return addr_ok(a) && (uint64_t)(a & PSP_ADDR_MASK) + n <= PSP_MEM_SIZE;
+    return addr_ok(a) && (uint64_t)psp_off(a) + n <= PSP_MEM_SIZE;
 }
 inline uint32_t r32(uint8_t* rd, uint32_t a) { return addr_ok(a) ? psp_mem_read<uint32_t>(rd, a) : 0; }
 inline void w32(uint8_t* rd, uint32_t a, uint32_t v) { if (addr_ok(a)) psp_mem_write<uint32_t>(rd, a, v); }
@@ -142,7 +142,7 @@ Psmf g_last_psmf;  // QueryStreamSize has no mpeg handle: remember the last head
 
 bool parse_psmf(uint8_t* rd, uint32_t addr, Psmf& out, bool log) {
     if (!range_ok(addr, 0x100)) return false;
-    const uint8_t* h = rd + (addr & PSP_ADDR_MASK);
+    const uint8_t* h = rd + psp_off(addr);
     if (std::memcmp(h, "PSMF", 4) != 0) return false;
     out.valid = true;
     out.version = be32(h + 4);
@@ -381,7 +381,7 @@ bool demux_one(uint8_t* rd, MpegCtx& c) {
     int32_t rdn = (int32_t)rb.get(RB_READ), wr = (int32_t)rb.get(RB_WRITTEN);
     if (packets == 0 || wr - rdn <= 0) return false;
     uint32_t addr = rb.get(RB_DATA) + ((uint32_t)rdn % packets) * PACKET_SIZE;
-    if (range_ok(addr, PACKET_SIZE)) parse_sector(c, rd + (addr & PSP_ADDR_MASK));
+    if (range_ok(addr, PACKET_SIZE)) parse_sector(c, rd + psp_off(addr));
     rb.set(RB_READ, (uint32_t)(rdn + 1));
     rb.set(RB_FREE, packets - (uint32_t)(wr - (rdn + 1)));
     return true;
@@ -538,7 +538,7 @@ std::atomic<uint32_t> g_movie_serial{0};
 std::atomic<int> g_movie_next{0};
 
 void movie_buf_written(uint32_t dst, int rows, int format) {
-    const uint32_t a = dst & PSP_ADDR_MASK;
+    const uint32_t a = psp_off(dst);
     int slot = -1;
     for (int i = 0; i < MOVIE_BUFS; i++)
         if (g_movie_bufs[i].addr.load() == a) { slot = i; break; }
@@ -563,7 +563,7 @@ void write_frame(uint8_t* rd, const MpegCtx& c, uint32_t dst, uint32_t stride, i
     const int w = c.vw, h = c.vh;
     if (stride < (uint32_t)w) stride = (uint32_t)w;
     if (!range_ok(dst, (uint64_t)(h - 1) * stride * bpp + (uint64_t)w * bpp)) return;
-    uint8_t* base = rd + (dst & PSP_ADDR_MASK);
+    uint8_t* base = rd + psp_off(dst);
     for (int y = 0; y < h; y++) {
         const uint8_t* s = &c.rgba[(size_t)y * w * 4];
         uint8_t* o = base + (size_t)y * stride * bpp;
@@ -586,7 +586,7 @@ void write_frame(uint8_t* rd, const MpegCtx& c, uint32_t dst, uint32_t stride, i
     if (std::getenv("PSPRECOMP_MOVIE_TEXDBG"))
     {
         uint32_t hh = 2166136261u;
-        const uint32_t m0 = dst & PSP_ADDR_MASK;
+        const uint32_t m0 = psp_off(dst);
         for (int y = 0; y < 272; y += 3) for (int x = 0; x < 2048; x += 61) hh = (hh ^ rd[m0 + y * 2048 + x]) * 16777619u;
         std::fprintf(stderr, "[MVWRITE] dst=%08X serial=%u hash=%08X\n", m0, g_movie_serial.load(), hh);
     }
@@ -720,8 +720,8 @@ void h_Create(uint8_t* rd, recomp_context* c) {
         mc->ringbuf = rbuf;
         mc->frameWidth = fw; mc->mode = mode; mc->ddrTop = ddr;
         if (range_ok(data, 0x30)) {
-            std::memcpy(rd + (data & PSP_ADDR_MASK), "LIBMPEG\0", 8);
-            std::memcpy(rd + (data & PSP_ADDR_MASK) + 8, "001\0", 4);
+            std::memcpy(rd + psp_off(data), "LIBMPEG\0", 8);
+            std::memcpy(rd + psp_off(data) + 8, "001\0", 4);
         }
         w32(rd, data + 12, 0xFFFFFFFFu);
         if (addr_ok(rbuf)) {
@@ -1070,7 +1070,7 @@ void h_AtracDecode(uint8_t* rd, recomp_context* c) {
             if (g_ms.on) { g_ms.aud += ms_since(t_a0); g_ms.aud_n++; }
         }
         if (range_ok(buf, MPEG_ATRAC_OUT_SIZE))
-            std::memcpy(rd + (buf & PSP_ADDR_MASK), pcm.data(), MPEG_ATRAC_OUT_SIZE);
+            std::memcpy(rd + psp_off(buf), pcm.data(), MPEG_ATRAC_OUT_SIZE);
     }
     RET(c, ret); tr("sceMpegAtracDecode", c, ret);
 }

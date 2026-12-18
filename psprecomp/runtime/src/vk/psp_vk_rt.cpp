@@ -323,6 +323,13 @@ void RtAccel::destroy() {
     ctx_ = nullptr;
 }
 
+// Flags of the dynamic / effects structures (rebuilt or refitted every frame). PSPRECOMP_RT_DYN_TRACE=1 (test): built for tracing
+// instead of building (the fighters' triangles are most of what the shadow / reflection rays cross with NT models).
+static VkBuildAccelerationStructureFlagsKHR rt_dyn_flags() {
+    static const bool trace = std::getenv("PSPRECOMP_RT_DYN_TRACE") != nullptr;
+    return (trace ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
+         | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+}
 bool RtAccel::allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* err) {
     VkDevice d = ctx_->device();
     if (std::getenv("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] allocate: create=%p sizes=%p build=%p addr=%p destroy=%p dev=%p\n", (void*)p_create, (void*)p_sizes, (void*)p_build, (void*)p_addr, (void*)p_destroy, (void*)d);
@@ -341,7 +348,7 @@ bool RtAccel::allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* 
         VkAccelerationStructureBuildGeometryInfoKHR bg{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
         bg.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
         bg.flags = fast_trace ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR   // the static part: built rarely, traced every frame
-                              : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;   // rebuilt or refitted every frame
+                              : rt_dyn_flags();   // rebuilt or refitted every frame
         bg.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR; bg.geometryCount = 1; bg.pGeometries = &g;
         *out = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
         p_sizes(d, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &bg, &c, out);
@@ -414,7 +421,7 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
         VkAccelerationStructureBuildGeometryInfoKHR bg{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
         bg.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
         bg.flags = fast_trace ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
-                              : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
+                              : rt_dyn_flags();
         bg.mode = update ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR; bg.geometryCount = 1; bg.pGeometries = &g;
         bg.dstAccelerationStructure = dst; bg.srcAccelerationStructure = update ? dst : VK_NULL_HANDLE; bg.scratchData.deviceAddress = sa;
         VkAccelerationStructureBuildRangeInfoKHR br{cnt, 0, 0, 0};
@@ -431,9 +438,15 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
     // full build (a skinned fighter keeps its triangles), rebuilt when it changes and every kRebuildEvery frames so the tree stays tight.
     // PSPRECOMP_RT_NO_REFIT=1: always rebuild.
     static const bool no_refit = std::getenv("PSPRECOMP_RT_NO_REFIT") != nullptr;
-    constexpr uint32_t kRebuildEvery = 30;
+    // PSPRECOMP_RT_REBUILD_EVERY=N (test): a full build every N frames (a refitted tree gets looser as the fighters move)
+    static const uint32_t kRebuildEvery = std::getenv("PSPRECOMP_RT_REBUILD_EVERY") ? uint32_t(std::max(1, std::atoi(std::getenv("PSPRECOMP_RT_REBUILD_EVERY")))) : 30u;
     auto dyn_build = [&](int k, VkAccelerationStructureKHR dst, const Buf& vb, uint32_t cnt) {
         const bool upd = !no_refit && cnt == built_n_[k] && since_build_[k] < kRebuildEvery;
+        // PSPRECOMP_RT_DYN_EVERY=N (test): refit the dynamic part (the fighters) only every N-th frame; in between the last tree is kept
+        // (same triangles in the same order, so the colour buffer still matches), i.e. reflections / RT shadows of fighters lag N-1 frames.
+        static const uint32_t dyn_every = [] { const char* e = std::getenv("PSPRECOMP_RT_DYN_EVERY"); return e ? uint32_t(std::max(1, std::atoi(e))) : 1u; }();
+        static uint32_t dyn_tick = 0;
+        if (k == 0 && upd && dyn_every > 1 && (++dyn_tick % dyn_every) != 0) { ++since_build_[k]; return; }
         build_blas(dst, vb, cnt, false, upd);
         if (upd) ++since_build_[k]; else { built_n_[k] = cnt; since_build_[k] = 0; }
         static const bool lg = std::getenv("PSPRECOMP_RT_BUILD_LOG") != nullptr;
