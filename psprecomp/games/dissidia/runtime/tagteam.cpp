@@ -1730,6 +1730,11 @@ uint32_t record_for_raw(uint32_t G, int newChar) {
         if (const uint8_t* ob = nullptr; comms_battle()) { int who = -1;
             if (owner_record(G, newChar, &ob, &who)) {   // lock-step: the party OWNER's record (his save, sent before the battle), the same bytes on every machine
                 std::memcpy(r, ob, 0x778u);
+                // 17 Dec diagnostic (Team 1 vs 1 RP6 + desktop: Cecil, the RP6's 4th pick, tagged in fresh with base BRV 997 / HP 6756 on the desktop, 1036 / 9971 on the RP6,
+                // with the same 0x778 owner bytes; not reproduced with the saves at hand): how far the owner's block tail (0x778..0x1060) is from this machine's side-record tail
+                { int nd = 0, first = -1; for (uint32_t o = 0x778u; o < 0x1060u; o++) if (ob[o] != r[o]) { nd++; if (first < 0) first = static_cast<int>(o); }
+                  uint32_t th = 2166136261u; for (uint32_t o = 0x778u; o < 0x1060u; o++) th = (th ^ r[o]) * 16777619u;
+                  std::fprintf(stderr, "[OWNTAIL] char %d: this machine's record tail hash %08X, %d byte(s) differ from the owner's block tail (first +%X)\n", newChar, th, nd, first < 0 ? 0 : first); }
                 uint32_t h = 2166136261u; for (uint32_t o = 0; o < 0x778u; o++) h = (h ^ ob[o]) * 16777619u;
                 std::fprintf(stderr, "[TAGTEAM] character record for char %d: the owner's save record (side %d, level %u, hash %08X)\n", newChar, who, ob[1], h);
                 return g_rec_scratch;
@@ -3252,7 +3257,7 @@ void ffa_inject_layout() {
             lay.push_back(Ent{static_cast<uint8_t>(who->local ? myid : who->rid), c, static_cast<uint8_t>(who->xj[x] & 15), true}); }
         if (lay.size() > 5) lay.resize(5);
         uint32_t sig = 2166136261u; for (const Ent& e : lay) sig = (sig ^ (e.id | e.ch << 8 | e.job << 16 | (e.tag ? 1u << 24 : 0u))) * 16777619u; sig ^= static_cast<uint32_t>(lay.size());
-        std::string xs; for (const NetPlayer* who : mem) if (who) { char b[40]; std::snprintf(b, sizeof b, " member %d %d/%d/%d", who->local ? myid : int(who->rid), who->xp[0], who->xp[1], who->xp[2]); xs += b; sig = (sig ^ (who->xp[0] | who->xp[1] << 8 | who->xp[2] << 16)) * 16777619u; }
+        std::string xs; if (fighters_battle_fpp() >= 3) for (const NetPlayer* who : mem) if (who) {   /* (below FIGHTERS 3 the xp bytes are junk: not logged, not in the signature) */ char b[40]; std::snprintf(b, sizeof b, " member %d %d/%d/%d", who->local ? myid : int(who->rid), who->xp[0], who->xp[1], who->xp[2]); xs += b; sig = (sig ^ (who->xp[0] | who->xp[1] << 8 | who->xp[2] << 16)) * 16777619u; }
         for (int r = 0; r < 5; r++) {
             uint8_t* e = g_ram + (rrow(p, r) & 0x07FFFFFFu);
             if (r < static_cast<int>(lay.size())) {
@@ -3263,7 +3268,7 @@ void ffa_inject_layout() {
         }
         if (p == g_me.party) for (int r = 0; r < 5; r++) wr(GB_REGS + 4u * static_cast<uint32_t>(r), r < static_cast<int>(lay.size()) ? lay[static_cast<size_t>(r)].ch : 0u);
         if (sig != g_ffa_lay_sig[p]) { g_ffa_lay_sig[p] = sig; std::string o; for (size_t r = 0; r < lay.size(); r++) o += " row " + std::to_string(r) + "=member " + std::to_string(lay[r].id) + " char " + std::to_string(lay[r].ch) + (lay[r].tag ? " (tag-in)" : " (main)");
-            std::fprintf(stderr, "[FFAROSTER] party %d (%d member(s)): %zu row(s)%s | picks 3-5 seen:%s (FIGHTERS %d)\n", p, m, lay.size(), o.c_str(), xs.c_str(), fighters_battle_fpp()); }
+            std::fprintf(stderr, "[FFAROSTER] party %d (%d member(s)): %zu row(s)%s %s%s (FIGHTERS %d)\n", p, m, lay.size(), o.c_str(), xs.empty() ? "" : " | picks 3-5 seen:", xs.c_str(), fighters_battle_fpp()); }
     }
 }
 int party_order(int party, TagEntry* out, int max) {
@@ -3395,7 +3400,7 @@ void orec_begin_battle() {
         const uint32_t b = base + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(side * 5 + i);
         const uint8_t c = g_ram[b & 0x07FFFFFFu], lv = g_ram[(b + 1) & 0x07FFFFFFu];
         if (c == 0 || c > 0x3F || lv == 0 || lv > 100 || g_ram[(b + 0x3FBu) & 0x07FFFFFFu] != c) continue;
-        g_orec[side][c].assign(g_ram + (b & 0x07FFFFFFu), g_ram + (b & 0x07FFFFFFu) + kRecStride); n++;
+        g_orec[side][c].assign(g_ram + (b & 0x07FFFFFFu), g_ram + (b & 0x07FFFFFFu) + 0x1060u); n++;   /* (17 Dec: with the block's tail, for the [OWNTAIL] diagnostic) */
         if (std::getenv("PSPRECOMP_TAGTEAM_SAVEDUMP")) { std::string t; for (uint32_t o = 0; o + 16 <= kGrpBlk; o++) { bool all = true; for (uint32_t k = 0; k < 16 && all; k++) all = g_ram[(b + o + k) & 0x07FFFFFFu] == 1; if (all) { char q[16]; std::snprintf(q, sizeof q, " %X", o); t += q; o += 15; } } std::fprintf(stderr, "[BLKADJ] side %d char %d: runs of 1s at block offsets:%s\n", side, c, t.c_str()); }
         uint32_t h = 2166136261u; for (uint32_t o = 0; o < kRecStride; o++) h = (h ^ g_ram[(b + o) & 0x07FFFFFFu]) * 16777619u;
         char t[48]; std::snprintf(t, sizeof t, " %d/%d:L%u#%08X", side, c, lv, h); line += t;
@@ -20505,7 +20510,7 @@ void build_teams(const VsLineup& L) {
         if (!c.cpu && c.who == "You") T.mine = true;
         auto addc = [&](int ch) { if (ch > 0 && std::find(T.chars.begin(), T.chars.end(), ch) == T.chars.end()) T.chars.push_back(ch); };
         addc(c.ch);
-        if (!c.cpu) { for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && res[k]->who == c.who) { used[k] = 1; addc(res[k]->ch); break; } }
+        if (!c.cpu) { static const bool allres_old = std::getenv("PSPRECOMP_OPPINFO_ALLRES_OLD") != nullptr; for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && res[k]->who == c.who) { used[k] = 1; addc(res[k]->ch); if (allres_old) break; } }   // (17 Dec: every reserve of the player, picks 3-5 too; ALLRES_OLD = the first only)
         else addc(c.cpu_tag);
     }
     for (Team& T : g_teams) if (T.mine) T.label = "YOUR TEAM";

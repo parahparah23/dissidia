@@ -192,8 +192,13 @@ void ffa_screen(const VsLineup& L, float a) {
     const float cw = (440.f - gap * float(n - 1) - big * float(groups - 1)) / float(n);
     // 6 Dec: every card shows BOTH of the player's fighters: the main (the slot / partner card) and the tag-in (his reserve card of the same name); a CPU is one fighter
     std::vector<const VsCard*> res; for (int t = 0; t < 2; t++) for (const VsCard& c : L.team[t]) if (c.role == 2) res.push_back(&c);
-    std::vector<char> used(res.size(), 0); std::vector<const VsCard*> tag(size_t(n), nullptr);
-    for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; if (c.cpu) continue; for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && res[k]->who == c.who) { used[k] = 1; tag[size_t(i)] = res[k]; break; } }
+    // 17 Dec (user, Team 1 vs 1: "the before battle summery ... only showed 2 fighters from each team"): only the first reserve card of the player was shown; with FIGHTERS 3-5
+    // every one is (side by side under TAG). PSPRECOMP_TAGTEAM_VSALLRES_OLD=1: old (the first only).
+    static const bool allres_old = std::getenv("PSPRECOMP_TAGTEAM_VSALLRES_OLD") != nullptr;
+    std::vector<char> used(res.size(), 0); std::vector<const VsCard*> tag(size_t(n), nullptr); std::vector<std::vector<const VsCard*>> more(static_cast<size_t>(n));
+    for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; if (c.cpu) continue; for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && res[k]->who == c.who) { used[k] = 1; if (!tag[size_t(i)]) tag[size_t(i)] = res[k]; else more[size_t(i)].push_back(res[k]); if (allres_old) break; } }
+    { std::string sh; for (int i = 0; i < n; i++) sh += " " + std::to_string(L.ffa_list[size_t(i)].ch) + "+" + std::to_string((tag[size_t(i)] ? 1 : 0) + int(more[size_t(i)].size()));
+      static std::string last; if (sh != last) { last = sh; std::fprintf(stderr, "[TTVS] ffa cards (main+reserves shown):%s\n", sh.c_str()); } }
     uint8_t cj[4] = {0, 0, 0, 0}; dissidia_tagteam_get_cpu_jobs(cj); int cpu_i = 0;
     float xcur = 20.f; int prev_team = -2;
     for (int ii = 0; ii < n; ii++) {
@@ -219,7 +224,16 @@ void ffa_screen(const VsLineup& L, float a) {
         label(who, 6.2f, x0 + 5.f, 119.f, c.cpu ? LayerColor{205, 210, 240, a} : LayerColor{255, 226, 120, a}, cw * 0.6f);
         if (!lv.empty()) label(lv, 6.2f, x1 - 5.f, 119.f, LayerColor{225, 230, 255, a}, cw * 0.4f, false, true);
         job_tag(mj, x0 + 5.f, 122.f, std::min(60.f, cw - 10.f), 10.f, true, a);
-        if (const VsCard* tg = tag[size_t(i)]) {
+        if (const VsCard* tg = tag[size_t(i)]; tg && !more[size_t(i)].empty()) {   // several reserves: one narrow column each (face, name, level)
+            g_vl.band(x0, 136.f, x0 + 14.f, 150.f, [&](float, float) { return LayerColor{40, 44, 100, a}; });
+            g_vl.text("TAG", true, 4.6f, x0 + 1.f, 146.f, LayerColor{255, 255, 255, a});
+            std::vector<const VsCard*> all{tg}; all.insert(all.end(), more[size_t(i)].begin(), more[size_t(i)].end());
+            const float sw = (cw - 14.f) / float(all.size());
+            for (size_t k = 0; k < all.size(); k++) { const float sx = x0 + 14.f + sw * float(k);
+                face_strip(all[k]->ch, sx, 136.f, sw - 1.f, 18.f, false, a);
+                label(fit_name(all[k]->ch), 6.4f, sx + 2.f, 162.f, LayerColor{255, 255, 255, a}, sw - 4.f);
+                if (all[k]->level) label("Lv " + std::to_string(all[k]->level), 5.4f, sx + 2.f, 171.f, LayerColor{225, 230, 255, a}, sw - 4.f); }
+        } else if (const VsCard* tg = tag[size_t(i)]) {
             g_vl.band(x0, 136.f, x0 + 14.f, 150.f, [&](float, float) { return LayerColor{40, 44, 100, a}; });
             g_vl.text("TAG", true, 4.6f, x0 + 1.f, 146.f, LayerColor{255, 255, 255, a});
             face_strip(tg->ch, x0 + 14.f, 136.f, cw - 14.f, 18.f, false, a);
