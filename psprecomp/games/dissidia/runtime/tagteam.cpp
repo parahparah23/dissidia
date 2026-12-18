@@ -5977,8 +5977,15 @@ void rebuild_frame() {
         // follows the lock-step frame) and once the fighter is ready. FIGHTER_READY alone came one frame apart on the copies with their own load timing (tag QA 3 Dec, same_lan / fps90 at
         // the call-in: one copy's new fighter not yet placed). 0 = the old rule.
         static const int rb_min = std::getenv("PSPRECOMP_TTRB_REBUILD_MIN") ? std::atoi(std::getenv("PSPRECOMP_TTRB_REBUILD_MIN")) : 8;
-        const bool too_early = rb_min > 0 && dissidia_ttrb_mode() && dissidia_battle_age() - j.since < 2.0f * static_cast<float>(rb_min);
-        if ((too_early || !call(FIGHTER_READY, j.A)) && !timeout) {
+        // 18 Dec (user, Team 1 vs 1 RP6 + desktop, own lock-step: desync when Cecil tagged in fresh): the rule above was for rollback only; in the own lock-step the desktop's
+        // files were there at once and it finished the rebuild at frame 2855, the RP6 one frame later, with other stats read (BRV 997 / HP 6756 vs 1036 / 9971). Every
+        // lock-step battle now finishes no earlier than the same number of lock-step frames after the begin. PSPRECOMP_TTLOCK_REBUILD_MIN_OLD=1: rollback only (old).
+        static const bool lsmin_old = std::getenv("PSPRECOMP_TTLOCK_REBUILD_MIN_OLD") != nullptr;
+        const bool lockstep = dissidia_ttrb_mode() || (!lsmin_old && comms_battle());
+        const bool too_early = rb_min > 0 && lockstep && dissidia_battle_age() - j.since < 2.0f * static_cast<float>(rb_min);
+        static const int ready_lag = std::getenv("PSPRECOMP_TAGTEAM_TEST_READY_LAG") ? std::atoi(std::getenv("PSPRECOMP_TAGTEAM_TEST_READY_LAG")) : 0;   // test aid: this copy's files come N lock-step frames late (a slower device)
+        const bool lagging = ready_lag > 0 && dissidia_battle_age() - j.since < 2.0f * static_cast<float>(ready_lag);
+        if ((too_early || lagging || !call(FIGHTER_READY, j.A)) && !timeout) {
             if (g_log && (j.waited % 30) == 0) { const uint32_t st = rd(j.A + 0x52Cu); std::fprintf(stderr, "[TAGTEAM] rebuild %08X: waiting %d frames, +1456 %02X %02X script %d hp %d\n", j.A, j.waited, g_ram[(j.A + 1456u) & 0x07FFFFFFu], g_ram[(j.A + 1463u) & 0x07FFFFFFu], static_cast<int16_t>(rd(j.A + 0x180u) & 0xFFFFu), ok(st, 0x40) ? static_cast<int>(rd(st + 0xCu)) : -1); }
             j.waited++; i++; continue;
         }
