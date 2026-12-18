@@ -60,6 +60,8 @@ std::atomic<int64_t>  g_injected_analog_deadline_ms{0};
 std::atomic<uint32_t> g_injected_ranalog{0x8080};
 std::atomic<int64_t>  g_injected_ranalog_deadline_ms{0};
 
+static std::atomic<PspDebugGameHandler> g_game_handler{nullptr};
+void psp_debug_socket_set_game_handler(PspDebugGameHandler fn) { g_game_handler.store(fn); }
 void psp_debug_socket_set_hooks(const PspDebugHooks& hooks) {
     g_hooks = hooks;
 }
@@ -497,6 +499,13 @@ PspDebugReply psp_debug_handle_line(const char* line,
     if (line[0] == 'I' && (line[1] == '\0' || line[1] == ' ')) {
         std::string json = build_info_json();
         return make_ok(std::vector<uint8_t>(json.begin(), json.end()));
+    }
+    if (line[0] == 'G' && line[1] == ' ') {   // a game event action
+        const PspDebugGameHandler fn = g_game_handler.load();
+        if (!fn) return make_err("no-game-handler");
+        std::string reply;
+        if (!fn(skip_spaces(line + 2), &reply)) { for (char& ch : reply) if (ch == '\n' || ch == ' ') ch = '_'; return make_err(reply.empty() ? "failed" : reply.c_str()); }
+        return make_ok(std::vector<uint8_t>(reply.begin(), reply.end()));
     }
     if (std::strncmp(line, "RAW ", 4) == 0) {
         return handle_read(line + 4, rdram, rdram_size, /*framed=*/false);

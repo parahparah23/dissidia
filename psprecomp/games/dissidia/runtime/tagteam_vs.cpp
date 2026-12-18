@@ -174,7 +174,7 @@ void ffa_screen(const VsLineup& L, float a) {
     g_vl.band(166.f, 55.f, 314.f, 79.f, [&](float x, float y) { const float e = std::min({x - 166.f, 314.f - x, y - 55.f, 79.f - y}); const float v = (y - 55.f) / 24.f; return LayerColor{34.f + 14.f * v, 32.f + 14.f * v, 84.f + 18.f * v, a * std::clamp(e / 14.f, 0.f, 1.f)}; });
     { const char* t = "FFA Tag Team"; label(t, 7.6f, 240.f - tw(t, 7.6f) / 2.f, 71.f, LayerColor{255, 255, 255, a}); }
     panel_ground(a, 176.f);
-    const int n = std::max(1, std::min(4, int(L.ffa_list.size())));
+    const int n = std::max(1, std::min(dissidia_tagteam_ownteams_on() ? 6 : 4, int(L.ffa_list.size())));   // (15 Dec, own teams: six cards in a Free-for-all of six)
     // 3 Dec (lobby-rework): with a team layout the cards stand grouped by team (stable inside a team), each with its team letter; without one nothing changes
     std::vector<int> ord; for (int i = 0; i < n; i++) ord.push_back(i);
     std::vector<int> tm(size_t(n), -1); bool teamed = false;
@@ -192,8 +192,16 @@ void ffa_screen(const VsLineup& L, float a) {
     const float cw = (440.f - gap * float(n - 1) - big * float(groups - 1)) / float(n);
     // 6 Dec: every card shows BOTH of the player's fighters: the main (the slot / partner card) and the tag-in (his reserve card of the same name); a CPU is one fighter
     std::vector<const VsCard*> res; for (int t = 0; t < 2; t++) for (const VsCard& c : L.team[t]) if (c.role == 2) res.push_back(&c);
-    std::vector<char> used(res.size(), 0); std::vector<const VsCard*> tag(size_t(n), nullptr);
-    for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; if (c.cpu) continue; for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && res[k]->who == c.who) { used[k] = 1; tag[size_t(i)] = res[k]; break; } }
+    // 17 Dec (user, Team 1 vs 1: "the before battle summery ... only showed 2 fighters from each team"): only the first reserve card of the player was shown; with FIGHTERS 3-5
+    // every one is (side by side under TAG). PSPRECOMP_TAGTEAM_VSALLRES_OLD=1: old (the first only).
+    static const bool allres_old = std::getenv("PSPRECOMP_TAGTEAM_VSALLRES_OLD") != nullptr;
+    std::vector<char> used(res.size(), 0); std::vector<const VsCard*> tag(size_t(n), nullptr); std::vector<std::vector<const VsCard*>> more(static_cast<size_t>(n));
+    // 18 Dec (user, FFA: "why does P3 have 2 tag-ins"): a player whose main is a party member row (not the slot fighter) has that main among the reserve cards too: it is
+    // skipped once. PSPRECOMP_TAGTEAM_VSMAINRES_OLD=1: old (shown again under TAG).
+    static const bool mainres_old = std::getenv("PSPRECOMP_TAGTEAM_VSMAINRES_OLD") != nullptr;
+    for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; if (c.cpu) continue; bool skipped = false; for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && res[k]->who == c.who) { if (!mainres_old && res[k]->ch == c.ch && !skipped) { skipped = true; used[k] = 1; continue; } used[k] = 1; if (!tag[size_t(i)]) tag[size_t(i)] = res[k]; else more[size_t(i)].push_back(res[k]); if (allres_old) break; } }
+    { std::string sh; for (int i = 0; i < n; i++) sh += " " + std::to_string(L.ffa_list[size_t(i)].ch) + "+" + std::to_string((tag[size_t(i)] ? 1 : 0) + int(more[size_t(i)].size()));
+      static std::string last; if (sh != last) { last = sh; std::fprintf(stderr, "[TTVS] ffa cards (main+reserves shown):%s\n", sh.c_str()); } }
     uint8_t cj[4] = {0, 0, 0, 0}; dissidia_tagteam_get_cpu_jobs(cj); int cpu_i = 0;
     float xcur = 20.f; int prev_team = -2;
     for (int ii = 0; ii < n; ii++) {
@@ -201,15 +209,15 @@ void ffa_screen(const VsLineup& L, float a) {
         if (teamed && prev_team != -2 && tm[size_t(i)] != prev_team) xcur += big;
         prev_team = tm[size_t(i)];
         const VsCard& c = L.ffa_list[size_t(i)]; const float x0 = xcur, x1 = x0 + cw; xcur += cw + gap;
-        static const LayerColor pc[4] = {{50, 90, 220, 1.f}, {214, 60, 66, 1.f}, {70, 160, 90, 1.f}, {214, 170, 50, 1.f}};
-        static const LayerColor tcol[4] = {{40, 110, 230, 1.f}, {220, 60, 70, 1.f}, {50, 170, 90, 1.f}, {230, 160, 30, 1.f}};
+        static const LayerColor pc[8] = {{50, 90, 220, 1.f}, {214, 60, 66, 1.f}, {70, 160, 90, 1.f}, {214, 170, 50, 1.f}, {150, 60, 190, 1.f}, {30, 160, 170, 1.f}, {50, 90, 220, 1.f}, {214, 60, 66, 1.f}};   // (P5 / P6, team E / F: 15 Dec)
+        static const LayerColor tcol[8] = {{40, 110, 230, 1.f}, {220, 60, 70, 1.f}, {50, 170, 90, 1.f}, {230, 160, 30, 1.f}, {150, 60, 190, 1.f}, {30, 160, 170, 1.f}, {120, 120, 130, 1.f}, {90, 90, 100, 1.f}};
         if (teamed && tm[size_t(i)] >= 0) {   // the team's coloured plate above the card, the letter in it
-            const LayerColor tc = tcol[tm[size_t(i)] & 3]; const std::string tl = std::string("TEAM ") + char('A' + (tm[size_t(i)] & 3));
+            const LayerColor tc = tcol[tm[size_t(i)] & 7]; const std::string tl = std::string("TEAM ") + char('A' + (tm[size_t(i)] & 7));
             g_vl.band(x0, 79.f, x1, 83.f, [&](float, float) { return LayerColor{tc.r, tc.g, tc.b, a}; });
             g_vl.text(tl, true, 5.2f, x1 - 3.f - tw(tl, 5.2f), 82.6f, LayerColor{255, 255, 255, a});
         }
-        g_vl.band(x0, 83.f, x1, 172.f, [&](float, float y) { const float v = (y - 83.f) / 89.f; return LayerColor{pc[seatno[size_t(i)] & 3].r * (0.45f + 0.2f * (1 - v)), pc[seatno[size_t(i)] & 3].g * (0.45f + 0.2f * (1 - v)), pc[seatno[size_t(i)] & 3].b * (0.45f + 0.2f * (1 - v)), 0.92f * a}; });
-        g_vl.band(x0, 83.f, x0 + 14.f, 97.f, [&](float, float) { return LayerColor{pc[seatno[size_t(i)] & 3].r, pc[seatno[size_t(i)] & 3].g, pc[seatno[size_t(i)] & 3].b, a}; });
+        g_vl.band(x0, 83.f, x1, 172.f, [&](float, float y) { const float v = (y - 83.f) / 89.f; return LayerColor{pc[seatno[size_t(i)] & 7].r * (0.45f + 0.2f * (1 - v)), pc[seatno[size_t(i)] & 7].g * (0.45f + 0.2f * (1 - v)), pc[seatno[size_t(i)] & 7].b * (0.45f + 0.2f * (1 - v)), 0.92f * a}; });
+        g_vl.band(x0, 83.f, x0 + 14.f, 97.f, [&](float, float) { return LayerColor{pc[seatno[size_t(i)] & 7].r, pc[seatno[size_t(i)] & 7].g, pc[seatno[size_t(i)] & 7].b, a}; });
         g_vl.text("P" + std::to_string(seatno[size_t(i)] + 1), true, 7.f, x0 + 2.f, 94.f, LayerColor{255, 255, 255, a});   // (the seat's number: P1 .. P4 in line-up order)
         const std::string who = c.who.empty() ? (c.cpu ? "CPU" : "Player") : c.who;
         const int mj = (c.cpu && !c.job_known) ? (cj[cpu_i & 3] & 15) : c.job; if (c.cpu) cpu_i++;
@@ -219,7 +227,16 @@ void ffa_screen(const VsLineup& L, float a) {
         label(who, 6.2f, x0 + 5.f, 119.f, c.cpu ? LayerColor{205, 210, 240, a} : LayerColor{255, 226, 120, a}, cw * 0.6f);
         if (!lv.empty()) label(lv, 6.2f, x1 - 5.f, 119.f, LayerColor{225, 230, 255, a}, cw * 0.4f, false, true);
         job_tag(mj, x0 + 5.f, 122.f, std::min(60.f, cw - 10.f), 10.f, true, a);
-        if (const VsCard* tg = tag[size_t(i)]) {
+        if (const VsCard* tg = tag[size_t(i)]; tg && !more[size_t(i)].empty()) {   // several reserves: one narrow column each (face, name, level)
+            g_vl.band(x0, 136.f, x0 + 14.f, 150.f, [&](float, float) { return LayerColor{40, 44, 100, a}; });
+            g_vl.text("TAG", true, 4.6f, x0 + 1.f, 146.f, LayerColor{255, 255, 255, a});
+            std::vector<const VsCard*> all{tg}; all.insert(all.end(), more[size_t(i)].begin(), more[size_t(i)].end());
+            const float sw = (cw - 14.f) / float(all.size());
+            for (size_t k = 0; k < all.size(); k++) { const float sx = x0 + 14.f + sw * float(k);
+                face_strip(all[k]->ch, sx, 136.f, sw - 1.f, 18.f, false, a);
+                label(fit_name(all[k]->ch), 6.4f, sx + 2.f, 162.f, LayerColor{255, 255, 255, a}, sw - 4.f);
+                if (all[k]->level) label("Lv " + std::to_string(all[k]->level), 5.4f, sx + 2.f, 171.f, LayerColor{225, 230, 255, a}, sw - 4.f); }
+        } else if (const VsCard* tg = tag[size_t(i)]) {
             g_vl.band(x0, 136.f, x0 + 14.f, 150.f, [&](float, float) { return LayerColor{40, 44, 100, a}; });
             g_vl.text("TAG", true, 4.6f, x0 + 1.f, 146.f, LayerColor{255, 255, 255, a});
             face_strip(tg->ch, x0 + 14.f, 136.f, cw - 14.f, 18.f, false, a);

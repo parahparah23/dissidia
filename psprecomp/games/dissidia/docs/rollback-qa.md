@@ -940,6 +940,10 @@ vs host with an F9-style desync first (`PSPRECOMP_L30_RESIM_DRAWN_OLD=1`, `--for
 its boot state, the teardown's model pool header ok. What only the user's match had: a split that 40+ resyncs never repaired (3,000 frames; the RP6 served them)
 and "header BAD" at the RP6's teardown (2 of 14 teardowns in the logs). With F9 fixed that split should not come back; a retest on the new APK decides.
 
+**16 Dec lead:** the Opponent Info page's fighter switch (Square) rebuilt the page's texts before the text system's rings got the freed ones back (cache objects /
+line nodes / glyph nodes: 94 / 254 / 119 free after page 1, 0 after page 2), so pages 2+ drew no text; fixed in `oppinfo::show` (maintenance FUN_0887E4F4 run after the
+release; `PSPRECOMP_OPPINFO_REBUILD_OLD=1`, check `mp_oppinfo_pages`). Pixel's menus without text after an Opponent Info + forfeit match fit that exhaustion; retest on device.
+
 **On the RP6 (d7a7e9ed, xdev vs host, FFA rollback, host 120 / RP6 240 fps):** the host stalls at 600, the RP6 takes its loading-loop rollback on a drawn-only
 frame with 30 Hz logic on (F9's case): no re-simulation stepped nothing; a forced resync at 900 with no by-design learning (F10's case) left the RP6's
 on-screen byte as it was ("patched [1 1 0] final [0 1 0]"); NETSYNC 2855 frames, 0 mismatched.
@@ -1260,3 +1264,152 @@ Test aids: `PSPRECOMP_RUMBLE_EVENTS=key=pct,...` and `PSPRECOMP_TEST_OPEN_PAGE=v
 
 **Check.** `sp_rumble`: a 1v1 where the player taps Circle next to the CPU. It passes when every landed Bravery hit plays 0.3+ on a motor, no "assist call" fires,
 and a second run with brv_landed=0 logs strength 0 % and plays nothing. It fails with BRV_OLD (12 of 12 weak, 0.16) and with ASSIST_OLD (62 assist calls).
+
+## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
+
+Any session can pick this up. Keep this section up to date after every step (what was tried, the result, the next step), commit and push at once.
+Usage is limited: small fixes only; anything major gets written up here and on its issue, not started.
+
+- Branch `rbqa-fixes-1211`, based on `release-0.1.37-rb2` 6f3a46ab (main dea63845 + a3500088: with tag rollback on, tag battles keep the slowest player's
+  rate). Worktree `~/code/dissidia-rbmerge/psprecomp`, host build `cd ~/dissidia/work_rel1211 && nice cmake --build build -j8 --target psprecomp_runtime`.
+- Run one check: `cd games/dissidia && PSPRECOMP_CLOUD=0 RBQA_WORK=1 nice python3 tools/tagteam_test.py --work ~/dissidia/work_rel1211 --out ~/dissidia/rbqa1211/fr1214/<name> --only <name>`.
+  One game pair at a time while the Merge PRs session runs anything (host limit ~4 pairs).
+- Regression logs (Merge PRs session): `~/dissidia/fullreg_1214` (first run), `~/dissidia/fullreg_1214c` (on a3500088), `~/dissidia/fullreg_1214b/rollback/<scenario>_r0`.
+- Tag / FFA rollback is OFF by default in v0.1.37 (Rollback netcode = 1-on-1), so none of these affects the default release.
+
+| Issue | Check | State | Next step |
+|---|---|---|---|
+| #235 | mp_rb_intro_replay | **fixed** (see below); issue closed 14 Dec | - |
+| #234 | mp_rb_crystal_stop | **fixed (check)** (see below); issue closed 14 Dec | - |
+| #233 | mp_rb_ground_guess | open: reproduces only on the Merge PRs build | diff TTRB_SNAP snapshots from a failing run on ~/dissidia/work_rel0137 (asked for) |
+| #236 | rollback_suite ffa_rb_100 | **fixed** (parts 1-2, 98a20d3b): 0 ge_garbage in 20 of 20 runs on b6fed6bb; issue closed 14 Dec | - |
+| #225 | no_memory_growth (mp_rb_ts_lead, det_force7_30, net_0, net_mobile, net_ts_start, fault_corrupt_*) | open (known) | memory work, major: not started |
+
+### #235 (fixed): the intro timers' strict frame never happened
+
+The lock-step decides a frame BEFORE its update, and the update that crosses an intro timer (g_intro_pend_at / g_intro_play_at / g_intro_free_at) runs it and
+clears it in the same frame. So `dissidia_tagteam_rb_intro_fire()` (age >= timer) was never true when tagteam_net.cpp asked, and d815ad43's strict frame
+(every earlier word real, nothing pending) was never delivered: a re-simulation could still cross a call-in's intro line (the 11 Dec frame-1343 split).
+The test aid MISPREDICT_INTRO also never fired in the call-in window (that window is unsettled since 661791cd), so only the missing log line showed it.
+Note: the battle age counts 1/60 s ticks, not seconds. **Fix:** a timer within the next frame step (age + 2.5 ticks) fires now; PSPRECOMP_TTRB_INTRO_NEXT_OLD=1 = old.
+New diagnostic `[TTINTRO] frame F: intro timer fires: rbt .. settled .. intro_due .. strict ..` (first 40). mp_rb_intro_replay passes (fullreg_1214c failed with the old rule).
+
+### #234 (fixed, the check was wrong): mp_rb_crystal_stop compared frames re-simulated with changed pads
+
+It is a 1v1 check (mp_fast plain, both 30 fps), not tag, and it had no desync (no ROLLBACK check differed on either copy). The three frames (1035, 1158, 1245 in
+fullreg_1214c) were each re-simulated with CHANGED pads (`[ROLLBACK] REDO frames N..N (pads changed)`: a real late word from the peer besides the forced rollbacks):
+a different input gives a different sphere state, so stood != first pass there is correct. The check now leaves out frames redone with changed pads. Both
+regression logs pass with it (A/B, fullreg_1214 and fullreg_1214c: 0 bad of ~1300), and PSPRECOMP_ROLLBACK_PARITY_D8_OLD=1 still fails it (frames 503..727).
+
+### #233 (open, major, not started): mp_rb_ground_guess splits after forced wrong guesses
+
+fullreg_1214c run_B: `[ROLLBACK] check at frame N differs ... asking the host for a resync` three times (frames 433, 553, 922), and the host (A) served a resync
+each time. The re-simulation after a forced wrong guess (MISPREDICT_ONE, 2v2 LAN, one copy slowed) is not exact. After the frame-921 resync,
+`fighter1.block300` still differed for frames 922-924 (20 NETSYNC frames in all). In fullreg_1214 the first field was `extras` from frame 907. It is
+intermittent: one run passed with MIXED30_TAG=0. Same family as #224 (replays with unchanged pads are not exact). Next steps: run with the per-frame
+TTRB_SNAP / FWDUMP diagnostics on the first split (frame ~433) to name the guest range that is not restored, then find who writes it (TRACEW).
+Logs: ~/dissidia/fullreg_1214c/mp_rb_ground_guess/mp_rb_ground_guess/run_{A,B}.log.
+
+### #233 update (14 Dec, later)
+
+On 8ba3a972 (with the #235 intro-timer fix) mp_rb_ground_guess passed 5 of 5 runs here (1 solo with TTRB_SNAP, 2 + 2 in parallel), with 0 rollback
+"check differs" and no resync. The regression's two failing runs were on dea63845 / a3500088, before 24d7a01d. 2v2 call-ins have intro lines, so the
+missing strict intro frame is a likely cause. Asked the Merge PRs session to rerun it twice on its own build (~/dissidia/work_rel0137). If that passes
+too, close #233 as fixed by 24d7a01d; if not, run it with `--env PSPRECOMP_TTRB_SNAP=1 --env PSPRECOMP_TTRB_SNAP_DIR=<run dir>/snap` and diff with
+tools/ttsnap_diff.py.
+
+### #236 (open): it is the #229 / F5 GE family, not a draw-sync timeout
+
+fullreg_1214c/rs_ffa_rb_100/ffa_rb_100_r2/run_B.log line 28142: `[GE] a list ran into data (3 unknown commands): GE state restored to the start of the
+slice (... state-only re-simulated list, a re-simulation is running)`. List 0x0989D000 CALLs from 0x098AD55C to 0x0BBE2B94, and that block holds data
+(cmd 0xB6). The CALL line was not marked stale, so the stale-line guard (psp_ge.cpp ge_walk_is_list) did not check it. The event is contained (GE state
+restored, nothing drawn wrong for long), but rollback_suite counts any ge_garbage outside the fault class in no_drawsync_timeout. Not a fix: refusing CALL
+targets outside RAM, because 0x08000000-0x0BFFFFFF is all valid guest RAM here (the PSP slim's 64 MB). Options: (a) walk every CALL target in a
+re-simulated list before running it (ge_walk_is_list, costs some CPU in re-simulated lists only), (b) mark the lines a CALL points into as stale too.
+Both are #229 work.
+
+**#236 fix (option a).** psp_ge.cpp: in a state-only re-simulated list (g_ge_cur_list_info[3] & 1) every CALL / JUMP target is walked first
+(ge_walk_is_list): a CALL into no list is skipped, a JUMP ends the list (`[GE_RESIM_SKIP]`). Live lists are unchanged. PSPRECOMP_GE_RESIM_WALK_OLD=1 = old.
+The ge_stale self-test has a new case (a re-simulated list CALLs data from an unmarked line): the check passes, and fails with the opt-out. Still to do:
+rollback_suite ffa_rb_100 x10 to confirm no ge_garbage is left.
+
+**#236 result on 846980b5 + part 2 (14 Dec).** The Merge PRs session's ffa_rb_100 x10 on 846980b5: 8 PASS, 2 FAIL (r6, r7: no_drawsync_timeout,
+ge_garbage 1 each; logs ~/dissidia/rbcheck_ffa100_846/ffa_rb_100_r6/run_B.log:31982, r7 run_B.log:23362). Both were LIVE lists (0 GE_RESIM_SKIP):
+list 0x09844B80 CALL from 0x0984E298 -> 0x0BBD3C60 (unknown 0xF0 6 words in), list 0x0989D000 CALL from 0x098A7E04 -> 0x0BBC6540, i.e. the same
+0x0BBxxxxx sub-list blocks as r2, called from a line that was not marked stale. Part 2 (psp_ge.cpp ge_walk_targets): once a rollback restored state
+(restore epoch g_ge_cur_list_info[2] > 0) live lists walk their CALL / JUMP targets too; a battle that never rolled back is untouched. Log
+`[GE_RESIM_SKIP] ... in a live list`. PSPRECOMP_GE_LIVE_WALK_OLD=1 = old (RESIM_WALK_OLD turns off both). ge_stale self-test: new case (the L3
+CALL from a live list at epoch 1); check passes, fails with the opt-out (~/dissidia/rbqa1211/gelive_new / gelive_old).
+ffa_rb_100 x6 on 98a20d3b (~/dissidia/rbqa1211/ffa100_live): 6 PASS, 0 ge_garbage, but also 0 GE_RESIM_SKIP: the garbage case (2 in 10
+before) did not come up, so these runs show the walk costs nothing visible, not that it catches the r6/r7 case. Next: the Merge session's x10 on it.
+
+**#236 x10 on 2f4ea8ba (Merge PRs session, ~/dissidia/rbcheck_ffa100_2f4): 9 PASS, 1 FAIL.** r8 run_B.log:15514: live list 0x0989D000, CALL
+0x098AB058 -> 0x0BB92A54 (SIGNALs, then unknown 0xB6 at 0x0BB92C28, 117 words in), restore epoch 325, and 0 GE_RESIM_SKIP in all 20 logs: the walk
+was on (epoch > 0) and still let this target through. Not explained yet. Ruled out: the stall early-out (the interpreter stalls at any pc >= stall too,
+so the slice's stall cannot lie below a target it ran), 0xB6 being "known" to the walk (it is not), plain SIGNAL / END pairs (the list ran on past
+them). Next step = diagnostic [GE_WALK_WHY] (psp_ge.cpp, on every "ran into data"): re-walks the last CALL target with the slice's stall and with none,
+prints the verdicts and where / why each walk stopped (S stall, R RET/END/FINISH, U unknown, D depth, B budget) and whether the walk is on. Hand the
+next ffa_rb_100 failure's [GE_WALK_WHY] line back here. (Note: base / offset printed are the state at the garbage, not at the CALL.)
+
+**x10 on b6fed6bb (Merge PRs session, ~/dissidia/rbcheck_ffa100_b6f): 9 PASS, 0 ge_garbage in all 10** (so no [GE_WALK_WHY] line yet). The 1 FAIL (r7,
+"no entry on either copy") is not the pending tag-in it looks like: the "[KOSRC] ... tag-in is pending" lines are the normal FFA state after seat 1's
+fighter is out for good at 46 s (the others fight on; r0 runs the same way to its finish at 307 s). Copy A goes silent at battle t=116.6 s: no more log
+lines from ANY thread (game, [FPS], [ATRAC]), run_A.log last written 76 s before run_B.log; no crash report, no OOM in the kernel log. B then gets no
+packets, logs "[LINKQUEUE] ... second finish of one match", closes the link (PtpClose) and leaves (bs+72 = 7). So: a whole-process freeze of A (new,
+1 in 10, cause unknown; every thread stopping at once hints at a lock all of them take, e.g. the stderr lock). Next: rerun with
+RBQA_ENV='PSPRECOMP_TAGTEAM_HANGDUMP=1' (the game-thread backtrace watchdog), or attach gdb to the silent copy (`gdb -p PID -batch -ex "thread apply all bt"`)
+before the run ends.
+
+**Hang hunt x10 on b6fed6bb with HANGDUMP (Merge PRs session, ~/dissidia/rbcheck_ffa100_hang): 9 PASS, no freeze caught, 0 ge_garbage (20 of 20 clean
+on b6fed6bb).** The FAIL (r8) is a pre-battle harness walk timeout ("the battle group (A start + YES)"), both copies alive. The freeze rate so far is ~1 in
+20. gdb cannot attach without root here (ptrace_scope 1): ~/dissidia/gdb_frozen.sh (run by the user with sudo) backtraces any copy silent >= 20 s.
+
+### #233 update 2 (14 Dec): not fixed by 24d7a01d; reproduces on one build only
+
+On the Merge PRs session's build of the same tree (~/dissidia/work_rel0137, fresh pipeline.sh --skip-analyze from 8ba3a972) it FAILs 2 of 2
+(~/dissidia/rbcheck_gg_1: first split frame 1002, extras hash, then fighter0.body.x from 1003, 225 NETSYNC frames, B asked for 5 resyncs;
+~/dissidia/rbcheck_gg_2: extras at 1577-1579). On work_rel1211 (incremental build of the same sources) it PASSES 7 of 7 (niced, un-niced, solo,
+2 in parallel). Same sim maths A2AF5168, same forced guesses (frames 405-424). Both splits come just after an extra's break ends ([XBRKST]
+extraP handler state 2 -> 0 at 33.30 s, then the extras hash at 1002). The break-rule state (g_xbroken, g_xbrv_last, g_xbreak_t0, g_xbreak_show,
+g_xbrk_mark_t, g_sbrv_last) is all in the rollback host save, so that is not it. Still to find out: what differs between the two builds/work dirs
+(generated code from a fresh pipeline vs the old output/, or the save in ms0). Next: snapshots from a failing run on work_rel0137
+(`--env PSPRECOMP_TTRB_SNAP=1 --env PSPRECOMP_TTRB_SNAP_DIR=<out>/snap`, asked of the Merge PRs session), then tools/ttsnap_diff.py <run dir>.
+
+### #233 update 3 (14 Dec): it reproduces here too; my passes came from a stale object
+
+Their binary in a scratch work dir with my files (~/dissidia/rbqa1211/w0137) FAILs; and after touching every runtime / game-module source and rebuilding
+work_rel1211 (1 m 46 s) mine FAILs too (gg_rebuilt: extras from frame 1256). The two source trees and the generated code (output/, overlays/) are
+identical, so the earlier 7 PASSes ran on a stale incremental object: an older version of some file is "good". Lesson: after a fast-forward over other
+sessions' commits, touch the runtime sources before trusting an incremental build for an intermittent check.
+Next: `git bisect` 32011877 (the check was added, 11 Dec) .. HEAD with tools/bisect_gg.sh (build, then the check twice in parallel; a FAIL = bad).
+
+### #233 update 4 (14 Dec): bisect + first findings (next session: start here)
+
+- **Bisect** (tools/bisect_gg.sh, log ~/dissidia/rbqa1211/bisect/): first bad = c2f2ab42 (12 Dec), but that commit only made the NETSYNC extras hash
+  include the body root (+0x110..+0x118). It is when the split became VISIBLE, not its cause. With PSPRECOMP_NETSYNC_XBODY_OLD=1 on HEAD it still fails
+  (ggxb1: battle_clock from frame 670, 1 of 2 runs). So the bug is older than the check, or the check never ran clean.
+- **Resyncs at 433 / 553 are normal** in this test (they happen in passing runs too).
+- **The real split (rbcheck_ggsnap_1, snapshots in ~/dissidia/rbcheck_ggsnap_1/snap, diff in ~/dissidia/rbqa1211/fr1214/ggsnap_diff.txt):**
+  frame 760 battle_clock A 708.0 (stopped) vs B 710.0: A paused. At about frame 757 A (the copy that gets the forced wrong guesses, MISPREDICT_ONE) breaks
+  extra char 20 (`[TAGTEAM] t=25.23s extraP broken (BRV 0)`, `[BRKEVT] ... BRV 162 -> 0 handler state 99 -> 3`, re-run in many passes), while B has the same
+  fighter at BRV 0 only at 25.97 s without a break (`BRV0 ... handler state 0 -> 0`). The break's pause stops A's clock.
+- **Earliest divergence in RAM:** frame 735 `09D6C300 +00 09E05BA0/09E05C00` and frame 756 `089D2980.. +0C/+2C 09E05F20/09E05F80`, both 0x60 apart:
+  **one copy made one more (or one less) 0x60-byte heap allocation around frames 733-735**, so later objects sit at other addresses. Also flags at
+  09C90D40..09C92680 (+04/+24/+34, 0/1) part from frame 733. Suspects: an allocation made in a played pass that the re-simulation does not undo or repeat
+  (effect / sound / hit-reaction objects), i.e. a heap write outside the rollback's restore. Next: find the allocator that owns 0x09E05xxx (TRACEW or a
+  write watch on 09D6C300 from frame 725 on copy A, `PSPRECOMP_TTRB_WATCH`), and see what allocated the 0x60 block on one copy only.
+- Checked and NOT the cause: the break-rule globals (g_xbroken, g_xbrv_last, g_xbreak_t0, g_xbreak_show, g_xbrk_mark_t, g_sbrv_last), the hit table
+  (g_hits, g_nhits, g_hframe): all in the rollback host save. g_xstep_att / g_xstep_vic / g_react_att are not saved but only live inside one step.
+
+### 14 Dec: #231 step 2a tried (planned pick rows) and reverted: retail's party column must fill from row 0
+
+- The race: online FFA, two party mates (seats 0 / 2 share Party A's column) picking at the same moment both ask for the next free row by the roster's count
+  (row 0); the host refuses one, it asks again (mp_menus.py --ffa --n 3 --tag --concurrent, ~/dissidia/rbqa1211/conc_old_1: copy C asked rows 0, 2, 3).
+  The 9 Dec table search in the pick code (tagteam_menu.cpp, "the first row nobody holds in the retail table itself") never runs: the line before it already
+  replaced row -1 with nrows (6 Dec 2e486cda vs 9 Dec 2e673f9b).
+- Tried: member k of a party (seat order) takes row k for his MAIN. Concurrent picks then no longer collide (conc_new: A row 0, C row 1 at once; a check
+  mp_ffa_concurrent_picks passed, failed with the opt-out). But mp_ffa_stage_row (C picks first) broke: C's row 1 above an empty row 0 is taken by the host
+  ([FFAGRP] ... takes char ... slot 1, five times) but never shows up as C's own row, C asks again until mp_menus gives up (~/dissidia/rbqa1211/ffarow_reg).
+  So retail's column (GB_REGS mirror / own rows) only knows rows filled from 0 up: no plan can leave a gap while picks go through retail's rows. Reverted.
+- For #231: this is the reason to take picks off retail's rows altogether (roster-only picks, rows written by the host at Enter Battle in order 0..n-1).
+  The concurrent-pick race itself only costs a second press today. Test recipe kept: mp_menus.py --concurrent (3 copies) + the stage_row order.

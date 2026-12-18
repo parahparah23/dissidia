@@ -43,6 +43,8 @@ std::string psp_adhoc_peer_nick(const uint8_t* mac);   // a group member's nickn
 /// Room menus: this copy hosts a room; the rooms a searching copy lists (MACs, the game's list order); the beacon game bytes of any heard player.
 bool psp_adhoc_matching_hosting();
 bool psp_adhoc_matching_active();
+bool psp_adhoc_matching_joined();
+int psp_adhoc_matching_room_count();   // host: players in its room incl. itself and overflow members (0 = not hosting)   // a client is in a room (accepted, or an overflow member)
 int psp_adhoc_matching_serial();   // matchings created so far: changes with every new room (0 in PPSSPP-compatible mode)
 int psp_adhoc_matching_rooms(uint8_t (*macs)[6], int max);
 int psp_adhoc_peer_game_data(const uint8_t mac[6], uint8_t out[48]);
@@ -91,6 +93,15 @@ void psp_adhoc_group_peers(uint8_t (*out)[6], size_t max, size_t* count, uint8_t
 /// A game module's say on who may start a match with this player: matching packets from a player for whom
 /// `allow` returns false are dropped (they never reach the game, so no match with them can start).
 void psp_adhoc_set_match_filter(bool (*allow)(const uint8_t mac[6]));
+// A game module's own room past the game's matching maxpeers (16 Dec): on a full room's host, allow(mac) decides whether a join is kept as an
+// overflow member (no event to the game, the joiner's game keeps waiting); joined(host) runs on the joiner when its host does so. Both are
+// called with the layer's lock held: they must not call into this layer. nullptr = off (retail: the join is refused).
+void psp_adhoc_set_overflow_hooks(bool (*allow)(const uint8_t mac[6]), void (*joined)(const uint8_t host[6]));
+// Joiner side, when the host promotes us at its start: the host mirrors one member's stream to us; rewrite(room, len, own, as) lets the game
+// module adjust the room data so its game takes that member's place (called under the lock, like the hooks above).
+void psp_adhoc_set_overflow_room_rewrite(void (*rewrite)(uint8_t* room, size_t len, const uint8_t own[6], const uint8_t as[6]));
+int psp_adhoc_overflow_members(uint8_t (*macs)[6], int max);   // host: the overflow members' MACs, returns their count
+bool psp_adhoc_overflow_host(uint8_t host[6]);                  // joiner: true (and the host's MAC) while it is an overflow member
 
 /// Game-data beacon (PPSSPP-compatible mode only, with Extras on or off): `local` fills what this copy tells the others about its game data
 /// (<= 512 bytes, 0 = nothing yet), sent to the group every 2 s as one extra datagram that a PPSSPP peer simply drops; `on_peer` gets every

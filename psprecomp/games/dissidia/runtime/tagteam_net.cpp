@@ -66,7 +66,8 @@
 #include <thread>
 #include <vector>
 
-bool dissidia_tagteam_stream_out(int s);        // tagteam.cpp: that stream's fighter is out for good and parked (FFA): its pad word is neutral
+bool dissidia_tagteam_stream_out(int s);
+uint32_t dissidia_tagteam_tagmenu_buttons(int s, uint32_t buttons);   // tagteam.cpp: the tag-in menu (Teams mode) reads every stream's synced buttons; SELECT + faces are kept from the game while held        // tagteam.cpp: that stream's fighter is out for good and parked (FFA): its pad word is neutral
 bool dissidia_tagteam_ffa_battle();            // tagteam.cpp: this battle is a Free-for-all (the host's roster: the same on every machine)
 bool dissidia_tagteam_decided();               // tagteam.cpp: the battle is decided (a side has nobody left; made from lock-step state, the same frame on every machine)
 bool dissidia_tagteam_comms_battle();          // tagteam.cpp: a Communications Mode tag battle (every machine of the group agrees)
@@ -779,7 +780,7 @@ void rb_receive() {
 // answers every copy with 'TA' (the host may not have seen the last answer). A member delivers no lock-step frame before it has it.
 Mac g_roster_from{}; bool g_roster_from_set = false;   // the MAC the host's roster ('TR') came from = the host
 void roster_step() {
-    uint8_t src[6], rb[1024]; int n;
+    uint8_t src[6], rb[2048]; int n;   // (16 Dec: the roster with the FIGHTERS tail is up to ~1 KB)
     {   // 7 Dec (rematch hang): a member's late 'TA' / 'TK' answers keep arriving during a battle (the host sends until each answers), so the host's ack lists were full again when the NEXT battle's VS page began
         // (they were only cleared at the lock-step start): the host thought the member had the new roster, never sent it ("roster 1" at once), the member waited 10 s with no line-up. Cleared once per battle.
         static uint32_t gen = ~0u; if (gen != dissidia_tagteam_battle_gen() && !std::getenv("PSPRECOMP_TTNET_ROSTERGEN_OLD")) { gen = dissidia_tagteam_battle_gen(); g_roster_acked.clear(); g_gear_acked.clear(); g_gear_calls = 0; g_roster_calls = 0; g_roster_wait_logged = false; }
@@ -829,7 +830,7 @@ void roster_step() {
         }
     }
     if (!host || (g_roster_calls++ % 2) != 0) return;
-    uint8_t out[5 + 54 * 16 + 8]; const int len = dissidia_tagteam_roster_pack(out, sizeof out);
+    uint8_t out[5 + 56 * 16 + 32 + 2 + 8 * 16 + 1 + 132]; const int len = dissidia_tagteam_roster_pack(out, sizeof out);   // (16 Dec: + the FIGHTERS tail)
     if (len <= 0) return;
     uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
     for (int i = 0; i < k && i < 16; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); if (std::find(g_roster_acked.begin(), g_roster_acked.end(), m) == g_roster_acked.end()) psp_adhoc_side_send(macs[i], CH_ROSTER, out, len); }
@@ -950,7 +951,7 @@ Word sample_local(recomp_context* ctx) {
     return (guest_call(ctx, g_pack, g_obj, buf) & 0xFFFFu) | hd;
 }
 
-void write_pad(recomp_context* ctx, uint32_t slot, Word w) {
+void write_pad(recomp_context* ctx, uint32_t slot, Word w, int stream = -1) {
     const uint32_t buf = static_cast<uint32_t>(ctx->r[29]) - 64u;
     // 12 Dec (forced-rollback FFA splits, STARTDIFF): NET_UNPACK writes only bytes 0..9 of the SceCtrlData (time stamp, buttons, the two stick
     // bytes); its reserved bytes 10..15 kept whatever the stack held there, and the copy below put them in the fighter's pad slot (+64..+79).
@@ -961,6 +962,7 @@ void write_pad(recomp_context* ctx, uint32_t slot, Word w) {
     guest_call(ctx, g_unpack, g_obj, buf, w & 0xFFFFu);
     dissidia_input_sync_heading(slot, g_heading_old ? 0u : w);
     for (uint32_t o = 0; o < 16; o += 4) wr(slot + 64u + o, rd(buf + o));
+    if (stream >= 0) { const uint32_t b = rd(slot + 68u), nb = dissidia_tagteam_tagmenu_buttons(stream, b); if (nb != b) wr(slot + 68u, nb); }   // (15 Dec: the tag-in menu: SELECT + a face button is a bench pick, not an attack)
 }
 
 // The effect LCG (0x09AFB89C) is seeded per machine and drawn from by cosmetic code whose amount depends on the local view (camera, visibility, effects shown):
@@ -1161,6 +1163,11 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (rbt && (!settled || fin_near || intro_due || intro_lead)) g_noguess_F = g_F;
     g_noguess_ring[g_F & 63] = (rbt && (!settled || fin_near || intro_due || intro_lead)) ? (g_F | 0x80000000u) : g_F;   // (the newest frame no guess was allowed in: rollback.cpp's FORCE_BARRIER test only crosses barriers a real rollback can)
     if (fin_near && !outside) { static uint32_t told = 0xFFFFFFFFu; if (told != g_gen) { told = g_gen; std::fprintf(stderr, "[TTLOCK] frame %u: a slot fighter is at HP 0: lock step with every earlier word real until the KO is through\n", g_F); } }
+    {   // (14 Dec, #235) diagnostic: every frame an intro timer fires in, how it is delivered (mp_rb_intro_replay expects strict; since 661791cd the tag-event window also holds)
+        static uint32_t last = 0xFFFFFFFFu;
+        if (dissidia_tagteam_rb_intro_fire() && last != g_F) { last = g_F; static int n = 0; if (n++ < 40) std::fprintf(stderr, "[TTINTRO] frame %u: intro timer fires: rbt %d settled %d fin_near %d intro_due %d strict %d outside %d pending %d\n",
+            g_F, int(rbt), int(settled), int(fin_near), int(intro_due), int(strict), int(outside), int(g_rb_from != 0xFFFFFFFFu)); }
+    }
     if (intro_due && !outside) { static uint64_t n = 0; if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: an intro line is due: lock step with every earlier word real (%llu frames so far)\n", g_F, (unsigned long long)n); }
     auto all_here = [&]() { if (!drivers_here()) return false; if (!strict) return true; rb_floor_update(); return g_rb_floor == g_F && g_rb_from == 0xFFFFFFFFu; };
     if (strict && g_rb_from != 0xFFFFFFFFu) { if (ready) wreason = WR_PENDING; ready = false; }
@@ -1283,7 +1290,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         g_used[g_F][s] = w;
         if (g_lat && w != st.last) std::fprintf(stderr, "[TTLAT] frame %u stream %d word %04X (was %04X)\n", g_F, s, w, st.last);
         st.last = w;
-        write_pad(ctx, st.pad, w);
+        write_pad(ctx, st.pad, w, s);
     }
     {   // test aid PSPRECOMP_TTLOCK_TESTDIP=<from s>:<to s>:<ms>: every delivered frame between those wall seconds of the battle costs <ms> more (a phone's dip)
         static const char* dip = std::getenv("PSPRECOMP_TTLOCK_TESTDIP"); static int64_t t0 = 0; static uint32_t gen = 0xFFFFFFFFu;
@@ -1561,7 +1568,7 @@ void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
         if (w && dissidia_tagteam_stream_out(s)) w = 0;   // (as the delivery does: a player who is out in FFA spectating drives nothing)
         auto& u = g_used[f]; if (u[s] != w) g_pads_changed = true; u[s] = w;
         st.last = w;
-        write_pad(ctx, st.pad, w);
+        write_pad(ctx, st.pad, w, s);
     }
     reseed_fx(f);
     g_rbt_frames++;

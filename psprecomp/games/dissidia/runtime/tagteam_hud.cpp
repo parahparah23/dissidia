@@ -23,6 +23,7 @@
 #include "menu_layer.h"
 #include "package_mods.h"
 #include "psp_ge_draw.h"
+#include "psp_runtime.h"
 #include "hle/psp_hle_io.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
 #define ENV_ONCE(name) ([]() -> const char* { static const char* e = std::getenv(name); return e; }())   // read once per call site (getenv per frame showed up in perf)
@@ -45,6 +46,14 @@ float (*g_top_fn)(uint32_t) = nullptr;
 float top_of(uint32_t a) { return g_top_fn ? g_top_fn(a) : 2.05f; }
 double g_vig_t0 = -10.0, g_vig_dur = 0.4; float g_vig_str = 0.f; int g_vig_side = 0;
 float g_pic_shift = 0.f, g_pic_w = 480.f;   // widescreen: shift of the 480 layout on the wide canvas, canvas width
+// 18 Dec (user: "when spread ui is on can we move the tag team hud to the sides of the screen on ultrawide"): with Spread HUD on, the side panels and reserve rows go
+// toward the screen edges by the same share as the retail HUD's sides (Spread Amount); side 0 (yours) left. PSPRECOMP_TAGTEAM_SPREAD_OLD=1: kept by the 480 middle (old).
+float spread_dx(int side) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_SPREAD_OLD") != nullptr;
+    if (old || g_pic_shift <= 0.f || !ge_draw_wide_hud()) return 0.f;
+    const float d = g_pic_shift * static_cast<float>(ge_draw_wide_hud_amount()) / 100.f;
+    return side == 0 ? -d : d;
+}
 // the lock-on screen pulse (red-orange edges)
 bool g_intro_running = false;
 TagHudLockInd g_lockind; std::map<uint32_t, double> g_lock_new; double g_lock_me_new = -10.0;   // actor -> wall-clock time it newly locked on
@@ -52,6 +61,8 @@ std::string g_banner;
 std::string g_spec_label;   // ffa-spectate: "Spectating NAME - L: next" (view only, this machine)
 struct Notice { std::string text; int kind; double until, start; };   // wall-clock seconds
 std::vector<Notice> g_notices;
+TagHudMenu g_tagmenu;   // 16 Dec: the tag-in menu's strip
+float g_bigcd[2] = {-1.f, -1.f}; int g_bigcd_s[2] = {0, 0}; std::map<uint32_t, float> g_cd_was; std::map<uint32_t, double> g_cd_ready;   // the big panels' team cooldowns; per panel key: last value, when it ran out
 
 // ---- HP damage indicator (PSPRECOMP_TAGTEAM_HPDMG: 0 off, 1 panel number + trail + feed (default), 2 + a floating number at the fighter;
 // PSPRECOMP_TAGTEAM_HPFEED=0 hides the feed line). Presentation only (wall clock, nothing in the simulation reads it). ----
@@ -81,20 +92,21 @@ const dissidia::GimImage* face(const std::string& code) {
     return f.img.w > 0 ? &f.img : nullptr;
 }
 // the face strip with its right end fading out (the strip's own art fades to the menu's plate; over the battle it ends softly)
-void draw_face(const std::string& code, float x, float y, float w, float h, float alpha, bool mirror) {
+void draw_face(const std::string& code, float x, float y, float w, float h, float alpha, bool mirror, bool keep_aspect = false) {   // keep_aspect (16 Dec, the reserve rows): only the part of the strip at the frame's own aspect, from the portrait's end (no squashed faces, no strip art)
     const dissidia::GimImage* g = face(code);
     if (!g) { g_layer.band(x, y, x + w, y + h, [&](float, float) { return LayerColor{40, 44, 70, 0.7f * alpha}; }); return; }
     const int sh = std::min(g->h, 26);
+    const int sw = keep_aspect ? std::clamp(static_cast<int>(sh * w / std::max(h, 1.f) + 0.5f), 1, g->w) : g->w;
     if (mirror && !ENV_ONCE("PSPRECOMP_TAGTEAM_HUDFLIP_OFF")) {   // 2 Dec (user 27 Nov): the right-side panels' portraits face the other way (a pre-mirrored copy: negative sizes draw nothing)
         Face& fc = g_faces[code];
         if (fc.flipped.w == 0) {
             fc.flipped = fc.img; const int W = fc.img.w;
             for (int yy = 0; yy < fc.img.h; yy++) for (int xx = 0; xx < W; xx++) fc.flipped.rgba[static_cast<size_t>(yy) * W + xx] = fc.img.rgba[static_cast<size_t>(yy) * W + (W - 1 - xx)];
         }
-        g_layer.image(fc.flipped.rgba.data(), fc.flipped.w, fc.flipped.h, 0, 0, fc.flipped.w, sh, x, y, w, h, alpha);
+        g_layer.image(fc.flipped.rgba.data(), fc.flipped.w, fc.flipped.h, fc.flipped.w - sw, 0, sw, sh, x, y, w, h, alpha);
         return;
     }
-    g_layer.image(g->rgba.data(), g->w, g->h, 0, 0, g->w, sh, x, y, w, h, alpha);
+    g_layer.image(g->rgba.data(), g->w, g->h, 0, 0, sw, sh, x, y, w, h, alpha);
 }
 
 // ---- pieces in the retail HUD's colours ----
@@ -274,6 +286,37 @@ void panel_shake(const TagHudFighter& f, double tnow, float& dx, float& dy, floa
     const float k = 1.f - age / dur;
     dx = amp * k * std::sin(age * 120.f); dy = amp * 0.6f * k * std::sin(age * 97.f + 1.f);
 }
+// The team's tag-in cooldown (16 Dec, #232: "cooldowns visible to all"): a small ring that drains with the time left, the seconds inside; when it runs out a
+// green ring widens and fades (the ready cue). key: the panel's actor. PSPRECOMP_TAGTEAM_CDRING_OFF=1: none.
+void arc_ring(float cx, float cy, float r, float t, float frac, LayerColor c) {   // a ring drawn clockwise from 12 o'clock over frac of the turn
+    g_layer.note(0x41524352u); for (float v : {cx, cy, r, t, frac, c.r, c.g, c.b, c.a, g_layer.opacity}) g_layer.notef(v);
+    if (!g_layer.want_raster() || frac <= 0.f) return;
+    const float S = g_layer.S(), pcx = g_layer.PX(cx), pcy = g_layer.PY(cy), pr = r * S, pt = std::max(1.f, t * S), lim = frac * 6.2831853f;
+    const int x0 = std::max(0, static_cast<int>(pcx - pr - 2)), x1 = std::min(g_layer.width() - 1, static_cast<int>(pcx + pr + 2));
+    const int y0 = std::max(0, static_cast<int>(pcy - pr - 2)), y1 = std::min(g_layer.height() - 1, static_cast<int>(pcy + pr + 2));
+    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+        const float dx = static_cast<float>(x) + 0.5f - pcx, dy = static_cast<float>(y) + 0.5f - pcy, d = std::hypot(dx, dy);
+        float ang = std::atan2(dx, -dy); if (ang < 0.f) ang += 6.2831853f; if (ang > lim) continue;
+        const float a = std::clamp(pt * 0.5f + 0.5f - std::fabs(d - (pr - pt * 0.5f)), 0.f, 1.f) * c.a;
+        if (a > 0.003f) g_layer.blend(x, y, c.r, c.g, c.b, a);
+    }
+}
+void disc_fill(float cx, float cy, float r, LayerColor c);
+void cd_ring(uint32_t key, float frac, int secs, float cx, float cy, double tnow) {
+    if (ENV_ONCE("PSPRECOMP_TAGTEAM_CDRING_OFF")) return;
+    const auto w = g_cd_was.find(key); if (w != g_cd_was.end() && w->second > 0.f && frac <= 0.f) g_cd_ready[key] = tnow; g_cd_was[key] = frac;
+    if (frac > 0.f) {
+        const float r = 6.f;
+        disc_fill(cx, cy, r, LayerColor{12, 14, 30, 0.7f});
+        arc_ring(cx, cy, r, 1.6f, frac, LayerColor{255, 196, 90, 0.95f});
+        const std::string t = std::to_string(std::max(1, secs)); const float em = 6.f;
+        g_layer.text(t, true, em, cx - text_w(t, true, em) / 2.f, cy + em * 0.36f, LayerColor{255, 235, 200, 1.f});
+        return;
+    }
+    const auto rd = g_cd_ready.find(key); if (rd == g_cd_ready.end()) return;
+    const float age = static_cast<float>(tnow - rd->second); if (age > 0.7f) { g_cd_ready.erase(rd); return; }
+    arc_ring(cx, cy, 6.f + 6.f * age, 1.4f, 1.f, LayerColor{120, 255, 160, 0.9f * (1.f - age / 0.7f)});
+}
 void panel(const TagHudFighter& f, float x, float y, double tnow) {
     const bool right = f.side != 0, ko = f.hp <= 0, gauges = f.ex >= 0.f || f.assist >= 0.f;
     const float w = 112.f, a = ko ? 0.55f : 1.f, H = gauges ? 31.f : 24.f;
@@ -284,6 +327,7 @@ void panel(const TagHudFighter& f, float x, float y, double tnow) {
         for (int k = 4; k >= 1; k--) g_layer.band(x - k * 1.1f, y - k * 1.1f, x + w + k * 1.1f, y + H + k * 1.1f, [&](float, float) { return LayerColor{255, 40, 30, (0.10f + 0.16f * ph) * (1.f - k * 0.18f)}; });
     }
     plate(x, y, x + w, y + H, 1.f, right);
+    cd_ring(f.id, f.tag_cd, f.tag_cd_s, right ? x - 8.f : x + w + 8.f, y + H / 2.f, tnow);
     g_layer.band(right ? x + w - 1.2f : x, y, right ? x + w : x + 1.2f, y + H, [&](float, float) { const LayerColor c = right ? kEdgeR : kEdgeL; return LayerColor{c.r, c.g, c.b, c.a * a}; });
     if (f.ex >= 0.f) ex_tube(right ? x + w + 1.f : x - 4.4f, y + 0.5f, y + H - 0.5f, ko ? 0.f : f.ex, !ko && f.ex >= 0.999f, !ko && f.ex_mode, a, tnow);
     const float fw = 52.f, fh = 13.f, fx = right ? x + w - 2.f - fw : x + 2.f;
@@ -355,16 +399,17 @@ void panel(const TagHudFighter& f, float x, float y, double tnow) {
 }
 
 // a side's reserve: face strips of the members still to come (next one first), small, under the x1.0 counters
-void reserve(const TagHudReserve& r) {
+struct ResGeo { std::string code; float x, y, w, h; }; std::vector<ResGeo> g_res_geo;   // this frame's left reserve strip (the menu opens out of it)
+void reserve_old(const TagHudReserve& r) {
     const int n = static_cast<int>(std::min(r.names.size(), static_cast<size_t>(5)));
     if (n <= 0) return;
     const bool right = r.side != 0;
     const float fw = 40.f, fh = 10.f, gap = 2.f, y = 22.f;
-    const float label_w = text_w("RESERVE", true, 5.6f);
+    const float label_w = text_w(r.label, true, 5.6f);
     const float total = label_w + 3.f + n * (fw + gap);
     float x = right ? 480.f - 4.f - total : 4.f;
     plate(x - 2.f, y - 1.5f, x + total + 1.f, y + fh + 1.5f, 0.9f, right);
-    shadow_text("RESERVE", true, 5.6f, x, y + 7.2f, LayerColor{200, 210, 240, 0.95f});
+    shadow_text(r.label, true, 5.6f, x, y + 7.2f, LayerColor{200, 210, 240, 0.95f});
     x += label_w + 3.f;
     for (int i = 0; i < n; i++) {
         const std::string code = i < static_cast<int>(r.codes.size()) ? r.codes[i] : std::string();
@@ -377,6 +422,47 @@ void reserve(const TagHudReserve& r) {
         const std::string t = b; const float tw = text_w(t, true, 6.4f), tx = right ? 480.f - 4.f - tw : 4.f + 2.f, ty = y + fh + 9.f;
         plate(right ? tx - 4.f : tx - 3.f, ty - 7.f, right ? tx + tw + 3.f : tx + tw + 5.f, ty + 2.2f, 0.9f, right);
         shadow_text(t, true, 6.4f, tx, ty, r.countdown < 5.f ? LayerColor{255, 214, 120, 1.f} : LayerColor{235, 240, 255, 1.f});
+    }
+}
+
+void rrect(float x0, float y0, float x1, float y1, float rad, LayerColor top, LayerColor bot);   // (below)
+void rframe(float x0, float y0, float x1, float y1, float rad, float thick, LayerColor c);
+LayerColor team_colour(int team, bool right) {   // the lobby's team colours (A blue, B red, C green, D orange, E purple, F teal); no team: the side's
+    static const LayerColor k[6] = {{60, 130, 245, 1.f}, {235, 70, 80, 1.f}, {60, 190, 100, 1.f}, {240, 170, 40, 1.f}, {165, 80, 210, 1.f}, {40, 180, 190, 1.f}};
+    return team >= 0 ? k[team % 6] : right ? LayerColor{235, 80, 80, 1.f} : LayerColor{70, 140, 245, 1.f};
+}
+// The reserve row (16 Dec, user: "the reserve list needs to look high quality"; "show enemy reserve(s) on the other side"; "the tag-in wait timer next
+// to all reserves"): translucent glass in the team's colour, a label chip, the next fighter's face strip larger and framed ("NEXT"), the others after it,
+// the team's tag-in cooldown ring at the outer end. Your rows on the left, the other teams' on the right, stacked (row). PSPRECOMP_TAGTEAM_RESERVE_LOOK_OLD=1: the old strip.
+void reserve(const TagHudReserve& r, int row, double tnow) {
+    if (ENV_ONCE("PSPRECOMP_TAGTEAM_RESERVE_LOOK_OLD")) { if (row == 0) { reserve_old(r); if (r.side == 0) { /* (geometry for the menu: the old strip's faces) */ } } return; }
+    const int n = static_cast<int>(std::min(r.names.size(), static_cast<size_t>(5)));
+    if (n <= 0 && r.cd <= 0.f) return;
+    const bool right = r.side != 0; const LayerColor tc = team_colour(r.team, right);
+    const float h = 19.f, y = 21.f + row * (h + 3.f), pad = 4.f, gap = 3.f, nfw = 36.f, nfh = 15.f, fw = 28.f, fh = 12.f, em = 5.6f;   // (the portrait end of the strip: about 2.3 : 1)
+    const float chip_w = text_w(r.label, true, em) + 9.f, ring_w = r.cd > 0.f ? 15.f : 0.f;
+    float W = pad + chip_w + 5.f; for (int i = 0; i < n; i++) W += (i == 0 ? nfw : fw) + gap; W += ring_w + pad - (n ? gap : 0.f);
+    const float x0 = right ? 480.f - 5.f - W : 5.f, x1 = x0 + W;
+    rrect(x0, y, x1, y + h, 6.f, LayerColor{16, 22, 52, 0.55f}, LayerColor{6, 8, 22, 0.45f});
+    rframe(x0, y, x1, y + h, 6.f, 0.7f, LayerColor{tc.r, tc.g, tc.b, 0.5f});
+    g_layer.band(x0 + 6.f, y + 0.6f, x1 - 6.f, y + 1.2f, [&](float xx, float) { const float d = std::fabs(xx - (x0 + x1) / 2.f) / (W / 2.f); return LayerColor{255, 255, 255, 0.28f * (1.f - d * d)}; });
+    float cur = right ? x1 - pad : x0 + pad;   // from the outer edge inwards: chip, NEXT, the rest, the ring
+    auto take = [&](float w) { const float x = right ? cur - w : cur; cur = right ? cur - w - gap : cur + w + gap; return x; };
+    { const float cx = take(chip_w); rrect(cx, y + 4.5f, cx + chip_w, y + h - 4.5f, 4.f, LayerColor{tc.r, tc.g, tc.b, 0.9f}, LayerColor{tc.r * 0.7f, tc.g * 0.7f, tc.b * 0.7f, 0.9f});
+      shadow_text(r.label, true, em, cx + 4.5f, y + h / 2.f + em * 0.36f, LayerColor{255, 255, 255, 1.f}); cur += right ? -2.f : 2.f; }
+    for (int i = 0; i < n; i++) {
+        const bool next = i == 0; const float w = next ? nfw : fw, hh = next ? nfh : fh, fx = take(w), fy = y + (h - hh) / 2.f;
+        const std::string code = i < static_cast<int>(r.codes.size()) ? r.codes[static_cast<size_t>(i)] : std::string();
+        draw_face(code, fx, fy, w, hh, next ? 1.f : 0.72f, right, true);
+        rframe(fx, fy, fx + w, fy + hh, 2.f, next ? 0.8f : 0.5f, next ? LayerColor{255, 255, 255, 0.85f} : LayerColor{255, 255, 255, 0.28f});
+        if (next) shadow_text("NEXT", true, 4.6f, right ? fx + w - 2.f - text_w("NEXT", true, 4.6f) : fx + 2.f, fy + hh - 1.6f, LayerColor{255, 230, 140, 1.f});
+        if (r.side == 0 && row == 0) g_res_geo.push_back({code, fx + spread_dx(0), fy, w, hh});   // (where it is on the screen at the plain shift: the menu draws there)
+    }
+    if (r.cd > 0.f || g_cd_ready.count(0xC0000000u | static_cast<uint32_t>(r.team & 0xFF) | (right ? 0x100u : 0u))) { const float rx = take(12.f); cd_ring(0xC0000000u | static_cast<uint32_t>(r.team & 0xFF) | (right ? 0x100u : 0u), r.cd, r.cd_s, rx + 6.f, y + h / 2.f, tnow); }
+    if (r.countdown >= 0.f) {   // (the older modes: the next member's call-in wait, under the row)
+        char b[32]; std::snprintf(b, sizeof b, "NEXT IN %d", static_cast<int>(std::ceil(r.countdown))); const std::string t = b; const float tw = text_w(t, true, 6.f);
+        const float tx = right ? x1 - tw - 8.f : x0 + 2.f; rrect(tx, y + h + 2.f, tx + tw + 8.f, y + h + 11.f, 4.f, LayerColor{16, 22, 52, 0.6f}, LayerColor{6, 8, 22, 0.5f});
+        shadow_text(t, true, 6.f, tx + 4.f, y + h + 9.f, r.countdown < 5.f ? LayerColor{255, 214, 120, 1.f} : LayerColor{235, 240, 255, 1.f});
     }
 }
 
@@ -452,8 +538,265 @@ void notice(const Notice& n, float y, double t) {
     for (const auto& sg : seg) { shadow_text(sg.first, true, em, x, y + 13.f, sg.second ? LayerColor{90, 215, 255, a} : LayerColor{255, 255, 255, a}); x += text_w(sg.first, true, em); }
 }
 
-}  // namespace
+// The tag-in menu's strip (16 Dec, #232; user: "very high quality with animations and transparent", "the controller icons from the automatic controller
+// settings", "obvious if the player cannot tag in"). Translucent glass over the bottom of the picture, centred: a header (the SELECT button as the pad in use
+// shows it), then one card per bench place in pick order, each with its face button drawn in the prompt style of Controls > Button Prompts (Automatic: the
+// device player 1 used last, psp_input_prompts). Opens with a slide up and fade (cards one after another), the chosen card lifts and glows, its frame slides
+// between cards; a blocked menu turns red with "CAN'T TAG IN" and its reason, a blocked card is greyed and crossed out. After SELECT is let go a toast says
+// what became of the request (waits / tagged in / refused with a shake / you were chosen). Wall clock only: nothing in the simulation reads any of it.
+// PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD=1: the first strip (opaque boxes, button names as words, no animation).
+struct TmAnim { double open_t = -10.0, close_t = -10.0, sel_t = -10.0; TagHudMenu last; int prev_sel = -1; int res_kind = -1; std::string res_text; double res_t = -10.0; };
+TmAnim g_tm;
+float ease_out(float k) { k = std::clamp(k, 0.f, 1.f); return 1.f - (1.f - k) * (1.f - k) * (1.f - k); }
+float ease_back(float k) { k = std::clamp(k, 0.f, 1.f); const float c = 1.7f; return 1.f + (c + 1.f) * std::pow(k - 1.f, 3.f) + c * std::pow(k - 1.f, 2.f); }
+// rounded rectangle, vertical gradient top -> bottom (design units), anti-aliased corners
+void rrect(float x0, float y0, float x1, float y1, float rad, LayerColor top, LayerColor bot) {
+    g_layer.note(0x52524354u); for (float v : {x0, y0, x1, y1, rad, top.r, top.g, top.b, top.a, bot.r, bot.g, bot.b, bot.a, g_layer.opacity}) g_layer.notef(v);
+    if (!g_layer.want_raster()) return;
+    const float S = g_layer.S(), px0 = g_layer.PX(x0), py0 = g_layer.PY(y0), px1 = g_layer.PX(x1), py1 = g_layer.PY(y1), pr = std::max(0.5f, rad * S);
+    const int ix0 = std::max(0, static_cast<int>(px0) - 1), ix1 = std::min(g_layer.width() - 1, static_cast<int>(px1) + 1);
+    const int iy0 = std::max(0, static_cast<int>(py0) - 1), iy1 = std::min(g_layer.height() - 1, static_cast<int>(py1) + 1);
+    const float cx = (px0 + px1) * 0.5f, cy = (py0 + py1) * 0.5f, hw = (px1 - px0) * 0.5f - pr, hh = (py1 - py0) * 0.5f - pr;
+    for (int y = iy0; y <= iy1; y++) {
+        const float k = std::clamp((static_cast<float>(y) + 0.5f - py0) / std::max(1.f, py1 - py0), 0.f, 1.f);
+        const LayerColor c{top.r + (bot.r - top.r) * k, top.g + (bot.g - top.g) * k, top.b + (bot.b - top.b) * k, top.a + (bot.a - top.a) * k};
+        for (int x = ix0; x <= ix1; x++) {
+            const float qx = std::max(0.f, std::fabs(static_cast<float>(x) + 0.5f - cx) - hw), qy = std::max(0.f, std::fabs(static_cast<float>(y) + 0.5f - cy) - hh);
+            const float a = std::clamp(pr + 0.5f - std::hypot(qx, qy), 0.f, 1.f) * c.a;
+            if (a > 0.003f) g_layer.blend(x, y, c.r, c.g, c.b, a);
+        }
+    }
+}
+// rounded rectangle outline (thick in design units)
+void rframe(float x0, float y0, float x1, float y1, float rad, float thick, LayerColor c) {
+    g_layer.note(0x5246524Du); for (float v : {x0, y0, x1, y1, rad, thick, c.r, c.g, c.b, c.a, g_layer.opacity}) g_layer.notef(v);
+    if (!g_layer.want_raster()) return;
+    const float S = g_layer.S(), px0 = g_layer.PX(x0), py0 = g_layer.PY(y0), px1 = g_layer.PX(x1), py1 = g_layer.PY(y1), pr = std::max(0.5f, rad * S), pt = std::max(1.f, thick * S);
+    const int ix0 = std::max(0, static_cast<int>(px0 - pt) - 1), ix1 = std::min(g_layer.width() - 1, static_cast<int>(px1 + pt) + 1);
+    const int iy0 = std::max(0, static_cast<int>(py0 - pt) - 1), iy1 = std::min(g_layer.height() - 1, static_cast<int>(py1 + pt) + 1);
+    const float cx = (px0 + px1) * 0.5f, cy = (py0 + py1) * 0.5f, hw = (px1 - px0) * 0.5f - pr, hh = (py1 - py0) * 0.5f - pr;
+    for (int y = iy0; y <= iy1; y++) for (int x = ix0; x <= ix1; x++) {
+        const float qx = std::max(0.f, std::fabs(static_cast<float>(x) + 0.5f - cx) - hw), qy = std::max(0.f, std::fabs(static_cast<float>(y) + 0.5f - cy) - hh);
+        const float d = std::hypot(qx, qy) - pr;   // 0 on the edge
+        const float a = std::clamp(pt * 0.5f + 0.5f - std::fabs(d), 0.f, 1.f) * c.a;
+        if (a > 0.003f) g_layer.blend(x, y, c.r, c.g, c.b, a);
+    }
+}
+void disc(float cx, float cy, float r, LayerColor c, float ring_t = 0.f) {   // ring_t > 0: a ring of that thickness
+    g_layer.note(0x44495343u); for (float v : {cx, cy, r, c.r, c.g, c.b, c.a, ring_t, g_layer.opacity}) g_layer.notef(v);
+    if (!g_layer.want_raster()) return;
+    const float S = g_layer.S(), pcx = g_layer.PX(cx), pcy = g_layer.PY(cy), pr = r * S, pt = ring_t * S;
+    const int x0 = std::max(0, static_cast<int>(pcx - pr - 2)), x1 = std::min(g_layer.width() - 1, static_cast<int>(pcx + pr + 2));
+    const int y0 = std::max(0, static_cast<int>(pcy - pr - 2)), y1 = std::min(g_layer.height() - 1, static_cast<int>(pcy + pr + 2));
+    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+        const float d = std::hypot(static_cast<float>(x) + 0.5f - pcx, static_cast<float>(y) + 0.5f - pcy);
+        float a = std::clamp(pr + 0.5f - d, 0.f, 1.f);
+        if (pt > 0.f) a = std::min(a, std::clamp(d - (pr - pt) + 0.5f, 0.f, 1.f));
+        a *= c.a; if (a > 0.003f) g_layer.blend(x, y, c.r, c.g, c.b, a);
+    }
+}
+void disc_fill(float cx, float cy, float r, LayerColor c) { disc(cx, cy, r, c); }
+void segs(const std::vector<float>& seg, float thick, LayerColor c) {   // line segments (pairs of points, design units)
+    g_layer.note(0x53454753u); for (float v : seg) g_layer.notef(v); for (float v : {thick, c.r, c.g, c.b, c.a, g_layer.opacity}) g_layer.notef(v);
+    if (!g_layer.want_raster() || seg.size() < 4) return;
+    const float pt = std::max(1.f, thick * g_layer.S());
+    std::vector<float> p(seg.size()); float bx0 = 1e9f, by0 = 1e9f, bx1 = -1e9f, by1 = -1e9f;
+    for (size_t i = 0; i + 1 < seg.size(); i += 2) { p[i] = g_layer.PX(seg[i]); p[i + 1] = g_layer.PY(seg[i + 1]); bx0 = std::min(bx0, p[i]); bx1 = std::max(bx1, p[i]); by0 = std::min(by0, p[i + 1]); by1 = std::max(by1, p[i + 1]); }
+    const int x0 = std::max(0, static_cast<int>(bx0 - pt - 1)), x1 = std::min(g_layer.width() - 1, static_cast<int>(bx1 + pt + 1));
+    const int y0 = std::max(0, static_cast<int>(by0 - pt - 1)), y1 = std::min(g_layer.height() - 1, static_cast<int>(by1 + pt + 1));
+    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+        const float qx = static_cast<float>(x) + 0.5f, qy = static_cast<float>(y) + 0.5f; float dmin = 1e9f;
+        for (size_t i = 0; i + 3 < p.size(); i += 4) {
+            const float ax = p[i], ay = p[i + 1], vx = p[i + 2] - ax, vy = p[i + 3] - ay, l2 = vx * vx + vy * vy;
+            const float t = l2 > 0.f ? std::clamp(((qx - ax) * vx + (qy - ay) * vy) / l2, 0.f, 1.f) : 0.f;
+            dmin = std::min(dmin, std::hypot(qx - (ax + t * vx), qy - (ay + t * vy)));
+        }
+        const float a = std::clamp(pt * 0.5f + 0.5f - dmin, 0.f, 1.f) * c.a;
+        if (a > 0.003f) g_layer.blend(x, y, c.r, c.g, c.b, a);
+    }
+}
+void centred_text(const std::string& s, bool bold, float em, float cx, float base, LayerColor c) { g_layer.text(s, bold, em, cx - text_w(s, bold, em) * 0.5f, base, c); }
+// A PSP face button (0 Triangle, 1 Circle, 2 Cross, 3 Square) as the pad in use shows it, a round button of radius r at (cx, cy). dim: greyed.
+void face_glyph(int f, float cx, float cy, float r, bool dim) {
+    const PspPrompts P = psp_input_prompts();
+    g_layer.note(0x46474C59u); g_layer.note(static_cast<uint64_t>(P.style)); g_layer.note(static_cast<uint64_t>(P.cross | P.circle << 4 | P.square << 8 | P.triangle << 12));
+    const int pos = f == 0 ? P.triangle : f == 1 ? P.circle : f == 2 ? P.cross : P.square;   // PspPromptPos of the pad button that sends it
+    auto grey = [&](LayerColor c) { if (!dim) return c; const float l = 0.3f * c.r + 0.59f * c.g + 0.11f * c.b; return LayerColor{l * 0.7f, l * 0.7f, l * 0.7f, c.a}; };
+    if (P.style == PSP_PROMPT_KEYBOARD) {
+        static const int kIdx[4] = {3, 1, 0, 2};   // key_names order: cross, circle, square, triangle
+        std::string k = P.key_names[kIdx[f]]; if (k.empty()) k = "?"; if (k.size() > 5) k = k.substr(0, 5);
+        const float em = r * (k.size() > 2 ? 0.8f : 1.05f), w = std::max(2.f * r, text_w(k, true, em) + r * 0.8f);
+        rrect(cx - w / 2, cy - r, cx + w / 2, cy + r, r * 0.35f, grey(LayerColor{235, 236, 242, 0.95f}), grey(LayerColor{170, 172, 186, 0.95f}));
+        centred_text(k, true, em, cx, cy + em * 0.36f, LayerColor{35, 28, 60, 1.f});
+        return;
+    }
+    if (P.style == PSP_PROMPT_XBOX || P.style == PSP_PROMPT_NINTENDO) {
+        static const char* kX[4] = {"A", "B", "X", "Y"}, *kN[4] = {"B", "A", "Y", "X"};   // by position: south, east, west, north
+        static const LayerColor kXc[4] = {{96, 186, 64, 1.f}, {226, 72, 64, 1.f}, {64, 130, 226, 1.f}, {236, 190, 50, 1.f}};
+        const bool x = P.style == PSP_PROMPT_XBOX; const std::string L = (x ? kX : kN)[pos & 3];
+        disc(cx, cy, r, grey(x ? LayerColor{30, 32, 38, 0.95f} : LayerColor{52, 52, 58, 0.95f}));
+        disc(cx, cy, r, grey(x ? kXc[pos & 3] : LayerColor{210, 210, 220, 0.9f}), r * 0.16f);
+        centred_text(L, true, r * 1.15f, cx, cy + r * 0.42f, grey(x ? kXc[pos & 3] : LayerColor{245, 245, 250, 1.f}));
+        return;
+    }
+    // PSP / PlayStation: the shapes in their colours on a dark button
+    static const LayerColor kPs[4] = {{64, 214, 170, 1.f}, {255, 92, 104, 1.f}, {110, 160, 255, 1.f}, {240, 130, 210, 1.f}};
+    const LayerColor c = grey(kPs[f]); const float s = r * 0.5f, t = r * 0.17f;
+    disc(cx, cy, r, grey(LayerColor{28, 26, 44, 0.95f})); disc(cx, cy, r, LayerColor{c.r, c.g, c.b, 0.35f}, r * 0.1f);
+    if (f == 0) { const float h = s * 1.1f; segs({cx, cy - h, cx + h, cy + h * 0.7f, cx + h, cy + h * 0.7f, cx - h, cy + h * 0.7f, cx - h, cy + h * 0.7f, cx, cy - h}, t, c); }
+    else if (f == 1) disc(cx, cy, s * 1.05f, c, t);
+    else if (f == 2) segs({cx - s, cy - s, cx + s, cy + s, cx - s, cy + s, cx + s, cy - s}, t, c);
+    else segs({cx - s, cy - s, cx + s, cy - s, cx + s, cy - s, cx + s, cy + s, cx + s, cy + s, cx - s, cy + s, cx - s, cy + s, cx - s, cy - s}, t, c);
+}
+std::string select_word() { const PspPrompts P = psp_input_prompts(); std::string w = P.style == PSP_PROMPT_XBOX ? "VIEW" : P.style == PSP_PROMPT_NINTENDO ? "-" : P.style == PSP_PROMPT_KEYBOARD ? std::string(P.key_names[7]) : "SELECT"; return w.empty() ? std::string("SELECT") : w; }
+float select_w(float h) { return std::max(h * 1.2f, text_w(select_word(), true, h * 0.62f) + h * 0.8f); }
+// SELECT as the pad in use names it (a pill with its word); returns its width
+float select_glyph(float x, float cy, float h) {
+    const PspPrompts P = psp_input_prompts(); g_layer.note(0x53454C47u); g_layer.note(static_cast<uint64_t>(P.style));
+    std::string w = P.style == PSP_PROMPT_XBOX ? "VIEW" : P.style == PSP_PROMPT_NINTENDO ? "-" : P.style == PSP_PROMPT_KEYBOARD ? std::string(P.key_names[7]) : "SELECT";
+    if (w.empty()) w = "SELECT";
+    const float em = h * 0.62f, pw = std::max(h * 1.2f, text_w(w, true, em) + h * 0.8f);
+    if (P.style == PSP_PROMPT_KEYBOARD) rrect(x, cy - h / 2, x + pw, cy + h / 2, h * 0.2f, LayerColor{235, 236, 242, 0.95f}, LayerColor{170, 172, 186, 0.95f});
+    else rrect(x, cy - h / 2, x + pw, cy + h / 2, h / 2, LayerColor{50, 52, 74, 0.95f}, LayerColor{30, 30, 50, 0.95f});
+    centred_text(w, true, em, x + pw / 2, cy + em * 0.36f, P.style == PSP_PROMPT_KEYBOARD ? LayerColor{35, 28, 60, 1.f} : LayerColor{225, 225, 240, 1.f});
+    return pw;
+}
+bool tagmenu_active(double tnow) { return g_tagmenu.on || tnow - g_tm.close_t < 0.2 || (g_tm.res_kind >= 0 && (g_tm.res_kind == 0 || tnow - g_tm.res_t < 2.2)); }
+void tagmenu_draw_old() {
+    const TagHudMenu& m = g_tagmenu; if (!m.on) return;
+    static const char* btn[4] = {"TRIANGLE", "CIRCLE", "CROSS", "SQUARE"};
+    const float y0 = 176.f, h = 40.f, bw = 104.f, gap = 6.f; const int n = std::max(1, std::min(4, static_cast<int>(m.names.size())));
+    const float tw = n * bw + (n - 1) * gap, x0 = 240.f - tw / 2.f;
+    g_layer.band(x0 - 6.f, y0 - 16.f, x0 + tw + 6.f, y0 + h + 4.f, [&](float, float) { return LayerColor{10, 16, 40, 0.72f}; });
+    const std::string head = m.block.empty() ? std::string("TAG-IN: pick, then let go of SELECT") : "TAG-IN: " + m.block;
+    shadow_text(head, true, 8.f, 240.f - text_w(head, true, 8.f) / 2.f, y0 - 5.f, m.block.empty() ? LayerColor{255, 255, 255, 1.f} : LayerColor{255, 150, 120, 1.f});
+    if (m.names.empty()) { const std::string t = "nobody on the bench"; shadow_text(t, false, 8.f, 240.f - text_w(t, false, 8.f) / 2.f, y0 + 22.f, LayerColor{200, 200, 200, 1.f}); return; }
+    for (int k = 0; k < n; k++) {
+        const float x = x0 + k * (bw + gap); const bool lit = k == m.sel;
+        g_layer.band(x, y0, x + bw, y0 + h, [&](float, float yy) { const float q = (yy - y0) / h; return lit ? LayerColor{60.f + 40.f * (1.f - q), 120.f + 50.f * (1.f - q), 230.f, 0.95f} : LayerColor{30.f, 40.f + 10.f * (1.f - q), 80.f, 0.9f}; });
+        shadow_text(btn[k], true, 7.f, x + 4.f, y0 + 9.f, LayerColor{150, 200, 255, 1.f});
+        shadow_text(m.names[static_cast<size_t>(k)], true, 9.f, x + 4.f, y0 + 22.f, LayerColor{255, 255, 255, 1.f});
+        if (static_cast<size_t>(k) < m.notes.size()) shadow_text(m.notes[static_cast<size_t>(k)], false, 7.f, x + 4.f, y0 + 34.f, LayerColor{210, 220, 240, 1.f});
+    }
+}
+void tagmenu_toast(double tnow) {
+    if (g_tm.res_kind < 0 || g_tagmenu.on) return;
+    const float age = static_cast<float>(tnow - g_tm.res_t); const int k = g_tm.res_kind;
+    if (k != 0 && age > 2.2f) return;
+    const float in = ease_back(age / 0.22f), out = k == 0 ? 1.f : 1.f - std::clamp((age - 1.8f) / 0.4f, 0.f, 1.f);
+    const float shake = k == 2 ? 7.f * std::sin(age * 46.f) * std::exp(-age * 5.f) : 0.f;
+    const std::string head = k == 0 ? "TAG-IN WAITS" : k == 1 ? "TAG-IN" : k == 2 ? "CAN'T TAG IN" : "YOU'RE IN!";
+    const LayerColor hc = k == 0 ? LayerColor{255, 210, 110, 1.f} : k == 2 ? LayerColor{255, 120, 110, 1.f} : LayerColor{130, 230, 255, 1.f};
+    const float em = 10.f, em2 = 7.5f, w = std::max(text_w(head, true, em), text_w(g_tm.res_text, false, em2)) + 34.f, cx = 240.f + shake, cy = 196.f + (1.f - in) * 10.f;
+    const float prev = g_layer.opacity; g_layer.opacity = prev * std::clamp(in, 0.f, 1.f) * out;
+    const float pulse = k == 0 ? 0.5f + 0.5f * std::sin(age * 6.f) : 0.f;
+    rrect(cx - w / 2, cy - 15.f, cx + w / 2, cy + 15.f, 7.f, LayerColor{hc.r * 0.22f, hc.g * 0.18f, hc.b * 0.25f, 0.62f}, LayerColor{8, 10, 24, 0.55f});
+    rframe(cx - w / 2, cy - 15.f, cx + w / 2, cy + 15.f, 7.f, 0.9f, LayerColor{hc.r, hc.g, hc.b, 0.65f + 0.3f * pulse});
+    if (k == 2 && age < 0.35f) rrect(cx - w / 2, cy - 15.f, cx + w / 2, cy + 15.f, 7.f, LayerColor{255, 60, 50, 0.45f * (1.f - age / 0.35f)}, LayerColor{255, 60, 50, 0.25f * (1.f - age / 0.35f)});
+    shadow_text(head, true, em, cx - text_w(head, true, em) / 2, cy - 1.5f, hc);
+    shadow_text(g_tm.res_text, false, em2, cx - text_w(g_tm.res_text, false, em2) / 2, cy + 10.f, LayerColor{235, 235, 245, 1.f});
+    g_layer.opacity = prev;
+}
+void tagmenu_draw(double tnow) {
+    static const bool old = ENV_ONCE("PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD") != nullptr;
+    if (old) { tagmenu_draw_old(); return; }
+    tagmenu_toast(tnow);
+    const bool open = g_tagmenu.on; const float closing = open ? 0.f : static_cast<float>(tnow - g_tm.close_t) / 0.16f;
+    if (!open && closing >= 1.f) return;
+    const TagHudMenu& m = open ? g_tagmenu : g_tm.last;
+    const float oa = static_cast<float>(tnow - g_tm.open_t), vis = open ? ease_out(oa / 0.2f) : 1.f - ease_out(closing);
+    const bool blocked = !m.block.empty();
+    const int n = std::min(4, static_cast<int>(m.names.size()));
+    const float bw = 100.f, ch = 54.f, gap = 6.f, pad = 8.f, headh = 16.f;
+    const std::string hint = blocked ? "CAN'T TAG IN: " + m.block : m.sel >= 0 ? "let go to tag in" : "pick who comes in";
+    const float hint_w = blocked ? text_w(hint, true, 8.5f) + 10.f : text_w(hint, false, 7.5f);
+    const float tw = n > 0 ? n * bw + (n - 1) * gap : 170.f, pw = std::max(tw, select_w(11.f) + 5.f + text_w("TAG-IN", true, 9.f) + 12.f + hint_w + 4.f);
+    const float x0 = 240.f - tw / 2.f, px0 = 240.f - pw / 2.f, px1 = 240.f + pw / 2.f, y1 = 236.f - (1.f - vis) * 14.f, cy0 = y1 - pad - ch, y0 = cy0 - headh - 4.f;
+    const float prev = g_layer.opacity; g_layer.opacity = prev * vis;
+    const float t = static_cast<float>(tnow), pulse = 0.5f + 0.5f * std::sin(t * 5.5f);
+    // the glass: translucent, a light top edge, red when no tag is allowed
+    rrect(px0 - pad, y0 - pad + 2.f, px1 + pad, y1, 9.f, blocked ? LayerColor{70, 16, 22, 0.58f} : LayerColor{18, 26, 62, 0.52f}, blocked ? LayerColor{30, 8, 14, 0.48f} : LayerColor{6, 8, 22, 0.42f});
+    rframe(px0 - pad, y0 - pad + 2.f, px1 + pad, y1, 9.f, 0.8f, blocked ? LayerColor{255, 90, 80, 0.55f + 0.35f * pulse} : LayerColor{140, 180, 255, 0.45f});
+    g_layer.band(px0 - pad + 8.f, y0 - pad + 2.6f, px1 + pad - 8.f, y0 - pad + 3.3f, [&](float x, float) { const float d = std::fabs(x - 240.f) / (pw / 2.f + pad); return LayerColor{255, 255, 255, 0.35f * (1.f - d * d)}; });
+    // header: [SELECT] TAG-IN   ...   hint / CAN'T TAG IN: reason
+    float hx = px0; const float hy = y0 + headh / 2.f - 2.f;
+    hx += select_glyph(hx, hy, 11.f) + 5.f;
+    shadow_text("TAG-IN", true, 9.f, hx, hy + 3.4f, LayerColor{255, 255, 255, 1.f}); hx += text_w("TAG-IN", true, 9.f) + 8.f;
+    if (blocked) {
+        const std::string& r = hint; const float em = 8.5f;
+        const float rw = text_w(r, true, em), rx = px1 - rw - 4.f;
+        rrect(rx - 5.f, hy - 6.5f, rx + rw + 5.f, hy + 6.5f, 6.f, LayerColor{200, 40, 40, 0.55f + 0.25f * pulse}, LayerColor{140, 20, 24, 0.55f + 0.25f * pulse});
+        shadow_text(r, true, em, rx, hy + 3.2f, LayerColor{255, 235, 230, 1.f});
+    } else {
+        shadow_text(hint, false, 7.5f, px1 - hint_w - 2.f, hy + 3.f, LayerColor{190, 210, 240, 1.f});
+    }
+    if (n == 0) { centred_text("nobody on the bench", true, 8.5f, 240.f, cy0 + ch / 2 + 3.f, LayerColor{220, 200, 200, 1.f}); g_layer.opacity = prev; return; }
+    // the chosen card's frame slides between cards
+    float selpos = -1.f;
+    if (m.sel >= 0 && m.sel < n) { const float k = ease_out(static_cast<float>(tnow - g_tm.sel_t) / 0.14f); selpos = g_tm.prev_sel >= 0 && g_tm.prev_sel < n ? g_tm.prev_sel + (m.sel - g_tm.prev_sel) * k : static_cast<float>(m.sel); }
+    for (int k = 0; k < n; k++) {
+        const size_t ks = static_cast<size_t>(k);
+        const std::string code = ks < m.codes.size() ? m.codes[ks] : std::string();
+        // the card grows out of its face strip in the reserve list (IF KO'D) and shrinks back into it when the menu closes
+        const ResGeo* o = nullptr; for (const ResGeo& r : g_res_geo) if (!code.empty() && r.code == code) { o = &r; break; }
+        if (!o && !g_res_geo.empty()) o = &g_res_geo.front();
+        const float e = open ? ease_out((oa - 0.035f * k) / 0.3f) : 1.f - ease_out(closing);
+        const float x = x0 + k * (bw + gap), lit = selpos >= 0.f ? std::max(0.f, 1.f - std::fabs(selpos - k)) : 0.f;
+        const bool kb = blocked || (ks < m.blocked.size() && !m.blocked[ks].empty());
+        const float ty = cy0 - 3.f * lit;
+        const float ox = o ? o->x : x + bw / 2.f - 20.f, oy = o ? o->y : ty + ch / 2.f - 5.f, ow = o ? o->w : 40.f, oh = o ? o->h : 10.f;
+        const float rx0 = ox + (x - ox) * e, ry0 = oy + (ty - oy) * e, rx1 = rx0 + ow + (bw - ow) * e, ry1 = ry0 + oh + (ch - oh) * e;
+        const float cp = g_layer.opacity; g_layer.opacity = prev * std::clamp(0.4f + e, 0.f, 1.f);
+        LayerColor top = kb ? LayerColor{60, 54, 62, 0.5f} : LayerColor{40.f + 40.f * lit, 60.f + 70.f * lit, 120.f + 110.f * lit, 0.5f + 0.3f * lit};
+        LayerColor bot = kb ? LayerColor{26, 22, 28, 0.5f} : LayerColor{14.f + 20.f * lit, 20.f + 40.f * lit, 50.f + 80.f * lit, 0.48f + 0.3f * lit};
+        if (lit > 0.01f && !kb && e > 0.95f) for (int g = 3; g >= 1; g--) rframe(rx0 - g * 1.2f, ry0 - g * 1.2f, rx1 + g * 1.2f, ry1 + g * 1.2f, 7.f + g, 1.2f, LayerColor{120, 200, 255, (0.12f + 0.1f * pulse) * lit});
+        rrect(rx0, ry0, rx1, ry1, 2.f + 5.f * e, top, bot);
+        rframe(rx0, ry0, rx1, ry1, 2.f + 5.f * e, 0.8f, kb ? LayerColor{255, 90, 80, 0.5f} : LayerColor{255.f, 255.f, 255.f, 0.25f + 0.65f * lit});
+        // the face strip: from the reserve's size to its place on the card
+        const float fx0 = rx0 + (24.f * e), fy0 = ry0 + 4.f * e, fw = ow + (bw - 28.f - ow) * e, fh = oh + (14.f - oh) * e;
+        draw_face(code, fx0, fy0, fw, fh, kb ? 0.45f : 1.f, false);
+        g_layer.opacity = prev * std::clamp((e - 0.55f) / 0.45f, 0.f, 1.f);   // the card's words come in at the end of the morph
+        g_layer.band(rx0 + 6.f, ry0 + 1.2f, rx1 - 6.f, ry0 + 1.8f, [&](float, float) { return LayerColor{255, 255, 255, 0.18f + 0.2f * lit}; });
+        face_glyph(k, rx0 + 12.f, ry0 + 12.f, 8.f, kb);
+        if (kb) segs({rx0 + 5.f, ry0 + 5.f, rx0 + 19.f, ry0 + 19.f, rx0 + 5.f, ry0 + 19.f, rx0 + 19.f, ry0 + 5.f}, 1.6f, LayerColor{255, 70, 60, 0.95f});
+        const std::string& nm = m.names[ks]; float em = 9.5f; while (em > 6.5f && text_w(nm, true, em) > bw - 10.f) em -= 0.5f;
+        shadow_text(nm, true, em, rx0 + 5.f, ry0 + 30.f, kb ? LayerColor{170, 165, 170, 1.f} : LayerColor{255, 255, 255, 1.f});
+        // compact stats: the retail HP bar, then HP / BRV numbers (a fighter who never played comes in fresh: a full bar, "FRESH")
+        { const int hp = ks < m.hp.size() ? m.hp[ks] : -1, hpm = ks < m.hp_max.size() ? m.hp_max[ks] : -1, brv = ks < m.brv.size() ? m.brv[ks] : -1;
+          hp_bar(rx0 + 5.f, ry0 + 33.5f, bw - 10.f, hp < 0 ? 1.f : static_cast<float>(hp) / static_cast<float>(std::max(1, hpm)), false, kb ? 0.45f : 1.f);
+          float sx = rx1 - 4.f; const LayerColor lab{150, 170, 210, 1.f}, num = kb ? LayerColor{170, 165, 170, 1.f} : LayerColor{255, 255, 255, 1.f};
+          auto stat = [&](const std::string& l, const std::string& v) { const float vw = text_w(v, true, 6.8f), lw = text_w(l, false, 5.4f); sx -= vw; shadow_text(v, true, 6.8f, sx, ry0 + 45.f, num); sx -= lw + 1.f; shadow_text(l, false, 5.4f, sx, ry0 + 45.f, lab); sx -= 4.f; };
+          if (hp < 0) stat("", "FRESH"); else { stat("BRV", std::to_string(std::max(0, brv))); stat("HP", std::to_string(hp)); } }
+        if (ks < m.blocked.size() && !m.blocked[ks].empty()) shadow_text(m.blocked[ks], true, 6.4f, rx0 + 5.f, ry0 + 52.f, LayerColor{255, 120, 110, 1.f});
+        else {
+            const std::string who = ks < m.players.size() ? m.players[ks] : std::string();
+            const bool you = who == "YOU", cpu = who == "CPU";
+            shadow_text(who, true, 6.4f, rx0 + 5.f, ry0 + 45.f, kb ? LayerColor{160, 155, 160, 1.f} : you ? LayerColor{255, 214, 120, 1.f} : cpu ? LayerColor{190, 190, 205, 1.f} : LayerColor{130, 220, 255, 1.f});
+        }
+        g_layer.opacity = cp;
+    }
+    g_layer.opacity = prev;
+}
 
+}  // namespace
+// 16 Dec (menu redesign): the face strips for the online menus (tagteam_menu.cpp draws them on its own layer); mirrored = the strip facing the other way
+const dissidia::GimImage* dissidia_face_strip(const std::string& code, bool mirrored) {
+    const dissidia::GimImage* g = face(code); if (!g || !mirrored) return g;
+    Face& fc = g_faces[code];
+    if (fc.flipped.w == 0) { fc.flipped = fc.img; const int W = fc.img.w; for (int yy = 0; yy < fc.img.h; yy++) for (int xx = 0; xx < W; xx++) fc.flipped.rgba[static_cast<size_t>(yy) * W + xx] = fc.img.rgba[static_cast<size_t>(yy) * W + (W - 1 - xx)]; }
+    return &fc.flipped;
+}
+
+void tagteam_hud_tagmenu(const TagHudMenu& m) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
+    const double t = now_s();
+    if (m.on && !g_tagmenu.on) { g_tm.open_t = t; g_tm.prev_sel = -1; g_tm.sel_t = t; if (g_tm.res_kind != 0) g_tm.res_kind = -1; }
+    if (!m.on && g_tagmenu.on) { g_tm.close_t = t; g_tm.last = g_tagmenu; }
+    if (m.on && g_tagmenu.on && m.sel != g_tagmenu.sel) { g_tm.prev_sel = g_tagmenu.sel; g_tm.sel_t = t; }
+    g_tagmenu = m; }
+void tagteam_hud_team_cd(float l, int ls, float r, int rs) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_bigcd[0] = l; g_bigcd_s[0] = ls; g_bigcd[1] = r; g_bigcd_s[1] = rs; }
+void tagteam_hud_tagmenu_result(int kind, const std::string& text) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
+    if (kind == 0 && g_tm.res_kind == 0 && g_tm.res_text == text) return;
+    g_tm.res_kind = kind; g_tm.res_text = text; g_tm.res_t = now_s(); }
 void tagteam_hud_notice(const std::string& text, int kind, float secs) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     const double t = now_s();
     for (const Notice& n : g_notices) if (n.text == text && n.until > t) return;   // the same message is not stacked twice
@@ -695,8 +1038,14 @@ void lockind_draw(double tnow) {
 
 void tagteam_hud_draw(const std::vector<TagHudFighter>& fighters, const std::vector<TagHudReserve>& reserves) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     g_fighters = fighters; g_reserves = reserves;
+    // 16 Dec (device test: "reserve hud is flashing sometimes"; the KO-order log of the rows did not change): every change of the rows the HUD gets, from any
+    // path, and every hide that drops shown rows, with the time, so a device log shows a flip (PSPRECOMP_TAGTEAM_LOG=1)
+    static const bool lg = ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") != nullptr;
+    if (lg) { static std::string last; std::string now; for (const TagHudReserve& r : reserves) { now += r.side ? " R" : " L"; now += std::to_string(r.team) + ":"; for (const std::string& n : r.names) now += " " + n; }
+        if (now != last) { last = now; std::fprintf(stderr, "[RESHUD] %.2f s rows:%s\n", now_s(), now.empty() ? " (none)" : now.c_str()); } }
 }
-void tagteam_hud_hide() { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_hits.clear(); g_fighters.clear(); g_reserves.clear(); g_overhead.clear(); g_banner.clear(); g_spec_label.clear(); g_notices.clear(); g_lockind = TagHudLockInd(); g_lock_new.clear(); g_vig_t0 = -10.0; }
+void tagteam_hud_hide() { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
+    if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") && !g_reserves.empty()) std::fprintf(stderr, "[RESHUD] %.2f s hide (the rows dropped)\n", now_s()); g_tagmenu = TagHudMenu(); g_bigcd[0] = g_bigcd[1] = -1.f; g_cd_was.clear(); g_cd_ready.clear(); g_hits.clear(); g_fighters.clear(); g_reserves.clear(); g_overhead.clear(); g_banner.clear(); g_spec_label.clear(); g_notices.clear(); g_lockind = TagHudLockInd(); g_lock_new.clear(); g_vig_t0 = -10.0; }
 
 bool tagteam_fx_draw(dissidia::MenuLayer& layer);   // tagteam_fx.cpp
 
@@ -724,12 +1073,13 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     g_notices.erase(std::remove_if(g_notices.begin(), g_notices.end(), [&](const Notice& n) { return n.until <= tnow; }), g_notices.end());
     g_hits.erase(std::remove_if(g_hits.begin(), g_hits.end(), [&](const HitRec& r) { return tnow - r.t0 >= kFeedLife + 0.1; }), g_hits.end());
     int pm_sel = 0; const int pm = dissidia_ttnet_pause_menu(&pm_sel);
-    const bool any = pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || !g_notices.empty();
+    const bool any = pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty();
     // Widescreen: the canvas spans the whole picture and the 480 wide layout is shifted to its middle (as the runtime centred the old 480 canvas),
     // so the lock-on pulse can reach the real screen corners (PSPRECOMP_TAGTEAM_VIG_WIDE_OLD=1: the 480 canvas)
     static const bool vig_wide_old = ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_WIDE_OLD") != nullptr;
     const float canvas_w = (!vig_wide_old && ge_draw_widescreen()) ? static_cast<float>(std::max(480, ge_draw_widescreen_width())) : 480.f;
     g_layer.design_w = static_cast<int>(canvas_w); g_pic_shift = (canvas_w - 480.f) * 0.5f; g_pic_w = canvas_w;
+    if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOG")) { static float l0 = -1e9f, l1 = -1e9f; const float d0 = spread_dx(0), d1 = spread_dx(1); if (d0 != l0 || d1 != l1) { l0 = d0; l1 = d1; std::fprintf(stderr, "[TTSPREAD] side panels / reserves moved by %.1f (left) %.1f (right), canvas %.0f wide\n", d0, d1, canvas_w); } }
     L.lap("prep"); g_layer.begin(std::max(2, psp_sddialog::output_scale())); L.lap("begin");
     g_layer.set_shift(g_pic_shift);
     if (any) {
@@ -743,12 +1093,12 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             // Smaller and a little see-through (user, 22 Nov: "the side HUD is too big and distracting"): the stack is zoomed to kSideZoom about the
             // panels' outer bottom corner (above the retail big panel), so it keeps its place at the screen edge.
             constexpr float kSideZoom = 0.68f;
-            g_layer.set_zoom(kSideZoom, s == 0 ? 0.f : 480.f, 173.f); g_layer.opacity = 0.85f;
+            g_layer.set_zoom(kSideZoom, s == 0 ? 0.f : 480.f, 173.f); g_layer.opacity = 0.85f; g_layer.set_shift(g_pic_shift + spread_dx(s));
             panel(f, s == 0 ? (g ? 9.f : 4.f) : 480.f - (g ? 9.f : 4.f) - 112.f, 142.f - (g ? 34.f : 27.f) * row[s]++, tnow);
-            g_layer.set_zoom(1.f, 0.f, 0.f); g_layer.opacity = 1.f;
+            g_layer.set_zoom(1.f, 0.f, 0.f); g_layer.opacity = 1.f; g_layer.set_shift(g_pic_shift);
         }
         L.lap("panels"); g_layer.set_shift(0.f); vig_draw(tnow); g_layer.set_shift(g_pic_shift); L.lap("vig"); lockind_draw(tnow); L.lap("lockind");
-        L.lap("panels"); for (const TagHudReserve& r : g_reserves) reserve(r); L.lap("reserves");
+        L.lap("panels"); g_res_geo.clear(); { int row[2] = {0, 0}; for (const TagHudReserve& r : g_reserves) { const float op = g_layer.opacity; if (g_tagmenu.on && r.side == 0 && !ENV_ONCE("PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD")) g_layer.opacity = 0.3f; g_layer.set_shift(g_pic_shift + spread_dx(r.side)); reserve(r, row[r.side != 0]++, tnow); g_layer.set_shift(g_pic_shift); g_layer.opacity = op; } } L.lap("reserves");
         if (hpdmg_mode() > 0 && !g_hits.empty()) {   // fighters on the retail big panels (bottom corners, number beside the BRV): ours sits next to the retail pulse
             for (int s = 0; s < 2; s++) {
                 bool small = false; for (const TagHudFighter& f : g_fighters) if (f.id == g_big[s]) small = true;
@@ -757,7 +1107,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             hit_floating(tnow);
             { float top = 0.f; for (const Notice& n : g_notices) if (n.kind != 0) top += 19.f; hit_feed(tnow, top); }
         }
-        L.lap("hits"); if (!g_banner.empty()) banner(g_banner); if (!g_spec_label.empty()) banner(g_spec_label, 8.f, g_banner.empty() ? 46.f : 70.f); L.lap("banner");
+        L.lap("hits"); if (!g_hide_panels && !g_intro_running) { cd_ring(g_big[0] ? g_big[0] : 1u, g_bigcd[0], g_bigcd_s[0], 186.f, 214.f, tnow); cd_ring(g_big[1] ? g_big[1] : 2u, g_bigcd[1], g_bigcd_s[1], 294.f, 214.f, tnow); } tagmenu_draw(tnow); if (!g_banner.empty()) banner(g_banner); if (!g_spec_label.empty()) banner(g_spec_label, 8.f, g_banner.empty() ? 46.f : 70.f); L.lap("banner");
         { float yd = 70.f, yj = 0.f;   // falls under the join banner, job powers along the top edge
           for (const Notice& n : g_notices) { if (n.kind == 0) { notice(n, yd, tnow); yd += 13.f; } else { notice(n, yj, tnow); yj += 19.f; } } }
     }

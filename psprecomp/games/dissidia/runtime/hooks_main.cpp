@@ -165,6 +165,20 @@ FuncPtr dissidia_overlay_resolver(uint32_t vaddr) {
 }
 
 
+// 16 Dec (RP6: Feral Chaos' EX Burst, Regnum Dei, "cut short", no Nexus Ultimus): FUN_08A50154 (battle overlay) is
+// `lui a0; lw a0, 0x568(a0); jr ra; lw v0, 4(a0)`: it returns the burster of Feral Chaos' battlefield (the time-limit
+// object *0x08A50568, +4). overlay_battle.toml forces an entry at 0x08A50160, its delay slot, and the emitted function
+// stops before it: v0 was never loaded. The control function FUN_08B3526C compares it with the fighter when the 20 s
+// timer (+48) runs out, so Nexus Ultimus never started and the battlefield stayed for good. Same code here, battle
+// overlay only (the address belongs to another function in the menu / extra overlays). PSPRECOMP_TAGTEAM_REGNUM_OLD=1: old.
+static void dissidia_feral_field_burster(uint8_t* rdram, recomp_context* ctx) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_REGNUM_OLD") != nullptr;
+    uint32_t id; std::memcpy(&id, rdram + (OVL_BASE & 0x07FFFFFFu), 4);
+    if (old || id != 1) { if (FuncPtr f = dissidia_overlay_resolver(0x08A50154u)) f(rdram, ctx); return; }
+    ctx->r[4] = static_cast<int32_t>(psp_mem_read<uint32_t>(rdram, 0x08A50568u));
+    ctx->r[2] = static_cast<int32_t>(psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[4]) + 4u));
+}
+
 // Story-intro movie wait (data/movie/LOP.pmf).  The talk-event script VM
 // (FUN_088E150C) blocks a command until FUN_088EA530(movie_obj) reports that
 // the movie clock (movie_obj+0x48, seconds as float, driven by the SQEXTEC
@@ -419,6 +433,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     ovl_menu_init_dispatch_table();
     ovl_extra_init_dispatch_table();
     psp_dispatch_set_overlay_resolver(dissidia_overlay_resolver);
+    psp_dispatch_register(0x08A50154u, dissidia_feral_field_burster);   // Regnum Dei's burster query (above)
     dissidia_roster_grid_install();   // wraps overlay functions: needs the overlay dispatch tables
     dissidia_direct_battle_install(rdram);  // direct_battle.cpp
     dissidia_tagteam_install(rdram);  // tagteam.cpp (2 v 2 battles, experimental)

@@ -75,4 +75,43 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
     under row 3). Tag-ins are back to the first free row from m. Planning them needs the host to compact the column before Enter (next step).
   - `mp_menus.py --tag-copies 0,2` picks tag-ins on some copies only (makes the gap case).
   - ffarow4: concurrent_picks, stage_row, group_picks, dup_pick, ttdrv_roster, own_tagin, onlook all PASS; concurrent_picks with FFAROW_OLD FAILs (rows 0 / 0).
-- Next: host-side gap compaction before Enter Battle (rewrite rows + broadcast 0x17 via FUN_08A71F78), then planned tag-ins, then the Design above.
+- Host-side gap compaction dropped (user, 14 Dec: our own picks, no retail grouping). The FFAROW stopgap goes to main on its own (branch ffa-pick-rows).
+- 14 Dec, the Design above, as FFAROSTER (opt-out `PSPRECOMP_TAGTEAM_FFAROSTER_OLD=1`; FFAROW_OLD / FFAGRP_OLD turn it off too):
+  - Q1 answered (decompiled FUN_08AA06A4, the Player Select result handler, 08aa0000.c): result 2 = YES: char = FUN_08A81188(panel), row = screen object
+    +0x154 -> +0x81B8; it writes `GB_REGS[row] = char` locally and calls FUN_08AB4A70(obj, row, char, 0) (client: reserve type 5 + claim type 6),
+    FUN_08AB4B4C, FUN_08AB5170 (type 8), FUN_08AB51F4. Result 3 = taken back: FUN_08AB4A70(obj, row, -1). Every sender returns at once when
+    FUN_08AB6DAC() == 1 (the host / offline), so FUN_08AB4A70's arguments are the pick on every machine, host included.
+  - Q2: no reservation is needed to open Player Select (`add_cpu_direct` opens it on any row); FFAROSTER opens it on a row nobody holds (row 4 while the
+    layout is shorter).
+  - Code: tagteam.cpp `ffaroster_on`, NetPlayer `rid / pick_main / pick_tag`, beacon v10 bytes 18-20 = {0x80 | room id, main, tag} (FFA only; a human has at
+    most 2 own rows there, so CPU-settings slots 1-2 are free), `ffa_inject_layout()` (every setup frame, before `gb_read_regs`: per party, mains in retail's
+    member-list order, then tag-ins; owner = room id, job from the beacon, rows past it emptied, GB_REGS mirrored; `[FFAROSTER] party P ...` on change),
+    `dissidia_tagteam_ffa_pick`. tagteam_menu.cpp: pick on a free row, hooks 0x08AB4A70 (records the pick, no send), 0x08AB5008 / 0x08AB5170 (no send) while the
+    FFA screen is up; `ffao_set_job` updates the beacon's job.
+  - `mp_ffa_concurrent_picks` now asserts: one MAIN and one TAG-IN ask per copy, the same final `[FFAROSTER]` columns on every copy, mates' four rows mains first.
+  - roster1: every copy hung at the room screen: `parse_player` called `ffaroster_on()`, whose lobby lookup parses the beacons (endless recursion). Bytes 18-20 are
+    now parsed on the marker alone (only FFA writes it).
+  - roster2: layout right on all 3 copies (same columns, mains first, NETSYNC 0), group_picks PASS, but C's first MAIN Player Select was closed: the host relays
+    each member's row posts inside type 0x16 (ids 0x61 / 0x62 / 0x160 from FUN_08AB4B4C / 51F4 / 508C), and everybody picks on row 4, so A's "row 4 = char 30"
+    closed C's open dialog on row 4. Those three are muted too while the FFA screen is up.
+  - roster3: 6 of 7 PASS (stage_row, group_picks, dup_pick, ttdrv_roster, own_tagin, onlook); concurrent_picks: C's first MAIN Player Select still closed, in
+    the very frame the layout first wrote A's main into party 0 row 0 on C: retail closes an open Player Select when its party column changes. The layout now
+    waits while this machine's own Player Select is open (`dissidia_tagteam_ffao_picking`, capped at 60 s) and lands right after.
+  - roster4: same 6 PASS but about twice as slow, concurrent_picks FAIL (A asked twice for both): `g_ffao_picking` stays set seconds after YES, so the layout
+    (and the "own row" line the harness waits for) came late and the harness picked again. The wait now ends at the pick's result (`g_ffao_dlg`, cleared in
+    the 0x08AB4A70 hook).
+  - roster5: timing back to normal, 6 PASS; concurrent_picks still FAIL: C's dialog on the shared free row 4 was closed while its own table was frozen, after
+    retail's relayed posts (ids 0x7C = FUN_08AB4CD0 round settings for rows 0-4, 0xE0 = FUN_08AB6AD0); not muted (they carry the rules). Each party member now
+    opens Player Select on his own free row from the bottom (4 - k, k = his index in retail's member list), as the old planned rows kept them apart.
+  - roster6: concurrent_picks x2 PASS.
+  - roster7: all 7 PASS (concurrent_picks, stage_row, group_picks, dup_pick, ttdrv_roster, own_tagin, onlook); with FFAROSTER_OLD concurrent_picks FAILs (C's
+    tag-in asked twice). #231 done on the pick side. Next: #232 (no retail Group Battle session at all).
+- 15 Dec, goal set with the user for #232 (replaces the narrower "own party membership" plan; remaining #231 baseline + Android build skipped for now):
+  - Not limited by retail Group Battle at all: our own teams (free N teams of M, host-set; FFA = teams of 1) that never share a retail side, and 10+ players.
+  - Battle: in-battle ally / enemy (lock-on, damage, assist, HUD marks, results) from OUR team table, not retail's two sides. Win = last team standing.
+  - 10+ players by rotation: a host setting for fighters on stage (cap 6 for now, memory), the rest wait; rotate in on KO and by tag-in; host switch
+    "no tag-in without a KO"; tag-in balance rules to be proposed as options in the design doc.
+  - Room: keep retail's ad-hoc room only if it allows 10+ members, else our own. Modes: FFA + team modes. Plain retail 1v1 Group Battle stays compatible.
+  - Picks: decompile retail's Player Select and call it properly (no spare-row / muted-sender tricks).
+  - Order: design doc first (repo docs/own-session.md + a live Claude Doc), FFA first, then N-of-M teams, then rotation / 10+.
+- 15 Dec: #232 design written: docs/own-session.md (+ Claude Doc https://claude.ai/artifact/XvttYMB9SEK2VZmDy4pZwR). Next: its spikes 0.1-0.3.

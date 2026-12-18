@@ -44,6 +44,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <set>
 #include <mutex>
 #include <random>
 #include <string>
@@ -74,7 +75,8 @@ constexpr int M_HELLO = 1, M_REQUEST = 2, M_LEAVE = 3, M_DENY = 4, M_CANCEL = 5,
               M_ESTABLISHED = 7, M_TIMEOUT = 8, M_BYE = 10, M_DATA = 11, M_DATA_ACK = 12, M_DATA_TIMEOUT = 13;
 // ---- matching wire ops ----
 constexpr uint8_t MO_HELLO = 1, MO_JOIN = 2, MO_ACCEPT = 3, MO_CANCEL = 4, MO_ESTAB = 5, MO_BYE = 6,
-                  MO_DATA = 7, MO_DATA_ACK = 8, MO_PING = 9;
+                  MO_DATA = 7, MO_DATA_ACK = 8, MO_PING = 9,
+                  MO_OVERFLOW = 10;   // ours (16 Dec): the room is full, the request is kept as an overflow member (a game module's own room)
 
 // ---- wire packet types ----
 constexpr uint8_t T_BEACON = 1, T_PDP = 2, T_MATCH = 3, T_PTP = 4, T_RELAY = 5, T_FRAG = 6, T_PUNCH = 7;   // 7: direct path (never through the relay)
@@ -141,7 +143,7 @@ struct Ev {  // queued guest callback
 };
 
 struct MPeer {
-    enum S { HELLO, REQ_BY, REQ_OF, ACCEPTED, ESTAB } s = HELLO;
+    enum S { HELLO, REQ_BY, REQ_OF, ACCEPTED, ESTAB, OVERFLOW } s = HELLO;   // OVERFLOW: host side, a join past maxpeers the game module took (the game never hears of it)
     std::vector<uint8_t> opt;
     int64_t last_seen = 0, last_event = 0, first_seen = 0;   // first_seen: the room list's order (psp_adhoc_matching_rooms)
     bool parent = false;
@@ -163,6 +165,7 @@ struct Match {
     uint32_t cb = 0;
     bool started = false;
     std::vector<uint8_t> hello_opt;
+    std::vector<uint8_t> last_acc, last_data;   // 16 Dec (overflow members): the game's latest accept payload / data message, replayed to overflow members when the room starts
     std::map<Mac, MPeer> peers;
     int64_t next_hello = 0, next_ping = 0;
     uint32_t data_id = 1;
@@ -192,6 +195,12 @@ struct Ptp {
     std::deque<int> accept_q;  // listener only
     int parent = 0;
     uint32_t cid = 0;  // connection id: carried in SYN, echoed in SYNACK
+    bool abandoned = false;   // a non-blocking connect told the game "would block": the game opens a new socket to the same place (h_PtpOpen adopts this one)
+    // 16 Dec (overflow members, a game module's own room): a shadow connection is an overflow member's link to one of our listeners. The game
+    // never accepts it; it gets a copy of the stream our game sends to the listener's first member (the mirror source, whose bytes are kept
+    // in hist so a late shadow gets them all), and what it sends is acknowledged and dropped.
+    bool shadow = false;
+    std::vector<uint8_t> hist;
 };
 
 std::mutex g_mu;
@@ -432,6 +441,17 @@ int established_count(Match& m) {
 // ---- side channel (psp_adhoc_side_*): PDP to the reserved port, handed to the game module, never to the game ----
 void (*g_side_handler)(const uint8_t mac[6], const uint8_t* data, size_t len) = nullptr;
 bool (*g_match_filter)(const uint8_t mac[6]) = nullptr;
+// 16 Dec (a game module's own room past the game's maxpeers): allow(mac) on the host when a join comes to a full room (true = keep it as an
+// overflow member, answered MO_OVERFLOW, no event to the game); joined(host) on the joining side when its host answers so (its game keeps
+// waiting for an answer). Both run under g_mu: they must not call back into this layer.
+bool (*g_overflow_allow)(const uint8_t mac[6]) = nullptr;
+void (*g_overflow_joined)(const uint8_t host[6]) = nullptr;
+Mac g_overflow_host{}; bool g_overflow_is = false;
+Mac g_overflow_mirror{}; bool g_overflow_has_mirror = false;   // joiner: the member whose stream the host mirrors to us (its MO_OVERFLOW payload at the start)
+void (*g_overflow_rewrite)(uint8_t* room, size_t len, const uint8_t own[6], const uint8_t as[6]) = nullptr;   // joiner: the game module adjusts the room data (it takes that member's place)
+Mac g_mirror_mac{}; bool g_mirror_set = false;                  // host: the member whose links the shadows mirror
+std::set<Mac> g_overflow_macs;          // host: overflow members promoted at the start (their links become shadow connections)
+std::map<int, int> g_mirror_src;        // host: listener id -> its first member's connection (the stream the shadows get)
 
 void handle_match(const Mac& src, const uint8_t* body, size_t len) {
     if (len < 6 + 2 + 1 + 4) return;
@@ -466,6 +486,16 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
         }
         case MO_JOIN: {
             if (client) break;
+            int held = 0; for (auto& [k2, p2] : m.peers) if (k2 != src && (p2.s == MPeer::REQ_BY || p2.s == MPeer::ACCEPTED || p2.s == MPeer::ESTAB)) held++;
+            if (held >= m.maxpeers - 1 && g_overflow_allow) {   // (the game takes its requests in when the battle starts: pending ones fill the room too)
+                MPeer& p = m.peers[src];
+                if (p.s == MPeer::OVERFLOW || (p.s == MPeer::HELLO && g_overflow_allow(src.data()))) {
+                    if (p.s != MPeer::OVERFLOW) MLOG(m, "request from %s: room full (%d established), kept as an overflow member", mac_str(src).c_str(), held);
+                    p.s = MPeer::OVERFLOW; p.opt = payload; p.last_seen = t; p.state_at = t;
+                    match_send(m, src, MO_OVERFLOW, {}); break;
+                }
+                if (p.s == MPeer::HELLO && p.last_seen == 0) m.peers.erase(src);
+            }
             if (established_count(m) >= m.maxpeers - 1) { MLOG(m, "request from %s refused: room full (%d established)", mac_str(src).c_str(), established_count(m)); match_send(m, src, MO_CANCEL, {}); break; }
             MPeer& p = m.peers[src];
             if (p.s == MPeer::REQ_BY || p.s == MPeer::ESTAB) { p.last_seen = t; break; }
@@ -482,6 +512,10 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
                 it->second.last_seen = t; match_send(m, src, MO_ESTAB, {}); break;
             }
             if (it == m.peers.end() || it->second.s != MPeer::REQ_OF) break;
+            if (g_overflow_is && src == g_overflow_host && g_overflow_has_mirror && g_overflow_rewrite && !payload.empty()) {
+                g_overflow_rewrite(payload.data(), payload.size(), g_mac.data(), g_overflow_mirror.data());
+                MLOG(m, "overflow member: the room data adjusted by the game module (we take %s's place)", mac_str(g_overflow_mirror).c_str());
+            }
             it->second.s = MPeer::ESTAB; it->second.parent = !p2p || true; it->second.last_seen = t;
             MLOG(m, "accepted by %s (%zu bytes of room data): established", mac_str(src).c_str(), payload.size());
             queue_match(m, M_ACCEPT, src, payload);
@@ -538,6 +572,13 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
                 m.outq.erase(o);
             } else MLOG(m, "data %u acknowledged by %s", extra, mac_str(src).c_str());
             queue_match(m, M_DATA_ACK, src, {});
+            break;
+        }
+        case MO_OVERFLOW: {   // our request reached a full room whose host keeps us as an overflow member
+            if (it == m.peers.end() || it->second.s != MPeer::REQ_OF) break;
+            it->second.heard = true; it->second.last_seen = t;
+            if (payload.size() >= 6) { std::memcpy(g_overflow_mirror.data(), payload.data(), 6); g_overflow_has_mirror = true; MLOG(m, "the host mirrors %s's stream to us", mac_str(g_overflow_mirror).c_str()); }
+            if (!g_overflow_is || g_overflow_host != src) { MLOG(m, "%s keeps us as an overflow member (its room is full)", mac_str(src).c_str()); g_overflow_is = true; g_overflow_host = src; if (g_overflow_joined) g_overflow_joined(src.data()); }
             break;
         }
         case MO_PING: {   // extra 1: the sender holds us as a pending request, 0: as established
@@ -658,6 +699,18 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
             }
         for (auto& [id, l] : g_ptp) {
             if (l.s != Ptp::LISTEN || l.sport != dport) continue;
+            if (g_overflow_macs.count(src)) {   // an overflow member: a shadow link the game never sees
+                Ptp c;
+                c.id = g_next_ptp++; c.s = Ptp::ESTAB; c.smac = g_mac; c.dmac = src; c.sport = dport; c.dport = sport;
+                c.bufsize = l.bufsize; c.rexmt_us = l.rexmt_us; c.rexmt_cnt = l.rexmt_cnt; c.parent = l.id; c.cid = cid; c.last_progress = t; c.shadow = true;
+                auto ms = g_mirror_src.find(l.id); auto src_it = ms == g_mirror_src.end() ? g_ptp.end() : g_ptp.find(ms->second);
+                if (src_it != g_ptp.end()) c.sendq.insert(c.sendq.end(), src_it->second.hist.begin(), src_it->second.hist.end());
+                const int child = c.id; const size_t replay = c.sendq.size();
+                ptp_send_pkt(c, P_SYNACK, 0, 0);
+                g_ptp[child] = std::move(c);
+                ALOG("ptp %d: overflow member %s:%u -> shadow %d (mirrors the first member's stream, %zu bytes so far)", l.id, mac_str(src).c_str(), sport, child, replay);
+                return;
+            }
             Ptp c;
             c.id = g_next_ptp++;
             c.s = Ptp::ESTAB; c.smac = g_mac; c.dmac = src; c.sport = dport; c.dport = sport;
@@ -667,6 +720,7 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
             ptp_send_pkt(c, P_SYNACK, 0, 0);
             g_ptp[child] = std::move(c);
             g_ptp[lid].accept_q.push_back(child);
+            if (!g_overflow_macs.empty() && g_mirror_set && src == g_mirror_mac) g_mirror_src[lid] = child;   // (only while there are overflow members: the mirrored member's link)
             ALOG("ptp %d: incoming connection from %s:%u -> child %d", lid, mac_str(src).c_str(), sport, child);
             return;
         }
@@ -714,6 +768,7 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
             }
             p->ooo.erase(it);
         }
+        if (p->shadow) p->rxq.clear();   // an overflow member's bytes: acknowledged, never read
         ptp_send_pkt(*p, P_ACK, 0, p->rcv_next);
         break;
     }
@@ -1829,6 +1884,8 @@ void h_MCreate(uint8_t* rdram, recomp_context* ctx) {
     m.mode = (int)ARG(0); m.maxpeers = (int)ARG(1); m.port = (int)ARG(2); m.rxbuf = (int)ARG(3);
     m.hello_us = ARG(4); m.ping_us = ARG(5); m.init_count = (int)ARG(6); m.msg_us = ARG(7);
     m.cb = r32(rdram, static_cast<uint32_t>(ctx->r[29]));  // 9th argument is on the stack
+    if (const char* e = std::getenv("PSPRECOMP_ADHOC_MAXPEERS_TEST"); e && std::atoi(e) >= 2 && std::atoi(e) < m.maxpeers) {   // test aid: a smaller room (overflow tests with few copies)
+        ANOTE("matching: maxpeers %d -> %d (PSPRECOMP_ADHOC_MAXPEERS_TEST)", m.maxpeers, std::atoi(e)); m.maxpeers = std::atoi(e); }
     ANOTE("matching %d created: mode=%d max=%d port=%d hello=%uus ping=%uus cb=0x%08X", m.id, m.mode, m.maxpeers,
           m.port, m.hello_us, m.ping_us, m.cb);
     int id = m.id;
@@ -1852,10 +1909,30 @@ void h_MStop(uint8_t*, recomp_context* ctx) {
     Match* m = find_match((int)ARG(0));
     if (!m) { ret(ctx, E_INVALID_ARG); return; }
     MLOG(*m, "stopped (%zu peer(s), %zu unacknowledged data)", m->peers.size(), m->outq.size());
+    // 16 Dec (a game module's own room): when the room's host starts (stops its matching after its members got their last data message),
+    // the overflow members get what a member got: an accept with the room data, that last message, a bye. Their games then follow the
+    // room into the next group like any member; their links there are shadows (no game sees them, they get the mirrored member's stream) and
+    // their game module takes that member's card (runs or3-or9, 16 Dec). On whenever the game module set the overflow hooks;
+    // PSPRECOMP_ADHOC_OVERFLOW_PROMOTE=0: they are cancelled at the start.
+    static const bool promote = !(std::getenv("PSPRECOMP_ADHOC_OVERFLOW_PROMOTE") && std::atoi(std::getenv("PSPRECOMP_ADHOC_OVERFLOW_PROMOTE")) == 0);
+    if (promote && m->mode == 1 && !m->last_data.empty()) {
+        g_mirror_set = false;
+        for (auto& [mac, p] : m->peers) if (p.s == MPeer::ESTAB) { g_mirror_mac = mac; g_mirror_set = true; break; }
+    }
+    if (promote && m->mode == 1 && !m->last_data.empty() && g_mirror_set)
+        for (auto& [mac, p] : m->peers) if (p.s == MPeer::OVERFLOW) {
+            const std::vector<uint8_t>& acc = m->last_acc.empty() ? m->hello_opt : m->last_acc;
+            MLOG(*m, "overflow member %s: accept (%zu bytes), the last data message (%zu bytes), bye", mac_str(mac).c_str(), acc.size(), m->last_data.size());
+            g_overflow_macs.insert(mac); g_mirror_src.clear();
+            const std::vector<uint8_t> mm(g_mirror_mac.begin(), g_mirror_mac.end());
+            for (int rep = 0; rep < (match_rel() ? 2 : 1); rep++) {
+                match_send(*m, mac, MO_OVERFLOW, mm); match_send(*m, mac, MO_ACCEPT, acc); match_send(*m, mac, MO_DATA, m->last_data, m->data_id + 0x40000000u); match_send(*m, mac, MO_BYE, {}); }
+            p.s = MPeer::HELLO;   // (done: no cancel below)
+        }
     for (auto& [mac, p] : m->peers)
         for (int rep = 0; rep < (match_rel() ? 2 : 1); rep++) {   // sent twice: a lost bye / cancel left the other side waiting for its time-out
             if (p.s == MPeer::ESTAB) match_send(*m, mac, MO_BYE, {});
-            else if (p.s == MPeer::REQ_BY || p.s == MPeer::REQ_OF || p.s == MPeer::ACCEPTED) match_send(*m, mac, MO_CANCEL, {});
+            else if (p.s == MPeer::REQ_BY || p.s == MPeer::REQ_OF || p.s == MPeer::ACCEPTED || p.s == MPeer::OVERFLOW) match_send(*m, mac, MO_CANCEL, {});
         }
     m->peers.clear(); m->outq.clear(); m->started = false;
     ret(ctx, 0);
@@ -1868,7 +1945,7 @@ void h_MDelete(uint8_t*, recomp_context* ctx) {
         for (auto& [mac, p] : m->peers)
             for (int rep = 0; rep < (match_rel() ? 2 : 1); rep++) {
                 if (p.s == MPeer::ESTAB) match_send(*m, mac, MO_BYE, {});
-                else if (match_rel() && (p.s == MPeer::REQ_BY || p.s == MPeer::REQ_OF || p.s == MPeer::ACCEPTED)) match_send(*m, mac, MO_CANCEL, {});
+                else if (match_rel() && (p.s == MPeer::REQ_BY || p.s == MPeer::REQ_OF || p.s == MPeer::ACCEPTED || p.s == MPeer::OVERFLOW)) match_send(*m, mac, MO_CANCEL, {});
             }
         g_match.erase((int)ARG(0));
     } else ANOTE("matching %d delete: no such matching", (int)ARG(0));
@@ -1889,7 +1966,7 @@ void h_MSelect(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*, optlen, opt
     auto it = m->peers.find(mac);
     int64_t t = now_us();
     if (it != m->peers.end() && it->second.s == MPeer::REQ_BY) {
-        it->second.s = MPeer::ACCEPTED; it->second.last_seen = t; it->second.acc = o; it->second.state_at = it->second.tx_at = t;
+        it->second.s = MPeer::ACCEPTED; it->second.last_seen = t; it->second.acc = o; m->last_acc = o; it->second.state_at = it->second.tx_at = t;
         MLOG(*m, "accept sent to %s (%zu bytes of room data)", mac_str(mac).c_str(), o.size());
         match_send(*m, mac, MO_ACCEPT, o);
     } else if (m->mode != 1) {
@@ -1928,6 +2005,7 @@ void h_MSendData(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*, datalen, 
     const uint32_t did = m->data_id++;
     MLOG(*m, "data %u sent to %s: %s", did, mac_str(mac).c_str(), data_tag(d).c_str());
     match_send(*m, mac, MO_DATA, d, did);
+    m->last_data = d;
     if (match_rel()) { const int64_t t = now_us(); m->outq.push_back({mac, did, d, t, t + MATCH_REXMT_US, 0}); }
     ret(ctx, 0);
 }
@@ -2064,6 +2142,22 @@ void h_PtpOpen(uint8_t* rdram, recomp_context* ctx) {  // (smac*, sport, dmac*, 
     p.rexmt_cnt = (int)ARG(6);
     p.last_syn = now_us();
     p.cid = (uint32_t)(now_us() ^ ((uint64_t)p.id << 20) ^ 0x5bd1e995u);
+    // 16 Dec (11 copies, 4 over ssh, through a relay: the room host stuck on "Preparing for online battle..."): a connect that was still in its handshake
+    // after h_PtpConnect's wait told the game "would block"; the game took that as a failure and opened a NEW socket to the same port without closing the
+    // old one. Both handshakes then completed, and the host's game accepted two links from that member on one port and never went on. The new socket now
+    // takes over the abandoned one (its connection id, and its state when the handshake already finished), so the peer sees one connection.
+    // PSPRECOMP_ADHOC_PTP_ADOPT_OLD=1: a fresh connection (old).
+    static const bool adopt_old = std::getenv("PSPRECOMP_ADHOC_PTP_ADOPT_OLD") != nullptr;
+    if (!adopt_old) for (auto it = g_ptp.begin(); it != g_ptp.end(); ++it) {
+        Ptp& q = it->second;
+        if (!q.abandoned || q.parent || q.smac != p.smac || q.sport != p.sport || q.dmac != p.dmac || q.dport != p.dport) continue;
+        if (!(q.s == Ptp::SYN_SENT || (q.s == Ptp::ESTAB && q.snd_next == 0 && q.rcv_next == 0 && q.sendq.empty()))) continue;
+        const int old_id = q.id; Ptp a = std::move(q); g_ptp.erase(it);
+        a.id = p.id; a.abandoned = false; a.bufsize = p.bufsize; a.rexmt_us = p.rexmt_us; a.rexmt_cnt = p.rexmt_cnt;
+        if (a.s == Ptp::SYN_SENT) { a.last_syn = now_us(); ptp_send_pkt(a, P_SYN, a.cid, 0); }
+        ALOG("ptp %d takes over ptp %d (%s:%u, %s): the game reopened after a would-block connect", a.id, old_id, mac_str(a.dmac).c_str(), a.dport, a.s == Ptp::ESTAB ? "already connected" : "handshake goes on");
+        const int id = a.id; g_ptp[id] = std::move(a); ret(ctx, id); return;
+    }
     ptp_send_pkt(p, P_SYN, p.cid, 0);
     int id = p.id;
     g_ptp[id] = std::move(p);
@@ -2082,8 +2176,11 @@ void h_PtpConnect(uint8_t*, recomp_context* ctx) {  // (id, timeout, nonblock)
     wait_for(nb ? std::min<uint32_t>(timeout ? timeout : 1500000u, 1500000u) : timeout, [&] { return st() != Ptp::SYN_SENT; });
     std::lock_guard<std::mutex> lk(g_mu);
     Ptp::S s = st();
+    // (test aid PSPRECOMP_ADHOC_PTPCONNECT_WOULDBLOCK_TEST=1: the first non-blocking connect to each peer port says "would block" whatever its state, as over a slow link)
+    static const bool wb_test = std::getenv("PSPRECOMP_ADHOC_PTPCONNECT_WOULDBLOCK_TEST") != nullptr; static std::set<std::pair<Mac, uint16_t>> wb_done;
+    if (wb_test && nb && (s == Ptp::ESTAB || s == Ptp::SYN_SENT)) { auto it = g_ptp.find(id); if (it != g_ptp.end() && wb_done.insert({it->second.dmac, it->second.dport}).second) { it->second.abandoned = true; ret(ctx, E_WOULD_BLOCK); return; } }
     if (s == Ptp::ESTAB) ret(ctx, 0);
-    else if (s == Ptp::SYN_SENT) ret(ctx, nb ? E_WOULD_BLOCK : E_TIMEOUT);
+    else if (s == Ptp::SYN_SENT) { if (nb) { auto it = g_ptp.find(id); if (it != g_ptp.end()) it->second.abandoned = true; } ret(ctx, nb ? E_WOULD_BLOCK : E_TIMEOUT); }
     else ret(ctx, E_REFUSED);
 }
 void h_PtpAccept(uint8_t* rdram, recomp_context* ctx) {  // (id, mac*, port*, timeout, nonblock)
@@ -2135,6 +2232,13 @@ void h_PtpSend(uint8_t* rdram, recomp_context* ctx) {  // (id, data, size*, time
     if (it == g_ptp.end() || it->second.s != Ptp::ESTAB) { ret(ctx, E_NOT_CONNECTED); return; }
     uint32_t n = (uint32_t)std::min<size_t>(len, space());
     it->second.sendq.insert(it->second.sendq.end(), gp(rdram, data), gp(rdram, data) + n);
+    if (n && it->second.parent) {   // the mirror source: keep the bytes, copy them to the listener's shadow links
+        auto ms = g_mirror_src.find(it->second.parent);
+        if (ms != g_mirror_src.end() && ms->second == id) {
+            Ptp& srcp = it->second; srcp.hist.insert(srcp.hist.end(), gp(rdram, data), gp(rdram, data) + n);
+            for (auto& [sid, sp] : g_ptp) if (sp.shadow && sp.parent == srcp.parent && sp.s == Ptp::ESTAB) sp.sendq.insert(sp.sendq.end(), gp(rdram, data), gp(rdram, data) + n);
+        }
+    }
     psp_netplay_trace_ptp("send", id, gp(rdram, data), n);
     if (n) g_ptp_data_us = now_us();
     w32(rdram, sizep, n);
@@ -2312,6 +2416,27 @@ void psp_adhoc_side_set_handler(void (*handler)(const uint8_t mac[6], const uint
 void psp_adhoc_set_modinfo(size_t (*local)(uint8_t* buf, size_t max), void (*on_peer)(const uint8_t mac[6], const uint8_t* data, size_t len), void (*tick)(void)) {
     psp_adhoc_pro::set_modinfo(local, on_peer, tick);
 }
+void psp_adhoc_set_overflow_hooks(bool (*allow)(const uint8_t mac[6]), void (*joined)(const uint8_t host[6])) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_overflow_allow = allow; g_overflow_joined = joined;
+}
+void psp_adhoc_set_overflow_room_rewrite(void (*rewrite)(uint8_t* room, size_t len, const uint8_t own[6], const uint8_t as[6])) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_overflow_rewrite = rewrite;
+}
+int psp_adhoc_overflow_members(uint8_t (*macs)[6], int max) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    int k = 0;
+    for (auto& [id, m] : g_match) for (auto& [mac, p] : m.peers) if (p.s == MPeer::OVERFLOW) { if (k < max && macs) std::memcpy(macs[k], mac.data(), 6); k++; }
+    return k;
+}
+bool psp_adhoc_overflow_host(uint8_t host[6]) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    bool live = false;   // still pending with that host (a cancel / start / leave ends it)
+    if (g_overflow_is) for (auto& [id, m] : g_match) { auto it = m.peers.find(g_overflow_host); if (it != m.peers.end() && it->second.s == MPeer::REQ_OF) live = true; }
+    if (live && host) std::memcpy(host, g_overflow_host.data(), 6);
+    return live;
+}
 void psp_adhoc_set_match_filter(bool (*allow)(const uint8_t mac[6])) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_match_filter = allow;
@@ -2386,6 +2511,16 @@ int psp_adhoc_group_fps_cap() {
 bool psp_adhoc_matching_hosting() {
     std::lock_guard<std::mutex> lk(g_mu);
     for (auto& [id, m] : g_match) if (m.started && m.mode == 1) return true;
+    return false;
+}
+int psp_adhoc_matching_room_count() {   // host: the players in its room (itself, accepted members, overflow members); 0 when not hosting
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto& [id, m] : g_match) if (m.started && m.mode == 1) { int n = 1; for (auto& [mac, p] : m.peers) if (p.s == MPeer::REQ_BY || p.s == MPeer::ACCEPTED || p.s == MPeer::ESTAB || p.s == MPeer::OVERFLOW) n++; return n; }   // (REQ_BY: a game accepts its room's joins only at the start)
+    return 0;
+}
+bool psp_adhoc_matching_joined() {   // a client-mode matching is in a room: its host accepted it (ESTAB) or holds its join (REQ_OF, an overflow member too)
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto& [id, m] : g_match) if (m.started && m.mode == 2) for (auto& [mac, p] : m.peers) if (p.s == MPeer::ESTAB || p.s == MPeer::REQ_OF) return true;   // (REQ_OF: our join waits for the host's start: retail's "Please wait while the members are finalized"; an overflow member waits the same way)
     return false;
 }
 int psp_adhoc_matching_serial() {   // matchings created so far (a new room changes it; a rematch in the same room does not)

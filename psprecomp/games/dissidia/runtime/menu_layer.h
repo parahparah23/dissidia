@@ -6,9 +6,11 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "psp_ge_draw.h"
 
@@ -34,6 +36,16 @@ public:
     void pin_here(uint64_t key);
     const char* name = "layer";   // log label (the layer); tag() names the screen drawn this frame
     void tag(const char* t) { tag_ = t; }
+    // 16 Dec (RP6 / Pixel: "menus still 10fps"): an animated part (the hand's bob, a row's light sweep, a breathing glow) drawn in the middle of a frame
+    // made everything after it change, so the incremental frame redrew most of the screen (88 ms at 4x on the RP6). late() queues it with the layer state
+    // of the call (opacity, zoom, shift) and publish() draws the queue last: a frame where only those parts move redraws just their boxes. Not cached /
+    // raw frames draw it at once. PSPRECOMP_MENULATE_OLD=1: drawn where called (and the old stepped animations, late_old()).
+    void late(std::function<void()> f);
+    static bool late_old();
+    // 16 Dec (user: "all our menus should be on gpu"; RP6 profile: 95% of the game thread in this painter): every layer published with publish() is a
+    // list of sprites, one per primitive, painted once (keyed by its parameter hash) and composited by the GPU (ge_draw_set_game_layer_sprites).
+    // A frame where nothing moved costs the hashing; a moving part costs its own box. PSPRECOMP_MENUGPU_OLD=1: the whole-layer CPU image as before.
+    static bool sprites_on();
     // A screen that writes pixels itself (blend): note() its parameters, then draw only if want_raster() (false in a hash-only pass and for the unchanged
     // leading part of an animated screen, whose pixels are already there).
     bool want_raster() { return gate(); }
@@ -92,6 +104,15 @@ private:
     void take_snapshot(size_t k);
     void restore_rows(const int bb[4]);
     void put(int x, int y, float r, float g, float b, float a);   // blend() without the dry check
+    bool gpu_gate();      // gate() in sprite mode: the previous primitive's pixels become its sprite; true = paint this one into the (clear) canvas
+    void spr_flush();
+    void spr_publish();
+    struct Spr { int x = 0, y = 0, w = 0, h = 0; uint64_t used = 0; };   // w 0: the primitive drew nothing
+    bool gpu_ = false, spr_pend_ = false;
+    uint64_t spr_k_ = 0, spr_seed_ = 0, frame_k_ = 0, spr_frame_ = 0, spr_pub_ = 0, spr_pub_serial_ = 0;
+    int spr_new_ = 0; double spr_new_px_ = 0;
+    std::unordered_map<uint64_t, Spr> sprites_;
+    std::vector<GeLayerQuad> quads_;
     void convert(int x0, int y0, int x1, int y1) const;           // px_ -> out_ for the rectangle
     void row_done(int y, int lo, int hi) {   // a row's pixels lo..hi were written by put_nb: the spans and boxes once for the row
         rs_hit(y, lo, hi);
@@ -122,7 +143,7 @@ private:
     // Incremental frames: once a screen animates, px_ is kept at the state after its first snap_n_ primitives (snap_, the part that did not change in the
     // last two frames); the next frame skips those primitives (checked by their running hash) and draws only the rest.
     bool inc_ = false, snap_ok_ = false, aborted_ = false, fd_done_ = false, inframe_ = false;
-    int streak_ = 0, snap_cool_ = 0, drops_ = 0; size_t snap_n_ = 0; double last_area_ = 0.0;
+    int streak_ = 0, snap_cool_ = 0, drops_ = 0, abort_k_ = -1, inc_ok_ = 0; const char* last_tag_ = nullptr; size_t snap_n_ = 0; double last_area_ = 0.0;
     std::vector<uint64_t> cum_, last_cum_, snap_cum_;
     std::vector<float> snap_;
     // the pinned ground
@@ -136,11 +157,15 @@ private:
     int px_bb_[4] = {0, 0, -1, -1}, out_bb_[4] = {0, 0, -1, -1};   // x0, y0, x1, y1 (inclusive) of what px_ / out_ hold
     mutable std::vector<uint32_t> out_;
     std::map<uint64_t, Cached> cache_;
+    std::map<uint64_t, int> seen_;   // (16 Dec) states rasterised before: the second sight is cached even when not twice in a row
     std::shared_ptr<const std::vector<uint32_t>> pub_img_;
     int s_ = 2, w_ = 0, h_ = 0;
     float zk_ = 1.f, zx_ = 0.f, zy_ = 0.f, sx_ = 0.f;
     std::vector<float> px_;   // r, g, b (0..255, not premultiplied), a (0..1)
     std::vector<GeLayerCopy> copies_;
+    struct Late { std::function<void()> f; float op, zk, zx, zy, sx; };
+    std::vector<Late> late_;
+    void run_late();
 };
 
 inline const bool g_simd_rows = psp_simd::level() > 0;   // PSPRECOMP_SIMD=0: the scalar per-pixel loops

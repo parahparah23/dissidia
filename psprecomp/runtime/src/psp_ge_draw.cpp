@@ -1106,7 +1106,7 @@ static int acquire_target(uint32_t key) {
     }
     const bool mainbuf = is_main_key(key);
     g_targets[slot] = make_target(key, mainbuf ? g_rs : 1.f, mainbuf ? g_wide_px : 480, mainbuf ? g_tall_px : 272);
-    std::fprintf(stderr, "[DRAW] FBO target created key=0x%06X slot=%d (%dx, %d px wide)\n",
+    std::fprintf(stderr, "[DRAW] FBO target created key=0x%06X slot=%d (%gx, %d px wide)\n",
                  key, slot, g_targets[slot].rs, g_targets[slot].w480);
     return slot;
 }
@@ -5513,19 +5513,20 @@ static void present_service_record() {
 // (The Vulkan layer's GLSL translator reads one in / out / uniform declaration per line: keep them on separate lines.)
 static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float v_top, float u1, float v_bot, bool blend);
 static float g_overlay_quad_alpha = 1.f;   // overall opacity of the next draw_overlay_quad (blend only); the start-up splash fades with it
+static bool g_overlay_quad_premul = false;   // the texture holds premultiplied colour (the game layer made of sprites): blend ONE, ONE_MINUS_SRC_ALPHA
 static void draw_overlay_alpha(GLuint tex, const PresentRect& pr) { draw_overlay_quad(tex, pr, 0.f, 0.f, 1.f, 1.f, true); }
 // A textured quad over the window rectangle `pr` (GL y up: y1 is the top): texture coordinates u0..u1 left to right, v_top at the
 // top edge and v_bot at the bottom; `blend` = straight alpha, otherwise opaque.
 static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float v_top, float u1, float v_bot, bool blend) {
     static GLuint prog = 0, vao = 0, vbo = 0;
-    static GLint u_tex = -1, u_alpha = -1;
+    static GLint u_tex = -1, u_alpha = -1, u_k = -1;
     static bool failed = false;
     if (failed) return;
     if (!prog) {
         const char* vs_body = "in vec2 a_pos;\nin vec2 a_uv;\nout vec2 v_uv;\n"
                               "void main() { v_uv = a_uv; gl_Position = vec4(a_pos, 0.0, 1.0); }\n";
         const char* fs_body = "in vec2 v_uv;\nout vec4 o_col;\nuniform sampler2D u_tex;\nuniform float u_alpha;\n"
-                              "void main() { vec4 c = texture(u_tex, v_uv); o_col = vec4(c.rgb, c.a * u_alpha); }\n";
+                              "uniform float u_k;\nvoid main() { vec4 c = texture(u_tex, v_uv); o_col = vec4(c.rgb * u_k, c.a * u_alpha); }\n";
         auto compile = [](GLenum type, const char* body) {
             const char* src[2] = {PSP_GLSL_VERSION, body};
             GLuint sh = glCreateShader(type);
@@ -5548,6 +5549,7 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
         if (!ok) { { char log[1024] = {}; glGetProgramInfoLog(prog, sizeof log, nullptr, log); std::fprintf(stderr, "[OVERLAY] alpha program link failed: %s\n", log); } glDeleteProgram(prog); prog = 0; failed = true; return; }
         u_tex = glGetUniformLocation(prog, "u_tex");
         u_alpha = glGetUniformLocation(prog, "u_alpha");
+        u_k = glGetUniformLocation(prog, "u_k");
         GLint prev_vao = 0, prev_abo = 0;
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_abo);
@@ -5596,12 +5598,14 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
     glViewport(0, 0, dw, dh);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST);
-    if (blend) { glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); }
+    const bool pm = blend && g_overlay_quad_premul;
+    if (blend) { glEnable(GL_BLEND); if (pm) glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); }
     else glDisable(GL_BLEND);
     glBindTexture(GL_TEXTURE_2D, tex);
     glUseProgram(prog);
     glUniform1i(u_tex, 0);
     if (u_alpha >= 0) glUniform1f(u_alpha, blend ? g_overlay_quad_alpha : 1.f);
+    if (u_k >= 0) glUniform1f(u_k, pm ? g_overlay_quad_alpha : 1.f);
     glBindVertexArray(vao);
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glBufferData(GL_ARRAY_BUFFER, sizeof verts, verts, GL_STREAM_DRAW);
@@ -5626,6 +5630,7 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
 
 // ---- Game layer (ge_draw_set_game_layer) ----
 static std::mutex g_gl_mu;
+static bool g_ls_mode = false, g_ls_dirty = false;   // the layer is made of sprites (ge_draw_set_game_layer_sprites, below)
 static std::vector<uint32_t> g_gl_px;
 static int g_gl_w = 0, g_gl_h = 0;
 static bool g_gl_dirty = false;
@@ -5655,6 +5660,7 @@ static void game_layer_set(const uint32_t* rgba, int w, int h, const uint8_t* ro
     if (!rgba || w <= 0 || h <= 0) { ge_draw_clear_game_layer(); return; }
     std::lock_guard<std::mutex> lk(g_gl_mu);
     if (g_gl_copies_have_staged) { g_gl_copies.swap(g_gl_copies_staged); g_gl_copies_staged.clear(); g_gl_copies_have_staged = false; }
+    if (g_ls_mode) { g_ls_mode = false; g_gl_full = true; }   // (back from sprites: the whole image)
     // 26 Nov (menus at 10 fps on the Deck): when the image has the shape of the one held, only the rows / columns that differ are copied and uploaded
     if (!g_gl_old_upload && !g_gl_full && g_gl_w == w && g_gl_h == h && g_gl_px.size() == size_t(w) * size_t(h)) {
         int y0 = -1, y1 = -1, x0 = w, x1 = -1;
@@ -5697,13 +5703,142 @@ void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8
 void ge_draw_set_game_layer_zones(const uint32_t* rgba, int w, int h, const uint16_t* zones) { game_layer_set(rgba, w, h, nullptr, zones); }
 void ge_draw_clear_game_layer() {
     std::lock_guard<std::mutex> lk(g_gl_mu);
-    g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; g_gl_serial++;
+    g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; g_gl_serial++; g_ls_mode = false;
     g_gl_copies.clear(); g_gl_copies_staged.clear(); g_gl_copies_have_staged = false;
 }
 void ge_draw_set_game_layer_copies(const GeLayerCopy* c, int n) {
     std::lock_guard<std::mutex> lk(g_gl_mu);
     g_gl_copies_staged.assign(c, c + std::max(0, n));
     g_gl_copies_have_staged = true;   // applied together with the image that follows
+}
+// ---- Game layer from sprites (ge_draw_set_game_layer_sprites) ----
+// 16 Dec (RP6 / Pixel: menus at 10 fps; a profile put 95% of the game thread in the CPU painter: whole-layer float images, converted and uploaded):
+// the layer is a list of small images the module paints once each; the render thread keeps them as textures and composites the list into one
+// premultiplied texture (only when the list changed), shown like the image layer. Staged under g_gl_mu; GL objects only on the render thread.
+struct LsOp { uint64_t id; int w, h; std::vector<uint32_t> px; bool drop; };
+static std::vector<LsOp> g_ls_ops;                // adds and drops in order
+static std::vector<GeLayerQuad> g_ls_quads;       // the frame
+void ge_draw_layer_sprite_add(uint64_t id, int w, int h, const uint32_t* rgba) {
+    if (w <= 0 || h <= 0 || !rgba) return;
+    std::lock_guard<std::mutex> lk(g_gl_mu);
+    g_ls_ops.push_back(LsOp{id, w, h, std::vector<uint32_t>(rgba, rgba + size_t(w) * size_t(h)), false});
+}
+void ge_draw_layer_sprite_drop(uint64_t id) { std::lock_guard<std::mutex> lk(g_gl_mu); g_ls_ops.push_back(LsOp{id, 0, 0, {}, true}); }
+void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n) {
+    if (w <= 0 || h <= 0) { ge_draw_clear_game_layer(); return; }
+    std::lock_guard<std::mutex> lk(g_gl_mu);
+    if (g_gl_copies_have_staged) { g_gl_copies.swap(g_gl_copies_staged); g_gl_copies_staged.clear(); g_gl_copies_have_staged = false; }
+    g_ls_quads.assign(q, q + std::max(0, n));
+    g_ls_mode = true; g_ls_dirty = true;
+    g_gl_px.clear(); g_gl_w = w; g_gl_h = h; g_gl_full = true; g_gl_dirty = false; g_gl_serial++;   // (an image layer after this one is uploaded whole)
+    g_gl_time = std::chrono::steady_clock::now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
+}
+// Render thread: apply the staged sprite ops; composite the list into the layer texture when it changed. Returns that texture (0 = none).
+static GLuint layer_sprites_texture(int w, int h) {
+    struct Tex { GLuint tex; int w, h; };
+    static std::unordered_map<uint64_t, Tex> texs;
+    static GLuint fbo = 0, out = 0, prog = 0, vao = 0, vbo = 0; static GLint u_tex = -1; static int ow = 0, oh = 0; static bool failed = false;
+    std::vector<LsOp> ops; std::vector<GeLayerQuad> quads; bool dirty;
+    { std::lock_guard<std::mutex> lk(g_gl_mu); ops.swap(g_ls_ops); dirty = g_ls_dirty; g_ls_dirty = false; if (dirty) quads = g_ls_quads; }
+    GLint prev_tex = 0, prev_active = 0, prev_align = 4, prev_row = 0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active); glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_align); glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prev_row);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4); glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    for (LsOp& o : ops) {
+        auto it = texs.find(o.id);
+        if (o.drop) { if (it != texs.end()) { glDeleteTextures(1, &it->second.tex); texs.erase(it); } continue; }
+        GLuint t = it != texs.end() ? it->second.tex : 0;
+        if (!t) glGenTextures(1, &t);
+        glBindTexture(GL_TEXTURE_2D, t);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, o.w, o.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, o.px.data());
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        texs[o.id] = Tex{t, o.w, o.h};
+    }
+    glPixelStorei(GL_UNPACK_ALIGNMENT, prev_align); glPixelStorei(GL_UNPACK_ROW_LENGTH, prev_row);
+    if (failed) { glBindTexture(GL_TEXTURE_2D, GLuint(prev_tex)); glActiveTexture(GLenum(prev_active)); return 0; }
+    if (!prog) {
+        const char* vs_body = "in vec2 a_pos;\nin vec2 a_uv;\nout vec2 v_uv;\n"
+                              "void main() { v_uv = a_uv; gl_Position = vec4(a_pos, 0.0, 1.0); }\n";
+        const char* fs_body = "in vec2 v_uv;\nout vec4 o_col;\nuniform sampler2D u_tex;\n"
+                              "void main() { vec4 c = texture(u_tex, v_uv); o_col = vec4(c.rgb * c.a, c.a); }\n";   // straight in, premultiplied out
+        auto compile = [](GLenum type, const char* body) {
+            const char* src[2] = {PSP_GLSL_VERSION, body};
+            GLuint sh = glCreateShader(type); glShaderSource(sh, 2, src, nullptr); glCompileShader(sh);
+            GLint ok = 0; glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+            if (!ok) { char log[512] = {}; glGetShaderInfoLog(sh, sizeof log, nullptr, log); std::fprintf(stderr, "[LAYERSPR] shader compile failed: %s\n", log); glDeleteShader(sh); return GLuint(0); }
+            return sh;
+        };
+        GLuint vs = compile(GL_VERTEX_SHADER, vs_body), fs = compile(GL_FRAGMENT_SHADER, fs_body);
+        if (!vs || !fs) { failed = true; return 0; }
+        prog = glCreateProgram(); glAttachShader(prog, vs); glAttachShader(prog, fs);
+        glBindAttribLocation(prog, 0, "a_pos"); glBindAttribLocation(prog, 1, "a_uv"); glLinkProgram(prog);
+        glDeleteShader(vs); glDeleteShader(fs);
+        GLint ok = 0; glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if (!ok) { std::fprintf(stderr, "[LAYERSPR] program link failed\n"); glDeleteProgram(prog); prog = 0; failed = true; return 0; }
+        u_tex = glGetUniformLocation(prog, "u_tex");
+        GLint prev_vao = 0, prev_abo = 0; glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao); glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_abo);
+        glGenVertexArrays(1, &vao); glGenBuffers(1, &vbo); glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
+        glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
+        glBindBuffer(GL_ARRAY_BUFFER, GLuint(prev_abo)); glBindVertexArray(GLuint(prev_vao));
+    }
+    if (!out || ow != w || oh != h) {
+        if (!out) glGenTextures(1, &out);
+        glBindTexture(GL_TEXTURE_2D, out);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        GLint prev_fbo = 0; glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
+        if (!fbo) glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo); glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out, 0);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(prev_fbo));
+        ow = w; oh = h; dirty = true;
+        if (quads.empty()) { std::lock_guard<std::mutex> lk(g_gl_mu); quads = g_ls_quads; }
+    }
+    if (dirty) {
+        // layer pixel (x, y), y down -> clip space with layer row 0 at texture row 0 (the image layer's orientation: present draws v 0 at the top)
+        std::vector<float> v; v.reserve(quads.size() * 24); std::vector<GLuint> tq; tq.reserve(quads.size());
+        for (const GeLayerQuad& q : quads) {
+            auto it = texs.find(q.id); if (it == texs.end()) continue;
+            const float x0 = float(q.x) / float(w) * 2.f - 1.f, x1 = float(q.x + it->second.w) / float(w) * 2.f - 1.f;
+            const float y0 = float(q.y) / float(h) * 2.f - 1.f, y1 = float(q.y + it->second.h) / float(h) * 2.f - 1.f;
+            const float t[24] = {x0, y0, 0, 0, x1, y0, 1, 0, x0, y1, 0, 1, x1, y0, 1, 0, x1, y1, 1, 1, x0, y1, 0, 1};
+            v.insert(v.end(), t, t + 24); tq.push_back(it->second.tex);
+        }
+        GLint prev_prog = 0, prev_vao = 0, prev_abo = 0, prev_vp[4], bsrc_rgb, bdst_rgb, bsrc_a, bdst_a, prev_fbo = 0;
+        GLboolean prev_blend = glIsEnabled(GL_BLEND), prev_depth = glIsEnabled(GL_DEPTH_TEST), prev_cull = glIsEnabled(GL_CULL_FACE),
+                  prev_scissor = glIsEnabled(GL_SCISSOR_TEST), prev_stencil = glIsEnabled(GL_STENCIL_TEST);
+        GLboolean cmask[4]; GLfloat cc[4];
+        glGetIntegerv(GL_CURRENT_PROGRAM, &prev_prog); glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao); glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_abo);
+        glGetIntegerv(GL_VIEWPORT, prev_vp); glGetIntegerv(GL_BLEND_SRC_RGB, &bsrc_rgb); glGetIntegerv(GL_BLEND_DST_RGB, &bdst_rgb);
+        glGetIntegerv(GL_BLEND_SRC_ALPHA, &bsrc_a); glGetIntegerv(GL_BLEND_DST_ALPHA, &bdst_a); glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
+        glGetBooleanv(GL_COLOR_WRITEMASK, cmask); glGetFloatv(GL_COLOR_CLEAR_VALUE, cc);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo); glViewport(0, 0, w, h);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST);
+        glClearColor(0.f, 0.f, 0.f, 0.f); glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(prog); glUniform1i(u_tex, 0);
+        glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(float)), v.data(), GL_STREAM_DRAW);
+        for (size_t i = 0; i < tq.size(); i++) { glBindTexture(GL_TEXTURE_2D, tq[i]); glDrawArrays(GL_TRIANGLES, GLint(i * 6), 6); }
+        glBindBuffer(GL_ARRAY_BUFFER, GLuint(prev_abo)); glBindVertexArray(GLuint(prev_vao)); glUseProgram(GLuint(prev_prog));
+        glBlendFuncSeparate(bsrc_rgb, bdst_rgb, bsrc_a, bdst_a);
+        if (!prev_blend) glDisable(GL_BLEND);
+        if (prev_depth) glEnable(GL_DEPTH_TEST);
+        if (prev_cull) glEnable(GL_CULL_FACE);
+        if (prev_scissor) glEnable(GL_SCISSOR_TEST);
+        if (prev_stencil) glEnable(GL_STENCIL_TEST);
+        glColorMask(cmask[0], cmask[1], cmask[2], cmask[3]); glClearColor(cc[0], cc[1], cc[2], cc[3]);
+        glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(prev_fbo));
+        glc::invalidate();
+        ge_shader_note_external_program();
+    }
+    glBindTexture(GL_TEXTURE_2D, GLuint(prev_tex)); glActiveTexture(GLenum(prev_active));
+    return out;
 }
 // Redraws parts of the shown picture elsewhere (ge_draw_set_game_layer_copies), straight from the game's colour target `src_tex`
 // (sw x sh texels, GL rows bottom up, the PSP's 480x272 part where the band and wide extension put it), into the PSP area `band`.
@@ -5735,9 +5870,22 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
     static GLuint tex = 0;
     static int tw = 0, th = 0;
     static bool shown = false;
+    int sw = 0, sh = 0;   // sprite layer size (0 = the image layer)
     {
         std::lock_guard<std::mutex> lk(g_gl_mu);
-        if (g_gl_w > 0 && std::chrono::steady_clock::now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; }
+        if (g_gl_w > 0 && std::chrono::steady_clock::now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; g_ls_mode = false; }
+        if (g_ls_mode) { sw = g_gl_w; sh = g_gl_h; }
+    }
+    if (sw > 0) {
+        const GLuint st = layer_sprites_texture(sw, sh);
+        if (!st) return;
+        PresentRect r = band;
+        if (int64_t(sw) * 272 > int64_t(sh) * 480 + int64_t(sh) * 4 && full.x1 - full.x0 > band.x1 - band.x0) { r.x0 = full.x0; r.x1 = full.x1; }
+        g_overlay_quad_premul = true; draw_overlay_alpha(st, r); g_overlay_quad_premul = false;
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_gl_mu);
         if (g_gl_dirty) {
             g_gl_dirty = false;
             shown = g_gl_w > 0;

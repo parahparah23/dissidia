@@ -611,6 +611,7 @@ target_compile_options(psprecomp_core PRIVATE
     -Wall
     -Wextra
     -Wno-unused-parameter
+    -Werror=format -Werror=format-extra-args -Wno-error=format-truncation -Wno-error=format-overflow   # a printf argument of the wrong type crashes at run time (17 Dec: a CPU tag-in log line)
 )
 
 # VFPU unit test target (links only VFPU sources, no SDL2/GL dependency)

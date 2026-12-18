@@ -12,7 +12,7 @@
 #include <cstdlib>
 #include <string>
 
-constexpr int kMaxPlayers = 8;
+constexpr int kMaxPlayers = 16;   // (15 Dec, #232 phase 3: seats beyond the stage, waiting to rotate in)
 
 struct TeamModel {
     int n = 0;                    // players in the battle
