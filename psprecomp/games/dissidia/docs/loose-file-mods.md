@@ -113,6 +113,15 @@ sees has the new size patched in, and a read inside an overridden entry is serve
 (zero-padded to the sector). A replacement that needs more sectors than the original is moved to virtual
 sectors past the end of the real `PACKAGE.BIN`, so it never overlaps a neighbour. The `flags` nibble is kept.
 
+The game keeps 20 bits of a sector, so nothing can be served from 2 GiB or more: past the 1.03 GB retail package that
+leaves about 1.1 GB for moved files. Model files (`obj/`) go last; when they do not all fit together (the 27 NT
+fighters: 189 files, 1.3 GB), none has a fixed place. Each gets one in that room when the game looks its entry up
+(`hooks_index.cpp` find / entry hooks -> `dissidia_mods_bind` -> `PackageMods::bind`, written into the game's index),
+taking the place of the files placed longest ago (log `[MODS] placed <asset> at sector N`). Before 18 Dec the files
+scanned last stayed retail (`[MODS] skip (no room below 2 GiB ...)`): every fighter after Squall in the mods folder.
+`PSPRECOMP_MODS_LAZY_OLD=1` = the old layout. Files only the runtime reads (`fx_shaders/`, `.face`, `.lod`) are no longer
+index entries.
+
 A file whose path hashes to no existing entry is appended to the index as a new entry. It is only reachable if
 the game asks for that path (every file `tools/new_character.py` writes is one the engine requests; verified in
 game with eight scaffolded slots, see `docs/roster.md` "Package index capacity"). The game reads the index into a fixed
