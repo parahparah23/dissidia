@@ -77,7 +77,10 @@ struct Override {
     bool relocated = false;  // moved past the real end of PACKAGE.BIN
     bool has_retail = false; // set_keep_retail matched it: `retail` is the untouched retail entry (its bytes are still served)
     IndexEntry retail;
+    bool lazy = false;       // placed when the game looks it up (PackageMods::bind); start == kUnplaced until then
+    uint32_t idx_flags = 0;  // the entry's flags nibble (a lazy entry is written into the game's index at each placement)
 };
+constexpr uint64_t kUnplaced = 1ull << 62;   // Override::start of a lazy override without a place (sorts last, matches no read)
 
 /// A fighter's model file (obj/p_<code>_<n>p.gmo, obj/p_<code>_<n>p_a.gmo): what "HD models for the player only" switches.
 bool is_fighter_model_asset(const std::string& norm);
@@ -103,6 +106,15 @@ public:
     /// moved to fresh virtual sectors past every other override, so nothing already served moves. `out` gets the
     /// entry as it must now read in the game's in-memory index. False if the asset is not in the index.
     bool add_override(const std::string& asset, const std::string& file, uint32_t size, IndexEntry* out);
+
+    /// Model files (obj/) that do not all fit below 2 GiB together are lazy: none has a place in the virtual PACKAGE.BIN until the
+    /// game looks its entry up (hooks_index.cpp -> bind), when it gets one in the room left below 2 GiB (the lazy window), taking
+    /// the place of the files placed longest ago. 27 NT fighters (2.8 GB) did not fit the 1.1 GB past the retail package: the
+    /// fighters scanned last stayed retail. is_lazy: is `crc` such an entry. bind: `out` = its entry as the game's index must read
+    /// now; `moved` = it was given a new place.
+    bool is_lazy(uint32_t crc) const { return lazy_crcs_.count(crc) != 0; }
+    bool bind(uint32_t crc, IndexEntry* out, bool* moved = nullptr);
+    bool lazy_active() const { return !lazy_crcs_.empty(); }
 
     /// Serve the bytes [start, start+size) of PACKAGE.BIN from `file` without an index entry (data an xdelta mod
     /// appended past the last entry, which its code reads by offset). Call after build() with a package_size that
@@ -139,6 +151,8 @@ private:
     std::map<std::string, std::set<std::string>> skipped_;
     std::vector<Duplicate> duplicates_;
     std::function<bool(const std::string&)> keep_retail_;
+    std::set<uint32_t> lazy_crcs_;
+    uint64_t lazy_lo_ = 0, lazy_hi_ = 0, lazy_next_ = 0;   // the lazy window and where the next placement goes (sectors)
 };
 
 /// Reads one asset by path for the game module's own use (UI theme etc.): a

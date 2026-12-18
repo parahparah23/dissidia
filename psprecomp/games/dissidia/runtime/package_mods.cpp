@@ -121,6 +121,8 @@ bool scan_old() { static const bool o = std::getenv("PSPRECOMP_MODS_SCAN_OLD") !
 // PSPRECOMP_MODS_OLD2GIB=1: the layout before 26 Nov (texture-pack PNGs indexed, no 2 GiB limit): reproduces the frozen Customization screen.
 bool old_layout() { static const bool o = std::getenv("PSPRECOMP_MODS_OLD2GIB") != nullptr; return o; }
 uint64_t max_package_bytes() { return old_layout() ? ~0ull >> 1 : kMaxPackageBytes; }
+// PSPRECOMP_MODS_LAZY_OLD=1: the layout before 18 Dec (model files placed in scan order; past 2 GiB they stayed retail).
+bool lazy_old() { static const bool o = std::getenv("PSPRECOMP_MODS_LAZY_OLD") != nullptr; return o; }
 
 int64_t pread_all(const std::string& file, uint8_t* dest, uint32_t n, int64_t off) {
     int fd = ::open(file.c_str(), O_RDONLY | O_BINARY);
@@ -217,6 +219,7 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
                         uint32_t index_capacity, const std::vector<std::string>& extra_dirs) {
     overrides_.clear();
     duplicates_.clear();
+    lazy_crcs_.clear(); lazy_lo_ = lazy_hi_ = lazy_next_ = 0;
     patched_ = original_index;
     package_size_ = package_size;
     PackageIndex idx;
@@ -304,6 +307,15 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
                 ov.span = (uint64_t)e->sectors() * kSectorSize;
                 // sectors() may be 0 for an empty original; keep at least `need`
                 if (ov.span < need * kSectorSize) ov.span = need * kSectorSize;
+            } else if (asset.compare(0, 4, "obj/") == 0 && !old_layout() && !lazy_old()) {
+                // a model file: placed after every other override, below (statically when all fit, else lazily)
+                ov.relocated = true;
+                ov.idx_flags = flags;
+                ov.start = kUnplaced;
+                ov.span = need * kSectorSize;
+                note("[MODS] override " + asset + " (" + std::to_string(ov.size) + " B, was " + std::to_string(old_size) + " B, relocated)");
+                overrides_.push_back(ov);
+                continue;
             } else {
                 if ((next_virtual + need) * kSectorSize > max_package_bytes()) {   // no room below 2 GiB: the retail file stays
                     note("[MODS] skip (no room below 2 GiB in the package for " + std::to_string(ov.size) + " B): " + asset);
@@ -321,6 +333,11 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
             note("[MODS] override " + asset + " (" + std::to_string(ov.size) + " B, was " +
                  std::to_string(old_size) + " B" + (ov.relocated ? ", relocated" : "") + ")");
         } else {
+            // read from disk by the runtime, never asked for by the game: the live-lighting pictures (psp_fx_shader.cpp), the mouth
+            // shapes (.face) and far stand-ins (.lod) next to a model (hooks_io.cpp). As NEW entries they took index slots and
+            // virtual sectors (323 dropped with the 27 NT fighters). PSPRECOMP_MODS_LAZY_OLD=1: indexed as before.
+            auto ends = [&](const char* x) { const size_t n = std::strlen(x); return norm.size() > n && norm.compare(norm.size() - n, n, x) == 0; };
+            if (!lazy_old() && (norm.compare(0, 11, "fx_shaders/") == 0 || ends(".face") || ends(".lod"))) continue;
             if ((next_virtual + need) * kSectorSize > 0xFFFFF800ull) {
                 note("[MODS] skip (virtual PACKAGE.BIN past 4 GiB, the game cannot address it): " + rel);
                 continue;
@@ -391,9 +408,33 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
         std::sort(idx.entries.begin(), idx.entries.end(),
                   [](const IndexEntry& a, const IndexEntry& b) { return a.crc < b.crc; });
     }
+    {   // the model files: after every other override, each at its own place when they all fit below 2 GiB, else lazily (bind)
+        uint64_t want = 0; size_t n = 0;
+        for (const auto& o : overrides_) if (o.start == kUnplaced) { want += o.span / kSectorSize; n++; }
+        const uint64_t lim = max_package_bytes() / kSectorSize;
+        const bool fits = next_virtual + want <= lim;
+        if (!fits) {
+            lazy_lo_ = lazy_next_ = next_virtual; lazy_hi_ = lim;
+            note("[MODS] " + std::to_string(n) + " model files (" + std::to_string(want * kSectorSize >> 20) + " MB) do not fit the " +
+                 std::to_string((lim - std::min(lim, next_virtual)) * kSectorSize >> 20) + " MB left below 2 GiB: each gets a place there when the game looks it up");
+        }
+        for (auto& o : overrides_) {
+            if (o.start != kUnplaced) continue;
+            const uint64_t need = o.span / kSectorSize;
+            if (fits) { o.start = next_virtual * kSectorSize; next_virtual += need; }
+            else {
+                o.lazy = true; lazy_crcs_.insert(o.crc);
+                if (lazy_next_ + need <= lazy_hi_) { o.start = lazy_next_ * kSectorSize; lazy_next_ += need; }   // the first ones, as they come
+            }
+            IndexEntry ne; ne.crc = o.crc; ne.sector = o.start == kUnplaced ? 0u : (uint32_t)(o.start / kSectorSize);
+            ne.size_flags = (o.idx_flags << 28) | o.size;
+            for (auto& x : idx.entries) if (x.crc == o.crc) x = ne;
+        }
+        if (!fits && lazy_next_ >= lazy_hi_) lazy_next_ = lazy_lo_;
+    }
     {   // the whole virtual area the served files lie in has to be reachable (see max_package_bytes())
         uint64_t top = 0;
-        for (const auto& o : overrides_) top = std::max<uint64_t>(top, o.start + o.span);
+        for (const auto& o : overrides_) if (o.start != kUnplaced) top = std::max<uint64_t>(top, o.start + o.span);
         if (top > max_package_bytes()) note("[MODS] WARNING: the overrides reach " + std::to_string(top) + " B, past the 2 GiB the game can address");
         else if (top > 0) note("[MODS] served files end at package offset " + std::to_string(top) + " B (the game addresses up to " + std::to_string(max_package_bytes()) + " B)");
     }
@@ -417,6 +458,18 @@ bool PackageMods::add_override(const std::string& asset, const std::string& file
     uint64_t next = (package_size_ + kSectorSize - 1) / kSectorSize;
     for (const auto& o : overrides_) next = std::max<uint64_t>(next, (o.start + o.span + kSectorSize - 1) / kSectorSize);
     for (const auto& x : idx.entries) next = std::max<uint64_t>(next, (uint64_t)x.sector + x.sectors());
+    if (lazy_active()) {   // the lazy window reaches 2 GiB: the pack's file is placed in it like the model files
+        Override ov;
+        ov.crc = crc; ov.asset = norm; ov.file = file; ov.size = size; ov.relocated = true; ov.lazy = true;
+        ov.idx_flags = e->flags(); ov.start = kUnplaced;
+        ov.span = (uint64_t)((size + kSectorSize - 1) / kSectorSize) * kSectorSize;
+        overrides_.push_back(ov);
+        lazy_crcs_.insert(crc);
+        if (!bind(crc, out)) { overrides_.pop_back(); lazy_crcs_.erase(crc); return false; }
+        *e = *out;
+        patched_ = idx.serialize();
+        return true;
+    }
     if ((next + (size + kSectorSize - 1) / kSectorSize) * kSectorSize > max_package_bytes()) return false;   // would lie past 2 GiB (max_package_bytes())
     Override ov;
     ov.crc = crc; ov.asset = norm; ov.file = file; ov.size = size; ov.relocated = true;
@@ -428,6 +481,32 @@ bool PackageMods::add_override(const std::string& asset, const std::string& file
     overrides_.push_back(ov);
     std::sort(overrides_.begin(), overrides_.end(), [](const Override& a, const Override& b) { return a.start < b.start; });
     patched_ = idx.serialize();
+    return true;
+}
+
+bool PackageMods::bind(uint32_t crc, IndexEntry* out, bool* moved) {
+    if (moved) *moved = false;
+    if (!is_lazy(crc)) return false;
+    auto find = [&] { return std::find_if(overrides_.begin(), overrides_.end(), [crc](const Override& o) { return o.lazy && o.crc == crc; }); };
+    auto it = find();
+    if (it == overrides_.end()) return false;
+    if (it->start == kUnplaced) {
+        const uint64_t need = it->span / kSectorSize;
+        if (need > lazy_hi_ - lazy_lo_) return false;
+        if (lazy_next_ + need > lazy_hi_) lazy_next_ = lazy_lo_;   // round again: the files placed longest ago give up their place
+        const uint64_t a = lazy_next_ * kSectorSize, b = a + need * kSectorSize;
+        // shortcut: a file whose place is taken while the game still reads it would read the new file's bytes; one battle loads far
+        // less than the window (12 NT fighters ~300 MB of 1.1 GB), so only a file looked up a whole window of loads ago can lose it.
+        for (auto& o : overrides_) if (o.lazy && o.start != kUnplaced && o.start < b && a < o.start + o.span) o.start = kUnplaced;
+        it->start = a;
+        lazy_next_ += need;
+        std::sort(overrides_.begin(), overrides_.end(), [](const Override& x, const Override& y) { return x.start < y.start; });
+        it = find();
+        if (moved) *moved = true;
+    }
+    out->crc = crc;
+    out->sector = (uint32_t)(it->start / kSectorSize);
+    out->size_flags = (it->idx_flags << 28) | it->size;
     return true;
 }
 

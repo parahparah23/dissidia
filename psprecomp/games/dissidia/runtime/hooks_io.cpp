@@ -90,6 +90,7 @@ enum { TAG_NONE = 0, TAG_INDEX = 1, TAG_PACKAGE = 2, TAG_OVL_BASE = 10 };   // T
 
 dissidia::PackageMods g_mods;
 std::recursive_mutex g_mods_mu;   // g_mods can change while the game runs (net_packs.cpp adds a pack received online)
+std::atomic<bool> g_lazy_on{false};   // g_mods has lazy model files (dissidia_mods_bind_entry)
 bool g_net_possible = false;      // packs may arrive online: keep PACKAGE.BIN tagged even with no mods (dissidia_mods_net_possible)
 bool g_built = false;
 bool g_active = false;
@@ -874,6 +875,7 @@ void ensure_built(const std::string& host_info_path) {
         cf << txt;
     }
     g_active = !g_mods.empty();
+    g_lazy_on.store(g_mods.lazy_active());
     {   // anything but the voice pack's files and an ISO patch mod's own files is a gameplay mod (retail mode refuses to start then)
         std::vector<std::string> xroots;
         for (const std::string& r : extra) { const size_t sl = r.find_last_of('/'); if (sl != std::string::npos && mod_json_is_xdelta(r.substr(0, sl) + "/mod.json")) xroots.push_back(r.substr(0, sl) + "/"); }   // the whole mod folder: install/ and package_tail.bin
@@ -1028,6 +1030,25 @@ bool dissidia_mods_add_override(uint8_t* rdram, const std::string& asset, const 
     return true;
 }
 std::string dissidia_package_dir() { return g_data_dir; }
+// hooks_index.cpp, game thread, after every index lookup (by name or by number): a lazy model file (PackageMods::bind) gets its place
+// in the virtual PACKAGE.BIN now. -> false when `crc` is not a lazy file; else its entry as the game's index must read.
+bool dissidia_mods_bind(uint32_t crc, uint32_t* sector, uint32_t* size_flags) {
+    if (!g_lazy_on.load(std::memory_order_relaxed)) return false;
+    std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
+    if (!g_mods.is_lazy(crc)) return false;
+    dissidia::IndexEntry e;
+    bool moved = false;
+    if (!g_mods.bind(crc, &e, &moved)) return false;
+    *sector = e.sector; *size_flags = e.size_flags;
+    if (moved) {
+        { std::lock_guard<std::mutex> l2(g_lt_mu); g_by_sector.clear(); }
+        static int n = 0;
+        if (n++ < 300)
+            for (const auto& o : g_mods.overrides())
+                if (o.crc == crc) { std::fprintf(stderr, "[MODS] placed %s at sector %u (%s)\n", o.asset.c_str(), e.sector, o.file.c_str()); break; }
+    }
+    return true;
+}
 void dissidia_add_asset_patch(const std::string& asset, std::function<bool(std::vector<uint8_t>&)> edit) {
     AssetPatch p;
     p.asset = asset;

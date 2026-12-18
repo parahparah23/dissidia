@@ -265,6 +265,56 @@ int main(int argc, char** argv) {
         }
         (void)!std::system(("rm -rf " + d4).c_str());
     }
+    // model files that do not all fit below 2 GiB are placed when the game looks them up (bind): 30 fighter models of 100 MB
+    {
+        std::vector<std::string> gmos;
+        const char* cands[] = {"../package_paths.txt", "games/dissidia/package_paths.txt", "package_paths.txt"};
+        std::ifstream f; for (auto c : cands) { f.open(c); if (f) break; f.clear(); }
+        for (std::string line; std::getline(f, line) && gmos.size() < 30;)
+            if (is_fighter_model_asset(line) && line.find("_a.gmo") == std::string::npos && idx.find(package_crc(line))) gmos.push_back(line);
+        if (gmos.size() == 30) {
+            std::string d5 = dir + "_lazy";
+            (void)!std::system(("rm -rf " + d5 + " && mkdir -p " + d5 + "/obj " + d5 + "/fx_shaders/lit/x").c_str());
+            for (size_t i = 0; i < gmos.size(); i++) {
+                const std::string p = d5 + "/" + gmos[i];
+                std::vector<uint8_t> head(4096, (uint8_t)(i + 1));
+                spit(p, head);
+                (void)!std::system(("truncate -s 100M " + p).c_str());
+            }
+            spit(d5 + "/obj/" + gmos[0].substr(4, gmos[0].size() - 8) + ".face", small);   // read from disk by the runtime: never indexed
+            spit(d5 + "/fx_shaders/lit/x/0000000000000000_mat.png", small);
+            PackageMods m8; std::string l8;
+            CHECK(m8.build(orig, package_size, d5, &l8, &err, kIndexExtendedBytes));
+            CHECK(m8.lazy_active());
+            CHECK(l8.find("do not fit") != std::string::npos);
+            CHECK(l8.find("no room below 2 GiB") == std::string::npos);         // nothing left retail
+            CHECK(m8.overrides().size() == 30);                                 // no NEW entry for the .face / fx picture
+            auto placed_ok = [&] {   // placed ones lie past the package, below 2 GiB, and never overlap
+                std::vector<std::pair<uint64_t, uint64_t>> r;
+                for (const auto& o : m8.overrides()) if (o.start != kUnplaced) r.push_back({o.start, o.start + o.span});
+                std::sort(r.begin(), r.end());
+                bool ok = !r.empty();
+                for (size_t i = 0; i < r.size(); i++) ok &= r[i].first >= package_size && r[i].second <= kMaxPackageBytes && (i == 0 || r[i - 1].second <= r[i].first);
+                return ok;
+            };
+            CHECK(placed_ok());
+            size_t unplaced = 0; for (const auto& o : m8.overrides()) unplaced += o.start == kUnplaced; 
+            CHECK(unplaced > 0);
+            BaseReader zero = [](uint8_t* d, uint32_t n, int64_t) { std::memset(d, 0, n); return (int64_t)n; };
+            for (size_t i = 0; i < gmos.size(); i++) {   // look every one up in turn: each gets a place and reads its own bytes
+                IndexEntry e; bool moved = false;
+                const uint32_t crc = package_crc(gmos[i]);
+                CHECK(m8.is_lazy(crc) && m8.bind(crc, &e, &moved));
+                CHECK(e.size() == 100u << 20);
+                std::vector<uint8_t> b(4096); uint32_t n = 0;
+                CHECK(m8.read_package((int64_t)e.sector * kSectorSize, 4096, b.data(), &n, zero) && n == 4096 && b[0] == (uint8_t)(i + 1) && b[4095] == (uint8_t)(i + 1));
+                IndexEntry e2; bool moved2 = true;
+                CHECK(m8.bind(crc, &e2, &moved2) && !moved2 && e2.sector == e.sector);   // a second lookup keeps its place
+                CHECK(placed_ok());
+            }
+            (void)!std::system(("rm -rf " + d5).c_str());
+        } else std::printf("SKIP lazy test: %zu fighter models in package_paths.txt\n", gmos.size());
+    }
     std::string rm = "rm -rf " + dir; (void)!std::system(rm.c_str());
     if (g_fail == 0) std::printf("ALL PASSED\n"); else std::printf("%d FAILED\n", g_fail);
     return g_fail ? 1 : 0;

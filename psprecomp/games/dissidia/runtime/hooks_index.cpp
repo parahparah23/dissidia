@@ -38,6 +38,7 @@ uint32_t dissidia_package_index_bytes(const std::string& psp_info_path);
 void dissidia_package_index_extend(bool on);
 
 bool dissidia_player_models_on();
+bool dissidia_mods_bind(uint32_t crc, uint32_t* sector, uint32_t* size_flags);   // hooks_io.cpp: a lazy model file's place
 uint32_t dissidia_player_models_redirect(uint8_t* rdram, const std::string& path);
 
 namespace {
@@ -129,7 +130,7 @@ void count_hook(uint8_t* rdram, recomp_context* ctx) {
     ctx->r[2] = static_cast<int32_t>(rd32(rdram, g_base + 8));
 }
 
-void entry_hook(uint8_t* rdram, recomp_context* ctx) {
+void entry_inner(uint8_t* rdram, recomp_context* ctx) {
     if (!g_relocated) { g_orig_entry(rdram, ctx); return; }
     const int32_t idx = static_cast<int32_t>(ctx->r[5]);
     const uint32_t cnt = rd32(rdram, g_base + 8);
@@ -137,7 +138,7 @@ void entry_hook(uint8_t* rdram, recomp_context* ctx) {
     ctx->r[2] = static_cast<int32_t>(g_base + 16u + 12u * static_cast<uint32_t>(idx));
 }
 
-void find_hook(uint8_t* rdram, recomp_context* ctx) {
+void find_inner(uint8_t* rdram, recomp_context* ctx) {
     static const bool flog = std::getenv("PSPRECOMP_FIND_LOG") != nullptr;   // debug: every package lookup by name, with its caller
     if (flog) std::fprintf(stderr, "[FIND] %s ra=%08X\n", guest_cstr(rdram, static_cast<uint32_t>(ctx->r[5])).c_str(), static_cast<uint32_t>(ctx->r[31]));
     if (dissidia_player_models_on()) {   // player_models.cpp: another side's copy of a mod's fighter model -> the retail entry
@@ -172,6 +173,19 @@ void find_hook(uint8_t* rdram, recomp_context* ctx) {
     psp_mem_write<uint32_t>(rdram, obj + 88, entry);
     ctx->r[2] = static_cast<int32_t>(entry);
 }
+
+// every entry the game is handed may be a lazy model file that needs its place first (hooks_io.cpp); only entries of the index
+// itself (player_models.cpp hands out retail copies with the same crc from a block of its own: those stay as they are)
+void bind_if_index(uint8_t* rdram, uint32_t e) {
+    const uint32_t cnt = rd32(rdram, g_base + 8);
+    if (!(e >= g_base + 16u && e < g_base + 16u + 12u * cnt)) return;
+    uint32_t sector = 0, sf = 0;
+    if (!dissidia_mods_bind(rd32(rdram, e), &sector, &sf)) return;
+    if (rd32(rdram, e + 4) != sector) psp_mem_write<uint32_t>(rdram, e + 4, sector);
+    if (rd32(rdram, e + 8) != sf) psp_mem_write<uint32_t>(rdram, e + 8, sf);
+}
+void entry_hook(uint8_t* rdram, recomp_context* ctx) { entry_inner(rdram, ctx); bind_if_index(rdram, static_cast<uint32_t>(ctx->r[2])); }
+void find_hook(uint8_t* rdram, recomp_context* ctx) { find_inner(rdram, ctx); bind_if_index(rdram, static_cast<uint32_t>(ctx->r[2])); }
 
 }  // namespace
 
