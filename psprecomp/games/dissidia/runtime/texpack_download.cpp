@@ -228,7 +228,9 @@ void autoupdate(const fs::path dir) {
     const fs::path remote_f = dir / ".hdtex_remote.tmp";
     std::string err;
     const bool astc = installed_astc(dir);
-    const std::string raw = astc ? kRawAstc : kRaw, ext = astc ? ".astc" : ".png";
+    std::string raw = astc ? kRawAstc : kRaw;
+    const std::string ext = astc ? ".astc" : ".png";
+    if (const char* t = std::getenv("PSPRECOMP_TEST_TEXUPDATE_RAW")) raw = t;   // tests: a local copy of the repository
     if (!psp_download_to_file(raw + "hashes.txt", remote_f.u8string(), nullptr, &err)) {
         std::fprintf(stderr, "[TEXUPDATE] could not read the texture list: %s\n", err.c_str());
         fs::remove(remote_f, ec);
@@ -268,13 +270,36 @@ void autoupdate(const fs::path dir) {
         changed.push_back(std::strtoull(kv.first.c_str(), nullptr, 16));
         if (changed.size() >= 32) { psp_texpack_files_changed(dir.u8string(), changed); changed.clear(); }   // shown as they arrive
     }
+    // Textures dropped from the repository: our flat <id><ext> files the list no longer has go (Niosa's files sit in subfolders).
+    std::vector<fs::path> stale;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string n = it->path().filename().u8string();
+        if (n.size() == 16 + ext.size() && n.compare(16, std::string::npos, ext) == 0 && n.find_first_not_of("0123456789abcdef") == 16 &&
+            !remote.count(n.substr(0, 16)))
+            stale.push_back(it->path());
+    }
+    int removed = 0;
+    if (stale.size() * 4 > remote.size()) {   // a list that drops a quarter of the pack is more likely broken than real
+        std::fprintf(stderr, "[TEXUPDATE] %zu files not in the list, none removed\n", stale.size());
+    } else {
+        for (const fs::path& p : stale) {
+            std::error_code e2;
+            if (!fs::remove(p, e2)) continue;
+            const std::string id = p.filename().u8string().substr(0, 16);
+            local.erase(id);
+            changed.push_back(std::strtoull(id.c_str(), nullptr, 16));
+            removed++;
+        }
+    }
+    for (auto it = local.begin(); it != local.end();) it = remote.count(it->first) ? std::next(it) : local.erase(it);
     psp_texpack_files_changed(dir.u8string(), changed);
     write_hashes(state, local);
     if (!failed) std::ofstream(stamp, std::ios::trunc) << "checked\n";
-    std::fprintf(stderr, "[TEXUPDATE] %zu textures in the list, %d updated, %d failed%s\n", remote.size(), updated, failed, first ? " (first check)" : "");
-    if (updated) {
+    std::fprintf(stderr, "[TEXUPDATE] %zu textures in the list, %d updated, %d removed, %d failed%s\n", remote.size(), updated, removed, failed,
+                 first ? " (first check)" : "");
+    if (updated || removed) {
         char msg[96];
-        std::snprintf(msg, sizeof msg, "HD textures updated (%d)", updated);
+        std::snprintf(msg, sizeof msg, "HD textures updated (%d)", updated + removed);
         ge_draw_toast(msg, 5000);
     }
 }
