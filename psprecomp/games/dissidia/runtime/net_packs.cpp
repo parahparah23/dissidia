@@ -56,7 +56,7 @@ void dissidia_comm_on_side(const uint8_t mac[6], const uint8_t* data, size_t len
 #include <vector>
 
 std::string psp_git_commit();   // psp_report.cpp
-std::string psp_gen_fingerprint();   // psp_report.cpp: hash of the generated code ("" = not computed)
+std::string psp_gen_fingerprint();   // runtime/src/main.cpp: hash of the generated code ("" = not computed)
 namespace psp_cloud { std::string sha256_hex(const std::vector<uint8_t>& data); }
 std::string dissidia_mods_dir();
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: the install/ dirs of the mod folders that are on

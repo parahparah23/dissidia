@@ -48,11 +48,7 @@ std::string psp_release_version();   // psp_ge_draw.cpp
 namespace fs = std::filesystem;
 
 std::string psp_git_commit() { return PSPRECOMP_GIT_COMMIT; }
-#ifndef PSPRECOMP_GEN_FP
-#define PSPRECOMP_GEN_FP ""
-#endif
-// (9 Dec) 6 hex digits of the generated code's hash (runtime/CMakeLists.txt), "" when not computed; part of the online build id (net_packs.cpp)
-std::string psp_gen_fingerprint() { return PSPRECOMP_GEN_FP; }   // the commit this build was made from (net build id, games/dissidia/runtime/net_packs.cpp)
+// psp_gen_fingerprint() (the generated code's hash) lives in main.cpp: the game target, which an SDK build (Android, release) compiles with its own code
 
 namespace psp_report {
 namespace {

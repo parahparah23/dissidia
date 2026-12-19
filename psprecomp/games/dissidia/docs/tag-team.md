@@ -430,9 +430,18 @@ pack on the RP6 was not the cause (abilities do not change `tag_fighters`). Cove
 
 **Generated-code fingerprint in the build id.** `runtime/CMakeLists.txt` hashes the generated code at configure time (SHA-256 over `generated/batch_*.cpp`, `dispatch.cpp`, `mid_entries.cpp`,
 `init_array.cpp`, `funcs.h` of the output and of every overlay set, sorted by path; NOT `data_sections.cpp` (region strings: the US and EU EBOOTs share the code) nor
-`include/recomp_fingerprint.h` (timestamp)); a regeneration rewrites `fingerprint.json`, which is a configure dependency. `psp_gen_fingerprint()` (psp_report.cpp) gives 6 hex digits;
+`include/recomp_fingerprint.h` (timestamp)); a regeneration rewrites `fingerprint.json`, which is a configure dependency. `psp_gen_fingerprint()` (runtime/src/main.cpp, see below) gives 6 hex digits;
 `local_commit()` (net_packs.cpp) appends `+g<hex>` after the `+m` math fingerprint: `<commit>+m<6>+g<6>` (28 characters, the build-id field holds 32). A build from a stale generated tree
 now shows "another player runs build ..." like another commit. Opt-outs: cmake `-DPSPRECOMP_GEN_FINGERPRINT=OFF`, env `PSPRECOMP_GENFP_OFF=1`; test aid `PSPRECOMP_TEST_GENFP=<hex>`.
+
+**Fingerprint mismatch between the APK and the desktop / Deck (19 Dec, the third time).** Two causes, both fixed. (1) The overlay folders were hashed in list order, and
+`android/build_game_and.sh` lists them supacc first (cb538f vs 03b77d from the same code): `runtime/cmake/psp_gen_fp.cmake` now sorts them (cmake `-DPSPRECOMP_GEN_FP_ORDER_OLD=ON`:
+list order). (2) The real one: the hash was a compile flag of `psp_report.cpp`, which is in the prebuilt CORE; every SDK build (Android's `core_and` is configured with
+`PSPRECOMP_OUTPUT_DIR` only, the release installers' core with no game at all) baked a hash of the main output only (442ebf vs 7c2c09) or nothing. `psp_gen_fingerprint()`
+now lives in `runtime/src/main.cpp`, the game target, and both `runtime/CMakeLists.txt` and `runtime/sdk/CMakeLists.txt` compute it with `psp_gen_fp.cmake` (installed with
+the SDK) from the game's own output + overlays (sdk `-DPSPRECOMP_GEN_FP_SDK_OLD=ON`: main output only). The value is a 6-char literal built inline (short-string), so
+`strings` on the binary does not find it: read it from the build's `build.ninja` / `flags.make` (`PSPRECOMP_GEN_FP=`) or the configure line "generated code fingerprint".
+Regression: `tagteam_test.py --only build_gen_fp` (in `--baseline`, 4 s).
 
 **Forfeit while a fallen slot fighter is parked (`[FFAFORFEIT]`).** Found by the 9 Dec baseline on a loaded host: the fight KO'd the CPU slot fighter before the scripted pause > Forfeit and
 the first Free-for-all never ended (battle clock frozen, `[KOLOOP] ... skipped` every frame). Pause > Forfeit puts retail's forfeit bit on the human's slot fighter (`+0x388 & DAT_089CA0B0` /
