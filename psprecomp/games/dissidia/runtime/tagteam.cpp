@@ -948,7 +948,7 @@ void lock_other_pos_hook(uint8_t* rdram, recomp_context* ctx);
 uint32_t g_natko_vic = 0; int g_natko_frames = 0;   // debug: NATKO victim traced every frame (frame hook)
 // The lock cycle of each pad-driven slot fighter (the human; in a Communications Mode battle both slot fighters): 0 foe, 1 the other enemy
 // (target), 2 EX core. Kept per fighter, not for the local human only, so every machine of a lock-step battle runs the same cycle for each player.
-struct CycState { int cyc = 0; uint32_t target = 0; };
+struct CycState { int cyc = 0; uint32_t target = 0; uint32_t base = 0; };   // base: the foe the cycle started from (cycbase_on)
 std::map<uint32_t, CycState> g_cycs;
 CycState& cyc_of(uint32_t a) { return g_cycs[a]; }
 float g_lock_press_t = -1e9f;               // battle age of the last L / R press (lock_mode_hook): the governor stays away for 1 s after it
@@ -4487,8 +4487,19 @@ bool ko_state(uint32_t a) { return !alive(a) || ko_script(a); }
 // The enemy fighter to cycle to from `foe` for `owner`: another living fighter of the other team, 0 if none.
 // The retail foe of `owner` (the slot fighter of the other side): the lock block's foe, which the cycle moves (+0x300 follows the lock), is not a stable
 // reference: with the foe on enemy 2 "the other enemy" was enemy 1 again and the lock / cursor flipped between the two every call (tag-reticle).
+// 19 Dec (#232 Teams mode, user: "when onion knight tagged in, it got stuck again"): with no slot fighter a foe (the other slot fighter is the player's team mate) the
+// cycle's foe was the fighter's foe word +0x300, which follows the cycle's pick (controller hook): the "other enemy" then left out the pick and answered the first
+// enemy again, so the lock answer never moved. Now the foe the cycle started from (CycState.base) while it runs. PSPRECOMP_TAGTEAM_CYCBASE_OLD=1: old.
+bool cycbase_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_CYCBASE_OLD") != nullptr; return !old; }
 uint32_t slot_enemy(uint32_t owner) {
     if (g_bs) for (int k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0) && a != owner && foes(a, owner)) return a; }
+    if (cycbase_on()) {   // the cycle's foe: at selector 0 the lock's answer (kept as base), while the cycle runs (or retail moved the selector this press) the kept one
+        auto valid = [&](uint32_t b) { return b != owner && ok(b, 0x12D0) && g_ram[psp_off((b + 0x542u))] == 0 && foes(b, owner) && standing(b); };
+        const auto it = g_cycs.find(owner); const int cyc = it != g_cycs.end() ? it->second.cyc : 0; const uint32_t base = it != g_cycs.end() ? it->second.base : 0u;
+        const uint32_t L = rd(owner + 0x5ACu), h1 = ok(L, 0x200) ? rd(L + 304u) : 0u;
+        if (cyc == 0 && ok(h1, 0x40) && rd(L + 248u) == owner && rd(L + 264u) == 1 && rd(h1 + 28u) == 0 && !rd(L + 252u)) { const uint32_t lt = call(LOCK_GET, L); if (valid(lt)) { g_cycs[owner].base = lt; return lt; } }
+        if (valid(base)) return base;
+    }
     return rd(owner + 0x300u);
 }
 // FFA: the opponents other than the foe, in fighter order (the lock cycle walks them: foe -> each of these -> the EX core -> foe)
@@ -4680,7 +4691,7 @@ void lock_mode_hook(uint8_t* rdram, recomp_context* ctx) {
             }
             if (cyc == 0 && other) {
                 cyc = 1; g_cyc_target = other; wr(h1 + 28u, 1);           // cycle to the other enemy instead of releasing the lock
-                if (g_log) std::fprintf(stderr, "[TAGTEAM] lock cycle: %08X -> the other enemy %08X\n", rd(owner + 0x300u), other);
+                if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs lock cycle: %08X -> the other enemy %08X (base %08X)\n", dissidia_battle_age() / 60.0f, rd(owner + 0x300u), other, cyc_of(owner).base);
                 ctx->r[2] = 1; return;
             }
             if (cyc < 2 && core) {
@@ -4688,13 +4699,15 @@ void lock_mode_hook(uint8_t* rdram, recomp_context* ctx) {
                 if (g_log) std::fprintf(stderr, "[TAGTEAM] lock cycle: -> the EX core\n");
                 ctx->r[2] = 1; return;
             }
-            const bool wrap = cyc != 0 && !std::getenv("PSPRECOMP_TAGTEAM_LOCKRELEASE");   // the end of the cycle goes straight back to the foe (a release in between made it 3 presses back to the main enemy with an EX core out)
+            const bool wrap = cyc != 0 && !std::getenv("PSPRECOMP_TAGTEAM_LOCKRELEASE");
+            const uint32_t back = cycbase_on() ? slot_enemy(owner) : 0u;   // (while the cycle runs: the slot foe or the foe it started from)   // the end of the cycle goes straight back to the foe (a release in between made it 3 presses back to the main enemy with an EX core out)
             cyc = 0; g_cyc_target = 0; wr(h1 + 28u, 0);               // the next lock starts on the foe again
             // the foe is the slot opponent again. 14 Dec [EXTRAL]: an extra has two slot fighters that are not itself (FFA: both its foes) and the loop left the LAST one, the
             // one the cycle had just shown, so the cycle stuck on it: an extra gets the first slot foe (slot_enemy). PSPRECOMP_TAGTEAM_EXTRAL_OLD=1: old.
             static const bool xw_old = std::getenv("PSPRECOMP_TAGTEAM_EXTRAL_OLD") != nullptr;
             if (!xw_old && is_extra_actor(owner)) { const uint32_t se = slot_enemy(owner); if (se != owner && ok(se, 0x12D0)) wr(owner + 0x300u, se); }
             else for (int k = 0; k < 2; k++) { const uint32_t sa = srd(g_bs + 56u + 4u * k); if (sa != owner && ok(sa, 0x12D0)) wr(owner + 0x300u, sa); }
+            if (back && !foes(rd(owner + 0x300u), owner)) wr(owner + 0x300u, back);   // (cycbase_on: never back to a team mate)
             if (lockdead_on() && many_foes()) { const uint32_t fw = rd(owner + 0x300u);   // ... unless that fighter is dead / held out (its tag-in pending): then the nearest standing enemy (the lock would sit on the body)
                 if (!ok(fw, 0x12D0) || !standing(fw) || lock_word_bad(fw, owner, 0u)) { const uint32_t ne = nearest_standing_enemy(owner);
                     if (ne) { wr(owner + 0x300u, ne); static int c = 0; if (c++ < 40) std::fprintf(stderr, "[LOCKDEAD] t=%.2fs %s %08X: lock cycle wrap: slot opponent %08X is not standing -> nearest standing enemy %08X\n", dissidia_battle_age() / 60.0f, role_of(owner), owner, fw, ne); } } }
@@ -6429,7 +6442,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
                 if (g_cyc == 0 && sel == 2 && other) { wr(h1 + 28u, 1); g_cyc = 1; g_cyc_target = other; if (g_log) std::fprintf(stderr, "[TAGTEAM] lock cycle: retail went to the EX core, steered to the other enemy %08X\n", other); }
                 else if (sel >= 0 && sel <= 2) { g_cyc = sel; if (sel != 1) g_cyc_target = 0; else if (!g_cyc_target) g_cyc_target = other;   /* retail took the other enemy itself: remember which (the FFA cycle walks on from it) */
                     if (sel == 0) { const uint32_t foe = slot_enemy(owner); if (ok(foe, 0x12D0)) { wr(owner + 0x300u, foe); wr(owner + 0x2FCu, foe); } }   /* the core was taken while locked: back on the foe, not left on the other enemy */
-                    if (g_log) std::fprintf(stderr, "[TAGTEAM] lock cycle: retail moved the selector to %d\n", sel); }
+                    if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs lock cycle: retail moved the selector to %d (%08X)\n", dissidia_battle_age() / 60.0f, sel, owner); }
             }
         }
     }
@@ -15007,6 +15020,17 @@ void aim_debug_force() {
     static bool zdone = false; static uint32_t zgen = ~0u; if (zgen != g_battle_gen) { zgen = g_battle_gen; zdone = false; }
     if (zt && !zdone && t >= static_cast<float>(std::atof(zt))) { zdone = true; wr(C + 0x2FCu, 0); std::fprintf(stderr, "[DBGAIM] t=%.2fs %s %08X: +0x2FC set to 0 (foe %08X)\n", t, role_of(C), C, rd(C + 0x300u)); }
 }
+bool slot_driver_mac(int side, uint8_t mac[6]);
+// 19 Dec (#232, user: "desktop and deck cannot change targets"): online, a slot fighter a player drives is a player before his brain's pad mode is set (battle start):
+// the aim fix took both slot fighters for CPUs at 5.5 s and LOCK_SET their lock blocks, whose override +252 then held the lock (retail's L handler does nothing
+// while it is set) until that target fell. Now the player branch (no LOCK_SET). PSPRECOMP_TAGTEAM_AIMSLOT_OLD=1: old.
+bool aim_player(uint32_t a) {
+    if (pad_driven(a)) return true;
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_AIMSLOT_OLD") != nullptr;
+    if (old || !comms_battle() || !g_bs) return false;
+    for (int k = 0; k < 2; k++) if (srd(g_bs + 56u + 4u * k) == a) { uint8_t m[6]; return slot_driver_mac(k, m); }
+    return false;
+}
 void aim_fix() {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOAIMFIX") != nullptr, lg = g_log && std::getenv("PSPRECOMP_TAGTEAM_AIMLOG") != nullptr;
     if (off || !g_bs || !g_nextra) return;
@@ -15017,7 +15041,7 @@ void aim_fix() {
     for (int i = 0; i < n; i++) {
         const uint32_t a = f[i];
         if (g_ram[psp_off((a + 0x542u))] != 0 || !alive(a)) continue;
-        if (pad_driven(a)) {   // a player's fighter: only a zero target word under a lock on a living enemy is filled (his free / unlocked state is left alone)
+        if (aim_player(a)) {   // a player's fighter: only a zero target word under a lock on a living enemy is filled (his free / unlocked state is left alone)
             static const bool nofill_p = std::getenv("PSPRECOMP_TAGTEAM_NOTGTFILL") != nullptr;
             const uint32_t Lp = rd(a + 0x5ACu), ltp = ok(Lp, 0x200) ? call(LOCK_GET, Lp) : 0u;
             if (!nofill_p && !rd(a + 0x2FCu) && valid(ltp, a)) { wr(a + 0x2FCu, ltp); if (g_log) { static int c = 0; if (c++ < 100) std::fprintf(stderr, "[TGTFILL] t=%.2fs player %s %08X: target word was 0 under lock %08X\n", dissidia_battle_age() / 60.0f, role_of(a), a, ltp); } }
