@@ -193,6 +193,7 @@ void psp_mem_watch_set(uint32_t addr);   // runtime debug memory watch (psp_disp
 int psp_func_ring_recent(uint32_t* out, int n);   // the function ring (empty unless tracing is on)
 void ge_draw_last_eye(float eye[3], float fwd[3]);
 extern float g_dissidia_last_eye[3], g_dissidia_last_tgt[3]; extern uint32_t g_dissidia_last_cam; extern float g_dissidia_shown_eye[3], g_dissidia_shown_tgt[3];
+uint32_t dissidia_tagteam_local_fighter();   // below (the fighter this machine drives online)
 extern uint32_t g_dissidia_vic_actor;   // camera.cpp: the winner of a finished tag battle (the victory view is checked)
 extern bool g_dissidia_entr_tight, g_dissidia_entr_more; extern uint32_t g_dissidia_entr_actor; extern float g_dissidia_entr_scale, g_dissidia_entr_t0, g_dissidia_entr_pose_at, g_dissidia_entr_until;   // camera.cpp: the call-in close-up
 void psp_mem_watch_set(uint32_t addr);   // runtime/src/psp_dispatch.cpp
@@ -12935,6 +12936,23 @@ void hudget_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_nextra && side < 2) { const uint32_t p = hud_panel_fighter(side); if (p) ctx->r[2] = static_cast<int32_t>(p);
         static uint32_t last[2] = {}; if (g_log && p != last[side]) { std::fprintf(stderr, "[HUDLOCK] t=%.2fs side %u panel -> %s %08X (human target %08X)\n", dissidia_battle_age() / 60.0f, side, ok(p, 0x12D0) ? role_of(p) : "?", p, rd(srd(g_bs + 56u + 4u * rd(g_bs + 84u)) + 0x2FCu)); last[side] = p; } }
 }
+// 18 Dec (#232 fighter role): the HUD lays its two panels out by FUN_089E968C(side) = "this side's slot fighter (bs+56) is the local player" (FUN_08842164:
+// the first actor whose vtable +0x144, +0x5B0 bit 2, is set); that panel goes on the left, FUN_089E95E0 -> 0. A machine whose fighter is an extra
+// (local_player_mark) matched neither side, so both panels went to the right, one over the other. Online the side bs+84 is then this machine's
+// (hud_panel_fighter shows the extra there). View only. PSPRECOMP_TAGTEAM_HUDLOCAL_OLD=1: retail's test.
+FuncPtr g_orig_hudlocal = nullptr;
+void hudlocal_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    const uint32_t side = static_cast<uint32_t>(ctx->r[4]);
+    g_orig_hudlocal(rdram, ctx);
+    if (side > 1 || !g_bs || !comms_battle() || !dissidia_ttnet_running()) return;
+    const uint32_t me = dissidia_tagteam_local_fighter();
+    if (!ok(me, 0x12D0) || me == srd(g_bs + 56u) || me == srd(g_bs + 60u)) return;
+    const bool mine = side == (rd(g_bs + 84u) & 1u);
+    static uint32_t logged = ~0u; if (logged != g_battle_gen && static_cast<int32_t>(ctx->r[2]) != (mine ? 1 : 0)) { logged = g_battle_gen;
+        std::fprintf(stderr, "[HUDLOCAL] battle %u: the HUD's own panel is side %u's (this machine drives extra %08X, not a slot fighter)\n", g_battle_gen, rd(g_bs + 84u) & 1u, me); }
+    ctx->r[2] = mine ? 1 : 0;
+}
 // Accessory icon rows (top of the HUD). Retail builds them once at battle start: module init FUN_089E1EC0 -> per side FUN_089E2304(block, side, flag) reads
 // the accessory ids of the fighter FUN_089E95B0(side) returns (record copy actor +0x30C, set at +16 + 0xC6 * set + 162, 10 halfwords), maps each through
 // FUN_088B29D8 and stores its icon type at block + 4 + 8 * i (+ 92 side, + 96 flag; blocks at obj + 68 + 104 * side). The per-frame FUN_089E2418 (called from the module
@@ -17560,13 +17578,18 @@ namespace {
 // started extras). me = 0: left as it is (this machine drives nothing now: spectating, or between fighters).
 void local_player_mark(uint32_t me) {
     if (!g_bs || !ok(me, 0x12D0)) return;
+    // The camera mark moves once, when this machine's fighter changes (as FUN_08B2EF44 sets it once): retail's own shots move +0x125 too (the intro's
+    // entrances at 2.8 s / 4.7 s show the other slot's controller) and must not be undone every frame. Bit 2 is kept every frame.
+    static uint32_t last_me = 0, last_gen = ~0u;
+    if (last_gen != g_battle_gen) { last_gen = g_battle_gen; last_me = 0; }
+    const bool moved = me != last_me; last_me = me;
     uint32_t fs[2 + 10]; int n = 0;
     for (uint32_t k = 0; k < 2; k++) fs[n++] = srd(g_bs + 56u + 4u * k);
     for (int i = 0; i < g_nextra && n < 12; i++) if (g_extra[i].started) fs[n++] = g_extra[i].actor;
     for (int j = 0; j < n; j++) {
         const uint32_t a = fs[j]; if (!ok(a, 0x12D0)) continue;
         const bool mine = a == me; uint8_t& fl = gw_b(g_ram, psp_off((a + ACT_FLAGS)));
-        const uint32_t lb = rd(a + ACT_LOCKBLK); uint8_t* on = ok(lb, 0x310) ? &gw_b(g_ram, psp_off((lb + 0x125u))) : nullptr;
+        const uint32_t lb = rd(a + ACT_LOCKBLK); uint8_t* on = moved && ok(lb, 0x310) ? &gw_b(g_ram, psp_off((lb + 0x125u))) : nullptr;
         const bool had = (fl & 4u) != 0, had_cam = on && *on;
         if (had == mine && (!on || had_cam == mine)) continue;
         fl = static_cast<uint8_t>(mine ? (fl | 4u) : (fl & ~4u)); if (on) *on = mine ? 1u : 0u;
@@ -17612,6 +17635,12 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
             // fighter this machine drives. PSPRECOMP_TAGTEAM_LOCALPL_OLD=1: the old view-only slot / chase cameras.
             static const bool lpold = tt_getenv_("PSPRECOMP_TAGTEAM_LOCALPL_OLD") != nullptr;
             if (!lpold) local_player_mark(dissidia_tagteam_local_fighter());
+            if (tt_getenv_("PSPRECOMP_TAGTEAM_FR_LOCALSLOT")) {   // experiment (#232 step 2): bs+84 = the side of the extra this machine drives, when it drives no slot
+                bool slot = false; for (int k = 0; k < 2; k++) slot = slot || dissidia_ttnet_local_drives(k, f);
+                for (int i = 0; i < g_nextra && !slot; i++) if (dissidia_ttnet_local_drives(2 + i, f)) { const uint32_t sd = g_extra[i].side & 1u;
+                    if (rd(g_bs + 84u) != sd) { std::fprintf(stderr, "[FIGHTERROLE] battle %u f%u: local slot %u -> %u (extra %d, side %u)\n", g_battle_gen, f, rd(g_bs + 84u), sd, i, sd); wr(g_bs + 84u, sd); }
+                    break; }
+            }
             for (int k = 0; k < 2; k++) if (dissidia_ttnet_local_drives(k, f)) want = (lpold && k != hs) ? k : -1;
             // a human-driven extra: a view-only chase camera on it (its camera slot 4 + index is stepped, but its look-at stays at the origin)
             static const bool slotcam = tt_getenv_("PSPRECOMP_TTLOCK_VIEW_SLOTCAM") != nullptr;
@@ -19332,6 +19361,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (!g_orig_cgate) { g_orig_cgate = fn(0x08B02784u); if (g_orig_cgate) psp_dispatch_register(0x08B02784u, cgate_hook); }
     if (!g_orig_actl) { g_orig_actl = fn(0x08B031ACu); if (g_orig_actl) psp_dispatch_register(0x08B031ACu, actl_hook); }
     npanel::install();
+    if (!g_orig_hudlocal && !std::getenv("PSPRECOMP_TAGTEAM_HUDLOCAL_OLD")) { g_orig_hudlocal = fn(0x089E968Cu); if (g_orig_hudlocal) psp_dispatch_register(0x089E968Cu, hudlocal_hook); }
     if (hudlock_on() && !g_orig_hudget) { g_orig_hudget = fn(0x089E95B0u); if (g_orig_hudget) psp_dispatch_register(0x089E95B0u, hudget_hook);
         if (!std::getenv("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hudref = fn(0x089DEDB0u); if (g_orig_hudref) psp_dispatch_register(0x089DEDB0u, hudref_hook); } }
     if (!g_orig_accui && !std::getenv("PSPRECOMP_TAGTEAM_NOACCUI")) { g_orig_accui = fn(0x089E1FD0u); if (g_orig_accui) psp_dispatch_register(0x089E1FD0u, accui_hook); }

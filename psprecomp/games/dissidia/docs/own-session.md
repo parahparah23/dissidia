@@ -786,3 +786,10 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
   - Found on the way: camera.cpp `view_slot_frame` read the manager's per-slot records 0x30 apart; FUN_08B3CA24 steps them 0xB0 apart, so the
     old handover view (`dissidia_camera_set_view_slot`, now only under LOCALPL_OLD and `PSPRECOMP_TTLOCK_VIEW_SLOTCAM`) showed the wrong
     memory for every slot past 0. Fixed to 0xB0.
+
+18 Dec, fighter role step 1 (follow-up): (a) the camera mark (+0x125) moved every frame undid retail's own intro shots on the slot
+machines (+0x125 on the other slot at 2.8 s / 4.7 s): it now moves once, when the driven fighter changes; bit 2 is kept every frame.
+(b) C's HUD drew both big panels on the right: the HUD places a panel left when FUN_089E968C(side) = "bs+56[side] is FUN_08842164()",
+the first actor with vt+0x144 (bit 2), and an extra is neither slot. hudlocal_hook answers "side bs+84" while this machine's fighter is
+an extra (PSPRECOMP_TAGTEAM_HUDLOCAL_OLD=1: retail). Both do nothing while the machine drives no one, so spectating stays as it was
+(user: "we still need be able to spectate"). mp_extra_lock_ffa / _2v2 found the driver by the chase-camera line: they now also read [LOCALPL].

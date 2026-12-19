@@ -2582,6 +2582,8 @@ def check_mp_extra_driver(a, out):
         lines = log_lines(path) if os.path.exists(path) else []
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
         v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC 0 mismatched (%s)' % (side, mm[-1] if mm else 'no NETSYNC line'))
+        if side == 'A':   # (a slot machine already holds the mark: nothing moves, retail's own intro shots (+0x125 on the other slot at 2.8 s) stay)
+            v.check(not any('[LOCALPL]' in l for l in lines), 'copy A: retail\'s mark left alone on a slot machine (%d [LOCALPL] lines)' % sum('[LOCALPL]' in l for l in lines))
         if side == 'B': continue
         walk = xview_walk(lines)
         role = 'slot' if side == 'A' else 'extra'
@@ -2592,6 +2594,7 @@ def check_mp_extra_driver(a, out):
             v.check(any(re.search(r'\[LOCALPL\] .*\(extra, char \d+\): this machine\'s local player now', l) for l in lines), 'copy C: retail\'s local-player mark moved to its extra')
             v.check(any(re.search(r'\[LOCALPL\] .*\(slot fighter, char \d+\): this machine\'s local player no longer', l) for l in lines), 'copy C: and off the slot fighter retail gave it')
             v.check(not any('[TTLOCK] view: chase camera on the extra this machine drives' in l for l in lines), 'copy C: no spectator chase camera on its extra')
+            v.check(any('[HUDLOCAL]' in l for l in lines), 'copy C: the HUD puts its extra\'s panel on the left ([HUDLOCAL]; else both panels draw on the right)')
             sh = [(int(m.group(1)), int(m.group(2))) for l in lines for m in [re.search(r'\[XVIEW\] .*\(extra \d+\) .* camslot (-?\d+) .*\| shown slot (\d+) ', l)] if m]
             v.check(bool(sh) and sh[-1][0] >= 4 and sh[-1][1] == sh[-1][0], 'copy C: the game itself shows its extra\'s camera slot (camslot / shown: %s)' % (sh[-1] if sh else '-',))
     return v.ok, v.lines
@@ -4497,7 +4500,8 @@ def _mp_extra_lock(a, out, mode):
     t0 = time.time(); drv = None; actor = None
     while time.time() - t0 < 420 and p.poll() is None and drv is None:
         for k, c in enumerate('ABC'):
-            m = re.search(r'\[TTLOCK\] view: chase camera on the extra this machine drives, ([0-9A-F]{8})', text(c))
+            m = re.search(r'\[TTLOCK\] view: chase camera on the extra this machine drives, ([0-9A-F]{8})', text(c)) or \
+                re.search(r'\[LOCALPL\] t=[\d.]+s ([0-9A-F]{8}) \(extra, char \d+\): this machine\'s local player now', text(c))   # (18 Dec: the chase camera is LOCALPL_OLD only)
             if m: drv, actor = k, m.group(1); break
         time.sleep(1)
     v.check(drv is not None, 'a copy drives an extra (%s, %s)' % ('ABC'[drv] if drv is not None else None, actor))
