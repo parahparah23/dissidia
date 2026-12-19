@@ -186,6 +186,7 @@ bool dissidia_match_paused();    // framerate.cpp: the debug menu's Enemy AI opt
 uint32_t dissidia_camera_manager();   // camera.cpp
 void dissidia_camera_set_view_slot(int slot);   // camera.cpp: which camera-manager slot this machine VIEWS (-1 = the game's), view-only
 void dissidia_camera_set_view_follow(uint32_t actor);   // camera.cpp: view-only chase camera on an actor (0 = off)
+void dissidia_camera_set_view_ctl(uint32_t ctl);   // camera.cpp: view-only, show a camera controller's eye / look-at (0 = off)
 std::string dissidia_mods_dir();
 void tagteam_fx_entrance(uint32_t actor, float now, float pose_at, float until);   // tagteam_fx.cpp: the entrance effect
 void tagteam_fx_frame(const uint8_t* rdram, float age);
@@ -17579,15 +17580,21 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     {   // view only (multiplayer handovers): this machine's camera shows the fighter it drives: another slot's camera (dissidia_camera_set_view_slot,
         // the camera manager's slot table itself is simulation state) or a human-driven extra's camera slot; -1 = the game's own choice.
-        static int shown = -3; static uint32_t shown_actor = 0;
-        int want = -1; uint32_t want_actor = 0;
+        static int shown = -3; static uint32_t shown_actor = 0, shown_ctl = 0;
+        int want = -1; uint32_t want_actor = 0, want_ctl = 0;
         if (g_bs && comms_battle() && dissidia_ttnet_running()) {
             g_ram = rdram;
             const uint32_t f = dissidia_ttnet_frame(); const int hs = static_cast<int>(rd(g_bs + 84u) & 1u);
             for (int k = 0; k < 2; k++) if (dissidia_ttnet_local_drives(k, f)) want = (k == hs) ? -1 : k;
             // a human-driven extra: a view-only chase camera on it (its camera slot 4 + index is stepped, but its look-at stays at the origin)
             static const bool slotcam = tt_getenv_("PSPRECOMP_TTLOCK_VIEW_SLOTCAM") != nullptr;
-            for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && !is_down(g_extra[i].actor) && alive(g_extra[i].actor) && dissidia_ttnet_local_drives(2 + i, f)) { if (slotcam && g_extra[i].camslot >= 0) want = g_extra[i].camslot; else want_actor = g_extra[i].actor; }
+            // 18 Dec (#232 fighter role; measured with [XVIEW]): the extra's own camera controller is a working lock-on camera on every machine and its
+            // walk is turned by it, but its driver saw the spectators' chase camera (7 m out, eased, not the walk's camera). The driver now sees that
+            // controller (view_ctl_frame). PSPRECOMP_TAGTEAM_XDRIVER_OLD=1: the chase camera.
+            static const bool xdold = tt_getenv_("PSPRECOMP_TAGTEAM_XDRIVER_OLD") != nullptr;
+            for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && !is_down(g_extra[i].actor) && alive(g_extra[i].actor) && dissidia_ttnet_local_drives(2 + i, f)) {
+                const uint32_t lb = rd(g_extra[i].actor + ACT_LOCKBLK);
+                if (slotcam && g_extra[i].camslot >= 0) want = g_extra[i].camslot; else if (!xdold && ok(lb, 0x310)) want_ctl = lb; else want_actor = g_extra[i].actor; }
         } else if (shown == -3) want = -3;
         if (g_bs) {   // during an EX Burst: a fighter in it sees the burst (the game's choice: its attacker's camera slot); one outside it sees
             // the burst too under the freeze rule (it is held anyway), and keeps its own camera under the keep-fighting rule (view only)
@@ -17600,7 +17607,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
                     for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && dissidia_ttnet_local_drives(2 + i, f)) me = g_extra[i].actor; }
                 else me = srd(g_bs + 56u + 4u * hs);
                 const bool inside = me && (me == exb_p0(c) || me == exb_p1(c));
-                want = -1; want_actor = 0;
+                want = -1; want_actor = 0; want_ctl = 0;
                 if (!inside && exb_rule_fight() && ok(me, 0x12D0)) { const uint32_t mgr = dissidia_camera_manager(), lb = rd(me + ACT_LOCKBLK);
                     for (int s = 0; s < 8 && mgr; s++) if (lb && rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(s)) == lb) want = s;
                     g_view_outside_exb = !tt_getenv_("PSPRECOMP_TAGTEAM_NOEXBFXHIDE"); }   // (=1: show the burst presentation anyway, an A/B test aid)
@@ -17612,6 +17619,8 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         if (g_bs && !want_actor) if (const char* tf = tt_getenv_("PSPRECOMP_TAGTEAM_TESTFOLLOW")) { int xi = 0; float ts = 0.f;
             if (std::sscanf(tf, "%d:%f", &xi, &ts) == 2 && dissidia_battle_age() >= ts * 60.f && xi >= 0 && xi < g_nextra && g_extra[xi].started && ok(g_extra[xi].actor, 0x12D0)) want_actor = g_extra[xi].actor; }
         if (g_bs && !want_actor) { g_ram = rdram; g_spec_view = ffa_spectate_target(); if (g_spec_view) { want_actor = g_spec_view; want = -1; } { { tagteam_hud_spectate(g_spec_view ? "Spectating " + char_label(actor_char(g_spec_view), true) + " - L: next" : std::string()); } } } else if (!g_bs) g_spec_view = 0;   // (ffa-spectate; online too: the slot camera of the out body is replaced by the chase view, view only)
+        if (want_actor) want_ctl = 0;   // spectating / the follow test aid win
+        if (want_ctl != shown_ctl) { shown_ctl = want_ctl; dissidia_camera_set_view_ctl(want_ctl); std::fprintf(stderr, "[TTLOCK] view: %s%08X\n", want_ctl ? "the camera controller of the extra this machine drives, " : "extra's camera controller off, ", want_ctl); }
         if (want_actor != shown_actor) { shown_actor = want_actor; dissidia_camera_set_view_follow(want_actor); std::fprintf(stderr, "[TTLOCK] view: %s%08X\n", want_actor ? "chase camera on the extra this machine drives, " : "chase camera off, ", want_actor); }
         if (want != shown) { shown = want; dissidia_camera_set_view_slot(want < 0 ? -1 : want); if (want > -3) std::fprintf(stderr, "[TTLOCK] view: camera slot %d (%s)\n", want, want < 0 ? "the game's own" : "the fighter this machine drives"); }
         // [XVIEW] (18 Dec, #232 fighter role; PSPRECOMP_TAGTEAM_XVIEWLOG=1, read only): every 10 ticks, the fighter this machine drives, its camera controller,

@@ -364,6 +364,17 @@ bool view_follow_frame(uint32_t eye) {
     for (int i = 0; i < 3; i++) { wrf(eye + 4u * i, E[i]); wrf(eye + 0x10u + 4u * i, T[i]); }
     return true;
 }
+// 18 Dec (#232 fighter role): the driver of a human-driven tag extra sees that extra's own camera controller (actor +0x5AC: eye +0x00, look-at
+// +0x40, stepped on every machine as simulation state; its walk is turned by it). The camera manager's copy for its slot 4 + index is not it
+// (measured: it framed no fighter), so the controller is read directly. View only. 0 = off.
+uint32_t g_view_ctl = 0;
+bool view_ctl_frame(uint32_t eye) {
+    if (!g_view_ctl) return false;
+    float E[3], T[3];
+    if (!rdvec(g_view_ctl, E) || !rdvec(g_view_ctl + 0x40u, T)) return false;
+    for (int i = 0; i < 3; i++) { wrf(eye + 4u * i, E[i]); wrf(eye + 0x10u + 4u * i, T[i]); }
+    return true;
+}
 void view_slot_frame(uint32_t eye) {
     if (g_view_slot == -2) { const char* e = std::getenv("PSPRECOMP_CAM_VIEW_SLOT"); g_view_slot = e && *e ? std::atoi(e) : -1; }
     if (g_view_slot < 0 || g_view_slot > 7 || !g_mgr) return;
@@ -387,6 +398,7 @@ void dissidia_camera_set_view_slot(int slot) { g_view_slot = slot; }   // view o
 // View only: a chase camera on an actor (a human-driven tag extra: its own lock-block camera is stepped but its target stays at the origin;
 // see docs/tag-team.md "Multiplayer: handovers"), behind it, looking past it toward its foe (actor +0x300). 0 = off.
 void dissidia_camera_set_view_follow(uint32_t actor) { g_view_actor = actor; }
+void dissidia_camera_set_view_ctl(uint32_t ctl) { g_view_ctl = ctl; }   // view only: show this camera controller's eye / look-at (0 = off; see view_ctl_frame)
 
 // How far the free camera has turned the view to the RIGHT of the game's own camera, radians (negative: to the left); 0 when
 // the camera module is not running (menus, no battle). input.cpp turns the left stick by this so "up" goes into the screen.
@@ -671,7 +683,7 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
     float E[3], F[3], w = 0.f;
     bool held_now = false;
     float game_az = 0.f;
-    if (g_in_update && cam == g_mgr && g_eye_calls == 0) { if (!view_follow_frame(eye)) view_slot_frame(eye); }
+    if (g_in_update && cam == g_mgr && g_eye_calls == 0) { if (!view_ctl_frame(eye) && !view_follow_frame(eye)) view_slot_frame(eye); }
     if (first_eye) for (int i = 0; i < 3; i++) { g_dissidia_shown_eye[i] = rdf(eye + 4u * i); g_dissidia_shown_tgt[i] = rdf(eye + 0x10u + 4u * i); }
     if (g_in_update && cam == g_mgr && g_eye_calls == 0 && g_hold_on) {
         const float ge[3] = {rdf(eye), rdf(eye + 4), rdf(eye + 8)}, gt[3] = {rdf(eye + 0x10), rdf(eye + 0x14), rdf(eye + 0x18)};
