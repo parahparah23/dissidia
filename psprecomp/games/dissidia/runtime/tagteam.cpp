@@ -3712,6 +3712,8 @@ bool cpu_plan_battle(int k, bool tag, int* out) {
             bool used[64] = {}; for (int sd = 0; sd < 2; sd++) { const PartyList pt = read_party(sd); for (int i = 0; i < pt.n; i++) if (pt.ids[i] > 0 && pt.ids[i] < 64) used[pt.ids[i]] = true; }
             for (const NetPlayer& hq : pl) for (int x = 0; x < 3; x++) if (hq.xp[x] > 0 && hq.xp[x] < 64) used[hq.xp[x]] = true;   // (the humans' picks 3..: no CPU takes them)
             bool human[64] = {}; for (const NetPlayer& hq : pl) { const uint8_t hc[5] = {hq.pick_main, hq.pick_tag, hq.xp[0], hq.xp[1], hq.xp[2]}; for (uint8_t c : hc) if (c > 0 && c < 64) human[c] = true; }   // (the edits' check: the humans' picks, as the players screen had them)
+            { uint64_t um = 0, hm = 0; for (int c = 0; c < 64; c++) { if (used[c]) um |= 1ull << c; if (human[c]) hm |= 1ull << c; }   // (19 Dec diag: the line-up's inputs, compared between copies)
+              std::fprintf(stderr, "[CPUPLAN] line-up inputs: crows %d, edits %08X, used %016llX, humans %016llX, battle table %d\n", crows, eh, (unsigned long long)um, (unsigned long long)hm, g_cpuedit_bat_on ? 1 : 0); }
             cpu_plan_from(cpu_plan_seed(hp), used, 12, g_cpuplan.main, g_cpuplan.tag, g_cpuplan.ext, crows, ced, human); g_cpuplan.ok = true;
             if (ced) { std::string o; for (int k = 0; k < crows; k++) { char t[48]; std::snprintf(t, sizeof t, "%s%d/%d/%d/%d/%d", k ? " " : "", g_cpuplan.main[k], g_cpuplan.tag[k], g_cpuplan.ext[0][k], g_cpuplan.ext[1][k], g_cpuplan.ext[2][k]); o += t; } std::fprintf(stderr, "[CPUEDIT] battle CPU rows with the players' edits (main/tag-in/3rd/4th/5th): %s\n", o.c_str()); }
             if (budget_on() && crows > 0) { std::string o; for (int k = 0; k < crows; k++) { char t[40]; std::snprintf(t, sizeof t, "%s%d", k ? " " : "", cpu_row_fighters(k)); o += t; } std::fprintf(stderr, "[CPUPLAN] battle CPU rows' fighters (main + tag-ins the chain brings; limit %d per team): %s\n", fighters_battle_fpp(), o.c_str()); }
@@ -18598,7 +18600,11 @@ int roster_pack_base(uint8_t* out, int max);
 // 16 Dec (CPU edits): then 'C' + the host's CPU edits table (tagteam_lobby.h CpuEdits) when there is one and every copy knows it; the battle's table on every copy.
 int dissidia_tagteam_roster_pack(uint8_t* out, int max) {
     g_cpuedit_bat_on = false;
-    int n = roster_pack_base(out, max); if (n <= 0 || fighters_old() || dissidia_tagteam_lobby_fpp() <= 2) return n;
+    // 19 Dec (#232, Teams online split at frame 164 = the extras' start): the picks went only with a limit above 2, so a member's battle snapshot had none while the host's
+    // own had every player's (a leftover 3rd pick too): the CPU line-up (cpu_plan_battle: the humans' picks are taken) came out different on the host, its CPU extra another
+    // character. The picks now always go, so every copy's line-up has the same inputs. PSPRECOMP_TAGTEAM_ROSTERPICKS_OLD=1: only with a limit above 2 (old).
+    static const bool picks_old = std::getenv("PSPRECOMP_TAGTEAM_ROSTERPICKS_OLD") != nullptr;
+    int n = roster_pack_base(out, max); if (n <= 0 || fighters_old() || (picks_old && dissidia_tagteam_lobby_fpp() <= 2)) return n;
     const int cnt = out[4]; if (n + 3 + 8 * cnt > max) return n;
     out[n] = 'X'; out[n + 1] = static_cast<uint8_t>(cnt); out[n + 2] = static_cast<uint8_t>(dissidia_tagteam_lobby_fpp()); n++;   // (the limit too: a member's lobby in the battle is not the host's beacon)
     for (int i = 0; i < cnt; i++) { const NetPlayer& p = g_snap[static_cast<size_t>(i)]; uint8_t* q = out + n + 2 + 8 * i; q[0] = p.pick_main; q[1] = p.pick_tag; std::memcpy(q + 2, p.xp, 3); std::memcpy(q + 5, p.xj, 3); }
@@ -18683,7 +18689,7 @@ bool dissidia_tagteam_roster_adopt(const uint8_t* d, int n) {   // a member: the
     { int b = 5 + kRosterRec * cnt + 5; if (n >= b + 2 && d[b] == 'M') { b += 2; if (n >= b + 2 && d[b] == 'W') b += 2 + d[b + 1]; }   // (16 Dec: the host's tag-in rules after the team tails)
       if (n >= b + 2 && d[b] == 'G') { g_shared_tagrule = d[b + 1] & 63; g_shared_tagrule_set = true; std::fprintf(stderr, "[TAGMENU] host's tag-in rules: %d\n", g_shared_tagrule); b += 2; }
       if (n >= b + 3 + 8 * cnt && d[b] == 'X' && d[b + 1] == cnt) {   // (16 Dec, #232 FIGHTERS: the host's limit and its copy of every player's picks)
-          g_shared_fpp = std::clamp<int>(d[b + 2], 1, 5); b++;
+          g_shared_fpp = d[b + 2] > 2 ? std::clamp<int>(d[b + 2], 1, 5) : 0; b++;   // (a limit of 1 or 2: as before the picks always went, unset = 2)
           std::string o = " limit " + std::to_string(g_shared_fpp) + ":"; for (int i = 0; i < cnt; i++) { const uint8_t* q = d + b + 2 + 8 * i; NetPlayer& p = g_snap[static_cast<size_t>(i)]; p.pick_main = q[0]; p.pick_tag = q[1]; std::memcpy(p.xp, q + 2, 3); std::memcpy(p.xj, q + 5, 3); char t[48]; std::snprintf(t, sizeof t, " %d+%d+%d,%d,%d", q[0], q[1], q[2], q[3], q[4]); o += t; }
           std::fprintf(stderr, "[FIGHTERS] host's roster: picks per player (main+tag-in+3rd,4th,5th):%s\n", o.c_str());
           const int cb = b + 2 + 8 * cnt;   // (16 Dec, CPU edits: the host's table for the battle)

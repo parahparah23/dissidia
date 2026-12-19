@@ -7248,6 +7248,17 @@ In a Teams match the two slot fighters can be team mates (the user's: desktop + 
 - Retail's selector-0 answer (lock handler vtable +0x74 -> the owner's vtable +0x134) is not the foe word +0x300. `[LOCKCHG] ... agree 0` lines show where they differ.
 - Check: `mp_teams_lockcycle`. Which copy gets seat 1 varies (copy C or B), so the check retries until the model is 0,1,0,1. It tells the slot-fighter copies by `[TTLOCK] ... own lock-step ... (game object ...: fighter, local player N)`; the extra driver's copy says `spectator`.
 
+### FIXED: Teams online split at frame 164-165, the CPU line-up differed on the host (19 Dec, #232)
+
+The user's second Teams match split from frame 165 (blamed at first on the desktop's old build). `tagteam_test.py --only mp_teams_rstick_hit` reproduces it on one host
+(Teams, 3 copies + a CPU, `--tag`): every copy but the host reports `extras` differing at frame 164, where the extras start, then `tag_fighters` at 165; the host's CPU extra
+was another character (char 12 vs 22). The line-up (`cpu_plan_battle`) is drawn from the same seed on every copy but leaves out the characters the humans picked
+(`used`: the side parties and every player's picks 3-5, `xp`). A member's battle snapshot (`g_snap`, adopted from the host's roster) had no picks: the roster carried them
+only in its 'X' tail, packed only with a fighters-per-player limit above 2. The host's own snapshot (its live beacon list) had them, including a leftover 3rd pick, so its
+pool was one character shorter and every CPU pick after the shuffle moved. `[CPUPLAN] line-up inputs: crows, edits, used, humans` prints the inputs once per battle;
+they must be the same on every copy. Fix: the 'X' tail always goes (a member takes its limit only when it is above 2, so the limit itself is as before).
+Opt-out `PSPRECOMP_TAGTEAM_ROSTERPICKS_OLD=1` (the check FAILs with it: 2024 mismatches on the host; PASS with the fix, the same line-up on all three copies).
+
 ### Open: mid-battle desync on the first hit by the desktop's fighter on a human-driven extra (19 Dec)
 
 User's match: Teams, about 506 s in, frame 15201. The desktop's fighter (slot 0, the local player there) hit Onion Knight, the RP6's human-driven extra, a called-in tag-in who was standing idle. The hit landed on the Deck and the RP6 (BREAK) but not on the desktop. At that frame the checked fields still matched, apart from the attacker's hit-confirm words (+0x308 = victim, +0x380 0x48 -> 0x1B48, +0xF78, the +0x106C counters) and `extras`. The two peers agree with each other; only the attacker's own machine differs. The teams model, the seats and the lock targets were the same on all three machines. The resync patches then did not hold ("patch ... did NOT hold"), and the match stayed out of sync. The desktop had the mouse camera captured during the hit. Not found yet. Run the next match with `PSPRECOMP_NETSYNC_RING=1` on every machine (multiplayer.md) so the first bad frame gets a full dump.
