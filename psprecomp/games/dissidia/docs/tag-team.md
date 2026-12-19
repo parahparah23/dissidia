@@ -2641,7 +2641,7 @@ block (`LOCK_SET`). Only the master's own state is read (not bs+84), so every ma
 `PSPRECOMP_TAGTEAM_ASSISTFOLLOW=0` = retail. Log: `[TAGTEAM] t=.. assist A (master M) now aims at T (was foe F tgt G)`. Seen: assist re-aimed at the
 partner when the human's foe became the partner (7.87 s) and back with the lock cycle (18.43 s / 35 s / 37 s); retail rewrites the foe once at the
 cycle (a 1-frame flip, corrected the next frame).
-**Not verified:** a human-called assist hitting the partner. In the headless harness the player's assist call never started (taps R+CIRCLE / R+TRIANGLE /
+**Not verified:** a human-called assist hitting the partner (19 Dec: those taps used the wrong chord; the Brave assist is L + Circle, and with it a headless call works, see own-session.md "extras feature-complete"). In the headless harness the player's assist call never started (taps R+CIRCLE / R+TRIANGLE /
 R+SQUARE / combos, both HUD-side gauges forced to 10000 with `PSPRECOMP_TAGTEAM_ASSISTFILL=1`: slot 0's assist stayed script 1 although SQUARE taps
 worked); only the CPU's own call (script 240 -> 101 -> 10050..) was seen. The aim words are verified, the hit on the partner is inferred.
 **Ranged moves (Vaan / Bartz fire the wrong way).** Not reproduced: `PSPRECOMP_TAGTEAM_AIMLOG=1` (`[AIM]` lines: every CPU fighter's foe / target / lock

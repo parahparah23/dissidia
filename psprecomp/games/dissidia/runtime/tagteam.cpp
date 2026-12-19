@@ -823,6 +823,7 @@ int hit_attackers(uint32_t out[8]); bool ao9_wall_pass(uint32_t c, uint32_t v); 
 void stock_hook(uint8_t* rdram, recomp_context* ctx);
 void rules_hook(uint8_t* rdram, recomp_context* ctx);
 void slotactor_hook(uint8_t* rdram, recomp_context* ctx);
+FuncPtr g_orig_sumflag = nullptr; void sumflag_hook(uint8_t* rdram, recomp_context* ctx);   // extras' "may summon" flag (below member_stone)
 FuncPtr g_orig_rules = nullptr, g_orig_slotactor = nullptr;   // round guard (rules_hook)
 FuncPtr g_orig_dmg = nullptr; void dmg_hook(uint8_t* rdram, recomp_context* ctx);
 std::set<uint32_t> g_ko_mark;
@@ -2379,6 +2380,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_orig_dtor && !std::getenv("PSPRECOMP_TAGTEAM_NOTEARDOWN")) { g_orig_dtor = fn(FIGHTER_DTOR); if (g_orig_dtor) psp_dispatch_register(FIGHTER_DTOR, dtor_hook); }
     if (!g_orig_dmg && std::getenv("PSPRECOMP_TAGTEAM_LETHALCLAMP")) { g_orig_dmg = fn(0x08AE6D2Cu); if (g_orig_dmg) psp_dispatch_register(0x08AE6D2Cu, dmg_hook); }   // opt-in experiment: HP attacks do not go through FUN_08AE6D2C (never fired)
     if (!g_orig_rules && !std::getenv("PSPRECOMP_TAGTEAM_NOROUNDGUARD")) { g_orig_rules = fn(0x08A23DA8u); g_orig_slotactor = fn(0x08A22C78u); if (g_orig_rules && g_orig_slotactor) { psp_dispatch_register(0x08A23DA8u, rules_hook); psp_dispatch_register(0x08A22C78u, slotactor_hook); } }
+    if (!g_orig_sumflag && !std::getenv("PSPRECOMP_TAGTEAM_XSUMFLAG_OLD") && (g_orig_sumflag = fn(0x08A233ACu))) psp_dispatch_register(0x08A233ACu, sumflag_hook);
     if (!g_orig_gfxclaim && !std::getenv("PSPRECOMP_TAGTEAM_GFXCLAIM_OLD")) { g_orig_gfxclaim = fn(0x0886D0D8u); if (g_orig_gfxclaim) psp_dispatch_register(0x0886D0D8u, gfxclaim_hook); }
     if (!g_orig_gfxalloc2 && !std::getenv("PSPRECOMP_TAGTEAM_GFXCLAIM_OLD")) { g_orig_gfxalloc2 = fn(0x0886D2C4u); if (g_orig_gfxalloc2) psp_dispatch_register(0x0886D2C4u, gfxalloc2_hook); }
     if (!g_orig_ast3) { g_orig_ast3 = fn(0x08AED83Cu); if (g_orig_ast3) psp_dispatch_register(0x08AED83Cu, ast3_hook); }
@@ -4920,6 +4922,13 @@ bool assist_off_now();
 void xas_choice(uint32_t actor, int& ach, int& acost) {   // (a lock-step battle uses only the character data: the same on every machine)
     ach = -1; acost = 0; const int c = actor_char(actor); if (c <= 0) return;
     if (auto it = g_match_cache.find(c); !psp_adhoc_in_session() && it != g_match_cache.end() && it->second.size() > 4187) { ach = static_cast<int8_t>(it->second[4186]); acost = it->second[4187]; if (ach > 0) return; }
+    // 19 Dec (#232, "extras need to be fully feature complete"): online the character data below is THIS machine's save (char 27 has none here: -1, so every extra got the
+    // slot's retail assist). A player's own assist pick is in his record in the lobby's party data table: set (+0x773) + 0xB8 = assist char, + 0xB9 = its costume (the side
+    // records carry the same pair at +0xC8 / +4186), the same on every machine. PSPRECOMP_TAGTEAM_XASPICK_OLD=1: the character data only (old).
+    static const bool pick_old = std::getenv("PSPRECOMP_TAGTEAM_XASPICK_OLD") != nullptr;
+    if (!pick_old && comms_battle()) { const uint8_t* d = nullptr; int who = -1;
+        if (owner_record(REC_BASE, c, &d, &who) || owner_record(REC_BASE + 4192u, c, &d, &who)) { const uint32_t set = d[0x773] <= 4 ? d[0x773] : 0u, o = 0x10u + 0xC6u * set + 0xB8u;
+            const int a = d[o]; if (a > 0 && a <= 0x3F) { ach = a; acost = d[o + 1u]; if (g_log) std::fprintf(stderr, "[XAS] extra %08X (char %d): its driver's own assist pick char %d costume %d (party data record, set %u)\n", actor, c, ach, acost, set); return; } } }
     const uint32_t st = call(0x088BBD8Cu, static_cast<uint32_t>(c));
     if (ok(st, 0x40)) { const uint32_t b = g_ram[psp_off((st + 35u))]; ach = (b & 0x3Fu) ? static_cast<int>(b & 0x3Fu) : -1; acost = static_cast<int>(b >> 6); }
 }
@@ -7281,7 +7290,11 @@ void ledger_step() {   // every battle frame, before the KO handling (a KO is se
         for (size_t q = 0; q < items.size(); q++) { if (done[q]) continue; char role[16] = {}; float at = 0, ex = -1, as = -1;
             if (std::sscanf(items[q].c_str(), "%15[^:]:%f:%f:%f", role, &at, &ex, &as) < 3 || dissidia_battle_age() / 60.f < at) continue;
             uint32_t f[8]; const int nf = all_fighters(f);
-            for (int i = 0; i < nf; i++) if (!std::strcmp(role_of(f[i]), role)) { const uint32_t st = rd(f[i] + 0x52Cu); if (!ok(st, 0x40)) break; if (ex >= 0) wrf(st + 0x18u, ex); if (as >= 0) { wrf(st + 0x1Cu, as); agauge_note("test aid GAUGESET"); } done[q] = true; std::fprintf(stderr, "[GAUGESET] t=%.1fs %s %08X EX %.0f assist %.0f\n", dissidia_battle_age() / 60.f, role, f[i], static_cast<double>(rdf(st + 0x18u)), static_cast<double>(rdf(st + 0x1Cu))); break; }
+            // (19 Dec: also side names, the same fighter on every machine of an online battle: slot0 / slot1, extra0 / extra1 = the first started extra of that side)
+            uint32_t sidef = 0; if ((!std::strncmp(role, "slot", 4) || !std::strncmp(role, "extra", 5)) && (role[std::strlen(role) - 1] == '0' || role[std::strlen(role) - 1] == '1')) {
+                const uint32_t k = static_cast<uint32_t>(role[std::strlen(role) - 1] - '0'); if (role[0] == 's') sidef = srd(g_bs + 56u + 4u * k);
+                else { const uint32_t S = srd(g_bs + 56u + 4u * k); for (int i = 0; i < g_nextra && !sidef; i++) if (g_extra[i].started && ok(S, 0x12D0) && side_of(g_extra[i].actor) == side_of(S)) sidef = g_extra[i].actor; } }
+            for (int i = 0; i < nf; i++) if (sidef ? f[i] == sidef : !std::strcmp(role_of(f[i]), role)) { const uint32_t st = rd(f[i] + 0x52Cu); if (!ok(st, 0x40)) break; if (ex >= 0) wrf(st + 0x18u, ex); if (as >= 0) { wrf(st + 0x1Cu, as); agauge_note("test aid GAUGESET"); } done[q] = true; std::fprintf(stderr, "[GAUGESET] t=%.1fs %s %08X EX %.0f assist %.0f\n", dissidia_battle_age() / 60.f, role, f[i], static_cast<double>(rdf(st + 0x18u)), static_cast<double>(rdf(st + 0x1Cu))); break; }
         }
     }
     if (const char* w = std::getenv("PSPRECOMP_TAGTEAM_EXWATCH")) {   // debug "<role>:<s>[:<hex off>]": memory-write watch on that fighter's status word (default +0x18) from battle second s
@@ -11658,11 +11671,35 @@ int member_stone(uint32_t a) {
     const int id = g_ram[psp_off((rec + 0x10u + 0xC6u * (set > 4 ? 0 : set) + 0xBAu))];
     return id < 0x50 ? id : -1;
 }
+// 19 Dec (#232, "extras need to be fully feature complete"): a human-driven extra's R + Circle never asked for a summon. The control function FUN_08B3526C sets the
+// request (+0x5B3 bit 0x10) only when the fighter's "may summon now" byte +0x12A9 is 1, and the summon manager's step FUN_08A233AC (from FUN_08A223C0) sets that byte
+// for the two SLOT fighters only (FUN_08A22C78(side)), from the side's entry (FUN_08A23C84: a stone, not AUTO, nothing running, the slot fighter's uses). An extra's
+// byte stayed 0. After the step every started extra gets it by the same rule from his OWN stone and uses (member_stone, +0x10CE): a manual stone (id >= 0x0C; 0..0x0B
+// are AUTO), a use left, alive, no summon running on his side and the entry not held for another member. His request then takes the per-member path (sum_track
+// rebuilds the side's entry with his stone, slotactor_hook presents him). Battle state only (records, actor bytes, the entry), so the same on every machine.
+// PSPRECOMP_TAGTEAM_XSUMFLAG_OLD=1: retail's byte only (old).
+void sumflag_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_orig_sumflag(rdram, ctx);
+    g_ram = rdram; if (!g_bs || !tag_live()) return;
+    const int32_t r2 = ctx->r[2];
+    for (int i = 0; i < g_nextra; i++) { const uint32_t X = g_extra[i].actor; if (!g_extra[i].started || !ok(X, 0x12D0)) continue;
+        const uint32_t sd = side_of(X); if (sd > 1u) continue;
+        const int st = member_stone(X);
+        const uint8_t v = (st >= 0x0C && sum_uses(X) > 0 && alive(X) && rd(g_bs + 0x754u + 40u * sd + 8u) == 0u && !stone_held_for_other(sd, X)) ? 1u : 0u;
+        uint8_t& f = g_ram[psp_off((X + 0x12A9u))];
+        if (f != v) { if (g_log) std::fprintf(stderr, "[XSUMFLAG] t=%.2fs extra %08X (char %d, side %u): may summon %u -> %u (stone %d, uses %u)\n", dissidia_battle_age() / 60.0f, X, actor_char(X), sd, f, v, st, sum_uses(X)); gw_b(g_ram, psp_off((X + 0x12A9u))) = v; } }
+    ctx->r[2] = r2;
+}
 void sum_track() {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOSUMUSED") != nullptr;
     const uint32_t MGR = g_sum_mgr;
     static uint32_t last_bs = ~0u; auto& used = g_sum_used; static int last_key[2] = {-1, -1};
     static const bool summons_off = std::getenv("PSPRECOMP_TAGTEAM_SUMMONS") && std::getenv("PSPRECOMP_TAGTEAM_SUMMONS")[0] == '0';
+    if (g_log && g_bs) {   // 19 Dec (#232 extras feature-complete, log only): EX Mode on / off per fighter (actor +0x5B2 bit 2) and who is in a starting EX Burst (attacker / victim)
+        static uint32_t gen = ~0u; static std::map<uint32_t, uint8_t> exm; static bool lb = false; if (gen != g_battle_gen) { gen = g_battle_gen; exm.clear(); lb = false; }
+        uint32_t f[8]; const int nf = all_fighters(f);
+        for (int i = 0; i < nf; i++) { const uint8_t v = (g_ram[psp_off((f[i] + 0x5B2u))] >> 2) & 1u; auto it = exm.find(f[i]); if (it != exm.end() && it->second != v) std::fprintf(stderr, "[EXMODE] t=%.2fs %s %08X (char %d): EX Mode %s\n", dissidia_battle_age() / 60.0f, role_of(f[i]), f[i], actor_char(f[i]), v ? "on" : "off"); exm[f[i]] = v; }
+        const bool b = exb_running(); if (b && !lb) { const uint32_t c = rd(0x08A405E0u), p0 = exb_p0(c), p1 = exb_p1(c); std::fprintf(stderr, "[EXMODE] t=%.2fs EX Burst: %s %08X (char %d) on %s %08X (char %d)\n", dissidia_battle_age() / 60.0f, ok(p0, 0x12D0) ? role_of(p0) : "?", p0, ok(p0, 0x12D0) ? actor_char(p0) : -1, ok(p1, 0x12D0) ? role_of(p1) : "?", p1, ok(p1, 0x12D0) ? actor_char(p1) : -1); } lb = b; }
     if (summons_off && g_bs && tag_on()) {   // every fighter's summon request is dropped, so the step never starts one
         for (uint32_t k = 0; k < 2; k++) { const uint32_t F = srd(g_bs + 56u + 4u * k); if (ok(F, 0x12D0)) gw_b(g_ram, psp_off((F + 0x5B3u))) &= static_cast<uint8_t>(~0x10u); }
         for (int i = 0; i < g_nextra; i++) if (ok(g_extra[i].actor, 0x12D0)) gw_b(g_ram, psp_off((g_extra[i].actor + 0x5B3u))) &= static_cast<uint8_t>(~0x10u);

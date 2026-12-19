@@ -820,3 +820,19 @@ panel position, so COM shows under a lock target on Lightning's panel (B locked 
   - Dead ends: the 08A0 widget holders (FUN_08A02300, kind 0 / 4), class 08A11A68 (never created in battle), and every FUN_08A22C78 caller.
 - "You are targeted" marker on an extra's machine: `mp_extra_driver` now checks the [LOCKIND] audit. With `HUDSIDE_OLD`, C's marker counted the slot fighter as its own and lit 11 times without anyone targeting the extra; with the fix it lit none.
 - Rollback and the camera mark: a re-simulated KO frame moves the mark again. The undo puts it back, and the re-run frame works out the same change from the battle state. Check: `mp_extra_ko_rb`, the KO frame 480 re-simulated. No code change was needed.
+
+### 19 Dec, fighter role (extras feature-complete)
+
+The user asked that extras (players 3-6) can do everything a slot fighter does. All runs: online FFA of 3 humans with tag on, C drives side 1's extra.
+- Assist pick. An extra's assist was always the slot's retail assist file ("assist char -1 not available").
+  - Cause: `xas_choice` read THIS machine's character data online, and char 27 has none there.
+  - Each player's own pick is in his record in the lobby's party data table: set (+0x773) + 0xB8 = assist char, + 0xB9 = costume. The side records hold the same pair at +0xC8 / +4186.
+  - `xas_choice` now takes it from there. Check: `mp_extra_assist`. Opt-out: `XASPICK_OLD`.
+- Assist call. The Brave assist is L + Circle (HP assist L + Square), not R + Circle. The earlier notes that headless pads never call an assist pressed the summon chord.
+  - FUN_08B321F4 asks the controller (actor +0x5A0, vtable +0x34, entry +0x10) for command mask (0, 0x40000).
+  - With L + Circle the extra's call goes through (+0x5B6 = 05), and its own assist (char 9) lands hits on every copy. No fix needed there.
+- Summon. A human-driven extra's R + Circle asked for nothing.
+  - FUN_08B3526C sets the request bit (+0x5B3 bit 0x10) only when +0x12A9 is 1. Retail's step FUN_08A233AC sets that byte for the two slot fighters only.
+  - `sumflag_hook` sets it for every started extra from his own stone and uses. Check: `mp_extra_summon`. Opt-out: `XSUMFLAG_OLD`.
+- EX Mode (R + Square, actor +0x5B2 bit 2) and EX Burst already worked for the extra; `mp_extra_exburst` pins both.
+- `mp_menus.py --press "<copy>:<s>:<mask>[,<mask>..]:<ms>[:<shot>]"` holds buttons; a comma list is a sequence (200,2200 = R, then R + Circle).
