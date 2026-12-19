@@ -3061,7 +3061,7 @@ void pp_draw(bool host, const FfaoRow* rows, int n, const uint8_t L[10], const F
         const float fh = sh - 8.f, fw = fh * 72.f / 26.f, fx = px0 + 40.f; pp_face(ch, fx, y + 4.f, fw, fh, true, live);
         const float tx = fx + fw + 8.f;
         std::string nm = ch ? dissidia_tagteam_char_name(static_cast<uint8_t>(ch)) : (human ? std::string("Pick a fighter") : cpued ? std::string("Add a fighter") : std::string("Random"));
-        if (ch && human) nm += ffao_lv_suffix(ch);
+        if (ch && human) nm += ffao_lv_suffix(ch, mine);   // (19 Dec: another player's row: not this machine's save, as the players screen)
         g_layer.text(nm, true, 7.f, tx, y + sh * 0.4f, ch ? LayerColor{30, 32, 70, 1.f} : LayerColor{110, 114, 160, 1.f});
         if (ch) rb_pill(tx, tx + 80.f, y + sh * 0.56f, 10.f, kFfaoJob[pp_slot_job(r, i)], false, live, human && !mine);
         if (cur && live) {   // (the hints of the slot under the cursor, 5.2: was 4.4)
