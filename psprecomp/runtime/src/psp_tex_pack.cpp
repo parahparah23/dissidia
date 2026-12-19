@@ -719,6 +719,23 @@ bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& 
     return true;
 }
 
+namespace { thread_local const uint8_t* t_edit_base = nullptr; thread_local int t_edit_bw = 0, t_edit_bh = 0; }
+void psp_texpack_set_edit_base(const uint8_t* rgba, int w, int h) { t_edit_base = rgba; t_edit_bw = w; t_edit_bh = h; }
+const uint8_t* psp_texpack_edit_base(int& w, int& h) { w = t_edit_bw; h = t_edit_bh; return t_edit_base; }
+
+// Any thread: reads + decodes the main pack's file now (no cache, no async worker), for one-off users off the render thread.
+// shortcut: reads g.dir/g.replace without the render thread's lock and only the main pack dir; fine once the pack is set up.
+bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
+    if (!g.replace || g.dir.empty()) return false;
+    char name[40];
+    for (const char* ext : {"png", "astc"}) {   // .png wins over .astc, as in load_index
+        std::snprintf(name, sizeof name, "/%016llx.%s", (unsigned long long)id, ext);
+        AsyncDone d;
+        if (file_exists(g.dir + name) && read_decode(g.dir + name, d)) { rgba = std::move(d.px); w = d.w; h = d.h; return true; }
+    }
+    return false;
+}
+
 // ------------------------------------------------------- PPSSPP compatibility ----
 
 namespace {

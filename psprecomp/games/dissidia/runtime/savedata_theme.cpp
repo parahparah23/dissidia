@@ -21,6 +21,7 @@
 // (PSPRECOMP_FONT, DejaVu Sans by default); the dialog uses the same file so its
 // body text matches the menus. There is no glyph atlas in the package to use.
 #include "gim_decode.h"
+#include "psp_tex_pack.h"
 #include "package_mods.h"
 #include "hle/psp_hle_font.h"
 #include "hle/psp_hle_io.h"
@@ -30,6 +31,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -46,6 +48,9 @@ using psp_sddialog::SdImage;
 using psp_sddialog::SdMirror;
 using psp_sddialog::SdSprite;
 using psp_sddialog::SdTheme;
+
+// menu/<lang>/menu_lpk_label_gim_0.bin entry 0, the common UI sheet: its texture-pack id (menu_settings.cpp kUiSheetTexId)
+constexpr uint64_t kUiSheetHdId = 0xC6F05E9985EEBE31ull;
 
 constexpr uint32_t rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a = 255) { return r | g << 8 | b << 16 | a << 24; }
 
@@ -222,6 +227,20 @@ std::shared_ptr<const SdTheme> build_savedata_theme(const std::string& data_dir,
     t->row_normal = spr(S, 41, 101, 20, 25);           // silver: columns 41..48 uniform, tip 49..60
     t->row_normal.r = 12; t->row_normal.t = 6; t->row_normal.b = 9; t->row_normal.mirror = SdMirror::LeftFromRight;
     t->cursor = spr(S, 2, 49, 32, 26);
+    {   // the hand from our HD pack when it has this sheet (as the settings menu does): the disc copy is 1x, drawn up to 4x+
+        std::vector<uint8_t> hd;
+        int hw = 0, hh = 0;
+        if (psp_texpack_read_replacement_now(kUiSheetHdId, hd, hw, hh) && hw >= 128 && hw % 128 == 0 && hh == hw) {
+            auto im = std::make_shared<SdImage>();
+            im->w = hw; im->h = hh;
+            im->px.resize(size_t(hw) * hh);
+            std::memcpy(im->px.data(), hd.data(), im->px.size() * 4);   // RGBA bytes = the SdImage packing (r | g << 8 | ...)
+            const int f = hw / 128;
+            t->cursor = spr(im, 2 * f, 49 * f, 32 * f, 26 * f);
+            t->cursor_w = 32.f; t->cursor_h = 26.f;
+            std::fprintf(stderr, "[SDTHEME] pointing hand from the HD texture (%dx%d)\n", hw, hh);
+        }
+    }
     t->corner[0] = spr(S, 3, 2, 17, 17);               // the four corner stars of the dialog frame
     t->corner[1] = spr(S, 25, 2, 17, 17);              // (the 1px edge arms between them are drawn as the border)
     t->corner[2] = spr(S, 3, 24, 17, 17);

@@ -661,6 +661,9 @@ inline void sample_sprite(const SdSprite& sp, float sx, float sy, float out[4], 
 }
 
 // Draws `sp` stretched into the design-unit rectangle (dx,dy,dw,dh).
+float cursor_w(const SdTheme& T) { return T.cursor_w > 0 ? T.cursor_w : float(T.cursor.w); }
+float cursor_h(const SdTheme& T) { return T.cursor_h > 0 ? T.cursor_h : float(T.cursor.h); }
+
 void draw_sprite(Canvas& c, const SdSprite& sp, float dx, float dy, float dw, float dh, float alpha = 1.f,
                  bool clamp_edges = false) {
     if (!sp.valid() || dw <= 0.f || dh <= 0.f) return;
@@ -855,7 +858,7 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
         if (!date.empty()) P.text(body, 8.5f * fs, right, y + 13.f, date, tc, 0, 1);
         if (!sz.empty()) P.text(body, 8.5f * fs, right, y + 24.2f, sz, dc, 0, 1);
         if (is_sel && T.cursor.valid())
-            draw_sprite(c, T.cursor, 10.f, y + (BAR_H - float(T.cursor.h)) / 2 + 1.f, float(T.cursor.w), float(T.cursor.h));
+            draw_sprite(c, T.cursor, 10.f, y + (BAR_H - cursor_h(T)) / 2 + 1.f, cursor_w(T), cursor_h(T));
     }
     if (int(entries.size()) > VISIBLE) {   // scroll indicator
         float th = VISIBLE * PITCH - 6.f, tx = 466.f;
@@ -1254,7 +1257,7 @@ void render_menu_themed(const SdTheme& T, Canvas& c, const std::string& title, c
         (void)dc;
         menu_value_themed(c, P, T, bodyb, 10.5f * fs, BAR_X + BAR_W - 20 + rdx, y + BAR_H / 2, base, r, is_sel, tc, ga * gd);
         if (is_sel && T.cursor.valid())
-            draw_sprite(c, T.cursor, 10.f, y + (BAR_H - float(T.cursor.h)) / 2 + 1.f, float(T.cursor.w), float(T.cursor.h));
+            draw_sprite(c, T.cursor, 10.f, y + (BAR_H - cursor_h(T)) / 2 + 1.f, cursor_w(T), cursor_h(T));
     }
     if (first > 0) scroll_arrow(P, BAR_X + BAR_W / 2.f, ROW_Y0 - 3.f, true, c_text);                            // more rows above
     if (first + n < total) scroll_arrow(P, BAR_X + BAR_W / 2.f, ROW_Y0 + float(n) * PITCH, false, c_text);       // more rows below

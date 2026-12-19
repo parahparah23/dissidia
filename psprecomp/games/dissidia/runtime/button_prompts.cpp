@@ -1002,7 +1002,22 @@ bool draw_button_prompts(std::size_t index, const std::uint32_t *pixels, std::ui
     if (width != kTextures[index].width || height != kTextures[index].height) return false;
     std::vector<std::uint32_t> native(pixels, pixels + static_cast<std::size_t>(width) * height);
     if (index == kManual) fill_manual_face(native, width);
-    scale_up(native, width, height, sharp_textures, out);
+    int bw = 0, bh = 0;
+    const std::uint8_t *base = psp_texpack_edit_base(bw, bh);
+    if (base && static_cast<std::uint32_t>(bw) == width * kScale && static_cast<std::uint32_t>(bh) == height * kScale) {
+        // the texture pack's picture (shortcut: only a pack image at exactly the drawn 4x is used; any other size falls back to the scale-up)
+        out.resize(static_cast<std::size_t>(bw) * bh);
+        std::memcpy(out.data(), base, out.size() * 4);   // RGBA bytes = r | g << 8 | b << 16 | a << 24
+        if (index == kManual) {   // fill_manual_face at the drawn size: START wiped off the button face before its symbol
+            const std::uint32_t W = width * kScale;
+            for (std::uint32_t y = 8u * kScale; y < 16u * kScale; ++y) {
+                const std::uint32_t face = out[y * W + 19u * kScale];
+                for (std::uint32_t x = 21u * kScale; x < 57u * kScale; ++x) out[y * W + x] = face;
+            }
+        }
+    } else {
+        scale_up(native, width, height, sharp_textures, out);
+    }
     out_width = width * kScale;
     out_height = height * kScale;
     Canvas canvas(out_width, out_height, out);

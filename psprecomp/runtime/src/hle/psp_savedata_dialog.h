@@ -85,6 +85,7 @@ struct SdTheme {
     SdSprite row_selected;              // royal-blue chevron bar
     SdSprite row_normal;                // silver chevron bar
     SdSprite cursor;                    // pointing hand, drawn at native size
+    float cursor_w = 0, cursor_h = 0;   // its size in design units when the sprite is cut from an HD sheet (0: the sprite's own w, h)
     SdSprite corner[4];                 // frame corner ornaments: TL, TR, BL, BR
     SdSprite glyph_cross, glyph_circle;     // face-button glyphs
     SdSprite dpad_up, dpad_down;

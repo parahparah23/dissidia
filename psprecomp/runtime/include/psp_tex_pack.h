@@ -43,6 +43,8 @@ uint64_t psp_texpack_make_id(const uint8_t* raw, size_t raw_len, int fmt, int w,
 /// stat per call). False when there is no replacement or the file is bad
 /// (a bad file is reported once and treated as a miss).
 bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h);
+/// The same image, read and decoded now on the calling thread (no cache, never 'not ready yet'): for one-off users such as the save dialog.
+bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h);
 
 /// GPU ASTC (issue #145): with psp_texpack_set_gpu_astc(true) (the renderer samples ASTC LDR) an <id>.astc replacement is not decoded:
 /// psp_texpack_load_replacement_ex hands over the file (out.astc, out.rgba empty; psp_astc_levels lists its levels) when the caller
@@ -108,6 +110,10 @@ using PspTexEditFn = bool (*)(const std::string& key, const uint8_t* rgba, int w
 void psp_texpack_set_editor(PspTexEditKeyedFn keyed, PspTexEditFn edit);
 PspTexEditKeyedFn psp_texpack_editor_keyed();
 PspTexEditFn psp_texpack_editor();
+/// While the editor runs on a texture the pack supplies: the pack's own picture (RGBA), so the editor paints over it instead of
+/// over the game's pixels scaled up. Null outside such a call. Set by the texture binder, read by the editor (same thread).
+void psp_texpack_set_edit_base(const uint8_t* rgba, int w, int h);
+const uint8_t* psp_texpack_edit_base(int& w, int& h);
 /// What the editor draws changed (e.g. another controller style): every texture is decoded again at its next use.
 void psp_texpack_editor_changed();
 unsigned psp_texpack_editor_epoch();
