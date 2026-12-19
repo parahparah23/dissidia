@@ -109,13 +109,26 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   far: the tag team reserve HUD (18 Dec, tagteam.cpp, `PSPRECOMP_TAGTEAM_HUDHOLD_OLD`) and the EX core's pickup light (19 Dec, framerate.cpp
   `dissidia_ex_cores` / `core_clock`, `PSPRECOMP_EXCORE_LIGHT_OLD`). Count staleness in gameplay frames (`g_logic_tick`: frame ends with a gameplay step)
   or in time. (`g_fighter_seen` / `stale_ticks()` are 60+ frames, fine.)
-- **OPEN (19 Dec, user): the "stars" (sparkles) around the EX core move faster at high frame rates.** Not root-caused. Known: the hooked effect
-  components (ch61 ... ch106) do not run on drawn-only frames (`PSPRECOMP_L30_TIMING`: effect steps N / 0), and the UI update does not either
-  (UI updates N / 0), so it is something else on drawn-only frames: a pause-time task of the battle list ((4, 4) filter, the D writers of
-  `PSPRECOMP_RB_CENSUS`) that steps per call instead of by dt, or a vblank-count driven animation (the vblank clock runs at the chosen rate above
-  60). Next step: compare the sparkles at 30 / 150 fps with `DCAM 1` + `DCAM LOOK` at the core (`[EXCORE] actor ... appeared at`) and the debug
-  socket's `REC n dir` (one recorded frame per 30 Hz tick: every frame at 30, every 5th at 150), then with `PSPRECOMP_L30_NONE=1` (no battle task on
-  drawn-only frames): same speed as 30 = a drawn-only task, bisect it with `PSPRECOMP_L30_SKIP`. (DCAM RUN toggles; `DCAM 1` alone freezes the actors.)
+- **OPEN (19 Dec, user): the "stars" (sparkles) around the EX core move faster at high frame rates.** Not root-caused yet. What is known
+  (19 Dec, 150 fps, local NVIDIA runs, `BT_GPU=1`):
+  - The hooked effect components (ch61 ... ch106) and the UI update do not run on drawn-only frames (`PSPRECOMP_L30_TIMING`: effect steps N / 0,
+    UI updates N / 0).
+  - Write census (`PSPRECOMP_RB_CENSUS=<file>` + `PSPRECOMP_RB_CENSUS_DCHECK=1`, before vs after the core appears): the drawn-only writers that
+    grow with a core out are the CRYSTAL_MANAGER tasks (UpdateLast 08ABAF34 -> FUN_08ABB990 / FUN_08ABE48C rebuilds the sphere billboards from
+    the current positions: a pure builder, no state stepped; DrawEffect 08ABAF74 -> FUN_08ABA1D4 is a full-screen tint sprite) and the scene /
+    effect arena draw tasks (088A5Cxx). None of them was seen stepping an animation.
+  - GE draw logs (`PSPRECOMP_GE_TEXLOG*`, psp_ge_draw.cpp): the draws that come with the core keep their vertex bytes, world matrix and texture
+    offset on drawn-only frames and change once per 30 Hz tick (a uv scroll moved 0.0168 per tick at 150 fps). With `PSPRECOMP_INTERP=0` the core's
+    pixels change only on the gameplay frame (frame diffs 0 0 2 47 0 | 0 0 2 48 0); with interpolation the change is spread over the frames.
+  - Missing: the same per-tick numbers at 30 fps. The core spawns at a random place every run (0,1.5,0 / 24,0.5,-24 / 0,0.5,36 ...), so the
+    texture addresses and camera differ between runs; 1v1 + `PSPRECOMP_TAGTEAM_TESTLOCKCORE=1` frames the core (the camera follows the lock)
+    but the CPU then fights. Next: a deterministic core (same place at 30 and 150, e.g. `PSPRECOMP_TEST_PARITY=1` runs or a fixed RNG) and
+    `PSPRECOMP_GE_TEXLOG_NEAR=<file with "x y z">` (draws placed within 3 m) or `PSPRECOMP_GE_TEXLOG_VA=lo-hi` at both rates, compare the
+    per-tick step of each draw's uv / world rotation (`w0`); 2D (through-mode) draws are not logged yet (the core's HUD marker may be one).
+  Diagnostics (psp_ge_draw.cpp `ip_apply`): `PSPRECOMP_GE_TEXHIST=1` (3D draws per texture every 2000 lists), `PSPRECOMP_GE_TEXLOG=<hex tex>[,<max>]`,
+  `PSPRECOMP_GE_TEXLOG_NEW=<lists>` (textures first drawn after that many lists), `PSPRECOMP_GE_TEXLOG_VA=<lo>-<hi>`, `PSPRECOMP_GE_TEXLOG_NEAR=<file>`,
+  `PSPRECOMP_GE_TEXLOG_GO=<file>` (log only once the file exists). Debug socket `REC <n> <dir>` records presented frames; `DCAM LOOK` at the
+  `[EXCORE] actor ... appeared at` position did not frame the core (it is small and the reported point is not always on screen).
 - **Compensations for native high rates** (press latch, Jecht grid, EX Burst gating, gauges, UI step, steered moves, action start step,
   exact steps, FX60) all stand down: they test for a step below 2 or for 30 Hz logic. A new one must too (FX60 did not at first:
   it lengthened hitboxes, extra hits at 60 / 120 fps).

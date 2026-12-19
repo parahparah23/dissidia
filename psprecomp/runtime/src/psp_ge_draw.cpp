@@ -3082,6 +3082,32 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
         cur[ge_get_state_mut().tex_addr[0]]++; cn++; } }
     if (g_current_target >= 0 && g_ip_seq != 0) { auto& t = g_tgt_trace[g_current_target]; if (t.seq != g_ip_seq) { t.seq = g_ip_seq; t.n = 0; } t.n++; }
     tt_count(g_ip_seq, ge_get_state_mut());
+    {   // diagnostic: PSPRECOMP_GE_TEXHIST=1 = every 2000 lists the 3D draws per texture (find an effect's texture); PSPRECOMP_GE_TEXLOG=<hex tex addr>[,<n>] = each 3D draw
+        // with that texture: list tag, gameplay generation, phase, vertex address / count, world translation and a hash of the first 64 vertex bytes
+        static const bool hist = std::getenv("PSPRECOMP_GE_TEXHIST") != nullptr;
+        static const uint32_t tlog = [] { const char* e = std::getenv("PSPRECOMP_GE_TEXLOG"); return e ? (uint32_t)std::strtoul(e, nullptr, 16) : 0u; }();
+        static const uint32_t tnew = [] { const char* e = std::getenv("PSPRECOMP_GE_TEXLOG_NEW"); return e ? (uint32_t)std::atoi(e) : 0u; }();   // =<lists>: log the textures first drawn after that many lists
+        static std::unordered_map<uint32_t, bool> tseen; static uint32_t tlists = 0, tlseq = 0;
+        static int tlog_left = [] { const char* e = std::getenv("PSPRECOMP_GE_TEXLOG"); const char* c = e ? std::strchr(e, ',') : nullptr; return c ? std::atoi(c + 1) : 4000; }();
+        const GeState& hs = ge_get_state_mut();
+        static const std::pair<uint32_t, uint32_t> tva = [] { const char* e = std::getenv("PSPRECOMP_GE_TEXLOG_VA"); uint32_t lo = 0, hi = 0; if (e) std::sscanf(e, "%x-%x", &lo, &hi); return std::make_pair(lo, hi); }();   // =<lo>-<hi> (hex): draws with vertices there
+        bool tl_this = tva.second && hs.vertex_addr >= tva.first && hs.vertex_addr < tva.second;
+        static const char* tgo = std::getenv("PSPRECOMP_GE_TEXLOG_GO"); static bool tgo_ok = false; static uint32_t tgo_n = 0;   // =<file>: log only once the file exists
+        if (tgo && !tgo_ok && (tgo_n++ & 1023) == 0) tgo_ok = access(tgo, F_OK) == 0;
+        if (tgo && !tgo_ok) tl_this = false;
+        static const char* tnear = std::getenv("PSPRECOMP_GE_TEXLOG_NEAR"); static bool tn_ok = false; static float tnp[3]; static uint32_t tn_n = 0;   // =<file holding "x y z">: draws placed within 3 m of it
+        if (tnear && !tn_ok && (tn_n++ & 1023) == 0) if (FILE* f = std::fopen(tnear, "r")) { tn_ok = std::fscanf(f, "%f %f %f", &tnp[0], &tnp[1], &tnp[2]) == 3; std::fclose(f); }
+        if (tnear && tn_ok) { const float dx = hs.world_matrix[9] - tnp[0], dy = hs.world_matrix[10] - tnp[1], dz = hs.world_matrix[11] - tnp[2]; if (dx * dx + dy * dy + dz * dz < 9.f) tl_this = true; }
+        if (tnew && !ge_vtype_through(hs.vertex_type)) { if (g_ip_seq != tlseq) { tlseq = g_ip_seq; tlists++; } auto it = tseen.find(hs.tex_addr[0]); if (it == tseen.end()) it = tseen.emplace(hs.tex_addr[0], tlists > tnew).first; tl_this = it->second; }
+        if ((hist || tlog || tl_this) && !ge_vtype_through(hs.vertex_type)) {
+            if (hist) { static std::map<uint32_t, uint32_t> h; static uint32_t lseq = 0, lists = 0; if (g_ip_seq != lseq) { lseq = g_ip_seq; if (++lists % 2000 == 0) { std::fprintf(stderr, "[TEXHIST]"); for (auto& [t, n] : h) std::fprintf(stderr, " %08X:%u", t, n); std::fprintf(stderr, "\n"); h.clear(); } } h[hs.tex_addr[0]]++; }
+            if ((tl_this || (tlog && hs.tex_addr[0] == tlog)) && tlog_left > 0 && g_ip_rdram) { tlog_left--; uint64_t vh = 1469598103934665603ull; const uint32_t va = psp_off(hs.vertex_addr);
+                for (uint32_t i = 0; i < 64 && va + i < PSP_MEM_SIZE; i += 4) { uint32_t w; std::memcpy(&w, g_ip_rdram + va + i, 4); vh = (vh ^ w) * 1099511628211ull; }
+                std::fprintf(stderr, "[TEXLOG] tex %08X seq %u gen %u phase %.3f rec %d va %08X n %d world %.3f %.3f %.3f vh %016llx uv %.4f %.4f %.4f %.4f view %.3f %.3f %.3f bone0 %.3f %.3f %.3f tg %.3f %.3f vt %08X w0 %.4f %.4f %.4f\n", (unsigned)hs.tex_addr[0], g_ip_seq, g_ip_gen, g_ip_phase, g_ip_rec ? 1 : 0, (unsigned)hs.vertex_addr, count,
+                             hs.world_matrix[9], hs.world_matrix[10], hs.world_matrix[11], (unsigned long long)vh, hs.tex_scale_u, hs.tex_scale_v, hs.tex_offset_u, hs.tex_offset_v,
+                             hs.view_matrix[9], hs.view_matrix[10], hs.view_matrix[11], hs.bone_matrix[9], hs.bone_matrix[10], hs.bone_matrix[11], hs.tgen_matrix[9], hs.tgen_matrix[10], (unsigned)hs.vertex_type, hs.world_matrix[0], hs.world_matrix[1], hs.world_matrix[2]); }
+        }
+    }
     if (g_ip_phase <= -1.0f || ip_mode() == 0) return false;   // -1 = off; a gameplay frame shown a bit early has a small negative phase
     if (g_ip_stat.seq != g_ip_seq) ip_stat_flush();
     GeState& st = ge_get_state_mut();
