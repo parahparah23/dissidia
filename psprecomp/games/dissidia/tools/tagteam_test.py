@@ -2651,16 +2651,22 @@ def check_mp_extra_summon(a, out):
     """19 Dec (#232, "extras need to be fully feature complete"): a human-driven extra summons. Free-for-all of 3 humans, tag on: C drives side 1's extra, whose
     stone is 18 (manual) by PSPRECOMP_TAGTEAM_TESTSTONE=15,18 (side 1's slot fighter 15). C holds R, then R + Circle at 14 s. Retail's summon step sets the
     "may summon" byte +0x12A9 for the slot fighters only, so the extra's press asked for nothing; now the extras get it from their own stone and uses ([XSUMFLAG]).
-    Asserts on every copy: the extra may summon, the side's entry is rebuilt for him (stone 18), his use is spent and his summon starts, the same lines on every copy;
+    Asserts on every copy: the extra may summon, the side's entry is rebuilt for him (stone 28 with the Ender save, else 18), his use is spent and his summon starts, the same lines on every copy;
     NETSYNC 0. PSPRECOMP_TAGTEAM_XSUMFLAG_OLD=1 (--env) fails it."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_TEST_STAGE_RULES=11,0', 'PSPRECOMP_TAGTEAM_TESTSTONE=15,18'] + list(a.env_extra))
+    # (user: "use vaan from my Ender save, he has a manual summon"): the user's Ender save (pulled from the RP6, docs/testing.md) when it is here: C picks Vaan
+    # (char 30, stone 28); else the test aid writes stone 18. TT_ENDER_SAVE = its ms0 folder.
+    ender = os.environ.get('TT_ENDER_SAVE', os.path.expanduser('~/dissidia/saves/ender/ms0'))
+    real = os.path.isdir(os.path.join(ender, 'PSP', 'SAVEDATA', 'ULUS10566GameData00'))
+    stone = 28 if real else 18
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_TEST_STAGE_RULES=11,0'] + (['MP_SAVE=' + ender] if real else ['PSPRECOMP_TAGTEAM_TESTSTONE=15,18']) + list(a.env_extra))
+    v.check(True, 'save: %s' % (ender + ' (Vaan, stone 28)' if real else 'the work folder\'s, TESTSTONE=15,18'))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
-           '--secs', '28', '--press', 'C:14:200,2200,200:300:summon', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--secs', '28', '--press', 'C:14:200,2200,200:300:summon', '--slot', str(lock[0]), '--out', out, '--env', env] + (['--main-rights', '0,2,1'] if real else [])
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
         v.check(r.returncode == 0, 'the battle ran (rc %d)' % r.returncode)
@@ -2672,10 +2678,10 @@ def check_mp_extra_summon(a, out):
     for c, lines in logs.items():
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
         v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC 0 mismatched (%s)' % (c, mm[-1] if mm else 'no NETSYNC line'))
-        fl = [m.group(1) for l in lines for m in [re.search(r'\[XSUMFLAG\] t=[\d.]+s extra (\S+) \(char \d+, side 1\): may summon 0 -> 1 \(stone 18', l)] if m]
-        v.check(bool(fl), 'copy %s: side 1\'s extra may summon (stone 18) (%s)' % (c, fl[0] if fl else 'no [XSUMFLAG] line'))
+        fl = [m.group(1) for l in lines for m in [re.search(r'\[XSUMFLAG\] t=[\d.]+s extra (\S+) \(char \d+, side 1\): may summon 0 -> 1 \(stone %d' % stone, l)] if m]
+        v.check(bool(fl), 'copy %s: side 1\'s extra may summon (stone %d) (%s)' % (c, stone, fl[0] if fl else 'no [XSUMFLAG] line'))
         X = fl[0] if fl else 'none'
-        rb = [l for l in lines if re.search(r'\[SUMSTONE\] t=[\d.]+s side 1: entry rebuilt for partner %s .*stone \d+ -> 18' % X, l)]
+        rb = [l for l in lines if re.search(r'\[SUMSTONE\] t=[\d.]+s side 1: entry rebuilt for partner %s .*stone \d+ -> %d' % (X, stone), l)]
         sp = [l for l in lines if re.search(r'\[SUMUSED\] t=[\d.]+s %s \(char \d+\): summon use spent' % X, l)]
         st = [l for l in lines if re.search(r'\[SUMSTONE\] t=[\d.]+s side 1: partner %s summon started' % X, l)]
         v.check(bool(rb), 'copy %s: the side\'s entry is rebuilt for the extra (%s)' % (c, rb[0].split('] ', 1)[-1][:60] if rb else 'none'))

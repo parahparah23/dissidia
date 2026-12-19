@@ -653,6 +653,17 @@ the remote game's env; fallback `--menu-walk` on both, `--direct` / `BT_BOOT=rep
   Player Select, not a test start).
 - `squall_revolver_drive.txt` is a stick recording played in a fight, not a way to reach one.
 
+## Pressing two-button moves in online runs (`mp_menus.py --press`, 19 Dec)
+
+- `--press "<copy>:<s>:<hex mask>[,<mask>..]:<ms>[:<shot>];..."`: <s> seconds after that copy's battle started it holds the mask for <ms>. A comma list is a sequence, each mask held <ms> (`200,2200` = R, then R + Circle). Masks are battle_test BTN bits: L 0x100, R 0x200, Triangle 0x1000, Circle 0x2000, Cross 0x4000, Square 0x8000.
+- The chords (docs/controllers.md): Brave assist = **L + Circle** (`100,2100`), HP assist = L + Square, summon = R + Circle (`200,2200,200`), EX Mode = R + Square (`200,8200,200`); in EX Mode an HP attack (Square) that lands starts the EX Burst.
+  - Older notes say "headless pads never call an assist": those runs pressed R + Circle (the summon chord). With L + Circle a headless assist call works for slot fighters and extras.
+- `--battle` second 14 is about battle age 19 s: the battle clock starts ~5 s after the copy's battle start.
+- Gauges: `PSPRECOMP_TAGTEAM_GAUGESET=<role>:<s>:<ex>:<assist>` (-1 = leave). Online roles: `slot0` / `slot1` / `extra0` / `extra1` (the first started extra of that side, the same fighter on every machine). Full = 10000 for both.
+- Picks: `--main-rights a,b,c` = Right presses on each copy's Player Select (0 Lightning char 31, 1 Vaan char 30, 2 char 27; the default is i Rights for copy i).
+- Another save for every copy: `--env MP_SAVE=<ms0 dir>` (mp_test copies it per copy, the source is not touched). The user's own saves are on the RP6 at `/sdcard/Android/media/org.psprecomp.game/game/ms0/PSP/SAVEDATA` (GameData00 = "Ender": Vaan has a manual summonstone); `adb pull` that folder into `<dir>/ms0/PSP/`.
+- Summonstones: ids 0..0x0B are AUTO (never asked for by a press); `PSPRECOMP_TAGTEAM_TESTSTONE=<slot stone>,<extra 0 stone>` writes side 1's stones when the save has no manual one.
+
 ## Players screen actions by event (`G tt.<action>`, 16 Dec)
 
 The online players screen (Free-for-all / Teams) takes its actions over the debug socket, so a harness does not walk the menus with button presses
