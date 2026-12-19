@@ -534,6 +534,7 @@ uint32_t adj_local(int c) {
     const uint8_t t = g_ram[psp_off((0x08BCE343u + c))]; return (t >= 1 && t <= 100) ? t : 0;
 }
 // The level a character fights at when a player adjusted it (Customization > Adjust Level): the lowest entry any machine of the group reports for it (0 = none).
+bool adj_ownrow_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OWNROW_OLD") != nullptr; return o; }
 uint32_t adj_level_of(int ch, const std::string& who = std::string()) {   // who: a VS card's owner ("You" = this machine's rows only, another name = the other machines' rows) so two players of the same character in a team mode each keep their own
     if (std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OFF") || ch <= 0) return 0;
     // 11 Dec (xdev 2v2 / 3v3: the host's own fighter showed L100 on the host and L1 on the others): a named owner's card takes only the rows that owner's machine OWNS
@@ -541,9 +542,13 @@ uint32_t adj_level_of(int ch, const std::string& who = std::string()) {   // who
     // (or a CPU row of it) lent his level to the owner's card. PSPRECOMP_TAGTEAM_ADJLV_OWNER_OLD=1: any other machine's rows (old).
     static const bool owner_old = std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OWNER_OLD") != nullptr;
     const bool named = !who.empty() && who != "CPU" && who != "Player" && !owner_old;
+    // 19 Dec (user, online FFA: the host's Kain read "Lv60" on the players screen and every VS card; only the RP6 team mate's save had Kain at 60): the unnamed reads
+    // (players screen, FFA VS levels, CPU base) took every listed row too, so the same leak as above. Every read now takes only the rows the sender owns.
+    // PSPRECOMP_TAGTEAM_ADJLV_OWNROW_OLD=1: the unnamed reads take every row (old).
+    const bool own_only = !named && !owner_old && !adj_ownrow_old();
     uint32_t mn = 0; for (const NetPlayer& p : group_players()) {
         if (named && !(who == "You" ? p.local : (!p.local && psp_adhoc_peer_nick(p.mac) == who))) continue;
-        for (int r = 0; r < 5; r++) if ((named ? ((p.own_mask >> r) & 1) != 0 : (who.empty() || who == "CPU" || who == "Player" || (who == "You") == p.local)) && p.regs[r] == ch && p.adj_row[r] && (mn == 0 || p.adj_row[r] < mn)) mn = p.adj_row[r];
+        for (int r = 0; r < 5; r++) if ((named ? ((p.own_mask >> r) & 1) != 0 : (who.empty() || who == "CPU" || who == "Player" || (who == "You") == p.local) && (!own_only || ((p.own_mask >> r) & 1))) && p.regs[r] == ch && p.adj_row[r] && (mn == 0 || p.adj_row[r] < mn)) mn = p.adj_row[r];
     }
     if (mn && g_log) { static std::set<uint32_t> seen; if (seen.insert(static_cast<uint32_t>(ch) << 8 | mn).second) std::fprintf(stderr, "[ADJLV] char %d fights at the adjusted level %u (from the group's beacons)\n", ch, mn); }
     return mn;
@@ -551,7 +556,7 @@ uint32_t adj_level_of(int ch, const std::string& who = std::string()) {   // who
 // The lowest adjusted level of any registered row of any machine (0 = none): the CPU base level in every tag team mode.
 uint32_t adj_min_all() {
     if (std::getenv("PSPRECOMP_TAGTEAM_ADJLV_OFF")) return 0;
-    uint32_t mn = 0; for (const NetPlayer& p : group_players()) for (int r = 0; r < 5; r++) if (p.regs[r] && p.adj_row[r] && (mn == 0 || p.adj_row[r] < mn)) mn = p.adj_row[r];
+    uint32_t mn = 0; for (const NetPlayer& p : group_players()) for (int r = 0; r < 5; r++) if (p.regs[r] && p.adj_row[r] && (adj_ownrow_old() || ((p.own_mask >> r) & 1)) && (mn == 0 || p.adj_row[r] < mn)) mn = p.adj_row[r];   // (19 Dec: owned rows only, as adj_level_of)
     return mn;
 }
 void orec_test_level();
