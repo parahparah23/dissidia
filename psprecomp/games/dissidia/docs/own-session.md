@@ -803,3 +803,13 @@ builds its frames and assist gauges at time 0 (FUN_08A22CA8 from 08A06ED8 / 08A1
 built for its side's slot fighter, the extra shows no assist orb; and (on every machine, before this branch too) a slot fighter's widget stays at its
 panel position, so COM shows under a lock target on Lightning's panel (B locked on Tifa: COM). (d) Six humans: the second extra of each side was dropped
 (rotate_on needs custom teams; fighters_per_side read 2 from the mode byte): PSPRECOMP_TAGTEAM_SIXFFA_OLD=1. mp_six_fighters.
+
+### 19 Dec, fighter role (review fixes)
+
+- A whole-branch review found that once an extra's machine loses its extra for good, retail's local-player mark stays on the parked body, so the game showed that body's camera. `local_player_mark` now hands the mark back to bs+0x54's slot fighter: the machine spectates as it did before the fighter role. Check: `mp_extra_ko`; opt-out: `PSPRECOMP_TAGTEAM_LOCALPL_KO_OLD`.
+- These now follow the fighter this machine drives, not bs+84's slot fighter:
+  - the HUD side of a slot fighter on the other side than bs+84 (`HUDSIDE_XSLOT_OLD`). No scenario was found that reaches it: FFA has no KO swap into a slot, and team mode gives the side-1 extra's machine bs+84 = 1.
+  - the team-mate panel grouping while spectating;
+  - the lock indicator;
+  - the camera manager's foe (`cam_local_human`, `CAMHUMAN_OLD`).
+- `lock_local_human` itself is unchanged: its tgt pick and lev_is_human feed battle state.
