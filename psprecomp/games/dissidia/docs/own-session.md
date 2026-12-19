@@ -191,6 +191,49 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
 
 **Team cooldown for everyone.** A ring timer on every team's HUD panel and tag-strip entry, the same value on every machine, a ready cue at 0.
 
+## Every machine a fighter (18 Dec, the #232 "Tasks" item; branch `fighter-role-232`)
+
+Goal (user): every machine in an online battle plays in the FIGHTER role, up to at least 6 players. Today the 3rd+ machine joins
+retail's battle as its spectator (`[TTLOCK] battle 1: ... spectator, local player 2`) and drives an extra (stream 2); for that player
+lock-on, movement and camera are badly broken (18 Dec device test, three-player FFA, RP6 = 3rd player; logs
+`~/dissidia/tt/desk_logs/1218c/{desktop,deck,rp6}.log`). That run's `extras` DESYNC at frame 164 is the made-item HP bug fixed in
+#249 (e77f1b7f), not this.
+
+**What the logs and code say (18 Dec, read only).**
+- Retail's battle has two pad slots. The "local player" of every machine is `bs+84` (`human slot`): desktop 0, Deck 1, RP6 **0**
+  (the spectator's -1 clamped). So on the RP6 everything retail keys on the local player belongs to the desktop's fighter: the
+  `[RETICLE]` / `human lock` lines (lock block 09D1E250 = slot 0's), the HUD's own-fighter marks (`bs+84`, actor `+0x5B0` bit 4),
+  the on-screen camera byte `+0x125` of slot 0's camera controller.
+- The extra's camera controller (`actor+0x5AC`, camera-hud.md 1.1) goes into camera-manager slot 4 + index on every machine
+  (tagteam.cpp `start_extra`, ~2562) and is stepped, but its look-at stays at the origin (tag-team.md 17 Nov "The extra's camera").
+  The driver therefore sees a view-only chase camera (`dissidia_camera_set_view_follow`, `[TTLOCK] view: chase camera on the extra`).
+- Walking is camera-relative in the simulation: `FUN_08B38A0C` rotates the step by the fighter's OWN controller. The extra's
+  controller looks at the origin, so its walk is turned by a camera nobody sees, and the chase view does not match the stick
+  (tag-team.md 17 Nov left this open: "not measured").
+- Lock-on (`FUN_08B3AFD4` toggle, mode 1 object `+0x148`) also lives in that controller; its target / framing and the reticle drawn
+  for it follow the same broken controller and the reticle shown on the RP6 is slot 0's.
+- The same holds for any machine that drives an extra (a fighter machine after a KO rotation, the 3rd / 4th player of 2 v 2), so
+  step 1 is about human-driven extras, not about the spectator flag.
+
+**Step 1: an extra's driver plays like a slot fighter** (opt-out `PSPRECOMP_TAGTEAM_XDRIVER_OLD=1`, check `mp_extra_driver`).
+1. Measure first (`[XVIEW]` diagnostic, 1 line a second per copy while it drives a fighter: driven actor, its controller's eye /
+   look-at / mode / `+0xF8` / `+0x120` / `+0x300` / `+0x304` / `+0x125`, the camera slot shown, the stick and the world step it gave).
+   Run `mp_menus.py --mode ffa --n 3 --tag --battle` with copy A and copy C each walking forward, then pressing L, and compare.
+2. Fix the cause in the simulation, the same on every machine: make the extra's controller a real lock-on camera (owner / foe /
+   aim nodes, mode 1 at the start as the slot fighters get it, whatever step 1 shows is missing), so its walk and lock-on are
+   retail's. View only on the driving machine: show that controller's camera slot (the chase camera goes; it stays for spectating),
+   set `+0x125` on it and clear it on the clamped slot's controller, and point the reticle / own-fighter marks at the driven actor.
+3. The check (3 copies, FFA, C drives an extra): C's forward walk moves its fighter away from C's shown eye (same test as A's slot
+   fighter), C's L toggles its own controller's mode 0 <-> 1 and the reticle line on C names C's fighter, NETSYNC 0 (the controller
+   is simulation state). XDRIVER_OLD fails it.
+
+**Step 2: no retail spectator** (opt-out `PSPRECOMP_TAGTEAM_NOSPECTATOR_OLD=1`, check `mp_six_fighters`): retail's session never
+sees a spectator; every machine starts with a fighter's state and its own local player for HUD / camera / input, 6 humans on the
+stage (FFA 6 / Teams 3 v 3). The 2 retail pad slots stay (bs+84 is 0 / 1): machines 3-6 still drive extras, now as step 1 made them.
+Which retail reads of the session's spectator flag / local index matter in a battle is being researched (section filled in below),
+and decides between (a) starting every machine as a fighter of the session with its own local index past 1 and the battle's local
+slot set to the side's slot, or (b) our own battle start (#232 step 3, spike 0.2a path) for every machine.
+
 ## Open questions and risks
 
 - Biggest risk: spike 0.2 (starting mode 5 outside the setup app's exit; the session root's peer slots hold 16, the game's matching 10). Fallback: retail Group Battle as a start shell with a fixed two-row layout (keeps the 10 cap).
