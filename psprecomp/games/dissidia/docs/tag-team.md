@@ -1,6 +1,7 @@
 # Tag team battles (2 v 2): research notes and plan
 
 ## TODO (kept up to date; newest first)
+- **FIXED 19 Dec (branch fighter-role-232-race): online Group Battle (Team 3 vs 3, 4 humans, A C | B D): D's pick lost, every lobby showed D as Vaan.** Logs `~/dissidia/f232/xdev2/run_{A,B,C,D}.log`. B (Vaan, row 0) and D (Yuna, row 1) confirmed at the same moment; both tables held `30 28`, then D's own copy released its row (D f=2719 sends type 5 / type 6 with member and char -1 and a 0x61 post with char -1, 70 bytes: no type 7, so not Player Select's "taken back") and the host cleared it for everybody; B only followed. Cause: a member's pick goes to the host as reserve (type 5) + claim (type 6) in one packet, but the host answers with two row-table updates (type 0x17 `{party, row, owner, char}`), the reserve one with char -1, and other members' messages can come between them (D: reserve echo f=2715, B's post, C's post, claim echo f=2724). Retail's row sync `FUN_08AAFA0C` (menu overlay; armed for 30 frames by `FUN_08AAB170` when a row of the screen changes, called from `FUN_08AAE8FC`) compares each row of the table with the screen and, for a row whose owner is this machine and whose char is -1, calls `FUN_08AB4A70(row, -1)` + `FUN_08AB4B4C(row, -1)`: it releases the half-answered pick. It only bites when the 30-frame wait ends inside that window, so a pick 1.3 s later (the earlier passing run) and C (host's party: reserve echo f=9992, B's post, claim echo f=9998, its sync not due then) kept their rows; being in the host's party does not matter. Fix (`tagteam_menu.cpp`, hook on 0x08AAFA0C, `[ROWHOLD]`): while a row of the table is this machine's with char -1 the sync waits (returns 0, its countdown kept), up to 2 s (a claim the host refused still goes back). `PSPRECOMP_TAGTEAM_ROWHOLD_OLD=1` = old. Check `tagteam_test.py --only mp_teams_pick_race` (test aid `PSPRECOMP_TAGTEAM_TEST_ROWSYNC_NOW=1` ends the sync's wait in the window; without it the race did not show in 3 local tries). Not covered: online FFA (FFAROSTER sends no reserve / claim).
 - **TODO (19 Dec, user): Circle (back) in the online team lobby still opens retail's disconnect dialog, and retail's Group Battle screen shows behind it.** Make our own leave dialog for the team lobby so neither retail screen appears.
 - **TODO (19 Dec, user): the team lobby shows every player's level live, Adjust Level changes included, in every game mode.** Related, on branch fighter-role-232 (22ee4d82): a team mate's Adjust Level counted for rows they don't own (Kain showed "Lv60", his owner's save has 100).
 - **TODO (17 Dec, user: "todo later"): the Create Room and Room Search screens still say "Group battle".** Online tag team rooms (Team 1 vs 1 / 2 vs 2 / 3 vs 3 / Custom / Free-for-all) are made and found on retail's Group Battle Create Room / Room Search pages, whose titles still read "Group battle". They should name the tag team mode instead (branch rbqa-fixes-1211 work, #232).
@@ -432,9 +433,18 @@ pack on the RP6 was not the cause (abilities do not change `tag_fighters`). Cove
 
 **Generated-code fingerprint in the build id.** `runtime/CMakeLists.txt` hashes the generated code at configure time (SHA-256 over `generated/batch_*.cpp`, `dispatch.cpp`, `mid_entries.cpp`,
 `init_array.cpp`, `funcs.h` of the output and of every overlay set, sorted by path; NOT `data_sections.cpp` (region strings: the US and EU EBOOTs share the code) nor
-`include/recomp_fingerprint.h` (timestamp)); a regeneration rewrites `fingerprint.json`, which is a configure dependency. `psp_gen_fingerprint()` (psp_report.cpp) gives 6 hex digits;
+`include/recomp_fingerprint.h` (timestamp)); a regeneration rewrites `fingerprint.json`, which is a configure dependency. `psp_gen_fingerprint()` (runtime/src/main.cpp, see below) gives 6 hex digits;
 `local_commit()` (net_packs.cpp) appends `+g<hex>` after the `+m` math fingerprint: `<commit>+m<6>+g<6>` (28 characters, the build-id field holds 32). A build from a stale generated tree
 now shows "another player runs build ..." like another commit. Opt-outs: cmake `-DPSPRECOMP_GEN_FINGERPRINT=OFF`, env `PSPRECOMP_GENFP_OFF=1`; test aid `PSPRECOMP_TEST_GENFP=<hex>`.
+
+**Fingerprint mismatch between the APK and the desktop / Deck (19 Dec, the third time).** Two causes, both fixed. (1) The overlay folders were hashed in list order, and
+`android/build_game_and.sh` lists them supacc first (cb538f vs 03b77d from the same code): `runtime/cmake/psp_gen_fp.cmake` now sorts them (cmake `-DPSPRECOMP_GEN_FP_ORDER_OLD=ON`:
+list order). (2) The real one: the hash was a compile flag of `psp_report.cpp`, which is in the prebuilt CORE; every SDK build (Android's `core_and` is configured with
+`PSPRECOMP_OUTPUT_DIR` only, the release installers' core with no game at all) baked a hash of the main output only (442ebf vs 7c2c09) or nothing. `psp_gen_fingerprint()`
+now lives in `runtime/src/main.cpp`, the game target, and both `runtime/CMakeLists.txt` and `runtime/sdk/CMakeLists.txt` compute it with `psp_gen_fp.cmake` (installed with
+the SDK) from the game's own output + overlays (sdk `-DPSPRECOMP_GEN_FP_SDK_OLD=ON`: main output only). The value is a 6-char literal built inline (short-string), so
+`strings` on the binary does not find it: read it from the build's `build.ninja` / `flags.make` (`PSPRECOMP_GEN_FP=`) or the configure line "generated code fingerprint".
+Regression: `tagteam_test.py --only build_gen_fp` (in `--baseline`, 4 s).
 
 **Forfeit while a fallen slot fighter is parked (`[FFAFORFEIT]`).** Found by the 9 Dec baseline on a loaded host: the fight KO'd the CPU slot fighter before the scripted pause > Forfeit and
 the first Free-for-all never ended (battle clock frozen, `[KOLOOP] ... skipped` every frame). Pause > Forfeit puts retail's forfeit bit on the human's slot fighter (`+0x388 & DAT_089CA0B0` /
@@ -474,6 +484,7 @@ runs mp_diverge's scripted tag battle (menu walk through the debug socket, CPU f
 Each target is probed first (reachable, idle) and SKIPped with a printed reason otherwise; the exit status never fails because a device is offline.
 - desktop (192.168.2.131): own dir `~/dissidia/xdev/` (symlinks to the generated data in `~/dissidia/work`, own binary copy and saves), nice, `PSPRECOMP_NO_PADS=1`, dummy audio, offscreen video; runs even while the user plays.
 - deck (`ssh deck`): same layout; the cross-built binary of `~/dissidia/build_devtest_deck` (stripped copy pushed, never built on the Deck); skipped while any psprecomp_runtime runs there.
+  The user's own game on the Deck is the ONLY install there: `/run/media/deck/69f077bc-6a85-4340-8eb3-117aa21f2de0/Games/Dissidia012/` (SD card; binary `build/psprecomp_runtime`, log `last_run.log`). "Push a build to the Deck" = cross-build here (`bundle/linux-x86_64/toolchain.cmake`, e.g. `~/dissidia/build_f232_deck`), strip, keep the old binary as `.pre_<job>`, replace it there (+ `shaders.pack`). The old `~/dissidia/work/build` was deleted 19 Dec (user: "sd card should be the only valid install"): do not make it again.
 - laptop (Windows, 192.168.2.55): `C:\Users\Schindler\xdev\` with its own copy of Dissidia012_tt's disc0 and the test save; the exe (`~/dissidia/build_winrt_tt`, win_build.sh) is started through a
   scheduled task (`/it`; an ssh-started game has no desktop and dies with the session), its log tailed back over ssh; skipped while a psprecomp_runtime.exe runs.
 - rp6 (wireless adb): `~/dissidia/tt/dissidia_tt.apk` installed over (`adb install -r`, never clear/uninstall), test env.txt + settings + save under `xdev/` in the game folder, the user's env.txt put back and `xdev/` removed afterwards.
@@ -2643,7 +2654,7 @@ block (`LOCK_SET`). Only the master's own state is read (not bs+84), so every ma
 `PSPRECOMP_TAGTEAM_ASSISTFOLLOW=0` = retail. Log: `[TAGTEAM] t=.. assist A (master M) now aims at T (was foe F tgt G)`. Seen: assist re-aimed at the
 partner when the human's foe became the partner (7.87 s) and back with the lock cycle (18.43 s / 35 s / 37 s); retail rewrites the foe once at the
 cycle (a 1-frame flip, corrected the next frame).
-**Not verified:** a human-called assist hitting the partner. In the headless harness the player's assist call never started (taps R+CIRCLE / R+TRIANGLE /
+**Not verified:** a human-called assist hitting the partner (19 Dec: those taps used the wrong chord; the Brave assist is L + Circle, and with it a headless call works, see own-session.md "extras feature-complete"). In the headless harness the player's assist call never started (taps R+CIRCLE / R+TRIANGLE /
 R+SQUARE / combos, both HUD-side gauges forced to 10000 with `PSPRECOMP_TAGTEAM_ASSISTFILL=1`: slot 0's assist stayed script 1 although SQUARE taps
 worked); only the CPU's own call (script 240 -> 101 -> 10050..) was seen. The aim words are verified, the hit on the partner is inferred.
 **Ranged moves (Vaan / Bartz fire the wrong way).** Not reproduced: `PSPRECOMP_TAGTEAM_AIMLOG=1` (`[AIM]` lines: every CPU fighter's foe / target / lock
@@ -7230,3 +7241,73 @@ player. The check compares battle 2 against battle 1 at age>=2 (age>=120 is only
 ## Job bonuses and advanced jobs (retail path)
 
 Each fighter is now built by retail's own init (`REC_INIT` = FUN_08B01090, which writes effect ids into the init block, then the fighter init builds the effect block at actor+0x310). Before calling it, `job_rec_init` temporarily writes the fighter's member index, job, and held advanced jobs into the team record at 0x09AFDFCE+0x38*side, then restores the bytes. Berserker's initial bravery (effect 0xE8) is applied by `job_brv` wherever a fresh bravery word is written (extra start, call-in, rebuild). Ninja's filled assist gauge is keyed on effect 1109 in the init block (`g_job_fill`). Job power booking (FUN_0891ED04) runs per team and per falling victim (`job_book_loss`); the state is in `g_jobp_rec` (per team record) or `g_jobp_ffa` (online FFA, per seat) and is part of the rollback serializer. The old hand-made Thief/Ninja code only runs with `PSPRECOMP_TAGTEAM_JOBFX_OLD=1`. Debug/test envs: `PSPRECOMP_TAGTEAM_JOBLOG=1` (needs the log), `PSPRECOMP_TAGTEAM_JOBPROBE`, `PSPRECOMP_TAGTEAM_TEST_CHARJOB=char:job,...`, `PSPRECOMP_TAGTEAM_TEST_ADVJOB=side:job[,job]`.
+
+## Lock cycle when no slot fighter is a foe (19 Dec, #232, Teams mode)
+
+In a Teams match the two slot fighters can be team mates (the user's: desktop + Deck on team A, the RP6's extra and a CPU on team B). Two bugs made L do nothing, or put the lock and the dash target on different foes:
+
+- **The override +252.** Retail's L handler FUN_08B3AFD4 returns at once while the lock block's override `+252` is set, and LOCK_SET (0x08B3B0B4) sets it. `aim_fix` took both slot fighters for CPUs at 5.5 s, because their brain's pad mode (+0x54) is not set yet at the battle start. Their foe was a team mate (bad), so it LOCK_SET them onto an extra, and the lock stayed until that fighter fell. Now `aim_player()` also counts an online slot fighter whose stage row a human owns (`slot_driver_mac`). Opt-out `PSPRECOMP_TAGTEAM_AIMSLOT_OLD`. A `[TAGTEAM] aim fix:` line that names a slot fighter of a player is that bug.
+- **Two steps per press.** On an L press, retail's button step FUN_08B40168 moves the selector 0 -> 1 itself when FUN_08B40994 (our `lock_other_hook`) offers a candidate. The target refresh then writes the foe word +0x300, and only then does the tag cycle (`lock_mode_hook`) run. The cycle's foe was `slot_enemy()`, and with no slot fighter a foe that falls back to +0x300, which had just moved. So the cycle stepped again, back to the first foe. The controller hook then wrote the cycle's pick into +0x300, the selector-1 answer flipped the other way, and lock and target disagreed after every press. In 2v2 the slot foe never moves, so both steps land on the same fighter and nobody noticed. Now `slot_enemy()` keeps the cycle's foe in `CycState.base`: it is the lock's own answer while the selector is 0, and that kept value while the cycle runs or retail has just moved the selector. The wrap goes back to it, never to a team mate. Opt-out `PSPRECOMP_TAGTEAM_CYCBASE_OLD`.
+- Retail's selector-0 answer (lock handler vtable +0x74 -> the owner's vtable +0x134) is not the foe word +0x300. `[LOCKCHG] ... agree 0` lines show where they differ.
+- Check: `mp_teams_lockcycle`. Which copy gets seat 1 varies (copy C or B), so the check retries until the model is 0,1,0,1. It tells the slot-fighter copies by `[TTLOCK] ... own lock-step ... (game object ...: fighter, local player N)`; the extra driver's copy says `spectator`.
+
+### FIXED: no overhead bars on a Teams / FFA member; "parked" fighters on a stage's low floor (19 Dec, #232)
+
+- **"deck does not have target indicator over their head" (user).** The bar over the lock target (and over every other foe) is our overhead HP bar (`overhead_update`,
+  style 1 by default in a free-for-all / Teams / 3 v 3 battle: the target's bar brighter, with its bravery). That default was set only in the host's lobby step
+  (`dissidia_tagteam_lobby`: `if (!g_me.host && !g_room_host) return;` comes first), so every member (the Deck and the RP6 in the user's match) had none.
+  `dissidia_tagteam_roster_adopt` now applies the same default from the host's rules (flags 4 / 8): `[OVERHEAD] host's rules (free-for-all): overhead HP bars on`.
+  `[OVERHEAD] t=.. style N: n bar(s) over the foes, k of them the lock target's` logs when the bars come and when a target's bar does. Opt-out
+  `PSPRECOMP_TAGTEAM_OHMEMBER_OLD=1`; `mp_teams_lockcycle` asserts the bars on both slot-fighter copies (FAILs on the member with the opt-out). Not the reticle words:
+  `+0x444` 0 and `+0x184` 7 are the same in a single-player battle where the ring shows.
+- **"Parked" was `y < -20`.** A park puts a fighter at x = z = 5000 and keeps its height; stages have floors below -20 (a Teams run spawned fighters at -22, 0 and +23
+  on the same stage, stage id 8). A fighter on the low floor was taken for parked: `aim_fix` and the CPUs' target choice (`ai_score_target`, `ai_target`) never picked
+  him and the logs labelled him PARKED (so `mp_teams_lockcycle` saw only one foe). `off_stage()` = the park spot (|x| or |z| >= 1000), plus y < -20 while a freeze-rule EX Burst runs
+  (final review, 19 Dec: the burst sinks the outsiders ~44 under the stage with x / z kept; `exb_apart` covers only keep-fighting). Opt-out `PSPRECOMP_TAGTEAM_PARKY_OLD=1`. Left as it was: the EX Burst restore's own absolute `y < -20` in `sunk()` / its good-spot record (a fighter
+  standing on a low floor when a burst starts has no good spot recorded); look there if someone on a low floor is not put back after a burst.
+
+### FIXED: Teams online split at frame 164-165, the CPU line-up differed on the host (19 Dec, #232)
+
+The user's second Teams match split from frame 165 (blamed at first on the desktop's old build). `tagteam_test.py --only mp_teams_rstick_hit` reproduces it on one host
+(Teams, 3 copies + a CPU, `--tag`): every copy but the host reports `extras` differing at frame 164, where the extras start, then `tag_fighters` at 165; the host's CPU extra
+was another character (char 12 vs 22). The line-up (`cpu_plan_battle`) is drawn from the same seed on every copy but leaves out the characters the humans picked
+(`used`: the side parties and every player's picks 3-5, `xp`). A member's battle snapshot (`g_snap`, adopted from the host's roster) had no picks: the roster carried them
+only in its 'X' tail, packed only with a fighters-per-player limit above 2. The host's own snapshot (its live beacon list) had them, including a leftover 3rd pick, so its
+pool was one character shorter and every CPU pick after the shuffle moved. `[CPUPLAN] line-up inputs: crows, edits, used, humans` prints the inputs once per battle;
+they must be the same on every copy. Fix: the 'X' tail always goes (a member takes its limit only when it is above 2, so the limit itself is as before).
+Opt-out `PSPRECOMP_TAGTEAM_ROSTERPICKS_OLD=1` (the check FAILs with it: 2024 mismatches on the host; PASS with the fix, the same line-up on all three copies).
+
+### Mid-battle desync on the first hit by the desktop's fighter on a human-driven extra (19 Dec): the desktop's build, not reproduced on one build
+
+User's match: Teams, about 506 s in, frame 15201. The desktop's fighter hit Onion Knight, the RP6's human-driven extra (a tag-in standing idle). The hit landed on the Deck
+and the RP6 but not on the desktop; the first differing field was `fighter0.block300` (the attacker's hit-confirm words +0x308 / +0x380 / +0xF78 / +0x106C), and the
+two peers agreed with each other. The Deck's log of that match (copy in `~/dissidia/f232/deck_prev_506.log`) shows the Deck on c392c651 and the desktop as
+`unknown+mAF5168+gcb538f`: the desktop's test script copied the source without git, so its build id carried no commit, the "another build" warning showed in every
+match, and the "+g" covers only the generated code, so a desktop runtime from another commit looked the same. The desktop was later found running a stale build (an
+interrupted build, then "no new code"); the next split (frame 165, also `fighter0.block300`, also only the desktop differing) was that. Not reproduced with one build on
+every copy: `mp_teams_rstick_hit` (Teams, the victim a tagged-in extra, the attacker turning his view with the right stick the way the mouse camera does: both feed the
+same right-stick word, `read_right_raw`) passes in 3 of 3 runs, and a 921 s xdev match of host + desktop + Deck + RP6 on one build id had 0 mismatches.
+Since 19 Dec the desktop script writes `psprecomp/GIT_COMMIT` (the same recipe as runtime/CMakeLists.txt) and rebuilds until a build succeeds, so this cannot hide again.
+If it comes back on one build id: run every machine with `PSPRECOMP_NETSYNC_RING=1` (multiplayer.md).
+
+## Extras online: assist pick, assist call, summon, EX Mode (19 Dec, #232 fighter role, branch fighter-role-232)
+
+Facts found while making players 3-6 feature-complete (details in own-session.md "extras feature-complete"; checks `mp_extra_assist`, `mp_extra_summon`, `mp_extra_exburst`).
+- **Character record (0x778, the save record / the lobby's party data table block / actor +0x30C copy).** Per customize set (set = record +0x773, set base = +0x10 + 0xC6 * set):
+  set +0xB6 = the character id, +0xB8 = **assist char**, +0xB9 = assist costume, +0xBA = **summonstone id**. The side records (REC_BASE + 4192 * side) carry the assist pair at +0xC8 and +4186 / +4187.
+  The party data table blocks (kGrpDataPtr, 5448 bytes each from +0x70C) have +4186 = FF: use the set fields.
+- **Assist call.** FUN_08B3526C (control) -> gate FUN_08B3418C (+0x12AC may-call, status +0x1C >= 5000) -> input FUN_08B321F4: busy FUN_08B34E38, then the controller (actor +0x5A0; vtable at +0x34, entry +0x10 = offset halfword + function) is asked for command mask (lo 0, hi 0x40000), the Brave assist = L + Circle. A call sets +0x5B6 bit 1 (kind 1) / bit 2 (kind 2).
+- **Summon request.** FUN_08B3526C sets +0x5B3 bit 0x10 only when +0x12A9 ("may summon now") == 1, FUN_08B320A4 (R + Circle) == 1, not busy, FUN_08837310 != 0 and actor +424 below a limit (it also sets +900 |= 0x02000000).
+  +0x12A9 is written by the summon manager's FUN_08A233AC (from FUN_08A223C0) for the two slot fighters only (FUN_08A22C78(side)), from FUN_08A23C84(mgr, side) (the side's entry: a stone, not AUTO, nothing running, the slot fighter's uses).
+  `sumflag_hook` sets it for extras from their own stone (`member_stone`) and uses (+0x10CE). Opt-out `PSPRECOMP_TAGTEAM_XSUMFLAG_OLD`.
+- **EX Mode** = actor +0x5B2 bit 2 (R + Square, EX gauge status +0x18 full = 10000). The burst's attacker / victim: `exb_p0` / `exb_p1` of the controller at 0x08A405E0. `[EXMODE]` logs both.
+- **Assist pick online.** `xas_choice` takes the driver's pick from his party data record (`owner_record`). Before, it took this machine's character data, so every extra got the slot's retail assist. Opt-out `PSPRECOMP_TAGTEAM_XASPICK_OLD`.
+
+## Adjust Level of a team mate's rows (19 Dec, #232, branch fighter-role-232-lv)
+
+User, online FFA of three (desktop "Ender" host, RP6 "Googolplexic", Deck "Schindler"): "kain is not lv 60" (the party panel's KAIN Lv60 on the host) and "yuna was adjusted to lv 1 but it says 100" (the Deck's VS card YUNA / Googolplexic Lv 100).
+
+- **Kain (fixed).** Ender and Googolplexic shared party 0. Each member lists the whole party's rows in its beacon (bytes 9..13) and reports its OWN save's Adjust Level for each row (bytes 34..38). The RP6 sent `chars 24 28 11 7 20 levels 60 0 0 0 1`: its save has Kain (24) +0xD5 = 60 and Jecht (20) +0xD5 = 1, but Kain and Jecht were Ender's fighters (own_mask 0A = rows 1 and 3 only). Ender's own save: Kain level 100, +0xD5 0 (read from a copy of his slot 00). The 11 Dec fix (`ADJLV_OWNER_OLD`) only covered the named VS cards of the team modes; the unnamed reads (`adj_level_of(ch)` without an owner: the players screen's `dissidia_tagteam_char_level`, the FFA VS levels `tl`, `ffa_min_player_level`; and `adj_min_all`) still took every listed row. So every copy showed Ender's Kain at 60 and his Jecht at 1 (`[TTVS] line-up ... S24/Ender/L60 ... R20/Ender/L1`, also in the morning's matches), and the CPU base was 1.
+- **Fix.** `adj_level_of` and `adj_min_all` take only the rows the sending machine owns (`own_mask`). The party panel's level label (`tagteam_menu.cpp`) also passes `mine`, as the players screen does since 18 Dec (another player's row never reads this machine's save). `PSPRECOMP_TAGTEAM_ADJLV_OWNROW_OLD=1` = old. Check: `mp_adjlv_ownrow` (FIX: PASS; OLD: FAIL, copy A's own cards at C's L10).
+- **Yuna (not a code fault found).** No machine ever reported a Yuna adjustment: the RP6 (Yuna's player) sent level 0 for char 28 in every beacon of this session and of every RP6 run kept in its `logs/` today; Yuna's record +0xD5 is 0 in every RP6 slot (00, 01, 05; 05 is the one it loaded), in the Deck's loaded slot 01 and in the host's slot 00, and the RP6 spent ~3 s in Player Select (no Customization). So 100 is what the saves hold. The only level-1 adjustment in the group was the RP6 save's Jecht, which showed on Ender's Jecht card. If the user adjusted Yuna on the Deck or the host, that machine's save does not count for another player's Yuna (by design since 11 Dec); if on the RP6, it was not saved (or the RP6's records are wrong for Yuna, not checked: the retail Adjust Level screen was not driven on the RP6 save).
+

@@ -33,6 +33,10 @@ def main(argv):
     ap.add_argument('--probe-ps', action='store_true', help='debug: at Party Select, FIRSTCALL phases (idle, then B right+cross) to find the join functions')
     ap.add_argument('--tagmenu', default='', help='Teams mode (15 Dec): the tag-in menu, "SECS:COPY:FACE;...": SECS after that copy\'s first battle started it holds SELECT with FACE (tri / circle / cross / square = bench place 1-4; tap = SELECT alone) for 0.4 s; a 4th field = hold ms (>= 1000: a shot mid-hold)')
     ap.add_argument('--on-stage', type=int, default=0, choices=[0, 3, 4], help='Teams mode: the Battle Lobby\'s ON STAGE (fighters at once; the other seats wait)')
+    ap.add_argument('--drive-delay', type=float, default=12.0, help='--drive-test: seconds after the battle started (past the intro banters: six fighters need ~40)')
+    ap.add_argument('--rstick', default='', help='19 Dec (#232 desync with the view turned): "<copy>:<s>:<x>:<y>:<ms>;..." - <s> seconds after that copy\'s battle started it holds the RIGHT stick at x,y (0-255, 128 = centre) for <ms> (debug socket A2: the same input as the mouse camera)')
+    ap.add_argument('--press', default='', help='19 Dec (#232, extras feature-complete): "<copy>:<s>:<hex mask>:<ms>[:<shot>];..." - <s> seconds after that copy\'s battle started it holds the buttons <mask> (battle_test BTN bits, e.g. 2200 = R+Circle; a comma list = one after the other, 200,2200 = R then R+Circle) for <ms> each; a screenshot <shot>_<copy> 0.6 s later')
+    ap.add_argument('--drive-test', default='', help='18 Dec (#232 fighter role): comma list of copies (A,C): 12 s after its battle started each holds the left stick up 1.5 s (screenshot drive_<copy>_walk), then presses L twice 2 s apart (shots drive_<copy>_lock / _unlock); with PSPRECOMP_TAGTEAM_XVIEWLOG=1 the [XVIEW] lines show the walk and the camera')
     ap.add_argument('--fight', action='store_true', help='in battle every copy attacks (forward + Square) until its result is in')
     ap.add_argument('--round-secs', type=int, default=420, help='--rematch: how long a round may take to come back to the players screen')
     ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-16; past 10 the extra members join the room as overflow members, #232)')
@@ -741,6 +745,55 @@ def ffa_flow(a, cs, S, out):
                 if ms >= 1000: time.sleep(ms / 2000.0); m.shot(c, out, 'tagmenu_%s_%s' % (c.side, face))   # (a long hold: the strip, shot in the middle)
             for spec in a.tagmenu.split(';'):
                 threading.Thread(target=tagmenu, args=(spec,), daemon=True).start()
+        if getattr(a, 'drive_test', ''):   # --drive-test A,C (18 Dec): walk forward, then L (lock on) and L again, on the listed copies
+            def drive(c):
+                t_end = time.time() + 300
+                while time.time() < t_end and not started(c): time.sleep(0.2)
+                time.sleep(a.drive_delay)
+                try:
+                    print('[drive-test] %s: stick up 1.5 s' % c.side, flush=True)
+                    c.cmd('A 128 0 1500'); time.sleep(0.8); m.shot(c, out, 'drive_%s_walk' % c.side); time.sleep(1.7)
+                    print('[drive-test] %s: L' % c.side, flush=True)
+                    c.cmd('B 100 120'); time.sleep(1.5); m.shot(c, out, 'drive_%s_lock' % c.side); time.sleep(0.5)
+                    print('[drive-test] %s: L again' % c.side, flush=True)
+                    c.cmd('B 100 120'); time.sleep(1.5); m.shot(c, out, 'drive_%s_unlock' % c.side)
+                except OSError: pass
+            for c in cs:
+                if c.side in a.drive_test.split(','): threading.Thread(target=drive, args=(c,), daemon=True).start()
+        if getattr(a, 'press', ''):   # --press (19 Dec): timed button holds per copy
+            def presser(c, items):
+                t_end = time.time() + 300
+                while time.time() < t_end and not started(c): time.sleep(0.2)
+                t0 = time.time()
+                for at, mask, ms, shot in sorted(items):
+                    time.sleep(max(0.0, t0 + at - time.time()))
+                    try:
+                        for j, mk in enumerate(mask):   # (a sequence: each mask held ms, one after the other; R then R+Circle is how the game reads the assist / summon call)
+                            print('[press] %s: buttons %X for %d ms at %.1f s' % (c.side, mk, ms, at + j * ms / 1000.0), flush=True); c.cmd('B %X %d' % (mk, ms + 40)); time.sleep(ms / 1000.0)
+                        if shot: time.sleep(0.6); m.shot(c, out, '%s_%s' % (shot, c.side))
+                    except OSError: pass
+            per = {}
+            for spec in a.press.split(';'):
+                if not spec.strip(): continue
+                f_ = spec.split(':'); per.setdefault(f_[0], []).append((float(f_[1]), [int(h, 16) for h in f_[2].split(',')], int(f_[3]), f_[4] if len(f_) > 4 else ''))
+            for c in cs:
+                if c.side in per: threading.Thread(target=presser, args=(c, per[c.side]), daemon=True).start()
+        if getattr(a, 'rstick', ''):   # --rstick (19 Dec): timed right-stick holds per copy (turns the free camera like the mouse camera does)
+            def rsticker(c, items):
+                t_end = time.time() + 300
+                while time.time() < t_end and not started(c): time.sleep(0.2)
+                t0 = time.time()
+                for at, x, y, ms in sorted(items):
+                    time.sleep(max(0.0, t0 + at - time.time()))
+                    try:
+                        print('[rstick] %s: right stick %d,%d for %d ms at %.1f s' % (c.side, x, y, ms, at), flush=True); c.cmd('A2 %d %d %d' % (x, y, ms))
+                    except OSError: pass
+            rper = {}
+            for spec in a.rstick.split(';'):
+                if not spec.strip(): continue
+                f_ = spec.split(':'); rper.setdefault(f_[0], []).append((float(f_[1]), int(f_[2]), int(f_[3]), int(f_[4])))
+            for c in cs:
+                if c.side in rper: threading.Thread(target=rsticker, args=(c, rper[c.side]), daemon=True).start()
         if getattr(a, 'fight', False):   # --fight (15 Dec): human fighters attack (forward + Square, now and then Triangle-less dash) until this copy's result is in: battles of humans only end
             n_res0 = {c.side: f.count(c, r'\[FFARES\] result of the battle') for c in cs}
             def fighter():

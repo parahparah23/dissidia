@@ -237,6 +237,10 @@ static void hle_sceDisplayGetVcount(
     g_vcount = vblank_count_now();
     ctx->r[2] = static_cast<int32_t>(g_vcount);
     (void)rdram;
+    static const bool log = std::getenv("PSPRECOMP_VCOUNT_LOG") != nullptr;   // diagnostic: the callers (return addresses) of sceDisplayGetVcount, first 32
+    if (log) { static uint32_t seen[32]; static int n = 0; const uint32_t ra = static_cast<uint32_t>(ctx->r[31]); bool k = false;
+        for (int i = 0; i < n; i++) k |= seen[i] == ra;
+        if (!k && n < 32) { seen[n++] = ra; std::fprintf(stderr, "[VCOUNT] sceDisplayGetVcount from ra %08X (vcount %u)\n", ra, g_vcount); } }
 }
 
 static void hle_sceDisplaySetMode(

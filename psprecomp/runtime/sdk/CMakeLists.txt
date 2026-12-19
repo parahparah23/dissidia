@@ -114,6 +114,20 @@ target_include_directories(psprecomp_runtime PRIVATE
     "${PSPRECOMP_OUTPUT_DIR}"           # funcs.h
     ${SDL2_INCLUDE_DIRS})
 target_compile_options(psprecomp_runtime PRIVATE -O2)
+# The generated-code fingerprint (cmake/psp_gen_fp.cmake, the online build id's "+g"), computed here from THIS game's code, the same way as the full build
+# (runtime/CMakeLists.txt). PSPRECOMP_GEN_FP_SDK_OLD=ON: the main output only (what a core configured without the overlay list baked in before 19 Dec).
+option(PSPRECOMP_GEN_FINGERPRINT "Put a hash of the generated code into the online build id" ON)
+option(PSPRECOMP_GEN_FP_SDK_OLD "Hash the main output dir only (old SDK build fingerprint)" OFF)
+if(PSPRECOMP_GEN_FINGERPRINT)
+    include("${CMAKE_CURRENT_LIST_DIR}/psp_gen_fp.cmake")
+    if(PSPRECOMP_GEN_FP_SDK_OLD)
+        psp_gen_fingerprint(PSP_GEN_FP psp_gen_fp_n "${PSPRECOMP_OUTPUT_DIR}" "" OFF)
+    else()
+        psp_gen_fingerprint(PSP_GEN_FP psp_gen_fp_n "${PSPRECOMP_OUTPUT_DIR}" "${PSPRECOMP_OVERLAY_DIRS}" OFF)
+    endif()
+    message(STATUS "psprecomp: generated code fingerprint ${PSP_GEN_FP} (${psp_gen_fp_n} files)")
+    set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/main.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "PSPRECOMP_GEN_FP=\"${PSP_GEN_FP}\"")
+endif()
 target_link_libraries(psprecomp_runtime PRIVATE
     $<$<NOT:$<PLATFORM_ID:Darwin>>:-Wl,--start-group> psprecomp_core ${PSP_OVERLAY_LIBS} psp::recomp
     $<$<NOT:$<PLATFORM_ID:Darwin>>:-Wl,--end-group>)

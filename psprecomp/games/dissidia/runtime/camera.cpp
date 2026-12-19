@@ -66,6 +66,7 @@ float dissidia_tagteam_intro_delay();   // tagteam.cpp: ticks the retail intro w
 uint32_t dissidia_player_actor();   // framerate.cpp: the human-controlled fighter
 
 float g_dissidia_last_eye[3] = {}, g_dissidia_last_tgt[3] = {}; uint32_t g_dissidia_last_cam = 0;   // the last SetEye (any camera object), for logs
+float g_dissidia_shown_eye[3] = {}, g_dissidia_shown_tgt[3] = {};   // the battle camera's eye / look-at after the view-only slot / follow choice (diagnostics: [XVIEW])
 constexpr float kBanterLead = 18.f;   // ticks
 float g_pre_fov = 0.f;   // the retail camera's fov before the partners' banters held the intro
 float last_bE[3], last_bF[3], last_bfov = 0.f, last_b_age = 0.f; bool have_b = false, grace_done = true;   // the last banter shot drawn
@@ -343,6 +344,8 @@ uint32_t overlay_id() { uint32_t id; std::memcpy(&id, g_ram + psp_off(OVL_BASE),
 //   fighter's camera un-stepped and steps another twice: in a lock-step battle that machine's fighters move differently
 //   (seen: positions split at the first stick input). What is per viewer is only WHICH slot is shown: the update picks the
 //   slot whose lock block has byte +0x125 set (FUN_08B3B308; the index goes to mgr + 0x8B8), set on the local fighter's block.
+//   (18 Dec: online tag battles now move that mark itself to the fighter this machine drives, tagteam.cpp local_player_mark: +0x125 and
+//   actor +0x5B0 bit 2 are viewer-side, unlike the slot table. This slot copy stays for PSPRECOMP_TAGTEAM_LOCALPL_OLD and tests.)
 //   So to show another fighter, put that slot's camera into the final eye / look-at here (view only), and leave the table,
 //   the lock blocks and +0x125 alone. dissidia_camera_set_view_slot(i) (-1 = the game's choice); PSPRECOMP_CAM_VIEW_SLOT=<i>
 //   for tests. The slot's camera is read as the update copied it at its start (one update old).
@@ -368,7 +371,7 @@ void view_slot_frame(uint32_t eye) {
     if (g_view_slot < 0 || g_view_slot > 7 || !g_mgr) return;
     uint32_t lb; std::memcpy(&lb, g_ram + psp_off((g_mgr + 0x6D0u + 4u * g_view_slot)), 4);
     if (!lb) return;
-    const uint32_t s = g_mgr + 0x110u + 0x30u * static_cast<uint32_t>(g_view_slot);
+    const uint32_t s = g_mgr + 0x110u + 0xB0u * static_cast<uint32_t>(g_view_slot);   // (18 Dec: the per-slot records are 0xB0 apart, FUN_08B3CA24; it read 0x30)
     float E[3], T[3];
     if (!rdvec(s, E) || !rdvec(s + 0x10u, T)) return;
     static int logs = std::getenv("PSPRECOMP_CAM_VIEW_LOG") ? 40 : 0, n = 0;
@@ -671,6 +674,7 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
     bool held_now = false;
     float game_az = 0.f;
     if (g_in_update && cam == g_mgr && g_eye_calls == 0) { if (!view_follow_frame(eye)) view_slot_frame(eye); }
+    if (first_eye) for (int i = 0; i < 3; i++) { g_dissidia_shown_eye[i] = rdf(eye + 4u * i); g_dissidia_shown_tgt[i] = rdf(eye + 0x10u + 4u * i); }
     if (g_in_update && cam == g_mgr && g_eye_calls == 0 && g_hold_on) {
         const float ge[3] = {rdf(eye), rdf(eye + 4), rdf(eye + 8)}, gt[3] = {rdf(eye + 0x10), rdf(eye + 0x14), rdf(eye + 0x18)};
         std::memcpy(g_game_e, ge, sizeof ge); std::memcpy(g_game_t, gt, sizeof gt); g_game_valid = true;

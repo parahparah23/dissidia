@@ -20,6 +20,15 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_io.h"
 #include "psp_debug_socket.h"
+#include <string>
+
+#ifndef PSPRECOMP_GEN_FP
+#define PSPRECOMP_GEN_FP ""
+#endif
+// 6 hex digits of the generated code's hash (cmake/psp_gen_fp.cmake), "" when not computed; part of the online build id (net_packs.cpp). Here, in the
+// game target, not in the core: an SDK build (Android, the release installers) links a prebuilt core that never saw this game's generated code
+// (19 Dec: the APK's core hashed the main output only, 442ebf vs the desktop / Deck 7c2c09, "fingerprint mismatch" online).
+std::string psp_gen_fingerprint() { return PSPRECOMP_GEN_FP; }
 #include "psp_startup.h"
 #include <string>
 std::string psp_release_version();

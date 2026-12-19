@@ -191,6 +191,59 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
 
 **Team cooldown for everyone.** A ring timer on every team's HUD panel and tag-strip entry, the same value on every machine, a ready cue at 0.
 
+## Every machine a fighter (18 Dec, the #232 "Tasks" item; branch `fighter-role-232`)
+
+Goal (user): every machine in an online battle plays in the FIGHTER role, up to at least 6 players. Today the 3rd+ machine joins
+retail's battle as its spectator (`[TTLOCK] battle 1: ... spectator, local player 2`) and drives an extra (stream 2); for that player
+lock-on, movement and camera are badly broken (18 Dec device test, three-player FFA, RP6 = 3rd player; logs
+`~/dissidia/tt/desk_logs/1218c/{desktop,deck,rp6}.log`). That run's `extras` DESYNC at frame 164 is the made-item HP bug fixed in
+#249 (e77f1b7f), not this.
+
+**What the logs and code say (18 Dec, read only).**
+- Retail's battle has two pad slots. The "local player" of every machine is `bs+84` (`human slot`): desktop 0, Deck 1, RP6 **0**
+  (the spectator's -1 clamped). So on the RP6 everything retail keys on the local player belongs to the desktop's fighter: the
+  `[RETICLE]` / `human lock` lines (lock block 09D1E250 = slot 0's), the HUD's own-fighter marks (`bs+84`, actor `+0x5B0` bit 4),
+  the on-screen camera byte `+0x125` of slot 0's camera controller.
+- The extra's camera controller (`actor+0x5AC`, camera-hud.md 1.1) goes into camera-manager slot 4 + index on every machine
+  (tagteam.cpp `start_extra`, ~2562) and is stepped, but its look-at stays at the origin (tag-team.md 17 Nov "The extra's camera").
+  The driver therefore sees a view-only chase camera (`dissidia_camera_set_view_follow`, `[TTLOCK] view: chase camera on the extra`).
+- Walking is camera-relative in the simulation: `FUN_08B38A0C` rotates the step by the fighter's OWN controller. The extra's
+  controller looks at the origin, so its walk is turned by a camera nobody sees, and the chase view does not match the stick
+  (tag-team.md 17 Nov left this open: "not measured").
+- Lock-on (`FUN_08B3AFD4` toggle, mode 1 object `+0x148`) also lives in that controller; its target / framing and the reticle drawn
+  for it follow the same broken controller and the reticle shown on the RP6 is slot 0's.
+- The same holds for any machine that drives an extra (a fighter machine after a KO rotation, the 3rd / 4th player of 2 v 2), so
+  step 1 is about human-driven extras, not about the spectator flag.
+
+**Step 1: an extra's driver plays like a slot fighter** (opt-out `PSPRECOMP_TAGTEAM_XDRIVER_OLD=1`, check `mp_extra_driver`).
+1. Measure first (`[XVIEW]` diagnostic, 1 line a second per copy while it drives a fighter: driven actor, its controller's eye /
+   look-at / mode / `+0xF8` / `+0x120` / `+0x300` / `+0x304` / `+0x125`, the camera slot shown, the stick and the world step it gave).
+   Run `mp_menus.py --mode ffa --n 3 --tag --battle` with copy A and copy C each walking forward, then pressing L, and compare.
+2. Fix the cause in the simulation, the same on every machine: make the extra's controller a real lock-on camera (owner / foe /
+   aim nodes, mode 1 at the start as the slot fighters get it, whatever step 1 shows is missing), so its walk and lock-on are
+   retail's. View only on the driving machine: show that controller's camera slot (the chase camera goes; it stays for spectating),
+   set `+0x125` on it and clear it on the clamped slot's controller, and point the reticle / own-fighter marks at the driven actor.
+3. The check (3 copies, FFA, C drives an extra): C's forward walk moves its fighter away from C's shown eye (same test as A's slot
+   fighter), C's L toggles its own controller's mode 0 <-> 1 and the reticle line on C names C's fighter, NETSYNC 0 (the controller
+   is simulation state). XDRIVER_OLD fails it.
+
+**Step 2: no retail spectator** (opt-out `PSPRECOMP_TAGTEAM_NOSPECTATOR_OLD=1`, check `mp_six_fighters`): retail's session never
+sees a spectator; every machine starts with a fighter's state and its own local player for HUD / camera / input, 6 humans on the
+stage (FFA 6 / Teams 3 v 3). The 2 retail pad slots stay (bs+84 is 0 / 1): machines 3-6 still drive extras, now as step 1 made them.
+Research (18 Dec, ghidra_out, read only): the session is net manager `*0x089D8364` + 0x10D8 (mode = manager +0x1118, index +0x111C).
+- Its mode / index are read only inside retail's lock-step core (FUN_0890C5BC picks FUN_0890D664 player / FUN_0890DF58
+  spectator; FUN_0890C640, FUN_0890C810). Our lock-step replaces that core. tagteam_net.cpp reads the mode once, for the
+  first slot drivers, and the host's roster overrides those (TTDRV, ROSTERDRV).
+- No battle code outside the core was found reading them (camera, HUD, lock-on, result, pause not read in detail).
+- The battle's local slot `bs+0x54` (= bs+84) does not come from the session. The setup app's exit computes it: FUN_08AB47BC ->
+  FUN_08A6FE48, the member's side in the party lists `0x09B6E020`, -1 when in neither, clamped to 0 (08a90000.c ~7270).
+So in a battle the "spectator role" is that clamped local slot plus the label. Plan (a): every machine that drives no slot gets
+the local slot of the side its fighter fights on (C on side 1 -> `bs+84` = 1), from the host's roster, set where retail calls
+FUN_0888964C. Team-relative HUD, `team_of` and the reserve rows then key on its own side. Our start log then names every machine
+a fighter with its seat as the local player. Retail's session object stays as transport, so plan (b), our own battle start
+(#232 step 3), is not needed for this goal. Check `mp_six_fighters`: Teams 3 v 3 with 6 copies, every copy "fighter", each
+copy's local slot = its fighter's side, each drives its own fighter (step 1's walk / lock test on copies C-F), NETSYNC 0.
+
 ## Open questions and risks
 
 - Biggest risk: spike 0.2 (starting mode 5 outside the setup app's exit; the session root's peer slots hold 16, the game's matching 10). Fallback: retail Group Battle as a start shell with a fixed two-row layout (keeps the 10 cap).
@@ -715,3 +768,71 @@ a sound no other event uses, a screen-edge flash in his colour, rumble where ava
   - Fixed 17 Dec (were "not done"): CPU jobs, the battle follows the players screen (`cpu_job_battle`: row k, slot q; main = low nibble, tag-in and picks 3.. = high nibble, a player's edit wins; the battle used the seat clamped to 0..3, the main job for a tag-in and a per-fighter counter in the records; `CPUJOB_OLD`). Rows 5-12 get their own jobs from the host's line-up seed (the beacon has jobs for four rows only; `cpu_row_job_from`, only when every copy knows the CPU edits bit; `CPUJOB12_OLD`). Empty CPU picks 3..: the line-up's back of the list ran out, the free list places (mains / tag-ins of rows that are not there) fill them; a Random add makes the host draw a free fighter, none left = refused with the reason (`CPURAND_OLD`). Checks `mp_cpu_jobs12`, `mp_cpu_pool` (test aid `TEST_CPUPOOL`), `mp_party_panel` (Random add).
   - Fixed 17 Dec (final review): in a group with an older build (no CPU-edits bit) the new copies used the new CPU-job rule and the battle split; the rule now needs every copy's bit, read once when the battle's plan is made (`g_cpuplan.all`; `PSPRECOMP_TAGTEAM_CPUJOBMIX_OLD=1`: old). Check `mp_cpu_jobs_mixed`.
   - Left as is (17 Dec ruling): a refused CPU edit shows its reason only to the person who asked (`ce_toast`). Nothing changed for the others, so they get no toast.
+- 18 Dec, fighter role step 1 (branch `fighter-role-232`, work dirs ~/dissidia/work_f232a/b, runs ~/dissidia/f232/x1-x6):
+  - Measured (`[XVIEW]`, `mp_menus.py --drive-test A,C`, `PSPRECOMP_TAGTEAM_TEST_STAGE_RULES=11,0` = Order's Sanctuary, few walls): the 3rd
+    player's extra walks by its own camera controller (walk vs controller cos 0.95-1.00), which is a working lock-on camera on every machine
+    (eye behind the extra, look-at on its target). The 17 Nov "looks at the origin" no longer holds. What the player SAW was the spectators'
+    chase camera (`view_follow_frame`: 6.5 m back, 2.6 m up, eased; walk vs view cos 0.76-0.92). Lock-on worked (L changed the extra's
+    target), but C's `[RETICLE]` lines and ring were the slot fighter's.
+  - Cause (ghidra_out): retail has ONE local player per machine, actor +0x5B0 bit 2 plus its camera controller's +0x125. The battle setup
+    sets both once with FUN_08B2EF44 on bs+0x54's slot fighter (08880000.c ~7535). Actor vtable +0x144 is FUN_08B2EF74 = bit 2 (read from
+    the overlay bytes; Ghidra has no body). The camera manager FUN_08B3CA24 shows the controller with +0x125 (FUN_08B3B308, its only
+    reader besides FUN_08B3CC50). The reticle FUN_08B41BDC and the camera scripts (intro / finish, 08b10000.c ~1306) ask +0x144.
+    netplay.cpp already keeps bit 2 and the controllers' +0x124 word out of the hashes (viewer-side). On the 3rd machine bs+0x54 is the
+    spectator's clamped 0, so retail made slot 0's fighter its local player. After a handover a fighter machine had the same problem.
+  - Fix (`PSPRECOMP_TAGTEAM_LOCALPL_OLD=1`: old): `local_player_mark` moves both marks to the fighter this machine drives
+    (`dissidia_tagteam_local_fighter`), off every other fighter; the view-only slot and chase cameras for a driven fighter go (spectating keeps
+    the chase camera). Check `mp_extra_driver`.
+  - Found on the way: camera.cpp `view_slot_frame` read the manager's per-slot records 0x30 apart; FUN_08B3CA24 steps them 0xB0 apart, so the
+    old handover view (`dissidia_camera_set_view_slot`, now only under LOCALPL_OLD and `PSPRECOMP_TTLOCK_VIEW_SLOTCAM`) showed the wrong
+    memory for every slot past 0. Fixed to 0xB0.
+
+18 Dec, fighter role step 1 (follow-up): (a) the camera mark (+0x125) moved every frame undid retail's own intro shots on the slot
+machines (+0x125 on the other slot at 2.8 s / 4.7 s): it now moves once, when the driven fighter changes; bit 2 is kept every frame.
+(b) C's HUD drew both big panels on the right: the HUD places a panel left when FUN_089E968C(side) = "bs+56[side] is FUN_08842164()",
+the first actor with vt+0x144 (bit 2), and an extra is neither slot. hudlocal_hook answers "side bs+84" while this machine's fighter is
+an extra (PSPRECOMP_TAGTEAM_HUDLOCAL_OLD=1: retail). Both do nothing while the machine drives no one, so spectating stays as it was
+(user: "we still need be able to spectate"). mp_extra_lock_ffa / _2v2 found the driver by the chase-camera line: they now also read [LOCALPL].
+
+18-19 Dec, fighter role (HUD and six): (c) "COM" (Lightning's paradigm) showed under C's extra: the 089F character widgets are built once at battle
+time 0 for their slot fighter and placed by its side; C's extra was on panel side 0 (bs+84 = the clamped 0), Lightning's side. hud_side(): the HUD's own
+side is the extra's own game side (from the battle plan before the extra starts); hud_panel_fighter / hudlocal_hook / the lock indicator use it
+(PSPRECOMP_TAGTEAM_HUDSIDE_OLD=1). Tried and dropped: writing bs+84 (mid-battle or at the plan) and answering the widgets' own test FUN_08A22CF0: the HUD
+builds its frames and assist gauges at time 0 (FUN_08A22CA8 from 08A06ED8 / 08A1F9D4 / 08A082A4), before the plan exists, and the per-frame caller
+08A06834 must agree, else both panels lost frames and gauges ("Assist bar was broken for both sides"). Left: the gauge under the extra's panel is the one
+built for its side's slot fighter, the extra shows no assist orb; and (on every machine, before this branch too) a slot fighter's widget stays at its
+panel position, so COM shows under a lock target on Lightning's panel (B locked on Tifa: COM). (d) Six humans: the second extra of each side was dropped
+(rotate_on needs custom teams; fighters_per_side read 2 from the mode byte): PSPRECOMP_TAGTEAM_SIXFFA_OLD=1. mp_six_fighters.
+
+### 19 Dec, fighter role (review fixes)
+
+- A whole-branch review found that once an extra's machine loses its extra for good, retail's local-player mark stays on the parked body, so the game showed that body's camera. `local_player_mark` now hands the mark back to bs+0x54's slot fighter: the machine spectates as it did before the fighter role. Check: `mp_extra_ko`; opt-out: `PSPRECOMP_TAGTEAM_LOCALPL_KO_OLD`.
+- These now follow the fighter this machine drives, not bs+84's slot fighter:
+  - the HUD side of a slot fighter on the other side than bs+84 (`HUDSIDE_XSLOT_OLD`). No scenario was found that reaches it: FFA has no KO swap into a slot, and team mode gives the side-1 extra's machine bs+84 = 1.
+  - the team-mate panel grouping while spectating;
+  - the lock indicator;
+  - the camera manager's foe (`cam_local_human`, `CAMHUMAN_OLD`).
+- `lock_local_human` itself is unchanged: its tgt pick and lev_is_human feed battle state.
+- Paradigm label (user: "Only lightning should have this"). Retail's per-frame panel step FUN_089E4EE0(panel) sets Lightning's label at panel +0x10 (COM / RAV / MED: frames 0x27-0x29 from her +0xD60) only while the panel's fighter is Lightning, and it never hides the label. Since our panel shows the lock target, the label stayed under any fighter shown after her, on every machine.
+  - `parapanel_hook` hides the sprite (FUN_088D9CFC) while `hud_panel_fighter(side)` is not Lightning, and shows it again (FUN_088D9CD8) when she is back.
+  - Retail's getter, reached through `call()`, answers the slot fighter there, so the hook checks `hud_panel_fighter`.
+  - Check: `sp_paradigm_label`. Opt-out: `PARADIGM_OLD`.
+  - Dead ends: the 08A0 widget holders (FUN_08A02300, kind 0 / 4), class 08A11A68 (never created in battle), and every FUN_08A22C78 caller.
+- "You are targeted" marker on an extra's machine: `mp_extra_driver` now checks the [LOCKIND] audit. With `HUDSIDE_OLD`, C's marker counted the slot fighter as its own and lit 11 times without anyone targeting the extra; with the fix it lit none.
+- Rollback and the camera mark: a re-simulated KO frame moves the mark again. The undo puts it back, and the re-run frame works out the same change from the battle state. Check: `mp_extra_ko_rb`, the KO frame 480 re-simulated. No code change was needed.
+
+### 19 Dec, fighter role (extras feature-complete)
+
+The user asked that extras (players 3-6) can do everything a slot fighter does. All runs: online FFA of 3 humans with tag on, C drives side 1's extra.
+- Assist pick. An extra's assist was always the slot's retail assist file ("assist char -1 not available").
+  - Cause: `xas_choice` read THIS machine's character data online, and char 27 has none there.
+  - Each player's own pick is in his record in the lobby's party data table: set (+0x773) + 0xB8 = assist char, + 0xB9 = costume. The side records hold the same pair at +0xC8 / +4186.
+  - `xas_choice` now takes it from there. Check: `mp_extra_assist`. Opt-out: `XASPICK_OLD`.
+- Assist call. The Brave assist is L + Circle (HP assist L + Square), not R + Circle. The earlier notes that headless pads never call an assist pressed the summon chord.
+  - FUN_08B321F4 asks the controller (actor +0x5A0, vtable +0x34, entry +0x10) for command mask (0, 0x40000).
+  - With L + Circle the extra's call goes through (+0x5B6 = 05), and its own assist (char 9) lands hits on every copy. No fix needed there.
+- Summon. A human-driven extra's R + Circle asked for nothing.
+  - FUN_08B3526C sets the request bit (+0x5B3 bit 0x10) only when +0x12A9 is 1. Retail's step FUN_08A233AC sets that byte for the two slot fighters only.
+  - `sumflag_hook` sets it for every started extra from his own stone and uses. Check: `mp_extra_summon`. Opt-out: `XSUMFLAG_OLD`.
+- EX Mode (R + Square, actor +0x5B2 bit 2) and EX Burst already worked for the extra; `mp_extra_exburst` pins both.
+- `mp_menus.py --press "<copy>:<s>:<mask>[,<mask>..]:<ms>[:<shot>]"` holds buttons; a comma list is a sequence (200,2200 = R, then R + Circle).
