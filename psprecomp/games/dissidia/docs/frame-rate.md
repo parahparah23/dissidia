@@ -109,6 +109,13 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   far: the tag team reserve HUD (18 Dec, tagteam.cpp, `PSPRECOMP_TAGTEAM_HUDHOLD_OLD`) and the EX core's pickup light (19 Dec, framerate.cpp
   `dissidia_ex_cores` / `core_clock`, `PSPRECOMP_EXCORE_LIGHT_OLD`). Count staleness in gameplay frames (`g_logic_tick`: frame ends with a gameplay step)
   or in time. (`g_fighter_seen` / `stale_ticks()` are 60+ frames, fine.)
+- **OPEN (19 Dec, user): the "stars" (sparkles) around the EX core move faster at high frame rates.** Not root-caused. Known: the hooked effect
+  components (ch61 ... ch106) do not run on drawn-only frames (`PSPRECOMP_L30_TIMING`: effect steps N / 0), and the UI update does not either
+  (UI updates N / 0), so it is something else on drawn-only frames: a pause-time task of the battle list ((4, 4) filter, the D writers of
+  `PSPRECOMP_RB_CENSUS`) that steps per call instead of by dt, or a vblank-count driven animation (the vblank clock runs at the chosen rate above
+  60). Next step: compare the sparkles at 30 / 150 fps with `DCAM 1` + `DCAM LOOK` at the core (`[EXCORE] actor ... appeared at`) and the debug
+  socket's `REC n dir` (one recorded frame per 30 Hz tick: every frame at 30, every 5th at 150), then with `PSPRECOMP_L30_NONE=1` (no battle task on
+  drawn-only frames): same speed as 30 = a drawn-only task, bisect it with `PSPRECOMP_L30_SKIP`. (DCAM RUN toggles; `DCAM 1` alone freezes the actors.)
 - **Compensations for native high rates** (press latch, Jecht grid, EX Burst gating, gauges, UI step, steered moves, action start step,
   exact steps, FX60) all stand down: they test for a step below 2 or for 30 Hz logic. A new one must too (FX60 did not at first:
   it lengthened hitboxes, extra hits at 60 / 120 fps).
