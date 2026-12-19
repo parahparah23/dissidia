@@ -793,3 +793,13 @@ machines (+0x125 on the other slot at 2.8 s / 4.7 s): it now moves once, when th
 the first actor with vt+0x144 (bit 2), and an extra is neither slot. hudlocal_hook answers "side bs+84" while this machine's fighter is
 an extra (PSPRECOMP_TAGTEAM_HUDLOCAL_OLD=1: retail). Both do nothing while the machine drives no one, so spectating stays as it was
 (user: "we still need be able to spectate"). mp_extra_lock_ffa / _2v2 found the driver by the chase-camera line: they now also read [LOCALPL].
+
+18-19 Dec, fighter role (HUD and six): (c) "COM" (Lightning's paradigm) showed under C's extra: the 089F character widgets are built once at battle
+time 0 for their slot fighter and placed by its side; C's extra was on panel side 0 (bs+84 = the clamped 0), Lightning's side. hud_side(): the HUD's own
+side is the extra's own game side (from the battle plan before the extra starts); hud_panel_fighter / hudlocal_hook / the lock indicator use it
+(PSPRECOMP_TAGTEAM_HUDSIDE_OLD=1). Tried and dropped: writing bs+84 (mid-battle or at the plan) and answering the widgets' own test FUN_08A22CF0: the HUD
+builds its frames and assist gauges at time 0 (FUN_08A22CA8 from 08A06ED8 / 08A1F9D4 / 08A082A4), before the plan exists, and the per-frame caller
+08A06834 must agree, else both panels lost frames and gauges ("Assist bar was broken for both sides"). Left: the gauge under the extra's panel is the one
+built for its side's slot fighter, the extra shows no assist orb; and (on every machine, before this branch too) a slot fighter's widget stays at its
+panel position, so COM shows under a lock target on Lightning's panel (B locked on Tifa: COM). (d) Six humans: the second extra of each side was dropped
+(rotate_on needs custom teams; fighters_per_side read 2 from the mode byte): PSPRECOMP_TAGTEAM_SIXFFA_OLD=1. mp_six_fighters.

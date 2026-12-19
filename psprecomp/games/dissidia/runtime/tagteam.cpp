@@ -228,7 +228,7 @@ int lobby_rows_now(int dflt);   // below (15 Dec: the players screen's rows)
 int lobby_cpu_rows_live(int humans, bool* ok);   // below (17 Dec: the host's CPU rows, fill_pick)
 namespace {
 bool hudlock_on() { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_NOHUDLOCK") == nullptr; return on; }   // the big panels follow the human's lock-on (NOHUDLOCK=1: always the slot fighters)
-uint32_t hud_panel_fighter(uint32_t side);
+uint32_t hud_panel_fighter(uint32_t side); uint32_t hud_side();
 uint32_t g_chase_ctl_now = 0;   // the chase controller of the running chase (FUN_08AB6348 a0), 0 before the first
 uint32_t srd(uint32_t a);   // a slot table word (bs+56/60) as retail set it: the real slot fighter while a chase lends the entry to an extra
 
@@ -3875,7 +3875,7 @@ void overhead_default_on(bool hide_ui = true) { (void)hide_ui; if (g_overhead ==
 void overhead_update() {
     std::vector<TagHudOverhead> bars;
     if (g_overhead && g_bs && !exb_running() && intro_done()) {
-        const uint32_t me = hud_panel_fighter(rd(g_bs + 84u) & 1u);
+        const uint32_t me = hud_panel_fighter(hud_side());
         uint32_t tgt = ok(me, 0x12D0) ? rd(me + 0x2FCu) : 0u; if (const uint32_t b = ao8_body_of(tgt)) tgt = b;
         uint32_t f[8] = {}; const int n = all_fighters(f);
         for (int i = 0; i < n; i++) {
@@ -3938,7 +3938,7 @@ void lockind_update(bool overhead_on) {
     static const bool snd = std::getenv("PSPRECOMP_TAGTEAM_LOCKIND_SND") != nullptr;
     static const bool audit = std::getenv("PSPRECOMP_TAGTEAM_LOCKIND_AUDIT") != nullptr; static std::map<uint32_t, uint32_t> audit_last;   // test aid: every 2 s per enemy the words that decide the indicator
     if (g_lockind_on && g_bs && !exb_running() && intro_done()) {
-        const uint32_t me = hud_panel_fighter(rd(g_bs + 84u) & 1u), hudme_slot = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u));
+        const uint32_t me = hud_panel_fighter(hud_side()), hudme_slot = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u));
         if (audit && g_frame_ctr - audit_last[0] >= 120 && !(ok(me, 0x12D0) && alive(me) && !is_down(me))) { audit_last[0] = g_frame_ctr; std::fprintf(stderr, "[LOCKIND] audit: no indicator, me %08X ok %d alive %d down %d\n", me, ok(me, 0x12D0) ? 1 : 0, ok(me, 0x12D0) && alive(me) ? 1 : 0, ok(me, 0x12D0) && is_down(me) ? 1 : 0); }
         if (ok(me, 0x12D0) && alive(me) && !is_down(me)) {
             uint32_t f[8] = {}; const int n = all_fighters(f); int k = 0;
@@ -4018,17 +4018,19 @@ void hud_update() {
         fs.push_back(f);
     }
     // sides in the HUD: the human's team on the left (side value of the human's slot), the other on the right
-    const uint32_t hum_side = g_bs ? rd(g_bs + 84u) : 0u;
+    const uint32_t hum_side = g_bs ? hud_side() : 0u;
     for (TagHudFighter& f : fs) f.side = (static_cast<uint32_t>(f.side) == hum_side) ? 0 : 1;
     if (g_bs && ffa_now() && !std::getenv("PSPRECOMP_TAGTEAM_FFA_HUD_OLD")) {   // 25 Nov (user): the fighters that are not on a big panel (not you, not the one locked on) are stacked on the right side
         const uint32_t big0 = hud_panel_fighter(hum_side & 1u), big1 = hud_panel_fighter(1u - (hum_side & 1u));
         std::vector<uint32_t> cand; for (uint32_t k = 0; k < 2; k++) { const uint32_t S = srd(g_bs + 56u + 4u * k); if (ok(S, 0x12D0)) cand.push_back(S); }
         for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && !g_extra[i].replaced && ok(g_extra[i].actor, 0x12D0)) cand.push_back(g_extra[i].actor);
         std::vector<TagHudFighter> nf;
+        // (18 Dec, #232: online "you" is the fighter this machine drives, big0, which may be an extra; the slot fighter at bs+84 is its side's, not its own. PSPRECOMP_TAGTEAM_HUDSIDE_OLD=1: old)
+        static const bool you_old = std::getenv("PSPRECOMP_TAGTEAM_HUDSIDE_OLD") != nullptr; const uint32_t you = comms_battle() && !you_old ? big0 : ffa_human();
         for (const uint32_t a : cand) {
             if (a == big0 || a == big1) continue;
             TagHudFighter f; f.id = a; f.side = 1; const int ch = g_label_char.count(a) ? g_label_char[a] : actor_char(a);
-            if (team_model().custom && ok(ffa_human(), 0x12D0) && a != ffa_human() && !foes(ffa_human(), a) && !std::getenv("PSPRECOMP_TAGTEAM_TEAMS_OLD")) f.side = 0;   // 3 Dec (lobby-rework): your team mates' panels on your side (left), the foes' on the right
+            if (team_model().custom && ok(you, 0x12D0) && a != you && !foes(you, a) && !std::getenv("PSPRECOMP_TAGTEAM_TEAMS_OLD")) f.side = 0;   // 3 Dec (lobby-rework): your team mates' panels on your side (left), the foes' on the right
             f.code = face_code(ch, a); f.name = char_label(ch, true);
             const uint32_t st = rd(a + 0x52Cu); const bool dn = is_down(a) && !is_slot_fighter(a);
             f.hp = (ok(st, 0x40) && !dn) ? std::max(0, hp_eff(a)) : 0; f.hp_max = std::max(static_cast<int>(rd(a + 0x10B0u)), std::max(f.hp, 1));
@@ -6590,7 +6592,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         if (to_extra && dissidia_battle_age() >= next - 30.f) { const uint32_t H = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u));
             for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && alive(g_extra[i].actor) && ok(H, 0x12D0)) { wr(H + 0x2FCu, g_extra[i].actor); break; } }
         if (dissidia_battle_age() >= next) { next = dissidia_battle_age() + 240.f;
-            const uint32_t hs = rd(g_bs + 84u) & 1u, T = g_nextra ? hud_panel_fighter(1u - hs) : srd(g_bs + 56u + 4u * (1u - hs)), st = ok(T, 0x12D0) ? rd(T + 0x52Cu) : 0u;
+            const uint32_t hs = hud_side(), T = g_nextra ? hud_panel_fighter(1u - hs) : srd(g_bs + 56u + 4u * (1u - hs)), st = ok(T, 0x12D0) ? rd(T + 0x52Cu) : 0u;
             if (ok(st, 0x40) && alive(T)) { const int32_t mx = static_cast<int32_t>(rd(st + 0xCu)), dm = std::max(0, static_cast<int32_t>(rd(st + 0x8u)));
                 if (mx - dm - 1500 >= 1000) { wr(st + 0x8u, static_cast<uint32_t>(dm + 1500));
                     std::fprintf(stderr, "[TEST] t=%.2fs DMGLOCK %s %08X HP %d -> %d of %d\n", dissidia_battle_age() / 60.0f, role_of(T), T, mx - dm, mx - dm - 1500, mx); } }
@@ -12348,9 +12350,34 @@ uint32_t panel_live(uint32_t S, uint32_t H) {
     if (old || !ffa_now() || !ok(S, 0x12D0) || (alive(S) && !is_down(S) && std::fabs(rdf(S + 0x80u)) < 1000.0f && std::fabs(rdf(S + 0x88u)) < 1000.0f)) return S;
     const uint32_t e = nearest_standing_enemy(H); return ok(e, 0x12D0) ? e : S;
 }
+// 18 Dec (#232 fighter role): the HUD's "this machine's side" (the panel drawn on the left, the one that shows its own fighter). bs+84 for a slot machine;
+// online, a machine whose fighter is an extra (retail made it a spectator: bs+84 = the clamped 0) uses the extra's own game side, as a slot machine's bs+84 is
+// its fighter's side. The extra is then on the panel of its own side, and the other side's slot fighter's character widget (Lightning's paradigm "COM", built
+// once for her and placed by her slot's side) stays on her own panel (user, 18 Dec: "Its showing COM on it which should only be for lightning"). bs+84 itself
+// stays retail's: written at the battle set-up instead, both sides' panel frames and assist gauges went missing. View only. PSPRECOMP_TAGTEAM_HUDSIDE_OLD=1: bs+84.
+int g_hudside_plan = -1; uint32_t g_hudside_gen = ~0u;   // the battle plan: the side of the extra this machine's player drives, when he drives no slot
+// -1: the HUD's side is bs+84 (a slot machine, spectating, offline); else the side of this machine's extra (or, before it starts, the plan's).
+int hud_extra_side(uint32_t* me_out = nullptr) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_HUDSIDE_OLD") != nullptr;
+    if (!g_bs || old || g_spec_view || !comms_battle()) return -1;
+    const uint32_t me = dissidia_tagteam_local_fighter(); if (me_out) *me_out = me;
+    if (ok(me, 0x12D0) && (me == srd(g_bs + 56u) || me == srd(g_bs + 60u))) return -1;
+    // (before the extra starts (5.5 s) the battle plan's side: the HUD builds its panel frames and assist gauges once, for the side that is "local" then)
+    if (ok(me, 0x12D0) && side_of(me) < 2) return static_cast<int>(side_of(me));
+    if (g_hudside_gen == g_battle_gen && g_hudside_plan >= 0) return g_hudside_plan;
+    return -1;
+}
+uint32_t hud_side() {
+    if (!g_bs) return 0;
+    const uint32_t hs = rd(g_bs + 84u) & 1u; uint32_t me = 0;
+    const int xs = hud_extra_side(&me); if (xs < 0) return hs;
+    const uint32_t v = static_cast<uint32_t>(xs);
+    static uint32_t lg = ~0u; if (v != hs && lg != g_battle_gen) { lg = g_battle_gen; std::fprintf(stderr, "[HUDSIDE] battle %u: the HUD's own side is %u (its extra %08X's), bs+84 stays %u\n", g_battle_gen, v, me, hs); }
+    return v;
+}
 uint32_t hud_panel_fighter(uint32_t side) {
     if (!g_bs || side > 1) return 0;
-    const uint32_t hs = rd(g_bs + 84u) & 1u, H = srd(g_bs + 56u + 4u * hs), slot = srd(g_bs + 56u + 4u * side);
+    const uint32_t hs = hud_side(), H = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u)), slot = srd(g_bs + 56u + 4u * side);
     if (g_spec_view && ok(g_spec_view, 0x12D0)) {   // ffa-spectate (view only): the spectating player's panels show the fighter he watches and its lock target (not his dead body)
         if (side == hs) return g_spec_view;
         uint32_t t = rd(g_spec_view + 0x2FCu); if (const uint32_t bb = ao8_body_of(t)) t = bb;
@@ -12770,7 +12797,7 @@ void frame(recomp_context* c, uint32_t a0) {
     if (!want) { if (g_root == P) release_all(c); return; }
     if (!alloc_mem()) return;
     g_root = P;
-    const uint32_t hs = rd(g_bs + 84u) & 1u, me = hud_panel_fighter(hs);
+    const uint32_t hs = hud_side(), me = hud_panel_fighter(hs);
     if (!ok(me, 0x12D0)) return;
     uint32_t tgt = rd(me + 0x2FCu); if (const uint32_t b = ao8_body_of(tgt)) tgt = b;
     uint32_t f[8] = {}; const int n = all_fighters(f);
@@ -12877,7 +12904,7 @@ void txt_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]);
     g_orig_txt(rdram, ctx);
     if (!g_root || a0 != g_root || !g_bs) return;
-    const uint32_t me = hud_panel_fighter(rd(g_bs + 84u) & 1u);
+    const uint32_t me = hud_panel_fighter(hud_side());
     for (View& w : g_v) {
         if (!w.ok || !w.alpha || !ok(w.f, 0x12D0)) continue;
         g_fighter = w.f; g_opp = opp_of(w.f, me); g_side = static_cast<uint32_t>(w.side); g_anchor_scale = w.s;
@@ -12945,14 +12972,17 @@ void hudlocal_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t side = static_cast<uint32_t>(ctx->r[4]);
     g_orig_hudlocal(rdram, ctx);
-    if (side > 1 || !g_bs || !comms_battle() || !dissidia_ttnet_running()) return;
-    const uint32_t me = dissidia_tagteam_local_fighter();
-    if (!ok(me, 0x12D0) || me == srd(g_bs + 56u) || me == srd(g_bs + 60u)) return;
-    const bool mine = side == (rd(g_bs + 84u) & 1u);
+    uint32_t me = 0;
+    if (side > 1 || hud_extra_side(&me) < 0) return;
+    const bool mine = side == hud_side();
     static uint32_t logged = ~0u; if (logged != g_battle_gen && static_cast<int32_t>(ctx->r[2]) != (mine ? 1 : 0)) { logged = g_battle_gen;
-        std::fprintf(stderr, "[HUDLOCAL] battle %u: the HUD's own panel is side %u's (this machine drives extra %08X, not a slot fighter)\n", g_battle_gen, rd(g_bs + 84u) & 1u, me); }
+        std::fprintf(stderr, "[HUDLOCAL] battle %u: the HUD's own panel is side %u's (this machine drives extra %08X, not a slot fighter)\n", g_battle_gen, hud_side(), me); }
     ctx->r[2] = mine ? 1 : 0;
 }
+// (18 Dec: the 089F widgets' copy of the test, FUN_08A22CF0, stays retail's. The HUD builds its portrait frames, assist gauges and character widgets once at
+// battle time 0 (FUN_08A22CA8 from 08A06ED8 / 08A1F9D4 / 08A082A4), before the battle plan knows which extra this machine drives, and the per-frame caller
+// (08A06834) must give the same answer, else both panels lost their frames and gauges (user, 18 Dec: "Assist bar was broken for both sides"). So on a machine
+// that drives an extra the gauge under its own panel is the one built for that side's slot fighter, and the extra shows no assist orb.)
 // Accessory icon rows (top of the HUD). Retail builds them once at battle start: module init FUN_089E1EC0 -> per side FUN_089E2304(block, side, flag) reads
 // the accessory ids of the fighter FUN_089E95B0(side) returns (record copy actor +0x30C, set at +16 + 0xC6 * set + 162, 10 halfwords), maps each through
 // FUN_088B29D8 and stores its icon type at block + 4 + 8 * i (+ 92 side, + 96 flag; blocks at obj + 68 + 104 * side). The per-frame FUN_089E2418 (called from the module
@@ -17415,7 +17445,7 @@ void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     if (g_ram) { tagteam_hud_set_ram(g_ram); uint32_t hg = 0; const bool hon = dissidia_hud_gen(&hg);   // (view smoothing: the gameplay frame this frame belongs to, the slow-motion rate)
         float hr = 1.f; { const uint32_t mg = rd(0x08A62280u); if (hon && ok(mg, 0x40)) for (int ch = 0; ch < 10; ch++) { const float cv = rdf(mg + 4u + 4u * static_cast<uint32_t>(ch)); if (cv == cv && cv < 2.0f) hr *= cv * 0.5f; } }
         tagteam_hud_view(hon, hg, hr);
-        { const uint32_t me = g_bs ? hud_panel_fighter(rd(g_bs + 84u) & 1u) : dissidia_player_actor();   // the ring's target: what the human's lock block answers (a fighter, or a non-fighter such as an EX core, kind 0x542 = 6: the block, not +0x2FC, is where retail's selector 2 puts it)
+        { const uint32_t me = g_bs ? hud_panel_fighter(hud_side()) : dissidia_player_actor();   // the ring's target: what the human's lock block answers (a fighter, or a non-fighter such as an EX core, kind 0x542 = 6: the block, not +0x2FC, is where retail's selector 2 puts it)
           const uint32_t lb = ok(me, 0x12D0) ? rd(me + 0x5ACu) : 0u; uint32_t tg = ok(lb, 0x200) ? call(0x08B3B280u, lb) : 0u; if (!tg && ok(me, 0x12D0)) tg = rd(me + 0x2FCu);
           { const uint32_t h1 = ok(lb, 0x200) ? rd(lb + 304u) : 0u;   // the selector is on the EX core (2): retail's ring is on the nearest core of its list, not on the lock answer
             if (ok(h1, 0x40) && rd(h1 + 28u) == 2u) { const uint32_t cc = call(0x08B40A50u, h1, lb); if (cc && ok(cc, 0x600)) tg = cc; } }
@@ -17488,7 +17518,12 @@ namespace { void plan_late(uint8_t* rdram, recomp_context* ctx) {
                     if (g_log) std::fprintf(stderr, "[TAGTEAM] team %d extra: not in a free-for-all of %d, dropped\n", team, ffa_now());
                     continue;
                 }
-                if (l.side < 2 && !l.callin && ++per_side_seen[l.side] >= 2 && (comms_battle() ? ((rotate_on() && !stage6_old()) ? ffa_now() < 6 : (fighters_per_side(static_cast<int>(l.side)) < 3 || (rotate_on() && ffa_now() < 6))) : !three_now())) {   // (15 Dec, rotation: a stage of 3-4 has one extra a side; the other seats wait)
+                // (18 Dec, #232 fighter role: six humans in a default free-for-all (every player his own team, no custom teams: rotate_on() is off) got ffa_now() 6 but
+                // fighters_per_side() 2 from the mode byte, so the second extra of each side was dropped and two players only watched. A six-seat free-for-all keeps it.
+                // PSPRECOMP_TAGTEAM_SIXFFA_OLD=1: old.)
+                static const bool six_old = std::getenv("PSPRECOMP_TAGTEAM_SIXFFA_OLD") != nullptr;
+                const bool six_ffa = !six_old && comms_battle() && !stage6_old() && ffa_now() >= 6;
+                if (l.side < 2 && !l.callin && ++per_side_seen[l.side] >= 2 && !six_ffa && (comms_battle() ? ((rotate_on() && !stage6_old()) ? ffa_now() < 6 : (fighters_per_side(static_cast<int>(l.side)) < 3 || (rotate_on() && ffa_now() < 6))) : !three_now())) {   // (15 Dec, rotation: a stage of 3-4 has one extra a side; the other seats wait)
                     if (g_log) std::fprintf(stderr, "[TAGTEAM] side %u: a second partner was queued, but the side fields fewer than three: dropped\n", l.side);
                     continue;
                 }
@@ -17522,6 +17557,11 @@ namespace { void plan_late(uint8_t* rdram, recomp_context* ctx) {
                 if (spc) { sp_mark(c, true); std::fprintf(stderr, "[TTSP] partner at the start: CPU member %d (%s)\n", c, c ? char_label(c, true).c_str() : "none loadable"); }
                 else if (!comms_battle() && team == 0 && !sp_partner && !clones_allowed() && g_log) std::fprintf(stderr, "[TAGTEAM] single player: no CPU row on the human's team, no partner (1 v 2)\n");
                 l.driver = drv; if (c) g_vs_plan.push_back({team, c, drv, kth});
+                if (comms_battle() && c && l.side < 2 && drv >= 0 && drv == my_player_index()) {   // (hud_side: this machine's player drives this extra; no slot of his own)
+                    bool owns = false;
+                    for (int sd = 0; sd < 2 && !owns; sd++) { TagEntry lo[kOrderMax]; const int no = party_order(sd, lo, kOrderMax); const int st = stage_index(sd, lo, no); owns = st >= 0 && !lo[st].is_cpu && lo[st].owner == drv; }
+                    if (!owns && g_hudside_gen != g_battle_gen) { g_hudside_gen = g_battle_gen; g_hudside_plan = static_cast<int>(l.side); std::fprintf(stderr, "[HUDSIDE] battle %u: plan: this machine's player %d drives the extra of side %u (no slot)\n", g_battle_gen, drv, l.side); }
+                }
                 if (g_log) std::fprintf(stderr, "[TAGTEAM] team %d extra: party member %d (%s)\n", team, c, c ? char_label(c, true).c_str() : "clone");
                 if (c) { const bool from_party = ffc < 0 && !spc && !comms_battle() && !(no_real || l.callin || l.info_slot >= 100);   // the k-th next party member: the reserve starts after all of them
                     l.info_slot = static_cast<uint32_t>(100 + c); l.charId = c; g_real_partner[team] = std::max(g_real_partner[team], from_party ? kth : 1); g_partner_chars[team].insert(c); g_late_load.push_back(l); }
@@ -17635,12 +17675,6 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
             // fighter this machine drives. PSPRECOMP_TAGTEAM_LOCALPL_OLD=1: the old view-only slot / chase cameras.
             static const bool lpold = tt_getenv_("PSPRECOMP_TAGTEAM_LOCALPL_OLD") != nullptr;
             if (!lpold) local_player_mark(dissidia_tagteam_local_fighter());
-            if (tt_getenv_("PSPRECOMP_TAGTEAM_FR_LOCALSLOT")) {   // experiment (#232 step 2): bs+84 = the side of the extra this machine drives, when it drives no slot
-                bool slot = false; for (int k = 0; k < 2; k++) slot = slot || dissidia_ttnet_local_drives(k, f);
-                for (int i = 0; i < g_nextra && !slot; i++) if (dissidia_ttnet_local_drives(2 + i, f)) { const uint32_t sd = g_extra[i].side & 1u;
-                    if (rd(g_bs + 84u) != sd) { std::fprintf(stderr, "[FIGHTERROLE] battle %u f%u: local slot %u -> %u (extra %d, side %u)\n", g_battle_gen, f, rd(g_bs + 84u), sd, i, sd); wr(g_bs + 84u, sd); }
-                    break; }
-            }
             for (int k = 0; k < 2; k++) if (dissidia_ttnet_local_drives(k, f)) want = (lpold && k != hs) ? k : -1;
             // a human-driven extra: a view-only chase camera on it (its camera slot 4 + index is stepped, but its look-at stays at the origin)
             static const bool slotcam = tt_getenv_("PSPRECOMP_TTLOCK_VIEW_SLOTCAM") != nullptr;
