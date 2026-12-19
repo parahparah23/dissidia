@@ -104,6 +104,11 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
 - **Camera**: the camera manager update (FUN_08B3CA24) is in the gameplay part of the battle list: it runs on gameplay frames only
   (counted), and the renderer blends the view between them.
 - **Random sequences** (0x09AF84D0, 0x09AFB89C) are put back after drawn-only frames (measured: not drawn from there; a guard).
+- **"Not updated for N frames" = gone is wrong above 120 fps.** With 30 Hz logic an object updates every rate / 30 frames (5 at 150, 8 at 240), so
+  a check like `g_tick - seen > 4` drops it on the last frame(s) before each update: it flickers at 150+ fps and is fine at 120 (4 frames). Two such bugs so
+  far: the tag team reserve HUD (18 Dec, tagteam.cpp, `PSPRECOMP_TAGTEAM_HUDHOLD_OLD`) and the EX core's pickup light (19 Dec, framerate.cpp
+  `dissidia_ex_cores` / `core_clock`, `PSPRECOMP_EXCORE_LIGHT_OLD`). Count staleness in gameplay frames (`g_logic_tick`: frame ends with a gameplay step)
+  or in time. (`g_fighter_seen` / `stale_ticks()` are 60+ frames, fine.)
 - **Compensations for native high rates** (press latch, Jecht grid, EX Burst gating, gauges, UI step, steered moves, action start step,
   exact steps, FX60) all stand down: they test for a step below 2 or for 30 Hz logic. A new one must too (FX60 did not at first:
   it lengthened hitboxes, extra hits at 60 / 120 fps).

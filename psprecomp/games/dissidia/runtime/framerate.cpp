@@ -208,6 +208,7 @@ float g_battle_age = 0.f;      // ticks (1/60 s) the battle has been running
 bool g_action_start_step = true;   // see actor_dt_hook (PSPRECOMP_ACTION_START_STEP=0 turns it off for A/B)
 uint32_t g_press_calls = 0, g_press_edges = 0, g_press_latched = 0, g_press_dropped = 0;   // press latch counters for the [FPS] log
 uint64_t g_tick = 1;               // frame ends seen (the effect system updates once per frame)
+uint64_t g_logic_tick = 1;         // frame ends of frames that ran gameplay (30 Hz logic: every rate / 30-th frame; else every frame)
 // logic-rate log
 int64_t g_win_t0 = 0;
 int g_win_frames = 0;
@@ -1315,10 +1316,25 @@ void dissidia_xmods_frame();
 void dissidia_spectate_frame(bool running, float battle_age);   // spectate.cpp
 void dissidia_spectate_note_actor(uint32_t actor);   // spectate.cpp
 void dissidia_spectate_step_actor(uint32_t actor);   // spectate.cpp: the actor whose step is running (sound requests inside it are its own), 0 = none
+int dissidia_ex_cores(float (*P)[3], int max);   // below
 namespace {
+// PSPRECOMP_EXCORE_LIGHT_LOG=1 (test aid): every 5 s, the frames an EX core's pickup light was on and its gaps (off for under 10 frames, then on again: a flicker)
+void excore_light_log() {
+    static const bool on = std::getenv("PSPRECOMP_EXCORE_LIGHT_LOG") != nullptr;
+    if (!on) return;
+    static uint64_t frames_on = 0, gaps = 0, off_run = 0, last_t = 0; static bool was_on = false;
+    float P[4][3];
+    const bool lit = dissidia_ex_cores(P, 4) > 0;
+    if (lit) { frames_on++; if (!was_on && off_run > 0 && off_run < 10) gaps++; was_on = true; off_run = 0; }
+    else { if (was_on) off_run = 0; was_on = false; off_run++; }
+    const uint64_t now = static_cast<uint64_t>(l30_now_ms());
+    if (!last_t) last_t = now;
+    if (now - last_t >= 5000) { if (frames_on) std::fprintf(stderr, "[EXCORE] light: %llu frames on, %llu gaps (rate %d)\n", (unsigned long long)frames_on, (unsigned long long)gaps, g_rate); frames_on = gaps = 0; last_t = now; }
+}
 void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t timer = static_cast<uint32_t>(ctx->r[4]);
     g_tick++;
+    excore_light_log();
     dissidia_xmods_frame();   // xdelta_mods.cpp: code a mod rewrote while running
     dissidia_heapcheck_frame(rdram);
     dissidia_ttprof_mark();
@@ -1383,6 +1399,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         g_ticks = rate > 60 ? step_for(rate, g_step_idx) : 60.0f / static_cast<float>(rate);   // the step the update that just ran was given
         g_logic_step = g_ticks;
         if (l30_active()) { g_ticks = 2.0f; g_logic_step = g_l30_logic_now ? 2.0f : 0.0f; }
+        if (g_logic_step > 0.f) g_logic_tick++;
         else if (overlay_id() == 1 && (cap > 0 || dissidia_ttnet_running())) {
             // Online: the frames before the 30 Hz logic engages (the fight's first lock-step frame) ran with the step of THIS machine's rate (90 fps: 171/256, 120 fps: 0.5, 30: 2),
             // which the fighters keep in their blocks (+0x168 / +0x1B0 ..): a Deck at 90 fps desynced from two phones at 120 on lock-step frame 1. Every machine uses the 30 Hz step there.
@@ -1954,7 +1971,11 @@ void face_step_hook(uint8_t* rdram, recomp_context* ctx) {
 
 int g_actor_log_left = 4000;
 struct CoreSeen { uint32_t actor; uint64_t seen; };
-CoreSeen g_cores[8];   // kind-6 objects (EX cores) and the g_tick they last updated; one that stops updating was picked up
+CoreSeen g_cores[8];   // kind-6 objects (EX cores) and the gameplay frame (core_clock) they last updated; one that stops updating was picked up
+// 19 Dec (user: "at 150 fps or higher some lights flicker, e.g. the EX core"): a core updates on gameplay frames only, and 30 Hz logic at 150 fps
+// has 5 frame ends between two, so "updated within 4 frame ends" dropped its pickup light (psp_screenfx.cpp) on one frame in 5 (120 fps: 4, just fit).
+// Counted in gameplay frames now. PSPRECOMP_EXCORE_LIGHT_OLD=1: frame ends (old).
+uint64_t core_clock() { static const bool old = std::getenv("PSPRECOMP_EXCORE_LIGHT_OLD") != nullptr; return old ? g_tick : g_logic_tick; }
 struct ActorSeen { uint32_t actor; float res; int own; };
 ActorSeen g_actor_seen[24];
 
@@ -2176,10 +2197,10 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
         } else if (g_ram[psp_off((actor + 0x542u))] == 6) {   // object kind 6 = an EX core (the dash's fixed-point target): remembered for its light
             int slot = -1;
             for (int i = 0; i < 8; i++) if (g_cores[i].actor == actor) slot = i;
-            if (slot < 0) for (int i = 0; i < 8 && slot < 0; i++) if (!g_cores[i].actor || g_tick - g_cores[i].seen > 4) slot = i;
+            if (slot < 0) for (int i = 0; i < 8 && slot < 0; i++) if (!g_cores[i].actor || core_clock() - g_cores[i].seen > 4) slot = i;
             if (slot >= 0) {
                 if (g_cores[slot].actor != actor) { static int logged = 0; if (logged++ < 40) std::fprintf(stderr, "[EXCORE] actor %08X appeared at %.2f %.2f %.2f\n", actor, rdf(actor + 0x80u), rdf(actor + 0x84u), rdf(actor + 0x88u)); }
-                g_cores[slot].actor = actor; g_cores[slot].seen = g_tick;
+                g_cores[slot].actor = actor; g_cores[slot].seen = core_clock();
             }
         }
         if (!fighter && g_fighter_log) {
@@ -2903,7 +2924,7 @@ int dissidia_ex_cores(float (*P)[3], int max) {
     int n = 0;
     for (const CoreSeen& c : g_cores) {
         if (n >= max) break;
-        if (!c.actor || !ok(c.actor) || g_tick - c.seen > 4) continue;
+        if (!c.actor || !ok(c.actor) || core_clock() - c.seen > 4) continue;
         P[n][0] = rdf(c.actor + 0x80u); P[n][1] = rdf(c.actor + 0x84u); P[n][2] = rdf(c.actor + 0x88u);
         ++n;
     }
