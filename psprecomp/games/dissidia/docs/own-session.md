@@ -230,9 +230,19 @@ lock-on, movement and camera are badly broken (18 Dec device test, three-player 
 **Step 2: no retail spectator** (opt-out `PSPRECOMP_TAGTEAM_NOSPECTATOR_OLD=1`, check `mp_six_fighters`): retail's session never
 sees a spectator; every machine starts with a fighter's state and its own local player for HUD / camera / input, 6 humans on the
 stage (FFA 6 / Teams 3 v 3). The 2 retail pad slots stay (bs+84 is 0 / 1): machines 3-6 still drive extras, now as step 1 made them.
-Which retail reads of the session's spectator flag / local index matter in a battle is being researched (section filled in below),
-and decides between (a) starting every machine as a fighter of the session with its own local index past 1 and the battle's local
-slot set to the side's slot, or (b) our own battle start (#232 step 3, spike 0.2a path) for every machine.
+Research (18 Dec, ghidra_out, read only): the session is net manager `*0x089D8364` + 0x10D8 (mode = manager +0x1118, index +0x111C).
+- Its mode / index are read only inside retail's lock-step core (FUN_0890C5BC picks FUN_0890D664 player / FUN_0890DF58
+  spectator; FUN_0890C640, FUN_0890C810). Our lock-step replaces that core. tagteam_net.cpp reads the mode once, for the
+  first slot drivers, and the host's roster overrides those (TTDRV, ROSTERDRV).
+- No battle code outside the core was found reading them (camera, HUD, lock-on, result, pause not read in detail).
+- The battle's local slot `bs+0x54` (= bs+84) does not come from the session. The setup app's exit computes it: FUN_08AB47BC ->
+  FUN_08A6FE48, the member's side in the party lists `0x09B6E020`, -1 when in neither, clamped to 0 (08a90000.c ~7270).
+So in a battle the "spectator role" is that clamped local slot plus the label. Plan (a): every machine that drives no slot gets
+the local slot of the side its fighter fights on (C on side 1 -> `bs+84` = 1), from the host's roster, set where retail calls
+FUN_0888964C. Team-relative HUD, `team_of` and the reserve rows then key on its own side. Our start log then names every machine
+a fighter with its seat as the local player. Retail's session object stays as transport, so plan (b), our own battle start
+(#232 step 3), is not needed for this goal. Check `mp_six_fighters`: Teams 3 v 3 with 6 copies, every copy "fighter", each
+copy's local slot = its fighter's side, each drives its own fighter (step 1's walk / lock test on copies C-F), NETSYNC 0.
 
 ## Open questions and risks
 
