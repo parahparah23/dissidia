@@ -21,6 +21,8 @@ import tarfile
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+IV = json.load(open(os.path.join(HERE, "components.json")))["installer"]["version"]   # the installer part is built at the repo's version
+NEXT = ".".join(IV.split(".")[:2] + [str(int(IV.split(".")[2]) + 1)])   # a newer installer than the repo's
 REPO = os.path.abspath(os.path.join(HERE, ".."))
 UPDATE = os.path.join(REPO, "games", "dissidia", "tools", "update.py")
 PLAT = "linux-x86_64"
@@ -189,7 +191,7 @@ def main():
     mA = manifest(A, "0.2.0")
     ma = json.load(open(mA))
     check(ma["version"] == "0.2.0" and PLAT in ma["platforms"], "A: keys for installs from before the split")
-    check(ma["components"]["installer"]["version"] == "1.0.0" and ma["components"]["game"]["version"] == "0.2.0", "A: both parts in the manifest")
+    check(ma["components"]["installer"]["version"] == IV and ma["components"]["game"]["version"] == "0.2.0", "A: both parts in the manifest")
     gA = os.path.join(A, "DissidiaRecomp-game-0.2.0-%s.tar.xz" % PLAT)
     with tarfile.open(gA) as t:
         names = t.getnames()
@@ -197,13 +199,13 @@ def main():
     check(any(n.endswith("/toolchain/bin/cc") for n in names), "A: game archive keeps the bundle's symlinks")
 
     root = os.path.join(base, "install"); install(os.path.join(A, "DissidiaRecomp-0.2.0-%s.tar.xz" % PLAT), root)
-    check(rj(root)["components"]["installer"]["version"] == "1.0.0", "A installed: release.json knows its parts")
+    check(rj(root)["components"]["installer"]["version"] == IV, "A installed: release.json knows its parts")
     check(updater(root, "check", mA).startswith("NOUPDATE"), "A installed: no update against A")
 
     # B: game only, A's installer reused
     B = os.path.join(base, "B"); os.makedirs(B)
     im = os.path.join(base, "installer-meta.json")
-    with tarfile.open(os.path.join(A, "DissidiaRecomp-installer-1.0.0-%s.tar.xz" % PLAT)) as t:
+    with tarfile.open(os.path.join(A, "DissidiaRecomp-installer-%s-%s.tar.xz" % (IV, PLAT))) as t:
         open(im, "wb").write(t.extractfile(next(n for n in t.getnames() if n.endswith("/component.json"))).read())
     assemble(B, "DissidiaRecomp-0.2.1-" + PLAT, ["--version", "0.2.1", "--wizard", w1, "--recompiler", r2, "--toolchain", tc, "--sdk", sdk,
                                                  "--installer-meta", im, "--component-archives", "game"])
@@ -219,13 +221,13 @@ def main():
     check(open(os.path.join(root, "bin", "psprecomp")).read() == "recompiler two\n", "B applied: new recompiler")
     check(os.stat(os.path.join(root, "DissidiaRecomp")).st_ino == wiz_ino, "B applied: the wizard was not touched")
     j = rj(root)
-    check(j["version"] == "0.2.1" and j["components"]["game"]["version"] == "0.2.1" and j["components"]["installer"]["version"] == "1.0.0",
+    check(j["version"] == "0.2.1" and j["components"]["game"]["version"] == "0.2.1" and j["components"]["installer"]["version"] == IV,
           "B applied: release.json versions")
     check(updater(root, "check", mB).startswith("NOUPDATE"), "B applied: up to date")
 
     # C: installer only, built from B's game archive
     C = os.path.join(base, "C"); os.makedirs(C)
-    im2 = os.path.join(base, "installer-meta2.json"); json.dump({"version": "1.0.1", "layout_api": 1, "commit": "c0ffee"}, open(im2, "w"))
+    im2 = os.path.join(base, "installer-meta2.json"); json.dump({"version": NEXT, "layout_api": 1, "commit": "c0ffee"}, open(im2, "w"))
     outC = assemble(C, "DissidiaRecomp-0.2.1-" + PLAT, ["--wizard", w2, "--game-from", os.path.join(B, "DissidiaRecomp-game-0.2.1-%s.tar.xz" % PLAT),
                                                          "--installer-meta", im2, "--component-archives", "installer", "--no-archive"])
     check(os.path.islink(os.path.join(outC, "toolchain", "bin", "cc")), "C: the reused game part keeps its symlinks (the Setup payload)")
@@ -234,12 +236,12 @@ def main():
     check(mc["components"]["game"]["platforms"][PLAT]["url"].startswith("file://" + B + "/"), "C: the game entry points at release B")
     check(mc["version"] == "0.2.1" and mc["platforms"][PLAT]["url"].startswith("file://" + B + "/"), "C: the old installs' keys kept from B")
     line = updater(root, "check", mC)
-    check("parts=installer " in line and "installer=1.0.1" in line and "rebuild=0 relink=0" in line, "C check: only the installer (" + line + ")")
+    check("parts=installer " in line and "installer=" + NEXT in line and "rebuild=0 relink=0" in line, "C check: only the installer (" + line + ")")
     rec_ino = os.stat(os.path.join(root, "bin", "psprecomp")).st_ino
     check(updater(root, "apply", mC).endswith("[update] DONE"), "C apply")
     check(open(os.path.join(root, "DissidiaRecomp")).read() == "wizard two\n", "C applied: new wizard")
     check(os.stat(os.path.join(root, "bin", "psprecomp")).st_ino == rec_ino, "C applied: the game part was not touched")
-    check(rj(root)["components"]["installer"]["version"] == "1.0.1", "C applied: installer version")
+    check(rj(root)["components"]["installer"]["version"] == NEXT, "C applied: installer version")
 
     # a game part that needs a newer installer than any: refused, nothing changed
     bad = json.load(open(mC)); bad["components"]["game"]["version"] = "0.2.2"; bad["components"]["game"]["min_layout_api"] = 5
@@ -267,7 +269,7 @@ def main():
     fi = os.path.join(base, "fetch_inst")
     run([sys.executable, "-I", FETCH, "part", "--manifest", got, "--component", "installer", "--platform", PLAT, "-o", fi])
     check(open(os.path.join(fi, "DissidiaRecomp")).read() == "wizard two\n" and
-          json.load(open(os.path.join(fi, "component.json")))["version"] == "1.0.1", "fetch_part part installer: wizard and component.json")
+          json.load(open(os.path.join(fi, "component.json")))["version"] == NEXT, "fetch_part part installer: wizard and component.json")
     fg = os.path.join(base, "fetch_game")
     arch = run([sys.executable, "-I", FETCH, "part", "--manifest", got, "--component", "game", "--platform", PLAT, "-o", fg]).strip()
     check(os.path.basename(arch).startswith("DissidiaRecomp-game-0.2.1-"), "fetch_part part game: the archive (" + arch + ")")

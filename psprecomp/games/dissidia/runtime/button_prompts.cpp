@@ -1008,11 +1008,17 @@ bool draw_button_prompts(std::size_t index, const std::uint32_t *pixels, std::ui
         // the texture pack's picture (shortcut: only a pack image at exactly the drawn 4x is used; any other size falls back to the scale-up)
         out.resize(static_cast<std::size_t>(bw) * bh);
         std::memcpy(out.data(), base, out.size() * 4);   // RGBA bytes = r | g << 8 | b << 16 | a << 24
-        if (index == kManual) {   // fill_manual_face at the drawn size: START wiped off the button face before its symbol
+        if (index == kManual) {   // START wiped off the key's face before its symbol, at the drawn size
+            // the pack's START is taller and wider than the game's (rows 7..16, columns 24..55 in game pixels): each row
+            // gets the average of the clean face just left of the S (columns 21..24), so the face keeps its shading
             const std::uint32_t W = width * kScale;
-            for (std::uint32_t y = 8u * kScale; y < 16u * kScale; ++y) {
-                const std::uint32_t face = out[y * W + 19u * kScale];
-                for (std::uint32_t x = 21u * kScale; x < 57u * kScale; ++x) out[y * W + x] = face;
+            for (std::uint32_t y = 7u * kScale; y < 16u * kScale; ++y) {
+                std::uint32_t sum[4] = {0, 0, 0, 0}, n = 0;
+                for (std::uint32_t x = 21u * kScale; x < 24u * kScale; ++x, ++n)
+                    for (int c = 0; c < 4; ++c) sum[c] += (out[y * W + x] >> (8 * c)) & 0xffu;
+                std::uint32_t face = 0;
+                for (int c = 0; c < 4; ++c) face |= (sum[c] / n) << (8 * c);
+                for (std::uint32_t x = 24u * kScale; x < 55u * kScale; ++x) out[y * W + x] = face;
             }
         }
     } else {
