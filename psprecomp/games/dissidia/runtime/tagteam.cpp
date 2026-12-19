@@ -12971,6 +12971,27 @@ void hudget_hook(uint8_t* rdram, recomp_context* ctx) {
 // (local_player_mark) matched neither side, so both panels went to the right, one over the other. Online the side bs+84 is then this machine's
 // (hud_panel_fighter shows the extra there). View only. PSPRECOMP_TAGTEAM_HUDLOCAL_OLD=1: retail's test.
 FuncPtr g_orig_hudlocal = nullptr;
+// 19 Dec (user, panels showing a lock target: "Only lightning should have this"): Lightning's paradigm label (COM / RAV / MED) under a HUD panel's portrait.
+// Retail's per-frame panel step FUN_089E4EE0(panel) (panel +0x14 = side) takes the panel's fighter from FUN_089E95B0(side) and, when that fighter is Lightning
+// (char 0x1F at *(actor +0x5A4)), creates the sprite at panel +0x10 once and sets its frame from her paradigm (actor +0xD60: frames 0x27 / 0x28 / 0x29); for any
+// other fighter it leaves the sprite as it is. In retail a panel's fighter never changes; here a panel shows the lock target (hud_panel_fighter), so the label stayed
+// on Tifa's or Yuna's portrait with Lightning's last paradigm. After the step the sprite is hidden (FUN_088D9CFC: sprite +0x20 bit 8 off) while the panel's fighter is
+// not Lightning and shown again (FUN_088D9CD8) when she is back. View only. PSPRECOMP_TAGTEAM_PARADIGM_OLD=1: left as retail.
+FuncPtr g_orig_parapanel = nullptr; std::set<uint32_t> g_para_hid; uint32_t g_para_gen = ~0u;
+void parapanel_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    const uint32_t pn = static_cast<uint32_t>(ctx->r[4]);
+    g_orig_parapanel(rdram, ctx);
+    const uint32_t keep = static_cast<uint32_t>(ctx->r[2]);
+    if (!ok(pn, 0x28)) return;
+    if (g_para_gen != g_battle_gen) { g_para_gen = g_battle_gen; g_para_hid.clear(); }
+    const uint32_t spr = rd(pn + 0x10u), side = rd(pn + 0x14u); if (!ok(spr, 0x30) || side > 1) return;
+    const uint32_t f = hud_panel_fighter(side), cr = ok(f, 0x12D0) ? rd(f + 0x5A4u) : 0u;   // (the fighter the panel shows: retail's getter answers the slot fighter here)
+    const bool lightning = ok(cr, 4) && g_ram[psp_off(cr)] == 0x1Fu, shown = (rd(spr + 0x20u) & 8u) != 0;
+    if (!lightning && shown) { call(0x088D9CFCu, spr); g_para_hid.insert(spr); std::fprintf(stderr, "[PARADIGM] t=%.2fs side %u panel shows %08X (char %d), not Lightning: her paradigm label %08X hidden\n", dissidia_battle_age() / 60.0f, side, f, f ? actor_char(f) : -1, spr); }
+    else if (lightning && !shown && g_para_hid.erase(spr)) { call(0x088D9CD8u, spr); std::fprintf(stderr, "[PARADIGM] t=%.2fs side %u panel shows Lightning %08X again: label %08X shown\n", dissidia_battle_age() / 60.0f, side, f, spr); }
+    ctx->r[2] = keep;
+}
 void hudlocal_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t side = static_cast<uint32_t>(ctx->r[4]);
@@ -19408,6 +19429,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (!g_orig_hudlocal && !std::getenv("PSPRECOMP_TAGTEAM_HUDLOCAL_OLD")) { g_orig_hudlocal = fn(0x089E968Cu); if (g_orig_hudlocal) psp_dispatch_register(0x089E968Cu, hudlocal_hook); }
     if (hudlock_on() && !g_orig_hudget) { g_orig_hudget = fn(0x089E95B0u); if (g_orig_hudget) psp_dispatch_register(0x089E95B0u, hudget_hook);
         if (!std::getenv("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hudref = fn(0x089DEDB0u); if (g_orig_hudref) psp_dispatch_register(0x089DEDB0u, hudref_hook); } }
+    if (!g_orig_parapanel && !std::getenv("PSPRECOMP_TAGTEAM_PARADIGM_OLD")) { g_orig_parapanel = fn(0x089E4EE0u); if (g_orig_parapanel) psp_dispatch_register(0x089E4EE0u, parapanel_hook); }
     if (!g_orig_accui && !std::getenv("PSPRECOMP_TAGTEAM_NOACCUI")) { g_orig_accui = fn(0x089E1FD0u); if (g_orig_accui) psp_dispatch_register(0x089E1FD0u, accui_hook); }
     if (!g_orig_chase) { g_orig_chase = fn(0x08AB6348u); if (g_orig_chase) psp_dispatch_register(0x08AB6348u, chase_hook); }
     if (!std::getenv("PSPRECOMP_TAGTEAM_CLKWATCH_OFF") && !g_orig_clkw[0]) { const FuncPtr h[4] = {clkw_hook<0>, clkw_hook<1>, clkw_hook<2>, clkw_hook<3>};

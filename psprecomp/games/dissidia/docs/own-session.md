@@ -813,3 +813,10 @@ panel position, so COM shows under a lock target on Lightning's panel (B locked 
   - the lock indicator;
   - the camera manager's foe (`cam_local_human`, `CAMHUMAN_OLD`).
 - `lock_local_human` itself is unchanged: its tgt pick and lev_is_human feed battle state.
+- Paradigm label (user: "Only lightning should have this"). Retail's per-frame panel step FUN_089E4EE0(panel) sets Lightning's label at panel +0x10 (COM / RAV / MED: frames 0x27-0x29 from her +0xD60) only while the panel's fighter is Lightning, and it never hides the label. Since our panel shows the lock target, the label stayed under any fighter shown after her, on every machine.
+  - `parapanel_hook` hides the sprite (FUN_088D9CFC) while `hud_panel_fighter(side)` is not Lightning, and shows it again (FUN_088D9CD8) when she is back.
+  - Retail's getter, reached through `call()`, answers the slot fighter there, so the hook checks `hud_panel_fighter`.
+  - Check: `sp_paradigm_label`. Opt-out: `PARADIGM_OLD`.
+  - Dead ends: the 08A0 widget holders (FUN_08A02300, kind 0 / 4), class 08A11A68 (never created in battle), and every FUN_08A22C78 caller.
+- "You are targeted" marker on an extra's machine: `mp_extra_driver` now checks the [LOCKIND] audit. With `HUDSIDE_OLD`, C's marker counted the slot fighter as its own and lit 11 times without anyone targeting the extra; with the fix it lit none.
+- Rollback and the camera mark: a re-simulated KO frame moves the mark again. The undo puts it back, and the re-run frame works out the same change from the battle state. Check: `mp_extra_ko_rb`, the KO frame 480 re-simulated. No code change was needed.
