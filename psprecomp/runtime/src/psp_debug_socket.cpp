@@ -3,6 +3,7 @@
 #include "psp_debug_socket.h"
 #include "psp_runtime.h"
 #include "psp_ge.h"
+#include "psp_tex_pack.h"
 
 #include <algorithm>
 #include <atomic>
@@ -524,6 +525,30 @@ PspDebugReply psp_debug_handle_line(const char* line,
     }
     if (line[0] == 'A' && line[1] == ' ') {
         return handle_analog(line + 2);
+    }
+    if (line[0] == 'T' && line[1] == 'S' && line[2] == ' ') {
+        // TS <frames> <dir>: list the textures bound in the next frames, the originals of those not replaced into dir
+        extern void ge_texture_snapshot(int frames, const char* dir);
+        char* end = nullptr;
+        const long n = std::strtol(line + 3, &end, 10);
+        const char* dir = skip_spaces(end);
+        if (n <= 0 || *dir == '\0') return make_err("bad-args");
+        ge_texture_snapshot(static_cast<int>(std::min<long>(n, 600)), dir);
+        return make_ok_empty();
+    }
+    if (line[0] == 'T' && line[1] == 'R' && line[2] == ' ') {
+        // TR <dir> <id>...: these pack files were added/replaced on disk while the game runs (same path as the texture updater)
+        const char* p = skip_spaces(line + 3);
+        const char* e = p; while (*e && *e != ' ') ++e;
+        std::string dir(p, e);
+        std::vector<uint64_t> ids;
+        for (p = skip_spaces(e); *p; p = skip_spaces(e)) {
+            ids.push_back(std::strtoull(p, const_cast<char**>(&e), 16));
+            if (e == p) return make_err("bad-id");
+        }
+        if (dir.empty() || ids.empty()) return make_err("bad-args");
+        psp_texpack_files_changed(dir, ids);
+        return make_ok_empty();
     }
     if (line[0] == 'T' && line[1] == ' ') {
         // T <n>: log a compact line for each of the next n GE PRIMs (draw diff aid)

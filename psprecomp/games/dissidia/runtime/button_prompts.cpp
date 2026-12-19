@@ -1002,7 +1002,28 @@ bool draw_button_prompts(std::size_t index, const std::uint32_t *pixels, std::ui
     if (width != kTextures[index].width || height != kTextures[index].height) return false;
     std::vector<std::uint32_t> native(pixels, pixels + static_cast<std::size_t>(width) * height);
     if (index == kManual) fill_manual_face(native, width);
-    scale_up(native, width, height, sharp_textures, out);
+    int bw = 0, bh = 0;
+    const std::uint8_t *base = psp_texpack_edit_base(bw, bh);
+    if (base && static_cast<std::uint32_t>(bw) == width * kScale && static_cast<std::uint32_t>(bh) == height * kScale) {
+        // the texture pack's picture (shortcut: only a pack image at exactly the drawn 4x is used; any other size falls back to the scale-up)
+        out.resize(static_cast<std::size_t>(bw) * bh);
+        std::memcpy(out.data(), base, out.size() * 4);   // RGBA bytes = r | g << 8 | b << 16 | a << 24
+        if (index == kManual) {   // START wiped off the key's face before its symbol, at the drawn size
+            // the pack's START is taller and wider than the game's (rows 7..16, columns 24..55 in game pixels): each row
+            // gets the average of the clean face just left of the S (columns 21..24), so the face keeps its shading
+            const std::uint32_t W = width * kScale;
+            for (std::uint32_t y = 7u * kScale; y < 16u * kScale; ++y) {
+                std::uint32_t sum[4] = {0, 0, 0, 0}, n = 0;
+                for (std::uint32_t x = 21u * kScale; x < 24u * kScale; ++x, ++n)
+                    for (int c = 0; c < 4; ++c) sum[c] += (out[y * W + x] >> (8 * c)) & 0xffu;
+                std::uint32_t face = 0;
+                for (int c = 0; c < 4; ++c) face |= (sum[c] / n) << (8 * c);
+                for (std::uint32_t x = 24u * kScale; x < 55u * kScale; ++x) out[y * W + x] = face;
+            }
+        }
+    } else {
+        scale_up(native, width, height, sharp_textures, out);
+    }
     out_width = width * kScale;
     out_height = height * kScale;
     Canvas canvas(out_width, out_height, out);

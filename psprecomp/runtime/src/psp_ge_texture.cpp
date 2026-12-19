@@ -25,6 +25,7 @@ void psp_ge_note_tex_range(uint32_t addr, uint32_t len);   // psp_render_queue.c
 #include <cstring>
 #include <algorithm>
 #include <atomic>
+#include <filesystem>
 
 // ---- Module state ----
 static std::array<TexCacheEntry, TEX_CACHE_SIZE> g_tex_cache;
@@ -563,6 +564,47 @@ void ge_texture_invalidate_all() {
     }
 }
 
+// Debug socket `TS <frames> <dir>`: the texture-pack id of every texture bound in the next frames, logged as
+// [TEXSNAP] <id> <w>x<h> hd|orig, and the original of each one we do not replace written to <dir>/<id>.png (a cached one is decoded
+// again for it). How to list what is on screen that the pack does not cover yet (docs/texture-packs.md).
+static std::atomic<int> g_snap_frames{0};
+static std::atomic<bool> g_snap_reset{false};
+static std::string g_snap_dir;
+static uint32_t g_snap_frame = 0;
+static std::unordered_set<uint64_t> g_snap_ids;
+static std::unordered_set<int> g_snap_slots;
+static int g_snap_hd = 0, g_snap_orig = 0;
+void ge_texture_snapshot(int frames, const char* dir) {
+    if (g_snap_frames.load() > 0) return;
+    g_snap_dir = dir;
+    std::error_code ec;
+    std::filesystem::create_directories(g_snap_dir, ec);
+    g_snap_reset.store(true);
+    g_snap_frames.store(std::max(2, frames));
+}
+static bool snap_on(uint32_t frame_num) {
+    if (g_snap_frames.load(std::memory_order_relaxed) <= 0) return false;
+    if (g_snap_reset.exchange(false)) { g_snap_frame = frame_num; g_snap_ids.clear(); g_snap_slots.clear(); g_snap_hd = g_snap_orig = 0; }
+    if (frame_num != g_snap_frame) {
+        g_snap_frame = frame_num;
+        if (g_snap_frames.fetch_sub(1) <= 1) {
+            std::fprintf(stderr, "[TEXSNAP] end: %d hd, %d orig -> %s\n", g_snap_hd, g_snap_orig, g_snap_dir.c_str());
+            return false;
+        }
+    }
+    return true;
+}
+static void snap_note(uint64_t id, int w, int h, bool hd, const uint8_t* rgba) {
+    if (!id || !g_snap_ids.insert(id).second) return;
+    std::fprintf(stderr, "[TEXSNAP] %016llx %dx%d %s\n", (unsigned long long)id, w, h, hd ? "hd" : "orig");
+    (hd ? g_snap_hd : g_snap_orig)++;
+    if (!hd && rgba) {
+        char name[32];
+        std::snprintf(name, sizeof name, "/%016llx.png", (unsigned long long)id);
+        psp_png_encode_rgba((g_snap_dir + name).c_str(), rgba, w, h);
+    }
+}
+
 static uint64_t g_bound_pack_id = 0;
 uint64_t ge_texture_bound_pack_id() { return g_bound_pack_id; }
 // Content ids for other users (ge_texture_want_ids): the id last bound at each texture address, so a draw can be matched by what
@@ -840,6 +882,11 @@ GLuint ge_texture_bind(
     if (movie && psp_prof::enabled) psp_prof::movie_binds++;
     // A provisional entry (the game's own texels shown while the HD replacement decodes on a worker) is decoded again once it is ready.
     if (key_matches(entry, key) && entry.pending_id && psp_texpack_pending_ready(entry.pending_id)) entry.valid = false;
+    const bool snap = !movie && fmt <= GE_TFMT_CLUT8 && snap_on(frame_num);
+    if (snap && key_matches(entry, key)) {
+        if (entry.pack_id && (entry.replaced || entry.pending_id)) snap_note(entry.pack_id, width, height, true, nullptr);
+        else if (!(entry.pack_id && g_snap_ids.count(entry.pack_id)) && g_snap_slots.insert(slot).second) entry.valid = false;   // decoded again below
+    }
     if (key_matches(entry, key)) {
         // Cache hit
         entry.last_frame = frame_num;
@@ -935,7 +982,7 @@ GLuint ge_texture_bind(
     const bool pack_on = fmt <= GE_TFMT_CLUT8 && psp_texpack_active();
     // The FX shader overrides match draws by the same id (psp_fx_shader.h).
     // The reflectivity table (psp_refl_table.h) is keyed by the same id.
-    const bool id_on = pack_on || (fmt <= GE_TFMT_CLUT8 && (psp_fx_want_ids() || psp_refl_table_active() || psp_texpack_watching() || g_want_ids.load(std::memory_order_relaxed)));
+    const bool id_on = pack_on || (fmt <= GE_TFMT_CLUT8 && (snap || psp_fx_want_ids() || psp_refl_table_active() || psp_texpack_watching() || g_want_ids.load(std::memory_order_relaxed)));
     uint64_t tid = 0;
     std::vector<uint8_t> pack_px;      // replacement / upscaled pixels
     int pack_w = 0, pack_h = 0;
@@ -1058,9 +1105,17 @@ GLuint ge_texture_bind(
         if (keyed && edit && keyed(width, height)) {
             decode_original();
             const std::string pkey = psp_texpack_ppsspp_key(ppsspp_tex());
+            // the symbols are painted over the pack's picture (our HD sheet), not over the game's pixels scaled up
+            std::vector<uint8_t> base_px; int bw = pack_w, bh = pack_h;
+            const uint8_t* base = nullptr;
+            if (!pack_px.empty()) base = pack_px.data();
+            else if (!pack_astc.empty()) { std::string err; if (psp_astc_decode_rgba(pack_astc.data(), pack_astc.size(), base_px, bw, bh, &err)) base = base_px.data(); }
+            psp_texpack_set_edit_base(base, bw, bh);
             std::vector<uint8_t> ed;
             int ew = 0, eh = 0;
-            if (edit(pkey, rgba.data(), width, height, ed, ew, eh)) { pack_px.swap(ed); pack_w = ew; pack_h = eh; edited = true; pack_astc.clear(); }
+            const bool ok = edit(pkey, rgba.data(), width, height, ed, ew, eh);
+            psp_texpack_set_edit_base(nullptr, 0, 0);
+            if (ok) { pack_px.swap(ed); pack_w = ew; pack_h = eh; edited = true; pack_astc.clear(); }
         }
         if (!edited) rgba.clear();
     }
@@ -1171,6 +1226,7 @@ GLuint ge_texture_bind(
     if (astc_levels == 0 && entry.astc) { glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000); }   // this texture object held ASTC levels
     entry.astc = astc_levels > 0;
     const bool pack_px_used = !pack_px.empty() || entry.astc;
+    if (snap) snap_note(tid, width, height, pack_px_used || pending_id, rgba.data());
     if (entry.astc) {
         entry.mips = astc_levels > 1;   // its own levels (the loader took it only when it needs none or has them)
     } else if (pack_px_used) {
@@ -1191,7 +1247,9 @@ GLuint ge_texture_bind(
     }
     entry.replaced = pack_px_used;
     entry.pack_id = tid;
-    entry.pending_id = pack_px_used ? 0 : pending_id;
+    // A pack image still loading stays pending even when the editor drew this provisional copy from the game's pixels
+    // (it used to count as replaced, so the HD sheet of a button-prompt texture was never looked up again).
+    entry.pending_id = replaced ? 0 : pending_id;
     g_bound_pack_id = tid;
     note_addr_id(static_cast<uint32_t>(masked_addr), tid);
     entry.avg_rgba = rgba.empty() ? 0xFF808080u : average_rgba(rgba.data(), (long)width * height);
