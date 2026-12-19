@@ -7259,9 +7259,18 @@ pool was one character shorter and every CPU pick after the shuffle moved. `[CPU
 they must be the same on every copy. Fix: the 'X' tail always goes (a member takes its limit only when it is above 2, so the limit itself is as before).
 Opt-out `PSPRECOMP_TAGTEAM_ROSTERPICKS_OLD=1` (the check FAILs with it: 2024 mismatches on the host; PASS with the fix, the same line-up on all three copies).
 
-### Open: mid-battle desync on the first hit by the desktop's fighter on a human-driven extra (19 Dec)
+### Mid-battle desync on the first hit by the desktop's fighter on a human-driven extra (19 Dec): the desktop's build, not reproduced on one build
 
-User's match: Teams, about 506 s in, frame 15201. The desktop's fighter (slot 0, the local player there) hit Onion Knight, the RP6's human-driven extra, a called-in tag-in who was standing idle. The hit landed on the Deck and the RP6 (BREAK) but not on the desktop. At that frame the checked fields still matched, apart from the attacker's hit-confirm words (+0x308 = victim, +0x380 0x48 -> 0x1B48, +0xF78, the +0x106C counters) and `extras`. The two peers agree with each other; only the attacker's own machine differs. The teams model, the seats and the lock targets were the same on all three machines. The resync patches then did not hold ("patch ... did NOT hold"), and the match stayed out of sync. The desktop had the mouse camera captured during the hit. Not found yet. Run the next match with `PSPRECOMP_NETSYNC_RING=1` on every machine (multiplayer.md) so the first bad frame gets a full dump.
+User's match: Teams, about 506 s in, frame 15201. The desktop's fighter hit Onion Knight, the RP6's human-driven extra (a tag-in standing idle). The hit landed on the Deck
+and the RP6 but not on the desktop; the first differing field was `fighter0.block300` (the attacker's hit-confirm words +0x308 / +0x380 / +0xF78 / +0x106C), and the
+two peers agreed with each other. The Deck's log of that match (copy in `~/dissidia/f232/deck_prev_506.log`) shows the Deck on c392c651 and the desktop as
+`unknown+mAF5168+gcb538f`: the desktop's test script copied the source without git, so its build id carried no commit, the "another build" warning showed in every
+match, and the "+g" covers only the generated code, so a desktop runtime from another commit looked the same. The desktop was later found running a stale build (an
+interrupted build, then "no new code"); the next split (frame 165, also `fighter0.block300`, also only the desktop differing) was that. Not reproduced with one build on
+every copy: `mp_teams_rstick_hit` (Teams, the victim a tagged-in extra, the attacker turning his view with the right stick the way the mouse camera does: both feed the
+same right-stick word, `read_right_raw`) passes in 3 of 3 runs, and a 921 s xdev match of host + desktop + Deck + RP6 on one build id had 0 mismatches.
+Since 19 Dec the desktop script writes `psprecomp/GIT_COMMIT` (the same recipe as runtime/CMakeLists.txt) and rebuilds until a build succeeds, so this cannot hide again.
+If it comes back on one build id: run every machine with `PSPRECOMP_NETSYNC_RING=1` (multiplayer.md).
 
 ## Extras online: assist pick, assist call, summon, EX Mode (19 Dec, #232 fighter role, branch fighter-role-232)
 
