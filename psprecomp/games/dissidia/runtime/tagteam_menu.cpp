@@ -4333,6 +4333,28 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
         }
         o(rdram, ctx);
     }); }
+    // 19 Dec (xdev2, Team 3 vs 3: D's Yuna row lost, every lobby showed D as Vaan): a member's pick goes to the host as reserve (type 5) + claim (type 6) in one packet, but the
+    // host answers them as two row-table updates (type 0x17: {party, row, owner, char}), the reserve one with char -1, and other members' messages can come between them (D got
+    // reserve, B's post, C's post, claim: 9 frames). Retail's row sync FUN_08AAFA0C (30 frames after a row change) releases a row of the table whose owner is this machine and
+    // whose char is -1 (FUN_08AB4A70(row, -1) + FUN_08AB4B4C(row, -1)): that is the half-answered pick, so D took its own row back and the host cleared it for everybody. The sync
+    // now waits while a row of this machine is in that state (up to 2 s: a claim the host refused still goes back). PSPRECOMP_TAGTEAM_ROWHOLD_OLD=1: old.
+    // Test aid PSPRECOMP_TAGTEAM_TEST_ROWSYNC_NOW=1: the sync's 30-frame wait ends the moment a row of this machine is half answered (the timing of the xdev2 run, every pick).
+    if (ovl_menu_lookup(0x08AAFA0Cu) && (!std::getenv("PSPRECOMP_TAGTEAM_ROWHOLD_OLD") || std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWSYNC_NOW"))) psp_dispatch_register(0x08AAFA0Cu, [](uint8_t* rdram, recomp_context* ctx) {
+        static FuncPtr o = ovl_menu_lookup(0x08AAFA0Cu);
+        if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(0x08AAFA0Cu)) f(rdram, ctx); return; }
+        static int64_t since = 0; int half = -1;
+        const uint32_t pp = r32(0x08A6D7E0u), view = okp(pp) ? r32(pp) : 0u; const int me = okp(view) ? static_cast<int>(r32(view + 0x210u)) : -1;
+        if (me >= 0 && me < 16) for (int k = 0; k < 10 && half < 0; k++) { const uint32_t e = 0x09B6E056u + 58u * static_cast<uint32_t>(k / 5) + 6u * static_cast<uint32_t>(k % 5); if (static_cast<int8_t>(g_ram[psp_off(e)]) == me && g_ram[psp_off(e + 1u)] == 0xFFu) half = k; }
+        if (half < 0) { since = 0; o(rdram, ctx); return; }
+        if (static const bool now_aid = std::getenv("PSPRECOMP_TAGTEAM_TEST_ROWSYNC_NOW") != nullptr; now_aid) if (const uint32_t sy = r32(static_cast<uint32_t>(ctx->r[4]) + 0x7CFCu); okp(sy)) {
+            if (!since) std::fprintf(stderr, "[ROWHOLD] test: party %d row %d half answered: the row sync is due now\n", half / 5, half % 5);
+            w32(sy + 0x7CDCu, 0u); w32(sy + 0x7CC0u, r32(sy + 0x7CC0u) | 0x400u); }
+        if (static const bool old = std::getenv("PSPRECOMP_TAGTEAM_ROWHOLD_OLD") != nullptr; old) { since = 1; o(rdram, ctx); return; }
+        const int64_t now = steady_ms(); if (!since) { since = now; std::fprintf(stderr, "[ROWHOLD] party %d row %d: the host's reserve of my pick is here, its claim not yet: the row sync waits\n", half / 5, half % 5); }
+        if (now - since < 2000) { ctx->r[2] = 0; return; }
+        static int n = 0; if (n++ < 4) std::fprintf(stderr, "[ROWHOLD] party %d row %d: no claim after 2 s: the row sync runs (the row goes back)\n", half / 5, half % 5);
+        o(rdram, ctx);
+    });
     // (and the row posts the host relays to every member inside type 0x16: ids 0x61 / 0x62 / 0x160 from FUN_08AB4B4C / FUN_08AB51F4 / FUN_08AB508C. roster2: everybody
     // picks on the same free row, so A's "row 4 = char 30" post closed C's open Player Select on row 4 as taken by another member.)
 #define FFAROSTER_MUTE(A) if (ovl_menu_lookup(A)) psp_dispatch_register(A, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(A); if (dissidia_tagteam_ffaroster_on() && ffao_active()) return; o(rdram, ctx); });
