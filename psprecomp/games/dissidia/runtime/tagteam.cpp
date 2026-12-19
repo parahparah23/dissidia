@@ -4442,10 +4442,12 @@ bool exb_rule_fight() { if (g_shared_valid && comms_battle()) return (g_shared_f
 // then aim only at each other (aim_fix treats one in the burst as no target), so they do not chase the burst pair across the stage.
 // 19 Dec (#232, Teams on a stage with floors at -22 / 0 / +23, org98): "parked" was y < -20 or |x| >= 1000, but a park puts the fighter at x = z = 5000 (height kept) and
 // a stage's low floor is below -20: a fighter standing there was taken for parked, so aim_fix and the CPUs' target choice never picked him (and the logs said PARKED).
-// Off the stage = the park spot only; EX Burst's sinking is exb_apart. PSPRECOMP_TAGTEAM_PARKY_OLD=1: old (y < -20 counts as parked).
+// Off the stage = the park spot, plus (while a freeze-rule EX Burst runs) the old y < -20: the burst sinks the outsiders ~44 under the stage with x / z kept, and
+// exb_apart covers only the keep-fighting rule. PSPRECOMP_TAGTEAM_PARKY_OLD=1: old (y < -20 counts as parked at any time, and the AI's target choice has no exb_apart).
+bool parky_old() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_PARKY_OLD") != nullptr; return old; }
 bool off_stage(uint32_t a) {
-    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_PARKY_OLD") != nullptr;
-    return (old && rdf(a + 0x84u) < -20.0f) || std::fabs(rdf(a + 0x80u)) >= 1000.0f || std::fabs(rdf(a + 0x88u)) >= 1000.0f;
+    const bool sunk = rdf(a + 0x84u) < -20.0f && (parky_old() || (exb_running() && !exb_rule_fight()));
+    return sunk || std::fabs(rdf(a + 0x80u)) >= 1000.0f || std::fabs(rdf(a + 0x88u)) >= 1000.0f;
 }
 bool exb_apart(uint32_t x, uint32_t y) {
     if (!exb_rule_fight()) return false;
@@ -15132,7 +15134,7 @@ bool ai_score_target() {
     const float age = dissidia_battle_age();   // (1/60 s units)
     uint32_t f[6]; const int n = all_fighters(f);
     auto fighter = [&](uint32_t x) { return ok(x, 0x12D0) && g_ram[psp_off((x + 0x542u))] == 0; };
-    auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && standing(x) && !off_stage(x) && !exb_apart(x, self); };
+    auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && standing(x) && !off_stage(x) && (parky_old() || !exb_apart(x, self)); };
     std::map<uint64_t, float>& hit_at = g_hs_ai_hit_at;   // (victim, attacker) -> battle age of the last hit
     std::map<uint32_t, float>& next_think = g_hs_ai_next_think; std::map<uint32_t, float>& cool_until = g_hs_ai_cool_until;
     static uint32_t gen = 0; if (gen != g_battle_gen) { gen = g_battle_gen; hit_at.clear(); next_think.clear(); cool_until.clear(); }
@@ -15187,7 +15189,7 @@ void ai_target() {
     if (age < 600.f || exb_running() || entrance_busy() || (g_chase_ctl_now && rd(g_chase_ctl_now) != 0) || g_cpair[0].a) return;
     uint32_t f[6]; const int n = all_fighters(f);
     auto fighter = [&](uint32_t x) { return ok(x, 0x12D0) && g_ram[psp_off((x + 0x542u))] == 0; };
-    auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && standing(x) && !off_stage(x) && !exb_apart(x, self); };
+    auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && standing(x) && !off_stage(x) && (parky_old() || !exb_apart(x, self)); };
     auto dist = [&](uint32_t a, uint32_t b) { const float dx = rdf(a + 0x80u) - rdf(b + 0x80u), dz = rdf(a + 0x88u) - rdf(b + 0x88u); return std::sqrt(dx * dx + dz * dz); };
     auto scr = [&](uint32_t a) { return static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu); };
     auto attacking = [&](uint32_t a) { const int s = scr(a); return s >= 10 && s < 600; };

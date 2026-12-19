@@ -7259,8 +7259,8 @@ In a Teams match the two slot fighters can be team mates (the user's: desktop + 
   `+0x444` 0 and `+0x184` 7 are the same in a single-player battle where the ring shows.
 - **"Parked" was `y < -20`.** A park puts a fighter at x = z = 5000 and keeps its height; stages have floors below -20 (a Teams run spawned fighters at -22, 0 and +23
   on the same stage, stage id 8). A fighter on the low floor was taken for parked: `aim_fix` and the CPUs' target choice (`ai_score_target`, `ai_target`) never picked
-  him and the logs labelled him PARKED (so `mp_teams_lockcycle` saw only one foe). `off_stage()` = the park spot only (|x| or |z| >= 1000), EX Burst's sinking is
-  `exb_apart`. Opt-out `PSPRECOMP_TAGTEAM_PARKY_OLD=1`. Left as it was: the EX Burst restore's own absolute `y < -20` in `sunk()` / its good-spot record (a fighter
+  him and the logs labelled him PARKED (so `mp_teams_lockcycle` saw only one foe). `off_stage()` = the park spot (|x| or |z| >= 1000), plus y < -20 while a freeze-rule EX Burst runs
+  (final review, 19 Dec: the burst sinks the outsiders ~44 under the stage with x / z kept; `exb_apart` covers only keep-fighting). Opt-out `PSPRECOMP_TAGTEAM_PARKY_OLD=1`. Left as it was: the EX Burst restore's own absolute `y < -20` in `sunk()` / its good-spot record (a fighter
   standing on a low floor when a burst starts has no good spot recorded); look there if someone on a low floor is not put back after a burst.
 
 ### FIXED: Teams online split at frame 164-165, the CPU line-up differed on the host (19 Dec, #232)
