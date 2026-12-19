@@ -138,6 +138,7 @@ uint32_t dissidia_model_pool_size();
 void dissidia_snd_heap_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest);   // hooks_models.cpp: the sound heap (same allocator)
 bool dissidia_hheap_locked(const uint8_t* rdram, uint32_t heap, uint32_t id);   // hooks_models.cpp: is handle `id` of that handle heap locked (in use)   // hooks_models.cpp: [MEMSUM] line (model pool, effect pool, texture overflow heap)
 float dissidia_battle_age();   // framerate.cpp: ticks (1/60 s) since the battle started running
+uint32_t dissidia_ex_core_actor();   // framerate.cpp: the first EX core in the world (test aids), 0 = none
 void dissidia_spectate_line_note_load(uint32_t obj, uint32_t actor);
 void dissidia_spectate_line_note_loaded(uint32_t obj);   // spectate.cpp: after the load (stem + caption)
 void dissidia_spectate_line_expect(uint32_t actor, int kind);   // spectate.cpp
@@ -15328,7 +15329,8 @@ void lock_govern() {
     uint32_t f[6]; const int n = all_fighters(f);
     if (std::getenv("PSPRECOMP_TAGTEAM_TESTLOCKCORE")) {   // test aid: while an EX core is out the human's lock selector is put on it (what retail's L cycle does: selector 2)
         const uint32_t H = lock_local_human(), HL = ok(H, 0x12D0) ? rd(H + 0x5ACu) : 0u, h1 = ok(HL, 0x200) ? rd(HL + 304u) : 0u;
-        static bool once = false; const uint32_t ca = static_cast<uint32_t>(std::strtoul(std::getenv("PSPRECOMP_TAGTEAM_TESTLOCKCORE"), nullptr, 16));
+        static bool once = false; uint32_t ca = static_cast<uint32_t>(std::strtoul(std::getenv("PSPRECOMP_TAGTEAM_TESTLOCKCORE"), nullptr, 16));
+        if (ca == 1) ca = dissidia_ex_core_actor();   // =1: whichever core is out
         if (!once && ca > 0x08800000u && ok(ca, 0x40) && g_ram[psp_off((ca + 0x542u))] == 6 && ok(HL, 0x200) && dissidia_battle_age() / 60.0f >= 30.f) { once = true; call(LOCK_SET, HL, ca); std::fprintf(stderr, "[TESTLOCKCORE] t=%.2fs human's lock block put on the EX core %08X (override %08X, lock answer %08X)\n", dissidia_battle_age() / 60.0f, ca, rd(HL + 252u), call(LOCK_GET, HL)); }
         if (ok(h1, 0x40) && rd(HL + 264u) == 1 && call(0x08B40A50u, h1, HL)) { if (rd(h1 + 28u) != 2) std::fprintf(stderr, "[TESTLOCKCORE] t=%.2fs selector -> 2 (EX core %08X)\n", dissidia_battle_age() / 60.0f, call(0x08B40A50u, h1, HL)); wr(h1 + 28u, 2); }
     }

@@ -2931,6 +2931,11 @@ int dissidia_ex_cores(float (*P)[3], int max) {
     return n;
 }
 
+uint32_t dissidia_ex_core_actor() {   // the first EX core in the world (test aids), 0 = none
+    for (const CoreSeen& c : g_cores) if (c.actor && ok(c.actor) && core_clock() - c.seen <= 4) return c.actor;
+    return 0;
+}
+
 // The position (actor+0x80, vec3) of the fighter nearest to `eye` among those that were updated in the last two
 // seconds, for camera.cpp: the game's own camera sits behind the fighter you control, so that is the one the free camera
 // pivots on. false when no fighter is known.

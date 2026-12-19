@@ -2916,7 +2916,7 @@ static void ge_draw_prim_one(uint8_t* rdram, int prim_type, int count);
 // ---- Frame interpolation (ge_interp_set_frame, psp_ge_draw.h) ----
 namespace {
 static void ip_note_vp_tag();
-struct IpMats { float w[12], v[12], p[16], b[96], tg[12], uv[4]; };   // uv: texture scale u/v, offset u/v (scrolling textures)
+struct IpMats { float w[12], v[12], p[16], b[96], tg[12], uv[4]; float duv[2] = {}; uint8_t steady[2] = {}; };   // uv: texture scale u/v, offset u/v (scrolling textures); duv: the offsets' change since the gameplay frame before, steady: how many changes before it were the same (a scroll)
 std::mutex g_ip_set_mu;
 GeInterpTag g_ip_set;                  // the tag the game thread set for the frame it is building
 uint32_t g_ip_gen = 0;                 // tag of the list being processed (render thread)
@@ -3072,6 +3072,7 @@ static void tt_log_hold(int slot) {
 static bool rb_tgtlog_on() { static const bool on = std::getenv("PSPRECOMP_RB_TGTLOG") != nullptr; return on; }
 static uint32_t rb_cur_tag() { return g_ip_seq; }
 void ge_draw_note_rollback() { g_rb_window.store(4); static int n = 0; if (rb_tgtlog_on() && n++ < 30) { g_rb_tgtlog.store(40); std::fprintf(stderr, "[RBTGT] ---- rollback (list tag now %u)\n", g_ip_seq); } }
+static bool ip_same_step(float a, float b) { const float d = a - b; return std::fabs(d - std::round(d)) < 1e-3f; }   // two offset changes equal mod 1 (a wrap is the same scroll)
 static bool ip_apply(int prim_type, int count, IpMats* saved) {
     psp_spike::Scope pf_spk_(psp_spike::P_IP);
     { static const bool tx = std::getenv("PSPRECOMP_TEX_DIFF") != nullptr;   // diagnostic: which textures a list with far fewer 3D draws than the one before lacks
@@ -3097,15 +3098,24 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
         if (tgo && !tgo_ok) tl_this = false;
         static const char* tnear = std::getenv("PSPRECOMP_GE_TEXLOG_NEAR"); static bool tn_ok = false; static float tnp[3]; static uint32_t tn_n = 0;   // =<file holding "x y z">: draws placed within 3 m of it
         if (tnear && !tn_ok && (tn_n++ & 1023) == 0) if (FILE* f = std::fopen(tnear, "r")) { tn_ok = std::fscanf(f, "%f %f %f", &tnp[0], &tnp[1], &tnp[2]) == 3; std::fclose(f); }
+        static const bool tall = std::getenv("PSPRECOMP_GE_TEXLOG_ALL") != nullptr;   // =1 (with GO): every draw
+        if (tall && tgo_ok) tl_this = true;
         if (tnear && tn_ok) { const float dx = hs.world_matrix[9] - tnp[0], dy = hs.world_matrix[10] - tnp[1], dz = hs.world_matrix[11] - tnp[2]; if (dx * dx + dy * dy + dz * dz < 9.f) tl_this = true; }
+        static const bool tnewgo = std::getenv("PSPRECOMP_GE_TEXLOG_NEWGO") != nullptr;   // =1 (with GO): the textures first drawn after the GO file appeared (works at 30 fps too)
         if (tnew && !ge_vtype_through(hs.vertex_type)) { if (g_ip_seq != tlseq) { tlseq = g_ip_seq; tlists++; } auto it = tseen.find(hs.tex_addr[0]); if (it == tseen.end()) it = tseen.emplace(hs.tex_addr[0], tlists > tnew).first; tl_this = it->second; }
-        if ((hist || tlog || tl_this) && !ge_vtype_through(hs.vertex_type)) {
+        if (tnewgo && !ge_vtype_through(hs.vertex_type)) { auto it = tseen.find(hs.tex_addr[0]); if (it == tseen.end()) it = tseen.emplace(hs.tex_addr[0], tgo_ok).first; tl_this = it->second && tgo_ok; }
+        static const bool t2d = std::getenv("PSPRECOMP_GE_TEXLOG_2D") != nullptr;   // =1: with GO, also every 2D (through) draw (v0 = the first 24 vertex bytes, raw)
+        if (t2d && tgo_ok && ge_vtype_through(hs.vertex_type)) tl_this = true;
+        if ((hist || tlog || tl_this) && (!ge_vtype_through(hs.vertex_type) || (t2d && tl_this))) {
             if (hist) { static std::map<uint32_t, uint32_t> h; static uint32_t lseq = 0, lists = 0; if (g_ip_seq != lseq) { lseq = g_ip_seq; if (++lists % 2000 == 0) { std::fprintf(stderr, "[TEXHIST]"); for (auto& [t, n] : h) std::fprintf(stderr, " %08X:%u", t, n); std::fprintf(stderr, "\n"); h.clear(); } } h[hs.tex_addr[0]]++; }
             if ((tl_this || (tlog && hs.tex_addr[0] == tlog)) && tlog_left > 0 && g_ip_rdram) { tlog_left--; uint64_t vh = 1469598103934665603ull; const uint32_t va = psp_off(hs.vertex_addr);
                 for (uint32_t i = 0; i < 64 && va + i < PSP_MEM_SIZE; i += 4) { uint32_t w; std::memcpy(&w, g_ip_rdram + va + i, 4); vh = (vh ^ w) * 1099511628211ull; }
-                std::fprintf(stderr, "[TEXLOG] tex %08X seq %u gen %u phase %.3f rec %d va %08X n %d world %.3f %.3f %.3f vh %016llx uv %.4f %.4f %.4f %.4f view %.3f %.3f %.3f bone0 %.3f %.3f %.3f tg %.3f %.3f vt %08X w0 %.4f %.4f %.4f\n", (unsigned)hs.tex_addr[0], g_ip_seq, g_ip_gen, g_ip_phase, g_ip_rec ? 1 : 0, (unsigned)hs.vertex_addr, count,
+                uint32_t vw[6] = {}; if (va + 24 <= PSP_MEM_SIZE) std::memcpy(vw, g_ip_rdram + va, 24);
+                static const bool tmat = std::getenv("PSPRECOMP_GE_TEXLOG_MATS") != nullptr;   // =1: also the whole world (12), view (12) and projection (16) matrices
+                std::string mx; if (tmat) { char b[24]; mx = " M"; for (int i = 0; i < 12; i++) { std::snprintf(b, sizeof b, " %.4g", hs.world_matrix[i]); mx += b; } for (int i = 0; i < 12; i++) { std::snprintf(b, sizeof b, " %.4g", hs.view_matrix[i]); mx += b; } for (int i = 0; i < 16; i++) { std::snprintf(b, sizeof b, " %.4g", hs.proj_matrix[i]); mx += b; } }
+                std::fprintf(stderr, "[TEXLOG] pc %u tex %08X seq %u gen %u phase %.3f rec %d va %08X n %d world %.3f %.3f %.3f vh %016llx uv %.4f %.4f %.4f %.4f view %.3f %.3f %.3f bone0 %.3f %.3f %.3f tg %.3f %.3f vt %08X w0 %.4f %.4f %.4f v0 %08X %08X %08X %08X %08X %08X%s\n", g_present_count, (unsigned)hs.tex_addr[0], g_ip_seq, g_ip_gen, g_ip_phase, g_ip_rec ? 1 : 0, (unsigned)hs.vertex_addr, count,
                              hs.world_matrix[9], hs.world_matrix[10], hs.world_matrix[11], (unsigned long long)vh, hs.tex_scale_u, hs.tex_scale_v, hs.tex_offset_u, hs.tex_offset_v,
-                             hs.view_matrix[9], hs.view_matrix[10], hs.view_matrix[11], hs.bone_matrix[9], hs.bone_matrix[10], hs.bone_matrix[11], hs.tgen_matrix[9], hs.tgen_matrix[10], (unsigned)hs.vertex_type, hs.world_matrix[0], hs.world_matrix[1], hs.world_matrix[2]); }
+                             hs.view_matrix[9], hs.view_matrix[10], hs.view_matrix[11], hs.bone_matrix[9], hs.bone_matrix[10], hs.bone_matrix[11], hs.tgen_matrix[9], hs.tgen_matrix[10], (unsigned)hs.vertex_type, hs.world_matrix[0], hs.world_matrix[1], hs.world_matrix[2], vw[0], vw[1], vw[2], vw[3], vw[4], vw[5], mx.c_str()); }
         }
     }
     if (g_ip_phase <= -1.0f || ip_mode() == 0) return false;   // -1 = off; a gameplay frame shown a bit early has a small negative phase
@@ -3132,7 +3142,11 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     std::memcpy(cur.p, st.proj_matrix, sizeof cur.p); std::memcpy(cur.b, st.bone_matrix, sizeof cur.b);
     std::memcpy(cur.tg, st.tgen_matrix, sizeof cur.tg);
     cur.uv[0] = st.tex_scale_u; cur.uv[1] = st.tex_scale_v; cur.uv[2] = st.tex_offset_u; cur.uv[3] = st.tex_offset_v;
-    if (g_ip_rec && g_ip_gen == g_ip_tab_gen) g_ip_cur.put(key, lkey, cur);
+    if (g_ip_rec && g_ip_gen == g_ip_tab_gen) {
+        const IpMats* q = g_ip_have ? g_ip_prev.find(key) : nullptr; if (!q && g_ip_have) q = g_ip_prev.find(lkey);
+        if (q) for (int i = 0; i < 2; i++) { cur.duv[i] = cur.uv[2 + i] - q->uv[2 + i]; cur.steady[i] = ip_same_step(cur.duv[i], q->duv[i]) ? static_cast<uint8_t>(std::min(q->steady[i] + 1, 3)) : 0; }
+        g_ip_cur.put(key, lkey, cur);
+    }
     static const bool diag = std::getenv("PSPRECOMP_INTERP_LOG") != nullptr;
     if (diag && g_ip_rec && g_ip_rdram) {   // what moves this draw between gameplay frames: its matrices or its vertex bytes
         if (st.vertex_type & 0x1C000u) g_ip_stat.skinned++;   // weight count bits: GE skinning
@@ -3180,7 +3194,28 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     ip_lerp(st.proj_matrix, pv.p, cur.p, t, 16); ip_lerp(st.bone_matrix, pv.b, cur.b, t, 96);
     ip_lerp(st.tgen_matrix, pv.tg, cur.tg, t, 12);
     float uv[4]; ip_lerp(uv, pv.uv, cur.uv, t, 4);
-    for (int i = 0; i < 4; i++) if (std::fabs(cur.uv[i] - pv.uv[i]) > 0.5f) uv[i] = cur.uv[i];   // a scrolling offset that wrapped: no blend
+    // A texture offset that moved more than 1/16 of the texture in one gameplay frame is blended only when it is a scroll: the same change as on the two
+    // gameplay frames before (mod 1). Otherwise it is a step (a flipbook picking another cell) and is shown as it jumps, as on the PSP. Blending such steps
+    // slid the texture through the in-between frames: the EX core's ring (offsets -0.11 / -0.44 / +0.23 / +0.94 per 30 Hz frame, a 3-cell cycle) seemed to
+    // spin several times faster above 30 fps (19 Dec). A fast scroll such as the stage particles' -0.2 a frame still blends. Steps over half the texture
+    // (wraps) were never blended. PSPRECOMP_INTERP_UVSTEP_OLD=1: steps up to half the texture blended (the old way).
+    static const bool uvstep_old = std::getenv("PSPRECOMP_INTERP_UVSTEP_OLD") != nullptr;
+    bool uv_held_step[2] = {};
+    for (int i = 0; i < 4; i++) {
+        const float d = std::fabs(cur.uv[i] - pv.uv[i]);
+        if (d > 0.5f) { uv[i] = cur.uv[i]; continue; }   // a scrolling offset that wrapped (or a scale that jumped): no blend
+        if (i >= 2 && !uvstep_old && d > 1.0f / 16.0f && !(pv.steady[i - 2] >= 1 && ip_same_step(cur.uv[i] - pv.uv[i], pv.duv[i - 2]))) { uv[i] = cur.uv[i]; uv_held_step[i - 2] = true; }
+    }
+    {   // PSPRECOMP_INTERP_UVLOG=1 (test aid): every 5 s, how the texture offset changes over 1/16 of the texture (up to 1/2) were drawn: scrolls blended,
+        // steps blended (only with PSPRECOMP_INTERP_UVSTEP_OLD) and steps held
+        static const bool uvlog = std::getenv("PSPRECOMP_INTERP_UVLOG") != nullptr;
+        if (uvlog) { static uint64_t n_scroll = 0, n_step_blend = 0, n_step_held = 0; static auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < 2; i++) { const float dd = cur.uv[2 + i] - pv.uv[2 + i], d = std::fabs(dd); if (d <= 1.0f / 16.0f || d > 0.5f) continue;
+                const bool scroll = pv.steady[i] >= 1 && ip_same_step(dd, pv.duv[i]);
+                if (scroll) n_scroll++; else if (uv_held_step[i]) n_step_held++; else n_step_blend++; }
+            const auto now = std::chrono::steady_clock::now();
+            if (now - t0 > std::chrono::seconds(5)) { t0 = now; std::fprintf(stderr, "[IPUV] texture offset steps: %llu scrolls blended, %llu steps blended, %llu steps held\n", (unsigned long long)n_scroll, (unsigned long long)n_step_blend, (unsigned long long)n_step_held); n_scroll = n_step_blend = n_step_held = 0; } }
+    }
     st.tex_scale_u = uv[0]; st.tex_scale_v = uv[1]; st.tex_offset_u = uv[2]; st.tex_offset_v = uv[3];
     if (stage_tr) ip_eye(st.view_matrix, g_ip_stat.s_blend);
     if ((st.vertex_type & 0x1C000u) && count > g_ip_stat.pcount) {   // trace: the drawn (blended) position of the biggest skinned draw = world x bone 0 translation

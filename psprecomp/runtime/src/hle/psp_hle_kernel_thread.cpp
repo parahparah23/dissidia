@@ -495,12 +495,21 @@ static void hle_sceKernelChangeCurrentThreadAttr(
     (void)rdram;
 }
 
+static void systime_caller_log(const char* fn, recomp_context* ctx) {   // diagnostic PSPRECOMP_SYSTIME_LOG=1: the callers (return addresses) of the system time calls, first 32
+    static const bool log = std::getenv("PSPRECOMP_SYSTIME_LOG") != nullptr;
+    if (!log) return;
+    static uint32_t seen[32]; static int n = 0; const uint32_t ra = static_cast<uint32_t>(ctx->r[31]); bool k = false;
+    for (int i = 0; i < n; i++) k |= seen[i] == ra;
+    if (!k && n < 32) { seen[n++] = ra; std::fprintf(stderr, "[SYSTIME] %s from ra %08X\n", fn, ra); }
+}
+
 static void hle_sceKernelGetSystemTimeLow(
     uint8_t* rdram, recomp_context* ctx
 ) {
     uint64_t us = get_system_time_us();
     ctx->r[2] = static_cast<int32_t>(us & 0xFFFFFFFFU);
     (void)rdram;
+    systime_caller_log("sceKernelGetSystemTimeLow", ctx);
 }
 
 static void hle_sceKernelGetSystemTimeWide(
@@ -512,6 +521,7 @@ static void hle_sceKernelGetSystemTimeWide(
     ctx->r[2] = static_cast<int32_t>(us & 0xFFFFFFFFU);
     ctx->r[3] = static_cast<int32_t>((us >> 32) & 0xFFFFFFFFU);
     (void)rdram;
+    systime_caller_log("sceKernelGetSystemTimeWide", ctx);
 }
 
 static void hle_sceKernelWaitThreadEnd(

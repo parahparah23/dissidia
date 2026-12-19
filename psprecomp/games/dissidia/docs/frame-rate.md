@@ -109,26 +109,31 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   far: the tag team reserve HUD (18 Dec, tagteam.cpp, `PSPRECOMP_TAGTEAM_HUDHOLD_OLD`) and the EX core's pickup light (19 Dec, framerate.cpp
   `dissidia_ex_cores` / `core_clock`, `PSPRECOMP_EXCORE_LIGHT_OLD`). Count staleness in gameplay frames (`g_logic_tick`: frame ends with a gameplay step)
   or in time. (`g_fighter_seen` / `stale_ticks()` are 60+ frames, fine.)
-- **OPEN (19 Dec, user): the "stars" (sparkles) around the EX core move faster at high frame rates.** Not root-caused yet. What is known
-  (19 Dec, 150 fps, local NVIDIA runs, `BT_GPU=1`):
-  - The hooked effect components (ch61 ... ch106) and the UI update do not run on drawn-only frames (`PSPRECOMP_L30_TIMING`: effect steps N / 0,
-    UI updates N / 0).
-  - Write census (`PSPRECOMP_RB_CENSUS=<file>` + `PSPRECOMP_RB_CENSUS_DCHECK=1`, before vs after the core appears): the drawn-only writers that
-    grow with a core out are the CRYSTAL_MANAGER tasks (UpdateLast 08ABAF34 -> FUN_08ABB990 / FUN_08ABE48C rebuilds the sphere billboards from
-    the current positions: a pure builder, no state stepped; DrawEffect 08ABAF74 -> FUN_08ABA1D4 is a full-screen tint sprite) and the scene /
-    effect arena draw tasks (088A5Cxx). None of them was seen stepping an animation.
-  - GE draw logs (`PSPRECOMP_GE_TEXLOG*`, psp_ge_draw.cpp): the draws that come with the core keep their vertex bytes, world matrix and texture
-    offset on drawn-only frames and change once per 30 Hz tick (a uv scroll moved 0.0168 per tick at 150 fps). With `PSPRECOMP_INTERP=0` the core's
-    pixels change only on the gameplay frame (frame diffs 0 0 2 47 0 | 0 0 2 48 0); with interpolation the change is spread over the frames.
-  - Missing: the same per-tick numbers at 30 fps. The core spawns at a random place every run (0,1.5,0 / 24,0.5,-24 / 0,0.5,36 ...), so the
-    texture addresses and camera differ between runs; 1v1 + `PSPRECOMP_TAGTEAM_TESTLOCKCORE=1` frames the core (the camera follows the lock)
-    but the CPU then fights. Next: a deterministic core (same place at 30 and 150, e.g. `PSPRECOMP_TEST_PARITY=1` runs or a fixed RNG) and
-    `PSPRECOMP_GE_TEXLOG_NEAR=<file with "x y z">` (draws placed within 3 m) or `PSPRECOMP_GE_TEXLOG_VA=lo-hi` at both rates, compare the
-    per-tick step of each draw's uv / world rotation (`w0`); 2D (through-mode) draws are not logged yet (the core's HUD marker may be one).
-  Diagnostics (psp_ge_draw.cpp `ip_apply`): `PSPRECOMP_GE_TEXHIST=1` (3D draws per texture every 2000 lists), `PSPRECOMP_GE_TEXLOG=<hex tex>[,<max>]`,
-  `PSPRECOMP_GE_TEXLOG_NEW=<lists>` (textures first drawn after that many lists), `PSPRECOMP_GE_TEXLOG_VA=<lo>-<hi>`, `PSPRECOMP_GE_TEXLOG_NEAR=<file>`,
-  `PSPRECOMP_GE_TEXLOG_GO=<file>` (log only once the file exists). Debug socket `REC <n> <dir>` records presented frames; `DCAM LOOK` at the
-  `[EXCORE] actor ... appeared at` position did not frame the core (it is small and the reported point is not always on screen).
+- **EX core "stars" sped up above 30 fps (19 Dec, user; fixed, runtime/src/psp_ge_draw.cpp `ip_apply`).** Not the game: with
+  `PSPRECOMP_INTERP=0` every draw of the core changes exactly as at 30 fps per 30 Hz frame (all draws logged at 30 and at 150 fps with the
+  core framed: the same uv scroll 0.0168 a frame, the same world / vertex changes). The renderer blended the texture offsets of each 3D
+  draw between gameplay frames, holding only jumps over half the texture. The core's ring (texture 001370C0-ish, 118 vertices) picks a
+  flipbook cell every 30 Hz frame: offsets u/v step -0.11/-0.44, -0.11/-0.44, +0.23/+0.94 (a 3-cell cycle, slow drift). Blending
+  those steps slid the texture across the frames between, so above 30 fps it seemed to spin several times faster. Now an offset change
+  over 1/16 of the texture is blended only when it repeats the change of the two gameplay frames before (mod 1: a scroll, e.g. the stage
+  particles' -0.2 a frame); otherwise it is shown as it jumps, as on the PSP. Opt-out `PSPRECOMP_INTERP_UVSTEP_OLD=1`; check
+  `tagteam_test.py --only sp_excore_ring` (`PSPRECOMP_INTERP_UVLOG=1`: `[IPUV]` scrolls blended / steps blended / steps held every 5 s;
+  ~20 % of the 1/16 .. 1/2 offset changes of a fight are such steps, before the core too).
+  - Ruled out on the way: drawn-only frames stepping anything (the effect components, the UI, the crystal manager tasks; with
+    `PSPRECOMP_L30_NONE=1`, no battle task at all on drawn-only frames, the core looked the same), the vblank count and system time
+    (`PSPRECOMP_VCOUNT_LOG=1` / `PSPRECOMP_SYSTIME_LOG=1`: callers of sceDisplayGetVcount / sceKernelGetSystemTime*, none new with a core).
+  - Frame strips by eye mislead here (random cell, random spawn, small core); compare logged numbers per 30 Hz frame instead.
+  - How the core was framed: `tagteam_test`-style 2v2 with idle CPUs (`PSPRECOMP_TEST_NO_AI=1 PSPRECOMP_TEST_AI_OFF=1`),
+    `PSPRECOMP_TAGTEAM_TESTLOCKCORE=1` (=1 now means "whichever core is out", tagteam.cpp; needs the tag team, not plain), a test script
+    `batch` file written when `[EXCORE] actor ... appeared at x y z` shows up, holding `+100 home 3 <x+10> <z>` (the dummy 10 m from the core,
+    the player 3 m from it, the camera locked on the core), then `REC`.
+  - The core's draws are NOT at the actor position (+0x80) in world space (`PSPRECOMP_GE_TEXLOG_NEAR` finds none); find them on screen:
+    `PSPRECOMP_GE_TEXLOG_MATS=1` adds the world / view / projection matrices to each line, project the first vertex.
+  Diagnostics (psp_ge_draw.cpp `ip_apply`, `[TEXLOG]` lines, `pc` = presented frame, works at 30 fps): `PSPRECOMP_GE_TEXHIST=1`,
+  `PSPRECOMP_GE_TEXLOG=<hex tex>[,<max lines>]` (`0,<max>` = no texture, just the budget), `PSPRECOMP_GE_TEXLOG_NEW=<lists>`,
+  `PSPRECOMP_GE_TEXLOG_GO=<file>` (only once the file exists) with `_NEWGO=1` (textures first drawn after it), `_ALL=1` (every 3D draw) or
+  `_2D=1` (also 2D draws), `PSPRECOMP_GE_TEXLOG_VA=<lo>-<hi>`, `PSPRECOMP_GE_TEXLOG_NEAR=<file "x y z">`, `PSPRECOMP_GE_TEXLOG_MATS=1`. A test
+  script `shot <file>` at a game time makes a GO file. Every draw of a fight is ~3,500 lines a frame.
 - **Compensations for native high rates** (press latch, Jecht grid, EX Burst gating, gauges, UI step, steered moves, action start step,
   exact steps, FX60) all stand down: they test for a step below 2 or for 30 Hz logic. A new one must too (FX60 did not at first:
   it lengthened hitboxes, extra hits at 60 / 120 fps).
@@ -139,6 +144,8 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   Drawn-only frames draw with those values blended between the last two gameplay frames by phase (1, default: smooth, up to one 30 Hz
   frame behind) or extrapolated from them (2); 0 draws the last gameplay frame as is. 2D (through-mode) draws, moves over 3 m and camera
   cuts (the eye jumps over 3 m) are not blended. Effects whose vertices the CPU writes each update still move at 30 Hz.
+  A texture offset that changes by over 1/16 of the texture in one gameplay frame is blended only if the change repeats the two before (a
+  scroll); otherwise it is a flipbook step and is shown as it jumps (19 Dec, EX core ring, `PSPRECOMP_INTERP_UVSTEP_OLD=1` = blend steps up to 1/2).
 
 ## Notes for tools that read the fight (from Training, 9 Dec)
 
