@@ -39,6 +39,9 @@ void psp_debug_cam_toggle() {}
 void psp_debug_cam_toggle_freeze() {}
 void psp_debug_cam_pose(double, double, double, double, double) {}
 void psp_debug_cam_look(const double*, const double*, double) {}
+// texture commands TS / TR (psp_ge_texture.cpp, psp_tex_pack.cpp)
+void ge_texture_snapshot(int, const char*) {}
+void psp_texpack_files_changed(const std::string&, const std::vector<uint64_t>&) {}
 void ge_draw_set_stencil_mode(int) {}
 void ge_draw_dump_targets(const char*) {}
 void ge_draw_record_frames(int, const char*) {}
