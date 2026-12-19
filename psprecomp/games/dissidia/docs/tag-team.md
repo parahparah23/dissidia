@@ -7248,6 +7248,21 @@ In a Teams match the two slot fighters can be team mates (the user's: desktop + 
 - Retail's selector-0 answer (lock handler vtable +0x74 -> the owner's vtable +0x134) is not the foe word +0x300. `[LOCKCHG] ... agree 0` lines show where they differ.
 - Check: `mp_teams_lockcycle`. Which copy gets seat 1 varies (copy C or B), so the check retries until the model is 0,1,0,1. It tells the slot-fighter copies by `[TTLOCK] ... own lock-step ... (game object ...: fighter, local player N)`; the extra driver's copy says `spectator`.
 
+### FIXED: no overhead bars on a Teams / FFA member; "parked" fighters on a stage's low floor (19 Dec, #232)
+
+- **"deck does not have target indicator over their head" (user).** The bar over the lock target (and over every other foe) is our overhead HP bar (`overhead_update`,
+  style 1 by default in a free-for-all / Teams / 3 v 3 battle: the target's bar brighter, with its bravery). That default was set only in the host's lobby step
+  (`dissidia_tagteam_lobby`: `if (!g_me.host && !g_room_host) return;` comes first), so every member (the Deck and the RP6 in the user's match) had none.
+  `dissidia_tagteam_roster_adopt` now applies the same default from the host's rules (flags 4 / 8): `[OVERHEAD] host's rules (free-for-all): overhead HP bars on`.
+  `[OVERHEAD] t=.. style N: n bar(s) over the foes, k of them the lock target's` logs when the bars come and when a target's bar does. Opt-out
+  `PSPRECOMP_TAGTEAM_OHMEMBER_OLD=1`; `mp_teams_lockcycle` asserts the bars on both slot-fighter copies (FAILs on the member with the opt-out). Not the reticle words:
+  `+0x444` 0 and `+0x184` 7 are the same in a single-player battle where the ring shows.
+- **"Parked" was `y < -20`.** A park puts a fighter at x = z = 5000 and keeps its height; stages have floors below -20 (a Teams run spawned fighters at -22, 0 and +23
+  on the same stage, stage id 8). A fighter on the low floor was taken for parked: `aim_fix` and the CPUs' target choice (`ai_score_target`, `ai_target`) never picked
+  him and the logs labelled him PARKED (so `mp_teams_lockcycle` saw only one foe). `off_stage()` = the park spot only (|x| or |z| >= 1000), EX Burst's sinking is
+  `exb_apart`. Opt-out `PSPRECOMP_TAGTEAM_PARKY_OLD=1`. Left as it was: the EX Burst restore's own absolute `y < -20` in `sunk()` / its good-spot record (a fighter
+  standing on a low floor when a burst starts has no good spot recorded); look there if someone on a low floor is not put back after a burst.
+
 ### FIXED: Teams online split at frame 164-165, the CPU line-up differed on the host (19 Dec, #232)
 
 The user's second Teams match split from frame 165 (blamed at first on the desktop's old build). `tagteam_test.py --only mp_teams_rstick_hit` reproduces it on one host

@@ -2788,7 +2788,8 @@ def check_mp_teams_lockcycle(a, out):
     Asserts on the two slot-fighter copies: the presses move the lock answer between both foes, after each press the lock, the target word and the foe word agree
     (the local human's last [LOCKCHG] line within 1.5 s has "agree 1"), the lock block's override +252 is 0 after 10 s; NETSYNC 0 on every copy.
     PSPRECOMP_TAGTEAM_AIMSLOT_OLD=1 (the aim fix LOCK_SETs the slot fighters at 5.5 s: the override holds the lock) or PSPRECOMP_TAGTEAM_CYCBASE_OLD=1 (retail's button
-    step and the cycle's step on the same press cancel: lock and target end on different foes) fails it (--env)."""
+    step and the cycle's step on the same press cancel: lock and target end on different foes) fails it (--env). 19 Dec (user: "deck does not have target indicator over
+    their head"): both slot-fighter copies draw the overhead HP bars ([OVERHEAD], the target's among them); PSPRECOMP_TAGTEAM_OHMEMBER_OLD=1 (only the host turned them on) fails it."""
     v = Verdict()
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1'] + list(a.env_extra))
     times = list(range(12, 32, 2))
@@ -2827,6 +2828,8 @@ def check_mp_teams_lockcycle(a, out):
         v.check(len(picks) >= 2, 'copy %s: L presses move the lock between both foes (%s)' % (c, sorted(picks)))
         bad = [t for t in times if [x for x in ch if t <= x[0] <= t + 1.5] and [x for x in ch if t <= x[0] <= t + 1.5][-1][4] != '1']
         v.check(not bad, 'copy %s: lock, target and foe agree after every press (disagree after the presses at %s s)' % (c, bad))
+        oh = [int(m.group(1)) for l in lines for m in [re.search(r'\[OVERHEAD\] t=[\d.]+s style \d+: \d+ bar\(s\) over the foes, (\d+) of them', l)] if m]
+        v.check(bool(oh) and oh[-1] >= 1, "copy %s: the overhead bars over the foes, the lock target's among them (%s)" % (c, oh[-1] if oh else 'no [OVERHEAD] line'))
         late = [x for x in ch if x[0] >= 10.0]
         v.check(bool(late) and all(x[3] == '00000000' for x in late), 'copy %s: no lock override +252 after 10 s (%s)' % (c, sorted({x[3] for x in late})))
     v.check(fighters == 2, 'two slot-fighter copies (%d)' % fighters)

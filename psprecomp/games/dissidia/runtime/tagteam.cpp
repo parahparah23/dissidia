@@ -3897,6 +3897,9 @@ void overhead_update() {
             bars.push_back(o);
         }
     }
+    { static uint32_t logged[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}; int t = 0; for (const TagHudOverhead& b : bars) t += b.target ? 1 : 0;   // (once when the bars come, once when a target's bar does)
+      const int k = t ? 1 : 0; if (g_log && !bars.empty() && logged[k] != g_battle_gen) { logged[k] = g_battle_gen;
+        std::fprintf(stderr, "[OVERHEAD] t=%.2fs style %d: %d bar(s) over the foes, %d of them the lock target's\n", dissidia_battle_age() / 60.0f, g_overhead, static_cast<int>(bars.size()), t); } }
     tagteam_hud_overhead(bars, g_overhead, g_hide_ui);
 }
 // The top of a fighter (metres above its feet) for everything drawn above it (overhead bars, the eye, the chevron, floating damage numbers, the PPSSPP panels):
@@ -4437,6 +4440,13 @@ bool noslow_now() { if (g_shared_valid && comms_battle()) return (g_shared_flags
 bool exb_rule_fight() { if (g_shared_valid && comms_battle()) return (g_shared_flags & 2u) != 0; return exb_rule_fight_env(); }   // online: the host's rule
 // Keep-fighting rule, during a burst: x and y are on opposite sides of it (one fights in it, the other outside it). The fighters outside
 // then aim only at each other (aim_fix treats one in the burst as no target), so they do not chase the burst pair across the stage.
+// 19 Dec (#232, Teams on a stage with floors at -22 / 0 / +23, org98): "parked" was y < -20 or |x| >= 1000, but a park puts the fighter at x = z = 5000 (height kept) and
+// a stage's low floor is below -20: a fighter standing there was taken for parked, so aim_fix and the CPUs' target choice never picked him (and the logs said PARKED).
+// Off the stage = the park spot only; EX Burst's sinking is exb_apart. PSPRECOMP_TAGTEAM_PARKY_OLD=1: old (y < -20 counts as parked).
+bool off_stage(uint32_t a) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_PARKY_OLD") != nullptr;
+    return (old && rdf(a + 0x84u) < -20.0f) || std::fabs(rdf(a + 0x80u)) >= 1000.0f || std::fabs(rdf(a + 0x88u)) >= 1000.0f;
+}
 bool exb_apart(uint32_t x, uint32_t y) {
     if (!exb_rule_fight()) return false;
     const uint32_t c = rd(0x08A405E0u); if (!ok(c, 0x300) || !exb_on(c)) return false;
@@ -15043,7 +15053,7 @@ void aim_fix() {
     if (off || !g_bs || !g_nextra) return;
     uint32_t f[6]; const int n = all_fighters(f);
     auto valid = [&](uint32_t x, uint32_t self) { if (const uint32_t b = ao8_body_of(x)) return xfoes(b, self) && !exb_apart(b, self);   // an Assist Off call's assist actor (stands in for its parked partner)
-        return x && x != self && ok(x, 0x12D0) && g_ram[psp_off((x + 0x542u))] == 0 && foes(x, self) && standing(x) && rdf(x + 0x84u) > -20.0f && std::fabs(rdf(x + 0x80u)) < 1000.0f && !exb_apart(x, self); };
+        return x && x != self && ok(x, 0x12D0) && g_ram[psp_off((x + 0x542u))] == 0 && foes(x, self) && standing(x) && !off_stage(x) && !exb_apart(x, self); };
     static std::map<uint32_t, std::array<uint32_t, 4>> last;
     for (int i = 0; i < n; i++) {
         const uint32_t a = f[i];
@@ -15122,7 +15132,7 @@ bool ai_score_target() {
     const float age = dissidia_battle_age();   // (1/60 s units)
     uint32_t f[6]; const int n = all_fighters(f);
     auto fighter = [&](uint32_t x) { return ok(x, 0x12D0) && g_ram[psp_off((x + 0x542u))] == 0; };
-    auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && standing(x) && rdf(x + 0x84u) > -20.0f && std::fabs(rdf(x + 0x80u)) < 1000.0f; };
+    auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && standing(x) && !off_stage(x) && !exb_apart(x, self); };
     std::map<uint64_t, float>& hit_at = g_hs_ai_hit_at;   // (victim, attacker) -> battle age of the last hit
     std::map<uint32_t, float>& next_think = g_hs_ai_next_think; std::map<uint32_t, float>& cool_until = g_hs_ai_cool_until;
     static uint32_t gen = 0; if (gen != g_battle_gen) { gen = g_battle_gen; hit_at.clear(); next_think.clear(); cool_until.clear(); }
@@ -15177,7 +15187,7 @@ void ai_target() {
     if (age < 600.f || exb_running() || entrance_busy() || (g_chase_ctl_now && rd(g_chase_ctl_now) != 0) || g_cpair[0].a) return;
     uint32_t f[6]; const int n = all_fighters(f);
     auto fighter = [&](uint32_t x) { return ok(x, 0x12D0) && g_ram[psp_off((x + 0x542u))] == 0; };
-    auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && standing(x) && rdf(x + 0x84u) > -20.0f && std::fabs(rdf(x + 0x80u)) < 1000.0f; };
+    auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && standing(x) && !off_stage(x) && !exb_apart(x, self); };
     auto dist = [&](uint32_t a, uint32_t b) { const float dx = rdf(a + 0x80u) - rdf(b + 0x80u), dz = rdf(a + 0x88u) - rdf(b + 0x88u); return std::sqrt(dx * dx + dz * dz); };
     auto scr = [&](uint32_t a) { return static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu); };
     auto attacking = [&](uint32_t a) { const int s = scr(a); return s >= 10 && s < 600; };
@@ -15236,7 +15246,7 @@ void tgt_audit() {
         const uint32_t w[3] = {rd(a + 0x300u), rd(a + 0x2FCu), lt};
         for (int k = 0; k < 3; k++) {
             const uint32_t t = w[k]; if (!t || t == a || !ok(t, 0x12D0) || g_ram[psp_off((t + 0x542u))] != 0) continue;
-            const char* why = is_down(t) ? "down" : !alive(t) ? "dead" : g_kd_held.count(t) ? "held" : (rdf(t + 0x84u) < -20.0f || std::fabs(rdf(t + 0x80u)) >= 1000.0f) ? "parked" : nullptr;
+            const char* why = is_down(t) ? "down" : !alive(t) ? "dead" : g_kd_held.count(t) ? "held" : off_stage(t) ? "parked" : nullptr;
             const uint64_t key = (static_cast<uint64_t>(a) << 32) | (static_cast<uint32_t>(k) << 28) | (t & 0x0FFFFFFFu);
             if (!why) { auto it = run.find(key); if (it != run.end()) { if (it->second >= 2 && lines++ < 80) std::fprintf(stderr, "[TGTAUDIT] t=%.2fs %s %08X c%d word%d cleared after %d ticks\n", dissidia_battle_age() / 60.0f, role_of(a), a, actor_char(a), k, it->second); run.erase(it); } continue; }
             const int c = ++run[key];
@@ -15273,7 +15283,7 @@ const char* lock_word_bad(uint32_t t, uint32_t P, uint32_t mem) {
     if (!alive(t)) return "dead";
     if (!standing(t)) return "dying";   // (held KO: the kill cam of a fighter whose booking waits)
     if (!foes(t, P)) return "ally";
-    if (rdf(t + 0x84u) < -20.0f || std::fabs(rdf(t + 0x80u)) >= 1000.0f || std::fabs(rdf(t + 0x88u)) >= 1000.0f) return "parked";
+    if (off_stage(t)) return "parked";
     return nullptr;
 }
 bool lock_gov_on() { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_LOCKGOV_OLD") != nullptr; return !off; }
@@ -15394,7 +15404,7 @@ const char* lock_kind(uint32_t t, uint32_t P) {
     if (g_ram[psp_off((t + 0x542u))] == 1u) return "ASSIST";
     if (g_ram[psp_off((t + 0x542u))] != 0) return "non-fighter";
     if (is_down(t) || !alive(t)) return "DEAD";
-    if (rdf(t + 0x84u) < -20.0f || std::fabs(rdf(t + 0x80u)) >= 1000.0f || std::fabs(rdf(t + 0x88u)) >= 1000.0f) return "PARKED";
+    if (off_stage(t)) return "PARKED";
     if (!foes(t, P)) return "ALLY";
     return "foe";
 }
@@ -15465,7 +15475,7 @@ void lockev_install() {
     for (int i = 0; i < 3; i++) { g_lev_orig[i] = fn(kLevAddr[i]); if (g_lev_orig[i]) psp_dispatch_register(kLevAddr[i], hs[i]); }
 }
 // [EVT]: battle events, one line each, found by diffing the fighters once a frame (KO / down, marks, frozen, parked, slot changes, EX Burst, finish phase, the human's control state).
-const char* ml_park(uint32_t a) { return (rdf(a + 0x84u) < -20.0f || std::fabs(rdf(a + 0x80u)) >= 1000.0f || std::fabs(rdf(a + 0x88u)) >= 1000.0f) ? "parked" : ""; }
+const char* ml_park(uint32_t a) { return off_stage(a) ? "parked" : ""; }
 struct MlSig { uint32_t actor = 0; int ko = -1, down = -1, marks = -1, win = -1, frozen = -1, parked = -1, ex = -1, started = -1, dec = -1; int ch = -1; uint32_t side = 99; };
 void ml_events(float agt) {
     const float ag = agt, ts = agt / 60.0f;   // ag in ticks (compares), ts in seconds (printed)
@@ -18680,6 +18690,10 @@ bool dissidia_tagteam_roster_adopt(const uint8_t* d, int n) {   // a member: the
             if (p.host && (p.cpu_seed || p.cpu_job[0])) std::fprintf(stderr, "[CPUPLAN] roster from the host: host %02x%02x CPU jobs %02X %02X %02X %02X seed byte %02X kept\n", p.mac[4], p.mac[5], p.cpu_job[0], p.cpu_job[1], p.cpu_job[2], p.cpu_job[3], p.cpu_seed); }
     }
     g_snap = v; g_roster_ok = true; g_shared_flags = d[3]; g_shared_fill = static_cast<uint8_t>(d[2] >> 4); g_shared_valid = true;
+    // 19 Dec (#232, user: "deck does not have target indicator over their head"): a free-for-all / Teams / 3 v 3 battle turns the overhead HP bars on (the lock target's bar
+    // brighter, with its bravery), but only the host ran that default (its lobby rules, dissidia_tagteam_lobby step); a member got the rules from this roster and no bars.
+    // The same default here, from the host's rules. View only. PSPRECOMP_TAGTEAM_OHMEMBER_OLD=1: old (no default on a member).
+    if ((d[3] & (4 | 8)) && g_overhead == 0 && !std::getenv("PSPRECOMP_TAGTEAM_OHMEMBER_OLD")) { g_overhead = 1; std::fprintf(stderr, "[OVERHEAD] host's rules (%s): overhead HP bars on, as on the host\n", (d[3] & 4) ? "free-for-all" : "3 vs 3"); }
     g_shared_teams = (n >= 5 + kRosterRec * cnt + 7 && d[5 + kRosterRec * cnt + 5] == 'M') ? d[5 + kRosterRec * cnt + 6] : 0;
     if (g_shared_teams) std::fprintf(stderr, "[TEAMS] host's team layout: %s\n", teams_text(g_shared_teams, 4).c_str());
     g_shared_teamsw.clear();
