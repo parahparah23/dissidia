@@ -66,6 +66,7 @@ float dissidia_tagteam_intro_delay();   // tagteam.cpp: ticks the retail intro w
 uint32_t dissidia_player_actor();   // framerate.cpp: the human-controlled fighter
 
 float g_dissidia_last_eye[3] = {}, g_dissidia_last_tgt[3] = {}; uint32_t g_dissidia_last_cam = 0;   // the last SetEye (any camera object), for logs
+float g_dissidia_shown_eye[3] = {}, g_dissidia_shown_tgt[3] = {};   // the battle camera's eye / look-at after the view-only slot / follow choice (diagnostics: [XVIEW])
 constexpr float kBanterLead = 18.f;   // ticks
 float g_pre_fov = 0.f;   // the retail camera's fov before the partners' banters held the intro
 float last_bE[3], last_bF[3], last_bfov = 0.f, last_b_age = 0.f; bool have_b = false, grace_done = true;   // the last banter shot drawn
@@ -671,6 +672,7 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
     bool held_now = false;
     float game_az = 0.f;
     if (g_in_update && cam == g_mgr && g_eye_calls == 0) { if (!view_follow_frame(eye)) view_slot_frame(eye); }
+    if (first_eye) for (int i = 0; i < 3; i++) { g_dissidia_shown_eye[i] = rdf(eye + 4u * i); g_dissidia_shown_tgt[i] = rdf(eye + 0x10u + 4u * i); }
     if (g_in_update && cam == g_mgr && g_eye_calls == 0 && g_hold_on) {
         const float ge[3] = {rdf(eye), rdf(eye + 4), rdf(eye + 8)}, gt[3] = {rdf(eye + 0x10), rdf(eye + 0x14), rdf(eye + 0x18)};
         std::memcpy(g_game_e, ge, sizeof ge); std::memcpy(g_game_t, gt, sizeof gt); g_game_valid = true;

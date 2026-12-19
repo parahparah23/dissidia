@@ -192,7 +192,7 @@ void tagteam_fx_frame(const uint8_t* rdram, float age);
 void psp_mem_watch_set(uint32_t addr);   // runtime debug memory watch (psp_dispatch.cpp)   // hooks_io.cpp
 int psp_func_ring_recent(uint32_t* out, int n);   // the function ring (empty unless tracing is on)
 void ge_draw_last_eye(float eye[3], float fwd[3]);
-extern float g_dissidia_last_eye[3], g_dissidia_last_tgt[3]; extern uint32_t g_dissidia_last_cam;
+extern float g_dissidia_last_eye[3], g_dissidia_last_tgt[3]; extern uint32_t g_dissidia_last_cam; extern float g_dissidia_shown_eye[3], g_dissidia_shown_tgt[3];
 extern uint32_t g_dissidia_vic_actor;   // camera.cpp: the winner of a finished tag battle (the victory view is checked)
 extern bool g_dissidia_entr_tight, g_dissidia_entr_more; extern uint32_t g_dissidia_entr_actor; extern float g_dissidia_entr_scale, g_dissidia_entr_t0, g_dissidia_entr_pose_at, g_dissidia_entr_until;   // camera.cpp: the call-in close-up
 void psp_mem_watch_set(uint32_t addr);   // runtime/src/psp_dispatch.cpp
@@ -17614,6 +17614,27 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         if (g_bs && !want_actor) { g_ram = rdram; g_spec_view = ffa_spectate_target(); if (g_spec_view) { want_actor = g_spec_view; want = -1; } { { tagteam_hud_spectate(g_spec_view ? "Spectating " + char_label(actor_char(g_spec_view), true) + " - L: next" : std::string()); } } } else if (!g_bs) g_spec_view = 0;   // (ffa-spectate; online too: the slot camera of the out body is replaced by the chase view, view only)
         if (want_actor != shown_actor) { shown_actor = want_actor; dissidia_camera_set_view_follow(want_actor); std::fprintf(stderr, "[TTLOCK] view: %s%08X\n", want_actor ? "chase camera on the extra this machine drives, " : "chase camera off, ", want_actor); }
         if (want != shown) { shown = want; dissidia_camera_set_view_slot(want < 0 ? -1 : want); if (want > -3) std::fprintf(stderr, "[TTLOCK] view: camera slot %d (%s)\n", want, want < 0 ? "the game's own" : "the fighter this machine drives"); }
+        // [XVIEW] (18 Dec, #232 fighter role; PSPRECOMP_TAGTEAM_XVIEWLOG=1, read only): every 10 ticks, the fighter this machine drives, its camera controller,
+        // the camera shown and the shown eye's distance, so a 3rd player's view / walk / lock can be compared with a slot fighter's (tools/mp_menus.py --drive-test).
+        static const bool xlog = tt_getenv_("PSPRECOMP_TAGTEAM_XVIEWLOG") != nullptr;
+        if (xlog && g_bs && comms_battle() && dissidia_ttnet_running() && dissidia_ttnet_frame() % 10u == 0u) {
+            g_ram = rdram;
+            static uint32_t lastf = ~0u; const uint32_t fr = dissidia_ttnet_frame();
+            const uint32_t me = dissidia_tagteam_local_fighter();
+            if (fr != lastf && ok(me, 0x12D0)) { lastf = fr;
+                const uint32_t lb = rd(me + ACT_LOCKBLK), mgr = dissidia_camera_manager();
+                int cs = -1; for (int s = 0; s < 8 && mgr; s++) if (lb && rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(s)) == lb) cs = s;
+                const int xi = [&] { for (int i = 0; i < g_nextra; i++) if (g_extra[i].actor == me) return i; return -1; }();
+                const float* E = g_dissidia_shown_eye; const float* T = g_dissidia_shown_tgt;
+                const float d = std::sqrt((E[0] - rdf(me + 0x80u)) * (E[0] - rdf(me + 0x80u)) + (E[1] - rdf(me + 0x84u)) * (E[1] - rdf(me + 0x84u)) + (E[2] - rdf(me + 0x88u)) * (E[2] - rdf(me + 0x88u)));
+                std::fprintf(stderr, "[XVIEW] f%u drives %08X (%s %d) pos %.2f,%.2f,%.2f aim %08X | ctl %08X camslot %d mode %u eye %.2f,%.2f,%.2f at %.2f,%.2f,%.2f f8 %08X 120 %08X 300 %08X 304 %08X 125 %u 126 %u | shown slot %u follow %08X eye %.2f,%.2f,%.2f at %.2f,%.2f,%.2f dist %.2f | bs84 %u\n",
+                             fr, me, xi >= 0 ? "extra" : "slot", xi >= 0 ? xi : (srd(g_bs + 56u) == me ? 0 : 1), rdf(me + 0x80u), rdf(me + 0x84u), rdf(me + 0x88u), rd(me + 0x2FCu),
+                             lb, cs, ok(lb, 0x310) ? rd(lb + 0x108u) : 0u, ok(lb, 0x310) ? rdf(lb) : 0.f, ok(lb, 0x310) ? rdf(lb + 4u) : 0.f, ok(lb, 0x310) ? rdf(lb + 8u) : 0.f,
+                             ok(lb, 0x310) ? rdf(lb + 0x40u) : 0.f, ok(lb, 0x310) ? rdf(lb + 0x44u) : 0.f, ok(lb, 0x310) ? rdf(lb + 0x48u) : 0.f,
+                             ok(lb, 0x310) ? rd(lb + 0xF8u) : 0u, ok(lb, 0x310) ? rd(lb + 0x120u) : 0u, ok(lb, 0x310) ? rd(lb + 0x300u) : 0u, ok(lb, 0x310) ? rd(lb + 0x304u) : 0u,
+                             ok(lb, 0x310) ? g_ram[psp_off((lb + 0x125u))] : 0u, ok(lb, 0x310) ? g_ram[psp_off((lb + 0x126u))] : 0u,
+                             ok(mgr, 0x900) ? rd(mgr + 0x8B8u) : 0u, shown_actor, E[0], E[1], E[2], T[0], T[1], T[2], d, rd(g_bs + 84u) & 1u); }
+        }
     }
     {   // A rollback battle at 30 Hz logic above 30 fps: the camera step (this function's caller) also runs in the drawn-only frames, which a re-simulation never runs again,
         // so the tag machinery's writes there (lock governor, aim fixes, rebuilds, swaps) landed one drawn frame later than in the re-simulated passes (VERIFY across a KO,

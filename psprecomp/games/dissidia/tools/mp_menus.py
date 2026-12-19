@@ -33,6 +33,7 @@ def main(argv):
     ap.add_argument('--probe-ps', action='store_true', help='debug: at Party Select, FIRSTCALL phases (idle, then B right+cross) to find the join functions')
     ap.add_argument('--tagmenu', default='', help='Teams mode (15 Dec): the tag-in menu, "SECS:COPY:FACE;...": SECS after that copy\'s first battle started it holds SELECT with FACE (tri / circle / cross / square = bench place 1-4; tap = SELECT alone) for 0.4 s; a 4th field = hold ms (>= 1000: a shot mid-hold)')
     ap.add_argument('--on-stage', type=int, default=0, choices=[0, 3, 4], help='Teams mode: the Battle Lobby\'s ON STAGE (fighters at once; the other seats wait)')
+    ap.add_argument('--drive-test', default='', help='18 Dec (#232 fighter role): comma list of copies (A,C): 12 s after its battle started each holds Up 1.5 s (screenshot drive_<copy>_walk), then presses L twice 2 s apart (shots drive_<copy>_lock / _unlock); with PSPRECOMP_TAGTEAM_XVIEWLOG=1 the [XVIEW] lines show the walk and the camera')
     ap.add_argument('--fight', action='store_true', help='in battle every copy attacks (forward + Square) until its result is in')
     ap.add_argument('--round-secs', type=int, default=420, help='--rematch: how long a round may take to come back to the players screen')
     ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-16; past 10 the extra members join the room as overflow members, #232)')
@@ -741,6 +742,21 @@ def ffa_flow(a, cs, S, out):
                 if ms >= 1000: time.sleep(ms / 2000.0); m.shot(c, out, 'tagmenu_%s_%s' % (c.side, face))   # (a long hold: the strip, shot in the middle)
             for spec in a.tagmenu.split(';'):
                 threading.Thread(target=tagmenu, args=(spec,), daemon=True).start()
+        if getattr(a, 'drive_test', ''):   # --drive-test A,C (18 Dec): walk forward, then L (lock on) and L again, on the listed copies
+            def drive(c):
+                t_end = time.time() + 300
+                while time.time() < t_end and not started(c): time.sleep(0.2)
+                time.sleep(12)
+                try:
+                    print('[drive-test] %s: Up 1.5 s' % c.side, flush=True)
+                    c.cmd('B 10 1500'); time.sleep(0.8); m.shot(c, out, 'drive_%s_walk' % c.side); time.sleep(1.7)
+                    print('[drive-test] %s: L' % c.side, flush=True)
+                    c.cmd('B 100 120'); time.sleep(1.5); m.shot(c, out, 'drive_%s_lock' % c.side); time.sleep(0.5)
+                    print('[drive-test] %s: L again' % c.side, flush=True)
+                    c.cmd('B 100 120'); time.sleep(1.5); m.shot(c, out, 'drive_%s_unlock' % c.side)
+                except OSError: pass
+            for c in cs:
+                if c.side in a.drive_test.split(','): threading.Thread(target=drive, args=(c,), daemon=True).start()
         if getattr(a, 'fight', False):   # --fight (15 Dec): human fighters attack (forward + Square, now and then Triangle-less dash) until this copy's result is in: battles of humans only end
             n_res0 = {c.side: f.count(c, r'\[FFARES\] result of the battle') for c in cs}
             def fighter():
