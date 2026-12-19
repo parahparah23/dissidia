@@ -768,3 +768,21 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
   - Fixed 17 Dec (were "not done"): CPU jobs, the battle follows the players screen (`cpu_job_battle`: row k, slot q; main = low nibble, tag-in and picks 3.. = high nibble, a player's edit wins; the battle used the seat clamped to 0..3, the main job for a tag-in and a per-fighter counter in the records; `CPUJOB_OLD`). Rows 5-12 get their own jobs from the host's line-up seed (the beacon has jobs for four rows only; `cpu_row_job_from`, only when every copy knows the CPU edits bit; `CPUJOB12_OLD`). Empty CPU picks 3..: the line-up's back of the list ran out, the free list places (mains / tag-ins of rows that are not there) fill them; a Random add makes the host draw a free fighter, none left = refused with the reason (`CPURAND_OLD`). Checks `mp_cpu_jobs12`, `mp_cpu_pool` (test aid `TEST_CPUPOOL`), `mp_party_panel` (Random add).
   - Fixed 17 Dec (final review): in a group with an older build (no CPU-edits bit) the new copies used the new CPU-job rule and the battle split; the rule now needs every copy's bit, read once when the battle's plan is made (`g_cpuplan.all`; `PSPRECOMP_TAGTEAM_CPUJOBMIX_OLD=1`: old). Check `mp_cpu_jobs_mixed`.
   - Left as is (17 Dec ruling): a refused CPU edit shows its reason only to the person who asked (`ce_toast`). Nothing changed for the others, so they get no toast.
+- 18 Dec, fighter role step 1 (branch `fighter-role-232`, work dirs ~/dissidia/work_f232a/b, runs ~/dissidia/f232/x1-x6):
+  - Measured (`[XVIEW]`, `mp_menus.py --drive-test A,C`, `PSPRECOMP_TAGTEAM_TEST_STAGE_RULES=11,0` = Order's Sanctuary, few walls): the 3rd
+    player's extra walks by its own camera controller (walk vs controller cos 0.95-1.00), which is a working lock-on camera on every machine
+    (eye behind the extra, look-at on its target). The 17 Nov "looks at the origin" no longer holds. What the player SAW was the spectators'
+    chase camera (`view_follow_frame`: 6.5 m back, 2.6 m up, eased; walk vs view cos 0.76-0.92). Lock-on worked (L changed the extra's
+    target), but C's `[RETICLE]` lines and ring were the slot fighter's.
+  - Cause (ghidra_out): retail has ONE local player per machine, actor +0x5B0 bit 2 plus its camera controller's +0x125. The battle setup
+    sets both once with FUN_08B2EF44 on bs+0x54's slot fighter (08880000.c ~7535). Actor vtable +0x144 is FUN_08B2EF74 = bit 2 (read from
+    the overlay bytes; Ghidra has no body). The camera manager FUN_08B3CA24 shows the controller with +0x125 (FUN_08B3B308, its only
+    reader besides FUN_08B3CC50). The reticle FUN_08B41BDC and the camera scripts (intro / finish, 08b10000.c ~1306) ask +0x144.
+    netplay.cpp already keeps bit 2 and the controllers' +0x124 word out of the hashes (viewer-side). On the 3rd machine bs+0x54 is the
+    spectator's clamped 0, so retail made slot 0's fighter its local player. After a handover a fighter machine had the same problem.
+  - Fix (`PSPRECOMP_TAGTEAM_LOCALPL_OLD=1`: old): `local_player_mark` moves both marks to the fighter this machine drives
+    (`dissidia_tagteam_local_fighter`), off every other fighter; the view-only slot and chase cameras for a driven fighter go (spectating keeps
+    the chase camera). Check `mp_extra_driver`.
+  - Found on the way: camera.cpp `view_slot_frame` read the manager's per-slot records 0x30 apart; FUN_08B3CA24 steps them 0xB0 apart, so the
+    old handover view (`dissidia_camera_set_view_slot`, now only under LOCALPL_OLD and `PSPRECOMP_TTLOCK_VIEW_SLOTCAM`) showed the wrong
+    memory for every slot past 0. Fixed to 0xB0.
