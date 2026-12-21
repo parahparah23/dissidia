@@ -542,7 +542,7 @@ Both players should run the same build: a different one can desync (plans, line-
 
 ## The party server
 
-`tools/adhoc_relay/` ([README](../../../../tools/adhoc_relay/README.md)) is a small C++ UDP relay. A client registers into a
+`tools/adhoc_relay/` ([README](../../../tools/adhoc_relay/README.md)) is a small C++ UDP relay. A client registers into a
 room with a cookie handshake (so a forged source address cannot make the server flood someone), then the server
 copies its beacons to the rest of the room and its PDP / matching / PTP packets to the player whose MAC is the
 destination (everyone else for the broadcast MAC). Packets are forwarded untouched; the client sends one copy and

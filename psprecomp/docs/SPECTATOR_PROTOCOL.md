@@ -3,7 +3,6 @@
 Status: v1, written before the game-side client; the client (`games/dissidia/runtime/spectate.cpp`) and the local sink
 (`games/dissidia/tools/spectate_sink.py`) implement exactly this. Two other pieces are built from this file: the **server**
 (ingest, merge/dedupe, history, replay storage, WebSocket fan-out) and the **web app** (live view, history, replays, 3D/2D viewer, effects).
-Background and the viewer design: [WEB_FEASIBILITY.md](WEB_FEASIBILITY.md) section B.
 
 Read-only guarantee: the game side only copies words out of guest RAM on the game thread (same reads the NETSYNC desync check does),
 into a lock-free ring; a low-priority thread sends. Nothing is written to the game or to any lock-step packet.

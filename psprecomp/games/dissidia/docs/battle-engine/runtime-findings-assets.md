@@ -489,13 +489,13 @@ Per-op write-ups with addresses: docs/archive/event-ops/A.md .. N.md. Confidence
 - A timeline may have no ranged events: `charmod_objx` handles that since round 2, and all 2,748 retail timelines decode and re-encode byte-exact.
 - The game finds a timeline by motion id, first match.
 
-### 6. Settled in round 2 ([N.md](archive/event-ops/N.md))
+### 6. Settled in round 2 ([N.md](../archive/event-ops/N.md))
 - **`can_act_now` args:** any of arg0/2/3 blocks jump, dash and steering (attack, block, dodge still work); arg2 = next move must differ, arg3 = must be the same move, arg1 = no hit-confirm cancel. 22 retail uses are non-zero.
 - **`motion_camera` presets:** 0x38-byte records from the runtime-loaded `camr` section (spring constants, blend rates, look distance, flags: smooth follow, look at foe / self, keep up vector, freeze foe …). The preset values themselves are in `camr`, not yet dumped.
 - **`face_texture` groups:** numbered per model (TexAnm block names); 0/1 = eyes, 2 = mouth for the fighters; Shantotto's group 3 needs her model.
 - **Push-apart masks:** at 0x089C8130/38/40 (not 0x089D8130). They are the battle-start "anchored" bit and world-map piece bits; in battle, `cant_be_pushed` is the only push setting a move has.
 
-### 6. Settled 31 Oct 2026 ([open-questions/](archive/open-questions/))
+### 6. Settled 31 Oct 2026 ([open-questions/](../archive/open-questions/))
 - **Abilities:** 0x136 / 0x41 / 0x40 are 'fnct' effect ids, not ablt ids: Evasion Boost, Precision Evasion, Precision Block.
 - **`timed_buff` 0x0B36:** args 1–6 add to physical / magic attack, defence and crit; 0 ticks, 7–10 glow colour and period.
 - **0x0051 = armor:** Brave hits don't interrupt the action (`FUN_0883A150` at 0x0883A380); HP hits still do. (Round-2 "no reader" was wrong.)
@@ -605,7 +605,7 @@ Per-op write-ups with addresses: docs/archive/event-ops/A.md .. N.md. Confidence
   Actor +0x3C4 holds an uninitialised FPU word [L: multiplayer.md].
 * Settings menu: pause / options item list built by `FUN_08B1EBE8`, EBOOT `FUN_088D72E8` adds an item, `FUN_088D743C` opens, up to 7 items; confirm handled in the selection core update `FUN_088D80AC`; text accessor `FUN_0887AD78`.
 
-## 11. Disc, package and file formats (from formats.md, recomp-status.md, savedata.md) [L]
+## 11. Disc, package and file formats (from formats.md, savedata.md) [L]
 * Disc IDs: `ULUS10566` (US), `ULES01505` (EU), `ULJM05814` (JP UMD), `NPJH50377` (JP PSN). Save folders `<id>GameData00..19`, `FCard00`, `Quest00`, `Replay00`; files `DISSIDIA.BIN`, `FCARD.BIN`; same key / format in every region.
 * Files: `PSP_GAME/SYSDIR/EBOOT.BIN` (encrypted), `USRDIR/DATA/OVL_{BATTLE,MENU,EXTRA}_APP.ELF` (plain MIPS ELF, load vaddr 0x089DD4C0, file offset 0x54), `PACKAGE.BIN` (all game data), `PACKAGE_INFO.BIN` (index).
   EBOOT = static ELF at 0x08804000, module `FFSTJP`, gp 0x08B6B260, 16.8 MB BSS, `module_start` (NID 0xD632ACDB) at 0x08804040. Overlay blobs load at 0x089DD4C0 (window to 0x08B63170); header `{id, flags, ptr, ptr}` (id battle 1,

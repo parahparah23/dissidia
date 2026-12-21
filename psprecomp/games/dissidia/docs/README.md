@@ -17,7 +17,18 @@ Everything about the game itself, the native build and the modding tools, in one
 - [savedata.md](savedata.md): saves between regions: `savemgr` list / import / export; `savetool` to repair a damaged character record.
 - [cloud-sync.md](cloud-sync.md): saves between devices through a folder, WebDAV or Google Drive.
 - [discord.md](discord.md): Discord Rich Presence (mode, fighters, stage, the other players on your Discord profile).
-- [testing.md](testing.md): the battle test harness, frame-rate parity tests, testing on a phone or a Deck.
+- [controllers.md](controllers.md): controllers, keyboard and mouse.
+- [training.md](training.md): Training mode options.
+- [startup.md](startup.md): where the start-up time goes, splash, cloud prompts.
+- [settings-costs.md](settings-costs.md): what each graphics setting costs.
+- [xdelta-mods.md](xdelta-mods.md): ISO patch (xdelta) mods.
+- [testing.md](testing.md): which harness to use, the battle test harness, frame-rate parity tests, testing on a phone or a Deck.
+
+## Tag team, online and spectator
+- [tag-team.md](tag-team.md): tag team / free-for-all: open items and design.
+- [own-session.md](own-session.md): online tag modes on our own session (#232), with its work log. [ffa-roster-picks.md](ffa-roster-picks.md): the pick rows before it (#231).
+- [rollback-qa.md](rollback-qa.md): the rollback test suite and known failures. [l30-frame-spread.md](l30-frame-spread.md): why the slow-tick frame spread is off.
+- [spectator.md](spectator.md): the game-side publisher; protocol: [SPECTATOR_PROTOCOL](../../../docs/SPECTATOR_PROTOCOL.md).
 
 ## Making characters
 Short guides next to the tools, and the full reference here:
@@ -26,6 +37,8 @@ Short guides next to the tools, and the full reference here:
 - [../blender/README.md](../../../../blender/README.md): the Blender add-on. Reference: [blender-addon.md](blender-addon.md) (Moves & events, Character mods panel, control rig, base body).
 
 ## Reference
+- [battle-engine/](battle-engine/README.md): the retail battle engine, read from the code (scene, actor, damage, camera, AI, menus).
+- [recompiler-delay-slot-entries.md](recompiler-delay-slot-entries.md): function entries in a delay slot (open recompiler case).
 - [roster.md](roster.md): roster tables, extra charIds, the Quick Battle grid, main.bin records, `new_character.py`, model size budget, ability names.
 - [moves-and-events.md](moves-and-events.md): how a move is defined, and what every timeline event op does.
 - [formats.md](formats.md): disc layout, PACKAGE.BIN / PACKAGE_INFO.BIN, per-character files, effects (FEP), weapons.
@@ -34,14 +47,13 @@ Short guides next to the tools, and the full reference here:
 - [audio.md](audio.md): extra BGM tracks, voice banks.
 - [related-projects.md](related-projects.md): other Dissidia 012 projects (VCKing101's port, DissidiaDecompProject, RecompLauncher), credited, and what is worth taking from them.
 - [research/vcking101/](research/vcking101/README.md): VCKing101's six research notes (pad module, battle camera, movesets and their format, character assets, roster and save), MIT, with how their addresses map to ours.
-- [recomp-status.md](recomp-status.md): how the native build came together (October 2026), and soak-test findings. Historical.
 - [character-lighting.md](character-lighting.md): live key and rim lighting on character bodies in the native build (`body.lighting`).
 - [spring-bones.md](spring-bones.md): how the game swings capes, hair, skirts and weapon chains, and giving a mod character a physics cape.
 - Custom effect shaders are an engine feature: [psprecomp/FX_SHADERS.md](../../../FX_SHADERS.md).
 - Engine docs: [ARCHITECTURE](../../../ARCHITECTURE.md), [DEBUGGING](../../../DEBUGGING.md), [ENV_FLAGS](../../../docs/ENV_FLAGS.md), [GRAPHICS](../../../docs/GRAPHICS.md), [VULKAN_PORT](../../../docs/VULKAN_PORT.md), [TROUBLESHOOTING](../../../docs/TROUBLESHOOTING.md).
 
 ## Archive
-Dated investigations kept for the record:
+Dated research notes. The runtime and Move Studio code cite them as the spec, so keep them:
 - [archive/event-ops/](archive/event-ops/README.md): the per-op research behind moves-and-events.md (14 notes, 23 Oct).
 - [archive/fx-components/](archive/fx-components/README.md): the research behind effects.md (7 notes, 24 Oct; G.md: 8888 glows, channel 111, the line / point emitters).
 - [archive/hit-reaction/](archive/hit-reaction/README.md): how a hit moves the defender (reactions, knock-back, gravity, hit-stun, juggles; 24 Oct). Move Studio's dummy follows it.
@@ -51,7 +63,4 @@ Dated investigations kept for the record:
 - [archive/guard-dodge-walls/](archive/guard-dodge-walls/README.md): guard, the clash table and its outcomes, dodges, wall rushes (24 Oct). Move Studio's dummy follows it.
 - [archive/ablt-fields/](archive/ablt-fields/README.md): the ability records' CP, AP, equip bonus and other fields (24 Oct).
 - [archive/shared-sounds/](archive/shared-sounds/README.md): every sound bank on the disc, cue numbers, and which banks battle loads (24 Oct).
-- [archive/noctis-gmo-analysis-2026-10-16.md](archive/noctis-gmo-analysis-2026-10-16.md): Noctis GMO vs Bartz GMO.
-- [images/](images/): screenshots (first 3D battle, Noctis before/after, warp dash in game).
-
-![Noctis warp dash in game](images/noctis-warp-dash-ingame.png)
+- [archive/open-questions/](archive/open-questions/): later answers on events, attack records, effects, projectiles, the dummy and the CPU.

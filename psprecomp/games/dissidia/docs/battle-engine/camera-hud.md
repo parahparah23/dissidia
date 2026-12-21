@@ -2,7 +2,7 @@
 
 Static reading of the Ghidra export + the names the runtime hooks carry (`runtime/camera.cpp`, `tagteam.cpp`, `tagteam_hud.cpp`).
 Tags: **[C]** confirmed from code read, **[G]** guess. Addresses are the battle overlay (`0x089DD4C0+`) unless EBOOT is said.
-Proposed names: [symbols-camhud.tsv](symbols-camhud.tsv). Earlier third-party notes on the pad side of the camera (MIT, kept as written):
+Earlier third-party notes on the pad side of the camera (MIT, kept as written):
 [../research/vcking101/battle-camera.md](../research/vcking101/battle-camera.md); `camr` tables: [../archive/event-ops/N.md](../archive/event-ops/N.md) Q2.
 
 **Correction to actor.md [C]:** `actor+0x5AC` is a **pointer** to the fighter's **camera controller** (0x310 B object, ctor `FUN_08B3C4C8`), not a

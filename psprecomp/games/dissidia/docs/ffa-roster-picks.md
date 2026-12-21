@@ -19,7 +19,7 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
 
 ## Facts found (14 Dec)
 
-- Retail needs both parties non-empty at Enter Battle (FUN_08A7046C; forced, the match ends at once "Round 0, 0 - 0"). docs/tag-team.md ~5005.
+- Retail needs both parties non-empty at Enter Battle (FUN_08A7046C; forced, the match ends at once "Round 0, 0 - 0").
 - The party data table (0x09B18E50, `[0x089D7F38]`) and everything after it (party records, matchup block, round list) are built from the table blocks each
   machine sends for ITS OWN rows (owner byte == its id): FUN_08AB78E8 -> FUN_088F6D80 per row, FUN_088F6FFC / FUN_088F715C to the host, which sends the
   56284-byte table to all (docs/tag-team.md ~4329, ~5057). So every fielded fighter needs a real row in the row table, owned by a human.
