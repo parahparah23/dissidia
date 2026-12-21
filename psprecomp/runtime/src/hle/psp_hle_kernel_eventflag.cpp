@@ -54,31 +54,15 @@ static void hle_sceKernelCreateEventFlag(
     //   classified_divergence=DIV-A; first_divergent_call=sceKernelRegisterSubIntrHandler
     //   ## Recommended Fix for Plan 03 section.
     //
-    // The DIAGNOSTIC (Revision 2) traces the divergence to FUN_0895DBE8 /
-    // FUN_0895CD18 in the recompiled GE init chain (PPSSPP fires
-    // sceKernelRegisterSubIntrHandler + sceKernelEnableSubIntr twice at
-    // position 33-36 of the canonical trace; our runtime fires them zero
-    // times). Plan 03 [GE_INIT_PATH] instrumentation in
-    // runtime/src/main.cpp PROVED the original hypothesis incomplete —
-    // NEITHER FUN_0895DBE8 nor FUN_0895CD18 executes in our runtime, so
-    // the vtable-return-zero hypothesis at L_0895DC4C cannot be the active
-    // mechanism. The actual mechanism is upstream: the call site that
-    // would invoke FUN_0895D9EC (the only caller of FUN_0895DBE8) is
-    // unreachable in our boot path. Our runtime takes the sceGu HLE stub
-    // path (sceGeSetCallback / sceGeListEnQueue / sceKernelSetEventFlag
-    // on SceGuSignal) and bypasses the PRX-style PRX-loaded GE init chain
-    // that PPSSPP exercises. See 11.5-VERIFICATION.md "Next Steps" for
-    // the Phase 11.6 architectural follow-on.
+    // The DIAGNOSTIC (Revision 2) traces the divergence to FUN_0895DBE8 / FUN_0895CD18 in the recompiled GE init chain
+    // (PPSSPP fires sceKernelRegisterSubIntrHandler + sceKernelEnableSubIntr twice at position 33-36 of the canonical
+    // trace; our runtime fires them zero times). The actual mechanism is upstream: the call site that would invoke
+    // FUN_0895D9EC (the only caller of FUN_0895DBE8) is unreachable in our boot path.
     //
-    // Narrowest mitigation applicable to Plan 03's scope: at the SceGuSignal
-    // event-flag-creation anchor — the canonical GE init point shared by
-    // both runtimes — directly dispatch the four HLE calls PPSSPP emits at
-    // position 33-36. This brings the post-fix trace into alignment at the
-    // divergence boundary, exercises the registered HLE stubs, and makes
-    // the divergence at position 33 disappear from the canonical-form
-    // diff. The behavioral consequence (subintr handlers never being
-    // dispatched on actual GE FINISH/LIST interrupts) is documented in
-    // VERIFICATION.md as the Phase 11.6 architectural item.
+    // Narrowest mitigation applicable to Plan 03's scope: at the SceGuSignal event-flag-creation anchor — the canonical
+    // GE init point shared by both runtimes — directly dispatch the four HLE calls PPSSPP emits at position 33-36. The
+    // behavioral consequence (subintr handlers never being dispatched on actual GE FINISH/LIST interrupts) is
+    // documented in VERIFICATION.md as the Phase 11.6 architectural item.
     //
     // Trigger condition: only when the event flag name matches "SceGuSignal"
     // exactly — the canonical SDK string that identifies the GE
@@ -86,13 +70,7 @@ static void hle_sceKernelCreateEventFlag(
     // etc.) do not gate GE subintr registration.
     g_eventflags[uid] = std::move(ef);
 
-    // Plan 03 anchored synthetic RegisterSubIntr/EnableSubIntr at this
-    // SceGuSignal event-flag-creation site. Post-investigation (Phase 11.5
-    // continuation): the real PPSSPP semantic is that sceGeSetCallback ITSELF
-    // emits those four calls internally (PPSSPP Core/HLE/sceGe.cpp:497-505).
-    // The fix has been relocated to hle_sceGeSetCallback (runtime/src/hle/
-    // psp_hle_ge.cpp), which mirrors PPSSPP's behavior exactly. The
-    // SceGuSignal anchor here is no longer needed and would double-call.
+    // Plan 03 anchored synthetic RegisterSubIntr/EnableSubIntr at this SceGuSignal event-flag-creation site.
 
     ctx->r[2] = uid;
 }
@@ -305,10 +283,8 @@ static void hle_sceKernelCancelEventFlag(
         return;
     }
 
-    // Cancel: set pattern to the given bits and wake all waiters
-    // so they can re-check and return SCE_KERNEL_ERROR_WAIT_CANCELLED.
-    // For simplicity we just set the bits and notify — waiting threads
-    // will unblock and our WaitEventFlag will see the new pattern.
+    // Cancel: set pattern to the given bits and wake all waiters so they can re-check and return
+    // SCE_KERNEL_ERROR_WAIT_CANCELLED.
     auto& ef = it->second;
     std::unique_lock<std::mutex> lock(ef->mtx);
     ef->pattern = bits;

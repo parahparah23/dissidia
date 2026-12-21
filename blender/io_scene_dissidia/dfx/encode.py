@@ -177,9 +177,7 @@ def encode_part_arrays(name, co, tris, tmat, lv, uv, col, vw, part_chunk, owner_
                 raise EncodeError(f'{name}: geometry/UVs outside encodable range')
             P = np.clip(P, -1.0, 32767 / 32768); T = np.clip(T, 0.0, 65535 / 32768)
             ai = len(arrays)
-            # The game's model builder only copes with 1, 4 or 8 weights per vertex (what retail and every earlier build had): a
-            # batch with 3 bones (the hair cards' back copies) made the whole fighter fail to build on the RP6, 25 Nov. Pad the
-            # weights to the next of those with zeros (the subset keeps its real size).
+            # Pad the weights to the next of those with zeros (the subset keeps its real size).
             nw = len(subset) if len(subset) == 1 else (4 if len(subset) <= 4 else 8)
             W = np.array(W)
             if nw > W.shape[1]:

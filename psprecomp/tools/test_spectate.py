@@ -232,7 +232,7 @@ class T(unittest.TestCase):
             m, (live, texts), (_r, pubs_) = self.run_match(100 + mode, mode, 3)
             hdr = m["header"]
             from spectate_server import humans_opposed
-            if not humans_opposed(hdr):   # 15 Dec: a fight against CPUs (mode 6 = co-op vs CPU) is neither listed nor stored
+            if not humans_opposed(hdr):   # a fight against CPUs (mode 6 = co-op vs CPU) is neither listed nor stored
                 s.wait_line("not stored: fewer than two players")
                 c, d = s.j("/api/matches?mode=%d" % mode); self.assertEqual(d["total"], 0, "mode %d (vs CPU) stored" % mode)
                 continue

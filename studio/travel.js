@@ -1,14 +1,7 @@
-/* Move Studio: an animation's travel (2026-10-30: "there's no way to edit the data in the air motion to make him
-   launch higher"). How far a move carries the fighter is root motion: the animated trans_include bone, its per-tick change
-   moves him (docs/archive/attacker-movement). Air motion only lets him leave the floor (no ground snapping); the height
-   itself is this travel. The Travel section (the animation's inspector, and an Air motion / Ground follow / Landing
-   allowed event's) scales it over a range of frames: height and forward separately, the part after the range carried
-   along, so the rest of the animation follows on from where the range now ends. A uniform height scale keeps the frames
-   where he crosses the floor, so a dive still lands where it did.
-   Written per frame (linear keys, full floats) into every model of this moveset that has the animation. Ghost skeletons
-   kept still in the world by cancelling his travel (g_root, the warp ghost) get the same change taken off, so they stay
-   where they were left. Hits that place the foe relative to him (stagger Up / Forward) don't change with it.
-   Loaded after copy.js (cpTree, cpAnimModel, cpTreeBytes, cpRigChanged). */
+/* Move Studio: an animation's travel. How far a move carries the fighter is root motion: the animated trans_include
+   bone, its per-tick change moves him (docs/archive/attacker-movement). Air motion only lets him leave the floor (no
+   ground snapping); the height itself is this travel. Hits that place the foe relative to him (stagger Up / Forward)
+   don't change with it. */
 const TRV = { bone: 'trans_include', ghost: 'g_root', ops: new Set([0x000A, 0x0015, 0x002D]) };
 
 function trvSample(gmo, mi, name) {               // a bone's translation keyed in motion mi, at every whole frame
@@ -91,8 +84,8 @@ function trvSectionHTML(mi, fromEvent) {
   if (!S.gmo || !S.rig) return '';
   const i = trvInfo(S.gmo, mi); if (!i) return fromEvent ? `<div class="sec"><h3>Travel</h3><p class="note">${esc(motionName(mi))} has no movement baked in: he stays where he is unless a dash, lunge or homing event moves him.</p></div>` : '';
   const ro = S.rig.retail || S.readOnly ? ' disabled' : '';
-  // the inputs start empty with the animation's own values as placeholders (2026-10-31: "make them the input
-  // placeholder"); Apply and Reset show once something is typed
+  // the inputs start empty with the animation's own values as placeholders; Apply and Reset show once something is
+  // typed
   const tipH = 'His highest point in the range, above where he is at its first frame. The whole climb and fall are scaled, so a drop back to the floor still lands on the same frame. Hits that hold the foe at a height from him (stagger Up) don\'t change with it.';
   const tipF = 'How far forward he goes over the range (sideways travel scales with it). Written into the animation (every model of the moveset that has it); the warp ghost stays where he left it.';
   return `<div class="sec" id="trvSec"><h3>Travel${fTip(`${fromEvent ? 'This event only says whether he snaps to the floor. ' : ''}Movement baked into the animation. Edit to tweak the distance and height the motion covers.`)}</h3>
@@ -133,8 +126,8 @@ function trvWire(mi) {
   go.onclick = () => { const { from, to, f } = read(); if (f) trvApply(mi, from, to, f.kh, f.kf); };
 }
 
-/* the section never takes the inspector down with it (2026-10-30: "selecting air motion doesnt show anything"):
-   an error shows in the section, with its message, and in the console */
+/* the section never takes the inspector down with it: an error shows in the section, with its message, and in the
+   console */
 function trvSafeHTML(mi, fromEvent) {
   try { return trvSectionHTML(mi, fromEvent); }
   catch (e) { console.error('studio: Travel', e); return `<div class="sec"><h3>Travel</h3><p class="warnline">Could not read this animation's travel: ${esc(e && e.message || String(e))}</p></div>`; }

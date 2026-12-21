@@ -1,5 +1,4 @@
-// Floors: REPLAY=<real replay> (stage with a blockout). The replay is played fast in the 3D view; for every standing fighter on a known level the gap between its feet and the drawn
-// slab top is measured once the level has learned the real floor height. Asserts the median gap is small (feet stand ON the slab) and screenshots the view.
+// Floors: REPLAY=<real replay> (stage with a blockout).
 import { start, page, shot } from './lib2.mjs';
 const REPLAY = process.env.REPLAY; if (!REPLAY) { console.log('skip: set REPLAY'); process.exit(0); }
 const env = await start(); let fails = 0;

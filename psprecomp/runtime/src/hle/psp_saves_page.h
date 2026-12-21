@@ -1,5 +1,5 @@
-// Settings > Saves: the save manager, drawn by the settings screen (SettingsView) like every other category, so it works with
-// the pad, the keyboard, the mouse and touch. Also opened straight from the game's save list (Triangle).
+// Settings > Saves: the save manager, drawn by the settings screen (SettingsView) like every other category, so it
+// works with the pad, the keyboard, the mouse and touch.
 //
 //   Needs your choice   saves changed on two devices (cloud sync): one screen per save shows both sides (when, which device, the
 //                       save's own description) and offers keep this device's / use the cloud's / later, or "keep the newer of each"
@@ -96,7 +96,7 @@ public:
     // Every frame: polls the file dialog and the cloud status. True when the rows changed (redraw).
     bool tick(int64_t now_ms);
     bool native_dialog_open() const;                   // the system's file dialog is up (the settings menu steps the window aside)
-    bool take_cloud_settings_request();                // the user asked for Settings > Cloud (once)
+    bool take_cloud_settings_request();
     unsigned saves_changed() const;                    // bumped whenever this game's saves were changed here
 
     // Tests: waits (up to timeout_ms) for the background search of PPSSPP / memory sticks that reset() starts.
@@ -111,6 +111,6 @@ private:
 
 // Labels shared with the save list: "Game data", "Friend card 03", ... and "US" / "EU" / "JP".
 std::string slot_label(const std::string& suffix);
-std::string when_text(time_t t);        // "19 Nov 2026 21:04"
+std::string when_text(time_t t);
 
 }  // namespace psp_saves

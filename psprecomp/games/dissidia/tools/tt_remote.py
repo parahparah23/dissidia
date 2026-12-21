@@ -51,7 +51,8 @@ class Remote:
         if not m:
             return False, 'probe gave no answer: ' + r.stdout[:100]
         self.cores = int(m[1])
-        # user 27 Nov: the desktop may be used while the user plays there (the test games are muted, take no pads and run at low priority); TT_REMOTE_EXCLUSIVE=1: old rule.
+        # user the desktop may be used while the user plays there (the test games are muted, take no pads and run at low
+        # priority); TT_REMOTE_EXCLUSIVE=1: old rule.
         if m[3].strip() and os.environ.get('TT_REMOTE_EXCLUSIVE'):
             return False, 'the user\'s game or another runtime is running there (%s)' % m[3].strip()
         if float(m[2]) > self.cores * max_load_frac:
@@ -73,7 +74,7 @@ class Remote:
     def prepare(self, work, tools_dir, save_b):
         """Sync the tools / runtime / saves. work = the local built work folder (its build/psprecomp_runtime is the binary, its ms0 copy A's save)."""
         tools_dir = os.path.abspath(tools_dir)
-        root = os.path.abspath(os.path.join(tools_dir, '..', '..', '..'))   # .../psprecomp
+        root = os.path.abspath(os.path.join(tools_dir, '..', '..', '..'))   # /psprecomp
         rt = os.path.realpath(os.path.join(work, 'build', 'psprecomp_runtime'))
         with open(rt, 'rb') as f:   # a mkx.sh work folder: build/psprecomp_runtime is a wrapper script `exec -a NAME .../NAME`, the binary is next to it
             if f.read(2) == b'#!':

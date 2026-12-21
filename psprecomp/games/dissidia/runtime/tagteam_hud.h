@@ -26,17 +26,17 @@ struct TagHudFighter {
     bool stone_used = false;    // its use is spent (the orb is greyed)
     bool has_assist = true;     // the fighter has an assist (actor +0x1108); without one retail never fills the gauge: drawn dim
     float tag_cd = -1.f;        // Teams mode: his team's tag-in cooldown left, 1..0 of the whole (< 0: none running); a ring beside the panel
-    int tag_cd_s = 0;           // ... in whole seconds
+    int tag_cd_s = 0;           // in whole seconds
 };
-// 16 Dec (#232): the tag-in menu's strip (Teams mode), drawn while this machine's player holds SELECT: the bench in pick order (Triangle, Circle,
-// Cross, Square), the chosen place lit, and a reason line when a tag is not allowed now. View only.
+// the tag-in menu's strip (Teams mode), drawn while this machine's player holds SELECT: the bench in pick order
+// (Triangle, Circle, Cross, Square), the chosen place lit, and a reason line when a tag is not allowed now. View only.
 struct TagHudMenu {
     bool on = false;
     int sel = -1;                     // the chosen bench place (0..3), -1 = none yet
     std::vector<std::string> names;   // bench entries: name
     std::vector<std::string> codes;   // per entry: the character's file code (its face icon)
     std::vector<std::string> players; // per entry: whose he is ("YOU", the player's nickname, "CPU")
-    std::vector<std::string> notes;   // per entry: extra word (unused by the 16 Dec strip)
+    std::vector<std::string> notes;   // per entry: extra word
     std::vector<int> hp, hp_max, brv; // per entry: bench HP / max HP / BRV (hp < 0: never played, comes in fresh)
     std::vector<std::string> blocked; // per entry: why this one cannot come in now ("" = he can)
     std::string block;                // why no tag at all is allowed now ("" = allowed)
@@ -61,13 +61,12 @@ struct TagHudOverhead {
     std::string name;       // short label (mini panel styles)
     std::string code;       // file code of the character: its face strip (style 3)
 };
-// The bars for the next frames (once per HUD tick); an empty list removes them. style: 1 = a thin HP bar (the target's with its Bravery),
-// 2 = a mini status panel (name, Bravery, HP bar and number), 3 = the PPSSPP plugin's HUD (v0.52-v0.61): half-size panels with the face over the
-// enemies, the ally and the other enemy on the assist-gauge row at the bottom; 0 = off. With 1, 2 or 3 the side panels are not drawn.
+// The bars for the next frames (once per HUD tick); an empty list removes them. style: 1 = a thin HP bar (the target's
+// with its Bravery), 2 = a mini status panel (name, Bravery, HP bar and number), 3 = the PPSSPP plugin's HUD
+// (v0.52-v0.61): half-size panels with the face over the enemies, the ally and the other enemy on the assist-gauge row
+// at the bottom; 0 = off.
 void tagteam_hud_overhead(const std::vector<TagHudOverhead>& bars, int style = 1, bool hide_panels = false);
-// Lock-on indicator (presentation only): the enemies that currently have the local player's fighter as their target. `me` = the player's actor,
-// `by` = the locked-on enemies' actors (empty: nobody), `fresh` = those among them that locked on just now (flash + optional cue).
-// Called every HUD tick; an empty `by` (or me == 0) removes the markers. oh_style = the overhead bar style (0..3), to place the eye above the bar.
+// Lock-on indicator (presentation only): the enemies that currently have the local player's fighter as their target.
 struct TagHudLockInd { uint32_t me = 0; std::vector<uint32_t> by, fresh; int oh_style = 0; };
 void tagteam_hud_lockind(const TagHudLockInd& li);
 // Height of a fighter's top (head / horns, metres above its feet, margin included), from tagteam.cpp; every marker drawn above a fighter is anchored with it.
@@ -93,12 +92,13 @@ void tagteam_layer_frame_async(bool in_battle);
 void dissidia_layer_job_post(int slot, std::function<void()> job);
 std::recursive_mutex& tagteam_hud_mutex();   // guards every piece of HUD / fx state (the setters take it; the raster holds it while it draws)
 
-// A short message at the top of the screen that clears by itself ("NAME IS DOWN", the job powers a fall gained): kind 0 = a fall, 1 = job power,
-// 2 = advanced job. Shown for `secs` seconds (wall clock), newest last; tagteam_hud_clear() removes them all (a new battle, the teardown).
+// A short message at the top of the screen that clears by itself ("NAME IS DOWN", the job powers a fall gained): kind 0
+// = a fall, 1 = job power, 2 = advanced job.
 void tagteam_hud_notice(const std::string& text, int kind, float secs = 4.0f);
 void tagteam_hud_tagmenu(const TagHudMenu& m);   // the tag-in menu's strip (on = false: hidden)
-/// What became of this machine's tag-in request (16 Dec): 0 it waits (another entrance runs), 1 it went through (text: who comes in), 2 refused (text: why),
-/// 3 you were chosen (a waiting player of this machine tags in; text: the one he replaces). An animated toast where the strip was. View only.
+/// What became of this machine's tag-in request: 0 it waits (another entrance runs), 1 it went through (text: who comes
+/// in), 2 refused (text: why), 3 you were chosen (a waiting player of this machine tags in; text: the one he replaces).
+/// View only.
 void tagteam_hud_tagmenu_result(int kind, const std::string& text);
 /// Teams mode: the tag-in cooldown of the teams of the two big (retail) panels' fighters, as TagHudFighter::tag_cd (< 0: none). View only.
 void tagteam_hud_team_cd(float left, int left_s, float right, int right_s);
@@ -112,8 +112,9 @@ void tagteam_hud_hp_hit(const TagHudHit& h);
 void tagteam_hud_big_panels(uint32_t left_actor, uint32_t right_actor);
 bool tagteam_fx_project(const float p[3], float& sx, float& sy);   // tagteam_fx.cpp
 
-// View smoothing (26 Nov): called once per frame before tagteam_hud_pos / tagteam_layer_frame. on = 30 Hz logic interpolation is running, gen = the gameplay
-// frame the frame that just ran belongs to, slow_rate = the battle's slow-motion rate (1 = normal; the HUD's pulse clock follows it).
+// View smoothing: called once per frame before tagteam_hud_pos / tagteam_layer_frame. on = 30 Hz logic interpolation is
+// running, gen = the gameplay frame the frame that just ran belongs to, slow_rate = the battle's slow-motion rate (1 =
+// normal; the HUD's pulse clock follows it).
 void tagteam_hud_view(bool on, uint32_t gen, float slow_rate);
 // A fighter's feet (actor + 0x80) as the renderer's interpolated scene has them (the position to project with ge_draw_last_view_proj); false = no actor / memory.
 bool tagteam_hud_pos(uint32_t actor, float p[3]);

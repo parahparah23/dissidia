@@ -2,17 +2,12 @@
 //
 // Some ISO patches carry extra machine code in their data and load it into the heap while the game runs (Emendatus
 // does: two "plugins" read from the data it appends to PACKAGE.BIN), and that code may rewrite instructions of its own
-// after it is loaded (trampolines that hold the plugin's own address). A static recompile has never seen either. Until
-// tools/xdelta_code.py has compiled such code (xdelta_mods.cpp learns where it lives on the first run), and wherever
-// the compiled copy no longer matches memory, it is run here instead.
+// after it is loaded (trampolines that hold the plugin's own address). A static recompile has never seen either.
 //
 // Scope: the integer instruction set (with the Allegrex extras: ext/ins, seb/seh/wsbh/bitrev, min/max, clz/clo,
 // madd/msub, rotations), branches and jumps with their delay slots, the FPU's loads/stores/moves, arithmetic,
-// conversions and compares, and the VFPU through PPSSPP's interpreter (psp_vfpu_exec, the same code the recompiled
-// VFPU ops run). Not supported (the call stops with one log line): syscalls, traps. Calls go through
-// RECOMP_LOOKUP like recompiled code (so a call into the game runs the game's compiled function, a call to another
-// address of the loaded code comes back here). `jr $ra` returns from the call that entered here, as in the recompiled
-// code, which does not keep return addresses; a jump or branch out of [lo, hi) is a tail call.
+// conversions and compares, and the VFPU through PPSSPP's interpreter (psp_vfpu_exec, the same code the recompiled VFPU
+// ops run).
 
 #include "recomp.h"
 #include "psp_vfpu.h"

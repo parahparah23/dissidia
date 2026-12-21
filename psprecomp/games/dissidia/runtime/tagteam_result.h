@@ -31,13 +31,13 @@ struct FfaResult {
     bool you_won = false, you_fell = false;
     int n = 0;
     int win_team = -1;    // the winning team (team model)
-    FfaResRow rows[16];   // by placing order (15 Dec, own teams: up to six fighters; 16 Dec: up to 12 seats in the Teams mode)
+    FfaResRow rows[16];   // by placing order
 };
 int dissidia_tagteam_ffa_actor_key(uint32_t actor);   // tagteam.cpp: the FfaResRow::key a fighter body belongs to (0 = not a Free-for-all)
 bool dissidia_tagteam_ffa_result(FfaResult* out);
-bool dissidia_tagteam_teamres_on();   // tagteam.cpp: the team result layout (15 Dec; opt-out PSPRECOMP_TAGTEAM_TEAMRES_OLD)   // tagteam.cpp: the snapshot of the Free-for-all battle that was just decided (false: none)
-// tagteam_result.cpp: the own result screen. The pad filter hands the pad to it every frame (returns what the game may see), the frame hooks (they have a CPU context)
-// let it play its cues and keep the game layer. `in_battle`: the battle overlay is loaded (the retail defeat list is the way on), else the menu overlay (the result scene).
+bool dissidia_tagteam_teamres_on();   // tagteam.cpp: the team result layout   // tagteam.cpp: the snapshot of the Free-for-all battle that was just decided (false: none)
+// tagteam_result.cpp: the own result screen. The pad filter hands the pad to it every frame (returns what the game may
+// see), the frame hooks (they have a CPU context) let it play its cues and keep the game layer.
 uint32_t dissidia_tagteam_result_pad(uint32_t raw);
 void dissidia_tagteam_result_frame(uint8_t* rdram, void* ctx);
 bool dissidia_tagteam_result_active();               // the screen owns the game layer (the battle HUD must not clear it)

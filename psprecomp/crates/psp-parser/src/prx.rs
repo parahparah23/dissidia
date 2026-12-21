@@ -52,13 +52,10 @@ pub struct RelocTable {
 
 /// Discover PSP relocation tables, mirroring PPSSPP `ElfReader::LoadInto`.
 ///
-/// Sections with `sh_type == 0x700000A0` are always scanned; `PT_PSPREL1/2`
-/// program headers are consulted ONLY when the binary has no section headers.
-/// Mirroring PPSSPP's order exactly makes double-application impossible.
-/// A table is skipped (with a warning) when its `sh_info` target section
-/// exists but lacks `SHF_ALLOC` — PPSSPP's sanity check; `sh_info` is never
-/// used for target addressing (spec gotcha 1). The caller must bounds-check
-/// `file_offset + size` against the file.
+/// Sections with `sh_type == 0x700000A0` are always scanned; `PT_PSPREL1/2` program headers are consulted ONLY when the
+/// binary has no section headers. Mirroring PPSSPP's order exactly makes double-application impossible. A table is
+/// skipped (with a warning) when its `sh_info` target section exists but lacks `SHF_ALLOC` — PPSSPP's sanity check;
+/// `sh_info` is never used for target addressing (spec gotcha 1).
 pub fn find_reloc_tables(elf: &goblin::elf::Elf) -> Vec<RelocTable> {
     if elf.section_headers.is_empty() {
         return phdr_reloc_tables(elf);

@@ -25,7 +25,7 @@ struct TexCacheEntry {
     bool valid = false;
     bool mips = false;      // texture-pack replacement uploaded with generated mip levels
     bool replaced = false;  // texture-pack replacement / upscaled image (not the game's own texels)
-    bool astc = false;      // uploaded as ASTC blocks with MAX_LEVEL set to its last level (issue #145): reset before other uploads
+    bool astc = false;      // uploaded as ASTC blocks with MAX_LEVEL set to its last level: reset before other uploads
     uint32_t avg_rgba = 0xFFFFFFFFu;   // average colour of the game's texels (RGBA8, R low byte); ray-traced reflections shade hits with it
     uint64_t pending_id = 0;   // a texture-pack decode (worker thread) this entry waits for: it shows the game's own texels until then
     uint64_t pack_id = 0;   // texture-pack id (psp_tex_pack.h); 0 = not computed / not a game texture
@@ -69,10 +69,8 @@ void ge_texture_set_aniso(int level);
 /// bound a GL_TEXTURE_2D behind this module's back, e.g. render-target setup).
 void ge_texture_invalidate_bind_cache();
 
-/// The texture content hash of a bind is remembered per (address, size) until the GE can no longer assume the guest left that
-/// memory alone: a new list-processing session, SIGNAL / FINISH (guest callbacks run), a TRXKICK copy. Hashing every bind was
-/// ~9 MB per battle frame (24% of the render thread on desktop; 246 of 272 binds hashed an area hashed just before).
-/// PSPRECOMP_TEX_HASH_MEMO=0 turns the memo off.
+/// The texture content hash of a bind is remembered per (address, size) until the GE can no longer assume the guest
+/// left that memory alone: a new list-processing session, SIGNAL / FINISH (guest callbacks run), a TRXKICK copy.
 void ge_texture_invalidate_hash_memo();
 
 /// Texture-pack id (psp_tex_pack.h) of the texture the last ge_texture_bind /
@@ -84,8 +82,9 @@ uint64_t ge_texture_bound_pack_id();
 void ge_texture_want_ids(bool on);
 uint64_t ge_texture_id_at(uint32_t addr);
 
-/// Average colour (RGBA8, R in the low byte, alpha = mean texel alpha) of the texture the last ge_texture_bind / ge_texture_bind_external bound;
-/// 0xFFFFFFFF (white) when texturing is off, and 0xFF808080 (grey) for a render target / movie. Used by the ray-traced reflections.
+/// Average colour (RGBA8, R in the low byte, alpha = mean texel alpha) of the texture the last ge_texture_bind /
+/// ge_texture_bind_external bound; 0xFFFFFFFF (white) when texturing is off, and 0xFF808080 (grey) for a render target
+/// / movie.
 uint32_t ge_texture_bound_avg_color();
 /// Content hash of the bound texture (with its palette and size), the same in every run; 0 for none or a render target.
 uint32_t ge_texture_bound_hash();

@@ -1,8 +1,5 @@
-// Tag team test builds: a screenshot of the whole window (the final image with the HUD) at every Bravery Break and at an extra's BRV-0 state,
-// so a device run shows what the player saw (docs/tag-team.md, "Break screenshots"). The game thread only schedules; a worker thread asks the render
-// thread's window capture service (ge_draw_capture_window, the debug socket 'V' path: a TGA written on the render thread at its next present),
-// then converts the TGA to PNG (zlib) and deletes it. Files: <game dir>/breakshots/<battle#>_<battle age s>_<role>_<char>_<kind>_<n>.png.
-// Default on in tag battles; PSPRECOMP_TAGTEAM_BREAKSHOT=0 turns it off. At most 60 shots per run; none while the window is minimised / hidden.
+// Tag team test builds: a screenshot of the whole window (the final image with the HUD) at every Bravery Break and at
+// an extra's BRV-0 state, so a device run shows what the player saw (docs/tag-team.md, "Break screenshots").
 #include <filesystem>
 #include "psp_ge_draw.h"
 #include "psp_event_loop.h"

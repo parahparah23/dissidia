@@ -1,9 +1,8 @@
-// Host test for roster.cpp's touchdown-action hook (roster.txt landact=ACTION,MOTION[,MOTION...]): fake guest RAM, a fake
-// FUN_08833C98 (the air-state touchdown: plays `_022A`, returns with its own registers), a fake EBOOT command selector
-// FUN_0884A294 (holder, actor, target, kind) and a fake battle-overlay FUN_08B382B8 (start action) that, like the real
-// one, asks the selector (through the dispatcher) for the record of the input kind it is given and starts that record.
-// Built like the other roster tests:
-//   g++ -std=c++17 -I<repo>/runtime/include -I<repo>/work/output/include -I<repo>/games/dissidia/runtime
+// Host test for roster.cpp's touchdown-action hook (roster.txt landact=ACTION,MOTION[,MOTION...]): fake guest RAM, a
+// fake FUN_08833C98 (the air-state touchdown: plays `_022A`, returns with its own registers), a fake EBOOT command
+// selector FUN_0884A294 (holder, actor, target, kind) and a fake battle-overlay FUN_08B382B8 (start action) that, like
+// the real one, asks the selector (through the dispatcher) for the record of the input kind it is given and starts that
+// record.
 //       -o /tmp/test_land_action test_land_action.cpp; /tmp/test_land_action
 #include "../runtime/roster.cpp"
 float dissidia_frame_ticks() { return 2.0f; }              // the 60 fps clock (dissidia_main.cpp): not used here

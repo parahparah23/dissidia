@@ -420,8 +420,8 @@ def cmd_apply(a):
     return 0
 
 
-# The Android setup app checks with its own android/setup/updater/update_check.py (it ships in the APK: it must run before a game part is
-# installed). Apps from before the split ran this file's android-check / android-verify from their own payload copy.
+# The Android setup app checks with its own android/setup/updater/update_check.py (it ships in the APK: it must run
+# before a game part is installed).
 
 
 def main():

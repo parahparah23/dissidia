@@ -1,5 +1,5 @@
-// Multi-kills (refs #179): several KOs by the same attacker within MULTI_WINDOW seconds of game time (same tick, or chained: each KO within the window of the previous one) form a
-// DOUBLE / TRIPLE / QUADRA ... KO. Pure data helpers shared by the session (annotation), the log, the fx engine and the audio player; no DOM.
+// Multi-kills (refs #179): several KOs by the same attacker within MULTI_WINDOW seconds of game time (same tick, or
+// chained: each KO within the window of the previous one) form a DOUBLE / TRIPLE / QUADRA ... KO.
 export const MULTI_WINDOW = 1.5;
 const TITLES = ['', '', 'DOUBLE KO', 'TRIPLE KO', 'QUADRA KO', 'PENTA KO', 'HEXA KO', 'HEPTA KO', 'OCTA KO'];
 export const multiTitle = (n) => TITLES[Math.min(n, TITLES.length - 1)] || '';

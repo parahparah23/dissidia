@@ -1,6 +1,5 @@
-// Differential test of the SIMD kernels against their scalar references (psp_simd.h, the GPU-path vertex decode). 0 mismatches expected.
-// Every level this machine offers is compared with the scalar one: SSE2 (BASE) and AVX2 on x86, NEON on arm64. Inputs: random values
-// (including NaN / inf / denormals / negatives), game-shaped data (rotation matrices, bone palettes, HUD pixels, real vertex formats).
+// Differential test of the SIMD kernels against their scalar references (psp_simd.h, the GPU-path vertex decode). 0
+// mismatches expected.
 #include "psp_simd.h"
 #include "psp_ge_vertex.h"
 #include "psp_ge.h"

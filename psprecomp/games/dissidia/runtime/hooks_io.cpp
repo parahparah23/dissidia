@@ -5,13 +5,9 @@
 // so files dropped in <mods>/<asset path> replace entries of
 // DATA/PACKAGE.BIN without rebuilding the ISO. Logic lives in package_mods.cpp.
 //
-// Why the IO level and not the EBOOT's lookup (FUN_08883538 -> 0x08883D0C):
-// the game reads all of PACKAGE_INFO.BIN into guest memory at boot and then
-// seeks/reads PACKAGE.BIN by (sector * 2048, size) taken from that index
-// (sceIoLseek + sceIoReadAsync with exact entry sizes). Patching the bytes the
-// game reads for PACKAGE_INFO.BIN therefore patches every consumer of the
-// size/offset (the allocator sizing, the reader, the directory), and the
-// redirect needs no knowledge of the engine's data structures.
+// Why the IO level and not the EBOOT's lookup (FUN_08883538 -> 0x08883D0C): the game reads all of PACKAGE_INFO.BIN into
+// guest memory at boot and then seeks/reads PACKAGE.BIN by (sector * 2048, size) taken from that index (sceIoLseek +
+// sceIoReadAsync with exact entry sizes).
 
 #include "package_mods.h"
 #include "ability_merge.h"
@@ -98,9 +94,8 @@ int g_trace_left = 0;
 uint32_t g_index_capacity = dissidia::kIndexBufferBytes;   // raised by hooks_index.cpp once its hooks are installed
 
 // ---- In-flight asset patches ------------------------------------------------
-// A game module can edit one retail PACKAGE.BIN entry as the game reads it (dissidia_add_asset_patch): the entry is read
-// once, the edit applied, and every PACKAGE.BIN read that overlaps the entry gets the edited bytes. An entry a loose-file
-// mod replaces is left alone (the mod wins).
+// A game module can edit one retail PACKAGE.BIN entry as the game reads it (dissidia_add_asset_patch): the entry is
+// read once, the edit applied, and every PACKAGE.BIN read that overlaps the entry gets the edited bytes.
 struct AssetPatch {
     std::string asset;
     std::function<bool(std::vector<uint8_t>&)> edit;
@@ -134,11 +129,10 @@ void apply_asset_patches(int64_t off, uint32_t n, uint8_t* dest) {
 }
 
 // ---- Load trace -------------------------------------------------------------
-// Always on and cheap: the last 32 PACKAGE.BIN reads (time, offset, size, the index entry's crc, and the mod
-// asset when the read touched a loose file) are kept in a ring and printed when the game quits, so a load that
-// never finishes (e.g. a new character hanging on the loading screen) can be traced: quit from the settings menu
-// and the log ends with what the game read last. An override read that comes back short (the loose file is
-// smaller than the entry the game asked for) is logged when it happens. PSPRECOMP_LOAD_TRACE=0 turns it off.
+// Always on and cheap: the last 32 PACKAGE.BIN reads (time, offset, size, the index entry's crc, and the mod asset when
+// the read touched a loose file) are kept in a ring and printed when the game quits, so a load that never finishes
+// (e.g. a new character hanging on the loading screen) can be traced: quit from the settings menu and the log ends with
+// what the game read last.
 struct LoadRec {
     int64_t t_ms = 0;
     int64_t off = 0;
@@ -220,14 +214,10 @@ bool ends_with_nocase(const std::string& s, const char* suf) {
     return true;
 }
 
-// PPSSPP-compatible mode with Extras off (retail mode, docs/multiplayer.md): the other player runs the retail game or a disc patched with the
-// same ISO patch, so NO runtime-level gameplay mod may change this copy's simulation: mod folders (by_crc / obj / text / roster), loose
-// overrides in the mods folder, the Bartz Dissidia 1 moves, DLC mod folders and online mod packs are all left out. Kept: ISO patch (xdelta)
-// mods (they ARE the patched disc a PPSSPP player runs: their by_crc files, PACKAGE.BIN tail, code and disc files), the texture packs
-// (drawing only) and the Japanese voice pack (sound only).
-// Decided once, from the settings at start (mods are applied while the game boots); sceNetAdhocInit refuses a retail session if a gameplay mod
-// was loaded anyway (dissidia_gameplay_mods_loaded: the mode was switched in the Settings during this run, which needs a restart).
-// PSPRECOMP_RETAIL_MODS=1 keeps the mods in retail mode (tests only).
+// PPSSPP-compatible mode with Extras off (retail mode, docs/multiplayer.md): the other player runs the retail game or a
+// disc patched with the same ISO patch, so NO runtime-level gameplay mod may change this copy's simulation: mod folders
+// (by_crc / obj / text / roster), loose overrides in the mods folder, the Bartz Dissidia 1 moves, DLC mod folders and
+// online mod packs are all left out.
 bool retail_gate() {
     static const bool g = [] {
         const char* k = std::getenv("PSPRECOMP_RETAIL_MODS");
@@ -249,10 +239,9 @@ std::string mods_dir() {
     return parent + "/mods";
 }
 
-// Installed mod folders: <mods>/<folder>/mod.json + <folder>/install/ holding files at their game paths (obj/..., textures/...,
-// by_crc/...). While the mod.json does not say "enabled": false, install/ is one more mods root: its files override the game's
-// like loose files in <mods> do, its textures/ joins the texture pack. The settings menu's Mods page lists these folders and
-// turns them on and off (applies at the next start). Loose files in <mods> itself win over a folder's.
+// Installed mod folders: <mods>/<folder>/mod.json + <folder>/install/ holding files at their game paths (obj/...,
+// textures/..., by_crc/...). While the mod.json does not say "enabled": false, install/ is one more mods root: its
+// files override the game's like loose files in <mods> do, its textures/ joins the texture pack.
 bool mod_json_off(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f) return false;
@@ -304,9 +293,7 @@ std::vector<std::string> mod_roots() {
     return out;
 }
 
-// Voice language (settings "Voice", PSPRECOMP_VOICE=en|jp). `jp` serves the Japanese voice pack that
-// tools/jp_audio.py extracted from an undub / Japanese disc: archive entries from <workdir>/voice_jp (loose
-// files, scanned after the mods) and movies from <workdir>/movie_jp.
+// Voice language (settings "Voice", PSPRECOMP_VOICE=en|jp).
 bool voice_jp_on() {
     const char* e = std::getenv("PSPRECOMP_VOICE");
     return e && (e[0] == 'j' || e[0] == 'J');
@@ -358,9 +345,7 @@ std::string remap_disc_path(const std::string& host) {
 
 // ---- Mods that lie loose in the mods folder: which files are whose -------------------------------------------------
 // A moves mod for a retail character (retail_moves.txt, e.g. Bartz's Dissidia (2008) moves) installs its files loose in
-// the mods folder. Its line names them ("files=a;b;..."; older installs: the shipped list below). Switched off, they are
-// left out, so the game runs exactly as without it; roster.cpp gives its ability ids inert placeholder records, so a
-// save that learnt or equipped them keeps them for when it is switched on again.
+// the mods folder. Its line names them ("files=a;b;..."; older installs: the shipped list below).
 struct MovesMod { std::string folder, name; bool on = true; std::vector<std::string> files; };
 std::vector<MovesMod> moves_mods(const std::string& dir) {
     std::vector<MovesMod> out;
@@ -449,11 +434,10 @@ std::vector<std::string> list_files(const std::string& root, const std::string& 
 
 
 // ---- Ability additions of mod folders (install/abilities.add): merged into main.bin / the ability name files at start --------
-// A mod folder that adds abilities (an added character, Bartz's Dissidia (2008) moves) carries only its records, not whole copies of
-// main.bin, main_lang.bin and the ability help pack, so any number of such folders can be on at once. ensure_built merges the ones
-// that are on into the base file (the loose whole file of an older install, else the disc's), writes the result to <mods>/.merged/
-// and serves that ahead of everything else. Folders that are off contribute nothing (roster.cpp gives their retail character's
-// ability ids inert placeholder records so a save that holds them stays valid).
+// A mod folder that adds abilities (an added character, Bartz's Dissidia (2008) moves) carries only its records, not
+// whole copies of main.bin, main_lang.bin and the ability help pack, so any number of such folders can be on at once.
+// ensure_built merges the ones that are on into the base file (the loose whole file of an older install, else the
+// disc's), writes the result to <mods>/.merged/ and serves that ahead of everything else.
 struct FolderAdds { std::string name, install, text; bool on = false; };
 std::vector<FolderAdds> mod_folder_adds() {
     std::vector<FolderAdds> out;
@@ -499,8 +483,8 @@ bool read_loose_file(const std::string& root, const std::string& asset, std::vec
     }
     return false;
 }
-// The files of the three kinds the merge handles, as the game would be served them now (first of: loose root file, folders in order,
-// the disc). `skip`: loose root files of mods that are off (not served). Returns where each came from through `from`.
+// The files of the three kinds the merge handles, as the game would be served them now (first of: loose root file,
+// folders in order, the disc). `skip`: loose root files of mods that are off (not served).
 bool merge_base_file(const std::string& dir, const std::vector<std::string>& roots, const std::set<std::string>& skip, const std::string& data_dir,
                      const std::string& asset, std::vector<uint8_t>* out, std::string* from) {
     const std::string norm = dissidia::normalize_asset_path(asset);
@@ -663,9 +647,9 @@ void ensure_built(const std::string& host_info_path) {
         }
         if (banks) { first = merged; rest.insert(rest.begin(), dir); }
     }
-    {   // an ISO patch mod's files come first: its code was written for its own versions of them (a roster in main.bin, a
-        // model), so a loose file of another mod must not stand in for one (Emendatus's new characters vanished under an
-        // older mod's main.bin). Other loose files still apply.
+    {   // an ISO patch mod's files come first: its code was written for its own versions of them (a roster in main.bin,
+        // a model), so a loose file of another mod must not stand in for one (Emendatus's new characters vanished under
+        // an older mod's main.bin).
         std::vector<std::string> xd, order{first};
         order.insert(order.end(), rest.begin(), rest.end());
         for (auto it = order.begin(); it != order.end();) {
@@ -891,8 +875,8 @@ void ensure_built(const std::string& host_info_path) {
         for (const auto& o : g_mods.overrides())
             if (o.asset.compare(0, 4, "obj/") == 0 && o.size > biggest) { biggest = o.size; which = o.asset; }
         const uint32_t retail = dissidia_model_budget();
-        // a compiled-in online pack counts too, installed or not: the budget must be the same on every machine of a session (a player who
-        // receives the pack has none of its files at boot). PSPRECOMP_NETPACK_BUDGET_OLD=1: old (installed files only).
+        // a compiled-in online pack counts too, installed or not: the budget must be the same on every machine of a
+        // session (a player who receives the pack has none of its files at boot).
         if (!std::getenv("PSPRECOMP_NETPACK_BUDGET_OLD")) { const uint32_t np = dissidia_net_packs_biggest_obj(); if (np > biggest) { biggest = np; which = "online pack file"; } }
         if (biggest > retail) {
             uint32_t b = dissidia_model_budget_request(biggest);
@@ -1015,8 +999,7 @@ void dissidia_mods_net_possible() { g_net_possible = true; }
 bool dissidia_retail_gate() { return retail_gate(); }
 bool dissidia_gameplay_mods_loaded() { return g_gameplay_loaded.load(); }
 void dissidia_gameplay_mods_note() { g_gameplay_loaded.store(true); }
-// net_packs.cpp, game thread: serve `file` for `asset` from now on (a verified pack received online). The entry moves to
-// fresh virtual sectors past every other override, in the patched index and in the game's in-memory copy.
+// net_packs.cpp, game thread: serve `file` for `asset` from now on (a verified pack received online).
 extern bool dissidia_index_set_entry(uint8_t* rdram, uint32_t crc, uint32_t sector, uint32_t size_flags);
 // What each online override replaced (the first add of an asset: a second one replaces the online copy, not the install), so the pack can
 // be taken out again when its room is over (dissidia_mods_remove_override).
@@ -1124,17 +1107,17 @@ void dissidia_install_mod_io() {
     dissidia_modzip_register_installers();      // (the Install a Mod row: .zip, folder, then the ISO patch)
     dissidia_xdelta_register_installer();
     dissidia_dlc_register_installers();
-    // Texture packs (runtime/include/psp_tex_pack.h): the one applied of those installed under <mods>/texpacks (psp_texpacks.h: chosen in
-    // Settings, or the newest), and the textures/ of each installed mod folder that is on. Without any pack, <mods>/textures (dumps).
+    // Texture packs (runtime/include/psp_tex_pack.h): the one applied of those installed under <mods>/texpacks
+    // (psp_texpacks.h: chosen in Settings, or the newest), and the textures/ of each installed mod folder that is on.
     psp_texpack_set_dir_provider([]() -> std::string {
         const std::string d = psp_texpacks_active_dir(mods_dir());
         return d.empty() ? mods_dir() + "/textures" : d;
     });
     psp_texpack_set_extra_dirs_provider([]() -> std::vector<std::string> {
         std::vector<std::string> v;
-        // While a pack is applied, loose <mods>/textures/<id>.png (e.g. an added character's HD menu pictures, written next to its other
-        // built files) join it too, ahead of the mod folders as loose files are everywhere. The pack keeps its own ids; only its top level is
-        // read, so dumps in textures/dump/ never count. Without a pack <mods>/textures is the pack itself (above). Off in PPSSPP-compatible mode.
+        // While a pack is applied, loose <mods>/textures/<id>.png (e.g. an added character's HD menu pictures, written
+        // next to its other built files) join it too, ahead of the mod folders as loose files are everywhere. The pack
+        // keeps its own ids; only its top level is read, so dumps in textures/dump/ never count.
         const std::string active = psp_texpacks_active_dir(mods_dir());
         if (!retail_gate() && !active.empty() && active != mods_dir() + "/textures" && is_dir(mods_dir() + "/textures"))
             v.push_back(mods_dir() + "/textures");

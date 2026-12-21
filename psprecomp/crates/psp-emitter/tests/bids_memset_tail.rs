@@ -1,8 +1,7 @@
-//! End-to-end BIDS acceptance test (issue #56): decode the exact .hack//Link
-//! SCE libc VFPU memset tail sequence, emit C++, COMPILE it with the host C++
-//! compiler, and RUN it. The emitted function must terminate and write exactly
-//! N bytes (the pre-fix emission loops forever because the back-edge into the
-//! `beq` delay slot lands on an empty label and never decrements the count).
+//! End-to-end BIDS acceptance test: decode the exact .hack//Link SCE libc VFPU memset tail sequence, emit C++, COMPILE
+//! it with the host C++ compiler, and RUN it. The emitted function must terminate and write exactly N bytes (the
+//! pre-fix emission loops forever because the back-edge into the `beq` delay slot lands on an empty label and never
+//! decrements the count).
 
 use std::process::Command;
 
@@ -44,10 +43,8 @@ fn emit_memset_tail_cpp() -> String {
     gen.take_output()
 }
 
-/// Minimal host harness: real recomp_context layout subset, a write-counting
-/// MEM_B_WRITE, and a runaway guard (an infinite tail loop trips it instead
-/// of hanging the test). Runs the function with a0=dst, a1=fill, a2=argv[1]
-/// and verifies exactly `count` fill bytes were written, then exits 0.
+/// Minimal host harness: real recomp_context layout subset, a write-counting MEM_B_WRITE, and a runaway guard (an
+/// infinite tail loop trips it instead of hanging the test).
 fn harness(emitted: &str) -> String {
     format!(
         r#"#include <cstdint>

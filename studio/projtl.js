@@ -1,6 +1,6 @@
-/* Move Studio: what a projectile event sets off, drawn under it on the timeline (2026-10-31: "Can we add that to
-   the timeline then? and make it more clear what it's doing?"). Read-only lanes worked out from the projectile records
-   the way magi.js flies them (FUN_08AD1588 emitter, FUN_08AD2FA8 / 30CC / 3234 birth, flight, death):
+/* Move Studio: what a projectile event sets off, drawn under it on the timeline. Read-only lanes worked out from the
+   projectile records the way magi.js flies them (FUN_08AD1588 emitter, FUN_08AD2FA8 / 30CC / 3234 birth, flight,
+   death):
      - the projectile itself: one bar per shot, from its birth to its end;
      - what it spawns at a set time (at launch, in flight, when it ends): a diamond where the child appears, then the
        child's own bars, nested again;

@@ -28,11 +28,8 @@ static bool sema_trace_enabled() {
 }
 
 // ---- FIFO waiter handoff helpers (issue #29) ----
-// SignalSema transfers the count directly to queued waiters in FIFO
-// order (PPSSPP-equivalent direct handoff; FIFO is correct for the
-// attr=0 semaphores Patapon creates). Without this, the polling main
-// thread steals the count every time and the PCM thread starves
-// forever on 'sgx-psp-sas-attrsema'.
+// SignalSema transfers the count directly to queued waiters in FIFO order (PPSSPP-equivalent direct handoff; FIFO is
+// correct for the attr=0 semaphores Patapon creates).
 
 /// Drain the FIFO wait queue: transfer count to waiters in order while
 /// it suffices, then wake everyone. Caller must hold s.mtx.
@@ -142,11 +139,8 @@ static void hle_sceKernelSignalSema(
 
     auto it = g_semaphores.find(uid);
     if (it == g_semaphores.end()) {
-        // Tolerate garbage UIDs from uninitialized data structures.
-        // The game reads semaphore UIDs from memory that was never
-        // written by PRX init code. Returning an error causes the
-        // game to enter an infinite stall loop.
-        // Warn once per unique uid to reduce log spam.
+        // Tolerate garbage UIDs from uninitialized data structures. The game reads semaphore UIDs from memory that was
+        // never written by PRX init code. Returning an error causes the game to enter an infinite stall loop.
         static std::unordered_set<int32_t> warned_signal_uids;
         if (warned_signal_uids.find(uid) == warned_signal_uids.end()) {
             uint32_t deref0 = 0;
@@ -218,8 +212,7 @@ static void hle_sceKernelSignalSema(
             g_last_func_addr);
     }
 
-    // Direct handoff: transfer the count to queued waiters (FIFO),
-    // then wake everyone (issue #29).
+    // Direct handoff: transfer the count to queued waiters (FIFO), then wake everyone.
     sema_grant_waiters(*s);
 
     ctx->r[2] = SCE_OK;
@@ -539,7 +532,7 @@ void psp_hle_signal_sema_by_uid(int uid, int count) {
     auto& s = it->second;
     std::unique_lock<std::mutex> lock(s->mtx);
     s->current_count += count;
-    // Same direct handoff as SignalSema (issue #29).
+    // Same direct handoff as SignalSema.
     sema_grant_waiters(*s);
 }
 

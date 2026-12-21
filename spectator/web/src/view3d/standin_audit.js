@@ -1,7 +1,5 @@
-// Automated "basic correctness" audit of the stand-in figures (no browser needed: runs under node and in the test page). For every character it samples frames of every animation
-// and checks what a viewer would notice at once: run cycle vs travel direction + foot sliding, strikes travelling toward the target (+Z) with the blade EDGE leading and no spinning
-// around the blade, the weapon above the floor and clear of the body, the off hand on the grip of two-handed weapons, hands reaching their authored target.
-// runAudit(createStandIn, THREE, ids?) -> { findings: [{char, anim, check, msg}], stats }. Figures face +Z, the object sits at the origin (world == figure frame).
+// Automated "basic correctness" audit of the stand-in figures (no browser needed: runs under node and in the test
+// page).
 import { CHARS } from '../protocol.js';
 import { WEAPONS } from './figures.js';
 

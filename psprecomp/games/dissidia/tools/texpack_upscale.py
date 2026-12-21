@@ -71,8 +71,7 @@ def main():
                 u = Image.blend(o.resize(tgt, Image.LANCZOS), u, 0.4)
             if cut:
                 # The model turns the colour of fully transparent pixels black (the game's own is often white), and a
-                # blend that still reads those texels (title screen: grey wash and boxes) shows it. Where alpha is
-                # ~0 the original colour is put back; alpha comes from the original with bilinear (no ringing).
+                # blend that still reads those texels (title screen: grey wash and boxes) shows it.
                 alpha = np.asarray(o.getchannel('A').resize(tgt, Image.BILINEAR)).astype(np.float32)
                 orgb = np.asarray(o.convert('RGB').resize(tgt, Image.NEAREST)).astype(np.float32)
                 urgb = np.asarray(u.convert('RGB')).astype(np.float32)

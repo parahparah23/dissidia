@@ -1,10 +1,10 @@
 #pragma once
-// Always-on game-thread SPIKE logger (issue #159): every game-thread frame longer than PSPRECOMP_SPIKE_MS (default 100, 0 = off)
-// gets ONE "[SPIKE]" line in the log: total ms, the phase breakdown (guest logic, GE list processing and, inside it, vertex decode,
-// texture bind/decode/upload, texpack loads, pipeline/shader creation, rt capture / persist merge, fx_track, ip_apply, MenuLayer HUD,
-// mutex waits, HLE calls top 3), counts (GE lists, prims, draws) and the host PCs a sampling watchdog caught while the frame ran
-// (SIGPROF every 5 ms once the frame is older than ~40 ms; Linux only). tools/spike_symbolize.sh turns the "pc=module+0xOFF" entries into symbols.
-// Hot path: scopes add TSC ticks into one plain per-frame struct, only on the game thread (a thread_local bool); no locks, no allocation.
+// Always-on game-thread SPIKE logger: every game-thread frame longer than PSPRECOMP_SPIKE_MS (default 100, 0 = off)
+// gets ONE "[SPIKE]" line in the log: total ms, the phase breakdown (guest logic, GE list processing and, inside it,
+// vertex decode, texture bind/decode/upload, texpack loads, pipeline/shader creation, rt capture / persist merge,
+// fx_track, ip_apply, MenuLayer HUD, mutex waits, HLE calls top 3), counts (GE lists, prims, draws) and the host PCs a
+// sampling watchdog caught while the frame ran (SIGPROF every 5 ms once the frame is older than ~40 ms; Linux only).
+// tools/spike_symbolize.sh turns the "pc=module+0xOFF" entries into symbols.
 #include <atomic>
 #include <chrono>
 #include <cstdint>

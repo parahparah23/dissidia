@@ -1,9 +1,5 @@
-// games/dissidia/runtime/voice_merge.h — Japanese voices with a mod that changes a battle voice bank.
-// A mod's bank (e.g. Bartz's, with Dissidia 1 lines in slots 012 left empty) is built on the English bank; the Japanese
-// pack (voice_jp/) has the same path, and the mod's file would win, turning every line of the character English. This
-// takes the Japanese bank and adds only the clips of slots it leaves empty and the mod's bank fills (SSCF: 0x20-byte
-// header, u32 total size at +8, u32 slot count at +12, 0x20-byte slots from +0x20: u32 offset at +4, u32 size at +8;
-// a slot with size 0 and no link flag (+3 bit 0x10) is empty). Host test: tests/test_voice_merge.cpp.
+// games/dissidia/runtime/voice_merge.h — Japanese voices with a mod that changes a battle voice bank. A mod's bank
+// (e.g.
 #pragma once
 #include <cstdint>
 #include <cstring>

@@ -33,7 +33,7 @@ DEFAULTS = {                        # u_* uniforms of fx_shaders/lit/character.f
     'rim_dir': [0.6, 0.3, -0.75],     # which side the rim is on, camera space (right and up)
     'rim_colour': '#e2efff',
     'bump': 1.0,                      # with a material map (skins/<skin>/hd/<n>_mat.png): how much its normal map shapes the light
-    'metal': 1.0,                     # ... and how much its metal parts shine like metal (tinted reflections) instead of paint
+    'metal': 1.0,                     # and how much its metal parts shine like metal (tinted reflections) instead of paint
     'face': 0.7,                      # build time, not a uniform: how round the head's shading is (0 = as modelled)
     'skip': [],                       # build time: body texture indices left unlit (an animated eyelid texture: lit, the open
                                       # eye's clear lid showed as a pale film). Ignored on a one-texture body
@@ -41,7 +41,7 @@ DEFAULTS = {                        # u_* uniforms of fx_shaders/lit/character.f
 NOT_UNIFORMS = {'face', 'skip'}
 
 # Named looks (mod.json body.lighting.preset): each changes some of the defaults; settings given beside the preset
-# change it further. 'cel' is the defaults. The Move Studio's Lighting panel has a copy (studio/lighting.js LIT_PRESETS).
+# change it further. 'cel' is the defaults.
 PRESETS = {
     'cel': {},                                                          # Duellum: two tones, crisp edge
     'anime': {'threshold': 0.46, 'edge': 0.015, 'shadow': '#7d7895', 'shadow_sat': 0.45, 'spec': 0.35,

@@ -167,8 +167,7 @@ bool ft_init() {
     g_ft_tried = true;
     std::string regular, boldp;
     // Noto Sans (OFL, embedded) is used on Android and Windows, whose system fonts (Droid Sans, Arial) render the
-    // spoken-line subtitles poorly at the PSP's small pixel size, and wherever no host font exists. PSPRECOMP_FONT
-    // (a file) still wins everywhere; PSPRECOMP_FONT=embedded forces the embedded face.
+    // spoken-line subtitles poorly at the PSP's small pixel size, and wherever no host font exists.
     const char* fenv = getenv("PSPRECOMP_FONT");
     bool embedded = fenv && !strcmp(fenv, "embedded");
 #if defined(__ANDROID__) || defined(_WIN32)
@@ -215,10 +214,6 @@ FT_Face select_face(const OpenFont& f, const FontLib& lib, float scale = 1.0f) {
     const FontEntry& e = kFonts[std::clamp(f.index, 0, kNumFonts - 1)];
     FT_Face face = style_is_bold(e.style) ? g_face_bold : g_face_regular;
     // 26.6 point size, resolution from the lib (default 128 dpi, like PPSSPP).
-    // The PGF point size is the em box; the PSP's bitmap glyphs sit well
-    // inside it (ltn0 caps are ~11 px in an 18 px em, with a baseline that
-    // fits a 16-row line buffer). A host TTF at the nominal em renders ~20%
-    // too large and overflows the game's glyph buffers, so scale the em.
     static const float em_scale = [] {
         const char* v = std::getenv("PSPRECOMP_FONT_SCALE");
         return v ? (float)atof(v) : 0.8f;

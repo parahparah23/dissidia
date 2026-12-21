@@ -1,13 +1,14 @@
 // games/dissidia/runtime/saveguard.cpp - keeps a character's save record from being damaged by tag / FFA code before the save is written.
 //
-// 30 Nov 2026 (Deck): after an FFA with a human reserve (Kain + Terra) the autosave held Terra's record with level 0 and Kain's ability ids relabelled
-// to hers (the output of tagteam.cpp record_for_raw's "made from the side record" clone) - the game then saw Terra as an unlearned character. The exact writer
-// was not pinned down (the retail post-battle booking of the synthetic FFA team rows is the suspect), so the save is guarded instead:
+// after an FFA with a human reserve (Kain + Terra) the autosave held Terra's record with level 0 and Kain's ability ids
+// relabelled to hers (the output of tagteam.cpp record_for_raw's "made from the side record" clone) - the game then saw
+// Terra as an unlearned character.
 //   - after a save loads (or is written) the 31 character records at 0x08BAFC90 (0x778 bytes each, byte 0 = charId, byte 1 = level, +0x3C0..+0x600 the ability list)
 //     are snapshotted;
 //   - before the next save is written every record is compared with its snapshot: a record that lost its level (or got a bad level), changed its id, or now carries
 //     another character's ability list is put back from the snapshot, with a loud [SAVEGUARD] line. Normal progress (exp, stats, a level-up, new abilities) is kept.
-// PSPRECOMP_SAVEGUARD=0: off. PSPRECOMP_SAVEGUARD_TEST=<charId>: test aid, damages that record (level 0 + another character's ability list) right after a load and runs the check.
+// PSPRECOMP_SAVEGUARD_TEST=<charId>: test aid, damages that record (level 0 + another character's ability list) right
+// after a load and runs the check.
 #include <cstdint>
 #include "psp_memory.h"
 #include <cstdio>
@@ -52,7 +53,7 @@ void hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t resul
                 std::fprintf(stderr, "[SAVEGUARD] TEST: record of char %u damaged on purpose (level 0, char %u's abilities)\n", id, other);
                 check_and_restore(ram); std::fprintf(stderr, "[SAVEGUARD] TEST: char %u level now %u\n", id, rec(ram, id - 1)[1]); } } }
         return; }
-    dissidia_net_records_put_back(ram, false);   // 16 Dec: a received pack never changes the save (its characters gain nothing in that room)
+    dissidia_net_records_put_back(ram, false);   // a received pack never changes the save (its characters gain nothing in that room)
     if (g_snap.size() != kChars * kStride) { take(ram); return; }   // first save without a load seen: nothing to compare with
     check_and_restore(ram);
     take(ram);

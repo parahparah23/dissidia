@@ -29,11 +29,8 @@ constexpr int VFPU_CTRL_RCX7 = 15;
 // Register helpers
 // ---------------------------------------------------------------------------
 
-/// Physical register-file layout follows PPSSPP's convention:
-///   vfpu[mtx * 16 + col * 4 + row]
-/// i.e. each matrix is stored column-major in the flat array.
-/// This single helper is shared by all VFPU translation units so the
-/// layout choice stays encapsulated in one place.
+/// Physical register-file layout follows PPSSPP's convention: vfpu[mtx * 16 + col * 4 + row] i.e. each matrix is stored
+/// column-major in the flat array.
 inline int vfpu_single_index(int reg) {
     int mtx = (reg >> 2) & 7;
     int col = reg & 3;
@@ -55,13 +52,10 @@ void vfpu_eat_prefixes(recomp_context* ctx);
 void vfpu_set_prefix(recomp_context* ctx, int reg_idx,
                      uint32_t data);
 
-/// Initialise a freshly-zeroed context's VFPU control registers to their
-/// hardware-reset/"no prefix pending" state. The S/T prefixes default to the
-/// identity swizzle 0xE4 (lane i <- component i); a zero prefix is NOT the
-/// default -- it is an explicit "all lanes <- component 0" swizzle. Every
-/// recomp_context must be passed through this after a memset(0), or the first
-/// VFPU arithmetic op on the thread (before any eat_prefixes resets the state)
-/// silently swizzles all operand lanes to component 0 and corrupts the result.
+/// Initialise a freshly-zeroed context's VFPU control registers to their hardware-reset/"no prefix pending" state.
+/// Every recomp_context must be passed through this after a memset(0), or the first VFPU arithmetic op on the thread
+/// (before any eat_prefixes resets the state) silently swizzles all operand lanes to component 0 and corrupts the
+/// result.
 void vfpu_init_context(recomp_context* ctx);
 
 // ---------------------------------------------------------------------------

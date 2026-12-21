@@ -1,10 +1,4 @@
-// Which character is on the field in a fighter slot at a given time. A slot (fid) keeps its fid when the retail game replaces its character (tag-in after a KO, party
-// battle, FFA reserve): the header lists ONE character per fid (the highest header revision, i.e. the last one), so everything that wants the character at time t
-// asks here. Sources, best first:
-//   TAG_IN event value (v = in-char | out-char << 8 | hp_max of the incoming << 16; newer clients), or
-//   the tag-in entrance banter line that follows a TAG_IN event (its b field carries the speaker's character; older recordings), or
-//   the header character.
-// The pure functions work on `match.charSwaps` (per fid, sorted by time) so a seek in either direction just asks for another time.
+// Which character is on the field in a fighter slot at a given time.
 
 export function initChars(match) {
   if (match.charSwaps) return match;

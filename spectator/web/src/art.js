@@ -1,7 +1,7 @@
-// Pictures of the game's own menus (refs #179). Fighter portraits, face tiles, face strips and series logos come from the VIEWER'S OWN DISC (src/menuart.js: decoded in the browser,
-// kept in this browser only). Stage pictures, the result lettering and friend-card player icons come from the project's upscales (schindlershadow/dissidia-hd-textures, loaded from
-// GitHub at a pinned commit), shown only to a viewer who has the disc too. A picture that cannot be loaded removes itself (or leaves the caller's fallback).
-// localStorage 'dissidia-art' = 'off' turns them all off (the tests do).
+// Pictures of the game's own menus (refs #179). Fighter portraits, face tiles, face strips and series logos come from
+// the VIEWER'S OWN DISC (src/menuart.js: decoded in the browser, kept in this browser only). A picture that cannot be
+// loaded removes itself (or leaves the caller's fallback). localStorage 'dissidia-art' = 'off' turns them all off (the
+// tests do).
 import { STAGE_TEX, ICON_TEX, ICON_NONE } from './art_data.js';
 import { menuURL, FIGHTERS } from './menuart.js';
 

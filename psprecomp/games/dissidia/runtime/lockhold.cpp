@@ -1,12 +1,10 @@
-// games/dissidia/runtime/lockhold.cpp - HOLD Lock On (L, ~0.4 s) puts the lock on the EX Core when one is out; with none nothing changes; a tap keeps
-// cycling. Works in every battle mode (plain 1v1 / tag team / FFA, offline and online). It was part of the tag team code (battle-flow, 2 Dec) and
-// so never ran in a plain 1v1.
+// games/dissidia/runtime/lockhold.cpp - HOLD Lock On (L, ~0.4 s) puts the lock on the EX Core when one is out; with
+// none nothing changes; a tap keeps cycling.
 //
-// Lock-step safe (online): the decision reads only the fighter's own controller object (actor +0x5A0; it is filled by the game from the synced
-// per-player pad slot once per delivered frame, see tagteam_net.cpp pad_update_hook / ctrl_all_hook) and counts the hold in gameplay steps
-// (changes of the battle age, which moves once per logic step; the hook itself runs several times per step), never the local SDL pad or the wall clock. It writes only
-// the fighter's lock selector, which every copy does for the same fighter on the same tick. PSPRECOMP_TAGTEAM_LOCKHOLD_OFF=1 turns it off,
-// PSPRECOMP_LOCKHOLD_LOG=1 logs.
+// Lock-step safe (online): the decision reads only the fighter's own controller object (actor +0x5A0; it is filled by
+// the game from the synced per-player pad slot once per delivered frame, see tagteam_net.cpp pad_update_hook /
+// ctrl_all_hook) and counts the hold in gameplay steps (changes of the battle age, which moves once per logic step; the
+// hook itself runs several times per step), never the local SDL pad or the wall clock.
 #include "psp_memory.h"
 #include "psp_game_module.h"
 #include "psp_runtime.h"
@@ -30,16 +28,13 @@ bool dissidia_tagteam_extra_lpress(uint32_t actor);   // tagteam.cpp: the press 
 namespace {
 constexpr uint32_t ACT_BRAIN = 0x5C4u, ACT_LOCKBLK = 0x5ACu, ACT_CTRL = 0x5A0u, LOCK_NEAREST_CORE = 0x08B40A50u;
 constexpr uint32_t BTN_L = 0x10000u;   // the controller's own held word (+0, a 64-bit mask in the game's bit order: L 0x10000, R 0x20000, Square 0x8000 ..., not the PSP SceCtrl mask)
-// 4 Dec (RP6, user: "Hold L to target the EX core is activating when I use an assist"): L held as a MODIFIER (an assist call or any other L + button input) is no hold:
-// another button (R, Triangle / Circle / Cross / Square in the game's order) pressed while L is down cancels this hold. PSPRECOMP_LOCKHOLD_COMBO_OLD=1: old (L alone counted).
+// L held as a MODIFIER (an assist call or any other L + button input) is no hold: another button (R, Triangle / Circle
+// / Cross / Square in the game's order) pressed while L is down cancels this hold.
 constexpr uint32_t BTN_OTHER = 0x20000u | 0xF000u;
 constexpr float HOLD_AGE = 24.f;   // 0.4 s in battle-age units (1/60 s)
 
 uint8_t* g_r = nullptr;
 uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_r + psp_off(a), 4); return v; }
-// (13 Dec, ffa16 r3: the hold-L core lock's selector write h1+28 was a raw memcpy, unseen by the rollback write journal. A rollback put the hold state and
-// the lock cycle (g_cycs) back but left the guessed selector 2 in guest memory, and the re-simulated tick took it over: the copy that guessed "L still down"
-// locked on the EX core alone; fighter 0's lock and then its position split 160 frames later.) Through the journal now (gw.h); PSPRECOMP_LOCKHOLD_GW_OLD=1: raw.
 void wr(uint32_t a, uint32_t v) { static const bool old = std::getenv("PSPRECOMP_LOCKHOLD_GW_OLD") != nullptr;
     if (old) std::memcpy(g_r + psp_off(a), &v, 4); else gw_memcpy(g_r, g_r + psp_off(a), &v, 4); }
 bool ok(uint32_t a, uint32_t n) { return psp_guest_user_ok(a, n); }
@@ -61,8 +56,8 @@ std::map<uint32_t, Hold> g_hold;   // by fighter
 FuncPtr g_orig_lhandler = nullptr;
 constexpr uint32_t LOCK_L_HANDLER = 0x08B3AFD4u;   // the lock block's L toggle, called by the character handler when L is released (a0 = lock block, +248 = its fighter)
 
-// After a hold that moved the lock to the EX core the release of that L must not toggle the lock again (retail's release would take the lock off the
-// core / cycle it on). The tap-and-cycle behaviour of every other L stays retail's. State comes from the same synced input as the hold itself.
+// After a hold that moved the lock to the EX core the release of that L must not toggle the lock again (retail's
+// release would take the lock off the core / cycle it on).
 void lhandler_hook(uint8_t* rdram, recomp_context* ctx) {
     g_r = rdram;
     const uint32_t L = static_cast<uint32_t>(ctx->r[4]);
@@ -104,9 +99,9 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
         }
     }
     if (!g_orig_lhandler) { g_orig_lhandler = ovl_battle_lookup(LOCK_L_HANDLER); if (g_orig_lhandler) psp_dispatch_register(LOCK_L_HANDLER, lhandler_hook); }
-    // The hook runs more than once for a fighter within one gameplay step (the old per-call counting made a 0.1 s tap "a hold" after one step, so the
-    // core was taken on every tap and the release swallowed: the lock could not leave the core). One step = one change of the battle age (it moves
-    // by one logic step per gameplay tick, from the lock-step frame online), so the hold advances by that change and each step is looked at once.
+    // The hook runs more than once for a fighter within one gameplay step (the old per-call counting made a 0.1 s tap
+    // "a hold" after one step, so the core was taken on every tap and the release swallowed: the lock could not leave
+    // the core).
     const float now = dissidia_battle_age();
     if (h.last >= 0.f && now < h.last) { h = Hold(); h.gen = gen; }   // the age restarted (a new battle)
     if (h.last >= 0.f && now == h.last) return;                        // same step, already looked at
@@ -120,11 +115,8 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     }
     const bool down = (rd(ctrl) & BTN_L) != 0;
     if (lg) { static int pl = -1; if ((down ? 1 : 0) != pl) { pl = down ? 1 : 0; std::fprintf(stderr, "[LOCKHOLD] t=%.2f ctrl L %s\n", now / 60.0f, down ? "DOWN" : "up"); } }
-    // [EXTRAL] 14 Dec (user, online FFA / 2v2, the human who drives an extra: "desktop cannot lock on"; "I was being treated as a spectator"). The extra's lock
-    // block kept the override look target of its CPU set-up (+252), and retail's character handler calls the L toggle only while +252 is 0, so its L did nothing
-    // (LOCKTRACE: no call at all). On the press of the extra's L (its controller word, the synced stream: the same step on every copy) the override is cleared
-    // (tagteam.cpp dissidia_tagteam_extra_lpress); retail's own release handling and our cycle (lock_mode_hook) then work as for a seat fighter.
-    // PSPRECOMP_TAGTEAM_EXTRAL_OLD=1: old.
+    // The extra's lock block kept the override look target of its CPU set-up (+252), and retail's character handler
+    // calls the L toggle only while +252 is 0, so its L did nothing (LOCKTRACE: no call at all).
     { static const bool xl_old = env("PSPRECOMP_TAGTEAM_EXTRAL_OLD");
       if (!xl_old && down && !h.ldown && dissidia_tagteam_human_extra(owner)) dissidia_tagteam_extra_lpress(owner);
       h.ldown = down; }
@@ -142,9 +134,8 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     if (lg || env("PSPRECOMP_TAGTEAM_LOG")) std::fprintf(stderr, "[LOCKHOLD] t=%.2f owner %08X L held %.0f (%d steps): %s\n", dissidia_battle_age() / 60.0f, owner, h.age, h.calls, core ? "lock on the EX core" : "no EX core out, nothing changes");
 }
 
-// Rollback (rollback.cpp P_host_save / P_host_load): the hold state is per frame state of the synced input (the hold counter, once-per-hold, the swallowed release).
-// A rollback puts it back to the re-simulated frame's start, or the re-simulated brain ticks counted the hold again (the copies switched the lock to the EX core on different
-// frames, and a swallowed release was lost: the lock stayed on the core; Deck vs RP6 2 Dec night).
+// Rollback (rollback.cpp P_host_save / P_host_load): the hold state is per frame state of the synced input (the hold
+// counter, once-per-hold, the swallowed release).
 void dissidia_lockhold_host_save(std::vector<uint8_t>* out) {
     for (const auto& [owner, h] : g_hold) {
         const size_t at = out->size(); out->resize(at + 4 + sizeof(Hold));

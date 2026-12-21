@@ -402,10 +402,8 @@ struct TextStyle {
     Colour outline_colour = kOutline;
 };
 
-// `text` centred on `centre` (pixels), its letters `height` pixels tall from
-// stroke edge to stroke edge, squeezed sideways to at most `max_width`. With
-// `min_squeeze`, letters that would be squeezed more are made smaller
-// instead, so a long word stays legible.
+// `text` centred on `centre` (pixels), its letters `height` pixels tall from stroke edge to stroke edge, squeezed
+// sideways to at most `max_width`.
 void text(Canvas &canvas, std::string_view text, Point centre, float height, float max_width, const TextStyle &style,
           float min_squeeze = 0.0f) {
     // In units of the letters' height between the strokes' centre lines; the

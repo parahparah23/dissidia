@@ -1,6 +1,6 @@
-/* Move Studio: the shared sounds a sound event can play (not in the character's own bank): where a cue lives, play it,
-   and pick one of the common battle sounds (bank 1000 snd_battle, bank 100 snd_common). sharedsnd.js has the bank table
-   (work/studio_sharedsnd/README.md); the sounds are read from the game ISO. Loaded after editors.js. */
+/* Move Studio: the shared sounds a sound event can play (not in the character's own bank): where a cue lives, play
+   it, and pick one of the common battle sounds (bank 1000 snd_battle, bank 100 snd_common). sharedsnd.js has the
+   bank table (work/studio_sharedsnd/README.md); the sounds are read from the game ISO. */
 const SH = { rows: new Map(), audio: null };
 const SH_PICK = [[1000, 'battle sounds (snd_battle)'], [100, 'system sounds (snd_common)']];
 function shGet(path) { return isoGet(path); }

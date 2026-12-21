@@ -90,34 +90,31 @@ ONLINE = [  # name, mp_diverge.py arguments (the slow copy alternates between ho
     ('mp_same_lan', ['--same', '--mode', 'team2', '--net', 'lan']),
     ('mp_div_team2_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'a']),
     ('mp_div_team2_internet', ['--mode', 'team2', '--net', 'internet', '--slow', 'b']),
-    ('mp_div_team2_lag', ['--mode', 'team2', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_NET_SIMLAG=100,20,1']),   # 7 Dec: 100 ms link. The REMATCHLINK net forced "connected" 2.5 s into the first match's start: desync from frame 0 (with PSPRECOMP_TAGTEAM_REMATCHGATE_OLD=1 added to --env this must FAIL)
-    # 11 Dec: a member that is not listening yet must still get every word: the 100 ms link (input delay 5-6, the lead runs 9 words ahead) and the member sends nothing
-    # for its first 1.5 s (PSPRECOMP_TEST_TTLOCK_MUTE_MS). The newest 8 words alone lost word 0 for good and both copies waited for ever (the start barrier made it
-    # every other run of mp_div_team2_lag; the RP6 as a late third human). PSPRECOMP_TTLOCK_WANT_OLD=1 (--env) makes it fail.
-    # 11 Dec (xdev team3 host crash): tag rollback with forced rollbacks (every 5th frame re-simulated) across the extras' set-up. Two bugs spun the game in
-    # `libc: _exit: something wrong`: the extras' damage-module copies (host statics, PSPRECOMP_TTRB_AFD_OLD=1) and the sound heap learned line by line
-    # (a sound object's vtable undone, PSPRECOMP_ROLLBACK_SKEEP_LEARN_ALL=1). Each hit about 1 run in 2-3 (one run of this check is not a proof).
+    ('mp_div_team2_lag', ['--mode', 'team2', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_NET_SIMLAG=100,20,1']),   # 100 ms link. The REMATCHLINK net forced "connected" 2.5 s into the first match's start: desync from frame 0
+    # a member that is not listening yet must still get every word: the 100 ms link (input delay 5-6, the lead runs 9
+    # words ahead) and the member sends nothing for its first 1.5 s (PSPRECOMP_TEST_TTLOCK_MUTE_MS). Each hit about 1
+    # run in 2-3 (one run of this check is not a proof).
     ('mp_rb_team3_force', ['--mode', 'team3', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_ROLLBACK=1 PSPRECOMP_TTROLLBACK=1 PSPRECOMP_ROLLBACK_FORCE=5 PSPRECOMP_ROLLBACK_FORCE_LIGHT=1']),
     ('mp_div_team2_mute', ['--mode', 'team2', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_NET_SIMLAG=100,20,1 PSPRECOMP_TEST_TTLOCK_MUTE_MS=1500']),
-    ('mp_div_stale_team2_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'b', '--stale']),   # B has played before (stale team records): the 26 Nov VS line-up / banter bug
+    ('mp_div_stale_team2_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'b', '--stale']),   # B has played before (stale team records): the VS line-up / banter bug
     ('mp_div_team3_lan', ['--mode', 'team3', '--net', 'lan', '--slow', 'b']),
     ('mp_div_team3_internet', ['--mode', 'team3', '--net', 'internet', '--slow', 'a']),
     ('mp_div_ffa_lan', ['--mode', 'ffa', '--net', 'lan', '--slow', 'a']),
-    ('mp_pack_bartz_internet', ['--same', '--mode', 'team2', '--net', 'internet', '--pack']),   # A has the Bartz D1 moves installed, B gets the pack online (27 Nov: ability costs + chrl row differed -> desync); fails (rc 2) without ~/dissidia/tt/s2/packmods_bartz (a built mods folder with bartz-dff)
-    ('mp_div_fps90_internet', ['--mode', 'team2', '--net', 'internet', '--slow', 'a', '--fps-a', '120', '--fps-b', '90']),   # 27 Nov: every copy above 30 fps (one copy at 30 makes the group run at 30), an uneven-step rate (90) against 120: the fighters' first update took each machine's own frame step
+    ('mp_pack_bartz_internet', ['--same', '--mode', 'team2', '--net', 'internet', '--pack']),
+    ('mp_div_fps90_internet', ['--mode', 'team2', '--net', 'internet', '--slow', 'a', '--fps-a', '120', '--fps-b', '90']),   # every copy above 30 fps (one copy at 30 makes the group run at 30), an uneven-step rate (90) against 120: the fighters' first update took each machine's own frame step
     ('mp_div_unlocked_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'b', '--fps-a', '90', '--fps-b', '1000']),   # 1000 = the Unlocked setting
     ('mp_div_ffa_internet', ['--mode', 'ffa', '--net', 'internet', '--slow', 'b']),
 ]
 
 
 EXTENDED = [   # release-only single-player checks (run with --extended; tools/full_regression.sh --release): one name per line, each handled by run_check()
-    'sp_vig_wide',   # 9 Dec: the lock-on screen pulse reaches the real corners of a widescreen picture; PSPRECOMP_TAGTEAM_VIG_WIDE_OLD=1 (--env) makes it fail
+    'sp_vig_wide',
     'sp_ffa_ko',
     'sp_ffa_tagin',
     'sp_lockhold_combo',
     'sp_chase_noslow',
-    'sp_excore_ring',    # 19 Dec: texture offset steps (the EX core ring's flipbook) are not blended at 150 fps; real GPU (BT_GPU=auto, ~100 s); PSPRECOMP_INTERP_UVSTEP_OLD=1 (--env) makes it fail
-    'sp_excore_light',   # 19 Dec: the EX core's pickup light stays on at 150 fps (no 1-in-5 gaps); needs a real GPU (BT_GPU=auto, ~100 s); PSPRECOMP_EXCORE_LIGHT_OLD=1 (--env) makes it fail
+    'sp_excore_ring',
+    'sp_excore_light',
     'sp_dlc_look',
     'sp_3v3_extras',
     'sp_ffa_then_2v2',
@@ -125,13 +122,13 @@ EXTENDED = [   # release-only single-player checks (run with --extended; tools/f
     'mp_tag_forfeit',
     'mp_tag_forfeit_host',
     'mp_tag_forfeit_down',
-    'mp_link_cycle',   # 9 Dec: online link layer after a match (net owner), 2 cycles each of rematch and leave-room; PSPRECOMP_LINKQUEUE_OLD=1 (--env) makes it fail
+    'mp_link_cycle',
 ]
 
 ONLINE_EXT = [  # release-only online checks (EXTENDED names, mp_diverge.py --forfeit: one player forfeits from the pause menu, BOTH copies must end the match as a forfeit, no disconnect pause)
-    ('mp_tag_forfeit', ['--same', '--mode', 'team2', '--net', 'lan', '--forfeit', 'B', '--secs', '20']),   # the joiner forfeits (5 Dec: the other machine showed the disconnect countdown)
+    ('mp_tag_forfeit', ['--same', '--mode', 'team2', '--net', 'lan', '--forfeit', 'B', '--secs', '20']),   # the joiner forfeits
     ('mp_tag_forfeit_host', ['--same', '--mode', 'team2', '--net', 'lan', '--forfeit', 'A', '--secs', '20']),   # the host forfeits
-    ('mp_tag_forfeit_down', ['--same', '--mode', 'team2', '--net', 'lan', '--forfeit', 'A', '--secs', '20', '--env', 'PSPRECOMP_TAGTEAM_TEST_FORFEITNOBODY=1']),   # 7 Dec: the forfeiter drives nobody at that frame (the AI holds his slot after a swap): the match must still end (FORFEITDOWN_OLD)
+    ('mp_tag_forfeit_down', ['--same', '--mode', 'team2', '--net', 'lan', '--forfeit', 'A', '--secs', '20', '--env', 'PSPRECOMP_TAGTEAM_TEST_FORFEITNOBODY=1']),   # the forfeiter drives nobody at that frame (the AI holds his slot after a swap): the match must still end
 ]
 
 KNOWN_FAIL = {   # check name -> why it is expected to fail (a TODO in docs/tag-team.md): the summary labels it KNOWN FAIL and it does not fail the run; empty once fixed
@@ -629,7 +626,7 @@ def check_ffa_ko_hud(a, out):
     fixed = [l for l in lines if re.search(r'\[KOPANEL\] t=([\d.]+)s side \d \(' + re.escape(killer) + r'\)', l) and ko <= float(re.search(r't=([\d.]+)s', l).group(1)) <= ko + 1.0]
     v.note('killer %s: %d [KOPANEL] within 1 s, %d [PANELFIX] within 4 s' % (killer, len(fixed), len(late)))
     v.check(not late, 'the killer\'s BRV panel does not wait for the 2.5 s [PANELFIX] reconcile after his lethal hit (%d fixes)' % len(late))
-    # (13 Dec, user: "switching targets shows the red part of the bar for the diff of hp of the new target") a big panel changing fighter starts no damage ghost
+    # a big panel changing fighter starts no damage ghost
     hits = set()
     for l in lines:
         mh = re.match(r'\[HPDMG\] t=[\d.]+s .*\(HP (\d+) -> (\d+) of', l)
@@ -993,7 +990,7 @@ def check_3v3_extras(a, out):
         os.makedirs(d, exist_ok=True)
         cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fast_start.py'), '3v3', '--work', os.path.abspath(a.work), '--out', d, '--player', '11', '--cpu', '12',
                '--stage', '12', '--seconds', str(secs), '--env', 'PSPRECOMP_TAGTEAM_TESTPART=20,22;%d,%d' % (c1, c2), '--env', 'PSPRECOMP_TAGTEAM_LOG=1', '--env', 'PSPRECOMP_FIGHTER_LOG=1']
-        for kv in os.environ.get('TT_3V3_ENV', '').split():   # e.g. PSPRECOMP_TAGTEAM_EXTRALB_OLD=1: shows the check failing with the fix off
+        for kv in os.environ.get('TT_3V3_ENV', '').split():   # e.g.
             cmd += ['--env', kv]
         r = subprocess.run(cmd, capture_output=True, text=True)
         log = os.path.join(d, 'run_30.log')
@@ -1054,8 +1051,6 @@ def check_mp_ffa_group_picks(a, out):
     Asserts: every copy's [TTVS] line-up has the same fighters (names stripped), every human-driven extra has the same side on every copy, no 'NO owner record', NETSYNC 0 mismatched,
     each of A / C owns two rows in the final [TTCPU] group line. PSPRECOMP_TAGTEAM_FFAGRP_OLD=1 (--env) makes it fail."""
     import fcntl
-    # (15 Dec, #232: the tag-ins are the default picks (third row, one per copy); the old fixed cursors landed on a fighter another player had as his main,
-    # which the FFA Player Select now greys out (user 15 Dec: nobody shares a fighter in FFA), so the pick could not be made)
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     lock = None
@@ -1084,7 +1079,7 @@ def check_mp_ffa_group_picks(a, out):
         else:
             lineups[side] = None
         extras[side] = sorted(re.findall(r'\[TTLOCK\] extra \d+ \(\w+, char (\d+), side (\d+)\) is human-driven', '\n'.join(lines)))
-        xfiles[side] = re.findall(r'\[XAS\] t=[\d.]+s extra \w+ \(char (\d+), side \d\) got assist actor \w+: char (\d+) \(file id (\d+)', '\n'.join(lines))   # 9 Dec: the extras' assist files
+        xfiles[side] = re.findall(r'\[XAS\] t=[\d.]+s extra \w+ \(char (\d+), side \d\) got assist actor \w+: char (\d+) \(file id (\d+)', '\n'.join(lines))   # the extras' assist files
         grp = [l for l in lines if l.startswith('[TTCPU] group:')]
         v.note('copy %s: %s' % (side, grp[-1][:200] if grp else 'no group line'))
         v.check(not any('NO owner record' in l for l in lines), 'copy %s: every extra found its owner record' % side)
@@ -1260,8 +1255,6 @@ def check_mp_ffa_own_tagin(a, out):
     Asserts: rc 0; every copy logs the own tag-in line; the human-driven extras (char, side) are the same on every copy and there are 2; NETSYNC 0 mismatched on every copy; no 'NO owner record'.
     PSPRECOMP_TAGTEAM_FFAOWN_OLD=1 (--env) makes it fail (no own tag-in comes in). Not covered: the "You"-row verdict (FFAYOU) needs the result screen, which this short fight does not reach."""
     import fcntl
-    # (15 Dec, #232: the tag-ins are the default picks (third row, one per copy); the old fixed cursors landed on a fighter another player had as his main,
-    # which the FFA Player Select now greys out (user 15 Dec: nobody shares a fighter in FFA), so the pick could not be made)
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     lock = None
@@ -1358,8 +1351,6 @@ def check_mp_own_records(a, out):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    # (16 Dec: with the own setup exchange (phase 1, the default) retail's PTP transfer is skipped and the blocks are dropped when it ends, so the compare
-    # saw 0 blocks: the measure needs retail's transfer, OWNSESSION_OLD)
     env = ' '.join(['PSPRECOMP_TEST_OWNREC=1', 'PSPRECOMP_TAGTEAM_OWNSESSION_OLD=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
            '--secs', '15', '--slot', str(lock[0]), '--out', out, '--env', env]
@@ -1480,9 +1471,9 @@ def check_mp_rotate_teams(a, out):
             if sd in b1: break
             b1.append(sd)
         v.check('4' in b1 and set(b1) <= {'4', '5'}, 'copy %s: waiting seats rotated in (%s; seat 5 only when its team still fights)' % (side, ','.join(b1) or 'none'))
-        if side == 'A':   # (15 Dec: the host's Battle Lobby row ON STAGE = 4)
+        if side == 'A':
             v.check(any("4 fighters on the stage (the lobby's ON STAGE)" in l for l in lines), "the host's lobby row ON STAGE puts 4 fighters on the stage")
-        if side == 'A':   # (15 Dec: the players' teams come from their beacons, the last one seen when the pick row is gone; never the seat default)
+        if side == 'A':
             st = [l for l in lines if re.search(r'\[TEAMS\] Teams mode: seat \d+ \((me|player)\)', l)]
             dflt = [l.strip() for l in st if l.rstrip().endswith('(default)')]
             v.check(len(st) >= 3 and not dflt, "the host has every player's own team (%d seat line(s), %d default%s)" % (len(st), len(dflt), (': ' + dflt[0][-60:]) if dflt else ''))
@@ -1493,7 +1484,7 @@ def check_mp_rotate_teams(a, out):
         pnl = [l.strip().rsplit(' ', 1)[-1] for l in lines if '[TTLOBBY] Teams panel: the seats\' teams' in l]
         if any('LOBBYFIRST_OLD' in x for x in a.env_extra):
             v.check(bool(pnl) and bool(hst) and pnl[-1] == hst[0], "copy %s: the Battle Lobby's panel groups the seats as the host's layout (panel %s, host %s)" % (side, pnl[-1] if pnl else 'none', hst[0] if hst else 'none'))
-        elif side == 'A':   # (17 Dec: the host's Battle Lobby comes first, while the players pick: it has the players' seats only, the CPU rows come later; the members never open it)
+        elif side == 'A':
             hp = pnl[-1].split(',') if pnl else []
             v.check(bool(hp) and bool(hst) and sorted(hst[0].split(',')[:len(hp)]) == sorted(hp), "copy A: the host's Battle Lobby panel groups the players' seats as the host's layout (panel %s, host %s)" % (pnl[-1] if pnl else 'none', hst[0] if hst else 'none'))
         rch = [m.group(1) for m in (re.search(r'\[ROTATE\] t=[\d.]+s .*waiting seat \d+ \((?:player|CPU), ([^)]+)\) comes', l) for l in lines) if m]
@@ -1612,8 +1603,8 @@ def check_mp_tag_menu(a, out):
         tin = [l for l in tm if re.search(r"seat 0's \S+ tags out .* to the end of the line; waiting seat 4 \(CPU, ", l)]
         v.check(bool(tin), "copy %s: SELECT + Triangle tagged seat 0 out to the end of the line and waiting seat 4 in (%s)" % (side, tin[0][-80:] if tin else 'no tag'))
         v.check(any('refused: nobody at that bench place' in l for l in tm), 'copy %s: bench place 2 (nobody) is refused' % side)
-        r0 = next((i for i, l in enumerate(lines) if re.search(r"seat 0's \S+ tags out .* to the end of the line; waiting seat 4", l)), None)   # (16 Dec, device test: the tag-in stood at (0,0,0); TAGTEAM_TAGPOS_OLD=1 fails it)
-        rb = next((m for l in reversed(lines[max(0, (r0 or 0) - 400):r0 or 0]) for m in [re.search(r'\[TAGMENU\] t=\S+ ([0-9A-F]{8}) going out stands at (-?[\d.]+),(-?[\d.]+),(-?[\d.]+) ', l)] if m), None)   # (17 Dec: the outgoing fighter's live place; the rebuild's logged pos is the side's spawn spot, which only matched while he stood near it)
+        r0 = next((i for i, l in enumerate(lines) if re.search(r"seat 0's \S+ tags out .* to the end of the line; waiting seat 4", l)), None)
+        rb = next((m for l in reversed(lines[max(0, (r0 or 0) - 400):r0 or 0]) for m in [re.search(r'\[TAGMENU\] t=\S+ ([0-9A-F]{8}) going out stands at (-?[\d.]+),(-?[\d.]+),(-?[\d.]+) ', l)] if m), None)
         tp = next((m for l in lines[r0 or 0:(r0 or 0) + 400] for m in [rb and re.search(r'\[TELEPORT\] t=\S+ %s \(char \d+\) rebuild finish: .* -> \((-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\)' % rb.group(1), l)] if m), None) if r0 is not None else None
         dd = math.hypot(float(tp.group(1)) - float(rb.group(2)), float(tp.group(3)) - float(rb.group(4))) if rb and tp else None
         v.check(dd is not None and dd <= 4.0, 'copy %s: the one who tagged in stands where the one going out stood (%s)' % (side, 'off by %.1f' % dd if dd is not None else 'no rebuild / finish line'))
@@ -1628,7 +1619,7 @@ def check_mp_tag_menu(a, out):
         gil = re.search(r"waiting seat 4 \(CPU, ([^)]+)\)", tin[0]).group(1) if tin else None
         v.check(bool(res) and bool(gil) and re.search(r'\| \d+\. P\d+ %s\S* CPU Lv(\d+) ' % re.escape(gil), res[0]) is not None and not re.search(r'\| \d+\. P\d+ %s\S* CPU Lv1 ' % re.escape(gil), res[0]),
                 'copy %s: the CPU that tagged in has its row at the CPUs\' level, not Lv1 (%s)' % (side, gil or 'none'))
-        gb = [re.sub(r't=[\d.]+s rebuild [0-9A-F]{8}: ', '', l.strip()) for l in lines if 'gauges from the bench:' in l]   # (16 Dec: the fighter who went out comes back with his EX / assist gauges)
+        gb = [re.sub(r't=[\d.]+s rebuild [0-9A-F]{8}: ', '', l.strip()) for l in lines if 'gauges from the bench:' in l]
         v.check(bool(gb), 'copy %s: a fighter back from the bench got his gauges back (%s)' % (side, gb[0][-40:] if gb else 'none'))
         if side == 'A': gb_a = gb
         else: v.check(gb == gb_a, 'copy %s: the same bench gauges as copy A' % side)
@@ -1675,7 +1666,7 @@ def check_mp_tag_keeplock(a, out):
         v.check(False, 'no free port slot')
         return v.ok, v.lines
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TAGMENU_FREE=1', 'PSPRECOMP_TAGTEAM_TAGMENU_CD=0'] + list(a.env_extra))
-    # the switching press at 14.5 s, not 13.5: battle phase 3 (input on) starts at 13.5 s, a press there raced it (19 Dec, one run in two: L never seen)
+    # the switching press at 14.5 s, not 13.5: battle phase 3 (input on) starts at 13.5 s, a press there raced it
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '4', '--cpus', '0',
            '--ffa-teams', '4', '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--secs', '90', '--post-cross', '45', '--tagmenu', '12:0:0x100:400;14.5:0:0x100:400;17:0:tri', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
@@ -1719,7 +1710,7 @@ def check_mp_team1v1(a, out):
     LB = log_lines(os.path.join(out, 'run_B.log')) if os.path.exists(os.path.join(out, 'run_B.log')) else []
     rl = [l.strip().rsplit('first room type ', 1)[-1] for l in LB if '[ONLINEMS] room list:' in l]
     v.check('1 v 1' in rl, "copy B's room search names the room's game type 1 v 1 (%s)" % rl)
-    ds = [l for l in L if '[NETSYNC] DESYNC' in l]   # (17 Dec: tag_live() for the lone battle let the queued extras spawn, differently on the machines)
+    ds = [l for l in L if '[NETSYNC] DESYNC' in l]
     sp = [l for l in L if '[TAGTEAM] spawn side' in l]
     ci = [l for l in L if '[TAGTEAM] t=' in l and 'slot call-in:' in l]
     v.check(bool(ci), 'the KO at 30 s brings his benched fighter in (%s)' % (ci[0].split('slot call-in: ', 1)[-1][:60] if ci else 'no slot call-in'))
@@ -1796,13 +1787,12 @@ def check_mp_team1v1_xrec(a, out, env_b='', fpp=3, kolist='slot0:30,slot0:50', s
         v.check(len(ci) >= 2, 'the KOs at 30 / 50 s bring the 2nd and the 3rd fighter in (%d slot call-ins)' % len(ci))
     ds = [l for l in L if '[NETSYNC] DESYNC' in l]
     v.check(not ds, 'no desync (%d DESYNC lines%s)' % (len(ds), (': ' + ds[0].split('] ', 1)[-1][:80]) if ds else ''))
-    # 17 Dec (user: "the before battle summery and opponent info screen only showed 2 fighters from each team"): the VS cards show every reserve (VSALLRES_OLD) and the
-    # opponent info page lists every opponent fighter (OPPINFO_ALLRES_OLD)
+    # the VS cards show every reserve and the opponent info page lists every opponent fighter
     vc = [l for l in L if '[TTVS] ffa cards' in l]
     v.check(bool(vc) and all(t.endswith('+%d' % (fpp - 1)) for t in vc[-1].split(':', 1)[-1].split()), 'the VS page shows each player\'s %d fighters (%s)' % (fpp, vc[-1].split(': ', 1)[-1] if vc else 'no [TTVS] ffa cards line'))
     op = [int(m.group(1)) for m in (re.search(r'\[OPPINFO\] page \w+: (\d+) opponent', l) for l in L) if m]
     v.check(bool(op) and op[-1] >= fpp, 'the opponent info page lists the %d opponent fighters (%s)' % (fpp, op[-1] if op else 'no [OPPINFO] page line'))
-    inv = [l for l in L if '[INVIS]' in l and ' slot: ' in l and ' model 00000000 ' in l]   # (17 Dec: the side object's put-back zeroed a new graphics node: SLOTOBJ200_OLD)
+    inv = [l for l in L if '[INVIS]' in l and ' slot: ' in l and ' model 00000000 ' in l]
     v.check(not inv, 'every slot fighter has a model (%d lines without: %s)' % (len(inv), inv[0].split('] ', 1)[-1][:80] if inv else ''))
     return v.ok, v.lines
 
@@ -2005,7 +1995,7 @@ def check_mp_tag_neutral(a, out):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_NOTNEUTRAL=300', 'PSPRECOMP_TAGTEAM_TAGMENU_FREE=1', 'PSPRECOMP_TAGTEAM_TEST_TAGENTR=60'] + list(a.env_extra))   # (16 Dec: TAGENTR: the tag-in waits for an entrance first; TAGWAIT2_OLD then skips the neutral wait's line)
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_NOTNEUTRAL=300', 'PSPRECOMP_TAGTEAM_TAGMENU_FREE=1', 'PSPRECOMP_TAGTEAM_TEST_TAGENTR=60'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '3', '--cpus', '3',
            '--ffa-teams', '6', '--my-team', 'A:0,B:1,C:0', '--cpu-teams', '1,0,1', '--on-stage', '4', '--post-cross', '25',
            '--tagmenu', '9:0:tri', '--slot', str(lock[0]), '--out', out, '--env', env]
@@ -2235,7 +2225,6 @@ def check_mp_party_panel(a, out):
         be_all[c] = bec
         v.check(not any('[CPUTAG] CPU fighter' in l and 'tag-in 3 ' in l for l in L[c]), 'copy %s: no CPU fighter past its count' % c)
         v.note('copy %s: %d "[CPUTAG] ... tag-in 2" line(s) (the chain reaches the 3rd only when the CPU fighter and its first tag-in both fall)' % (c, len([l for l in L[c] if '[CPUTAG] CPU fighter' in l and 'tag-in 2 ' in l])))
-    # 16 Dec (CPU edits, user: "allow people to edit the cpus on their team including removing fighters or the cpu entirely" / "adding cpus to your team is fine, allow it")
     num = lambda pat: ([int(x.group(1)) for x in (re.search(pat, l) for l in mm) if x] or [0])[-1]
     ch1, ch2 = num(r'cpuedit: B cpu set 0 0 (\d+) 7'), num(r'cpuedit: B cpu set 1 0 (\d+) 7')
     v.note('CPU edits: B gave its CPU char %d (Black Mage), then its new CPU char %d (Black Mage)' % (ch1, ch2))
@@ -2250,14 +2239,12 @@ def check_mp_party_panel(a, out):
     v.check(any('[CPUEDIT] CPU row 0 removed, 1 CPU row(s) left (a member asked)' in l for l in L['A']), 'copy A (host): B\'s CPU row removed')
     v.check(any('[CPUEDIT] CPU row 1 added on TEAM B (a member asked)' in l for l in L['A']), 'copy A (host): B added a CPU to its own team')
     v.check(any('[CPUEDIT] CPU row 0: fighter 2 removed, 2 left (the host)' in l for l in L['A']), 'copy A (host): removed the 3rd fighter of the other CPU')
-    # 17 Dec (user: "Adding a Random fighter to a CPU when no character is left for that slot shows nothing"): a Random add gets a fighter (here the pool is big enough
-    # either way; mp_cpu_pool runs the short pool, where PSPRECOMP_TAGTEAM_CPURAND_OLD=1 fails)
+    # a Random add gets a fighter
     ra = [l for l in mm if 'cpuedit: A CPU 0 after the Random add' in l]; rx = re.search(r'"x": \[(\d+)', ra[-1]) if ra else None
     v.check(bool(rx) and int(rx.group(1)) > 0, 'copy A (host): a Random add of CPU 0\'s 3rd gets a fighter (char %s)' % (rx.group(1) if rx else 'none'))
     v.check(be_all.get('A') and be_all.get('A') == be_all.get('B') and ch2 > 0 and len(be_all['A']) > 1 and be_all['A'][1][0] == str(ch2), 'both copies: the battle uses the edited CPU line-up (new CPU 1 = char %d; %s / %s)' % (ch2, be_all.get('A'), be_all.get('B')))
     for c in 'AB':
         v.check(any(re.search(r'\[CPUEDIT\] battle: CPU fighter char %d .* fights with job 7' % ch2, l) or re.search(r'\[JOBFX\] init actor \S+ char %d .* job 7 ' % ch2, l) for l in L[c]), 'copy %s: the battle gives the edited CPU fighter (char %d) the job a player set (Black Mage)' % (c, ch2))
-    # 16 Dec (user, RP6: "pressing O brings up the retail "disconnect" dialog box. I was trying to exit the new party panel submenu")
     v.check(any('the Circle that closes one of our panels is ours' in l for l in L['B']), 'copy B: the Circle that closes the party panel never reaches the retail screen')
     st = [l for l in mm if 'cpuedit: B state after the Circle' in l]
     v.check(bool(st) and '"screen":true' in st[-1] and '"panel":[0,' in st[-1], 'copy B: after a real Circle the panel is closed and the players screen still has the screen (no retail disconnect dialog; %s)' % (st[-1][-120:] if st else 'no state'))
@@ -2459,7 +2446,7 @@ def check_mp_teams12(a, out):
             else: v.check(lay[0] == first, 'copy %s: the same layout as copy A' % side)
         if any('LOBBYFIRST_OLD' in x for x in a.env_extra):
             v.check(bool(lay) and any(l.strip().endswith(lay[0]) for l in tp), "copy %s: the lobby panel showed the same 12 seats' teams" % side)
-        elif side == 'A':   # (17 Dec: the host's Battle Lobby comes first, before the CPU rows: its panel has the players' seats only; the members never open it)
+        elif side == 'A':
             hp = tp[-1].strip().rsplit(' ', 1)[-1].split(',') if tp else []
             v.check(bool(lay) and bool(hp) and sorted(lay[0].split(',')[:len(hp)]) == sorted(hp), "copy A: the host's lobby panel grouped the players' seats as the 12-seat layout's players (panel %s; the layout's seats are in MAC order)" % (','.join(hp) or 'none'))
         rot = [int(m.group(1)) for l in lines for m in [re.search(r'\[ROTATE\] t=[\d.]+s .* waiting seat (\d+) \(CPU', l)] if m]
@@ -2470,7 +2457,7 @@ def check_mp_teams12(a, out):
         v.check(any(re.search(r'\[FFARES\] result rows 1-6 of \d+ shown \(page 1 of 2\)', l) for l in lines), 'copy %s: the result screen pages its rows (page 1 of 2)' % side)
         if side == 'A': v.check(any(re.search(r'players screen: rows ([7-9]|1[01])-12 of 12 shown', l) for l in lines), 'copy A (host): the players screen scrolled to the last rows (7-12; roster B fits five or six, by the team ribbons)')
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
-        ds = sum(1 for l in lines if l.startswith('[NETSYNC] DESYNC'))   # (17 Dec: the count restarts each battle; a first-battle split a resync patched passed)
+        ds = sum(1 for l in lines if l.startswith('[NETSYNC] DESYNC'))
         v.check(bool(mm) and mm[-1] == 0 and ds == 0, 'copy %s: NETSYNC desyncs %d in every battle (mismatched %s)' % (side, ds, mm[-1] if mm else 'no count'))
     return v.ok, v.lines
 
@@ -2533,7 +2520,7 @@ def check_mp_teams_mode(a, out):
         v.check(len(hits) - len(same) >= 1 and not same, 'copy %s: hits only between teams' % side)
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
         v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
-        if side == 'B':   # (17 Dec, user: "On the client side, custom game mode shows as FFA"; PSPRECOMP_TAGTEAM_ROOMTYPE_OLD=1 fails it)
+        if side == 'B':
             rl = [l.strip().rsplit('first room type ', 1)[-1] for l in lines if '[ONLINEMS] room list:' in l]
             v.check('Custom' in rl, "copy B's room search names the room's game type Custom (%s)" % rl)
     return v.ok, v.lines
@@ -2641,8 +2628,8 @@ def check_mp_extra_driver(a, out):
             v.check(bool(fr), 'copy C: the HUD\'s own side is its extra\'s side 1, so Lightning\'s paradigm widget (COM) stays on her own panel ([HUDSIDE])')
             sh = [(int(m.group(1)), int(m.group(2))) for l in lines for m in [re.search(r'\[XVIEW\] .*\(extra \d+\) .* camslot (-?\d+) .*\| shown slot (\d+) ', l)] if m]
             v.check(bool(sh) and sh[-1][0] >= 4 and sh[-1][1] == sh[-1][0], 'copy C: the game itself shows its extra\'s camera slot (camslot / shown: %s)' % (sh[-1] if sh else '-',))
-            # (19 Dec, user: "the targeting marker needs to work properly for players 3-6"): the "you are targeted" marker of C's HUD is about its extra: the
-            # fighter it counts as "me" and as the player's own ("hum") is the extra, and an enemy whose target word names the extra lights it. HUDSIDE_OLD: hum = slot 0's fighter.
+            # the "you are targeted" marker of C's HUD is about its extra: the fighter it counts as "me" and as the
+            # player's own ("hum") is the extra, and an enemy whose target word names the extra lights it.
             xa = [m.group(1) for l in lines for m in [re.search(r'\[LOCALPL\] .* ([0-9A-F]{8}) \(extra, char \d+\): this machine\'s local player now', l)] if m]
             au = [m for l in lines for m in [re.search(r'\[LOCKIND\] audit \S+ ([0-9A-F]{8}) c\d+: \+2FC ([0-9A-F]{8}) \+300 ([0-9A-F]{8}) .* me ([0-9A-F]{8}) hum ([0-9A-F]{8}) -> (ON|off)', l)] if m]
             mine = [m for m in au if xa and m.group(4) == xa[0]]
@@ -2700,8 +2687,8 @@ def check_mp_extra_summon(a, out):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    # (user: "use vaan from my Ender save, he has a manual summon"): the user's Ender save (pulled from the RP6, docs/testing.md) when it is here: C picks Vaan
-    # (char 30, stone 28); else the test aid writes stone 18. TT_ENDER_SAVE = its ms0 folder.
+    # the user's Ender save (pulled from the RP6, docs/testing.md) when it is here: C picks Vaan (char 30, stone 28);
+    # else the test aid writes stone 18. TT_ENDER_SAVE = its ms0 folder.
     ender = os.environ.get('TT_ENDER_SAVE', os.path.expanduser('~/dissidia/saves/ender/ms0'))
     real = os.path.isdir(os.path.join(ender, 'PSP', 'SAVEDATA', 'ULUS10566GameData00'))
     stone = 28 if real else 18
@@ -2933,8 +2920,9 @@ def check_mp_extra_ko(a, out, rb=False):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    # (rb, mp_extra_ko_rb: rollback on, a mispredicted word every 3rd frame from frame 321 on, so the KO frame 480 is re-simulated: the undo puts the mark back where it was and
-    # the re-simulated frame must move it again - it follows the battle state, which the re-simulation replays. The last mark line after the re-simulated KO is the slot fighter's.)
+    # (rb, mp_extra_ko_rb: rollback on, a mispredicted word every 3rd frame from frame 321 on, so the KO frame 480 is
+    # re-simulated: the undo puts the mark back where it was and the re-simulated frame must move it again - it follows
+    # the battle state, which the re-simulation replays.
     rbenv = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_TTRB_MISPREDICT=3', 'PSPRECOMP_TTRB_MISPREDICT_DEPTH=4'] if rb else []
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_TEST_STAGE_RULES=11,0', 'PSPRECOMP_TAGTEAM_KOLIST=extra1:16', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1'] + rbenv + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
@@ -3015,7 +3003,7 @@ def check_mp_ffa_pick_race(a, out):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_FFASHARE_OLD=1'] + list(a.env_extra))   # (18 Dec: FFA players may share a fighter now; the race rule is the 15 Dec one, kept with FFASHARE_OLD)
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_FFASHARE_OLD=1'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--concurrent',
            '--same-main', '--secs', '5', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
@@ -3175,7 +3163,7 @@ def check_mp_ffa_cpu_damage(a, out):
            '--secs', '150', '--slot', str(lock[0]), '--out', out, '--env', env, '--oppinfo', '2']
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
-    for side in 'AB':   # 10 Dec: Opponent Info of the online Free-for-all lists the CPU fighters too (they had "no record yet"); PSPRECOMP_OPPINFO_CPUREC_OFF=1 fails it
+    for side in 'AB':   # Opponent Info of the online Free-for-all lists the CPU fighters too (they had "no record yet"); PSPRECOMP_OPPINFO_CPUREC_OFF=1 fails it
         L = log_lines(os.path.join(out, 'run_%s.log' % side)) if os.path.exists(os.path.join(out, 'run_%s.log' % side)) else []
         pg = [int(m.group(1)) for l in L for m in [re.search(r'\[OPPINFO\] page \w+: (\d+) opponent', l)] if m]
         nr = [l for l in L if l.startswith('[OPPINFO]') and 'no record yet' in l]
@@ -3192,8 +3180,8 @@ def check_mp_ffa_cpu_damage(a, out):
         v.check(len(ee) > 0, 'copy %s: the CPU fills\' extras hurt each other ([HPDMG] extra > extra)' % side)
         v.check(not wh, 'copy %s: no [HPWHIFF] on an extra (%d)%s' % (side, len(wh), ': ' + wh[0][:160] if wh else ''))
         v.check(mm and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
-    # the same run, the host's Battle Lobby of the online Free-for-all (7 Dec): no ASSIST row (FFAASSISTROW_OLD=1: the row), assist always on (FFAASSIST_OLD=1: the lobby's own value, default off here),
-    # no CPU FILL / CPU STRENGTH rows (the players screen has the CPU teams)
+    # the same run, the host's Battle Lobby of the online Free-for-all: no ASSIST row, assist always on, no CPU FILL /
+    # CPU STRENGTH rows (the players screen has the CPU teams)
     A = log_lines(os.path.join(out, 'run_A.log'))
     rows = [l for l in A if l.startswith('[TTLOBBYROWS]') and ' sp 0 ' in l and ' mode 3 ' in l]
     last = rows[-1].split(': ', 1)[1] if rows else ''
@@ -3205,8 +3193,8 @@ def check_mp_ffa_cpu_damage(a, out):
     return v.ok, v.lines
 
 
-# 7 Dec: the retail Group Battle tally ("Tournament", 1st..5th rows) showed "Lv" with no icon / name on every row of the devices' builds. Cause: the generated code of ~/dissidia/work_tsgen4
-# (a Nov 20 generator run) lacked these functions, which the Dec 4 generator finds; the runtime built fine with PSPRECOMP_ALLOW_STALE. (overlay dir name, function)
+# the retail Group Battle tally ("Tournament", 1st..5th rows) showed "Lv" with no icon / name on every row of the
+# devices' builds. (overlay dir name, function)
 REQUIRED_GENERATED = [('menu', '08A18958'), ('menu', '08A6E740'), ('menu', '08A6E870'), ('menu', '08A79780'), ('menu', '08B01DA0'), ('battle', '08A3CA48'), ('battle', '08A43B30'), ('main', '088F2978')]
 
 
@@ -3694,7 +3682,6 @@ def check_mp_rb_hold_guess(a, out):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    # (12 Dec, issue #223: hold passes are recorded as gameplay passes by default now, so the barrier path this checks runs only with PSPRECOMP_ROLLBACK_HOLD_LOGIC_OLD=1)
     env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_NET_LINK_LOG=1', 'PSPRECOMP_TEST_STALL=12:4', 'PSPRECOMP_ROLLBACK_MISPREDICT_HOLD=10', 'PSPRECOMP_ROLLBACK_HOLD_LOGIC_OLD=1'] + list(a.env_extra)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'plain', '--secs', '45',
            '--slot', str(lock[0]), '--out', out, '--env', ' '.join(env)]
@@ -3790,8 +3777,8 @@ def check_mp_rb_crystal_stop(a, out):
             if m: fi[int(m.group(1))] = (m.group(2), m.group(3))
             m = re.search(r'\[ORBSTOOD\] f(\d+) all (\w+) pos (\w+)', l)
             if m: sd[int(m.group(1))] = (m.group(2), m.group(3))
-        # (14 Dec, #234) a frame re-simulated with changed pads (a real late word from the peer, not a forced rollback) may differ from its first pass:
-        # the input was different. Only frames whose re-simulation had the same pads are compared.
+        # a frame re-simulated with changed pads (a real late word from the peer, not a forced rollback) may differ from
+        # its first pass: the input was different. Only frames whose re-simulation had the same pads are compared.
         chg = set()
         for l in ls:
             m = re.search(r'\[ROLLBACK\] REDO frames (\d+)\.\.(\d+) \(pads changed\)', l)
@@ -4564,7 +4551,7 @@ def check_mp_ffa_stage_row(a, out):
         return v.ok, v.lines
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
            '--main-rights', '0,3,1', '--tag-rights', '1,2,0', '--pick-order', '2,0,1', '--secs', '30', '--slot', str(lock[0]), '--out', out,
-           '--env', ' '.join(['PSPRECOMP_TAGTEAM_FFAROW_OLD=1', 'PSPRECOMP_TAGTEAM_OWNPICK_OLD=1'] + a.env_extra)]   # (15 Dec: A and C sharing a fighter only exists on retail's online Player Select; the FFA default (own pick) greys it out)   # (#231 step 2a: the planned rows put the first seat on row 0, so the stage character is always on its first row; the old layout keeps stage_index under test)
+           '--env', ' '.join(['PSPRECOMP_TAGTEAM_FFAROW_OLD=1', 'PSPRECOMP_TAGTEAM_OWNPICK_OLD=1'] + a.env_extra)]   #    # (#231 step 2a: the planned rows put the first seat on row 0, so the stage character is always on its first row; the old layout keeps stage_index under test)
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'mp_menus exit 0 (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
@@ -4780,8 +4767,7 @@ def check_mp_lobby_first(a, out):
     v.check(op is not None and cl is not None and pk is not None and op < cl < pk, 'host: it closed before his own pick (open %s, closed %s, pick %s)' % (op, cl, pk))
     st = at(r'DONE, the Battle Lobby was set first: straight to the battle')
     v.check(dn is None and st is not None and cl is not None and st > cl, 'host: DONE went straight to the battle, no second Battle Lobby (straight %s, lobby again %s; LOBBYONCE)' % (st, dn))
-    # 17 Dec (desktop: the first Battle Lobby showed no rows): its rows' text is drawn (dark pixels in the rows area of the shot: 2669 when drawn, 0 with
-    # PSPRECOMP_TAGTEAM_LOBBYTITLE_OLD=1: two titles a frame restarted the entry fade every frame)
+    # its rows' text is drawn
     shot = os.path.join(out, 'e2_A_lobby_first_A.png'); dark = -1
     if os.path.exists(shot):
         from PIL import Image
@@ -4860,7 +4846,6 @@ def check_mp_menu_cache(a, out):
     st = [(float(m.group(1)), int(m.group(2)), int(m.group(3) or 100)) for l in (la[mk[0]:mk[1]] if len(mk) >= 2 else []) for m in [re.search(r'\[MENUFPS\] menu:ffao\s+ticks/s\s+([\d.]+)\s+raster\s+(\d+)(?:.*?drawn area (\d+)%)?', l)] if m]
     late = st[4:]
     v.note('menu:ffao per second (ticks, raster, drawn area %%): %s' % st)
-    # (16 Dec, MENULATE: the hand / glow are drawn last and animate every frame, so a second may rasterise every frame, but only their boxes)
     v.check(len(late) >= 4 and all(rr <= 2 or ar <= 25 for _, rr, ar in late), 'the idle players screen at 4x comes from the frame cache, or redraws only its animated parts, after the warm-up (raster, area per second %s)' % [(rr, ar) for _, rr, ar in late])
     lock = mp_slot()   # (a second run with MENUFPS_VERIFY=1: every frame rasterised and compared with the picture of an unchanged hash)
     if lock:
@@ -4980,7 +4965,8 @@ def check_mp_ffa_dup_pick(a, out):
     for l in la:
         m = re.search(r"\[TTCPU\] row (\d+) \(char (\d+)\) is this player's own", l)
         if m: own[int(m.group(1))] = int(m.group(2))
-    # 16 Dec: the own Player Select opens on the row's previous fighter (A's main), which is greyed, so the tag-in may stay unpicked: the rule is the grey-out itself
+    # the own Player Select opens on the row's previous fighter (A's main), which is greyed, so the tag-in may stay
+    # unpicked: the rule is the grey-out itself
     mains = [int(m.group(1)) for l in la for m in [re.search(r'\[FFAROSTER\] my MAIN pick: char (\d+)', l)] if m]
     grey = [l for l in la if 'Player Select (TAG-IN) opened: greyed out' in l]
     v.check(bool(mains) and bool(grey) and str(mains[-1]) in grey[-1].split('(taken):')[-1].split(), "copy A's own main (%s) is greyed out on its tag-in Player Select (%s)" % (mains[-1] if mains else None, grey[-1].split('opened: ')[-1] if grey else 'no TAG-IN panel line'))
@@ -5001,7 +4987,7 @@ def _mp_extra_lock(a, out, mode):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    extra = ['--main-rights', '0,3,1', '--tag-rights', '4,2,1', '--pick-order', '2,0,1'] if mode == 'ffa' else []   # (16 Dec: the FFA greys every taken fighter (15 Dec rule); the tag-in cursor starts on the copy's main: C +1, A +4, B +2 land on free ones)
+    extra = ['--main-rights', '0,3,1', '--tag-rights', '4,2,1', '--pick-order', '2,0,1'] if mode == 'ffa' else []
     if mode == 'ffa':
         cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', mode, '--battle', '--n', '3', '--tag',
                '--secs', '40', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)] + extra
@@ -5018,7 +5004,7 @@ def _mp_extra_lock(a, out, mode):
     while time.time() - t0 < 420 and p.poll() is None and drv is None:
         for k, c in enumerate('ABC'):
             m = re.search(r'\[TTLOCK\] view: chase camera on the extra this machine drives, ([0-9A-F]{8})', text(c)) or \
-                re.search(r'\[LOCALPL\] t=[\d.]+s ([0-9A-F]{8}) \(extra, char \d+\): this machine\'s local player now', text(c))   # (18 Dec: the chase camera is LOCALPL_OLD only)
+                re.search(r'\[LOCALPL\] t=[\d.]+s ([0-9A-F]{8}) \(extra, char \d+\): this machine\'s local player now', text(c))
             if m: drv, actor = k, m.group(1); break
         time.sleep(1)
     v.check(drv is not None, 'a copy drives an extra (%s, %s)' % ('ABC'[drv] if drv is not None else None, actor))
@@ -5095,8 +5081,6 @@ def check_mp_ffa_onlook(a, out):
     wore the default outfit; the pick lives in the player's own save, which the other copies cannot see. Each player now sends his own rows' outfits (beacon
     byte 39, roster byte 54) and an extra wears its driver's. 3 copies via mp_menus ffa --tag, every copy's save wears outfit 3 (PSPRECOMP_TAGTEAM_TEST_SAVELOOK=3).
     Passes when every copy decides outfit 3 for the extra (`[LOOKPLAN] ... (asked 3)`) and no copy logs a mismatch. PSPRECOMP_TAGTEAM_ONLOOK_OLD=1 (--env) makes it fail."""
-    # (15 Dec, #232: the tag-ins are the default picks (third row, one per copy); the old fixed cursors landed on a fighter another player had as his main,
-    # which the FFA Player Select now greys out (user 15 Dec: nobody shares a fighter in FFA), so the pick could not be made)
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -5287,7 +5271,7 @@ def check_mp_team_stale_ffa(a, out):
     for side in 'AB':
         path = os.path.join(out, 'run_%s.log' % side)
         lines = log_lines(path) if os.path.exists(path) else []
-        if preset:   # 16 Dec: Team 2 vs 2 is the Teams mode with a preset (lobby mode 3, the FFA engine with teams), so the stale FFA must give way to the preset's two teams of two
+        if preset:   # Team 2 vs 2 is the Teams mode with a preset (lobby mode 3, the FFA engine with teams), so the stale FFA must give way to the preset's two teams of two
             if side == 'A':
                 v.check(any('[ONLINEMS] chosen: mode 3 size 4 (Team 2 vs 2)' in l for l in lines) and any('[LOBBY] Teams preset: Team 2 vs 2' in l for l in lines), "the host's lobby is the Team 2 vs 2 preset, not the stale Free-for-all")
             lay = [m.group(1) for l in lines for m in [re.search(r'\[TEAMS\] 4 players, 2 teams: ([\d,]+)', l)] if m]
@@ -5295,7 +5279,7 @@ def check_mp_team_stale_ffa(a, out):
             if lay:
                 if first is None: first = lay[0]
                 else: v.check(lay[0] == first, 'copy %s: the same layout as copy A' % side)
-            ko = [l for l in lines if 'KO order shown:' in l]   # (16 Dec, device test: the CPU seats' tag-ins are on the reserve rows too; TAGTEAM_RESALL_OLD=1 fails it)
+            ko = [l for l in lines if 'KO order shown:' in l]
             rws = re.findall(r'\| TEAM ([A-F]):((?: [^|\s]+)*)', ko[-1]) if ko else []
             v.check(len([t for t, nm in rws if nm.strip()]) >= 2, "copy %s: both teams' reserve rows show the CPU seats' tag-ins (%s)" % (side, ko[-1].split('shown:')[-1].strip() if ko else 'no KO order line'))
             continue
@@ -5318,7 +5302,8 @@ def check_ffa_jobs(a, out):
     rec = [l for l in lines if l.startswith('[FFAJOB] team record')]
     v.note(' | '.join(rec[:4]) if rec else 'no [FFAJOB] team record line')
     v.check(any('job 3' in l for l in rec), "the human's chosen job (Thief) is in his team record")
-    # 10 Dec: the job bonuses now come from retail's own job path (qol-jobs, #197): the record carries the job, retail applies it
+    # the job bonuses now come from retail's own job path (qol-jobs, #197): the record carries the job, retail applies
+    # it
     v.check(any('job 14' in l for l in rec), "a CPU's chosen job (Ninja) is in its team record")
     return v.ok, v.lines
 
@@ -5434,10 +5419,10 @@ def run_check(a, name, out):
     if name == 'sp_ffa_banter_order':   # baseline: two single player Free-for-alls in ONE game process (tools/ffa_banter_test.py); the second one's start banters (P3 / P4) must come before the vs display
         r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_banter_test.py'), '--work', os.path.abspath(a.work), '--out', out] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
-    if name == 'sp_field_camera':   # baseline (11 Dec): the Story 000 overworld (tools/field_cam_test.py): no battle free hold on the field (the camera "came off" the walker), the right stick turns the camera there
+    if name == 'sp_field_camera':   # baseline: the Story 000 overworld (tools/field_cam_test.py): no battle free hold on the field (the camera "came off" the walker), the right stick turns the camera there
         r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'field_cam_test.py'), '--work', os.path.abspath(a.work), '--out', out] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
         return r.returncode == 0, (r.stdout + r.stderr[-1500:]).splitlines()
-    if name == 'sp_ffa_forfeit_held':   # baseline (9 Dec, [FFAFORFEIT]): pause > Forfeit while a fallen CPU slot fighter waits for his tag-in must end the Free-for-all (was: hang, battle clock frozen)
+    if name == 'sp_ffa_forfeit_held':   # baseline: pause > Forfeit while a fallen CPU slot fighter waits for his tag-in must end the Free-for-all (was: hang, battle clock frozen)
         r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ffa_banter_test.py'), '--work', os.path.abspath(a.work), '--out', out,
                             '--env', 'PSPRECOMP_TAGTEAM_KOLIST=cpu:15', '--env', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1'] + [x for kv in a.env_extra for x in ('--env', kv)], capture_output=True, text=True)
         lines = (r.stdout + r.stderr[-1500:]).splitlines()

@@ -46,9 +46,9 @@ FIELDS = [
     (0x0c, 'H', 'atkp_reflected'),   # atkp used after the projectile was reflected (0xFFFF = use atkp)
     (0x0e, 'h', 'link_emit'),        # child fired by the bullet: at birth / every interval (P30..P32) / at death (FLAG DEATH_EMIT)
     (0x10, 'h', 'link_terrain'),     # child fired on terrain impact (default)
-    (0x12, 'h', 'link_terrain_1'),   # ... override for collision type 1
-    (0x14, 'h', 'link_terrain_2'),   # ... override for collision type 2
-    (0x16, 'h', 'link_terrain_4'),   # ... override for collision type 4
+    (0x12, 'h', 'link_terrain_1'),   # override for collision type 1
+    (0x14, 'h', 'link_terrain_2'),   # override for collision type 2
+    (0x16, 'h', 'link_terrain_4'),   # override for collision type 4
     (0x18, 'h', 'link_hit'),         # child fired when the bullet hits a character
     (0x1a, 'h', 'link_fall'),        # child fired when a ground-hugging bullet loses the floor
     (0x1c, 'h', 'link_clash'),       # child fired when this bullet is cancelled by a clashing projectile

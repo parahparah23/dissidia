@@ -1,19 +1,10 @@
-/* Move Studio: an animation's timing (2026-11-01, after "Is there anything else that we did to make noctis that you
-   can't yet do in the studio alone?": Blitz press 2 was resampled 1.4× by a script, the entry and victory were spliced
-   by build_ev.py). The Timing section (the animation's inspector) plays a range of frames faster or slower: the range
-   gets a new length, the frames after it move with its end, and the events on the animation's timeline move with the
-   frames they sit on.
-   How it is written, per curve of the motion (every model of this moveset that has the animation):
+/* Move Studio: an animation's timing.
    - every key moves in time (a key is added at each end of the range where it cuts between two keys), so the curves
      keep their exact shape: a pose keyed every frame lasts 1/speed frames, a part switched on by its scale stays a
      switch; hermite tangents are scaled to the new speed; half-float curves stay half unless two keys would collide;
    - keys before the range are untouched, keys after it move by the change in length;
-   - the motion's frame range (0x80B1 {loop start, end}) moves with it. The game has no other length field
-     (docs: Blitz v2 press 3 notes).
-   Event ticks (60 a second, 2 a frame) are mapped the same way and rounded to whole ticks; "until the end" stays.
-   Runtime hooks keep their own numbers, so the result names any hook on this animation to check.
-   Also holds the curve read / write / sample helpers camkey.js uses.
-   Loaded after travel.js (cpTree, cpAnimModel, cpTreeBytes, cpRigChanged, gcFind, gcFirst). */
+   - the motion's frame range (0x80B1 {loop start, end}) moves with it. The game has no other length field (docs:
+     Blitz v2 press 3 notes). */
 
 /* ---------------------------------------------------------------- curves (FCURVE 0x000C payloads) */
 function acHalf(f) {                              // float -> IEEE half bits (round to nearest)

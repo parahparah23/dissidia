@@ -192,8 +192,8 @@ def main():
             if p:
                 known.setdefault(pe.package_crc(p), []).append(p)
 
-    # The Japanese release keeps its voices under voice/jp/<same name> (its own CRCs); an undub patch keeps the English CRCs.
-    # Pick those entries up for the installed disc's voice/en/<name> too (the game asks for English paths).
+    # The Japanese release keeps its voices under voice/jp/<same name> (its own CRCs); an undub patch keeps the English
+    # CRCs.
     jp_crcs = {}
     for plist in known.values():
         for q in plist:

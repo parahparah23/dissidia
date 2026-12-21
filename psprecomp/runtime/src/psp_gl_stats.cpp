@@ -1,10 +1,6 @@
 // PSPRECOMP_GL_STATS=1: per-second GL call counters.
 //
-// glad exposes every GL entry point as a global function pointer
-// (glad_glFoo). When the env var is set, install_gl_stats() replaces each
-// loaded pointer with a counting trampoline that forwards to the driver, so
-// every call site in the runtime is covered without touching the call sites.
-// Cost when the variable is unset: none (nothing is installed).
+// glad exposes every GL entry point as a global function pointer (glad_glFoo).
 //
 // PSPRECOMP_GL_STATS=2 additionally polls glGetError after every call and logs
 // the first 40 errors as "[GLERR] 0xNNNN after <function>" (strictness check; slow).
@@ -131,8 +127,8 @@ void gl_stats_frame() {
                  || starts(c.name, "glViewport") || starts(c.name, "glScissor") || starts(c.name, "glStencil")) state += c.n;
         c.n = 0;
     }
-    // [GLOBJ] (13 Dec, item 12: GPU memory per process +5 MiB/min over a 30 min rematch soak on NVIDIA): running totals of the
-    // calls that make and free GL objects / storage, every 10 s, so a create without a matching delete shows as a growing gap.
+    // [GLOBJ]: running totals of the calls that make and free GL objects / storage, every 10 s, so a create without a
+    // matching delete shows as a growing gap.
     {
         static uint64_t cum[kMaxFns] = {};
         static double since = 0; since += dt;

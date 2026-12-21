@@ -1,7 +1,6 @@
-/* Styled tooltips for every title= in the Studio (2026-11-01: "use styled tooltips instead of titles everywhere").
-   The markup and the code keep setting title as before; while the pointer (or the keyboard focus) is on an element, its
-   title is held back, so the browser's own tooltip never shows, and this one shows it instead. The title goes back when
-   the pointer leaves, so code that reads it still sees it. */
+/* Styled tooltips for every title= in the Studio. The markup and the code keep setting title as before; while the
+   pointer (or the keyboard focus) is on an element, its title is held back, so the browser's own tooltip never
+   shows, and this one shows it instead. */
 (function tooltips() {
   const tip = document.createElement('div');
   tip.className = 'stip'; tip.setAttribute('role', 'tooltip'); tip.hidden = true;

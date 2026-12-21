@@ -29,14 +29,9 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-/**
- * Rank-change notifications while the game is closed (issue #179, tools/spectate_server/PROTOCOL_V2.md D.6).
- * A JobScheduler periodic job (the framework mechanism WorkManager itself uses on API 23+: battery friendly, batched with other jobs, survives
- * reboots, no Google Play services / Firebase) polls GET <base>/api/my/rank with the token from <game dir>/spectate.key and posts a notification
- * (channel "Ranking", tapping it opens the game) for the changes the player's setting allows (the server decides: summary.notify).
- * Only our server is contacted; the token is never logged. runtime/src/psp_rank_notify.cpp calls the static methods through JNI.
- * Test aid: a file <game dir>/rank_fake.json is used as the server's answer (no key, no network; no ack) and removed after use.
- */
+/** Rank-change notifications while the game is closed (issue #179, tools/spectate_server/PROTOCOL_V2.md D.6). Only
+ * our server is contacted; the token is never logged. runtime/src/psp_rank_notify.cpp calls the static methods
+ * through JNI. */
 public class RankJob extends JobService {
     private static final int JOB_PERIODIC = 0x5A01, JOB_NOW = 0x5A02;
     private static final String CHANNEL = "ranking", PREFS = "rank_job";

@@ -42,17 +42,8 @@
 
 
 // ---- Heap Allocator ----
-// Bump allocator for PSP user memory. Grows upward from the heap start.
-// Heap-base policy (#47 P2, decision P11): the generated fact
-// RECOMP_HEAP_BASE (analysis.json heap_base — first 64K-aligned address past
-// the loaded image) aligned UP to 16 MB. Game-agnostic rule, no manifest pin;
-// for Patapon the alignment lands exactly on the historical hardcoded heap
-// base, keeping the fragile boot layout bit-identical (plan risk R4).
-// Revisit (drop the alignment) only when a game actually needs the headroom
-// below the next 16 MB boundary.
-// A manifest [module] heap_base pin (RECOMP_HEAP_OVERRIDE, issue #46)
-// bypasses the align policy when a game needs tighter packing.
-// [runtime] host_heap_start (RECOMP_HOST_HEAP_START) takes precedence over both.
+// Bump allocator for PSP user memory. Grows upward from the heap start. Revisit (drop the alignment) only when a game
+// actually needs the headroom below the next 16 MB boundary.
 static constexpr uint32_t k_heap_start =
     (RECOMP_HOST_HEAP_START != 0x0U)
         ? RECOMP_HOST_HEAP_START
@@ -60,21 +51,13 @@ static constexpr uint32_t k_heap_start =
               ? RECOMP_HEAP_OVERRIDE
               : ((RECOMP_HEAP_BASE + 0x00FFFFFFU) & ~0x00FFFFFFU);
 static uint32_t g_heap_pos = k_heap_start;
-// Cap dlmalloc at RECOMP_HOST_HEAP_END (default 0x0B000000) so it cannot grow
-// into the guest thread-stack region (psp_alloc_stack carves DOWN from
-// PSP_USER_MEM_END - 0x1000 = 0x0BFFF000). Historically this was
-// PSP_BND_ARENA_BASE, but the BND arena has moved above PSP_USER_MEM_END (see
-// psp_hle.h) — keep the default cap at the same address so heap layout is
-// unchanged and stacks stay safe.
+// Cap dlmalloc at RECOMP_HOST_HEAP_END (default 0x0B000000) so it cannot grow into the guest thread-stack region
+// (psp_alloc_stack carves DOWN from PSP_USER_MEM_END - 0x1000 = 0x0BFFF000).
 //
-// A game can raise the cap and/or add a second region (both from game.toml
-// [runtime], see crates/psp-cli/src/config.rs). Region 1 is
-// [k_heap_start, g_heap_end); region 2 [g_heap2_base, g_heap2_end) is used by
-// kmem_alloc only when a request does not fit what is left of region 1 (so a
-// module loaded inside region 1's former range, e.g. Dissidia's LIBSUPPREACC at
-// 0x0B800000, can be skipped over). Every address stays below
-// PSP_USER_MEM_END - 0x1000, i.e. inside the 0x07FFFFFF mask and clear of the
-// stack floor.
+// A game can raise the cap and/or add a second region (both from game.toml [runtime], see
+// crates/psp-cli/src/config.rs). Region 1 is [k_heap_start, g_heap_end); region 2 [g_heap2_base, g_heap2_end) is used
+// by kmem_alloc only when a request does not fit what is left of region 1 (so a module loaded inside region 1's former
+// range, e.g. Dissidia's LIBSUPPREACC at 0x0B800000, can be skipped over).
 static constexpr uint32_t g_heap_end = RECOMP_HOST_HEAP_END;
 static constexpr uint32_t g_heap2_base = RECOMP_HOST_HEAP2_BASE;
 static constexpr uint32_t g_heap2_end = RECOMP_HOST_HEAP2_END;
@@ -214,11 +197,9 @@ static void hle_sceKernelGetMemoryBlockAddr(
     }
 }
 
-// sceKernelAllocMemoryBlock(name, type, size, params) / GetMemoryBlockAddr /
-// FreeMemoryBlock: the 6.xx SDK block API (SysMemUserForUser NIDs 0xFE707FDF,
-// 0xDB83A952, 0x50F61D8A — absent from the NID database, so the generated
-// stub table carries the NID_0x fallback names). Same arena as partition
-// memory. Dissidia 012 allocates its main buffers through this API.
+// sceKernelAllocMemoryBlock(name, type, size, params) / GetMemoryBlockAddr / FreeMemoryBlock: the 6.xx SDK block API
+// (SysMemUserForUser NIDs 0xFE707FDF, 0xDB83A952, 0x50F61D8A — absent from the NID database, so the generated stub
+// table carries the NID_0x fallback names).
 static void hle_sceKernelAllocMemoryBlock(uint8_t* rdram, recomp_context* ctx) {
     uint32_t name_ptr = static_cast<uint32_t>(ctx->r[4]);
     uint32_t size = static_cast<uint32_t>(ctx->r[6]);
@@ -329,13 +310,10 @@ uint32_t psp_kmem_bump_alloc_named_r2(uint32_t size, const char* name) {
 }
 
 // ---- High region (region 3): guest addresses above the 64 MB RAM ----
-// Guest memory is rdram + psp_off(addr) over a 128 MB mapping (psp_memory.h). RAM uses offsets
-// 0x00000000-0x03FFFFFF (guest 0x08000000-0x0BFFFFFF); of the upper half only VRAM (2 MB at offset 0x04000000,
-// mirrors at most up to 0x04800000) is ever touched. So guest 0x0C800000-0x0FFFFFFF (offsets
-// 0x04800000-0x07FFFFFF, 56 MB) is mapped, unused, and addressable by the recompiled code without any change.
-// It is handed out ONLY through psp_kmem_bump_alloc_hi (never by kmem_alloc / sceKernelAllocPartitionMemory),
-// so a game opts in per block; every guest-pointer range check that can see such a block must use
-// psp_guest_ok / psp_guest_addr_ok (psp_memory.h) instead of a hard-coded `< 0x0C000000`.
+// Guest memory is rdram + psp_off(addr) over a 128 MB mapping (psp_memory.h). RAM uses offsets 0x00000000-0x03FFFFFF
+// (guest 0x08000000-0x0BFFFFFF); of the upper half only VRAM (2 MB at offset 0x04000000, mirrors at most up to
+// 0x04800000) is ever touched. So guest 0x0C800000-0x0FFFFFFF (offsets 0x04800000-0x07FFFFFF, 56 MB) is mapped, unused,
+// and addressable by the recompiled code without any change.
 static_assert(PSP_HI_RAM_BASE >= PSP_RAM_BASE + PSP_VRAM_BASE + 0x00800000U,
               "region 3 must start above VRAM and its mirrors (offset 0x04800000)");
 static_assert(PSP_HI_RAM_END - 1 <= PSP_RAM_BASE + PSP_ADDR_MASK, "region 3 must fit the 0x07FFFFFF address mask");

@@ -1,7 +1,6 @@
 // games/dissidia/runtime/net_delta.h — the delta decoder of online packs (net_packs.cpp; written by tools/netpack.py).
 // It reads bytes another player sent, before anything is verified: every bound is checked, the output never grows past
-// `want` bytes and every copy stays inside `src`. Host test: tests/test_net_delta.cpp.
-// Format: "NPD1", u32 target size, u32 source size, zlib stream of ops: 0x00 COPY {u32 src off, u32 len}, 0x01 ADD {u32 len, bytes}.
+// `want` bytes and every copy stays inside `src`.
 #pragma once
 #include <zlib.h>
 

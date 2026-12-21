@@ -28,8 +28,8 @@ namespace psp_adhoc_pro {
 
 using Fn = void (*)(uint8_t*, recomp_context*);
 
-// The "PPSSPP compatible" options of Settings > Network (PPSSPP's Networking page). Saved in settings.ini by psp_settings.cpp; the environment
-// variables above override the saved values. Everything but `on` is read when a session starts (sceNetAdhocInit / sceNetAdhocctlInit).
+// The "PPSSPP compatible" options of Settings > Network (PPSSPP's Networking page). Saved in settings.ini by
+// psp_settings.cpp; the environment variables above override the saved values.
 struct Settings {
     bool on = false;
     std::string server = "127.0.0.1";   // host[:port]

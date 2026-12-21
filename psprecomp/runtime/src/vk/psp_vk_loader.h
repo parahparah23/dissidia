@@ -1,7 +1,6 @@
-// Run-time loader for the Vulkan entry points. The runtime never links libvulkan: the release is cross-built by the bundled
-// toolchain (no Vulkan SDK, no import library), and a machine without a Vulkan driver must still start and fall back to OpenGL.
-// SDL opens the loader (libvulkan.so.1 / vulkan-1.dll / MoltenVK) and hands over vkGetInstanceProcAddr; every function the
-// backend uses is a global function pointer with the usual name (VK_NO_PROTOTYPES), resolved here.
+// Run-time loader for the Vulkan entry points. The runtime never links libvulkan: the release is cross-built by the
+// bundled toolchain (no Vulkan SDK, no import library), and a machine without a Vulkan driver must still start and fall
+// back to OpenGL.
 #pragma once
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES

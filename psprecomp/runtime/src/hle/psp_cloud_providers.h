@@ -1,6 +1,5 @@
 // Cloud storage providers for psp_cloudsync (psp_cloudsync.h): WebDAV (Nextcloud, ownCloud, most NAS boxes) and Google
-// Drive (a folder the app creates in My Drive; with the drive.file scope the app sees only files it created itself). Both run on psp_http, so call them from a
-// worker thread. Endpoints are configurable so the tests can point them at a local fake server.
+// Drive (a folder the app creates in My Drive; with the drive.file scope the app sees only files it created itself).
 #pragma once
 
 #include "psp_cloudsync.h"

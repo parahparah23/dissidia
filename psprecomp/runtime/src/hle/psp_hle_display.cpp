@@ -34,8 +34,8 @@ static void hle_sceDisplaySetFrameBuf(
 
     (void)sync_mode;
 
-    {   // a rollback re-simulation (rollback.cpp) draws nothing: its passes' buffer swaps must neither change the shown buffer nor post a present (they showed stale / the other
-        // buffer after a rollback). PSPRECOMP_ROLLBACK_RESIM_SETFB=1: as before.
+    {   // a rollback re-simulation (rollback.cpp) draws nothing: its passes' buffer swaps must neither change the shown
+        // buffer nor post a present (they showed stale / the other buffer after a rollback).
         extern std::atomic<bool> g_ge_resim;
         static const bool old = std::getenv("PSPRECOMP_ROLLBACK_RESIM_SETFB") != nullptr;
         static uint64_t n = 0;
@@ -64,11 +64,8 @@ static void hle_sceDisplaySetFrameBuf(
     ctx->r[2] = SCE_OK;
 }
 
-// Simulated 60 Hz vblank clock: boundaries are fixed points on a free-running
-// timeline (epoch + k * period), as on hardware. A wait returns at the NEXT
-// boundary, so time the game already spent rendering counts toward the
-// vblank instead of being added to a fixed full-period sleep (which made every
-// frame cost render_time + N * 16.7 ms and ran the game in slow motion).
+// Simulated 60 Hz vblank clock: boundaries are fixed points on a free-running timeline (epoch + k * period), as on
+// hardware.
 static const std::chrono::steady_clock::time_point g_vblank_epoch =
     std::chrono::steady_clock::now();
 static constexpr std::chrono::microseconds k_vblank_period(16667);
@@ -89,13 +86,10 @@ static int g_vb_hz = 60;
 std::atomic<uint64_t> g_vclock_us{0};
 bool g_vclock_on = std::getenv("PSPRECOMP_VCLOCK") != nullptr;
 
-// Fast-forward (debug socket FF <ms> [x]): while it lasts, the vblank wait moves the
-// game's clock on to the next boundary instead of sleeping until it, so the game
-// runs as fast as the host renders. The game's clock is the host clock plus this
-// skew (vcount here, system time in psp_hle_kernel_thread.cpp); the skew only
-// grows, so time carries on from where fast-forward left it and never goes back.
-// A movie keeps its own pace: its picture follows its sound, which plays in real
-// time (the game just draws each movie frame more often).
+// Fast-forward (debug socket FF <ms> [x]): while it lasts, the vblank wait moves the game's clock on to the next
+// boundary instead of sleeping until it, so the game runs as fast as the host renders. The game's clock is the host
+// clock plus this skew (vcount here, system time in psp_hle_kernel_thread.cpp); the skew only grows, so time carries on
+// from where fast-forward left it and never goes back.
 std::atomic<int64_t> g_clock_skew_us{0};
 static std::atomic<int64_t> g_fast_forward_until_ms{0};   // steady-clock ms
 static std::atomic<int> g_fast_forward_factor{0};         // 0: as fast as frames render; x: x times real time
@@ -159,20 +153,16 @@ static void hle_sceDisplayWaitVblankStart(
     {
     psp_perfline::GtScope pf_vblank(psp_perfline::GW_VBLANK);
     if (now_ms < g_fast_forward_until_ms.load(std::memory_order_relaxed)) {
-        // Capped at x: the game time from this thread's last wait to the boundary takes 1/x of it on the host
-        // clock (a frame that already took that long: no wait; nothing is caught up after a slow one). Then the
-        // skew moves the clock the rest of the way, rounded up: a clock left a few ns short of the boundary would
-        // not count this vblank, and a frame loop waiting for it would spin. PSPRECOMP_VCLOCK advances below
-        // anyway: skipping the sleep is enough there.
+        // Capped at x: the game time from this thread's last wait to the boundary takes 1/x of it on the host clock (a
+        // frame that already took that long: no wait; nothing is caught up after a slow one).
         if (const int x = g_fast_forward_factor.load(std::memory_order_relaxed); x > 1)
             std::this_thread::sleep_until(t_last_host + (next - t_last_game) / x);
         const auto rest = next - (std::chrono::steady_clock::now() + std::chrono::microseconds(g_clock_skew_us.load()));
         if (!g_vclock_on && rest > rest.zero())
             g_clock_skew_us.fetch_add(std::chrono::ceil<std::chrono::microseconds>(rest).count());
     } else {
-        // Above 60 Hz a frame that finishes only slightly after its vblank would otherwise sleep a whole extra period (22 ms at 90 Hz): one
-        // frame in 16 on the RP6, so 90 / 120 fps measured 84 / 112. Within `tol` of the boundary it is let through at once; the next frame
-        // is back on the grid by itself (its work is shorter than a period). PSPRECOMP_VBLANK_LATE=<fraction of a period>, 0 = off.
+        // Above 60 Hz a frame that finishes only slightly after its vblank would otherwise sleep a whole extra period
+        // (22 ms at 90 Hz): one frame in 16 on the RP6, so 90 / 120 fps measured 84 / 112.
         static const double tol = [] { const char* e = std::getenv("PSPRECOMP_VBLANK_LATE"); return e && e[0] ? std::atof(e) : 0.5; }();
         bool late_ok = false;
         if (tol > 0) {

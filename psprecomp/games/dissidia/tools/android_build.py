@@ -354,11 +354,9 @@ def device_build(adir, work, jobs, say, tag, die, jobs_fixed=False):
             out += cold_opt.split() if (t == "-O2" and opt_of[src] != "-O2") else [t]
         return out
 
-    # Objects are kept by what they were compiled from (objcache.py: the source's bytes, the generated headers it includes, the compiler
-    # and the flags without folder paths), so an update compiles only the files whose code changed. Before, the object names carried a
-    # hash of the flags and of zig's path, which are inside the release folder: every update compiled all files again.
-    # What is not generated code (the runtime's main.cpp), and everything with PSPRECOMP_NO_OBJCACHE=1, keeps the old rule: an object
-    # named after the source's path and the flags, compiled again when the source is newer.
+    # Objects are kept by what they were compiled from (objcache.py: the source's bytes, the generated headers it
+    # includes, the compiler and the flags without folder paths), so an update compiles only the files whose code
+    # changed.
     import objcache
     import threading
     import time as _time
@@ -392,8 +390,7 @@ def device_build(adir, work, jobs, say, tag, die, jobs_fixed=False):
             reasons[r] = reasons.get(r, 0) + 1
     say("Compiling %d of %d files with zig; %d are unchanged since the last build%s" % (
         len(todo), len(srcs), len(srcs) - len(todo), " (why: %s)" % objcache.reasons_text(reasons) if reasons else ""))
-    # Space: measured 26 Nov, one object is ~0.85 MB and zig keeps a second copy while compiling (its cache, emptied after the build);
-    # the link and the APK need ~200 MB more. Checked BEFORE the first compile, so a full phone says so in words (not "CacheCheckFailed").
+    # Checked BEFORE the first compile, so a full phone says so in words (not "CacheCheckFailed").
     need_mb = int(len(todo) * 2 + 200)
     if todo and not os.environ.get("PSPRECOMP_SKIP_SPACE_CHECK"):
         env["ZIG_GLOBAL_CACHE_DIR"] = pick_zig_cache(base, need_mb, say)
@@ -409,8 +406,8 @@ def device_build(adir, work, jobs, say, tag, die, jobs_fixed=False):
     # How many files compile at once. Before: at most 3 (psp_build.py), whatever the phone. Now every core may be used, but a job is
     # only started while the memory that is FREE right now covers it (objcache.may_start): a phone is killed, not slowed, when it
     # runs out.
-    #  - the memory a job needs is measured (the peak of each finished compile, wait4); until the first one finishes it is taken as
-    #    1.5 GB (the old rule's figure). The largest files are compiled first, so the worst case is known early;
+    #  - the memory a job needs is measured (the peak of each finished compile, wait4); until the first one finishes it
+    #    is taken as 1.5 GB (the old rule's figure).
     #  - a new job needs: free memory >= estimate x (1 + jobs started in the last 20 s, which have not grown yet) + 800 MB kept free;
     #  - one job always runs. `--jobs N` (jobs_fixed) or PSPRECOMP_JOBS_FIXED=1 keeps a plain fixed count.
     cpus = os.cpu_count() or 2

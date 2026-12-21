@@ -16,7 +16,6 @@ if (!fs.existsSync(path.join(dist, 'index.html'))) { console.error('run `npx vit
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'me_checks_'));
 const http = 20000 + Math.floor(Math.random() * 10000), udp = 30000 + Math.floor(Math.random() * 10000);
 const base = `http://127.0.0.1:${http}/watch`;
-// a stand-in for Discord's /users/@me: 'tok-linked-...' -> user 111111111111111111, 'tok-other-...' -> 222222222222222222, anything else is rejected
 const fakeDiscord = httpMod.createServer((rq, rs) => { const t = (rq.headers.authorization || '').replace('Bearer ', ''); const id = t.startsWith('tok-linked-') ? '111111111111111111' : t.startsWith('tok-other-') ? '222222222222222222' : '';
   rs.writeHead(id ? 200 : 401, { 'content-type': 'application/json' }); rs.end(JSON.stringify(id ? { id, username: 'x' } : { message: '401: Unauthorized' })); });
 await new Promise((r) => fakeDiscord.listen(0, '127.0.0.1', r));

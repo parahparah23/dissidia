@@ -1,6 +1,5 @@
-// MatchAudio: plays a match's sounds in step with the session clock (live or replay): pause / seek / speed aware, panned by the emitter's screen position.
-// With the viewer's ISO and a stream that carries audio events (protocol 0x18-0x1A): the game's own sound effects, voice lines and music (decoded in the browser, isoaudio.js).
-// Otherwise: bundled CC0 samples (samples.js, music.js) for the gameplay events (hit, break, KO, EX, summon ...) and battle music, with the original WebAudio synthesis (synth.js) as the fallback.
+// MatchAudio: plays a match's sounds in step with the session clock (live or replay): pause / seek / speed aware,
+// panned by the emitter's screen position.
 import '../iso/audiosrc.js';
 import { isoState, onDisc } from '../iso/state.js';
 import { loadCue, loadBgm, isoAudioAvailable, cueGroup } from './isoaudio.js';
@@ -41,8 +40,8 @@ export class MatchAudio {
     this.derived(e);
   }
   hasSnd() { if (this.sawSnd) return true; const l = this.s.eventLog; for (let i = 0; i < l.length && i < 4000; i++) if (l[i].k === 'snd') { this.sawSnd = true; return true; } return false; }
-  /** Sound is never stretched or pitched: slow motion (KO slow-mo, debug) and the replay speed only move WHEN an event sounds (the session clock), every sample plays at rate 1.0.
-   *  Paused: nothing starts. Fast-forward above 2x: effects and voices are skipped (they would pile up), the music keeps playing. */
+  /** Sound is never stretched or pitched: slow motion (KO slow-mo, debug) and the replay speed only move WHEN an
+   * event sounds (the session clock), every sample plays at rate 1.0. Paused: nothing starts. */
   rateOff(sfx) { return this.s.paused || (sfx && this.s.speed > 2); }
   panOf(fid) {
     if (fid == null || fid < 0) return 0; const v = this.getViewer && this.getViewer(), st = this.getStage && this.getStage();

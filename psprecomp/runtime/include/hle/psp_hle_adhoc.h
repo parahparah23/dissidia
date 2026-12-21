@@ -1,9 +1,7 @@
 #pragma once
 // PSP ad-hoc networking emulation (sceNetAdhoc*, sceNetAdhocctl*, sceNetAdhocMatching*).
 //
-// Transport: UDP. Instances find each other with broadcast beacons on the LAN (and on
-// 127.0.0.1 for several instances on one machine), or by direct address through
-// PSPRECOMP_ADHOC_PEERS for internet play (forward the UDP port or use a VPN).
+// Transport: UDP.
 //
 // Environment:
 //   PSPRECOMP_ADHOC=0            turn the ad-hoc emulation off (the old no-op stubs remain)
@@ -75,15 +73,14 @@ std::string psp_adhoc_group_key();
 /// PSPRECOMP_ADHOC_NICK, when set, wins.
 void psp_adhoc_set_nickname(const char* utf8);
 
-/// Change the network setup at run time (the settings menu). `internet` selects relay-server mode;
-/// `server`/`room` apply to it, `peers` (comma separated) to LAN mode. Takes effect within a few
-/// milliseconds; players found so far are forgotten.
+/// Change the network setup at run time (the settings menu). `internet` selects relay-server mode; `server`/`room`
+/// apply to it, `peers` (comma separated) to LAN mode.
 void psp_adhoc_configure(bool internet, const char* server, const char* room, const char* peers);
 
-/// Side channel for a game module (e.g. sharing verified mod packs with the other players): datagrams to the
-/// reserved PDP port PSP_ADHOC_SIDE_PORT go to `handler` instead of the game's sockets. The handler runs on the
-/// network thread: it must not touch guest memory and must treat the bytes as untrusted. Only players in the same
-/// ad-hoc group are heard. Messages up to PSP_ADHOC_SIDE_MAX bytes; `mac` all 0xFF = everyone in the group.
+/// Side channel for a game module (e.g. sharing verified mod packs with the other players): datagrams to the reserved
+/// PDP port PSP_ADHOC_SIDE_PORT go to `handler` instead of the game's sockets. The handler runs on the network thread:
+/// it must not touch guest memory and must treat the bytes as untrusted. Only players in the same ad-hoc group are
+/// heard.
 constexpr uint16_t PSP_ADHOC_SIDE_PORT = 0xD1D1;
 constexpr size_t PSP_ADHOC_SIDE_MAX = 16000;
 void psp_adhoc_side_set_handler(void (*handler)(const uint8_t mac[6], const uint8_t* data, size_t len));
@@ -93,9 +90,10 @@ void psp_adhoc_group_peers(uint8_t (*out)[6], size_t max, size_t* count, uint8_t
 /// A game module's say on who may start a match with this player: matching packets from a player for whom
 /// `allow` returns false are dropped (they never reach the game, so no match with them can start).
 void psp_adhoc_set_match_filter(bool (*allow)(const uint8_t mac[6]));
-// A game module's own room past the game's matching maxpeers (16 Dec): on a full room's host, allow(mac) decides whether a join is kept as an
-// overflow member (no event to the game, the joiner's game keeps waiting); joined(host) runs on the joiner when its host does so. Both are
-// called with the layer's lock held: they must not call into this layer. nullptr = off (retail: the join is refused).
+// A game module's own room past the game's matching maxpeers: on a full room's host, allow(mac) decides whether a join
+// is kept as an overflow member (no event to the game, the joiner's game keeps waiting); joined(host) runs on the
+// joiner when its host does so. Both are called with the layer's lock held: they must not call into this layer. nullptr
+// = off (retail: the join is refused).
 void psp_adhoc_set_overflow_hooks(bool (*allow)(const uint8_t mac[6]), void (*joined)(const uint8_t host[6]));
 // Joiner side, when the host promotes us at its start: the host mirrors one member's stream to us; rewrite(room, len, own, as) lets the game
 // module adjust the room data so its game takes that member's place (called under the lock, like the hooks above).
@@ -103,9 +101,10 @@ void psp_adhoc_set_overflow_room_rewrite(void (*rewrite)(uint8_t* room, size_t l
 int psp_adhoc_overflow_members(uint8_t (*macs)[6], int max);   // host: the overflow members' MACs, returns their count
 bool psp_adhoc_overflow_host(uint8_t host[6]);                  // joiner: true (and the host's MAC) while it is an overflow member
 
-/// Game-data beacon (PPSSPP-compatible mode only, with Extras on or off): `local` fills what this copy tells the others about its game data
-/// (<= 512 bytes, 0 = nothing yet), sent to the group every 2 s as one extra datagram that a PPSSPP peer simply drops; `on_peer` gets every
-/// beacon that arrives (the sender's MAC and bytes); `tick` runs just before each send. All three run on the network thread, unlocked.
+/// Game-data beacon (PPSSPP-compatible mode only, with Extras on or off): `local` fills what this copy tells the others
+/// about its game data (<= 512 bytes, 0 = nothing yet), sent to the group every 2 s as one extra datagram that a PPSSPP
+/// peer simply drops; `on_peer` gets every beacon that arrives (the sender's MAC and bytes); `tick` runs just before
+/// each send.
 void psp_adhoc_set_modinfo(size_t (*local)(uint8_t* buf, size_t max), void (*on_peer)(const uint8_t mac[6], const uint8_t* data, size_t len), void (*tick)(void));
 
 /// Called on a guest thread at the start of every psp_adhoc_pump (while the network is up), before the queued
@@ -125,8 +124,8 @@ bool psp_net_notice_showing();
 int psp_adhoc_ping_ms();
 int psp_adhoc_ping_loss_permille();   // lost pings of the worst path since the players joined, in 1/1000 (0: not known yet)
 int psp_adhoc_ping_jitter_ms();   // jitter of that path (mean deviation of single round trips, ms); -1 with no ping
-// Side channel for a game module: datagrams to one player (or the broadcast MAC ff:..:ff) of the group on channel `chan`, carried like the
-// game's PDP traffic on ports the game never uses. _recv pops the oldest message of that channel (-1 = none). Not reliable, not ordered.
+// Side channel for a game module: datagrams to one player (or the broadcast MAC ff:..:ff) of the group on channel
+// `chan`, carried like the game's PDP traffic on ports the game never uses.
 void psp_adhoc_local_mac(uint8_t out[6]);
 int psp_adhoc_group_macs(uint8_t (*out)[6], char (*nicks)[32], int max);   // the other members of this player's group (MAC, adhocctl nickname)
 void psp_adhoc_side_send(const uint8_t mac[6], uint16_t chan, const uint8_t* d, int n);

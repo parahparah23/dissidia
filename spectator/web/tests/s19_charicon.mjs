@@ -1,5 +1,6 @@
-// Character face icons (refs #179): every character id resolves the game's icon with a disc and falls back to initials without one (the game's HUD portrait, per costume; Aerith from her name strip),
-// the HUD card and the 2D marker use them and swap on a tag-in. ISO=<disc.iso> for the disc part.  node tests/s19_charicon.mjs
+// Character face icons (refs #179): every character id resolves the game's icon with a disc and falls back to initials
+// without one (the game's HUD portrait, per costume; Aerith from her name strip), the HUD card and the 2D marker use
+// them and swap on a tag-in.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -119,8 +119,7 @@ def quantize(im):
         lv = np.asarray([c[3] for c in ramp])
         ix[halo_m] = ncol + np.abs(src[halo_m, 3][:, None] - lv[None, :]).argmin(1)
     # The octree works on RGBA, so a pure-white highlight inside the figure can share a node with the transparent white
-    # ground: that entry's alpha is averaged down and the highlight turns into a see-through hole (Vivi's hat, 22 Oct).
-    # Every visible texel whose entry is off by more than a quarter in alpha is moved to the nearest entry that matches.
+    # ground: that entry's alpha is averaged down and the highlight turns into a see-through hole.
     P = np.asarray(pal, dtype=np.int32)
     bad = (~clear_m) & (np.abs(P[ix, 3] - src[:, 3]) > 64)
     if bad.any():
@@ -184,8 +183,8 @@ def frame_art(src, size, crop=None, shift=(0, 0), glow=True):
     return add_glow(out, size[0] / 256.0) if glow else out
 
 
-# The retail slide-ins (menu_pk_free_battle_gim_0..2, all 30 measured 22 Oct) sit on a soft white halo: mean alpha of the ring
-# at distance d (pixels of the 256x256 texture) from the solid figure, colour 250-255 grey, the same on every character:
+# The retail slide-ins sit on a soft white halo: mean alpha of the ring at distance d (pixels of the 256x256 texture)
+# from the solid figure, colour 250-255 grey, the same on every character:
 #   d   1    2   3   4   5  6  7
 #   a ~150  70  44  21   7  1  0      (d 1 is the figure's own anti-aliased edge)
 GLOW_PROFILE = ((0, 255), (1, 120), (2, 70), (3, 44), (4, 21), (5, 7), (6, 1), (7, 0))
@@ -268,7 +267,7 @@ def frame_tile(src, size, crop=None, shift=(0, 0), template=None, scale=1, cutou
     rgb = ImageEnhance.Brightness(rgb).enhance(1.03)
     face = rgb.convert("RGBA")
     face.putalpha(fa)
-    if scale > 1:      # the HD copy has the detail already: sharpening/contrast there looked harsh (Celes, Auron, 22 Oct)
+    if scale > 1:      # the HD copy has the detail already: sharpening/contrast there looked harsh
         face = _resize(canvas, (fw, fh))
     # plain rectangle: the face covers the whole box (rows 0..fh-1, full width) edge to edge, opaque; no
     # silhouette from the source tile. Texels the picture leaves empty get a dark backdrop. Transparent
@@ -277,9 +276,8 @@ def frame_tile(src, size, crop=None, shift=(0, 0), template=None, scale=1, cutou
     if cutout:
         box = Image.new("RGBA", (w, fh), (255, 255, 255, 0))
         box.alpha_composite(face)
-        # Clip to the face box all retail tiles share: tile_box_mask.png = the union of the alpha of the 34 retail grid tiles
-        # (menu_pk_free_battle_gim_0..3). Not the template's own alpha: that is the like character's figure, which cut the
-        # new figure to its outline (Noctis's hair spikes, holes in Celes / Auron / Clive, 22 Oct).
+        # Clip to the face box all retail tiles share: tile_box_mask.png = the union of the alpha of the 34 retail grid
+        # tiles (menu_pk_free_battle_gim_0..3).
         boxmask = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tile_box_mask.png")
         if os.path.exists(boxmask) or template is not None:
             mask = (Image.open(boxmask).convert("L") if os.path.exists(boxmask) else template.getchannel("A"))
@@ -300,12 +298,8 @@ def frame_tile(src, size, crop=None, shift=(0, 0), template=None, scale=1, cutou
     return out
 
 
-# In-battle HUD portrait (menu/jp/battle/chara_image/p_<code>_{1p,2p,3p}.gim, 128x128, the same layout for all three costumes).
-# Measured on the retail files (17 Oct): the HUD draws the star frame itself, the texture only holds a free-form cut-out of the
-# head and shoulders (no background) in the box x 41..85, y 50..101 of the 128x128 texture: the hair top sits at y 52..53 (hair and
-# a spilling lock may reach x 40 / y 48), the right edge is 83..84, and below the middle of the figure the picture is clipped by an
-# ellipse (centre 66.5, 79.6, half axes 18 x 21.4, bottom row 100) with a 1 px anti-aliased edge. Everything else is alpha 0,
-# palette entry 255 (255,255,255,0) like every retail gim.
+# In-battle HUD portrait (menu/jp/battle/chara_image/p_<code>_{1p,2p,3p}.gim, 128x128, the same layout for all three
+# costumes).
 HUD_BOX = (41, 52, 85, 101)
 HUD_ELLIPSE = (66.5, 79.6, 18.0, 21.4)           # lower clip of a cut-out (cx, cy, a, b)
 def knockout_white(img, tol=22):

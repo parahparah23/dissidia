@@ -1,5 +1,6 @@
-// 2D view: it must keep animating (20 s, canvas hashed every second; a thrown draw error used to stop the loop for good: a negative ellipse radius when the game's
-// absolute y was large), survive a state with a high y, and take two-finger pinch / pan, one-finger pan and the mouse wheel. REPLAY=<file> uses a real replay.
+// 2D view: it must keep animating (20 s, canvas hashed every second; a thrown draw error used to stop the loop for
+// good: a negative ellipse radius when the game's absolute y was large), survive a state with a high y, and take
+// two-finger pinch / pan, one-finger pan and the mouse wheel.
 import { start, page, openLive } from './lib2.mjs';
 const REPLAY = process.env.REPLAY;
 const env = await start(); let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.log('FAIL', m); } else console.log('ok  ', m); };

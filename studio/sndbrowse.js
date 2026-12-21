@@ -1,7 +1,4 @@
-/* Move Studio: the sound browser. Opened from a sound event's inspector (Browse sounds…): the character's own bank, the
-   battle sounds every stage loads (snd_battle) and the system sounds (snd_common), each one playable, searchable and
-   picked with Use. Add a sound… puts an audio file (WAV, MP3, OGG…) into the character's own bank as a new slot (slots
-   0–123 stay as they are) and names it. Loaded after playsnd.js. */
+/* Move Studio: the sound browser. */
 'use strict';
 const SNDB = { src: 'own', q: '' };
 async function sndbRows(src) {                     // [{cue, slot, name, seconds, kind, added}]

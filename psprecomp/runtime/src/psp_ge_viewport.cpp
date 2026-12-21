@@ -8,27 +8,15 @@
 #include <cmath>
 #include <algorithm>
 
-// PSP viewport scale/offset + depth-range registers -> GL viewport + depth
-// range (issue #23). Pure math, no GL dependency, so it is unit-testable in
-// isolation (tests/test_ge_viewport.cpp).
+// PSP viewport scale/offset + depth-range registers -> GL viewport + depth range. Pure math, no GL dependency, so it is
+// unit-testable in isolation (tests/test_ge_viewport.cpp).
 //
-// Mirrors PPSSPP's ConvertViewportAndScissor
-// (GPU/Common/GPUStateUtils.cpp:656-798) for the 1:1, non-supersampled,
-// non-accurate-depth FBO case the runtime renders into. PPSSPP documents the
-// PSP viewport transform as:
-//   Xscreen = -offsetX + vpXCenter + vpXScale * Xview
-//   Yscreen = -offsetY + vpYCenter + vpYScale * Yview
+// Mirrors PPSSPP's ConvertViewportAndScissor (GPU/Common/GPUStateUtils.cpp:656-798) for the 1:1, non-supersampled,
+// non-accurate-depth FBO case the runtime renders into.
 //   Zscreen =            vpZCenter + vpZScale * Zview
-// so the equivalent glViewport(left, top, w, h) is
-//   left = vpXCenter - offsetX - |vpXScale|,  w = |2 * vpXScale|
-//   top  = vpYCenter - offsetY - |vpYScale|,  h = |2 * vpYScale|
-// offsetX/Y are 1/16-subpixel u16 register words (PPSSPP getOffsetX:
-// (offsetx & 0xFFFF) / 16). PSP screen origin is top-left; the runtime FBO
-// uses GL's bottom-left origin without a vertex Y-flip, so `top` is flipped:
-//   gl_y = fb_height - top - h.
-// Depth maps the PSP Z window [vpZCenter - vpZScale, vpZCenter + vpZScale]
-// (encoded in [0, 65535]) to glDepthRange's [0, 1] -- the same as PPSSPP's
-// non-accurate-depth branch (GPUStateUtils.cpp:790-794).
+// so the equivalent glViewport(left, top, w, h) is left = vpXCenter - offsetX - |vpXScale|, w = |2 * vpXScale| top =
+// vpYCenter - offsetY - |vpYScale|, h = |2 * vpYScale| offsetX/Y are 1/16-subpixel u16 register words (PPSSPP
+// getOffsetX: (offsetx & 0xFFFF) / 16).
 GeViewportDepth ge_compute_viewport_depth(
     float vp_x_scale, float vp_y_scale,
     float vp_x_center, float vp_y_center,
@@ -61,8 +49,8 @@ GeViewportDepth ge_compute_viewport_depth(
     return out;
 }
 
-// Field-of-view setting: a perspective projection (clip w = -z) has its focal scales (x, y) changed so its vertical FOV is the game's
-// plus the offset; aspect (y / x) is unchanged. Orthographic and degenerate matrices are left alone.
+// Field-of-view setting: a perspective projection (clip w = -z) has its focal scales (x, y) changed so its vertical FOV
+// is the game's plus the offset; aspect (y / x) is unchanged.
 static std::atomic<int> g_fov_off{-1000};
 int ge_fov_offset() {
     int v = g_fov_off.load();
@@ -81,9 +69,10 @@ void ge_fov_use_projection(bool on) { g_fov_proj.store(on); }
 // every perspective projection has its focal scales multiplied by k (1 = off), on top of the offset.
 static std::atomic<float> g_fov_k{1.0f};
 void ge_set_fov_scale(float k) { g_fov_k.store(std::clamp(k, 0.2f, 5.0f)); }
-// A game module that applies the offset itself (Dissidia: the camera object's fov field) names the focal scale of the game's own projection (base) and the one it
-// wrote (now): the game builds other projections (effect / billboard passes) from its own copy of the retail fov; those carry the base focal scale and are
-// rescaled here to the module's view so every draw agrees with the picture. 0 = off.
+// A game module that applies the offset itself (Dissidia: the camera object's fov field) names the focal scale of the
+// game's own projection (base) and the one it wrote (now): the game builds other projections (effect / billboard
+// passes) from its own copy of the retail fov; those carry the base focal scale and are rescaled here to the module's
+// view so every draw agrees with the picture.
 static std::atomic<float> g_match_base{0.0f}, g_match_k{1.0f};
 void ge_fov_match_set(float base_focal, float new_focal) {
     static const bool off = [] { const char* e = std::getenv("PSPRECOMP_FOV_MATCH"); return e && e[0] == '0'; }();   // =0: no rescaling of the game's other projections (A/B tests)

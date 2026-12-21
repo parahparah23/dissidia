@@ -1,13 +1,8 @@
-//! `dump <analysis.json> 0xADDR` — single-function C++ emission (issue #38).
+//! `dump <analysis.json> 0xADDR` — single-function C++ emission.
 //!
-//! Resolves the address against the post-pipeline function list and prints
-//! that one function's generated C++ to stdout. The emission goes through the
-//! exact same path the batch emitter uses (`recompile::prepare_emission` +
-//! `recompile::emit_one_function`: same IR, same global name dedup, same
-//! mid-entry handling, same PSPRECOMP_CROSS_MID gating), so the output is
-//! byte-identical to the function's text in its batch_*.cpp file for the same
-//! flag/env set. Read-only: nothing is written under output/. Only the C++
-//! goes to stdout; all diagnostics go to stderr (tracing) so it pipes cleanly.
+//! Resolves the address against the post-pipeline function list and prints that one function's generated C++ to stdout.
+//! Read-only: nothing is written under output/. Only the C++ goes to stdout; all diagnostics go to stderr (tracing) so
+//! it pipes cleanly.
 
 use std::path::Path;
 
@@ -260,14 +255,7 @@ mod tests {
     // Real-flow byte-identity tests against analysis.json
     // ---------------------------------------------------------------
     //
-    // These run only when the repo-root analysis.json is present (it is a
-    // local artifact, not committed). They share one PreparedEmission and
-    // compare the dump path against the in-memory batch emission for the
-    // same functions, asserting the dump output appears verbatim in the
-    // batch .cpp content. PSPRECOMP_CROSS_MID is intentionally NOT set here
-    // (env mutation is racy under the parallel test runner); the CROSS_MID
-    // configuration is covered by the end-to-end CLI comparison documented
-    // in DEBUGGING.md.
+    // These run only when the repo-root analysis.json is present (it is a local artifact, not committed).
 
     static PREP: OnceLock<Option<PreparedEmission>> = OnceLock::new();
 

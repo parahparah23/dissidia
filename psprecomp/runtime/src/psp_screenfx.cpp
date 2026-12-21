@@ -31,12 +31,8 @@ PspRtHooks g_psp_rt;
 static int (*g_stage_id_fn)() = nullptr;
 void psp_set_stage_id_provider(int (*fn)()) { g_stage_id_fn = fn; }
 int psp_stage_id() { return g_stage_id_fn ? g_stage_id_fn() : -1; }
-// How much of the scene's light a stage has. Enclosed stages have no sun: ray-traced shadows darken the whole picture by `dark` there
-// (1 = unchanged). PSPRECOMP_STAGE_DARK=<f> overrides it for every stage (tuning), PSPRECOMP_STAGE_LOG=1 logs the id.
-// The game hides walls that stand between the camera and the fighters (about 200 maze walls on Pandaemonium, even 1-14 units from the
-// camera), and that is not a reason for the ray-traced scene to lose them: every stage keeps all its settled draws for the whole battle,
-// except the stages on this blacklist, which have destructible objects that must disappear when they break (the scene then drops draws
-// that are inside the view but no longer drawn). Add a stage id here when its broken objects leave ghost shadows.
+// How much of the scene's light a stage has. Enclosed stages have no sun: ray-traced shadows darken the whole picture
+// by `dark` there (1 = unchanged).
 static const int k_drop_unseen_stages[] = {
     3,   // World of Darkness: crystal pillars / blocks break
 };
@@ -47,7 +43,7 @@ bool psp_stage_keeps_geometry() {
 }
 struct StageLook { int id; float dark; bool no_sun; };   // no_sun: the sky light casts no shadows there (the stage is lit by its own lights)
 static const StageLook k_stage_looks[] = {
-    {1, 0.3f, false},   // Pandaemonium: enclosed, no light source (issue #4)
+    {1, 0.3f, false},   // Pandaemonium: enclosed, no light source
     {9, 1.f, true},     // Crystal World: lit by its sky crystal and the glowing crystals
     {15, 1.f, true},    // Empyreal Paradox: lit by the centre crystal and the glowing crystals
 };
@@ -425,9 +421,10 @@ bool psp_rt_refl_fx_enabled() {
     return v != 0;
 }
 void psp_rt_refl_fx_set_enabled(bool on) { g_rt_refl_fx.store(on ? 1 : 0); }
-// Character Shadows (issue #94): 0 Off, no ray-traced / contact shadow on a fighter (the lights reach it unblocked, wrap-lit); 1 Soft, the
-// stage shadows it, its own triangles near the pixel let part of the light through (coverage x PSPRECOMP_RT_CHAR_AMT), a gentler fade
-// at grazing angles; 2 Sharp, shadowed and lit like the stage (its own body included).
+// Character Shadows: 0 Off, no ray-traced / contact shadow on a fighter (the lights reach it unblocked, wrap-lit); 1
+// Soft, the stage shadows it, its own triangles near the pixel let part of the light through (coverage x
+// PSPRECOMP_RT_CHAR_AMT), a gentler fade at grazing angles; 2 Sharp, shadowed and lit like the stage (its own body
+// included).
 static std::atomic<int> g_rt_char{-1};
 int psp_rt_char_shadows() {
     int v = g_rt_char.load();
@@ -826,9 +823,9 @@ void main() {
 }
 )GLSL";
 
-// Glossy reflections (issue #2): a separable blur of the reflection layer whose radius is the surface's roughness (from the mask byte in
-// the colour copy's alpha), so polished stone gets a soft sheen and water stays a mirror. Depth-aware and limited to reflective
-// neighbours, so nothing bleeds across a silhouette or onto a surface that does not reflect.
+// Glossy reflections: a separable blur of the reflection layer whose radius is the surface's roughness (from the mask
+// byte in the colour copy's alpha), so polished stone gets a soft sheen and water stays a mirror. Depth-aware and
+// limited to reflective neighbours, so nothing bleeds across a silhouette or onto a surface that does not reflect.
 const char* const k_fs_rblur = R"GLSL(
 out vec4 o_color;
 uniform sampler2D u_src;    // the reflection layer (premultiplied)
@@ -931,11 +928,9 @@ void main() {
 }
 )GLSL";
 
-// Sky map update (ray-traced reflections): an equirectangular map of the stage's sky by WORLD direction, filled from the sky
-// pixels on screen and kept across frames, so a reflection ray that misses (or hits the dome) shows the sky in its direction
-// even where that part of the sky is off screen. Before it the picture's own sky was used only while on screen and a flat
-// colour elsewhere, which cut the reflected sky off along a hard line. Premultiplied (blend one / one-minus-src-alpha):
-// alpha says how much of a texel has been seen.
+// Sky map update (ray-traced reflections): an equirectangular map of the stage's sky by WORLD direction, filled from
+// the sky pixels on screen and kept across frames, so a reflection ray that misses (or hits the dome) shows the sky in
+// its direction even where that part of the sky is off screen.
 const char* const k_fs_env = R"GLSL(
 layout(location = 0) out vec4 o_env;
 uniform sampler2D u_color;
@@ -1028,10 +1023,10 @@ vec4 sky_map(vec3 d) {
     return aa > 0.0 ? vec4(acc / aa, aa) : vec4(0.0);
 }
 )GLSL";
-// Ray-traced reflection: the closest hit along the reflected view ray. Shading the hit: the geometry has positions only, so a
-// hit shows the triangle's colour captured at draw time (texture average x vertex colour / lit material, rt_tri_col[]); where
-// the hit point is visible on screen the real, shaded scene colour is used instead (screen-space assisted). A miss shows the
-// sky: the scene colour in that direction when it is on screen, else u_rt_sky.
+// Ray-traced reflection: the closest hit along the reflected view ray. Shading the hit: the geometry has positions
+// only, so a hit shows the triangle's colour captured at draw time (texture average x vertex colour / lit material,
+// rt_tri_col[]); where the hit point is visible on screen the real, shaded scene colour is used instead (screen-space
+// assisted).
 const char* const k_rt_refl = R"GLSL(
         if (u_use_rt_refl != 0 && !(u_refl_split != 0 && v_uv.x < 0.5)) {
             bool refl_self = u_fmask != 0 && fighter_at(v_uv);
@@ -1279,9 +1274,9 @@ const char* const k_rt_code = R"GLSL(
             } else
 )GLSL";
 static int env_int_dbg() { const char* e = std::getenv("PSPRECOMP_RT_REFL_DEBUG"); return e ? (std::atoi(e) == 2 ? 2 : 1) : 0; }
-// sky: the variant for ray-traced reflections, which reads the sky map (u_env). The Vulkan layer has 4 sampler bindings per
-// program, so that variant gives the screen-space effects layer's two samplers to the sky map (the effects layer is never on
-// together with ray-traced reflections: have_fx). The other variant has no sky map (u_env_on is 0 there).
+// sky: the variant for ray-traced reflections, which reads the sky map (u_env). The Vulkan layer has 4 sampler bindings
+// per program, so that variant gives the screen-space effects layer's two samplers to the sky map (the effects layer is
+// never on together with ray-traced reflections: have_fx).
 std::string rt_main_source(bool sky) {
     std::string s = k_fs_main;
     auto rep = [&](const char* marker, const char* with) { size_t i = s.find(marker); if (i != std::string::npos) s.replace(i, std::strlen(marker), with); };
@@ -1616,7 +1611,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     const float cs_len = env_float("PSPRECOMP_CONTACT_LEN", 2.5f);       // view units (a fighter is about 2.4 tall)
     const float cs_thick = env_float("PSPRECOMP_CONTACT_THICK", 0.5f);
     // The sky dome is real geometry far away (about 250 units here, the farthest floor and ruins about 80): everything
-    // past PSPRECOMP_FX_SKY_DIST view units counts as background. The depth_t that distance has under this projection:
+    // past PSPRECOMP_FX_SKY_DIST view units counts as background.
     const float fade0 = env_float("PSPRECOMP_FX_FADE_START", 30.f), fade1 = env_float("PSPRECOMP_FX_FADE_END", 70.f);
     float sky_t = 0.97f;
     {

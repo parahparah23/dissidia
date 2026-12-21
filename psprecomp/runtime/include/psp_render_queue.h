@@ -53,10 +53,9 @@ struct GePendingList {
 /// g_should_exit (checked in the wait predicate), not a timeout.
 void render_queue_post(RenderRequest& req);
 
-/// Frame pipelining (prototype, PSPRECOMP_ASYNC_PRESENT=1): same as render_queue_post, but returns as soon as the request is
-/// queued instead of when the render thread has done it, so the next frame's game logic runs while the present (blit, post,
-/// screen-space effects, swap) executes. Order is kept: the render thread takes the single request slot before any GE list
-/// queued after it, and a second request waits here until the slot is free.
+/// Frame pipelining (prototype, PSPRECOMP_ASYNC_PRESENT=1): same as render_queue_post, but returns as soon as the
+/// request is queued instead of when the render thread has done it, so the next frame's game logic runs while the
+/// present (blit, post, screen-space effects, swap) executes.
 void render_queue_post_async(RenderRequest& req);
 bool render_queue_async_present_enabled();
 
@@ -78,9 +77,9 @@ int render_queue_update_stall(int uid, uint32_t new_stall);
 /// Returns true if no pending GE lists in the queue.
 bool render_queue_all_ge_done();
 
-/// Waits (at most timeout_ms) until the GE has caught up with the game: every queued list is finished or stalled at its stall address
-/// (all the commands the game has written so far are processed). Unlike DrawSync it does not need the open list to end. Returns the
-/// milliseconds waited, or -1 on timeout.
+/// Waits (at most timeout_ms) until the GE has caught up with the game: every queued list is finished or stalled at its
+/// stall address (all the commands the game has written so far are processed). Unlike DrawSync it does not need the
+/// open list to end.
 int render_queue_wait_caught_up(int timeout_ms);
 
 /// Returns true if there are pending GE lists waiting to be processed.

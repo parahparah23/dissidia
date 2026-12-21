@@ -205,11 +205,8 @@ static void thread_entry_wrapper(PspThread* t) {
     // Register context (SP, k0, args) set by hle_sceKernelStartThread
     // before psp_thread_start() was called. Do not reinitialize here.
 
-    // Call the recompiled PSP entry function via dispatch table.
-    // Catch PspThreadExitException -- thrown by sceKernelExitThread
-    // to implement "never returns" semantics. On the real PSP,
-    // ExitThread terminates the thread immediately; we use C++
-    // exception unwinding to achieve the same effect.
+    // Call the recompiled PSP entry function via dispatch table. Catch PspThreadExitException -- thrown by
+    // sceKernelExitThread to implement "never returns" semantics.
     try {
         FuncPtr entry = RECOMP_LOOKUP(t->entry_addr);
         if (entry) {
@@ -294,14 +291,9 @@ void sched_yield_point() {
 // ---------------------------------------------------------------------------
 // sched_preempt — instruction-budget preemption hook (#66, approach (a))
 //
-// Called from emitted code at loop back-edges once ctx->preempt_budget hits
-// <= 0. DEFAULT-OFF: with PSPRECOMP_PREEMPT unset/"0" this is a no-op beyond
-// reloading the budget — the back-edge decrement becomes a dead effect and
-// guest behavior is byte-identical to the pre-#66 scheduler (the gate this unit
-// must pass on Patapon). When PSPRECOMP_PREEMPT=1 it additionally takes a fair
-// cooperative yield so a syscall-free busy-poll reaches a reschedule point;
-// step 3 (#66) replaces this with the real preemptive yield and validates it
-// against the .hack freeze-rate harness. The flag is read once and cached.
+// Called from emitted code at loop back-edges once ctx->preempt_budget hits <= 0. DEFAULT-OFF: with PSPRECOMP_PREEMPT
+// unset/"0" this is a no-op beyond reloading the budget — the back-edge decrement becomes a dead effect and guest
+// behavior is byte-identical to the pre-#66 scheduler (the gate this unit must pass on Patapon).
 // ---------------------------------------------------------------------------
 static bool sched_preempt_enabled() {
     static const bool enabled = [] {

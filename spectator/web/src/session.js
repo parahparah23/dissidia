@@ -53,8 +53,8 @@ export class Session {
     this.assists = new Map(); this.cursor = 0; this.ended = false; this.endEvent = null; this.listeners = new Set(); this.eventLog = [];
     this.fps = 30; this.started = false; this.lag = 0; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false;   // chaseEnds: the stream carries chase_end events (newer clients): chases are bounded by them
   }
-  /** EX Burst windows (retail plays the burst in its own space: the two fighters are moved to the origin and the others stay). A window opens at the exBurst event and closes at the exBurstEnd
-   *  event or when the burster leaves its 8xxx scripts; `pre` keeps both fighters' positions from the frame before so the viewers can show the burst where the fight was. */
+  /** EX Burst windows (retail plays the burst in its own space: the two fighters are moved to the origin and the
+   * others stay). */
   trackBursts(last, frame) {
     for (const e of frame.ev) {
       if (e.k === 'exBurst' && e.src >= 0 && e.dst >= 0 && !this.bursts.some((w) => w.t1 == null && w.a === e.src)) {
@@ -83,8 +83,8 @@ export class Session {
   }
   get duration() { return this.frames.length ? this.frames[this.frames.length - 1].t : 0; }
   get t0() { return this.frames.length ? this.frames[0].t : 0; }
-  /** where playback starts: before t0 when the first frames carry opening banter lines that began earlier (tag battles: the stream starts after the partners are in), at most 20 s early.
-   *  The viewer's intro (banter/) plays in that lead; the fighters stand on the first frame meanwhile. */
+  /** where playback starts: before t0 when the first frames carry opening banter lines that began earlier (tag
+   * battles: the stream starts after the partners are in), at most 20 s early. */
   get tMin() { return this._tMin != null ? this._tMin : this.t0; }
 
   push(frame) {
@@ -103,8 +103,8 @@ export class Session {
     frame.fighters.forEach((s, i) => { if (!s.out) noteFirstHp(this.match, i, s.hp); });
     if (this.live && !this.started) { this.started = true; this.clock = Math.max(0, frame.t - this.delay - (frame.t - this.tMin)); }
   }
-  /** Assist objects (kind 4). Newer clients (scale 1) publish an assist only while it is out and put its script id in `state` | `life` << 8: that becomes its animation. Older ones keep publishing a
-   *  dismissed assist where its last attack left it: one that has not moved or turned for ASSIST_STILL seconds is left out. */
+  /** Assist objects (kind 4). Newer clients (scale 1) publish an assist only while it is out and put its script id in
+   * `state` | `life` << 8: that becomes its animation. */
   trackAssists(frame) {
     if (!frame.ents || !frame.ents.some((e) => e.kind === 4)) return;
     frame.ents = frame.ents.filter((e) => {
@@ -117,9 +117,9 @@ export class Session {
       return e.script != null || frame.t - a.since <= ASSIST_STILL;
     });
   }
-  /** Real (stream) events make the derived ones of the same thing redundant: a state-change fallback fires in the frame of the change, the stream's event can arrive a frame later (old servers
-   *  attached an event to the NEXT tick) or, for BRV hits, merged after the flurry. So when a real event shows up, derived twins of the last seconds are dropped, and once the stream has real
-   *  hits of a kind none of that kind are derived any more. */
+  /** Real (stream) events make the derived ones of the same thing redundant: a state-change fallback fires in the
+   * frame of the change, the stream's event can arrive a frame later (old servers attached an event to the NEXT
+   * tick) or, for BRV hits, merged after the flurry. */
   noteExact(frame) {
     for (const e of frame.ev) {
       if (e.derived) continue;

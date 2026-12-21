@@ -1,13 +1,4 @@
-// Dissidia Move Studio: every fighter model of the mods folder at once (header > All models). One group per model mod
-// (an NT model build, ntview.js), its costumes side by side: obj/p_<code>_1p/2p/3p.gmo and the new looks its
-// <folder>-looks DLC folder holds (build.dlc_looks: dlc/<dhash of obj/p_<code>_<N>p.gmo>.edat, a plain GMO).
-// A costume that is the same file as one before it is not drawn twice; its label says which it matches.
-// Drawn in a scene of its own on the viewport's renderer and camera, so the character's hitboxes, effects, dummy and
-// labels stay with the character. With the game ISO set, their parts are the ones the game shows at the start of a fight
-// (objentry.bin, app.js gameVisTable), without it the body alone.
-// Animation (the bar's menu): the moves every fighter has, by their script ids (motion_map: script -> motion of the
-// model). The fighter's own map comes from the ISO (p_<code>.objx, ARC type 7); without it the one the retail cast shares
-// (Gabranth's is shifted by one, so his needs the ISO). 012 has no walk: on the ground a fighter runs (script 2).
+// Dissidia Move Studio: every fighter model of the mods folder at once (header > All models).
 'use strict';
 const LU = { on: false, scene: null, job: 0, cam: null, ents: [], anim: '', t: 0 };
 const LU_ANIMS = [['', 'Bind pose', []], ['idle', 'Idle', [1]], ['run', 'Run', [2]], ['jump', 'Jump', [100, 101, 102]], ['airdash', 'Air dash', [103]], ['dash', 'Dash', [240]]];

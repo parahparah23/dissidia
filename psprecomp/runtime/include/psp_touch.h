@@ -1,12 +1,9 @@
 // On-screen touch controls (Android by default; PSPRECOMP_TOUCH=on|off|auto, settings.ini "touch").
 //
 // Fingers are turned into synthetic SDL game-controller events (button / left-stick axis, marked with
-// PSP_TOUCH_PAD_ID), so everything that listens to a pad (the game's input, the settings menu, the dialogs) works with touch
-// unchanged. The controls are drawn as translucent shapes over the finished frame (psp_touch_draw, GL thread).
-// Layout: left stick bottom-left, d-pad above it, face buttons bottom-right, L / R top corners, Select / Start bottom centre,
-// a menu button (opens the settings menu) top centre. The right (camera) stick is always floating on the right half of the screen (a touch on
-// no control starts it there); a floating left stick uses the left half only. Auto mode: hidden until the first touch, hidden again when a real
-// pad button is pressed.
+// PSP_TOUCH_PAD_ID), so everything that listens to a pad (the game's input, the settings menu, the dialogs) works with
+// touch unchanged. The right (camera) stick is always floating on the right half of the screen (a touch on no control
+// starts it there); a floating left stick uses the left half only.
 #pragma once
 #include <SDL.h>
 
@@ -26,8 +23,9 @@ void psp_touch_set_mode(int m);               // runtime change (settings menu)
 bool psp_touch_tall_layout(int w, int h);
 // On a tall window: the height (pixels) of the controls' bottom row; the picture is kept above it. 0 on other windows.
 int psp_touch_tall_bottom(int w, int h);
-// Settings > Display > Tall Screen: whether a tall window gets the treatment above (default on; settings.ini tall_screen,
-// PSPRECOMP_TALL_SCREEN). psp_touch_tall_window: the window has that shape (the setting is shown only then). Any thread.
+// Settings > Display > Tall Screen: whether a tall window gets the treatment above (default on; settings.ini
+// tall_screen, PSPRECOMP_TALL_SCREEN). psp_touch_tall_window: the window has that shape (the setting is shown only
+// then).
 bool psp_touch_tall_window(int w, int h);
 bool psp_touch_tall_enabled();
 void psp_touch_set_tall_enabled(bool on);
@@ -36,7 +34,7 @@ int psp_touch_tall_top(int w, int h);
 // Normal window with the controls shown: the lowest pixel row (from the window top) of the controls over the top-centre; 0 = none.
 int psp_touch_top_clear(int w, int h);
 
-// Layout editor: every control (stick, d-pad, the four face buttons, L, R, Start, Select, menu) can be dragged anywhere, resized, made
-// more or less opaque and hidden; "Add combo" creates a button that presses several PSP buttons at once (for example L+R, or R+Triangle),
-// optionally as a toggle-hold button (a tap presses it, the next tap releases it). The layout is saved next to settings.ini in
-// touch_layout.txt (one line per control, positions as fractions of the window).
+// Layout editor: every control (stick, d-pad, the four face buttons, L, R, Start, Select, menu) can be dragged
+// anywhere, resized, made more or less opaque and hidden; "Add combo" creates a button that presses several PSP buttons
+// at once (for example L+R, or R+Triangle), optionally as a toggle-hold button (a tap presses it, the next tap releases
+// it).

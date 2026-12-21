@@ -1,6 +1,5 @@
-//! `output/fingerprint.json` + `output/include/recomp_fingerprint.h` — build
-//! fingerprinting so that a runtime configured against a stale `output/` fails
-//! fast instead of silently invalidating every conclusion (issue #36).
+//! `output/fingerprint.json` + `output/include/recomp_fingerprint.h` — build fingerprinting so that a runtime
+//! configured against a stale `output/` fails fast instead of silently invalidating every conclusion.
 //!
 //! Written at the end of every `psprecomp recompile` run, next to
 //! `recompile_report.json`. Consumed by:
@@ -13,12 +12,7 @@
 //! ## Hash recipe (version 1) — MUST stay in sync with
 //! `runtime/cmake/check_fingerprint.py`
 //!
-//! 1. **File set:** every `*.rs` file, recursively, under each directory in
-//!    `hash_recipe.roots` (`crates/psp-emitter/src`, `crates/psp-decoder/src`,
-//!    `crates/psp-ir/src`, `crates/psp-optimizer/src`) plus each file in
-//!    `hash_recipe.extra_files` (the psp-cli sources that shape emission:
-//!    `recompile.rs`, `config.rs`, `hle_entry_scanner.rs`). Paths are
-//!    repo-root-relative with `/` separators.
+//! 1.
 //! 2. **Per-file hash:** SHA-256 of the raw file bytes, lowercase hex.
 //! 3. **Combined hash** (`emitter_sources_hash`): SHA-256 over the UTF-8
 //!    concatenation of `"{path}\n{per_file_hash}\n"` for every file, sorted by
@@ -36,10 +30,8 @@
 //! JSON to catch source files *added* after the recompile (which a recorded
 //! list alone cannot cover).
 //!
-//! What the fingerprint does NOT cover: runtime/ sources (CMake rebuilds those
-//! itself), the NID database, game config TOMLs passed via `--config`, and
-//! Cargo dependency versions. A `cargo update` that changes codegen without
-//! touching these sources will not be detected.
+//! What the fingerprint does NOT cover: runtime/ sources (CMake rebuilds those itself), the NID database, game config
+//! TOMLs passed via `--config`, and Cargo dependency versions.
 
 use std::path::{Path, PathBuf};
 
@@ -326,9 +318,8 @@ fn rel_unix_path(repo_root: &Path, abs: &Path) -> anyhow::Result<String> {
     Ok(parts.join("/"))
 }
 
-/// SHA-256 of a file's bytes, lowercase hex (streamed; analysis.json is large).
-/// `pub(crate)`: the generated syscall table (issue #40) stamps the same
-/// analysis hash into its header so table and fingerprint always agree.
+/// SHA-256 of a file's bytes, lowercase hex (streamed; analysis.json is large). `pub(crate)`: the generated syscall
+/// table stamps the same analysis hash into its header so table and fingerprint always agree.
 pub(crate) fn sha256_file(path: &Path) -> anyhow::Result<String> {
     let mut file = std::fs::File::open(path)
         .with_context(|| format!("open {}", path.display()))?;

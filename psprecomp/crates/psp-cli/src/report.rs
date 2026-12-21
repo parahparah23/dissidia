@@ -330,8 +330,7 @@ pub fn check_expectation(kind: &str, actual: usize, expected: Option<usize>) -> 
     }
 }
 
-/// Current UTC time as ISO-8601 ("YYYY-MM-DDTHH:MM:SSZ"), no external deps.
-/// Shared with the build fingerprint (issue #36).
+/// Current UTC time as ISO-8601 ("YYYY-MM-DDTHH:MM:SSZ"), no external deps. Shared with the build fingerprint.
 pub fn iso8601_utc_now() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

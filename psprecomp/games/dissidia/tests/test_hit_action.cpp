@@ -1,9 +1,4 @@
 // Host test for roster.cpp's hitact= hook (an on-hit magi child starts an action), built on test_chain_action's fakes.
-// Original header of those fakes: chain-window action hook (roster.txt chainact=ACTION[,ACTION...]): fake guest RAM, a fake
-// battle-overlay FUN_08B308D8 (timeline op 0x0467 adds {record, a, b} to the actor's chain list), a fake EBOOT bone pass
-// FUN_0880EA20, a fake EBOOT command selector FUN_0884A294 and a fake FUN_08B382B8 (start action) that, like the real
-// one, asks the selector (through the dispatcher) for the record of the input kind it is given and starts that record.
-// Built like the other roster tests (run_chain_action_test.sh).
 #include ROSTER_CPP
 #include <map>
 #include <cstdlib>

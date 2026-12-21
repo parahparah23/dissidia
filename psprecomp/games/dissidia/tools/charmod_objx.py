@@ -95,7 +95,7 @@ NAMED = {
     0x010B: ('show_part_once', ['part']), 0x010C: ('hide_part_once', ['part']),
     0x0101: ('chain_window', []), 0x0402: ('face_target', []), 
     0x0112: ('weapon_volume', []), 0x0C65: ('summon_object', []), 0x075A: ('hold_prop', []), 0x0002: ('end_of_move', []),
-    # traced in the game code 2026-10-23 (project notes: dissidia-012-event-ops.md)
+    # traced in the game code (project notes: dissidia-012-event-ops.md)
     0x0005: ('can_act', []), 0x041E: ('can_act_now', []), 0x0028: ('dodge_cancel', []),
     0x0059: ('dodge_cancel_if_foe_free', []), 0x0022: ('attack_over_cpu', []), 0x0029: ('cpu_hint', []),
     0x0006: ('invincible', []), 0x006A: ('no_assist_cancel', []), 0x0049: ('cant_be_pushed', []),
@@ -111,8 +111,7 @@ NAMED = {
     0x0D10: ('homing_dash', ['speed', 'track_ticks', 'height', 'angle', 'distance', 'arrive_radius', 'max_ticks',
                              'vspeed']),
 }
-# round 2 (all 30 retail fighters, 2026-10-23): see docs/moves-and-events.md. Ops whose ranged and keyed forms differ
-# (0x0037, 0x0117) stay as hex.
+# see docs/moves-and-events.md. Ops whose ranged and keyed forms differ (0x0037, 0x0117) stay as hex.
 NAMED.update({
     0x0216: ('pin_physics_group', ['group', 'max_deg_per_tick']), 0x0126: ('slow_foe_exburst', ['speed']),
     0x0013: ('no_body_collision', []), 0x0548: ('lunge', ['pitch', 'yaw', 'speed', 'only_without_target', 'after_homing']),

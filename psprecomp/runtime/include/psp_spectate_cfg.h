@@ -1,10 +1,8 @@
-// psp_spectate_cfg.h — settings of the spectator-site sharing (docs/SPECTATOR_PROTOCOL.md section 2.4). The state lives here so the
-// Settings > Network rows (psp_settings.cpp) and a game module's publisher (games/dissidia/runtime/spectate.cpp) share it; thread safe.
+// psp_spectate_cfg.h — settings of the spectator-site sharing (docs/SPECTATOR_PROTOCOL.md section 2.4).
 //
-// Defaults: sharing ON (opt-out), name = Discord name when available, server = none until one is set (the spectator server's default
-// address is filled in kDefaultServer once it exists). Saved in settings.ini as spectate=0|1, spectate_name=discord|save,
-// spectate_server=<host[:port]>, exported at start as PSPRECOMP_SPECTATE / _NAME / _SERVER (env wins over the saved value).
-// Tests: when PSPRECOMP_NO_SAVE is set (the fast harness) only an explicit PSPRECOMP_SPECTATE_SERVER enables sending.
+// Defaults: sharing ON (opt-out), name = Discord name when available, server = none until one is set (the spectator
+// server's default address is filled in kDefaultServer once it exists). Tests: when PSPRECOMP_NO_SAVE is set (the fast
+// harness) only an explicit PSPRECOMP_SPECTATE_SERVER enables sending.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -21,9 +19,10 @@ void set_server(const std::string& s);
 // "Delete my shared matches": the game module registers a function that asks the spectator server to delete everything this install
 // published (HTTP DELETE /api/my/matches); it returns a one-line result. delete_matches() runs it on a worker thread.
 // ---- identity (publisher id + token + recovery code) ----
-// Kept in its own file, NEVER in settings.ini (settings.ini goes into debug logs and issue reports): `spectate.key` next to settings.ini (mode 600 where the
-// platform has modes; for a settings file not named settings.ini: "<settings path>.spectate.key"). The report uploader and the crash report exclude
-// every path containing "spectate.key" (psp_report.cpp is_forbidden). No log line prints any of it.
+// Kept in its own file, NEVER in settings.ini (settings.ini goes into debug logs and issue reports): `spectate.key`
+// next to settings.ini (mode 600 where the platform has modes; for a settings file not named settings.ini: "<settings
+// path>.spectate.key"). The report uploader and the crash report exclude every path containing "spectate.key"
+// (psp_report.cpp is_forbidden).
 struct Key { bool have = false; uint64_t id = 0; uint8_t token[16] = {}; std::string recovery; bool registered = false; };
 bool release_build();             // the version string is a plain x.y.z (an official release); anything else may not publish to the real site
 bool debug_mode();                // every NON-release build, and PSPRECOMP_SPECTATE_DEBUG=1 / an automated test run in a release build: registers as a DEBUG publisher (own spectate_debug.key) so the server keeps its matches out of the normal site / rankings
@@ -53,14 +52,12 @@ std::string token_hex(const Key& k);
 // ---- player identity (docs/SPECTATOR_PROTOCOL.md "Identity and ranking") ----
 /// Where the saves live (ms0/PSP/SAVEDATA); set once at start. The sidecar file lives in the main save folder (<disc>GameData00).
 void set_saves_root(const std::string& dir);
-/// The per-player random UUID kept NEXT TO THE SAVE in `DSPLAYER.UID` (inside the GameData00 save folder: our cloud sync packs it into the
-/// save container, so a synced phone and PC share it; the save list's "export" / .zip never includes it). Creates it when the folder exists
-/// and has none. "" when there is no save folder yet (or PSPRECOMP_NO_SAVE without PSPRECOMP_SPECTATE_SIDECAR_DIR). `regenerate` replaces it.
+/// The per-player random UUID kept NEXT TO THE SAVE in `DSPLAYER.UID` (inside the GameData00 save folder: our cloud
+/// sync packs it into the save container, so a synced phone and PC share it; the save list's "export" / .zip never
+/// includes it).
 std::string sidecar_uuid(bool create = true, bool regenerate = false);
 constexpr const char* kSidecarName = "DSPLAYER.UID";
-/// Background: POST <base>/api/identity {discord_id?, link_uuid?} (publisher headers). Skips when nothing changed since the last success (re-sent every
-/// 30 min); when the server answers {"regenerate":true} (this sidecar was copied between players) a new UUID is made and sent. Env for tests:
-/// PSPRECOMP_SPECTATE_DISCORD_ID (mock Discord id), PSPRECOMP_SPECTATE_SIDECAR_DIR (a save folder to use).
+/// Background: POST <base>/api/identity {discord_id?, link_uuid?} (publisher headers).
 void identity_sync_async(bool force = false);   // force: the Link My Discord button (skips the 30-minute duplicate filter)
 std::string discord_link_state();
 bool discord_offer_pending();    // registered, not linked to Discord, and the one-time offer dialog was not shown yet
@@ -88,7 +85,7 @@ struct RankInfo {
     int total = 0;                 // ranked players
     bool top3 = false;             // currently on the podium
     bool has_event = false;        // something changed since the last acknowledgement
-    bool notify = false;           // ... and the player's setting says to tell them
+    bool notify = false;           // and the player's setting says to tell them
     std::string kind;              // "up" / "down" / "ranked" (unranked -> ranked)
     int old_rank = 0, new_rank = 0;   // the net change (old 0 = was unranked)
     bool new_top3 = false;         // an UP that landed on place 1..3
@@ -99,8 +96,7 @@ struct RankInfo {
 bool rank_poll(const std::string& base, const Key& k, RankInfo* out, std::string* err = nullptr);
 bool rank_ack(const std::string& base, const Key& k, int seq);
 bool rank_push_mode(const std::string& base, const Key& k, int mode);
-/// Game side: poll on a worker thread; rank_take() hands the result over once (main thread). PSPRECOMP_TEST_RANK=<kind>:<old>:<new> (kind up / down /
-/// ranked / top3; old 0 = unranked) fakes the answer without a server (screenshots, tests).
+/// Game side: poll on a worker thread; rank_take() hands the result over once (main thread).
 void rank_poll_async();
 bool rank_take(RankInfo* out);
 void rank_ack_async(int seq);

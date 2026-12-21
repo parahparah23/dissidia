@@ -27,7 +27,7 @@ FOREVER = 0xFFFF
 
 # op -> (label, kind, names of the first args, default args, default length in ticks for ranged)
 EVENTS = {
-    # traced in the game code 2026-10-23 (project notes: dissidia-012-event-ops.md); "?" = not settled
+    # traced in the game code (project notes: dissidia-012-event-ops.md); "?" = not settled
     0x0200: ('Hit window', 'ranged', ['hit', 'group'], [0, 0], 8),
     0x0112: ('Weapon volume', 'ranged', [], [0], 8),
     0x0101: ('Chain window', 'ranged', [], [0], 30),

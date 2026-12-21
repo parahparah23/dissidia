@@ -1,7 +1,6 @@
-// Floating damage popups above the victim: HP damage = big amount + a small "Attacker -> Victim (move)" line, BRV damage = a small number + the move name when known.
-// HP hits of one multi-hit attack (same victim, < 0.6 s apart in stream time) share ONE popup whose total grows with each hit ("-2,345 (3 hits)").
-// Hits that land in quick succession stack upward (per victim) instead of overlapping. Plain DOM (fx layer), same in the 3D and 2D views;
-// in 'calm' (reduced motion) the CSS only fades them in place.
+// Floating damage popups above the victim: HP damage = big amount + a small "Attacker -> Victim (move)" line, BRV
+// damage = a small number + the move name when known. Plain DOM (fx layer), same in the 3D and 2D views; in 'calm'
+// (reduced motion) the CSS only fades them in place.
 import { h, fmtNum } from '../ui/dom.js';
 import { charName, fighterColor } from '../protocol.js';
 import { charAt } from '../chartrack.js';

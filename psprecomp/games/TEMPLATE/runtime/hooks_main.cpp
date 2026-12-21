@@ -1,4 +1,4 @@
-// games/TEMPLATE/runtime/hooks_main.cpp — per-game module skeleton (issue #68).
+// games/TEMPLATE/runtime/hooks_main.cpp — per-game module skeleton.
 //
 // This is the minimal game module: it registers ZERO hooks, so it behaves
 // exactly like the generic build (runtime/src/psp_game_default.cpp) while still
@@ -15,16 +15,11 @@
 //   };
 //   const PspGameModule* psp_game_module();               // EXACTLY ONE strong def per build
 //
-// Every function pointer MUST be non-null (use the no-op bodies below, never
-// nullptr) so the generic call sites in runtime/src stay unconditional. The
-// runtime selects this module at build time via -DPSPRECOMP_GAME=<id>, which
-// makes CMake glob every *.cpp under this directory into the executable.
+// Every function pointer MUST be non-null (use the no-op bodies below, never nullptr) so the generic call sites in
+// runtime/src stay unconditional.
 //
-// CMake adds games/<id>/runtime/ to the include path, so a per-game private
-// header (e.g. games/<id>/runtime/<id>_hooks.h) can
-// declare cross-TU symbols once you split hooks across files. The purity gate
-// (runtime/tools/purity_gate.sh) forbids any generic object file from
-// referencing those symbols.
+// CMake adds games/<id>/runtime/ to the include path, so a per-game private header (e.g.
+// games/<id>/runtime/<id>_hooks.h) can declare cross-TU symbols once you split hooks across files.
 
 #include "psp_game_module.h"
 

@@ -1,18 +1,11 @@
-/**
- * PPSSPP WebSocket client with **both** ticket bookkeeping (request/response)
+/** PPSSPP WebSocket client with **both** ticket bookkeeping (request/response)
  * and push-event surface (`onLog` callback for un-ticketed `log` frames).
- *
- * A typical ticket-only PPSSPP debugger client early-returns whenever the
- * incoming frame lacks a ticket field, which
- * silently DROPS push events. Phase 11.5 ground-truths
- * against the PPSSPP HLE call stream by emitting every breakpoint hit as a `log`
- * push event — which such a client would discard. This client
- * preserves the ticket plumbing pattern but adds an `onLog` registration that
- * dispatches every un-ticketed (or `event: "log"`) frame to the registered handler.
- *
+ * 
+ * A typical ticket-only PPSSPP debugger client early-returns whenever the incoming frame lacks a ticket field, which
+ * silently DROPS push events.
+ * 
  * Reference: RESEARCH §3.1 (WebSocket URL), §3.2 (logging breakpoint payload),
- * §3.3 (event table), §3.4 (Pitfall 3 — enabled:false).
- */
+ * §3.3 (event table), §3.4 (Pitfall 3 — enabled:false). */
 
 import WebSocket from "ws";
 
@@ -42,14 +35,10 @@ type PendingRequest = {
 
 export type LogHandler = (frame: LogFrame) => void;
 
-/**
- * PPSSPP debugger WebSocket client.
- *
- * Connect, optionally register an `onLog` handler before installing logging-only
- * breakpoints, then either fire request/response calls via `send()` or simply
- * wait for `onLog` to receive push events. Push-event delivery is the primary
- * mechanism for Phase 11.5 HLE trace capture.
- */
+/** PPSSPP debugger WebSocket client.
+ * 
+ * Connect, optionally register an `onLog` handler before installing logging-only breakpoints, then either fire
+ * request/response calls via `send()` or simply wait for `onLog` to receive push events. */
 export class PpssppLogClient {
   readonly url: string;
   private ws: WebSocket | null = null;
@@ -98,11 +87,8 @@ export class PpssppLogClient {
         } catch {
           return;
         }
-        // Dispatch order matters: a frame with both `ticket` AND `event:"log"`
-        // is theoretically possible but the canonical `log` push event has no
-        // ticket (LogBroadcaster.cpp). We dispatch to `onLog` whenever the frame
-        // is a log event, regardless of ticket presence — capturing it is more
-        // useful than the request/response correlation for that frame.
+        // Dispatch order matters: a frame with both `ticket` AND `event:"log"` is theoretically possible but the
+        // canonical `log` push event has no ticket (LogBroadcaster.cpp).
         if (resp.event === "log") {
           this.dispatchLog(resp);
           // Fall through — if there ALSO happens to be a pending ticket

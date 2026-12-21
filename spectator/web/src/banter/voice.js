@@ -1,5 +1,6 @@
-// The voice of a banter line: `voice/<lang>/battle/<abbr>_battle_NN.at3` (RIFF ATRAC3, 66 kbps) read from the viewer's own disc (iso/isofs.js, the same source as the other game audio) and decoded in the
-// browser with carta3 (ISC, pure JS, vendor/carta3). Nothing is stored or uploaded; the PCM lives in memory for the session. Without a disc: null (subtitles and names only).
+// The voice of a banter line: `voice/<lang>/battle/<abbr>_battle_NN.at3` (RIFF ATRAC3, 66 kbps) read from the viewer's
+// own disc (iso/isofs.js, the same source as the other game audio) and decoded in the browser with carta3 (ISC, pure
+// JS, vendor/carta3). Without a disc: null (subtitles and names only).
 import { ISO, isoGet } from '../iso/isofs.js';
 import { storeHasBanter } from '../iso/extract.js';
 import { isoState } from '../iso/state.js';
@@ -13,9 +14,9 @@ export const clearLineCache = () => cache.clear();
 export const discHasLines = () => !!testSource || !!(ISO.index && (ISO.file || ISO.store));
 const LANGS = ['en', 'jp'];
 
-/** The disc's lines are MONO ATRAC3 (fmt: 1 channel, block 192 = one channel unit per frame; a 66 kbps stereo file has the same block size but 2 channels and the joint flag), which carta3 (stereo only)
- *  rejects ("profile or data alignment is invalid"). A mono unit is exactly one of the two units of a 132 kbps independent-channel frame, so each frame is written twice into a 132 kbps stereo WAVE
- *  (L = R) and the left channel is kept. Returns the bytes to decode (the input itself when it is already a stereo stream). */
+/** The disc's lines are MONO ATRAC3 (fmt: 1 channel, block 192 = one channel unit per frame; a 66 kbps stereo file
+ * has the same block size but 2 channels and the joint flag), which carta3 (stereo only) rejects ("profile or data
+ * alignment is invalid"). */
 export function monoToStereoWave(u8, createWaveHeader, resolveProfile) {
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength); let o = 12, ch = 0, ba = 0, fact = 0, data = null;
   while (o + 8 <= u8.length) {

@@ -1,8 +1,6 @@
-// Host test for the sceAtrac HLE streaming path: streams a real looping AT3+
-// BGM file through it the way Dissidia's player does (small ring,
-// GetStreamDataInfo/AddStreamData, SetLoopNum(-1)) and fails if the music goes
-// silent, e.g. after the first loop (the battle BGM bug fixed 2026-10-22).
-// Run: runtime/tests/run_atrac_stream.sh [file.AT3] [ringBytes] [passes]
+// Host test for the sceAtrac HLE streaming path: streams a real looping AT3+ BGM file through it the way Dissidia's
+// player does (small ring, GetStreamDataInfo/AddStreamData, SetLoopNum(-1)) and fails if the music goes silent, e.g.
+// after the first loop.
 #include "../src/hle/psp_hle_atrac.cpp"
 #include <sys/mman.h>
 #include <map>

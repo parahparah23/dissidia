@@ -1,18 +1,16 @@
-// games/dissidia/runtime/tagteam_teams.h - the tag team code's ONE team model (2 Dec, branch ffa-nteams, user: "we should be able to set an arbitrary amount of 'teams'").
+// games/dissidia/runtime/tagteam_teams.h - the tag team code's ONE team model.
 //
-// N players (at most kMaxPlayers, sized for growth; the stage holds 3-4 today), each with a team id. Team count is free: Free-for-all = every player its own team, team
-// modes = several players on one team. Every decision of the Free-for-all code (enemy or ally, is the match decided, who won, whose reserve, which row a result belongs
-// to) asks this model; the game's own two sides (the retail record / reserve tables, the slot words) are only fed what retail needs and decide nothing.
+// N players (at most kMaxPlayers, sized for growth; the stage holds 3-4 today), each with a team id. Team count is
+// free: Free-for-all = every player its own team, team modes = several players on one team.
 //
-// Player index = the Free-for-all's player number: 0 = you (P1), 1 = P2, 2 = P3, 3 = P4, 4.. = further players.
-// Assignment text (PSPRECOMP_TAGTEAM_TEAMS, or the set-up's own): "0,1,2,3" (FFA of four), "0,0,1,1" (2 v 2), "0,1,1" (you against two who play together)...
-// The ids are only labels (renumbered 0.. by first appearance); at least two different teams are needed.
+// Player index = the Free-for-all's player number: 0 = you (P1), 1 = P2, 2 = P3, 3 = P4, 4.. = further players. The ids
+// are only labels (renumbered 0.. by first appearance); at least two different teams are needed.
 #pragma once
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 
-constexpr int kMaxPlayers = 16;   // (15 Dec, #232 phase 3: seats beyond the stage, waiting to rotate in)
+constexpr int kMaxPlayers = 16;
 
 struct TeamModel {
     int n = 0;                    // players in the battle
@@ -57,11 +55,10 @@ struct TeamModel {
     std::string str() const { std::string r; for (int i = 0; i < n; i++) { if (i) r += ","; r += std::to_string(team[i]); } return r; }
 };
 
-// ---- the synced online layout (3 Dec, branch lobby-rework) ----
-// The host's team layout of an online Free-for-all travels as ONE byte: 2 bits of team id for each of the four seats (seat = the model's player index online = the fighter's
-// game side + position: 0 / 1 = the slot fighters of side 0 / 1, 2 / 3 = the extras of side 0 / 1). 0 = no layout (the default: every seat his own team); the byte is
-// carried in the host's beacon (lobby byte 7, so every member's lobby shows it) and in the host's roster message (the battle's, lock-step: every machine builds the
-// same TeamModel from the same byte).
+// ---- the synced online layout ----
+// The host's team layout of an online Free-for-all travels as ONE byte: 2 bits of team id for each of the four seats
+// (seat = the model's player index online = the fighter's game side + position: 0 / 1 = the slot fighters of side 0 /
+// 1, 2 / 3 = the extras of side 0 / 1).
 inline uint8_t teams_pack(const int* team, int n) {   // team ids 0..3 of the first four seats; an all-default layout (0,1,2,3) packs to 0
     uint8_t b = 0; for (int i = 0; i < 4; i++) b = static_cast<uint8_t>(b | ((i < n ? (team[i] & 3) : i) << (2 * i)));
     return b == 0xE4 ? 0 : b;

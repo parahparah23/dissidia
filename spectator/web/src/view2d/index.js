@@ -47,8 +47,8 @@ export class Viewer2D {
   applyQuality() { this.resize(); }
   setCamera(mode, slot = 0) { this.mode = mode; this.focus = slot; if (mode === 'free') Object.assign(this.cam.free, { x: this.cam.x, z: this.cam.z, r: this.cam.r }); }
   resize() { const r = this.stage.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, knobs().dpr); this.w = r.width; this.h = r.height; this.canvas.width = Math.round(r.width * d); this.canvas.height = Math.round(r.height * d); this.ctx.setTransform(d, 0, 0, d, 0, 0); }
-  /** Pointer gestures on the map: one pointer pans, two pointers pinch-zoom (and pan with their midpoint), the wheel zooms about the cursor. Any gesture switches the camera to
-   *  "free" (onFree tells the page so its camera buttons follow). touch-action: none on the canvas keeps the browser from taking the touches. */
+  /** Pointer gestures on the map: one pointer pans, two pointers pinch-zoom (and pan with their midpoint), the wheel
+   * zooms about the cursor. */
   bindInput() {
     const ptrs = new Map(); let last = null;
     const free = () => { if (this.mode !== 'free') { this.mode = 'free'; Object.assign(this.cam.free, { x: this.cam.x, z: this.cam.z, r: this.cam.r }); if (this.onFree) this.onFree(); } };

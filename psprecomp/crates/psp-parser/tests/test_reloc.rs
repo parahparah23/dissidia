@@ -3,10 +3,8 @@ use psp_parser::reloc::{
 };
 use psp_parser::types::RelocEntry;
 
-// Type-B (0x700000A1) packed relocations are intentionally unsupported: the
-// old varint parser matched no real format and was deleted (issue #52, plan
-// D5). Discovery in the analyze pipeline rejects Type-B with an actionable
-// error instead of routing entries through the Type-A switch.
+// Type-B (0x700000A1) packed relocations are intentionally unsupported: the old varint parser matched no real format
+// and was deleted (issue #52, plan D5).
 
 // ────────────────────────────────────────────────────────────
 // Type-A parsing tests

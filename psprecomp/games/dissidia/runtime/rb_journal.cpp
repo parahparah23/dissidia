@@ -13,8 +13,8 @@
 //      no writer marked is an UNMARKED write (a native write that bypasses the journal): counted and listed by page.
 //
 // The runner is a line-for-line copy of the decompile (tasks.md, flow.md "The task scheduler"): node +0 function,
-// +40 flags, +52 next, +68/+72 the pass mask / value (the task may change them), list +4 head, +16 running, +20 next
-// to run, *(0x089D69B0) the running task. PSPRECOMP_RB_NATIVE_RUNNER=0: the recompiled runner (no per-task maps).
+// +40 flags, +52 next, +68/+72 the pass mask / value (the task may change them), list +4 head, +16 running, +20 next to
+//   run, *(0x089D69B0) the running task.
 #include "psp_game_module.h"
 #include "psp_runtime.h"
 #include "psp_memory.h"
@@ -215,7 +215,7 @@ bool g_was_fight = false;
 uint32_t battle_phase() { const uint32_t bs = r32(0x089D6A10u); return (bs >= 0x08800000u && bs < 0x0A000000u) ? r32(bs + 72) : 0xFFFFu; }
 void census_root_begin() {
     // the fight proper (battle phase 3: intro, banters and loads are over), as the rollback engine tracks it
-    const bool fight = dissidia_rb_fight_on() && battle_phase() == 3;   // (10 Dec: rollback.cpp rb_fight_on: a cut-in that stops the fighters' steps does not end the fight)
+    const bool fight = dissidia_rb_fight_on() && battle_phase() == 3;
     if (fight && !g_was_fight) {   // a fight starts: fresh tables
         for (uint8_t* m : g_maps) std::memset(m, 0, PSP_WMAP_BYTES);
         std::memset(psp_wmap_other, 0, PSP_WMAP_BYTES); std::memset(psp_wmap_io, 0, PSP_WMAP_BYTES);
@@ -252,15 +252,15 @@ namespace rbj {
 bool g_journal = false;
 uint8_t* g_jmap = nullptr;
 uint8_t* g_lmap = nullptr;
-// The battle scene's draw-only tasks (10 Dec): the tasks of the scene list (root task FUN_08865278) that run while paused (flags & 4), but not the ones
-// 30 Hz logic leaves out of drawn-only frames because they change gameplay (framerate.cpp l30_skip_list). Their lines are game-thread state like the
-// rest (undone, re-simulated), and also presentation: a resync never patches them (a patched effect record made the scene task loop for 5 s).
+// The battle scene's draw-only tasks: the tasks of the scene list (root task FUN_08865278) that run while paused (flags
+// & 4), but not the ones 30 Hz logic leaves out of drawn-only frames because they change gameplay (framerate.cpp
+// l30_skip_list).
 uint8_t* g_dmap = nullptr;
-// The root tasks a re-simulation never runs (their memory is live): the sound task FUN_088A1AE4 (BGM streaming / mixing bookkeeping next to the async
-// reads into its ring) and the frame end FUN_08883EE8 (-> FUN_08883F9C: GU finish / sync, buffer swap, vblank wait; 55 % of a pass's time is its waiting).
-// the game's network manager FUN_0890E794 (NETWORK_MANAGER__Update: the lobby / pad-link packets of this machine; re-run, it moved the remote stream
-// and the re-simulated frames differed with unchanged pads: 6 VERIFY mismatches per 90 s, 0 without it).
-// Census and forced-rollback runs 9-10 Dec (docs/multiplayer.md "the write journal").
+// The root tasks a re-simulation never runs (their memory is live): the sound task FUN_088A1AE4 (BGM streaming / mixing
+// bookkeeping next to the async reads into its ring) and the frame end FUN_08883EE8 (-> FUN_08883F9C: GU finish / sync,
+// buffer swap, vblank wait; 55 % of a pass's time is its waiting). the game's network manager FUN_0890E794
+// (NETWORK_MANAGER__Update: the lobby / pad-link packets of this machine; re-run, it moved the remote stream and the
+// re-simulated frames differed with unchanged pads: 6 VERIFY mismatches per 90 s, 0 without it).
 constexpr uint32_t LIVE_TASKS[] = {0x088A1AE4u, 0x08883EE8u, 0x0890E794u};
 bool live_task(uint32_t fn) { for (uint32_t f : LIVE_TASKS) if (f == fn) return true; return false; }
 // ---- the native runner ----
@@ -331,10 +331,10 @@ bool dissidia_rbj_journal(bool on) {
     if (on && !g_jmap) { g_jmap = new_map(); g_lmap = new_map(); g_dmap = new_map(); }
     if (on && !g_journal) {   // a fresh start: nothing older counts
         std::vector<uint32_t> t; psp_wmap_take(g_jmap, 0, PSP_MEM_SIZE, &t, false); t.clear(); psp_wmap_take(g_lmap, 0, PSP_MEM_SIZE, &t, false); t.clear(); psp_wmap_take(g_dmap, 0, PSP_MEM_SIZE, &t, false);
-        // ... the other threads' and the file reads' maps too (11 Dec): they are global, and kept everything written since the last fight, the battle's
-        // loading included. The first take of the fight handed those lines over as written live in this fight: the heap the load had read files into,
-        // where the battle's objects (the text system's, next to the BGM streamer) live by then, became live / sound memory, never undone. The shadow
-        // is a full copy taken at the tracker's start, so nothing older is needed.
+        // the other threads' and the file reads' maps too: they are global, and kept everything written since the last
+        // fight, the battle's loading included. The first take of the fight handed those lines over as written live in
+        // this fight: the heap the load had read files into, where the battle's objects (the text system's, next to the
+        // BGM streamer) live by then, became live / sound memory, never undone.
         t.clear(); psp_wmap_take(psp_wmap_other, 0, PSP_MEM_SIZE, &t, true); t.clear(); psp_wmap_take(psp_wmap_io, 0, PSP_MEM_SIZE, &t, true);
     }
     if (!on && g_journal && (psp_wmap_get() == g_jmap || psp_wmap_get() == g_dmap)) psp_wmap_set(nullptr);   // (called on the game thread)
@@ -342,9 +342,9 @@ bool dissidia_rbj_journal(bool on) {
     return true;
 }
 // The lines written since the last call, in [lo, hi): game = the game thread's (state; the live tasks' excluded),
-// Called on the game thread between passes. Line numbers are offset >> 6, ascending in each vector.
-// task = the live tasks' (game thread), live = other threads' and file reads' (asynchronous writers), draw = the scene's draw-only tasks' (also in game).
-// (render thread, rollback.cpp ge_stale_line) a writer marked the line since the journal's last take: it holds bytes the current pass wrote
+// Called on the game thread between passes. Line numbers are offset >> 6, ascending in each vector. task = the live
+// tasks' (game thread), live = other threads' and file reads' (asynchronous writers), draw = the scene's draw-only
+// tasks' (also in game).
 bool dissidia_rbj_line_marked(uint32_t line) {
     using namespace rbj;
     if (!g_jmap || line >= PSP_WMAP_LINES) return false;

@@ -1,9 +1,7 @@
 /* Move Studio: shader layers of an effect (comp.js). Loaded after comp.js.
-
+   
    A shader layer is a normal layer (an effect of the package with one placement) whose pixels the native build draws
-   with your own GLSL (psprecomp/FX_SHADERS.md). The runtime picks the draws by texture: every texture gets a
-   texture-pack id (xxh64 of its texels and the palette entries they use), and a manifest entry with that id swaps
-   the draw's fragment shader for yours. So:
+   with your own GLSL (psprecomp/FX_SHADERS.md).
      - each shader layer gets textures of its own: its part's textures are copied with one texel changed (invisible),
        so their ids are unique, and its meshes / flipbooks are pointed at the copies (compShaderOwn);
      - Build writes the shader to mods/<character>/files/fx_shaders/<effect>/<layer>.frag and one mod.json

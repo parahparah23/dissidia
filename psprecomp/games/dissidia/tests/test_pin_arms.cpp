@@ -1,11 +1,5 @@
-// Host test for roster.cpp's arms-riding-magi hook with several arm sets and spin (roster.txt `apocarms=` given more than
-// once, `pinspin=BONE,DEG,AX,AY,AZ`; Armiger Onslaught's thrown Star of the Rogue, 2026-10-20). Fake guest RAM, a fake
-// FUN_08AD20BC (bullet visual pass) and FUN_0880EA20 (bone_post_hook -> apoc_bone_post), as test_apoc_arms.cpp.
-// Checks: the tokens parse (first set in the old fields, further sets after it, bad pinspin= ignored); a bullet only goes
-// to an arm of a set that lists its record (a 2220 bullet next to the shown star is not taken by it); the star rides its
-// 2230 bullet with the axis in its spin plane along the flight, its spin axis across it, turning DEG per pass, rows
-// orthonormal; it is hidden once the bullet is gone; an Apocalypsis arm still takes its own bullet; one token as before.
-//   g++ -std=c++17 -I<repo>/runtime/include -I<repo>/work/output/include -I<repo>/games/dissidia/runtime
+// Host test for roster.cpp's arms-riding-magi hook with several arm sets and spin. Fake guest RAM, a fake FUN_08AD20BC
+// (bullet visual pass) and FUN_0880EA20 (bone_post_hook -> apoc_bone_post), as test_apoc_arms.cpp.
 //       -o /tmp/test_pin_arms test_pin_arms.cpp; /tmp/test_pin_arms
 #include "../runtime/roster.cpp"
 #include <map>

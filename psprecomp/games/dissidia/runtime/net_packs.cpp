@@ -1,9 +1,7 @@
 // games/dissidia/runtime/net_packs.cpp — online play with a player who uses a retail-moves mod (Bartz's Dissidia 1
 // moves) when this player doesn't have it: the other player sends what this game needs, as verified packs.
 //
-// Trust: none in the peer. The packs that may be received are compiled in (net_packs.inc, from
-// games/dissidia/net_packs.json via tools/netpack.py): every file with its size and SHA-256, the SHA-256 of the retail
-// file its delta applies to, and the abilities. A peer only ever sends delta bytes. This game
+// Trust: none in the peer. A peer only ever sends delta bytes.
 //   * applies a delta (bounds-checked: every copy inside its own retail file, the output never past the listed size)
 //     to its OWN retail file, and keeps the result only when size and SHA-256 are the listed ones;
 //   * stores it as <mods>/.net_cache/<sha256>.bin, a name made here from the list, never from what the peer sent;
@@ -18,10 +16,10 @@
 //   'R' sha256[32] u32 offset u16 length          request a piece of a delta (at most kChunk bytes)
 //   'D' sha256[32] u32 total u32 offset bytes     a piece of a delta (total = the delta's size)
 //   'B' ...                                        the battle pad link, handed to comm_battle.cpp
-// The manifest ends with the build id (26 Nov): 'V' u16 netcode-protocol u8 len commit-string. Older builds stop reading after the
-// pack list, so the trailer is ignored by them (their players show up as "unknown build"). A different protocol = no match (refusal()).
-// A sender serves only the deltas tools/netpack.py wrote for packs whose files it has installed byte for byte
-// (<mods>/.net/<sha256 of the result>.dlt).
+// The manifest ends with the build id: 'V' u16 netcode-protocol u8 len commit-string. Older builds stop reading after
+// the pack list, so the trailer is ignored by them (their players show up as "unknown build"). A sender serves only the
+// deltas tools/netpack.py wrote for packs whose files it has installed byte for byte (<mods>/.net/<sha256 of the
+// result>.dlt).
 #include "psp_game_module.h"
 #include "hle/psp_hle_adhoc.h"
 
@@ -131,10 +129,8 @@ bool unhex(const char* h, uint8_t out[32]) {
 constexpr uint16_t kNetProtocolReal = 1;
 // PSPRECOMP_NETBUILD_FAKE=<id>[:<protocol>]: test aid, announces another build id (and netcode version) than this build's
 const char* fake_build() { static const char* e = std::getenv("PSPRECOMP_NETBUILD_FAKE"); return e && *e ? e : nullptr; }
-// A fingerprint of this machine's C math library: a hash of what sinf / cosf / tanf / atan2f / powf / expf / logf / fmodf / sqrtf / floorf give for a fixed set
-// of inputs (volatile: computed at run time, not folded by the compiler). The simulation itself does not call libm (the VFPU is table code, the generated code
-// is plain float operations), so every build gives the same value today; if a platform's math (msvcrt / ucrt / glibc / bionic) or float codegen ever differs,
-// the id below differs and both players are warned like for a build mismatch. PSPRECOMP_LIBM_FP_OFF=1: not part of the build id.
+// A fingerprint of this machine's C math library: a hash of what sinf / cosf / tanf / atan2f / powf / expf / logf /
+// fmodf / sqrtf / floorf give for a fixed set of inputs (volatile: computed at run time, not folded by the compiler).
 uint32_t libm_fingerprint() {   // log only: the platform's libm
     static const uint32_t fp = [] {
         volatile float in[] = {0.0f, 0.1f, 0.5f, 0.7853982f, 1.0f, 1.5707964f, 2.0f, 3.1415927f, 4.7f, 6.2831855f, 10.0f, 100.0f, 1e-3f, 1234.5678f, -0.3f, -2.5f, -17.25f, 0.999f};
@@ -170,8 +166,8 @@ std::string local_commit() {
     static const std::string c = [] {
         std::string s = fake_build() ? std::string(fake_build(), std::strcspn(fake_build(), ":")) : psp_git_commit();
         if (!std::getenv("PSPRECOMP_LIBM_FP_OFF") && !fake_build()) { char b[16]; std::snprintf(b, sizeof b, "+m%06X", sim_math_fingerprint() & 0xFFFFFFu); s += b; }
-        // (9 Dec) + the generated code's fingerprint: a build from a stale generated tree (same runtime commit) no longer looks identical online
-        // ("another player runs build ..." warning, like another commit). PSPRECOMP_GENFP_OFF=1: old id. Test aid PSPRECOMP_TEST_GENFP=<hex>: pretend this hash.
+        // + the generated code's fingerprint: a build from a stale generated tree (same runtime commit) no longer looks
+        // identical online ("another player runs build ..." warning, like another commit).
         if (!std::getenv("PSPRECOMP_GENFP_OFF") && !fake_build()) {
             const char* t = std::getenv("PSPRECOMP_TEST_GENFP"); const std::string g = t && *t ? std::string(t).substr(0, 6) : psp_gen_fingerprint();
             if (!g.empty()) s += "+g" + g;
@@ -220,9 +216,8 @@ std::vector<Download> g_dl;
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_activate_pending{false};
 Mac g_own{};
-// 16 Dec (user): a received pack is only for the room it came in. Per pack: the assets on_pump redirected to the received files (taken out
-// again by drop_packs), and since when no player in the group uses it (0 = someone does). PSPRECOMP_NETPACK_KEEP=1: kept until the game
-// is restarted, as before.
+// a received pack is only for the room it came in. Per pack: the assets on_pump redirected to the received files (taken
+// out again by drop_packs), and since when no player in the group uses it (0 = someone does).
 std::vector<std::vector<std::string>> g_applied_files;
 std::vector<int64_t> g_unused_since;
 std::set<Mac> g_group_now;   // the players in this player's ad-hoc group right now (worker): one who left counts at once, not after kPeerGoneUs
@@ -238,9 +233,10 @@ size_t file_slot(int p, int f) {
 std::string cache_dir() { return dissidia_mods_dir() + "/.net_cache"; }
 std::string cache_path(const NetFile& f) { return cache_dir() + "/" + f.sha + ".bin"; }
 std::string installed_path(const NetFile& f) { return dissidia_mods_dir() + "/" + f.path; }
-// The installer's form since v0.1.32 (d1_moves.py install): the mod folder <mods>/<pack name>/install/, switched by its own Settings > Mods row.
-// Only the loose path above was checked before: a player with the folder switched on was "NOT the known build", so every other player refused
-// him and he refused everyone (issue #189: "bartz-dff" refusals, players missing from the lobby). PSPRECOMP_NETPACK_FOLDER_OLD=1: as before.
+// The installer's form since v0.1.32 (d1_moves.py install): the mod folder <mods>/<pack name>/install/, switched by its
+// own Settings > Mods row. Only the loose path above was checked before: a player with the folder switched on was "NOT
+// the known build", so every other player refused him and he refused everyone (issue #189: "bartz-dff" refusals,
+// players missing from the lobby).
 std::string folder_install(const NetPack& p) { return dissidia_mods_dir() + "/" + p.name + "/install"; }
 bool folder_on(const NetPack& p) {
     const std::string inst = folder_install(p);
@@ -294,8 +290,6 @@ void refresh_local() {   // worker, once: what this player has and uses
         share[i] = deltas;
         exact[i] = installed;
         use[i] = deltas ? 1 : 2;
-        // (23 Nov: one "NOT shareable" line covered both cases below; the first one made every other player that uses the pack refuse
-        // this one silently - "players cannot join", desktop + RP6)
         std::fprintf(stderr, "[NETPACK] %s v%d: in use here, %s\n", P[i].name, P[i].version,
                      deltas ? "can be sent to players who don't have it"
                      : installed ? "the known build, but NOT shareable: its online copies (<mods>/.net/*.dlt) are missing (tools/netpack.py "
@@ -370,10 +364,10 @@ void on_side(const uint8_t mac[6], const uint8_t* data, size_t len) {
     g_inbox.emplace_back(m, std::vector<uint8_t>(data, data + len));
 }
 
-// may a match with this player start? (network thread, called with the ad-hoc lock held: only reads state)
-// "" = yes, else why not. Both players decide from the same facts (each one's packs in use, shareable or not, and whether
-// it runs the listed files), so they agree: a match refused on one side only was a lobby where one player sees the other and
-// a battle request that does nothing (23 Nov, desktop + RP6 both using bartz-dff, the desktop's "not shareable").
+// may a match with this player start? (network thread, called with the ad-hoc lock held: only reads state) "" = yes,
+// else why not. Both players decide from the same facts (each one's packs in use, shareable or not, and whether it runs
+// the listed files), so they agree: a match refused on one side only was a lobby where one player sees the other and a
+// battle request that does nothing.
 std::string refusal(const Mac& m) {   // g_mu held
     for (size_t i = 0; i < g_use.size(); i++)   // a pack in use here whose files are not the listed ones: every player refuses us
         if (g_use[i] && !(i < g_use_exact.size() && g_use_exact[i]))
@@ -393,9 +387,9 @@ std::string refusal(const Mac& m) {   // g_mu held
         if (!g_use[idx] && !(g_pack_state[idx] == 1 && g_active[idx]))
             return std::string("that player's ") + packs()[idx].name + (state == 1 ? " is not received yet" : " cannot be sent (and this game does not have it)");
     }
-    // A pack applied for another player of the group stays in the game's tables and files until no player in the group uses it (on_pump takes it
-    // out then, outside a fight): a player who does not use it (turned the mod off, or never had it) fights with other tables, so the two would
-    // desync at the first Bartz move. Say so instead of starting.
+    // A pack applied for another player of the group stays in the game's tables and files until no player in the group
+    // uses it (on_pump takes it out then, outside a fight): a player who does not use it (turned the mod off, or never
+    // had it) fights with other tables, so the two would desync at the first Bartz move.
     static const bool stale_old = std::getenv("PSPRECOMP_NETPACK_STALE_OLD") != nullptr;
     if (!stale_old)
         for (size_t i = 0; i < g_active.size(); i++) {
@@ -659,8 +653,8 @@ void worker() {
 }
 
 // ---- game thread (psp_adhoc_pump): apply what a player in the group uses and this player now has ----
-// Take every applied pack out again (files, tables, taught moves) when one of them is no longer used by any player of the group and no fight is
-// loaded; the ones still in use go back in at once (activate pending). The verified files stay in the cache for the next room.
+// Take every applied pack out again (files, tables, taught moves) when one of them is no longer used by any player of
+// the group and no fight is loaded; the ones still in use go back in at once (activate pending).
 void drop_packs(uint8_t* rdram) {
     if (keep_packs() || g_no_undo.load()) return;
     std::vector<int> drop;
@@ -784,9 +778,10 @@ void dissidia_net_packs_abilities(std::vector<std::pair<std::string, std::vector
     }
 }
 
-// hooks_models.cpp (boot): the largest obj/ file of every compiled-in pack. The model staging budget is fixed at boot and decides how a
-// called-in fighter's files load (staging slot vs a second allocation), so a player who RECEIVES a pack must start with the same budget as
-// one who installed it, or their heaps and the first action of the extras split (Bartz pack: NETSYNC from frame 167). 0 = none.
+// hooks_models.cpp (boot): the largest obj/ file of every compiled-in pack. The model staging budget is fixed at boot
+// and decides how a called-in fighter's files load (staging slot vs a second allocation), so a player who RECEIVES a
+// pack must start with the same budget as one who installed it, or their heaps and the first action of the extras split
+// (Bartz pack: NETSYNC from frame 167).
 uint32_t dissidia_net_packs_biggest_obj() {
     uint32_t b = 0;
     for (const NetPack& p : packs()) for (const NetFile& f : p.files) if (std::strncmp(f.path, "obj/", 4) == 0 && f.size > b) b = f.size;

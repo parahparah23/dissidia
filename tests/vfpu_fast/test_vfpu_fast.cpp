@@ -1,6 +1,5 @@
-// Differential test + microbenchmark: new vfpu_* entry points (fast paths in psp_vfpu_fast.h, via psp_vfpu_ops.cpp)
-// vs the PPSSPP interpreter run exactly as the old entry points ran it. Bit-for-bit: VFPU registers, control
-// registers (prefixes, CC), GPRs, guest memory. Usage: test_vfpu_fast [iters_per_op] [seed] [--bench]
+// Differential test + microbenchmark: new vfpu_* entry points (fast paths in psp_vfpu_fast.h, via psp_vfpu_ops.cpp) vs
+// the PPSSPP interpreter run exactly as the old entry points ran it.
 #define PSP_VFPU_CTRL_FROM_PPSSPP 1
 #include "psp_vfpu.h"
 #include "recomp.h"

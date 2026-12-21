@@ -1,8 +1,5 @@
-// Anonymous usage counts and load timings (15 Dec 2026). No cookies and no ids kept in this browser: the server counts a visitor with a hash
-// of the address and browser that changes every day (spectate_server.py analytics), and stores no address. Off when the browser asks
-// not to be tracked (Do Not Track / Global Privacy Control) or when the viewer turns it off in Settings ('dissidia-noanalytics').
-// What is sent: the page kind (lobby, history, player, ...; never a name or match id), the referring site on the first view, screen size
-// class, phone or not, whether a disc is loaded and how, and timings (first byte, first page content, disc restore, 3D figure ready).
+// Anonymous usage counts and load timings. Off when the browser asks not to be tracked (Do Not Track / Global Privacy
+// Control) or when the viewer turns it off in Settings ('dissidia-noanalytics').
 import { apiUrl } from './protocol.js';
 
 const OFF_KEY = 'dissidia-noanalytics';

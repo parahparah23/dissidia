@@ -81,7 +81,7 @@ def main():
             save_shot(g, outd + '/battle_list.png', True)
             if '--nav' in sys.argv:   # walk the list with the given keys, a shot after each
                 for i, k in enumerate(sys.argv[sys.argv.index('--nav') + 1].split(',')):
-                    if '@' in k:   # key@MS: held that long (a slow press: the 13 Dec lobby-close swallow check)
+                    if '@' in k:   # key@MS: held that long
                         kn, ms = k.split('@'); g.press(kn, ms=int(ms)); time.sleep(0.12); g.settle(quiet=0.5)
                     else:
                         g.step(k, wait=0.5)

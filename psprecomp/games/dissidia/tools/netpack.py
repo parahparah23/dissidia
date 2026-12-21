@@ -173,7 +173,7 @@ def cmd_record(a):
                 v = e['after']
                 pack['abilities'][-1]['after'] = '0xFFFF' if v in (None, '', 'none') else '0x%04X' % ((char << 8) | (int(str(v), 16) & 0xFF))
     pack['chrl'] = chrl_row(mods, char)
-    pack['amas'] = chrl_row(mods, char, 'amas')   # 11 Dec: attack mastery (follow-up unlocks), same table layout
+    pack['amas'] = chrl_row(mods, char, 'amas')   # attack mastery (follow-up unlocks), same table layout
     j = load()
     j['packs'] = [p for p in j['packs'] if p['name'] != name] + [pack]
     save(j)

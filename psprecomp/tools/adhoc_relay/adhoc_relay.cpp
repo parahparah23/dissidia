@@ -18,17 +18,14 @@
 //   server -> client  op 2 CHALLENGE: cookie(8)
 //                     op 3 OK: players in the room(2, LE), version(1)
 //                     op 6 PEER: MAC(6), its public address(4) + port(2, LE), its LAN address(4) + port(2, LE)   (version 2)
-// INTRO asks to be introduced to another player in the same room, for a direct path (UDP hole punching): both get a PEER with
-// the other's public address (what this server sees) and the LAN address it reported, then send to each other directly and
-// keep the server for broadcasts and as the fallback. Addresses go out only between two registered players of one room.
-// The cookie is SipHash(secret, client address, 30 s time bucket). A spoofed source address can
-// not complete the handshake, so the server cannot be used to flood a third party.
+// INTRO asks to be introduced to another player in the same room, for a direct path (UDP hole punching): both get a
+// PEER with the other's public address (what this server sees) and the LAN address it reported, then send to each other
+// directly and keep the server for broadcasts and as the fallback. Addresses go out only between two registered players
+// of one room.
 //
-// Session log (27 Nov): one JSON line per event in --log-dir (default ~/.local/state/adhoc_relay/, relay-YYYY-MM-DD.jsonl, rotating
-// daily in UTC, 90 days kept, dir 0700 / files 0600), written by a background thread so the packet path only formats a line and
-// queues it. Read it with adhoc_relay_stats (README.md has the line formats). The relay still never looks into game messages;
-// it only reads what it needs for statistics: the beacon header (nickname, group), the build id in two side-channel messages, and
-// the destination port of a PDP packet (to tell battle traffic from pings and pack transfers).
+// Session log: one JSON line per event in --log-dir (default ~/.local/state/adhoc_relay/, relay-YYYY-MM-DD.jsonl,
+// rotating daily in UTC, 90 days kept, dir 0700 / files 0600), written by a background thread so the packet path only
+// formats a line and queues it.
 //
 // Build: g++ -O2 -std=c++17 -pthread -o adhoc_relay adhoc_relay.cpp
 // Run:   ./adhoc_relay [--port 27500] [--bind 0.0.0.0] [--max-room 32] [--max-clients 2000]
@@ -686,8 +683,8 @@ bool pdp_is_game(const uint8_t* body, size_t blen) {
     if (dport == 0xFF03) return false;                                   // tag roster exchange
     return true;
 }
-// The build id: manifest 'M' 1 nuse{name[24] ver(2) state(1)} nready{name[24] ver(2)} 'V' proto(2) len commit, on the side port 0xD1D1;
-// and 'T' 'V' proto(1) len commit on the tag roster channel 0xFF03 (both added 26 Nov, tt-netdesync2; older builds send neither).
+// The build id: manifest 'M' 1 nuse{name[24] ver(2) state(1)} nready{name[24] ver(2)} 'V' proto(2) len commit, on the
+// side port 0xD1D1; and 'T' 'V' proto(1) len commit on the tag roster channel 0xFF03.
 void sniff_build(Client& c, const uint8_t* body, size_t blen) {
     if (blen < 12) return;
     const uint16_t dport = (uint16_t)(body[8] | (body[9] << 8));

@@ -140,7 +140,7 @@ INFO = {
     0x0022: ('CPU', 'Attack over (CPU)', 'The dangerous part is over; read only by the CPU AI.'),
     0x0029: ('CPU', 'CPU hint', 'Read only by the CPU AI.'),
     0x0131: ('Other', 'Brave bonus', "Adds to your Brave (to your partner's for an assist), scaled by the value / 100; clamped 0–9999. Exact formula open."),
-    # settled 2026-10-31 (docs/archive/open-questions/events.md, atkp.md, event-ops-crosscheck.md)
+    # settled (docs/archive/open-questions/events.md, atkp.md, event-ops-crosscheck.md)
     0x0051: ('Defence', 'Armor', "Brave hits don't interrupt your action (HP hits still do)."),
     0x0071: ('Defence', 'Protect self and partner', 'Hits cause no reaction and take no Brave from you or your partner; the attacker gets no on-hit extras.'),
     0x0077: ('CPU', 'CPU flag (0x0077)', 'Read only by the CPU AI; what it tells the AI is open.'),
@@ -150,9 +150,9 @@ KIND_ONLY = {0x0037: {'ranged': ('Combo & cancels', 'HP attack allowed', 'Only t
                       'keyed': ('Other', "Release foe's hold", 'Ends the hang a reaction-19 hit put the foe in.')},
              0x0117: {'ranged': ('Movement', 'Physics rest follows pose', "A physics group's rest pose follows the animation."),
                       'keyed': ('Weapons & parts', 'Eject cartridge', 'Throws a shell casing from a bone.')},
-             # ranged 0x0219 (dispatcher 0x0882AE0C, traced 2026-10-30): every tick FUN_08834E08 moves him toward a
-             # point (the fighter the actor vtable +288 returns, its position with y + arg1) at up to arg0 m a tick,
-             # never past it; retail: 137 uses, arg0 0.1-1.0, arg1 -1 .. 2
+             # ranged 0x0219: every tick FUN_08834E08 moves him toward a point (the fighter the actor vtable +288
+             # returns, its position with y + arg1) at up to arg0 m a tick, never past it; retail: 137 uses, arg0
+             # 0.1-1.0, arg1 -1 .. 2
              0x0219: {'ranged': ('Movement', 'Move toward target', "Each tick moves him toward the target (its feet, plus the second value in height) by up to the first value, in metres; he stops on reaching it. The 'effect' field is that speed, not an effect."),
                       'keyed': ('Effects & sound', 'Effect', 'Play an effect (FEPA record).')}}
 

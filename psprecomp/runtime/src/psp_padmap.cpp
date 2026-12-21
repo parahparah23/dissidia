@@ -1,5 +1,5 @@
-// Controller + keyboard remapping, controller identification, the controller database, unmapped-joystick fallback and Steam Input handling.
-// See include/psp_padmap.h and docs/controllers.md (games/dissidia/docs/controllers.md).
+// Controller + keyboard remapping, controller identification, the controller database, unmapped-joystick fallback and
+// Steam Input handling.
 #include "psp_padmap.h"
 #include "psp_runtime.h"
 #include "psp_settings.h"
@@ -348,11 +348,7 @@ bool is_steam_virtual_guid(const std::string& guid) {
 }
 
 void init_hints() {
-    // Steam hands a game its controllers as "virtual gamepads" (VID 28de PID 11ff). SDL hides those from a program Steam did not start (so a
-    // real pad is not seen twice) and shows them when SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD is set, which Steam sets in the
-    // environment of the games it starts; set it too (the environment wins over this default) when our own environment says Steam started us
-    // (a shortcut run through a container or a wrapper script can lose Steam's variables). SDL_GAMECONTROLLER_IGNORE_DEVICES / _EXCEPT /
-    // SteamVirtualGamepadInfo / SDL_GAMECONTROLLER_USE_BUTTON_LABELS are read by SDL itself from the environment.
+    // Steam hands a game its controllers as "virtual gamepads" (VID 28de PID 11ff).
     if (launched_by_steam() && !env_on("PSPRECOMP_STEAM_NO_VIRTUAL")) SDL_SetHint("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "1");
 }
 
@@ -473,9 +469,10 @@ bool adopt_unmapped_joystick(int idx, std::string* log) {
         if (log) *log = "[PAD] joystick \"" + name + "\" guid=" + g + " has no controller mapping and too few inputs (" + std::to_string(nb) + " buttons, " + std::to_string(na) + " axes, " + std::to_string(nh) + " hats): not used";
         return false;
     }
-    // Best guess: the layout most pads that SDL has no entry for share (Linux evdev / DirectInput Xbox-like): a b x y = buttons 0-3, shoulders 4-5, back start 6-7,
-    // guide (when there are 11+ buttons) then the stick clicks, the D-pad on the first hat, left stick = axes 0-1; with 6 axes the triggers are axes 2 and 5 and
-    // the right stick axes 3-4, else the right stick is axes 2-3. Leftover buttons are offered as misc / paddle buttons so the remap screen can use them.
+    // Best guess: the layout most pads that SDL has no entry for share (Linux evdev / DirectInput Xbox-like): a b x y =
+    // buttons 0-3, shoulders 4-5, back start 6-7, guide (when there are 11+ buttons) then the stick clicks, the D-pad
+    // on the first hat, left stick = axes 0-1; with 6 axes the triggers are axes 2 and 5 and the right stick axes 3-4,
+    // else the right stick is axes 2-3.
     std::string m = std::string(g) + "," + name + " (generic),a:b0,b:b1,x:b2,y:b3,leftshoulder:b4,rightshoulder:b5,back:b6,start:b7";
     int next = 8;
     if (nb >= 11) m += ",guide:b8,leftstick:b9,rightstick:b10", next = 11;

@@ -1,8 +1,7 @@
-// The Players page podium (lazy chunk: three.js is only fetched when the page has a top three and WebGL works).
-// Gold / silver / bronze crystal pedestals in the game's navy-and-gold style with slow light rays, floating shards and rising sparks. The winners stand on top:
-// the real model of each player's most-played character in the costume they use most when the viewer's own ISO is loaded, else the original per-character stand-in figure in that costume's alternate palette (and a crystal when even that cannot load). Light on phones: pixel ratio capped, 30 fps cap, no antialiasing, runs only while visible and the tab is shown.
-// Every figure cycles random attack animations between spells of idling, each on its own schedule and never the move another figure is doing. `solo` (a player's own page): one gold pedestal.
-// Reduced motion: one still frame (re-drawn on changes / resize), nothing loops.
+// The Players page podium (lazy chunk: three.js is only fetched when the page has a top three and WebGL works). The
+// winners stand on top: the real model of each player's most-played character in the costume they use most when the
+// viewer's own ISO is loaded, else the original per-character stand-in figure in that costume's alternate palette (and
+// a crystal when even that cannot load).
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';

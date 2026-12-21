@@ -1,6 +1,6 @@
-// Screen-space scene effects run on the finished 3D scene of a displayed buffer, before the game's own glow chain and the
-// HUD are drawn over it (so neither is darkened or reflected): SSAO, contact shadows, screen-space reflections.
-// Render (GL) thread only. Settings: runtime/src/psp_settings.cpp rows SSAO, Contact shadows, Reflections.
+// Screen-space scene effects run on the finished 3D scene of a displayed buffer, before the game's own glow chain and
+// the HUD are drawn over it (so neither is darkened or reflected): SSAO, contact shadows, screen-space reflections.
+// Render (GL) thread only.
 #pragma once
 #include "psp_gl.h"
 

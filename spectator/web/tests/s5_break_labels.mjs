@@ -1,5 +1,5 @@
-// BREAK label follows the game's own break state: it must stay on from the break until the break is finished (the stream's broken flag), never drop early while BRV is still low.
-// REPLAY=<replay json of a real match with a break> (e.g. a local server's /api/matches/N/replay from a real fast_start fight). Desktop + phone, screenshots in $SHOTS.
+// BREAK label follows the game's own break state: it must stay on from the break until the break is finished (the
+// stream's broken flag), never drop early while BRV is still low.
 import { start, page, shot } from './lib2.mjs';
 const REPLAY = process.env.REPLAY; if (!REPLAY) { console.error('Set REPLAY=...'); process.exit(2); }
 const env = await start(); let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.log('FAIL', m); } else console.log('ok  ', m); };

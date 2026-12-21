@@ -1,11 +1,11 @@
-// DEVELOPMENT-TIME generator of public/stages/<id>.json from the stage's own geometry (map/<name>.gmo, read from YOUR disc; only numbers are written, nothing of the model).
-//   floors  : upward facing triangles. FLAT ones (normal.y >= FLAT) are sampled on a 0.5 m grid, clustered into floor levels by height (every height peak with >= 2 m2 of floor, no cap of 16:
+// DEVELOPMENT-TIME generator of public/stages/<id>.json from the stage's own geometry (map/<name>.gmo, read from YOUR
+// disc; only numbers are written, nothing of the model). floors: upward facing triangles.
 //             ledges, steps and small platforms are levels too) and the cells of each level merged into 1 m boxes. SLOPED ones (SLOPE <= normal.y < FLAT: ramps, stairs' surfaces, tilted decks, rubble)
 //             are kept as triangles (`ramps`, base64 Int16 x10 cm) on levels of their own (`ramp: true`, grouped by 2.5 m of height), their footprint is also written as boxes (2D map / camera).
 //   rails   : meshes whose bone is named grind* (the game's grind rails, Planet's Core): the tube's centre line (BFS rings of the welded mesh), radius.
 //             Also meshes with >= 12 grinding samples (script 210 / 212, RIDES=<dir of replay exports>) within 0.5 m of their centre line: stage 6 handrail*, 8 DES_08 polySurface1123, 16 DES_12 polySurface7065-68 (measured).
 //   walls   : near vertical faces >= 2.5 m tall inside the playfield, merged into segments (x0 z0 x1 z1 ylo yhi), drawn as faint outlines.
-//   probe   : the game's own movement sweep (PROBE=<dir of stage<id>.txt>, default ~/dissidia/spec2/probe; psprecomp/games/dissidia/tools/stage_blockout.py probe): every collision floor height on a 2 m grid. Adds the floors the
+//   probe   : the game's own movement sweep: every collision floor height on a 2 m grid. Adds the floors the
 //             map has no upward faces for (Crystal World: an invisible ground at y -16.6 under the whole arena, fighters stand on it); a deep pit / death floor (pit < base - 8) is not added.
 //   ISO=<disc> node tools/gen_blockouts.mjs [ids...]   (default: every id of src/stages.js STAGE_MAP)     DUMP=<dir> also writes <id>.grid.json for tests/blockout_sheet.mjs
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
@@ -146,7 +146,7 @@ for (const id of ids) {
   }
   for (const t of flat) addTri(t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8]);
 
-  // observed floors (OBSERVED=0 turns it off): standing spots of the replays in RIDES. Where no map surface / probe floor is near they are floors of something the static map lacks (moving platforms: stage 5 parts*, stage 19), drawn as dim plates like the probe's
+  // observed floors (OBSERVED=0 turns it off): standing spots of the replays in RIDES.
   let obsN = 0; if (process.env.OBSERVED !== '0') for (const k of standing.get(id) || []) { const [qx, qy, qz] = k.split(',').map((v) => +v / 2), i = Math.floor(qx - gx0), j = Math.floor(qz - gz0); if (i >= 0 && j >= 0 && i < W && j < H && qy >= yLo && qy <= yHi) { for (let r = 0; r < 4; r++) { sc.push(j * W + i); sy.push(qy); sk.push(1); } obsN++; } }
   // levels: height peaks (0.1 m bins, window +-LVL_TOL), each takes every sample within the window; stop below MIN_AREA_M2 of samples
   const N = sy.length, alive = new Uint8Array(N).fill(1), minS = MIN_AREA_M2 / (SS * SS), levelsRaw = [];

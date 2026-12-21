@@ -287,10 +287,8 @@ def main():
     sdl_opts = ["-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_TEST=OFF", "-DSDL_TESTS=OFF", "-DSDL_INSTALL_TESTS=OFF",
                 "-DSDL_ASSERTIONS=disabled", "-DSDL_LIBSAMPLERATE=OFF"]
     if plat.startswith("linux"):
-        # SDL decides on its X11 backend by find_library()ing libX11, libXext, ... (it then loads them at run time; only the file names
-        # matter). Under the zig toolchain find_library does not search the multiarch directory (/usr/lib/x86_64-linux-gnu), so the
-        # X11 backend was silently left OUT: the runtime then had only Wayland (and "offscreen"), and on a Steam Deck in Game Mode,
-        # where gamescope shows only X11 windows, the game ran with sound and no picture. Hand SDL the libraries explicitly.
+        # SDL decides on its X11 backend by find_library()ing libX11, libXext, ... (it then loads them at run time; only
+        # the file names matter).
         x11_libs = (("X11", "X11"), ("XEXT", "Xext"), ("XCURSOR", "Xcursor"), ("XI", "Xi"), ("XFIXES", "Xfixes"),
                     ("XRANDR", "Xrandr"), ("XRENDER", "Xrender"), ("XSS", "Xss"))
         libdirs = ["/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib"]
@@ -318,9 +316,8 @@ def main():
             else:
                 die("X11 header %s not found on the build host (libx11-dev)" % hdr)
 
-    # Vulkan backend: the Vulkan headers (the loader is opened at run time through SDL, so there is nothing to link) and glslang,
-    # which compiles the GLSL to SPIR-V inside the runtime. No optimizer (the code sets disableOptimizer; the driver optimises),
-    # so SPIRV-Tools is not needed.
+    # Vulkan backend: the Vulkan headers (the loader is opened at run time through SDL, so there is nothing to link) and
+    # glslang, which compiles the GLSL to SPIR-V inside the runtime.
     log("installing the Vulkan headers")
     cmake_build("vulkan_headers", src("vulkan_headers"), [])
     log("building glslang")
@@ -543,8 +540,8 @@ set(PSPRECOMP_TOOLCHAIN_JSON "${_psp_tc}/toolchain.json")
         run([os.path.join(t, "smoke")], env=env)
 
     if cross:
-        # What CI needs to build FOR this platform on this host: the host-runnable tools (zig/cmake/ninja/launchers that target the
-        # bundle's platform) and a toolchain file using them with the bundle's deps. Kept next to the bundle as <out>.host/.
+        # What CI needs to build FOR this platform on this host: the host-runnable tools (zig/cmake/ninja/launchers that
+        # target the bundle's platform) and a toolchain file using them with the bundle's deps.
         hostdir = out + ".host"
         if os.path.isdir(hostdir):
             shutil.rmtree(hostdir)

@@ -363,8 +363,6 @@ def main(argv):
         # battle still progresses (compared frames rising) up to 3x. A real mismatch / DESYNC ends the fight at once (never waited out).
         sc = m.load_scale()
         end = time.time() + a.secs * sc
-        # (13 Dec: a free-for-all runs on after the humans are out, CPU against CPU: ffa_rb_100 / ffa_rb_0 fights took 380-610 s of battle, and 3 of 8
-        # clean runs (0 mismatched frames) failed "RESULT: no entry" at the 3 x secs hard budget. FFA gets 5 x secs. MPD_FFA_HARD_OLD=1: 3 x.)
         hard = time.time() + a.secs * max(sc, 1.0) * (5 if a.mode == 'ffa' and not os.environ.get('MPD_FFA_HARD_OLD') else 3)
         if sc > 1.0:
             log('host load %.1f on %d cores: fight budget %.0f s (x%.1f), up to %.0f s while progressing' % (os.getloadavg()[0], os.cpu_count() or 0, a.secs * sc, sc, hard - time.time()))
@@ -386,7 +384,8 @@ def main(argv):
                 if not ends(t) and not (a.mode == 'ffa' and nm != a.forfeit): bad.append('FORFEIT: copy %s did not end the match' % nm)
                 if '[NETPAUSE]' in t or 'the peer has left' in t: bad.append('FORFEIT: copy %s showed the disconnect pause / peer-left' % nm)
             if a.menu_shot > 0:
-                # (13 Dec F11) back at the menu = the menu overlay is resident again after the forfeit; 8 s more for the menu's own fade-in
+                # back at the menu = the menu overlay is resident again after the forfeit; 8 s more for the menu's own
+                # fade-in
                 end = time.time() + a.menu_shot * sc
                 for nm, c in (('A', A), ('B', B)):
                     while time.time() < end and c.text().count('[OVL] resident overlay id=2 (menu)') <= n_pre[nm]:
@@ -412,9 +411,6 @@ def main(argv):
                 last_frames, last_prog = frames, now
             if now >= hard or (now >= end and (nores or now - last_prog > 60)):   # (past the nominal budget only while the frames keep coming)
                 break
-        # (11 Dec, ffa_rb_100: a 540 s free-for-all hit the hard budget the moment the last KO fell; B, a few frames ahead, had logged the result and A
-        # not yet, and the compare failed "RESULT differs" on a clean fight (0 mismatched frames; A logged it 0.1 s later). The lock step keeps the copies
-        # within a few frames, so when one copy has the result the other gets it at once: wait for it (up to 30 s). MPD_RESULT_WAIT_OLD=1: compare at once.)
         if not nores and not os.environ.get('MPD_RESULT_WAIT_OLD'):
             has = lambda: [any(RESULT_RE.match(l) for l in c.text().splitlines()) for c in (A, B)]
             h = has()

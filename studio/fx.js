@@ -1,7 +1,4 @@
-// Dissidia Move Studio: effect preview. This is the game's own effect renderer, re-implemented from the recompiled
-// EBOOT (docs/archive/fx-components/A.md … F.md: element core, meshes, flipbooks, particles, trails, other channels).
-// It reads the character's effect package (the objx 'effe' section: FEP effects, FEPA placements, the magi projectile
-// records) and the shared library in main.bin (resident.frr), and draws what a motion's events start.
+// Dissidia Move Studio: effect preview.
 //
 //   placement   FEPA record: bone / root / caller point, attach bits, delay, lifetime, follow time (A §1)
 //   timing      1 effect frame = 1 tick; spawn schedule, segments that extrapolate, loops h12..h14, sustained
@@ -339,9 +336,7 @@ function fxRandomOffsets(fep, node, rnd) {
   }
   return off;
 }
-/* ch61 flicker / pulse envelope (F §61), replayed from the element's start; ch62 multiplies its colour by it.
-   The game steps `mult += rate` once per update (every 2 ticks, timer += 0.5·dt) and zeroes the rate whenever stage 0 or
-   2 is entered (fx.md §7): per tick here that is rate × 0.5, timer + 0.5. */
+/* ch61 flicker / pulse envelope (F §61), replayed from the element's start; ch62 multiplies its colour by it. */
 function fxEnvelope(fep, tr, steps, rnd) {
   const s = { mult: [1, 1, 1, 1], rate: [0, 0, 0, 0], timer: 0, stage: -1 };
   for (let f = 0; f < steps; f++) {
@@ -411,11 +406,10 @@ function magiFromJson(j) {               // projectiles.json of a mod folder (sa
   for (const r of (j && j.records) || []) out.set(r.id, { ...r, flags: typeof r.flags === 'string' ? parseInt(r.flags, 16) : r.flags });
   return out;
 }
-/* what a projectile shows (FUN_08AD96F0 / FUN_08AD32A8 / FUN_08AD3350 -> FUN_08AD4284 -> FUN_088AB140): its effect field
-   is a bit of the FEPA records' 64-bit group mask (+0x3C | +0x40 << 32), not an id. The game plays a record with that
-   bit, +0x34 (engine trigger) 0 and +0x50 0: role +0x48 = 1 is the birth visual, placed once where and as the shot is
-   born; role 2 is the body that flies with the shot (B+112). Flags 0x100 hide the birth visual, 0x80 the body, 0x200
-   both; a shared-bank effect (common_effect) replaces the body. Several matches: the game picks one at random. */
+/* what a projectile shows (FUN_08AD96F0 / FUN_08AD32A8 / FUN_08AD3350 -> FUN_08AD4284 -> FUN_088AB140): its effect
+   field is a bit of the FEPA records' 64-bit group mask (+0x3C | +0x40 << 32), not an id. The game plays a record
+   with that bit, +0x34 (engine trigger) 0 and +0x50 0: role +0x48 = 1 is the birth visual, placed once where and as
+   the shot is born; role 2 is the body that flies with the shot (B+112). */
 function fxGroupHas(r, bit) { return bit < 32 ? ((r.mask >>> bit) & 1) === 1 : ((r.maskHi >>> (bit - 32)) & 1) === 1; }
 function projVisuals(fx, pr) {
   const out = [];
@@ -435,8 +429,8 @@ void main() {
   else { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z += bias * gl_Position.w; }
 }`;
 // GE: lighting with ambient = light-0 ambient = node colour C and the material = vertex colour V (or the flipbook part
-// tint): lit = min(1, 2·C·V); MODULATE + FRAGMENT_2X: rgb = min(1, 2·T·lit); alpha = T.a · A2 · V.a, used as 2·alpha
-// by the blend factors. Output is premultiplied, so the blend's source factor is ONE.
+// tint): lit = min(1, 2·C·V); MODULATE + FRAGMENT_2X: rgb = min(1, 2·T·lit); alpha = T.a · A2 · V.a, used as 2·alpha by
+// the blend factors.
 const FX_FS = `uniform sampler2D map; uniform float useMap; uniform vec3 C; uniform float A2; uniform float lit2; uniform float aMul;
 varying vec2 vUv; varying vec4 vCol;
 void main() {
@@ -498,10 +492,8 @@ function fxTexture(fep, id) {
   fxTexCache.set(key, tx);
   return tx;
 }
-/* texture-pack replacements: the native build draws <mods>/textures/<id>.png in place of the texture whose texpack id
-   (compshader.js texpackId) is <id>, at any size (render scale >= 2). A character ships them in its mod.json files
-   ("textures/<id>.png": "files/textures/<id>.png"); the preview draws them too, so it looks like the recomp, not the
-   PSP. tx.fxImg stays the game-size picture (UV offsets are in its pixels). FXHD.on = false: the PSP textures. */
+/* texture-pack replacements: the native build draws <mods>/textures/<id>.png in place of the texture whose texpack
+   id (compshader.js texpackId) is <id>, at any size (render scale >= 2). */
 const FXHD = { on: true, map: null };
 function fxHdMap() {
   if (FXHD.map) return FXHD.map;
@@ -1007,12 +999,9 @@ function fxZoomBlur(ctx, el, tr, sg) {                      // ch110: the frame 
   }
   FXV.post.push({ kind: 'zoom', c: [Math.min(1, Math.max(0, cx)), Math.min(1, Math.max(0, cy))], k: 2 * s / 480, rgba: C, blend: fxB(fep, o + 17), passes: Math.max(1, Math.min(4, fxB(fep, o + 19))) });
 }
-/* ch101 (type 58, docs/archive/open-questions/fx.md §1): a disc of N = P+83 segments, outer radius 0.5 and inner P+68 in
-   the element's z = 0 plane, drawn through the element matrix (scale 1, ch14 billboard) like the line components. It
-   samples the frame copy: with P+77 (every retail block) the vertex at p shows the frame at the projection of B·p (B =
-   P+12, the refraction scale); P+78 = lens UVs (view-turned direction, strong); else P+76 = the points shifted by A pixels.
-   Only one of A / B animates (P+76 wins). Fan (centre + inner circle) at colour alpha, then the annulus with
-   alpha P+60/128 inner, P+64/128 outer. The vertices are projected here and the 'ring' pass draws them in NDC. */
+/* ch101 (type 58, docs/archive/open-questions/fx.md §1): a disc of N = P+83 segments, outer radius 0.5 and inner
+   P+68 in the element's z = 0 plane, drawn through the element matrix (scale 1, ch14 billboard) like the line
+   components. Only one of A / B animates (P+76 wins). */
 function fxShockwave(ctx, el, tr, sg, key) {
   const { fep } = el, o = sg.o, tau = el.g - sg.es, N = fxB(fep, o + 83); if (N < 3) return;
   const m76 = fxB(fep, o + 76), m77 = fxB(fep, o + 77), m78 = fxB(fep, o + 78);
@@ -1213,8 +1202,7 @@ function fxPoints95(ctx, el, tr, key) {                    // G §3.4
 const FX_FOREVER = 0xFFFF;
 // one fire_projectile: the shot with its visual, and the shots it hands on to by itself (link_emit, unless flag 0x20):
 // emit_count > 0 fires the child emit_delay ticks after its parent (Alterna's glass shatters at 44 when nothing was
-// hit), else at its birth; a child with origin 5 starts where its parent is. Up to 6 generations (Alterna: 2271 ->
-// 2268 -> 2278 -> 2279 -> 2280). Also used by comp.js layers. -> [inst]
+// hit), else at its birth; a child with origin 5 starts where its parent is.
 function fxProjInsts(fx, id, tick, kind, idx, arg2) {
   const out = [], seen = new Set();
   const walk = (id, tick, parent, depth) => {
@@ -1239,7 +1227,6 @@ function fxInstances(fx, t, ctx) {
   // motion-bound records: when a fighter starts a motion (FUN_0883C2E8 sets char+1316, then FUN_088A98B4 ->
   // FUN_088A9E90 -> FUN_088AA844) the game plays every FEPA record of its model whose motion name (+0xC8) is that
   // motion and whose attach bits lack 0x80, from the motion's first tick (their start delay +0x74 still applies).
-  // Vaan's spell circles (QUAKE / WATER / INFERNO / AERO _SQUARE, _SHOT, INFERNO_SNC) have no event at all.
   if (ctx && ctx.motionName) for (const r of fx.fepa) if (r.model && r.motion === ctx.motionName && !(r.attach & 0x80)) out.push({ type: 'fx', tick: 0, recs: [r], kind: 'motion', idx: r.index });
   t.keyed.forEach((e, i) => {
     if (!pass(e.x) || (ctx && ctx.skipComp && e._comp === ctx.skipComp)) return;   // an effect being edited plays from its layers
@@ -1296,11 +1283,10 @@ const FOE_AT = [0, 1.0, 1.6];
 // FEPA records on the bone named 'root' sit on the floor in the game (Cloud's FIGA_START is 1.36 m up, 0.9 m ahead of
 // it); the GMO's 'root' bone is the animated pelvis, so the character's own root matrix stands in for it
 const FX_ROOT_BONE = -2;          // where a hit's contact effect is drawn (in front of the character, chest high)
-/* the bone an attached record follows. +0x70 (target) picks the record's skeleton (FUN_088A82D8 -> owner vmethod +16 =
-   FUN_0881476C: char+1200 / +1208 / +1216). Target 1 (char+1208, vtable 0x089C7C48) answers both the root and the
+/* the bone an attached record follows. +0x70 (target) picks the record's skeleton (FUN_088A82D8 -> owner vmethod +16
+   = FUN_0881476C: char+1200 / +1208 / +1216). Target 1 (char+1208, vtable 0x089C7C48) answers both the root and the
    bone query with the character's own world matrix (FUN_08830FB8 / 08830FE4 -> FUN_088143B8 = char+0), and the bone
-   index is forced to 0: the record's bone name is ignored. Vaan's spell circles name camera2_include, which his HP
-   animations move against the root travel; in the game they sit on the character, not on that bone. */
+   index is forced to 0: the record's bone name is ignored. */
 function fxRecBone(ctx, rec) { return rec.model && rec.target === 1 ? FX_ROOT_BONE : ctx.boneIndex(rec.bone); }
 function fxL(rec, hs) {                 // Rx·Ry·Rz(rot°)·S(scale ⊙ handle scale)
   return fxRot(rec.rot, 'XYZ').scale(fxV(rec.scale[0] * hs, rec.scale[1] * hs, rec.scale[2] * hs));
@@ -1347,7 +1333,7 @@ function fxShot(ctx, pr, fireTick, arg2, parent) {
     return fxShotFrom(pr, M, rootM, fireTick);
   }
   // origin 1/2: an owner bone; origin 6: where the owner's effect with FEPA id origin_arg is playing (FUN_08AD3C24 ->
-  // FUN_088AA350 finds that effect's handle, FUN_088A82D8 gives its matrix), e.g. Cloud's Fire balls start at FIGA_START
+  // FUN_088AA350 finds that effect's handle, FUN_088A82D8 gives its matrix), e.g.
   let org = rootM;
   const FOE_ORG = { 3: 128, 4: 256, 8: 128, 9: 256, 11: 128, 12: 256, 13: 256 };   // FUN_08AD5D70: on the target (128 its feet, 256 its centre), clamped to tgt_dist / tgt_height
   if ((pr.origin === 1 || pr.origin === 2) && ctx.boneOk(pr.origin_arg)) org = p0pose.bones[pr.origin_arg];
@@ -1366,11 +1352,10 @@ function fxShot(ctx, pr, fireTick, arg2, parent) {
   return fxShotFrom(pr, org, rootM, fireTick);
 }
 function fxShotFrom(pr, org, rootM, fireTick) {
-  // the launch as magi.js magiBirth (FUN_08AD46F0), so the shot leaves the way the Dummy's flies it (2026-10-31:
-  // "The projectile flies straight ahead even with pitch set to 45degrees"): a frame on the origin (forward = its Z: a
-  // bone's, the owner's, the parent shot's; up = the bone's Y for origin 2, else world up), the offsets and the forward
-  // offset (fwd_dist turned by fwd_yaw) in it; direction 1 / 2 = the owner's facing; then launch pitch (+ = down) in the
-  // frame and launch yaw (about the frame's up for origin 2, else world up). Direction 4 (at the foe) isn't aimed here.
+  // the launch as magi.js magiBirth (FUN_08AD46F0), so the shot leaves the way the Dummy's flies it: a frame on the
+  // origin (forward = its Z: a bone's, the owner's, the parent shot's; up = the bone's Y for origin 2, else world up),
+  // the offsets and the forward offset (fwd_dist turned by fwd_yaw) in it; direction 1 / 2 = the owner's facing; then
+  // launch pitch (+ = down) in the frame and launch yaw (about the frame's up for origin 2, else world up).
   const e = org.elements, at0 = fxV(e[12], e[13], e[14]), own = fxV(0, 0, 1).transformDirection(rootM), wUp = fxV(0, 1, 0);
   const F = pr.direction === 1 || pr.direction === 2 || pr.direction === 4 ? own.clone() : fxV(e[8], e[9], e[10]).normalize();
   const up = pr.origin === 2 ? fxV(e[4], e[5], e[6]).normalize() : wUp;

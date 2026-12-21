@@ -34,11 +34,8 @@ static std::unordered_map<int, PspFileDesc> g_fd_table;
 static int g_next_fd = PSP_FD_BASE;
 
 // ---- Pre-registration state ----
-// When sceIoSetAsyncCallback is called with fd=0 (before OpenAsync is called),
-// the game is pre-registering the callback for the NEXT async operation.
-// On real PSP hardware the "fd" parameter is the actual async fd that will be
-// opened; in our model we allocate a new fd in OpenAsync.  Store the pending
-// registration here and apply it to the next sceIoOpenAsync fd.
+// When sceIoSetAsyncCallback is called with fd=0 (before OpenAsync is called), the game is pre-registering the callback
+// for the NEXT async operation.
 static int g_pending_prereg_callbackId  = 0;
 static int g_pending_prereg_callbackArg = 0;
 
@@ -89,9 +86,7 @@ static void tag_fd_for_overlay(int psp_fd, const char* psp_path) {
     it->second.overlay_tag = g_io_policy.classify_open(psp_path);
 }
 
-// If the game module supplies this read, advance the fd position and return
-// true with the byte count in *out.
-// Read statistics (the hitch aid in the game module asks for them): wall time and bytes of the game's file reads since the last query.
+// If the game module supplies this read, advance the fd position and return true with the byte count in *out.
 static std::atomic<uint64_t> g_io_ns{0}, g_io_bytes{0}, g_io_n{0};
 static void io_stat_note(std::chrono::steady_clock::time_point t0, ssize_t bytes) {
     g_io_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()), std::memory_order_relaxed);
@@ -115,11 +110,7 @@ static bool try_overlay_read(PspFileDesc& d, uint8_t* dest, uint32_t size, ssize
 // ---- Path Mapping ----
 
 std::string psp_path_to_host(const char* psp_path) {
-    // NULL or empty PSP path is never a valid file. Returning "" routes the
-    // caller into its host_path.empty() -> ENOENT branch — without this, an
-    // empty path resolved relative to the CWD ends up naming the USRDIR
-    // *directory*, which macOS ::open() happily opens (the mysterious
-    // 160-byte APFS dir), leaking one host fd per retry.
+    // NULL or empty PSP path is never a valid file.
     if (psp_path == nullptr || *psp_path == '\0') {
         return "";
     }
@@ -185,12 +176,9 @@ std::string psp_path_to_host(const char* psp_path) {
 
 // ---- Sync HLE Functions ----
 
-/// Route a missing async open through the game's container archive (issue
-/// #47 Phase 5 seam): the policy resolves the path to a slice
-/// [off, off+size) of a host container file; the slice-fd mechanics
-/// (slice_base/slice_len, SEEK_END = asset size, read clamping) are
-/// mechanism-generic and stay here. Returns false (no reroute) when no
-/// policy is installed or the path has no archive backing.
+/// Route a missing async open through the game's container archive (issue #47 Phase 5 seam): the policy resolves the
+/// path to a slice [off, off+size) of a host container file; the slice-fd mechanics (slice_base/slice_len, SEEK_END =
+/// asset size, read clamping) are mechanism-generic and stay here.
 static bool try_route_missing_async_open_to_archive(
     const char* psp_path, uint8_t* rdram, int psp_fd,
     int prereg_cbId, int prereg_cbArg, recomp_context* ctx
@@ -209,12 +197,7 @@ static bool try_route_missing_async_open_to_archive(
     int host_fd = ::open(host_path.c_str(), O_RDONLY | O_BINARY);
     if (host_fd < 0) return false;
 
-    // Record the asset's slice [off, off+size) within the container. The game
-    // navigates the rerouted fd by ABSOLUTE container offsets, so seeks/reads
-    // pass through to the host fd unchanged; the slice is used to (a) answer
-    // SEEK_END with the asset's true end (so the size-probe no longer returns
-    // the container size, which a prior band-aid capped to 512KB and
-    // truncated the asset) and (b) clamp reads to the asset boundary.
+    // Record the asset's slice [off, off+size) within the container.
     if (g_io_policy.prepare_async_slot != nullptr) {
         g_io_policy.prepare_async_slot(rdram, psp_path, prereg_cbArg);
     }
@@ -245,12 +228,8 @@ static bool try_route_missing_async_open_to_archive(
 static int g_io_open_log_count = 0;
 static constexpr int IO_LOG_LIMIT = 100;
 
-// ISO-extraction tools sometimes leave host files that do NOT exist on the
-// retail disc (e.g. degenerate placeholder stubs for archive-packed paths).
-// On real hardware the open of such a path FAILS (ENOENT), steering the
-// game's asset state machine down its packed-archive path. What counts as
-// an artifact is a per-game format decision — the policy decides (issue
-// #47 Phase 5 seam); generic default: nothing is filtered.
+// ISO-extraction tools sometimes leave host files that do NOT exist on the retail disc (e.g. degenerate placeholder
+// stubs for archive-packed paths).
 static bool is_extraction_artifact(const std::string& host_path) {
     return g_io_policy.is_extraction_artifact != nullptr
         && g_io_policy.is_extraction_artifact(host_path.c_str());
@@ -267,11 +246,8 @@ static void notify_fd_callback(int fd) {
     }
 }
 
-// An async op completed on an fd whose callback was registered BEFORE the
-// op (PSP semantics: completion notifies the callback; it is delivered at
-// the thread's next callback-enabled wait). Games that register the
-// callback after the op are served by sceIoSetAsyncCallback below instead;
-// asyncNotified stops that path from firing twice for one completion.
+// An async op completed on an fd whose callback was registered BEFORE the op (PSP semantics: completion notifies the
+// callback; it is delivered at the thread's next callback-enabled wait).
 static void async_op_completed(int fd) {
     auto it = g_fd_table.find(fd);
     if (it == g_fd_table.end()) return;
@@ -438,13 +414,9 @@ static void hle_sceIoClose(
 //     from offset 0.
 //   * directory path: issues `SEEK_SET <file_offset>`,
 //     i.e. an ABSOLUTE container position equal to slice_base.
-// Unified rule: SEEK_SET/CUR offsets below slice_base are slice-relative
-// (rebased to slice_base); offsets >= slice_base are already absolute. Since
-// slice_base is hundreds of MB and any intra-asset offset is < slice_len
-// (a few MB), the two ranges never overlap, so the rule is unambiguous.
-// SEEK_END returns the asset SIZE (slice_len) — the value the size-probe uses
-// to allocate its read buffer — replacing the old container-size answer
-// that a band-aid then capped to 512KB (truncating the asset).
+// Unified rule: SEEK_SET/CUR offsets below slice_base are slice-relative (rebased to slice_base); offsets >= slice_base
+// are already absolute. Since slice_base is hundreds of MB and any intra-asset offset is < slice_len (a few MB), the
+// two ranges never overlap, so the rule is unambiguous.
 static off_t slice_aware_lseek(PspFileDesc& d, int64_t offset, int posix_whence) {
     if (!d.is_slice) {
         return ::lseek(d.host_fd, static_cast<off_t>(offset), posix_whence);
@@ -617,11 +589,8 @@ static void hle_sceIoLseek(
     if (whence == PSP_SEEK_CUR) posix_whence = SEEK_CUR;
     if (whence == PSP_SEEK_END) posix_whence = SEEK_END;
 
-    // Slice-relative seek for archive-rerouted fds: the logical file is
-    // [slice_base, slice_base+len). SEEK_END returns exactly the asset size —
-    // the size the game uses to allocate its read buffer — with NO arbitrary
-    // cap. This makes the rerouted fd behave like a real standalone file,
-    // delivering the correct asset bytes instead of the container header.
+    // Slice-relative seek for archive-rerouted fds: the logical file is [slice_base, slice_base+len). SEEK_END returns
+    // exactly the asset size — the size the game uses to allocate its read buffer — with NO arbitrary cap.
     off_t pos = slice_aware_lseek(it->second, offset, posix_whence);
 
     std::fprintf(stderr,
@@ -632,10 +601,8 @@ static void hle_sceIoLseek(
     ctx->r[2] = static_cast<int32_t>(pos & 0xFFFFFFFF);
     ctx->r[3] = static_cast<int32_t>(
         (static_cast<uint64_t>(pos) >> 32) & 0xFFFFFFFF);
-    // NOTE: no sched_yield_point() here — sceIoLseek is called in a tight
-    // state-machine loop (state=101) and yielding interrupts the loop before
-    // state reaches 200 (LseekAsync). The state machine is single-threaded
-    // within the FileThread so no cooperative switch is needed here.
+    // NOTE: no sched_yield_point() here — sceIoLseek is called in a tight state-machine loop (state=101) and yielding
+    // interrupts the loop before state reaches 200 (LseekAsync).
 }
 
 static void hle_sceIoLseek32(
@@ -1008,10 +975,8 @@ static void hle_sceIoOpenAsync(
         }
     }
 
-    // Do NOT call notify_fd_callback or sched_yield_point here.
-    // sceIoSetAsyncCallback fires the callback when it sees asyncPending=true.
-    // Yielding here races: another thread may call psp_kernel_check_callbacks,
-    // fire the callback prematurely and clear asyncPending before SetAsyncCallback.
+    // Do NOT call notify_fd_callback or sched_yield_point here. sceIoSetAsyncCallback fires the callback when it sees
+    // asyncPending=true.
     ctx->r[2] = psp_fd;
 }
 
@@ -1051,10 +1016,8 @@ static void hle_sceIoReadAsync(
             bytes_read);
     }
     async_op_completed(fd);
-    // Do NOT yield here. The state machine sets *(slot+12)=1
-    // AFTER this function returns, then calls sceIoSetAsyncCallback which fires
-    // the callback when it sees asyncPending=true. Firing here (via yield) races
-    // with the state machine and clears asyncPending before SetAsyncCallback sees it.
+    // Do NOT yield here. The state machine sets *(slot+12)=1 AFTER this function returns, then calls
+    // sceIoSetAsyncCallback which fires the callback when it sees asyncPending=true.
 
     // Return SCE_OK (not the bytes-read count)
     ctx->r[2] = SCE_OK;
@@ -1273,10 +1236,8 @@ static void hle_sceIoSetAsyncCallback(
             path_it != g_fd_table.end()
                 ? path_it->second.psp_path.c_str() : nullptr);
     }
-    // This is a pre-registration: the game calls SetAsyncCallback(fd=0)
-    // BEFORE calling OpenAsync, to register the callback for the upcoming
-    // async operation.  On real PSP hardware, fd=0 is the actual fd that
-    // will be used; in our model we allocate a new fd inside OpenAsync.
+    // This is a pre-registration: the game calls SetAsyncCallback(fd=0) BEFORE calling OpenAsync, to register the
+    // callback for the upcoming async operation.
     //
     // Strategy: store as a pending pre-registration.  When the next
     // sceIoOpenAsync is called it will transfer cbId/cbArg to the new fd
@@ -1332,19 +1293,12 @@ static void hle_sceIoSetAsyncCallback(
         if (it->second.asyncPending && !it->second.asyncNotified && callbackId != 0) {
             it->second.asyncPending = false;
             psp_kernel_notify_callback(callbackId, callbackArg);
-            // Immediately dispatch the callback in-place (PSP behavior).
-            // On the real PSP, callbacks fire synchronously when the calling
-            // thread is in callback-check mode (e.g. after sceKernelWaitSemaCB).
-            // This allows the IO state machine (FUN_08862C14) to loop through
-            // all states in a single FileThread invocation: each async op sets
-            // *(slot+12)=1, calls sceIoSetAsyncCallback here, the callback
-            // (FUN_088629CC → FUN_08862760) runs synchronously and clears
-            // *(slot+12)=0, then L_08863944 loops back to process the next state.
+            // Immediately dispatch the callback in-place (PSP behavior). On the real PSP, callbacks fire synchronously
+            // when the calling thread is in callback-check mode (e.g. after sceKernelWaitSemaCB).
             if (it->second.npdrm_open) {
-                // An EDAT (downloadable content) the game opened with the NPDRM flag: its code stores the fd that sceIoOpenAsync returned
-                // AFTER it called sceIoSetAsyncCallback (FUN_0886465c, the caller of the open), and its completion callback reads it
-                // back to set up the key. On the PSP the callback runs later, at a callback check, so it is only queued here
-                // (psp_kernel_notify_callback above); running it in place made it see fd -1, the EDAT was never keyed and read as noise.
+                // An EDAT (downloadable content) the game opened with the NPDRM flag: its code stores the fd that
+                // sceIoOpenAsync returned AFTER it called sceIoSetAsyncCallback (FUN_0886465c, the caller of the open),
+                // and its completion callback reads it back to set up the key.
                 std::fprintf(stderr, "[HLE] sceIoSetAsyncCallback(fd=%d): NPDRM file, callback left for the next callback check\n", fd);
                 ctx->r[2] = SCE_OK;
                 sched_yield_point();
@@ -1465,17 +1419,10 @@ static void hle_sceIoDevctl(
 static void hle_sceIoIoctlAsync(
     uint8_t* rdram, recomp_context* ctx
 ) {
-    // sceIoIoctlAsync submits an async device-control op. Like every other
-    // async submit (Open/Read/Lseek/Close), it must register a pending async
-    // completion on the fd: the game's IO state machine (FUN_08862C14) arms
-    // sceIoSetAsyncCallback immediately after this returns, and that HLE only
-    // fires the registered IoAsyncCallback (FUN_088629CC -> FUN_08862760, which
-    // clears the slot's retry flag) when it sees asyncPending=true. Without
-    // marking the fd pending here, the completion never fires and the slot's
-    // memory-resident load (titledata, state 510->511) stalls forever.
-    // The device-control commands the game issues on this path are status
-    // queries (e.g. cmd 0x01020006); we have no real device, so report
-    // success (asyncResult=0) the same way sceIoCloseAsync does.
+    // sceIoIoctlAsync submits an async device-control op. Like every other async submit (Open/Read/Lseek/Close), it
+    // must register a pending async completion on the fd: the game's IO state machine (FUN_08862C14) arms
+    // sceIoSetAsyncCallback immediately after this returns, and that HLE only fires the registered IoAsyncCallback
+    // (FUN_088629CC -> FUN_08862760, which clears the slot's retry flag) when it sees asyncPending=true.
     int fd = ctx->r[4];
     auto it = g_fd_table.find(fd);
     if (it != g_fd_table.end()) {
@@ -1567,10 +1514,10 @@ static void hle_sceIoChdir(
 }
 
 // ---- NPDRM EDAT (sceNpDrmEdataSetupKey): the game opens a downloadable-content file with the NPDRM flag and asks for the key.
-// An encrypted EDAT ("\0PSPEDAT" + a PGD container, psp_npdrm) is decrypted into an unnamed temporary file that replaces the fd's host
-// file, so every read / seek / size query after that sees the plain data. A file that is not an EDAT is plain data already (real
-// DLC that was decrypted, or made by a mod tool) and stays as it is. Without this the game read the encrypted bytes as data
-// (the import used to be an unimplemented stub that returned 0), parsed garbage as object rows and crashed at start.
+// An encrypted EDAT ("\0PSPEDAT" + a PGD container, psp_npdrm) is decrypted into an unnamed temporary file that
+// replaces the fd's host file, so every read / seek / size query after that sees the plain data. Without this the game
+// read the encrypted bytes as data (the import used to be an unimplemented stub that returned 0), parsed garbage as
+// object rows and crashed at start.
 
 static int make_plain_fd(const std::vector<uint8_t>& data) {
     int fd = -1;

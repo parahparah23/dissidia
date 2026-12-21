@@ -76,7 +76,7 @@ constexpr int M_HELLO = 1, M_REQUEST = 2, M_LEAVE = 3, M_DENY = 4, M_CANCEL = 5,
 // ---- matching wire ops ----
 constexpr uint8_t MO_HELLO = 1, MO_JOIN = 2, MO_ACCEPT = 3, MO_CANCEL = 4, MO_ESTAB = 5, MO_BYE = 6,
                   MO_DATA = 7, MO_DATA_ACK = 8, MO_PING = 9,
-                  MO_OVERFLOW = 10;   // ours (16 Dec): the room is full, the request is kept as an overflow member (a game module's own room)
+                  MO_OVERFLOW = 10;   // ours: the room is full, the request is kept as an overflow member (a game module's own room)
 
 // ---- wire packet types ----
 constexpr uint8_t T_BEACON = 1, T_PDP = 2, T_MATCH = 3, T_PTP = 4, T_RELAY = 5, T_FRAG = 6, T_PUNCH = 7;   // 7: direct path (never through the relay)
@@ -120,8 +120,8 @@ struct Peer {
     int64_t last_seen = 0;
 };
 
-// Ping: a PDP datagram to a reserved port, once a second to every player in our group, answered at once (any build with this
-// code; older builds never answer and simply show no ping). Over the relay it travels like any PDP packet.
+// Ping: a PDP datagram to a reserved port, once a second to every player in our group, answered at once (any build with
+// this code; older builds never answer and simply show no ping).
 constexpr uint16_t PING_PORT = 0xD1D2;
 struct PingStat {
     double srtt_ms = -1;                    // smoothed round trip
@@ -165,7 +165,7 @@ struct Match {
     uint32_t cb = 0;
     bool started = false;
     std::vector<uint8_t> hello_opt;
-    std::vector<uint8_t> last_acc, last_data;   // 16 Dec (overflow members): the game's latest accept payload / data message, replayed to overflow members when the room starts
+    std::vector<uint8_t> last_acc, last_data;   // the game's latest accept payload / data message, replayed to overflow members when the room starts
     std::map<Mac, MPeer> peers;
     int64_t next_hello = 0, next_ping = 0;
     uint32_t data_id = 1;
@@ -196,9 +196,9 @@ struct Ptp {
     int parent = 0;
     uint32_t cid = 0;  // connection id: carried in SYN, echoed in SYNACK
     bool abandoned = false;   // a non-blocking connect told the game "would block": the game opens a new socket to the same place (h_PtpOpen adopts this one)
-    // 16 Dec (overflow members, a game module's own room): a shadow connection is an overflow member's link to one of our listeners. The game
-    // never accepts it; it gets a copy of the stream our game sends to the listener's first member (the mirror source, whose bytes are kept
-    // in hist so a late shadow gets them all), and what it sends is acknowledged and dropped.
+    // a shadow connection is an overflow member's link to one of our listeners. The game never accepts it; it gets a
+    // copy of the stream our game sends to the listener's first member (the mirror source, whose bytes are kept in hist
+    // so a late shadow gets them all), and what it sends is acknowledged and dropped.
     bool shadow = false;
     std::vector<uint8_t> hist;
 };
@@ -231,9 +231,9 @@ uint64_t g_relay_cookie = 0;
 int g_relay_players = 0;
 int64_t g_relay_hello_next = 0, g_relay_resolve_next = 0, g_relay_ok_at = 0, g_relay_resolved_at = 0;
 int64_t g_relay_last_rx = 0;              // anything heard from the server
-// Direct paths (Internet mode): the relay introduces two players of a room (INTRO / PEER, relay version 2), both send T_PUNCH to
-// the other's public and LAN address, and once one arrives, packets to that player go straight to the address it came from. The
-// relay stays the path for broadcasts and the fallback: a direct path silent for 3 s is dropped and tried again later.
+// Direct paths (Internet mode): the relay introduces two players of a room (INTRO / PEER, relay version 2), both send
+// T_PUNCH to the other's public and LAN address, and once one arrives, packets to that player go straight to the
+// address it came from.
 struct Direct {
     sockaddr_in pub{}, lan{}, active{};
     int state = 0;                     // 0 none, 1 punching, 2 up
@@ -295,11 +295,8 @@ bool test_dropping() {
 // (the 4 s peer expiry -> "left group", the 6 s matching time-out, and the peer list's age the game itself drops at 20 s). The hold runs out by itself.
 std::atomic<int64_t> g_hold_until{0};
 bool peers_held() { const int64_t u = g_hold_until.load(std::memory_order_relaxed); return u != 0 && now_us() < u; }
-// (10 Dec) How long a player may be silent before the layers above drop it: the lobby's peer list ("peer left") and the matching layer
-// (a host in HELLO, an established peer). A phone on mobile data (relay, CGNAT) lost 40-65 % of its upload with 2-4 s gaps for minutes:
-// at 4 s (lobby) / 6 s (matching) the other copy dropped and re-added it every few seconds and never listed it ("Pixel sees the Deck, the
-// Deck does not see the Pixel"). 10 s rides out those gaps; a player who really left sends RO_BYE / leaves the group and is gone at once.
-// PSPRECOMP_ADHOC_PEER_EXPIRY_OLD=1: the old 4 s / 6 s.
+// How long a player may be silent before the layers above drop it: the lobby's peer list ("peer left") and the matching
+// layer (a host in HELLO, an established peer).
 bool peer_expiry_old() { static const bool v = std::getenv("PSPRECOMP_ADHOC_PEER_EXPIRY_OLD") != nullptr; return v; }
 int64_t peer_expiry_us() { return peer_expiry_old() ? 4000000 : 10000000; }
 int64_t match_silence_us() { return peer_expiry_old() ? 6000000 : 10000000; }
@@ -317,10 +314,7 @@ void send_dgram(const sockaddr_in& to, uint8_t type, const std::vector<uint8_t>&
     (void)!sendto(g_sock, reinterpret_cast<const char*>(p.data()), (int)p.size(), 0, (const sockaddr*)&to, sizeof to);
 }
 
-// A datagram larger than the path MTU is split by IP into fragments, and many routers (home NAT, a
-// hairpin) drop those. The game's lobby hello is 4.7 KB, so large messages are split here instead,
-// into pieces that fit one packet: T_FRAG = dst MAC(6), message id(4), index(1), count(1), original
-// type(1), then a chunk of the body. The relay routes a T_FRAG by its destination like a PDP packet.
+// A datagram larger than the path MTU is split by IP into fragments, and many routers (home NAT, a hairpin) drop those.
 constexpr size_t MAX_SINGLE = 1300, FRAG_CHUNK = 1100, MAX_FRAGS = 16;
 uint32_t g_frag_id = 1;   // caller holds g_mu
 
@@ -412,10 +406,9 @@ void match_send(Match& m, const Mac& to, uint8_t op, const std::vector<uint8_t>&
     send_to_mac(to, T_MATCH, b);
 }
 
-// PSPRECOMP_ADHOC_MATCHREL_OLD=1: the one-shot matching messages of before 9 Dec (no retransmit / dedupe / abandon; the log lines stay).
 bool match_rel() { static const bool on = !(std::getenv("PSPRECOMP_ADHOC_MATCHREL_OLD") && std::atoi(std::getenv("PSPRECOMP_ADHOC_MATCHREL_OLD")) != 0); return on; }
 constexpr int64_t MATCH_REXMT_US = 400000;        // retransmit period of join / accept / data
-// (10 Dec) 8 s -> 12 s: above the 10 s silence limit (peer_expiry_us), so a lossy link's gap drops a peer in one place only. _PEER_EXPIRY_OLD: 8 s.
+// 8 s -> 12 s: above the 10 s silence limit (peer_expiry_us), so a lossy link's gap drops a peer in one place only.
 #define MATCH_ACCEPT_TIMEOUT_US (peer_expiry_old() ? 8000000 : 12000000)   // an accepted request that never becomes established
 #define MATCH_DATA_TIMEOUT_US (peer_expiry_old() ? 8000000 : 12000000)     // a data message nobody acknowledges
 constexpr int MATCH_JOIN_TRIES = 12;
@@ -441,9 +434,9 @@ int established_count(Match& m) {
 // ---- side channel (psp_adhoc_side_*): PDP to the reserved port, handed to the game module, never to the game ----
 void (*g_side_handler)(const uint8_t mac[6], const uint8_t* data, size_t len) = nullptr;
 bool (*g_match_filter)(const uint8_t mac[6]) = nullptr;
-// 16 Dec (a game module's own room past the game's maxpeers): allow(mac) on the host when a join comes to a full room (true = keep it as an
-// overflow member, answered MO_OVERFLOW, no event to the game); joined(host) on the joining side when its host answers so (its game keeps
-// waiting for an answer). Both run under g_mu: they must not call back into this layer.
+// allow(mac) on the host when a join comes to a full room (true = keep it as an overflow member, answered MO_OVERFLOW,
+// no event to the game); joined(host) on the joining side when its host answers so (its game keeps waiting for an
+// answer). Both run under g_mu: they must not call back into this layer.
 bool (*g_overflow_allow)(const uint8_t mac[6]) = nullptr;
 void (*g_overflow_joined)(const uint8_t host[6]) = nullptr;
 Mac g_overflow_host{}; bool g_overflow_is = false;
@@ -602,8 +595,8 @@ void handle_match(const Mac& src, const uint8_t* body, size_t len) {
 }
 
 // ---- PDP ----
-// Side channel for a game module (psp_adhoc_side_send / _recv): PDP datagrams on ports SIDE_PORT0+ (the PSP game never opens them), so
-// they take the same paths as game PDP traffic (LAN, relay). Queued here, read by the game thread.
+// Side channel for a game module (psp_adhoc_side_send / _recv): PDP datagrams on ports SIDE_PORT0+ (the PSP game never
+// opens them), so they take the same paths as game PDP traffic (LAN, relay).
 constexpr uint16_t SIDE_PORT0 = 0xFF00;
 struct SideMsg { Mac src; uint16_t chan; std::vector<uint8_t> data; };
 std::deque<SideMsg> g_side_q;
@@ -747,9 +740,7 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
         break;
     case P_DATA: {
         if (p->s != Ptp::ESTAB) break;
-        // (10 Dec) Segments ahead of rcv_next are kept, not dropped. The sender is go-back-N with cumulative ACKs; with every early segment thrown
-        // away, a lossy link (mobile data, 50 % loss, 650 ms round trips) moved one 1200-byte chunk per round trip and the Party Select's 4 KB
-        // exchange took over 40 s. Now a resend round fills every gap it gets through at once. PSPRECOMP_ADHOC_PTP_OOO_OLD=1: drop them (old).
+        // Segments ahead of rcv_next are kept, not dropped.
         static const bool ooo_old = std::getenv("PSPRECOMP_ADHOC_PTP_OOO_OLD") != nullptr;
         const int32_t ahead = (int32_t)(seq - p->rcv_next);
         if (ahead == 0) {
@@ -865,9 +856,7 @@ void handle_frag(const Mac& src, const sockaddr_in& from, const uint8_t* body, s
 }
 
 void dispatch_packet(uint8_t type, const Mac& src, const sockaddr_in& from, const uint8_t* body, size_t blen) {
-    // (10 Dec) Any packet from a known player is a sign of life, not only its beacon (2 a second). In a fight the pad link sends 30+ packets a second;
-    // on a lossy mobile link (relay, 40-65 % loss in bursts) eight beacons in a row went missing while those packets kept arriving, and the peer
-    // expiry dropped a player that was still fighting: "left group", the battle ended after a few seconds. PSPRECOMP_ADHOC_SEEN_BEACON_ONLY=1: old.
+    // Any packet from a known player is a sign of life, not only its beacon (2 a second).
     static const bool beacon_only = std::getenv("PSPRECOMP_ADHOC_SEEN_BEACON_ONLY") != nullptr;
     if (!beacon_only && type != T_BEACON) { auto it = g_peers.find(src); if (it != g_peers.end()) it->second.last_seen = now_us(); }
     switch (type) {
@@ -880,9 +869,8 @@ void dispatch_packet(uint8_t type, const Mac& src, const sockaddr_in& from, cons
 }
 
 // Test option: artificial network delay on what this instance receives (PSPRECOMP_NET_LAG_MS=<one-way ms>,
-// PSPRECOMP_NET_JITTER_MS=<extra 0..n ms per packet>, PSPRECOMP_NET_LOSS=<percent dropped>). Game traffic only (PDP, matching,
-// PTP and their fragments); beacons and the relay handshake are left alone so peers do not time out. Set it on both
-// copies for a round trip of twice the delay. Packets with jitter may arrive out of order, as on a real path.
+// PSPRECOMP_NET_JITTER_MS=<extra 0..n ms per packet>, PSPRECOMP_NET_LOSS=<percent dropped>). Game traffic only (PDP,
+// matching, PTP and their fragments); beacons and the relay handshake are left alone so peers do not time out.
 struct Delayed { int64_t due; std::vector<uint8_t> data; sockaddr_in from; };
 int g_lag_us = 0, g_jitter_us = 0, g_loss_pct = 0;
 uint64_t g_lag_rng = 0x2545F4914F6CDD1Dull;
@@ -908,7 +896,7 @@ void load_lag_cfg() {
 }
 void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from);
 void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
-    // PSPRECOMP_NET_SIM_ALL=1 (test aid, 10 Dec): the test loss / lag applies to every received packet (beacons, relay presence and
+    // PSPRECOMP_NET_SIM_ALL=1: the test loss / lag applies to every received packet (beacons, relay presence and
     // control too), not only game packets: a lossy mobile link loses the lobby's presence traffic as well.
     static const bool sim_all = std::getenv("PSPRECOMP_NET_SIM_ALL") && std::getenv("PSPRECOMP_NET_SIM_ALL")[0] != '0';
     const bool game = sim_all || (n > HDR && std::memcmp(d, "DSAH", 4) == 0 && d[4] >= T_PDP && d[4] != T_RELAY && d[4] != T_BEACON);
@@ -916,8 +904,8 @@ void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
     static const char* gate = std::getenv("PSPRECOMP_NET_SIMLAG_GATE");
     static bool gate_open = true; static int64_t gate_at = 0;
     if (gate && now_us() - gate_at > 200000) { gate_at = now_us(); gate_open = std::filesystem::exists(gate); }
-    // PSPRECOMP_NET_SIMLAG_FILE=<file> (test hook of tools/rollback_suite.py): "<one-way ms>,<jitter ms>,<loss %>" re-read every 200 ms; no file = no test lag.
-    // Lets a test change the lag mid-fight, drop a burst of packets (loss 100) or stall a peer for a few seconds. Net thread only, like the gate.
+    // PSPRECOMP_NET_SIMLAG_FILE=<file> (test hook of tools/rollback_suite.py): "<one-way ms>,<jitter ms>,<loss %>"
+    // re-read every 200 ms; no file = no test lag. Net thread only, like the gate.
     static const char* lag_file = std::getenv("PSPRECOMP_NET_SIMLAG_FILE");
     static int64_t lag_file_at = 0;
     if (lag_file && now_us() - lag_file_at > 200000) {
@@ -929,8 +917,9 @@ void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
     if (game && gate_open && (g_lag_us || g_jitter_us || g_loss_pct)) {
         if (g_loss_pct && (int)(lag_rand() % 100) < g_loss_pct) return;
         int64_t due = now_us() + g_lag_us + (g_jitter_us ? (int64_t)(lag_rand() % (uint32_t)g_jitter_us) : 0);
-        // PSPRECOMP_NET_SIMSPIKE=<extra one-way ms>,<length ms>,<every ms> (test aid, 13 Dec: a phone on a mobile network): every <every> ms, for <length> ms,
-        // each received game packet is held <extra> ms more, in order (a queue that backs up, as a real lag spike: nothing overtakes). The phase is per copy.
+        // PSPRECOMP_NET_SIMSPIKE=<extra one-way ms>,<length ms>,<every ms>: every <every> ms, for <length> ms, each
+        // received game packet is held <extra> ms more, in order (a queue that backs up, as a real lag spike: nothing
+        // overtakes).
         static int sp_x = -1, sp_len = 0, sp_every = 0; static int64_t sp_t0 = 0, sp_last = 0;
         if (sp_x < 0) { sp_x = 0; if (const char* e = std::getenv("PSPRECOMP_NET_SIMSPIKE")) { std::sscanf(e, "%d,%d,%d", &sp_x, &sp_len, &sp_every); sp_x = std::max(0, sp_x); sp_t0 = now_us(); ANOTE("test network: lag spikes of +%d ms one-way for %d ms every %d ms", sp_x, sp_len, sp_every); } }
         if (sp_x > 0 && sp_every > 0) {
@@ -1031,10 +1020,9 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
     dispatch_packet(d[4], src, from, body, blen);
 }
 
-// LAN beacons (23 Nov, PR #129: "LAN never finds the other player on the same WiFi; the relay does"): 255.255.255.255 goes out of one
-// interface only on Windows (often a virtual adapter: WSL / Hyper-V / VPN) and is dropped by many Wi-Fi access points / phone drivers in power
-// save. Every up IPv4 interface's own subnet broadcast (address | ~netmask) is sent to as well, refreshed every 10 s.
-// PSPRECOMP_ADHOC_NOSUBNETCAST=1: only 255.255.255.255 (old).
+// LAN beacons: 255.255.255.255 goes out of one interface only on Windows (often a virtual adapter: WSL / Hyper-V / VPN)
+// and is dropped by many Wi-Fi access points / phone drivers in power save. PSPRECOMP_ADHOC_NOSUBNETCAST=1: only
+// 255.255.255.255 (old).
 std::vector<uint32_t> lan_broadcasts() {   // network byte order
     static std::vector<uint32_t> cache; static int64_t at = -1;
     const int64_t t = now_us();
@@ -1116,8 +1104,8 @@ void send_beacons() {
         for (uint32_t bc : lan_broadcasts()) { a.sin_addr.s_addr = bc; targets.push_back(a); }
     }
     for (auto& a : g_extra_peers) targets.push_back(a);
-    // every peer we hear gets our beacon directly too: if only one direction's broadcast gets through, both still find each other
-    // (PSPRECOMP_ADHOC_NODIRECTBEACON=1: old)
+    // every peer we hear gets our beacon directly too: if only one direction's broadcast gets through, both still find
+    // each other
     static const bool direct_beacon = !std::getenv("PSPRECOMP_ADHOC_NODIRECTBEACON");
     if (direct_beacon) for (auto& [m, pe] : g_peers) if (pe.addr.sin_port && pe.addr.sin_addr.s_addr && pe.addr.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) targets.push_back(pe.addr);
     int64_t now = now_us();
@@ -1131,7 +1119,7 @@ void send_beacons() {
     for (auto& a : targets) send_raw(a, T_BEACON, b);
 }
 
-// ---- what the player is told about the network (27 Nov, tree ttnetmsg; PSPRECOMP_ADHOC_MSG_OLD=1: the short old texts) ----
+// ---- what the player is told about the network ----
 // Carrier-grade NAT: a mobile / carrier network gives many customers one public address and its NAT never lets an unknown
 // sender in, so the hole punch cannot work (T-Mobile: 172.56.0.0/13; shared address space: 100.64.0.0/10).
 bool msg_old() { static const bool o = std::getenv("PSPRECOMP_ADHOC_MSG_OLD") != nullptr; return o; }
@@ -1163,8 +1151,8 @@ std::string delay_tip(int ping, int jitter) {
     return b;
 }
 
-// What the player is told about each other player of the group's connection: direct (LAN, or an Internet path that was punched) or through the relay and why;
-// again when it switches. Called once a second from net_check (g_mu held).
+// What the player is told about each other player of the group's connection: direct (LAN, or an Internet path that was
+// punched) or through the relay and why; again when it switches.
 void conn_toasts(int64_t t) {
     for (auto& [mac, p] : g_peers) {
         if (!same_group(mac)) continue;
@@ -1272,8 +1260,6 @@ void net_check(int64_t t) {
         if (msg_old()) { if (st.high >= 3) psp_net_notice(("lat:" + id).c_str(), 30, "Network: high latency to %s: %d ms", who, (int)st.srtt_ms); }
         else {   // over 120 ms for 3 s: the ping, which path it takes, and the Network Delay tip
             st.high = st.srtt_ms > 120 ? st.high + 1 : 0;
-            // (10 Dec, user: with rollback the ping alone says nothing about lag; the fight tells the player itself when the connection needs input
-            // delay or stalls, comm_battle.cpp rb_tell_delay / note_wait. Only lock step gets this notice and its Network Delay tip.)
             if (st.high >= 3 && !psp_netplay_rollback()) {
                 auto dit = g_direct.find(mac);
                 const bool direct = !g_relay_mode || (dit != g_direct.end() && dit->second.state == 2);
@@ -1328,8 +1314,8 @@ void periodic() {
         else {
             if (dp.pub.sin_port) send_raw(dp.pub, T_PUNCH, b);
             if (dp.lan.sin_port && dp.lan.sin_addr.s_addr && dp.lan.sin_addr.s_addr != dp.pub.sin_addr.s_addr) send_raw(dp.lan, T_PUNCH, b);
-            // A NAT that gives every destination its own port (symmetric) maps the other side to a port the relay never saw. Routers usually hand
-            // those out in sequence, so after the first 1.5 s the punches also go to the ports next to the reported one (a few per round).
+            // A NAT that gives every destination its own port (symmetric) maps the other side to a port the relay never
+            // saw.
             if (dp.pub.sin_port && t - dp.started > 1500000) {
                 static const int offs[] = {1, 2, 3, 4, 5, 6, 7, 8, -1, -2, -3, -4, 9, 10, 11, 12, 13, 14, 15, 16};
                 for (int k = 0; k < 4; k++) {
@@ -1353,15 +1339,15 @@ void periodic() {
             if (g_connected) match_send(m, Mac{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, MO_HELLO, m.hello_opt);
         }
         if (t >= m.next_ping) {
-            // Keep-alive to every peer we have a request or a link with. A pending request (REQ_OF / REQ_BY / ACCEPTED) stays
-            // until it is accepted or cancelled, as on a PSP, so both sides ping it too; extra = 1 marks "I hold you as pending".
+            // Keep-alive to every peer we have a request or a link with.
             m.next_ping = t + 1000000;
             // Pending requests are pinged too: a room's host (Group Battle) leaves a join request open until it starts the
             // battle, and without traffic both sides dropped the request after the 6 s timeout below.
             for (auto& [mac, p] : m.peers)
                 if (p.s != MPeer::HELLO) match_send(m, mac, MO_PING, {}, p.s == MPeer::ESTAB ? 0 : 1);
         }
-        // 9 Dec: retransmits of the one-shot messages (the PSP library does the same), and the abandon of what never completes.
+        // retransmits of the one-shot messages (the PSP library does the same), and the abandon of what never
+        // completes.
         if (match_rel() && !peers_held()) {
             for (auto it = m.peers.begin(); it != m.peers.end();) {
                 MPeer& p = it->second;
@@ -1408,14 +1394,13 @@ void periodic() {
             bool drop = false;
             if (p.s == MPeer::HELLO) drop = t - p.last_seen > match_silence_us();  // host vanished
             else if (p.s != MPeer::ESTAB) {
-                // A join request waiting for the host's answer (Group Battle: the host takes everyone in at once, often long after
-                // they asked) sends nothing while it waits: it is dropped only when the player itself is gone (its beacons stop),
-                // not after the established peers' silence timeout. Dropping it after 6 s made the host's accept fail and the game
-                // delete the room ("connection error") whenever the room took longer than that to fill.
+                // A join request waiting for the host's answer (Group Battle: the host takes everyone in at once, often
+                // long after they asked) sends nothing while it waits: it is dropped only when the player itself is
+                // gone (its beacons stop), not after the established peers' silence timeout.
                 drop = !g_peers.count(it->first);
-                // The player vanished with our request (or its request to us) still open: tell the game the way an explicit cancel does
-                // (#164: a Steam Deck lobby stayed on a white screen after the peer's link died mid-request, no event ever reached the game).
-                // PSPRECOMP_ADHOC_PENDINGDROP_EVENT=0: silent as before.
+                // The player vanished with our request (or its request to us) still open: tell the game the way an
+                // explicit cancel does (#164: a Steam Deck lobby stayed on a white screen after the peer's link died
+                // mid-request, no event ever reached the game).
                 static const bool quiet = std::getenv("PSPRECOMP_ADHOC_PENDINGDROP_EVENT") && std::atoi(std::getenv("PSPRECOMP_ADHOC_PENDINGDROP_EVENT")) == 0;
                 if (drop && !quiet) {
                     ANOTE("matching %d: pending peer %s vanished (state %d): sending %s", m.id, mac_str(it->first).c_str(), (int)p.s, p.s == MPeer::REQ_OF ? "deny" : "cancel");
@@ -1520,9 +1505,8 @@ void apply_pending_config() {
         for (auto& [id, m] : g_match) m.peers.clear();
         ANOTE("network: %s%s", relay ? "Internet via " : "LAN", relay ? g_cfg_server.c_str() : "");
     }
-    // Internet -> LAN (23 Nov, PR #129 RP6 log: Settings > Network switched to LAN in a running game, "no peer ever found"): an Internet-mode socket is
-    // bound to a port the OS picked (all traffic went to the server), but LAN beacons are sent to the well-known ports g_base_port.. only, so
-    // nobody heard us and we heard nobody. The socket is bound again to the first free well-known port. PSPRECOMP_ADHOC_NOREBIND=1: old.
+    // Internet -> LAN: an Internet-mode socket is bound to a port the OS picked (all traffic went to the server), but
+    // LAN beacons are sent to the well-known ports g_base_port.. only, so nobody heard us and we heard nobody.
     if (!relay && g_sock >= 0 && (g_my_port < g_base_port || g_my_port >= g_base_port + g_span) && !std::getenv("PSPRECOMP_ADHOC_NOREBIND")) {
         const int ns = (int)socket(AF_INET, SOCK_DGRAM, 0);
         uint16_t np = 0;
@@ -1909,11 +1893,8 @@ void h_MStop(uint8_t*, recomp_context* ctx) {
     Match* m = find_match((int)ARG(0));
     if (!m) { ret(ctx, E_INVALID_ARG); return; }
     MLOG(*m, "stopped (%zu peer(s), %zu unacknowledged data)", m->peers.size(), m->outq.size());
-    // 16 Dec (a game module's own room): when the room's host starts (stops its matching after its members got their last data message),
-    // the overflow members get what a member got: an accept with the room data, that last message, a bye. Their games then follow the
-    // room into the next group like any member; their links there are shadows (no game sees them, they get the mirrored member's stream) and
-    // their game module takes that member's card (runs or3-or9, 16 Dec). On whenever the game module set the overflow hooks;
-    // PSPRECOMP_ADHOC_OVERFLOW_PROMOTE=0: they are cancelled at the start.
+    // when the room's host starts (stops its matching after its members got their last data message), the overflow
+    // members get what a member got: an accept with the room data, that last message, a bye.
     static const bool promote = !(std::getenv("PSPRECOMP_ADHOC_OVERFLOW_PROMOTE") && std::atoi(std::getenv("PSPRECOMP_ADHOC_OVERFLOW_PROMOTE")) == 0);
     if (promote && m->mode == 1 && !m->last_data.empty()) {
         g_mirror_set = false;
@@ -2142,11 +2123,9 @@ void h_PtpOpen(uint8_t* rdram, recomp_context* ctx) {  // (smac*, sport, dmac*, 
     p.rexmt_cnt = (int)ARG(6);
     p.last_syn = now_us();
     p.cid = (uint32_t)(now_us() ^ ((uint64_t)p.id << 20) ^ 0x5bd1e995u);
-    // 16 Dec (11 copies, 4 over ssh, through a relay: the room host stuck on "Preparing for online battle..."): a connect that was still in its handshake
-    // after h_PtpConnect's wait told the game "would block"; the game took that as a failure and opened a NEW socket to the same port without closing the
-    // old one. Both handshakes then completed, and the host's game accepted two links from that member on one port and never went on. The new socket now
-    // takes over the abandoned one (its connection id, and its state when the handshake already finished), so the peer sees one connection.
-    // PSPRECOMP_ADHOC_PTP_ADOPT_OLD=1: a fresh connection (old).
+    // a connect that was still in its handshake after h_PtpConnect's wait told the game "would block"; the game took
+    // that as a failure and opened a NEW socket to the same port without closing the old one. Both handshakes then
+    // completed, and the host's game accepted two links from that member on one port and never went on.
     static const bool adopt_old = std::getenv("PSPRECOMP_ADHOC_PTP_ADOPT_OLD") != nullptr;
     if (!adopt_old) for (auto it = g_ptp.begin(); it != g_ptp.end(); ++it) {
         Ptp& q = it->second;
@@ -2329,8 +2308,6 @@ void h_GetPtpStat(uint8_t* rdram, recomp_context* ctx) {  // (int* buflen, void*
         std::fprintf(stderr, "[ADHOC] " NAME "(0x%X, 0x%X, 0x%X, 0x%X, 0x%X) -> 0x%08X\n", a0, a1, a2, a3, a4, (uint32_t)rc); \
     }
 // Same as TRACED, plus a hex dump of the first bytes of the message (first 300 messages per call).
-// BUFARG is the argument holding the buffer address; LENARG the argument holding the length or a
-// pointer to it (LENPTR=1 when it is a pointer, as in PtpSend/PtpRecv/PdpRecv).
 #define TRACED_DATA(NAME, FN, BUFARG, LENARG, LENPTR) \
     void t_##FN(uint8_t* rdram, recomp_context* ctx) { \
         static int quiet = 0, shown = 0; \
@@ -2478,8 +2455,8 @@ void psp_adhoc_set_game_data(const uint8_t* d, int n) {
     g_game_len = (uint8_t)std::max(0, std::min<int>(n, (int)sizeof g_game_data));
     if (g_game_len) std::memcpy(g_game_data, d, g_game_len);
 }
-// The game bytes of the other players in this player's group (up to `max`): out[i] gets peer i's bytes, lens[i] their count; returns
-// the number of peers in the group (0 when not in a group). Peers without game bytes are counted with length 0.
+// The game bytes of the other players in this player's group (up to `max`): out[i] gets peer i's bytes, lens[i] their
+// count; returns the number of peers in the group (0 when not in a group).
 int psp_adhoc_group_game_data(uint8_t (*out)[48], int* lens, int max, uint8_t (*macs)[6]) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_connected) return 0;
@@ -2784,8 +2761,8 @@ int psp_adhoc_ping_ms() {
         if (st.ever && st.srtt_ms >= 0 && same_group(mac)) worst = std::max(worst, st.srtt_ms);
     return worst < 0 ? -1 : (int)(worst + 0.5);
 }
-// Lost pings of the worst path since those players joined, in 1/1000 (a ping is lost when either direction loses it); 0 with fewer than
-// 30 pings sent (half a minute in the room) or no ping at all. The last two pings are not counted (their answers may be on the way).
+// Lost pings of the worst path since those players joined, in 1/1000 (a ping is lost when either direction loses it); 0
+// with fewer than 30 pings sent (half a minute in the room) or no ping at all.
 int psp_adhoc_ping_loss_permille() {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_connected) return 0;

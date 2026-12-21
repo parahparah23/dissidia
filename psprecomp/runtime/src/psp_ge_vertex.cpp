@@ -172,12 +172,11 @@ extern int g_decode_level;   // psp_simd level for the decode (-1 = psp_simd::le
 static int decode_level_now();
 
 // ---- SIMD fast path of the CPU decode with pos_color_only (the ray-traced scene capture / fighter mask, psp_ge_draw.cpp decode_pos_color) ----
-// Positions and colours only, skinning included. The formats the game draws (indexed or not; 8-bit / 16-bit / float positions; 8-bit /
-// 16-bit / float weights; no / 4444 / 8888 / 565 / 5551 colours) are decoded by a kernel specialised on the format; the skinning sum
+// Positions and colours only, skinning included.
 //     p = sum over the non-zero weights w_k of  w_k * (((x*c0 + y*c1) + z*c2) + c3)        (c_j = column j of the bone's 4x3 matrix)
-// is done with one vector per vertex whose lanes are the x, y, z results: every lane runs exactly the scalar loop's IEEE operations in the
-// scalar loop's order (no FMA, the same skipped zero weights), so the output is bit for bit the reference's.
-// Through-mode, colourless-position and out-of-range draws take the reference loop.
+// is done with one vector per vertex whose lanes are the x, y, z results: every lane runs exactly the scalar loop's
+// IEEE operations in the scalar loop's order (no FMA, the same skipped zero weights), so the output is bit for bit the
+// reference's.
 namespace {
 #if defined(PSP_SIMD_X86)
 using V4 = __m128;
@@ -600,11 +599,8 @@ void ge_decode_vertices(
 
 // ---- Transform ----
 
-// Degenerate-matrix detection. These compensate for
-// guest-side broken matrix uploads (open issue, FPU/VFPU
-// dataflow family): view arrives all-zero and proj arrives
-// NaN/Inf or with a collapsed diagonal. Remove the fallbacks
-// once the guest uploads sane matrices.
+// Degenerate-matrix detection. These compensate for guest-side broken matrix uploads (open issue, FPU/VFPU dataflow
+// family): view arrives all-zero and proj arrives NaN/Inf or with a collapsed diagonal.
 
 /// True if every element of the view matrix is zero.
 static bool ge_view_matrix_all_zero(const GeState& state) {
@@ -661,11 +657,7 @@ static void ge_compose_mvp_ndc(
     }
 }
 
-/// Generic collapsed-MVP detector. The real transform inputs (guest-uploaded
-/// matrices) are still wrong (FPU/VFPU dataflow family, open issue): they
-/// now arrive non-zero but numerically broken, so neither the all-zero nor
-/// the diagonal-degenerate gate above fires, yet the composed MVP crushes a
-/// whole primitive onto a few-pixel sliver at screen center -- a black screen.
+/// Generic collapsed-MVP detector.
 ///
 /// Detection is GENERIC (no game constants). It transforms the prim's
 /// vertices through the real MVP and compares the post-transform NDC footprint
@@ -788,8 +780,8 @@ static uint64_t g_whud_tall_id[8];
 static float g_whud_tall_row[8];
 static int g_whud_ntall = 0;
 void ge_wide_hud_add_top_tex(uint64_t id, int max_row) { if (g_whud_ntall < 8) { g_whud_tall_row[g_whud_ntall] = float(max_row); g_whud_tall_id[g_whud_ntall++] = id; } }
-// Textures drawn in the middle of the screen recently (between the HUD strips) are not HUD: their draws in a strip stay centred
-// (prompts and popups that follow a fighter). Registered ids (pieces, top-strip textures, anchored effects) are exempt.
+// Textures drawn in the middle of the screen recently (between the HUD strips) are not HUD: their draws in a strip stay
+// centred (prompts and popups that follow a fighter).
 struct WhudFree { uint64_t id; uint32_t frame; };
 static WhudFree g_whud_free[32];
 static uint32_t g_whud_frame = 0;
@@ -879,13 +871,8 @@ void ge_vertex_set_degenerate_fallback(GeDegenerateFallbackFn fn) {
 //
 // Lit colour = emissive + ambientGlobal * matAmbient
 //            + sum_i att_i * (lightAmb_i * matAmbient + lightDif_i * matDiffuse * max(N.L_i, 0))
-// where matAmbient / matDiffuse come from the vertex colour when the matching
-// MATERIALUPDATE bit is set, else from the MATERIAL* registers. Alpha is
-// ambientAlpha * matAmbientAlpha. Specular is not modelled (rare; would need a
-// second colour output). All lights/normals are in world space. Without this a
-// title that runs the GE "lit" with a 0.5 global ambient and doubles texture
-// output (Square Enix's 0x80 == 1.0 convention) renders every surface 2x too
-// bright (saturated white).
+// where matAmbient / matDiffuse come from the vertex colour when the matching MATERIALUPDATE bit is set, else from the
+// MATERIAL* registers. Alpha is ambientAlpha * matAmbientAlpha.
 static inline float rgb_c(uint32_t c, int ch) {
     return static_cast<float>((c >> (ch * 8)) & 0xFFu) * (1.0f / 255.0f);
 }
@@ -973,14 +960,8 @@ void ge_transform_vertices(
         // Through-mode: map screen coords to NDC [-1,1]
         // PSP screen is 480x272
         //
-        // Through-mode UVs arrive in TEXEL units (e.g. 64.0 for a
-        // 128-wide texture), but GL samples in normalized [0,1]
-        // coords. PPSSPP normalizes by the texture dimensions
-        // (GPU/Common/SoftwareTransformCommon.cpp: uscale /=
-        // curTextureWidth; vscale /= curTextureHeight). Without
-        // this, every content UV >= 1.0 clamps to the bottom-right
-        // texel under GL_CLAMP_TO_EDGE -> textured 2D content
-        // discards. tex_size[0] packs log2 dims: log2_w | (log2_h<<8).
+        // Through-mode UVs arrive in TEXEL units (e.g. 64.0 for a 128-wide texture), but GL samples in normalized [0,1]
+        // coords.
         const float texw = static_cast<float>(
             1u << (state.tex_size[0] & 0xFFu));
         const float texh = static_cast<float>(
@@ -1125,11 +1106,10 @@ void ge_transform_vertices(
             } else if (!zone && tid && g_whud_free_frames && miny >= float(g_whud_top) && maxy <= float(272 - g_whud_bottom) && !whud_registered(tid)) {
                 whud_mark_free(tid);   // drawn entirely between the strips: not HUD (an animation that only crosses into the middle does not count)
             }
-            // The HP bars' cover (13 Dec, user: "hit terra 2 times with an hp move but her hp bar still shows full. strangely when I pause the game I can see the hp bar
-            // correctly missing hp"): the lost part of a (slanted) HP bar is cut off by huge solid quads of the HUD atlas (rotated squares reaching far past the screen)
-            // drawn right after the bar's own pieces; outside the strips they stayed centred while the bar went to the edge, so the bar showed full (the pause menu
-            // puts the sides back in the middle). Such a quad reaching into the bottom strip takes the shift of the HUD piece drawn just before it.
-            // PSPRECOMP_WIDE_HUD_COVER_OLD=1: the old way.
+            // The HP bars' cover: the lost part of a (slanted) HP bar is cut off by huge solid quads of the HUD atlas
+            // (rotated squares reaching far past the screen) drawn right after the bar's own pieces; outside the strips
+            // they stayed centred while the bar went to the edge, so the bar showed full (the pause menu puts the sides
+            // back in the middle).
             static const bool cover_old = std::getenv("PSPRECOMP_WIDE_HUD_COVER_OLD") != nullptr;
             const bool solid = u1 - u0 <= 1.5f && v1 - v0 <= 1.5f;
             bool cover = false;
@@ -1149,11 +1129,9 @@ void ge_transform_vertices(
                 auto in_box = [&](const float* b) { return b[2] >= b[0] && minx >= b[0] - 2.0f && maxx <= b[2] + 2.0f && miny >= b[1] - 2.0f && maxy <= b[3] + 2.0f; };
                 bool centre = false;
                 float frac = 1.0f;   // how much of the shift (glide pieces: less near the middle)
-                // The HP bars' cover (13 Dec, user: "hit terra 2 times with an hp move but her hp bar still shows full. strangely when I pause the game I can see the hp bar
-                // correctly missing hp"): the lost part of an HP bar is hidden by a solid 256 px wide quad of the HUD atlas drawn right after the bar piece it belongs to,
-                // from the HP boundary (sharing that piece's edge) across the middle. As a draw across the middle it stayed centred while its bar went to the edge, so the
-                // bar showed full (the pause menu puts the sides back in the middle). Such a quad in the bottom strip goes with the side of the piece it starts from.
-                // PSPRECOMP_WIDE_HUD_COVER_OLD=1: centred (the old way).
+                // The HP bars' cover: the lost part of an HP bar is hidden by a solid 256 px wide quad of the HUD atlas
+                // drawn right after the bar piece it belongs to, from the HP boundary (sharing that piece's edge)
+                // across the middle.
                 const bool edge_cover = !cover_old && !top && tid && tid == g_whud_prev_id && g_whud_prev_sx != 0.0f && solid && maxx - minx >= 200.0f &&
                                         (std::fabs(minx - g_whud_prev_x[1]) <= 1.5f || std::fabs(maxx - g_whud_prev_x[0]) <= 1.5f);
                 if (edge_cover) { sx = g_whud_prev_sx; centre = true; why = " cover"; }
@@ -1232,17 +1210,8 @@ void ge_transform_vertices(
         // diagonal) -- open issue, FPU/VFPU dataflow family.
         // Remove these workarounds when that is fixed.
         //
-        // An all-zero view with a valid proj can never render
-        // correctly through the real path (identity-view is a
-        // wrong guess against the title's ortho extents), so an
-        // all-zero view ALSO routes to the degenerate fallback.
-        // The full real path engages automatically once the guest
-        // uploads a non-zero view matrix.
-        // The all-zero / diagonal-degenerate gates catch the matrices that
-        // are *obviously* broken. ge_mvp_collapses additionally catches the
-        // subtler case (#27 family): matrices that arrive non-zero and
-        // non-singular but compose into an MVP that maps the whole prim onto
-        // a sub-pixel cluster -- a silent black screen the static gates miss.
+        // An all-zero view with a valid proj can never render correctly through the real path (identity-view is a wrong
+        // guess against the title's ortho extents), so an all-zero view ALSO routes to the degenerate fallback.
         bool view_zero = ge_view_matrix_all_zero(state);
         bool proj_bad = ge_proj_matrix_degenerate(state);
         bool mvp_collapsed =
@@ -1358,9 +1327,8 @@ int g_decode_level = -1;   // psp_simd level for the decode (-1 = psp_simd::leve
 static int decode_level_now() { return g_decode_level >= 0 ? g_decode_level : psp_simd::level(); }
 
 // ---- SIMD fast path of the GPU-path decode (issue #159 follow-up). The hot formats (a 4-vertex quad of 16-bit positions, tex coords and
-// 4444 colours; the same with 8-bit skinning weights; position-only; 8-bit positions) are decoded by a kernel specialised on the
-// format, with the 8/16-bit -> float conversions done by SSE2 / NEON. Every conversion is the scalar one: int -> float is exact, and
-// x / 128.0f, x / 32768.0f equal x * (1/128), x * (1/32768) (powers of two), so the output is bit for bit the reference loop's.
+// 4444 colours; the same with 8-bit skinning weights; position-only; 8-bit positions) are decoded by a kernel
+// specialised on the format, with the 8/16-bit -> float conversions done by SSE2 / NEON.
 namespace {
 #if defined(PSP_SIMD_X86)
 inline void cvt_i16x3(const uint8_t* p, float k, float* o) {
@@ -1454,12 +1422,9 @@ void decode_run(const uint8_t* vb, const uint32_t* idx, int count, int stride, i
 }  // namespace
 
 // ---- Decode cache --------------------------------------------------------------------------------------------------------
-// Characters are skinned on the GPU, so the vertex data a model's draws read stays the same from frame to frame, and the
-// decode above (3 index reads, 5 attribute conversions per vertex) was redone for every one of them every frame: on a
-// phone the largest single item of a battle frame (13 % with a 40k-triangle mod body). Draws of kDecodeCacheMin+ vertices
-// keep their decoded vertices, keyed by what the decode reads (addresses, count, vertex type, the material colour that
-// colourless vertices take) and a hash of the source bytes, so any change to the indices or vertices decodes afresh.
-// PSPRECOMP_DECODE_CACHE=0 turns it off.
+// Characters are skinned on the GPU, so the vertex data a model's draws read stays the same from frame to frame, and
+// the decode above (3 index reads, 5 attribute conversions per vertex) was redone for every one of them every frame: on
+// a phone the largest single item of a battle frame (13 % with a 40k-triangle mod body).
 namespace {
 constexpr int kDecodeCacheMin = 512;
 constexpr size_t kDecodeCacheBudget = size_t(64) << 20;   // bytes of decoded vertices; cleared when over

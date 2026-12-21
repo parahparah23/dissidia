@@ -27,10 +27,7 @@ pub const R_MIPS_GPREL16: u8 = 7;
 
 /// Relocation types this module knows how to apply.
 ///
-/// `R_MIPS_NONE` is a defined no-op. `R_MIPS_GPREL16` stays deliberately
-/// unhandled: PPSSPP ignores it ("almost a notification of a gp-relative
-/// operation", spec §4.3) and leaving the word untouched is safe — it remains
-/// visible in the #37 report buckets.
+/// `R_MIPS_NONE` is a defined no-op.
 pub const HANDLED_RELOC_TYPES: [u8; 6] = [
     R_MIPS_NONE,
     R_MIPS_16,
@@ -54,10 +51,7 @@ pub fn is_handled_reloc_type(r_type: u8) -> bool {
 pub struct RelocStats {
     /// Entries applied, including `R_MIPS_NONE` no-ops and paired HI16s.
     pub handled: u64,
-    /// `r_type` -> count of entries the engine did not relocate. For unknown
-    /// types the target word is left untouched; an unpaired `R_MIPS_HI16` is
-    /// also counted here even though its byte result (hi = 0) is written for
-    /// byte compatibility with PPSSPP/ghidra-allegrex.
+    /// `r_type` -> count of entries the engine did not relocate.
     pub unhandled: BTreeMap<u8, u64>,
     /// Entries skipped for safety (OOB segment index, OOB target offset,
     /// misaligned non-R_MIPS_32 target). Never fatal, always loud.
@@ -112,13 +106,9 @@ pub fn parse_type_a_entries(raw: &[u8]) -> Result<Vec<RelocEntry>, ParseError> {
 
 /// Apply Type-A relocations to mutable segment data, PPSSPP-faithfully.
 ///
-/// Two passes (spec §4.2): pass 1 caches every valid entry's original target
-/// word — so duplicate relocations at one address never compound, and HI16
-/// pairing reads the pre-relocation LO16 word; pass 2 computes each result
-/// from the cached word and writes it. Malformed entries (out-of-bounds
-/// segment index or target offset, misaligned non-R_MIPS_32 target) are
-/// skipped and counted in [`RelocStats::skipped_bad`] — loud, never fatal,
-/// matching PPSSPP's skip-don't-abort semantics.
+/// Two passes (spec §4.2): pass 1 caches every valid entry's original target word — so duplicate relocations at one
+/// address never compound, and HI16 pairing reads the pre-relocation LO16 word; pass 2 computes each result from the
+/// cached word and writes it.
 ///
 /// `segments_data`: each segment's bytes (length == p_memsz), indexed by
 /// segment number. `segment_bases`: the rebased virtual base address of each

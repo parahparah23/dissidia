@@ -1,7 +1,5 @@
-/* Move Studio: a mod character's skins (its body and weapons from mods/<name>/skins/<skin>/<rig>.skin) on the model in
-   the viewport, and the one the game build uses (mod.json body.skin). A port of tools/charmod_gmo.py apply_skin /
-   apply_weapons over a port of charmod_chunks.py (the lossless GMO chunk tree). Making skins stays in Blender
-   (Character mods > Make skin). Loaded after app.js. */
+/* Move Studio: a mod character's skins (its body and weapons from mods/<name>/skins/<skin>/<rig>.skin) on the model
+   in the viewport, and the one the game build uses (mod.json body.skin). */
 
 /* ---------------------------------------------------------------- chunk tree (charmod_chunks.py) */
 const GC = { MODEL: 0x0003, BONE: 0x0004, PART: 0x0005, MESH: 0x0006, ARRAYS: 0x0007, MATERIAL: 0x0008, TEXTURE: 0x000A, FCURVE: 0x000C,
@@ -131,7 +129,7 @@ const sameSlots = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function applySkin(gmoBytes, skin) {
   const m = new SkinModel(gmoBytes); m.ownBodySlots();
   const s = m.slots(), ss = skin.slots, B = skin.blobs;
-  // ghosts by Part: a model may keep fewer ghosts than the skin carries (Noctis keeps warp_ghost1 only, 2026-10-29)
+  // ghosts by Part: a model may keep fewer ghosts than the skin carries
   const sk = new Map(ss.ghosts.map((g, k) => [g.part, k])), missing = s.ghosts.filter((g) => !sk.has(g.part)).map((g) => g.part);
   if (missing.length) throw new Error(`the skin has no ghost for part ${missing.join(', ')}`);
   const groups = [[s.body, ss.body, 'body.'], ...s.ghosts.map((g) => [g, ss.ghosts[sk.get(g.part)], `ghost${sk.get(g.part)}.`])];
@@ -217,8 +215,8 @@ async function skinUseInGame(name) {               // mod.json body.skin: takes 
    in the Studio, "manikin" (the based-on character's) for others */
 const skinStored = () => (skinRetailMod() ? 'retail' : S.mod && S.mod.body && S.mod.body.skin === 'as_is' ? 'as_is' : 'manikin');
 const skinLabel = (name) => (!name || name === 'as_is' || name === 'manikin' || name === 'retail' ? ({ as_is: 'as stored', retail: 'retail' }[skinStored()] || 'manikin') : name);
-/* what a body is called on screen (skinLabel stays its id): the manikin is "Bare rig (no skin)", a skin its skin.json
-   name when Blender wrote one (2026-11-01: not FF15ncts_00 / "manikin · the rig as stored") */
+/* what a body is called on screen (skinLabel stays its id): the manikin is "Bare rig (no skin)", a skin its
+   skin.json name when Blender wrote one */
 function skinTitle(name) {
   const id = skinLabel(name); if (id === 'manikin') return 'Bare rig (no skin)';
   const sk = (S.skins || []).find((x) => x.name === id), inf = (sk && sk.info) || {};
@@ -245,7 +243,7 @@ function skinPanel(I) {                            // Character tab > Body: prev
 /* ---------------------------------------------------------------- your own model as the body (Blender does the fitting)
    The Dissidia add-on (0.25+, own_model.py) listens on 127.0.0.1:47612 while Blender runs: /own_model opens the
    character there and asks for the model file; it is fitted onto the skeleton and saved as skins/<name>/; /job tells
-   how it is going. When it is done the Studio points mod.json at the new skin (body.skin, body.models). */
+   how it is going. */
 const OWN = { job: null, state: '', message: '', timer: null, name: '', slot: '' };
 function skinOwnHTML() {                          // retail characters too: from the ISO, the first change makes their mod folder
   const iso = S.rig && S.rig.retail && S.modsBase !== undefined;

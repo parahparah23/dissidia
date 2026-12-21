@@ -61,7 +61,7 @@ def match_teams(m, key):
     """m: rating record {players:[{pid,team,pub,placement,chars}], win, finished}. key(player) -> entity key or None (a human nobody can be identified for:
     rated for this match only, never listed). -> (teams, placements) of the humans of one finished match, or None when it is not rateable."""
     if not m["finished"]: return None
-    humans = [p for p in m["players"] if p.get("chars")]   # 15 Dec: a member who drove no fighter (a Group Battle watcher) is not in the fight
+    humans = [p for p in m["players"] if p.get("chars")]   # a member who drove no fighter (a Group Battle watcher) is not in the fight
     by_team = {}
     for p in humans: by_team.setdefault(p["team"], []).append(p)
     if len(humans) < 2 or len(by_team) < 2: return None
@@ -89,7 +89,7 @@ def compute(records, resolve, min_rated=MIN_RATED):
         if m["finished"] and len(m["players"]) >= 2:
             win = m["win"]
             for p in m["players"]:
-                if not p.get("chars"): continue   # 15 Dec: a Group Battle watcher (drove no fighter) gets no match / win / loss
+                if not p.get("chars"): continue   # a Group Battle watcher (drove no fighter) gets no match / win / loss
                 k = key(p)
                 if not k: continue
                 e = get(k)

@@ -1,6 +1,5 @@
-// Custom Vulkan drivers for Android (Adreno): the same idea as Eden / Dolphin / PPSSPP. A driver is a "adrenotools package": a zip with
-// meta.json + one vulkan.*.so (Mesa Turnip builds, newer Qualcomm builds). The game loads it through libadrenotools instead of the
-// phone's own Vulkan driver, which is how a phone gets Vulkan extensions its vendor driver lacks (VK_KHR_ray_query on Adreno 740+).
+// Custom Vulkan drivers for Android (Adreno): the same idea as Eden / Dolphin / PPSSPP. A driver is a "adrenotools
+// package": a zip with meta.json + one vulkan.*.so (Mesa Turnip builds, newer Qualcomm builds).
 //
 // This file holds everything around that: the folder of installed drivers, the live list of drivers that can be downloaded (GitHub
 // releases of a public package feed), the download + install, and the hook psp_vk_loader.cpp calls to open Vulkan through a driver.
@@ -34,8 +33,8 @@ struct Status {
     unsigned revision = 0; // changes whenever anything above does (the menu redraws on it)
 };
 
-// Folder holding the installed drivers. Android: <app internal storage>/gpu_drivers (dlopen of a driver from the sd card is refused);
-// PSPRECOMP_GPU_DRIVER_DIR overrides (psp_android_init sets it). Not created until something is installed.
+// Folder holding the installed drivers. Android: <app internal storage>/gpu_drivers (dlopen of a driver from the sd
+// card is refused); PSPRECOMP_GPU_DRIVER_DIR overrides (psp_android_init sets it).
 std::string root_dir();
 
 // Whether this device can use a custom driver at all: Android, arm64, an Adreno GPU (/dev/kgsl-3d0) and libadrenotools built in.
@@ -54,8 +53,7 @@ void mark_failed(const std::string& id);   // keep the marker: this driver is no
 void note_started();              // Vulkan came up (or fell back cleanly): clear the "opening" marker
 
 // ---- the live list ----
-// refresh() downloads the feed on a worker thread; catalog() is what it found (newest first). The feed is the GitHub releases API of
-// the repositories in PSPRECOMP_GPU_DRIVER_FEEDS (comma separated "owner/repo"; default K11MCH1/AdrenoToolsDrivers).
+// refresh() downloads the feed on a worker thread; catalog() is what it found (newest first).
 void refresh();
 std::vector<Remote> catalog();
 bool catalog_loaded();
@@ -64,9 +62,9 @@ Status status();
 
 // ---- pure helpers (exposed for tests) ----
 bool parse_releases(const std::string& json, std::vector<Remote>* out, std::string* err = nullptr);   // GitHub /releases JSON
-// Tidy a parsed list for the menu: drops the memory-mode variants (Gmem / Sysmem) and packages for a newer GPU generation than
-// `gpu_gen` (7 = Adreno 7xx; 0 = unknown: keep all), puts Turnip builds first, then other community builds, Qualcomm's own last; newest
-// first within each group. Names become readable ("Turnip v26.0.0 R8").
+// Tidy a parsed list for the menu: drops the memory-mode variants (Gmem / Sysmem) and packages for a newer GPU
+// generation than `gpu_gen` (7 = Adreno 7xx; 0 = unknown: keep all), puts Turnip builds first, then other community
+// builds, Qualcomm's own last; newest first within each group.
 void curate(std::vector<Remote>* list, int gpu_gen);
 int gpu_generation();             // 6 / 7 / 8 from /sys/class/kgsl/kgsl-3d0/gpu_model ("Adreno740"), 0 when unknown
 bool parse_meta(const std::string& json, Installed* out);

@@ -104,8 +104,9 @@ export class MatchView {
     this._cro = new ResizeObserver(() => this.updateCompact()); this._cro.observe(this.stage); this.updateCompact();
     for (const ev of ['pointermove', 'pointerdown', 'keydown', 'touchstart']) this.frame.addEventListener(ev, () => this.poke(), { passive: true });
   }
-  /** Phones: the whole player must be on screen. --fit-h (css) = the visible viewport minus the sticky header (visualViewport: the moving browser bars), the frame is scrolled to the top of
-   *  the page on mount / rotation, and turning to landscape (or tapping play / fullscreen) goes fullscreen. Fullscreen keeps whatever way the phone is held (no orientation lock). */
+  /** Phones: the whole player must be on screen. --fit-h (css) = the visible viewport minus the sticky header
+   * (visualViewport: the moving browser bars), the frame is scrolled to the top of the page on mount / rotation, and
+   * turning to landscape (or tapping play / fullscreen) goes fullscreen. */
   initPhoneFit() {
     this.coarse = matchMedia('(pointer: coarse)').matches; if (!this.coarse) return;
     const root = document.documentElement, vv = window.visualViewport;

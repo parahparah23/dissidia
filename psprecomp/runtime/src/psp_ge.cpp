@@ -42,11 +42,7 @@ static int       g_signal_cb_uid = -1;
 static uint32_t  g_finish_fn  = 0;
 static uint32_t  g_finish_arg = 0;
 
-// -- GE-callback guest stack --
-// Lazily carved once from the top of PSP user memory (same allocator as
-// thread stacks). GE callbacks run guest code that pushes a stack frame
-// (a typical finish handler opens with `addiu sp, sp, -0x10`), so a fresh zeroed ctx
-// with sp=0 would corrupt low memory. Shared by FINISH and SIGNAL paths.
+// -- GE-callback guest stack -- Lazily carved once from the top of PSP user memory (same allocator as thread stacks).
 static uint32_t g_ge_cb_stack_top = 0;
 
 static uint32_t ge_cb_stack(uint8_t* rdram) {
@@ -59,13 +55,10 @@ static uint32_t ge_cb_stack(uint8_t* rdram) {
     return g_ge_cb_stack_top;
 }
 
-// -- Spline patches (GE_CMD_SPLINE, sceGuDrawSpline) --
-// The GE evaluates a cubic B-spline surface from ucount x vcount control points at VADDR (PATCHDIVISION sets the
-// subdivisions per span, PATCHPRIMITIVE triangles / lines / points). Here the patch is tessellated on the CPU
-// (ge_spline_tessellate) into plain float vertices in a guest scratch ring and drawn as an ordinary PRIM, so it goes
-// through the same pipeline, state and FX matching as every other draw. Dissidia draws every FEP "locus" weapon trail
-// this way (ch105, FUN_089656D8: 4 x n control points, open/open edges); before this they were never drawn.
-// PSPRECOMP_GE_SPLINE=0 skips spline patches again; PSPRECOMP_GE_SPLINE_LOG=<n> logs the first n.
+// -- Spline patches (GE_CMD_SPLINE, sceGuDrawSpline) -- The GE evaluates a cubic B-spline surface from ucount x vcount
+// control points at VADDR (PATCHDIVISION sets the subdivisions per span, PATCHPRIMITIVE triangles / lines / points).
+// Dissidia draws every FEP "locus" weapon trail this way (ch105, FUN_089656D8: 4 x n control points, open/open edges);
+// before this they were never drawn.
 static int g_patch_div_u = 4, g_patch_div_v = 4, g_patch_prim = 0;
 static bool g_patch_facing = false;
 static uint32_t g_spline_buf = 0, g_spline_pos = 0;
@@ -169,10 +162,8 @@ struct GeCallStackEntry {
 
 // -- Helpers --
 
-/// Resolve a 24-bit address field using the current BASE register.
-/// Mirrors PPSSPP getRelativeAddress: (offsetAddr + (base | data)) & 0x0FFFFFFF.
-/// OFFSETADDR / ORIGIN shift every VADDR/IADDR/JUMP/CALL target; ignoring the
-/// offset points 3D vertex fetches at address 0.
+/// Resolve a 24-bit address field using the current BASE register. Mirrors PPSSPP getRelativeAddress: (offsetAddr +
+/// (base | data)) & 0x0FFFFFFF.
 // PSPRECOMP_GE_XHILOG=1: a GE address with bits 28-29 clear in a legacy window of the extra region (psp_memory.h psp_ge_addr): built
 // by a path that does not keep the top bits (the sceGu library's widened `ext 24, 4` always does).
 static void ge_xhi_note(const char* what, uint32_t a, uint32_t pc) {
@@ -225,8 +216,8 @@ static inline void ge_nav_note(uint32_t from, uint32_t to, char kind, int depth)
 // Diagnostic hook for the game module (rollback: who last wrote the lines a garbage list was entered from): called with the last CALL target before the first
 // unknown command of a list that ran into data. nullptr = none.
 void (*g_ge_garbage_probe)(uint32_t call_target) = nullptr;
-// Game module hook (rollback, 13 Dec): true when the list word at pc lies in a line that holds bytes an undo put back and no pass of the current timeline wrote
-// again (an older frame's list). The interpreter ends such a list at that line instead of running it (its CALLs can point into re-laid-out blocks). nullptr = none.
+// Game module hook: true when the list word at pc lies in a line that holds bytes an undo put back and no pass of the
+// current timeline wrote again (an older frame's list).
 bool (*g_ge_stale_line)(uint32_t pc) = nullptr;
 void (*g_ge_stale_test)(uint32_t addr, int op) = nullptr;   // (the same module: op 1 marks the line of addr stale, 0 = written again; PSPRECOMP_GE_STALE_SELFTEST)
 static uint32_t ge_nav_last_call() { for (unsigned i = 0; i < 8; i++) { const auto& e = g_nav_ring[(g_nav_n - 1u - i) & 7]; if (e.kind == 'C') return e.to; } return 0; }
@@ -334,10 +325,9 @@ uint8_t* g_dbg_rdram = nullptr;  // for psp_dispatch.cpp MEM_WATCH debug aid
 
 bool ge_draw_dyn_trace_active();
 
-// PSPRECOMP_GE_GARBAGE_SELFTEST=1 (regression check ge_garbage, tools/tagteam_test.py): once, on the first list, the interpreter runs a synthetic slice of garbage
-// in a private zeroed copy of the address space (never the game's memory): an unknown command, a 1x1 block TRANSFER into main RAM, two more unknown commands,
-// a second TRANSFER, END. Containment (the default) drops both transfers and ends the list at the 3rd unknown command; with PSPRECOMP_GE_GARBAGE_DROP_OLD=1
-// both words are written. Logged as one [GE_GARBAGE_SELFTEST] line.
+// PSPRECOMP_GE_GARBAGE_SELFTEST=1 (regression check ge_garbage, tools/tagteam_test.py): once, on the first list, the
+// interpreter runs a synthetic slice of garbage in a private zeroed copy of the address space (never the game's
+// memory): an unknown command, a 1x1 block TRANSFER into main RAM, two more unknown commands, a second TRANSFER, END.
 static void ge_garbage_selftest() {
     static bool done = false; if (done) return; done = true;
     const char* e = std::getenv("PSPRECOMP_GE_GARBAGE_SELFTEST"); if (!e || e[0] != '1') return;
@@ -361,15 +351,9 @@ static void ge_garbage_selftest() {
     std::free(fake);
 }
 
-// Stale GE-list lines (13 Dec, FFA F5; docs/rollback-qa.md). After a rollback the list buffers hold an older frame's list where the re-simulation did not
-// rewrite them (the game module marks those lines, g_ge_stale_line). Their commands are mostly valid list bytes (a camera matrix 1 ulp off, older bone
-// matrices) and run as before: ending the list at any of them dropped most of each frame for ~5 frames after every rollback (111f1ebb). The hazard is
-// running into data from there: a CALL whose target block a model swap re-laid out (its first words may still be commands, then a JUMP into vertex
-// data), or a JUMP onto list bytes that are no list any more. So when the pc enters a stale line, and at a CALL / JUMP in one, the GE first walks what
-// it would run (ge_walk_is_list: follows JUMPs, CALLs (not on entering a line: each CALL is walked when it runs) and BASE / OFFSETADDR / ORIGIN; a list
-// reaches RET / END / FINISH, the stall address or 1024 words before any command the interpreter does not know). If it is no list: a CALL is
-// skipped, otherwise the list ends ([GE_STALE_SKIP] / [GE_STALE_END]).
-// PSPRECOMP_ROLLBACK_GESTALE_OLD=1: no hook.
+// Stale GE-list lines. After a rollback the list buffers hold an older frame's list where the re-simulation did not
+// rewrite them (the game module marks those lines, g_ge_stale_line). If it is no list: a CALL is skipped, otherwise the
+// list ends ([GE_STALE_SKIP] / [GE_STALE_END]).
 static constexpr uint32_t GE_KNOWN_CMDS[8] = { 0xFFFDDFF7u, 0xFDCFFDFFu, 0xF9FB3FFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF3FFFFFu, 0xFFFDFFFFu, 0x00005FFFu };   // (the cases of ge_process_display_list's switch)
 static inline bool ge_cmd_known(uint8_t c) { return (GE_KNOWN_CMDS[c >> 5] >> (c & 31)) & 1u; }
 static uint32_t g_ge_slice_stall = 0;   // (diagnostic: the stall of the slice running now)
@@ -408,15 +392,14 @@ static void ge_stale_refused(uint32_t list_addr, uint32_t pc, uint32_t target, c
     }
 }
 
-// (14 Dec, #236) A state-only re-simulated list (a list a re-simulation queued only for its GE state) can CALL a block the rollback changed without its own
-// line being marked stale: ffa_rb_100 r2, list 0x0989D000 CALLed 0x0BBE2B94, which held data by then ([GE] a list ran into data). In those lists every CALL /
-// JUMP target is walked first (ge_walk_is_list): a CALL into no list is skipped, a JUMP ends the list ([GE_RESIM_SKIP]). Live lists are untouched.
-// PSPRECOMP_GE_RESIM_WALK_OLD=1: old (only stale lines are checked).
+// A state-only re-simulated list (a list a re-simulation queued only for its GE state) can CALL a block the rollback
+// changed without its own line being marked stale: ffa_rb_100 r2, list 0x0989D000 CALLed 0x0BBE2B94, which held data by
+// then ([GE] a list ran into data).
 extern uint32_t g_ge_cur_list_info[4];
 static bool ge_resim_list() { static const bool old = std::getenv("PSPRECOMP_GE_RESIM_WALK_OLD") != nullptr; return !old && (g_ge_cur_list_info[3] & 1u); }
-// (14 Dec, #236 part 2) Live lists too, once a rollback restored state (restore epoch > 0): ffa_rb_100 r6/r7 on 846980b5, live lists 0x09844B80 /
-// 0x0989D000 CALLed 0x0BBD3C60 / 0x0BBC6540, data by then, from unmarked lines. Lists of a battle that never rolled back are untouched.
-// PSPRECOMP_GE_LIVE_WALK_OLD=1: old (re-simulated lists only).
+// Live lists too, once a rollback restored state (restore epoch > 0): ffa_rb_100 r6/r7 on 846980b5, live lists
+// 0x09844B80 / 0x0989D000 CALLed 0x0BBD3C60 / 0x0BBC6540, data by then, from unmarked lines. Lists of a battle that
+// never rolled back are untouched.
 static bool ge_walk_targets() {
     if (ge_resim_list()) return true;
     static const bool old = std::getenv("PSPRECOMP_GE_LIVE_WALK_OLD") != nullptr || std::getenv("PSPRECOMP_GE_RESIM_WALK_OLD") != nullptr;
@@ -429,13 +412,9 @@ static void ge_resim_refused(uint32_t list_addr, uint32_t pc, uint32_t target, c
         list_addr, pc, kind == 'C' ? "CALL" : "JUMP", target, (g_ge_cur_list_info[3] & 1u) ? "re-simulated" : "live", kind == 'C' ? "CALL skipped" : "list ended");
 }
 
-// PSPRECOMP_GE_STALE_SELFTEST=1 (regression check ge_stale, tools/tagteam_test.py): once, on the first list, a synthetic list in a private zeroed copy of the
-// address space: line 0 sixteen NOPs, line 1 CALL S (a sub-list: a 1x1 TRANSFER SRC -> D, RET), CALL G0 (NOPs, then a JUMP to G: a TRANSFER SRC -> D2,
-// then unknown words: data), END.
-// Line 1 is marked stale through the game module (rollback.cpp gstale_test, the marks an undo makes): the list must run on (S runs, D written) and skip
-// the CALL into G0 (D2 not written). After the line is written again (the mark cleared) G is called as before (D2 written; the garbage guard ends the
-// list). A second list JUMPs onto a stale line holding data (a TRANSFER, then unknown words): it must end there. With PSPRECOMP_ROLLBACK_GESTALE_OLD=1
-// there is no hook: G runs, and so does the stale line's TRANSFER. One [GE_STALE_SELFTEST] line.
+// PSPRECOMP_GE_STALE_SELFTEST=1 (regression check ge_stale, tools/tagteam_test.py): once, on the first list, a
+// synthetic list in a private zeroed copy of the address space: line 0 sixteen NOPs, line 1 CALL S (a sub-list: a 1x1
+// TRANSFER SRC -> D, RET), CALL G0 (NOPs, then a JUMP to G: a TRANSFER SRC -> D2, then unknown words: data), END.
 static void ge_stale_selftest() {
     static bool done = false; if (done) return; done = true;
     const char* e = std::getenv("PSPRECOMP_GE_STALE_SELFTEST"); if (!e || e[0] != '1') return;
@@ -473,13 +452,14 @@ static void ge_stale_selftest() {
     (void)ge_process_display_list(fake, L2, 0);
     if (g_ge_stale_test) g_ge_stale_test(L2 + 0x80u, 0);
     const bool e1 = r32(D3) == 0xC0FFEE22u;
-    // (14 Dec, #236) a re-simulated list (no stale mark) CALLs G (a TRANSFER -> D2, then data): skipped while the list is a state-only re-simulated one
+    // a re-simulated list (no stale mark) CALLs G (a TRANSFER -> D2, then data): skipped while the list is a state-only
+    // re-simulated one
     const uint32_t L3 = 0x0BFE6000u;
     w32(L3, 0x10000000u | ((G >> 8) & 0x0F0000u)); w32(L3 + 4u, 0x0A000000u | (G & 0xFFFFFFu)); w32(L3 + 8u, 0x0C000000u);   // BASE, CALL G, END
     w32(D2, 0);
     { const uint32_t keep = g_ge_cur_list_info[3]; g_ge_cur_list_info[3] = 1u; (void)ge_process_display_list(fake, L3, 0); g_ge_cur_list_info[3] = keep; }
     const bool r1 = r32(D2) == 0xC0FFEE22u;
-    // (#236 part 2) the same CALL from a live list after a rollback (restore epoch 1): skipped too (PSPRECOMP_GE_LIVE_WALK_OLD=1: RUN)
+    // (#236 part 2) the same CALL from a live list after a rollback (restore epoch 1): skipped too
     w32(D2, 0);
     { const uint32_t k3 = g_ge_cur_list_info[3], k2 = g_ge_cur_list_info[2]; g_ge_cur_list_info[3] = 0u; g_ge_cur_list_info[2] = 1u;
       (void)ge_process_display_list(fake, L3, 0); g_ge_cur_list_info[3] = k3; g_ge_cur_list_info[2] = k2; }
@@ -515,10 +495,10 @@ GeListResult ge_process_display_list(
     ge_texture_invalidate_hash_memo();   // the guest may have rewritten texture memory since the last session
     ge_draw_begin_list();
 
-    // A list that ran into data (a battle abandoned mid-frame, a list buffer reused under a queued list: Steam Deck, 2v2 / 1v1 after the peer was lost) executes garbage
-    // as commands and leaves the persistent GE state (texture size exponents 149 x 174, BASE, ...) broken for every later list: the menu then drew untextured / ran
-    // into "Hit command limit" every frame. Such a slice (3+ unknown commands besides the game's own harmless 0xFF) puts the state back as it was
-    // at its start. PSPRECOMP_GE_GARBAGE_OLD=1: keep whatever it left.
+    // A list that ran into data (a battle abandoned mid-frame, a list buffer reused under a queued list: Steam Deck,
+    // 2v2 / 1v1 after the peer was lost) executes garbage as commands and leaves the persistent GE state (texture size
+    // exponents 149 x 174, BASE, ...) broken for every later list: the menu then drew untextured / ran into "Hit
+    // command limit" every frame.
     static const bool garbage_old = std::getenv("PSPRECOMP_GE_GARBAGE_OLD") != nullptr;
     struct GarbageGuard {
         GeState snap; int unk = 0; uint32_t pc0 = 0; const int* cmds; const bool on;   // (pc0: the first unknown command, for g_ge_garbage_probe)
@@ -526,7 +506,7 @@ GeListResult ge_process_display_list(
         ~GarbageGuard() {
             if (!on || unk < 3) return;
             static int n = 0; if (n++ < 20) { extern uint32_t g_ge_cur_list_info[4]; std::fprintf(stderr, "[GE] a list ran into data (%d unknown commands): GE state restored to the start of the slice (uid %u, enqueued at restore epoch %u, now %u%s%s)\n", unk, g_ge_cur_list_info[0], g_ge_cur_list_info[1], g_ge_cur_list_info[2], (g_ge_cur_list_info[3] & 1u) ? ", state-only re-simulated list" : ", live list", (g_ge_cur_list_info[3] & 2u) ? ", a re-simulation is running" : ""); }
-            if (n <= 20) {   // (14 Dec, #236) why the walk let this list's last CALL through: re-walk it as the CALL did (stall of the slice) and with no stall
+            if (n <= 20) {   // why the walk let this list's last CALL through: re-walk it as the CALL did (stall of the slice) and with no stall
                 extern uint8_t* g_dbg_rdram; const uint32_t c = ge_nav_last_call();
                 if (c && g_dbg_rdram) {
                     const bool on = ge_walk_targets(); const bool v1 = ge_walk_is_list(g_dbg_rdram, c, g_ge_slice_stall); const char w1 = g_walk_why; const uint32_t a1 = g_walk_at;
@@ -539,9 +519,10 @@ GeListResult ge_process_display_list(
             g_ge_state = snap; g_ge_state_gen += 2;
         }
     } garbage_guard(!garbage_old, &cmd_count);
-    // Garbage containment (12 Dec, FFA rollback splits): a slice that met unknown commands is running data, not a list. Its TRANSFERs into main RAM and
-    // SIGNAL callbacks (guest code) are dropped, and the list ends at its 3rd unknown command (state restored by the guard above), so garbage never writes
-    // guest memory: the copies' memory stays equal even when one copy's GE ran stale bytes after a rollback. PSPRECOMP_GE_GARBAGE_DROP_OLD=1: run them.
+    // Garbage containment: a slice that met unknown commands is running data, not a list. Its TRANSFERs into main RAM
+    // and SIGNAL callbacks (guest code) are dropped, and the list ends at its 3rd unknown command (state restored by
+    // the guard above), so garbage never writes guest memory: the copies' memory stays equal even when one copy's GE
+    // ran stale bytes after a rollback.
     static const bool garbage_drop = !(std::getenv("PSPRECOMP_GE_GARBAGE_DROP_OLD") && std::getenv("PSPRECOMP_GE_GARBAGE_DROP_OLD")[0] == '1');
 
     // Clear log-once flags for this list (allow re-warn per list)
@@ -674,23 +655,17 @@ GeListResult ge_process_display_list(
             }
             ge_draw_end_list();   // marks front buffer dirty (liveness net)
             g_total_lists++;
-            // Present is decoupled from list completion (issue #59): it is
-            // driven only by the guest's page-flip (sceDisplaySetFrameBuf),
-            // with ge_draw_present_if_stale as a no-flip safety net. The
-            // per-END auto-present was removed — it published intermediate
-            // buffers (e.g. a trailing clear) as if they were frames.
+            // Present is decoupled from list completion: it is driven only by the guest's page-flip
+            // (sceDisplaySetFrameBuf), with ge_draw_present_if_stale as a no-flip safety net.
             return GeListResult{pc + 4, true, prim_count};
 
         case GE_CMD_FINISH: {
             ge_texture_invalidate_hash_memo();
             ge_draw_list_end();  // flush (the finish callback runs guest code); GE_SYNC=2 waits for the GPU here
-            // FINISH signals that the display list is complete.
-            // On real PSP the GE FINISH interrupt fires the registered
-            // finish callback (sceGeSetCallback finish_func,
-            // registered by the game) with a0 = FINISH data & 0xffff (the token the
-            // game embedded in the list -- 0xffff for the frame tick)
-            // and a1 = the registered finish arg. The handler pushes a
-            // stack frame, so it needs a valid guest sp.
+            // FINISH signals that the display list is complete. On real PSP the GE FINISH interrupt fires the
+            // registered finish callback (sceGeSetCallback finish_func, registered by the game) with a0 = FINISH data &
+            // 0xffff (the token the game embedded in the list -- 0xffff for the frame tick) and a1 = the registered
+            // finish arg.
             if (g_finish_fn != 0) {
                 FuncPtr fn = RECOMP_LOOKUP(g_finish_fn);
                 if (fn) {
@@ -791,11 +766,8 @@ GeListResult ge_process_display_list(
                 pc = call_stack[stack_ptr].pc - 4;
                 break;
             }
-            // Fire the registered GE signal callback.
-            // On real PSP the GE interrupt handler calls this when the
-            // SIGNAL command is encountered during list processing.
-            // The game's registered signal callback calls sceKernelSetEventFlag
-            // which wakes the thread that calls sceKernelSignalSema(uid=259).
+            // Fire the registered GE signal callback. On real PSP the GE interrupt handler calls this when the SIGNAL
+            // command is encountered during list processing.
             std::fprintf(stderr,
                 "[GE] SIGNAL cmd at 0x%08X data=0x%06X fn=0x%08X\n",
                 pc, data, g_signal_fn);
@@ -1234,9 +1206,8 @@ GeListResult ge_process_display_list(
         case GE_CMD_FRAMEBUFPTR:
             g_ge_state.framebuf_ptr = data;
             ge_draw_note_framebufptr();
-            // Bind-on-FRAMEBUFPTR (issue #59): a list that switches its
-            // render target mid-stream (clear buffer A then draw buffer B)
-            // must composite into the right per-address FBO. Cheap (a bind).
+            // Bind-on-FRAMEBUFPTR: a list that switches its render target mid-stream (clear buffer A then draw buffer
+            // B) must composite into the right per-address FBO. Cheap (a bind).
             ge_draw_select_target(g_ge_state.framebuf_ptr);
             break;
         case GE_CMD_FRAMEBUFWIDTH:
@@ -1397,9 +1368,8 @@ GeListResult ge_process_display_list(
                     std::fprintf(stderr, "[GE_XFER_NONVRAM] 0x%08X(%u,%u,stride %u) -> 0x%08X(%u,%u,stride %u) %ux%u bpp=%u\n",
                                  sbase, sx, sy, sstride, dbase, dx, dy, dstride, w, h, bpp);
             }
-            // diagnostic (12 Dec, FFA rollback splits: a fighter word zeroed on one copy in the frame its GE ran into data): a block transfer
-            // into main / high RAM from a slice that already met unknown commands is garbage writing guest memory. Logged as [GE_GARBAGE_XFER];
-            // Dropped unless PSPRECOMP_GE_GARBAGE_DROP_OLD=1 (see garbage_drop at the top).
+            // diagnostic: a block transfer into main / high RAM from a slice that already met unknown commands is
+            // garbage writing guest memory.
             if (garbage_guard.unk > 0 && (dbase & 0x3F000000u) != 0x04000000u) {
                 static int gx = 0; if (gx++ < 50) std::fprintf(stderr, "[GE_GARBAGE_XFER] after %d unknown commands, list 0x%08X pc 0x%08X: 0x%08X -> 0x%08X (%u,%u,stride %u) %ux%u bpp=%u%s\n",
                     garbage_guard.unk, list_addr, pc, sbase, dbase, dx, dy, dstride, w, h, bpp, garbage_drop ? " (dropped)" : "");

@@ -158,10 +158,9 @@ def write_archive(arch, top, root, select, win, extra=None):
     if os.path.exists(arch):
         os.remove(arch)
     if win:
-        # A zip entry's date has no time zone: written from the CI runner's UTC clock and read as local time by Windows, the files of a
-        # hand-unpacked release were up to a few hours in the future west of UTC, newer than anything the build makes from them, and ninja
-        # gave up ("manifest 'build.ninja' still dirty after 100 tries"). Every entry gets the build time minus 14 h: in the past in every
-        # time zone, and still later than the previous release's files (an update still relinks).
+        # A zip entry's date has no time zone: written from the CI runner's UTC clock and read as local time by Windows,
+        # the files of a hand-unpacked release were up to a few hours in the future west of UTC, newer than anything the
+        # build makes from them, and ninja gave up ("manifest 'build.ninja' still dirty after 100 tries").
         stamp = time.gmtime(time.time() - 14 * 3600)[:6]
         with zipfile.ZipFile(arch, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             for p, rel in entries:
@@ -177,8 +176,8 @@ def write_archive(arch, top, root, select, win, extra=None):
                 with open(p, "rb") as src, z.open(zi, "w", force_zip64=True) as dst:
                     shutil.copyfileobj(src, dst, 1 << 20)
     else:
-        # Python's lzma is single threaded (about 3.5 min for this archive on a CI runner): write the tar, then compress it with the
-        # xz tool on all cores (-T0). Same format, any xz reads it. Falls back to the library when the tool is not installed.
+        # Python's lzma is single threaded (about 3.5 min for this archive on a CI runner): write the tar, then compress
+        # it with the xz tool on all cores (-T0). Same format, any xz reads it.
         xz = shutil.which("xz")
         tar_path = arch[: -len(".xz")] if xz else arch
         with tarfile.open(tar_path, "w" if xz else "w:xz", **({} if xz else {"preset": 6})) as t:

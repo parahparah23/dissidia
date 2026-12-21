@@ -1,7 +1,6 @@
 // Host test for roster.cpp's Warp-Strike bone pass (roster.txt warpfx=SWORD,FLY,AIM,TIP[,WISP] with warp=): fake guest
-// RAM, a fake FUN_08832EB8 (the motion's straight step), a fake integrator, a fake engine pose of the two bones each tick
-// and FUN_0880EA20 (bone_post_hook -> warp_bone_post). Checks the thrown sword flies from the release point straight at
-// the target, point first, arriving after FLY ticks and staying there; the wisp bone lies along S -> E scaled by
+// RAM, a fake FUN_08832EB8 (the motion's straight step), a fake integrator, a fake engine pose of the two bones each
+// tick and FUN_0880EA20 (bone_post_hook -> warp_bone_post).
 // |E - S| / TRAVEL; frames the engine does not re-pose do not compound; another motion gets the motion's own pose back.
 //   g++ -std=c++17 -I<repo>/runtime/include -I<repo>/work/output/include -I<repo>/games/dissidia/runtime
 //       -o /tmp/test_warp_fx test_warp_fx.cpp; /tmp/test_warp_fx

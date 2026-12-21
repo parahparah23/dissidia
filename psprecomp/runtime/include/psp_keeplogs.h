@@ -1,7 +1,6 @@
 #pragma once
-// Debug > Keep All Logs (settings.ini: keep_logs=1). The launcher / run.sh / the Android log pump already move the finished run's last_run.log to
-// prev_run.log before the new run starts. With the setting on, the runtime copies that prev_run.log into logs/run_YYYYMMDD_HHMMSS.log.gz (gzip, the
-// name is the time the run's log was last written = when it ended) on a background thread at start. Nothing in logs/ is ever deleted.
+// Debug > Keep All Logs (settings.ini: keep_logs=1). The launcher / run.sh / the Android log pump already move the
+// finished run's last_run.log to prev_run.log before the new run starts.
 #include <cstdint>
 
 void psp_keeplogs_archive_async();   // gzip prev_run.log into logs/ on a background thread; returns at once (the caller checks keep_logs)

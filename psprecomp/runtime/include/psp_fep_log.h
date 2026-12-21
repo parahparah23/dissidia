@@ -1,10 +1,8 @@
 // psp_fep_log.h -- ground-truth log of effect draws (PSPRECOMP_FEP_LOG).
 //
-// Logs, per GPU-transformed draw, the world-space size and position the GE actually draws (the decoded
-// model-space vertices through the draw's own WORLD matrix), the camera position (from the VIEW matrix) and
-// the camera's distance to it. FEP effect nodes reach the GE as one draw per node with the node's scale,
-// rotation and position baked into WORLD, so this is what the engine evaluated, not what our tools expect.
-// Off by default: one cached bool per draw when off.
+// Logs, per GPU-transformed draw, the world-space size and position the GE actually draws (the decoded model-space
+// vertices through the draw's own WORLD matrix), the camera position (from the VIEW matrix) and the camera's distance
+// to it.
 //
 //   PSPRECOMP_FEP_LOG=1       textured, unskinned draws whose world half-size is >= 1 m (effect meshes, cards)
 //   PSPRECOMP_FEP_LOG=all     every textured, unskinned 3D draw

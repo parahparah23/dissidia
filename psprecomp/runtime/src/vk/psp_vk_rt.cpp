@@ -98,8 +98,8 @@ bool RtShadow::init(Context& ctx, std::string* err) {
 #undef LOAD
     std::vector<uint32_t> spv;
     if (!compile_cached(Stage::Compute, kShader, &spv, err)) {
-        // The in-game shadows run in the fragment shader (vkgl_core.cpp) and need only the acceleration structures built here; this compute
-        // pass is the stage-1 test path (tests/test_vk_rt.cpp). A build without glslang (Android) and without that shader cached skips it.
+        // The in-game shadows run in the fragment shader (vkgl_core.cpp) and need only the acceleration structures
+        // built here; this compute pass is the stage-1 test path (tests/test_vk_rt.cpp).
         if (err->find("PSPVK_NO_GLSLANG") != std::string::npos || err->find("no precompiled SPIR-V") != std::string::npos) { err->clear(); return true; }
         *err = "shader: " + *err;
         return false;
@@ -323,8 +323,7 @@ void RtAccel::destroy() {
     ctx_ = nullptr;
 }
 
-// Flags of the dynamic / effects structures (rebuilt or refitted every frame). PSPRECOMP_RT_DYN_TRACE=1 (test): built for tracing
-// instead of building (the fighters' triangles are most of what the shadow / reflection rays cross with NT models).
+// Flags of the dynamic / effects structures (rebuilt or refitted every frame).
 static VkBuildAccelerationStructureFlagsKHR rt_dyn_flags() {
     static const bool trace = std::getenv("PSPRECOMP_RT_DYN_TRACE") != nullptr;
     return (trace ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
@@ -434,9 +433,9 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
         vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, dst_stage, 0, 1, &mb, 0, nullptr, 0, nullptr);
     };
     const VkAccessFlags asrw = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
-    // Dynamic and effects parts: refitted in place (MODE_UPDATE, much cheaper) while their triangle count stays the same as at the last
-    // full build (a skinned fighter keeps its triangles), rebuilt when it changes and every kRebuildEvery frames so the tree stays tight.
-    // PSPRECOMP_RT_NO_REFIT=1: always rebuild.
+    // Dynamic and effects parts: refitted in place (MODE_UPDATE, much cheaper) while their triangle count stays the
+    // same as at the last full build (a skinned fighter keeps its triangles), rebuilt when it changes and every
+    // kRebuildEvery frames so the tree stays tight.
     static const bool no_refit = std::getenv("PSPRECOMP_RT_NO_REFIT") != nullptr;
     // PSPRECOMP_RT_REBUILD_EVERY=N (test): a full build every N frames (a refitted tree gets looser as the fighters move)
     static const uint32_t kRebuildEvery = std::getenv("PSPRECOMP_RT_REBUILD_EVERY") ? uint32_t(std::max(1, std::atoi(std::getenv("PSPRECOMP_RT_REBUILD_EVERY")))) : 30u;

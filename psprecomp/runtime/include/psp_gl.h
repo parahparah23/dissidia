@@ -1,5 +1,4 @@
 // OpenGL entry point for the runtime: desktop OpenGL 3.3 core through glad, Android through OpenGL ES 3.x (libGLESv3).
-// The renderer is written against the desktop API; on Android this header maps the few differences (see below).
 #pragma once
 
 #if defined(__ANDROID__)

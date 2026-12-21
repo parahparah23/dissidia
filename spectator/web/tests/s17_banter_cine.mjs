@@ -1,6 +1,5 @@
-// BANTER close-ups (refs #179): lines the game loaded but did not play (BANTER b bit 7), the intro motion (BANTER_ANIM), the 3D cinematic (close-up camera, intro pose, letterbox) and the tag-in
-// picture-in-picture. Fixtures are REAL recordings of the game (a local fast_start fight published to a local server): banter_1v1_real.json (Cloud vs Sephiroth: the recording player's
-// unplayed line + the enemy's played one), banter_2v2_real.json (tag 2v2 with a tag-in line), both anonymised and cut.
+// BANTER close-ups (refs #179): lines the game loaded but did not play (BANTER b bit 7), the intro motion
+// (BANTER_ANIM), the 3D cinematic (close-up camera, intro pose, letterbox) and the tag-in picture-in-picture.
 //   node tests/s17_banter_cine.mjs        (ISO=<disc.iso> also checks the real model plays the game's intro motion; screenshots in SHOTS)
 import fs from 'node:fs';
 import path from 'node:path';

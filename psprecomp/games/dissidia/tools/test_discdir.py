@@ -86,7 +86,6 @@ def main():
     leftovers(w3)
     r = run_install(w3, d + "/g3", "--clean")
     assert r.returncode != 0 and "pick your .iso" in r.stdout and os.path.exists(w3 + "/output/include/recomp.h"), r.stdout
-    # opt-outs: KEEP_BUILD keeps the leftovers, DISC_HOME_OLD copies
     w4 = d + "/w4"
     wr(w4 + "/disc0/" + PKG, b"p")
     leftovers(w4)

@@ -474,8 +474,8 @@ def repoint_objx(data, rowmap, log=print):
 
 
 # ---------------------------------------------------------------------------------------------
-# ability names and help texts (see "Ability names" in the module doc and games/dissidia/docs/roster.md)
-# Added 2026-10-19; nothing above this block changed. build() calls apply_ability_names() only when it is given a name map.
+# ability names and help texts (see "Ability names" in the module doc and games/dissidia/docs/roster.md) Added; nothing
+# above this block changed. build() calls apply_ability_names() only when it is given a name map.
 
 TEXT_LANGS = ("en", "fr", "de", "it", "es", "jp")      # language folders; this package has only 'en'
 LANG_ARCHIVE = "general_archive/main/%s/main_lang.bin"  # MPK, read once at boot; member NAME_MEMBER = ability names

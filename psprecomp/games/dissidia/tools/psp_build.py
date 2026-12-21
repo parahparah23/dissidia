@@ -166,8 +166,8 @@ def android_build(a, work, env, jobs, exe):
     if os.path.isfile(cache) and os.path.realpath(re.search(r"^CMAKE_HOME_DIRECTORY:INTERNAL=(.*)$", open(cache).read(), re.M).group(1)) != os.path.realpath(os.path.join(adir, "sdk")):
         shutil.rmtree(bd + os.sep + "CMakeFiles", ignore_errors=True)
         os.remove(cache)
-    # Zip archives carry no time zone: a release built in UTC and unpacked west of it has files dated in the FUTURE, so ninja
-    # regenerates build.ninja forever ("still dirty after 100 tries"). Pull any future timestamp of the build inputs back to now.
+    # Zip archives carry no time zone: a release built in UTC and unpacked west of it has files dated in the FUTURE, so
+    # ninja regenerates build.ninja forever ("still dirty after 100 tries").
     now = time.time()
     fixed = 0
     for top in {src, os.path.join(repo, "toolchain") if not a.toolchain else os.path.abspath(a.toolchain), game, os.path.join(work, "output"),
@@ -276,10 +276,10 @@ def main():
     if discdir.home() and not discdir.has_game(os.path.dirname(disc)):
         die("the game's files are not in %s (the folder was deleted?): pick your game file (.iso / .cso) again to build it from the disc" % os.path.dirname(disc))
     env = dict(os.environ)
-    # Compile jobs. Before: at most 3 on any machine. Now, unless `--jobs N` is given: one per core, and each compile waits in the
-    # launcher (objcache.py, the memory gate) until the memory that is free right now covers it, so a small machine is not overrun
-    # and a large one is not held back. Where the free memory cannot be read (macOS) or the launcher is off: at most 4.
-    # The phone's own build has the same rule in its build loop (android_build.py).
+    # Compile jobs. Before: at most 3 on any machine. Now, unless `--jobs N` is given: one per core, and each compile
+    # waits in the launcher (objcache.py, the memory gate) until the memory that is free right now covers it, so a small
+    # machine is not overrun and a large one is not held back. Where the free memory cannot be read (macOS) or the
+    # launcher is off: at most 4.
     cpus = os.cpu_count() or 2
     jobs = a.jobs or cpus
     if not a.jobs:

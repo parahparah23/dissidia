@@ -1,7 +1,4 @@
 // Match details panel (ui/details.js): rules + Judgement and each fighter's build on the match page.
-//   A  without a disc: the panel is there (collapsed), opens, shows the Judgement, the changed rules, one card per fighter with level / stats / ids, a popup on hover, no page errors
-//   B  with ISO=/path/to/Dissidia-012.iso (read in the page, nothing kept): the item names, their stats and help text and the icons come from the disc
-//   node tests/s22_details.mjs [ISO=...]
 import { start, page, shot } from './lib.mjs';
 const ISO = process.env.ISO;
 const env = await start();

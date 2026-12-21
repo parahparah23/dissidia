@@ -1,8 +1,6 @@
-// Host test for runtime/package_mods.{h,cpp} against the real PACKAGE_INFO.BIN.
-//   tests/run_package_mods_test.sh [PACKAGE_INFO.BIN]
-// (default: $PSPRECOMP_DISC0/PSP_GAME/USRDIR/DATA/PACKAGE_INFO.BIN, else
-// /home/claude/recomp/psprecomp_work/disc0/...). Skips (exit 0) with a message
-// when the file is absent: the repo ships no game data.
+// Host test for runtime/package_mods.{h,cpp} against the real PACKAGE_INFO.BIN. tests/run_package_mods_test.sh
+// [PACKAGE_INFO.BIN] (default: $PSPRECOMP_DISC0/PSP_GAME/USRDIR/DATA/PACKAGE_INFO.BIN, else
+// /home/claude/recomp/psprecomp_work/disc0/...).
 #include "../runtime/package_mods.h"
 
 #include <algorithm>

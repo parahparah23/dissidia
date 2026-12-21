@@ -285,7 +285,7 @@ def load_mod(name, mods=None):
 # A mod folder is data. The build reads these kinds of file from it and never runs anything from it; a folder with a
 # script or program in it is refused, so a shared mod can't carry code (docs: mods/README.md "Sharing a mod").
 MOD_DATA = {'.json', '.bin', '.gmo', '.skin', '.png', '.jpg', '.jpeg', '.webp', '.gim', '.wav', '.scd', '.at3', '.vag', '.md', '.txt',
-            '.frag', '.vert', '.glsl'}          # .frag / .vert / .glsl: fx_shaders overrides, GPU shaders the runtime compiles
+            '.frag', '.vert', '.glsl'}          # frag / .vert / .glsl: fx_shaders overrides, GPU shaders the runtime compiles
 MOD_CODE = {'.py', '.pyc', '.pyw', '.sh', '.bash', '.zsh', '.command', '.bat', '.cmd', '.ps1', '.exe', '.dll', '.so',
             '.dylib', '.app', '.js', '.mjs', '.jar', '.blend', '.blend1', '.lua', '.rb', '.pl', '.vbs', '.scr', '.msi',
             '.pkg', '.deb', '.rpm', '.apk', '.prx', '.elf'}
@@ -351,7 +351,7 @@ def refresh_avatars(name, disc_path):
         cmd_avatars(argparse.Namespace(name=name, disc=disc_path, redo=True, from_picture=None, portrait=None, crop=None,
                                        hud_flip=None, tile_flip=None, tile_cutout=None, hud_from=None, names=False, logo=None))
         m = load_mod(name)
-        for k, (rel, data) in own.items():             # ... they stay as they were
+        for k, (rel, data) in own.items():             # they stay as they were
             write(os.path.join(root, rel), data)
             m['avatars'][k]['picture'] = rel
     m['avatars'].setdefault('generated_from', {})['_made'] = sig
@@ -551,12 +551,9 @@ def registered(m, mods):
     return bool(rec and rec[1] and any(l.split()[:2] == [str(rec[0]), code] for l in roster_lines(mods)))
 
 
-# The Quick Battle / setup screens hold a fixed number of menu pictures: the shared pack (menu_pk_free_battle_gim_3,
-# 130 retail entries, entity ids 0x707F..) may grow to 161 entries (ids up to 0x711F). Past that the setup screen
-# loses textures of its own (24 Oct: a 7th extra character took the Enter Battle button away; 6 x 5 = 30 of the 31
-# spare entries were fine). Each extra character takes 5: grid tile, slide-in, its copy for the setup panel, name
-# plate, logo plate.
-MENU_PACK_MAX_ENTRIES = 385   # ids 0x707F + n must stay below the seq pack at 0x7200 (the 161 of the 24 Oct measure came from the Customization heap, fixed 4 Dec)
+# The Quick Battle / setup screens hold a fixed number of menu pictures: the shared pack (menu_pk_free_battle_gim_3, 130
+# retail entries, entity ids 0x707F..) may grow to 161 entries (ids up to 0x711F).
+MENU_PACK_MAX_ENTRIES = 385   # ids 0x707F + n must stay below the seq pack at 0x7200
 MENU_ENTRIES_PER_CHARACTER = 5
 
 

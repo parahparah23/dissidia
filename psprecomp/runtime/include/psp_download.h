@@ -1,5 +1,5 @@
-// psp_download.h — fetch a URL straight into a file (https through the runtime's HTTP client, src/hle/psp_http.h: mbedTLS with the
-// embedded CA bundle), for large downloads a game module offers (Dissidia: its HD texture pack). Blocking: call it from a worker thread.
+// psp_download.h — fetch a URL straight into a file (https through the runtime's HTTP client, src/hle/psp_http.h:
+// mbedTLS with the embedded CA bundle), for large downloads a game module offers (Dissidia: its HD texture pack).
 #pragma once
 #include <cstdint>
 #include <functional>

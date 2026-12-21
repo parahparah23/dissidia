@@ -1,5 +1,5 @@
-// Draws the move-effect primitives (fx/movefx.js) in the three.js scene: additive, thin, hollow shapes with capped alpha so the fighters stay readable.
-// Pooled meshes per primitive kind; nothing is created per frame after the first use.
+// Draws the move-effect primitives (fx/movefx.js) in the three.js scene: additive, thin, hollow shapes with capped
+// alpha so the fighters stay readable.
 import * as THREE from 'three';
 
 const tex = {};

@@ -1,6 +1,5 @@
-/* Move Studio: resizable, collapsible panes. Drag a divider to resize; drag it to the edge and the pane folds into a thin
-   strip (click the strip, or drag the divider back out, to bring it back). Focused, a divider also takes the arrow
-   keys; double-click resets it. The layout is remembered per browser. Loaded last. */
+/* Move Studio: resizable, collapsible panes. Drag a divider to resize; drag it to the edge and the pane folds into a
+   thin strip (click the strip, or drag the divider back out, to bring it back). */
 (function paneLayout() {
   const work = document.querySelector('.work'), center = document.querySelector('.center');
   if (!work || !center) return;
@@ -79,8 +78,8 @@
   apply();
 })();
 
-/* the side panes' tabs: words when they fit on one line, icons when the pane is too narrow (2026-11-01: "swap
-   these with icons when the pane is not wide enough"); the words' width is measured once, with the words shown */
+/* the side panes' tabs: words when they fit on one line, icons when the pane is too narrow; the words' width is
+   measured once, with the words shown */
 (function tabIcons() {
   document.querySelectorAll('.pane>h2>.tabs').forEach((tabs) => {
     const h2 = tabs.parentElement, btns = [...tabs.querySelectorAll('button')];

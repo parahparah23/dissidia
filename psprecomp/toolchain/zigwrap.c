@@ -1,12 +1,11 @@
-/* zig-cc / zig-c++ / zig-ar / zig-ranlib: one tiny launcher per tool, so CMake and ffmpeg's configure (which want a single
- * executable per tool, not "zig cc") can use the bundled zig.  Built by build_bundle.py with the bundled zig itself:
- *
+/* zig-cc / zig-c++ / zig-ar / zig-ranlib: one tiny launcher per tool, so CMake and ffmpeg's configure (which want a
+ * single executable per tool, not "zig cc") can use the bundled zig.
+ * 
  *   zig cc -O2 -DZW_TARGET='"x86_64-linux-gnu.2.28"' zigwrap.c -o bin/zig-cc[.exe]   (and copies for the other names)
- *
- * The tool is chosen from this executable's own name (zig-cc -> "zig cc -target <ZW_TARGET> ...", zig-ar -> "zig ar ...");
- * zig itself is expected at ../zig/zig[.exe] next to bin/.  Environment: ZIGWRAP_EXTRA = extra compiler flags (space
- * separated, cc/c++ only).  Everything else is passed through unchanged.
- */
+ * 
+ * The tool is chosen from this executable's own name (zig-cc -> "zig cc -target <ZW_TARGET> ...", zig-ar -> "zig ar
+ * ..."); zig itself is expected at ../zig/zig[.exe] next to bin/. Environment: ZIGWRAP_EXTRA = extra compiler flags
+ * (space separated, cc/c++ only). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -391,8 +391,8 @@ def test_shipped_layout_table():
     assert text == X.layout_table_text(X.load_layouts()), 'runtime/disc_layouts.inc is stale: run xdelta_mod.py layout-table'
     assert '{"ULUS10566", 1754529792ull' in text and '{"ULES01505", 1754529792ull' in text, 'not the retail discs'
     assert '{"ULES01505-UMD", 1754529792ull' in text, 'the EU disc (UMD) is not in the table'
-    # every release keeps its small metadata files (copy sources only), so an install folder that lacks them or holds another
-    # version still rebuilds (#154)
+    # every release keeps its small metadata files (copy sources only), so an install folder that lacks them or holds
+    # another version still rebuilds
     ids = [d['id'] for d in X.load_layouts()]
     assert len(ids) == len(set(ids))
     for d in X.load_layouts():

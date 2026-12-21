@@ -60,8 +60,9 @@ export class Hud {
     this.sbrvNum = h('b', null, '0'); this.sbrv = h('div', { class: 'hud-sbrv', hidden: true, 'aria-label': 'Stage BRV' }, h('small', null, 'STAGE BRV'), this.sbrvNum);   // the stage's BRV pool (centre top, under the timer); shown when the stream carries it
     this.el = h('div', { class: 'hud' });
     const teams = match.teams.length;
-    // clock + stage BRV share one block (BRV directly under the clock, never over a card). Two teams: left / right columns, the block top centre.
-    // 3+ teams (FFA): one top row `[first half of the cards] [clock block] [second half]`, so the cards never run under the clock block. Reserves are chips under the active plate.
+    // clock + stage BRV share one block (BRV directly under the clock, never over a card). Two teams: left / right
+    // columns, the block top centre. 3+ teams (FFA): one top row `[first half of the cards] [clock block] [second
+    // half]`, so the cards never run under the clock block.
     this.mid = h('div', { class: 'hud-mid' }, this.clock, this.sbrv);
     this.cols = [];
     if (teams === 2) {

@@ -1,6 +1,7 @@
-// Spectator-6 shots + checks on a REAL replay: REPLAY=<replay.json> [ISO=<disc>] [MODE=moves|burst|both] [VIEW=3d|2d] [TAG=name] [W= H=]
-// moves: one screenshot per distinct (character, HP move title), a few frames into the attack, plus the count of drawn effect primitives (must be > 0 inside an attack, 0 for an idle fighter).
-// burst: frames across the first EX Burst (before, 4 inside, release, end splash). Everything stays in memory; the disc (read-only) only gives real models.
+// Spectator-6 shots + checks on a REAL replay: REPLAY=<replay.json> [ISO=<disc>] [MODE=moves|burst|both] [VIEW=3d|2d]
+// [TAG=name] [W= H=] moves: one screenshot per distinct (character, HP move title), a few frames into the attack, plus
+// the count of drawn effect primitives (must be > 0 inside an attack, 0 for an idle fighter). burst: frames across the
+// first EX Burst (before, 4 inside, release, end splash).
 import { start, page, shot } from './lib2.mjs';
 const REPLAY = process.env.REPLAY, ISO = process.env.ISO; if (!REPLAY) { console.error('Set REPLAY=...'); process.exit(2); }
 const MODE = process.env.MODE || 'both', VIEW = process.env.VIEW || '3d', TAG = process.env.TAG || 's6', W = +(process.env.W || 1280), H = +(process.env.H || 720), MAX = +(process.env.MAX || 8);

@@ -26,7 +26,7 @@
 #include <unistd.h>
 #endif
 #ifndef _WIN32
-#include <sys/stat.h>   // ::mkdir for PSPRECOMP_ROLLBACK_HOLDREC (Android too)
+#include <sys/stat.h>   // mkdir for PSPRECOMP_ROLLBACK_HOLDREC (Android too)
 #include <unistd.h>
 #endif
 #include <chrono>
@@ -119,7 +119,7 @@ int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max = 4); 
 const char* dissidia_state_name(int i);
 bool dissidia_comm_rs_theirs(uint32_t f, uint32_t* hash, std::vector<uint32_t>* vals);
 uint32_t dissidia_netsync_viewer_mask(uint32_t off);   // netplay.cpp
-bool dissidia_netsync_camctl_on();   // netplay.cpp: the fighters' camera controllers are checked state (1v1, not PSPRECOMP_NETSYNC_CAMCTL_OLD)
+bool dissidia_netsync_camctl_on();   // netplay.cpp: the fighters' camera controllers are checked state
 int dissidia_state_max();
 
 extern std::atomic<uint32_t> g_ge_restore_epoch;   // psp_render_queue.cpp
@@ -383,17 +383,14 @@ void probe3(uint8_t* rdram, recomp_context* ctx) {
 // ======================================================================================================================
 // The rollback engine (PSPRECOMP_ROLLBACK=1, a 1-on-1 fight on the pad link, comm_battle.cpp).
 //
-// One game frame is one pass of the root task list (FUN_0888245C(0x08C13B40, 1, 1)), run by the main thread; probe 3 showed that
-// re-running a pass from a restored copy of guest RAM reproduces the fighters exactly (no other state matters: the game keeps
-// nothing in host memory that the passes read, as long as the high RAM (model pool: skeleton poses) is part of the copy).
-// A re-simulation runs only the tasks that matter (pad update 08872F08, the scene 08865278, the global step 08864DD8; the
-// frame end, the net task and the rest are left out).
+// One game frame is one pass of the root task list (FUN_0888245C(0x08C13B40, 1, 1)), run by the main thread; probe 3
+// showed that re-running a pass from a restored copy of guest RAM reproduces the fighters exactly (no other state
+// matters: the game keeps nothing in host memory that the passes read, as long as the high RAM (model pool: skeleton
+// poses) is part of the copy).
 //
-// Memory is tracked as differences: a shadow copy of the RAM is compared against the live RAM once per gameplay frame (hot 4 KB
-// pages every time, the others in a rotating slice) and the 64-byte lines that changed are logged as an undo record (their old
-// bytes). Rolling back N frames applies the newest N undo records backwards; nothing but changed lines is ever stored. Lines
-// that other threads write (audio streaming, loading) are found in the first frames, while the battle still runs in lock step,
-// by comparing the RAM between two passes (nothing of the game thread runs there), and are never restored.
+// Memory is tracked as differences: a shadow copy of the RAM is compared against the live RAM once per gameplay frame
+// (hot 4 KB pages every time, the others in a rotating slice) and the 64-byte lines that changed are logged as an undo
+// record (their old bytes).
 // ======================================================================================================================
 
 // PSPRECOMP_ROLLBACK_WATCHDOG=1 (diagnostic, where backtraces exist): if the game thread does not enter a root pass for 3 s while a rollback battle runs, log where it is.
@@ -449,8 +446,7 @@ void P_stats(uint64_t* a, uint64_t* b, uint64_t* c) { if (P_tt()) dissidia_ttrb_
 bool P_rs_take(uint32_t* f) { return P_tt() ? dissidia_ttrb_rs_take(f) : dissidia_comm_rs_take(f); }
 bool P_rs_host() { return P_tt() ? dissidia_ttrb_rs_host() : dissidia_comm_rs_host(); }
 bool P_rs_split() { return P_tt() ? dissidia_ttrb_rs_split() : dissidia_comm_rs_split(); }
-// Resync never patches a thread's stack (its bytes are per machine and live: a patched stack gave a game thread return addresses into a constant table and the audio
-// thread exited, the copy left the battle and the other waited for it - tag test 3 Dec, same_lan after a resync). 256 KB below each thread's initial stack pointer.
+// Resync never patches a thread's stack. 256 KB below each thread's initial stack pointer.
 bool rs_stack_line(uint32_t line) {
     static std::vector<uint32_t> tops; static double t = -1e9;
     if (now_ms() - t > 1000.0) { uint32_t b[64]; const int n = psp_thread_stack_tops(b, 64); tops.assign(b, b + n); t = now_ms(); }
@@ -481,13 +477,8 @@ namespace rb {
 // The one detector of 'the battle proper runs' for both providers (state driven, no frame counts: the intro, the pre-fight banters - more of them in tag battles - and the VS zoom are over when the
 // battle object reaches phase 3; the tag provider's own gate (dissidia_tagteam_rb_gate) also requires this).
 uint32_t battle_phase() { const uint32_t bs = r32(0x089D6A10u); return (bs >= 0x08800000u && bs < 0x0A000000u) ? r32(bs + 72) : 0xFFFFu; }
-// The fight runs, as the engine sees it (10 Dec, Pixel froze in a Group Battle fight): framerate.cpp's battle_running() calls the fight over when no fighter
-// was stepped for 60 display ticks. A summon's cut-in (and other sequences that stop the fighters' steps) lasts longer, so the engine stopped tracking in the
-// middle of the fight ("battle over" at frame 1082 on both fighters) and started again from scratch; the display ticks differ per machine, so each copy
-// stopped at another game frame: the copies split (battle_clock one step apart), resyncs patched the restarted state and the Pixel's game thread ran into
-// garbage. A linked online fight in battle phase 3 is the fight as long as the link says so. PSPRECOMP_ROLLBACK_FIGHTON_OLD=1: battle_running() only.
-// Each such stretch is logged where it starts and where the fighters step again (11 Dec: the game sends no check while it holds the fight, e.g. the EX Mode
-// cut-in, ~1.3 s; the suite's no_stall leaves those gaps out by these lines).
+// The fight runs, as the engine sees it: framerate.cpp's battle_running() calls the fight over when no fighter was
+// stepped for 60 display ticks.
 bool rb_fight_on() {
     static const bool old = std::getenv("PSPRECOMP_ROLLBACK_FIGHTON_OLD") != nullptr;
     static uint64_t n = 0, held = 0; static uint32_t stretches = 0;
@@ -497,7 +488,7 @@ bool rb_fight_on() {
     }
     if (old || !P_mode() || battle_phase() != 3) return false;
     ++n;
-    if (held == 0) {   // PSPRECOMP_ROLLBACK_HOLDREC=<dir> (diagnostic, 12 Dec): record 40 presented frames at the start of each of the first 3 holds (<dir>/<pid>_hold<k>/), to see what holds the fight
+    if (held == 0) {   // PSPRECOMP_ROLLBACK_HOLDREC=<dir>: record 40 presented frames at the start of each of the first 3 holds (<dir>/<pid>_hold<k>/), to see what holds the fight
 #ifndef _WIN32
         static const char* rec = std::getenv("PSPRECOMP_ROLLBACK_HOLDREC");
         if (rec && stretches < 3) { const std::string d = std::string(rec) + "/" + std::to_string(::getpid()) + "_hold" + std::to_string(stretches);
@@ -516,36 +507,32 @@ constexpr double ACTIVE_MS = 2.0, FAR_MS = 0.4, LEARN_SCAN_MS = 3.0;   // time b
 constexpr uint32_t OUTSIDE_MIN = 6;        // a line written between passes in this many learning frames and never inside one belongs to another thread
 constexpr uint32_t MAX_REC = 96;           // frames of undo kept (3 s: a resync over a slow path rewinds to a check some seconds old)
 constexpr uint32_t T_RESIM[3] = {0x08872F08u, 0x08865278u, 0x08864DD8u};
-// The root task that runs the UI update (FUN_088D1598 -> FUN_088CED34 -> FUN_088CF550: HUD / banner animations and their state). Not simulation, but it writes in the gameplay
-// pass, so a rollback put the HUD's animation state back 1-2 frames and nothing stepped it forward again (user, Deck: HUD animations misbehave at a rollback). Re-run in every
-// re-simulated frame it advances once per frame, from the corrected state. PSPRECOMP_ROLLBACK_RESIM_UI=0: not re-run (as before).
+// The root task that runs the UI update (FUN_088D1598 -> FUN_088CED34 -> FUN_088CF550: HUD / banner animations and
+// their state).
 constexpr uint32_t T_UI = 0x088D1598u;
 bool resim_ui() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_RESIM_UI") && std::getenv("PSPRECOMP_ROLLBACK_RESIM_UI")[0] == '0'); return on; }
 
 constexpr uint32_t NOISE_FLAG = 0x80000000u;
 std::vector<uint64_t> noise;   // lines that differ between the two copies by design (camera, HUD, pointers): left out of a repair
-// Lines the game thread's passes wrote since the tracking began (learning included: inside_bits). 11 Dec, fault_corrupt_300: the resyncs patched ~85-150 lines
-// per repair in static memory (0x08B8C000-0x08B94000, 0x08BEF000-0x08BF4000: per-copy HUD / 2D records, colours, screen positions) that no task writes during a
-// fight (lock-step census, PSPRECOMP_RB_CENSUS): their pages are hot for a line or two the fight does write, the by-design learning ran before those pages became
-// hot, and patching them with the other copy's values broke this copy (a libc error loop, the audio thread gone). A resync now patches a line only when one of
-// the two copies wrote it in the fight (the host flags its lines in the hash's low bit). PSPRECOMP_ROLLBACK_RS_UNWRITTEN_OLD=1: every differing line, as before.
+// Lines the game thread's passes wrote since the tracking began (learning included: inside_bits). A resync now patches
+// a line only when one of the two copies wrote it in the fight (the host flags its lines in the hash's low bit).
 std::vector<uint64_t> g_fwritten;
 inline void fw_set(uint32_t line) { if (!g_fwritten.empty()) g_fwritten[line >> 6] |= 1ull << (line & 63); }
 bool fight_written(uint32_t line);
 bool noise_bit(uint32_t line) { return !noise.empty() && (noise[line >> 6] >> (line & 63) & 1); }
 void set_noise(uint32_t line) { if (noise.empty()) noise.assign(OFF_SPAN / LINE / 64, 0); noise[line >> 6] |= 1ull << (line & 63); }
-// ... and by word in the simulation's fixed-layout structures (10 Dec; sim_ranges below: actors, status blocks, the referee and its modules, the battle object). There the by-design words share their lines with the checked state (a local-player flag at +0x1078, a view vector at
-// +0x740..0x764, handles at +0x12DC..0x1E5C, beside positions and timers): skipped line-wide, a repair left that state different (forced-desync runs, both engines: the
-// checks never agreed again). Those lines are fetched and patched word by word, the learned by-design words and pointers left as they are. Elsewhere a learned line stays
-// out whole: word patches of other memory (heap records whose indices and counts are this copy's layout) made the game recurse until the stack ran out (10 Dec).
-// PSPRECOMP_ROLLBACK_NOISE_LINES=1: whole lines everywhere, as before.
+// and by word in the simulation's fixed-layout structures. There the by-design words share their lines with the checked
+// state (a local-player flag at +0x1078, a view vector at +0x740..0x764, handles at +0x12DC..0x1E5C, beside positions
+// and timers): skipped line-wide, a repair left that state different (forced-desync runs, both engines: the checks
+// never agreed again).
 std::unordered_map<uint32_t, uint16_t> noise_w;
 bool noise_lines() { static const bool v = std::getenv("PSPRECOMP_ROLLBACK_NOISE_LINES") != nullptr; return v; }
 uint16_t noise_words(uint32_t line) { auto it = noise_w.find(line); return it == noise_w.end() ? 0 : it->second; }
-// The simulation's fixed-layout structures (docs/battle-engine): the battle object, both fighters' actors (0x12D0, FUN_08831320) and status blocks
-// (+0x52C, 0x2C), the referee *(0x089D69F8) (0xBC) with its per-side modules and judges (referee.md: combat 0x130, 0x10, bravery/HP 0x18, assists /
-// EX 0x308, gauge 0x10, assist-gauge machine 0x2C, EX Force 0xDC, time limit 0x14, 0x18, HP-only 0x19C; the judges +0x50 / +0x54 are left out: their size is not known), the tag battle's extras
-// (actor + status). Rebuilt once per frame (the objects live for the fight; a module the rule flags leave out is a null word).
+// The simulation's fixed-layout structures (docs/battle-engine): the battle object, both fighters' actors (0x12D0,
+// FUN_08831320) and status blocks (+0x52C, 0x2C), the referee *(0x089D69F8) (0xBC) with its per-side modules and judges
+// (referee.md: combat 0x130, 0x10, bravery/HP 0x18, assists / EX 0x308, gauge 0x10, assist-gauge machine 0x2C, EX Force
+// 0xDC, time limit 0x14, 0x18, HP-only 0x19C; the judges +0x50 / +0x54 are left out: their size is not known), the tag
+// battle's extras (actor + status).
 struct SimRange { uint32_t lo, hi; };
 std::vector<SimRange> g_sim_ranges; uint32_t g_sim_ranges_frame = 0xFFFFFFFEu;
 uint32_t g_hh_id0[2] = {0, 0};   // the effect pool's / sound heap's next handle id when the battle's tracking started (rs_apply fx_block: older blocks were allocated before the fight)
@@ -560,15 +547,12 @@ const std::vector<SimRange>& sim_ranges() {
     if (!okp(bs)) return g_sim_ranges;
     add(bs, 0x80u);
     uint32_t act[18] = {r32(bs + 56), r32(bs + 60)}; int n = 2;
-    static const bool x4 = std::getenv("PSPRECOMP_NETSYNC_EXTRAS4_OLD") != nullptr;   // 11 Dec: every extra (a 3v3 has up to 8), not the first 4
+    static const bool x4 = std::getenv("PSPRECOMP_NETSYNC_EXTRAS4_OLD") != nullptr;   // every extra (a 3v3 has up to 8), not the first 4
     uint32_t xa[16] = {}, xf[16] = {}; const int nx = ::dissidia_tagteam_extra_actors(xa, xf, x4 ? 4 : 16);
     for (int x = 0; x < nx && n < 18; x++) act[n++] = xa[x];
     for (int k = 0; k < n; k++) if (okp(act[k])) { add(act[k], 0x12D0u); add(r32(act[k] + 0x52Cu), 0x2Cu); }
-    // (11 Dec, fault_corrupt_*: the copies split again on fighter0.pos 1-100 frames after resyncs that repaired every hashed value) each slot fighter's camera
-    // controller *(actor + 0x5AC) (0x310 B, docs/battle-engine/camera-hud.md 1.1): a walk is camera-relative (FUN_08B38A0C), so it is simulation state. Outside
-    // the checked structures its one per-viewer byte (+0x125, the on-screen camera) made the by-design learning leave out its whole line, +0x13C..0x15F (the mode 0
-    // object's yaw) with it, and the second learning, which ran while the controllers still differed (they were not hashed), learned the eye / look-at lines
-    // too: no resync repaired them again. Now word by word like the actors (1v1 only, as the hash: netplay.cpp). PSPRECOMP_NETSYNC_CAMCTL_OLD=1: left out, as before.
+    // each slot fighter's camera controller *(actor + 0x5AC) (0x310 B, docs/battle-engine/camera-hud.md 1.1): a walk is
+    // camera-relative (FUN_08B38A0C), so it is simulation state.
     if (::dissidia_netsync_camctl_on()) for (int k = 0; k < 2; k++) if (okp(act[k])) add(r32(act[k] + 0x5ACu), 0x310u);
     const uint32_t ref = r32(0x089D69F8u);
     if (okp(ref)) {
@@ -576,15 +560,10 @@ const std::vector<SimRange>& sim_ranges() {
         static const uint32_t MOD_LEN[20] = {0x130, 0x130, 0x10, 0x10, 0x18, 0x18, 0x308, 0x308, 0x10, 0x10, 0x2C, 0x2C, 0xDC, 0xDC, 0x14, 0, 0x18, 0x18, 0x19C, 0x19C};
         for (int w = 0; w < 20; w++) if (MOD_LEN[w]) add(r32(ref + 4u * w), MOD_LEN[w]);
     }
-    // (12 Dec, fault_corrupt_learn: after the injected drift every resync "repaired" the hash, left 600-930 lines whole because their pointer words differ, and the
-    // copies split again 60-300 frames later on fighter1.assist_gauge, 30 apart = one 3-EX sphere; once B's game thread hung in the re-simulation of a resync.)
-    // The EX Force spheres (CRYSTAL_MANAGER *(0x08ABBDF8): pool header +0xDC with its lists / buckets / scan cursors, the EX Core manager +0x16C, the fighter
-    // entries +0x1B8; the sphere array *(pool+8) count *(pool+4) x 0x74; the fighter entries *(mgr+0x1C0) x 0x48; the EX Cores *(mgr+0x19C) x 0xE0) link each
-    // other by pointer: left out, a resync patched a sphere's state line but not its list line (mixed spheres). As checked structures they are patched word by
-    // word, their pointers into each other too (shared_ptr: inside a sim range). The billboard buffer +0xB4..+0xD3 (presentation) stays out (orb_bb_word).
-    // PSPRECOMP_ROLLBACK_RS_ORBS_OLD=1: left out, as before.
-    // (The by-design learning skips these ranges, orb_line: a free sphere slot's words are leftovers that differ per copy at the learning resyncs, ~+0x1C..+0x70
-    // of most slots; learned, a sphere spawned there later was never patched again, orb_fix2 12 Dec: ~150 such words kept per resync, the copies parted again.)
+    // The EX Force spheres (CRYSTAL_MANAGER *(0x08ABBDF8): pool header +0xDC with its lists / buckets / scan cursors,
+    // the EX Core manager +0x16C, the fighter entries +0x1B8; the sphere array *(pool+8) count *(pool+4) x 0x74; the
+    // fighter entries *(mgr+0x1C0) x 0x48; the EX Cores *(mgr+0x19C) x 0xE0) link each other by pointer: left out, a
+    // resync patched a sphere's state line but not its list line (mixed spheres).
     static const bool orbs_old = std::getenv("PSPRECOMP_ROLLBACK_RS_ORBS_OLD") != nullptr;
     const uint32_t mgr = r32(0x08ABBDF8u);
     const size_t orb_from = g_sim_ranges.size();
@@ -600,12 +579,9 @@ const std::vector<SimRange>& sim_ranges() {
     }
     return g_sim_ranges;
 }
-// (12 Dec, fault_corrupt_300 hangs / GE garbage after a resync, 4 of 8 runs; none with RS_ORBS_OLD) The manager's billboard vertex buffer (+0xB4: +0 on, +0x0C index
-// (= +0xC0), +0x10/+0x14 vertex count of each buffer, +0x18/+0x1C the two buffers; FUN_08ababdc hands out buffer[index == 0], FUN_08abaa94 stores the count and flips
-// the index) is presentation, per copy. Its words share lines with the checked words around them and rs_apply patches a checked line's differing words whether
-// or not they sit inside a range: the index and counts came from the other copy, the vertices stayed this copy's, and the next draw submitted a count that did not
-// match its buffer (the GE read into data: "a list ran into data" / command limit, once a hang in the model layer walk). Kept as they are.
-// PSPRECOMP_ROLLBACK_RS_ORBBB_OLD=1: patched, as before (logs RSINV).
+// The manager's billboard vertex buffer (+0xB4: +0 on, +0x0C index (= +0xC0), +0x10/+0x14 vertex count of each buffer,
+// +0x18/+0x1C the two buffers; FUN_08ababdc hands out buffer[index == 0], FUN_08abaa94 stores the count and flips the
+// index) is presentation, per copy.
 bool orb_bb_old() { static const bool v = std::getenv("PSPRECOMP_ROLLBACK_RS_ORBBB_OLD") != nullptr; return v; }
 bool orb_bb_word(uint32_t a) {
     if (g_orb_from == ~size_t(0) || g_orb_from >= g_sim_ranges.size()) return false;
@@ -623,17 +599,13 @@ bool struct_line(uint32_t line) {
     for (const SimRange& r : sim_ranges()) if (a + 64u > r.lo && a < r.hi) return true;
     return false;
 }
-// user RAM and the model hooks' blocks outside it (pool, file heap, OBJDATA, texture overflow: dissidia_model_rb_blocks), wherever the layout put them;
-// not the sound heap (the sound thread shares it). (Until 17 Dec: high RAM 0x0C800000-0x0E780000, where the tag team pool was.)
+// user RAM and the model hooks' blocks outside it (pool, file heap, OBJDATA, texture overflow:
+// dissidia_model_rb_blocks), wherever the layout put them; not the sound heap (the sound thread shares it).
 std::vector<uint8_t> g_blk_pg;   // per page: in one of those blocks (filled by init_tracker)
 bool eligible_ram(uint32_t page) { const uint32_t off = page << PAGE_SHIFT; return (off >= 0x00800000u && off < 0x03E00000u) || (page < g_blk_pg.size() && g_blk_pg[page]); }   // user RAM and the model pool (high RAM below the sound heap: the sound thread shares that)
-// 12 Dec: the character texture heap is in VRAM (heap object 0x04110000, 0xF0000 bytes up to the end of VRAM; hooks_models.cpp kVramHeap): its block chain and the
-// texture blocks the game thread fills are game state like any heap. Left out, a rollback did not undo them: every re-simulated texture allocation leaked the first
-// pass's block (forced FFA th2 r0: frame 5648 got 041FBC40, its re-simulation 041FC580), the copies placed the textures differently, the leaked heap filled up and
-// one copy's textures went to the RAM overflow heap while the other's stayed in VRAM; Cecil's form swap then freed and refilled a block a live list still called into
-// (the GE ran into texture data, wrote it over the model pool and the fight split). Only the game thread's lines are undone (the GE's own VRAM writes stay live).
-// Opt-in for now (PSPRECOMP_ROLLBACK_VRAM=1): with it the replays reuse the first pass's blocks, but the GE garbage stayed and one run's VRAM heap returned
-// FFC7C580 (not explained yet). Without it (default) VRAM is left out, as before.
+// the character texture heap is in VRAM (heap object 0x04110000, 0xF0000 bytes up to the end of VRAM; hooks_models.cpp
+// kVramHeap): its block chain and the texture blocks the game thread fills are game state like any heap. Only the game
+// thread's lines are undone (the GE's own VRAM writes stay live).
 constexpr uint32_t VRAM_TEX_LO = 0x04110000u, VRAM_TEX_HI = 0x04200000u;
 bool vram_old() { static const bool v = !(std::getenv("PSPRECOMP_ROLLBACK_VRAM") && std::getenv("PSPRECOMP_ROLLBACK_VRAM")[0] == '1'); return v; }
 bool eligible(uint32_t page) { const uint32_t off = page << PAGE_SHIFT; return eligible_ram(page) || (!vram_old() && off >= VRAM_TEX_LO && off < VRAM_TEX_HI); }
@@ -652,9 +624,9 @@ void append_undo(Undo& dst, const Undo& src, uint8_t cls) {
 struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; std::vector<uint32_t> fchg; std::vector<std::pair<uint32_t, uint32_t>> nsw; uint64_t orb = 0; };   // orb: PSPRECOMP_ORBDIG sphere hash; sig: host-side event signature after the pass; host: host-side scalars at its start
 
 uint8_t* shadow = nullptr;
-// Asset lines (textures, models, anything read from the files, and the memory the GE decodes textures from): the players can have different ones (texture packs,
-// mods), so a resync never asks for, sends or patches them (PSPRECOMP_ROLLBACK_ASSETS_SYNC=1: exchanged as before). A line stops being an asset when a recorded
-// pass writes it (heap memory reused for simulation state).
+// Asset lines (textures, models, anything read from the files, and the memory the GE decodes textures from): the
+// players can have different ones (texture packs, mods), so a resync never asks for, sends or patches them
+// (PSPRECOMP_ROLLBACK_ASSETS_SYNC=1: exchanged as before).
 std::vector<uint64_t> g_asset;
 inline bool asset(uint32_t line) { return !g_asset.empty() && (g_asset[line >> 6] >> (line & 63) & 1); }
 void mark_asset(uint32_t off, uint32_t n) {
@@ -679,10 +651,7 @@ std::vector<uint8_t> in_active;
 bool far_found = false;                    // a page of a block without hot pages changed (just now)
 std::deque<Rec> recs;
 bool tracking = false, learning = false, drawn_since = false;
-// The write journal (default; PSPRECOMP_ROLLBACK_JOURNAL=0: the page scans and the learned foreign lines as before). Every guest store marks its line in the writing
-// thread's map (rb_journal.cpp), so an undo record holds exactly the lines the game thread wrote since the record before, with their old bytes, and nothing another
-// thread, a file read or the sound task wrote (those stay live). No sliced scan (no change found late, in the wrong record), no warm-up to learn the other threads'
-// lines, and the re-simulation runs every root task but the sound task (nothing restored that is not written again). docs/multiplayer.md "the write journal".
+// The write journal (default; PSPRECOMP_ROLLBACK_JOURNAL=0: the page scans and the learned foreign lines as before).
 bool g_jm = false;
 bool journal_wanted() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_JOURNAL") && std::getenv("PSPRECOMP_ROLLBACK_JOURNAL")[0] == '0'); return on; }
 uint64_t last_io = 0;
@@ -690,14 +659,12 @@ bool g_io_in_pass = false;   // the last gameplay pass itself did file IO (not o
 int trace_left = 0;
 std::vector<uint32_t> g_end_vals; uint32_t g_end_frame = 0; double g_end_ms = 0; bool g_wait_end = false; const bool g_between_on = std::getenv("PSPRECOMP_ROLLBACK_WAITDIFF") != nullptr;
 uint32_t barrier = 0, forced_for = 0xFFFFFFFFu;
-// 11 Dec: the newest LOADING barrier (file IO in a gameplay pass, a frame delivered in a pass that is not a gameplay frame, a lock-step frame delivered outside a root pass).
-// The tag provider crosses its host-side event barriers (P_sig: the host state is saved per record and put back), but a load is not undoable: it reads files and makes
-// heap blocks, file objects and effect-pool slots outside the undo log. xdev 2v2 11 Dec: a resync asked at frame 4388 was answered after the RP6 had loaded a tag-in
-// (frame 4423); applying it rewound across that load, the new fighter came back as an empty KO'd slot and the game stopped ("libc: something wrong"). Neither a
-// rollback nor a resync goes back across one now. PSPRECOMP_ROLLBACK_LOADCROSS=1: the old rule (the tag provider crosses every barrier).
+// the newest LOADING barrier (file IO in a gameplay pass, a frame delivered in a pass that is not a gameplay frame, a
+// lock-step frame delivered outside a root pass).
 uint32_t load_barrier = 0;
-// Steadiness: prediction (running ahead on guessed pads) is allowed only while the fight is "steady": no loading pass (root list with mask 2), no loading barrier and no hard HLE call
-// (file IO, kernel objects) within STEADY_N frames; every such event restarts the count (hysteresis), and until it has run out both copies play in lock step. PSPRECOMP_ROLLBACK_STEADY=<frames> (0 = off).
+// Steadiness: prediction (running ahead on guessed pads) is allowed only while the fight is "steady": no loading pass
+// (root list with mask 2), no loading barrier and no hard HLE call (file IO, kernel objects) within STEADY_N frames;
+// every such event restarts the count (hysteresis), and until it has run out both copies play in lock step.
 uint32_t g_steady_from = 0;
 uint32_t steady_n() { static const uint32_t n = std::getenv("PSPRECOMP_ROLLBACK_STEADY") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_STEADY"))) : 45u; return n; }
 uint64_t g_unsteady_by[4] = {};   // events that restarted the steady count: loading pass, barrier, hard call, other
@@ -717,7 +684,7 @@ uint32_t logic_passes = 0, warm_frames = WARM_DEFAULT;
 bool g_resim_on = false;
 std::vector<std::pair<uint32_t, uint32_t>> g_stale_io;   // the file reads before tracking started (made assets once the tracker exists)
 bool g_gap_pass = false;   // inside a drawn-only pass of a tracked fight (framerate.cpp defers the step call made there)
-int g_hold_pass = 0;  // inside a pass of a held fight that delivers a frame (no fighter steps: a cut-in): 1 comm_battle.cpp plays it on the real pad only, 2 the same pass with HOLD_GUESS_OLD (test aid MISPREDICT_HOLD)
+int g_hold_pass = 0;
 // Diagnostic (PSPRECOMP_ROLLBACK_LEAKLOG=1): the foreign (never undone) lines each recorded gameplay pass changed; a rollback with corrected pads lists those of the undone
 // passes ([LEAK]): what the guessed timeline wrote and no undo puts back (the sound / display-list / presentation ranges, which are handled, left out).
 bool leak_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_LEAKLOG") != nullptr; return on; }
@@ -738,11 +705,11 @@ bool force_here();
 uint32_t force_every() { static const uint32_t e = [] { const char* v = std::getenv("PSPRECOMP_ROLLBACK_FORCE"); return v ? static_cast<uint32_t>(std::atoi(v)) : 0u; }(); return force_here() ? e : 0u; }   // test: roll back 4 frames every N frames with unchanged pads
 bool log_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_LOG") != nullptr; return on; }
 // ---- full-state hash ----
-// One 32-bit contribution per 64-byte line of the tracked memory (0 for an all-zero line; guest pointer words count as 0: the copies' heaps differ by design), XORed over all lines
-// and kept up to date line by line wherever the shadow changes (scan_page, apply_undo, repairs): O(changed lines) per frame, no pass over memory. h_all = every tracked line,
-// h_fg = the part of it in lines that are foreign (other threads' / IO memory); h_all ^ h_fg = the state the engine claims to restore. The effect LCG's line (a cosmetic random
-// sequence that differs per machine) is a static exclusion, the same on every copy. The hash follows the SHADOW: it is exact for a frame only when every page was scanned
-// (PSPRECOMP_ROLLBACK_FULLSCAN=1, implied by PSPRECOMP_ROLLBACK_FORCE); with the sliced scan a page that changed but was not looked at yet is not in it (flagged exact=0).
+// One 32-bit contribution per 64-byte line of the tracked memory (0 for an all-zero line; guest pointer words count as
+// 0: the copies' heaps differ by design), XORed over all lines and kept up to date line by line wherever the shadow
+// changes (scan_page, apply_undo, repairs): O(changed lines) per frame, no pass over memory. h_all = every tracked
+// line, h_fg = the part of it in lines that are foreign (other threads' / IO memory); h_all ^ h_fg = the state the
+// engine claims to restore.
 std::vector<uint32_t> lhash, phash;   // per line contribution / per 4 KB page XOR of them (the page digest: PAGEHASH)
 uint32_t h_all = 0, h_fg = 0;
 constexpr uint32_t LINE_NO_OF(uint32_t guest) { return psp_off(guest) / 64u; }
@@ -759,13 +726,9 @@ uint32_t line_contrib(uint32_t line, const uint8_t* p) {
     h ^= (line + 1u) * 0x9E3779B1u; h *= 0x85EBCA6Bu; h ^= h >> 13;
     return h ? h : 1u;
 }
-// Stale GE-list lines (13 Dec, FFA F5; docs/rollback-qa.md). An undo puts the display-list buffers back to the window's start: an older frame's list, whose CALLs
-// can point into a block that a model swap in the window re-laid out (Cecil's form change: the old mesh list's address now holds vertex data). The
-// re-simulation does not rebuild every list line (the draw-only tasks are not re-run), so the GE ran those older bytes after the rollback and ran into data
-// (3 of 10 unforced ffa_rb_100 runs, 20-27 lists each; every forced FFA run). Each GE-list line an undo changed is marked stale; any write the tracker sees
-// clears it (the line then holds bytes of the current timeline). The GE runs stale lines (older-frame commands, display only) but checks the target of a
-// CALL / JUMP in one before following it (psp_ge.cpp g_ge_stale_line, ge_target_is_list): it never runs into a re-laid-out block from such a line. Marks expire GESTALE_PASSES gameplay passes after the rollback (a line rewritten with the same bytes is
-// not seen by the page scan). PSPRECOMP_ROLLBACK_GESTALE_OLD=1: off (the GE runs them, the garbage guard contains what follows).
+// Stale GE-list lines. The re-simulation does not rebuild every list line (the draw-only tasks are not re-run), so the
+// GE ran those older bytes after the rollback and ran into data (3 of 10 unforced ffa_rb_100 runs, 20-27 lists each;
+// every forced FFA run).
 constexpr uint32_t GESTALE_PASSES = 6;
 std::unique_ptr<std::atomic<uint64_t>[]> g_gstale; std::atomic<uint32_t> g_gstale_n{0};
 uint32_t g_gstale_until = 0; uint64_t g_gstale_marked = 0, g_gstale_cleared = 0; std::atomic<uint64_t> g_gstale_ended{0};
@@ -820,25 +783,19 @@ void h_set(uint32_t line, const uint8_t* newbytes) {   // the shadow's line now 
     lhash[line] = c; h_all ^= o ^ c; phash[line >> 6] ^= o ^ c;
     if (is_foreign(line)) h_fg ^= o ^ c;
 }
-// Foreign lines: the lines the other threads / IO write. `foreign` is learned in the warm-up of every battle (and empty again at the next battle: init_tracker); `fdyn` holds the ranges the game
-// thread's file reads and the GE's display lists touched since, and EXPIRES: a line not touched again for FDYN_TTL gameplay passes leaves the set, and the set is capped (FDYN_CAP lines), so
-// the exclusion cannot grow without bound during a fight (the RP6 grew from 3478 to 23089 lines in one fight).
+// Foreign lines: the lines the other threads / IO write.
 std::vector<uint64_t> fdyn;
-// Diagnostic (with PSPRECOMP_ROLLBACK_WATCHDOG): per line, how its last change was found: 'p' a gameplay pass's scan, 'R' a re-simulated pass, 'g' between passes
-// (C_GAP, kept by a rollback), 'w' wait, 'l' loading, 'd' drawn-only; and the lock-step frame then. The hang dump prints it for each node of the stuck chains.
-// Lines in fdyn ONLY because the GE read a display list from them (no file read): they stay out of the hash (a sublist bakes in this machine's draw-buffer parity),
-// with PSPRECOMP_ROLLBACK_GEUNDO=1 they are undone like state: the sim builds them, and the object heap's blocks the GE reads also hold the sim's links (the GE sublist list next +28, the
-// allocation records' chain FUN_089AB62C walks). Not undone, a link the mispredicted frame wrote survived the rollback, the re-simulation allocated that block again
-// and the chain closed on itself: FUN_089AD204 / FUN_089AB62C never returned (forced team2 hangs, 4 Dec). Off by default: the hang rate did not change with it.
+// Diagnostic (with PSPRECOMP_ROLLBACK_WATCHDOG): per line, how its last change was found: 'p' a gameplay pass's scan,
+// 'R' a re-simulated pass, 'g' between passes (C_GAP, kept by a rollback), 'w' wait, 'l' loading, 'd' drawn-only; and
+// the lock-step frame then.
 std::vector<uint64_t> fdyn_ge; uint64_t g_geundo_lines = 0;
-// Every line the GE read a display list from in this battle (no cap, no expiry): a repair never writes one (10 Dec: fdyn's cap was full of IO lines in journal runs, the GE's lists
-// were not in it, a word-level repair wrote the other copy's commands into a list and the GE ran into data).
+// Every line the GE read a display list from in this battle (no cap, no expiry): a repair never writes one.
 std::vector<uint64_t> gelist;
 bool gelist_line(uint32_t line) { return !gelist.empty() && (gelist[line >> 6] >> (line & 63) & 1); }
 // Lines the battle scene's draw-only tasks wrote in this battle (rb_journal.cpp g_dmap; journal mode): presentation, never patched by a resync.
 std::vector<uint64_t> pres;
 bool pres_line(uint32_t line) { return !pres.empty() && (pres[line >> 6] >> (line & 63) & 1); }
-bool geundo_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_GEUNDO") && std::getenv("PSPRECOMP_ROLLBACK_GEUNDO")[0] == '1'; return on; }   // opt-in: 16 forced rounds 4 Dec, same hang rate with it
+bool geundo_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_GEUNDO") && std::getenv("PSPRECOMP_ROLLBACK_GEUNDO")[0] == '1'; return on; }   // opt-in: 16 forced rounds same hang rate with it
 std::vector<uint32_t> fdyn_stamp, fdyn_list;
 uint32_t g_age = 0;                       // gameplay passes since the battle began
 constexpr uint32_t FDYN_TTL = 1800, FDYN_CAP = 1u << 16;
@@ -862,16 +819,9 @@ void expire_dyn() {
     fdyn_list.resize(k);
 }
 
-// The sound system's memory is per-machine (each copy plays and streams its own audio): foreign (never undone or hashed), and rollback() puts it back after a
-// re-simulation (LiveKeep), dropping the sound requests the re-simulated frames queued. PSPRECOMP_ROLLBACK_SOUND_KEEP=0: tracked as before.
-// Which lines: in the windows below (the sound task's window and the BGM ring, its block at 0x09B4C000, the BGM streamer, the refill state), with the write journal
-// the lines a sound-side writer wrote in this fight (the live tasks: sound task FUN_088A1AE4, frame end; other threads; file reads), learned as they are written.
-// The windows are pages, not objects: the heap blocks next to the streamer object (0x098F5400..0x098F5580) and the sound task's blocks hold game objects, written by
-// game tasks only (11 Dec census: 0x098F5940..0x098F5D40 by 089DDE7C / 088413D0 / 0888817C; the menu heap at 0x099BA680 by 088D15BC / 088D15E0). Whole pages
-// foreign, a rollback kept those objects' lines (and LiveKeep wrote them back after the re-simulation) while the rest of their state was undone and re-simulated: the text
-// system's objects there (refcount +2, glyph node list +488, FUN_0887D68C) kept their nodes in the list while the re-simulated frame had freed them into the text
-// system's node pool (0x08BFCC0C ring, undone like all state), the next free put them in the ring twice, the ring overflowed and FUN_0887DA08 spun for ever (Group
-// Battle rollback freeze at the end of a fight, 11 Dec: lgb10 / lgb14 copy B). PSPRECOMP_ROLLBACK_SKEEP_PAGES=1 (or no journal): the whole windows as before.
+// The sound system's memory is per-machine (each copy plays and streams its own audio): foreign (never undone or
+// hashed), and rollback() puts it back after a re-simulation (LiveKeep), dropping the sound requests the re-simulated
+// frames queued.
 constexpr uint32_t S_RANGES[4][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}, {0x098F5000u, 0x098F6000u}, {0x0993E000u, 0x0993F000u}};
 std::vector<uint64_t> g_sndown; uint64_t g_snd_learned = 0;
 bool skeep_on() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP")[0] == '0'); return on; }
@@ -885,10 +835,8 @@ void snd_init(bool exact) {   // at the start of tracking: exact (journal) = lea
     if (!skeep_on()) return;
     static const bool pages = std::getenv("PSPRECOMP_ROLLBACK_SKEEP_PAGES") && std::getenv("PSPRECOMP_ROLLBACK_SKEEP_PAGES")[0] == '1';
     g_snd_learned = 0;
-    // 11 Dec: only the window the text system shares (2: the BGM streamer's page 0x098F5000) is learned line by line; the others are the sound system's own heap
-    // and stay whole. Learned lines in window 0 (0x09990000..) left the lines of a sound object that gameplay code built (its vtable) to the undo while the sound
-    // task's live list kept it: after a rollback across its construction the task called through the base vtable (__cxa_pure_virtual -> _exit, "libc: _exit:
-    // something wrong" for ever; team3 tag rollback with forced rollbacks, 1 run in 2-3). PSPRECOMP_ROLLBACK_SKEEP_LEARN_ALL=1: every window learned (a4b863af).
+    // only the window the text system shares (2: the BGM streamer's page 0x098F5000) is learned line by line; the
+    // others are the sound system's own heap and stay whole.
     static const bool learn_all = std::getenv("PSPRECOMP_ROLLBACK_SKEEP_LEARN_ALL") && std::getenv("PSPRECOMP_ROLLBACK_SKEEP_LEARN_ALL")[0] == '1';
     for (int k = 0; k < 4; k++) {
         if (exact && !pages && (learn_all || k == 2)) continue;
@@ -909,14 +857,15 @@ void init_tracker() {
     fdyn.assign(OFF_SPAN / LINE / 64, 0); fdyn_ge.assign(OFF_SPAN / LINE / 64, 0); gelist.assign(OFF_SPAN / LINE / 64, 0); pres.assign(OFF_SPAN / LINE / 64, 0); fdyn_stamp.assign(OFF_SPAN / LINE, 0); fdyn_list.clear(); g_age = 0;
     fdyn_added[0] = fdyn_added[1] = fdyn_expired = fdyn_capped = fdyn_added_last[0] = fdyn_added_last[1] = fdyn_expired_last = fdyn_capped_last = 0;
     lhash.assign(OFF_SPAN / LINE, 0); phash.assign(OFF_SPAN >> PAGE_SHIFT, 0); h_all = h_fg = 0;
-    // The display object FUN_0899FBE4 swaps every frame (0x09AF67E8: +44 / +48 the draw and the shown frame buffer) is presentation state, never put back: an undo of it (the swaps of the
-    // drawn-only passes since the rollback point are an odd or even number) made the next frame draw into the frame buffer on show: one frame without fighters and HUD after ~40 % of
-    // the rollbacks (measured 2 Dec, branch rollback-vis). PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN=0: undone as before.
+    // The display object FUN_0899FBE4 swaps every frame (0x09AF67E8: +44 / +48 the draw and the shown frame buffer) is
+    // presentation state, never put back: an undo of it (the swaps of the drawn-only passes since the rollback point
+    // are an odd or even number) made the next frame draw into the frame buffer on show: one frame without fighters and
+    // HUD after ~40 % of the rollbacks.
     if (!(std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN")[0] == '0'))
         for (uint32_t a = 0x09AF67C0u; a < 0x09AF6840u; a += LINE) set_foreign(psp_off(a) / LINE);
-    // The GU library's context (0x09AF6800: frame counter, draw / display buffer offsets swapped every frame; also above) and its display-list double buffer (0x09AF6A00: words
-    // 12-13 alternate 0x49844B80 / 0x4989D000 every frame): presentation state. Put back by a rollback, the next frame was built into the list buffer the GE was still drawing, and
-    // part of it landed in the other frame buffer (the post-rollback frames with ~11 % fewer draws in the presented buffer, the RT passes built from them; 2 Dec, Deck / RP6).
+    // The GU library's context (0x09AF6800: frame counter, draw / display buffer offsets swapped every frame; also
+    // above) and its display-list double buffer (0x09AF6A00: words 12-13 alternate 0x49844B80 / 0x4989D000 every
+    // frame): presentation state.
     if (!(std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN")[0] == '0'))
         set_foreign(psp_off(0x09AF6A00u) / LINE);
     g_sndown.assign(OFF_SPAN / LINE / 64, 0);   // (the sound lines: snd_init, once the tracking mode is known)
@@ -1010,9 +959,9 @@ inline bool page_differs(const uint8_t* a, const uint8_t* b) {
     for (uint32_t o = 0; o < 4096; o += 1024) if (blocks_differ(a + o, b + o, 1024)) return true;
     return false;
 }
-// Compare one page with its shadow. FOREIGN: changed lines are marked as written by others. UNDO: changed lines that are not foreign go
-// into `u` with their old bytes. SYNC: the shadow just follows. Returns the lines that changed.
-// A page becomes hot (looked at in every pass from now on). found: a scan found a change in it (the statistics and the far-find unsteadiness only then).
+// Compare one page with its shadow. FOREIGN: changed lines are marked as written by others. UNDO: changed lines that
+// are not foreign go into `u` with their old bytes. SYNC: the shadow just follows. A page becomes hot (looked at in
+// every pass from now on). found: a scan found a change in it (the statistics and the far-find unsteadiness only then).
 void mark_hot(uint32_t p, bool found) {
     is_hot[p] = 1; hot.push_back(p);
     if (blk_hot[p >> 4]++) { if (found) st.new_hot_active++; }
@@ -1022,10 +971,10 @@ void mark_hot(uint32_t p, bool found) {
     }
     in_active[p] = 1;
 }
-// The scan between passes: a change it finds in a page that was not hot yet (scanned a slice at a time) is filed with the pass (C_PASS: undone by a rollback),
-// not as a between-passes change (C_GAP: kept). The writers between the passes (drawn-only passes, callbacks) write pages that are hot already; a first change
-// in a cold page is a pass's write the sliced scan saw late. Kept, it outlived the rollback while what points at it was undone (forced team2 hangs 4 Dec: every
-// page scanned every frame, 0 hangs in 16; GE sublist node linked to itself, allocation-record chains broken). PSPRECOMP_ROLLBACK_COLD_PASS=0: off.
+// The scan between passes: a change it finds in a page that was not hot yet (scanned a slice at a time) is filed with
+// the pass (C_PASS: undone by a rollback), not as a between-passes change (C_GAP: kept). The writers between the passes
+// (drawn-only passes, callbacks) write pages that are hot already; a first change in a cold page is a pass's write the
+// sliced scan saw late.
 Undo* g_cold_sink = nullptr; uint64_t g_cold_lines = 0;
 bool cold_pass_on() { static const bool off = std::getenv("PSPRECOMP_ROLLBACK_COLD_PASS") && std::getenv("PSPRECOMP_ROLLBACK_COLD_PASS")[0] == '0'; return !off; }
 uint32_t scan_page(uint32_t p, Mode m, Undo* u) {
@@ -1058,10 +1007,9 @@ uint32_t scan_page(uint32_t p, Mode m, Undo* u) {
     if (!is_hot[p]) mark_hot(p, true);
     return n;
 }
-// The journal's capture: what the game thread's tasks wrote since the last capture goes into u (old bytes from the shadow). What other threads and file reads
-// (asynchronous) or the live tasks (sound, frame end: never re-run) wrote only updates the shadow: live, never undone, out of the full hash for a while (fdyn).
-// A line the game thread's tasks wrote is undone even when a live task wrote it too (simulation state wins; the live task writes its part again next pass); one an
-// asynchronous writer also wrote in the window stays live (an undo would clobber the other writer: measured 2 lines per fight, in the sound driver's memory).
+// The journal's capture: what the game thread's tasks wrote since the last capture goes into u (old bytes from the
+// shadow). What other threads and file reads (asynchronous) or the live tasks (sound, frame end: never re-run) wrote
+// only updates the shadow: live, never undone, out of the full hash for a while (fdyn).
 uint64_t g_j_lines = 0, g_j_same = 0, g_j_both = 0;
 void journal_scan(Undo* u) {
     static std::vector<uint32_t> game, task, live, draw;
@@ -1108,18 +1056,15 @@ void journal_scan(Undo* u) {
             u->b.insert(u->b.end(), sh, sh + LINE);
             if (!g_lcls.empty()) { g_lcls[l] = g_resim_on ? 'R' : 'p'; g_lfr[l] = P_frame(); g_lsw[l] = ++g_lseq; }
             g_j_lines++; fw_set(l);
-            // (the resync and the by-design learning compare the hot pages: here the pages the game thread has changed; 10 Dec: left empty, every
-            // resync and learning pass of the journal engine found 0 pages to serve and gave up after a 3.5 s freeze)
             if (!is_hot[off >> PAGE_SHIFT]) mark_hot(off >> PAGE_SHIFT, false);
         }
         std::memcpy(sh, a, LINE); h_set(l, a);
     }
 }
 void scan_all(Mode m, Undo* u) { for (uint32_t p : elig) scan_page(p, m, u); }
-// Before a rollback's undo: every page is compared, and what changed since its last scan goes into the newest record (undone with it). The sliced scan
-// looks at a cold page only now and then, so a change the frames being undone made there could still be unseen: not in any record, never undone. A
-// re-simulation then rebuilt on top of it (forced team2 hang 4 Dec, frame 517: the GE sublist list's first node still linked the block frame 518-522
-// had appended, its line never seen changed; the replay allocated that block again and appended it to itself). PSPRECOMP_ROLLBACK_CATCHUP=0: off.
+// Before a rollback's undo: every page is compared, and what changed since its last scan goes into the newest record
+// (undone with it). The sliced scan looks at a cold page only now and then, so a change the frames being undone made
+// there could still be unseen: not in any record, never undone.
 uint64_t g_catchup_lines = 0;
 bool full_mode();
 void catch_up_scan() {
@@ -1130,13 +1075,10 @@ void catch_up_scan() {
     for (const auto& r : late.r) g_catchup_lines += r.second / LINE;
     if (!late.r.empty()) append_undo(recs.back().u, late, C_PASS);
 }
-// Which pages are looked at each frame. A page the game starts writing is only seen when it is looked at, and a change seen late sits in the wrong
-// undo record (a rollback in between restores the page to the wrong moment: the copies drift apart; measured with a slice of all pages: a diverged
-// fight within 170 frames, with every page every frame: none). So: the hot pages (written before) every frame; the other pages of the 64 KB blocks
-// that hold a hot page ("active": 87 % of the pages that became hot later were there, the heap grows, effects fill buffers) in rotating parts sized to
-// this device's memory speed (every frame where it can: a desktop looks at all of them, a Steam Deck at a third); the rest of memory (activations of
-// a block no hot page was in: rare after the first 2 s) in a small slice, and such a find is a loading barrier (no rollback from before it). Looking
-// at every page every frame costs 67 ms on the Deck, 20 ms on the RP6, 6 ms on a desktop.
+// Which pages are looked at each frame. A page the game starts writing is only seen when it is looked at, and a change
+// seen late sits in the wrong undo record (a rollback in between restores the page to the wrong moment: the copies
+// drift apart; measured with a slice of all pages: a diverged fight within 170 frames, with every page every frame:
+// none).
 void scan_slice(uint32_t far_pages, uint32_t active_pages, Mode m, Undo* u) {
     const double c0 = now_ms();
     for (size_t i = 0; i < hot.size(); i++) scan_page(hot[i], m, u);
@@ -1278,9 +1220,7 @@ void calibrate() {
     std::fprintf(stderr, "[ROLLBACK] page compare %.2f us: per frame the hot pages, %u of the other pages of active blocks, %u pages of the rest of memory (%u frames for all of it), %u while learning\n",
                  per_page_ms * 1000, slice_active, slice_far, static_cast<uint32_t>((elig.size() + slice_far - 1) / slice_far), slice_learn);
 }
-// The GE thread reads the display lists (and what they point at) from guest RAM while the game goes on. An undo (or a repair) that puts older bytes back
-// under a list that is queued but not yet run makes it run through zeroed memory ("Hit command limit without END", then every DrawSync times out: a Deck, whose GE
-// is behind by a frame or more, drew at 1 frame/s after its first rollback). So every restore first waits until the GE has run everything the game wrote.
+// The GE thread reads the display lists (and what they point at) from guest RAM while the game goes on.
 void ge_quiesce() {
     g_ge_restore_epoch++;
     static const bool off = std::getenv("PSPRECOMP_ROLLBACK_NOGEWAIT") != nullptr;
@@ -1292,14 +1232,11 @@ void ge_quiesce() {
     if (r < 0) std::fprintf(stderr, "[ROLLBACK] the GE did not catch up in 1 s before a restore\n");
     else if (ms > 15) { static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] waited %.1f ms for the GE before a restore\n", ms); }
 }
-// 11 Dec (FFA rollback runs: "[GE] a list ran into data", then "Hit command limit without END" at pc 0x0924848C / CALLs to 0x0D4BBF00, up to 20 / 50 lines
-// per log in rollback runs, none in the lock-step baselines): a re-simulated pass enqueues its display list like a live one (it runs for its state only), but the
-// re-simulation does not run the frame end, where the game waits for the GE (DrawSync). The render thread works on its copy of the queue with the lock released,
-// so the next re-simulated pass rewrote the double-buffered list memory (the same buffer every second pass) while the GE still read the list of the pass before.
-// After every re-simulated pass the GE is now waited for as the frame end would. PSPRECOMP_ROLLBACK_RESIM_GESYNC_OLD=1: no wait (old).
+// a re-simulated pass enqueues its display list like a live one (it runs for its state only), but the re-simulation
+// does not run the frame end, where the game waits for the GE (DrawSync).
 void ge_resim_sync() {
-    // Test switch (12 Dec, opt-in PSPRECOMP_ROLLBACK_RESIM_GESYNC=1): wait for the GE after each re-simulated pass. It did not change the GE errors (the queue is
-    // already empty after each re-simulated pass: PSPRECOMP_ROLLBACK_GEQ_DUMP=<n> prints it), so it stays off.
+    // Test switch: wait for the GE after each re-simulated pass. It did not change the GE errors (the queue is already
+    // empty after each re-simulated pass: PSPRECOMP_ROLLBACK_GEQ_DUMP=<n> prints it), so it stays off.
     static const bool on = std::getenv("PSPRECOMP_ROLLBACK_RESIM_GESYNC") != nullptr;
     if (!on) return;
     const double t0 = now_ms();
@@ -1310,36 +1247,23 @@ void ge_resim_sync() {
       if (n < qd) { n++; ::render_queue_dump("after a re-simulated pass"); } }
     if (r < 0) { static int n = 0; if (n++ < 10) std::fprintf(stderr, "[ROLLBACK] the GE did not catch up in 1 s after a re-simulated pass\n"); }
 }
-// PSPRECOMP_ROLLBACK_KEEP_GAP (default on; =0 off): ranges written between two gameplay passes by the drawn-only passes / callbacks (class C_GAP; no loading pass in between) are not put back.
-// The re-simulation runs the three sim tasks only, so that presentation state (HUD, effects, model skinning, display lists) would otherwise go back in time and stay there until the next
-// drawn pass rewrote it: on the Deck at 85 fps a drawn-only frame after a rollback came out with about half its draws (fighters, HUD; RT reflections / shadows built from it).
-// Keep-live (opt-in, PSPRECOMP_ROLLBACK_KEEP_LIVE=1): a rollback restores every line the recorded passes wrote, but the re-simulation runs only the sim tasks (and the UI
-// task), so ~150 lines per rollback were put back and never written again: the state of the code that is not re-run (display lists, GU buffers, the sound task's bookkeeping,
-// effects) went back in time (measured 2 Dec on the Deck: REDO totals 54823 of 230176 restored lines NOT REWRITTEN, 99.9 % in gameplay-pass ranges; RT flicker, music lag / stop).
-// After the re-simulation, a restored line that it did not write gets its live (pre-rollback) value back, unless the line is known simulation state: a line that ANY
-// re-simulated pass has ever written (g_simw, sticky: only sim tasks run there) or one a loading / wait pass wrote in the window is always kept as restored.
+// PSPRECOMP_ROLLBACK_KEEP_GAP (default on; =0 off): ranges written between two gameplay passes by the drawn-only passes
+// / callbacks (class C_GAP; no loading pass in between) are not put back.
 bool simw(uint32_t line) { return !g_simw.empty() && (g_simw[line >> 6] >> (line & 63) & 1); }
 void set_simw(uint32_t line) { if (!g_simw.empty()) g_simw[line >> 6] |= 1ull << (line & 63); }
 bool keep_live_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_LIVE")[0] == '1'; return on; }   // OFF by default: the MISPREDICT harness split 2 of 2 runs with it (a line a guessed input made the sim write, not written by the corrected re-simulation and not yet learned as sim state, was kept); FORCE (unchanged pads) stayed exact
 uint64_t g_kept_live = 0, g_kept_cand = 0;
-// Keep-drawn (10 Dec, opt-in: PSPRECOMP_ROLLBACK_KEEP_DRAWN=1): a line that in the rolled-back window only the drawn-only passes wrote (30 Hz logic above
-// 30 fps: the presentation steps between two gameplay frames), that no re-simulated pass wrote and that is not known simulation state (simw / gapundo), gets its
-// pre-rollback value back after the re-simulation. The undo put it k frames back and nothing re-runs the drawn-only passes, so the next drawn-only frame was built
-// from it: fighters / camera one frame back about 11 ms after each rollback (90 fps, forced rollbacks with unchanged pads, PSPRECOMP_INTERP_TRACE). Such a line
-// cannot steer the simulation: a 30 fps copy has no drawn-only passes and stays in step with a 90 fps one. (Not undoing these ranges at all split the copies:
-// a range of a drawn-only pass older than a gameplay pass's record of the same line then left the line at the drawn-only pass's value.)
-// Measured (forced rollbacks every 8 frames, 90 fps, unchanged pads; jerk of the 5 drawn frames after a rollback, tools rb_view.py data): camera 0.20-0.25 -> 0.11-0.17
-// (no rollback: 0.04), but the fighters' 0.48-0.52 -> 1.11-1.17, and 0.08 -> 0.20-0.26 away from rollbacks too: some kept line is the drawn pose's input. Off until that is found.
+// Keep-drawn: a line that in the rolled-back window only the drawn-only passes wrote (30 Hz logic above 30 fps: the
+// presentation steps between two gameplay frames), that no re-simulated pass wrote and that is not known simulation
+// state (simw / gapundo), gets its pre-rollback value back after the re-simulation.
 bool keep_drawn_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_KEEP_DRAWN") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_DRAWN")[0] == '1'; return on; }
 uint64_t g_kept_drawn = 0, g_kept_drawn_cand = 0;
-bool keep_gap() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP")[0] == '0'); return on; }   // default on since 2 Dec (FORCE 30v240: 0 VERIFY mismatches in 509 forced rollbacks); =0 off
-// Lines a drawn-only pass writes that ARE simulation state (framerate.cpp global_step_hook: at 30 Hz logic above 30 fps the step task's real call for the next gameplay frame, which
-// advances the slow-motion object, runs at the end of the drawn-only frame before it, so all its writes were C_GAP and never undone; the re-simulation then advanced the
-// slow motion once more per frame: battle clock / motion time +0.4 against the live pass, FORCE_LIGHT VERIFY on the Deck at 65 fps, 3 Dec). Their C_GAP ranges are undone too.
+bool keep_gap() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP") && std::getenv("PSPRECOMP_ROLLBACK_KEEP_GAP")[0] == '0'); return on; }   // default on since (FORCE 30v240: 0 VERIFY mismatches in 509 forced rollbacks); =0 off
+// Lines a drawn-only pass writes that ARE simulation state. Their C_GAP ranges are undone too.
 bool gapundo(uint32_t line) { return !g_gapundo.empty() && (g_gapundo[line >> 6] >> (line & 63) & 1); }
 void apply_undo(const Undo& u) {
     size_t at = u.b.size();
-    const bool skip_gap = !g_jm && keep_gap() && u.c.size() == u.r.size();   // (journal: a gap range is the game thread's own write, undone like the rest; keeping them split the copies, 10 Dec)
+    const bool skip_gap = !g_jm && keep_gap() && u.c.size() == u.r.size();
     for (size_t i = u.r.size(); i-- > 0;) {   // newest range first (a record can hold the same line twice)
         const auto [off, len] = u.r[i];
         at -= len;
@@ -1517,12 +1441,9 @@ void run_resim_pass(uint8_t* rdram, recomp_context* ctx, bool full = false, uint
 }
 
 // ---- the per-rollback "restored but not rewritten" report (I2) ----
-// A rollback puts the old bytes of every line the records hold back (including what was appended to a record from outside the gameplay pass: gap / wait / load / drawn classes) and the re-simulation
-// then runs only the three sim tasks. This compares, line by line, what the line held before the rollback (pre), right after the undo (old) and after the re-simulation (post):
-//   redone-same = post == pre (the re-simulation wrote it again as it was), NOT REWRITTEN = pre != old and post == old (undone and never redone: the line is now 1-8 frames in the past),
-//   redone-different = post is neither (a different pad, or the re-simulation is not exact: with unchanged pads this is a real defect), resim-only = lines the re-simulation wrote that no undone record held.
-// Diagnostic PSPRECOMP_ROLLBACK_REDO_RANGE=<lo>-<hi> (hex guest addresses): for every rollback with unchanged pads, each word in the range that the
-// re-simulation left different from the first pass ([REDOR] lines, up to 40 per rollback): which fighter words a replay does not reproduce.
+// A rollback puts the old bytes of every line the records hold back (including what was appended to a record from
+// outside the gameplay pass: gap / wait / load / drawn classes) and the re-simulation then runs only the three sim
+// tasks.
 static uint32_t g_rr_lo = 0, g_rr_hi = 0;
 static bool redo_range_has(uint32_t a) {
     static const bool init = [] { const char* e = std::getenv("PSPRECOMP_ROLLBACK_REDO_RANGE"); if (e) std::sscanf(e, "%x-%x", &g_rr_lo, &g_rr_hi); return true; }();
@@ -1555,9 +1476,9 @@ void texswap_log(uint64_t rb, uint32_t f0, uint32_t f1, uint32_t line, uint8_t c
     std::fprintf(stderr, "%s\n", b);
 }
 
-// Diagnostic (12 Dec) PSPRECOMP_ROLLBACK_REDO_STRUCT=1: a re-simulation with unchanged pads must give the checked structures (struct_line: the fighters, their
-// status blocks, gauges and camera controllers, the battle state) back word for word; every word it did not ([REDOS] address, first pass, re-sim, how the line came out)
-// is a split source. Up to 80 words per rollback, 4000 in all.
+// Diagnostic PSPRECOMP_ROLLBACK_REDO_STRUCT=1: a re-simulation with unchanged pads must give the checked structures
+// (struct_line: the fighters, their status blocks, gauges and camera controllers, the battle state) back word for word;
+// every word it did not ([REDOS] address, first pass, re-sim, how the line came out) is a split source.
 bool redo_struct_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_REDO_STRUCT") && std::getenv("PSPRECOMP_ROLLBACK_REDO_STRUCT")[0] == '1'; return on; }
 bool struct_line(uint32_t line);
 void redo_struct_log(uint64_t rb, uint32_t f0, uint32_t f1, uint32_t line, const uint8_t* first, const uint8_t* now, const char* how) {
@@ -1616,8 +1537,9 @@ struct Redo {
                 if (pads_same && redo_range_has(0x08000000u + line[i] * LINE)) redo_range_log(T.rb, f0, f1, 0x08000000u + line[i] * LINE, &pre[i * LINE], post, "NOT REWRITTEN");
                 if (pads_same && redo_struct_on()) redo_struct_log(T.rb, f0, f1, line[i], &pre[i * LINE], post, "not rewritten");
                 if (pads_same && texswap_dump()) texswap_log(T.rb, f0, f1, line[i], cls[i] | (pres_line(line[i]) ? 0x40 : 0) | (gelist_line(line[i]) ? 0x80 : 0), &pre[i * LINE], post, "NOT REWRITTEN");
-                // Test (12 Dec, adviser): PSPRECOMP_ROLLBACK_LISTBUF_KEEP=1: a GE-list line the replay (unchanged pads) did not rewrite gets the first pass's bytes back,
-                // instead of the window's start: the restored bytes are an older frame's list, whose CALLs can point into a block a model swap in the window re-laid out.
+                // Test: PSPRECOMP_ROLLBACK_LISTBUF_KEEP=1: a GE-list line the replay (unchanged pads) did not rewrite
+                // gets the first pass's bytes back, instead of the window's start: the restored bytes are an older
+                // frame's list, whose CALLs can point into a block a model swap in the window re-laid out.
                 { static const bool lbk = std::getenv("PSPRECOMP_ROLLBACK_LISTBUF_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_LISTBUF_KEEP")[0] == '1';
                   if (lbk && pads_same && gelist_line(line[i])) { const uint32_t o = line[i] * LINE; std::memcpy(g_ram + o, &pre[i * LINE], LINE); std::memcpy(shadow + o, &pre[i * LINE], LINE); h_set(line[i], &pre[i * LINE]); T.lbk++; } }
                 for (int c = 0; c < C_NCLS; c++) if (cls[i] >> c & 1) nrc[c]++;
@@ -1667,39 +1589,33 @@ void dump_recs(const char* why) {
     for (size_t i = recs.size() > 24 ? recs.size() - 24 : 0; i < recs.size(); i++) std::fprintf(stderr, " %u%s", recs[i].frame, recs[i].done ? "" : "?");
     std::fprintf(stderr, "\n");
 }
-// What a re-simulation must leave as the live frame had it (both a rollback and a resync re-simulate: one implementation, 10 Dec; the resync's own loop
-// lacked it and flipped the GU buffers on its own, a resync's re-simulation then hung the game thread):
-// The presentation lines (the display object 0x09AF67C0..0x09AF6840 and the GU context / display-list double buffer 0x09AF6800, 0x09AF6A00): the sim task FUN_08865278 is the
-// battle scene task and builds the display lists, so every re-simulated frame flipped the GU draw / display buffers once (the drawn-only frames, not replayed, flip them too):
-// after a rollback the next frame drew into one buffer and showed the other (2 Dec Deck runs: 384 of 3353 draws in the presented buffer). The re-simulation draws nothing,
-// so these lines are kept exactly as the live frame had them. PSPRECOMP_ROLLBACK_PRESENT_KEEP=0: off.
+// What a re-simulation must leave as the live frame had it: The presentation lines (the display object
+// 0x09AF67C0..0x09AF6840 and the GU context / display-list double buffer 0x09AF6800, 0x09AF6A00): the sim task
+// FUN_08865278 is the battle scene task and builds the display lists, so every re-simulated frame flipped the GU draw /
+// display buffers once (the drawn-only frames, not replayed, flip them too): after a rollback the next frame drew into
+// one buffer and showed the other.
 static const bool pkeep = !(std::getenv("PSPRECOMP_ROLLBACK_PRESENT_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_PRESENT_KEEP")[0] == '0');
 constexpr uint32_t P_LINES[] = {0x09AF67C0u, 0x09AF6800u, 0x09AF6A00u};
-// ... and the per-frame parity words (FLIPSCAN, 2 Dec: they toggle on every frame, the drawn-only ones too): the switch back to the draw buffer after each render-to-texture
-// pass is chosen by them. A rollback put them back to frame j's value and the re-simulation, which runs the gameplay frames only, toggled them half as often as the live
-// frames had: after an odd count the live frame returned into the other buffer (Deck RBTGT: 12 of 152 returns wrong, all right after rollbacks; the HUD flicker).
+// and the per-frame parity words: the switch back to the draw buffer after each render-to-texture pass is chosen by
+// them.
 constexpr uint32_t P_WORDS[] = {0x08C11660u, 0x09AE9D1Cu, 0x09AE9D34u};
 static const bool wkeep = pkeep && !(std::getenv("PSPRECOMP_ROLLBACK_PARITY_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_PARITY_KEEP")[0] == '0');
-// (12 Dec, 1v1 30 v 240 EX Mode splits, docs/rollback-qa.md known failure 00) 0x09AE9D1C is the EX Force sphere manager's billboard double-buffer index (manager
-// *(0x08ABBDF8) = 0x09AE9C5C, +0xC0), a true parity word. 0x09AE9D34 is the same manager's +0xD8..+0xDB: only +0xDB ("Update ran this frame", cleared by
-// UpdateFirst on every pass, set by Update) toggles per frame; +0xDA is the stop switch (FUN_08ABB5BC sets it at a KO, FUN_08ABB570 clears it) and +0xD8 / +0xD9
-// are enable flags. Keeping the whole word live ran every replayed frame of a window that held a stop or a resume with the live frame's switch: the replays
-// skipped (or ran) the sphere motion, the intake scan and the EX Cores, so a copy's spheres, intake cursors and the particle RNG left its first pass and the
-// other copy's, and a sphere was taken a frame apart later. Only +0xDB is kept now. PSPRECOMP_ROLLBACK_PARITY_D8_OLD=1: the whole word as before.
+// 0x09AE9D1C is the EX Force sphere manager's billboard double-buffer index (manager *(0x08ABBDF8) = 0x09AE9C5C,
+// +0xC0), a true parity word. 0x09AE9D34 is the same manager's +0xD8..+0xDB: only +0xDB ("Update ran this frame",
+// cleared by UpdateFirst on every pass, set by Update) toggles per frame; +0xDA is the stop switch (FUN_08ABB5BC sets
+// it at a KO, FUN_08ABB570 clears it) and +0xD8 / +0xD9 are enable flags.
 static const uint32_t P_WMASK[3] = {0xFFFFFFFFu, 0xFFFFFFFFu, std::getenv("PSPRECOMP_ROLLBACK_PARITY_D8_OLD") ? 0xFFFFFFFFu : 0xFF000000u};
 inline uint32_t pw_merge(int k, uint32_t cur, uint32_t keep) { return (cur & ~P_WMASK[k]) | (keep & P_WMASK[k]); }
-// ... and the display-list buffers the scene task builds into (both halves of the GU double buffer and the game's own list areas, measured with TASKDIFF): the re-simulated
-// frames' lists are dropped, but they were written over the list the live frame had just built (the GE then drew a partial frame: 436 of 3593 draws). Put back after.
+// and the display-list buffers the scene task builds into (both halves of the GU double buffer and the game's own list
+// areas, measured with TASKDIFF): the re-simulated frames' lists are dropped, but they were written over the list the
+// live frame had just built (the GE then drew a partial frame: 436 of 3593 draws).
 constexpr uint32_t P_RANGES[2][2] = {{0x0997D000u, 0x09983000u}, {0x09AF0000u, 0x09AF4800u}};
-// The sound system is kept live too (PSPRECOMP_ROLLBACK_SOUND_KEEP=0: off): the driver's memory (the sound task's window 0x09990000-0x099A0000 and the BGM ring 0x0999E580-~0x099B6450 (to 0x099C0000), its block at
-// 0x09B4C000, the BGM streamer page 0x098F5000 and the refill state page 0x0993E000: also written by FUN_08883EE8, which a rollback does not re-run either: undone, the streamer stopped asking for refills after 2-3 frame rollbacks, Deck 3 Dec) is written by the sound task and the refill callback, which a rollback never re-runs, and by the
-// scene task (0x0999C200), which it does. Undone and partly redone, the two sides disagreed about the queue and the stream: the music skipped after rollbacks and stopped, then all
-// sound but a looping one went silent (Deck, 2 Dec night: atrac3plus 'Frame data doesn't match' before a refill). A re-simulated frame's own sound requests are dropped.
+// The sound system is kept live too: the driver's memory is written by the sound task and the refill callback, which a
+// rollback never re-runs, and by the scene task (0x0999C200), which it does.
 static const bool skeep = skeep_on();
-// (10 Dec, FFA tag rollback hangs in FUN_0885C6CC: the menu heap 099BA640, i.e. *(0x089D7830)+8, the HUD's sprites / draw handles and the tag team's portrait
-// buffer) the first range was rounded up to 0x099C0000 past the BGM ring (~0x099B6450): it also held the menu heap's object (end / used / hint) and its first blocks,
-// so after a rollback they went back to the live frame's bytes while the heap's other blocks kept the re-simulated state (the sim allocates there: HUD nodes, a
-// call-in's portrait). The range now ends at the heap object when it lies inside. PSPRECOMP_ROLLBACK_SKEEP_HEAP_OLD=1: the whole range as before.
+// the first range was rounded up to 0x099C0000 past the BGM ring (~0x099B6450): it also held the menu heap's object
+// (end / used / hint) and its first blocks, so after a rollback they went back to the live frame's bytes while the
+// heap's other blocks kept the re-simulated state (the sim allocates there: HUD nodes, a call-in's portrait).
 uint32_t s_end(int k) {
     if (k != 0) return S_RANGES[k][1];
     static const bool old = std::getenv("PSPRECOMP_ROLLBACK_SKEEP_HEAP_OLD") != nullptr;
@@ -1709,7 +1625,6 @@ uint32_t s_end(int k) {
     if (m >= 0x08800000u && m < 0x0A000000u) for (uint32_t off : {4u, 8u}) { const uint32_t h = r32(m + off); if (h > S_RANGES[0][0] && h < end) end = h & ~(LINE - 1u); }
     return end;
 }
-// (opt-in since 2 Dec evening, PSPRECOMP_ROLLBACK_LIST_KEEP=1: it did not lower the held frames on the Deck (40 vs 40), and the HUD flicker on rollbacks came back on both devices with it)
 static const bool lkeep = pkeep && std::getenv("PSPRECOMP_ROLLBACK_LIST_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_LIST_KEEP")[0] == '1';
 struct LiveKeep {
     uint8_t pres[3][LINE] = {}; uint32_t pwords[3] = {};
@@ -1759,11 +1674,10 @@ void resim_trace_list(const char* tag, uint32_t frame) {
     std::fprintf(stderr, "[RSTRACE] %s f%u m2=%d phase=%u fightlogic=%d step=%08X timer(+4 %X +c %X +10 %X +14 %X +18 %08X) f0(+1A8 %08X +524 %08X) list n=%u:%s\n", tag, frame, (int)g_rb_from_m2, battle_phase(), (int)dissidia_fight_logic_frame(), r32(0x089D5EACu),
                  tm ? r32(tm + 4) : 0, tm ? r32(tm + 0xC) : 0, tm ? r32(tm + 0x10) : 0, tm ? r32(tm + 0x14) : 0, tm ? r32(tm + 0x18) : 0, a ? r32(a + 0x1A8) : 0, a ? r32(a + 0x524) : 0, n, s.c_str());
 }
-// A rollback taken inside the game's loading loop (a loading pass after a 'not delivered' answer: outages over PSPRECOMP_NETLINK_LONGWAIT_MS, 1.9 s): the network task FUN_0890E794 is a live
-// task (never undone) and its 'not delivered' path sets the battle scene's task filter (scene object +0x28 / +0x2C, the mask / value the scene runs its own list with) to the
-// pause filter 0x10 / 0x10; a delivered frame sets it back to 1 / 1. The object manager is not in that filter, so every re-simulated pass stepped no fighter (fault_stall5 /
-// fault_loss_burst, 11 Dec: 7 re-simulated frames moved nothing, the copy ended 7 steps behind and the resyncs, built from those records, did not converge). Every re-simulated pass
-// of such a rollback runs the scene with the playing filter. PSPRECOMP_ROLLBACK_LOADRESIM_OLD=1: as before.
+// A rollback taken inside the game's loading loop (a loading pass after a 'not delivered' answer: outages over
+// PSPRECOMP_NETLINK_LONGWAIT_MS, 1.9 s): the network task FUN_0890E794 is a live task (never undone) and its 'not
+// delivered' path sets the battle scene's task filter (scene object +0x28 / +0x2C, the mask / value the scene runs its
+// own list with) to the pause filter 0x10 / 0x10; a delivered frame sets it back to 1 / 1.
 bool loadresim_off() { static const bool old = std::getenv("PSPRECOMP_ROLLBACK_LOADRESIM_OLD") != nullptr; return old; }
 void net_go_flag(uint32_t from) {   // the 'frames flow' byte the game's pause task FUN_08889138 checks (network object *(0x089D8364) +5860): the live network task clears it while it answers 'not delivered'
     const uint32_t po = r32(0x089D8364u);
@@ -1783,13 +1697,9 @@ void scene_filter_play(uint32_t from) {
         return;
     }
 }
-// ---- (diagnostic, 12 Dec) PSPRECOMP_ROLLBACK_STARTDIFF=1: what a re-simulated pass starts with that its first pass did not ----
-// Every live gameplay pass copies the tracked RAM (user RAM 0x08800000..0x0BE00000 and the model pool 0x0C800000..0x0E780000) and the host-side bytes (P_host_save)
-// into a ring of SLOTS copies before it runs. A rollback compares memory after the undo, and before every later re-simulated pass, with the copy taken at the start
-// of the same frame's first pass. A line that differs after the undo is state the revert did not put back; one that starts differing later was written differently
-// by the re-simulation (its input is among the lines that differed before). Classes: F learned foreign, D dynamic foreign (other thread / IO / live task), G GE list,
-// P presentation (draw-only tasks), S sound line, K a thread's stack, C checked structure, W in the undo window; then the journal's last writer (WATCHDOG's line class:
-// p pass, R re-simulation, T live task, o other thread / IO, D draw-only, g gap, w wait, l load). Totals (lines ranked by rollbacks) every 100 rollbacks.
+// ---- PSPRECOMP_ROLLBACK_STARTDIFF=1: what a re-simulated pass starts with that its first pass did not ----
+// Every live gameplay pass copies the tracked RAM (user RAM 0x08800000..0x0BE00000 and the model pool
+// 0x0C800000..0x0E780000) and the host-side bytes (P_host_save) into a ring of SLOTS copies before it runs.
 namespace sdiff {
 constexpr int SLOTS = 10;
 constexpr uint32_t R0_LO = 0x00800000u, R0_HI = 0x03E00000u, R1_LO = 0x04800000u, R1_HI = 0x06780000u;
@@ -1871,8 +1781,9 @@ void host_compare(uint32_t frame, const std::vector<uint8_t>& replay, uint32_t f
     size_t first = 0; while (first < s->host.size() && first < replay.size() && s->host[first] == replay[first]) first++;
     if (g_host_rb <= 40) std::fprintf(stderr, "[STARTDIFF] rollback from %u: the host-side bytes at the start of re-simulated frame %u differ from the first pass's (%zu vs %zu bytes, first at byte %zu)\n", f0, frame, s->host.size(), replay.size(), first);
 }
-// PSPRECOMP_ROLLBACK_STARTDIFF=2 with a read-marking build (recomp.h psp_rmark; work_rmap, 12 Dec): the words a re-simulated pass READ (before writing them)
-// whose bytes at the pass start differed from the first pass's start: the inputs that make a replay with the same pads not exact. [RDLEAK]
+// PSPRECOMP_ROLLBACK_STARTDIFF=2 with a read-marking build: the words a re-simulated pass READ (before writing them)
+// whose bytes at the pass start differed from the first pass's start: the inputs that make a replay with the same pads
+// not exact.
 bool reads_on() { static const bool v = on() && std::getenv("PSPRECOMP_ROLLBACK_STARTDIFF")[0] == '2'; return v; }
 std::vector<uint8_t> g_rm; std::vector<uint32_t> g_wdiff; bool g_rm_live = false;
 std::unordered_map<uint32_t, uint32_t> g_rd_tot; std::unordered_map<uint32_t, uint32_t> g_rd_frames;
@@ -1945,17 +1856,13 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         return;
     }
     if (from < barrier) {
-        // The frames in between ran a loading step (file reads, their callbacks, allocations) or, in a tag battle, a host-side event: state outside the RAM (file positions, the loader's thread, kernel
-        // objects) is not in the undo records, so re-simulating across it is not exact (it split the copies at the fight start in 40-60% of the lagged runs and caused the resyncs after a barrier).
-        // Default since the foundation work: no rollback across a barrier (the copy keeps the frames it played with the guessed pad; prediction is held back while the fight is not steady and a loading
-        // call waits for the confirmed pads, so this is rare; the next check / resync repairs the rest). PSPRECOMP_ROLLBACK_CROSS=1 = the old behaviour (re-simulate across it anyway).
-        // (The tag provider keeps its own rule: it crosses its host-side event barriers unless PSPRECOMP_ROLLBACK_CROSS=0, see tag-team.md.)
+        // The frames in between ran a loading step (file reads, their callbacks, allocations) or, in a tag battle, a
+        // host-side event: state outside the RAM (file positions, the loader's thread, kernel objects) is not in the
+        // undo records, so re-simulating across it is not exact (it split the copies at the fight start in 40-60% of
+        // the lagged runs and caused the resyncs after a barrier).
         static const bool cross_env = std::getenv("PSPRECOMP_ROLLBACK_CROSS") != nullptr;
         static const bool cross_ok = cross_env ? std::getenv("PSPRECOMP_ROLLBACK_CROSS")[0] != '0' : P_tt();
         st.crossed++;
-        // (11 Dec: refusing a ROLLBACK across a load split the copies whenever a file load fell inside guessed frames - team3 forced rollbacks, load at 594, guesses
-        // from 590 - and left it to a resync; the tag provider's own event gate already keeps tag-ins and rebuilds in lock step, and only a resync goes back far
-        // enough to cross one. So only resyncs stop at a load now; PSPRECOMP_ROLLBACK_LOAD_NOCROSS_RB=1 refuses rollbacks too.)
         static const bool rb_nocross = std::getenv("PSPRECOMP_ROLLBACK_LOAD_NOCROSS_RB") && std::getenv("PSPRECOMP_ROLLBACK_LOAD_NOCROSS_RB")[0] == '1';
         if (rb_nocross && cross_ok && from < load_barrier && !load_cross_ok() && !cross_env) { static int nl = 0; if (nl++ < 40) std::fprintf(stderr, "[ROLLBACK] late word for frame %u not re-simulated: a loading barrier at frame %u lies between (left to the next check / resync)\n", from, load_barrier); st.refused++; return; }
         if (!cross_ok) { static int nl = 0; if (nl++ < 40) std::fprintf(stderr, "[ROLLBACK] late word for frame %u not re-simulated: a barrier at frame %u lies between (left to the next check / resync)\n", from, barrier); st.refused++; return; }
@@ -1963,7 +1870,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     }
     const double t0 = now_ms();
     std::vector<uint32_t> old_hash, old_fh; for (size_t i = j; i < recs.size(); i++) { old_hash.push_back(recs[i].hash); old_fh.push_back(g_jm ? recs[i].fh_nf : recs[i].fh_all); }   // (journal: the hash of the state it restores, live lines left out)
-    std::vector<uint32_t> old_clk; for (size_t i = j; i < recs.size(); i++) old_clk.push_back(recs[i].vals.empty() ? 0u : recs[i].vals[0]);   // (13 Dec) battle_clock (state value 0) of each pass as first played: the tag-run no-step check
+    std::vector<uint32_t> old_clk; for (size_t i = j; i < recs.size(); i++) old_clk.push_back(recs[i].vals.empty() ? 0u : recs[i].vals[0]);   // battle_clock (state value 0) of each pass as first played: the tag-run no-step check
     pd_forget_from(from);
     const bool verify = force_every() || forced_for != 0xFFFFFFFFu;
     Redo redo; redo.begin(j);   // (what the undo will put back, as it is now)
@@ -1989,9 +1896,10 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
             if (live_at.emplace(ln, static_cast<uint32_t>(live_b.size())).second) { live_b.insert(live_b.end(), g_ram + o, g_ram + o + LINE); live_lines.push_back(ln); } } }
         for (uint32_t ln : loadwait) set_simw(ln);   // (loading / wait passes step the simulation: never kept live)
     }
-    // Every re-simulated frame is a 30 Hz gameplay frame: the timer's dt (*(0x089D69E0)+0x18, read by the global-step task and ~85 battle sites) is 2.0 there. On a copy above
-    // 30 fps (30 Hz logic) the live value is the pacing of the real frames (a drawn-only frame's, or a fraction), so the re-simulated frames moved the clock / fighters by
-    // another step than the played ones (2 Dec, host 30 fps vs Deck 64 fps: battle clock 812 vs 802 at the first differing check). Set for the re-simulation, put back after.
+    // Every re-simulated frame is a 30 Hz gameplay frame: the timer's dt (*(0x089D69E0)+0x18, read by the global-step
+    // task and ~85 battle sites) is 2.0 there. On a copy above 30 fps (30 Hz logic) the live value is the pacing of the
+    // real frames (a drawn-only frame's, or a fraction), so the re-simulated frames moved the clock / fighters by
+    // another step than the played ones.
     const uint32_t timer_obj = r32(0x089D69E0u);
     const bool timer_ok = timer_obj >= 0x08800000u && timer_obj < 0x0A000000u && !(std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT") && std::getenv("PSPRECOMP_ROLLBACK_RESIM_DT")[0] == '0');
     const uint32_t live_dt = timer_ok ? r32(timer_obj + 0x18u) : 0u;
@@ -2009,10 +1917,11 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     gu_note("undone");
     std::unordered_set<uint32_t> rewritten;
     const double t1 = now_ms();
-    // (13 Dec, ffa17 r3: battle_clock split at frame 11167) The tag / FFA provider was left out (!P_tt()), but its net hook takes the same 'not delivered' path
-    // (tagteam_net.cpp: a decided battle waits for the words before the deciding frame, and a strict / outside frame waits too), so the loading loop's pause filter and
-    // 'frames flow' byte were in place while a mask-2 rollback re-simulated: copy B re-simulated 11166..11170 after a guessed match-ending KO and stepped nothing (clock
-    // 46A02153 throughout), 5 steps behind A from then on. Tag battles now get the same fix. PSPRECOMP_ROLLBACK_LOADRESIM_TT_OLD=1: tag / FFA left out, as before.
+    // The tag / FFA provider was left out (!P_tt()), but its net hook takes the same 'not delivered' path
+    // (tagteam_net.cpp: a decided battle waits for the words before the deciding frame, and a strict / outside frame
+    // waits too), so the loading loop's pause filter and 'frames flow' byte were in place while a mask-2 rollback
+    // re-simulated: copy B re-simulated 11166..11170 after a guessed match-ending KO and stepped nothing (clock
+    // 46A02153 throughout), 5 steps behind A from then on.
     static const bool loadresim_tt_old = std::getenv("PSPRECOMP_ROLLBACK_LOADRESIM_TT_OLD") != nullptr;
     const bool load_resim_fix = !loadresim_off() && g_rb_from_m2 && (!P_tt() || !loadresim_tt_old);   // (see net_go_flag, scene_filter_play)
     if (load_resim_fix) net_go_flag(from);
@@ -2029,9 +1938,10 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         static const bool lastfull = std::getenv("PSPRECOMP_ROLLBACK_LASTFULL") != nullptr;
         static const bool resim_full = std::getenv("PSPRECOMP_ROLLBACK_RESIM_FULL") != nullptr;   // test: every re-simulated pass runs ALL tasks of the root list (not only the 3 sim tasks)
         if (timer_ok) w32(timer_obj + 0x18u, 0x40000000u);   // 2.0f
-        // The presentation lines go back to the live frame's before EVERY re-simulated pass, not only after the last one: the scene task bakes the GU draw buffer into the
-        // sublists it builds (the 'back to the draw buffer' after each render-to-texture pass), and the live frame reuses some of them; built with the parity of a re-simulated
-        // frame, after an odd number of them the live frame drew half into the other buffer (2 Dec Deck RBTGT log: returns to 0x044000 and 0x000000 in one frame; HUD flicker).
+        // The presentation lines go back to the live frame's before EVERY re-simulated pass, not only after the last
+        // one: the scene task bakes the GU draw buffer into the sublists it builds (the 'back to the draw buffer' after
+        // each render-to-texture pass), and the live frame reuses some of them; built with the parity of a re-simulated
+        // frame, after an odd number of them the live frame drew half into the other buffer.
         keep.before_pass();
         // (the live pass of `from` began with the deferred step call, framerate.cpp: run it too; the re-simulated passes after it get their step from the pass before, which ends
         // with that task as at 30 fps, so their flag goes)
@@ -2062,14 +1972,14 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (verify && !P_pads_changed(false) && recs[i].hash != old_hash[i - j]) std::fprintf(stderr, "[ROLLBACK] VERIFY: frame %u hash %08X after the re-simulation, %08X before\n", recs[i].frame, recs[i].hash, old_hash[i - j]);
         if (verify && !P_pads_changed(false)) { st.verify_full_n++; if ((g_jm ? recs[i].fh_nf : recs[i].fh_all) != old_fh[i - j]) { st.verify_full_bad++; if (st.verify_full_bad <= 30) std::fprintf(stderr, "[ROLLBACK] VERIFY-FULL: frame %u full hash %08X after the re-simulation, %08X before (exact %d)\n", recs[i].frame, g_jm ? recs[i].fh_nf : recs[i].fh_all, old_fh[i - j], (int)recs[i].fh_exact); } }
     }
-    if (n >= 3 && (!P_tt() || !loadresim_tt_old)) {   // (13 Dec: tag / FFA too) a re-simulation that stepped nothing: the hashed state (it holds the battle clock) is the same after every re-simulated pass (suite check rb_resim_stepped)
+    if (n >= 3 && (!P_tt() || !loadresim_tt_old)) {   // a re-simulation that stepped nothing: the hashed state (it holds the battle clock) is the same after every re-simulated pass (suite check rb_resim_stepped)
         bool same = true; for (size_t i = j + 1; i < recs.size(); i++) same &= recs[i].hash == recs[j].hash;
-        // (11 Dec, net_jit: 33 false reports while the game itself held the fight, e.g. a cut-in: the hash had not changed in the original passes either, and both copies'
-        // checks agreed) only a re-simulation of passes that did step when they were first played counts. PSPRECOMP_ROLLBACK_NOSTEP_ANY=1: any unchanged re-simulation, as before.
+        // only a re-simulation of passes that did step when they were first played counts.
+        // PSPRECOMP_ROLLBACK_NOSTEP_ANY=1: any unchanged re-simulation, as before.
         static const bool any_old = std::getenv("PSPRECOMP_ROLLBACK_NOSTEP_ANY") != nullptr;
         bool stepped_before = false; for (size_t k = 1; k < old_hash.size(); k++) stepped_before |= old_hash[k] != old_hash[0];
-        // (13 Dec, ffa19: 6 false reports in FFA, NETSYNC_RING clean) the hash holds per-machine words (fighterN.lockblk, the camera), so in tag runs it can change in the
-        // original passes while the game held the battle clock (a BREAK freeze): judge tag runs by battle_clock itself. PSPRECOMP_ROLLBACK_NOSTEP_TTHASH_OLD=1: by the hash, as before.
+        // the hash holds per-machine words (fighterN.lockblk, the camera), so in tag runs it can change in the original
+        // passes while the game held the battle clock (a BREAK freeze): judge tag runs by battle_clock itself.
         static const bool tthash_old = std::getenv("PSPRECOMP_ROLLBACK_NOSTEP_TTHASH_OLD") != nullptr;
         if (P_tt() && !tthash_old && !any_old) {
             bool clk_same = true; for (size_t i = j + 1; i < recs.size(); i++) clk_same &= !recs[i].vals.empty() && !recs[j].vals.empty() && recs[i].vals[0] == recs[j].vals[0];
@@ -2137,15 +2047,9 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
 
 
 // ---- resync: only the memory that differs travels; the game never stops for it ----
-// The second fighter asks (REQ f) after a check of frame f differed. Neither copy rewinds while the messages travel: each builds a snapshot of the
-// state after frame f of its hot pages (the live pages with the undo records of the frames after f put back, only in the copy). The first fighter
-// sends a 16-bit hash of every 64-byte line of its snapshot, the second compares with its own, asks for the lines that differ and keeps what comes.
-// When everything is in, the second fighter goes back to the frame (undo records), patches those lines and re-simulates forward with the pads it
-// has (a few ms a frame, once). Everything is advanced from the root pass hook in small steps; the pad exchange (rb_frame) goes on all the time, so a
-// slow or lossy path costs a resync that gives up quietly (after a few seconds), never a stalled or ended battle. Every message is <= ~450 bytes (a
-// larger one is split by the ad-hoc layer, and one lost piece loses the whole message). Payloads (after the pad link's header):
-// 0 REQ id n seq(2) x n (n = 0: all) | 1 HASH id seq total n {page(2) 64 x hash(2)} | 2 NEED id n {page(2) mask(8)} | 3 DATA id page(2) mask(8) lines (<= 6) | 4 DONE id | 5 ABORT id
-// (6 VALS is the check's values, handled by the pad link). id = the frame (+ NOISE_FLAG for a learning pass).
+// The second fighter asks (REQ f) after a check of frame f differed. Neither copy rewinds while the messages travel:
+// each builds a snapshot of the state after frame f of its hot pages (the live pages with the undo records of the
+// frames after f put back, only in the copy).
 bool is_ptr_word(uint32_t w) { return w >= 0x08800000u && w < PSP_XHI_END; }
 // A guest pointer in a line is a heap layout, which differs between the copies by design (each allocates for its own view): the words that hold one are left out of the hash and never copied
 // (the rest of the line, the floats and counters beside it, are state: the first versions skipped such lines whole and a repair left them different).
@@ -2160,13 +2064,12 @@ uint16_t line_hash(const uint8_t* p) {
     return r ? r : 1u;
 }
 bool fight_written(uint32_t line) { return (!g_fwritten.empty() && (g_fwritten[line >> 6] >> (line & 63) & 1)) || (!inside_bits.empty() && (inside_bits[line >> 6] >> (line & 63) & 1)); }
-// A resync leaves out the foreign / asset / stack / GE-list / presentation lines, but not a checked structure's line (struct_line: the fighters' blocks, their assist
-// gauges, the battle state the check compares). 11 Dec, fault_corrupt_300: fighter1.assist_gauge (actor+0x52C object, +0x18) stayed 2060 vs 2030 after every resync and
-// every later check differed; its line is in the dynamic foreign set (the gauge's tick also runs outside the gameplay pass), so the host served hash 0 and nothing
-// compared it. PSPRECOMP_ROLLBACK_RS_STRUCT_FOREIGN_OLD=1: foreign struct lines left out as before.
+// A resync leaves out the foreign / asset / stack / GE-list / presentation lines, but not a checked structure's line
+// (struct_line: the fighters' blocks, their assist gauges, the battle state the check compares).
 uint64_t g_rs_struct_out = 0;
-// (diagnostic, 11 Dec) PSPRECOMP_ROLLBACK_RS_DIAG=<mask>, both players: a resync also patches 1 learned by-design lines, 2 foreign lines, 4 presentation lines,
-// 8 lines neither copy wrote (bisects which left-out memory a split after a repaired resync comes from; not for play)
+// PSPRECOMP_ROLLBACK_RS_DIAG=<mask>, both players: a resync also patches 1 learned by-design lines, 2 foreign lines, 4
+// presentation lines, 8 lines neither copy wrote (bisects which left-out memory a split after a repaired resync comes
+// from; not for play)
 unsigned rs_diag() { static const unsigned m = std::getenv("PSPRECOMP_ROLLBACK_RS_DIAG") ? static_cast<unsigned>(std::strtoul(std::getenv("PSPRECOMP_ROLLBACK_RS_DIAG"), nullptr, 0)) : 0u; return m; }
 bool rs_line_out(uint32_t ln) {
     static const bool old = std::getenv("PSPRECOMP_ROLLBACK_RS_STRUCT_FOREIGN_OLD") != nullptr;
@@ -2178,14 +2081,11 @@ bool rs_line_out(uint32_t ln) {
 }
 bool rs_unwritten_old() { static const bool o = std::getenv("PSPRECOMP_ROLLBACK_RS_UNWRITTEN_OLD") != nullptr || (rs_diag() & 8); return o; }
 // (the hash a resync compares: 15 bits of line_hash, the low bit says the host's passes wrote the line in the fight)
-// (never 0: 0 = the line is not served)
-// Pointer words of the checked structures (11 Dec, fault_corrupt_* after a resync whose patched state matched the host's check exactly: the copies split again 1-6 frames
-// later, first fighter1.assist_gauge). The check and the resync left every pointer word out, so the structures' own pointer state was never compared nor repaired:
-// actor +0x17C / +0x1C4 (into the motion file data at 0x0F3xxxxx, beside motion_time +0x1A8), +0x2FC / +0x304 / +0x308 / +0x12B0 (the other fighter's actor), +0x3A4,
-// +0x738 / +0x834 differed after every 'repaired' resync (RS_DUMP host vs guest) and agree whenever the copies agree. Such a word is compared and patched when both copies'
-// values have one layout on both machines: null, memory outside the tracked heap (file data), the module image, or a checked structure. Pointers into the heap (effect /
-// scene objects with this copy's GE lists and semaphores: copying those hung the copy) and the actors' by-design words (netplay.cpp viewer_mask: +0x2F8, +0x700..+0x767,
-// +0xCF4..+0xCFF, ...) stay as they are. PSPRECOMP_ROLLBACK_RS_SPTR_OLD=1: every pointer word left out, as before.
+// (never 0: 0 = the line is not served) Pointer words of the checked structures.
+// +0x738 / +0x834 differed after every 'repaired' resync (RS_DUMP host vs guest) and agree whenever the copies agree.
+//   Pointers into the heap (effect / scene objects with this copy's GE lists and semaphores: copying those hung the
+//   copy) and the actors' by-design words (netplay.cpp viewer_mask: +0x2F8, +0x700..+0x767, +0xCF4..+0xCFF, ...) stay
+//   as they are.
 bool sptr_old() { static const bool v = std::getenv("PSPRECOMP_ROLLBACK_RS_SPTR_OLD") != nullptr; return v; }
 constexpr uint32_t IMAGE_LO = 0x08804000u, IMAGE_HI = 0x08B63170u;   // EBOOT + the overlay window ([OVL] overlay resolver window 0x089DD4C0..0x08B63170)
 bool shared_ptr(uint32_t v) {
@@ -2214,9 +2114,10 @@ uint16_t line_hash_struct(const uint8_t* p, uint32_t line) {
 }
 uint16_t hash15(const uint8_t* p, uint32_t line, bool sl) { const uint16_t h = static_cast<uint16_t>((sl ? line_hash_struct(p, line) : line_hash(p)) & 0xFFFEu); return h ? h : 2u; }
 uint16_t served_hash(const uint8_t* p, uint32_t line) { return static_cast<uint16_t>(hash15(p, line, struct_line(line)) | (fight_written(line) ? 1u : 0u)); }
-// (diagnostic, 11 Dec) PSPRECOMP_ROLLBACK_RS_DUMP=<dir>: the host writes the snapshot it serves (<dir>/rsdump_host_<frame>.bin), the guest its patched memory of
-// that frame before the re-simulation (<dir>/rsdump_guest_<frame>.bin): per page u32 page, 4096 bytes, 64 category bytes (1 noise line, 2 foreign, 4 asset,
-// 8 presentation, 16 stack / GE list, 32 checked structure, 64 written in the fight, 128 learned by-design words). tools/rs_dump_diff.py compares them.
+// PSPRECOMP_ROLLBACK_RS_DUMP=<dir>: the host writes the snapshot it serves (<dir>/rsdump_host_<frame>.bin), the guest
+// its patched memory of that frame before the re-simulation (<dir>/rsdump_guest_<frame>.bin): per page u32 page, 4096
+// bytes, 64 category bytes (1 noise line, 2 foreign, 4 asset, 8 presentation, 16 stack / GE list, 32 checked structure,
+// 64 written in the fight, 128 learned by-design words). tools/rs_dump_diff.py compares them.
 void rs_dump(const char* who, uint32_t f, const std::vector<uint32_t>& pages, const uint8_t* (*mem)(uint32_t pg, const void* ctx), const void* ctx) {
     static const char* dir = std::getenv("PSPRECOMP_ROLLBACK_RS_DUMP");
     static int n = 0;
@@ -2328,7 +2229,7 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
     const uint32_t id = g32(&m[1]);
     Mac who; std::memcpy(who.data(), from, 6);
     if (m[0] == 0 && m.size() >= 6) {   // REQ
-        if (g_host.on && g_host.id != id && g_host.peers.count(who) && !leave_old()) {   // (11 Dec) a player already in the session asks for another frame: it left the old one
+        if (g_host.on && g_host.id != id && g_host.peers.count(who) && !leave_old()) {   // a player already in the session asks for another frame: it left the old one
             g_host.peers.erase(who);
             if (g_host.peers.empty()) host_end("replaced by a newer request");
         }
@@ -2350,8 +2251,8 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
                 return;
             }
             g_host.on = true; g_host.id = id; g_host.t_start = now_ms();
-            {   // (test aid, 12 Dec, tagteam_test mp_rb_orb_billboard) PSPRECOMP_ROLLBACK_TEST_BBSERVE=1: the served state (this snapshot, not the game's memory) has the
-                // EX sphere billboard buffer index changed (bit 1), so the player always gets a differing billboard word (orb_bb_word: kept; ORBBB_OLD: patched, RSINV)
+            {   // PSPRECOMP_ROLLBACK_TEST_BBSERVE=1: the served state (this snapshot, not the game's memory) has the EX
+                // sphere billboard buffer index changed (bit 1), so the player always gets a differing billboard word
                 static const bool bbs = std::getenv("PSPRECOMP_ROLLBACK_TEST_BBSERVE") != nullptr;
                 const uint32_t mgr = r32(0x08ABBDF8u), a = mgr + 0xC0u, ln = (a - 0x08000000u) / LINE, pg = ln / 64;
                 if (bbs && !(id & NOISE_FLAG) && mgr >= 0x08800000u && mgr < 0x0A000000u && pg < g_host.snap.slot.size() && g_host.snap.slot[pg] >= 0) {
@@ -2359,10 +2260,10 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
                     std::fprintf(stderr, "[ROLLBACK] test: serving frame %u with the EX sphere billboard index at %08X changed\n", id & ~NOISE_FLAG, a);
                 }
             }
-            {   // (test aid, 12 Dec, tagteam_test mp_rb_fx_block) PSPRECOMP_ROLLBACK_TEST_FXSERVE=1: in the served state (this snapshot, not the game's memory) the
-                // first snapshot line of a used effect pool block allocated before the fight (an arena) with a non-pointer word gets that word changed (^ 1): the
-                // other copy's object at that address, as when the copies sub-allocated their effects in another order (rs_apply fx_block: the line stays the
-                // player's; RS_FXBLOCK_OLD: patched, RSINV)
+            {   // PSPRECOMP_ROLLBACK_TEST_FXSERVE=1: in the served state (this snapshot, not the game's memory) the
+                // first snapshot line of a used effect pool block allocated before the fight (an arena) with a
+                // non-pointer word gets that word changed (^ 1): the other copy's object at that address, as when the
+                // copies sub-allocated their effects in another order
                 static const bool fxs = std::getenv("PSPRECOMP_ROLLBACK_TEST_FXSERVE") != nullptr;
                 Snap& sn = g_host.snap;
                 auto in_snap = [&](uint32_t a) { const uint32_t ln = (a - 0x08000000u) / LINE; return (ln >> 6) < sn.slot.size() && sn.slot[ln >> 6] >= 0; };
@@ -2421,7 +2322,7 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
                 pe.out.push_back(std::move(o));
                 st.rs_lines += __builtin_popcountll(mask);
             }
-        } else if (m[0] == 6) {   // LEAVE (11 Dec): this player dropped the resync (its own checks ruled it out): the session goes on for the others, or ends
+        } else if (m[0] == 6) {   // LEAVE: this player dropped the resync (its own checks ruled it out): the session goes on for the others, or ends
             g_host.peers.erase(who);
             if (g_host.peers.empty()) host_end("the player(s) dropped it");
             else { bool all = true; for (auto& [k, v] : g_host.peers) all = all && v.done; if (all) host_end("done"); }
@@ -2488,9 +2389,7 @@ void guest_end(bool ok, const char* why) {
         }
     }
     if (ok) { auto o = rs_msg(4, g_guest.id); for (int i = 0; i < 2; i++) P_rs_send(nullptr, o.data(), o.size()); }
-    // (11 Dec, xdev team2: two members dropped the frame-1379 resync over a load; the host never heard of it and served that frame for its 14 s idle time, answering
-    // every newer request from them "no record that far back", so the copies never got back together.) A failed or dropped session tells the host it left.
-    // (Not after the host's own NAK / ABORT: it has no session for this player.) PSPRECOMP_ROLLBACK_RS_LEAVE_OLD=1: as before.
+    // A failed or dropped session tells the host it left.
     else if (!leave_old() && !g_guest.nak) { auto o = rs_msg(6, g_guest.id); for (int i = 0; i < 2; i++) P_rs_send(nullptr, o.data(), o.size()); }
     g_guest = GuestSess{};
     P_rs_finish(ok && !learn ? f : 0xFFFFFFFFu, ok);
@@ -2503,8 +2402,8 @@ const char* rs_over_load(uint32_t f) {
     return nullptr;
 }
 void guest_start(uint32_t id) {
-    // (11 Dec, xdev team2: both members fetched 128 / 453 line groups of frame 1379 for 0.7 / 1.1 s, then dropped it at the rewind: a load ran at frame 1380.)
-    // Known before anything is asked: dropped at once. PSPRECOMP_ROLLBACK_RS_LATEDROP=1: found at the rewind, as before.
+    // Known before anything is asked: dropped at once. PSPRECOMP_ROLLBACK_RS_LATEDROP=1: found at the rewind, as
+    // before.
     static const bool late_drop = std::getenv("PSPRECOMP_ROLLBACK_RS_LATEDROP") != nullptr;
     if (!late_drop && !(id & NOISE_FLAG)) if (const char* why = rs_over_load(id & ~NOISE_FLAG)) { std::fprintf(stderr, "[ROLLBACK] resync from the state after frame %u: %s (before asking)\n", id & ~NOISE_FLAG, why); P_rs_finish(0xFFFFFFFFu, true); return; }
     g_guest = GuestSess{};
@@ -2514,8 +2413,7 @@ void guest_start(uint32_t id) {
     std::sort(pages.begin(), pages.end());
     if (learning || !build_snap(g_guest.f, pages, g_guest.snap)) { std::fprintf(stderr, "[ROLLBACK] resync from frame %u: no undo record that far back (oldest %u)%s\n", g_guest.f, recs.empty() ? 0 : recs.front().frame, learning ? " (still learning)" : ""); g_guest.on = false; P_rs_finish(0xFFFFFFFFu, false); }
 }
-// A page of the other copy's hashes arrived: which of its lines differ from this copy's state after the frame? (learning pass: those are the by-design ones)
-// (diagnostic, PSPRECOMP_ROLLBACK_LEARN_WORDS=1) a learning pass also fetches the differing lines and logs which words differ (the fighters' blocks by offset)
+// A page of the other copy's hashes arrived: which of its lines differ from this copy's state after the frame?
 bool learn_words() { static const bool v = std::getenv("PSPRECOMP_ROLLBACK_LEARN_WORDS") != nullptr; return v; }
 void learn_words_report() {
     GuestSess& g = g_guest;
@@ -2652,9 +2550,10 @@ void guest_pump() {
     }
 }
 // ---- page digest (PAGEHASH): which pages differ between the two copies, for a confirmed frame ----
-// The full-state hashes of the two copies never agree (camera, HUD, audio and effect state is view state, written by non-sim tasks); the digest of every 4 KB page's hash at a confirmed
-// frame (taken at every 300th frame + 60, sent in ~330-byte packets, compared by both copies) says which memory it is, i.e. the candidates for a static exclusion list shared by both copies.
-// Payload: 8 f(4) seq(2) total(2) n(1) n x {page(4) hash(2)}; only pages whose hash is not 0 are listed.
+// The full-state hashes of the two copies never agree (camera, HUD, audio and effect state is view state, written by
+// non-sim tasks); the digest of every 4 KB page's hash at a confirmed frame (taken at every 300th frame + 60, sent in
+// ~330-byte packets, compared by both copies) says which memory it is, i.e. the candidates for a static exclusion list
+// shared by both copies.
 struct Digest { std::vector<std::pair<uint32_t, uint16_t>> e; uint32_t got_mask_n = 0; std::set<uint16_t> got; uint16_t total = 0; std::map<uint32_t, uint16_t> m; };
 std::map<uint32_t, std::vector<uint32_t>> pd_mine;      // frame -> page hashes as of the end of that frame's pass (a rollback to it or before drops it)
 std::map<uint32_t, Digest> pd_theirs;
@@ -2753,32 +2652,18 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
     chainchk::check("after the undo", recs[j].frame);
     uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0, bb_kept = 0, bb_patched = 0;
-    // (13 Dec, RP6 vs Pixel FFA, "the camera on pixel has disconnected from the player") Every fighter's camera controller (camera manager *0x08B3D6B8 +0x6D0[8])
-    // holds one per-viewer byte, +0x125 "this is the on-screen camera" (docs/battle-engine/camera-hud.md 1.1). The Pixel's own controller had it at 1 until the first
-    // resync (frame 816), then 0 for the rest of the battle: the line was patched with the host's copy, where that fighter is not the one on screen, so the Pixel's camera
-    // no longer followed its fighter. Those bytes are now kept as this copy had them (the netplay hash already leaves them out). PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD=1: patched.
+    // Every fighter's camera controller (camera manager *0x08B3D6B8 +0x6D0[8]) holds one per-viewer byte, +0x125 "this
+    // is the on-screen camera" (docs/battle-engine/camera-hud.md 1.1).
     static const bool camshown_old = std::getenv("PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD") != nullptr;
     uint32_t cs_addr[8] = {}; uint8_t cs_val[8] = {}; int cs_n = 0;
     { const uint32_t mgr = r32(0x08B3D6B8u); if (is_ptr_word(mgr)) for (uint32_t k = 0; k < 8; k++) { const uint32_t c = r32(mgr + 0x6D0u + 4u * k); if (is_ptr_word(c)) { cs_addr[cs_n] = c + 0x125u; cs_val[cs_n] = g_ram[psp_off((c + 0x125u))]; cs_n++; } } }
-    // (11 Dec, fault_corrupt_300 r3: the resync at frame 480 patched 89 words of the records at 0x09A94000-0x09A96FFF (the task FUN_088A5C34's table: written by
-    // 088A5D18 / 088A983C in the census) and kept their 17 differing pointer words; the records then held this copy's blocks with the host's sizes and flags, and the
-    // next pass of that task stopped in the game's 'libc: something wrong' loop.) A line whose pointer words differ holds another object on this copy: it is left
-    // whole, not mixed. The checked structures (struct_line: fighters, gauges, battle state) are still patched word by word. PSPRECOMP_ROLLBACK_RS_PTRLINE_OLD=1: mixed, as before.
+    // A line whose pointer words differ holds another object on this copy: it is left whole, not mixed. The checked
+    // structures (struct_line: fighters, gauges, battle state) are still patched word by word.
     static const bool ptrline_old = std::getenv("PSPRECOMP_ROLLBACK_RS_PTRLINE_OLD") != nullptr;
     uint32_t sptr_words = 0, zero_lines = 0;
-    // (12 Dec, det_orb_resync / mp_rb_orb_resync: about 1 run in 6-8, with or without the sphere ranges, the patched copy hung in the re-simulation in the
-    // model layer walk FUN_0894A7AC -> FUN_0894BA60 -> FUN_08957344, a particle emitter: its pool at 0BCFB180 had been patched with the host's object at that
-    // address, 0x20-byte float records: +0x1C capacity / count 00040004 -> 3F216CAA, so the pool-full test never fired.) The effect pool and the sound heap are
-    // handle heaps (hooks_models.cpp: 64-byte headers {+0 id, +4 size, +8 used / locked, +12 prev, +16 next}, 0x40 aligned, so a header is one line) and each
-    // copy allocates its effects in its own order: the same address holds another object on the other copy. Most words a resync patched were there (r0:
-    // 34,849 of 42,395) and lines without pointer words were patched word by word: two effects mixed. The pool at 0BCFB180 sat inside one block, id 2,
-    // 0BCCEFC0..0BD2F000 (~390 KB, allocated at boot): the game sub-allocates its effect objects inside such arenas, so a block's header says nothing about
-    // them. Blocks allocated before the fight (id below the heap's next id when the tracking started, g_hh_id0: the arenas and effect packages) stay this
-    // copy's. A block allocated in the fight is patched only when its header (id, size, flags: the same allocation) is the same on both copies and none of its
-    // fetched lines is one the rules below leave whole. Header lines are never patched (allocator state); the gap blocks of the region 2 bridges are not
-    // blocks; a header line that was not fetched counts as equal only when its page was compared and its hash matches. (Tag team: a character loaded mid-battle
-    // puts its package here after id0; tag battles do not resync this way.) PSPRECOMP_ROLLBACK_RS_FXBLOCK_OLD=1: patched by the line rules, as before (logs
-    // RSINV for the lines of blocks allocated before the fight or whose header differs).
+    // The effect pool and the sound heap are handle heaps (hooks_models.cpp: 64-byte headers {+0 id, +4 size, +8 used /
+    // locked, +12 prev, +16 next}, 0x40 aligned, so a header is one line) and each copy allocates its effects in its
+    // own order: the same address holds another object on the other copy.
     static const bool fxb_old = std::getenv("PSPRECOMP_ROLLBACK_RS_FXBLOCK_OLD") != nullptr;
     static const bool zl_old0 = std::getenv("PSPRECOMP_ROLLBACK_RS_ZEROLINE_OLD") != nullptr;
     struct HBlk { uint32_t hdr, end; int8_t keep, why, heap; };   // keep -1 = not decided; why 1 header differs, 2 header not compared, 3 a line left whole, 4 allocated before the fight
@@ -2840,10 +2725,10 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
                 bool ptr_diff = false, other = false;
                 for (int w = 0; w < 64; w += 4) { uint32_t t, m; std::memcpy(&t, &bytes[at + w], 4); std::memcpy(&m, g_ram + off + w, 4); if (t == m || (nw >> (w / 4) & 1)) continue; if (is_ptr_word(t) || is_ptr_word(m)) ptr_diff = true; else other = true; }
                 if (ptr_diff && !ptrline_old) { ptr_lines++; at += LINE; continue; }
-                {   // (11 Dec, fault_corrupt_20_load r1: after a resync the guest waited on semaphore uid 0 and its GE list uid 0 for ever.) A line that is all zeros on one copy
-                    // and not on the other is an object only one copy holds (the effect / scene arena: B's live object with its semaphore uid, GE list id and stall address,
-                    // free memory on A). Its words without pointers were patched to the other copy's zeros (or a free block got the other copy's object): left whole, like a line
-                    // whose pointer words differ. The checked structures never point into such an object (their heap pointers are not patched). PSPRECOMP_ROLLBACK_RS_ZEROLINE_OLD=1: patched.
+                {   // A line that is all zeros on one copy and not on the other is an object only one copy holds (the
+                    // effect / scene arena: B's live object with its semaphore uid, GE list id and stall address, free
+                    // memory on A). The checked structures never point into such an object (their heap pointers are not
+                    // patched).
                     static const bool zl_old = std::getenv("PSPRECOMP_ROLLBACK_RS_ZEROLINE_OLD") != nullptr;
                     bool tz = true, mz = true;
                     for (int w = 0; w < 64; w += 4) { uint32_t t, m; std::memcpy(&t, &bytes[at + w], 4); std::memcpy(&m, g_ram + off + w, 4); tz &= t == 0; mz &= m == 0; }
@@ -2864,7 +2749,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
                     continue;
                 }
                 std::memcpy(g_ram + off + w, &theirs_w, 4); std::memcpy(shadow + off + w, &theirs_w, 4); any = true; if (sptr) sptr_words++;
-                {   // (diagnostic, 11 Dec) PSPRECOMP_ROLLBACK_RS_PATCHLOG=1: every word a resync patches (address, ours -> the host's), up to 300 per resync
+                {   // PSPRECOMP_ROLLBACK_RS_PATCHLOG=1: every word a resync patches (address, ours -> the host's), up to 300 per resync
                     static const bool pl = std::getenv("PSPRECOMP_ROLLBACK_RS_PATCHLOG") != nullptr; static uint32_t pl_id = 0xFFFFFFFFu, pl_n = 0;
                     static const uint32_t pl_cap = pl ? std::max(300, std::atoi(std::getenv("PSPRECOMP_ROLLBACK_RS_PATCHLOG"))) : 0;
                     if (pl) { if (pl_id != g.id) { pl_id = g.id; pl_n = 0; } if (pl_n++ < pl_cap) std::fprintf(stderr, "[RSPATCH] frame %u: %08X %08X -> %08X\n", g.f, 0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w); }
@@ -2888,8 +2773,9 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     if (fx_mixed) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines of handle-heap blocks patched that hold another copy's objects (allocated before the fight, or the header differs)\n", g.f, fx_mixed);
     if (bb_patched) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u EX sphere billboard buffer words patched (index / vertex counts: per copy)\n", g.f, bb_patched);
     if (bb_kept) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u EX sphere billboard buffer words kept (per copy)\n", g.f, bb_kept);
-    {   // (11 Dec) the patched state of frame f against the host's check of that frame: equal = the resync repaired every checked value and a later
-        // split comes from memory the resync does not touch (the re-simulation reads it); different = a checked value the patch missed (named)
+    {   // the patched state of frame f against the host's check of that frame: equal = the resync repaired every
+        // checked value and a later split comes from memory the resync does not touch (the re-simulation reads it);
+        // different = a checked value the patch missed (named)
         if (!g.learn) { std::vector<uint32_t> pg = hot; std::sort(pg.begin(), pg.end()); rs_dump("guest", g.f, pg, [](uint32_t p, const void*) -> const uint8_t* { return g_ram + (static_cast<size_t>(p) << PAGE_SHIFT); }, nullptr); }
         uint32_t th = 0; std::vector<uint32_t> tv;
         if (!g.learn && !P_tt() && dissidia_comm_rs_theirs(g.f, &th, &tv)) {
@@ -2964,9 +2850,10 @@ void hle_log_totals() {
         std::fprintf(stderr, "\n");
     }
 }
-// A hard HLE call (file IO, kernel object creation, partition memory: host state that no undo record holds) made by the game thread inside a gameplay pass: if that frame was played on a
-// guessed pad (or follows unconfirmed frames), wait here until every pad up to and including it is real. Then the frame cannot be rolled back across this call. In a re-simulated frame the
-// call is only counted (a re-simulation must not do loading). PSPRECOMP_ROLLBACK_HARDWAIT=0 off, 2 = log only.
+// A hard HLE call (file IO, kernel object creation, partition memory: host state that no undo record holds) made by the
+// game thread inside a gameplay pass: if that frame was played on a guessed pad (or follows unconfirmed frames), wait
+// here until every pad up to and including it is real. Then the frame cannot be rolled back across this call.
+// PSPRECOMP_ROLLBACK_HARDWAIT=0 off, 2 = log only.
 uint32_t g_cur_frame = 0xFFFFFFFFu;   // the frame of the gameplay pass in progress (game thread)
 void hard_hook(const char* name, uint8_t*, recomp_context* ctx) {
     static const int mode = std::getenv("PSPRECOMP_ROLLBACK_HARDWAIT") ? std::atoi(std::getenv("PSPRECOMP_ROLLBACK_HARDWAIT")) : 1;
@@ -2976,11 +2863,8 @@ void hard_hook(const char* name, uint8_t*, recomp_context* ctx) {
         return;
     }
     if (!g_in_root || g_cur_frame == 0xFFFFFFFFu) return;
-    // The BGM streamer's refills (sceIoReadAsync about every 33 frames, from the game thread inside a gameplay pass; never inside a re-simulated pass) write only the audio ring
-    // buffer. Its first lap made every refill a 'new' foreign range: the frame was then 'poisoned' when it had been played on a guess (the hard-call wait), and the IO barrier
-    // set right after it refused the rollback that would have corrected the guess, so the copies stayed split until a check / resync (measured 2 Dec, MISPREDICT harness: 2 of
-    // 6 runs, frames 363 and 486). The destination is made foreign before the read (not undone, not hashed; on both copies alike), so the refill is benign and no barrier.
-    // PSPRECOMP_ROLLBACK_ASYNC_STREAM=0: as before.
+    // The BGM streamer's refills (sceIoReadAsync about every 33 frames, from the game thread inside a gameplay pass;
+    // never inside a re-simulated pass) write only the audio ring buffer.
     static const bool async_stream = !(std::getenv("PSPRECOMP_ROLLBACK_ASYNC_STREAM") && std::getenv("PSPRECOMP_ROLLBACK_ASYNC_STREAM")[0] == '0');
     if (async_stream && !std::strcmp(name, "sceIoReadAsync")) {
         const uint32_t a = psp_off(static_cast<uint32_t>(ctx->r[5])), n = static_cast<uint32_t>(ctx->r[6]);
@@ -3024,8 +2908,8 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     } state_log(ctx);
     g_heartbeat++; g_phase = 1;
-    // Diagnostic PSPRECOMP_ROLLBACK_LISTCHK=1: the task list this runner call walks (head +4, next +52) is checked for a cycle first; a cycle (the runner
-    // would never return: forced team2 hang 4 Dec, the scene task's child list) is logged with every node (+0 function, +40 flags, +52 next) once per list.
+    // Diagnostic PSPRECOMP_ROLLBACK_LISTCHK=1: the task list this runner call walks (head +4, next +52) is checked for
+    // a cycle first; a cycle is logged with every node (+0 function, +40 flags, +52 next) once per list.
     { static const bool lc = std::getenv("PSPRECOMP_ROLLBACK_LISTCHK") != nullptr;
       if (lc) { const uint32_t L = static_cast<uint32_t>(ctx->r[4]); static std::set<uint32_t> told;
         if (L >= 0x08800000u && L < 0x0A000000u && !told.count(L)) {
@@ -3050,8 +2934,9 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             static const bool lg = std::getenv("PSPRECOMP_ROLLBACK_PASSLOG") != nullptr;
             if (!lg || resim || static_cast<uint32_t>(c->r[4]) != ROOT_LIST) return;
             f0 = P_frame(); m = static_cast<int>(c->r[5]); t0 = now_ms();
-            // =2 (12 Dec, det_force_30v240: a cut-in ended one frame apart at 30 vs 240 fps): every pass from a hold (no gameplay frame) until 20 frames after it,
-            // with the 30 Hz logic bits, the global step and the slow-motion object (step, time left), so the copies' passes can be lined up frame by frame
+            // =2: every pass from a hold (no gameplay frame) until 20 frames after it, with the 30 Hz logic bits, the
+            // global step and the slow-motion object (step, time left), so the copies' passes can be lined up frame by
+            // frame
             static const bool hold = std::getenv("PSPRECOMP_ROLLBACK_PASSLOG")[0] == '2';
             if (hold) { static uint32_t until = 0; if (!dissidia_fight_logic_frame() && f0 != 0xFFFFFFFFu) until = f0 + 20u; on = f0 != 0xFFFFFFFFu && f0 <= until && until != 0; hold_mode = true; }
             else on = f0 >= 40 && f0 <= 130;
@@ -3078,7 +2963,8 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (tracking && !g_resim_on && !P_tt() && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2) { st.load_passes++; g_stale_shadow = true; }   // (a mask-2 pass is mostly the game's wait loop after a handler answer of 'not delivered', not a load: only the file IO / hard calls in it make the fight unsteady)
         if (tracking && !learning && !g_resim_on && static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2 && ctx->r[6] == 2 && P_mode() && rb_fight_on() && !g_guest.ready) {
             uint32_t from;
-            // test aid PSPRECOMP_ROLLBACK_TEST_M2_DRAWN=1 (13 Dec F9): with 30 Hz logic a loading-loop rollback is taken only on a drawn-only displayed frame (pass bit 4 clear)
+            // test aid PSPRECOMP_ROLLBACK_TEST_M2_DRAWN=1: with 30 Hz logic a loading-loop rollback is taken only on a
+            // drawn-only displayed frame (pass bit 4 clear)
             static const bool m2_drawn = std::getenv("PSPRECOMP_ROLLBACK_TEST_M2_DRAWN") != nullptr;
             const int pbits = dissidia_l30_pass_bits();
             if (m2_drawn && (pbits & 2) && (pbits & 4)) {}
@@ -3133,15 +3019,16 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!P_mode() || !rb_fight_on()) { dissidia_step_pending_run(rdram, false); stop(); g_orig_pump(rdram, ctx); return; }
     if (!P_tt() && P_frame() != 0xFFFFFFFFu) ::g_mem_watch_tag = P_frame() & 0x3FFFFFFFu;   // ([MEM_WATCH] f<frame to deliver>; bit 30 = a drawn-only pass, set below; the tag provider sets its own)
     if (!tracking && !P_tt()) {
-        // The intro (pre-fight banters, the 'VS <name>' zoom, the camera) differs per player and runs through the same passes: no tracking, no undo records, no scan and no prediction until the battle
-        // proper runs (battle phase 3, as the tag provider's gate: dissidia_tagteam_rb_gate). Lock step until then. PSPRECOMP_ROLLBACK_INTRO=1: track from the first frame (old).
+        // The intro (pre-fight banters, the 'VS <name>' zoom, the camera) differs per player and runs through the same
+        // passes: no tracking, no undo records, no scan and no prediction until the battle proper runs (battle phase 3,
+        // as the tag provider's gate: dissidia_tagteam_rb_gate).
         static const bool old_intro = std::getenv("PSPRECOMP_ROLLBACK_INTRO") != nullptr;
         const uint32_t phase = battle_phase();
         static uint32_t last_phase = 0xFFFFFFFFu;
         if (phase != last_phase) { last_phase = phase; std::fprintf(stderr, "[ROLLBACK] battle phase %u at frame %u (rollback waits for phase 3)\n", phase, P_frame()); }
         if (!old_intro && phase != 3) { g_orig_pump(rdram, ctx); return; }
         std::fprintf(stderr, "[ROLLBACK] the battle proper runs (phase 3) at frame %u: tracking starts\n", P_frame());
-        {   // test hook PSPRECOMP_ROLLBACK_CORRUPT=<frame>[+_N]: it runs only in tracked frames; a window that ended before this frame was never applied (11 Dec: CORRUPT=20 = silent no-op)
+        {   // test hook PSPRECOMP_ROLLBACK_CORRUPT=<frame>[+_N]: it runs only in tracked frames; a window that ended before this frame was never applied
             const char* ce = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT"); const char* cne = std::getenv("PSPRECOMP_ROLLBACK_CORRUPT_N");
             if (ce && !P_rs_host()) { const uint32_t cf0 = static_cast<uint32_t>(std::atoi(ce)), cn0 = cne ? static_cast<uint32_t>(std::atoi(cne)) : 40u;
                 if (cf0 + cn0 <= P_frame()) std::fprintf(stderr, "[ROLLBACK] test: CORRUPT=%u (+%u frames) is before the tracked battle (frame %u): it is never applied\n", cf0, cn0, P_frame()); }
@@ -3154,18 +3041,16 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         init_tracker();
         if (P_tt()) { void attr_arm(); attr_arm(); }   // (diagnostic PSPRECOMP_ROLLBACK_ATTR: the tag provider never goes through the 1-on-1 intro gate above)
-        // (the file reads before tracking are NOT made assets: the loads reuse much of that memory for simulation state before tracking starts, so it was never
-        // "written by a recorded pass"; marked, a resync left it unpatched and the copies split again (host vs Deck, 3 Dec: 66 differing checks after a test
-        // resync). The textures among it are caught by the GE hook on their first draw. PSPRECOMP_ROLLBACK_ASSETS_STALE=1: mark them anyway.)
+        // (the file reads before tracking are NOT made assets: the loads reuse much of that memory for simulation state
+        // before tracking starts, so it was never "written by a recorded pass"; marked, a resync left it unpatched and
+        // the copies split again.
         static const bool stale_assets = std::getenv("PSPRECOMP_ROLLBACK_ASSETS_STALE") && std::getenv("PSPRECOMP_ROLLBACK_ASSETS_STALE")[0] == '1';
         if (stale_assets) for (auto& [a, n] : g_stale_io) mark_asset(psp_off(a), n);
         g_stale_io.clear();
         calibrate();
         g_hh_id0[0] = r32(0x09B4D420u + 16u); g_hh_id0[1] = r32(0x09B4CF80u + 16u);
-        // (13 Dec, desktop vs RP6 FFA, the second battle of a session: no frame guessed for its first ~40 s, every late word waited for one-way; [TTWAIT]
-        // "barrier" 4 s of every 5 s) The barrier frame was never reset between battles (stop() reset load_barrier only): the new battle's frame numbers
-        // start at 0 again, so nothing was predicted until they passed the last barrier of the battle before. Both barriers start at 0 with each battle now.
-        // PSPRECOMP_ROLLBACK_BARRIER_KEEP_OLD=1: kept, as before. Test aid PSPRECOMP_ROLLBACK_TEST_STALE_BARRIER=<frame>: the barrier a battle before left.
+        // The barrier frame was never reset between battles (stop() reset load_barrier only): the new battle's frame
+        // numbers start at 0 again, so nothing was predicted until they passed the last barrier of the battle before.
         if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_TEST_STALE_BARRIER")) { barrier = std::max<uint32_t>(barrier, static_cast<uint32_t>(std::atoi(e))); std::fprintf(stderr, "[ROLLBACK] test: STALE_BARRIER: barrier %u before the battle starts\n", barrier); }
         { static const bool keep_old = std::getenv("PSPRECOMP_ROLLBACK_BARRIER_KEEP_OLD") != nullptr; if (barrier || load_barrier) std::fprintf(stderr, "[ROLLBACK] barrier %u / loading barrier %u left from the battle before: %s\n", barrier, load_barrier, keep_old ? "kept (BARRIER_KEEP_OLD)" : "reset"); if (!keep_old) barrier = load_barrier = 0; }
         tracking = true; learning = true; logic_passes = 0; st = Stats{}; g_redo = RedoTotals{}; g_hard = HardStats{}; g_hle_tot.clear(); g_hle_passes.clear(); g_steady_from = 0; g_unsteady_by[0] = g_unsteady_by[1] = g_unsteady_by[2] = g_unsteady_by[3] = 0; g_cur_frame = 0xFFFFFFFFu;
@@ -3184,12 +3069,9 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     rs_service();   // resync messages (every pass; never waits)
     mark_io_foreign();
-    // Issue #223 (12 Dec): a pass of a held fight (a summon / EX Mode cut-in: no fighter steps, so battle_running() is false) that would be a gameplay pass otherwise
-    // (no 30 Hz logic, or its logic-now pass) is recorded, predicted and re-simulated like one. It was a marker record + barrier delivered on the real pad: lock step
-    // for the whole cut-in, one frame per one-way trip (net_summon_100, SIMLAG 100: fps min 8.1-8.3; now 29.9-30). The re-simulated hold passes are exact
-    // (mp_rb_summon_mixed, 30 v 240 fps, FORCE=7 over a summon: 0 VERIFY differences). File IO in such a pass still makes a loading barrier (the gameplay rule).
-    // The hold is not detected from game state (battle_running() counts display ticks), so each copy may class a frame differently; that is fine here: the class
-    // only decides how this copy records and delivers the frame, never what the frame does. PSPRECOMP_ROLLBACK_HOLD_LOGIC_OLD=1: barrier + real pad, as before.
+    // Issue #223: a pass of a held fight (a summon / EX Mode cut-in: no fighter steps, so battle_running() is false)
+    // that would be a gameplay pass otherwise (no 30 Hz logic, or its logic-now pass) is recorded, predicted and
+    // re-simulated like one.
     static const bool hold_logic = std::getenv("PSPRECOMP_ROLLBACK_HOLD_LOGIC_OLD") == nullptr;
     const int pb0 = hold_logic ? dissidia_l30_pass_bits() : 1;
     const uint32_t f_now = P_frame();
@@ -3223,12 +3105,9 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (!logic) {
         const uint32_t fb = P_frame();
-        // A pass of a held fight (a summon / EX Mode cut-in: no fighter steps, so it is not a gameplay frame) that delivers a frame: the frame is a marker record and a barrier
-        // (below), so nothing played before it can be re-simulated after it, and it can never be re-simulated itself. It used to be delivered like a gameplay frame (on a guessed
-        // pad when the floor allowed it), and a late word that was pending at its start waited for the next gameplay pass, behind the barrier: 12 Dec, 1v1 30 v 240 fps, the
-        // first pass of a cut-in (frame 3168) was played on a guess, "late word for frame 3168 not re-simulated: a barrier at frame 3206", the fighters stepped again one frame
-        // apart and the checks differed from 3210 on (issue #223, docs/rollback-qa.md). Now: every played frame is confirmed first, a wrong guess among them is re-simulated
-        // here (before the barrier), and comm_battle.cpp delivers this frame on the real pad only (g_hold_pass). PSPRECOMP_ROLLBACK_HOLD_GUESS_OLD=1: as before.
+        // A pass of a held fight (a summon / EX Mode cut-in: no fighter steps, so it is not a gameplay frame) that
+        // delivers a frame: the frame is a marker record and a barrier (below), so nothing played before it can be
+        // re-simulated after it, and it can never be re-simulated itself.
         static const bool hold_old = std::getenv("PSPRECOMP_ROLLBACK_HOLD_GUESS_OLD") != nullptr;
         const int pb = dissidia_l30_pass_bits();
         const bool held = !P_tt() && !(pb & 1) && (!(pb & 2) || (pb & 4)) && fb != 0xFFFFFFFFu && fb > 0;   // (30 Hz logic: only its gameplay passes run the net task)
@@ -3249,14 +3128,16 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         std::vector<uint8_t> hp; P_host_save(&hp);
         std::vector<uint32_t> nl_before; if (g_between_on) state_hash(&nl_before);
         dissidia_step_pending_run(rdram, false);   // (a gameplay frame postponed after its step was decided: run where it would have run)
-        // Diagnostic PSPRECOMP_ROLLBACK_HOLDDIFF=1 (12 Dec, mixed-rate cut-in end): a pass that starts with the fighters held and ends with them stepping lists the words of user RAM
-        // it changed ([HOLDDIFF]); compare the copies' lists (the 30 fps copy's is the frame's gameplay pass, the 240 fps copy's a drawn-only pass) to find the hold word.
+        // Diagnostic PSPRECOMP_ROLLBACK_HOLDDIFF=1: a pass that starts with the fighters held and ends with them
+        // stepping lists the words of user RAM it changed ([HOLDDIFF]); compare the copies' lists (the 30 fps copy's is
+        // the frame's gameplay pass, the 240 fps copy's a drawn-only pass) to find the hold word.
         static const bool holddiff = std::getenv("PSPRECOMP_ROLLBACK_HOLDDIFF") != nullptr;
         static std::vector<uint8_t> hd_snap; const bool hd_on = holddiff && !(pb & 1);
         constexpr uint32_t HD_LO = 0x08800000u, HD_HI = 0x0A000000u;
         if (hd_on) hd_snap.assign(g_ram + psp_off(HD_LO), g_ram + psp_off(HD_HI));
-        // Diagnostic PSPRECOMP_ROLLBACK_CAMDIFF=1 (12 Dec, mixed-rate EX Mode split on fighter0.camctl): the words of the slot fighters' camera controllers (actor +0x5AC, 0x310 B)
-        // that a pass which is not a gameplay frame changed ([CAMDIFF], first 60 lines); a gameplay-only controller must not change there.
+        // Diagnostic PSPRECOMP_ROLLBACK_CAMDIFF=1: the words of the slot fighters' camera controllers (actor +0x5AC,
+        // 0x310 B) that a pass which is not a gameplay frame changed ([CAMDIFF], first 60 lines); a gameplay-only
+        // controller must not change there.
         static const bool camdiff = std::getenv("PSPRECOMP_ROLLBACK_CAMDIFF") != nullptr;
         uint32_t cd_at[2] = {0, 0}; static uint32_t cd_snap[2][0x310 / 4];
         auto okp = [](uint32_t a) { return a >= 0x08800000u && a + 0x310u <= 0x0A000000u; };
@@ -3295,9 +3176,10 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         const double t0 = now_ms();
         mark_io_foreign();
         Undo extra;
-        // Passes that run outside the recorded gameplay passes (loading passes that deliver frames: the first frames of a fight, and the game's wait loop) change memory nobody scanned; the sliced scan would
-        // find those lines one slice at a time, in later records (late-found lines: a rollback then restores them to the wrong moment, which split the copies right after prediction resumed). So the
-        // first gameplay pass after such a stretch looks at every page.
+        // Passes that run outside the recorded gameplay passes (loading passes that deliver frames: the first frames of
+        // a fight, and the game's wait loop) change memory nobody scanned; the sliced scan would find those lines one
+        // slice at a time, in later records (late-found lines: a rollback then restores them to the wrong moment, which
+        // split the copies right after prediction resumed).
         const bool stale = g_stale_shadow;   // (loading / wait-loop passes ran since: they step the simulation, so their writes stay undoable as C_LOAD)
         if (g_stale_shadow) { g_stale_shadow = false; st.full_resyncs++; if (g_jm) journal_scan(&extra); else for (uint32_t p : elig) scan_page(p, UNDO, &extra); }
         else { Undo cold; g_cold_sink = cold_pass_on() ? &cold : nullptr; scan_fast(&extra); g_cold_sink = nullptr;
@@ -3311,19 +3193,16 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         static const bool io_old = std::getenv("PSPRECOMP_ROLLBACK_IO_BARRIER_ALL") != nullptr;   // every game-thread read is a barrier (old rule)
         static uint64_t last_new = 0;
         const bool new_mem = g_io_new_lines != last_new; last_new = g_io_new_lines;
-        // A read into memory already known as foreign (the BGM stream's ring refilled once a second) changes nothing the simulation or a rollback could see: no barrier.
-        // Only IO inside a gameplay pass (or a loading stretch) is a barrier: a rollback re-runs those passes and would read again from another file position. IO in the drawn-only
-        // passes after it is never re-run (its data stays live, C_GAP) - a barrier for it refused rollbacks that corrected guessed frames played just before it (Deck vs RP6 2 Dec:
-        // "late word for frame 351 not re-simulated: a barrier at frame 353", the copies kept different pads until a resync). PSPRECOMP_ROLLBACK_GAP_IO_BARRIER=1: old rule.
+        // A read into memory already known as foreign (the BGM stream's ring refilled once a second) changes nothing
+        // the simulation or a rollback could see: no barrier. Only IO inside a gameplay pass (or a loading stretch) is
+        // a barrier: a rollback re-runs those passes and would read again from another file position.
         static const bool gap_io_barrier = std::getenv("PSPRECOMP_ROLLBACK_GAP_IO_BARRIER") && std::getenv("PSPRECOMP_ROLLBACK_GAP_IO_BARRIER")[0] == '1';
         const bool io_counts = gap_io_barrier || g_io_in_pass || stale;
         if (io != last_io && !io_counts) { st.gap_io++; last_io = io; }
         if (io != last_io && (new_mem || io_old)) { last_io = io; set_load_barrier(frame); st.barriers++; static int nb = 0; if (nb++ < 30) std::fprintf(stderr, "[ROLLBACK] loading barrier at frame %u (file IO)\n", frame); trace_left = 3; } else last_io = io;
-        // A page in a part of memory where nothing was written before started changing: when it did is unknown (the far slice looks rarely), so its undo bytes may be
-        // from the wrong moment for a rollback to before now: treated like a loading barrier (the pads before it are awaited, no prediction across).
-        // (2 Dec: it restarted the 45-frame steady gate, lock step for 1.5 s each time: 11 per fight on the RP6, 11 s of waits in a 90 s fight = the lag. Now soft only: a rollback
-        // may cross it, as before, and prediction goes on. A hard barrier at this frame was wrong: the frames before it had already been played on guesses, and the rollbacks
-        // that would have corrected them were refused (RP6 runs: 5-11 refused, the copies kept different pads, 58 differing checks). PSPRECOMP_ROLLBACK_FAR_GATE=1: the old gate.)
+        // A page in a part of memory where nothing was written before started changing: when it did is unknown (the far
+        // slice looks rarely), so its undo bytes may be from the wrong moment for a rollback to before now: treated
+        // like a loading barrier (the pads before it are awaited, no prediction across).
         static const bool far_gate = std::getenv("PSPRECOMP_ROLLBACK_FAR_GATE") && std::getenv("PSPRECOMP_ROLLBACK_FAR_GATE")[0] == '1';
         if (far_found) { far_found = false; if (far_gate) note_unsteady(frame, 1); st.far_barriers++; }
     }
@@ -3334,23 +3213,21 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     {   static const uint32_t rf = std::getenv("PSPRECOMP_ROLLBACK_RESYNC_AT") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_ROLLBACK_RESYNC_AT"))) : 0xFFFFFFFFu;   // test: a resync with nothing wrong (how much memory differs by design)
         if (frame == rf) P_rs_request(frame - 6); }
-    {   // test: PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD=<frame>: a member marks a loading barrier at that frame and asks for a resync from 6 frames before it
-        // (xdev 2v2 11 Dec: the answer came after a tag-in load; applying it rewound across the load). The answer must be dropped, not applied.
+    {   // test: PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD=<frame>: a member marks a loading barrier at that frame and asks for
+        // a resync from 6 frames before it. The answer must be dropped, not applied.
         static const uint32_t lf = std::getenv("PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD"))) : 0xFFFFFFFFu;
         if (frame == lf && !P_rs_host()) { set_load_barrier(frame); st.barriers++; std::fprintf(stderr, "[ROLLBACK] test: a loading barrier at frame %u, resync asked from frame %u\n", frame, frame - 6); P_rs_request(frame - 6); } }
     {   // the by-design differences are learned twice (two moments the copies agree), then a repair leaves them out
         if (noise_at[0] == 0 && !learning) { noise_at[0] = frame + 40; noise_at[1] = frame + 160; }
-        // (a request freezes both copies for up to 2-4 s: not while the game is still loading, a loading barrier within the last 90 frames postpones it; PSPRECOMP_ROLLBACK_NOISE_EARLY=1 = old)
         static const bool early = std::getenv("PSPRECOMP_ROLLBACK_NOISE_EARLY") != nullptr;
-        // test aid PSPRECOMP_ROLLBACK_TEST_NOLEARN=1 (13 Dec F10, check mp_rb_resync_camshown): no by-design learning at all, as on a copy that stayed split
-        // through both learning frames (the Pixel: every learning was postponed, so a resync patched the per-viewer lines too)
+        // test aid PSPRECOMP_ROLLBACK_TEST_NOLEARN=1: no by-design learning at all, as on a copy that stayed split
+        // through both learning frames (the Pixel: every learning was postponed, so a resync patched the per-viewer
+        // lines too)
         static const bool test_nolearn = std::getenv("PSPRECOMP_ROLLBACK_TEST_NOLEARN") != nullptr;
         if (test_nolearn) for (int k = 0; k < 2; k++) if (noise_at[k] && frame == noise_at[k] && !P_rs_host()) { noise_at[k] = frame + 1000000u; std::fprintf(stderr, "[ROLLBACK] test: NOLEARN: by-design learning at frame %u skipped\n", frame); }
         for (int k = 0; k < 2; k++) if (noise_at[k] && frame == noise_at[k] && !P_rs_host()) {
             if (!early && frame < barrier + 90 && frame < 3000) { noise_at[k] = frame + 30; if (k == 0 && noise_at[1] < noise_at[0] + 120) noise_at[1] = noise_at[0] + 120; continue; }
-            // (11 Dec, fault_corrupt_300 r1: the second learning ran at frame 383 while the copies were still split; the fighter lines that differed were learned as
-            // by-design, every later resync left them out (37 lines patched) and the copies stayed split all fight.) A learning pass waits while the newest check
-            // differed or a resync is due or running. PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD=1: learn at the planned frames regardless.
+            // A learning pass waits while the newest check differed or a resync is due or running.
             static const bool split_old = std::getenv("PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD") != nullptr;
             if (split_old && P_rs_split()) std::fprintf(stderr, "[ROLLBACK] RSINV by-design learning at frame %u while the copies are split\n", frame);
             if (!split_old && P_rs_split()) {
@@ -3366,11 +3243,6 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_guest.ready) rs_apply(rdram, ctx);
     else if (P_take(&from)) rollback(rdram, ctx, from);
     else if (force_every() && frame != 0xFFFFFFFFu && frame % force_every() == 0 && frame > 8 && frame - 4 >= barrier) rollback(rdram, ctx, frame - 4);
-    // (11 Dec, det_force_barrier as a 2v2: every forced rollback across a slot rebuild / call-in gave VERIFY differences (the rebuilt fighter at (0,0,0) in the
-    // original pass, at its old place in the re-simulation): a rebuild is not re-done by a re-simulation, and no real rollback reaches back over one, because those
-    // frames are delivered with every word real (tagteam 'unsettled', HP-0 finish, intro line due). A real rollback crosses a tag barrier only from guessed frames
-    // before the event, in the pass right after it (a late word arrives before the first strict frame). The test now does that: at the first pass after the barrier,
-    // back 4 frames, when all 4 were guessable. PSPRECOMP_ROLLBACK_FORCE_BARRIER_ALL=1: at barrier + 2 for every barrier, as before.)
     else if (std::getenv("PSPRECOMP_ROLLBACK_FORCE_BARRIER") && frame != 0xFFFFFFFFu && frame > 8 && forced_for != barrier
              && (std::getenv("PSPRECOMP_ROLLBACK_FORCE_BARRIER_ALL") || !P_tt() ? frame == barrier + 2 : (frame == barrier && dissidia_ttrb_guessable(frame - 4, frame - 1)))) {   // test: roll back across the newest barrier with unchanged pads (VERIFY lines say whether that is exact)
         forced_for = barrier;
@@ -3462,23 +3334,20 @@ void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len) {   // framerate.cpp:
     const uint32_t a = psp_off(addr); if (a + len > rb::OFF_SPAN) return;
     for (uint32_t l = a / rb::LINE; l <= (a + len - 1) / rb::LINE; l++) rb::g_gapundo[l >> 6] |= 1ull << (l & 63);
 }
-// hooks_models.cpp, after every heap allocation: the block's pages (and its header's) are looked at in every pass from now on. A freshly allocated block often lies
-// in pages nobody wrote since the battle began (cold: scanned a slice at a time), so what the allocating pass wrote there was found passes later, by the scan between
-// passes (C_GAP: kept by a rollback), while the heap's chain / the list heads that point at it are undone: after a rollback the allocator handed out a block that was
-// still linked (forced team2 hangs 4 Dec: the GE sublist node 0D25FF30 linked to itself in FUN_089AD204; 16 forced rounds with every page scanned: no hang).
-// PSPRECOMP_ROLLBACK_ALLOC_HOT=1: on (off by default: the pools are allocated before tracking starts, so it missed the case).
+// hooks_models.cpp, after every heap allocation: the block's pages (and its header's) are looked at in every pass from
+// now on.
 void dissidia_rb_heap_block(uint32_t addr, uint32_t size) {
-    static const bool off = !(std::getenv("PSPRECOMP_ROLLBACK_ALLOC_HOT") && std::getenv("PSPRECOMP_ROLLBACK_ALLOC_HOT")[0] == '1');   // opt-in: no change in the forced hang rate (4 Dec), more pages scanned
+    static const bool off = !(std::getenv("PSPRECOMP_ROLLBACK_ALLOC_HOT") && std::getenv("PSPRECOMP_ROLLBACK_ALLOC_HOT")[0] == '1');   // opt-in: no change in the forced hang rate, more pages scanned
     if (off || !rb::tracking || rb::is_hot.empty() || !addr || !size) return;
     const uint32_t lo = (psp_off(addr) - 0x20u) >> rb::PAGE_SHIFT, hi = ((psp_off(addr) + size - 1u) >> rb::PAGE_SHIFT);
     if (hi >= rb::is_hot.size() || hi - lo > 1024u) return;   // (a huge block, e.g. a file buffer: left to the scan)
     for (uint32_t p = lo; p <= hi; p++) if (rb::eligible(p) && !rb::is_hot[p]) rb::mark_hot(p, false);
 }
 bool dissidia_rb_in_root_pass() { return rb::g_in_root; }
-int dissidia_rb_hold_pass() { return rb::g_hold_pass; }   // comm_battle.cpp: this pass of a held fight delivers its frame on the real pad only (1; 2 = the same with HOLD_GUESS_OLD)
-// The tag provider during its events (KO, call-in, rebuild + its settle window): the next gameplay pass scans every page first, so what the event wrote into cold pages (the
-// rebuilt member's character record) belongs to the pass that wrote it. Found by the sliced scan frames later instead, a later rollback put the record back to its bytes
-// from before the rebuild (summon stone 18 -> 0, HP 0: retail started the match-ending finish on that copy, tag test team2 3 Dec). PSPRECOMP_TTRB_EVENT_FULLSCAN=0: off.
+int dissidia_rb_hold_pass() { return rb::g_hold_pass; }   // comm_battle.cpp: this pass of a held fight delivers its frame on the real pad only
+// The tag provider during its events (KO, call-in, rebuild + its settle window): the next gameplay pass scans every
+// page first, so what the event wrote into cold pages (the rebuilt member's character record) belongs to the pass that
+// wrote it.
 void dissidia_rb_full_scan_next() { static const bool off = std::getenv("PSPRECOMP_TTRB_EVENT_FULLSCAN") && std::getenv("PSPRECOMP_TTRB_EVENT_FULLSCAN")[0] == '0'; if (!off && rb::tracking) rb::g_stale_shadow = true; }
 bool dissidia_tagteam_roster_host();
 // test: PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1: the forced rollbacks run on the tag battle's roster host only (one-sided, as real lag makes them)
@@ -3531,21 +3400,10 @@ int dissidia_rb_vals(uint32_t frame, uint32_t* v, int max) {
 }
 const char* dissidia_rb_val_name(int i) { return dissidia_state_name(i); }
 
-// The effect LCG (0x09AFB89C) is seeded per machine and drawn from by cosmetic code (the drawn-only and non-sim tasks: camera, HUD, effects) in amounts that depend on the local view,
-// and also by the simulation (inlined MS-rand in ~20 EBOOT functions: hit variants, knockback spread). A re-simulated pass runs only the three sim tasks, so the sim's draws got other
-// numbers than in the played pass, and other numbers than on the other copy: measured 2 Dec (net_100, FDUMP): both copies agreed up to frame 1306, at 1307 (pad 0x4100) the
-// re-simulated pass on one copy drew from the effect LCG and 10 of the 66 values split. In a 1-on-1 rollback battle each sim task now draws from its own sequence, started from
-// shared state only (the gameplay LCG, the lock-step frame, the task), and the cosmetic sequence is put back after it: the sim's numbers are the same in a played and a
-// re-simulated pass and on both copies, and the cosmetic code keeps its own. PSPRECOMP_ROLLBACK_SIMRNG=0: as before.
-// The words the buffer-flip task FUN_0885C348 writes in a played pass (its words in 0x0BD00000-0x0BE00000 and their values after it), kept in the pass's record and
-// written again after that pass is re-simulated. It runs after the scene task in the same pass and flips double-buffered vertex lists (an effect object at +0x108: the
-// write cursor -> the other buffer's base, +0x10C: the parity). Not re-simulated, a rollback left the cursor where the undo put it and every re-simulated frame
-// appended to the same buffer: it ran past the end into the object behind it (its motion index / package), and the animation evaluator FUN_0894A3EC jumped to garbage
-// (the tag tests' freeze, 3 Dec). Re-running the whole task broke more (it renders). PSPRECOMP_ROLLBACK_NSW=0: off.
+// The effect LCG (0x09AFB89C) is seeded per machine and drawn from by cosmetic code (the drawn-only and non-sim tasks:
+// camera, HUD, effects) in amounts that depend on the local view, and also by the simulation (inlined MS-rand in ~20
+// EBOOT functions: hit variants, knockback spread).
 namespace { namespace nsw {
-// (generalised: every task of the list - PSPRECOMP_ROLLBACK_NSW_TASKS, default 0885C348,088D15BC - learns the pages it writes with a full user-RAM diff on its first 120
-// calls and every 30th call after; its words on those pages and their values are recorded per played pass and written again after that pass is re-simulated. 088D15BC
-// and 0885C348's second area (0x09B1xxxx) gave the next freezes: jumps through objects there, ttnsw4 3 Dec. Thread stacks are left out, as in the resync.)
 constexpr uint32_t LO = 0x08800000u, HI = 0x0C000000u, PG = 4096u;
 std::vector<std::pair<uint32_t, uint32_t>> cur;
 struct T { uint32_t fn = 0; FuncPtr orig = nullptr; uint64_t calls = 0; std::vector<uint8_t> pages; std::vector<uint32_t> list; };
@@ -3616,8 +3474,8 @@ void install() {
 }
 }  // namespace simrng
 
-// Diagnostic (PSPRECOMP_ROLLBACK_ATTR=<lo hex>-<hi hex>, e.g. 09A90000-09AA0000): which root-list task writes that range, in played and in re-simulated passes. At the first
-// battle pass the root list's tasks are listed ([ATTR] task list, SIM = re-simulated) and each task function is wrapped; every 300 played passes one line per task that wrote there.
+// Diagnostic (PSPRECOMP_ROLLBACK_ATTR=<lo hex>-<hi hex>, e.g. 09A90000-09AA0000): which root-list task writes that
+// range, in played and in re-simulated passes.
 namespace attr {
 uint32_t lo = 0, hi = 0; bool armed = false;
 constexpr int N = 48;
@@ -3683,12 +3541,10 @@ void pass_done() {
 }  // namespace attr
 uint32_t dissidia_rb_cur_task() { return attr::cur_task; }   // diagnostic (ATTR armed): the root task function running now
 
-// Diagnostic PSPRECOMP_ROLLBACK_FNWATCH=<hex fn>[,<hex fn>...] (up to 4): every call of those guest functions is logged with the lock-step frame, played or
-// re-simulated, the caller (ra), a0 / a1 and the root task running (with ATTR armed). Which task owns a field: watch the function that writes it.
-// The GE sublist list (head 0x09AF719C, next +28): FUN_089AD204 appends a node it allocates from the object heap by walking to the tail. The nodes are GE-read heap
-// blocks (foreign lines, not undone), the head and the heap are undone: after a rollback a node's next could still point at a block the undo freed, the re-simulation
-// allocated that address again and the append walked onto the new node itself (node.next = node): FUN_089AD204 / FUN_089AD370 then never return (forced team2 hangs
-// 4 Dec, both copies in 089AD204). After every append the list is walked and a link back into it is cut. PSPRECOMP_ROLLBACK_DLFIX=0: off.
+// Diagnostic PSPRECOMP_ROLLBACK_FNWATCH=<hex fn>[,<hex fn>...] (up to 4): every call of those guest functions is logged
+// with the lock-step frame, played or re-simulated, the caller (ra), a0 / a1 and the root task running (with ATTR
+// armed). The GE sublist list (head 0x09AF719C, next +28): FUN_089AD204 appends a node it allocates from the object
+// heap by walking to the tail.
 namespace dlfix {
 FuncPtr orig = nullptr; uint64_t cuts = 0;
 void hook(uint8_t* rdram, recomp_context* ctx) {
@@ -3728,13 +3584,13 @@ void dump(const char* what, uint32_t head_addr, uint32_t head, uint32_t next_off
     for (int i = 0; i < 48 && gok(t); i++) { const uint32_t ln = psp_off((t + next_off)) / LINE; std::fprintf(stderr, " %08X%c/%c%u", t, cls(t + next_off), rb::g_lcls.empty() ? '?' : rb::g_lcls[ln], rb::g_lfr.empty() ? 0u : rb::g_lfr[ln]); t = r32(t + next_off); }
     std::fprintf(stderr, " | end %08X\n", t);
 }
-// The task pool (11 Dec: a Group Battle fighter's copy looped in FUN_0887DA08, the task kill of root task FUN_0887E4F4, at the end of a rollback fight): its record
-// chains start at the words 0x08BFDBFC / 0x08BFDC00 (the object at 0x08BEE94C, +0x10000 -3408 / -3404; FUN_0888204C / FUN_0888208C use the second), linked at +4.
+// The task pool: its record chains start at the words 0x08BFDBFC / 0x08BFDC00 (the object at 0x08BEE94C, +0x10000 -3408
+// / -3404; FUN_0888204C / FUN_0888208C use the second), linked at +4.
 constexpr uint32_t TASKPOOL_A = 0x08BFDBFCu, TASKPOOL_B = 0x08BFDC00u;
 void hang() { dump("task pool records A (+4)", TASKPOOL_A, r32(TASKPOOL_A), 4u); dump("task pool records B (+4)", TASKPOOL_B, r32(TASKPOOL_B), 4u);
     dump("GE sublist list (+28)", 0x09AF719Cu, r32(0x09AF719Cu), 28u); for (uint32_t k = 0; k < 3; k++) { char b[64]; std::snprintf(b, sizeof b, "pool %u records (+8), hint +16 %08X", k, r32(0x089DAEE8u + 24u * k + 16u)); dump(b, 0x089DAEE8u + 24u * k + 12u, r32(0x089DAEE8u + 24u * k + 12u), 8u); } }
-// PSPRECOMP_TASKPOOL_LOG=1: every root pass, the task pool ring (from TASKPOOL_A, +4) - its records in use (word +0 != 0) - logged when it changes (11 Dec:
-// the ring was full when the Group Battle fighter's copy hung in FUN_0887DA08, which looks for a free record).
+// PSPRECOMP_TASKPOOL_LOG=1: every root pass, the task pool ring (from TASKPOOL_A, +4) - its records in use (word +0 !=
+// 0) - logged when it changes.
 void taskpool() {
     static const bool on = std::getenv("PSPRECOMP_TASKPOOL_LOG") != nullptr;
     if (!on) return;
@@ -3767,8 +3623,8 @@ void taskfree_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_orig_taskfree(rdram, ctx);
 }
-// FUN_0887D68C(a0 pool, a1 obj): obj+2 is a reference count byte; at 0 the node list at obj+488 goes back to the pool (FUN_0887E7D0). Logged with each line's class
-// (cls: f foreign, i/g fdyn IO/GE, n not foreign, a asset; then g_lcls/g_lfr: how and when its last change was found).
+// FUN_0887D68C(a0 pool, a1 obj): obj+2 is a reference count byte; at 0 the node list at obj+488 goes back to the pool
+// (FUN_0887E7D0).
 FuncPtr g_orig_unref = nullptr;
 void unref_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t obj = static_cast<uint32_t>(ctx->r[5]);
@@ -3814,21 +3670,19 @@ void install() {
 }  // namespace fnwatch
 namespace { namespace rb { void attr_arm() { attr::arm(); fnwatch::install(); } void attr_pass() { attr::pass_done(); } } }   // (fnwatch: battle overlay loaded by now)
 
-// The sound task (root task FUN_088A1AE4: BGM streaming / mixing bookkeeping next to the ATRAC ring at 0x0999E580, and 0x09B4CF80) runs in every gameplay pass but is not
-// re-simulated (it drives the HLE audio: decode, add stream data). A rollback put its bookkeeping back while the HLE side had moved on: a stretch of music replayed / lagged at
-// every rollback (user, Deck + RP6). Every line it changes in its windows is made foreign (not put back, not hashed). PSPRECOMP_ROLLBACK_SOUND_FOREIGN=0: as before.
+// The sound task (root task FUN_088A1AE4: BGM streaming / mixing bookkeeping next to the ATRAC ring at 0x0999E580, and
+// 0x09B4CF80) runs in every gameplay pass but is not re-simulated (it drives the HLE audio: decode, add stream data).
 namespace soundtask {
-// The sound task (FUN_088A1AE4) is never re-simulated: a line it writes inside a recorded pass was put back by a rollback and never written again (the music streamer went
-// stale: refills stopped, silence; Deck 3 Dec). Every line it changes is made foreign (not undone, not hashed). Its write set reaches past the fixed windows (a heap line
-// 0x09D0CB00 in one run): for its first 120 calls of a fight the whole user RAM is compared around the call (the lock-step warm-up, where time is free), and the pages it
-// wrote are compared from then on, with the fixed windows. PSPRECOMP_ROLLBACK_SOUND_FOREIGN=0: off.
+// The sound task (FUN_088A1AE4) is never re-simulated: a line it writes inside a recorded pass was put back by a
+// rollback and never written again. Every line it changes is made foreign (not undone, not hashed).
 constexpr uint32_t FN = 0x088A1AE4u, LO = 0x08800000u, HI = 0x0A000000u, PG = 0x1000u;
 constexpr uint32_t WIN[2][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}};
 FuncPtr orig = nullptr; std::vector<uint8_t> before; uint64_t marked = 0; uint32_t calls = 0; void* gen = nullptr;
 std::vector<uint32_t> pages;   // guest page addresses to compare after the learning calls
 std::unordered_set<uint32_t> page_set;
-// A fighter's own struct is simulation state even where the sound task writes it (its voice / SE state at +0xD00..: a float counter the game advances
-// every frame, a small state machine): made foreign, a rollback never put it back and the re-simulation advanced it again (tag QA VERIFY 3 Dec: fighter
+// A fighter's own struct is simulation state even where the sound task writes it (its voice / SE state at +0xD00..: a
+// float counter the game advances every frame, a small state machine): made foreign, a rollback never put it back and
+// the re-simulation advanced it again (tag QA VERIFY fighter
 // +0xD00 exactly 2 x the re-simulated frames ahead). Lines inside any fighter (slot fighters, tag extras) are left to the undo.
 bool in_fighter(uint32_t a) {
     uint32_t f[16]; int n = dissidia_tagteam_fighters(f, 14);
@@ -3848,8 +3702,6 @@ void mark(uint32_t a) {
 void hook(uint8_t* rdram, recomp_context* ctx) {
     if (!rb::tracking || rb::g_resim_on || !rb::shadow) { orig(rdram, ctx); return; }
     if (gen != rb::shadow) { gen = rb::shadow; calls = 0; pages.clear(); page_set.clear(); for (auto& w : WIN) for (uint32_t a = w[0]; a < w[1]; a += PG) if (page_set.insert(a).second) pages.push_back(a); }   // (a new fight: init_tracker made a new shadow)
-    // (learning: one eighth of the user RAM per call, round-robin, for the first 160 calls = every part looked at 20 times; the whole RAM on every call cost the
-    // RP6 tens of ms per frame during the warm-up, 3 Dec)
     const bool full = calls < 160;
     const uint32_t SL = (HI - LO) / 8u, slo = LO + (calls % 8u) * SL;
     calls++;
@@ -3866,12 +3718,9 @@ void install() {
 }
 }  // namespace soundtask
 
-// The AI path walk (ovl_battle FUN_08A99CF0, reached through RECOMP_LOOKUP): its object holds an array of 72-byte nodes (+84) and the current node's index (+76); the function
-// follows the nodes' `next` links (s16 at node +36, -1 = end) from the current node and writes the back links (+38), with no bound. One-sided MISPREDICT runs (ttwd3 team2 copy B,
-// frame 580, watchdog backtrace) hung in that walk: a chain that returns to an earlier node never ends. A rollback can make one when the node array comes back partly (lines that
-// are foreign and so not undone, or changes of a rarely written page found late by the sliced scan and so kept in a later record). Before each call the chain is walked here with a
-// bound; a cyclic one is logged once per fight with what the engine knows about its lines ([PATHGUARD]: foreign learned / IO-GE, page hot or not) and cut at the node that closes
-// the cycle, so the copy goes on (a state difference is left to the desync check / resync instead of a stall of both copies). PSPRECOMP_ROLLBACK_PATHGUARD=0: off.
+// The AI path walk (ovl_battle FUN_08A99CF0, reached through RECOMP_LOOKUP): its object holds an array of 72-byte nodes
+// (+84) and the current node's index (+76); the function follows the nodes' `next` links (s16 at node +36, -1 = end)
+// from the current node and writes the back links (+38), with no bound.
 namespace pathguard {
 constexpr uint32_t FN = 0x08A99CF0u, NODE = 72u, MAXN = 4096u;
 FuncPtr orig = nullptr;
@@ -3943,8 +3792,9 @@ void dissidia_rollback_install(uint8_t* rdram) {
     if (!rb::gestale_old()) { ::g_ge_stale_line = rb::ge_stale_line; ::g_ge_stale_test = rb::gstale_test; }   // (stale GE-list lines, see g_gstale; the test op: psp_ge.cpp PSPRECOMP_GE_STALE_SELFTEST)
     const char* e = std::getenv("PSPRECOMP_ROLLBACK_PROBE");
     g_probe = e ? std::atoi(e) : 0;
-    // PSPRECOMP_ROLLBACK=1 (1v1) or PSPRECOMP_TTROLLBACK=1 (tag) turns it on; the settings set both from the Rollback netcode row at start-up (13 Dec: ROLLBACK=1 by
-    // default, TTROLLBACK only with net_rollback=all); the settings loader runs at every start, so a harness copy without net_rollback in its settings.ini gets the 1-on-1 default.
+    // PSPRECOMP_ROLLBACK=1 (1v1) or PSPRECOMP_TTROLLBACK=1 (tag) turns it on; the settings set both from the Rollback
+    // netcode row at start-up; the settings loader runs at every start, so a harness copy without net_rollback in its
+    // settings.ini gets the 1-on-1 default.
     const char* ttr = std::getenv("PSPRECOMP_TTROLLBACK");
     const bool engine = ((e = std::getenv("PSPRECOMP_ROLLBACK")) && e[0] != '0') || (ttr && ttr[0] != '0');
     if (g_probe < 1 && !engine) return;

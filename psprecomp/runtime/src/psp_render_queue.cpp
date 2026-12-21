@@ -45,8 +45,8 @@ static std::condition_variable g_ge_done_cv;
 static int g_ge_uid_counter = 1;
 static std::atomic<uint32_t> g_lists_since_present{0};   // lists enqueued since the last FramePresent was posted
 static std::atomic<uint64_t> g_present_dropped{0};
-// Progress of the GE interpreter (render thread): g_ge_busy is set while it is inside a list, g_ge_activity counts the lists it has run (or
-// stalled). DrawSync(0) uses them to tell a slow GE (a 10-fighter battle, a loaded machine) from a lost list.
+// Progress of the GE interpreter (render thread): g_ge_busy is set while it is inside a list, g_ge_activity counts the
+// lists it has run (or stalled).
 static std::atomic<bool> g_ge_busy{false};
 static std::atomic<uint64_t> g_ge_activity{0};
 
@@ -113,12 +113,7 @@ void render_queue_post(RenderRequest& req) {
 // ---------------------------------------------------------------------------
 static uint32_t g_enq_hist[16][4]; static uint32_t g_enq_n = 0;
 std::atomic<bool> g_ge_resim{false};   // set by rollback.cpp while it re-simulates
-// The list tag (seq) of the frame a rollback interrupted (rollback.cpp sets it after the re-simulation, 0 = none). That frame's list was built before the
-// rollback and is enqueued after it (the game enqueues a frame's list in the next pass, the rollback runs at that pass's start); the undo and the re-simulated
-// passes changed what it draws (the matrices and sublists it uses went back to the rollback point and the re-simulation did not build them again), so it
-// showed the fighters and the camera at the frame the rollback went back to: one drawn frame jumped 2-4 frames back after every rollback (10 Dec, 90 fps
-// trace: fighter 0.46 m back, camera 0.25 m). It now runs for its state only like a re-simulated list; it draws nothing, so the present check
-// (psp_ge_draw.cpp, g_rb_window) shows the frame before once more instead. PSPRECOMP_ROLLBACK_DRAW_STALE=1: drawn as before.
+// The list tag (seq) of the frame a rollback interrupted (rollback.cpp sets it after the re-simulation, 0 = none).
 std::atomic<uint32_t> g_ge_stale_seq{0};
 uint64_t g_ge_stale_dropped = 0;
 uint32_t g_ge_cur_list_info[4] = {};   // diagnostic: uid, restore epoch at enqueue, epoch now, state-only|resim-running of the list the GE runs (psp_ge.cpp garbage log)
@@ -143,11 +138,7 @@ int render_queue_enqueue_ge_list(
     entry.begun = false;
     entry.ip_tag = ge_interp_current_tag();
     entry.enq_epoch = g_ge_restore_epoch.load();
-    // A list a rollback's re-simulated frame submits (10 Dec). The re-simulation runs the frames' draw tasks too (their state is game state) but not
-    // the frame end, so each re-simulated frame's list went into the frame being built: the frame after a rollback drew the scene 2-8 times
-    // (11650 3D draws instead of ~2300, the HUD as often), the older copies on top, so fighters and camera jumped back for a frame, and the
-    // present check then held the next 4 frames (they had 'lost' 80 % of the draws). Such a list now runs for its state only (matrices,
-    // vertex / index pointers, transfers, signals) and draws nothing. PSPRECOMP_ROLLBACK_DRAW_RESIM=1: drawn as before.
+    // A list a rollback's re-simulated frame submits.
     static const bool draw_resim = std::getenv("PSPRECOMP_ROLLBACK_DRAW_RESIM") && std::getenv("PSPRECOMP_ROLLBACK_DRAW_RESIM")[0] == '1';
     entry.resim = g_ge_resim.load() && !draw_resim;
     if (!g_ge_resim.load() && g_ge_stale_seq.load() != 0) {
@@ -242,11 +233,8 @@ int render_queue_draw_sync(int mode) {
     std::unique_lock<std::mutex> lock(g_render_mutex);
 
     if (mode == 0) {
-        // Blocking: wait until all GE lists are drained. Safety valve: 500 ms without any progress of the GE (a stalled list with no further
-        // UpdateStallAddr, a lost list) gives up. A GE that is still working (inside a list, or finished lists since the last slice: a battle with
-        // many fighters on a slow machine takes more than 500 ms per frame) is waited for, up to 30 s: giving up early let the game free and
-        // reuse model / effect memory that a running list still read ("Unknown cmd", "Hit command limit" without END, a GE fault in 10-player
-        // 3 v 3 battles). PSPRECOMP_GE_SYNC_OLD=1: the old fixed 500 ms.
+        // Blocking: wait until all GE lists are drained. Safety valve: 500 ms without any progress of the GE (a stalled
+        // list with no further UpdateStallAddr, a lost list) gives up.
         static const bool old_sync = std::getenv("PSPRECOMP_GE_SYNC_OLD") != nullptr;
         const auto t0 = std::chrono::steady_clock::now();
         uint64_t seen = g_ge_activity.load();
@@ -299,8 +287,9 @@ int render_queue_wait_caught_up(int timeout_ms) {
                 return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
             g_work_cv.notify_one();
         }
-        // A GE that is still working (inside a list, or lists finished since the last check) is waited for beyond timeout_ms (up to 30 s
-        // in all): a 3 s limit let a rebuild free model memory under a running list on a slow machine. PSPRECOMP_GE_SYNC_OLD=1: the plain limit.
+        // A GE that is still working (inside a list, or lists finished since the last check) is waited for beyond
+        // timeout_ms (up to 30 s in all): a 3 s limit let a rebuild free model memory under a running list on a slow
+        // machine.
         static const bool old_sync = std::getenv("PSPRECOMP_GE_SYNC_OLD") != nullptr;
         const auto el = std::chrono::steady_clock::now() - t0;
         if (el >= std::chrono::milliseconds(timeout_ms)) {
@@ -312,7 +301,8 @@ int render_queue_wait_caught_up(int timeout_ms) {
     }
 }
 
-// diagnostic (12 Dec, rollback GE garbage): one line per queued GE list (uid, list, pc, stall, stalled, state-only), for the rollback's per-pass check.
+// diagnostic: one line per queued GE list (uid, list, pc, stall, stalled, state-only), for the rollback's per-pass
+// check.
 void render_queue_dump(const char* why) {
     std::unique_lock<std::mutex> lock(g_render_mutex);
     std::fprintf(stderr, "[GEQ] %s: %zu lists", why, g_ge_queue.size());
@@ -341,9 +331,10 @@ void render_queue_process() {
             switch (g_render_req.type) {
             case RenderRequestType::FramePresent:
                 {
-                    // A pass that drew nothing (the game skips its drawing while the GE is busy, which it is right after a long pass such as a rollback) still swaps the frame
-                    // buffers: the frame buffer shown is then the one a queued list is still drawing into (stage and effects, no fighters or HUD: one frame of flash). Not shown;
-                    // the previous frame stays and the next present shows the finished one. PSPRECOMP_PRESENT_PARTIAL=1: always present.
+                    // A pass that drew nothing (the game skips its drawing while the GE is busy, which it is right
+                    // after a long pass such as a rollback) still swaps the frame buffers: the frame buffer shown is
+                    // then the one a queued list is still drawing into (stage and effects, no fighters or HUD: one
+                    // frame of flash).
                     static const bool partial_ok = std::getenv("PSPRECOMP_PRESENT_PARTIAL") != nullptr;
                     bool busy = false;
                     if (g_render_req.no_list && !partial_ok && g_ge_restore_epoch.load() > 0)   // (rollback sessions only: a restore has run)
@@ -461,11 +452,7 @@ void render_queue_process() {
                 [](const GePendingList& e) { return e.processed; }),
             g_ge_queue.end());
 
-        // Notify any thread blocked in render_queue_draw_sync.
-        // NOTE: the GE finish callback is NOT fired here. On real PSP the
-        // finish callback fires per-list at the FINISH command, which is
-        // exactly what psp_ge.cpp's GE_CMD_FINISH path does. Firing it
-        // again at queue-drain time was a mistimed double-fire (issue #10).
+        // Notify any thread blocked in render_queue_draw_sync. NOTE: the GE finish callback is NOT fired here.
         if (g_ge_queue.empty()) {
             g_ge_done_cv.notify_all();
         }

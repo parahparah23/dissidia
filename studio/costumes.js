@@ -1,10 +1,7 @@
 /* Move Studio: a mod character's costumes (Character tab > Costumes). Loaded after skins.js.
-
-   The game asks for every character's costume models: obj/p_<code>_{1p,2p,3p,zako}.gmo (+ _a, the assist). Until
-   you add one, a costume is the main model (mod.json files point its paths at the 1P files). "Add costume…" gives
-   that costume model files of its own (copies of the main ones) and has Blender fit your model into them
-   (own_model.py bake_costume: the body is in the files, so the costume isn't in body.models and no skin applies).
-   Remove points it back at the main model; Save deletes its files. */
+   
+   The game asks for every character's costume models: obj/p_<code>_{1p,2p,3p,zako}.gmo (+ _a, the assist). Until you
+   add one, a costume is the main model (mod.json files point its paths at the 1P files). */
 'use strict';
 const CST_SLOTS = [['2p', 'Costume 2'], ['3p', 'Costume 3'], ['zako', 'Manikin']];
 const CST = { job: null, c: null, state: '', message: '', timer: null };

@@ -29,9 +29,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DFX = os.path.normpath(os.path.join(HERE, '..', '..', '..', '..', 'blender', 'io_scene_dissidia', 'dfx'))
 CACHE = 'readme_charmod_fep_ids.json'     # in the mods dir ('readme*' is never served to the game)
 
-# ids (id >> 18) kept free for characters that are not a mod folder. Empty: the hand-made extras that had them
-# (forge/ffxv_tools/fep_rebase/rebase_extras.py, 2026-10-22) are gone (Vivi, Y'shtola) or a mod folder that carries its
-# ids in its own packages (Noctis 3221 / 5269), which must not count as clashing with themselves.
+# ids (id >> 18) kept free for characters that are not a mod folder. Empty: the hand-made extras that had them are gone
+# (Vivi, Y'shtola) or a mod folder that carries its ids in its own packages (Noctis 3221 / 5269), which must not count
+# as clashing with themselves.
 RESERVED = set()
 ASSIST = 2048                              # retail: assist package id = main id + 2048
 

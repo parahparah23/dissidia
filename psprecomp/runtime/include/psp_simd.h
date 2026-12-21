@@ -1,9 +1,8 @@
 #pragma once
 // SIMD kernels for the CPU-heavy per-frame loops (issue #159 follow-up), each with a plain scalar reference.
 //
-// Levels: SCALAR (the reference code), BASE (SSE2 on x86-64, NEON on arm64: always present there), AVX2 (x86 only, picked at run
-// time with cpuid, or always when the build is the x86-64-v3 one). PSPRECOMP_SIMD=0 forces the scalar reference, =1 caps at BASE,
-// anything else / unset = the best the CPU has.
+// Levels: SCALAR (the reference code), BASE (SSE2 on x86-64, NEON on arm64: always present there), AVX2 (x86 only,
+// picked at run time with cpuid, or always when the build is the x86-64-v3 one).
 //
 // Every kernel is BIT-EXACT against its scalar reference: no FMA, no reassociation, the same IEEE operations in the same order
 // (the build compiles with -ffp-contract=off; the AVX2 functions are compiled for "avx2" only, which has no FMA instructions).
@@ -47,9 +46,8 @@ inline void convert_rgba(const float* px, uint32_t* out, int n) {
     f(px, out, n);
 }
 
-// MenuLayer::put_nb over a row of n pixels with per-pixel colours given in planes (r, g, b and the colour's own alpha ca).
-// For each x: a = ca[x] * cov; a *= opacity; skipped when a <= 0 (the pixel is left alone), else a is clamped to 1 and the pixel
-// at dst + 4x is blended exactly as put_nb does. *first / *last = the first and last x not skipped (-1 / -1 when none).
+// MenuLayer::put_nb over a row of n pixels with per-pixel colours given in planes (r, g, b and the colour's own alpha
+// ca).
 using BlendRowFn = void (*)(float* dst, const float* r, const float* g, const float* b, const float* ca, int n, float cov, float opacity, int* first,
                             int* last);
 BlendRowFn blend_row_fn(int lvl);

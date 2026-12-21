@@ -3,8 +3,8 @@
 //     { if (vn::ok(ctx->vfpu_ctrl)) vn::X(...); else vfpu_X(...); }
 // against the PPSSPP interpreter run the way the old entry points ran it, and compares bit for bit: VFPU registers,
 // control registers (prefixes, CC), GPRs, guest memory. Inputs: random register files with NaN (quiet / signalling,
-// random payloads), +-inf, +-0, denormals, small exact values and random bits; random prefixes in 30% of the cases
-// (the native code must then step aside). Modes:
+// random payloads), +-inf, +-0, denormals, small exact values and random bits; random prefixes in 30% of the cases (the
+// native code must then step aside).
 //   test_vfpu_native [iters] [seed]   random registers and operands, every op x size
 //   ... --exhaustive                  additionally every vd/vs/vt (and cond) combination of every size, random data
 //   ... --const                       additionally a set of compile-time-constant operand instantiations (as in the

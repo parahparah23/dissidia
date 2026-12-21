@@ -1,6 +1,5 @@
-// psp_astc_levels: the phone pack's .astc files with pre-built mip levels (the "PRMP" tail written by tools/texpack_astc.py, issue #145).
-// The fixture is a 20x12 picture made by texpack_astc.py (--min-psnr 0: 6x6 blocks, levels 20x12, 10x6, 5x3, 2x1, 1x1); the fnv1a64
-// of each level's pixels is astcenc -dl's decode of that level alone (the reference decoder, not ours).
+// psp_astc_levels: the phone pack's .astc files with pre-built mip levels (the "PRMP" tail written by
+// tools/texpack_astc.py, issue #145).
 #include "psp_tex_pack.h"
 
 #include <cstdio>

@@ -26,10 +26,6 @@ struct PspThreadExitException : public std::exception {
 };
 
 /// Thread status enum — models PSP kernel thread states.
-/// DORMANT: created but not started; READY: runnable; RUNNING: executing;
-/// WAIT: blocked on semaphore/event; WAIT_SLEEP: blocked via SleepThread
-/// (distinct from WAIT so WakeupThread can identify sleep-blocked threads);
-/// DEAD: exited.
 enum ThreadStatus {
     DORMANT    = 0,
     READY      = 1,
@@ -46,14 +42,7 @@ static constexpr int MAX_THREADS = 64;
 /// enters a tight compute loop with no yield calls (RUNTIME-06).
 static constexpr int SCHED_TIMEOUT_MS = 50;
 
-/// Instruction-budget reload value for emitted loop-back-edge preemption
-/// points (#66, design approach (a)). The emitter decrements
-/// `ctx->preempt_budget` once per loop back-edge pass; when it reaches <= 0 the
-/// generated code calls `sched_preempt()`, which reloads it to this value. This
-/// is a generic, title-agnostic constant (purity gate): ~100k back-edge passes
-/// between reschedule checks keeps the dead-effect counter overhead negligible
-/// on straight-line-dominated code while bounding how long a syscall-free spin
-/// runs before reaching a preemption point once the flag is enabled.
+/// Instruction-budget reload value for emitted loop-back-edge preemption points (#66, design approach (a)).
 static constexpr int32_t SCHED_PREEMPT_BUDGET = 100000;
 
 /// Per-thread state for PSP cooperative scheduler.
@@ -105,15 +94,10 @@ int psp_thread_start(int thid);
 /// Uses 50ms timedwait safety valve (RUNTIME-06).
 void sched_yield_point();
 
-/// Instruction-budget preemption hook (#66, design approach (a)) — called from
-/// emitted code at loop back-edges when `ctx->preempt_budget` hits <= 0.
-/// DEFAULT-OFF: with the `PSPRECOMP_PREEMPT` env var unset or "0" this only
-/// reloads `ctx->preempt_budget` to SCHED_PREEMPT_BUDGET and returns (no yield),
-/// so the decrement is a dead effect and Patapon behavior is unchanged. When
-/// `PSPRECOMP_PREEMPT=1` it reloads the budget and additionally takes a fair
-/// cooperative yield (step 3 wires the real preemptive yield; today the enabled
-/// path reuses `sched_yield_point()`). Always resets the budget so the spin loop
-/// does not call back every iteration.
+/// Instruction-budget preemption hook (#66, design approach (a)) — called from emitted code at loop back-edges when
+/// `ctx->preempt_budget` hits <= 0. DEFAULT-OFF: with the `PSPRECOMP_PREEMPT` env var unset or "0" this only reloads
+/// `ctx->preempt_budget` to SCHED_PREEMPT_BUDGET and returns (no yield), so the decrement is a dead effect and Patapon
+/// behavior is unchanged.
 void sched_preempt(recomp_context* ctx);
 
 /// Mark current thread DEAD, decrement g_alive_threads, wake next thread.
@@ -142,10 +126,8 @@ int psp_thread_sleep_current();
 /// Returns 0 on success.
 int psp_thread_wakeup(int thid);
 
-/// Block current thread until target thread reaches DEAD status.
-/// timeout_us > 0: wait up to timeout_us microseconds.
+/// Block current thread until target thread reaches DEAD status. timeout_us > 0: wait up to timeout_us microseconds.
 /// timeout_us <= 0: wait up to 5 seconds (safety valve).
-/// Returns 0 on success, SCE_KERNEL_ERROR_WAIT_TIMEOUT on timeout.
 int psp_thread_wait_end(int thid, int timeout_us);
 
 /// Set thread to WAIT status (called by HLE stubs for semaphore/event waits).

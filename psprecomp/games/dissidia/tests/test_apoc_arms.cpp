@@ -1,11 +1,7 @@
 // Host test for roster.cpp's Apocalypsis arms (roster.txt apocarms=ARM0,NARM,ID1[,ID2..]): fake guest RAM, a fake
 // FUN_08AD20BC (a bullet visual's per-frame matrix; the wrapper records listed bullets), fake bullets / emitters / magi
 // records, a fake engine pose of the 12 arm bones (shown in the crown, then gone at their hand-off) and FUN_0880EA20
-// (bone_post_hook -> apoc_bone_post). Checks: each bullet is carried by the arm that vanished nearest to it, whatever
-// order the bullets come in; the arm sits on its bullet (model space, through the model -> world matrix) with its blade
-// (+Y) along the bullet's direction, scale 1, turning smoothly from its last shown pose; a gone bullet lets its arm go
-// (hidden); other records, other characters and the menu overlay are left alone; without the token nothing is hooked.
-//   g++ -std=c++17 -I<repo>/runtime/include -I<repo>/work/output/include -I<repo>/games/dissidia/runtime
+// (bone_post_hook -> apoc_bone_post).
 //       -o /tmp/test_apoc_arms test_apoc_arms.cpp; /tmp/test_apoc_arms
 #include "../runtime/roster.cpp"
 #include <map>

@@ -1,5 +1,4 @@
 // GL-on-Vulkan layer core: frames in flight, command recording, barriers, render passes, pipelines, descriptors, draws.
-// See vkgl.h for the conventions (GL-orientation images, inverted front face, clip depth fix in the shader).
 #include "psp_spike.h"
 #include "vkgl.h"
 #include "vkgl_internal.h"
@@ -1059,13 +1058,12 @@ static VkPipeline create_pipeline(const PipeKey& k, VkShaderModule vsm, VkShader
 }
 
 // ------------------------------------------------------------------------------------------------------------------
-// Pipeline cache + warm-up. A pipeline is the driver's own shader compile (the SPIR-V is only its input) and it happens the first time a
-// draw needs a state / program / render pass combination: mid-fight that is a hitch. Two things take it out of play:
+// Pipeline cache + warm-up. A pipeline is the driver's own shader compile (the SPIR-V is only its input) and it happens
+// the first time a draw needs a state / program / render pass combination: mid-fight that is a hitch.
 //  - the VkPipelineCache is kept in <vk cache>/pipecache_<device uuid>.bin (the driver checks the header itself), so a pipeline made in an
 //    earlier run costs a lookup, not a compile;
-//  - every pipeline the game asks for is also written to <vk cache>/pipelines_<device uuid>.rec (program = the two SPIR-V cache keys,
-//    render pass = its formats, the rest of the key). At start-up warm_pipelines() builds them all behind the progress screen, so the first
-//    draw that wants one finds it in pre_pipes.
+//  - every pipeline the game asks for is also written to <vk cache>/pipelines_<device uuid>.rec (program = the two
+//    SPIR-V cache keys, render pass = its formats, the rest of the key).
 // ------------------------------------------------------------------------------------------------------------------
 namespace {
 struct PipeRec { uint64_t vs_h, fs_h; uint32_t fmt[3]; uint32_t pad; PipeKey k; };
@@ -1212,9 +1210,8 @@ static VkPipeline make_pipeline(const PipeKey& k, Program& p) {
     return pipe;
 }
 
-// Build every recorded pipeline ahead of play. With a saved driver cache (they were all compiled before) this only starts a background thread
-// and returns at once. Without one it builds them here and `progress(done, total)` is called on this thread between batches.
-// Returns how many were built or are being built.
+// Build every recorded pipeline ahead of play. With a saved driver cache (they were all compiled before) this only
+// starts a background thread and returns at once.
 size_t core_warm_pipelines(void (*progress)(int, int)) {
     if (!G || !G->pipe_rec_on || G->rec_loaded.empty() || G->warm_thread.joinable()) return 0;
     Globals& gl = *G;

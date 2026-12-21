@@ -274,7 +274,7 @@ def apply_skin(gmo_bytes, skin):
     m = Model(gmo_bytes)
     s = m.slots()
     ss = skin['slots']
-    # ghosts by Part: a model may keep fewer ghosts than the skin carries (Noctis keeps warp_ghost1 only, 2026-10-29)
+    # ghosts by Part: a model may keep fewer ghosts than the skin carries
     sk = {g['part']: k for k, g in enumerate(ss['ghosts'])}
     missing = [g['part'] for g in s['ghosts'] if g['part'] not in sk]
     assert not missing, 'skin has no ghost for Part(s) %s (it carries %s)' % (missing, sorted(sk))
@@ -296,9 +296,8 @@ def apply_skin(gmo_bytes, skin):
 
 # ---------------------------------------------------------------- skin from another model's body
 # ---------------------------------------------------------------- vertex ranges
-# Positions / UVs are stored normalised against the model-wide ranges in the mesh model's 0x8015 commands
-# (sel 0x180: pos offset xyz + scale xyz; sel 0x3: uv offset + scale). A part copied from another model (a Blender
-# export may have picked other ranges) is re-encoded against the rig's ranges.
+# Positions / UVs are stored normalised against the model-wide ranges in the mesh model's 0x8015 commands (sel 0x180:
+# pos offset xyz + scale xyz; sel 0x3: uv offset + scale).
 def model_ranges(m):
     r = {}
     for c in m.mm.find(0x8015):
@@ -364,10 +363,9 @@ def requantize_part(part_bytes, src_r, dst_r, what=''):
     return p.to_bytes(), worst
 
 
-# Widening: a body (or weapon) that reaches past the rig's range gets a wider one instead of an error or clipping.
-# The skin records the range its parts are encoded in (skin['ranges']); apply_skin re-encodes the model's other parts
-# into it and writes it into the model's 0x8015 commands. The normalised limits of each stored width (kind 1: 8 bit,
-# 2: 16 bit; 3: float has none):
+# Widening: a body (or weapon) that reaches past the rig's range gets a wider one instead of an error or clipping. The
+# skin records the range its parts are encoded in (skin['ranges']); apply_skin re-encodes the model's other parts into
+# it and writes it into the model's 0x8015 commands.
 _KLIM = {'pos': {1: (-1.0, 127 / 128), 2: (-1.0, 32767 / 32768)}, 'uv': {1: (0.0, 255 / 128), 2: (0.0, 65535 / 32768)}}
 RANGE_MARGIN = 0.02
 

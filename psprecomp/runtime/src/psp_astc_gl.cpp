@@ -1,5 +1,6 @@
-// ASTC texture-pack files as GPU blocks (issue #145): does the renderer sample ASTC LDR, and the upload of a file's levels.
-// Render thread only (GL calls). psp_ge_texture.cpp decides with these; runtime/tests/test_astc_gl.cpp runs them on a real driver.
+// ASTC texture-pack files as GPU blocks: does the renderer sample ASTC LDR, and the upload of a file's levels. Render
+// thread only (GL calls). psp_ge_texture.cpp decides with these; runtime/tests/test_astc_gl.cpp runs them on a real
+// driver.
 #include "psp_astc_gl.h"
 #include "psp_tex_pack.h"
 #include "psp_gl.h"

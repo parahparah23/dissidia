@@ -350,7 +350,6 @@ static PspDebugReply handle_screenshot(const char* args) {
 //   LOGGZ  <name> <offset> <len>   -> OK <gzlen> <rawlen>\n + gzip member of those rawlen bytes (members concatenate to a valid gzip)
 // <name> is a bare file name or <dir>/<name> with <dir> one of crash, crashes, logs (no .., no absolute paths, no
 // backslashes); only log-like files are served (never saves, settings, cloud.ini / cloud/, tokens, keys).
-// PSPRECOMP_DEBUG_LOGS=0 switches the three commands off.
 // ---------------------------------------------------------------------------
 
 static constexpr size_t LOG_MAX_CHUNK = 4u << 20;
@@ -595,9 +594,7 @@ PspDebugReply psp_debug_handle_line(const char* line,
         return make_ok_empty();
     }
     if (line[0] == 'F' && line[1] == 'F' && line[2] == ' ') {
-        // FF <ms> [x]: fast-forward for up to ms (clamped to 120 s; 0 stops it). The game's clock jumps from vblank
-        // to vblank instead of waiting, so it runs as fast as frames render (x > 1: at most x times real time): a
-        // quick drive to some screen
+        // FF <ms> [x]: fast-forward for up to ms (clamped to 120 s; 0 stops it).
         extern void psp_display_fast_forward(int64_t ms, int factor);
         unsigned long ms = 0, x = 0;
         const char* end = nullptr;
@@ -754,8 +751,8 @@ static void server_loop(int port) {
     struct sockaddr_in addr{};
     addr.sin_family      = AF_INET;
     addr.sin_port        = htons(static_cast<uint16_t>(port));
-    // Dev builds listen on every interface (so pull_log.py can reach a phone / handheld over Wi-Fi; peers other than this machine
-    // may only use I and the LOG commands); a tagged release listens on loopback only. PSPRECOMP_DEBUG_BIND=loopback|lan overrides.
+    // Dev builds listen on every interface (so pull_log.py can reach a phone / handheld over Wi-Fi; peers other than
+    // this machine may only use I and the LOG commands); a tagged release listens on loopback only.
     const bool lan = g_bind_lan;
     addr.sin_addr.s_addr = htonl(lan ? INADDR_ANY : INADDR_LOOPBACK);
 

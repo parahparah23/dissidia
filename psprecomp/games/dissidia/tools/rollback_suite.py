@@ -35,7 +35,7 @@ import mp_test as m  # noqa: E402
 
 HOME = os.path.expanduser('~')
 WORK = os.path.expanduser(os.environ.get('RBQA_WORK', '~/dissidia/work_rollback_qa'))
-SAVE = os.path.expanduser(os.environ.get('RBQA_SAVE', os.path.join(WORK, 'ms0')))   # (12 Dec) RBQA_SAVE=<ms0 folder>: another save for both copies (never written back)
+SAVE = os.path.expanduser(os.environ.get('RBQA_SAVE', os.path.join(WORK, 'ms0')))   # RBQA_SAVE=<ms0 folder>: another save for both copies (never written back)
 RIG = os.path.expanduser(os.environ.get('RBQA_RIG', '~/dissidia/rollback_qa'))
 CLAIMS = os.path.expanduser('~/dissidia/tt/headless/claims.md')
 RT = os.path.expanduser('~/dissidia/rollback_rt/rt.py')
@@ -59,7 +59,7 @@ EV = [   # (kind, regex): lines that become timestamped events
     ('barriers', re.compile(r'\[ROLLBACK\] loading barriers (\d+).*?rollbacks that did cross one (\d+), resyncs (\d+)')),
     ('netsync', re.compile(r'\[NETSYNC\] (\d+) frames? compared.*?(\d+) mismatch', re.I)),
     ('cutin0', re.compile(r'\[ROLLBACK\] frame (\d+): no fighter stepped for a while')),
-    ('kofin', re.compile(r'\[KOCAM\] t=\S+ retail finish start .*match-ending')),   # (12 Dec) the random pads won the match: the finish and the rematch follow   # the game holds the fight (EX Mode cut-in, summons): no checks are sent
+    ('kofin', re.compile(r'\[KOCAM\] t=\S+ retail finish start .*match-ending')),   #  the random pads won the match: the finish and the rematch follow   # the game holds the fight (EX Mode cut-in, summons): no checks are sent
     ('cutin1', re.compile(r'\[ROLLBACK\] frame (\d+): the fighters step again after')),
 ]
 COUNT = {   # counters: name -> regex
@@ -67,13 +67,13 @@ COUNT = {   # counters: name -> regex
     'forced_barrier': re.compile(r'test: forced rollback from frame'),
     'corrupt_applied': re.compile(r'test: fighter 0 moved|test: CORRUPT_PAD: this copy plays another pad'),
     'tt_outside': re.compile(r'\[TTLOCK\] frame \d+ delivered in lock step outside a root pass'),   # a tag rollback frame given out from the game's loading loop
-    'rsinv': re.compile(r'\[ROLLBACK\] RSINV '),   # (11 Dec) a resync broke one of its rules (only the _OLD opt-outs log these): learned while split, patched unwritten / mixed lines, left a checked structure out
+    'rsinv': re.compile(r'\[ROLLBACK\] RSINV '),   # a resync broke one of its rules (only the _OLD opt-outs log these): learned while split, patched unwritten / mixed lines, left a checked structure out
     'wait_other': re.compile(r'waiting for the other player'),
     'rb_wait': re.compile(r'\[NETLINK\] rollback: waiting at frame'),
     'strict_timeout': re.compile(r'\[NETLINK\] strict wait'),
     'drawsync': re.compile(r'DrawSync timeout', re.I),
     'ge_limit': re.compile(r'\[GE\] (Hit command limit|list .*stalled)'),
-    'ge_garbage': re.compile(r'\[GE\] a list ran into data'),   # (11 Dec: + 'ran into data', the first sign of a list read while it was rewritten)
+    'ge_garbage': re.compile(r'\[GE\] a list ran into data'),
     'crash': re.compile(r'SIGSEGV|SIGABRT|SIGBUS|FATAL|Segmentation fault|abort\(\)|0xCDCDCDCD|unhandled exception|backtrace watchdog', re.I),
     'oos_toast': re.compile(r'Out of sync with another player|still out of sync'),
     'gave_up': re.compile(r'GAVE UP'),
@@ -88,7 +88,7 @@ COUNT = {   # counters: name -> regex
     'libc_wrong': re.compile(r'\[GAME\] libc:%s: something wrong'),
     'vals': re.compile(r'hashed values differ between the copies'),
     'resim_nostep': re.compile(r'\[ROLLBACK\] RESIM STEPPED NOTHING'),
-    'noop_redo': re.compile(r'redone different \([1-9]\d* with unchanged pads\)'),   # (11 Dec) REDO totals: lines a rollback with unchanged pads redid differently
+    'noop_redo': re.compile(r'redone different \([1-9]\d* with unchanged pads\)'),   # REDO totals: lines a rollback with unchanged pads redid differently
 }
 
 
@@ -165,9 +165,9 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     rb_off = sc.get('rollback') is False
     agree, differ = evs(tails, 'agree'), evs(tails, 'differ')
     M['checks_agree'] = {s: sum(1 for a in agree if a[1] == s) for s in tails}
-    # (11 Dec) A lock-step link (ROLLBACK=0) logs no 'check at frame N agrees' line (comm_battle.cpp prints those for rollback links only; a lock-step
-    # mismatch ends the battle with 'the battles differ', caught by battle_not_ended_early): its checks are counted from the summary line. The baselines
-    # mode_rb0_0 / mode_rb0_100 failed checks_ran with 0 although 90+ checks had agreed. RBQA_LSCHECKS_OLD=1: the old count.
+    # A lock-step link (ROLLBACK=0) logs no 'check at frame N agrees' line (comm_battle.cpp prints those for rollback
+    # links only; a lock-step mismatch ends the battle with 'the battles differ', caught by battle_not_ended_early): its
+    # checks are counted from the summary line.
     if rb_off and not os.environ.get('RBQA_LSCHECKS_OLD'):
         for _, s_, g in evs(tails, 'lsstat'):
             M['checks_agree'][s_] = max(M['checks_agree'].get(s_, 0), int(g[1]))
@@ -226,9 +226,9 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             if ts and fight_t1:   # the tail of the run: no check for a long time
                 gp.append((fight_t1 - ts[-1], ts[-1], fight_t1))
             gaps[side] = gp
-        # (11 Dec) A gap that spans a stretch where the game itself held the fight (no fighter stepped: the EX Mode cut-in, ~1.3 s; seed 2 runs at frame ~1998
-        # failed no_stall at 1.62 s in det_force7_30 and the corrupt scenarios alike, fps 30 throughout) is the game's pause, not a netcode stall: kept apart
-        # as max_gap_cutin_s. RBQA_CUTIN_GAP_OLD=1: counted as a stall, as before.
+        # A gap that spans a stretch where the game itself held the fight (no fighter stepped: the EX Mode cut-in, ~1.3
+        # s; seed 2 runs at frame ~1998 failed no_stall at 1.62 s in det_force7_30 and the corrupt scenarios alike, fps
+        # 30 throughout) is the game's pause, not a netcode stall: kept apart as max_gap_cutin_s.
         cutins = {}
         for side in tails:
             iv, t0 = [], None
@@ -238,8 +238,8 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
                 elif k == 'cutin1' and t0 is not None: iv.append((t0, t)); t0 = None
             if t0 is not None: iv.append((t0, t0 + 3.0))
             cutins[side] = iv
-        # (12 Dec, all1v1h2 det_force_30v240 42.6 s, net_jit 6.7 s: the random pads won the match; the finish, the results and the rematch walk sent no checks)
-        # a gap that ends after the side's first match-ending finish is the end of the match, not a stall: kept apart as max_gap_after_ko_s. RBQA_KO_GAP_OLD=1: counted.
+        # a gap that ends after the side's first match-ending finish is the end of the match, not a stall: kept apart as
+        # max_gap_after_ko_s.
         ko_t = {side: min([t for (t, k, g) in tails[side].ev if k == 'kofin' and t is not None] + [None], key=lambda x: (x is None, x)) for side in tails}
         ko_old = bool(os.environ.get('RBQA_KO_GAP_OLD'))
         kgap = 0.0
@@ -280,9 +280,8 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
             den = sum((x - mx) ** 2 for x in xs) or 1e-9
             return round(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den, 1)
-        # (11 Dec) the slope over the whole window failed 90 s runs on ONE late allocation step (net_jit: +16 MB at 40-48 s, flat 459 -> 463 MB after; the same in the
-        # corrupt scenarios, patched one by one before). A leak keeps growing, so the check takes the slope of the window's second half; the whole-window slope is
-        # kept as rss_mb_per_min_all. RBQA_RSS_FULL_OLD=1: the whole window decides, as before.
+        # the slope over the whole window failed 90 s runs on ONE late allocation step (net_jit: +16 MB at 40-48 s, flat
+        # 459 -> 463 MB after; the same in the corrupt scenarios, patched one by one before).
         full_old = bool(os.environ.get('RBQA_RSS_FULL_OLD'))
         for side, v in rss.items():
             pts = [(t, mb) for t, mb in v if t >= fight_t0 + sc.get('rss_from', 20)]   # (rss_from: warm-up seconds skipped; fast-GE scenarios keep growing ~1.5 min, see rollback-qa.md)
@@ -305,23 +304,25 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     C.append(ck('no_cloud_sync', cnt['cloud'] == 0, cnt['cloud'], 0))
     if exp == 'peer_leaves':
         return M, C
-    # (12 Dec) a contained garbage list (psp_ge.cpp guard: the slice ends, the GE state is restored, no transfer / SIGNAL) in the second after a resync is
-    # a known limitation (docs/rollback-qa.md "after a resync the GE runs into data"): it fails only outside the fault scenarios, which inject the split on
-    # purpose; a drawsync timeout / command limit fails everywhere. RBQA_GE_GARBAGE_STRICT=1: every one fails.
+    # a contained garbage list (psp_ge.cpp guard: the slice ends, the GE state is restored, no transfer / SIGNAL) in the
+    # second after a resync is a known limitation (docs/rollback-qa.md "after a resync the GE runs into data"): it fails
+    # only outside the fault scenarios, which inject the split on purpose; a drawsync timeout / command limit fails
+    # everywhere.
     gg_counts = sc.get('cls') != 'fault' or bool(os.environ.get('RBQA_GE_GARBAGE_STRICT'))
     M['ge_garbage_lists'] = cnt['ge_garbage']
     C.append(ck('no_drawsync_timeout', cnt['drawsync'] == 0 and cnt['ge_limit'] == 0 and (cnt['ge_garbage'] == 0 or not gg_counts), [cnt['drawsync'], cnt['ge_limit'], cnt['ge_garbage']], 0))
     C.append(ck('rb_resim_stepped', cnt['resim_nostep'] == 0, cnt['resim_nostep'], 0, 'a re-simulation of 3+ frames that left the state hash unchanged (the game was in its loading loop: the scene ran with the pause filter, no fighter stepped)'))
     envs = [sc.get('env', {}), sc.get('env_a', {}), sc.get('env_b', {})]
-    # (13 Dec) and the diagnostic RBQA_ENV / RBQA_ENV_B variables: forced FFA runs set ROLLBACK_FORCE there (ffa5 / ffa6), and no_noop_rollbacks failed in every
-    # one of them on the forced rollbacks' by-design differences
+    # and the diagnostic RBQA_ENV / RBQA_ENV_B variables: forced FFA runs set ROLLBACK_FORCE there (ffa5 / ffa6), and
+    # no_noop_rollbacks failed in every one of them on the forced rollbacks' by-design differences
     envs += [{kv.partition('=')[0].strip(): kv.partition('=')[2] for kv in filter(None, os.environ.get(n_, '').split(';'))} for n_ in ('RBQA_ENV', 'RBQA_ENV_B')]
-    # (12 Dec) and not with an injected fault: ROLLBACK_CORRUPT / CORRUPT_PAD make B's live pass differ from what a re-simulation with the same pads does, by design
-    # (fault_corrupt_300 / fault_corrupt_pad_300: 93 lines on B only, all in the fault window). The same for det_orb_resync's injected split (CRYSTAL_STOP on B
-    # alone) and forced resync (RESYNC_AT): its re-simulation starts from the patched state (12 Dec: 30 lines in 3 of 16 runs, with and without the sphere ranges)
+    # and not with an injected fault: ROLLBACK_CORRUPT / CORRUPT_PAD make B's live pass differ from what a re-simulation
+    # with the same pads does, by design (fault_corrupt_300 / fault_corrupt_pad_300: 93 lines on B only, all in the
+    # fault window).
     if not rb_off and not any(k.startswith(('PSPRECOMP_ROLLBACK_FORCE', 'PSPRECOMP_ROLLBACK_CORRUPT', 'PSPRECOMP_NETLINK_TEST_CRYSTAL_STOP', 'PSPRECOMP_ROLLBACK_RESYNC_AT')) for e in envs for k in e):
-        # (11 Dec, ffa_rb_100) a late word of a player out of the FFA differed from the guess but changed no stream (the out player's word is read as 0):
-        # each such word started a rollback with unchanged pads, and A's re-simulations redid 306,794 lines differently. PSPRECOMP_TTRB_UNUSED_OLD=1 makes this fail.
+        # a late word of a player out of the FFA differed from the guess but changed no stream (the out player's word is
+        # read as 0): each such word started a rollback with unchanged pads, and A's re-simulations redid 306,794 lines
+        # differently.
         C.append(ck('no_noop_rollbacks', cnt['noop_redo'] == 0, cnt['noop_redo'], 0, 'REDO totals: no line redone differently by a rollback with unchanged pads (only forced rollbacks have unchanged pads)'))
     if not rb_off and exp != 'rb_off_one':
         C.append(ck('rollback_active', cnt['rb_on'] >= len(tails), cnt['rb_on'], len(tails), 'both copies logged "rollback netcode on"'))
@@ -330,11 +331,12 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
       C.append(ck('checks_ran', all(v >= min_checks for v in M['checks_agree'].values()), M['checks_agree'], '>=%d each' % min_checks))
     fault_expect = exp in ('corrupt', 'rb_off_one')
     if exp == 'corrupt':
-        # (11 Dec) the hook only runs in tracked frames: CORRUPT=20 never applied and the run looked like a silent desync. Check that the fault went in first.
+        # the hook only runs in tracked frames: CORRUPT=20 never applied and the run looked like a silent desync. Check
+        # that the fault went in first.
         if any(k in e for k in ('PSPRECOMP_ROLLBACK_CORRUPT', 'PSPRECOMP_ROLLBACK_CORRUPT_PAD') for e in (sc.get('env', {}), sc.get('env_a', {}), sc.get('env_b', {}))):
           C.append(ck('corrupt_applied', cnt['corrupt_applied'] >= 1, cnt['corrupt_applied'], '>=1', 'the test hook logged "fighter 0 moved" / "CORRUPT_PAD" (else the injection frame is before the tracked battle)'))
         C.append(ck('fault_detected', M['divergences'] >= 1, M['divergences'], '>=1', 'a silent desync would show no differing check'))
-    if not rb_off:   # (11 Dec, fault_corrupt_300) the resync rules: PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD / RS_UNWRITTEN_OLD / RS_STRUCT_FOREIGN_OLD / RS_PTRLINE_OLD each make this fail
+    if not rb_off:
         C.append(ck('resync_invariants', cnt['rsinv'] == 0, cnt['rsinv'], 0, '[ROLLBACK] RSINV lines: by-design learning while split, unwritten / mixed lines patched, checked structures not served'))
     if exp != 'rb_off_one':
         C.append(ck('repaired_in_time', not slow, {'slow': [(e[0], e[1], e[2]) for e in slow][:6]}, '<=%.0f s each, none open at the end' % lim['repair_s']))
@@ -343,7 +345,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
         C.append(ck('divergences', M['divergences'] <= sc['max_divergences'], M['divergences'], '<=%d' % sc['max_divergences']))
     elif not fault_expect and exp not in ('corrupt', 'orb'):   # (orb: det_orb_resync parts the copies' spheres on purpose)
         C.append(ck('no_divergence', M['divergences'] == 0, M['divergences'], 0, 'first at frame %s' % M['first_differ_frame']))
-    if sc.get('min_holds'):   # (12 Dec) a scenario built around cut-in holds (scripted summons): each copy must have held the fight that often, or it tested nothing
+    if sc.get('min_holds'):   # a scenario built around cut-in holds (scripted summons): each copy must have held the fight that often, or it tested nothing
         nh = {side: sum(1 for (t, k, g) in tails[side].ev if k == 'cutin0') for side in tails}
         C.append(ck('holds_happened', all(n >= sc['min_holds'] for n in nh.values()), nh, '>=%d per copy' % sc['min_holds'], '"no fighter stepped for a while" (a cut-in held the fight)'))
     if sc.get('verify'):
@@ -369,7 +371,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             C.append(ck('rollback_depth', M['max_depth'] <= dl and (sc.get('verify') or M['depth_9plus'] == 0), [M['max_depth'], M['depth_9plus']], '<=%d' % dl))
             C.append(ck('scan_cost', M['scan_ms_max'] <= lim['max_scan_ms'], M['scan_ms_max'], '<=%.1f ms/frame' % lim['max_scan_ms']))
             C.append(ck('undo_size', M['undo_b_max'] <= lim['max_undo_b'], M['undo_b_max'], '<=%d B/frame' % lim['max_undo_b']))
-        if sc.get('ts_slip_ms') is not None:   # (11 Dec) the time-sync slowdown of a copy on a lossy asymmetric link must stay a few frames' worth, not 9 % of the fight
+        if sc.get('ts_slip_ms') is not None:   # the time-sync slowdown of a copy on a lossy asymmetric link must stay a few frames' worth, not 9 % of the fight
             sl = {}
             for _, s_, g in evs(tails, 'tsslip'): sl[s_] = max(sl.get(s_, 0), int(g[0]))
             M['ts_slip_ms'] = sl
@@ -409,12 +411,13 @@ def scenarios():
     L = []
     # 1 determinism / exactness: forced rollbacks with unchanged pads
     L.append(S('det_force7_30', 'determinism', ['smoke', 'determinism', 'all'], 'forced rollback (4 frames) every 7 frames, unchanged pads, no lag, 30 fps both: re-simulated hash == original',
-               secs=90, rss_from=40, env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20))   # (13 Dec: 60 s measured only the warm-up, 24 MB in 64 s: 28.5 / 36 MB/min with the malloc fix; as det_force5_start)
+               secs=90, rss_from=40, env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20))
     L.append(S('det_force5_start', 'determinism', ['determinism', 'all'], 'FORCE=5 from the first frames on (fight start, loading passes)', secs=90, rss_from=40,
-               env={'PSPRECOMP_ROLLBACK_FORCE': '5'}, verify=True, min_rollbacks=20))   # (12 Dec: 45 s never got past the fight-start warm-up, ~+20 MB in 40 s: 24 / 43 MB/min on the same build)
-    # (11 Dec) A 1-on-1 fight has no loading barrier any more: the rollback engine starts once the battle proper runs (after the fight-start loads; release
-    # regression: 'loading barriers 0', forced_rollbacks_ran 0). Only tag battles load during the fight (call-ins, rebuilds) and roll back across those loads
-    # by design, so the barrier test runs as a 2v2 tag fight (mp_diverge's KO list brings the call-ins). RBQA_BARRIER_1V1_OLD=1: the old 1-on-1 form.
+               env={'PSPRECOMP_ROLLBACK_FORCE': '5'}, verify=True, min_rollbacks=20))
+    # A 1-on-1 fight has no loading barrier any more: the rollback engine starts once the battle proper runs (after the
+    # fight-start loads; release regression: 'loading barriers 0', forced_rollbacks_ran 0). Only tag battles load during
+    # the fight (call-ins, rebuilds) and roll back across those loads by design, so the barrier test runs as a 2v2 tag
+    # fight (mp_diverge's KO list brings the call-ins).
     if os.environ.get('RBQA_BARRIER_1V1_OLD'):
         L.append(S('det_force_barrier', 'determinism', ['determinism', 'all'], 'FORCE_BARRIER: roll back across every loading barrier with unchanged pads', secs=60,
                    env={'PSPRECOMP_ROLLBACK_FORCE_BARRIER': '1'}, verify=True, forced_barrier=True))
@@ -422,26 +425,30 @@ def scenarios():
         L.append(S('det_force_barrier', 'determinism', ['determinism', 'all'], 'FORCE_BARRIER in a tag 2v2 (mp_diverge): roll back across every loading barrier (call-ins) with unchanged pads',
                    kind='tag', secs=100, timeout=1500, env={'PSPRECOMP_ROLLBACK_FORCE_BARRIER': '1'}, verify=True, forced_barrier=True))
     L.append(S('det_force_30v60', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 fps / B 60 fps', secs=120, rss_from=50, fps_b=60, fps_target={'A': 30, 'B': 60},
-               # (11 Dec) RSS: the fast copy's GE side warms up for ~1.5 min (a step of ~65 MB 20 s in at 240 fps, then a falling slope: 180 s run 30v240 B 13.7 / 9.9 / 6.7 MB/min
-               # from 20 / 60 / 90 s), so the slope is measured from 50 s of a 120 s fight (30v240: 20-22 MB/min there in the 180 s run, limit 30; longer fights risk the random pads' KO ending the fight, no checks after it). fps: a forced rollback every 7 frames (4 frames re-simulated, full hashing) is
-               # ~6 ms of logic per frame on average and over 16.7 ms in some, so a 60 fps copy dips to ~87 % in a 5 s window: 85 % here, not 93 %.
+               # RSS: the fast copy's GE side warms up for ~1.5 min (a step of ~65 MB 20 s in at 240 fps, then a falling
+               # slope: 180 s run 30v240 B 13.7 / 9.9 / 6.7 MB/min from 20 / 60 / 90 s), so the slope is measured from
+               # 50 s of a 120 s fight (30v240: 20-22 MB/min there in the 180 s run, limit 30; longer fights risk the
+               # random pads' KO ending the fight, no checks after it). fps: a forced rollback every 7 frames (4 frames
+               # re-simulated, full hashing) is ~6 ms of logic per frame on average and over 16.7 ms in some, so a 60
+               # fps copy dips to ~87 % in a 5 s window: 85 % here, not 93 %.
                env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
     L.append(S('det_force_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 fps / B 240 fps (8 root passes per logic frame)', secs=120, rss_from=50, rss_mb_min=30, fps_b=240, fps_target={'A': 30, 'B': 240},
                env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))   # (fps limit: see det_force_30v60)
-    # (12 Dec, memory) a summon loads and frees its assets in steps of 25-70 MB on the 240 fps copy inside the 50-120 s window (37-65 MB/min measured, the old hold
-    # path alike); a 180 s run plateaued at ~4 MB/min after them (and longer fights risk the random pads' KO, which starts a rematch): rss_mb_min 90 here.
-    # (12 Dec) a summon cut-in on cue at mixed rates: the work save's Vaan (one right of Lightning) has a manual summon; A summons at 20 s, B at 45 s. The copies split
-    # when the cut-in ended one frame apart (the 240 fps copy ended the hold in a drawn-only pass, docs/rollback-qa.md known failure 00).
+    # a summon loads and frees its assets in steps of 25-70 MB on the 240 fps copy inside the 50-120 s window (37-65
+    # MB/min measured, the old hold path alike); a 180 s run plateaued at ~4 MB/min after them (and longer fights risk
+    # the random pads' KO, which starts a rematch): rss_mb_min 90 here. a summon cut-in on cue at mixed rates: the work
+    # save's Vaan (one right of Lightning) has a manual summon; A summons at 20 s, B at 45 s.
     L.append(S('det_summon_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 / B 240 fps, Vaan vs Vaan, a summon by each at frames 840 / 1590 (test aid TEST_SUMMON: the timed R + Circle missed whenever the fighter was trapped or busy)', secs=120, rss_from=50, rss_mb_min=90, fps_b=240, fps_target={'A': 30, 'B': 240},
                pick='right', env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_NETLINK_TEST_SUMMON': '0:840:28,1:1590:28'}, min_holds=2, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
     L.append(S('det_summon_lt_30v240', 'determinism', ['determinism'], 'FORCE=7, A 30 / B 240 fps, Lightning vs Lightning, a summon by each at frames 840 / 1590 (test aid)', secs=120, rss_from=50, rss_mb_min=90, fps_b=240, fps_target={'A': 30, 'B': 240},
                env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_NETLINK_TEST_SUMMON': '0:840:28,1:1590:28'}, min_holds=2, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
-    # (12 Dec) the EX Mode activation pause on cue at mixed rates: both EX gauges kept full over frames 400-2000 (test aid PSPRECOMP_NETLINK_TEST_EXFULL), R + Square by A at
-    # 25 s and by B at 45 s (EX Mode and summons are separate holds; this one needs no save setup).
+    # the EX Mode activation pause on cue at mixed rates: both EX gauges kept full over frames 400-2000 (test aid
+    # PSPRECOMP_NETLINK_TEST_EXFULL), R + Square by A at 25 s and by B at 45 s (EX Mode and summons are separate holds;
+    # this one needs no save setup).
     L.append(S('det_exmode_30v240', 'determinism', ['determinism', 'all'], 'FORCE=7, A 30 / B 240 fps, EX Mode entered on cue by each (gauge kept full, R + Square) at 25 / 45 s', secs=120, rss_from=50, rss_mb_min=30, fps_b=240,
                fps_target={'A': 30, 'B': 240}, timeline=[(25, 'exmode', 'A'), (45, 'exmode', 'B')],
                env={'PSPRECOMP_ROLLBACK_FORCE': '7', 'PSPRECOMP_NETLINK_TEST_EXFULL': '0:400-2000,1:400-2000'}, verify=True, min_rollbacks=20, limits={'min_fps_frac': 0.85}))
-    # (12 Dec) the two halves of det_exmode_30v240's split: mixed rates without forced rollbacks / forced rollbacks at one rate
+    # the two halves of det_exmode_30v240's split: mixed rates without forced rollbacks / forced rollbacks at one rate
     L.append(S('det_exmode_30v240_nf', 'determinism', ['determinism'], 'A 30 / B 240 fps, no forced rollbacks, EX Mode on cue (as det_exmode_30v240)', secs=120, rss_from=50, rss_mb_min=30, fps_b=240,
                fps_target={'A': 30, 'B': 240}, timeline=[(25, 'exmode', 'A'), (45, 'exmode', 'B')], env={'PSPRECOMP_NETLINK_TEST_EXFULL': '0:400-2000,1:400-2000'}, limits={'min_fps_frac': 0.85}))
     L.append(S('det_exmode_30v30', 'determinism', ['determinism'], 'FORCE=7 at 30 fps both, EX Mode on cue (as det_exmode_30v240)', secs=120, rss_from=50,
@@ -452,26 +459,25 @@ def scenarios():
     for key, lag in LAGS.items():
         sets = ['net', 'all'] + (['smoke'] if key == '100' else [])
         L.append(S('net_' + key, 'net', sets, 'random pads, SIMLAG %s (one-way ms, jitter ms, loss %%)' % lag, simlag=lag, secs=90))
-    # (10 Dec) the Pixel on mobile data: the relay measured 100-540 ms round trips and 40-65 % of its upload lost for minutes, the lobby dropped it
-    # every few seconds. Asymmetric loss on every packet (SIM_ALL: presence and control too) from the start, so the lobby walk runs on it as well.
-    # The lobby walk of this suite is timed (fixed naps) and breaks under that lag, so the link starts at the fight (net_mobile); net_mobile_lobby
-    # runs it from the first packet on (an event-driven 1v1 lobby walk is still to do: today it ends in the wrong menu, ERROR).
+    # the Pixel on mobile data: the relay measured 100-540 ms round trips and 40-65 % of its upload lost for minutes,
+    # the lobby dropped it every few seconds.
     L.append(S('net_mobile', 'net', ['net', 'all'], 'phone on mobile data: 250 ms one-way, jitter 150, loss 20 % into A / 50 % into B on every packet, from the fight on',
                secs=90, timeout=900, env={'PSPRECOMP_NET_SIM_ALL': '1'}, simlag_ab=('250,150,20', '250,150,50'), ts_slip_ms=800, fps_median_frac=0.88, rss_from=40,   # (rss_from: the 90 s fight's GE side steps up ~100 MB at 20-40 s)
-               # (11 Dec) 650 ms ping is over the 8-frame depth bound: a cut-in / special move is a loading-pass barrier (lock step, ~5 s here) that no netcode can hide, so the
-               # worst 5 s window may fall to ~35 %; what the netcode owns is the typical rate (median, fps_median_frac) and the time-sync slowdown (ts_slip_ms).
+               # 650 ms ping is over the 8-frame depth bound: a cut-in / special move is a loading-pass barrier (lock
+               # step, ~5 s here) that no netcode can hide, so the worst 5 s window may fall to ~35 %; what the netcode
+               # owns is the typical rate (median, fps_median_frac) and the time-sync slowdown (ts_slip_ms).
                limits={'min_fps_frac': 0.35, 'max_stall': 5.0}))
     L.append(S('net_mobile_lobby', 'net', [], 'net_mobile from the first packet on (lobby, match start, fight); the timed walk does not survive it yet',
                secs=90, timeout=900, env={'PSPRECOMP_NET_SIM_ALL': '1'}, lag_from_start=('250,150,20', '250,150,50')))
-    # (12 Dec, issue #223) a summon cut-in on cue under lag: the game holds the fight ~1.3 s per summon; every frame of the hold used to be a barrier delivered on the
-    # real pad (lock step: one frame per one-way trip, ~8 fps at 100 ms). Vaan vs Vaan (work save: manual summon), A summons at 20 s, B at 45 s.
+    # a summon cut-in on cue under lag: the game holds the fight ~1.3 s per summon; every frame of the hold used to be a
+    # barrier delivered on the real pad (lock step: one frame per one-way trip, ~8 fps at 100 ms).
     L.append(S('net_summon_100', 'net', ['net'], 'SIMLAG 100,20,0, a summon by each at frames 840 / 1590 (test aid; cut-in holds under lag, issue #223)', simlag='100,20,0', secs=70,
                pick='right', env={'PSPRECOMP_NETLINK_TEST_SUMMON': '0:840:28,1:1590:28'}, min_holds=2))
-    # (12 Dec, RP6 60 fps vs host 30 fps on Wi-Fi, ping 5 ms: one copy started the fight ~7.5 frames ahead; theirs arrived at the depth bound there, time sync took that for a
-    # long link and never slowed down, and the other copy held 2 frames of input delay for ~30 s) B hitches 240 ms once at frame 300 (its 30 Hz schedule restarts: ~7.2 frames behind)
+    # B hitches 240 ms once at frame 300 (its 30 Hz schedule restarts: ~7.2 frames behind)
     L.append(S('net_ts_lead', 'net', ['net', 'all'], 'no lag, B hitches 240 ms at frame 300 (one copy ~7 frames ahead on a short link): time sync must slow A at once', secs=90, rss_from=40,
                env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}))
-    # (12 Dec, the RP6 case itself: the lead comes out of the intro, which plays with 8 frames of input delay) B hitches 330 ms at frame 150, in the intro: ~8 frames behind (the intro delay caps it; 260 ms gave 6.7, under the bound) at the battle proper
+    # B hitches 330 ms at frame 150, in the intro: ~8 frames behind (the intro delay caps it; 260 ms gave 6.7, under the
+    # bound) at the battle proper
     L.append(S('net_ts_start', 'net', ['net', 'all'], 'no lag, B hitches 330 ms at frame 150 (intro): A ~8 frames ahead at the battle proper on a short link; no input delay for it', secs=90, rss_from=40,
                env_b={'PSPRECOMP_TEST_TS_HITCH': '150:330'}))
     L.append(S('net_30v60_100', 'net', ['net', 'all'], 'SIMLAG 100,20,2, A 30 fps / B 60 fps', simlag=LAGS['100'], secs=120, rss_from=50, fps_b=60, fps_target={'A': 30, 'B': 60}))
@@ -482,25 +488,23 @@ def scenarios():
         sched.append([20 + i, 'lag', cycle[(i // 40) % len(cycle)]])
     L.append(S('soak_10min', 'soak', ['soak'], '10 minute fight, random pads, lag changes every 40 s (SIMLAG file)', secs=600, timeline=sched, timeout=1500,
                limits={'rss_mb_min': 8.0, 'repair_s': 15.0}, rss_mb_min=8.0, battle_must_last=True))
-    # (13 Dec, user: "do a fight over and over again without restarting and see if the memory leaks") 30 min of fights in one process: the random pads end a
-    # match every ~3 min and the rematch starts the next; the soak (3 fights) kept ~15 MB after each KO (post-KO lows 416 -> 433 MB). Read the RSS at each
-    # match end (rss_series) to see whether the lows keep rising. No lag changes, so only the fight count varies.
+    # 30 min of fights in one process: the random pads end a match every ~3 min and the rematch starts the next; the
+    # soak (3 fights) kept ~15 MB after each KO (post-KO lows 416 -> 433 MB). No lag changes, so only the fight count
+    # varies.
     L.append(S('soak_rematch', 'soak', ['soak'], '30 minutes of fights in one process (rematch after each KO), random pads, no lag: memory after each KO', secs=1800, timeout=2400,
-               limits={'rss_mb_min': 8.0, 'repair_s': 15.0, 'min_fps_frac': 0.8}, rss_mb_min=8.0))   # (13 Dec, rematch2: the KO / rematch screens between the fights run at 26-28 fps)
-    # 4 faults
-    # (11 Dec) the corrupt scenarios run 90 s with the memory window from 40 s: in 60 s fights both copies (the uncorrupted one alike) grew 27-31 MB/min after 20 s and
-    # flattened by ~50 s (388 -> 422 MB, 15 MB/min in the last 8 s): the GE warm-up det_force showed (rollback-qa.md), not the resyncs.
-    # (12 Dec) the EX Force spheres after a resync (tagteam_test mp_rb_orb_resync reads its logs): B alone stops its spheres over frames 900-1000 (the copies' sphere
-    # pools part: lists, cursors, positions; random pads, so the fight has live spheres by then), a resync is asked for at 1100; it must patch the whole pool
-    # (rollback.cpp sim_ranges / orb_line; PSPRECOMP_ROLLBACK_RS_ORBS_OLD=1 = left mixed: the copies stay apart or the patched copy hangs).
-    # (12 Dec: 90 s, rss_from 40 as fault_corrupt_300: in 60 s the slope had 4 points after warm-up and the 10-18 MB step at the resync (its buffers, freed but
-    # not given back) alone read as 45-130 MB/min in 2 of 5 runs, with and without the billboard test aid)
+               limits={'rss_mb_min': 8.0, 'repair_s': 15.0, 'min_fps_frac': 0.8}, rss_mb_min=8.0))
+    # 4 faults the corrupt scenarios run 90 s with the memory window from 40 s: in 60 s fights both copies (the
+    # uncorrupted one alike) grew 27-31 MB/min after 20 s and flattened by ~50 s (388 -> 422 MB, 15 MB/min in the last 8
+    # s): the GE warm-up det_force showed (rollback-qa.md), not the resyncs. the EX Force spheres after a resync
+    # (tagteam_test mp_rb_orb_resync reads its logs): B alone stops its spheres over frames 900-1000 (the copies' sphere
+    # pools part: lists, cursors, positions; random pads, so the fight has live spheres by then), a resync is asked for
+    # at 1100; it must patch the whole pool.
     L.append(S('det_orb_resync', 'fault', ['fault'], 'B stops its EX Force spheres over frames 900-1000, a resync at 1100: the pools must agree after it', secs=90, rss_from=40, rss_mb_min=40,
                env={'PSPRECOMP_NETLINK_TEST_CRYSTAL_STOP': 'B:900-1000', 'PSPRECOMP_ROLLBACK_RESYNC_AT': '1100', 'PSPRECOMP_ORBDIG': '2', 'PSPRECOMP_ROLLBACK_WATCHDOG': '1'}, expect='orb'))
     L.append(S('fault_corrupt_300', 'fault', ['smoke', 'fault', 'all'], 'ROLLBACK_CORRUPT=300 (fighter drifts on B for 40 frames): detected and repaired by a resync', secs=90, rss_from=40,
                env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '300'}, expect='corrupt'))
-    # (11 Dec) the drift spans the second by-design learning (planned ~120 frames after the first, frame ~383): it must wait until the copies agree, or the split
-    # fighter lines are learned as by-design and no resync repairs them again (PSPRECOMP_ROLLBACK_NOISE_SPLIT_OLD=1 fails agree_at_end / resync_invariants)
+    # the drift spans the second by-design learning (planned ~120 frames after the first, frame ~383): it must wait
+    # until the copies agree, or the split fighter lines are learned as by-design and no resync repairs them again
     L.append(S('fault_corrupt_learn', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=360 (the drift spans the second by-design learning): repaired, nothing learned while split', secs=90, rss_from=40,
                env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '360'}, expect='corrupt'))
     L.append(S('fault_corrupt_20_load', 'fault', ['fault', 'all'], 'ROLLBACK_CORRUPT=236 (the first frames of the battle proper: the hook runs only in tracked frames, 20 was never applied)', secs=90, rss_from=40, env_b={'PSPRECOMP_ROLLBACK_CORRUPT': '236'}, expect='corrupt'))
@@ -526,9 +530,8 @@ def scenarios():
         L.append(S('tag2_rb_' + tag, 'modes', ['modes', 'all'] + (['gate'] if tag == '100' else []), 'tag team 2 vs 2, 2 humans (mp_diverge), rollback on, SIMLAG %s' % lag, kind='tag', secs=100, simlag=lag, timeout=1500, repeats=10 if tag == '100' else 1))
         L.append(S('tag2_rb0_' + tag, 'modes', ['modes', 'all'], 'tag team 2 vs 2, 2 humans, ROLLBACK=0 baseline, SIMLAG %s' % lag, kind='tag', secs=100, simlag=lag, timeout=1500,
                    env={'PSPRECOMP_ROLLBACK': '0'}, rollback=False, baseline=True))
-    # 11 Dec (user: FFA and 2v2 are the focus): the online free-for-all through mp_diverge --mode ffa (two humans and CPU teams), rollback on and its lock-step baseline
-    # (11 Dec, release regression: since #222 the match goes on while a fallen CPU's tag-in comes, so after the three scripted KOs the AI must finish the tag-ins:
-    #  100 s was not enough in any run (every run in sync, no result yet). 200 s.)
+    # the online free-for-all through mp_diverge --mode ffa (two humans and CPU teams), rollback on and its lock-step
+    # baseline
     for lag, tag in (('0,0,0', '0'), ('100,20,1', '100')):
         L.append(S('ffa_rb_' + tag, 'modes', ['modes', 'all'] + (['gate'] if tag == '100' else []), 'online free-for-all, 2 humans (mp_diverge --mode ffa), rollback on, SIMLAG %s' % lag, kind='tag', mode='ffa', secs=200, simlag=lag, timeout=1500, repeats=10 if tag == '100' else 1))
     L.append(S('ffa_rb0_100', 'modes', ['modes', 'all'], 'online free-for-all, 2 humans, ROLLBACK=0 baseline, SIMLAG 100,20,1', kind='tag', mode='ffa', secs=200, simlag='100,20,1', timeout=1500,
@@ -667,9 +670,9 @@ def walk_1v1(A, B, slack=1.0):
         bt(A, 0x10); nap(.8); bt(A, 0x4000); nap(3); bt(A, 0x4000); nap(6)
         bt(B, 0x4000); nap(4)
     else:
-        # (11 Dec) the lobby steps wait for the matching session instead of fixed naps: most walk ERRORs (10-13 % of runs on this host, every run on the
-        # desktop) were A pressing "request" before B's hello (every 5 s) had listed B, so no request went out ('matching 1 request sent' missing on A).
-        # Waits: both copies' matching started, then B listed on A (`first hello from`, runtime log), A's request out, B's request in, then established.
+        # the lobby steps wait for the matching session instead of fixed naps: most walk ERRORs (10-13 % of runs on this
+        # host, every run on the desktop) were A pressing "request" before B's hello (every 5 s) had listed B, so no
+        # request went out ('matching 1 request sent' missing on A).
         def logw(c, pat, secs, what):
             end = time.time() + secs * m.SCALE * slack
             while time.time() < end:
@@ -694,7 +697,7 @@ def walk_1v1(A, B, slack=1.0):
                 break
         logw(A, r'\[ADHOC\] matching \d+ accepted by', 10, 'established')
         nap(3)
-    for k in (A.env.get('PICK') or '').split(','):   # extra d-pad presses on the character grid before Cross (scenario `pick`; 12 Dec: they came after the first Cross, inside the
+    for k in (A.env.get('PICK') or '').split(','):   # extra d-pad presses on the character grid before Cross (scenario `pick`; they came after the first Cross, inside the
         if k:                                         # 'Play as this character?' dialog, and moved it to NO: every pick stayed Lightning)
             b2(m.BTN[k], 0.8)
     b2(0x4000, 2.5)
@@ -720,8 +723,9 @@ def finish_walk(A, B, slack=1.0):
 
 
 def run_1v1(sc, out, slot):
-    # 11 Dec: walk_1v1 presses through the title and the menus on fixed timings; mp_test's copies have booted menu-free by default since the harness speed-ups
-    # (#211, MP_WALK=fast), which put every press one screen late (both copies ended on Search for a Room: every 1v1 scenario was ERROR, no link). The 1v1 runs boot the full way.
+    # walk_1v1 presses through the title and the menus on fixed timings; mp_test's copies have booted menu-free by
+    # default since the harness speed-ups (#211, MP_WALK=fast), which put every press one screen late (both copies ended
+    # on Search for a Room: every 1v1 scenario was ERROR, no link).
     m.FAST = False
     env_common = {'PSPRECOMP_ROLLBACK': '1', 'PSPRECOMP_NET_LINK_LOG': '1', 'PSPRECOMP_NET_TRACE': '0', 'PSPRECOMP_PAD_BACKGROUND': '1', 'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'lan',
                   'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_AUDIO': '0', 'PSPRECOMP_SPECTATE_DEBUG': '1'}
@@ -738,7 +742,7 @@ def run_1v1(sc, out, slot):
         kk, _, vv = kv.partition('='); eb[kk.strip()] = vv
     if sc.get('pick'):
         ea['PICK'] = eb['PICK'] = sc['pick']
-    ea.setdefault('PSPRECOMP_ROLLBACK_DESYNCSHOT', os.path.join(out, 'desync_A')); eb.setdefault('PSPRECOMP_ROLLBACK_DESYNCSHOT', os.path.join(out, 'desync_B'))   # (12 Dec) frames recorded at each split
+    ea.setdefault('PSPRECOMP_ROLLBACK_DESYNCSHOT', os.path.join(out, 'desync_A')); eb.setdefault('PSPRECOMP_ROLLBACK_DESYNCSHOT', os.path.join(out, 'desync_B'))   # frames recorded at each split
     A, B = m.Copy('A', WORK, out, ea), m.Copy('B', WORK, out, eb)
     m.SCALE = m.load_scale()
     res = {'walk': False}
@@ -747,7 +751,7 @@ def run_1v1(sc, out, slot):
     windows, notes = [], []
     pidfile = os.path.join(out, 'pgids.txt')
     try:
-        if sc.get('lag_from_start'):   # (10 Dec) the lossy link from the first packet on: lobby, match start and fight (net_mobile)
+        if sc.get('lag_from_start'):   # the lossy link from the first packet on: lobby, match start and fight (net_mobile)
             lagfile(lagA, sc['lag_from_start'][0]); lagfile(lagB, sc['lag_from_start'][1])
         A.start(); B.start()
         with open(pidfile, 'w') as f:
@@ -755,7 +759,7 @@ def run_1v1(sc, out, slot):
         walk_1v1(A, B)
         if sc.get('simlag'):   # the test lag starts when the fight is entered (the menu walk is not slowed down)
             lagfile(lagA, sc['simlag']); lagfile(lagB, sc['simlag'])
-        if sc.get('simlag_ab'):   # (10 Dec) a different link per direction from the fight on: (into A, into B)
+        if sc.get('simlag_ab'):   # a different link per direction from the fight on: (into A, into B)
             lagfile(lagA, sc['simlag_ab'][0]); lagfile(lagB, sc['simlag_ab'][1])
         ok = finish_walk(A, B)
         for t in tails.values():
@@ -789,7 +793,7 @@ def run_1v1(sc, out, slot):
                         c = A if side == 'A' else B
                         killgroup(c.proc.pid, signal.SIGSTOP); c.frozen = True
                         pending_cont.append((now + float(dur), c))
-                    elif act == 'exmode':   # (12 Dec) EX Mode on cue: R + Square held (the gauge filled by PSPRECOMP_NETLINK_TEST_EXFULL around this time)
+                    elif act == 'exmode':   # EX Mode on cue: R + Square held (the gauge filled by PSPRECOMP_NETLINK_TEST_EXFULL around this time)
                         c = A if arg == 'A' else B
                         c.scripted_until = now + 3.0
                         def eseq(c=c, rel=rel):
@@ -803,7 +807,7 @@ def run_1v1(sc, out, slot):
                                 time.sleep(0.6)
                         threading.Thread(target=eseq, daemon=True).start()
                         notes.append('EX Mode pressed on %s at %.1f s' % (arg, rel))
-                    elif act == 'summon':   # (12 Dec) a manual summon on cue: neutral, R, R + Circle, R (docs/tag-team.md "Summonstones, fifth round"); the work save's Vaan has one
+                    elif act == 'summon':   # a manual summon on cue: neutral, R, R + Circle, R (docs/tag-team.md "Summonstones, fifth round"); the work save's Vaan has one
                         c = A if arg == 'A' else B
                         c.scripted_until = now + 3.0
                         def bseq(c=c, rel=rel):
@@ -898,7 +902,8 @@ def run_1v1(sc, out, slot):
 def run_tag(sc, out, slot):
     """Tag team through mp_diverge.py (its own walk, relay and compare), then the rollback checks on its logs."""
     env = dict(sc['env'])
-    # (the settings default to 1-on-1 rollback (net_rollback, 13 Dec); set explicitly so a run does not depend on the copy's settings.ini. A baseline's ROLLBACK=0 turns all three off.)
+    # (the settings default to 1-on-1 rollback; set explicitly so a run does not depend on the copy's settings.ini. A
+    # baseline's ROLLBACK=0 turns all three off.)
     rb = '0' if env.get('PSPRECOMP_ROLLBACK') == '0' else '1'
     for k in ('PSPRECOMP_ROLLBACK', 'PSPRECOMP_TTROLLBACK', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK'): env.setdefault(k, rb)
     if sc.get('simlag'):
@@ -945,8 +950,9 @@ def tag_checks(sc, res, tails, M, C):
     C[:] = [c for c in C if c['name'] in ('no_crash', 'no_cloud_sync', 'no_drawsync_timeout', 'rollback_active', 'resim_exact', 'forced_rollbacks_ran', 'no_noop_rollbacks')] if not sc.get('rollback', True) is False else \
         [c for c in C if c['name'] in ('no_crash', 'no_cloud_sync', 'no_drawsync_timeout')]
     C.append(ck('mp_diverge_pass', res.get('mp_diverge_rc') == 0, res.get('mp_diverge_rc'), 0, 'line-up / NETSYNC / banter / result compare, battle finished'))
-    # (11 Dec) a tag rollback frame delivered from outside a root pass (the game's loading loop, after a 'wait' answer) left that copy one battle-clock step apart in every
-    # run that had one (tag2_rb_100 5 of 10, ffa_rb 4 of 6; strict intro window with a re-simulation pending); none in the passing runs. PSPRECOMP_TTRB_INTRO_FIRE_OLD=1 fails it.
+    # a tag rollback frame delivered from outside a root pass (the game's loading loop, after a 'wait' answer) left that
+    # copy one battle-clock step apart in every run that had one (tag2_rb_100 5 of 10, ffa_rb 4 of 6; strict intro
+    # window with a re-simulation pending); none in the passing runs.
     if sc.get('rollback', True) is not False:
         no = sum(tl.cnt.get('tt_outside', 0) for tl in tails.values())
         M['tt_outside_frames'] = no

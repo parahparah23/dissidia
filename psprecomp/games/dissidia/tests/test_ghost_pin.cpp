@@ -1,10 +1,5 @@
-// Host test for roster.cpp's ghostpin= (Noctis's dodges leave the warp ghost where they started, 2026-10-29). Fake
-// guest RAM and a fake FUN_0880EA20 (bone_post_hook -> ghostpin_bone_post), as test_pin_arms.cpp.
-// Checks: the token parses (bad ones ignored); while a listed motion plays every ghost bone stays where it was in the
-// world on the motion's first frame although he moves and turns; a frame the engine did not re-pose is not moved twice;
-// bones outside FIRST..LAST are untouched; another motion gets the engine's pose back (restored if not re-posed); a new
-// listed motion pins from its own first frame; the same motion played again (its time drops) pins from its new start.
-//   g++ -std=c++17 -I<repo>/runtime/include -I<repo>/work/output/include -I<repo>/games/dissidia/runtime
+// Host test for roster.cpp's ghostpin=. Fake guest RAM and a fake FUN_0880EA20 (bone_post_hook -> ghostpin_bone_post),
+// as test_pin_arms.cpp.
 //       -o /tmp/test_ghost_pin test_ghost_pin.cpp; /tmp/test_ghost_pin
 #include "../runtime/roster.cpp"
 #include <map>

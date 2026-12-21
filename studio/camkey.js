@@ -1,12 +1,5 @@
-/* Move Studio: keying the game camera (2026-11-01: Noctis's new entry should show him warping up, then pan down
-   as he falls). The game films an animation through its `camera_include` bone (burst.js): position = the eye, its −Z
-   the view direction with +Y up, its Z scale = the field of view in degrees. Retail keys it in EX Bursts, the 051/060/
-   07x/500 scenes and some entries and victories (Vaan _900A, Shantotto _910A), so the engine reads it there.
-   The Game camera section (the animation's inspector) keys the viewport's view at the current frame into that bone:
-   T (linear), R (slerp) and S = (1, 1, fov) (linear), full floats. A key can be a cut (a key just before it holds the
-   previous shot). Clearing puts the bone back at rest (scale 1), which the game and the studio read as "no camera".
-   Written into every model of this moveset that has the animation. Bones the exporter bound to a shared curve get
-   curves of their own. Loaded after timing.js (acRead, acWrite, acSample, acRow). */
+/* Move Studio: keying the game camera. The game films an animation through its `camera_include` bone (burst.js):
+   position = the eye, its −Z the view direction with +Y up, its Z scale = the field of view in degrees. */
 const CAMK = { bone: 'camera_include', cut: 0.01 };
 
 function camkBoneIndex(gmo) { return gmo ? gmo.animBones.findIndex((b) => b.name === CAMK.bone) : -1; }
@@ -147,7 +140,7 @@ function camkWire(mi) {
     if (!camkKeys(S.gmo, mi).some((k) => Math.abs(k - f) < 1e-3)) { toast(`No camera key at frame ${camkF(f)}: pick one of the keys above first.`); return; }
     camkApply(mi, { del: f }, `camera key at frame ${camkF(f)} deleted.`);
   };
-  // Watch (2026-11-01: "There's no Game camera button?"): the View menu's Game camera, here beside the keys
+  // Watch: the View menu's Game camera, here beside the keys
   const w = $('camkWatch'); if (w) w.onclick = () => { const cb = $('gcamOn'); if (!cb) return; cb.checked = !cb.checked; cb.dispatchEvent(new Event('change')); w.setAttribute('aria-pressed', String(cb.checked)); };
   const cl = $('camkClear'); if (cl) cl.onclick = () => camkApply(mi, { clear: true }, 'camera cleared: the game uses its own camera.');
 }

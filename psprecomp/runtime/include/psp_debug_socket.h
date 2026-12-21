@@ -5,8 +5,8 @@
 #include <string>
 #include <vector>
 
-/// Debug socket v2 (issue #35) — TCP server on loopback, line-oriented
-/// text protocol, multiple concurrent clients (thread per client).
+/// Debug socket v2 — TCP server on loopback, line-oriented text protocol, multiple concurrent clients (thread per
+/// client).
 ///
 /// Every command replies with an ACK header:
 ///     "OK <len>\n"  followed by exactly <len> payload bytes, or
@@ -38,10 +38,7 @@ struct PspDebugThreadInfo {
     char wait_reason[24];  ///< e.g. "sema:259", "sleep", "" when not waiting
 };
 
-/// Dependency seams for the I and S commands. All members are optional:
-/// a null member degrades gracefully (zeros / empty arrays / "ERR
-/// unsupported") so the command layer is unit-testable without live game
-/// state. main.cpp wires the real providers at boot.
+/// Dependency seams for the I and S commands.
 struct PspDebugHooks {
     /// GE counters (psp_ge_draw.cpp). Any out-pointer may receive 0.
     void (*ge_stats)(uint32_t* frames, int* prims_total,
@@ -61,8 +58,8 @@ struct PspDebugHooks {
     bool (*capture_window)(const char* path, int timeout_ms) = nullptr;
 };
 
-/// 16 Dec: a game's own event actions (G <text>): the game registers one handler; it returns true and a reply payload (OK), or false and a reason (ERR).
-/// Lets test harnesses drive the game's menus by action ("set my team", "ready") instead of walking them with button presses. Unset: ERR no-game-handler.
+/// a game's own event actions (G <text>): the game registers one handler; it returns true and a reply payload (OK), or
+/// false and a reason (ERR).
 using PspDebugGameHandler = bool (*)(const char* cmd, std::string* reply);
 void psp_debug_socket_set_game_handler(PspDebugGameHandler fn);
 
@@ -70,10 +67,8 @@ void psp_debug_socket_set_game_handler(PspDebugGameHandler fn);
 /// Safe to call before or after psp_debug_socket_start.
 void psp_debug_socket_set_hooks(const PspDebugHooks& hooks);
 
-/// Reply produced for one command line.
-/// For all v2 commands `header` is "OK <len>\n" or "ERR <reason>\n" and
-/// `payload` holds the <len> bytes. For a successful legacy RAW command
-/// `header` is empty and `payload` is the unframed byte stream.
+/// Reply produced for one command line. For all v2 commands `header` is "OK <len>\n" or "ERR <reason>\n" and `payload`
+/// holds the <len> bytes.
 struct PspDebugReply {
     std::string header;
     std::vector<uint8_t> payload;

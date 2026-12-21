@@ -1,8 +1,7 @@
-// Dissidia Move Studio: effect package editing. A port of blender/io_scene_dissidia/dfx/fep.py's block graph:
-// the FEP is cut into blocks at every pointer target (pointer_slots = the engine's relocation routine FUN_0894351C),
-// edits change blocks or add new ones, and toBytes() lays them out again and rewrites every pointer, so an unedited
-// package round-trips byte for byte. On top: FEPA / FXSE records, the MPK wrapper, and the edit operations the
-// effect editor uses (keyframes, pieces, effects, textures, flipbooks, placements, copying between characters).
+// Dissidia Move Studio: effect package editing. A port of blender/io_scene_dissidia/dfx/fep.py's block graph: the FEP
+// is cut into blocks at every pointer target (pointer_slots = the engine's relocation routine FUN_0894351C), edits
+// change blocks or add new ones, and toBytes() lays them out again and rewrites every pointer, so an unedited package
+// round-trips byte for byte.
 'use strict';
 const FXE_PAD = 0xCD;
 const FXE_KINDS = ['TEX', 'MDL', 'ANM', 'VTL'];

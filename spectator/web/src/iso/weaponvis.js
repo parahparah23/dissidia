@@ -1,9 +1,6 @@
-// Which weapon / prop parts of a real model are drawn. A GMO carries every weapon form as its own Part (wep0, wep1 ... each skinned to a draw bone); the game draws only some of them:
-// the REST weapon(s) while idle / running, and the move's timeline switches parts with ranged events 0x011B (show) / 0x011C (hide) and 0x010B / 0x010C (from this frame on) whose
-// argument is the draw bone (docs/moves-and-events.md; the event filter in `pad`: low byte = phase of the playing script, next byte = mode, 1 = normal only, 2 = EX Mode only, 0 = both).
-// The rest set is not stored anywhere we can read, so it is derived from the timelines: a part hidden for a whole motion in normal mode is a rest weapon the move replaces, unless the same part is
-// also swapped in by moves (those are the extra forms). WEAPON_REST (checked against every fighter's model) overrides where that rule has nothing to go on.
-// Pure data: no three.js, works in node (tests/s11_iso_weapons.mjs) and in the page.
+// Which weapon / prop parts of a real model are drawn. The rest set is not stored anywhere we can read, so it is
+// derived from the timelines: a part hidden for a whole motion in normal mode is a rest weapon the move replaces,
+// unless the same part is also swapped in by moves (those are the extra forms).
 const OPS = { 0x011B: ['show', 0], 0x011C: ['hide', 0], 0x010B: ['show', 1], 0x010C: ['hide', 1] };
 const FULL = 65535;
 

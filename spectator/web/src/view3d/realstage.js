@@ -4,8 +4,8 @@ import * as THREE from 'three';
 import { loadStageData } from '../iso/stageload.js';
 import { loadStageObjects } from '../iso/stageobjects.js';
 
-// Scenery between the camera and a fighter is dithered away (screen-door) so the fighters stay visible on real stages: gears, pillars and railings that stand
-// in front of a fighter fade to a ghost while they cover it. One cheap test per fragment against at most 4 fighter rays.
+// Scenery between the camera and a fighter is dithered away (screen-door) so the fighters stay visible on real stages:
+// gears, pillars and railings that stand in front of a fighter fade to a ghost while they cover it.
 const FADE_MAX = 4;
 function fadeMaterial(mat, U) {
   mat.onBeforeCompile = (sh) => {

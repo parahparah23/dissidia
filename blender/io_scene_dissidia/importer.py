@@ -172,10 +172,8 @@ def actions_from_motions(motions, anim_bones, parents, names, worlds, arm_ob, in
     inv_edit_local = [np.linalg.inv(m) for m in edit_local]
     actions = []
     for k, mot in enumerate(motions):
-        # GMO FrameLoop (0x80B1) is {loop start, end}: the game plays a motion from frame 0 and at the end jumps back
-        # to the loop start (EBOOT FUN_089B1994; FrameRepeat 0x80B4 defaults to 1 = loop). The frames before the loop
-        # start belong to the motion (the dash's start-up, the jump's take-off), so the action covers 0..end and keeps
-        # the loop start for the exporter ('dfx_loop_start'). Sampling from the loop start dropped them.
+        # GMO FrameLoop (0x80B1) is {loop start, end}: the game plays a motion from frame 0 and at the end jumps back to
+        # the loop start (EBOOT FUN_089B1994; FrameRepeat 0x80B4 defaults to 1 = loop).
         loop0 = float(mot.frame_start)
         f0, f1 = (0 if loop0 > 0 else int(math.floor(loop0))), int(math.ceil(mot.frame_end))
         frames = np.arange(f0, f1 + 1, dtype=np.float64)

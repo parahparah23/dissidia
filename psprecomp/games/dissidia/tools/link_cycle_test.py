@@ -125,7 +125,7 @@ def start_battle_from_setup(cs, S, shots):
                     c.off = min(c.off, k)
             except OSError:
                 pass
-    if not f.pick_old():   # 9 Dec (PR #211 harness): every copy at once, each press timed by its [TTGB] setup screen state; the Player Select cursor starts on the last pick
+    if not f.pick_old():   # every copy at once, each press timed by its [TTGB] setup screen state; the Player Select cursor starts on the last pick
         f.pick_fighters(S, both, rights={c.side: 1 for c in both}, timeout=60)   # (one Right: another fighter each cycle, both copies the same: a mirror pick every cycle)
     for c in (both if f.pick_old() else []):
         S.press(c, 'cross', gap=2.2 * m.SCALE)    # the first slot -> Player Select (its cursor starts on the character picked last time: Right takes the next one)
@@ -275,8 +275,9 @@ def main(argv):
             ls = re.findall(r'\[NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', c.full())
             sync.append('%s: %s' % (c.side, ('last %s compared, %s mismatched' % ls[-1]) if ls else 'no NETSYNC line'))
         log('NETSYNC ' + ' | '.join(sync))
-        # [MIRRORLOOK] (9 Dec): every battle's per-side model entries (setup +0xF3A) must be the same on every copy (retail's mirror-outfit dedupe kept each machine's own side:
-        # different model files per machine, the line-ups diverged at a rematch). PSPRECOMP_TAGTEAM_MIRRORLOOK_OLD=1 makes a mirror pick differ here.
+        # [MIRRORLOOK]: every battle's per-side model entries (setup +0xF3A) must be the same on every copy (retail's
+        # mirror-outfit dedupe kept each machine's own side: different model files per machine, the line-ups diverged at
+        # a rematch).
         models = {c.side: re.findall(r'\[TAGTEAM\] setup block: side0 rec char \d+ lvl \d+ model (\d+) look \d+, side1 rec char \d+ lvl \d+ model (\d+)', c.full()) for c in cs}
         ref = models[cs[0].side]
         diff = [(i + 1, ref[i], models[c.side][i] if i < len(models[c.side]) else None, c.side) for c in cs[1:] for i in range(len(ref)) if i >= len(models[c.side]) or models[c.side][i] != ref[i]]

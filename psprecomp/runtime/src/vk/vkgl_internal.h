@@ -47,8 +47,8 @@ struct Buffer {
     VmaAllocation alloc = nullptr;
     void* map = nullptr;
     size_t size = 0;
-    // Draws recorded but possibly not executed yet read [read_lo, read_hi) of this store (submission serial read_serial).
-    // A write that overlaps them gets a fresh copy of the store first, so earlier draws keep seeing the old bytes (GL semantics).
+    // Draws recorded but possibly not executed yet read [read_lo, read_hi) of this store (submission serial
+    // read_serial).
     uint64_t read_serial = 0;
     size_t read_lo = 0, read_hi = 0;
 };

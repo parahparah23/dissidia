@@ -1,5 +1,6 @@
-// Doubled log rows / popups (refs #179): real stored matches (tests/fixtures/real_windows.json.gz, windows of the server's replay JSON around EX mode, EX burst, KO, BRV break and two-stage HP hits)
-// must give no duplicate rows, also when the events come one frame late (what servers before this fix sent) and also when the stream is duplicated. Multi-hit HP attacks are ONE row with the
+// Doubled log rows / popups (refs #179): real stored matches (tests/fixtures/real_windows.json.gz, windows of the
+// server's replay JSON around EX mode, EX burst, KO, BRV break and two-stage HP hits) must give no duplicate rows, also
+// when the events come one frame late (what servers before this fix sent) and also when the stream is duplicated.
 // total; BRV move names reach the rows; replays without names still read well.   node tests/s13_dedupe.mjs
 import fs from 'fs'; import zlib from 'zlib';
 import { parseReplay, fromWireEvent, toWireEvent } from '../src/protocol.js';

@@ -1,10 +1,9 @@
-// Host test for save management: psp_savemgr (regions, finding saves anywhere below a folder, renamed folders, the Japanese
-// title), psp_savearchive (zip / tar.gz in and out, unsafe archives refused), psp_savebackup (automatic backups, grouping,
-// daily, prune, legacy .bak), and Settings > Saves (psp_saves_page) driven like the menu does: import from a found source,
-// from a folder / archive the (faked) system file dialog returns, a typed path, the in-game browser, export to a folder and
-// to a .zip, replace-with-backup, Back up now and restore, and the cloud conflict screen with a fake cloud. Also the real
-// PPSSPP save folder, read-only, when it exists (~/.config/ppsspp/PSP/SAVEDATA or PSPRECOMP_TEST_PPSSPP_SAVES).
-// DUMP_SAVES=/dir writes PPM pictures of the page as the settings screen draws it.
+// Host test for save management: psp_savemgr (regions, finding saves anywhere below a folder, renamed folders, the
+// Japanese title), psp_savearchive (zip / tar.gz in and out, unsafe archives refused), psp_savebackup (automatic
+// backups, grouping, daily, prune, legacy .bak), and Settings > Saves (psp_saves_page) driven like the menu does:
+// import from a found source, from a folder / archive the (faked) system file dialog returns, a typed path, the in-game
+// browser, export to a folder and to a .zip, replace-with-backup, Back up now and restore, and the cloud conflict
+// screen with a fake cloud.
 #include "psp_savemgr.h"
 #include "psp_savearchive.h"
 #include "psp_savebackup.h"
@@ -438,7 +437,7 @@ static void test_page(const fs::path& T) {
     f.answer = psp_filedlg::State::Cancelled;
     p.tick(0);
     CHECK(!p.native_dialog_open() && !p.dialog(nullptr) && !p.in_sub());
-    // ... and the Cancel button while it is open
+    // and the Cancel button while it is open
     CHECK(press(p, "Choose a folder"));
     CHECK(answer(p, "Cancel"));
     CHECK(!p.native_dialog_open());

@@ -1,7 +1,4 @@
-// Debug: the stand-in figures. Single figure (orbit camera, a target dummy in front so swings can be checked against the aim) or a gallery of every character;
-// 'Gallery (real models, disc)' (or the gallery + "Real models") shows every character's REAL model from the loaded disc (rest weapon set per iso/weaponvis.js, the stand-in's animation mapped onto real script ids).
-// any pose / BRV move / HP move / EX burst / stream script id; play, pause, step, slow motion, scrub, loop, weapon trail on/off; with a loaded disc the real model
-// plays the same script id next to the stand-in (reference only, rendered in this browser, nothing stored).
+// Debug: the stand-in figures.
 // URL: #/debug/standins?char=13&costume=1&anim=brv:0&t=0.4&mode=single|gallery|realgallery&speed=0.25&real=1   Test hook: window.__dbgStandins
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';

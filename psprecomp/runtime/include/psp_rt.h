@@ -1,19 +1,12 @@
 #pragma once
 // Ray-queried shadows hook between the renderer-independent runtime and the Vulkan layer (docs/VULKAN_PORT.md).
-// The Vulkan layer fills this in at start when PSPRECOMP_VK_RT=1 and the device has ray query; on GL it stays empty.
 #include <cstdint>
 
 struct PspRtHooks {
     /// True when a scene can be set (ray query device, layer active).
     bool (*available)() = nullptr;
-    /// Build this frame's acceleration structure from world-space triangles (3 floats per vertex, 9 per triangle) into the
-    /// layer's current command stream. The next draw of a program that declares `uniform accelerationStructureEXT` sees it.
-    /// `tri_cols` (optional, one RGBA8 per triangle, R in the low byte) is what a ray-traced reflection shows where it hits that
-    /// triangle: the shader reads it as `rt_tri_col[gl_PrimitiveID]` (storage buffer, set 2 binding 1).
-    /// The optional effects layer (fx_*: blended, depth-tested, non-depth-writing draws, alpha byte = coverage) is a second instance the
-    /// reflection traces separately (`rt_fx_col[]`, binding 2) and blends over the opaque hit; it casts no shadows.
-    /// st_*: the static part (settled stage geometry), kept in its own structure that is only rebuilt when st_version changes; its
-    /// colours come first in rt_tri_col[] (a hit's colour is rt_tri_col[instance custom index + primitive index]).
+    /// Build this frame's acceleration structure from world-space triangles (3 floats per vertex, 9 per triangle) into
+    /// the layer's current command stream.
     bool (*set_scene)(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
                  const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version) = nullptr;
     /// Set by the Vulkan layer whenever it is active: why ray tracing is not available on this GPU (null / empty = available).
@@ -33,8 +26,9 @@ void psp_rt_set_quality(int q);
 const char* psp_rt_unavailable_reason();
 /// Ray tracing is available and switched on: contact shadows are replaced by it.
 inline bool psp_rt_active();
-/// User switch "Ray-Traced Reflections" (env PSPRECOMP_VK_RT_REFL=1 / saved `rt_reflections`): the floor reflection is a ray query along the
-/// reflected view ray instead of the screen-space march, so it also shows what is off screen or hidden. Replaces the Reflections row.
+/// User switch "Ray-Traced Reflections" (env PSPRECOMP_VK_RT_REFL=1 / saved `rt_reflections`): the floor reflection is
+/// a ray query along the reflected view ray instead of the screen-space march, so it also shows what is off screen or
+/// hidden.
 bool psp_rt_refl_enabled();
 void psp_rt_refl_set_enabled(bool on);   // on = Medium
 int psp_rt_refl_quality();               // 0 off, 1 low (opaque geometry only), 2 medium (+ effects layer), 3 high (+ 3 jittered rays, a glossy blur)

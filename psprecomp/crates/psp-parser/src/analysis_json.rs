@@ -35,12 +35,9 @@ pub struct AnalysisJson {
 
 /// Binary facts the runtime boot path needs (issue #47 Phase 2).
 ///
-/// Present for both ET_EXEC and PRX inputs; addresses are hex strings.
-/// Name and gp come from the in-binary SceModuleInfo record (both formats
-/// carry one — Patapon's BOOT.BIN included); when an ET_EXEC binary has no
-/// locatable record, analyze falls back to the file stem and gp "0x00000000"
-/// with a loud warning. Text extent mirrors PPSSPP's `ElfReader` semantics
-/// (see `crate::elf::text_extent`).
+/// Present for both ET_EXEC and PRX inputs; addresses are hex strings. Name and gp come from the in-binary
+/// SceModuleInfo record (both formats carry one — Patapon's BOOT.BIN included); when an ET_EXEC binary has no locatable
+/// record, analyze falls back to the file stem and gp "0x00000000" with a loud warning.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JsonModuleInfo {
     /// SceModuleInfo name, e.g. "Labo" (Patapon) / "hacklink" (.hack//Link).

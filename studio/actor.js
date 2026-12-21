@@ -1,8 +1,5 @@
-/* Move Studio: the attacker's own movement during a move, for the dummy (docs/archive/attacker-movement/README.md §8,
-   ported as written there). Per tick: keyed events (they still see last tick's flags), the flag block cleared, ranged
-   events (turning, lunges, slides, chase), the movement state (homing dash 0xF, chase, free fall), root motion (the
-   change of the animated trans_include bone, turned by the actor's yaw), then the floor and landing.
-   window.ACT = { SPEC, specOf, makeActor, startMove, stepActor, evArgs }. Uses dummy.js's vector helpers. */
+/* Move Studio: the attacker's own movement during a move, for the dummy (docs/archive/attacker-movement/README.md
+   §8, ported as written there). */
 window.ACT = (() => {
   const SPEC = {                                 // battle.bin spec records (h, T, P60, P96, P148)
     1: { h: 3.5, T: 48, P60: 2.5, P96: -0.6, P148: 0.95 },       // WoL
@@ -81,7 +78,7 @@ window.ACT = (() => {
           if (!foe) break;
           const deg = ev.deg_per_tick ?? ev.max_deg_per_tick ?? f[0];
           // arg1 of face_target / turn_to_target picks FUN_088360BC: turn only while the foe is in a hit reaction
-          // (500-798; event-ops G.md 0x046D). It is not "turn away": Cloud of Darkness's _620A {30,1,0,0} kept turning her back on the dummy
+          // (500-798; event-ops G.md 0x046D).
           const onlyIfReeling = ev.op === 'face_target' ? f[1] : ev.op === 'turn_to_target' ? (ev.only_if_reeling ?? f[1]) : 0;
           const evenIfEvading = ev.even_if_evading ?? (ev.op === 'face_target' ? f[2] : f[1]);
           const skipIfReeling = ev.skip_if_reeling ?? (ev.op === 'face_target' ? f[3] : 0);

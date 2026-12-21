@@ -124,7 +124,7 @@ int main() {
     bone_post(NOC);
     CHECK(R(VIS + 4)[0] == 0 && R(VIS + 5)[0] == 0 && R(VIS + 7)[0] == 0 && R(VIS + 8)[0] == 0);
     CHECK(RF(bone_mat(157) + 52) == 0.95f);
-    // ... and a part with no visibility entry yet (drawn unconditionally) gets one, hidden
+    // and a part with no visibility entry yet (drawn unconditionally) gets one, hidden
     R(VIS + 3)[0] = 0xFF; R(VIS + 4)[0] = 1; R(VIS + 5)[0] = 0xFF;
     bone_post(NOC);
     CHECK(R(VIS + 3)[0] == 73 && R(VIS + 4)[0] == 0 && R(VIS + 5)[0] == 0 && R(VIS + 9)[0] == 0xFF);
@@ -261,7 +261,7 @@ int main() {
     bone_post(BARTZ);
     CHECK(RF(bone_mat(157)) == 3.0f);
     // no tokens anywhere: no hooks
-    // ---- armiger= with fx draw bone -1 (2026-11-01: the activation pillar gave way to the NOC_EX_START effect): the ring
+    // ---- armiger= with fx draw bone -1: the ring
     // works as before, no visibility entry is touched for the fx part and the floor / pillar bones keep their rest scale 0
     g_entries.clear(); g_hooks.clear();
     setenv("PSPRECOMP_ROSTER", "34 noc100 9 nm=Noctis exranged=2 armiger=157,158,159,73,-1,14 exarms=181,11,510", 1);

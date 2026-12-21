@@ -1,8 +1,6 @@
 // psp_perf.h: where does the frame time go? (performance overlay, "Load" lines)
 //
-// Scopes charge the wall-clock time spent inside them to one of a few named parts of the render thread's work. Time is EXCLUSIVE:
-// a scope nested in another one is taken away from the outer one, so the parts add up to the busy time of the render thread.
-// Whatever a frame has left over is the render thread waiting (for the game's own thread to hand it more work, or for the display).
+// Scopes charge the wall-clock time spent inside them to one of a few named parts of the render thread's work.
 // Everything is skipped (one relaxed atomic load) unless the performance overlay is on.
 #pragma once
 #include <atomic>

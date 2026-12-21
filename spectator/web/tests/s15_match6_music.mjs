@@ -1,10 +1,8 @@
 // Match 6 "has no music" (refs #179) + sound never follows slow motion.   node tests/s15_match6_music.mjs      (mock server + system Chrome, mock ISO; no real disc needed)
-//  ROOT CAUSE: with only the saved disc data loaded (Firefox / no file handles: the OPFS archive, no ISO file) the music tracks were stored "when first played", so a track never played
-//  before (match 6 = track 98, u_13last.at3, the only bgm event of its 46) was not in the archive: loadBgm -> null, silence, while effects + voices (extracted up front) played.
-//  Fixed: every DATA/BGM track is extracted up front (extractAll -> extractMusic); an archive made earlier shows "Music missing: pick the ISO again" and is topped up when the ISO is picked.
-//  A  the archive made from the ISO -> reload with ONLY the archive -> match 6's real bgm sequence (tests/fixtures/match6_bgm.json) -> music audible for the whole match, through speed 0.5 / 2 / 4 and slow motion
-//  B  an old archive without music: nothing plays, no retry storm, the header says so; picking the ISO again tops it up and the music starts
-//  C  slow motion / replay speed: the KO voice and effects play at playbackRate 1.0 for their full length; above 2x effects are skipped, the music keeps going
+//  ROOT CAUSE: with only the saved disc data loaded (Firefox / no file handles: the OPFS archive, no ISO file) the
+//  music tracks were stored "when first played", so a track never played before (match 6 = track 98, u_13last.at3, the
+//  only bgm event of its 46) was not in the archive: loadBgm -> null, silence, while effects + voices (extracted up
+//  front) played.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

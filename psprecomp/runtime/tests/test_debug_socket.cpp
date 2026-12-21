@@ -1,4 +1,4 @@
-// Unit + socket-level tests for the debug socket v2 protocol (issue #35).
+// Unit + socket-level tests for the debug socket v2 protocol.
 //
 // Layer 1: psp_debug_handle_line() against a fake rdram buffer and fake
 //          hooks — framing, ERR paths, W/R round-trip, I JSON shape.
@@ -234,7 +234,7 @@ static bool test_game_handler(const char* cmd, std::string* reply) {
     if (std::strcmp(cmd, "ping") == 0) { *reply = "pong"; return true; }
     *reply = "no such action"; return false;
 }
-static void test_game_events(uint8_t* rdram) {   // 16 Dec: G <text> goes to the game's handler
+static void test_game_events(uint8_t* rdram) {   // G <text> goes to the game's handler
     PspDebugReply r = psp_debug_handle_line("G ping", rdram, TEST_RDRAM_SIZE);
     ASSERT_STR_EQ(r.header, "ERR no-game-handler\n", "G without a handler");
     psp_debug_socket_set_game_handler(test_game_handler);

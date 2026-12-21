@@ -2,9 +2,8 @@
 //
 // See games/dissidia/docs/roster.md for the full map of what consumes the roster. Short version:
 //
-//  * The game was built with a 35-slot charId space (0 = none, 1..33 = characters, 34 = spare;
-//    34 is half-used by the unfinished "org800"). Every code string table is a 35-slot array of
-//    `const char*` indexed by charId, and its slot 34 is already inside the array (null today).
+//  * The game was built with a 35-slot charId space (0 = none, 1..33 = characters, 34 = spare; 34 is half-used by the
+//    unfinished "org800").
 //  * The binaries are statically recompiled, so code immediates cannot be patched at runtime —
 //    only data can. Overlay data is patched in flight while the game streams OVL_*_APP.ELF
 //    into the 0x089DD4C0 window (hooks_io.cpp routes the reads here); EBOOT data is patched in
@@ -12,10 +11,8 @@
 //  * Going past charId 34 needs the recompiled code changed (bounds are `slti 0x23` etc.), which
 //    this module cannot do; it refuses such entries.
 //
-// Config (first match wins): env PSPRECOMP_ROSTER="34=noc100" (';' separated), else
-// <mods>/roster.txt with lines "34 noc100" ('#' comments). The code string is what the game
-// splices into asset paths (obj/p_<code>_1p.gmo, menu/.../p_<code>_1p.gim, voice_p_<code>...).
-// Using an existing code ("fiv100") makes the slot an alias of that character's files.
+// Config (first match wins): env PSPRECOMP_ROSTER="34=noc100" (';' separated), else <mods>/roster.txt with lines "34
+// noc100" ('#' comments).
 
 #include "psp_memory.h"
 #include "roster_max.h"
@@ -86,10 +83,8 @@ constexpr int kListCap = 35;                          // capacity of the selecta
 
 enum Module { MOD_EBOOT = 0, MOD_BATTLE = 1, MOD_MENU = 2, MOD_EXTRA = 3 };
 
-// 35-slot `const char*[]` indexed by charId (slot 0 is the null entry before "one100").
-// `reloc` != 0: the overlay code was patched (tools/roster_patches.py) to read a kRosterMax-slot copy at
-// that scratch address instead; the retail entries are copied there while the overlay streams in.
-// EBOOT tables cannot be relocated (the EBOOT is recompiled in one piece): see docs/roster.md.
+// 35-slot `const char*[]` indexed by charId (slot 0 is the null entry before "one100"). EBOOT tables cannot be
+// relocated (the EBOOT is recompiled in one piece): see docs/roster.md.
 struct PtrTable { Module mod; uint32_t slot0; const char* what; uint32_t reloc; };
 constexpr PtrTable k_tables[] = {
     { MOD_EBOOT,  0x089D6CA8u, "voice bank loader (FUN_088A3A94), 35 x 12-byte records built per slot", 0 },
@@ -117,7 +112,7 @@ struct ProjBlock { std::vector<int> motions; float from = 0.0f, to = 0.0f; int n
 struct ChargeSpec { int motion = -1, act[3] = {-1, -1, -1}; float min = 0.0f, t2 = 0.0f, t3 = 0.0f, max = 0.0f; };
 struct PickSet { int base = -1, n = 0, ids[6] = {}; bool cycle = false; };
 struct LandSpec { int act = -1, mot[4] = {-1, -1, -1, -1}; };   // one landact= token: touchdown during MOT starts ACT
-constexpr int kArmTrailSets = 8;   // armtrail= arm sets per character (was 4; Noctis has 5 since the trident's arm, 2026-10-30)
+constexpr int kArmTrailSets = 8;   // armtrail= arm sets per character
 struct Entry { int charId; std::string code; uint32_t str_addr; int like; bool story_v2 = false;   // sfmt=2: story pictures in menu_pk_upper_story_mode_gim_2 at 0x74CD + 48 + STRIDE * kind (runtime-merged folders), else gim_1 at 0x74CD + 10 * kind (built whole packs)
                int tile = -1, art = -1, name = -1, logo = -1, text = -1, artl = -1, artr = -1; std::string label;
                float dash = 1.0f;      // dash: R+Triangle dash speed factor (roster.txt dash=F, see dash_move_hook)
@@ -591,10 +586,9 @@ void parse_spec(const std::string& line) {
             else std::fprintf(stderr, "[ROSTER] bad armiger= token: %s\n", tok.c_str());
             continue;
         }
-        if (k == "exaway") {     // exaway=D,D/...: while one of these draw bones is shown (a royal arm he holds or throws),
-                                 // the EX ring gives way as it does for apocarms= arms (ex_summons_out), so the arms are not
-                                 // in the ring and in his hands at once (2026-10-30: "In Ex mode the armiger weapons
-                                 // shouldn't be duplicated")
+        if (k == "exaway") {     // exaway=D,D/...: while one of these draw bones is shown (a royal arm he holds or
+                                 // throws), the EX ring gives way as it does for apocarms= arms (ex_summons_out), so
+                                 // the arms are not in the ring and in his hands at once
             const char* q = tok.c_str() + eq + 1; char* end = nullptr; std::vector<int> d; bool ok = true;
             while (*q) {
                 const long v = std::strtol(q, &end, 10);
@@ -637,9 +631,9 @@ void load_config() {
         }
         return;
     }
-    // <mods>/roster.txt (built by charmod.py), then the roster.txt of each installed mod folder that is on (<mods>/<name>/install/,
-    // hooks_io.cpp mod_roots): an added character can ship as one mod folder (Settings > Mods > Install Mod) with its built files,
-    // main.bin and packs included, and is switched off with it. Slots / codes already taken are skipped (parse_spec).
+    // <mods>/roster.txt (built by charmod.py), then the roster.txt of each installed mod folder that is on
+    // (<mods>/<name>/install/, hooks_io.cpp mod_roots): an added character can ship as one mod folder (Settings > Mods
+    // > Install Mod) with its built files, main.bin and packs included, and is switched off with it.
     {   // <mods>/roster.txt (numeric slots), then the folders that are on: their slot-less lines get a charId and menu ids here
         // (extras_merge.cpp), numeric ones are as written. Slots / codes already taken are skipped (parse_spec).
         std::ifstream f(dissidia_mods_dir() + "/roster.txt");
@@ -695,10 +689,8 @@ void dissidia_roster_boot_patch(uint8_t* rdram) {
             if (e.charId >= kRetailSlots) continue;      // EBOOT tables hold 35 slots
             uint32_t at = psp_off((t.slot0 + 4u * static_cast<uint32_t>(e.charId)));
             uint32_t val = e.str_addr;
-            // The voice bank loader (FUN_088A3A94) resolves each slot's name in a bank index (a data file
-            // read at boot) and never returns for a name the index does not list. A new code string has
-            // no voice entry yet, so the slot reuses `like`'s (this 35-slot table is the menu-side voice; in battle the
-            // fighter loader reads the extra's own voice_p_<code>_00.scd once it has cosx files, docs/audio.md).
+            // The voice bank loader (FUN_088A3A94) resolves each slot's name in a bank index (a data file read at boot)
+            // and never returns for a name the index does not list.
             if (e.like >= 1 && e.like <= 33 && e.charId >= kFirstNew) {
                 uint32_t lp; std::memcpy(&lp, rdram + psp_off((t.slot0 + 4u * static_cast<uint32_t>(e.like))), 4);
                 if (lp) val = lp;
@@ -785,13 +777,10 @@ void dissidia_roster_patch_overlay(int mod, int64_t off, uint32_t size, uint8_t*
 
 // ---------------------------------------------------------------------------------------------
 // Quick Battle "Player Select" grid (menu overlay). Hooks, both reached through RECOMP_LOOKUP:
-//  * FUN_08A85ECC returns the 12-byte record table (33 rows at 0x08A864D0: {tile frame, frame,
-//    series, aux id, charId, 0}). The hook returns a copy in scratch RAM with row 33 appended for
-//    the extra character (cloned from `like`, charId replaced). overlay_menu.toml raises the three
-//    recompiled bounds (idx < 34) so row 33 is scanned and accepted.
-//  * FUN_088D5AC8 builds the list of selectable characters ({charId, flags} x n, from the EBOOT
-//    table at 0x089D7BE0). The wrapper appends a clone of `like`'s entry with the new charId.
-// The grid has tile sprites for 34 positions; with more entries the 40-cell layout below takes over.
+//  * FUN_08A85ECC returns the 12-byte record table (33 rows at 0x08A864D0: {tile frame, frame, series, aux id, charId,
+//    0}).
+//  * FUN_088D5AC8 builds the list of selectable characters ({charId, flags} x n, from the EBOOT table at 0x089D7BE0).
+//    The wrapper appends a clone of `like`'s entry with the new charId.
 namespace {
 constexpr uint32_t GRID_TABLE_SRC = 0x08A864D0u;
 constexpr uint32_t GRID_TABLE_DST = DISSIDIA_GRID_DST;   // kGridRows rows * 12 bytes
@@ -811,8 +800,7 @@ enum Caller { CALLER_OTHER = 0, CALLER_TILE = 1, CALLER_ART = 2 };
 int g_caller = CALLER_OTHER;
 FuncPtr g_orig_placer = nullptr, g_orig_cursor = nullptr;
 // Story mode's Player Select runs this grid code too, with the tiles of the story packs: entity 0x74AB + f0 (story
-// menu_pk_upper_story_mode_gim_1 entries 136..167). An extra character's tile is appended there at entry 170 + charId - 33
-// (charmod_avatars.write_story_pack), i.e. f0 = 34 + charId - 33. The sheet's base entity (HU at [obj+28]+54) tells the screens apart.
+// menu_pk_upper_story_mode_gim_1 entries 136..167).
 constexpr uint32_t kStoryTileBase = 0x74ABu, kStoryTileExtra0 = 0x74CDu;
 bool g_story_grid = false;
 bool story_sheet(uint8_t* rdram, uint32_t obj) {   // does this grid object draw Story's tiles (sheet base entity 0x74AB)?
@@ -844,9 +832,8 @@ void cursor_wrap(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A84458: f0 ->
 std::set<int> g_table_chars;   // charIds the game's patched record table (an ISO mod) lists
 void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
     const int who = g_caller;
-    // The table the game's own accessor gives now: the retail one, or a mod's (an ISO patch's run-time code rewrites the
-    // accessor to return a table with more rows: Emendatus adds Aerith, charId 33, as row 33). Its rows after the
-    // retail 33 are kept when they hold a charId; the extra characters come after them.
+    // The table the game's own accessor gives now: the retail one, or a mod's (an ISO patch's run-time code rewrites
+    // the accessor to return a table with more rows: Emendatus adds Aerith, charId 33, as row 33).
     uint32_t src_addr = GRID_TABLE_SRC;
     if (FuncPtr game = dissidia_ovl_menu_lookup(0x08A85ECCu); game && game != grid_table_hook) {
         const int32_t keep = ctx->r[2];
@@ -943,10 +930,9 @@ void loadreq_log(uint8_t* rdram, recomp_context* ctx) {
     g_orig_loadreq(rdram, ctx);
 }
 
-// FUN_088B3B20(table, charId) binary-searches the character info table (0x68-byte records keyed by a
-// word charId, loaded from the disc) and returns the record or 0. FUN_088B3958 wraps it and many
-// callers (the battle actor spawn FUN_08888354, the battle/menu overlays) skip a character with no
-// record. Extra charIds have none, so return a clone of `like`'s record with the key replaced.
+// FUN_088B3B20(table, charId) binary-searches the character info table (0x68-byte records keyed by a word charId,
+// loaded from the disc) and returns the record or 0. FUN_088B3958 wraps it and many callers (the battle actor spawn
+// FUN_08888354, the battle/menu overlays) skip a character with no record.
 FuncPtr g_orig_charinfo = nullptr;
 void charinfo_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t key = static_cast<uint32_t>(ctx->r[5]);
@@ -969,11 +955,10 @@ void charinfo_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 
-// FUN_088CB3B4(charId) -> index of charId in the 31-entry id list at 0x089CBC98 (-1 when absent). That list
-// is the per-character save record table (0x778-byte records, FUN_088CB164 returns a record or a shared dummy,
-// FUN_088CB1EC tests "has a record"). The battle setter in the menu overlay (0x08A48DB0 / 0x08A491E0) skips a
-// party slot without a record, so a charId without one never gets an actor struct (blank VS screen, no battle
-// data). The table cannot grow (fixed BSS block), so an extra character shares the record of its `like`.
+// FUN_088CB3B4(charId) -> index of charId in the 31-entry id list at 0x089CBC98 (-1 when absent). That list is the
+// per-character save record table (0x778-byte records, FUN_088CB164 returns a record or a shared dummy, FUN_088CB1EC
+// tests "has a record"). The table cannot grow (fixed BSS block), so an extra character shares the record of its
+// `like`.
 FuncPtr g_orig_saveidx = nullptr, g_orig_saverec = nullptr;
 const Entry* extra_of(uint32_t id) {
     id &= 0xFFu;
@@ -985,20 +970,12 @@ void saveidx_hook(uint8_t* rdram, recomp_context* ctx) {
     if (const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[4]))) ctx->r[4] = e->like;
     g_orig_saveidx(rdram, ctx);
 }
-// FUN_088CB164(party, charId) -> the 0x778-byte record. The VS screen / battle setup copy the record's own charId
-// byte, so sharing like's record would turn the extra character back into `like` (Bartz's name and face on the VS
-// screen). An extra character gets a private copy of like's record with its own charId, and with like's abilities
-// moved to the charId's own copies of them (system.bin 'ablt' records owned by the charId, made by
-// tools/roster_mainbin.py): an ability id is (owner << 8) | n, a set stores only n and composes the id with the set's
-// owner byte (FUN_088B7A88), and the Abilities screen (menu FUN_08AD6698) lists only the abilities whose 'ablt' owner
-// (+0x1B) is the charId being edited and that the record's learned list holds. With like's ids the screen listed no
-// attack at all and refused to close ("no HP attacks enabled", 19 Oct). Record layout (ability block = record + 0x10,
-// FUN_088CBA54 / FUN_088B83F0 set the owner bytes the same way): 5 sets of 0xC6 bytes (+0xB6 owner), the learned list at
-// +0x3DE (150 x {s16 id, s16 AP, u16 flags}), owner at +0x762, current set at +0x763.
-// While the copy still follows like it is made again on every call, until the game writes to it (the Abilities screen
-// commits its edits through this record, FUN_08AF3ECC; battles add EXP / AP); from then on it is the character's own
-// record (refreshing it would throw the edits away). The memory card save holds the 31 retail records only, so own
-// records are kept in a sidecar file of each save (see "Extra records in the save" below).
+// FUN_088CB164(party, charId) -> the 0x778-byte record. Record layout (ability block = record + 0x10, FUN_088CBA54 /
+// FUN_088B83F0 set the owner bytes the same way): 5 sets of 0xC6 bytes (+0xB6 owner), the learned list at
+// +0x3DE (150 x {s16 id, s16 AP, u16 flags}), owner at +0x762, current set at +0x763. While the copy still follows like
+//   it is made again on every call, until the game writes to it (the Abilities screen commits its edits through this
+//   record, FUN_08AF3ECC; battles add EXP / AP); from then on it is the character's own record (refreshing it would
+//   throw the edits away).
 constexpr uint32_t kSaveRec = 0x778u;
 constexpr uint32_t kRecAbil = 0x10u, kAbilSets = 5u, kAbilSetBytes = 0xC6u, kAbilSetOwner = 0xB6u;
 constexpr uint32_t kAbilLearned = 0x3DEu, kAbilLearnedRows = 150u, kAbilLearnedRow = 6u, kAbilOwner = 0x762u;
@@ -1007,9 +984,8 @@ enum RecState : uint8_t { REC_FOLLOW = 0, REC_OWN = 1 };       // follows like's
 std::vector<uint8_t> g_saverec_made[kExtraSlots];   // what saverec_hook last wrote into each private record (REC_FOLLOW)
 RecState g_saverec_state[kExtraSlots] = {};
 uint32_t g_saverec_block = 0;
-// The private records live in a host block: the scratch area at DISSIDIA_SAVEREC is inside the volatile memory the
-// game loads into, which was fine for a copy refreshed on every call but not for one that keeps the player's changes.
-// Allocated at boot (from the ablt hook) while the host heap has room; 0 = none, the scratch area is used instead.
+// The private records live in a host block: the scratch area at DISSIDIA_SAVEREC is inside the volatile memory the game
+// loads into, which was fine for a copy refreshed on every call but not for one that keeps the player's changes.
 uint32_t saverec_block() {
     static bool tried = false;
     if (!tried && g_enabled && !extras().empty()) {
@@ -1020,8 +996,7 @@ uint32_t saverec_block() {
     return g_saverec_block;
 }
 // Moves a record from charId `from` to `to`: its charId byte and every owner byte (the ability block's, each set's and
-// the high byte of each learned id). That is all that ties a record to a charId, so it serves both a record derived from
-// the like's and an own record restored for a character whose charId changed (mods are given slots at install).
+// the high byte of each learned id).
 void move_saverec(uint8_t* rec, uint8_t from, uint8_t to) {
     rec[0] = to;
     uint8_t* ab = rec + kRecAbil;
@@ -1037,13 +1012,10 @@ void derive_saverec(uint8_t* dst, const uint8_t* src, const Entry& e) {
     std::memcpy(dst, src, kSaveRec);
     move_saverec(dst, static_cast<uint8_t>(e.like), static_cast<uint8_t>(e.charId));
 }
-// The extras know all of their own attacks from the start (19 Oct: "can we set him to have all moves active?";
-// following Bartz's learned list, Noctis had a single HP attack at level 1, Hellfire). The learned list is 150 rows
-// {s16 id, s16 AP, u16 flags} filled from the front, id -1 = free: FUN_088B7E30 clears it to {-1, 0, flags | 1} and
-// FUN_088B7ED4 learns an id by writing it into the first free row (AP and flags untouched). This does the same for
-// every 'ablt' record whose owner byte (+0x1B) is the charId, on every record the hook hands out (followed, own or
-// restored from a sidecar), so it also covers saves made before it. The table pointers are the ones FUN_088B1CC0 (or
-// ablt_load_hook below) stores. Set kExtrasKnowAllAbilities to false to go back to learning them by level.
+// The extras know all of their own attacks from the start. The learned list is 150 rows {s16 id, s16 AP, u16 flags}
+// filled from the front, id -1 = free: FUN_088B7E30 clears it to {-1, 0, flags | 1} and FUN_088B7ED4 learns an id by
+// writing it into the first free row (AP and flags untouched). The table pointers are the ones FUN_088B1CC0 (or
+// ablt_load_hook below) stores.
 constexpr bool kExtrasKnowAllAbilities = true;
 constexpr uint32_t kAbltBlockPtr = 0x089D7290u, kAbltRecsPtr = 0x089D7294u, kAbltRecBytes = 0x28u, kAbltOwnerByte = 0x1Bu;
 void learn_all_own(uint8_t* rdram, uint8_t* rec, const Entry& e) {
@@ -1113,27 +1085,14 @@ bool reset_extra_records() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Extra records in the save. The memory card save (ms0:/PSP/SAVEDATA/<gameName><saveName>/DISSIDIA.BIN: the 0x3ECC8 bytes
-// of the save object *(0x089D712C) from +0xF08, FUN_088AC760, with the 31 retail records at +0xF58) has no room for more
-// records and is left exactly as the game writes it. The extras' own records go to a sidecar file of each save instead:
+// Extra records in the save. The memory card save (ms0:/PSP/SAVEDATA/<gameName><saveName>/DISSIDIA.BIN: the 0x3ECC8
+// bytes of the save object *(0x089D712C) from +0xF08, FUN_088AC760, with the 31 retail records at +0xF58) has no room
+// for more records and is left exactly as the game writes it.
 //     ms0:/PSP/ROSTER/<gameName><saveName>_<fileName>.roster      (ULES01505GameData00_DISSIDIA.BIN.roster)
-// written whenever the game saves that slot and read back whenever it loads it. The savedata calls are watched at the
-// sceUtilitySavedata import stubs: InitStart remembers the parameter block, and the first GetStatus that reports FINISHED
-// (or ShutdownStart) handles the finished operation. Only successful loads / saves of the game's own data file count
-// (game name *(0x089D6010), data size 0x3ECC8; the import of an earlier DISSIDIA save uses another game name and size).
-// The sidecar holds the FNV-1a hash and size of the data file as it is on the memory stick after the save; a load uses it
-// only while the file still has them, so a save written without it (older runtime, another emulator, a copied save) never
-// gets another save's records. A missing, stale or damaged sidecar means: the extras follow their like, as before.
-// A load also drops what the session had: extras with a record in the sidecar get it (as their own), the others follow
-// their like. FUN_088CB210 (creates the 31 records of the live save object: New Game, and the reset before a load) makes
-// every extra follow its like too.
-// File layout (little endian): header {char magic[8] "DSRSTR01", u32 header bytes 0x60, u32 record bytes 0x778, u64 data
-// file hash, u32 data file size, u32 records n, char save dir[32], char data file[16], u8 0[8]}, then n x {u8 charId,
-// u8 like, char code[6] (the character's code, zero padded; all zero in sidecars written before it), 0x778-byte record},
-// then the u64 FNV-1a hash of everything before it. Written to <name>.tmp, then renamed.
-// A record goes back to the character with its code, whatever charId it has now (a mod's charId is the slot it was given
-// at install and changes when other mods come and go): move_saverec carries it over. A sidecar without codes falls back
-// to the charId, and only for a character with the same like, so another mod in that slot never gets the record.
+// written whenever the game saves that slot and read back whenever it loads it. Only successful loads / saves of the
+// game's own data file count (game name *(0x089D6010), data size 0x3ECC8; the import of an earlier DISSIDIA save uses
+// another game name and size). FUN_088CB210 (creates the 31 records of the live save object: New Game, and the reset
+// before a load) makes every extra follow its like too.
 constexpr uint32_t kMainSaveBytes = 0x3ECC8u;
 constexpr uint32_t SAVE_OBJECT = 0x089D712Cu, SAVE_PARTY = 0xF58u, GAME_CODE_PTR = 0x089D6010u, PARTY_INIT = 0x088CB210u;
 constexpr uint32_t NID_SD_INIT = 0x50C4CD57u, NID_SD_STATUS = 0x8874DBE0u, NID_SD_SHUTDOWN = 0x9790B33Cu;
@@ -1145,8 +1104,8 @@ constexpr uint32_t kSidecarHeader = 0x60u, kSidecarEntry = 8u;
 
 constexpr size_t kSidecarCode = 6u;                 // code bytes of an entry: roster codes are at most 6 characters
 struct SidecarRecord { uint8_t charId = 0, like = 0; std::string code; std::vector<uint8_t> rec; };
-// Records of the loaded save whose character is not installed now (its mod folder was removed or disabled): written back
-// with the next save, so the character finds its progress again when it returns. Dropped with the session's records.
+// Records of the loaded save whose character is not installed now (its mod folder was removed or disabled): written
+// back with the next save, so the character finds its progress again when it returns.
 std::vector<SidecarRecord> g_parked;
 bool reset_session_records() { g_parked.clear(); return reset_extra_records(); }
 
@@ -1385,10 +1344,9 @@ void party_init_hook(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "[ROSTER] save data created anew (New Game): the extra characters follow their like again\n");
 }
 
-// Opponent Info (battle overlay FUN_08AF8F58 and FUN_08AF9C6C) shows the CPU's name as a text from the battle
-// text bank: FUN_0887B3EC(obj, 1, 0, textId) with textId = table[charId] (0x08AFB6E8, 8 bytes per charId, relocated
-// to DISSIDIA_TBL_OPPINFO). The bank has no record for an extra, so the table holds OPPINFO_MARK + charId and this
-// hook builds the text from the roster.txt `nm=` label instead (a literal string text, the way "Lv%d" is made).
+// Opponent Info (battle overlay FUN_08AF8F58 and FUN_08AF9C6C) shows the CPU's name as a text from the battle text
+// bank: FUN_0887B3EC(obj, 1, 0, textId) with textId = table[charId] (0x08AFB6E8, 8 bytes per charId, relocated to
+// DISSIDIA_TBL_OPPINFO).
 FuncPtr g_orig_textcreate = nullptr, g_orig_textlit = nullptr;
 void oppinfo_name_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t kind = static_cast<uint32_t>(ctx->r[5]), id = static_cast<uint32_t>(ctx->r[7]);
@@ -1411,8 +1369,8 @@ void oppinfo_name_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_textcreate(rdram, ctx);
 }
 
-// FUN_088A3C98(slots, charId) = slots + 12 * charId, the voice slot record accessor (the 35 records live inside a
-// fixed struct, so ids >= 35 would read the fields behind it). An extra character uses the voice slot of `like`.
+// FUN_088A3C98(slots, charId) = slots + 12 * charId, the voice slot record accessor (the 35 records live inside a fixed
+// struct, so ids >= 35 would read the fields behind it).
 FuncPtr g_orig_voiceslot = nullptr;
 void voiceslot_hook(uint8_t* rdram, recomp_context* ctx) {
     if (const Entry* e = extra_of(static_cast<uint32_t>(ctx->r[5]))) ctx->r[5] = e->like;
@@ -1434,10 +1392,9 @@ void wc_log(const char* what, recomp_context* ctx, uint8_t* rdram) {
 void wc_memcpy(uint8_t* rdram, recomp_context* ctx) { wc_log("memcpy", ctx, rdram); g_orig_memcpy(rdram, ctx); }
 void wc_memset(uint8_t* rdram, recomp_context* ctx) { wc_log("memset", ctx, rdram); g_orig_memset(rdram, ctx); }
 
-// The selectable list (FUN_088D5AC8 into a caller buffer of kListCap entries). The Quick Battle caller
-// (0x08A87AA0) keeps its buffer inside the screen struct at +0x974, with live fields right behind it (+0xA8C),
-// so at most kListCap - 1 entries are written there. Every entry (retail + extras) is also kept here; the
-// Quick Battle grid init (FUN_08A80D8C, grid_init_hook) is handed a longer copy so the 40-cell grid can show them.
+// The selectable list (FUN_088D5AC8 into a caller buffer of kListCap entries). The Quick Battle caller (0x08A87AA0)
+// keeps its buffer inside the screen struct at +0x974, with live fields right behind it (+0xA8C), so at most kListCap -
+// 1 entries are written there.
 uint32_t g_list_buf = 0;                       // caller buffer of the last build
 std::vector<std::array<uint8_t, 8>> g_list_full;   // every entry of the last build, in order
 uint32_t g_list_written = 0;                   // how many of them are in the caller buffer
@@ -1485,18 +1442,8 @@ void list_build_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 40-cell Quick Battle grid. The retail grid is a 10 x 4 matrix of cells (cell = row * 10 + col) but only has
-// 34 tile sprites: row 1 uses columns 3..8, rows 2/3 all ten, row 4 columns 3..10. When more than 34 entries
-// (characters + the "?" tile) are selectable, the layout (FUN_08A84FD4) is replaced by a host version that uses
-// all 40 cells: row 1 moves two columns left (cells 0..5) and gains cells 6..9, row 4 gains cells 30/31.
-// Characters fill cells 0..5, 10..29, 30.. (row 4, the special tiles keep its last cells), then 6..9.
-// Entries 0..33 keep the game's own tile sprites (slot i = tile sheet A[2+i], node H[20+i]); entries 34..39 get
-// tile sheets created here with the engine's own functions (same layout definition as A[2]), destroyed with the
-// screen (FUN_08A7EB80). Everything that turns a slot into a sprite or a position is wrapped:
-//   FUN_08A7FB54 placer (only called by the layout), FUN_08A7F398 node positioning (cursor + highlight use the
-//   explicit `14 + slot` reference), FUN_08A810A4 tile selected/unselected animation, FUN_08A7EB80 teardown.
-// With 34 or fewer entries nothing changes: the game's own layout runs.
-// Grid geometry (read from the retail nodes): tile top-left x = 28 + 32 * col, y = 113 + 39 * row.
+// 40-cell Quick Battle grid. The retail grid is a 10 x 4 matrix of cells (cell = row * 10 + col) but only has 34 tile
+// sprites: row 1 uses columns 3..8, rows 2/3 all ten, row 4 columns 3..10.
 namespace {
 constexpr int kGridCells = 40;
 constexpr int kGameSlots = 34;                       // tile sprites the layout has
@@ -1552,11 +1499,9 @@ void set_pos(uint8_t* r, uint32_t node, int cell) {
     if (!node) return;
     gsf(r, node + 0x10, cell_x(cell)); gsf(r, node + 0x14, cell_y(cell));
 }
-// The cursor is S+0x608 (column) / S+0x60C (row); S+0x600 is the slot under it (the hand and highlight are drawn
-// from that slot, FUN_08A7F398 reference 14 + slot) and S+0x5FC that cell's record. The game hard-codes the
-// default cursor as column 2, row 0 (grid init FUN_08A81BB8 and FUN_08A812FC): slot 0's retail cell. On the
-// 40-cell grid that cell holds slot 2, so the hand showed slot 0 (Lightning) while confirm took cell 2 (Laguna).
-// Put column/row back on the cell of `slot`.
+// The cursor is S+0x608 (column) / S+0x60C (row); S+0x600 is the slot under it (the hand and highlight are drawn from
+// that slot, FUN_08A7F398 reference 14 + slot) and S+0x5FC that cell's record. The game hard-codes the default cursor
+// as column 2, row 0 (grid init FUN_08A81BB8 and FUN_08A812FC): slot 0's retail cell.
 void cursor_to_slot(uint8_t* r, uint32_t obj, int slot) {
     if (slot < 0 || slot >= kGridCells) return;
     const int cell = g40.cell_of_slot[slot];
@@ -1781,7 +1726,6 @@ void posnode_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // FUN_08A812FC(obj): default cursor (first visit of a side, e.g. the opponent's grid with nobody picked yet).
-// The game sets column 2 / row 0 and reads that cell's record and slot; on the 40-cell grid use the first tile's cell.
 void defcursor_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t obj = static_cast<uint32_t>(ctx->r[4]);
     g_defcursor(rdram, ctx);
@@ -1913,32 +1857,17 @@ void grid40_install() {
 }  // namespace
 
 // ---------------------------------------------------------------------------------------------
-// Battle setup panel ("Enter Battle" screen, menu overlay 0x08AA43EC / 0x08AA44AC / 0x08AA46DC / 0x08AA6148).
-// It does not read the grid records: each side binds the big portrait to entity 0x700B + charId and the
-// name plate to entity 0x704E + charId (arithmetic on the entity ids of the three free-battle packs).
-// For charId 33/34 that lands on placeholder tiles (0x702C/0x702D) and on the first FF logos (0x706F/0x7070),
-// which is the "blank portrait + wrong plate" the screen showed for Noctis. FUN_088D0984 binds an entity to
-// a sprite; when it is called from those binder functions the entity of an extra character is replaced with
-// the portrait / plate entity from its roster.txt line (art= / name=).
-// Sides: 0x08AA44AC binds the player's portrait (sprite slot +0, charId from its argument) and is the left-hand
-// side; 0x08AA6148, called right after it, binds the same portrait and plate to slots +1 / +4: the layer drawn
-// on top at full strength, as far as the code reads (slot +0 looks like the faded copy under it: with only 44AC hooked an extra character's
-// portrait looked washed out: 19 Oct). 0x08AA43EC / 0x08AA46DC bind the opponent's (slot +8, charId from the
-// opponent settings at panel +1808).
-// The game draws both with the same texture and does not mirror either, so a portrait that faces left looks away
-// from the opponent on the player's side: roster.txt artl=N / artr=N give the player's (left) / the opponent's (right)
-// side another portrait entry, a mirrored copy made by new_character.py (--art-faces) or gim_encode.py mirror.
-// Everything else (the grid slide-in) keeps art=.
+// Battle setup panel ("Enter Battle" screen, menu overlay 0x08AA43EC / 0x08AA44AC / 0x08AA46DC / 0x08AA6148). It does
+// not read the grid records: each side binds the big portrait to entity 0x700B + charId and the name plate to entity
+// 0x704E + charId (arithmetic on the entity ids of the three free-battle packs). 0x08AA43EC / 0x08AA46DC bind the
+// opponent's (slot +8, charId from the opponent settings at panel +1808).
 FuncPtr g_orig_setframe = nullptr;
 int g_binder_depth = 0;   // > 0 while one of the setup panel binder functions is running
 int g_binder_which = -1;  // index into the binder table of the innermost one running (1 = the player's side)
 FuncPtr g_orig_binder[4] = {nullptr, nullptr, nullptr, nullptr};
-// The player's two binders (0x08AA44AC, 0x08AA6148) also read a 10-byte record per charId at 0x08AA8864 (index
-// charId - 1): the sprite frames the portrait layers show (+0/+4 for node S+168, +2/+6 for node S+172) and a value kept at
-// S+7780. It has records for charIds 1..32 only (24..31 repeat Warrior of Light's); an extra character read the bytes
-// after it (charId 34: frames 0x0001 / 0xFFFF / 0x0000 / 0x001B), which left its portrait washed out (30 Oct,
-// still faded with 0x08AA6148 wrapped). So the player-side binders run with the based-on character's charId (its
-// record), and setframe_hook turns that character's portrait / plate entities back into the extra character's.
+// The player's two binders (0x08AA44AC, 0x08AA6148) also read a 10-byte record per charId at 0x08AA8864 (index charId -
+// 1): the sprite frames the portrait layers show (+0/+4 for node S+168, +2/+6 for node S+172) and a value kept at
+// S+7780.
 bool roster_extra(int c);
 int g_binder_donor = -1;   // charId the running player-side binder was given instead of g_binder_extra
 int g_binder_extra = -1;
@@ -1966,16 +1895,9 @@ template <int N> void binder_wrap(uint8_t* rdram, recomp_context* ctx) {
 }
 bool in_setup_binder() { return g_binder_depth > 0; }
 
-// Customization screens (menu overlay). They show a character's pictures from the customize pack
-// (menu/menu_pk_customize_gim_0.bin, entity id 0x0C00 + entry; menu/<lang>/menu_lpk_customize_gim_0.bin fills the
-// entries the first leaves empty, under the same ids) as base + charId - 1, from three bases of 33 pictures each
-// (charIds 1..33): 0x0C2A face strip (entries 42..74, the same bytes as p_<code>_face_in_name.gim), 0x0C09 name plate
-// (lpk 9..41, = the Quick Battle name plate), 0x0C4B grid tile (entries 75..107, = the Quick Battle tile). For an extra
-// character the sum lands on a retail picture (charId 34: Warrior of Light's tile and strip) and FUN_088D5638 skips ids
-// >= 35, so the screen kept its layout's default, Warrior of Light's strip (30 Oct: Noctis's Customization header).
-// The build (charmod_avatars.write_customize_pack) appends each extra character's strip / plate / tile at entry
-// 146 + 3 * (charId - 33) + kind (0 strip, 1 plate, 2 tile); the binders are redirected there:
-//   FUN_08AE3B14 (charId a3: strip, plate), FUN_08AE10B8 (charId t0: tile), FUN_08B03FF8 (charId a2: strip, plate)
+// Customization screens (menu overlay). For an extra character the sum lands on a retail picture (charId 34: Warrior of
+// Light's tile and strip) and FUN_088D5638 skips ids >= 35, so the screen kept its layout's default, Warrior of Light's
+// strip.
 //     run with g_cust_char set and setframe_hook swaps the entity;
 //   FUN_088D5638 (EBOOT, generic: charId a0 + a second one in t3, table t0 = {strip base, plate base}) is redone here
 //     when its table is the customize one and a charId is an extra character.
@@ -2049,14 +1971,9 @@ void cust_bind2_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // Story map's party bar (battle overlay FUN_08B4A1AC, called once per bar update): the faces are 64x32 images of
-// menu_pk_world_map_gim_0.bin (entity base 0x8800). The function copies a 35-halfword table (0x08B4A7A0: charId -> entity,
-// 0x8805 for charId 1; FUN_08935524(stack, table, 0x46)) to its stack and looks the lead's charId (byte at [[FUN_08916FA0()+1444]])
-// and the other four (halfwords behind FUN_0891705C(FUN_0891702C())+2) up in that copy. A charId >= 35 ends the loop (slti 35) and
-// index 35 of the copy is stack padding; 33 / 34 are free table slots. The extras' faces are appended to the pack
-// (charmod_avatars.write_worldmap_pack: entry 44 + charId - 33, entity 0x882C +). While the bar update runs, the copy
-// gets their entities (hud_memcpy_hook writes them right after the game's copy): charId 33..35 at their own index, and an extra of
-// the other four slots with charId >= 35 is lent a free index (33 / 34) that is put into the party list for the call and restored.
-// The lead's charId reaches other code too (FUN_08931A1C), so a lead of charId >= 36 gets no face rather than a swapped id.
+// menu_pk_world_map_gim_0.bin (entity base 0x8800). The extras' faces are appended to the pack
+// (charmod_avatars.write_worldmap_pack: entry 44 + charId - 33, entity 0x882C +). The lead's charId reaches other code
+// too (FUN_08931A1C), so a lead of charId >= 36 gets no face rather than a swapped id.
 constexpr uint32_t kHudParty = 0x08B4A1ACu, kHudTable = 0x08B4A7A0u, kWmExtra0 = 0x882Cu;
 FuncPtr g_orig_hud_b = nullptr, g_orig_hud_m = nullptr, g_orig_hud_cpy = nullptr, g_hud_get_a = nullptr, g_hud_get_b = nullptr, g_hud_get_c = nullptr;
 bool g_hud_in = false;
@@ -2121,10 +2038,9 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
                      (uint32_t)ctx->r[31], (int)ctx->r[16], (uint32_t)ctx->r[17], (int)ctx->r[19], (int)ctx->r[20], g_func_ring[(g_func_ring_pos - 1) & 31u], g_func_ring[(g_func_ring_pos - 2) & 31u], g_func_ring[(g_func_ring_pos - 3) & 31u]);
     }
     if (const uint32_t ra = static_cast<uint32_t>(ctx->r[31]); ra == 0x08B2C564u || ra == 0x08B2C5C0u || ra == 0x08B2C610u || ra == 0x08B2DBC4u) {
-        // Story mode's Depart page (FUN_08B2C330: tile / strip / plate) and Player Select party panel (strip): the game binds
-        // tile 0x74AB + c - 1, strip 0x7469 + c, plate 0x7429 + c for charId c with no range check, so an extra (c >= 33) lands
-        // on other pictures. They are redirected to the extra's own entries (charmod_avatars.write_story_pack, story gim_1
-        // entries 170 + STRIDE * kind + c - 33: tile 0x74CD, strip +STRIDE, plate +2 STRIDE + c - 33).
+        // Story mode's Depart page (FUN_08B2C330: tile / strip / plate) and Player Select party panel (strip): the game
+        // binds tile 0x74AB + c - 1, strip 0x7469 + c, plate 0x7429 + c for charId c with no range check, so an extra
+        // (c >= 33) lands on other pictures.
         const int kind = ra == 0x08B2C564u ? 0 : ra == 0x08B2C610u ? 2 : 1;
         const int c = static_cast<int>(ent) - (kind == 0 ? 0x74AB - 1 : kind == 1 ? 0x7469 : 0x7429);
         if (roster_extra(c)) {
@@ -2246,19 +2162,14 @@ void trace_install() {
         if (*p == ',') p++;
     }
 }
-// Dash speed per character (roster.txt `dash=F`, e.g. `34 noc100 9 ... dash=1.75`).
-// R+Triangle puts the actor in state 0x19 (FUN_08A50C08: script 240 / 242 = motion _500A, then state 0x19; vtable
-// 0x08A51490 in the battle overlay). Its slot 10, FUN_08A50CD0(out, state, actor), returns this tick's movement:
-// nothing until the motion is 24 ticks in (the start-up, frame 12 of _500A), then direction x speed x the actor's time
-// step, speed = state +0x28; the actor integrator FUN_0883AF80 adds it to the velocity. Start speed and decay come from
-// the character's battle.bin 'spec' record (chrp +4 = spec id; +0x114 start speed: Bartz 0.6, retail 0.45..0.75; decay
+// Dash speed per character (roster.txt `dash=F`, e.g. `34 noc100 9 ... dash=1.75`). R+Triangle puts the actor in state
+// 0x19 (FUN_08A50C08: script 240 / 242 = motion _500A, then state 0x19; vtable 0x08A51490 in the battle overlay). Start
+// speed and decay come from the character's battle.bin 'spec' record (chrp +4 = spec id; +0x114 start speed: Bartz 0.6,
+// retail 0.45..0.75; decay
 // +0x12C over the first +0x120 ticks, then +0x144; 60-tick limit +0xFC). An extra character shares its like's record
-// (the spec table sits in a fixed buffer and cannot grow without a relocation hook), so its own dash speed is applied
-// here as a factor on that movement: the flight is F times faster (reaches the target in 1/F of the time, F times the
-// range), the start-up and the time limit stay. Only actors whose charId has a factor other than 1 are touched.
-// The overlay window is shared: the wrapper runs the battle function only while the battle overlay is resident (overlay
-// id 1 in the window's first word, as camera.cpp does); otherwise it forwards to the menu overlay's function at that
-// address if there is one (there is none: 0x08A50CD0 is inside its FUN_08A50CAC; the extra overlay ends far below).
+//   (the spec table sits in a fixed buffer and cannot grow without a relocation hook), so its own dash speed is applied
+//   here as a factor on that movement: the flight is F times faster (reaches the target in 1/F of the time, F times the
+//   range), the start-up and the time limit stay.
 constexpr uint32_t DASH_MOVE = 0x08A50CD0u;     // battle overlay: dash state slot 10 (movement this tick)
 constexpr uint32_t ACTOR_INFO = 0x2F8u;         // actor +0x2F8 -> record whose byte +6 is the charId (chrp lookups use it)
 FuncPtr g_dash_batt = nullptr;
@@ -2294,33 +2205,15 @@ void dash_install() {
     if (!g_dash_batt) { std::fprintf(stderr, "[ROSTER] dash speed hook NOT installed (no battle overlay function at %08X)\n", DASH_MOVE); return; }
     psp_dispatch_register(DASH_MOVE, dash_move_hook);
 }
-// Homing root motion per character (roster.txt `warp=MOTION[/MOTION...],TRAVEL,STOP[,LIFT]`; the token may be repeated, each
-// with its own numbers for its motions), e.g. `34 noc100 9 ... warp=87/88,12.5,1.8,0.5`: Noctis's warp dash, ground and
-// air (motions 87 / 88). warpfx= below acts on the motions of the first warp= token.
-// An attack's travel is its motion's root motion: each tick FUN_0882F784 adds the delta of the `trans_include` bone into
-// actor +0x140 and FUN_08832EB8(out, actor) (one caller, the actor integrator FUN_0883AF80) turns it into this tick's world
-// displacement (rotated by the actor's yaw, or by its whole orientation under timeline op 0x0062), which the integrator adds
-// to the move vector before the floor / wall / body collision. Nothing scales that travel to the target distance or stops
-// it at the target: no timeline op or plya field of the 30 retail characters does (0x0402 / 0x0811 only turn, 0x0548 adds a
-// fixed-direction velocity), so a fixed lunge overshoots a near target and falls short of a far one, and stays level.
-// While the configured motion of this character plays, this wrapper replaces each tick's root-motion step by the same
-// fraction of the way from the actor's position to an end point E, the fraction being this step's share of what is left of
-// the motion's TRAVEL metres of trans_include (so the timing follows the motion's curve and the last step lands on E):
+// Homing root motion per character (roster.txt `warp=MOTION[/MOTION...],TRAVEL,STOP[,LIFT]`; the token may be repeated,
+// each with its own numbers for its motions), e.g.
 //   E = S + (T - S) * min(|T - S| - STOP, TRAVEL) / |T - S|,   S = actor position (+0x80) when the travel starts,
 //                                                              T = target position now (*(actor +0x2FC) +0x80, the target
 //                                                                  0x0402 turns to; position as FUN_08836DAC reads it)
 // i.e. straight at the target in 3D (up or down too), at most TRAVEL metres (or REACH metres for a motion listed in
-// `warpreach=MOTION[/MOTION...],REACH`: the same TRAVEL metres of trans_include then pace a longer way, e.g. the warp dash
-// 87/88 at 30 m), and never closer than STOP metres to it (it
-// stops in front of a near target instead of passing through). E follows a target that moves during the travel. LIFT > 0:
-// when the target is lower, the travel ends no lower than LIFT above the target's feet. LIFT = -1: flat, homing in the
-// horizontal plane only (distance, STOP and REACH horizontal; the step's own vertical part, the motion's plus vtrack='s, is
-// kept), for lunges that stay on the floor or at their own height (Noctis's brave dash-ins). TRAVEL is the motion's whole
-// trans_include travel, or the part of it up to where the dash-in should arrive (after it is used up, further root motion
-// of that motion is left alone, e.g. a flurry's own follow-through). No target, another motion
-// or another character: the engine's own step. The motion index is the u16 at +2 of the p_se script row at actor +0x17C
-// (FUN_0882F0D4 sets it with the script id at +0x180); motion time is actor +0x1A8 (a restart is a drop in it).
-// PSPRECOMP_WARP_LOG=1 logs each homing travel (start, target, end point) and its arrival.
+// `warpreach=MOTION[/MOTION...],REACH`: the same TRAVEL metres of trans_include then pace a longer way, e.g. the warp
+// dash 87/88 at 30 m), and never closer than STOP metres to it (it stops in front of a near target instead of passing
+// through).
 constexpr uint32_t ROOT_STEP = 0x08832EB8u;     // EBOOT: this tick's root-motion displacement (a0 = out vec4, a1 = actor)
 constexpr uint32_t ACT_POS = 0x80u, ACT_TARGET = 0x2FCu, ACT_SCRIPT_ROW = 0x17Cu, ACT_SCRIPT = 0x180u, ACT_MOTION_T = 0x1A8u;
 FuncPtr g_root_step = nullptr;
@@ -2364,21 +2257,18 @@ WarpRun& warp_run(uint32_t actor) {
     r.actor = actor;
     return r;
 }
-// Vertical tracking of an attack's start per character (roster.txt `vtrack=MOTION[/MOTION...],FROM,TO,MAX[,LIFT]`, repeatable),
-// e.g. `34 noc100 9 ... vtrack=60,0,12,1.8,0.3`: Noctis's Dagger Strike flurry `_654A` (motion 60) eases up or down to the
-// foe's height over its dash-in, ticks 0-12, before its first hit (10-16). No timeline op or plya field of the 30 retail
-// characters moves an attacker toward the target's height (0x0402 turns the yaw only: its arg 1 just makes the turn
-// conditional on FUN_08838074(target), FUN_088360BC; 0x0548 pushes along a fixed pitch; plya +0x40..+0x5C with flag
+// Vertical tracking of an attack's start per character (roster.txt `vtrack=MOTION[/MOTION...],FROM,TO,MAX[,LIFT]`,
+// repeatable), e.g. No timeline op or plya field of the 30 retail characters moves an attacker toward the target's
+// height (0x0402 turns the yaw only: its arg 1 just makes the turn conditional on FUN_08838074(target), FUN_088360BC;
+// 0x0548 pushes along a fixed pitch; plya +0x40..+0x5C with flag
 // +0x18 bit 0 are camera parameters, FUN_08A60BC8 writes them to the camera at actor +788), so this rides on the same
 // root-motion step as warp= (FUN_08832EB8, warp_step_hook). While a listed motion plays at motion time t in [FROM, TO)
 // and the actor has a target, this tick's step gets a vertical part so that the actor's height (feet, +0x84) follows
 //   B + ease(u) * clamp(Y - B, -MAX, MAX),   u = (t + 1 - FROM) / (TO - FROM),  ease = smoothstep,
 // B = the height the motion alone would reach this tick (position + engine step - the offset added so far), Y = the
 // target's feet height (*(actor +0x2FC) +0x84); a lower target: Y = min(B, target + LIFT). Y is re-read every tick (a
-// moving foe is followed), the result never passes Y (no overshoot) and never strays more than MAX from the motion's own
-// height; one tick moves at most 2 * MAX / (TO - FROM). After TO the offset stays (no drift back). Horizontal travel,
-// yaw and the motion are untouched. No target, another motion or another character: the engine's own step. Not for a
-// warp= motion (that one already homes in 3D). PSPRECOMP_WARP_LOG=1 logs the start and end of each tracking.
+// moving foe is followed), the result never passes Y (no overshoot) and never strays more than MAX from the motion's
+// own height; one tick moves at most 2 * MAX / (TO - FROM).
 struct VTrackRun { uint32_t actor = 0; int motion = -1; float last_t = 0.0f, applied = 0.0f, y0 = 0.0f; bool logged = false; };
 VTrackRun g_vt_runs[8];
 int g_vt_next = 0;
@@ -2392,17 +2282,8 @@ const VTrack* vtrack_spec(int charId, int motion) {
                 for (int m : v.motions) if (m == motion) return &v;
     return nullptr;
 }
-// Teleport onto the target per character (roster.txt `warpabove=MOTION[/MOTION...],FROM,TO,UP[,BACK]`, repeatable), e.g.
-// `34 noc100 9 ... warpabove=57,120,124,1.8,1.5`: Royal Arsenal's last warp (motion 57, ticks 120-124, before the
-// greatsword slam) always lands just above the foe, wherever its earlier hits knocked it (2026-10-30: "The final hit
-// of armiger onslaught HP attack should always teleport to slightly above the enemy, at the moment it sometimes misses
-// because the enemy has travelled too far away"). While a listed motion plays at motion time t in [FROM, TO) and the
-// actor has a target, each root-motion step (warp_step_hook) is replaced by an equal share of the way left to
-//   E = target feet (*(actor +0x2FC) +0x80) + (0, UP, 0), moved BACK m towards the actor on the horizontal line between them,
-// the share being 1 / the steps left before TO (step length = the motion time the last step took, 2 at first), so the
-// last step of the window lands on E, a moving target followed. The motion's own steps after TO (its forward creep and
-// the slam down) then carry on from there; BACK leaves room for that creep. No reach limit. No target, another motion or
-// another character: the engine's own step.
+// Teleport onto the target per character (roster.txt `warpabove=MOTION[/MOTION...],FROM,TO,UP[,BACK]`, repeatable),
+// e.g.
 struct WarpAboveRun { uint32_t actor = 0; float last_t = -1.0f; };
 WarpAboveRun g_wa_runs[8];
 int g_wa_next = 0;
@@ -2528,11 +2409,8 @@ void warp_step_hook(uint8_t* rdram, recomp_context* ctx) {
                      actor, motion, start ? "start" : "arrive", p[0], p[1], p[2], T[0], T[1], T[2], d, E[0], E[1], E[2],
                      start ? "" : (" after " + std::to_string(r.steps) + " steps").c_str());
 }
-// Warp-Strike's thrown sword and warp wisps (roster.txt `warpfx=SWORD,FLY,AIM,TIP[,WISP]` next to warp=, e.g.
-// `34 noc100 9 ... warp=87/88,12.5,1.8,0.5 warpfx=83,5,1.0,1.124,84`). While the warp= motion plays, FUN_0880EA20 (the last
-// pass that writes bone matrices before the model is drawn, bone_post_hook below; bone matrices are model space, row
-// vectors, translation [12..14], see the armiger notes) is followed by warp_bone_post, which re-places two bones:
-//   SWORD  the thrown sword's skin bone (Noctis: 83 `warp_sword`, drawn by draw bone 122). Whenever the motion shows it
+// Warp-Strike's thrown sword and warp wisps (roster.txt `warpfx=SWORD,FLY,AIM,TIP[,WISP]` next to warp=, e.g. `34
+// noc100 9 ... warp=87/88,12.5,1.8,0.5 warpfx=83,5,1.0,1.124,84`).
 //          (scale > 0; the motion keeps its blade along model +Z and flies it straight ahead, which is what an older
 //          runtime shows) it is put in the world instead: from the point where the motion first shows it (his hand at
 //          the release, frame 7) straight at the target's centre (target position + AIM m up), point first, its point
@@ -2544,9 +2422,7 @@ void warp_step_hook(uint8_t* rdram, recomp_context* ctx) {
 //          motion's own straight TRAVEL m on model +Z). Once warp_step_hook has an end point E, the bone is turned so
 //          model +Z lies along S -> E (up or down too) and scaled along it by |E - S| / TRAVEL, so the wisps lie on the
 //          real path and never stick out behind the start of a short warp; under 5 cm of travel they are hidden (scale 0).
-// No target, another motion or another character: the bones as the motion poses them. A frame the engine did not re-pose
-// (a bone still holds what this pass wrote) uses the motion's pose of the frame before; when the motion changes, a bone
-// still holding this pass's matrix gets the motion's pose back.
+// No target, another motion or another character: the bones as the motion poses them.
 float ex_actor_dt(uint8_t* r, uint32_t actor);
 uint32_t ex_bone_mat(uint8_t* r, uint32_t gm, int idx);
 void mat_mul(const float* A, const float* B, float* C);
@@ -2736,33 +2612,10 @@ void warp_install() {
     if (!g_root_step) { std::fprintf(stderr, "[ROSTER] warp homing hook NOT installed (no function at %08X)\n", ROOT_STEP); return; }
     psp_dispatch_register(ROOT_STEP, warp_step_hook);
 }
-// Touchdown action per character (roster.txt `landact=ACTION,MOTION[,MOTION...]`, up to 4 motions, e.g.
-// `34 noc100 9 ... landact=3024,54,55`: Noctis's Greatsword Down Strike lands into its impact action 3024, script 10096,
-// motion 84 `_642A`, when it touches down during the dive `_640A` (54) or the carry `_641A` (55)). The token may be
-// given up to 4 times, each with its own action (`landact=3034,94`: the Trident of the Oracle dive lands into its
-// planted landing); the first token listing the motion that plays wins.
-// FUN_08833C98(actor, f12) is the touchdown handler of the air states (0x12 / 1; actor vtable +0xC0, reached from
-// FUN_08833818 once timeline op 0x002D allows landing and the height reaches 0): it plays the landing script from
-// *(actor + 0x314) + 0xF2 (always 102 `_022A`: every caller of FUN_08834934 passes 0x66), queues stand (script 1) and
-// sets state 0, which ends the action. No timeline op or plya field picks another landing per move, so a move cannot
-// put a hit, an effect or a recovery on the ground at the moment it lands from an unknown height.
-// While one of MOTIONS plays on this character (motion index = u16 +2 of the p_se script row at actor +0x17C, as
-// warp_step_hook reads it; checked before the handler runs, as it changes the script), the wrapper runs the engine
-// handler, then starts ACTION with the battle overlay's start-action function FUN_08B382B8(actor, input kind, current
-// record or 0), the one the command input path FUN_08B2D664 calls. Its a1 is NOT an action id: it is the input kind
-// (0-4; kinds 0/1 count as a brave attack, 2/3 as an HP attack, the AI helpers FUN_08B2D80C / FUN_08B2D82C pass 1 / 3),
-// which the command selector FUN_0884A294(holder, actor, target, kind) uses to pick the plya record for the press; a2 is
-// the record now running (actor +0x101C), so the same action is not restarted. (The first version passed the action id
-// as the kind: the selector found nothing and every touchdown fell back to the plain landing.) So the wrapper finds the
-// action's record in the actor's own plya table (actor +0x390 -> +0x88: {?, count, records of 0x74 bytes}, u16 id at
-// +0; FUN_0884808C's search) and overrides the selector for that one call (plya_select_hook hands back the record and
-// points the plya holder *0x089D4974 at the actor's table, as FUN_08849B50 does before it selects). FUN_08B382B8 then
-// handles the landed actor itself (0x384 & 0x200 -> state 0), stores the record at actor +0x101C, plays its script
-// (+0x1C, FUN_0882FA10), queues its exit script (+0x1E) and returns 1, so the action's motion and timeline (its hit,
-// effects, recovery) replace `_022A`; it returns 0 (plain landing stays) if the record has no script in the actor's
-// script map, or the actor's gate byte +0x198 has bit 0x80 (and not 0x40) set. Kind 1 (a brave press) is passed.
-// Only while the battle overlay is resident (overlay id 1 in its window's first word, as dash_move_hook).
-// The guest registers the handler returns with are given back to its caller unchanged. PSPRECOMP_LAND_LOG=1 logs each.
+// Touchdown action per character (roster.txt `landact=ACTION,MOTION[,MOTION...]`, up to 4 motions, e.g. No timeline op
+// or plya field picks another landing per move, so a move cannot put a hit, an effect or a recovery on the ground at
+// the moment it lands from an unknown height. Only while the battle overlay is resident (overlay id 1 in its window's
+// first word, as dash_move_hook).
 constexpr uint32_t TOUCHDOWN = 0x08833C98u;     // EBOOT: air-state touchdown (a0 = actor, f12)
 constexpr uint32_t START_ACTION = 0x08B382B8u;  // battle overlay: start action (a0 = actor, a1 = input kind, a2 = current record or 0)
 constexpr uint32_t PLYA_SELECT = 0x0884A294u;   // EBOOT: command selector (a0 = holder, a1 = actor, a2 = target, a3 = kind) -> record
@@ -2865,23 +2718,9 @@ void land_install() {
     psp_dispatch_register(PLYA_SELECT, plya_select_hook);
     psp_dispatch_register(TOUCHDOWN, land_hook);
 }
-// Chain window starts its action (roster.txt `chainact=ACTION[,ACTION...]`, up to 4, e.g. `34 noc100 9 ... chainact=3026`:
-// Armiger Assault's press 3 `_657A` goes into its homing leap 3026 `_659B` by itself, while the arms' volley holds the foe).
-// Timeline op 0x0467 {0, ACTION, A, B} (ranged dispatcher FUN_08829930, jump table 0x089C7910 index 0x67) points the plya
-// holder at the actor's table (FUN_08B34DD4, when actor +0x542 is 0 / 1), looks ACTION up (FUN_0884808C) and adds
-// {record, A != 0, B != 0} to the actor's chain list with FUN_08B308D8(actor, record, a, b) (8-byte entries from +0x1028,
-// count s16 +0x1068; FUN_08B30904 clears it). The list only OPENS a chain: the press path reads it (FUN_08A77410 matches a
-// press's command record against the entries with A set; FUN_08B30930 "an entry has A" lets a brave press through
-// mid-action; FUN_08848984 lights the input bits). Nothing in the game starts an entry by itself, so a 0x0467 follow-up
-// only ever plays when the player presses (Assault v4's leap waited for a fourth press that never came).
-// With the token, the wrapper on FUN_08B308D8 runs the engine function, then, when the record's action id (u16 +0) is
-// listed and the actor is this character, remembers {actor, the actor's own record of that id (plya_record), the record
-// running now (+0x1020, else +0x101C, as FUN_08B30898)}. The action is started in the actor's next bone pass
-// (bone_post_hook, after the timeline walk, so the old timeline is never left half-walked) with FUN_08B382B8(actor, 1, 0)
-// and the selector override, as landact= does. It is dropped if the running record changed in between (he was hit, or a
-// press already chained) or the battle overlay is gone; a refused start (v0 0) is not retried by the hook (the window
-// adds the entry again only if the timeline does). The engine's own entry stays, so a press still chains as before.
-// PSPRECOMP_CHAIN_LOG=1 logs every start (the first few are always logged).
+// Chain window starts its action (roster.txt `chainact=ACTION[,ACTION...]`, up to 4, e.g. The list only OPENS a chain:
+// the press path reads it (FUN_08A77410 matches a press's command record against the entries with A set; FUN_08B30930
+// "an entry has A" lets a brave press through mid-action; FUN_08848984 lights the input bits).
 constexpr uint32_t CHAIN_ADD = 0x08B308D8u;      // battle overlay: add a chain entry (a0 actor, a1 plya record, a2 A, a3 B)
 constexpr uint32_t ACT_RUN = 0x101Cu, ACT_RUN2 = 0x1020u;   // the running record (FUN_08B30898: +0x1020, else +0x101C)
 constexpr int kChainPend = 4, kChainFirstLogs = 6;
@@ -2971,17 +2810,9 @@ void chain_tick(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
         }
     }
 }
-// Hit-confirmed follow-up (roster.txt `hitact=MAGI,ACTION`, e.g. `34 noc100 9 ... hitact=2277,3029`: Alterna,
-// 2026-10-22: the charge's flash does the first brave damage; only if it hits does Noctis go on into the warp back and
-// the cast). Data alone cannot branch an action on a bullet's hit: a magi's link_hit only spawns another magi (MAGI_NOTES
-// §4, FUN_08AD37A8 -> FUN_08AD2B84 -> FUN_08AD0978), and a timeline chain window (op 0x0467) never starts its action
-// by itself (chainact=). So the flash's on-hit child (magi MAGI) is the signal: every magi emitter is created by
-// FUN_08AD0978(a0 record id, a1 owner actor, ...) (the timeline's op 0x0204 through FUN_08836CA8, and every link child
-// with a1 = the parent emitter's owner, emitter +0x108). The wrapper runs the engine function, then, when the record is
-// the token's MAGI and the owner is this character, remembers {actor, its own plya record of ACTION, the record running
-// now} in chainact's pending list; the actor's next bone pass starts it with FUN_08B382B8(actor, 1, 0) and the selector
-// override (chain_tick), dropped if the running record changed in between (he was hit). A miss spawns no child, so the
-// action (A) just runs to its end. PSPRECOMP_CHAIN_LOG=1 logs every spawn seen (the first few are always logged).
+// Hit-confirmed follow-up. Data alone cannot branch an action on a bullet's hit: a magi's link_hit only spawns another
+// magi (MAGI_NOTES §4, FUN_08AD37A8 -> FUN_08AD2B84 -> FUN_08AD0978), and a timeline chain window (op 0x0467) never
+// starts its action by itself (chainact=).
 constexpr uint32_t MAGI_SPAWN = 0x08AD0978u;     // battle overlay: create a magi emitter (a0 record id, a1 owner actor)
 FuncPtr g_magi_spawn = nullptr;
 const Entry* hit_entry(const uint8_t* rdram, uint32_t actor) {
@@ -2992,18 +2823,13 @@ const Entry* hit_entry(const uint8_t* rdram, uint32_t actor) {
     for (const Entry& e : g_entries) if (e.charId == cid && e.hit_magi >= 0) return &e;
     return nullptr;
 }
-// A magi that becomes one of a set (roster.txt `magipick=BASE,MODE,ID1[,ID2..ID6]`, e.g. Noctis's elemancy flask
-// 2026-10-28: "a single move that does a random effect when thrown, cycling fire, blizzard, lightning":
-// `magipick=2285,r,2285,2286,2287`). When this character's own emitter of record BASE is created (the timeline's op
+// A magi that becomes one of a set. When this character's own emitter of record BASE is created (the timeline's op
 // 0x0204 or a link child, both through FUN_08AD0978), the record id in a0 is swapped for one of ID1.. before the engine
-// function runs: MODE r = at random (never the same one twice in a row when there are 2+), c = in turn. Each set entry is
-// an ordinary magi record of the character's own objx, so without this hook (or on another character) BASE fires as is.
-// The token repeats (up to 4 sets, one per BASE: Elemancy's three charge levels each fire their own flask set); the sets
-// share the actor's last pick index, so the next flask of any level is a different element from the last one.
+// function runs: MODE r = at random (never the same one twice in a row when there are 2+), c = in turn.
 struct PickState { uint32_t actor = 0; int last = -1; uint32_t seq = 0; };
 PickState g_pick[4];
 uint32_t g_pick_rng = 0x9E3779B9u;
-uint32_t g_pick_clock = 0;   // (9 Dec: file scope so the per-battle reset can restart it; it was a function-local static)
+uint32_t g_pick_clock = 0;
 int magi_pick(const uint8_t* rdram, uint32_t owner, int id) {
     if (!guest_ok(owner, 0x1070u)) return id;
     const uint32_t info = guest_rd<uint32_t>(rdram, owner + ACTOR_INFO);
@@ -3034,9 +2860,9 @@ int magi_pick(const uint8_t* rdram, uint32_t owner, int id) {
     if (chain_say()) { g_chain_logs++; std::fprintf(stderr, "[MAGIPICK] actor %08X: magi %d fired as %d\n", owner, id, e->ids[k]); }
     return e->ids[k];
 }
-// PSPRECOMP_MAGI_LOG=1 (2026-10-29, Alterna's glass sphere 2267 never hits, and at 30 fps never shows): every magi a
-// roster extra spawns (FUN_08AD0978's emitter), then for about 7 s that emitter and its bullets whenever they change:
-// bullet age (+120), state (+128), flags (+132), position (+0), hit object (+256: centre +144, radius +176, touched
+// PSPRECOMP_MAGI_LOG=1: every magi a roster extra spawns (FUN_08AD0978's emitter), then for about 7 s that emitter and
+// its bullets whenever they change: bullet age (+120), state (+128), flags (+132), position (+0), hit object (+256:
+// centre +144, radius +176, touched
 // +16 bit 2), and the owner's opponent (+0x300) position for comparison. Read-only; offsets from MAGI_NOTES.md.
 struct MagiWatch { uint32_t owner = 0, em = 0, rec = 0; int id = -1, ticks = 0; uint32_t sig[8] = {}; uint32_t bl[8] = {}; };
 MagiWatch g_mw[16];
@@ -3163,28 +2989,14 @@ void chain_install() {
             std::fprintf(stderr, "[ROSTER] charId %d: a chain window (timeline op 0x0467) to action %d %d %d %d starts it at once\n",
                          e.charId, e.chain_act[0], e.chain_act[1], e.chain_act[2], e.chain_act[3]);
 }
-// Hold to charge (roster.txt `charge=MOTION,MIN,T2,T3,MAX,ACT1,ACT2,ACT3`, e.g. Noctis's Elemancy, 2026-10-28: "the
-// throw should be a charge similar to Ultimecia's HP move, and it determines the range":
-// `charge=94,20,50,90,120,3035,3036,3037`). Retail charged moves (Ultimecia's Shockwave Pulsar: loop script 10092, release
-// scripts 10093 / 10096 / 10097 on one motion with motion_map phases 1 / 2 / 3, whose fire events are phase-filtered;
-// Yuna's Impulse) are driven by per-move native code: the action records carry script 0..8 / 103 and no data table links
-// the loop to its releases (no plya, objx section, EBOOT or overlay data holds those script ids), so a new move cannot
-// reuse it. This hook does the same job: while MOTION (the charge loop) plays on this character, its bone pass asks the
-// engine's own "HP button still held" test FUN_08B30B54(actor) (battle overlay; ○/□ held through the controller at
-// actor +0x5C4, input bit 0x0B, with the press latch at actor +0x5B4 bit 0x10 that it clears on release; for a CPU
-// fighter it asks the AI object at actor +0x5A0, so the CPU charges too). The first tick it says no, the hold time is
-// the motion time then (ticks, actor +0x1A8). From motion time MIN on (the wind-up done) a released hold, or the hold
-// reaching MAX, starts the release action for its level: hold < T2 -> ACT1, < T3 -> ACT2, else ACT3, with
-// FUN_08B382B8(actor, 1, 0) and the selector override (as chainact=). The release actions are ordinary plya records
-// whose scripts share one motion with motion_map phases 1 / 2 / 3, so its timeline fires a different projectile per
-// level (keyed `x` = phase). The token repeats (up to 4, one per charge motion: Elemancy has an air and a ground
-// charge). Once per run of the motion (a restart is a drop in its time); a refused start is not
-// retried; if the hook is missing the charge motion simply plays to its end. PSPRECOMP_CHAIN_LOG=1 logs each release.
+// Hold to charge. The first tick it says no, the hold time is the motion time then (ticks, actor +0x1A8). From motion
+// time MIN on (the wind-up done) a released hold, or the hold reaching MAX, starts the release action for its level:
+// hold < T2 -> ACT1, < T3 -> ACT2, else ACT3, with FUN_08B382B8(actor, 1, 0) and the selector override (as chainact=).
 constexpr uint32_t HP_HELD = 0x08B30B54u;       // battle overlay: 1 while the HP button that started the move is held
 FuncPtr g_hp_held = nullptr;
 struct ChargeRun { uint32_t actor = 0; float last_t = 0.0f, rel_t = -1.0f; bool fired = false; uint32_t seq = 0; int motion = -1; };
 ChargeRun g_charge[4];
-uint32_t g_charge_clock = 0;   // (9 Dec: file scope, restarted per battle)
+uint32_t g_charge_clock = 0;
 bool charge_wanted() {
     for (const Entry& e : g_entries) if (e.ncharge > 0) return true;
     return false;
@@ -3293,26 +3105,12 @@ void charge_install() {
 //
 // exranged. Every hit is first checked by FUN_08807D4C(hit object, defender) (EBOOT; callers FUN_08809CEC, the
 // per-defender contact pass, and FUN_088080C4, the melee hitbox callback); 0 = this hit object may not hit this
-// defender (invulnerable, already hit, same side). Hit objects (base FUN_08807860): u16 +0x2C kind = 1 melee hitbox
-// (timeline 0x0200, FUN_0880B8E4), 2 projectile (magi bullet hitbox, FUN_0880B05C from FUN_08AD9CE4 / FUN_08AD7DC4),
-// 3 stage hazard (FUN_0880B768); +0x18 / +0x20 the attacking object, whose u8 +0x542 is 3 for summoned / thrown
-// objects (wpnp objects: Yuna's aeons, Bartz's thrown weapons; owner at +0x5D4). While the defender is in EX Mode:
-// N >= 1 projectiles pass through him (no damage, no stagger, no reflect); N >= 2 hits from summoned / thrown
-// objects as well. Melee, direct EX Burst damage (FUN_08808AE8 applies it without this check) and everything
-// outside EX Mode are unchanged.
+// defender (invulnerable, already hit, same side). Melee, direct EX Burst damage (FUN_08808AE8 applies it without this
+// check) and everything outside EX Mode are unchanged.
 //
 // armiger. The character's system.bin chrp row lists the draw bones shown only in EX Mode (+0x3C; Noctis inherits
 // Bartz's [73 wep17, 74 wep18], both also in the objentry weapon list) and FUN_08ACAC60 shows / hides them when EX
-// starts / ends. That alone did not keep them hidden before the first EX Mode (in game the ring stood around him from
-// the battle start), so outside EX Mode (actor +0x5B2 bit 2 clear) this hook keeps both hidden itself, and gives them
-// back once when EX Mode starts if it was the one hiding them. It also animates them after the engine posed the model:
-// FUN_0880EA20(spring bones, gmo model, actor) is the last pass that writes bone matrices (cape physics, through
-// FUN_089B11CC) before the model is drawn. Bone matrices are model space: libgmo model = *(*(actor+0x394)+0x0C),
-// bones at +0x0C (0x100 bytes each, count u16 at +0x20), matrix at bone +0x80 (16 floats, translation [12..14]);
-// actor +0x330 is the model -> world matrix (a copy of actor +0x00, FUN_088344C8). Visibility table at
-// *(actor+0x394)+0x10C, count u8 at +0x8E, {draw bone, shown, alpha} per Part (FUN_0886CB64); alpha 0xFF = opaque
-// pass, 1..0xFE = translucent pass with that alpha (FUN_0886ADBC), 0 = not drawn.
-//   ORBIT  bone the ring of arms is skinned to (rest at ring height, scale 1): turned about the vertical at a steady
+// starts / ends.
 //          rate in world space (independent of motions and of his facing), following the root bone; when the
 //          parts appear it rises, scales up and spins up, fading in.
 //   FLOOR / FLASH  bones of the activation pieces (rest scale 0 = invisible unless animated here): a floor ring of
@@ -3394,15 +3192,9 @@ bool ex_ranged_immune(uint8_t* r, uint32_t hit, uint32_t def) {
     return false;
 }
 // projblock=MOTION[/MOTION...],FROM,TO[,BONE:FEPA[/BONE:FEPA...]] (any number of tokens): while one of MOTIONS plays on
-// this character and its motion time is in [FROM, TO] ticks, projectiles (hit object kind 2) and hits of summoned / thrown
-// objects (attacker kind 3) cannot hit him: FUN_08807D4C returns 0, as exranged=2 does in EX Mode (the projectile passes
-// through: no damage, no stagger, no reflect). Melee is unchanged; brave and HP projectiles alike. Motion index = u16 +2
-// of the p_se script row at actor +0x17C (as warp_step_hook); motion time = actor +0x1A8 in timeline ticks (60 / s; the
-// ranged event dispatcher FUN_08829930 compares each event's start / end tick with it). A blocked hit plays the listed
-// FEPA whose BONE faces the attacker (shown bones first, i.e. scale > 0) through FUN_088A9DE8, as ex_deflect does, at
-// most once per kDeflectCool ticks of motion time. Noctis: projblock=70/68,8,78,169:541/... = Apocalypsis (ground
-// `_753A` / air `_751A`) from the first arm appearing (frame 4) to the volley's launch (0x0204 at tick 78); FEPA 541-546
-// are the blue weapon sparkles on apoc_w01/02/04/06/08/10. PSPRECOMP_PROJBLOCK_LOG=1 logs every block (else the first 5).
+// this character and its motion time is in [FROM, TO] ticks, projectiles (hit object kind 2) and hits of summoned /
+// thrown objects (attacker kind 3) cannot hit him: FUN_08807D4C returns 0, as exranged=2 does in EX Mode (the
+// projectile passes through: no damage, no stagger, no reflect).
 bool g_pb_log = false;
 int g_pb_logs = 0;
 struct PbState { uint32_t actor = 0; int motion = -1; float last = -1e9f; };
@@ -3670,17 +3462,16 @@ void armiger_update(uint8_t* r, uint32_t actor) {
     if (!m_orb || !m_floor || !m_flash || !m_root) return;               // e.g. the assist model: no such bones
     ArmState* s = arm_state(actor);
     s->seen = ++g_arm_clock;
-    {   // EX Burst scripts (8000-8699): the burst motions pose the ring arms themselves (Dynastic Stance eruption in _802A)
-        // and timeline 72 shows the ring parts; neither orbit them nor hide them here (22 Oct: "The weapons
-        // shouldn't spin around him").
+    {   // EX Burst scripts (8000-8699): the burst motions pose the ring arms themselves (Dynastic Stance eruption in
+        // _802A) and timeline 72 shows the ring parts; neither orbit them nor hide them here.
         constexpr int kBurstScript0 = 8000, kBurstScript1 = 8700;
         const int scr = static_cast<int16_t>(ex_r16(r, actor + 0x180u));
         if (scr >= kBurstScript0 && scr < kBurstScript1) { s->shown = false; return; }
     }
     if (!ex_active(r, actor)) {
         // Outside EX Mode the EX-only parts are hidden here, whatever the engine did: draw bone 73 is drawn from the
-        // battle start (seen in game 2026-10-20: the ring stood around him before any EX Mode), so its entry is
-        // added if missing and kept at {bone, 0, 0} (FUN_0886CB64's hide). EX start shows them again (FUN_08ACAC60).
+        // battle start, so its entry is added if missing and kept at {bone, 0, 0} (FUN_0886CB64's hide). EX start shows
+        // them again (FUN_08ACAC60).
         for (int k = 3; k <= 4; k++) {
             if (e->armiger[k] < 0) continue;         // fx draw bone -1: no activation pillar (an FEP effect plays instead)
             uint32_t v = ex_vis_entry(r, ctrl, e->armiger[k]);
@@ -3771,13 +3562,10 @@ void armiger_update(uint8_t* r, uint32_t actor) {
         body_restore(r, ctrl, e, s);
     }
 }
-// Apocalypsis: the crystal royal arms fly as themselves (roster.txt `apocarms=ARM0,NARM,ID1[,ID2..ID12]`, up to 6 tokens, e.g.
-// `34 noc100 9 ... apocarms=168,12,2220,2222,2223,2228`). The move's GMO arms (skin bones ARM0..ARM0+NARM-1, Noctis:
-// 168-179 `apoc_w00..11`, one royal arm each) swirl around him and burst out of their crown; each one vanishes (scale 0)
-// at the point where a magi bullet of one of the records ID1.. (Noctis: brave volleys 2220 / 2222, HP greatsword 2223
-// ground / 2228 air; homing, dodgeable) takes over. Without this hook only the bullets' own visual flies (a small white
-// trail); with it each arm is put on its bullet every frame, so every weapon flies as itself, homing like the bullet.
-//   Bullets: FUN_08AD20BC(visual, bullet) (battle overlay) builds the matrix of a bullet visual every frame (the
+// Apocalypsis: the crystal royal arms fly as themselves (roster.txt `apocarms=ARM0,NARM,ID1[,ID2..ID12]`, up to 6
+// tokens, e.g. `34 noc100 9 ... apocarms=168,12,2220,2222,2223,2228`). Without this hook only the bullets' own visual
+// flies (a small white trail); with it each arm is put on its bullet every frame, so every weapon flies as itself,
+// homing like the bullet.
 //            FX_FOLLOW_DIR / FX_ALIGN_FLOOR code; it returns at once for a visual that has ended). Bullet +0x00 =
 //            position, +0x20 = direction (vec4, world), +0x64 -> the emitter, whose +0x24 is the magi record (u16 id at
 //            +0, flags at +0x38). The wrapper calls it, then records position and direction of every bullet of a listed
@@ -3793,16 +3581,8 @@ void armiger_update(uint8_t* r, uint32_t actor) {
 //            world matrix at actor +0x330), scale 1. When the bullet is gone the arm is let go (if the bone still holds
 //            this pass's matrix it is hidden: rows 0..2 = 0, i.e. its rest scale).
 // No token, another character or no listed bullet: nothing changes (the arms keep the motion's pose: hidden after the
-// hand-off).
-// More arm sets and spin (2026-10-20, Armiger Onslaught's thrown Star of the Rogue): apocarms= may be given more than once
-// on a line, each token one set of arms with the magi records they ride (e.g. `apocarms=168,12,2220,2222,2223,2228
-// apocarms=81,1,2230`); a bullet only goes to an arm of a set that lists its record (the arm order is the sets' order).
-// `pinspin=BONE,DEG,AX,AY,AZ`: while the arm with skin bone BONE rides a bullet it spins DEG degrees per bone pass about
-// its own axis (AX,AY,AZ) (bone frame, e.g. a shuriken's face normal), and the arm's axis in that plane nearest its +Y
-// (instead of +Y itself) is the one kept along the flight, so a shuriken flies edge-first, spinning flat.
-// Hand-off (2026-10-30, the star flying on after its hit): when an arm's bullet ends, the arm waits where it was for up
-// to kApocHand passes; a listed bullet born within kApocReach of that place (a child: link_hit / link_emit) takes it and
-// the arm flies on with its turn and spin; otherwise it is hidden as before.
+// hand-off). `apocarms=168,12,2220,2222,2223,2228 apocarms=81,1,2230`); a bullet only goes to an arm of a set that
+// lists its record (the arm order is the sets' order).
 constexpr uint32_t APOC_FXDIR = 0x08AD20BCu;     // battle overlay: per-frame matrix of a bullet's visual (a0 visual, a1 bullet)
 constexpr uint32_t BUL_POS = 0x00u, BUL_DIR = 0x20u, BUL_EMIT = 0x64u, EMIT_REC = 0x24u;
 constexpr int kApocBullets = 64, kApocActors = 4, kApocArms = 24, kApocSets = 6;
@@ -4051,7 +3831,7 @@ void apoc_bone_post(uint8_t* rdram, uint32_t actor) {
         }
         a.spin = 0.0f; a.spin_deg = 0.0f;
         float f[3] = {0.0f, 1.0f, 0.0f};                // the arm's axis kept along the flight (bone frame): +Y ...
-        if (const PinSpin* sp = apoc_spin_of(e, bone[best])) {   // ... or, spinning, +Y laid into the spin plane
+        if (const PinSpin* sp = apoc_spin_of(e, bone[best])) {   // or, spinning, +Y laid into the spin plane
             a.spin_deg = sp->deg; std::memcpy(a.ax, sp->ax, sizeof a.ax);
             const float* A = a.ax;
             float y[3] = {-A[1] * A[0], 1.0f - A[1] * A[1], -A[1] * A[2]};
@@ -4151,43 +3931,9 @@ void apoc_install() {
 }
 
 // Warp dash per character (roster.txt `warpdash=GROUND,AIR,RANGE,NEAR[,LINK[,HP]]` and optional `wdopen=CMD[/CMD...]`,
-// e.g. `34 noc100 9 ... warpdash=3027,3028,20,1.0,24,1 wdopen=AB/AC`): R+Triangle at the enemy becomes a brave warp
-// attack (Noctis: a fast Warp-Strike, plya GROUND 3027 / AIR 3028), and a press after it hits starts the next brave's
-// press 2 (press 1, its opener, for a command listed in wdopen=, hex). RANGE is only when the dash turns into the warp
-// dash; how far the warp goes is the motion's warp= / warpreach=, so RANGE > reach lets it fall short and miss.
-// The dash: the player's R+Triangle runs FUN_08A50C08(actor, kind) from the control function FUN_08B3526C (0x08B35F60,
-// kind 0, after the can-dash check FUN_08A50AF4); kind 1 is the dodge-derived dash (0x08B36894). It counts an air dash
-// (+0x1076 when airborne), plays script 240 / 242 and sets state 0x19 (the dash state, vtable 0x08A51490). This wrapper,
-// for kind 0 on a warpdash= character, asks the lock-on target and starts the warp dash instead when it is the enemy
-// fighter within RANGE m: GROUND when both he and the enemy are under NEAR m above their floor (+0x3C0), else AIR (not
-// the engine's airborne test FUN_088374B0: the dash script has already made it say airborne), through the same forced selector call as
-// land_hook (FUN_08B382B8(actor, 1 = brave, 0)), and counts the air dash as the original would.
-// The target (all from the code): the lock-on block is *(actor + 0x5AC); FUN_08B3B280(block) is its current target, any
-// kind; FUN_08B3B1D4(block) is the same target only when its object kind (byte +0x542, set by the object constructor
-// FUN_0883975C) is 6, else 0, and it is what the dash enter FUN_08A5065C flies at (the retail dash otherwise flies along
-// the actor's own heading), so it is 0 for an enemy fighter (the first build asked only it, so every dash was the normal
-// one). Kinds: 0 fighter (FUN_08B39E5C, both fighters of a battle), 1 assist (its master at +0x1108), 3 summoned / thrown
-// object (master at +0x5D4), 5 bullet, 6 the dash's fixed-point target; FUN_0883739C (is fighter) = kind 0 or 1. The
-// enemy: the battle setup at 0x0888BC34 stores each fighter's foe in the other's +0x300 (FUN_08836DA4), and FUN_08AB32B8
-// (actor) is the actor's enemy fighter as the lock-on command (0x08A96F04, "target = enemy") compares it. The warp dash
-// starts when the target is a kind-0 fighter, not the actor, equal to that enemy (FUN_08AB32B8 or +0x300); no lock-on
-// target, a kind-6 target, an assist, a summoned object, any other object, out of range, or a refused start: the normal dash.
-// The link: the warp dash hit arms it when it lands: FUN_0880AD28(*(defender + 0x3AC) + 0x28, hit object) registers a
-// landed hit on a defender (called by FUN_088080C4 after the side test FUN_08807D4C; it sets the hit's bit in the
-// defender's hit record and keeps {hit id, power, owner = hit +0x18}), so a hook there arms the link when the hit's owner
-// is a warpdash= fighter whose current plya record (+0x1020, else +0x101C, as FUN_08B30898) is the warp dash and the
-// defender's record is its enemy's. (The first build read the list at +0x1028..+0x1068 for this; that list is filled by
-// a timeline op with constant flags and read by the cancel test FUN_08B309C8, so it says nothing about a hit.) It stays armed
-// LINK bone passes (default 24) so a touchdown in between does not lose it. While armed, a brave press (input kind 0, or an
-// HP press, kind 2, with HP = 1) reaching the command selector FUN_0884A294 is answered here: the set is the ground one
-// after the GROUND warp dash or when the engine says grounded, else the air one; the slot is picked as FUN_0884921C picks it (ground brave 0 / 1 (dir bit 0x80) /
-// 2 (0x100), air brave 3 / 4 (0x20) / 5 (0x40), HP 6-8 / 9-11; the direction bits are ctx +0x78 of the selector context
-// FUN_08849B50 builds, used when actor +0x5B0 bit 0 is set), the ability is FUN_08B33B08(actor, slot), its 'ablt' record
-// gives the command (+0xC), the actor's comb (moveset +0x8C) the command's steps, and the press 2 (step 1; step 0 for a
-// one-step command, an HP press or a wdopen= command) is handed back as the selected record. FUN_08B382B8 does not check the comb, so the press
-// 2 starts by itself, and its own press 3 chains as usual. Empty slot / unknown command / no record: the engine's selector.
-// The first kWdFirstLogs dash decisions, hits and link presses of a run are always logged ([WARPDASH]); with
-// PSPRECOMP_WARPDASH_LOG=1 every one is.
+// e.g. RANGE is only when the dash turns into the warp dash; how far the warp goes is the motion's warp= / warpreach=,
+// so RANGE > reach lets it fall short and miss. FUN_08B382B8 does not check the comb, so the press 2 starts by itself,
+// and its own press 3 chains as usual.
 constexpr uint32_t DASH_START = 0x08A50C08u;    // battle overlay: start the R+Triangle dash (a0 = actor, a1 = kind)
 constexpr uint32_t DASH_TARGET = 0x08B3B1D4u;   // battle overlay: the lock-on target if its kind is 6, else 0 (a0 = the block)
 constexpr uint32_t LOCK_TARGET = 0x08B3B280u;   // battle overlay: the lock-on target, any kind (a0 = *(actor + 0x5AC))
@@ -4249,20 +3995,10 @@ uint32_t wd_current_record(const uint8_t* rdram, uint32_t actor) {
     return r2 ? r2 : guest_rd<uint32_t>(rdram, actor + ACT_REC);
 }
 int wd_record_id(const uint8_t* rdram, uint32_t rec) { return guest_ok(rec, 0x74u) ? guest_rd<uint16_t>(rdram, rec) : -1; }
-// The R+Triangle dash, as found from the code (2026-10-22, second in-game run): the dash is ability driven. The player's
-// R (dash) input in the control function FUN_08B3526C asks FUN_08A52FE4(actor), which picks the dash type from the equipped
-// dash ability (ground 0x38 -> 2, 0x39 -> 4, 0x3A -> 6; airborne 0x11B / 0x11C; -1 = none or the air-dash count +0x1075 is
-// used up), then type 6 -> FUN_08A50C08(actor, 1) (state 0x19) and any other type -> FUN_08A53290(actor, type) (0x08B368A8),
-// which plays script 240 (242 with 0x38 / 0x39 / 0x3A, 244 for type 3), counts +0x1075 when airborne and switches to
-// state 0x13 (vtable 0x08A54888) with the type as its argument. Type 3 comes from a second input (FUN_08B2FBCC(actor, 1),
-// 0x08B3682C, with actor byte +0x197 bit 0x40): kept as the normal dash. FUN_08A50C08(actor, 0) (0x08B35F60) needs ability
-// 0x11D (FUN_08A50AF4) and flies at a kind-6 point; the CPU's dash is state 0x0D (FUN_08A59CE0, scripts 209-212) and the
-// CPU also calls FUN_08A53290 (0x08ACBD30). So the first two builds hooked a path (FUN_08A50C08) the player's dash never takes.
-// The decision now sits on the EBOOT state switch FUN_08834C10(actor, state, arg): a switch to 0x13 (any type but 3) or
-// 0x19 of a warpdash= fighter is checked here, and when the lock-on target is its enemy within RANGE m the warp dash
-// action starts instead (the dash function has already played its script and counted the air dash; the original state
-// switch is then skipped, and FUN_08B382B8 sets the action's own state and script). The actor's current state id is
-// *(*(actor + 0x3A4)) (FUN_08A50AF4 compares it with 0x13 / 0x19).
+// The R+Triangle dash, as found from the code: the dash is ability driven. Type 3 comes from a second input
+// (FUN_08B2FBCC(actor, 1), 0x08B3682C, with actor byte +0x197 bit 0x40): kept as the normal dash. FUN_08A50C08(actor,
+// 0) (0x08B35F60) needs ability 0x11D (FUN_08A50AF4) and flies at a kind-6 point; the CPU's dash is state 0x0D
+// (FUN_08A59CE0, scripts 209-212) and the CPU also calls FUN_08A53290 (0x08ACBD30).
 constexpr uint32_t STATE_SET = 0x08834C10u;     // EBOOT: switch state (a0 = actor, a1 = new state, a2 = argument)
 constexpr uint32_t DASH13_START = 0x08A53290u;  // battle overlay: start the typed dash, state 0x13 (a0 = actor, a1 = type)
 constexpr uint32_t CONTROL_FN = 0x08B3526Cu;    // battle overlay: per-frame player control (a0 = actor)
@@ -4317,10 +4053,7 @@ bool wd_try_start(uint8_t* rdram, recomp_context* ctx, uint32_t actor, const Ent
                      g_wd_dash_logs, actor, charId, entry, lock, tgt, tkind, fixed, enemy, opp, turn, p[0], p[1], p[2], t[0], t[1], t[2],
                      dist, guest_rd<float>(rdram, actor + ACT_HEIGHT), why ? ": skipped: " : "", why ? why : "");
     if (why) return false;
-    // ground or air: both fighters' height above their floor (+0x3C0). The engine's airborne test is no use here: the
-    // dash function has already played the dash script, and it says airborne on flat ground (every ground dash of the
-    // 22 Oct runs started the air action 3028, +0x3C0 0.00), so a ground warp dash ended in an air action and its link
-    // handed a ground press to a fighter the engine had in the air.
+    // ground or air: both fighters' height above their floor (+0x3C0).
     const bool eng_air = (wd_call(g_airborne, rdram, ctx, actor) & 0xFFu) != 0;
     const float own_h = guest_rd<float>(rdram, actor + ACT_HEIGHT), tgt_h = guest_rd<float>(rdram, tgt + ACT_HEIGHT);
     const bool air = !(own_h < e->wd_near && tgt_h < e->wd_near);
@@ -4625,21 +4358,9 @@ void warpdash_install() {
                  SCRIPT_PLAY, g_script_play ? "ok" : "missing", g_wd_log ? ", every decision logged" : ", first decisions logged");
 }
 
-// armtrail= (weapon trails on floating arms) (2026-10-22): the crystal royal arms (Apocalypsis / Armiger Assault /
-// EX Burst apoc_w, the EX Mode ring armiger_w, Onslaught's thrown star) draw the engine's own weapon trail while they are
-// shown. roster.txt `armtrail=ID,SLOT0,NSLOT,BONE0:COUNT:BIT0[:DRAW],...`, e.g. Noctis
-// `armtrail=7700,4,12,168:12:0:180,81:1:23:160,181:11:12:73`: arm j of a set is skin bone BONE0+j, its trail the FEPA
-// record with id ID and mask bit BIT0+j (objx: one record per arm on that bone), DRAW the draw bone that shows it (-1 /
-// left out: none). The sets' order is the priority.
-// Engine (EBOOT / battle overlay disassembly): the timeline op 0x042A {slot, id, bit, scale} (FUN_08B2E1A8) sets bit
-// 1<<slot in the actor's trail mask (+0x6D8; cleared every tick by the timeline walker) and stores {id, bit, scale, 0}
-// at actor + 0x5D8 + 16 * slot; FUN_0884E660 (once per frame, after every timeline) starts a trail for a slot that
-// appears (the first FEPA record with that id whose +0x44 mask has the bit and whose bone is drawn), and stops it when
-// the slot goes away or the actor's script changes. So this wrapper fills slots SLOT0..SLOT0+NSLOT-1 for the arms the
-// bone pass saw shown (scale > 0.05 and DRAW not hidden in the draw-bone table) right before FUN_0884E660 runs, keeping
-// each arm in the same slot while it stays shown (a slot whose record changes would restart its trail); timelines keep
-// slots 0..SLOT0-1. More shown arms than slots: a later set's arm gives its slot to an earlier set's arm.
-// PSPRECOMP_ARMTRAIL_LOG=1 logs every slot change.
+// armtrail= (weapon trails on floating arms): the crystal royal arms (Apocalypsis / Armiger Assault / EX Burst apoc_w,
+// the EX Mode ring armiger_w, Onslaught's thrown star) draw the engine's own weapon trail while they are shown.
+// roster.txt `armtrail=ID,SLOT0,NSLOT,BONE0:COUNT:BIT0[:DRAW],...`, e.g.
 constexpr uint32_t TRAIL_CONSUME = 0x0884E660u;   // EBOOT: per-frame weapon-trail start / stop for every actor
 constexpr uint32_t TRAIL_MASK = 0x6D8u, TRAIL_SLOTS = 0x5D8u;
 constexpr int kTrailActors = 4, kTrailArms = 32;
@@ -4733,12 +4454,10 @@ void armtrail_assign(uint8_t* r, TrailState* s, const Entry* e) {
     }
     std::memcpy(ex_p(r, s->actor + TRAIL_MASK), &mask, 4);
 }
-// PSPRECOMP_TRAIL_LOG=1 (2026-10-29: Noctis's warp wisp strands, records 9999 bits 30 / 31 / 5 on warp_trail0..2, show
-// nowhere in game): after FUN_0884E660, every change of its per-actor trail state (0x09B166F0 + 0x48 * i: active mask,
-// script id at spawn, 16 effect handles; docs/archive/event-ops/D.md) is logged with the requesting actor's mask
-// (+0x6D8). For a slot that starts: the handle, its FEPA record (id, bit mask, bone name), the bone index the handle
-// resolved (+244; -1 = not found, not attached) and its effect object (+204; 0 = no instance). A slot requested for
-// 30 passes without starting is logged once (the filter 0x0884E888 refused every record). Read-only.
+// PSPRECOMP_TRAIL_LOG=1: after FUN_0884E660, every change of its per-actor trail state (0x09B166F0 + 0x48 * i: active
+// mask, script id at spawn, 16 effect handles; docs/archive/event-ops/D.md) is logged with the requesting actor's mask
+// (+0x6D8). A slot requested for 30 passes without starting is logged once (the filter 0x0884E888 refused every
+// record). Read-only.
 constexpr uint32_t TRAIL_STATE = 0x09B166F0u;
 struct TrailLogSlot { uint32_t active = 0, h[16] = {}; int waiting[16] = {}; };
 TrailLogSlot g_tl[8];
@@ -4759,8 +4478,7 @@ void trail_inst_note(uint32_t inst, const char* bone, int state, int slot) {
     *old = TrailInst{};
     old->inst = inst; old->seen = g_trail_clock; old->state = state; old->slot = slot; std::memcpy(old->bone, bone, 15);
 }
-// FUN_089656D8 = the ch105 locus renderer's draw (a1 = runner: +136 instance, +140 element, +144 track). For an instance
-// of a running trail: note that it drew, and every 8 passes log its ch106 history (the track's dependency #2 state:
+// FUN_089656D8 = the ch105 locus renderer's draw (a1 = runner: +136 instance, +140 element, +144 track).
 // +0 / +4 point buffers of n x {pos, vel}, +8 "first", +48 n): newest and oldest A and B, in the world.
 constexpr uint32_t LOCUS_DRAW = 0x089656D8u;
 FuncPtr g_orig_locus_draw = nullptr;
@@ -4813,9 +4531,9 @@ void trail_log_pass(uint8_t* r) {
             L.h[q] = h;
         }
         L.active = act;
-        // where a running trail is: every 8 passes, the handle's attach matrix (+112) next to the actor (+0x80), and its
-        // effect instance(s): the handle's fx object (+204) holds the FEP node at +16, an instance or a group (byte 0
-        // 0x6C, u16 count +4, children +48). Instance: +2 flags, +12 pause, +64 colour, +80 world matrix, +348 time,
+        // where a running trail is: every 8 passes, the handle's attach matrix (+112) next to the actor (+0x80), and
+        // its effect instance(s): the handle's fx object (+204) holds the FEP node at +16, an instance or a group (byte
+        // 0 0x6C, u16 count +4, children +48).
         // +364 fade, +380 attached; "drawn" = passes since the locus draw (FUN_089656D8) last ran for it.
         for (int q = 0; q < 16; q++) {
             if (!((act >> q) & 1u)) continue;
@@ -4859,9 +4577,8 @@ void trail_log_pass(uint8_t* r) {
         else W.waiting[q] = 0;
     }
 }
-// traillinger=ID,BIT[/BIT...] (2026-10-29, Noctis's warp wisp: "It should travel and then stop and linger in the air as
-// it fades out", "same for every use of the effect"): a trail (bone_effect) of this character's FEPA records ID with one
-// of the mask bits follows him while he travels, then stays in the world where it was and fades out.
+// traillinger=ID,BIT[/BIT...]: a trail (bone_effect) of this character's FEPA records ID with one of the mask bits
+// follows him while he travels, then stays in the world where it was and fades out.
 //  * stop: in the bone pass his speed (actor +0x80 moved per pass) is tracked; once it has passed kLingerMove and then
 //    drops under STOP (default 0.5) of its peak, the trail's request (actor +0x5D8 + 16 * slot,
 //    mask +0x6D8) is withdrawn before FUN_0884E660, every pass until the range ends or the motion changes, so the game
@@ -4873,8 +4590,6 @@ void trail_log_pass(uint8_t* r) {
 //    first frozen update the history (the ch106 object = *a3: +0 / +4 point buffers of n x {pos, vel}, +48 n) loses its
 //    newest CUT points (default 3: it ends that much short of where he stopped), and both ends narrow to a point over
 //    TAPER of its length each (default 0.5) along (s / TAPER)^SHARP (default 2: a needle point).
-//    Instances are noted from the running trails after FUN_0884E660 (handle +208 = actor + 0x4C8, +192 record, +204 fx
-//    object: +16 instance or group) with their leaf (+464), and forgotten kLingerKeep passes after.
 constexpr uint32_t LOCUS_POINTS = 0x089672C4u;     // ch106 m2: the trail's point-history update
 constexpr uint32_t kLingerKeep = 600;
 constexpr float kLingerMove = 0.06f;               // metres per pass: he travelled
@@ -4959,7 +4674,7 @@ void linger_note(uint8_t* r, uint32_t inst, const Entry* e) {
 }
 // the frozen history loses its newest `cut` points; then both ends narrow to a point, each over `head` of the remaining
 // length, width (s / head)^sharp from the end (s = distance from that end, 0..1 of the length): sharp 1 is a straight
-// taper, 2 a needle. The renderer's own straight taper to the oldest point comes on top.
+// taper, 2 a needle.
 void linger_shape(uint8_t* r, uint32_t L, int cut, float head, float sharp) {
     if (!ex_ok(L, 64u)) return;
     const int n = static_cast<int>(ex_r32(r, L + 48u));
@@ -5080,14 +4795,9 @@ void armtrail_install() {
 }
 
 void exflash_bone_post(uint8_t* rdram, uint32_t actor);   // PSPRECOMP_EXFLASH_LOG, below
-// ghostpin= (2026-10-29, Noctis's dodges: "he should leave a ghost at the original position"): the warp ghost is a copy
-// of his skeleton (bones FIRST..LAST, g_root first) that the dodge motions pose in his first-frame pose at the model
-// origin. The game moves him through a dodge itself (only the backward hop has root motion), so the motion can't keep
-// the ghost still; here, after the engine's bone pass, every ghost bone M becomes M . W0 . W^-1 (row vectors: model ->
-// world is M . W): where it was in the world on the motion's first frame, whatever he has done since. A frame the
-// engine did not re-pose (a bone still holds what this pass wrote) uses the pose of the frame before.
-// A dodge made again before the last one ends plays the same motion from its start (two air dodges in a row): the
-// motion time (actor +0x1A8) dropping counts as a new start too, so the ghost moves to where the new dodge begins.
+// ghostpin=: the warp ghost is a copy of his skeleton (bones FIRST..LAST, g_root first) that the dodge motions pose in
+// his first-frame pose at the model origin. The game moves him through a dodge itself (only the backward hop has root
+// motion), so the motion can't keep the ghost still; here, after the engine's bone pass, every ghost bone M becomes M.
 struct GhostPinRun { uint32_t actor = 0; int motion = -1; float W0[16] = {}, t = 0.0f; bool wrote = false;
                      std::vector<float> last, data; };   // per bone: the matrix written / the engine's pose
 std::vector<GhostPinRun> g_ghostpin_runs;
@@ -5227,10 +4937,9 @@ void walk_log(uint8_t* rdram, recomp_context* ctx, const char* kind) {
 }
 void rwalk_hook(uint8_t* rdram, recomp_context* ctx) { walk_log(rdram, ctx, "ranged"); g_orig_rwalk(rdram, ctx); }
 void kwalk_hook(uint8_t* rdram, recomp_context* ctx) { walk_log(rdram, ctx, "keyed"); g_orig_kwalk(rdram, ctx); }
-// Battle text lookups, logged (diagnostic for the move-name banner, 22 Oct): every distinct (table, record, caller) the
-// battle overlay asks the EBOOT text getter FUN_0887AFBC(table, record, ...) for, and every distinct (ability id, caller)
-// it looks up with FUN_088B1D9C (the 'ablt' bsearch). The ability-name table (ability.bin) is at 0x09B49108. Logged
-// while the battle overlay is loaded, at most kTxtLogMax lines each, prefixed [TEXTLOG].
+// Battle text lookups, logged: every distinct (table, record, caller) the battle overlay asks the EBOOT text getter
+// FUN_0887AFBC(table, record, ...) for, and every distinct (ability id, caller) it looks up with FUN_088B1D9C (the
+// 'ablt' bsearch). The ability-name table (ability.bin) is at 0x09B49108.
 FuncPtr g_orig_txt_get = nullptr, g_orig_ablt_find = nullptr;
 constexpr size_t kTxtLogMax = 400;
 std::vector<std::array<uint32_t, 3>> g_txt_seen, g_ablt_seen;
@@ -5272,8 +4981,7 @@ void ablt_find_hook(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 // FUN_0887A800(entry, record, count) -> byte offset of the record in a mess-pak string entry: the common step of every
-// text getter (0887AFBC, 0887AD78, 0887B3EC, ...). Logged per distinct (entry, record) while the battle overlay is loaded,
-// with the decoded text (plain layout: u16 length then UTF-16; "OFF4": u32 length then UTF-16).
+// text getter (0887AFBC, 0887AD78, 0887B3EC, ...).
 FuncPtr g_orig_txt_off = nullptr;
 std::vector<std::array<uint32_t, 3>> g_txtoff_seen;
 void txt_off_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -5314,13 +5022,11 @@ void vis_log_install() {
     if (g_orig_kwalk) psp_dispatch_register(0x08829104u, kwalk_hook);
     std::fprintf(stderr, "[ROSTER] PSPRECOMP_VIS_LOG: logging the draw-bone table, show/hide calls and timeline walks\n");
 }
-// PSPRECOMP_EXFLASH_LOG=<bone>[,<fepa id>...] (diagnostic, 23 Oct; request: "there's still no flash at the last hit of ex
-// burst"): for an extra character, logs every FEPA play request by id (FUN_088AA5B8(fx manager, out, ..., a3 = FEPA id):
-// how many instances it created; 0 = no record or the FX heap refused) for the listed ids (none listed: ids >= 500 and
-// the EX ids 72-100), and, per motion run, the frames where skin bone <bone> is drawn (its matrix scale > 1 %): the
-// model / world position on every frame it is drawn (world: with the actor's
-// matrix at +0x330, as the warp code reads it; compare with [FEPLOG] cam). Noctis: 208 = rc8_burst (the Royal Cleave light burst, also
-// keyed at the EX Burst final hit in `_808A` since v8.4). Lines prefixed [EXFLASH], at most 400.
+// PSPRECOMP_EXFLASH_LOG=<bone>[,<fepa id>...]: for an extra character, logs every FEPA play request by id
+// (FUN_088AA5B8(fx manager, out, ..., a3 = FEPA id): how many instances it created; 0 = no record or the FX heap
+// refused) for the listed ids (none listed: ids >= 500 and the EX ids 72-100), and, per motion run, the frames where
+// skin bone <bone> is drawn (its matrix scale > 1 %): the model / world position on every frame it is drawn (world:
+// with the actor's matrix at +0x330, as the warp code reads it; compare with [FEPLOG] cam).
 FuncPtr g_orig_fx_by_id = nullptr;
 int g_exflash_bone = -1, g_exflash_lines = 0;
 std::vector<uint32_t> g_exflash_ids;
@@ -5415,24 +5121,11 @@ void exmode_install() {
     }
 }
 
-// ---- CPU control fix and CPU decision log (2026-11-01) -------------------------------------------------------------
+// ---- CPU control fix and CPU decision log -------------------------------------------------------------
 // request: every extra character (Noctis, Vivi, Y'shtola, ...) stands completely still as the CPU. Cause (static trace,
 // docs/archive/open-questions/cpu-ai.md section 1): at battle start (EBOOT 0x0888BE30) a side's controller type is the
 // halfword +0xF34 of its setup block 0x09AFB8A0 + side * 0x1060 (0 human, 1 CPU, 2 CPU with a recorded play style).
-// FUN_088F8D34 clears it to 0. Battle request type 0 ("own save record", FUN_088F9BB0(side, charId, ?, cpu flag)) sets
-// it to 2 only when FUN_088C04B4(save + 0x124A4, charId) finds the character's play-style record, and FUN_088C04F8
-// looks the charId up in the fixed list at EBOOT 0x089CBA68 = {1..22, 24..32}. An extra charId is not in it, so +0xF34
-// stays 0: the side is "human" with no pad, its brain (actor +0x5C4) keeps mode -1 and the AI tick FUN_08A64400 returns
-// at once.
-// Fix (PSPRECOMP_CPU_EXTRA_FIX, on unless set to 0): a wrapper on FUN_088F9BB0 runs it, then, for a CPU request of a
-// roster character whose charId the play-style list does not hold, does what the function would have done for its base
-// character (roster.txt `like`, Noctis -> Bartz 9): FUN_088C04B4 with the like's charId, +0xF34 = 2, strength +0xF38 =
-// FUN_088C0640(FUN_088CBB3C(block)), FUN_088C0274(record, block + 0xF40) copies the play style. So the extra plays as the
-// CPU exactly like a type-0 CPU of its base character, with the base character's recorded play style (commands the
-// style does not list weigh 0.1, the battle overlay's default at 0x08A9806C). If the like has no record either, +0xF34 =
-// 1 (plain CPU; level +0xF36 0 when it is still -1, as the brat weights need a level >= 0).
-// Why not a hook on FUN_088C04F8 itself: FUN_088C04B4 has three other callers (FUN_088F5AE8 / FUN_088F5FEC and battle
-// FUN_08AEF78C, the play-style recording), which would then write an extra's play into its base character's record.
+// FUN_088F8D34 clears it to 0.
 //
 // PSPRECOMP_CPU_LOG=1 logs (stderr, prefix [CPU]):
 //  * every type-0 battle request: side, charId, CPU flag, +0xF34 before / after the fix;
@@ -5440,10 +5133,7 @@ void exmode_install() {
 //    CPU, 2 = human helper), with a heartbeat every 600 ticks (attack choices made / with a result);
 //  * the attack choice FUN_08A7C1DC(brain, request): the request, the foe's distance / height, every command looked at,
 //    how far it got through the gates (the callees the picker reaches only past each gate are wrapped to see it) and
-//    why it dropped out, its brat weight codes, the weight it got, and the result. Repeats of the same outcome are
-//    counted, not printed (one line per 300). PSPRECOMP_CPU_LOG_CHAR=N limits the choice log to charId N.
-// The picker's callees are battle overlay functions: their wrappers run them only while the battle overlay is resident
-// and otherwise forward to the menu / extra overlay function at that address, as camera.cpp does.
+//    why it dropped out, its brat weight codes, the weight it got, and the result.
 constexpr uint32_t CPU_REQ0 = 0x088F9BB0u;      // EBOOT: battle request type 0 (a0 side, a1 charId, a3 & 0xFF CPU flag)
 constexpr uint32_t CPU_PS_LOOKUP = 0x088C04B4u; // EBOOT: play-style record of a charId (a0 save + 0x124A4, a1 charId), 0 if none
 constexpr uint32_t CPU_STR_SRC = 0x088CBB3Cu;   // EBOOT: (setup block) -> value FUN_088C0640 turns into the strength
@@ -5485,7 +5175,8 @@ void cpu_req0_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint16_t before = cpu_rd16(rdram, block + 0xF34u);
     const char* what = "unchanged";
     int like = -1;
-    // Online the fix falls back to the default (on) whatever this copy's setting says: it changes what a CPU fighter does, so every copy must agree. PSPRECOMP_ONLINE_INPUT_OLD=1: old.
+    // Online the fix falls back to the default (on) whatever this copy's setting says: it changes what a CPU fighter
+    // does, so every copy must agree.
     static const bool online_old = std::getenv("PSPRECOMP_ONLINE_INPUT_OLD") != nullptr;
     if (flag == 1 && before == 0 && (g_cpu_fix || (!online_old && psp_adhoc_in_session())) && !cpu_in_ps_list(rdram, charId)) {
         for (const Entry& e : g_entries) if (e.charId == charId) like = e.like;
@@ -5535,7 +5226,7 @@ int cpu_char(const uint8_t* rdram, uint32_t actor, int* aiId = nullptr) {
 }
 struct CpuBrain { uint32_t brain = 0; int mode = -99, en = -1, c = -1; uint32_t ticks = 0, picks = 0, hits = 0; };
 CpuBrain g_cpu_brains[8];
-int g_cpu_brain_next = 0;   // (9 Dec: file scope, restarted per battle)
+int g_cpu_brain_next = 0;
 CpuBrain& cpu_brain(uint32_t b) {
     for (CpuBrain& x : g_cpu_brains) if (x.brain == b) return x;
     for (CpuBrain& x : g_cpu_brains) if (x.brain == 0) { x.brain = b; return x; }
@@ -5728,10 +5419,8 @@ void cpu_install() {
 
 // Called from register_hooks.
 void dissidia_roster_grid_install() {
-    // The menu overlay's grid bounds were raised to kGridRows (overlay_menu.toml), so the record table
-    // accessor is always replaced: the extra rows must read as 0xFF (never a charId), not as whatever
-    // follows the retail table. It starts from the table the game's own accessor gives, so a mod's longer
-    // table (an ISO patch's new character) is kept.
+    // The menu overlay's grid bounds were raised to kGridRows (overlay_menu.toml), so the record table accessor is
+    // always replaced: the extra rows must read as 0xFF (never a charId), not as whatever follows the retail table.
     psp_dispatch_register(0x08A85ECCu, grid_table_hook);
     if (std::getenv("PSPRECOMP_ROSTER_LISTLOG") && (!g_enabled || extras().empty())) {   // debug: log the selectable list
         g_orig_list_build = psp_dispatch_probe_lookup(0x088D5AC8u);
@@ -5829,16 +5518,12 @@ void dissidia_roster_grid_install() {
                  g_orig_placer ? "wrapped" : "NOT found", g_orig_cursor ? "wrapped" : "NOT found", g_orig_setframe ? "wrapped" : "NOT found");
 }
 
-// main.bin tables the roster tools grow, and that the game copies into fixed EBOOT buffers sized for (about) the
-// retail table, with no bound check. Each loader copies the table into its buffer once (the manager's table pointer
-// is still 0), then FUN_register(manager, buffer) stores the pointer. Lookups go through the manager pointer and the
-// table's own count (binary search on the row's first byte / halfword), and nothing else reads the buffers, so a
-// bigger table is copied into a block of its own from the host heap and registered there instead. Tables that fit
-// run the original code. The blocks are permanent (the loaders run once, at boot).
-//  * objentry.bin (object list, 0x44-byte records sorted by the u16 id at +0): FUN_08847158 copies it to 0x09AFEE58,
-//    a 0x13D30-byte buffer (1,194 records; retail has 1,170). The objs= clones for Y'shtola's aeons took it to 1,207
-//    and the extra 884 bytes overwrote the start of the next table (battle.bin 'spec' at 0x09B12B88): every fighter
-//    lost walking and landing. Found 19 Oct by bisecting main.bin (only the objentry change reproduces it).
+// main.bin tables the roster tools grow, and that the game copies into fixed EBOOT buffers sized for (about) the retail
+// table, with no bound check.
+//  * objentry.bin (object list, 0x44-byte records sorted by the u16 id at +0): FUN_08847158 copies it to 0x09AFEE58, a
+//    0x13D30-byte buffer (1,194 records; retail has 1,170). The objs= clones for Y'shtola's aeons took it to 1,207 and
+//    the extra 884 bytes overwrote the start of the next table (battle.bin 'spec' at 0x09B12B88): every fighter lost
+//    walking and landing.
 //  * battle.bin 'wpnp' (summoned / thrown weapon objects, 0x3C-byte rows): 84 rows at 0x09B16930 (FUN_08850AB8).
 //  * system.bin 'chrp' (character parameters, 0x90-byte rows keyed by the charId byte at +0): 34 rows at 0x09B4D4A0
 //    (FUN_088B70EC); charId 35 made it 0x90 bytes too long, over the globals at 0x09B4E7C8..0x09B4E857.
@@ -5911,15 +5596,13 @@ void objentry_load_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // ---- Retail moves: new abilities a "kind": "retail" mod gives a retail character (Bartz's Dissidia (2008) moves,
-// mods/bartz-dff). tools/charmod.py builds their 'ablt' records into main.bin like an added character's and lists them in
-// <mods>/retail_moves.txt, one line per mod: "[#off# ]<folder> <charId> <id>,<id>,... nm=<label>". The Settings menu's
-// Mods page switches a line on and off (the "#off# " prefix); it applies at the next start:
+// mods/bartz-dff). tools/charmod.py builds their 'ablt' records into main.bin like an added character's and lists them
+// in <mods>/retail_moves.txt, one line per mod: "[#off# ]<folder> <charId> <id>,<id>,... nm=<label>".
 //  * on: the character knows them at once (taught into the learned list of its save record whenever the game fetches the
 //    record, FUN_088CB164, as learn_all_own does for the extras), and they are equipped like any ability;
 //  * off: their records are hidden and inert, as roster_mainbin.py's "disabled" makes them (owner 0xFE: the Abilities
 //    screen does not list them, command -2: battle finds no comb command), so a save that learnt or equipped them stays
 //    valid (the game reads the record of every learnt and equipped id without a null check, see disable_abilities).
-// The mod's files (moveset, models, voice bank) stay installed when it is off: only the new commands use their additions.
 struct RetailMoves { std::string folder; int charId = -1; bool on = true; std::vector<uint16_t> ids; bool pack = false; };   // pack: an online pack's moves on a player without the mod (placeholders; on once the pack is applied)
 std::vector<RetailMoves> g_retail_moves;
 constexpr uint8_t kRetailOffOwner = 0xFEu;      // = roster_mainbin.DISABLED_OWNER
@@ -5927,8 +5610,8 @@ constexpr uint16_t kRetailOffCmd = 0xFFFEu;     // = roster_mainbin.DISABLED_CMD
 void load_retail_moves() {
     g_retail_moves.clear();
     if (dissidia_retail_gate()) return;
-    // Mod folders that add abilities to a retail character (install/abilities.add: Bartz's Dissidia (2008) moves): their switch is the
-    // folder's own mod.json row. On: taught to the save record; off: placeholders (the folder's records are not merged into main.bin).
+    // Mod folders that add abilities to a retail character (install/abilities.add: Bartz's Dissidia (2008) moves):
+    // their switch is the folder's own mod.json row.
     for (const DissidiaFolderAbilities& fa : dissidia_folder_abilities()) {
         std::map<int, RetailMoves> by_char;
         for (uint16_t id : fa.ids) {
@@ -5978,11 +5661,8 @@ uint8_t* ablt_record(uint8_t* rdram, uint16_t id) {             // the loaded 'a
     }
     return nullptr;
 }
-// A moves mod's ability ids that the loaded table lacks (the mod is off, so its main.bin is not served; or another mod's
-// main.bin is used) get inert placeholder records: hidden from the Abilities screen, no command in battle. A save that
-// learnt or equipped them keeps them (the game reads the record of every learnt and equipped id without a null check),
-// and switched on again, the mod's own records are back with them. The table stays sorted by id; it moves to a host
-// block when the game's (808 records) is full.
+// A moves mod's ability ids that the loaded table lacks (the mod is off, so its main.bin is not served; or another
+// mod's main.bin is used) get inert placeholder records: hidden from the Abilities screen, no command in battle.
 uint32_t g_ablt_host_block = 0, g_ablt_host_rows = 0;   // a table this file moved to host memory, and its room in records
 void retail_moves_placeholders(uint8_t* rdram) {
     std::vector<std::pair<uint16_t, int>> need;   // id, charId
@@ -6055,10 +5735,9 @@ void retail_moves_hide(uint8_t* rdram) {                        // after the tab
         std::fprintf(stderr, "[ROSTER] retail moves %s off: %d of %zu abilities hidden\n", m.folder.c_str(), n, m.ids.size());
     }
 }
-// 16 Dec (user): a pack received online never changes this player's save or own characters (any pack: its moves are not taught to a save
-// record, so the customize screens do not list them; the character gains nothing in that room either: dissidia_net_records_hold). The fight does not need it: the fighters' records come from their
-// owners, and a CPU fighter's from the host (checked in game: a receiver with no teaching stays in sync with a Bartz CPU, as joiner and as host).
-// PSPRECOMP_NETPACK_TEACHSAVE_OLD=1: taught into every save record while the pack is in (11 Dec .. 16 Dec).
+// a pack received online never changes this player's save or own characters (any pack: its moves are not taught to a
+// save record, so the customize screens do not list them; the character gains nothing in that room either:
+// dissidia_net_records_hold).
 bool teach_save_old() { static const bool o = std::getenv("PSPRECOMP_NETPACK_TEACHSAVE_OLD") != nullptr; return o; }
 void retail_moves_teach(uint8_t* rdram, uint32_t rec, int charId) {
     if (!psp_guest_ok(rec)) return;
@@ -6084,9 +5763,7 @@ void retail_moves_teach(uint8_t* rdram, uint32_t rec, int charId) {
 // FUN_088B1CC0(table, size, mpk): system.bin 'ablt' (abilities: 16-byte header {'ABI ', version, count, 0}, 40-byte
 // records sorted by id). It copies the table into a heap block of size + (808 - count) * 40 bytes (room for 808
 // records), stores the block at 0x089D7290 and the records at 0x089D7294, then loads ability.bin from the archive (with
-// size 0 it does only that). Nothing else writes the table. roster_mainbin.py gives every extra character its own copies
-// of its like's records (Vivi, Noctis and Y'shtola: 790 -> 824), and with more than 808 the block is shorter than the
-// table: the copy would run over the heap behind it. Such a table goes into a host block instead.
+// size 0 it does only that).
 constexpr uint32_t ABLT_LOAD = 0x088B1CC0u, ABLT_HDR = 0x089D7290u, ABLT_RECS = 0x089D7294u;
 constexpr uint32_t ABLT_ROWS = 0x328u, ABLT_ROW = 0x28u;
 FuncPtr g_orig_ablt_load = nullptr;
@@ -6133,12 +5810,7 @@ int dissidia_retail_moves_state(const std::string& folder) {
     for (const RetailMoves& m : g_retail_moves) if (m.folder == folder && !m.pack) return m.on ? 1 : 0;
     return -1;
 }
-// 11 Dec: a pack applied online teaches its moves the way a native install does. A native install teaches every save record the game hands out
-// (saverec_hook) and the fight reads them: a player who got the pack online had an untaught Bartz record, the CPU Bartz's moves differed and online
-// fights desynced (regression mp_pack_bartz_internet; both players with the mod installed stayed in sync). The ids it teaches are safe in a save that
-// later runs without the pack: every compiled-in pack's moves get inert placeholder records at boot (load_retail_moves), as for a mod switched off.
-// PSPRECOMP_NETPACK_TEACH_OLD=1: not taught (and no placeholders). 16 Dec: no longer taught to the save records at all (retail_moves_teach,
-// PSPRECOMP_NETPACK_TEACHSAVE_OLD=1 = taught again); the placeholders stay for saves that learnt them from 11 to 16 Dec.
+// a pack applied online teaches its moves the way a native install does.
 void dissidia_retail_moves_session(const char* folder, int charId, const std::vector<uint16_t>& ids) {
     (void)ids;
     for (RetailMoves& m : g_retail_moves)
@@ -6151,20 +5823,16 @@ void dissidia_retail_moves_session(const char* folder, int charId, const std::ve
 // Make ability `id` a live record of charId `owner` with command `cmd` and kind type / phase, as a pack's build makes
 // it: an existing record (this player's own build of the pack, maybe switched off and hidden) gets its owner, command
 // and kind back; a missing one is added in id order as a copy of `copy` (the record the pack copies: same costs and
-// equip bonus, so both players' games compute the same character). Never taught: this player's own character does
-// not learn it. Game thread.
+// equip bonus, so both players' games compute the same character).
 bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t cmd, uint8_t type, uint8_t phase, uint8_t owner, int cp, int cp_mastered, int ap, int after) {
-    // the costs the pack's own build writes (roster_mainbin.py: +0x0E CP to equip, +0x10 CP once mastered, +0x12 AP to master). The record
-    // made here used to keep the copied retail record's costs: the Bartz moves cost another CP / AP on a machine that got the pack online than
-    // on one that has it installed, so a CPU line-up / an equip check differed and the fights desynced. PSPRECOMP_NETPACK_COSTS_OLD=1: as before.
+    // the costs the pack's own build writes (roster_mainbin.py: +0x0E CP to equip, +0x10 CP once mastered, +0x12 AP to
+    // master).
     static const bool old_costs = std::getenv("PSPRECOMP_NETPACK_COSTS_OLD") != nullptr;
     auto costs = [&](uint8_t* r) {
         if (old_costs) return;
         auto put = [&](uint32_t at, int v) { if (v >= 0) { r[at] = v & 0xFF; r[at + 1] = (v >> 8) & 0xFF; } };
         put(0x0E, cp); put(0x10, cp_mastered); put(0x12, ap);
-        // 10 Dec: +6, the ability a follow-up follows (roster_mainbin.py "after"). The copied retail record's own stayed: Bartz's D1 follow-up 091B
-        // followed retail 0906 on a machine that got the pack online and 091A on one that has it installed (tag-team regression mp_pack_bartz_internet:
-        // the CPU Bartz's moves differed, NETSYNC "extras" from frame ~167). PSPRECOMP_NETPACK_AFTER_OLD=1: the copy's own.
+        // +6, the ability a follow-up follows (roster_mainbin.py "after").
         static const bool old_after = std::getenv("PSPRECOMP_NETPACK_AFTER_OLD") != nullptr;
         if (after >= 0 && !old_after) put(0x06, after);
     };
@@ -6216,10 +5884,10 @@ bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t c
     return true;
 }
 
-// Replace the 'chrl' row (abilities learned per level, 8-byte entries) of `charId` in the loaded table, as a native install of a moves mod has it
-// through its main.bin. FUN_088B6E60 copied the table into a heap block of its own size {16-byte header (count at +8), count index rows
-// {charId, entries, absolute address of the entries, word}, the entries}; the globals 0x089D7360 / 0x089D7364 hold the block and the index.
-// A different size: the table moves into a new host block (the old one is left). Game thread.
+// Replace the 'chrl' row (abilities learned per level, 8-byte entries) of `charId` in the loaded table, as a native
+// install of a moves mod has it through its main.bin. FUN_088B6E60 copied the table into a heap block of its own size
+// {16-byte header (count at +8), count index rows {charId, entries, absolute address of the entries, word}, the
+// entries}; the globals 0x089D7360 / 0x089D7364 hold the block and the index.
 static bool level_row_set(uint8_t* rdram, uint32_t kBlk, uint32_t kIdx, const char* tag, int charId, const std::vector<uint8_t>& entries) {
     if (entries.empty() || entries.size() % 8u) return false;
     const uint32_t blk = rd32(rdram, kBlk), idx = rd32(rdram, kIdx);
@@ -6260,17 +5928,11 @@ static bool level_row_set(uint8_t* rdram, uint32_t kBlk, uint32_t kIdx, const ch
     return true;
 }
 bool dissidia_chrl_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t>& entries) { return level_row_set(rdram, 0x089D7360u, 0x089D7364u, "chrl", charId, entries); }
-// 11 Dec: the 'amas' row too (attack mastery: {u16 unlocks, 1, u16 needs, 0xFFFF}, which attack's mastery unlocks a follow-up). FUN_088B1B20 loads it in the same
-// block layout as 'chrl', globals 0x089D7288 (block) / 0x089D728C (index). A native install of Bartz's D1 moves adds "091B unlocked by mastering 091A" through
-// its main.bin (roster_mainbin.sync_followup_unlocks); a received pack lacked it, the CPU Bartz's follow-ups differed and the fights desynced
-// (tag-team regression mp_pack_bartz_internet).
+// the 'amas' row too (attack mastery: {u16 unlocks, 1, u16 needs, 0xFFFF}, which attack's mastery unlocks a follow-up).
+// FUN_088B1B20 loads it in the same block layout as 'chrl', globals 0x089D7288 (block) / 0x089D728C (index).
 bool dissidia_amas_set_row(uint8_t* rdram, int charId, const std::vector<uint8_t>& entries) { return level_row_set(rdram, 0x089D7288u, 0x089D728Cu, "amas", charId, entries); }
 
-// 16 Dec: a pack received online is only for the room it came in (net_packs.cpp). Before the first pack is applied, the tables it changes are
-// saved: the 'ablt' records (pointers, count, every record: a placeholder made live in place, or a record inserted / the table moved to a
-// bigger host block), the 'chrl' and 'amas' blocks (a new block each, the old one is left as it was) and the moves taught this session.
-// dissidia_net_tables_restore puts all of it back. A table the game loaded again since (its pointer is not the one the pack left) is not
-// touched. The host blocks the pack made stay allocated (bump memory, a few KB per room). Game thread.
+// a pack received online is only for the room it came in (net_packs.cpp).
 namespace {
 struct NetTablesSnap {
     bool taken = false;
@@ -6334,10 +5996,8 @@ bool dissidia_net_tables_restore(uint8_t* rdram) {
     s = NetTablesSnap{};
     return all;
 }
-// 16 Dec (user): a character a received pack changes gains nothing in that room (no EXP, level, AP or learnt ability: its level / mastery
-// tables are the pack's while it is in, so a level-up there would learn the pack's abilities or skip retail's). Its save record is kept as it
-// was when the pack went in: put back when the pack is taken out, and before any save is written while it is in (saveguard.cpp). Any pack,
-// any retail character. PSPRECOMP_NETPACK_RECHOLD_OLD=1: off. Game thread.
+// a character a received pack changes gains nothing in that room (no EXP, level, AP or learnt ability: its level /
+// mastery tables are the pack's while it is in, so a level-up there would learn the pack's abilities or skip retail's).
 namespace { std::vector<std::pair<int, std::vector<uint8_t>>> g_net_hold; }
 static uint32_t live_save_record(uint8_t* rdram, int charId) {
     for (uint32_t i = 0; i < 31; i++) {
@@ -6417,9 +6077,9 @@ void dissidia_wpnp_install() {
 
 
 // ---- Test driver (framerate.cpp, PSPRECOMP_TEST_SCRIPT `action <id>`): start any of a fighter's actions without a press ----
-// Same path as the touchdown / chain-window starts above: the actor's own plya record of the action id, FUN_08B382B8 with the
-// selector overridden to hand that record back. id < 0 lists the actor's records instead ("[TEST] plya ..." lines).
-// Returns 1 started, 0 not started, -1 no such record / battle overlay not resident.
+// Same path as the touchdown / chain-window starts above: the actor's own plya record of the action id, FUN_08B382B8
+// with the selector overridden to hand that record back. id < 0 lists the actor's records instead ("[TEST] plya ..."
+// lines).
 int dissidia_test_action(uint8_t* rdram, recomp_context* ctx, uint32_t actor, int id) {
     uint32_t ovl;
     std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
@@ -6476,10 +6136,10 @@ std::string dissidia_roster_name(int char_id) {
 uint32_t dissidia_roster_pad(uint32_t raw) { return roster_pad_impl(raw); }
 void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx) { roster_frame_impl(rdram, ctx); }
 
-// 9 Dec (tt-state-reset): every battle setup (tagteam.cpp, tt_battle_reset) puts the roster mods' per-battle gameplay trackers back to their start values, so the N-th battle of an
-// app run behaves like the first (online lock-step: the magi pick's random state and "last pick" decide which projectile a thrown flask is; the warp / charge / dash / chain /
-// bullet trackers are keyed by actor address and the next battle's actors reuse the addresses; the CPU brain table keeps counters). The display-only trackers (trails, lingers, ring
-// arms, ghost pins, ex flashes, logs) are left alone: they never decide a guest write that the simulation reads. PSPRECOMP_TAGTEAM_BATTLERESET_OLD=1 (tagteam.cpp): not called.
+// every battle setup (tagteam.cpp, tt_battle_reset) puts the roster mods' per-battle gameplay trackers back to their
+// start values, so the N-th battle of an app run behaves like the first (online lock-step: the magi pick's random state
+// and "last pick" decide which projectile a thrown flask is; the warp / charge / dash / chain / bullet trackers are
+// keyed by actor address and the next battle's actors reuse the addresses; the CPU brain table keeps counters).
 void dissidia_roster_battle_reset() {
     for (PickState& p : g_pick) p = PickState();
     g_pick_rng = 0x9E3779B9u; g_pick_clock = 0;

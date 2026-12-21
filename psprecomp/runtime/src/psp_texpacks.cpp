@@ -107,7 +107,7 @@ std::vector<PspTexPack> psp_texpacks_list(const std::string& mods_dir) {
     for (fs::directory_iterator it(root / "texpacks", ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code e2;
         const std::string id = it->path().filename().string();
-        if (id.empty() || id[0] == '.' || !it->is_directory(e2) || !is_pack(it->path())) continue;   // .new / .unpack-*: an install in progress
+        if (id.empty() || id[0] == '.' || !it->is_directory(e2) || !is_pack(it->path())) continue;   // new / .unpack-*: an install in progress
         v.push_back(describe(it->path(), id));
     }
     if (fs::is_directory(root / "textures", ec) && is_pack(root / "textures")) v.push_back(describe(root / "textures", "textures"));

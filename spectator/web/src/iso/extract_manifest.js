@@ -1,7 +1,5 @@
-// What the viewer extracts from the disc into the browser's private storage (OPFS) so browsers WITHOUT file handles (Firefox, Safari, phones) never keep the whole 1.7 GB image.
-// One list for everybody: each group says which disc files it needs, a size estimate (measured on the US disc, MB) and whether it is extracted up front or lazily on first read.
-// Other modules add their groups with registerExtractGroup() (the audio module does it from src/audio/disc_files.js, picked up below when that file exists).
-// Bump EXTRACT_VERSION when a group's file list changes meaning: the stored archive is then rebuilt (missing pieces are also fetched lazily while the disc is loaded).
+// What the viewer extracts from the disc into the browser's private storage (OPFS) so browsers WITHOUT file handles
+// (Firefox, Safari, phones) never keep the whole 1.7 GB image.
 import { CHARS } from '../protocol.js';
 import { STAGE_MAP } from '../stages.js';   // (not stagemodel.js: that pulls three.js into the front page)
 import { banterStems } from '../banter/stems.js';

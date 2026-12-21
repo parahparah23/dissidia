@@ -1,9 +1,6 @@
-// Unit tests for ge_transform_vertices through-mode UV normalization
-// (dothack-L6c fix). PSP through-mode (sprite/2D) texture coordinates
-// arrive in TEXEL units; GL samples in normalized [0,1] coords, so the
-// runtime must divide each textured through-mode UV by the texture
-// dimensions. Oracle: PPSSPP GPU/Common/SoftwareTransformCommon.cpp
-// (uscale /= curTextureWidth; vscale /= curTextureHeight).
+// Unit tests for ge_transform_vertices through-mode UV normalization (dothack-L6c fix). PSP through-mode (sprite/2D)
+// texture coordinates arrive in TEXEL units; GL samples in normalized [0,1] coords, so the runtime must divide each
+// textured through-mode UV by the texture dimensions.
 //
 // Standalone executable (test_vfpu convention): links psp_ge_vertex.cpp
 // and calls the real ge_transform_vertices — no SDL/GL/scheduler deps.
@@ -103,11 +100,9 @@ static void test_through_scale_offset_then_normalize() {
 
 // ---- Collapsed-MVP degeneracy detection (Patapon-restore fix) ----
 //
-// The guest uploads matrices that are non-zero and non-singular but compose
-// into an MVP that maps a whole primitive onto a sub-pixel cluster (#27
-// dataflow family). ge_transform_vertices must detect this generically and
-// route to the installed degenerate fallback. We install a sentinel fallback
-// that stamps a marker so the test can tell which path ran.
+// The guest uploads matrices that are non-zero and non-singular but compose into an MVP that maps a whole primitive
+// onto a sub-pixel cluster (#27 dataflow family). ge_transform_vertices must detect this generically and route to the
+// installed degenerate fallback.
 
 static bool g_fallback_fired = false;
 static void sentinel_fallback(const float wpos[3], float out[3]) {
@@ -202,10 +197,8 @@ static void test_healthy_mvp_no_fallback() {
     ge_vertex_set_degenerate_fallback(nullptr);
 }
 
-// A legitimately tiny prim (small model extent) under the SAME broken matrices
-// must NOT trigger the collapse detector: its small NDC image is consistent
-// with its small input, so we cannot prove the MVP is broken from it. This
-// guards against over-triggering on genuinely small geometry.
+// A legitimately tiny prim (small model extent) under the SAME broken matrices must NOT trigger the collapse detector:
+// its small NDC image is consistent with its small input, so we cannot prove the MVP is broken from it.
 static void test_tiny_prim_no_overtrigger() {
     g_fallback_fired = false;
     ge_vertex_set_degenerate_fallback(sentinel_fallback);
@@ -227,13 +220,10 @@ static void test_tiny_prim_no_overtrigger() {
 
 // ---- Stale clip w in a reused vertex vector (HUD smear, DEBUGGING.md) ----
 //
-// The batched fast path decodes every CPU-transformed PRIM into ONE reused
-// thread_local std::vector<DecodedVertex>; resize() keeps old elements. A 3D
-// sprite with a corner behind the eye leaves w = 0 in its slot (the
-// rect_clip_to_ndc "skip" marker). The next through-mode (HUD) PRIM must not
-// inherit it: decode + transform must leave w = 1, otherwise the GPU divides
-// the HUD by 0 and every sprite smears radially to the screen edges (and
-// through-mode RECTANGLES with w <= 0 are dropped outright).
+// The batched fast path decodes every CPU-transformed PRIM into ONE reused thread_local std::vector<DecodedVertex>;
+// resize() keeps old elements. The next through-mode (HUD) PRIM must not inherit it: decode + transform must leave w =
+// 1, otherwise the GPU divides the HUD by 0 and every sprite smears radially to the screen edges (and through-mode
+// RECTANGLES with w <= 0 are dropped outright).
 static void put_u16(std::vector<uint8_t>& m, uint32_t off, uint16_t v) {
     m[off] = static_cast<uint8_t>(v & 0xFF);
     m[off + 1] = static_cast<uint8_t>(v >> 8);

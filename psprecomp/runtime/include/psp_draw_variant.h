@@ -1,11 +1,10 @@
 // psp_draw_variant.h — draws of a replacement model that exist in several variants, one shown at a time (format and build:
 // games/dissidia/tools/ntmod/mouth.py, the .face files).
 //
-// A .face file lists the draws of a model's mouth copies (one per mouth shape) and the draws that show the face animation's
-// texture. When such a texture draw goes by, the runtime reads one texel of its texture (the game's face animation copies a
-// marker cell there, one colour per shape) and keeps the shape it names; the copy draws that follow are drawn only when they
-// are of that shape. Draws are recognised like psp_model_lod's (vertex format, count, first vertices, and a probe where the
-// copies differ). Drawing only: nothing the game reads changes.
+// A .face file lists the draws of a model's mouth copies (one per mouth shape) and the draws that show the face
+// animation's texture. When such a texture draw goes by, the runtime reads one texel of its texture (the game's face
+// animation copies a marker cell there, one colour per shape) and keeps the shape it names; the copy draws that follow
+// are drawn only when they are of that shape.
 #pragma once
 #include <cstdint>
 #include <string>

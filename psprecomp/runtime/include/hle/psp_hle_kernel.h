@@ -21,9 +21,8 @@ struct PspThreadInfo {
 
 // ---- Semaphore ----
 
-/// FIFO wait-queue entry for sceKernelWaitSema. Stack-allocated by the
-/// waiting thread; the signaller transfers the count directly to the
-/// waiter (granted=true) so polling threads cannot steal it (issue #29).
+/// FIFO wait-queue entry for sceKernelWaitSema. Stack-allocated by the waiting thread; the signaller transfers the
+/// count directly to the waiter (granted=true) so polling threads cannot steal it.
 struct SemaWaiter {
     int need;            // signal count this waiter requires
     bool granted;        // set true by SignalSema after count transfer

@@ -102,9 +102,7 @@ def atkp(d):
     return bytes(out)
 
 
-# 012 added spawn-origin and target modes, so D1's numbers moved. Learnt from the 790 projectile records both games share
-# (same id and hit, every character): D1 origin 5 (at an effect placement, arg = its id; Paladin Force's light) is 012's
-# 6, 4 (the emitter) is 5, 2 / 3 are 11 / 12, 7 is 8, 8 is 12; target 2 is 3. Direction, motion, kind and flags are unchanged.
+# 012 added spawn-origin and target modes, so D1's numbers moved.
 ORIGIN_MAP = {0: 0, 1: 1, 2: 11, 3: 12, 4: 5, 5: 6, 6: 7, 7: 8, 8: 12}
 TARGET_MAP = {0: 0, 1: 1, 2: 3}
 

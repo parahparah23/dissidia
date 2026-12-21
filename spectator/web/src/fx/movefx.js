@@ -1,7 +1,5 @@
-// Move effects for attacks that create no projectile object (slashes, dashes, ground waves, pillars, element bursts, impact rings), ORIGINAL art only.
-// The stream tells us who attacks (fighter), with which script (attack scripts: real streams 10000..19999, mock streams also 100..399; protocol.js attackKind), how far into the motion it is (mt, animation frames) and, for HP attacks,
-// the move's title (hpMove). A per-character + per-move table (title keywords / explicit titles / character profile) picks a recipe: a list of timed steps in motion frames.
-// The player is a pure function of (script, mt) per fighter, so pause, seek and slow motion stay in step with the animation. Output: world-space primitives drawn by view3d/movefx3d.js and view2d/movefx2d.js.
+// Move effects for attacks that create no projectile object (slashes, dashes, ground waves, pillars, element bursts,
+// impact rings), ORIGINAL art only.
 import { E as ELEMENTS } from './entstyle.js';
 import { attackKind, isAttackScript, isHpScript, isRealStream } from '../protocol.js';
 

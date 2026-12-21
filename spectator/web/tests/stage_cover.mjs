@@ -1,7 +1,8 @@
 // Floor coverage of the Simple stage: for every standing fighter sample (not airborne / down / KO / out / grinding) of the given replay exports, is there a blockout slab under him?
 //   node tests/stage_cover.mjs <replay.json>... [--dir public/stages] [--min 98]      (no ISO needed; replays: GET /api/matches/N/replay)
-// covered = a flat box (`boxes` = map floor, `ghost` = collision-only floor plate) or sloped triangle holds the point (1 m of horizontal slack) and its surface is within 1.5 m of the feet (the old stage_align figure); `tight` = within 0.6 m.
-// Exit 1 if any stage's covered share is under --min (default 98 %). Stages without a stored replay are listed (no data to judge).
+// covered = a flat box (`boxes` = map floor, `ghost` = collision-only floor plate) or sloped triangle holds the point
+// (1 m of horizontal slack) and its surface is within 1.5 m of the feet (the old stage_align figure); `tight` = within
+// 0.6 m.
 import fs from 'node:fs';
 import { parseReplay } from '../src/protocol.js';
 import { prepareBlockout, floorProbe } from '../src/blockout_data.js';

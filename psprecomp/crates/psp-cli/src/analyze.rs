@@ -9,13 +9,8 @@ use std::process::Command;
 
 /// Invoke Ghidra headless analysis and write raw JSON to `output`.
 ///
-/// Checks for the kotcrab ghidra-allegrex extension and warns if it can't be
-/// located (detection is heuristic); it hard-fails only when no Allegrex
-/// language is present at all — see `check_allegrex_extension`.
-/// For relocatable PRX inputs, `prx_base` pins the loader and image base
-/// (`-loader PspElfLoader -loader-imagebase <hex>`) so ghidra-allegrex
-/// rebases + relocates the image natively (plan D1); `None` (ET_EXEC) keeps
-/// the invocation bit-for-bit unchanged (loader pinning deferred, D13).
+/// Checks for the kotcrab ghidra-allegrex extension and warns if it can't be located (detection is heuristic); it
+/// hard-fails only when no Allegrex language is present at all — see `check_allegrex_extension`.
 pub fn run_ghidra_analysis(
     binary: &Path,
     ghidra_dir: &Path,
@@ -80,14 +75,9 @@ pub fn run_ghidra_analysis(
 
 /// Verify the Allegrex tooling Ghidra will use, with DX-safe failure modes.
 ///
-/// Detection of the kotcrab extension is heuristic (it can live in the install
-/// tree or a per-user Ghidra settings dir, and its loader is packaged inside a
-/// jar), so a miss is a loud WARNING rather than a hard error — false-blocking a
+/// Detection of the kotcrab extension is heuristic (it can live in the install tree or a per-user Ghidra settings dir,
+/// and its loader is packaged inside a jar), so a miss is a loud WARNING rather than a hard error — false-blocking a
 /// correctly-configured user is worse than the original issue-#75 silent pass.
-/// (The downstream byte-equality gate validates *relocation*, not instruction
-/// decode, so it does NOT catch a stock-Allegrex VFPU mis-decode — this warning,
-/// not that gate, is the safeguard.) A hard error is reserved for "no Allegrex
-/// language present at all", where Ghidra cannot produce usable output.
 fn check_allegrex_extension(ghidra_dir: &Path) -> Result<()> {
     if allegrex_extension_installed(ghidra_dir) {
         return Ok(());
@@ -188,10 +178,7 @@ fn stock_allegrex_present(ghidra_dir: &Path) -> bool {
     ghidra_dir.join("Ghidra/Processors/Allegrex").is_dir()
 }
 
-/// True when `dir` (one extension, already known to be a directory) contains a
-/// `PspElfLoader` marker entry. The caller has proven `dir` is a directory, so a
-/// read failure here is a real fault (permissions, broken FS) — surface it
-/// rather than silently treating it as "not installed".
+/// True when `dir` (one extension, already known to be a directory) contains a `PspElfLoader` marker entry.
 fn dir_has_pspelfloader(dir: &Path) -> bool {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -334,9 +321,8 @@ fn verify_ghidra_block_hashes(
 
 /// Detect mid-function entry points from Ghidra xrefs (V1-compatible approach).
 ///
-/// V1's `_find_midentry_points()` used xrefs from Ghidra's ReferenceManager —
-/// DATA references from .data/.rodata pointing to addresses inside known function
-/// bodies (but not at function starts). This produces ~532 entries for Patapon BOOT.BIN.
+/// V1's `_find_midentry_points()` used xrefs from Ghidra's ReferenceManager — DATA references from .data/.rodata
+/// pointing to addresses inside known function bodies (but not at function starts).
 ///
 /// Branch-scan (previous approach) found 31,042 — too broad for Phase 2.
 fn detect_mid_entries_from_xrefs(
@@ -571,10 +557,8 @@ pub fn run_analyze(
     };
     tracing::info!("Resolved {} import stubs", import_stubs.len());
 
-    // 5.5. Module facts (issue #47 Phase 2): name/gp from SceModuleInfo via
-    // the same parser path for both formats; entry = load_base + e_entry;
-    // text extent per PPSSPP ElfReader semantics. Consumed by recompile to
-    // emit output/include/recomp_module.h for the runtime boot path.
+    // 5.5. Module facts (issue #47 Phase 2): name/gp from SceModuleInfo via the same parser path for both formats;
+    // entry = load_base + e_entry; text extent per PPSSPP ElfReader semantics.
     let mut entry_va = load_base.wrapping_add(elf_obj.header.e_entry as u32);
     // Some retail ET_EXEC binaries (e.g. Dissidia 012's decrypted EBOOT) carry
     // e_entry = 0; the real start is the module_start export (NID 0xD632ACDB)
@@ -738,9 +722,6 @@ pub fn run_analyze(
         .collect();
 
     // 10. Mid-entry detection via Ghidra xrefs (V1-compatible, ANALYSIS-07).
-    // Now runs on the corrected function list (HLE entries + size fixes),
-    // which means xrefs that previously pointed "inside" a giant function may
-    // now correctly target the newly-added standalone functions instead.
     let mid_entries = detect_mid_entries_from_xrefs(&functions, &xrefs);
     tracing::info!(
         "Detected {} mid-function entry points (xref-based)",
@@ -910,10 +891,8 @@ mod tests {
 
     #[test]
     fn user_settings_extensions_dir_is_scanned() {
-        // GUI "Install Extensions" unzips into ~/.ghidra/.ghidra_<ver>/Extensions
-        // (or $GHIDRA_USER_DIR/Extensions), not the install tree that
-        // --ghidra-dir points at. root_has_allegrex must accept it. (Tested via
-        // the per-root helper to avoid mutating process env in parallel tests.)
+        // GUI "Install Extensions" unzips into ~/.ghidra/.ghidra_<ver>/Extensions (or $GHIDRA_USER_DIR/Extensions), not
+        // the install tree that --ghidra-dir points at. root_has_allegrex must accept it.
         let root = tempfile::tempdir().unwrap();
         let user_ext = root.path().join(".ghidra/.ghidra_12.0.2_PUBLIC/Extensions");
         std::fs::create_dir_all(user_ext.join("ghidra-allegrex")).unwrap();

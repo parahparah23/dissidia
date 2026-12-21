@@ -1,5 +1,5 @@
-// Match audio engine: one AudioContext with master / sfx / voice / music buses, the stored volumes, the browser's "first gesture" rule and counters for the tests.
-// Muted (no AudioContext at all) until the first click / key / touch anywhere; the existing "Sound" toggle (alerts.js) mutes everything.
+// Match audio engine: one AudioContext with master / sfx / voice / music buses, the stored volumes, the browser's
+// "first gesture" rule and counters for the tests.
 import { alerts } from '../alerts.js';
 
 const KEY = 'dissidia-spectator-audio';

@@ -1,8 +1,7 @@
 // games/dissidia/runtime/roster_max.h — the one place the roster size is defined.
 //
-// Read by roster.cpp (table sizes, grid rows, spec validation) and, as text, by tools/roster_patches.py
-// (the slti immediates in overlay_menu.toml) and tools/roster_mainbin.py (--max). Keep the two defines
-// plain integer literals on their own lines.
+// Read by roster.cpp (table sizes, grid rows, spec validation) and, as text, by tools/roster_patches.py (the slti
+// immediates in overlay_menu.toml) and tools/roster_mainbin.py (--max).
 #pragma once
 
 // charId slots the game was built with: 0 = none, 1..33 retail, 34 = the unfinished ORG800 (spare).

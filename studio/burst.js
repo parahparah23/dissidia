@@ -1,11 +1,8 @@
 /* Move Studio: the EX Burst as a move, and the game camera. Loaded after app.js and moves.js.
-
-   The EX Burst is nine scripts the game starts from code (no command or action points at them; burst_re.md):
-     8000 lead-in (its first hit triggers the burst), 8101 weapons appear, 8102 draw / wait for input,
-     8103–8106 one strike per prompt, 8500 finisher, 8600 exit.
-   The prompts, how many land and the brave → HP payout are game code; the studio plays every prompt as hit.
-   The game camera: burst motions (and some HP moves) animate the `camera_include` bone, which the game uses as the
-   camera: its position is the eye, it looks down its −Z with +Y up, and its Z scale is the field of view in degrees. */
+   
+   The EX Burst is nine scripts the game starts from code (no command or action points at them; burst_re.md): 8000
+   lead-in (its first hit triggers the burst), 8101 weapons appear, 8102 draw / wait for input, 8103–8106 one strike
+   per prompt, 8500 finisher, 8600 exit. */
 
 const BURST_SCRIPTS = [[8000, 'lead-in'], [8101, 'weapons appear'], [8102, 'draw'], [8103, 'prompt 1'], [8104, 'prompt 2'], [8105, 'prompt 3'], [8106, 'prompt 4'], [8500, 'finisher'], [8600, 'exit']];
 function burstMove() {                        // a move-like entry for the burst (derive() appends it to S.moves)

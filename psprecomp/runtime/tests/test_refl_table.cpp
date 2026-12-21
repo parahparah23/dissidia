@@ -1,4 +1,4 @@
-// Reflectivity table (issue #2): reflectivity.txt parsing, built-in list, file override and reload.
+// Reflectivity table: reflectivity.txt parsing, built-in list, file override and reload.
 #include <cstdio>
 #include <cstdlib>
 #include <string>

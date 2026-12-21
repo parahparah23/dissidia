@@ -1,18 +1,12 @@
 // psp_discord.h — Discord Rich Presence ("Playing ... / Quick Battle / Squall vs. Kefka") over Discord's local IPC.
 //
-// No Discord SDK: the desktop client listens on a local socket (Linux / macOS: discord-ipc-0..9 in $XDG_RUNTIME_DIR, $TMPDIR or
-// /tmp, including the Flatpak, Snap and Vesktop sub-folders; Windows: the named pipe \\.\pipe\discord-ipc-0..9) and speaks
-// length-prefixed JSON frames: {u32 opcode, u32 length, JSON}. Opcodes 0 handshake, 1 frame, 2 close, 3 ping, 4 pong.
+// No Discord SDK: the desktop client listens on a local socket (Linux / macOS: discord-ipc-0..9 in $XDG_RUNTIME_DIR,
+// $TMPDIR or /tmp, including the Flatpak, Snap and Vesktop sub-folders; Windows: the named pipe
+// \\.\pipe\discord-ipc-0..9) and speaks length-prefixed JSON frames: {u32 opcode, u32 length, JSON}.
 //
-// A background thread owns the connection. Once a second it asks the game module's provider what the player is doing and, when
-// that changed, sends SET_ACTIVITY (at most one every 4 s: Discord drops more than 5 updates in 20 s; the newest one always goes
-// out). Discord not running, closed or restarted is normal: the thread retries with a growing pause (5 s .. 60 s) and never
-// blocks the game. Nothing is sent before the provider has something to show, and the activity is cleared on quit and when the
-// player turns it off. Android has no Discord IPC: there everything here is a no-op.
+// A background thread owns the connection. 60 s) and never blocks the game.
 //
 // Settings: Network > Discord Status (saved as discord=0|1, exported as PSPRECOMP_DISCORD; default on).
-// Environment: PSPRECOMP_DISCORD=0 off, PSPRECOMP_DISCORD_APP_ID=<id> another Discord application, PSPRECOMP_DISCORD_LOG=1 log
-// every frame sent and received, PSPRECOMP_DISCORD_IPC=<path> one socket / pipe path instead of the search (tests).
 #pragma once
 #include <cstdint>
 #include <string>

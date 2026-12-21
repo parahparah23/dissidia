@@ -141,13 +141,10 @@ const bool g_exb_log_on = std::getenv("PSPRECOMP_EXB_LOG") != nullptr;
 bool g_exb_poll = false;   // polling the burst's button tests on a held update (exb_poll_held)
 FuncPtr g_orig_ui_param = nullptr, g_orig_steer_move = nullptr, g_orig_pressed = nullptr, g_orig_rootmotion = nullptr, g_orig_slowmo = nullptr, g_orig_frame_end = nullptr, g_orig_pad = nullptr, g_orig_actor_dt = nullptr, g_orig_cam_dt = nullptr, g_orig_exb_ctrl = nullptr, g_orig_exb_pressed = nullptr, g_orig_exb_pressed2 = nullptr, g_orig_exb_prompt = nullptr, g_orig_exb_ui = nullptr, g_orig_face_step = nullptr;
 std::atomic<int> g_target{30};     // requested rate (settings / env); kUnlocked = the "Unlocked" choice (see below)
-// "Unlocked" frame rate (settings: Frame Rate -> Unlocked, saved fps=1000; PSPRECOMP_FPS=1000). In the fight (30 Hz logic running) the frame
-// loop is not paced: no vblank wait (psp_display_set_unlocked), frames come as fast as the machine draws them, the logic stays at 30 Hz by
-// the real-time clock and the frames between are interpolated (the phase follows the clock). To the game and the other players it is 240
-// (g_rate, the advertised rate); where it cannot hold (30 Hz logic off, a test pacing by frame count, a player at 30 / the lowest-rate rule
-// online, any menu / movie / loading screen) it simply is 240 fps with the normal vblank pacing. Vertical sync is the user's own setting:
-// on = frames come at the display's refresh rate (what the swap waits for), off = as fast as possible (capped at PSPRECOMP_UNLOCK_MAX fps,
-// default 1000, so a trivial scene does not spin a core at 5000 fps). PSPRECOMP_UNLOCK=0: the Unlocked choice acts as 240 fps.
+// "Unlocked" frame rate (settings: Frame Rate -> Unlocked, saved fps=1000; PSPRECOMP_FPS=1000). To the game and the
+// other players it is 240 (g_rate, the advertised rate); where it cannot hold (30 Hz logic off, a test pacing by frame
+// count, a player at 30 / the lowest-rate rule online, any menu / movie / loading screen) it simply is 240 fps with the
+// normal vblank pacing.
 constexpr int kUnlocked = 1000;
 bool g_unlock_ok = true;
 double g_unl_frame_ms = 4.0;       // measured frame time while unlocked (smoothed): replaces 1000 / g_rate in the 30 Hz pacing
@@ -156,17 +153,12 @@ int g_rate = 30;                   // logic rate in effect (30, 60, 90, ... one 
 double g_play_ms = 0;              // wall-independent play time: advances by the frame's ticks (every frame, menus and battle)
 bool g_input_dbg = false;          // PSPRECOMP_INPUT_DEBUG=1: pressed buttons on screen and in the log
 float g_ticks = 2.0f;              // 1/60 s ticks one frame advances: 60 / g_rate (the step the update that just ran used)
-// Exact steps (PSPRECOMP_EXACT_STEP=0 turns it off). At 90 / 150 / 180 / 210 fps the step 60 / rate (2/3, 0.4, 1/3, 2/7 ticks) is not exact in
-// floating point: every clock the game sums it into (motion time, timeline keys, countdowns such as the rehit timer, Jecht's chain windows)
-// lands a hair short of a whole tick, so an event keyed at tick 70 fired one update late (Exdeath's multi-hit every 177.8 ms at 90 fps
-// instead of 166.7; Jecht's Rush chain window 41 ms late at 90 / 150; tools/fps_parity.py, combo_timing.py). Instead each update gets the
-// next value of a fixed cycle of rate / 30 multiples of 1/256 tick that add up to exactly 2.0 (spread evenly, within 0.3 % of 60 / rate):
-// any rate / 30 consecutive updates are exactly one 30 Hz frame, and every sum is exact. 60 / 120 / 240 fps (1, 0.5, 0.25) are exact already.
+// Exact steps (PSPRECOMP_EXACT_STEP=0 turns it off).
 bool g_exact_step = true;
-// 30 Hz logic (on by default; PSPRECOMP_LOGIC30=0 turns it off): above 30 fps only every rate/30-th frame runs the battle's gameplay, with the PSP's 2-tick
-// step; the frames in between run the battle scene's task list with the pause filter (mask / value 4: what the game runs while paused,
-// every gameplay task skipped) and a zero step, so the game still draws but nothing advances. Gameplay is then the 30 fps game's by
-// construction; smoothing the frames in between is the renderer's job. The game's own frame-rate hooks see 30 fps (g_ticks 2).
+// 30 Hz logic (on by default; PSPRECOMP_LOGIC30=0 turns it off): above 30 fps only every rate/30-th frame runs the
+// battle's gameplay, with the PSP's 2-tick step; the frames in between run the battle scene's task list with the pause
+// filter (mask / value 4: what the game runs while paused, every gameplay task skipped) and a zero step, so the game
+// still draws but nothing advances.
 bool g_logic30 = true;
 bool in_fight();
 bool l30_active();                 // 30 Hz logic is on and the fight is past its intro
@@ -191,10 +183,9 @@ int g_rm_log_left = 300;
 bool g_fighter_log = false;   // PSPRECOMP_FIGHTER_LOG (see fighter_log_frame)
 uint32_t g_prev_scr[4] = {0xFFFFu, 0xFFFFu, 0xFFFFu, 0xFFFFu};
 bool g_action_new[4] = {false, false, false, false};   // the script id changed during the previous update: this update is the move's first one with a step   // each fighter's script id at the end of the previous update
-// 30 Hz grid (Jecht's timed windows): above 30 Hz the human Jecht's Circle / Square are only seen on every P-th update (P = 2 / ticks: 4 at 120 Hz, 2 at 60), counted from
-// the first update after his last move change (g_grid_anchor): reads come right after the move's first visible frame and then every 33 ms, as on the PSP. With the
-// first-update step (the update after a move starts advances 2 ticks, see actor_dt_hook) the move's clock at read n is 2 + 2n at every rate (30 Hz: 2 ticks per update; 120 Hz: 0.5 + 2.0 + 3 x 0.5 + ...),
-// so the windows (clock ranges) are read at the same real times at 30, 60 and 120 Hz.
+// 30 Hz grid (Jecht's timed windows): above 30 Hz the human Jecht's Circle / Square are only seen on every P-th update
+// (P = 2 / ticks: 4 at 120 Hz, 2 at 60), counted from the first update after his last move change (g_grid_anchor):
+// reads come right after the move's first visible frame and then every 33 ms, as on the PSP.
 bool g_jecht_grid = true;   // PSPRECOMP_JECHT_GRID=0 turns the input half off for A/B (the first update step stays)
 int grid_period() { return std::max(1, static_cast<int>(2.0f / g_ticks + 0.5f)); }
 float first_step() { return 2.0f; }
@@ -226,11 +217,9 @@ int64_t now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// PSPRECOMP_FPS_LOG: does body animation change every frame? FUN_089B2974 builds a skeleton's matrices from the
-// local poses the motion evaluator wrote (bone i at node+0x0C base + 256 i: scale +80, rotation quaternion +96,
-// translation +112). Per skeleton seen in a frame, the local poses are hashed and compared with the previous
-// frame's. If the evaluator samples motions at fractional frames, poses change on (nearly) every 60 Hz frame; if
-// it rounds to whole 30 fps frames, on about half of them. Logged with the logic rate every 5 s.
+// PSPRECOMP_FPS_LOG: does body animation change every frame? FUN_089B2974 builds a skeleton's matrices from the local
+// poses the motion evaluator wrote (bone i at node+0x0C base + 256 i: scale +80, rotation quaternion +96, translation
+// +112).
 constexpr uint32_t SKEL_BUILD = 0x089B2974u;
 FuncPtr g_orig_skel = nullptr;
 struct SkelSeen { uint32_t node = 0, hash = 0; int64_t frame = -1; };
@@ -280,11 +269,7 @@ uint64_t g_fighter_seen[4] = {};   // g_tick when the fighter's step was last as
 //                                               <ms> place <m>                   put the player <m> metres from the dummy (same bearing), teleport
 //                                               +<ms> <command>                  any command with a '+' time runs <ms> of game time after T0 (a script with such lines is
 //                                                                                played in file order). The player's action changes are logged as '[TEST] gt=<ms> scr <old> -> <new>'.
-// BUTTONS: CROSS CIRCLE SQUARE TRIANGLE L R UP DOWN LEFT RIGHT START SELECT joined by '+', or a 0x hex mask. The clock is game
-// time in ms since the battle began (the first fighter in an action), advanced by 1/60 s x dt per update, so the same script
-// plays identically at 30 and 120 fps and the [FIGHTER] logs (gt=) of two rates can be compared line by line (tools/rate_test.py).
-// The scripted pad replaces every other input while a script runs in battle. PSPRECOMP_INPUT_RECORD=<file> writes the pad
-// state the game was given as such a script (play the move once by hand, replay it at any rate).
+// BUTTONS: CROSS CIRCLE SQUARE TRIANGLE L R UP DOWN LEFT RIGHT START SELECT joined by '+', or a 0x hex mask.
 struct TestEvent { double t; int kind; uint32_t a, b; std::string text; bool rel = false; };   // kind 0 set, 1 analog, 2 mark, 3 quit, 4 action, 10 sync, 11 waitidle, 12 place, 13 batch, 14 scan (5 gauge and 6 shot are the assist-gauge / screenshot commands); rel: t counts from the last sync
 std::vector<TestEvent> g_test_events;
 size_t g_test_next = 0;
@@ -437,8 +422,7 @@ void testdrive_load(const char* path) {
 }
 
 uint32_t assist_gauge_addr(int side);
-// Updates without a fighter update after which a fighter counts as gone (the fight is over). Parity runs allow 20 s: an HP attack can
-// stop both fighters for ~2 s (a hit freeze with no fighter update), which ended the test clock and restarted the script mid-run.
+// Updates without a fighter update after which a fighter counts as gone (the fight is over).
 uint64_t stale_ticks() { return g_parity ? static_cast<uint64_t>(20 * std::max(30, g_rate)) : 60u; }
 bool battle_running() {
     if (overlay_id() != 1) return false;
@@ -502,9 +486,8 @@ void test_describe_fighters() {
 // once per logic update, after the frame end
 
 // ---- Input debug (PSPRECOMP_INPUT_DEBUG=1) ---------------------------------------------------------------------------
-// What the game is handed each frame: pressed buttons and the stick, drawn at the top centre and logged ("[INPUT] t=<play ms>
-// down=CROSS+L stick=x,y" on every button change, plus "up" when released). Same text in any frame rate, so 30 and 120 fps logs
-// can be compared press by press.
+// What the game is handed each frame: pressed buttons and the stick, drawn at the top centre and logged ("[INPUT]
+// t=<play ms> down=CROSS+L stick=x,y" on every button change, plus "up" when released).
 std::string button_names(uint32_t b) {
     static const struct { uint32_t m; const char* n; } k[] = {{0x4000, "CROSS"}, {0x2000, "CIRCLE"}, {0x8000, "SQUARE"}, {0x1000, "TRIANGLE"},
         {0x100, "L"}, {0x200, "R"}, {0x10, "UP"}, {0x40, "DOWN"}, {0x80, "LEFT"}, {0x20, "RIGHT"}, {0x8, "START"}, {0x1, "SELECT"}};
@@ -738,9 +721,9 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
                         if (!ok(st)) continue;
                         uint8_t* p = g_ram + psp_off(st);
                         if (!have_stats) std::memcpy(first[w], p, sizeof first[w]); else std::memcpy(p, first[w], sizeof first[w]);
-                        // +0x14 holds <initial bravery u16 hi><current u16 lo>; the first home's snapshot catches whatever the current bravery was then
-                        // (0 right after a break in one run, the initial in another: a steady HP damage offset over a whole run). Every trial starts
-                        // with the initial bravery.
+                        // +0x14 holds <initial bravery u16 hi><current u16 lo>; the first home's snapshot catches
+                        //   whatever the current bravery was then (0 right after a break in one run, the initial in
+                        //   another: a steady HP damage offset over a whole run).
                         const uint32_t bv = r32(st + 0x14u);
                         w32(st + 0x14u, (bv & 0xFFFF0000u) | (bv >> 16));
                     }
@@ -855,15 +838,11 @@ void take_hit_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // ---- Debug menu: Jecht combo timing helper ------------------------------------------------------------------------------------------
-// Reads the game's own timing rule. The move picker asks the chain check FUN_08AB81E0(table, actor, &requested action id) for every candidate
-// follow-up of a press (call sites: docs/archive/event-ops/D.md). The table is a list of groups, each a list of 8-byte elements
-// {s16 action id, s16 start, s16 end, ...}; element j is reachable from the action the fighter is in (the u16 behind actor +0x101C) when
-// element j-1 has that id, and only while start <= actor +0x1A8 (the move's motion time, ticks) and (end < 0 or motion time < end).
-// Jecht's timed chain steps are elements with a bounded window. Here that table is read live:
-//   window opens (some bounded element's start is reached)  -> green edge flash
+// Reads the game's own timing rule. The move picker asks the chain check FUN_08AB81E0(table, actor, &requested action
+// id) for every candidate follow-up of a press (call sites: docs/archive/event-ops/D.md).
 //   a press while a bounded element is open                 -> GOOD;  before its start -> TOO EARLY;  after its end -> TOO LATE
-// The verdict of a press is taken inside the chain check itself (the motion time and window of the element it tested), so it is exactly what
-// the game compared. Works for every Jecht move incl. the air ones. Presses are the host pad's (psp_ctrl_last_sample): Circle, Square, Triangle.
+// The verdict of a press is taken inside the chain check itself (the motion time and window of the element it tested),
+// so it is exactly what the game compared. Works for every Jecht move incl. the air ones.
 constexpr int JECHT_CHAR = 20;
 constexpr uint32_t CMB_BUTTONS = 0x2000u | 0x8000u;   // Circle (Brave), Square (HP): the attack buttons (Triangle is the dash with R, Cross the dodge with R)
 FuncPtr g_orig_chain_check = nullptr;
@@ -939,10 +918,8 @@ uint32_t jecht_grid_filter(uint32_t raw) {
     return (raw & ~GRID_MASK) | held;
 }
 
-// The timed window of the fighter's current action `cur`: the ticks (motion time) in which the chain move is the one that gets played. The table
-// lists, for Jecht's Rush for example, 1629 [8,20) (the repeat move: an early press), 1664 [18,28) (Neutral 2), 1665 [18,28) (Up 2) and 1629 [26,38) (the
-// repeat again: a late press); where the repeat move's window overlaps, it wins (measured: presses at motion time 18-19 and 26-27 start the repeat), so
-// the real window is [20,26). The repeat move is the id that appears with more than one window; the rest are the chain moves.
+// The timed window of the fighter's current action `cur`: the ticks (motion time) in which the chain move is the one
+// that gets played.
 bool chain_window(uint32_t table, uint32_t cur, int* lo, int* hi) {
     CmbElem els[64];
     int n = 0;
@@ -985,9 +962,9 @@ void chain_check_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_orig_chain_check(rdram, ctx);
 }
-// The timed button windows that are not chain-table elements (the HP finishers after Neutral 3 / Up 3 / Down 3, ...) are timeline flags: op 0x004C
-// holds +0x196 bit 0x04 (lockout range) and a command press in it latches +0x5B4 bit 2; ops 0x36 / 0x37 / 0x3A set +0x194 bit 7, +0x195 bits 0 / 1 (the window).
-// The input code asks three tiny gate functions, which answer 0 while the latch is set. Their answers are taken as the game gave them.
+// The timed button windows that are not chain-table elements (the HP finishers after Neutral 3 / Up 3 / Down 3, ...)
+// are timeline flags: op 0x004C holds +0x196 bit 0x04 (lockout range) and a command press in it latches +0x5B4 bit 2;
+// ops 0x36 / 0x37 / 0x3A set +0x194 bit 7, +0x195 bits 0 / 1 (the window).
 struct GateSeen { uint64_t tick = ~0ull; bool open = false, lock = false, latched = false; };
 GateSeen g_gate;
 FuncPtr g_orig_gate_37 = nullptr, g_orig_gate_36 = nullptr, g_orig_gate_3a = nullptr;
@@ -1164,23 +1141,20 @@ void note_negotiated_rate(int cap, bool own_rate) {
         std::snprintf(msg, sizeof msg, "Online session ended: back to %d fps", own);
     }
     std::fprintf(stderr, "[FPS] negotiated frame rate %d (own setting %d)\n", cap, own);
-    // (10 Dec, user: no frame-rate notice when entering or leaving multiplayer; every player above 30 fps keeps their own rate with 30 Hz logic. In the log only.
-    // PSPRECOMP_FPS_TOAST=1: shown as before.)
     static const bool toast = std::getenv("PSPRECOMP_FPS_TOAST") && std::getenv("PSPRECOMP_FPS_TOAST")[0] == '1';
     if (toast && !psp_net_notice_showing()) ge_draw_toast(msg, 5000);   // a network warning (why the session ended) stays on screen
     shown = cap;
 }
 
 
-// The global step (0x089D5EAC, what actors move by) is copied from the frame timer by the root task FUN_08864DD8, which runs near the end of a
-// frame (after the battle's tasks): what it computes is used by the NEXT frame, while the timer's own step (+0x18, read directly by the
-// battle code too) is the current frame's. With a constant step that does not matter; with a varying one (exact steps, 30 Hz logic) the two
-// disagreed by a frame (30 Hz logic: direct readers got 0 on the gameplay frame). While the task runs, the timer shows the NEXT frame's step.
+// The global step (0x089D5EAC, what actors move by) is copied from the frame timer by the root task FUN_08864DD8, which
+// runs near the end of a frame (after the battle's tasks): what it computes is used by the NEXT frame, while the
+// timer's own step (+0x18, read directly by the battle code too) is the current frame's.
 FuncPtr g_orig_global_step = nullptr;
-// 30 Hz logic: is the frame after the current one a gameplay frame? Decided once per frame (the global step needs it before the frame ends).
-// Paced by the clock (play): a gameplay frame is due every 33.3 ms of real time, so a late frame does not leave the picture behind and the
-// game keeps its speed when frames are dropped; the frames between are blended by the time that has passed (g_l30_next_phase). Paced
-// by frame count (tests: PSPRECOMP_TEST_PARITY / _TEST_SCRIPT / VCLOCK, or PSPRECOMP_L30_PACE=frames): every rate/30-th frame, repeatable.
+// 30 Hz logic: is the frame after the current one a gameplay frame? Decided once per frame (the global step needs it
+// before the frame ends). Paced by the clock (play): a gameplay frame is due every 33.3 ms of real time, so a late
+// frame does not leave the picture behind and the game keeps its speed when frames are dropped; the frames between are
+// blended by the time that has passed (g_l30_next_phase).
 uint64_t g_l30_dec_frame = ~0ull;
 bool g_l30_next_logic = true;
 float g_l30_next_phase = 0.0f;
@@ -1225,12 +1199,9 @@ bool l30_decide_next() {
     const double shown = g_l30_end_ms > 0 && now - g_l30_end_ms < 4 * frame ? g_l30_end_ms + 2 * frame : now + frame;   // the frame after this one reaches the screen about two frame times after the last frame ended
     if (g_l30_due_ms == 0 || shown - g_l30_due_ms > 100.0) g_l30_due_ms = shown;   // start, or far behind (a hitch): catch up at once
     g_l30_next_logic = shown + frame * 0.5 >= g_l30_due_ms;   // the 30 Hz step falls within this frame (nearest frame)
-    // Spread: the frame that is running is a gameplay frame that took >= 30 ms (a slow tick; PSPRECOMP_L30_SPREAD_MS). Do not follow it with another tick at once (catch-up
-    // bursts): present one drawn-only frame first and let game time slip (the next tick is due a frame later). Same tick sequence, only the
-    // wall-clock pacing changes. PSPRECOMP_L30_SPREAD=0: the old catch-up behaviour.
-    // Default OFF since 4 Dec (rollback QA): a rollback's re-simulation makes the live frame slow, so every rollback slipped that copy a frame (input lead / waits
-    // grow on one machine only) and put drawn-only frames into 30 fps play, which runs code 30 fps never otherwise runs. Under investigation: docs/l30-frame-spread.md.
-    // PSPRECOMP_L30_SPREAD=1 or Settings > Debug > Frame spread: on.
+    // Spread: the frame that is running is a gameplay frame that took >= 30 ms (a slow tick; PSPRECOMP_L30_SPREAD_MS).
+    // Do not follow it with another tick at once (catch-up bursts): present one drawn-only frame first and let game
+    // time slip (the next tick is due a frame later). Same tick sequence, only the wall-clock pacing changes.
     const bool spread = g_l30_spread_on;
     static const double spread_ms = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD_MS"); return e && e[0] ? std::atof(e) : 30.0; }();
     if (spread && g_l30_logic_now && g_l30_end_ms > 0 && (now - g_l30_end_ms >= spread_ms || g_l30_last_logic_ms >= spread_ms) && g_l30_next_logic) {
@@ -1245,9 +1216,10 @@ bool l30_decide_next() {
         now, shown, g_l30_due_ms, g_l30_last_ms, g_l30_next_logic ? "GAMEPLAY" : "drawn", g_l30_next_phase); }
     return g_l30_next_logic;
 }
-// Online, before the 30 Hz logic engages (it needs a fighter that has been updated once: the first lock-step frames), the fighters' first update takes the
-// frame step of THIS machine's rate, and keeps it in their blocks (+0x168 / +0x1B0 .., and the position's last bit): 90 fps 171/256, 120 fps 0.5, 60 fps 1.0.
-// Every machine now gives that update the 30 Hz step (2.0), as an engaged gameplay frame has. PSPRECOMP_NET_PRESTEP_OLD=1: the old per-machine step.
+// Online, before the 30 Hz logic engages (it needs a fighter that has been updated once: the first lock-step frames),
+// the fighters' first update takes the frame step of THIS machine's rate, and keeps it in their blocks (+0x168 / +0x1B0
+// .., and the position's last bit): 90 fps 171/256, 120 fps 0.5, 60 fps 1.0. Every machine now gives that update the 30
+// Hz step (2.0), as an engaged gameplay frame has.
 bool online_prestep() {
     static const bool old_step = std::getenv("PSPRECOMP_NET_PRESTEP_OLD") != nullptr;
     if (old_step || !g_logic30 || g_rate <= 30 || overlay_id() != 1 || !in_fight()) return false;
@@ -1267,11 +1239,10 @@ bool dissidia_rb_resim_active();   // rollback.cpp
 bool dissidia_rb_gap_pass();       // rollback.cpp: a drawn-only pass between two recorded gameplay passes of a rollback fight
 void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len);   // rollback.cpp
 namespace {
-// Rollback (30 Hz logic above 30 fps): the step for a gameplay frame is computed by this task at the end of the drawn-only frame before it, i.e. outside the recorded
-// gameplay passes, where a rollback does not put memory back (KEEP_GAP); its writes (the global step, the slow-motion clock it advances) then stayed at their newest values
-// while the re-simulation advanced them again (2 Dec host vs Deck: copies split with identical pads, the battle clock one step apart). So while a rollback fight is
-// tracked, that call is deferred to the start of the next pass (rollback.cpp runs it inside the gameplay pass, after its own rollback decision, or drops it when a
-// re-simulation already ran it). PSPRECOMP_ROLLBACK_STEP_DEFER=1: on (opt-in for now).
+// Rollback (30 Hz logic above 30 fps): the step for a gameplay frame is computed by this task at the end of the
+// drawn-only frame before it, i.e. outside the recorded gameplay passes, where a rollback does not put memory back
+// (KEEP_GAP); its writes (the global step, the slow-motion clock it advances) then stayed at their newest values while
+// the re-simulation advanced them again.
 bool g_step_pending = false; float g_step_pending_nx = 0.f, g_step_forced = -1.f; recomp_context g_step_ctx;
 void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (dissidia_rb_resim_active()) { g_orig_global_step(rdram, ctx); return; }   // a rollback re-simulation: every pass is a gameplay frame with the game's own step (not the pacing decision of the real time)
@@ -1282,7 +1253,7 @@ void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (nx < 0.0f) { g_orig_global_step(rdram, ctx); return; }
     if (l30_active() && nx == 0.0f) { wrf(FRAME_STEP, 0.0f); return; }   // before a drawn-only frame: nothing moves, and the slow-motion clock (also
                                                                           // advanced by this task) only runs on gameplay frames, as at 30 fps
-    static const bool defer = std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER") && std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER")[0] == '1';   // opt-in (2 Dec evening: HUD flicker, stage water stopped with it on)
+    static const bool defer = std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER") && std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER")[0] == '1';   // opt-in
     if (defer && !forced && dissidia_rb_gap_pass()) { g_step_pending = true; g_step_pending_nx = nx; g_step_ctx = *ctx; return; }
     if (dissidia_rb_gap_pass()) {   // the real step call in a drawn-only pass: what it writes is simulation state (rollback.cpp g_gapundo): the step line and the slow-motion object
         dissidia_rb_gap_undoable(FRAME_STEP & ~63u, 64);
@@ -1348,36 +1319,32 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // With 30 Hz logic every player above 30 fps runs the fight's logic at 30 Hz, the frames between are only drawn: each keeps
         // their own rate. PSPRECOMP_NET_SAME_FPS=1 keeps the oldest rule (lowest setting for all).
         static const bool same_fps = [] { const char* v = std::getenv("PSPRECOMP_NET_SAME_FPS"); return v && v[0] && v[0] != '0'; }();
-        // A player above 30 keeps their rate against a player at 30 too (10 Dec): plain 30 fps runs the gameplay passes only, which is exactly what a rollback's
-        // re-simulation runs, and forced rollbacks at 120 fps leave the checked state identical (VERIFY 0 of all frames): the drawn-only passes do not change it.
-        // Online 120 against 30 fps, with and without 100 ms of lag: 156 of 156 checks agreed. PSPRECOMP_NET_MIXED30=0: the old rule (a 30 fps player sets everyone to 30).
+        // A player above 30 keeps their rate against a player at 30 too: plain 30 fps runs the gameplay passes only,
+        // which is exactly what a rollback's re-simulation runs, and forced rollbacks at 120 fps leave the checked
+        // state identical (VERIFY 0 of all frames): the drawn-only passes do not change it.
         static const bool mixed30 = [] { const char* v = std::getenv("PSPRECOMP_NET_MIXED30"); return !(v && v[0] == '0'); }();
-        // Not in the tag team's N-player lock-step (10 Dec): there team3 at 30 vs 120 fps split on the battle clock at the same frame in 3 of 4 desktop runs (0 of 2 with the
-        // old rule); only the 1-on-1 link was measured. (13 Dec, user: tag battles keep every player's own rate too.) The split was a summon cut-in ending a frame early on
-        // the fast copy (pause-time tasks on every displayed frame; fixed in task_run_hook, PSPRECOMP_L30_PAUSEDRAW_OLD), seen in 3v3 30 v 120 at the summon's frame.
-        // PSPRECOMP_NET_MIXED30_TAG=0: tag battles keep the slowest player's rate again. Lock-step only (14 Dec, rollback QA: with tag rollback on, mixed rates split
-        // mp_rb_ground_guess / mp_rb_crystal_stop / mp_rb_loadresim_l30), so with tag rollback configured tag battles keep the slowest rate; PSPRECOMP_NET_MIXED30_TAG=1 forces it.
+        // Not in the tag team's N-player lock-step: there team3 at 30 vs 120 fps split on the battle clock at the same
+        // frame in 3 of 4 desktop runs (0 of 2 with the old rule); only the 1-on-1 link was measured. Lock-step only,
+        // so with tag rollback configured tag battles keep the slowest rate; PSPRECOMP_NET_MIXED30_TAG=1 forces it.
         static const char* mt_env = std::getenv("PSPRECOMP_NET_MIXED30_TAG");
         const bool mixed30_tag = mt_env ? mt_env[0] != '0' : !dissidia_ttnet_rollback_cfg();
         const bool mixed_ok = mixed30 && (mixed30_tag || !dissidia_ttnet_running());
         const bool own_rate = (cap > 30 || (mixed_ok && cap >= 30)) && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
         note_negotiated_rate(cap, own_rate);
         int rate = 30;
-        // (user 10 Dec) The menu overlay (2) runs at up to 60 too: its only frame-counted code, the UI animation stepper, is scaled
+        // The menu overlay (2) runs at up to 60 too: its only frame-counted code, the UI animation stepper, is scaled
         // by ui_param_hook. Display > Menu Frame Cap (PSPRECOMP_MENU_FPS, default 60; 30 = as before).
         if (g_scope_all || overlay_id() == 1) {
             rate = g_target.load(std::memory_order_relaxed);
             if (cap > 0 && cap < rate && !own_rate) rate = cap;   // never above what the slowest player asked for
         } else if (overlay_id() == 2 && !dissidia_ttnet_running() && (cap == 0 || !net_menu30_old())) {
-            // 16 Dec (RP6, user: "limited to 30 fps ... in network modes, no idea why it does that, remove it"): connected menus were held at 30. Nothing in the
-            // menus is lock-stepped (the rooms and our screens sync through the beacons; the UI stepper is scaled by ui_param_hook), so they follow the Menu Frame
-            // Cap online too (not while the tag team's lock-step runs). PSPRECOMP_NET_MENU30_OLD=1: 30 while connected, as before.
+            // connected menus were held at 30.
             rate = g_menu_fps.load(std::memory_order_relaxed);   // Menu Frame Cap
             if (rate >= kUnlocked) rate = 240;
         }
         if (rate < 30) rate = 30;
-        // (user 27 Nov: Deck at 90 fps desynced from phones at 30 / 120 on lock-step frame 1) the cause was the fighters' first update taking this machine's own frame step
-        // (online_prestep, fixed), so every rate plays as it is set. PSPRECOMP_NET_ODDFPS_ROUND=1: the old workaround, a rate whose rate/30 is not a power of two runs at the next exact one (90 -> 120).
+        // the cause was the fighters' first update taking this machine's own frame step (online_prestep, fixed), so
+        // every rate plays as it is set.
         { static const bool odd_round = std::getenv("PSPRECOMP_NET_ODDFPS_ROUND") != nullptr;
           if (odd_round && (cap > 0 || dissidia_ttnet_running()) && overlay_id() == 1 && rate < kUnlocked) { const int n = rate / 30; if (n > 1 && (n & (n - 1)) != 0 || rate % 30) { int m = 1; while (m * 30 < rate) m <<= 1; rate = std::min(240, m * 30); } } }
         const bool unlocked_cfg = g_target.load(std::memory_order_relaxed) == kUnlocked;
@@ -1400,9 +1367,10 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         g_logic_step = g_ticks;
         if (l30_active()) { g_ticks = 2.0f; g_logic_step = g_l30_logic_now ? 2.0f : 0.0f; }
         else if (overlay_id() == 1 && (cap > 0 || dissidia_ttnet_running())) {
-            // Online: the frames before the 30 Hz logic engages (the fight's first lock-step frame) ran with the step of THIS machine's rate (90 fps: 171/256, 120 fps: 0.5, 30: 2),
-            // which the fighters keep in their blocks (+0x168 / +0x1B0 ..): a Deck at 90 fps desynced from two phones at 120 on lock-step frame 1. Every machine uses the 30 Hz step there.
-            // PSPRECOMP_NET_PRESTEP_OLD=1: the old per-machine step.
+            // Online: the frames before the 30 Hz logic engages (the fight's first lock-step frame) ran with the step
+            // of THIS machine's rate (90 fps: 171/256, 120 fps: 0.5, 30: 2), which the fighters keep in their blocks
+            // (+0x168 / +0x1B0 ..): a Deck at 90 fps desynced from two phones at 120 on lock-step frame 1. Every
+            // machine uses the 30 Hz step there.
             static const bool old_step = std::getenv("PSPRECOMP_NET_PRESTEP_OLD") != nullptr;
             if (!old_step) { g_ticks = 2.0f; g_logic_step = 2.0f; }
         }
@@ -1418,9 +1386,9 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_roster_frame(rdram, ctx);   // roster.cpp: page switch of the character grid + its hint
     if (battle_running()) {
         g_battle_age += g_logic_step;
-        // Online tag battle (docs "Batch eighty-two"): the battle age counts frames from when the battle started running ON THIS MACHINE, which can be a frame or two
-        // apart between machines; everything timed on it (mate call-in 50 frames after a KO, slot call-ins, countdowns) then lands on different lock-step frames.
-        // With the lock-step running the age is the lock-step frame x 2 ticks (the lock-step runs 30 frames per second whatever the fps), the same on every machine. PSPRECOMP_TAGTEAM_LSAGE_OLD=1: old.
+        // Online tag battle (docs "Batch eighty-two"): the battle age counts frames from when the battle started
+        // running ON THIS MACHINE, which can be a frame or two apart between machines; everything timed on it (mate
+        // call-in 50 frames after a KO, slot call-ins, countdowns) then lands on different lock-step frames.
         static const bool lsage_old = std::getenv("PSPRECOMP_TAGTEAM_LSAGE_OLD") != nullptr;
         if (!lsage_old && dissidia_ttnet_running()) { const uint32_t lf = dissidia_netplay_ls_frame(); if (lf) { g_battle_age = static_cast<float>(lf) * 2.0f; static uint32_t once = 0; if (once++ == 0) std::fprintf(stderr, "[LSAGE] the battle age follows the lock-step frame (frame %u -> age %.0f)\n", lf, g_battle_age); } }
     } else g_battle_age = 0.f;
@@ -1438,15 +1406,14 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (overlay_id() != 1) in_battle = false;
         else if (g_battle_age > 0.f) in_battle = true;
         if (in_battle) ge_draw_note_scene_view();
-        // ultrawide HUD sides only while the fight runs: not from the moment the pause menu opens until the fighters move again (its
-        // bars and help line are drawn in the HUD's rows and must stay whole), and not during an EX Burst (its prompts, gauge and
-        // dial are drawn over the HUD's rows and belong together). After the fight the HUD's own textures stop (the runtime checks).
+        // ultrawide HUD sides only while the fight runs: not from the moment the pause menu opens until the fighters
+        // move again (its bars and help line are drawn in the HUD's rows and must stay whole), and not during an EX
+        // Burst (its prompts, gauge and dial are drawn over the HUD's rows and belong together).
         if (g_hud_pause_hold) for (int i = 0; i < 4; i++) if (g_fighters[i] && g_fighter_seen[i] > g_hud_pause_tick + 2) g_hud_pause_hold = false;
         const uint32_t exb = r32(0x08A405E0u);   // the EX Burst controller (see exb_log): phase +632, 0 = no burst
         const bool burst = overlay_id() == 1 && ok(exb) && r32(exb + 632u) != 0;
-        // During a burst only the normal HUD's own textures go to the sides (HP / assist bars, Bravery, portraits, ...); the burst's
-        // prompts, gauges and dial stay centred. PSPRECOMP_WIDE_HUD_BURST=0: no sides at all during a burst (old), =all: everything
-        // moves (to find texture ids with PSPRECOMP_WIDE_HUD_LOG=1).
+        // During a burst only the normal HUD's own textures go to the sides (HP / assist bars, Bravery, portraits,
+        // ...); the burst's prompts, gauges and dial stay centred.
         static const int burst_mode = [] { const char* e = std::getenv("PSPRECOMP_WIDE_HUD_BURST"); return !e ? 1 : e[0] == '0' ? 0 : std::strcmp(e, "all") == 0 ? 2 : 1; }();
         ge_draw_hud_sides_restrict(burst && burst_mode == 1);
         if (burst && burst_mode == 0) ge_draw_hud_sides_off();
@@ -1473,9 +1440,9 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         g_prev_scr[i] = scr;
     }
     if (l30_active() && ok(timer)) {   // 30 Hz logic: the next frame is a gameplay frame (step 2) or a drawn-only one (step 0)
-        // The game's random sequences (the rand() LCG word 0x09AF84D0 and the effect LCG 0x09AFB89C) are shared by gameplay and effects; a
-        // drawn-only frame that drew from them would shift what gameplay draws next (HP damage, projectile spreads) away from 30 fps.
-        // They are put back after every drawn-only frame. PSPRECOMP_L30_RNG=0 leaves them alone (A/B).
+        // The game's random sequences (the rand() LCG word 0x09AF84D0 and the effect LCG 0x09AFB89C) are shared by
+        // gameplay and effects; a drawn-only frame that drew from them would shift what gameplay draws next (HP damage,
+        // projectile spreads) away from 30 fps. They are put back after every drawn-only frame.
         static const bool rng_keep = [] { const char* e = std::getenv("PSPRECOMP_L30_RNG"); return !(e && e[0] == '0'); }();
         static uint32_t rng_saved[2] = {}; static bool rng_have = false; static uint64_t rng_moved = 0, rng_frames = 0;
         constexpr uint32_t RNG_WORDS[2] = {0x09AF84D0u, 0x09AFB89Cu};
@@ -1533,13 +1500,8 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         g_l30_frame++;
         g_l30_logic_now = next_logic;
         wrf(timer + 0x18u, g_l30_logic_now ? 2.0f : 0.0f);   // the coming frame's step (read directly by 85 battle sites); the global step follows via global_step_hook
-        // The renderer blends each frame's draws between the last two gameplay frames (psp_ge_draw.h ge_interp_set_frame). A frame's
-        // display list is built during the frame and submitted (sceGeListEnQueue, where the render queue captures the tag) right after
-        // this hook returns, i.e. after the frame's end: so the tag published here is the one computed at the previous frame end, the
-        // one describing the frame that just ran; the coming frame's tag waits until that frame has ended. Publishing the coming frame's
-        // tag at once tagged every list with the following frame's step: the gameplay frame's new matrices arrived in a list marked
-        // drawn-only (blended against a table one gameplay frame too old) and the list marked "record" re-emitted the old scene, so the
-        // camera and stage stepped 1.1 steps then -0.1 at 60 fps (frame dumps: neighbouring frame differences 1.0 / 6.6 / 1.3 / 6.9).
+        // The renderer blends each frame's draws between the last two gameplay frames (psp_ge_draw.h
+        // ge_interp_set_frame).
         static uint32_t gen = 0;
         if (g_l30_logic_now) gen++;
         static uint32_t seq = 0;
@@ -1583,13 +1545,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 
-// Slow motion (hit stops, assist and summon cut-ins, EX bursts). While it is on, the global step is not the frame's
-// dt but the slow-motion object's own value (+0: 0.4, 0.15 ...), in the PSP's units where a normal 30 Hz frame is
-// 2.0; the same value is also what the time left (+4) drops by every frame. Left alone at 60 Hz and above the world
-// is twice as fast as meant (0.4 against a normal 1.0, not against 2.0) and the slow motion is over in half the time.
-// Worst for an assist: it runs on a clock of 5.0 (5 x 0.4 = 2.0, the normal PSP speed), so it ran at twice normal
-// speed while everything else crawled. The value is scaled by ticks / 2 for the update, then put back, so the
-// code that reads it elsewhere (the setters) sees what it stored.
+// Slow motion (hit stops, assist and summon cut-ins, EX bursts).
 void slowmo_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t obj = r32(SLOWMO_PTR);
     if (g_ticks == 2.0f || !ok(obj) || dissidia_rb_resim_active()) { g_orig_slowmo(rdram, ctx); return; }   // (a re-simulated frame is a 30 Hz gameplay frame: no per-machine tick scaling)
@@ -1599,17 +1555,12 @@ void slowmo_frame_hook(uint8_t* rdram, recomp_context* ctx) {
     wrf(obj, was);
 }
 
-// UI animation step. FUN_088CF550 (the UI update) stores the step the UI animations advance by (0x089D7834) before it runs
-// them: 0 while the UI is paused, the frame dt when the UI manager's flag +33 is set, else a FIXED 1.0 per update. The fixed
-// ones were written for 30 updates a second, so at 60 and above they ran twice (or more) as fast: the 'VS <name>' banner that
-// opens a fight flashed by in 0.3 s instead of 0.6 s. The stepper FUN_088DA520 is the only reader (value += rate x step), so
-// the fixed step is scaled by ticks / 2 for the call and put back. The dt-driven ones already follow the frame time.
-// PSPRECOMP_UI_STEP=0 turns it off (A/B).
+// UI animation step. FUN_088CF550 (the UI update) stores the step the UI animations advance by (0x089D7834) before it
+// runs them: 0 while the UI is paused, the frame dt when the UI manager's flag +33 is set, else a FIXED 1.0 per update.
+// The stepper FUN_088DA520 is the only reader (value += rate x step), so the fixed step is scaled by ticks / 2 for the
+// call and put back.
 bool g_ui_step = true;
-// 30 Hz logic: the UI update runs on gameplay frames only, as on the PSP (once per 30 Hz frame, its own fixed steps). Run on every frame
-// (even with its steps scaled) the HUD sequences that count updates or wait on gameplay ran 2-4x as often: the 'VS <name>' banner could
-// stay on screen, the AP Chance prompt / HP bars misbehaved now and then. The HUD is still drawn every frame (by its draw tasks).
-// PSPRECOMP_L30_UI=every runs it on every frame (with scaled steps) for A/B.
+// 30 Hz logic: the UI update runs on gameplay frames only, as on the PSP (once per 30 Hz frame, its own fixed steps).
 FuncPtr g_orig_ui_update = nullptr;
 bool l30_ui_every() { static const bool e = [] { const char* v = std::getenv("PSPRECOMP_L30_UI"); return v && !std::strcmp(v, "every"); }(); return e; }
 void ui_update_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -1619,10 +1570,9 @@ void ui_update_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 void ui_param_hook(uint8_t* rdram, recomp_context* ctx) {
     if (l30_active()) g_l30_calls[0][g_l30_logic_now ? 0 : 1]++;
-    // 30 Hz logic: the UI update still runs on every frame (counted: as often on drawn-only frames as on gameplay ones), so its fixed
-    // steps are scaled by 30 / rate as at a native high rate (EX gauge, EX core, lock-on reticle, banter ran 2-4x fast).
-    // (exact 1/256-tick steps, step_for: 30 / rate is not exact at 90, 150, 180, 210 fps, and a HUD animation that waits to land on its end
-    // value could then miss it)
+    // 30 Hz logic: the UI update still runs on every frame (counted: as often on drawn-only frames as on gameplay
+    // ones), so its fixed steps are scaled by 30 / rate as at a native high rate (EX gauge, EX core, lock-on reticle,
+    // banter ran 2-4x fast).
     static uint64_t ui_idx = 0;
     const float k = l30_active() ? (l30_ui_every() ? step_for(g_rate, ui_idx++) * 0.5f : 1.0f) : g_ticks * 0.5f;
     const uint32_t mgr = r32(UI_MGR_PTR);
@@ -1635,13 +1585,8 @@ void ui_param_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // Root motion across a loop. A looping motion (Kain's Sky Spear dive, Sky Rave: a 12-tick loop of travel) moves the
-// fighter by the change of the root bone's pose each tick. On the last tick before the loop wraps (time 31 of a loop
-// that ends at 32, with the player's end at +112) the change is minus the whole loop's travel (5.3 against 0.48 on
-// every other tick): every 12 ticks the fighter was thrown back by what he had just covered, so the move hardly
-// moved. The player's own timing at 30 Hz steps by 2 and never lands on that tick; at 60 Hz and above it does. On that
-// tick a change far larger than the previous tick's is dropped (that tick's travel is lost, about 1 in 12; the pose is
-// still taken as the new reference, so the next tick continues normally). Player layout (FUN_08830444): +112 end of
-// the played range, +116 previous time, +120 time, +16..31 accumulated root motion (actor+0x140, cleared every tick).
+// fighter by the change of the root bone's pose each tick. The player's own timing at 30 Hz steps by 2 and never lands
+// on that tick; at 60 Hz and above it does.
 void root_motion_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t player = static_cast<uint32_t>(ctx->r[4]);
     if (!ok(player)) { g_orig_rootmotion(rdram, ctx); return; }
@@ -1672,10 +1617,10 @@ void root_motion_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 
-// FUN_08A2C960(out, ctrl, actor): the movement of a steered ground move (Squall's Revolver Drive rush: timeline op 0x0225, actor
-// controller +0x3A4). It writes how far the actor moves THIS UPDATE (0.595 m at full speed) and never reads the frame time: on the PSP
-// that was 30 updates a second, so at 120 the rush went 4 times as fast (found with a write trace, tools/battle_test.py). The vector it
-// returns is scaled by the frame time (dt 2 = 30 Hz).
+// FUN_08A2C960(out, ctrl, actor): the movement of a steered ground move (Squall's Revolver Drive rush: timeline op
+// 0x0225, actor controller +0x3A4). It writes how far the actor moves THIS UPDATE (0.595 m at full speed) and never
+// reads the frame time: on the PSP that was 30 updates a second, so at 120 the rush went 4 times as fast (found with a
+// write trace, tools/battle_test.py).
 void steer_move_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t out = static_cast<uint32_t>(ctx->r[4]);
     g_orig_steer_move(rdram, ctx);
@@ -1703,16 +1648,12 @@ void pad_set_hook(uint8_t* rdram, recomp_context* ctx) {
 // wrong speed): address, kind (actor+0x542, roster.cpp ACT_KIND: 0 fighter, 1 assist, 3 summoned), own-clock flag, both clocks, the step the game
 // gets and the global step. Capped, so a long battle does not flood the log.
 bool g_actor_log = false;
-// PSPRECOMP_FIGHTER_LOG=1: one line per frame for each fighter that is in an action (script id != 0xFFFF): height,
-// the floor height the game keeps for it (+0x2E4), flags (+0x380) and a few fields that moved while an attack
-// misbehaved. For debugging attacks that behave differently above 30 Hz (Kain's Sky Spear).
+// PSPRECOMP_FIGHTER_LOG=1: one line per frame for each fighter that is in an action (script id != 0xFFFF): height, the
+// floor height the game keeps for it (+0x2E4), flags (+0x380) and a few fields that moved while an attack misbehaved.
 int g_fighter_log_left = 40000;
 
-// Press latch (PSPRECOMP_PRESS_LATCH=0 turns it off). The fighter code asks the virtual pad "was bit B pressed this update"
-// (FUN_08AB399C: state & ~previous state). The PSP ran 30 updates a second, so a press was seen for 33 ms; at 120 it is seen for
-// 8 ms, and the timed chain inputs (Jecht: 3 to 5 frame windows) are four times harder to hit. A press is therefore reported as
-// pressed for 2 / step updates in total (4 at 120 Hz), as long as the fighter has not started another action (script id) since:
-// the press that starts a move must not count again for that move's own early-press lockout (event 0x004C).
+// Press latch (PSPRECOMP_PRESS_LATCH=0 turns it off). The fighter code asks the virtual pad "was bit B pressed this
+// update" (FUN_08AB399C: state & ~previous state).
 bool g_press_latch = true;
 float g_press_ms = 33.4f;   // PSPRECOMP_PRESS_LATCH=<ms>: how long a press counts (default one PSP update; 0 = off)
 struct PressEntry { uint32_t obj = 0, bit = 0, actor = 0, scr = 0; uint64_t tick = 0; };
@@ -1725,8 +1666,8 @@ uint32_t actor_of_pad(uint32_t pad) {   // the fighter whose controller (actor+0
     }
     return 0;
 }
-// AI off (PSPRECOMP_TEST_AI_OFF=1): the virtual pad (obj: +4 state, +8 pending, +12 previous) is fed by the human's pad and by the CPU's
-// AI through the same bit setters, FUN_08AB387C (state) and FUN_08AB38C4 (pending). For the CPU fighter's pad they do nothing.
+// AI off (PSPRECOMP_TEST_AI_OFF=1): the virtual pad (obj: +4 state, +8 pending, +12 previous) is fed by the human's pad
+// and by the CPU's AI through the same bit setters, FUN_08AB387C (state) and FUN_08AB38C4 (pending).
 constexpr uint32_t PAD_SET_STATE = 0x08AB387Cu, PAD_SET_PENDING = 0x08AB38C4u;
 FuncPtr g_orig_pad_set_state = nullptr, g_orig_pad_set_pending = nullptr;
 bool ai_off_blocks(uint32_t pad) {
@@ -1792,9 +1733,8 @@ void pressed_hook(uint8_t* rdram, recomp_context* ctx) {
 uint32_t g_objects[12] = {};      // assists (kind 1), summoned / thrown objects (3, 6 ...): PSPRECOMP_FIGHTER_LOG logs their motion time
 float g_object_time[12] = {};
 int g_object_log_left = 30000;
-// PSPRECOMP_FIGHTER_DUMP=1: every update, each fighter's state words that changed since the last update (offset, old -> new, as
-// hex and float) over the position, input-flag and action-state ranges. Finds counters that tick once per update instead of by dt
-// (input windows that shrink above 30 Hz) and the fields behind a move's speed. Needs PSPRECOMP_FIGHTER_LOG=1 as well.
+// PSPRECOMP_FIGHTER_DUMP=1: every update, each fighter's state words that changed since the last update (offset, old ->
+// new, as hex and float) over the position, input-flag and action-state ranges.
 bool g_fighter_dump = false;
 int g_fighter_dump_left = 400000;
 uint32_t g_dump_prev[4][0x1400 / 4] = {};
@@ -1829,9 +1769,9 @@ void fighter_dump_frame() {
             }
     }
 }
-// PSPRECOMP_ASSIST_GAUGE=1 (with FIGHTER_LOG): logs each fighter's assist gauge when it changes. The gauge is a float 0..10000 at
-// [ctrl+0x52C]+0x18 (ctrl = [[0x089D6A10]+56+4*side]; the HUD reads it in ovl FUN_089E97FC: value x 100 / 10000 = percent). With =2 the write watch is armed on the
-// first gauge word that becomes non-zero ([MEM_WATCH] lines: who changes it).
+// PSPRECOMP_ASSIST_GAUGE=1 (with FIGHTER_LOG): logs each fighter's assist gauge when it changes. The gauge is a float
+// 0..10000 at [ctrl+0x52C]+0x18 (ctrl = [[0x089D6A10]+56+4*side]; the HUD reads it in ovl FUN_089E97FC: value x 100 /
+// 10000 = percent).
 
 uint32_t assist_gauge_addr(int side) {   // guest address of a side's assist gauge float, 0 if not there
     const uint32_t base = r32(0x089D6A10u);
@@ -1906,17 +1846,10 @@ void fighter_log_frame() {
         }
     }
 }
-// Action start step (PSPRECOMP_ACTION_START_STEP=0 turns it off for A/B). On the PSP a move's first update advances its clock by one whole 30 Hz
-// frame (2 ticks), so what the player sees as the move's first frame is already 33 ms into it, and the chain windows (Jecht's 3 frame
-// presses, measured from the first visible frame of the move) open after (a - 2) ticks. At 120 Hz the first update advanced it by 0.5 ticks: every
-// window sat 25 ms (1.5 ticks) later than at 30 Hz, at both edges, for every Jecht chain step (tools/combo_timing.py combos, 11 Nov). The first update
-// after a fighter's script id changed therefore runs with a 30 Hz sized step (the same as at 30 Hz), the rest as before.
-// Face texture animation (FUN_0886E5D0, eyes blinking, mouth shapes, face_texture events 0x0214). Its only caller, the actor update
-// FUN_0883C2E8, passes trunc(actor step) as a whole number of ticks to step: 2 per update at 30 Hz, 1 at 60, but 0 at 90 / 120
-// (step 0.67 / 0.5). So above 60 Hz faces only moved on the rare update with a whole-tick step (a move's first update, see below):
-// a blink that had closed the eyes stayed closed, a pattern switch waited, and a model could keep its first cell (all cells start
-// at -1 and nothing is copied until the first step). Above 30 Hz the fraction is kept per model (a0) and carried over, so the face
-// steps 2 ticks per 33 ms at every rate. At 30 Hz the call is left as it is (PSP behaviour, slow motion included).
+// Action start step (PSPRECOMP_ACTION_START_STEP=0 turns it off for A/B). Face texture animation (FUN_0886E5D0, eyes
+// blinking, mouth shapes, face_texture events 0x0214). Its only caller, the actor update FUN_0883C2E8, passes
+// trunc(actor step) as a whole number of ticks to step: 2 per update at 30 Hz, 1 at 60, but 0 at 90 / 120 (step 0.67 /
+// 0.5).
 float g_face_dt = 0.f;        // the last actor step actor_dt_hook returned (the caller truncates it for the face step)
 bool g_face_dt_set = false;
 struct FaceAcc { uint32_t obj; float frac; uint64_t seen; double win_ms; int ticks, changes; uint32_t cells[8]; };
@@ -1972,27 +1905,20 @@ void face_step_hook(uint8_t* rdram, recomp_context* ctx) {
 int g_actor_log_left = 4000;
 struct CoreSeen { uint32_t actor; uint64_t seen; };
 CoreSeen g_cores[8];   // kind-6 objects (EX cores) and the gameplay frame (core_clock) they last updated; one that stops updating was picked up
-// 19 Dec (user: "at 150 fps or higher some lights flicker, e.g. the EX core"): a core updates on gameplay frames only, and 30 Hz logic at 150 fps
-// has 5 frame ends between two, so "updated within 4 frame ends" dropped its pickup light (psp_screenfx.cpp) on one frame in 5 (120 fps: 4, just fit).
-// Counted in gameplay frames now. PSPRECOMP_EXCORE_LIGHT_OLD=1: frame ends (old).
+// a core updates on gameplay frames only, and 30 Hz logic at 150 fps has 5 frame ends between two, so "updated within 4
+// frame ends" dropped its pickup light (psp_screenfx.cpp) on one frame in 5 (120 fps: 4, just fit).
 uint64_t core_clock() { static const bool old = std::getenv("PSPRECOMP_EXCORE_LIGHT_OLD") != nullptr; return old ? g_tick : g_logic_tick; }
 struct ActorSeen { uint32_t actor; float res; int own; };
 ActorSeen g_actor_seen[24];
 
-// Tag team call-in: for `ticks` frame ends every fighter but `keep` gets time step 0 (the match is paused while the new member makes an entrance).
-// The pause runs on the tag team's battle clock (tagteam.cpp, one step per battle frame), not on frame ends: frame ends also run while a lock-step
-// (Communications Mode) battle waits for the other players, and the requested rate can differ per machine, so a frame-end pause ended on a
-// different battle frame on each machine (the other fighters would start moving a few frames apart: a split).
+// Tag team call-in: for `ticks` frame ends every fighter but `keep` gets time step 0 (the match is paused while the new
+// member makes an entrance).
 uint32_t g_pause_keep = 0; float g_pause_from = 0.f, g_pause_until = -1.f;
 std::unordered_map<uint32_t, std::pair<float, float>> g_pauseall_seen;   // [PAUSEALL] (actor_dt_hook): per non-fighter actor its first / last update (tag clock)
 void pause_match_impl(uint32_t keep, float seconds) { g_pause_keep = keep; g_pause_from = dissidia_tagteam_age(); g_pause_until = seconds > 0.f ? g_pause_from + seconds * 60.f : -1.f; }
 bool match_paused_impl() { const float a = dissidia_tagteam_age(); if (a < g_pause_from) g_pause_until = -1.f; return a < g_pause_until; }   // (a new battle: the clock went back)
-// PSPRECOMP_MT_SNAP=1 (experiment): a move's motion time (actor +0x1A8) sums the step every update. At 90 / 150 / 180 / 210 fps the step
-// (2/3, 0.4, 1/3, 2/7 ticks) is not exact in floating point and the sum lands just under a whole tick (69.99999 instead of 70), so an event
-// keyed at tick 70 fires one update late (Exdeath's multi-hit 1960: a hit every 177.8 ms at 90 fps instead of 166.7; fps_parity.py). The
-// step handed to the actor is trimmed so the new motion time lands on the step lattice (+1e-5, so a key on that tick fires this update).
-// Result (15 Nov): about half of the late hits come back on time (90 fps: intervals 166.7 and 177.8 ms alternate), so another summed
-// clock is involved too. The rehit timer (FUN_0880ACBC: record +68 <= 0) is not it: treating 0 < t < 0.001 as run out changed nothing.
+// PSPRECOMP_MT_SNAP=1 (experiment): a move's motion time (actor +0x1A8) sums the step every update. The rehit timer
+// (FUN_0880ACBC: record +68 <= 0) is not it: treating 0 < t < 0.001 as run out changed nothing.
 void mt_snap(uint32_t actor, recomp_context* ctx) {
     if (!g_mt_snap || g_ticks >= 2.0f || !ok(actor)) return;
     const float mt = rdf(actor + 0x1A8u), dt = ctx->f[0];
@@ -2050,12 +1976,8 @@ bool battle_scene_list(uint32_t list) {   // the battle scene's task list: the o
     no = list;
     return false;
 }
-// The network manager task (FUN_0890E794, called from the frame pump FUN_088EC010 once a displayed frame) runs a Communications
-// battle's per-frame pad exchange (role 0 handler FUN_0890D664). With 30 Hz logic above 30 fps it ran on the drawn-only frames too:
-// the battle frame had not advanced, the other copy's pad for the next frame was not there yet, so the handler counted a waiting
-// frame each time, and after the game's 900 waiting frames (VCKing101's notes, docs/port/communication-mode.md 4.2) it ended the
-// session without a message: about 10 s into every online fight at 120 fps (19 Nov 2026). It now runs on logic frames only, as on
-// the PSP. PSPRECOMP_L30_NET_EVERY_FRAME=1 restores the old behaviour (tests).
+// The network manager task (FUN_0890E794, called from the frame pump FUN_088EC010 once a displayed frame) runs a
+// Communications battle's per-frame pad exchange (role 0 handler FUN_0890D664).
 FuncPtr g_orig_net_task = nullptr;
 }  // namespace
 void dissidia_comm_note_pad();   // comm_battle.cpp: presses between two logic frames reach the next pad sent
@@ -2066,10 +1988,9 @@ void net_task_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_net_task(rdram, ctx);
 }
 
-// Tag team (docs "Batch twenty"): the retail intro (camera shots, the "vs <enemy>" text, the fade) is run by update tasks of the battle scene list, not by the fighters, the global step or the
-// flow step, so pausing the fighters did not hold it. While the partners' banters play inside it (tagteam.cpp g_pre_hold) the scene list runs like a drawn-only frame (the (4, 4) filter: only the
-// tasks that are safe to run while paused) plus the object manager family (0x0884 1xxx: the fighters' updates, which the match pause already stops except for the banter's fighter) and the
-// camera manager's tasks (the banter close-up is written inside its update). PSPRECOMP_TAGTEAM_BANTERHOLD=0: no hold.
+// Tag team (docs "Batch twenty"): the retail intro (camera shots, the "vs <enemy>" text, the fade) is run by update
+// tasks of the battle scene list, not by the fighters, the global step or the flow step, so pausing the fighters did
+// not hold it.
 bool g_hold_flow = false; float g_hold_dt = 0.f;
 // The battle-scene tasks left out of drawn-only frames although they run while paused (flags & 4): they change gameplay (see task_run_hook).
 // rb_journal.cpp uses the same list: a pause-filter task not in it only draws, and the lines it writes are presentation (never patched by a resync).
@@ -2080,8 +2001,9 @@ const std::vector<uint32_t>& l30_skip_list() {
         for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16))); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } } return v; }();
     return v;
 }
-// PSPRECOMP_L30_HOLDRUNLOG=1 (diagnostic, 12 Dec): while the fight is held (no fighter stepped: a summon cut-in) with 30 Hz logic on, every distinct task-runner call
-// (list, filter, logic / drawn pass, scene list or not, each task's function / flags) once, to see what advances a cut-in on drawn-only passes.
+// PSPRECOMP_L30_HOLDRUNLOG=1: while the fight is held (no fighter stepped: a summon cut-in) with 30 Hz logic on, every
+// distinct task-runner call (list, filter, logic / drawn pass, scene list or not, each task's function / flags) once,
+// to see what advances a cut-in on drawn-only passes.
 void hold_runlog(const recomp_context* ctx) {
     static std::vector<size_t> seen; static int lines = 0;
     if (lines >= 80) return;
@@ -2110,16 +2032,12 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
         for (auto& sv : saved) w32(sv.first + 40u, sv.second);
         return;
     }
-    // (12 Dec, rollback QA: a summon cut-in ended one frame early on the 240 fps copy of a 30 v 240 fight, every time.) While the game holds the fight (a summon cut-in) it runs the
-    // scene list with its own pause filter (2, 2), not (1, 1), and drawn-only frames then ran every pause-time task in full: the cut-in root FUN_08A22978 (flags 3) and the skip list's
-    // gameplay tasks (flags FFFFFFFF) ran once per displayed frame instead of once per 30 Hz frame, so the cut-in's counters ran ahead and its end came a frame sooner than at 30 fps.
-    // A drawn-only frame of a paused battle now runs the tasks that run while paused AND are drawn-safe ((6, 6)), minus the same skip list, as (4, 4) does for a running battle.
-    // PSPRECOMP_L30_PAUSEDRAW_OLD=1: as before.
+    // While the game holds the fight (a summon cut-in) it runs the scene list with its own pause filter (2, 2), not (1,
+    // 1), and drawn-only frames then ran every pause-time task in full: the cut-in root FUN_08A22978 (flags 3) and the
+    // skip list's gameplay tasks (flags FFFFFFFF) ran once per displayed frame instead of once per 30 Hz frame, so the
+    // cut-in's counters ran ahead and its end came a frame sooner than at 30 fps.
     static const bool pausedraw_old = std::getenv("PSPRECOMP_L30_PAUSEDRAW_OLD") != nullptr;
     const bool paused_filter = !pausedraw_old && ctx->r[5] == 2 && ctx->r[6] == 2;
-    // (13 Dec, RP6 vs Pixel FFA F9: the Pixel (30 Hz logic at 240 fps) took a rollback in a loading pass on a drawn-only displayed frame; g_l30_logic_now holds for
-    // the whole frame, so all 8 re-simulated passes ran the battle as drawn-only (4, 4): nothing stepped ("RESIM STEPPED NOTHING"), the copy stayed 8 clock steps behind
-    // and 40+ resyncs followed (the lag). A re-simulated pass is a gameplay frame, as at the global step / slow-motion / UI gates. PSPRECOMP_L30_RESIM_DRAWN_OLD=1: as before.)
     static const bool resim_drawn_old = std::getenv("PSPRECOMP_L30_RESIM_DRAWN_OLD") != nullptr;
     if (l30_active() && !g_l30_logic_now && (resim_drawn_old || !dissidia_rb_resim_active()) && ((ctx->r[5] == 1 && ctx->r[6] == 1) || paused_filter) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
         if (paused_filter) { static int nl = 0; if (nl++ < 3) std::fprintf(stderr, "[L30] drawn-only frame of a paused battle (a cut-in): pause-time tasks run on 30 Hz frames only\n"); }
@@ -2141,10 +2059,7 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
             for (auto& sv : saved) w32(sv.first + 40u, sv.second);
             return;
         }
-        // PSPRECOMP_L30_SKIP=<fn>,<fn>... (experiment): tasks also left out of drawn-only frames (their filter flags cleared for this pass)
-        // By default the tasks below are left out: they run while paused but change gameplay (a binary search with the parity tests found that
-        // with them a few hits / reactions differed from 30 fps) and none of them draws the battle scene (the scene is still drawn whole on every
-        // frame without them: 3,635 prims as on a gameplay frame). Most are flagged 0x27 / 0x2F (UI). PSPRECOMP_L30_SKIP replaces the list.
+        // PSPRECOMP_L30_SKIP=<fn>,<fn>...
         const std::vector<uint32_t>& skip = l30_skip_list();
         if (!skip.empty()) {
             std::vector<std::pair<uint32_t, uint32_t>> saved;
@@ -2215,8 +2130,8 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
     if (psp_debug_cam_frozen() && ok(actor)) { ctx->f[0] = 0.f; return; }   // debug camera: every actor stands still (an EX Burst's too: they keep their own step)
     if (match_paused_impl() && ok(actor) && g_ram[psp_off((actor + 0x542u))] == 0 && actor != g_pause_keep) { ctx->f[0] = 0.f; return; }
     if (ok(actor) && actor != g_pause_keep && g_ram[psp_off((actor + 0x542u))] != 0 && !std::getenv("PSPRECOMP_TAGTEAM_PAUSEALL_OLD")) {
-        // 2 Dec (battle-flow): everything but the banter pauses: assists, projectiles, summons, cores ... (other kinds than fighters) that existed before the pause started stand still too and
-        // resume exactly (dt 0 changes no state). Objects born during the pause (the entrance's own) keep running. A clock per actor address: first update seen / last update seen (kept every frame).
+        // everything but the banter pauses: assists, projectiles, summons, cores ... (other kinds than fighters) that
+        // existed before the pause started stand still too and resume exactly (dt 0 changes no state).
         auto& seen = g_pauseall_seen; const float now = dissidia_tagteam_age();   // (rollback: saved with the pause, dissidia_pause_host_save)
         auto it = seen.find(actor);
         if (it == seen.end() || now - it->second.second > 30.f || now < it->second.second) it = seen.insert_or_assign(actor, std::make_pair(now, now)).first;
@@ -2262,16 +2177,14 @@ void cam_dt_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 
-// EX Burst controller (FUN_08A3FE10, called once per update from FUN_088413D0): every phase of the burst runs from it, the
-// button prompt (quicktime) and the release gauge (FUN_08A3E4A8: position += velocity per call) among them, with fixed per-call
-// steps and integer counters that do not scale with dt, so at 60 / 120 Hz the prompt and the pointer ran 2x / 4x too fast.
-// Run it once per 30 Hz frame's worth of time (an accumulator of ticks / 2 per update, held updates skipped) with the global
-// step scaled to what a 30 Hz frame has (2.0 normally, the slow-motion value otherwise) for the call.
-// PSPRECOMP_EXB30=0 turns it off.
+// EX Burst controller (FUN_08A3FE10, called once per update from FUN_088413D0): every phase of the burst runs from it,
+// the button prompt (quicktime) and the release gauge (FUN_08A3E4A8: position += velocity per call) among them, with
+// fixed per-call steps and integer counters that do not scale with dt, so at 60 / 120 Hz the prompt and the pointer ran
+// 2x / 4x too fast.
 bool g_exb30 = true;
-// The controller reads 'pressed this update' edges (FUN_08B326C4(actor)), which last one update. With the controller run on one
-// update in 2 / 4, an edge on a held update would be lost (the burst waited for a press it never saw, and timing felt off).
-// While held, every actor the controller asked about is polled and the edge kept until the next controller run.
+// The controller reads 'pressed this update' edges (FUN_08B326C4(actor)), which last one update. With the controller
+// run on one update in 2 / 4, an edge on a held update would be lost (the burst waited for a press it never saw, and
+// timing felt off).
 uint32_t g_exb_args[8] = {};
 bool g_exb_sticky[8] = {};
 int g_exb_nargs = 0;
@@ -2324,8 +2237,8 @@ void exb_poll_held(uint8_t* rdram, recomp_context* ctx) {
 // PSPRECOMP_EXB_LOG=1: one line per controller update (before the gate) while a burst is active: phase (+632), phase timer (+636),
 // +644 flag, the global step, slow-motion object value / time left, whether the update ran the controller.
 
-// PSPRECOMP_EXB_LOG=1: every virtual-button test function (FUN_08B30B54 ... 08B3315C, 37 of them) is counted per burst phase: calls, and
-// calls that returned true ("ph3=12/80": 12 true of 80 calls in phase 3). Printed at the end of a burst.
+// PSPRECOMP_EXB_LOG=1: every virtual-button test function (FUN_08B30B54 ... 08B3315C, 37 of them) is counted per burst
+// phase: calls, and calls that returned true ("ph3=12/80": 12 true of 80 calls in phase 3).
 constexpr uint32_t k_vtests[] = {0x08B30B54u, 0x08B30CC0u, 0x08B30D68u, 0x08B30F9Cu, 0x08B31244u, 0x08B313BCu, 0x08B31640u, 0x08B316E8u, 0x08B318BCu, 0x08B31964u, 0x08B31A0Cu, 0x08B31CFCu, 0x08B31DA4u, 0x08B31F54u, 0x08B31FFCu, 0x08B3237Cu, 0x08B32424u, 0x08B324CCu, 0x08B32574u, 0x08B3261Cu, 0x08B326C4u, 0x08B32774u, 0x08B32824u, 0x08B328CCu, 0x08B32974u, 0x08B32A1Cu, 0x08B32AC4u, 0x08B32B6Cu, 0x08B32C14u, 0x08B32CBCu, 0x08B32D64u, 0x08B32E14u, 0x08B32EBCu, 0x08B32F64u, 0x08B3300Cu, 0x08B330B4u, 0x08B3315Cu};
 constexpr int kNV = static_cast<int>(sizeof(k_vtests) / sizeof(k_vtests[0]));
 FuncPtr g_vt_orig[kNV] = {};
@@ -2469,14 +2382,8 @@ struct ExbStep {
     }
     ~ExbStep() { wrf(FRAME_STEP, step); if (ok(timer)) wrf(timer + 0x18u, dt); }
 };
-// The burst mini-games time their events by the burster's motion time crossing a mark: previous time (actor +0x1A4) < mark <=
-// current time (+0x1A8), the pair the motion step of the last update left. Kain (type 18) changes the button icon at 18.0 ticks
-// into each stage (FUN_08A47CA8) while the button it accepts changes on current >= 18.0; Yuna / Tifa / Gilgamesh-area types time
-// prompts, banners and hits the same way (FUN_08A4CB1C, 08A4CCE8, 08A4F454). With the controller run on one update in 2 / 4,
-// the crossing mostly fell on an update it skipped: Kain's icon kept the old button while the burst wanted the new one.
-// For a gated run the burster's and the victim's previous time is the current time the last run saw (same script, time not gone
-// back), so the run sees every mark passed since; the game's own value is put back after the call unless the call restarted the
-// motion. PSPRECOMP_EXB_SPAN_OLD=1: the old (last update only).
+// The burst mini-games time their events by the burster's motion time crossing a mark: previous time (actor +0x1A4) <
+// mark <= current time (+0x1A8), the pair the motion step of the last update left.
 struct MotionSpan {
     struct Seen { uint32_t actor = 0; uint32_t script = 0; float t = 0.f; };
     static Seen s_seen[2];
@@ -2652,11 +2559,10 @@ void gauge_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 
-// ovl FUN_08AED330(machine, owner): the assist gauge's state machine, one call per update per side. Its drain of the second gauge word
-// (+0x1C, the bar that starts at the battle's initial gauge and runs down while nothing is done) is partly per update, not per step
-// (FUN_08AEE124: delta = table x 0.01 x ... with no step factor; only some terms use the global step 0x089D5EAC), so the bar emptied
-// ~2.5-3x sooner at 120 fps. Above 30 fps it runs every rate/30-th update with the step of the skipped updates added, i.e. exactly
-// what the PSP's 30 Hz frame does. PSPRECOMP_GAUGE30=0 turns it off for A/B checks.
+// ovl FUN_08AED330(machine, owner): the assist gauge's state machine, one call per update per side. Its drain of the
+// second gauge word (+0x1C, the bar that starts at the battle's initial gauge and runs down while nothing is done) is
+// partly per update, not per step (FUN_08AEE124: delta = table x 0.01 x ... with no step factor; only some terms use
+// the global step 0x089D5EAC), so the bar emptied ~2.5-3x sooner at 120 fps.
 constexpr uint32_t GAUGE_SM = 0x08AED330u;
 FuncPtr g_orig_gauge_sm = nullptr;
 bool g_gauge30 = true;
@@ -2677,11 +2583,8 @@ void gauge_sm_hook(uint8_t* rdram, recomp_context* ctx) {
     wrf(FRAME_STEP, step);
 }
 
-// final10b: ovl_battle FUN_08AC8318 (an effect component embedded in every fighter, +0xBA4 of the actor: its five random floats land at actor +0xC40 / +0xC68) draws from the
-// effect LCG (0x09AFB89C). That LCG is reseeded once per delivered lock-step frame (tagteam_net.cpp) but is also drawn from by cosmetic code whose amount depends on the local view,
-// so the same emitter got different numbers on the machines of the other team ("fighter1.blockC00" desyncs, same values shifted by an index). In a lock-step battle each call now
-// starts the LCG from (gameplay LCG, lock-step frame, component address) and puts it back afterwards: the component's values are the same everywhere and it no longer shifts what
-// other effect code draws. PSPRECOMP_FXEMIT_RNG_OFF=1: as before.
+// final10b: ovl_battle FUN_08AC8318 (an effect component embedded in every fighter, +0xBA4 of the actor: its five
+// random floats land at actor +0xC40 / +0xC68) draws from the effect LCG (0x09AFB89C).
 constexpr uint32_t FXEMIT_FN = 0x08AC8318u;
 FuncPtr g_orig_fxemit = nullptr;
 void fxemit_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -2696,13 +2599,9 @@ void fxemit_hook(uint8_t* rdram, recomp_context* ctx) {
     w32(EFF, saved);
 }
 
-// 11 Dec (rollback QA, 2v2 internet, mpr/t2i_3: fighter0.block300 split for frames 751-755 while slot 0 was rebuilt for the next member): a fighter's ground step
-// FUN_0883B470(actor) asks the floor query FUN_088976E4(world, out, pos, 0x22, ..) with `out` a fresh 0x30-byte struct on ITS stack, then copies the floor attributes
-// out+0x2C (byte, and its bits 16..20) and out+8 (byte) to actor +0x3C4 / +0x3C6 / +0x3C7. The query fills `out` only when it finds a floor (FUN_08899D14 hit; with
-// collision off it clears it); a miss (the rebuilt fighter stands at (0,0,0) until its rebuild finishes, no floor there) leaves it as it was: whatever earlier code
-// left on the guest stack. That differs per machine (viewer-side code runs before it), so +0x3C4..+0x3C7 differed (A CF1F00CC, B AA000009), also the "uninitialised
-// FPU" upper half of +0x3C4 seen since 26 Nov. For calls from FUN_0883B470 the struct is cleared first, as the collision-off path does: a miss then stores 0 on every
-// machine; a hit overwrites it as before. PSPRECOMP_FLOORQ_CLEAR_OLD=1: old (not cleared).
+// a fighter's ground step FUN_0883B470(actor) asks the floor query FUN_088976E4(world, out, pos, 0x22, ..) with `out` a
+// fresh 0x30-byte struct on ITS stack, then copies the floor attributes out+0x2C (byte, and its bits 16..20) and out+8
+// (byte) to actor +0x3C4 / +0x3C6 / +0x3C7.
 constexpr uint32_t FLOORQ_FN = 0x088976E4u, GROUNDSTEP_LO = 0x0883B470u, GROUNDSTEP_HI = 0x0883C2E8u;
 FuncPtr g_orig_floorq = nullptr;
 void floorq_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -2760,8 +2659,7 @@ EXB_TPROBE(t8, 0x08B3261Cu)
 
 // ---- Effect components ------------------------------------------------------------------------------------------
 // The effect runtime advances its components by dt = instance+352 (the global step x the handle's scale, written by
-// FUN_0894B48C): 2.0 per update on the PSP, 1.0 per update at 60 Hz. Most components scale by it. These step once
-// per *update* instead (F.md, fx.md item 7), so at 60 Hz they ran twice as fast / lived half as long:
+// FUN_0894B48C): 2.0 per update on the PSP, 1.0 per update at 60 Hz. Most components scale by it.
 //   ch61  envelope     m2 0x08953A50  mult += rate per update while timer += 0.5 dt: each ramp lasts twice as many
 //                                     updates with the same rate, overshoots 2x, and ch62's clamp makes it strobe
 //   ch95  points       m2 0x0897F3E4  life -1, motion and history per update; only emission (acc += rate dt) by dt
@@ -2773,17 +2671,8 @@ EXB_TPROBE(t8, 0x08B3261Cu)
 //   ch105 locus UVs    m2 0x08964B40  u -= P+48, v -= P+52 per update
 // At 60 Hz each runs on every other update of its own state block (a3), with instance+352 doubled for the call: on
 // those updates it does exactly what the PSP does on a 30 Hz frame (dt 2, one step), and in between it holds, as the
-// PSP's picture does. Emitters read dt through the current runner (*0x09B6F478 +136), which is the same instance;
-// both are scaled (once each) to be safe.
-//   ch106 locus history (FUN_0896808C, from m2 0x089672C4; the weapon / body trails): `t += dt`, one shift
-// (pos[i] = pos[i-1] + vel[i-1]) when t >= last + 1 -- at dt 1 that is every update, so the trail was half as long --
-// and pos[0] = the current point on every update. Here the shift updates run with dt x 2; the updates between run
-// with dt 0 (no shift, t unchanged, but pos[0] still follows the bone, so the trail head stays on the weapon); and
-// before each shift update pos[0] of both point buffers (object +0 / +4, n x {vec4 pos, vec4 vel}) is put back to
-// the point of the previous shift update, so the shift copies the sample the PSP would have. Wrapped at the inner
-// function so roster.cpp's lingering-trail hook on the m2 still decides first whether it runs at all.
-// A state block whose memory is reused by a new element within one update of the old one's last step only delays
-// the new one's first step by one 60 Hz update.
+// PSP's picture does. A state block whose memory is reused by a new element within one update of the old one's last
+// step only delays the new one's first step by one 60 Hz update.
 constexpr uint32_t CUR_RUNNER = 0x09B6F478u;   // EBOOT: runner being updated (+136 instance); read by the emitters
 constexpr uint32_t LOCUS_HIST = 0x0896808Cu;   // EBOOT: ch106 history update (a0 object, a1 runner, a2 params)
 struct FxHookDef { uint32_t addr; const char* what; };
@@ -2803,7 +2692,7 @@ uint64_t g_fx_pruned = 0;
 int g_fx_runs = 0, g_fx_holds = 0;
 
 // Run this update? One update in every g_fx_period (2 at 60 Hz, 3 at 90 Hz, 4 at 120 Hz...) per state block; a new
-// block, or one not seen on the previous update, runs at once. A second call in the same frame repeats the decision.
+// block, or one not seen on the previous update, runs at once.
 bool fx_step_due(FxStep& s) {
     if (s.tick == g_tick) return s.ran;
     if (s.tick + 1 == g_tick) s.phase = (s.phase + 1) % (g_fx_period > 1 ? g_fx_period : 1);
@@ -2957,20 +2846,21 @@ bool dissidia_nearest_fighter(const float eye[3], float pos[3]) {
 void dissidia_battle_age_set(float a) { g_battle_age = a; }   // tagteam_net.cpp: a rollback re-simulation runs the frame with the clock it had
 float dissidia_battle_age() { return g_battle_age; }   // ticks (1/60 s) since the battle started running (camera.cpp)
 float dissidia_logic_tick_len() { return g_ticks; }
-// tagteam_hud.cpp (HUD smoothing): the gameplay-frame number (the interpolation tag's gen) of the frame that just ran; false = no 30 Hz logic interpolation.
-// Called from dissidia_tagteam_frame_end, before this frame end publishes the tag of the coming frame.
+// tagteam_hud.cpp (HUD smoothing): the gameplay-frame number (the interpolation tag's gen) of the frame that just ran;
+// false = no 30 Hz logic interpolation.
 bool dissidia_hud_gen(uint32_t* gen) { if (!l30_active() || !(g_l30_list_tag.phase > -1.0f)) return false; *gen = g_l30_list_tag.gen; return true; }   // 1/60 s per game logic frame (tagteam.cpp: its own battle clock)
-// comm_battle.cpp (rollback time sync): push the clock-paced 30 Hz schedule back by `ms` (the next gameplay frames come that much later; the blend
-// phase follows). A wait inside the frame would not do it: the schedule is wall-clock and catches up. False = not clock-paced now (the caller waits instead).
+// comm_battle.cpp (rollback time sync): push the clock-paced 30 Hz schedule back by `ms` (the next gameplay frames come
+// that much later; the blend phase follows).
 bool dissidia_l30_slip_ms(double ms) { if (!l30_active() || !l30_clock_paced() || g_l30_due_ms == 0) return false; g_l30_due_ms += ms; return true; }
 
 // The fighter a person controls (its brain, actor +0x5C4, is in human mode: brain +0x54 != 0), 0 if none is known (camera.cpp).
 uint32_t dissidia_tagteam_local_fighter();   // tagteam.cpp: the fighter this machine's player drives in an online tag battle
 uint32_t dissidia_player_actor() {
     static uint32_t last = 0;   // sticky: a lookup that fails for a frame keeps the last answer
-    // 5 Dec (issue #187, "camera going crazy, not attached to player", online Group Battle): in a lock-step battle BOTH slot fighters have a human brain (+0x54 != 0) on every
-    // machine, so the first one found below was the remote player's body on one machine, and the free camera's pivot / hold / lock state followed him. Online the local fighter is
-    // the one this machine drives (a tag handover or extra), else the retail one: the slot bs+84 names (bs = *0x089D6A10, slot fighters bs+56 / bs+60). PSPRECOMP_CAM_PLAYER_OLD=1: old.
+    // in a lock-step battle BOTH slot fighters have a human brain (+0x54 != 0) on every machine, so the first one found
+    // below was the remote player's body on one machine, and the free camera's pivot / hold / lock state followed him.
+    // Online the local fighter is the one this machine drives (a tag handover or extra), else the retail one: the slot
+    // bs+84 names (bs = *0x089D6A10, slot fighters bs+56 / bs+60).
     static const bool old = std::getenv("PSPRECOMP_CAM_PLAYER_OLD") != nullptr;
     if (!old && psp_adhoc_in_session()) {
         uint32_t a = dissidia_tagteam_local_fighter();
@@ -3032,10 +2922,9 @@ bool dissidia_fighter_human(uint32_t a) {
 float dissidia_frame_ticks() { return g_ticks; }
 // 30 Hz logic applies once the fight is past its intro (7 s of battle: the intro sequence did not finish with drawn-only frames in it)
 namespace {
-// A fight, not the Story Mode world map: the world map runs on the battle overlay too, with its walker as an actor, but its battle
-// object (*0x089D6A10) has no fighters at +0x38 / +0x3C (VCKing101's notes, github.com/VCKing101/Dissidia012-pc,
-// docs/port/analog-movement.md). With 30 Hz logic there, going from the world map into its menu overlay hung on a dark blue screen
-// at every rate above 30 (19 Nov 2026: "Depart on a journey" in Story Mode).
+// A fight, not the Story Mode world map: the world map runs on the battle overlay too, with its walker as an actor, but
+// its battle object (*0x089D6A10) has no fighters at +0x38 / +0x3C (VCKing101's notes,
+// github.com/VCKing101/Dissidia012-pc, docs/port/analog-movement.md).
 bool in_fight() {
     const uint32_t bo = r32(0x089D6A10u);
     return ok(bo) && (r32(bo + 0x38u) || r32(bo + 0x3Cu));
@@ -3046,9 +2935,9 @@ bool l30_active() {
     const bool want = g_logic30 && g_rate > 30 && overlay_id() == 1 && (from_clock ? g_gt_started : battle_running()) && in_fight();
     if (want && !on) { g_l30_frame = 0; g_l30_logic_now = true; g_l30_dec_frame = ~0ull; g_l30_due_ms = 0; g_l30_end_ms = 0; }
     const bool was = on;
-    // A summon cut-in (and the pause, KO cams) stops the fighters' updates for seconds: battle_running() goes false, which used to
-    // turn 30 Hz logic off, g_rate went to 240 and the game ran at 0.5 ticks per frame (summon in slow motion on the Deck, ~25-40 %).
-    // Hold the mode for up to 12 s (PSPRECOMP_L30_HOLD_MS) after the last frame with updating fighters, while the fight overlay stays up.
+    // A summon cut-in (and the pause, KO cams) stops the fighters' updates for seconds: battle_running() goes false,
+    // which used to turn 30 Hz logic off, g_rate went to 240 and the game ran at 0.5 ticks per frame (summon in slow
+    // motion on the Deck, ~25-40 %).
     static const int64_t hold_ms = std::getenv("PSPRECOMP_L30_HOLD_MS") ? std::atoll(std::getenv("PSPRECOMP_L30_HOLD_MS")) : 12000;
     static int64_t last_run_ms = 0;
     const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -3064,10 +2953,9 @@ bool l30_active() {
 // Factor for a value the game keeps as "ticks per 30 Hz frame" (the actor own clock): 1 at 30 Hz, 0.5 at 60 Hz.
 float dissidia_own_clock_scale() { return g_ticks * 0.5f; }
 
-// PSPRECOMP_TEST_NO_AI=1 (the test harnesses): the CPU brain tick (FUN_08A64400, a0 = brain = actor +0x5C4) returns at once for brains in CPU
-// mode (brain +0x54 == 0) once the test clock runs (g_gt_started: skipping it earlier leaves the fight stuck in its intro), so the CPU fighter never chooses an action. The player's brain (human) still ticks.
-// The debug menu's Enemy AI option (Settings > Debug) does the same live: Off skips the CPU brains once the fight has been running 7 s (the intro waits for them).
-// PSPRECOMP_DBG_NOAI=1 starts with it off.
+// PSPRECOMP_TEST_NO_AI=1 (the test harnesses): the CPU brain tick (FUN_08A64400, a0 = brain = actor +0x5C4) returns at
+// once for brains in CPU mode (brain +0x54 == 0) once the test clock runs (g_gt_started: skipping it earlier leaves the
+// fight stuck in its intro), so the CPU fighter never chooses an action.
 FuncPtr g_orig_cpu_tick = nullptr;
 void cpu_tick_noai_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t brain = static_cast<uint32_t>(ctx->r[4]);
@@ -3083,10 +2971,10 @@ void dissidia_hud_pause_opened() { g_hud_pause_hold = true; g_hud_pause_tick = g
 
 void dissidia_framerate_install(uint8_t* rdram) {
     g_ram = rdram;
-    {   // tall windows in battle: the HUD's top strip (buffs, EX / assist icons, multipliers, move names: PSP rows 0-39) is pinned to the top
-        // of the window, the bottom strip (portraits, HP / Bravery bars, gauges: draws within rows 145-271; the portraits are sprites from row
-        // 162, the visible part from about row 175) to its bottom edge (ge_draw_set_hud_zones).
-        // PSPRECOMP_TALL_HUD=0 keeps the HUD with the centred picture.
+    {   // tall windows in battle: the HUD's top strip (buffs, EX / assist icons, multipliers, move names: PSP rows
+        // 0-39) is pinned to the top of the window, the bottom strip (portraits, HP / Bravery bars, gauges: draws
+        // within rows 145-271; the portraits are sprites from row 162, the visible part from about row 175) to its
+        // bottom edge (ge_draw_set_hud_zones).
         const char* h = std::getenv("PSPRECOMP_TALL_HUD");
         if (!(h && h[0] == '0')) {
             ge_draw_set_hud_zones(40, 127, 97);
@@ -3094,17 +2982,9 @@ void dissidia_framerate_install(uint8_t* rdram) {
             // battle HUD archive; tall windows only, the ultrawide sides use the content ids below)
             static const uint32_t follow[] = {0xC33070u, 0xC7EA30u};
             ge_draw_set_hud_fixed_tex(follow, 2);
-            // The lock-on ring is no longer at 0xC33070 (0x81D0F0 in current runs, 1v1 and tag team): found by its content, so it follows the fighter
-            // on the frame-interpolated scene (psp_ge_draw.cpp IP2D) and stays on the picture on tall windows. PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD=1 = not.
-            // ultrawide: the player's half of the HUD (portrait, Bravery, HP bar with its end cap, EX gauge, multiplier, buffs, messages)
-            // goes to the left edge, the opponent's to the right edge. HUD textures are matched by content id (ge_texture_want_ids):
-            // their addresses change when the next fight is loaded. The move-name box at the top (a box across the middle, 10+ rows
-            // tall) and its text stay in the middle, and so does the stage Bravery under the bars: its digits (HUD atlas, rows 64-127,
-            // top row 238 or lower; the fighters' Bravery uses the same glyphs higher up, at least 80 px from the middle). When a
-            // Bravery Break hands the stage Bravery to a fighter, its digits fly up from the middle to that fighter's number: they glide
-            // to the side between 30 and 60 px from the middle. The HUD shakes sideways on hits (about 20 px), hence the generous
-            // distances. The text popups over a fighter (Dodge, damage) are drawn from VRAM textures the game renders at run time; the
-            // HUD's own textures are all in RAM, so VRAM-textured draws are left alone (keep_vram).
+            // The lock-on ring is no longer at 0xC33070 (0x81D0F0 in current runs, 1v1 and tag team): found by its
+            // content, so it follows the fighter on the frame-interpolated scene (psp_ge_draw.cpp IP2D) and stays on
+            // the picture on tall windows.
             ge_texture_want_ids(ge_draw_wide_hud());   // (Spread HUD switched on later in the settings: ids from then on)
             constexpr uint64_t ATLAS = 0xC3761F427B671E53ull;    // HUD atlas (bars, digits, caps), was at 0xC73A70
             constexpr uint64_t FONT = 0x99C88C37C0B0A8C4ull;     // message / move-name font (0xC8DF30)
@@ -3127,16 +3007,14 @@ void dissidia_framerate_install(uint8_t* rdram) {
             ge_draw_add_hud_top_tex(FONT, 140);
             ge_draw_add_hud_top_tex(MSGLINE, 140);
             ge_draw_add_hud_top_tex(0x62FA17196827D7F6ull, 140);   // buff icons, and the icon of a message line (0xC2E5B0)
-            // prompts and popups that follow a fighter (the EX Mode Burst icon, Kain's burst commands, text over a fighter) are drawn
-            // between the strips too: such textures stay centred for 1.5 s (90 frames at 60 fps). The HUD has nothing in the bottom
-            // strip above row 200 near the middle, where those prompts sit when the fighter is low on the screen.
+            // prompts and popups that follow a fighter (the EX Mode Burst icon, Kain's burst commands, text over a
+            // fighter) are drawn between the strips too: such textures stay centred for 1.5 s (90 frames at 60 fps).
             ge_draw_set_hud_free(90, 200, 60);
             // the flash at a Bravery Break: rays and glints radiating from the broken fighter's number
             ge_draw_add_hud_anchored_tex(0x8E86126767991506ull);
-            // the normal HUD's textures that still move during an EX Burst (ge_draw_hud_sides_restrict): the atlas (bars, Bravery digits,
-            // caps), HP numbers, multiplier, Bravery orb, buff icons, portraits and their frames (ids from a Kain burst with
-            // PSPRECOMP_WIDE_HUD_BURST=all: the textures that moved before the burst). The burst's own message bar, prompts, gauges,
-            // banners and font are other textures and stay centred.
+            // the normal HUD's textures that still move during an EX Burst (ge_draw_hud_sides_restrict): the atlas
+            // (bars, Bravery digits, caps), HP numbers, multiplier, Bravery orb, buff icons, portraits and their frames
+            // (ids from a Kain burst with PSPRECOMP_WIDE_HUD_BURST=all: the textures that moved before the burst).
             static const uint64_t burst_ids[] = {ATLAS, anchors[0], anchors[1], anchors[2], 0x62FA17196827D7F6ull,
                                                  0x1E1517AEF61068D8ull, 0x9ED2A19B68CE565Dull, 0xE0B29F7C3D1316E1ull, 0xB08C9C934B786D42ull,
                                                  0x843AF5766873A6AEull};   // the BREAK label in place of a broken fighter's Bravery
@@ -3202,8 +3080,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if (g_orig_pressed) psp_dispatch_register(PRESSED, pressed_hook);
     if (const char* g = std::getenv("PSPRECOMP_JECHT_GRID"); g && g[0] == '0') g_jecht_grid = false;
     psp_ctrl_set_filter(jecht_grid_filter);
-    // Button chord window: ordinary combat only. Not in menus, the battle pause menu, outside the fight (loading, results), or while an EX Burst runs in any
-    // phase (the defender mashes Circle: a press held back, merged or lost in the window barely moves the EX defence bar; the attacker's prompts need every press).
+    // Button chord window: ordinary combat only.
     psp_ctrl_set_chord_gate([]() -> bool {
         static const bool always = std::getenv("PSPRECOMP_CHORD_ALWAYS") != nullptr;   // test aid: the old gate (any time the battle overlay runs)
         if (always) return overlay_id() == 1;
@@ -3222,7 +3099,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if (const char* d = std::getenv("PSPRECOMP_DBG_NOAI"); d && d[0] && d[0] != '0') g_dbg_no_ai = true;
     if (const char* na = std::getenv("PSPRECOMP_TEST_NO_AI"); na && na[0] && na[0] != '0') g_env_no_ai = true;
     if ((g_orig_cpu_tick = dissidia_ovl_battle_lookup(CPU_TICK))) psp_dispatch_register(CPU_TICK, cpu_tick_noai_hook);
-    if (const char* l3 = std::getenv("PSPRECOMP_LOGIC30"); l3 && l3[0] == '0') g_logic30 = false;   // default on (16 Nov: checked on the RP6 and the desktop)
+    if (const char* l3 = std::getenv("PSPRECOMP_LOGIC30"); l3 && l3[0] == '0') g_logic30 = false;   // default on
     if (const char* rl = std::getenv("PSPRECOMP_TASK_RUNLOG"))
         for (const char* q = rl; *q;) { g_runlog_ticks.push_back(std::strtoull(q, nullptr, 10)); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; }
     if ((g_logic30 || !g_runlog_ticks.empty() || std::getenv("PSPRECOMP_L30_HOLDRUNLOG")) && (g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
@@ -3292,13 +3169,11 @@ int dissidia_l30_pass_bits() { const bool l = l30_active(); return (battle_runni
 bool dissidia_fight_on() { return battle_running(); }
 bool dissidia_in_battle_overlay() { return overlay_id() == 1; }   // texpack_download.cpp: updates wait while a fight is loaded
 
-// Rollback (tagteam.cpp dissidia_tagteam_rb_host_save): the match pause (a call-in's entrance) and the held intro flow are simulation state of the frame; a rollback
-// puts them back with the frame (they end by comparing against the tag clock, which is restored too).
-// (13 Dec, rollback QA F3 / F4, ffa12 r4 / ffa13 r3) ... and [PAUSEALL]'s per-actor clock (g_pauseall_seen): during a call-in's pause it holds every non-fighter actor
-// whose first update came before the pause, and it restarts an actor's clock when the tag clock is older than its last update. A rollback puts the tag clock back, so
-// the copy that rolled back restarted the clocks of the actors it had just seen: they counted as born in the pause and ran through it. An EX Force sphere then spun
-// 11 frames longer on that copy, and its anchor (FUN_08831994, through the spin matrix) came out 1 ulp apart: the copies parted on fighter0 frames later. Saved and
-// restored with the frame now. PSPRECOMP_ROLLBACK_PAUSEALL_SAVE_OLD=1: not saved, as before.
+// Rollback (tagteam.cpp dissidia_tagteam_rb_host_save): the match pause (a call-in's entrance) and the held intro flow
+// are simulation state of the frame; a rollback puts them back with the frame (they end by comparing against the tag
+// clock, which is restored too). ... and [PAUSEALL]'s per-actor clock (g_pauseall_seen): during a call-in's pause it
+// holds every non-fighter actor whose first update came before the pause, and it restarts an actor's clock when the tag
+// clock is older than its last update.
 static bool pauseall_save_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_PAUSEALL_SAVE_OLD") == nullptr; return on; }
 void dissidia_pause_host_save(std::vector<uint8_t>* out) {
     constexpr size_t kHead = sizeof g_pause_keep + sizeof g_pause_from + sizeof g_pause_until + sizeof g_hold_flow + sizeof g_hold_dt;

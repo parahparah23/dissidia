@@ -1,16 +1,10 @@
-// games/dissidia/runtime/menu_settings.cpp — a "Settings" entry in the game's own menus (battle pause menu, start menu, title
-// screen) that opens the runtime's settings screen (psp_settings_request_open). PSPRECOMP_MENU_SETTINGS=0 turns them off.
-// The pause menu's row is made by the game's own list widget; the start menu and title rows are drawn on the game layer
-// (menu_layer.h) in the measured retail style, with the game's own layout moved to make room.
+// games/dissidia/runtime/menu_settings.cpp — a "Settings" entry in the game's own menus (battle pause menu, start menu,
+// title screen) that opens the runtime's settings screen (psp_settings_request_open).
 //
-// Battle pause menu
-//   ovl_battle FUN_08B1EBE8 builds the pause list for the battle's mode with the generic EBOOT list widget:
-//   FUN_088D72E8(list, label id, help id, 0, 0, 0) adds an item (the widget holds up to 7, count at list+92+480), then
-//   FUN_088D743C opens it. The wrapper adds one more item just before the open. When the list opens, every label and the
-//   help line are made with FUN_0887AD78(bank, 0, id, ...) -> FUN_0887D868(text system, ..., UTF-16 string, ...); a
-//   marker id makes the accessor hook create the text from a host string instead (the same call with our buffer).
-//   The selection core (list + 36) registers a confirm in its update FUN_088D80AC; FUN_088D75F0(list) is the label id of
-//   the selected row. A confirm of our row is taken back there and the settings screen opens over the paused game.
+// Battle pause menu ovl_battle FUN_08B1EBE8 builds the pause list for the battle's mode with the generic EBOOT list
+// widget: FUN_088D72E8(list, label id, help id, 0, 0, 0) adds an item (the widget holds up to 7, count at list+92+480),
+// then FUN_088D743C opens it. The selection core (list + 36) registers a confirm in its update FUN_088D80AC;
+// FUN_088D75F0(list) is the label id of the selected row.
 #include "psp_runtime.h"
 #include "psp_memory.h"
 #include "recomp.h"
@@ -53,7 +47,7 @@ uint32_t dissidia_tagteam_raw_pad();
 void dissidia_training_set(bool on); bool dissidia_training_chosen(); void dissidia_training_inject_cross();   // training.cpp
 void dissidia_tagteam_modesel_open();   // tagteam_menu.cpp: the mode select screen after choosing Tag Team Battle
 bool dissidia_tagteam_modesel_active();
-bool dissidia_tagteam_onlineflow();   // tagteam_menu.cpp (5 Dec): no Mode Select before the online room
+bool dissidia_tagteam_onlineflow();   // tagteam_menu.cpp: no Mode Select before the online room
 int dissidia_tagteam_modesel_frame(uint8_t* rdram, recomp_context* ctx, bool online);   // 0 open, 1 chosen, 2 cancelled
 void dissidia_tagteam_modesel_confirm(bool sp);
 void dissidia_tagteam_modesel_draw_frozen(bool online);   // a Cross press for the start menu once the screen is closed
@@ -135,9 +129,8 @@ void list_open_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_open(rdram, ctx);
 }
 
-// The selection core's per-frame update (list + 36; +12 state, 1 = taking input; +16 event, 1 = confirmed; +20 cursor) is
-// where a confirm is registered (and the game's confirm sound played). Right after it, before the list widget reacts
-// (its update starts the closing animation on a confirm), a confirm of our row is taken back and the settings screen opens.
+// The selection core's per-frame update (list + 36; +12 state, 1 = taking input; +16 event, 1 = confirmed; +20 cursor)
+// is where a confirm is registered (and the game's confirm sound played).
 void core_update_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t core = static_cast<uint32_t>(ctx->r[4]);
     g_orig_core_update(rdram, ctx);
@@ -205,11 +198,9 @@ void text_get_hook(uint8_t* rdram, recomp_context* ctx) {
 
 // ---- Start menu (main menu) ------------------------------------------------------------------------------------------
 // The start menu (menu overlay) lists 7 modes; their positions are nodes 0..6 of entry 0 of
-// menu/menu_pk_upper_start_menu_seq_0.bin (int16 x, y at entry offset 1630 + 104 * row, and again 40 bytes later: the node's second keyframe). The rows are pulled 21 px apart
-// instead of 24 (x follows the original curve) so an eighth row fits above the help bar. The cursor is the generic cursor
-// helper FUN_088D688C on state + 0xA28 (+4 index, +32 min, +36 max), state = [menu + 320]; its max is raised from 6 to 7.
-// Index 7 is "Settings": the game draws no row there (it has 7 row objects), the runtime layer draws it, and a confirm on it
-// (ovl_menu FUN_089E45E8 would index its 7-entry mode table) opens the settings screen instead.
+// menu/menu_pk_upper_start_menu_seq_0.bin (int16 x, y at entry offset 1630 + 104 * row, and again 40 bytes later: the
+// node's second keyframe). The cursor is the generic cursor helper FUN_088D688C on state + 0xA28 (+4 index, +32 min,
+// +36 max), state = [menu + 320]; its max is raised from 6 to 7.
 constexpr uint32_t MAIN_TICK = 0x089E45E8u;     // ovl_menu: top-level start menu update (input, confirm)
 constexpr uint32_t PAD_OBJ = 0x088729A0u;       // EBOOT: pad object (a0 = 0)
 constexpr uint32_t CONFIRM_ARGS = 0x089E7298u;  // ovl_menu: the two words FUN_089E45E8 passes to the pad's "pressed" test for confirm
@@ -268,9 +259,7 @@ bool confirm_pressed_at(uint8_t* rdram, recomp_context* ctx, uint32_t args) {
 dissidia::MenuLayer g_layer("settings", true);
 dissidia::GimImage g_ui_sheet;        // menu/en/menu_lpk_label_gim_0.bin entry 0 (128x128): the pointing hand at (2, 50, 38, 24)
 int g_ui_sheet_state = 0;
-// The same sheet's texture-pack id (psp_texpack_make_id of its texels; tools/texpack_extract.py prints it for the GIM). With an
-// HD pack (our id-named files or a PPSSPP-style pack the player installed) the game draws its hand from the replacement, so the
-// rows added here take the image the game got (psp_texpack_watch) and fall back to the original sheet.
+// The same sheet's texture-pack id (psp_texpack_make_id of its texels; tools/texpack_extract.py prints it for the GIM).
 constexpr uint64_t kUiSheetTexId = 0xC6F05E9985EEBE31ull;
 std::vector<uint8_t> g_ui_hd;
 int g_ui_hd_w = 0, g_ui_hd_h = 0;
@@ -366,18 +355,18 @@ void main_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     g_main_seen_frames = 0;
     rows_fade_tick();
     dissidia_tagteam_main_tick_seen();
-    // 25 Nov (user, RP6: "opening Communications opened the battle menu"): the tag menu flow's flags (g_ms_flow / g_ms_reopen / g_ms_hold / g_ms_go and the Tag Team Battle mode)
-    // outlived the flow when it was left some other way than the Mode Select's Circle (after a battle, ...), and the next time a group's list opened the Mode Select came back.
-    // The top level of the start menu running means no flow is on. PSPRECOMP_TAGTEAM_FLOWRESET_OFF=1: old.
+    // the tag menu flow's flags (g_ms_flow / g_ms_reopen / g_ms_hold / g_ms_go and the Tag Team Battle mode) outlived
+    // the flow when it was left some other way than the Mode Select's Circle (after a battle, ...), and the next time a
+    // group's list opened the Mode Select came back.
     if (state && (g_ms_flow || g_ms_reopen || g_ms_hold || g_ms_go) && !dissidia_tagteam_modesel_active() && !std::getenv("PSPRECOMP_TAGTEAM_FLOWRESET_OFF") &&
         std::chrono::steady_clock::now() - g_last_sub_tick > std::chrono::milliseconds(500)) {
         std::fprintf(stderr, "[MENUSET] start menu top level: tag menu flow flags cleared (flow %d reopen %d hold %d go %d)\n", g_ms_flow, g_ms_reopen, g_ms_hold, g_ms_go);
         g_ms_flow = g_ms_reopen = g_ms_hold = g_ms_go = false; dissidia_tagteam_menu_mode(false);
     }
-    // 9 Dec (user: "going to training mode then story mode made the opponents use training mode settings"): the Training flag was cleared only by another
-    // confirm in the Battle Mode list, so leaving the list with Circle kept it for Story Mode and the rest. The start menu's top level running on its own
-    // (no sub-list tick for 0.5 s, ~20 of its frames in a row: not the frames of a list opening) means Training was left. training.cpp also acts only in
-    // Quick Battle fights (bs+0x4C == 4). PSPRECOMP_TRAINING_STICKY_OLD=1: old.
+    // the Training flag was cleared only by another confirm in the Battle Mode list, so leaving the list with Circle
+    // kept it for Story Mode and the rest. The start menu's top level running on its own (no sub-list tick for 0.5 s,
+    // ~20 of its frames in a row: not the frames of a list opening) means Training was left. training.cpp also acts
+    // only in Quick Battle fights (bs+0x4C == 4).
     {
         static int top_frames = 0;
         static const bool sticky_old = std::getenv("PSPRECOMP_TRAINING_STICKY_OLD") != nullptr;
@@ -415,11 +404,10 @@ void main_tick_hook(uint8_t* rdram, recomp_context* ctx) {
 
 
 // ---- Battle Mode > Tag Team Battle -------------------------------------------------------------------------------------
-// The start menu's Battle Mode sub-list (group 1, state + 0xA88) has four rows (scene instances 0x17..0x1A of the start menu scene, origins
-// (271, 101 + 16 * row)); its cursor is the cursor helper at state + 0xA58 (+4 index, +36 max). ovl_menu FUN_089E4A60 is the sub-list's
-// update: on confirm it starts the mode of row (group, index) from its table at 0x089E7518. A fifth row "Tag Team Battle" is drawn on the
-// game layer under Labyrinth; the cursor range is raised to 4, and a confirm on it switches the tag team mode on and lets the game start
-// Quick Battle (Party) (index 1); any other row switches it off (a plain group battle is retail).
+// The start menu's Battle Mode sub-list (group 1, state + 0xA88) has four rows (scene instances 0x17..0x1A of the start
+// menu scene, origins (271, 101 + 16 * row)); its cursor is the cursor helper at state + 0xA58 (+4 index, +36 max).
+// ovl_menu FUN_089E4A60 is the sub-list's update: on confirm it starts the mode of row (group, index) from its table at
+// 0x089E7518.
 constexpr uint32_t SUB_TICK = 0x089E4A60u;      // ovl_menu: start menu sub-list update
 constexpr uint32_t SUB_CONFIRM_ARGS = 0x089E72A0u;   // the words FUN_089E4A60 passes to the pad test for confirm
 FuncPtr g_orig_sub_tick = nullptr;
@@ -428,7 +416,7 @@ const char* const kTagHelp = "Two on two with your party: your team mates join t
 std::chrono::steady_clock::time_point g_sub_last_draw{};
 float g_sub_sel = 0.f;
 float g_last_row_ox = 0.f, g_last_row_oy = 0.f; int g_last_row_sel = -1; bool g_last_row_two = false;
-std::chrono::steady_clock::time_point g_rows_fade_t0{}; bool g_rows_fade = false;   // 26 Nov: after the list's confirm is called for Training, the added rows fade with the list
+std::chrono::steady_clock::time_point g_rows_fade_t0{}; bool g_rows_fade = false;   // after the list's confirm is called for Training, the added rows fade with the list
 float g_rows_opacity = 1.f;
 void draw_sub_row(float ox, float oy0, int sel, bool two) {   // sel: 0 = Tag Team Battle, 1 = Training, -1 = neither; two: the Training row is there too
     using dissidia::LayerColor;
@@ -480,9 +468,7 @@ struct TagGroup { uint32_t group, rows, target, first_inst; };   // first_inst: 
 // no Labyrinth row), and the rows were only added to a list whose last row index was 3. The row count of group 1 is now what the list had when it opened (`rows`, set by sub_tick_hook while
 // the cursor range is still the game's own), so Tag Team Battle and Training come right under the last row the save shows. PSPRECOMP_TAGTEAM_ROWS_OLD=1: the fixed 4.
 TagGroup kTagGroups[2] = {{1, 4, 1, 0x17}, {2, 5, 1, 0x20}};
-// 25 Nov: Battle Mode > Training (training.cpp): one more row under Tag Team Battle (group 1 only, index rows + 1). Confirming it sets the Training flag and starts
-// Quick Battle (1-on-1) (index 0) by the game's own code (a fresh Cross is replayed for the list). Any other confirm in the group clears the flag.
-// PSPRECOMP_TRAINING_OFF=1: no row. `ext` = the cursor's highest index of the list with the extra rows.
+// Battle Mode > Training (training.cpp): one more row under Tag Team Battle (group 1 only, index rows + 1).
 
 bool train_row_on() { static const bool on = std::getenv("PSPRECOMP_TRAINING_OFF") == nullptr; return on; }
 uint32_t tag_ext(const TagGroup* tg);
@@ -491,8 +477,8 @@ const TagGroup* tag_group(uint32_t st) { if (!st) return nullptr; const uint32_t
 uint32_t tag_ext(const TagGroup* tg) { return tg->rows + (tg->group == 1 && train_row_on() ? 1u : 0u); }
 // a confirm on the Tag Team Battle row (called from the start menu's top-level and sub-list updates, before the game's code sees it)
 bool g_ms_go = false; int g_ms_go_age = 0; int g_ms_group = 0;
-// 26 Nov (user: "we should NEVER force a cursor to move" / no injected presses): a Mode Select choice no longer hands the list an injected Cross; the sub-list's own confirm step
-// (FUN_089E4A60's Cross branch at 0x089E4BE8) is run directly. PSPRECOMP_TAGTEAM_INJECT_OLD=1: old.
+// a Mode Select choice no longer hands the list an injected Cross; the sub-list's own confirm step (FUN_089E4A60's
+// Cross branch at 0x089E4BE8) is run directly.
 bool g_direct_pending = false;
 void rows_fade_tick() {   // the added rows keep their last look and fade out over ~0.33 s with the list (the game draws nothing for them once its confirm ran)
     if (!g_rows_fade) return;
@@ -510,15 +496,15 @@ void list_confirm_direct(uint8_t* rdram, recomp_context* ctx, uint32_t menu) {
     std::fprintf(stderr, "[MENUSET] list confirm called directly (group %u row %u)\n", grp, idx);
 }
 bool g_ms_reopen = false;
-bool g_ms_hold = false;   // 25 Nov (user): after a Mode Select choice the list cursor jumped to Quick Battle (Party) before the next menu opened: the Mode Select stays drawn until then. PSPRECOMP_TAGTEAM_MSHOLD_OFF=1: old
-bool g_ms_flow = false;   // 25 Nov: a tag mode was chosen from the Mode Select: when this group's list comes back (Circle out of Party Select / the room screens) the Mode Select opens again. PSPRECOMP_TAGTEAM_MENUBACK_OLD=1: old   // the mode select chose a mode: the confirm is handed to the start menu (injected), the Tag Team Battle mode stays on
+bool g_ms_hold = false;   // after a Mode Select choice the list cursor jumped to Quick Battle (Party) before the next menu opened: the Mode Select stays drawn until then.
+bool g_ms_flow = false;   // a tag mode was chosen from the Mode Select: when this group's list comes back (Circle out of Party Select / the room screens) the Mode Select opens again. PSPRECOMP_TAGTEAM_MENUBACK_OLD=1: old   // the mode select chose a mode: the confirm is handed to the start menu (injected), the Tag Team Battle mode stays on
 bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from_main) {
     const TagGroup* tg = tag_group(st); if (!tg) return false;
     const uint32_t cur = st + 0xA58u;
-    // 25 Nov (user, RP6: "opening Communications mode opened the battle menu"): the start menu's top level calls this too, and the group sub-list's fields (group, rows, cursor) stay in the
-    // state after the list was left: with the cursor last on Tag Team Battle (index == rows) the Cross that opens ANY other top-level row (Communications Mode) looked like a confirm on
-    // that row and opened the Mode Select ("Battle Mode > Tag Team Battle"). The top level only counts while a sub-list is ticking (its tick ran within the last 0.15 s).
-    // PSPRECOMP_TAGTEAM_FLOWRESET_OFF=1: old.
+    // the start menu's top level calls this too, and the group sub-list's fields (group, rows, cursor) stay in the
+    // state after the list was left: with the cursor last on Tag Team Battle (index == rows) the Cross that opens ANY
+    // other top-level row (Communications Mode) looked like a confirm on that row and opened the Mode Select ("Battle
+    // Mode > Tag Team Battle").
     if (from_main && !dissidia_tagteam_modesel_active() && !std::getenv("PSPRECOMP_TAGTEAM_FLOWRESET_OFF") &&
         std::chrono::steady_clock::now() - g_last_sub_tick > std::chrono::milliseconds(150)) return false;
     if (dissidia_tagteam_modesel_active()) {   // the mode select has the pad
@@ -528,8 +514,9 @@ bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from
         return true;
     }
     if (r32(cur + 36) != tag_ext(tg)) { if (g_ms_go && ++g_ms_go_age > 200) g_ms_go = false; return false; }
-    // 25 Nov: the sub-list's test (c1) is true on a Circle press too (SUBLOG: Circle = sub args 1, Cross = main args 1), so Circle on the Tag Team Battle row opened the Mode Select
-    // again instead of backing out to the main menu (a loop with the Mode Select's own Circle). PSPRECOMP_TAGTEAM_MENUBACK_OLD=1: old.
+    // the sub-list's test (c1) is true on a Circle press too (SUBLOG: Circle = sub args 1, Cross = main args 1), so
+    // Circle on the Tag Team Battle row opened the Mode Select again instead of backing out to the main menu (a loop
+    // with the Mode Select's own Circle).
     const bool c1 = confirm_pressed_at(rdram, ctx, SUB_CONFIRM_ARGS) && (std::getenv("PSPRECOMP_TAGTEAM_MENUBACK_OLD") || !(dissidia_tagteam_raw_pad() & 0x2000u)), c2 = confirm_pressed(rdram, ctx);
     if (std::getenv("PSPRECOMP_MENU_SUBLOG") && (c1 || c2)) std::fprintf(stderr, "[SUBTICK] confirm seen (sub args %d, main args %d) idx %u\n", c1, c2, r32(cur + 4));
     if (g_ms_go) { if (++g_ms_go_age > 200) g_ms_go = false; if (c1 || c2) { g_ms_go = false; dissidia_tagteam_menu_mode(true); dissidia_tagteam_lobby_pending(true); std::fprintf(stderr, "[MENUSET] Tag Team Battle chosen (group %u)\n", tg->group); } return false; }
@@ -537,13 +524,14 @@ bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from
     const uint32_t idx = r32(cur + 4);
     if (tg->group == 1 && train_row_on()) {
         if (g_train_go) { g_train_go = false; return false; }   // (the replayed Cross: the game starts Quick Battle (1-on-1))
-        if (idx == tg->rows + 1) { dissidia_tagteam_menu_mode(false); dissidia_training_set(true); const uint32_t z = 0; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &z, 4); if (dissidia_tagteam_inject_old()) { g_train_go = true; g_train_go_age = 0; dissidia_training_inject_cross(); } else { list_confirm_direct(rdram, ctx, static_cast<uint32_t>(ctx->r[4])); g_rows_fade = true; g_rows_fade_t0 = std::chrono::steady_clock::now(); rows_fade_tick(); }   /* 26 Nov: the list's own confirm, no replayed Cross */ std::fprintf(stderr, "[MENUSET] Training chosen: Quick Battle (1-on-1)\n"); return true; }
+        if (idx == tg->rows + 1) { dissidia_tagteam_menu_mode(false); dissidia_training_set(true); const uint32_t z = 0; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &z, 4); if (dissidia_tagteam_inject_old()) { g_train_go = true; g_train_go_age = 0; dissidia_training_inject_cross(); } else { list_confirm_direct(rdram, ctx, static_cast<uint32_t>(ctx->r[4])); g_rows_fade = true; g_rows_fade_t0 = std::chrono::steady_clock::now(); rows_fade_tick(); }   /* the list's own confirm, no replayed
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                        Cross */ std::fprintf(stderr, "[MENUSET] Training chosen: Quick Battle (1-on-1)\n"); return true; }
         dissidia_training_set(false);
     }
     dissidia_tagteam_menu_mode(idx == tg->rows);
     if (idx == tg->rows) {
         if (std::getenv("PSPRECOMP_TAGTEAM_NOMODESEL")) { gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tg->target, 4); std::fprintf(stderr, "[MENUSET] Tag Team Battle chosen (group %u)\n", tg->group); dissidia_tagteam_lobby_pending(true); return false; }
-        if (tg->group == 2 && dissidia_tagteam_onlineflow()) {   // 5 Dec (online menus): Communications > Tag Team Battle goes straight to the Group Battle screen (Create Room / Search); the host's Mode Select follows his room
+        if (tg->group == 2 && dissidia_tagteam_onlineflow()) {   // Communications > Tag Team Battle goes straight to the Group Battle screen (Create Room / Search); the host's Mode Select follows his room
             g_ms_group = 2; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tg->target, 4); g_ms_go = true; g_direct_pending = !dissidia_tagteam_inject_old(); g_ms_go_age = 0; g_ms_flow = false; g_ms_hold = false;
             std::fprintf(stderr, "[MENUSET] Tag Team Battle (Communications): the Group Battle screen at once, no Mode Select\n");
             return true;
@@ -567,13 +555,12 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (tg && r32(cur + 32) == 0 && r32(cur + 36) == tg->rows - 1) { const uint32_t e = tag_ext(tg); gw_memcpy(rdram, rdram + psp_off((cur + 36)), &e, 4); }   // one more row (two with Training)
     if (g_train_go && ++g_train_go_age > 120) g_train_go = false;
-    {   // back from a tag battle (or its lobby): the game puts the cursor on the row it started (Group Battle / Quick Battle (Party)); put it on Tag Team Battle
-        // (user 22 Nov: "returning to the main menu selects Group Battle instead of Tag Team Battle"). Once per opening of the group's sub-list.
+    {   // back from a tag battle (or its lobby): the game puts the cursor on the row it started (Group Battle / Quick
+        // Battle (Party)); put it on Tag Team Battle. Once per opening of the group's sub-list.
         static uint32_t open_group = 0;
         const uint32_t g = tg ? tg->group : 0u;
-        // 24 Nov (user: "going to the second menu still puts the cursor on Quick Battle (Party)"): backing out of Party Select / the lobby comes back to the SAME
-        // group, so the group never changed and the row was not put back. A sub-list that was not updated for 0.25 s (another screen ran) is a new opening too.
-        // PSPRECOMP_TAGTEAM_ROWBACK_GROUPONLY=1: old.
+        // backing out of Party Select / the lobby comes back to the SAME group, so the group never changed and the row
+        // was not put back. A sub-list that was not updated for 0.25 s (another screen ran) is a new opening too.
         static auto last_tick = std::chrono::steady_clock::now();
         const auto now_t = std::chrono::steady_clock::now();
         const bool gap = std::chrono::duration<double>(now_t - last_tick).count() > (std::getenv("PSPRECOMP_TAGTEAM_SLOWMENU") ? 0.25 : 0.12) && !std::getenv("PSPRECOMP_TAGTEAM_ROWBACK_GROUPONLY");
@@ -583,9 +570,10 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         if (gap) g_ms_hold = false;   // (another screen ran in between: the next menu has been and gone)
         if (g != open_group || gap) {
             open_group = g;
-            // 26 Nov (RP6: Mode Select > Group Battle opened the Museum): on a slow phone the sub-list's tick gap passed 0.12 s between the Mode Select's choice
-            // (cursor on its row, g_ms_go / g_direct_pending set) and the direct confirm below, so this moved the cursor to the Tag Team Battle row first and the
-            // confirm took row 5 (Collection). Never while a Mode Select choice is waiting to be confirmed. PSPRECOMP_TAGTEAM_ROWBACK_DURING_GO=1: old.
+            // on a slow phone the sub-list's tick gap passed 0.12 s between the Mode Select's choice (cursor on its
+            // row, g_ms_go / g_direct_pending set) and the direct confirm below, so this moved the cursor to the Tag
+            // Team Battle row first and the confirm took row 5 (Collection). Never while a Mode Select choice is
+            // waiting to be confirmed.
             const bool choice_waiting = (g_ms_go || g_direct_pending) && !std::getenv("PSPRECOMP_TAGTEAM_ROWBACK_DURING_GO");
             if (tg && !choice_waiting && dissidia_tagteam_menu_mode_on() && !dissidia_tagteam_modesel_active() && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) == tg->target && !std::getenv("PSPRECOMP_TAGTEAM_NOROWBACK")) {
                 gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tg->rows, 4);
@@ -610,10 +598,8 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     if (tag_row_confirm(rdram, ctx, st)) return;
-    // Training row (index rows + 1): the game shows its hand and its help text for an index past the table; with the cursor one lower (the Tag Team Battle row, which it draws nothing for)
-    // the game stays quiet. So for the game's update the cursor is put on that row and its move is translated back: up = Tag Team Battle, down = the first row, none = still Training.
-    // 9 Dec: on a list with fewer than 4 rows (no Labyrinth) the cursor on Tag Team Battle (index 3) or Training (4) would be the game's Labyrinth row (its header and help line appear):
-    // for the game's update the cursor is put on index 4 (past its table, quiet) and the move is translated back (none = stay, up = the row above, down = the next, wrapping to the first).
+    // Training row (index rows + 1): the game shows its hand and its help text for an index past the table; with the
+    // cursor one lower (the Tag Team Battle row, which it draws nothing for) the game stays quiet.
     const bool lk = tg && tg->group == 1 && tg->rows < 4 && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) >= tg->rows && !std::getenv("PSPRECOMP_TAGTEAM_ROWS_OLD");
     const uint32_t real0 = r32(cur + 4);
     if (lk) { const uint32_t q = 4; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &q, 4); }
@@ -635,18 +621,8 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // ---- Title screen ----------------------------------------------------------------------------------------------------
-// NEW GAME / LOAD GAME / EXTRAS are artwork rows (ovl_menu FUN_089DF14C, state T = [title + 476]: cursor T + 76, row count
-// T + 0x3FAA8, row instances T + 56 + 4 * row, the selection bar and hand = instance T + 52). Their layout is entry 0 of
-// menu/en/menu_lpk_title_seq_0.bin: row nodes (455, 224), (439, 240), (423, 256) (with their keyframes and the intro
-// keyframes one row lower) and the bar's per-row nodes (240, 220 / 237 / 254). Everything moves up 16 so a fourth row fits
-// where EXTRAS was; the fourth row's label is drawn on the game layer in matching lettering (colour taken from the title
-// sheet the game uses), its underline copied from another row of the game's picture.
-// The game keeps three rows. "Settings selected" is a state of this module with the game's cursor on EXTRAS and the game's bar
-// and hand (instance T + 52, origin = the selected row's node) moved onto the fourth row, so they are the game's own, in any
-// texture pack: Down on EXTRAS or Up on NEW GAME enters it (the frame's update is
-// skipped so the game does not wrap), Up
-// leaves it by putting the cursor on NEW GAME and letting the game's own Up move to EXTRAS (its sound and bar animation),
-// Down by letting the game's Down wrap from EXTRAS to NEW GAME, and Confirm / START open the settings screen.
+// NEW GAME / LOAD GAME / EXTRAS are artwork rows (ovl_menu FUN_089DF14C, state T = [title + 476]: cursor T + 76, row
+// count T + 0x3FAA8, row instances T + 56 + 4 * row, the selection bar and hand = instance T + 52).
 constexpr uint32_t TITLE_TICK = 0x089DF14Cu;    // ovl_menu: title menu update
 constexpr uint32_t PAD_OBJ2 = 0x08872088u;      // EBOOT: second pad object (the title's START test)
 constexpr uint32_t TITLE_MASKS = 0x089E07B8u;   // ovl_menu: START, Confirm, Up, Down masks (two words each)
@@ -734,9 +710,8 @@ void title_ink_update() {
     std::fprintf(stderr, "[MENUSET] title lettering from the HD sheet: colour %.0f %.0f %.0f, size x%.2f, baseline %+.1f\n", g_title_ink[0], g_title_ink[1], g_title_ink[2], g_title_scale, g_title_dy);
 }
 
-// The fourth row: its label, and the underline copied from a row of the game's own picture (src node: a retail row that is
-// not selected), so the line looks like the others whatever texture pack draws them. The bar and hand are the game's own
-// (title_tick_hook moves them here).
+// The fourth row: its label, and the underline copied from a row of the game's own picture (src node: a retail row that
+// is not selected), so the line looks like the others whatever texture pack draws them.
 void draw_title_row(float nx, float ny, float srcx, float srcy) {
     using dissidia::LayerColor;
     const auto now = std::chrono::steady_clock::now();

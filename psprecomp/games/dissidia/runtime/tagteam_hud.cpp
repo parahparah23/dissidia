@@ -46,8 +46,8 @@ float (*g_top_fn)(uint32_t) = nullptr;
 float top_of(uint32_t a) { return g_top_fn ? g_top_fn(a) : 2.05f; }
 double g_vig_t0 = -10.0, g_vig_dur = 0.4; float g_vig_str = 0.f; int g_vig_side = 0;
 float g_pic_shift = 0.f, g_pic_w = 480.f;   // widescreen: shift of the 480 layout on the wide canvas, canvas width
-// 18 Dec (user: "when spread ui is on can we move the tag team hud to the sides of the screen on ultrawide"): with Spread HUD on, the side panels and reserve rows go
-// toward the screen edges by the same share as the retail HUD's sides (Spread Amount); side 0 (yours) left. PSPRECOMP_TAGTEAM_SPREAD_OLD=1: kept by the 480 middle (old).
+// with Spread HUD on, the side panels and reserve rows go toward the screen edges by the same share as the retail HUD's
+// sides (Spread Amount); side 0 (yours) left.
 float spread_dx(int side) {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_SPREAD_OLD") != nullptr;
     if (old || g_pic_shift <= 0.f || !ge_draw_wide_hud()) return 0.f;
@@ -61,7 +61,7 @@ std::string g_banner;
 std::string g_spec_label;   // ffa-spectate: "Spectating NAME - L: next" (view only, this machine)
 struct Notice { std::string text; int kind; double until, start; };   // wall-clock seconds
 std::vector<Notice> g_notices;
-TagHudMenu g_tagmenu;   // 16 Dec: the tag-in menu's strip
+TagHudMenu g_tagmenu;   // the tag-in menu's strip
 float g_bigcd[2] = {-1.f, -1.f}; int g_bigcd_s[2] = {0, 0}; std::map<uint32_t, float> g_cd_was; std::map<uint32_t, double> g_cd_ready;   // the big panels' team cooldowns; per panel key: last value, when it ran out
 
 // ---- HP damage indicator (PSPRECOMP_TAGTEAM_HPDMG: 0 off, 1 panel number + trail + feed (default), 2 + a floating number at the fighter;
@@ -92,12 +92,12 @@ const dissidia::GimImage* face(const std::string& code) {
     return f.img.w > 0 ? &f.img : nullptr;
 }
 // the face strip with its right end fading out (the strip's own art fades to the menu's plate; over the battle it ends softly)
-void draw_face(const std::string& code, float x, float y, float w, float h, float alpha, bool mirror, bool keep_aspect = false) {   // keep_aspect (16 Dec, the reserve rows): only the part of the strip at the frame's own aspect, from the portrait's end (no squashed faces, no strip art)
+void draw_face(const std::string& code, float x, float y, float w, float h, float alpha, bool mirror, bool keep_aspect = false) {   // keep_aspect: only the part of the strip at the frame's own aspect, from the portrait's end (no squashed faces, no strip art)
     const dissidia::GimImage* g = face(code);
     if (!g) { g_layer.band(x, y, x + w, y + h, [&](float, float) { return LayerColor{40, 44, 70, 0.7f * alpha}; }); return; }
     const int sh = std::min(g->h, 26);
     const int sw = keep_aspect ? std::clamp(static_cast<int>(sh * w / std::max(h, 1.f) + 0.5f), 1, g->w) : g->w;
-    if (mirror && !ENV_ONCE("PSPRECOMP_TAGTEAM_HUDFLIP_OFF")) {   // 2 Dec (user 27 Nov): the right-side panels' portraits face the other way (a pre-mirrored copy: negative sizes draw nothing)
+    if (mirror && !ENV_ONCE("PSPRECOMP_TAGTEAM_HUDFLIP_OFF")) {   // the right-side panels' portraits face the other way (a pre-mirrored copy: negative sizes draw nothing)
         Face& fc = g_faces[code];
         if (fc.flipped.w == 0) {
             fc.flipped = fc.img; const int W = fc.img.w;
@@ -175,8 +175,7 @@ void assist_chevrons(float x, float y, float w, float frac, bool right, bool has
 }
 
 
-// "-1234": pops in (scale 1.25 -> 1.0 in 0.15 s), holds 0.6 s, drifts up and fades (0.4 s). White with a red-orange edge (the retail HP numbers' look).
-// anchor x: the number's near edge (left edge, or right edge when `right`); y: baseline at rest.
+// "-1234": pops in (scale 1.25 -> 1.0 in 0.15 s), holds 0.6 s, drifts up and fades (0.4 s).
 void dmg_number(const TagHudHit& h, double age, float ax, float y, bool right, float em0, float rise_px) {
     const float t = static_cast<float>(age);
     const float pop = t < 0.15f ? 1.25f - 0.25f * (t / 0.15f) : 1.f;
@@ -224,7 +223,7 @@ void hit_feed(double tnow, float top) {   // top: below the job-power bars shown
     std::vector<const HitRec*> live;
     for (const HitRec& r : g_hits) if (tnow - r.t0 < kFeedLife) live.push_back(&r);
     if (live.size() > 3) live.erase(live.begin(), live.end() - 3);
-    const float em = 9.4f, cx = 240.f, step = 10.5f; float y = top + 22.f + step * (static_cast<int>(live.size()) - 1);   // (20 Nov: bigger, was 7.4 / 8 px)
+    const float em = 9.4f, cx = 240.f, step = 10.5f; float y = top + 22.f + step * (static_cast<int>(live.size()) - 1);
     // newest at the bottom, older lines above, top centre under the retail top bar
     for (size_t i = live.size(); i-- > 0; y -= step) {
         const HitRec& r = *live[i]; const float age = static_cast<float>(tnow - r.t0);
@@ -273,7 +272,7 @@ constexpr double kLethalPulse = 4.65;   // rad/s of the lethal-BRV glow (retail'
 // one compact panel: 112 x 24 design units (31 with the gauges), plus the EX tube at its outer edge
 struct PanelFx { int brv = -1; double brv_t0 = -10.0; };   // per actor: the last BRV seen and when it last dropped (BRV-damage shake)
 std::map<uint32_t, PanelFx> g_panel_fx;
-// 2 Dec (user 27 Nov): a partner's panel shakes a little when it takes BRV damage, and harder (with a red/white flash) on HP damage
+// a partner's panel shakes a little when it takes BRV damage, and harder (with a red/white flash) on HP damage
 void panel_shake(const TagHudFighter& f, double tnow, float& dx, float& dy, float& hpk) {
     dx = dy = hpk = 0.f;
     if (ENV_ONCE("PSPRECOMP_TAGTEAM_PANELFX_OFF")) return;
@@ -286,8 +285,8 @@ void panel_shake(const TagHudFighter& f, double tnow, float& dx, float& dy, floa
     const float k = 1.f - age / dur;
     dx = amp * k * std::sin(age * 120.f); dy = amp * 0.6f * k * std::sin(age * 97.f + 1.f);
 }
-// The team's tag-in cooldown (16 Dec, #232: "cooldowns visible to all"): a small ring that drains with the time left, the seconds inside; when it runs out a
-// green ring widens and fades (the ready cue). key: the panel's actor. PSPRECOMP_TAGTEAM_CDRING_OFF=1: none.
+// The team's tag-in cooldown: a small ring that drains with the time left, the seconds inside; when it runs out a green
+// ring widens and fades (the ready cue). key: the panel's actor. PSPRECOMP_TAGTEAM_CDRING_OFF=1: none.
 void arc_ring(float cx, float cy, float r, float t, float frac, LayerColor c) {   // a ring drawn clockwise from 12 o'clock over frac of the turn
     g_layer.note(0x41524352u); for (float v : {cx, cy, r, t, frac, c.r, c.g, c.b, c.a, g_layer.opacity}) g_layer.notef(v);
     if (!g_layer.want_raster() || frac <= 0.f) return;
@@ -332,7 +331,6 @@ void panel(const TagHudFighter& f, float x, float y, double tnow) {
     if (f.ex >= 0.f) ex_tube(right ? x + w + 1.f : x - 4.4f, y + 0.5f, y + H - 0.5f, ko ? 0.f : f.ex, !ko && f.ex >= 0.999f, !ko && f.ex_mode, a, tnow);
     const float fw = 52.f, fh = 13.f, fx = right ? x + w - 2.f - fw : x + 2.f;
     draw_face(f.code, fx, y + 1.5f, fw, fh, a, right);
-    // (2 Dec, user 27 Nov: no name on the small panels - long ones such as Cloud of Darkness overflowed; the face strip says who it is)
     // BRV beside the face, HP number at the bar's end
     if (ko) { shadow_text("KO", true, 7.f, right ? fx - 3.f - text_w("KO", true, 7.f) : fx + fw + 3.f, y + 11.2f, LayerColor{255, 110, 100, 1.f}); }
     else if (f.brv >= 0) {
@@ -355,14 +353,13 @@ void panel(const TagHudFighter& f, float x, float y, double tnow) {
             shadow_text("BREAK", true, 6.0f, px, y + 11.5f, LayerColor{255, 96, 76, pulse});
         }
     }
-    // HP bar over the whole panel width, filling from the outer edge (as the retail slot panels). With the gauges the HP number sits on the row under it beside the
-    // half-length assist chevrons (native layout: our side: assist at the left, HP number at the right of the box; the enemy's panel mirrored); without them it ends the bar row.
+    // HP bar over the whole panel width, filling from the outer edge (as the retail slot panels).
     const float bx0 = x + 2.f, bw0 = w - 4.f;
     hp_bar(bx0, y + 18.6f, bw0, ko ? 0.f : float(f.hp) / float(std::max(1, f.hp_max)), right, a);
     hp_trail(f.id, tnow, bx0, y + 18.6f, bw0, ko ? 0.f : float(f.hp) / float(std::max(1, f.hp_max)), right, a);
     hit_wash(f.id, tnow, x, y, x + w, y + H, a);
     // the damage number beside the panel's inner edge (the EX tube sits at the outer one), level with the HP bar
-    hit_numbers_at(f.id, tnow, right ? x - 5.f : x + w + 5.f, y + 12.f, right, 13.f, 8.f);   // (20 Nov: bigger, was 10)
+    hit_numbers_at(f.id, tnow, right ? x - 5.f : x + w + 5.f, y + 12.f, right, 13.f, 8.f);
     const std::string hp = ko ? "0" : std::to_string(std::max(0, f.hp));
     const float hw = text_w(hp, true, 6.2f);
     if (!gauges) shadow_text(hp, true, 6.2f, right ? bx0 : x + w - 2.f - hw, y + 23.f, LayerColor{230, 238, 255, a});
@@ -379,7 +376,7 @@ void panel(const TagHudFighter& f, float x, float y, double tnow) {
         const float em = f.ex_mode ? 5.0f : 6.0f, tw = text_w(t, true, em);
         shadow_text(t, true, em, right ? x + 3.f : x + w - 3.f - tw, y + 11.2f, f.ex_mode ? LayerColor{255, 150, 245, pulse} : LayerColor{255, 214, 110, 1.f});
     }
-    if (!ko && f.break_flash >= 0.f && f.break_flash < 1.f) {   // this fighter's own break (never on the big panel of the player: user, 18 + 20 Nov): the panel flashes red and
+    if (!ko && f.break_flash >= 0.f && f.break_flash < 1.f) {   // this fighter's own break: the panel flashes red and
         // shakes, "BREAK" pops over its BRV number, shards fly off it (the retail break animation, scaled down to the small panel)
         const float t = f.break_flash, al = t < 0.1f ? t / 0.1f : (t > 0.75f ? (1.f - t) / 0.25f : 1.f), em = 9.6f + 3.f * (1.f - std::min(1.f, t * 5.f));
         const float fl = std::max(0.f, 1.f - t * 3.5f);
@@ -431,9 +428,8 @@ LayerColor team_colour(int team, bool right) {   // the lobby's team colours (A 
     static const LayerColor k[6] = {{60, 130, 245, 1.f}, {235, 70, 80, 1.f}, {60, 190, 100, 1.f}, {240, 170, 40, 1.f}, {165, 80, 210, 1.f}, {40, 180, 190, 1.f}};
     return team >= 0 ? k[team % 6] : right ? LayerColor{235, 80, 80, 1.f} : LayerColor{70, 140, 245, 1.f};
 }
-// The reserve row (16 Dec, user: "the reserve list needs to look high quality"; "show enemy reserve(s) on the other side"; "the tag-in wait timer next
-// to all reserves"): translucent glass in the team's colour, a label chip, the next fighter's face strip larger and framed ("NEXT"), the others after it,
-// the team's tag-in cooldown ring at the outer end. Your rows on the left, the other teams' on the right, stacked (row). PSPRECOMP_TAGTEAM_RESERVE_LOOK_OLD=1: the old strip.
+// The reserve row: translucent glass in the team's colour, a label chip, the next fighter's face strip larger and
+// framed ("NEXT"), the others after it, the team's tag-in cooldown ring at the outer end.
 void reserve(const TagHudReserve& r, int row, double tnow) {
     if (ENV_ONCE("PSPRECOMP_TAGTEAM_RESERVE_LOOK_OLD")) { if (row == 0) { reserve_old(r); if (r.side == 0) { /* (geometry for the menu: the old strip's faces) */ } } return; }
     const int n = static_cast<int>(std::min(r.names.size(), static_cast<size_t>(5)));
@@ -517,8 +513,7 @@ void banner(const std::string& t, float em = 10.f, float y = 50.f) {
     shadow_text(t, true, em, cx - tw / 2.f, y + 2.5f, LayerColor{255, 255, 255, 1.f});
 }
 
-// a notice. A fall ("NAME IS DOWN"): a dark plate with a red edge under the join banner. The job powers: the game's own result-screen bar ("Party
-// received strong powers of the Warrior." across the top: a navy bar, white text, the |marked| words in cyan), fading in and out.
+// a notice. A fall ("NAME IS DOWN"): a dark plate with a red edge under the join banner.
 void notice(const Notice& n, float y, double t) {
     const float fin = static_cast<float>(std::clamp((t - n.start) / 0.25, 0.0, 1.0)), fout = static_cast<float>(std::clamp((n.until - t) / 0.5, 0.0, 1.0)), a = std::min(fin, fout);
     if (n.kind == 0) {
@@ -538,13 +533,9 @@ void notice(const Notice& n, float y, double t) {
     for (const auto& sg : seg) { shadow_text(sg.first, true, em, x, y + 13.f, sg.second ? LayerColor{90, 215, 255, a} : LayerColor{255, 255, 255, a}); x += text_w(sg.first, true, em); }
 }
 
-// The tag-in menu's strip (16 Dec, #232; user: "very high quality with animations and transparent", "the controller icons from the automatic controller
-// settings", "obvious if the player cannot tag in"). Translucent glass over the bottom of the picture, centred: a header (the SELECT button as the pad in use
-// shows it), then one card per bench place in pick order, each with its face button drawn in the prompt style of Controls > Button Prompts (Automatic: the
-// device player 1 used last, psp_input_prompts). Opens with a slide up and fade (cards one after another), the chosen card lifts and glows, its frame slides
-// between cards; a blocked menu turns red with "CAN'T TAG IN" and its reason, a blocked card is greyed and crossed out. After SELECT is let go a toast says
-// what became of the request (waits / tagged in / refused with a shake / you were chosen). Wall clock only: nothing in the simulation reads any of it.
-// PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD=1: the first strip (opaque boxes, button names as words, no animation).
+// The tag-in menu's strip. Opens with a slide up and fade (cards one after another), the chosen card lifts and glows,
+// its frame slides between cards; a blocked menu turns red with "CAN'T TAG IN" and its reason, a blocked card is greyed
+// and crossed out. Wall clock only: nothing in the simulation reads any of it.
 struct TmAnim { double open_t = -10.0, close_t = -10.0, sel_t = -10.0; TagHudMenu last; int prev_sel = -1; int res_kind = -1; std::string res_text; double res_t = -10.0; };
 TmAnim g_tm;
 float ease_out(float k) { k = std::clamp(k, 0.f, 1.f); return 1.f - (1.f - k) * (1.f - k) * (1.f - k); }
@@ -779,7 +770,8 @@ void tagmenu_draw(double tnow) {
 }
 
 }  // namespace
-// 16 Dec (menu redesign): the face strips for the online menus (tagteam_menu.cpp draws them on its own layer); mirrored = the strip facing the other way
+// the face strips for the online menus (tagteam_menu.cpp draws them on its own layer); mirrored = the strip facing the
+// other way
 const dissidia::GimImage* dissidia_face_strip(const std::string& code, bool mirrored) {
     const dissidia::GimImage* g = face(code); if (!g || !mirrored) return g;
     Face& fc = g_faces[code];
@@ -819,8 +811,9 @@ void tagteam_hud_set_intro(bool r) { std::lock_guard<std::recursive_mutex> hl_(t
 void tagteam_hud_set_top_fn(float (*fn)(uint32_t)) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_top_fn = fn; }
 void tagteam_hud_lockind(const TagHudLockInd& li) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     const double t = now_s();
-    // Spectating (the human is out for good, the label is up): a lock-on of the fighter he watches is not his own, so no screen pulse and no flash on the indicators
-    // (view only; they re-fired all the time in a 4-way FFA and every one forced the whole layer to be rastered: ~4x the layer cost). PSPRECOMP_TAGTEAM_SPECFX_OLD=1: old.
+    // Spectating (the human is out for good, the label is up): a lock-on of the fighter he watches is not his own, so
+    // no screen pulse and no flash on the indicators (view only; they re-fired all the time in a 4-way FFA and every
+    // one forced the whole layer to be rastered: ~4x the layer cost).
     const bool spec_quiet = !g_spec_label.empty() && !ENV_ONCE("PSPRECOMP_TAGTEAM_SPECFX_OLD");
     if (!spec_quiet) for (uint32_t a : li.fresh) { g_lock_new[a] = t; g_lock_me_new = t; }
     if (!spec_quiet && !li.fresh.empty() && !ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKFX_OFF") && g_hud_ram) {   // a new lock-on: a short pulse, stronger / longer for the 2nd and later enemy, brighter on the side the enemy is on
@@ -834,13 +827,10 @@ void tagteam_hud_lockind(const TagHudLockInd& li) { std::lock_guard<std::recursi
 
 
 namespace {
-// ---- View smoothing (26 Nov, hudsmooth) ----
-// The HUD is drawn once per rendered frame, but the fighters' positions in guest memory change only on gameplay frames (30 Hz) while the 3D
-// view the points are projected with (ge_draw_last_view_proj) is the frame-interpolated one of the last list the renderer drew. A marker on
-// a fighter moved with the interpolated camera and stepped with the fighter: at 120 fps it crawled back 3 frames and jumped on the 4th.
-// A fighter's position is now blended the way the renderer blends the scene: between its positions at the gameplay frame before the list's
-// and the list's own, by the list's phase (ge_draw_last_view_proj_tag). Animation phases (pulse, bob) run on a clock that advances by
-// the elapsed frame time x the battle's slow-motion rate. View only. PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD=1 = the old behaviour.
+// ---- View smoothing ----
+// The HUD is drawn once per rendered frame, but the fighters' positions in guest memory change only on gameplay frames
+// (30 Hz) while the 3D view the points are projected with (ge_draw_last_view_proj) is the frame-interpolated one of the
+// last list the renderer drew. View only.
 struct PosRec { uint32_t gen; float p[3]; };
 std::map<uint32_t, std::vector<PosRec>> g_poshist;   // per actor: its position at the last few gameplay frames (oldest first)
 uint32_t g_view_gen = 0; bool g_view_on = false;     // the gameplay frame the frame being drawn belongs to (tagteam_hud_view)
@@ -923,8 +913,8 @@ void overhead_bar(const TagHudOverhead& o) {
         g_layer.opacity = 1.f;
         return;
     }
-    // Every enemy gets the same full bar and its bravery (user: "every enemy should have it"); the lock target's is a little brighter and drawn last.
-    const float w = 36.f, a = o.target ? 1.f : 0.55f;   // the other enemies more see-through (user: "the sub target should be more transparent")
+    // Every enemy gets the same full bar and its bravery; the lock target's is a little brighter and drawn last.
+    const float w = 36.f, a = o.target ? 1.f : 0.55f;   // the other enemies more see-through
     if (x < -w || x > 480.f + w || y < 0.f || y > 272.f) return;
     const float x0 = x - w * 0.5f;
     g_layer.band(x0 - 1.f, y - 1.f, x0 + w + 1.f, y + 4.2f, [&](float, float) { return LayerColor{14, 16, 40, 0.7f * a}; });
@@ -1011,7 +1001,7 @@ void lockind_draw(double tnow) {
         }
         eye_icon(ex, ey, (edge ? 12.f : 14.f) * pop, edge ? 0.8f : 0.95f, pulse, fl);
     }
-    // -- on the player: a pulsing red-orange chevron over its head, "xN" with more than one (no floor ring: removed 25 Nov, user)
+    // -- on the player: a pulsing red-orange chevron over its head, "xN" with more than one
     float me[3]; if (!world_pos(li.me, me)) return;
     const float head[3] = {me[0], me[1] + top_of(li.me) + 0.3f, me[2]};
     float hx, hy; const bool ok_head = tagteam_fx_project(head, hx, hy);
@@ -1038,8 +1028,8 @@ void lockind_draw(double tnow) {
 
 void tagteam_hud_draw(const std::vector<TagHudFighter>& fighters, const std::vector<TagHudReserve>& reserves) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     g_fighters = fighters; g_reserves = reserves;
-    // 16 Dec (device test: "reserve hud is flashing sometimes"; the KO-order log of the rows did not change): every change of the rows the HUD gets, from any
-    // path, and every hide that drops shown rows, with the time, so a device log shows a flip (PSPRECOMP_TAGTEAM_LOG=1)
+    // every change of the rows the HUD gets, from any path, and every hide that drops shown rows, with the time, so a
+    // device log shows a flip (PSPRECOMP_TAGTEAM_LOG=1)
     static const bool lg = ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") != nullptr;
     if (lg) { static std::string last; std::string now; for (const TagHudReserve& r : reserves) { now += r.side ? " R" : " L"; now += std::to_string(r.team) + ":"; for (const std::string& n : r.names) now += " " + n; }
         if (now != last) { last = now; std::fprintf(stderr, "[RESHUD] %.2f s rows:%s\n", now_s(), now.empty() ? " (none)" : now.c_str()); } }
@@ -1074,8 +1064,8 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     g_hits.erase(std::remove_if(g_hits.begin(), g_hits.end(), [&](const HitRec& r) { return tnow - r.t0 >= kFeedLife + 0.1; }), g_hits.end());
     int pm_sel = 0; const int pm = dissidia_ttnet_pause_menu(&pm_sel);
     const bool any = pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty();
-    // Widescreen: the canvas spans the whole picture and the 480 wide layout is shifted to its middle (as the runtime centred the old 480 canvas),
-    // so the lock-on pulse can reach the real screen corners (PSPRECOMP_TAGTEAM_VIG_WIDE_OLD=1: the 480 canvas)
+    // Widescreen: the canvas spans the whole picture and the 480 wide layout is shifted to its middle (as the runtime
+    // centred the old 480 canvas), so the lock-on pulse can reach the real screen corners
     static const bool vig_wide_old = ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_WIDE_OLD") != nullptr;
     const float canvas_w = (!vig_wide_old && ge_draw_widescreen()) ? static_cast<float>(std::max(480, ge_draw_widescreen_width())) : 480.f;
     g_layer.design_w = static_cast<int>(canvas_w); g_pic_shift = (canvas_w - 480.f) * 0.5f; g_pic_w = canvas_w;
@@ -1090,8 +1080,8 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             if (g_hide_panels || g_intro_running) break;   // (not in the banters / intro) Settings > Debug > Hide Tag Team UI
             const int s = f.side != 0;
             const bool g = f.ex >= 0.f || f.assist >= 0.f;   // with the gauges a panel is 31 high (rows 34 apart) and its EX tube sits outside it
-            // Smaller and a little see-through (user, 22 Nov: "the side HUD is too big and distracting"): the stack is zoomed to kSideZoom about the
-            // panels' outer bottom corner (above the retail big panel), so it keeps its place at the screen edge.
+            // Smaller and a little see-through: the stack is zoomed to kSideZoom about the panels' outer bottom corner
+            // (above the retail big panel), so it keeps its place at the screen edge.
             constexpr float kSideZoom = 0.68f;
             g_layer.set_zoom(kSideZoom, s == 0 ? 0.f : 480.f, 173.f); g_layer.opacity = 0.85f; g_layer.set_shift(g_pic_shift + spread_dx(s));
             panel(f, s == 0 ? (g ? 9.f : 4.f) : 480.f - (g ? 9.f : 4.f) - 112.f, 142.f - (g ? 34.f : 27.f) * row[s]++, tnow);

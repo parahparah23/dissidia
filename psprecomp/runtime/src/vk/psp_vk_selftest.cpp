@@ -1,7 +1,6 @@
-// A known-picture check of the Vulkan layer on the driver in use. A broken driver (a custom one a player installed, an old vendor one)
-// can start without a single error and then draw garbage (thin noise columns, a black screen): nothing crashes, so nothing falls
-// back. This draws two small test scenes through the same layer the game uses (GLSL -> SPIR-V -> driver compile, a vertex buffer,
-// a uniform, a texture, blending off) into a 16x16 target and compares the pixels read back with what they must be.
+// A known-picture check of the Vulkan layer on the driver in use. A broken driver (a custom one a player installed, an
+// old vendor one) can start without a single error and then draw garbage (thin noise columns, a black screen): nothing
+// crashes, so nothing falls back.
 #include "vkgl.h"
 #include "../../include/psp_gl.h"
 

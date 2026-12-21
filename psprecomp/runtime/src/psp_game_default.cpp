@@ -1,9 +1,7 @@
 // psp_game_default.cpp — the no-op game module (issues #46 / #47 Phase 4).
 //
-// Compiled in when the runtime is configured with -DPSPRECOMP_GAME=none:
-// a pure generic build with ZERO game hooks registered. A well-behaved
-// game should boot this way; games/<id>/runtime/ modules exist for
-// curated workarounds, not for bring-up table stakes.
+// Compiled in when the runtime is configured with -DPSPRECOMP_GAME=none: a pure generic build with ZERO game hooks
+// registered.
 
 #include "psp_game_module.h"
 

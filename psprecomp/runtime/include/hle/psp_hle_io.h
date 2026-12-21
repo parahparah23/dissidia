@@ -33,12 +33,8 @@ struct PspFileDesc {
     bool closePending = false;  // Whether sceIoCloseAsync was called
     int callbackId = 0;        // Callback UID from sceIoSetAsyncCallback
     int callbackArg = 0;       // Callback argument from sceIoSetAsyncCallback
-    // BND slice view: when this fd is a packed-archive asset rerouted into
-    // DATA_CMN.BND, the logical "file" is the byte range
-    // [slice_base, slice_base+slice_len). All lseek/read operate relative to
-    // slice_base, and SEEK_END returns slice_len — so the rerouted fd behaves
-    // exactly like a standalone file of the asset's true size. is_slice gates
-    // this so plain files are unaffected.
+    // BND slice view: when this fd is a packed-archive asset rerouted into DATA_CMN.BND, the logical "file" is the byte
+    // range [slice_base, slice_base+slice_len).
     bool is_slice = false;
     int64_t slice_base = 0;    // host-file offset of the asset's first byte
     int64_t slice_len = 0;     // asset size in bytes
@@ -61,17 +57,12 @@ std::string psp_io_ms0_host_path();
 std::string psp_path_to_host(const char* psp_path);
 
 // ---- Game-module IO policy (issue #47 Phase 5 seam) ----
-// Everything title-specific the IO layer used to hardcode (Patapon's
-// DATA_CMN.BND reroute, BND IO-slot staging at game struct offsets,
-// extraction-artifact stub rejection, address-keyed diagnostics) installs
-// through this struct from the game module's register_hooks. Every pointer
-// is optional (nullptr = generic default: no reroute, no staging, no
-// artifact filtering, no extra diagnostics).
+// Everything title-specific the IO layer used to hardcode (Patapon's DATA_CMN.BND reroute, BND IO-slot staging at game
+// struct offsets, extraction-artifact stub rejection, address-keyed diagnostics) installs through this struct from the
+// game module's register_hooks.
 struct PspIoPolicy {
-    /// Resolve a path whose host file is missing to a slice of a container
-    /// archive: fill the container's HOST path plus the slice's byte size
-    /// and absolute file offset. Return false when the path has no archive
-    /// backing (the open then fails with ENOENT as usual).
+    /// Resolve a path whose host file is missing to a slice of a container archive: fill the container's HOST path plus
+    /// the slice's byte size and absolute file offset.
     bool (*resolve_archive_backing)(const char* psp_path,
                                     std::string* host_container,
                                     uint32_t* size, uint32_t* off);
@@ -105,13 +96,12 @@ struct PspIoPolicy {
     /// any guest thread; the cooperative scheduler serializes calls.
     bool (*overlay_read)(int tag, int host_fd, int64_t offset, uint32_t size,
                          uint8_t* dest, uint32_t* nread);
-    /// Redirect a file of the disc to another host file (an alternative-language movie, say). Called with the
-    /// host path psp_path_to_host made for a disc0: / umd0: path; return the path to use instead, or "" to
-    /// keep it. Applies to every use of the path (open, stat, directory listing), so sizes stay consistent.
+    /// Redirect a file of the disc to another host file (an alternative-language movie, say). Called with the host path
+    /// psp_path_to_host made for a disc0: / umd0: path; return the path to use instead, or "" to keep it.
     std::string (*remap_disc_path)(const std::string& host_path);
-    /// The same for the memory stick: called with the host path psp_path_to_host made for an ms0: path; return the
-    /// path to use instead, or "" to keep it (Dissidia: downloadable content kept in a mod folder, files found by a
-    /// case-insensitive name). Applies to every use of the path.
+    /// The same for the memory stick: called with the host path psp_path_to_host made for an ms0: path; return the path
+    /// to use instead, or "" to keep it (Dissidia: downloadable content kept in a mod folder, files found by a
+    /// case-insensitive name).
     std::string (*remap_ms_path)(const std::string& host_path);
 };
 void psp_io_set_policy(const PspIoPolicy& policy);

@@ -1,5 +1,5 @@
-// The banter voice lines on the disc: <abbr>_battle_NN stems (union over the US / EU / JP / undub discs, ~2000 per language; the disc has only one of en / jp).
-// Found by probing PACKAGE.BIN path hashes (names -> hash); stored as ranges so the extract manifest can name every file without reading the disc.
+// The banter voice lines on the disc: <abbr>_battle_NN stems (union over the US / EU / JP / undub discs, ~2000 per
+// language; the disc has only one of en / jp).
 export const BANTER_STEMS = {
   am: '8-73',
   bu: '47-71,73-115',

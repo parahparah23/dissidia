@@ -1,4 +1,4 @@
-// Vertical sync, VRR and display refresh hints (issue #67). See include/psp_present_sync.h.
+// Vertical sync, VRR and display refresh hints. See include/psp_present_sync.h.
 #include "psp_present_sync.h"
 
 #include <SDL.h>

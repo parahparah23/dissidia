@@ -1,11 +1,5 @@
-// fx_shader_preview -- headless GL (EGL, Mesa: Linux / Steam Deck desktop mode)
-// preview + GPU bench of the FX shader overrides, built and run by
-// games/dissidia/tools/fx_shader_preview.sh. Links the runtime's own
-// psp_fx_shader.cpp / psp_fx_manifest.cpp / psp_ge_shader.cpp, so it compiles
-// the uber-shader and every manifest program exactly as the game does, draws
-// each sample (a manifest entry at one lab tick, with its FEP colour/alpha)
-// through psp_fx_begin_batch into a contact sheet, checks the compile-error
-// fallback, the screen-copy sampler and that texture unit 0 is left active.
+// fx_shader_preview -- headless GL (EGL, Mesa: Linux / Steam Deck desktop mode) preview + GPU bench of the FX shader
+// overrides, built and run by games/dissidia/tools/fx_shader_preview.sh.
 //   fx_shader_preview <samples.txt> <out.png>      (PSPRECOMP_FX_SHADERS_DIR = the test folder)
 //   FX_PREVIEW_BENCH=1280x800: also time one full-screen pass of each shader.
 #include <EGL/egl.h>

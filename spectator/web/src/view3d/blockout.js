@@ -11,8 +11,10 @@ export function groupLevels(b) {
   for (const l of b.walk) { if (!cur || l.y - cur.y > GROUP_SPAN) { cur = { y: l.y, levels: [] }; groups.push(cur); } cur.levels.push(l); }
   return groups;
 }
-/** A material patched so every vertex carries its level group id (`gid`): the group's fade (uFade) and height offset (uOff) are uniform arrays, so the WHOLE stage is a handful of draw calls whatever the
- *  number of level groups (was 2-3 per group, up to 39 groups) and a fade / floor-offset update is two small uniform arrays, no per-group object, material or matrix. Groups below `uMin` fade are clipped in the vertex shader. */
+/** A material patched so every vertex carries its level group id (`gid`): the group's fade (uFade) and height offset
+ * (uOff) are uniform arrays, so the WHOLE stage is a handful of draw calls whatever the number of level groups (was
+ * 2-3 per group, up to 39 groups) and a fade / floor-offset update is two small uniform arrays, no per-group object,
+ * material or matrix. */
 function groupMaterial(mat, n, uniforms, minFade) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uFade = uniforms.uFade; sh.uniforms.uOff = uniforms.uOff;
@@ -24,8 +26,10 @@ function groupMaterial(mat, n, uniforms, minFade) {
   mat.customProgramCacheKey = () => 'blockout' + n + ':' + minFade;
   return mat;
 }
-/** Platform meshes (original look: dark crystal slabs with a lit rim) in scene coordinates (y - baseY): top faces (greedy-merged rectangles) and the outline side faces of the flat levels, triangles of the sloped ones, collision-only plates,
- *  faint outlines of the big walls; the grind rails are separate (never fade, never block the camera). Everything of the levels is ONE slab mesh + ONE rim-line mesh + ONE wall-line mesh (levels are told apart by the `gid` attribute, see groupMaterial). */
+/** Platform meshes (original look: dark crystal slabs with a lit rim) in scene coordinates (y - baseY): top faces
+ * (greedy-merged rectangles) and the outline side faces of the flat levels, triangles of the sloped ones,
+ * collision-only plates, faint outlines of the big walls; the grind rails are separate (never fade, never block the
+ * camera). */
 export function buildPlatforms(b, pal) {
   const g = new THREE.Group(); g.userData.levels = [];
   const hsl = (l, sat) => new THREE.Color().setHSL(pal.hue / 360, sat, l), cTop = hsl(.16, .35), cSide = hsl(.08, .4), cRim = hsl(.62, .85), cWall = hsl(.2, .5), cGhost = hsl(.05, .3);   // vertex colours: top faces lighter than sides, wall outlines faint

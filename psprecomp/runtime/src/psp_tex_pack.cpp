@@ -78,7 +78,7 @@ struct State {
     std::string dir, dump_dir, index_path;
     std::unordered_set<uint64_t> pack;       // ids with <id>.png in the pack dir (or an extra dir)
     std::unordered_map<uint64_t, std::string> extra_dir;   // ids found only in an extra dir: that dir
-    std::unordered_set<uint64_t> astc;       // ids whose file is <id>.astc (no <id>.png beside it): the phone pack (issue #145)
+    std::unordered_set<uint64_t> astc;       // ids whose file is <id>.astc (no <id>.png beside it): the phone pack
     std::unordered_set<uint64_t> bad;        // replacement files that failed to load
     std::map<uint64_t, Rec> seen;            // sorted -> stable index file
     bool dirty = false;
@@ -88,10 +88,7 @@ struct State {
     std::unordered_map<uint64_t, UpEntry> up_cache;
     size_t up_bytes = 0;
     size_t up_budget = 192u << 20;
-    // Decoded replacement pixels (LRU). Without it every texture-cache miss re-read and re-decoded the PNG on the
-    // render thread (a 1024x1024 PNG ~15-30 ms, the 4096x4096 one far more): a visible hitch whenever a replaced
-    // texture came back on screen (22 Oct, "lag when battlegen occurs"). PSPRECOMP_TEXPACK_CACHE_MB, default 384.
-    // astc: the .astc file itself (blocks for the GPU, issue #145) instead of decoded pixels (px empty then)
+    // Decoded replacement pixels (LRU).
     struct ReplEntry { std::vector<uint8_t> px; int w, h; std::list<uint64_t>::iterator lru; std::vector<uint8_t> astc; };
     std::unordered_map<uint64_t, ReplEntry> repl_cache;
     std::list<uint64_t> repl_lru;              // front = most recently used
@@ -461,9 +458,9 @@ namespace {
 // lookup answers "no replacement yet" (the caller shows the game's own texture and remembers psp_texpack_take_pending()); the
 // finished image is handed over by the next lookup of the same id. repl_cache itself stays render-thread only.
 struct AsyncDone { std::vector<uint8_t> px; int w = 0, h = 0; bool ok = false; std::string err; double ms = 0; size_t fsz = 0; std::vector<uint8_t> astc; };
-// What the caller can take as GPU blocks (issue #145): an .astc file is kept compressed (not decoded) when the GPU samples ASTC and the
-// file needs no mip levels it does not have; the rule is the texture binder's own (psp_ge_texture.cpp: mips when the replacement is
-// more than 2x the original, or with anisotropic filtering).
+// What the caller can take as GPU blocks: an .astc file is kept compressed (not decoded) when the GPU samples ASTC and
+// the file needs no mip levels it does not have; the rule is the texture binder's own (psp_ge_texture.cpp: mips when
+// the replacement is more than 2x the original, or with anisotropic filtering).
 struct Want { bool astc = false; int orig_w = 0, orig_h = 0; bool mips_always = false; };
 struct AsyncJob { uint64_t id; std::string path; Want want; };
 std::atomic<bool> g_gpu_astc{false};
@@ -626,8 +623,8 @@ void apply_changed() {
     namespace fs = std::filesystem;
     std::error_code ec;
     const fs::path main_dir = fs::weakly_canonical(fs::u8path(g.dir), ec);
-    // (user 10 Dec, Pixel: 0.4-1 s hitch per 64-file batch during a pack update) resolve each folder once per batch: the old per-file
-    // loop canonicalised every extra_dir entry (~900 for the PPSSPP pack) for every changed file, on Android storage.
+    // resolve each folder once per batch: the old per-file loop canonicalised every extra_dir entry (~900 for the
+    // PPSSPP pack) for every changed file, on Android storage.
     std::unordered_map<std::string, fs::path> canon;
     auto canon_of = [&](const std::string& s, bool* ok) -> const fs::path& {
         auto it = canon.find(s);
@@ -668,8 +665,7 @@ void psp_texpack_files_changed(const std::string& dir, const std::vector<uint64_
     { std::lock_guard<std::mutex> lk(g_changed_mu); for (uint64_t id : ids) { g_changed.push_back({id, dir}); g_changed_ids.push_back(id); } g_changed_any = true; g_changed_ids_any = true; }
     static const bool old_all = std::getenv("PSPRECOMP_TEXPACK_CHANGED_ALL") != nullptr;   // A/B: the old reload of every texture
     if (old_all) psp_texpack_editor_changed();
-    // Only the textures with these ids are looked up again (psp_texpack_take_changed_ids). (user 10 Dec, Pixel) This used to reload EVERY texture per
-    // 64-file batch of a pack update (psp_texpack_editor_changed): 0.4-1 s hitches through a whole fight while the update downloaded.
+    // Only the textures with these ids are looked up again (psp_texpack_take_changed_ids).
 }
 bool psp_texpack_take_changed_ids(std::vector<uint64_t>& out) {
     {   // test only: PSPRECOMP_TEST_TEXPACK_CHURN=1 reports 64 pack files as updated every 2 s (what a pack update does while playing)
@@ -728,7 +724,7 @@ const uint8_t* psp_texpack_edit_base(int& w, int& h) { w = t_edit_bw; h = t_edit
 bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
     if (!g.replace || g.dir.empty()) return false;
     char name[40];
-    for (const char* ext : {"png", "astc"}) {   // .png wins over .astc, as in load_index
+    for (const char* ext : {"png", "astc"}) {   // png wins over .astc, as in load_index
         std::snprintf(name, sizeof name, "/%016llx.%s", (unsigned long long)id, ext);
         AsyncDone d;
         if (file_exists(g.dir + name) && read_decode(g.dir + name, d)) { rgba = std::move(d.px); w = d.w; h = d.h; return true; }
@@ -819,10 +815,8 @@ void pp_init() {
         return;
     }
     if (pp.kind == 3) pp.ignore_addr = false;   // PPSSPP refuses ignoreAddress with the quick hash; the wildcard keys do the job
-    // Packs list textures they do not ship (one pack we saw lists ~220 such entries): drop them now so a lookup does not
-    // report a hit and then fail to load the file.
-    // One directory listing instead of an fopen per entry: on Android's shared storage each open costs about a millisecond, which
-    // was over two seconds of start-up for a full pack. A name the listing lacks still gets the old fopen check.
+    // Packs list textures they do not ship (one pack we saw lists ~220 such entries): drop them now so a lookup does
+    // not report a hit and then fail to load the file.
     std::unordered_set<std::string> present;
     {
         std::vector<std::string> todo{""};
@@ -880,8 +874,8 @@ int fmt_bpp(int fmt) {
 }
 }  // namespace
 
-// PPSSPP's StableQuickTexHash (the SSE2 / NEON path): 16-byte aligned data whose size is a multiple of 64 goes through a
-// 8 x u16 / 4 x u32 lane mixer, anything else through a plain add/xor over 32-bit words. `aligned` = the guest address is 16-aligned.
+// PPSSPP's StableQuickTexHash (the SSE2 / NEON path): 16-byte aligned data whose size is a multiple of 64 goes through
+// a 8 x u16 / 4 x u32 lane mixer, anything else through a plain add/xor over 32-bit words.
 uint32_t psp_texpack_quick_hash(const uint8_t* p, size_t size, bool aligned) {
     uint32_t check = 0;
     if (aligned && (size & 0x3f) == 0) {

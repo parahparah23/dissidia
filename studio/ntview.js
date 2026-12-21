@@ -1,6 +1,5 @@
 // Dissidia Move Studio: flip the viewport between the rig's own model and a model-only mod's (an NT model build:
-// <mods>/<folder>/install/obj/<the same .gmo>, no moveset). Same bones and motions, so the move and the frame stay.
-// N cycles; the viewport's Model menu picks one.
+// <mods>/<folder>/install/obj/<the same .gmo>, no moveset).
 'use strict';
 S.modelMods = [];                                   // [{name, label}] model-only mod folders (scanMods)
 

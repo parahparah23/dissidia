@@ -45,8 +45,9 @@ FONTS = [p for p in [
     "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Regular.ttf",
 ] if os.path.exists(p)]
-# Only sans faces are drawn by default: the game's plain text (tutorials, captions, labels) is a gothic; its serif lettering is
-# nearly always stylized (italic, embossed, gradient, greyed out) and a flat serif redraw looks worse than the upscale (review 10 Dec).
+# Only sans faces are drawn by default: the game's plain text (tutorials, captions, labels) is a gothic; its serif
+# lettering is nearly always stylized (italic, embossed, gradient, greyed out) and a flat serif redraw looks worse than
+# the upscale.
 SERIF = ("Crimson", "Cinzel", "Serif", "Times")
 SANS_FONTS = [p for p in FONTS if not any(t in os.path.basename(p) for t in SERIF)]
 _FC = {}

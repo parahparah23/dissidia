@@ -1,11 +1,10 @@
-// Host test for roster.cpp's warp dash (roster.txt warpdash=GROUND,AIR,RANGE,NEAR[,LINK[,HP]]): fake guest RAM and fakes of
-// the EBOOT state switch FUN_08834C10 (where the warp dash is decided), the typed dash FUN_08A53290 (R+Triangle: script
-// 240, the air-dash count +0x1075, state 0x13 with the type) and the state-0x19 dash FUN_08A50C08 (+0x1076, state 0x19), the lock-on target FUN_08B3B280 and its kind-6 filter FUN_08B3B1D4, the enemy
-// FUN_08AB32B8, the start action FUN_08B382B8 (asks the selector through the dispatcher, like the real one), the slot
-// ability FUN_08B33B08, and the EBOOT airborne test FUN_088374B0, selector context FUN_08849B50, command selector
-// FUN_0884A294 and hit landing FUN_0880AD28; an 'ablt' table, a comb and plya tables; object kinds at +0x542.
-// Built like the other roster tests:
-//   g++ -std=c++17 -I<repo>/runtime/include -I<repo>/work/output/include -I<repo>/games/dissidia/runtime
+// Host test for roster.cpp's warp dash (roster.txt warpdash=GROUND,AIR,RANGE,NEAR[,LINK[,HP]]): fake guest RAM and
+// fakes of the EBOOT state switch FUN_08834C10 (where the warp dash is decided), the typed dash FUN_08A53290
+// (R+Triangle: script 240, the air-dash count +0x1075, state 0x13 with the type) and the state-0x19 dash FUN_08A50C08
+// (+0x1076, state 0x19), the lock-on target FUN_08B3B280 and its kind-6 filter FUN_08B3B1D4, the enemy FUN_08AB32B8,
+// the start action FUN_08B382B8 (asks the selector through the dispatcher, like the real one), the slot ability
+// FUN_08B33B08, and the EBOOT airborne test FUN_088374B0, selector context FUN_08849B50, command selector FUN_0884A294
+// and hit landing FUN_0880AD28; an 'ablt' table, a comb and plya tables; object kinds at +0x542.
 //       -o /tmp/test_warp_dash test_warp_dash.cpp; /tmp/test_warp_dash
 #include "../runtime/roster.cpp"
 #include <map>

@@ -1,12 +1,10 @@
 #pragma once
 // Always-on, low-overhead performance log: one "[PERF]" line every 5 s (PSPRECOMP_PERF=0 turns it off).
-// Tells CPU-bound from GPU-bound from clock / thermal throttling when a user reports a slow run:
-//   game thread: frame time avg / p95 / max, split into logic (emulation) and waits (vblank pacing sleep, wait for the render thread's
 //                present, DrawSync, guest thread sleeps)
-//   render thread: GE list time, present time, and inside the Vulkan backend submit / fence wait / acquire / queue present
-//   GE frames vs swapchain presents per second, logic rate (30 Hz logic state), fps cap, present mode
-//   host: CPU clock (avg / min / max over cores), GPU clock + busy + temperatures, battery power (sysfs, Linux only)
-// Cost: a few clock reads per frame and ~30 tiny sysfs reads per 5 s. (Not psp_perf.h: that is the on-screen Load overlay.)
+//   render thread: GE list time, present time, and inside the Vulkan backend submit / fence wait / acquire / queue
+//   present GE frames vs swapchain presents per second, logic rate (30 Hz logic state), fps cap, present mode host: CPU
+//   clock (avg / min / max over cores), GPU clock + busy + temperatures, battery power (sysfs, Linux only) Cost: a few
+//   clock reads per frame and ~30 tiny sysfs reads per 5 s.
 #include <algorithm>
 #include <atomic>
 #include <chrono>

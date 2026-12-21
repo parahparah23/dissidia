@@ -1,10 +1,7 @@
 /* sndbank.js - Dissidia 012 (PSP) character sound bank (`snd_` SSCF, objx ARC type 14) for the Move Studio.
- *
- * Plain browser JS, no dependencies; in node: const SB = require('./sndbank.js').
- * Mirrors psprecomp/games/dissidia/tools/voice_bank.py (Bank, decode_vag, encode_vag, read_wav, resample) and the slot
- * building of forge/ffxv_tools/sfx/noc_sfx.py, so a bank built here is byte-identical to one built there.
- * See README.md for the format. Rule of the project: never change slots 0..123 of a moveset bank, append only.
- */
+ * 
+ * Plain browser JS, no dependencies; in node: const SB = require('./sndbank.js'). Rule of the project: never change
+ * slots 0..123 of a moveset bank, append only. */
 (function (root) {
   'use strict';
 
@@ -148,9 +145,8 @@
     return { nibs: nibs, err: err, s1: s1, s2: s2 };
   }
 
-  // int16 samples -> PS-ADPCM framed like retail: silent lead block, data blocks, then either the sentinel
-  // block (one-shot, last data block flag 1) or, with loopStart (samples), loop flags 6 / 2 / 3 and no sentinel.
-  // Identical to voice_bank.encode_vag for one-shot clips (including its shift candidate order, a Python set).
+  // int16 samples -> PS-ADPCM framed like retail: silent lead block, data blocks, then either the sentinel block
+  // (one-shot, last data block flag 1) or, with loopStart (samples), loop flags 6 / 2 / 3 and no sentinel.
   function encodeVag(samples, loopStart) {
     var n = samples.length, nb = Math.max(1, Math.ceil(n / 28)), looped = loopStart !== undefined && loopStart !== null;
     var lb = looped ? Math.min(nb - 1, Math.max(0, Math.floor(loopStart / 28))) : -1;

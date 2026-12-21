@@ -1,9 +1,6 @@
-// GL-on-Vulkan layer (docs/VULKAN_PORT.md). The runtime is written against OpenGL 3.3 core through glad's function
-// pointers; with PSPRECOMP_RENDERER=vulkan those pointers are replaced by the implementations in vkgl_api.cpp, which
-// translate the GL state machine into Vulkan (pipeline cache, render passes, descriptor sets, upload rings).
-// Convention: Vulkan images are stored in GL orientation (row 0 = bottom of the picture), so viewports, blits, read-backs,
-// texture coordinates and gl_FragCoord behave exactly as in GL; only the window present flips. Culling front-face is
-// inverted accordingly. GL clip depth [-w,w] is mapped to Vulkan [0,w] in the vertex shader (psp_vk_glsl).
+// GL-on-Vulkan layer (docs/VULKAN_PORT.md). Convention: Vulkan images are stored in GL orientation (row 0 = bottom of
+// the picture), so viewports, blits, read-backs, texture coordinates and gl_FragCoord behave exactly as in GL; only the
+// window present flips.
 #pragma once
 #include <string>
 #include <vector>
@@ -48,15 +45,12 @@ struct PerfSample {
 };
 void set_profile(bool on);
 bool take_perf(PerfSample* out);
-/// "Preparing graphics": compiles the shaders of the shader pack (assets/shaders.pack; PSPRECOMP_SHADER_PACK=<file>) that the SPIR-V cache
-/// lacks, on worker threads, with a progress screen. Returns at once (and shows nothing) when the pack is absent or everything is cached.
-/// Call after init(), before the game starts.
-/// A known-picture test of this device's Vulkan driver through the layer (psp_vk_selftest.cpp): draws two small scenes and checks the pixels read back.
-/// Call after init(). false (with *why) = the driver draws wrong; the caller should shut the layer down and fall back.
+/// "Preparing graphics": compiles the shaders of the shader pack (assets/shaders.pack; PSPRECOMP_SHADER_PACK=<file>)
+/// that the SPIR-V cache lacks, on worker threads, with a progress screen.
 bool selftest(std::string* why);
 void warmup_shaders();
-/// Builds the pipelines earlier runs recorded (<cache>/pipelines_<device>.rec), so no draw has to wait for the driver's compile mid-fight: in the
-/// background when the driver's cache was loaded, else behind the same progress screen. Call after warmup_shaders().
+/// Builds the pipelines earlier runs recorded (<cache>/pipelines_<device>.rec), so no draw has to wait for the driver's
+/// compile mid-fight: in the background when the driver's cache was loaded, else behind the same progress screen.
 void warmup_pipelines();
 
 }  // namespace vkgl

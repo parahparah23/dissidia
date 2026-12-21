@@ -1,5 +1,4 @@
-// App-wide live feed + "a new match started" alerts (chime, toast, optional system notification). One /ws/lobby subscription for the whole app:
-// the lobby page reads the same feed, so cards appear / update / leave without a reload and alerts work from every page.
+// App-wide live feed + "a new match started" alerts (chime, toast, optional system notification).
 import { h, icon } from './ui/dom.js';
 import { subscribeLobby, listLive, modeName, stageName } from './protocol.js';
 

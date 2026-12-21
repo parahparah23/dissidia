@@ -1,5 +1,5 @@
-// Attack-script classification (refs #179): ONE shared classifier (protocol.js attackKind / isAttackScript / scriptClass) for the move effects, stand-ins and rigs.
-// Real streams: 10000-19999 attack (10070-10099 HP), 100-399 are movement (jump / fall / landing / dash). Mock / demo streams (motion -1) keep 100-299 BRV, 300-399 HP.
+// Attack-script classification (refs #179): ONE shared classifier (protocol.js attackKind / isAttackScript /
+// scriptClass) for the move effects, stand-ins and rigs.
 // Fixture tests/fixtures/real_script_stream.json = anonymised script / motion changes + hit events of a real stored 2v2 match (first 120 s).   node tests/s16_script_class.mjs
 import fs from 'node:fs';
 import { attackKind, isAttackScript, isHpScript, scriptClass, isRealStream } from '../src/protocol.js';

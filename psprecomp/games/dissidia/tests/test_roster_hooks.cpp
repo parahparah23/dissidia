@@ -162,7 +162,7 @@ int main() {
     reset_extra_records(); std::memset(R(noc), 0, 0x778);
     b[1] = 42; call(34);
     CHECK(R(noc)[1] == 42 && R(noc)[0x10 + 0x763] == 0);
-    // ... and loading the save brings back the saved record (mode 0 at boot), which then stays the character's own
+    // and loading the save brings back the saved record (mode 0 at boot), which then stays the character's own
     param(0, "GameData00", 0); run_sd();
     CHECK(std::memcmp(R(noc), saved.data(), 0x778) == 0 && g_saverec_state[34 - kFirstNew] == REC_OWN);
     b[1] = 50; call(34);
@@ -263,7 +263,7 @@ int main() {
         put_file(SIDE0, sidecar_encode(fnv1a64(cur.data(), cur.size()), kMainSaveBytes, "ULES01505GameData00", "DISSIDIA.BIN", rs));
         param(0, "GameData00", 0); run_sd();
         CHECK(g_saverec_state[33 - kFirstNew] == REC_FOLLOW && g_saverec_state[34 - kFirstNew] == REC_FOLLOW);
-        en->charId = 34; ev->charId = 33;                  // ... and with Noctis back at 34 the same old sidecar is his
+        en->charId = 34; ev->charId = 33;                  // and with Noctis back at 34 the same old sidecar is his
         param(0, "GameData00", 0); run_sd();
         CHECK(g_saverec_state[34 - kFirstNew] == REC_OWN && R(noc)[1] == 61 && R(noc)[0] == 34);
         // a character that is not installed keeps its record through a load and a save, and gets it back when it returns

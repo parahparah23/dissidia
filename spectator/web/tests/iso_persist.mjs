@@ -1,5 +1,6 @@
-// Remembered disc: (1) Chromium file handle in IndexedDB (an OPFS file handle stands in for a picked file: same FileSystemFileHandle API, permission granted),
-// (2) browsers without handles: copy into the OPFS, (3) "Forget saved disc". The ISO is a tiny synthetic ISO 9660 image with the three paths the viewer looks up (no game data).
+// Remembered disc: (1) Chromium file handle in IndexedDB (an OPFS file handle stands in for a picked file: same
+// FileSystemFileHandle API, permission granted), (2) browsers without handles: copy into the OPFS, (3) "Forget saved
+// disc".
 import { start, page, shot } from './lib2.mjs';
 const SEC = 2048;
 function mkIso() {

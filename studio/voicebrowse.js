@@ -1,15 +1,11 @@
 /* Move Studio: the voice browser and the character's own voice set. Opened from a voice event's inspector (Browse voices…).
-   - Voice set: this rig's battle voice bank, voice/en/battle/voice_p_<code>_00.scd (the assist rig: _a_00). The game loads
-     it for every fighter whose costume has a .cosx (tools/charmod.py voice_set gives added characters theirs; before that
-     they loaded none). It starts as the based-on character's bank, read from the ISO, until the folder has its own copy.
-   - Custom lines: the slots past the based-on character's, added here (Add a voice line…, or Copy in from Other fighters).
-     The bank keeps the based-on character's id and its slots byte for byte, so in a mirror match the shared cues still
-     play the same clips and the added cues (past that bank's count) only resolve in this one: the same rule as the sound
-     bank (claude/dissidia-fep-ids-and-cpu-ai.md). The first added line makes the folder's own copy, files/voice/<bank>.scd,
-     listed in mod.json files; names are kept in mod.json voice_lines {<bank name>: {slot: name}}.
+   - Voice set: this rig's battle voice bank, voice/en/battle/voice_p_<code>_00.scd (the assist rig: _a_00).
+   - Custom lines: the slots past the based-on character's, added here (Add a voice line…, or Copy in from Other
+     fighters). The bank keeps the based-on character's id and its slots byte for byte, so in a mirror match the
+     shared cues still play the same clips and the added cues (past that bank's count) only resolve in this one: the
+     same rule as the sound bank (claude/dissidia-fep-ids-and-cpu-ai.md).
    - Other fighters: every retail voice bank, to listen to and copy lines in from (a bank is only loaded when that
-     fighter is in the fight, so lines are copied, never referenced).
-   Timeline cues are game cues minus edCueShift (the assist's +50000, editors.js). Loaded after sndbrowse.js. */
+     fighter is in the fight, so lines are copied, never referenced). */
 'use strict';
 const VOXB = { src: 'own', q: '', other: '' };
 const VOX_LANG = 'en';                             // the disc has English battle voices only

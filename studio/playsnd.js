@@ -1,9 +1,6 @@
 /* Move Studio: the sounds of the playing animation, with Sound on (the 3D view's options): sound (0x0303), voice
-   (0x0315), sound-if-part-visible (0x0311), sound-if-form (0x0312) and footsteps (0x060F) play as the playhead passes
-   them. The character's own bank plays without the ISO; shared banks (battle, voices, floors) need it.
-   Footsteps: in game the floor under the fighter picks the bank (map_sound_param.bin: material x 7 kinds x 4 footwear
-   classes, docs/archive/event-ops/E.md); the preview stands on stone (snd_stone) with footwear 0: the cue table below.
-   Also here: folding the 3D view's option row. Loaded after soundshare.js. */
+   (0x0315), sound-if-part-visible (0x0311), sound-if-form (0x0312) and footsteps (0x060F) play as the playhead
+   passes them. */
 'use strict';
 const PSND = { last: null, audio: null, live: new Set(), tabKey: '', play: false };   // play: the pose comes from playback (app.js tick)
 function psndTrack(src, fromPlayback) {          // every sound the Studio starts, so a tab change / pause can stop it
@@ -55,7 +52,7 @@ async function psndPlay(cue, preview) {          // preview: a one-off (the soun
 function psndAfterPose() {
   const cb = $('sndOn'), now = { m: S.motion, t: ticks(S.frame), k: S.step ? S.step.move + ':' + S.step.i : '', on: !!S.playing };
   const L = PSND.last; PSND.last = now;
-  if (!cb || !cb.checked || !S.playing || !PSND.play || S.fxEdit || S.motion < 0 || !L) return;   // scrubbing: silent (2026-10-28)
+  if (!cb || !cb.checked || !S.playing || !PSND.play || S.fxEdit || S.motion < 0 || !L) return;   // scrubbing: silent
   const t = curTL(); if (!t) return;
   let spans;
   if (L.m !== now.m || L.k !== now.k || (!L.on && L.t === 0)) spans = [[-1, now.t]];   // a new animation / press, or play from frame 0: from its start                         // a new animation / press: from its start
@@ -78,8 +75,8 @@ function psndAfterPose() {
   const set = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* per-viewer only */ } };
   if (cb) { cb.checked = get('studio.sound') !== '0'; cb.onchange = () => set('studio.sound', cb.checked ? '1' : '0'); }
   if (!hud || !tog) return;
-  // a menu now (2026-11-01): the button opens the list; it stays open while you tick, a click outside or Esc closes it
-  // fixed to the window, so it lies over the panes instead of being cut off by the 3D view (2026-11-01)
+  // a menu now: the button opens the list; it stays open while you tick, a click outside or Esc closes it fixed to the
+  // window, so it lies over the panes instead of being cut off by the 3D view
   const menu = $('hudMenu');
   const place = () => { if (!menu || !hud.classList.contains('open')) return; const r = tog.getBoundingClientRect(); menu.style.left = r.left + 'px'; menu.style.top = (r.bottom + 6) + 'px'; menu.style.maxHeight = (window.innerHeight - r.bottom - 14) + 'px'; };
   const open = (on) => { hud.classList.toggle('open', on); tog.setAttribute('aria-expanded', String(on)); place(); };

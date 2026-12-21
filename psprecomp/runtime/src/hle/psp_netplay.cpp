@@ -1,4 +1,4 @@
-// runtime/src/hle/psp_netplay.cpp - netplay helpers on top of the ad-hoc emulation (issue #66). See include/psp_netplay.h.
+// runtime/src/hle/psp_netplay.cpp - netplay helpers on top of the ad-hoc emulation. See include/psp_netplay.h.
 #include "psp_netplay.h"
 #include "hle/psp_hle_adhoc.h"
 #include "psp_ge_draw.h"
@@ -105,14 +105,14 @@ void compare(const Mac& peer, uint32_t frame, const Values& mine, const Values& 
         for (size_t i = 0; i < n; i++) if (mine[i] != theirs[i]) { names += ' '; names += field_name((int)i); }
         std::fprintf(stderr, "[NETSYNC] frame %u: %d fields differ:%s\n", frame, differ, names.c_str());
     }
-    // A fight that stays out of sync is not the same fight on every machine (the player may not be able to move on one of them, see
-    // docs/multiplayer.md "Persistent desync"): the first toast lasts 6 s only, so say it again every ~5 s of mismatching with what to do.
-    // PSPRECOMP_DESYNC_TOAST_OLD=1: only the first three reports, as before.
+    // A fight that stays out of sync is not the same fight on every machine (the player may not be able to move on one
+    // of them, see docs/multiplayer.md "Persistent desync"): the first toast lasts 6 s only, so say it again every ~5 s
+    // of mismatching with what to do.
     static const bool old_toast = std::getenv("PSPRECOMP_DESYNC_TOAST_OLD") != nullptr;
     if (!old_toast && g_mismatched >= 150 && (g_mismatched % 150) == 0 && (!g_rb_owns.load() || g_mismatched >= 900)) {
         std::fprintf(stderr, "[NETSYNC] still out of sync with %s after %llu mismatched frames: the fight differs on the machines (other build, other mods, other save data): leave the match from the pause menu\n",
                      mac_str(peer).c_str(), (unsigned long long)g_mismatched);
-        // 27 Nov (user): name the player this machine differs from when known.
+        // name the player this machine differs from when known.
         const std::string who = std::getenv("PSPRECOMP_DESYNC_NAME_OLD") ? std::string() : psp_adhoc_peer_nick(peer.data());
         const std::string txt = "Out of sync with " + (who.empty() ? std::string("another player") : who) + ": this fight has desynced (wrong ver or mods?)";
         ge_draw_toast(txt.c_str(), 5000, 40);
@@ -245,9 +245,8 @@ int psp_netplay_pick_delay() {
     if (set != PSP_NETPLAY_AUTO_DELAY) return set;
     const int rtt = psp_adhoc_ping_ms(), jit = psp_adhoc_ping_jitter_ms();
     const int loss = psp_adhoc_ping_loss_permille();
-    // A path that loses packets (1 % of the pings or more): one frame more. A lost packet's words come with the next one, a frame
-    // later, and with jitter on top the delay for a clean path is one frame short for it (measured 26 Nov, 80 ms + 30 ms jitter +
-    // 2 % loss: starting at 4 the fight held or waited for input all through; the old lead of 5 did not).
+    // A path that loses packets (1 % of the pings or more): one frame more. A lost packet's words come with the next
+    // one, a frame later, and with jitter on top the delay for a clean path is one frame short for it.
     const int d = rtt < 0 ? PSP_NETPLAY_DEFAULT_DELAY : std::min(PSP_NETPLAY_MAX_DELAY, psp_netplay_delay_for(rtt, jit) + (loss >= 10 ? 1 : 0));
     g_auto_delay.store(d, std::memory_order_relaxed);
     if (rtt < 0) std::fprintf(stderr, "[NETPLAY] network delay Auto: %d frames (no ping from the other player yet)\n", d);

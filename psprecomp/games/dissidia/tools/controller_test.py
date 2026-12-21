@@ -320,9 +320,9 @@ def scen_remapkeys(a):
             '17000 key Return down', '17100 key Return up',          # Cross row: wait for a key
             '18500 key J down', '18600 key J up',                    # Cross <- J
             '20000 key Return down', '20100 key Return up',          # again ...
-            '21000 key Escape down', '21100 key Escape up',          # ... Esc cancels
+            '21000 key Escape down', '21100 key Escape up',          # Esc cancels
             '22000 key Return down', '22100 key Return up',          # again ...
-            '23500 mouse 240 176 down', '23600 mouse 240 176 up',    # ... a click on Cancel
+            '23500 mouse 240 176 down', '23600 mouse 240 176 up',    # a click on Cancel
             '24500 key F1 down', '24600 key F1 up',                  # close the menu
             '25500 key J down', '25700 key J up',                    # J twice
             '26000 key J down', '26300 key J up',                    # J = Cross in game

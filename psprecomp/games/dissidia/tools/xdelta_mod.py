@@ -960,8 +960,8 @@ def cmd_layout(a):
             if small in files:
                 off, sz = files[small]
                 blobs.append((off, iso.read(off, sz)[0]))
-        # SYSDIR/OPNSSMP.BIN (880 B on the US disc; a zero-filled 1 MB file on the EU one): the EBOOT's copy windows read it, and the
-        # install folders of some phones lack it (#154)
+        # SYSDIR/OPNSSMP.BIN (880 B on the US disc; a zero-filled 1 MB file on the EU one): the EBOOT's copy windows
+        # read it, and the install folders of some phones lack it
         if "PSP_GAME/SYSDIR/OPNSSMP.BIN" in files and files["PSP_GAME/SYSDIR/OPNSSMP.BIN"][1] <= 64 << 10:
             off, sz = files["PSP_GAME/SYSDIR/OPNSSMP.BIN"]
             blobs.append((off, iso.read(off, sz)[0]))

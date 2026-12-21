@@ -1,6 +1,5 @@
 // Dissidia Move Studio: one place to see a move's animation, place its events and tune its hits, working straight on a
-// character's mod folder (mods/<name>/moveset/p_<code>/). Files are read and written in the exact
-// format tools/charmod_objx.py writes, so `charmod.py build` (and run.sh) pick the changes up.
+// character's mod folder (mods/<name>/moveset/p_<code>/).
 'use strict';
 const $ = (id) => document.getElementById(id);
 const OPS = window.STUDIO_OPS;
@@ -201,11 +200,8 @@ const F = (p) => S.files[p] && S.files[p].obj;
 const msPath = (p) => S.msDir + '/' + p;
 
 function markDirty(paths) { for (const p of paths) if (S.files[p]) S.files[p].dirty = true; refreshStatus(); }
-/* Undo / redo. An entry is the state of the files an edit touched, from before it: [{p, text | bin, dirty, f}] (f: the
-   file's record, to put back a file that was dropped since), or [{effe, dirty}] for the effect package. Undoing an
-   entry pushes the state it replaces onto the other stack, so redo is the same step the other way. A new edit clears
-   the redo stack. The save marker: a save sets dirty on every entry of the files it wrote, so stepping back past a
-   save leaves the file changed (fileChanged then compares with what was saved). */
+/* Undo / redo. An entry is the state of the files an edit touched, from before it: [{p, text | bin, dirty, f}] (f:
+   the file's record, to put back a file that was dropped since), or [{effe, dirty}] for the effect package. */
 const undoRec = (p, f) => (f ? { p, text: f.bin ? null : JSON.stringify(f.obj), bin: f.bin ? f.bin.slice() : null, dirty: f.dirty, f } : { p, gone: true });
 function pushUndo(paths) {
   S.undo.push(paths.map((p) => undoRec(p, S.files[p])));
@@ -669,8 +665,7 @@ function derive() {
     m.branchEx = m.steps.slice(m.branchAt).some((s) => /_EX|_E$/.test(actionTag(s.action)));   // its own actions named _EX: the EX Mode version
   });
   // an HP chain: a move with its own ability whose prereq's second entry is another command and whose first presses are
-  // that move's (all but its last, or all of them): Noctis's Katana of the Warrior after Armiger Assault. It is that
-  // move's HP finisher, listed under it with the brave one (2026-10-28)
+  // that move's (all but its last, or all of them): Noctis's Katana of the Warrior after Armiger Assault.
   S.moves.forEach((m, i) => {
     const pre = (cmds[i] && cmds[i].prereq) || [], p = m.info && m.variantOf == null && pre[1] != null && pre[1] !== 0xFFFF ? byCmd.get(pre[1]) : null;
     if (!p || p === m || p.variantOf != null) return;
@@ -737,16 +732,14 @@ const view = (() => {
   const controls = new THREE.OrbitControls(camera, renderer.domElement);
   controls.target.set(0, 0.85, 0); controls.update();
   // Blender-style camera: drag (left or middle button) orbits, Shift+drag pans, Ctrl+middle-drag and the wheel zoom;
-  // right-drag still pans. OrbitControls already turns a Shift (or Ctrl / Cmd) rotate drag into a pan; the middle
-  // button orbits instead of zooming, except with Ctrl held, chosen just before OrbitControls sees the press
-  // (a capture listener on the canvas runs before its own).
+  // right-drag still pans.
   controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
   renderer.domElement.addEventListener('pointerdown', (e) => {
     controls.mouseButtons.MIDDLE = e.button === 1 && e.ctrlKey && !e.shiftKey ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE;
   }, true);
   renderer.domElement.title = 'Drag to orbit · Shift+drag to pan · wheel or Ctrl+middle-drag to zoom';
-  // the floor: 40 m of quarter-metre cells fading out from 7 m, moved with the camera's target in whole metres (tick), so
-  // a move that travels 10 m still has a floor under it (2026-11-01); colours from the theme variables
+  // the floor: 40 m of quarter-metre cells fading out from 7 m, moved with the camera's target in whole metres (tick),
+  // so a move that travels 10 m still has a floor under it; colours from the theme variables
   const gridMake = () => {
     const g = new THREE.GridHelper(40, 160, new THREE.Color(themeVar('--grid-a') || '#4a4a52'), new THREE.Color(themeVar('--grid-b') || '#2f2f35'));
     g.material.transparent = true; g.material.depthWrite = false;
@@ -776,10 +769,7 @@ function partStates(t, tick) {
   }
   return st;
 }
-/* Weapon parts: every draw bone a ranged "show part" (0x011B) switches anywhere in the moveset. The game starts them
-   hidden (the weapon list fills their visibility entries as {bone, 0, 0} at load) and a ranged show hides its bone
-   again when it ends, so outside their own show ranges they are not drawn (retail Bartz's 13 weapons, seen in game
-   2026-10-20). Parts no event switches stay drawn (Bartz's cape wep16). Cached until the next edit. */
+/* Weapon parts: every draw bone a ranged "show part" (0x011B) switches anywhere in the moveset. */
 function weaponBones() {
   if (S.weaponBones && S.weaponBones.gen === S.gen) return S.weaponBones.set;
   const set = new Set();
@@ -838,7 +828,7 @@ function partDefault(b) {
   return !(g ? g.hidden.has(b) : false) && !weaponBones().has(b);
 }
 /* mod.json body.ex_parts: weapons the game draws in EX Mode only, in place of the others (retail Cloud's wep1, the
-   Ultima Weapon). The game swaps them in its own code, not the moveset, so the preview is told. -> false: hide it */
+   Ultima Weapon). */
 function exWeaponShown(name) {
   const ex = new Set((S.mod && S.mod.body && S.mod.body.ex_parts) || []);
   if (!ex.size) return true;
@@ -862,9 +852,8 @@ function updateParts() {
 const exHook = (k) => ((S.mod && !(S.rig && S.rig.retail) && S.mod.runtime_hooks) || []).find((x) => typeof x === 'string' && x.startsWith(k + '='));
 function exAwayDraws() { const h = exHook('exaway'); return h ? h.slice(7).split(/[,/]/).map(Number).filter((n) => n >= 0) : []; }
 function exRingDraw() { const h = exHook('armiger'); return h ? parseInt(h.slice(8).split(',')[3], 10) : -1; }
-/* mod.json ghostpin=M/M..,FIRST,LAST (roster.cpp ghostpin_bone_post): while one of those motions plays the warp-ghost
-   skeleton stays in the world where the motion started (the dodges the game moves him through itself). With the dummy
-   on the preview moves him too, so g_root is put back where it was on the motion's first tick. */
+/* mod.json ghostpin=M/M..,FIRST,LAST (roster.cpp ghostpin_bone_post): while one of those motions plays the
+   warp-ghost skeleton stays in the world where the motion started (the dodges the game moves him through itself). */
 function ghostPinOf() {
   const h = ((S.mod && S.mod.runtime_hooks) || []).find((x) => typeof x === 'string' && x.startsWith('ghostpin='));
   if (!h) return null;
@@ -908,12 +897,8 @@ function fxPoseAt(tick, mo = S.motion, pi = null) {   // mo, pi: an earlier pres
   }
   return FXP.map.get(key);
 }
-/* 2026-11-01: "Why do effects all vanish when a new animation starts? They should persist". In the game an effect
-   lives out its own lifetime (or its range) after the action that started it hands over; the preview only ran the
-   press on show. With the whole move playing, the effects the earlier presses started run on, each on its own press's
-   clock: attached ones follow the bones as they are now, the rest stay where they were left. Weapon trails (bone effect
-   slots) are the action's and stop with it, so they are left out, as are projectiles and (with the dummy on) contact
-   effects, which the simulation places for the press on show. */
+/* "Why do effects all vanish when a new animation starts? They should persist". In the game an effect lives out its
+   own lifetime (or its range) after the action that started it hands over; the preview only ran the press on show. */
 function fxEarlierInsts(tickNow, now, base) {
   const W = tlWhole(); if (!W || !S.fx || !S.step) return [];
   const cur = W.segs[S.step.i]; if (!cur) return [];
@@ -991,7 +976,7 @@ function fxLabels() {                    // name tags: effects at their attach p
   for (const hl of hits) at(hl.v, 'hitlabel' + (hl.other ? ' other' : ''), hl.text, hl.attrs + ` title="${esc(hl.tip)}"`);
   for (const pl of parts) at(pl.v, 'partlabel' + (pl.flat ? ' flat' : ''), pl.name, ` data-b="${pl.b}" title="${esc(pl.name)}${pl.flat ? ': drawn, but its bones are scaled to nothing in this frame' : ''}. Click: show it in Parts › Hidden at start"`);
   // tags that would overlap stack in a column (top to bottom by where they point), and each stack is centred on the
-  // points its tags belong to, so they stay next to them (2026-11-01: NOC_ARM_SUMMON / GLOW / DISMISS piled up)
+  // points its tags belong to, so they stay next to them
   items.sort((a, b) => a.y0 - b.y0 || a.x - b.x);
   const LH = 17, grp = items.map((_, i) => i), root = (i) => (grp[i] === i ? i : (grp[i] = root(grp[i])));
   items.forEach((it, i) => {
@@ -1028,10 +1013,7 @@ function partLabelSpots() {
   });
   return out;
 }
-/* View → Hits (2026-10-30: "shows a label on the hit and lets you jump to it on the timeline and inspector"): a tag
-   on every hit. With Dummy on, where each hit landed on the dummy (the dots on its path), named with its press (the
-   other presses' hits dimmed); without it, the hit windows live at the playhead, at the middle of their attack spheres.
-   Clicking one puts the press and the playhead on that hit and selects its event (timeline + inspector). */
+/* View → Hits: a tag on every hit. */
 const hitsOn = () => { const cb = $('hitLabelsOn'); return !!cb && cb.checked; };
 function hitEvName(e) { const h = hitOf(e.hit); return h ? h.name || h.id : String(e.hit); }
 function hitLabelSpots() {
@@ -1083,8 +1065,8 @@ function hitJump(k) {
   }
   if (idx >= 0) fxLabelSelect(kind, idx); else { renderAll(); toast(`${h.name}: no event on this timeline names it (started by a runtime hook?)`); }
 }
-/* a simulated shot's tag (2026-10-30: "Clicking on the label should open it in the timeline, not in the effect
-   editor"): its press and the playhead at its birth, and the fire_projectile that started it (the last one before) */
+/* a simulated shot's tag: its press and the playhead at its birth, and the fire_projectile that started it (the last
+   one before) */
 function shotJump(k) {
   const L = DM.sim && DM.sim.shotLog && DM.sim.shotLog[k]; if (!L) return;
   const segs = DM.sim.segs && DM.sim.move === (S.step ? S.step.move : -1) ? DM.sim.segs : dmSegments();
@@ -1101,9 +1083,8 @@ function shotJump(k) {
 }
 /* clicking an effect's tag selects the timeline event that plays it (the inspector shows it), or opens it in the Effects tab
    when no event does; clicking a part's tag opens Parts › Hidden at start in the inspector at that part's row */
-// on press, not click (2026-11-02: "I can't click on the labels"): the tags are rebuilt whenever the view moves (the
-// camera settling, Follow, playback), so the tag under the mouse could be replaced between press and release and the
-// click never fired
+// on press, not click: the tags are rebuilt whenever the view moves (the camera settling, Follow, playback), so the tag
+// under the mouse could be replaced between press and release and the click never fired
 $('fxLabels').addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || !e.target.closest('.hitlabel, .partlabel, .fxlabel.link')) return;
   e.preventDefault(); e.stopPropagation();
@@ -1246,9 +1227,9 @@ function renderLeft() {
   if (S.tab === 'char' && typeof ncLeft === 'function') return ncLeft(L);
   if (S.tab === 'moves') {
     const kindTag = (m, mi) => { const k = mvKindGuess(m), unk = !m.burst && m.variantOf == null && mvEntry(m) && (!k.type || !k.phase); return (k.type === 'brave' || k.type === 'hp' ? `<i class="mvg ${k.type}" title="${k.type === 'hp' ? 'HP attack (□)' : 'Brave attack (○)'}" aria-label="${k.type === 'hp' ? 'HP attack' : 'Brave attack'}"></i>` : '') + (k.type ? `<em class="mvk ${k.type}">${k.type === 'hp' ? 'HP' : 'Brave'}</em>` : '') + (unk ? `<button type="button" class="mvk unk" data-settype="${mi}" title="Brave or HP, ground or air can't be worked out from its first press: Set type">?</button>` : ''); };
-    const rtTag = (m) => (typeof ckMoveHooks === 'function' && ckMoveHooks(m).length ? '<em class="mvk rt" title="Uses runtime hooks: in game it needs the recomp (see the move panel)">recomp</em>' : '');   // after the name (2026-11-01)
-    // what a press plays, by name (2026-11-01): the move that owns the animation when another one does, else its
-    // first hit, else its own "Move 1/3"; the raw animation id stays in the tooltip
+    const rtTag = (m) => (typeof ckMoveHooks === 'function' && ckMoveHooks(m).length ? '<em class="mvk rt" title="Uses runtime hooks: in game it needs the recomp (see the move panel)">recomp</em>' : '');   // after the name
+    // what a press plays, by name: the move that owns the animation when another one does, else its first hit, else its
+    // own "Move 1/3"; the raw animation id stays in the tooltip
     const fam = (m) => { const p = m.chainOf != null ? S.moves.find((x) => x.id === m.chainOf) : null; return [m, ...(m.chains || []), ...(p ? [p, ...(p.chains || [])] : [])].map((x) => x.name); };
     const pressName = (m, s) => {
       if (s.motion < 0) return '?';
@@ -1265,8 +1246,8 @@ function renderLeft() {
         if (head) return `<div class="mv-group">${esc(head)}</div>`;
         const mq = esc([m.name, ...m.steps.map((s) => (s.motion >= 0 ? motionName(s.motion) : ''))].join(' ').toLowerCase());
         if (chainRow) {                                  // an HP follow-up, under its combo: picks it as the finisher and plays the whole chain
-          // only while its combo is closed (2026-11-01: "when open this is awkward"): an open combo shows it as its finisher
-          // (it stays in the list, hidden, so a search still finds it: mvFilter)
+          // only while its combo is closed: an open combo shows it as its finisher (it stays in the list, hidden, so a
+          // search still finds it: mvFilter)
           const pi = S.moves.findIndex((x) => x.id === m.chainOf), pm = S.moves[pi];
           const pch = pm ? (pm.chains || []).map((c) => S.moves.indexOf(c)) : [], pcur = S.step && (S.step.move === pi || pch.includes(S.step.move));
           const inOpen = !!pm && (pcur ? S.openMove !== -1 : S.openMove === pi);
@@ -1316,7 +1297,7 @@ function renderLeft() {
     const headGo = (h, chev) => {
       S.finisher = S.finisher || {};
       if (h.dataset.chain) { const c = S.moves[+h.dataset.m]; S.finisher[c.chainOf] = +h.dataset.m; }   // a follow-up row: the finisher its combo shows
-      else if (S.moves[+h.dataset.m] && (S.moves[+h.dataset.m].chains || []).length) S.finisher[S.moves[+h.dataset.m].id] = -1;   // the combo's name: the combo itself (its Details), not the picked finisher (2026-11-02: Armiger Assault showed Katana of the Warrior's Details)
+      else if (S.moves[+h.dataset.m] && (S.moves[+h.dataset.m].chains || []).length) S.finisher[S.moves[+h.dataset.m].id] = -1;   // the combo's name: the combo itself (its Details), not the picked finisher
       openMove(+h.dataset.m, chev);
     };
     L.querySelectorAll('.mv-head').forEach((h) => {
@@ -1355,8 +1336,8 @@ function setMotion(mi) { S.fxEdit = null; S.projOnly = null; S.motion = mi; S.fr
 function playAuto() { S.playing = !!S.autoplay; if ($('playBtn')) $('playBtn').textContent = S.playing ? '❚❚' : '▶'; }
 function setFrame(f) { S.frame = Math.max(0, Math.min(f, motionLen(S.motion))); pose(); updatePlayhead(); }
 const fxuShortName = (r) => ((S.fx && S.fx.fep.names[r.effect]) || {}).name ? S.fx.fep.names[r.effect].name.replace(/^P\d+_/, '').replace(/_LEAF_\d+$/, '') : '#' + r.effect;
-/* effects an event plays without naming them (2026-10-28: "This GS120 Katana hit isn't in the timeline"): a hit
-   window's contact effect (the hit's hit_effect_bit group) and a shot's visuals, by row, for the lane labels */
+/* effects an event plays without naming them: a hit window's contact effect (the hit's hit_effect_bit group) and a
+   shot's visuals, by row, for the lane labels */
 function impliedFx(t, mo = S.motion, ph = stepPhase()) {
   const out = new Map(); if (!S.fx || !t || typeof fxInstances !== 'function') return out;
   let insts = [];
@@ -1466,7 +1447,7 @@ const TL_FOLD = foldLoad('studio.tlFold'), SEC_FOLD = foldLoad('studio.secFold')
 /* the timeline's Show filter (every kind, one category, or the effects that play with the animation) and its Group
    switch (by category, foldable; off = every event in time order), remembered per browser */
 const TL_SHOW_OPTS = () => [['all', 'Everything'], ...OPS.cats.map((c) => [c, c]), ['mfx', 'With the animation']];
-// the kinds ticked (2026-10-30: "Can this be multiselect"), or null for everything
+// the kinds ticked, or null for everything
 function tlShowGet() { const el = $('tlShow'); const v = el ? [...el.selectedOptions].map((o) => o.value).filter((x) => x !== 'all') : []; return v.length ? new Set(v) : null; }
 const tlShowName = (v) => (v === 'mfx' ? 'With the animation' : v);
 function tlGroupGet() { return !$('tlGroup') || $('tlGroup').checked; }
@@ -1492,12 +1473,9 @@ function tlQuery() {                           // the search's words; "press 2" 
     q.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); if (q.value) { q.value = ''; q.oninput(); } else q.blur(); } };
   }
 })();
-/* The whole move selected (2026-10-30: "When I have a full move selected the timeline just vanishes at a certain
-   point. I want to be able to see the full timeline so I can check blends between presses"): every press end to end on
-   one frame scale, each starting where the one before hands over (its chain window, or its end with "Full animations",
-   as the preview plays them). A press's events past its hand-over are drawn faint: they only run if the next press
-   comes later than the earliest it can. The playhead, ruler and arrow keys run over the whole move; picking an event
-   (or scrubbing into another press) shows that press. */
+/* The whole move selected: every press end to end on one frame scale, each starting where the one before hands over
+   (its chain window, or its end with "Full animations", as the preview plays them). A press's events past its
+   hand-over are drawn faint: they only run if the next press comes later than the earliest it can. */
 function tlWhole() {                           // null, or { m, total, segs: [{ ...mvSegments, at (its first frame here), t (its timeline) }] }
   if (!S.moveOnly || !S.step || S.fxEdit || !S.moves || typeof mvSegments !== 'function') return null;
   const m = S.moves[S.step.move]; if (!m || (S.comp && typeof compObj === 'function' && compObj())) return null;
@@ -1587,7 +1565,6 @@ function renderTimeline() {
     return `<div class="lane${sel ? ' selrow' : ''}" style="width:${width}px"><span class="lane-label" style="width:${LABEL_W}px" data-k="${r.kind[0]}" data-i="${r.idx}"${dS(src)} title="${esc(pre + (own != null ? label + ': ' : '') + (r.info.desc || ''))}">${dot}${pn(src)}${esc(shown)}</span>${bar}</div>`;
   };
   // effect placements the game plays by themselves when this animation starts (no event): Bartz's package has some
-  // (2026-10-28: Blitz Attack showed two sparks with one event)
   const mfxSt = (r) => Math.max(0, r.delay) / 2;
   const mfxLane = ({ r, src }) => {
     const nm = fxuShortName(r), fi = fxInfoCached(r.id), st = mfxSt(r), len = fi && fi.duration ? fi.duration / 2 : 10;
@@ -1595,9 +1572,7 @@ function renderTimeline() {
     const dot = group ? '' : '<i class="tl-cat" style="background:var(--c-fx, var(--c-other))" title="With the animation"></i>';
     return `<div class="lane${sel ? ' selrow' : ''}" style="width:${width}px"><span class="lane-label" style="width:${LABEL_W}px" data-mfx="${r.index}"${dS(src)} title="Plays with the animation, no event: placement ${r.id} on ${esc(r.bone || 'the character')}">${dot}${pn(src)}Effect · ${esc(nm)} · ${esc(r.bone || '')}</span><div class="ev mfx${sel ? ' sel' : ''}" data-mfx="${r.index}"${dS(src)} style="left:${LABEL_W + (src.at + st) * px}px;width:${Math.max(3, len * px)}px;background:var(--c-fx, var(--c-other))" title="${esc(nm)}: plays from frame ${st} with the animation (no event)"></div></div>`;
   };
-  // the timeline's Show filter and Group switch (2026-10-30: "you can choose to only show hits for example and all
-  // the other groups disappear. You can disable grouping to see everything side by side")
-  // and the search (2026-10-30: "Lets add a search here"): every word must be found in the lane's text (its label,
+  // the timeline's Show filter and Group switch and the search: every word must be found in the lane's text (its label,
   // effect and hit names, kind, event code, the press number "press 2")
   const show = tlShowGet(), group = tlGroupGet(), q = tlQuery();
   // what a projectile event sets off, in lanes under it (projtl.js)
@@ -1648,9 +1623,8 @@ function renderTimeline() {
     const x = lanes ? Math.max(b.left + LABEL_W, Math.min(b.left + lanes.clientWidth - Math.max(6, px * 0.6), ev.clientX)) : ev.clientX;
     const G = Math.round(((x - r.left) - LABEL_W) / px * 2) / 2; if (tlWhole()) tlGoto(G); else setFrame(G);
   };
-  // scrubbing past either edge (2026-10-30: "When I scrub out of view it should scroll"): the lanes scroll along
-  // while the pointer is held there, at an animation pace (request: "way too fast"): 8 frames a second just past the edge,
-  // up to 45 when far out, whatever the zoom. Nothing on the page is text-selected while scrubbing.
+  // scrubbing past either edge: the lanes scroll along while the pointer is held there, at an animation pace (request:
+  // "way too fast"): 8 frames a second just past the edge, up to 45 when far out, whatever the zoom.
   let last = null, raf = 0, prevT = 0;
   const edge = (now) => {
     raf = 0; if (!last || !lanes) return;
@@ -1676,8 +1650,8 @@ function renderTimeline() {
 /* inspector sections fold by their title (click it): the title's own text is the key, so "Effects & sound", "Voice",
    "Hit" ... stay folded from one event to the next */
 const secKey = (h3) => { for (const n of h3.childNodes) if (n.nodeType === 3 && n.textContent.trim()) return n.textContent.trim().toLowerCase(); return ''; };
-/* a section title's tooltip says what the section is for (2026-10-31: "Rather than show or fold, we should have a
-   tooltip explaining what this section is for"); matched on the title's key, first match wins; no match, no tooltip */
+/* a section title's tooltip says what the section is for; matched on the title's key, first match wins; no match, no
+   tooltip */
 const SEC_HELP = [
   [/^type$/, 'What kind of attack this is (brave or HP) and where it can start'],
   [/^details$/, 'The move\'s name, help text and what it costs to learn and equip'],
@@ -1755,7 +1729,7 @@ function updatePlayhead() {
   phClip();
 }
 /* the playhead never draws over the sticky label column (or past the right edge): when it is scrolled out of view a
-   small arrow at that edge of the lanes points to it instead (2026-10-28); click the arrow to scroll to it */
+   small arrow at that edge of the lanes points to it instead; click the arrow to scroll to it */
 function phClip() {
   const lanes = $('lanes'), ph = $('playhead'); if (!lanes) return;
   let a = $('phArrow');
@@ -1786,9 +1760,9 @@ function selectEvent(kind, idx, jump) {
 }
 /* the selected event's lane scrolled into view (after add, paste, duplicate, an alert, the keyboard) */
 function selReveal() { const row = $('lanesInner') && $('lanesInner').querySelector('.lane.selrow'); if (row) row.scrollIntoView({ block: 'nearest' }); }
-/* the timeline from the keyboard: the lane labels are one tab stop (the selected one, else the first), ↑/↓ go from row to
-   row, Enter selects (and moves the playhead), Alt+←/→ nudges the selected event half a frame, Shift+Alt+←/→ its end.
-   Nudges in a row (the same event and edge, within 1.5 s) are one undo step. */
+/* the timeline from the keyboard: the lane labels are one tab stop (the selected one, else the first), ↑/↓ go from
+   row to row, Enter selects (and moves the playhead), Alt+←/→ nudges the selected event half a frame, Shift+Alt+←/→
+   its end. */
 const tlLabels = () => [...$('lanesInner').querySelectorAll('.lane-label[data-k]')];
 const tlLabelFocused = () => { const a = document.activeElement; return !!(a && a.matches && a.matches('#lanesInner .lane-label[data-k]')); };
 function tlFocusSel() { const el = $('lanesInner').querySelector('.lane.selrow .lane-label[data-k]'); if (el) { el.tabIndex = 0; el.focus({ preventScroll: true }); } }
@@ -1817,9 +1791,8 @@ function tlNudge(dir, end) {
 }
 /* what the drawn timeline depends on besides the selection (renderTimeline notes it as it starts) */
 const tlSelSig = () => JSON.stringify([S.motion, S.step && S.step.move, S.step && S.step.i, !!S.whole, !!S.moveOnly, S.gen || 0, S.mfxSel, S.projFocus, !!S.fxEdit, S.comp && S.comp.path]);
-/* only the selection moved (review 2026-11-01: every click redrew the whole timeline): move the selected marks to the
-   new lane instead of redrawing. Anything else (another press, a folded category to open or close, a projectile focus)
-   -> false, and the caller redraws */
+/* only the selection moved: move the selected marks to the new lane instead of redrawing. Anything else (another
+   press, a folded category to open or close, a projectile focus) -> false, and the caller redraws */
 function tlSelectFast(kind, idx, was) {
   const inner = $('lanesInner'); if (!inner || S._tlDrawn !== tlSelSig()) return false;
   const W = tlWhole(), seg = W ? `[data-s="${S.step.i}"]` : '';
@@ -1868,12 +1841,7 @@ function startDrag(ev, el) {
 
 /* ====================================================== inspector */
 const fTip = (t) => (t && typeof edTip === 'function' ? edTip(t) : '');   // the "?" help bubble (editors.js)
-/* Number fields step by what they hold (2026-10-30: "When editing a float like this, can the default be incrementing
-   by 0.1 instead of 1? Can we determine which makes sense depending on the value?"). A field whose author set a step
-   (frames 0.5, radii 0.05 ...) keeps it. The rest (no step, or step="any", which Chrome steps by 1): a decimal field
-   (data-num="float", a float value data-f, or a value with decimals; once seen, remembered) steps 0.1, 0.01 below 0.1
-   and 1 from 50; a whole number steps 1. Shift + ↑/↓ steps ×10, Alt + ↑/↓ ÷10. The step is set before each spin or key,
-   so the browser's own arrows and spinner use it. */
+/* Number fields step by what they hold. A field whose author set a step (frames 0.5, radii 0.05 ...) keeps it. */
 function numStep(el) {
   if (!('step0' in el.dataset)) el.dataset.step0 = el.getAttribute('step') || '';
   const s0 = el.dataset.step0;
@@ -1918,8 +1886,8 @@ function effectSelect(v, attrs, noneZero) {
 }
 const argLabel = (n) => (OPS.arg_labels && OPS.arg_labels[n]) || (n.charAt(0).toUpperCase() + n.slice(1)).replace(/_/g, ' ');
 function numField(label, value, attrs = '', tip = '') { return `<div class="field"><label>${label}${fTip(tip)}</label><input type="number" ${attrs} value="${esc(value)}"></div>`; }
-/* <details> sections (Parts › Hidden at start, Duplicate this animation, ...) stay open across re-renders: ticking a part
-   rebuilds the panel, which used to fold the list shut. Key: the summary text without counts in brackets. */
+/* <details> sections (Parts › Hidden at start, Duplicate this animation, ...) stay open across re-renders: ticking a
+   part rebuilds the panel, which used to fold the list shut. */
 const DET_OPEN = new Set();
 const detKey = (d) => { const s = d.querySelector(':scope > summary'); return s ? s.textContent.replace(/\([^)]*\)/g, '').trim() : ''; };
 (function detWire() {
@@ -1943,7 +1911,7 @@ function renderInspector() {
   if (I) {
     if (DET_OPEN.size) I.querySelectorAll('details').forEach((d) => { if (DET_OPEN.has(detKey(d))) d.open = true; });
     // the fold chevrons (and folded sections) now, not from the observer a moment later: the scroll is restored against
-    // the panel's final height (2026-10-30: each spinner click shifted the panel down 2 px near its bottom)
+    // the panel's final height
     secFoldApply(I);
     if (sc && head() === was) {
       sc.scrollTop = top;
@@ -2012,8 +1980,8 @@ function renderStepHTML() {
   const n = S.gmo ? S.gmo.motions.length : 0;
   let opts = '';
   for (let i = 0; i < n; i++) opts += `<option value="${i}"${i === s.motion ? ' selected' : ''}>${esc(motionName(i))}${S.tlOfMotion.has(i) ? '' : ' (no events)'}</option>`;
-  // trimmed (2026-10-31: "Lots of the detail in here is unnecessary repetition"): no help text (the move's Details
-  // has it), and the ids line is the press label's tooltip; whether it needs a press or follows on hit stays beside it
+  // trimmed: no help text (the move's Details has it), and the ids line is the press label's tooltip; whether it needs
+  // a press or follows on hit stays beside it
   const ids = m.burst ? `EX Burst · script ${s.script} · ${s.role}` : `command ${m.hexId} · action ${s.action} · script ${s.recordScript != null ? s.recordScript + ' → ' + s.script : s.script}`;
   const how = m.burst ? '' : s.flags & 0x100 ? ' · needs a press' : ' · follows on hit';
   return `<div class="sec"><h3>${esc(m.name)} <small title="${esc(ids)}">press ${s.i + 1} of ${m.steps.length}${how}</small></h3>
@@ -2034,10 +2002,8 @@ function wireStep() {
     if (!S.tlOfMotion.has(mi)) toast(motionName(mi) + ' has no events yet: create its timeline in the inspector.');
   };
 }
-/* the Animation section (2026-10-31: "The only useful bit is the edit in blender. Perhaps we should trim this and
-   have the detail in an optional accordion"): Open in Blender in its header, the animation's name, length and users on
-   one line, the rest (events, the timeline hint, Duplicate) in a Details fold. Then Travel, the parts shown at start
-   and the runtime hooks; the checks are in the Alerts section at the top. */
+/* the Animation section: Open in Blender in its header, the animation's name, length and users on one line, the rest
+   (events, the timeline hint, Duplicate) in a Details fold. */
 function renderAnimHTML() {
   const i = S.motion, t = curTL(), used = S.usedBy.get(i) || [], bl = S.rig && !S.rig.retail;
   let h = `<div class="sec" id="animSec"><h3>Animation${bl ? `<button type="button" class="mini" data-blopen="${i}" title="Show this animation in Blender to change the pose and timing (needs Blender open with the Dissidia add-on 0.24+). Save moves to folder there, then Reload here to see the change."><i class="ic ic-external-link" aria-hidden="true"></i> Open in Blender</button>` : ''}</h3>
@@ -2056,8 +2022,7 @@ function renderAnimHTML() {
   if (typeof tmgSafeHTML === 'function') h += tmgSafeHTML(i);
   if (typeof camkSafeHTML === 'function') h += camkSafeHTML(i);
   if (!t) return h;
-  // the parts drawn when it starts (request: "Is this just for showing and hiding parts? If so it should be called that, and
-  // lose the hidden at start accordion"): ticked = shown; unticking writes a frame-0 hide_part_once as before
+  // the parts drawn when it starts (request: "Is this just for showing and hiding parts?
   const hides = new Set(t.keyed.filter((e) => isSetupHide(e, 'keyed')).map((e) => partIndex(e.part ?? (e.args || [])[0])));
   const parts = S.gmo ? S.gmo.bones.map((b, bi) => ({ b, bi })).filter((x) => x.b.drawPart > 0) : [];
   parts.sort((a, b) => a.b.name.localeCompare(b.b.name, undefined, { numeric: true }));
@@ -2147,7 +2112,7 @@ function renderEvent(I, kind, idx, e) {
   let fi = fxId != null && !(oc === 0x0219 && kind === 'ranged') ? fxInfoCached(fxId) : null;
   const placeFx = fi && fxId != null && oc !== 0x042A;   // bone_effect ids (9999 trails) are shared slots: not here
   if (fi) h += fxHTML(fi, fxId) + (placeFx ? fxPlaceHTML(fi, fxId) : '');
-  else if (e.hit !== undefined) {               // a hit window: the contact effect its hit plays where it lands (2026-10-28)
+  else if (e.hit !== undefined) {               // a hit window: the contact effect its hit plays where it lands
     const c = hitContactFx(hitOf(e.hit));
     const hh = hitOf(e.hit), ro = !hh || hh.raw || S.readOnly ? ' disabled' : '';
     const pick = hh && S.fx ? `<button type="button" class="apbtn" id="cfxPick"${ro} aria-haspopup="listbox" title="Pick the effect this hit plays where it lands"><span class="mono">${esc(c ? fxuShort(c.fi.name) : 'None')}</span><small>${c ? 'bit ' + c.bit : 'no contact effect'}</small><span class="ap-ch" aria-hidden="true">▾</span></button>` : '';
@@ -2168,9 +2133,8 @@ function renderEvent(I, kind, idx, e) {
   if (trv) trvSafeWire(S.motion);
   const cp = $('cfxPick'); if (cp) cp.onclick = () => cfxOpen(cp, hitOf(e.hit), e, (fn) => hitEdit(p, kind, idx, fn));
 }
-/* the contact effect a hit plays where it lands, picked from a list (request: "This should let me choose the effect"). A hit
-   names a group bit, not an effect: every effect record whose mask has that bit plays (fxGroupHas). The list is the
-   groups the character's package has, each shown by the effect it plays; hovering one previews it on this hit. */
+/* the contact effect a hit plays where it lands, picked from a list (request: "This should let me choose the
+   effect"). A hit names a group bit, not an effect: every effect record whose mask has that bit plays (fxGroupHas). */
 function cfxChoices() {
   if (!S.fx || typeof fxGroupHas !== 'function') return [];
   const by = new Map();
@@ -2244,13 +2208,10 @@ function cfxOpen(anchor, h, ev, apply) {     // apply(fn): the edit, as hitEdit 
   const cur = list.querySelector('.ap-row.cur'); if (cur) cur.scrollIntoView({ block: 'nearest' });
   q.focus();
 }
-/* the effect event's picker plays the effect under the pointer (request: "When adding an effect, can we show a preview of
-   the effect on screen"): the event's effect is swapped for the hovered one (not an edit: no undo step) and loops for
-   as long as that effect lasts; closing the list puts the effect and play / pause back (a pick then commits as a
-   normal edit). Effects is switched on while it previews if it was off. Only the effect plays (2026-11-01: "it
-   should just show the effect, not play the animation as well"): the playhead and the pose hold still, playback is
-   paused, and fxRefresh draws just this event's effect on its own clock (FXEV.t ticks since it starts), attached to
-   the character as it stands. */
+/* the effect event's picker plays the effect under the pointer (request: "When adding an effect, can we show a
+   preview of the effect on screen"): the event's effect is swapped for the hovered one (not an edit: no undo step)
+   and loops for as long as that effect lasts; closing the list puts the effect and play / pause back (a pick then
+   commits as a normal edit). */
 var FXEV = null;                         // var: fxRefresh (above) reads it, maybe before this line has run
 function fxEvPreview(p, kind, idx) {
   return (v) => {
@@ -2303,16 +2264,15 @@ function fxHTML(fi, id) {
     ${notes.length ? `<p class="note">Preview: ${esc(notes.join('; '))}.</p>` : ''}
     <div class="fxthumbs" id="fxThumbs"></div></div>`;
 }
-/* an effect event's placement (request: "If we can control the size and rotation can we add it to the inspector for an
-   effect"): the FEPA record(s) of the event's effect id hold where it plays relative to its bone (offset, rotation in
-   degrees, size). They belong to the id, so every event playing that id changes; "Give this event its own copy" first
-   copies the record(s) to a new id and points this event at it. */
+/* an effect event's placement (request: "If we can control the size and rotation can we add it to the inspector for
+   an effect"): the FEPA record(s) of the event's effect id hold where it plays relative to its bone (offset,
+   rotation in degrees, size). */
 const FX_EV_OPS = [0x0219, 0x042F, 0x0466];
 /* "A change goes to: This event / All N events": data that several events use (an effect placement, a hit, a hitbox group,
    a projectile). attr names the buttons' data attribute ("one" / "all"); cur is the current choice (default "one": the
    first change gives this event its own copy, in the same undo step) */
 const scopeSeg = (attr, cur, users, oneTip, allTip, noun = 'events') => `<div class="field"><label>A change goes to</label><div class="seg fxscope"><button type="button" ${attr}="one" aria-pressed="${cur !== 'all'}" title="${esc(oneTip)}">This event</button><button type="button" ${attr}="all" aria-pressed="${cur === 'all'}" title="${esc(allTip)}">All ${users} ${noun}</button></div></div>`;
-// hits, hitbox groups and projectiles (2026-11-01: the same switch as effect placements, This event by default)
+// hits, hitbox groups and projectiles
 S.dscope = { hit: 'one', group: 'one', proj: 'one' };
 const dscopeShared = (k, users) => S.dscope[k] !== 'all' && users > 1;
 function dscopeWire(k) {
@@ -2331,9 +2291,8 @@ function fxPlaceHTML(fi, id) {
     ${users > 1 && !S.readOnly ? scopeSeg('data-fxscope', S.fxScope, users, 'The first change gives this event its own copy of the placement (a new effect id); the others keep theirs', `Effect id ${id}'s placement, so every event that plays it`) : ''}
     <p class="note">Relative to ${r.bone ? 'the bone <b>' + esc(r.bone) + '</b>' : 'where the event puts it'}. ${users > 1 ? (S.fxScope === 'all' ? `Effect id ${esc(String(id))} is played by ${users} events: a change here changes all of them.` : `Effect id ${esc(String(id))} is played by ${users} events: your first change gives this one its own copy, the others stay as they are.`) : 'Only this event plays it.'}${fi.recs.length > 1 ? ` It has ${fi.recs.length} placements (by bone); a change here goes to all of them.` : ''}</p></div>`;
 }
-/* the bone an attached effect follows (FEPA +0xA8, by name, so any of the character's bones). 2026-11-01: "Why don't
-   we add that to placement?" (to move NOC_ARM_SUMMON from l_wep2 to the hand). Target-1 records ignore the name in the
-   game (fxRecBone), and an id with placements on several bones keeps one each, so the picker is off for both. */
+/* the bone an attached effect follows (FEPA +0xA8, by name, so any of the character's bones). "Why don't we add that
+   to placement?" (to move NOC_ARM_SUMMON from l_wep2 to the hand). */
 function fxBoneField(fi) {
   const r = fi.recs[0];
   if (!r || !r.bone) return '';
@@ -2345,9 +2304,8 @@ function fxBoneField(fi) {
 let FX_PLACE_BUSY = false;
 function fxPlaceWire(p, kind, idx, fi, id) {
   if (!$('evfxRot0')) return;
-  // the placement belongs to the effect id, which other events may play too (2026-10-30: "If I change the size for
-  // one instance of an effect it changes both"): with "This event" (the default) a shared id is copied to a new id for
-  // this event first, in the same undo step, and only the copy changes
+  // the placement belongs to the effect id, which other events may play too: with "This event" (the default) a shared
+  // id is copied to a new id for this event first, in the same undo step, and only the copy changes
   const set = (o, k, v) => {
     if (!isFinite(v) || FX_PLACE_BUSY) return;   // (a redraw mid-change blurs the field: its change must not run twice)
     const rec = fxuPkg().fepa.records[fi.recs[0].index];
@@ -2507,9 +2465,7 @@ function hitCopyOf(h, hits) {
   const copy = JSON.parse(JSON.stringify(h)); copy.id = hex4(nid); copy.name = base + '_' + k; delete copy.name_raw;
   return copy;
 }
-/* a change to the hit of the event F(p)[kind][idx]: fn(hit) edits it. With "This event" and a hit other events use too,
-   the hit is first copied for this event (hitCopyOf) and the event pointed at the copy, all in one undo step.
-   Returns the hit that changed (the copy, or the hit itself). */
+/* a change to the hit of the event F(p)[kind][idx]: fn(hit) edits it. */
 function hitEdit(p, kind, idx, fn) {
   const hp = msPath('hits.json'), h = hitOf(F(p)[kind][idx].hit); if (!h) return null;
   if (dscopeShared('hit', hitUsers(h).length)) {
@@ -2562,7 +2518,7 @@ function openAddMenu(anchor) {
   const m = document.createElement('div'); m.className = 'menu'; m.id = 'addMenu';
   m.innerHTML = '<input type="search" id="addFilter" placeholder="Find an event (hit, chain, sound, invincible …)" aria-controls="addList" aria-label="Find an event"><div class="list" id="addList" role="listbox" aria-label="Events"></div><div class="menu-foot" aria-hidden="true">◆ one frame · ▬ range</div>';
   document.body.appendChild(m); menuPlace(m, anchor, 370);
-  // Effect is one entry (2026-10-30): timed, variant and the roll are picked in its inspector (FX_MODES)
+  // Effect is one entry: timed, variant and the roll are picked in its inspector (FX_MODES)
   const fxKey = opKey(0x0219, 'keyed');
   const entries = Object.entries(OPS.ops).filter(([k, v]) => (v.uses > 0 || v.name) && !FX_MENU_HIDE.has(parseInt(v.op, 16))).map(([k, v]) => ({ k, v: k === fxKey ? { ...v, desc: FX_MENU_DESC, more: 'timed time variant rare roll' } : v }));
   const draw = () => {
@@ -2596,8 +2552,8 @@ function openAddMenu(anchor) {
 }
 function outside(ev) { const m = $('addMenu'); if (m && !m.contains(ev.target)) closeMenus(); }
 function closeMenus() { const m = $('addMenu'); if (m) m.remove(); document.removeEventListener('pointerdown', outside); }
-/* an op used both ways (Effect 0x0219: one frame with an effect id; ranged with a number that isn't an effect) is added
-   in the form the game uses most (2026-10-30: adding Effect gave the ranged form, with no effect to pick) */
+/* an op used both ways (Effect 0x0219: one frame with an effect id; ranged with a number that isn't an effect) is
+   added in the form the game uses most */
 function addKind(info) {
   const r = info.kinds.includes('ranged'), k = info.kinds.includes('keyed'); if (!r || !k) return r ? 'ranged' : 'keyed';
   const u = (x) => ((info.shape || {})[x] || {}).uses || 0;
@@ -2636,8 +2592,7 @@ function newEvent(key, p, t0) {                 // { kind, e } of op key at tick
   return { kind, e };
 }
 
-/* Effect: one entry for the events that play an effect (2026-10-30: "What's the difference between all of these?
-   Can we just have Effect as an option and you choose the subset in the inspector?"):
+/* Effect: one entry for the events that play an effect:
      - on its frame (0x0219 keyed): the usual one;
      - at a move time (0x0466, ranged): while its range runs, plays the effect once when the action's total time reaches
        a tick, on a bone; for animations that loop or hold, where a frame comes round again but the tick doesn't;
@@ -2697,10 +2652,7 @@ function fxRollWire(p) {
 }
 
 /* ====================================================== checks */
-// The 16-at-once limit is the draw-part registry (Noctis: only the first 16 ranged hides of a timeline ever ran). Other
-// ranged events have no such cap: retail Cloud runs 17 at once in _703A (8 bone effects, hits, sweeps, face textures).
-// Events after the animation's end are fine too: the timeline keeps running while the last frame holds (retail Cloud
-// plays sounds and voices there).
+// The 16-at-once limit is the draw-part registry (Noctis: only the first 16 ranged hides of a timeline ever ran).
 const VIS_OPS = [0x011B, 0x011C];
 function runChecks() {
   const out = [];
@@ -2739,7 +2691,7 @@ function runChecks() {
   if (typeof ckMore === 'function') try { out.push(...ckMore()); } catch (e) { console.warn('studio: checks', e); }
   S.checks = out;
   const nP = out.filter((c) => c.level !== 'info').length;
-  // the alerts button next to Undo (2026-10-31: "Alerts should go in an icon popover next to undo")
+  // the alerts button next to Undo
   const b = $('checksBtn'); b.hidden = !S.moves || !out.length;
   if (!out.length && S.showChecks) { S.showChecks = false; renderInspector(); }
   b.innerHTML = `<i class="ic ${nP ? 'ic-triangle-alert' : 'ic-circle-alert'}" aria-hidden="true"></i><span class="cnt">${nP || out.length}</span>`;
@@ -2969,7 +2921,7 @@ $('playBtn').onclick = () => {
 };
 $('addBtn').onclick = (e) => openAddMenu(e.currentTarget);
 $('zoom').oninput = () => { renderTimeline(); zoomSync(); };
-/* zoom as two buttons (2026-11-01: "The zoom can be streamlined"); the hidden range keeps the level */
+/* zoom as two buttons; the hidden range keeps the level */
 function zoomSync() { const z = $('zoom'); $('zoomOut').disabled = +z.value <= +z.min; $('zoomIn').disabled = +z.value >= +z.max; }
 function zoomStep(d) { const z = $('zoom'), v = Math.max(+z.min, Math.min(+z.max, Math.round(+z.value * (d > 0 ? 1.25 : 0.8)) || +z.value + d)); if (v === +z.value) return; z.value = v; z.oninput(); }
 $('lanes').addEventListener('wheel', (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); zoomStep(e.deltaY < 0 ? 1 : -1); }, { passive: false });

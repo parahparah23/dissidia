@@ -1,8 +1,6 @@
 // Headless Move Studio for tools/d1_moves.py: opens <src mods dir> (d1bartz = Dissidia (2008) Bartz in the 012 layout,
 // bartz = retail Bartz as Save as mod lays it out), and copies the given D1 commands into bartz with the Studio's own
-// copy-a-move code (studio/copy.js), then saves. Needs Chrome / Chromium and the playwright-core package
-// (CHROME=<binary>, NODE_PATH pointing at its node_modules).
-// node d1_moves_studio.js <studio index.html> <src mods dir> <012 iso> <out dir> <cmd,cmd,...>
+// copy-a-move code (studio/copy.js), then saves.
 const { chromium } = require('playwright-core');
 const fs = require('fs'), path = require('path');
 const [, , html, srcDir, iso, outDir, cmdList] = process.argv;

@@ -1,9 +1,5 @@
-// Dissidia 012: which stage materials reflect (issue #2), by texture-pack id (psp_refl_table.h). A texture not listed here does not
-// reflect (grass, dirt, rock, wood, cloth, characters). Picked by eye from every battle stage's textures (texpack_extract.py on
-// PACKAGE.BIN; the comment is the stage model and the texture's index among that model's textures). reflectivity.txt in the game
-// folder overrides any entry (`<id> <reflectivity> [roughness] [metal] [water]`, reflectivity 0 turns one off); PSPRECOMP_REFL_MASK_DEBUG=1
-// tints what reflects. Columns: reflectivity (strength), roughness (0 mirror .. 1 broad sheen: blur + damped Fresnel), metal (tint),
-// water (the reflection follows the animated ripples).
+// Dissidia 012: which stage materials reflect, by texture-pack id (psp_refl_table.h). A texture not listed here does
+// not reflect (grass, dirt, rock, wood, cloth, characters).
 #include "psp_refl_table.h"
 #include <iterator>
 

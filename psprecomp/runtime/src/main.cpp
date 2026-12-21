@@ -25,9 +25,9 @@
 #ifndef PSPRECOMP_GEN_FP
 #define PSPRECOMP_GEN_FP ""
 #endif
-// 6 hex digits of the generated code's hash (cmake/psp_gen_fp.cmake), "" when not computed; part of the online build id (net_packs.cpp). Here, in the
-// game target, not in the core: an SDK build (Android, the release installers) links a prebuilt core that never saw this game's generated code
-// (19 Dec: the APK's core hashed the main output only, 442ebf vs the desktop / Deck 7c2c09, "fingerprint mismatch" online).
+// 6 hex digits of the generated code's hash (cmake/psp_gen_fp.cmake), "" when not computed; part of the online build id
+// (net_packs.cpp). Here, in the game target, not in the core: an SDK build (Android, the release installers) links a
+// prebuilt core that never saw this game's generated code.
 std::string psp_gen_fingerprint() { return PSPRECOMP_GEN_FP; }
 #include "psp_startup.h"
 #include <string>
@@ -40,23 +40,18 @@ std::string psp_release_version();
 #include "hle/psp_cloud_boot.h"
 #include "psp_vfpu.h"  // vfpu_init_context — VFPU prefix reset default
 
-// Build fingerprint of the output/ this binary was generated from (issue #36).
-// Guarded so pre-fingerprint output dirs still build (warning at configure
-// time, "unavailable" banner at boot).
+// Build fingerprint of the output/ this binary was generated from. Guarded so pre-fingerprint output dirs still build
+// (warning at configure time, "unavailable" banner at boot).
 #if __has_include("recomp_fingerprint.h")
 #include "recomp_fingerprint.h"
 #endif
 
-// Generated module facts (issue #47 Phase 2): RECOMP_MODULE_* / RECOMP_SEG0_*
-// / RECOMP_HEAP_BASE / RECOMP_CTOR_* — per-game boot constants sourced from
-// analysis.json. Hard include: recompile refuses to produce an output/ that
-// lacks it, so a missing header means a stale output dir (regenerate it).
+// Generated module facts (issue #47 Phase 2): RECOMP_MODULE_* / RECOMP_SEG0_* / RECOMP_HEAP_BASE / RECOMP_CTOR_* —
+// per-game boot constants sourced from analysis.json.
 #include "recomp_module.h"
 
-// Generated per-game choices (issues #46/#47 Phase 4): RECOMP_GAME_ID /
-// RECOMP_BOOT_PATH / RECOMP_HEAP_OVERRIDE / RECOMP_ASSET_LAYER_BND from the
-// --config manifest. Guarded so output dirs generated before Phase 4 still
-// build; the fallbacks ARE the zero-manifest defaults.
+// Generated per-game choices (issues #46/#47 Phase 4): RECOMP_GAME_ID / RECOMP_BOOT_PATH / RECOMP_HEAP_OVERRIDE /
+// RECOMP_ASSET_LAYER_BND from the --config manifest.
 #if __has_include("recomp_game_config.h")
 #include "recomp_game_config.h"
 #endif
@@ -98,14 +93,7 @@ extern RECOMP_FUNC void entry(uint8_t* rdram, recomp_context* ctx);
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-// Fixed mmap threshold (13 Dec, docs/rollback-qa.md "Memory steps"). The GE vertex ring is orphaned with glBufferData at each wrap (~10 times
-// a second at 60 fps) and the NVIDIA driver mallocs a fresh 8.5 MB block each time. glibc's dynamic threshold rises to 8.5 MB at the first
-// free, so from then on those blocks come from a heap arena, and freed ones are held there: the process grew ~14 MB/min with 26-33 MB
-// steps that failed the rollback suite's no_memory_growth (soak1 14.5 MB/min; soak4 with the threshold fixed at 4 MB: 4.6 MB/min).
-// A fixed threshold keeps every block of 4 MB or more in its own mapping, given back at free. PSPRECOMP_MALLOC_THRESHOLD_OLD = glibc's
-// dynamic threshold. PSPRECOMP_MALLOC_SELFTEST=1: frees one 8.5 MB block (raising a dynamic threshold), then makes and frees two more
-// and logs the bytes the arenas hold free (tagteam_test.py malloc_threshold).
-// (13 Dec: the release toolchain links against an older glibc without mallinfo2 (2.33+): "undefined symbol: mallinfo2" on the desktop build)
+// Fixed mmap threshold.
 static size_t psp_malloc_free_bytes() {
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
     return mallinfo2().fordblks;
@@ -141,8 +129,9 @@ static void psp_malloc_threshold_init() {
 #include <cstdlib>
 // SDL's Java activity loads libmain.so and calls SDL_main on its own thread.
 extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* argv[]) {
-    {   // The game runs once per process: a second start in it (a new activity while the first game still runs) aborted (7 Dec). psp_android.cpp ends the process as soon as the
-        // task is removed, so this should not happen; if it does, do nothing but wait for that and end the process. Before anything that writes files.
+    {   // The game runs once per process: a second start in it (a new activity while the first game still runs)
+        // aborted. psp_android.cpp ends the process as soon as the task is removed, so this should not happen; if it
+        // does, do nothing but wait for that and end the process.
         static std::atomic<bool> started{false};
         if (started.exchange(true) && !std::getenv("PSPRECOMP_REENTRY_OLD")) {
             __android_log_print(ANDROID_LOG_WARN, "psprecomp", "opened again while the last run's process still lives: ending the process for a fresh start");
@@ -168,9 +157,8 @@ int main(int argc, char* argv[]) {
     psp_android_init();
 #endif
 
-    // 0. Identify the output/ this binary was built against (issue #36).
-    //    One grep-stable line; the configure-time fingerprint check is the
-    //    enforcement, this is the audit trail in every run log.
+    // 0. Identify the output/ this binary was built against. One grep-stable line; the configure-time fingerprint check
+    //   is the enforcement, this is the audit trail in every run log.
 #ifdef RECOMP_FINGERPRINT_HASH
     std::fprintf(stderr,
         "[RT] output fingerprint: %s (cross_mid=%d, recompiled %s)\n",
@@ -224,8 +212,8 @@ int main(int argc, char* argv[]) {
     // PSPRECOMP_DEBUG_PORT overrides the port so several runtimes can run side by side.
     int debug_port = 9999;
     if (const char* dp = std::getenv("PSPRECOMP_DEBUG_PORT")) { int v = std::atoi(dp); if (v > 0 && v < 65536) debug_port = v; }
-    {   // Android dev builds listen on the LAN so pull_log.py can fetch a phone's logs over Wi-Fi; a tagged release and every desktop build
-        // stay on loopback (desktop: PSPRECOMP_DEBUG_BIND=lan opts in; a LAN bind there slowed the two-copy online regression checks, 27 Nov)
+    {   // Android dev builds listen on the LAN so pull_log.py can fetch a phone's logs over Wi-Fi; a tagged release and
+        // every desktop build stay on loopback
 #ifdef __ANDROID__
         const std::string rv = psp_release_version();
         psp_debug_socket_set_bind_default(rv == "dev" || rv.find("-g") != std::string::npos || rv.find("dirty") != std::string::npos);
@@ -276,11 +264,8 @@ int main(int argc, char* argv[]) {
     std::fprintf(stderr, "[RT] HLE subsystem initialized\n");
     psp_startup_mark("HLE initialised");
 
-    // 3d. Game-module hooks (issues #46/#47 Phase 4). Everything
-    //    address-keyed or title-specific — dispatch wrappers, allocator/CRT
-    //    override inits, asset-layer init — registers through this seam.
-    //    PSPRECOMP_GAME selects the module at build time; the generic build
-    //    (-DPSPRECOMP_GAME=none) registers nothing here.
+    // 3d. Game-module hooks (issues #46/#47 Phase 4). Everything address-keyed or title-specific — dispatch wrappers,
+    // allocator/CRT override inits, asset-layer init — registers through this seam.
     game->register_hooks(rdram);
     psp_startup_mark("game hooks registered");
 
@@ -399,9 +384,8 @@ int main(int argc, char* argv[]) {
 
     // 6. Create context for boot-time calls (constructors + module_start)
     recomp_context ctx{};
-    // Zero-init leaves VFPU S/T prefixes at 0 (= "all lanes <- component 0"),
-    // not the hardware-reset identity 0xE4; reset them so the boot thread's
-    // first VFPU arithmetic op isn't silently corrupted (issue #27).
+    // Zero-init leaves VFPU S/T prefixes at 0 (= "all lanes <- component 0"), not the hardware-reset identity 0xE4;
+    // reset them so the boot thread's first VFPU arithmetic op isn't silently corrupted.
     vfpu_init_context(&ctx);
     // Boot context k0 area: 256 bytes at the very top of user RAM.
     // k0 register points to this area; usable SP starts below it.
@@ -411,10 +395,8 @@ int main(int argc, char* argv[]) {
     uint32_t boot_k0 = PSP_USER_MEM_END - 1;  // 0x0BFFFFFF with Slim model
     uint32_t boot_k0_masked = psp_off(boot_k0);
     std::memset(rdram + boot_k0_masked, 0, 0x100);
-    // k0+4 heap descriptor: the generic boot writes 0 (an unconfigured
-    // PPSSPP-style k0 area, plan decision P12). Title-specific values (e.g.
-    // Patapon's dlmalloc default-heap descriptor) are written by the game
-    // module's on_boot_context hook just before entry().
+    // k0+4 heap descriptor: the generic boot writes 0 (an unconfigured PPSSPP-style k0 area, plan decision P12).
+    // Title-specific values (e.g.
     psp_mem_write<uint32_t>(rdram, boot_k0 + 0x04, 0U);
     psp_mem_write<int32_t>(rdram, boot_k0 + 0xC0, 0);
     psp_mem_write<uint32_t>(rdram, boot_k0 + 0xC8, boot_k0);
@@ -468,12 +450,8 @@ int main(int argc, char* argv[]) {
             boot_path, path_len, sp);
     }
 
-    // 7. Phase 3 Success Criterion 3: verify constructor ordering
-    //    psp_init_data_sections() then psp_call_constructors() execute before
-    //    module_start. The game's CRT inside module_start handles constructors
-    //    via RECOMP_LOOKUP of .init_array pointers read from rdram.
-    //    We verify: (a) first constructor address is in dispatch table,
-    //    (b) data sections were loaded (non-zero bytes in .data region).
+    // 7. Phase 3 Success Criterion 3: verify constructor ordering psp_init_data_sections() then psp_call_constructors()
+    //   execute before module_start.
     {
         // (a) Verify the first constructor is in the dispatch table
         //     (fact-derived, issue #47 Phase 2: the address comes from
@@ -518,12 +496,9 @@ int main(int argc, char* argv[]) {
             "constructors callable\n");
     }
 
-    // 8. Phase 3 Success Criterion 5: verify STRICT mode behavior
-    //    PSPRECOMP_STRICT=1 must abort on LOOKUP_MISS.
-    //    Patapon BOOT.BIN has 0 imports so no natural misses occur during
-    //    module_start. We probe a known-invalid address (0xDEADBEEF) to
-    //    exercise the STRICT path. In STRICT mode this aborts (expected);
-    //    in non-STRICT mode it returns a noop stub and we continue.
+    // 8. Phase 3 Success Criterion 5: verify STRICT mode behavior PSPRECOMP_STRICT=1 must abort on LOOKUP_MISS. Patapon
+    //   BOOT.BIN has 0 imports so no natural misses occur during module_start. We probe a known-invalid address
+    //   (0xDEADBEEF) to exercise the STRICT path.
     {
         const char* strict_env = std::getenv("PSPRECOMP_STRICT");
         bool strict_active = (strict_env && strict_env[0] == '1');
@@ -592,10 +567,10 @@ int main(int argc, char* argv[]) {
     psp_discord::stop();          sd_step("discord");
     psp_runtime_shutdown();       sd_step("runtime");
 
-    // Game threads that did not stop within the scheduler's 2 s join (blocked in a wait that never sees the exit flag: ffst_thread, the
-    // audio mixer) are detached and keep running guest code. Freeing guest memory under them crashed every quit (segfault in recompiled
-    // code right after "Shutdown complete"), and returning would run static destructors under them too. Everything worth keeping is
-    // written by now, so end the process here and let the OS take the memory back.
+    // Game threads that did not stop within the scheduler's 2 s join (blocked in a wait that never sees the exit flag:
+    // ffst_thread, the audio mixer) are detached and keep running guest code. Freeing guest memory under them crashed
+    // every quit (segfault in recompiled code right after "Shutdown complete"), and returning would run static
+    // destructors under them too.
     std::fprintf(stderr, "[RT] Exit 0\n");
     psp_crash::mark_clean_exit();
     psp_run_quit_hooks();   // the diagnostics summaries (atexit would not run)

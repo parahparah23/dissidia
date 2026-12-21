@@ -35,11 +35,9 @@ void psp_set_window_icon(const unsigned char* rgba, int w, int h);
 bool psp_splash_rgba(int W, int H, std::vector<uint32_t>* out);
 void psp_set_splash_art(const unsigned char* icon_rgba, int iw, int ih, const unsigned char* text_a, int tw, int th);   // game module: large splash artwork (pointers must stay valid)
 
-/// Test Controls (Settings > Controls): one player's input as the game would read it. Main thread.
-/// Player 0 = player 1: keyboard, the controllers "Player 1 Controller" allows, touch controls (and the debug socket's injections),
-/// kept up to date even while the settings menu hides the input from the game. Player 1 = a placeholder for split screen: the second
-/// connected controller. Buttons are PSP bits (SceCtrl: Select 1, Start 8, Up 0x10, Right 0x20, Down 0x40, Left 0x80, L 0x100,
-/// R 0x200, Triangle 0x1000, Circle 0x2000, Cross 0x4000, Square 0x8000); lx / ly 0..255, 128 = centre.
+/// Test Controls (Settings > Controls): one player's input as the game would read it. Main thread. Buttons are PSP bits
+/// (SceCtrl: Select 1, Start 8, Up 0x10, Right 0x20, Down 0x40, Left 0x80, L 0x100, R 0x200, Triangle 0x1000, Circle
+/// 0x2000, Cross 0x4000, Square 0x8000); lx / ly 0..255, 128 = centre.
 struct PspInputSample {
     uint32_t buttons = 0;
     uint8_t lx = 128, ly = 128;

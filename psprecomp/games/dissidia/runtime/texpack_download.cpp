@@ -1,10 +1,8 @@
 // games/dissidia/runtime/texpack_download.cpp — Settings > Graphics > Download Dissidia Recomp HD.
 //
-// The game's own HD texture pack, the one the installers' "HD textures" downloads (tools/fetch_textures.py --pack ai), installed from the
-// game when it is missing: our own upscales (github.com/schindlershadow/dissidia-hd-textures, <id>.png files), into
-// <mods>/texpacks/recomp-hd (runtime/include/psp_texpacks.h). The zip is streamed to disk (psp_download_to_file: about 1.1 GB, never in
-// memory), unpacked with psp_texpacks_install_parts and deleted.
-// Registered on the texture pack hook by hooks_io.cpp.
+// The game's own HD texture pack, the one the installers' "HD textures" downloads (tools/fetch_textures.py --pack ai),
+// installed from the game when it is missing: our own upscales (github.com/schindlershadow/dissidia-hd-textures,
+// <id>.png files), into <mods>/texpacks/recomp-hd (runtime/include/psp_texpacks.h).
 #include "texpack_download.h"
 
 #include "psp_download.h"
@@ -28,8 +26,8 @@
 
 bool dissidia_in_battle_overlay();   // framerate.cpp
 namespace {
-// (user 10 Dec) A pack update waits while a fight is loaded (the battle overlay is up) and carries on in the menus: applying
-// files mid-fight made the Pixel hitch. Checked before each file.
+// A pack update waits while a fight is loaded (the battle overlay is up) and carries on in the menus: applying files
+// mid-fight made the Pixel hitch. Checked before each file.
 void wait_out_battle() {
     bool told = false;
     while (dissidia_in_battle_overlay()) {
@@ -49,8 +47,8 @@ struct Download {
     const char* file;
     uint64_t expect;   // about how big it is, used only when measured_bytes cannot ask GitHub (codeload often sends no Content-Length)
 };
-// Phones get our upscales as ASTC (the repository's "astc" branch: textures/<id>.astc, made by tools/texpack_astc.py), about half
-// the size of the PNGs (issue #145); desktops keep the PNGs. PSPRECOMP_TEXPACK_FORMAT=png|astc picks one (tests).
+// Phones get our upscales as ASTC (the repository's "astc" branch: textures/<id>.astc, made by tools/texpack_astc.py),
+// about half the size of the PNGs; desktops keep the PNGs.
 bool use_astc() {
     if (const char* e = std::getenv("PSPRECOMP_TEXPACK_FORMAT")) return std::strcmp(e, "astc") == 0;
 #ifdef __ANDROID__
@@ -64,10 +62,9 @@ const Download kDownloads[] = {
     {"https://codeload.github.com/schindlershadow/dissidia-hd-textures/zip/astc", ".dl-hdtextures.zip", 880ull << 20},
 };
 
-// The bytes a codeload zip holds, measured: GitHub's tree API lists every file of that commit / branch with its size (one request,
-// ~0.5 MB), so a download's progress and the space it needs follow the pack as it is (16 Dec: its mip levels made the ASTC pack 920 MB,
-// more than the 800 MiB the ASTC switch then asked for). 0 when it cannot be known (offline, the API's rate limit, a truncated list):
-// the caller then uses d.expect. PNG and ASTC files barely compress, so the zip is about this size.
+// The bytes a codeload zip holds, measured: GitHub's tree API lists every file of that commit / branch with its size
+// (one request, ~0.5 MB), so a download's progress and the space it needs follow the pack as it is. 0 when it cannot be
+// known (offline, the API's rate limit, a truncated list): the caller then uses d.expect.
 uint64_t tree_bytes(const std::string& json) {
     if (json.find("\"truncated\":true") != std::string::npos) return 0;
     uint64_t sum = 0;
@@ -283,10 +280,8 @@ void autoupdate(const fs::path dir) {
     }
 }
 
-// One-time move of a phone's pack from our PNG upscales to the ASTC copy (issue #145): packs installed before the ASTC branch existed.
-// Runs in the background while the game plays: each .astc is unpacked complete, then its .png is deleted and the loader told, so a
-// texture is always there in one format or the other. Files of an older install not named <id>.png are not touched. Interrupted
-// (no network, killed app): the next start carries on, since any <id>.png left in the folder means "not done".
+// One-time move of a phone's pack from our PNG upscales to the ASTC copy: packs installed before the ASTC branch
+// existed.
 [[maybe_unused]] bool has_flat_png(const fs::path& dir) {
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {

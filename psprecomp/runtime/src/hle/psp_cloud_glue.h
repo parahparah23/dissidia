@@ -1,6 +1,6 @@
-// The few calls the runtime makes into cloud sync (psp_cloud_service): boot it with the game's folders, wait for the start-up
-// sync before the first save dialog, push after a save, hand Settings > Saves its folders and cloud hooks, shut down.
-// PSPRECOMP_CLOUD=0 switches all of it off (nothing is read, started or contacted).
+// The few calls the runtime makes into cloud sync (psp_cloud_service): boot it with the game's folders, wait for the
+// start-up sync before the first save dialog, push after a save, hand Settings > Saves its folders and cloud hooks,
+// shut down.
 #pragma once
 
 #include "psp_saves_page.h"

@@ -1,7 +1,6 @@
-// Multi-kill presentation (DOM + canvas particles; refs #179): the "DOUBLE KO" / "TRIPLE KO" ... banner with every victim's face and name, the attacker highlighted, lines
-// from the attacker to the victims that follow the fighters, a combined slow-mo, and the camera hint for the viewers (view.koShot: both victims framed in 3D / 2D).
-// Tier 2 (double) is red/white, tier 3+ (triple and up) is gold with rays, a screen flash and a longer, orbiting shot. Levels: 'full' everything, 'calm' (reduced motion) fades only
-// (no particles, shake, slow-mo, rays), quality Low drops the rays and the link lines and uses fewer particles (Fx.burst already scales them).
+// Multi-kill presentation (DOM + canvas particles; refs #179): the "DOUBLE KO" / "TRIPLE KO" ... banner with every
+// victim's face and name, the attacker highlighted, lines from the attacker to the victims that follow the fighters, a
+// combined slow-mo, and the camera hint for the viewers (view.koShot: both victims framed in 3D / 2D).
 import { h } from '../ui/dom.js';
 import { charName, fighterColor } from '../protocol.js';
 import { monogram } from '../ui/common.js';

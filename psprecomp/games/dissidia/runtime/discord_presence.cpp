@@ -5,16 +5,13 @@
 //   Squall vs. Kefka                      (2 of 2 when in a Communications Mode group)
 //   03:12 elapsed                         <- since the fight started; outside fights since the game started
 //
-// Where the player is comes from the start menu's own cursors (menu_settings.cpp reports them every frame the start menu or its
-// sub-list updates): leaving the start menu with the cursor on Story Mode, Battle Mode > Arcade Mode, ... sets the mode until the
-// start menu shows again. The title screen reports itself the same way. In a fight (battle overlay with fighters, framerate.cpp
-// keeps the list) the fighters' characters (actor -> object record charId / type, 5 = manikin) and the stage (psp_stage_id) are
-// added. All of it is read on the presence thread once a second: guest RAM words and atomics only.
+// Where the player is comes from the start menu's own cursors (menu_settings.cpp reports them every frame the start
+// menu or its sub-list updates): leaving the start menu with the cursor on Story Mode, Battle Mode > Arcade Mode, ...
+// sets the mode until the start menu shows again. All of it is read on the presence thread once a second: guest RAM
+// words and atomics only.
 //
-// Names: the game's own English text (text/en/mess_pk_loading_0.bin entries 1 and 3). charId order = the EBOOT code table at
-// 0x089D6CA8 (one100 .. sev120); characters added with roster.txt use their nm= label. Stage ids (the battle setup word read by
-// hooks_main.cpp's dissidia_stage_id) were matched to maps in the issue #2 stage runs (docs/rendering notes); ids without a
-// confirmed map (2, 13, 14, labyrinth floors) show no stage.
+// Names: the game's own English text (text/en/mess_pk_loading_0.bin entries 1 and 3). charId order = the EBOOT code
+// table at 0x089D6CA8 (one100 .. sev120); characters added with roster.txt use their nm= label.
 #include "psp_discord.h"
 #include "psp_memory.h"
 #include "psp_screenfx.h"
@@ -119,8 +116,7 @@ std::string player_name() {
     while (!out.empty() && out.back() == ' ') out.pop_back();
     return out;
 }
-// Other players see this name (the ad-hoc nickname, "Player" until a save is loaded). Called on the game thread from the start menu
-// (every Communications Mode session starts there, and a name changed in Data Config comes back through it).
+// Other players see this name (the ad-hoc nickname, "Player" until a save is loaded).
 void update_nickname() {
     static std::string last = "\x01";
     const std::string n = player_name();

@@ -1,10 +1,8 @@
 /* Live character lighting preview (mod.json body.lighting; docs/character-lighting.md).
-
+   
    The native build lights a body with a key and a rim light that follow the camera (games/dissidia/fx_shaders/lit/
-   character.frag, set up by charmod_light.py). This draws the viewport's body the same way: the same normals (welded
-   across the exporter's seam splits, creased at 60°, the head's rounded) and the same cel shading on top of the
-   game's colour, worked in the game's (gamma) colour space. Settings change it live; Character tab > Body > Lighting edits them.
-   The game lights a body only when it wears a skin (body.skin: a skin or manikin), so the preview does the same. */
+   character.frag, set up by charmod_light.py). The game lights a body only when it wears a skin (body.skin: a skin
+   or manikin), so the preview does the same. */
 
 const LIT_DEFAULTS = {                    // charmod_light.DEFAULTS: keep in step
   key_dir: [-0.35, 0.55, 0.76], key: 1.0, wrap: 0.6, threshold: 0.4, edge: 0.04, bands: 2,

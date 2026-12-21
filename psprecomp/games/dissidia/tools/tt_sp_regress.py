@@ -161,7 +161,7 @@ def main():
     cut = next((i for i, l in enumerate(text) if '[FB2V2] second battle' in l), None)
     first = text[:cut] if cut is not None else text
     second = text[cut:] if cut is not None else []
-    # --- outfits decided once per match (6 Dec, LOOKPLAN_OLD=1: decided at every make from the living fighters, no [LOOKPLAN] line at all)
+    # --- outfits decided once per match
     lp = [re.search(r'\[LOOKPLAN\] t=\S+ side (\d+) char (\d+)', l) for l in second if '[LOOKPLAN]' in l]
     keys = [(m[1], m[2]) for m in lp if m]
     lines.append('outfit decisions of the 2v2: %s' % (', '.join('side %s char %s' % k for k in keys) or 'none'))
@@ -198,8 +198,8 @@ def main():
     lines.append('single player lobby rows (Team 2v2): ' + (last or 'none'))
     rw = last.split(',')
     check(bool(m1) and 'CPU FILL' in rw and 'CPU STRENGTH' not in rw and 'ASSIST' not in rw, 'the single player Battle Lobby has the CPU FILL row only (no CPU STRENGTH row, no Assist row)')
-    # 13 Dec (user: "remove cpu fill option from FFA"; "the cursor starts at P2 ... should be P1"): the single player Free-for-all lobby has no CPU FILL / CPU STRENGTH row
-    # (PSPRECOMP_TAGTEAM_FFAFILL_OLD=1 makes it fail). The players screen's P1 cursor ([FFACUR] log) is not reached by this rig (it skips the players screen).
+    # the single player Free-for-all lobby has no CPU FILL / CPU STRENGTH row. The players screen's P1 cursor ([FFACUR]
+    # log) is not reached by this rig (it skips the players screen).
     m3 = [l.split(': ', 1)[1] for l in lr if ' mode 3 ' in l]
     lines.append('single player lobby rows (Free-for-all): ' + (m3[-1] if m3 else 'none'))
     check(bool(m3) and all('CPU FILL' not in r.split(',') and 'CPU STRENGTH' not in r.split(',') for r in m3), 'the single player Free-for-all lobby has no CPU FILL / CPU STRENGTH row')

@@ -265,12 +265,7 @@ void psp_audio_push(int source, const int16_t* pcm, int frames, int channels, in
     }
 }
 
-// Pace the caller. Preferred: hold it until the sink has drained `source` to
-// at most g_lat_ms of audio, i.e. pace against the real consumer, so the
-// producer can neither starve nor overrun the ring however long its own work
-// (decode, a slow 30 fps frame) takes. Fallback (sink off, or nothing was
-// queued): sleep to an absolute per-source timeline, which also absorbs the
-// caller's own compute time instead of adding a full grain on top of it.
+// Pace the caller.
 void psp_audio_pace(int source, int frames, bool queued) {
     if (frames <= 0 || source < 0 || source >= PSP_AUDIO_SRC_COUNT) return;
     std::call_once(g_init_once, init_sink);

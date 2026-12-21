@@ -20,10 +20,7 @@ struct LayerColor { float r, g, b, a; };   // 0..255 for r, g, b; 0..1 for a
 
 class MenuLayer {
 public:
-    // Screens that opt in (frame_cache = true) get the 26 Nov frame cache (docs/tag-team.md "Batch fifty-six"): every primitive also folds its
-    // parameters into a hash; a frame whose hash is the one already shown is not rasterised (a "dry" pass: the draw code runs, the layer calls only
-    // hash), a state seen before is published from a cache of finished images, and only a changed state is rasterised (the frame after the
-    // change is seen). PSPRECOMP_MENUFPS_OLD=1: every frame rasterised as before. PSPRECOMP_MENUFPS_LOG=1: one line a second per screen.
+    // PSPRECOMP_MENUFPS_LOG=1: one line a second per screen.
     MenuLayer() = default;
     MenuLayer(const char* n, bool cache) : frame_cache(cache), name(n) {}
     bool frame_cache = false;
@@ -36,15 +33,14 @@ public:
     void pin_here(uint64_t key);
     const char* name = "layer";   // log label (the layer); tag() names the screen drawn this frame
     void tag(const char* t) { tag_ = t; }
-    // 16 Dec (RP6 / Pixel: "menus still 10fps"): an animated part (the hand's bob, a row's light sweep, a breathing glow) drawn in the middle of a frame
-    // made everything after it change, so the incremental frame redrew most of the screen (88 ms at 4x on the RP6). late() queues it with the layer state
-    // of the call (opacity, zoom, shift) and publish() draws the queue last: a frame where only those parts move redraws just their boxes. Not cached /
-    // raw frames draw it at once. PSPRECOMP_MENULATE_OLD=1: drawn where called (and the old stepped animations, late_old()).
+    // an animated part (the hand's bob, a row's light sweep, a breathing glow) drawn in the middle of a frame made
+    // everything after it change, so the incremental frame redrew most of the screen (88 ms at 4x on the RP6). late()
+    // queues it with the layer state of the call (opacity, zoom, shift) and publish() draws the queue last: a frame
+    // where only those parts move redraws just their boxes.
     void late(std::function<void()> f);
     static bool late_old();
-    // 16 Dec (user: "all our menus should be on gpu"; RP6 profile: 95% of the game thread in this painter): every layer published with publish() is a
-    // list of sprites, one per primitive, painted once (keyed by its parameter hash) and composited by the GPU (ge_draw_set_game_layer_sprites).
-    // A frame where nothing moved costs the hashing; a moving part costs its own box. PSPRECOMP_MENUGPU_OLD=1: the whole-layer CPU image as before.
+    // every layer published with publish() is a list of sprites, one per primitive, painted once (keyed by its
+    // parameter hash) and composited by the GPU (ge_draw_set_game_layer_sprites).
     static bool sprites_on();
     // A screen that writes pixels itself (blend): note() its parameters, then draw only if want_raster() (false in a hash-only pass and for the unchanged
     // leading part of an animated screen, whose pixels are already there).
@@ -80,8 +76,8 @@ public:
 
     void blend(int x, int y, float r, float g, float b, float a);   // pixel space, straight alpha "over" (a cached screen's own loops: note() their parameters, skip them when dry())
     float opacity = 1.f;   // multiplies every element drawn from now on (a faded group: the overhead mini panels)
-    // Zoom about a design-unit point: everything drawn from now on is scaled by k around (ox, oy) (a smaller group: the tag team side panels).
-    // Measured widths stay in unzoomed design units, so a layout written for k = 1 shrinks as a whole. set_zoom(1, 0, 0) turns it off.
+    // Zoom about a design-unit point: everything drawn from now on is scaled by k around (ox, oy) (a smaller group: the
+    // tag team side panels).
     void set_zoom(float k, float ox, float oy) { zk_ = k > 0.f ? k : 1.f; zx_ = ox; zy_ = oy; }
     // Shift everything drawn from now on right by d design units (a 480 wide layout centred on a wider canvas); set_shift(0) turns it off.
     void set_shift(float d) { sx_ = d; }
@@ -120,11 +116,8 @@ private:
         if (lo < sb_[0]) sb_[0] = lo; if (hi > sb_[2]) sb_[2] = hi; if (y < sb_[1]) sb_[1] = y; if (y > sb_[3]) sb_[3] = y;
     }
     void clear_px();
-    // Row spans (30 Nov perf pass for the Deck: the battle HUD has parts at the top and bottom, so the one bounding box was nearly the whole layer): per row,
-    // the x range written since clear_px() (rs_*) and the one the last converted image holds (ors_*). Used for clear and convert when the frame is a whole
-    // (not incremental) one; the bounding boxes are kept as they were and are used in every other case.
-    // (23 Dec: per row AND column zone, kGeLayerZones strips of ge_layer_zone_w(w_) pixels: the tag team HUD's left and right panels share rows, so one
-    // span per row covered the whole width; index y * kGeLayerZones + z)
+    // Row spans: per row, the x range written since clear_px() (rs_*) and the one the last converted image holds
+    // (ors_*).
     void rs_hit1(int y, int x) { const int i = y * kGeLayerZones + zone_of_[size_t(x)]; if (x < rs_x0_[i]) rs_x0_[i] = x; if (x > rs_x1_[i]) rs_x1_[i] = x; }
     void rs_hit(int y, int x0, int x1) {
         const int zw = zw_; int z = zone_of_[size_t(x0)];
@@ -157,7 +150,7 @@ private:
     int px_bb_[4] = {0, 0, -1, -1}, out_bb_[4] = {0, 0, -1, -1};   // x0, y0, x1, y1 (inclusive) of what px_ / out_ hold
     mutable std::vector<uint32_t> out_;
     std::map<uint64_t, Cached> cache_;
-    std::map<uint64_t, int> seen_;   // (16 Dec) states rasterised before: the second sight is cached even when not twice in a row
+    std::map<uint64_t, int> seen_;   // states rasterised before: the second sight is cached even when not twice in a row
     std::shared_ptr<const std::vector<uint32_t>> pub_img_;
     int s_ = 2, w_ = 0, h_ = 0;
     float zk_ = 1.f, zx_ = 0.f, zy_ = 0.f, sx_ = 0.f;

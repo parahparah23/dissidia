@@ -74,8 +74,8 @@ void walk(const std::string& root, const std::string& rel, std::vector<std::stri
             t = S_ISDIR(st.st_mode) ? DT_DIR : S_ISREG(st.st_mode) ? DT_REG : DT_UNKNOWN;
         }
         if (t == DT_DIR) {
-            // The texture-pack trees (textures/, texpacks/<id>/) are never indexed (see build()): do not walk or stat their thousands of PNGs
-            // (3 s on a phone's shared storage). PSPRECOMP_MODS_SCAN_OLD=1: the old full walk.
+            // The texture-pack trees (textures/, texpacks/<id>/) are never indexed (see build()): do not walk or stat
+            // their thousands of PNGs (3 s on a phone's shared storage).
             if (rel.empty() && (n == "textures" || n == "texpacks") && !scan_old() && !old_layout()) continue;
             struct stat ms;   // an installed mod folder (hooks_io.cpp mod_roots): its install/ is a root of its own, when it is on
             if (::stat((root + "/" + r + "/mod.json").c_str(), &ms) == 0) continue;
@@ -118,10 +118,9 @@ bool parse_hex8(const std::string& s, uint32_t* out) {
 }
 
 bool scan_old() { static const bool o = std::getenv("PSPRECOMP_MODS_SCAN_OLD") != nullptr; return o; }
-// PSPRECOMP_MODS_OLD2GIB=1: the layout before 26 Nov (texture-pack PNGs indexed, no 2 GiB limit): reproduces the frozen Customization screen.
+// PSPRECOMP_MODS_OLD2GIB=1: the layout before reproduces the frozen Customization screen.
 bool old_layout() { static const bool o = std::getenv("PSPRECOMP_MODS_OLD2GIB") != nullptr; return o; }
 uint64_t max_package_bytes() { return old_layout() ? ~0ull >> 1 : kMaxPackageBytes; }
-// PSPRECOMP_MODS_LAZY_OLD=1: the layout before 18 Dec (model files placed in scan order; past 2 GiB they stayed retail).
 bool lazy_old() { static const bool o = std::getenv("PSPRECOMP_MODS_LAZY_OLD") != nullptr; return o; }
 
 int64_t pread_all(const std::string& file, uint8_t* dest, uint32_t n, int64_t off) {
@@ -268,13 +267,12 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
             // textures/… is the texture-pack tree (psp_tex_pack.cpp serves it by xxhash id); the game never
             // requests those paths, and a dump of 1,000+ PNGs would otherwise flood the package index below.
             if (norm.compare(0, 9, "textures/") == 0) continue;
-            // texpacks/<id>/... is the installed texture packs (psp_texpacks.h, psp_tex_pack.cpp serves them by name): not game
-            // paths either. Each of a pack's thousands of PNGs became a NEW entry that took virtual sectors, which pushed the
-            // real overrides past 2 GiB (max_package_bytes()).
+            // texpacks/<id>/... is the installed texture packs (psp_texpacks.h, psp_tex_pack.cpp serves them by name):
+            // not game paths either.
             if (norm.compare(0, 9, "texpacks/") == 0 && !old_layout()) continue;
-            // dlc/<hash>.edat is a mod folder's build of a DLC file (dlc_mod.cpp serves it at its memory-stick path, and only to a player who has
-            // that DLC): not a package path. As a NEW entry it only changed the package index and the mods fingerprint of the players who have the
-            // mod installed (11 Dec). PSPRECOMP_DLC_OVERRIDE_OLD=1: indexed as before.
+            // dlc/<hash>.edat is a mod folder's build of a DLC file (dlc_mod.cpp serves it at its memory-stick path,
+            // and only to a player who has that DLC): not a package path. As a NEW entry it only changed the package
+            // index and the mods fingerprint of the players who have the mod installed.
             if (norm.compare(0, 4, "dlc/") == 0 && !std::getenv("PSPRECOMP_DLC_OVERRIDE_OLD")) continue;
             crc = package_crc(norm);
         }
@@ -333,9 +331,8 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
             note("[MODS] override " + asset + " (" + std::to_string(ov.size) + " B, was " +
                  std::to_string(old_size) + " B" + (ov.relocated ? ", relocated" : "") + ")");
         } else {
-            // read from disk by the runtime, never asked for by the game: the live-lighting pictures (psp_fx_shader.cpp), the mouth
-            // shapes (.face) and far stand-ins (.lod) next to a model (hooks_io.cpp). As NEW entries they took index slots and
-            // virtual sectors (323 dropped with the 27 NT fighters). PSPRECOMP_MODS_LAZY_OLD=1: indexed as before.
+            // read from disk by the runtime, never asked for by the game: the live-lighting pictures
+            // (psp_fx_shader.cpp), the mouth shapes (.face) and far stand-ins (.lod) next to a model (hooks_io.cpp).
             auto ends = [&](const char* x) { const size_t n = std::strlen(x); return norm.size() > n && norm.compare(norm.size() - n, n, x) == 0; };
             if (!lazy_old() && (norm.compare(0, 11, "fx_shaders/") == 0 || ends(".face") || ends(".lod"))) continue;
             if ((next_virtual + need) * kSectorSize > 0xFFFFF800ull) {
@@ -348,7 +345,7 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
             // take virtual space too)
             ne.crc = crc; ne.sector = 0; ne.size_flags = (1u << 28) | ov.size;   // flags=1: see README
             ov.start = 0; ov.span = need * kSectorSize;
-            if (old_layout()) { ne.sector = (uint32_t)next_virtual; ov.start = next_virtual * kSectorSize; next_virtual += need; }   // as before 26 Nov
+            if (old_layout()) { ne.sector = (uint32_t)next_virtual; ov.start = next_virtual * kSectorSize; next_virtual += need; }
             new_entries.push_back(ne);
             added++;
             note("[MODS] NEW entry " + asset + " crc=" + [&]{ char b[16]; std::snprintf(b, sizeof b, "%08x", crc); return std::string(b); }() +

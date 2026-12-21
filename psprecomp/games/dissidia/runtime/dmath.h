@@ -1,9 +1,6 @@
-// Deterministic math for anything that feeds the lock-step simulation (online battles compare every machine's state bit for bit).
-// The C library's sinf / cosf / atan2f / hypotf / powf differ between platforms (glibc, bionic, msvcrt / ucrt, musl: tanf, logf and atan2f already differ
-// between the Linux and the zig Windows build, 28 Nov), so a value one of them computed and wrote into a fighter differed per machine. These use only
-// + - * / and sqrt / floor on doubles (all exactly rounded IEEE operations; the runtime builds with -ffp-contract=off), so every platform gets the same
-// bits. Accuracy is a float's (error well below 1 ulp of the float result), speed is not a concern (a few calls per frame).
-// PSPRECOMP_DMATH_OLD=1 uses the C library again (test aid to see the old behaviour).
+// Deterministic math for anything that feeds the lock-step simulation (online battles compare every machine's state bit
+// for bit). Accuracy is a float's (error well below 1 ulp of the float result), speed is not a concern (a few calls per
+// frame).
 #pragma once
 #include <cmath>
 #include <cstdlib>

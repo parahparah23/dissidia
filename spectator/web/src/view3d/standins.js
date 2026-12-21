@@ -1,10 +1,5 @@
-// Stand-in figures for viewers without an ISO: ORIGINAL procedural low-poly fighters, one per character, built from standin_data.js by figures.js (one skinned mesh per figure).
-// Animation: key poses (body channels + hand TARGETS + blade DIRECTIONS in the chest frame) solved with two-bone IK, so a swing is authored as "where the hand and the blade go":
-//   anticipation (wind-up, held while the fighter closes in) -> fast swing (accelerating) -> contact -> follow-through (decelerating) -> recovery when the attack script ends.
-// Contact times come from the stream: the first hit event of an attack script is learned per (character, script) and later swings of that script land on it; extra hit events chain
-// more strikes; HP_MOVE names pick an HP move style (fx/movefx.js recipe). Real streams (motion >= 0): scripts 10000-19999 are attacks (10070-10099 HP), 100-2xx are jumps / dashes
-// (retail numbering seen in stored matches); mock / demo streams (motion -1) keep the old 100-399 attack scripts. Facing (+Z) comes from src/facing.js (attacks face the target).
-// StandIn.update({x,y,z,script,motion,mt,ko,air,guard,exBurst,summon}, dt) keeps the old contract; landed(hp), hpMove(name) take the attacker's events; play(name) for the debug page.
+// Stand-in figures for viewers without an ISO: ORIGINAL procedural low-poly fighters, one per character, built from
+// standin_data.js by figures.js (one skinned mesh per figure).
 import * as THREE from 'three';
 import { scriptClass, attackKind, isRealStream } from '../protocol.js';
 import { STANDINS, GENERIC } from './standin_data.js';
@@ -464,8 +459,7 @@ export class StandIn {
     // forearm: in the upper arm's frame
     const fd = handP.sub(elbow).normalize(); _q2.copy(_q1).invert(); fd.applyQuaternion(_q2); fore.quaternion.setFromUnitVectors(_NY, fd);
   }
-  /** point a weapon bone's +Y along dir (chest frame); the hand keeps the forearm's frame. With z (the blade's flat-face normal, chest frame) the roll is fixed too: local X = Y x Z is
-   *  the model's sharp side (tpl.edgeR / edgeL give the sign it was built with; strike keys store z so the cut's travel direction is that side) */
+  /** point a weapon bone's +Y along dir (chest frame); the hand keeps the forearm's frame. */
   aim(wpn, arm, fore, hand, qC, dir, z) {
     hand.quaternion.identity();
     _q1.copy(arm.quaternion).multiply(fore.quaternion);   // chest -> hand frame

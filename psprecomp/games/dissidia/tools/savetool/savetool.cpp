@@ -5,11 +5,8 @@
 //   savetool transplant --from SRC --to DST --chars 11[,28] --out OUT
 //   savetool verify DIR                          decrypt + hash check
 //
-// SAVEDIR = a save folder (ULUS10566GameData00) holding PARAM.SFO + DISSIDIA.BIN.
-// The save key is NOT part of this tool. Give one of (checked in this order):
-//   --key HEX32 | --key-file FILE (32 hex digits) | --eboot FILE (your own decrypted EBOOT image / ELF: the tool
-//   searches it for the 16 bytes that make your save's hash check pass) | env SAVETOOL_KEY / SAVETOOL_EBOOT.
-// --save-key FILE stores a key found with --eboot so the slow search runs once.
+// SAVEDIR = a save folder (ULUS10566GameData00) holding PARAM.SFO + DISSIDIA.BIN. The save key is NOT part of this
+// tool.
 #include "psp_savedata_crypto.h"
 #include <cstdio>
 #include <cstring>

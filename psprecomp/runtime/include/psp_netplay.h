@@ -1,13 +1,7 @@
 #pragma once
 // Netplay helpers on top of the ad-hoc emulation (issue #66, first steps): an input-delay setting and a desync check.
 //
-// Game-agnostic. The game module knows where its lock-step battle lives: it applies the input delay to the game's own
-// protocol (psp_netplay_input_delay) and hands this module the battle state of every logic frame it runs
-// (psp_netplay_submit_state). This module sends those values to the other players over the ad-hoc transport (a
-// reserved PDP port the game never uses, so it also works through the party relay), compares them frame by frame and
-// reports the first frame and field that differ:
-//   [NETSYNC] DESYNC at frame 1234 with 02:..: 3 of 40 fields differ, first fighter0.pos.x local 3F800000 remote 3F800100
-// plus a toast, and a summary line every 10 s and when a battle ends: [NETSYNC] frames compared 900, mismatched 0.
+// Game-agnostic.
 //
 // Environment / settings:
 //   PSPRECOMP_NET_DELAY=auto|1..8    the network input delay in frames (default auto: chosen at every battle start from
@@ -25,28 +19,24 @@ void psp_netplay_frame_end(bool battle);
 /// Frame ends seen so far.
 uint64_t psp_netplay_frame();
 
-/// THE input delay of online battles in effect, in frames (1..8): the game module's pad link and the tag team's lock-step
-/// both use it. Env PSPRECOMP_NET_DELAY (old name PSPRECOMP_NET_INPUT_DELAY); Settings > Network > Network Delay.
-/// The setting is Auto (the default) or a fixed 1..8. With Auto the value is chosen by psp_netplay_pick_delay() and is
-/// PSP_NETPLAY_DEFAULT_DELAY until the first battle (and whenever the ping is not known: an older build on the other side).
+/// THE input delay of online battles in effect, in frames (1..8): the game module's pad link and the tag team's
+/// lock-step both use it.
 int psp_netplay_input_delay();
 /// The setting itself: PSP_NETPLAY_AUTO_DELAY (0) or 1..8.
 int psp_netplay_delay_setting();
 void psp_netplay_set_input_delay(int frames);   // 0 = Auto
 constexpr int PSP_NETPLAY_AUTO_DELAY = 0, PSP_NETPLAY_MIN_DELAY = 1, PSP_NETPLAY_DEFAULT_DELAY = 2, PSP_NETPLAY_MAX_DELAY = 8;
-/// A battle starts: with Auto, choose the delay from the ping to the slowest player of the group. Returns the delay in effect.
-/// Each copy chooses its own (a pad is labelled with its frame, so the copies need not agree); it stays for the whole battle.
+/// A battle starts: with Auto, choose the delay from the ping to the slowest player of the group. Returns the delay in
+/// effect.
 int psp_netplay_pick_delay();
 /// The game module's 1-on-1 link runs rollback netcode (no input delay at all): the Network Delay setting then only applies to the
 /// battles that still lock-step (team battles), and the settings / ping tips must not promise a delay for 1-on-1 fights.
 void psp_netplay_set_rollback(bool on);
 bool psp_netplay_rollback();
-/// The delay Auto chooses for a round trip and its jitter (ms): the smallest number of frames whose budget (two delays =
-/// 66.7 ms per frame of delay at the battle's 30 Hz logic) covers the round trip + four times the jitter + 12 ms for the two
-/// copies' own handling, and one frame more when the round trip is over 20 ms (not a LAN), which covers a lost packet.
-/// With no jitter: up to 20 ms 1 frame; up to 54 ms 2; up to 121 ms 3; up to 188 ms 4; ...
-/// It is where a battle starts. The tag team lock-step then follows the link (tagteam_net.cpp: shorter after 10 good seconds,
-/// longer when this copy's input keeps arriving late somewhere); plain battles keep it for the whole battle.
+/// The delay Auto chooses for a round trip and its jitter (ms): the smallest number of frames whose budget (two delays
+/// = 66.7 ms per frame of delay at the battle's 30 Hz logic) covers the round trip + four times the jitter + 12 ms for
+/// the two copies' own handling, and one frame more when the round trip is over 20 ms (not a LAN), which covers a lost
+/// packet.
 int psp_netplay_delay_for(int rtt_ms, int jitter_ms);
 
 /// Desync check on / off (on by default; PSPRECOMP_NET_SYNCCHECK=0 or the Debug page turn it off).
@@ -56,15 +46,14 @@ void psp_netplay_set_sync_check(bool on);
 /// Names of the values psp_netplay_submit_state sends, in order (static strings; used in the report only).
 void psp_netplay_set_fields(const char* const* names, int count);
 /// The state at the start of logic frame `frame` of the current lock-step battle (before that frame's update). Frames
-/// must be numbered the same way on every player (the game's lock-step frame counter). A frame number lower than the
-/// previous one starts a new battle (the old one's summary is logged).
+/// must be numbered the same way on every player (the game's lock-step frame counter).
 void psp_netplay_submit_state(uint32_t frame, const uint32_t* values, int count);
 
 /// The first frame of the current battle whose values differed from another player's (0xFFFFFFFF = none yet).
 uint32_t psp_netplay_first_mismatch();
 
-/// A mismatch the desync check found against one player (queued by every comparison that differs; the game module polls them on its own thread:
-/// desync diagnostics exchange and the host's patch, see games/dissidia netplay.cpp "resync"). `fields` = indices into the names given to psp_netplay_set_fields.
+/// A mismatch the desync check found against one player (queued by every comparison that differs; the game module polls
+/// them on its own thread: desync diagnostics exchange and the host's patch, see games/dissidia netplay.cpp "resync").
 struct PspNetMismatch { uint32_t frame; uint8_t mac[6]; int count; uint16_t fields[96]; };
 bool psp_netplay_take_mismatch(PspNetMismatch* out);
 
@@ -76,12 +65,8 @@ bool psp_netplay_trace_on();
 void psp_netplay_trace_ptp(const char* what, int sock, const uint8_t* data, uint32_t n);
 
 // ---- Automatic desync report ----
-// A match that had a desync (the [NETSYNC] DESYNC lines) is remembered (first frame / field, fields, count, peers' MAC ids). When it ends (the
-// battle flag of psp_netplay_frame_end falls, or the next match starts) its logs are uploaded in the background as a report of kind
-// "auto-desync" (psp_report::send_background: last_run.log, settings, report.json; no memory dump), and a toast says so after it arrived.
-// At most one per match and 30 per hour; nothing when the service cannot be reached (one retry after 2 minutes). The report service stores it
-// without a GitHub issue and notifies the developer. Setting: Settings > Network > "Send Sync Problem Logs" (settings.ini auto_desync,
-// env PSPRECOMP_AUTO_DESYNC=0 turns it off; default on).
+// A match that had a desync (the [NETSYNC] DESYNC lines) is remembered (first frame / field, fields, count, peers' MAC
+// ids). At most one per match and 30 per hour; nothing when the service cannot be reached (one retry after 2 minutes).
 bool psp_netplay_auto_report();
 void psp_netplay_set_auto_report(bool on);
 /// The game module: names the match kind for the report ("1v1", "tag team").

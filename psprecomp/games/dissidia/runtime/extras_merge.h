@@ -1,5 +1,5 @@
-// games/dissidia/runtime/extras_merge.h — added characters that ship as self-contained mod folders (install/roster.txt with a
-// slot-less line, install/menu_add/<code>/menu.txt + pictures, abilities.add built at some charId). At start the runtime
+// games/dissidia/runtime/extras_merge.h — added characters that ship as self-contained mod folders (install/roster.txt
+// with a slot-less line, install/menu_add/<code>/menu.txt + pictures, abilities.add built at some charId).
 //   * assigns each one a free charId (stable: <mods>/.slots.json code -> charId),
 //   * gives the Quick Battle select pack entries, text records and the other menu pack indices (all derived from the charId),
 //   * merges the pictures / names into the packs (served from <mods>/.merged/), see docs/roster.md "Added characters: runtime slots".

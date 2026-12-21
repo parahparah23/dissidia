@@ -1,10 +1,7 @@
 // VFPU op entry points called by the recompiled code.
 //
-// The semantics are PPSSPP's: every op builds the PSP opcode word from the decoded fields the
-// emitter passes and runs PPSSPP's interpreter function on a view of the live recomp_context
-// (vendored in vfpu_ppsspp/, see the README there). That brings along the hardware behaviour the
-// interpreter encodes: prefix lifetime, last-lane prefix quirks, min/max ordering, the table-driven
-// sin/cos/rcp/rsq/sqrt/exp2/log2/asin, the exact dot product, NaN/denormal fixups, vrnd, etc.
+// The semantics are PPSSPP's: every op builds the PSP opcode word from the decoded fields the emitter passes and runs
+// PPSSPP's interpreter function on a view of the live recomp_context (vendored in vfpu_ppsspp/, see the README there).
 //
 // tests/run_vfpu_semantics.sh checks these entry points against the interpreter, bit for bit.
 #define PSP_VFPU_CTRL_FROM_PPSSPP 1  // MIPS.h below declares VFPU_CTRL_*
@@ -27,9 +24,8 @@
 #endif
 
 // ---------------------------------------------------------------------------
-// PSPRECOMP_VFPU_NATIVE (issue #159): 2 (default) = the recompiled code's native VFPU ops (vn::*, recomp.h) + the fast
-// paths below; 1 = fast paths only (the build before native code); 0 = PPSSPP's interpreter for every VFPU op.
-// Read once at the first context init (main / scheduler), after the env file is applied.
+// PSPRECOMP_VFPU_NATIVE: 2 (default) = the recompiled code's native VFPU ops (vn::*, recomp.h) + the fast paths below;
+// 1 = fast paths only (the build before native code); 0 = PPSSPP's interpreter for every VFPU op.
 // ---------------------------------------------------------------------------
 int g_vfpu_native = 2;
 static bool g_vstats = false;
@@ -47,10 +43,9 @@ void vfpu_native_config() {
                  g_vfpu_native, g_vstats ? " stats on" : "");
 }
 
-// PSPRECOMP_VFPU_AB=A,B[,ms] (measurement aid): the VFPU mode alternates between A and B (0/1/2 as PSPRECOMP_VFPU_NATIVE)
-// every ms (default 1000) of wall time, switched at a game-frame end, and the game thread's logic time per frame
-// (the [PERF] "logic" figure) is summed per mode: [VFPU_AB] lines every 10 s. Both modes see the same fight, so
-// fight-to-fight differences (who is alive, what moves run) do not bias the comparison.
+// PSPRECOMP_VFPU_AB=A,B[,ms] (measurement aid): the VFPU mode alternates between A and B (0/1/2 as
+// PSPRECOMP_VFPU_NATIVE) every ms (default 1000) of wall time, switched at a game-frame end, and the game thread's
+// logic time per frame (the [PERF] "logic" figure) is summed per mode: [VFPU_AB] lines every 10 s.
 static int g_ab_mode[2] = {-1, -1};
 static double g_ab_ms = 1000;
 void vfpu_ab_frame(double logic_ms) {

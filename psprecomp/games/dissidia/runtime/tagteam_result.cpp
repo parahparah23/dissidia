@@ -1,10 +1,4 @@
 // games/dissidia/runtime/tagteam_result.cpp - the Free-for-all result screen (docs/tag-team.md "Batch forty-three").
-// Retail's Tournament round result is built for two parties (Player Party 3 - 0 Enemy Party), so a Free-for-all was bent into it. This screen is our own, made from the
-// retail result scene's own parts: its brown swirl ground, its ornate "1st / 2nd / 3rd / 4th", the medals, the glowing digits, the "Lv" numerals and the
-// VICTORY! / DEFEATED... / DRAW banners (menu/menu_pk_party_battle_result_gim_0.bin entries 0 and 2, menu/en/menu_lpk_party_battle_result_gim_0.bin entry 1), the
-// faces of the menus, bands in the party colours. Its cues are retail's: the row triplet (menu SE 28, 25, 29) per fighter, the final jingle (request 400005)
-// and the Cross SE; the retail scene's own requests are muted while it is up (its background music plays on).
-// PSPRECOMP_TAGTEAM_FFA_RESULT_OLD=1: the old bent retail result (tagteam.cpp ffa_result_tick).
 #include "tagteam_result.h"
 #include "tagteam_lobby.h"
 #include "gim_decode.h"
@@ -91,12 +85,12 @@ float label(const std::string& s, float em, float x, float base, LayerColor c, f
     return w;
 }
 float ease_out(float t) { t = std::clamp(t, 0.f, 1.f); return 1.f - (1.f - t) * (1.f - t) * (1.f - t); }
-LayerColor slot_col(int slot) { static const LayerColor c[12] = {{66, 110, 235, 1.f}, {222, 62, 74, 1.f}, {44, 168, 96, 1.f}, {232, 168, 36, 1.f}, {150, 60, 190, 1.f}, {30, 160, 170, 1.f}, {200, 80, 150, 1.f}, {110, 120, 40, 1.f}, {90, 90, 110, 1.f}, {170, 100, 50, 1.f}, {60, 120, 160, 1.f}, {130, 60, 90, 1.f}}; return c[std::clamp(slot, 0, 11)]; }   // (P7-P12: 16 Dec)   // (P5 / P6: 15 Dec)
+LayerColor slot_col(int slot) { static const LayerColor c[12] = {{66, 110, 235, 1.f}, {222, 62, 74, 1.f}, {44, 168, 96, 1.f}, {232, 168, 36, 1.f}, {150, 60, 190, 1.f}, {30, 160, 170, 1.f}, {200, 80, 150, 1.f}, {110, 120, 40, 1.f}, {90, 90, 110, 1.f}, {170, 100, 50, 1.f}, {60, 120, 160, 1.f}, {130, 60, 90, 1.f}}; return c[std::clamp(slot, 0, 11)]; }   //    //
 const char* look_name(int lk) { switch (lk) { case 1: return "Normal"; case 2: return "Alt 1"; case 3: return "Alt 2"; case 4: return "DLC 1"; case 5: return "DLC 2"; default: return lk > 0 ? "DLC" : ""; } }
 
 // ---- the timeline: rows come in from the last place to the first (each: its band, then its counts run up), then the banner ----
-constexpr float kRow0 = 100.f, kRowStep = 420.f, kSlide = 180.f, kCount = 300.f;   // 5 Dec: about 2.5x quicker (the retail pace was 450 / 1000 / 280 / 620)
-int shown_n(const FfaResult& R) { return std::min(R.n, 6); }   // (16 Dec: the rows on screen at once)
+constexpr float kRow0 = 100.f, kRowStep = 420.f, kSlide = 180.f, kCount = 300.f;   // about 2.5x quicker (the retail pace was 450 / 1000 / 280 / 620)
+int shown_n(const FfaResult& R) { return std::min(R.n, 6); }
 float row_t(int n, int i) { return kRow0 + static_cast<float>(n - 1 - i) * kRowStep; }   // the moment row i (0 = 1st) starts
 float banner_t(int n) { return kRow0 + static_cast<float>(n) * kRowStep + 120.f; }
 float ready_t(int n) { return banner_t(n) + 450.f; }
@@ -108,10 +102,10 @@ void face_crop(int ch, float x, float y, float w, float h, float a, bool strip) 
     g_L.image(px, iw, ih, 0, 0, sw, sh, x, y, w, h, a);
 }
 
-std::string res_head(const FfaResult& R, int n) {   // the heading: who won (15 Dec: a team battle names the team)
+std::string res_head(const FfaResult& R, int n) {   // the heading: who won
     std::string head;
       int mates = 0; for (int i = 0; i < n; i++) if (R.rows[i].team == R.win_team) mates++;
-      if (n > 0 && mates > 1 && R.win_team >= 0 && R.win_team < 8 && dissidia_tagteam_teamres_on()) head = std::string("Team ") + static_cast<char>('A' + R.win_team) + (R.you_won ? "  (your team)" : "") + "  wins";   // (15 Dec: a team battle names the team)
+      if (n > 0 && mates > 1 && R.win_team >= 0 && R.win_team < 8 && dissidia_tagteam_teamres_on()) head = std::string("Team ") + static_cast<char>('A' + R.win_team) + (R.you_won ? "  (your team)" : "") + "  wins";
       else if (n > 0) { const FfaResRow& w = R.rows[0]; head = dissidia_tagteam_char_name(w.ch) + " (P" + std::to_string(w.slot + 1) + ")" + (w.you ? "  (you)" : "") + "  wins"; }
     return head;
 }
@@ -119,8 +113,8 @@ void draw_row(const FfaResRow& r, int i, int n, float t, float a_all) {   // (i 
     const float t0 = row_t(n, i), k = (t - t0) / kSlide;
     if (k <= 0.f) return;
     const float e = ease_out(k), slide = (1.f - e) * (i % 2 ? 150.f : -150.f), a = std::min(1.f, k * 2.2f) * a_all;
-    const bool tight = n > 4 && dissidia_tagteam_teamres_on();   // (15 Dec: six rows end above the Continue prompt)
-    const float step = n > 4 ? (tight ? 35.f : 37.f) : 40.f, y = (tight ? 42.f : 44.f) + step * static_cast<float>(i), h = step - 3.f, x0 = 4.f + slide, x1 = 476.f + slide;   // (15 Dec: six rows fit above the bottom edge)
+    const bool tight = n > 4 && dissidia_tagteam_teamres_on();
+    const float step = n > 4 ? (tight ? 35.f : 37.f) : 40.f, y = (tight ? 42.f : 44.f) + step * static_cast<float>(i), h = step - 3.f, x0 = 4.f + slide, x1 = 476.f + slide;
     const LayerColor sc = slot_col(r.slot);
     const bool first = r.place == 1;
     // the band: the retail result's party bands (navy for you, crimson for the others), fading out at its inner end, a pale line over and under
@@ -178,7 +172,7 @@ void draw_row(const FfaResRow& r, int i, int n, float t, float a_all) {   // (i 
 void draw_screen(const FfaResult& R, float t, float white) {
     g_L.snap_cool_max = 8;   // (a dropped incremental frame: only a few whole frames, not seconds of them)
     g_L.begin(std::max(2, psp_sddialog::output_scale())); g_L.use_pin(1);
-    const int n = shown_n(R), n_all = R.n;   // (16 Dec: more than six rows go in pages of six)
+    const int n = shown_n(R), n_all = R.n;
     // the ground: an opaque dark base (the swirl is partly transparent: the retail scene under it must not show), the retail result's swirl, a dark vignette
     g_L.band(0.f, 0.f, 480.f, 272.f, [&](float, float) { return LayerColor{14.f, 10.f, 9.f, 1.f}; });
     if (const GimImage* g = p2()) spr(g, 0, 110, 511, 110 + 290, 0.f, 0.f, 480.f, 272.f, 1.f);
@@ -195,7 +189,7 @@ void draw_screen(const FfaResult& R, float t, float white) {
     });
     { const std::string head = res_head(R, n);
       const float w = tw(head, 8.2f); label(head, 8.2f, 240.f - w / 2.f, 32.f, LayerColor{255, 255, 255, ba}); }
-    {   // 16 Dec (Teams of up to 12 seats): six rows at a time; once the first six have landed, the pages take turns every 4 s (each fades in)
+    {   // six rows at a time; once the first six have landed, the pages take turns every 4 s (each fades in)
         const int pages = (n_all + 5) / 6; int page = 0; float a_pg = 1.f;
         if (pages > 1 && t > ready_t(n) + 2500.f) { const float u = t - (ready_t(n) + 2500.f); page = (static_cast<int>(u / 4000.f) + 1) % pages; a_pg = std::min(1.f, std::fmod(u, 4000.f) / 250.f); }
         static int lp = -1; if (pages > 1 && page != lp) { lp = page; std::fprintf(stderr, "[FFARES] result rows %d-%d of %d shown (page %d of %d)\n", page * 6 + 1, std::min(n_all, page * 6 + 6), n_all, page + 1, pages); }
@@ -209,7 +203,7 @@ void draw_screen(const FfaResult& R, float t, float white) {
         const float k = std::clamp((t - tb) / 380.f, 0.f, 1.f), e = ease_out(k), sc = 0.7f + 0.3f * e + 0.06f * std::sin(std::min(1.f, k) * 3.14159f);
         const bool win = R.you_won; const GimImage* g = l1();
         const int bx0 = 5, bx1 = win ? 184 : 216, by0 = win ? 3 : 60, by1 = win ? 42 : 98;
-        const bool top = n > 4 && dissidia_tagteam_teamres_on();   // (15 Dec: six rows fill the screen: the banner goes small to the heading band's right)
+        const bool top = n > 4 && dissidia_tagteam_teamres_on();
         const float bs = top ? 0.5f : 1.f, bw = static_cast<float>(bx1 - bx0 + 1) * 0.95f * sc * bs, bh = static_cast<float>(by1 - by0 + 1) * 0.95f * sc * bs, cx = top ? 404.f : 240.f, cy = top ? 26.f : 226.f;
         // the light streak behind it
         spr(p0(), 100, 236, 252, 254, cx - 150.f * bs * e, cy - 5.f * bs, 300.f * bs * e, 12.f * bs, 0.85f * e);
@@ -252,8 +246,8 @@ void make_cues(const FfaResult& R) {
 }
 }  // namespace
 
-// 16 Dec (menu redesign, user: "follow the retail design language"): the retail Group Battle menu art for the online menus (tagteam_menu.cpp):
-// 0 the silver wing watermark, 1 the dark crest, 2 the party setting parts (glove, gem, hexagon plate), 3 the framed emblem panel.
+// the retail Group Battle menu art for the online menus (tagteam_menu.cpp): 0 the silver wing watermark, 1 the dark
+// crest, 2 the party setting parts (glove, gem, hexagon plate), 3 the framed emblem panel.
 const dissidia::GimImage* dissidia_menu_art(int which) {
     static Img im[4];
     static const char* const pk[4] = {"menu/menu_pk_network_gim_0.bin", "menu/menu_pk_network_gim_0.bin", "menu/menu_pk_party_setting_gim_0.bin", "menu/menu_pk_party_setting_gim_0.bin"};
@@ -261,7 +255,7 @@ const dissidia::GimImage* dissidia_menu_art(int which) {
     if (which < 0 || which > 3) return nullptr;
     return load_img(im[which], pk[which], en[which]);
 }
-// 16 Dec (menu redesign, user: "Add the players icon from their player card with their name"): a friend card's player icon, menu/jp/collection/user_icon/user_iconNNN.gim (64 x 64)
+// a friend card's player icon, menu/jp/collection/user_icon/user_iconNNN.gim (64 x 64)
 const dissidia::GimImage* dissidia_user_icon(int n) {
     static std::map<int, Img> cache;
     if (n < 1 || n > 999) return nullptr;
@@ -307,7 +301,7 @@ uint32_t dissidia_tagteam_result_pad(uint32_t raw) {
     // stage 2: white fades over the last picture while the player's Cross reaches the retail screen under it; the way back to the players screen takes the layer over (white to white)
     const int64_t dt = now_ms() - g.texit;
     draw_screen(g.R, timeline(), std::min(1.f, static_cast<float>(dt) / 380.f));
-    const bool old_pulse = dissidia_tagteam_inject_old();   // 26 Nov (user: no button is pressed on the player's behalf): the carried Cross is gone; the fade is short and the retail screen under it gets the player's own pad (his next Cross); INJECT_OLD=1: the pulsed Cross
+    const bool old_pulse = dissidia_tagteam_inject_old();
     if (dissidia_tagteam_post_flow() || dt > (old_pulse ? 7000 : 450)) { g.stage = 0; dissidia_tagteam_result_consumed(); std::fprintf(stderr, "[FFARES] result screen closed after %lld ms\n", static_cast<long long>(dt)); return raw; }
     if (!old_pulse) return raw;
     dissidia_tagteam_inject_why("FFA result screen: Cross carried to the retail screen (INJECT_OLD)");

@@ -1,11 +1,7 @@
-#!/usr/bin/env python3
-# fx_shader_preview_samples.py -- test manifest for fx_shader_preview (see fx_shader_preview.sh):
-# from the shipped work/mods/fx_shaders/manifest.json, one entry per (Alterna layer, sample tick)
-# with a fake texture id and age_offset_ticks = the sample tick, plus samples.txt with the FEP
-# colour/alpha each sample gets (Alterna lab spec values: forge/noctis/alterna_lab/alterna_lab_spec.json,
-# FEP alpha = envelope x the peak the v8 FEP keys use). Adds a broken shader (must fall back) and a
-# screen-copy shader (refraction test).
-#   fx_shader_preview_samples.py <shipped manifest> <out manifest> <out samples.txt>
+# !/usr/bin/env python3 fx_shader_preview_samples.py -- test manifest for fx_shader_preview (see fx_shader_preview.sh):
+# from the shipped work/mods/fx_shaders/manifest.json, one entry per (Alterna layer, sample tick) with a fake texture id
+# and age_offset_ticks = the sample tick, plus samples.txt with the FEP colour/alpha each sample gets (Alterna lab spec
+# values: forge/noctis/alterna_lab/alterna_lab_spec.json, FEP alpha = envelope x the peak the v8 FEP keys use).
 import json, sys, re
 src, out_manifest, out_samples = sys.argv[1:4]
 m = json.load(open(src))

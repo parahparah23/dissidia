@@ -53,8 +53,7 @@ D1_VOICE_BANK = 0xDD2E4D13      # D1 has no package path list for it: Bartz's ba
 VOICE_012 = 'voice/en/battle/voice_p_fiv100_00.scd'
 VOICE_BASE = 1810000            # voice event ids: bank id * 100 + slot
 
-# D1 command -> (name, type, phase, fallback help (D1's own is read from the disc), CP, CP mastered, AP, learn level). CP / AP: CP is 012 Bartz's own (30, 15 mastered, every one of his abilities); AP from D1's ability records;
-# learn levels: D1's for Climbarrel 3, Flood 19, Slidehazzard 28, Paladin Force 38, chosen for the rest.
+# D1 command -> (name, type, phase, fallback help (D1's own is read from the disc), CP, CP mastered, AP, learn level).
 MOVES = [
     (0x198, 'Ascendant Lance', 'brave', 'ground', "[Ground] A lance lunge. Press\nagain for a flurry that ends in a\nblow. (Dissidia 1)", 30, 15, 120, 6),
     (0x19A, 'Climbarrel', 'brave', 'ground', "[Ground] Rising strikes into a\ncombo that blows the foe away.\n(Dissidia 1)", 30, 15, 120, 3),

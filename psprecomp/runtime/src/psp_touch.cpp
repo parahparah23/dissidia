@@ -80,10 +80,8 @@ bool tall_on() {
 }
 bool eff_tall(int w, int h) { return tall_on() && tall_shape(w, h); }
 float picture_bottom(float w) { return w * 272.0f / 480.0f; }
-// The size unit of every control (and of the layout editor). Wide windows: the height, but no more than 0.625 x the width, so the
-// controls do not grow out of proportion on a squarer screen (16:10 and wider are unchanged). Tall windows: what lets the bottom row
-// (k_tall_row units high) fit under a picture centred in the window, no more than a 16:9 screen of the same width would give and no
-// less than 0.8 of that (the picture then moves up to clear the row, see psp_touch_tall_bottom).
+// The size unit of every control (and of the layout editor). Wide windows: the height, but no more than 0.625 x the
+// width, so the controls do not grow out of proportion on a squarer screen (16:10 and wider are unchanged).
 constexpr float k_tall_row = 0.44f;
 float unit_for(int w, int h, bool tall) {
     if (tall) {
@@ -97,9 +95,8 @@ bool g_tall = false;   // the layout loaded is the tall one
 float g_u = 1.0f;      // size unit (pixels), unit_for the current window
 
 void default_controls_tall(std::vector<Ctl>& v, float w, float h) {
-    // Like a controller: L, Select, menu, Start, R along the top edge; along the bottom edge the d-pad and the stick side by side on the
-    // left and the face buttons on the right. The bottom row is k_tall_row units high; the picture (in battle, centred) stays above it.
-    // (a game whose HUD strip is pinned to the bottom edge in battle, ge_draw_set_hud_zones, gets the bottom row just above that strip)
+    // Like a controller: L, Select, menu, Start, R along the top edge; along the bottom edge the d-pad and the stick
+    // side by side on the left and the face buttons on the right.
     const float u = g_u, m = 0.04f * u, strip = (float)ge_draw_hud_bottom_rows() * w / 480.0f;
     const float ty = m + 0.055f * u;                                    // top row centre
     const float by = h - strip - m - 0.17f * u;                         // bottom row centre
@@ -427,7 +424,7 @@ struct UiBtn { Rect r; std::string text; Act act; bool lit; int icon = -1; };   
 std::vector<UiBtn> g_ui;
 int g_sel = -1;                    // selected control (index into g_ctl)
 bool g_pick = false;               // the button picker is open
-bool g_pick_new = false;           // ... for a new combination
+bool g_pick_new = false;           // for a new combination
 std::vector<Btn> g_pick_set;
 struct Drag { int ctl; float dx, dy; };
 std::map<SDL_FingerID, Drag> g_drags;
@@ -564,8 +561,8 @@ bool psp_touch_enabled() { return resolve_mode() != 2 || g_edit; }
 bool psp_touch_tall_layout(int w, int h) { return psp_touch_enabled() && eff_tall(w, h); }
 int psp_touch_tall_bottom(int w, int h) { return eff_tall(w, h) ? (int)std::ceil(k_tall_row * unit_for(w, h, true)) : 0; }
 int psp_touch_tall_top(int w, int h) { return eff_tall(w, h) ? (int)std::ceil(0.17f * unit_for(w, h, true)) : 0; }
-// The lowest edge (pixels from the window top) of the controls over the top of the picture while they are drawn (normal window: the
-// menu button at the top-centre; tall layout: the whole top row): a toast placed lower does not cover them. 0 when none.
+// The lowest edge (pixels from the window top) of the controls over the top of the picture while they are drawn (normal
+// window: the menu button at the top-centre; tall layout: the whole top row): a toast placed lower does not cover them.
 int psp_touch_top_clear(int w, int h) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     if (!shown() || w <= 0 || h <= 0) return 0;
@@ -837,8 +834,8 @@ const float* line_col(float alpha_mul) {
     return c;
 }
 
-// The shape of a PSP button, centred at cx,cy with half-size s: arrows for the d-pad, the four face symbols in their colours, L / R,
-// Start (play triangle) and Select (two bars). Used by the picker and on combination buttons.
+// The shape of a PSP button, centred at cx,cy with half-size s: arrows for the d-pad, the four face symbols in their
+// colours, L / R, Start (play triangle) and Select (two bars).
 void draw_btn_icon(Btn b, float cx, float cy, float s, float alpha) {
     static const float tint[4][3] = {{0.35f, 0.85f, 0.55f}, {0.95f, 0.40f, 0.40f}, {0.45f, 0.65f, 1.0f}, {0.95f, 0.55f, 0.85f}};
     static float c[4];

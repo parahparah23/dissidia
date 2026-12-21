@@ -1,6 +1,6 @@
-// Match details on the match page (refs #179): the rules and Judgement the room played with, and each fighter's build (level, ATK / DEF / HP / BRV, equipment,
-// accessories, summonstone, assist) as the game sends them (spectate.cpp put_details, schema.parse_details). Names, effects and icons come from the viewer's own disc
-// (gamedata.js); without one the panel shows the numbers and the item ids. Hover, focus or tap an item for its popup (name, stats, the game's help text).
+// Match details on the match page (refs #179): the rules and Judgement the room played with, and each fighter's build
+// (level, ATK / DEF / HP / BRV, equipment, accessories, summonstone, assist) as the game sends them (spectate.cpp
+// put_details, schema.parse_details).
 import { h } from './dom.js';
 import { faceIcon } from './common.js';
 import { charName, fighterColor } from '../protocol.js';

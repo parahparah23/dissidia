@@ -1,8 +1,8 @@
 // Host test for roster.cpp's chain-window action hook (roster.txt chainact=ACTION[,ACTION...]): fake guest RAM, a fake
-// battle-overlay FUN_08B308D8 (timeline op 0x0467 adds {record, a, b} to the actor's chain list), a fake EBOOT bone pass
-// FUN_0880EA20, a fake EBOOT command selector FUN_0884A294 and a fake FUN_08B382B8 (start action) that, like the real
-// one, asks the selector (through the dispatcher) for the record of the input kind it is given and starts that record.
-// Built like the other roster tests (run_chain_action_test.sh).
+// battle-overlay FUN_08B308D8 (timeline op 0x0467 adds {record, a, b} to the actor's chain list), a fake EBOOT bone
+// pass FUN_0880EA20, a fake EBOOT command selector FUN_0884A294 and a fake FUN_08B382B8 (start action) that, like the
+// real one, asks the selector (through the dispatcher) for the record of the input kind it is given and starts that
+// record.
 #include "../runtime/roster.cpp"
 #include <map>
 #include <cstdlib>
@@ -133,8 +133,8 @@ int main() {
     W32(NOC + 0x101Cu, R3017); W32(NOC + 0x1020u, 0); W16(NOC + 0x180, 10057); W16(NOC + 0x1068u, 0);
     window(NOC, R3026);
     CHECK(g_add_calls == 1 && R16(NOC + 0x1068u) == 1 && R32(NOC + 0x1028u) == R3026 && g_sa_calls == 0);
-    //    ... his bone pass starts 3026: FUN_08B382B8(actor, 1, 0), the selector override hands back his record; the
-    //    caller of the bone pass gets the engine pass's registers back
+    //    his bone pass starts 3026: FUN_08B382B8(actor, 1, 0), the selector override hands back his record; the caller
+    //    of the bone pass gets the engine pass's registers back
     recomp_context c = bone_pass(NOC);
     CHECK(g_bone_calls == 1 && g_sa_calls == 1 && g_sa_actor == NOC && g_sa_kind == 1 && g_sa_cur == 0 && g_sel_calls == 0);
     CHECK(R32(NOC + 0x101Cu) == R3026 && R16(NOC + 0x180) == 10098 && R32(HOLDER) == TAB_N);

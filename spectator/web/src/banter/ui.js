@@ -2,10 +2,7 @@
 //  * the INTRO at the match start: the camera frames each speaker in turn, a nameplate + the caption (when the game sent its text), the voice line from the viewer's disc; skippable,
 //    over by itself after the last line, never shown for a seek past it (the overlay is a function of the session clock);
 //  * the ENTRANCE line when a partner tags in / is called in: voice + a small caption bubble near the incoming fighter.
-// In the 3D view the intro is a cinematic: for each line a close-up of the speaker (in front of him, head and shoulders filling the picture, a slow push-in) playing the game's own intro pose motion
-// (the BANTER_ANIM script / motion; real model with a disc, the stand-in's intro stance without), letterbox bars, vignette, the HUD hidden; a cut to the next speaker, a pull back to the fight camera
-// after the last line. Tag-in lines get a picture-in-picture close-up (the fight stays visible). Lines retail does not play (`unplayed`) come first (lines.js layoutLines).
-// Streams without BANTER events (older replays, older clients) get nothing: no line is invented.
+//    Lines retail does not play (`unplayed`) come first (lines.js layoutLines).
 import { h } from '../ui/dom.js';
 import { charName } from '../protocol.js';
 import { collectLines, introOf, lineAt, lineLength, layoutLines, OPEN, PIP_MAX, INTRO_TAIL } from './lines.js';

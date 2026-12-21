@@ -1,11 +1,5 @@
-// 9 Dec: each row's `s` was matched to the real model's body height (bind-idle bbox of the body part, weapons left out; corrections capped at +15%) so stand-ins and real models are the same size.
-// Per-character DATA for the ORIGINAL stand-in figures (see figures.js). Each row evokes the fighter by proportions, hair / headgear shape, signature outfit silhouette,
-// colour scheme and weapon type; nothing is traced, ripped or taken from game files or fan models (shapes are a handful of primitives each, colours hand-picked by eye).
-// s = scale (1 = 1.8 m), w = build width, fem = female build, bulk = chest bulk, o = {leg, torso, arm, shoulder} stretches, headS = head scale.
-// pal{skin hair main sub acc metal blade boot glove cape wing ...}; c2 / c3 = hand-picked palette overrides for costumes 2 / 3 (the alternate outfits' colours).
-// Parts: hair (short spiky shaggy long pony bob side wild twin braid mane) + ho options, helm (helm dragoon onion hat crown jester sorceress exdeath kabuto beast golbez garland band),
-// skirt / coat / cape / loin / wings / tail / scarf / tendrils / backSwords / shield, plate / pads / collar / tabard / vest / bare / gem, sleeves / legs / boots / glove / bracers / cuffs,
-// weapon {t ...} and off {t ...}: sword big katana gunblade blitz saber spear staff rod orb dagger axe gun rifle fist claw none.
+// each row's `s` was matched to the real model's body height (bind-idle bbox of the body part, weapons left out;
+// corrections capped at +15%) so stand-ins and real models are the same size.
 export const STANDINS = {
   // Warrior of Light: dark blue-violet plate with gold trim, tall gold horns on an open helm, cream cape, kite shield
   1: { s: 1.096, w: 1.05, pal: { skin: 0xf0cfb4, metal: 0x2e3166, main: 0x2e3166, sub: 0x262850, acc: 0xd9b24a, cape: 0xeee6cc, boot: 0x2e3166, blade: 0xe8eefc, glove: 0x2e3166, gold: 0xd9b24a },

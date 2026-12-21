@@ -1,5 +1,6 @@
-// The real stage must load on every ISO path and follow the Stage detail setting at once: file input (phones), OPFS copy (phones, next visit), saved handle (Chromium desktop).
-// ISO=<your iso> REPLAY=<replay with a real map, e.g. stored match 1 (stage 8)>. Read only; test-only file input. Phone = 412x880 touch (default detail simple), desktop 1280x760.
+// The real stage must load on every ISO path and follow the Stage detail setting at once: file input (phones), OPFS
+// copy (phones, next visit), saved handle (Chromium desktop). Read only; test-only file input. Phone = 412x880 touch
+// (default detail simple), desktop 1280x760.
 import { start, page, shot } from './lib2.mjs';
 const ISO = process.env.ISO, REPLAY = process.env.REPLAY; if (!ISO || !REPLAY) { console.error('Set ISO=... and REPLAY=...'); process.exit(2); }
 const env = await start(); let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.log('FAIL', m); } else console.log('ok  ', m); };

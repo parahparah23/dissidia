@@ -40,12 +40,8 @@ export function lineAt(lines, t, lens = null) {
   return hit;
 }
 
-/**
- * The order of the intro. Lines the game LOADED but did not play (BANTER b bit 7: the recording player's own quote in a 1v1; flag `unplayed`) come first, back to back, ending UNPLAYED_GAP
- * before the first line retail plays (that one keeps its recorded time: it is in step with the fight); everything else keeps its recorded start. The game places an unplayed line with the
- * length estimate of `lineLength`; once a clip is decoded (`lens`: stem -> seconds) the chain is packed against the played line with the real length. `frozen` (key -> ts) pins a line
- * that already started, so a clip that is decoded while it plays does not move it. Never earlier than `tMin`.
- */
+/** The order of the intro. `frozen` (key -> ts) pins a line that already started, so a clip that is decoded while it
+ * plays does not move it. Never earlier than `tMin`. */
 export function layoutLines(lines, lens = null, tMin = -Infinity, frozen = null) {
   const out = lines.map((l) => ({ ...l, ts0: l.ts })), ix = out.findIndex((l) => l.kindId === OPEN && !l.unplayed);
   if (ix < 0) return out;

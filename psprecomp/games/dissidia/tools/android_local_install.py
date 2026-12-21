@@ -75,8 +75,8 @@ def main():
     old = os.environ.get("PSPRECOMP_DISC_HOME_OLD") == "1"
     parts = a.only.split(",") if a.only else PARTS
     files = []
-    # Texture packs (mods/texpacks/<id>) are MOVED to the game's folder: the work folder keeps no second copy (they are large), and a pack
-    # deleted in the game's settings does not come back with the next extras change. A pack of the same id there is replaced.
+    # Texture packs (mods/texpacks/<id>) are MOVED to the game's folder: the work folder keeps no second copy (they are
+    # large), and a pack deleted in the game's settings does not come back with the next extras change.
     packs_src = os.path.join(work, "mods", "texpacks")
     packs = [d for d in (os.listdir(packs_src) if os.path.isdir(packs_src) else []) if not d.startswith(".")]
     for name in parts:

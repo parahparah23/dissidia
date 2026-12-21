@@ -1,6 +1,6 @@
-// Character face icons (refs #179). With the viewer's own disc: the game's battle HUD portrait (menu/jp/battle/chara_image/p_<code>_<1p|2p|3p>.gim, 128x128, per costume), decoded in the browser
-// and kept in memory only (never stored, committed or uploaded; the saved-disc archive keeps the GIM files like the models). Fallbacks on the disc: the story-mode square face (chara2,
-// 64x64), then the face-in-name strip cropped to the face (Aerith has only that one). Without a disc the badges keep their initials (the small list icons stay empty).
+// Character face icons (refs #179). With the viewer's own disc: the game's battle HUD portrait
+// (menu/jp/battle/chara_image/p_<code>_<1p|2p|3p>.gim, 128x128, per costume), decoded in the browser and kept in memory
+// only (never stored, committed or uploaded; the saved-disc archive keeps the GIM files like the models).
 import { CHARS } from './protocol.js';
 import { charInitial } from './protocol.js';
 import { ISO, isoHas, isoGet } from './iso/isofs.js';

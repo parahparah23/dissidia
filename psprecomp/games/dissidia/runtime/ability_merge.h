@@ -1,6 +1,6 @@
-// games/dissidia/runtime/ability_merge.h — merges the install/abilities.add of mod folders into main.bin and the ability
-// name / help text files (format and reference implementation: tools/ability_add.py; C++ must give the same bytes,
-// tests/run_ability_merge_test.sh). Pure C++17, no runtime dependencies.
+// games/dissidia/runtime/ability_merge.h — merges the install/abilities.add of mod folders into main.bin and the
+// ability name / help text files (format and reference implementation: tools/ability_add.py; C++ must give the same
+// bytes, tests/run_ability_merge_test.sh).
 #pragma once
 
 #include <cstdint>
@@ -19,8 +19,8 @@ struct AbilityAdds {
     std::vector<uint16_t> ability_ids() const;       // ids of the 'ablt' records it adds / replaces
 };
 
-// Moves the additions of the character built at `built_charid` to charId `to`: its chrp / objentry / wpnp charId, the owner byte and
-// every own ability id ((charId << 8) | n) of the ablt, chrl and amas lines. A no-op when built_charid is 0 or equals `to`.
+// Moves the additions of the character built at `built_charid` to charId `to`: its chrp / objentry / wpnp charId, the
+// owner byte and every own ability id ((charId << 8) | n) of the ablt, chrl and amas lines.
 void ability_adds_relocate(AbilityAdds* a, int to);
 
 bool ability_adds_parse(const std::string& text, const std::string& folder, AbilityAdds* out, std::string* err);
@@ -31,8 +31,8 @@ struct MergeFiles {
     std::map<std::string, std::vector<uint8_t>> text;
 };
 
-// Applies `adds` in order to `base`. `out` gets the new main.bin and every text file that gained records. false (with *err):
-// a base file that cannot be read (the merge then changes nothing). *log: "[MERGE] ..." lines, one per event.
+// Applies `adds` in order to `base`. `out` gets the new main.bin and every text file that gained records. false (with
+// *err): a base file that cannot be read (the merge then changes nothing).
 bool ability_merge(const MergeFiles& base, const std::vector<AbilityAdds>& adds, MergeFiles* out, std::string* log, std::string* err);
 
 

@@ -57,7 +57,7 @@ std::tm local_tm(time_t t) {
     return tmv;
 }
 const char* const kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-std::string when_short(time_t t) {   // "19 Nov 21:04" (this year), "19 Nov 2025"
+std::string when_short(time_t t) {   // "21:04" (this year), ""
     if (!t) return "";
     const std::tm a = local_tm(t), now = local_tm(std::time(nullptr));
     char b[40];
@@ -265,9 +265,8 @@ struct Page::Impl {
             f->done = true;
         }).detach();
     }
-    // Opening the page (and its Backups list) reads every save and every backup on a thread: on a phone's shared storage (FUSE) each
-    // file costs a millisecond or more, and a long backup history is thousands of files. Rows say "Loading..." until it is back.
-    // PSPRECOMP_SAVES_SYNC_OLD=1: the old behaviour (read on the UI thread when a row needs it).
+    // Opening the page (and its Backups list) reads every save and every backup on a thread: on a phone's shared
+    // storage (FUSE) each file costs a millisecond or more, and a long backup history is thousands of files.
     struct Preload {
         std::atomic<bool> done{false};
         bool with_mine = false;
@@ -912,8 +911,9 @@ struct Page::Impl {
         const std::string dev = env.device_name.empty() ? "this device" : env.device_name;
         const std::string other = c.remote.device_name.empty() ? "another device" : c.remote.device_name;
         const bool local_newer = lt >= rt;
-        // Per side: the save's own description and when it was saved (which is newer). A long description shows its end: games put the
-        // changing part (play time, progress) last, after a fixed start (Dissidia: "Date: ... PLAYER: ... Time: ...").
+        // Per side: the save's own description and when it was saved (which is newer). A long description shows its
+        // end: games put the changing part (play time, progress) last, after a fixed start (Dissidia: "Date: ...
+        // PLAYER: ...
         auto side = [&](const std::string& head, time_t t, bool newer, const std::string& desc, const std::string& help) {
             header(head);   // one row per side, so both and the three choices fit on one screen
             add(SetKind::Info, desc.empty() ? "Saved" : fit(desc, 40, true), when_short(t) + (newer ? "  newer" : ""), help, {});

@@ -38,15 +38,12 @@ CHAINS = (
     ('r_thigh', 'r_shin', 'r_foot', 'r_toe'),
 )
 
-# Normalised names per family, best candidate first.  A bone is claimed by the first slot that wants it
-# (slots are resolved in SLOTS order, 'foot' before 'toe'), so "ankle, foot" works for rigs where
-# "Foot" is the ball of the foot.
+# Normalised names per family, best candidate first.
 FAMILIES = {
     # Final Fantasy XV (Luminous Studio): C_Hip, C_Spine1..3, C_Neck1, C_Head, L_Shoulder, L_UpperArm, L_Forearm,
-    # L_Hand, L_UpperLeg, L_Foreleg (shin), L_Foot, L_Toe.  The game's nh00 skeleton also has L_Knee (a knee
-    # helper parented to L_UpperLeg, beside L_Foreleg) and L_ankle (a helper under L_Foreleg, beside L_Foot):
-    # they only turn part of the way, so they must not take the shin/foot slots (it made the lower legs flail).
-    # Several spellings are accepted because rips differ.
+    # L_Hand, L_UpperLeg, L_Foreleg (shin), L_Foot, L_Toe. The game's nh00 skeleton also has L_Knee (a knee helper
+    # parented to L_UpperLeg, beside L_Foreleg) and L_ankle (a helper under L_Foreleg, beside L_Foot): they only turn
+    # part of the way, so they must not take the shin/foot slots (it made the lower legs flail).
     'luminous': {
         'hips': ['hip', 'hips', 'pelvis'],
         'spine1': ['spine1', 'spine'], 'spine2': ['spine2'], 'spine3': ['spine3'],

@@ -1,8 +1,4 @@
-/* Move Studio: new effects from templates, and key curves. Loaded after fxui.js.
-   Templates: the smallest retail effect of each kind (one flipbook, a mesh, sparks, a screen flash, a shockwave, a
-   weapon trail, particles …) from this character's package and, with the game ISO, from the retail characters; a new
-   effect is a copy (with its textures) under a new name, ready to be changed: swap its flipbook with "Flipbook from an
-   image", recolour it, retime it. Curves: under each value track's keys, its value over the piece's life. */
+/* Move Studio: new effects from templates, and key curves. Loaded after fxui.js. */
 
 const FXT_KINDS = [['flipbook', 'One flipbook (a picture or animation)'], ['mesh', 'A mesh'], ['scrolling mesh', 'A mesh with scrolling texture'],
   ['particles', 'Particles'], ['sparks', 'Spark streaks'], ['line sparks', 'Line sparks (converging)'], ['rays', 'Light rays'], ['points', 'Points'],

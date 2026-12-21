@@ -1,8 +1,9 @@
 // Global state of the viewer's own ISO (never uploaded; read with Blob.slice).
 // Remembering it between visits (all inside this browser):
 //  - Chromium: the FileSystemFileHandle (IndexedDB). Reload: queryPermission() 'granted' -> silent; 'prompt' -> a one-click button, and the first click / tap anywhere asks again by itself.
-//  - Browsers without handles: only what the viewer needs is extracted into the OPFS (iso/extract.js, iso/extract_manifest.js; ~70 MB instead of 1.7 GB) and read from there with no prompt;
-//    missing pieces (other costumes, music) are fetched lazily while a disc is loaded. A legacy whole-ISO OPFS copy is migrated (extracted, then deleted).
+//  - Browsers without handles: only what the viewer needs is extracted into the OPFS (iso/extract.js,
+//    iso/extract_manifest.js; ~70 MB instead of 1.7 GB) and read from there with no prompt; missing pieces (other
+//    costumes, music) are fetched lazily while a disc is loaded.
 //  - localStorage 'dissidia-disc' = { name, size, id } of the last disc (shown in the status; the extracted archive carries the same record).
 import { isoOpen, ISO, isoOpenStore } from './isofs.js';
 import { saveHandle, loadHandle, opfsFile, opfsAvailable, forgetSaved } from './persist.js';

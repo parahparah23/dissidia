@@ -41,8 +41,8 @@ function mvKind(m) {                              // {type, phase} as the build 
   return { type: e.type || (r && r.type) || null, phase: e.phase || (r && r.phase) || null };
 }
 /* for the list and its groups: mvKind, with what it leaves unset read from the move's first own press (its button:
-   plya +0x0F; where it starts: plya +5), so a remade move without type / phase in mod.json isn't under "Other" (request
-   2026-11-01). guessed: something came from the press; type or phase still null = it can't be worked out */
+   plya +0x0F; where it starts: plya +5), so a remade move without type / phase in mod.json isn't under "Other".
+   guessed: something came from the press; type or phase still null = it can't be worked out */
 function mvKindGuess(m) {
   const k = mvKind(m); if ((k.type && k.phase) || m.burst) return k;
   const s = m.steps[mvOwnFrom(m)], a = s && S.actionById && S.actionById.get(s.action); if (!a || !a.raw) return k;
@@ -89,9 +89,9 @@ const mvIsHP = (h) => !!(parseInt(h.flags, 16) & 2);
 const mvDamaging = (h) => mvIsHP(h) || h.power > 0;
 
 /* ====================================================== the move panel */
-/* the move's inspector (canvas review 2026-10-31): the preview switches on top, out of any section; the move's name
-   with its type, start and chain attacks; Type; Details (name, help, cost); the Ability Builder; the Danger zone
-   (Enabled, Delete); Metadata (ids, where it was copied from) in a fold at the very bottom. All inside #mvSec. */
+/* the move's inspector: the preview switches on top, out of any section; the move's name with its type, start and
+   chain attacks; Type; Details (name, help, cost); the Ability Builder; the Danger zone (Enabled, Delete); Metadata
+   (ids, where it was copied from) in a fold at the very bottom. */
 function mvMoveHTML() {
   if (S.moves[S.step.move].burst && typeof burstHTML === 'function') return burstHTML(S.moves[S.step.move]);
   const mi = S.step.move, m = S.moves[mi], e = mvEntry(m), can = mvCanEdit() && !!e, k = mvKind(m);
@@ -109,8 +109,6 @@ function mvMoveHTML() {
   let h = `<div id="mvSec" class="mvwrap"><div class="mv-preview">
     <div class="field"><label for="mvCut">Preview: Chain Attack</label><select id="mvCut" title="When the next chain attack takes over in the preview: at its first chain window, as in a fight, or after each attack plays in full"><option value="chain"${S.mvCut !== 'end' ? ' selected' : ''}>At first window</option><option value="end"${S.mvCut === 'end' ? ' selected' : ''}>Play full attack</option></select></div>
     ${hkPrevHTML(m)}</div>`;
-  // (no header section of its own: 2026-10-31 "The section with the ability name here is empty, remove it"; its
-  // notes, when there are any, open the Type section)
   if (!e) return h + `<div class="sec"><p class="note">No ability in mod.json points at command ${esc(m.hexId)}, so it isn't in the character's kit (it may be played by another move's event).</p></div>${meta}</div>`;
   let notes = '';
   if (m.versions && m.versions.length) notes += `<p class="note">The game also plays it shorter: ${m.versions.map((v) => `the first ${v.steps.length === 1 ? 'chain attack' : v.steps.length + ' chain attacks'} (command ${esc(v.hexId)})`).join(', ')}: the engine picks which one plays (for Shantotto's spells, likely by her Brave). They're these same attacks, so editing them here changes every version.</p>`;
@@ -252,16 +250,13 @@ function mvTemplate(type, phase) {            // a move to borrow the ability re
   const score = (m) => { const k = mvKind(m); return (k.type === type ? 2 : 0) + (k.phase === phase ? 1 : 0) + ((mvEntry(m) || {}).copy === undefined ? 0.5 : 0); };
   return ok.sort((a, b) => score(b) - score(a))[0];
 }
-/* + New move (canvas review 2026-10-31): two tabs. "New move" builds the chain with the Ability Builder's rows (request:
-   "This should reuse the ability builder"); "Duplicate existing move" copies a move of this character (its own chain
-   attacks, the same animations) or of another one (copy.js, with its animations, hits, effects and sounds) (request:
-   "we should change import to also work for the current character. Call it Duplicate Existing move"). */
+/* + New move: two tabs. */
 function mvNewHTML() {
   const o = S.newMove, tab = o.tab || 'new';
   const tabs = `<div class="ntabs" role="tablist"><button type="button" role="tab" data-ntab="new" aria-selected="${tab === 'new'}">New move</button><button type="button" role="tab" data-ntab="dup" aria-selected="${tab === 'dup'}">Duplicate existing move</button></div>`;
   if (tab === 'dup') return `<div id="mvNew" class="mvwrap">${tabs}${mvDupHTML(o)}</div>`;
   const seg = (name, list, val) => `<span class="mvseg" role="group">${list.map(([v, l]) => `<button type="button" data-n${name}="${v}" aria-pressed="${val === v}">${l}</button>`).join('')}</span>`;
-  const mos = o.motions && o.motions.length ? o.motions : [-1];   // starts empty: "Pick an animation…" (2026-11-01)
+  const mos = o.motions && o.motions.length ? o.motions : [-1];   // starts empty: "Pick an animation…"
   const rows = mos.map((mo, k) => `<div class="mvpress"><i class="st-n ${o.type === 'hp' ? 'hp' : 'brave'}">${k + 1}</i>${apButtonHTML('n:' + k, mo, `Animation of chain attack ${k + 1}`, false)}${mos.length > 1 ? `<button type="button" class="mini mvx" data-nrm="${k}" title="Remove this chain attack" aria-label="Remove chain attack ${k + 1}">✕</button>` : '<span></span>'}</div>`).join('');
   return `<div id="mvNew" class="mvwrap">${tabs}
     <div class="sec"><h3>New move</h3>
@@ -354,9 +349,9 @@ function mvWireDup(o) {
     } else { const c = o.dupCache[sv], it = c.list.find((x) => x.v === v); S.newMove = null; cpCopyMove(c.src, it.cmd); }
   };
 }
-/* Duplicate › Give it its own animations (2026-11-01, on by default): after mvCreate made the move (its presses
-   play the source's animations), each press gets a copy of its animation with a copy of its events (dupMotion, copy.js),
-   so editing the copy leaves the source alone. The steps are folded into the one undo step mvCreate started at u0. */
+/* Duplicate › Give it its own animations: after mvCreate made the move (its presses play the source's animations),
+   each press gets a copy of its animation with a copy of its events (dupMotion, copy.js), so editing the copy leaves
+   the source alone. */
 async function mvDupOwnAnims(name, u0) {
   const id = S.step && S.moves[S.step.move] && S.moves[S.step.move].id; if (id == null) return;
   let n = 0, failed = false;
@@ -576,8 +571,7 @@ function mvTick(dt) {                          // called by app.js tick while a 
 function mvStrip() {                           // the presses of the selected move as the first row of the timeline
   // A sticky row inside the scrolling lanes (request: "The selectable header should be in the scrollable section rather
   // than above it"), on the timeline's own frame scale: the press on show starts over frame 0 and the presses after it
-  // follow at the same frames-per-pixel, so its playhead and bars line up with the events below. Presses before it sit
-  // in the row's sticky label cell; the move's length goes in the bar above.
+  // follow at the same frames-per-pixel, so its playhead and bars line up with the events below.
   const inner = $('lanesInner'); if (!inner) return;
   let el = $('mvStrip');
   const tot = $('mvTotal');
@@ -626,17 +620,12 @@ function mvStripHead() {                       // on the timeline's scale: the p
   if (typeof phClip === 'function') phClip();
 }
 
-/* ====================================================== presses and □ HP finishers, built here (2026-10-29: "Can
+/* ====================================================== presses and □ HP finishers, built here ("Can
    we make it possible to build this in studio only, so in a move I select the animation and how to chain them
-   together?")
-   A press is a comb step: an action (plya record) whose script plays an animation (motion_map). A press can follow the
-   one before it only inside that press's chain window (0x0101 and kin on its timeline), so adding a press makes sure
-   the press before it has one. An HP finisher on □ is a command of its own whose prereq names the brave move (retail
-   pattern: Cloud's 0x13B after 0x13A): the brave move's first N presses again with flag 0x100, then the HP press. Its
-   ability (mod.json move_names) is HP / follow-up / after the brave move's ability; it is equipped like any other.
-   Which button a press answers is in its plya record: +0x0F kind bits (1 = brave ○, 2 = HP □), +0x18 bit 0x10 (HP),
-   +0x0E 3..5 on HP presses. A brave finisher turned into an HP one without those never answers □ (Noctis's Katana of
-   the Warrior, 29 Oct). */
+   together?") A press is a comb step: an action (plya record) whose script plays an animation (motion_map). A press
+   can follow the one before it only inside that press's chain window (0x0101 and kin on its timeline), so adding a
+   press makes sure the press before it has one.
+   +0x0E 3..5 on HP presses. A brave finisher turned into an HP one without those never answers □. */
 const MV_IN_KIND = 0x0F, MV_IN_FLAGS = 0x18, MV_IN_HPCLASS = 0x0E;
 const mvRawHex = (r) => [...r].map((x) => x.toString(16).padStart(2, '0')).join('');
 const mvPressHP = (a) => !!(mvRaw(a)[MV_IN_KIND] & 2);
@@ -721,9 +710,8 @@ function mvPressesHTML() { return ''; }
 /* the button a press plays on, for its marker everywhere (request: "I like the O and [] glyphs. Can we use them everywhere
    for the presses?"): round = ○ brave, square = □ HP */
 function mvPressCls(action) { const a = S.actionById && S.actionById.get(action); return a ? (mvPressHP(a) ? 'hp' : 'brave') : ''; }
-/* the animation picker: a searchable list that plays each animation in the viewport as you go through it (request: "The
-   animation is a difficult thing to know by id, so we need some kind of preview as I'm selecting it"). Hover or ↑ ↓
-   previews, a click or Enter picks, Esc or a click outside goes back to what was showing. */
+/* the animation picker: a searchable list that plays each animation in the viewport as you go through it (request:
+   "The animation is a difficult thing to know by id, so we need some kind of preview as I'm selecting it"). */
 function apButtonHTML(key, motion, label, disabled) {
   const used = (S.usedBy.get(motion) || []).slice(0, 2).join(', ');
   return `<button type="button" class="apbtn" data-ap="${key}" data-motion="${motion}" aria-haspopup="listbox" aria-label="${esc(label || 'Animation')}: ${esc(motionName(motion))}"${disabled ? ' disabled' : ''}><span class="${motion >= 0 ? 'mono' : 'ap-none'}">${esc(motion >= 0 ? motionName(motion) : 'Pick an animation…')}</span><small>${motion >= 0 ? motionLen(motion) + ' f' + (used ? ' · ' + esc(used) : S.tlOfMotion.has(motion) ? '' : ' · no events') : ''}</small><span class="ap-ch" aria-hidden="true">▾</span></button>`;
@@ -945,9 +933,8 @@ function mvDropChain(c) {
   toast(`${c.name} removed (its ability is switched off, so saves that learned it stay valid).`);
 }
 
-/* the equip bonus as a combobox of bonus names (request: "Can we use the bonus Name instead of the id?" / "And make it a
-   combobox"): type to filter, ↑ ↓ / click to pick; As copied (empty), None (null) or a set id. Names come from the
-   game ISO's help texts (retail.js retailBonusNames); a set without a known name shows as "set N". */
+/* the equip bonus as a combobox of bonus names (request: "Can we use the bonus Name instead of the id?" / "And make
+   it a combobox"): type to filter, ↑ ↓ / click to pick; As copied (empty), None (null) or a set id. */
 const mvBonusName = (v) => (v == null || v < 0 ? 'None' : (S.bonusNames && S.bonusNames.get(v)) || 'set ' + v);
 function mvBonusHTML(e, copied, ro) {
   const cur = e.bonus === undefined ? '' : mvBonusName(e.bonus);
@@ -994,13 +981,9 @@ function mvBonusWire(set) {
 }
 
 /* ====================================================== deleting a move (request: "Let's add a way to delete attacks so I
-   can delete star of the rogue. It should come with a very big warning popover")
-   Gone: its command and every command that follows it up or is a version of it (moves.json), their CPU rows (brat),
-   and the actions + motion_map rows nothing else plays (another command's press, a chain_followup event, a runtime
-   hook). Kept: the ability record, switched off (mod.json "disabled" + "deleted"): the game reads the record of every
-   learned and equipped ability without checking it exists, so removing it would crash saves that learned it
-   (roster_mainbin.py disable_abilities). Kept too: animations, their timelines, hits, projectiles, effects (other moves
-   can use them; an unused one costs nothing). */
+   can delete star of the rogue. Kept: the ability record, switched off (mod.json "disabled" + "deleted"): the game
+   reads the record of every learned and equipped ability without checking it exists, so removing it would crash
+   saves that learned it (roster_mainbin.py disable_abilities). */
 function mvDeleteHTML() {                        // the inspector's last section on a move's root (request: "Delete this move should be at the bottom of the inspector")
   const m = S.step && S.moves[S.step.move];
   if (!m || m.burst || !mvCanEdit() || !mvEntry(m)) return '';
@@ -1080,10 +1063,10 @@ function mvBratDrop(bin, ids) {                   // brat without the rows of th
 }
 
 /* ====================================================== HP attacks name themselves (request: "This should be automated for
-   HP attacks"): the press of an HP move that lands its HP hit (else its first own press) shows the move's name as its
-   banner (plya +0x21 -> a record of the moveset's text). A record with that text is reused; the press's own record is
-   renamed when nothing else shows it; otherwise a new record is added. mod.json move_names[k].banner = "manual" turns it
-   off for that move (the press panel's "Set by hand"). Runs when a move is opened, renamed, retyped or made HP. */
+   HP attacks"): the press of an HP move that lands its HP hit (else its first own press) shows the move's name as
+   its banner (plya +0x21 -> a record of the moveset's text). A record with that text is reused; the press's own
+   record is renamed when nothing else shows it; otherwise a new record is added. mod.json move_names[k].banner =
+   "manual" turns it off for that move (the press panel's "Set by hand"). */
 const mvBannerText = (m) => { const e = mvEntry(m); return ((e && (e.name || e.was)) || m.name).replace(/\s*\{(ground|midair)\}/g, '').replace(/\s*\((ground|midair)\)/g, '').trim(); };
 const mvBannerAuto = (m) => { const e = mvEntry(m); return !!e && !e.disabled && !m.burst && m.variantOf == null && mvKind(m).type === 'hp' && e.banner !== 'manual'; };
 function mvBannerPress(m) {

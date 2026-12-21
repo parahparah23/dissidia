@@ -1,12 +1,7 @@
 // Fast paths for the hottest VFPU entry points (issue #159, Steam Deck).
 //
-// Every vfpu_* op the recompiled code calls normally builds a PSP opcode word and runs PPSSPP's interpreter
-// function (see psp_vfpu_ops.cpp). That interpreter handles the S/T/D prefixes generically: per-lane decode of the
-// prefix words, RetainInvalidSwizzleST, EatPrefixes, a switch over the vector size in ReadVector/WriteVector, ... In
-// the game's code nearly every op runs with NO prefix pending (S == T == 0xE4, D == 0), and in that state all of that
-// machinery is the identity. These functions handle exactly that state and return false for everything else
-// (the caller then runs the interpreter, unchanged). Results, register state and prefix state are bit-identical to
-// the interpreter's; tests/vfpu_fast/ proves it differentially.
+// Every vfpu_* op the recompiled code calls normally builds a PSP opcode word and runs PPSSPP's interpreter function
+// (see psp_vfpu_ops.cpp).
 //
 // With no prefix pending the interpreter's EatPrefixes leaves the control registers as they were (0xE4/0xE4/0), so
 // the fast paths touch nothing but the destination registers (and CC for vcmp).
@@ -72,8 +67,7 @@ inline float& one(float* v, int reg) { return v[kIdx.v[1][reg][0]]; }
 inline bool args_ok(int a, int b, int c) { return ((a | b | c) & ~0x7F) == 0; }
 
 // S/T prefix pending (possibly), no D prefix: apply_st applies a prefix word to r[0..n) exactly like the interpreter's
-// ApplyPrefixST, but only when every non-constant lane names a lane < lim. An out-of-range swizzle makes the
-// interpreter substitute "invalid" (and RetainInvalidSwizzleST zero the result); those cases stay in the interpreter.
+// ApplyPrefixST, but only when every non-constant lane names a lane < lim.
 inline bool apply_st(float* r, uint32_t p, int n, int lim) {
     if (p == 0xE4u) return true;
     float o[4];

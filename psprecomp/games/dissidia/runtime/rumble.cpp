@@ -1,16 +1,14 @@
-// Controller vibration for Dissidia (10 Dec; patterns per action 10 Dec, user: "vibration should happen at different actions and have
-// different patterns"): watches the fighter this machine's player drives (dissidia_player_actor, framerate.cpp) at every frame end of a
-// running battle and plays a pattern (runtime/include/psp_rumble.h; strength = Settings > Controls > Vibration). Priority in brackets:
-//   taken  - Bravery hit: a short buzz by the amount lost (0.2..0.35); broken (Bravery to 0 in a hit reaction): three falling knocks (0.8);
+// Controller vibration for Dissidia: watches the fighter this machine's player drives (dissidia_player_actor,
+// framerate.cpp) at every frame end of a running battle and plays a pattern (runtime/include/psp_rumble.h; strength =
+// Settings > Controls > Vibration).
 //            HP hit: a heavy double thump by the share of max HP lost (0.6..0.95); KO: a long fading roll (1.0);
 //   dealt  - Bravery hit landed (Bravery up outside a hit reaction): a light tick, at most one per 110 ms (0.15); a Bravery gain of 900+
 //            at once (break bonus): a knock (0.5); HP attack landed (Bravery spent to 0 outside a
 //            hit reaction): a punch and an echo (0.55);
 //   EX     - EX Mode entered: a rising swell (0.7); an EX Burst starts:
 //            his own: a heartbeat (0.85), someone else's: two dull knocks (0.5);
-//   assist - he calls his assist (the assist gauge spent): a double tap (0.3).
-// View only: reads battle state, never writes it (online lock-step safe). PSPRECOMP_RUMBLE=0..3 overrides the setting,
-// PSPRECOMP_RUMBLE_LOG=1 logs every rumble ([RUMBLE]).
+//   assist - he calls his assist (the assist gauge spent): a double tap (0.3). View only: reads battle state, never
+//   writes it (online lock-step safe).
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -33,16 +31,15 @@ struct Prev { uint32_t actor = 0; int hp = -1, brv = -1; float ex = -1.f, assist
 
 int script_of(uint32_t a) { return static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu); }
 bool in_reaction(uint32_t a) { const int s = script_of(a); return s >= 500 && s <= 798; }   // FUN_08838074: a hit reaction
-// 14 Dec (user: "im not sure if brv attacks are making vibration but I cant feel anything"): they did fire (42 "Bravery hit landed" in the desktop
-// log) but played the high motor alone at 0.12..0.32 for 40..70 ms (x0.75 at Medium): too weak and too short for a pad's motor to spin up.
-// Both Bravery patterns now use both motors at 0.3..0.75 for 75..150 ms. PSPRECOMP_RUMBLE_BRV_OLD=1: the old weak taps.
+// they did fire (42 "Bravery hit landed" in the desktop log) but played the high motor alone at 0.12..0.32 for 40..70
+// ms (x0.75 at Medium): too weak and too short for a pad's motor to spin up.
 bool brv_old() { static const bool o = std::getenv("PSPRECOMP_RUMBLE_BRV_OLD") != nullptr; return o; }
 bool burst_running() { const uint32_t c = rd(0x08A405E0u); return ok(c, 0x300) && rd(c + 632u) != 0; }   // the EX Burst controller's phase (framerate.cpp exb_log)
 
 using S = PspRumbleStep;
 const char* g_why = ""; char g_vals[96] = "";
-// 14 Dec (user: "add sliders in settings for vibration str of each event in a submenu"): every event has a strength slider in
-// Settings > Controls > Vibration Strength (psp_rumble_event, generic runtime API); the pattern is scaled by it, 0 % = never.
+// every event has a strength slider in Settings > Controls > Vibration Strength (psp_rumble_event, generic runtime
+// API); the pattern is scaled by it, 0 % = never.
 enum Ev { EV_KO, EV_HP_TAKEN, EV_BROKEN, EV_BRV_TAKEN, EV_HP_LANDED, EV_BRV_LANDED, EV_BREAK_BONUS, EV_EXMODE, EV_BURST_OWN, EV_BURST_OTHER, EV_ASSIST, EV_N };
 struct EvName { const char* key; const char* label; const char* help; };
 const EvName k_ev[EV_N] = {
@@ -127,10 +124,10 @@ void dissidia_rumble_frame(uint8_t* rdram, bool running) {
         static const S sw[] = {{0.15f, 0.1f, 90}, {0.3f, 0.25f, 90}, {0.5f, 0.45f, 110}, {0.8f, 0.7f, 170}};
         g_why = "EX Mode"; play(EV_EXMODE, sw, 0.7f);
     }
-    // 14 Dec (user: "controller vibration seems to be like 7 secs late"; "not all of them are delayed but most are"; "I didnt call any assist"): the assist
-    // gauge also falls slowly without a call (5-7 a frame, idle), and every frame of that fall counted as an "assist call": the double tap restarted each frame
-    // (313 of 327 events in the desktop log) and, at priority 0.30, kept the hit feedback (0.15-0.25) out the whole time. A call spends a whole share of the
-    // gauge in one step ([AGAUGE]: -500 at once), so only a fall of 300+ in one frame is a call now. PSPRECOMP_RUMBLE_ASSIST_OLD=1: old (any fall of 5+).
+    // the assist gauge also falls slowly without a call (5-7 a frame, idle), and every frame of that fall counted as an
+    // "assist call": the double tap restarted each frame (313 of 327 events in the desktop log) and, at priority 0.30,
+    // kept the hit feedback (0.15-0.25) out the whole time. A call spends a whole share of the gauge in one step
+    // ([AGAUGE]: -500 at once), so only a fall of 300+ in one frame is a call now.
     { static const bool as_old = std::getenv("PSPRECOMP_RUMBLE_ASSIST_OLD") != nullptr;
       if (g_prev.assist >= 0.f && assist < g_prev.assist - (as_old ? 5.f : 300.f) && !hit && !burst) {   // the assist gauge spent: an assist called
           static const S dt[] = {{0.f, 0.4f, 55}, {0.f, 0.f, 55}, {0.f, 0.4f, 55}};

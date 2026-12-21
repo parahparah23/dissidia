@@ -1,11 +1,7 @@
 // psp_game_module.h — per-game module seam (issues #46 / #47 Phase 4).
 //
-// The runtime core is game-agnostic; everything address-keyed or
-// title-specific lives in games/<id>/runtime/*.cpp, compiled in via the
-// CMake cache var PSPRECOMP_GAME ("none" = generic build, zero game hooks).
-// Exactly ONE translation unit provides the strong psp_game_module()
-// definition: the selected game module, or runtime/src/psp_game_default.cpp
-// when PSPRECOMP_GAME=none.
+// The runtime core is game-agnostic; everything address-keyed or title-specific lives in games/<id>/runtime/*.cpp,
+// compiled in via the CMake cache var PSPRECOMP_GAME ("none" = generic build, zero game hooks).
 #pragma once
 
 #include <cstdint>

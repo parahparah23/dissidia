@@ -1,7 +1,4 @@
-// Live / replay event log under the match viewer. LogModel turns the session's event list into log entries (pure, testable, no DOM);
-// EventLog is the panel: entries up to the session clock, newest first, filter chips, click-to-seek in replays, collapsible on phones.
-// Data sources: hit / brvBreak / ko / exOn / exBurst / assist / summon / tagIn / chase / end are stream events (exact); the HP move name pairs the attacker's
-// hpMove banner event (<= 8 s earlier) with its HP hit (exact name, pairing inferred); "chase ends" is inferred (the attacker's next hit on the victim or a 5 s timeout).
+// Live / replay event log under the match viewer.
 import { h, fmtNum } from './dom.js';
 import { charName, fighterColor } from '../protocol.js';
 import { playerLabel, faceIcon } from './common.js';

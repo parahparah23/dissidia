@@ -1,6 +1,4 @@
-// x86-64-v3 hand-over, shared by the Linux and Windows baseline binaries (main.cpp). A baseline binary checks the CPU (cpuid + xgetbv, no
-// AVX instruction runs before the check) and starts the sibling psprecomp_runtime.v3[.exe] when it can run it; any problem (no sibling, not
-// executable, CPU too old, PSPRECOMP_NO_V3=1, already handed over once) just continues as the baseline. The v3 build is bit-identical in
+// x86-64-v3 hand-over, shared by the Linux and Windows baseline binaries (main.cpp). The v3 build is bit-identical in
 // results (-ffp-contract=off), only faster.
 #pragma once
 #if defined(__x86_64__) && !defined(__ANDROID__) && (defined(__linux__) || defined(_WIN32))
@@ -33,8 +31,8 @@ static bool psp_cpu_has_v3() {
     if (__get_cpuid_max(0, nullptr) < 7) return false;
     __cpuid_count(7, 0, a, b, c, d);
     const bool avx2 = b & (1u << 5), bmi1 = b & (1u << 3), bmi2 = b & (1u << 8);
-    // __get_cpuid, not the __cpuid macro: on Windows <windows.h> pulls in <intrin.h>, whose __cpuid(int[4], int) replaces cpuid.h's
-    // 5-argument macro (v0.1.34 Windows update: "no matching function for call to '__cpuid'"). __get_cpuid checks the max leaf itself.
+    // __get_cpuid, not the __cpuid macro: on Windows <windows.h> pulls in <intrin.h>, whose __cpuid(int[4], int)
+    // replaces cpuid.h's 5-argument macro (v0.1.34 Windows update: "no matching function for call to '__cpuid'").
     if (!__get_cpuid(0x80000001, &a, &b, &c, &d)) return false;
     return avx2 && bmi1 && bmi2 && (c & (1u << 5));         // LZCNT (ABM)
 }

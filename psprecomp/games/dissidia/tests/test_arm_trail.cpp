@@ -1,12 +1,5 @@
-// Host test for roster.cpp's weapon trails on floating arms (roster.txt `armtrail=`, 2026-10-22). Fake guest RAM, a fake
-// FUN_0880EA20 (bone_post_hook -> armtrail_bone_post) and FUN_0884E660 (the trail consumer; armtrail_consume_hook fills
-// the slots right before it). Checks: the token parses (sets, bits, draw bones; bad ones ignored); the hooks install;
-// shown arms get slots SLOT0.. in priority order with id 7700 and their own bit; the timeline's slots 0..3 and their
-// mask bits are left as they are; slots are sticky (an arm keeps its slot, a freed slot is reused); hidden arms (scale 0,
-// or their draw bone hidden in the draw-bone table) get none; an earlier set's arm takes the slot of a later set's arm
-// when all are full, never the other way; the EX ring only trails while its draw bone is shown; another character's
-// actor and an actor with no bone pass get nothing; PSPRECOMP_ARMTRAIL_LOG switches the log on.
-//   g++ -std=c++17 -I<repo>/runtime/include -I<repo>/work/output/include -I<repo>/games/dissidia/runtime
+// Host test for roster.cpp's weapon trails on floating arms. Fake guest RAM, a fake FUN_0880EA20 (bone_post_hook ->
+// armtrail_bone_post) and FUN_0884E660 (the trail consumer; armtrail_consume_hook fills the slots right before it).
 //       -o /tmp/test_arm_trail test_arm_trail.cpp; /tmp/test_arm_trail
 #include "../runtime/roster.cpp"
 float dissidia_frame_ticks() { return 2.0f; }              // framerate.cpp (30 fps logic) is not linked into this host test
@@ -107,7 +100,7 @@ int main() {
     setenv("PSPRECOMP_ROSTER", "34 noc100 9 nm=Noctis armtrail=7700,4,12,168:12:0:180,81:1:23:160,181:11:12:73;"
                                "33 viv100 21 armtrail=7700,3,12,168:12:0;35 ysh100 28 armtrail=7700,4,13,168:12:0;"
                                "36 aaa100 9 armtrail=7700,4,4,168:12;37 bbb100 9 armtrail=7700,4,4,168:12:0:180:5;"
-                               // Noctis's live token since the trident (5 sets, 31 arms; 2026-10-30 the cap was 4 sets) and 9 sets (too many)
+                               // Noctis's live token since the trident and 9 sets (too many)
                                "38 ccc100 9 armtrail=7700,5,11,168:12:0:180,170:6:24:80,81:1:23:230,181:11:12:73,233:1:30:234;"
                                "39 ddd100 9 armtrail=7700,5,11,1:1:0,2:1:1,3:1:2,4:1:3,5:1:4,6:1:5,7:1:6,8:1:7,9:1:8", 1);
     dissidia_roster_init(g_ram.data());

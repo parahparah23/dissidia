@@ -166,11 +166,7 @@ def write_pack(mods, disc_pkg, entries):
 # ---------------------------------------------------------------- the Customization screens' pack
 # The Customization screens show a character's face strip, name plate and grid tile from a pack of their own
 # (menu/menu_pk_customize_gim_0.bin, 146 entries, entity ids 0x0C00 + entry; the language pack menu_lpk_customize_gim_0
-# fills the entries this one leaves empty, under the same ids). The game picks base + charId - 1 from 33 pictures per
-# kind, so it has nothing for an extra character (it kept showing Warrior of Light's strip for Noctis). Each extra
-# character's three pictures are appended at entry 146 + 3 * (charId - 33) + kind (0 strip, 1 plate, 2 tile), where the
-# runtime (roster.cpp, cust_wrap / cust_bind2_hook) points those screens. The pictures are the same bytes the game uses
-# elsewhere: the strip is p_<code>_face_in_name.gim, the plate and tile are the Quick Battle name plate and grid tile.
+# fills the entries this one leaves empty, under the same ids).
 CUST = 'menu/menu_pk_customize_gim_0.bin'
 CUST_PATH = 'by_crc/%08x.bin' % pe.package_crc(CUST)
 CUST_RETAIL_ENTRIES = 146
@@ -233,11 +229,9 @@ def write_customize_pack(mods, disc_pkg, chars, roster_slots):
 
 
 # ---------------------------------------------------------------- the Story Player Select grid's tile pack
-# Story mode 000's Player Select runs the Quick Battle grid code (roster.cpp placer_wrap) but draws its tiles from the story
-# packs: entity id 0x74AB + f0 (f0 0..31 = menu/menu_pk_upper_story_mode_gim_1.bin entries 136..167, byte for byte the
-# Quick Battle tiles). An extra character's f0 is a frame of the Quick Battle sheet and lands on nothing there (a garbled
-# tile). Its tile is appended to that pack at entry 170 + (charId - 33) (entity 0x74CD +, no other story pack uses it);
-# roster.cpp points the story grid's f0 there.
+# Story mode 000's Player Select runs the Quick Battle grid code (roster.cpp placer_wrap) but draws its tiles from the
+# story packs: entity id 0x74AB + f0 (f0 0..31 = menu/menu_pk_upper_story_mode_gim_1.bin entries 136..167, byte for byte
+# the Quick Battle tiles).
 STORY = 'menu/menu_pk_upper_story_mode_gim_1.bin'
 STORY_PATH = 'by_crc/%08x.bin' % pe.package_crc(STORY)
 STORY_RETAIL_ENTRIES = 170
@@ -299,9 +293,8 @@ def write_story_pack(mods, disc_pkg, chars, roster_slots):
     return mp.build(base, blobs)
 
 
-# The Story Player Select's info panel reads the character name from entry 10 of text/<lang>/mess_pk_story_mode_0.bin, the same
-# 122 records as entry 0 of mess_pk_chara_select_0.bin (record = roster.txt text=). An extra's record is past the end there (the panel
-# kept the previous name: "Kefka Palazzo" for an added character). The records the chara select pack has beyond the retail ones are appended.
+# The Story Player Select's info panel reads the character name from entry 10 of text/<lang>/mess_pk_story_mode_0.bin,
+# the same 122 records as entry 0 of mess_pk_chara_select_0.bin (record = roster.txt text=).
 STORY_TEXT = 'text/%s/mess_pk_story_mode_0.bin'
 CHARA_TEXT = 'text/%s/mess_pk_chara_select_0.bin'
 STORY_NAMES_ENTRY = 10
@@ -330,10 +323,10 @@ def story_text_packs(mods, disc_pkg):
 
 
 # ---------------------------------------------------------------- the Story map's party bar faces
-# The bar at the bottom of the Story map draws 64x32 faces from menu/menu_pk_world_map_gim_0.bin (entries 5..36 = charIds 1..32, entity
-# 0x8800 + entry; a table in the battle overlay maps charId -> entity and the game stops at charId >= 35). An extra character's face is
-# appended at entry 44 + (charId - 33) (entity 0x882C +); roster.cpp (hud_party_wrap) lends it a free table index for the bar update.
-# The picture is a close-up cut from the extra's VS face (64x64, files .../story_mode/chara2/p_<code>_1p.gim), else its grid tile.
+# The bar at the bottom of the Story map draws 64x32 faces from menu/menu_pk_world_map_gim_0.bin (entries 5..36 =
+# charIds 1..32, entity 0x8800 + entry; a table in the battle overlay maps charId -> entity and the game stops at charId
+# >= 35). An extra character's face is appended at entry 44 + (charId - 33) (entity 0x882C +); roster.cpp
+# (hud_party_wrap) lends it a free table index for the bar update.
 WORLDMAP = 'menu/menu_pk_world_map_gim_0.bin'
 WORLDMAP_PATH = 'by_crc/%08x.bin' % pe.package_crc(WORLDMAP)
 WORLDMAP_RETAIL_ENTRIES = 44

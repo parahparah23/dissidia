@@ -1,6 +1,5 @@
-// Which bundled CC0 files stand in for which synth sound / music track (files in public/audio, credits in public/audio/CREDITS.md).
-// Pure data, no imports: the tests read it in plain node. Names are the synth.js names; UI sounds (tick, confirm) stay synthesised on purpose.
-//   sfx: name -> { files: variant file stems in public/audio/sfx, vol: level trim, pitch: random playback-rate spread (+-), power: how much the event's power (0..1) scales loudness and slows the pitch }
+// Which bundled CC0 files stand in for which synth sound / music track (files in public/audio, credits in
+// public/audio/CREDITS.md). Pure data, no imports: the tests read it in plain node.
 export const SFX = {
   hit: { files: ['hit0', 'hit1', 'hit2', 'hit3', 'hit4'], vol: 0.9, pitch: 0.07, power: 1 },
   hitBrv: { files: ['hitBrv0', 'hitBrv1', 'hitBrv2', 'hitBrv3', 'hitBrv4', 'hitBrv5'], vol: 0.8, pitch: 0.08, power: 1 },

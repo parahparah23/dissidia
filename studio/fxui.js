@@ -1,7 +1,4 @@
-// Dissidia Move Studio: the effect editor. Pick an effect in the left pane's Effects tab: it plays by itself in the
-// view, its pieces sit on the timeline, and the inspector edits it (effect settings, where it plays, each piece's
-// keys and components, particles, trails, textures and flipbooks). Edits go through fxedit.js (the FEP block graph),
-// so the saved effect package is the game's own format. Undo and Save work as for events.
+// Dissidia Move Studio: the effect editor.
 'use strict';
 const FXU = { others: new Map(), menu: null };
 const fxuShort = (n) => (n || '').replace(/^P\d+_/, '').replace(/_LEAF_\d+$/, '');
@@ -110,8 +107,8 @@ function fxuLeft(L) {
       <span class="mono">${ni}</span><span>${esc(fxuShort(nm.name))}</span>
       <small>${org ? `<span class="fxu-org ${org[ni].kind}" title="${org[ni].kind === 'new' ? 'Not in any retail character' : 'From ' + esc(org[ni].who) + (org[ni].kind === 'same' ? ', exactly as in the game' : ', edited')}">${org[ni].kind === 'new' ? 'new' : esc(org[ni].who.replace(/ \(assist\)$/, '')) + (org[ni].kind === 'same' ? '' : ' · changed')}</span> ` : ''}${body && body.a & 2 ? 'keeps playing · ' : ''}${use.size ? esc([...use].slice(0, 2).join(', ')) + (use.size > 2 ? ' …' : '') : recs.length ? 'not used' : 'no placement'}</small></div>`;
   });
-  // the search (2026-10-30: "Let's make the effects list searchable"): name, number, event id, animation, who it
-  // comes from, what plays it; every word must match. Kept across redraws (and its focus, while you type).
+  // the search: name, number, event id, animation, who it comes from, what plays it; every word must match. Kept across
+  // redraws (and its focus, while you type).
   const typing = document.activeElement && document.activeElement.id === 'fxuQ', caret = typing ? document.activeElement.selectionStart : null;
   const find = `<div class="fxu-find"><label class="tl-search" title="Every word must match: a name, an effect number, an event id (id 51), an animation (_657A), where it comes from (Bartz, new, changed) or what plays it (hits, not used)"><i class="ic ic-search" aria-hidden="true"></i><input type="search" id="fxuQ" placeholder="Search effects" aria-label="Search effects" autocomplete="off" spellcheck="false" value="${esc(FXU.q || '')}"></label></div>`;
   L.innerHTML = find + (typeof compLeftHTML === 'function' ? compLeftHTML() : '') + h + '<p class="note fxu-none" id="fxuNone" hidden></p>';
@@ -148,7 +145,7 @@ function fxuFilter(L, n) {                      // show the rows the search and 
   const ph = L.querySelector('.fxu-parts'); if (ph) ph.hidden = !!on && !parts;
   const none = $('fxuNone'); if (none) { none.hidden = !(on && !parts && !comps); none.textContent = words.length ? `No effects match “${(FXU.q || '').trim()}”.` : 'No effects of that kind.'; }
 }
-/* the inspector on the Effects tab until an effect is picked (2026-11-01): the package as a whole */
+/* the inspector on the Effects tab until an effect is picked: the package as a whole */
 function fxuPkgInspector(I) {
   const fep = S.fx.fep, n = fep.names.length, uses = fxuUses(), isMod = !(S.rig && S.rig.retail);
   const unused = fep.names.filter((nm, ni) => !fxuEffectUse(ni, uses).size).length, org = isMod ? fxuOrigins() : null;
@@ -835,9 +832,8 @@ function fxuPieceMenu(anchor) {
 }
 
 /* ------------------------------------------------------------------ which effects came from a retail character */
-// A content signature of an effect: its body, nodes, tracks and parameter blocks, with resource fields replaced by
-// the resource's own content hash (ids differ between packages: copies are rebased). Names are left out, so a renamed
-// copy still counts as unchanged.
+// A content signature of an effect: its body, nodes, tracks and parameter blocks, with resource fields replaced by the
+// resource's own content hash (ids differ between packages: copies are rebased).
 function fxuHashBytes(h, u8) { for (let i = 0; i < u8.length; i++) { h ^= u8[i]; h = Math.imul(h, 16777619); } return h >>> 0; }
 function fxuHashNum(h, x) { for (let k = 0; k < 4; k++) { h ^= (x >>> (8 * k)) & 255; h = Math.imul(h, 16777619); } return h >>> 0; }
 function fxuResSig(fep, kind, idx, memo) {

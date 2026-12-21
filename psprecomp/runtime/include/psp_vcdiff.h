@@ -1,8 +1,5 @@
 // VCDIFF (RFC 3284) / xdelta3 decoder: applies a patch window by window against a source read through a callback that
-// may not know every byte. Unknown source bytes travel through the patch's COPYs, so the caller learns exactly which
-// target bytes it could not rebuild. xdelta3's LZMA secondary compression (one .xz stream per section kind that runs on
-// across windows, third_party/xz-embedded) and its per-window adler32 are supported; custom code tables and VCD_TARGET
-// windows are not. The same algorithm as games/dissidia/tools/vcdiff.py `apply()` (the build tools' importer).
+// may not know every byte.
 #pragma once
 
 #include <cstddef>

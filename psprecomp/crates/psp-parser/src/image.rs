@@ -1,10 +1,7 @@
 //! Read-only virtual-address view over loaded (rebased, relocated) segments.
 //!
-//! After relocation, SceModuleInfo / libstub / libent pointer fields are final
-//! virtual addresses (plan D6). This view lets those walkers read by VA
-//! directly, killing the `vaddr_to_file_offset`-against-the-raw-file double
-//! bookkeeping. File-offset reads remain only for ELF *structure*
-//! (section/program-header tables).
+//! After relocation, SceModuleInfo / libstub / libent pointer fields are final virtual addresses (plan D6). File-offset
+//! reads remain only for ELF *structure* (section/program-header tables).
 
 use crate::errors::ParseError;
 

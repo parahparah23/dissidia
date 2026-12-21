@@ -1,5 +1,6 @@
-// Blockout vs the real stage, top-down, one image per stage id (left: the real map from your disc, upper surfaces cut at the top level + 3 m; right: public/stages/<id>.json boxes by level,
-// colour = height) plus a coverage figure: how much of the real upward-facing floor area lies under a box. ISO=<disc> [IDS=0,1,..] [SHOTS=dir]. Dev tool; nothing from the disc is stored.
+// Blockout vs the real stage, top-down, one image per stage id (left: the real map from your disc, upper surfaces cut
+// at the top level + 3 m; right: public/stages/<id>.json boxes by level, colour = height) plus a coverage figure: how
+// much of the real upward-facing floor area lies under a box.
 import fs from 'node:fs'; import path from 'node:path';
 import { start, page, SHOTS } from './lib.mjs';
 const ISO = process.env.ISO; if (!ISO) { console.error('Set ISO=...'); process.exit(2); }

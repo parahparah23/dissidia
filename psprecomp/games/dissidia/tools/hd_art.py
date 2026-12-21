@@ -152,7 +152,7 @@ def main(argv):
             if other in ent and side not in ent:
                 ent[side] = ent.pop(other)
             if side in ent:
-                blobs[ent[side]] = blobs[ent["art"]]     # an exact copy: own entry for the player's side, not mirrored (22 Oct)
+                blobs[ent[side]] = blobs[ent["art"]]     # an exact copy: own entry for the player's side, not mirrored
                 lines = nc.read_roster_lines(mods)
                 for i, ln in enumerate(lines):
                     tok = ln.split("#")[0].split()

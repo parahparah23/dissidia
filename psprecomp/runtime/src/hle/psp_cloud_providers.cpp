@@ -444,8 +444,8 @@ private:
         return "";
     }
 
-    // The folder that holds the saves (with the drive.file scope the app only ever sees files it created itself). Found by
-    // name, and created on demand. "" in folder_ after a successful call with create=false means there is none yet.
+    // The folder that holds the saves (with the drive.file scope the app only ever sees files it created itself). Found
+    // by name, and created on demand.
     std::string ensure_folder(bool create) {
         if (!folder_.empty()) return "";
         static const char* kName = "Dissidia PSPRecomp Saves";
@@ -562,8 +562,8 @@ TokenResult google_poll_device_flow(const GoogleConfig& cfg, const std::string& 
                                                      {"grant_type", "urn:ietf:params:oauth:grant-type:device_code"}});
     r.body.assign(form.begin(), form.end());
     const Response res = psp_http::perform(r);
-    // No answer at all (no DNS, no connection) is not a failed sign-in: while the browser is in front, Android (the Pixel at least) cuts the game's
-    // network, so the poll cannot reach Google until the game is back. Keep polling; the code's own expiry ends the wait.
+    // No answer at all (no DNS, no connection) is not a failed sign-in: while the browser is in front, Android (the
+    // Pixel at least) cuts the game's network, so the poll cannot reach Google until the game is back.
     if (res.status == 0) { t.state = TokenResult::Pending; return t; }
     Json j;
     if (!parse_json(res.text(), &j)) { t.error = http_error(res, "Google sign-in"); return t; }

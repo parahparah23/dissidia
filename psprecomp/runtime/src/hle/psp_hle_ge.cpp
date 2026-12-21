@@ -98,23 +98,15 @@ static void hle_sceGeSetCallback(
         ge_set_signal_callback(rdram, signal_fn, signal_arg, uid);
         ge_set_finish_callback(finish_fn, finish_arg);
 
-        // Match PPSSPP behavior (Core/HLE/sceGe.cpp:497-505): sceGeSetCallback
-        // auto-registers + enables sub-intr handlers for PSP_GE_INTR (25) sub-
-        // intrs FINISH (subIntrBase|0) and SIGNAL (subIntrBase|1). Patapon's
-        // user code at FUN_0881389C calls sceGeSetCallback then expects the GE
-        // interrupt path to deliver finish/signal callbacks. Without these
-        // RegisterSubIntr/EnableSubIntr calls, the runtime's HLE trace at
-        // position 33-36 doesn't align with PPSSPP (Phase 11.5 DIV-A finding).
-        // The shims (hle_sceKernelRegisterSubIntrHandler/EnableSubIntr) are
-        // no-ops semantically — our direct ge_set_signal_callback +
-        // ge_set_finish_callback above handle the actual dispatch — but
-        // calling them here surfaces them in the HLE trace and keeps the
-        // observable boot sequence in lock-step with PPSSPP.
+        // Match PPSSPP behavior (Core/HLE/sceGe.cpp:497-505): sceGeSetCallback auto-registers + enables sub-intr
+        // handlers for PSP_GE_INTR (25) sub- intrs FINISH (subIntrBase|0) and SIGNAL (subIntrBase|1). Patapon's user
+        // code at FUN_0881389C calls sceGeSetCallback then expects the GE interrupt path to deliver finish/signal
+        // callbacks.
         constexpr int PSP_GE_INTR = 25;
         constexpr int FINISH_SUBINTR = 0;
         constexpr int SIGNAL_SUBINTR = 1;
-        // Resolve the current game's stub addresses by NID (issue #40):
-        // NIDs are PSP-API-universal constants; stub addresses are per-game.
+        // Resolve the current game's stub addresses by NID: NIDs are PSP-API-universal constants; stub addresses are
+        // per-game.
         uint32_t reg_stub =
             psp_hle_stub_addr_for_nid(0xCA04A2B9U);  // sceKernelRegisterSubIntrHandler
         uint32_t en_stub =

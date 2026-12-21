@@ -82,7 +82,7 @@ class Copy:
         env = dict(os.environ, PSPRECOMP_SETTINGS=ini, PSPRECOMP_MS0=ms0, PSPRECOMP_ADHOC_MODE=netmode, PSPRECOMP_ADHOC_NICK=self.side,
                    PSPRECOMP_DEBUG_PORT=str(PORT[self.side]), PSPRECOMP_CHARMOD='0', PSPRECOMP_AUDIO='0', PSPRECOMP_SAVEDATA_AUTO='0', PSPRECOMP_NO_SAVE='1', PSPRECOMP_SPECTATE_DEBUG='1',
                    PSPRECOMP_NET_TRACE='1', SDL_VIDEODRIVER='offscreen',
-                   PSPRECOMP_TAGTEAM_TEST_FILL_PLAYERS='1')   # 11 Dec (#218): online CPU fill no longer joins a players' side; the rigs (one player per side) keep the old fill partners, on every copy (lock-step)
+                   PSPRECOMP_TAGTEAM_TEST_FILL_PLAYERS='1')   # online CPU fill no longer joins a players' side; the rigs (one player per side) keep the old fill partners, on every copy (lock-step)
         egl = os.environ.get('MP_EGL_VENDOR') or '/usr/share/glvnd/egl_vendor.d/10_nvidia.json'   # (MP_EGL_VENDOR: another vendor file, e.g. Mesa's when the NVIDIA driver is not loaded)
         if os.path.exists(egl):
             env['__EGL_VENDOR_LIBRARY_FILENAMES'] = egl
@@ -217,7 +217,7 @@ def walk(a, b, slack=0.0, menu_mode=None, shots=None):   # slack: extra seconds 
     a.press('cross'); time.sleep(slack); b.press('right', 'cross')   # Party A / Party B
     nap(12 + slack)
     shot(a, shots, 'partyselect'); shot(b, shots, 'partyselect')
-    if '[TTFMT] battle format dialog answered' not in a.text():   # (the tag modes answer the dialog themselves: PSPRECOMP_TAGTEAM_FMTDLG_OLD=1 shows it)
+    if '[TTFMT] battle format dialog answered' not in a.text():
         a.press('cross')                                   # A: Tournament
     nap(5)
     shot(a, shots, 'setup'); shot(b, shots, 'setup')
@@ -276,9 +276,10 @@ def stats(c):
     return '%s: frame %d, %d checks agreed, %d frames waited%s' % (c.side, last[0], last[1], last[2], ('\n   ' + bad[0]) if bad else '')
 
 
-# --net pro (3 Dec, PPSSPP-compatible transport, runtime/src/hle/psp_adhoc_pro.cpp): the copies log in to a pro adhoc server (tools/pro_adhoc_server.py, a port of
-# PPSSPP's own; started here on a loopback port, or --pro-server host:port for PPSSPP's built-in one) from their own loopback address (PSPRECOMP_PRO_BIND
-# 127.0.0.2, .3, ...: PPSSPP maps a datagram's source IP to a player, so two copies on one host need two addresses), PDP on UDP port + offset, PTP on TCP.
+# --net pro: the copies log in to a pro adhoc server (tools/pro_adhoc_server.py, a port of PPSSPP's own; started here on
+# a loopback port, or --pro-server host:port for PPSSPP's built-in one) from their own loopback address
+# (PSPRECOMP_PRO_BIND 127.0.0.2, .3, ...: PPSSPP maps a datagram's source IP to a player, so two copies on one host need
+# two addresses), PDP on UDP port + offset, PTP on TCP.
 def start_pro_server(out, port=27312, log='pro_server.log'):
     """Start tools/pro_adhoc_server.py (stdout / stderr into out/pro_server.err, packet log out/pro_server_wire.txt); returns the Popen."""
     err = open(os.path.join(out, 'pro_server.err'), 'w')

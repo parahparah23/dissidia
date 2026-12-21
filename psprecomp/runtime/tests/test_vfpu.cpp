@@ -151,13 +151,8 @@ static void test_eat_prefixes() {
 }
 
 // ===================================================================
-// Test 3b: vfpu_init_context — a memset(0) context must come out with the
-// hardware-reset identity S/T prefixes (0xE4), NOT 0. A zero prefix is the
-// explicit "all lanes <- component 0" swizzle; if a freshly-created thread
-// kept it, the first VFPU arithmetic op (before any eat_prefixes) silently
-// collapses all operand lanes onto component 0. This is the exact root cause
-// of issue #27 (Patapon's sceGumLookAt vsub.q zeroing the forward vector ->
-// all-zero VIEW matrix). Regression guard for the thread/boot ctx init.
+// Test 3b: vfpu_init_context — a memset(0) context must come out with the hardware-reset identity S/T prefixes (0xE4),
+// NOT 0.
 // ===================================================================
 static void test_init_context_default_prefix() {
     std::printf("  test_init_context_default_prefix...\n");
@@ -473,11 +468,8 @@ static void test_transpose_roundtrip() {
 }
 
 // ===================================================================
-// Test 12: sceGumOrtho regression (issue #27)
-// Replays the exact VFPU op sequence of FUN_08857d10 (sceGumOrtho
-// helper) with the title-screen argument family and an identity
-// stack top, asserting the textbook column-major ortho output.
-// Args: l=0, r=480, b=272, t=0, n=-100, f=76.471 (f-n = 176.471).
+// Test 12: sceGumOrtho regression Replays the exact VFPU op sequence of FUN_08857d10 (sceGumOrtho helper) with the
+// title-screen argument family and an identity stack top, asserting the textbook column-major ortho output.
 // ===================================================================
 static void test_sce_gum_ortho() {
     std::printf("  test_sce_gum_ortho...\n");
@@ -616,7 +608,7 @@ static void test_vcmov_safe_normalize() {
 }
 
 // ===================================================================
-// Test: full LookAt forward-vector normalize stays finite (#27)
+// Test: full LookAt forward-vector normalize stays finite
 //
 // Mirrors the exact runtime op sequence around 0x08857E80..0x08857E9C:
 //   vsub forward = eye - tgt = (0,0,300)
@@ -662,11 +654,8 @@ static void test_lookat_forward_normalize() {
 // ===================================================================
 // Test: vmmul applies the S/D prefix to the FINAL ELEMENT only (#27/#67)
 //
-// PPSSPP Int_Vmmul swizzles S/T only on the final dot (a==b==n-1) and
-// applies the D prefix only to that last element; every earlier element
-// is the raw, unprefixed dot. Pre-fix OUR vmmul applied NO prefix at all,
-// so a live prefix silently vanished. This pins the last-element scope:
-// the three earlier 2x2 elements must stay raw while only d[1][1] reacts.
+// PPSSPP Int_Vmmul swizzles S/T only on the final dot (a==b==n-1) and applies the D prefix only to that last element;
+// every earlier element is the raw, unprefixed dot.
 //
 // ms = [[1,2],[3,4]], mt = [[10,20],[30,40]] (row b/a, col c).
 // d[a*4+b] = sum_c ms[b*4+c]*mt[a*4+c]:
@@ -719,12 +708,8 @@ static void test_vmmul_last_element_prefix() {
 // ===================================================================
 // Test: vtfm applies the S/T/D prefix to the FINAL ROW only (#27/#67)
 //
-// PPSSPP Int_Vtfm computes rows 0..n-2 from the raw vector and applies
-// the S/T prefixes (and the last-element D) only on the final row. Pre-fix
-// OUR vtfm applied the T prefix to the WHOLE input vector and D to the
-// WHOLE result -- wrong scope. This pins the last-row scope: with a T
-// prefix that negates all lanes, the earlier rows stay raw and only the
-// final row's dot uses the negated vector.
+// PPSSPP Int_Vtfm computes rows 0..n-2 from the raw vector and applies the S/T prefixes (and the last-element D) only
+// on the final row.
 //
 // 3x3 M = [[1,2,3],[4,5,6],[7,8,9]], v = (1,1,1):
 //   identity   -> d = (6, 15, 24)

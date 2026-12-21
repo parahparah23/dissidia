@@ -57,8 +57,7 @@ def yes_no_labels(orig, hd):
     return Image.fromarray(a, "RGBA")
 
 
-# Small text baked into UI atlases: id -> [(string, (x0, y0, x1, y1) ink box in source pixels, inclusive)]. Found with `FT 1` and the
-# atlas pictures; each box is one line (or one widely spaced word) of the original sprite sheet.
+# Small text baked into UI atlases: id -> [(string, (x0, y0, x1, y1) ink box in source pixels, inclusive)].
 LABELS = {
     "ea8da23a5f4cfe83": [("TOTAL", (1, 104, 23, 109)), ("BASE", (35, 104, 53, 109)), ("ACCESSORY INFO", (2, 111, 60, 116)),
                          ("Equipment TRADE", (1, 118, 62, 124))],

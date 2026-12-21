@@ -1,9 +1,9 @@
 // games/dissidia/runtime/player_models.cpp — Settings > Mods > "HD Models: Player Only".
 //
-// A replacement fighter model much heavier than retail (the NT ports: ~48k triangles against a few thousand) costs the phone
-// most of its frame in the captures that skin every vertex on the CPU (contact shadows, ray-traced reflections). With this
-// option on, only the player's fighter (and its assist) is drawn with the mod's model; every other fighter that uses the same
-// files gets the retail model. Any character, any model mod: it works on the file names, not on one character.
+// A replacement fighter model much heavier than retail (the NT ports: ~48k triangles against a few thousand) costs the
+// phone most of its frame in the captures that skin every vertex on the CPU (contact shadows, ray-traced reflections).
+// With this option on, only the player's fighter (and its assist) is drawn with the mod's model; every other fighter
+// that uses the same files gets the retail model.
 //
 // How:
 //   * hooks_io.cpp builds the package overrides with PackageMods::set_keep_retail(is_fighter_model_asset): every overridden
@@ -18,9 +18,8 @@
 //     +0x44 (comm_battle.cpp dissidia_comm_local_side); a watcher keeps every model. Each copy chooses for its own screen: the model
 //     only changes what is drawn (the skeleton, moves and hit data come from the .objx). Tag team extra fighters are not matched
 //     (no side block): they keep the mod's model.
-// The mirror match gives the second fighter another costume (P_GST130_2P), so a mirror works; two sides with the same costume
-// both keep the mod's model.
-// PSPRECOMP_PLAYER_ONLY_MODELS=0/1 overrides the saved setting (tests). [PMODELS] log lines.
+// The mirror match gives the second fighter another costume (P_GST130_2P), so a mirror works; two sides with the same
+// costume both keep the mod's model. PSPRECOMP_PLAYER_ONLY_MODELS=0/1 overrides the saved setting (tests).
 #include "psp_memory.h"
 #include "psp_settings.h"
 #include "hle/psp_hle.h"

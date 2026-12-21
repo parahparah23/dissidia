@@ -23,12 +23,8 @@ static bool g_strict_checked = false;
 /// Logs each unique address on first hit only to reduce noise.
 static std::unordered_map<uint32_t, int> g_miss_counts;
 
-// Function-entry tracing gate. psp_trace_checkpoint runs at EVERY generated function entry on the game
-// thread, so by default it returns after one load of this plain global (no thread_local, no atomics, no
-// getenv). Everything below it (last/prev function address, the 32-entry ring, the cross-thread debug-socket
-// ring, MEM_WATCH, ARG_WATCH, FIRSTCALL, LKP_LOG, PC_TRACE) is diagnostics and only runs when this is set:
-// PSPRECOMP_FUNC_TRACE=1, any of the env flags listed in func_trace_env_wanted(), or a run-time
-// psp_mem_watch_set() from the debug socket. With it off, g_last_func_addr/g_func_ring stay 0.
+// Function-entry tracing gate. psp_trace_checkpoint runs at EVERY generated function entry on the game thread, so by
+// default it returns after one load of this plain global (no thread_local, no atomics, no getenv).
 bool g_func_trace_on = false;
 
 static bool func_trace_env_wanted() {
@@ -66,10 +62,8 @@ thread_local PSP_TLS_FAST uint32_t g_func_ring_pos = 0;
 static std::atomic<uint32_t> g_shared_func_ring[64];
 static std::atomic<uint32_t> g_shared_func_ring_pos{0};
 
-// [#35] LOOKUP_MISS counters readable from the debug socket thread.
-// The g_miss_counts map below is mutated without a lock from game threads,
-// so the socket must NOT iterate it (rehash mid-read). These atomics carry
-// the two numbers the I command needs.
+// [#35] LOOKUP_MISS counters readable from the debug socket thread. The g_miss_counts map below is mutated without a
+// lock from game threads, so the socket must NOT iterate it (rehash mid-read).
 static std::atomic<uint32_t> g_miss_unique{0};
 static std::atomic<uint64_t> g_miss_total{0};
 
@@ -172,13 +166,8 @@ static void psp_dump_lookup_misses() {
         sorted.size());
 }
 
-// [#47 P1] Probe mode: psp_dispatch_probe_lookup() resolves an address
-// WITHOUT engaging the miss machinery — no log, no counters, no STRICT
-// abort — and yields nullptr when the address is absent. Used at boot
-// (single-threaded, right after psp_init_dispatch_table()) to resolve the
-// guest functions that runtime hooks wrap, replacing the former link-time
-// `extern FUN_*` references into the generated output. Not thread-safe by
-// design; boot-time only.
+// [#47 P1] Probe mode: psp_dispatch_probe_lookup() resolves an address WITHOUT engaging the miss machinery — no log, no
+// counters, no STRICT abort — and yields nullptr when the address is absent. Not thread-safe by design; boot-time only.
 static bool g_probe_lookup = false;
 
 static FuncPtr (*g_probe_filter)(uint32_t, FuncPtr) = nullptr;
@@ -259,10 +248,8 @@ static int g_total_entries = 0;
 // diagnostics (games/<name>/hooks_dispatch.cpp) can report caller chains.
 thread_local PSP_TLS_FAST uint32_t g_prev_func_addr = 0;
 
-// PSPRECOMP_MEM_WATCH=<hex addr>: at every function entry, check that guest
-// word and, when it changes, log the old/new value with the last function
-// entries (poor-man's "who wrote this"). Needs g_dbg_rdram (set by the GE
-// thread on its first list; defined in psp_ge.cpp).
+// PSPRECOMP_MEM_WATCH=<hex addr>: at every function entry, check that guest word and, when it changes, log the old/new
+// value with the last function entries (poor-man's "who wrote this").
 extern uint8_t* g_dbg_rdram;
 static uint32_t g_mem_watch_addr = 0;
 static bool g_mem_watch_checked = false;
@@ -281,8 +268,8 @@ void psp_mem_watch_set(uint32_t addr) {
     if (g_dbg_rdram) std::memcpy(&g_mem_watch_last, g_dbg_rdram + psp_off(addr), 4);
 }
 
-// NaN watch list (debug, issue #136): psp_nan_watch_add(addr) arms a word; at every function entry the armed words are read and the first time one holds a
-// NaN / inf (exponent 0xFF) the function entry ring is logged ([NANWATCH2]). Heap addresses move from run to run, so the game code arms them itself.
+// NaN watch list (debug, issue #136): psp_nan_watch_add(addr) arms a word; at every function entry the armed words are
+// read and the first time one holds a NaN / inf (exponent 0xFF) the function entry ring is logged ([NANWATCH2]).
 static uint32_t g_nanw_addr[96];
 static uint8_t g_nanw_hit[96];
 static int g_nanw_n = 0;
@@ -295,8 +282,8 @@ void psp_nan_watch_add(uint32_t addr) {
 }
 void psp_nan_watch_clear() { g_nanw_n = 0; g_nanw_logged = 0; }
 
-// Game-module checkpoint hook (psp_set_checkpoint_hook): called at every function entry while g_func_trace_on, after the
-// ring is updated. Dissidia's Labyrinth log uses it as a write-watch on the card array (games/dissidia/runtime/labyrinth_log.cpp).
+// Game-module checkpoint hook (psp_set_checkpoint_hook): called at every function entry while g_func_trace_on, after
+// the ring is updated.
 static void (*g_checkpoint_hook)(uint32_t addr) = nullptr;
 void psp_set_checkpoint_hook(void (*fn)(uint32_t addr)) { g_checkpoint_hook = fn; }
 // The last n (<= 32) dispatched function entries, newest first (needs g_func_trace_on).
@@ -430,11 +417,9 @@ void psp_trace_checkpoint(uint32_t addr) {
         .store(addr, std::memory_order_relaxed);
 #endif
 
-    // PSPRECOMP_FIRSTCALL=<hex gate addr>:<out path>: first-call / call-count log of every function entered
-    // while the guest byte at the gate address is non-zero (set it with the debug socket `W <addr> 01`; the value is
-    // the phase number, 1..15). Writes to its own file (the stderr log is capped): `F <phase> <addr> prev=<caller>` on the
-    // first call of a function in a phase, and `C <phase> <addr> <count>` for every function when the phase changes
-    // or the gate drops to 0. Diff two runs (retail vs extra actor) to find the first function that only one of them calls.
+    // PSPRECOMP_FIRSTCALL=<hex gate addr>:<out path>: first-call / call-count log of every function entered while the
+    // guest byte at the gate address is non-zero (set it with the debug socket `W <addr> 01`; the value is the phase
+    // number, 1..15). Diff two runs (retail vs extra actor) to find the first function that only one of them calls.
     {
         static int fc_init = 0; static uint32_t fc_gate = 0; static FILE* fc_out = nullptr;
         static std::mutex fc_mx; static std::unordered_map<uint32_t, uint32_t> fc_cnt[16]; static uint32_t fc_phase = 0;

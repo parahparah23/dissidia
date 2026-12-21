@@ -1,10 +1,8 @@
 // games/dissidia/runtime/spectate.cpp — publisher for the spectator site (docs/SPECTATOR_PROTOCOL.md v1).
 //
-// READ ONLY: the game thread (frame_end_hook, once per frame; real work once per 30 Hz logic tick) copies words out of guest RAM (the same reads
-// the NETSYNC check does) into a lock-free single-producer ring. A separate low-priority thread (nice 19 / background priority) encodes and
-// sends UDP datagrams; it never blocks the game, and the ring drops the newest tick when it is full (the sender is slow or the server is gone).
-// Nothing is written to the game, to the lock-step state or to any lock-step packet. Online matches only (ad-hoc session with >= 2 players),
-// only when sharing is on and a server address is set (psp_spectate_cfg.h). Every client connects; the server elects the active publisher.
+// READ ONLY: the game thread (frame_end_hook, once per frame; real work once per 30 Hz logic tick) copies words out of
+// guest RAM (the same reads the NETSYNC check does) into a lock-free single-producer ring. Online matches only (ad-hoc
+// session with >= 2 players), only when sharing is on and a server address is set (psp_spectate_cfg.h).
 #include "psp_discord.h"
 #include "psp_memory.h"
 #include "psp_spectate_cfg.h"
@@ -135,9 +133,8 @@ void pstr(Buf& b, const std::string& s, size_t max = 255) { const size_t n = std
 enum { MAXF = 16, MAXEV = 16, RING = 256 };
 
 // ---- the game's own break state (read only) ----
-// Retail keeps a fighter's break in its damage handler (vtable 0x08AE7B50, owner +16, state +8): 3 = the break reaction (BRV zeroed), 4 = the refill
-// (retail's "BREAK" word is up in state 4), back to 0 when BRV has recovered to its base. The handlers hang in the combat module of the fighter's side
-// (= *(*0x089D69F8 + 24 + 4 * side), the battle controller's per side damage handler); the tag team code knows the extras' copies.
+// Retail keeps a fighter's break in its damage handler (vtable 0x08AE7B50, owner +16, state +8): 3 = the break reaction
+// (BRV zeroed), 4 = the refill (retail's "BREAK" word is up in state 4), back to 0 when BRV has recovered to its base.
 constexpr uint32_t PAIR_PTR = 0x089D69F8u, DMG_VT = 0x08AE7B50u;
 uint32_t find_handler(uint32_t a) {
     const uint32_t th = dissidia_tagteam_break_handler(a);
@@ -175,9 +172,9 @@ std::atomic<uint32_t> g_gen{0};
 std::atomic<uint32_t> g_cur_tick{0};
 
 // ================= game thread: identity, names =================
-// The own friend card, for the player's page on the site: the save block *SAVE_PTR holds it at +0x1FDD8 ("FRNDCARD"): +32 u32 play time in seconds (the save list's
-// "Time:"), +36 u16 the chosen player icon (menu overlay FUN_08A1D59C writes it), +74 the card message (UTF-16, 76 units). The icon is an entry of the icon table
-// (header *ICON_HDR, u16 count at +2; 8 byte entries at *ICON_TAB, +2 = N of menu/jp/collection/user_icon/user_iconNNN.gim). All 0 / empty without a loaded save.
+// The own friend card, for the player's page on the site: the save block *SAVE_PTR holds it at +0x1FDD8 ("FRNDCARD"):
+// +32 u32 play time in seconds (the save list's "Time:"), +36 u16 the chosen player icon (menu overlay FUN_08A1D59C
+// writes it), +74 the card message (UTF-16, 76 units).
 constexpr uint32_t SAVE_PTR = 0x089D712Cu, OWN_CARD = 0x1FDD8u, ICON_HDR = 0x089D7808u, ICON_TAB = 0x089D780Cu;
 struct Card { uint16_t icon = 0; uint32_t play_s = 0; std::string message; };
 Card own_card() {
@@ -230,15 +227,13 @@ std::vector<Player> players_sorted_list() {
 
 
 // ================= audio requests (SE 0x18 / VOICE 0x19 / BGM 0x1A events, spectator-audio) =================
-// Read only. FUN_088A24D4(1, cue, category, 0) is the game's one sound-request function (category 1 = sound effect, 2 = voice line); the cue is 100 x bank id + slot (the
-// engine already added the variant offset to a voice). It does not know who asked, so the callers that do are wrapped to leave the acting fighter in `g_snd_actor` while they run:
-// FUN_0883834C (timeline `sound` op 0x0303), FUN_088384A0 (0x0311), FUN_0883DA88 (footsteps, 0x060F) (all actor first) and FUN_0884EA08 (a fighter's voice slot, arg0 = actor + 0xCF0, from FUN_08B33F8C). Other requests (hit sounds, stage SE) carry
-// emitter 0xFF; the viewer places them at the victim of the same tick. BGM: FUN_0889F234 starts a track (id of bgm_entry.bin), FUN_0889F264 fades it out (the match end covers the rest).
-// collect_tick turns the queue into events: the same (kind, cue, emitter) within 2 ticks is dropped, at most 4 SE and 3 voices per tick. PSPRECOMP_SPECTATE_AUDIO_TEST=1 logs [SPECAUDIO] offline.
+// Read only. FUN_088A24D4(1, cue, category, 0) is the game's one sound-request function (category 1 = sound effect, 2 =
+// voice line); the cue is 100 x bank id + slot (the engine already added the variant offset to a voice).
 std::atomic<bool> g_live{false};   // g_live: a match is being published
 std::atomic<int> g_viewers{0};     // people watching it on the site right now (the server's ACK)
-// "N viewers" in the top left corner while at least one person watches (before 9 Dec: 4 s when someone started; PSPRECOMP_SPECTATE_VIEWNOTE_OLD=1). Display only: its own overlay canvas (ge_draw_set_game_overlay, so it never
-// replaces the HUD layer), rasterised on the HUD worker. Never shown with nobody watching. A viewer who drops and comes back is not announced again for 30 s. PSPRECOMP_SPECTATE_VIEWNOTE_OFF=1: none.
+// "N viewers" in the top left corner while at least one person watches. Display only: its own overlay canvas
+// (ge_draw_set_game_overlay, so it never replaces the HUD layer), rasterised on the HUD worker. Never shown with nobody
+// watching.
 void viewer_note_draw(int n) {
     dissidia_layer_job_post(0, [n] {
         if (n <= 0) { ge_draw_set_game_overlay(nullptr, 0, 0); return; }
@@ -262,7 +257,7 @@ void viewer_note_frame() {   // game thread, every frame
     const bool live = g_live.load(std::memory_order_relaxed);
     static const int test_n = std::getenv("PSPRECOMP_SPECTATE_VIEWNOTE_TEST") ? std::atoi(std::getenv("PSPRECOMP_SPECTATE_VIEWNOTE_TEST")) : 0;   // test aid: a fixed viewer count
     const int n = test_n > 0 ? test_n : live ? g_viewers.load(std::memory_order_relaxed) : 0;
-    if (!old) {   // 9 Dec: the count stays on screen as long as at least one person watches, and follows the number
+    if (!old) {   // the count stays on screen as long as at least one person watches, and follows the number
         if (n != shown) {
             if (n > 0 && shown == 0) std::fprintf(stderr, "[SPECSITE] %d watching this match\n", n);
             shown = n; viewer_note_draw(n);
@@ -310,15 +305,15 @@ void bgm_fade_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // ================= the move-name banner (HP_MOVE event) =================
-// FUN_08856D70(manager, fighter, text bank object, string index, variant) is where the game starts its navy name banner ("Gungnir") for an HP attack
-// (plya +0x21 / event op 0x1D). Read only: the string is copied out of the fighter's text bank (bank+4 = the decoded string table: OFF4 or plain
-// layout, UTF-16) and queued; collect_tick turns it into an HP_MOVE event for the fighter. Nothing is written to the game.
+// FUN_08856D70(manager, fighter, text bank object, string index, variant) is where the game starts its navy name banner
+// ("Gungnir") for an HP attack (plya +0x21 / event op 0x1D). Read only: the string is copied out of the fighter's text
+// bank (bank+4 = the decoded string table: OFF4 or plain layout, UTF-16) and queued; collect_tick turns it into an
+// HP_MOVE event for the fighter.
 FuncPtr g_orig_banner = nullptr;
 struct Banner { uint32_t actor; uint8_t n; char name[32]; };
 Banner g_banners[8]; std::atomic<int> g_nban{0};   // g_live: a match is being published   // game thread only (hook and collect_tick run on the same thread)
 void put_utf8(std::string& out, uint32_t c) { if (c < 0x80) out += char(c); else if (c < 0x800) { out += char(0xC0 | (c >> 6)); out += char(0x80 | (c & 63)); } else { out += char(0xE0 | (c >> 12)); out += char(0x80 | ((c >> 6) & 63)); out += char(0x80 | (c & 63)); } }
-// One record (byte length at `len_at`, `lw` bytes wide; the code units follow). The game keeps the table scrambled (text/mess_text.py KEY, unit i of record n XOR KEY[(n + i) % 16]): try the
-// stored form and the descrambled one, and use whichever reads as text (every unit below U+0250).
+// One record (byte length at `len_at`, `lw` bytes wide; the code units follow).
 std::string record_text(uint32_t rec, uint32_t lw, int idx) {
     static const uint16_t KEY[16] = {0xED98, 0x90AB, 0x5E28, 0x8442, 0x32B1, 0x2DDA, 0xA657, 0xC8BF, 0x0033, 0x579A, 0xF227, 0x4B4C, 0x36A7, 0x927D, 0x739D, 0x84CE};
     const uint32_t len = lw == 4 ? r32(rec) : r16(rec), words = len / 2; std::string best;
@@ -330,12 +325,8 @@ std::string record_text(uint32_t rec, uint32_t lw, int idx) {
     }
     return best;
 }
-// The text bank (FUN_0887AD78 / FUN_0887A800 read from the EBOOT): the blob at bank+4 is "OFF4" (record offset = u32 at +8+4i, times 4; 4-byte length prefix) or the plain
-// layout (u16 count, u16 starts in words; 2-byte length prefix). The character banks (what the move-name banner reads) are the plain one, with glyph codes (below).
-// A character's own text bank ("plain" layout) is not UTF-16: after the 2-byte length prefix come LEB128 numbers (7 bits per byte, bit 7 = more, low part first), each a
-// glyph index of the game's font: space 0x20 stays itself, A..Z are 0x60..0x79 (ASCII + 31), a..z are 0x7A..0x93 (ASCII + 25), 0x12D is '!'; codes below 0x20 are layout
-// codes (0x1C style + 1 number at the start of every record, 0x1E a button icon + 3 numbers) and 0 ends the string. Read from the live banks (Final Requiem, Bravery Break!).
-// Digits are 0x56..0x5F (a guess from the table order, not yet seen in a title).
+// The text bank (FUN_0887AD78 / FUN_0887A800 read from the EBOOT): the blob at bank+4 is "OFF4" (record offset = u32 at
+// +8+4i, times 4; 4-byte length prefix) or the plain layout (u16 count, u16 starts in words; 2-byte length prefix).
 std::string glyph_record(uint32_t rec) {
     std::string t; const uint32_t len = r16(rec); if (len < 2 || len > 400) return t;
     uint32_t i = 0; const uint32_t base = rec + 2;
@@ -390,11 +381,11 @@ void banner_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // ================= banter lines (BANTER 0x1D / BANTER_TEXT 0x1E events) =================
-// The pre-battle banter (the intro's two quotes, the partners' quotes in the tag modes) and the tag-in lines are NOT sound requests: the game loads a streamed `voice/<lang>/battle/<abbr>_battle_NN.at3`
-// with FUN_08B0D7F4(obj, actor, kind, matchup data 0x09AFDFB0, 0, -1) (the line picker FUN_08B009A0 fills obj+12 = the line's name record: the file stem as a C string, a halfword text id at +16) and
-// starts it with FUN_08B0D938(obj) (the retail intro's "play line" event FUN_08B11334, tagteam.cpp's entrance / start banters). Read only: the play start is wrapped, the line's name, the speaker (the actor the
-// object was loaded for) and the caption (the text id through the game's caption text bank 0x09B6C2B0, the one FUN_08B1209C reads) are queued with the battle tick, ALWAYS (the intro is over before the
-// match is published); collect_tick drains them as events with `value` = ticks since the line started. The text is read from the player's own game data, nothing of it is in the repository.
+// The pre-battle banter (the intro's two quotes, the partners' quotes in the tag modes) and the tag-in lines are NOT
+// sound requests: the game loads a streamed `voice/<lang>/battle/<abbr>_battle_NN.at3` with FUN_08B0D7F4(obj, actor,
+// kind, matchup data 0x09AFDFB0, 0, -1) (the line picker FUN_08B009A0 fills obj+12 = the line's name record: the file
+// stem as a C string, a halfword text id at +16) and starts it with FUN_08B0D938(obj) (the retail intro's "play line"
+// event FUN_08B11334, tagteam.cpp's entrance / start banters).
 FuncPtr g_orig_lload = nullptr, g_orig_lplay = nullptr;
 // A loaded line: obj / actor, and (read right after the load) the line's file stem + caption; `played` once FUN_08B0D938 started it; `snap` = the speaker's script / motion / motion time
 // sampled when the first line of the battle was played (the retail intro's pose: the unplayed line of the recording player has no play moment of its own).
@@ -402,7 +393,7 @@ struct LineObj { uint32_t obj, actor; std::string name, text; uint32_t tick = 0,
 LineObj g_lobj[16]; unsigned g_lobj_n = 0;
 struct BanterQ { uint32_t actor; int32_t tick; uint8_t kind, ch, n; char name[28]; std::string text; bool unplayed = false, has_anim = false; uint16_t ascript = 0, amotion = 0xFFFF, amt = 0; };
 std::vector<BanterQ> g_bq;   // game thread only
-float g_last_age = 0.f; uint32_t g_battles_seen = 1, g_done_battle = 0;   // 6 Dec (ffa-battle): battles seen (the age restarts); the one whose match was ended (no second match for the same battle)
+float g_last_age = 0.f; uint32_t g_battles_seen = 1, g_done_battle = 0;   // battles seen (the age restarts); the one whose match was ended (no second match for the same battle)
 uint32_t g_frame = 0;   // frame counter (dissidia_spectate_frame)
 bool g_unplayed_done = false;   // the loaded-but-silent lines were queued for this battle
 constexpr uint32_t CAPTION_BANK = 0x09B6C2B0u;
@@ -524,9 +515,9 @@ std::string move_name_impl(uint8_t* rdram, uint32_t actor, uint32_t rec) {
 
 // ================= game thread: projectiles and other objects (read only) =================
 // Magi bullets are not actors: the battle overlay's bullet update FUN_08AD2AF4(bullet) runs once per bullet per step (docs/archive/projectile-flight: +0 pos, +0x20 dir,
-// +0x64 emitter (+0x24 its magi record, u16 id at +0), +0x68 owner actor, +0x78 age, +0x80 state 0 birth / 1 flight / 2 death, +0xB8 size, +0xE8 lifetime). The hook only notes
-// the bullet's address; collect_tick reads the fields of those seen in the last two collected ticks. Actors of kind != 0 (assist 1, summoned 3, EX core 6 ..) are noted by
-// framerate.cpp's actor step through dissidia_spectate_note_actor. Nothing is written to the game.
+// +0x64 emitter (+0x24 its magi record, u16 id at +0), +0x68 owner actor, +0x78 age, +0x80 state 0 birth / 1 flight / 2
+//   death, +0xB8 size, +0xE8 lifetime). The hook only notes the bullet's address; collect_tick reads the fields of
+//   those seen in the last two collected ticks.
 struct Trk { uint32_t ptr = 0, seen = 0; uint8_t cls = 0; };   // cls 1 bullet, 2 actor
 Trk g_trk[96]; uint32_t g_epoch = 2;
 void trk_note(uint32_t ptr, uint8_t cls) {
@@ -548,9 +539,10 @@ void bullet_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_bullet(rdram, ctx);
 }
 // ================= the game's own Chase start (CHASE / CHASE_END events) =================
-// FUN_08AB6348(chase controller, attacker, opponent, flag) is where the game starts a Chase (the attacker's press in the chase window after a blow-away); controller word +0 is non-zero while the
-// chase runs (tagteam.cpp reads the same words). Read only: the start is queued here and collect_tick turns it into CHASE, then watches the controller for CHASE_END. When the function cannot be
-// hooked the older state heuristic (blow-away + dash, collect_tick) stays in use. tagteam.cpp's own wrapper of the same address (tag team battles) forwards to dissidia_spectate_chase_note.
+// FUN_08AB6348(chase controller, attacker, opponent, flag) is where the game starts a Chase (the attacker's press in
+// the chase window after a blow-away); controller word +0 is non-zero while the chase runs (tagteam.cpp reads the same
+// words). Read only: the start is queued here and collect_tick turns it into CHASE, then watches the controller for
+// CHASE_END.
 FuncPtr g_orig_chase = nullptr; bool g_chase_real = false, g_chase_compare = false;   // PSPRECOMP_SPECTATE_CHASE_COMPARE=1 (test): the game's starts are published, the heuristic only logs where it would have started one
 struct ChaseReq { uint32_t ctl, att, opp; };
 ChaseReq g_chreq[8]; std::atomic<int> g_nchreq{0};   // game thread only (hook and collect_tick run on the same thread)
@@ -593,11 +585,9 @@ uint32_t g_ordinal = 0; std::string g_ordinal_key;
 bool in_fight() { const uint32_t bo = r32(BATTLE_PTR); return ok(bo) && (r32(bo + 0x38u) || r32(bo + 0x3Cu)); }
 int actor_costume(uint32_t a) { const uint32_t info = r32(a + 0x2F8u); return ok(info) ? r8(info + 7u) : 0xFF; }
 
-// An online fight's two fighters, as the game handed them to its pad exchange when the fight started (FUN_08907000 -> FUN_0890C43C): the exchange
-// object is *(0x089D8364) + 0x10D8, fighter count at +852, fighter i's 6-byte MAC at +76 + 84 * i, fighter i = side i on every copy (lobby.md
-// "Starting the fight"; seen 15 Dec in a 3-copy Group Battle: a FIGHTER's copy lists only the other fighter (count 1), a watcher's lists both). The opponent's owner in a Group Battle of 3+ members comes from here: owner_pid's own fallback ("the other player")
-// only works with two players in the room, so each copy sent the other fighter as a CPU and the two copies hashed different match ids
-// (matches 64 / 65, 11 Dec). Returns 2 (watcher: both, side order), 1 (fighter: the other fighter's MAC in out[0]) or 0. PSPRECOMP_SPECTATE_FIGHTMAC_OLD=1 = old (no list).
+// An online fight's two fighters, as the game handed them to its pad exchange when the fight started (FUN_08907000 ->
+// FUN_0890C43C): the exchange object is *(0x089D8364) + 0x10D8, fighter count at +852, fighter i's 6-byte MAC at +76 +
+// 84 * i, fighter i = side i on every copy.
 int fight_macs(uint8_t out[2][6]) {
     static const bool old = std::getenv("PSPRECOMP_SPECTATE_FIGHTMAC_OLD") != nullptr;
     if (old || !psp_adhoc_in_session()) return 0;
@@ -654,8 +644,9 @@ uint8_t team_of(Cur& c, uint8_t raw_team) {   // teams are numbered by first app
     return c.teammap[raw_team];
 }
 
-// The 0x778 character record a fighter was built from (docs/research/vcking101/roster-and-save.md 1.6/1.7): the fighter keeps it at actor+0x30C
-// (a pointer, or a copy), the two slot fighters also at the per-side battle setup 0x09AFB8A0 + side*0x1060. 0 = not found.
+// The 0x778 character record a fighter was built from (docs/research/vcking101/roster-and-save.md 1.6/1.7): the fighter
+// keeps it at actor+0x30C (a pointer, or a copy), the two slot fighters also at the per-side battle setup 0x09AFB8A0 +
+// side*0x1060.
 uint32_t fighter_record(const FInfo& f) {
     if (!f.actor || !ok(f.actor) || f.ch <= 0) return 0;
     const uint32_t p = r32(f.actor + 0x30Cu);
@@ -813,7 +804,7 @@ void post_result(Cur& c, uint32_t tick, const FSnap* cur, int end_kind) {
     int alive_teams = 0, win = -1, best = -1;
     for (int t = 0; t < MAXF; t++) if (any_team[t]) { if (team_alive[t]) { alive_teams++; win = t; } if (team_hp[t] > best) best = team_hp[t]; }
     if (alive_teams != 1) { win = -1; if (end_kind == 1) end_kind = 2; int bt = -1, bh = -1; bool tie = false; for (int t = 0; t < MAXF; t++) if (any_team[t]) { if (team_hp[t] > bh) { bh = team_hp[t]; bt = t; tie = false; } else if (team_hp[t] == bh) tie = true; } if (!tie) win = bt; else end_kind = 4; }
-    // 6 Dec (forfeit = a win for the other team): the tag logic's own verdict decides the winner (PSPRECOMP_TAGTEAM_FORFEITWIN_OLD=1 in tagteam.cpp: off)
+    // the tag logic's own verdict decides the winner
     { const int fw = dissidia_tagteam_forfeit_win_side(); if (fw >= 0 && c.team_set[fw & 1]) { win = c.teammap[fw & 1]; if (end_kind == 2 || end_kind == 4 || end_kind == 5) end_kind = 1; } }
     Buf r; p8(r, 1); p8(r, uint32_t(end_kind)); p8(r, win < 0 ? 0xFF : uint32_t(win)); p32(r, tick); p8(r, uint32_t(c.nf));
     for (int i = 0; i < c.nf; i++) { p8(r, uint32_t(i)); p16(r, std::min<uint32_t>(cur[i].hp, 65535)); p16(r, uint16_t(cur[i].brv)); p16(r, c.kos[i]); p32(r, uint32_t(c.hp_dealt[i])); p32(r, uint32_t(c.brv_dealt[i])); p16(r, 0); p16(r, 0); }
@@ -866,9 +857,8 @@ void begin_match(Cur& c) { g_nsnd.store(0);
     c.nf = n; c.joined = 0; c.nraw = n;
     for (int k = 0; k < n; k++) { c.fi[k] = raw[ord[k]]; c.rawidx[k] = ord[k]; c.fi[k].team = team_of(c, raw[ord[k]].team); }
     c.teams = std::max(2, c.nteam_assigned);
-    // 15 Dec (user): only fights between humans are published (the site's history and ranking are for human games): at least two players' fighters on
-    // different teams. A fight against CPUs, co-op against CPUs included, is not sent at all (PSPRECOMP_SPECTATE_OFFLINE test rigs and
-    // PSPRECOMP_SPECTATE_CPU_OLD=1 keep the old behaviour: every fight is sent).
+    // only fights between humans are published (the site's history and ranking are for human games): at least two
+    // players' fighters on different teams. A fight against CPUs, co-op against CPUs included, is not sent at all.
     {
         static const bool keep = std::getenv("PSPRECOMP_SPECTATE_OFFLINE") != nullptr || std::getenv("PSPRECOMP_SPECTATE_CPU_OLD") != nullptr;
         int first_team = -1; bool opposed = false; int humans = 0;
@@ -1085,10 +1075,8 @@ void collect_tick(Cur& c, uint32_t tick) {
             else if (c.sw_pend[i] && !(s.flags & F_OUT) && s.hp > 0) { push_ev(e, E_TAG_IN, i, 0xFF, tag_in_value(c, i), tick); c.sw_pend[i] = false; }   // the body changed while it stood on the field (no park flip): still announce who is there now
             if (c.fi[i].hp_max && s.hp * 4 <= c.fi[i].hp_max && o.hp * 4 > c.fi[i].hp_max && s.hp > 0) push_ev(e, E_LOW_HP, i, 0xFF, 0, tick);
             if (s.target != o.target && s.target != 0xFF) push_ev(e, E_LOCK, i, s.target, 0, tick);
-            {   // CHASE (stricter since 3 Dec, checked on stored replays): a foe's blow-away script alone is NOT a chase (700/701 alternate within one blow, partners and
-                // stage hits blow fighters away too: 1 in 8 of the old events was a chase). A candidate starts when a victim ENTERS a blow-away script (700/701/750/751) with no
-                // blow-away in the last 60 ticks and a foe attacker; it is confirmed (E_CHASE emitted, at that tick) only when the attacker then dashes: >= 2 ticks of
-                // horizontal speed >= 2.5 within 45 ticks, closing on the victim, from <= 30 units away. The game's own chase flag is not known.
+            {   // CHASE: a foe's blow-away script alone is NOT a chase (700/701 alternate within one blow, partners and
+                // stage hits blow fighters away too: 1 in 8 of the old events was a chase).
                 const auto bw = blown_script;
                 if ((!g_chase_real || g_chase_compare) && bw(s.script) && !bw(o.script) && tick >= c.chp_cool[i] && c.chp[i].att < 0) {
                     const int att = c.last_att[i] != 0xFF ? c.last_att[i] : guess_attacker(c, cur, i);
@@ -1185,8 +1173,9 @@ void collect_tick(Cur& c, uint32_t tick) {
     std::memcpy(c.prev, cur, sizeof(FSnap) * size_t(c.nf)); c.prev_mask = mask; c.have_prev = true; c.last_tick = tick; if (tick > c.max_tick) c.max_tick = tick;
     // decided? (one team wiped): the match ends a few seconds later
     { bool alive[MAXF] = {}, any[MAXF] = {}; for (int i = 0; i < c.nf; i++) { any[c.fi[i].team % MAXF] = true; if ((mask >> i & 1) && !(cur[i].flags & F_KO)) alive[c.fi[i].team % MAXF] = true; }
-      int nl = 0, nt = 0; for (int t = 0; t < MAXF; t++) { if (any[t]) { nt++; if (alive[t]) nl++; } } // (7 Dec: tag team battles decide by the tag logic's own state, dissidia_tagteam_decided(), read in dissidia_spectate_frame: only the first c.nf0 fighters are streamed, so the streamed ones all being KO
-      // looked like a wiped side while a later called-in extra still stood: match 31 was ended at the first KO (165.8 s of ~370 s). PSPRECOMP_SPECTATE_TTEND_OLD=1: old.)
+      int nl = 0, nt = 0; for (int t = 0; t < MAXF; t++) { if (any[t]) { nt++; if (alive[t]) nl++; } } // (tag team battles decide by the tag logic's own state, dissidia_tagteam_decided(), read in dissidia_spectate_frame: only the first c.nf0 fighters are streamed, so the streamed ones all being KO
+      // looked like a wiped side while a later called-in extra still stood: match 31 was ended at the first KO (165.8 s
+      // of ~370 s).
       static const bool tt_old = std::getenv("PSPRECOMP_SPECTATE_TTEND_OLD") != nullptr;
       if (!tt_old && dissidia_tagteam_battle_gen() != 0) {}
       else if (nt >= 2 && nl <= 1) c.decided_frames++; else c.decided_frames = 0; }
@@ -1201,8 +1190,6 @@ void end_match(Cur& c, int end_kind) {
     g_done_battle = g_battles_seen;
     // final entry: MATCH_END event with the last known state
     FSnap cur[MAXF]; std::memcpy(cur, c.prev, sizeof cur);
-    // (5 Dec, forfeit: the battle age restarted while the battle was left, last_tick was 90 after ~1110 ticks and the server ignored the 'early' RESULT: the highest tick is the end;
-    // PSPRECOMP_SPECTATE_ENDTICK_OLD=1: the last one)
     static const bool old_end = std::getenv("PSPRECOMP_SPECTATE_ENDTICK_OLD") != nullptr;
     const uint32_t tick = c.last_tick == 0xFFFFFFFFu ? 0 : (old_end ? c.last_tick : std::max(c.last_tick, c.max_tick));
     post_result(c, tick, cur, tick < 300 ? 5 : end_kind);
@@ -1434,9 +1421,9 @@ void dissidia_spectate_install(uint8_t* rdram) {
     g_ram = rdram; psp_spectate_cfg::set_delete_hook(delete_my_matches);
     if ((g_orig_bullet = dissidia_ovl_battle_lookup(0x08AD2AF4u))) psp_dispatch_register(0x08AD2AF4u, bullet_hook);
     if ((g_orig_banner = psp_dispatch_probe_lookup(0x08856D70u))) psp_dispatch_register(0x08856D70u, banner_hook);
-    // 13 Dec (user: "the Chase slow: Chasers only option does not work. everyone is still slowed"): this registration (4 Dec) came after tagteam.cpp's own wrapper of the chase start and replaced it, so
-    // tag team never saw a chase start (no "chasers only" step, no chase camera fixes). tagteam.cpp's wrapper already passes every start on (dissidia_spectate_chase_note): with it in place this
-    // one is not registered. PSPRECOMP_SPECTATE_CHASEHOOK_OLD=1: old (registered anyway).
+    // this registration came after tagteam.cpp's own wrapper of the chase start and replaced it, so tag team never saw
+    // a chase start (no "chasers only" step, no chase camera fixes). tagteam.cpp's wrapper already passes every start
+    // on (dissidia_spectate_chase_note): with it in place this one is not registered.
     if (!std::getenv("PSPRECOMP_SPECTATE_CHASE_HEURISTIC") && dissidia_tagteam_chase_hooked() && !std::getenv("PSPRECOMP_SPECTATE_CHASEHOOK_OLD")) { g_chase_real = true; g_chase_compare = std::getenv("PSPRECOMP_SPECTATE_CHASE_COMPARE") != nullptr; }
     else if (!std::getenv("PSPRECOMP_SPECTATE_CHASE_HEURISTIC") && (g_orig_chase = dissidia_ovl_battle_lookup(0x08AB6348u))) { psp_dispatch_register(0x08AB6348u, chase_hook); g_chase_real = true; g_chase_compare = std::getenv("PSPRECOMP_SPECTATE_CHASE_COMPARE") != nullptr; }   // the game's own Chase start (the state heuristic stays as the fallback / PSPRECOMP_SPECTATE_CHASE_HEURISTIC=1)
     if (!std::getenv("PSPRECOMP_SPECTATE_NOBANTER")) {   // banter lines (the streamed intro / tag-in quotes)
@@ -1471,8 +1458,9 @@ void dissidia_spectate_frame(bool running, float age) {
     { static const bool ent_test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr; if (ent_test && running && r32(OVL_BASE) == 1 && in_fight()) ent_test_dump(); }
     Cur& c = g_cur;
     if (!c.active && !c.waiting) {
-        // 6 Dec (ffa-battle): a decided match is over for good: the fight is still on screen (finish / result) and the fighter set has changed, so a second "match" with another id was begun for the same
-        // fight (two entries on the site's history). PSPRECOMP_SPECTATE_REBEGIN_OLD=1: old.
+        // a decided match is over for good: the fight is still on screen (finish / result) and the fighter set has
+        // changed, so a second "match" with another id was begun for the same fight (two entries on the site's
+        // history).
         static const bool old_rb = std::getenv("PSPRECOMP_SPECTATE_REBEGIN_OLD") != nullptr;
         if (!old_rb && g_done_battle == g_battles_seen) return;
         if (!running || age <= 0.f || r32(OVL_BASE) != 1 || !in_fight() || !online_now()) return;

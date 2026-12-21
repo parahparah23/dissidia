@@ -31,8 +31,9 @@ function indexLevels(walk) {
 }
 const inCell = (map, x, z) => { const a = map.get(cellKey(Math.floor(x / GRID), Math.floor(z / GRID))); if (a) for (let i = 0; i < a.length; i++) { const bx = a[i]; if (x >= bx[0] - 1 && x <= bx[2] + 1 && z >= bx[1] - 1 && z <= bx[3] + 1) return true; } return false; };
 const probeOut = { level: null, h: 0, ghost: false };
-/** Walkable floor under (x, z) for a fighter at game height y: the HIGHEST surface at or below the feet (1.2 m of slack: the probe rounds the levels, standing fighters sit up to ~1 m off them) whose boxes (`boxes`: map floors, `ghost`: collision-only floors w
- *  point (1 m of slack). Flat levels give their height, sloped ones (`tris`) the triangle's height at the point. Result in probeOut: level = the level's y (key of the slab group), h = the surface height; false if none. */
+/** Walkable floor under (x, z) for a fighter at game height y: the HIGHEST surface at or below the feet (1.2 m of
+ * slack: the probe rounds the levels, standing fighters sit up to ~1 m off them) whose boxes (`boxes`: map floors,
+ * `ghost`: collision-only floors w point (1 m of slack). */
 function probe(b, x, y, z) {
   if (b.walk.length && !b.walk[0].ix) indexLevels(b.walk);   // (hand-made blockouts of tests skip prepare)
   let bh = -1e9, bl = null, gh = false; const cid = cellKey(Math.floor(x / GRID), Math.floor(z / GRID));
@@ -65,8 +66,8 @@ export function floorHeight(b, x, y, z) { return probe(b, x, y, z) ? probeOut.h 
 
 /** Slab thickness drawn under each level top (view3d/blockout.js) and used for the camera's collision test. */
 export const SLAB_T = 1.4;
-/** Segment (a -> b, scene coordinates = game y - baseY) against the level slabs (boxes of the walkable levels, SLAB_T thick under the level top, 0.15 m shrunk).
- *  Slabs holding the start point are skipped (the floor / ceiling the target is in). Returns { t: first hit 0..1 (1 = none), levels: Set of the level heights (game y) hit }. */
+/** Segment (a -> b, scene coordinates = game y - baseY) against the level slabs (boxes of the walkable levels, SLAB_T
+ * thick under the level top, 0.15 m shrunk). */
 const NO_LEVELS = new Set();
 export function segmentSlabs(b, ax, ay, az, bx, by, bz) {
   if (b.walk.length && !b.walk[0].ix) indexLevels(b.walk);

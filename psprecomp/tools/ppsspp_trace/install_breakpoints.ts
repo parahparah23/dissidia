@@ -1,10 +1,9 @@
-/**
- * Install logging-only breakpoints on every PSP NID import stub address.
- *
+/** Install logging-only breakpoints on every PSP NID import stub address.
+ * 
  * Library module (no top-level execution). Plan 02 / capture.ts imports
  * `installBreakpoints(client)` and calls it after `client.connect()` to wire
  * all 237 breakpoints. The mechanism is documented in RESEARCH §3.2:
- *
+ * 
  *   {
  *     event: "cpu.breakpoint.add",
  *     ticket: "tN",
@@ -13,15 +12,12 @@
  *     log: true,
  *     logFormat: "[PPSSPP-HLE] pc={pc:x} <funcName> a0={a0:x} a1={a1:x} a2={a2:x} a3={a3:x} v0={v0:x}"
  *   }
- *
+ * 
  * When such a breakpoint trips, PPSSPP evaluates `logFormat` against current MIPS
  * register state and pushes the result as a `log` event without pausing execution.
- *
- * Idempotency (RESEARCH §3.4 / Pitfall 3): on startup, query the existing
- * breakpoint list and `cpu.breakpoint.remove` any pre-existing breakpoint at one
- * of the 237 NID-stub addresses BEFORE re-adding. Then send a single `cpu.resume`
- * to recover from any prior `stepping` state left by a failed previous run.
- */
+ * 
+ * Idempotency (RESEARCH §3.4 / Pitfall 3): on startup, query the existing breakpoint list and
+ * `cpu.breakpoint.remove` any pre-existing breakpoint at one of the 237 NID-stub addresses BEFORE re-adding. */
 
 import { PpssppLogClient, type PpssppResponse } from "./ppsspp_log_client.js";
 import { PSP_NID_STUBS, PSP_NID_STUB_COUNT } from "./nid_table.js";

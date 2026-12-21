@@ -17,12 +17,8 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 
-/**
- * The system document picker (Storage Access Framework) for the save manager (runtime/src/psp_file_dialog.cpp calls the static
- * methods through JNI). A headless Fragment added to SDL's activity starts the picker and receives its answer, so SDLActivity
- * itself needs no change. Picked documents are content:// URIs: imports are copied into a folder the game can read, exports are
- * written by the game into a folder of its own and copied out to the picked place.
- */
+/** The system document picker (Storage Access Framework) for the save manager (runtime/src/psp_file_dialog.cpp calls
+ * the static methods through JNI). */
 public class FilePicker extends Fragment {
     private static final int REQ = 0x5A7E;
     private static volatile String sResult = "";     // "" while open; "!cancel", "!error <text>" or the URI

@@ -1,6 +1,6 @@
 // Host test for cloud sync (psp_cloudsync): two simulated installs (a US and an EU one) syncing through a folder
 // provider: first upload, download across regions, no-op resync, one-sided changes, conflicts (never silent, both
-// resolutions, backups), damaged downloads, unsafe containers and the content hash. No network, no game data.
+// resolutions, backups), damaged downloads, unsafe containers and the content hash.
 #include "psp_cloudsync.h"
 #include "psp_savebackup.h"
 #include "psp_savemgr.h"
@@ -295,9 +295,8 @@ int main() {
         CHECK(count(r, Action::Pushed) == 0);
     }
 
-    // a mod's companion save (an xdelta mod's code writes "Ext<slot>" next to the game's save, titled after the mod, e.g.
-    // Emendatus' "EXTRA DATA (Emendatus)"): synced with the game's saves and retargeted to the other region like them; a
-    // save of another game in the same folder stays out
+    // a mod's companion save (an xdelta mod's code writes "Ext<slot>" next to the game's save, titled after the mod,
+    // e.g.
     {
         const std::string cloud2 = T + "/cloud2";
         auto p2 = make_folder_provider(cloud2);

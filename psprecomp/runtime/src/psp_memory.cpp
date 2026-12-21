@@ -36,9 +36,8 @@ void psp_memory_cleanup(uint8_t* rdram) {
 }
 
 // ---- write journal (recomp.h psp_wmark) ----
-// One byte per 64-byte line of the 128 MB mapping. Every thread starts on psp_wmap_other; a game module can point a thread
-// at its own maps (psp_wmap_set) to learn exactly which lines that thread wrote, with no memory compare. Byte stores from
-// several threads into the shared map race benignly (each only ever writes 1); readers collect it with psp_wmap_take.
+// One byte per 64-byte line of the 128 MB mapping. Byte stores from several threads into the shared map race benignly
+// (each only ever writes 1); readers collect it with psp_wmap_take.
 alignas(64) uint8_t psp_wmap_other[PSP_WMAP_BYTES];
 #if defined(_MSC_VER)
 __declspec(thread) uint8_t* psp_wmap = psp_wmap_other;
@@ -91,11 +90,9 @@ void psp_rwatch_dump(const char*) {}
 #endif
 
 size_t psp_wmap_take(uint8_t* map, uint32_t off_lo, uint32_t off_hi, std::vector<uint32_t>* lines, bool atomic) {
-    // Lines of [off_lo, off_hi) marked in map, appended as line numbers (offset >> 6, ascending), and cleared. Only the pages whose page
-    // byte is set are read (8 words of line bytes each). atomic: the map is written by other threads meanwhile (a mark set between the
-    // read and the clear must not be lost). There a page byte is cleared only after 64 looks in a row found nothing in the page: the
-    // writers' two plain stores (line byte, page byte) may become visible in either order, and a page byte cleared right after a look
-    // that came before its line byte was visible would hide that line for good.
+    // Lines of [off_lo, off_hi) marked in map, appended as line numbers (offset >> 6, ascending), and cleared. Only the
+    // pages whose page byte is set are read (8 words of line bytes each). atomic: the map is written by other threads
+    // meanwhile (a mark set between the read and the clear must not be lost).
     const size_t before = lines->size();
     uint64_t* w = reinterpret_cast<uint64_t*>(map);
     uint8_t* pg = map + PSP_WMAP_LINES;

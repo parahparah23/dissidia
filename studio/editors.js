@@ -8,7 +8,7 @@
 
 const edCan = () => !S.readOnly && !(S.rig && S.rig.retail) && !(S.mod && S.mod.kind === 'retail');
 const edSel = (name, opts, cur, attrs = '') => `<select ${attrs}>${opts.map(([v, l, note]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}${note ? ` data-note="${esc(note)}"` : ''}>${esc(l)}</option>`).join('')}${opts.some(([v]) => String(v) === String(cur)) ? '' : `<option selected value="${esc(cur)}">${esc(cur)}</option>`}</select>`;
-// a tip is a Lucide info icon (2026-11-01), not a tab stop: in a label its text describes the field (edLinkLabels)
+// a tip is a Lucide info icon, not a tab stop: in a label its text describes the field (edLinkLabels)
 const edTip = (t) => (t ? `<span class="tip" data-tip="${esc(t)}" role="img" aria-label="${esc(t)}"><i class="ic ic-info" aria-hidden="true"></i></span>` : '');
 const edFld = (label, inner, title = '', hint = '') => `<div class="field"><label>${esc(label)}${edTip(title)}</label>${inner}${hint ? `<small class="fhint">${esc(hint)}</small>` : ''}</div>`;
 const edOptTip = (tips, cur) => (tips && tips[cur] != null ? tips[cur] : '');
@@ -164,9 +164,7 @@ function edVolWire(p, kind, idx) {
   const sec = $('edVol'); if (!sec || !edCan()) return;
   const e = F(p)[kind][idx], g = e.group;
   dscopeWire('group');
-  // fn(v, at, grp): change the spheres of the group this window arms; at(i) = where sphere i of group g is now. With
-  // "This event" and a group other windows arm too, the group is first copied to a new one (the highest + 1) and this
-  // window pointed at it, in one undo step
+  // fn(v, at, grp): change the spheres of the group this window arms; at(i) = where sphere i of group g is now.
   const volEdit = (fn) => {
     if (!dscopeShared('group', edGroupUsers(g).length)) { edVolEdit((v) => fn(v, (i) => i, g)); return; }
     const vp = edVolPath(), ng = Math.max(...edVolParse(S.files[vp].bin).recs.map((r) => r.group)) + 1;
@@ -205,11 +203,9 @@ function edVolWire(p, kind, idx) {
     renderTimeline(); renderInspector(); pose();
   };
 }
-/* drawing, with View → Hitboxes on: the hit volumes on the model at the playhead. The groups of the hit windows live
-   now (attack spheres red, clash / guard blue, the rest amber), the selected window's group even when it isn't live
-   (fainter), and the character's own hurt spheres (group 0, kinds 2 and 3, green). With Dummy on the simulation
-   draws the live attack spheres itself (swept back to last tick, where it has him), so here only the selected group
-   and the hurt spheres. Retail characters have no edited section: their volumes are read once, as the dummy reads them. */
+/* drawing, with View → Hitboxes on: the hit volumes on the model at the playhead. With Dummy on the simulation draws
+   the live attack spheres itself (swept back to last tick, where it has him), so here only the selected group and
+   the hurt spheres. */
 const ED_VIS = { g: null, tried: null };
 const hbOn = () => { const cb = $('hbOn'); return !cb || cb.checked; };
 function edVolRecs() {                         // [{group, kind, bone, off, r}]
@@ -238,8 +234,8 @@ function edVolDraw() {
     const M = r.bone === 0x4000 ? view.root.matrixWorld : view.bones[r.bone] && view.bones[r.bone].matrixWorld; if (!M) continue;
     const col = hurt ? 0x6fd39b : r.kind === 4 ? 0xff6f7f : r.kind === 6 ? 0x8fd3ff : 0xe8ac52;
     const op = hurt ? 0.3 : r.kind === 4 ? (on ? 0.7 : 0.4) : (on ? 0.45 : 0.3);
-    // clash / guard and the other kinds: an outline ring facing the camera, so a big one doesn't hide the character
-    // (2026-11-01: BR_L_RUSH3's clash sphere covered everything); attack and hurt spheres stay wire spheres
+    // clash / guard and the other kinds: an outline ring facing the camera, so a big one doesn't hide the character;
+    // attack and hurt spheres stay wire spheres
     const R = Math.max(0.02, r.r), ring = !hurt && r.kind !== 4;
     const m = ring ? new THREE.Mesh(new THREE.RingGeometry(R - Math.min(0.02, R * 0.1), R, 48), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: Math.min(1, op + 0.3), depthWrite: false, side: THREE.DoubleSide }))
       : new THREE.Mesh(new THREE.SphereGeometry(R, 16, 10), new THREE.MeshBasicMaterial({ color: col, wireframe: true, transparent: true, opacity: op, depthWrite: false }));
@@ -344,10 +340,9 @@ function edFxOpts() {                          // the character's FEPA records (
   for (const x of S.effects.values()) out.push([x.id, x.name.replace(/^P\d+_/, '').replace(/_LEAF_\d+$/, ''), 'effect ' + x.id]);
   return out;
 }
-/* ---- the projectile as compact data rows (2026-10-31: "Redo all of this to use simple inputs that I can tweak
-   data for"): every field of the record, one row each (label, input(s), unit), in folding groups; the label's tooltip
-   says what it does. A parameter takes a value, a random range 2..4, and +0.5 added for each later shot. Times show in
-   seconds and speeds per second; the game counts ticks (60 = 1 s). */
+/* ---- the projectile as compact data rows ("Redo all of this to use simple inputs that I can tweak
+   data for"): every field of the record, one row each (label, input(s), unit), in folding groups; the label's
+   tooltip says what it does. A parameter takes a value, a random range 2..4, and +0.5 added for each later shot. */
 const ED_TPS = 60;
 const edPV = (r, n) => r.values[n][0];                                  // a parameter's (first) value
 const edPFixed = (r, n) => r.values[n][0] === r.values[n][1] && !r.values[n][2];
@@ -397,11 +392,9 @@ function edProjHTML(id, label) {
   const H = typeof dmHooks === 'function' ? dmHooks() : { hitact: null }, act = H.hitact && H.hitact.magi === id ? H.hitact.action : '';
   let open = {}; try { open = JSON.parse(localStorage.getItem('studio.projOpen') || '{}'); } catch (e) { /* defaults */ }
   const isOpen = (k, dflt) => (k in open ? !!open[k] : !!dflt);
-  // a row: label (its tooltip says what it does), the input(s), the unit
-  // a field as the event's own fields are (2026-11-01: "use the exact same styling for these inputs than we do for
-  // the others"): the label above with its unit and a ? tip, the input(s) full width below
-  // two fields to a row, as the hit section (2026-11-01: the values were cut off); a field with two or three
-  // inputs (offset x · y · z, min · max) takes the whole row
+  // a row: label (its tooltip says what it does), the input(s), the unit a field as the event's own fields are: the
+  // label above with its unit and a ? tip, the input(s) full width below two fields to a row, as the hit section; a
+  // field with two or three inputs (offset x · y · z, min · max) takes the whole row
   const row = (text, tip, inputs, unit = '', wide = false) => `<div class="field pfield${wide ? ' wide' : ''}"><label>${esc(text)}${unit ? ` (${esc(unit)})` : ''}${edTip(tip)}</label><div class="pin">${inputs}</div></div>`;
   const ph = (n) => ({ off_x: 'x', off_y: 'y', off_z: 'z', launch_pitch: 'pitch', launch_yaw: 'yaw' })[n] || (/_min$/.test(n) ? 'min' : /_max$/.test(n) ? 'max' : '');
   const pIn = (n) => {
@@ -436,8 +429,7 @@ function edProjHTML(id, label) {
     + row('Lifetime', `${edPTip('lifetime')} · reaches about ${+edProjRange(r).toFixed(1)} m`, pIn('lifetime'), 's'), ED_PG_OPEN.flight);
   h += grp('homing', 'Homing', sel('Target', 'target', edNoNum(ED_TARGET), ED_OPT_TIPS.target) + p('Turn rate', 'turn_rate') + p('Starts at', 'homing_start')
     + p('Lasts', 'homing_time') + p('Stops within', 'homing_stop') + p('Aim ahead', 'aim_dist') + p('Aim turn', 'aim_yaw') + p('Aim up', 'aim_height'), r.motion === 1);
-  // the effect the hit plays where it lands (2026-11-02: the Apocalypsis arms' leftover Holy Saber shatter came
-  // from their hit's contact effect bit and showed nowhere): the hit windows' picker, None strips it
+  // the effect the hit plays where it lands: the hit windows' picker, None strips it
   const hh = S.hitById && S.hitById.get(r.atkp), cf = hh && typeof hitContactFx === 'function' ? hitContactFx(hh) : null;
   const landRow = hh && S.fx ? row('Where it lands', `The effect ${hh.name || hh.id} plays where it hits: the effect placements with its contact effect bit${cf ? ' ' + cf.bit : ''}. Shared by every user of the hit.`,
     `<button type="button" class="apbtn" id="edProjCfx"${ro} aria-haspopup="listbox"><span class="mono">${esc(cf ? fxuShort(cf.fi.name) : 'None')}</span><small>${cf ? 'bit ' + cf.bit : 'no contact effect'}</small><span class="ap-ch" aria-hidden="true">▾</span></button>`, '', true) : '';
@@ -445,8 +437,8 @@ function edProjHTML(id, label) {
     + num('Radius', 'hit_radius', 'm', ' min="0"') + num('Column height', 'hit_length', 'm', ' min="0"') + p('Hitbox from', 'hit_delay') + p('Hitbox lasts', 'hit_time')
     + `<div class="pchk">${flag('PIERCE', 'pierce')}${flag('NO_TERRAIN', 'through walls')}${flag('BOUNCE', 'bounce')}</div>`, ED_PG_OPEN.hit);
   h += grp('size', 'Size', p('Size', 'size') + p('Grows', 'size_rate') + p('Grows from', 'size_start') + p('Size min · max', 'size_min', 'size_max'));
-  // what it spawns (2026-10-31: "Rather than having children perhaps a 'Spawn on X'"): the one timed slot (link_emit)
-  // with its timing as a choice (DEATH_EMIT and emit count underneath), then one slot per kind of contact
+  // what it spawns: the one timed slot (link_emit) with its timing as a choice (DEATH_EMIT and emit count underneath),
+  // then one slot per kind of contact
   const when = edProjSpawnWhen(r);
   let spawns = row('Spawn', ED_PROJ_TIP.link_emit, edSel('link_emit', kids, r.link_emit, `data-f="link_emit"${ro}`), '', true);
   if (r.link_emit >= 0) spawns += row('… when', 'When it spawns it: once as it launches, a number of times while it flies, or once when it ends.', edSel('spawnwhen', ED_SPAWN_WHEN, when, `data-spawnwhen="1"${ro}`));
@@ -488,8 +480,7 @@ function edProjWire(id, relink) {
   { const b = $('edProjCfx'), hh = S.hitById && S.hitById.get(r.atkp); if (b && hh && typeof cfxOpen === 'function') b.onclick = () => cfxOpen(b, hh, null, null); }
   const redo = () => { derive(); if (typeof DM !== 'undefined') DM.key = ''; renderTimeline(); renderInspector(); pose(); };   // (the timeline's projectile lanes)
   const copyOf = (j) => { const c = JSON.parse(JSON.stringify(edProj(id))); c.id = Math.max(...j.records.map((x) => x.id)) + 1; return c; };
-  // fn(x, j): change the projectile this event fires. With "This event" and a projectile fired or chained from other places
-  // too, it is first copied (a new id, the highest + 1) and this event (or the parent shot) pointed at the copy, in one undo step
+  // fn(x, j): change the projectile this event fires.
   const pedit = (fn) => {
     if (relink && dscopeShared('proj', edProjUsers(id).length)) {
       const j = edProjFile(), c = copyOf(j);
@@ -670,8 +661,8 @@ function edText() { const p = edTextPath(); if (!p || typeof OBJTEXT === 'undefi
 /* ====================================================== the rest of a hit's fields */
 /* the clash classes we know (FUN_08809F00, the 16 x 16 table at 0x089D4978); other values show as "Class N" */
 const ED_HIT_CLASS = { 0: 'Melee (a guard blocks it)', 2: 'Guard crush', 3: 'Guard crush (strong)', 4: 'Guard', 7: 'Projectile (a guard stops it)', 11: 'Never clashes' };
-/* the rest of a hit's fields, as subgroups of the Hit section (2026-11-01: no "More hit settings" fold): Impact,
-   Clashes, Extras. The knock-back bone / launch speed sits under Knock-back (app.js hitHTML calls edHit2CRow). */
+/* the rest of a hit's fields, as subgroups of the Hit section: Impact, Clashes, Extras. The knock-back bone / launch
+   speed sits under Knock-back (app.js hitHTML calls edHit2CRow). */
 function edHitExtraHTML(h) {
   if (!h || h.raw) return '';
   const can = edCan(), ro = can ? '' : ' disabled', sh = h.shake || '00000000', sb = (k) => parseInt(sh.slice(2 * k, 2 * k + 2), 16);
@@ -737,8 +728,7 @@ function edHookSet(kind, token, match) {      // replace the tokens `match` sele
   });
   if (typeof DM !== 'undefined') DM.key = '';
 }
-/* one sub-section per hook, each with a switch (2026-10-31: "This should have a main header", "Each hook should
-   have a subsection here"); a hook's values only show while it is on */
+/* one sub-section per hook, each with a switch; a hook's values only show while it is on */
 function edHooksHTML(mi) {
   if (!S.modPath || !S.mod || (S.rig && S.rig.retail) || S.mod.kind === 'retail') return '';
   const H = dmHooks(), can = edCan(), ro = can ? '' : ' disabled';
@@ -811,9 +801,9 @@ function motionTravel(mi) {                  // the animation's root travel (tra
 const edSndPath = () => Object.keys(S.files).find((p) => S.files[p].snd) || '';
 let edAudio = null;
 function edBank() { const p = edSndPath(); if (!p) return null; const f = S.files[p]; if (f.bankOf !== f.bin) { f.bank = SndBank.parseBank(f.bin); f.bankOf = f.bin; } return f.bank; }
-/* the assist rig: the game adds +50000 to its sound and voice ids (FUN_08842828, chardata+8 bit 8; docs/archive/event-ops/E.md),
-   so its timelines name its bank (18500, voices 18600) with the main bank's numbers (18000xx, 18100xx). Bank ids: a fighter's at
-   10000 + 1000k, its assist's +500, their voices +100. A timeline cue is "game cue - edCueShift". */
+/* the assist rig: the game adds +50000 to its sound and voice ids (FUN_08842828, chardata+8 bit 8;
+   docs/archive/event-ops/E.md), so its timelines name its bank (18500, voices 18600) with the main bank's numbers
+   (18000xx, 18100xx). */
 const edCueShift = (b) => { const id = b ? Math.floor(SndBank.cueBase(b) / 100) : 0; return id >= 10000 && id % 1000 >= 500 ? 50000 : 0; };
 const edTlBase = (b) => SndBank.cueBase(b) - edCueShift(b);       // the timeline cue of slot 0
 function edGameCue(cue) {                          // a timeline cue -> the cue the game plays for this rig (character and voice banks only)

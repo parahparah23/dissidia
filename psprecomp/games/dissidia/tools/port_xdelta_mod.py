@@ -48,9 +48,8 @@ import vcdiff  # noqa: E402
 DEFAULT_SHIFT = 0x16C80000          # ISO offset of PACKAGE.BIN in the USA disc (measured, see above)
 MAIN_CRC = 0x93307C1C               # general_archive/main/main.bin
 
-# code -> character. Certain: the ones named in the project notes (fiv100, sev100, ten110, gst130) and the
-# 012 Rebalance changelog (one100 WoL, sev110 Tifa, nin200 Kuja, for200 Golbez). The rest follow the
-# FF-number convention and are marked '?' where the variant is a guess.
+# code -> character. Certain: the ones named in the project notes (fiv100, sev100, ten110, gst130) and the 012 Rebalance
+# changelog (one100 WoL, sev110 Tifa, nin200 Kuja, for200 Golbez).
 CHARS = {
     'one100': 'Warrior of Light', 'one200': 'Garland', 'two100': 'Firion', 'two200': 'Emperor',
     'thr100': 'Onion Knight', 'thr200': 'Cloud of Darkness', 'for100': 'Cecil (Dark Knight)',

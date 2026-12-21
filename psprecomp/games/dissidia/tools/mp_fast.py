@@ -46,7 +46,7 @@ def fast_env(side, mode, fill=False):
     lb = LOBBY.get(mode or 'plain')
     if lb:
         env['PSPRECOMP_TEST_FAST_COMM_TAG'] = '1'
-        if lb[0] == 3 and not os.environ.get('MP_FFA_MENU'):   # 6 Dec: the free-for-all has its own players screen online (tools/mp_menus.py walks it); the fast start's Party Select presses use the old sides flow
+        if lb[0] == 3 and not os.environ.get('MP_FFA_MENU'):   # the free-for-all has its own players screen online (tools/mp_menus.py walks it); the fast start's Party Select presses use the old sides flow
             env['PSPRECOMP_TAGTEAM_FFAMENU_OLD'] = '1'
         ini.append('tagteam_lobby=%d,%d,%d,%s,%s,%s,0,0,0,1' % (lb[0], lb[1], 1 if fill else 0, os.environ.get('MP_LOBBY_STRENGTH', '5'), os.environ.get('MP_LOBBY_STAGE', '0'), os.environ.get('MP_LOBBY_RULES', '0')))   # (MP_LOBBY_STAGE / MP_LOBBY_RULES: debug, the host's stage / rules)
     return env, ini
@@ -220,12 +220,12 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
         time.sleep(4.0 * m.SCALE)
     log('setup screen')
     S.shot('setup')
-    try:   # 7 Dec: the online 2v2 / 3v3 battle lobby opens by itself on the host (inline step): the walk closes it like the host would (Circle) before it goes on
-        if no_inline_lobby('plain' if not tag else (menu_mode or 'team2')):   # 9 Dec: plain / free-for-all have no inline lobby: no 25 s wait for it
+    try:   # the online 2v2 / 3v3 battle lobby opens by itself on the host (inline step): the walk closes it like the host would (Circle) before it goes on
+        if no_inline_lobby('plain' if not tag else (menu_mode or 'team2')):   # plain / free-for-all have no inline lobby: no 25 s wait for it
             raise RuntimeError('no inline lobby in this mode (MP_INLINE_WAIT_OLD=1 waits)')
         S.wait(lambda: has(a, r'team lobby: the host.s Battle Lobby opens by itself'), 25, 'the inline lobby (A)')
         time.sleep(1.0)
-        for pr in filter(None, os.environ.get('MP_LOBBY_EDIT', '').split(',')): S.press(a, pr, gap=0.5)   # 7 Dec: the host edits the lobby live (e.g. 'down,right,right,right' = the STAGE row, 3 stages on) before closing it
+        for pr in filter(None, os.environ.get('MP_LOBBY_EDIT', '').split(',')): S.press(a, pr, gap=0.5)   # the host edits the lobby live (e.g. 'down,right,right,right' = the STAGE row, 3 stages on) before closing it
         time.sleep(1.5)
         n0 = count(a, r'setup screen dialog closed'); (a.cmd('B %X %s' % (m.BTN['circle'], os.environ['MP_LOBBY_CLOSE_MS'])) if os.environ.get('MP_LOBBY_CLOSE_MS') else S.press(a, 'circle'))   # (MP_LOBBY_CLOSE_MS: a long Circle, as a thumb holds it; regression mp_team_lobby)
         S.wait(lambda: count(a, r'setup screen dialog closed') > n0, 8, 'the inline lobby closed (A)')
@@ -237,7 +237,7 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
 
     def own(c):
         return count(c, r"is this player's own") > nrow[c.side]
-    if tag and not pick_old():   # 9 Dec: both copies at once, each press timed by the copy's setup screen state (pick_fighters)
+    if tag and not pick_old():   # both copies at once, each press timed by the copy's setup screen state (pick_fighters)
         pick_fighters(S, both, timeout=40)
     else:
         for c in both:   # the old walk's three Crosses with their gaps (a repeated Cross would reopen Player Select and pick a second fighter); a lost one repeats after 8 s
@@ -289,7 +289,7 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
             c.cmd('FF 120000 %d' % ff)
     time.sleep(0.8)
     S.wait(lambda: has(a, r'matching \d+ started'), 20, 'room creation (A)', lambda: S.press(a, 'cross'), 2.5)
-    if mode == 'ffa' and os.environ.get('MP_FFA_MENU'):   # 11 Dec: the free-for-all's own online players screen (what a player sees; fast_env left FFAMENU_OLD off): mp_menus walks it
+    if mode == 'ffa' and os.environ.get('MP_FFA_MENU'):   # the free-for-all's own online players screen: mp_menus walks it
         import mp_menus, argparse   # (joins, battle group, players screen, picks, one CPU team, DONE / READY, the Battle Lobby, until every copy is in the battle)
         fa = argparse.Namespace(main_rights='', same_main=False, tag_rights='', same_tag=False, tag=False, concurrent=False, job=False,
                                 cpus=int(os.environ.get('MP_FFA_CPUS', '1')), result=False, ff=0, post_cross=0, secs=0)
@@ -333,12 +333,12 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
     else:
         S.wait(lambda: has(a, r'\[LOBBY\] host: mode'), 40, 'the setup screen (A)')
     log('setup screen')
-    try:   # 7 Dec: the online 2v2 / 3v3 battle lobby opens by itself on the host (inline step): the walk closes it like the host would (Circle) before it goes on
-        if no_inline_lobby(mode):   # 9 Dec: plain / free-for-all have no inline lobby: no 25 s wait for it
+    try:   # the online 2v2 / 3v3 battle lobby opens by itself on the host (inline step): the walk closes it like the host would (Circle) before it goes on
+        if no_inline_lobby(mode):   # plain / free-for-all have no inline lobby: no 25 s wait for it
             raise RuntimeError('no inline lobby in this mode (MP_INLINE_WAIT_OLD=1 waits)')
         S.wait(lambda: has(a, r'team lobby: the host.s Battle Lobby opens by itself'), 25, 'the inline lobby (A)')
         time.sleep(1.0)
-        for pr in filter(None, os.environ.get('MP_LOBBY_EDIT', '').split(',')): S.press(a, pr, gap=0.5)   # 7 Dec: the host edits the lobby live (e.g. 'down,right,right,right' = the STAGE row, 3 stages on) before closing it
+        for pr in filter(None, os.environ.get('MP_LOBBY_EDIT', '').split(',')): S.press(a, pr, gap=0.5)   # the host edits the lobby live (e.g. 'down,right,right,right' = the STAGE row, 3 stages on) before closing it
         time.sleep(1.5)
         n0 = count(a, r'setup screen dialog closed'); (a.cmd('B %X %s' % (m.BTN['circle'], os.environ['MP_LOBBY_CLOSE_MS'])) if os.environ.get('MP_LOBBY_CLOSE_MS') else S.press(a, 'circle'))   # (MP_LOBBY_CLOSE_MS: a long Circle, as a thumb holds it; regression mp_team_lobby)
         S.wait(lambda: count(a, r'setup screen dialog closed') > n0, 8, 'the inline lobby closed (A)')
@@ -346,9 +346,9 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
     except Exception as e:
         log('inline lobby step: %s' % e)
     own = lambda c: count(c, "is this player's own")
-    if not plain and not pick_old():   # 9 Dec: every copy at once, each press timed by its setup screen state (pick_fighters); copy i moves i places right in Player Select as before
+    if not plain and not pick_old():   # every copy at once, each press timed by its setup screen state (pick_fighters); copy i moves i places right in Player Select as before
         pick_fighters(S, cs, rights={c.side: i for i, c in enumerate(cs)}, timeout=90)
-    for i, c in enumerate(cs if not plain and pick_old() else []):   # (MP_PICK_OLD=1) one copy at a time, each step confirmed by the log (a slow copy loses presses made while its picker loads)
+    for i, c in enumerate(cs if not plain and pick_old() else []):   # one copy at a time, each step confirmed by the log (a slow copy loses presses made while its picker loads)
         n0 = own(c)
         for attempt in range(5):
             S.press(c, 'cross', gap=0.5)
@@ -377,7 +377,7 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
             S.press(c, 'cross', gap=0.5)
             time.sleep(2.0 * m.SCALE)
     log('fighters picked')
-    if os.environ.get('MP_LOBBY_TEAMS_UI'):   # the host sets the team layout through the Battle Lobby's TEAMS row (3 Dec, lobby-rework): MP_LOBBY_TEAMS_UI = the presses made while editing the seats,
+    if os.environ.get('MP_LOBBY_TEAMS_UI'):   # the host sets the team layout through the Battle Lobby's TEAMS row: MP_LOBBY_TEAMS_UI = the presses made while editing the seats,
         # e.g. "down,left,down,left,left" (Select opens the lobby, Up = the TEAMS row (last), Cross edits, Select twice closes); screenshots 'lobby', 'lobby_edit' and 'lobby_teams' on the host
         time.sleep(1.0)
         S.press(a, 'select'); time.sleep(1.5 * m.SCALE); m.shot(a, shots, 'lobby')

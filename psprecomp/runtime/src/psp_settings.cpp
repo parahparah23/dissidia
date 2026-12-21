@@ -270,7 +270,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MEN
            ROW_TEXPACK_DEL,                                         // Graphics page: delete an installed texture pack (pick, then confirm twice)
            ROW_TEXPACK_INSTALL, ROW_TEXPACK_INSTALL_STATUS,         // Graphics page: install a pack archive with the file picker, and how it went
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
-           ROW_ASTC_GPU,                                            // Graphics > Advanced: ASTC pack files as GPU blocks (issue #145)
+           ROW_ASTC_GPU,                                            // Graphics > Advanced: ASTC pack files as GPU blocks
            ROW_CLOUD_CONFLICTS,                 // Cloud page: saves waiting for a choice (opens Saves)
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
            ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
@@ -340,8 +340,8 @@ int g_ui_interval = 15;                // ms between redraws: a slow CPU gets a 
 int g_ui_calm = 0, g_ui_up = 0;
 int64_t g_ui_active_at = 0;            // last time the player or an animation needed the full redraw rate
 std::atomic<float> g_pending_rs{0};      // render scale waiting for the game to park
-// 9 Dec: two render scales. "render_scale" (in game: while a battle runs) and "menu_render_scale" (everything else), both default 2x.
-// The game module says which one is live (psp_settings_set_in_game); the switch happens while the game thread is parked at the vblank wait.
+// two render scales. "render_scale" (in game: while a battle runs) and "menu_render_scale" (everything else), both
+// default 2x.
 float g_rs_game = 2, g_rs_menu = 2;       // the chosen values
 std::atomic<bool> g_in_game{false};
 bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto (one engine-chosen scale)
@@ -457,8 +457,7 @@ int fps_index() {
     return 0;
 }
 constexpr int k_max_rs = 16;
-// Render scale steps (10 Dec: fractional 1.5 so phones can trade sharpness for frame time; 1.25 / 1.75 are too close to
-// their neighbours to be worth a step).
+// Render scale steps.
 constexpr float k_rs_steps[] = {1, 1.5f, 2, 2.5f, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
 constexpr int k_rs_nsteps = int(sizeof k_rs_steps / sizeof k_rs_steps[0]);
 static int rs_step_of(float v) { int b = 0; for (int i = 0; i < k_rs_nsteps; i++) if (std::fabs(k_rs_steps[i] - v) < std::fabs(k_rs_steps[b] - v)) b = i; return b; }
@@ -486,7 +485,7 @@ const int k_pro_channels[4] = {0, 1, 6, 11};
 // the settings view) is driven by pad, mouse or touch.
 struct Edit {
     bool active = false;
-    int field = 0;          // 0 server, 1 room, 2 peers, 3 sync folder, 4 WebDAV address, 5 WebDAV user, 6 WebDAV password, 7 a Saves page question, 8 report title, 9 report description
+    int field = 0;
     std::string buf;
     int row = 1, col = 0;   // the focused key of the on-screen keyboard
     bool shift = false, symbols = false;
@@ -700,9 +699,7 @@ void edit_move(int dr, int dc, const psp_sddialog::SetGeom* geom) {
 }
 
 // ---- Mods: one toggle per mod folder -----------------------------------------------------------------------------------
-// A mod folder has a mod.json; "enabled": false in it keeps the mod out of the game. Folders are looked for in the mods source
-// (PSPRECOMP_MODS_SRC, set by run.sh: mods/ in the repository) and in the game's mods directory (PSPRECOMP_MODS, else <work>/mods).
-// The mods are built into the game when it starts, so a change applies at the next start.
+// A mod folder has a mod.json; "enabled": false in it keeps the mod out of the game.
 struct ModEntry { std::string dir, name, where, status, key, desc; bool on = true, conflict = false; int roster_line = -1; };   // key: folder (rows of <mods>/.conflicts.txt)   // roster_line >= 0: a line of <mods>/roster.txt or retail_moves.txt (dir = that file)
 std::vector<ModEntry> g_mods;
 std::vector<size_t> uninstallable();   // below: the mod folders the Uninstall row offers
@@ -789,8 +786,7 @@ void mods_scan_roster(const std::string& root) {
         g_mods.push_back(std::move(m));
     }
 }
-// New moves for retail characters (e.g. Bartz's Dissidia (2008) moves) are lines of retail_moves.txt
-// ("[#off# ]<folder> <charId> <ids> nm=<label>", written by the game module's mod build); "#off# " hides them at the next start.
+// New moves for retail characters (e.g.
 std::vector<std::string> g_moves_folders;    // folders with such a line: their own mod.json row would be a second switch
 void mods_scan_moves(const std::string& root) {
     g_moves_folders.clear();
@@ -1057,7 +1053,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             out.push_back(std::move(m));
             continue;
         }
-        if (r == ROW_VIB_PAGE || r == ROW_VIB_RESET || (r >= ROW_VIBEV0 && r <= ROW_VIBEV_END)) {   // Vibration Strength (14 Dec)
+        if (r == ROW_VIB_PAGE || r == ROW_VIB_RESET || (r >= ROW_VIBEV0 && r <= ROW_VIBEV_END)) {   // Vibration Strength
             if (r == ROW_VIB_PAGE) {
                 m.label = "Vibration Strength";
                 const int n = psp_rumble_event_count();
@@ -1076,7 +1072,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             out.push_back(std::move(m));
             continue;
         }
-        if (r == ROW_CREDITS_PAGE || (r >= ROW_CREDIT0 && r <= ROW_CREDIT_END)) {   // System > Credits (15 Dec)
+        if (r == ROW_CREDITS_PAGE || (r >= ROW_CREDIT0 && r <= ROW_CREDIT_END)) {   // System > Credits
             if (r == ROW_CREDITS_PAGE) {
                 m.label = "Credits";
                 m.help = "Credits\nThe projects and people this game builds on, what it uses from each and under which licence. Press Cross to open.";
@@ -2401,10 +2397,8 @@ void polish_help(std::string& help, std::string& badge) {
     for (char ch : body) if (!(ch == ' ' && !o.empty() && o.back() == ' ')) o += ch;
     help = nl == std::string::npos ? o : title + "\n" + o;
 }
-// Cost of a setting at its current value, shown as a badge on the description: "None", "Low", "Medium", "High" or "Very high".
-// Measured 2 Dec 2026 in a real fight (fight HUD up, a still fighter: Squall vs a dummy Lightning, 1080p, render scale 2, VSync off),
-// as extra GPU ms per frame over the setting off or at its lowest: desktop RX 7900 GRE (Vulkan, GPU timestamps; default = 0.665 ms)
-// and Retroid Pocket 6 (Vulkan, default = 6.35 ms). The badge uses the larger of the two, so a weak GPU is not told "Low".
+// Cost of a setting at its current value, shown as a badge on the description: "None", "Low", "Medium", "High" or "Very
+// high". The badge uses the larger of the two, so a weak GPU is not told "Low".
 //   ms:   < 0.03 None | < 0.15 Low | < 0.4 Medium | < 0.8 High | more Very high      (run-to-run spread <= 0.03 ms desktop, 0.3 RP6)
 //                                   desktop  RP6
 //   render scale (vs 1x)  2x         +0.12   +0.22      3x +0.17 / +0.82      4x +0.25 / +1.74      6x +0.50 / -      8x +0.89 / -
@@ -2777,9 +2771,8 @@ bool updates_choice() {
     return !(e && e[0] == '0');
 }
 void apply_updates(bool on) { save("check_updates", on ? "1" : "0"); }
-// Discord Rich Presence: applies at once (psp_discord), saved as discord=0|1 (exported as PSPRECOMP_DISCORD at the next start).
-// Controls > Player 1 Controller: "any", each connected controller (by GUID), "keyboard"; a saved controller that is not connected
-// stays a choice ("(not connected)") until another is picked.
+// Discord Rich Presence: applies at once (psp_discord), saved as discord=0|1 (exported as PSPRECOMP_DISCORD at the next
+// start).
 std::vector<std::pair<std::string, std::string>> p1_choices() {
     std::vector<std::pair<std::string, std::string>> v{{"any", "Any Controller"}};
     for (auto& pd : psp_input_pads()) v.push_back(pd);
@@ -2806,9 +2799,8 @@ void apply_upnp(bool on) {
     save("net_upnp", on ? "1" : "0");
     g_upnp_status = psp_upnp_status();
 }
-// 13 Dec (user, v0.1.37): rollback by default in 1-on-1 and Group Battle (the comm battle link, PSPRECOMP_ROLLBACK); Tag Team and Free-for-all (PSPRECOMP_TTROLLBACK,
-// PSPRECOMP_TAGTEAM_FFA_ROLLBACK) only with "All modes" while their rollback QA is open. Saved net_rollback: "off" Off, "all" All modes, anything else 1-on-1: none,
-// "1v1", and the older builds' "0" / "1" (user: a player who had it off in v0.1.36, the default there, gets it on too). (12 Dec: opt-in everywhere; 11 Dec only: on everywhere.)
+// rollback by default in 1-on-1 and Group Battle (the comm battle link, PSPRECOMP_ROLLBACK); Tag Team and Free-for-all
+// (PSPRECOMP_TTROLLBACK, PSPRECOMP_TAGTEAM_FFA_ROLLBACK) only with "All modes" while their rollback QA is open.
 int rollback_setting() { auto it = g_saved.find("net_rollback"); if (it == g_saved.end()) return 1; return it->second == "off" ? 0 : it->second == "all" ? 2 : 1; }
 void apply_rollback(int mode) {
     mode = std::clamp(mode, 0, 2);
@@ -3749,7 +3741,7 @@ bool conflict_prepare() {   // the first conflict not asked yet: its comparison 
     return true;
 }
 std::vector<std::string> cloud_prompt_buttons() {
-    // (13 Dec, user: five buttons ran off the screen) Google Drive only; WebDAV and a synced folder are set up in Settings > Cloud
+    // Google Drive only; WebDAV and a synced folder are set up in Settings > Cloud
     if (g_dlg_kind == 5) return {"Google Drive", "Not now", "Never"};
     std::vector<std::string> b = {"Keep this device", "Use the cloud"};
     if (g_conflict_more > 0) b.push_back("Keep newer of each");
@@ -4739,7 +4731,7 @@ void psp_settings_load_early() {
     { auto co = g_saved.find("cloud_offer"); g_cloud_offer_on = co == g_saved.end() || co->second != "0"; }
     { auto ca = g_saved.find("crash_report_ask"); g_crash_ask = ca == g_saved.end() || ca->second != "0"; }
     if (!std::getenv("PSPRECOMP_VSYNC")) psp_plat::setenv_("PSPRECOMP_VSYNC", "1");   // default: VSync on (a saved vsync value below wins)
-    {   // Rollback netcode (13 Dec): 1-on-1 by default (PSPRECOMP_ROLLBACK=1; the tag / FFA switches 0), All modes = all three 1, Off = all three 0; the environment wins
+    {   // Rollback netcode: 1-on-1 by default (PSPRECOMP_ROLLBACK=1; the tag / FFA switches 0), All modes = all three 1, Off = all three 0; the environment wins
         const char* env_rb = std::getenv("PSPRECOMP_ROLLBACK");   // (PSPRECOMP_ROLLBACK=0 in the environment = off everywhere: the tag / FFA switches follow it)
         const int mode = (env_rb && env_rb[0] == '0') ? 0 : rollback_setting();
         if (!std::getenv("PSPRECOMP_ROLLBACK")) psp_plat::setenv_("PSPRECOMP_ROLLBACK", mode >= 1 ? "1" : "0");
@@ -5061,8 +5053,8 @@ bool psp_settings_handle_event(const SDL_Event& ev) {
     }
 }
 
-// First run (no saved or PSPRECOMP_FPS value): the frame rate starts Unlocked (the last entry of the game's rate list; VSync is on by
-// default, see psp_settings_load_early). Runs once, as soon as the window and the game's frame-rate hook exist.
+// First run (no saved or PSPRECOMP_FPS value): the frame rate starts Unlocked (the last entry of the game's rate list;
+// VSync is on by default, see psp_settings_load_early).
 static void apply_default_frame_rate() {
     static bool done = false;
     if (done || !g_fps.set || g_fps.count < 1) return;
@@ -5149,7 +5141,7 @@ void psp_settings_tick() {
                 if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
                 else if (!g_closing) {
                     static const struct { const char* name; int cat, sub; } k_pages[] = {{"modsinst", PAGE_MODS, PAGE_MODINST}, {"mods", PAGE_MODS, -1}, {"netadv", PAGE_NETWORK, PAGE_ADV_NET},
-                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfx", PAGE_GRAPHICS, -1}, {"vib", PAGE_CONTROLS, PAGE_VIB}, {"credits", PAGE_SYSTEM, PAGE_CREDITS}};   // (9 Dec: the Mods / Advanced sub-menus)
+                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfx", PAGE_GRAPHICS, -1}, {"vib", PAGE_CONTROLS, PAGE_VIB}, {"credits", PAGE_SYSTEM, PAGE_CREDITS}};
                     int pick = -1;
                     for (int k = 0; k < int(sizeof k_pages / sizeof k_pages[0]) && pick < 0; k++) { const size_t n = std::strlen(k_pages[k].name); if (!std::strncmp(spec, k_pages[k].name, n) && (!spec[n] || spec[n] == ':')) pick = k; }
                     if (pick >= 0) {

@@ -109,7 +109,7 @@ def run(a):
     env.pop('PSPRECOMP_PRO_EXT', None)
     env.update({'PSPRECOMP_PRO_EXT': '0'})
     if not a.link_default:
-        env['PSPRECOMP_NET_LINK'] = '0'   # (retail mode switches the pad link off by itself since 4 Dec; --link-default leaves the variable unset to test exactly that)
+        env['PSPRECOMP_NET_LINK'] = '0'
     else:
         env.pop('PSPRECOMP_NET_LINK', None)
     if a.trace:

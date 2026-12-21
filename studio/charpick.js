@@ -1,6 +1,5 @@
 /* Move Studio: the character picker as a searchable list (+ New character… at the top, then mod characters, then the
-   ISO's). The native <select id="charPick"> stays underneath as the source of truth: app.js fills it and sets its
-   value, and picking here sets it and fires its change. Loaded after newchar.js. */
+   ISO's). */
 (function charPicker() {
   const sel = $('charPick'); if (!sel) return;
   const btn = document.createElement('button');
@@ -72,10 +71,8 @@
   sync();
 })();
 
-/* the same list as a drop-in for any <select>: fancySelect(sel) puts a button in front of it (the select stays the source
-   of truth, hidden) and opens a popup list; an option's data-note shows under its text. Search when there are many.
-   A <select multiple> gets ticks: a pick toggles its option and the list stays open; an option with data-all clears
-   the others (it is ticked while none is) and the button then reads it; else the one picked, or "first +N". */
+/* the same list as a drop-in for any <select>: fancySelect(sel) puts a button in front of it (the select stays the
+   source of truth, hidden) and opens a popup list; an option's data-note shows under its text. */
 function fancySelect(sel, o = {}) {
   if (!sel || sel._fancy) return sel && sel._fancy;
   const btn = document.createElement('button');

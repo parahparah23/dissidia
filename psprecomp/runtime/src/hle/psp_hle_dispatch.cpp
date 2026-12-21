@@ -48,10 +48,10 @@ static HleTraceSlot g_trace_slots[HLE_TRACE_MAX_SLOTS];
 static int g_trace_slot_count = 0;
 
 // ---- game-thread HLE call log + pre-call hook (rollback netcode) ----
-// PSPRECOMP_HLE_GAMELOG=1: every HLE call made by the game thread (psp_spike::tl_game) is counted per function; psp_hle_gamelog_take() hands the counts since the last take to the caller
-// (rollback.cpp logs them per frame, so the kernel / IO state a simulated frame touches outside the snapshot is visible). The counters are only touched by the game thread.
-// psp_hle_set_call_hook(): a game module may be called, on the game thread, before an HLE call that mutates host-side state (file IO, kernel objects, memory partitions): a rollback engine
-// uses it to wait for the confirmed pads before a loading step inside a predicted frame. Only those "hard" functions are wrapped for it (a name check at bind time).
+// PSPRECOMP_HLE_GAMELOG=1: every HLE call made by the game thread (psp_spike::tl_game) is counted per function;
+// psp_hle_gamelog_take() hands the counts since the last take to the caller (rollback.cpp logs them per frame, so the
+// kernel / IO state a simulated frame touches outside the snapshot is visible). Only those "hard" functions are wrapped
+// for it (a name check at bind time).
 bool g_hle_gamelog = false;
 static uint32_t g_gl_counts[HLE_TRACE_MAX_SLOTS];
 static bool g_slot_hard[HLE_TRACE_MAX_SLOTS];
@@ -390,10 +390,8 @@ static HleFunc alloc_trace_wrapper(HleFunc original,
 }
 
 // ---- Unimplemented import stubs (issue #40) ----
-// Every generated-table stub whose name has no registered HLE handler is
-// bound to a loud one-shot logger instead of being left as the emitted
-// silent no-op. Identity comes from a compile-time slot (same trick as the
-// trace wrappers above, via template instantiation instead of macros).
+// Every generated-table stub whose name has no registered HLE handler is bound to a loud one-shot logger instead of
+// being left as the emitted silent no-op.
 static constexpr int HLE_UNIMPL_MAX_SLOTS = 512;
 
 struct HleUnimplSlot {
@@ -415,11 +413,7 @@ static void hle_unimpl_call(int slot, uint8_t* rdram, recomp_context* ctx) {
             s.stub->func_name, s.stub->nid, s.stub->module_name,
             s.stub->stub_addr);
     }
-    // Deterministic return: v0 = 0 (SCE_OK). The raw stub body
-    // ("jr $ra; nop") leaves whatever was in r2 — every caller that
-    // consumes the result then branches on garbage (e.g. .hack//Link's
-    // main wait loop branching on sceKernelGetThreadCurrentPriority,
-    // L5 investigation). 0 is the least-surprise PSP success value.
+    // Deterministic return: v0 = 0 (SCE_OK).
     ctx->r[2] = SCE_OK;
 }
 
@@ -501,13 +495,10 @@ void psp_hle_init() {
             "[HLE] Trace mode ENABLED (PSPRECOMP_HLE_TRACE=1)\n");
     }
 
-    // 2. Wire the generated import-stub table (issue #40: recomp_nid_stubs
-    //    comes from <output>/syscall_table.cpp, emitted per-game from
-    //    analysis.json imports[]) into the dispatch table. For each stub
-    //    address, if an HLE function was registered by name, override the
-    //    dispatch entry; otherwise bind a LOUD per-stub unimplemented
-    //    handler that logs its NID name on first call (never silent).
-    //    When tracing is enabled, wrap each implementation in a decorator.
+    // 2. Wire the generated import-stub table (issue #40: recomp_nid_stubs comes from <output>/syscall_table.cpp,
+    //   emitted per-game from analysis.json imports[]) into the dispatch table. For each stub address, if an HLE
+    //   function was registered by name, override the dispatch entry; otherwise bind a LOUD per-stub unimplemented
+    //   handler that logs its NID name on first call (never silent).
     psp_hle_bind_stub_table(recomp_nid_stubs, recomp_nid_stub_count);
 
     if (g_strict_mode_hle) {
@@ -621,7 +612,7 @@ void psp_hle_register_all_modules() {
     psp_hle_register_adhoc();  // overrides the no-op sceNet/sceWlan stubs above
     psp_hle_register_font();
 
-    // SAS voice state machine (issue #29)
+    // SAS voice state machine
     psp_hle_register_sas();
 
     // ATRAC3/ATRAC3+ decoding (sceAtrac3plus)

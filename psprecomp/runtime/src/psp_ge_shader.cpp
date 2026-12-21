@@ -10,10 +10,8 @@
 
 // ---- Shader source ----
 
-// The vertex stage is shared with the FX shader overrides (psp_fx_shader.cpp),
-// which compile the same body with PSP_FX defined to get extra outputs. The
-// #version line is passed as a separate source string so a #define can go
-// between it and the body.
+// The vertex stage is shared with the FX shader overrides (psp_fx_shader.cpp), which compile the same body with PSP_FX
+// defined to get extra outputs.
 static const char* const k_vertex_version = PSP_GLSL_VERSION;
 float g_psp_gles_point_size = 1.0f;   // see psp_gl.h (read on Android only)
 // k_vertex_shader_src / k_fragment_shader_src live in psp_ge_shader_src.h (shared with the Vulkan backend).

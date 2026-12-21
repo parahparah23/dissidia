@@ -92,10 +92,9 @@ constexpr int E_HELLO = 1, E_REQUEST = 2, E_LEAVE = 3, E_DENY = 4, E_CANCEL = 5,
 constexpr size_t MAX_MATCHING_PEERS = 256;
 constexpr int64_t PEER_GONE_US = 11000;
 constexpr int PDP_MTU = 65523;
-// Extensions between two copies of THIS game (NETSYNC checks, the pad link, mod packs: PSPRECOMP_PRO_EXT=1 / Settings "Extras"): their datagrams
-// (the DSAH path's reserved PDP ports 0xFFF0 aux, 0xFF00+chan side channels, 0xD1D1 side handler) ride on ONE extra UDP port, tagged with the
-// reserved port number in front. A PPSSPP peer never opens that port and drops them; the pad link replaces the game's own exchange and so
-// needs both players to be this game: that is why it is opt-in.
+// Extensions between two copies of THIS game (NETSYNC checks, the pad link, mod packs: PSPRECOMP_PRO_EXT=1 / Settings
+// "Extras"): their datagrams (the DSAH path's reserved PDP ports 0xFFF0 aux, 0xFF00+chan side channels, 0xD1D1 side
+// handler) ride on ONE extra UDP port, tagged with the reserved port number in front.
 constexpr int EXT_PORT = 0xFFF0;
 constexpr uint16_t TAG_AUX = 0xFFF0, TAG_SIDE0 = 0xFF00, TAG_HANDLER = 0xD1D1;
 // The game-data beacon (psp_adhoc_set_modinfo): a few bytes every 2 s to the group on the same extra port, ALSO in PPSSPP-compatible mode with
@@ -1201,8 +1200,8 @@ void h_GetEtherAddr(uint8_t* rdram, recomp_context* ctx) {   // sceWlanGetEtherA
 }
 
 
-// Retail mode (pro, Extras off: the other player may be PPSSPP): PPSSPP flushes denormal floats to zero (FTZ/DAZ), the recompiled game does not; the
-// calling guest thread runs with FTZ + DAZ from sceNetAdhocInit to sceNetAdhocTerm. PSPRECOMP_PRO_FTZ=0 / 1 overrides (default: on when Extras are off).
+// Retail mode (pro, Extras off: the other player may be PPSSPP): PPSSPP flushes denormal floats to zero (FTZ/DAZ), the
+// recompiled game does not; the calling guest thread runs with FTZ + DAZ from sceNetAdhocInit to sceNetAdhocTerm.
 #if defined(__SSE__) || defined(__x86_64__)
 #include <xmmintrin.h>
 #endif
@@ -1241,8 +1240,8 @@ void h_AdhocInit(uint8_t*, recomp_context* ctx) {
     {   // VFPU arithmetic of PPSSPP's x86 JIT (1.19.3) instead of the PSP-exact one. PSPRECOMP_PRO_VDOT: accurate | plain | pair | jit (default in retail mode)
         const char* d = std::getenv("PSPRECOMP_PRO_VDOT"); const std::string m = d && d[0] ? d : (g_cfg.ext ? "accurate" : "jit");
         if (m != "accurate") { g_dot_saved = psp_vfpu_set_accurate_dot(false); psp_vfpu_set_dot_pairwise(m == "pair" || m == "jit"); psp_vfpu_set_ppsspp_jit(m == "jit"); PLOG("retail mode: VFPU arithmetic '%s'", m.c_str()); }
-        // The recompiled code's inline VFPU ops (issue #159, level 2) are always PSP-exact: they ignore the switch above, so a session on PPSSPP's arithmetic
-        // runs without them (PSPRECOMP_PRO_NATIVE_OLD=1 keeps them: the v0.1.32-0.1.35 desync, tools/ppsspp_compat_test.py).
+        // The recompiled code's inline VFPU ops (issue #159, level 2) are always PSP-exact: they ignore the switch
+        // above, so a session on PPSSPP's arithmetic runs without them.
         const char* o = std::getenv("PSPRECOMP_PRO_NATIVE_OLD");
         if (m != "accurate" && g_vfpu_native > 1 && !(o && o[0] == '1')) { g_native_saved = g_vfpu_native; g_vfpu_native = 1; PLOG("retail mode: inline VFPU code off"); }
     }

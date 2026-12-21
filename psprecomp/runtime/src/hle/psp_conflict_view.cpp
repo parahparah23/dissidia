@@ -7,7 +7,7 @@ namespace psp_saves {
 
 namespace {
 std::string two(int v) { char b[8]; std::snprintf(b, sizeof b, "%02d", v); return b; }
-std::string when(time_t t) {   // "19 Nov 2026 21:04"
+std::string when(time_t t) {
     if (t <= 0) return "?";
     std::tm tmv{};
 #ifdef _WIN32

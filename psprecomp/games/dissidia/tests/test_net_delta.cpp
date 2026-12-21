@@ -1,6 +1,5 @@
-// Host test of the online-pack delta decoder (runtime/net_delta.h): deltas from tools/netpack.py decode to the
-// right bytes, and hostile input (truncated, corrupt, out-of-range copies, oversize) is refused without crashing.
-// Build: tests/run_net_delta_test.sh
+// Host test of the online-pack delta decoder (runtime/net_delta.h): deltas from tools/netpack.py decode to the right
+// bytes, and hostile input (truncated, corrupt, out-of-range copies, oversize) is refused without crashing.
 #include "../runtime/net_delta.h"
 
 #include <cstdio>

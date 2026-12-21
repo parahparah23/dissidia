@@ -1,14 +1,12 @@
 /* Move Studio: the character objx 'text' section (ARC tag 'text', type 1): the banner / caption names shown at the
-   top of the screen in battle. Plain browser JS, no dependencies: window.OBJTEXT, or require('./objtext.js') in node.
-   Format, glyph table and what selects a record: README.md next to this file.
-
+   top of the screen in battle.
+   
      parseText(u8)                -> {langs: [[{index, text, raw}...] per language], counts: [slots per language]}
      textToBytes(obj)             -> Uint8Array (byte identical to the input when nothing was changed)
      encodeGlyphs(str)            -> Uint8Array of glyph code bytes (no 1C 00 prefix, no terminator)
      decodeGlyphs(bytes)          -> string (stops at the 00 terminator)
      setRecord(obj, lang, index, str)   replace / add record `index` of language `lang` (str null = remove it)
-     unsupportedChars(str)        -> characters encodeGlyphs would refuse (for live validation in an input box)
-*/
+     unsupportedChars(str)        -> characters encodeGlyphs would refuse (for live validation in an input box) */
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;

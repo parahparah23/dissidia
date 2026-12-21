@@ -78,7 +78,6 @@ def find_rp6():
     """adb serial of the RP6 (mdns name adb-c2aba36c..., or 192.168.2.53 / .55 (since 10 Dec) :port, or $XDEV_RP6 = its address); NEVER the Shield (192.168.2.37)."""
     out = subprocess.run(['adb', 'devices'], capture_output=True, text=True, timeout=20).stdout
     ips = tuple(x + ':' for x in os.environ.get('XDEV_RP6', '192.168.2.53,192.168.2.55').split(','))
-    # (13 Dec: a second mdns entry 'adb-c2aba36c-Ntb0xC (2)._adb-tls-connect._tcp' has a space in its name: split on the tab, prefer the plain entry)
     found = [l.split('\t')[0] for l in out.splitlines() if ('c2aba36c' in l or l.startswith(ips)) and l.rstrip().endswith('device')]
     if found:
         return sorted(found, key=lambda x: (' ' in x, x))[0]
@@ -182,7 +181,7 @@ class XCopy(m.Copy):
     def start(self):
         ms0, ini = self.stage()
         self.env = {**self.env, 'PSPRECOMP_TAGTEAM_TEST_FILL_PLAYERS': '1'}   # (as mp_test.Copy: every copy, #218)
-        if m.FAST:   # 9 Dec: the same fast online start as the host copy (mp_test.Copy.start): the env + the lobby record lines in settings.ini
+        if m.FAST:   # the same fast online start as the host copy (mp_test.Copy.start): the env + the lobby record lines in settings.ini
             import mp_fast
             fe, fini = mp_fast.fast_env(self.side, m.FAST_MODE[0], bool(self.env.get('MP_FILL')))
             self.env = {**self.env, **fe}
@@ -252,8 +251,8 @@ class XCopy(m.Copy):
         if self.adb('pull', dev + '/env.txt', self.env_old).returncode != 0:
             open(self.env_old + '.none', 'w').close()
         else:
-            # A test env.txt left behind by an interrupted run is not the user's: saved as "original" it was put back after every later run (3 Dec: the RP6
-            # booted the test setup, fast boot / xdev ms0, for the user). Such a file (it points at our xdev/ directories) counts as no original.
+            # A test env.txt left behind by an interrupted run is not the user's: saved as "original" it was put back
+            # after every later run. Such a file (it points at our xdev/ directories) counts as no original.
             try: txt = open(self.env_old, errors='replace').read()
             except OSError: txt = ''
             if '/xdev/' in txt or 'PSPRECOMP_ADHOC_ROOM=rt' in txt:
@@ -272,8 +271,6 @@ class XCopy(m.Copy):
         self.adb('push', envf, dev + '/env.txt')
         self.adb('shell', 'chmod 666 ' + dev + '/env.txt')
         self.adb('forward', 'tcp:%d' % m.PORT[self.side], 'tcp:%d' % self.rport)
-        # (11 Dec: an asleep or locked phone started the app behind the keyguard: no surface, no game, `timeout: debug socket`. Wake it and dismiss a
-        # keyguard without a PIN first; a PIN lock still needs a person.)
         self.adb('shell', 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard')
         self.adb('shell', 'monkey -p %s -c android.intent.category.LAUNCHER 1' % ANDROID_PKG)
         self.procs.append(subprocess.Popen(['adb', '-s', self.serial, 'exec-out', 'tail -F -n +1 %s/last_run.log' % dev], stdout=open(self.log, 'ab'), stderr=subprocess.DEVNULL, start_new_session=True))
@@ -357,8 +354,8 @@ class XCopy(m.Copy):
         try:
             if self.t['os'] == 'android':
                 self.stop_android()
-            elif self.t['os'] == 'linux':   # the game was exec'd by the ssh session; its stderr goes to a file (10 Dec), so closing ssh does NOT end it: kill it by the run dir in
-                # its environment (cmdline is ./build/psprecomp_runtime, run from ~/dissidia/xdev/work: 'work/build' never matched, the broken pipe used to end it)
+            elif self.t['os'] == 'linux':   # the game was exec'd by the ssh session; its stderr goes to a file, so closing ssh does NOT end it: kill it by the run dir in
+                # its environment
                 sh(host, "for p in $(pgrep -u $USER -f 'build/psprecomp_runtime'); do tr '\\0' '\\n' < /proc/$p/environ 2>/dev/null | grep -q 'xdev/run_%s' && kill $p; done; true" % self.run_id, timeout=30)
             elif self.t['os'] == 'win':
                 sh(host, 'powershell -NoProfile -Command "Get-Process psprecomp_runtime -ErrorAction SilentlyContinue | Where-Object {$_.Path -like \'C:\\Users\\Schindler\\xdev\\*\'} | Stop-Process -Force"; schtasks /end /tn xdev_%s & schtasks /delete /tn xdev_%s /f' % (self.run_id, self.run_id), timeout=40)
@@ -410,8 +407,8 @@ def run_pair(a, name, out, work, slot, relay_port):
         hard = time.time() + a.secs * max(sc, 1.0) * 3
         last_frames, last_prog, last_chk = None, time.time(), time.time()
         if a.forfeit:
-            # (13 Dec F11: RP6 menu without text after the other player forfeited) as mp_diverge --forfeit / --menu-shot: after a short fight this copy forfeits
-            # from the pause menu; then each copy must be back at the menu, and both are screenshot there (the RP6 through adb screencap)
+            # as mp_diverge --forfeit / --menu-shot: after a short fight this copy forfeits from the pause menu; then
+            # each copy must be back at the menu, and both are screenshot there (the RP6 through adb screencap)
             m.BTN['start'] = 0x8
             m.exercise(A, B, a.forfeit_after)
             fc = {'A': A, 'B': B}[a.forfeit]
@@ -762,8 +759,8 @@ def exercise_all(cs, secs):
         time.sleep(0.7)
 
 
-# --mode plain (10 Dec): the plain Group Battle (the comm pad link, comm_battle.cpp): 2 humans fight, the others watch (role 1); Tournament format, so the
-# fighters rotate and a copy is a fighter in some fights and a watcher in others. Each fight ends by PSPRECOMP_NETLINK_TEST_KO=<frame> (--plain-ko) and a hit.
+# --mode plain: the plain Group Battle (the comm pad link, comm_battle.cpp): 2 humans fight, the others watch (role 1);
+# Tournament format, so the fighters rotate and a copy is a fighter in some fights and a watcher in others.
 PLAIN_BAD = ((r'\[NETLINK\] battle ends at frame \d+: [^\n]*', 'QUIT (a copy left the fight / the Group Battle early)'),
              (r'\[OVL\] resolve [^\n]*MISSING[^\n]*', 'OVL MISSING'), (r'\[LOOKUP_MISS\] addr=0x(?!DEADBEEF)[^\n]*', 'LOOKUP_MISS (0xDEADBEEF = the boot self-test, not counted)'),
              (r'[^\n]*the battles differ[^\n]*', 'DESYNC'), (r'Segmentation fault|SIGSEGV|abort\(\)|terminate called', 'CRASH'),
@@ -884,7 +881,7 @@ def run_all(a, names, out, work, slot, relay_port):
     room = 'xall%d_%d' % (slot, os.getpid())
     m.configure_fast(a.mode)
     plain = a.mode == 'plain'
-    if a.mode == 'ffa':   # 11 Dec: the online free-for-all's own players screen (the real flow), not the old sides flow (FFAMENU_OLD): that one stalled the host on
+    if a.mode == 'ffa':   # the online free-for-all's own players screen (the real flow), not the old sides flow: that one stalled the host on
         os.environ.setdefault('MP_FFA_MENU', '1')   # "Preparing for online battle..." (Party Select never came up). MP_FFA_MENU=  (empty) keeps the old presses.
     ffa_menu = a.mode == 'ffa' and bool(os.environ.get('MP_FFA_MENU'))   # (the host's Mode Select must open too: the fast start skips it unless TTMENUS_TEST, and the room then goes
     #                                                                          out with no game type, so the members never get the players screen; mp_menus.py runs the same way)
@@ -918,7 +915,7 @@ def run_all(a, names, out, work, slot, relay_port):
         for c in cs:
             c.start()
             time.sleep(2)
-        if m.FAST:   # 9 Dec: the fast online start on every copy, presses timed by each copy's log (MP_WALK=walk: walk_all, the old title walk)
+        if m.FAST:   # the fast online start on every copy, presses timed by each copy's log (MP_WALK=walk: walk_all, the old title walk)
             import mp_fast
             if os.environ.get('PSPRECOMP_XDEV_PARTY') != '0' and not plain:   # (the plain Group Battle has no CPU rows)
                 os.environ.setdefault('MP_FILL_PARTIES', '1')   # (the 5-row parties walk_all made)

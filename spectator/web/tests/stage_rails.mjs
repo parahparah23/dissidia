@@ -1,6 +1,7 @@
-// Grind rails in the Simple stage. Found three ways (docs/spectator.md "Floors, rails, walls"): by NAME (map meshes grind* on stages 4 and 7, handrail* on stage 6), by EVIDENCE (a mesh whose centre line has >= 12 grinding samples
-// of real replays within 0.5 m: stage 3 line*, 6, 8 polySurface1123, 16 polySurface7065-68, 17 Z_addline) and, where the map data does not explain the ride (stage 10), the observed grind paths.
-// Rails exist on stages 3, 4, 6, 7, 8, 10, 16, 17 only (a grind script 210 / 212 moving > 3 m/s never occurred on the other stages in 8 stored + 13 local replays).
+// Grind rails in the Simple stage. Found three ways (docs/spectator.md "Floors, rails, walls"): by NAME (map meshes
+// grind* on stages 4 and 7, handrail* on stage 6), by EVIDENCE (a mesh whose centre line has >= 12 grinding samples of
+// real replays within 0.5 m: stage 3 line*, 6, 8 polySurface1123, 16 polySurface7065-68, 17 Z_addline) and, where the
+// map data does not explain the ride (stage 10), the observed grind paths.
 //   node tests/stage_rails.mjs [replay.json ...]    (no ISO needed; default: tests/fixtures/rails_s*.json = windows of real replays around grinding on stages 3, 6, 7, 8, 10, 16)
 // Checks: the rails exist exactly for those stages (stage 7: the 11 grind* tubes), are ONE mesh (1 draw call), are no slab level (the camera collision ignores them);
 // and in the replays the grinding samples (script 210 = grind, 212 = grind turn / exit, moving > 3 m/s; feet on the line) lie within RIDE_TOL of a drawn rail.

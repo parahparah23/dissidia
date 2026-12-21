@@ -106,11 +106,10 @@ void write_marker() {
     std::rename(tmp.c_str(), kMarker);
 }
 
-// The crash file says where it happened (7 Dec: player reports with a SIGSEGV at 0x98 had only the signal and address): thread, foreground / background, faulting pc and the
-// call stack, each as <module>+0x<offset> (<symbol>+0x<offset>). Module names only, no paths (a path can hold the player's account name). The stripped Android game library keeps
-// its dynamic symbols, so most frames there have a name. PSPRECOMP_CRASHBT_OLD=1: old (signal and address only).
+// The crash file says where it happened: thread, foreground / background, faulting pc and the call stack, each as
+// <module>+0x<offset> (<symbol>+0x<offset>). Module names only, no paths (a path can hold the player's account name).
 bool g_bt = true;
-bool g_chain_guard = true;   // PSPRECOMP_CRASHCHAIN_OLD=1: old (a second install makes the handler call itself)
+bool g_chain_guard = true;
 std::atomic<bool> g_quitting{false};
 
 const char* base_name(const char* p) {
@@ -197,9 +196,8 @@ void crash_handler(int sig, siginfo_t* si, void* uc) {
         if (g_bt) put_where(fd, uc);
         close(fd);
     }
-    // The process must end here, whatever the platform does with a returning handler (Android's runtime / Berberis did not re-fault, the
-    // process lived on after the crash file was written). First let the previously installed handler (Android's debuggerd, libsigchain) see the
-    // signal so the system keeps its own tombstone; then default action, re-raise, and as the last resort _exit.
+    // The process must end here, whatever the platform does with a returning handler (Android's runtime / Berberis did
+    // not re-fault, the process lived on after the crash file was written).
     if (sig > 0 && sig < NSIG && g_have_old[sig]) {
         const struct sigaction& o = g_old[sig];
         if ((o.sa_flags & SA_SIGINFO) && o.sa_sigaction) o.sa_sigaction(sig, si, uc);
@@ -216,8 +214,8 @@ void install_crash_handler() {
     sa.sa_flags = SA_SIGINFO | SA_RESETHAND | SA_NODEFER | SA_ONSTACK;   // (bionic gives every thread a signal stack: a stack overflow is reported too)
     sigemptyset(&sa.sa_mask);
     for (int s : {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL}) {
-        // Android can start the game again in the same process (the app reopened before the old process ended): our handler is still installed then, and saving it as the
-        // "previous" one made it call itself over and over (7 Dec, RP6: 16 handler frames above the real fault). Keep the first saved one.
+        // Android can start the game again in the same process (the app reopened before the old process ended): our
+        // handler is still installed then, and saving it as the "previous" one made it call itself over and over.
         struct sigaction cur;
         if (g_chain_guard && sigaction(s, nullptr, &cur) == 0 && (cur.sa_flags & SA_SIGINFO) && cur.sa_sigaction == crash_handler) continue;
         g_have_old[s] = sigaction(s, &sa, &g_old[s]) == 0;

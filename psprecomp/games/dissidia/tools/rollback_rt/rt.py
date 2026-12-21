@@ -185,7 +185,7 @@ def main():
             for c in (A, B):
                 c.shot(out, 'stuck') if isinstance(c, x.XCopy) else m.shot(c, out, 'stuck')
     finally:
-        signal.signal(signal.SIGINT, signal.SIG_IGN)   # (a second Ctrl-C must not cut the cleanup short: an interrupted stop left the test env.txt on the RP6, 3 Dec)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         A.stop(); B.stop()
         if relay:
             try: os.killpg(relay.pid, signal.SIGTERM)

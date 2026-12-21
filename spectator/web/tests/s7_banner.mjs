@@ -15,7 +15,6 @@ try {
   await q.goto(env.url + '#/history'); await q.waitForSelector('#iso-banner:not([hidden])'); await q.waitForSelector('.hrow');
   const box = await q.$eval('#iso-banner', (e) => { const r = e.getBoundingClientRect(); return [r.height, e.scrollWidth <= e.clientWidth]; });
   ok(box[0] < 60, 'compact on phones (' + box[0] + ' px)'); await shot(q, 's7_banner_phone');
-  // (15 Dec: the banner matches the homepage's, without "Don't show again"; the choice an older version stored is still honoured)
   await q.evaluate(() => localStorage.setItem('dissidia-isobanner-never', '1'));
   await q.reload(); await q.waitForFunction(() => window.__spectator.isoState.restored);
   ok(await q.$eval('#iso-banner', (e) => e.hidden), "an older Don't show again (localStorage) is still honoured");

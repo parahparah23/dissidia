@@ -1,5 +1,5 @@
-// Separate objects a stage places at its INS_<name> dummy bones (Empyreal Paradox's crystals ...): their models are f_<stage>NNN.gmo inside map/maparc_<stage>_1.mpk.
-// The link INS name -> file lives in code / tables we have not decoded, so it is a small table checked by eye, stage by stage.
+// Separate objects a stage places at its INS_<name> dummy bones (Empyreal Paradox's crystals ...): their models are
+// f_<stage>NNN.gmo inside map/maparc_<stage>_1.mpk.
 import * as THREE from 'three';
 import { isoGet, isoHas } from './isofs.js';
 import { parseGMO, buildCharacter, poseBind } from './gmo.js';

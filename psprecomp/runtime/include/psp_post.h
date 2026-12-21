@@ -1,6 +1,6 @@
-// Present-time post-processing: FXAA anti-aliasing and contrast-adaptive sharpening, and the sharp upscale
-// filters, applied while the picture is drawn into the window (so the game's own glow / blur chain is untouched).
-// Render (GL) thread only. Settings: runtime/src/psp_settings.cpp rows Post AA, Sharpen, Upscale.
+// Present-time post-processing: FXAA anti-aliasing and contrast-adaptive sharpening, and the sharp upscale filters,
+// applied while the picture is drawn into the window (so the game's own glow / blur chain is untouched). Render (GL)
+// thread only.
 #pragma once
 #include "psp_gl.h"
 #include "psp_hdr.h"
@@ -61,5 +61,4 @@ bool psp_post_active();
 /// Draw `tex` (sw x sh texels, GL origin bottom-left) into the default framebuffer rectangle [x0,x1) x [y0,y1).
 /// `nearest` forces nearest sampling (integer scale); otherwise the upscale mode decides. Leaves GL state that the
 /// caller must treat as clobbered: call glc::invalidate() and ge_shader_note_external_program() afterwards.
-/// Returns false (nothing drawn) if the shader failed to build; the caller then falls back to the plain blit.
 bool psp_post_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, bool nearest);
