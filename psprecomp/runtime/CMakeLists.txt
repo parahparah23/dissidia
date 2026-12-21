@@ -4,7 +4,7 @@ project(psprecomp_runtime CXX C)
 # Online play is lock-step: every machine runs the same simulation and the state is compared bit for bit (NETSYNC). Clang for
 # ARM (Android, Apple silicon) fuses a * b + c into one FMA instruction by default (-ffp-contract=on), rounding once where an x86
 # build rounds twice, so an Android copy and a PC copy drifted apart in the last bits of the fighters' positions from frame 1
-# (RP6 log 22 Nov, rp6_2v2_1122_2255: fighter0.body.x 3FD890C6 here, 3FD8918D on the PC). No contraction anywhere: the generated
+# (it split ARM and x86 online battles). No contraction anywhere: the generated
 # code, the VFPU and the game's own C++ round every operation the same way on every platform.
 add_compile_options(-ffp-contract=off)
 
@@ -391,7 +391,7 @@ set_source_files_properties(src/psp_ge_draw.cpp PROPERTIES COMPILE_DEFINITIONS "
 # The commit the report button states (psp_report.cpp); "unknown" where there is no git (the setup app's on-device build of a source archive).
 # The build id is the last commit that changed code (docs / markdown-only commits do not change what the game does, so builds before and after
 # one still match online instead of warning "another player runs build ...").
-# (28 Nov) --no-merges: a merge commit and the branch commit it brings in hold the same code; without it the desktop (GIT_COMMIT written right after a
+# --no-merges: a merge commit and the branch commit it brings in hold the same code; without it the desktop (GIT_COMMIT written right after a
 # merge) and a build configured before the merge got different ids for identical code ("another player runs build ...").
 execute_process(COMMAND git log -1 --no-merges --format=%h --abbrev=12 -- .. ":(top,exclude,glob)**/*.md" ":(top,exclude,glob)**/docs/**" WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
                 OUTPUT_VARIABLE PSP_GIT_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE PSP_GIT_COMMIT_RC)
@@ -417,7 +417,7 @@ if(PSP_GIT_HEAD_FILE)
     get_filename_component(PSP_GIT_HEAD_FILE "${PSP_GIT_HEAD_FILE}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PSP_GIT_HEAD_FILE}")
 endif()
-# (5 Dec) On a branch HEAD only says "ref: refs/heads/<branch>" and does not change when the branch gets new commits: a build dir configured once
+# On a branch HEAD only says "ref: refs/heads/<branch>" and does not change when the branch gets new commits: a build dir configured once
 # kept its first commit as the build id (Deck test build 95fa7599 vs the RP6's ad3f99eb for the same tree: "another player runs build ...").
 # Also depend on the branch's ref file and on packed-refs (a ref that was packed moves there).
 execute_process(COMMAND git symbolic-ref -q HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -507,7 +507,7 @@ foreach(ovl_dir ${PSPRECOMP_OVERLAY_DIRS})
     message(STATUS "psprecomp: overlay set ${ovl_name} from ${ovl_dir}")
 endforeach()
 
-# (9 Dec) Generated-code fingerprint for the online build id (net_packs.cpp): the git commit only names the RUNTIME source, so a build made from a
+# Generated-code fingerprint for the online build id (net_packs.cpp): the git commit only names the RUNTIME source, so a build made from a
 # stale generated tree (an old work/output: call sites without r[31], every ra-keyed hook saw ra 0) matched a correct build online and diverged.
 # Hash of the generated CODE (batch_*.cpp, dispatch.cpp, mid_entries.cpp, init_array.cpp, funcs.h of the main output and every overlay set) in a
 # fixed order. Left out: data_sections.cpp (region strings; the US and EU EBOOTs share their code) and include/recomp_fingerprint.h (timestamp).
@@ -515,7 +515,7 @@ endforeach()
 option(PSPRECOMP_GEN_FINGERPRINT "Put a hash of the generated code into the online build id" ON)
 set(PSP_GEN_FP "")
 if(PSPRECOMP_GEN_FINGERPRINT)
-    # 19 Dec: the overlay folders sorted by name: the Android build lists them in another order (supacc first), which gave the same code another id
+    # the overlay folders sorted by name: the Android build lists them in another order (supacc first), which gave the same code another id
     # ("Fights may desync" between the RP6 and the desktop / Deck with the same build). PSPRECOMP_GEN_FP_ORDER_OLD=ON: the list order (old).
     option(PSPRECOMP_GEN_FP_ORDER_OLD "Hash the overlay folders in list order (old generated-code fingerprint)" OFF)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/psp_gen_fp.cmake")
@@ -595,7 +595,7 @@ target_compile_options(psprecomp_core PRIVATE
     -Wall
     -Wextra
     -Wno-unused-parameter
-    -Werror=format -Werror=format-extra-args -Wno-error=format-truncation -Wno-error=format-overflow   # a printf argument of the wrong type crashes at run time (17 Dec: a CPU tag-in log line)
+    -Werror=format -Werror=format-extra-args -Wno-error=format-truncation -Wno-error=format-overflow   # a printf argument of the wrong type crashes at run time
 )
 
 # VFPU unit test target (links only VFPU sources, no SDL2/GL dependency)

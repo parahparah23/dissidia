@@ -84,3 +84,16 @@ Retail facts that were written down in `runtime/*.cpp` comments and `docs/*.md` 
 |---|---|
 | Ability records `'ablt'` | At `*0x089D7294`, 0x28 bytes each, count at `*0x089D7290 +8`: owner charId `+0x1B`, ability id u16 `+0`, type u8 `+0x16` (0 brave, 1 HP), command id `+0xC`, name record id `+2` in the ability-name table. Character comb: moveset `+0x8C` (u16 6, u16 count, u32 offsets); command block `{u16 id, u16 steps, u16 prereqs.., steps of 8 bytes {u16 action, ..}}` at `+8`. |
 | Magi bullets | Not actors. The battle overlay's bullet update `FUN_08AD2AF4(bullet)` runs once per bullet per step: `+0` pos, `+0x20` dir, `+0x64` emitter (`+0x24` its magi record, u16 id at `+0`), `+0x68` owner actor, `+0x78` age, `+0x80` state (0 birth / 1 flight / 2 death), `+0xB8` size, `+0xE8` lifetime. Actor kinds != 0: assist 1, summoned 3, EX core 6. |
+
+## 8. From code comments
+| Address | Fact |
+|---|---|
+| `FUN_08A47CA8` | EX Burst, Kain (type 18): the button icon changes 18.0 ticks into each stage, and so does the button it accepts (current >= 18.0). Yuna / Tifa / Gilgamesh types time prompts, banners and hits the same way (`FUN_08A4CB1C`, `08A4CCE8`, `08A4F454`). |
+| `FUN_08899D14` | The floor query fills `out` only when it finds a floor (with collision off it clears it). A miss leaves whatever was on the guest stack. |
+| `0x09B26BC0` | The buffer base is a literal (`lui 0x09B2` / `addiu 0x6BC0`) in exactly four EBOOT functions and nowhere in the overlays or data. |
+| `0x08B8C000-0x08B94000`, `0x08BEF000-0x08BF4000` | Per-copy HUD / 2D records (colours, screen positions) that no task writes during a fight. Patching them with another machine's values in a resync broke that copy. |
+| `FUN_089AD204`, `FUN_089AD370`, `FUN_089AB62C` | GE sublist append / allocation-record walks (links: sublist next `+28`). The nodes are GE-read heap blocks. If a rollback undoes the list head and the heap but not the nodes' links, a reused address makes a node its own next and these never return. |
+| `FUN_08A50CD0(out, state, actor)` | Slot 10 of its state's table: this tick's movement. Nothing until the motion is 24 ticks in, then direction x speed (state `+0x28`) x the actor's time step; `FUN_0883AF80` adds it to the velocity. |
+| `FUN_08AAFA0C` | Row sync, 30 frames after a row change: releases a row whose owner is this machine and whose char is -1 (`FUN_08AB4A70(row, -1)`, `FUN_08AB4B4C(row, -1)`), which includes a half-answered pick. |
+| `FUN_08AA0D48`, `FUN_08A7161C` | Player Select creation marks the column's characters in the five words at `0x09B6F2B4`; the host's slot-character handler refuses a character already on the side (accepts with broadcast `FUN_08A71F78`, refuses with `FUN_08A71E44`). |
+| `FUN_08862C14` | File I/O state machine. Each async op sets `*(slot+12) = 1`; the callback (`FUN_088629CC` -> `FUN_08862760`) clears it. Run synchronously, the callback lets it loop through all states in one FileThread call. |

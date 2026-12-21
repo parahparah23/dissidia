@@ -1,7 +1,7 @@
 # Generated-code fingerprint (the "+g" part of the online build id, net_packs.cpp): SHA-256 over "<dir name>/<file>=<sha256>" lines of the generated
 # CODE (batch_*.cpp, dispatch.cpp, mid_entries.cpp, init_array.cpp, funcs.h) of the main output dir and every overlay dir; first 6 hex digits.
 # The overlay dirs are hashed sorted by path, so every build kind (desktop / Deck pipeline order, Android supacc first) gets the same id from the
-# same code (19 Dec: the RP6 showed another id than the desktop and Deck three times). old_order ON: list order (PSPRECOMP_GEN_FP_ORDER_OLD).
+# same code (or devices show different ids). old_order ON: list order (PSPRECOMP_GEN_FP_ORDER_OLD).
 # Script mode (tools/tagteam_test.py build_gen_fp): cmake -DOUT=<output dir> "-DOVL=<a;b;..>" [-DOLD=ON] -P psp_gen_fp.cmake  ->  "GEN_FP=<fp> <n>"
 function(psp_gen_fingerprint out_fp out_n output_dir overlays old_order)
     set(acc "")
