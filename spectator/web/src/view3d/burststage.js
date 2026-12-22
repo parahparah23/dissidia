@@ -28,7 +28,7 @@ export async function loadBurstStage(charId) {
   const order = Object.keys(SCROLL[file]);
   for (const g of data.groups) {
     const shell = order.indexOf(g.bone), t = texs[g.tex], map = t ? t.tx.clone() : null; if (map) { map.needsUpdate = true; maps.push([map, SCROLL[file][g.bone] || [.001, .005]]); own.push(map); }
-    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2)); geo.setAttribute('color', new THREE.BufferAttribute(Float32Array.from(g.col, (c) => c ** 2.2), 3)); geo.setIndex(new THREE.BufferAttribute(g.idx, 1));
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2)); geo.setAttribute('color', new THREE.BufferAttribute(Float32Array.from({ length: g.al.length * 4 }, (_, i) => (i % 4 === 3 ? g.al[i >> 2] : g.col[(i >> 2) * 3 + i % 4] ** 2.2)), 4)); geo.setIndex(new THREE.BufferAttribute(g.idx, 1));
     const mat = new THREE.MeshBasicMaterial({ map, vertexColors: true, side: THREE.DoubleSide, transparent: g.alphaFlag, depthWrite: shell < 0, depthTest: shell < 0, fog: false, toneMapped: false });
     if (g.alphaFlag) { mat.blending = THREE.CustomBlending; mat.blendSrc = THREE.SrcAlphaFactor; mat.blendDst = THREE.OneFactor; mat.blendEquation = SUBTRACT.includes(file + g.bone) ? THREE.ReverseSubtractEquation : THREE.AddEquation; }   // the shells add up; some take light away (material blend 2)
     const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false; mesh.renderOrder = shell < 0 ? 10 : shell; group.add(mesh); own.push(geo, mat);

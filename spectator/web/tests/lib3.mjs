@@ -5,8 +5,8 @@ export async function loadIso(p, iso) {
   await p.evaluate(() => { if (!document.getElementById('__iso')) document.body.insertAdjacentHTML('beforeend', '<input type="file" id="__iso" style="position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0">'); });
   await p.setInputFiles('#__iso', iso);
   await p.evaluate(async () => { await window.__spectator.useIsoFile(document.getElementById('__iso').files[0]); });
-  await p.waitForFunction(() => document.querySelector('.stage').dataset.models === 'iso', null, { timeout: 240000 });
-  await p.waitForFunction(() => ['on', 'failed', 'off', 'simple', 'nodisc'].includes(document.querySelector('.stage').dataset.realstage), null, { timeout: 240000 });
+  await p.waitForFunction(() => (document.querySelector('.stage') || { dataset: {} }).dataset.models === 'iso', null, { timeout: 240000 });
+  await p.waitForFunction(() => ['on', 'failed', 'off', 'simple', 'nodisc'].includes((document.querySelector('.stage') || { dataset: {} }).dataset.realstage), null, { timeout: 240000 });
 }
 export async function openReplay(env, { replay, iso, w = 1280, h = 720, view = '3d', cam = 'follow', settings = {}, reduced = false } = {}) {
   const p = await page(env, { w, h, reduced });

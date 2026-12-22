@@ -47,7 +47,7 @@ export async function buildStageData(c, { onProgress, parts = null, tagOwner = f
       const subset = owner.blend.length && !mesh.subset.length ? owner.blend.map((_, i) => i) : mesh.subset;
       for (const dc of mesh.draws) {
         const arr = part.arrays[dc.array], L = vertexLayout(arr.word), mt = c.materials[mesh.material], tex = mt && mt.tex.length ? mt.tex[0] : -1, alphaFlag = mt ? matFlags(c, mt).alpha : false, key = layer + '|' + tex + '|' + alphaFlag + (glow ? '|glow' : '') + (tagOwner ? '|' + c.bones[rootOf(c, oi)].name + '|' + owner.name : '');
-        let g = out.get(key); if (!g) out.set(key, g = { layer, tex, alphaFlag, glow, pos: [], uv: [], col: [], idx: [], ...(tagOwner ? { owner: c.bones[rootOf(c, oi)].name, bone: owner.name } : {}) });
+        let g = out.get(key); if (!g) out.set(key, g = { layer, tex, alphaFlag, glow, pos: [], uv: [], col: [], idx: [], ...(tagOwner ? { al: [], owner: c.bones[rootOf(c, oi)].name, bone: owner.name } : {}) });
         const bk = dc.array + '|' + key;
         if (!(bk in base)) {
           base[bk] = g.pos.length / 3;
@@ -57,9 +57,9 @@ export async function buildStageData(c, { onProgress, parts = null, tagOwner = f
             let p = L.pos ? rd('p', 3, L.pos, true) : [0, 0, 0];
             p = p.map((x, i) => x * c.posScl[i] + c.posOff[i]);
             const uv = L.tc ? rd('t', 2, L.tc, false).map((x, i) => x * c.uvScl[i] + c.uvOff[i]) : [0, 0];
-            let col = [1, 1, 1];
-            if (L.col === 6) { const cv = dv.getUint16(o + L.off.c, true); col = [(cv & 15) / 15, ((cv >> 4) & 15) / 15, ((cv >> 8) & 15) / 15]; }
-            else if (L.col === 7) col = [dv.getUint8(o + L.off.c) / 255, dv.getUint8(o + L.off.c + 1) / 255, dv.getUint8(o + L.off.c + 2) / 255];
+            let col = [1, 1, 1], al = 1;
+            if (L.col === 6) { const cv = dv.getUint16(o + L.off.c, true); col = [(cv & 15) / 15, ((cv >> 4) & 15) / 15, ((cv >> 8) & 15) / 15]; al = (cv >> 12) / 15; }
+            else if (L.col === 7) col = [dv.getUint8(o + L.off.c) / 255, dv.getUint8(o + L.off.c + 1) / 255, dv.getUint8(o + L.off.c + 2) / 255], al = dv.getUint8(o + L.off.c + 3) / 255;
             else if (L.col === 4 || L.col === 5) { const cv = dv.getUint16(o + L.off.c, true); col = [(cv & 31) / 31, ((cv >> 5) & (L.col === 4 ? 63 : 31)) / (L.col === 4 ? 63 : 31), ((cv >> (L.col === 4 ? 11 : 10)) & 31) / 31]; }
             v.set(p[0], p[1], p[2]);
             if (owner.offsets.length && L.nw && subset.length) {   // skinned stage part: blend of the bone matrices
@@ -67,7 +67,7 @@ export async function buildStageData(c, { onProgress, parts = null, tagOwner = f
               w.forEach((wt, j) => { if (wt > 0 && j < subset.length && owner.offsets[subset[j]]) { M.copy(W[owner.blend[subset[j]]]).multiply(new THREE.Matrix4().set(...owner.offsets[subset[j]]).transpose()); tmp.add(v.clone().applyMatrix4(M).multiplyScalar(wt)); tot += wt; } });
               if (tot > 0) v.copy(tmp.multiplyScalar(1 / tot)); else v.applyMatrix4(World);
             } else v.applyMatrix4(World);
-            g.pos.push(v.x, v.y, v.z); g.uv.push(uv[0], uv[1]); g.col.push(col[0], col[1], col[2]);
+            g.pos.push(v.x, v.y, v.z); g.uv.push(uv[0], uv[1]); g.col.push(col[0], col[1], col[2]); if (g.al) g.al.push(al);
           }
         }
         const b0 = base[bk], I = g.idx;
@@ -86,7 +86,7 @@ export async function buildStageData(c, { onProgress, parts = null, tagOwner = f
     if (!g.idx.length) continue;
     for (let i = 0; i < g.pos.length; i += 3) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], g.pos[i + k]); max[k] = Math.max(max[k], g.pos[i + k]); }
     tris += g.idx.length / 3;
-    groups.push({ ...(tagOwner ? { owner: g.owner, bone: g.bone } : {}), layer: g.layer, tex: g.tex, alphaFlag: g.alphaFlag, glow: g.glow, pos: new Float32Array(g.pos), uv: new Float32Array(g.uv), col: new Float32Array(g.col), idx: g.pos.length / 3 > 65535 ? new Uint32Array(g.idx) : new Uint16Array(g.idx) });
+    groups.push({ ...(tagOwner ? { owner: g.owner, bone: g.bone, al: g.al } : {}), layer: g.layer, tex: g.tex, alphaFlag: g.alphaFlag, glow: g.glow, pos: new Float32Array(g.pos), uv: new Float32Array(g.uv), col: new Float32Array(g.col), idx: g.pos.length / 3 > 65535 ? new Uint32Array(g.idx) : new Uint16Array(g.idx) });
   }
   const anchors = []; c.bones.forEach((b, i) => { const r = c.bones[rootOf(c, i)].name; if (/^INS_/.test(r)) anchors.push({ root: r, bone: b.name, m: Array.from(W[i].elements) }); });   // where the stage's separate objects (crystals ...) stand
   return { groups, bounds: { min, max }, tris, anchors };

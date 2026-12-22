@@ -538,7 +538,7 @@ function fxCached(fep, kind, index, build) {
 }
 const fxMdl = (fep, i) => fxCached(fep, 'MDL', i, (u8) => {
   const m = decodeMdl(u8);
-  return { scale: (fep.res.MDL[i] || {}).scale || 1, parts: m.parts.map((p) => { const tx = p.tex != null ? fxTexture(fep, p.tex) : null; return { ...p, geo: fxGeo(p.P, p.UV, p.C, p.I), tx, texMissing: p.tex != null && !tx }; }) };
+  return { scale: (fep.res.MDL[i] || {}).scale || 1, parts: m.parts.map((p) => { const tx = p.tex ? fxTexture(fep, p.tex) : null; return { ...p, geo: fxGeo(p.P, p.UV, p.C, p.I), tx, texMissing: !!p.tex && !tx }; }) };
 });
 const fxAnm = (fep, i) => fxCached(fep, 'ANM', i, (u8) => {
   const a = decodeAnm(u8);
@@ -1337,6 +1337,7 @@ function fxPlacer(ctx, inst, rec, t0, shot) {
   let fn;
   if (inst.type === 'proj') fn = (T) => { const M = shot.at(T); return fxCallerPlaced(M, fxPos(M), rec, hs); };   // the record's own scale / rotation too (BIND_GENE is 0.13)
   else if (inst.boneAt) fn = (T) => fxAttached({ root: pose(T).root, bones: [inst.boneAt(T)] }, 0, rec, hs);   // dummy.js armtrail: the arm as the preview moves it
+  else if (rec.model && rec.target === 4) { const L = fxAttached({ root: fxM(), bones: [fxM()] }, 0, rec, hs); fn = () => L.clone().premultiply(ctx.cam.matrixWorld); }   // target 4 = the camera: noise, letters and backgrounds stuck to the screen
   else if (inst.type === 'hit') { const p0 = pose(t0); const root = p0.root; const foe = inst.foe ? fxV(...inst.foe) : fxV(...FOE_AT).applyMatrix4(root); fn = () => fxCallerPlaced(root, foe, rec, hs); }
   else {
     const bi = inst.bone != null && ctx.boneOk(inst.bone) ? inst.bone : (rec.model || inst.trail) ? fxRecBone(ctx, rec) : -1;

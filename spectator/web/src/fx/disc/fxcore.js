@@ -490,7 +490,7 @@ function fxCached(fep, kind, index, build) {
 }
 const fxMdl = (fep, i) => fxCached(fep, 'MDL', i, (u8) => {
   const m = decodeMdl(u8);
-  return { scale: (fep.res.MDL[i] || {}).scale || 1, parts: m.parts.map((p) => { const tx = p.tex != null ? fxTexture(fep, p.tex) : null; return { ...p, geo: fxGeo(p.P, p.UV, p.C, p.I), tx, texMissing: p.tex != null && !tx }; }) };
+  return { scale: (fep.res.MDL[i] || {}).scale || 1, parts: m.parts.map((p) => { const tx = p.tex ? fxTexture(fep, p.tex) : null; return { ...p, geo: fxGeo(p.P, p.UV, p.C, p.I), tx, texMissing: !!p.tex && !tx }; }) };
 });
 const fxAnm = (fep, i) => fxCached(fep, 'ANM', i, (u8) => {
   const a = decodeAnm(u8);
@@ -1211,6 +1211,7 @@ function fxPlacer(ctx, inst, rec, t0, shot) {
   let fn;
   if (inst.type === 'proj') fn = (T) => { const M = shot.at(T); return fxCallerPlaced(M, fxPos(M), rec, hs); };   // the record's own scale / rotation too (BIND_GENE is 0.13)
   else if (inst.boneAt) fn = (T) => fxAttached({ root: pose(T).root, bones: [inst.boneAt(T)] }, 0, rec, hs);   // dummy.js armtrail: the arm as the preview moves it
+  else if (rec.model && rec.target === 4) { const L = fxAttached({ root: fxM(), bones: [fxM()] }, 0, rec, hs), sc = ctx.screen || [1, 1]; fn = () => fxM().makeScale(sc[0], sc[1], 1).multiply(L).premultiply(ctx.cam.matrixWorld); }   // target 4 = the camera: noise, letters and backgrounds stuck to the screen
   else if (inst.type === 'hit') { const p0 = pose(t0); const root = p0.root; const foe = inst.foe ? fxV(...inst.foe) : fxV(...FOE_AT).applyMatrix4(root); fn = () => fxCallerPlaced(root, foe, rec, hs); }
   else {
     const bi = inst.bone != null && ctx.boneOk(inst.bone) ? inst.bone : (rec.model || inst.trail) ? fxRecBone(ctx, rec) : -1;
@@ -1287,7 +1288,7 @@ function fxRunInstance(ctx, inst, rec, t0, extra) {
   const fep = ctx.fx.fep, bi = fepBodyOfName(fep, rec.effect); if (bi == null) return;
   const body = fepBody(fep, bi);
   t0 += rec.delay > 0 ? rec.delay : 0;
-  const t = ctx.tick - t0; if (t < 0) return;
+  const t = ctx.tick - t0; if (t < 0 || (rec.model && rec.target === 4 && !ctx.screen)) return;
   const sustained = !!(body.a & 2);
   let stop = Infinity;
   const life = inst.life != null ? inst.life : rec.life; if (life > 0) stop = life;
@@ -1317,14 +1318,14 @@ function fxRunInstance(ctx, inst, rec, t0, extra) {
 
 /* ------------------------------------------------------------------ per frame */
 /* Draw the instances. view = {scene, camera, renderer}; each instance has its own ctx = {fx, tick, poseAt(T) -> {root, bones: Matrix4[]}, boneIndex, boneOk, foePosAt?}: tick = its
-   timeline time, T in the same clock. opts.flash = false leaves out the full-screen flashes. Returns the instances that failed (the caller falls back). */
+   timeline time, T in the same clock. opts.flash = false leaves out the full-screen flashes. opts.screen = [x, y]: stretch of the pieces stuck to the camera (null: none are drawn). Returns the instances that failed (the caller falls back). */
 export function fxUpdate(view, instances, opts = {}) {
   if (!view.fxv) { view.fxv = { group: new THREE.Group(), pool: { mesh: [], lines: [], points: [] }, used: null, order: 0, skipped: new Set() }; view.scene.add(view.fxv.group); }
   FXV = view.fxv; FXV.used = { mesh: 0, lines: 0, points: 0 }; FXV.order = 0;
   const failed = [];
   if (instances.length) {
     view.camera.updateMatrixWorld();
-    const base = { view, cam: view.camera, camRot: fxRot3(fxM().extractRotation(view.camera.matrixWorld)), camPos: fxPos(view.camera.matrixWorld), missing: 0, approx: new Set(), flash: opts.flash !== false };
+    const base = { view, cam: view.camera, camRot: fxRot3(fxM().extractRotation(view.camera.matrixWorld)), camPos: fxPos(view.camera.matrixWorld), missing: 0, approx: new Set(), flash: opts.flash !== false, screen: opts.screen || null };
     for (const inst of instances) {
       const ctx = Object.assign(Object.create(base), inst.ctx), tick = ctx.tick; ctx.opts = inst.ctx; if (tick < inst.tick) continue;
       try {

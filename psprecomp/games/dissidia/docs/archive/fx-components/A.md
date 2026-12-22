@@ -83,7 +83,7 @@ the instance's `+464` "spawn description". The handle drives the instance throug
 | 0x28 | u32 | FEP name index (and FXSE row) | 088A68FC | confirmed |
 | 0x30 | s32 | **lifetime** in frames → handle+228; counts down by dt, at ≤ 0 the effect is stopped (FUN_088A4A6C → 088A6AA4 / 088A6A78). 0 = no limit. The 0x0219 event's **arg1 overwrites handle+228**, so arg1 = lifetime/kill time in frames | 088A68FC, 088A8B00 @0x088A8F9C | confirmed |
 | 0x34 | u32 | trigger class: other play paths (FUN_088AA9EC / 088AABE0 / 088AADAC) pick records by +0x34 and the keys +0x38, +0x3C (bit loop), +0x44, +0x48, +0x50, +0x54, +0x58, +0x5C, +0x64. Not placement. | | strong |
-| 0x70 | u32 | target: 0 = character model (bone by name), 1 = sub-object (bone index forced 0), 4 = a global object (0x09B4D440) | 088A68FC, 088A82D8 @0x088A8344 | strong |
+| 0x70 | u32 | target: 0 = character model (bone by name), 1 = sub-object (bone index forced 0), 4 = a global object (0x09B4D440) = the camera (22 Dec, from the data and the running game) | 088A68FC, 088A82D8 @0x088A8344 | strong |
 | 0x74 | s32 | start delay in frames → handle+224, counted down before the instance is set up | 088A68FC, 088A8810 | confirmed |
 | 0x78 | s32 | follow time: when attach bit 0x1 is clear and this is ≠ 0, the bone is followed for this many frames, then frozen | 088A8810 @0x088A89CC, 088A8B00 | confirmed |
 | 0x7C | u32 | **attach mode bits**, see 1.3 | | |

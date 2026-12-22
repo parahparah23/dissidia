@@ -6,5 +6,6 @@ export const SECTIONS = [
   { id: 'disc', title: 'Disc + cache', blurb: 'ISO state, the extracted OPFS archive, the extract manifest', load: () => import('./sec_disc.js') },
   { id: 'protocol', title: 'Protocol inspector', blurb: 'load a replay: header, entities, event timeline, script runs', load: () => import('./sec_protocol.js') },
   { id: 'fx', title: 'FX triggers', blurb: 'a local synthetic match with buttons for move fx, EX Burst, Break, chase, hits', load: () => import('./sec_fx.js') },
+  { id: 'bursts', title: 'EX Bursts + moves', blurb: 'every character\'s EX Burst in the real viewer, one by one or all in a row; any move or projectile of the disc', load: () => import('./sec_bursts.js') },
   { id: 'demos', title: 'Demos + test data', blurb: 'demo modes, perf overlay, local test flags and settings', load: () => import('./sec_demos.js') },
 ];

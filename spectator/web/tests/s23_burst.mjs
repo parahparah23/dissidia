@@ -22,6 +22,9 @@ for (const id of Object.keys(CHARS).map(Number)) {
 assert.equal(chars, 31); assert.ok(shots > 400, 'authored shots: ' + shots);
 { const b = await loadFxBank(17), r = await createIsoRig(17, 1); assert.equal(burstShot(r, b, b.map.get(8101), 10), null, 'Zidane\'s prompt stage uses the normal camera'); }
 assert.deepEqual([4, 20, 16, 32, 31, 13, 33].map(stageFile), ['org98.gmo', 'org98.gmo', 'org98.gmo', 'org97.gmo', 'org99.gmo', 'org99.gmo', 'org99.gmo']);   // the villains have their own; seen in the game for 16, 20, 31, 13
+{ // the backdrops keep the see-through of their vertices: Feral Chaos' floor and light pillars are faint
+  const { loadBurstStage } = await import('../src/view3d/burststage.js'); const mean = async (id) => (await loadBurstStage(id)).group.children.map((m) => { const a = m.geometry.attributes.color; assert.equal(a.itemSize, 4); let s = 0; for (let i = 3; i < a.array.length; i += 4) s += a.array[i]; return s / a.count; });
+  const f = await mean(32); console.log('org97 alpha', f.map((x) => x.toFixed(2)).join(), 'org98', (await mean(4)).map((x) => x.toFixed(2)).join(), 'org99', (await mean(31)).map((x) => x.toFixed(2)).join()); assert.ok(f.some((x) => x < .7)); }
 if (!RP) { console.log('s23_burst ok (no replays: RP=)'); process.exit(0); }
 // ---- Lightning's burst: she is in the picture
 const file = path.join(RP, 'rec_s20.json'), rep = parseReplay(JSON.parse(fs.readFileSync(file))), S = new Session(rep.match); S.load(rep.frames); const w = S.bursts[0];

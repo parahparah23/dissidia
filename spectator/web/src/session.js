@@ -1,6 +1,6 @@
 // Playback of one match: a frame buffer, a clock, interpolation and event dispatch. Used for live (clock follows the newest frame
 // minus a jitter delay), replays (seekable, variable speed) and local replay files.
-import { initChars, growChars, noteCharEvent, noteFirstHp, syncChars } from './chartrack.js';
+import { initChars, growChars, noteCharEvent, noteFirstHp, syncChars, charIdAt } from './chartrack.js';
 import { annotateKos } from './fx/multiko.js';
 import { blankState } from './protocol.js';
 import { ShotTracker } from './fx/shots.js';
@@ -55,7 +55,7 @@ export class Session {
     initChars(match); this.charListeners = new Set();
     this.assists = new Map(); this.cursor = 0; this.ended = false; this.endEvent = null; this.listeners = new Set(); this.eventLog = [];
     this.shots = new ShotTracker(); this.spawns = new ShotTracker([3]); this.runs = new RunTracker();   // projectile lives and script runs (the disc's effects are replayed from them)
-    this.fps = 30; this.started = false; this.lag = 0; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false; this.burstSpace = 'stage';   // burstSpace: where the two fighters of a burst are shown, 'stage' = where the fight was, 'own' = in the burst's own space (the viewer draws its backdrop). chaseEnds: the stream carries chase_end events (newer clients): chases are bounded by them
+    this.fps = 30; this.started = false; this.lag = 0; this.bursts = []; this.fields = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false; this.burstSpace = 'stage';   // burstSpace: where the two fighters of a burst are shown, 'stage' = where the fight was, 'own' = in the burst's own space (the viewer draws its backdrop). chaseEnds: the stream carries chase_end events (newer clients): chases are bounded by them
   }
   /** EX Burst windows (retail plays the burst in its own space: the two fighters are moved to the origin and the
    * others stay). A window runs from exBurst to exBurstEnd (or the burster leaving its 8xxx scripts); `pre` keeps both
@@ -78,11 +78,17 @@ export class Session {
       if (w.own0 != null && inB) (w.ys ||= {})[f.script] = Math.min(w.ys[f.script] ?? Infinity, f.y);   // his height in each script (its first ticks jump about)
       if ((w.everScript && !inB) || frame.t - w.t0 > 30) w.t1 = frame.t;
     }
+    // Feral Chaos (32): his first burst (Regnum Dei) ends in about 20 s of normal fighting on his own field at the origin, until his second one (Nexus Ultimus)
+    const lw = this.bursts[this.bursts.length - 1], at0 = (i) => { const x = frame.fighters[i]; return x && !x.out && Math.hypot(x.x, x.z) < 40; }, back = (i) => frame.fighters[i].script === 8600;
+    for (const g of this.fields) if (g.t1 == null && (lw.t0 > g.t0 || !at0(g.a) || !at0(g.b) || back(g.a) || frame.t - g.t0 > 40)) g.t1 = frame.t;
+    if (lw && lw.t1 === frame.t && lw.own0 != null && lw.scripts.length && charIdAt(this.match, lw.a, frame.t) === 32 && !lw.scripts.some((x) => x.script >= 8102 && x.script <= 8500 || x.script === 8600) && at0(lw.a) && at0(lw.b) && !back(lw.a)) this.fields.push({ a: lw.a, b: lw.b, t0: frame.t, t1: null });
   }
   /** the burst window holding time t (or null) */
   burstAt(t) { for (let i = this.bursts.length - 1; i >= 0; i--) { const w = this.bursts[i]; if (t >= w.t0 && (w.t1 == null || t < w.t1)) return w; } return null; }
   /** the burst whose two fighters stand in its own space at time t (or null) */
   ownBurst(t) { const w = this.bursts.length ? this.burstAt(t) : null; return w && w.own0 != null && t >= w.own0 ? w : null; }
+  /** Feral Chaos' battlefield at time t: { a: he, b: his victim } fight around the origin, away from the others (or null) */
+  fieldAt(t) { return this.fields.find((g) => t >= g.t0 && (g.t1 == null || t < g.t1)) || null; }
   on(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
   /** `fn(fid, charId)` whenever the character on a slot changes with the clock (tag-in, KO replacement, a seek across one). The match's fighters (charId / hpMax) already hold the new values. */
   onChar(fn) { this.charListeners.add(fn); return () => this.charListeners.delete(fn); }

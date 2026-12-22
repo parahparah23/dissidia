@@ -76,13 +76,14 @@ export class DiscFxLayer {
     if (!this.owns(i)) return;
     for (const run of this.session.runs.at(i, t, this.own && this.own.a === i ? BURST_LIFE : HIT_LIFE)) {
       const own = this.here(run.t0) && this.runView(i, run, t, !!f.exMode); if (!own || this.bad.has(own.key)) continue;
-      if (!own.ended && this.spawned.held(own, run.char, this.list)) this.noProps.add(i); const burst = this.own && this.own.a === i;
+      if (!own.ended && this.spawned.held(own, run.char, this.list)) this.noProps.add(i); const burst = this.own && this.own.a === i; if (!burst) own.ctx.screen = null;   // (screen effects belong to the burst's own camera)
       if (burst) own.ctx.foePosAt = (T) => { const r = this.session.rootAt(this.own.b, timeOf(run, T)); return new THREE.Vector3(r.x, r.y, r.z); };
-      for (const x of fxInstances(own.bank.fx, own.tl, own.ctx)) {
+      const from = (x) => x.tick + (x.recs && x.recs[0] && x.recs[0].delay > 0 ? x.recs[0].delay : 0);   // drawn oldest first, so what comes later covers it (none of them write depth)
+      for (const x of fxInstances(own.bank.fx, own.tl, own.ctx).sort((p, q) => from(p) - from(q))) {
         if (x.tick > Math.min(own.tick, own.endTick)) continue;
         if (burst && x.type === 'proj' && !(run.t1 != null && t - run.t1 > HIT_LIFE) && !this.streamed(i, own.bank.magi, x.proj, timeOf(run, x.tick))) this.list.push({ ...x, ctx: own.ctx, key: own.key, of: 'burst', i });   // (the stream rarely has a burst's shots: they fly by their record)
         if (x.type !== 'fx' || low) continue;
-        this.list.push({ ...x, end: x.kind === 'ranged' ? Math.min(x.end ?? Infinity, own.endTick) : x.end, ctx: own.ctx, key: own.key, of: 'run', i });
+        this.list.push({ ...x, end: x.kind === 'ranged' || (x.kind === 'motion' && own.ended && x.recs[0].attach & 0x100) ? Math.min(x.end ?? Infinity, own.endTick) : x.end, ctx: own.ctx, key: own.key, of: 'run', i });
       }
     }
   }
@@ -141,7 +142,7 @@ export class DiscFxLayer {
   }
   draw(camera) {
     this.view.camera = camera; if (!this.list.length && !this.view.fxv) return;
-    for (const inst of fxUpdate(this.view, this.list, { flash: this.flash })) this.bad.add(inst.key);   // the stand-in takes over from the next frame on
+    for (const inst of fxUpdate(this.view, this.list, { flash: this.flash, screen: this.flash ? this.screen : null })) this.bad.add(inst.key);   // the stand-in takes over from the next frame on
   }
   dispose() { this.un(); this.spawned.reset(); fxDispose(this.view); }
 }

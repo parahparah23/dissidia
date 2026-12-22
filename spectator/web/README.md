@@ -82,4 +82,5 @@ Save (downloads the replay JSON). **Open replay** in the header loads such a fil
 * **Music picker** (under the match log, `src/audio/musicpick.js`): Match music / No music / any track of the viewer's disc / the bundled CC0 tracks, kept in the browser. A disc track that cannot be loaded (saved disc data without music) falls back to a bundled track with a note.
 * Colours: models are never tinted; name tags / rings / HUD accents use the team colour only with real teams, neutral per-player accents in 1v1 and plain FFA (`fighterColor`). Camera defaults to Follow each session.
 * Perf: `node tests/s7_scrollperf.mjs` (4x / 6x CPU throttle, vsync off, p95 frame ms). Firefox is not scriptable by playwright-core here (needs its patched build): not measured.
+* Move effects and EX Bursts: `tests/s23_*.mjs` (`ISO=<disc.iso> RP=<replay dir> GL=gpu`; without them they skip); `tests/s23_fxshots.mjs` makes a picture sheet of chosen ticks. How it works: `psprecomp/games/dissidia/docs/spectator.md`.
 * Tests: `tests/s7_*.mjs` (banner, podium, colors, audio distance, chase on stored replays, live History / Players against the real server).

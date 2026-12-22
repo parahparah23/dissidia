@@ -98,7 +98,7 @@ Cloud's FIGA_BALL MDL 15 has `t = (0, 2.4057, 0)`. The uv floats map 0..1 onto a
 |---|---|---|
 | +0 | u32 | texture id (local `0x98…` or resident `0xF0…`) |
 | +4 | s32 | runtime texture handle (0 on disc; -1 = untextured → `sceGuDisable(9)`, 0x089C2B10). Resolved at load (strong) |
-| +8 | u32 | flags. **bit 2 (0x4)**: no depth write (see 3.3). **bit 3 (0x8)**: `sceGuEnable(GU_CULL_FACE)`, else disable (0x08972384). Bits 0, 1 and 5 (0x1, 0x2, 0x20) are not read by this path (unknown) |
+| +8 | u32 | flags. **bit 2 (0x4)**: no depth write (see 3.3). **bit 3 (0x8)**: `sceGuEnable(GU_CULL_FACE)`, else disable (0x08972384). Bits 0, 1 and 5 (0x1, 0x2, 0x20) are not read by this path. In all retail banks 0x20 is set exactly when the texture id (+0) is 0 = untextured, flat colour (22 Dec, data) |
 | +12 | u32 | **blend**: byte0 = op, byte1 = src factor, byte2 = dst factor → `sceGuBlendFunc(op, src, dst, srcfix, dstfix)` (0x08972340 → 0x089A12A4, GE 0xDF/0xE0/0xE1). Byte 3 = 0. The special value 0x00070600 also feeds the depth-write rule |
 | +16 | u32 | src FIX colour (GE 0xE0, low 24 bits) |
 | +20 | u32 | dst FIX colour (GE 0xE1, low 24 bits). 0xFFFFFFFF = white (1.0); 0 = black |
