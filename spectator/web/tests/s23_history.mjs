@@ -20,6 +20,7 @@ const T = (k) => (k + 30) / 30;
   assert.equal(s.shots.at(T(11) + 2).length, 0, 'gone after the tail'); }
 { const orphan = session(mk(8, (k) => ({ ents: k > 2 ? [bullet(65535, k)] : [] }))).shots.at(T(5)); assert.equal(orphan.length, 0); }
 { const reused = session(mk(20, (k) => ({ ents: k < 3 || k > 9 ? [bullet(2211, k)] : [] }))).shots.at(T(12)); assert.equal(reused.length, 2); assert.notEqual(reused[0].key, reused[1].key); }
+{ const next = session(mk(20, (k) => ({ ents: k < 6 ? [bullet(2211, k)] : k < 9 ? [bullet(2212, k)] : [] }))).shots; assert.equal(next.at(T(15), .1).length, 0, 'a new record in the same slot ends the shot before it'); near(next.all()[0].t1, T(6)); }
 { const gap = session(mk(9, (k) => ({ ents: k !== 4 ? [bullet(2211, k)] : [] }))).shots.at(T(8)); assert.equal(gap.length, 1, 'one lost tick is the same shot'); assert.equal(gap[0].t1, null); }
 { const tagged = session(mk(12, (k) => ({ ents: k > 1 ? [bullet(2211, k)] : [], ev: k === 6 ? [{ k: 'tagIn', src: 0, dst: -1, charTo: 5, charFrom: 31, hpTo: 9000, f: 36, t: T(6) }] : [] }))).shots.at(T(10)); assert.equal(tagged[0].char, 31); }
 { const a = session(mk(5, () => ({ ents: [bullet(2211, 1), { id: 9, kind: 4, owner: 0, type: 28, x: 1, y: 0, z: 1, yaw: 0, pitch: 0, state: 1, life: 0, scale: 1 }] }))).shots.at(T(3)); assert.deepEqual(a[0].assists, [28]); }

@@ -97,4 +97,9 @@ export class IsoRig {
     this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach((mt) => { if (mt.map) mt.map.dispose(); mt.dispose(); }); } });
   }
 }
+/** the figure of a spawned object (an aeon, a weapon): obj/<stem>.gmo with its own motions; nothing in it loops */
+export async function createObjectRig(stem) {
+  if (!parsed.has(stem)) parsed.set(stem, (async () => { const objx = await isoGet(`obj/${stem}.objx`); return { gmo: parseGMO(await isoGet(`obj/${stem}.gmo`)), map: motionMapOf(objx), tl: weaponTimelines(objx), phases: new Map(), charId: 0 }; })().catch((e) => { parsed.delete(stem); throw e; }));
+  const r = new IsoRig(await parsed.get(stem)); r.loops = new Set(); return r;
+}
 export async function createIsoRig(charId, costume, assist) { return new IsoRig(await load(charId, costume, assist)); }

@@ -53,7 +53,7 @@ export class Session {
     this.frames = []; this.clock = 0; this.speed = 1; this.paused = false; this.scale = 1; this.scaleTarget = 1;
     initChars(match); this.charListeners = new Set();
     this.assists = new Map(); this.cursor = 0; this.ended = false; this.endEvent = null; this.listeners = new Set(); this.eventLog = [];
-    this.shots = new ShotTracker(); this.runs = new RunTracker();   // projectile lives and script runs (the disc's effects are replayed from them)
+    this.shots = new ShotTracker(); this.spawns = new ShotTracker([3]); this.runs = new RunTracker();   // projectile lives and script runs (the disc's effects are replayed from them)
     this.fps = 30; this.started = false; this.lag = 0; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false;   // chaseEnds: the stream carries chase_end events (newer clients): chases are bounded by them
   }
   /** EX Burst windows (retail plays the burst in its own space: the two fighters are moved to the origin and the
@@ -103,7 +103,7 @@ export class Session {
     annotateKos(frame.ev, this.eventLog, frame.t);   // multi-kills (fx/multiko.js)
     this.trackBursts(last, frame);
     markHidden(last, frame, this.bursts.find((w) => w.t1 == null));
-    this.frames.push(frame); this.shots.push(frame, this.match); this.runs.push(frame, this.match);
+    this.frames.push(frame); this.shots.push(frame, this.match); this.spawns.push(frame, this.match); this.runs.push(frame, this.match);
     for (const e of frame.ev) { e.t = frame.t; this.eventLog.push(e); noteCharEvent(this.match, e); }
     frame.fighters.forEach((s, i) => { if (!s.out) noteFirstHp(this.match, i, s.hp); });
     if (this.live && !this.started) { this.started = true; this.clock = Math.max(0, frame.t - this.delay - (frame.t - this.tMin)); }
@@ -142,7 +142,7 @@ export class Session {
     for (let i = this.frames.length - 1; i >= 0 && this.frames[i].t >= tmin; i--) { const f = this.frames[i]; if (f.ev.some((x) => x.derived && match(x))) f.ev = f.ev.filter((x) => !(x.derived && match(x))); }
   }
   load(frames) {
-    this.frames = []; this.eventLog = []; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false; this.assists = new Map(); this.shots.reset(); this.runs.reset();
+    this.frames = []; this.eventLog = []; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false; this.assists = new Map(); this.shots.reset(); this.spawns.reset(); this.runs.reset();
     for (const f of frames) for (const e of f.ev) { if (e.k === 'hit' && !e.derived) this.exact[e.kind] = true; else if (e.k === 'chaseEnd') this.chaseEnds = true; }   // a whole replay: known up front
     frames.forEach((f) => this.push(f));
     this.started = true; this.clock = this.tMin; this.cursor = 0; this.syncChars(true);
