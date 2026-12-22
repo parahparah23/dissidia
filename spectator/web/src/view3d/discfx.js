@@ -23,6 +23,8 @@ export class DiscFxLayer {
     this.view = { scene, renderer, camera: null }; this.session = session; this.handled = new Set(); this.bad = new Set(); this.found = new Map(); this.list = []; this.banks = new Map(); this.hits = new WeakMap(); this.spawned = new SpawnedLayer(scene, session); this.noProps = new Set();
     this.un = onDisc(() => { this.spawned.reset(); this.found.clear(); this.bad.clear(); this.banks.clear(); this.hits = new WeakMap(); });
   }
+  /** false for what began before the burst on screen, in the other space */
+  here(t0) { return !this.own || t0 >= this.own.own0 - .1; }
   /** a shot's record: undefined while loading, null when no bank has it, else {bank, rec, recs} */
   look(shot) {
     const k = `${shot.char}:${shot.assists}:${shot.type}`; if (this.found.has(k)) return this.found.get(k); this.found.set(k, undefined);
@@ -34,7 +36,7 @@ export class DiscFxLayer {
   /** what to draw at session time t; `handled` = the stream objects that need no stand-in. yOf(y) = the scene height of a stream height */
   plan(t, yOf, { fx = 'full', low = false, sample, fighters } = {}) {
     this.handled.clear(); this.list.length = 0; this.fighters = fighters; this.t = t; this.on = isoState.ready && fx !== 'off'; this.flash = fx === 'full'; if (!this.on) { if (this.spawned.live.length) this.spawned.begin(); return; }
-    this.spawned.begin(); this.noProps.clear();
+    this.spawned.begin(); this.noProps.clear(); this.own = this.session.burstSpace === 'own' ? this.session.ownBurst(t) : null;
     this.shots(t, yOf, low); sample.fighters.forEach((f, i) => { if (!f.out) this.run(i, f, t, low); }); this.objects(t, yOf, sample); this.contacts(t, yOf);
   }
   /** a character's effect bank: undefined while loading, null when there is none */
@@ -73,7 +75,7 @@ export class DiscFxLayer {
   run(i, f, t, low) {
     if (!this.owns(i)) return;
     for (const run of this.session.runs.at(i, t, HIT_LIFE)) {
-      const own = this.runView(i, run, t, !!f.exMode); if (!own || this.bad.has(own.key)) continue;
+      const own = this.here(run.t0) && this.runView(i, run, t, !!f.exMode); if (!own || this.bad.has(own.key)) continue;
       if (!own.ended && this.spawned.held(own, run.char, this.list)) this.noProps.add(i); if (low) continue;
       for (const x of fxInstances(own.bank.fx, own.tl, own.ctx)) {
         if (x.type !== 'fx' || x.tick > Math.min(own.tick, own.endTick)) continue;
@@ -106,7 +108,7 @@ export class DiscFxLayer {
   contacts(t, yOf) {
     const seen = new Set();
     for (const e of this.eventsNear(t, HIT_LIFE)) {
-      const c = this.contactOf(e), key = 'hit' + e.t + ':' + e.dst; if (!c || this.bad.has(key)) continue;
+      const c = this.here(e.t) && this.contactOf(e), key = 'hit' + e.t + ':' + e.dst; if (!c || this.bad.has(key)) continue;
       const once = e.dst + ':' + c.recs[0].index + ':' + Math.round(e.t * 10); if (seen.has(once)) continue; seen.add(once);   // the BRV and the HP part of one hit
       const v = this.session.rootAt(e.dst, e.t), a = this.session.rootAt(e.src, e.t); if (!v || !a) continue;
       const root = new THREE.Matrix4().makeRotationY(a.yaw).setPosition(a.x, yOf(a.y), a.z), pose = { root, bones: [] }, foe = [v.x, yOf(v.y) + 1, v.z];
@@ -115,7 +117,7 @@ export class DiscFxLayer {
   }
   shots(t, yOf, low) {
     for (const shot of this.session.shots.at(t, TAIL)) {
-      const r = this.look(shot); if (!r || this.bad.has(shot.key)) { this.handled.delete(shot.id); continue; }   // (a newer shot may reuse the id)
+      const r = this.here(shot.t0) && this.look(shot); if (!r || this.bad.has(shot.key)) { this.handled.delete(shot.id); continue; }   // (a newer shot may reuse the id)
       if (t < (shot.t1 ?? Infinity) + .5) this.handled.add(shot.id);   // (its last ticks are streamed without a record)
       const recs = low ? r.recs.filter((x) => !x._once) : r.recs; if (!recs.length) continue;
       const t0 = Math.round(shot.t0 * 60), now = shotPose(shot, t), cache = new Map();
