@@ -8,10 +8,14 @@ release) and the crates hashed into output/fingerprint.json. --facts writes the 
 
 One-time tool: do not run it over main again, it would cut the comments that were repaired by hand after it ran.
 
-Merging the big cleanup commit C into a branch made before it, without comment conflicts:
-    git merge C~1                                        # the usual conflicts only
-    python3 tools/clean_comments/clean_comments.py --write && git commit -am "Clean up comments"
-    git merge -s ours C
+Merging main into a branch made before the cleanup (26b0a1cd) and its repairs (afe66658), without comment conflicts:
+    git merge 26b0a1cd~1                                 # the usual conflicts only
+    git checkout origin/main -- tools/clean_comments
+    python3 tools/clean_comments/clean_comments.py --write
+    python3 tools/clean_comments/port_repairs.py
+    git commit -am "Clean up comments"
+    git merge -s ours afe66658
+    git merge origin/main
 """
 import re,os,sys,subprocess,fnmatch,json,collections,io,tokenize,textwrap
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
