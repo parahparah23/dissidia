@@ -119,8 +119,8 @@ export class MoveFxPlayer {
   }
   /** impact burst during an EX Burst (time based: sample time) */
   impact(dst, src, el, big, t) { this.imp.push({ dst, src, el, big, t0: t }); if (this.imp.length > 12) this.imp.shift(); }
-  /** one frame: sample (fighters with script / mt / x y z yaw target), a position callback (scene coordinates), level 'full'|'calm'|'off'. Returns primitives. */
-  frame(s, posOf, level = 'full', recentHp = null) {
+  /** one frame: sample (fighters with script / mt / x y z yaw target), a position callback (scene coordinates), level 'full'|'calm'|'off'. skip(i): the disc's own effects show fighter i. Returns primitives. */
+  frame(s, posOf, level = 'full', recentHp = null, skip = null) {
     const out = []; if (level === 'off' || !s) return out;
     if (this.lastT >= 0 && (s.t < this.lastT - 0.05 || s.t > this.lastT + 1.5)) { this.reset(); }
     this.lastT = s.t;
@@ -143,7 +143,7 @@ export class MoveFxPlayer {
         }
       }
       st.lastMt = f.mt;
-      const inst = st.inst; if (!inst) return;
+      const inst = st.inst; if (!inst || (skip && skip(i))) return;
       const fr = f.mt; if (fr > stepEnd(inst.rec.steps) + 4) return;
       this.emit(out, inst.rec, fr, i, s, posOf, level, projOwner.has(i));
     });

@@ -10,7 +10,7 @@ export async function loadIso(p, iso) {
 }
 export async function openReplay(env, { replay, iso, w = 1280, h = 720, view = '3d', cam = 'follow', settings = {}, reduced = false } = {}) {
   const p = await page(env, { w, h, reduced });
-  await p.addInitScript((s) => { const { cam, ...st } = s; localStorage.setItem('dissidia-spectator-settings', JSON.stringify(st)); sessionStorage.setItem('dissidia-spectator-settings-camera', cam); }, { cam, fx: 'full', renderer: view, stageDetail: 'lite', ...settings });
+  await p.addInitScript((s) => { const { cam, ...st } = s; localStorage.setItem('dissidia-spectator-settings', JSON.stringify(st)); sessionStorage.setItem('dissidia-spectator-settings-camera', cam); }, { cam, fx: 'full', quality: 'high', renderer: view, stageDetail: 'lite', ...settings });
   await p.goto(env.url); await p.waitForSelector('#replay-file', { state: 'attached' }); await p.setInputFiles('#replay-file', replay);
   await p.waitForSelector(`.stage[data-viewer="${view}"]`, { timeout: 120000 });
   await p.waitForFunction(() => window.__spectator.view && window.__spectator.view.session.frames.length > 100, null, { timeout: 120000 });

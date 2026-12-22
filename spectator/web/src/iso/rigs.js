@@ -68,12 +68,25 @@ export class IsoRig {
   }
   /** the script that plays GMO motion `mi` (its weapon show / hide events are filtered by that script's phase) */
   scriptOf(mi) { if (!this._so) { this._so = new Map(); for (const [sc, m] of this.map) if (!this._so.has(m)) this._so.set(m, sc); } return this._so.get(mi) ?? 1; }
+  /** the body on screen now (the EX Mode / second form when it shows) */
+  active() { return this.alt && this.alt.group.visible ? this.alt : this; }
+  boneIndex(name) { if (!this._bi) { this._bi = new Map(); this.c.bones.forEach((b, i) => { if (!this._bi.has(b.name)) this._bi.set(b.name, i); }); } return this._bi.get(name) ?? -1; }
+  /** the GMO motion of a script / motion id of the stream, null when the character has none */
+  motionOf(script, motion) { const mi = motion >= 0 && motion !== 65535 && this.map.has(motion) ? this.map.get(motion) : this.map.get(script); return mi != null && this.c.motions[mi] ? mi : null; }
+  /** every bone's matrix (relative to the figure) at frame `f` of motion `mi`, without touching the figure; whole and half frames are cached */
+  poseAt(mi, f) {
+    const m = this.c.motions[mi], len = Math.max(1, m.end - m.start), fr = m.start + (this.loops.has(mi) ? Math.max(0, f) % len : Math.min(Math.max(0, f), len)), k = mi * 1e5 + fr, keep = Number.isInteger(fr * 2), C = this._poses || (this._poses = new Map());
+    if (C.has(k)) return C.get(k);
+    if (!this._ghost) this._ghost = { bones: this.view.bones.map((b) => { const o = new THREE.Object3D(), l = b.userData.bindLocal; o.position.copy(l.p); o.quaternion.copy(l.q); o.scale.copy(l.s); return o; }) };
+    poseMotion(this.c, this._ghost, mi, fr); const out = [];
+    this._ghost.bones.forEach((o, i) => { o.updateMatrix(); const p = this.c.bones[i].parent; out.push(p >= 0 ? out[p].clone().multiply(o.matrix) : o.matrix.clone()); });
+    if (keep) { C.set(k, out); if (C.size > 240) C.delete(C.keys().next().value); } return out;
+  }
   /** Pose from the stream's script id and motion time (animation frames). */
   pose(s) {
     if (this.altData) { const r = this.slot(!!s.exMode || (this.charId === 7 && !!s.form)); if (r !== this) { r.pose({ ...s, exMode: true, form: 0 }); this.mi = r.mi; this.mf = r.mf; return; } }
     // the stream's motion is a motion ID: the character's motion table (kind 7) gives the GMO animation; the script's own row is the fallback
-    let mi = s.motion >= 0 && s.motion !== 65535 && this.map.has(s.motion) ? this.map.get(s.motion) : this.map.get(s.script);
-    if (mi != null && !this.c.motions[mi]) mi = null;
+    let mi = this.motionOf(s.script, s.motion);
     if (mi == null) { const cls = scriptClass(s.script, s.motion != null && s.motion >= 0 && s.motion !== 65535); mi = cls === 'run' ? this.run : this.idle; this.misses = (this.misses || 0) + (cls === 'attack' ? 1 : 0); }
     const m = this.c.motions[mi]; if (!m) { this.showParts(s, -1, 0); return poseBind(this.view); }
     const len = Math.max(1, m.end - m.start), loop = this.loops.has(mi) || scriptClass(s.script) === 'guard' || scriptClass(s.script) === 'air';

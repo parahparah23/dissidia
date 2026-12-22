@@ -221,7 +221,7 @@ class Viewer3D {
   }
   recentHp(i, t) { const log = this.session && this.session.eventLog; if (!log) return null; for (let k = log.length - 1; k >= 0 && k > log.length - 400; k--) { const e = log[k]; if (e.k === 'hpMove' && e.src === i && t - e.t >= 0 && t - e.t < 5) return e.name; } return null; }
   hitSpark(slot, hp) {
-    if (fxLevel() !== 'full') return; const s = this.sparks, c = this.chest(slot), n = hp ? 26 : 10;
+    if (fxLevel() !== 'full') return; const s = this.sparks, c = this.chest(slot), n = this.discfx && this.discfx.hitOn(slot) ? 0 : hp ? 26 : 10;   // (the disc's contact effect shows it)
     for (let k = 0; k < n; k++) { const i = (s.n++) % s.N; s.pos.set([c.x, c.y, c.z], i * 3); const a = Math.random() * 6.28, u = Math.random() * 2 - .5, sp = (hp ? 7 : 4) * (.4 + Math.random()); s.vel.set([Math.cos(a) * sp, u * sp + 2, Math.sin(a) * sp], i * 3); s.life[i] = .5 + Math.random() * .3; }
     this.fighters[slot].flash = hp ? .25 : .12; if (hp) this.shake = Math.max(this.shake, .5);
   }
@@ -404,13 +404,13 @@ class Viewer3D {
     });
     // objects: projectiles / summons / assists / cores (y relative to the same base as the fighters: the blockout base, else the lowest fighter ground)
     { const base = this.bo ? this.bo.baseY : (this.env && this.env.length ? Math.min(...this.env.filter((v) => v != null)) : 0), list = (s.ents || []).filter((e) => !(e.kind === 6 && e.type === 65535) && e.kind !== 7 && !(e.kind === 4 && e.x === 0 && e.y === 0 && e.z === 0) && Math.abs(e.x) < 400 && Math.abs(e.z) < 400 && (!this.bo || Math.hypot(e.x - this.bo.centre[0], e.z - this.bo.centre[1]) < this.bo.radius * 2.5 + 40)).slice(0, 32).map((e) => ({ ...e, y: this.bo ? e.y - base : Math.max(0, e.y - base) }));
-      if (this.discfx) this.discfx.plan(s.t, (y) => (this.bo ? y - base : Math.max(0, y - base)), { fx: fxLevel(), low: knobs().level === 2 });
+      if (this.discfx) this.discfx.plan(s.t, (y) => (this.bo ? y - base : Math.max(0, y - base)), { fx: fxLevel(), low: knobs().level === 2, sample: s, fighters: this.fighters });
       this.entLayer.update(list, dt, (o) => (o >= 0 && this.match.fighters[o] ? this.match.fighters[o].charId : 0), this.discfx && this.discfx.handled); }
     // lock-on ring on the lock target of the followed fighter (fighter camera only)
     { const fi0 = this.followIdx(s), me = this.mode === 'fighter' ? s.fighters[fi0] : null, tg = me && !me.out ? s.fighters[me.target] : null, spr = this.lockRing;
       if (tg && !tg.out && !tg.ko && me.target !== fi0) { const fi = this.fighters[me.target]; spr.position.set(tg.x * CM, tg.y * CM + fi.height * 0.55, tg.z * CM); const d = spr.position.distanceTo(this.cam.position); spr.scale.setScalar(Math.max(1.1, d * 0.07)); spr.material.rotation = this.t * 0.8; spr.material.opacity = .8 + Math.sin(this.t * 6) * .15; spr.visible = true; } else spr.visible = false; }
     this._ls = s; this._cine = s.cine || null;
-    this.mfx3.update(this._pr = this.mfx.frame(s, (i) => (this.fighters[i] && !s.fighters[i].out ? this.fighters[i].group.position : null), fxLevel(), (i, t) => this.recentHp(i, t)), this.cam);
+    this.mfx3.update(this._pr = this.mfx.frame(s, (i) => (this.fighters[i] && !s.fighters[i].out ? this.fighters[i].group.position : null), fxLevel(), (i, t) => this.recentHp(i, t), (i) => !!this.discfx && this.discfx.owns(i)), this.cam);
     this.updateParticles(dt);
     if (this.mode === 'free') this.controls.update(); else this.frameCamera(s, dt);
     if (this.discfx) this.discfx.draw(this.cam);
