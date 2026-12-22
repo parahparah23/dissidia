@@ -31,6 +31,10 @@ const T = (k) => (k + 30) / 30;
 { const f = mk(200, (k) => ({ fighters: k < 60 ? [{ x: 60 }, { x: 65 }] : [{ script: 8000 + (k > 90 ? 101 : 0), mt: k - 60, x: 0 }, { x: 2 }], ev: k === 60 ? [{ k: 'exBurst', src: 0, dst: 1, f: 90, t: T(60) }] : [] })), cut = f.filter((_, k) => k < 40 || k >= 100);
   const s = session(cut); assert.equal(s.bursts.length, 1, 'the burst is found after the gap'); assert.equal(s.bursts[0].a, 0); assert.equal(s.bursts[0].b, 1); assert.ok(s.ownBurst(T(120))); assert.equal(session(f).bursts.length, 1); }
 
+/* ---- a burst that puts both on one spot (Exdeath): apart without the disc's animation, wherever on the stage the fight was */
+for (const x0 of [3, 60]) { const s = session(mk(120, (k) => ({ fighters: k < 30 ? [{ x: x0 }, { x: x0 + 2 }] : [{ script: k < 60 ? 8000 : 8101, mt: k % 30, x: 0 }, { x: 0 }], ev: k === 30 ? [{ k: 'exBurst', src: 0, dst: 1, f: 60, t: T(30) }] : [] })));
+  const d = (q) => Math.hypot(q[0].x - q[1].x, q[0].z - q[1].z); assert.ok(d(s.sample(T(80)).fighters) > 1.4, 'apart at ' + x0); assert.ok(d([s.rootAt(0, T(80)), s.rootAt(1, T(80))]) > 1.4); s.burstSpace = 'own'; near(d(s.sample(T(80)).fighters), 0, 'with the disc: as streamed'); }
+
 /* ---- runs */
 const act = (k) => ({ fighters: [{ script: 10001, motion: 40, mt: k < 6 ? k : k - 6 }] });
 { const s = session(mk(12, act)), runs = s.runs.at(0, T(8)); assert.equal(runs.length, 2); near(runs[0].t1, T(6));

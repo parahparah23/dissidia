@@ -214,12 +214,10 @@ export class Session {
   /** the burst space is around the origin: show the two fighters where the fight was (offsets and facing kept) */
   _burstPlace(w, A, B, t) {
     if (this.burstSpace === 'own' && this.ownBurst(t) === w) { if (A) { A.x = A.z = A.yaw = 0; A.y = (w.ys && w.ys[this.frames[Math.max(0, this.indexAt(t))].fighters[w.a].script]) ?? A.y; } return; }   // the burster stands over the origin, the victim where the stream has them
-    if (!w.pre || !A || !B) return;
-    const cx = (w.pre.a.x + w.pre.b.x) / 2, cz = (w.pre.a.z + w.pre.b.z) / 2, far = (p) => Math.hypot(p.x, p.z) > 14;
-    if (!(Math.hypot(A.x, A.z) < 12 && Math.hypot(B.x, B.z) < 12 && (far(w.pre.a) || far(w.pre.b)))) return;
-    const y0 = Math.min(w.pre.a.y, w.pre.b.y);
-    for (const f of [A, B]) { f.x += cx; f.z += cz; f.y = y0; }
-    if (Math.hypot(A.x - B.x, A.z - B.z) < 1.4) { B.x = A.x + Math.sin(A.yaw) * 2.1; B.z = A.z + Math.cos(A.yaw) * 2.1; }   // the retail motions carry them apart; without them the two stand on one spot: face to face
+    if (!A || !B) return; const own = this.ownBurst(t) === w, far = (p) => Math.hypot(p.x, p.z) > 14;
+    const moved = w.pre && Math.hypot(A.x, A.z) < 12 && Math.hypot(B.x, B.z) < 12 && (far(w.pre.a) || far(w.pre.b));
+    if (moved) { const cx = (w.pre.a.x + w.pre.b.x) / 2, cz = (w.pre.a.z + w.pre.b.z) / 2, y0 = Math.min(w.pre.a.y, w.pre.b.y); for (const f of [A, B]) { f.x += cx; f.z += cz; f.y = y0; } }
+    if ((moved || own) && Math.hypot(A.x - B.x, A.z - B.z) < 1.4) { B.x = A.x + Math.sin(A.yaw) * 2.1; B.z = A.z + Math.cos(A.yaw) * 2.1; }   // the retail motions carry them apart; without them the two stand on one spot: face to face
   }
   /** hits and BRV damage of a burst until time t, and which camera cut it is at (a new one per script, and every 2.6 s of a long one) */
   _burstCount(w, t) {
