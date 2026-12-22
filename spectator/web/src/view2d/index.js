@@ -163,7 +163,8 @@ export class Viewer2D {
     // objects: projectiles as glowing dots with a short trail, summons as rings, assists as translucent discs, cores as diamonds
     { const base = this.env && this.env.length ? Math.min(...this.env.filter((v) => v != null)) : 0, trails = this.etrail || (this.etrail = new Map()), live = new Set();
       for (const e of (s.ents || []).filter((x) => !(x.kind === 6 && x.type === 65535) && x.kind !== 7 && !(x.kind === 4 && x.x === 0 && x.y === 0 && x.z === 0) && Math.abs(x.x) < 400 && Math.abs(x.z) < 400).slice(0, 32)) {
-        live.add(e.id); const q = this.toScreen(e.x, e.z), st = entStyle(e, e.owner >= 0 && this.match.fighters[e.owner] ? this.match.fighters[e.owner].charId : 0), lift = Math.min(40, Math.max(0, e.y - base) * this.scale() * .35), r = Math.max(4, entSize(e) * this.scale() * .9);
+        const st = entStyle(e, e.owner >= 0 && this.match.fighters[e.owner] ? this.match.fighters[e.owner].charId : 0); if (!st || (e.type === 65535 && e.kind <= EK.BEAM && !trails.has(e.id))) continue;
+        live.add(e.id); const q = this.toScreen(e.x, e.z), lift = Math.min(40, Math.max(0, e.y - base) * this.scale() * .35), r = Math.max(4, Math.min(1.2, entSize(e, st)) * this.scale() * .9);
         let tr = trails.get(e.id); if (!tr) trails.set(e.id, tr = []); tr.push([q.x, q.y - lift]); if (tr.length > 12) tr.shift();
         c.save(); c.globalCompositeOperation = 'lighter';
         if (e.kind === EK.BULLET || e.kind === EK.BEAM) {

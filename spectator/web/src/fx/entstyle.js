@@ -1,5 +1,8 @@
 // Look of the non-fighter objects (projectiles, beams, summons, assists, cores): a hand-made table, generic by owner character and type. No game data: the stream only
-// says "a bullet of magi record <type> owned by <fighter>", so the element comes from who fired it; characters with several elements cycle through them by type id.
+// says "a bullet of magi record <type> owned by <fighter>". Known records use the shape, colour and size measured from the game's effect (fxstyle_data.js); for others the
+// element comes from who fired it; characters with several elements cycle through them by type id.
+import { HIDDEN, SHAPES } from './fxstyle_data.js';
+const hidden = new Set(HIDDEN), known = new Map(Object.entries(SHAPES).flatMap(([shape, l]) => l.map(([id, col, r]) => [id, { name: shape, col: '#' + col, core: '#ffffff', shape, glow: .8, r }])));
 export const EK = { BULLET: 1, BEAM: 2, SUMMON: 3, ASSIST: 4, CORE: 5, OBJECT: 6, STAGE: 7 };   // STAGE = a pseudo entity: `type` is the stage BRV pool (HUD only, never drawn)
 export const E = {
   fire: { name: 'fire', col: '#ff7a2a', core: '#fff1b0', shape: 'orb', glow: 1.2 }, ice: { name: 'ice', col: '#8fdcff', core: '#ffffff', shape: 'crystal', glow: .9 },
@@ -21,7 +24,9 @@ const SUMMON_COLS = ['fire', 'ice', 'thunder', 'earth', 'dark', 'flare', 'water'
 /** a colour per character (assists): hand-picked for the main cast, the rest by id */
 const CHAR_COL = { 1: '#e8e8ff', 2: '#7a3cc0', 3: '#c04040', 4: '#8a30d0', 5: '#4a90e0', 6: '#6a2a8a', 7: '#d8d8f0', 8: '#5a3a9a', 9: '#e0b040', 10: '#6a2a60', 11: '#40c070', 12: '#e060c0', 13: '#4a80d0', 14: '#808090', 15: '#c0a060', 16: '#a060d0', 17: '#e8c060', 18: '#b060c0', 19: '#40a0e0', 20: '#e07030', 21: '#c06090', 22: '#a0a0b0', 24: '#4050c0', 25: '#c09040', 26: '#e08080', 27: '#6090c0', 28: '#a0d0e0', 29: '#ffb060', 30: '#e0c070', 31: '#ff7aa0', 32: '#703070', 33: '#f08ab0' };
 export const charColor = (id) => CHAR_COL[id] || ('hsl(' + ((id * 47) % 360) + ',60%,62%)');
+/** -> {name, col, core, shape, glow, r?: metres}, or null for a hit area that shows nothing in the game */
 export function entStyle(ent, ownerChar) {
+  if (ent.kind === EK.BULLET || ent.kind === EK.BEAM) { if (hidden.has(ent.type)) return null; const k = known.get(ent.type); if (k) return k; }
   if (ent.kind === EK.ASSIST) { const c = charColor(ent.type); return { name: 'assist', col: c, core: '#ffffff', shape: 'assist', glow: 1 }; }
   if (ent.kind === EK.SUMMON) return { ...E[SUMMON_COLS[(ent.type || 0) % SUMMON_COLS.length]], shape: 'summon' };
   if (ent.kind === EK.CORE) return { name: 'core', col: '#7fe0ff', core: '#e8fbff', shape: 'core', glow: 1 };
@@ -30,5 +35,5 @@ export function entStyle(ent, ownerChar) {
   const st = E[list[(ent.type == null ? 0 : ent.type) % list.length]];
   return ent.kind === EK.BEAM ? { ...st, shape: 'beam' } : st;
 }
-/** world size (metres) of a projectile from the wire scale byte (size * 32) */
-export const entSize = (ent) => Math.max(.25, Math.min(1.1, (ent.scale || 32) / 32 * .42));
+/** world size (metres) of a projectile from its look and the wire scale byte (size * 32) */
+export const entSize = (ent, st) => st && st.r ? st.r * (ent.scale || 32) / 32 : Math.max(.25, Math.min(1.1, (ent.scale || 32) / 32 * .42));
