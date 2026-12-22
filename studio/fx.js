@@ -685,7 +685,7 @@ function fxDrawElement(ctx, el, key) {
   const { fep, node } = el, I = el.I, B = fxElBase(el, ctx.tick);
   for (const tr of node.tracks) {
     const ch = tr.chan;
-    if (ch === 18 || ch === 151) { fxChildren(ctx, el, tr, key); continue; }
+    if (FX_EMIT.includes(ch)) { fxChildren(ctx, el, tr, key); continue; }
     if (ch === 21) { fxParticles(ctx, el, tr, key + '|t' + tr.index); continue; }
     if (el.expired || node.kind === 255) continue;
     const sg = fxSeg(tr, Math.floor(el.g)); if (!sg) continue;
@@ -728,11 +728,12 @@ function fxDrawElement(ctx, el, key) {
 }
 
 /* ------------------------------------------------------------------ child nodes: ch18 (rate) and ch151 (burst) */
+const FX_EMIT = [18, 151, 26, 150];   // ch18 / ch26: at a rate; ch151 / ch150: a burst per segment. 26 and 150 put the children on the points of a VTL list
 function fxChildren(ctx, el, tr, key) {
   if (el.depth >= 2) return;
   const { fep, node } = el, body = el.I.body, rnd = fxRng(el.seed ^ (0x18 + tr.index)), spawns = [];
-  let acc = 0, lastSeg = null;
-  const steps = Math.floor(el.age);
+  let acc = 0, lastSeg = null, seq = 0;
+  const steps = Math.floor(el.age), onPoints = tr.chan === 26 || tr.chan === 150, burst = tr.chan === 151 || tr.chan === 150;
   // one child (fx.md §2): J = jitter P+4 per axis; kind 1 adds the linked position track (dep 0); vel / acc = P+8 / P+12
   // along normalize(J), added to the child's position rate / acceleration
   const place = (o, r, ni, g) => {
@@ -740,11 +741,26 @@ function fxChildren(ctx, el, tr, key) {
     const cn = body.nodes[ni], pv = cn && cn.kind === 1 && tr.deps.length ? fxVal(el, tr.deps[0], g) : null, p0 = pv ? pv.v : [0, 0, 0];
     return { r, ni, off: J.map((x, k) => p0[k] + x), vel: d.map((x) => x * fxF(fep, o + 8)), acc: d.map((x) => x * fxF(fep, o + 12)) };
   };
+  // ch26 / ch150 (fx-components/E.md 1d, 1f): a point of the list in the element's space
+  const point = (o, r, g) => {
+    const vt = fxVtl(fep, fxS(fep, o + 16)), set = vt && vt.lists[fxS(fep, o + 18)]; if (!set || !set.length) return null;
+    const inOrder = burst ? !!(fxB(fep, o + 22) & 1) : fxB(fep, o + 25) === 1, v = vt.verts[set[inOrder ? seq++ % set.length : Math.trunc(rnd() * (set.length - 1))]] || [0, 0, 0];
+    const sc = (fep.res.MDL[fxS(fep, o + 14)] || {}).scale || 1, ni = fxS(fep, o + 12), cn = body.nodes[ni];
+    let P = new THREE.Vector3(v[0] * sc, v[1] * sc, v[2] * sc), D = P.clone();
+    if (cn && cn.kind === 1) { const E = fxElMat(el, node.byChan.has(14) ? node.byChan.get(14).index : null, g); P.applyMatrix4(E); D = P.clone().sub(fxPos(E)); }   // kind 1 has no parent matrix afterwards: turned and scaled here
+    D.normalize(); const d = [D.x, -D.y, -D.z];
+    return { r, ni, off: [P.x, -P.y, -P.z], vel: d.map((x) => x * fxF(fep, o + 4)), acc: d.map((x) => x * fxF(fep, o + 8)) };
+  };
   for (let r = 0; r <= steps; r++) {
     const g = fxElTime(el, r); if (!(el.node.flags & 2) && Math.floor(g) >= node.duration) break;
     const sg = fxSeg(tr, Math.floor(g)); if (!sg) break;
     const o = sg.o;
-    if (tr.chan === 18) {
+    if (onPoints) {
+      if (fxS(fep, o + 12) < 0 || fxS(fep, o + (burst ? 20 : 22)) < 0) continue; let n;
+      if (burst) { if (sg === lastSeg) continue; lastSeg = sg; n = Math.trunc(fxF(fep, o)); }
+      else { acc += fxF(fep, o) * 0.5; if (acc < 1) continue; n = Math.trunc(acc); acc -= n + fxF(fep, o) * fxH(fep, o + 20) * 0.5; }
+      for (let i = 0; i < n; i++) { const c = point(o, r, g); if (c && (burst || fxB(fep, o + 24) >= 100 || rnd() * 100 < fxB(fep, o + 24))) spawns.push(c); }
+    } else if (tr.chan === 18) {
       const rate = fxF(fep, o), ni = fxS(fep, o + 16); if (ni < 0 || fxS(fep, o + 20) < 0) continue;
       acc += rate * 0.5;
       if (acc >= 1) {
@@ -1422,7 +1438,7 @@ function fxRunInstance(ctx, inst, rec, key, t0, extra) {
     for (const ni of sp.nodes) {
       const node = body.nodes[ni]; if (!node || (ctx.opts.mute && ctx.opts.mute.has(ni))) continue;
       const el = fxElement(I, node, sp.frame, t - sp.frame, null);
-      if (el.expired && !(node.flags & 1) && !node.byChan.has(21) && !node.byChan.has(18) && !node.byChan.has(151)) continue;
+      if (el.expired && !(node.flags & 1) && !node.byChan.has(21) && !FX_EMIT.some((c) => node.byChan.has(c))) continue;
       fxDrawElement(ctx, el, `${key}|${sp.frame}|${ni}`);
     }
   }

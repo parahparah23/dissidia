@@ -1,13 +1,15 @@
-// EX Burst camera: a close, low, orbiting shot of the burster and the victim. Phases follow the burster's scripts (8000 intro, 8101/8102 hits, 8500 finish, 8600 release).
-export function cineShot(A, B, cine) {
-  const t = cine.gt;
-  const mx = (A.x + B.x) / 2, mz = (A.z + B.z) / 2, my = (A.y + B.y) / 2 + 1.25, sep = Math.hypot(A.x - B.x, A.z - B.z), th = Math.atan2(B.z - A.z, B.x - A.x);
-  const side = th + Math.PI / 2 * (cine.a % 2 ? 1 : -1);
-  const ph = cine.phase; let dist, h, orbit, wB = 0;
-  if (ph === 0) { dist = 8.2 - 3.2 * Math.min(1, (t - cine.t0) / 2.2) ; h = 1.8; orbit = .25; }
-  else if (ph === 1) { dist = Math.max(4.4, sep * 1.05 + 3.6); h = .8 + Math.sin(t * .8) * .35; orbit = Math.sin(t * .45) * .55; }
-  else if (ph === 2) { dist = 4.2; h = .9; orbit = .75; wB = .55; }
-  else { dist = 8.5; h = 2.4; orbit = 1.1; }
-  const a = side + orbit, ly = my + (B.y - A.y) * wB * .5;
-  return { px: mx + Math.cos(a) * dist, py: my - 1.25 + h + dist * .05, pz: mz + Math.sin(a) * dist, lx: mx + (B.x - mx) * wB, ly, lz: mz + (B.z - mz) * wB };
+// EX Burst camera where the game's own shots are not there (no disc, a character that is not on it): a new angle on every new script of the burster.
+import * as THREE from 'three';
+const cam = new THREE.PerspectiveCamera(), V = new THREE.Vector3();
+/** A = the burster, B = the victim (scene coordinates); cine = {phase, cut, a}; the screen {fov, aspect} -> {pos, look}. Phase 0 = lead-in: a low close-up of the burster; 1 = prompts: three-quarter shots of both; 2 = finisher: low and wide */
+export function cineShot(A, B, cine, { fov, aspect }) {
+  const sep = Math.hypot(B.x - A.x, B.z - A.z), dir = sep > .1 ? Math.atan2(B.x - A.x, B.z - A.z) : A.yaw || 0, side = cine.a % 2 ? 1 : -1;
+  if (cine.phase === 0) { const a = dir + side * .85, d = 3.1 * Math.max(1, 1 / aspect); return { pos: new THREE.Vector3(A.x + Math.sin(a) * d, A.y + .6, A.z + Math.cos(a) * d), look: new THREE.Vector3(A.x, A.y + 1.15, A.z) }; }
+  const odd = cine.cut % 2, wide = cine.phase === 2, a = dir + side * (odd ? -1 : 1) * (Math.PI / 2 - (wide ? .2 : .55 + .12 * (cine.cut % 3))), look = new THREE.Vector3((A.x + B.x) / 2, (A.y + B.y) / 2 + 1.05, (A.z + B.z) / 2), pos = new THREE.Vector3();
+  cam.fov = fov; cam.aspect = aspect; cam.near = .1; cam.updateProjectionMatrix();
+  for (let d = wide ? 6 : 4.2, i = 0; i < 40; i++, d *= 1.12) {   // back until both stand inside the picture
+    pos.set(look.x + Math.sin(a) * d, look.y + (wide ? -.65 : odd ? .9 : -.25), look.z + Math.cos(a) * d); cam.position.copy(pos); cam.lookAt(look); cam.updateMatrixWorld(true);
+    if ([A, B].every((f) => [0, 1.9].every((h) => { V.set(f.x, f.y + h, f.z).project(cam); return V.z < 1 && Math.abs(V.x) < .82 && Math.abs(V.y) < .8; }))) break;
+  }
+  return { pos, look };
 }

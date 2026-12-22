@@ -43,7 +43,7 @@ try {
       let n = 0;
       for (const d of shotsAt) {
         await seek(w.t0 + d, 900);
-        const info = await p.evaluate(() => { const v = window.__spectator.view, s = v.session.sample(); return { cine: s.cine ? { phase: s.cine.phase, k: +s.cine.k.toFixed(2), prog: +s.cine.prog.toFixed(2), dmg: Math.round(s.cine.dmg) } : null, ov: !!document.querySelector('.cine-ex'), splash: !!document.querySelector('.cx-splash') }; });
+        const info = await p.evaluate(() => { const v = window.__spectator.view, s = v.session.sample(); return { cine: s.cine ? { phase: s.cine.phase, k: +s.cine.k.toFixed(2), hits: s.cine.hits, dmg: Math.round(s.cine.dmg) } : null, ov: !!document.querySelector('.cine-ex'), splash: !!document.querySelector('.cx-splash') }; });
         console.log('t0', d.toFixed(1), JSON.stringify(info));
         const f = `${process.env.SHOTS || 'shots'}/${TAG}_burst_${String(++n).padStart(2, '0')}.png`; await (await p.$('.stage')).screenshot({ path: f }); console.log('shot', f);
         if (d > 0.4 && d < span - 0.3) ok(info.ov && info.cine, 'overlay up inside the burst at +' + d.toFixed(1));

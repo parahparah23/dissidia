@@ -245,6 +245,16 @@ Update FUN_0894FF88, **confirmed**:
 
 Data: Bartz `EX_EISYO2` = `{rate 2, child 8, MDL 95, VTL 0, list 0, @20 30, 100 %, sequential}`.
 
+**Placement, read in the code 22 Dec 2026 (confirmed; same for ch150).** `J = VTL.v[list[idx]] · MDLref.scale`; `T` = the spawner's
+element matrix E (elem+80; the dependency on ch14 is not read). FUN_089488A8: child kind 1 -> `pos = E·J`, `dir = E·J − E.t`;
+kinds 0, 2-8 -> `pos = dir = J` (the parent link or the frozen base applies E later); kind 9 -> `(parentMat·T)·J`.
+`dir` is normalised, **vel = dir·@4, acc = dir·@8**, then y and z of all three are negated (0x0894FD14..FD80).
+A random pick is `trunc(rand · (count − 1))` (the last entry almost never comes), and the vertex is picked **before** the
+probability roll, so a refused emission still uses it up. @22 is only a gate (exit if < 0). m0 resets acc and seq, m1 only acc.
+
+31 of the 34 characters use ch26 or ch150. Example: Ultimecia's EX Burst `EX_ATTACK` = `{rate 4, child 1, MDL 59, VTL 5, @20 14}`:
+two arrows every 15 ticks around the victim. It runs 400 ticks, across the script change 8101 -> 8102.
+
 ### 1e. ch30 (28 B)
 Same as 26, with these shifts: @22 s16, @24 s16 = the child's rotation track, @26 probability,
 @27 order. After the spawn it writes `atan2`-based angles (degrees, 180/π) into the child's rotation
@@ -256,6 +266,9 @@ m0 and m5 set `fire = 1`. m2 calls FUN_0894F990 only when `fire` is set, then cl
 per segment start or loop**. The fields match ch26 (@0 count/rate, @4, @8, @12 child, @14 MDL, @16 VTL,
 @18 list, @20, @22 mode). **strong.** Data: Gilgamesh `RETRVIEWTER_KISEKI` uses eight of them
 (child nodes 0..7, MDL 6).
+
+Read 22 Dec 2026 (confirmed): the count is `trunc(@0)` (no dt, no probability, no cooldown); **@22 is a u8, bit 0 = in order**,
+else random; @20 is a gate (exit if < 0); byte 23 is not read. The running index persists between bursts.
 
 ### 1g. ch108 (25 B, 21 B state): place the element on a VTL vertex
 @16 MDL, @18 VTL, @20 list, @22 mode (0 = vertex index in state+16, 1 = random via FUN_08954918),

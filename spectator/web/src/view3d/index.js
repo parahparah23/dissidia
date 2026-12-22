@@ -39,6 +39,11 @@ export async function create3D(stage, match, { camera = 'follow', session } = {}
   const v = new Viewer3D(stage, match, camera, session); v.bo = await loadBlockout(match.stage); await v.init(); return v;
 }
 
+/** a dark, slightly blue gradient behind a burst when the game's backdrop is not there */
+function darkBackdrop() {
+  const c = document.createElement('canvas'); c.width = 4; c.height = 256; const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, '#04050f'); g.addColorStop(.55, '#1a2048'); g.addColorStop(1, '#05060f'); x.fillStyle = g; x.fillRect(0, 0, 4, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
 class Viewer3D {
   constructor(stage, match, camera, session) {
     this.facing = new FacingTracker(); this.kind = '3d'; this.stage = stage; this.match = match; this.mode = camera; this.focus = 0; this.session = session;
@@ -55,7 +60,7 @@ class Viewer3D {
     this.arenaR = ARENA_M; this.az = Math.PI * 0.5; this.look = new THREE.Vector3(); this.cpos = new THREE.Vector3(0, 9, 16); this.shake = 0; this.t = 0; this._stageTok = 0;
     this.fighters = match.fighters.map((f, i) => this.makeFighter(f, i));
     this.sparks = this.makeSparks(); this.shards = this.makeShards(); this.lockRing = this.makeLockRing(); this.entLayer = new EntityLayer(this.scene); if (session) this.discfx = new DiscFxLayer(this.scene, this.renderer, session);
-    this.tmp = new THREE.Vector3(); this.mfx = new MoveFxPlayer(match); this.mfx3 = new MoveFx3D(this.scene); this._cineK = 0; this._koK = 0; this._ckk = 0; this._ko = null; this._ls = null; this._bshot = null; this._bK = 0; this._bCut = null; this._own = null; this._shot = null; this._bstages = new Map(); this.baseFov = 42;
+    this.tmp = new THREE.Vector3(); this.mfx = new MoveFxPlayer(match); this.mfx3 = new MoveFx3D(this.scene); this._koK = 0; this._ckk = 0; this._ko = null; this._ls = null; this._bshot = null; this._bK = 0; this._bCut = null; this._own = this._dark = null; this._foeAlpha = 1; this._shot = null; this._bstages = new Map(); this.baseFov = 42;
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
     this._isoKey = isoState.ready ? isoState.name : 'err:' + isoState.error;
     this.unIso = isoState.on(() => { const k = isoState.ready ? isoState.name : 'err:' + isoState.error; if (k === this._isoKey) return; this._isoKey = k; if (isoState.ready) this.upgradeAll(); this.ensureStage(); });   // (only when the disc changes: keepCopy's progress ticks emit hundreds of times)
@@ -219,7 +224,7 @@ class Viewer3D {
     if (e.k === 'hit') { const fi = this.fighters[e.src]; if (fi && fi.rig) { if (e.kind === 'hp') fi.rig.hpHint = 0.9; if (fi.kind === 'standin' && fi.rig.landed) fi.rig.landed(e.kind === 'hp'); } }
     if (e.k === 'hpMove') { const fi = this.fighters[e.src]; if (fi && fi.kind === 'standin' && fi.rig && fi.rig.hpMove) fi.rig.hpMove(e.name, recipeForHp(fi.f.charId, e.name).kind); }
     if (e.k === 'hpMove') this.mfx.hpMove(e, this._ls);
-    else if (e.k === 'hit' && this._cine && e.src === this._cine.a && e.dst === this._cine.b && this.match.fighters[e.src]) this.mfx.impact(e.dst, e.src, charElement(this.match.fighters[e.src].charId), e.kind === 'hp', e.t);   // EX Burst hits get a themed impact
+    else if (e.k === 'hit' && this._cine && e.src === this._cine.a && e.dst === this._cine.b && this.match.fighters[e.src] && !(this.discfx && this.discfx.owns(e.src))) this.mfx.impact(e.dst, e.src, charElement(this.match.fighters[e.src].charId), e.kind === 'hp', e.t);   // EX Burst hits get a themed impact
   }
   recentHp(i, t) { const log = this.session && this.session.eventLog; if (!log) return null; for (let k = log.length - 1; k >= 0 && k > log.length - 400; k--) { const e = log[k]; if (e.k === 'hpMove' && e.src === i && t - e.t >= 0 && t - e.t < 5) return e.name; } return null; }
   hitSpark(slot, hp) {
@@ -271,7 +276,7 @@ class Viewer3D {
   /** The game's y is absolute (a stage floor sits at y = 12 or -20, with ledges): a per-fighter lower envelope (drops at once, rises at 1.5 m/s) is the ground, so fighters
    *  stand on the drawn floor and jumps still show; positions saturated at the wire limit (+-1024 = parked / off-stage) are hidden. */
   groundSample(s, dt0) {
-    const env = this.env || (this.env = []), bo = this.bo, gd = gameDt(this, s, dt0), dt = Math.max(0, gd), snap = gd < 0; this.dtGame = dt; this.snapGame = snap; if (this._own) return { ...s, fighters: s.fighters.map((f, i) => (i === this._own.a || i === this._own.b ? f : { ...f, out: true })) };   // game time, not wall clock: a paused replay changes nothing, a seek snaps
+    const env = this.env || (this.env = []), bo = this.bo, gd = gameDt(this, s, dt0), dt = Math.max(0, gd), snap = gd < 0; this.dtGame = dt; this.snapGame = snap; if (this._own) return { ...s, fighters: s.fighters.map((f, i) => (i === this._own.a || i === this._own.b ? f : { ...f, out: true })) }; if (this._dark) s = { ...s, fighters: s.fighters.map((f, i) => (i === this._dark.a || i === this._dark.b ? f : { ...f, out: true })) };   // game time, not wall clock: a paused replay changes nothing, a seek snaps
     return { ...s, fighters: s.fighters.map((f, i) => {
       const far = !isFinite(f.x) || Math.abs(f.x) > 1000 || Math.abs(f.z) > 1000 || Math.abs(f.y) > 1000 || f.y < -300;   // (parked fighters of a tag swap)
       if (far) return { ...f, out: true };
@@ -332,10 +337,6 @@ class Viewer3D {
         if (m <= 1.001) break; const dir = tpos.clone().sub(tlook); dir.multiplyScalar(Math.min(1.5, m)); tpos = tlook.clone().add(dir);
       }
     }
-    // EX Burst: close, low, orbiting shot of the two fighters (blended in and out by the window's ease)
-    { const cine = this._cine; this._cineK += ((cine && this.mode !== 'free' ? cine.k : 0) - this._cineK) * Math.min(1, dt * 6); if (this._cineK < .002) this._cineK = 0;
-      if (cine && this._cineK > .01) { const sh = cineShot(F[cine.a], F[cine.b], cine); tpos = tpos.clone().lerp(new THREE.Vector3(sh.px, sh.py, sh.pz), this._cineK); tlook = tlook.clone().lerp(new THREE.Vector3(sh.lx, sh.ly, sh.lz), this._cineK); }
-      this.renderer.toneMappingExposure = 1.1 - .3 * this._cineK; }
     // multi-kill shot (fx/multiko_fx.js -> koShot): both victims and the attacker framed from the side (double) / orbiting (triple and up), blended in and out; not in free mode or with reduced motion
     { const ko = this._ko, now = performance.now(), on = ko && this.mode !== 'free' && !ko.calm && now - ko.t0 < ko.ms;
       this._koK += ((on ? 1 : 0) - this._koK) * Math.min(1, dt * 5); if (this._koK < .002) { this._koK = 0; if (ko && now - ko.t0 >= ko.ms) this._ko = null; }
@@ -349,7 +350,7 @@ class Viewer3D {
           tpos = tpos.clone().lerp(new THREE.Vector3(cx + Math.cos(a) * dist, cy + hh, cz + Math.sin(a) * dist), this._koK); tlook = tlook.clone().lerp(new THREE.Vector3(cx, cy + 1.2 + dist * tv * .3, cz), this._koK);   // (looking a little above the victims: they sit below the banner)
         }
       }
-      this._ckk = Math.max(this._cineK, this._koK); }
+      this._ckk = this._koK; }
     // banter close-up (banter/ui.js): a hard cut to the speaker (the eased camera is snapped), blended in / out by `_bK`
     { const bs = this._bshot, full = bs && bs.mode === 'full' && this.mode !== 'free', sh = full ? this.introShot(bs, this.cam.fov, bs.vis || 1) : null;
       this._bK += ((sh ? 1 : 0) - this._bK) * Math.min(1, dt * (sh ? 9 : 5)); if (this._bK < .002) this._bK = 0;
@@ -389,33 +390,46 @@ class Viewer3D {
   burstSpace(s) {
     const S = this.session; if (!S || !this.discfx) return s; const ok = (i) => { const fi = this.fighters[i]; return fi && fi.kind === 'iso' && [this.discfx.ready(fi.f.charId), this.burstStage(fi.f.charId)].every(Boolean); };
     s.fighters.forEach((f, i) => { if (f.exMode) ok(i); });   // loaded while a burst is possible, so it starts without a hitch
-    const w = S.ownBurst(s.t), own = w && ok(w.a) ? w : null, was = S.burstSpace; S.burstSpace = own ? 'own' : 'stage';
-    if (own !== this._own) { if (this._own) this.leaveBurst(); if (own) this.enterBurst(own); }
+    const w = S.ownBurst(s.t), own = w && ok(w.a) ? w : null, was = S.burstSpace, c = s.cine; S.burstSpace = own ? 'own' : 'stage';
+    const dark = !own && c && this.mode !== 'free' && !(ok(c.a) && s.t - c.t0 < .5) ? c.w : null;   // (the first moments of a burst are still on the stage)
+    if (own !== this._own || dark !== this._dark) { if (this._own || this._dark) this.leaveBurst(); if (own || dark) this.enterBurst(own, dark); }
     return S.burstSpace === was ? s : S.sample(s.t);
   }
-  enterBurst(w) {
-    this._own = w; this._bstage = this.burstStage(this.fighters[w.a].f.charId); this._bscene = new THREE.Scene(); this._bscene.background = new THREE.Color(0); this._bscene.add(this._bstage.group); this._camInit = false; this._cineK = 0; this.renderer.toneMappingExposure = 1.1; this.tags.style.display = 'none';
+  enterBurst(own, dark) {
+    this._own = own; this._dark = dark; this._bscene = new THREE.Scene(); this._camInit = false; this.tags.style.display = 'none';
+    if (dark) { this._bscene.background = this.darkSky || (this.darkSky = darkBackdrop()); return; }
+    this._bstage = this.burstStage(this.fighters[own.a].f.charId); this._bscene.background = new THREE.Color(0); this._bscene.add(this._bstage.group);
     if (this.mode === 'free') { this._freeAt = [this.cam.position.clone(), this.controls.target.clone()]; const d = this.cam.position.clone().sub(this.controls.target).clampLength(4, 12); this.controls.target.set(0, 1.2, 0); this.cam.position.copy(this.controls.target).add(d); }   // the viewer keeps the angle, around the burst
   }
   leaveBurst() {
-    const pre = this._own.pre, by = this.bo ? this.bo.baseY : 0; this._own = this._shot = null; this._bstage.group.visible = false; this._camInit = false; this.yawF = null; this.tags.style.display = ''; this.cam.fov = this.baseFov; this.cam.updateProjectionMatrix();
+    const own = this._own, pre = own && own.pre, by = this.bo ? this.bo.baseY : 0; this._own = this._dark = this._shot = null; if (own) this._bstage.group.visible = false; this.fadeFoe(this._faded, 1); this._camInit = false; this.yawF = null; this.tags.style.display = ''; this.cam.fov = this.baseFov; this.cam.updateProjectionMatrix();
     this.arena.group.visible = !this.real; if (this.platforms) this.platforms.visible = !this.real; if (this.real) this.real.main.visible = true; this.fighters.forEach((fi) => { fi.ring.visible = fi.disc.visible = true; });
-    if (this.mode === 'free') { if (this._freeAt) { this.cam.position.copy(this._freeAt[0]); this.controls.target.copy(this._freeAt[1]); } else if (pre) { const m = new THREE.Vector3((pre.a.x + pre.b.x) / 2, Math.min(pre.a.y, pre.b.y) - by, (pre.a.z + pre.b.z) / 2); this.cam.position.add(m); this.controls.target.add(m); } } this._freeAt = null;
+    if (own && this.mode === 'free') { if (this._freeAt) { this.cam.position.copy(this._freeAt[0]); this.controls.target.copy(this._freeAt[1]); } else if (pre) { const m = new THREE.Vector3((pre.a.x + pre.b.x) / 2, Math.min(pre.a.y, pre.b.y) - by, (pre.a.z + pre.b.z) / 2); this.cam.position.add(m); this.controls.target.add(m); } } this._freeAt = null;
   }
   /** what is drawn inside the burst: no stage, no rings, tags or auras; black until the lead-in's glass breaks */
   burstScene(s) {
-    const w = this._own, st = s.fighters[w.a], fi = this.fighters[w.a], bank = this.discfx.bank(fi.f.charId), tick = st.mt * 2;
+    const w = this._own || this._dark, st = s.fighters[w.a], fi = this.fighters[w.a];
     this.arena.group.visible = false; if (this.platforms) this.platforms.visible = false; if (this.real) this.real.main.visible = false;
     for (const i of [w.a, w.b]) { const f = this.fighters[i]; f.ring.visible = f.disc.visible = f.aura.visible = f.line.visible = false; }
+    if (this._dark) return; const bank = this.discfx.bank(fi.f.charId), tick = st.mt * 2; this.fadeFoe(w.b, this.discfx.foeAlpha(w, s.t));
     this._bstage.group.visible = !(st.script === 8000 && tick < glassTick(bank.timelines.get(fi.rig.motionOf(st.script, st.motion)))); this._bstage.update(s.t * 60);
+  }
+  /** the victim's see-through ramp of some bursts */
+  fadeFoe(i, a) {
+    if (this._foeAlpha === a && this._faded === i) return; const was = this._faded; this._foeAlpha = a; this._faded = i; if (was != null && was !== i) this.setAlpha(was, 1); if (i != null) this.setAlpha(i, a);
+  }
+  setAlpha(i, a) {
+    const fi = this.fighters[i]; if (!fi) return; fi.model.visible = a > .01;
+    fi.model.traverse((n) => { if (!n.isMesh || n.userData.xray) return; for (const m of Array.isArray(n.material) ? n.material : [n.material]) { const o = m.userData.solid || (m.userData.solid = { transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest }), t = a < .99 || o.transparent; if (m.transparent !== t) { m.transparent = t; m.needsUpdate = true; } m.opacity = o.opacity * a; m.alphaTest = o.alphaTest * a; } });
   }
   /** the middle of a fighter's body (the animation carries it away from where the fighter stands) */
   bodyAt(i) { const fi = this.fighters[i], rig = fi.kind === 'iso' ? fi.rig.active() : null, b = rig ? rig.view.bones[rig.boneIndex('root')] : null; if (!b) return this.chest(i); fi.group.updateMatrixWorld(true); return b.getWorldPosition(new THREE.Vector3()); }
   burstCamera(s, dt) {
-    const w = this._own, fi = this.fighters[w.a], st = s.fighters[w.a], rig = fi.rig.active(), full = fxLevel() === 'full', shot = full ? burstShot(rig, this.discfx.bank(fi.f.charId), rig.mi, st.mt * 2) : null; this._shot = shot;
+    const w = this._own || this._dark, fi = this.fighters[w.a], st = s.fighters[w.a], full = fxLevel() === 'full', rig = this._own && fi.rig.active(), shot = full && rig ? burstShot(rig, this.discfx.bank(fi.f.charId), rig.mi, st.mt * 2) : null; this._shot = shot;
     const fov = shot ? fitFov(shot.fov, this.cam.aspect) : this.baseFov; if (this.cam.fov !== fov) { this.cam.fov = fov; this.cam.updateProjectionMatrix(); }
     if (shot) { fi.model.updateWorldMatrix(true, false); const q = new THREE.Quaternion().setFromRotationMatrix(fi.model.matrixWorld); this.cam.position.copy(shot.pos).applyMatrix4(fi.model.matrixWorld); this.cam.quaternion.copy(q.multiply(shot.quat)); return; }
-    const p = pairShot(this.bodyAt(w.a), this.bodyAt(w.b), this.cam.aspect), k = full || !this._camInit ? 1 : 1 - Math.exp(-dt * 2.2); this._camInit = true;   // reduced motion: one wide shot that follows gently
+    const at = (i) => ({ x: this.fighters[i].group.position.x, y: this.fighters[i].group.position.y, z: this.fighters[i].group.position.z, yaw: s.fighters[i].yaw });
+    const p = this._dark && full && s.cine ? cineShot(at(w.a), at(w.b), s.cine, { fov, aspect: this.cam.aspect }) : pairShot(this.bodyAt(w.a), this.bodyAt(w.b), this.cam.aspect), k = full || !this._camInit ? 1 : 1 - Math.exp(-dt * 2.2); this._camInit = true;   // reduced motion: one wide shot that follows gently
     this.cpos.lerp(p.pos, k); this.look.lerp(p.look, k); this.cam.position.copy(this.cpos); this.cam.lookAt(this.look);
   }
   render(s, dt) {
@@ -442,18 +456,18 @@ class Viewer3D {
       const v = this.tmp.set(st.x * CM, st.y * CM + fi.height + .35, st.z * CM).project(this.cam);
       fi.tag.style.transform = `translate(${(v.x * .5 + .5) * this.w}px, ${(-v.y * .5 + .5) * this.h}px) translate(-50%, -100%)`; fi.tag.style.opacity = v.z < 1 ? 1 : 0;
     });
-    if (this._own) this.burstScene(s);
+    if (this._own || this._dark) this.burstScene(s);
     // objects: projectiles / summons / assists / cores (y relative to the same base as the fighters: the blockout base, else the lowest fighter ground)
     { const own = this._own, base = own ? 0 : this.bo ? this.bo.baseY : (this.env && this.env.length ? Math.min(...this.env.filter((v) => v != null)) : 0), list = (s.ents || []).filter((e) => !(own && (e.kind > 3 || e.type === 65535)) && !(e.kind === 6 && e.type === 65535) && e.kind !== 7 && !(e.kind === 4 && e.x === 0 && e.y === 0 && e.z === 0) && Math.abs(e.x) < 400 && Math.abs(e.z) < 400 && (!this.bo || Math.hypot(e.x - this.bo.centre[0], e.z - this.bo.centre[1]) < this.bo.radius * 2.5 + 40)).slice(0, 32).map((e) => ({ ...e, y: this.bo || own ? e.y - base : Math.max(0, e.y - base) }));
       if (this.discfx) this.discfx.plan(s.t, (y) => (this.bo || own ? y - base : Math.max(0, y - base)), { fx: fxLevel(), low: knobs().level === 2, sample: s, fighters: this.fighters });
       this.entLayer.update(list, dt, (o) => (o >= 0 && this.match.fighters[o] ? this.match.fighters[o].charId : 0), this.discfx && this.discfx.handled); }
     // lock-on ring on the lock target of the followed fighter (fighter camera only)
-    { const fi0 = this.followIdx(s), me = this.mode === 'fighter' && !this._own ? s.fighters[fi0] : null, tg = me && !me.out ? s.fighters[me.target] : null, spr = this.lockRing;
+    { const fi0 = this.followIdx(s), me = this.mode === 'fighter' && !this._own && !this._dark ? s.fighters[fi0] : null, tg = me && !me.out ? s.fighters[me.target] : null, spr = this.lockRing;
       if (tg && !tg.out && !tg.ko && me.target !== fi0) { const fi = this.fighters[me.target]; spr.position.set(tg.x * CM, tg.y * CM + fi.height * 0.55, tg.z * CM); const d = spr.position.distanceTo(this.cam.position); spr.scale.setScalar(Math.max(1.1, d * 0.07)); spr.material.rotation = this.t * 0.8; spr.material.opacity = .8 + Math.sin(this.t * 6) * .15; spr.visible = true; } else spr.visible = false; }
     this._ls = s; this._cine = s.cine || null;
     this.mfx3.update(this._pr = this.mfx.frame(s, (i) => (this.fighters[i] && !s.fighters[i].out ? this.fighters[i].group.position : null), fxLevel(), (i, t) => this.recentHp(i, t), (i) => !!this.discfx && this.discfx.owns(i)), this.cam);
     this.updateParticles(dt);
-    if (this.mode === 'free') this.controls.update(); else if (this._own) this.burstCamera(s, dt); else this.frameCamera(s, dt);
+    if (this.mode === 'free') this.controls.update(); else if (this._own || this._dark) this.burstCamera(s, dt); else this.frameCamera(s, dt);
     if (this.discfx) this.discfx.draw(this.cam);
     this.renderer.info.reset();
     if (this.real) { const pts = []; s.fighters.forEach((st, i) => { if (!st.out && !st.ko) { const g = this.fighters[i].group.position; pts.push({ x: g.x, y: g.y + this.fighters[i].height * .55, z: g.z }); } }); this.real.setFocus(pts, this.cam.position); }
@@ -473,7 +487,7 @@ class Viewer3D {
     this.draw0(); if (bs && bs.mode === 'pip') this.drawPip(bs);
   }
   draw0() {
-    if (this._own) { const r = this.renderer, S = this.scene, bg = S.background, fog = S.fog; S.background = S.fog = null; r.autoClear = false; r.clear(); r.render(this._bscene, this.cam); r.clearDepth(); r.render(S, this.cam); r.autoClear = true; S.background = bg; S.fog = fog; return; }
+    if (this._own || this._dark) { const r = this.renderer, S = this.scene, bg = S.background, fog = S.fog; S.background = S.fog = null; r.autoClear = false; r.clear(); r.render(this._bscene, this.cam); r.clearDepth(); r.render(S, this.cam); r.autoClear = true; S.background = bg; S.fog = fog; return; }
     if (this.real && this.skyScene) { const r = this.renderer; r.autoClear = false; r.clear(); r.render(this.skyScene, this.cam); r.clearDepth(); r.render(this.scene, this.cam); r.autoClear = true; }   // the far sky is its own pass (it never covers the stage)
     else this.renderer.render(this.scene, this.cam);
   }
@@ -486,7 +500,7 @@ class Viewer3D {
     if (live || this._sh) { q.mesh.instanceMatrix.needsUpdate = true; this._sh = live; }
   }
   dispose() {
-    this.disposed = true; this._bstages.forEach((p) => p.then((b) => b && b.dispose())); if (this.session) this.session.burstSpace = 'stage'; this._ro.disconnect(); this.unIso(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); if (fi.cache) fi.cache.forEach((p) => p.then((x) => { if (x.rig !== fi.rig && x.rig.dispose) x.rig.dispose(); }).catch(() => {})); });
+    this.disposed = true; if (this.darkSky) this.darkSky.dispose(); this._bstages.forEach((p) => p.then((b) => b && b.dispose())); if (this.session) this.session.burstSpace = 'stage'; this._ro.disconnect(); this.unIso(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); if (fi.cache) fi.cache.forEach((p) => p.then((x) => { if (x.rig !== fi.rig && x.rig.dispose) x.rig.dispose(); }).catch(() => {})); });
     this.mfx3.dispose(); if (this.discfx) this.discfx.dispose(); this.entLayer.dispose(); this.controls.dispose(); this.arena.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); this.canvas.remove(); this.tags.remove();
   }
 }

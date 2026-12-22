@@ -9,7 +9,7 @@ import { SpawnedLayer } from './spawned.js';
 import { runTick } from '../fx/runs.js';
 import { fxUpdate, fxDispose, projVisuals, fxInstances, fxGroupHas, FX_ROOT_BONE } from '../fx/disc/fxcore.js';
 
-const HIT_WINDOW = 0x0200, HIT_REACH = 8, HIT_LIFE = 2;
+const FOE_OUT = 0x0220, FOE_IN = 0x011F, HIT_WINDOW = 0x0200, HIT_REACH = 8, HIT_LIFE = 2, BURST_LIFE = 8;   // s an effect may outlive the script that started it
 const TAIL = 1.5;   // seconds a shot's effect may fade after the shot ended (the slowest fade is 30 ticks; the rest is for birth effects)
 const E = new THREE.Euler(0, 0, 0, 'YXZ');
 /** the session time at which a run was at timeline tick T (the inverse of runTick; a hit stop counts as its first moment) */
@@ -74,14 +74,27 @@ export class DiscFxLayer {
   /** what fighter i's scripts started: trails, casts, glows, weapons (projectiles come from the stream). An effect reads the body where it was at its own tick. */
   run(i, f, t, low) {
     if (!this.owns(i)) return;
-    for (const run of this.session.runs.at(i, t, HIT_LIFE)) {
+    for (const run of this.session.runs.at(i, t, this.own && this.own.a === i ? BURST_LIFE : HIT_LIFE)) {
       const own = this.here(run.t0) && this.runView(i, run, t, !!f.exMode); if (!own || this.bad.has(own.key)) continue;
-      if (!own.ended && this.spawned.held(own, run.char, this.list)) this.noProps.add(i); if (low) continue;
+      if (!own.ended && this.spawned.held(own, run.char, this.list)) this.noProps.add(i); const burst = this.own && this.own.a === i;
+      if (burst) own.ctx.foePosAt = (T) => { const r = this.session.rootAt(this.own.b, timeOf(run, T)); return new THREE.Vector3(r.x, r.y, r.z); };
       for (const x of fxInstances(own.bank.fx, own.tl, own.ctx)) {
-        if (x.type !== 'fx' || x.tick > Math.min(own.tick, own.endTick)) continue;
+        if (x.tick > Math.min(own.tick, own.endTick)) continue;
+        if (burst && x.type === 'proj' && !(run.t1 != null && t - run.t1 > HIT_LIFE) && !this.streamed(i, own.bank.magi, x.proj, timeOf(run, x.tick))) this.list.push({ ...x, ctx: own.ctx, key: own.key, of: 'burst', i });   // (the stream rarely has a burst's shots: they fly by their record)
+        if (x.type !== 'fx' || low) continue;
         this.list.push({ ...x, end: x.kind === 'ranged' ? Math.min(x.end ?? Infinity, own.endTick) : x.end, ctx: own.ctx, key: own.key, of: 'run', i });
       }
     }
+  }
+  /** the stream shows this shot itself */
+  streamed(i, magi, rec, t) { return this.session.shots.list.some((s) => s.owner === i && Math.abs(s.t0 - t) < .35 && magi.get(s.type) === rec); }
+  /** how solid the victim of burst w is at time t: the burster's scripts fade them out and in, and it lasts until something changes it */
+  foeAlpha(w, t) {
+    const ev = []; for (const run of this.session.runs.lists[w.a] || []) {
+      if (run.t0 < w.own0 - .1 || run.t0 > t) continue; const own = this.fighters[w.a].kind === 'iso' && this.runView(w.a, run, t, true); if (!own) continue;
+      for (const e of own.tl.keyed) if ((e.op === FOE_OUT || e.op === FOE_IN) && own.pass(e.x) && e.frame <= Math.min(own.tick, own.endTick)) ev.push([timeOf(run, e.frame), e.op === FOE_IN ? 1 : -1, e.args[0] || 1, e.op === FOE_IN ? 1 : (e.args[1] || 0) / 100]);
+    }
+    ev.sort((a, b) => a[0] - b[0]); let a = 1; ev.forEach(([at, dir, n, goal], k) => { const step = (Math.min(t, k + 1 < ev.length ? ev[k + 1][0] : t) - at) * 60 / n; a = dir > 0 ? Math.min(Math.max(a, goal), a + step) : Math.max(Math.min(a, goal), a - step); }); return a;
   }
   /** aeons and weapons: the stream's summoned objects that have a model here need no light pillar */
   objects(t, yOf, sample) {
