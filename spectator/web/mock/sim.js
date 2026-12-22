@@ -188,10 +188,15 @@ export function createSim(info, seed) {
 }
 
 /** Run a whole match headless -> {info, frames, result}. */
+/** what the match can be filtered by in the history (the server's HISTORY_EVENTS) */
+export function eventKinds(frames) {
+  const K = { exBurst: 'exb_start', exOn: 'ex_mode_start', assist: 'assist_call', summon: 'summon', chase: 'chase', tagIn: 'tag_in', brvBreak: 'brv_break' }, out = new Set();
+  for (const f of frames) for (const e of f.ev) if (K[e.k]) out.add(K[e.k]); return [...out];
+}
 export function simulate(opts, maxFrames = 20000) {
   const info = makeInfo(opts), sim = createSim(info, opts.seed), frames = [];
   while (!sim.over && frames.length < maxFrames) frames.push(sim.step());
-  info.live = false; info.endedAt = info.startedAt + frames.length / FPS * 1000; info.duration = frames.length / FPS; info.result = sim.result;
+  info.live = false; info.endedAt = info.startedAt + frames.length / FPS * 1000; info.duration = frames.length / FPS; info.result = sim.result; info.eventKinds = eventKinds(frames);
   return { info, frames, result: sim.result };
 }
 
@@ -205,7 +210,7 @@ export function header(info) {
     return { fid: i, team: f.team, owner, char_id: f.char, costume: f.costume, role: idx < info.active ? 0 : info.mode === 'party' ? 2 : 1, hp_max: f.hpMax, brv_base: f.brvMax, party_pos: idx };
   });
   const out = { id: info.id, mode: MODE_CODE[info.mode] || 9, stage_id: info.stage, team_count: Math.max(...info.fighters.map((f) => f.team)) + 1, rules: info.rules, fighters, players,
-    start_unix: Math.floor(info.startedAt / 1000), live: info.live, viewers: info.viewers };
+    start_unix: Math.floor(info.startedAt / 1000), live: info.live, viewers: info.viewers, event_kinds: info.eventKinds || [] };
   if (info.endedAt) out.duration = info.duration;
   // match details (ui/details.js): rules + Judgement, and a build per fighter from real item ids (the names come from the viewer's disc)
   { const n = (info.seed | 0) || info.id.length; out.details = { judgement: n % 5, rule_header: [0, 0, n % 5, 0], scalers: [100, 100, 100, 100, n % 3 ? 100 : 150, 100, 2, 100, 100, n % 2 ? 20 : 30, 25, 10, 100, 100, 100, 100, 100, 100, 100, 100, 5] };

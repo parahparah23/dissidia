@@ -38,4 +38,11 @@ ok(at(L, 10003, 20, { ex: true }).join() === 'wep6', 'the same combo in EX Mode:
 ok(at(13, 1, 0).join() === 'wep0' && at(13, 1, 0, { ex: true }).join() === 'wep1', 'Cloud: Buster Sword at rest, EX blade in EX Mode');
 ok(at(15, 1, 0).join() === 'wep0' && at(15, 1, 0, { ex: true }).join() === 'wep1', 'Squall: silver gunblade at rest, blue one in EX Mode');
 ok(at(9, 1, 0).join() === 'wep0,wep17', 'Bartz: sword + cape at rest -> ' + at(9, 1, 0));
+// the switches count 60 Hz ticks, a motion's frames are 30 Hz
+ok(at(L, 10003, 32).join() === 'wep2', 'Lightning combo: tick 64 is back at wep2 -> ' + at(L, 10003, 32));
+ok(at(9, 8101, 20).join() === 'wep0,wep11,wep12,wep13,wep15,wep17,wep2,wep4,wep6' && !at(9, 8101, 10).includes('wep2') && !at(9, 8101, 30).includes('wep2'), 'Bartz burst 8101: eight weapons from tick 32 to 56 -> ' + at(9, 8101, 20));
+ok(models[27].rest.body !== 0 && models[27].gmo.bones.find((b) => b.drawPart === models[27].rest.body).name === 'p_eht110', 'Laguna: his body is not a weapon');
+ok(ids.every((id) => id === 27 || models[id].rest.body === 0), 'everyone else: the body is part 0');
+ok(at(27, 1, 0).join() === 'machinegun1' && at(27, 8000, 5).join() === 'missile_launcher1' && at(27, 8101, 5).join() === 'machinegun1', 'Laguna holds one weapon -> ' + [at(27, 1, 0), at(27, 8000, 5), at(27, 8101, 5)].join(' | '));
+{ const m = models[30], b = (s) => at(30, s, 5, { ex: true, kept: W.keptSwitches(m.tl, m.map, s) }).join(); ok([8000, 8101, 8102, 8500].every((s) => b(s) === '') && b(1) === 'wep0,wep16', 'Vaan: empty hands from the lead-in to the end of the burst -> ' + [b(8000), b(8101), b(8500), b(1)].join(' | ')); }
 if (fail) { console.log(fail + ' FAILED'); process.exit(1); } console.log('all ok');

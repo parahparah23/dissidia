@@ -4,9 +4,12 @@ import { matchRow, emptyState, spinner } from './common.js';
 import { lobbyEvents } from '../alerts.js';
 import { backdrop } from '../art.js';
 
+/** what a battle can be filtered by: the server's HISTORY_EVENTS (tools/spectate_server/schema.py) */
+const EVENTS = [['exb_start', 'EX Burst'], ['ex_mode_start', 'EX Mode'], ['assist_call', 'Assist'], ['summon', 'Summon'], ['chase', 'Chase'], ['tag_in', 'Tag in'], ['brv_break', 'BRV Break']];
+
 export function historyPage(root, params) {
   document.title = 'History - Dissidia 012 Spectator';
-  const state = { mode: params.get('mode') || '', char: params.get('char') || '', stage: params.get('stage') || '', player: params.get('player') || '', result: params.get('result') || '', sort: params.get('sort') || '', offset: +(params.get('offset') || 0) };
+  const state = { mode: params.get('mode') || '', char: params.get('char') || '', stage: params.get('stage') || '', player: params.get('player') || '', event: params.get('event') || '', sort: params.get('sort') || '', offset: +(params.get('offset') || 0) };
   const LIM = 12;
   const opt = (v, l) => h('option', { value: v }, l);
   const sel = (key, label, opts) => { const s = h('select', { 'aria-label': label }, opts); s.value = state[key]; s.addEventListener('change', () => { state[key] = s.value; state.offset = 0; load(true); }); return h('label', { class: 'field' }, h('span', null, label), s); };
@@ -18,7 +21,7 @@ export function historyPage(root, params) {
       sel('mode', 'Mode', [opt('', 'All modes'), ...Object.entries(MODES).map(([k, v]) => opt(k, v.name))]),
       sel('char', 'Character', [opt('', 'Any character'), ...Object.keys(CHARS).map(Number).sort((a, b) => charName(a).localeCompare(charName(b))).map((i) => opt(i, charName(i)))]),
       sel('stage', 'Stage', [opt('', 'Any stage'), ...Object.entries(STAGES).map(([k, v]) => opt(k, v))]),
-      sel('result', 'Finish', [opt('', 'Any finish'), opt('time', 'Time up')]),
+      sel('event', 'Event', [opt('', 'Any event'), ...EVENTS.map(([k, l]) => opt(k, l))]),
       sel('sort', 'Order', [opt('', 'Newest first'), opt('long', 'Longest first')]),
       h('label', { class: 'field' }, h('span', null, 'Player'), player)), pill, list, pager);
   const bg = backdrop(root);
@@ -51,7 +54,7 @@ export function historyPage(root, params) {
   }
   // live: a finished match pushed over /ws/lobby is added at the top without a reload (when it passes the filters), the rest of the list is untouched
   const passes = (m) => (!state.mode || m.mode === state.mode) && (!state.char || m.fighters.some((f) => f.charId === +state.char)) && (!state.stage || m.stage === +state.stage)
-    && (!state.player || m.fighters.some((f) => (f.player || '').toLowerCase().includes(state.player.toLowerCase()))) && (state.result !== 'time' || (m.result && m.result.reason === 'time'));
+    && (!state.player || m.fighters.some((f) => (f.player || '').toLowerCase().includes(state.player.toLowerCase()))) && (!state.event || m.eventKinds.includes(state.event));
   const stopEv = lobbyEvents.on((ev) => {
     if (!alive) return;
     if (ev.type === 'reconnected' || (ev.type === 'history' && (ev.reload || !ev.match))) { load(false, true); return; }

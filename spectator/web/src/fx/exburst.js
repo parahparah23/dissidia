@@ -6,6 +6,8 @@ import { h, fmtNum } from '../ui/dom.js';
 import { charName, fighterColor } from '../protocol.js';
 import { EL, charElement } from './movefx.js';
 
+const ink = (el) => (el === EL.dark ? '#e2c8ff' : el.core);   // (the dark element's core is nearly black: unreadable as text on the bars)
+
 export class ExBurstOverlay {
   constructor(fx) { this.fx = fx; this.el = null; this.last = null; this.splash = null; this.calm = false; }
   build(cine) {
@@ -17,7 +19,7 @@ export class ExBurstOverlay {
       h('div', { class: 'cx-head' }, this.kicker, this.title),
       this.stats,
       h('div', { class: 'cx-flash' }));
-    const vars = { '--ec': el.col, '--ecore': el.core, '--tc': f ? fighterColor(this.fx.match, f) : '#ffd86a', '--k': 0 }; for (const k in vars) this.el.style.setProperty(k, vars[k]);   // (custom properties need setProperty)
+    const vars = { '--ec': el.col, '--ecore': ink(el), '--tc': f ? fighterColor(this.fx.match, f) : '#ffd86a', '--k': 0 }; for (const k in vars) this.el.style.setProperty(k, vars[k]);   // (custom properties need setProperty)
     this.fx.stage.append(this.el); this.shownTitle = '';
   }
   flash() { if (!this.el || this.fx.level !== 'full' || (this.fx.viewer && this.fx.viewer._own)) return; const f = this.el.querySelector('.cx-flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on'); }
@@ -27,7 +29,7 @@ export class ExBurstOverlay {
     if (this.fx.level === 'off') { this.drop(); return; }
     if (cine) {
       if (!this.el) { this.build(cine); this.el.classList.toggle('calm', calm); }
-      this.el.style.setProperty('--k', cine.k.toFixed(3)); this.last = cine;
+      this.el.style.setProperty('--k', cine.k.toFixed(3)); this.fx.stage.style.setProperty('--bars', cine.k.toFixed(3)); this.last = cine;
       const real = !!(this.fx.viewer && this.fx.viewer._own), st = [cine.hits, cine.brv, Math.round(cine.dmg)], key = st.join(); this.el.classList.toggle('real', real);
       if (key !== this.shownStats) { this.shownStats = key; this.stats.replaceChildren(...[[st[0], st[0] === 1 ? 'hit' : 'hits'], [st[1], 'BRV', ' damage'], [st[2], 'HP', ' damage']].filter(([n]) => n > 0).map(([n, label, more]) => h('span', null, h('b', null, fmtNum(n)), ' ' + label, more ? h('i', null, more) : ''))); }
       if (cine.name && cine.name !== this.shownTitle) { this.shownTitle = cine.name; this.title.textContent = cine.name; this.title.classList.remove('pop'); void this.title.offsetWidth; this.title.classList.add('pop'); }
@@ -37,7 +39,7 @@ export class ExBurstOverlay {
     }
     this.seeking = false;
   }
-  drop() { if (this.el) { this.el.remove(); this.el = null; } this.last = null; }
+  drop() { if (this.el) { this.el.remove(); this.el = null; this.fx.stage.style.removeProperty('--bars'); } this.last = null; }
   /** a seek removes everything without the splash */
   reset() { this.seeking = true; this.drop(); if (this.splash) { this.splash.remove(); this.splash = null; } }
   showSplash(c) {
@@ -45,7 +47,7 @@ export class ExBurstOverlay {
     if (this.splash) this.splash.remove();
     const num = h('b', { class: 'cx-dmg' }, '0');
     const sp = this.splash = h('div', { class: 'cx-splash' }, h('span', null, 'EX BURST'), c.name ? h('i', null, c.name) : null, num, h('small', null, `${v ? charName(v.charId) : ''}  -  damage`));
-    sp.style.setProperty('--ec', el.col); sp.style.setProperty('--ecore', el.core); this.fx.stage.append(sp);
+    sp.style.setProperty('--ec', el.col); sp.style.setProperty('--ecore', ink(el)); this.fx.stage.append(sp);
     const t0 = performance.now(), calm = this.fx.level !== 'full', step = (t) => { if (!sp.isConnected) return; const k = Math.min(1, (t - t0) / (calm ? 1 : 900)); num.textContent = fmtNum(Math.round(dmg * (1 - Math.pow(1 - k, 3)))); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step);
     setTimeout(() => { sp.remove(); if (this.splash === sp) this.splash = null; }, 2800);
   }

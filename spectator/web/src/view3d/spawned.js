@@ -8,8 +8,9 @@ import { loadBankFile } from '../iso/fxbank.js';
 import { createObjectRig } from '../iso/rigs.js';
 import { shotPose } from '../fx/shots.js';
 import { fxInstances } from '../fx/disc/fxcore.js';
-import { CODE_HELD } from '../fx/burstfx.js';
+import { codeHeld } from '../fx/burstfx.js';
 
+const POINT_DOWN = new THREE.Matrix4().makeRotationZ(-Math.PI / 2);   // (a sword that hangs in the air: the blade towards the ground)
 const HOLD = 0x075A, SUMMON = 0x0C65, PROP_FX = 0x055F, OWNER_FX = 0x0335, NONE = 65535, FADE = 10;
 /** rows of the battle table 'wpnp' (main.bin): what each spawn event stands for -> {rows: [{char, stem, script, effect}]} */
 export async function loadSpawnTables() {
@@ -74,12 +75,12 @@ export class SpawnedLayer {
   held(own, char, out) {
     if (!this.tables || !this.tables.rows.some((r) => r.char === char && r.stem && r.script <= 0)) return false;
     const { ctx, tl, tick, endTick } = own; own.props = new Set(); let all = true;
-    const coded = ((CODE_HELD[char] || {})[own.script] || []).map(([bone, row]) => ({ op: HOLD, start: 0, end: NONE, pad: 0, args: [bone, row, 0, 0, 0, 0], since: own.script === 8101 ? 0 : -999 }));   // (they appear with 8101)
+    const coded = codeHeld(char, own.script, own).map(([bone, row, high]) => ({ high, op: HOLD, start: 0, end: NONE, pad: 0, args: [bone, row, 0, 0, 0, 0], since: own.script === 8101 ? 0 : -999 }));   // (they appear with 8101)
     [...eventsOf(tl), ...coded].forEach((e, idx) => {
       const [id, ri, , release, fin, fout] = e.args, row = this.tables.rows[ri]; if (!row || !row.stem || row.script > 0 || !own.pass(e.pad)) return;
       const end = Math.min(e.end === NONE ? Infinity : e.end, endTick); if (tick < e.start || tick >= end + (own.ended ? 0 : fout || 0)) return;
       const local = new THREE.Matrix4(); if (e.op === SUMMON) local.makeTranslation(e.args[6], e.args[7], e.args[8]);
-      const M = (T) => { const p = ctx.poseAt(release > 0 ? Math.min(T, e.start + 1) : T), m = (e.op === SUMMON && e.args[9]) || (id & 0x4000) || !p.bones[id] ? p.root : p.bones[id]; const pos = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(); m.decompose(pos, q, s); return new THREE.Matrix4().compose(pos, q, s.setScalar(1)).multiply(local); };
+      const M = (T) => { if (e.high) { const R = ctx.poseAt(T).root.elements; return POINT_DOWN.clone().setPosition(R[12], R[13] - 1.2 + e.high(T), R[14] + .5); } const p = ctx.poseAt(release > 0 ? Math.min(T, e.start + 1) : T), m = (e.op === SUMMON && e.args[9]) || (id & 0x4000) || !p.bones[id] ? p.root : p.bones[id]; const pos = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(); m.decompose(pos, q, s); return new THREE.Matrix4().compose(pos, q, s.setScalar(1)).multiply(local); };
       const since = e.since ?? own.since(id, e.start), alpha = Math.min(1, since === e.start && fin > 0 ? (tick - e.start) / fin : 1, tick >= end && fout > 0 ? 1 - (tick - end) / fout : 1);
       const it = this.show(row.stem, M(tick), 0, 0, alpha), b = this.bank(row.stem); if (!it) all = false; if (!it || !b || !b.fx) return; own.props.add(id); const rig = it.rig;
       const rest = rig.view.bones.map((o) => { o.updateWorldMatrix(true, false); return new THREE.Matrix4().copy(rig.object.matrixWorld).invert().multiply(o.matrixWorld); }), poses = new Map();

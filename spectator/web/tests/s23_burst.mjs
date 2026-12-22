@@ -19,7 +19,12 @@ for (const id of Object.keys(CHARS).map(Number)) {
   }
 }
 assert.equal(chars, 31); assert.ok(shots > 400, 'authored shots: ' + shots);
-{ const b = await loadFxBank(17), r = await createIsoRig(17, 1); assert.equal(burstShot(r, b, b.map.get(8101), 10), null, 'Zidane\'s prompt stage uses the normal camera'); }
+// the button prompts have no shot in the burster's own motion: the game plays animation 10000 of the character's camera object there
+{ const { loadPromptCam, promptShot } = await import('../src/view3d/burstcam.js'), have = [];
+  for (const id of Object.keys(CHARS).map(Number)) { const cam = rigAvailable(id, 1) ? await loadPromptCam(id) : null; if (cam) have.push(id); }
+  assert.deepEqual(have, [4, 6, 17, 21, 26, 29]);
+  const cod = promptShot(await loadPromptCam(6), 60); assert.equal(Math.round(cod.fov), 16); assert.deepEqual(cod.pos.toArray().map((x) => +x.toFixed(1)), [-2.4, 1.3, 1.7]); assert.deepEqual(promptShot(await loadPromptCam(6), 9999), promptShot(await loadPromptCam(6), 240), 'it stops at its end');
+  const b = await loadFxBank(17), r = await createIsoRig(17, 1); assert.equal(burstShot(r, b, b.map.get(8101), 10), null); }
 assert.deepEqual([4, 20, 16, 32, 31, 13, 33].map(stageFile), ['org98.gmo', 'org98.gmo', 'org98.gmo', 'org97.gmo', 'org99.gmo', 'org99.gmo', 'org99.gmo']);   // the villains have their own; seen in the game for 16, 20, 31, 13
 { // the backdrops keep the see-through of their vertices: Feral Chaos' floor and light pillars are faint
   const { loadBurstStage } = await import('../src/view3d/burststage.js'); const mean = async (id) => (await loadBurstStage(id)).group.children.map((m) => { const a = m.geometry.attributes.color; assert.equal(a.itemSize, 4); let s = 0; for (let i = 3; i < a.array.length; i += 4) s += a.array[i]; return s / a.count; });

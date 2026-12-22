@@ -215,7 +215,7 @@ Worked out from Cloud's `obj/p_sev100.objx` and model `obj/p_sev100_1p.gmo`, cro
 8. **`magi`** projectiles, **`brat`** brave-attack data, **`effe`** MPK effects, **`snd_`** SSCF sound bank, **`text`/`spec`** mlng text and name banners.
 
 ### Event opcodes
-- **0x011B = show weapon (confirmed on Bartz).** A ranged event with 1 arg: the bone index of a weapon part's draw bone (wep0…wepN, the bone carrying DrawPart 0x804E). The weapon is visible for that frame range. Bartz has 17 weapon parts, each skinned to its own weapon bone (r_wep1..6, l_wep..l_wep5, star). His HP attack _802A shows most of them. Weapon bones stay at scale 1, so hiding is done by this event, not by scaling.
+- **0x011B = show weapon (confirmed on Bartz).** A ranged event with 1 arg: the bone index of a weapon part's draw bone (wep0…wepN, the bone carrying DrawPart 0x804E). The weapon is visible for that frame range. Bartz has 17 weapon parts, each skinned to its own weapon bone (r_wep1..6, l_wep..l_wep5, star). His HP attack _802A shows most of them. Weapon bones stay at scale 1, so hiding is done by this event, not by scaling. Its frames are 60 Hz ticks like all timeline frames, twice the 30 Hz animation frame. In an EX Burst a one-time switch in the lead-in (script 8000) lasts through the burst's other scripts: Vaan puts his weapon away there and has empty hands until 8600. Laguna's body is not the first part of his model (part 0 is his bazooka, part 4 the body `p_...`).
 - Guesses from timing (Cloud's Rush):
   - 0x042A hitbox (×8 per move, active frames)
   - 0x0200 attack active

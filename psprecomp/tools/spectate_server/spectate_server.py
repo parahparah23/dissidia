@@ -1059,7 +1059,7 @@ class Server:
                     mode=self.mode_arg(q.get("mode")), char=int(q["char"]) if q.get("char") else None, player=q.get("player"),
                     since=self.date(q.get("from")), until=self.date(q.get("to"), True),
                     limit=max(1, min(200, int(q.get("limit", 50)))), offset=max(0, int(q.get("offset", 0))),
-                    stage=int(q["stage"]) if q.get("stage") else None, end_kind=2 if q.get("result") == "time" else None, longest=q.get("sort") == "long", debug=q.get("debug") == "1"))
+                    stage=int(q["stage"]) if q.get("stage") else None, event=self.event_arg(q.get("event")), longest=q.get("sort") == "long", debug=q.get("debug") == "1"))
             except (ValueError, KeyError):
                 await self.reply(w, 400, {"error": "bad_query"}); return True
             await self.reply(w, 200, {"total": total, "matches": [self.row_header(r) for r in rows]}, head=head); return True
@@ -1475,7 +1475,7 @@ class Server:
     def row_header(self, r, keys=False):
         x = W.header(r["info"], False, 0, r["duration"], r["result"], r["id"],
                      {"started": r["started"], "ended": r["ended"], "frames": r["frames"], "winner": r["winner"], "reason": r["reason"], "events": r["events"], "size": r["size"],
-                      "tick_hz": r["tick_hz"], "active": 1})
+                      "tick_hz": r["tick_hz"], "active": 1, "event_kinds": [k for k in (r["evs"] or "").split("|") if k]})
         if keys: x["keys"] = r["keys"]
         return x
 
@@ -1558,6 +1558,11 @@ class Server:
             rows, _ = await asyncio.get_running_loop().run_in_executor(None, lambda: self.store.list_matches(limit=100000))
             self.pcache = (t, W.players_index(rows))
         return self.pcache[1]
+
+    @staticmethod
+    def event_arg(v):
+        if v and v not in S.HISTORY_EVENTS: raise ValueError
+        return v or None
 
     @staticmethod
     def mode_arg(v):

@@ -5,7 +5,7 @@ import { ISO, isoHas, isoGet } from './isofs.js';
 import { parseGMO, buildCharacter, poseMotion, poseBind } from './gmo.js';
 import { charCode, scriptClass, isAttackScript } from '../protocol.js';
 import { arcRead, motionMapOf as scriptMotions } from './objx.js';
-import { weaponTimelines, scriptPhases, restParts, visibleBones } from './weaponvis.js';
+import { weaponTimelines, scriptPhases, restParts, visibleBones, bodyPart, keptSwitches } from './weaponvis.js';
 
 const COSTUME = ['zako', '1p', '2p', '3p'];   // protocol costume: 0 = manikin, 1..3 outfits
 const parsed = new Map();   // key -> Promise<{gmo, map}>
@@ -41,14 +41,14 @@ export class IsoRig {
     this.object = this.group; this.charId = data.charId; this.mi = -1; this.fallback = this.find(0);
     this.idle = this.map.get(1) ?? this.map.get(10) ?? 0; this.run = this.map.get(2) ?? this.idle;
     this.loops = new Set([this.idle, this.run]);
-    const pm0 = this.view.partMeshes && this.view.partMeshes[0], box = new THREE.Box3().setFromObject(pm0 ? pm0.mesh : this.group); this.height = box.max.y - box.min.y || 1.8;   // the body only: hidden weapon parts must not make a fighter look taller
+    const pm0 = this.view.partMeshes && this.view.partMeshes[bodyPart(this.c)], box = new THREE.Box3().setFromObject(pm0 ? pm0.mesh : this.group); this.height = box.max.y - box.min.y || 1.8;   // the body only: hidden weapon parts must not make a fighter look taller
     this.lastScript = -1; this.rest = restParts(this.c, this.tl, data.charId);
     this.showParts({ script: 1, motion: -1 }, -1, 0);
     this.altData = data.alts || null; this.alts = [];
   }
   /** draw only the parts the game draws: rest weapon(s), switched by the playing motion's show / hide events */
   showParts(s, mi, f) {
-    const vis = visibleBones(this.rest, this.tl, mi, f, { ex: !!s.exMode, form: this.charId === 7 ? !!s.form : !!s.exMode, phase: this.phases.get(s.script) || 0 });
+    const vis = visibleBones(this.rest, this.tl, mi, f, { ex: !!s.exMode, form: this.charId === 7 ? !!s.form : !!s.exMode, phase: this.phases.get(s.script) || 0, kept: keptSwitches(this.tl, this.map, s.script) });
     for (const p of this.rest.parts) { const pm = this.view.partMeshes && this.view.partMeshes[p.pi]; if (pm) pm.mesh.visible = vis.has(p.bone); }
   }
   /** the model slot the stream's state asks for: Cecil by his form (EX Mode does not change it), Onion Knight by his job (the stream names it only through his burst's scripts), the others by EX Mode */

@@ -296,3 +296,19 @@ assert.ok(angleToBurster < shot.fov);
 - The real button prompts of the burst mini-game: the stream does not carry inputs. It would need a client and protocol change.
 - Real effects in the 2D view: it gets the style-table shapes and the hidden-bullet fix only.
 - Aerith: her mod files are not on the disc, so she keeps the no-disc look.
+
+## Round 3: issues reported by the user (22 Dec, after the second deploy)
+
+- [x] R1 /history: filters for events such as EX Burst; remove the Finish filter (the game has no time up)
+- [x] R2 the burst's black bars cover the HUD: move the HUD out from behind them
+- [x] R3 Cloud of Darkness: wrong position over the victim (SS1)
+- [x] R4 Bartz: not all weapons at the start (SS2), the red sword only at the end (SS3)
+- [x] R5 Jecht: fireballs do not follow the enemy
+- [x] R6 Shantotto: almost everything missing
+- [x] R7 Gabranth: the swords all stab in the same place
+- [x] R8 Gilgamesh: the sword in his hand is missing
+- [x] R9 Laguna: invisible; holds both weapons, must be one
+- [x] R10 Yuna: aeons and their effects missing (debug page)
+- [x] R11 Vaan: holds weapons during the burst, must have none
+- [x] R12 Feral Chaos: broken picture after the burst is over (SS4: the CRT / cut-in mask stays on the stage)
+- [x] R13 parts of a burst play several times (Lightning)

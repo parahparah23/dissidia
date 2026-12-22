@@ -64,14 +64,22 @@ export const WEAPON_REST = {
  *  (the timelines only hide it for some moves, which left two or three weapons drawn at once: Firion / Bartz / Vaan). */
 export const WEAPON_SINGLE = { 3: [], 9: ['wep17'], 30: ['wep16', 'wep17'] };
 
-/** the controllable parts of a parsed GMO: [{ pi (part index), bone (draw bone index), name }] (the body part, drawPart 0, is always drawn) */
+/** the part that is the body: 0, except for a model that lists a weapon first (Laguna: his bazooka is part 0, `p_eht110` part 4) */
+export function bodyPart(gmo) { const b = gmo.bones.find((b) => b.drawPart > 0 && b.name.startsWith('p_')); return b ? b.drawPart : 0; }
+
+/** the controllable parts of a parsed GMO: [{ pi (part index), bone (draw bone index), name }] (the body is always drawn) */
 export function weaponParts(gmo) {
-  const out = []; gmo.bones.forEach((b, i) => { if (b.drawPart > 0) out.push({ pi: b.drawPart, bone: i, name: b.name }); }); return out;
+  const body = bodyPart(gmo), out = []; gmo.bones.forEach((b, i) => { if (b.drawPart >= 0 && b.drawPart !== body) out.push({ pi: b.drawPart, bone: i, name: b.name }); }); return out;
+}
+
+/** the one-time switches of a burst's lead-in (8000 / 8001) last until the burst ends: the events to apply before script `script`'s own, null outside a burst (Vaan puts every weapon away) */
+export function keptSwitches(tl, map, script) {
+  if (!(script > 8001 && script < 9000)) return null; const evs = (tl.get(map.get(8000)) || []).filter((e) => e.once); return evs.length ? evs : null;
 }
 
 /** rest sets from the timelines: { normal: Set(bone), ex: Set(bone), parts } */
 export function restParts(gmo, tl, charId) {
-  const parts = weaponParts(gmo), bones = parts.map((p) => p.bone), len = (mi) => { const m = gmo.motions[mi]; return m ? m.end - m.start : FULL; };
+  const parts = weaponParts(gmo), bones = parts.map((p) => p.bone), len = (mi) => { const m = gmo.motions[mi]; return m ? m.end - m.start : FULL; };   // (frames against ticks: a hide over the first half of a motion counts as the whole; Cloud's rest blade needs that)
   const hide = { 0: new Set(), 1: new Set(), 2: new Set() }, swap = { 0: new Set(), 1: new Set(), 2: new Set() }, shownAny = new Set();
   for (const [mi, evs] of tl) for (const e of evs) {
     if (!bones.includes(e.bone)) continue; const m = e.mode > 2 ? 0 : e.mode;
@@ -85,20 +93,21 @@ export function restParts(gmo, tl, charId) {
   const ov = WEAPON_REST[charId];
   if (ov) { const by = (names) => new Set(parts.filter((p) => names.includes(p.name)).map((p) => p.bone)); normal = by(ov.normal || []); ex = by(ov.ex || ov.normal || []); }
   const acc = new Set(WEAPON_SINGLE[charId] ? parts.filter((p) => WEAPON_SINGLE[charId].includes(p.name)).map((p) => p.bone) : []);
-  return { normal, ex, parts, acc, single: !!WEAPON_SINGLE[charId] };
+  return { normal, ex, parts, body: bodyPart(gmo), acc, single: !!WEAPON_SINGLE[charId] };
 }
 
-/** the draw bones visible for a motion at animation frame f: the rest set (`form`: the second one, normally with EX Mode), then the motion's show / hide events in order */
-export function visibleBones(rest, tl, mi, f, { ex = false, form = ex, phase = 0 } = {}) {
-  const vis = new Set(form ? rest.ex : rest.normal), evs = tl.get(mi);
+/** the draw bones visible for a motion at animation frame f: the rest set (`form`: the second one, normally with EX Mode), then `kept` (keptSwitches) and the motion's show / hide events in order; their times are 60 Hz ticks, two per frame */
+export function visibleBones(rest, tl, mi, f, { ex = false, form = ex, phase = 0, kept = null } = {}) {
+  const vis = new Set(form ? rest.ex : rest.normal), evs = tl.get(mi), drawn = new Set(), t = f * 2;
+  if (kept) for (const e of kept) { if (e.kind === 'show') vis.add(e.bone); else vis.delete(e.bone); }
   if (evs) for (const e of evs) {
     if (e.mode === 1 && ex || e.mode === 2 && !ex || e.mode > 2) continue; if (e.phase && e.phase !== phase) continue;
-    if (f < e.start || f > e.end) continue;
-    if (e.kind === 'show') vis.add(e.bone); else vis.delete(e.bone);
+    if (t < e.start || t > e.end) continue;
+    if (e.kind === 'show') { vis.add(e.bone); drawn.add(e.bone); } else { vis.delete(e.bone); drawn.delete(e.bone); }
   }
-  if (rest.single) {   // one weapon at a time: a move's own weapon replaces the rest one (the cape / shield stay)
+  if (rest.single) {   // one weapon at a time: a move's own weapon replaces the rest one (the cape / shield stay), unless the move draws that one too
     let own = false; for (const b of vis) if (!rest.normal.has(b) && !rest.ex.has(b) && !rest.acc.has(b)) own = true;
-    if (own) for (const b of [...vis]) if (!rest.acc.has(b) && (rest.normal.has(b) || rest.ex.has(b))) vis.delete(b);
+    if (own) for (const b of [...vis]) if (!rest.acc.has(b) && !drawn.has(b) && (rest.normal.has(b) || rest.ex.has(b))) vis.delete(b);
   }
   return vis;
 }

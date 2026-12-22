@@ -26,8 +26,8 @@ export class DiscFxLayer {
     this.view = { scene, renderer, camera: null }; this.session = session; this.handled = new Set(); this.bad = new Set(); this.found = new Map(); this.list = []; this.banks = new Map(); this.hits = new WeakMap(); this.spawned = new SpawnedLayer(scene, session); this.noProps = new Set();
     this.un = onDisc(() => { this.spawned.reset(); this.found.clear(); this.bad.clear(); this.banks.clear(); this.hits = new WeakMap(); });
   }
-  /** false for what began before the burst on screen, in the other space */
-  here(t0) { return !this.own || t0 >= this.own.own0 - .1; }
+  /** false for what began in the other space: before the burst on screen, or inside a burst that is over */
+  here(t0) { return this.own ? t0 >= this.own.own0 - .1 : !this.session.bursts.some((w) => w.own0 != null && w.t1 != null && this.t >= w.t1 && t0 >= w.own0 - .1 && t0 < w.t1 - .01); }
   /** a shot's record: undefined while loading, null when no bank has it, else {bank, rec, recs} */
   look(shot) {
     const k = `${shot.char}:${shot.assists}:${shot.type}`; if (this.found.has(k)) return this.found.get(k); this.found.set(k, undefined);
@@ -63,7 +63,7 @@ export class DiscFxLayer {
     const S = this.session, here = S.rootAt(i, this.t), dy = fi.group.position.y - (here ? here.y : 0), names = rig.c.bones.length, tl = bank.timelines.get(mi) || { ranged: [], keyed: [] }, phase = bank.phases.get(run.script);
     const tick = runTick(run, t), ended = run.t1 != null && t >= run.t1, endTick = ended ? runTick(run, run.t1) : Infinity, roots = new Map(), poses = new Map();
     const root = (T) => { const k = T >= tick - 1e-6 ? tick : T; let m = roots.get(k); if (!m) { const r = S.rootAt(i, k === tick ? t : timeOf(run, k)); m = new THREE.Matrix4().makeRotationY(r.yaw).setPosition(r.x, r.y + dy, r.z); roots.set(k, m); } return m; };
-    const own = { bank, tl, tick, script: run.script, ended, endTick, key: 'run' + i + ':' + run.t0, props: new Set(), pass: (f) => { const ph = (f || 0) & 0xFF, md = ((f || 0) >> 8) & 0xFF; return (!ph || phase == null || ph === phase) && (!md || md === (ex ? 2 : 1)); } };
+    const runs = S.runs.lists[i] || [], at = runs.indexOf(run), own = { bank, tl, tick, script: run.script, prev: (runs[at - 1] || {}).script, next: (runs[at + 1] || {}).script, ended, endTick, key: 'run' + i + ':' + run.t0, props: new Set(), pass: (f) => { const ph = (f || 0) & 0xFF, md = ((f || 0) >> 8) & 0xFF; return (!ph || phase == null || ph === phase) && (!md || md === (ex ? 2 : 1)); } };
     own.ctx = { fx: bank.fx, tick, motionName: rig.c.motions[mi].name, phase, ex, boneIndex: (n) => rig.boneIndex(n), hasBone: (n) => rig.boneIndex(n) >= 0, boneOk: (b) => b >= 0 && b < names, ownsProp: (id) => own.props.has(id) || (id < 0 && own.props.size > 0),
       poseAt: (T) => { let p = poses.get(T); if (!p) { const R = root(T); p = { root: R, bones: rig.poseAt(mi, Math.min(T, endTick) / 2).map((b) => R.clone().multiply(b)) }; poses.set(T, p); } return p; } };
     /** the tick (of this run) an object on bone `id` came out: earlier runs that already held it count */
@@ -102,9 +102,9 @@ export class DiscFxLayer {
     for (const r of runs) { const g = steps[steps.length - 1]; if (g && g.script === r.script) g.t1 = r.t1; else steps.push({ script: r.script, t0: r.t0, t1: r.t1 }); }
     const table = CODE_FX[charIdAt(S.match, i, t)], ctx = table && this.owns(i) && this.clockView(i, t); if (!ctx) return; const fin = steps.find((g) => g.script >= 8500);
     for (const g of steps) (table[g.script] || []).forEach(([at, id, o], idx) => {
-      const t0 = g.t0 + at / 60, key = 'code' + i + ':' + g.t0 + ':' + idx, recs = ctx.fx.byId.get(id); if (t0 > t || (g.t1 != null && t0 >= g.t1) || !recs || this.bad.has(key)) return;
-      const past = Array.isArray(o.until) && steps.find((x) => x.t0 > g.t0 && o.until.includes(x.script)), end = o.to != null ? g.t0 + o.to / 60 : o.until === 'finish' ? fin && fin.t0 : Array.isArray(o.until) ? past && past.t0 + (o.late || 0) / 60 : g.t1, v = o.foe && S.rootAt(w.b, t0);
-      this.list.push({ type: v ? 'hit' : 'fx', tick: t0 * 60, end: end == null ? null : end * 60, recs: recs.slice(0, 1), foe: v ? [v.x, v.y + 1, v.z] : null, kind: 'ranged', idx, key, of: 'code', i, ...(o.at ? { bone: 0, ctx: placed(ctx, (T) => o.at(T - t0 * 60), yOf(0)) } : { ctx }) });
+      const t0 = g.t0 + at / 60, key = 'code' + i + ':' + g.t0 + ':' + idx, recs = ctx.fx.byId.get(id); if (t0 > t || (g.t1 != null && t0 >= g.t1) || !recs || this.bad.has(key) || (o.when && !o.when(steps.filter((x) => x.t0 < g.t0).map((x) => x.script)))) return;
+      const past = Array.isArray(o.until) && steps.find((x) => x.t0 > g.t0 && o.until.includes(x.script)), end = o.to != null ? g.t0 + o.to / 60 : o.until === 'finish' ? fin && fin.t0 : Array.isArray(o.until) ? past && past.t0 + (o.late || 0) / 60 : g.t1, v = o.foe && S.rootAt(w.b, t0); if (o.sky && end != null && t >= end) return;
+      this.list[o.sky ? 'unshift' : 'push']({ type: v ? 'hit' : 'fx', tick: t0 * 60, end: end == null ? null : end * 60, recs: recs.slice(0, 1), foe: v ? [v.x, v.y + 1, v.z] : null, kind: 'ranged', idx, key, of: 'code', i, ...(o.sky ? { scale: 2 } : {}), ...(o.at ? { bone: 0, ctx: placed(ctx, (T) => o.at(T - t0 * 60), yOf(0)) } : { ctx }) });
     });
   }
   /** the blasts right after a burst, back on the stage: around the burster, and where the victim stood when it began */

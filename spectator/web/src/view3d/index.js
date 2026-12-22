@@ -21,7 +21,7 @@ import { loadBlockout, floorProbe, segmentSlabs, buildPlatforms, updatePlatforms
 import { MoveFxPlayer, charElement, recipeForHp } from '../fx/movefx.js';
 import { MoveFx3D } from './movefx3d.js';
 import { cineShot } from '../fx/cine.js';
-import { burstShot, fitFov, pairShot, GAME_ASPECT } from './burstcam.js';
+import { burstShot, ownShots, loadPromptCam, promptShot, fitFov, pairShot, GAME_ASPECT } from './burstcam.js';
 import { loadBurstStage, stageFile } from './burststage.js';
 import { Glass, glassVariant } from './glass.js';
 import { MT_TO_ANIM } from '../protocol.js';
@@ -61,7 +61,7 @@ class Viewer3D {
     this.arenaR = ARENA_M; this.az = Math.PI * 0.5; this.look = new THREE.Vector3(); this.cpos = new THREE.Vector3(0, 9, 16); this.shake = 0; this.t = 0; this._stageTok = 0;
     this.fighters = match.fighters.map((f, i) => this.makeFighter(f, i));
     this.sparks = this.makeSparks(); this.shards = this.makeShards(); this.lockRing = this.makeLockRing(); this.entLayer = new EntityLayer(this.scene); if (session) this.discfx = new DiscFxLayer(this.scene, this.renderer, session);
-    this.tmp = new THREE.Vector3(); this.mfx = new MoveFxPlayer(match); this.mfx3 = new MoveFx3D(this.scene); this._koK = 0; this._ckk = 0; this._ko = null; this._ls = null; this._bshot = null; this._bK = 0; this._bCut = null; this._own = this._dark = this._field = null; this._foeAlpha = 1; this._shot = null; this._bstages = new Map(); this.baseFov = 42;
+    this.tmp = new THREE.Vector3(); this.mfx = new MoveFxPlayer(match); this.mfx3 = new MoveFx3D(this.scene); this._koK = 0; this._ckk = 0; this._ko = null; this._ls = null; this._bshot = null; this._bK = 0; this._bCut = null; this._own = this._dark = this._field = null; this._foeAlpha = 1; this._shot = null; this._bstages = new Map(); this._pcams = new Map(); this.baseFov = 42;
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
     this._isoKey = isoState.ready ? isoState.name : 'err:' + isoState.error;
     this.unIso = isoState.on(() => { const k = isoState.ready ? isoState.name : 'err:' + isoState.error; if (k === this._isoKey) return; this._isoKey = k; if (isoState.ready) this.upgradeAll(); this.ensureStage(); });   // (only when the disc changes: keepCopy's progress ticks emit hundreds of times)
@@ -391,9 +391,19 @@ class Viewer3D {
   burstStage(charId) {
     const k = stageFile(charId); let p = this._bstages.get(k); if (!p) { this._bstages.set(k, p = loadBurstStage(charId).catch((e) => { console.warn('burst backdrop failed', e); return null; })); p.then((b) => { p.got = b; }); } return p.got;
   }
+  /** the camera of his button prompts: undefined while loading, null when he has none */
+  promptCam(charId) {
+    let p = this._pcams.get(charId); if (!p) { this._pcams.set(charId, p = loadPromptCam(charId).catch((e) => { console.warn('burst camera failed', e); return null; })); p.then((c) => { p.got = c; }); } return p.got;
+  }
+  /** the shot of a prompt stage: one camera animation from the first script without shots of its own to the last */
+  promptStage(w, s) {
+    const id = this.fighters[w.a].f.charId, cam = this.promptCam(id), L = cam && this.session.runs.lists[w.a], bank = this.discfx.bank(id); if (!L) return null;
+    let k = L.length - 1; while (k >= 0 && L[k].t0 > s.t + 1e-6) k--; const pass = (r) => r && r.script > 8001 && r.script < 8500 && !ownShots(bank, r.script); if (!pass(L[k])) return null;
+    while (pass(L[k - 1])) k--; return promptShot(cam, (s.t - L[k].t0) * 60);
+  }
   /** switches between the stage and the burst's own space; the sample in the space that is shown */
   burstSpace(s) {
-    const S = this.session; if (!S || !this.discfx) return s; const ok = (i) => { const fi = this.fighters[i]; return fi && fi.kind === 'iso' && [this.discfx.ready(fi.f.charId), this.burstStage(fi.f.charId)].every(Boolean); };
+    const S = this.session; if (!S || !this.discfx) return s; const ok = (i) => { const fi = this.fighters[i]; return fi && fi.kind === 'iso' && [this.discfx.ready(fi.f.charId), this.burstStage(fi.f.charId), this.promptCam(fi.f.charId) !== undefined].every(Boolean); };
     s.fighters.forEach((f, i) => { if (f.exMode) ok(i); });   // loaded while a burst is possible, so it starts without a hitch
     const w = S.ownBurst(s.t), own = w && ok(w.a) ? w : null, was = S.burstSpace, c = s.cine; S.burstSpace = own ? 'own' : 'stage';
     const dark = !own && c && this.mode !== 'free' && !(ok(c.a) && s.t - c.t0 < .5) ? c.w : null;   // (the first moments of a burst are still on the stage)
@@ -452,10 +462,11 @@ class Viewer3D {
   /** the middle of a fighter's body (the animation carries it away from where the fighter stands) */
   bodyAt(i) { const fi = this.fighters[i], rig = fi.kind === 'iso' ? fi.rig.active() : null, b = rig ? rig.view.bones[rig.boneIndex('root')] : null; if (!b) return this.chest(i); fi.group.updateMatrixWorld(true); return b.getWorldPosition(new THREE.Vector3()); }
   burstCamera(s, dt) {
-    const w = this._own || this._dark, fi = this.fighters[w.a], st = s.fighters[w.a], full = fxLevel() === 'full', rig = this._own && fi.rig.active(), shot = full && rig ? burstShot(rig, this.discfx.bank(fi.f.charId), rig.mi, st.mt * 2) : null; this._shot = shot; const half = (f) => Math.tan(f * Math.PI / 360);
+    const w = this._own || this._dark, fi = this.fighters[w.a], st = s.fighters[w.a], full = fxLevel() === 'full', rig = this._own && fi.rig.active(), mine = full && rig ? burstShot(rig, this.discfx.bank(fi.f.charId), rig.mi, st.mt * 2) : null, shot = mine || (full && rig ? this.promptStage(w, s) : null); this._shot = shot; const half = (f) => Math.tan(f * Math.PI / 360);
     const fov = shot ? fitFov(shot.fov, this.cam.aspect) : this.baseFov; const near = shot ? .01 : this._near; if (this.cam.fov !== fov || this.cam.near !== near) { this.cam.fov = fov; this.cam.near = near; this.cam.updateProjectionMatrix(); }   // (some effects sit 4 cm in front of the lens)
     if (shot) { shot.screen = [half(fov) * this.cam.aspect / (half(shot.fov) * GAME_ASPECT), half(fov) / half(shot.fov)];   // what is stuck to the screen covers the viewer's picture whatever its shape
-      fi.model.updateWorldMatrix(true, false); const q = new THREE.Quaternion().setFromRotationMatrix(fi.model.matrixWorld); this.cam.position.copy(shot.pos).applyMatrix4(fi.model.matrixWorld); this.cam.quaternion.copy(q.multiply(shot.quat)); return; }
+      fi.model.updateWorldMatrix(true, false); if (!mine) { this.cam.position.copy(shot.pos); this.cam.position.y += fi.group.position.y; this.cam.quaternion.copy(shot.quat); return; }
+      const q = new THREE.Quaternion().setFromRotationMatrix(fi.model.matrixWorld); this.cam.position.copy(shot.pos).applyMatrix4(fi.model.matrixWorld); this.cam.quaternion.copy(q.multiply(shot.quat)); return; }
     const at = (i) => ({ x: this.fighters[i].group.position.x, y: this.fighters[i].group.position.y, z: this.fighters[i].group.position.z, yaw: s.fighters[i].yaw });
     const p = this._dark && full && s.cine ? cineShot(at(w.a), at(w.b), s.cine, { fov, aspect: this.cam.aspect }) : pairShot(this.bodyAt(w.a), this.bodyAt(w.b), this.cam.aspect), k = full || !this._camInit ? 1 : 1 - Math.exp(-dt * 2.2); this._camInit = true;   // reduced motion: one wide shot that follows gently
     this.cpos.lerp(p.pos, k); this.look.lerp(p.look, k); this.cam.position.copy(this.cpos); this.cam.lookAt(this.look);

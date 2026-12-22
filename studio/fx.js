@@ -784,7 +784,7 @@ function fxChildren(ctx, el, tr, key) {
   spawns.slice(-48).forEach((s, si) => {
     const cn = body.nodes[s.ni]; if (!cn || cn === node) return;
     const born = el.born + s.r, age = el.age - s.r;
-    let frozen = null;
+    let frozen = el.frozen;                                          // (a piece of a frozen piece stays with it)
     if ([2, 6, 7, 8].includes(cn.kind)) {
       frozen = fxElBase(el, fxElTick(el, s.r)).clone(); if (hasE) frozen.multiply(fxElMat(el, t14p, fxElTime(el, s.r)));
       if (cn.kind === 2) { const t = fxPos(frozen); frozen = fxM().setPosition(t); }

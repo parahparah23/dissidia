@@ -52,6 +52,8 @@ try {
     await seekTick(p, 3860, 700);
     const o = await p.evaluate(() => { const R = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }, st = document.querySelector('.stage'), bs = [...st.parentElement.querySelectorAll('button')].filter((b) => b.offsetParent && !b.closest('.cx-stats')).map((b) => [b.className, ...R(b)]);
       const sp = [...document.querySelectorAll('.cx-stats span')].map(R); return { stage: R(st), sp, hit: bs.filter(([, l, t, r, b]) => sp.some((s) => s[0] < r && s[2] > l && s[1] < b && s[3] > t)) }; });
+    const cover = await p.evaluate(() => { const R = (e) => e.getBoundingClientRect(), bars = [...document.querySelectorAll('.cx-bar')].map(R); return [...document.querySelectorAll('.hud .fplate, .hud .hud-clock')].filter((e) => e.offsetParent && bars.some((b) => { const r = R(e); return r.top < b.bottom - 1 && r.bottom > b.top + 1; })).map((e) => e.className); });
+    assert.deepEqual(cover, [], w + ': the HUD is out from behind the black bars');
     assert.equal(o.sp.length, 3); assert.deepEqual(o.hit, [], w + ': ' + JSON.stringify(o)); assert.ok(o.sp.every((s) => s[0] >= o.stage[0] && s[2] <= o.stage[2]), JSON.stringify(o));
   }
 } finally { await env.stop(); fs.rmSync(dir, { recursive: true, force: true }); }

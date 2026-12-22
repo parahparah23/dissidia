@@ -2,6 +2,7 @@
 // The stream has no button presses, so what depends on their count comes at the pace of a good player.
 const each = (from, step, n, id) => Array.from({ length: n }, (_, k) => [from + step * k, id, { to: from + step * (k + 1) }]);
 const stay = { until: 'finish' }, foe = { foe: true };
+const won = (seen) => seen.includes(8103);   // shortcut: a third stage that failed looks like a good one, the stream shows it only later (8502)
 const ids = (a, b) => Array.from({ length: b - a + 1 }, (_, k) => a + k);
 /** Prishe's prompt stage (FUN_08A48E88): she starts at the first point and jumps to the next one with every press; the victim hangs in the middle */
 export const RING = [[0, 0, -5.19], [3.75, 0, -5.19], [6.09, 0, 1.99], [0, 0, 6.4], [-6.09, 0, 1.99], [-3.75, 0, -5.19]];
@@ -15,8 +16,14 @@ export function spearAt(k, T) { const [x, y, z] = RING[k + 1], f = 1 - Math.min(
 const RISE = [[.2, .5], [-.3, -.1], [-.3, .3], [-.2, -.1], [.4, .1]], still = (x, y, z) => () => ({ x, y, z }), five = [0, 1, 2, 3, 4];
 /** weapons the code puts in a burster's hands: character -> script -> [[bone, row of the spawn table]]. Gilgamesh's eight swords, one of them the real Excalibur */
 const SWORDS = [[23, 16], [49, 16], [61, 16], [53, 16], [51, 16], [25, 16], [27, 16], [37, 15]];
-export const CODE_HELD = { 25: { 8101: SWORDS, 8102: SWORDS } };
-/** character -> script -> [[tick since the script began, effect id, {to: end tick | until: 'finish' (the finisher begins); until: [scripts] (the first of them begins); late: ticks after that; at: tick -> place on the burst's own floor; foe: on the victim}]]; without an end they last as long as the script */
+/** the same for his burst's later scripts: the sword he picked, in the right hand; `next` / `prev` = the scripts around this one. A third entry = the height it hangs at, tick -> metres (the wrong one comes down on the victim's head) */
+export function codeHeld(char, script, { prev, next } = {}) {
+  if (char !== 25) return []; if (script === 8101 || script === 8102) return SWORDS;
+  if (script === 8502) return [[61, 16, (T) => (T < 6 ? 7 + 2.7 * T : T < 146 ? 23.3 : Math.max(3, 23.3 - 3.55 * (T - 146)))]];
+  const real = [8105, 8107, 8109, 8111, 8500, 8501].includes(script) || (script === 8103 && next !== 8104) || (script === 8600 && prev === 8500), fake = [8103, 8104, 8106, 8108, 8110, 8503].includes(script);
+  return real ? [[61, 15]] : fake ? [[61, 16]] : [];
+}
+/** character -> script -> [[tick since the script began, effect id, {to: end tick | until: 'finish' (the finisher begins); until: [scripts] (the first of them begins); late: ticks after that; at: tick -> place on the burst's own floor; foe: on the victim; when: (scripts so far) -> whether it comes at all; sky: a flat sky stuck to the camera: behind every other effect, twice as large as its record so that it fills wide pictures, gone at its end without a fade}]]; without an end they last as long as the script */
 export const CODE_FX = {
   1: Object.fromEntries(ids(0, 9).map((k) => [8102 + k, [[0, 49 + k, { ...foe, ...stay }]]])),   // Warrior of Light: one blade of light per round
   2: { 8101: [...each(0, 10, 15, 51), [40, 52, {}], [80, 52, {}], [115, 52, {}], [40, 53, { to: 80 }], ...ids(54, 56).map((x) => [80, x, { to: 115 }]), ...ids(57, 61).map((x) => [115, x, { to: 145 }]), ...ids(62, 69).map((x) => [145, x, {}])] },
@@ -27,7 +34,7 @@ export const CODE_FX = {
   13: { 8101: [[40, 50, { to: 80 }], [80, 51, { to: 115 }], [115, 52, {}]] },
   14: { 8101: [[40, 36, {}], [80, 37, {}], [115, 38, {}]], 8102: [[0, 41, {}]], 8501: [[0, 60, {}]], 8502: [[0, 60, {}]], 8503: [[0, 60, {}]] },
   20: { 8102: [[0, 39, {}]], 8103: [[0, 48, {}]], 8104: [[0, 48, {}]], 8503: [[0, 46, {}]] },
-  24: { 8101: [[0, 101, {}], [0, 107, {}]], ...Object.fromEntries([8102, 8103, 8104].map((s) => [s, [[0, 100, {}], [0, 113, {}]]])), 8502: [[0, 112, {}]] },
+  24: { 8101: [[0, 107, { ...stay, sky: true }], [0, 101, { until: [8104] }]], 8104: [[0, 100, { ...stay, when: won }], [0, 113, { ...stay, when: won }], [0, 112, { ...stay, when: (seen) => !won(seen) }]] },   // Kain: the sky of his three stages, then the clouds
   25: { ...Object.fromEntries([8105, 8107, 8109, 8111].map((s) => [s, [[0, 80, {}]]])), ...Object.fromEntries([8104, 8106, 8108, 8110].map((s) => [s, [[0, 55, {}]]])), 8502: [[0, 81, foe], [0, 96, foe]] },
   27: { 8104: each(10, 10, 22, 110) },
   29: {

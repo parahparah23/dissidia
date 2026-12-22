@@ -20,6 +20,8 @@ registerExtractGroup({ id: 'costumes', label: 'Other costumes', estMB: 160, lazy
 registerExtractGroup({ id: 'fx', label: 'EX Burst backdrops', estMB: 2, names: () => ['general_archive/field/field.bin'] });
 // aeons and weapons that moves spawn (view3d/spawned.js): Yuna, Gilgamesh, Bartz
 registerExtractGroup({ id: 'objects', label: 'Aeons and weapons', estMB: 8, names: () => [...[1, 2, 3, 4, 5].map((n) => 'w_ten11' + n), ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => 'w_fiv21' + n), ...[1, 2, 3, 4, 5, 6].map((n) => 'w_fiv10' + n)].flatMap((s) => [`obj/${s}.gmo`, `obj/${s}.objx`]) });
+// the cameras of the EX Bursts' button prompts (view3d/burstcam.js)
+registerExtractGroup({ id: 'cams', label: 'EX Burst cameras', estMB: 1, names: () => Object.values(CHARS).flatMap(([, code]) => [`obj/d_${code}.gmo`, `obj/d_${code}.objx`]) });
 // the select screen's picture packs: portraits, face tiles, face strips and series logos (src/menuart.js)
 registerExtractGroup({ id: 'menu', label: 'Menu pictures', estMB: 3.3, names: () => MENU_PACKS.slice() });
 // match details: item / accessory names, help and stats, summonstone names, the customization icon sheet (src/gamedata.js)

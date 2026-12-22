@@ -1,12 +1,19 @@
 // Debug page "EX Bursts": every character's burst (and any move or projectile) as a small local replay in the real viewer.   [ISO=<disc.iso>] node tests/s23_debug.mjs
-import assert from 'node:assert/strict'; import { Session } from '../src/session.js'; import { burstReplay, moveReplay, shotReplay, burstScripts } from '../src/debug/burstreplay.js'; import { CHARS } from '../src/protocol.js';
+import assert from 'node:assert/strict'; import { Session } from '../src/session.js'; import { burstReplay, burstMarks, moveReplay, shotReplay, burstScripts } from '../src/debug/burstreplay.js'; import { CHARS, parseReplay } from '../src/protocol.js';
+import { readdirSync, readFileSync } from 'node:fs'; import { gunzipSync } from 'node:zlib';
 const ids = Object.keys(CHARS).map(Number);
 for (const id of ids) {   // without a disc: the plain order, a full burst window with hits, back on the stage at the end
   const r = burstReplay(id, id === 1 ? 2 : 1, burstScripts(null)), S = new Session(r.match); S.load(r.frames); const w = S.bursts[0];
   assert.equal(S.bursts.length, 1); assert.ok(w.t1 > w.t0 + 5, 'length'); assert.ok(S.sample(w.t1 - .1).cine.hits > 3); assert.equal(r.match.fighters[0].charId, id); assert.ok(r.marks.length >= 5 && r.marks.every((m, i) => !i || m.t > r.marks[i - 1].t));
 }
-{ const r = burstReplay(32, 1, burstScripts(null, null, 32)), S = new Session(r.match); S.load(r.frames);   // Feral Chaos: Regnum Dei, the battlefield, Nexus Ultimus
-  assert.equal(S.bursts.length, 2); const f = S.fieldAt(S.bursts[0].t1 + 1); assert.ok(f && f.a === 0 && f.b === 1); assert.ok(S.bursts[1].t0 - S.bursts[0].t1 > 3); assert.equal(S.fieldAt(S.bursts[1].t1 + .1), null); }
+// the recordings of the real game: one burst each (Feral Chaos two, with the battlefield between), each script once unless the game repeats it, nobody's name or message in them
+for (const file of readdirSync('public/bursts')) {
+  const text = gunzipSync(readFileSync('public/bursts/' + file)).toString(), raw = JSON.parse(text), id = parseInt(file, 10), r = parseReplay(raw), S = new Session(r.match); S.load(r.frames);
+  assert.ok(raw.match.fighters.some((f) => f.char === id), file); assert.ok(raw.match.fighters.every((f) => !f.name) && raw.match.players.every((p) => !p.name) && !text.includes('banter'), file + ': private');
+  assert.equal(S.bursts.length, id === 32 ? 2 : 1, file); assert.ok(S.bursts.every((w) => !/[?]/.test(w.name)), file + ': the apostrophe of the name'); assert.ok(S.bursts.every((w) => w.t1 != null && w.own0 != null && w.t1 - w.t0 > 5), file); const own = S.bursts[0].a, m = burstMarks(r.frames, own); assert.equal(m[m.length - 1].script, 8600, file);
+  if (id === 32) { const f = S.fieldAt(S.bursts[0].t1 + 1); assert.ok(f && f.a === own); assert.ok(S.bursts[1].t0 - S.bursts[0].t1 > 3); assert.equal(S.fieldAt(S.bursts[1].t1 + .1), null); }
+  if (id === 5) assert.equal(m.some((x) => x.script === 8103), file.includes('ninja'), file);
+}
 { const r = moveReplay(31, 1, 10000, 60); assert.ok(r.frames.some((f) => f.fighters[0].script === 10000)); const s = shotReplay(16, 1, 471); assert.ok(s.frames.some((f) => f.ents.some((e) => e.type === 471 && e.kind === 1 && e.owner === 0))); }
 const ISO = process.env.ISO; const { start, page, shot } = await import('./lib2.mjs'), { loadIso, wait } = await import('./lib3.mjs'); const env = await start();
 try {

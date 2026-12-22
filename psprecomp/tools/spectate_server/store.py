@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS rank_settings(pub TEXT PRIMARY KEY, notify_all INT DE
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v BLOB);
 CREATE TABLE IF NOT EXISTS pubs(pub TEXT PRIMARY KEY, token BLOB, first_seen REAL, last_seen REAL, revoked INT DEFAULT 0, note TEXT, recovery TEXT);
 """
-LIST_COLS = "id,debug,key,started,ended,mode,stage,tick_hz,frames,duration,players,fighters,info,result,winner,reason,events,size"
+LIST_COLS = "id,debug,key,started,ended,mode,stage,tick_hz,frames,duration,players,fighters,info,result,winner,reason,events,size,evs"
 
 
 def pack_records(recs):
@@ -51,7 +51,7 @@ class Store:
         with self.lock:
             self.db.execute("PRAGMA journal_mode=WAL"); self.db.execute("PRAGMA synchronous=NORMAL")
             self.db.executescript(SCHEMA)
-            for tbl, col, ddl in (('pubs', 'recovery', 'TEXT'), ('match_pubs', 'slot', 'INT DEFAULT -1'), ('matches', 'debug', 'INT DEFAULT 0')):
+            for tbl, col, ddl in (('pubs', 'recovery', 'TEXT'), ('match_pubs', 'slot', 'INT DEFAULT -1'), ('matches', 'debug', 'INT DEFAULT 0'), ('matches', 'evs', 'TEXT')):
                 if col not in [r[1] for r in self.db.execute('PRAGMA table_info(%s)' % tbl)]:
                     self.db.execute('ALTER TABLE %s ADD COLUMN %s %s' % (tbl, col, ddl))
             self.db.execute('CREATE INDEX IF NOT EXISTS pubs_rec ON pubs(recovery)')   # after the migration: an old DB has no recovery column yet
@@ -59,6 +59,7 @@ class Store:
         self.hide_unfinished()
         self.backfill_ratings()
         self.backfill_used_chars()
+        for r in self.x("SELECT id, data FROM matches WHERE evs IS NULL"): self.x("UPDATE matches SET evs=? WHERE id=?", (self.evs_col(unpack_records(r["data"])), r["id"]))   # stored before the event filter
         try: os.chmod(path, 0o600)
         except OSError: pass
 
@@ -306,12 +307,12 @@ class Store:
         frames = m["last_frame"] - m["first_frame"] + 1
         with self.lock:
             cur = self.db.execute(
-                "INSERT INTO matches(key,started,ended,mode,stage,tick_hz,frames,duration,players,fighters,info,result,chars,names,winner,reason,keys,events,size,data,debug)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO matches(key,started,ended,mode,stage,tick_hz,frames,duration,players,fighters,info,result,chars,names,winner,reason,keys,events,size,data,debug,evs)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (m["key"], m["started"], time.time(), info["mode"], info["stage"], info["tick_hz"], frames,
                  frames / info["tick_hz"], json.dumps(players, separators=(",", ":")), json.dumps(fighters, separators=(",", ":")), json.dumps(info, separators=(",", ":")), json.dumps(m["end"], separators=(",", ":")), chars, names,
                  m["end"].get("winner_team", 255), m["end"].get("end_kind", 0), json.dumps(m["key_frames"]), m["n_events"],
-                 len(blob), blob, 1 if m.get("debug") else 0))
+                 len(blob), blob, 1 if m.get("debug") else 0, self.evs_col(recs)))
             mid = cur.lastrowid
             self.db.executemany("INSERT INTO match_pubs(match_id,pub,slot) VALUES(?,?,?)", [(mid, p, sl) for p, sl in pubs])
         if not m.get("debug"): self.put_rating(m["key"], m["started"], info, m["end"], {sl: p for p, sl in m.get("rating_pubs", pubs) if sl is not None and sl >= 0})
@@ -326,6 +327,12 @@ class Store:
 
     def drop_suspended(self, key):
         self.x("DELETE FROM suspended WHERE key=?", (key,))
+
+    @staticmethod
+    def evs_col(recs):
+        """the HISTORY_EVENTS kinds that happen in a record list: |a|b|"""
+        have = {S.EVENT_NAMES.get(r[5]) for r in recs if r[0] == S.R_EVENT}
+        return "|" + "".join(k + "|" for k in S.HISTORY_EVENTS if k in have)
 
     # ---- joining stored segments of one match (crash append, admin merge) ----
     @staticmethod
@@ -366,9 +373,9 @@ class Store:
         blob = pack_records(recs); frames = last - first + 1
         with self.lock:
             hz = self.db.execute("SELECT tick_hz FROM matches WHERE id=?", (mid,)).fetchone()[0]
-            self.db.execute("UPDATE matches SET data=?, size=?, frames=?, duration=?, ended=?, result=?, winner=?, reason=?, keys=?, events=?, started=COALESCE(?,started) WHERE id=?",
+            self.db.execute("UPDATE matches SET data=?, size=?, frames=?, duration=?, ended=?, result=?, winner=?, reason=?, keys=?, events=?, evs=?, started=COALESCE(?,started) WHERE id=?",
                             (blob, len(blob), frames, frames / hz, ended, json.dumps(end, separators=(",", ":")), end.get("winner_team", 255), end.get("end_kind", 0),
-                             json.dumps(keys), nev, started, mid))
+                             json.dumps(keys), nev, self.evs_col(recs), started, mid))
 
     def find_resume_target(self, key, first_tick, window_s, tol_ticks=300, max_gap_ticks=30 * 600):
         """stored, INCOMPLETE (no RESULT) match with this key that ended within window_s and whose last tick continues at first_tick -> id or None"""
@@ -409,14 +416,14 @@ class Store:
         self.refresh_rating(tgt)
         return tgt, len(ids)
 
-    def list_matches(self, mode=None, char=None, player=None, since=None, until=None, limit=50, offset=0, stage=None, end_kind=None, longest=False, debug=False):
+    def list_matches(self, mode=None, char=None, player=None, since=None, until=None, limit=50, offset=0, stage=None, event=None, longest=False, debug=False):
         w, a = ["debug=?"], [1 if debug else 0]      # test-run (debug) matches never show in the normal lists
 
         if mode is not None: w.append("mode=?"); a.append(mode)
         if char is not None: w.append("chars LIKE ?"); a.append("%%|%d|%%" % char)
         if player: w.append("names LIKE ?"); a.append("%%%s%%" % player.lower().replace("%", "").replace("_", ""))
         if stage is not None: w.append("stage=?"); a.append(stage)
-        if end_kind is not None: w.append("reason=?"); a.append(end_kind)
+        if event is not None: w.append("instr(evs, ?)"); a.append("|%s|" % event)
         if since is not None: w.append("started>=?"); a.append(since)
         if until is not None: w.append("started<?"); a.append(until)
         wh = (" WHERE " + " AND ".join(w)) if w else ""

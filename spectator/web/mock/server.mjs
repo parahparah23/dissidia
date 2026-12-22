@@ -3,7 +3,7 @@
 // Speaks the draft browser API described at the top of src/protocol.js: spec-shaped match headers and per-tick JSON (SPECTATOR_PROTOCOL section 9).
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
-import { simulate, makeInfo, createSim, header, FPS } from './sim.js';
+import { simulate, makeInfo, createSim, header, eventKinds, FPS } from './sim.js';
 import { toWireTick, fromWireMatch } from '../src/protocol.js';
 
 const PORT = +(process.argv[2] || process.env.PORT || 8787);
@@ -38,7 +38,7 @@ setInterval(() => {
     if (m.sim.over) {
       if (!m.endedAt) { m.endedAt = Date.now(); const res = m.noResult ? { winner_team: 255, end_kind: 0, end_tick: m.frames.length, fighters: [] } : header({ ...m.info, result: m.sim.result, endedAt: 1, duration: m.frames.length / FPS }).result; for (const ws of m.subs) ws.send(JSON.stringify({ type: 'end', result: res })); }
       else if (Date.now() - m.endedAt > (m.quick ? 1500 : 12000)) {
-        const info = { ...m.info, live: false, endedAt: Date.now(), duration: m.frames.length / FPS, result: m.sim.result };
+        const info = { ...m.info, live: false, endedAt: Date.now(), duration: m.frames.length / FPS, result: m.sim.result, eventKinds: eventKinds(m.frames) };
         if (!m.noStore) history.unshift({ opts: { id: info.id, seed: m.seed, mode: m.mode, length: 300, startedAt: info.startedAt }, info, frames: m.frames });
         gone.set(info.id, !m.noStore);
         if (!m.noStore) { pushLobby({ type: 'history', match: { ...header(info), duration: info.duration } }); pushLobby({ type: 'players' }); }
@@ -98,7 +98,7 @@ const server = http.createServer((req, res) => {
     if (ch) list = list.filter((m) => m.fighters.some((f) => f.char === +ch));
     if (pl) list = list.filter((m) => m.fighters.some((f) => f.player.toLowerCase().includes(pl)));
     if (stage) list = list.filter((m) => m.stage === +stage);
-    if (q.get('result') === 'time') list = list.filter((m) => m.result && m.result.reason === 'time');
+    if (q.get('event')) list = list.filter((m) => m.eventKinds.includes(q.get('event')));
     if (q.get('sort') === 'long') list = [...list].sort((a, b) => b.duration - a.duration);
     const total = list.length, off = +(q.get('offset') || 0), lim = +(q.get('limit') || 24);
     return json(res, 200, { total, matches: list.slice(off, off + lim).map(header).map((x, i) => ({ ...x, duration: list[off + i].duration })) });

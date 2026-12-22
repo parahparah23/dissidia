@@ -359,6 +359,15 @@ class T(unittest.TestCase):
         self.assertGreater(s.j("/metrics")[1]["no_match"] + s.j("/metrics")[1]["rate_drop"], before)
         c, _ = s.get("/api/my/matches", method="DELETE"); self.assertEqual(c, 401)
 
+    def test_5b_event_kinds_backfill(self):
+        """a database from before the event filter: its matches get their event kinds from their streams when the server starts"""
+        import store, tempfile
+        d = tempfile.mkdtemp(); path = os.path.join(d, "a.db"); st = store.Store(path)
+        recs = [S.rec_event(5, 7, 0, 1, 0), S.rec_event(6, 2, 0, 1, 9)]
+        st.x("INSERT INTO matches(key,data,players,fighters,info,result) VALUES('k',?,'[]','[]','{}','{\"end_kind\":1}')", (store.pack_records(recs),)); st.db.close()
+        st = store.Store(path); self.assertEqual(st.x("SELECT evs FROM matches")[0][0], "|exb_start|")
+        self.assertEqual([st.list_matches(event=k)[1] for k in ("exb_start", "summon")], [1, 0]); st.db.close()
+
     def test_5_filters_static_health(self):
         s = self.s
         m, _, _ = self.run_match(321, 4, 3)
@@ -372,6 +381,10 @@ class T(unittest.TestCase):
         c, d = s.j("/api/matches?from=2999-01-01"); self.assertEqual(d["total"], 0)
         c, d = s.j("/api/matches?from=2020-01-01&to=2999-01-01&limit=2"); self.assertLessEqual(len(d["matches"]), 2)
         c, d = s.j("/api/matches?mode=bogus"); self.assertEqual(c, 400)
+        for k in S.HISTORY_EVENTS:   # by what happened in the match
+            c, d = s.j("/api/matches?mode=tag3v3&event=%s&limit=200" % k); self.assertEqual(c, 200)
+            self.assertTrue(all(k in x["event_kinds"] for x in d["matches"]))
+        c, d = s.j("/api/matches?event=bogus"); self.assertEqual(c, 400)
         c, b = s.get("/"); self.assertIn(b"spectate", b)
         c, b = s.get("/match/12"); self.assertIn(b"spectate", b)          # SPA fallback
         c, b = s.get("/assets/a.js"); self.assertEqual(b, b"1")

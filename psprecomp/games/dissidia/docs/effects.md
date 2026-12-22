@@ -59,4 +59,5 @@ Not used by any retail effect: 30, 53–57, 63, 78, 108, 119.
 - MDL group floats are scale ×3, offset ×3, texture scale ×2, texture offset ×2. Prim +12 is the material index (−1 = untextured). Vertex type 0x98 has colour but no UVs. Material +20 is the destination FIX colour.
 - An ANM is clips (durations) → sequences (lists of parts) → parts (one quad each, with a texture, tint and blend word). Its texture list has an 8-byte stride. Header +0x40 is the quad size and offset; +0x10 bit 0x80 = loop.
 - Channels 26/30/150 spawn child nodes at mesh vertices; they are not trails. The trail is 105/106.
+- A child of a piece that is fixed to where it was born stays with that piece's fixed place too, at any depth. Gabranth's burst swords (effect 46) are such grandchildren: placed by the effect itself instead, they all stab the same spot.
 - Event 0x042A record 9999 picks the first FEPA record with id 9999, +0x34 = 0, bit `arg2` set in +0x44 and a bone the model has; `arg3` scales it. Event 0x022E sets the blade's hit reach, not the visual trail.

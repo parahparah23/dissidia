@@ -126,6 +126,7 @@ export function fromWireMatch(w) {
     live: !!w.live, viewers: w.viewers | 0, rules, limit: rules.time || 0, fighters, teams, result: normResult(w.result, fighters), summary: w.summary || null,
     active: w.active || 1, duration: dur, fps: TICK_HZ, snap: w.snap || null, mySlot: w.my_slot, others: w.others, link: w.link || null,
     // the room's members who drove no fighter (a Group Battle's watchers): named on the match page and the cards
+    eventKinds: w.event_kinds || [],
     details: w.details || null,   // rules + Judgement (ui/details.js)
     watchers: players.filter((p) => p.name && !(w.fighters || []).some((f) => pick(f, 'owner', 'pid') === p.pid)).map((p) => p.name), roomSize: players.length,
   };
@@ -168,7 +169,7 @@ export function fromWireEvent(e) {
     case 'chase': return v === 0 ? { ...base, k: 'chase', src: a, dst: b } : null;
     case 'ex_core_pickup': return { ...base, k: 'exCore', src: a };
     case 'match_end': return { ...base, k: 'end', winner: e.a === 255 ? -1 : e.a };
-    case 'hp_move': { const name = typeof e.x === 'string' ? e.x.trim().slice(0, 32) : ''; return name ? { ...base, k: 'hpMove', src: a, name } : null; }   // no name, no banner
+    case 'hp_move': { const name = typeof e.x === 'string' ? e.x.trim().slice(0, 32).replace(/(\w)[?](?=\w)/g, '$1’') : ''; return name ? { ...base, k: 'hpMove', src: a, name } : null; }   // no name, no banner
     case 'brv_move': { const name = typeof e.x === 'string' ? e.x.trim().slice(0, 32) : ''; return name ? { ...base, k: 'brvMove', src: a, name, ability: v & 0xFFFF, type: (v >>> 16) & 0xFF } : null; }   // attack start: the move's name from the player's own game data (type 0 brave, 1 HP)
     case 'chase_end': return { ...base, k: 'chaseEnd', src: a, dst: b, why: v | 0 };   // the chase of a -> b is over (0 petered out, 1 victim KO, 2 attacker KO / out, 3 another attacker took over); optional, newer clients
     case 'exb_end': return { ...base, k: 'exBurstEnd', src: a, dst: b, done: v === 1 };
