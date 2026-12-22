@@ -69,7 +69,7 @@ export class Session {
       else if (e.k === 'hpMove') { const w = this.bursts.find((x) => x.t1 == null && x.a === e.src && !x.name && frame.t - x.t0 < 6); if (w) w.name = e.name; }
     }
     if (!last || frame.t - last.t > .1) frame.fighters.forEach((f, i) => {   // the stream starts (or goes on after a lost connection) in the middle of a burst: its start event is gone
-      if (!inBurst(f) || this.bursts.some((w) => w.t1 == null)) return; const near = (x, k) => k !== i && !x.out && Math.hypot(x.x, x.z) < 40 && this.match.fighters[k].team !== this.match.fighters[i].team;
+      if (!inBurst(f) || (last && last.fighters[i] && inBurst(last.fighters[i])) || this.bursts.some((w) => w.t1 == null)) return; const near = (x, k) => k !== i && !x.out && Math.hypot(x.x, x.z) < 40 && this.match.fighters[k].team !== this.match.fighters[i].team;
       const at = frame.fighters.map((x, k) => (near(x, k) ? Math.hypot(x.x, x.z) : Infinity)), b = at.indexOf(Math.min(...at)); if (at[b] < Infinity) this.bursts.push({ a: i, b, t0: frame.t, t1: null, y: frame.fighters.map((x) => x.y), pre: null, hp0: frame.fighters[b].hp, hits: 0, name: '', everScript: false, scripts: [] });
     });
     for (const w of this.bursts) {
