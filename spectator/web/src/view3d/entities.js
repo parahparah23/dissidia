@@ -52,13 +52,14 @@ export class EntityLayer {
     }
     this.group.add(g); return it;
   }
-  /** ents: [{id, kind, type, owner, x, y, z (scene metres), yaw, pitch, state, life, scale}], ownerChar(owner) -> charId */
-  update(ents, dt, ownerChar) {
+  /** ents: [{id, kind, type, owner, x, y, z (scene metres), yaw, pitch, state, life, scale}], ownerChar(owner) -> charId; skip = ids that something else draws */
+  update(ents, dt, ownerChar, skip) {
     this.t += dt; const seen = new Set();
     for (const e of ents) {
+      if (skip && skip.has(e.id)) continue;
       seen.add(e.id); let it = this.items.get(e.id);
       if (!it) { it = this.make(e, entStyle(e, ownerChar(e.owner))); this.items.set(e.id, it); }
-      it.e = e; const g = it.g; g.position.set(e.x, e.y, e.z); g.rotation.order = 'YXZ'; g.rotation.y = e.yaw; g.rotation.x = it.beam ? -(e.pitch || 0) / 64 * Math.PI / 2 : 0;
+      it.e = e; const g = it.g; g.position.set(e.x, e.y, e.z); g.rotation.order = 'YXZ'; g.rotation.y = e.yaw; g.rotation.x = it.beam ? -(e.pitch || 0) : 0;
       const fade = e.state === 2 ? .5 : 1; g.scale.setScalar(fade);
       if (it.body) { it.body.rotation.y += dt * 4; if (it.st && it.st.shape === 'bolt') it.body.rotation.z += dt * 12; }
       if (it.ring) it.ring.scale.setScalar(1 + Math.sin(this.t * 5) * .06);

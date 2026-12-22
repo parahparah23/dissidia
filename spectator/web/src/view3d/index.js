@@ -15,6 +15,7 @@ import { buildRealStage } from './realstage.js';
 import { gameDt } from '../gdt.js';
 import { FacingTracker } from '../facing.js';
 import { EntityLayer } from './entities.js';
+import { DiscFxLayer } from './discfx.js';
 import { knobs } from '../quality.js';
 import { loadBlockout, floorProbe, segmentSlabs, buildPlatforms, updatePlatforms } from './blockout.js';
 import { MoveFxPlayer, charElement, recipeForHp } from '../fx/movefx.js';
@@ -51,7 +52,7 @@ class Viewer3D {
     this.tags = h('div', { class: 'tags', 'aria-hidden': 'true' }); stage.append(this.tags);
     this.arenaR = ARENA_M; this.az = Math.PI * 0.5; this.look = new THREE.Vector3(); this.cpos = new THREE.Vector3(0, 9, 16); this.shake = 0; this.t = 0; this._stageTok = 0;
     this.fighters = match.fighters.map((f, i) => this.makeFighter(f, i));
-    this.sparks = this.makeSparks(); this.shards = this.makeShards(); this.lockRing = this.makeLockRing(); this.entLayer = new EntityLayer(this.scene);
+    this.sparks = this.makeSparks(); this.shards = this.makeShards(); this.lockRing = this.makeLockRing(); this.entLayer = new EntityLayer(this.scene); if (session) this.discfx = new DiscFxLayer(this.scene, this.renderer, session);
     this.tmp = new THREE.Vector3(); this.mfx = new MoveFxPlayer(match); this.mfx3 = new MoveFx3D(this.scene); this._cineK = 0; this._koK = 0; this._ckk = 0; this._ko = null; this._ls = null; this._bshot = null; this._bK = 0; this._bCut = null;
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
     this._isoKey = isoState.ready ? isoState.name : 'err:' + isoState.error;
@@ -403,7 +404,8 @@ class Viewer3D {
     });
     // objects: projectiles / summons / assists / cores (y relative to the same base as the fighters: the blockout base, else the lowest fighter ground)
     { const base = this.bo ? this.bo.baseY : (this.env && this.env.length ? Math.min(...this.env.filter((v) => v != null)) : 0), list = (s.ents || []).filter((e) => !(e.kind === 6 && e.type === 65535) && e.kind !== 7 && !(e.kind === 4 && e.x === 0 && e.y === 0 && e.z === 0) && Math.abs(e.x) < 400 && Math.abs(e.z) < 400 && (!this.bo || Math.hypot(e.x - this.bo.centre[0], e.z - this.bo.centre[1]) < this.bo.radius * 2.5 + 40)).slice(0, 32).map((e) => ({ ...e, y: this.bo ? e.y - base : Math.max(0, e.y - base) }));
-      this.entLayer.update(list, dt, (o) => (o >= 0 && this.match.fighters[o] ? this.match.fighters[o].charId : 0)); }
+      if (this.discfx) this.discfx.plan(s.t, (y) => (this.bo ? y - base : Math.max(0, y - base)), { fx: fxLevel(), low: knobs().level === 2 });
+      this.entLayer.update(list, dt, (o) => (o >= 0 && this.match.fighters[o] ? this.match.fighters[o].charId : 0), this.discfx && this.discfx.handled); }
     // lock-on ring on the lock target of the followed fighter (fighter camera only)
     { const fi0 = this.followIdx(s), me = this.mode === 'fighter' ? s.fighters[fi0] : null, tg = me && !me.out ? s.fighters[me.target] : null, spr = this.lockRing;
       if (tg && !tg.out && !tg.ko && me.target !== fi0) { const fi = this.fighters[me.target]; spr.position.set(tg.x * CM, tg.y * CM + fi.height * 0.55, tg.z * CM); const d = spr.position.distanceTo(this.cam.position); spr.scale.setScalar(Math.max(1.1, d * 0.07)); spr.material.rotation = this.t * 0.8; spr.material.opacity = .8 + Math.sin(this.t * 6) * .15; spr.visible = true; } else spr.visible = false; }
@@ -411,6 +413,7 @@ class Viewer3D {
     this.mfx3.update(this._pr = this.mfx.frame(s, (i) => (this.fighters[i] && !s.fighters[i].out ? this.fighters[i].group.position : null), fxLevel(), (i, t) => this.recentHp(i, t)), this.cam);
     this.updateParticles(dt);
     if (this.mode === 'free') this.controls.update(); else this.frameCamera(s, dt);
+    if (this.discfx) this.discfx.draw(this.cam);
     this.renderer.info.reset();
     if (this.real) { const pts = []; s.fighters.forEach((st, i) => { if (!st.out && !st.ko) { const g = this.fighters[i].group.position; pts.push({ x: g.x, y: g.y + this.fighters[i].height * .55, z: g.z }); } }); this.real.setFocus(pts, this.cam.position); }
     this.draw();
@@ -442,6 +445,6 @@ class Viewer3D {
   }
   dispose() {
     this.disposed = true; this._ro.disconnect(); this.unIso(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); if (fi.cache) fi.cache.forEach((p) => p.then((x) => { if (x.rig !== fi.rig && x.rig.dispose) x.rig.dispose(); }).catch(() => {})); });
-    this.mfx3.dispose(); this.entLayer.dispose(); this.controls.dispose(); this.arena.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); this.canvas.remove(); this.tags.remove();
+    this.mfx3.dispose(); if (this.discfx) this.discfx.dispose(); this.entLayer.dispose(); this.controls.dispose(); this.arena.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); this.canvas.remove(); this.tags.remove();
   }
 }
