@@ -7,7 +7,8 @@ import { arcRead, mpkNamed, DV } from '../iso/objx.js';
 import { loadBankFile } from '../iso/fxbank.js';
 import { createObjectRig } from '../iso/rigs.js';
 import { shotPose } from '../fx/shots.js';
-import { fxInstances, FX_ROOT_BONE } from '../fx/disc/fxcore.js';
+import { fxInstances } from '../fx/disc/fxcore.js';
+import { CODE_HELD } from '../fx/burstfx.js';
 
 const HOLD = 0x075A, SUMMON = 0x0C65, PROP_FX = 0x055F, OWNER_FX = 0x0335, NONE = 65535, FADE = 10;
 /** rows of the battle table 'wpnp' (main.bin): what each spawn event stands for -> {rows: [{char, stem, script, effect}]} */
@@ -19,8 +20,8 @@ export async function loadSpawnTables() {
 const eventsOf = (tl) => tl.ranged.filter((e) => e.op === HOLD || e.op === SUMMON);
 
 export class SpawnedLayer {
-  constructor(scene, session) { this.scene = scene; this.session = session; this.pool = new Map(); this.banks = new Map(); this.live = []; this.tables = null; this.busy = 0; }
-  reset() { for (const a of this.pool.values()) for (const r of a) if (r.rig) this.drop(r.rig); this.pool.clear(); this.banks.clear(); this.live = []; this.tables = null; this._asked = false; }
+  constructor(scene, session) { this.scene = scene; this.session = session; this.pool = new Map(); this.banks = new Map(); this.live = []; this.tables = null; this.busy = 0; this.loaded = new Set(); }
+  reset() { for (const a of this.pool.values()) for (const r of a) if (r.rig) this.drop(r.rig); this.pool.clear(); this.banks.clear(); this.live = []; this.tables = null; this._asked = false; this.loaded = new Set(); }
   drop(rig) { this.scene.remove(rig.object); rig.dispose(); }
   wait(p) { this.busy++; return p.finally(() => { this.busy--; }); }
   /** the n-th copy of an object's model, null while it loads */
@@ -30,6 +31,11 @@ export class SpawnedLayer {
     return a[n].rig;
   }
   bank(stem) { if (!this.banks.has(stem)) { this.banks.set(stem, null); this.wait(loadBankFile(`obj/${stem}.objx`)).then((b) => this.banks.set(stem, b)).catch((e) => console.warn('object effects failed', stem, e)); } return this.banks.get(stem); }
+  /** loads every object a character can call, so none of them comes late */
+  preload(char) {
+    if (this.loaded.has(char) || !this.tables) return; this.loaded.add(char);
+    for (const stem of new Set(this.tables.rows.filter((r) => r.char === char && r.stem).map((r) => r.stem))) { this.body(stem, 0); this.bank(stem); }
+  }
   begin() {
     if (!this._asked) { this._asked = true; this.wait(loadSpawnTables()).then((t) => { this.tables = t; }).catch((e) => console.warn('no spawn table', e)); }
     for (const x of this.live) x.rig.object.visible = false; this.live = []; this.count = new Map();
@@ -57,7 +63,7 @@ export class SpawnedLayer {
       const root = (T) => { const p = shotPose(s, s.t0 + T / 60); return new THREE.Matrix4().makeRotationY(p.yaw).setPosition(p.x, yOf(p.y), p.z); };
       const it = this.show(row.stem, root(tick), row.script, tick, alpha), b = this.bank(row.stem); if (it) handled.add(s.id); if (!it || !b) continue;   // (no model: the stand-in stays)
       const rig = it.rig, mi = rig.motionOf(row.script, -1); if (mi == null) continue; const tl = b.timelines.get(mi), poses = new Map();
-      const ctx = { fx: b.fx, tick, boneIndex: (q) => (q === 'root' ? FX_ROOT_BONE : rig.boneIndex(q)), hasBone: (q) => rig.boneIndex(q) >= 0, boneOk: (q) => q >= 0 && q < rig.c.bones.length, poseAt: (T) => { let p = poses.get(T); if (!p) { const R = root(T); p = { root: R, bones: rig.poseAt(mi, T / 2).map((m) => R.clone().multiply(m)) }; poses.set(T, p); } return p; } };
+      const ctx = { fx: b.fx, tick, boneIndex: (q) => rig.boneIndex(q), hasBone: (q) => rig.boneIndex(q) >= 0, boneOk: (q) => q >= 0 && q < rig.c.bones.length, poseAt: (T) => { let p = poses.get(T); if (!p) { const R = root(T); p = { root: R, bones: rig.poseAt(mi, T / 2).map((m) => R.clone().multiply(m)) }; poses.set(T, p); } return p; } };
       const add = (x) => out.push({ ...x, of: 'spawn', key: 'spawn' + s.key }), end = s.t1 == null ? Infinity : (s.t1 - s.t0) * 60;
       if (b.fx && row.effect >= 0 && b.fx.byId.has(row.effect)) add({ type: 'fx', tick: 0, recs: b.fx.byId.get(row.effect), kind: 'spawn', idx: 0, ctx });
       if (b.fx && tl) for (const x of fxInstances(b.fx, tl, ctx)) if (x.type === 'fx' && x.tick <= end) add({ ...x, end: x.kind === 'ranged' ? Math.min(x.end ?? Infinity, end) : x.end, ctx });
@@ -68,15 +74,16 @@ export class SpawnedLayer {
   held(own, char, out) {
     if (!this.tables || !this.tables.rows.some((r) => r.char === char && r.stem && r.script <= 0)) return false;
     const { ctx, tl, tick, endTick } = own; own.props = new Set(); let all = true;
-    eventsOf(tl).forEach((e, idx) => {
+    const coded = ((CODE_HELD[char] || {})[own.script] || []).map(([bone, row]) => ({ op: HOLD, start: 0, end: NONE, pad: 0, args: [bone, row, 0, 0, 0, 0], since: own.script === 8101 ? 0 : -999 }));   // (they appear with 8101)
+    [...eventsOf(tl), ...coded].forEach((e, idx) => {
       const [id, ri, , release, fin, fout] = e.args, row = this.tables.rows[ri]; if (!row || !row.stem || row.script > 0 || !own.pass(e.pad)) return;
       const end = Math.min(e.end === NONE ? Infinity : e.end, endTick); if (tick < e.start || tick >= end + (own.ended ? 0 : fout || 0)) return;
       const local = new THREE.Matrix4(); if (e.op === SUMMON) local.makeTranslation(e.args[6], e.args[7], e.args[8]);
       const M = (T) => { const p = ctx.poseAt(release > 0 ? Math.min(T, e.start + 1) : T), m = (e.op === SUMMON && e.args[9]) || (id & 0x4000) || !p.bones[id] ? p.root : p.bones[id]; const pos = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(); m.decompose(pos, q, s); return new THREE.Matrix4().compose(pos, q, s.setScalar(1)).multiply(local); };
-      const since = own.since(id, e.start), alpha = Math.min(1, since === e.start && fin > 0 ? (tick - e.start) / fin : 1, tick >= end && fout > 0 ? 1 - (tick - end) / fout : 1);
+      const since = e.since ?? own.since(id, e.start), alpha = Math.min(1, since === e.start && fin > 0 ? (tick - e.start) / fin : 1, tick >= end && fout > 0 ? 1 - (tick - end) / fout : 1);
       const it = this.show(row.stem, M(tick), 0, 0, alpha), b = this.bank(row.stem); if (!it) all = false; if (!it || !b || !b.fx) return; own.props.add(id); const rig = it.rig;
       const rest = rig.view.bones.map((o) => { o.updateWorldMatrix(true, false); return new THREE.Matrix4().copy(rig.object.matrixWorld).invert().multiply(o.matrixWorld); }), poses = new Map();
-      const mine = { fx: b.fx, tick, boneIndex: (q) => (q === 'root' ? FX_ROOT_BONE : rig.boneIndex(q)), boneOk: (q) => q >= 0 && q < rest.length, poseAt: (T) => { let p = poses.get(T); if (!p) { const R = M(T); p = { root: R, bones: rest.map((m) => R.clone().multiply(m)) }; poses.set(T, p); } return p; } };
+      const mine = { fx: b.fx, tick, boneIndex: (q) => rig.boneIndex(q), boneOk: (q) => q >= 0 && q < rest.length, poseAt: (T) => { let p = poses.get(T); if (!p) { const R = M(T); p = { root: R, bones: rest.map((m) => R.clone().multiply(m)) }; poses.set(T, p); } return p; } };
       const add = (x) => out.push({ ...x, of: 'spawn', key: own.key + ':w' + idx, ctx: mine });
       if (row.effect >= 0 && b.fx.byId.has(row.effect)) add({ type: 'fx', tick: since, recs: b.fx.byId.get(row.effect), kind: 'spawn', idx: 0, end });
       for (const x of tl.ranged) {   // trails the owner's timeline plays on the weapon: records of the weapon's own bank

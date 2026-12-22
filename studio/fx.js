@@ -1307,9 +1307,9 @@ function fxInstances(fx, t, ctx) {
 
 /* ------------------------------------------------------------------ placement (A §1.5) */
 const FOE_AT = [0, 1.0, 1.6];
-// FEPA records on the bone named 'root' sit on the floor in the game (Cloud's FIGA_START is 1.36 m up, 0.9 m ahead of
-// it); the GMO's 'root' bone is the animated pelvis, so the character's own root matrix stands in for it
-const FX_ROOT_BONE = -2;          // where a hit's contact effect is drawn (in front of the character, chest high)
+// target 1 = the character's own matrix, on the floor (Cloud's FIGA_START sits 1.36 m up, 0.9 m ahead of it). A record on the bone NAMED 'root' (target 0) goes with
+// that bone, the animated pelvis: Cloud's aura is 1 m below it, and in an EX Burst it is metres away from the character's matrix
+const FX_ROOT_BONE = -2;
 /* the bone an attached record follows. +0x70 (target) picks the record's skeleton (FUN_088A82D8 -> owner vmethod +16
    = FUN_0881476C: char+1200 / +1208 / +1216). Target 1 (char+1208, vtable 0x089C7C48) answers both the root and the
    bone query with the character's own world matrix (FUN_08830FB8 / 08830FE4 -> FUN_088143B8 = char+0), and the bone

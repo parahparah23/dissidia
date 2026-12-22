@@ -213,7 +213,7 @@ export class Session {
   }
   /** the burst space is around the origin: show the two fighters where the fight was (offsets and facing kept) */
   _burstPlace(w, A, B, t) {
-    if (this.burstSpace === 'own' && this.ownBurst(t) === w) { if (A) { A.x = A.z = A.yaw = 0; A.y = (w.ys && w.ys[this.frames[Math.max(0, this.indexAt(t))].fighters[w.a].script]) ?? A.y; } return; }   // the burster stands over the origin, the victim where the stream has them
+    if (this.burstSpace === 'own' && this.ownBurst(t) === w) { const script = this.frames[Math.max(0, this.indexAt(t))].fighters[w.a].script, ring = charIdAt(this.match, w.a, t) === 29 && script > 8100 && script < 8109; if (A && !ring) { A.x = A.z = A.yaw = 0; A.y = (w.ys && w.ys[script]) ?? A.y; } return; }   // the burster stands over the origin (the game moves Prishe round her ring of orbs), the victim where the stream has them
     if (!A || !B) return; const own = this.ownBurst(t) === w, far = (p) => Math.hypot(p.x, p.z) > 14;
     const moved = w.pre && Math.hypot(A.x, A.z) < 12 && Math.hypot(B.x, B.z) < 12 && (far(w.pre.a) || far(w.pre.b));
     if (moved) { const cx = (w.pre.a.x + w.pre.b.x) / 2, cz = (w.pre.a.z + w.pre.b.z) / 2, y0 = Math.min(w.pre.a.y, w.pre.b.y); for (const f of [A, B]) { f.x += cx; f.z += cz; f.y = y0; } }
@@ -244,7 +244,7 @@ export class Session {
       const n = b.fighters[i], d = o.fighters[i];
       Object.assign(d, this._rootOf(a, b, k, i));
       d.hp = lerp(s.hp, n.hp, k); d.brv = lerp(s.brv, n.brv, k); d.assist = s.assist < 0 || n.assist < 0 ? s.assist : lerp(s.assist, n.assist, k); d.ex = lerp(s.ex, n.ex, k);
-      d.script = s.script; d.motion = s.motion; d.mt = s.mt + (n.script === s.script && n.motion === s.motion && !s.frozen ? (n.mt - s.mt) * k : 0); d.air = s.air; d.down = s.down; d.broken = s.broken; d.exMode = s.exMode; d.exBurst = s.exBurst; d.summon = s.summon; d.assistOn = s.assistOn; d.out = s.out || !!s.hidden; d.hidden = !!s.hidden; d.guard = s.guard; d.ko = s.ko; d.frozen = s.frozen; d.target = s.target;
+      d.script = s.script; d.motion = s.motion; d.mt = s.mt + (n.script === s.script && n.motion === s.motion && !s.frozen ? (n.mt - s.mt) * k : 0); d.air = s.air; d.down = s.down; d.broken = s.broken; d.exMode = s.exMode; d.form = s.form; d.exBurst = s.exBurst; d.summon = s.summon; d.assistOn = s.assistOn; d.out = s.out || !!s.hidden; d.hidden = !!s.hidden; d.guard = s.guard; d.ko = s.ko; d.frozen = s.frozen; d.target = s.target;
     });
     const w = this.burstAt(o.t); o.cine = null;
     if (w) {

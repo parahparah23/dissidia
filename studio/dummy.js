@@ -783,7 +783,7 @@ function dmSimulate() {
   const foeActor = () => ({ pos: { ...f.pos }, fwd: dmFwd(f), centre: v3(f.pos.x, f.pos.y + stand.refY, f.pos.z), aim: v3(f.pos.x, f.pos.y + (stand.aimY ?? stand.refY), f.pos.z) });
   const effectAt = (T) => (id) => {           // origin 6: where the owner's FEPA record id plays (bone × offset)
     const rec = S.fx && (S.fx.byId.get(id) || [])[0]; if (!rec) return null;
-    const P = poseAt(T), bi = rec.bone !== 'root' && S.boneIndex.has(rec.bone) ? S.boneIndex.get(rec.bone) : -1;   // 'root' = the character's root
+    const P = poseAt(T), bi = rec.target !== 1 && S.boneIndex.has(rec.bone) ? S.boneIndex.get(rec.bone) : -1;   // target 1 = the character's own matrix; the bone named root is the pelvis
     return matW(T, (bi >= 0 ? P.bones[bi] : P.root).clone().multiply(new THREE.Matrix4().makeTranslation(...(rec.pos || [0, 0, 0]))));
   };
   const fire = (id, T, opts) => { if (typeof hkPickMagi === 'function') id = hkPickMagi(id);   // magipick=: the member the move panel picked

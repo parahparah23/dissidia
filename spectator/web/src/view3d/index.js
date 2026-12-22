@@ -22,7 +22,8 @@ import { MoveFxPlayer, charElement, recipeForHp } from '../fx/movefx.js';
 import { MoveFx3D } from './movefx3d.js';
 import { cineShot } from '../fx/cine.js';
 import { burstShot, fitFov, pairShot, GAME_ASPECT } from './burstcam.js';
-import { loadBurstStage, stageFile, glassTick } from './burststage.js';
+import { loadBurstStage, stageFile } from './burststage.js';
+import { Glass, glassVariant } from './glass.js';
 import { MT_TO_ANIM } from '../protocol.js';
 
 const CM = 1;   // positions are metres
@@ -403,7 +404,7 @@ class Viewer3D {
   enterBurst(own, dark) {
     this._own = own; this._dark = dark; this._near = this.cam.near; this._bscene = new THREE.Scene(); this._camInit = false; this.tags.style.display = 'none';
     if (dark) { this._bscene.background = this.darkSky || (this.darkSky = darkBackdrop()); return; }
-    this._bstage = this.burstStage(this.fighters[own.a].f.charId); this._bscene.background = new THREE.Color(0); this._bscene.add(this._bstage.group);
+    this._bstage = this.burstStage(this.fighters[own.a].f.charId); this._bscene.background = new THREE.Color(0); this._bscene.add(this._bstage.group); this._glass = this.burstGlass(own, this.fighters[own.a].f.charId);
     if (this.mode === 'free') { this._freeAt = [this.cam.position.clone(), this.controls.target.clone()]; this.freeAtBurst(4, 12); }   // the viewer keeps the angle, around the burst
   }
   /** the viewer's own camera, moved to the two fighters of a burst (they stand around the origin): same angle, a sane distance */
@@ -419,7 +420,7 @@ class Viewer3D {
     this.arena.group.visible = false; if (this.platforms) this.platforms.visible = false; if (this.real) this.real.main.visible = false; if (this._bstage) this._bstage.update(s.t * 60); for (const i of [this._field.a, this._field.b]) this.fighters[i].aura.visible = false;
   }
   leaveBurst() {
-    const own = this._own || this._field, pre = own && own.pre, by = this.bo ? this.bo.baseY : 0; this._own = this._dark = this._field = this._shot = null; if (own && this._bstage) this._bstage.group.visible = false; this.fadeFoe(this._faded, 1); if (own) this.shade([own.a, own.b], 1); this._camInit = false; this.yawF = null; this.tags.style.display = ''; this.cam.fov = this.baseFov; this.cam.near = this.real ? .2 : .1; this.cam.updateProjectionMatrix();
+    const own = this._own || this._field, pre = own && own.pre, by = this.bo ? this.bo.baseY : 0; this._own = this._dark = this._field = this._shot = null; if (this._glass) { this._glass.dispose(); this._glass = null; } if (own && this._bstage) this._bstage.group.visible = false; this.fadeFoe(this._faded, 1); if (own) this.shade([own.a, own.b], 1); this._camInit = false; this.yawF = null; this.tags.style.display = ''; this.cam.fov = this.baseFov; this.cam.near = this.real ? .2 : .1; this.cam.updateProjectionMatrix();
     this.arena.group.visible = !this.real; if (this.platforms) this.platforms.visible = !this.real; if (this.real) this.real.main.visible = true; this.fighters.forEach((fi) => { fi.ring.visible = fi.disc.visible = true; });
     if (own && this.mode === 'free') { if (this._freeAt) { this.cam.position.copy(this._freeAt[0]); this.controls.target.copy(this._freeAt[1]); } else if (pre) { const m = new THREE.Vector3((pre.a.x + pre.b.x) / 2, Math.min(pre.a.y, pre.b.y) - by, (pre.a.z + pre.b.z) / 2); this.cam.position.add(m); this.controls.target.add(m); } } this._freeAt = null;
   }
@@ -428,8 +429,13 @@ class Viewer3D {
     const w = this._own || this._dark, st = s.fighters[w.a], fi = this.fighters[w.a];
     this.arena.group.visible = false; if (this.platforms) this.platforms.visible = false; if (this.real) this.real.main.visible = false;
     for (const i of [w.a, w.b]) { const f = this.fighters[i]; f.ring.visible = f.disc.visible = f.aura.visible = f.line.visible = false; }
-    if (this._dark) return; const bank = this.discfx.bank(fi.f.charId), tick = st.mt * 2; this.fadeFoe(w.b, this.discfx.foeAlpha(w, s.t)); this.shade([w.a, w.b], fi.f.charId === 32 && st.script === 8104 ? Math.max(0, 1 - Math.max(0, tick - 22) / 10) : 1);
-    this._bstage.group.visible = !(st.script === 8000 && tick < glassTick(bank.timelines.get(fi.rig.motionOf(st.script, st.motion)))); this._bstage.update(s.t * 60);
+    if (this._dark) return; const tick = st.mt * 2; this.fadeFoe(w.b, this.discfx.foeAlpha(w, s.t)); this.shade([w.a, w.b], fi.f.charId === 32 && st.script === 8104 ? Math.max(0, 1 - Math.max(0, tick - 22) / 10) : 1);
+    this._bstage.group.visible = true; this._bstage.update(s.t * 60); if (this._glass) this._glass.at((s.t - this._glass.t0) * 60 - 1, fxLevel() !== 'full');   // (the game starts it one tick after the lead-in)
+  }
+  /** the black screen that breaks at the start of a burst; null when the stream began after its lead-in */
+  burstGlass(w, charId) {
+    const all = this.discfx.bank(charId).glass, r = this.session.runs.lists[w.a].find((r) => r.t0 >= w.own0 - .5 && (r.script === 8000 || r.script === 8001)); if (!all || !r) return null;
+    const seed = Math.round(r.t0 * 30), g = new Glass(all[glassVariant(all, seed)], seed); g.t0 = r.t0 - r.samples[0].mt / 30; return g;
   }
   /** the victim's see-through ramp of some bursts */
   fadeFoe(i, a) {
@@ -509,7 +515,7 @@ class Viewer3D {
     this.draw0(); if (bs && bs.mode === 'pip') this.drawPip(bs);
   }
   draw0() {
-    if (this._own || this._dark || this._field) { const r = this.renderer, S = this.scene, bg = S.background, fog = S.fog; S.background = S.fog = null; r.autoClear = false; r.clear(); r.render(this._bscene, this.cam); r.clearDepth(); r.render(S, this.cam); r.autoClear = true; S.background = bg; S.fog = fog; return; }
+    if (this._own || this._dark || this._field) { const r = this.renderer, S = this.scene, bg = S.background, fog = S.fog; S.background = S.fog = null; r.autoClear = false; r.clear(); r.render(this._bscene, this.cam); if (this._glass) this._glass.draw(r, this.cam.aspect); r.clearDepth(); r.render(S, this.cam); r.autoClear = true; S.background = bg; S.fog = fog; return; }
     if (this.real && this.skyScene) { const r = this.renderer; r.autoClear = false; r.clear(); r.render(this.skyScene, this.cam); r.clearDepth(); r.render(this.scene, this.cam); r.autoClear = true; }   // the far sky is its own pass (it never covers the stage)
     else this.renderer.render(this.scene, this.cam);
   }
@@ -522,7 +528,7 @@ class Viewer3D {
     if (live || this._sh) { q.mesh.instanceMatrix.needsUpdate = true; this._sh = live; }
   }
   dispose() {
-    this.disposed = true; if (this.darkSky) this.darkSky.dispose(); if (this.fieldGrid) this.fieldGrid.dispose(); this._bstages.forEach((p) => p.then((b) => b && b.dispose())); if (this.session) this.session.burstSpace = 'stage'; this._ro.disconnect(); this.unIso(); this.unDisc(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); if (fi.cache) fi.cache.forEach((p) => p.then((x) => { if (x.rig !== fi.rig && x.rig.dispose) x.rig.dispose(); }).catch(() => {})); });
+    this.disposed = true; if (this._glass) this._glass.dispose(); if (this.darkSky) this.darkSky.dispose(); if (this.fieldGrid) this.fieldGrid.dispose(); this._bstages.forEach((p) => p.then((b) => b && b.dispose())); if (this.session) this.session.burstSpace = 'stage'; this._ro.disconnect(); this.unIso(); this.unDisc(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); if (fi.cache) fi.cache.forEach((p) => p.then((x) => { if (x.rig !== fi.rig && x.rig.dispose) x.rig.dispose(); }).catch(() => {})); });
     this.mfx3.dispose(); if (this.discfx) this.discfx.dispose(); this.entLayer.dispose(); this.controls.dispose(); this.arena.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); this.canvas.remove(); this.tags.remove();
   }
 }

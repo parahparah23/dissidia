@@ -52,7 +52,7 @@ export function scriptPhases(objx) {
 /** Fighters whose rest weapon the timeline rule cannot decide (nothing hides / shows their parts): the model's part names to draw at rest, normal / EX Mode. Filled from tests/iso_weapon_sheet. */
 export const WEAPON_REST = {
   3: { normal: ['wep0'] },                                                  // Firion: the sword (14 parts: spear, bow, axe, staff ... are only drawn by their moves)
-  7: { normal: ['wep0'], ex: ['wep1'] },                                    // Cecil: Dark Knight blade; Paladin blade in EX Mode
+  7: { normal: ['wep0'], ex: ['wep1'] },                                    // Cecil: the Dark Knight's blade; `ex` = the Paladin's (by form, not by EX Mode)
   9: { normal: ['wep0', 'wep17'] },                                         // Bartz: the sword and the red cape (his other weapons come with his moves)
   15: { normal: ['wep0'], ex: ['wep1'] },                                   // Squall: Revolver (silver); the blue-edged blade is the EX Mode form
   18: { normal: [] },                                                      // Kuja: his five parts are move effects, nothing is held at rest
@@ -88,9 +88,9 @@ export function restParts(gmo, tl, charId) {
   return { normal, ex, parts, acc, single: !!WEAPON_SINGLE[charId] };
 }
 
-/** the draw bones visible for a motion at animation frame f: the rest set, then the motion's show / hide events in order */
-export function visibleBones(rest, tl, mi, f, { ex = false, phase = 0 } = {}) {
-  const vis = new Set(ex ? rest.ex : rest.normal), evs = tl.get(mi);
+/** the draw bones visible for a motion at animation frame f: the rest set (`form`: the second one, normally with EX Mode), then the motion's show / hide events in order */
+export function visibleBones(rest, tl, mi, f, { ex = false, form = ex, phase = 0 } = {}) {
+  const vis = new Set(form ? rest.ex : rest.normal), evs = tl.get(mi);
   if (evs) for (const e of evs) {
     if (e.mode === 1 && ex || e.mode === 2 && !ex || e.mode > 2) continue; if (e.phase && e.phase !== phase) continue;
     if (f < e.start || f > e.end) continue;

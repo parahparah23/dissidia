@@ -239,7 +239,7 @@ function spPoseAt(live, t) {
 }
 function spCtx(live, fx) {
   const names = live.o.names;
-  return { fx, tick: live.mt, poseAt: (T) => spPoseAt(live, T), boneIndex: (n) => (n === 'root' ? FX_ROOT_BONE : names.indexOf(n)),
+  return { fx, tick: live.mt, poseAt: (T) => spPoseAt(live, T), boneIndex: (n) => names.indexOf(n),
     boneOk: (i) => i >= 0 && i < names.length };
 }
 function spCollectFx(live, tl, tNow) {

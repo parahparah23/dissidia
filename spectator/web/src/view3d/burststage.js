@@ -15,12 +15,6 @@ const SCROLL = {
   'org97.gmo': { '00A_sky-0000': [-.001, .006], '00B_sky-0000': [0, .01], '00C_sky-0000': [.001, .002] },
 };
 const SUBTRACT = ['org98.gmo' + 'polySurface27', 'org97.gmo' + '00B_sky-0000'];
-const GLASS = 100078;   // the sound of the breaking glass
-/** the tick of the lead-in at which the black breaks and the backdrop appears: the glass sound, else right after the last hit window opens */
-export function glassTick(tl) {
-  const s = tl && tl.keyed.find((e) => e.op === 0x0303 && e.args[0] === GLASS); if (s) return s.frame;
-  const hits = tl ? tl.ranged.filter((e) => e.op === 0x0200).map((e) => e.start) : []; return hits.length ? Math.max(...hits) + 6 : 30;
-}
 /** -> {group, update(tick), dispose}: the backdrop of the burster `charId` */
 export async function loadBurstStage(charId) {
   const file = stageFile(charId), raw = mpkNamed(await isoGet('general_archive/field/field.bin'))[file]; if (!raw) throw new Error(file + ' is not on the disc');

@@ -7,9 +7,10 @@ import { charIdAt } from '../chartrack.js';
 import { bankOfShot, shotPose } from '../fx/shots.js';
 import { SpawnedLayer } from './spawned.js';
 import { runTick } from '../fx/runs.js';
-import { fxUpdate, fxDispose, projVisuals, fxInstances, fxGroupHas, FX_ROOT_BONE } from '../fx/disc/fxcore.js';
+import { CODE_FX, PRESS_FX, pressStage, afterIds } from '../fx/burstfx.js';
+import { fxUpdate, fxDispose, projVisuals, fxInstances, fxGroupHas } from '../fx/disc/fxcore.js';
 
-const FOE_OUT = 0x0220, FOE_IN = 0x011F, HIT_WINDOW = 0x0200, HIT_REACH = 8, HIT_LIFE = 2, BURST_LIFE = 8;   // s an effect may outlive the script that started it
+const FOE_OUT = 0x0220, FOE_IN = 0x011F, HIT_WINDOW = 0x0200, HIT_REACH = 8, HIT_LIFE = 2, BURST_LIFE = 8, AFTER_LIFE = 5;   // s an effect may outlive the script (AFTER: the burst) that started it
 const TAIL = 1.5;   // seconds a shot's effect may fade after the shot ended (the slowest fade is 30 ticks; the rest is for birth effects)
 const E = new THREE.Euler(0, 0, 0, 'YXZ');
 /** the session time at which a run was at timeline tick T (the inverse of runTick; a hit stop counts as its first moment) */
@@ -18,6 +19,8 @@ function timeOf(run, T) {
   let lo = 0, hi = n; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (p[m].mt * 2 < T) lo = m; else hi = m; }
   const a = p[lo], b = p[hi]; return b.mt > a.mt ? a.t + (b.t - a.t) * Math.min(1, (T / 2 - a.mt) / (b.mt - a.mt)) : b.t;
 }
+/** an effect the game's code moves by itself: its one bone is the place at(T) = {x, y, z, yaw} */
+const placed = (ctx, at, floor) => ({ ...ctx, boneIndex: () => 0, hasBone: () => true, boneOk: (b) => b === 0, poseAt: (T) => { const p = at(T), M = new THREE.Matrix4().makeRotationY(p.yaw || 0).setPosition(p.x, floor + p.y, p.z); return { root: M, bones: [M] }; } });
 export class DiscFxLayer {
   constructor(scene, renderer, session) {
     this.view = { scene, renderer, camera: null }; this.session = session; this.handled = new Set(); this.bad = new Set(); this.found = new Map(); this.list = []; this.banks = new Map(); this.hits = new WeakMap(); this.spawned = new SpawnedLayer(scene, session); this.noProps = new Set();
@@ -36,8 +39,8 @@ export class DiscFxLayer {
   /** what to draw at session time t; `handled` = the stream objects that need no stand-in. yOf(y) = the scene height of a stream height */
   plan(t, yOf, { fx = 'full', low = false, sample, fighters } = {}) {
     this.handled.clear(); this.list.length = 0; this.fighters = fighters; this.t = t; this.on = isoState.ready && fx !== 'off'; this.flash = fx === 'full'; if (!this.on) { if (this.spawned.live.length) this.spawned.begin(); return; }
-    this.spawned.begin(); this.noProps.clear(); this.own = this.session.burstSpace === 'own' ? this.session.ownBurst(t) : null;
-    this.shots(t, yOf, low); sample.fighters.forEach((f, i) => { if (!f.out) this.run(i, f, t, low); }); this.objects(t, yOf, sample); this.contacts(t, yOf);
+    this.spawned.begin(); fighters.forEach((fi) => { if (fi.kind === 'iso') this.spawned.preload(fi.f.charId); }); this.noProps.clear(); this.own = this.session.burstSpace === 'own' ? this.session.ownBurst(t) : null;
+    this.shots(t, yOf, low); sample.fighters.forEach((f, i) => { if (!f.out) { this.run(i, f, t, low); if (this.own && this.own.a === i) this.coded(i, t, yOf); } }); this.aftermath(t, yOf); this.objects(t, yOf, sample); this.contacts(t, yOf);
   }
   /** a character's effect bank: undefined while loading, null when there is none */
   bank(char) {
@@ -60,8 +63,8 @@ export class DiscFxLayer {
     const S = this.session, here = S.rootAt(i, this.t), dy = fi.group.position.y - (here ? here.y : 0), names = rig.c.bones.length, tl = bank.timelines.get(mi) || { ranged: [], keyed: [] }, phase = bank.phases.get(run.script);
     const tick = runTick(run, t), ended = run.t1 != null && t >= run.t1, endTick = ended ? runTick(run, run.t1) : Infinity, roots = new Map(), poses = new Map();
     const root = (T) => { const k = T >= tick - 1e-6 ? tick : T; let m = roots.get(k); if (!m) { const r = S.rootAt(i, k === tick ? t : timeOf(run, k)); m = new THREE.Matrix4().makeRotationY(r.yaw).setPosition(r.x, r.y + dy, r.z); roots.set(k, m); } return m; };
-    const own = { bank, tl, tick, ended, endTick, key: 'run' + i + ':' + run.t0, props: new Set(), pass: (f) => { const ph = (f || 0) & 0xFF, md = ((f || 0) >> 8) & 0xFF; return (!ph || phase == null || ph === phase) && (!md || md === (ex ? 2 : 1)); } };
-    own.ctx = { fx: bank.fx, tick, motionName: rig.c.motions[mi].name, phase, ex, boneIndex: (n) => (n === 'root' ? FX_ROOT_BONE : rig.boneIndex(n)), hasBone: (n) => n === 'root' || rig.boneIndex(n) >= 0, boneOk: (b) => b >= 0 && b < names, ownsProp: (id) => own.props.has(id) || (id < 0 && own.props.size > 0),
+    const own = { bank, tl, tick, script: run.script, ended, endTick, key: 'run' + i + ':' + run.t0, props: new Set(), pass: (f) => { const ph = (f || 0) & 0xFF, md = ((f || 0) >> 8) & 0xFF; return (!ph || phase == null || ph === phase) && (!md || md === (ex ? 2 : 1)); } };
+    own.ctx = { fx: bank.fx, tick, motionName: rig.c.motions[mi].name, phase, ex, boneIndex: (n) => rig.boneIndex(n), hasBone: (n) => rig.boneIndex(n) >= 0, boneOk: (b) => b >= 0 && b < names, ownsProp: (id) => own.props.has(id) || (id < 0 && own.props.size > 0),
       poseAt: (T) => { let p = poses.get(T); if (!p) { const R = root(T); p = { root: R, bones: rig.poseAt(mi, Math.min(T, endTick) / 2).map((b) => R.clone().multiply(b)) }; poses.set(T, p); } return p; } };
     /** the tick (of this run) an object on bone `id` came out: earlier runs that already held it count */
     own.since = (id, start) => {
@@ -82,9 +85,35 @@ export class DiscFxLayer {
       for (const x of fxInstances(own.bank.fx, own.tl, own.ctx).sort((p, q) => from(p) - from(q))) {
         if (x.tick > Math.min(own.tick, own.endTick)) continue;
         if (burst && x.type === 'proj' && !(run.t1 != null && t - run.t1 > HIT_LIFE) && !this.streamed(i, own.bank.magi, x.proj, timeOf(run, x.tick))) this.list.push({ ...x, ctx: own.ctx, key: own.key, of: 'burst', i });   // (the stream rarely has a burst's shots: they fly by their record)
-        if (x.type !== 'fx' || low) continue;
+        if (x.type !== 'fx' || (low && !burst)) continue;   // (Low drops a move's trails and glows, never a burst's: they are the scene)
         this.list.push({ ...x, end: x.kind === 'ranged' || (x.kind === 'motion' && own.ended && x.recs[0].attach & 0x100) ? Math.min(x.end ?? Infinity, own.endTick) : x.end, ctx: own.ctx, key: own.key, of: 'run', i });
       }
+    }
+  }
+  /** fighter i as an effect sees it on the session clock (tick = seconds x 60), whatever script he plays at that moment */
+  clockView(i, t) {
+    const views = new Map(), at = (T) => { const s = Math.min(T / 60, t), run = this.session.runs.at(i, s, 0).pop(); if (!run) return null; if (!views.has(run)) views.set(run, this.runView(i, run, t, true)); const v = views.get(run); return v && { v, T: runTick(run, s) }; };
+    const now = at(t * 60); if (!now) return null; const c = now.v.ctx;
+    return { fx: c.fx, tick: t * 60, boneIndex: c.boneIndex, hasBone: c.hasBone, boneOk: c.boneOk, poseAt: (T) => { const p = at(T) || now; return p.v.ctx.poseAt(p.T); } };
+  }
+  /** effects the prompt code of a burst starts (fx/burstfx.js), on the session clock: a waiting motion that loops does not start them again */
+  coded(i, t, yOf) {
+    const w = this.own, S = this.session, runs = (S.runs.lists[i] || []).filter((r) => r.t0 >= w.own0 - .1 && r.t0 <= t), steps = [];
+    for (const r of runs) { const g = steps[steps.length - 1]; if (g && g.script === r.script) g.t1 = r.t1; else steps.push({ script: r.script, t0: r.t0, t1: r.t1 }); }
+    const table = CODE_FX[charIdAt(S.match, i, t)], ctx = table && this.owns(i) && this.clockView(i, t); if (!ctx) return; const fin = steps.find((g) => g.script >= 8500);
+    for (const g of steps) (table[g.script] || []).forEach(([at, id, o], idx) => {
+      const t0 = g.t0 + at / 60, key = 'code' + i + ':' + g.t0 + ':' + idx, recs = ctx.fx.byId.get(id); if (t0 > t || (g.t1 != null && t0 >= g.t1) || !recs || this.bad.has(key)) return;
+      const past = Array.isArray(o.until) && steps.find((x) => x.t0 > g.t0 && o.until.includes(x.script)), end = o.to != null ? g.t0 + o.to / 60 : o.until === 'finish' ? fin && fin.t0 : Array.isArray(o.until) ? past && past.t0 + (o.late || 0) / 60 : g.t1, v = o.foe && S.rootAt(w.b, t0);
+      this.list.push({ type: v ? 'hit' : 'fx', tick: t0 * 60, end: end == null ? null : end * 60, recs: recs.slice(0, 1), foe: v ? [v.x, v.y + 1, v.z] : null, kind: 'ranged', idx, key, of: 'code', i, ...(o.at ? { bone: 0, ctx: placed(ctx, (T) => o.at(T - t0 * 60), yOf(0)) } : { ctx }) });
+    });
+  }
+  /** the blasts right after a burst, back on the stage: around the burster, and where the victim stood when it began */
+  aftermath(t, yOf) {
+    const S = this.session; if (S.burstAt(t)) return;
+    for (const w of S.bursts) {
+      if (w.t1 == null || t < w.t1 || t > w.t1 + AFTER_LIFE || !this.owns(w.a)) continue; const last = (S.runs.lists[w.a] || []).filter((r) => r.t0 < w.t1 && r.script >= 8000 && r.script !== 8600).pop(), ids = last && afterIds(charIdAt(S.match, w.a, w.t1), last.script), ctx = ids && this.clockView(w.a, t); if (!ctx) continue;
+      const add = (id, foe) => { const recs = ctx.fx.byId.get(id), key = 'after' + w.a + ':' + w.t1 + ':' + id; if (recs && !this.bad.has(key)) this.list.push({ type: foe ? 'hit' : 'fx', tick: w.t1 * 60, recs: recs.slice(0, 1), foe, kind: 'keyed', idx: id, key, of: 'after', i: w.a, ctx }); };
+      for (const id of ids.self) add(id, null); if (w.pre) for (const id of ids.foe) add(id, [w.pre.b.x, yOf(w.pre.b.y), w.pre.b.z]);
     }
   }
   /** the stream shows this shot itself */
@@ -112,6 +141,7 @@ export class DiscFxLayer {
       const r = this.look(s); if (r === undefined) return undefined; const a = r ? r.bank.magi.get(s.type).atkp : 0xFFFF; if (a !== 0xFFFF && r.bank.hits.has(a)) { bank = r.bank; id = a; best = d; }
     }
     if (own === undefined) return undefined;
+    { const id = PRESS_FX[char], run = id && S.runs.at(e.src, e.t, 0).pop(); if (id && own && run && pressStage(run.script)) { const out = { fx: own.fx, recs: own.fx.byId.get(id).slice(0, 1) }; this.hits.set(e, out); return out; } }
     if (id == null && own) for (const run of S.runs.at(e.src, e.t, .2)) {
       const mi = own.map.get(run.motion) ?? own.map.get(run.script), tl = own.timelines.get(mi), T = runTick(run, e.t); if (!tl) continue;
       for (const r of tl.ranged) if (r.op === HIT_WINDOW && r.start <= T + 4 && r.end >= T - 12 && own.hits.has(r.args[0])) { bank = own; id = r.args[0]; }   // (the event comes some ticks after the contact)

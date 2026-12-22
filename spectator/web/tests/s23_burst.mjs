@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'; import fs from 'node:fs'; import path f
 import { needIso } from './iso_node.mjs'; await needIso();
 import { CHARS, parseReplay } from '../src/protocol.js'; import { Session } from '../src/session.js';
 import { loadFxBank } from '../src/iso/fxbank.js'; import { createIsoRig, rigAvailable } from '../src/iso/rigs.js';
-import { burstShot } from '../src/view3d/burstcam.js'; import { stageFile, glassTick } from '../src/view3d/burststage.js';
+import { burstShot } from '../src/view3d/burstcam.js'; import { stageFile } from '../src/view3d/burststage.js';
 const RP = process.env.RP;
 // ---- every character on the disc: a script that asks for the burst camera has a usable shot at any moment
 let chars = 0, shots = 0;
@@ -17,7 +17,6 @@ for (const id of Object.keys(CHARS).map(Number)) {
       const s = burstShot(forms[forms.length - 1], bank, mi, len * k); assert.ok(s && s.fov > 1 && s.fov < 170, `${id} script ${script} at ${k}: ${JSON.stringify(s)}`); shots++;
     }
   }
-  assert.ok(glassTick(bank.timelines.get(bank.map.get(8000))) > 0, id + ': the lead-in has a moment the backdrop appears');
 }
 assert.equal(chars, 31); assert.ok(shots > 400, 'authored shots: ' + shots);
 { const b = await loadFxBank(17), r = await createIsoRig(17, 1); assert.equal(burstShot(r, b, b.map.get(8101), 10), null, 'Zidane\'s prompt stage uses the normal camera'); }
@@ -45,8 +44,8 @@ try {
   const inB = await state(p); assert.ok(inB.own && inB.back && !inB.stage && !inB.arena && !inB.platforms, 'only the backdrop: ' + JSON.stringify(inB)); assert.equal(inB.space, 'own'); assert.deepEqual(inB.shown, want); assert.ok(inB.rings.every((x, i) => !x || !want[i]), 'no floor rings'); assert.ok(inB.shot && Math.abs(inB.fov - inB.shot) < .01, 'the shot\'s field of view'); assert.ok(Math.abs(inB.at[0]) < .01 && Math.abs(inB.at[2]) < .01, 'over the origin'); assert.ok(Math.abs(inB.at[1] - 1.23) < .1, 'at the height the stream gives: ' + inB.at[1]);
   // played up to the same moment = the same picture
   await seekTick(p, 3560, 300); await p.evaluate(() => { const s = window.__spectator.view.session; s.paused = false; }); await p.waitForFunction((t) => window.__spectator.view.session.clock >= t, w.t0 + (3600 - 3494) / 30, { timeout: 30000 }); await seekTick(p, 3600, 400); assert.deepEqual((await state(p)).pos, inB.pos);
-  // black until the glass breaks
-  await seekTick(p, 3500, 400); const lead = await state(p); assert.ok(lead.own && !lead.back, 'the lead-in is black'); 
+  // black until the glass breaks (s23_glass.mjs)
+  await seekTick(p, 3500, 400); const lead = await state(p); assert.ok(lead.own, 'the lead-in is in the burst already'); 
   // out: by a seek, by playing over the end
   const same = async (what) => { const s = await state(p); assert.ok(!s.own && s.stage && !s.back, what + ' ' + JSON.stringify(s)); assert.equal(s.space, 'stage'); assert.equal(s.fov, s.base); assert.equal(s.arena, before.arena); assert.equal(s.platforms, before.platforms); assert.ok(s.rings.every(Boolean)); };
   await seekTick(p, 3400, 400); await same('seek out');

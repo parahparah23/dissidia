@@ -16,10 +16,11 @@ try {
   const near = await q.evaluate(() => { const v = window.__spectator.view.viewer, i = v.match.fighters.findIndex((f) => f.charId === 25), c = v.fighters[i].group.position; return v.discfx.spawned.live.map((x) => x.rig.object.getWorldPosition(v.tmp.clone()).distanceTo(c)); }); assert.ok(near.every((d) => d < 3), 'in his hands ' + near);
   assert.deepEqual(q.errs, []); await q.close();
   // a saved copy without the models: the stand-ins stay
-  const cut = async (x) => { const n = await x.evaluate(async () => { const { ISO, dhash } = await import('/src/iso/isofs.js'), { extractGroups } = await import('/src/iso/extract_manifest.js'); let n = 0; const g = extractGroups().find((x) => x.id === 'objects'); if (g.lazy) throw new Error('the objects group must be saved with the disc data'); for (const f of g.names()) if (ISO.index.delete(dhash(f))) n++; window.__spectator.view.viewer.discfx.spawned.reset(); return n; }); assert.ok(n > 20, 'files taken away ' + n); };
-  const y = await openReplay(env, { replay: path.join(RP, 'rp_6.json'), iso: ISO }); await cut(y);
+  const cut = (x) => x.route('**/src/iso/rigs.js*', async (r) => { const a = await r.fetch(), t = await a.text(), head = 'export async function createObjectRig(stem) {'; assert.ok(t.includes(head)); await r.fulfill({ response: a, body: t.replace(head, head + " throw new Error('not saved');") }); });
+  const y = await openReplay(env, { replay: path.join(RP, 'rp_6.json'), iso: ISO, pre: cut });
+  assert.equal(await y.evaluate(async () => !!(await import('/src/iso/extract_manifest.js')).extractGroups().find((x) => x.id === 'objects').lazy), false, 'the objects group must be saved with the disc data');
   for (const f of [850, 1055]) { await seekTick(y, f, 300); await settle(y); await seekTick(y, f, 300); const a = await look(y); assert.equal(a.live.length, 0); assert.ok(a.pillars > 0, 'the pillar stays ' + JSON.stringify(a)); } await y.close();
-  const z = await openReplay(env, { replay: path.join(RP, 'rec_s21.json'), iso: ISO }); await cut(z); await seekTick(z, 900, 500); await settle(z); await seekTick(z, 900, 500);
+  const z = await openReplay(env, { replay: path.join(RP, 'rec_s21.json'), iso: ISO, pre: cut }); await seekTick(z, 900, 500); await settle(z); await seekTick(z, 900, 500);
   assert.equal(await z.evaluate(() => window.__spectator.view.viewer.discfx.noProps.size), 0, 'held weapons keep their stand-in'); await z.close();
   console.log('s23_spawned ok');
 } finally { await env.stop(); }
