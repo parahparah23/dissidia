@@ -6,6 +6,8 @@ Code never changes: each file's tokens are compared before it is written. Withou
 Java / JS / TS / Python source, except third-party code, the installer's sources (an edit there forces an installer
 release) and the crates hashed into output/fingerprint.json. --facts writes the dropped sentences that name addresses.
 
+One-time tool: do not run it over main again, it would cut the comments that were repaired by hand after it ran.
+
 Merging the big cleanup commit C into a branch made before it, without comment conflicts:
     git merge C~1                                        # the usual conflicts only
     python3 tools/clean_comments/clean_comments.py --write && git commit -am "Clean up comments"
@@ -162,7 +164,7 @@ def lexpy(src):
         if tk.type==tokenize.COMMENT:
             a=off[tk.start[0]-1]+tk.start[1];b=a+len(tk.string)
             if a>p:o.append(('code',src[p:a]))
-            o.append(('line',tk.string));p=b
+            o.append(('code' if a==0 and tk.string.startswith('#!') else 'line',tk.string));p=b   # a #! line is code
     if p<len(src):o.append(('code',src[p:]))
     assert ''.join(x for _,x in o)==src
     return o
