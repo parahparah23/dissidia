@@ -4,25 +4,13 @@ import * as THREE from 'three';
 import { ISO, isoHas, isoGet } from './isofs.js';
 import { parseGMO, buildCharacter, poseMotion, poseBind } from './gmo.js';
 import { charCode, scriptClass, isAttackScript } from '../protocol.js';
+import { arcRead, motionMapOf as scriptMotions } from './objx.js';
 import { weaponTimelines, scriptPhases, restParts, visibleBones } from './weaponvis.js';
 
 const COSTUME = ['zako', '1p', '2p', '3p'];   // protocol costume: 0 = manikin, 1..3 outfits
 const parsed = new Map();   // key -> Promise<{gmo, map}>
 
-function motionMapOf(objx) {
-  const dv = new DataView(objx.buffer, objx.byteOffset, objx.byteLength);
-  if (String.fromCharCode(...objx.slice(0, 3)) !== 'ARC') return new Map();
-  const n = dv.getUint32(4, true);
-  for (let i = 0; i < n; i++) {
-    const o = 16 + i * 16, type = dv.getUint32(o, true);
-    if (type !== 7) continue;
-    const off = dv.getUint32(o + 8, true), size = dv.getUint32(o + 12, true), d = objx.subarray(off, off + size), v = new DataView(d.buffer, d.byteOffset, d.byteLength);
-    const cnt = v.getUint32(4, true), map = new Map();
-    for (let k = 0; k < cnt; k++) { const script = v.getUint16(8 + 8 * k, true), motion = v.getUint16(10 + 8 * k, true); if (!map.has(script)) map.set(script, motion); }
-    return map;
-  }
-  return new Map();
-}
+const motionMapOf = (objx) => scriptMotions(arcRead(objx)).map;
 export function rigAvailable(charId, costume = 0) {
   const code = charCode(charId); if (!code || !ISO.index) return false;
   return isoHas(`obj/p_${code}_${COSTUME[costume] ?? '1p'}.gmo`) || isoHas(`obj/p_${code}_1p.gmo`);

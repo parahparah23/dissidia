@@ -16,6 +16,8 @@ export const extractGroups = () => groups.slice();
 // character rigs: the model of costume 1 for every character (31 + assists use the same files) and each motion table; costumes 2 / 3 are fetched lazily when a match shows them
 registerExtractGroup({ id: 'chars', label: 'Characters', estMB: 100, names: () => Object.values(CHARS).flatMap(([, code]) => [`obj/p_${code}_1p.gmo`, `obj/p_${code}.objx`, `obj/p_${code}_a.objx`].concat(code === 'for100' ? ['obj/p_for100_pal.gmo'] : [])) });
 registerExtractGroup({ id: 'costumes', label: 'Other costumes', estMB: 160, lazy: true, names: () => Object.values(CHARS).flatMap(([, code]) => [`obj/p_${code}_2p.gmo`, `obj/p_${code}_3p.gmo`]) });
+// the EX Burst's backdrops (view3d/burststage.js); an archive saved before they were listed keeps working (the burst then uses the generated look) and gets them the next time the disc is picked
+registerExtractGroup({ id: 'fx', label: 'EX Burst backdrops', estMB: 2, names: () => ['general_archive/field/field.bin'] });
 // the select screen's picture packs: portraits, face tiles, face strips and series logos (src/menuart.js)
 registerExtractGroup({ id: 'menu', label: 'Menu pictures', estMB: 3.3, names: () => MENU_PACKS.slice() });
 // match details: item / accessory names, help and stats, summonstone names, the customization icon sheet (src/gamedata.js)
