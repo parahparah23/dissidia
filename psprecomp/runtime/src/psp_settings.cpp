@@ -340,8 +340,9 @@ int g_ui_interval = 15;                // ms between redraws: a slow CPU gets a 
 int g_ui_calm = 0, g_ui_up = 0;
 int64_t g_ui_active_at = 0;            // last time the player or an animation needed the full redraw rate
 std::atomic<float> g_pending_rs{0};      // render scale waiting for the game to park
-// two render scales. "render_scale" (in game: while a battle runs) and "menu_render_scale" (everything else), both
-// default 2x.
+// two render scales: "render_scale" (while a battle runs) and "menu_render_scale" (everything else), both default 2x.
+// The game module says which is live (psp_settings_set_in_game); the switch happens while the game thread is parked at
+// the vblank wait.
 float g_rs_game = 2, g_rs_menu = 2;       // the chosen values
 std::atomic<bool> g_in_game{false};
 bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto (one engine-chosen scale)
@@ -699,7 +700,9 @@ void edit_move(int dr, int dc, const psp_sddialog::SetGeom* geom) {
 }
 
 // ---- Mods: one toggle per mod folder -----------------------------------------------------------------------------------
-// A mod folder has a mod.json; "enabled": false in it keeps the mod out of the game.
+// A mod folder has a mod.json; "enabled": false in it keeps the mod out of the game. Folders are looked for in
+// PSPRECOMP_MODS_SRC (set by run.sh: mods/ in the repository) and the game's mods directory (PSPRECOMP_MODS, else
+// <work>/mods). Mods are built in at game start, so a change applies at the next start.
 struct ModEntry { std::string dir, name, where, status, key, desc; bool on = true, conflict = false; int roster_line = -1; };   // key: folder (rows of <mods>/.conflicts.txt)   // roster_line >= 0: a line of <mods>/roster.txt or retail_moves.txt (dir = that file)
 std::vector<ModEntry> g_mods;
 std::vector<size_t> uninstallable();   // below: the mod folders the Uninstall row offers
@@ -786,7 +789,8 @@ void mods_scan_roster(const std::string& root) {
         g_mods.push_back(std::move(m));
     }
 }
-// New moves for retail characters (e.g.
+// New moves for retail characters (e.g. Bartz's Dissidia (2008) moves) are lines of retail_moves.txt ("[#off# ]<folder>
+// <charId> <ids> nm=<label>", written by the game module's mod build); "#off# " hides them at the next start.
 std::vector<std::string> g_moves_folders;    // folders with such a line: their own mod.json row would be a second switch
 void mods_scan_moves(const std::string& root) {
     g_moves_folders.clear();
@@ -2771,8 +2775,9 @@ bool updates_choice() {
     return !(e && e[0] == '0');
 }
 void apply_updates(bool on) { save("check_updates", on ? "1" : "0"); }
-// Discord Rich Presence: applies at once (psp_discord), saved as discord=0|1 (exported as PSPRECOMP_DISCORD at the next
-// start).
+// Discord Rich Presence applies at once (psp_discord), saved as discord=0|1 (exported as PSPRECOMP_DISCORD at the next
+// start). Controls > Player 1 Controller: "any", each connected controller (by GUID), or "keyboard"; a saved controller
+// that is not connected stays a choice ("(not connected)").
 std::vector<std::pair<std::string, std::string>> p1_choices() {
     std::vector<std::pair<std::string, std::string>> v{{"any", "Any Controller"}};
     for (auto& pd : psp_input_pads()) v.push_back(pd);
@@ -2799,8 +2804,9 @@ void apply_upnp(bool on) {
     save("net_upnp", on ? "1" : "0");
     g_upnp_status = psp_upnp_status();
 }
-// rollback by default in 1-on-1 and Group Battle (the comm battle link, PSPRECOMP_ROLLBACK); Tag Team and Free-for-all
-// (PSPRECOMP_TTROLLBACK, PSPRECOMP_TAGTEAM_FFA_ROLLBACK) only with "All modes" while their rollback QA is open.
+// Rollback by default in 1-on-1 and Group Battle (PSPRECOMP_ROLLBACK); Tag Team and Free-for-all (PSPRECOMP_TTROLLBACK,
+// PSPRECOMP_TAGTEAM_FFA_ROLLBACK) only with "All modes". Saved net_rollback: "off" Off, "all" All modes, anything else
+// (none, "1v1", "0", "1") means 1-on-1.
 int rollback_setting() { auto it = g_saved.find("net_rollback"); if (it == g_saved.end()) return 1; return it->second == "off" ? 0 : it->second == "all" ? 2 : 1; }
 void apply_rollback(int mode) {
     mode = std::clamp(mode, 0, 2);

@@ -1,7 +1,6 @@
-// Pause on disconnect (online battles). A lock-step battle already stands still while another player's input is
-// missing: every copy holds the same frame, because no copy can deliver it without the word, so the "pause for
-// everyone" and the common resume frame come for free (the frame number is the agreement; a reconnect simply delivers
-// it).
+// Pause on disconnect (online battles). A lock-step battle already stands still while input is missing, with every copy
+// on the same frame. This file adds an on-screen countdown after 2 s, a longer give-up time, the "connection restored"
+// message and the end decision (every copy ends the same way when its own wait runs out).
 //
 //   PSPRECOMP_NETPAUSE_S=<s>        how long the match waits for the missing player (default 30, 0 = for ever); falls back to PSPRECOMP_TTLOCK_TIMEOUT
 //   PSPRECOMP_NETPAUSE_SHOW_S=<s>   the hold length from which the countdown shows (default 2)

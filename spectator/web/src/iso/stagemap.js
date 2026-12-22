@@ -1,7 +1,6 @@
-// The real stage as a 2D map: the stage model from the viewer's own disc rendered ONCE from straight above
-// (orthographic), textured and lit, height tinted (lower floors darker and bluer, upper floors warm and bright;
-// ceilings and props above the highest floor are cut away, scenery below the lowest floor too), into an image used as
-// the 2D view's background.
+// The real stage as a 2D map: the model from the viewer's disc rendered once from straight above, lit and height tinted
+// (ceilings, high props and scenery below the lowest floor cut away), as the 2D view's background. Kept in memory only
+// (per stage id, per page session); nothing is stored or uploaded.
 import * as THREE from 'three';
 import { loadStageData } from './stageload.js';
 

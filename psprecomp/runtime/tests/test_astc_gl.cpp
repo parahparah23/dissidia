@@ -1,5 +1,6 @@
 // GL upload of the texture pack's .astc files as GPU blocks: psp_astc_gpu_detect and psp_astc_gl_upload on a real
-// driver. Hidden SDL window, OpenGL 3.3 core.
+// driver (hidden window, GL 3.3 core). Skips without a display or ASTC support (llvmpipe has it). Checks level sizes,
+// driver decode = astcenc decode, and that the mip chain is complete.
 #include "psp_astc_gl.h"
 #include "psp_tex_pack.h"
 #include "glad/glad.h"
@@ -102,8 +103,9 @@ int main(int, char**) {
         glGetTexLevelParameteriv(GL_TEXTURE_2D, i, GL_TEXTURE_COMPRESSED, &comp);
         CHECK(w == kLevels[i].w && h == kLevels[i].h && fmt == (GLint)psp_astc_gl_format(6, 6) && comp, "level stored as ASTC at its size");
     }
-    // Each level drawn at its own size with a mipmap filter: the sampler picks that level, texel centres on pixel
-    // centres, so the picture is the driver's decode of that level.
+    // Each level drawn at its own size with a mipmap filter, so the picture is the driver's decode of that level. Not
+    // glGetTexImage: llvmpipe's read-back of a compressed level 0 hits a Mesa error. A difference of 0 or 1 counts as
+    // equal to astcenc.
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);

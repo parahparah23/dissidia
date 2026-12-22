@@ -8,8 +8,10 @@ struct GeViewportDepth {
     float near_z, far_z;  // glDepthRange args, clamped to [0,1]
 };
 
-/// Pure math: PSP viewport scale/offset + depth -> GL viewport + depth range. Mirrors PPSSPP ConvertViewportAndScissor
-/// for the 1:1, non-supersampled, non-accurate-depth FBO case.
+/// Pure math: PSP viewport scale/offset + depth -> GL viewport + depth range, mirroring PPSSPP
+/// ConvertViewportAndScissor (1:1, non-supersampled, non-accurate-depth FBO). off_x_raw/off_y_raw are the raw
+/// OFFSETX/OFFSETY words (1/16 subpixel, low 16 bits). fb_height is the render-target height in pixels (top-left origin
+/// is flipped to GL bottom-left).
 GeViewportDepth ge_compute_viewport_depth(
     float vp_x_scale, float vp_y_scale,
     float vp_x_center, float vp_y_center,
@@ -23,7 +25,8 @@ float ge_draw_render_scale();   // 1, 1.5, 2 ...
 
 /// Widescreen (settings menu "Widescreen", PSPRECOMP_WIDESCREEN=1): the displayed buffers get as wide as the window's
 /// shape needs (never narrower than 480 PSP pixels): the 3D scene fills the extra width, the HUD stays centred, a
-/// full-screen background or fade is stretched.
+/// full-screen background or fade is stretched. ge_draw_set_widescreen: call from the render thread or with the game
+/// paused. ge_draw_widescreen_width: current buffer width in PSP pixels.
 void ge_draw_set_widescreen(bool on);
 bool ge_draw_widescreen();
 int ge_draw_widescreen_width();
@@ -31,14 +34,17 @@ int ge_draw_widescreen_width();
 // picture is then centred in the taller buffer instead of at its top (menus), with the 3D scene filling above and
 // below.
 void ge_draw_note_scene_view();
-// The game's 2D HUD on a tall window in battle (set once by a game module): a 2D draw entirely in the top `top_rows`
-// rows of the PSP's screen is pinned to the top of the window (under the touch controls' top row), one entirely in the
-// bottom `bottom_rows` rows to its bottom edge; the rest (lock-on markers) stays with the centred picture.
+// The game's 2D HUD on a tall battle window (set once by a game module): a 2D draw entirely in the screen's top
+// `top_rows` rows is pinned to the window's top, one entirely in the bottom `bottom_rows` rows to its bottom; the rest
+// (lock-on markers) stays centred. The bottom touch controls sit above the bottom `bottom_visible` rows (where the HUD
+// has content).
 void ge_draw_set_hud_zones(int top_rows, int bottom_rows, int bottom_visible);
-// Widescreen in battle (set once by a game module): the HUD's sides go to the window's edges instead of staying with
-// the centred 480 px picture. Textures from ge_draw_set_hud_fixed_ids are never moved, nor (`keep_vram`) textures in
-// VRAM, rendered at run time. Only in a battle view, and only while a draw of one of the anchor textures (the HUD's
-// own, ge_draw_set_hud_anchor_tex) was seen in the last few frames.
+// Widescreen in battle (set once by a game module): 2D draws in the HUD zones go to the window's left or right edge by
+// their side of x 240. Centred boxes, registered centre pieces and draws `span` px past 240 on both sides stay; glide
+// pieces shift in proportion (0 within `dx0` of 240, full from `dx1`).
+//
+// Fixed-id textures and (`keep_vram`) VRAM textures never move. Only in a battle view while an anchor texture was drawn
+// in the last few frames.
 void ge_draw_set_hud_sides(int span, int box_min_h, bool keep_vram);
 void ge_draw_add_hud_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx);
 void ge_draw_add_hud_glide_piece(uint64_t id, int u0, int u1, int v0, int v1, int dx0, int dx1);
@@ -89,6 +95,10 @@ void ge_draw_set_hud_follow_scale(float k);   // 2D follow marks: move their cen
 void ge_draw_request_no_raster(int mode);
 
 /// Frame interpolation (a game that runs its logic at 30 Hz and re-issues its frame on the frames in between).
+/// Frame interpolation tag, set by the game thread before a frame's lists are enqueued. gen: gameplay frame shown;
+/// phase: how far past it, in gameplay frames (-1 off); record: this is the gameplay frame itself; seq numbers frames.
+/// 3D matrices are blended between the last two gameplay frames (PSPRECOMP_INTERP=1, default), projected ahead (=2), or
+/// off (=0). Unmatched draws and cuts stay as issued.
 struct GeInterpTag { uint32_t gen = 0, seq = 0; float phase = -1.0f; bool record = false; };
 void ge_interp_set_frame(const GeInterpTag& tag);
 void ge_draw_note_rollback();   // rollback netcode: a re-simulation just ran; the next few presents are checked (a frame that lost most of its 3D draws is not shown, the previous one stays)
@@ -110,7 +120,9 @@ bool ge_draw_sync_scene_format();   // HDR Scene on/off (psp_post.h): reallocate
 int ge_draw_sync_mode();
 void ge_draw_set_sync_mode(int mode);
 
-/// Glow debugging (settings menu, Debug page).
+/// Glow debugging (settings menu, Debug page), to find what makes ghosts around bright objects. The fb prefilter
+/// softens the game's in-place glow passes at render scale > 1; the snapshot lets such a pass read the buffer it draws
+/// into (off: the memory path). Both default on and can be flipped live.
 bool ge_draw_fb_prefilter();
 void ge_draw_set_fb_prefilter(bool on);
 bool ge_draw_fb_snapshot();
@@ -130,8 +142,9 @@ bool ge_draw_fps_counter();
 bool ge_draw_ping_overlay();
 void ge_draw_set_ping_overlay(bool on);
 void ge_draw_set_fps_counter(bool on);
-/// A game module's own 2D overlay: an RGBA canvas (bytes R, G, B, A; row 0 = top) of w x h pixels, laid over the
-/// picture (the middle 480-pixel-wide area when widescreen), alpha-blended each present.
+/// A game module's own 2D overlay: an RGBA canvas (bytes R, G, B, A; row 0 = top) of w x h pixels, alpha-blended over
+/// the picture (the middle 480-pixel-wide area when widescreen) each present. An unchanged canvas costs nothing; call
+/// again to update it; null / 0 size removes it. Thread safe.
 void ge_draw_set_game_overlay(const uint32_t* rgba, int w, int h);
 /// A second overlay canvas, independent of the game overlay and drawn over the toast (full-screen effects): straight-alpha RGBA, row 0 = top, any size
 /// (stretched over the 480x272 picture area). Empty / nullptr removes it.
@@ -153,30 +166,31 @@ void ge_draw_toast(const char* text, int ms, int y_px = 10);   // y_px: distance
 /// Any thread. Debug aid (the game module's timing helpers).
 void ge_draw_flash(uint32_t rgb, int ms);
 // Online status icons, top-right: 0 = lag spike ("LAG"), 1 = input delay on ("DELAY"); shown for `ms` from now (refresh
-// to keep one on).
+// to keep one on). Both can show at once. event = it happened just now: the icon flashes red.
 void ge_draw_net_icon(int which, int ms, bool event = false);
 
-/// View blocker fade: while `active`, static scene geometry (not skinned) that lies between the camera and `target`
-/// (world space, the player's chest) fades out to a see-through alpha, like the game's own wall fade does for its
-/// camera (the game computes that from its own eye, so a camera we move ourselves needs it done here).
+/// View blocker fade: while `active`, static (not skinned) scenery between the camera and `target` (world space, the
+/// player's chest) fades to see-through, like the game's own wall fade, which follows only the game's eye and so misses
+/// a camera we move. Call once per camera update (game thread).
 bool ge_draw_last_view_proj(float view[12], float proj[16]);   // view (4x3) and projection (4x4) of the last completed main scene (column-major, GE layout)
 // (the projection is the one drawn: on a widescreen picture it is already widened (aspect ge_draw_widescreen_width() / 272), so projected x spans the
 //  whole picture width, not the centred 480; at a camera cut it can be one frame old.)
 bool ge_draw_last_view_proj_tag(uint32_t* gen, float* phase);   // the frame-interpolation tag (gen, phase; -1 = none) of the display list that view / projection came from (any thread)
 void ge_draw_last_eye(float eye[3], float fwd[3]);   // debug: eye and view direction of the last depth-tested 3D draw
 void ge_draw_set_view_blocker(bool active, const float target[3], const float eye[3]);   // eye: the game camera's eye this update; only draws made from that view fade
-// Camera collision against the stage geometry the main view has drawn (static, non-skinned, depth-writing draws, cached
-// in world space per stage): ask for the segment from -> to (game thread); the answer, the fraction of the segment
-// before its first hit (1 = clear), comes from the render thread a frame later.
+// Camera collision against the stage geometry the main view has drawn (static, non-skinned, depth-writing, cached in
+// world space per stage): ask for the segment from -> to (game thread). The answer (fraction before the first hit, 1 =
+// clear) comes from the render thread a frame later; returns the latest answer and the id of its request.
 void ge_draw_camera_probe_request(const float from[3], const float to[3], uint32_t id);
 float ge_draw_camera_probe_result(uint32_t* id);
 
-/// Game layer: a translucent RGBA image (straight alpha, byte order R,G,B,A, row 0 = top) that a game module draws over
-/// the game's picture, covering the PSP's 480x272 area (w x h = 480*s x 272*s), under dialogs, menus and touch
-/// controls.
+/// Game layer: a translucent RGBA image (straight alpha, row 0 = top) a game module draws over the PSP's 480x272 area
+/// (w x h = 480*s x 272*s), under dialogs, menus and touch controls. The image is copied and shown until cleared, or
+/// for 0.15 s after the last call. Any thread.
 void ge_draw_set_game_layer(const uint32_t* rgba, int w, int h);
-/// As above, for a caller that knows the image is the previous one (same buffer, serial unchanged) except in the rows
-/// with rows[y] != 0 (h bytes); the other rows are not compared. rows == nullptr: every row is compared.
+/// As above, when the image is the previous one (same buffer, serial unchanged) except in rows with rows[y] != 0 (h
+/// entries); other rows are not compared. rows == nullptr: every row is compared. Ignored (all rows taken) when the
+/// held image has another shape.
 void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8_t* rows);
 /// As above, per row AND column zone (the HUD's left and right panels share rows but not columns): a row is cut into kGeLayerZones vertical strips
 /// of ge_layer_zone_w(w) pixels; zones[y] has bit z set when strip z of row y may differ from the held image; the other strips are not compared.
@@ -192,14 +206,14 @@ uint64_t ge_draw_game_layer_serial();
 /// Keeps the layer shown as it is for another ttl (the one set by ge_draw_set_game_layer_ttl, else 150 ms) without a new image (no upload).
 /// False when no layer is held (it expired or was cleared): publish again.
 bool ge_draw_game_layer_touch();
-/// Parts of the game's own picture redrawn elsewhere under the game layer, this frame's pixels (e.g. a neighbouring
-/// row's underline for an added menu row, whatever texture pack draws it): source and destination rectangles in PSP
-/// units (480x272, y down), a destination of another size stretches.
+/// Parts of the game's own picture redrawn elsewhere under the game layer from this frame's pixels (e.g. a neighbouring
+/// row's underline for an added menu row). Rectangles in PSP units (480x272, y down); a different destination size
+/// stretches. Opaque. Kept with the layer image; set them before ge_draw_set_game_layer.
 struct GeLayerCopy { float sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1; };
 void ge_draw_set_game_layer_copies(const GeLayerCopy* c, int n);
-/// Game layer from sprites (composited on the GPU, so a frame where little changes uploads little): a sprite is a small
-/// RGBA image (straight alpha, row 0 = top) kept by the runtime under `id` until dropped; a frame is a list of sprites
-/// placed at layer pixels (x, y) of a w x h layer, drawn in order ("over").
+/// Game layer from sprites, composited on the GPU so a frame with little change uploads little. A sprite is a small
+/// RGBA image (straight alpha, row 0 = top) kept under `id` until dropped; a frame places sprites at (x, y) of a w x h
+/// layer, drawn in order. Shown, timed out and cleared like ge_draw_set_game_layer. Any thread.
 struct GeLayerQuad { uint64_t id; int x, y; };
 void ge_draw_layer_sprite_add(uint64_t id, int w, int h, const uint32_t* rgba);
 void ge_draw_layer_sprite_drop(uint64_t id);
@@ -270,8 +284,9 @@ void ge_draw_get_stats(
     int* clears
 );
 
-/// On-demand screenshot (issue #35 debug socket S command). Callable from ANY thread: posts a capture request and
-/// blocks until the render thread services it (or timeout_ms elapses). Never touches GL itself.
+/// On-demand screenshot (debug socket S command). Callable from any thread: posts a capture request and blocks until
+/// the render thread services it or timeout_ms elapses. Returns true once the TGA file has been written. Never touches
+/// GL itself.
 bool ge_draw_capture_screenshot(const char* path, int timeout_ms);
 
 /// Debug socket V command: capture the whole window (drawable size, with

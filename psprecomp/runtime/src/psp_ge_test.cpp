@@ -118,8 +118,8 @@ bool ge_run_self_test(uint8_t* rdram) {
     // Process the display list
     ge_process_display_list(rdram, TEST_LIST_ADDR, 0);
 
-    // Verify: read center pixel from FBO The FBO is still bound from ge_draw_end_list Rebind read framebuffer to the GE
-    // FBO We need the FBO ID -- it's internal to ge_draw.
+    // Verify by reading the centre pixel. The GE FBO ID is internal to ge_draw and may be unbound after
+    // ge_process_display_list returns, so call ge_present_frame to push the output, then check.
 
     // Read center pixel
     uint8_t pixel[4] = {};

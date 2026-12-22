@@ -1,10 +1,10 @@
 // games/dissidia/runtime/lockhold.cpp - HOLD Lock On (L, ~0.4 s) puts the lock on the EX Core when one is out; with
-// none nothing changes; a tap keeps cycling.
+// none nothing changes; a tap keeps cycling. Works in every battle mode (1v1 / tag team / FFA, offline and online).
 //
-// Lock-step safe (online): the decision reads only the fighter's own controller object (actor +0x5A0; it is filled by
-// the game from the synced per-player pad slot once per delivered frame, see tagteam_net.cpp pad_update_hook /
-// ctrl_all_hook) and counts the hold in gameplay steps (changes of the battle age, which moves once per logic step; the
-// hook itself runs several times per step), never the local SDL pad or the wall clock.
+// Lock-step safe (online): the decision reads only the fighter's own controller object (actor +0x5A0, filled from the
+// synced pad, see tagteam_net.cpp) and counts the hold in gameplay steps (battle age changes), never the local pad or
+// wall clock. It writes only the fighter's lock selector. PSPRECOMP_TAGTEAM_LOCKHOLD_OFF=1 turns it off,
+// PSPRECOMP_LOCKHOLD_LOG=1 logs.
 #include "psp_memory.h"
 #include "psp_game_module.h"
 #include "psp_runtime.h"
@@ -99,9 +99,9 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
         }
     }
     if (!g_orig_lhandler) { g_orig_lhandler = ovl_battle_lookup(LOCK_L_HANDLER); if (g_orig_lhandler) psp_dispatch_register(LOCK_L_HANDLER, lhandler_hook); }
-    // The hook runs more than once for a fighter within one gameplay step (the old per-call counting made a 0.1 s tap
-    // "a hold" after one step, so the core was taken on every tap and the release swallowed: the lock could not leave
-    // the core).
+    // The hook runs more than once for a fighter within one gameplay step, so the hold advances by the change of the
+    // battle age (one per logic step) and each step is looked at once; counting calls would turn a short tap into a
+    // hold.
     const float now = dissidia_battle_age();
     if (h.last >= 0.f && now < h.last) { h = Hold(); h.gen = gen; }   // the age restarted (a new battle)
     if (h.last >= 0.f && now == h.last) return;                        // same step, already looked at
@@ -115,8 +115,9 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     }
     const bool down = (rd(ctrl) & BTN_L) != 0;
     if (lg) { static int pl = -1; if ((down ? 1 : 0) != pl) { pl = down ? 1 : 0; std::fprintf(stderr, "[LOCKHOLD] t=%.2f ctrl L %s\n", now / 60.0f, down ? "DOWN" : "up"); } }
-    // The extra's lock block kept the override look target of its CPU set-up (+252), and retail's character handler
-    // calls the L toggle only while +252 is 0, so its L did nothing (LOCKTRACE: no call at all).
+    // [EXTRAL] A human-driven extra keeps the override look target of its CPU set-up (+252), and retail calls the L
+    // toggle only while +252 is 0. So on the press of the extra's L (synced controller word) the override is cleared
+    // (tagteam.cpp dissidia_tagteam_extra_lpress) and release handling and lock_mode_hook work as for a seat fighter.
     { static const bool xl_old = env("PSPRECOMP_TAGTEAM_EXTRAL_OLD");
       if (!xl_old && down && !h.ldown && dissidia_tagteam_human_extra(owner)) dissidia_tagteam_extra_lpress(owner);
       h.ldown = down; }
@@ -134,8 +135,9 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     if (lg || env("PSPRECOMP_TAGTEAM_LOG")) std::fprintf(stderr, "[LOCKHOLD] t=%.2f owner %08X L held %.0f (%d steps): %s\n", dissidia_battle_age() / 60.0f, owner, h.age, h.calls, core ? "lock on the EX core" : "no EX core out, nothing changes");
 }
 
-// Rollback (rollback.cpp P_host_save / P_host_load): the hold state is per frame state of the synced input (the hold
-// counter, once-per-hold, the swallowed release).
+// Rollback (rollback.cpp P_host_save / P_host_load): the hold state (counter, once-per-hold, swallowed release) is
+// per-frame state of the synced input and is restored to the re-simulated frame's start; otherwise re-simulated ticks
+// count the hold again and the copies' locks part.
 void dissidia_lockhold_host_save(std::vector<uint8_t>* out) {
     for (const auto& [owner, h] : g_hold) {
         const size_t at = out->size(); out->resize(at + 4 + sizeof(Hold));

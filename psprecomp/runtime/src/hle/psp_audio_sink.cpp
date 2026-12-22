@@ -265,7 +265,9 @@ void psp_audio_push(int source, const int16_t* pcm, int frames, int channels, in
     }
 }
 
-// Pace the caller.
+// Pace the caller: preferably hold it until the sink has drained `source` to at most g_lat_ms of audio, so it can
+// neither starve nor overrun the ring. Fallback (sink off, or nothing queued): sleep to an absolute per-source
+// timeline, which absorbs the caller's own compute time.
 void psp_audio_pace(int source, int frames, bool queued) {
     if (frames <= 0 || source < 0 || source >= PSP_AUDIO_SRC_COUNT) return;
     std::call_once(g_init_once, init_sink);

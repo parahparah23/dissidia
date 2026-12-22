@@ -1,5 +1,7 @@
 /* Presses whose action runs one of the game's shared scripts (not in the character's motion_map.json): the game's
-   code picks the character's own scripts for them, so the data alone can't say which animation plays. */
+   code picks the character's own scripts for them, so the data alone can't say which animation plays. Traced in the
+   native build (psprecomp/games/dissidia/tools/script_trace.py): which script the press really plays and what follows.
+   { character code: { action id: { start, on_hit, on_landing, traced } } } */
 const TRACED_SCRIPTS = {
   sev200: {                                        // Sephiroth: Hell's Gate (command 0x1BB), action 62 AIR_ABI_FINISH, script 48
     62: { start: 10060, on_hit: 10062, on_landing: 10061,

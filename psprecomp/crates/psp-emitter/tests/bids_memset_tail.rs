@@ -43,8 +43,9 @@ fn emit_memset_tail_cpp() -> String {
     gen.take_output()
 }
 
-/// Minimal host harness: real recomp_context layout subset, a write-counting MEM_B_WRITE, and a runaway guard (an
-/// infinite tail loop trips it instead of hanging the test).
+/// Minimal host harness: real recomp_context layout subset, a write-counting MEM_B_WRITE and a runaway guard against
+/// infinite tail loops. Runs the function with a0=dst, a1=fill, a2=argv[1], verifies exactly `count` fill bytes were
+/// written, then exits 0.
 fn harness(emitted: &str) -> String {
     format!(
         r#"#include <cstdint>

@@ -1,7 +1,8 @@
 // Android glue (compiled on Android only): where the game's files live, and the log.
 //
 // The APK holds only the runtime (libmain.so = core + the player's generated game, built on the PC) and SDL's Java
-// activity.
+// activity, nothing of the game. The player copies the game data (the desktop work folder) to
+// <ExternalStorage>/Android/data/org.psprecomp.game/files/game with adb or a file manager.
 #ifdef __ANDROID__
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -70,9 +71,9 @@ static void load_env_file(const std::string& wd) {
         std::fclose(ef);
     }
 }
-// Where the game folder is. Normally <external>/Android/data/<package>/files/game (copied there by adb or the PC
-// installer). A build made ON the phone (Termux, docs/android.md) cannot write there: since Android 11 no other app may
-// touch Android/data, so it puts the folder in Android/media/<package>/game, which both Termux and this app can use.
+// Where the game folder is. Normally <external>/Android/data/<package>/files/game. A build made on the phone (Termux,
+// docs/android.md) cannot write there (Android 11+), so it uses <external>/Android/media/<package>/game. The first that
+// holds a game (disc0) wins; with neither, the Android/data one is created.
 static bool has_game(const std::string& dir) {
     struct stat st;
     return stat((dir + "/disc0").c_str(), &st) == 0 && S_ISDIR(st.st_mode);
@@ -82,20 +83,21 @@ static std::string pick_workdir(const std::string& data_game) {
     const size_t at = data_game.find(from);
     if (at == std::string::npos || has_game(data_game)) return data_game;
     const std::string media = data_game.substr(0, at) + "/Android/media/" + data_game.substr(at + from.size());
-    // /Android/media/<package>/files/game -> .../Android/media/<package>/game (no "files" level: it is the app's own
-    // media folder)
+    // <storage>/Android/media/<package>/files/game -> <storage>/Android/media/<package>/game (no "files" level: it is
+    // the app's own media folder)
     const size_t files = media.rfind("/files/game");
     const std::string media_game = files == std::string::npos ? media : media.substr(0, files) + "/game";
     return has_game(media_game) ? media_game : data_game;
 }
-// The game folder in Android/media is indexed by Android's media scanner: its texture PNGs showed up in the gallery and
-// photo pickers. Android/data is never indexed.
+// The game folder in Android/media is indexed by Android's media scanner, so its texture PNGs would show in the gallery
+// and photo pickers. A .nomedia file in the package folder hides it (the setup app also writes one; this covers adb /
+// PC installs). Android/data is never indexed.
 static void hide_from_gallery(const std::string& game) {
     const std::string media = "/Android/media/";
     const size_t at = game.find(media);
     const size_t slash = at == std::string::npos ? std::string::npos : game.rfind('/');
     if (slash == std::string::npos || slash <= at + media.size()) return;
-    const std::string nm = game.substr(0, slash) + "/.nomedia";   // /Android/media/<package>/.nomedia
+    const std::string nm = game.substr(0, slash) + "/.nomedia";   // .../Android/media/<package>/.nomedia
     struct stat st;
     if (stat(nm.c_str(), &st) == 0) return;
     if (FILE* f = std::fopen(nm.c_str(), "wb")) std::fclose(f);
@@ -106,9 +108,9 @@ __attribute__((constructor(101))) static void early_env() {
     hide_from_gallery(game);
 }
 
-// Android Dynamic Performance Framework (API 33, loaded at run time so the app still runs on API 29): a performance
-// hint session tells the system how long a frame should take and how long it really took, and it raises the CPU / GPU
-// clocks in time.
+// Android Dynamic Performance Framework (API 33, loaded at run time so API 29 still works): a performance hint session
+// reports target and actual frame time so CPU / GPU clocks rise in time, instead of only after a frame is late. Called
+// once per presented frame by the presenting thread (psp_gl_swap). PSPRECOMP_ADPF=0 turns it off.
 int psp_android_display_hdr_peak_nits() {
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
@@ -140,10 +142,9 @@ int psp_android_display_hdr_peak_nits() {
     return nits;
 }
 
-// LAN play: Android's Wi-Fi stack drops broadcast / multicast packets that are not addressed to this device unless an
-// app holds a WifiManager.MulticastLock (many drivers filter them in power save). Needs
-// android.permission.CHANGE_WIFI_MULTICAST_STATE in the manifest (a normal permission, granted at install); without it
-// acquire() throws and this only logs.
+// LAN play: Android's Wi-Fi stack drops broadcast / multicast packets unless the app holds a WifiManager.MulticastLock.
+// Needs android.permission.CHANGE_WIFI_MULTICAST_STATE in the manifest (granted at install); without it acquire()
+// throws and this only logs. PSPRECOMP_ADHOC_NOMCASTLOCK=1: not taken.
 void psp_android_wifi_multicast_lock() {
     static bool done = false;
     if (done || std::getenv("PSPRECOMP_ADHOC_NOMCASTLOCK")) return;
@@ -183,10 +184,10 @@ void psp_android_wifi_multicast_lock() {
     env->DeleteLocalRef(act);
 }
 
-// Online play: Wi-Fi power save lets the radio sleep between beacons, which holds packets back by tens of ms at random:
-// jitter the lock-step pays for with waits or a longer input lead. A WifiManager.WifiLock in WIFI_MODE_FULL_LOW_LATENCY
-// (4, Android 10 = this APK's minimum) asks the driver to keep latency low; Android applies it only while this app is
-// in the foreground with the screen on.
+// Online play: Wi-Fi power save delays packets by tens of ms at random. A WifiLock in WIFI_MODE_FULL_LOW_LATENCY (4)
+// asks the driver for low latency (only while in the foreground with the screen on). Needs
+// android.permission.WAKE_LOCK; without it acquire() throws and this only logs. Taken once when Communications Mode
+// starts the network. PSPRECOMP_ADHOC_NOWIFILOCK=1: not taken.
 void psp_android_wifi_low_latency_lock() {
     static bool done = false;
     if (done || std::getenv("PSPRECOMP_ADHOC_NOWIFILOCK")) return;
@@ -262,7 +263,9 @@ std::string psp_android_workdir() {
 }
 
 
-// Developer side-load for a user that adb cannot write to.
+// Developer side-load for a user adb cannot write to (a secondary Android user). With property
+// debug.psprecomp.import_port set and `adb reverse tcp:<port> tcp:<port>` to tools/android_sideload.py, the app fetches
+// the game files itself. Stream: "F <size> <relative path>\n" + bytes per file, "E\n" at the end.
 static bool read_line(int fd, std::string& out) {
     out.clear();
     char c;
@@ -314,8 +317,10 @@ static bool import_from_host(const std::string& wd) {
     return ok;
 }
 
-// Swiped out of the recent apps, the game must end at once. Android only destroys the activity some seconds later, and
-// a reopen in that window starts a new activity in the same process, with the old game still in it.
+// Swiped out of the recent apps, the game must end at once: Android destroys the activity only seconds later, and a
+// reopen meanwhile would start a new activity in the same process with the old game in it. So with no task left the
+// process ends (after a running cloud sync, 3 s at most); if our activity is destroyed otherwise, the orderly quit gets
+// 2 s first.
 static void watch_own_task() {
     if (std::getenv("PSPRECOMP_REENTRY_OLD")) return;
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
@@ -417,7 +422,8 @@ void psp_android_init() {
 }
 
 // ApplicationExitInfo of the previous process (crash popup, psp_crashreport.cpp): the newest entry of
-// getHistoricalProcessExitReasons(pkg, 0, 1).
+// getHistoricalProcessExitReasons(pkg, 0, 1). Called once at start, before this process has its own entry, so it is the
+// run that ended before.
 std::string psp_android_last_exit() {
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jobject act = static_cast<jobject>(SDL_AndroidGetActivity());

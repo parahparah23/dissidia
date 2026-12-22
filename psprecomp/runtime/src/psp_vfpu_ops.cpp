@@ -25,7 +25,8 @@
 
 // ---------------------------------------------------------------------------
 // PSPRECOMP_VFPU_NATIVE: 2 (default) = the recompiled code's native VFPU ops (vn::*, recomp.h) + the fast paths below;
-// 1 = fast paths only (the build before native code); 0 = PPSSPP's interpreter for every VFPU op.
+// 1 = fast paths only; 0 = PPSSPP's interpreter for every VFPU op. Read once at the first context init (main /
+// scheduler), after the env file is applied.
 // ---------------------------------------------------------------------------
 int g_vfpu_native = 2;
 static bool g_vstats = false;

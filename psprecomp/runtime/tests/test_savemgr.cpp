@@ -1,9 +1,6 @@
-// Host test for save management: psp_savemgr (regions, finding saves anywhere below a folder, renamed folders, the
-// Japanese title), psp_savearchive (zip / tar.gz in and out, unsafe archives refused), psp_savebackup (automatic
-// backups, grouping, daily, prune, legacy .bak), and Settings > Saves (psp_saves_page) driven like the menu does:
-// import from a found source, from a folder / archive the (faked) system file dialog returns, a typed path, the in-game
-// browser, export to a folder and to a .zip, replace-with-backup, Back up now and restore, and the cloud conflict
-// screen with a fake cloud.
+// Host test for save management: psp_savemgr, psp_savearchive, psp_savebackup and the Settings > Saves page (import,
+// export, backup / restore, fake-cloud conflicts). Also reads a real PPSSPP save folder when present (or
+// PSPRECOMP_TEST_PPSSPP_SAVES). DUMP_SAVES=/dir writes PPM pictures of the page.
 #include "psp_savemgr.h"
 #include "psp_savearchive.h"
 #include "psp_savebackup.h"

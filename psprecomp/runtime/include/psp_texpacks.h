@@ -4,9 +4,9 @@
 //                              (tools/fetch_textures.py); .source.json there names it ("name") and dates it ("installed", Unix seconds)
 //   <mods>/textures/           a pack installed by an older release: listed as one more pack (id "textures") until an installer moves it
 //
-// Which one is applied: the pack chosen in Settings (settings.ini texture_pack=<id>, texture_pack_at=<when it was
-// chosen>), unless a pack was installed after that choice (a fresh install is applied); with no choice, the newest
-// pack.
+// Which one is applied: the pack chosen in Settings (settings.ini texture_pack=<id>, texture_pack_at=<when>), unless a
+// pack was installed after that choice; with no choice, the newest pack. Off is settings.ini hd_textures=0. No game
+// knowledge.
 #pragma once
 
 #include <atomic>
@@ -36,9 +36,9 @@ std::string psp_texpacks_active_id(const std::string& mods_dir);
 // Deletes an installed pack's folder. false (and `err`) when it is not one of the packs or could not be deleted.
 bool psp_texpacks_remove(const std::string& mods_dir, const std::string& id, std::string* err);
 
-// Installs a texture pack archive (the player's own download) as one more pack: a .zip (stored / deflate entries, read
-// in pieces, so a pack of several GB needs little memory), or on a PC a .7z / .rar a tool on the PATH unpacks (7z / 7za
-// / 7zz / bsdtar; Windows' tar.exe).
+// Installs a player's texture pack archive as one more pack in <mods>/texpacks/<id> (id from `display_name`; same name
+// replaces): .zip, or .7z / .rar on PC via a PATH tool. `progress` is 0-100 (may be null). Can take minutes: call from
+// a worker. true: `name_out` = the pack's name; false: `err` says why.
 bool psp_texpacks_install(const std::string& mods_dir, const std::string& archive, const std::string& display_name, std::atomic<int>* progress,
                           std::string* name_out, std::string* err);
 // The folder name an archive's file name gets ("My Pack v2 (US).zip" -> "my-pack-v2-us"); tools/fetch_textures.py pack_id() does the same.
@@ -52,7 +52,11 @@ struct PspTexPackPart {
     std::vector<std::string> skip_suffixes;   // file endings left out (sources: ".psd", ".svg" ...), lower case
 };
 // Builds the pack <mods>/texpacks/<id> from `parts` (in order; later files win), with .source.json ("pack": kind,
-// "name", "installed") and PACK_CREDITS.txt = `credits`, replacing a pack of that id once the new one is complete.
+// "name", "installed") and PACK_CREDITS.txt = `credits`, replacing that pack once the new one is complete; progress
+// runs pct_from..pct_to.
+//
+// psp_texpacks_extract_ids puts every <16 hex>.png / .astc under "textures/" of `zip` into `dir`, calling `each` per
+// file. false: `err`.
 bool psp_texpacks_extract_ids(const std::string& zip, const std::string& dir, const std::function<void(const std::string& base)>& each, std::string* err);
 bool psp_texpacks_install_parts(const std::string& mods_dir, const std::string& id, const std::string& name, const std::string& kind,
                                 const std::string& credits, const std::vector<PspTexPackPart>& parts, std::atomic<int>* progress,

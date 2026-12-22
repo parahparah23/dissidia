@@ -1,5 +1,5 @@
 // Settings > Saves: the save manager, drawn by the settings screen (SettingsView) like every other category, so it
-// works with the pad, the keyboard, the mouse and touch.
+// works with pad, keyboard, mouse and touch. Also opened straight from the game's save list (Triangle).
 //
 //   Needs your choice   saves changed on two devices (cloud sync): one screen per save shows both sides (when, which device, the
 //                       save's own description) and offers keep this device's / use the cloud's / later, or "keep the newer of each"

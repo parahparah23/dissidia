@@ -295,8 +295,8 @@ int main() {
         CHECK(count(r, Action::Pushed) == 0);
     }
 
-    // a mod's companion save (an xdelta mod's code writes "Ext<slot>" next to the game's save, titled after the mod,
-    // e.g.
+    // a mod's companion save (an xdelta mod's code writes "Ext<slot>" next to the game's save, titled after the mod):
+    // synced and retargeted to the other region like the game's saves; another game's save in the same folder stays out
     {
         const std::string cloud2 = T + "/cloud2";
         auto p2 = make_folder_provider(cloud2);

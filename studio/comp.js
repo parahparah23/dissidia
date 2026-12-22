@@ -1,14 +1,18 @@
 /* Move Studio: effects made of layers ("+ New effect" on the Effects tab). Loaded after fxui.js and fxextra.js.
    
    An effect here is what a player sees at one moment of a move: a glow on the hand, a sphere that grows, a flash, a
-   shockwave, each a layer with its own start and length, the bone it sits on and its offset, turn and size.
+   shockwave, each a layer with its own start and length, the bone it sits on and its offset, turn and size. It plays
+   from one frame of one animation. The game has no such thing (only separate effects, each started by an event), so
+   layers are stored as the game wants them and this file remembers how they belong together:
      - each layer is one effect of the package (named P0051_<EFFECT>_<LAYER>_LEAF_0) with one placement (FEPA
        record: bone, offset, turn, size); its look is edited in the effect editor ("Edit how it looks");
      - Build writes one Effect event per layer into the animation's timeline (frame + the layer's start, its length
        as the event's lifetime), tagged "_comp": <file name> so building again replaces exactly those.
    The file: mods/<character>/effects/<name>.json {name, plays: {motion, frame}, layers: [{name, part, id, start,
-   life}]}, frames at 30 per second. A layer with "preview": true (or a reason string) only plays in the preview: the
-   game spawns it by itself (an on-hit child, say), so Build writes nothing for it. */
+   life}]}, frames at 30 per second. A layer can instead be a projectile ({name, projectile: <projectiles.json id>,
+   start, life}): Build writes a fire_projectile event, and life only sets the bar's length. A layer with "preview":
+   true (or a reason string) only plays in the preview: the game spawns it by itself (an on-hit child, say), so Build
+   writes nothing for it. */
 'use strict';
 const COMP = { busy: false };
 const compDir = () => (S.charDir && S.rig && !S.rig.retail ? S.charDir + 'effects/' : null);

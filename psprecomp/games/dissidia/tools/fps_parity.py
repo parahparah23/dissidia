@@ -423,7 +423,9 @@ def compare_trials(base, other, a, info=None):
             if abs(x[3] - y[3]) > max(5, a.dmg_tol * abs(x[3])):   # HP damage = the attacker's bravery, which varies a little between runs
                 why.append('hit %d (attack %d) damage %d vs %d at 30 fps' % (i + 1, x[1], y[3], x[3]))
                 break
-    # paths: judged at the best alignment within +-a.shift 30 Hz frames.
+    # paths: judged at the best alignment within +-a.shift 30 Hz frames. A move starts at the end of the first update
+    # after the press (33 ms later at 30 fps, 17 ms at 60, 8 ms at 120), so a high rate can lead by up to a frame (a
+    # phase, reported as info).
     for label, cols in (('player', (4, 5, 6)), ('dummy', (9, 10, 11))):
         travel = sum(math.sqrt(sum((sb[k][c] - sb[k - 1][c]) ** 2 for c in cols)) for k in range(1, n))
         ev = [x for x in other.every if x[0] >= to - FRAME_MS * a.shift - 1] or so

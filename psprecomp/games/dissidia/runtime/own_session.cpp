@@ -1,8 +1,8 @@
 // #232 own session (docs/own-session.md): the pieces of an online battle we run ourselves instead of retail's Communications Group Battle.
 //
-// Spike 0.3 (PSPRECOMP_TEST_OWNREC=1): the fighter record blocks over our side channel. Retail's party table
-// (*0x089D7F38, 56284 bytes) is a 0x70C header and 2 parties x 5 rows of 0x1548 bytes (the row block at 0x70C + p *
-// 0x6A68 + r * 0x1548).
+// Spike 0.3 (PSPRECOMP_TEST_OWNREC=1): send the fighter record blocks over side channel 6 and compare them with what
+// retail's transfer put in its party table (*0x089D7F38, 56284 bytes: 0x70C header, 2 parties x 5 rows of 0x1548 bytes,
+// row at 0x70C + p * 0x6A68 + r * 0x1548) at mode-5 start (FUN_08AB74FC). [OWNREC] lines.
 #include "psp_runtime.h"
 #include "psp_memory.h"
 #include "recomp.h"
@@ -110,10 +110,10 @@ int dissidia_ownrec_compare(uint8_t* rdram) {
 
 void dissidia_ownrec_reset() { g_mine.clear(); g_rx.clear(); }
 
-// ---- Phase 1 step 1: the setup exchange on our channel ----
-// Retail's state 8 (FUN_089080C0, started by FUN_088F6A24 -> FUN_089072DC) carries every guest's own rows (slot owner
-// table *0x089D7F40 == its member id) to the host and the host's whole party table (0xDBDC bytes) back to every guest
-// over PTP channel 0, then calls the owner's "setup received" (+0x2C) and sets state 6.
+// ---- Phase 1 step 1: the setup exchange on our channel (FFA online) ---- Replaces retail's state 8 (FUN_089080C0) PTP
+// exchange: guests send their rows on side channel 6, the host writes them into its party table (0xDBDC bytes) and
+// sends the whole table back ('OB' chunks, acknowledged with 'OC'), then each machine finishes like retail (owner
+// +0x2C, state 6).
 bool dissidia_tagteam_ffao_on();   // tagteam_menu.cpp: the online Free-for-all flow is running
 namespace {
 constexpr uint32_t kTableSz = 0xDBDCu, kTChunks = (kTableSz + kChunk - 1) / kChunk;
@@ -125,7 +125,7 @@ struct Xchg {
 };
 Xchg g_x;
 int8_t owner_of(int p, int r) { const uint32_t t = r32(kOwnerTablePtr); return okp(t) ? static_cast<int8_t>(g_ram[psp_off((t + static_cast<uint32_t>(p * 5 + r)))]) : -1; }
-// an overflow member is room member 10+k (his rows carry that id), not the member his game mirrors.
+// An overflow member is room member 10+k (his rows carry that id), not the member his game mirrors.
 int own_id() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OVFROW_OLD") != nullptr;
     if (!old && dissidia_tagteam_overflow_member()) { const int k = overflow_index(); if (k >= 0) return 10 + k; }
     return static_cast<int8_t>(g_ram[psp_off(kOwnIdAddr)]); }
@@ -229,10 +229,10 @@ static bool ownx_tick(uint8_t* rd, recomp_context* ctx, uint32_t root) {
 }
 
 // ---- Phase 1 step 2: the ready barrier (net state 9) on our channel, for a session whose setup exchange was ours ----
-// Retail: FUN_08907300(root, seconds) starts it (magic 0x12345, timer +0x168C, guests send the magic to the host over
-// PTP channel 2, the host answers with a 64-byte table), FUN_08908628 ticks it; all ready -> owner +0x34, else event 4;
-// timer out -> event 3; every end sets state 6. Ours: every machine at the barrier sends 'RY' to every peer every 5
-// frames; 'RY' is answered with 'RA'; a peer that sent either is ready.
+// Retail: FUN_08907300(root, seconds) starts the barrier, FUN_08908628 ticks it; all ready -> owner +0x34, else event
+// 4; timer out -> event 3; every end sets state 6. Ours: each machine sends 'RY' to all peers every 5 frames, answered
+// with 'RA'; a peer that sent either is ready. It keeps answering for 2 s after it is through, for peers that missed
+// one.
 namespace {
 struct Barrier { bool on = false; uint32_t root = 0, frames = 0, n = 0; std::set<Mac> ready; int64_t linger_until = 0; };
 Barrier g_b;

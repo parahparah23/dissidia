@@ -1,6 +1,6 @@
 // games/dissidia/runtime/tagteam_fx.cpp — the tag team's own effects, drawn on the game layer (menu_layer.h) at a
-// fighter's place on the screen: the entrance of a member coming in (a column of light, a ring on the floor, rising
-// sparks, then a flash when he strikes his pose).
+// fighter's screen position, such as a member's entrance. World points are projected with the matrices of the game's
+// last 3D draw (ge_draw_last_view_proj). PSPRECOMP_TAGTEAM_NOFX=1 turns it off.
 #include <cmath>
 #include "psp_memory.h"
 #include <cstdint>
@@ -59,7 +59,9 @@ void draw_entrance(const float pos[3], float age) {
     const float col_a = smooth(t / 0.25f) * (tp < 0 ? 1.f : 1.f - smooth(tp / 0.5f)) * fade_out;
     if (col_a > 0.01f) {
         const float half = 0.85f * unit, x0 = fx - half * 2.4f, x1 = fx + half * 2.4f;
-        // The column is separable: core / edge depend on x only, the vertical profile on y only.
+        // The column is separable: core / edge depend on x only, the vertical profile on y only. Each is computed once
+        // per pixel column / row (lazily, from the coordinates the band hands over), not per pixel, which is too slow
+        // at close-up. PSPRECOMP_TAGTEAM_FXSLOW=1: per pixel.
         static const bool slow = std::getenv("PSPRECOMP_TAGTEAM_FXSLOW") != nullptr;
         const int sc = g_fx.scale(), nx = 480 * sc + 8, ny = 272 * sc + 8;
         static std::vector<float> cc, ce, cv; cc.assign(size_t(nx), -1.f); ce.assign(size_t(nx), 0.f); cv.assign(size_t(ny), -1.f);

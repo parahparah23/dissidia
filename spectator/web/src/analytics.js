@@ -1,5 +1,6 @@
-// Anonymous usage counts and load timings. Off when the browser asks not to be tracked (Do Not Track / Global Privacy
-// Control) or when the viewer turns it off in Settings ('dissidia-noanalytics').
+// Anonymous usage counts and load timings: no cookies or browser ids; the server counts visitors by a daily-changing
+// hash of address and browser and stores no address. Sends page kind (never a name or match id), referrer, screen
+// class, disc use and timings. Off with Do Not Track / Global Privacy Control or in Settings ('dissidia-noanalytics').
 import { apiUrl } from './protocol.js';
 
 const OFF_KEY = 'dissidia-noanalytics';

@@ -1,8 +1,8 @@
 // games/dissidia/runtime/training.cpp - Training mode (Battle Mode > Training), a standalone mode that has nothing to do with the tag team code.
 //
-// Menu: menu_settings.cpp adds a "Training" row under the Battle Mode list; confirming it sets
-// dissidia_training_set(true) and lets the game start Quick Battle (1-on-1): the retail Player Select (LOOK / SET),
-// opponent and stage pages and the retail 1v1 battle.
+// Menu: menu_settings.cpp adds a "Training" row under the Battle Mode list; it calls dissidia_training_set(true) and
+// starts the retail Quick Battle (1-on-1). Everything here is layered on that battle, active only while the flag is
+// set, the battle overlay runs, bs+0x4C == 4 (Quick Battle), no tag team is on and the session is offline:
 //   - no KO end: a lethal HP hit is capped at HP - 1 (the HP step FUN_08AEFF40 runs with extra HP, as the tag code's KO hold did), a fighter whose HP is
 //     nearly gone is refilled; "Infinite" keeps the HP full;
 //   - the options panel (Select while the retail pause menu is up) sets CPU action (normal AI / stand / guard), CPU recovery and guard after hitstun,
@@ -11,7 +11,8 @@
 //   - the overlay: the last Bravery / HP hit and the last move's frame data at the top left, the input history on the right, dodge / dash cancel lamps
 //     under you, the hit / hurt / guard spheres over the fighters.
 // PSPRECOMP_TRAINING=1 (+ PSPRECOMP_TRAINING_OPTS="v0,v1,...", option ids as in kRows) turns it on without the menu
-// (test aid); PSPRECOMP_TRAINING_OFF=1: no Training row, never active.
+// (test aid); PSPRECOMP_TRAINING_OFF=1: no Training row, never active. PSPRECOMP_TRAINING_ANYMODE=1: also in battle
+// modes other than Quick Battle.
 #include <algorithm>
 #include <atomic>
 #include <mutex>
@@ -375,7 +376,9 @@ void cpu_tick(uint32_t C) {
                      rdb(C + 0x190u), rdb(C + 0x191u), rdb(C + 0x192u), rdb(C + 0x193u), rdb(C + 0x194u), rdb(C + 0x195u), rdb(C + 0x196u), rdb(C + 0x197u), rd(C + 0x380u), rd(C + 0x384u), call(AIRBORNE, C) ? 1 : 0);
     }
     // In the air the game gives no control back until the fighter lands (a stagger 561: state 23 for ~9 ticks, then the
-    // plain fall state 1 with the reaction script still running until the landing).
+    // plain fall state 1 with the reaction script still running until the landing). The optional forced recovery puts
+    // the CPU in the normal fall (script 101, can_act open) once the stun part is over, as the game does after a
+    // launch.
     static const bool airrec_old = std::getenv("PSPRECOMP_TRAINING_AIRREC") == nullptr;   // off (the game gives no control there); PSPRECOMP_TRAINING_AIRREC=1 = the forced air recovery
     static int guard_after_fall = 0;
     // a reaction the game ended by itself without a can_act tick in it (a launch 550 / 551 -> the fall 101 in the air): Guard after hitstun blocks then too
@@ -384,13 +387,16 @@ void cpu_tick(uint32_t C) {
         guard_after_fall--;
         if (!in_reaction(C) && !blocking(C) && after_hitstun(C, false, ", airborne exit")) guard_after_fall = 0;
     }
-    // CPU RECOVERY: 0 Game (only Guard / Dodge after hitstun act, on the reaction's can_act tick), 1 Human (the
-    // recovery point, then 10..18 ticks of reaction time, ~0.17..0.3 s; Guard / Dodge after hitstun wait the same), 2
-    // Fastest (at the recovery point).
+    // CPU RECOVERY: 0 Game (only Guard / Dodge after hitstun act, on the reaction's can_act tick), 1 Human (recovery
+    // point plus 10..18 ticks of reaction time; Guard / Dodge after hitstun wait the same), 2 Fastest (at the recovery
+    // point). Recovery point: the can_act tick, or in the air the tick the reaction is down to the plain fall (state
+    // 1).
     const int rmode = g_opt[O_RECOVER];
-    // Air recovery out of a blow-away fall. A player gets out of the fall 701 / 751 by pressing Cross: the controller
-    // FUN_08B3526C starts the aerial hop (state 0x18, script 300, FUN_08A573CC) when the fighter has it (measured:
-    // Lightning out 10 ticks into 701; R does nothing there; the game's own exit is 60 ticks in).
+    // Air recovery out of a blow-away fall (701 / 751): a player presses Cross and the controller FUN_08B3526C starts
+    // the aerial hop (state 0x18, script 300) if the fighter has it. The CPU's brain is skipped, so Training presses
+    // Cross on its AI pad (brain +0x530, command bits +0xC: +4 now, +0xC previous; 0x0D = Cross) and the game decides.
+    //
+    // Row CPU AIR RECOVERY: Off; Slow 30..40 ticks into the fall; Human 10..18; Fastest the first tick.
     {
         static const bool old = std::getenv("PSPRECOMP_TRAINING_AIRPAD_OLD") != nullptr;
         static bool pressed = false; static float due = -1.f; static uint32_t fall_from = 0;
@@ -443,8 +449,12 @@ void cpu_tick(uint32_t C) {
         ready_at = -1.f;
     }
     g_cpu_was_react = react;
-    // CPU action Guard: his brain is skipped (dissidia_training_ai_skip); the block (FUN_08A5B2B4, what R does: script
-    // 470 / 471, state 0x15) is started whenever the block gate lets him.
+    // CPU action Guard: the brain is skipped (dissidia_training_ai_skip) and the block (FUN_08A5B2B4: script 470 / 471,
+    // state 0x15) starts whenever the block gate allows.
+    //
+    // CPU action Dodge: each of your moves is dodged a few ticks before its hit comes out (startup seen the last time
+    // it ran; unseen: at once), or when the hit volume is out, whichever is first; one dodge per move (a chain step is
+    // a new move).
     if (g_opt[O_CPU] == 3 && g_you) {
         static uint32_t done_rec = 0; static float done_t0 = -1.f;
         // a long move (its hit volume out again after the first dodge ended): dodge again while the volume is out
@@ -724,9 +734,10 @@ void add_spheres(Scene& s, const float V[12], const float P[16], uint32_t actor,
     }
 }
 
-// Projectiles: bullets are not actors; spectate.cpp's hook of the bullet update FUN_08AD2AF4 hands each one here.
-// +184 shape 3 sphere / 1 upright column); drawn like an attack sphere (red), a column as three circles bottom / middle
-//   / top.
+// Projectiles: bullets are not actors; spectate.cpp's hook of the bullet update FUN_08AD2AF4 hands each one here. A
+// bullet owns a hit object at +256 while its hit window is open (+144 centre, +176 radius, +180 half height, +184
+// shape: 3 sphere / 1 upright column); drawn like an attack sphere (red), a column as three circles bottom / middle /
+// top.
 void add_bullets(Scene& s, const float V[12], const float P[16]) {
     static const bool old = std::getenv("PSPRECOMP_TRAINING_BULLETS_OLD") != nullptr;
     if (old) return;

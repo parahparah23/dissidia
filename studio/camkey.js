@@ -1,5 +1,8 @@
 /* Move Studio: keying the game camera. The game films an animation through its `camera_include` bone (burst.js):
-   position = the eye, its −Z the view direction with +Y up, its Z scale = the field of view in degrees. */
+   position = the eye, its −Z the view direction with +Y up, its Z scale = the field of view in degrees. The Game
+   camera section keys the viewport's view at the current frame into that bone (T, R, S = (1, 1, fov); a cut is a key
+   just before holding the previous shot). Clearing puts the bone back at rest (scale 1 = "no camera"). Written into
+   every model of this moveset that has the animation. Loaded after timing.js (acRead, acWrite, acSample, acRow). */
 const CAMK = { bone: 'camera_include', cut: 0.01 };
 
 function camkBoneIndex(gmo) { return gmo ? gmo.animBones.findIndex((b) => b.name === CAMK.bone) : -1; }

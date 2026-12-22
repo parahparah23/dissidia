@@ -1,8 +1,8 @@
 // games/dissidia/runtime/hooks_index.cpp — lift the package-index capacity (the "~210 new entries" ceiling).
 //
 // The game reads PACKAGE_INFO.BIN (16-byte header + 12-byte {crc, sector, size|flags} entries, 11043 in retail) into a
-// fixed BSS buffer: 0x20F8C bytes at 0x09B26BC0, with the next global variable at 0x09B47B50. That left room for only
-// ~210 loose-file NEW entries (a scaffolded character needs ~30, so six characters).
+// fixed BSS buffer: 0x20F8C bytes at 0x09B26BC0, the next global at 0x09B47B50, leaving room for only ~210 new
+// loose-file entries. The buffer base is a literal (lui 0x09B2 / addiu 0x6BC0) in exactly four EBOOT functions:
 //
 //   FUN_08871938(obj)        loader: vtable call (open + read) with dst = 0x09B26BC0, size = 0x20F8C
 //   FUN_08871674()           entry count  = *(u32*)(base + 8)
@@ -12,7 +12,11 @@
 //                            pointer at obj+88 (FUN_08935B50 compares the name, FUN_089359E8 / FUN_08935BB4 copy it)
 //
 // Everything else reaches entries through the pointer FUN_088713E4 / FUN_08871684 return, so those four functions are
-// the whole interface.
+// the whole interface. If the patched index no longer fits, the loader hook allocates kIndexExtendedBytes (0x26400)
+// from the host heap and all four use it; otherwise they call the originals.
+//
+// PSPRECOMP_INDEX_RELOCATE=1 relocates even when it fits (regression aid); PSPRECOMP_INDEX_EXTENDED=0 disables the
+// hooks.
 #include "psp_memory.h"
 #include "psp_game_module.h"
 #include "hle/psp_hle.h"
@@ -183,7 +187,8 @@ void find_hook(uint8_t* rdram, recomp_context* ctx) { find_inner(rdram, ctx); bi
 }  // namespace
 
 // The game's own copy of the index (retail buffer or the relocated block): rewrite the entry of `crc` in place (the
-// lookup's one-entry cache holds a pointer to it, so it sees the change too). Game thread only.
+// lookup's one-entry cache holds a pointer to it, so it sees the change too). False when the index is not loaded yet or
+// has no such entry. Game thread only.
 bool dissidia_index_set_entry(uint8_t* rdram, uint32_t crc, uint32_t sector, uint32_t size_flags) {
     const uint32_t cnt = rd32(rdram, g_base + 8);
     if (rd32(rdram, g_base) != dissidia::kIndexMagic || cnt == 0 || cnt > 0x10000u) return false;

@@ -1,4 +1,6 @@
-// x86-64-v3 hand-over, shared by the Linux and Windows baseline binaries (main.cpp). The v3 build is bit-identical in
+// x86-64-v3 hand-over (Linux and Windows baseline binaries): check the CPU without running any AVX instruction and
+// start the sibling psprecomp_runtime.v3[.exe] if possible; any problem (or PSPRECOMP_NO_V3=1) continues as the
+// baseline. The v3 build is bit-identical in
 // results (-ffp-contract=off), only faster.
 #pragma once
 #if defined(__x86_64__) && !defined(__ANDROID__) && (defined(__linux__) || defined(_WIN32))

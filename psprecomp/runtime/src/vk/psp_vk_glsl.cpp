@@ -170,8 +170,9 @@ bool convert_glsl_to_vulkan(const std::string& defines, const std::string& vs, c
     Shared sh;
     std::string vb, fb;
     if (!convert_stage(Stage::Vertex, vs, sh, &vb, err) || !convert_stage(Stage::Fragment, fs, sh, &fb, err)) return false;
-    // Pass 1 saw every declaration, so the block can be finalised; bool uniforms keep their GL-visible name via
-    // #define. A bool uniform named like a #define target would recurse, which GLSL forbids; the sources never do that.
+    // Pass 1 saw every declaration, so the block can be finalised; bool uniforms keep their GL-visible name via #define
+    // (a uniform named like a #define target would recurse; the sources never do that). A sampler-only program would
+    // get an empty block, a GLSL syntax error, so it is given one unused member.
     if (sh.uniforms.empty()) { UniformMember u; u.name = "psp_unused_"; u.type = "float"; sh.uniforms.push_back(u); }
     uint32_t total = 0;
     layout_block(sh.uniforms, &total);

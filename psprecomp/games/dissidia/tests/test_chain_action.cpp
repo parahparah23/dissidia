@@ -133,8 +133,8 @@ int main() {
     W32(NOC + 0x101Cu, R3017); W32(NOC + 0x1020u, 0); W16(NOC + 0x180, 10057); W16(NOC + 0x1068u, 0);
     window(NOC, R3026);
     CHECK(g_add_calls == 1 && R16(NOC + 0x1068u) == 1 && R32(NOC + 0x1028u) == R3026 && g_sa_calls == 0);
-    //    his bone pass starts 3026: FUN_08B382B8(actor, 1, 0), the selector override hands back his record; the caller
-    //    of the bone pass gets the engine pass's registers back
+    //    His bone pass starts 3026: FUN_08B382B8(actor, 1, 0), the selector override hands back his record; the caller
+    //    of the bone pass gets the engine pass's registers back.
     recomp_context c = bone_pass(NOC);
     CHECK(g_bone_calls == 1 && g_sa_calls == 1 && g_sa_actor == NOC && g_sa_kind == 1 && g_sa_cur == 0 && g_sel_calls == 0);
     CHECK(R32(NOC + 0x101Cu) == R3026 && R16(NOC + 0x180) == 10098 && R32(HOLDER) == TAB_N);

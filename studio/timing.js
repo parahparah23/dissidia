@@ -1,10 +1,15 @@
-/* Move Studio: an animation's timing.
+/* Move Studio: an animation's timing. The Timing section (the animation's inspector) plays a range of frames faster or
+   slower: the range gets a new length, and later frames and timeline events move with it. How it is written, per curve
+   of the motion (every model of this moveset that has the animation):
    - every key moves in time (a key is added at each end of the range where it cuts between two keys), so the curves
      keep their exact shape: a pose keyed every frame lasts 1/speed frames, a part switched on by its scale stays a
      switch; hermite tangents are scaled to the new speed; half-float curves stay half unless two keys would collide;
    - keys before the range are untouched, keys after it move by the change in length;
    - the motion's frame range (0x80B1 {loop start, end}) moves with it. The game has no other length field (docs:
-     Blitz v2 press 3 notes). */
+     Blitz v2 press 3 notes).
+   Event ticks (60 a second, 2 a frame) are mapped the same way and rounded; "until the end" stays. Runtime hooks keep
+   their own numbers, so the result names any hook on this animation. Also holds the curve read / write / sample helpers
+   camkey.js uses. Loaded after travel.js (cpTree, cpAnimModel, cpTreeBytes, cpRigChanged, gcFind, gcFirst). */
 
 /* ---------------------------------------------------------------- curves (FCURVE 0x000C payloads) */
 function acHalf(f) {                              // float -> IEEE half bits (round to nearest)

@@ -1,4 +1,5 @@
-// Which way a stand-in figure faces (3D) / the 2D wedge points.
+// Which way a stand-in figure faces (3D) / the 2D wedge points. The stream's own yaw is not reliable for the stand-ins
+// (idle fighters often look away from their foe), so: moving (ground speed > MOVE) -> the direction of movement;
 //   standing still                -> the locked-on target (the stream's target if it is a live foe, else the nearest live foe);
 //   neither                       -> keep the current heading.
 //   attacking (aim = true)        -> the target, even while moving (a swing points at its target), turning faster.

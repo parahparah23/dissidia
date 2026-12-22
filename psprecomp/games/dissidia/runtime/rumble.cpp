@@ -1,6 +1,9 @@
 // Controller vibration for Dissidia: watches the fighter this machine's player drives (dissidia_player_actor,
 // framerate.cpp) at every frame end of a running battle and plays a pattern (runtime/include/psp_rumble.h; strength =
-// Settings > Controls > Vibration).
+// Settings > Controls > Vibration). Patterns (priority in brackets):
+//
+// taken - Bravery hit: a short buzz by the amount lost (0.2..0.35); broken (Bravery to 0 in a hit reaction): three
+// falling knocks (0.8);
 //            HP hit: a heavy double thump by the share of max HP lost (0.6..0.95); KO: a long fading roll (1.0);
 //   dealt  - Bravery hit landed (Bravery up outside a hit reaction): a light tick, at most one per 110 ms (0.15); a Bravery gain of 900+
 //            at once (break bonus): a knock (0.5); HP attack landed (Bravery spent to 0 outside a
@@ -8,7 +11,8 @@
 //   EX     - EX Mode entered: a rising swell (0.7); an EX Burst starts:
 //            his own: a heartbeat (0.85), someone else's: two dull knocks (0.5);
 //   assist - he calls his assist (the assist gauge spent): a double tap (0.3). View only: reads battle state, never
-//   writes it (online lock-step safe).
+//   writes it (online lock-step safe). PSPRECOMP_RUMBLE=0..3 overrides the setting, PSPRECOMP_RUMBLE_LOG=1 logs every
+//   rumble ([RUMBLE]).
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -31,8 +35,8 @@ struct Prev { uint32_t actor = 0; int hp = -1, brv = -1; float ex = -1.f, assist
 
 int script_of(uint32_t a) { return static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu); }
 bool in_reaction(uint32_t a) { const int s = script_of(a); return s >= 500 && s <= 798; }   // FUN_08838074: a hit reaction
-// they did fire (42 "Bravery hit landed" in the desktop log) but played the high motor alone at 0.12..0.32 for 40..70
-// ms (x0.75 at Medium): too weak and too short for a pad's motor to spin up.
+// Both Bravery patterns use both motors at 0.3..0.75 for 75..150 ms; a short, weak pulse on one motor is too little for
+// a pad's motor to spin up.
 bool brv_old() { static const bool o = std::getenv("PSPRECOMP_RUMBLE_BRV_OLD") != nullptr; return o; }
 bool burst_running() { const uint32_t c = rd(0x08A405E0u); return ok(c, 0x300) && rd(c + 632u) != 0; }   // the EX Burst controller's phase (framerate.cpp exb_log)
 

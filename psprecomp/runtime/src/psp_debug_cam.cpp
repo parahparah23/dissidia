@@ -1,8 +1,8 @@
 // Debug camera: see psp_debug_cam.h.
 //
 // The game's view matrix V (4x3 column-major, world -> eye) is replaced by V' = R^T [V3 | Vt - p]: the user's camera
-// sits at p in the game camera's own eye space and looks along R (yaw about the eye's up axis, then pitch). So the
-// user's camera keeps its place relative to the game's camera; while the game is frozen that camera does not move.
+// sits at p in the game camera's eye space and looks along R (yaw about the eye's up axis, then pitch). So it keeps its
+// place relative to the game camera. Through-mode draws (HUD) use no view matrix and are unaffected.
 #include "psp_debug_cam.h"
 #include "psp_ge_draw.h"
 #include "hle/psp_hle_adhoc.h"

@@ -1,4 +1,6 @@
-// Debug: the stand-in figures.
+// Debug: the stand-in figures, single (orbit camera, target dummy to check aim) or a gallery, optionally with the real
+// models from the loaded disc. Any pose / move / EX burst / script id; playback controls and weapon trail. With a disc
+// the real model plays the same script id beside the stand-in (nothing stored).
 // URL: #/debug/standins?char=13&costume=1&anim=brv:0&t=0.4&mode=single|gallery|realgallery&speed=0.25&real=1   Test hook: window.__dbgStandins
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';

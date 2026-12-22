@@ -19,7 +19,9 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-/** Runs at the app's start (a provider: no change to SDL's activity or the native code). */
+/** Runs at the app's start (a provider: no change to SDL's activity or the native code). Once per run,
+ * compares this APK's assets/build_fingerprint.txt with the latest release's; if they differ, shows a box that sends
+ * the player to the setup app's "Update the game". Offline, or an APK without the asset: nothing. */
 public class UpdateNotice extends ContentProvider {
     private static final String MANIFEST = "https://github.com/schindlershadow/dissidia/releases/latest/download/manifest.json";
     private static final String SETUP = "org.psprecomp.setup";

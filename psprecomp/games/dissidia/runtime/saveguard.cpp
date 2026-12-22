@@ -1,8 +1,8 @@
 // games/dissidia/runtime/saveguard.cpp - keeps a character's save record from being damaged by tag / FFA code before the save is written.
 //
-// after an FFA with a human reserve (Kain + Terra) the autosave held Terra's record with level 0 and Kain's ability ids
-// relabelled to hers (the output of tagteam.cpp record_for_raw's "made from the side record" clone) - the game then saw
-// Terra as an unlearned character.
+// After an FFA with a human reserve the autosave can hold a reserve's record with level 0 and another character's
+// ability ids (likely the retail post-battle booking of the synthetic FFA team rows; not pinned down), so the save is
+// guarded instead:
 //   - after a save loads (or is written) the 31 character records at 0x08BAFC90 (0x778 bytes each, byte 0 = charId, byte 1 = level, +0x3C0..+0x600 the ability list)
 //     are snapshotted;
 //   - before the next save is written every record is compared with its snapshot: a record that lost its level (or got a bad level), changed its id, or now carries

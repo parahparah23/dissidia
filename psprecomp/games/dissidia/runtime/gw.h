@@ -1,6 +1,8 @@
 #pragma once
 // Guest writes from native game-module code, through the write journal (recomp.h psp_wmark; rollback netcode,
-// docs/multiplayer.md "Rollback: the write journal").
+// docs/multiplayer.md "Rollback: the write journal"). Native hooks that write guest memory directly (memcpy into g_ram
+// + x, g_ram[i] = v) must use these so the line maps see every change, like a recompiled store. base = the rdram
+// mapping. rollback.cpp's restores do not use them (not game writes).
 #include "recomp.h"
 #include <cstring>
 #include <cstddef>

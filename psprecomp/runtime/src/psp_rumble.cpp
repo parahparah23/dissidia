@@ -33,9 +33,9 @@ bool g_haptic_tried = false;
 float scale() { const int v = g_level.load(); return v <= 0 ? 0.f : v == 1 ? 0.45f : v == 2 ? 0.75f : 1.f; }
 
 #ifdef __ANDROID__
-// The device's own vibrator (SDL lists it as a haptic device on Android): handhelds like the Retroid Pocket and phones
-// with touch controls. SDL's haptic JNI calls do not check for a Java exception: one thrown by the phone's vibrator
-// service (seen on a Pixel) stays pending and the next JNI call aborts the app.
+// The device's own vibrator (an SDL haptic device on Android). SDL's haptic JNI calls do not check for Java exceptions:
+// one thrown by the vibrator service stays pending and the next JNI call aborts the app. Clear it here and stop using
+// the device vibrator for the session.
 bool clear_java_exception(const char* what) {
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     if (!env || !env->ExceptionCheck()) return true;

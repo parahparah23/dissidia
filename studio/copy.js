@@ -1,5 +1,8 @@
 /* Move Studio: copy a move from another character (a retail one from the ISO, or another mod folder) into this mod.
-   Loaded after fxui.js. */
+   Loaded after fxui.js. Comes along: the command and its presses' actions, motion_map rows, animations, timelines,
+   hits, hitbox groups, projectiles, effects, the character's own sounds (appended to this bank, never over slots
+   0–123), the HP banner and CPU row. Not: parts this character lacks, face textures and voices (kept when the source
+   is this same character). */
 
 const CP = { notes: {}, copied: {} };   // copied: `${source code}:${source command}` -> {cmd, actMap} of this session's copies
 const cpHex = (v, w) => '0x' + (v >>> 0).toString(16).toUpperCase().padStart(w, '0');
@@ -111,7 +114,8 @@ const CP_LINKS = ['link_emit', 'link_terrain', 'link_terrain_1', 'link_terrain_2
 
 /* ---------------------------------------------------------------- the copy */
 /* opts.effectDonors: [FxePackage] searched for an effect of the same name (after the character prefix and leaf
-   number, e.g. */
+   number, e.g. HOLLY_SWORD_BODY) before the source's own is copied: the move's original owner in this game. An effect
+   this character already has under that name is reused, not copied. */
 async function cpCopyMove(srcSpec, cmdId, opts = {}) {
   if (!mvCanEdit()) { toast(mvWhyNot() || 'This character can\'t get new moves here.'); return; }
   const assist = /_a$/.test(S.msDir);
@@ -189,7 +193,8 @@ async function cpCopyMove(srcSpec, cmdId, opts = {}) {
 
   // the copied animations' names in this rig (source name + source code); an effect placement that names the source
   // animation it belongs to (FEPA +0xC8: the game plays it when that animation starts and ends it with the animation)
-  // names the copy instead.
+  // names the copy instead. A placement of another source animation gets the name that animation has when copied, so it
+  // stays tied to an animation (an untied looping effect is never ended).
   const motName = new Map(motions.map((mo) => [mo, ((srcGmo.motions[mo] || {}).name || '_' + mo) + '_' + src.code.slice(0, 3)]));
   const motOfName = new Map(motions.map((mo) => [(srcGmo.motions[mo] || {}).name, motName.get(mo)]).filter(([k]) => k));
   const boundName = (mo) => motOfName.get(mo) || (mo ? mo + '_' + src.code.slice(0, 3) : '');
@@ -517,7 +522,8 @@ function cpAfterUndo(u) {
 
 /* ---------------------------------------------------------------- duplicate an animation of this character
    A copy of motion `mi` is appended to every model of this moveset (same skeleton: the chunk is cloned as it is),
-   with a copy of its event timeline (or an empty one), and optionally the selected press is pointed at the copy. */
+   with a copy of its event timeline (or an empty one), and optionally the selected press is pointed at the copy.
+   One undo step (quiet: no toast on success). -> the new motion index, or -1 */
 async function dupMotion(mi, newName, withEvents, pointStep, quiet) {
   if (S.readOnly) { readOnlyNote(); return -1; }
   if (!S.rig || S.rig.retail) { toast('Pick the mod character (not the retail original) to add animations to it.'); return -1; }

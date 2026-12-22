@@ -185,9 +185,9 @@ public class ExtractAnalysis extends GhidraScript {
 
             long entry = f.getEntryPoint().getOffset();
 
-            // IMPORTANT: Do NOT compute size from body address-counting methods. Ghidra function bodies are
-            // AddressSetViews that can be non-contiguous (gaps between basic blocks). Address-count approaches return
-            // only addresses in the set, missing gap bytes and producing sizes smaller than the actual span.
+            // IMPORTANT: Do NOT compute size by counting body addresses. Ghidra function bodies (AddressSetViews) can
+            // have gaps between basic blocks, so the count is smaller than the actual span and causes cross-function
+            // gotos at branch targets in gaps. Always use maxAddress - entry + 1.
             long maxAddr = f.getBody().getMaxAddress().getOffset();
             long size    = maxAddr - entry + 1; // inclusive range
 

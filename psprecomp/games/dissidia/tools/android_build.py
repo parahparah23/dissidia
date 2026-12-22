@@ -354,9 +354,9 @@ def device_build(adir, work, jobs, say, tag, die, jobs_fixed=False):
             out += cold_opt.split() if (t == "-O2" and opt_of[src] != "-O2") else [t]
         return out
 
-    # Objects are kept by what they were compiled from (objcache.py: the source's bytes, the generated headers it
-    # includes, the compiler and the flags without folder paths), so an update compiles only the files whose code
-    # changed.
+    # Objects are keyed by what they were compiled from (objcache.py: source bytes, included generated headers,
+    # compiler, flags without folder paths), so an update compiles only changed code. The runtime's main.cpp, and
+    # everything with PSPRECOMP_NO_OBJCACHE=1, is named by path and flags and rebuilt when the source is newer.
     import objcache
     import threading
     import time as _time
@@ -406,8 +406,8 @@ def device_build(adir, work, jobs, say, tag, die, jobs_fixed=False):
     # How many files compile at once. Before: at most 3 (psp_build.py), whatever the phone. Now every core may be used, but a job is
     # only started while the memory that is FREE right now covers it (objcache.may_start): a phone is killed, not slowed, when it
     # runs out.
-    #  - the memory a job needs is measured (the peak of each finished compile, wait4); until the first one finishes it
-    #    is taken as 1.5 GB (the old rule's figure).
+    # - the memory a job needs is measured (the peak of each finished compile, wait4); until the first one finishes it
+    #   is taken as 1.5 GB. The largest files are compiled first, so the worst case is known early;
     #  - a new job needs: free memory >= estimate x (1 + jobs started in the last 20 s, which have not grown yet) + 800 MB kept free;
     #  - one job always runs. `--jobs N` (jobs_fixed) or PSPRECOMP_JOBS_FIXED=1 keeps a plain fixed count.
     cpus = os.cpu_count() or 2

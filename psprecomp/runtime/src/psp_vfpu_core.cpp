@@ -10,7 +10,8 @@
 // ---------------------------------------------------------------------------
 // Register read/write (PPSSPP ReadVector/WriteVector semantics)
 //
-// Physical layout: vfpu[mtx*16 + col*4 + row] (see vfpu_single_index in psp_vfpu.h).
+// Physical layout: vfpu[mtx*16 + col*4 + row] (see vfpu_single_index in psp_vfpu.h). Vector access anchors at a fixed
+// column (reg & 3) and iterates rows: stride 1 for column form (C/non-transpose), stride 4 for row form (R/transpose).
 // ---------------------------------------------------------------------------
 
 /// Decode the starting row for an n-element vector register encoding.
@@ -186,8 +187,9 @@ void vfpu_eat_prefixes(recomp_context* ctx) {
 void vfpu_native_config();  // psp_vfpu_ops.cpp: PSPRECOMP_VFPU_NATIVE / PSPRECOMP_VFPU_STATS
 void vfpu_init_context(recomp_context* ctx) {
     vfpu_native_config();
-    // A freshly memset(0) context leaves S/T prefix == 0, which is the explicit "all lanes <- component 0" swizzle --
-    // NOT the hardware-reset identity (0xE4).
+    // A freshly memset(0) context leaves S/T prefix == 0, which means "all lanes <- component 0", not the reset
+    // identity 0xE4. vfpu_eat_prefixes installs exactly the "no prefix pending" state, so it is reused as the reset
+    // default.
     vfpu_eat_prefixes(ctx);
 }
 

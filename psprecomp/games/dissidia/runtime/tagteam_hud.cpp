@@ -46,8 +46,8 @@ float (*g_top_fn)(uint32_t) = nullptr;
 float top_of(uint32_t a) { return g_top_fn ? g_top_fn(a) : 2.05f; }
 double g_vig_t0 = -10.0, g_vig_dur = 0.4; float g_vig_str = 0.f; int g_vig_side = 0;
 float g_pic_shift = 0.f, g_pic_w = 480.f;   // widescreen: shift of the 480 layout on the wide canvas, canvas width
-// with Spread HUD on, the side panels and reserve rows go toward the screen edges by the same share as the retail HUD's
-// sides (Spread Amount); side 0 (yours) left.
+// With Spread HUD on, the side panels and reserve rows go toward the screen edges by the same share as the retail HUD's
+// sides (Spread Amount); side 0 is yours (left).
 float spread_dx(int side) {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_SPREAD_OLD") != nullptr;
     if (old || g_pic_shift <= 0.f || !ge_draw_wide_hud()) return 0.f;
@@ -175,7 +175,8 @@ void assist_chevrons(float x, float y, float w, float frac, bool right, bool has
 }
 
 
-// "-1234": pops in (scale 1.25 -> 1.0 in 0.15 s), holds 0.6 s, drifts up and fades (0.4 s).
+// "-1234": pops in (scale 1.25 -> 1.0 in 0.15 s), holds 0.6 s, drifts up and fades (0.4 s). Anchor x is the number's
+// near edge (left, or right when `right`); y is the baseline at rest.
 void dmg_number(const TagHudHit& h, double age, float ax, float y, bool right, float em0, float rise_px) {
     const float t = static_cast<float>(age);
     const float pop = t < 0.15f ? 1.25f - 0.25f * (t / 0.15f) : 1.f;
@@ -272,7 +273,7 @@ constexpr double kLethalPulse = 4.65;   // rad/s of the lethal-BRV glow (retail'
 // one compact panel: 112 x 24 design units (31 with the gauges), plus the EX tube at its outer edge
 struct PanelFx { int brv = -1; double brv_t0 = -10.0; };   // per actor: the last BRV seen and when it last dropped (BRV-damage shake)
 std::map<uint32_t, PanelFx> g_panel_fx;
-// a partner's panel shakes a little when it takes BRV damage, and harder (with a red/white flash) on HP damage
+// A partner's panel shakes a little when it takes BRV damage, and harder (with a red/white flash) on HP damage.
 void panel_shake(const TagHudFighter& f, double tnow, float& dx, float& dy, float& hpk) {
     dx = dy = hpk = 0.f;
     if (ENV_ONCE("PSPRECOMP_TAGTEAM_PANELFX_OFF")) return;
@@ -353,7 +354,9 @@ void panel(const TagHudFighter& f, float x, float y, double tnow) {
             shadow_text("BREAK", true, 6.0f, px, y + 11.5f, LayerColor{255, 96, 76, pulse});
         }
     }
-    // HP bar over the whole panel width, filling from the outer edge (as the retail slot panels).
+    // HP bar over the whole panel width, filling from the outer edge (as the retail slot panels). With the gauges the
+    // HP number sits on the row under it beside the half-length assist chevrons (mirrored on the enemy's panel);
+    // without them it ends the bar row.
     const float bx0 = x + 2.f, bw0 = w - 4.f;
     hp_bar(bx0, y + 18.6f, bw0, ko ? 0.f : float(f.hp) / float(std::max(1, f.hp_max)), right, a);
     hp_trail(f.id, tnow, bx0, y + 18.6f, bw0, ko ? 0.f : float(f.hp) / float(std::max(1, f.hp_max)), right, a);
@@ -428,8 +431,8 @@ LayerColor team_colour(int team, bool right) {   // the lobby's team colours (A 
     static const LayerColor k[6] = {{60, 130, 245, 1.f}, {235, 70, 80, 1.f}, {60, 190, 100, 1.f}, {240, 170, 40, 1.f}, {165, 80, 210, 1.f}, {40, 180, 190, 1.f}};
     return team >= 0 ? k[team % 6] : right ? LayerColor{235, 80, 80, 1.f} : LayerColor{70, 140, 245, 1.f};
 }
-// The reserve row: translucent glass in the team's colour, a label chip, the next fighter's face strip larger and
-// framed ("NEXT"), the others after it, the team's tag-in cooldown ring at the outer end.
+// The reserve row: translucent team-colour glass, a label chip, the next fighter's face larger and framed ("NEXT"), the
+// others after it, the tag-in cooldown ring at the outer end. Your rows on the left, other teams' on the right.
 void reserve(const TagHudReserve& r, int row, double tnow) {
     if (ENV_ONCE("PSPRECOMP_TAGTEAM_RESERVE_LOOK_OLD")) { if (row == 0) { reserve_old(r); if (r.side == 0) { /* (geometry for the menu: the old strip's faces) */ } } return; }
     const int n = static_cast<int>(std::min(r.names.size(), static_cast<size_t>(5)));
@@ -513,7 +516,8 @@ void banner(const std::string& t, float em = 10.f, float y = 50.f) {
     shadow_text(t, true, em, cx - tw / 2.f, y + 2.5f, LayerColor{255, 255, 255, 1.f});
 }
 
-// a notice. A fall ("NAME IS DOWN"): a dark plate with a red edge under the join banner.
+// A notice. A fall ("NAME IS DOWN"): a dark plate with a red edge under the join banner. A job power: the game's own
+// result-screen bar across the top (navy, white text, the |marked| words in cyan), fading in and out.
 void notice(const Notice& n, float y, double t) {
     const float fin = static_cast<float>(std::clamp((t - n.start) / 0.25, 0.0, 1.0)), fout = static_cast<float>(std::clamp((n.until - t) / 0.5, 0.0, 1.0)), a = std::min(fin, fout);
     if (n.kind == 0) {
@@ -533,9 +537,9 @@ void notice(const Notice& n, float y, double t) {
     for (const auto& sg : seg) { shadow_text(sg.first, true, em, x, y + 13.f, sg.second ? LayerColor{90, 215, 255, a} : LayerColor{255, 255, 255, a}); x += text_w(sg.first, true, em); }
 }
 
-// The tag-in menu's strip. Opens with a slide up and fade (cards one after another), the chosen card lifts and glows,
-// its frame slides between cards; a blocked menu turns red with "CAN'T TAG IN" and its reason, a blocked card is greyed
-// and crossed out. Wall clock only: nothing in the simulation reads any of it.
+// The tag-in menu's strip: translucent glass over the bottom of the picture, a header with the SELECT button, then one
+// card per bench place in pick order with its face button in the Controls > Button Prompts style. A blocked menu or
+// card says so; after SELECT is released a toast reports the result. Wall clock only: the simulation reads none of it.
 struct TmAnim { double open_t = -10.0, close_t = -10.0, sel_t = -10.0; TagHudMenu last; int prev_sel = -1; int res_kind = -1; std::string res_text; double res_t = -10.0; };
 TmAnim g_tm;
 float ease_out(float k) { k = std::clamp(k, 0.f, 1.f); return 1.f - (1.f - k) * (1.f - k) * (1.f - k); }
@@ -770,7 +774,7 @@ void tagmenu_draw(double tnow) {
 }
 
 }  // namespace
-// the face strips for the online menus (tagteam_menu.cpp draws them on its own layer); mirrored = the strip facing the
+// The face strips for the online menus (tagteam_menu.cpp draws them on its own layer); mirrored = the strip facing the
 // other way
 const dissidia::GimImage* dissidia_face_strip(const std::string& code, bool mirrored) {
     const dissidia::GimImage* g = face(code); if (!g || !mirrored) return g;
@@ -827,10 +831,9 @@ void tagteam_hud_lockind(const TagHudLockInd& li) { std::lock_guard<std::recursi
 
 
 namespace {
-// ---- View smoothing ----
-// The HUD is drawn once per rendered frame, but the fighters' positions in guest memory change only on gameplay frames
-// (30 Hz) while the 3D view the points are projected with (ge_draw_last_view_proj) is the frame-interpolated one of the
-// last list the renderer drew. View only.
+// ---- View smoothing ---- Fighter positions change only on gameplay frames (30 Hz), but the view that projects HUD
+// points is frame-interpolated. So a fighter's position is blended like the scene, between the previous gameplay frame
+// and the list's own by the list's phase (ge_draw_last_view_proj_tag), or markers would stutter. View only.
 struct PosRec { uint32_t gen; float p[3]; };
 std::map<uint32_t, std::vector<PosRec>> g_poshist;   // per actor: its position at the last few gameplay frames (oldest first)
 uint32_t g_view_gen = 0; bool g_view_on = false;     // the gameplay frame the frame being drawn belongs to (tagteam_hud_view)
@@ -1028,7 +1031,7 @@ void lockind_draw(double tnow) {
 
 void tagteam_hud_draw(const std::vector<TagHudFighter>& fighters, const std::vector<TagHudReserve>& reserves) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     g_fighters = fighters; g_reserves = reserves;
-    // every change of the rows the HUD gets, from any path, and every hide that drops shown rows, with the time, so a
+    // Every change of the rows the HUD gets, from any path, and every hide that drops shown rows, with the time, so a
     // device log shows a flip (PSPRECOMP_TAGTEAM_LOG=1)
     static const bool lg = ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") != nullptr;
     if (lg) { static std::string last; std::string now; for (const TagHudReserve& r : reserves) { now += r.side ? " R" : " L"; now += std::to_string(r.team) + ":"; for (const std::string& n : r.names) now += " " + n; }

@@ -81,8 +81,9 @@ float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + psp_off(a), 4); return 
 void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + psp_off(a), &f, 4); }
 
 // The game's own 8-way processing (the virtual D-pad bits it returns, which battle movement and the dash / step
-// commands read) needs a PSP nub's square gate: a modern stick's circular gate never reaches 78% on both axes at a
-// diagonal, so only the four cardinal bits ever fire.
+// commands read) needs a PSP nub's square gate, which a modern circular gate never reaches at a diagonal. So in battle
+// it runs on the stick stretched to a square (same angle) with the per-axis dead zone lowered to
+// PSPRECOMP_ANALOG_DPAD_ZONE (default 0.35), giving eight even sectors. PSPRECOMP_ANALOG_8WAY=0 turns this off.
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;      // resident overlay id (1 = battle)
 constexpr uint32_t PAD_DEADZONE = 0x258u;       // float in the pad object (stick vector is at pad + 0x20)
 bool g_8way = true, g_move_rel = true;   // g_move_rel: PSPRECOMP_CAM_MOVE_REL=0 leaves the stick in the game's own frame
@@ -90,7 +91,10 @@ float g_dpad_zone = 0.35f;
 
 // Lock-step battles (Communications mode): the stick turn below is view state (how far THIS player's free camera / held
 // camera is turned from the game's camera), so it may only touch the local player's own stick before it is sent, never
-// the stick the battle simulates with.
+// the stick the battle simulates with. In a lock-step battle NET_PACK reads the local pad into the input word and every
+// machine then processes every player's stick from those words; turning the sticks there would turn them by a different
+// angle on each machine (desync). So the view turn is applied only inside NET_PACK, becoming part of the input all
+// machines get.
 constexpr uint32_t NET_PACK = 0x0890CE58u;
 FuncPtr g_orig_pack = nullptr;
 bool g_in_pack = false, g_net_battle = false, g_legacy_turn = false;   // g_legacy_turn: PSPRECOMP_NET_VIEW_STICK=1, the old behaviour (A/B tests only)   // g_net_battle: NET_PACK ran in this battle (cleared outside the battle overlay)
@@ -123,8 +127,9 @@ void dissidia_stick_process(uint8_t* rdram, recomp_context* ctx) {
     const bool lockstep = !g_legacy_turn && (g_net_battle || psp_adhoc_in_session());
     if (g_move_rel && id == 1 && !injected && (!lockstep || g_in_pack)) {
         // The free camera (camera.cpp) turns the view away from the game's own camera, but the game still reads the
-        // stick in its own frame (behind the fighter, towards the opponent): without this "up" would not go into the
-        // screen.
+        // stick in its own frame (behind the fighter, towards the opponent), so "up" would not go into the screen. The
+        // stick is turned by the same angle the view was turned to the right (right and forward are the stick's x and
+        // -y).
         const float psi = dissidia_camera_turn();
         if (psi != 0.f) {
             const float sx = (lx - 127.5f) / 127.5f, sf = -(ly - 127.5f) / 127.5f;   // right, forward
@@ -190,8 +195,8 @@ bool g_last_walk_analog = false;
 uint32_t rdw(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 
 // The tag team lock-step (tagteam_net.cpp) delivers every slot pad's analog heading with its input word: the stick
-// direction quantised to round(31 * unit) per axis, identical on every machine, set for the frame about to be simulated
-// (the pads are rewritten before every simulated frame, also in a re-simulation).
+// direction quantised to round(31 * unit) per axis, identical on every machine, set before every simulated frame
+// (re-simulations too). Walking then follows it instead of the 8 virtual D-pad directions.
 struct SyncHeading { bool valid = false; float nx = 0.f, ny = 0.f; };
 SyncHeading g_sync_heading[2];
 int heading_slot(uint32_t pad) { return pad == PAD_MGR ? 0 : pad == PAD_MGR + 0x60u ? 1 : -1; }

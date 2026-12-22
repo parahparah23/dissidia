@@ -1,5 +1,6 @@
-// Host test for roster.cpp's ghostpin=. Fake guest RAM and a fake FUN_0880EA20 (bone_post_hook -> ghostpin_bone_post),
-// as test_pin_arms.cpp.
+// Host test for roster.cpp's ghostpin= (listed motions leave the ghost bones where they were in the world on the
+// motion's first frame), against fake guest RAM and a fake FUN_0880EA20, as test_pin_arms.cpp. g++ -std=c++17
+// -I<repo>/runtime/include -I<repo>/work/output/include -I<repo>/games/dissidia/runtime
 //       -o /tmp/test_ghost_pin test_ghost_pin.cpp; /tmp/test_ghost_pin
 #include "../runtime/roster.cpp"
 #include <map>

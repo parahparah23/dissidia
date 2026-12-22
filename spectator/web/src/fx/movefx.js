@@ -1,5 +1,7 @@
-// Move effects for attacks that create no projectile object (slashes, dashes, ground waves, pillars, element bursts,
-// impact rings), ORIGINAL art only.
+// Move effects for attacks that create no projectile object, ORIGINAL art only. From the stream's attacker, attack
+// script (protocol.js attackKind), motion frame mt and HP move title, a per-character/move table picks a recipe of
+// timed steps. A pure function of (script, mt) per fighter, so pause, seek and slow motion stay in step. Drawn by
+// view3d/movefx3d.js and view2d/movefx2d.js.
 import { E as ELEMENTS } from './entstyle.js';
 import { attackKind, isAttackScript, isHpScript, isRealStream } from '../protocol.js';
 

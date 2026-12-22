@@ -194,6 +194,8 @@ bool Context::create_surface(std::string* err) {
     VkResult r = VK_SUCCESS;
 #ifdef __ANDROID__
     {   // Backgrounded app: Android has destroyed the native window and SDL holds none.
+        // SDL_Vulkan_CreateSurface would hand that null window to the driver, which crashes on it: wait for the next
+        // one.
         SDL_SysWMinfo wm0;
         SDL_VERSION(&wm0.version);
         if (!SDL_GetWindowWMInfo(window_, &wm0) || !wm0.info.android.window) return fail("no Android window (app in the background)");
@@ -214,8 +216,8 @@ bool Context::create_surface(std::string* err) {
 }
 
 bool Context::recreate_surface(std::string* err) {
-    // Android destroys the native window when the app is paused (sleep, app switch) and hands SDL a new one on resume:
-    // the old VkSurfaceKHR is lost for good (VK_ERROR_SURFACE_LOST_KHR).
+    // Android destroys the native window when the app is paused and hands SDL a new one on resume: the old VkSurfaceKHR
+    // is lost for good (VK_ERROR_SURFACE_LOST_KHR). Drop the swapchain and surface and build them again.
     if (!window_) { if (err) *err = "no window"; return false; }
     if (dev_) vkDeviceWaitIdle(dev_);
     destroy_swapchain();

@@ -1,6 +1,7 @@
 /* Move Studio: objects a move spawns — Gilgamesh's swords, Yuna's aeons, Bartz's mimicked weapons — drawn in the 3D
    view with their own model, motion, fades and effects. Loaded after app.js, fx.js and dummy.js; needs the game ISO
-   (the table and the object files are only there).
+   (the table and the object files are only there). What is read from the game and what is a guess:
+   psprecomp/games/dissidia/docs/spawned-objects.md.
    
    The events (ranged; argsOf order):
      hold_prop      0x075A {id, row, pick, release, fade_in, fade_out, start}

@@ -1,6 +1,6 @@
-// PSPRECOMP_TTPROF=<s> (debug aid): after <s> seconds of process life it turns the dispatch function trace on, then: a
-// sampler thread histograms the newest dispatched guest function (shared ring of psp_dispatch) every ~100 us and prints
-// the top 30 as "[TTPROF]" every 5 s.
+// PSPRECOMP_TTPROF=<s> (debug aid): after <s> seconds it turns the dispatch function trace on, and a sampler thread
+// histograms the newest dispatched guest function every ~100 us, printing the top 30 as "[TTPROF]" every 5 s. A hook's
+// own C++ time is booked on the last guest function it entered.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -45,9 +45,9 @@ void dissidia_ttprof_start() {
     }
 }
 
-// PSPRECOMP_TT_ACOSLOG=1: logs every call of FUN_089A4520 (the guest's acos: vmul, vocp, vsqrt, vasin, vocp, vmul on
-// one float; it writes the scratch float at actor +0x854 that differed between an RP6 and a Deck in desync reports
-// 53a8b4ea / 4d6658c4): lock-step frame, ra, input and output float bits.
+// PSPRECOMP_TT_ACOSLOG=1: logs every call of FUN_089A4520 (the guest's acos, which writes the scratch float at actor
+// +0x854 that can differ between machines): lock-step frame, ra, input and output float bits. Run on both machines and
+// diff the lines.
 #include "hle/psp_hle.h"
 #include "recomp.h"
 extern uint32_t dissidia_netplay_ls_frame();

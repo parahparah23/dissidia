@@ -1,14 +1,17 @@
 // savemgr: list, export and import Dissidia 012 save folders between regions.
 //
 // A PSP save is a folder `<DISC_ID><suffix>` (ULUS10566GameData00, ULES01505FCard03 ...) holding PARAM.SFO and the
-// game's encrypted files. A real PSP checks PARAM.SFO against its own console key, which this cannot produce: use a
-// tool such as Savegame Manager Deluxe to sign for that console.
+// game's encrypted files. The files are region-independent, so moving a save means renaming the folder to the other
+// disc ID, rewriting SAVEDATA_DIRECTORY and re-signing PARAM.SFO; encrypted files are copied untouched. A real PSP
+// checks PARAM.SFO against its console key, which this cannot produce (use e.g. Savegame Manager Deluxe).
 //
 //   savemgr list   [--from DIR]
 //   savemgr export [--from DIR] --to-dir DIR [--id ULES01505] [NAME...]
 //   savemgr import --from DIR [--workdir DIR | --to DIR] [--id ULUS10566] [--force] [NAME...]
 //
 // The logic is runtime/src/hle/psp_savemgr.cpp, shared with the game's Settings > Saves page.
+// Build (from psprecomp/): g++ -O2 -std=c++17 -Iruntime/src/hle tools/savemgr/savemgr.cpp
+// runtime/src/hle/psp_savemgr.cpp runtime/src/hle/psp_savebackup.cpp runtime/src/hle/psp_savedata_crypto.cpp -o savemgr
 
 #include "psp_savemgr.h"
 

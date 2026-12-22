@@ -1,4 +1,6 @@
-// Dissidia Move Studio: the grip editor for an NT model build shown in the viewport (ntview.js).
+// Dissidia Move Studio: grip editor for an NT model build (ntview.js). Bends the fingers and thumb live about the
+// joints in <mod>/grip_rig.json with the builder's maths (_chain_x); Save writes <mod>/grip.json, which the next NT
+// build applies.
 'use strict';
 const GRIP = { rig: null, set: null, dir: null, file: null, saved: {}, edit: {}, hand: 'LeftHand' };
 const GRIP_KEYS = [['fingers', 0, 'Knuckle'], ['fingers', 1, 'Middle joint'], ['fingers', 2, 'End joint'],

@@ -98,10 +98,9 @@ static void hle_sceGeSetCallback(
         ge_set_signal_callback(rdram, signal_fn, signal_arg, uid);
         ge_set_finish_callback(finish_fn, finish_arg);
 
-        // Match PPSSPP behavior (Core/HLE/sceGe.cpp:497-505): sceGeSetCallback auto-registers + enables sub-intr
-        // handlers for PSP_GE_INTR (25) sub- intrs FINISH (subIntrBase|0) and SIGNAL (subIntrBase|1). Patapon's user
-        // code at FUN_0881389C calls sceGeSetCallback then expects the GE interrupt path to deliver finish/signal
-        // callbacks.
+        // Match PPSSPP (Core/HLE/sceGe.cpp:497-505): sceGeSetCallback registers and enables the PSP_GE_INTR (25)
+        // sub-interrupts FINISH (|0) and SIGNAL (|1), which Patapon's FUN_0881389C relies on. The shims are no-ops
+        // (ge_set_*_callback above does the dispatch) but keep the HLE trace in step with PPSSPP.
         constexpr int PSP_GE_INTR = 25;
         constexpr int FINISH_SUBINTR = 0;
         constexpr int SIGNAL_SUBINTR = 1;

@@ -268,7 +268,8 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
             // requests those paths, and a dump of 1,000+ PNGs would otherwise flood the package index below.
             if (norm.compare(0, 9, "textures/") == 0) continue;
             // texpacks/<id>/... is the installed texture packs (psp_texpacks.h, psp_tex_pack.cpp serves them by name):
-            // not game paths either.
+            // not game paths either. Indexing them would make thousands of NEW entries that push real overrides past 2
+            // GiB (max_package_bytes()).
             if (norm.compare(0, 9, "texpacks/") == 0 && !old_layout()) continue;
             // dlc/<hash>.edat is a mod folder's build of a DLC file (dlc_mod.cpp serves it at its memory-stick path,
             // and only to a player who has that DLC): not a package path. As a NEW entry it only changed the package
@@ -332,7 +333,8 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
                  std::to_string(old_size) + " B" + (ov.relocated ? ", relocated" : "") + ")");
         } else {
             // read from disk by the runtime, never asked for by the game: the live-lighting pictures
-            // (psp_fx_shader.cpp), the mouth shapes (.face) and far stand-ins (.lod) next to a model (hooks_io.cpp).
+            // (psp_fx_shader.cpp), the mouth shapes (.face) and far stand-ins (.lod) next to a model (hooks_io.cpp). As
+            // NEW entries they would waste index slots and virtual sectors.
             auto ends = [&](const char* x) { const size_t n = std::strlen(x); return norm.size() > n && norm.compare(norm.size() - n, n, x) == 0; };
             if (!lazy_old() && (norm.compare(0, 11, "fx_shaders/") == 0 || ends(".face") || ends(".lod"))) continue;
             if ((next_virtual + need) * kSectorSize > 0xFFFFF800ull) {

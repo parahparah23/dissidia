@@ -1,5 +1,8 @@
-// Host test for roster.cpp's weapon trails on floating arms. Fake guest RAM, a fake FUN_0880EA20 (bone_post_hook ->
-// armtrail_bone_post) and FUN_0884E660 (the trail consumer; armtrail_consume_hook fills the slots right before it).
+// Host test for roster.cpp's weapon trails on floating arms (roster.txt `armtrail=`), with fake guest RAM, FUN_0880EA20
+// and FUN_0884E660: token parsing, hook install, sticky slot priority from SLOT0 (id 7700), timeline slots 0..3
+// untouched, hidden arms get none.
+//
+// g++ -std=c++17 -I<repo>/runtime/include -I<repo>/work/output/include -I<repo>/games/dissidia/runtime
 //       -o /tmp/test_arm_trail test_arm_trail.cpp; /tmp/test_arm_trail
 #include "../runtime/roster.cpp"
 float dissidia_frame_ticks() { return 2.0f; }              // framerate.cpp (30 fps logic) is not linked into this host test

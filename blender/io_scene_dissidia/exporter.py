@@ -186,8 +186,9 @@ def _bone_chunk(name, parent_idx, local, extra_cmds=(), rest_scale0=False):
 
 
 # ---------------------------------------------------------------- bone length (spring-bone physics)
-# BlindData 0x80F1 "DISTANCE" + f32 on a mesh-model bone: the length the game's spring physics gives the bone (its tip =
-# (length, 0, 0) in the bone's frame; docs/spring-bones.md).
+# BlindData 0x80F1 "DISTANCE" + f32 on a mesh-model bone: the length the game's spring physics gives the bone (tip =
+# (length, 0, 0) in its frame; docs/spring-bones.md). Blender keeps it as the bone property 'dfx_distance' (set on
+# import and by Add cape bones).
 DISTANCE = 0x80F1
 DISTANCE_TAG = b'DISTANCE\0\0\0\0'
 

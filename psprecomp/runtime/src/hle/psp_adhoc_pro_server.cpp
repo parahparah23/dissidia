@@ -1,5 +1,6 @@
 // The built-in PRO ad-hoc server ("Enable built-in PRO Adhoc server"): a C++ port of PPSSPP's proAdhocServer.cpp (same
-// protocol and limits; tools/pro_adhoc_server.py is the same logic in Python).
+// protocol and limits; tools/pro_adhoc_server.py is the Python version). Other players enter this machine's address as
+// their server.
 #include "hle/psp_adhoc_pro_server.h"
 #include "psp_platform.h"
 

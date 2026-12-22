@@ -1,5 +1,5 @@
-// The cloud conflict popup's content: how this device's copy of a save and the cloud's copy differ (when saved, player,
-// play time, and what the game module's save summary says: characters, levels, experience, abilities).
+// The cloud conflict popup's content: how this device's copy of a save and the cloud's differ (when saved, player, play
+// time, and the game module's save summary). Pure logic, no SDL; tests/test_savemgr.cpp.
 #pragma once
 
 #include "psp_cloudsync.h"

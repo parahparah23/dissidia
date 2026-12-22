@@ -1,7 +1,8 @@
 // Vertical sync, variable refresh rate and display refresh hints.
 //
 // The game paces itself (the simulated vblank in psp_hle_display.cpp); this decides how a finished frame reaches the
-// screen. Off: present at once (lowest latency, may tear outside a compositor).
+// screen. Off: present at once (lowest latency, may tear outside a compositor). On: wait for the display (Vulkan FIFO,
+// GL swap interval -1 / 1), which on a VRR display lets the refresh follow the game.
 //
 // PSPRECOMP_VSYNC=0|1 (unset = off on desktops; Android sets 1), saved as `vsync` by the settings menu.
 // PSPRECOMP_PRESENT_STATS=1 logs present-to-present timing every 5 s ([PRESENT_STATS]).

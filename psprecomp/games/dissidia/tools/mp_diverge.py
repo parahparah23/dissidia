@@ -384,8 +384,8 @@ def main(argv):
                 if not ends(t) and not (a.mode == 'ffa' and nm != a.forfeit): bad.append('FORFEIT: copy %s did not end the match' % nm)
                 if '[NETPAUSE]' in t or 'the peer has left' in t: bad.append('FORFEIT: copy %s showed the disconnect pause / peer-left' % nm)
             if a.menu_shot > 0:
-                # back at the menu = the menu overlay is resident again after the forfeit; 8 s more for the menu's own
-                # fade-in
+                # Back at the menu = the menu overlay is resident again after the forfeit; 8 s more for the menu's own
+                # fade-in.
                 end = time.time() + a.menu_shot * sc
                 for nm, c in (('A', A), ('B', B)):
                     while time.time() < end and c.text().count('[OVL] resident overlay id=2 (menu)') <= n_pre[nm]:

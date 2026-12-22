@@ -175,9 +175,9 @@ bool ensure_program() {
 }
 
 // ---- AMD FidelityFX Super Resolution 1 (EASU + RCAS), MIT, third_party/fsr1 -----------------------------------------------
-// A plain-GLSL port of FsrEasuF / FsrRcasF (fp32 only, so it runs on desktop GL, the Vulkan layer and GLES alike):
-// textureGather is replaced by texelFetch with the same 12-tap layout, the approximate rcp / rsqrt keep the original
-// integer tricks.
+// A plain-GLSL port of FsrEasuF / FsrRcasF (fp32 only: desktop GL, Vulkan layer and GLES): textureGather is replaced by
+// texelFetch with the same 12-tap layout. The picture is in display (gamma) space here, as FSR expects; HDR expansion
+// and grade run later, in the final pass.
 const char* const k_fsr_common = R"GLSL(
 uniform sampler2D u_tex;
 uniform vec2 u_isize;   // texel size of u_tex (float: the GL-on-Vulkan layer has no glUniform2i)
@@ -302,7 +302,8 @@ std::atomic<int> g_fsr_sharp{-2};   // hundredths of a stop of RCAS attenuation 
 
 // ---- SMAA 1x (Jimenez, Echevarria, Sousa, Gutierrez, Masia; reference shaders embedded by tools/gen_smaa.py) ----------------
 // Three passes at the source (render target) resolution, before the upscale / sharpen pass: luma edge detection, blend
-// weight calculation (area + search lookup textures), neighbourhood blending.
+// weight calculation (area + search lookup textures), neighbourhood blending. The result replaces the source texture of
+// psp_post_draw.
 
 GLuint g_sm_prog[3] = {0, 0, 0};
 GLuint g_sm_edges = 0, g_sm_blend = 0, g_sm_out = 0, g_sm_area = 0, g_sm_search = 0;
@@ -835,8 +836,9 @@ int psp_post_upscale() {
 void psp_post_set_upscale(int mode) { g_up.store(mode < 0 ? 0 : mode > POST_UP_FSR ? POST_UP_FSR : mode); }
 
 int psp_post_fsr_sharpness() {
-    // The Sharpening setting (CAS levels 0-4) drives FSR's RCAS too: one slider, never both sharpeners at once (the CAS
-    // pass does not run with FSR). Level 0 = no RCAS, 1-4 = 1.5 / 1.0 / 0.5 / 0.2 stops of attenuation.
+    // The Sharpening setting (CAS levels 0-4) drives FSR's RCAS too; the CAS pass does not run with FSR. Level 0 = no
+    // RCAS, 1-4 = 1.5 / 1.0 / 0.5 / 0.2 stops of attenuation. PSPRECOMP_FSR_SHARPNESS=0..2|off (or
+    // psp_post_set_fsr_sharpness) overrides it.
     int v = g_fsr_sharp.load();
     if (v == -2) {
         const char* e = std::getenv("PSPRECOMP_FSR_SHARPNESS");

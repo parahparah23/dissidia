@@ -1,6 +1,8 @@
 // PSPRECOMP_GL_STATS=1: per-second GL call counters.
 //
-// glad exposes every GL entry point as a global function pointer (glad_glFoo).
+// glad exposes every GL entry point as a global function pointer (glad_glFoo). When PSPRECOMP_GL_STATS is set,
+// install_gl_stats() replaces each with a counting trampoline, covering every call site without touching it. Unset:
+// nothing is installed, no cost.
 //
 // PSPRECOMP_GL_STATS=2 additionally polls glGetError after every call and logs
 // the first 40 errors as "[GLERR] 0xNNNN after <function>" (strictness check; slow).

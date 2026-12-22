@@ -1,6 +1,6 @@
-// Which weapon / prop parts of a real model are drawn. The rest set is not stored anywhere we can read, so it is
-// derived from the timelines: a part hidden for a whole motion in normal mode is a rest weapon the move replaces,
-// unless the same part is also swapped in by moves (those are the extra forms).
+// Which weapon / prop parts of a real GMO model are drawn: timeline events 0x011B/0x011C and 0x010B/0x010C switch parts
+// by draw bone (docs/moves-and-events.md). The rest set is derived: a part hidden for a whole normal-mode motion,
+// unless moves also swap it in. WEAPON_REST overrides. No three.js.
 const OPS = { 0x011B: ['show', 0], 0x011C: ['hide', 0], 0x010B: ['show', 1], 0x010C: ['hide', 1] };
 const FULL = 65535;
 

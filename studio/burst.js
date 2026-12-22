@@ -2,7 +2,8 @@
    
    The EX Burst is nine scripts the game starts from code (no command or action points at them; burst_re.md): 8000
    lead-in (its first hit triggers the burst), 8101 weapons appear, 8102 draw / wait for input, 8103–8106 one strike
-   per prompt, 8500 finisher, 8600 exit. */
+   per prompt, 8500 finisher, 8600 exit. Prompts and the brave → HP payout are game code; the studio plays every prompt
+   as hit. The game camera is the `camera_include` bone: position = eye, looks down −Z, +Y up, Z scale = FOV degrees. */
 
 const BURST_SCRIPTS = [[8000, 'lead-in'], [8101, 'weapons appear'], [8102, 'draw'], [8103, 'prompt 1'], [8104, 'prompt 2'], [8105, 'prompt 3'], [8106, 'prompt 4'], [8500, 'finisher'], [8600, 'exit']];
 function burstMove() {                        // a move-like entry for the burst (derive() appends it to S.moves)

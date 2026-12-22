@@ -1,5 +1,6 @@
 // Differential test of the SIMD kernels against their scalar references (psp_simd.h, the GPU-path vertex decode). 0
-// mismatches expected.
+// mismatches expected. Every level the machine offers is compared (SSE2 and AVX2 on x86, NEON on arm64), with random
+// values (including NaN / inf / denormals) and game-shaped data.
 #include "psp_simd.h"
 #include "psp_ge_vertex.h"
 #include "psp_ge.h"

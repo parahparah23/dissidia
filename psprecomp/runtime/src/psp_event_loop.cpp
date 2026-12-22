@@ -120,8 +120,8 @@ std::atomic<uint32_t> g_host_buttons{0};
 //   PSPRECOMP_PAD_LOG=1            log every pad button event (SDL name -> PSP bit); the
 //                                  "Controller opened" line always prints GUID + SDL mapping
 //
-// Sources are tracked separately (keyboard, pad buttons, pad triggers, right-stick dpad) and OR-ed into g_host_buttons;
-// analogue goes to g_host_analog (packed lx | ly<<8).
+// Sources (keyboard, pad buttons, pad triggers, right-stick dpad) are tracked separately and OR-ed into g_host_buttons;
+// analogue goes to g_host_analog (packed lx | ly<<8). The sceCtrl HLE ORs in the debug socket's injected buttons.
 // ---------------------------------------------------------------------------
 std::atomic<uint32_t> g_host_analog{0x8080};
 std::atomic<uint32_t> g_host_ranalog{0x8080};
@@ -220,7 +220,7 @@ void prompts_update();
 uint32_t key_to_psp_button(SDL_Keycode key) { return padmap::key_mask(key) & ~padmap::CAM; }   // Controls > Keyboard Controls (psp_padmap.cpp)
 
 // What the game's button symbols should look like: the setting, or (Automatic) the device player 1 used last, and where
-// on the pad the button that sends each PSP face button is.
+// on the pad the button for each PSP face button is. Main thread; the renderer reads the result (psp_input_prompts).
 std::string pad_guid(SDL_GameController* gc);
 static std::string pad_guid_str(SDL_GameController* gc) { return pad_guid(gc); }
 int pad_prompt_style(SDL_GameController* gc, bool* numbered) {
@@ -332,9 +332,9 @@ uint8_t axis_to_psp_raw(int16_t v) {
 
 // Recompute the published host state from all sources.
 void publish_input() {
-    // Pads work in the background (SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS), so with two instances on one machine a
-    // pad would drive both. Only the window that has the keyboard focus listens to pads (PSPRECOMP_PAD_BACKGROUND=1
-    // restores listening while unfocused).
+    // Pads work in the background (SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS), so with two instances a pad would drive
+    // both: only the window with keyboard focus listens (PSPRECOMP_PAD_BACKGROUND=1: also unfocused). Pad state is
+    // still tracked, so a held button is right again on regaining focus.
     static const bool pad_bg = env_flag("PSPRECOMP_PAD_BACKGROUND");
     const bool pad_ok = pad_bg || SDL_GetKeyboardFocus() != nullptr;
     const uint32_t pad_buttons = pad_ok ? g_pad_buttons : 0;
@@ -527,9 +527,9 @@ void pad_close(SDL_JoystickID id) {
     pad_reconcile();
 }
 
-// The analogue triggers count as pressed from ~18% travel (was 50%): R + X (dodge) pressed together on an Xbox pad
-// reached the game as X first, R a frame or two later (the trigger's travel), so X alone started a chase in a chase
-// window.
+// The analogue triggers count as pressed from ~18% travel: with a higher threshold, R + X (dodge) pressed together
+// reaches the game as X first and R a frame or two later, so X alone can start a chase.
+// PSPRECOMP_PAD_TRIGGER_THRESH=<0..32767> overrides.
 int16_t trigger_threshold() { static const int t = [] { const char* e = std::getenv("PSPRECOMP_PAD_TRIGGER_THRESH"); return e ? std::atoi(e) : 6000; }(); return static_cast<int16_t>(t); }
 void pad_axis(uint8_t axis, int16_t v) {   // the sticks; the triggers are tracked in g_pstate (recompute_pad)
     switch (axis) {
@@ -593,10 +593,9 @@ static void toggle_fullscreen(SDL_Window* w) {
 }
 
 // ---- On-screen keyboard: host text input and the Steam Deck keyboard -------
-// While the game's keyboard dialog is open, SDL text input is on (typed text goes to the dialog, see handle_sdl_event)
-// and, on a Steam Deck, Steam's own keyboard is shown through its steam:// link (the same link SDL and
-// ISteamUtils::ShowFloatingGamepadTextInput use; Mode=0 = single line, so its Enter key sends Enter, which finishes the
-// name, and closes it).
+// While the game's keyboard dialog is open, SDL text input is on and, on a Steam Deck, Steam's keyboard is shown by its
+// steam:// link (Mode=0: single line, so Enter finishes and closes it), opened on the host with distrobox-host-exec.
+// PSPRECOMP_STEAM_KEYBOARD=1 forces it on, =0 off; default on when SteamDeck=1.
 static bool steam_keyboard_wanted() {
     if (const char* e = std::getenv("PSPRECOMP_STEAM_KEYBOARD")) return e[0] && e[0] != '0';
     const char* d = std::getenv("SteamDeck");
@@ -646,7 +645,8 @@ static void handle_sdl_event(const SDL_Event& ev) {
         const bool was_open = psp_settings_menu_open();
         const bool eaten = psp_settings_handle_event(ev);
         // A button or key that closes the menu (Back, Start) is not eaten: its press is recorded just below and
-        // published there.
+        // published there. Publishing before that would see no held button, end the menu's wait-for-release at once and
+        // let that press through to the game.
         const bool closed_by_press = was_open && !psp_settings_menu_open() && !eaten;
         if (was_open != psp_settings_menu_open() && !closed_by_press) publish_input();
         if (eaten) return;
@@ -878,8 +878,9 @@ static bool vk_renderer_requested() {
 
 
 // ---------------------------------------------------------------------------
-// Start-up splash (desktop): the window shows a picture as soon as it exists, while the renderer, shaders and the game
-// still start (seconds).
+// Start-up splash (desktop): a picture is drawn into the window's software surface before the Vulkan / GL context is
+// made, and stays until the game's first presented frame (the init's clear-and-swap is skipped). Android uses the
+// activity's launch theme instead. A video driver without window surfaces gets none.
 // ---------------------------------------------------------------------------
 static void splash_text(uint32_t* px, int pitch_px, int W, int H, int x, int y, int scale, const char* text, uint32_t col) {
     // 5x7 capitals (rows, bit 4 = left); only the letters the splash needs
@@ -904,7 +905,10 @@ static void splash_text(uint32_t* px, int pitch_px, int W, int H, int x, int y, 
             }
     }
 }
-// The splash picture as RGBA8 bytes (W x H, top row first): dark blue backdrop, the game icon, "LOADING...".
+// The splash picture as RGBA8 bytes (W x H, top row first): dark blue backdrop, game icon, "LOADING...". Shared by the
+// window-surface splash and the renderer's present_startup_splash. The game module can supply large artwork
+// (psp_set_splash_art); without it the window icon and 5x7 letters are used, smoothed. PSPRECOMP_SPLASH_LOWQ=1:
+// unsmoothed.
 static const unsigned char* g_splash_icon = nullptr; static int g_splash_icon_w = 0, g_splash_icon_h = 0;
 static const unsigned char* g_splash_text = nullptr; static int g_splash_text_w = 0, g_splash_text_h = 0;
 void psp_set_splash_art(const unsigned char* icon_rgba, int iw, int ih, const unsigned char* text_a, int tw, int th) {
@@ -1036,9 +1040,10 @@ int psp_runtime_init_sdl() {
     // Steam Deck keyboard by itself (SDL_StartTextInput does on a Deck): steam_keyboard() below does it.
     SDL_SetHint("SDL_ENABLE_SCREEN_KEYBOARD", "0");
 #if defined(__linux__) && !defined(__ANDROID__)
-    // SDL2 tries X11 before Wayland, so on a Wayland desktop (GNOME, KDE) the game opened through XWayland, which has
-    // no HDR: the surface offered no HDR format and HDR Output read "Unavailable" with HDR on in the system settings.
-    // Not under gamescope, which shows only X11 windows, and never over a SDL_VIDEODRIVER the user set.
+    // SDL2 tries X11 before Wayland, and XWayland has no HDR, so with the Vulkan renderer ask for a native Wayland
+    // window first (X11 is the fallback). Not under gamescope (X11 windows only) or over a user's SDL_VIDEODRIVER.
+    // Reads PSPRECOMP_RENDERER because vk_renderer_requested() would start SDL video and pick X11 before this hint
+    // exists.
     {
         const char* wl = std::getenv("WAYLAND_DISPLAY");
         const char* drv = std::getenv("SDL_VIDEODRIVER");
@@ -1046,9 +1051,10 @@ int psp_runtime_init_sdl() {
         const bool want_vk = rr && (!std::strcmp(rr, "vulkan") || !std::strcmp(rr, "vk"));
         if (want_vk && wl && wl[0] && !(drv && drv[0]) && !std::getenv("GAMESCOPE_WAYLAND_DISPLAY")) {
             SDL_SetHint(SDL_HINT_VIDEODRIVER, "wayland,x11");
-            // Steam sees the focused game window only through X11: with a native Wayland window it thinks the game is
-            // in the background, gives the pad its desktop layout and Steam's virtual pad (28de:11ff) sends the game
-            // nothing.
+            // Steam sees the focused game only through X11: with a Wayland window it gives the pad its desktop layout
+            // and its virtual pad (28de:11ff) sends nothing. So under Steam read the real pads (clear Steam's
+            // IGNORE_DEVICES list) and hide the virtual ones, or a pad could count twice.
+            // PSPRECOMP_STEAM_VIRTUAL_PADS=1 keeps Steam's pads.
             const char* sid = std::getenv("SteamAppId");
             const char* keep = std::getenv("PSPRECOMP_STEAM_VIRTUAL_PADS");
             if (sid && sid[0] && std::strcmp(sid, "0") != 0 && !(keep && keep[0] && keep[0] != '0')) {
@@ -1164,7 +1170,9 @@ int psp_runtime_init_sdl() {
         SDL_WINDOWPOS_CENTERED,
         win_w, win_h, wflags);
     if (!g_window && use_vk) {
-        // The Vulkan device was usable but SDL cannot make a Vulkan window here (e.g.
+        // The Vulkan device was usable but SDL cannot make a Vulkan window here (e.g. an offscreen / dummy video
+        // driver, or SDL built without Vulkan): fall back to OpenGL instead of quitting, as when no Vulkan device
+        // exists.
         std::fprintf(stderr, "[RT] Vulkan window failed (%s): falling back to OpenGL\n", SDL_GetError());
         use_vk = false;
         { const char* rr1 = std::getenv("PSPRECOMP_RENDERER"); if (!(rr1 && rr1[0])) g_vk_fallback_notice = true; }
@@ -1301,9 +1309,9 @@ int psp_runtime_init_sdl() {
 
 #if defined(PSPRECOMP_HAVE_VKGL)
     if (use_vk) {
-        // A shader compiled during play (cache miss outside the warm-up) stalls the draw: say so. One toast that every
-        // further compile renews (it hides 1.5 s after the last one); ge_draw_toast only stores the text, the render
-        // thread draws it.
+        // A shader compiled during play (cache miss outside the warm-up) stalls the draw: say so. Every further compile
+        // renews one toast; ge_draw_toast only stores the text, the render thread draws it. PSPRECOMP_SHADER_TOAST=0
+        // turns it off.
         const char* e = std::getenv("PSPRECOMP_SHADER_TOAST");
         static int toast_ms = 1500;   // PSPRECOMP_SHADER_TOAST=<ms >= 100>: testing, keep the toast up longer
         if (e && std::atoi(e) >= 100) toast_ms = std::atoi(e);
@@ -1333,7 +1341,8 @@ int psp_runtime_init_sdl() {
 }
 
 // Google sign-in (cloud sync): when a sign-in code appears, copy it to the clipboard and open the verification page in
-// the browser, so the person only has to paste it.
+// the browser, so the person only has to paste it. Done on the main thread because SDL's URL opener belongs there. Once
+// per code.
 static std::atomic<bool> g_signin_clip_failed{false};   // the code could not be put on the clipboard: Settings shows a QR code of the sign-in link instead
 bool psp_cloud_signin_clip_failed() { return g_signin_clip_failed.load(); }
 static void cloud_signin_assist() {
@@ -1364,6 +1373,8 @@ static void cloud_signin_assist() {
     else std::fprintf(stderr, "[CLOUD] opened %s (code %s copied)\n", st.verify_url.c_str(), st.user_code.c_str());
 #ifndef __ANDROID__
     // A fullscreen game window would hide the browser: minimize it until the sign-in finishes (it is restored above).
+    // Android opens the browser as its own app on top of the game. The window is also not minimized when the QR code is
+    // up: it is on the game's screen, for a phone to scan.
     if (g_window && !g_signin_clip_failed && (SDL_GetWindowFlags(g_window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP))) {
         SDL_MinimizeWindow(g_window);
         minimized = true;
@@ -1414,8 +1425,9 @@ static void test_events_pump() {
     while (next < evs.size() && evs[next].ms <= now) { std::fprintf(stderr, "[TEST] scripted event %zu at %lld ms (type 0x%x)\n", next, (long long)now, evs[next].e.type); SDL_PushEvent(&evs[next].e); ++next; }
 }
 
-// Controls > Mouse Camera: while a fight is up (and no menu, and the window has focus) the pointer is captured and its
-// speed is the right stick: PSPRECOMP_MOUSE_CAMERA_SENS (default 1.0) = full deflection at 1500 px/s.
+// Controls > Mouse Camera: during a fight (no menu, window focused) the pointer is captured and its speed is the right
+// stick; PSPRECOMP_MOUSE_CAMERA_SENS (default 1.0) = full deflection at 1500 px/s. Released on a menu or on leaving the
+// fight.
 static void mouse_camera_tick() {
     static const float sens = [] { const char* v = std::getenv("PSPRECOMP_MOUSE_CAMERA_SENS"); const float f = v ? float(std::atof(v)) : 1.f; return f > 0 ? f : 1.f; }();
     const bool want = g_mouse_cam.load(std::memory_order_relaxed) && g_fight_cam.load(std::memory_order_relaxed) && !psp_settings_menu_open() &&

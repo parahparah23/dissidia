@@ -2,7 +2,8 @@
  * and push-event surface (`onLog` callback for un-ticketed `log` frames).
  * 
  * A typical ticket-only PPSSPP debugger client early-returns whenever the incoming frame lacks a ticket field, which
- * silently DROPS push events.
+ * silently DROPS push events, and every breakpoint hit arrives as a `log` push event. This client adds an `onLog`
+ * registration that receives every un-ticketed (or `event: "log"`) frame.
  * 
  * Reference: RESEARCH §3.1 (WebSocket URL), §3.2 (logging breakpoint payload),
  * §3.3 (event table), §3.4 (Pitfall 3 — enabled:false). */
@@ -87,8 +88,9 @@ export class PpssppLogClient {
         } catch {
           return;
         }
-        // Dispatch order matters: a frame with both `ticket` AND `event:"log"` is theoretically possible but the
-        // canonical `log` push event has no ticket (LogBroadcaster.cpp).
+        // Dispatch order matters: a frame with both `ticket` and `event:"log"` is theoretically possible, though the
+        // canonical `log` push has no ticket. Any log event goes to `onLog` regardless of ticket: capturing it matters
+        // more than request/response correlation.
         if (resp.event === "log") {
           this.dispatchLog(resp);
           // Fall through — if there ALSO happens to be a pending ticket

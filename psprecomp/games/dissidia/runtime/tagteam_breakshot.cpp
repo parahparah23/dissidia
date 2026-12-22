@@ -1,5 +1,7 @@
-// Tag team test builds: a screenshot of the whole window (the final image with the HUD) at every Bravery Break and at
-// an extra's BRV-0 state, so a device run shows what the player saw (docs/tag-team.md, "Break screenshots").
+// Tag team test builds: screenshot the whole window (with HUD) at every Bravery Break and extra's BRV-0 state
+// (docs/tag-team.md "Break screenshots"). A worker captures via the render thread and writes <game
+// dir>/breakshots/...png. On by default in tag battles; PSPRECOMP_TAGTEAM_BREAKSHOT=0 off. At most 60 per run; none
+// while the window is hidden.
 #include <filesystem>
 #include "psp_ge_draw.h"
 #include "psp_event_loop.h"

@@ -1,5 +1,6 @@
 /* Move Studio: a new character folder from a retail base (what `charmod.py new` makes), and the Character tab: who
-   it is (name, series, code) and its menu / HUD pictures (avatars). Loaded after clip.js. The slot and menu ids stay
+   it is (name, series, code) and its menu / HUD pictures (avatars). Loaded after clip.js. The build (charmod.py build,
+   or run.sh at game start) adds the folder as a roster slot with menu ids and pictures. The slot and menu ids stay
    in the game's mods folder (readme_newchars.json), not in mod.json: characters made by different people never
    clash. */
 
@@ -201,7 +202,8 @@ function ncLeft(L) {
   L.querySelectorAll('[data-nc]').forEach((r) => r.onclick = () => { S.ncSel = r.dataset.nc; S.step = null; S.sel = null; renderLeft(); renderInspector(); });
 }
 /* a retail character, changed (mods/<name>, "kind": "retail") or from the ISO: it keeps the retail pictures and
-   roster place, but its body can be swapped (mod.json body.skin; "retail" is the game's own). */
+   roster place, but its body can be swapped (mod.json body.skin; "retail" is the game's own).
+   From the ISO the first change makes its mod folder (openRetailMod). */
 const ncRetailBody = () => !!(S.rig && S.rig.retail ? S.modsBase !== undefined : S.modPath && ncMod().kind === 'retail');
 function ncLeftRetail(L) {
   const m = ncMod(), c = m.character || {}, iso = !!(S.rig && S.rig.retail);
@@ -631,7 +633,8 @@ function ncCropEditor(img) {                        // the art and its boxes, as
 /* ---------------------------------------------------------------- physics preview: the 3D view alone (no timeline)
    The character plays its own jump (script 100: the squat, take-off at tick 4), rising to the spec record's height
    in T ticks (rise gravity 2h/T²), falls (script 101) with that gravity × P60 down to the terminal speed −P96, lands
-   (102), then dashes (R + △, script 240: 24 ticks of start-up, then forward; 241 the stop). */
+   (102), then dashes (R + △, script 240: 24 ticks of start-up, then forward; 241 the stop). The dash speed is Bartz's
+   start speed (spec +0x114, 0.6 m/tick) × the dash= factor, held: the slow-down is not modelled. Loops. */
 const PH = { on: false, t: 0, track: null, mode: 'both', slow: false, guide: null, keep: null, lastZ: 0 };
 const PH_DASH_V = 0.6, PH_DASH_TICKS = 36;
 function phSync(on) {

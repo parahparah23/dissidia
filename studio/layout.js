@@ -1,5 +1,6 @@
 /* Move Studio: resizable, collapsible panes. Drag a divider to resize; drag it to the edge and the pane folds into a
-   thin strip (click the strip, or drag the divider back out, to bring it back). */
+   thin strip (click the strip, or drag the divider back out, to bring it back). Focused, a divider also takes the arrow
+   keys; double-click resets it. The layout is remembered per browser. Loaded last. */
 (function paneLayout() {
   const work = document.querySelector('.work'), center = document.querySelector('.center');
   if (!work || !center) return;

@@ -1,4 +1,6 @@
-// Dissidia Move Studio: the effect editor.
+// Dissidia Move Studio: the effect editor. An effect picked in the Effects tab plays in the view, its pieces sit on the
+// timeline and the inspector edits it. Edits go through fxedit.js (the FEP block graph), so the saved effect package is
+// the game's own format. Undo and Save work as for events.
 'use strict';
 const FXU = { others: new Map(), menu: null };
 const fxuShort = (n) => (n || '').replace(/^P\d+_/, '').replace(/_LEAF_\d+$/, '');
@@ -833,7 +835,8 @@ function fxuPieceMenu(anchor) {
 
 /* ------------------------------------------------------------------ which effects came from a retail character */
 // A content signature of an effect: its body, nodes, tracks and parameter blocks, with resource fields replaced by the
-// resource's own content hash (ids differ between packages: copies are rebased).
+// resource's own content hash (ids differ between packages: copies are rebased). Names are left out, so a renamed copy
+// still counts as unchanged.
 function fxuHashBytes(h, u8) { for (let i = 0; i < u8.length; i++) { h ^= u8[i]; h = Math.imul(h, 16777619); } return h >>> 0; }
 function fxuHashNum(h, x) { for (let k = 0; k < 4; k++) { h ^= (x >>> (8 * k)) & 255; h = Math.imul(h, 16777619); } return h >>> 0; }
 function fxuResSig(fep, kind, idx, memo) {

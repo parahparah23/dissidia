@@ -28,11 +28,17 @@ extern "C" {
 // ================================================================
 // sceMpeg HLE: PSMF (MPEG-2 program stream, H.264 video + ATRAC3+ audio).
 //
-// Semantics follow PPSSPP's Core/HLE/sceMpeg.cpp. The guest owns the ring buffer (SceMpegRingbuffer + packet data);
-// sceMpegRingbufferPut calls the guest's callback to fill it.
+// Semantics follow PPSSPP's Core/HLE/sceMpeg.cpp. The guest owns the ring buffer; sceMpegRingbufferPut calls the
+// guest's callback to fill it. 2048-byte packets are demuxed lazily on the host when an AU is requested, advancing
+// packetsRead / packetsFree. libavcodec decodes H.264 and ATRAC3+; YCbCr -> RGB (BT.601) is done here, so no
+// libswscale.
 //
-// PSMF layout used (PPSSPP): header "PSMF", version @4, stream offset @8, stream size @0xC (all BE); first/last PTS
-// @0x56/@0x5C (BE u32), stream count @0x80 (BE u16).
+// PSMF layout (PPSSPP, all BE): "PSMF", version @4, stream offset @8, size @0xC, first/last PTS @0x56/@0x5C, stream
+// count @0x80 (u16). The stream is 2048-byte MPEG-PS packs: 0x1E0+n = AVC video PES, 0x1BD = private stream 1 with
+// ATRAC3+.
+//
+// ATRAC3+ has a 4-byte sub-header (0xA0+ch, ...), then ES frames with an 8-byte header 0F D0 <code1> <code2>; params =
+// (code1<<8|code2): rate index bits 15..13, channel id 12..10 (1 mono, 2 stereo), payload = (params & 0x3FF)*8 + 8.
 //
 // Env: PSPRECOMP_MOVIE_TRACE=1 logs one line per sceMpeg call;
 //      PSPRECOMP_MOVIE_STATS=1 logs per-60-frame decode/convert/write cost.

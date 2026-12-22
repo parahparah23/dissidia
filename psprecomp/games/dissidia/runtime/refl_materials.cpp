@@ -1,5 +1,6 @@
-// Dissidia 012: which stage materials reflect, by texture-pack id (psp_refl_table.h). A texture not listed here does
-// not reflect (grass, dirt, rock, wood, cloth, characters).
+// Dissidia 012: which stage materials reflect, by texture-pack id (psp_refl_table.h); unlisted textures do not.
+// reflectivity.txt in the game folder overrides (`<id> <reflectivity> [roughness] [metal] [water]`, 0 = off);
+// PSPRECOMP_REFL_MASK_DEBUG=1 tints what reflects. roughness: 0 mirror .. 1 sheen; water follows ripples.
 #include "psp_refl_table.h"
 #include <iterator>
 

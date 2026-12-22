@@ -1,4 +1,6 @@
-// A fighter who tags in is drawn / named as the character on the field (refs #179).
+// A fighter who tags in is drawn / named as the character on the field (refs #179). A slot keeps its fid when its
+// character is replaced, so the viewer follows the stream: TAG_IN v = in | out << 8 | hp_max << 16 (newer clients) or,
+// in older recordings, the entrance banter line.
 //   node tests/s18_tagbody.mjs     (ISO=<disc.iso> also checks the real models; REPLAYS=a.json,b.json adds real recordings, e.g. an FFA with tag-in reserves; screenshots in SHOTS)
 import fs from 'node:fs';
 import path from 'node:path';

@@ -53,7 +53,7 @@ CHAR_ID = {'lightning': 31, 'bartz': 9, 'squall': 15, 'kain': 24, 'terra': 11, '
 
 
 # stage id ([STAGESEL] "loaded stage id") -> index in the round dialog's stage list (the setup screen's round block
-# byte; 0 = Random).
+# byte; 0 = Random). Ids 2, 11, 13, 14 and the Omega entries (list 19+) have no verified index: use stage_index.
 STAGE_INDEX = {0: 1, 1: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 9, 10: 10, 12: 11, 15: 12, 16: 13, 17: 14, 21: 15, 20: 16, 18: 17, 19: 18}
 
 
@@ -314,9 +314,9 @@ def walk_direct(g, ff_menus=4):
         g.cmd('FF 120000 %d' % max(ff_menus, 0))
     fin = g.wait_log(r'\[DIRECT\] replay finished', 240)
     if 'fast boot: the battle runs' in fin and os.environ.get('BT_HUD_PROBE') != '1':
-        # the fast start logs this line when the battle scene's fight phase (bs+0x48) reaches 3, i.e. after the intro
-        # (phase 2: its end unfreezes the fighters and starts the fight timer, docs/battle-engine/scene.md "Fight
-        # phases"): the HUD is up, so the screenshot probes (>= 2 dark shots 0.5 s apart) only add time.
+        # the fast start logs this line when the battle scene's fight phase (bs+0x48) reaches 3, after the intro
+        # (docs/battle-engine/scene.md "Fight phases"): the HUD is up, so the screenshot probes only add time.
+        # BT_HUD_PROBE=1 keeps them.
         g.touch_go()
         g.wait_log(r'\[TEST\] battle started', 90)
         g.cmd('FF 0')

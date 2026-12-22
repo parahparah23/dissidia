@@ -35,7 +35,7 @@ struct FfaResult {
 };
 int dissidia_tagteam_ffa_actor_key(uint32_t actor);   // tagteam.cpp: the FfaResRow::key a fighter body belongs to (0 = not a Free-for-all)
 bool dissidia_tagteam_ffa_result(FfaResult* out);
-bool dissidia_tagteam_teamres_on();   // tagteam.cpp: the team result layout   // tagteam.cpp: the snapshot of the Free-for-all battle that was just decided (false: none)
+bool dissidia_tagteam_teamres_on();   // tagteam.cpp: the team result layout
 // tagteam_result.cpp: the own result screen. The pad filter hands the pad to it every frame (returns what the game may
 // see), the frame hooks (they have a CPU context) let it play its cues and keep the game layer.
 uint32_t dissidia_tagteam_result_pad(uint32_t raw);

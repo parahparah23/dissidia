@@ -12,11 +12,14 @@
 // unit-testable in isolation (tests/test_ge_viewport.cpp).
 //
 // Mirrors PPSSPP's ConvertViewportAndScissor (GPU/Common/GPUStateUtils.cpp:656-798) for the 1:1, non-supersampled,
-// non-accurate-depth FBO case the runtime renders into.
+// non-accurate-depth FBO case the runtime renders into. PPSSPP documents the PSP viewport transform as: Xscreen =
+// -offsetX + vpXCenter + vpXScale * Xview, Yscreen = -offsetY + vpYCenter + vpYScale * Yview
 //   Zscreen =            vpZCenter + vpZScale * Zview
-// so the equivalent glViewport(left, top, w, h) is left = vpXCenter - offsetX - |vpXScale|, w = |2 * vpXScale| top =
-// vpYCenter - offsetY - |vpYScale|, h = |2 * vpYScale| offsetX/Y are 1/16-subpixel u16 register words (PPSSPP
-// getOffsetX: (offsetx & 0xFFFF) / 16).
+// so the equivalent glViewport(left, top, w, h) is left = vpXCenter - offsetX - |vpXScale|, w = |2 * vpXScale|, top =
+// vpYCenter - offsetY - |vpYScale|, h = |2 * vpYScale|; offsetX/Y are 1/16-subpixel u16 words. GL's origin is
+// bottom-left, so gl_y = fb_height - top - h.
+//
+// Depth maps the PSP Z window [vpZCenter - vpZScale, vpZCenter + vpZScale] (in [0, 65535]) to glDepthRange's [0, 1].
 GeViewportDepth ge_compute_viewport_depth(
     float vp_x_scale, float vp_y_scale,
     float vp_x_center, float vp_y_center,
@@ -50,7 +53,7 @@ GeViewportDepth ge_compute_viewport_depth(
 }
 
 // Field-of-view setting: a perspective projection (clip w = -z) has its focal scales (x, y) changed so its vertical FOV
-// is the game's plus the offset; aspect (y / x) is unchanged.
+// is the game's plus the offset; aspect (y / x) is unchanged. Orthographic and degenerate matrices are left alone.
 static std::atomic<int> g_fov_off{-1000};
 int ge_fov_offset() {
     int v = g_fov_off.load();

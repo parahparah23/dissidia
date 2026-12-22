@@ -1,7 +1,10 @@
 /* Move Studio: an animation's travel. How far a move carries the fighter is root motion: the animated trans_include
    bone, its per-tick change moves him (docs/archive/attacker-movement). Air motion only lets him leave the floor (no
-   ground snapping); the height itself is this travel. Hits that place the foe relative to him (stagger Up / Forward)
-   don't change with it. */
+   ground snapping); the height itself is this travel. The Travel section scales it over a range of frames (height and
+   forward separately, the rest carried along; a uniform height scale keeps the floor-crossing frames), in every model
+   with the animation. Ghost skeletons held still by cancelling his travel (g_root) get the same change taken off.
+   Loaded after copy.js (cpTree, cpAnimModel, cpTreeBytes, cpRigChanged). Hits that place the foe relative to him
+   (stagger Up / Forward) don't change with it. */
 const TRV = { bone: 'trans_include', ghost: 'g_root', ops: new Set([0x000A, 0x0015, 0x002D]) };
 
 function trvSample(gmo, mi, name) {               // a bone's translation keyed in motion mi, at every whole frame

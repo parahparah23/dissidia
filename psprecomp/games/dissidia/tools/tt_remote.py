@@ -74,7 +74,7 @@ class Remote:
     def prepare(self, work, tools_dir, save_b):
         """Sync the tools / runtime / saves. work = the local built work folder (its build/psprecomp_runtime is the binary, its ms0 copy A's save)."""
         tools_dir = os.path.abspath(tools_dir)
-        root = os.path.abspath(os.path.join(tools_dir, '..', '..', '..'))   # /psprecomp
+        root = os.path.abspath(os.path.join(tools_dir, '..', '..', '..'))   # .../psprecomp
         rt = os.path.realpath(os.path.join(work, 'build', 'psprecomp_runtime'))
         with open(rt, 'rb') as f:   # a mkx.sh work folder: build/psprecomp_runtime is a wrapper script `exec -a NAME .../NAME`, the binary is next to it
             if f.read(2) == b'#!':

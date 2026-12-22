@@ -46,7 +46,7 @@ static int g_ge_uid_counter = 1;
 static std::atomic<uint32_t> g_lists_since_present{0};   // lists enqueued since the last FramePresent was posted
 static std::atomic<uint64_t> g_present_dropped{0};
 // Progress of the GE interpreter (render thread): g_ge_busy is set while it is inside a list, g_ge_activity counts the
-// lists it has run (or stalled).
+// lists it has run (or stalled). DrawSync(0) uses them to tell a slow GE from a lost list.
 static std::atomic<bool> g_ge_busy{false};
 static std::atomic<uint64_t> g_ge_activity{0};
 
@@ -113,7 +113,9 @@ void render_queue_post(RenderRequest& req) {
 // ---------------------------------------------------------------------------
 static uint32_t g_enq_hist[16][4]; static uint32_t g_enq_n = 0;
 std::atomic<bool> g_ge_resim{false};   // set by rollback.cpp while it re-simulates
-// The list tag (seq) of the frame a rollback interrupted (rollback.cpp sets it after the re-simulation, 0 = none).
+// The list tag (seq) of the frame a rollback interrupted (0 = none). Its list was built before the rollback but runs
+// after the undo and re-simulation changed the matrices and sublists it uses, so drawing it would jump fighters and
+// camera back for a frame. It runs for its state only and draws nothing. PSPRECOMP_ROLLBACK_DRAW_STALE=1: draw it.
 std::atomic<uint32_t> g_ge_stale_seq{0};
 uint64_t g_ge_stale_dropped = 0;
 uint32_t g_ge_cur_list_info[4] = {};   // diagnostic: uid, restore epoch at enqueue, epoch now, state-only|resim-running of the list the GE runs (psp_ge.cpp garbage log)
@@ -138,7 +140,10 @@ int render_queue_enqueue_ge_list(
     entry.begun = false;
     entry.ip_tag = ge_interp_current_tag();
     entry.enq_epoch = g_ge_restore_epoch.load();
-    // A list a rollback's re-simulated frame submits.
+    // A list submitted by a rollback's re-simulated frame. The re-simulation runs draw tasks (their state is game
+    // state) but no frame end, so these lists would pile into the frame being built, drawing old copies on top. They
+    // run for their state only (matrices, pointers, transfers, signals) and draw nothing.
+    // PSPRECOMP_ROLLBACK_DRAW_RESIM=1: draw them.
     static const bool draw_resim = std::getenv("PSPRECOMP_ROLLBACK_DRAW_RESIM") && std::getenv("PSPRECOMP_ROLLBACK_DRAW_RESIM")[0] == '1';
     entry.resim = g_ge_resim.load() && !draw_resim;
     if (!g_ge_resim.load() && g_ge_stale_seq.load() != 0) {
@@ -233,8 +238,9 @@ int render_queue_draw_sync(int mode) {
     std::unique_lock<std::mutex> lock(g_render_mutex);
 
     if (mode == 0) {
-        // Blocking: wait until all GE lists are drained. Safety valve: 500 ms without any progress of the GE (a stalled
-        // list with no further UpdateStallAddr, a lost list) gives up.
+        // Blocking: wait until all GE lists are drained. Safety valve: 500 ms without any GE progress (stalled or lost
+        // list) gives up. A GE still working is waited for, up to 30 s: giving up early lets the game reuse model /
+        // effect memory a running list still reads (GE faults). PSPRECOMP_GE_SYNC_OLD=1: a fixed 500 ms.
         static const bool old_sync = std::getenv("PSPRECOMP_GE_SYNC_OLD") != nullptr;
         const auto t0 = std::chrono::steady_clock::now();
         uint64_t seen = g_ge_activity.load();
@@ -331,10 +337,10 @@ void render_queue_process() {
             switch (g_render_req.type) {
             case RenderRequestType::FramePresent:
                 {
-                    // A pass that drew nothing (the game skips its drawing while the GE is busy, which it is right
-                    // after a long pass such as a rollback) still swaps the frame buffers: the frame buffer shown is
-                    // then the one a queued list is still drawing into (stage and effects, no fighters or HUD: one
-                    // frame of flash).
+                    // A pass that drew nothing (the game skips drawing while the GE is busy, e.g. right after a
+                    // rollback) still swaps frame buffers, so the one shown is still being drawn into (a flash without
+                    // fighters or HUD). It is not shown; the previous frame stays until the next present.
+                    // PSPRECOMP_PRESENT_PARTIAL=1: always present.
                     static const bool partial_ok = std::getenv("PSPRECOMP_PRESENT_PARTIAL") != nullptr;
                     bool busy = false;
                     if (g_render_req.no_list && !partial_ok && g_ge_restore_epoch.load() > 0)   // (rollback sessions only: a restore has run)
@@ -452,7 +458,9 @@ void render_queue_process() {
                 [](const GePendingList& e) { return e.processed; }),
             g_ge_queue.end());
 
-        // Notify any thread blocked in render_queue_draw_sync. NOTE: the GE finish callback is NOT fired here.
+        // Notify any thread blocked in render_queue_draw_sync. NOTE: the GE finish callback is NOT fired here: it fires
+        // per list at the FINISH command (GE_CMD_FINISH in psp_ge.cpp), as on a real PSP; firing it again here would
+        // double-fire it.
         if (g_ge_queue.empty()) {
             g_ge_done_cv.notify_all();
         }

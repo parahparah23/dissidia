@@ -45,7 +45,8 @@ void finish(unsigned gen, State s, const std::string& path, const std::string& e
 #if defined(__ANDROID__)
 // ------------------------------------------------------------------------------------------------------------- Android
 // org.psprecomp.game.FilePicker (android/game_java): static methods, loaded through the activity's class loader
-// (FindClass from a native thread only sees the system classes).
+// (FindClass from a native thread only sees system classes). A failed lookup is retried (at most once a second, 10
+// times), since an early call can come before SDL has the activity.
 std::string java_exception_text(JNIEnv* env) {
     jthrowable t = env->ExceptionOccurred();
     if (!t) return "";

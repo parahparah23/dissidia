@@ -40,8 +40,9 @@ export function lineAt(lines, t, lens = null) {
   return hit;
 }
 
-/** The order of the intro. `frozen` (key -> ts) pins a line that already started, so a clip that is decoded while it
- * plays does not move it. Never earlier than `tMin`. */
+/** The order of the intro. Lines the game loaded but did not play (flag `unplayed`) come first, back to back, ending
+ * UNPLAYED_GAP before the first line retail plays; everything else keeps its recorded start. `frozen` (key -> ts) pins
+ * a line that already started, so a clip that is decoded while it plays does not move it. Never earlier than `tMin`. */
 export function layoutLines(lines, lens = null, tMin = -Infinity, frozen = null) {
   const out = lines.map((l) => ({ ...l, ts0: l.ts })), ix = out.findIndex((l) => l.kindId === OPEN && !l.unplayed);
   if (ix < 0) return out;

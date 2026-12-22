@@ -1,7 +1,6 @@
-// Pictures of the game's own menus (refs #179). Fighter portraits, face tiles, face strips and series logos come from
-// the VIEWER'S OWN DISC (src/menuart.js: decoded in the browser, kept in this browser only). A picture that cannot be
-// loaded removes itself (or leaves the caller's fallback). localStorage 'dissidia-art' = 'off' turns them all off (the
-// tests do).
+// Pictures of the game's own menus (refs #179). Portraits, face tiles, strips and logos come from the viewer's own disc
+// (src/menuart.js); stage pictures, result lettering and player icons from project upscales, shown only with a disc. A
+// failed picture removes itself. localStorage 'dissidia-art' = 'off' disables all.
 import { STAGE_TEX, ICON_TEX, ICON_NONE } from './art_data.js';
 import { menuURL, FIGHTERS } from './menuart.js';
 

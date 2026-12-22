@@ -127,19 +127,21 @@ extern FuncPtr psp_dispatch_probe_lookup(uint32_t vaddr);
 extern void psp_dispatch_set_probe_filter(FuncPtr (*filter)(uint32_t vaddr, FuncPtr fn));
 
 /// Game-module LOOKUP_MISS handler (#47 P5 seam): invoked from the non-STRICT miss stub with (rdram, ctx, missed addr,
-/// per-address miss count) BEFORE the stub's deterministic `v0 = 0`. Patapon's 0x438 corrupt-vtable sema signal).
-/// nullptr = none.
+/// per-address miss count) BEFORE the stub's deterministic `v0 = 0`. It may log address-keyed diagnostics or apply
+/// title-specific workarounds (e.g. Patapon's 0x438 corrupt-vtable sema signal). nullptr = none.
 using PspLookupMissHandler =
     void (*)(uint8_t* rdram, recomp_context* ctx, uint32_t addr, int count);
 void psp_dispatch_set_miss_handler(PspLookupMissHandler fn);
 
-/// Overlay resolver seam: games that load code overlays at runtime (several recompiled function sets sharing one
-/// address window, one resident at a time) register a resolver that RECOMP_LOOKUP consults before declaring a miss.
+/// Overlay resolver seam: games that load code overlays at runtime (several function sets sharing one address window)
+/// register a resolver that RECOMP_LOOKUP consults before declaring a miss. It returns nullptr when the address is not
+/// an overlay function.
 using PspOverlayResolver = void (*(*)(uint32_t vaddr))(uint8_t*, recomp_context*);
 void psp_dispatch_set_overlay_resolver(PspOverlayResolver fn);
 
 /// Bind a generated import-stub table (syscall_table.cpp shape) into the dispatch table: HLE handlers by name, loud
-/// unimplemented stubs otherwise.
+/// unimplemented stubs otherwise. The game's own table is bound at init; game modules call this for extra recompiled
+/// PRX modules they load.
 #include "hle/psp_hle_imports.h"
 void psp_hle_bind_stub_table(const RecompNidStub* stubs, int count);
 

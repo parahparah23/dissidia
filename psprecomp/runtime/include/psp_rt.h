@@ -1,12 +1,18 @@
 #pragma once
 // Ray-queried shadows hook between the renderer-independent runtime and the Vulkan layer (docs/VULKAN_PORT.md).
+// The Vulkan layer fills this in at start when PSPRECOMP_VK_RT=1 and the device has ray query; on GL it stays empty.
 #include <cstdint>
 
 struct PspRtHooks {
     /// True when a scene can be set (ray query device, layer active).
     bool (*available)() = nullptr;
-    /// Build this frame's acceleration structure from world-space triangles (3 floats per vertex, 9 per triangle) into
-    /// the layer's current command stream.
+    /// Build this frame's acceleration structure from world-space triangles (9 floats each) into the layer's current
+    /// command stream, for later draws declaring `uniform accelerationStructureEXT`. tri_cols (optional RGBA8 per
+    /// triangle, R low) is read as rt_tri_col[] (set 2 binding 1). fx_* (blended effects) is a second instance for
+    /// reflections only (rt_fx_col[], binding 2); it casts no shadows.
+    ///
+    /// st_* is static stage geometry, rebuilt only when st_version changes; its colours come first in rt_tri_col[]
+    /// (index = instance custom index + primitive index).
     bool (*set_scene)(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
                  const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version) = nullptr;
     /// Set by the Vulkan layer whenever it is active: why ray tracing is not available on this GPU (null / empty = available).

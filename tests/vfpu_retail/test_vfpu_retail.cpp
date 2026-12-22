@@ -1,6 +1,8 @@
-// Retail-mode VFPU arithmetic, cross-architecture: runs the runtime's vfpu_* entry points the way PPSSPP-compatible
-// mode runs them (PPSSPP's x86 JIT arithmetic: pairwise vdot, sequential vtfm, IEEE vrcp / vrsq / vsqrt; FTZ + DAZ /
-// FPCR.FZ on) over seeded random states and prints one hash per op.
+// Retail-mode VFPU arithmetic, cross-architecture: runs vfpu_* as PPSSPP-compatible mode does over seeded random states
+// and prints one hash per op; hashes must match on x86-64 and aarch64 (tests/vfpu_retail/run.sh). NaNs are
+// canonicalised unless RAWNAN=1. On x86 with SSE4.1 it also checks against PPSSPP JIT's SSE instructions.
+//
+// Usage: test_vfpu_retail [iters_per_op] [seed] [--nomodel]
 #define PSP_VFPU_CTRL_FROM_PPSSPP 1
 #include "psp_vfpu.h"
 #include "recomp.h"

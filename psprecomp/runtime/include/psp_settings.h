@@ -1,15 +1,16 @@
 // psp_settings.h — in-game settings menu.
 //
-// An animated screen (SettingsView, drawn by psp_savedata_dialog.cpp / psp_settings_render.inc with the game's theme
-// when its module installed one) shown as an overlay over the last game frame: a category sidebar, a scrolling list of
-// rows (toggles, choices, sliders, actions, text fields, sub-menus) and a description panel.
+// An animated settings screen (SettingsView) shown over the last game frame: category sidebar, scrolling rows and a
+// description panel; pad, keyboard, mouse and touch. While open the game is paused and sees no input. Choices apply
+// live and are saved to settings.ini (PSPRECOMP_SETTINGS overrides the path); saved values win over the PSPRECOMP_
+// display environment variables.
 //
 // Categories (L / R shoulder, Q / E or Tab, the sidebar): Display, Graphics, Image (colour; sub-menu HDR), Effects (lighting; sub-menu Ray
 // Tracing), Controls (touch screens only), Network (applied at once through psp_adhoc_configure; Discord status, psp_discord.h), Saves (the save
 // manager, hle/psp_saves_page.h), Cloud, Mods, System, Drivers (Android, Adreno) and Debug.
 //
-// Open / close: Esc or F1 on the keyboard; Guide, or both stick buttons (L3 + R3), on a game controller; the touch
-// controls' menu button; psp_settings_request_open() from a game module's own menu entry.
+// Open / close: Esc or F1; Guide or both stick buttons (L3 + R3) on a controller; the touch controls' menu button;
+// psp_settings_request_open() from a game module's menu entry. PSPRECOMP_SETTINGS_MENU=0 disables it.
 #pragma once
 
 #include <cstdint>
@@ -32,22 +33,23 @@ struct PspFrameRateHook {
 void psp_settings_set_frame_rate_hook(const PspFrameRateHook& hook);
 
 /// A game module with an alternative voice language registers this; without it (or while `available` says no, i.e. no
-/// voice pack is installed) the menu has no Voice row.
+/// voice pack is installed) the menu has no Voice row. The choice is saved as `voice=en|jp` and exported as
+/// PSPRECOMP_VOICE at the next start (the game reads it once, while loading).
 struct PspVoiceHook {
     bool (*available)();
 };
 void psp_settings_set_voice_hook(const PspVoiceHook& hook);
 
-/// Same idea for texture packs: while `available` says a pack is installed, Settings > Graphics has a Texture Pack row
-/// (Off or one of the installed packs, psp_texpacks.h; saved as `hd_textures=0|1` plus `texture_pack=<id>` /
-/// `texture_pack_at=<when>`, exported as PSPRECOMP_TEX_REPLACE / PSPRECOMP_TEXPACK_ID / PSPRECOMP_TEXPACK_AT at the
-/// next start) and a row that deletes a pack.
+/// Texture packs: while `available` says one is installed, Settings > Graphics has a Texture Pack row (psp_texpacks.h;
+/// saved as `hd_textures`, `texture_pack`, `texture_pack_at`, exported as PSPRECOMP_TEX_REPLACE / PSPRECOMP_TEXPACK_ID
+/// / PSPRECOMP_TEXPACK_AT at the next start) and a delete row. `mods_dir`: the folder holding texpacks/ (and textures/
+/// of older releases).
 struct PspTexPackHook {
     bool (*available)();
     std::string (*mods_dir)() = nullptr;
-    // A pack the game can download itself (Dissidia: Dissidia Recomp HD, games/dissidia/runtime/texpack_download.cpp):
-    // while none of id `download_id` (or named `download_name`) is installed, the page has a "Download <download_name>"
-    // row.
+    // A pack the game can download itself (texpack_download.cpp): while none of id `download_id` (or named
+    // `download_name`) is installed, the page has a "Download <download_name>" row. `download` runs on a worker thread
+    // and installs into <mods_dir>/texpacks/<download_id>: progress 0-100 in `pct`; false and `err` on failure.
     const char* download_id = nullptr;
     const char* download_name = nullptr;
     const char* download_help = nullptr;
@@ -58,10 +60,12 @@ struct PspTexPackHook {
 };
 void psp_settings_set_texpack_hook(const PspTexPackHook& hook);
 
-/// A game module that can install mods from a file or folder (Dissidia: an .xdelta ISO patch, DLC from a folder or a
-/// zip) registers this: the Mods page then has an Install row that opens the system's file picker (psp_file_dialog.h)
-/// and hands the picked file to `start`, which works on its own thread; `status` is polled while the page is open
-/// (`revision` changes with the text, `busy` while it works).
+/// A game module that installs mods from a file or folder registers this: the Mods page gets an Install row that opens
+/// the file picker and hands the choice to `start` (own thread); `status` is polled while the page is open (`revision`
+/// changes with the text, `busy` while working).
+///
+/// Without a file picker (Steam Deck game mode), files ending in `extension` in the mods folder are installed instead.
+/// The strings must stay valid (string literals).
 struct PspModInstaller {
     const char* label;
     const char* help;
@@ -81,6 +85,7 @@ void psp_settings_add_mod_installer(const PspModInstaller& inst);   // one more 
 
 /// A game module adds an on/off row to the Mods page, above the mod list (up to 8): saved in settings.ini under `key`
 /// ("1" / "0"; nothing saved = `def`), read back with psp_mod_option_on. Strings must stay valid (string literals).
+/// Takes effect at the next start.
 struct PspModOption {
     const char* label;
     const char* help;
@@ -144,8 +149,8 @@ bool psp_settings_menu_open();
 /// True while Settings > Controls > Test Controls is showing: the on-screen touch controls then stay live over it (they are under test).
 bool psp_settings_test_open();
 
-/// Any thread: ask for the menu to open (the game's own menu entries - title screen, main menu, pause menu - call
-/// this).
+/// Any thread: ask for the menu to open (the game's own menu entries call this). Takes effect on the main thread's next
+/// tick; does nothing while the menu is already open or in a multiplayer session.
 void psp_settings_request_open();
 
 /// Any thread: open the menu on its Saves category (import / export, backups, cloud conflicts); the game's save list does this on Triangle.
@@ -166,7 +171,8 @@ bool psp_settings_take_gate_dirty();
 /// until every button is released (`raw_buttons` = the host's PSP button bits).
 bool psp_settings_block_input(uint32_t raw_buttons);
 
-/// A game module's report: true while a battle (the in-game scene) runs, false in the menus and everywhere else.
+/// A game module reports true while a battle (the in-game scene) runs, false elsewhere. This picks which render scale
+/// (Menus or In Game) is live; the switch happens while the game thread waits at the vblank. Any thread.
 void psp_settings_set_in_game(bool in_game);
 
 /// Guest threads (vblank wait): blocks while the menu is open (and briefly while a render scale switch is applied).

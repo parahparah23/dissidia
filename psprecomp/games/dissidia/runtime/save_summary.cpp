@@ -1,6 +1,6 @@
-// What a Dissidia 012 GameData save holds, in one line for the cloud conflict screen (psp_savemgr::set_summary_hook).
-// Layout (tools/savetool, docs/savedata.md): 31 character records of 0x778 bytes, id at +0 (1..32, 23 unused), level at
-// +1, u32 experience at +4, ability slots at +0x10..+0x6F (0xFF = empty).
+// What a Dissidia 012 GameData save holds, in one line for the cloud conflict screen. The save is encrypted with the
+// game's sceUtilitySavedata key, remembered at first use, so summaries exist from then on. 31 character records of
+// 0x778 bytes: id at +0 (1..32, 23 unused), level +1, u32 experience +4, ability slots +0x10..+0x6F (0xFF = empty).
 //
 // Result: "chars=<characters with a level>;maxlv=<highest level>;maxname=<its owner>;sumlv=<all levels added>;exp=<all experience>;abil=<abilities>"
 #include "../../../runtime/src/hle/psp_savedata_crypto.h"

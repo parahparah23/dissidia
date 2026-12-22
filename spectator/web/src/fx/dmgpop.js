@@ -1,6 +1,6 @@
-// Floating damage popups above the victim: HP damage = big amount + a small "Attacker -> Victim (move)" line, BRV
-// damage = a small number + the move name when known. Plain DOM (fx layer), same in the 3D and 2D views; in 'calm'
-// (reduced motion) the CSS only fades them in place.
+// Damage popups above the victim: HP = big amount + "Attacker -> Victim (move)", BRV = small number + move name. HP
+// hits of one multi-hit attack (same victim, < 0.6 s apart) share one popup with a growing total; quick hits stack
+// upward. Plain DOM, same in 3D and 2D; 'calm' (reduced motion) only fades.
 import { h, fmtNum } from '../ui/dom.js';
 import { charName, fighterColor } from '../protocol.js';
 import { charAt } from '../chartrack.js';

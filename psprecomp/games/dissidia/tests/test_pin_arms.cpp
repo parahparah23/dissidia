@@ -1,5 +1,6 @@
-// Host test for roster.cpp's arms-riding-magi hook with several arm sets and spin. Fake guest RAM, a fake FUN_08AD20BC
-// (bullet visual pass) and FUN_0880EA20 (bone_post_hook -> apoc_bone_post), as test_apoc_arms.cpp.
+// Host test for roster.cpp's arms-riding-magi hook with several arm sets and spin (roster.txt `apocarms=` repeated,
+// `pinspin=BONE,DEG,AX,AY,AZ`), against fake guest RAM and fake game functions, as test_apoc_arms.cpp. g++ -std=c++17
+// -I<repo>/runtime/include -I<repo>/work/output/include -I<repo>/games/dissidia/runtime
 //       -o /tmp/test_pin_arms test_pin_arms.cpp; /tmp/test_pin_arms
 #include "../runtime/roster.cpp"
 #include <map>

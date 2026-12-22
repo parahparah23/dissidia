@@ -1,5 +1,6 @@
 // Host test for the cloud sync service (psp_cloud_service): configuration file, start-up sync, push-only sync after a
 // save, conflicts that wait for a choice, the Google sign-in flow against the fake server, sign-out and persistence.
+// The worker thread is real; "the other device" is a second install synced through the same cloud folder.
 #include "psp_cloud_service.h"
 #include "psp_cloud_providers.h"
 #include "psp_http.h"

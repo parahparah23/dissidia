@@ -38,12 +38,15 @@ uint8_t dissidia_tagteam_lobby_teams_get();
 void dissidia_tagteam_lobby_teams_set(uint8_t packed);
 int dissidia_tagteam_lobby_stagecap();              // tagteam.cpp: the Teams mode's ON STAGE: fighters at once (0 = every seat, up to 6; else 4 / 3)
 void dissidia_tagteam_lobby_stagecap_step(int dir);  // the host steps it (Everyone -> 4 -> 3)
-// from 3 up a TEAM total shared by the members (budget_on); team_budget: per team the fighters humans + CPU main
-// reserve (hard) / all used, and each CPU row's count
+// FIGHTERS from 3 up: a TEAM total shared by the members (budget_on); team_budget: per team the fighters humans + CPU
+// main reserve (hard) / all used, and each CPU row's count
 bool dissidia_tagteam_budget_on(); void dissidia_tagteam_team_budget(int m, const int* hn, const int* ht, int nh, const int* ct, int nc, int hard_out[8], int used_out[8], int cpu_out[12], const uint8_t* cap = nullptr);
-// the players' edits of the CPU rows, kept by the room host. A member asks the host for a change (side channel 8,
-// tagteam_menu.cpp cpuedit_pump), the host applies it and sends the table to every copy; the battle takes it from the
-// host's roster (tail 'C'). Only when every copy in the group knows it (beacon byte 22 bit 2).
+// The players' edits of the CPU rows, kept by the room host, per row k and slot q (0 main, 1 tag-in, 2-4 3rd..5th). ch:
+// 0 = line-up's fighter, else that character; job: 0 = line-up's, 16 + j = job j; cap: 0 = as many as the budget
+// leaves, 1-5 = at most that.
+//
+// Members ask the host (side channel 8), which applies and broadcasts the table; the battle reads the host's roster
+// (tail 'C'). Only when every copy knows it (beacon byte 22 bit 2).
 struct CpuEdits { uint8_t cap[12] = {}; uint8_t ch[12][5] = {}; uint8_t job[12][5] = {}; };
 static_assert(sizeof(CpuEdits) == 132, "CpuEdits rides the side channel and the roster tail as 132 bytes");
 CpuEdits& dissidia_tagteam_cpuedit();          // the menus' table (the host's own, a member's copy of the host's)

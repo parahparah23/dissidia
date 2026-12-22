@@ -576,8 +576,8 @@ static void init_boot_module_tracking() {
     g_modules.push_back(boot_mod);
 }
 
-/// Check if a path refers to BOOT.BIN. Primary: case-insensitive last-component match. Fallback: scan entire path for
-/// "BOOT.BIN" substring.
+/// Check if a path refers to BOOT.BIN: case-insensitive last-component match, else a "BOOT.BIN" substring anywhere,
+/// which handles paths corrupted by LWL/LWR string copies such as "0sdisc0:0s/PSP_GAME/SYSDIR/BOOT.BIN".
 static bool path_is_boot_bin(const char* path) {
     // Primary: check last path component
     const char* slash = std::strrchr(path, '/');
@@ -1282,9 +1282,9 @@ static void hle_sceUtilityGetSystemParamInt(
 }
 
 // ---- Utility dialog status protocol (savedata, msg dialog) ----
-// PSP utility dialogs share a status machine (PPSSPP Core/Dialog/PSPDialog.h DialogStatus): NONE(0) -> InitStart ->
-// INITIALIZE(1) -> RUNNING(2) -> FINISHED(3) -> ShutdownStart -> SHUTDOWN(4) -> NONE(0) GetStatus auto-advances
-// INITIALIZE->RUNNING and SHUTDOWN->NONE (PPSSPP PSPDialog::GetStatus with UseAutoStatus).
+// PSP utility dialog status machine (PPSSPP PSPDialog.h): NONE(0), InitStart, INITIALIZE(1), RUNNING(2), FINISHED(3),
+// ShutdownStart, SHUTDOWN(4), NONE. GetStatus auto-advances INITIALIZE->RUNNING and SHUTDOWN->NONE. With no dialog UI,
+// the RUNNING poll does the work, writes common.result (offset +28) and advances to FINISHED.
 static constexpr int32_t PSP_UTILITY_STATUS_NONE = 0;
 static constexpr int32_t PSP_UTILITY_STATUS_INITIALIZE = 1;
 static constexpr int32_t PSP_UTILITY_STATUS_RUNNING = 2;
@@ -1676,7 +1676,7 @@ static std::string g_sd_chosen_save;
 
 // ---- shared save folders across game regions ----------------------------
 // A game module may declare that several disc IDs are the same game (psp_savedata_set_shared_ids): their save folders
-// are then one set.
+// are then one set, and a request for <ID><slot> uses whichever region's folder exists, so saves carry across regions.
 static std::vector<std::string> g_sd_shared_ids;
 // Further groups of IDs that are one game's regions (psp_savedata_add_shared_group): e.g. the first Dissidia's, whose saves the
 // New Game import of Dissidia 012 asks for under one region's ID.
@@ -2009,7 +2009,8 @@ static int32_t savedata_do_list(uint8_t* rdram, uint32_t p) {
 }
 
 // SceUtilitySavedataFileListInfo: u32 maxSecure, maxNormal, maxSystem, resultSecure, resultNormal, resultSystem,
-// secureAddr, normalAddr, systemAddr.
+// secureAddr, normalAddr, systemAddr. Entry (80 bytes): u32 st_mode, u32 st_attr, u64 st_size, 3x ScePspDateTime, char
+// name[16].
 static int32_t savedata_do_files(uint8_t* rdram, uint32_t p,
                                  const std::string& dir) {
     if (!sd_is_dir(dir)) return int32_t(SCE_UTILITY_SAVEDATA_ERROR_RW_NO_DATA);
@@ -2046,7 +2047,8 @@ static int32_t savedata_do_files(uint8_t* rdram, uint32_t p,
 }
 
 // secure = SAVE/AUTOSAVE/LISTSAVE/MAKEDATASECURE/WRITEDATASECURE: the data file is encrypted and PARAM.SFO signed
-// (PPSSPP's default). sub_write = WRITEDATA(SECURE): update one file in an existing save.
+// (PPSSPP's default). sub_write = WRITEDATA(SECURE): update one file in an existing save. PSPRECOMP_NO_SAVE=1 (test
+// mode): every save write / delete is skipped but reported as success.
 bool psp_no_save() {
     static const bool on = std::getenv("PSPRECOMP_NO_SAVE") && std::getenv("PSPRECOMP_NO_SAVE")[0] && std::getenv("PSPRECOMP_NO_SAVE")[0] != '0';
     return on;
@@ -2381,7 +2383,7 @@ static bool sd_ui_step(uint8_t* rdram, uint32_t p, uint32_t mode,
         std::chrono::steady_clock::now().time_since_epoch()).count();
     const uint32_t buttons = sd_pad_buttons();
     // The settings menu was opened since the list was built (Triangle, or the Guide button): the saves may have changed
-    // there (import, restore, a cloud download).
+    // there (import, restore, a cloud download), so collect the entries again once it is closed.
     if (sd_manager_enabled() && psp_settings_open_serial() != g_sd_ui.settings_serial && !psp_settings_menu_open()) {
         g_sd_ui.settings_serial = psp_settings_open_serial();
         const int keep = g_sd_ui.dlg.selected();
@@ -2565,6 +2567,9 @@ static void hle_sceUtilityMsgDialogUpdate(
 // +0x0C unk, +0x10 inputtype, +0x14 lines, +0x18 unk, +0x1C u16* desc,
 // +0x20 u16* intext, +0x24 s32 outtextlength, +0x28 u16* outtext,
 // +0x2C s32 result, +0x30 s32 outtextlimit.
+// After InitStart the dialog reports INITIALIZE, then RUNNING for OSK_RUNNING_TICKS polls, then shows the on-screen
+// keyboard until the player picks Done. With PSPRECOMP_OSK_TEXT set, PSPRECOMP_OSK_AUTO=1 or PSPRECOMP_SAVEDATA_AUTO it
+// completes at once with PSPRECOMP_OSK_TEXT, else the initial text, else "PLAYER".
 static constexpr uint32_t OSK_DATACOUNT_OFFSET = 0x30;
 static constexpr uint32_t OSK_DATA_OFFSET = 0x34;
 static constexpr uint32_t OSKDATA_INTEXT_OFFSET = 0x20;
@@ -2764,7 +2769,8 @@ static void hle_sceUtilityHtmlViewerUpdate(
 }
 
 // ---- MsgPipe (Kernel message pipes) ----
-// PSP MsgPipes are byte streams with no message boundaries (PPSSPP Core/HLE/sceKernelMsgPipe.cpp semantics).
+// PSP MsgPipes are byte streams with no message boundaries (PPSSPP Core/HLE/sceKernelMsgPipe.cpp semantics). Producers
+// and consumers are different OS threads (e.g. Patapon's sound command bus), so the map and FIFOs are mutex-guarded.
 
 struct PspMsgPipe {
     std::deque<uint8_t> fifo;

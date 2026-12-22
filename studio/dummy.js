@@ -4,6 +4,7 @@
    the movement (drag to a point in front of the attacker, straight flight, launch), the spec record 0 gravity (g =
    2·3.75/42² m/tick²), 50-tick hit-stun motions, a fresh 50 ticks on every hit, no juggle cap, 702/752 down
    (invincible, can act at 70), 102 landing (can act at 14).
+   Approximations (the note leaves them open, or the studio has no world):
      - contact is the game's (below), but the dummy's hurt spheres stay in the rig's standing pose (they don't follow
        its hit-stun motions);
      - projectiles fly as the game flies them (magi.js), but an origin-6 shot starts at its effect record's bone and
@@ -275,7 +276,7 @@ function dmPushVec(xc, xr, yc, yr) {
 }
 /* FUN_0883E3BC: how d splits between the mover (self) and the fighter it walks into (other). mass 1000 with
    heavy_body (0x004B), else 100; cant_be_pushed (0x0049) on the OTHER side makes the mover take it all (on its own
-   side it does nothing). */
+   side it does nothing). Returns [self's move, other's move]; self moves back (−), other forward (+). */
 function dmPushSplit(d, self, other) {
   const mS = self.heavy ? 1000 : 100, mO = other.heavy ? 1000 : 100;
   if (other.unpushable && !self.unpushable) return [vMul(d, -1), v3(0, 0, 0)];
@@ -313,7 +314,9 @@ function dmShotAt(id, fire, n) {
     return new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(z, d)).setPosition(q.p.x, q.p.y - H, q.p.z);
   } };
 }
-/* apocarms=ARM0,NARM,ID1[,ID2..] (runtime roster.cpp apoc_bone_post): the move's royal arms ride their magi bullets. */
+/* apocarms=ARM0,NARM,ID1[,ID2..] (runtime roster.cpp apoc_bone_post): the move's royal arms ride their magi bullets.
+   A newborn listed bullet takes the nearest free arm (at most 3 m) that the motion showed within the last 12 ticks;
+   while it lives the arm sits on it, blade (+Y) along the flight, scale 1. */
 /* what the simulation adds to the effect preview (app.js passes it as extra instances): the contact effect of every
    projectile hit on the dummy, and the shots born of a hit (link_hit, and their own children), flown as simulated */
 function dmSimFxInsts() {
@@ -421,7 +424,8 @@ function dmApocArmAt(rides, b, T) {
   }
   return M;
 }
-/* every apocarms= ride of the press on show: [{arm, T0, life, at(T) -> the arm's world matrix}] in press ticks. */
+/* every apocarms= ride of the press on show: [{arm, T0, life, at(T) -> the arm's world matrix}] in press ticks.
+   Dummy on: the simulation's bullets (DM.apoc); off: each listed bullet flown as fx.js fxShot flies it. */
 function dmApocRides() {
   const Y = new THREE.Vector3(0, 1, 0), out = [];
   const onFlight = (p, d) => new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(Y, d.normalize())).setPosition(p);
@@ -471,7 +475,8 @@ function dmApocRides() {
 }
 /* armtrail=ID,SLOT0,NSLOTS,ARM0:N:BIT0:DRAW,... (roster.cpp armtrail_bone_post + its FUN_0884E660 wrapper): arm k of
    a set leaves the first FEPA record of trail id ID with mask bit BIT0+k while it is shown (bone scale > 0.05 and
-   its draw part drawn), on at most NSLOTS slots at once (earlier sets win). */
+   its draw part drawn), on at most NSLOTS slots at once (earlier sets win).
+   The preview plays the trail on the arm as it moves it (riding its bullet under apocarms=). -> extra fx instances */
 function dmArmTrailInsts() {
   const h = ((S.mod && !(S.rig && S.rig.retail) && S.mod.runtime_hooks) || []).find((x) => typeof x === 'string' && x.startsWith('armtrail='));
   if (!h || S.fxEdit || !S.gmo || !view.root || !view.bones || !S.fx || typeof curTL !== 'function') return [];
@@ -552,8 +557,9 @@ function dmSpheres(pose, group) {
 }
 /* The game's contact test (docs/archive/hit-contact): every volume is a sphere, hit when |b − a|² < (ra + rb)². Only
    kind 4 spheres of the armed group hurt (kind 6 = clash / guard, 5 = projectile, 7 = trail points); the defender's
-   hurt spheres are its group-0 kind 3 (legs) then kind 2 (hip, neck). A window's first tick only records positions,
-   so it connects from start + 1. Attack classes 4, 5, 9 and 12–15 never hurt. */
+   hurt spheres are its group-0 kind 3 (legs) then kind 2 (hip, neck). Each kind 4 sphere is also swept back toward
+   where it was last tick, one copy every r metres until the gap left is at most 1.5 r. A window's first tick only
+   records positions, so it connects from start + 1. Attack classes 4, 5, 9 and 12–15 never hurt. */
 const DM_NO_HURT = new Set([4, 5, 9, 12, 13, 14, 15]);
 function dmHurtLocal() {                     // the rig's own hurt spheres in its standing pose, relative to its root
   const row = F(msPath('motion_map.json')).rows.find((r) => r.script === 1), mo = row ? row.motion : 0;

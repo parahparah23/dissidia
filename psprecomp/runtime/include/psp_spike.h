@@ -1,10 +1,8 @@
 #pragma once
-// Always-on game-thread SPIKE logger: every game-thread frame longer than PSPRECOMP_SPIKE_MS (default 100, 0 = off)
-// gets ONE "[SPIKE]" line in the log: total ms, the phase breakdown (guest logic, GE list processing and, inside it,
-// vertex decode, texture bind/decode/upload, texpack loads, pipeline/shader creation, rt capture / persist merge,
-// fx_track, ip_apply, MenuLayer HUD, mutex waits, HLE calls top 3), counts (GE lists, prims, draws) and the host PCs a
-// sampling watchdog caught while the frame ran (SIGPROF every 5 ms once the frame is older than ~40 ms; Linux only).
-// tools/spike_symbolize.sh turns the "pc=module+0xOFF" entries into symbols.
+// Always-on game-thread SPIKE logger: every frame longer than PSPRECOMP_SPIKE_MS (default 100, 0 = off) logs ONE
+// "[SPIKE]" line with total ms, phase breakdown, counts and host PCs sampled by a watchdog (Linux only;
+// tools/spike_symbolize.sh symbolizes them). Hot path: scopes add TSC ticks to a per-frame struct, game thread only; no
+// locks or allocation.
 #include <atomic>
 #include <chrono>
 #include <cstdint>

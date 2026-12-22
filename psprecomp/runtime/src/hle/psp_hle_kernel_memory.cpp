@@ -42,8 +42,9 @@
 
 
 // ---- Heap Allocator ----
-// Bump allocator for PSP user memory. Grows upward from the heap start. Revisit (drop the alignment) only when a game
-// actually needs the headroom below the next 16 MB boundary.
+// Bump allocator for PSP user memory, growing up from the heap start: RECOMP_HEAP_BASE (first 64K-aligned address past
+// the image) aligned up to 16 MB, a game-agnostic rule. A manifest [module] heap_base pin (RECOMP_HEAP_OVERRIDE)
+// bypasses it; [runtime] host_heap_start (RECOMP_HOST_HEAP_START) takes precedence over both.
 static constexpr uint32_t k_heap_start =
     (RECOMP_HOST_HEAP_START != 0x0U)
         ? RECOMP_HOST_HEAP_START
@@ -198,8 +199,8 @@ static void hle_sceKernelGetMemoryBlockAddr(
 }
 
 // sceKernelAllocMemoryBlock(name, type, size, params) / GetMemoryBlockAddr / FreeMemoryBlock: the 6.xx SDK block API
-// (SysMemUserForUser NIDs 0xFE707FDF, 0xDB83A952, 0x50F61D8A — absent from the NID database, so the generated stub
-// table carries the NID_0x fallback names).
+// (SysMemUserForUser NIDs 0xFE707FDF, 0xDB83A952, 0x50F61D8A, absent from the NID database, hence NID_0x stub names).
+// Same arena as partition memory.
 static void hle_sceKernelAllocMemoryBlock(uint8_t* rdram, recomp_context* ctx) {
     uint32_t name_ptr = static_cast<uint32_t>(ctx->r[4]);
     uint32_t size = static_cast<uint32_t>(ctx->r[6]);
@@ -310,10 +311,9 @@ uint32_t psp_kmem_bump_alloc_named_r2(uint32_t size, const char* name) {
 }
 
 // ---- High region (region 3): guest addresses above the 64 MB RAM ----
-// Guest memory is rdram + psp_off(addr) over a 128 MB mapping (psp_memory.h). RAM uses offsets 0x00000000-0x03FFFFFF
-// (guest 0x08000000-0x0BFFFFFF); of the upper half only VRAM (2 MB at offset 0x04000000, mirrors at most up to
-// 0x04800000) is ever touched. So guest 0x0C800000-0x0FFFFFFF (offsets 0x04800000-0x07FFFFFF, 56 MB) is mapped, unused,
-// and addressable by the recompiled code without any change.
+// Guest memory is rdram + psp_off(addr) over a 128 MB mapping (psp_memory.h). Guest 0x0C800000-0x0FFFFFFF (56 MB) is
+// mapped, unused by the PSP, and handed out ONLY through psp_kmem_bump_alloc_hi. Every guest-pointer range check that
+// can see such a block must use psp_guest_ok / psp_guest_addr_ok instead of a hard-coded `< 0x0C000000`.
 static_assert(PSP_HI_RAM_BASE >= PSP_RAM_BASE + PSP_VRAM_BASE + 0x00800000U,
               "region 3 must start above VRAM and its mirrors (offset 0x04800000)");
 static_assert(PSP_HI_RAM_END - 1 <= PSP_RAM_BASE + PSP_ADDR_MASK, "region 3 must fit the 0x07FFFFFF address mask");

@@ -34,7 +34,9 @@ FAST_MS = 15000     # each FF lease; renewed every few seconds, so a driver that
 FAST_X = 4          # FF speed cap (times real time): uncapped (~1500 frames/s), the title's idle timer ran out and
                     # started the attract movie before a press got through
 
-# Places in the 480x272 screenshot (x0, x1, y).
+# Places in the 480x272 screenshot (x0, x1, y). The menus' highlight bar is dark blue (about 120, 115, 205) on a near
+# white list; Player Select's tab is blue as well and its header bar grey-blue (the title, save list and menus are light
+# there).
 STORY_ROW, BATTLE_ROW, QUICK_ROW = (330, 400, 65), (330, 400, 89), (360, 420, 107)
 SELECT_TAB, SELECT_HEADER = ((35, 60, 39), (100, 125, 39)), (10, 30, 17)
 

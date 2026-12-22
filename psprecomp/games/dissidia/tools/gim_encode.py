@@ -277,7 +277,8 @@ def frame_tile(src, size, crop=None, shift=(0, 0), template=None, scale=1, cutou
         box = Image.new("RGBA", (w, fh), (255, 255, 255, 0))
         box.alpha_composite(face)
         # Clip to the face box all retail tiles share: tile_box_mask.png = the union of the alpha of the 34 retail grid
-        # tiles (menu_pk_free_battle_gim_0..3).
+        # tiles (menu_pk_free_battle_gim_0..3). Not the template's own alpha, which is another character's figure and
+        # would cut the new one to its outline.
         boxmask = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tile_box_mask.png")
         if os.path.exists(boxmask) or template is not None:
             mask = (Image.open(boxmask).convert("L") if os.path.exists(boxmask) else template.getchannel("A"))
@@ -298,8 +299,10 @@ def frame_tile(src, size, crop=None, shift=(0, 0), template=None, scale=1, cutou
     return out
 
 
-# In-battle HUD portrait (menu/jp/battle/chara_image/p_<code>_{1p,2p,3p}.gim, 128x128, the same layout for all three
-# costumes).
+# In-battle HUD portrait (menu/jp/battle/chara_image/p_<code>_{1p,2p,3p}.gim, 128x128). The HUD draws the star frame;
+# the texture holds only a head-and-shoulders cut-out in box x 41..85, y 50..101 (hair may reach x 40 / y 48), clipped
+# below the middle by an ellipse (centre 66.5, 79.6, half axes 18 x 21.4, bottom row 100), 1 px antialiased. Elsewhere
+# alpha 0, palette entry 255.
 HUD_BOX = (41, 52, 85, 101)
 HUD_ELLIPSE = (66.5, 79.6, 18.0, 21.4)           # lower clip of a cut-out (cx, cy, a, b)
 def knockout_white(img, tol=22):

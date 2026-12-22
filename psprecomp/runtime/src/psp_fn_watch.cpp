@@ -1,6 +1,6 @@
 // PSPRECOMP_FN_WATCH=<hexaddr>[,<hexaddr>...]: wrap the listed recompiled functions and log their inputs (a0-a3, t0-t3,
-// stack args, float args, 4 words behind pointer args) on entry and their results (v0, v1, f0, same pointer words) on
-// exit.
+// stack and float args, 4 words behind pointer args) and results (v0, v1, f0, same words). PSPRECOMP_FN_WATCH_MAX caps
+// logged calls per function (default 300); PSPRECOMP_FN_WATCH_SKIP skips the first N.
 #include "recomp.h"
 #include "psp_memory.h"
 #include <cstdio>

@@ -1,5 +1,7 @@
 #pragma once
 // PSP-faithful Refer*Status guest-struct layouts and fill protocols.
+// Oracle: PPSSPP Core/HLE/sceKernelThread.{h,cpp} and sceKernelEventFlag.cpp. Pure layout/encoding logic shared by
+// psp_hle_kernel_thread.cpp / psp_hle_kernel_eventflag.cpp; unit-tested by tests/test_refer_info.cpp (no SDL/GL deps).
 
 #include <cstdint>
 #include <cstring>
@@ -35,9 +37,9 @@ struct PspThreadStatusEncoding {
 
 /// Explicit map: internal scheduler ThreadStatus -> PSP encodings.
 ///
-/// GUARD G1 (dothack-L6 verification): the internal enum (psp_scheduler.h: DORMANT=0 READY=1 RUNNING=2 WAIT=3 DEAD=4
-/// WAIT_SLEEP=5) is nearly the inverse of the PSP encodings, and internal DEAD(4) collides with PSP WAIT(4) — a
-/// cast-through would be silently wrong.
+/// GUARD G1: the internal enum (psp_scheduler.h: DORMANT=0 READY=1 RUNNING=2 WAIT=3 DEAD=4 WAIT_SLEEP=5) differs from
+/// the PSP encodings (internal DEAD(4) = PSP WAIT(4)), so never cast through. Internal DEAD maps to PSP DORMANT(16),
+/// which game worker pumps treat as "worker exited".
 ///
 /// waitType: only WAIT_SLEEP is distinguishable today (the scheduler has a
 /// dedicated status for it — GUARD G6, no scheduler changes). A generic

@@ -2,7 +2,8 @@
 // picture-by-picture menu walk (docs/testing.md "Skipping the menu walk").
 //
 // The game polls the pad once per frame, and a poll is the one clock that does not depend on fast-forward or on the
-// harness, so the walk is replayed by poll number.
+// harness, so the walk is replayed by poll number. The title and save list take a varying number of frames, so the
+// first part is rule-driven and the rest is replayed relative to the moment the save finished loading:
 //   1. title:      CROSS (3 polls of every 15) until the save has loaded (PSPRECOMP_SAVEDATA_AUTO=1 is set for the replay: the
 //                  save list dialog reads the host pad directly, so a replay could not confirm it)
 //   2. (without SAVEDATA_AUTO: the list dialog: after a short settle one CROSS)
@@ -176,7 +177,7 @@ void force_cpu_char(int to) {
     if (rec[1] < 1 || rec[1] > 100 || to <= 0) return;
     const int from = rec[0];
     if (from != to) { if (ids[-6] == 1 && ids[0] == from && ids[1] == 0xFF) ids[0] = static_cast<uint8_t>(to); rec[0] = static_cast<uint8_t>(to); std::fprintf(stderr, "[FFA] enemy fighter of round 1: charId %d -> %d\n", from, to); }
-    // the LOOK picked for P2 in Player Select (Alt 1 / Alt 2 = the 2P / 3P model entry; every look in the record's
+    // The LOOK picked for P2 in Player Select (Alt 1 / Alt 2 = the 2P / 3P model entry; every look in the record's
     // +0x774, as retail's 1-on-1 record).
     int want = model_id(to); const int lk = std::getenv("PSPRECOMP_TAGTEAM_FFA_LOOK_OLD") ? 0 : dissidia_tagteam_ffa_char_look(to);
     if (lk >= 2 && lk <= dissidia_tagteam_look_entry_max()) { const int mm = lk >= 4 ? dissidia_tagteam_look_model_id(to, lk) : model_id(to, lk); if (mm >= 0) want = mm; }
@@ -196,9 +197,9 @@ void force_human_chars(const uint8_t* c, int n) {
         rec[0] = static_cast<uint8_t>(to);
         std::fprintf(stderr, "[FFA] human fighter record: charId -> %d (%s)\n", to, src ? "its own save record" : "charId only");
     }
-    // the LOOK Player Select shows ("LOOK: Normal / Alt 1 / DLC 1", Square there) is the byte at +0x774 of the
-    // character's 0x778-byte save record (found by pressing Square in Quick Battle's Player Select and diffing all 31
-    // records: Lightning 4 -> 1).
+    // The LOOK Player Select shows is the byte at +0x774 of the character's 0x778-byte save record, and the battle
+    // loader applies it from there. So the model stays the first entry and the record's +0x774 is set to the save's
+    // look, also when the record already holds this character.
     int want = model_id(to); uint8_t lkv = 1;
     if (!std::getenv("PSPRECOMP_TAGTEAM_FFA_COSTUME_OLD")) { const uint32_t src = save_record(to); if (src) { const int pl = dissidia_tagteam_ffa_char_look(to); const uint8_t lk = pl ? static_cast<uint8_t>(pl) : *g_at(src + 0x774u); lkv = lk;
         if (lk >= 2 && lk <= dissidia_tagteam_look_entry_max()) { const int mm = lk >= 4 ? dissidia_tagteam_look_model_id(to, lk) : model_id(to, lk); if (mm >= 0) want = mm; }   // retail (checked with Lightning in 1-on-1: Alt 1 = look 2 -> model id 597 = P_GST130_2P, DLC 1 = look 4 -> 596 = the 1P entry + look 4 in the record)

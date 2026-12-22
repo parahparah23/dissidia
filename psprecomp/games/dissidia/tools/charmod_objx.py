@@ -111,7 +111,7 @@ NAMED = {
     0x0D10: ('homing_dash', ['speed', 'track_ticks', 'height', 'angle', 'distance', 'arrive_radius', 'max_ticks',
                              'vspeed']),
 }
-# see docs/moves-and-events.md. Ops whose ranged and keyed forms differ (0x0037, 0x0117) stay as hex.
+# See docs/moves-and-events.md. Ops whose ranged and keyed forms differ (0x0037, 0x0117) stay as hex.
 NAMED.update({
     0x0216: ('pin_physics_group', ['group', 'max_deg_per_tick']), 0x0126: ('slow_foe_exburst', ['speed']),
     0x0013: ('no_body_collision', []), 0x0548: ('lunge', ['pitch', 'yaw', 'speed', 'only_without_target', 'after_homing']),

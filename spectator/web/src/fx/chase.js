@@ -1,7 +1,6 @@
-// Is a CHASE event plausible? The game client now only sends one when a foe's blow-away is followed by the attacker's
-// dash; older stored replays fired on every blow-away. Shown / heard only when: both fighters valid and on opposite
-// teams, the attacker is fast-moving at the event (>= 3 units over the last 4 ticks), not out / KO, and the same victim
-// did not chase-flash within the last 3 s.
+// Is a CHASE event plausible? Older stored replays fired on every blow-away. Shown / heard only when: both fighters
+// valid and on opposite teams, the attacker is fast-moving (>= 3 units over the last 4 ticks), not out / KO, and no
+// chase flash on the same victim within 3 s. `memo` = per-viewer last time per victim.
 export function chasePlausible(session, match, e, memo) {
   const F = match.fighters, a = F[e.src], b = F[e.dst]; if (!a || !b || a.team === b.team) return false;
   const now = e.t != null ? e.t : session.clock, fr = session.frames, i = session.indexAt(now), j = Math.max(0, i - 4);

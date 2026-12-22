@@ -1,5 +1,6 @@
 // Dissidia Move Studio: one place to see a move's animation, place its events and tune its hits, working straight on a
-// character's mod folder (mods/<name>/moveset/p_<code>/).
+// character's mod folder (mods/<name>/moveset/p_<code>/). Files are read and written in the exact format
+// tools/charmod_objx.py writes, so `charmod.py build` (and run.sh) pick the changes up.
 'use strict';
 const $ = (id) => document.getElementById(id);
 const OPS = window.STUDIO_OPS;
@@ -201,7 +202,9 @@ const msPath = (p) => S.msDir + '/' + p;
 
 function markDirty(paths) { for (const p of paths) if (S.files[p]) S.files[p].dirty = true; refreshStatus(); }
 /* Undo / redo. An entry is the state of the files an edit touched, from before it: [{p, text | bin, dirty, f}] (f:
-   the file's record, to put back a file that was dropped since), or [{effe, dirty}] for the effect package. */
+   the file's record, to put back a file that was dropped since), or [{effe, dirty}] for the effect package. Undoing
+   pushes the state it replaces onto the other stack (redo); a new edit clears redo. A save sets dirty on every entry of
+   the files it wrote, so stepping back past it leaves the file changed. */
 const undoRec = (p, f) => (f ? { p, text: f.bin ? null : JSON.stringify(f.obj), bin: f.bin ? f.bin.slice() : null, dirty: f.dirty, f } : { p, gone: true });
 function pushUndo(paths) {
   S.undo.push(paths.map((p) => undoRec(p, S.files[p])));
@@ -665,7 +668,8 @@ function derive() {
     m.branchEx = m.steps.slice(m.branchAt).some((s) => /_EX|_E$/.test(actionTag(s.action)));   // its own actions named _EX: the EX Mode version
   });
   // an HP chain: a move with its own ability whose prereq's second entry is another command and whose first presses are
-  // that move's (all but its last, or all of them): Noctis's Katana of the Warrior after Armiger Assault.
+  // that move's (all but its last, or all of them): Noctis's Katana of the Warrior after Armiger Assault. It is that
+  // move's HP finisher, listed under it with the brave one.
   S.moves.forEach((m, i) => {
     const pre = (cmds[i] && cmds[i].prereq) || [], p = m.info && m.variantOf == null && pre[1] != null && pre[1] !== 0xFFFF ? byCmd.get(pre[1]) : null;
     if (!p || p === m || p.variantOf != null) return;
@@ -732,7 +736,9 @@ const view = (() => {
   const controls = new THREE.OrbitControls(camera, renderer.domElement);
   controls.target.set(0, 0.85, 0); controls.update();
   // Blender-style camera: drag (left or middle button) orbits, Shift+drag pans, Ctrl+middle-drag and the wheel zoom;
-  // right-drag still pans.
+  // right-drag still pans. OrbitControls already turns a Shift (or Ctrl / Cmd) rotate drag into a pan. The middle
+  // button orbits instead of zooming, except with Ctrl held; that is chosen just before OrbitControls sees the press (a
+  // capture listener on the canvas runs before its own).
   controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
   renderer.domElement.addEventListener('pointerdown', (e) => {
     controls.mouseButtons.MIDDLE = e.button === 1 && e.ctrlKey && !e.shiftKey ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE;
@@ -769,7 +775,9 @@ function partStates(t, tick) {
   }
   return st;
 }
-/* Weapon parts: every draw bone a ranged "show part" (0x011B) switches anywhere in the moveset. */
+/* Weapon parts: every draw bone a ranged "show part" (0x011B) switches anywhere in the moveset. The game
+   starts them hidden and a ranged show hides its bone again when it ends, so outside their show ranges they are not
+   drawn. Parts no event switches stay drawn. Cached until the next edit. */
 function weaponBones() {
   if (S.weaponBones && S.weaponBones.gen === S.gen) return S.weaponBones.set;
   const set = new Set();
@@ -828,7 +836,7 @@ function partDefault(b) {
   return !(g ? g.hidden.has(b) : false) && !weaponBones().has(b);
 }
 /* mod.json body.ex_parts: weapons the game draws in EX Mode only, in place of the others (retail Cloud's wep1, the
-   Ultima Weapon). */
+   Ultima Weapon). The game swaps them in its own code, not the moveset, so the preview is told. -> false: hide it */
 function exWeaponShown(name) {
   const ex = new Set((S.mod && S.mod.body && S.mod.body.ex_parts) || []);
   if (!ex.size) return true;
@@ -853,7 +861,8 @@ const exHook = (k) => ((S.mod && !(S.rig && S.rig.retail) && S.mod.runtime_hooks
 function exAwayDraws() { const h = exHook('exaway'); return h ? h.slice(7).split(/[,/]/).map(Number).filter((n) => n >= 0) : []; }
 function exRingDraw() { const h = exHook('armiger'); return h ? parseInt(h.slice(8).split(',')[3], 10) : -1; }
 /* mod.json ghostpin=M/M..,FIRST,LAST (roster.cpp ghostpin_bone_post): while one of those motions plays the
-   warp-ghost skeleton stays in the world where the motion started (the dodges the game moves him through itself). */
+   warp-ghost skeleton stays in the world where the motion started (the dodges the game moves him through itself).
+   With the dummy on the preview moves him too, so g_root is put back where it was on the motion's first tick. */
 function ghostPinOf() {
   const h = ((S.mod && S.mod.runtime_hooks) || []).find((x) => typeof x === 'string' && x.startsWith('ghostpin='));
   if (!h) return null;
@@ -897,8 +906,10 @@ function fxPoseAt(tick, mo = S.motion, pi = null) {   // mo, pi: an earlier pres
   }
   return FXP.map.get(key);
 }
-/* "Why do effects all vanish when a new animation starts? They should persist". In the game an effect lives out its
-   own lifetime (or its range) after the action that started it hands over; the preview only ran the press on show. */
+/* With the whole move playing, effects started by earlier presses run on, as in the game, where an effect lives out its
+   own lifetime (or its range) after the action that started it hands over; each on its own press's clock
+   (attached ones follow the bones, the rest stay put). Weapon trails, projectiles and (dummy on) contact effects are
+   left out. */
 function fxEarlierInsts(tickNow, now, base) {
   const W = tlWhole(); if (!W || !S.fx || !S.step) return [];
   const cur = W.segs[S.step.i]; if (!cur) return [];
@@ -1013,7 +1024,8 @@ function partLabelSpots() {
   });
   return out;
 }
-/* View → Hits: a tag on every hit. */
+/* View → Hits: a tag on every hit; with Dummy on where it landed, else at its sphere. Clicking one puts the press and
+   playhead on the hit and selects its event. */
 const hitsOn = () => { const cb = $('hitLabelsOn'); return !!cb && cb.checked; };
 function hitEvName(e) { const h = hitOf(e.hit); return h ? h.name || h.id : String(e.hit); }
 function hitLabelSpots() {
@@ -1623,8 +1635,9 @@ function renderTimeline() {
     const x = lanes ? Math.max(b.left + LABEL_W, Math.min(b.left + lanes.clientWidth - Math.max(6, px * 0.6), ev.clientX)) : ev.clientX;
     const G = Math.round(((x - r.left) - LABEL_W) / px * 2) / 2; if (tlWhole()) tlGoto(G); else setFrame(G);
   };
-  // scrubbing past either edge: the lanes scroll along while the pointer is held there, at an animation pace (request:
-  // "way too fast"): 8 frames a second just past the edge, up to 45 when far out, whatever the zoom.
+  // scrubbing past either edge: the lanes scroll along while the pointer is held there, at an animation pace: 8 frames
+  // a second just past the edge, up to 45 when far out, whatever the zoom. Nothing on the page is text-selected while
+  // scrubbing.
   let last = null, raf = 0, prevT = 0;
   const edge = (now) => {
     raf = 0; if (!last || !lanes) return;
@@ -1762,7 +1775,7 @@ function selectEvent(kind, idx, jump) {
 function selReveal() { const row = $('lanesInner') && $('lanesInner').querySelector('.lane.selrow'); if (row) row.scrollIntoView({ block: 'nearest' }); }
 /* the timeline from the keyboard: the lane labels are one tab stop (the selected one, else the first), ↑/↓ go from
    row to row, Enter selects (and moves the playhead), Alt+←/→ nudges the selected event half a frame, Shift+Alt+←/→
-   its end. */
+   its end. Nudges in a row (same event and edge, within 1.5 s) are one undo step. */
 const tlLabels = () => [...$('lanesInner').querySelectorAll('.lane-label[data-k]')];
 const tlLabelFocused = () => { const a = document.activeElement; return !!(a && a.matches && a.matches('#lanesInner .lane-label[data-k]')); };
 function tlFocusSel() { const el = $('lanesInner').querySelector('.lane.selrow .lane-label[data-k]'); if (el) { el.tabIndex = 0; el.focus({ preventScroll: true }); } }
@@ -1841,7 +1854,8 @@ function startDrag(ev, el) {
 
 /* ====================================================== inspector */
 const fTip = (t) => (t && typeof edTip === 'function' ? edTip(t) : '');   // the "?" help bubble (editors.js)
-/* Number fields step by what they hold. A field whose author set a step (frames 0.5, radii 0.05 ...) keeps it. */
+/* Number fields step by what they hold. A field whose author set a step (frames 0.5, radii 0.05 ...) keeps it. Else a
+   decimal field steps 0.1 (0.01 below 0.1, 1 from 50) and a whole number 1; Shift + arrows ×10, Alt + arrows ÷10. */
 function numStep(el) {
   if (!('step0' in el.dataset)) el.dataset.step0 = el.getAttribute('step') || '';
   const s0 = el.dataset.step0;
@@ -1887,7 +1901,8 @@ function effectSelect(v, attrs, noneZero) {
 const argLabel = (n) => (OPS.arg_labels && OPS.arg_labels[n]) || (n.charAt(0).toUpperCase() + n.slice(1)).replace(/_/g, ' ');
 function numField(label, value, attrs = '', tip = '') { return `<div class="field"><label>${label}${fTip(tip)}</label><input type="number" ${attrs} value="${esc(value)}"></div>`; }
 /* <details> sections (Parts › Hidden at start, Duplicate this animation, ...) stay open across re-renders: ticking a
-   part rebuilds the panel, which used to fold the list shut. */
+   part rebuilds the panel, which used to fold the list shut.
+   Key: the summary text without counts in brackets. */
 const DET_OPEN = new Set();
 const detKey = (d) => { const s = d.querySelector(':scope > summary'); return s ? s.textContent.replace(/\([^)]*\)/g, '').trim() : ''; };
 (function detWire() {
@@ -2003,7 +2018,8 @@ function wireStep() {
   };
 }
 /* the Animation section: Open in Blender in its header, the animation's name, length and users on one line, the rest
-   (events, the timeline hint, Duplicate) in a Details fold. */
+   (events, the timeline hint, Duplicate) in a Details fold. Then Travel, the parts shown at start and the runtime
+   hooks. */
 function renderAnimHTML() {
   const i = S.motion, t = curTL(), used = S.usedBy.get(i) || [], bl = S.rig && !S.rig.retail;
   let h = `<div class="sec" id="animSec"><h3>Animation${bl ? `<button type="button" class="mini" data-blopen="${i}" title="Show this animation in Blender to change the pose and timing (needs Blender open with the Dissidia add-on 0.24+). Save moves to folder there, then Reload here to see the change."><i class="ic ic-external-link" aria-hidden="true"></i> Open in Blender</button>` : ''}</h3>
@@ -2022,7 +2038,7 @@ function renderAnimHTML() {
   if (typeof tmgSafeHTML === 'function') h += tmgSafeHTML(i);
   if (typeof camkSafeHTML === 'function') h += camkSafeHTML(i);
   if (!t) return h;
-  // the parts drawn when it starts (request: "Is this just for showing and hiding parts?
+  // the parts drawn when it starts (Show / hide parts): ticked = shown; unticking writes a frame-0 hide_part_once.
   const hides = new Set(t.keyed.filter((e) => isSetupHide(e, 'keyed')).map((e) => partIndex(e.part ?? (e.args || [])[0])));
   const parts = S.gmo ? S.gmo.bones.map((b, bi) => ({ b, bi })).filter((x) => x.b.drawPart > 0) : [];
   parts.sort((a, b) => a.b.name.localeCompare(b.b.name, undefined, { numeric: true }));
@@ -2133,8 +2149,9 @@ function renderEvent(I, kind, idx, e) {
   if (trv) trvSafeWire(S.motion);
   const cp = $('cfxPick'); if (cp) cp.onclick = () => cfxOpen(cp, hitOf(e.hit), e, (fn) => hitEdit(p, kind, idx, fn));
 }
-/* the contact effect a hit plays where it lands, picked from a list (request: "This should let me choose the
-   effect"). A hit names a group bit, not an effect: every effect record whose mask has that bit plays (fxGroupHas). */
+/* the contact effect a hit plays where it lands, picked from a list. A hit names a group bit,
+   not an effect: every effect record whose mask has that bit plays (fxGroupHas). The list is the groups the character's
+   package has, each shown by its effect; hovering one previews it on this hit. */
 function cfxChoices() {
   if (!S.fx || typeof fxGroupHas !== 'function') return [];
   const by = new Map();
@@ -2208,10 +2225,9 @@ function cfxOpen(anchor, h, ev, apply) {     // apply(fn): the edit, as hitEdit 
   const cur = list.querySelector('.ap-row.cur'); if (cur) cur.scrollIntoView({ block: 'nearest' });
   q.focus();
 }
-/* the effect event's picker plays the effect under the pointer (request: "When adding an effect, can we show a
-   preview of the effect on screen"): the event's effect is swapped for the hovered one (not an edit: no undo step)
-   and loops for as long as that effect lasts; closing the list puts the effect and play / pause back (a pick then
-   commits as a normal edit). */
+/* the effect event's picker plays the effect under the pointer: the event's effect is swapped for the hovered one (not
+   an edit: no undo step) and loops; closing the list puts the effect and play / pause back. Only the effect plays:
+   playhead and pose hold still, and fxRefresh draws just this effect on its own clock (FXEV.t). */
 var FXEV = null;                         // var: fxRefresh (above) reads it, maybe before this line has run
 function fxEvPreview(p, kind, idx) {
   return (v) => {
@@ -2264,9 +2280,9 @@ function fxHTML(fi, id) {
     ${notes.length ? `<p class="note">Preview: ${esc(notes.join('; '))}.</p>` : ''}
     <div class="fxthumbs" id="fxThumbs"></div></div>`;
 }
-/* an effect event's placement (request: "If we can control the size and rotation can we add it to the inspector for
-   an effect"): the FEPA record(s) of the event's effect id hold where it plays relative to its bone (offset,
-   rotation in degrees, size). */
+/* an effect event's placement: the FEPA record(s) of the event's effect id hold where it plays relative to its bone
+   (offset, rotation in degrees, size). They belong to the id, so every event playing it changes; "Give this event its
+   own copy" first copies the record(s) to a new id. */
 const FX_EV_OPS = [0x0219, 0x042F, 0x0466];
 /* "A change goes to: This event / All N events": data that several events use (an effect placement, a hit, a hitbox group,
    a projectile). attr names the buttons' data attribute ("one" / "all"); cur is the current choice (default "one": the
@@ -2291,8 +2307,8 @@ function fxPlaceHTML(fi, id) {
     ${users > 1 && !S.readOnly ? scopeSeg('data-fxscope', S.fxScope, users, 'The first change gives this event its own copy of the placement (a new effect id); the others keep theirs', `Effect id ${id}'s placement, so every event that plays it`) : ''}
     <p class="note">Relative to ${r.bone ? 'the bone <b>' + esc(r.bone) + '</b>' : 'where the event puts it'}. ${users > 1 ? (S.fxScope === 'all' ? `Effect id ${esc(String(id))} is played by ${users} events: a change here changes all of them.` : `Effect id ${esc(String(id))} is played by ${users} events: your first change gives this one its own copy, the others stay as they are.`) : 'Only this event plays it.'}${fi.recs.length > 1 ? ` It has ${fi.recs.length} placements (by bone); a change here goes to all of them.` : ''}</p></div>`;
 }
-/* the bone an attached effect follows (FEPA +0xA8, by name, so any of the character's bones). "Why don't we add that
-   to placement?" (to move NOC_ARM_SUMMON from l_wep2 to the hand). */
+/* the bone an attached effect follows (FEPA +0xA8, by name, so any of the character's bones). Off for target-1 records
+   (the game ignores the name, fxRecBone) and for ids placed on several bones. */
 function fxBoneField(fi) {
   const r = fi.recs[0];
   if (!r || !r.bone) return '';
@@ -2465,7 +2481,8 @@ function hitCopyOf(h, hits) {
   const copy = JSON.parse(JSON.stringify(h)); copy.id = hex4(nid); copy.name = base + '_' + k; delete copy.name_raw;
   return copy;
 }
-/* a change to the hit of the event F(p)[kind][idx]: fn(hit) edits it. */
+/* a change to the hit of the event F(p)[kind][idx]: fn(hit) edits it. With "This event" and a hit
+   other events use too, the hit is first copied (hitCopyOf), all in one undo step. Returns the changed hit. */
 function hitEdit(p, kind, idx, fn) {
   const hp = msPath('hits.json'), h = hitOf(F(p)[kind][idx].hit); if (!h) return null;
   if (dscopeShared('hit', hitUsers(h).length)) {
@@ -2652,7 +2669,9 @@ function fxRollWire(p) {
 }
 
 /* ====================================================== checks */
-// The 16-at-once limit is the draw-part registry (Noctis: only the first 16 ranged hides of a timeline ever ran).
+// The 16-at-once limit is the draw-part registry (Noctis: only the first 16 ranged hides of a timeline ever ran). Other
+// ranged events have no such cap (retail Cloud runs 17 at once in _703A). Events after the animation's end are fine
+// too: the timeline keeps running while the last frame holds.
 const VIS_OPS = [0x011B, 0x011C];
 function runChecks() {
   const out = [];

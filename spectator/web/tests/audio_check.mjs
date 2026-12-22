@@ -1,5 +1,7 @@
-// Audio checks against the mock server (no sleeps: every step waits on a condition). Counts real
-// AudioScheduledSourceNode.start() calls.
+// Audio checks against the mock server (no sleeps: every step waits on a condition), counting real
+// AudioScheduledSourceNode.start() calls. A: no ISO (muted until a gesture, synthesised sounds, ambient loop, volumes
+// and toggle persist). B: mock ISO (the disc's SE, voice and ATRAC3plus music). C: replay (pause suspends, seek
+// restarts the music).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

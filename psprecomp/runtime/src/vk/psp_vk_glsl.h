@@ -1,5 +1,6 @@
 // GL-style GLSL (loose uniforms, version-less body) -> Vulkan GLSL 450 -> SPIR-V. The uber-shader and the user FX
-// shaders (FX_SHADERS.md) are written against OpenGL: loose `uniform` declarations, location-less varyings.
+// shaders (FX_SHADERS.md) are written against OpenGL (loose `uniform` declarations, location-less varyings), which
+// Vulkan lacks, so the text is converted:
 //   * every non-sampler `uniform` becomes a member of ONE std140 block (set 0, binding 0) shared by both stages;
 //     `bool` uniforms are stored as int and the name is #defined back to `(name != 0)`;
 //   * `uniform sampler2D` gets (set 1, binding n); in/out without a layout get a location (by name across stages);
@@ -45,10 +46,14 @@ enum class Stage { Vertex, Fragment, Compute };
 bool compile_to_spirv(Stage stage, const std::string& glsl450, std::vector<uint32_t>* spirv, std::string* err);
 
 /// SPIR-V through the on-disk cache: the key is a hash of the exact Vulkan GLSL text, so the files are portable between
-/// platforms (a desktop run fills the cache; an Android build without glslang loads it).
+/// platforms (a desktop run fills the cache; an Android build without glslang loads it). Directory:
+/// PSPRECOMP_VK_CACHE_DIR, else ~/.cache/dissidia-vk (XDG_CACHE_HOME). On a miss it compiles (when glslang is built in)
+/// and stores the result.
 bool compile_cached(Stage stage, const std::string& glsl450, std::vector<uint32_t>* spirv, std::string* err);
 
-/// Called (from any thread) when compile_cached misses the cache and is about to compile.
+/// Called (from any thread) when compile_cached misses the cache and is about to compile, for the "Compiling shaders"
+/// toast. set_compile_miss_hook(nullptr) or compile_miss_quiet(true) (boot warm-up, which has its own progress screen)
+/// silence it.
 void set_compile_miss_hook(void (*fn)());
 void compile_miss_quiet(bool quiet);
 /// A pipeline (driver-side shader compile) was created during play and took long: the same toast / hook as a SPIR-V miss.
@@ -62,7 +67,9 @@ bool load_cached_spirv(Stage stage, uint64_t hash, std::vector<uint32_t>* spirv)
 /// Whether the cache already holds the SPIR-V for this source (no compile, no read of the file's contents).
 bool cache_has(Stage stage, const std::string& glsl450);
 
-/// Shader recording: every source handed to compile_cached is also written once to <cache>/src/<hash>.<stage>.glsl.
+/// Shader recording (PSPRECOMP_VK_RECORD=0 off): every source handed to compile_cached is also written once to
+/// <cache>/src/<hash>.<stage>.glsl. These lists keep the release's shader pack (android/shaders/,
+/// android/sync_shader_list.py) complete, so phones compile nothing during play.
 bool shader_recording();
 
 /// A source the warm-up could not compile is marked in the cache (<name>.fail) and not tried again on later starts.

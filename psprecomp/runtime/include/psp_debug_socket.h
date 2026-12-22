@@ -38,7 +38,9 @@ struct PspDebugThreadInfo {
     char wait_reason[24];  ///< e.g. "sema:259", "sleep", "" when not waiting
 };
 
-/// Dependency seams for the I and S commands.
+/// Dependency seams for the I and S commands. All members are optional: a null member degrades gracefully (zeros /
+/// empty arrays / "ERR unsupported"), so the command layer is testable without a live game. main.cpp wires the real
+/// providers at boot.
 struct PspDebugHooks {
     /// GE counters (psp_ge_draw.cpp). Any out-pointer may receive 0.
     void (*ge_stats)(uint32_t* frames, int* prims_total,
@@ -58,8 +60,8 @@ struct PspDebugHooks {
     bool (*capture_window)(const char* path, int timeout_ms) = nullptr;
 };
 
-/// a game's own event actions (G <text>): the game registers one handler; it returns true and a reply payload (OK), or
-/// false and a reason (ERR).
+/// A game's own event actions (G <text>): the game registers one handler; it returns true and a reply payload (OK), or
+/// false and a reason (ERR). Lets test harnesses drive menus by action. Unset: ERR no-game-handler.
 using PspDebugGameHandler = bool (*)(const char* cmd, std::string* reply);
 void psp_debug_socket_set_game_handler(PspDebugGameHandler fn);
 
@@ -68,7 +70,8 @@ void psp_debug_socket_set_game_handler(PspDebugGameHandler fn);
 void psp_debug_socket_set_hooks(const PspDebugHooks& hooks);
 
 /// Reply produced for one command line. For all v2 commands `header` is "OK <len>\n" or "ERR <reason>\n" and `payload`
-/// holds the <len> bytes.
+/// holds the <len> bytes. For a successful legacy RAW command `header` is empty and `payload` is the unframed byte
+/// stream.
 struct PspDebugReply {
     std::string header;
     std::vector<uint8_t> payload;

@@ -1,5 +1,5 @@
-// Everything the audio module reads from the viewer's disc, as ONE exported list, so it can be moved into spectator-6's
-// shared extract manifest (src/iso/extract_manifest.js) at merge.
+// Everything the audio module reads from the viewer's disc, as ONE exported list. Sizes are estimates for the quota
+// check. `pkg` = PACKAGE.BIN path (or a prefix / pattern), `loose` = ISO 9660 file.
 export const AUDIO_DISC_FILES = [
   { kind: 'pkg', path: 'general_archive/main/main.bin', bytes: 4e6, why: 'bgm_entry.bin (track id -> file) and snd_common' },
   { kind: 'pkg', pattern: 'map/maparc_*_2.mpk', one: true, bytes: 1.2e6, why: 'snd_battle bank (common battle SE, identical on every stage) and the stage / floor banks' },

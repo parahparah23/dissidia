@@ -1,8 +1,8 @@
 // games/dissidia/runtime/texpack_download.cpp — Settings > Graphics > Download Dissidia Recomp HD.
 //
-// The game's own HD texture pack, the one the installers' "HD textures" downloads (tools/fetch_textures.py --pack ai),
-// installed from the game when it is missing: our own upscales (github.com/schindlershadow/dissidia-hd-textures,
-// <id>.png files), into <mods>/texpacks/recomp-hd (runtime/include/psp_texpacks.h).
+// The game's own HD texture pack (our upscales, <id>.png), installed from the game when missing into
+// <mods>/texpacks/recomp-hd (psp_texpacks.h). The zip (about 1.1 GB) is streamed to disk, never held in memory,
+// unpacked with psp_texpacks_install_parts and deleted. Registered on the texture pack hook by hooks_io.cpp.
 #include "texpack_download.h"
 
 #include "psp_download.h"
@@ -48,7 +48,7 @@ struct Download {
     uint64_t expect;   // about how big it is, used only when measured_bytes cannot ask GitHub (codeload often sends no Content-Length)
 };
 // Phones get our upscales as ASTC (the repository's "astc" branch: textures/<id>.astc, made by tools/texpack_astc.py),
-// about half the size of the PNGs; desktops keep the PNGs.
+// about half the size of the PNGs; desktops keep the PNGs. PSPRECOMP_TEXPACK_FORMAT=png|astc picks one (tests).
 bool use_astc() {
     if (const char* e = std::getenv("PSPRECOMP_TEXPACK_FORMAT")) return std::strcmp(e, "astc") == 0;
 #ifdef __ANDROID__
@@ -280,8 +280,9 @@ void autoupdate(const fs::path dir) {
     }
 }
 
-// One-time move of a phone's pack from our PNG upscales to the ASTC copy: packs installed before the ASTC branch
-// existed.
+// One-time move of a phone's PNG pack to the ASTC copy, in the background while the game plays: each .astc is unpacked
+// complete before its .png is deleted and the loader told, so a texture is always there. Files not named <id>.png are
+// not touched. Any <id>.png left means "not done", so an interrupted move carries on at the next start.
 [[maybe_unused]] bool has_flat_png(const fs::path& dir) {
     std::error_code ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {

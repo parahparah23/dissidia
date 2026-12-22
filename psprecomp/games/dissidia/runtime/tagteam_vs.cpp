@@ -1,5 +1,7 @@
-// games/dissidia/runtime/tagteam_vs.cpp - the pre-battle "Round N / VS" page in tag modes (docs/tag-team.md "Batch
-// thirty-six"). Retail's page shows one fighter a side (the retail slot fighter, the party's first member).
+// games/dissidia/runtime/tagteam_vs.cpp: the pre-battle "Round N / VS" page in tag modes (docs/tag-team.md "Batch
+// thirty-six"). Retail shows one fighter a side, but a tag battle has partners, reserves or free-for-all, so the
+// fighter panel is repainted on the game layer in the page's look; members who start on the stage get a gold ring.
+// STAGE / JUDGMENT, the Round pill and band titles stay retail's.
 #include "menu_layer.h"
 #include "psp_ge_draw.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
@@ -166,8 +168,8 @@ void band_cover(bool top, const char* title, float a) {   // retail's two band t
     else label(title, 7.4f, 470.f, (y0 + y1) / 2.f + 3.f, LayerColor{255, 255, 255, a}, 1e9f, false, true);
 }
 void ffa_screen(const VsLineup& L, float a) {
-    // no rounds in a Free-for-all: retail's "Round 1" pill box carries "FFA Tag Team" instead (our own pill drawn over
-    // it, the retail lettering covered)
+    // No rounds in a Free-for-all: retail's "Round 1" pill box carries "FFA Tag Team" instead (our own pill drawn over
+    // it, the retail lettering covered).
     g_vl.band(166.f, 55.f, 314.f, 79.f, [&](float x, float y) { const float e = std::min({x - 166.f, 314.f - x, y - 55.f, 79.f - y}); const float v = (y - 55.f) / 24.f; return LayerColor{34.f + 14.f * v, 32.f + 14.f * v, 84.f + 18.f * v, a * std::clamp(e / 14.f, 0.f, 1.f)}; });
     { const char* t = "FFA Tag Team"; label(t, 7.6f, 240.f - tw(t, 7.6f) / 2.f, 71.f, LayerColor{255, 255, 255, a}); }
     panel_ground(a, 176.f);
@@ -177,8 +179,8 @@ void ffa_screen(const VsLineup& L, float a) {
     std::vector<int> ord; for (int i = 0; i < n; i++) ord.push_back(i);
     std::vector<int> tm(size_t(n), -1); bool teamed = false;
     for (int i = 0; i < n; i++) { tm[size_t(i)] = dissidia_tagteam_vs_team(L.ffa_list[size_t(i)]); if (tm[size_t(i)] >= 0) teamed = true; }
-    // the P number is the SEAT (host first, the others by MAC: the same as the players screen, the lobby and the
-    // result): the cards stand in seat order, CPUs after the humans
+    // The P number is the SEAT (host first, the others by MAC: the same as the players screen, the lobby and the
+    // result): the cards stand in seat order, CPUs after the humans.
     std::vector<int> seatno(static_cast<size_t>(n), 0); { LobbyRow lr[16]; const int h = dissidia_tagteam_lobby_roster(lr); int cpu_n = 0;
         for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; int seat = -1;
             if (!c.cpu) for (int k = 0; k < h && seat < 0; k++) if (c.who == "You" ? lr[k].local : c.who == lr[k].name) seat = k;
@@ -189,13 +191,13 @@ void ffa_screen(const VsLineup& L, float a) {
     float gap = 6.f; int groups = 1; if (teamed) for (int k = 1; k < n; k++) if (tm[size_t(ord[size_t(k)])] != tm[size_t(ord[size_t(k - 1)])]) groups++;
     const float big = teamed ? 9.f : 0.f;   // an extra gap between two teams
     const float cw = (440.f - gap * float(n - 1) - big * float(groups - 1)) / float(n);
-    // every card shows BOTH of the player's fighters: the main (the slot / partner card) and the tag-in (his reserve
-    // card of the same name); a CPU is one fighter
+    // Every card shows BOTH of the player's fighters: the main (the slot / partner card) and the tag-in (his reserve
+    // card of the same name); a CPU is one fighter.
     std::vector<const VsCard*> res; for (int t = 0; t < 2; t++) for (const VsCard& c : L.team[t]) if (c.role == 2) res.push_back(&c);
-    // only the first reserve card of the player was shown; with FIGHTERS 3-5 every one is (side by side under TAG).
+    // Every reserve card of the player is shown (with FIGHTERS 3-5, side by side under TAG).
     static const bool allres_old = std::getenv("PSPRECOMP_TAGTEAM_VSALLRES_OLD") != nullptr;
     std::vector<char> used(res.size(), 0); std::vector<const VsCard*> tag(size_t(n), nullptr); std::vector<std::vector<const VsCard*>> more(static_cast<size_t>(n));
-    // a player whose main is a party member row (not the slot fighter) has that main among the reserve cards too: it is
+    // A player whose main is a party member row (not the slot fighter) has that main among the reserve cards too: it is
     // skipped once.
     static const bool mainres_old = std::getenv("PSPRECOMP_TAGTEAM_VSMAINRES_OLD") != nullptr;
     for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; if (c.cpu) continue; bool skipped = false; for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && res[k]->who == c.who) { if (!mainres_old && res[k]->ch == c.ch && !skipped) { skipped = true; used[k] = 1; continue; } used[k] = 1; if (!tag[size_t(i)]) tag[size_t(i)] = res[k]; else more[size_t(i)].push_back(res[k]); if (allres_old) break; } }

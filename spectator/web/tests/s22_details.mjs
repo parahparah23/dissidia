@@ -1,4 +1,7 @@
 // Match details panel (ui/details.js): rules + Judgement and each fighter's build on the match page.
+//   A: without a disc the panel is there (collapsed), opens, shows Judgement, changed rules and one card per fighter
+//   with level / stats / ids, hover popup, no page errors. B: with ISO=<disc> (read in the page, nothing kept) names,
+//   stats, help text and icons come from the disc. node tests/s22_details.mjs [ISO=...]
 import { start, page, shot } from './lib.mjs';
 const ISO = process.env.ISO;
 const env = await start();

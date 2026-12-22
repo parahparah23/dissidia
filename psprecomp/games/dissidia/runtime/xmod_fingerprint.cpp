@@ -1,11 +1,10 @@
 // games/dissidia/runtime/xmod_fingerprint.cpp - which ISO patch (xdelta) the game data of this copy comes from, and whether the other players
 // of an online group run the same (docs/multiplayer.md "PPSSPP compatible", docs/xdelta-mods.md "Playing online").
-//  * Fingerprint = a 64-bit hash of everything the patch changed in the files this game serves (install/ entries
-//    without textures, the PACKAGE.BIN tail, code/EBOOT patch + overlays, usrdir/ files), cached per mod folder in
-//    fingerprint.cache.
-//  * PPSSPP-compatible mode (pro): the runtime sends a small beacon with it to the group every 2 s
-//    (psp_adhoc_set_modinfo) ALSO with Extras off. A copy of this game answers with its own; a PPSSPP player never does
-//    (it only knows the product code), so "no beacon" = PPSSPP or an older build.
+// * Fingerprint = a 64-bit hash of everything the patch changed in the files this game serves, cached per mod folder in
+//   fingerprint.cache; mod.json's patch_sha256 is sent too.
+// * PPSSPP-compatible mode (pro): a beacon with it goes to the group every 2 s, also with Extras off. Only copies of
+//   this game answer, so no beacon = PPSSPP or an older build. A mismatch shows a toast; the game's own traffic is
+//   unchanged.
 #include <algorithm>
 #include <array>
 #include <atomic>

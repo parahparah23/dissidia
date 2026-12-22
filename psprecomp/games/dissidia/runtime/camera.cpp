@@ -99,8 +99,9 @@ uint32_t g_cine_seen = 0, g_cine_actor = 0;
 double g_cine_t0 = 0, g_cine_len = 0;
 float g_cine_side = 0.f;
 int g_cine_logs = 0;
-// Not locked on: the game's camera follows the fighter and re-centres by itself; the left stick must not move the
-// camera then, only the right stick does.
+// Not locked on: the left stick must not move the camera, though the game's camera follows the fighter and re-centres
+// by itself. So the camera keeps its direction and distance and follows the fighter; only the right stick orbits it,
+// with no auto re-centre. PSPRECOMP_CAM_UNLOCK_HOLD=0 turns it off.
 constexpr uint32_t LOCK_TARGET = 0x08B3B280u, ACT_LOCK = 0x5ACu;   // FUN_08B3B280(*(actor + 0x5AC)) = the lock-on target, 0 = none
 FuncPtr g_lock_fn = nullptr;
 double g_first_lock_t = 0, g_force_unlock_s = -1;   // PSPRECOMP_CAM_FORCE_UNLOCK=<s>: test aid, report 'not locked' that long after the first lock
@@ -135,7 +136,8 @@ float g_rad = 0.f; bool g_rad_ok = false;
 float g_off_s[3] = {0, 0, 0}; bool g_off_ok = false;
 float ease_k(float tc) { return tc > 0.f ? 1.f - std::exp(-g_dt / tc) : 1.f; }
 // Collision of our own view (turned or held) with the stage (ge_draw_camera_probe_*): the game pulls its camera in for
-// walls behind ITS eye only. The allowed distance pulls in fast and lets out slowly.
+// walls behind ITS eye only. The allowed distance pulls in fast and lets out slowly. PSPRECOMP_CAM_COLLIDE=0 turns it
+// off.
 bool g_cc_on = true;
 float g_col = 0.f; bool g_col_ok = false;
 uint32_t g_cc_id = 0;
@@ -158,6 +160,8 @@ bool rdvec(uint32_t a, float* v) {
 float smooth01(float x) { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
 
 // The hitcam framing weight now (0 = the game's camera), and the eye / look-at it wants; false when off.
+// A push-in on the game camera's own line: the eye moves 35 % closer to Noctis's chest (at least 2.5 m away), backed
+// out to clear the Alterna sphere. The look-at is only 35 % of the way to the foe, so that Noctis stays in the frame.
 bool cine_frame(const float* eye, const float* tgt, float* E, float* F, float* w) {
     (void)tgt;
     if (!g_cine_on || !g_cine_actor) return false;
@@ -242,9 +246,9 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
     const float L = std::sqrt(d[0] * d[0] + d[2] * d[2]); if (L < 1e-3f) return false;
     d[0] /= L; d[2] /= L;
     float since = age - (g_dissidia_entr_pose_at > 0.f ? g_dissidia_entr_pose_at : (g_dissidia_entr_tight && g_dissidia_entr_t0 > 0.f) ? g_dissidia_entr_t0 : (g_dissidia_entr_until - 150.f));   // (a banter whose line made it longer than 2.5 s: its shots run from its start)
-    // banter: measured on the retail intro close-ups of the slot fighters (PSPRECOMP_INTROCAM_LOG): eye 2.1 - 2.4 m
-    // away horizontally, 1.75 - 2.0 m above his feet, looking at 1.6 - 1.8 m, with a NARROW field of view (camera
-    // object + 0xC0: 21 - 26 degrees, the game's own is 50): head and chest fill the picture.
+    // banter: measured on the retail intro close-ups: eye 2.1 - 2.4 m away horizontally, 1.75 - 2.0 m above the feet,
+    // looking at 1.6 - 1.8 m, with a narrow field of view (camera object + 0xC0: 21 - 26 degrees, the game's own is
+    // 50). The call-in pose keeps a waist-up shot at the normal fov.
     const bool tight = g_dissidia_entr_tight && !std::getenv("PSPRECOMP_BANTER_LOOSE");
     const float k = smooth01(since / 150.f), dist = tight ? 2.2f - 0.3f * k : 2.8f - 0.5f * k;          // push in from 2.8 to 2.3 m over the pose (waist-up, like the banter shots)
     static const float side = std::getenv("PSPRECOMP_ENTRCAM_SIDE") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_ENTRCAM_SIDE"))) : 0.f;   // 0: straight in front (0.7: the old three-quarter view)
@@ -254,10 +258,10 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
     g_entr_fov = tight ? 26.f : 0.f;
     static const bool cam_old = std::getenv("PSPRECOMP_BANTER_CAMOLD") != nullptr;
     if (tight && !cam_old) {
-        // every banter shot is retail's own intro shot of a fighter, measured on the retail 1v1 intro: E1, a low wide
-        // shot from his right (eye 0.28 m up, 1.7 m in front, 1.6 m to the right, looking at a point 1.1 m in front /
-        // 0.9 m right of him, so he stands off-centre; fov 36) for 122 ticks, then E2, a front close-up (eye 1.75 m in
-        // front at 1.04 m, look-at 0.8 m in front at 1.27 m, fov 23.1) for the rest.
+        // Every banter shot is retail's own intro shot: E1, a low wide shot from the right (eye 0.28 m up, 1.7 m in
+        // front, 1.6 m right; look-at 1.1 m in front / 0.9 m right; fov 36) for 122 ticks, then E2, a front close-up
+        // (eye 1.75 m in front at 1.04 m, look-at 0.8 m in front at 1.27 m, fov 23.1). In the fighter's frame (forward
+        // = matrix row 2, right = (fz, -fx)), with hard cuts.
         struct K { float t, ef, es, eu, lf, ls, lu, fov; };
         static const K ks[] = {{0, 1.73f, 1.70f, 0.28f, 1.35f, 0.91f, 0.76f, 36.f}, {2, 1.73f, 1.70f, 0.28f, 1.33f, 0.91f, 0.76f, 36.f}, {14, 1.73f, 1.66f, 0.28f, 1.23f, 0.92f, 0.73f, 36.f},
                                {26, 1.75f, 1.59f, 0.28f, 1.12f, 0.94f, 0.70f, 36.f}, {38, 1.76f, 1.56f, 0.28f, 1.08f, 0.94f, 0.68f, 36.f}, {50, 1.77f, 1.55f, 0.29f, 1.08f, 0.94f, 0.68f, 36.f},
@@ -273,7 +277,9 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
         for (int i = 0; i + 1 < nk; i++) if (since >= ks[i].t && since < ks[i + 1].t) { const float u = (since - ks[i].t) / (ks[i + 1].t - ks[i].t);
             c = {since, ks[i].ef + (ks[i + 1].ef - ks[i].ef) * u, ks[i].es + (ks[i + 1].es - ks[i].es) * u, ks[i].eu + (ks[i + 1].eu - ks[i].eu) * u, ks[i].lf + (ks[i + 1].lf - ks[i].lf) * u,
                  ks[i].ls + (ks[i + 1].ls - ks[i].ls) * u, ks[i].lu + (ks[i + 1].lu - ks[i].lu) * u, ks[i].fov + (ks[i + 1].fov - ks[i].fov) * u}; break; }
-        // The shot is retail's, measured on one character (Lightning: bones 4% ..
+        // The shot is retail's, measured on one character (Lightning: bone span about 1.42 m), so distances and heights
+        // scale with the speaking fighter's current bone span and heights count from the lowest bone (a model need not
+        // be at its actor's origin). Smoothed over a few updates.
         static float sm_s = 1.f, sm_lo = 0.f; static float sm_t0 = -1.f;
         float lo = 0.f, hi = 0.f; float sc = 1.f, base = P[1];
         if (!std::getenv("PSPRECOMP_BANTER_NOSCALE") && dissidia_tagteam_body(g_dissidia_entr_actor, &lo, &hi) && hi - lo > 0.3f) {
@@ -305,8 +311,9 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
     return true;
 }
 
-// The finish of a tag battle: the retail result scene puts the winner at a fixed spot (0, 0, 10) and frames it from a
-// camera that keeps the height of the fight's level.
+// The finish of a tag battle: the retail result scene puts the winner at (0, 0, 10) but keeps the camera at the fight
+// level's height, so after a fight on a raised level it looks at empty floor. If the game's eye is not near the
+// winner's height, the view is replaced by the ground-level close-up (eye 5.6 m in front, 1 m up).
 bool vic_frame(const float* eye, const float* tgt, float* E, float* F, float* w) {
     (void)tgt;
     if (!g_dissidia_vic_actor) return false;
@@ -320,9 +327,10 @@ bool vic_frame(const float* eye, const float* tgt, float* E, float* F, float* w)
 
 uint32_t overlay_id() { uint32_t id; std::memcpy(&id, g_ram + psp_off(OVL_BASE), 4); return id; }
 
-// Which fighter this player's VIEW follows, without touching the simulation. What is per viewer is only WHICH slot is
-// shown: the update picks the slot whose lock block has byte +0x125 set (FUN_08B3B308; the index goes to mgr + 0x8B8),
-// set on the local fighter's block.
+// Which fighter this player's VIEW follows. The camera slot table (mgr + 0x6D0 + 4 * i, 8 entries) is SIMULATION state:
+// re-pointing a slot splits a lock-step battle. So the slot's camera (mgr + 0x110 + 0x30 * i, one update old) is put
+// into the final eye / look-at only. dissidia_camera_set_view_slot(i) (-1 = the game's choice);
+// PSPRECOMP_CAM_VIEW_SLOT=<i> for tests.
 uint32_t rd32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 int g_view_slot = -2;   // -2: not read from the environment yet
 uint32_t g_view_actor = 0; float g_vf_dx = 0.f, g_vf_dz = 1.f;
@@ -365,9 +373,9 @@ void dissidia_camera_set_view_slot(int slot) { g_view_slot = slot; }   // view o
 // +0x300).
 void dissidia_camera_set_view_follow(uint32_t actor) { g_view_actor = actor; }
 
-// How far the free camera has turned the view to the RIGHT of the game's own camera, radians (negative: to the left); 0
-// when the camera module is not running (menus, no battle). input.cpp turns the left stick by this so "up" goes into
-// the screen.
+// How far the free camera has turned the view to the RIGHT of the game's own camera, radians (negative: left); 0 when
+// the module is not running. input.cpp turns the left stick by this so "up" goes into the screen. This player's view
+// only: it is applied to the local stick before it is sent, never to the pad slots every machine simulates with.
 float dissidia_camera_turn() {
     if (!(now_s() - g_last_t < 0.5 && g_last_t != 0)) return 0.f;
     return g_holding ? g_turn : -g_yaw;
@@ -376,17 +384,16 @@ float dissidia_camera_turn() {
 namespace {
 
 bool pl_pos(float* P) {
-    // while spectating, the right stick orbits the WATCHED fighter (the follow camera's view_follow_frame puts the eye
-    // behind it; the orbit pivot was the player's own, parked, body).
+    // While spectating, the right stick orbits the WATCHED fighter (view_follow_frame puts the eye behind that
+    // fighter), not the player's own parked body.
     static const bool old = std::getenv("PSPRECOMP_CAM_SPEC_PIVOT_OLD") != nullptr;
     const uint32_t a = (!old && g_view_actor) ? g_view_actor : dissidia_player_actor();
     return a && rdvec(a + ACT_POS, P);
 }
 
 // Field-of-view setting (Display > Field of View). The camera object keeps its vertical FOV at +0xC0 (radians or
-// degrees: told apart by size); the game builds the render projection, culls objects and places the lock-on ring from
-// it, so changing it here keeps all of them in step (a wider picture drawn by the GE alone would cull at the edges and
-// leave the ring off its target).
+// degrees, told apart by size), used for projection, culling and the lock-on ring, so changing it here keeps them in
+// step. The game may rewrite it (zoom effects): a value that is not our last write is taken as the new base.
 float g_fov_written = 0.f, g_fov_base = 0.f;
 void apply_fov(uint8_t* rdram) {
     uint8_t* p = rdram + psp_off((g_mgr + 0xC0u));
@@ -412,13 +419,12 @@ void apply_fov(uint8_t* rdram) {
     }
 }
 
-// the retail battle flow phase (battle state *0x089D6A10 + 72: 0 = loading / VS page / intro, 3 = the fight, 4 = a
-// finish / the result scenes, 7 / 8 = leaving) says whether the fight is on; the right stick turns the camera in phase
-// 3 only.
+// The retail battle flow phase (battle state *0x089D6A10 + 72: 0 = loading / VS page / intro, 3 = the fight, 4 = a
+// finish / result scenes, 7 / 8 = leaving) says whether the fight is on; the right stick turns the camera in phase 3
+// only.
 uint32_t battle_flow_phase() { const uint32_t bs = rd32(0x089D6A10u); return (bs >= 0x08800000u && bs < 0x0A000000u) ? rd32(bs + 72u) : 0xFFFFu; }
-// the world map / story field runs in the battle overlay with a battle object that has no fighters (its slot words
-// +0x38 / +0x3C are 0, as input.cpp's analogue walk tells the field apart) and flow phase 0, so the gate above held the
-// stick there too.
+// The world map / story field runs in the battle overlay with a battle object that has no fighters (+0x38 / +0x3C are
+// 0) and flow phase 0, so the phase gate must not apply there: on the field the right stick turns the camera.
 bool on_field() { const uint32_t bs = rd32(0x089D6A10u); return bs >= 0x08800000u && bs < 0x0A000000u && rd32(bs + 0x38u) == 0u && rd32(bs + 0x3Cu) == 0u; }
 bool stick_phase_ok() {
     static const bool old = std::getenv("PSPRECOMP_CAM_STICK_PHASE_OLD") != nullptr;
@@ -455,7 +461,8 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     g_dt = static_cast<float>(dt);
     g_mgr = static_cast<uint32_t>(ctx->r[4]);
     // Widescreen: the camera object keeps its aspect ratio at +0xCC (+0xC0 = {fov, near, far, aspect}, 480/272 on the
-    // PSP).
+    // PSP), used for culling. It is made wide only AFTER the camera update, so the update and HUD projection (e.g. the
+    // lock-on ring) see the PSP aspect.
     static const bool wide_cull = !(std::getenv("PSPRECOMP_WIDE_CULL") && std::getenv("PSPRECOMP_WIDE_CULL")[0] == '0');   // =0: the PSP's own aspect (A/B tests)
     const bool set_wide = wide_cull && ge_draw_widescreen();
     auto set_aspect = [&](float asp) { gw_memcpy(rdram, rdram + psp_off((g_mgr + 0xCCu)), &asp, sizeof asp); };
@@ -469,9 +476,9 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     }
     {   // lock-on state of the player's fighter
         bool locked = true, known = false;
-        // the world map walker is the "player's fighter" here and never has a lock target, so once the arming time ran
-        // out the free hold froze the game's last view and slid it along with the walker (no terrain pull-in, none of
-        // the game's own area / event shots): it ended inside a cliff, then somewhere off to the side.
+        // The hold is a battle feature, off on the world map: the walker never has a lock target, so the hold would
+        // freeze the game's last view and slide it along with no terrain pull-in or event shots, ending inside cliffs.
+        // PSPRECOMP_CAM_HOLD_FIELD_OLD=1 turns this off.
         static const bool hold_field_old = std::getenv("PSPRECOMP_CAM_HOLD_FIELD_OLD") != nullptr;
         const bool field = !hold_field_old && on_field();
         if (field) {
@@ -528,7 +535,8 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     else {
         g_idle += static_cast<float>(dt);
         // Let go of the stick: after a short pause (a brief release while adjusting must not snap back) the offset
-        // eases back to the game's own camera, so a big turn cannot leave the fighter out of sight.
+        // eases back to the game's own camera, so a big turn cannot leave the fighter out of sight. The pull ramps in
+        // over half a second.
         if (g_recenter > 0.f && g_idle > g_recenter_delay && dt > 0 && !(g_lock_known && !g_locked)) {
             const float ramp = smooth01((g_idle - g_recenter_delay) / 0.5f);
             float k = std::exp(-static_cast<float>(dt) * ramp / g_recenter);
@@ -566,16 +574,16 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
         if (ours) P[1] += 1.0f;
         ge_draw_set_view_blocker(ours, P, g_final_eye);
     }
-    // the partners' spawn leaves the camera object's fov 0 for an update (the intro camera data node reloads): a
-    // degenerate projection, one drawn frame of stray polygons.
+    // The partners' spawn leaves the camera object's fov 0 for an update, which gives a frame of stray polygons. While
+    // the intro is held the last retail fov stands in (a write here, unlike one inside SetEye, reaches the projection).
     if (dissidia_tagteam_intro_hold() && g_pre_fov > 1.f && !(rdf(g_mgr + 0xC0u) >= 1.f) && !std::getenv("PSPRECOMP_BANTER_NOFOVFIX")) wrf(g_mgr + 0xC0u, g_pre_fov);
     apply_fov(rdram);   // the render camera copy, culling and the GE projection use it
     if (set_wide) set_aspect(static_cast<float>(ge_draw_widescreen_width()) / 272.0f);
 }
 
-// Issue #136 video 3: after a slot fighter's KO swap the game's camera program sometimes computes eye / look-at = NaN
-// (a lock block's +0x40.. words are NaN) and keeps them for the rest of the battle: the 3D view is empty sky and the
-// positional audio (listener = camera) turns into full-scale static.
+// After a slot fighter's KO swap the game's camera sometimes computes eye / look-at = NaN (a lock block's +0x40..
+// words) and keeps them: empty sky and static (the audio listener is the camera). Replace them here: look at the
+// player's fighter from the last good eye's side. PSPRECOMP_TAGTEAM_NOCAMNAN=1 turns this off.
 static void nan_guard(uint32_t cam, uint32_t eye) {
     if (!g_in_update || cam != g_mgr) return;
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOCAMNAN") != nullptr;
@@ -598,10 +606,9 @@ static void nan_guard(uint32_t cam, uint32_t eye) {
     if (n++ < 5 || n % 600 == 0) std::fprintf(stderr, "[CAMNAN] SetEye got NaN / garbage (%f %f %f | %f %f %f): eye/look-at replaced (player %d) n=%d\n", v[0], v[1], v[2], v[3], v[4], v[5], (int)pl, n);
 }
 
-// Rollback camera smoothing. The lock-on camera frames both fighters, so when a rollback moves the enemy to where it
-// really is, the camera moved with it in one frame and the whole stage jumped. View only, like the stick turn above
-// (applied to the final eye / target on the stack, never in a re-simulated pass); a jump of more than 2.5 m (a cut, an
-// EX Burst) is not smoothed.
+// Rollback camera smoothing: a rollback that moves the enemy would jerk the whole stage, so the difference to the
+// corrected camera fades with time constant PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS (default 70; 0 = off). View only, applied
+// to the final eye / target, never in a re-simulated pass; jumps over 2.5 m (a cut, an EX Burst) are not smoothed.
 void rb_cam_smooth(uint32_t eye) {
     static const float tau = [] { const char* e = std::getenv("PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS"); return (e && e[0] ? static_cast<float>(std::atof(e)) : 70.f) / 1000.f; }();
     if (tau <= 0.f || ::g_ge_resim.load()) return;
@@ -722,8 +729,9 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
     if (g_in_update && cam == g_mgr && g_eye_calls == 0 && g_yaw == 0.f && g_pitch == 0.f) g_piv_ok = g_rad_ok = false;   // back on the game's camera: start fresh next time
     if (g_in_update && cam == g_mgr && g_eye_calls == 0 && (g_yaw != 0.f || g_pitch != 0.f) && g_pivot_on) {
         // Orbit the fighter, not the game's look-at point (which sits in front of him): the whole rig, eye and look-at,
-        // turns about a vertical axis through the fighter, and tilts about a horizontal one, so he keeps his place on
-        // the screen and can't be lost behind the lens.
+        // turns about a vertical axis through the fighter, and tilts about a horizontal one, so the fighter keeps the
+        // same place on the screen and can't be lost behind the lens. The pivot is the fighter nearest to the game's
+        // own eye.
         const float ev[3] = {rdf(eye), rdf(eye + 4), rdf(eye + 8)};
         // The player's own fighter (the nearest fighter to the lens could switch to the opponent when he came close and
         // throw the view across the stage), the nearest fighter only when the player is not known.
@@ -851,10 +859,9 @@ void dissidia_camera_install(uint8_t* rdram) {
     e = std::getenv("PSPRECOMP_CAM_FREE");
     g_free = !(e && e[0] == '0');
     g_ram = rdram;   // also for dissidia_player_pos with the analogue camera off
-    // Free camera off is a VIEW setting: the hooks are installed all the same. The tag team's once-per-frame step
-    // (dissidia_tagteam_frame: line-up plan, partner spawns, the end of the intro hold) and its camera manager pointer
-    // come from the camera update, and both are simulation state in a lock-step battle: without them a copy with the
-    // free camera off went out of sync with every copy that had it on.
+    // Free camera off is a VIEW setting: the hooks are still installed, because the tag team's once-per-frame step and
+    // its camera manager pointer come from the camera update and are simulation state in a lock-step battle. Off = the
+    // stick, the camera hold and the wall handling do nothing.
     if (!g_free && std::getenv("PSPRECOMP_CAM_FREE_HOOK_OLD")) { std::fprintf(stderr, "[CAM] analogue camera disabled (PSPRECOMP_CAM_FREE=0), no hooks (old)\n"); return; }
     if ((e = std::getenv("PSPRECOMP_CAM_SENS"))) g_sens = static_cast<float>(std::atof(e));
     g_invert = (e = std::getenv("PSPRECOMP_CAM_INVERT_Y")) && e[0] && e[0] != '0';

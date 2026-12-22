@@ -179,9 +179,9 @@ class VertexArray:
         body += b'\0' * ((-len(body)) % 4)
         ch = Chunk(ARRAYS)
         ch.name = self.name
-        # Leaf-block header words as the game's loader expects them (and as every retail Arrays chunk has them): word0 =
-        # total chunk size, word1 = offset of the first vertex from the chunk start (header size + the 16-byte array
-        # header).
+        # Leaf-block header words as the game's loader expects them (as in every retail Arrays chunk): word0 = total
+        # chunk size, word1 = offset of the first vertex from the chunk start (header size + the 16-byte array header).
+        # The generic name setter writes (hs, hs), which starts vertex streams 16 bytes early and garbles geometry.
         hs = 8 + len(ch.header)
         ch.header = struct.pack('<II', hs + len(body), hs + 16) + ch.header[8:]
         ch.payload = body

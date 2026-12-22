@@ -1,6 +1,6 @@
 #pragma once
 // Env-gated renderer profiler (PSPRECOMP_PROF=1). Prints a [PROF] line every time ge_present_frame's 5 s [FPS] window
-// closes. When disabled each scope costs one predictable branch.
+// closes. A disabled scope costs one predictable branch. Counters are single-writer (render/main thread).
 #include <chrono>
 #include <cstdint>
 #include <cstdio>

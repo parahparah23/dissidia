@@ -1,12 +1,17 @@
-// Game data for the match details panel (ui/details.js), read from the viewer's OWN disc in the browser: equipment /
-// accessory names, their help text and stats, summonstone names and the menu's equipment-slot and accessory icons.
-// Nothing of it is uploaded, stored on the server or committed; without a disc the panel shows numbers only.
+// Game data for the match details panel (ui/details.js), read from the viewer's OWN disc in the browser; nothing is
+// uploaded, stored on the server or committed, and without a disc the panel shows numbers only. Docs:
+// games/dissidia/docs/spectator.md "Match details".
+//
+// Sources: general_archive/main/main.bin (MPK) -> system.bin (ARC): 'item' = 104-byte records from +16 {u16 id, u16
+// name index, u16 help index, ..., +12 u8 slot (0 weapon,
 //     1 arm, 2 head, 3 body), +14 u8 level, +60 s16 ATK, +62 DEF, +64 HP, +66 BRV}; 'acsr' = 68-byte records from +16 {u16 id, u16 name index, u16 help index, ..., +19 u8 condition
 //     type (255 = a plain accessory)}.
-//   general_archive/main/<lang>/main_lang.bin (MPK): item.bin / accessory.bin / party_command.bin (names, the mess text
-//   layout) and item_help.bin / accessory_help.bin ("UTF8" layout). menu/en/menu_lpk_customize_gim_0.bin (menu pak)
-//   entry 6: the customization screen's icon sheet (slot icons, accessory rings). text/en/mess_pk_party_setting_0.bin
-//   (mess pak): entry 2 = job names 0..15 (Freelancer ..
+//   general_archive/main/<lang>/main_lang.bin (MPK): item / accessory / party_command names and help.
+//   menu/en/menu_lpk_customize_gim_0.bin entry 6: icon sheet. text/en/mess_pk_party_setting_0.bin: entry 2 = job names
+//   0..15, entry 3 = job bonus lines.
+//
+//   Summonstones: the stone id's parameter record (FUN_088C6CA4) names its party_command.bin entry; STONE_NAME below is
+//   that id -> entry table.
 import { isoHas, isoGet } from './iso/isofs.js';
 import { isoState, onDisc } from './iso/state.js';
 import { decodeGIM } from './iso/gim.js';

@@ -1,5 +1,7 @@
-// games/dissidia/runtime/voice_merge.h — Japanese voices with a mod that changes a battle voice bank. A mod's bank
-// (e.g.
+// games/dissidia/runtime/voice_merge.h — Japanese voices with a mod bank. A mod's bank is built on the English one and
+// would otherwise win, so this takes the Japanese bank and adds only clips of slots it leaves empty and the mod fills.
+// SSCF: header 0x20 (size +8, slot count +12), 0x20-byte slots (offset +4, size +8; size 0 and no +3 bit 0x10 = empty).
+// Test: tests/test_voice_merge.cpp.
 #pragma once
 #include <cstdint>
 #include <cstring>

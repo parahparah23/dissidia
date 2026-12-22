@@ -12,9 +12,9 @@ export function groupLevels(b) {
   return groups;
 }
 /** A material patched so every vertex carries its level group id (`gid`): the group's fade (uFade) and height offset
- * (uOff) are uniform arrays, so the WHOLE stage is a handful of draw calls whatever the number of level groups (was
- * 2-3 per group, up to 39 groups) and a fade / floor-offset update is two small uniform arrays, no per-group object,
- * material or matrix. */
+ * (uOff) are uniform arrays, so the WHOLE stage is a handful of draw calls whatever the number of level groups, and a
+ * fade / floor-offset update is two small uniform arrays, no per-group object, material or matrix. Groups faded below
+ * `uMin` are clipped in the vertex shader. */
 function groupMaterial(mat, n, uniforms, minFade) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uFade = uniforms.uFade; sh.uniforms.uOff = uniforms.uOff;
@@ -29,7 +29,7 @@ function groupMaterial(mat, n, uniforms, minFade) {
 /** Platform meshes (original look: dark crystal slabs with a lit rim) in scene coordinates (y - baseY): top faces
  * (greedy-merged rectangles) and the outline side faces of the flat levels, triangles of the sloped ones,
  * collision-only plates, faint outlines of the big walls; the grind rails are separate (never fade, never block the
- * camera). */
+ * camera). All levels are one slab mesh, one rim-line mesh and one wall-line mesh (told apart by `gid`). */
 export function buildPlatforms(b, pal) {
   const g = new THREE.Group(); g.userData.levels = [];
   const hsl = (l, sat) => new THREE.Color().setHSL(pal.hue / 360, sat, l), cTop = hsl(.16, .35), cSide = hsl(.08, .4), cRim = hsl(.62, .85), cWall = hsl(.2, .5), cGhost = hsl(.05, .3);   // vertex colours: top faces lighter than sides, wall outlines faint

@@ -145,6 +145,8 @@ struct GeState {
 void ge_init();
 
 /// Register the GE signal callback (called from sceGeSetCallback HLE).
+/// Fired when a display list encounters a SIGNAL GE command. signal_func: PSP virtual address of the signal handler
+/// function. signal_arg: passed as a1 to the handler.
 /// cb_uid:      the UID returned to the game (passed as a0).
 void ge_set_signal_callback(
     uint8_t* rdram, uint32_t signal_func,

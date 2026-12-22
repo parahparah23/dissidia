@@ -1,5 +1,6 @@
-// char_light_preview -- headless before/after of the character lighting (EGL, Mesa: Linux / Steam Deck desktop mode),
-// built and run by games/dissidia/tools/char_light_preview.sh.
+// char_light_preview: headless before/after of the character lighting (EGL, Mesa: Linux / Steam Deck desktop mode),
+// built and run by tools/char_light_preview.sh. Links the runtime's own uber-shader and FX shader code, so both rows
+// are drawn exactly as the game draws them:
 //   top row    the uber-shader with the game's character state (lit, ambient 0x808080 x vertex colour, 2x texture)
 //   bottom row the same draws through psp_fx_begin_batch (fx_shaders/lit/character.frag)
 // from several camera angles around the body (bind pose).

@@ -407,7 +407,7 @@ def run_pair(a, name, out, work, slot, relay_port):
         hard = time.time() + a.secs * max(sc, 1.0) * 3
         last_frames, last_prog, last_chk = None, time.time(), time.time()
         if a.forfeit:
-            # as mp_diverge --forfeit / --menu-shot: after a short fight this copy forfeits from the pause menu; then
+            # As mp_diverge --forfeit / --menu-shot: after a short fight this copy forfeits from the pause menu; then
             # each copy must be back at the menu, and both are screenshot there (the RP6 through adb screencap)
             m.BTN['start'] = 0x8
             m.exercise(A, B, a.forfeit_after)
@@ -759,8 +759,9 @@ def exercise_all(cs, secs):
         time.sleep(0.7)
 
 
-# --mode plain: the plain Group Battle (the comm pad link, comm_battle.cpp): 2 humans fight, the others watch (role 1);
-# Tournament format, so the fighters rotate and a copy is a fighter in some fights and a watcher in others.
+# --mode plain: the plain Group Battle (comm pad link, comm_battle.cpp): 2 humans fight, the others watch (role 1);
+# Tournament format, so copies are fighters in some fights and watchers in others. Each fight ends by
+# PSPRECOMP_NETLINK_TEST_KO=<frame> (--plain-ko) and a hit.
 PLAIN_BAD = ((r'\[NETLINK\] battle ends at frame \d+: [^\n]*', 'QUIT (a copy left the fight / the Group Battle early)'),
              (r'\[OVL\] resolve [^\n]*MISSING[^\n]*', 'OVL MISSING'), (r'\[LOOKUP_MISS\] addr=0x(?!DEADBEEF)[^\n]*', 'LOOKUP_MISS (0xDEADBEEF = the boot self-test, not counted)'),
              (r'[^\n]*the battles differ[^\n]*', 'DESYNC'), (r'Segmentation fault|SIGSEGV|abort\(\)|terminate called', 'CRASH'),

@@ -1,8 +1,8 @@
 //! `dump <analysis.json> 0xADDR` — single-function C++ emission.
 //!
-//! Resolves the address against the post-pipeline function list and prints that one function's generated C++ to stdout.
-//! Read-only: nothing is written under output/. Only the C++ goes to stdout; all diagnostics go to stderr (tracing) so
-//! it pipes cleanly.
+//! Resolves the address against the post-pipeline function list and prints that function's generated C++ to stdout,
+//! through the batch emitter's own path, so it matches the batch_*.cpp text for the same flags/env. Read-only: nothing
+//! is written under output/; diagnostics go to stderr.
 
 use std::path::Path;
 
@@ -255,7 +255,9 @@ mod tests {
     // Real-flow byte-identity tests against analysis.json
     // ---------------------------------------------------------------
     //
-    // These run only when the repo-root analysis.json is present (it is a local artifact, not committed).
+    // These run only when the repo-root analysis.json is present (a local artifact). They assert the dump output
+    // appears verbatim in the batch emission. PSPRECOMP_CROSS_MID is not set here (env mutation is racy under parallel
+    // tests); that configuration is covered by the CLI comparison in DEBUGGING.md.
 
     static PREP: OnceLock<Option<PreparedEmission>> = OnceLock::new();
 

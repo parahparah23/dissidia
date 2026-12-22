@@ -39,7 +39,8 @@ static std::unordered_map<int, int> g_thid_to_uid;
 static std::unordered_map<int, PspCallback> g_callbacks;
 
 // Game-module callback-dispatch observer (#47 P5 seam): invoked right before sceKernelCheckCallback dispatches a
-// pending callback. Lets a game module attach address-keyed diagnostics (e.g.
+// pending callback. Lets a game module attach address-keyed diagnostics without a special case in the generic
+// dispatcher.
 static PspCallbackDispatchObserver g_callback_dispatch_observer = nullptr;
 
 void psp_kernel_set_callback_dispatch_observer(
@@ -175,9 +176,9 @@ static void hle_sceKernelStartThread(
     // 3. Wire rdram (Research Fix 1): set BEFORE thread starts
     pt->rdram = rdram;
 
-    // 4. Set up k0 area (Research Fix 2): 256 bytes at stack_top, k0 register points there, usable SP starts below the
-    //   k0 area. PPSSPP sets k0+C0=UID, k0+C8=stack, k0+F8/FC=0xFFFFFFFF. k0+4 heap descriptor stays 0 here
-    //   (unconfigured PPSSPP-style k0 area, plan decision P12); title-specific values (e.g.
+    // 4. Set up the k0 area (Research Fix 2): 256 bytes at stack_top, k0 points there, usable SP starts below it. As
+    // PPSSPP: k0+C0=UID, k0+C8=stack, k0+F8/FC=0xFFFFFFFF. The k0+4 heap descriptor stays 0 (plan decision P12);
+    // title-specific values come from the game module's on_thread_start hook below.
     const uint32_t stack_end = pt->stack_top;          // end of the stack block
     const uint32_t stack_top = stack_end - 0x100;      // k0 area = last 256 bytes
     std::memset(
@@ -271,7 +272,9 @@ static void hle_sceKernelExitThread(
                 "suppressed)\n");
         }
     }
-    // On the real PSP, sceKernelExitThread never returns -- it terminates the calling thread immediately.
+    // On the real PSP, sceKernelExitThread never returns: it terminates the calling thread. We throw
+    // PspThreadExitException to unwind through recompiled code to thread_entry_wrapper, which catches it and then calls
+    // psp_thread_exit_current().
     (void)rdram;
     throw PspThreadExitException(status);
 }
@@ -365,7 +368,8 @@ static_assert(DORMANT == 0 && READY == 1 && RUNNING == 2 && WAIT == 3 &&
               "update psp_encode_thread_status when ThreadStatus changes");
 
 /// Build the guest-visible SceKernelThreadInfo image for a registered thread. Genuinely tracked fields: name, attr,
-/// entry, stack base/size, gp, initial/current priority, status + waitType (explicit map), wakeupCount.
+/// entry, stack base/size, gp, initial/current priority, status + waitType (explicit map), wakeupCount. Untracked
+/// fields and their PSP-plausible defaults:
 ///   waitID            -> 0 (sema/eventflag wait-id tracking is a later leg)
 ///   exitStatus        -> SCE_KERNEL_ERROR_DORMANT before start (PPSSPP
 ///                        creation value), 0 once exited (real exit values

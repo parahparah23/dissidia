@@ -1,8 +1,7 @@
 // Match 6 "has no music" (refs #179) + sound never follows slow motion.   node tests/s15_match6_music.mjs      (mock server + system Chrome, mock ISO; no real disc needed)
-//  ROOT CAUSE: with only the saved disc data loaded (Firefox / no file handles: the OPFS archive, no ISO file) the
-//  music tracks were stored "when first played", so a track never played before (match 6 = track 98, u_13last.at3, the
-//  only bgm event of its 46) was not in the archive: loadBgm -> null, silence, while effects + voices (extracted up
-//  front) played.
+// With only the saved disc data loaded (no ISO file), only up-front extracted files exist, so every DATA/BGM track is
+// extracted up front. Checks: the whole match has music at any speed; an old archive without music says so and is
+// topped up from the ISO; voice and effects play at rate 1.0.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

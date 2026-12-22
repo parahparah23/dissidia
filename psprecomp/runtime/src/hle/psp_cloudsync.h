@@ -1,4 +1,7 @@
 // Cloud sync of save folders between installs (Windows, Linux, Android ...) through a pluggable storage provider.
+// Pure library (std::filesystem, no SDL, no network): service providers (WebDAV, Google Drive ...) implement
+// `Provider`; the local-folder provider here covers any sync client (Syncthing, a Drive/OneDrive folder, a NAS mount)
+// and the tests.
 //
 // What is stored: per save, keyed by its REGION-NEUTRAL SUFFIX ("GameData00", "FCard03", so a US and an EU install
 // sync with each other):
@@ -13,8 +16,9 @@
 //   remote == base             only local changed  -> push
 //   local  == base             only remote changed -> pull
 //   otherwise                  both changed (or no base to tell): a CONFLICT, which is never resolved silently
-// A save deleted with the save manager leaves a deletion marker in the cloud (delete_remote): a device whose copy is
-// unchanged since its last sync moves it into its backups; one that changed it since uploads it again.
+// A save deleted in the save manager leaves a cloud deletion marker: unchanged copies elsewhere move to backups,
+// changed ones upload again. The content hash skips PARAM.SFO (folder name differs by region). Pull re-signs PARAM.SFO
+// and backs up the replaced save; a push in a conflict keeps the remote as <suffix>.bak.
 #pragma once
 
 #include <cstdint>
@@ -118,15 +122,15 @@ struct Options {
 };
 
 // Compares every local save with the remote ones and acts as described above. Returns one Item per save seen on either
-// side.
+// side. `*error` (when non-null) gets "" or the text of a failure that stopped everything (listing failed).
 std::vector<Item> sync_all(Provider& p, const Options& o, std::string* error = nullptr);
 
 // Applies a user's choice to one save of an earlier sync_all that reported a conflict. Returns the finished Item.
 Item resolve_conflict(Provider& p, const Options& o, const std::string& suffix, Choice c);
 
-// The user deleted `suffix` on this device (already gone from saves_root): the cloud copy becomes a deletion marker
-// (its .save is kept as <suffix>.bak), so the other devices move theirs into their backups at their next sync instead
-// of this device getting it back.
+// The user deleted `suffix` here: the cloud copy becomes a deletion marker (its .save kept as <suffix>.bak), so other
+// devices move theirs to backups. Refused (Action::Skipped) when the cloud copy changed since this device's last sync:
+// then it comes back.
 Item delete_remote(Provider& p, const Options& o, const std::string& suffix);
 
 // This device's ID (generated into the state file on first use).

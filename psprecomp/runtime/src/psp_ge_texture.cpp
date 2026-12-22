@@ -31,7 +31,9 @@ void psp_ge_note_tex_range(uint32_t addr, uint32_t len);   // psp_render_queue.c
 static std::array<TexCacheEntry, TEX_CACHE_SIZE> g_tex_cache;
 static bool g_tex_initialized = false;
 
-// Anisotropic filtering (PSPRECOMP_ANISO=1|2|4|8|16, settings 'aniso').
+// Anisotropic filtering (PSPRECOMP_ANISO=1|2|4|8|16, settings 'aniso'). Above 1 the game's textures get a mip chain,
+// GL_LINEAR_MIPMAP_LINEAR wherever the game asked for linear minification (nearest stays nearest) and the max
+// anisotropy. A runtime change flushes the texture cache on the render thread.
 static std::atomic<int> g_aniso{-1};
 static std::atomic<int> g_aniso_epoch{0};
 static int g_aniso_seen_epoch = 0;
@@ -67,7 +69,9 @@ static float aniso_applied() {   // the max anisotropy to set, 1 when off or uns
     return g_aniso_hw_max >= 2.f ? std::min(float(want), g_aniso_hw_max) : 1.f;
 }
 
-// ASTC replacements as GPU blocks: decided once on the render thread, at the first replacement.
+// ASTC replacements as GPU blocks: decided once on the render thread, at the first replacement. The <id>.astc files are
+// then uploaded as they are, with their mip levels, instead of being decoded to RGBA on the CPU (much less texture
+// memory). PSPRECOMP_TEXPACK_ASTC_GPU=0 keeps the CPU decode.
 static int g_astc_gpu = -1;
 static bool astc_gpu() {
     if (g_astc_gpu >= 0) return g_astc_gpu == 1;
@@ -604,7 +608,8 @@ static void snap_note(uint64_t id, int w, int h, bool hd, const uint8_t* rgba) {
 static uint64_t g_bound_pack_id = 0;
 uint64_t ge_texture_bound_pack_id() { return g_bound_pack_id; }
 // Content ids for other users (ge_texture_want_ids): the id last bound at each texture address, so a draw can be
-// matched by what its texture holds before it is bound (the address of a game's texture can change between scenes).
+// matched by what its texture holds before it is bound (a game texture's address can change between scenes).
+// Direct-mapped, render thread.
 static std::atomic<bool> g_want_ids{false};
 void ge_texture_want_ids(bool on) { g_want_ids.store(on); }
 struct AddrId { uint32_t addr; uint64_t id; };
@@ -774,15 +779,16 @@ GLuint ge_texture_bind(
     uint32_t masked_addr = psp_off(psp_ge_addr(psp_addr));
 
     // Compute data size and hash. TEXBUFWIDTH is the row stride in texels and may differ from the power-of-two texture
-    // width (fonts and render targets use e.g.
+    // width (fonts and render targets use e.g. 384-wide rows in a 512-wide texture); the source data is bufw texels per
+    // row, height rows.
     int bpp = tex_format_bpp(fmt);
     int bufw = state.tex_bufw[0] & 0x7FF;
     if (bufw == 0) bufw = width;
     int stride_bytes = (bufw * bpp + 7) / 8;
     int data_bytes = stride_bytes * height;
     // Content hash window. A cache key that sees only the first 4 KiB misses a game rewriting the rest of a texture in
-    // place (dynamic text / glow sprites) and keeps serving the stale decode. PSPRECOMP_TEX_HASH=head restores the old
-    // head-only key, =full hashes everything.
+    // place (dynamic text / glow sprites) and keeps serving the stale decode. PSPRECOMP_TEX_HASH=head hashes only the
+    // head, =full hashes everything.
     static const int hash_mode = [] {
         const char* e = std::getenv("PSPRECOMP_TEX_HASH");
         return !e ? 1 : (e[0] == 'h' ? 0 : (e[0] == 'f' ? 2 : 1));
@@ -987,7 +993,7 @@ GLuint ge_texture_bind(
     psp_texpack_take_pending();
     std::vector<uint8_t> pack_astc;    // an .astc replacement kept as GPU blocks: its file
     if (pack_on && !replaced) {
-        // Blocks unless the binder needs the pixels (watched textures).
+        // An .astc replacement is kept as GPU blocks unless the binder needs the pixels (watched textures).
         PspTexWant want;
         want.blocks_ok = astc_gpu() && !psp_texpack_is_watched(tid);
         want.orig_w = width; want.orig_h = height; want.mips_always = aniso_applied() > 1.f;
@@ -997,7 +1003,8 @@ GLuint ge_texture_bind(
     }
 
     // PPSSPP-style pack (textures.ini + hash-named files): its key comes from the raw guest memory, not from the
-    // decoded texels.
+    // decoded texels. The same description of the texture gives the texture editor its key (psp_texpack_set_editor),
+    // pack or no pack.
     auto ppsspp_tex = [&]() {
         PspPpssppTex pt{};
         pt.addr = psp_addr;
@@ -1195,9 +1202,9 @@ GLuint ge_texture_bind(
             nonblack, n, opaque, rgba[0], rgba[1], rgba[2], rgba[3]);
     }
 
-    // A display list that ran into data (an unknown command before it, then garbage state) can ask for a texture of up
-    // to 32768 x 32768 (the size fields are 4-bit exponents; the PSP's real maximum is 512): the driver then aborted
-    // inside vmaCreateImage.
+    // A broken display list (garbage state) can ask for a texture of up to 32768 x 32768 (the size fields are 4-bit
+    // exponents; the PSP's real maximum is 512), which can abort the driver inside vmaCreateImage. Such a texture is
+    // uploaded as one transparent pixel instead.
     if (pack_px.empty() && pack_astc.empty() && (width <= 0 || height <= 0 || width > 1024 || height > 1024)) {
         static int warned = 0;
         if (warned++ < 8) std::fprintf(stderr, "[TEX] implausible texture %dx%d at 0x%08X (a list that ran into data?): uploaded as 1x1\n", width, height, psp_addr);

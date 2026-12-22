@@ -1,5 +1,6 @@
 /* Move Studio: the character objx 'text' section (ARC tag 'text', type 1): the banner / caption names shown at the
-   top of the screen in battle.
+   top of the screen in battle. No dependencies: window.OBJTEXT, or require('./objtext.js') in node. Format, glyph
+   table and record selection: README.md next to this file.
    
      parseText(u8)                -> {langs: [[{index, text, raw}...] per language], counts: [slots per language]}
      textToBytes(obj)             -> Uint8Array (byte identical to the input when nothing was changed)

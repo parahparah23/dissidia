@@ -1,4 +1,6 @@
-// Which character is on the field in a fighter slot at a given time.
+// Which character is on the field in a fighter slot at a given time. A slot keeps its fid when the game replaces its
+// character, and the header lists only the last one, so ask here. Sources, best first: TAG_IN event value (v = in-char
+// | out-char << 8 | hp_max << 16), the tag-in banter line, the header.
 
 export function initChars(match) {
   if (match.charSwaps) return match;

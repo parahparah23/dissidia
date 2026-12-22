@@ -9,8 +9,9 @@ use std::process::Command;
 
 /// Invoke Ghidra headless analysis and write raw JSON to `output`.
 ///
-/// Checks for the kotcrab ghidra-allegrex extension and warns if it can't be located (detection is heuristic); it
-/// hard-fails only when no Allegrex language is present at all — see `check_allegrex_extension`.
+/// Checks for the kotcrab ghidra-allegrex extension and warns if it can't be located (heuristic); hard-fails only when
+/// no Allegrex language is present at all (`check_allegrex_extension`). For relocatable PRX inputs, `prx_base` pins
+/// loader and image base so ghidra-allegrex relocates natively; `None` (ET_EXEC) leaves the invocation unchanged.
 pub fn run_ghidra_analysis(
     binary: &Path,
     ghidra_dir: &Path,
@@ -78,6 +79,9 @@ pub fn run_ghidra_analysis(
 /// Detection of the kotcrab extension is heuristic (it can live in the install tree or a per-user Ghidra settings dir,
 /// and its loader is packaged inside a jar), so a miss is a loud WARNING rather than a hard error — false-blocking a
 /// correctly-configured user is worse than the original issue-#75 silent pass.
+/// (The downstream byte-equality gate validates relocation, not instruction decode, so it does not catch a
+/// stock-Allegrex VFPU mis-decode; this warning is the safeguard.) A hard error is reserved for "no Allegrex language
+/// present at all".
 fn check_allegrex_extension(ghidra_dir: &Path) -> Result<()> {
     if allegrex_extension_installed(ghidra_dir) {
         return Ok(());
@@ -178,7 +182,8 @@ fn stock_allegrex_present(ghidra_dir: &Path) -> bool {
     ghidra_dir.join("Ghidra/Processors/Allegrex").is_dir()
 }
 
-/// True when `dir` (one extension, already known to be a directory) contains a `PspElfLoader` marker entry.
+/// True when `dir` (one extension, already known to be a directory) contains a `PspElfLoader` marker entry. A read
+/// failure here is a real fault (permissions, broken FS), so it is surfaced rather than treated as "not installed".
 fn dir_has_pspelfloader(dir: &Path) -> bool {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,

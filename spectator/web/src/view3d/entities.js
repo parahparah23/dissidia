@@ -1,5 +1,6 @@
 // Non-fighter objects in the 3D view: glowing orbs / crystals / bolts / beams with trails (projectiles), a pillar +
-// ring marker (summons), a translucent stand-in figure (assists), a spinning crystal (EX cores).
+// ring marker (summons), a translucent stand-in figure (assists), a spinning crystal (EX cores). Created and removed as
+// the stream's entity list changes (slot + generation = identity).
 import * as THREE from 'three';
 import { EK, entStyle, entSize } from '../fx/entstyle.js';
 import { createStandIn } from './standins.js';

@@ -1,4 +1,6 @@
 // Dissidia Move Studio: retail characters straight from the game ISO (read-only).
+// The ISO reader comes from the Forge Studio; the moveset decoding mirrors tools/charmod_objx.py (unpack + friendly
+// names), so a retail character looks exactly like a mod folder does.
 'use strict';
 const ROSTER = [['one100', 'Warrior of Light'], ['one200', 'Garland'], ['two100', 'Firion'], ['two200', 'The Emperor'], ['thr100', 'Onion Knight'], ['thr200', 'Cloud of Darkness'],
   ['for100', 'Cecil'], ['for110', 'Kain'], ['for200', 'Golbez'], ['fiv100', 'Bartz'], ['fiv200', 'Exdeath'], ['fiv210', 'Gilgamesh'], ['six100', 'Terra'], ['six200', 'Kefka'],
@@ -221,7 +223,8 @@ const NOTES = {
   bones: 'bone names of the model (index = bone number); timelines name parts by these. Comes from the model; not packed.',
 };
 /* objx -> the files of a moveset folder, as charmod_objx.unpack writes them: {path: object (JSON) | Uint8Array
-   (binary)}. cmdNotes: {cmd id: "Name (ability NN)"} for moves.json. */
+   (binary)}. cmdNotes: {cmd id: "Name (ability NN)"} for moves.json.
+   The projectile section stays binary (sections/NN_magi_1.bin). */
 function decodeMoveset(u8, boneNames, cmdNotes = {}) {
   const files = {}, ents = arcRead(u8), done = new Set();
   const arc = { _info: NOTES.arc, header_extra: bhex(u8.subarray(8, 16)), entries: [] };
@@ -346,7 +349,9 @@ function retailAbilities(mainBin, langArc) {
 
 /* equip-bonus names (request: "Can we use the bonus Name instead of the id?"). An attack's bonus is a system.bin
    'fncs' effect set (ablt +0x14); its help text (ablt +4 -> text/<lang>/mess_pk_customize_ability_0.bin entry 0)
-   describes it in the coloured lines that aren't the orange 'Additional Effect' line, e.g. */
+   describes it in the coloured lines that aren't the orange 'Additional Effect' line ("Minor Physical Shield effect."
+   -> "Minor Physical Shield").
+   -> Map(set id -> name), from every retail attack that has a bonus. */
 function retailBonusNames(mainBin, helpPak) {
   const pdv = DV(helpPak), off = pdv.getUint32(0x10, true), size = pdv.getUint32(0x14, true);
   const helps = messRecords(helpPak.subarray(off, off + size));

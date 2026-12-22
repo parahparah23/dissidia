@@ -1,7 +1,8 @@
 // Fast paths for the hottest VFPU entry points (issue #159, Steam Deck).
 //
-// Every vfpu_* op the recompiled code calls normally builds a PSP opcode word and runs PPSSPP's interpreter function
-// (see psp_vfpu_ops.cpp).
+// Every vfpu_* op normally runs PPSSPP's interpreter (psp_vfpu_ops.cpp), which handles the S/T/D prefixes generically.
+// Nearly every op runs with no prefix pending (S == T == 0xE4, D == 0); these functions handle exactly that state and
+// return false otherwise so the interpreter runs. Results and state are bit-identical (tests/vfpu_fast/).
 //
 // With no prefix pending the interpreter's EatPrefixes leaves the control registers as they were (0xE4/0xE4/0), so
 // the fast paths touch nothing but the destination registers (and CC for vcmp).
@@ -67,7 +68,8 @@ inline float& one(float* v, int reg) { return v[kIdx.v[1][reg][0]]; }
 inline bool args_ok(int a, int b, int c) { return ((a | b | c) & ~0x7F) == 0; }
 
 // S/T prefix pending (possibly), no D prefix: apply_st applies a prefix word to r[0..n) exactly like the interpreter's
-// ApplyPrefixST, but only when every non-constant lane names a lane < lim.
+// ApplyPrefixST, but only when every non-constant lane names a lane < lim. An out-of-range swizzle makes the
+// interpreter substitute "invalid" (and zero the result), so those cases stay in the interpreter.
 inline bool apply_st(float* r, uint32_t p, int n, int lim) {
     if (p == 0xE4u) return true;
     float o[4];

@@ -1,7 +1,6 @@
-// The Players page podium (lazy chunk: three.js is only fetched when the page has a top three and WebGL works). The
-// winners stand on top: the real model of each player's most-played character in the costume they use most when the
-// viewer's own ISO is loaded, else the original per-character stand-in figure in that costume's alternate palette (and
-// a crystal when even that cannot load).
+// The Players page podium (lazy chunk: three.js is fetched only with a top three and WebGL). Each player's most-used
+// character and costume: the real model with the viewer's ISO, else a stand-in (else a crystal). Capped for phones (30
+// fps, only while visible). `solo`: one gold pedestal. Reduced motion: one still frame.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';

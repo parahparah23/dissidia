@@ -1,7 +1,9 @@
 // games/dissidia/runtime/retail_trace.cpp - the battle's per-frame state, for desync hunting against another emulator (PPSSPP,
 // docs/multiplayer.md "PPSSPP compatible mode").
-//  * PPSSPP-compatible (retail) mode, always on: a ring of the last kRing delivered battle frames (net frame, battle
-//    clock, the raw float words of both fighters' origin: exactly what the game's own check value sums).
+// * PPSSPP-compatible (retail) mode, always on: a ring of the last kRing delivered battle frames (net frame, battle
+//   clock, raw float words of both fighters' origin, what the check value sums). When FUN_0890D664 returns 3 (check
+//   words differ, match ends), [RETAILSYNC] lines log the frame, local check values (net +0x1C) and ring, and a toast
+//   says so. The game's function is unchanged.
 //  * PSPRECOMP_RETAIL_TRACE=1: one "[RTRACE] f= clk= p0= p1=" line per frame, taken at the entry of the game's per-frame
 //    exchange (the same point a PPSSPP breakpoint logs; tools/ppsspp_trace.py compares the two).
 #include <cstdint>

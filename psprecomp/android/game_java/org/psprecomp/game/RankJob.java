@@ -31,7 +31,9 @@ import java.net.URL;
 
 /** Rank-change notifications while the game is closed (issue #179, tools/spectate_server/PROTOCOL_V2.md D.6). Only
  * our server is contacted; the token is never logged. runtime/src/psp_rank_notify.cpp calls the static methods
- * through JNI. */
+ * through JNI. A JobScheduler periodic job polls GET <base>/api/my/rank with the token from <game dir>/spectate.key
+ * and posts a notification for the changes the server says to (summary.notify). Test aid: <game dir>/rank_fake.json is
+ * used as the server's answer and removed. */
 public class RankJob extends JobService {
     private static final int JOB_PERIODIC = 0x5A01, JOB_NOW = 0x5A02;
     private static final String CHANNEL = "ranking", PREFS = "rank_job";

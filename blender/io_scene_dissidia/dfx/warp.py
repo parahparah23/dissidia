@@ -19,19 +19,19 @@ FLIGHT_ARC = 0.0                                # rise (m) at the middle of the 
 DEFAULTS = dict(windup=4, release=7, vanish=13, reappear=18, distance=3.0, height=1.1,
                 land_motion='_150A', land_from=16, fade=6, catch=8, trail_len=1.0)        # fade = len(GHOST_FRAMES)
 
-# The player's dash (script 103, motion _023A; the same motion on the ground and in the air) is cut by the engine after
-# about 19 frames (38 ticks) at the latest, and earlier when the button is let go, so the whole warp has to fit in that
-# window.
+# The player's dash (script 103, motion _023A, on ground and in air) is cut by the engine after about 19 frames (38
+# ticks), earlier if the button is let go, so the whole warp must fit that window. The reappear frames play the motion's
+# own pose (land_motion '') for a smooth blend; `play_end` clamps every range to the real length.
 DASH_PLAY_END = 19
-# R+Triangle, the real dash (script 240, motion _500A): 34 frames of which 20..34 loop for as long as the button is held
-# or the target is not reached; the engine then goes straight to the fall motion (script 101).
+# R+Triangle, the real dash (script 240, motion _500A): 34 frames of which 20..34 loop while the button is held or the
+# target is not reached, then the fall motion (script 101). So the throw and vanish fit in frames 0..20, the body stays
+# hidden through the loop, and it returns through the 16-frame blend into the fall.
 RUN_DEFAULTS = dict(windup=4, release=7, vanish=13, reappear=None, catch=0, land_motion='', play_end=None, loop=True)
 DASH_DEFAULTS = dict(windup=2, release=4, vanish=10, reappear=16, catch=3, land_motion='', play_end=DASH_PLAY_END)
 
-# Key poses, authored for a LEFT-hand throw (from the FFXV reference, camera behind): crouch twisted right with the
-# sword low across the body on the right; rise as the right leg steps forward while the left hand sweeps the sword round
-# low across the front and lets go; follow-through with the left arm high to the front-left and the right arm low out to
-# the side.
+# Key poses for a LEFT-hand throw: crouch, rise with the sweep and release, follow-through; a right-hand weapon gets the
+# mirror image (mirror_key). Fields: root drop/forward (m), torso yaw/lean (deg; +yaw turns left), hand offsets from
+# each shoulder, blade direction, foot offsets from idle. Model space: +Z forward, right = -X.
 KEYS = {
     'start':  dict(drop=0.06, fwd=0.0, yaw=0, lean=8, lh=(0.08, -0.44, 0.06), rh=(-0.10, -0.44, 0.06),
                    blade=(0.0, -0.8, 0.5), lf=(0.0, 0.0, 0.0), rf=(0.0, 0.0, 0.0)),
@@ -621,9 +621,9 @@ def bind_offset(G):
 
 
 # ---------------------------------------------------------------- ghost fade (the body turns to light and dissolves, still moving)
-# Stages (one part each, a copy of the body part skinned to a ghost copy of the skeleton, which plays the same animation
-# as the body; the real body is hidden by root scale 0 from the first ghost frame): 0 dark blue, 1 bright white-blue,
-# 2-3 dissolving.
+# Stages (one part each, a body copy skinned to a ghost skeleton that plays the body's animation; the real body is
+# hidden by root scale 0 from the first ghost frame): 0 dark blue, 1 bright white-blue, 2-3 dissolving. GHOST_FRAMES
+# says which stage shows on each frame.
 GHOST_STAGES = 4
 GHOST_FRAMES = (0, 0, 1, 1, 2, 3)            # 6 frames
 GHOST_TEX = 128
@@ -788,7 +788,8 @@ def ghost_show_ranges(fs, draws):
 
 
 # ---------------------------------------------------------------- warp trail
-# A single thin, wispy line following the flying sword's grip, at most `trail_len` long.
+# A single thin, wispy line following the flying sword's grip, at most `trail_len` long. Each flight frame has its own
+# stage part; once the sword arrives the line breaks up from its tail into drifting particles over SCATTER frames.
 SCATTER = 5
 TRAIL_SHRINK = 0.5
 

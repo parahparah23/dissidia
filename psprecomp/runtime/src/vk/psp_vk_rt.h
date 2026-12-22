@@ -1,4 +1,7 @@
 // Ray-queried shadows, prototype (docs/VULKAN_PORT.md "Ray tracing hook").
+// A world-space triangle soup becomes one bottom-level + one top-level acceleration structure; a compute shader casts a
+// ray per query point toward the light (VK_KHR_ray_query). Needs a device that exposes ray query
+// (Context::has_ray_query()); everything else keeps the raster path.
 #pragma once
 #include "psp_vk_context.h"
 #include <string>
@@ -41,18 +44,18 @@ private:
     double build_ms_ = 0, trace_ms_ = 0;
 };
 
-/// Per-frame scene acceleration structure for the renderer (stage 2): same build as RtShadow::build_scene, but recorded
-/// into the caller's command buffer (no wait), rebuilt in place every frame (one instance per frame in flight: the
-/// previous use of this instance has finished when the layer starts recording into it again).
+/// Per-frame scene acceleration structure: same build as build_scene, but recorded into the caller's command buffer (no
+/// wait) and rebuilt in place every frame (one instance per frame in flight, finished before the layer records into it
+/// again). Grows, with a device wait, when the scene outgrows it.
 class RtAccel {
 public:
     ~RtAccel() { destroy(); }
     bool init(Context& ctx);
     void destroy();
-    /// Record "upload vertices, build BLAS, build TLAS, barrier to fragment/compute shader reads" into cb (outside a
-    /// render pass). `st_*`: the static part of the scene (settled stage geometry), a third instance whose structure is
-    /// only rebuilt when `st_version` changes (it is most of the scene, and rebuilding it every frame cost 1.7 ms of
-    /// GPU time per frame on the RP6).
+    /// Record vertex upload, BLAS and TLAS builds and the barrier to shader reads into cb (outside a render pass).
+    /// `tri_cols` (optional): one RGBA8 per triangle, read as rt_tri_col[]; grey when null. `st_*`: static stage
+    /// geometry, rebuilt only when `st_version` changes; its colours come first and instance custom index = colour
+    /// offset.
     bool record_build(VkCommandBuffer cb, const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
                       const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, std::string* err);
     /// The effects layer (second instance, mask 2: blended, depth-tested draws): its per-triangle RGBA8 (alpha = coverage).

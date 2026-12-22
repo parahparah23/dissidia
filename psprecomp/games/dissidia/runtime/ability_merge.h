@@ -1,6 +1,6 @@
-// games/dissidia/runtime/ability_merge.h — merges the install/abilities.add of mod folders into main.bin and the
-// ability name / help text files (format and reference implementation: tools/ability_add.py; C++ must give the same
-// bytes, tests/run_ability_merge_test.sh).
+// games/dissidia/runtime/ability_merge.h: merges the install/abilities.add of mod folders into main.bin and the ability
+// name / help text files (format and reference: tools/ability_add.py; C++ must give the same bytes,
+// tests/run_ability_merge_test.sh). Pure C++17, no runtime dependencies.
 #pragma once
 
 #include <cstdint>
@@ -20,7 +20,8 @@ struct AbilityAdds {
 };
 
 // Moves the additions of the character built at `built_charid` to charId `to`: its chrp / objentry / wpnp charId, the
-// owner byte and every own ability id ((charId << 8) | n) of the ablt, chrl and amas lines.
+// owner byte and every own ability id ((charId << 8) | n) of the ablt, chrl and amas lines. A no-op when built_charid
+// is 0 or equals `to`.
 void ability_adds_relocate(AbilityAdds* a, int to);
 
 bool ability_adds_parse(const std::string& text, const std::string& folder, AbilityAdds* out, std::string* err);

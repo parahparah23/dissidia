@@ -93,8 +93,8 @@ constexpr size_t MAX_MATCHING_PEERS = 256;
 constexpr int64_t PEER_GONE_US = 11000;
 constexpr int PDP_MTU = 65523;
 // Extensions between two copies of THIS game (NETSYNC checks, the pad link, mod packs: PSPRECOMP_PRO_EXT=1 / Settings
-// "Extras"): their datagrams (the DSAH path's reserved PDP ports 0xFFF0 aux, 0xFF00+chan side channels, 0xD1D1 side
-// handler) ride on ONE extra UDP port, tagged with the reserved port number in front.
+// "Extras") ride on ONE extra UDP port, tagged with the reserved port number. A PPSSPP peer never opens it and drops
+// them; the pad link replaces the game's own exchange, so both players must be this game, hence opt-in.
 constexpr int EXT_PORT = 0xFFF0;
 constexpr uint16_t TAG_AUX = 0xFFF0, TAG_SIDE0 = 0xFF00, TAG_HANDLER = 0xD1D1;
 // The game-data beacon (psp_adhoc_set_modinfo): a few bytes every 2 s to the group on the same extra port, ALSO in PPSSPP-compatible mode with
@@ -1200,8 +1200,9 @@ void h_GetEtherAddr(uint8_t* rdram, recomp_context* ctx) {   // sceWlanGetEtherA
 }
 
 
-// Retail mode (pro, Extras off: the other player may be PPSSPP): PPSSPP flushes denormal floats to zero (FTZ/DAZ), the
-// recompiled game does not; the calling guest thread runs with FTZ + DAZ from sceNetAdhocInit to sceNetAdhocTerm.
+// Retail mode (pro, Extras off: the other player may be PPSSPP): PPSSPP flushes denormal floats to zero and the
+// recompiled game does not, so the calling guest thread runs with FTZ + DAZ from sceNetAdhocInit to sceNetAdhocTerm.
+// PSPRECOMP_PRO_FTZ=0 / 1 overrides (default: on when Extras are off).
 #if defined(__SSE__) || defined(__x86_64__)
 #include <xmmintrin.h>
 #endif

@@ -1,6 +1,6 @@
-// Multi-kills (refs #179): match 8's REAL tick 688 (two KOs by Lightning in one tick; fixture
-// tests/fixtures/multiko_match8.json, names replaced) must give BOTH KOs a log row, both fighters their effects / HUD
-// flash, and ONE "DOUBLE KO" presentation (banner with both victims, camera hint, summary log row).
+// Multi-kills (refs #179): match 8's real tick 688 (two KOs by Lightning; fixture tests/fixtures/multiko_match8.json)
+// must give both KOs a log row, effects and HUD flash, and one "DOUBLE KO" presentation (banner, camera hint, summary
+// row). Synthetic: triple, chains within 1.5 s, outside the window, KOs by
 // different attackers (both shown, staggered, no multi title), a resend. Replay seek: no old banners, seeking to just before plays them.   node tests/s20_multiko.mjs   (screenshots in shots/)
 import fs from 'node:fs';
 import { parseReplay } from '../src/protocol.js';

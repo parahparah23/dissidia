@@ -1,6 +1,6 @@
-// Debug overlay for measuring scroll smoothness on a phone: add ?perf=1 (or #/history?perf=1) to the address. Shows the
-// frame rate, frame time p50 / p95 / max over the last 2 s, the count of slow frames (> 33 ms) and long tasks (> 50 ms,
-// Chromium only; elsewhere the slow-frame count stands in), and the scroll speed.
+// Debug overlay for scroll smoothness on a phone: add ?perf=1 (or #/history?perf=1). Shows frame rate, frame time p50 /
+// p95 / max over 2 s, slow frames (> 33 ms), long tasks (> 50 ms, Chromium only) and scroll speed. Tap to collapse /
+// expand; "Copy" copies the numbers.
 export function wantPerf() { return /[?&]perf=1\b/.test(location.search + location.hash); }
 export function startPerfHud() {
   if (document.getElementById('perfhud')) return;

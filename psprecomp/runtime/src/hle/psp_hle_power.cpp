@@ -6,10 +6,8 @@
 // sceKernelPowerTick is under sceSuspendForUser, registered
 // by psp_hle_register_utility().
 
-// NID 0xEBD177D6 is missing from data/niddb, so the generated import table carries the walker's canonical fallback name
-// "NID_0xEBD177D6" — handlers for unresolved NIDs register under exactly that name. Identification: PPSSPP
-// Core/HLE/scePower.cpp maps 0xEBD177D6 to scePowerSetClockFrequency (exported as "scePower_EBD177D6", the 3.71+
-// alias).
+// NID 0xEBD177D6 is missing from data/niddb, so its handler registers as "NID_0xEBD177D6". PPSSPP maps it to
+// scePowerSetClockFrequency (3.71+ alias), so returning SCE_OK without touching clocks is the correct no-op.
 static void hle_NID_0xEBD177D6(
     uint8_t* rdram, recomp_context* ctx
 ) {

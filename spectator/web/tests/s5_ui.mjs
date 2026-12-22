@@ -1,6 +1,6 @@
-// Spectator-5 UI checks in a real browser, desktop + phone, 2D and 3D: assist gauge under the HP bar (gap, mirrored),
-// HP move banner above the player's name tag, stage BRV in the HUD, 2D anchors (icon = ground point), and a PAUSED
-// replay changes nothing over 10 s.
+// Spectator-5 UI checks in a real browser, desktop + phone, 2D and 3D: assist gauge under the HP bar, HP move banner
+// above the name tag, stage BRV in the HUD, 2D anchors (icon = ground point), and a paused replay changes nothing over
+// 10 s. REPLAY=<replay json> (a real 4 fighter match), else the mock server.
 import { start, page, shot } from './lib2.mjs';
 const REPLAY = process.env.REPLAY;
 const env = await start(); let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.log('FAIL', m); } else console.log('ok  ', m); };

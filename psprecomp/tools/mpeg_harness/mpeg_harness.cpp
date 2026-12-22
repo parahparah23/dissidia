@@ -1,4 +1,7 @@
 // Standalone host harness for runtime/src/hle/psp_hle_mpeg.cpp.
+// Maps a fake guest RAM, feeds a .PMF into a guest ring buffer 2048 bytes at a time and drives the real demux +
+// libavcodec decode, printing AU boundaries, PTS and ring accounting. Usage: mpeg_harness file.pmf [maxVideoAus] [-v].
+// Build: tools/mpeg_harness/build.sh
 #include "../../runtime/src/hle/psp_hle_mpeg.cpp"
 #include <sys/mman.h>
 

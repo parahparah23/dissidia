@@ -80,8 +80,9 @@ bool tall_on() {
 }
 bool eff_tall(int w, int h) { return tall_on() && tall_shape(w, h); }
 float picture_bottom(float w) { return w * 272.0f / 480.0f; }
-// The size unit of every control (and of the layout editor). Wide windows: the height, but no more than 0.625 x the
-// width, so the controls do not grow out of proportion on a squarer screen (16:10 and wider are unchanged).
+// The size unit of every control. Wide windows: the height, at most 0.625 x the width. Tall windows: what lets the
+// bottom row (k_tall_row units) fit under a centred picture, at most as for a 16:9 screen of the same width and at
+// least 0.8 of that (the picture then moves up, see psp_touch_tall_bottom).
 constexpr float k_tall_row = 0.44f;
 float unit_for(int w, int h, bool tall) {
     if (tall) {
@@ -95,8 +96,9 @@ bool g_tall = false;   // the layout loaded is the tall one
 float g_u = 1.0f;      // size unit (pixels), unit_for the current window
 
 void default_controls_tall(std::vector<Ctl>& v, float w, float h) {
-    // Like a controller: L, Select, menu, Start, R along the top edge; along the bottom edge the d-pad and the stick
-    // side by side on the left and the face buttons on the right.
+    // Like a controller: L, Select, menu, Start, R along the top edge; d-pad and stick bottom left, face buttons bottom
+    // right. The bottom row is k_tall_row units high and the battle picture stays above it. A game HUD strip pinned to
+    // the bottom (ge_draw_set_hud_zones) puts the row just above it.
     const float u = g_u, m = 0.04f * u, strip = (float)ge_draw_hud_bottom_rows() * w / 480.0f;
     const float ty = m + 0.055f * u;                                    // top row centre
     const float by = h - strip - m - 0.17f * u;                         // bottom row centre

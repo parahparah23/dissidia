@@ -220,10 +220,10 @@ static void test_tiny_prim_no_overtrigger() {
 
 // ---- Stale clip w in a reused vertex vector (HUD smear, DEBUGGING.md) ----
 //
-// The batched fast path decodes every CPU-transformed PRIM into ONE reused thread_local std::vector<DecodedVertex>;
-// resize() keeps old elements. The next through-mode (HUD) PRIM must not inherit it: decode + transform must leave w =
-// 1, otherwise the GPU divides the HUD by 0 and every sprite smears radially to the screen edges (and through-mode
-// RECTANGLES with w <= 0 are dropped outright).
+// The batched fast path reuses one thread_local std::vector<DecodedVertex> and resize() keeps old elements, so a 3D
+// sprite corner behind the eye leaves w = 0 in its slot (the "skip" marker). The next through-mode (HUD) PRIM must not
+// inherit it: decode + transform must leave w = 1, or HUD sprites smear to the screen edges and through-mode RECTANGLES
+// are dropped.
 static void put_u16(std::vector<uint8_t>& m, uint32_t off, uint16_t v) {
     m[off] = static_cast<uint8_t>(v & 0xFF);
     m[off + 1] = static_cast<uint8_t>(v >> 8);

@@ -1,19 +1,22 @@
 // psp_refl_table.h -- which surfaces reflect: reflectivity per texture.
 //
 // The screen-space and ray-traced reflections used to treat every upward-facing pixel as a mirror (grass included) and
-// nothing else (no wall ever reflected). A texture that is not listed does not reflect.
+// nothing else (no wall ever reflected). The game's models carry no gloss information, so the material is looked up by
+// the texture drawn with: the texture-pack id (psp_tex_pack.h, 16 hex digits) -> reflectivity 0..1. A texture that is
+// not listed does not reflect.
 //
 // Two sources, the file winning over the built-in list:
 //   * the game module's built-in list (psp_refl_set_builtin, e.g. games/dissidia/runtime/refl_materials.cpp);
 //   * reflectivity.txt in the working directory (PSPRECOMP_REFLECTIVITY for another path), re-read while the game runs
 //     when it changes. One entry per line: `<id> <reflectivity> [roughness] [metal] [water]`, `#` starts a comment.
 //
-// A material is reflectivity (strength, 0..1), roughness (0 = mirror, 1 = a broad, dim sheen: the reflection is blurred
-// and its grazing-angle Fresnel boost is damped), metal (0/1: the reflection is tinted by the surface's own colour, as
-// gold or copper) and water (0/1: the reflection is bent by the surface's own animated ripple pattern, so it wobbles
-// and flows with the water instead of sitting on it as a flat mirror).
+// A material is reflectivity (0..1), roughness (0 = mirror, 1 = broad dim sheen: blurred, grazing Fresnel damped),
+// metal (0/1: reflection tinted by the surface colour) and water (0/1: reflection bent by the surface's animated
+// ripples). psp_refl_encode packs it into one mask byte: 3 bits reflectivity, 3 roughness, 1 metal, 1 water.
 //
 // When neither source has an entry the table is inactive and the reflections keep the old rule (upward surfaces).
+// Pure C++ (host-tested: tests/test_refl_table.cpp); the GL side is in psp_ge_draw.cpp (mask layer) and
+// psp_screenfx.cpp.
 #pragma once
 #include <cstddef>
 #include <cstdint>

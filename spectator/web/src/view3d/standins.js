@@ -1,5 +1,6 @@
-// Stand-in figures for viewers without an ISO: ORIGINAL procedural low-poly fighters, one per character, built from
-// standin_data.js by figures.js (one skinned mesh per figure).
+// Stand-in figures for viewers without an ISO: original low-poly fighters (standin_data.js, figures.js), animated by
+// key poses with two-bone IK. Attack contact times are learned from hit events per (character, script). Streams with
+// motion >= 0 use retail script numbers (10000-19999 attacks); mock streams (-1) use 100-399.
 import * as THREE from 'three';
 import { scriptClass, attackKind, isRealStream } from '../protocol.js';
 import { STANDINS, GENERIC } from './standin_data.js';
@@ -459,7 +460,8 @@ export class StandIn {
     // forearm: in the upper arm's frame
     const fd = handP.sub(elbow).normalize(); _q2.copy(_q1).invert(); fd.applyQuaternion(_q2); fore.quaternion.setFromUnitVectors(_NY, fd);
   }
-  /** point a weapon bone's +Y along dir (chest frame); the hand keeps the forearm's frame. */
+  /** point a weapon bone's +Y along dir (chest frame); the hand keeps the forearm's frame. With z (the
+   * blade's flat-face normal, chest frame) the roll is fixed too: local X = Y x Z is the model's sharp side. */
   aim(wpn, arm, fore, hand, qC, dir, z) {
     hand.quaternion.identity();
     _q1.copy(arm.quaternion).multiply(fore.quaternion);   // chest -> hand frame

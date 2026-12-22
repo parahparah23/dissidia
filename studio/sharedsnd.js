@@ -3,10 +3,11 @@
  * A timeline `sound` event (op 0x0303) carries a cue id. The engine (EBOOT 0x08991928) walks its 20 registered SSCF
  * banks and plays slot (cue - base) of the first bank with base <= cue < base + slot count. base comes from the bank
  * header (EBOOT 0x0899075C): 100 * u16@0x12 (+ 10000 * (u16@0x10 - 1), always 1 on the disc), or, when u16@0x12 is
- * 0, 100 * u32@0x14 (u32 >= 600).
+ * 0, 100 * u32@0x14 (u32 >= 600). So cue 100010 = bank 1000 (snd_battle.scd, in every battle stage) slot 10.
  * 
  * This file knows where every bank on the disc lives (BANKS, generated from the US/EU disc by scanning PACKAGE.BIN)
- * and pulls the SSCF out of its container (MPK by member name, ARC by tag).
+ * and pulls the SSCF out of its container (MPK by member name, ARC by tag). Parsing / decoding / WAV is sndbank.js:
+ * load it first in the browser (window.SndBank), or it is require()d in node.
  * 
  *   SharedSnd.bankFiles({battle:true})   -> ['general_archive/main/main.bin', 'map/maparc_one00_2.mpk', ...]
  *   SharedSnd.cueLocation(100010)        -> {cue, id:1000, base:100000, slot:10, name:'snd_battle', group:'battle',
@@ -282,7 +283,9 @@
       return true;
     });
   }
-  // PACKAGE.BIN paths to read.
+  // PACKAGE.BIN paths to read. Default: the two banks every battle has (snd_common in main.bin, snd_battle in
+  // map/maparc_one00_2.mpk). {all:true} = every bank; any banks() filter works, e.g. {group:['stage','floor']} or
+  // {battle:true, shared:true} (adds voices, party commands).
   function bankFiles(filter) {
     var list = filter && filter.all ? BANKS : banks(filter || { group: ['common', 'battle'] });
     var seen = {}, out = [];
@@ -327,7 +330,9 @@
     } else throw new Error('not an MPK / ARC container');
     return out;
   }
-  // SSCF bytes of a bank from its PACKAGE.BIN file (member = container chain).
+  // SSCF bytes of a bank from its PACKAGE.BIN file (member = container chain). Returns a copy whose u32@0x08 size field
+  // matches the data: snd_battle.scd and snd_menu.scd carry stale sizes that sndbank.parseBank rejects; all slots lie
+  // inside the real data.
   function extract(fileU8, member) {
     var cur = fileU8;
     (member || []).forEach(function (name) {

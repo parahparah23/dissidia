@@ -1,8 +1,8 @@
 // psp_fx_shader.h -- per-draw custom GLSL overrides for effects ("FX shaders").
 //
-// A draw whose bound texture has a texture-pack id (psp_tex_pack.h: the 64-bit hash of the decoded source texels + used
-// palette, 16 hex digits as in textures.txt and the PSPRECOMP_TEX_DUMP filenames) listed in
-// <mods>/fx_shaders/manifest.json is drawn with that entry's fragment shader instead of the GE uber-shader.
+// A draw whose bound texture's texture-pack id is listed in <mods>/fx_shaders/manifest.json is drawn with that entry's
+// fragment shader instead of the GE uber-shader. Geometry, vertex transform and blend / depth / stencil / cull / mask
+// state stay the game's unless the entry overrides blend or depth. See FX_SHADERS.md.
 //
 // Split in two:
 //   * psp_fx_manifest.cpp -- manifest parsing, matching, effect-age tracking
@@ -175,6 +175,7 @@ void psp_fx_shutdown();
 /// A material map ("material": true texture of a draw), downsampled for CPU lookups; rgba row 0 = texture row 0 (v = 0).
 struct PspFxMaterialMap { int w = 0, h = 0; std::vector<uint8_t> rgba; };
 /// The material map of the draw matching this texture-pack id, or null (none, the system off, or the Settings > Mods
-/// option "HD Models: Metal Reflections" off).
+/// option "HD Models: Metal Reflections" off). Valid until the next FX reload; psp_fx_material_generation() changes
+/// with every load.
 const PspFxMaterialMap* psp_fx_material_map(uint64_t tex_id);
 uint32_t psp_fx_material_generation();

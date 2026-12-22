@@ -216,9 +216,10 @@ def update_user(cfg, a, launcher, match_dirs, log):
     return uid
 
 # ------------------------------------------------------------------ Steam Input off (localconfig.vdf)
-# Steam picks the controller layout from the focused window and sees focus only on X11 windows, so for our native
-# Wayland window it applies the desktop layout and its virtual pad sends the game nothing. Set only when the shortcut
-# has no value yet, so a choice made later in Steam's game properties wins.
+# Steam picks the controller layout from the focused window and sees focus only on X11, so for our native Wayland window
+# its virtual pad sends nothing. Turning Steam Input off (UserLocalConfigStore/apps/"<signed app
+# id>"/UseSteamControllerConfig "0" in <cfg>/localconfig.vdf) fixes this. Set only when there is no value yet, so a
+# later user choice wins.
 
 def _vdf_tokens(t):
     """(kind, start, end, text) for every quoted string, { and } in text KeyValues; // comments skipped."""

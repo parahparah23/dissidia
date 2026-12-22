@@ -1,7 +1,10 @@
 #pragma once
-// Debug camera (inspection mode): the game stops (the game module freezes its own clock while this is on) and the
-// picture is seen from a camera the user flies, so details of a model (hands, weapons, hair) can be looked at in any
-// moment, an EX Burst or a cut scene included.
+// Debug camera: the game stops and a user-flown camera replaces every view matrix sent to the GE, relative to the
+// game's camera; the game reads a neutral pad. F5 or SELECT + R3 toggles (socket "DCAM [0|1]"). Left stick / WASD move,
+// R / L or E / Q up and down, right stick / arrows look.
+//
+// Shift x4 and Ctrl x0.25 speed; R3 / Backspace reset; Space / START let the game run or stop it again (the camera
+// stays relative to the game's).
 #include <cstdint>
 
 bool psp_debug_cam_active();             // on (the input is the camera's, the view is replaced)

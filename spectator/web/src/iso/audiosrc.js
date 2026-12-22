@@ -1,5 +1,6 @@
-// Audio reads its disc files through setAudioSource(): from the open ISO (handle / picked file) or, when only the
-// extracted archive is loaded (iso/extract.js), from the archive.
+// Audio reads disc files through setAudioSource(): from the open ISO or, when only the extracted archive is loaded
+// (iso/extract.js), from the archive. PACKAGE.BIN files go through isofs.isoGet; loose files such as the DATA/BGM AT3
+// files are stored under 'loose/<path>'.
 import { ISO, isoGet } from './isofs.js';
 import { setAudioSource, readLooseIso } from '../audio/isoaudio.js';
 import { storeAdd } from './extract.js';

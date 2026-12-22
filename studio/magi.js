@@ -213,7 +213,8 @@ function magiHitShape(s) {
 }
 
 /* one tick of a bullet: birth (FUN_08AD2FA8) / flight (FUN_08AD30CC) / death (FUN_08AD3234), then the hit
-   (FUN_08ADAD54). */
+   (FUN_08ADAD54). Returns { pos, vel, dir, speed, size, hit, alive, events };
+   events = [{fire: id, parent}] for spawnShots(byId[id], ...) */
 function stepShot(s, target, tick) {
   const ev = [], r = s.rec, P = s.P;
   if (tick !== undefined) { const T = mAt(s.ctx.targetAt, tick); s.ctx.owner = mAt(s.ctx.ownerAt, tick); s.ctx.lock = s.ctx.second = s.ctx.opponent = T; }

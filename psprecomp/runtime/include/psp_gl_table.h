@@ -1,4 +1,7 @@
 // Function-pointer table for the GLES entry points the renderer uses (Android builds with the Vulkan backend).
+// Desktop glad gives every GL function a replaceable pointer; Android GLES functions are exported symbols, so with
+// PSPRECOMP_HAVE_VKGL the gl* names are macros over this table (psp_gl.h). psp_gl_table_use_gles() fills it;
+// vkgl_api.cpp overwrites it. Keep the list in step with install() there.
 #pragma once
 #include <GLES3/gl32.h>
 #include <GLES2/gl2ext.h>

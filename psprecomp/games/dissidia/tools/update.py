@@ -421,7 +421,8 @@ def cmd_apply(a):
 
 
 # The Android setup app checks with its own android/setup/updater/update_check.py (it ships in the APK: it must run
-# before a game part is installed).
+# before a game part is installed). Older apps run this file's android-check / android-verify from their own payload
+# copy.
 
 
 def main():

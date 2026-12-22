@@ -1,8 +1,8 @@
 // psp_hle_kernel_lwmutex.cpp — sceKernel*LwMutex HLE family.
 //
-// PPSSPP-faithful semantics (Core/HLE/sceKernelMutex.cpp): an LwMutex's state lives in a GUEST-memory "workarea"
-// (NativeLwMutexWorkarea) — the lock count, owner thread UID, attributes and kernel-object uid are words the game
-// itself reads — while a host-side kernel object exists only for contention (waiter blocking/wakeup).
+// PPSSPP-faithful semantics (Core/HLE/sceKernelMutex.cpp): an LwMutex's state lives in a GUEST-memory "workarea" (lock
+// count, owner thread UID, attributes, kernel uid: words the game reads), while a host kernel object exists only for
+// contention. Every state decision reads and writes the workarea, so guest-visible state stays authoritative.
 //
 // Workarea layout (32 bytes):
 //   +0  lockLevel   (s32)  0 = unlocked; else recursive lock count
@@ -12,8 +12,9 @@
 //   +16 uid         (s32)  kernel object id; -1 = invalid/deleted
 //   +20 pad[3]
 //
-// PPSSPP serializes all transitions on its single MIPS core; we serialize on one host mutex (g_lw_mtx) instead, which
-// all six entry points take.
+// PPSSPP serializes all transitions on its single MIPS core; we serialize on one host mutex (g_lw_mtx), which all six
+// entry points take. Blocking works like the sema/eventflag code: sched_yield_point() at entry, psp_thread_note_wait
+// tagging, cv waits with a 5 s safety valve and a g_should_exit escape.
 
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_kernel.h"
@@ -191,8 +192,9 @@ void lw_lock_blocking(uint8_t* rdram, recomp_context* ctx,
 // The 5th argument arrives in t0 (r8): PSP syscall stubs pass up to 8 args
 // in $a0-$t3.
 //
-// optionsPtr handling: PPSSPP (sceKernelMutex.cpp line 701-705) reads the size word at optionsPtr and emits
-// WARN_LOG_REPORT if size > 4; it does NOT read or act on any remaining option bytes.
+// optionsPtr handling: PPSSPP (sceKernelMutex.cpp line 701-705) reads the size word at optionsPtr and only warns if
+// size > 4; it does not act on any option bytes. We match: if optionsPtr is non-zero we read the size word and ignore
+// the options block (no warning log, as our HLE has no sceKernel log channel).
 void hle_sceKernelCreateLwMutex(uint8_t* rdram, recomp_context* ctx) {
     uint32_t wa = static_cast<uint32_t>(ctx->r[4]);
     uint32_t name_ptr = static_cast<uint32_t>(ctx->r[5]);

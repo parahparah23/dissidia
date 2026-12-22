@@ -1,6 +1,9 @@
 // The ONLY module that knows the wire format. Everything else uses the normalised model below.
 //
-// Wire: psprecomp/docs/SPECTATOR_PROTOCOL.md.
+// Wire: psprecomp/docs/SPECTATOR_PROTOCOL.md (v1). The game talks UDP to the server; browsers get the server's
+// re-serving, for which the spec suggests (section 9) one JSON object per tick: {"m":"<match
+// id>","t":<tick>,"f":[{"i":fid,"x":m,"y":m,"z":m,"yaw":rad,"s":script,"mo":motion|65535,"mt":timeline ticks
+// (60/s),"hp","brv",
 //     "ex":0..200,"as":0..200|255,"fl":flags u16,"tg":fid|255}],"e":[{"q":seq,"t":tick,"k":"brv_break","a":fid,"b":fid,"v":n}]}
 // Everything beyond that (REST history, lobby, the match header JSON, the replay file) is not specified yet: the server
 // agent's branch (spectator-server) defines it. The shapes below are my best reading of the spec; the REST/WS paths
@@ -56,12 +59,16 @@ export const modeName = (m) => (MODES[m] ? MODES[m].name : String(m));
 export const TEAM_COLORS = ['#4aa8ff', '#ff5f6d', '#5fe0a0', '#ffd04a', '#c58bff', '#ff9a4a', '#4ae3e3', '#f58bd0'];
 export const teamColor = (t) => TEAM_COLORS[t % TEAM_COLORS.length];
 /** Real teams = some team holds two or more fighters (tag 2v2 / 3v3, party modes, FFA with a team layout). Colour is
- * only ever used on name tags, ground rings, HUD accents and silhouettes, never on the models. */
+ * only ever used on name tags, ground rings, HUD accents and silhouettes, never on the models. Without real teams each
+ * fighter gets its own accent. */
 export const PLAYER_ACCENTS = ['#ffd04a', '#7fd8ff', '#e8eefc', '#c58bff', '#ff9a4a', '#5fe0a0', '#f58bd0', '#4ae3e3'];
 export const hasRealTeams = (m) => { const n = new Map(); for (const f of m.fighters) n.set(f.team, (n.get(f.team) || 0) + 1); return [...n.values()].some((c) => c >= 2); };
 export const fighterColor = (m, f) => (hasRealTeams(m) ? teamColor(f.team) : PLAYER_ACCENTS[f.slot % PLAYER_ACCENTS.length]);
 
 // script id -> coarse action class. ONE source of truth for "is this script an attack" (stand-ins, move effects, rigs).
+// Real streams (motion index >= 0) and mock / demo streams (motion -1) number scripts differently: real: idle < 100,
+// 100-399 movement (100 / 103 jump, 101 fall, 102 landing, 200-2xx air moves and dashes, 3xx more: NOT attacks), evade
+// / guard 400-471, hit-react 500-798
 //         (blow-away 700 / 701 / 750 / 751), 10000-19999 attacks (10070-10099 = HP attacks, the rest bravery), 20000-29999 EX / summon / assist.
 //   mock / demo (the spec's fallback list, section 8): 100-299 bravery attacks, 300-399 HP attacks (the character's own attack scripts), the rest as above.
 // Used by the stand-in models and effects only: ISO rigs play the stream's motion index (or the moveset's script -> motion table).

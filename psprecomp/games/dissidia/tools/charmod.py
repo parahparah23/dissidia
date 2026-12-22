@@ -285,7 +285,7 @@ def load_mod(name, mods=None):
 # A mod folder is data. The build reads these kinds of file from it and never runs anything from it; a folder with a
 # script or program in it is refused, so a shared mod can't carry code (docs: mods/README.md "Sharing a mod").
 MOD_DATA = {'.json', '.bin', '.gmo', '.skin', '.png', '.jpg', '.jpeg', '.webp', '.gim', '.wav', '.scd', '.at3', '.vag', '.md', '.txt',
-            '.frag', '.vert', '.glsl'}          # frag / .vert / .glsl: fx_shaders overrides, GPU shaders the runtime compiles
+            '.frag', '.vert', '.glsl'}          # .frag / .vert / .glsl: fx_shaders overrides, GPU shaders the runtime compiles
 MOD_CODE = {'.py', '.pyc', '.pyw', '.sh', '.bash', '.zsh', '.command', '.bat', '.cmd', '.ps1', '.exe', '.dll', '.so',
             '.dylib', '.app', '.js', '.mjs', '.jar', '.blend', '.blend1', '.lua', '.rb', '.pl', '.vbs', '.scr', '.msi',
             '.pkg', '.deb', '.rpm', '.apk', '.prx', '.elf'}
@@ -552,7 +552,8 @@ def registered(m, mods):
 
 
 # The Quick Battle / setup screens hold a fixed number of menu pictures: the shared pack (menu_pk_free_battle_gim_3, 130
-# retail entries, entity ids 0x707F..) may grow to 161 entries (ids up to 0x711F).
+# retail entries, entity ids 0x707F..). Each extra character takes 5 more: grid tile, slide-in, its copy for the setup
+# panel, name plate, logo plate.
 MENU_PACK_MAX_ENTRIES = 385   # ids 0x707F + n must stay below the seq pack at 0x7200
 MENU_ENTRIES_PER_CHARACTER = 5
 

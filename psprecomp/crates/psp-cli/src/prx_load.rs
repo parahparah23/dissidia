@@ -1,7 +1,8 @@
 //! PRX load-time plumbing for `analyze` (issue #52 T5).
 //!
 //! Load-base computation, Type-A relocation discovery/application, hard-error import parsing from the relocated image,
-//! and the post-Ghidra merge fixes (module-entry rename, out-of-image jal-artifact filter).
+//! and the post-Ghidra merge fixes (module-entry rename, out-of-image jal-artifact filter). Every helper is a no-op for
+//! ET_EXEC inputs (`load_base == 0`, `is_prx == false`), keeping their output byte-identical.
 
 use anyhow::{bail, Context, Result};
 use psp_parser::analysis_json::{JsonFunction, JsonModuleInfo};
@@ -123,8 +124,9 @@ pub fn parse_prx_imports(
 /// (issue #40 — the generated NID binding table needs `imports[]` for every
 /// format, not just PRX).
 ///
-/// Commercial ET_EXEC binaries (Patapon) carry the same SceModuleInfo and `.lib.stub` structures as PRX, so the one
-/// libstub walker serves both.
+/// Commercial ET_EXEC binaries (Patapon) carry the same SceModuleInfo and `.lib.stub` structures as PRX, so one libstub
+/// walker serves both. A missing/unreadable SceModuleInfo degrades loudly to no imports; a record that parses but whose
+/// libstub walk fails is a hard error, to avoid silently empty imports (issue #52).
 pub fn parse_elf_imports(
     elf_obj: &goblin::elf::Elf,
     seg_bases: &[u32],
@@ -230,8 +232,9 @@ pub fn rename_entry_function(functions: &mut [JsonFunction], entry_va: u32) {
     }
 }
 
-/// Ensure a function exists at the module entry. Ghidra creates no function for a module_start that is only reachable
-/// through the .lib.ent export table (no code xrefs).
+/// Ensure a function exists at the module entry. Ghidra creates no function for a module_start reachable only through
+/// the .lib.ent export table, so synthesise one spanning up to the next function start for `rename_entry_function` to
+/// name "entry".
 pub fn ensure_entry_function(functions: &mut Vec<JsonFunction>, entry_va: u32) {
     if functions
         .iter()
@@ -360,6 +363,8 @@ mod tests {
 }
 
 /// Walk SceModuleInfo's `.lib.ent` export table and return the address of `module_start` (NID 0xD632ACDB), if exported.
+/// Entry layout: u32 name, u16 version, u16 attr, u8 size (words), u8 vcount, u16 fcount, u32 entrytable ->
+/// [nids[fcount+vcount] ; addrs[...]].
 pub fn find_module_start(image: &psp_parser::image::LoadedImage, mi: &ModuleInfo) -> Option<u32> {
     let mut p = mi.libent;
     while p + 16 <= mi.libent_end {

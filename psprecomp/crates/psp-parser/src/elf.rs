@@ -4,7 +4,8 @@ use goblin::elf::program_header::PT_LOAD;
 
 /// Parse an ELF/PRX binary from raw bytes.
 ///
-/// Returns the parsed goblin Elf struct.
+/// Returns the parsed goblin Elf struct. Two common non-ELF inputs from game dumps get actionable errors instead of a
+/// bad-magic failure: the `~PSP` encrypted-executable header and all-zero dummy BOOT.BIN placeholders (issue #37).
 pub fn parse_elf(data: &[u8]) -> Result<goblin::elf::Elf<'_>, ParseError> {
     if data.starts_with(b"~PSP") {
         return Err(ParseError::EncryptedPsp);
@@ -78,7 +79,7 @@ pub fn extract_segments(data: &[u8], elf: &goblin::elf::Elf) -> Vec<Segment> {
 ///
 /// Relocatable PRX modules are linked at 0 and rebased to the PSP user-module load base
 /// (`crate::prx::PSP_USER_MODULE_BASE` by default) at load time; ET_EXEC binaries load where linked and pass `load_base
-/// == 0`.
+/// == 0`. Everything downstream derives from the rebased `p_vaddr` values.
 pub fn rebase_segments(segments: &mut [Segment], load_base: u32) {
     if load_base == 0 {
         return;
@@ -191,7 +192,7 @@ mod text_extent_tests {
 
     #[test]
     fn section_path_sums_alloc_nonwrite_sections() {
-        // text (8 words = 32 bytes) + .rodata.sceModuleInfo (0x34 bytes): both SHF_ALLOC, neither SHF_WRITE -> PPSSPP
+        // .text (8 words = 32 bytes) + .rodata.sceModuleInfo (0x34 bytes): both SHF_ALLOC, neither SHF_WRITE -> PPSSPP
         // GetTotalTextSize sums them; text_start is .text's VA + load_base.
         let fixture = PrxFixture::new().text(&[0u32; 8]).module_info(&mi());
         let text_va = fixture.va_of(".text");

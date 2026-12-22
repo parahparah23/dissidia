@@ -1,4 +1,6 @@
-// Entry for the homepage (deploy/homepage, built to /watch/homeart.js with a fixed name).
+// Entry for the homepage (deploy/homepage, built to /watch/homeart.js). A disc picked there is kept as /watch keeps one
+// (iso/state.js), so the viewer has its models without asking again; menu pictures are read into IndexedDB
+// 'dissidia-art'. Loads no three.js and nothing of the viewer's pages.
 import { isoGet } from './iso/isofs.js';
 import { useIsoFile, extractNow, forgetDisc, isoState } from './iso/state.js';
 import { saveHandle } from './iso/persist.js';

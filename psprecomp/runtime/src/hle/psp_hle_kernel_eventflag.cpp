@@ -70,7 +70,9 @@ static void hle_sceKernelCreateEventFlag(
     // etc.) do not gate GE subintr registration.
     g_eventflags[uid] = std::move(ef);
 
-    // Plan 03 anchored synthetic RegisterSubIntr/EnableSubIntr at this SceGuSignal event-flag-creation site.
+    // Synthetic RegisterSubIntr/EnableSubIntr used to be anchored at this SceGuSignal event-flag-creation site. They
+    // are now emitted by hle_sceGeSetCallback (runtime/src/hle/psp_hle_ge.cpp), mirroring PPSSPP (sceGe.cpp:497-505);
+    // adding them here would double-call.
 
     ctx->r[2] = uid;
 }

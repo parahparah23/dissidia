@@ -8,7 +8,10 @@
 // usrdir/<path> for other changed disc files.
 //
 // The changed functions were recompiled at build time (tools/xdelta_code.py) into the xmods function set, whose
-// dispatch.cpp lists them per mod folder and module (0 = EBOOT, 1..3 = battle / menu / extra overlay).
+// dispatch.cpp lists them per mod folder and module (0 = EBOOT, 1..3 = battle / menu / extra overlay). While a mod is
+// on, its EBOOT functions are registered before any other hook, its overlay functions come first in overlay lookups,
+// its EBOOT byte changes are written at boot and its overlay files replace the disc's. A folder whose code is not in
+// this build is kept off entirely.
 
 #include "hle/psp_hle.h"
 #include "psp_memory.h"
@@ -309,8 +312,12 @@ std::string dissidia_xmod_usrdir_file(const std::string& rel_upper) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Code a mod loads while the game runs. hooks_io.cpp reports every read from package_tail.bin (where it went in guest
-// memory). A compiled set is switched on when its code is read to the same address again; each of its functions checks
-// that memory still holds what it was compiled from and falls back to the interpreter where it does not.
+// memory). A call into such a range with no compiled function goes to the resolver (dissidia_overlay_resolver ->
+// dissidia_xmod_dynamic_lookup) and is interpreted (xmod_interp.cpp); after the first call returns, the code and the
+// calls it redirected into itself are written to <mod>/code/dynamic.txt + dyn_<addr>.bin for the next build to compile.
+//
+// A compiled set is switched on when its code is read to the same address again; each function checks that memory still
+// matches and otherwise falls back to the interpreter.
 
 bool dissidia_xmod_interpret(uint32_t pc, uint32_t lo, uint32_t hi, uint8_t* m, recomp_context* c);   // xmod_interp.cpp
 
@@ -389,7 +396,8 @@ void learn(TailRead& r, bool overlay_only = false, bool rescan = false) {
             if ((w >> 26) != 2 && (w >> 26) != 3) continue;
             const uint32_t t = ((a + 4) & 0xF0000000u) | ((w & 0x03FFFFFFu) << 2);
             // into this code, or anywhere else when it replaced an instruction of a compiled function that was no jump
-            // (the code also points game code at the patch's own code in an overlay: Emendatus's Aerith moves).
+            // (the code also points game code at the patch's own code in an overlay: Emendatus's Aerith moves). Memory
+            // the runtime itself writes (import stubs) is neither.
             uint32_t rw = 0, fs = 0, fz = 0;
             const bool rewritten = ref_word(module, a, &rw) && rw != w && (rw >> 26) != 2 && (rw >> 26) != 3 &&
                                    fn_of(module, a, &fs, &fz);
@@ -567,7 +575,8 @@ bool dissidia_xmod_step(uint32_t op, uint32_t pc, uint8_t* m, recomp_context* c)
 
 // A game instruction that run-time code of a mod rewrites (recorded in dynamic.txt): the compiled function checks the
 // word in memory before it runs the instruction (xdelta_code.py puts the check there) and, when it is no longer the
-// original, calls this.
+// original, calls this. A j / jal is followed as the PSP would: its delay slot, then the jump. Returns 1 = a call was
+// made, continue after the delay slot; 2 = a jump was taken, the function is done; 0 = run the compiled instruction.
 int dissidia_xmod_site(uint8_t* rdram, recomp_context* ctx, uint32_t site) {
     uint32_t w;
     std::memcpy(&w, rdram + psp_off(site), 4);
@@ -603,7 +612,11 @@ int dissidia_xmod_site(uint8_t* rdram, recomp_context* ctx, uint32_t site) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Changed game code without a rebuild. The compiled game is what the build saw: retail code, plus the functions an
-// xdelta mod changed if the build had the mod (its static sets).
+// xdelta mod changed if the build had the mod (its static sets). Other differences in memory are found by comparing it
+// with the bytes the code was compiled from, at boot, on overlay load and on every instruction cache flush.
+//
+// A differing function gets a wrapper: compiled while memory matches, else interpreted. Calls into changed code no
+// function covers are interpreted too. The next build compiles it all.
 
 extern const uint32_t* dissidia_xmod_functions(int module, int* count);       // generated: {start, size} pairs
 extern const uint32_t* dissidia_xmod_guarded_sites(int module, int* count);   // generated: sites the build guards
@@ -917,7 +930,9 @@ void dissidia_xmods_overlay_loaded(int ovl) {
     if (g_force[ovl]) wrap_all(ovl);
 }
 
-// framerate.cpp, every frame: about once a second compare all game code again.
+// framerate.cpp, every frame: about once a second compare all game code again, because a mod's run-time code can
+// rewrite game instructions without a cache flush (e.g. Emendatus at the start of a battle). Comparing 2 MB costs well
+// under 1 ms.
 void dissidia_xmods_frame() {
     if (!g_watch) return;
     static unsigned n = 0;

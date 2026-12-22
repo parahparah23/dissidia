@@ -1,6 +1,8 @@
 /* Move Studio: the sounds of the playing animation, with Sound on (the 3D view's options): sound (0x0303), voice
    (0x0315), sound-if-part-visible (0x0311), sound-if-form (0x0312) and footsteps (0x060F) play as the playhead
-   passes them. */
+   passes them. The character's own bank plays without the ISO; shared banks need it. Footsteps: in game the floor picks
+   the bank; the preview stands on stone with footwear 0. Also folds the 3D view's option row. Loaded after
+   soundshare.js. */
 'use strict';
 const PSND = { last: null, audio: null, live: new Set(), tabKey: '', play: false };   // play: the pose comes from playback (app.js tick)
 function psndTrack(src, fromPlayback) {          // every sound the Studio starts, so a tab change / pause can stop it

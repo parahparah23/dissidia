@@ -1,5 +1,6 @@
-// Custom Vulkan drivers for Android (Adreno): the same idea as Eden / Dolphin / PPSSPP. A driver is a "adrenotools
-// package": a zip with meta.json + one vulkan.*.so (Mesa Turnip builds, newer Qualcomm builds).
+// Custom Vulkan drivers for Android (Adreno), as in Eden / Dolphin / PPSSPP. A driver is an "adrenotools package": a
+// zip with meta.json + one vulkan.*.so (Mesa Turnip or newer Qualcomm builds), loaded through libadrenotools instead of
+// the phone's own driver to get missing Vulkan extensions (e.g. VK_KHR_ray_query on Adreno 740+).
 //
 // This file holds everything around that: the folder of installed drivers, the live list of drivers that can be downloaded (GitHub
 // releases of a public package feed), the download + install, and the hook psp_vk_loader.cpp calls to open Vulkan through a driver.
@@ -34,7 +35,8 @@ struct Status {
 };
 
 // Folder holding the installed drivers. Android: <app internal storage>/gpu_drivers (dlopen of a driver from the sd
-// card is refused); PSPRECOMP_GPU_DRIVER_DIR overrides (psp_android_init sets it).
+// card is refused); PSPRECOMP_GPU_DRIVER_DIR overrides (psp_android_init sets it). Not created until something is
+// installed.
 std::string root_dir();
 
 // Whether this device can use a custom driver at all: Android, arm64, an Adreno GPU (/dev/kgsl-3d0) and libadrenotools built in.
@@ -53,7 +55,9 @@ void mark_failed(const std::string& id);   // keep the marker: this driver is no
 void note_started();              // Vulkan came up (or fell back cleanly): clear the "opening" marker
 
 // ---- the live list ----
-// refresh() downloads the feed on a worker thread; catalog() is what it found (newest first).
+// refresh() downloads the feed on a worker thread; catalog() is what it found (newest first). The feed is the GitHub
+// releases API of the repositories in PSPRECOMP_GPU_DRIVER_FEEDS (comma separated "owner/repo"; default
+// K11MCH1/AdrenoToolsDrivers).
 void refresh();
 std::vector<Remote> catalog();
 bool catalog_loaded();

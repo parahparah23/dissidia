@@ -46,12 +46,13 @@ std::string psp_release_version();
 #include "recomp_fingerprint.h"
 #endif
 
-// Generated module facts (issue #47 Phase 2): RECOMP_MODULE_* / RECOMP_SEG0_* / RECOMP_HEAP_BASE / RECOMP_CTOR_* —
-// per-game boot constants sourced from analysis.json.
+// Generated module facts (issue #47 Phase 2): RECOMP_MODULE_* / RECOMP_SEG0_* / RECOMP_HEAP_BASE / RECOMP_CTOR_*,
+// per-game boot constants from analysis.json. Hard include: a missing header means a stale output dir (regenerate it).
 #include "recomp_module.h"
 
 // Generated per-game choices (issues #46/#47 Phase 4): RECOMP_GAME_ID / RECOMP_BOOT_PATH / RECOMP_HEAP_OVERRIDE /
-// RECOMP_ASSET_LAYER_BND from the --config manifest.
+// RECOMP_ASSET_LAYER_BND from the --config manifest. Guarded so older output dirs still build; the fallbacks are the
+// zero-manifest defaults.
 #if __has_include("recomp_game_config.h")
 #include "recomp_game_config.h"
 #endif
@@ -93,7 +94,11 @@ extern RECOMP_FUNC void entry(uint8_t* rdram, recomp_context* ctx);
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-// Fixed mmap threshold.
+// Fixed mmap threshold of 4 MB (docs/rollback-qa.md "Memory steps"). The NVIDIA driver mallocs a fresh 8.5 MB block at
+// each GE vertex ring orphaning; glibc's dynamic threshold would move those into heap arenas that hold freed blocks, so
+// the process keeps growing. PSPRECOMP_MALLOC_SELFTEST=1 logs the bytes the arenas hold free.
+//
+// mallinfo is used below glibc 2.33, which lacks mallinfo2.
 static size_t psp_malloc_free_bytes() {
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 33))
     return mallinfo2().fordblks;
@@ -131,7 +136,7 @@ static void psp_malloc_threshold_init() {
 extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* argv[]) {
     {   // The game runs once per process: a second start in it (a new activity while the first game still runs)
         // aborted. psp_android.cpp ends the process as soon as the task is removed, so this should not happen; if it
-        // does, do nothing but wait for that and end the process.
+        // does, do nothing but wait for that and end the process. Must stay before anything that writes files.
         static std::atomic<bool> started{false};
         if (started.exchange(true) && !std::getenv("PSPRECOMP_REENTRY_OLD")) {
             __android_log_print(ANDROID_LOG_WARN, "psprecomp", "opened again while the last run's process still lives: ending the process for a fresh start");
@@ -396,7 +401,8 @@ int main(int argc, char* argv[]) {
     uint32_t boot_k0_masked = psp_off(boot_k0);
     std::memset(rdram + boot_k0_masked, 0, 0x100);
     // k0+4 heap descriptor: the generic boot writes 0 (an unconfigured PPSSPP-style k0 area, plan decision P12).
-    // Title-specific values (e.g.
+    // Title-specific values (e.g. Patapon's dlmalloc default-heap descriptor) are written by the game module's
+    // on_boot_context hook just before entry().
     psp_mem_write<uint32_t>(rdram, boot_k0 + 0x04, 0U);
     psp_mem_write<int32_t>(rdram, boot_k0 + 0xC0, 0);
     psp_mem_write<uint32_t>(rdram, boot_k0 + 0xC8, boot_k0);
@@ -451,7 +457,8 @@ int main(int argc, char* argv[]) {
     }
 
     // 7. Phase 3 Success Criterion 3: verify constructor ordering psp_init_data_sections() then psp_call_constructors()
-    //   execute before module_start.
+    // execute before module_start. Check that the first constructor address is in the dispatch table and that data
+    // sections were loaded (non-zero bytes in .data).
     {
         // (a) Verify the first constructor is in the dispatch table
         //     (fact-derived, issue #47 Phase 2: the address comes from
@@ -496,9 +503,9 @@ int main(int argc, char* argv[]) {
             "constructors callable\n");
     }
 
-    // 8. Phase 3 Success Criterion 5: verify STRICT mode behavior PSPRECOMP_STRICT=1 must abort on LOOKUP_MISS. Patapon
-    //   BOOT.BIN has 0 imports so no natural misses occur during module_start. We probe a known-invalid address
-    //   (0xDEADBEEF) to exercise the STRICT path.
+    // 8. Phase 3 Success Criterion 5: verify STRICT mode. Patapon BOOT.BIN has 0 imports, so probe a known-invalid
+    // address (0xDEADBEEF): with PSPRECOMP_STRICT=1 this aborts (expected), otherwise it returns a noop stub and we
+    // continue.
     {
         const char* strict_env = std::getenv("PSPRECOMP_STRICT");
         bool strict_active = (strict_env && strict_env[0] == '1');
@@ -567,10 +574,9 @@ int main(int argc, char* argv[]) {
     psp_discord::stop();          sd_step("discord");
     psp_runtime_shutdown();       sd_step("runtime");
 
-    // Game threads that did not stop within the scheduler's 2 s join (blocked in a wait that never sees the exit flag:
-    // ffst_thread, the audio mixer) are detached and keep running guest code. Freeing guest memory under them crashed
-    // every quit (segfault in recompiled code right after "Shutdown complete"), and returning would run static
-    // destructors under them too.
+    // Game threads that did not stop within the scheduler's 2 s join (blocked in a wait that never sees the exit flag)
+    // are detached and keep running guest code. Freeing guest memory or running static destructors under them crashes,
+    // and everything worth keeping is written by now, so end the process here and let the OS reclaim the memory.
     std::fprintf(stderr, "[RT] Exit 0\n");
     psp_crash::mark_clean_exit();
     psp_run_quit_hooks();   // the diagnostics summaries (atexit would not run)

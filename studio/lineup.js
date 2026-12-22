@@ -1,4 +1,6 @@
-// Dissidia Move Studio: every fighter model of the mods folder at once (header > All models).
+// Dissidia Move Studio: all fighter models of the mods folder at once (header > All models), one group per mod with its
+// distinct costumes (incl. dlc/ looks), in its own scene. With the game ISO, start-of-fight parts and per-fighter
+// motion maps are used; without it, body only and the shared map.
 'use strict';
 const LU = { on: false, scene: null, job: 0, cam: null, ents: [], anim: '', t: 0 };
 const LU_ANIMS = [['', 'Bind pose', []], ['idle', 'Idle', [1]], ['run', 'Run', [2]], ['jump', 'Jump', [100, 101, 102]], ['airdash', 'Air dash', [103]], ['dash', 'Dash', [240]]];

@@ -28,8 +28,8 @@ static bool sema_trace_enabled() {
 }
 
 // ---- FIFO waiter handoff helpers (issue #29) ----
-// SignalSema transfers the count directly to queued waiters in FIFO order (PPSSPP-equivalent direct handoff; FIFO is
-// correct for the attr=0 semaphores Patapon creates).
+// SignalSema transfers the count directly to queued waiters in FIFO order (PPSSPP-equivalent; FIFO is correct for the
+// attr=0 semaphores Patapon creates). Without this the polling main thread steals the count and the PCM thread starves.
 
 /// Drain the FIFO wait queue: transfer count to waiters in order while
 /// it suffices, then wake everyone. Caller must hold s.mtx.
@@ -139,8 +139,8 @@ static void hle_sceKernelSignalSema(
 
     auto it = g_semaphores.find(uid);
     if (it == g_semaphores.end()) {
-        // Tolerate garbage UIDs from uninitialized data structures. The game reads semaphore UIDs from memory that was
-        // never written by PRX init code. Returning an error causes the game to enter an infinite stall loop.
+        // Tolerate garbage UIDs from uninitialized data structures: the game reads semaphore UIDs from memory PRX init
+        // code never wrote, and returning an error puts it into an infinite stall loop. Warn once per unique uid.
         static std::unordered_set<int32_t> warned_signal_uids;
         if (warned_signal_uids.find(uid) == warned_signal_uids.end()) {
             uint32_t deref0 = 0;

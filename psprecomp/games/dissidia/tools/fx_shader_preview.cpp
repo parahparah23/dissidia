@@ -1,5 +1,7 @@
 // fx_shader_preview -- headless GL (EGL, Mesa: Linux / Steam Deck desktop mode) preview + GPU bench of the FX shader
-// overrides, built and run by games/dissidia/tools/fx_shader_preview.sh.
+// overrides, built and run by games/dissidia/tools/fx_shader_preview.sh. Uses the runtime's own shader sources, draws
+// each sample into a contact sheet and checks the compile-error fallback, screen-copy sampler and active texture unit
+// 0.
 //   fx_shader_preview <samples.txt> <out.png>      (PSPRECOMP_FX_SHADERS_DIR = the test folder)
 //   FX_PREVIEW_BENCH=1280x800: also time one full-screen pass of each shader.
 #include <EGL/egl.h>

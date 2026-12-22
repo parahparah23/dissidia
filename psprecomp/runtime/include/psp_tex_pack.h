@@ -46,17 +46,18 @@ bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& 
 /// The same image, read and decoded now on the calling thread (no cache, never 'not ready yet'): for one-off users such as the save dialog.
 bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h);
 
-/// GPU ASTC: with psp_texpack_set_gpu_astc(true) (the renderer samples ASTC LDR) an <id>.astc replacement is not
-/// decoded: psp_texpack_load_replacement_ex hands over the file (out.astc, out.rgba empty; psp_astc_levels lists its
-/// levels) when the caller allows blocks and the file has the mip levels the texture needs (any it carries, or none
-/// needed: at most 2x the original and mips_always off).
+/// GPU ASTC: with psp_texpack_set_gpu_astc(true), psp_texpack_load_replacement_ex hands over an <id>.astc file
+/// undecoded (out.astc, out.rgba empty) when the caller allows blocks and the file has the mip levels needed (none
+/// needed: at most 2x the original and mips_always off). Otherwise out.rgba holds decoded pixels.
 struct PspTexWant { bool blocks_ok = false; int orig_w = 0, orig_h = 0; bool mips_always = false; };
 struct PspTexReplacement { std::vector<uint8_t> rgba; std::vector<uint8_t> astc; int w = 0, h = 0; };
 void psp_texpack_set_gpu_astc(bool on);
 bool psp_texpack_gpu_astc();
 bool psp_texpack_load_replacement_ex(uint64_t id, const PspTexWant& want, PspTexReplacement& out);
 
-/// Render thread only.
+/// Render thread only. With async on, a replacement not decoded yet answers false (queued on workers) and the caller
+/// binds the game's texture; psp_texpack_take_pending() then returns the id to wait for (0 = none; reading clears it)
+/// and psp_texpack_pending_ready(id) says when to repeat the lookup (decoded or failed).
 void psp_texpack_set_async(bool on);
 uint64_t psp_texpack_take_pending();
 bool psp_texpack_pending_ready(uint64_t id);
@@ -80,10 +81,9 @@ bool psp_texpack_upscale(uint64_t id, const uint8_t* rgba, int w, int h,
 int psp_texpack_replace_filter();
 
 /// ---- PPSSPP-compatible packs ----
-/// A pack folder with a PPSSPP `textures.ini` ([options] hash = xxh64|xxh32, ignoreAddress; [hashes] <24 hex> =
-/// file.png) is used directly: at texture-bind time the runtime computes PPSSPP's key from the same guest memory (cache
-/// key from address, size register and palette hash + the content hash over the raw, still swizzled bytes) and looks it
-/// up there.
+/// A pack folder with a PPSSPP `textures.ini` is used directly: at bind time the runtime computes PPSSPP's key from the
+/// same guest memory (address, size register, palette hash + hash of the raw, still swizzled bytes) and looks it up.
+/// PSPRECOMP_TEX_PPSSPP=0 turns it off; PSPRECOMP_TEXPACK_LOG=1 logs the first lookups.
 struct PspPpssppTex {
     uint32_t addr;          // guest address of level 0
     uint32_t size_reg;      // TEXSIZE0 register (log2 width/height nibbles)
@@ -109,7 +109,8 @@ void psp_texpack_set_editor(PspTexEditKeyedFn keyed, PspTexEditFn edit);
 PspTexEditKeyedFn psp_texpack_editor_keyed();
 PspTexEditFn psp_texpack_editor();
 /// While the editor runs on a texture the pack supplies: the pack's own picture (RGBA), so the editor paints over it
-/// instead of over the game's pixels scaled up. Null outside such a call.
+/// instead of the game's pixels scaled up. Null outside such a call. Set by the texture binder, read by the editor
+/// (same thread).
 void psp_texpack_set_edit_base(const uint8_t* rgba, int w, int h);
 const uint8_t* psp_texpack_edit_base(int& w, int& h);
 /// What the editor draws changed (e.g. another controller style): every texture is decoded again at its next use.
@@ -121,7 +122,9 @@ uint32_t psp_texpack_ppsspp_content_hash(const uint8_t* mem, size_t mem_len, int
 /// PPSSPP's StableQuickTexHash (kind 3 = hash=quick); `aligned` = guest address is 16-byte aligned.
 uint32_t psp_texpack_quick_hash(const uint8_t* p, size_t size, bool aligned);
 
-/// Game art drawn by a game module itself (an element it adds to a screen) should use the same HD image the game gets.
+/// Art a game module draws itself should use the same HD image the game gets. Register the texture's id
+/// (psp_texpack_make_id of the original texels) with psp_texpack_watch (turns id computation on); once the game binds
+/// it, psp_texpack_watched returns the replacement (false until bound or if nothing replaces it). Any thread.
 void psp_texpack_watch(uint64_t id);
 bool psp_texpack_watching();
 bool psp_texpack_is_watched(uint64_t id);   // a watch is registered for this id

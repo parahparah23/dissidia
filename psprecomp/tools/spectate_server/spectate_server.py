@@ -1593,7 +1593,8 @@ class Server:
                 await self.reply(w, 404, {"error": "not_found"}); return
         ct = mimetypes.guess_type(fp)[0] or "application/octet-stream"
         if ct.startswith("text/") or ct in ("application/javascript", "application/json"): ct += "; charset=utf-8"
-        # Caching: files Vite names by content (assets/<name>-<hash>.<ext>) never change: a year, immutable.
+        # Caching: files Vite names by content (assets/<name>-<hash>.<ext>) never change: a year, immutable. The rest
+        # carry a validator, so a stale browser copy gets a 304, not the file again.
         st = os.stat(fp)
         etag = '"%x-%x"' % (st.st_size, int(st.st_mtime))
         hashed = rel.startswith("assets/") and re.search(r"-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$", rel) is not None

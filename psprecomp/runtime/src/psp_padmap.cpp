@@ -348,7 +348,9 @@ bool is_steam_virtual_guid(const std::string& guid) {
 }
 
 void init_hints() {
-    // Steam hands a game its controllers as "virtual gamepads" (VID 28de PID 11ff).
+    // Steam hands a game its controllers as "virtual gamepads" (VID 28de PID 11ff), which SDL hides unless
+    // SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD is set. Set it too when our environment says Steam started us
+    // (wrappers can lose Steam's variables); an existing value wins.
     if (launched_by_steam() && !env_on("PSPRECOMP_STEAM_NO_VIRTUAL")) SDL_SetHint("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "1");
 }
 

@@ -1,4 +1,6 @@
-// Dissidia Move Studio: effect preview.
+// Dissidia Move Studio: effect preview. The game's own effect renderer re-implemented from the recompiled EBOOT
+// (docs/archive/fx-components/). Reads the character's effect package (objx 'effe' section) and the shared library in
+// main.bin (resident.frr), and draws what a motion's events start.
 //
 //   placement   FEPA record: bone / root / caller point, attach bits, delay, lifetime, follow time (A §1)
 //   timing      1 effect frame = 1 tick; spawn schedule, segments that extrapolate, loops h12..h14, sustained
@@ -336,7 +338,9 @@ function fxRandomOffsets(fep, node, rnd) {
   }
   return off;
 }
-/* ch61 flicker / pulse envelope (F §61), replayed from the element's start; ch62 multiplies its colour by it. */
+/* ch61 flicker / pulse envelope (F §61), replayed from the element's start; ch62 multiplies its colour by it. The
+   game steps `mult += rate` every 2 ticks and zeroes the rate on entering stage 0 or 2 (fx.md §7): per tick here that
+   is rate × 0.5, timer + 0.5. */
 function fxEnvelope(fep, tr, steps, rnd) {
   const s = { mult: [1, 1, 1, 1], rate: [0, 0, 0, 0], timer: 0, stage: -1 };
   for (let f = 0; f < steps; f++) {
@@ -409,7 +413,9 @@ function magiFromJson(j) {               // projectiles.json of a mod folder (sa
 /* what a projectile shows (FUN_08AD96F0 / FUN_08AD32A8 / FUN_08AD3350 -> FUN_08AD4284 -> FUN_088AB140): its effect
    field is a bit of the FEPA records' 64-bit group mask (+0x3C | +0x40 << 32), not an id. The game plays a record
    with that bit, +0x34 (engine trigger) 0 and +0x50 0: role +0x48 = 1 is the birth visual, placed once where and as
-   the shot is born; role 2 is the body that flies with the shot (B+112). */
+   the shot is born; role 2 is the body that flies with the shot (B+112).
+   Flags 0x100 hide the birth visual, 0x80 the body, 0x200 both; a common_effect replaces the body. Several matches:
+   the game picks one at random. */
 function fxGroupHas(r, bit) { return bit < 32 ? ((r.mask >>> bit) & 1) === 1 : ((r.maskHi >>> (bit - 32)) & 1) === 1; }
 function projVisuals(fx, pr) {
   const out = [];
@@ -430,7 +436,7 @@ void main() {
 }`;
 // GE: lighting with ambient = light-0 ambient = node colour C and the material = vertex colour V (or the flipbook part
 // tint): lit = min(1, 2·C·V); MODULATE + FRAGMENT_2X: rgb = min(1, 2·T·lit); alpha = T.a · A2 · V.a, used as 2·alpha by
-// the blend factors.
+// the blend factors. Output is premultiplied, so the blend's source factor is ONE.
 const FX_FS = `uniform sampler2D map; uniform float useMap; uniform vec3 C; uniform float A2; uniform float lit2; uniform float aMul;
 varying vec2 vUv; varying vec4 vCol;
 void main() {
@@ -493,7 +499,9 @@ function fxTexture(fep, id) {
   return tx;
 }
 /* texture-pack replacements: the native build draws <mods>/textures/<id>.png in place of the texture whose texpack
-   id (compshader.js texpackId) is <id>, at any size (render scale >= 2). */
+   id (compshader.js texpackId) is <id>, at any size (render scale >= 2). A character ships them in its mod.json files
+   and the preview draws them too. tx.fxImg stays the game-size picture (UV offsets are in its pixels). FXHD.on = false:
+   the PSP textures. */
 const FXHD = { on: true, map: null };
 function fxHdMap() {
   if (FXHD.map) return FXHD.map;
@@ -1001,7 +1009,9 @@ function fxZoomBlur(ctx, el, tr, sg) {                      // ch110: the frame 
 }
 /* ch101 (type 58, docs/archive/open-questions/fx.md §1): a disc of N = P+83 segments, outer radius 0.5 and inner
    P+68 in the element's z = 0 plane, drawn through the element matrix (scale 1, ch14 billboard) like the line
-   components. Only one of A / B animates (P+76 wins). */
+   components. It samples the frame copy:
+   P+77 refracts by B (P+12), else P+78 = lens UVs, else P+76 = points shifted by A pixels. Only one of A / B animates
+   (P+76 wins). Vertices are projected here; the 'ring' pass draws them in NDC. */
 function fxShockwave(ctx, el, tr, sg, key) {
   const { fep } = el, o = sg.o, tau = el.g - sg.es, N = fxB(fep, o + 83); if (N < 3) return;
   const m76 = fxB(fep, o + 76), m77 = fxB(fep, o + 77), m78 = fxB(fep, o + 78);
@@ -1202,7 +1212,8 @@ function fxPoints95(ctx, el, tr, key) {                    // G §3.4
 const FX_FOREVER = 0xFFFF;
 // one fire_projectile: the shot with its visual, and the shots it hands on to by itself (link_emit, unless flag 0x20):
 // emit_count > 0 fires the child emit_delay ticks after its parent (Alterna's glass shatters at 44 when nothing was
-// hit), else at its birth; a child with origin 5 starts where its parent is.
+// hit), else at its birth; a child with origin 5 starts where its parent is. Up to 6 generations. Also used by comp.js
+// layers. -> [inst]
 function fxProjInsts(fx, id, tick, kind, idx, arg2) {
   const out = [], seen = new Set();
   const walk = (id, tick, parent, depth) => {
@@ -1286,7 +1297,8 @@ const FX_ROOT_BONE = -2;          // where a hit's contact effect is drawn (in f
 /* the bone an attached record follows. +0x70 (target) picks the record's skeleton (FUN_088A82D8 -> owner vmethod +16
    = FUN_0881476C: char+1200 / +1208 / +1216). Target 1 (char+1208, vtable 0x089C7C48) answers both the root and the
    bone query with the character's own world matrix (FUN_08830FB8 / 08830FE4 -> FUN_088143B8 = char+0), and the bone
-   index is forced to 0: the record's bone name is ignored. */
+   index is forced to 0: the record's bone name is ignored. Vaan's spell circles name camera2_include, which his HP
+   animations move against the root travel; in the game they sit on the character, not on that bone. */
 function fxRecBone(ctx, rec) { return rec.model && rec.target === 1 ? FX_ROOT_BONE : ctx.boneIndex(rec.bone); }
 function fxL(rec, hs) {                 // Rx·Ry·Rz(rot°)·S(scale ⊙ handle scale)
   return fxRot(rec.rot, 'XYZ').scale(fxV(rec.scale[0] * hs, rec.scale[1] * hs, rec.scale[2] * hs));
@@ -1333,7 +1345,8 @@ function fxShot(ctx, pr, fireTick, arg2, parent) {
     return fxShotFrom(pr, M, rootM, fireTick);
   }
   // origin 1/2: an owner bone; origin 6: where the owner's effect with FEPA id origin_arg is playing (FUN_08AD3C24 ->
-  // FUN_088AA350 finds that effect's handle, FUN_088A82D8 gives its matrix), e.g.
+  // FUN_088AA350 finds that effect's handle, FUN_088A82D8 gives its matrix), e.g. Cloud's Fire balls start at
+  // FIGA_START
   let org = rootM;
   const FOE_ORG = { 3: 128, 4: 256, 8: 128, 9: 256, 11: 128, 12: 256, 13: 256 };   // FUN_08AD5D70: on the target (128 its feet, 256 its centre), clamped to tgt_dist / tgt_height
   if ((pr.origin === 1 || pr.origin === 2) && ctx.boneOk(pr.origin_arg)) org = p0pose.bones[pr.origin_arg];

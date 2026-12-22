@@ -24,7 +24,8 @@ bool is_edat(const uint8_t* p, size_t n);
 int decrypt_edat(const uint8_t* file, size_t n, std::vector<uint8_t>& plain);
 
 // Builds an EDAT image from plain data (drm type 1, key index 0: the fixed-key flavour; any other `drm_type` makes the
-// per-console-key flavour), the inverse of decrypt_edat.
+// per-console-key flavour), the inverse of decrypt_edat, for tests and tools. `seed16` picks the keys, `block_size` is
+// a power of two (>= 16). 0 = ok.
 int encrypt_edat(const uint8_t* plain, size_t n, uint32_t block_size, const uint8_t seed16[16], std::vector<uint8_t>& file_out,
                  int drm_type = 1);
 

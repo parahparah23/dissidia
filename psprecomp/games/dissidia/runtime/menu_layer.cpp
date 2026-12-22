@@ -369,8 +369,9 @@ void MenuLayer::image(const uint32_t* px, int iw, int ih, int sx, int sy, int sw
     }
 }
 
-// Rendered glyph cache: the HUD layer draws every string several times a frame (shadow passes, measuring) and used to
-// render each glyph again with FreeType every time (a banner / notice frame cost 40 ms: the stutter after a call-in).
+// Rendered glyph cache: the HUD layer draws every string several times a frame (shadow passes, measuring), and
+// rendering each glyph with FreeType every time causes stutter. Key: face, pixel size, glyph index. Caller holds the
+// text mutex. PSPRECOMP_GLYPH_CACHE_OFF=1 disables it.
 struct CGlyph { std::vector<uint8_t> buf; int rows = 0, width = 0, pitch = 0, left = 0, top = 0; float advance = 0.f; bool ok = false; };
 const CGlyph& cached_glyph(FT_Face face, unsigned px, FT_UInt gi) {
     static std::map<std::tuple<FT_Face, unsigned, FT_UInt>, CGlyph> cache; static const bool off = std::getenv("PSPRECOMP_GLYPH_CACHE_OFF") != nullptr; static CGlyph tmp;
@@ -471,8 +472,9 @@ void MenuLayer::convert(int x0, int y0, int x1, int y1) const {
         psp_simd::convert_rgba(&px_[(size_t(y) * size_t(w_) + size_t(x0)) * 4], &out_[size_t(y) * size_t(w_) + size_t(x0)], x1 - x0 + 1);
 }
 
-// px_ -> out_ for whatever differs from the previous out_. A whole frame whose previous image is described by ors_*:
-// row by row, over the union of the two spans; else the union of the bounding boxes, as before.
+// px_ -> out_ for whatever differs from the previous out_. For a whole frame whose previous image is described by
+// ors_*: row by row over the union of the two spans; else the union of the bounding boxes. The caller sets out_bb_ (and
+// the snapshot state) afterwards.
 bool MenuLayer::convert_dirty() {
     out_.resize(size_t(w_) * size_t(h_), 0u);
     if (ors_ok_ && !inc_ && !snap_ok_ && !g_old && rs_x0_.size() == size_t(h_) * kGeLayerZones && ors_x0_.size() == rs_x0_.size()) {
@@ -515,7 +517,9 @@ void MenuLayer::publish_baked(const std::vector<uint32_t>& img, int w, int h) {
     ge_draw_set_game_layer(img.data(), w, h);
 }
 
-// with PSPRECOMP_TAGTEAM_LOG=1 every publish is watched. Logging only.
+// With PSPRECOMP_TAGTEAM_LOG=1 every publish is watched for HUD flicker. [HUDGAP]: the battle HUD went more than 120 ms
+// without a publish (layer TTL 150 ms). [LAYERFLIP]: two layers took turns on the one game layer within 50 ms, counted
+// per second. Logging only.
 static void publish_watch(const char* tag) {
     static const bool on = std::getenv("PSPRECOMP_TAGTEAM_LOG") != nullptr; if (!on) return;
     using clk = std::chrono::steady_clock; static clk::time_point last_any, last_battle, win0; static std::string last_tag; static int flips = 0; static std::string pair;
@@ -562,9 +566,8 @@ void MenuLayer::publish() {
         if (g_log) std::fprintf(stderr, "[MENUFPS] %s: incremental frame dropped (the unchanged start changed at primitive %d of %zu kept)\n", tag_ ? tag_ : name, abort_k_, snap_n_);
     } else {
         rastered = true;
-        // drops_ only grew (to 6) and the layer is shared by every screen, so after a few screen changes each drop
-        // paused the incremental frames for 30 << 6 = 1920 frames (a minute at a device's 30 fps), all of them full
-        // rasters.
+        // The layer is shared by every screen, so the drop count (which doubles the pause of incremental frames, 30 <<
+        // drops) restarts on a new screen (tag) or after 30 good incremental frames in a row.
         if (!late_old()) {
             if (tag_ != last_tag_) { last_tag_ = tag_; drops_ = 0; snap_cool_ = 0; inc_ok_ = 0; }
             else if (inc_ && snap_ok_ && ++inc_ok_ >= 30) { drops_ = 0; inc_ok_ = 0; }
@@ -584,8 +587,8 @@ void MenuLayer::publish() {
         ge_draw_set_game_layer_zones(out_.data(), w_, h_, by_rows && maskable ? row_mask_.data() : nullptr);
         pub_serial_ = ge_draw_game_layer_serial(); out_ok_ = true;
         if (g_verify && key == wet_key_ && key == pub_key_ && pub_img_ && *pub_img_ != out_) std::fprintf(stderr, "[MENUFPS] VERIFY MISMATCH %s: the hash did not change but the pixels did\n", tag_ ? tag_ : name);
-        // a slow device sees each pose of an animated screen (the players screen's 100 ms glow) about once, so "twice
-        // in a row" never held and every frame was rasterised: a state seen before is cached too.
+        // A state seen before is cached too, not only one seen twice in a row: a slow device sees each pose of an
+        // animated screen about once, so otherwise every frame is rasterised.
         static const bool mc_old = std::getenv("PSPRECOMP_MENUCACHE_OLD") != nullptr;
         bool again = false; if (!mc_old && key != wet_key_) { if (seen_.size() > 512) seen_.clear(); again = ++seen_[key] >= 2; }
         const bool stable = key == wet_key_ || again;   // the same state twice in a row: settled, so it is kept and the next frames only hash

@@ -1,5 +1,6 @@
 // Game pictures (src/art.js): stage pictures and fighter faces in the lists, friend-card player icons, select portraits
-// behind the player pages, and the live page with nothing live.
+// behind player pages, and the empty live page. GitHub is not contacted: picture requests get a 1x1 stand-in (or fail,
+// for the fallback check).
 import { start, page, shot } from './lib2.mjs';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const env = await start({ art: true }); let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };

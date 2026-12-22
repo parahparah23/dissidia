@@ -1,10 +1,12 @@
 // games/dissidia/runtime/tagteam_teams.h - the tag team code's ONE team model.
 //
-// N players (at most kMaxPlayers, sized for growth; the stage holds 3-4 today), each with a team id. Team count is
-// free: Free-for-all = every player its own team, team modes = several players on one team.
+// N players (at most kMaxPlayers), each with a team id: Free-for-all = every player its own team, team modes = several
+// on one. Every Free-for-all decision (enemy or ally, match decided, winner, reserve, result row) asks this model; the
+// retail two sides are only fed what retail needs and decide nothing.
 //
-// Player index = the Free-for-all's player number: 0 = you (P1), 1 = P2, 2 = P3, 3 = P4, 4.. = further players. The ids
-// are only labels (renumbered 0.. by first appearance); at least two different teams are needed.
+// Player index = the Free-for-all's player number: 0 = you (P1), 1 = P2, 2 = P3, 3 = P4, 4.. = further players.
+// Assignment text (PSPRECOMP_TAGTEAM_TEAMS or the set-up's): "0,1,2,3" (FFA), "0,0,1,1" (2 v 2), "0,1,1". The ids are
+// only labels (renumbered by first appearance); at least two different teams are needed.
 #pragma once
 #include <cstdio>
 #include <cstdlib>
@@ -55,10 +57,10 @@ struct TeamModel {
     std::string str() const { std::string r; for (int i = 0; i < n; i++) { if (i) r += ","; r += std::to_string(team[i]); } return r; }
 };
 
-// ---- the synced online layout ----
-// The host's team layout of an online Free-for-all travels as ONE byte: 2 bits of team id for each of the four seats
-// (seat = the model's player index online = the fighter's game side + position: 0 / 1 = the slot fighters of side 0 /
-// 1, 2 / 3 = the extras of side 0 / 1).
+// ---- the synced online layout ---- The host's team layout of an online Free-for-all is ONE byte: 2 bits of team id
+// per seat (seat = online player index: 0 / 1 = slot fighters of side 0 / 1, 2 / 3 = extras of side 0 / 1). 0 = no
+// layout (every seat its own team). It travels in the host's beacon (lobby byte 7) and roster message, so every machine
+// builds the same TeamModel.
 inline uint8_t teams_pack(const int* team, int n) {   // team ids 0..3 of the first four seats; an all-default layout (0,1,2,3) packs to 0
     uint8_t b = 0; for (int i = 0; i < 4; i++) b = static_cast<uint8_t>(b | ((i < n ? (team[i] & 3) : i) << (2 * i)));
     return b == 0xE4 ? 0 : b;

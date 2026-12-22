@@ -1,8 +1,8 @@
 // Host test for Dissidia 012's VFPU atan2 (FUN_089A457C, EBOOT).
 //
-// The body below is a 1:1 transcription of the recompiler output for that function (vfpu_* call sequence and goto
-// structure unchanged), except that the delay slots of the two branch-likely VFPU branches (bvtl @089A45CC, bvfl
-// @089A45F0) are executed on the taken path, as hardware does.
+// The body below is a 1:1 transcription of the recompiler output for that function, except that the delay slots of the
+// branch-likely VFPU branches (bvtl @089A45CC, bvfl @089A45F0) run on the taken path, as hardware does.
+// kDropLikelyDelaySlots=true drops them and must produce inf (negative control).
 //
 // Build/run: runtime/tests/run_vfpu_atan2.sh (no cmake, no SDL/GL needed).
 #include "psp_vfpu.h"

@@ -1,7 +1,7 @@
 //! PRX function-import walker over the loaded (relocated) image.
 //!
-//! Single source of truth for `.lib.stub` walking (issue #52 root cause 3 + R1 open question 4 — the divergent
-//! duplicate in `hle_entry_scanner.rs` was consolidated onto this implementation).
+//! Single source of truth for `.lib.stub` walking. Layout per PPSSPP `sceKernelModule.cpp:163-189` (spec R2 §6.2); each
+//! walk rule below is a real-game special case.
 
 use crate::errors::ParseError;
 use crate::image::LoadedImage;

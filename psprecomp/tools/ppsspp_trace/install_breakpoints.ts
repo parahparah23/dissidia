@@ -17,7 +17,8 @@
  * register state and pushes the result as a `log` event without pausing execution.
  * 
  * Idempotency (RESEARCH §3.4 / Pitfall 3): on startup, query the existing breakpoint list and
- * `cpu.breakpoint.remove` any pre-existing breakpoint at one of the 237 NID-stub addresses BEFORE re-adding. */
+ * `cpu.breakpoint.remove` any pre-existing breakpoint at one of the 237 NID-stub addresses BEFORE re-adding.
+ * Then send a single `cpu.resume` to recover from any `stepping` state left by a failed previous run. */
 
 import { PpssppLogClient, type PpssppResponse } from "./ppsspp_log_client.js";
 import { PSP_NID_STUBS, PSP_NID_STUB_COUNT } from "./nid_table.js";

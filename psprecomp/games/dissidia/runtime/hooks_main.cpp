@@ -12,7 +12,9 @@ std::string dissidia_save_summary(const std::string& dir);   // save_summary.cpp
 // games/dissidia/runtime/hooks_main.cpp — Dissidia 012 Duodecim game module.
 //
 // Overlays. The game keeps one of three flat code+data overlays resident at OVL_BASE (0x089DD4C0): OVL_BATTLE_APP (id
-// 1), OVL_MENU_APP (id 2), OVL_EXTRA_APP (id 3).
+// 1), OVL_MENU_APP (id 2), OVL_EXTRA_APP (id 3), and jumps straight into the window. Each is recompiled as its own
+// prefixed function set (games/dissidia/tools/build_overlay.py); the resolver below picks the lookup table by the id
+// word at the window head.
 
 #include "psp_game_module.h"
 #include "hle/psp_hle.h"
@@ -34,8 +36,9 @@ extern void ovl_battle_init_dispatch_table();
 extern void ovl_menu_init_dispatch_table();
 extern void ovl_extra_init_dispatch_table();
 
-// LIBSUPPREACC.PRX (scesupPreAcc_library): a relocatable Square Enix support module shipped in USRDIR/DATA/MODULE and
-// loaded by the game with sceKernelLoadModule.
+// LIBSUPPREACC.PRX (scesupPreAcc_library): a relocatable Square Enix support module in USRDIR/DATA/MODULE, loaded with
+// sceKernelLoadModule. It is recompiled as its own set (build_overlay.py --module) rebased to SUPACC_BASE; we load its
+// data sections, bind its import stubs and point the EBOOT's scesupPreAcc stubs at its exports.
 extern FuncPtr supacc_lookup(uint32_t vaddr);
 extern void supacc_init_dispatch_table();
 extern void supacc_init_data_sections(uint8_t* rdram);
@@ -155,9 +158,10 @@ FuncPtr dissidia_overlay_resolver(uint32_t vaddr) {
 }
 
 
-// FUN_08A50154 (battle overlay) is `lui a0; lw a0, 0x568(a0); jr ra; lw v0, 4(a0)`: it returns the burster of Feral
-// Chaos' battlefield (the time-limit object *0x08A50568, +4). overlay_battle.toml forces an entry at 0x08A50160, its
-// delay slot, and the emitted function stops before it: v0 was never loaded.
+// FUN_08A50154 (battle overlay) returns the burster of Feral Chaos' battlefield (*0x08A50568, +4). The forced entry at
+// its delay slot 0x08A50160 (overlay_battle.toml) cuts the function before `lw v0, 4(a0)`, so Nexus Ultimus never
+// started. This provides the same code, for the battle overlay only (other overlays use the address for something
+// else).
 static void dissidia_feral_field_burster(uint8_t* rdram, recomp_context* ctx) {
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_REGNUM_OLD") != nullptr;
     uint32_t id; std::memcpy(&id, rdram + psp_off(OVL_BASE), 4);
@@ -166,10 +170,10 @@ static void dissidia_feral_field_burster(uint8_t* rdram, recomp_context* ctx) {
     ctx->r[2] = static_cast<int32_t>(psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[4]) + 4u));
 }
 
-// Story-intro movie wait (data/movie/LOP.pmf). The talk-event script VM (FUN_088E150C) blocks a command until
-// FUN_088EA530(movie_obj) reports that the movie clock (movie_obj+0x48, seconds as float, driven by the SQEXTEC movie
-// player from the MPEG decode thread) passed 2.0. The runtime has no sceMpeg decode, so the player never starts, the
-// clock stays 0.0 and the script (and the white screen) waits forever.
+// Story-intro movie wait (data/movie/LOP.pmf). The talk-event script VM (FUN_088E150C) blocks until
+// FUN_088EA530(movie_obj) reports that the movie clock (movie_obj+0x48, float seconds) passed 2.0. There is no sceMpeg
+// decode, so the clock stays 0.0; an idle movie object (state word 0) therefore counts as "wait satisfied" and the
+// movie is skipped.
 void dissidia_movie_time_wait(uint8_t* rdram, recomp_context* ctx) {
     uint32_t obj = static_cast<uint32_t>(ctx->r[4]);
     uint32_t state = psp_mem_read<uint32_t>(rdram, obj);
@@ -185,7 +189,8 @@ void dissidia_movie_time_wait(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // Talk-event timeline. Script waits (FUN_088E150C: "0 < entry[1] and scene+0x13A4 < entry[1]") are keyed to the movie
-// clock at movie_obj+0x48 (movie_obj = scene+0x135C), e.g. 190 s, 1250 s.
+// clock movie_obj+0x48 (movie_obj = scene+0x135C). With the movie skipped it stays 0.0, so before each scene tick, if
+// the movie object is idle (state 0), the clock is pinned far in the future.
 FuncPtr g_orig_scene_tick = nullptr;
 void dissidia_scene_tick(uint8_t* rdram, recomp_context* ctx) {
     dissidia_tagteam_frame(rdram, ctx);
@@ -330,8 +335,9 @@ static int dissidia_stage_id() {
     if (psp_mem_read<uint32_t>(g_stage_ram, 0x089DD4C0u) != 1u) return -1;
     return int(psp_mem_read<uint32_t>(g_stage_ram, 0x08B98854u));
 }
-// Battle music loops. A battle can run far longer than the retail 1v1 (tag team: 7+ min) and some battle tracks
-// (U_URACHOAS, 7:21) are played once by the game (it never sets their loop count), so the music ended mid-fight.
+// Battle music loops. A battle can run far longer than the retail 1v1 and some tracks (U_URACHOAS, 7:21) are played
+// once by the game, so during a running battle a long (>= 60 s: no jingles, results, events) streamed track with loop
+// info loops. PSPRECOMP_BGM_LOOP=0: off.
 static bool bgm_loop_policy(int endSample, int) {
     static const bool off = std::getenv("PSPRECOMP_BGM_LOOP") && std::atoi(std::getenv("PSPRECOMP_BGM_LOOP")) == 0;
     return !off && dissidia_battle_age() > 0.f && endSample >= 60 * 44100;

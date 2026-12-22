@@ -28,7 +28,7 @@ struct TagHudFighter {
     float tag_cd = -1.f;        // Teams mode: his team's tag-in cooldown left, 1..0 of the whole (< 0: none running); a ring beside the panel
     int tag_cd_s = 0;           // in whole seconds
 };
-// the tag-in menu's strip (Teams mode), drawn while this machine's player holds SELECT: the bench in pick order
+// The tag-in menu's strip (Teams mode), drawn while this machine's player holds SELECT: the bench in pick order
 // (Triangle, Circle, Cross, Square), the chosen place lit, and a reason line when a tag is not allowed now. View only.
 struct TagHudMenu {
     bool on = false;
@@ -61,12 +61,13 @@ struct TagHudOverhead {
     std::string name;       // short label (mini panel styles)
     std::string code;       // file code of the character: its face strip (style 3)
 };
-// The bars for the next frames (once per HUD tick); an empty list removes them. style: 1 = a thin HP bar (the target's
-// with its Bravery), 2 = a mini status panel (name, Bravery, HP bar and number), 3 = the PPSSPP plugin's HUD
-// (v0.52-v0.61): half-size panels with the face over the enemies, the ally and the other enemy on the assist-gauge row
-// at the bottom; 0 = off.
+// The bars for the next frames (once per HUD tick); an empty list removes them. style: 0 = off; 1 = a thin HP bar (the
+// target's with its Bravery); 2 = a mini status panel; 3 = the PPSSPP plugin's HUD (half-size panels with faces over
+// enemies, ally and other enemy at the bottom). With 1, 2 or 3 the side panels are not drawn.
 void tagteam_hud_overhead(const std::vector<TagHudOverhead>& bars, int style = 1, bool hide_panels = false);
-// Lock-on indicator (presentation only): the enemies that currently have the local player's fighter as their target.
+// Lock-on indicator (view only): enemies targeting the local player's fighter. `me` = the player's actor, `by` = the
+// locked-on enemies, `fresh` = those that just locked on (flash + cue). Call every HUD tick; an empty `by` (or me == 0)
+// removes the markers. oh_style = overhead bar style (0..3), to place the eye above the bar.
 struct TagHudLockInd { uint32_t me = 0; std::vector<uint32_t> by, fresh; int oh_style = 0; };
 void tagteam_hud_lockind(const TagHudLockInd& li);
 // Height of a fighter's top (head / horns, metres above its feet, margin included), from tagteam.cpp; every marker drawn above a fighter is anchored with it.
@@ -92,8 +93,8 @@ void tagteam_layer_frame_async(bool in_battle);
 void dissidia_layer_job_post(int slot, std::function<void()> job);
 std::recursive_mutex& tagteam_hud_mutex();   // guards every piece of HUD / fx state (the setters take it; the raster holds it while it draws)
 
-// A short message at the top of the screen that clears by itself ("NAME IS DOWN", the job powers a fall gained): kind 0
-// = a fall, 1 = job power, 2 = advanced job.
+// A short self-clearing message at the top of the screen ("NAME IS DOWN", job powers): kind 0 = a fall, 1 = job power,
+// 2 = advanced job. Shown for `secs` seconds of wall clock, newest last; tagteam_hud_clear() removes them all.
 void tagteam_hud_notice(const std::string& text, int kind, float secs = 4.0f);
 void tagteam_hud_tagmenu(const TagHudMenu& m);   // the tag-in menu's strip (on = false: hidden)
 /// What became of this machine's tag-in request: 0 it waits (another entrance runs), 1 it went through (text: who comes

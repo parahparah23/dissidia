@@ -85,7 +85,9 @@ export function evaluateLogFrame(
     state.raw.write(JSON.stringify(frame) + "\n");
   }
   const msg = frame.message;
-  // user_main boundary: PPSSPP logs `sceKernelCreateThread` with the string-form thread name visible in the args.
+  // user_main boundary: PPSSPP logs `sceKernelCreateThread` with the thread name visible in the args. We accept either
+  // a `=user_main` style logFormat embed or a raw `user_main` substring (PPSSPP's {a0:s} deref may or may not be
+  // enabled).
   if (
     !state.userMainSeen &&
     msg.indexOf("sceKernelCreateThread") >= 0 &&

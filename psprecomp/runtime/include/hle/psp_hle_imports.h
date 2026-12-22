@@ -3,8 +3,9 @@
 
 // Generated NID import binding table.
 //
-// DEFINED in <output>/syscall_table.cpp, which `psprecomp recompile` emits from analysis.json imports[] (stub address
-// -> module + NID -> resolved name) and which links in via psp::recomp.
+// DEFINED in <output>/syscall_table.cpp, emitted by `psprecomp recompile` from analysis.json imports[] and linked via
+// psp::recomp. psp_hle_init() binds HLE handlers BY NAME at the recorded stub addresses; rows without a handler get a
+// loud unimplemented stub.
 //
 // Unresolved NIDs carry the walker's canonical fallback name "NID_0x%08X"
 // (psp-parser nid::fallback_name) — a handler for such an import registers

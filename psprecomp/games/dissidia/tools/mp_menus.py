@@ -284,9 +284,8 @@ def host_pick_mode(A, S, out, mode, wait=15):
     S.wait(lambda: f.has(A, r'\[ONLINEMS\] mode select open'), wait, 'the host Mode Select')
     m.shot(A, out, '2_A_modesel')
     # Down until the logged row is the wanted one (the start row is the saved lobby's). Matched by the row's name in the
-    # log line (`[ONLINEMS] sel <row> (<name>)`): the row number is the menu's own, not MODES' kLobbyModes index (ffa =
-    # 4), so the walk never matched, went 7 rows down and opened a 3v3 room; the free-for-all checks timed out on Party
-    # Select.
+    # log line (`[ONLINEMS] sel <row> (<name>)`), not MODES' kLobbyModes index, since the row number is the menu's own.
+    # Each press waits for its own `sel` line.
     want = MODE_NAMES[mode]
     for _ in range(7):
         n0 = len(re.findall(r'\[ONLINEMS\] sel \d+ \(', A.text()))
@@ -737,8 +736,8 @@ def ffa_flow(a, cs, S, out):
                 while not done.is_set() and not started(c): time.sleep(0.2)
                 t0 = time.time()
                 while time.time() - t0 < float(secs) * m.SCALE: time.sleep(0.2)
-                TAG_HOLD[c.side] = time.time() + ms / 1000.0 + 0.3
-                mask = int(face, 16) if face.startswith('0x') else 0x1 | faces[face]
+                TAG_HOLD[c.side] = time.time() + ms / 1000.0 + 0.3   # a post-cross Cross sent mid-hold would replace this press (SELECT + face cut short)
+                mask = int(face, 16) if face.startswith('0x') else 0x1 | faces[face]   # "0x100" = that button mask alone, no SELECT: L switches the lock before a tag-in
                 try: c.cmd('B %X %d' % (mask, ms)); f.log('tag-in menu: copy %s buttons %X (%s) for %d ms' % (c.side, mask, face, ms))
                 except OSError: pass
                 if ms >= 1000: time.sleep(ms / 2000.0); m.shot(c, out, 'tagmenu_%s_%s' % (c.side, face))   # (a long hold: the strip, shot in the middle)

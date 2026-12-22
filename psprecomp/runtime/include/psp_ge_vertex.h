@@ -42,11 +42,14 @@ void ge_transform_vertices(
 );
 
 // ---- Game-module degenerate-matrix fallback (issue #47 Phase 5 seam) ----
-// When the guest uploads broken matrices (view all-zero; proj NaN/Inf or collapsed diagonal — open issue, FPU/VFPU
-// dataflow family), the real transform path cannot work.
-/// Widescreen (psp_ge_draw.cpp sets these per draw before the vertices are transformed). `cover` = true: a through-mode
-/// draw that covers the whole 480x272 screen with no render-target texture (a background, a fade) is stretched over the
-/// full width instead (wx is not applied to it).
+// When the guest uploads broken matrices (view all-zero; proj NaN/Inf or collapsed diagonal; open issue), a game module
+// installs a game-tuned fallback (world position in, NDC out; default: passthrough with one-time warnings). Widescreen,
+// set per draw: `wx` scales x so 480 px sit in the middle (1 = off); `cover` stretches a full-screen through draw with
+// no render-target texture.
+//
+// `extend_fb` covers full width for a full-screen draw with a render-target texture without stretching the picture (u
+// scaled by 1/wx about its centre, edges clamped). `u_scale`/`u_off`: u' = u * u_scale + u_off, keeping 0..480 in the
+// middle of a wide render target (1, 0 = off).
 void ge_set_wide(float wx, bool cover, bool extend_fb);
 void ge_set_fb_u(float u_scale, float u_off, float shader_remap);
 // Tall render target (taller than 272 PSP pixels, see g_tall_px in psp_ge_draw.cpp; the buffer's viewport is its whole
@@ -54,28 +57,28 @@ void ge_set_fb_u(float u_scale, float u_off, float shader_remap);
 // whole screen untextured, a fade, is stretched over the whole height instead); a 3D draw's clip y becomes y * xf_s +
 // xf_t * w (draw_tall_y).
 void ge_set_tall(float through_s, float through_t, float xf_s, float xf_t);
-// and the game's HUD zones (ge_draw_set_hud_zones): a 2D draw entirely in the top `top_rows` PSP rows uses through_t =
+// The game's HUD zones (ge_draw_set_hud_zones): a 2D draw entirely in the top `top_rows` PSP rows uses through_t =
 // top_t, one entirely in the bottom `bottom_rows` rows uses bottom_t. 0 rows = no zone.
 void ge_set_tall_hud(int top_rows, float top_t, int bottom_rows, float bottom_t);
-// and whether a textured 2D draw that covers the whole screen (not a render-target read) is stretched over the whole
-// height too (in battle: the darkening a summon or a super move lays over the picture), not only an untextured one.
+// Whether a textured 2D draw covering the whole screen (not a render-target read) is also stretched over the whole
+// height, not only an untextured one (in battle: the darkening a summon or super move lays over the picture).
 void ge_set_tall_cover_textured(bool on);
-// Widescreen HUD sides (ge_draw_set_hud_sides): a centred 2D draw in the HUD zones (entirely in the top `top_rows` or
-// the bottom `bottom_rows` PSP rows) moves by -shift NDC (to the left edge) if its middle is left of x 240, by +shift
-// otherwise, unless it stays centred: it reaches `span` px past 240 on both sides, lies inside a box (a top-strip draw
-// across the middle at least `box_min_h` rows tall, this frame or the last), or is a registered centre piece (texture,
-// texel box its uv lies in, top row at least `min_row`, middle within `max_dx` of 240).
+// Widescreen HUD sides (ge_draw_set_hud_sides): a 2D draw in the HUD zones moves by -shift NDC if its middle is left of
+// x 240, else +shift. It stays centred if it reaches `span` px past 240 on both sides, lies in a box (top-strip draw
+// across the middle, at least `box_min_h` rows, this frame or last) or is a registered centre piece.
+//
+// A glide piece gets no shift with its middle within `dx0` of 240 and all of it from `dx1` on. shift 0 = off.
+// ge_wide_hud_new_frame (once per presented frame) moves this frame's box to "last frame".
 void ge_set_wide_hud(int top_rows, int bottom_rows, float shift, float k_top = 1.0f, float k_bottom = 1.0f);   // shift = to the edges; k = the part of it each strip takes
 void ge_wide_hud_config(int span, int box_min_h, bool keep_vram);   // keep_vram: VRAM-textured draws never move
 void ge_wide_hud_add_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx);   // id: texture content id
 void ge_wide_hud_add_glide_piece(uint64_t id, int u0, int u1, int v0, int v1, int dx0, int dx1);
-// and a texture whose draws belong to the top zone when they start above row `max_row` (messages stacked under the top
-// strip)
-void ge_wide_hud_add_top_tex(uint64_t id, int max_row);
-// a texture drawn between the strips in the last `free_frames` frames is not HUD (0 = off), a bottom-strip draw
-// starting above `mid_row` within `mid_dx` px of the middle stays centred (0 = off), and an anchored texture's draws
-// take the side of the point they radiate from (the bbox corner they share; HUD only when that point is in the bottom
+// A texture whose draws belong to the top zone when they start above row `max_row` (messages stacked under the top
 // strip).
+void ge_wide_hud_add_top_tex(uint64_t id, int max_row);
+// A texture drawn between the strips in the last `free_frames` frames is not HUD (0 = off); a bottom-strip draw
+// starting above `mid_row` within `mid_dx` px of the middle stays centred (0 = off). An anchored texture's draws take
+// the side of the point they radiate from (shared bbox corner; HUD only when it is in the bottom strip).
 void ge_wide_hud_config_free(int free_frames, int mid_row, int mid_dx);
 void ge_wide_hud_add_anchored_tex(uint64_t id);
 void ge_wide_hud_restrict(bool on);   // only the ids below move (ge_draw_hud_sides_restrict)
@@ -101,13 +104,16 @@ struct GeGpuVertex {
 };
 static_assert(sizeof(GeGpuVertex) == 68, "GeGpuVertex layout is shared with the VAO setup");
 
-/// The decode cache's own copy of a draw's decoded vertices (decoding and storing them on a miss): nullptr when the
-/// draw is not cached (fewer than 512 vertices, PSPRECOMP_DECODE_CACHE=0, memory out of range).
+/// The decode cache's copy of a draw's decoded vertices (decoded and stored on a miss): nullptr when not cached (fewer
+/// than 512 vertices, PSPRECOMP_DECODE_CACHE=0, memory out of range). *id is the entry's serial;
+/// ge_decode_cache_generation() changes when entries are dropped, so drop per-entry data then. The pointer is valid
+/// until the next call.
 const struct GeGpuVertex* ge_decode_vertices_gpu_cached(uint8_t* rdram, const struct GeState& state, int count, uint64_t* id);
 uint64_t ge_decode_cache_generation();
 
-/// Decode `count` NON-through vertices (honouring the index buffer) into model-space GeGpuVertex records with no CPU
-/// skinning / lighting / transform. Weights are written only for weighted vertex types.
+/// Decode `count` non-through vertices (honouring the index buffer) into model-space GeGpuVertex records with no CPU
+/// skinning / lighting / transform; weights only for weighted vertex types. Returns false (nothing written) if guest
+/// memory is out of range; the caller then takes the CPU path, which reproduces the NULL-page semantics.
 bool ge_decode_vertices_gpu(
     uint8_t* rdram, const GeState& state, int count, GeGpuVertex* out);
 
@@ -118,7 +124,9 @@ bool ge_gpu_transform_ok(const GeState& state);
 
 // ---- Spline patches (GE cmd 0x06, sceGuDrawSpline) ----
 
-/// Tessellate a GE spline surface. `cps` holds ucount x vcount decoded control points, u fastest (as the GE reads
-/// them).
+/// Tessellate a GE spline surface: `cps` holds ucount x vcount control points, u fastest. Each direction is a cubic
+/// B-spline with knots i - 3; an open edge (type bit 0 = first, bit 1 = last) clamps that end. n points give (n - 3) *
+/// div + 1 vertices; `out` gets nu x nv. Returns false (out untouched) for counts outside 4..255, a division < 1 or too
+/// few points.
 bool ge_spline_tessellate(const std::vector<DecodedVertex>& cps, int ucount, int vcount, int utype, int vtype,
                           int udiv, int vdiv, std::vector<DecodedVertex>& out, int* nu, int* nv);

@@ -31,7 +31,8 @@ constexpr uint32_t kIndexMagic = 0x20090218u;
 constexpr uint32_t kSectorSize = 2048u;
 constexpr uint32_t kSizeMask = 0x0FFFFFFFu;
 // The game keeps only 20 bits of an entry's sector (offset = sector * 2048, below 2 GiB): a file placed at a virtual
-// offset of 2 GiB or more is seeked to with bit 31 lost, i.e. the bytes of some retail file are read in its place.
+// offset of 2 GiB or more is seeked to with bit 31 lost, so bytes of some retail file are read in its place. Every
+// served byte has to lie below this limit.
 constexpr uint64_t kMaxPackageBytes = 0x80000000ull;
 // The game loads PACKAGE_INFO.BIN into a fixed BSS buffer at 0x09B26BC0 (0x20F8C bytes, from the call
 // arguments in FUN_08871938): the retail fallback. hooks_index.cpp moves the buffer to a host-heap block
@@ -89,7 +90,10 @@ using BaseReader = std::function<int64_t(uint8_t*, uint32_t, int64_t)>;
 
 class PackageMods {
 public:
-    /// Scan mods_dir and build the patched index + redirect table. package_size = size of the real PACKAGE.BIN.
+    /// Scan mods_dir and build the patched index + redirect table. package_size = size of the real PACKAGE.BIN. False
+    /// (with err) if the original index is malformed; true with no overrides if the directory is missing or empty. NEW
+    /// entries beyond index_capacity (bytes) are dropped loudly. extra_dirs are scanned after mods_dir, which wins for
+    /// an asset in both.
     bool build(const std::vector<uint8_t>& original_index, uint64_t package_size,
                const std::string& mods_dir, std::string* log, std::string* err,
                uint32_t index_capacity = kIndexBufferBytes,
@@ -97,7 +101,7 @@ public:
 
     /// Add (or replace) the override of an EXISTING index entry after build (a pack received online): the entry is
     /// moved to fresh virtual sectors past every other override, so nothing already served moves. `out` gets the entry
-    /// as it must now read in the game's in-memory index.
+    /// as it must now read in the game's in-memory index. False if the asset is not in the index.
     bool add_override(const std::string& asset, const std::string& file, uint32_t size, IndexEntry* out);
 
     /// What add_override replaced, so it can be put back (a pack received online is only for the room it came in).
@@ -108,15 +112,17 @@ public:
     /// `out` gets the entry as it must now read in the game's in-memory index. False if the entry is gone.
     bool restore_override(const OverrideUndo& undo, IndexEntry* out);
 
-    /// Model files (obj/) that do not all fit below 2 GiB together are lazy: none has a place in the virtual
-    /// PACKAGE.BIN until the game looks its entry up (hooks_index.cpp -> bind), when it gets one in the room left below
-    /// 2 GiB (the lazy window), taking the place of the files placed longest ago.
+    /// Model files (obj/) that do not all fit below 2 GiB together are lazy: each gets a place in the virtual
+    /// PACKAGE.BIN only when the game looks its entry up, taking the room of the files placed longest ago. is_lazy: is
+    /// `crc` such an entry. bind: `out` = its entry as the game's index must read now; `moved` = it was given a new
+    /// place.
     bool is_lazy(uint32_t crc) const { return lazy_crcs_.count(crc) != 0; }
     bool bind(uint32_t crc, IndexEntry* out, bool* moved = nullptr);
     bool lazy_active() const { return !lazy_crcs_.empty(); }
 
     /// Serve the bytes [start, start+size) of PACKAGE.BIN from `file` without an index entry (data an xdelta mod
-    /// appended past the last entry, which its code reads by offset).
+    /// appended past the last entry, which its code reads by offset). Call after build() with a package_size that
+    /// already included the region, so relocated entries were placed past it. False if it overlaps an override.
     bool add_region(uint64_t start, const std::string& file, uint32_t size);
 
     /// Files of one scanned directory to leave out (normalised asset paths relative to it, as normalize_asset_path
@@ -154,8 +160,8 @@ private:
 };
 
 /// Reads one asset by path for the game module's own use (UI theme etc.): a loose file under mods_dir (<mods>/<path> or
-/// <mods>/by_crc/<crc>[.bin], the same keys the IO overlay serves) wins, else the entry from <data_dir>/PACKAGE.BIN
-/// through <data_dir>/PACKAGE_INFO.BIN.
+/// <mods>/by_crc/<crc>[.bin]) wins, else the entry from <data_dir>/PACKAGE.BIN through PACKAGE_INFO.BIN. The index is
+/// parsed once per data_dir. False when the asset is in neither.
 bool read_asset(const std::string& data_dir, const std::string& mods_dir, const std::string& asset,
                 std::vector<uint8_t>* out);
 

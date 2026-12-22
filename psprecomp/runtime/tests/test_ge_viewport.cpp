@@ -1,5 +1,6 @@
 // Unit tests for ge_compute_viewport_depth: the PSP viewport scale/offset + depth-range registers -> GL viewport +
-// depth range mapping.
+// depth range mapping. Oracle: PPSSPP GPU/Common/GPUStateUtils.cpp ConvertViewportAndScissor (1:1, non-supersampled,
+// non-accurate-depth FBO case).
 //
 // Standalone executable (test_vfpu convention): links psp_ge_viewport.cpp
 // only -- pure float/int math, no SDL/GL/scheduler deps.
@@ -115,8 +116,9 @@ static void test_depth_clamped_subrange() {
     ASSERT_NEAR(v.far_z, 24576.0f / 65535.0f, "far == 24576/65535");
 }
 
-// Reversed-Z (issue #23 Fix-2 precondition). A negative ZSCALE (Patapon) makes near = (center - scale)/65535 LARGER
-// than far = (center + scale)/65535, i.e. glDepthRange(near>far).
+// Reversed-Z. A negative ZSCALE (Patapon) makes near = (center - scale)/65535 LARGER than far = (center + scale)/65535,
+// i.e. glDepthRange(near>far). The draw path keys glClearDepth(far) and the reversed depth func off this ordering, so
+// assert it holds.
 static void test_reversed_z_range() {
     GeViewportDepth v = ge_compute_viewport_depth(
         240.0f, -136.0f, 2048.0f, 2048.0f,

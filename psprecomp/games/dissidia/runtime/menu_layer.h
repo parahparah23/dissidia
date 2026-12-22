@@ -33,10 +33,9 @@ public:
     void pin_here(uint64_t key);
     const char* name = "layer";   // log label (the layer); tag() names the screen drawn this frame
     void tag(const char* t) { tag_ = t; }
-    // an animated part (the hand's bob, a row's light sweep, a breathing glow) drawn in the middle of a frame made
-    // everything after it change, so the incremental frame redrew most of the screen (88 ms at 4x on the RP6). late()
-    // queues it with the layer state of the call (opacity, zoom, shift) and publish() draws the queue last: a frame
-    // where only those parts move redraws just their boxes.
+    // An animated part (a hand's bob, a light sweep, a glow) drawn mid-frame would make the incremental frame redraw
+    // everything after it. late() queues it with the call's layer state (opacity, zoom, shift) and publish() draws the
+    // queue last, so only their boxes redraw. Non-cached / raw frames draw it at once.
     void late(std::function<void()> f);
     static bool late_old();
     // every layer published with publish() is a list of sprites, one per primitive, painted once (keyed by its
@@ -76,8 +75,8 @@ public:
 
     void blend(int x, int y, float r, float g, float b, float a);   // pixel space, straight alpha "over" (a cached screen's own loops: note() their parameters, skip them when dry())
     float opacity = 1.f;   // multiplies every element drawn from now on (a faded group: the overhead mini panels)
-    // Zoom about a design-unit point: everything drawn from now on is scaled by k around (ox, oy) (a smaller group: the
-    // tag team side panels).
+    // Zoom about a design-unit point: everything drawn from now on is scaled by k around (ox, oy). Measured widths stay
+    // in unzoomed design units, so a layout written for k = 1 shrinks as a whole. set_zoom(1, 0, 0) turns it off.
     void set_zoom(float k, float ox, float oy) { zk_ = k > 0.f ? k : 1.f; zx_ = ox; zy_ = oy; }
     // Shift everything drawn from now on right by d design units (a 480 wide layout centred on a wider canvas); set_shift(0) turns it off.
     void set_shift(float d) { sx_ = d; }
@@ -116,8 +115,9 @@ private:
         if (lo < sb_[0]) sb_[0] = lo; if (hi > sb_[2]) sb_[2] = hi; if (y < sb_[1]) sb_[1] = y; if (y > sb_[3]) sb_[3] = y;
     }
     void clear_px();
-    // Row spans: per row, the x range written since clear_px() (rs_*) and the one the last converted image holds
-    // (ors_*).
+    // Row spans for clear and convert on whole (not incremental) frames: the x range written since clear_px() (rs_*)
+    // and the one the last converted image holds (ors_*), per row and column zone (kGeLayerZones strips of
+    // ge_layer_zone_w(w_) pixels), index y * kGeLayerZones + z. Other cases use the bounding boxes.
     void rs_hit1(int y, int x) { const int i = y * kGeLayerZones + zone_of_[size_t(x)]; if (x < rs_x0_[i]) rs_x0_[i] = x; if (x > rs_x1_[i]) rs_x1_[i] = x; }
     void rs_hit(int y, int x0, int x1) {
         const int zw = zw_; int z = zone_of_[size_t(x0)];

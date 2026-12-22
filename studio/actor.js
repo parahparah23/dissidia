@@ -1,5 +1,7 @@
 /* Move Studio: the attacker's own movement during a move, for the dummy (docs/archive/attacker-movement/README.md
-   §8, ported as written there). */
+   §8, ported as written there). Per tick: keyed events, the flag block cleared, ranged events, the movement state, root
+   motion, then floor and landing. window.ACT = { SPEC, specOf, makeActor, startMove, stepActor, evArgs }. Uses
+   dummy.js's vector helpers. */
 window.ACT = (() => {
   const SPEC = {                                 // battle.bin spec records (h, T, P60, P96, P148)
     1: { h: 3.5, T: 48, P60: 2.5, P96: -0.6, P148: 0.95 },       // WoL

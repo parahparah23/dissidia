@@ -149,10 +149,9 @@ def main():
     check(bool(over) and bool(ban) and max(ban) < over[0], 'every banter comes before the vs display ("banters over: the retail intro goes on")')
     m = re.search(r't=([\d.]+)s banters over', second[over[0]]) if over else None
     check(bool(m) and float(m.group(1)) < 14.0, 'the banters are over at a battle age of %s s (< 14: before retail\'s vs text would have come)' % (m.group(1) if m else '?'))
-    # the summon-use bookkeeping (sum_track) was reset only when bs moved, and bs is at the same address every battle,
-    # so the 2nd battle of an app run gave its slot fighters no fresh summon use when the same character stood in the
-    # slot (a fresh launch did). Every side whose slot fighter got "summon uses 0 -> 1" in the first battle must get it
-    # again in the second.
+    # The summon-use bookkeeping (sum_track) must reset between battles of one app run even though bs is at the same
+    # address every battle. Every side whose slot fighter got "summon uses 0 -> 1" in the first battle must get it again
+    # in the second.
     first = text[:cut] if cut is not None else []
     rx = re.compile(r'\[SUMUSED\] side (\d): slot fighter char -?\d+ -> \d+, summon uses 0 -> 1')
     s1 = sorted({m.group(1) for l in first for m in [rx.search(l)] if m})

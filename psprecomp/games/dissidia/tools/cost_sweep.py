@@ -1,5 +1,6 @@
-# !/usr/bin/env python3 Measures GPU ms/frame of each Settings value in a real fight (Vulkan). usage: cost_sweep.py
-# OUTDIR [name filter] Needs a game work folder; a screenshot every 2 s is checked with hud_check.py
+#!/usr/bin/env python3
+# Measures GPU ms/frame of each Settings value in a real fight (Vulkan). usage: cost_sweep.py OUTDIR [name filter]
+# Needs a game work folder (COST_WORK, default work_costs); a screenshot every 2 s is checked with hud_check.py
 # (docs/settings-costs.md).
 import os, sys, subprocess, re, json, glob, time, statistics
 OUT = sys.argv[1]; FILT = sys.argv[2] if len(sys.argv) > 2 else ''

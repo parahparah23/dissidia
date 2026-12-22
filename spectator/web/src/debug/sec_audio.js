@@ -1,5 +1,5 @@
-// Debug: audio board. Bundled CC0 samples (each variant), the synthesised sounds, the bundled music tracks, and (with a
-// loaded disc) any sound-bank cue id and the disc's own music by bgm id.
+// Debug: audio board. Bundled CC0 samples (each variant), the synthesised sounds, the bundled music, and (with a loaded
+// disc) any sound-bank cue id and disc music by bgm id. Sound needs one click first and the header's sound toggle on.
 import { h } from '../ui/dom.js';
 import { SFX, MUSIC, MUSIC_IDS } from '../audio/samplemap.js';
 import { synth, synthNames } from '../audio/synth.js';

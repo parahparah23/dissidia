@@ -1,5 +1,6 @@
-// The extracted-disc store: files copied out of the viewer's own ISO into the Origin Private File System, one small
-// file each under extract_v<N>/, plus meta.json (version, sizes, which disc).
+// The extracted-disc store: files copied from the viewer's own ISO into the Origin Private File System under
+// extract_v<N>/, plus meta.json. Nothing leaves the browser. isofs.js reads from it when no ISO is open (ISO.store)
+// and, while one is open, fills in missing pieces lazily (ISO.onRead).
 import { ISO, isoHas, isoGet } from './isofs.js';
 import { EXTRACT_VERSION, extractGroups } from './extract_manifest.js';
 import { opfsAvailable } from './persist.js';

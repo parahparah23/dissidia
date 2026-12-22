@@ -1,9 +1,11 @@
 // psp_crashreport.h - did the previous run end abnormally? (the "send a bug report?" popup at the next start, shown by psp_settings.cpp)
 //
-// A marker file `running.marker` (in the game's working folder, next to the logs) is written at start and removed when
-// the game quits the normal way (the end of main, a return from main, a restart). A marker found at the next start
-// means the run before did not quit: a crash (a fatal signal also leaves `crash-<time>.txt`, written by the handler
-// installed here), a freeze that was killed, a kill -9, power loss.
+// A marker file `running.marker` (in the game's working folder) is written at start and removed on a normal quit;
+// finding it at the next start means a crash (fatal signals also leave `crash-<time>.txt`), a killed freeze, kill -9 or
+// power loss. Not counted: normal quit (incl. SIGTERM), another running copy, an Android background kill unless
+// ApplicationExitInfo says it crashed.
+//
+// PSPRECOMP_CRASHPOPUP=0 never asks; =1 asks even in test runs.
 #pragma once
 #include <ctime>
 #include <string>

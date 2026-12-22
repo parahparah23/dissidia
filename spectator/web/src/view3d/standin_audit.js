@@ -1,5 +1,7 @@
-// Automated "basic correctness" audit of the stand-in figures (no browser needed: runs under node and in the test
-// page).
+// Automated correctness audit of the stand-in figures (node or test page). Samples every animation: run direction and
+// foot sliding, strikes toward +Z edge-first, weapon above floor and clear of body, two-handed grip, hands on target.
+// runAudit(createStandIn, THREE, ids?) -> { findings: [{char, anim, check, msg}], stats }. Figures face +Z at the
+// origin.
 import { CHARS } from '../protocol.js';
 import { WEAPONS } from './figures.js';
 

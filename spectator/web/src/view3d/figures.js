@@ -1,7 +1,7 @@
-// Procedural low-poly stand-in figures (ORIGINAL art, no game assets): turns one row of standin_data.js (palette,
-// proportions, hair / helm / outfit, cape / wings / tail, weapon) into ONE vertex-coloured, rigidly skinned geometry:
-// every primitive is bound with weight 1 to one bone of a small skeleton (hips, spine, chest, head, hair, shoulders /
-// elbows / hands / weapons, thighs / knees / feet, cape, skirt, coat, tail, wings, scarf).
+// Procedural low-poly stand-in figures (ORIGINAL art, no game assets): one row of standin_data.js becomes ONE
+// vertex-coloured geometry, each primitive bound with weight 1 to one bone of a small skeleton. One draw call per
+// figure, one shared material; geometry is built once per (character, costume) and shared, an instance owns only its
+// bones.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 

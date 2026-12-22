@@ -48,10 +48,12 @@ static HleTraceSlot g_trace_slots[HLE_TRACE_MAX_SLOTS];
 static int g_trace_slot_count = 0;
 
 // ---- game-thread HLE call log + pre-call hook (rollback netcode) ----
-// PSPRECOMP_HLE_GAMELOG=1: every HLE call made by the game thread (psp_spike::tl_game) is counted per function;
-// psp_hle_gamelog_take() hands the counts since the last take to the caller (rollback.cpp logs them per frame, so the
-// kernel / IO state a simulated frame touches outside the snapshot is visible). Only those "hard" functions are wrapped
-// for it (a name check at bind time).
+// PSPRECOMP_HLE_GAMELOG=1: counts every HLE call by the game thread (psp_spike::tl_game) per function;
+// psp_hle_gamelog_take() returns the counts since the last take (rollback.cpp logs them per frame). The counters are
+// game-thread only.
+//
+// psp_hle_set_call_hook(): a game module is called on the game thread before "hard" HLE calls that mutate host state
+// (file IO, kernel objects, memory partitions), e.g. so rollback can wait for confirmed pads.
 bool g_hle_gamelog = false;
 static uint32_t g_gl_counts[HLE_TRACE_MAX_SLOTS];
 static bool g_slot_hard[HLE_TRACE_MAX_SLOTS];
@@ -413,7 +415,8 @@ static void hle_unimpl_call(int slot, uint8_t* rdram, recomp_context* ctx) {
             s.stub->func_name, s.stub->nid, s.stub->module_name,
             s.stub->stub_addr);
     }
-    // Deterministic return: v0 = 0 (SCE_OK).
+    // Deterministic return: v0 = 0 (SCE_OK). The raw stub ("jr $ra; nop") would leave whatever was in r2, and callers
+    // that use the result would branch on garbage.
     ctx->r[2] = SCE_OK;
 }
 

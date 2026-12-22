@@ -1,4 +1,5 @@
-// PSP NPDRM EDAT (PGD) decryption: see psp_npdrm.h.
+// PSP NPDRM EDAT (PGD) decryption: see psp_npdrm.h. A port of PPSSPP's ext/libkirk/amctrl.c restricted to what an EDAT
+// needs (pgd_open with flag 2 and no given vkey, pgd_decrypt_block), on psp_savedata_crypto's KIRK subset.
 #include "psp_npdrm.h"
 
 #include "psp_savedata_crypto.h"

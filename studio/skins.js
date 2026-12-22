@@ -1,5 +1,7 @@
 /* Move Studio: a mod character's skins (its body and weapons from mods/<name>/skins/<skin>/<rig>.skin) on the model
-   in the viewport, and the one the game build uses (mod.json body.skin). */
+   in the viewport, and the one the game build uses (mod.json body.skin). A port of tools/charmod_gmo.py apply_skin /
+   apply_weapons over a port of charmod_chunks.py. Making skins stays in Blender (Character mods > Make skin). Loaded
+   after app.js. */
 
 /* ---------------------------------------------------------------- chunk tree (charmod_chunks.py) */
 const GC = { MODEL: 0x0003, BONE: 0x0004, PART: 0x0005, MESH: 0x0006, ARRAYS: 0x0007, MATERIAL: 0x0008, TEXTURE: 0x000A, FCURVE: 0x000C,
@@ -243,7 +245,7 @@ function skinPanel(I) {                            // Character tab > Body: prev
 /* ---------------------------------------------------------------- your own model as the body (Blender does the fitting)
    The Dissidia add-on (0.25+, own_model.py) listens on 127.0.0.1:47612 while Blender runs: /own_model opens the
    character there and asks for the model file; it is fitted onto the skeleton and saved as skins/<name>/; /job tells
-   how it is going. */
+   how it is going. When done, the Studio points mod.json at the new skin (body.skin, body.models). */
 const OWN = { job: null, state: '', message: '', timer: null, name: '', slot: '' };
 function skinOwnHTML() {                          // retail characters too: from the ISO, the first change makes their mod folder
   const iso = S.rig && S.rig.retail && S.modsBase !== undefined;

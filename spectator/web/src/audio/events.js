@@ -1,4 +1,6 @@
-// Audio events of the spectator stream (protocol 0x18 SE / 0x19 VOICE / 0x1A BGM) <-> the viewer's event objects.
+// Audio events of the spectator stream (protocol 0x18 SE / 0x19 VOICE / 0x1A BGM) <-> viewer event objects, hooked from
+// protocol.js. Wire: { k: 'se'|'voice'|'bgm', a: emitter fid | 255, b: bgm 1 playing / 0 stopped, v: cue; for bgm v =
+// bgm_entry id | (seconds played << 10) }
 //   viewer: { k: 'snd', kind: 'se' | 'voice' | 'bgm', src: fid | -1, cue, on, at }   (at: seconds into the track at the event's time; the game repeats the bgm state every 5 s)
 export function audioFromWire(k, e, base, a, b, v) {
   if (k === 'se' || k === 'voice') return v ? { ...base, k: 'snd', kind: k, src: a, cue: v } : null;

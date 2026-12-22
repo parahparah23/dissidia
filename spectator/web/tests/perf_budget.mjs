@@ -1,14 +1,15 @@
 // Performance regression budget (headless, phone viewport, 4x CPU throttle) on the mock server's live 1v1 and FFA
-// matches, 3D and 2D, plus the Auto governor. Draw calls and main-thread time per second are deterministic enough
-// everywhere; frame p95 is only judged with a real GPU (GL=gpu), software GL makes it meaningless.
+// matches, 3D and 2D, plus the Auto governor. Draw calls and main-thread time are deterministic enough; frame p95 is
+// only judged with a real GPU (GL=gpu). Budgets:
 import { start, page, openLive } from './lib2.mjs';
 import { measure, openReplay } from './perf_lib.mjs';
 import fs from 'node:fs';
 import { prepareBlockout, floorProbe, segmentSlabs } from '../src/blockout_data.js';
 import { buildPlatforms } from '../src/view3d/blockout.js';
 const BUDGET = { calls: 150, script4x: 480, p95: 24, dom: 800 };
-// Simple (generated) stage budgets, regression of the blockout rewrite had per-level draws (up to 39 x 2-3), linear
-// floor / camera queries over thousands of boxes and a full redraw of the 2D map every frame.
+// Simple (generated) stage budgets: guards against per-level draw calls, linear floor / camera queries over thousands
+// of boxes and a full 2D map redraw every frame. The 2D background is cached off-screen; static geometry is at most 4
+// objects per stage.
 const SIMPLE = { objs: 5, slabVerts: 25000, lineVerts: 30000, probe2000: 60, seg600: 40, calls: 80, script3d: 470, script2d: 240, render2d: 5, repaints2d: 30 };
 const env = await start(); let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 try {

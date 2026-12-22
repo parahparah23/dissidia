@@ -1,7 +1,9 @@
 // dlc_mod.cpp - Dissidia 012's downloadable content as a mod: the game's view of it, and Mods > Install DLC.
 //
-// The game opens each DLC asset as ms0:/PSP/GAME/<game id>/<8 hex digits of the name hash>.edat (an NPDRM EDAT; the HLE
-// decrypts it when the game sets the key, psp_npdrm).
+// The game opens each DLC asset as ms0:/PSP/GAME/<game id>/<8 hex digits of the name hash>.edat (NPDRM; the HLE
+// decrypts it, psp_npdrm). Files live in mod folders (dlc_import.h): while on, they are found whatever the disc
+// region's folder name; with all DLC folders off, none are found. Without any DLC folder, hand-copied files are found
+// case-insensitively. Changes apply at next start.
 #include "dlc_import.h"
 
 #include "hle/psp_hle_io.h"
@@ -39,8 +41,9 @@ struct DlcState {
     bool built = false;
     bool any_folder = false;                       // a mod folder of kind "dlc" exists (on or off)
     std::map<std::string, std::string> files;      // lower-case file name -> host path, of the folders that are on
-    // DLC files that a mod folder replaces with its own build of them (Bartz's Dissidia 1 moves add their animations to
-    // his DLC outfit's model: <folder>/install/dlc/<hash>.edat of every folder that is on, kind retail or other).
+    // DLC files that a mod folder replaces with its own build (<folder>/install/dlc/<hash>.edat of every folder that is
+    // on, e.g. Bartz's Dissidia 1 moves). Used only where the player has that DLC file (a DLC mod folder that is on, or
+    // a memory stick copy); otherwise players without the DLC would get it and desync online.
     std::map<std::string, std::string> overrides;
 };
 std::mutex g_mu;

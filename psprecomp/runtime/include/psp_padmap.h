@@ -31,7 +31,8 @@ Layout default_layout();
 const Layout& layout(const std::string& guid);      // default + this controller's saved changes (settings.ini "pad.<guid>")
 bool layout_is_default(const std::string& guid);
 // Make `action` (index into kActions) answer to `input`; the action's old input(s) are released (the first one takes
-// over what `input` did before: a swap). Saved.
+// over what `input` did before: a swap). Saved. Returns a note ("Square is now unbound") when something was left
+// without an input, else "".
 std::string bind(const std::string& guid, int action, int input);
 void reset(const std::string& guid);                // back to the defaults (the saved entry is cleared)
 std::string input_name(int input, int style /*PspPromptStyle*/, bool deck);
@@ -67,7 +68,8 @@ std::string log_line(const PadInfo& p);              // the "[PAD] ..." line
 bool is_steam_virtual_guid(const std::string& guid);   // 28de:11ff
 bool launched_by_steam();
 // A joystick SDL has no controller mapping for: add a best-guess mapping (Xbox-like layout from its buttons / axes /
-// hats) so it works and can be remapped.
+// hats) so it works and can be remapped. Returns true when a mapping was added and the device can now be opened as a
+// game controller.
 bool adopt_unmapped_joystick(int device_index, std::string* log);
 bool sdl_would_ignore(int device_index);             // Steam virtual gamepad without the allow hint, SDL_GAMECONTROLLER_IGNORE_DEVICES ...
 // Steam Input: which open pads are duplicates of a Steam virtual one (the real device Steam is already forwarding). `open` = the open pads.

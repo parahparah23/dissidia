@@ -1,6 +1,6 @@
 // EX Burst presentation (DOM part): while the stream's burst window is open (sample.cine, see session.js) a cinematic
-// overlay is shown: dark vignette, letterbox bars, the burst's name (the published HP-move title), a stylised input
-// gauge that follows the burst's phases, and an end splash with the damage.
+// overlay is shown: vignette, letterbox, burst name, input gauge and end damage splash. It follows the sample, not
+// timers, so pause, seek and slow motion stay consistent. Camera and effects are in the viewers.
 import { h, fmtNum } from '../ui/dom.js';
 import { charName, fighterColor } from '../protocol.js';
 import { EL, charElement } from './movefx.js';

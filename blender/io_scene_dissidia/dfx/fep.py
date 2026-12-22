@@ -37,9 +37,9 @@ def _cstr(b): return bytes(b).split(b'\0')[0].decode('latin1')
 
 
 # ====================================================================== channel knowledge
-# Channel ("track") ids index the 162-entry descriptor table at FEP+0x08 (identical in every file and compared with the
-# engine's own copy at 0x089D9A98 by FUN_089453F4). Channel -> component type via the table at 0x089D95D0, type ->
-# vtable via the registry built at 0x0894DD74.
+# Channel ("track") ids index the 162-entry descriptor table at FEP+0x08 (also in the engine at 0x089D9A98). Descriptor
+# 8 B: {u8, u8, u16, u16 param_size, u16 state_size}. Channel -> component type via 0x089D95D0, type -> vtable via the
+# registry built at 0x0894DD74. Names: "code" = from the component code, the rest from parameter values.
 CHANNEL_NAMES = {
     1: 'position', 2: 'position+rate', 3: 'position+vel+acc',
     4: 'rotation (deg)', 5: 'rotation+rate', 6: 'rotation+vel+acc',
@@ -56,7 +56,8 @@ CHANNEL_NAMES = {
 COLOUR_CHANNELS = (15, 16, 17)   # vec4 RGBA (value[, rate[, acc]]), 128.0 = 1.0 (PSP convention)
 
 # Parameter fields holding an index into a resource table (static analysis of each channel's component methods: lw
-# x,456(ctx); lw y,{48,52,56,60}(x); index from the parameter block).
+# x,456(ctx); lw y,{48,52,56,60}(x); index from the parameter block). (kind, byte offset in the parameter block, struct
+# fmt); -1 = none.
 LINKS = {
     10: [('ANM', 12, '<i')], 11: [('MDL', 12, '<i')], 20: [('MDL', 12, '<i')],
     21: [('ANM', 12, '<i'), ('MDL', 244, '<h'), ('VTL', 246, '<h')],

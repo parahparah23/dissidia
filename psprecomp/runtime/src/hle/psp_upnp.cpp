@@ -1,10 +1,8 @@
 // psp_upnp.cpp: UPnP IGD port forwarding for the ad-hoc UDP port (see include/hle/psp_upnp.h).
 //
-// The minimum of UPnP a home router needs: an SSDP M-SEARCH on 239.255.255.250:1900 for an InternetGatewayDevice, an
-// HTTP GET of the device description it names (LOCATION), the controlURL of its WANIPConnection (or WANPPPConnection)
-// service, then SOAP calls to it: AddPortMapping (UDP, external port = internal port = ours, this machine's LAN
-// address, a 3600 s lease; routers that only take permanent mappings get 0 after error 725), GetExternalIPAddress, and
-// DeletePortMapping when turned off.
+// The minimum of UPnP a home router needs: SSDP discovery of the InternetGatewayDevice, then SOAP AddPortMapping (UDP,
+// 3600 s lease; permanent after error 725), GetExternalIPAddress and DeletePortMapping. Blocking sockets with timeouts,
+// on its own worker thread.
 #include "hle/psp_upnp.h"
 #include "psp_platform.h"
 

@@ -1,5 +1,6 @@
 // Close-ups / frame strips through the debug page's stand-in section (local tuning tool; with ISO=... the real model
-// stands next to the stand-in: such PNGs stay in shots/).
+// stands next to the stand-in: such PNGs stay in shots/). Args: IDS, ANIM, CAM, T, SCRIPT, HITS, ISO, COSTUME (env
+// vars); run with node tests/standins_dbg_shots.mjs.
 import { start, page, shot } from './lib2.mjs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';

@@ -16,10 +16,12 @@
 //   const PspGameModule* psp_game_module();               // EXACTLY ONE strong def per build
 //
 // Every function pointer MUST be non-null (use the no-op bodies below, never nullptr) so the generic call sites in
-// runtime/src stay unconditional.
+// runtime/src stay unconditional. The module is selected at build time via -DPSPRECOMP_GAME=<id>, which makes CMake
+// glob every *.cpp under this directory into the executable.
 //
-// CMake adds games/<id>/runtime/ to the include path, so a per-game private header (e.g.
-// games/<id>/runtime/<id>_hooks.h) can declare cross-TU symbols once you split hooks across files.
+// CMake adds games/<id>/runtime/ to the include path, so a per-game private header (e.g. <id>_hooks.h) can declare
+// cross-TU symbols once hooks are split across files. The purity gate (runtime/tools/purity_gate.sh) forbids any
+// generic object file from referencing those symbols.
 
 #include "psp_game_module.h"
 

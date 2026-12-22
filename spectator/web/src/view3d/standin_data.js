@@ -1,5 +1,10 @@
-// each row's `s` was matched to the real model's body height (bind-idle bbox of the body part, weapons left out;
-// corrections capped at +15%) so stand-ins and real models are the same size.
+// Per-character DATA for the ORIGINAL stand-in figures (see figures.js): proportions, hair / headgear, outfit
+// silhouette, colours and weapon type, hand-made from primitives, nothing taken from game files or fan models. s =
+// scale (1 = 1.8 m, matched to the real model's body height), w = build width, fem, bulk = chest, o = {leg, torso, arm,
+// shoulder} stretches, headS = head scale.
+//
+// pal = colours; c2 / c3 override them for costumes 2 / 3. Other keys name parts (hair, helm, skirt, cape, wings,
+// weapon and off {t ...}, etc.).
 export const STANDINS = {
   // Warrior of Light: dark blue-violet plate with gold trim, tall gold horns on an open helm, cream cape, kite shield
   1: { s: 1.096, w: 1.05, pal: { skin: 0xf0cfb4, metal: 0x2e3166, main: 0x2e3166, sub: 0x262850, acc: 0xd9b24a, cape: 0xeee6cc, boot: 0x2e3166, blade: 0xe8eefc, glove: 0x2e3166, gold: 0xd9b24a },

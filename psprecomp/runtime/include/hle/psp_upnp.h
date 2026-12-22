@@ -1,6 +1,8 @@
 // psp_upnp.h: ask the home router to forward the ad-hoc UDP port (UPnP IGD), for direct internet play without the party server.
 //
-// LAN mode with Direct Peers needs the other player to reach this machine's UDP port.
+// LAN mode with Direct Peers needs the other player to reach this machine's UDP port. With UPnP on (Network page, or
+// PSPRECOMP_ADHOC_UPNP=1) a worker thread asks the router to forward it (one-hour lease renewed every 30 minutes) and
+// reads the public address. The mapping is removed when UPnP is turned off or the game quits.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -13,9 +15,9 @@ std::string psp_upnp_status();        // one line for the Network page ("Off", "
 std::string psp_upnp_public_address();  // "1.2.3.4:27312" while the port is open, else ""
 void psp_upnp_shutdown();             // remove the mapping (exit)
 
-// PPSSPP-compatible mode (psp_adhoc_pro.cpp): every PDP (UDP) and PTP (TCP) port the game opened is forwarded, PPSSPP's
-// UPnP_Add(protocol, external, internal): the external port is the original port (no Port Offset) when "UPnP use
-// original port" is on and the internal one is port + offset.
+// PPSSPP-compatible mode (psp_adhoc_pro.cpp): every PDP (UDP) and PTP (TCP) port the game opened is forwarded as
+// PPSSPP's UPnP_Add does: the external port is the original port when "UPnP use original port" is on (internal = port +
+// offset). An empty list removes the forwards. Replaces psp_upnp_port's single UDP port.
 struct PspUpnpPort {
     bool tcp = false;
     uint16_t external_port = 0, internal_port = 0;

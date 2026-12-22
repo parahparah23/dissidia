@@ -64,8 +64,9 @@ static void hle_sceDisplaySetFrameBuf(
     ctx->r[2] = SCE_OK;
 }
 
-// Simulated 60 Hz vblank clock: boundaries are fixed points on a free-running timeline (epoch + k * period), as on
-// hardware.
+// Simulated 60 Hz vblank clock: boundaries are fixed points on a free-running timeline (epoch + k * period). A wait
+// returns at the NEXT boundary, so rendering time counts toward the vblank; adding a fixed sleep instead runs the game
+// in slow motion.
 static const std::chrono::steady_clock::time_point g_vblank_epoch =
     std::chrono::steady_clock::now();
 static constexpr std::chrono::microseconds k_vblank_period(16667);
@@ -154,15 +155,18 @@ static void hle_sceDisplayWaitVblankStart(
     psp_perfline::GtScope pf_vblank(psp_perfline::GW_VBLANK);
     if (now_ms < g_fast_forward_until_ms.load(std::memory_order_relaxed)) {
         // Capped at x: the game time from this thread's last wait to the boundary takes 1/x of it on the host clock (a
-        // frame that already took that long: no wait; nothing is caught up after a slow one).
+        // frame already that long does not wait; no catch-up). The skew then moves the clock the rest of the way,
+        // rounded up: a few ns short would not count this vblank and a waiting frame loop would spin. PSPRECOMP_VCLOCK
+        // needs only the skipped sleep.
         if (const int x = g_fast_forward_factor.load(std::memory_order_relaxed); x > 1)
             std::this_thread::sleep_until(t_last_host + (next - t_last_game) / x);
         const auto rest = next - (std::chrono::steady_clock::now() + std::chrono::microseconds(g_clock_skew_us.load()));
         if (!g_vclock_on && rest > rest.zero())
             g_clock_skew_us.fetch_add(std::chrono::ceil<std::chrono::microseconds>(rest).count());
     } else {
-        // Above 60 Hz a frame that finishes only slightly after its vblank would otherwise sleep a whole extra period
-        // (22 ms at 90 Hz): one frame in 16 on the RP6, so 90 / 120 fps measured 84 / 112.
+        // Above 60 Hz a frame finishing slightly after its vblank would sleep a whole extra period. Within `tol` of the
+        // boundary it is let through at once; the next frame is back on the grid by itself.
+        // PSPRECOMP_VBLANK_LATE=<fraction of a period>, 0 = off.
         static const double tol = [] { const char* e = std::getenv("PSPRECOMP_VBLANK_LATE"); return e && e[0] ? std::atof(e) : 0.5; }();
         bool late_ok = false;
         if (tol > 0) {

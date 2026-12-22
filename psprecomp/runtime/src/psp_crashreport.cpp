@@ -196,8 +196,9 @@ void crash_handler(int sig, siginfo_t* si, void* uc) {
         if (g_bt) put_where(fd, uc);
         close(fd);
     }
-    // The process must end here, whatever the platform does with a returning handler (Android's runtime / Berberis did
-    // not re-fault, the process lived on after the crash file was written).
+    // The process must end here, whatever the platform does with a returning handler (Android may not re-fault). First
+    // let the previously installed handler (debuggerd, libsigchain) see the signal so the system keeps its tombstone;
+    // then default action, re-raise, and as the last resort _exit.
     if (sig > 0 && sig < NSIG && g_have_old[sig]) {
         const struct sigaction& o = g_old[sig];
         if ((o.sa_flags & SA_SIGINFO) && o.sa_sigaction) o.sa_sigaction(sig, si, uc);

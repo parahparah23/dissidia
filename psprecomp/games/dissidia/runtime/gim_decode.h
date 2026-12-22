@@ -4,9 +4,12 @@
 //
 // Pure C++17, no runtime dependencies (host-testable: tests/test_gim_decode.cpp).
 //
-// GIM: "MIG.00.1PSP" file of nested blocks { u16 id, u16 pad, u32 size, u32 next, u32 data }. Block 2/3 = file/picture
-// containers, 4 = image, 5 = palette. An image/palette block carries { u16 hdr, u16 pad, u16 format, u16 order, u16 w,
-// u16 h, ..., u32 plane_offset at +0x1C (data starts at header + offset) }.
+// GIM: "MIG.00.1PSP" file of nested blocks { u16 id, u16 pad, u32 size, u32 next, u32 data }. Block 2/3 = containers, 4
+// = image, 5 = palette. Image/palette block: { u16 hdr, pad, format, order, w, h, ..., u32 plane_offset at +0x1C (data
+// at header + offset) }.
+//
+// Formats: 0 RGB565, 1 RGBA5551, 2 RGBA4444, 3 RGBA8888, 4..7 INDEX4/8/16/32; order 1 = PSP swizzled (16x8 byte
+// blocks). Indexed images use the picture's palette block.
 #pragma once
 
 #include <cstddef>

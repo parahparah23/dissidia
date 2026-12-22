@@ -1,6 +1,6 @@
-// Deterministic math for anything that feeds the lock-step simulation (online battles compare every machine's state bit
-// for bit). Accuracy is a float's (error well below 1 ulp of the float result), speed is not a concern (a few calls per
-// frame).
+// Deterministic math for anything feeding the lock-step simulation (online states are compared bit for bit). C library
+// sinf / atan2f / powf etc. differ between platforms, so these use only + - * / and sqrt / floor on doubles (exactly
+// rounded IEEE; built with -ffp-contract=off). Accuracy is a float's; speed is no concern (a few calls per frame).
 #pragma once
 #include <cmath>
 #include <cstdlib>

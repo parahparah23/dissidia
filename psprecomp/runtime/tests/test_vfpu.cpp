@@ -151,8 +151,9 @@ static void test_eat_prefixes() {
 }
 
 // ===================================================================
-// Test 3b: vfpu_init_context — a memset(0) context must come out with the hardware-reset identity S/T prefixes (0xE4),
-// NOT 0.
+// Test 3b: vfpu_init_context: a memset(0) context must come out with the hardware-reset identity S/T prefixes (0xE4),
+// NOT 0. A zero prefix means "all lanes from component 0", so the first VFPU op of a new thread would silently collapse
+// its operand lanes (issue #27, all-zero VIEW matrix). Regression guard for the thread/boot ctx init.
 // ===================================================================
 static void test_init_context_default_prefix() {
     std::printf("  test_init_context_default_prefix...\n");
@@ -468,8 +469,9 @@ static void test_transpose_roundtrip() {
 }
 
 // ===================================================================
-// Test 12: sceGumOrtho regression Replays the exact VFPU op sequence of FUN_08857d10 (sceGumOrtho helper) with the
-// title-screen argument family and an identity stack top, asserting the textbook column-major ortho output.
+// Test 12: sceGumOrtho regression. Replays the exact VFPU op sequence of FUN_08857d10 (sceGumOrtho helper) with the
+// title-screen argument family and an identity stack top, asserting the textbook column-major ortho output. Args: l=0,
+// r=480, b=272, t=0, n=-100, f=76.471 (f-n = 176.471).
 // ===================================================================
 static void test_sce_gum_ortho() {
     std::printf("  test_sce_gum_ortho...\n");

@@ -11,8 +11,9 @@ from bpy_extras import anim_utils
 from . import common, moveset_bl
 from .dfx.gmo import Character, parse_bones
 
-# The dash is R+Triangle: script 240 -> motion _500A (34 frames, 20..34 loop while it lasts), on the ground and in the
-# air. Holding X after a jump is a second, shorter dash (script 103, motion _023A, cut after ~19 frames).
+# The dash is R+Triangle: script 240 -> motion _500A (34 frames, 20..34 loop), ground and air. Holding X after a jump is
+# a shorter dash (script 103, motion _023A, ~19 frames). R+X (scripts 400 / 410 / 440 / 460, motions _100A _120A _140A
+# _150A) is the dodge and stays retail.
 DASH_SCRIPTS = (240,)
 HOLDX_SCRIPTS = (103,)
 DODGE_SCRIPTS = (400, 410, 440, 460)

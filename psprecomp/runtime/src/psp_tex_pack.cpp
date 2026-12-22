@@ -88,7 +88,9 @@ struct State {
     std::unordered_map<uint64_t, UpEntry> up_cache;
     size_t up_bytes = 0;
     size_t up_budget = 192u << 20;
-    // Decoded replacement pixels (LRU).
+    // Decoded replacement pixels (LRU), so a texture-cache miss does not re-read and re-decode the PNG on the render
+    // thread (a visible hitch). PSPRECOMP_TEXPACK_CACHE_MB, default 384. astc: holds the .astc file itself (blocks for
+    // the GPU, issue #145) instead; px is then empty.
     struct ReplEntry { std::vector<uint8_t> px; int w, h; std::list<uint64_t>::iterator lru; std::vector<uint8_t> astc; };
     std::unordered_map<uint64_t, ReplEntry> repl_cache;
     std::list<uint64_t> repl_lru;              // front = most recently used
@@ -623,8 +625,8 @@ void apply_changed() {
     namespace fs = std::filesystem;
     std::error_code ec;
     const fs::path main_dir = fs::weakly_canonical(fs::u8path(g.dir), ec);
-    // resolve each folder once per batch: the old per-file loop canonicalised every extra_dir entry (~900 for the
-    // PPSSPP pack) for every changed file, on Android storage.
+    // Resolve each folder once per batch: canonicalising every extra_dir entry (~900 for a large pack) for every
+    // changed file hitches on Android storage.
     std::unordered_map<std::string, fs::path> canon;
     auto canon_of = [&](const std::string& s, bool* ok) -> const fs::path& {
         auto it = canon.find(s);
@@ -724,7 +726,7 @@ const uint8_t* psp_texpack_edit_base(int& w, int& h) { w = t_edit_bw; h = t_edit
 bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
     if (!g.replace || g.dir.empty()) return false;
     char name[40];
-    for (const char* ext : {"png", "astc"}) {   // png wins over .astc, as in load_index
+    for (const char* ext : {"png", "astc"}) {   // .png wins over .astc, as in load_index
         std::snprintf(name, sizeof name, "/%016llx.%s", (unsigned long long)id, ext);
         AsyncDone d;
         if (file_exists(g.dir + name) && read_decode(g.dir + name, d)) { rgba = std::move(d.px); w = d.w; h = d.h; return true; }
@@ -815,8 +817,9 @@ void pp_init() {
         return;
     }
     if (pp.kind == 3) pp.ignore_addr = false;   // PPSSPP refuses ignoreAddress with the quick hash; the wildcard keys do the job
-    // Packs list textures they do not ship (one pack we saw lists ~220 such entries): drop them now so a lookup does
-    // not report a hit and then fail to load the file.
+    // Packs list textures they do not ship: drop them now so a lookup does not report a hit and then fail to load. Uses
+    // one directory listing instead of an fopen per entry (about 1 ms each on Android shared storage); a name the
+    // listing lacks still gets the fopen check.
     std::unordered_set<std::string> present;
     {
         std::vector<std::string> todo{""};
@@ -875,7 +878,7 @@ int fmt_bpp(int fmt) {
 }  // namespace
 
 // PPSSPP's StableQuickTexHash (the SSE2 / NEON path): 16-byte aligned data whose size is a multiple of 64 goes through
-// a 8 x u16 / 4 x u32 lane mixer, anything else through a plain add/xor over 32-bit words.
+// a lane mixer, anything else through a plain add/xor over 32-bit words. `aligned` = the guest address is 16-aligned.
 uint32_t psp_texpack_quick_hash(const uint8_t* p, size_t size, bool aligned) {
     uint32_t check = 0;
     if (aligned && (size & 0x3f) == 0) {

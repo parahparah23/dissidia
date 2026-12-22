@@ -48,9 +48,9 @@ def _crop(opts, k):
 
 
 def vs_assets(pkg, mods, src, name, code, opts):
-    # The story-style VS screen (battle overlay FUN_08AF6B70) loads, per side, the name text
-    # menu/<lang>/common/chara_name/ p_<code>_name.gim (128x32) and the face tile
-    # menu/jp/story_mode/chara2/p_<code>_1p.gim (64x64); without them the left box stays empty.
+    # The story-style VS screen (battle overlay FUN_08AF6B70) loads, per side,
+    # menu/<lang>/common/chara_name/p_<code>_name.gim (128x32) and menu/jp/story_mode/chara2/p_<code>_1p.gim (64x64);
+    # without them the left box stays empty. <lang> is the folder the retail text pack exists for.
     for lang in LANGS:
         t_path = "menu/%s/common/chara_name/p_%s_name.gim" % (lang, FACE_IN_TEMPLATE)
         try:

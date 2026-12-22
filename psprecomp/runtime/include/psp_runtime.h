@@ -34,7 +34,8 @@ void psp_ctrl_last_sample(uint32_t* buttons, uint32_t* analog);
 /// needs this machine's input at a moment of its own choosing (an online battle's pad exchange).
 void psp_ctrl_sample_now(uint32_t* buttons, uint32_t* analog);
 /// A game module can reshape the button state the game is handed (after keyboard / pad / script input): called for
-/// every pad poll with the PSP button mask, returns the mask to give the game.
+/// every pad poll with the PSP button mask, returns the mask to give the game, on the polling (game) thread. nullptr
+/// removes it.
 void psp_ctrl_set_filter(uint32_t (*filter)(uint32_t buttons));
 /// Button chord window (Settings > Controls > Button Chord Window, PSPRECOMP_CHORD_MS, default 40): a face button
 /// pressed with no L / R held is held back this many ms; if L or R comes down meanwhile both reach the game in one read

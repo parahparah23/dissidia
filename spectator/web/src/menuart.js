@@ -1,12 +1,15 @@
-// Select-screen pictures from the viewer's OWN disc (refs #179): fighter portraits (256x256 slide-in art), face tiles,
-// assist face strips and series logos, read from the free battle menu packs (menu/menu_pk_free_battle_gim_0..3.bin in
-// PACKAGE.BIN) and decoded in the browser.
+// Select-screen pictures from the viewer's OWN disc: fighter portraits, face tiles, assist face strips and series
+// logos, from the free battle menu packs, decoded in the browser. Nothing is uploaded; they are kept in IndexedDB
+// ('dissidia-art') for later visits and cleared when the disc is forgotten.
+//
+// Fighter c: portrait = pack 0 entry 11+c (1-11), pack 1 entry c-12, pack 2 entry c-24; face tile = pack 2 entry 11+c;
+// face strip = pack 3 entry 50+c. Aerith (33) has none.
 import { decodeGIM } from './iso/gim.js';
 
 const DB = 'dissidia-art', ST = 'img', PACK = (n) => `menu/menu_pk_free_battle_gim_${n}.bin`;
 // series logo plates: white for Cosmos' fighters ('w'), black for Chaos' ('d', shown with mix-blend-mode: screen).
 // Final Fantasy I's two are in the language pack (pack 4 below, entries 111 / 124); Dissidia 012 has only the black
-// one.
+// one. There is no black plate for XI and XIII (no Chaos fighter comes from them).
 const LOGO_W = { 1: [4, 111], 2: [2, 77], 3: [2, 78], 4: [2, 79], 5: [2, 80], 6: [2, 81], 7: [2, 82], 8: [2, 83], 9: [2, 84], x: [2, 85], 11: [2, 86], 12: [2, 87], 13: [2, 88] };
 const LOGO_D = { 1: [4, 124], 2: [2, 90], 3: [2, 91], 4: [3, 0], 5: [3, 1], 6: [3, 2], 7: [3, 3], 8: [3, 4], 9: [3, 5], x: [3, 6], 12: [3, 8], '012': [3, 9] };
 const LANG_PACK = ['en', 'jp', 'fr', 'de', 'it', 'es'].map((L) => `menu/${L}/menu_lpk_free_battle_gim_0.bin`);

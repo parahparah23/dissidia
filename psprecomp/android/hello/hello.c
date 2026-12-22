@@ -1,4 +1,5 @@
-/* Android milestone 1: SDL2 + GLES 3 + touch + gamepad, nothing of the game. */
+/* Android milestone 1: SDL2 + GLES 3 + touch + gamepad, nothing of the game. Shows the background colour moving
+ * with touch, flashes on any gamepad button, and writes GL strings, display size, touch and pad events to logcat. */
 #include <SDL.h>
 #include <GLES3/gl3.h>
 #include <stdio.h>

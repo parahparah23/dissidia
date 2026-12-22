@@ -1,5 +1,5 @@
-// Screenshots of attacks in REAL replays (JSON downloaded from the server's public API): node tests/shots_attacks.mjs
-// REPLAY.json [tag]; ISO=/path (read-only, optional) uses the game models.
+// Screenshots of attacks in REAL replays (JSON from the server's public API): node tests/shots_attacks.mjs REPLAY.json
+// [tag]; ISO=/path (read-only, optional) uses the game models. Shoots a few frames before / at each BRV and HP hit.
 import { start, page, shot } from './lib.mjs';
 import fs from 'node:fs';
 const file = process.argv[2], tag = process.argv[3] || 'a'; if (!file) { console.error('usage: shots_attacks.mjs REPLAY.json [tag]'); process.exit(2); }

@@ -23,8 +23,10 @@ static bool g_strict_checked = false;
 /// Logs each unique address on first hit only to reduce noise.
 static std::unordered_map<uint32_t, int> g_miss_counts;
 
-// Function-entry tracing gate. psp_trace_checkpoint runs at EVERY generated function entry on the game thread, so by
-// default it returns after one load of this plain global (no thread_local, no atomics, no getenv).
+// Function-entry tracing gate. psp_trace_checkpoint runs at every generated function entry on the game thread, so by
+// default it returns after one load of this plain global. The diagnostics below it run only when set:
+// PSPRECOMP_FUNC_TRACE=1, a flag in func_trace_env_wanted(), or psp_mem_watch_set(). Off, g_last_func_addr/g_func_ring
+// stay 0.
 bool g_func_trace_on = false;
 
 static bool func_trace_env_wanted() {
@@ -62,8 +64,9 @@ thread_local PSP_TLS_FAST uint32_t g_func_ring_pos = 0;
 static std::atomic<uint32_t> g_shared_func_ring[64];
 static std::atomic<uint32_t> g_shared_func_ring_pos{0};
 
-// [#35] LOOKUP_MISS counters readable from the debug socket thread. The g_miss_counts map below is mutated without a
-// lock from game threads, so the socket must NOT iterate it (rehash mid-read).
+// [#35] LOOKUP_MISS counters readable from the debug socket thread. g_miss_counts is mutated without a lock from game
+// threads, so the socket must NOT iterate it (rehash mid-read); these atomics carry the two numbers the I command
+// needs.
 static std::atomic<uint32_t> g_miss_unique{0};
 static std::atomic<uint64_t> g_miss_total{0};
 
@@ -166,8 +169,9 @@ static void psp_dump_lookup_misses() {
         sorted.size());
 }
 
-// [#47 P1] Probe mode: psp_dispatch_probe_lookup() resolves an address WITHOUT engaging the miss machinery — no log, no
-// counters, no STRICT abort — and yields nullptr when the address is absent. Not thread-safe by design; boot-time only.
+// [#47 P1] Probe mode: psp_dispatch_probe_lookup() resolves an address without the miss machinery (no log, counters or
+// STRICT abort) and yields nullptr when absent. Used at boot to resolve the guest functions that runtime hooks wrap.
+// Not thread-safe by design; boot-time only.
 static bool g_probe_lookup = false;
 
 static FuncPtr (*g_probe_filter)(uint32_t, FuncPtr) = nullptr;
@@ -249,7 +253,8 @@ static int g_total_entries = 0;
 thread_local PSP_TLS_FAST uint32_t g_prev_func_addr = 0;
 
 // PSPRECOMP_MEM_WATCH=<hex addr>: at every function entry, check that guest word and, when it changes, log the old/new
-// value with the last function entries (poor-man's "who wrote this").
+// value with the last function entries (poor-man's "who wrote this"). Needs g_dbg_rdram (set by the GE thread on its
+// first list; defined in psp_ge.cpp).
 extern uint8_t* g_dbg_rdram;
 static uint32_t g_mem_watch_addr = 0;
 static bool g_mem_watch_checked = false;
@@ -268,8 +273,9 @@ void psp_mem_watch_set(uint32_t addr) {
     if (g_dbg_rdram) std::memcpy(&g_mem_watch_last, g_dbg_rdram + psp_off(addr), 4);
 }
 
-// NaN watch list (debug, issue #136): psp_nan_watch_add(addr) arms a word; at every function entry the armed words are
-// read and the first time one holds a NaN / inf (exponent 0xFF) the function entry ring is logged ([NANWATCH2]).
+// NaN watch list (debug, issue #136): psp_nan_watch_add(addr) arms a word; at every function entry armed words are read
+// and the first time one holds NaN / inf (exponent 0xFF) the entry ring is logged ([NANWATCH2]). Heap addresses move
+// from run to run, so the game code arms them itself.
 static uint32_t g_nanw_addr[96];
 static uint8_t g_nanw_hit[96];
 static int g_nanw_n = 0;
@@ -417,9 +423,10 @@ void psp_trace_checkpoint(uint32_t addr) {
         .store(addr, std::memory_order_relaxed);
 #endif
 
-    // PSPRECOMP_FIRSTCALL=<hex gate addr>:<out path>: first-call / call-count log of every function entered while the
-    // guest byte at the gate address is non-zero (set it with the debug socket `W <addr> 01`; the value is the phase
-    // number, 1..15). Diff two runs (retail vs extra actor) to find the first function that only one of them calls.
+    // PSPRECOMP_FIRSTCALL=<hex gate addr>:<out path>: logs first calls and call counts of every function entered while
+    // the guest byte at the gate is non-zero (the phase number, 1..15; set with debug socket `W <addr> 01`). Writes `F
+    // <phase> <addr> prev=<caller>` and `C <phase> <addr> <count>` lines to its own file; diff two runs to find a
+    // function only one calls.
     {
         static int fc_init = 0; static uint32_t fc_gate = 0; static FILE* fc_out = nullptr;
         static std::mutex fc_mx; static std::unordered_map<uint32_t, uint32_t> fc_cnt[16]; static uint32_t fc_phase = 0;

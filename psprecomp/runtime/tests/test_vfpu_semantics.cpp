@@ -1,11 +1,10 @@
 // VFPU semantics host test: differential check of the runtime's vfpu_* translations (runtime/src/psp_vfpu_*.cpp)
-// against PPSSPP's interpreter (Core/MIPS/InterpreterVFPU.cpp and MIPSVFPUUtils.cpp), which is compiled unmodified from
-// a local PPSSPP checkout through runtime/tests/vfpu_ref/ref_adapter.cpp.
+// against PPSSPP's interpreter, compiled unmodified via runtime/tests/vfpu_ref/ref_adapter.cpp. Both start from the
+// same random state; all registers and memory are compared bit for bit.
 //
-// Each op is exercised with the opcode field combinations that exist on hardware (valid sizes, valid register
-// encodings, every vcmp condition, every vrot immediate, ...) under three prefix regimes: plain: no prefix pending
-// sane: random S/T/D prefixes whose swizzles name only lanes < size (constants, abs, neg, sat, masks) wild: any prefix
-// bits, including swizzles that name lanes past the vector (hardware quirks) A mismatch is reported with both values.
+// Each op runs with the hardware's opcode field combinations under three prefix regimes: plain (none), sane (swizzles
+// only name lanes < size), wild (any bits). Mismatches show both values; "nanbits" (both NaN, payload differs) are
+// counted separately and only fail with --strict-nan.
 //
 // Build/run: runtime/tests/run_vfpu_semantics.sh [--iters N] [--op NAME] [--strict-nan] [--wild-fails]
 #include "psp_vfpu.h"

@@ -1,4 +1,6 @@
-// Live / replay event log under the match viewer.
+// Live / replay event log under the match viewer: LogModel turns session events into entries (pure, no DOM); EventLog
+// is the panel. Hits, KOs and most entries are exact stream events; the HP move name is inferred by pairing the
+// attacker's hpMove banner (<= 8 s earlier) with its HP hit, and "chase ends" is inferred.
 import { h, fmtNum } from './dom.js';
 import { charName, fighterColor } from '../protocol.js';
 import { playerLabel, faceIcon } from './common.js';

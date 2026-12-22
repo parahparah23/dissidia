@@ -26,6 +26,8 @@ struct PspThreadExitException : public std::exception {
 };
 
 /// Thread status enum — models PSP kernel thread states.
+/// DORMANT: created but not started; READY: runnable; RUNNING: executing; WAIT: blocked on semaphore/event; WAIT_SLEEP:
+/// blocked via SleepThread (distinct from WAIT so WakeupThread can identify sleep-blocked threads); DEAD: exited.
 enum ThreadStatus {
     DORMANT    = 0,
     READY      = 1,
@@ -42,7 +44,9 @@ static constexpr int MAX_THREADS = 64;
 /// enters a tight compute loop with no yield calls (RUNTIME-06).
 static constexpr int SCHED_TIMEOUT_MS = 50;
 
-/// Instruction-budget reload value for emitted loop-back-edge preemption points (#66, design approach (a)).
+/// Instruction-budget reload value for loop-back-edge preemption points (#66). Emitted code decrements
+/// `ctx->preempt_budget` per back-edge and calls `sched_preempt()` at <= 0. About 100k passes keeps overhead negligible
+/// while bounding a syscall-free spin.
 static constexpr int32_t SCHED_PREEMPT_BUDGET = 100000;
 
 /// Per-thread state for PSP cooperative scheduler.
@@ -94,10 +98,9 @@ int psp_thread_start(int thid);
 /// Uses 50ms timedwait safety valve (RUNTIME-06).
 void sched_yield_point();
 
-/// Instruction-budget preemption hook (#66, design approach (a)) — called from emitted code at loop back-edges when
-/// `ctx->preempt_budget` hits <= 0. DEFAULT-OFF: with the `PSPRECOMP_PREEMPT` env var unset or "0" this only reloads
-/// `ctx->preempt_budget` to SCHED_PREEMPT_BUDGET and returns (no yield), so the decrement is a dead effect and Patapon
-/// behavior is unchanged.
+/// Preemption hook (#66), called from emitted loop back-edges when `ctx->preempt_budget` hits <= 0. Always reloads the
+/// budget. Default off (PSPRECOMP_PREEMPT unset or "0"): no yield. With PSPRECOMP_PREEMPT=1 it also takes a fair
+/// cooperative yield.
 void sched_preempt(recomp_context* ctx);
 
 /// Mark current thread DEAD, decrement g_alive_threads, wake next thread.
@@ -128,6 +131,7 @@ int psp_thread_wakeup(int thid);
 
 /// Block current thread until target thread reaches DEAD status. timeout_us > 0: wait up to timeout_us microseconds.
 /// timeout_us <= 0: wait up to 5 seconds (safety valve).
+/// Returns 0 on success, SCE_KERNEL_ERROR_WAIT_TIMEOUT on timeout.
 int psp_thread_wait_end(int thid, int timeout_us);
 
 /// Set thread to WAIT status (called by HLE stubs for semaphore/event waits).

@@ -33,7 +33,9 @@ const inCell = (map, x, z) => { const a = map.get(cellKey(Math.floor(x / GRID), 
 const probeOut = { level: null, h: 0, ghost: false };
 /** Walkable floor under (x, z) for a fighter at game height y: the HIGHEST surface at or below the feet (1.2 m of
  * slack: the probe rounds the levels, standing fighters sit up to ~1 m off them) whose boxes (`boxes`: map floors,
- * `ghost`: collision-only floors w point (1 m of slack). */
+ * `ghost`: collision-only floors) hold the point (1 m of slack).
+ * Sloped levels (`tris`) give the triangle's height. Result in probeOut: level = the level's y, h = the surface height;
+ * false if none. */
 function probe(b, x, y, z) {
   if (b.walk.length && !b.walk[0].ix) indexLevels(b.walk);   // (hand-made blockouts of tests skip prepare)
   let bh = -1e9, bl = null, gh = false; const cid = cellKey(Math.floor(x / GRID), Math.floor(z / GRID));
@@ -67,7 +69,8 @@ export function floorHeight(b, x, y, z) { return probe(b, x, y, z) ? probeOut.h 
 /** Slab thickness drawn under each level top (view3d/blockout.js) and used for the camera's collision test. */
 export const SLAB_T = 1.4;
 /** Segment (a -> b, scene coordinates = game y - baseY) against the level slabs (boxes of the walkable levels, SLAB_T
- * thick under the level top, 0.15 m shrunk). */
+ * thick under the level top, 0.15 m shrunk). Slabs holding the start point are skipped. Returns { t: first hit 0..1 (1
+ * = none), levels: Set of the level heights (game y) hit }. */
 const NO_LEVELS = new Set();
 export function segmentSlabs(b, ax, ay, az, bx, by, bz) {
   if (b.walk.length && !b.walk[0].ix) indexLevels(b.walk);

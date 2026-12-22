@@ -1,5 +1,6 @@
-// What the viewer extracts from the disc into the browser's private storage (OPFS) so browsers WITHOUT file handles
-// (Firefox, Safari, phones) never keep the whole 1.7 GB image.
+// What the viewer extracts from the disc into browser storage (OPFS) so browsers without file handles never keep the
+// whole image. Each group lists disc files, a size estimate (MB) and eager or lazy extraction; add more with
+// registerExtractGroup(). Bump EXTRACT_VERSION when a group's file list changes meaning, to rebuild the stored archive.
 import { CHARS } from '../protocol.js';
 import { STAGE_MAP } from '../stages.js';   // (not stagemodel.js: that pulls three.js into the front page)
 import { banterStems } from '../banter/stems.js';

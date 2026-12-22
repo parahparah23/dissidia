@@ -164,7 +164,9 @@ function edVolWire(p, kind, idx) {
   const sec = $('edVol'); if (!sec || !edCan()) return;
   const e = F(p)[kind][idx], g = e.group;
   dscopeWire('group');
-  // fn(v, at, grp): change the spheres of the group this window arms; at(i) = where sphere i of group g is now.
+  // fn(v, at, grp): change the spheres of the group this window arms; at(i) = where sphere i of group g is now. With
+  // "This event" and a group other windows arm too, the group is first copied to a new one (highest + 1) and this
+  // window pointed at it, in one undo step.
   const volEdit = (fn) => {
     if (!dscopeShared('group', edGroupUsers(g).length)) { edVolEdit((v) => fn(v, (i) => i, g)); return; }
     const vp = edVolPath(), ng = Math.max(...edVolParse(S.files[vp].bin).recs.map((r) => r.group)) + 1;
@@ -203,7 +205,9 @@ function edVolWire(p, kind, idx) {
     renderTimeline(); renderInspector(); pose();
   };
 }
-/* drawing, with View → Hitboxes on: the hit volumes on the model at the playhead. With Dummy on the simulation draws
+/* drawing, with View → Hitboxes on: the hit volumes on the model at the playhead: the live hit
+   windows' groups (attack red, clash / guard blue, rest amber), the selected window's group (fainter) and the
+   character's hurt spheres (group 0, kinds 2 and 3, green). With Dummy on the simulation draws
    the live attack spheres itself (swept back to last tick, where it has him), so here only the selected group and
    the hurt spheres. */
 const ED_VIS = { g: null, tried: null };
@@ -340,9 +344,9 @@ function edFxOpts() {                          // the character's FEPA records (
   for (const x of S.effects.values()) out.push([x.id, x.name.replace(/^P\d+_/, '').replace(/_LEAF_\d+$/, ''), 'effect ' + x.id]);
   return out;
 }
-/* ---- the projectile as compact data rows ("Redo all of this to use simple inputs that I can tweak
-   data for"): every field of the record, one row each (label, input(s), unit), in folding groups; the label's
-   tooltip says what it does. A parameter takes a value, a random range 2..4, and +0.5 added for each later shot. */
+/* ---- the projectile as compact data rows : every field of the record, one row each (label, input(s), unit), in
+   folding groups; the label's tooltip says what it does. A parameter takes a value, a random range 2..4, and +0.5 added
+   for each later shot. Times show in seconds and speeds per second; the game counts ticks (60 = 1 s). */
 const ED_TPS = 60;
 const edPV = (r, n) => r.values[n][0];                                  // a parameter's (first) value
 const edPFixed = (r, n) => r.values[n][0] === r.values[n][1] && !r.values[n][2];
@@ -480,7 +484,9 @@ function edProjWire(id, relink) {
   { const b = $('edProjCfx'), hh = S.hitById && S.hitById.get(r.atkp); if (b && hh && typeof cfxOpen === 'function') b.onclick = () => cfxOpen(b, hh, null, null); }
   const redo = () => { derive(); if (typeof DM !== 'undefined') DM.key = ''; renderTimeline(); renderInspector(); pose(); };   // (the timeline's projectile lanes)
   const copyOf = (j) => { const c = JSON.parse(JSON.stringify(edProj(id))); c.id = Math.max(...j.records.map((x) => x.id)) + 1; return c; };
-  // fn(x, j): change the projectile this event fires.
+  // fn(x, j): change the projectile this event fires. With "This event" and a projectile fired or chained from other
+  // places too, it is first copied (new id, highest + 1) and this event (or the parent shot) pointed at the copy, in
+  // one undo step.
   const pedit = (fn) => {
     if (relink && dscopeShared('proj', edProjUsers(id).length)) {
       const j = edProjFile(), c = copyOf(j);
@@ -803,7 +809,8 @@ let edAudio = null;
 function edBank() { const p = edSndPath(); if (!p) return null; const f = S.files[p]; if (f.bankOf !== f.bin) { f.bank = SndBank.parseBank(f.bin); f.bankOf = f.bin; } return f.bank; }
 /* the assist rig: the game adds +50000 to its sound and voice ids (FUN_08842828, chardata+8 bit 8;
    docs/archive/event-ops/E.md), so its timelines name its bank (18500, voices 18600) with the main bank's numbers
-   (18000xx, 18100xx). */
+   (18000xx, 18100xx). Bank ids: a fighter's at 10000 + 1000k, its assist's +500, their voices +100. A timeline cue is
+   "game cue - edCueShift". */
 const edCueShift = (b) => { const id = b ? Math.floor(SndBank.cueBase(b) / 100) : 0; return id >= 10000 && id % 1000 >= 500 ? 50000 : 0; };
 const edTlBase = (b) => SndBank.cueBase(b) - edCueShift(b);       // the timeline cue of slot 0
 function edGameCue(cue) {                          // a timeline cue -> the cue the game plays for this rig (character and voice banks only)

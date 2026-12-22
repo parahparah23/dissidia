@@ -1,5 +1,6 @@
 // Ray-query shadow prototype test (src/vk/psp_vk_rt.h): builds a triangle soup (floor + random boxes), casts a ray per
-// random point toward a light on the GPU (VK_KHR_ray_query), and compares with a CPU ray caster.
+// random point toward a light on the GPU (VK_KHR_ray_query), and compares with a CPU ray caster. SKIPs (exit 0) when no
+// Vulkan device exposes ray query. Run on llvmpipe or a real RT device: PSPRECOMP_VK_DEVICE=<index|name>.
 #include "../src/vk/psp_vk_rt.h"
 #include <cmath>
 #include <cstdio>

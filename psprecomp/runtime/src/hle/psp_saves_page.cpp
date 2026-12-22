@@ -265,8 +265,9 @@ struct Page::Impl {
             f->done = true;
         }).detach();
     }
-    // Opening the page (and its Backups list) reads every save and every backup on a thread: on a phone's shared
-    // storage (FUSE) each file costs a millisecond or more, and a long backup history is thousands of files.
+    // Opening the page (and its Backups list) reads every save and backup on a thread: on a phone's shared storage
+    // (FUSE) each file costs a millisecond or more, and a long backup history is thousands of files. Rows say
+    // "Loading..." until it is back.
     struct Preload {
         std::atomic<bool> done{false};
         bool with_mine = false;

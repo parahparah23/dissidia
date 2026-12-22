@@ -88,8 +88,9 @@ void psp_ctrl_last_sample(uint32_t* buttons, uint32_t* analog) {
 
 
 // ---- Button chord window (Settings > Controls > Button Chord Window, PSPRECOMP_CHORD_MS) ----
-// A chord (R + Cross dodge, R + Triangle dash, R + Square EX, R + Circle summon, L + Circle / L + Square assists) is
-// pressed by a person within a few frames, and the face button often lands first.
+// A chord (R + face button, L + Circle / Square) is often pressed with the face button a few frames early, which alone
+// is a different move. So a face button pressed without L / R is held back for a window: if L or R arrives, both go in
+// one read, else it is delivered late (taps at least 34 ms). Applied before the game's read.
 static std::atomic<int> g_chord_ms{-1};   // -1: not read from the environment yet
 static std::atomic<bool (*)()> g_chord_gate{nullptr};
 void psp_ctrl_set_chord_ms(int ms) { g_chord_ms.store(ms < 0 ? 0 : ms > 200 ? 200 : ms, std::memory_order_relaxed); }
@@ -105,7 +106,8 @@ int psp_ctrl_chord_ms() {
 }
 void psp_ctrl_set_chord_gate(bool (*gate)()) { g_chord_gate.store(gate, std::memory_order_relaxed); }
 
-// [CHORD] log: PSPRECOMP_CHORD_LOG=1, or on with PSPRECOMP_TAGTEAM_LOG=1.
+// [CHORD] log: PSPRECOMP_CHORD_LOG=1, or on with PSPRECOMP_TAGTEAM_LOG=1. Logs every change of the face / L / R bits of
+// the raw pad or of what the game is handed, with the time in ms, rate limited (20 lines a second, 3000 in all).
 static void chord_log(uint32_t raw, uint32_t out, bool held_back, bool window_on, int64_t now_us) {
     static const bool lg = std::getenv("PSPRECOMP_CHORD_LOG") || std::getenv("PSPRECOMP_TAGTEAM_LOG");
     if (!lg) return;

@@ -106,7 +106,8 @@ export class MatchView {
   }
   /** Phones: the whole player must be on screen. --fit-h (css) = the visible viewport minus the sticky header
    * (visualViewport: the moving browser bars), the frame is scrolled to the top of the page on mount / rotation, and
-   * turning to landscape (or tapping play / fullscreen) goes fullscreen. */
+   * turning to landscape (or tapping play / fullscreen) goes fullscreen.
+   * No orientation lock: fullscreen keeps however the phone is held. */
   initPhoneFit() {
     this.coarse = matchMedia('(pointer: coarse)').matches; if (!this.coarse) return;
     const root = document.documentElement, vv = window.visualViewport;

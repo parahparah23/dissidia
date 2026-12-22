@@ -1,6 +1,6 @@
-// Multi-kill presentation (DOM + canvas particles; refs #179): the "DOUBLE KO" / "TRIPLE KO" ... banner with every
-// victim's face and name, the attacker highlighted, lines from the attacker to the victims that follow the fighters, a
-// combined slow-mo, and the camera hint for the viewers (view.koShot: both victims framed in 3D / 2D).
+// Multi-kill presentation (DOM + canvas particles; refs #179): "DOUBLE KO" / "TRIPLE KO" banner, victim lines, slow-mo
+// and camera hint (view.koShot). Tier 2 is red/white, 3+ gold with a longer orbiting shot. 'calm' (reduced motion) only
+// fades: no particles, shake, slow-mo or rays. Quality Low drops rays and link lines and uses fewer particles.
 import { h } from '../ui/dom.js';
 import { charName, fighterColor } from '../protocol.js';
 import { monogram } from '../ui/common.js';

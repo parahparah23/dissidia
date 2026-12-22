@@ -1,5 +1,6 @@
 // Host test for roster.cpp's projblock= (projectiles blocked between two ticks of a motion; Apocalypsis's arms): fake
-// guest RAM, fake originals.
+// guest RAM, fake originals. g++ -std=c++17 -I<repo>/runtime/include -I<repo>/work/output/include
+// -I<repo>/games/dissidia/runtime
 //       -o /tmp/test_proj_block test_proj_block.cpp && /tmp/test_proj_block
 #include "../runtime/roster.cpp"
 #include <cmath>

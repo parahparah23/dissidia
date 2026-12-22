@@ -18,14 +18,13 @@
 //   server -> client  op 2 CHALLENGE: cookie(8)
 //                     op 3 OK: players in the room(2, LE), version(1)
 //                     op 6 PEER: MAC(6), its public address(4) + port(2, LE), its LAN address(4) + port(2, LE)   (version 2)
-// INTRO asks to be introduced to another player in the same room, for a direct path (UDP hole punching): both get a
-// PEER with the other's public address (what this server sees) and the LAN address it reported, then send to each other
-// directly and keep the server for broadcasts and as the fallback. Addresses go out only between two registered players
-// of one room.
+// INTRO asks to be introduced to another player in the room for a direct path (UDP hole punching): both get a PEER with
+// the other's public and LAN address, keeping the server for broadcasts and fallback. Only between two registered
+// players of one room; a SipHash cookie stops spoofed sources from flooding third parties.
 //
-// Session log: one JSON line per event in --log-dir (default ~/.local/state/adhoc_relay/, relay-YYYY-MM-DD.jsonl,
-// rotating daily in UTC, 90 days kept, dir 0700 / files 0600), written by a background thread so the packet path only
-// formats a line and queues it.
+// Session log: one JSON line per event in --log-dir (default ~/.local/state/adhoc_relay/, daily UTC files, 90 days,
+// private modes), written by a background thread. Read it with adhoc_relay_stats (README.md). The relay reads only what
+// statistics need: beacon header, build id, PDP destination port.
 //
 // Build: g++ -O2 -std=c++17 -pthread -o adhoc_relay adhoc_relay.cpp
 // Run:   ./adhoc_relay [--port 27500] [--bind 0.0.0.0] [--max-room 32] [--max-clients 2000]

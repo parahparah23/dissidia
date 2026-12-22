@@ -1,4 +1,6 @@
-// BANTER (refs #179): the intro at the match start and the tag-in line.
+// BANTER (refs #179): the intro at the match start and the tag-in line. Synthetic lines (nothing of the game's text): a
+// stored 1v1 replay of the mock server and a tag team one get BANTER / BANTER_TEXT events injected, are opened as a
+// local replay file and checked:
 //   * protocol: the caption chunks merge into the line, the replay round-trips through serialiseReplay / parseReplay
 //   * 1v1: the intro plate (speaker name + caption) shows at the match start, the camera frames the speaker, Skip intro seeks past it, a seek past the intro shows none, back to the start shows it again
 //   * tag team: the entrance line of an incoming fighter shows a small bubble near him mid-match

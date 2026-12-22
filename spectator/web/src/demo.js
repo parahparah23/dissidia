@@ -1,5 +1,6 @@
-// DEMO data for the Players page (#/players?demo=1): 25 made-up players with ranks, costumes and most-played
-// characters, kept in memory in the browser.
+// DEMO data for the Players page (#/players?demo=1): 25 made-up players kept in browser memory, with no server
+// requests, so it is safe next to the live database. simulate() changes some ratings so the re-ordering animation can
+// be watched.
 import { CHARS } from './protocol.js';
 
 const NAMES = ['Aurelia', 'Brynjar', 'Cassian', 'Dahlia', 'Emeric', 'Fenwick', 'Gwyneth', 'Hadrian', 'Isolde', 'Jorund', 'Kestrel', 'Lysander', 'Marisol', 'Nikolai', 'Orsolya', 'Peregrine', 'Quilla', 'Rowan', 'Sable', 'Thessaly', 'Ulric', 'Vesper', 'Wrenna', 'Xander', 'Yseult'];

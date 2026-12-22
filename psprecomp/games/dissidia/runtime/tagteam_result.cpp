@@ -1,4 +1,8 @@
 // games/dissidia/runtime/tagteam_result.cpp - the Free-for-all result screen (docs/tag-team.md "Batch forty-three").
+// Our own Free-for-all round result screen (retail's is built for two parties), made from the retail result scene's own
+// art: ground, placing ornaments, medals, digits and VICTORY! / DEFEATED... / DRAW banners, with menu faces and
+// party-colour bands. Cues are retail's (SE 28, 25, 29 per fighter, jingle request 400005, Cross SE); the retail
+// scene's own requests are muted meanwhile.
 #include "tagteam_result.h"
 #include "tagteam_lobby.h"
 #include "gim_decode.h"
@@ -113,7 +117,7 @@ void draw_row(const FfaResRow& r, int i, int n, float t, float a_all) {   // (i 
     const float t0 = row_t(n, i), k = (t - t0) / kSlide;
     if (k <= 0.f) return;
     const float e = ease_out(k), slide = (1.f - e) * (i % 2 ? 150.f : -150.f), a = std::min(1.f, k * 2.2f) * a_all;
-    const bool tight = n > 4 && dissidia_tagteam_teamres_on();
+    const bool tight = n > 4 && dissidia_tagteam_teamres_on();   // six rows then end above the Continue prompt
     const float step = n > 4 ? (tight ? 35.f : 37.f) : 40.f, y = (tight ? 42.f : 44.f) + step * static_cast<float>(i), h = step - 3.f, x0 = 4.f + slide, x1 = 476.f + slide;
     const LayerColor sc = slot_col(r.slot);
     const bool first = r.place == 1;
@@ -246,7 +250,7 @@ void make_cues(const FfaResult& R) {
 }
 }  // namespace
 
-// the retail Group Battle menu art for the online menus (tagteam_menu.cpp): 0 the silver wing watermark, 1 the dark
+// The retail Group Battle menu art for the online menus (tagteam_menu.cpp): 0 the silver wing watermark, 1 the dark
 // crest, 2 the party setting parts (glove, gem, hexagon plate), 3 the framed emblem panel.
 const dissidia::GimImage* dissidia_menu_art(int which) {
     static Img im[4];
@@ -255,7 +259,7 @@ const dissidia::GimImage* dissidia_menu_art(int which) {
     if (which < 0 || which > 3) return nullptr;
     return load_img(im[which], pk[which], en[which]);
 }
-// a friend card's player icon, menu/jp/collection/user_icon/user_iconNNN.gim (64 x 64)
+// A friend card's player icon, menu/jp/collection/user_icon/user_iconNNN.gim (64 x 64).
 const dissidia::GimImage* dissidia_user_icon(int n) {
     static std::map<int, Img> cache;
     if (n < 1 || n > 999) return nullptr;

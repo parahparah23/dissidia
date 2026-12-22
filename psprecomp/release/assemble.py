@@ -158,9 +158,9 @@ def write_archive(arch, top, root, select, win, extra=None):
     if os.path.exists(arch):
         os.remove(arch)
     if win:
-        # A zip entry's date has no time zone: written from the CI runner's UTC clock and read as local time by Windows,
-        # the files of a hand-unpacked release were up to a few hours in the future west of UTC, newer than anything the
-        # build makes from them, and ninja gave up ("manifest 'build.ninja' still dirty after 100 tries").
+        # A zip entry's date has no time zone, so a CI runner's UTC time read as local time on Windows can lie in the
+        # future, and ninja gives up ("manifest 'build.ninja' still dirty after 100 tries"). Every entry gets the build
+        # time minus 14 h: past in every time zone, still later than the previous release (an update still relinks).
         stamp = time.gmtime(time.time() - 14 * 3600)[:6]
         with zipfile.ZipFile(arch, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             for p, rel in entries:

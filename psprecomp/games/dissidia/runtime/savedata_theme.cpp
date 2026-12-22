@@ -16,9 +16,9 @@
 // gradient quad with the two ornaments and the scanline texture on top, which is
 // reproduced here into one 480x272 image from the same pieces.
 //
-// The game's menu text is drawn through sceFont (the PSP firmware fonts, not part of PACKAGE.BIN), which this runtime
-// serves from a host TrueType file (PSPRECOMP_FONT, DejaVu Sans by default); the dialog uses the same file so its body
-// text matches the menus.
+// The game's menu text is drawn through sceFont (firmware fonts, not in PACKAGE.BIN), served from a host TrueType file
+// (PSPRECOMP_FONT, DejaVu Sans by default); the dialog uses the same file so its text matches. There is no glyph atlas
+// in the package.
 #include "gim_decode.h"
 #include "psp_tex_pack.h"
 #include "package_mods.h"

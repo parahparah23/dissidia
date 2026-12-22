@@ -1,5 +1,6 @@
 // Real stage geometry from a map GMO (map/<name>.gmo on the viewer's own disc): static meshes baked into world space,
-// one geometry per (layer, material).
+// one geometry per (layer, material). Typed arrays plus a three.js assembly; decoded from the viewer's own ISO, nothing
+// stored.
 import * as THREE from 'three';
 import { vertexLayout, decodeGIM, localTRS } from './gmo.js';
 

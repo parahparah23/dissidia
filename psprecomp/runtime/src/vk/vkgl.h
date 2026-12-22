@@ -1,6 +1,6 @@
-// GL-on-Vulkan layer (docs/VULKAN_PORT.md). Convention: Vulkan images are stored in GL orientation (row 0 = bottom of
-// the picture), so viewports, blits, read-backs, texture coordinates and gl_FragCoord behave exactly as in GL; only the
-// window present flips.
+// GL-on-Vulkan layer (docs/VULKAN_PORT.md): with PSPRECOMP_RENDERER=vulkan, glad's GL pointers are replaced by
+// vkgl_api.cpp. Images are stored in GL orientation (row 0 = bottom), so coordinates behave as in GL; only the window
+// present flips, culling front-face is inverted, and clip depth is remapped to [0,w] in the vertex shader.
 #pragma once
 #include <string>
 #include <vector>
@@ -45,12 +45,14 @@ struct PerfSample {
 };
 void set_profile(bool on);
 bool take_perf(PerfSample* out);
-/// "Preparing graphics": compiles the shaders of the shader pack (assets/shaders.pack; PSPRECOMP_SHADER_PACK=<file>)
-/// that the SPIR-V cache lacks, on worker threads, with a progress screen.
+/// "Preparing graphics": warmup_shaders compiles the shaders of assets/shaders.pack (PSPRECOMP_SHADER_PACK=<file>)
+/// missing from the SPIR-V cache, with a progress screen. selftest draws known scenes to test the Vulkan driver; false
+/// (with *why) = it draws wrong, shut the layer down and fall back. Call both after init().
 bool selftest(std::string* why);
 void warmup_shaders();
-/// Builds the pipelines earlier runs recorded (<cache>/pipelines_<device>.rec), so no draw has to wait for the driver's
-/// compile mid-fight: in the background when the driver's cache was loaded, else behind the same progress screen.
+/// Builds the pipelines earlier runs recorded (<cache>/pipelines_<device>.rec), so no draw waits for the driver's
+/// compile mid-fight: in the background when the driver's cache was loaded, else behind the same progress screen. Call
+/// after warmup_shaders().
 void warmup_pipelines();
 
 }  // namespace vkgl

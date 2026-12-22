@@ -102,7 +102,9 @@ def atkp(d):
     return bytes(out)
 
 
-# 012 added spawn-origin and target modes, so D1's numbers moved.
+# 012 added spawn-origin and target modes, so D1's numbers moved. D1 to 012: origin 5 (effect placement, arg = its id)
+# is 6, 4 (emitter) is 5, 2 / 3 are 11 / 12, 7 is 8, 8 is 12; target 2 is 3. Direction, motion, kind and flags are
+# unchanged.
 ORIGIN_MAP = {0: 0, 1: 1, 2: 11, 3: 12, 4: 5, 5: 6, 6: 7, 7: 8, 8: 12}
 TARGET_MAP = {0: 0, 1: 1, 2: 3}
 

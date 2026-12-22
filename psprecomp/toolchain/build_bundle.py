@@ -287,8 +287,9 @@ def main():
     sdl_opts = ["-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_TEST=OFF", "-DSDL_TESTS=OFF", "-DSDL_INSTALL_TESTS=OFF",
                 "-DSDL_ASSERTIONS=disabled", "-DSDL_LIBSAMPLERATE=OFF"]
     if plat.startswith("linux"):
-        # SDL decides on its X11 backend by find_library()ing libX11, libXext, ... (it then loads them at run time; only
-        # the file names matter).
+        # SDL decides on its X11 backend by find_library()ing libX11, libXext, ... Under the zig toolchain find_library
+        # skips the multiarch directory, silently leaving X11 out (no picture under gamescope, which shows only X11
+        # windows). So hand SDL the libraries explicitly.
         x11_libs = (("X11", "X11"), ("XEXT", "Xext"), ("XCURSOR", "Xcursor"), ("XI", "Xi"), ("XFIXES", "Xfixes"),
                     ("XRANDR", "Xrandr"), ("XRENDER", "Xrender"), ("XSS", "Xss"))
         libdirs = ["/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib"]
@@ -317,7 +318,8 @@ def main():
                 die("X11 header %s not found on the build host (libx11-dev)" % hdr)
 
     # Vulkan backend: the Vulkan headers (the loader is opened at run time through SDL, so there is nothing to link) and
-    # glslang, which compiles the GLSL to SPIR-V inside the runtime.
+    # glslang, which compiles the GLSL to SPIR-V inside the runtime. No optimizer (the code sets disableOptimizer; the
+    # driver optimises), so SPIRV-Tools is not needed.
     log("installing the Vulkan headers")
     cmake_build("vulkan_headers", src("vulkan_headers"), [])
     log("building glslang")

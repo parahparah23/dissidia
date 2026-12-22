@@ -12,7 +12,9 @@
 //! ## Hash recipe (version 1) — MUST stay in sync with
 //! `runtime/cmake/check_fingerprint.py`
 //!
-//! 1.
+//! 1. **File set:** every `*.rs` file, recursively, under each directory in `hash_recipe.roots` (the emitter, decoder,
+//! IR and optimizer `src`) plus each file in `hash_recipe.extra_files` (psp-cli sources that shape emission). Paths are
+//! repo-root-relative with `/` separators.
 //! 2. **Per-file hash:** SHA-256 of the raw file bytes, lowercase hex.
 //! 3. **Combined hash** (`emitter_sources_hash`): SHA-256 over the UTF-8
 //!    concatenation of `"{path}\n{per_file_hash}\n"` for every file, sorted by
@@ -31,7 +33,8 @@
 //! list alone cannot cover).
 //!
 //! What the fingerprint does NOT cover: runtime/ sources (CMake rebuilds those itself), the NID database, game config
-//! TOMLs passed via `--config`, and Cargo dependency versions.
+//! TOMLs passed via `--config`, and Cargo dependency versions. A `cargo update` that changes codegen without touching
+//! these sources will not be detected.
 
 use std::path::{Path, PathBuf};
 

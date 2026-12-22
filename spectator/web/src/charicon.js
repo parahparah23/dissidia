@@ -1,6 +1,6 @@
-// Character face icons (refs #179). With the viewer's own disc: the game's battle HUD portrait
-// (menu/jp/battle/chara_image/p_<code>_<1p|2p|3p>.gim, 128x128, per costume), decoded in the browser and kept in memory
-// only (never stored, committed or uploaded; the saved-disc archive keeps the GIM files like the models).
+// Character face icons (refs #179), from the viewer's own disc: the battle HUD portrait
+// (menu/jp/battle/chara_image/p_<code>_<1p|2p|3p>.gim), kept in memory only (never stored or uploaded). Fallbacks: the
+// story square face (chara2), then the face-in-name strip cropped. Without a disc the badges keep initials.
 import { CHARS } from './protocol.js';
 import { charInitial } from './protocol.js';
 import { ISO, isoHas, isoGet } from './iso/isofs.js';
