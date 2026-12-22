@@ -55,6 +55,20 @@ try {
   await p.reload(); await isoReady(p);
   ok(/only partly saved/.test(await p.$eval('#iso-save', (e) => (e.hidden ? '' : e.textContent))), 'a cut-short save: loaded, and the page asks for the ISO again');
   await p.context().close();
+  // 2c. an archive saved before the effect files were listed: loads, and the page asks for the ISO; picking it again finishes it
+  p = await page(env); await p.addInitScript(() => { delete window.showOpenFilePicker; });
+  await p.goto(env.url); await p.waitForSelector('#bell');
+  await p.evaluate(async (b64) => {
+    await window.__spectator.useIsoFile(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'Dissidia.iso')); await window.__spectator.keepCopy();
+    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('extract_v1'), fh = await d.getFileHandle('meta.json'), m = JSON.parse(await (await fh.getFile()).text());
+    delete m.effects; const w = await fh.createWritable(); await w.write(JSON.stringify(m)); await w.close();
+  }, iso);
+  await p.reload(); await isoReady(p);
+  const bar = () => p.$eval('#iso-save', (e) => (e.hidden ? '' : e.textContent));
+  ok(/Pick your ISO again/.test(await bar()), 'an archive without the effect files: loaded, and the page asks for the ISO');
+  await p.evaluate(async (b64) => { await window.__spectator.useIsoFile(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], 'Dissidia.iso')); await window.__spectator.keepCopy(); }, iso);
+  await p.reload(); await isoReady(p); ok(!/Pick your ISO again/.test(await bar()), 'picked again: complete');
+  await p.context().close();
   // 3. a legacy whole-ISO copy in the OPFS is migrated (extracted, then the full copy is deleted)
   p = await page(env); await p.addInitScript(() => { delete window.showOpenFilePicker; });
   await p.goto(env.url); await p.waitForSelector('#bell');

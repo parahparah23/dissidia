@@ -23,7 +23,7 @@ export async function storeOpen() {
 }
 function storeObj() {
   return {
-    has: (n) => !!(meta && meta.entries[n]), disc: meta.disc, complete: meta.complete !== false, count: () => Object.keys(meta.entries).length,
+    has: (n) => !!(meta && meta.entries[n]), disc: meta.disc, complete: meta.complete !== false && !!meta.effects, count: () => Object.keys(meta.entries).length,
     size: () => Object.values(meta.entries).reduce((a, b) => a + b, 0),
     async get(n) { const f = await (await dirH.getFileHandle(safe(n))).getFile(); return new Uint8Array(await f.arrayBuffer()); },
   };
@@ -55,6 +55,7 @@ export async function extractAll(disc, onProgress = () => {}) {
     await extractMusic(onProgress);
   } finally { deferMeta = false; }
   meta.banter = true;   // the 'banter' group above was stored (an archive made before has no such flag: loadLine asks for the ISO again)
+  meta.effects = true;   // the groups 'fx' and 'objects' were stored (an archive made before has no such mark and counts as incomplete)
   meta.complete = true; await saveMeta(); onProgress(1, ''); return storeObj();
 }
 /** every battle track (loose DATA/BGM/*.AT3) the music table names, from the OPEN ISO, missing ones only; also the top-up for archives made before music was stored up front */

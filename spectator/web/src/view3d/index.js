@@ -8,7 +8,7 @@ import { buildArena, ARENA_M } from './arena.js';
 import { createStandIn, preloadBodies } from './standins.js';
 import { charsOf } from '../chartrack.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
-import { isoState } from '../iso/state.js';
+import { isoState, onDisc } from '../iso/state.js';
 import { fxLevel, settings, onSettings } from '../settings.js';
 import { stageModelAvailable } from '../iso/stageavail.js';
 import { buildRealStage } from './realstage.js';
@@ -64,6 +64,7 @@ class Viewer3D {
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
     this._isoKey = isoState.ready ? isoState.name : 'err:' + isoState.error;
     this.unIso = isoState.on(() => { const k = isoState.ready ? isoState.name : 'err:' + isoState.error; if (k === this._isoKey) return; this._isoKey = k; if (isoState.ready) this.upgradeAll(); this.ensureStage(); });   // (only when the disc changes: keepCopy's progress ticks emit hundreds of times)
+    this.unDisc = onDisc(() => this._bstages.forEach((p, k) => { if (p.got === null) this._bstages.delete(k); }));   // a backdrop a saved copy lacked: try again with the disc
     this._detail = settings().stageDetail; this.unSet = onSettings((st) => { if (st.stageDetail !== this._detail) { this._detail = st.stageDetail; this._loadingStage = false; this.ensureStage(true); } });   // a change reloads the stage in the new mode at once
     this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
   }
@@ -174,6 +175,7 @@ class Viewer3D {
     if (!jump) fi.pop = 1; this.loadFighter(fi); this.preloadReserves(fi);
   }
   swap(fi, rig, kind, height) {
+    if (this._faded === fi.i) this.fadeFoe(null, 1); if (this._own) this.shade([this._own.a, this._own.b], 1);   // the model that leaves gets its look back; the next frame fades the new one
     if (fi.rig && fi.rig !== rig) { fi.model.remove(fi.rig.object); if (fi.rig._stale && fi.rig.dispose) fi.rig.dispose(); }   // (cached rigs stay for a later swap back)
     fi.rig = rig; fi.kind = kind; fi.height = height; fi.model.add(rig.object); if (!rig._xr) { rig._xr = true; this.addXray(fi); } fi.aura.scale.setScalar(Math.max(.8, height / 1.8));
     this.stage.dataset.models = this.fighters.some((x) => x.kind === 'iso') ? 'iso' : 'standin';
@@ -239,7 +241,9 @@ class Viewer3D {
   }
   setCamera(mode, slot = 0) {
     this.mode = mode; this.focus = slot; this.controls.enabled = mode === 'free';
-    if (mode === 'free') { this.controls.target.copy(this.look); this.controls.update(); }
+    if (mode !== 'free') return; this.controls.target.copy(this.look);
+    if (this._own) { this.freeAtBurst(4, 12); this.cam.fov = this.baseFov; this.cam.near = this._near; this.cam.updateProjectionMatrix(); }   // (a burst's own shot has its own lens and does not move `look`)
+    this.controls.update();
   }
   /** The banter close-up (banter/ui.js): shot = { fid, t (s into the line), len, mode: 'full' | 'pip', cut (id of the shot: a new id = a hard cut), side, vis (visible fraction of the height: letterbox bars), rect (pip: {x,y,w,h} px from the top left), anim: { script, motion, mt } } or null */
   setBanterShot(shot) { this._bshot = shot || null; }
@@ -400,14 +404,16 @@ class Viewer3D {
     this._own = own; this._dark = dark; this._near = this.cam.near; this._bscene = new THREE.Scene(); this._camInit = false; this.tags.style.display = 'none';
     if (dark) { this._bscene.background = this.darkSky || (this.darkSky = darkBackdrop()); return; }
     this._bstage = this.burstStage(this.fighters[own.a].f.charId); this._bscene.background = new THREE.Color(0); this._bscene.add(this._bstage.group);
-    if (this.mode === 'free') { this._freeAt = [this.cam.position.clone(), this.controls.target.clone()]; const d = this.cam.position.clone().sub(this.controls.target).clampLength(4, 12); this.controls.target.set(0, 1.2, 0); this.cam.position.copy(this.controls.target).add(d); }   // the viewer keeps the angle, around the burst
+    if (this.mode === 'free') { this._freeAt = [this.cam.position.clone(), this.controls.target.clone()]; this.freeAtBurst(4, 12); }   // the viewer keeps the angle, around the burst
   }
+  /** the viewer's own camera, moved to the two fighters of a burst (they stand around the origin): same angle, a sane distance */
+  freeAtBurst(min, max) { const d = this.cam.position.clone().sub(this.controls.target).clampLength(min, max); this.controls.target.set(0, 1.2, 0); this.cam.position.copy(this.controls.target).add(d); }
   /** Feral Chaos' battlefield: normal fighting with the normal camera, on his own field instead of the stage */
   enterField(w, iso) {
     this._field = w; this._fieldIso = iso; this._bscene = new THREE.Scene(); this._camInit = false; this._bstage = null;
     if (iso) { this._bstage = this.burstStage(this.fighters[w.a].f.charId); this._bscene.background = new THREE.Color(0); this._bscene.add(this._bstage.group); this._bstage.group.visible = true; }
     else { this._bscene.background = this.darkSky || (this.darkSky = darkBackdrop()); this._bscene.add(this.fieldGrid || (this.fieldGrid = new THREE.PolarGridHelper(26, 12, 6, 96, 0xb04a6a, 0x4a2a5a))); }
-    if (this.mode === 'free') { this._freeAt = [this.cam.position.clone(), this.controls.target.clone()]; const d = this.cam.position.clone().sub(this.controls.target).clampLength(8, 24); this.controls.target.set(0, 1.2, 0); this.cam.position.copy(this.controls.target).add(d); }
+    if (this.mode === 'free') { this._freeAt = [this.cam.position.clone(), this.controls.target.clone()]; this.freeAtBurst(8, 24); }
   }
   fieldScene(s) {
     this.arena.group.visible = false; if (this.platforms) this.platforms.visible = false; if (this.real) this.real.main.visible = false; if (this._bstage) this._bstage.update(s.t * 60); for (const i of [this._field.a, this._field.b]) this.fighters[i].aura.visible = false;
@@ -516,7 +522,7 @@ class Viewer3D {
     if (live || this._sh) { q.mesh.instanceMatrix.needsUpdate = true; this._sh = live; }
   }
   dispose() {
-    this.disposed = true; if (this.darkSky) this.darkSky.dispose(); if (this.fieldGrid) this.fieldGrid.dispose(); this._bstages.forEach((p) => p.then((b) => b && b.dispose())); if (this.session) this.session.burstSpace = 'stage'; this._ro.disconnect(); this.unIso(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); if (fi.cache) fi.cache.forEach((p) => p.then((x) => { if (x.rig !== fi.rig && x.rig.dispose) x.rig.dispose(); }).catch(() => {})); });
+    this.disposed = true; if (this.darkSky) this.darkSky.dispose(); if (this.fieldGrid) this.fieldGrid.dispose(); this._bstages.forEach((p) => p.then((b) => b && b.dispose())); if (this.session) this.session.burstSpace = 'stage'; this._ro.disconnect(); this.unIso(); this.unDisc(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); if (fi.cache) fi.cache.forEach((p) => p.then((x) => { if (x.rig !== fi.rig && x.rig.dispose) x.rig.dispose(); }).catch(() => {})); });
     this.mfx3.dispose(); if (this.discfx) this.discfx.dispose(); this.entLayer.dispose(); this.controls.dispose(); this.arena.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); this.canvas.remove(); this.tags.remove();
   }
 }

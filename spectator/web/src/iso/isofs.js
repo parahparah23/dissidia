@@ -6,7 +6,7 @@ function crc32(u8) { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c =
 const REV8 = (() => { const t = new Uint8Array(256); for (let i = 0; i < 256; i++) { let r = 0; for (let k = 0; k < 8; k++) if (i & (1 << k)) r |= 1 << (7 - k); t[i] = r; } return t; })();
 /** files whose real name is unknown (found by hash only): a made-up name stands in for the hash */
 const ALIAS = { 'obj/p_for100_pal.gmo': 0x16d2ffa1 };   // Cecil's Paladin body (the cutscene model; the Dark Knight armour is its z_fo100 part)
-function dhash(path) {
+export function dhash(path) {
   if (path in ALIAS) return ALIAS[path];
   const b = new TextEncoder().encode(path.toLowerCase()).map((x) => REV8[x]);
   const c = crc32(b); let r = 0;

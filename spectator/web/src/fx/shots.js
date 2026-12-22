@@ -1,17 +1,18 @@
 // The life of every projectile in the stream: who fired it, its magi record and its path. A pure history of the frames, so any time can be asked for (seek, pause, live alike).
 import { charIdAt } from '../chartrack.js';
-const TICK = 1 / 30, GAP = 0.1, BULLET = 1, BEAM = 2, ASSIST = 4, DYING = 65535;   // a dying bullet loses its record and owner for its last ticks
+const TICK = 1 / 30, GAP = 0.1, CUT = 1, BULLET = 1, BEAM = 2, ASSIST = 4, DYING = 65535;   // a dying bullet loses its record and owner for its last ticks
 
 export class ShotTracker {
   /** kinds: the stream object kinds it follows */
   constructor(kinds = [BULLET, BEAM]) { this.kinds = kinds; this.reset(); }
-  reset() { this.list = []; this.open = new Map(); this.match = null; }   // open: stream object id -> its shot
+  reset() { this.list = []; this.open = new Map(); this.match = null; this.prev = -1; }   // open: stream object id -> its shot
   push(frame, match) {
     this.match = match; const seen = new Set(), ents = frame.ents || [];
     for (const e of ents) {
       if (!this.kinds.includes(e.kind) || (e.kind === BULLET && e.type === DYING)) continue;
       let s = this.open.get(e.id);
-      const old = s; if (!s || s.type !== e.type || frame.t - s.path[s.path.length - 1].t > GAP) {
+      const old = s, seenAt = s ? s.path[s.path.length - 1].t : 0, away = frame.t - seenAt;   // a stream with gaps: still the same shot when no frame without it came between
+      if (!s || s.type !== e.type || away > CUT || (away > GAP && seenAt < this.prev)) {
         const out = ents.filter((x) => x.kind === ASSIST); out.sort((a, b) => (b.owner === e.owner) - (a.owner === e.owner));
         s = { key: this.list.length + 1, id: e.id, owner: e.owner, char: 0, assists: out.map((x) => x.type), kind: e.kind, type: e.type, t0: frame.t, t1: null, path: [] };
         if (old && old.t1 == null) old.t1 = old.path[old.path.length - 1].t + TICK;
@@ -20,6 +21,7 @@ export class ShotTracker {
       seen.add(s); s.t1 = null; s.path.push({ t: frame.t, x: e.x, y: e.y, z: e.z, yaw: e.yaw, pitch: e.pitch, scale: e.scale });
     }
     for (const [id, s] of this.open) if (!seen.has(s)) { const last = s.path[s.path.length - 1].t; s.t1 = last + TICK; if (frame.t - last > GAP) this.open.delete(id); }
+    this.prev = frame.t;
   }
   _name(s) { s.char = s.owner >= 0 && this.match ? charIdAt(this.match, s.owner, s.t0) : 0; return s; }   // asked late: an old stream names a tag-in's character only afterwards
   /** the shots in the air at time t, and those that ended at most `tail` seconds before it */

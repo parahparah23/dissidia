@@ -57,6 +57,16 @@ try {
   await seekTick(p, 3400, 300); await p.evaluate(() => { const v = window.__spectator.view.viewer; v.setCamera('free'); }); await wait(p, 600); const f0 = await state(p);
   await seekTick(p, 3650, 500); const f1 = await state(p); assert.ok(f1.own && f1.fov === f1.base, 'free camera: no shot'); await seekTick(p, 3400, 500); assert.deepEqual((await state(p)).pos, f0.pos, 'free camera restored');
   await p.evaluate(() => window.__spectator.view.viewer.setCamera('follow'));
+  // free camera chosen in the middle of a burst: a normal lens around the pair, and back on the stage afterwards
+  await seekTick(p, 3600, 500); assert.ok((await state(p)).shot); await p.evaluate(() => window.__spectator.view.viewer.setCamera('free')); await wait(p, 300);
+  const free = () => p.evaluate(() => { const v = window.__spectator.view.viewer; return { fov: v.cam.fov === v.baseFov, near: v.cam.near, target: v.controls.target.toArray(), dist: v.cam.position.distanceTo(v.controls.target) }; });
+  { const x = await free(); assert.ok(x.fov && x.near >= .1 && Math.hypot(x.target[0], x.target[2]) < 3 && x.dist >= 3.9 && x.dist <= 12.1, 'free in mid-burst ' + JSON.stringify(x)); }
+  await seekTick(p, 3400, 500); { const x = await free(), m = [w.pre.a.x + w.pre.b.x, w.pre.a.z + w.pre.b.z].map((q) => q / 2); assert.ok(Math.hypot(x.target[0] - m[0], x.target[2] - m[1]) < 3 && x.fov, 'back where the two fought ' + JSON.stringify([x, m])); }
+  await p.evaluate(() => window.__spectator.view.viewer.setCamera('follow'));
+  // the character of a slot changes while its model is faded and black: the old model gets its look back
+  await seekTick(p, 3600, 500); const left = await p.evaluate((b) => { const v = window.__spectator.view.viewer, fi = v.fighters[b], old = fi.rig, C = v._bscene.constructor; v.fadeFoe(b, 0); v.shade([v._own.a, b], .001);
+    v.swap(fi, { object: new C(), _xr: true }, 'standin', 1.9); let dark = 0, clear = 0; old.object.traverse((n) => { if (n.isMesh && !n.userData.xray) for (const m of [].concat(n.material)) { if (m.color && m.color.r + m.color.g + m.color.b < .1) dark++; if (m.opacity < .01) clear++; } }); const shown = fi.model.visible; v.swap(fi, old, 'iso', fi.height); return { dark, clear, shown }; }, b);
+  assert.deepEqual(left, { dark: 0, clear: 0, shown: true });
   // portrait: the whole 480:272 picture fits across
   await p.setViewportSize({ width: 430, height: 900 }); await seekTick(p, 3600, 900); const po = await p.evaluate(() => { const v = window.__spectator.view.viewer, t = (d) => Math.tan(d * Math.PI / 360); return { wide: t(v.cam.fov) * v.cam.aspect, need: t(v._shot.fov) * 480 / 272, aspect: v.cam.aspect }; }); assert.ok(po.aspect > 480 / 272 || po.wide >= po.need - 1e-3, JSON.stringify(po));
   assert.deepEqual(p.errs, []); await p.context().close();
