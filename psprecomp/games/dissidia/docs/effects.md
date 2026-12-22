@@ -23,6 +23,7 @@ The rules the game's effect code follows, read from the recompiled EBOOT on 24 O
 - Effect space has Y and Z flipped against the game: channel 14 builds the piece's matrix as `T(x,−y,−z)·R(rx,−ry,−rz)·S(s)`, rotation order XYZ by default.
 - Channel 14 also picks the facing (byte 1): 0 = world, 1 = facing the camera (keeps the effect's scale, drops its rotation), 2 = upright and turned to the camera.
 - Flipbooks draw at a 0.1 basis scale; meshes at their resource's scale (1.0).
+- A projectile's size (bullet +0xB8) scales its effect: the drawn scale is the effect record's scale × that size, set again every tick. Effects placed once use it too. [read in the code, not run]
 
 ## Colour and blending
 - The GE draws effects lit: ambient = the node's colour (128 = 1.0), material = the vertex colour or the flipbook part's tint. FRAGMENT_2X doubles the textured colour, and the blend factors use twice the alpha. These doublings cancel the 128 = 1.0 convention.
