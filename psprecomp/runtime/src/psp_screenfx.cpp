@@ -791,9 +791,16 @@ void main() {
 const char* const k_fs_rmask = R"GLSL(
 in float v_mat;
 uniform float u_byte;       // 1/255 (a uniform also keeps the Vulkan layer's uniform block from being empty)
+uniform int u_fighters;     // 0: the stage's reflective triangles only, 1: the fighters' only (each pass has its own mask and depth)
 layout(location = 0) out vec4 o_color;
 void main() {
-    o_color = vec4(0.0, 0.0, 0.0, v_mat * u_byte);
+    float b = floor(v_mat + 0.5);
+    bool fighter = b == 1.0 || (b >= 32.0 && mod(b, 4.0) == 3.0);   // fighter_tri_materials
+    if (fighter != (u_fighters != 0)) discard;
+    // the fighters' pass keeps its depth in rgb (24 bits): the resolve then samples one depth texture only
+    vec3 z = vec3(0.0);
+    if (u_fighters != 0) { z = fract(gl_FragCoord.z * vec3(1.0, 255.0, 65025.0)); z -= z.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0); }
+    o_color = vec4(z, v_mat * u_byte);
 }
 )GLSL";
 // Mask resolve, half resolution, into the alpha of the colour copy (which pass 1 reads as u_color anyway, so it costs no sampler
@@ -803,22 +810,27 @@ const char* const k_fs_mask = R"GLSL(
 layout(location = 0) out vec4 o_color;
 uniform sampler2D u_mask;   // alpha = reflectivity (0 where no reflective draw)
 uniform sampler2D u_mdepth; // the mask's own depth
+uniform sampler2D u_fmaskt; // the fighters' triangles: their byte (alpha) and their own depth (rgb, k_fs_rmask)
 uniform int u_have;         // 0: no reflective draw this frame
 void main() {
     float r = 0.0;
     float wd = wd_at(v_uv);
     if (u_have != 0 && !is_far(wd)) {
-        float m = texture(u_mask, snap_uv(v_uv)).a;
-        if (m > 0.0) {
-            float a = length(vpos(v_uv, wd)), b = length(vpos(v_uv, texture(u_mdepth, snap_uv(v_uv)).r));
-            float tol = 0.002 * a + 0.01;
-            // A fighter (byte 1): its triangles go in without their textures, so a see-through hair card in front of the face is the
-            // mask's nearest surface while the picture shows the face a little behind it: accept the picture up to 0.25 behind
-            // (the face under its own bangs was left out of the mask: self-shadowed and faceted there, issue #94)
-            float mb = floor(m * 255.0 + 0.5);
-            bool fighter = mb == 1.0 || (mb >= 32.0 && mod(mb, 4.0) == 3.0);   // a fighter, or a fighter's metal (fighter_tri_materials)
-            if (abs(a - b) < tol || (fighter && a > b && a - b < 0.25 + tol)) r = m;
-        }
+        vec2 su = snap_uv(v_uv);
+        float a = length(vpos(v_uv, wd));
+        float tol = 0.002 * a + 0.01;
+        vec4 f = texture(u_fmaskt, su);
+        float m = texture(u_mask, su).a, mf = f.a;
+        float b = m > 0.0 ? length(vpos(v_uv, texture(u_mdepth, su).r)) : 0.0;
+        float bf = mf > 0.0 ? length(vpos(v_uv, dot(f.rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0)))) : 0.0;
+        // The fighters are in a mask of their own: their triangles go in without their textures, so a see-through card (Kain's helmet
+        // fins, a hair card) covers more than the fighter shows. In one shared mask such a card hid the reflective floor seen through
+        // it, and the floor lost its reflection in the card's shape. The picture's depth picks: the fighter where it matches the
+        // fighter, the stage surface where it matches that, else the fighter when the picture is up to 0.25 behind its card (the face
+        // under its own bangs was left out of the mask: self-shadowed and faceted there, issue #94).
+        if (mf > 0.0 && abs(a - bf) < tol) r = mf;
+        else if (m > 0.0 && abs(a - b) < tol) r = m;
+        else if (mf > 0.0 && a > bf && a - bf < 0.25 + tol) r = mf;
     }
     o_color = vec4(0.0, 0.0, 0.0, r);
 }
@@ -1302,6 +1314,7 @@ GLuint g_fx_tex[2] = {0, 0}, g_refl_tex = 0;
 GLuint g_main_fbo = 0, g_fx_fbo[2] = {0, 0};                 // main: fx[0] + refl; fx_fbo[i]: fx[i] alone
 GLuint g_refl_fbo = 0;                                        // refl alone (the glossy blur's second pass)
 GLuint g_rm_fbo = 0, g_rm_tex = 0, g_rm_depth = 0;            // reflectivity mask, full resolution (k_vs_rmask)
+GLuint g_rmf_fbo = 0, g_rmf_tex = 0, g_rmf_depth = 0;         // the fighters' part of it, with its own depth (k_fs_mask)
 GLuint g_rm_vao = 0, g_rm_vbo = 0;
 GLuint g_env_tex = 0, g_env_fbo = 0;                          // the sky map (k_fs_env), not tied to the screen size
 bool g_env_fp16 = false;
@@ -1396,14 +1409,14 @@ GLuint make_tex(GLenum ifmt, GLenum fmt, GLenum type, int w, int h, GLint filter
 }
 
 void free_targets() {
-    GLuint f[7] = {g_depth_fbo, g_color_fbo, g_main_fbo, g_fx_fbo[0], g_fx_fbo[1], g_refl_fbo, g_rm_fbo};
-    GLuint t[7] = {g_depth_tex, g_color_tex, g_fx_tex[0], g_fx_tex[1], g_refl_tex, g_rm_tex, g_rm_depth};
-    for (int i = 0; i < 7; ++i) {
+    GLuint f[9] = {g_depth_fbo, g_color_fbo, g_main_fbo, g_fx_fbo[0], g_fx_fbo[1], g_refl_fbo, g_rm_fbo, g_rmf_fbo, 0};
+    GLuint t[9] = {g_depth_tex, g_color_tex, g_fx_tex[0], g_fx_tex[1], g_refl_tex, g_rm_tex, g_rm_depth, g_rmf_tex, g_rmf_depth};
+    for (int i = 0; i < 9; ++i) {
         if (f[i]) glDeleteFramebuffers(1, &f[i]);
         if (t[i]) glDeleteTextures(1, &t[i]);
     }
-    g_depth_fbo = g_color_fbo = g_main_fbo = g_fx_fbo[0] = g_fx_fbo[1] = g_refl_fbo = g_rm_fbo = 0;
-    g_rm_tex = g_rm_depth = 0;
+    g_depth_fbo = g_color_fbo = g_main_fbo = g_fx_fbo[0] = g_fx_fbo[1] = g_refl_fbo = g_rm_fbo = g_rmf_fbo = 0;
+    g_rm_tex = g_rm_depth = g_rmf_tex = g_rmf_depth = 0;
     g_depth_tex = g_color_tex = g_fx_tex[0] = g_fx_tex[1] = g_refl_tex = 0;
 }
 
@@ -1452,6 +1465,13 @@ bool ensure_targets(int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER, g_rm_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_rm_tex, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g_rm_depth, 0);
+    ok = ok && complete();
+    g_rmf_tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, GL_NEAREST);
+    g_rmf_depth = make_tex(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, w, h, GL_NEAREST);
+    glGenFramebuffers(1, &g_rmf_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_rmf_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_rmf_tex, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g_rmf_depth, 0);
     ok = ok && complete();
     if (!ok) std::fprintf(stderr, "[SCREENFX] framebuffer incomplete (%dx%d)\n", w, h);
     return ok;
@@ -1737,7 +1757,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     const bool mask_on = (refl_mask || fmask_want) && build(g_mask_p, k_fs_mask);
     const bool have_mask = mask_on && sc.refl_tris && sc.refl_nverts >= 3 && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask);
     const bool fmask = fmask_want && have_mask;
-    if (have_mask) {   // the reflective triangles into the mask, one draw (depth range and test as the scene's draws had them)
+    if (have_mask) {   // the reflective triangles into the mask, two draws: the stage's, then the fighters' into their own mask (depth range and test as the scene's draws had them)
         if (!g_rm_vao) { glGenVertexArrays(1, &g_rm_vao); glGenBuffers(1, &g_rm_vbo); }
         glBindFramebuffer(GL_FRAMEBUFFER, g_rm_fbo);
         glViewport(0, 0, w, h);
@@ -1757,6 +1777,11 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (const void*)0);
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (const void*)(4 * sizeof(float)));
+        glUniform1i(glGetUniformLocation(g_rmask_p.id, "u_fighters"), 0);   // the stage's reflective triangles
+        glDrawArrays(GL_TRIANGLES, 0, sc.refl_nverts);
+        glBindFramebuffer(GL_FRAMEBUFFER, g_rmf_fbo);                         // the fighters', into their own mask and depth
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glUniform1i(glGetUniformLocation(g_rmask_p.id, "u_fighters"), 1);
         glDrawArrays(GL_TRIANGLES, 0, sc.refl_nverts);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
         glDisable(GL_DEPTH_TEST);
@@ -1775,6 +1800,8 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
             bind_tex(2, g_rm_depth, g_smp_nn);
             glUniform1i(loc(g_mask_p.id, "u_mask"), 1);
             glUniform1i(loc(g_mask_p.id, "u_mdepth"), 2);
+            bind_tex(3, g_rmf_tex, g_smp_nn);
+            glUniform1i(loc(g_mask_p.id, "u_fmaskt"), 3);
         }
         glUniform1i(loc(g_mask_p.id, "u_have"), have ? 1 : 0);
         glDrawArrays(GL_TRIANGLES, 0, 3);

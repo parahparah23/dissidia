@@ -25,6 +25,7 @@ VIEWS = {
     'face_3q':    (0.89, 0.50,  35,   8),
     'hair_back':  (0.93, 0.60, 180,  10),
     'top':        (0.95, 0.60,  20,  60),
+    'head_top_back': (0.95, 0.45, 160, 45),   # the back of the head from above, close (Kain's helmet fins against the sky)
     'upper':      (0.74, 1.10,   0,   3),
     'torso':      (0.70, 0.90,   0,   0),
     'torso_back': (0.70, 0.90, 180,   0),

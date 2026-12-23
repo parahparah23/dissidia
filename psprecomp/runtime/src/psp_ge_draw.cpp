@@ -265,6 +265,15 @@ bool ge_draw_fb_prefilter() { return g_fb_prefilter.load(); }
 static std::atomic<bool> g_fb_snapshot_on{[] { const char* e = std::getenv("PSPRECOMP_GE_FEEDBACK"); return !(e && e[0] == '0'); }()};
 void ge_draw_set_fb_snapshot(bool on) { g_fb_snapshot_on.store(on); std::fprintf(stderr, "[DRAW] feedback snapshot %s\n", on ? "on" : "off"); }
 bool ge_draw_fb_snapshot() { return g_fb_snapshot_on.load(); }
+// Bloom: the game adds a blurred copy of the picture back in additive strips (blend 0x2AA, through mode, a render target as
+// the texture). Off (the default) skips those draws. -1 = not read yet (settings.ini reaches the environment after static init).
+static std::atomic<int> g_bloom_state{-1};
+bool ge_draw_bloom() {
+    int v = g_bloom_state.load();
+    if (v < 0) { const char* e = std::getenv("PSPRECOMP_BLOOM"); v = (e && e[0] == '1') ? 1 : 0; g_bloom_state.store(v); }
+    return v != 0;
+}
+void ge_draw_set_bloom(bool on) { g_bloom_state.store(on ? 1 : 0); }
 /// Should `tex` be sampled through its mipmaps, and with what LOD bias? Two cases while the prefilter is on:
 ///  * the feedback snapshot of a scaled target (a pass shifting the picture it draws into): the source and the
 ///    destination are the same size, so the bias log2(scale) picks the PSP-pixel-sized level;
@@ -4694,6 +4703,7 @@ static void ge_draw_prim_one(
             fbo_tex = ge_draw_find_target_texture(ge_fb_key(ta), &tw, &th);
         }
     }
+    if (fbo_tex && ge_vtype_through(state.vertex_type) && state.alpha_blend_enable && state.blend_mode == 0x2AA && !ge_draw_bloom()) return;   // Bloom off
     {   // PSPRECOMP_WIDE_SKIP=glow|soft|both (diagnostic): skip the glow-chain draws that composite a 480 px buffer onto the wide picture
         static const int skip = [] { const char* e = std::getenv("PSPRECOMP_WIDE_SKIP"); if (!e) return 0;
             return !std::strcmp(e, "both") ? 3 : !std::strcmp(e, "glow") ? 1 : !std::strcmp(e, "soft") ? 2 : 0; }();

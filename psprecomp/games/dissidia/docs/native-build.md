@@ -99,6 +99,7 @@ characters and bright objects. `PSPRECOMP_RENDER_SCALE_ALL=1` scales every targe
 
 Widescreen (generic runtime option): settings menu > Display > Ultrawide (saved as `widescreen=1`), or `PSPRECOMP_WIDESCREEN=1`.
 Soft Focus (generic runtime option): settings menu > Graphics > Soft Focus (saved as `soft_focus=1` / `0`), or `PSPRECOMP_SOFT_FOCUS=1` / `0`. Some stages (Order's Sanctuary) shrink the picture to a 120x68 thumbnail and blend it back over the whole screen for a soft, dreamy look; Off (the default since 9 Dec) drops that pass for a sharper picture; On is the game's own look.
+Bloom (generic runtime option): settings menu > Graphics > Bloom (saved as `bloom=1` / `0`), or `PSPRECOMP_BLOOM=1` / `0`. The game blurs the bright parts of the picture into small buffers and adds them back in additive strips (blend 0x2AA, through mode, a render target as the texture); Off (the default) skips those strips for a cleaner picture without the haze around bright edges; On is the game's own look.
 The PSP's 480x272 is already about 16:9, so this matters for windows and screens wider than that (21:9, 32:9). The displayed
 buffers become as wide as the window's shape needs (`272 x aspect` PSP pixels, even, 480..960; never narrower than 480).
 3D draws whose viewport spans the whole screen get their clip x scaled by `480 / width`, so the vertical field of view stays and the

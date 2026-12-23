@@ -127,6 +127,8 @@ bool ge_draw_fb_prefilter();
 void ge_draw_set_fb_prefilter(bool on);
 bool ge_draw_fb_snapshot();
 void ge_draw_set_fb_snapshot(bool on);
+bool ge_draw_bloom();             // PSPRECOMP_BLOOM / settings 'bloom' (default off): the game's glow add-back strips
+void ge_draw_set_bloom(bool on);
 /// Vertex upload mode in use: 1 map, 0 sub (PSPRECOMP_GE_RING; changes at launch).
 int ge_draw_ring_mode();
 /// FX shader overrides: available = a manifest with usable entries was loaded

@@ -94,6 +94,15 @@ metal and the water bit: no stage material uses that pair), so fighters still do
 off in Settings > Mods, *HD Models: Metal Reflections* (shown when a fighter has a material map; takes effect at
 the next start). It needs reflections on (Effects > Reflections, or Ray-Traced Reflections).
 
+**The fighters' own mask.** Fighter triangles go into the reflectivity mask without their textures, so a see-through card
+(Kain's helmet fins, a hair card) covers more than the fighter shows. They are drawn into a mask of their own, with their own
+depth (kept in its rgb: the Vulkan layer gave wrong values when one shader sampled two depth textures), and the resolve
+(`psp_screenfx.cpp` k_fs_mask) picks by the picture's depth: the fighter where it matches the fighter, the stage surface where
+it matches that, else the fighter up to 0.25 behind its card (the face under its bangs). In one shared mask the card hid the
+reflective floor seen through it, and the floor lost its reflection in the card's shape (a pale "web" around Kain's fins,
+shoulder spikes and lance blade, 20 Dec). Check with `PSPRECOMP_REFL_MASK_DEBUG=1` (reflective pixels green) and
+`PSPRECOMP_FMASK_DEBUG=1` (fighter pixels magenta); the harness view `head_top_back` (tools/part_shots.py) shows the fins over the floor.
+
 It works on any body skin, whichever tool made it, and on `manikin`; a retail character's own body (`"skin":
 "retail"`) is left as it is (its textures already carry their shading). Skins made with the Blender add-on's
 *Painted lighting* option have soft lighting baked in as well; it adds to the live light. If a lit body looks too
