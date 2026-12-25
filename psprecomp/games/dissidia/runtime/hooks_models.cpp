@@ -55,6 +55,8 @@
 #include <map>
 #include <string>
 #include <vector>
+int psp_dispatch_get_recent_funcs(uint32_t* out, int max);   // psp_dispatch.cpp: the newest functions entered
+int dissidia_tagteam_loading_char();   // tagteam.cpp: the character load_character is loading now (0 = none)
 
 std::string dissidia_mods_dir();
 void psp_dump_func_ring(const char*);
@@ -634,6 +636,39 @@ extern uint32_t g_tex_last_alloc;
 bool texheap_log() { static const bool on = std::getenv("PSPRECOMP_TEXHEAP_LOG") != nullptr; return on; }   // debug: every alloc / free of the VRAM texture heap and its overflow
 uint32_t smallheap_log() { static const uint32_t h = std::getenv("PSPRECOMP_SMALLHEAP_LOG") ? static_cast<uint32_t>(std::strtoul(std::getenv("PSPRECOMP_SMALLHEAP_LOG"), nullptr, 16)) : 0u; return h; }   // debug: every alloc / free of that heap object
 bool bh_trace() { static const bool on = std::getenv("PSPRECOMP_BH_TRACE") != nullptr; return on; }
+// PSPRECOMP_POOL_LEAKLOG=1 (debug): every model pool block with its caller, the tag step and the battle it was
+// made in; each teardown ("after the leftover unload") lists what is still live, grouped by caller, and starts the next battle's count.
+bool pool_leaklog() { static const bool v = std::getenv("PSPRECOMP_POOL_LEAKLOG") != nullptr; return v; }
+struct PlInfo { uint32_t size, ra; int battle; std::string step; };
+std::map<uint32_t, PlInfo> g_pl; int g_pl_battle = 0;
+void pool_leak_report(const uint8_t* rdram, const char* tag) {
+    std::map<std::tuple<uint32_t, int, std::string>, std::pair<int, uint32_t>> by;   // (ra, battle, step) -> count, bytes
+    for (const auto& e : g_pl) { auto& v = by[std::make_tuple(e.second.ra, e.second.battle, e.second.step)]; v.first++; v.second += e.second.size; }
+    uint32_t total = 0; for (const auto& e : g_pl) total += e.second.size;
+    std::fprintf(stderr, "[POOLLEAK] %s (battle %d): %zu live blocks, %u B\n", tag, g_pl_battle, g_pl.size(), total);
+    for (const auto& b : by) std::fprintf(stderr, "[POOLLEAK]   ra %08X battle %d step '%s': %d blocks %u B\n", std::get<0>(b.first), std::get<1>(b.first), std::get<2>(b.first).c_str(), b.second.first, b.second.second);
+    // blocks from an earlier battle (not the leftover characters kept for the next one): address, size, first words, and every RAM word still pointing into them
+    int shown = 0;
+    for (const auto& e : g_pl) {
+        if (e.second.battle >= g_pl_battle - 0 || e.second.step.rfind("ao_busy_step", 0) == 0 || shown >= 24) continue;
+        shown++;
+        const uint32_t a = e.first, n = e.second.size; auto w = [&](uint32_t x) { return *reinterpret_cast<const uint32_t*>(rdram + (psp_off(x) & ~3u)); };
+        std::fprintf(stderr, "[POOLLEAK]     block %08X size %u battle %d step '%s':", a, n, e.second.battle, e.second.step.c_str());
+        for (uint32_t o = 0; o < 32 && o < n; o += 4) std::fprintf(stderr, " %08X", w(a + o));
+        std::fprintf(stderr, " | refs:"); int nr = 0;
+        for (uint32_t x = 0x08000000u; x < 0x0FFFFFFCu && nr < 8; x += 4) { const uint32_t v = w(x); if (v >= a && v < a + n && !(x >= a && x < a + n)) { std::fprintf(stderr, " %08X(+%X)[%08X %08X %08X %08X]", x, v - a, w(x - 8), w(x - 4), w(x + 4), w(x + 8)); nr++; } }
+        std::fprintf(stderr, "\n");
+    }
+}
+// Model pool blocks the tag code's own steps make (the pool grew ~84 KB a battle in 2v2, ~19 KB per extra loaded and ~17 KB per extra's portrait):
+// the side structures of a character load_character loads mid battle (LOAD_FILE_GROUP: three blocks of ~21 KB, 860 B, 228 B per character, and one
+// of ~1.6 KB made in spawn_fighter's load) stay allocated after its files are released, and every portrait_for sprite (144 B + 16 KB + 1 KB) stays
+// after its battle's HUD is gone (its cache is per HUD). Nothing points at them from outside but each other. Each is recorded here with its header,
+// header size, alignment, the character being loaded and the battle generation; tagteam.cpp (pool_own_sweep) frees, at the next battle's setup,
+// those of an earlier battle whose character is no longer loaded (portraits: always) and whose header is still in the chain with the same size.
+struct PoolOwn { uint32_t hdr, hsize, align; int kind, chr, gen; };
+std::map<uint32_t, PoolOwn> g_pown; int g_pown_gen = 0;
+int pown_kind(const char* st) { if (!st || !*st) return 0; if (!std::strcmp(st, "LOAD_FILE_GROUP")) return 1; if (!std::strcmp(st, "spawn_fighter")) return 2; if (!std::strcmp(st, "portrait_for")) return 3; return 0; }
 void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_smallobj_block && static_cast<uint32_t>(ctx->r[4]) == battle_heap() && static_cast<uint32_t>(ctx->r[5]) == kFieldTmpSize) ctx->r[5] = static_cast<int32_t>(kFieldTmpSize + field_tmp_extra());   // (see kFieldTmpSize)
     const uint32_t heap = static_cast<uint32_t>(ctx->r[4]), size = static_cast<uint32_t>(ctx->r[5]);
@@ -660,6 +695,12 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     { if (ctx->r[2] != 0) dissidia_rb_heap_block(static_cast<uint32_t>(ctx->r[2]), size); }   // rollback.cpp: its pages are scanned every pass
     if (smallheap_log() && heap == smallheap_log()) std::fprintf(stderr, "[SMALLHEAP] alloc %u -> %08X ra %08X step '%s' frame %llu used 0x%X\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, g_tt_step, static_cast<unsigned long long>(g_hc_frame), hw(rdram, heap + 8u));
     if (heap == battle_heap() && ctx->r[2] != 0 && bh_trace()) g_bh[static_cast<uint32_t>(ctx->r[2])] = BhInfo{size, hc_ra, g_tt_step, g_hc_frame};
+    if (g_pool_block && heap == g_pool_block && ctx->r[2] != 0) if (const int k = pown_kind(g_tt_step)) {
+        const uint32_t p = static_cast<uint32_t>(ctx->r[2]), al = static_cast<int32_t>(saved.r[6]) > 0 ? static_cast<uint32_t>(saved.r[6]) : hw(rdram, heap + 12u);
+        const uint32_t hdr = (al && !(al & (al - 1u))) ? p - ((al - 1u + 16u) & ~(al - 1u)) : 0u;
+        if (hdr) g_pown[p] = PoolOwn{hdr, hw(rdram, hdr + 8u), al, k, dissidia_tagteam_loading_char(), g_pown_gen};
+    }
+    if (pool_leaklog() && g_pool_block && heap == g_pool_block && ctx->r[2] != 0) { uint32_t f[8] = {}; const int nf = psp_dispatch_get_recent_funcs(f, 8); char k[96]; std::snprintf(k, sizeof k, "%s |%08X %08X %08X", g_tt_step ? g_tt_step : "", nf > 0 ? f[nf - 1] : 0u, nf > 1 ? f[nf - 2] : 0u, nf > 2 ? f[nf - 3] : 0u); g_pl[static_cast<uint32_t>(ctx->r[2])] = PlInfo{size, hc_ra, g_pl_battle, k}; }
     if (hc_on(heap) && hc_ram(heap)) { hc_record(heap, hc_kind, 0, size, hc_ra, static_cast<uint32_t>(ctx->r[2])); hc_verify(rdram, heap, "after an allocation"); }
     if (fileheap_watch() && heap == fileheap_watch() && size >= 0x20000u) {
         std::fprintf(stderr, "[FILEHEAP] alloc heap %08X size 0x%X -> %08X stack:", heap, size, static_cast<uint32_t>(ctx->r[2]));
@@ -760,6 +801,8 @@ void heap_free_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (fheap == 0x08400000u || (g_vheap_blk && fheap == g_vheap_blk)) { static const bool vl = std::getenv("PSPRECOMP_VHEAP_LOG") != nullptr; if (vl) std::fprintf(stderr, "[VHEAP] free %08X ra %08X\n", fptr, static_cast<uint32_t>(ctx->r[31])); if (vl) std::fprintf(stderr, "[VHEAP]   bt%s\n", vheap_bt(rdram, static_cast<uint32_t>(ctx->r[29])).c_str()); }
     g_orig_heap_free(rdram, ctx);
+    if (pool_leaklog() && g_pool_block && fheap == g_pool_block) g_pl.erase(fptr);
+    if (g_pool_block && fheap == g_pool_block) g_pown.erase(fptr);
     if (hc_on(fheap)) hc_verify(rdram, fheap, "after a free");
     dissidia_tagteam_after_free(rdram, ctx, fheap, fptr);
 }
@@ -1067,6 +1110,24 @@ bool dissidia_model_pool_stats(const uint8_t* rdram, uint32_t* used, uint32_t* b
 }
 uint32_t dissidia_model_pool_free(const uint8_t* rdram) { uint32_t u, n; bool h; if (!dissidia_model_pool_stats(rdram, &u, &n, &h)) return 0; return g_pool_size > u ? g_pool_size - u : 0u; }   // tagteam.cpp: room left in the model pool (extras' assists)
 uint32_t dissidia_model_pool_size() { return g_pool_size; }
+uint32_t dissidia_model_pool_block() { return g_pool_block; }
+// tagteam.cpp (pool_own_sweep): starts a new generation and lists the tracked blocks of the earlier ones that are still in the pool's chain with the
+// header size they were made with ({ptr, align, kind, char, header size}); blocks no longer in the chain that way are forgotten.
+int dissidia_pool_own_take(const uint8_t* rdram, std::vector<std::array<uint32_t, 5>>& out) {
+    const int gen = g_pown_gen++; int stale = 0;
+    if (!g_pool_block || g_pown.empty()) return 0;
+    std::map<uint32_t, uint32_t> chain; const uint32_t lo = g_pool_block, hi = g_pool_block + g_pool_size;
+    const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(g_pool_block));
+    for (uint32_t b = h[5], n = 0; b >= lo && b < hi && n < 40000u; ++n) { const uint32_t* bk = reinterpret_cast<const uint32_t*>(rdram + psp_off(b)); chain[b] = bk[2]; const uint32_t nx = bk[0]; if (nx <= b || nx >= hi) break; b = nx; }
+    for (auto it = g_pown.begin(); it != g_pown.end();) {
+        const PoolOwn& o = it->second;
+        if (o.gen > gen) { ++it; continue; }
+        auto c = chain.find(o.hdr);
+        if (c == chain.end() || c->second != o.hsize) { stale++; it = g_pown.erase(it); continue; }   // (freed some other way, the address reused)
+        out.push_back({it->first, o.align, static_cast<uint32_t>(o.kind), static_cast<uint32_t>(o.chr), o.hsize}); ++it;
+    }
+    return stale;
+}
 void dissidia_fx_pool_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest) { fx_pool_free(rdram, total, free_b, largest); }
 void dissidia_snd_heap_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest) { fx_pool_free(rdram, total, free_b, largest, kSndHeap); }
 bool dissidia_hheap_locked(const uint8_t* rdram, uint32_t heap, uint32_t id) { const uint32_t b = hh_block(rdram, heap, id); return !b || MEM_W(const_cast<uint8_t*>(rdram), b + 8u) != 0; }
@@ -1074,6 +1135,7 @@ void dissidia_bh_blocks(std::vector<std::array<uint32_t, 5>>& out) {   // tagtea
     for (auto& e : g_bh) { uint32_t h = 0; for (const char* c = e.second.step; c && *c; c++) h = h * 31u + static_cast<uint8_t>(*c); out.push_back({e.first, e.second.size, e.second.ra, h, static_cast<uint32_t>(e.second.frame)}); }
 }
 void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag) {
+    if (pool_leaklog() && tag && std::strstr(tag, "after the leftover unload")) { pool_leak_report(rdram, tag); g_pl_battle++; }
     auto heap_used = [&](uint32_t heap, uint32_t* end, uint32_t* used) { *end = *used = 0; if (!heap) return; const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(heap)); *end = h[1]; *used = h[2]; };
     uint32_t pe, pu, te, tu, total, free_b, largest; heap_used(g_pool_block, &pe, &pu); { uint32_t u2, nb; bool hk; if (dissidia_model_pool_stats(rdram, &u2, &nb, &hk) && !hk) pu = u2; } heap_used(g_ov_heap, &te, &tu); fx_pool_free(rdram, &total, &free_b, &largest);
     uint32_t st, sf, sl; fx_pool_free(rdram, &st, &sf, &sl, 0x09B4CF80u);   // the sound manager's handle heap (same allocator)

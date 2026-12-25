@@ -136,6 +136,8 @@ void dissidia_fx_pool_free(const uint8_t* rdram, uint32_t* total, uint32_t* free
 uint32_t dissidia_model_pool_free(const uint8_t* rdram);
 bool dissidia_model_pool_stats(const uint8_t* rdram, uint32_t* used, uint32_t* blocks, bool* hdr_ok);
 uint32_t dissidia_model_pool_size();
+uint32_t dissidia_model_pool_block();   // hooks_models.cpp (pool_own_sweep)
+int dissidia_pool_own_take(const uint8_t* rdram, std::vector<std::array<uint32_t, 5>>& out);
 void dissidia_snd_heap_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest);   // hooks_models.cpp: the sound heap (same allocator)
 bool dissidia_hheap_locked(const uint8_t* rdram, uint32_t heap, uint32_t id);   // hooks_models.cpp: is handle `id` of that handle heap locked (in use)   // hooks_models.cpp: [MEMSUM] line (model pool, effect pool, texture overflow heap)
 float dissidia_battle_age();   // framerate.cpp: ticks (1/60 s) since the battle started running
@@ -2177,7 +2179,8 @@ void stale_release(const char* why, bool unload_now = true) {
     }
     if (unload_now) leftover_unload(true);
 }
-void leftover_unload_fwd() { stale_release("setup"); }
+void pool_own_sweep();   // below (the portrait cache)
+void leftover_unload_fwd() { stale_release("setup"); pool_own_sweep(); }
 void files_state_dump(const char* tag) {   // debug (PSPRECOMP_TAGTEAM_LOG=1): the file manager's objects and the pools, to compare battle 1 with a Retry
     const uint32_t mgr = rd(FILE_MGR_PTR); if (!ok(mgr, 0x10)) return;
     std::fprintf(stderr, "[FILESTATE] %s:", tag); int n = 0;
@@ -14190,6 +14193,31 @@ void portrait_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ok(obj, 0x40) && ok(rec, 8) && var == 0) g_port_pic_char[rd(obj + 0x10u)] = static_cast<int8_t>(g_ram[psp_off((rec + 6u))]);
     if (std::getenv("PSPRECOMP_TAGTEAM_PORTLOG")) { std::fprintf(stderr, "[PORTRAIT] name '%.12s' byte9 %u ", reinterpret_cast<const char*>(g_ram + psp_off((rec + 36u))), g_ram[psp_off((rec + 9u))]); std::fprintf(stderr, "hud %08X rec %08X (char %d) kind %u variant %u -> %08X:", hud, rec, ok(rec, 8) ? static_cast<int>(static_cast<int8_t>(g_ram[psp_off((rec + 6u))])) : -1, kind, var, obj);
         for (uint32_t o = 0; o < 0x60 && ok(obj, 0x60); o += 4) std::fprintf(stderr, " %08X", rd(obj + o)); std::fprintf(stderr, "\n"); }
+}
+// (pool_own_sweep, at every battle setup after the leftover unload) The model pool blocks the tag code's own steps made in an earlier battle (hooks_models.cpp,
+// dissidia_pool_own_take): a mid-battle character load's side structures once that character's files are gone, and the portrait_for sprites once their HUD is
+// gone; retail never frees either. Kept: a load block whose character is still loaded (own load, leftover, or its model file found), or of no known character.
+// The portrait cache is dropped with them (a new HUD at the same address would otherwise be handed the freed sprites). PSPRECOMP_TAGTEAM_NOPOOLSWEEP=1: off.
+void pool_own_sweep() {
+    TtStep tt_step_("pool_own_sweep");
+    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOPOOLSWEEP") != nullptr;
+    std::vector<std::array<uint32_t, 5>> v; const int stale = dissidia_pool_own_take(g_ram, v);
+    const uint32_t pool = dissidia_model_pool_block(); if (off || !pool || v.empty()) return;
+    const uint32_t mgr = rd(FILE_MGR_PTR);
+    std::map<int, bool> loaded;
+    auto still = [&](int c) { auto f = loaded.find(c); if (f != loaded.end()) return f->second;
+        bool l = g_own_load.count(c) || g_leftover_load.count(c);
+        if (!l) { const uint32_t rec = info_for_char(c); const uint32_t id = rec ? rdh(rec) : 0xFFFFu; if (id != 0xFFFFu && ok(mgr, 0x10) && call(FILE_FIND, mgr, id)) l = true; }
+        return loaded[c] = l; };
+    int n[4] = {}, kept = 0; uint32_t bytes = 0; bool ports = false;
+    for (const auto& b : v) {
+        const int kind = static_cast<int>(b[2]), c = static_cast<int>(b[3]);
+        if (kind != 3 && (c <= 0 || still(c))) { kept++; if (g_log) std::fprintf(stderr, "[POOLGEN]   kept %08X (%u B, %s, char %d: %s)\n", b[0], b[4], kind == 1 ? "load" : "spawn", c, c <= 0 ? "no character" : "still loaded"); continue; }
+        call(0x0885C538u, pool, b[0], b[1]); n[kind & 3]++; bytes += b[4]; if (kind == 3) ports = true;
+    }
+    if (ports) { g_port_hud = 0; g_port_obj.clear(); g_port_pic_char.clear(); g_port_sum.clear(); g_port_orig_pic[0] = g_port_orig_pic[1] = 0; g_port_node[0] = g_port_node[1] = g_port_node_orig[0] = g_port_node_orig[1] = 0; }
+    static int lg = 0; if (lg++ < 40) std::fprintf(stderr, "[POOLGEN] setup: %u KB of the earlier battles' blocks freed (load %d, spawn %d, portrait %d blocks), %d kept (character still loaded / unknown), %d already gone\n",
+                                                 bytes >> 10, n[1], n[2], n[3], kept, stale);
 }
 // A portrait sprite for any character (cached per charId), made like the HUD setup does and hidden; its picture (+0x10) is lent to the side's portrait.
 uint32_t portrait_for(int c, unsigned variant = 0) {   // variant 1 = the character's second form picture (<name>_2.gim: Cecil's Paladin icon), the sprite the form selector node swaps in
