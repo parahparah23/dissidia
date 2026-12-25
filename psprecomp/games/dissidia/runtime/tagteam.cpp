@@ -10418,9 +10418,19 @@ void ko_oneround() {
         // of the kill cam; the fall itself and the swap delay run as before. The held fighter does not count as a
         // pending KO for the finish-over test below (else the finish would wait for the booking, the booking for the
         // finish), and retail's finish request is kept off for it (ffa_held_ko_only). Battle state only.
+        // KODECIDE: a KO that leaves the side with nobody ends the match. It is booked 300 ticks into the match-ending
+        // finish, before retail's result staging (~346) moves each machine's own fighter: booked when the slow motion
+        // was over (~348) the last frames of the lock step differed. A mate felled by the same EX Burst left his own
+        // kill cam pending, which held the booking for 12 s: the finish went back to phase 3, the copies split and one
+        // left the match a frame before the other, which then waited 30 s for it. Battle state only.
+        auto last_ko = [&]() -> bool { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_KODECIDE_OLD") != nullptr;
+            if (old || ffa_now() || rd(g_bs + 72u) != 4u || g_midfin_gen == g_battle_gen || hp_eff(S) > 0 || reserve_left(team_of(side_of(S))) > 0) return false;
+            for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].actor != S && side_of(g_extra[i].actor) == side_of(S) && alive(g_extra[i].actor)) return false;
+            return true; };
         auto kd_hold = [&]() -> bool { static const bool kdold = std::getenv("PSPRECOMP_TAGTEAM_KODESPAWN_OLD") != nullptr;
             static const bool kconce_old = std::getenv("PSPRECOMP_TAGTEAM_KCONCE_OLD") != nullptr;
             if (!kdold && !kconce_old && g_kc_shown.count(S)) return false;   // KCONCE: its kill cam was shown
+            if (last_ko()) { g_kd_held.erase(S); return age >= g_kof_t0 && age - g_kof_t0 < 300.f; }
             if (!kdold && killcam_running()) { if (g_kd_held.insert(S).second && g_log) std::fprintf(stderr, "[KODESPAWN] t=%.2fs KO booking of slot %u %08X held until the kill cam is over\n", age / 60.0f, k, S); return true; }
             if (g_kd_held.erase(S)) { g_kc_shown.insert(S); if (g_log) std::fprintf(stderr, "[KODESPAWN] t=%.2fs kill cam over: KO booking of slot %u %08X goes on\n", age / 60.0f, k, S); } return false; };
         // The fall (script 1210) and the KO line start only when the kill cam is over, whichever way the slot goes on
@@ -10448,7 +10458,7 @@ void ko_oneround() {
                 if (kd_hold()) continue;
                 g_ko_swap_at.erase(it);
             }
-            else if (ko10_busy(S) || dissidia_battle_age() < g_kolist_late || kd_hold()) continue;   // (test aid KOLIST_LATE: books after the finish has started, like a natural lethal hit)
+            else if ((!last_ko() && ko10_busy(S)) || dissidia_battle_age() < g_kolist_late || kd_hold()) continue;   // (test aid KOLIST_LATE: books after the finish has started, like a natural lethal hit)
         }
         handled[k] = true; g_kc_shown.erase(S);
         // Forfeit (pause > Forfeit > YES): retail runs the fall script (1210) on the human's slot fighter and the

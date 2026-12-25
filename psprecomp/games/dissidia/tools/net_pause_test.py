@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """net_pause_test.py - pause on disconnect (runtime/net_pause.cpp), two copies on this host, fast online start.
 
-  net_pause_test.py --work A --work-b B --case reconnect|timeout [--mode team2|plain] [--drop-at 6] [--drop-len 12] [--pause-s 30] [--slot N] [--out DIR]
+  net_pause_test.py --work A --work-b B --case reconnect|timeout [--mode team2|plain] [--drop-at 6] [--drop-len 12] [--pause-s 28] [--slot N] [--out DIR]
 
 Copy A's network drops every packet (PSPRECOMP_TEST_NETDROP=<at>:<len>, seconds after the battle's first frame). Expected:
   reconnect: both copies log `[NETPAUSE] ... paused for everyone`, a screenshot of each shows the countdown, A's packets come back inside the time-out,
@@ -24,7 +24,7 @@ def main(argv):
     ap.add_argument('--mode', choices=['team2', 'plain'], default='team2')
     ap.add_argument('--drop-at', type=int, default=6)
     ap.add_argument('--drop-len', type=int, default=12)
-    ap.add_argument('--pause-s', type=int, default=30)
+    ap.add_argument('--pause-s', type=int, default=28)
     ap.add_argument('--slot', type=int, default=0)
     ap.add_argument('--ff', type=int, default=4)
     ap.add_argument('--net', choices=['lan', 'internet'], default='lan', help='internet = through a local adhoc_relay (mp_diverge.build_relay)')

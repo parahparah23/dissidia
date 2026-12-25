@@ -2,7 +2,7 @@
 // on the same frame. This file adds an on-screen countdown after 2 s, a longer give-up time, the "connection restored"
 // message and the end decision (every copy ends the same way when its own wait runs out).
 //
-//   PSPRECOMP_NETPAUSE_S=<s>        how long the match waits for the missing player (default 30, 0 = for ever); falls back to PSPRECOMP_TTLOCK_TIMEOUT
+//   PSPRECOMP_NETPAUSE_S=<s>        how long the match waits for the missing player (default 28; the game itself gives up at 30); falls back to PSPRECOMP_TTLOCK_TIMEOUT
 //   PSPRECOMP_NETPAUSE_SHOW_S=<s>   the hold length from which the countdown shows (default 2)
 //   PSPRECOMP_NETPAUSE_OFF=1        old behaviour: no overlay, give up after 10 s
 //   PSPRECOMP_TEST_NETDROP=<at_s>:<len_s>   test aid: this copy's network drops every packet (both directions) from <at_s> seconds after the
@@ -20,7 +20,7 @@ void psp_adhoc_hold_peers(int64_t until_us);                          // psp_hle
 namespace {
 int64_t now_us() { return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-struct Cfg { bool off = false; double timeout_s = 30, show_s = 2; };
+struct Cfg { bool off = false; double timeout_s = 28, show_s = 2; };   // below the 30 s (900 held frames) after which the game itself leaves the match, without the message
 const Cfg& cfg() {
     static Cfg c = [] {
         Cfg k; const char* e;
