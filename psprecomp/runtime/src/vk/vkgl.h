@@ -78,6 +78,10 @@ struct TakeTurn { unsigned projs = 0; float view[16], clip[16], mark[16]; };
 void take_late(int kind, int proj);
 bool take_play(unsigned long long id, float t, const TakeTurn* turn = nullptr);
 void take_drop(unsigned long long id);              // not wanted any more (this one and every older one)
+void take_drop_one(unsigned long long id);          // only this one
+/// Takes that are always played together, in this order (split screen: the views of one frame). Each then finds what it reads the way it was when the
+/// group was played first, although the others draw into it as well. Before the first play of the group.
+void take_group(const unsigned long long* ids, int n);
 void take_drop_all();
 /// The picture of take `id`, just played, is about to be shown or read (0: done with it). Takes recorded since draw into the same buffers, and
 /// what uses a buffer in the normal way first plays all of them; until take_view(0) what `id` drew is used as it is instead.

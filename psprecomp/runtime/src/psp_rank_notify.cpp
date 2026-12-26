@@ -1,3 +1,4 @@
+#include "psp_env_gen.h"
 #include "psp_rank_notify.h"
 #include "psp_platform.h"
 #include "psp_spectate_cfg.h"

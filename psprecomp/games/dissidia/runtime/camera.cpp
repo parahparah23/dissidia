@@ -330,6 +330,14 @@ bool vic_frame(const float* eye, const float* tgt, float* E, float* F, float* w)
     return true;
 }
 
+}  // namespace
+void psp_split_get(int* n, int* view);   // psp_render_queue.cpp
+int dissidia_tagteam_split_views();
+bool dissidia_split_main_moved();   // tagteam.cpp: split screen: somebody else plays the human slot fighter
+bool dissidia_tagteam_split_camera();   // tagteam.cpp: split screen in one game picks this frame's view
+uint32_t dissidia_split_view_fighter();   // tagteam.cpp: the fighter of the view being drawn (0: no split screen)
+float dissidia_stage_clear(const float* from, const float* to, float radius);   // tagteam.cpp: how far (0..1) a sphere gets from one point to the other before it touches the stage
+namespace {
 uint32_t overlay_id() { uint32_t id; std::memcpy(&id, g_ram + psp_off(OVL_BASE), 4); return id; }
 
 // Which fighter this player's VIEW follows. The camera slot table (mgr + 0x6D0 + 4 * i, 8 entries) is SIMULATION state:
@@ -338,16 +346,39 @@ uint32_t overlay_id() { uint32_t id; std::memcpy(&id, g_ram + psp_off(OVL_BASE),
 // PSPRECOMP_CAM_VIEW_SLOT=<i> for tests.
 uint32_t rd32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 int g_view_slot = -2;   // -2: not read from the environment yet
-uint32_t g_view_actor = 0; float g_vf_dx = 0.f, g_vf_dz = 1.f;
+uint32_t g_view_actor = 0;
+// the chase direction, per followed fighter (split screen in one game follows a different one every frame)
+struct VfDir { uint32_t actor; float dx, dz; float room = 1.f, high = 0.f; };   // room: how much of the way to the eye is free, high: 0 = behind, 1 = from above (no room behind)
+VfDir g_vf[6] = {};
+VfDir& vf_of(uint32_t actor) {
+    for (auto& v : g_vf) if (v.actor == actor) return v;
+    static int next = 0; VfDir& v = g_vf[next++ % 6]; v = VfDir{actor, 0.f, 1.f, 1.f, 0.f}; return v;
+}
+// Split screen: the eye E of a view stays on this side of the stage's walls (the game does that only for the camera it shows itself). H: the
+// fighter's head, (ux, uz): the view's direction. Pulled in at once, let out slowly; with little room behind the fighter it looks from above.
+void wall_eye(VfDir& vd, const float* H, float ux, float uz, float* E) {
+    static const bool off = std::getenv("PSPRECOMP_SPLIT_NOWALL") != nullptr; if (off) return;
+    const float U[3] = {H[0] - ux * 3.0f, H[1] + 4.0f, H[2] - uz * 3.0f};
+    const float back = dissidia_stage_clear(H, E, 0.3f);
+    const float want = back < 0.45f ? 1.f : back > 0.6f ? 0.f : vd.high > 0.5f ? 1.f : 0.f;
+    vd.high += (want - vd.high) * 0.15f; if (std::fabs(want - vd.high) < 0.01f) vd.high = want;
+    float room = back;
+    if (vd.high > 0.f) { for (int i = 0; i < 3; i++) E[i] += (U[i] - E[i]) * vd.high; room = dissidia_stage_clear(H, E, 0.3f); }
+    vd.room = room < vd.room ? room : vd.room + (room - vd.room) * 0.12f;
+    for (int i = 0; i < 3; i++) E[i] = H[i] + (E[i] - H[i]) * vd.room;
+}
 bool view_follow_frame(uint32_t eye) {
     if (!g_view_actor) return false;
+    VfDir* const vd = &vf_of(g_view_actor);
+    float& g_vf_dx = vd->dx; float& g_vf_dz = vd->dz;
     float P[3], F[3]; if (!rdvec(g_view_actor + 0x80u, P)) return false;
     const uint32_t foe = rd32(g_view_actor + 0x300u);
     float dx = g_vf_dx, dz = g_vf_dz;
     if (foe >= 0x08800000u && foe < 0x0A000000u && rdvec(foe + 0x80u, F)) { const float ex = F[0] - P[0], ez = F[2] - P[2], d = std::sqrt(ex * ex + ez * ez); if (d > 0.05f) { dx = ex / d; dz = ez / d; } }
     g_vf_dx += (dx - g_vf_dx) * 0.08f; g_vf_dz += (dz - g_vf_dz) * 0.08f;
     const float n = std::sqrt(g_vf_dx * g_vf_dx + g_vf_dz * g_vf_dz); const float ux = n > 1e-3f ? g_vf_dx / n : 0.f, uz = n > 1e-3f ? g_vf_dz / n : 1.f;
-    const float E[3] = {P[0] - ux * 6.5f, P[1] + 2.6f, P[2] - uz * 6.5f}, T[3] = {P[0] + ux * 2.5f, P[1] + 1.2f, P[2] + uz * 2.5f};
+    float E[3] = {P[0] - ux * 6.5f, P[1] + 2.6f, P[2] - uz * 6.5f}, T[3] = {P[0] + ux * 2.5f, P[1] + 1.2f, P[2] + uz * 2.5f};
+    if (dissidia_tagteam_split_views()) { const float H[3] = {P[0], P[1] + 1.5f, P[2]}; wall_eye(*vd, H, ux, uz, E); }
     static int logs = std::getenv("PSPRECOMP_CAM_VIEW_LOG") ? 40 : 0, k = 0;
     if (logs > 0 && k++ % 30 == 0) { logs--; std::fprintf(stderr, "[CAMFOLLOW] actor %08X at %.2f,%.2f,%.2f eye %.2f,%.2f,%.2f look-at %.2f,%.2f,%.2f (game eye %.2f,%.2f,%.2f)\n", g_view_actor, P[0], P[1], P[2], E[0], E[1], E[2], T[0], T[1], T[2], rdf(eye), rdf(eye + 4), rdf(eye + 8)); }
     for (int i = 0; i < 3; i++) { wrf(eye + 4u * i, E[i]); wrf(eye + 0x10u + 4u * i, T[i]); }
@@ -361,6 +392,14 @@ void view_slot_frame(uint32_t eye) {
     const uint32_t s = g_mgr + 0x110u + 0xB0u * static_cast<uint32_t>(g_view_slot);
     float E[3], T[3];
     if (!rdvec(s, E) || !rdvec(s + 0x10u, T)) return;
+    if (const uint32_t f = dissidia_split_view_fighter(); f && dissidia_tagteam_split_views()) {   // split screen: no walls between player 2's camera and their fighter
+        float P[3]; const float dx = T[0] - E[0], dz = T[2] - E[2], d = std::sqrt(dx * dx + dz * dz);
+        if (rdvec(f + 0x80u, P) && d > 0.05f) { const float H[3] = {P[0], P[1] + 1.5f, P[2]}; VfDir& v = vf_of(f); const float R[3] = {E[0], E[1], E[2]}; wall_eye(v, H, dx / d, dz / d, E);
+            static const bool wl = std::getenv("PSPRECOMP_SPLIT_WALLLOG") != nullptr; static int wn = 0;
+            if (wl && wn++ % 30 == 0) std::fprintf(stderr, "[SPLITEYE] fighter %.2f %.2f %.2f slot eye %.2f %.2f %.2f shown %.2f %.2f %.2f look-at %.2f %.2f %.2f high %.2f room %.2f\n", P[0], P[1], P[2], R[0], R[1], R[2], E[0], E[1], E[2], T[0], T[1], T[2], v.high, v.room);
+            const float w = std::fmax(v.high, 1.f - v.room);   // the closer or higher the eye, the more it looks at the fighter instead of the far foe
+            const float N[3] = {P[0] + dx / d * 2.5f, P[1] + 1.2f, P[2] + dz / d * 2.5f}; for (int i = 0; i < 3; i++) T[i] += (N[i] - T[i]) * w; }
+    }
     static int logs = std::getenv("PSPRECOMP_CAM_VIEW_LOG") ? 40 : 0, n = 0;
     if (logs > 0 && n++ % 30 == 0) {
         logs--;
@@ -372,6 +411,14 @@ void view_slot_frame(uint32_t eye) {
 
 }   // namespace
 
+// Is a slot's camera at this fighter (a slot just given to an extra still has the origin's)?
+bool dissidia_camera_slot_near(int slot, uint32_t actor) {
+    float P[3], E[3], T[3]; if (slot < 0 || slot > 7 || !g_ram || !g_mgr || !rdvec(actor + 0x80u, P)) return false;
+    const uint32_t s = g_mgr + 0x110u + 0xB0u * static_cast<uint32_t>(slot);
+    if (!rdvec(s, E) || !rdvec(s + 0x10u, T)) return false;
+    const float dx = E[0] - P[0], dy = E[1] - P[1], dz = E[2] - P[2], d2 = dx * dx + dy * dy + dz * dz;
+    return d2 > 0.04f && d2 < 30.f * 30.f;   // (false for NaN too)
+}
 void dissidia_camera_set_view_slot(int slot) { g_view_slot = slot; }   // view only: which camera-manager slot this player sees (-1 = the game's)
 // View only: a chase camera on an actor (a human-driven tag extra: its own lock-block camera is stepped but its target
 // stays at the origin; see docs/tag-team.md "Multiplayer: handovers"), behind it, looking past it toward its foe (actor
@@ -662,7 +709,8 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     float sx = 0, sy = 0;
     bool active = psp_ctrl_right_stick(&sx, &sy);
     if (!g_free) { active = false; sx = sy = 0.f; }
-    if (!stick_phase_ok()) {   // the right stick turns the camera only in the fight (not the VS page, the intro / banters, the kill cam, the victory / defeat scenes); an offset left over snaps back at once
+    const bool moved = dissidia_split_main_moved();   // split screen: this camera is another player's now, not the one with the right stick
+    if (!stick_phase_ok() || moved) {   // the right stick turns the camera only in the fight (not the VS page, the intro / banters, the kill cam, the victory / defeat scenes); an offset left over snaps back at once
         active = false; sx = sy = 0.f;
         if (g_yaw != 0.f || g_pitch != 0.f || g_vyaw != 0.f || g_vpitch != 0.f) { g_yaw = g_pitch = g_vyaw = g_vpitch = 0.f; g_idle = 0.f; }
     }
@@ -711,7 +759,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     }
     const bool recenter = psp_ctrl_take_camera_recenter();   // R3 / C: back to the game's camera now
     if (recenter) { g_yaw = g_pitch = g_vyaw = g_vpitch = 0.f; g_idle = 0.f; }
-    const bool gate = g_free && stick_phase_ok(), center = !(g_lock_known && !g_locked);
+    const bool gate = g_free && stick_phase_ok() && !moved, center = !(g_lock_known && !g_locked);
     uint32_t gen = 0;
     bool live = false;   // the pictures shown now ask for the turn themselves (late_view)
     if (g_late_on && g_free && dt > 0 && dissidia_hud_gen(&gen)) {
@@ -730,7 +778,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
             g_vyaw = L.vy; g_vpitch = L.vp; g_idle = L.idle;
         }
     }
-    if (g_free) g_rstick_consumed_until_ms.store(now_ms() + 400, std::memory_order_relaxed);   // (off: the right stick stays the D-pad)
+    if (g_free && !moved) g_rstick_consumed_until_ms.store(now_ms() + 400, std::memory_order_relaxed);   // (off: the right stick stays the D-pad)
     if (!live) {   // ease the angular velocity towards what the stick asks for
         g_ahead_y = 0.f;
         float wy, wp; stick_rates(sx, sy, active, &wy, &wp);
@@ -861,6 +909,22 @@ void rb_cam_smooth(uint32_t eye) {
         for (int i = 0; i < 3; i++) { wrf(eye + 4u * i, S[i]); wrf(eye + 0x10u + 4u * i, S[3 + i]); }
     if (g_rb_cam_have) for (int i = 0; i < 6; i++) { const float v = S[i] - g_rb_cam_shown[i]; g_rb_cam_vel[i] = std::fabs(v) < 0.5f ? v : 0.f; }
     std::memcpy(g_rb_cam_shown, S, sizeof S); g_rb_cam_have = true;
+}
+
+// Split screen in one game. The update makes player 1's camera (free camera, hold and all), kept here; then the eye /
+// look-at of the view this frame shows goes in its place.
+float g_split_p1[6] = {}; bool g_split_p1_ok = false;
+void split_view_eye(uint32_t eye) {   // the view of dissidia_tagteam_split_camera over player 1's; the view choice is only for this call
+    if (!view_follow_frame(eye)) view_slot_frame(eye);
+    int n = 0, v = 0; psp_split_get(&n, &v);
+    if (n > 1) { dissidia_camera_set_view_slot(-1); dissidia_camera_set_view_follow(0); }
+    static int sl = [] { const char* e = std::getenv("PSPRECOMP_SPLIT_CAMLOG"); return e ? std::atoi(e) : 0; }();   // =<n>: the next n cameras of a split screen: the view, player 1's eye, the shown eye and look-at
+    if (sl > 0 && n > 1) { sl--; std::fprintf(stderr, "[SPLITCAM] view %d game eye %.2f %.2f %.2f shown %.2f %.2f %.2f look-at %.2f %.2f %.2f\n", v, g_split_p1[0], g_split_p1[1], g_split_p1[2], rdf(eye), rdf(eye + 4), rdf(eye + 8), rdf(eye + 0x10), rdf(eye + 0x14), rdf(eye + 0x18)); }
+}
+void split_eye(uint32_t eye) {
+    for (int i = 0; i < 3; i++) { g_split_p1[i] = rdf(eye + 4u * i); g_split_p1[3 + i] = rdf(eye + 0x10u + 4u * i); }
+    g_split_p1_ok = true;
+    if (dissidia_tagteam_split_camera()) split_view_eye(eye);
 }
 
 // SetEye(cam, vec): rotate vec about the target stored 0x10 after it, once per update.
@@ -1073,10 +1137,39 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
     }
     if (first_eye) rb_cam_smooth(eye);
     if (g_in_update && cam == g_mgr) for (int i = 0; i < 3; i++) g_final_eye[i] = rdf(eye + 4 * i);
+    if (first_eye) split_eye(eye);
     g_orig_seteye(rdram, ctx);
 }
 
 }  // namespace
+
+// Split screen, a drawn-only frame (framerate.cpp, before its tasks): the game updates its camera on gameplay frames only,
+// but this frame shows the next player's view. The last steps of the update (FUN_08B3CA24) are made for it: SetEye,
+// SetTarget, BuildLookAt, and the copies to the render camera and the global one.
+void dissidia_camera_split_drawn(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    if (!g_mgr || !g_split_p1_ok || !g_orig_seteye || overlay_id() != 1 || !dissidia_tagteam_split_camera()) return;
+    static const FuncPtr set_tgt = psp_dispatch_probe_lookup(0x0885EAC4u), look_at = psp_dispatch_probe_lookup(0x0885E860u), to_render = psp_dispatch_probe_lookup(0x088A5F1Cu);
+    const FuncPtr to_global = dissidia_ovl_battle_lookup(0x08B3C0D8u);
+    if (!set_tgt || !look_at || !to_render || !to_global) return;
+    const recomp_context saved = *ctx;
+    const uint32_t sp = (static_cast<uint32_t>(ctx->r[29]) - 0x180u) & ~15u, eye = sp + 0x100u;
+    for (int i = 0; i < 3; i++) { wrf(eye + 4u * i, g_split_p1[i]); wrf(eye + 0x10u + 4u * i, g_split_p1[3 + i]); }
+    wrf(eye + 0xCu, 1.f); wrf(eye + 0x1Cu, 1.f);
+    split_view_eye(eye);
+    auto run = [&](FuncPtr f, uint32_t a0, uint32_t a1, uint32_t a2) { ctx->r[29] = static_cast<int32_t>(sp); ctx->r[4] = static_cast<int32_t>(a0); ctx->r[5] = static_cast<int32_t>(a1); ctx->r[6] = static_cast<int32_t>(a2); f(rdram, ctx); };
+    run(g_orig_seteye, g_mgr, eye, 0); run(set_tgt, g_mgr, eye + 0x10u, 0); run(look_at, g_mgr, 0, 0);
+    if (const uint32_t rc = rd32(0x089D6D80u)) run(to_render, rc, g_mgr, g_mgr + 0xC0u);
+    run(to_global, g_mgr, 0, 0);
+    *ctx = saved;
+}
+// Split screen: the view matrix of the frame being made, in the GE's 4 x 3 layout. The last one the GE was given is the
+// frame before, another player's view.
+bool dissidia_camera_split_matrix(float V[12]) {
+    if (!g_ram || !g_mgr || !g_split_p1_ok || dissidia_tagteam_split_views() < 2) return false;
+    for (int c = 0; c < 4; c++) for (int i = 0; i < 3; i++) V[c * 3 + i] = rdf(g_mgr + 16u * static_cast<uint32_t>(c) + 4u * static_cast<uint32_t>(i));
+    return true;
+}
 
 bool dissidia_player_pos(float* P) { return g_ram && pl_pos(P); }   // stage light editor / effect-light log (psp_screenfx.cpp)
 

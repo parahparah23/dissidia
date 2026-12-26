@@ -56,5 +56,12 @@ struct PspInputSample {
     std::string pad_rstick_map;               // what the right stick does ("" = nothing)
     std::vector<std::string> pad_map;         // [SDL_GameControllerButton] what that button does in the game ("" = nothing)
 };
+// Local players (split screen): while n > 1, player 1 (index 0) keeps the normal input path and each further player has a controller of
+// their own. With a controller for everybody the first one is player 1's; with one fewer, player 1 plays on the keyboard and the
+// controllers go to players 2.. in connection order. 0 / 1: off, every controller is player 1's again. Any thread.
+void psp_input_set_local_players(int n);
+// Player p (1..3): PSP buttons and left stick (x | y << 8, 128 = centre) as of now. false = no controller for that player.
+bool psp_input_local_pad(int p, uint32_t* buttons, uint32_t* analog);
+void psp_input_local_inject(int p, uint32_t buttons, uint32_t analog, int ms);   // test aid (debug socket P)
 int psp_input_sample_players();
 bool psp_input_sample(int player, PspInputSample* out);

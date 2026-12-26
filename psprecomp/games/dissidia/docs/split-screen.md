@@ -1,0 +1,99 @@
+# Split screen (2 to 4 players on one PC)
+
+One game, one battle, one window cut into views: two side by side, three or four in a 2 x 2 grid. Every view has that player's camera,
+HUD, lock-on ring and messages. PC only (Windows and Linux); phones and online battles have no split screen.
+
+## Playing
+
+1. Connect the controllers. With a controller for everybody the first one is player 1's. With one fewer, player 1 plays on the keyboard
+   and the controllers go to players 2, 3, 4 in the order they were connected. *Settings > Controls > Player 1 Controller* names player 1's
+   controller (or the keyboard) instead.
+2. Start a single-player tag battle. The lobby has two rows:
+
+| Row | Choices |
+|---|---|
+| **LOCAL PLAYERS** | 1 to 4 where that many fighters start on the stage: team battles from 2 vs 2 up, and a Free-for-all with as many players. Else 1 or 2 |
+| **LOCAL TEAMS** (not in a Free-for-all) | 2 players: `P1 vs P2`, `P1 + P2 vs CPU`. 3 players: `P1 + P3 vs P2`, `P1 + P2 vs P3`, `P1 vs P2 + P3`. 4 players: `P1 + P3 vs P2 + P4`, `P1 + P2 vs P3 + P4`, `P1 + P4 vs P2 + P3` |
+
+Both rows count for this run of the program only: the next start is one player again.
+
+- A place that no local player takes is a CPU, on both sides. L on the setup screen makes such a row on player 1's side a member of the
+  player's own party again.
+- A player without a controller has no fighter of their own: the AI plays that one until a controller is connected.
+- The intro, an EX Burst, the finish and the results are one picture in the whole window, for everybody. So is the pause menu.
+- Everybody can open and close the pause menu with START and use it with their own controller.
+- In an EX Burst the commands and the guard meter are bright for the players who attack and guard, and only their own controllers count.
+- A controller that drops out keeps its player: the same controller, connected again, goes back to the same place. (Two controllers of the
+  same make that drop out together can come back swapped.) Button names on the screen are those of player 1's controller.
+- A player whose fighters have all fallen watches the others: their own side in a team battle, anybody in a Free-for-all. Lock On (L) goes
+  on to the next fighter. Only that player's part of the window changes.
+
+## How it works
+
+The simulation runs once, at the PSP's 30 steps a second, whatever the number of views.
+
+**Seats** (`tagteam.cpp`, "Split screen"). The game has two *slot* fighters, the ones its own HUD, camera and knockout flow know, and our
+tag team adds *extras*. Seat 0 is the human slot fighter, `split_slot1_player()` the other slot fighter, the rest are extras of their side in
+order. When a slot fighter falls, a team mate is put into the slot (the game needs a living fighter there). If that mate belongs to another
+person, the two people trade seats (`split_takeover`): each keeps their own fighter, and the fallen player's next member comes in as the extra.
+
+**Controllers.** `psp_input_set_local_players(n)` gives each further player a controller of their own (`psp_event_loop.cpp`,
+`pad_player`). `tagteam_net.cpp` feeds the pad slot of the second slot fighter and the private pad slots of the extras. A vJoy device
+(a virtual joystick, 1234:BEAD) always reports as connected, so it gets no place until a button of it is pressed.
+
+Which controller has which place is decided in `psp_local_seats.h` (unit test `local_seats_tests`). While the pause menu is open, player 1's
+pad slot carries everybody's buttons, before that only everybody's START (`pad_update_hook`). The game looks for START every second controller
+update: a press between two looks is kept for the next one, and after the menu START counts again once everybody has let go (`startchk_hook`).
+
+**EX Bursts.** The game draws the commands bright for its one local player (bit 4 of actor `+0x5B0`) and very faint for the other one. While
+the burst's own code runs, every fighter of the burst with a player here carries the mark besides player 1's (`dissidia_split_burst_code`).
+Two of its functions need another answer: the scene set-up `FUN_08A3F448` gives the marked fighter's lock-on block to the main camera (player
+1's only, or the bursts after an extra's have the wrong camera), and the guard meter `FUN_08A3DFD0` is faint when the *attacker* is local.
+
+**Cameras.** Each view shows the camera slot of its own fighter, an extra's too. The walk is turned by that camera and the player's lock-on
+and camera buttons move it. Right after a fighter has come in, until that slot's camera is behind them, the view has a chase camera.
+`camera.cpp` keeps the eye of every view on this side of the stage's walls (the game does that only for the one camera it shows itself).
+
+**HUD.** What the game makes once per hit or per side is made per view: damage numbers and hit words keep their place in the world and are
+projected with each view's camera, a number is red on the view's own fighter, and messages and "HIT!" amounts appear only in the view they
+belong to. The tag HUD layer is painted for each view at that view's size in the window, at least 2x.
+
+**Pictures.** With the frame rate set above 30, a gameplay frame is followed by one drawn-only pass per further view. Every view is recorded
+once with its camera of the frame before and of this one, and the graphics card draws all views, blended for the same moment, for every
+picture on the screen ([frame-rate.md](frame-rate.md) "Frame replay"). The window is cleared, each view goes into its cell, and the window is
+shown once per picture. The HUD layer of a view is kept with the game frame it belongs to. With frame replay off (`PSPRECOMP_REPLAY=0`), or at
+30 fps, the views take turns: the game draws 30 x n frames a second, one view each, and the others keep their last picture.
+A view above 30 fps is one game frame older than in that mode, because it is blended between the last two.
+
+Some things of the game change while they are drawn, once per picture on the PSP. The further views of a gameplay frame must not change
+them again: the zoom blur of a hard hit, the screen grid and one strip effect draw one of two mesh copies in turn, and only the coming one
+is updated (`framerate.cpp`, `fx_pair_hook`); a screen fader steps after its draw, so views 2 to 4 use the colour view 1 drew
+(`tagteam.cpp`, `split_fader_draw`). The blur's centre is the one of player 1's camera in every view.
+
+The camera that follows the right stick or the mouse at the display's rate is for one picture in the window: views of a split screen turn
+at the display's rate too, but blended, not ahead.
+
+## Switches
+
+| Variable | Effect |
+|---|---|
+| `PSPRECOMP_TAGTEAM_SPLIT=<2..4>` | so many local players in every offline tag battle, without the lobby |
+| `PSPRECOMP_TAGTEAM_SPLIT_TEAMS=<letters>` | one letter per player, `A` = player 1's side (default `ABAB`; `AABB` = 1 + 2 against 3 + 4; `AA` = two players against CPUs) |
+| `PSPRECOMP_SPLIT_VJOY=1` | a vJoy device counts like any controller |
+| `PSPRECOMP_SPLIT_CHASECAM=1` | always the chase camera for players 2 to 4 |
+| `PSPRECOMP_SPLIT_NOWALL=1` | the eye may go through walls |
+| `PSPRECOMP_SPLIT_POPUPS_OLD=1` | damage numbers, hit words and messages placed for player 1's camera only |
+| `PSPRECOMP_SPLIT_PARTNERS_OLD=1` | free places on player 1's side stay in reserve instead of becoming CPU partners |
+| `PSPRECOMP_SPLIT_PAUSE_OLD=1` | the pause menu in the last view's cell |
+| `PSPRECOMP_SPLIT_BURST_OLD=1` | an EX Burst's commands bright for player 1 only |
+| `PSPRECOMP_SPLIT_CATCHUP_OFF=1` | a late view is not caught up |
+| `PSPRECOMP_SPLIT_SHARED_WORK=1` | one bloom / blur chain for all views (they smear into each other) |
+| `PSPRECOMP_SPLIT_FADE_OLD=1`, `PSPRECOMP_FX_PAIR_OLD=1` | fades one step ahead in views 2 to 4; every second view draws the old copy of a blur mesh |
+| `PSPRECOMP_SPLIT_CAMLOG=<n>`, `_EVLOG=<n>`, `_RINGLOG=1`, `_WALLLOG=1` | logs: cameras of the next n frames, order of the steps in a frame, lock-on ring, wall tests |
+
+The log says what every view shows (`[SPLIT1] view 2: fighter ... camera slot 1`), who has no controller, who watches whom and when seats
+are traded. `PSPRECOMP_REPLAY_LOG=1` adds pictures and game frames a second.
+
+Testing without controllers: the debug socket's `P <player 2..4> <buttons hex> <x> <y> <ms>` holds a local player's buttons and left stick.
+`PSPRECOMP_TEST_VPADS=<1..4>` connects that many virtual controllers, driven by `J <1..4> <buttons hex> <x> <y> <ms>`, so that the real
+controller path is used too. `J <1..4> off` and `on` unplug and connect one.

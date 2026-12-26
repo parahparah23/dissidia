@@ -66,6 +66,12 @@
 #include <thread>
 #include <vector>
 
+int dissidia_split_stream_player(int stream);   // tagteam.cpp: split screen: the local player (1..3) whose controller drives this input stream, -1 = none
+bool psp_input_local_pad(int p, uint32_t* buttons, uint32_t* analog);   // runtime psp_event_loop.cpp
+void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly);   // input.cpp
+bool dissidia_split_paused();   // tagteam.cpp: the pause menu is open
+void dissidia_start_note(uint32_t ctrls);   // tagteam.cpp: a START press is kept for the next START check
+bool dissidia_split_fight();   // tagteam.cpp: several local players, the fight is running (also in an EX Burst)
 bool dissidia_tagteam_stream_out(int s);
 uint32_t dissidia_tagteam_tagmenu_buttons(int s, uint32_t buttons);   // tagteam.cpp: the tag-in menu (Teams mode) reads every stream's synced buttons; SELECT + faces are kept from the game while held        // tagteam.cpp: that stream's fighter is out for good and parked (FFA): its pad word is neutral
 bool dissidia_tagteam_ffa_battle();            // tagteam.cpp: this battle is a Free-for-all (the host's roster: the same on every machine)
@@ -1405,9 +1411,35 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
 
 // The game updates its pad slots (edges, stick) in FUN_08871E24; the extras' slots get the same update right after slot 0's, so their
 // input is seen at the same point of the frame as a slot fighter's.
+// Split screen (offline): a local player's controller into a pad slot; +80 = 1 makes the slot's update read the SceCtrlData at +64 instead of the hardware.
+void split_feed(uint32_t slot, int player) {
+    uint32_t b = 0, a = 0x8080;
+    if (player > 0) psp_input_local_pad(player, &b, &a); else psp_ctrl_sample_now(&b, &a);   // player 1 on an extra: the main controller
+    if (dissidia_tagteam_decided()) { b = 0; a = 0x8080; }   // a mate went on attacking behind the winner, his move's name over the result screen
+    wr(slot + 80u, 1u); wr(slot + 68u, b); wr(slot + 72u, a & 0xFFFFu);
+}
 void pad_update_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t slot = static_cast<uint32_t>(ctx->r[4]);
+    if (!g_running && slot == rd(PAD_SLOTS_PTR) + 0x60u) {
+        static bool fed = false;
+        if (const int p = dissidia_split_stream_player(1); p >= 0) { fed = true; split_feed(slot, p); }
+        else if (fed) { fed = false; wr(slot + 80u, 0u); wr(slot + 68u, 0u); wr(slot + 72u, 0x8080u); }   // the battle is over: the game's again
+    }
+    // Split screen: the pad of player 1's seat (tagteam.cpp g_split_seat; somebody else may sit in it). The game opens the pause menu with this
+    // one and reads the menu from it: START of every local player counts, and in the menu everybody's buttons.
+    if (!g_running && slot == rd(PAD_SLOTS_PTR)) {
+        // (Between the pause menu closing and the views coming back neither is up for a moment: the feed goes on, or a START still held would be let go and pressed again.)
+        static bool fed0 = false; static int keep = 0, last = 0; const bool fight = dissidia_split_fight(); if (fight) { keep = 20; last = std::max(0, dissidia_split_stream_player(0)); } else if (keep > 0) keep--;
+        const bool on = fight || (keep > 0 && !dissidia_tagteam_decided() && dissidia_split_stream_player(1) != -1); const int p = on ? last : 0;
+        const bool paused = on && dissidia_split_paused(); uint32_t others = 0;
+        for (int q = 0; on && q < 4; q++) if (q != p) { uint32_t b = 0, a = 0x8080; if (q > 0) psp_input_local_pad(q, &b, &a); else psp_ctrl_sample_now(&b, &a); others |= paused ? b : b & 8u; }
+        if (p > 0 || others) { fed0 = true; uint32_t b = 0, a = 0x8080; if (p > 0) psp_input_local_pad(p, &b, &a); else psp_ctrl_sample_now(&b, &a);
+            uint8_t lx = static_cast<uint8_t>(a & 255u), ly = static_cast<uint8_t>((a >> 8) & 255u); dissidia_input_turn_stick(&lx, &ly); a = lx | (static_cast<uint32_t>(ly) << 8);
+            if (paused && p > 0) { uint32_t mb = 0, ma = 0x8080; psp_ctrl_sample_now(&mb, &ma); if (a == 0x8080u) a = ma & 0xFFFFu; }
+            wr(slot + 80u, 1u); wr(slot + 68u, b | others); wr(slot + 72u, a & 0xFFFFu); }
+        else if (fed0) { fed0 = false; wr(slot + 80u, 0u); wr(slot + 68u, 0u); wr(slot + 72u, 0x8080u); }
+    }
     if (slot == rd(PAD_SLOTS_PTR)) g_pu_calls++;
     if (stale_update(slot)) { if (slot == rd(PAD_SLOTS_PTR)) for (int s = 2; s < MAX_STREAMS; s++) if (ok(g_streams[s].pad, 0x60)) stale_update(g_streams[s].pad); return; }
     g_orig_pad_update(rdram, ctx);
@@ -1415,7 +1447,9 @@ void pad_update_hook(uint8_t* rdram, recomp_context* ctx) {
     if (slot != slots) return;
     for (int s = 2; s < MAX_STREAMS; s++) {
         const uint32_t p = g_streams[s].pad; if (!ok(p, 0x60)) continue;
+        if (!g_running && g_streams[s].gen != dissidia_tagteam_battle_gen()) { g_streams[s].pad = g_streams[s].ctrl = 0; continue; }   // an earlier battle's extra
         if (stale_update(p)) continue;
+        if (!g_running) if (const int pl = dissidia_split_stream_player(s); pl >= 0) split_feed(p, pl);
         if (g_padtest && !g_running) {   // single-player test: the extra mirrors the local pad
             Mac m; if (driver_at(s, 0, &m)) { const uint32_t buf = static_cast<uint32_t>(ctx->r[29]) - 64u; guest_call(ctx, g_ctrl_read, buf, 1); for (uint32_t o = 0; o < 16; o += 4) wr(p + 64u + o, rd(buf + o)); }
         }
@@ -1428,7 +1462,7 @@ void ctrl_all_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     g_ca_calls++;
     const bool stale = stale_update(0x00000001u);   // key 1: the game's own controllers (the extras' are keyed by their address below)
-    if (!stale) g_orig_ctrl_all(rdram, ctx);
+    if (!stale) { g_orig_ctrl_all(rdram, ctx); dissidia_start_note(rd(PAD_SLOTS_PTR) + 192u); }
     {   // test aid (multiplayer determinism): PSPRECOMP_TTX_SHOWN=<slot> marks only that camera slot's lock block as the one this machine SHOWS (+0x125), whatever the game chose:
         // machines that show different slots must still simulate the same (the shown byte is view state)
         static const char* sh = std::getenv("PSPRECOMP_TTX_SHOWN");

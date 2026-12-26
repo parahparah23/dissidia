@@ -13,6 +13,7 @@
 #include "psp_ge_draw.h"
 #include "tagteam_hud.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
+bool dissidia_camera_split_matrix(float V[12]);   // camera.cpp
 #define ENV_ONCE(name) ([]() -> const char* { static const char* e = std::getenv(name); return e; }())   // read once per call site (getenv per frame showed up in perf)
 
 namespace {
@@ -29,7 +30,9 @@ struct Fx {
 // Projects a world point to design units of the PSP's 480 x 272 part of the last picture (a wide or tall one goes on beyond it); false behind the camera.
 bool project(const float p[3], float& sx, float& sy) {
     float V[12], P[16];
-    return ge_draw_last_view_proj(V, P) && ge_draw_project(V, P, p, sx, sy);
+    if (!ge_draw_last_view_proj(V, P)) return false;
+    dissidia_camera_split_matrix(V);
+    return ge_draw_project(V, P, p, sx, sy);
 }
 
 float hash01(uint32_t n) { n = (n ^ 61u) ^ (n >> 16); n *= 9u; n ^= n >> 4; n *= 0x27d4eb2du; n ^= n >> 15; return float(n & 0xFFFFFFu) / float(0xFFFFFF); }

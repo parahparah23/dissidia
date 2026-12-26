@@ -33,6 +33,9 @@ void psp_dump_func_counts(const char*) {}
 void psp_mem_watch_set(uint32_t) {}
 void ge_draw_set_fast(bool) {}
 void ge_draw_set_fb_prefilter(bool) {}
+void psp_input_local_inject(int, uint32_t, uint32_t, int) {}
+void psp_input_test_vpad(int, uint32_t, int, int, int) {}
+void psp_input_test_vpad_plug(int, bool) {}
 // debug camera (psp_debug_cam.cpp needs SDL): the DCAM commands only
 void psp_debug_cam_set(bool) {}
 void psp_debug_cam_toggle() {}

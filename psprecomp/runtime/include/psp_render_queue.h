@@ -30,6 +30,11 @@ struct RenderRequest {
     uint32_t fb_format = 0;
     bool no_list = false;   // FramePresent: no display list was enqueued since the previous present (a pass that skipped its drawing)
 };
+// Split screen in one game: the game module says, before a frame's display lists are queued, which of n views they draw (n = 0: no split).
+// Each list keeps it (a frame is shown one or two frames after it is built), and so does the buffer it draws into: the present puts that
+// buffer into its view's cell of the window and shows the window after the last view.
+void psp_split_set(int n, int view);
+void psp_split_get(int* n, int* view);
 
 /// Pending GE display list in the non-blocking FIFO queue.
 /// sceGeListEnQueue pushes these; render_queue_process drains them on the
@@ -50,6 +55,7 @@ struct GePendingList {
     uint32_t flip_fb = 0, flip_stride = 0, flip_format = 0;
     std::chrono::steady_clock::time_point tick{};   // frame replay: when the game frame that built it began ...
     double tick_ms = 0;                             // ... and how long that frame lasts
+    int split_n = 0, split_view = 0;   // psp_split_get at enqueue: the split-screen view it draws
 };
 
 /// Game thread side: post FramePresent request and block until main thread

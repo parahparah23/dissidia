@@ -828,10 +828,17 @@ bool tagteam_hud_pos(uint32_t actor, float p[3]) { std::lock_guard<std::recursiv
     return true;
 }
 void tagteam_hud_follow_target(uint32_t actor, bool has_target) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());   // the lock-on ring's target: its position for this gameplay frame and the one before go to the renderer (psp_ge_draw.cpp)
-    static uint32_t s_last = 0;
+    void psp_split_get(int* n, int* view);   // psp_render_queue.cpp
+    static uint32_t s_lasts[4] = {};   // split screen: every view has its own target
+    int views = 0, view = 0; psp_split_get(&views, &view);
+    uint32_t& s_last = s_lasts[views > 1 ? view & 3 : 0];
     if (!g_view_on || smooth_old()) { s_last = 0; return; }
     if (!actor) { s_last = 0; if (has_target) ge_draw_set_follow_world(g_view_gen, nullptr, nullptr); return; }
-    if (actor != s_last) { g_poshist.erase(actor); s_last = actor; }   // a new target (fighter -> core -> fighter): no earlier position is blended with, the history starts here
+    if (actor != s_last) {   // a new target (fighter -> core -> fighter): no earlier position is blended with, the history starts here
+        bool followed = false; for (const uint32_t& o : s_lasts) followed = followed || (views > 1 && &o != &s_last && o == actor);
+        if (!followed) g_poshist.erase(actor);
+        s_last = actor;
+    }
     track_pos(actor);
     auto it = g_poshist.find(actor); if (it == g_poshist.end() || it->second.empty() || it->second.back().gen != g_view_gen) return;
     const std::vector<PosRec>& h = it->second; const PosRec& c = h.back();
@@ -1036,6 +1043,7 @@ struct Lap {   // PSPRECOMP_TAGTEAM_HITCH: where a slow layer frame spends its t
     ~Lap() { if (on && !acc.empty()) std::fprintf(stderr, "[LAYERLAP]%s\n", acc.c_str()); }
 };
 }
+int dissidia_tagteam_split_views();   // tagteam.cpp
 std::recursive_mutex& tagteam_hud_mutex() { static std::recursive_mutex* m = new std::recursive_mutex; return *m; }
 void tagteam_hud_lap_report(int frames) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());   // PSPRECOMP_TTPROF: layer frame laps, ms per frame
     std::fprintf(stderr, "[TTPROF] layer laps ms/frame:"); for (auto& kv : g_lap_acc) std::fprintf(stderr, " %s=%.3f", kv.first.c_str(), kv.second / std::max(1, frames)); std::fprintf(stderr, "\n"); g_lap_acc.clear();
@@ -1056,7 +1064,8 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     const float canvas_w = (!vig_wide_old && ge_draw_widescreen()) ? static_cast<float>(std::max(480, ge_draw_widescreen_width())) : 480.f;
     g_layer.design_w = static_cast<int>(canvas_w); g_pic_shift = (canvas_w - 480.f) * 0.5f; g_pic_w = canvas_w;
     if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOG")) { static float l0 = -1e9f, l1 = -1e9f; const float d0 = spread_dx(0), d1 = spread_dx(1); if (d0 != l0 || d1 != l1) { l0 = d0; l1 = d1; std::fprintf(stderr, "[TTSPREAD] side panels / reserves moved by %.1f (left) %.1f (right), canvas %.0f wide\n", d0, d1, canvas_w); } }
-    L.lap("prep"); g_layer.begin(std::max(2, psp_sddialog::output_scale())); L.lap("begin");
+    const int cell = dissidia_tagteam_split_views() > 1 ? ge_draw_split_scale() : 0;   // split screen: a player's part of the window
+    L.lap("prep"); g_layer.begin(std::max(2, cell ? cell : psp_sddialog::output_scale())); L.lap("begin");
     g_layer.set_shift(g_pic_shift); g_layer.frame_gen(g_view_gen); g_marks_over = pm == 0 && !tagmenu_active(tnow);
     if (any) {
         for (const TagHudOverhead& o : g_overhead) if (!o.target) overhead_bar(o);   // (under the panels; the target's bar last, on top of the others)

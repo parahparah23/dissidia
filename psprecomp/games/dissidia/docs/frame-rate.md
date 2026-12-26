@@ -289,6 +289,10 @@ once per **update** (archive/open-questions/fx.md item 7, archive/fx-components/
 | 105 locus renderer | m2 `0x08964B40` | UV scroll `u -= P+48, v -= P+52` | texture scrolls twice as fast |
 | 106 locus history (weapon / body trails) | `FUN_0896808C` (from m2 `0x089672C4`) | one shift whenever `t += dt` reaches `last + 1`: every update at dt 2 **and** at dt 1 | trails half as long |
 
+Three effects (ch110 zoom blur `FUN_0895BDD4`, `FUN_08960478`, `FUN_0897C4C8`) have two copies of their mesh and flip between them when they
+*draw*, while the update writes the coming copy only. A drawn-only frame therefore draws the copy of its gameplay frame and leaves the number
+alone (`fx_pair_hook`, `PSPRECOMP_FX_PAIR_OLD=1`: as before, every second drawing an old copy).
+
 Fix (`runtime/framerate.cpp`, only at 60 Hz, `PSPRECOMP_FX60=0` turns it off for A/B checks): each of these runs on
 every other update of its own state block, with `instance+352` doubled for that call, so it does exactly what the
 PSP does on a 30 Hz frame and holds in between (as the PSP's picture does). The emitters read dt through the current

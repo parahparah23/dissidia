@@ -1006,8 +1006,17 @@ void plain_button(Canvas &canvas, const input::ButtonPrompts &prompts, PromptKey
     draw_face(canvas, face(prompts, key), {(x0 + x1) / 2.0f * S, (y0 + y1) / 2.0f * S}, r * S, true);
 }
 
-// The game's silver L or R key (a box of its pixels).
-void shoulder_key(Canvas &canvas, const input::ButtonPrompts &prompts, PromptKey key, float x0, float y0, float x1, float y1) {
+// The game's silver L or R key (a box of its pixels). The new one is as wide as the game's own in that box: the text beside it starts right after.
+void shoulder_key(Canvas &canvas, const input::ButtonPrompts &prompts, const std::uint32_t *native, std::uint32_t width, PromptKey key, float x0, float y0, float x1, float y1) {
+    int first = static_cast<int>(x1), last = static_cast<int>(x0) - 1;
+    for (int y = static_cast<int>(y0); y < static_cast<int>(y1); ++y)
+        for (int x = static_cast<int>(x0); x < static_cast<int>(x1); ++x)
+            if (unpack(native[static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)]).a > 100.0f) { first = std::min(first, x); last = std::max(last, x); }
+    if (last - first + 1 >= 10) {
+        canvas.clear(x0, y0, x1, y1);
+        x0 = static_cast<float>(first);
+        x1 = static_cast<float>(last + 1);
+    }
     const KeyCap cap = cap_for(prompts, key);
     if (prompts.style != input::PromptStyle::Keyboard && cap.kind == KeyCap::Kind::Word && cap.word.size() <= 3u) silver_key(canvas, x0, y0, x1, y1, cap.word);
     else key_in_box(canvas, prompts, key, x0, y0, x1, y1);
@@ -1300,8 +1309,8 @@ bool draw_sheet(std::size_t index, Canvas &canvas, const input::ButtonPrompts &p
         round(PromptKey::Cross, {117.0f, 117.0f}, 4.7f, {117.0f, 118.0f}, 9.0f, 7.0f, 9.0f);
         pill(canvas, prompts, PromptKey::Select, 3.0f, 92.0f, 34.0f, 106.0f);
         pill(canvas, prompts, PromptKey::Start, 39.0f, 92.0f, 70.0f, 106.0f);
-        shoulder_key(canvas, prompts, PromptKey::L, 18.0f, 111.0f, 36.0f, 125.0f);
-        shoulder_key(canvas, prompts, PromptKey::R, 36.0f, 111.0f, 54.0f, 125.0f);
+        shoulder_key(canvas, prompts, native, width, PromptKey::L, 18.0f, 111.0f, 36.0f, 125.0f);
+        shoulder_key(canvas, prompts, native, width, PromptKey::R, 36.0f, 111.0f, 54.0f, 125.0f);
         return true;
     case kBattle:
         round(PromptKey::Cross, {79.0f, 19.0f}, 12.0f, {79.0f, 19.0f}, 19.0f, 15.0f, 17.0f);
@@ -1325,7 +1334,7 @@ bool draw_sheet(std::size_t index, Canvas &canvas, const input::ButtonPrompts &p
         plain(PromptKey::Triangle, 14.0f, 25.0f, 25.0f, 35.0f, true);
         plain(PromptKey::Circle, 25.0f, 25.0f, 34.0f, 34.0f, true);
         plain(PromptKey::Square, 34.0f, 25.0f, 43.0f, 34.0f, true);
-        shoulder_key(canvas, prompts, PromptKey::R, 46.0f, 30.0f, 64.0f, 42.0f);
+        shoulder_key(canvas, prompts, native, width, PromptKey::R, 46.0f, 30.0f, 64.0f, 42.0f);
         return true;
     case kManual: manual_badge(canvas, prompts); return true;
     case kLetters: {

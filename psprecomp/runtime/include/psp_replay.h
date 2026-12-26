@@ -11,6 +11,8 @@ struct GeTakeFrame;   // psp_ge_draw.h
 // A game frame that began at T is shown from T + delay on and reaches its own state 1/30 s later. The delay follows what
 // the machine needs to have a recording ready in time. With vertical sync there is one picture per refresh, blended for
 // the moment that refresh comes; without it one whenever the frame rate setting allows.
+// Split screen: a game frame has one list per view (psp_split_set), all handed over with the same tick; it is shown once
+// they are all recorded, every picture with all views at the same blend.
 // PSPRECOMP_REPLAY=0: off. PSPRECOMP_REPLAY_LOG=1: a [REPLAY] line every 5 s.
 
 // Any thread: the game leaves the pictures between its frames to the replay.

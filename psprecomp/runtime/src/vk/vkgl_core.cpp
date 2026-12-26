@@ -83,11 +83,12 @@ struct TakeImg {
     bool in_u = false, in_t = false;
     VkImageLayout u_first = VK_IMAGE_LAYOUT_UNDEFINED, u_now = VK_IMAGE_LAYOUT_UNDEFINED, t_first = VK_IMAGE_LAYOUT_UNDEFINED, t_now = VK_IMAGE_LAYOUT_UNDEFINED;
     bool loaded = false, written = false;   // its old contents are used / it is drawn into
-    Img keep;                               // both: the contents before the first play, put back before every later one
+    bool before = false, after = false;     // by a take of its group that is played before / after it, too (take_group)
+    Img keep;                               // used and then overwritten: the contents before the first play, put back before every later one
 };
 struct Take : Frame {
     uint64_t id = 0;
-    bool closed = false, played = false, dead = false;
+    bool closed = false, played = false, dead = false, grouped = false;
     VkCommandBuffer u = VK_NULL_HANDLE, t = VK_NULL_HANDLE;
     float blend_t = 1.f;                 // the blend its uniform memory holds now ...
     bool turned = false; TakeTurn turn;  // ... and the late turn
@@ -2062,14 +2063,15 @@ bool read_pixels(int x, int y, int w, int h, GLenum fmt, GLenum type, void* out)
 //  - Image layouts. What an image looks like when the take is played is not known while it is recorded: the take notes the layout its first
 //    use needs and the one it leaves (TakeImg), and each play brings the images there first.
 //  - Contents. A play must not see what the play before drew: an image the take reads and later overwrites is copied before the first play
-//    and put back before the others (TakeImg::keep). Targets that start with a full clear need nothing.
+//    and put back before the others (TakeImg::keep). Targets that start with a full clear need nothing. Takes that are played together
+//    (take_group) count as one: what one of them reads and a later one overwrites is kept too, what an earlier one draws is not.
 //  - Matrices. Each uniform block whose matrices moved since the previous game frame has jobs {place, previous, recorded}: a compute
 //    program writes the blend into the take's uniform memory before the drawing runs.
 //  - Late turn. The view can be turned once more when a picture is shown (TakeTurn): the projections that draw the scene are multiplied by it.
 // Objects a take uses (images, buffers, framebuffers) are freed when the newest take that uses them is retired: played or dropped, and its
 // last play finished on the GPU. Takes retire in order.
 
-static constexpr int kTakes = 6;
+static constexpr int kTakes = 24;   // (made as they are needed: about 4 with one view, 5 times the views with split screen)
 
 static const char* const kBlendShader = R"(#version 450
 layout(local_size_x = 64) in;
@@ -2272,7 +2274,7 @@ static void take_play_one(Take& k, float t, const TakeTurn* turn = nullptr) {
     // contents the drawing uses and then overwrites
     bool copies = false;
     for (TakeImg& e : k.imgs) {
-        if (!e.in_t || !e.loaded || !e.written) continue;
+        if (!e.in_t || !e.loaded || e.before || !(e.written || e.after)) continue;
         if (!k.played) {
             const bool ds = (e.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
             if (e.cell->layout == VK_IMAGE_LAYOUT_UNDEFINED) continue;   // never drawn into so far: there is nothing to keep
@@ -2395,7 +2397,7 @@ unsigned long long take_begin() {
     Take* k = gl.take_free.back(); gl.take_free.pop_back();
     recording_reset(*k);
     k->id = gl.take_next++;
-    k->closed = k->played = k->dead = false;
+    k->closed = k->played = k->dead = k->grouped = false;
     k->blend_t = 1.f; k->turned = false; k->last_serial = 0;
     k->vtx.clear(); k->vsrc_used = 0;
     k->info = TakeInfo{};
@@ -2447,6 +2449,21 @@ bool take_play(unsigned long long id, float t, const TakeTurn* turn) {
 void take_view(unsigned long long id) { if (G) G->take_shown = id; }
 unsigned take_unseen() { return G ? std::exchange(G->take_unseen, 0u) : 0u; }
 void take_drop(unsigned long long id) { if (G) for (Take* k : G->take_q) if (k->id <= id) k->dead = true; }
+void take_drop_one(unsigned long long id) { if (G) for (Take* k : G->take_q) if (k->id == id) k->dead = true; }
+void take_group(const unsigned long long* ids, int n) {
+    if (!G) return;
+    Take* k[8]; int m = 0;
+    for (int i = 0; i < n && m < 8; i++) for (Take* q : G->take_q) if (q->id == ids[i] && q->closed) { k[m++] = q; break; }
+    if (m < 2 || k[0]->grouped) return;
+    static std::vector<std::pair<VkImage, int>> drawn;   // (render thread)
+    drawn.clear();
+    for (int i = 0; i < m; i++) { k[i]->grouped = true; for (const TakeImg& e : k[i]->imgs) if (e.in_t && e.written) drawn.push_back({e.image, i}); }
+    for (int i = 0; i < m; i++) {
+        if (k[i]->played) continue;   // (drawn already, for what came after it: what it read then is not known any more)
+        for (TakeImg& e : k[i]->imgs) if (e.in_t && e.loaded)
+            for (const auto& d : drawn) if (d.first == e.image) { if (d.second < i) e.before = true; else if (d.second > i) e.after = true; }
+    }
+}
 void take_drop_all() {
     if (!G) return;
     if (G->take) take_break("dropped");

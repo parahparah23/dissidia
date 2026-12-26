@@ -328,6 +328,27 @@ static PspDebugReply handle_analog(const char* args, bool right = false) {
     return make_ok_empty();
 }
 
+// P <player 2..4> <mask hex> <x> <y> <ms>: hold a local player's (split screen) buttons and left stick.
+void psp_input_local_inject(int p, uint32_t buttons, uint32_t analog, int ms);
+static PspDebugReply handle_local_pad(const char* args) {
+    int p = 0, ms = 0; unsigned mask = 0, x = 128, y = 128;
+    if (std::sscanf(args, "%d %x %u %u %d", &p, &mask, &x, &y, &ms) != 5 || p < 2 || p > 4 || x > 255 || y > 255) return make_err("bad-args");
+    psp_input_local_inject(p - 1, mask, x | (y << 8), std::clamp(ms, 0, 60000));
+    return make_ok_empty();
+}
+
+// J <1..4> <mask hex, bit = SDL_CONTROLLER_BUTTON_*> <x> <y> <ms>: a virtual test controller (PSPRECOMP_TEST_VPADS), sticks -32768..32767.
+// J <1..4> off | on: unplugs it / plugs it in again.
+void psp_input_test_vpad(int i, uint32_t btn, int lx, int ly, int ms);
+void psp_input_test_vpad_plug(int i, bool in);
+static PspDebugReply handle_test_vpad(const char* args) {
+    int p = 0, x = 0, y = 0, ms = 0; unsigned mask = 0; char w[8] = "";
+    if (std::sscanf(args, "%d %7s", &p, w) == 2 && p >= 1 && p <= 4 && (!std::strcmp(w, "on") || !std::strcmp(w, "off"))) { psp_input_test_vpad_plug(p - 1, !std::strcmp(w, "on")); return make_ok_empty(); }
+    if (std::sscanf(args, "%d %x %d %d %d", &p, &mask, &x, &y, &ms) != 5 || p < 1 || p > 4) return make_err("bad-args");
+    psp_input_test_vpad(p - 1, mask, std::clamp(x, -32768, 32767), std::clamp(y, -32768, 32767), std::clamp(ms, 0, 60000));
+    return make_ok_empty();
+}
+
 static PspDebugReply handle_screenshot(const char* args) {
     const char* path = skip_spaces(args);
     if (*path == '\0') return make_err("bad-path");
@@ -522,6 +543,12 @@ PspDebugReply psp_debug_handle_line(const char* line,
     }
     if (line[0] == 'A' && line[1] == '2' && line[2] == ' ') {
         return handle_analog(line + 3, true);
+    }
+    if (line[0] == 'P' && line[1] == ' ') {
+        return handle_local_pad(line + 2);
+    }
+    if (line[0] == 'J' && line[1] == ' ') {
+        return handle_test_vpad(line + 2);
     }
     if (line[0] == 'A' && line[1] == ' ') {
         return handle_analog(line + 2);

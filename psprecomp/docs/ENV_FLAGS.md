@@ -308,6 +308,7 @@ flags toggle individual experimental fixes/band-aids in a game module.
 |------|---------|------------|--------|
 | `PSPRECOMP_PC_TRACE` | `runtime/src/psp_dispatch.cpp` (declared `crates/psp-emitter/src/cpp_generator.rs`) | `=1` | Logs every generated-function entry with per-address frequency counting; dumps a summary at exit. No-op otherwise. |
 | `PSPRECOMP_FUNC_TRACE` | `runtime/src/psp_dispatch.cpp` | `=1` | Turns the per-function-entry bookkeeping of `psp_trace_checkpoint` on (last/previous function address, the 32-entry ring used by `[LOOKUP_MISS_CTX]`/`NANTRAP`/`FN_WATCH_RING`/`PKG_TRACE` dumps, the cross-thread ring behind the debug socket `I` command). **Off by default**: the checkpoint is then one load and a return (it ran on every generated function entry, ~6% of the game thread). Also switched on by `MEM_WATCH`, `ARG_WATCH`, `FIRSTCALL`, `LKP_LOG`, `PC_TRACE`, `VFPU_NANTRAP`, `FN_WATCH_RING`, `PKG_TRACE` and the debug socket `M` command. |
+| `PSPRECOMP_SHOT_KEY` | `runtime/src/psp_ge_draw.cpp` | hex number | The debug socket's `S <file>` writes the render target with this key (e.g. `044000`) instead of the current one. `FT <n>` logs every draw of the next n frames (`[FTRACE]`), with colour, vertex address and, for screen effects, the texture transform and vertices |
 | `PSPRECOMP_MEM_LOG`, `PSPRECOMP_MEM_MAP` | `runtime/src/psp_mem_report.cpp` | seconds / `=1` | The log has one `[MEM] <when>: resident N MB, own N MB, peak N MB \| <owner> N MB, ...` line where a scene starts or ends (start, menu, battle start, battle end, 600 frames into a menu or a battle, the rollback tracker's start and stop). `resident` is what is in RAM, `own` the process's own memory without files and libraries (Windows: everything it has committed, Linux: what it has touched), the names after the bar are the big owners' own counts (`psp_mem::owner`). MEM_LOG adds such a line every so many seconds. MEM_MAP adds to every line the sums per kind of memory and the 20 largest regions of the address space (some milliseconds each time). |
 | `PSPRECOMP_ASYNC_PRESENT` | `runtime/src/psp_render_queue.cpp`, `hle/psp_hle_display.cpp` | `=1` | Frame pipelining prototype: `sceDisplaySetFrameBuf` returns once the present is queued instead of when the render thread has finished it, so the next frame's game logic overlaps the present. Default off. |
 | `PSPRECOMP_REPLAY`, `PSPRECOMP_REPLAY_LOG` | `games/dissidia/runtime/framerate.cpp`, `runtime/src/psp_replay.cpp` | `=0` / `=1` | Frame replay (docs/GRAPHICS.md): `0` turns it off, a fight above 30 fps then runs the game's drawing code for every picture. `_LOG=1`: a `[REPLAY]` line every 5 s. |
@@ -346,7 +347,8 @@ flags toggle individual experimental fixes/band-aids in a game module.
 
 Flags read only by a game module live with that module in `games/<id>/runtime/` and are
 compiled only under its `-DPSPRECOMP_GAME=<id>`. For Dissidia 012 see
-`games/dissidia/README.md` and `games/dissidia/docs/steamdeck.md`; for loading `games/dissidia/docs/loading.md`.
+`games/dissidia/README.md` and `games/dissidia/docs/steamdeck.md`; for loading `games/dissidia/docs/loading.md`;
+for split screen `games/dissidia/docs/split-screen.md`.
 
 ## Where each flag is referenced
 

@@ -41,6 +41,7 @@ void ge_draw_take_check_grab(int, uint32_t) {}
 void ge_draw_take_check_pictures(bool) {}
 void ge_draw_take_check_play(const GeTakeFrame&, float) {}
 void ge_draw_take_check_compare(float, bool) {}
+void ge_draw_split_tag(int, int) {}
 bool psp_replay_on() { return replay; }
 bool psp_replay_showing() { return false; }
 void psp_replay_run(bool) {}

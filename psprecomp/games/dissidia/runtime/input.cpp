@@ -201,11 +201,15 @@ struct SyncHeading { bool valid = false; float nx = 0.f, ny = 0.f; };
 SyncHeading g_sync_heading[2];
 int heading_slot(uint32_t pad) { return pad == PAD_MGR ? 0 : pad == PAD_MGR + 0x60u ? 1 : -1; }
 
+}  // namespace
+bool dissidia_split_is_pad(uint32_t slot);   // tagteam.cpp: split screen: this pad slot is a local player's (2..4)
+namespace {
 bool walk_eligible(uint32_t pad) {
     if (!pad || rdw(pad + 0x34u) != LOGICAL_PAD_VT) return false;           // a CPU brain's or the null pad: the game's way
     if ((rdw(pad + 0x44u) & 1u) || !rdw(pad + 0x4Cu)) return false;         // disabled, or no action map
     if (rdw(PAD_MGR + 0x264u) & 3u) return false;                           // replay playback / muted
     const uint32_t src = rdw(pad + 0x40u);
+    if (dissidia_split_is_pad(src)) return (!g_walk_battle || !g_walk_local) ? false : rdf(pad + 0x2Cu) > 0.f;   // split screen: his own stick
     if (src != PAD_MGR && src != PAD_MGR + 0x60u) return false;             // a player's raw pad (raw[0] / raw[1]), not a CPU's
     if (rdw(src + 0x50u) == 1u) {                                           // injected: an online battle or a replay
         if (!dissidia_comm_link_active()) {                                 // the game's exchange (8-way words) or a replay
@@ -245,6 +249,7 @@ void walk_input_hook(uint8_t* rdram, recomp_context* ctx) {
     g_walk_walker = static_cast<uint32_t>(ctx->r[5]);
     g_walk_dx = rdf(pad + 0x20u); g_walk_dy = rdf(pad + 0x24u); g_walk_sync = false;
     if (rdw(rdw(pad + 0x40u) + 0x50u) == 1u && !dissidia_comm_link_active()) { const int hs = heading_slot(rdw(pad + 0x40u)); if (hs >= 0 && g_sync_heading[hs].valid) { g_walk_dx = g_sync_heading[hs].nx; g_walk_dy = g_sync_heading[hs].ny; g_walk_sync = true; } }
+    if (dissidia_split_is_pad(rdw(pad + 0x40u))) g_walk_sync = true;   // (the camera's follow stays the game's own: his right stick is the D-pad camera)
     g_orig_walk(rdram, ctx);
     g_walk_sp = prev_sp; g_walk_walker = prev_walker; g_walk_dx = pdx; g_walk_dy = pdy;
     walk_log_out(pad, out_vec);

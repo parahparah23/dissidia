@@ -908,6 +908,10 @@ target_compile_definitions(test_fep_log PRIVATE PSP_FEP_LOG_PURE)
 target_compile_options(test_fep_log PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME fep_log_tests COMMAND test_fep_log)
 
+add_executable(test_local_seats tests/test_local_seats.cpp)
+target_compile_features(test_local_seats PRIVATE cxx_std_17)
+add_test(NAME local_seats_tests COMMAND test_local_seats)
+
 # The [MEM] line's numbers (psp_mem_report.h) against memory the test itself takes and gives back.
 add_executable(test_mem_report tests/test_mem_report.cpp src/psp_mem_report.cpp)
 target_include_directories(test_mem_report PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)

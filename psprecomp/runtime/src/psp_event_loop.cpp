@@ -1,3 +1,4 @@
+#include "psp_local_seats.h"
 #include "psp_rumble.h"
 #include "psp_startup.h"
 #include "psp_crashreport.h"
@@ -267,9 +268,47 @@ std::string pad_guid(SDL_GameController* gc) {
     if (gc) SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(SDL_GameControllerGetJoystick(gc)), guid, sizeof guid);
     return guid;
 }
+// Local players (psp_input_set_local_players): which player (0..3) a pad belongs to, -1 = nobody. Main thread.
+std::atomic<int> g_local_n{0};
+struct LocalPad { std::atomic<uint32_t> buttons{0}, analog{0x8080}; std::atomic<bool> present{false}; std::atomic<uint32_t> inj_b{0}, inj_a{0x8080}; std::atomic<int64_t> inj_until{0}; };
+LocalPad g_local_pad[4];
+// A vJoy device (a virtual joystick driver, vid:pid 1234:bead) is always "connected", also when nothing feeds it: it gets no place among
+// the local players until a button of it is pressed. PSPRECOMP_SPLIT_VJOY=1: counted like any controller.
+bool pad_idle_virtual(SDL_JoystickID id) {
+    static const bool count_it = std::getenv("PSPRECOMP_SPLIT_VJOY") != nullptr; static std::set<SDL_JoystickID> used;
+    if (count_it || used.count(id)) return false;
+    const auto it = g_pads.find(id); if (it == g_pads.end() || !it->second) return false;
+    if (SDL_GameControllerGetVendor(it->second) != 0x1234 || SDL_GameControllerGetProduct(it->second) != 0xBEAD) return false;
+    const auto st = g_pstate.find(id); if (st == g_pstate.end() || !st->second.btn) return true;
+    used.insert(id); return false;
+}
+PspLocalSeats g_seats;   // kept between battles (psp_local_seats.h)
+void seats_sync() {
+    const int now = g_local_n.load(std::memory_order_relaxed), n = now >= 2 ? now : g_seats.n;
+    if (n < 2) return;
+    std::vector<PspLocalSeats::Pad> v;
+    for (auto& pr : g_pads) {
+        if (g_hidden.count(pr.first) || pad_idle_virtual(pr.first)) continue;
+        const char* serial = nullptr;
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+        serial = SDL_GameControllerGetSerial(pr.second);
+#endif
+        const auto st = g_pstate.find(pr.first);
+        v.push_back({static_cast<int>(pr.first), pad_guid(pr.second), serial ? serial : "", st != g_pstate.end() && st->second.btn != 0});
+    }
+    if (!g_seats.update(n, g_p1_pad, v)) return;
+    std::fprintf(stderr, "[LOCALPAD] %d players, controllers (id):", n);
+    for (int s = 0; s < n; s++) { const int id = g_seats.id[static_cast<size_t>(s)]; if (id >= 0) std::fprintf(stderr, " P%d=%d", s + 1, id); else std::fprintf(stderr, " P%d=%s", s + 1, s ? "none" : "keyboard"); }
+    std::fprintf(stderr, "\n");
+}
+int pad_player(SDL_JoystickID which) {
+    if (g_local_n.load(std::memory_order_relaxed) < 2 || !g_pads.count(which)) return 0;
+    return g_seats.seat_of(static_cast<int>(which));
+}
 bool pad_allowed(SDL_JoystickID which) {
     if (which == PSP_TOUCH_PAD_ID) return true;   // the on-screen controls are player 1's, whatever pad is chosen
     if (g_hidden.count(which)) return false;
+    if (pad_player(which) != 0) return false;   // another local player's
     if (g_p1_pad.empty()) return true;
     if (g_p1_pad == "keyboard") return false;
     auto it = g_pads.find(which);
@@ -339,8 +378,43 @@ uint8_t axis_to_psp_raw(int16_t v) {
     return static_cast<uint8_t>(p < 0 ? 0 : p > 255 ? 255 : p);
 }
 
+int16_t trigger_threshold();   // below
+// The controllers of local players 2..4 (main thread, whenever a pad or the focus changes).
+void publish_local_pads() {
+    seats_sync();
+    const int n = g_local_n.load(std::memory_order_relaxed);
+    bool have[4] = {};
+    if (n > 1) {
+        static const bool pad_bg = env_flag("PSPRECOMP_PAD_BACKGROUND");
+        const bool live = (pad_bg || SDL_GetKeyboardFocus() != nullptr) && !psp_settings_menu_open() && !psp_debug_cam_active();
+        const int16_t thr = trigger_threshold();
+        for (auto& pr : g_pads) {
+            if (g_hidden.count(pr.first)) continue;
+            const int p = pad_player(pr.first); if (p < 1 || p > 3) continue;
+            uint32_t m = 0, a = 0x8080;
+            if (live) {
+                const PadState& st = g_pstate[pr.first]; const padmap::Layout lay = padmap::layout(pad_guid(pr.second));
+                for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; ++i) if ((st.btn >> i) & 1u) m |= lay.in[i];
+                if (st.lt > thr) m |= lay.in[padmap::I_LT];
+                if (st.rt > thr) m |= lay.in[padmap::I_RT];
+                {   // the right stick turns the camera with the game's own D-pad camera (player 1 has the free camera instead)
+                    const int rx = SDL_GameControllerGetAxis(pr.second, SDL_CONTROLLER_AXIS_RIGHTX), ry = SDL_GameControllerGetAxis(pr.second, SDL_CONTROLLER_AXIS_RIGHTY);
+                    if (rx > 14000) m |= P_RIGHT; else if (rx < -14000) m |= P_LEFT;
+                    if (ry > 14000) m |= P_DOWN; else if (ry < -14000) m |= P_UP;
+                }
+                a = axis_to_psp(SDL_GameControllerGetAxis(pr.second, SDL_CONTROLLER_AXIS_LEFTX)) | (static_cast<uint32_t>(axis_to_psp(SDL_GameControllerGetAxis(pr.second, SDL_CONTROLLER_AXIS_LEFTY))) << 8);
+            }
+            g_local_pad[p].buttons.store(m & ~padmap::CAM, std::memory_order_relaxed); g_local_pad[p].analog.store(a, std::memory_order_relaxed);
+            have[p] = true;
+        }
+    }
+    for (int p = 1; p < 4; p++) { if (!have[p]) { g_local_pad[p].buttons.store(0, std::memory_order_relaxed); g_local_pad[p].analog.store(0x8080, std::memory_order_relaxed); }
+        if (g_local_pad[p].present.exchange(have[p]) != have[p]) std::fprintf(stderr, "[LOCALPAD] player %d: %s\n", p + 1, have[p] ? "controller connected" : "no controller"); }
+}
+
 // Recompute the published host state from all sources.
 void publish_input() {
+    publish_local_pads();
     // Pads work in the background (SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS), so with two instances a pad would drive
     // both: only the window with keyboard focus listens (PSPRECOMP_PAD_BACKGROUND=1: also unfocused). Pad state is
     // still tracked, so a held button is right again on regaining focus.
@@ -454,6 +528,43 @@ void test_fill_pad(SDL_GameController* gc, PspInputSample* out) {
 SDL_GameController* psp_rumble_p1_pad() { return test_p1_pad(); }   // psp_rumble.cpp (event loop thread)
 
 // ---- Test Controls (Settings > Controls): the input a player would give the game, readable while the menu hides it ----
+void psp_input_set_local_players(int n) { g_local_n.store(n >= 2 && n <= 4 ? n : 0, std::memory_order_relaxed); }   // the event loop hands the pads over
+static int64_t local_now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+void psp_input_local_inject(int p, uint32_t buttons, uint32_t analog, int ms) {
+    if (p < 1 || p > 3) return;
+    g_local_pad[p].inj_b.store(buttons); g_local_pad[p].inj_a.store(analog); g_local_pad[p].inj_until.store(local_now_ms() + ms);
+}
+bool psp_input_local_pad(int p, uint32_t* buttons, uint32_t* analog) {
+    if (p < 1 || p > 3) return false;
+    const LocalPad& l = g_local_pad[p];
+    if (local_now_ms() < l.inj_until.load(std::memory_order_relaxed)) { *buttons = l.inj_b.load(std::memory_order_relaxed); *analog = l.inj_a.load(std::memory_order_relaxed); return true; }
+    *buttons = l.buttons.load(std::memory_order_relaxed); *analog = l.analog.load(std::memory_order_relaxed);
+    return l.present.load(std::memory_order_relaxed);
+}
+// Test aid: PSPRECOMP_TEST_VPADS=<1..4> connects that many virtual game controllers (SDL's own, seen by this program only), driven by the debug
+// socket's J command: split screen's real controller path without controllers. Attached and set on the event loop's thread.
+struct TestVpad { int dev = -1; SDL_Joystick* js = nullptr; std::atomic<uint32_t> btn{0}; std::atomic<int> lx{0}, ly{0}; std::atomic<int64_t> until{0}; std::atomic<bool> in{true}; };
+static TestVpad g_tpad[4];
+void psp_input_test_vpad(int i, uint32_t btn, int lx, int ly, int ms) { if (i < 0 || i > 3) return; g_tpad[i].btn = btn; g_tpad[i].lx = lx; g_tpad[i].ly = ly; g_tpad[i].until = local_now_ms() + ms; }
+void psp_input_test_vpad_plug(int i, bool in) { if (i >= 0 && i < 4) g_tpad[i].in = in; }
+static void test_vpads_tick() {
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+    static const int n = [] { const char* e = std::getenv("PSPRECOMP_TEST_VPADS"); return e ? std::clamp(std::atoi(e), 0, 4) : 0; }();
+    static uint32_t tried = 0;   // bit i: this plugging-in was tried
+    for (int i = 0; i < n; i++) { TestVpad& t = g_tpad[i];
+        if (!t.in.load()) { tried &= ~(1u << i);
+            if (t.js) { const SDL_JoystickID id = SDL_JoystickInstanceID(t.js); SDL_JoystickClose(t.js); t.js = nullptr;
+                for (int d = 0; d < SDL_NumJoysticks(); d++) if (SDL_JoystickGetDeviceInstanceID(d) == id) { std::fprintf(stderr, "[TESTPAD] virtual controller %d: unplugged %s\n", i + 1, SDL_JoystickDetachVirtual(d) == 0 ? "" : SDL_GetError()); break; } } }
+        else if (!t.js && !(tried >> i & 1u)) { tried |= 1u << i;
+            const int d = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, SDL_CONTROLLER_AXIS_MAX, SDL_CONTROLLER_BUTTON_MAX, 0);
+            if (d >= 0) t.js = SDL_JoystickOpen(d);
+            std::fprintf(stderr, "[TESTPAD] virtual controller %d: device %d %s\n", i + 1, d, t.js ? "open" : SDL_GetError());
+            if (t.js) { SDL_JoystickSetVirtualAxis(t.js, SDL_CONTROLLER_AXIS_TRIGGERLEFT, -32768); SDL_JoystickSetVirtualAxis(t.js, SDL_CONTROLLER_AXIS_TRIGGERRIGHT, -32768); } } }
+    for (int i = 0; i < n; i++) if (g_tpad[i].js) { const bool on = local_now_ms() < g_tpad[i].until.load(); const uint32_t m = on ? g_tpad[i].btn.load() : 0u;
+        for (int k = 0; k < SDL_CONTROLLER_BUTTON_MAX; k++) SDL_JoystickSetVirtualButton(g_tpad[i].js, k, (m >> k) & 1u ? SDL_PRESSED : SDL_RELEASED);
+        SDL_JoystickSetVirtualAxis(g_tpad[i].js, SDL_CONTROLLER_AXIS_LEFTX, static_cast<Sint16>(on ? g_tpad[i].lx.load() : 0)); SDL_JoystickSetVirtualAxis(g_tpad[i].js, SDL_CONTROLLER_AXIS_LEFTY, static_cast<Sint16>(on ? g_tpad[i].ly.load() : 0)); }
+#endif
+}
 int psp_input_sample_players() { return 2; }
 bool psp_input_sample(int player, PspInputSample* out) {
     *out = PspInputSample{};
@@ -585,6 +696,7 @@ void pad_reconcile() {
     for (SDL_JoystickID id : g_hidden)
         if (!now.count(id) && g_pads.count(id)) std::fprintf(stderr, "[PAD] \"%s\" (id %d) counts again\n", SDL_GameControllerName(g_pads[id]), int(id));
     g_hidden = now;
+    seats_sync();
     recompute_pad();
     publish_input();
     prompts_update();
@@ -790,7 +902,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
             if (down) g_pstate[ev.cbutton.which].btn |= 1u << ev.cbutton.button; else g_pstate[ev.cbutton.which].btn &= ~(1u << ev.cbutton.button);
         }
         if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) g_l3_raw = down;
-        if (!pad_allowed(ev.cbutton.which)) return;   // Controls > Player 1 Controller: another pad
+        if (!pad_allowed(ev.cbutton.which)) { publish_local_pads(); return; }   // Controls > Player 1 Controller: another pad
         {   // debug camera (psp_debug_cam.h): SELECT + R3 on / off; while on START runs / stops the game, R3 alone puts the camera back
             const uint32_t held = g_pstate[ev.cbutton.which].btn;
             const bool sel = held & (1u << SDL_CONTROLLER_BUTTON_BACK), r3 = held & (1u << SDL_CONTROLLER_BUTTON_RIGHTSTICK);
@@ -822,7 +934,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
     case SDL_CONTROLLERAXISMOTION:
         if (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) g_pstate[ev.caxis.which].lt = ev.caxis.value;
         else if (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) g_pstate[ev.caxis.which].rt = ev.caxis.value;
-        if (!pad_allowed(ev.caxis.which)) return;
+        if (!pad_allowed(ev.caxis.which)) { publish_local_pads(); return; }
         if ((ev.caxis.value > 16000 || ev.caxis.value < -16000) && (g_last_device != 2 || g_last_pad != ev.caxis.which)) {
             g_last_device = 2; g_last_pad = ev.caxis.which; prompts_update();
         }
@@ -1531,10 +1643,13 @@ void psp_event_loop(uint8_t* rdram) {
     struct QuitMark { ~QuitMark() { psp_crash::mark_clean_exit(); } } quit_mark;   // any way out of the loop = orderly quit (in-game Quit, settings, window, signal)
     while (!g_should_exit.load()) {
         // 1. Pump SDL events (window close, keyboard input)
+        test_vpads_tick();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             handle_sdl_event(ev);
         }
+        { static int seen = 0; const int n = g_local_n.load(std::memory_order_relaxed);   // local players on / off: the pads change hands, nothing stays held
+          if (n != seen) { seen = n; seats_sync(); g_lx_raw = g_ly_raw = g_rx_raw = g_ry_raw = 0; recompute_pad(); publish_input(); prompts_update(); } }
         if (!g_pads_known) { g_pads_known = true; prompts_update(); }   // the pads connected at start are open now
         psp_rumble_pump();   // controller vibration asked for by the game (psp_rumble.h)
         mouse_camera_tick();
@@ -1684,6 +1799,7 @@ std::vector<std::pair<std::string, std::string>> psp_input_pads() {
 }
 void psp_input_set_p1_controller(const std::string& choice) {
     g_p1_pad = choice == "any" ? "" : choice;
+    seats_sync();
     g_lx_raw = g_ly_raw = g_rx_raw = g_ry_raw = 0;   // nothing stays held from a pad that no longer counts
     recompute_pad();
     publish_input();

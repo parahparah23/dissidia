@@ -29,8 +29,12 @@ std::atomic<bool> g_on{false};
 std::atomic<int> g_fps{0};
 
 // Everything below belongs to the render thread.
-struct Item { GeTakeFrame f; tp tick; double len; };   // len: ms from its first picture to its own state
+struct Item {                    // a game frame: its recording, with split screen one per view
+    GeTakeFrame f[4]; int n = 1; tp tick; double len = kTickMs;   // len: ms from its first picture to its own state
+    const GeTakeFrame& newest() const { const GeTakeFrame* m = f; for (int i = 1; i < n; i++) if (f[i].id > m->id) m = &f[i]; return *m; }
+};
 std::deque<Item> g_q;            // [0] is on the screen, the others wait
+Item g_part; unsigned g_part_have = 0;   // split screen: the game frame whose views are being recorded, and which of them are there
 double g_delay = 0;              // ms from a game frame's start to its first picture
 double g_want = 0;               // where it is going
 double g_ready[64]; unsigned g_ready_n = 0;   // ms from a game frame's start to its recording, the last ones
@@ -126,25 +130,25 @@ bool show(tp now, tp vis) {
     const double dt = std::clamp(to_ms(vis - g_vis), 0.0, kTickMs);
     g_delay += std::clamp(g_want - g_delay, -0.01 * dt, 0.08 * dt);
     bool advanced = false;
-    while (g_q.size() > 1 && vis >= start_of(g_q[1])) { ge_draw_take_drop(g_q.front().f); g_q.pop_front(); advanced = true; }
+    while (g_q.size() > 1 && vis >= start_of(g_q[1])) { ge_draw_take_drop(g_q.front().newest()); g_q.pop_front(); advanced = true; }
     const Item& it = g_q.front();
     const double raw = to_ms(vis - start_of(it)) / it.len;
     const float t = static_cast<float>(std::clamp(raw, 0.0, 1.0));
     if (raw > 1.02) { g_st.held++; }
-    const bool turned = ge_draw_take_late(it.f, t, vis);   // what the player has turned the camera by since
-    if (!turned && it.f.id == g_last_id && std::fabs(t - g_last_t) < 1e-4f) {   // the same picture again (the game is late or stands still)
+    const bool turned = it.n == 1 && ge_draw_take_late(it.f[0], t, vis);   // what the player has turned the camera by since
+    if (!turned && it.f[0].id == g_last_id && std::fabs(t - g_last_t) < 1e-4f) {   // the same picture again (the game is late or stands still)
         g_vis = vis;
         if (now - g_drawn < std::chrono::milliseconds(33)) return true;
         g_drawn = now;
-        return ge_draw_take_present(it.f, t);   // the overlays over it may have changed
+        return ge_draw_take_group(it.f, it.n, t);   // the overlays over it may have changed
     }
     if (g_last_t >= 0 && g_st.t0.time_since_epoch().count()) {   // how even the motion is: blend steps against the time between the pictures
         const double err = (advanced ? (1.0 - g_last_t) * g_last_len + t * it.len : (t - g_last_t) * it.len) - to_ms(vis - g_vis);
         g_st.st += err; g_st.st2 += err * err; g_st.nst++;
         if (vsync() && vis - g_vis > g_rf.period * 3 / 2) g_st.missed++;
     }
-    if (!ge_draw_take_present(it.f, t)) return false;
-    g_last_id = it.f.id; g_last_t = t; g_last_len = it.len; g_vis = vis; g_drawn = now;
+    if (!ge_draw_take_group(it.f, it.n, t)) return false;
+    g_last_id = it.f[0].id; g_last_t = t; g_last_len = it.len; g_vis = vis; g_drawn = now;
     g_st.shown++;
     return true;
 }
@@ -172,9 +176,20 @@ void psp_replay_set(bool on, int fps) {
 
 bool psp_replay_showing() { return !g_q.empty(); }
 
+static void part_drop() {
+    for (int i = 0; i < 4; i++) if ((g_part_have >> i) & 1u) ge_draw_take_drop_one(g_part.f[i]);
+    g_part_have = 0;
+}
+
 void psp_replay_add(const GeTakeFrame& f, tp tick, double tick_ms, double list_ms) {
     const tp now = clk::now();
     g_list_ms += (std::min(list_ms, 60.0) - g_list_ms) * (list_ms > g_list_ms ? 0.3 : 0.05);
+    const int views = std::clamp(f.split_n, 1, 4), view = std::clamp(f.split_view, 0, views - 1);
+    if (g_part_have && (g_part.n != views || g_part.tick != tick || ((g_part_have >> view) & 1u))) part_drop();   // the views it still lacked are not coming any more
+    g_part.f[view] = f; g_part.n = views; g_part.tick = tick; g_part.len = std::max(tick_ms, 1.0);
+    g_part_have |= 1u << view;
+    if (g_part_have != (1u << views) - 1u) return;   // the others follow
+    g_part_have = 0;
     const double ready = std::clamp(to_ms(now - tick), 0.0, 200.0);
     g_ready[g_ready_n++ % 64] = ready;
     // Long enough for all but the slowest recording of the last two seconds.
@@ -184,13 +199,14 @@ void psp_replay_add(const GeTakeFrame& f, tp tick, double tick_ms, double list_m
     g_st.ticks++;
     if (g_q.empty()) { g_delay = g_want + 2.0; g_step = g_vis = tp{}; g_last_t = -1.f; g_last_id = 0; }
     else if (const tp s = tick + ms(g_delay); g_vis > s) { g_st.late++; g_st.late_ms += to_ms(g_vis - s); }
-    g_q.push_back(Item{f, tick, std::max(tick_ms, 1.0)});
+    g_q.push_back(g_part);
     g_next = now;
 }
 
 void psp_replay_stop() {
+    part_drop();
     if (g_q.empty()) return;
-    ge_draw_take_drop(g_q.back().f);
+    ge_draw_take_drop(g_q.back().newest());
     g_q.clear();
     g_next = tp::max();
     g_ready_n = 0;
@@ -219,7 +235,7 @@ void psp_replay_run(bool before_list) {
         }
         if (vsync()) note_free(now);
         if (!show(now, vis)) {   // this recording cannot be drawn any more (the picture size changed)
-            ge_draw_take_drop(g_q.front().f);
+            ge_draw_take_drop(g_q.front().newest());
             g_q.pop_front();
             if (g_q.empty()) { g_next = tp::max(); return; }
         }

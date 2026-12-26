@@ -14,6 +14,7 @@
 #include "hle/psp_hle.h"
 #include "recomp.h"
 
+#include <atomic>
 #include <mutex>
 #include <condition_variable>
 #include <vector>
@@ -53,6 +54,10 @@ static std::atomic<uint64_t> g_ge_activity{0};
 // ---------------------------------------------------------------------------
 // render_queue_post -- blocking single-slot path for FramePresent
 // ---------------------------------------------------------------------------
+static std::atomic<int> g_split_n{0}, g_split_view{0};
+void psp_split_set(int n, int view) { g_split_view.store(view, std::memory_order_relaxed); g_split_n.store(n, std::memory_order_relaxed); }
+void psp_split_get(int* n, int* view) { *n = g_split_n.load(std::memory_order_relaxed); *view = g_split_view.load(std::memory_order_relaxed); }
+
 bool render_queue_async_present_enabled() {
     static const bool on = [] { const char* e = std::getenv("PSPRECOMP_ASYNC_PRESENT"); return e && e[0] && e[0] != '0'; }();
     return on;
@@ -155,6 +160,7 @@ int render_queue_enqueue_ge_list(
     if (g_flip_set) { entry.flip = psp_replay_on(); entry.flip_fb = g_flip.fb_addr; entry.flip_stride = g_flip.fb_stride; entry.flip_format = g_flip.fb_format; g_flip_set = false; }
     entry.tick = psp_display_tick();
     entry.tick_ms = psp_display_tick_ms();
+    psp_split_get(&entry.split_n, &entry.split_view);
     // A list submitted by a rollback's re-simulated frame. The re-simulation runs draw tasks (their state is game
     // state) but no frame end, so these lists would pile into the frame being built, drawing old copies on top. They
     // run for their state only (matrices, pointers, transfers, signals) and draw nothing.
@@ -460,6 +466,7 @@ void render_queue_process() {
             psp_replay_run(true);
             psp_prof::seq("list-begin", entry.uid);
             ge_interp_list_tag(entry.ip_tag);
+            ge_draw_split_tag(entry.split_n, entry.split_view);
             GeListResult result;
             const auto t_list = std::chrono::steady_clock::now();
             const bool take = entry.ip_tag.take && psp_replay_on() && !entry.resim && !entry.begun && ge_draw_take_begin();

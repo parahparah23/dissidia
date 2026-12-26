@@ -71,7 +71,7 @@ void gl_stats_frame();   // psp_gl_stats.cpp
 // ---- Generic FBO pool (issue #59 — honor fb_addr / double buffer) ----
 // One GL FBO per distinct guest VRAM framebuffer address. The GE binds the FBO for the current FRAMEBUFPTR; present
 // blits the FBO matching the displayed (sceDisplaySetFrameBuf) address.
-static constexpr int GE_MAX_TARGETS = 8;  // Dissidia story scenes cycle through 5+ keys; 4 thrashed (evicted RTT contents)
+static constexpr int GE_MAX_TARGETS = 24;  // Dissidia story scenes cycle through 5+ keys; 4 thrashed (evicted RTT contents). Split screen: the work buffers once per view (split_work_key)
 
 struct GeTarget {
     uint32_t key = 0;          // fb_addr normalized to eDRAM offset (0 = empty)
@@ -223,6 +223,17 @@ static bool is_main_key(uint32_t key) {
 
 static int g_current_target = -1;   // slot the GE is rendering into
 static struct { uint32_t seq = 0, n = 0; } g_tgt_trace[GE_MAX_TARGETS];   // the list tag and the number of draws last made into each target (all kinds of draws)
+static struct { int n = 0, view = 0; } g_tgt_split[GE_MAX_TARGETS], g_list_split;   // split screen: the view drawn into each target / by the running list
+static void ip_view(int view);   // the pairing of that view's draws (Frame interpolation, below)
+void ge_draw_split_tag(int n, int view) { g_list_split.n = (n >= 2 && n <= 4) ? n : 0; g_list_split.view = g_list_split.n ? std::clamp(view, 0, n - 1) : 0; ip_view(g_list_split.view); }
+// Split screen: the game's work buffers (bloom / blur chain) keep a picture from one frame to the next, and the frames of the views take
+// turns, so one shared buffer mixes a player's picture into the others'. Each view draws into its own copy: the view + 1 goes into the
+// key's top byte. The displayed buffers keep their plain key. PSPRECOMP_SPLIT_SHARED_WORK=1: one copy for all.
+static uint32_t split_work_key(uint32_t key) {
+    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_SPLIT_SHARED_WORK"); return e && *e && *e != '0'; }();
+    if (off || !g_list_split.n || (key >> 24) || is_main_key(key)) return key;
+    return key | (uint32_t(g_list_split.view + 1) << 24);
+}
 static std::atomic<int> g_rb_tgtlog{0};
 static uint32_t rb_cur_tag();   // (g_ip_seq, defined further down)
 static float cur_rs();                // scale of that target (g_rs when none)
@@ -776,6 +787,8 @@ static bool capture_fbo_to_tga(const char* path) {
     ge_draw_flush();
     FrontView view;
     GLuint fbo = front_fbo_id();
+    static const char* const key = std::getenv("PSPRECOMP_SHOT_KEY");   // (diagnostic) another buffer than the displayed one, by its key (hex)
+    if (key) for (const GeTarget& t : g_targets) if (t.fbo && t.key == uint32_t(std::strtoul(key, nullptr, 16))) fbo = t.fbo;
     std::vector<uint8_t> flipped;
     int w = 480, h = 272;
     read_fbo_native(fbo, flipped, &w, &h);
@@ -1101,6 +1114,7 @@ void ge_draw_select_target(uint32_t fb_addr_raw) {
         return;
     }
     if (g_front_target < 0) mark_main_key(key);   // the first buffer the game draws into is shown
+    key = split_work_key(key);
     int slot = acquire_target(key);
     static const bool seltgt_dbg = std::getenv("PSPRECOMP_MOVIE_TEXDBG") != nullptr;
     if (seltgt_dbg)
@@ -3070,7 +3084,7 @@ GeInterpTag g_ip_set;                  // the tag the game thread set for the fr
 uint32_t g_ip_gen = 0;                 // tag of the list being processed (render thread)
 float g_ip_phase = -1.0f;
 uint32_t g_ip_seq = 0;
-bool g_ip_rec = false;
+bool g_ip_rec = false, g_ip_take = false;
 uint32_t g_ip_tab_gen = 0;             // gameplay frame recorded in g_ip_cur
 bool g_ip_have = false;
 // Open-addressing key -> uint32 table cleared in O(1) (an epoch per slot), for the interpolation tables: they are
@@ -3276,7 +3290,7 @@ void ge_interp_list_tag(const GeInterpTag& tag) {
     if (ip_trace_level() >= 2) std::fprintf(stderr, "[IPL] list tag seq %u gen %u rec %d phase %.3f\n", tag.seq, tag.gen, tag.record ? 1 : 0, tag.phase);
     static const bool every = std::getenv("PSPRECOMP_INTERP_DUMP_ALL") != nullptr;   // test aid (with PSPRECOMP_LOGIC30=0): every list is a gameplay frame, drawn as it is
     if (every) { static uint32_t n = 0; g_ip_gen = g_ip_seq = tag.gen ? tag.gen : ++n; g_ip_phase = 1.0f; g_ip_rec = true; g_pic_gen = tag.gen; return; }
-    g_ip_gen = tag.gen; g_ip_phase = tag.phase; g_ip_seq = tag.seq; g_ip_rec = tag.record;
+    g_ip_gen = tag.gen; g_ip_phase = tag.phase; g_ip_seq = tag.seq; g_ip_rec = tag.record; g_ip_take = tag.take;
     if (!tag.take) g_pic_gen = tag.gen;   // (a recorded list: when its picture is shown)
 }
 
@@ -3292,7 +3306,7 @@ struct IpCam { uint32_t seq = ~0u; float v0[12], p0[16], v1[12], p1[16]; };   //
 IpCam g_ip_cam;
 // The world position of the mark's target (the game module: ge_draw_set_follow_world), per gameplay frame: newest and the one before.
 struct IpFollowW { uint32_t gen = 0; bool used = false, has_prev = false, none = false; float prev[3], cur[3]; };   // none: the target has no usable position: no offset (never the nearest-bone guess)
-IpFollowW g_ip_fw[8]; std::mutex g_ip_fw_mu;
+IpFollowW g_ip_fw[4][8]; std::mutex g_ip_fw_mu;   // [split screen: the view]
 std::vector<IpAnchor> g_ip_anchors;
 uint32_t g_ip_anchor_seq = ~0u;
 bool g_ip2d_on = false;   // the draw being decoded is such a draw (set by ip_apply, cleared after the draw)
@@ -3533,6 +3547,25 @@ void ge_draw_patch_done() { g_ip_patch_w = nullptr; }
 struct IpPair { uint32_t serial = 0, prev = 0, mats = ~0u; uint8_t how = 0; bool root = false; };   // how: 0 no state on that frame, 1 blended, 2 it jumped, 3 another shot; mats: its entry in g_ip_cur
 static IpMats g_ip_now; static uint32_t g_ip_now_gen = 0, g_ip_now_serial = 0;   // the transforms of the draw being processed, read again only when one changed (g_ge_xf_gen)
 static IpPair g_ip_pair;
+// Split screen: the views take turns, and each view's draws are paired with those of the same view one gameplay frame before.
+struct IpOfView {
+    IpTab prev, cur; IpFlat keeps; uint32_t tab_gen = 0; bool have = false;
+    PspFlatDraws flats;
+    std::vector<IpPatch> patch_prev, patch_cur; size_t patch_n = 0, patch_pn = 0; uint32_t patch_gen = 0; bool patch_have = false;
+    void swap() {
+        std::swap(prev, g_ip_prev); std::swap(cur, g_ip_cur); std::swap(keeps, g_ip_keeps); std::swap(tab_gen, g_ip_tab_gen); std::swap(have, g_ip_have);
+        std::swap(flats, g_ip_flats);
+        patch_prev.swap(g_ip_patch_prev); patch_cur.swap(g_ip_patch_cur); std::swap(patch_n, g_ip_patch_n); std::swap(patch_pn, g_ip_patch_pn);
+        std::swap(patch_gen, g_ip_patch_gen); std::swap(patch_have, g_ip_patch_have);
+    }
+};
+static void ip_view(int view) {
+    static IpOfView other[4]; static int now = 0;   // (the one in use is in the variables above)
+    if (view == now) return;
+    other[now].swap(); other[view].swap();
+    now = view;
+    g_ip_pair = IpPair{};
+}
 static void ip_learn_view(const IpMats& pv, const IpMats& cur) {
     for (size_t i = g_ip_views.size(); i-- > 0;) if (!std::memcmp(g_ip_views[i].v1, cur.v, sizeof cur.v) && !std::memcmp(g_ip_views[i].p1, cur.p, sizeof cur.p)) return;
     if (g_ip_views.size() >= 32) return;
@@ -3722,6 +3755,14 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     if (draw_log) ip_draw_log(count);
     if (g_current_target >= 0 && g_ip_seq != 0) { auto& t = g_tgt_trace[g_current_target]; if (t.seq != g_ip_seq) { t.seq = g_ip_seq; t.n = 0; } t.n++; }
     tt_count(g_ip_seq, st);
+    if (g_current_target >= 0) g_tgt_split[g_current_target] = g_list_split;   // whose view this is
+    // Split screen in one game without frame replay: each view is drawn once per gameplay frame, there is nothing in between to fill.
+    if (g_list_split.n > 1 && !g_ip_take) {
+        static int sl = [] { const char* e = std::getenv("PSPRECOMP_SPLIT_CAMLOG"); return e ? std::atoi(e) : 0; }(); static uint32_t ls = 0;   // the camera each list is drawn with (first skinned draw)
+        if (sl > 0 && ls != g_ip_seq && (st.vertex_type & 0x1C000u)) { sl--; ls = g_ip_seq; float e[3]; ip_eye(st.view_matrix, e); std::fprintf(stderr, "[SPLITDRAW] view %d seq %u eye %.2f %.2f %.2f\n", g_list_split.view, g_ip_seq, e[0], e[1], e[2]); }
+        if (!st.clear_mode && ge_vtype_through(st.vertex_type) && hud_follow_tex(st)) g_ip2d_on = true;   // the lock-on ring: ge_draw_through_ip
+        return false;
+    }
     if (g_ip_phase <= -1.0f || ip_mode() == 0) return false;   // -1 = off; a gameplay frame shown a bit early has a small negative phase
     if (g_ip_stat.seq != g_ip_seq) ip_stat_flush();
     if (st.clear_mode) { g_ip_stat.flat++; return false; }
@@ -3875,8 +3916,10 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
 }
 
 void ge_draw_set_follow_world(uint32_t gen, const float* prev, const float cur[3]) {
+    void psp_split_get(int* n, int* view);   // psp_render_queue.cpp
+    int n = 0, view = 0; psp_split_get(&n, &view);
     std::lock_guard<std::mutex> lk(g_ip_fw_mu);
-    IpFollowW* w = &g_ip_fw[gen & 7u];
+    IpFollowW* w = &g_ip_fw[n > 1 ? view & 3 : 0][gen & 7u];
     w->gen = gen; w->used = true; w->none = cur == nullptr; w->has_prev = prev != nullptr; if (cur) std::memcpy(w->cur, cur, 12); if (prev) std::memcpy(w->prev, prev, 12);
 }
 static bool ip_world_screen(const float* X, const float* v, const float* p, float* out) {   // a world point -> PSP screen pixels
@@ -3906,19 +3949,36 @@ bool ge_draw_follow_mark(const GeState& st, const DecodedVertex* v, size_t n) {
 // Through mode (PSP pixels): the offset that moves this 2D draw at (cx, cy) to the blend of the last two gameplay
 // frames; false = leave it. With a target (ge_draw_set_follow_world) it projects that world position; the nearest
 // skinned root is the fallback (PSPRECOMP_HUD_FOLLOW_NEAREST=1).
+// Split screen: retail places the lock-on ring on gameplay frames only, for the view made then. The other views' frames
+// draw it moved by the difference of the two targets' places on the screen (ge_draw_split_ring, by the game module).
+static std::atomic<uint64_t> g_split_ring[4];   // per view: dx, dy (two floats); a huge dx = no target in this view
+void ge_draw_split_ring(int view, bool show, float dx, float dy) {
+    if (view < 0 || view > 3) return;
+    const float v[2] = {show ? dx : 1.0e5f, show ? dy : 0.f}; uint64_t u; std::memcpy(&u, v, 8); g_split_ring[view].store(u, std::memory_order_relaxed);
+}
+static bool split_ring_at(float cx, float cy, float* dx, float* dy) {
+    if (!g_ip2d_on || g_list_split.n < 2) return false;
+    const uint64_t u = g_split_ring[g_list_split.view].load(std::memory_order_relaxed); float v[2]; std::memcpy(v, &u, 8);
+    static int lg = [] { const char* e = std::getenv("PSPRECOMP_SPLIT_EVLOG"); return e ? std::atoi(e) : 0; }();
+    if (lg > 0) { lg--; std::fprintf(stderr, "[SPLITRING] seq %u view %d ring at %.0f %.0f moved %+.0f %+.0f\n", g_ip_seq, g_list_split.view, cx, cy, v[0], v[1]); }
+    *dx = v[0]; *dy = v[1];
+    return true;
+}
 static bool through_ip_offset(float cx, float cy, float* dx, float* dy);
 bool ge_draw_through_ip(float cx, float cy, float* dx, float* dy) {
-    if (!through_ip_offset(cx, cy, dx, dy)) return false;
-    if (!g_tk_rec) return true;
-    g_tk_2d[0] = *dx; g_tk_2d[1] = *dy; g_tk_2d_on = 1;   // recorded for replay: drawn where it is, the offset goes along (fast_prim)
-    return false;
+    float sx = 0.f, sy = 0.f, bx = 0.f, by = 0.f;
+    const bool placed = split_ring_at(cx, cy, &sx, &sy);   // to this view's own target first
+    const bool blend = !(placed && (std::fabs(sx) > 5.0e4f || !g_ip_take)) && through_ip_offset(cx + sx, cy + sy, &bx, &by);
+    if (blend && g_tk_rec) { g_tk_2d[0] = bx; g_tk_2d[1] = by; g_tk_2d_on = 1; bx = by = 0.f; }   // recorded for replay: drawn where it is, the offset goes along (fast_prim)
+    *dx = sx + bx; *dy = sy + by;
+    return placed || (blend && !g_tk_rec);
 }
 void ge_draw_through_ip_scale(float kx, float ky) { if (g_tk_2d_on == 1) { g_tk_2d[0] *= kx; g_tk_2d[1] *= ky; g_tk_2d_on = 2; } }
 static bool through_ip_offset(float cx, float cy, float* dx, float* dy) {
     if (!g_ip2d_on || g_ip_anchor_seq != g_ip_seq || g_ip_anchors.empty()) return false;
     static const bool s_old = std::getenv("PSPRECOMP_HUD_FOLLOW_NEAREST") != nullptr;
     if (!s_old && g_ip_cam.seq == g_ip_seq) {
-        IpFollowW w; { std::lock_guard<std::mutex> lk(g_ip_fw_mu); w = g_ip_fw[g_ip_gen & 7u]; }
+        IpFollowW w; { std::lock_guard<std::mutex> lk(g_ip_fw_mu); w = g_ip_fw[g_list_split.view][g_ip_gen & 7u]; }
         if (w.used && w.gen == g_ip_gen && w.none) return false;
         if (w.used && w.gen == g_ip_gen) {
             float Xc[3] = {w.cur[0], w.cur[1] + 0.9f, w.cur[2]}, Xb[3] = {Xc[0], Xc[1], Xc[2]};
@@ -4104,7 +4164,8 @@ static void rt_persist_merge(int target, const float* proj, const float* view) {
     RtCpuT rt_cpu_t_(&g_rt_cpu.merge);
     auto& map = g_rt_persist[target];
     const uint32_t now = g_rt_frame[target];
-    static int last_stage[GE_MAX_TARGETS] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    static int last_stage[GE_MAX_TARGETS];
+    static const bool ls_init = [] { for (int& v : last_stage) v = -1; return true; }(); (void)ls_init;
     const int stage = psp_stage_id();
     if (stage >= 0 && stage != last_stage[target]) { if (last_stage[target] >= 0) { map.clear(); g_rt_st_dirty[target] = true; } last_stage[target] = stage; }   // a new stage: forget the old geometry (-1 = battle overlay briefly not loaded: ignored)
     const bool keep_all = psp_stage_keeps_geometry();
@@ -5472,10 +5533,18 @@ static void ge_draw_prim_one(
                       (((state.tex_bufw[0] >> 16) & 0xFFu) << 24);
         if ((ta & 0x07E00000u) == 0x04000000u) {
             int tw = 0, th = 0;
-            fbo_tex = ge_draw_find_target_texture(ge_fb_key(ta), &tw, &th);
+            const uint32_t fk = ge_fb_key(ta), wk = split_work_key(fk);
+            fbo_tex = ge_draw_find_target_texture(wk, &tw, &th);
+            if (!fbo_tex && wk != fk) fbo_tex = ge_draw_find_target_texture(fk, &tw, &th);   // drawn before the split started
         }
     }
     if (fbo_tex && ge_vtype_through(state.vertex_type) && state.alpha_blend_enable && state.blend_mode == 0x2AA && !ge_draw_bloom()) return;   // Bloom off
+    {   // PSPRECOMP_FBTEX_LOG=1 (diagnostic): draws that take a displayed buffer as their texture
+        static const bool lg = std::getenv("PSPRECOMP_FBTEX_LOG") != nullptr;
+        if (lg && fbo_tex) { const uint32_t tk = ge_fb_key(state.tex_addr[0] | 0x04000000u);
+            static const bool all = std::atoi(std::getenv("PSPRECOMP_FBTEX_LOG")) > 1; if (all || is_main_key(tk)) std::fprintf(stderr, "[FBTEX] list view %d/%d dest %06X (view %d) tex %06X at %06X type %d n %d vtype %06X blend %d mode %X fix %06X %06X tex size %X func %u\n", g_list_split.view, g_list_split.n,
+                g_current_target >= 0 ? g_targets[g_current_target].key : 0u, g_current_target >= 0 ? g_tgt_split[g_current_target].view : -1, tk, state.tex_addr[0], prim_type, count, state.vertex_type, state.alpha_blend_enable ? 1 : 0, (unsigned)state.blend_mode, (unsigned)state.blend_fix_a, (unsigned)state.blend_fix_b, (unsigned)state.tex_size[0], (unsigned)state.tex_func); }
+    }
     {   // PSPRECOMP_WIDE_SKIP=glow|soft|both (diagnostic): skip the glow-chain draws that composite a 480 px buffer onto the wide picture
         static const int skip = [] { const char* e = std::getenv("PSPRECOMP_WIDE_SKIP"); if (!e) return 0;
             return !std::strcmp(e, "both") ? 3 : !std::strcmp(e, "glow") ? 1 : !std::strcmp(e, "soft") ? 2 : 0; }();
@@ -5556,11 +5625,20 @@ static void ge_draw_prim_one(
     if (g_ftrace_frames.load(std::memory_order_relaxed) > 0 && !state.clear_mode) {
         const GeViewportDepth fvp = compute_state_viewport_depth(state);
         g_ftrace_drawn = true;
-        std::fprintf(stderr, "[FTRACE] #%d type=%d n=%d vtype=0x%06X thru=%d dest=0x%08X(w%d, curkey=%06X) tex=%d addr=0x%08X fbotex=%d(w480=%d) blend=%d mode=0x%X fixA=%06X vp=%d,%d,%d,%d wx=%.3f\n",
+        std::fprintf(stderr, "[FTRACE] #%d type=%d n=%d vtype=0x%06X thru=%d dest=0x%08X(w%d, curkey=%06X) tex=%d addr=0x%08X fbotex=%d(w480=%d) blend=%d mode=0x%X fixA=%06X vp=%d,%d,%d,%d wx=%.3f mat=%02X%06X at %08X\n",
             prim_call_count, prim_type, count, state.vertex_type, ge_vtype_through(state.vertex_type) ? 1 : 0, state.framebuf_ptr,
             cur_w480(), g_current_target >= 0 ? g_targets[g_current_target].key : 0xFFFFFFu, state.texture_enable ? 1 : 0, state.tex_addr[0],
             fbo_tex ? 1 : 0, fbo_tex ? g_fbtex_w480 : 0, state.alpha_blend_enable ? 1 : 0, (unsigned)state.blend_mode, (unsigned)state.blend_fix_a,
-            fvp.x, fvp.y, fvp.w, fvp.h, draw_wide_x(state));
+            fvp.x, fvp.y, fvp.w, fvp.h, draw_wide_x(state), state.material_alpha & 0xFF, state.material_ambient & 0xFFFFFF, state.vertex_addr);
+        if (fbo_tex && !ge_vtype_through(state.vertex_type)) {   // a screen-space effect: its texture transform and first vertices (float uv + float position)
+            const float* W = state.world_matrix; const float* P = state.proj_matrix;
+            std::fprintf(stderr, "[FTRACE]    3D fbtex: uv scale %.4f,%.4f offset %.4f,%.4f size %X world %.3f %.3f %.3f | %.3f %.3f %.3f proj %.4f %.4f %.3f %.3f prev %u rec %d w480 %d rs %g at %08X", state.tex_scale_u, state.tex_scale_v, state.tex_offset_u, state.tex_offset_v,
+                         (unsigned)state.tex_size[0], W[0], W[4], W[8], W[9], W[10], W[11], P[0], P[5], P[12], P[13], (unsigned)g_tk_pv, g_tk_rec ? 1 : 0, cur_w480(), cur_rs(), (unsigned)state.vertex_addr);
+            const uint32_t va = psp_off(state.vertex_addr);
+            if (state.vertex_type == 0x183u && rdram && va + 20u * uint32_t(count) <= PSP_MEM_SIZE)
+                for (int i = 0; i < count && i < 16; i++) { float v[5]; std::memcpy(v, rdram + va + 20 * i, 20); std::fprintf(stderr, " (%.3f,%.3f @ %.2f %.2f %.2f)", v[0], v[1], v[2], v[3], v[4]); }
+            std::fprintf(stderr, "\n");
+        }
     }
     if (psp_screenfx_active()) fx_track(state, rdram, prim_type, count);
     else { main_camera_vote(state); if (g_fxl_flag || g_rml_flag) { flush_batch(); g_fxl_flag = g_rml_flag = false; } }
@@ -6337,10 +6415,13 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
     ge_shader_note_external_program();
 }
 
+void psp_split_get(int* n, int* view);   // psp_render_queue.cpp
+static int g_cur_split_n = 0, g_cur_split_view = 0;   // split screen: the view being presented (split_cell, below)
 // ---- Game layer (ge_draw_set_game_layer) ----
 static std::mutex g_gl_mu;
 static bool g_ls_mode = false;   // the layer is made of sprites (ge_draw_set_game_layer_sprites, below)
 static void ls_end();            // it no longer is
+static bool ls_view_end();
 static std::vector<uint32_t> g_gl_px;
 static int g_gl_w = 0, g_gl_h = 0;
 static bool g_gl_dirty = false;
@@ -6357,11 +6438,13 @@ static std::vector<GeLayerCopy> g_gl_copies;
 static std::vector<GeLayerCopy> g_gl_copies_staged;
 static bool g_gl_copies_have_staged = false;
 static uint64_t g_gl_serial = 0;
+// Split screen: a layer belongs to the view whose frame is being made (LsList::view) and is shown with it. Only layers made of sprites are kept apart like this.
+static bool split_layer_view() { int n = 0, v = 0; psp_split_get(&n, &v); return n > 1; }
 uint64_t ge_draw_game_layer_serial() { std::lock_guard<std::mutex> lk(g_gl_mu); return g_gl_serial; }
 bool ge_draw_game_layer_touch() {
     std::lock_guard<std::mutex> lk(g_gl_mu);
     const auto now = std::chrono::steady_clock::now();
-    if (g_gl_w <= 0 || now - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) return false;
+    if (g_gl_w <= 0 || now - g_gl_time > std::chrono::milliseconds(g_gl_ttl) || split_layer_view()) return false;   // (split screen: each view publishes its own)
     g_gl_time = now; g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
     return true;
 }
@@ -6413,6 +6496,7 @@ void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8
 void ge_draw_set_game_layer_zones(const uint32_t* rgba, int w, int h, const uint16_t* zones) { game_layer_set(rgba, w, h, nullptr, zones); }
 void ge_draw_clear_game_layer() {
     std::lock_guard<std::mutex> lk(g_gl_mu);
+    if (ls_view_end()) return;
     g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; g_gl_serial++; ls_end();
     g_gl_copies.clear(); g_gl_copies_staged.clear(); g_gl_copies_have_staged = false;
 }
@@ -6431,6 +6515,7 @@ void ge_draw_set_game_layer_copies(const GeLayerCopy* c, int n) {
 struct LsOp { uint64_t id; int w, h; std::vector<uint32_t> px; bool drop; };
 struct LsList {
     uint32_t gen = 0; int w = 0, h = 0;
+    int n = 0, view = 0;     // split screen: made for this view of n (n 0: for the whole window)
     std::vector<LsOp> ops;   // what was added and dropped before it, in order
     std::vector<GeLayerQuad> quads; std::vector<GeLayerMark> marks;
     std::chrono::steady_clock::time_point at;
@@ -6452,15 +6537,21 @@ static void ls_unwait() {   // the lists that wait are not shown any more; the s
     g_ls_ops.swap(ops); g_ls_wait.clear();
 }
 static void ls_end() { g_ls_mode = false; g_ls_ends++; ls_unwait(); }
+static void ls_view(LsList& l) { int n = 0, v = 0; psp_split_get(&n, &v); if (n > 1) { l.n = n; l.view = v & 3; } }
+static bool ls_view_end() {   // under g_gl_mu; split screen: the layer of the view whose frame is being made ends, the others stay
+    LsList l; ls_view(l); if (!l.n || !g_ls_mode) return false;
+    l.at = std::chrono::steady_clock::now(); l.ops.swap(g_ls_ops); g_ls_wait.push_back(std::move(l)); g_gl_serial++;
+    return true;
+}
 void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n, const GeLayerMark* m, int nm, uint32_t gen) {
     if (w <= 0 || h <= 0) { ge_draw_clear_game_layer(); return; }
     const auto now = std::chrono::steady_clock::now();
-    LsList l; l.gen = gen; l.w = w; l.h = h; l.at = now;
+    LsList l; l.gen = gen; l.w = w; l.h = h; l.at = now; ls_view(l);
     if (q && n > 0) l.quads.assign(q, q + n);
     if (m && nm > 0) l.marks.assign(m, m + nm);
     std::lock_guard<std::mutex> lk(g_gl_mu);
     if (g_gl_copies_have_staged) { g_gl_copies.swap(g_gl_copies_staged); g_gl_copies_staged.clear(); g_gl_copies_have_staged = false; }
-    if (!gen) ls_unwait();   // (shown at once, in place of what waits)
+    if (!gen && !l.n) ls_unwait();   // (shown at once, in place of what waits)
     l.ops.swap(g_ls_ops); g_ls_wait.push_back(std::move(l));
     g_ls_mode = true;
     g_gl_px.clear(); g_gl_w = w; g_gl_h = h; g_gl_full = true; g_gl_dirty = false; g_gl_serial++;   // (an image layer after this one is uploaded whole)
@@ -6503,11 +6594,17 @@ struct OverlayGl {
 // Render thread: the staged sprite ops.
 struct LsTex { GLuint tex; int w, h; };
 static std::unordered_map<uint64_t, LsTex> g_ls_texs;
-static LsList g_ls_now; static uint32_t g_ls_now_ends = 0;   // the list on the screen (w 0: none)
 struct LsCanvas { GLuint tex = 0, fbo = 0; int w = 0, h = 0; std::vector<GeLayerQuad> quads; };   // a texture made of sprites, and of which
-static LsCanvas g_ls_flat, g_ls_sheet;                       // what stays in place; the marks' cells
 struct LsCell { int x = 0, y = 0, w = 0, h = 0, lx = 0, ly = 0; };   // a mark's place in the sheet (w 0: nothing painted); lx, ly: the layer pixel at its corner
-static std::vector<LsCell> g_ls_cells;
+struct LsShown {                          // the window's layer, or that of one view of split screen
+    LsList now; bool fresh = false;       // the list on the screen (w 0: none); fresh: the textures are not made of it yet
+    LsCanvas flat, sheet;                 // what stays in place; the marks' cells
+    std::vector<LsCell> cells;
+    std::vector<size_t> same;             // for each mark: the first one like it, whose sprites are the cell's
+    std::chrono::steady_clock::time_point used;
+};
+static LsShown g_ls_shown[4]; static uint32_t g_ls_now_ends = 0;
+static LsShown& ls_shown() { return g_ls_shown[g_cur_split_n > 1 ? g_cur_split_view & 3 : 0]; }
 static GLuint g_ls_prog = 0, g_ls_vao = 0, g_ls_vbo = 0; static GLint g_ls_u_tex = -1, g_ls_u_mul = -1;
 static void layer_sprites_apply(const std::vector<LsOp>& ops) {
     if (ops.empty()) return;
@@ -6536,12 +6633,16 @@ static void ls_canvas_free(LsCanvas& c) {
     if (c.tex) glDeleteTextures(1, &c.tex);
     c = LsCanvas{};
 }
+static void ls_shown_free(std::chrono::steady_clock::time_point last_shown) {   // the textures of a view not shown for 10 s (last_shown: when any was)
+    const auto now = std::chrono::steady_clock::now();
+    for (LsShown& s : g_ls_shown) if ((s.flat.tex || s.sheet.tex) && now - std::min(s.used, last_shown) > std::chrono::seconds(10)) { ls_canvas_free(s.flat); ls_canvas_free(s.sheet); s = LsShown{}; }
+}
 // Render thread, while no sprite layer is shown: the drops of a closed screen, and after 10 s without one the composited textures go too.
 static void layer_sprites_idle(std::chrono::steady_clock::time_point last_shown) {
     std::vector<LsOp> ops;
     { std::lock_guard<std::mutex> lk(g_gl_mu); if (!g_ls_mode) ops.swap(g_ls_ops); }
     layer_sprites_apply(ops);
-    if ((g_ls_flat.tex || g_ls_sheet.tex) && std::chrono::steady_clock::now() - last_shown > std::chrono::seconds(10)) { ls_canvas_free(g_ls_flat); ls_canvas_free(g_ls_sheet); g_ls_cells.clear(); g_ls_now = LsList{}; }
+    ls_shown_free(last_shown);
 }
 static bool ls_program() {   // sprites into a canvas (straight colour in, premultiplied out: u_mul 0) and the marks' cells onto the picture (premultiplied: u_mul 1)
     static bool failed = false;
@@ -6617,15 +6718,14 @@ template <class F> static void ls_compose(LsCanvas& c, int w, int h, std::vector
     c.quads = std::move(quads);
 }
 // A cell for each mark: the box of its sprites with a clear pixel around, in rows. Marks with the same sprites in the same places share one.
-static std::vector<size_t> g_ls_same;   // for each mark: the first one like it, whose sprites are the cell's
-static void ls_cells(const std::vector<GeLayerQuad>& parts, size_t marks, int& w, int& h) {
+static void ls_cells(LsShown& s, const std::vector<GeLayerQuad>& parts, int& w, int& h) {
     static const int limit = [] { GLint n = 0; glGetIntegerv(GL_MAX_TEXTURE_SIZE, &n); return std::clamp(int(n), 1024, 8192) & ~255; }();
-    g_ls_cells.assign(marks, LsCell{}); g_ls_same.resize(marks);
+    const size_t marks = s.now.marks.size(); s.cells.assign(marks, LsCell{}); s.same.resize(marks);
     std::vector<uint64_t> key(marks, 1469598103934665603ull);
     for (const GeLayerQuad& q : parts) {
         uint64_t& k = key[size_t(q.mark)]; for (const uint64_t v : {q.id, uint64_t(uint32_t(q.x)) << 32 | uint32_t(q.y)}) { k = (k ^ v) * 0x100000001b3ull; k ^= k >> 29; }
         const auto it = g_ls_texs.find(q.id); if (it == g_ls_texs.end()) continue;
-        LsCell& c = g_ls_cells[size_t(q.mark)];
+        LsCell& c = s.cells[size_t(q.mark)];
         const int x0 = q.x - 1, y0 = q.y - 1, x1 = q.x + it->second.w + 1, y1 = q.y + it->second.h + 1;
         if (!c.w) { c.lx = x0; c.ly = y0; c.w = x1 - x0; c.h = y1 - y0; continue; }
         const int ex = std::max(c.lx + c.w, x1), ey = std::max(c.ly + c.h, y1);
@@ -6633,14 +6733,14 @@ static void ls_cells(const std::vector<GeLayerQuad>& parts, size_t marks, int& w
     }
     std::unordered_map<uint64_t, size_t> first; double area = 0.0; int widest = 0;
     for (size_t i = 0; i < marks; i++) {
-        g_ls_same[i] = first.try_emplace(key[i], i).first->second;
-        if (g_ls_same[i] == i) { area += double(g_ls_cells[i].w) * g_ls_cells[i].h; widest = std::max(widest, g_ls_cells[i].w); }
+        s.same[i] = first.try_emplace(key[i], i).first->second;
+        if (s.same[i] == i) { area += double(s.cells[i].w) * s.cells[i].h; widest = std::max(widest, s.cells[i].w); }
     }
     w = std::min((std::max({512, widest, int(std::sqrt(area * 1.3))}) + 255) & ~255, limit);
     int x = 0, y = 0, row = 0;
     for (size_t i = 0; i < marks; i++) {
-        LsCell& c = g_ls_cells[i];
-        if (g_ls_same[i] != i) { c = g_ls_cells[g_ls_same[i]]; continue; }
+        LsCell& c = s.cells[i];
+        if (s.same[i] != i) { c = s.cells[s.same[i]]; continue; }
         if (!c.w) continue;
         if (x + c.w > w) { x = 0; y += row; row = 0; }
         if (c.w > w || y + c.h > limit) { c = LsCell{}; continue; }   // (more than any sheet holds: not shown)
@@ -6648,47 +6748,49 @@ static void ls_cells(const std::vector<GeLayerQuad>& parts, size_t marks, int& w
     }
     h = std::min((y + row + 127) & ~127, limit);
 }
-// Render thread: the list that goes with the picture about to be shown, its sprites, and the two textures made of them.
-static void layer_sprites_update(std::chrono::steady_clock::time_point now) {
-    std::vector<LsOp> ops; bool fresh = false;
+// Render thread: the list that goes with the picture about to be shown, its sprites, and the two textures made of them. The queue is one for all views, in the
+// order the lists were made: the lists of a game frame come on together, each to its view.
+static void layer_sprites_update(LsShown& s, std::chrono::steady_clock::time_point now) {
+    std::vector<LsOp> ops;
     {
         std::lock_guard<std::mutex> lk(g_gl_mu);
-        if (g_ls_now_ends != g_ls_ends) { g_ls_now_ends = g_ls_ends; g_ls_now = LsList{}; }   // (a layer that ended since: nothing of it under the next one)
+        if (g_ls_now_ends != g_ls_ends) { g_ls_now_ends = g_ls_ends; for (LsShown& o : g_ls_shown) o.now = LsList{}; }   // (a layer that ended since: nothing of it under the next one)
         while (!g_ls_wait.empty()) {
             LsList& l = g_ls_wait.front(); const int32_t ahead = int32_t(l.gen - g_pic_gen);
-            if (l.gen && g_pic_gen && ahead > 0 && ahead < 64 && g_ls_wait.size() < 64 && now - l.at < std::chrono::milliseconds(250)) break;
+            if (l.gen && g_pic_gen && ahead > 0 && ahead < 64 && g_ls_wait.size() < 256 && now - l.at < std::chrono::milliseconds(250)) break;
             std::move(l.ops.begin(), l.ops.end(), std::back_inserter(ops)); l.ops.clear();
-            g_ls_now = std::move(l); g_ls_wait.pop_front(); fresh = true;
+            LsShown& o = g_ls_shown[l.n ? l.view : 0]; o.now = std::move(l); o.fresh = true; g_ls_wait.pop_front();
         }
         if (g_ls_wait.empty()) { std::move(g_ls_ops.begin(), g_ls_ops.end(), std::back_inserter(ops)); g_ls_ops.clear(); }
     }
     layer_sprites_apply(ops);
-    if (!fresh || !ls_program()) return;
+    if (!s.fresh || !ls_program()) return;
+    s.fresh = false;
     std::vector<GeLayerQuad> flat, parts;
-    for (const GeLayerQuad& q : g_ls_now.quads) (q.mark < 0 ? flat : parts).push_back(q);
-    if (!g_ls_flat.tex || g_ls_flat.w != g_ls_now.w || g_ls_flat.h != g_ls_now.h || !ls_same(flat, g_ls_flat.quads)) {
-        if (flat.empty()) g_ls_flat.quads.clear();
-        else ls_compose(g_ls_flat, g_ls_now.w, g_ls_now.h, std::move(flat), [](const GeLayerQuad& q, int& x, int& y) { x = q.x; y = q.y; return true; });
+    for (const GeLayerQuad& q : s.now.quads) (q.mark < 0 ? flat : parts).push_back(q);
+    if (!s.flat.tex || s.flat.w != s.now.w || s.flat.h != s.now.h || !ls_same(flat, s.flat.quads)) {
+        if (flat.empty()) s.flat.quads.clear();
+        else ls_compose(s.flat, s.now.w, s.now.h, std::move(flat), [](const GeLayerQuad& q, int& x, int& y) { x = q.x; y = q.y; return true; });
     }
-    parts.erase(std::remove_if(parts.begin(), parts.end(), [](const GeLayerQuad& q) { return size_t(q.mark) >= g_ls_now.marks.size(); }), parts.end());
-    if (g_ls_cells.size() != g_ls_now.marks.size() || !ls_same(parts, g_ls_sheet.quads)) {
-        int w = 0, h = 0; ls_cells(parts, g_ls_now.marks.size(), w, h);
-        const int64_t had = int64_t(g_ls_sheet.w) * g_ls_sheet.h, need = int64_t(w) * h;
-        if (had && g_ls_sheet.w >= w && g_ls_sheet.h >= h && had <= need * 8) { w = g_ls_sheet.w; h = g_ls_sheet.h; }   // (the texture there is, unless it is far too large)
-        if (parts.empty() || h <= 0) g_ls_sheet.quads = std::move(parts);
-        else ls_compose(g_ls_sheet, w, h, std::move(parts), [](const GeLayerQuad& q, int& x, int& y) {
-            const size_t i = size_t(q.mark); const LsCell& c = g_ls_cells[i]; x = c.x + q.x - c.lx; y = c.y + q.y - c.ly; return c.w > 0 && g_ls_same[i] == i; });
+    parts.erase(std::remove_if(parts.begin(), parts.end(), [&](const GeLayerQuad& q) { return size_t(q.mark) >= s.now.marks.size(); }), parts.end());
+    if (s.cells.size() != s.now.marks.size() || !ls_same(parts, s.sheet.quads)) {
+        int w = 0, h = 0; ls_cells(s, parts, w, h);
+        const int64_t had = int64_t(s.sheet.w) * s.sheet.h, need = int64_t(w) * h;
+        if (had && s.sheet.w >= w && s.sheet.h >= h && had <= need * 8) { w = s.sheet.w; h = s.sheet.h; }   // (the texture there is, unless it is far too large)
+        if (parts.empty() || h <= 0) s.sheet.quads = std::move(parts);
+        else ls_compose(s.sheet, w, h, std::move(parts), [&](const GeLayerQuad& q, int& x, int& y) {
+            const size_t i = size_t(q.mark); const LsCell& c = s.cells[i]; x = c.x + q.x - c.lx; y = c.y + q.y - c.ly; return c.w > 0 && s.same[i] == i; });
     }
 }
 // The marks above (over) or under the rest of the layer, each where its point is in the picture just drawn. band: the PSP's 480 x 272 of it, full: all of it.
-static void layer_marks_draw(const PresentRect& band, const PresentRect& full, bool over) {
-    const LsList& l = g_ls_now;
-    if (l.marks.empty() || g_ls_cells.size() != l.marks.size() || !g_ls_sheet.tex) return;
+static void layer_marks_draw(const LsShown& s, const PresentRect& band, const PresentRect& full, bool over) {
+    const LsList& l = s.now;
+    if (l.marks.empty() || s.cells.size() != l.marks.size() || !s.sheet.tex) return;
     float V[12], P[16]; uint32_t pg = 0; float ph = -1.f;
     if (!ge_draw_last_view_proj(V, P) || !ge_draw_last_view_proj_tag(&pg, &ph)) return;
     // 0: the game frame before the list's, 1: the list's own; past it when the picture is of the next one, whose list is not here yet
-    float s = 1.f;
-    if (const int32_t d = int32_t(pg - l.gen); l.gen && pg && d > -3 && d < 3) s = std::clamp(float(d) + (ph > -1.f ? ip_blend_at_phase(ph) : 1.f), -0.25f, 2.f);
+    float t = 1.f;
+    if (const int32_t d = int32_t(pg - l.gen); l.gen && pg && d > -3 && d < 3) t = std::clamp(float(d) + (ph > -1.f ? ip_blend_at_phase(ph) : 1.f), -0.25f, 2.f);
     int dw = 0, dh = 0; psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
     if (dw <= 0 || dh <= 0) return;
     const float ux = float(band.x1 - band.x0) / 480.f, uy = float(band.y1 - band.y0) / 272.f;   // window pixels per design unit
@@ -6697,14 +6799,14 @@ static void layer_marks_draw(const PresentRect& band, const PresentRect& full, b
     const float edge[4] = {float(full.x0 - band.x0) / ux, float(band.y1 - full.y1) / uy, 480.f + float(full.x1 - band.x1) / ux, 272.f + float(band.y0 - full.y0) / uy};   // the picture's left, top, right, bottom, design units
     static std::vector<float> v; v.clear();
     for (size_t i = 0; i < l.marks.size(); i++) {
-        const GeLayerMark& m = l.marks[i]; const LsCell& c = g_ls_cells[i];
+        const GeLayerMark& m = l.marks[i]; const LsCell& c = s.cells[i];
         if (!c.w || m.over != over) continue;
-        float p[3], x, y; for (int k = 0; k < 3; k++) p[k] = m.still ? m.cur[k] : m.prev[k] + (m.cur[k] - m.prev[k]) * s;
+        float p[3], x, y; for (int k = 0; k < 3; k++) p[k] = m.still ? m.cur[k] : m.prev[k] + (m.cur[k] - m.prev[k]) * t;
         if (!ge_draw_project(V, P, p, x, y)) continue;
-        y += m.lift + m.rise * (s - 1.f);
+        y += m.lift + m.rise * (t - 1.f);
         if ((x >= edge[0] + m.show[0] && y >= edge[1] + m.show[1] && x <= edge[2] - m.show[2] && y <= edge[3] - m.show[3]) == m.outside) continue;
         x = std::max(std::min(x, edge[2] - m.keep[2]), edge[0] + m.keep[0]); y = std::max(std::min(y, edge[3] - m.keep[3]), edge[1] + m.keep[1]);
-        const float size = m.size + m.grow * (s - 1.f), kx = lx * size, ky = ly * size;
+        const float size = m.size + m.grow * (t - 1.f), kx = lx * size, ky = ly * size;
         if (!(size > 0.f)) continue;
         // window pixels, GL's y up; the parts outside the picture are cut off
         float x0 = float(band.x0) + x * ux + (float(c.lx) - m.ox) * kx, x1 = x0 + float(c.w) * kx;
@@ -6716,16 +6818,16 @@ static void layer_marks_draw(const PresentRect& band, const PresentRect& full, b
         if (yt > fy1) { vt += (yt - fy1) / ky; yt = fy1; }
         if (yb < fy0) { vb -= (fy0 - yb) / ky; yb = fy0; }
         x0 = x0 / float(dw) * 2.f - 1.f; x1 = x1 / float(dw) * 2.f - 1.f; yt = yt / float(dh) * 2.f - 1.f; yb = yb / float(dh) * 2.f - 1.f;
-        u0 /= float(g_ls_sheet.w); u1 /= float(g_ls_sheet.w); vt /= float(g_ls_sheet.h); vb /= float(g_ls_sheet.h);
-        const float t[24] = {x0, yt, u0, vt, x1, yt, u1, vt, x0, yb, u0, vb, x1, yt, u1, vt, x1, yb, u1, vb, x0, yb, u0, vb};
-        v.insert(v.end(), t, t + 24);
+        u0 /= float(s.sheet.w); u1 /= float(s.sheet.w); vt /= float(s.sheet.h); vb /= float(s.sheet.h);
+        const float q[24] = {x0, yt, u0, vt, x1, yt, u1, vt, x0, yb, u0, vb, x1, yt, u1, vt, x1, yb, u1, vb, x0, yb, u0, vb};
+        v.insert(v.end(), q, q + 24);
     }
     if (v.empty()) return;
     OverlayGl keep;
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0); glViewport(0, 0, dw, dh);
     glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(g_ls_prog); glUniform1i(g_ls_u_tex, 0); glUniform1f(g_ls_u_mul, 1.f);
-    glBindTexture(GL_TEXTURE_2D, g_ls_sheet.tex);
+    glBindTexture(GL_TEXTURE_2D, s.sheet.tex);
     glBindVertexArray(g_ls_vao); glBindBuffer(GL_ARRAY_BUFFER, g_ls_vbo);
     glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(float)), v.data(), GL_STREAM_DRAW);
     glDrawArrays(GL_TRIANGLES, 0, GLsizei(v.size() / 4));
@@ -6766,19 +6868,20 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
         if (g_gl_w > 0 && std::chrono::steady_clock::now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; ls_end(); }
         sprites = g_ls_mode;
     }
-    static std::chrono::steady_clock::time_point ls_shown{}, img_shown{};
-    if (!sprites) layer_sprites_idle(ls_shown);
+    static std::chrono::steady_clock::time_point ls_shown_at{}, img_shown{};
+    if (!sprites) layer_sprites_idle(ls_shown_at);
     if (sprites) {
-        ls_shown = std::chrono::steady_clock::now();
-        layer_sprites_update(ls_shown);
-        if (g_ls_now.w <= 0 || !ls_program()) return;
-        layer_marks_draw(band, full, false);
-        if (g_ls_flat.tex && !g_ls_flat.quads.empty()) {
+        ls_shown_at = std::chrono::steady_clock::now();
+        LsShown& s = ls_shown(); s.used = ls_shown_at;
+        layer_sprites_update(s, ls_shown_at); ls_shown_free(ls_shown_at);
+        if (s.now.w <= 0 || s.now.n != (g_cur_split_n > 1 ? g_cur_split_n : 0) || !ls_program()) return;   // (made for other parts of the window: not in this picture)
+        layer_marks_draw(s, band, full, false);
+        if (s.flat.tex && !s.flat.quads.empty()) {
             PresentRect r = band;
-            if (int64_t(g_ls_now.w) * 272 > int64_t(g_ls_now.h) * 480 + int64_t(g_ls_now.h) * 4 && full.x1 - full.x0 > band.x1 - band.x0) { r.x0 = full.x0; r.x1 = full.x1; }
-            g_overlay_quad_premul = true; draw_overlay_alpha(g_ls_flat.tex, r); g_overlay_quad_premul = false;
+            if (int64_t(s.now.w) * 272 > int64_t(s.now.h) * 480 + int64_t(s.now.h) * 4 && full.x1 - full.x0 > band.x1 - band.x0) { r.x0 = full.x0; r.x1 = full.x1; }
+            g_overlay_quad_premul = true; draw_overlay_alpha(s.flat.tex, r); g_overlay_quad_premul = false;
         }
-        layer_marks_draw(band, full, true);
+        layer_marks_draw(s, band, full, true);
         return;
     }
     {
@@ -8210,6 +8313,56 @@ void ge_draw_overlay_rect(float* fx0, float* fy0, float* fx1, float* fy1) {
 
 // Blit the given front FBO to the window and swap. Common to the routine
 // (page-flip) present and the liveness net.
+// Split screen (ge_draw_split_tag): the frame of view v goes into cell v of the window (2 views: left / right; 3 or 4: a 2 x 2 grid, top
+// row first), fitted to the picture's aspect, and the window is shown after the last view. Each round starts from a copy of the last one
+// (g_split_keep), so a view the game did not draw this round keeps its picture. Other presents (menus) use the whole window as before.
+static PresentRect split_cell(SDL_Window* window, PresentRect r) {
+    int dw = 0, dh = 0;
+    psp_gl_drawable_size(window, &dw, &dh);
+    if (dw <= 0 || dh <= 0) return r;
+    const int rows = g_cur_split_n == 2 ? 1 : 2, cw = dw / 2, ch = dh / rows;
+    const int cx = (g_cur_split_view % 2) * cw, cy = dh - (g_cur_split_view / 2 + 1) * ch;   // GL: y up, the top row first
+    const int pw = std::max(1, g_present_w480), ph = std::max(1, g_present_h272);
+    const double s = std::min(cw / double(pw), ch / double(ph));
+    const int w = std::max(1, int(pw * s + 0.5)), h = std::max(1, int(ph * s + 0.5));
+    r.x0 = cx + (cw - w) / 2; r.y0 = cy + (ch - h) / 2; r.x1 = r.x0 + w; r.y1 = r.y0 + h;
+    r.filter = GL_LINEAR; r.bars = true;
+    return r;
+}
+static GLuint g_split_keep = 0, g_split_keep_tex = 0; static int g_split_kw = 0, g_split_kh = 0, g_split_kn = 0;   // the copy, its size and how many views it holds
+static uint32_t g_split_kgen = 0;    // the game frame it was made of (0: not known)
+static int g_split_last = -1;        // the round's newest view, -1 = no round open
+static int g_split_shown = 0;        // so many views are in the window (0: one picture)
+static bool g_split_whole = false;   // all views of the picture being presented come one after the other (ge_draw_take_group)
+static std::atomic<int> g_split_scale{0};
+int ge_draw_split_scale() { return g_split_scale.load(std::memory_order_relaxed); }
+static void split_keep(SDL_Window* window, bool store, int n) {   // store: window -> copy; else copy -> window (black when there is none of n views)
+    int dw = 0, dh = 0; psp_gl_drawable_size(window, &dw, &dh);
+    if (dw <= 0 || dh <= 0) return;
+    const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST); if (sc) glDisable(GL_SCISSOR_TEST);
+    GLboolean cm[4]; glGetBooleanv(GL_COLOR_WRITEMASK, cm); glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    if (store && (!g_split_keep || g_split_kw != dw || g_split_kh != dh)) {
+        GLint tex = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
+        if (!g_split_keep) { glGenFramebuffers(1, &g_split_keep); glGenTextures(1, &g_split_keep_tex); }
+        glBindTexture(GL_TEXTURE_2D, g_split_keep_tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dw, dh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glBindFramebuffer(GL_FRAMEBUFFER, g_split_keep);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_split_keep_tex, 0);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(tex));
+        g_split_kw = dw; g_split_kh = dh;
+    }
+    if (store || (g_split_keep && g_split_kn == n)) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, store ? 0 : g_split_keep);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, store ? g_split_keep : 0);
+        glBlitFramebuffer(0, 0, store ? dw : g_split_kw, store ? dh : g_split_kh, 0, 0, dw, dh, GL_COLOR_BUFFER_BIT, g_split_kw == dw && g_split_kh == dh ? GL_NEAREST : GL_LINEAR);   // (another size: the window was resized under the settings menu)
+        if (store) { g_split_kn = n; g_split_kgen = g_split_whole ? g_pic_gen : 0; }
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        GLfloat cc[4]; glGetFloatv(GL_COLOR_CLEAR_VALUE, cc); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); glClearColor(cc[0], cc[1], cc[2], cc[3]);
+    }
+    glColorMask(cm[0], cm[1], cm[2], cm[3]); if (sc) glEnable(GL_SCISSOR_TEST);
+}
 static void present_blit(GLuint fbo, const char* why = "flip") {
     psp_perf::Scope perf_scope_(psp_perf::PRESENT);
     SDL_Window* window = psp_get_sdl_window();
@@ -8219,18 +8372,30 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     g_present_w480 = w480_of_fbo(fbo);
     g_present_h272 = h272_of_fbo(fbo);
     g_shown_size.store(uint32_t(g_present_w480) | uint32_t(g_present_h272) << 16, std::memory_order_relaxed);
-    const PresentRect pr = present_layout(window);
+    const bool split = g_cur_split_n > 1 && !std::strcmp(why, "flip");
+    const PresentRect pr = split ? split_cell(window, present_layout(window)) : present_layout(window);
+    const bool split_last = !split || g_cur_split_view == g_cur_split_n - 1;
+    if (!split && !std::strcmp(why, "stale") && (g_split_last >= 0 || g_split_shown)) { g_present_dirty = false; return; }   // a round is open or the views are up: the next view comes (else one player's picture filled the window for a moment at every long frame)
+    g_split_shown = split ? g_cur_split_n : 0;
+    if (!split || g_split_whole) g_split_last = -1;
+    else {
+        if (g_split_last >= g_cur_split_view) { split_keep(window, true, g_cur_split_n); psp_gl_swap(window); g_split_last = -1; }   // the last view was skipped: show what is there
+        if (g_split_last < 0) split_keep(window, false, g_cur_split_n);
+        g_split_last = split_last ? -1 : g_cur_split_view;
+    }
+    g_split_scale.store(split ? (pr.x1 - pr.x0 + 479) / 480 : 0, std::memory_order_relaxed);
     // Widescreen: the dialog / settings overlays are 480x272 canvases; they go in the middle of the picture
     const PresentRect cpr = band_rect(pr);
+    const PresentRect wpr = split ? present_layout(window) : pr, wcpr = split ? band_rect(wpr) : cpr;   // split screen: messages and menus are drawn once over the whole window
     // Tell the savedata-dialog renderer how big the output is so the overlay
     // is rendered at (at least) output resolution rather than upscaled.
-    psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
-    note_overlay_rect(window, cpr);
+    psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs), (wcpr.x1 - wcpr.x0 + 479) / 480, 1}));
+    note_overlay_rect(window, wcpr);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     const float srs = rs_of_fbo(fbo);
     const int spw = w480_of_fbo(fbo);   // the shown buffer's scale and width
-    if (pr.bars) {
+    if (split ? g_split_whole && g_cur_split_view == 0 : pr.bars) {   // (split screen: before the first of views that all come now)
         GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
         GLfloat cc[4]; glGetFloatv(GL_COLOR_CLEAR_VALUE, cc);
         GLboolean cm[4]; glGetBooleanv(GL_COLOR_WRITEMASK, cm);
@@ -8316,16 +8481,21 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     }
     present_game_layer(cpr, pr);
     if (present_startup_splash(fbo, spw * srs, h272_of_fbo(fbo) * srs)) { glBindFramebuffer(GL_FRAMEBUFFER, 0); g_present_dirty = false; return; }
-    if (std::strcmp(why, "menu") != 0) { present_game_overlay(cpr); present_perf_hud(pr); present_fps_counter(pr); present_toast(pr); present_fx_overlay(cpr); present_net_icons(pr); present_flash(pr); }
-    present_dialog_overlay(cpr, pr);
-    if (psp_touch_enabled() && (!psp_settings_menu_open() || psp_touch_editing() || psp_settings_test_open())) {   // on-screen controls over the whole window (hidden while the settings menu is open: it takes touches itself) (own program/VAO: the GE's cached GL state is reset after)
+    if (std::strcmp(why, "menu") != 0) { present_game_overlay(cpr); if (!split) { present_perf_hud(pr); present_fps_counter(pr); present_toast(pr); } present_fx_overlay(cpr); present_net_icons(pr); present_flash(pr); }
+    if (split && split_last) {   // the copy the next round starts from holds the views only: anything drawn later must not stay in the bars
+        if (!g_split_whole || !g_pic_gen || g_split_kgen != g_pic_gen || g_split_kn != g_cur_split_n) split_keep(window, true, g_cur_split_n);   // (views that all come at once: a copy per game frame will do)
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        present_perf_hud(wpr); present_fps_counter(wpr); present_toast(wpr);
+    }
+    if (split_last) present_dialog_overlay(wcpr, wpr);
+    if (split_last && psp_touch_enabled() && (!psp_settings_menu_open() || psp_touch_editing() || psp_settings_test_open())) {   // on-screen controls over the whole window (hidden while the settings menu is open: it takes touches itself) (own program/VAO: the GE's cached GL state is reset after)
         int tw = 0, th = 0;
         psp_gl_drawable_size(window, &tw, &th);
         psp_touch_draw(tw, th);
         glc::invalidate();
         ge_shader_note_external_program();
     }
-    if (psp_post_final_active()) {   // colour grade / HDR over the whole window (psp_post.cpp)
+    if (split_last && psp_post_final_active()) {   // colour grade / HDR over the whole window (psp_post.cpp)
         int fdw = 0, fdh = 0;
         psp_gl_drawable_size(window, &fdw, &fdh);
         if (psp_post_final(fdw, fdh)) {
@@ -8335,9 +8505,9 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
             ge_shader_note_external_program();
         }
     }
-    present_service_window_capture();
-    present_service_record();
+    if (split_last) { present_service_window_capture(); present_service_record(); }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (!split_last) { g_present_dirty = false; return; }   // split screen: the window is shown after the last view
     if (g_sync_mode == 3) glFinish();
     {
         psp_perf::Scope swap_scope_(psp_perf::SWAP);
@@ -8611,7 +8781,9 @@ void ge_present_frame(
     }
     if (g_rb_tgtlog.load() > 0) { g_rb_tgtlog--; std::fprintf(stderr, "[RBTGT] present fb %08X slot %d: tag %u, %u draws (current tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
     { static const bool tt = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr; if (tt) std::fprintf(stderr, "[PRESENTED] fb 0x%08X slot %d: its last list tag seq %u with %u draws (current list tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
+    g_cur_split_n = g_tgt_split[slot].n; g_cur_split_view = g_tgt_split[slot].view;
     present_blit(g_targets[slot].fbo);
+    g_cur_split_n = 0;
 }
 
 // ---- Frame replay (psp_ge_draw.h) ----
@@ -8659,6 +8831,7 @@ bool ge_draw_take_begin() {
     if (!id) return false;
     g_tk_cur = GeTakeFrame{};
     g_tk_cur.id = id; g_tk_cur.gen = g_ip_gen; g_tk_cur.seq = g_ip_seq; g_tk_cur.epoch = g_tk_epoch;
+    g_tk_cur.split_n = g_list_split.n; g_tk_cur.split_view = g_list_split.view;
     g_tk_stat = TkStat{};
     g_tk_late = g_late_hook.load(std::memory_order_relaxed) != nullptr; g_tk_nprojs = 0; g_tk_late_as = -1;
     g_tk_rec = true;
@@ -8705,6 +8878,13 @@ void ge_draw_take_drop(const GeTakeFrame& f) {
     (void)f;
 #endif
 }
+void ge_draw_take_drop_one(const GeTakeFrame& f) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (f.id) vkgl::take_drop_one(f.id);
+#else
+    (void)f;
+#endif
+}
 #if defined(PSPRECOMP_HAVE_VKGL)
 // The late view of the picture shown next: the matrices for the graphics card, and its view matrix with the turn.
 struct LatePic { bool on = false; vkgl::TakeTurn turn; float view[12]; };
@@ -8745,7 +8925,7 @@ bool ge_draw_take_late(const GeTakeFrame& f, float t, std::chrono::steady_clock:
         if (inv44(p, ip)) { mul44(p, n.turn.view, pd); mul44(pd, ip, n.turn.clip); }
         else for (int i = 0; i < 16; i++) n.turn.clip[i] = i % 5 == 0 ? 1.0f : 0.0f;
         for (int i = 0; i < 16; i++) n.turn.mark[i] = i % 5 == 0 ? 1.0f : 0.0f;
-        IpFollowW w; { std::lock_guard<std::mutex> lk(g_ip_fw_mu); w = g_ip_fw[f.gen & 7u]; }
+        IpFollowW w; { std::lock_guard<std::mutex> lk(g_ip_fw_mu); w = g_ip_fw[f.split_view][f.gen & 7u]; }
         if (w.used && w.gen == f.gen && !w.none) {   // the mark goes where its fighter goes
             float X[3], s0[2], s1[2];
             for (int i = 0; i < 3; i++) X[i] = (w.has_prev ? w.prev[i] + (w.cur[i] - w.prev[i]) * t : w.cur[i]) + (i == 1 ? 0.9f : 0.0f);
@@ -8758,6 +8938,7 @@ bool ge_draw_take_late(const GeTakeFrame& f, float t, std::chrono::steady_clock:
     (void)f; (void)t; (void)shown; return false;
 #endif
 }
+static bool take_playable(const GeTakeFrame& f) { return !g_tk_rec && f.slot >= 0 && f.epoch == g_tk_epoch && g_targets[f.slot].fbo && g_targets[f.slot].key == f.key; }
 #if defined(PSPRECOMP_HAVE_VKGL)
 static bool take_play(const GeTakeFrame& f, float t, const LatePic* late = nullptr) {
 #else
@@ -8766,7 +8947,7 @@ static bool take_play(const GeTakeFrame& f, float t, const void* = nullptr) {
 #if defined(PSPRECOMP_HAVE_VKGL)
     flush_batch();
     if (late && !late->on) late = nullptr;
-    if (g_tk_rec || f.slot < 0 || f.epoch != g_tk_epoch || !g_targets[f.slot].fbo || g_targets[f.slot].key != f.key || !vkgl::take_play(f.id, t, late ? &late->turn : nullptr)) return false;
+    if (!take_playable(f) || !vkgl::take_play(f.id, t, late ? &late->turn : nullptr)) return false;
     if (f.cam) {   // overlays placed in the scene (ge_draw_last_view_proj) follow the picture shown
         float v[12], p[16]; ip_lerp(v, f.v0, f.v1, t, 12); ip_lerp(p, f.p0, f.p1, t, 16);
         note_last_vp(late ? late->view : v, p, f.gen, t);
@@ -8777,6 +8958,13 @@ static bool take_play(const GeTakeFrame& f, float t, const void* = nullptr) {
     (void)f; (void)t; return false;
 #endif
 }
+static void take_show(const GeTakeFrame& f) {
+    g_front_target = f.slot; g_front_take = f.id;
+    g_targets[f.slot].last_use = ++g_target_clock;
+    g_targets[f.slot].mip_dirty = true;
+    FrontView view;
+    present_blit(g_targets[f.slot].fbo);
+}
 bool ge_draw_take_present(const GeTakeFrame& f, float t) {
 #if defined(PSPRECOMP_HAVE_VKGL)
     if (!take_play(f, t, &g_late_next)) return false;
@@ -8784,12 +8972,29 @@ bool ge_draw_take_present(const GeTakeFrame& f, float t) {
 #else
     if (!take_play(f, t)) return false;
 #endif
-    g_front_target = f.slot; g_front_take = f.id;
-    g_targets[f.slot].last_use = ++g_target_clock;
-    g_targets[f.slot].mip_dirty = true;
-    FrontView view;
-    present_blit(g_targets[f.slot].fbo);
+    take_show(f);
     return true;
+}
+bool ge_draw_take_group(const GeTakeFrame* f, int n, float t) {
+    if (n < 2) return ge_draw_take_present(*f, t);
+#if defined(PSPRECOMP_HAVE_VKGL)
+    unsigned long long ids[4];
+    for (int i = 0; i < n; i++) { if (!take_playable(f[i])) return false; ids[i] = f[i].id; }
+    vkgl::take_group(ids, n);
+    bool ok = true;
+    g_split_whole = true;
+    for (int i = 0; i < n && ok; i++) {   // each view is drawn and goes into its part of the window before the next one, which may use the same buffer
+        ok = take_play(f[i], t);
+        if (!ok) break;
+        g_cur_split_n = n; g_cur_split_view = i;
+        take_show(f[i]);
+    }
+    g_cur_split_n = 0;
+    g_split_whole = false;
+    return ok;
+#else
+    (void)t; return false;
+#endif
 }
 
 // PSPRECOMP_TAKE_CHECK: the displayed picture of a list drawn both ways.
@@ -8979,7 +9184,8 @@ bool ge_draw_sync_scene_format() {
 // Present now (the game may be paused): the last game frame with the dialog /
 // menu overlay over it, or black under the overlay before the first frame.
 void ge_draw_present_overlay_now() {
-    if (GLuint fbo = front_fbo_id()) { FrontView view; present_blit(fbo, "menu"); return; }
+    const bool split = g_split_shown > 1 && g_split_keep;   // split screen: the menu goes over all the views, not over one player's picture
+    if (GLuint fbo = split ? 0 : front_fbo_id()) { FrontView view; present_blit(fbo, "menu"); return; }
     SDL_Window* window = psp_get_sdl_window();
     if (!window) return;
     const PresentRect pr = present_layout(window), cpr = band_rect(pr);
@@ -8991,8 +9197,16 @@ void ge_draw_present_overlay_now() {
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
+    if (split) { split_keep(window, false, g_split_shown); glBindFramebuffer(GL_FRAMEBUFFER, 0); g_split_last = -1; }
     present_dialog_overlay(cpr, pr);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (split) {   // the same final pass and test capture as a normal present
+        if (psp_post_final_active()) {
+            int fdw = 0, fdh = 0; psp_gl_drawable_size(window, &fdw, &fdh);
+            if (psp_post_final(fdw, fdh)) { glViewport(0, 0, fdw, fdh); ge_texture_invalidate_bind_cache(); ge_shader_note_external_program(); }
+        }
+        present_service_window_capture(); glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
     { psp_perf::Scope swap_scope_(psp_perf::SWAP); psp_gl_swap(window); }
     if (sc) glEnable(GL_SCISSOR_TEST);
     glc::invalidate();

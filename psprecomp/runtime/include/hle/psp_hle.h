@@ -253,6 +253,7 @@ void psp_hle_register_mpeg();
 /// Rate of the simulated vblank clock (default 60). A game that waits for one vblank per frame then runs at this
 /// rate. The vblank count carries on without a jump. 30..480.
 void psp_display_set_vblank_hz(int hz);
+void psp_display_set_catchup(int periods);   // split screen: a late frame is caught up over the next ones, at most this many vblanks (0 = off)
 
 /// Unlocked frame rate: while on, the vblank wait does not sleep to the next boundary (the game thread runs frames as fast as it
 /// can; the swap / vertical sync of the presenter is then the only pacing), but never faster than PSPRECOMP_UNLOCK_MAX fps

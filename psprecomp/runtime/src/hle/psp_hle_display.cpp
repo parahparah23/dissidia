@@ -184,6 +184,12 @@ void psp_display_deferred_wait() {
     g_tick_due.store(due, std::memory_order_relaxed);
     psp_perfline::game_frame_end();
 }
+// Split screen draws one view per vblank, and a view is a whole frame of the game: a view that came late lost its vblank for
+// good, so the fight ran slower than real time (112 of 120 views per second = 93 % speed). With a budget set, a frame is due
+// one period after the one before was due, not at the next boundary: the views after a late one wait less until the
+// schedule is met again. More than `periods` behind, the rest is given up (a loading pause is not caught up).
+static std::atomic<int> g_catchup{0};
+void psp_display_set_catchup(int periods) { g_catchup.store(periods > 0 ? periods : 0, std::memory_order_relaxed); }
 
 static void hle_sceDisplayWaitVblankStart(
     uint8_t* rdram, recomp_context* ctx
@@ -243,6 +249,19 @@ static void hle_sceDisplayWaitVblankStart(
             static const double min_ms = [] { const char* e = std::getenv("PSPRECOMP_UNLOCK_MAX"); const int f = e && e[0] ? std::atoi(e) : 1000; return f > 0 ? 1000.0 / f : 0.0; }();
             if (min_ms > 0 && t_last_host.time_since_epoch().count() != 0)
                 psp_sleep_until(t_last_host + std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double, std::milli>(min_ms)));
+        } else if (const int cu = g_catchup.load(std::memory_order_relaxed); cu > 0 && !g_vclock_on) {
+            static thread_local std::chrono::steady_clock::time_point t_due;
+            std::chrono::nanoseconds period; { std::lock_guard<std::mutex> lk(g_vb_mutex); period = g_vb_period; }
+            t_due += period;
+            if (now - t_due > period * cu || t_due - now > period) t_due = next - skew;   // too far behind (or the rate changed): the next boundary, as without this
+            psp_next_input_at(t_due);
+            psp_sleep_until(t_due);
+            // The frame loop waits until the vblank count has moved: when no boundary passed since its last wait, move the
+            // game's clock on to the next one (as fast-forward does).
+            const auto game = std::chrono::steady_clock::now() + std::chrono::microseconds(g_clock_skew_us.load());
+            std::lock_guard<std::mutex> lk(g_vb_mutex);
+            const int64_t last = (t_last_game - g_vb_anchor) / g_vb_period, cur = (game - g_vb_anchor) / g_vb_period;
+            if (cur <= last) g_clock_skew_us.fetch_add(std::chrono::ceil<std::chrono::microseconds>(g_vb_anchor + (cur + 1) * g_vb_period - game).count());
         } else if (!late_ok) {
             psp_next_input_at(next - skew);
             psp_sleep_until(next - skew);

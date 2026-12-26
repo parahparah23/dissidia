@@ -89,6 +89,7 @@ int ge_draw_hud_bottom_rows();   // the room kept for the HUD under the touch co
 // The world position (feet) of the target the lock-on ring is on, for gameplay frame `gen` (the interpolation tag's
 // gen): newest `cur` and the frame before `prev` (null: unknown, or it jumped); cur null = the target has no usable position: the
 // ring gets no offset.
+/// Split screen: it is the target of the view being made (psp_split_set).
 void ge_draw_set_follow_world(uint32_t gen, const float* prev, const float cur[3]);
 // Untextured draws that never become an effect light (FX lights, docs/VULKAN_PORT.md): {vertex type, primitive, vertex count},
 // up to 8 (the 3D lock-on ring)
@@ -119,6 +120,7 @@ struct GeTakeFrame {
     bool cam = false;                      // the scene's camera, previous (0) and own (1) view / projection, as ge_draw_last_view_proj gives it
     float v0[12], p0[16], v1[12], p1[16];
     uint32_t projs = 0;                    // which of its projections are that camera's (late view)
+    int split_n = 0, split_view = 0;       // split screen: the view it draws (ge_draw_split_tag)
 };
 /// Late view: the game may turn the scene's camera of a kept picture further at the moment it is shown, by what the player has asked for since
 /// the game frame was computed. The hook (render thread) gets the gameplay frame, the blend, the time the picture will be on the screen and its
@@ -136,7 +138,9 @@ void ge_draw_take_poll();
 bool ge_draw_take_begin();                     // the list about to be processed is recorded; false: draw it as usual
 bool ge_draw_take_end(GeTakeFrame* out);       // false: it could not be kept (it is drawn already, as usual)
 bool ge_draw_take_present(const GeTakeFrame& f, float t);   // draw it at blend t and show it
+bool ge_draw_take_group(const GeTakeFrame* f, int n, float t);   // split screen: the views of one gameplay frame, in the order of the views, as one picture
 void ge_draw_take_drop(const GeTakeFrame& f);  // it and every older one are not needed any more
+void ge_draw_take_drop_one(const GeTakeFrame& f);   // only this one
 bool ge_draw_present_ready();                  // showing a picture now would not wait for the display
 bool ge_draw_take_recording();
 unsigned ge_draw_takes_unseen();               // recordings drawn without being shown since the last call (diagnostics)
@@ -346,6 +350,11 @@ void ge_present_frame(
     uint32_t fb_format,
     bool show = true
 );
+/// Split screen: how many times larger than 480 x 272 a view is shown, rounded up (0: the window holds one picture).
+int ge_draw_split_scale();
+/// Split screen (psp_split_set): the display lists that follow draw view `view` of `n` (n = 0: no split). The buffer they draw into keeps
+/// the tag, and its present goes into that view's cell of the window (render thread).
+void ge_draw_split_tag(int n, int view);
 
 /// Snapshot the GE draw counters (issue #35 debug socket I command).
 /// Lock-free racy reads of the draw-thread counters -- values may be a
