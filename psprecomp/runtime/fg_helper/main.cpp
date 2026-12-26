@@ -2,7 +2,7 @@
 // psprecomp-fg-lsfg <Lossless.dll> / psprecomp-fg-mako <model folder>: a frame generation host of our own that speaks the
 // messages of psp_fg_protocol.h, so the game's client (psp_fg_host.cpp) treats it like mako-fg-host. The game signals the
 // timeline to v after writing a source (A, B, A, ...), we signal v+n after writing its n outputs; the next input is v+n+1.
-// Every GPU wait here is on a value the game signals. PSPRECOMP_FG_TIMING=1 prints each batch's GPU time when its context closes.
+// Every GPU wait here is on a value the game signals. PSPRECOMP_FG_TIMING=1 prints each batch's GPU time, 128 at a time.
 #include "channel.h"
 #include "engine.h"
 
@@ -140,7 +140,7 @@ struct Context {
     VkSemaphore timeline = VK_NULL_HANDLE;
     VkCommandPool pool = VK_NULL_HANDLE;
     VkQueryPool queries = VK_NULL_HANDLE;
-    std::vector<std::pair<int, double>> times;   // {outputs, GPU ms}: printed at the end, a Schedule must not wait for a log
+    std::vector<std::pair<int, double>> times;   // {outputs, GPU ms}: printed 128 at a time and at the end, not by every Schedule
     Batch batches[kBatches];
     std::unique_ptr<FgEngineImpl> engine;
     uint64_t next = 1, count = 0;   // the value the game signals for the next input; batches so far
@@ -157,8 +157,7 @@ struct Context {
             for (int ms = 0; !wait(b, 10000000); ms += 10)
                 if (ms >= 1000 || channel_hung_up(g_ctrl)) leave(0);
         }
-        for (const auto& [n, ms] : times) std::printf("[FG] batch n=%d gpu %.3f ms\n", n, ms);
-        std::fflush(stdout);
+        print_times();
         engine.reset();
         for (Batch& b : batches) {
             if (b.fence) vkDestroyFence(dev, b.fence, nullptr);
@@ -184,6 +183,8 @@ struct Context {
             uint64_t t[2];
             if (vkGetQueryPoolResults(g.gpu.device, queries, first, 2, sizeof t, t, sizeof t[0], VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
                 times.emplace_back(b.n, double(t[1] - t[0]) * g.timestamp_ns * 1e-6);
+            // not only at the end: a game keeps its context open, and the host then ends without closing it
+            if (times.size() >= 128) print_times();
         }
         return true;
     }
@@ -256,6 +257,12 @@ struct Context {
         std::vector<FgFrame> frames;
         for (const Image& i : images) frames.push_back({i.image, i.view});
         engine = fg_engine_create(arg, g.gpu, q.width, q.height, q.flow, q.half != 0, q.period, frames.data(), std::span(frames).subspan(2));
+    }
+
+    void print_times() {
+        for (const auto& [n, ms] : times) std::printf("[FG] batch n=%d gpu %.3f ms\n", n, ms);
+        std::fflush(stdout);
+        times.clear();
     }
 
     static VkImageMemoryBarrier barrier(VkImage image, VkImageLayout from, uint32_t src, uint32_t dst) {

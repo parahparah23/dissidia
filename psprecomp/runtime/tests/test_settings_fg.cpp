@@ -51,6 +51,7 @@ bool testvk::device_info(DeviceInfo*) { return false; }
 void psp_fg_set_mode(FgMode m) { g_applied = m; ++g_mode_calls; }
 FgMode psp_fg_mode() { return g_applied; }
 FgStats psp_fg_stats() { return {}; }   // asked by the vblank wait (psp_hle_display.cpp)
+bool psp_fg_counting() { return false; }
 static Lossless g_lossless{"", "", false, "Lossless Scaling was not found"};   // what the next look finds
 static std::atomic<int> g_looks{0};
 static std::atomic<bool> g_slow_disk{false};

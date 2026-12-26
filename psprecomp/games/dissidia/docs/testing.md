@@ -660,6 +660,7 @@ everything goes through adb (debug socket forwarded, log read from the game fold
 - Never `pkill -f android_battle` from a shell whose own command line contains the pattern (it kills that shell); use `pgrep` and `kill <pid>`.
 
 ### Faster phone runs and profiling (2026-11-15)
+- Frame replay is on, as for a player: `android_battle.py` sets `PSPRECOMP_L30_PACE=clock` (with only a test script the game paces by frames and replay stays off). `--env PSPRECOMP_L30_PACE=frames` for frame pacing; it then says that replay is off. `deck_battle.py` and `battle_test.py` do not set it: pass it for any speed measurement. Android numbers taken with this tool before 26 Dec on builds with frame replay were plain drawing.
 - `android_battle.py` uses the fast start by default (`PSPRECOMP_TEST_FAST_BOOT` etc. written to env.txt, saves blocked); `--direct` = the recorded walk instead (pushed as `bt_walk.txt`; needs a build with
   `direct_battle.cpp`): in battle after ~34 s on the RP6. `--use-settings --drop rt_refl_level --env PSPRECOMP_VK_RT_REFL=2` tests the player's own
   settings with one row changed. The fight HUD check counts the two gauge probes double (`hud_dark`): with the player's settings the portraits

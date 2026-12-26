@@ -8,7 +8,10 @@
   Sync on (so it follows the display's refresh rate). Menus stay at 30, battles run at the
   chosen rate. A rate the device cannot reach does not slow a fight while it draws at least 30 (30 Hz logic paces
   gameplay by the clock); with `PSPRECOMP_LOGIC30=0` the fight slows down. **FPS Counter** shows a small frames-per-second number in the top-right corner (saved as `fps_counter`,
-  `PSPRECOMP_FPS_COUNTER=1` turns it on without the menu).
+  `PSPRECOMP_FPS_COUNTER=1` turns it on without the menu). With Frame Generation picked (Fill, 2x, 3x, 4x) it shows two numbers,
+  as `113 (56)`: pictures shown on the screen a second, and in brackets the game's own among them. Pictures of frame replay count
+  as the game's own, so the two are equal while nothing is generated (replay is enough, or the generator has stepped back).
+  Where frame generation cannot run (split screen, not installed, failed for the session) the counter is the plain one.
 - **Debug page**: L / R (shoulder buttons), or Q / E / Tab on a keyboard, switches between System and Debug:
   - Performance Overlay: for debugging. Frames per second, average and worst frame time over the last half second,
     presents per second (a gap to the fps means the presenter runs without new game frames), render scale and process
@@ -378,6 +381,17 @@ folder; a custom GPU driver is opened in them too). MAKO is the V1.24 model, dow
 SELinux: shared pictures are dma-bufs, which Turnip takes from `/dev/dma_heap/system`. The game tries one small image first; where
 that is refused the row says Frame Generation is not available and the game runs as with Off (`PSPRECOMP_TEST_FG_NO_SHARE=1` forces
 it). Tested on a Retroid Pocket 6, whose SELinux is permissive: **no enforcing device has been tried**.
+
+**On a slow graphics chip it gains little.** Retroid Pocket 6, a 1-on-1 at cap 120, MAKO 2x Performance, frame replay on (one run
+each, so differences under 10 % are not reliable):
+
+- Render scale 4, the light part of the fight: 64-65 pictures a second against 56-60 without frame generation, from about half as
+  many real frames (32-33) and with about 40 ms more delay.
+- Render scale 3: no gain (87-89 against 90-92).
+- The heavy part of the fight: no gain; the game draws under 30 real frames a second with it and the generator steps back.
+
+The generator needs 16 ms a picture there at scale 3 and 24-29 ms at scale 4, so Android waits up to 28 ms for it (Linux and Windows:
+12 ms) before a picture is dropped. The delay follows the time it really takes; 28 ms is only the limit.
 
 ### How it is built
 

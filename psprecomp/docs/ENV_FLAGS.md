@@ -148,7 +148,7 @@ the first two.
 | `PSPRECOMP_FRAME_GEN_QUALITY` | `quality`, `balanced` (default), `performance` | Frame Gen Mode |
 | `PSPRECOMP_MAKO_FG_DIR` | folder | MAKO FG's files there instead of the data folder; nothing already in it is replaced |
 | `PSPRECOMP_LSFG_DLL` | path | This `Lossless.dll` instead of the search through Steam's libraries |
-| `PSPRECOMP_FG_TIMING` | any | Our helpers (`psprecomp-fg-*`) log their GPU time |
+| `PSPRECOMP_FG_TIMING` | any | Our helpers (`psprecomp-fg-*`) log their GPU time, 128 batches at a time (the last ones only if the context is closed) |
 | `PSPRECOMP_FG_SPLIT` | `1` | Test: split scene and HUD from the start, without frame generation |
 | `PSPRECOMP_TEST_QUEUE_IMAGE_FAIL` | `N` | Test: the first `N` present queue images fail to be made (frame generation must go off and say so) |
 | `PSPRECOMP_FG_SYNC_FD` | `1` / `0` | Test: sync fds instead of a shared timeline semaphore (needs our `psprecomp-fg-*` helper), or never. Android picks by itself; elsewhere off |
@@ -156,6 +156,7 @@ the first two.
 | `PSPRECOMP_FG_DUMP` | any | Test: a screenshot also writes the scene and HUD layers |
 | `PSPRECOMP_FG_DUMP_GEN` | folder | Test: once `<folder>/go` exists, writes 24 generated frames with what they were made of |
 | `PSPRECOMP_FG_TEST_GATE` | `1`, `2` or ms | Test: the frame generator takes over from frame replay at once and stays (`1`, and the back-off never switches it off; `2`, back-off as ever), or changes every that many ms |
+| `PSPRECOMP_FG_MAX_HOST_MS` | 12..40 ms (default 12; Android 28) | Test: how long the frame generator may take before its picture is dropped; the schedule may be delayed by 4 ms more than this. Wider shows more generated pictures on a slow GPU and adds input delay |
 | `PSPRECOMP_TEST_TAKE_SLOW` | ms | Test: each replayed picture is shown that much later, so that drawing is the faster way (`fg_check.py` case `gates`) |
 | `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg`, optionally followed by a Frame Gen Mode, written there changes them in a running game. Also `off` / `2x` (the mode), `menu` (as with a menu open), `newfight`, `stepback` (as if generation did not pay) |
 

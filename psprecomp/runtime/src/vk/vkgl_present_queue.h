@@ -1,6 +1,7 @@
 // The queue between the render thread and the presenter thread (vkgl_present.cpp): kSlots images, shown in the order
 // they were queued, each at its due time. No Vulkan here, so it is tested without a GPU (tests/test_present_queue.cpp).
 #pragma once
+#include "psp_fps_count.h"
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -150,6 +151,7 @@ public:
         std::lock_guard<std::mutex> lk(m_);
         used_[slot] = false; busy_ = false;
         shown_ += shown;
+        if (shown) fps_queue_shown(busy_real_);
         if (busy_real_ && shown) real_shown_ms_ = present_now_ms();
         real_lost_ += busy_real_ && !shown;
         cv_.notify_all();

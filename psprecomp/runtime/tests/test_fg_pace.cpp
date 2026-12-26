@@ -697,7 +697,28 @@ static void a_hopeless_or_jumping_host_is_judged() {
     CHECK(out_at > 0 && out_at < 3500);
 }
 
-int main() {
+// A host that needs 30 ms at 30 real fps, 2x: dropped for good under the 12 ms limit (the RP6 in a heavy fight); in time
+// with PSPRECOMP_FG_MAX_HOST_MS=28 (ctest fg_pace_max_host).
+static int slow_host_30_of_60(bool wide) {
+    FgPace p;
+    FgHostTime h;
+    int in_time = 0;
+    for (int i = 0; i < 900; i++) {
+        const double t = 100 + i * (1000.0 / 30);
+        FgShow out[4];
+        if (p.push(t, 1000.0 / 60, 2, out, 4, h.lead(), 0) != 2) continue;
+        const double due = out[0].due_ms - t, deadline = due + (out[1].due_ms - out[0].due_ms) / 2;
+        h.add(30 <= deadline ? 30 : due, 30 <= deadline ? FgHostTime::Took : FgHostTime::Over);
+        if (i >= 600) in_time += 30 <= deadline;
+    }
+    const bool ok = wide ? in_time == 300 : in_time == 0;
+    std::printf("slow host, %s limit: %d of 300 in time: %s\n", wide ? "wide" : "default", in_time, ok ? "ok" : "FAILED");
+    return ok ? 0 : 1;
+}
+
+int main(int argc, char**) {
+    if (argc > 1) return slow_host_30_of_60(true);
+    g_fail += slow_host_30_of_60(false);
     a_slow_host_is_in_time_within_a_second();
     a_light_fight_that_turns_heavy_is_caught_up();
     a_hopeless_or_jumping_host_is_judged();

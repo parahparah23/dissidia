@@ -56,7 +56,8 @@ class AndroidGame(bt.Game):
             f.write('display=fullscreen\ndynamic_res=0\nfps=%d\nrender_scale=%d\nvoice=en\ncheck_updates=0\nquality=low\nnet_mode=lan\nhd_textures=0\nrenderer=%s\ngpu_driver=%s\nrt_shadows=%s\n'
                     'contact_shadows=%d\ntouch=off\n' % (a.fps, a.render_scale, a.renderer, a.driver, a.rt, 1 if a.rt == '1' else a.contact))
         env = {'PSPRECOMP_SPECTATE_DEBUG': '1', 'PSPRECOMP_SETTINGS': DEV + '/bt_settings.ini', 'PSPRECOMP_FIGHTER_LOG': '1', 'PSPRECOMP_SAVEDATA_AUTO': '0',
-               'PSPRECOMP_TEST_FREEZE_CPU': '1', 'PSPRECOMP_TEST_GO': self.go_file, 'PSPRECOMP_DEBUG_PORT': '9999'}
+               'PSPRECOMP_TEST_FREEZE_CPU': '1', 'PSPRECOMP_TEST_GO': self.go_file, 'PSPRECOMP_DEBUG_PORT': '9999',
+               'PSPRECOMP_L30_PACE': 'clock'}   # as a player has it: with a test script the game paces by frames, and frame replay is then off
         if not self.script:       # the runtime's test driver (game clock, "[TEST] battle started") is only on with a script: an idle one
             self.script = os.path.join(self.out, 'idle_script.txt')
             with open(self.script, 'w') as f:
@@ -68,6 +69,8 @@ class AndroidGame(bt.Game):
             self.adb('shell', 'chmod 666 ' + DEV + '/bt_walk.txt')
             env['PSPRECOMP_TEST_DIRECT_BATTLE'] = DEV + '/bt_walk.txt'
         env.update(self.extra_env)
+        if env['PSPRECOMP_L30_PACE'] != 'clock' or env.get('PSPRECOMP_REPLAY') == '0':
+            print('[android_battle] WARNING: frame replay is OFF in this run; its speed is not what a player gets', file=sys.stderr)
         envf = os.path.join(self.out, 'env.txt.bt')
         with open(envf, 'w') as f:
             f.write(''.join('%s=%s\n' % kv for kv in env.items()))
