@@ -4,6 +4,7 @@
 #include "psp_env_gen.h"
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <mutex>
@@ -69,6 +70,14 @@ inline int mkdir_(const char* path, int mode = 0755) {
     (void)mode; return _mkdir(path);
 #else
     return ::mkdir(path, (mode_t)mode);
+#endif
+}
+// Put `from` in the place of `to`, both as fopen reads the names (on Windows the system's code page). 0 = done.
+inline int replace_(const char* from, const char* to) {
+#ifdef _WIN32
+    return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+#else
+    return ::rename(from, to);
 #endif
 }
 inline ssize_t pread_(int fd, void* buf, size_t n, int64_t off) {

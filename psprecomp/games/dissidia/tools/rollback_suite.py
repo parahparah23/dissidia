@@ -391,6 +391,8 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     if timed and exp not in ('rb_off_one',):
         if not sc.get('baseline'):
             C.append(ck('no_stall', M['max_gap_s'] <= lim['max_stall'], M['max_gap_s'], '<=%.1f s between checks (outside injected faults)' % lim['max_stall']))
+            # The game's own holds are a few seconds. One that lasts until the 12 s timer of the 30 Hz logic (framerate.cpp l30_active) is a frozen fight, which passed as a cut-in before 26 Dec.
+            C.append(ck('no_frozen_hold', M.get('max_gap_cutin_s', 0) <= 10.0, M.get('max_gap_cutin_s', 0), '<=10 s for a cut-in that holds the fight'))
             fl = {s: v for s, v in M['fps_min'].items() if v is not None}
             tgt = sc.get('fps_target', {'A': 30, 'B': 30})
             bad = {s: v for s, v in fl.items() if tgt.get(s, 30) <= 60 and v < lim['min_fps_frac'] * tgt.get(s, 30)}
@@ -556,6 +558,9 @@ def scenarios():
     # bound) at the battle proper
     L.append(S('net_ts_start', 'net', ['net', 'all'], 'no lag, B hitches 330 ms at frame 150 (intro): A ~8 frames ahead at the battle proper on a short link; no input delay for it', secs=90, rss_from=40,
                env_b={'PSPRECOMP_TEST_TS_HITCH': '150:330'}))
+    # Frame replay goes on and off every 2.5 s: switched on after a drawn-only pass, the fight stood still while it was on (PSPRECOMP_REPLAY_STEP_OLD=1: no_stall fails)
+    L.append(S('net_replay_flip', 'net', ['net', 'all'], 'SIMLAG 40,10,0, frame replay on and off every 2.5 s', simlag='40,10,0', secs=120, rss_from=50, fps_a=120, fps_b=120, fps_target={'A': 30, 'B': 30},
+               env={'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_REPLAY_GATE': '0', 'PSPRECOMP_TEST_REPLAY_FLIP': '2500'}, limits={'min_fps_frac': 0.5}))
     L.append(S('net_30v60_100', 'net', ['net', 'all'], 'SIMLAG 100,20,2, A 30 fps / B 60 fps', simlag=LAGS['100'], secs=120, rss_from=50, fps_b=60, fps_target={'A': 30, 'B': 60}))
     # 3 soak
     sched = []

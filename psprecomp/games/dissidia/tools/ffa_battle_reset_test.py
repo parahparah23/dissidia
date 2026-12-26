@@ -124,8 +124,10 @@ def main():
                 break
             g.press('cross')
             time.sleep(1.5)
-        time.sleep(1)
-        pump()
+        t0 = time.time()
+        while time.time() - t0 < 25 and sum('] portrait of char' in l for l in keep[back:]) < sum('] portrait of char' in l for l in keep[:back]):   # the extras come in later than that on a busy machine
+            time.sleep(1)
+            pump()
     except Exception as e:  # noqa: BLE001
         lines.append('FAIL  the run broke: %s' % e)
         ok = False

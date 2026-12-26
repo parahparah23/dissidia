@@ -1783,6 +1783,10 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_ip_paused && (g_replay || l30_active())) { g_ip_paused = false; g_ip_gen += 16; }   // the frame before was not recorded: nothing to blend the first one with
     l30_rng_back();
     if (g_replay && !g_rv_n && ok(timer)) {   // every frame is a gameplay frame, and its list is recorded (the list handed over next is the one of the frame that just ran, see below)
+        // Online the 30 Hz logic stays on beside the replay (l30_active), and what it was last told would last as long as the replay: switched on after a
+        // drawn-only pass, no fighter stepped for 12 s and the other player saw "Connection lost". PSPRECOMP_REPLAY_STEP_OLD=1: as before.
+        static const bool step_old = ENV_HOT("PSPRECOMP_REPLAY_STEP_OLD") != nullptr;
+        if (!step_old) g_l30_logic_now = true;
         wrf(timer + 0x18u, 2.0f);
         GeInterpTag tag; tag.gen = ++g_ip_gen; tag.seq = ++g_ip_seq; tag.phase = 1.0f; tag.record = tag.take = true;
         ge_interp_set_frame(g_l30_list_tag);

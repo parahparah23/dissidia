@@ -1,6 +1,7 @@
 #include "hle/psp_hle.h"
 #include "psp_env_hot.h"
 #include "psp_platform.h"
+#include "psp_ge_draw.h"
 #include "hle/psp_hle_kernel.h"
 #include "hle/psp_hle_io.h"
 #include "hle/psp_audio_sink.h"
@@ -1416,23 +1417,32 @@ static bool sd_write_file(const std::string& path, const void* d, size_t n) {
     return fclose(f) == 0 && ok;   // a full disk may only show here
 }
 // All files of a save or none: each is written beside its target first, so a failure leaves the old save whole.
+// PSPRECOMP_SAVE_DIRECT_OLD=1: straight over the old files, and a failure is not told (as before 26 Dec).
 static bool sd_write_files(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files) {
-    namespace fs = std::filesystem;
-    std::error_code ec;
+    static const bool old = ENV_HOT("PSPRECOMP_SAVE_DIRECT_OLD") != nullptr;
+    if (old) { for (auto& [path, d] : files) sd_write_file(path, d.data(), d.size()); return true; }
     bool ok = true;
+    auto failed = [&](const char* what, const std::string& path) {   // told on the screen too: the game says nothing after a Free-for-all
+        const int why = errno;
+        fprintf(stderr, "[HLE] sceUtilitySavedata: SAVE FAILED, cannot %s %s (%s)\n", what, path.c_str(), strerror(why));
+        ge_draw_toast(why == ENOSPC ? "Not saved: the storage is full" : "Not saved: the game cannot write to its save folder", 6000);
+        ok = false;
+    };
     for (auto& [path, d] : files)
         if (!sd_write_file(path + ".tmp", d.data(), d.size())) {
-            fprintf(stderr, "[HLE] sceUtilitySavedata: SAVE FAILED, cannot write %s (%s)\n", path.c_str(), strerror(errno));
-            ok = false;
+            failed("write", path);
             break;
         }
     for (auto& [path, d] : files) {
-        if (ok) fs::rename(fs::u8path(path + ".tmp"), fs::u8path(path), ec);
-        if (ok && ec) {
-            fprintf(stderr, "[HLE] sceUtilitySavedata: SAVE FAILED, cannot replace %s (%s)\n", path.c_str(), ec.message().c_str());
-            ok = false;
+        const std::string tmp = path + ".tmp";
+        if (ok) {
+            // Windows does not replace a file that another program has open (cloud sync, a virus scanner) but does write into it: wait a little, then that.
+            bool in = false;
+            for (int k = 0; k < 10 && !(in = psp_plat::replace_(tmp.c_str(), path.c_str()) == 0); k++) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            if (in) continue;
+            if (!sd_write_file(path, d.data(), d.size())) failed("replace", path);
         }
-        if (!ok) { std::error_code e2; fs::remove(fs::u8path(path + ".tmp"), e2); }
+        ::remove(tmp.c_str());
     }
     return ok;
 }

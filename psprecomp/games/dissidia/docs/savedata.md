@@ -21,8 +21,9 @@ save loads on an EU install with no copying or renaming, and the save list shows
 that was found; a slot that exists nowhere is created under the running disc's own ID. Test: `runtime/tests/test_savedata_hle.cpp`.
 
 A save is written all or nothing: every file goes to `<name>.tmp` first and replaces the old one only when all of them were written.
+A file that cannot be replaced for 0.2 s (Windows, while another program has it open) is written over instead. `PSPRECOMP_SAVE_DIRECT_OLD=1`: as before 26 Dec.
 If the folder cannot be written (no rights, disk full), the game gets the PSP's access error (`0x80110385`, `0x80110325` for the
-single-file modes), the old save stays, and the log has a `SAVE FAILED` line. Files copied into the save folder by another account
+single-file modes), the old save stays, the screen says "Not saved: ..." for 6 s, and the log has a `SAVE FAILED` line. Files copied into the save folder by another account
 (for example with `adb push`) need a folder the game may write to.
 
 ## Settings > Saves (the save manager)

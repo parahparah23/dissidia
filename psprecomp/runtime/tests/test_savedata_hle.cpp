@@ -6,6 +6,7 @@
 // round trip, wrong-key/no-key behaviour, plain legacy saves (fallback), the
 // MAKEDATA/READDATA non-secure path, WRITEDATA, headless LIST selection, and a dialog while a cloud sync is busy.
 #include "../src/hle/psp_hle_utility.cpp"
+static std::string g_toast; void ge_draw_toast(const char* t, int, int) { g_toast = t; }   // the notice on the screen
 static bool g_sync_busy = false;
 static int g_begun = 0, g_ended = 0;
 static std::vector<std::string> g_used;
@@ -402,6 +403,7 @@ int main() {
         put(payload(300, 42));
         setup(3, "GameData07", "DATA.BIN", 0, key, 300);
         CHECK(uint32_t(savedata_dispatch(R, P, 3)) == 0x80110385u);
+        CHECK(g_toast == "Not saved: the game cannot write to its save folder");
         chmod(d.c_str(), 0700);
         CHECK(sd_read_file(d + "/PARAM.SFO", sfo1) && sfo0 == sfo1);
         setup(2, "GameData07", "DATA.BIN", 0, key, 0);

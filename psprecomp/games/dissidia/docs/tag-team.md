@@ -1331,6 +1331,9 @@ healthy beyond the 2 s timeout run above (simulated by the short timeout only).
   break: the copy stayed in state 3 for 5 s instead of 1.2 s), so `brkst_hook<0..3>` run them with a thread-local mute (`g_brkst_mute` = the extra, `brkword_foreign_extra`
   rule) and `elanim_hook` (088D9F5C), `sidef28_hook` (08889F28), `shards_hook` (08AEB044) drop their calls while muted. Break timing unchanged (3 -> 4 at +1.2 s, 4 -> 0
   at +5.5 s as before). Log `[HUDBREAK] ... break word animation (anim 1, ra 08ADFF18) of extraP's break kept off the big panel` (rate limited).
+- **Stage Bravery number:** the pool is `*0x08AE7CA0 + 8`, the number between the HP bars is the HUD's own copy (`g_hud + 204`, value at `+4`), which only breaks on the big panels reset. With extra fighters `stage_brv_sync`
+  sets it to the pool after 30 updates of difference (log `[STAGEBRV]`, `PSPRECOMP_TAGTEAM_STAGEBRV_OLD=1`: not). Test: `sp_ffa_stagebrv`.
+- **Six fighters, NEXT cards:** more than three cards on a side go into a second column, with two faces each (`reserve` in `tagteam_hud.cpp`).
   `PSPRECOMP_TAGTEAM_PANELBREAK_ANY=1`: old for all of these.
 - **Verified (host, window shots, crops in /tmp/ttg/*_m{L,R}.png)**: partner HP attack on slotC (`_HPMATRIX=10089 _HPM_NODOWN=1 _HPM_SWEEP=2`): no pulse on the player's
   1291 (fA; before: "3000" pulsing three times, p1); the human's own HP attack (`_SWEEP=0`, fB): the retail pulse "3000" on his own number, unchanged. Enemy partner (Terra,

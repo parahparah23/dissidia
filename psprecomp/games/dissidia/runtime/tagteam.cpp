@@ -15872,7 +15872,10 @@ void pool_own_sweep() {
         if (kind != 3 && (c <= 0 || still(c))) { kept++; if (g_log) std::fprintf(stderr, "[POOLGEN]   kept %08X (%u B, %s, char %d: %s)\n", b[0], b[4], kind == 1 ? "load" : "spawn", c, c <= 0 ? "no character" : "still loaded"); continue; }
         call(0x0885C538u, pool, b[0], b[1]); n[kind & 3]++; bytes += b[4]; if (kind == 3) ports = true;
     }
-    if (ports) { g_port_obj.clear(); g_port_sum.clear(); }   // only the freed sprites: the new battle's HUD is made before this runs, and forgetting it left the big panel on the first opponent from the 2nd battle on
+    if (ports) {   // only the freed sprites: the new battle's HUD is made before this runs, and forgetting it left the big panel on the first opponent from the 2nd battle on. PSPRECOMP_TAGTEAM_PORTSWEEP_OLD=1: as before
+        g_port_obj.clear(); g_port_sum.clear();
+        if (ENV_HOT("PSPRECOMP_TAGTEAM_PORTSWEEP_OLD")) { g_port_hud = 0; g_port_pic_char.clear(); g_port_orig_pic[0] = g_port_orig_pic[1] = 0; g_port_node[0] = g_port_node[1] = g_port_node_orig[0] = g_port_node_orig[1] = 0; }
+    }
     static int lg = 0; if (lg++ < 40) std::fprintf(stderr, "[POOLGEN] setup: %u KB of the earlier battles' blocks freed (load %d, spawn %d, portrait %d blocks), %d kept (character still loaded / unknown), %d already gone\n",
                                                  bytes >> 10, n[1], n[2], n[3], kept, stale);
 }
@@ -19662,7 +19665,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
                     for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && dissidia_ttnet_local_drives(2 + i, f)) me = g_extra[i].actor; }
                 else me = srd(g_bs + 56u + 4u * hs);
                 const bool inside = me && (me == exb_p0(c) || me == exb_p1(c));
-                want = -1; want_actor = 0; burst_view = !exb_rule_fight();
+                want = -1; want_actor = 0; burst_view = !exb_rule_fight() && !tt_getenv_("PSPRECOMP_TAGTEAM_BURSTWAIT_OLD");
                 if (!inside && exb_rule_fight() && ok(me, 0x12D0)) { const uint32_t mgr = dissidia_camera_manager(), lb = rd(me + ACT_LOCKBLK);
                     for (int s = 0; s < 8 && mgr; s++) if (lb && rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(s)) == lb) want = s;
                     g_view_outside_exb = !tt_getenv_("PSPRECOMP_TAGTEAM_NOEXBFXHIDE"); }   // (=1: show the burst presentation anyway, an A/B test aid)
