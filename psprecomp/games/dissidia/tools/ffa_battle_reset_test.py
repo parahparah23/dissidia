@@ -53,7 +53,7 @@ def main():
     lines = []
     ok = True
     keep, state = [], {'pos': 0}
-    KEYS = ('FB2V2', 'setup bs=', 'CLOUD', '[SUMUSED] side', '[TTSIG]', '[TTRESET]', 'chars', '[POOLGEN]', '[SNDREG]', 'is human-driven: controller', 'STALE PAD')
+    KEYS = ('FB2V2', 'setup bs=', 'CLOUD', '[SUMUSED] side', '[TTSIG]', '[TTRESET]', 'chars', '[POOLGEN]', '[SNDREG]', 'is human-driven: controller', 'STALE PAD', '] portrait of char')
 
     def pump():
         """new log lines (own offset; only the interesting ones are kept: the log is large)"""
@@ -124,8 +124,10 @@ def main():
                 break
             g.press('cross')
             time.sleep(1.5)
-        time.sleep(1)
-        pump()
+        t0 = time.time()
+        while time.time() - t0 < 25 and sum('] portrait of char' in l for l in keep[back:]) < sum('] portrait of char' in l for l in keep[:back]):   # the extras come in later than that on a busy machine
+            time.sleep(1)
+            pump()
     except Exception as e:  # noqa: BLE001
         lines.append('FAIL  the run broke: %s' % e)
         ok = False
@@ -141,6 +143,8 @@ def main():
     check(any('is human-driven' in l for l in text) and not any('STALE PAD' in l for l in text), "a tag extra's pad slot is let go when its battle ends")
     freed = [re.search(r'\((load [1-9]\d*, spawn \d+, portrait [1-9]\d*) blocks\)', l) for l in second if '[POOLGEN] setup:' in l]
     check(any(freed), 'the first battle\'s model and portrait blocks were freed at the second setup')
+    ports = [len({re.search(r'of char (\d+)', l).group(1) for l in part if '] portrait of char' in l and 'sprite 00000000' not in l}) for part in (text[:cut], second)]
+    check(ports[0] > 0 and ports[0] == ports[1], 'the big panel can show the extras in the second battle too (portraits made: %d, %d)' % tuple(ports))   # (26 Dec, user: "im locked on to WoL but its showing the wrong retail hud")
     # the sound banks in the registry when a Free-for-all is handed over: the same before both (the tagged-in fighters' "(rare)" voice banks stayed, with freed data)
     used = [next((int(m.group(1)) for l in reversed(text[:next((i for i, l in enumerate(text) if '[FB2V2] %s battle' % w in l), 0)]) for m in [re.search(r'(\d+) of 32 used', l)] if m), None) for w in ('first', 'second')]
     rare = sum(1 for l in text[:cut] if "[voice](rare)'" in l)
