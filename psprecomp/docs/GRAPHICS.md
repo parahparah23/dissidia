@@ -400,8 +400,9 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   every vertex once. Until 26 Dec the parts were taken apart into separate triangles first (`PSPRECOMP_TAKE_FLATTEN_OLD=1`): with NT models, ray tracing on,
   a recorded list took 7.2 ms in a 1v1 and 15.5 ms in a 3v3 instead of 4.4 and 6.8 (drawn the usual way: 2.4 and 4.4; desktop).
 - **Is it worth it?** A recorded list still costs more than a drawn one, and no picture can be shown while it is made. Where the replay misses nine
-  tenths of its goal, `ReplayGate` (`psp_replay_gate.h`) measures both ways in turn and keeps the replay only if drawing shows less than 0.87 of its pictures (one look is off by 10 % and more: 58 with and 56 without kept it on for a minute at 60 where drawing showed 70-80) (it steps the game at 30 and
-  shows it 40-80 ms later, so a tie goes to the drawing; not used in Battery Saver). Until 26 Dec: three quarters, and up to 15 % fewer pictures were accepted
+  tenths of its goal, `ReplayGate` (`psp_replay_gate.h`) measures both ways in turn. The replay stays only if drawing shows less than 0.87 of its pictures: it
+  steps the game at 30 and shows it 40-80 ms later, and one look is off by 10 % and more (58 with and 56 without kept it on for a minute at 60, where drawing
+  showed 70-80). Not used in Battery Saver. Until 26 Dec: compared below three quarters, and up to 15 % fewer pictures were accepted
   (`PSPRECOMP_REPLAY_GATE_OLD=1`; RP6, limited by the graphics chip: 80 with, 91 without, stayed on). It looks again after 30 s, then after twice as long each time (`[REPLAY] ... with it, ... without`). `PSPRECOMP_REPLAY_GATE=0`: always replay. Measure with that.
 - With many big character models recording is too much, so a scene over `PSPRECOMP_TAKE_HEAVY_TRIS` stops the recording until none came for a minute (`tk_note_scene`): each switch
   moves the picture in time, and with NT models just over the limit a fighter out of view for 2 s was enough for two of them (`PSPRECOMP_TAKE_HEAVY_OLD=1`: those 2 s). A stand-in
