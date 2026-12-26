@@ -3,6 +3,8 @@
 #include "psp_env_hot.h"
 #include "psp_platform.h"
 
+#include <map>
+#include <future>
 #include <algorithm>
 #include <atomic>
 #include <thread>
@@ -88,9 +90,9 @@ void walk(const std::string& root, const std::string& rel, std::vector<std::stri
 }
 
 // File sizes of the scanned files, looked up on several threads (-1 = cannot stat): the file system answers them in parallel.
-std::vector<int64_t> stat_sizes(const std::vector<std::string>& paths) {
+std::vector<int64_t> stat_sizes(const std::vector<std::string>& paths, unsigned most = 8) {
     std::vector<int64_t> sizes(paths.size(), -1);
-    const unsigned n = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+    const unsigned n = std::max(1u, std::min(most, std::thread::hardware_concurrency()));
     std::atomic<size_t> next{0};
     auto work = [&] {
         for (size_t i; (i = next.fetch_add(1)) < paths.size();) {
@@ -104,6 +106,19 @@ std::vector<int64_t> stat_sizes(const std::vector<std::string>& paths) {
     for (auto& t : th) t.join();
     return sizes;
 }
+
+struct Scan { std::vector<std::string> rel; std::vector<int64_t> sizes; };
+Scan scan_dir(const std::string& dir, unsigned threads) {
+    Scan s;
+    walk(dir, "", &s.rel);
+    std::vector<std::string> paths;
+    paths.reserve(s.rel.size());
+    for (const std::string& r : s.rel) paths.push_back(dir + "/" + r);
+    s.sizes = stat_sizes(paths, threads);
+    return s;
+}
+std::mutex g_prescan_mu;
+std::map<std::string, std::future<Scan>> g_prescan;   // package_mods_prescan(), each used once
 
 bool parse_hex8(const std::string& s, uint32_t* out) {
     if (s.size() != 8) return false;
@@ -215,6 +230,11 @@ const IndexEntry* PackageIndex::find(uint32_t crc) const {
     return (it != entries.end() && it->crc == crc) ? &*it : nullptr;
 }
 
+void package_mods_prescan(const std::string& dir) {
+    std::lock_guard<std::mutex> l(g_prescan_mu);
+    if (!g_prescan.count(dir)) g_prescan.emplace(dir, std::async(std::launch::async, scan_dir, dir, 3u)   /* 8 threads held up the graphics start beside it by 0.3 s (RP6) */);
+}
+
 bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t package_size,
                         const std::string& mods_dir, std::string* log, std::string* err,
                         uint32_t index_capacity, const std::vector<std::string>& extra_dirs) {
@@ -230,20 +250,22 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
     // mods_dir first, then the extra directories (the voice pack): an asset found in an earlier one wins
     struct Src { std::string dir, rel; };
     std::vector<Src> files;
+    std::vector<int64_t> file_sizes;
     {
         std::vector<std::string> dirs{mods_dir};
         dirs.insert(dirs.end(), extra_dirs.begin(), extra_dirs.end());
         for (const std::string& d : dirs) {
-            std::vector<std::string> r;
-            walk(d, "", &r);
-            for (auto& x : r) files.push_back({d, x});
+            std::future<Scan> ready;
+            {
+                std::lock_guard<std::mutex> l(g_prescan_mu);
+                if (auto it = g_prescan.find(d); it != g_prescan.end()) { ready = std::move(it->second); g_prescan.erase(it); }
+            }
+            Scan r = ready.valid() ? ready.get() : scan_dir(d, 8);
+            for (auto& x : r.rel) files.push_back({d, std::move(x)});
+            file_sizes.insert(file_sizes.end(), r.sizes.begin(), r.sizes.end());
         }
     }
     if (files.empty()) return true;
-    std::vector<std::string> full_paths;
-    full_paths.reserve(files.size());
-    for (const Src& f : files) full_paths.push_back(f.dir + "/" + f.rel);
-    const std::vector<int64_t> file_sizes = stat_sizes(full_paths);
 
     uint64_t next_virtual = (package_size + kSectorSize - 1) / kSectorSize;   // sectors
     uint32_t orig_count = (uint32_t)idx.entries.size();

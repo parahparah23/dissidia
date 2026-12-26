@@ -22,6 +22,18 @@ pipeline warm-up change was reverted). The real costs were file-system work on A
 | Gap before `[MERGE] mod folder` (after the voice pack line) | 3.0 s | `list_files()` in `hooks_io.cpp` did a `stat` per entry and walked `texpacks` (4282 files) | Uses `d_type`, skips top-level `textures` and `texpacks` (`PSPRECOMP_MODS_SCAN_OLD=1`) |
 | Mod index build (`ensure_built`) | 2.4 s | `walk()` + `stat_sizes` stat'ed thousands of texpack PNGs and voice_jp files that the override index then skipped | `walk()` skips top-level `textures` / `texpacks` (same switch) |
 
+**26 Dec, RP6 with 27 NT models, the HD pack and the Japanese voices** (user: long at our loading screen): 6.0-6.3 s to the title logo, 4.1 s of it with the loading screen up; now 3.3 s and
+1.75 s (two starts each, the same build, same mods fingerprint). Old behaviour: `PSPRECOMP_MODS_START_OLD=1`.
+
+| Step | Before | Cause | Fix |
+|---|---|---|---|
+| Mod index | 1.6 s | the sizes of the 5,704 files of `voice_jp`, asked one by one | listed on another thread from the hook registration on (`package_mods_prescan`), beside the graphics start. 3 threads: with 8 the shader warm-up took 0.3 s longer, with 2 the list was not ready in time |
+| Ability merge | 0.6 s | 3 names x 13 files x 30 mod folders opened, nearly all missing | a folder without that top-level name is not asked (`has_top`) |
+| Mod folders, NT check | 0.1-0.25 s each time | every caller of `mod_roots()` read all `mod.json` files again (10+ callers) | remembered until the index is built (`start_memo`): switches apply at the next start anyway |
+| Far stand-ins | 0.4 s | 3 lookups per model | one listing per folder, used for the mouth files too |
+
+Left: mouth files 0.4 s (each `.face` file is read), shader warm-up 0.6 s, the game's own first picture 0.5 s. Cloud sync does not hold the start up; the once-a-day save backup takes 0.2-0.3 s.
+
 New `[STARTUP] mods:` and `cloud boot:` marks show each stage in `last_run.log` (`grep STARTUP`). The Wayland / host test machine has fast storage, so the savings only show on the phone;
 after-numbers on the RP6 are in the hand-back report. Not changed: the time before `main()` (Java activity, library load, custom GPU driver `dlopen`).
 

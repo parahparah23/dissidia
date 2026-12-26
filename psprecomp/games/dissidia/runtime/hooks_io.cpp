@@ -269,7 +269,23 @@ bool mod_json_is_nt(const std::string& path) {
     const std::string js((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     return js.find("from your own NT install") != std::string::npos;
 }
-bool nt_root(const std::string& install) { return install.size() > 8 && mod_json_is_nt(install.substr(0, install.size() - 8) + "/mod.json"); }   // <folder>/install
+// While the game starts, the installed mods do not change (switches apply at the next start, received mods are in place before the first look), and
+// many places ask the same things. A look costs about a millisecond on Android's shared storage, so each is answered from memory until the index is
+// built. PSPRECOMP_MODS_START_OLD=1: always ask the disk.
+bool start_old() { static const bool o = ENV_HOT("PSPRECOMP_MODS_START_OLD") != nullptr; return o; }
+std::atomic<bool> g_starting{true};
+std::recursive_mutex g_start_mu;
+template <class K, class V, class F> V start_memo(std::map<K, V>& m, const K& k, F&& f) {
+    if (!g_starting.load() || start_old()) return f();
+    std::lock_guard<std::recursive_mutex> l(g_start_mu);
+    auto it = m.find(k);
+    if (it == m.end()) it = m.emplace(k, f()).first;
+    return it->second;
+}
+bool nt_root(const std::string& install) {   // <folder>/install
+    static std::map<std::string, bool> m;
+    return install.size() > 8 && start_memo(m, install, [&] { return mod_json_is_nt(install.substr(0, install.size() - 8) + "/mod.json"); });
+}
 // An ISO patch mod folder (mod.json "kind": "xdelta"): the patched disc itself, the one thing retail (PPSSPP-compatible) mode keeps.
 bool mod_json_is_xdelta(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
@@ -280,7 +296,7 @@ bool mod_json_is_xdelta(const std::string& path) {
     const size_t q = js.find("\"xdelta\"", k), nl = js.find('\n', k);
     return q != std::string::npos && (nl == std::string::npos || q < nl);
 }
-std::vector<std::string> mod_roots() {
+std::vector<std::string> mod_roots_scan() {
     const bool retail = retail_gate();   // retail: only ISO patch (xdelta) folders
     static bool logged = false;            // asked from several places at start: say which folders are off once
     const bool say = !logged;
@@ -308,6 +324,10 @@ std::vector<std::string> mod_roots() {
     }
     std::stable_partition(out.begin(), out.end(), nt_root);
     return out;
+}
+std::vector<std::string> mod_roots() {
+    static std::map<int, std::vector<std::string>> m;
+    return start_memo(m, 0, mod_roots_scan);
 }
 
 // Voice language (settings "Voice", PSPRECOMP_VOICE=en|jp). `jp` serves the Japanese voice pack that tools/jp_audio.py
@@ -490,11 +510,25 @@ std::vector<FolderAdds> mod_folder_adds() {
     }
     return out;
 }
+// Does <root> hold a file or folder named `top` (lower case)?
+bool has_top(const std::string& root, const std::string& top) {
+    static std::map<std::string, std::set<std::string>> m;
+    if (start_old()) return true;
+    return start_memo(m, root, [&] {
+        std::set<std::string> names;
+        if (DIR* d = ::opendir(root.c_str())) {
+            while (dirent* e = ::readdir(d)) names.insert(dissidia::normalize_asset_path(e->d_name));
+            ::closedir(d);
+        }
+        return names;
+    }).count(top) != 0;
+}
 bool read_loose_file(const std::string& root, const std::string& asset, std::vector<uint8_t>* out, std::string* path) {
     const std::string norm = dissidia::normalize_asset_path(asset);
     char hex[32];
     std::snprintf(hex, sizeof hex, "by_crc/%08x", dissidia::package_crc(norm));
     for (const std::string& rel : {norm, std::string(hex), std::string(hex) + ".bin"}) {
+        if (!has_top(root, rel.substr(0, rel.find('/')))) continue;
         std::ifstream f(root + "/" + rel, std::ios::binary);
         if (!f) continue;
         out->assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -686,6 +720,7 @@ bool merge_extras_menus(const std::string& dir, const std::vector<std::string>& 
 void ensure_built(const std::string& host_info_path) {
     if (g_built) return;
     g_built = true;
+    struct Started { ~Started() { g_starting.store(false); psp_startup_mark("mods: ready"); } } started;
     psp_startup_mark("mods: ensure_built begins");
     std::string dir = mods_dir();
     std::vector<std::string> extra = mod_roots();   // installed mod folders that are on, then the voice pack
@@ -834,6 +869,7 @@ void ensure_built(const std::string& host_info_path) {
         if (!reg) { reg = true; dissidia_player_models_register(); }
         if (dissidia_player_models_on()) g_mods.set_keep_retail(dissidia::is_fighter_model_asset);
     }
+    psp_startup_mark("mods: NT models checked");
     // A model over the staging budget would be read past its heap into the effect pool behind it (19.5 MB Gabranth: no effects for the rest of
     // the session). The request raises the budget where the layout still can.
     g_mods.set_size_limit([](const std::string& a, uint32_t size) { return a.compare(0, 4, "obj/") == 0 ? dissidia_model_budget_request(size) : 0u; });
@@ -860,6 +896,7 @@ void ensure_built(const std::string& host_info_path) {
         for (const auto& o : g_mods.overrides()) if (o.file.size() > 4 && o.file.compare(o.file.size() - 4, 4, ".gmo") == 0) models.push_back(o.file);
         psp_io_readahead(std::move(models));
     }
+    std::map<std::string, std::set<std::string>> listed;   // folder of a model -> its names: one listing instead of three lookups per model
     {   // far-distance stand-ins: a replacement fighter model with a .lod file next to it (tools/model_lod.py) is drawn as the retail
         // model while the fighter is small on screen (psp_model_lod.h). Settings > Mods row only when one is installed.
         static const PspModOption kLodOpt{"HD Models: Simple When Far",
@@ -875,13 +912,20 @@ void ensure_built(const std::string& host_info_path) {
             for (const char* side : kLodSides) {
                 const std::string lod = f.substr(0, f.size() - 4) + side;
                 std::error_code ec;
-                if (!std::filesystem::exists(lod, ec)) continue;
+                if (start_old()) { if (!std::filesystem::exists(lod, ec)) continue; }
+                else {
+                    const std::filesystem::path lp(lod);
+                    auto [it, fresh] = listed.try_emplace(lp.parent_path().string());
+                    if (fresh) for (auto e = std::filesystem::directory_iterator(lp.parent_path(), ec); !ec && e != std::filesystem::directory_iterator(); e.increment(ec)) it->second.insert(e->path().filename().string());
+                    if (!it->second.count(lp.filename().string())) continue;
+                }
                 psp_model_lod_add(lod);
                 if (!lod_reg) { lod_reg = true; psp_settings_add_mod_option(kLodOpt); psp_settings_add_mod_option(kRaysOpt); }
             }
         }
         if (lod_reg) { psp_model_lod_preload(); psp_model_lod_set_enabled(psp_mod_option_on(kLodOpt)); psp_model_lod_set_rays(psp_mod_option_on(kRaysOpt)); }
     }
+    psp_startup_mark("mods: far stand-ins found");
     {   // mouth copies (psp_draw_variant.h): every .face file in the obj/ folders the replaced models come from (a DLC look's
         // model has its .face there too, under the look's name: the files are matched by content, not by name)
         std::set<std::string> dirs;
@@ -889,11 +933,16 @@ void ensure_built(const std::string& host_info_path) {
             if (o.file.size() > 4 && o.file.compare(o.file.size() - 4, 4, ".gmo") == 0)
                 dirs.insert(std::filesystem::path(o.file).parent_path().string());
         for (const auto& d : dirs) {
+            if (const auto it = listed.find(d); it != listed.end()) {
+                for (const std::string& n : it->second) if (n.size() > 5 && n.compare(n.size() - 5, 5, ".face") == 0) psp_draw_variant_add(d + "/" + n);
+                continue;
+            }
             std::error_code ec;
             for (const auto& e : std::filesystem::directory_iterator(d, ec))
                 if (e.path().extension() == ".face") psp_draw_variant_add(e.path().string());
         }
     }
+    psp_startup_mark("mods: mouth files found");
     {   // Order-independent fingerprint of what the mods replace (asset + size): two online players whose fights drift from the first frames can compare it in their logs
         uint64_t sum = 0; uint32_t named = 0, namedsum = 0;
         for (const auto& o : g_mods.overrides()) {
@@ -916,6 +965,8 @@ void ensure_built(const std::string& host_info_path) {
             const size_t inst = rel.find("/install/");
             if (inst != std::string::npos && rel.find('/') == inst) {   // <mods>/<folder>/install/...
                 *key = rel.substr(0, inst);
+                static std::map<std::string, std::string> shown;
+                return start_memo(shown, *key, [&]() -> std::string {
                 std::ifstream mj(dir + "/" + *key + "/mod.json");
                 const std::string js((std::istreambuf_iterator<char>(mj)), std::istreambuf_iterator<char>());
                 for (const char* k : {"\"display\"", "\"name\""}) {
@@ -926,6 +977,7 @@ void ensure_built(const std::string& host_info_path) {
                     if (b != std::string::npos) return js.substr(a + 1, b - a - 1);
                 }
                 return *key;
+                });
             }
             const std::string norm = dissidia::normalize_asset_path(rel);
             auto o = owner.find(norm);
@@ -1251,6 +1303,7 @@ void dissidia_install_mod_io() {
     th.mods_dir = +[]() { return mods_dir(); };
     dissidia_texpack_download_register(th);   // Download Dissidia Recomp HD when it is not installed (texpack_download.cpp)
     psp_settings_set_texpack_hook(th);
+    if (const std::string vd = work_parent() + "/voice_jp"; voice_jp_on() && !start_old() && is_dir(vd)) dissidia::package_mods_prescan(vd);
     dissidia_texpack_autoupdate_start(+[]() { return mods_dir(); });   // bring an installed recomp-hd pack up to date in the background
     // Settings > Mods > Install ISO Patch (.xdelta): xdelta_import.cpp
     dissidia_modzip_register_installers();      // (the Install a Mod row: .zip, folder, then the ISO patch)

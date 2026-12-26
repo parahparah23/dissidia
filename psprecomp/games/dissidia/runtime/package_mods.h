@@ -88,6 +88,10 @@ bool is_fighter_model_asset(const std::string& norm);
 /// PACKAGE.BIN read that are not overridden.
 using BaseReader = std::function<int64_t(uint8_t*, uint32_t, int64_t)>;
 
+/// Start listing `dir` and its file sizes on another thread; the next build() that scans `dir` takes the result (the Japanese voice pack: 5,700 files,
+/// each a millisecond on Android's shared storage).
+void package_mods_prescan(const std::string& dir);
+
 class PackageMods {
 public:
     /// Scan mods_dir and build the patched index + redirect table. package_size = size of the real PACKAGE.BIN. False
