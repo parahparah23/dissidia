@@ -145,6 +145,8 @@ bool psp_settings_handle_event(const SDL_Event& ev);
 void psp_settings_tick();
 
 bool psp_settings_menu_open();
+void psp_settings_redraw();      // the window was resized or uncovered: draw the open menu again even if nothing in it changed
+int psp_settings_due_ms();       // how long the open menu waits until it wants to draw again (it comes to rest when nothing changes)
 
 /// True while Settings > Controls > Test Controls is showing: the on-screen touch controls then stay live over it (they are under test).
 bool psp_settings_test_open();

@@ -52,6 +52,8 @@ struct Params {
     std::string kind;   // "" = the player's own report; "auto-desync" = sent by the game after an out-of-sync match (service: no GitHub issue, a Gotify note)
     long crash_since = 0;   // crash popup: the report is about the run that ended abnormally (started at this unix time): last_run.log / run.log (the new run) are left out, crash* / hang* files older than that run too
     Pairs desync;       // kind auto-desync: build, mode, first_frame, first_field, fields, count, peers (report.json "desync")
+    std::string log_mark;   // not empty: a small report about the last match only. Of the run log its first 64 KB and the part from the last line with this text on (1 MB at most); no log of the run before, no crash files
+    bool (*hold)() = nullptr;   // send_background: nothing is sent while this is true (called on the worker thread, 30 minutes at most)
 };
 
 /// Builds and uploads an automatic report on a worker thread (no memory dump, no progress status, never touches the "Report an issue" page).

@@ -20,6 +20,7 @@ Everything about the game itself, the native build and the modding tools, in one
 - [controllers.md](controllers.md): controllers, keyboard and mouse.
 - [training.md](training.md): Training mode options.
 - [startup.md](startup.md): where the start-up time goes, splash, cloud prompts.
+- [loading.md](loading.md): what a load between menu and fight waits for, loads during a fight, read ahead, switches.
 - [settings-costs.md](settings-costs.md): what each graphics setting costs.
 - [xdelta-mods.md](xdelta-mods.md): ISO patch (xdelta) mods.
 - [testing.md](testing.md): which harness to use, the battle test harness, frame-rate parity tests, testing on a phone or a Deck.

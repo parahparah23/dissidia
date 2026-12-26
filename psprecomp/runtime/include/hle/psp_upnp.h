@@ -13,7 +13,7 @@ bool psp_upnp_enabled();
 void psp_upnp_port(uint16_t port);    // the ad-hoc layer's bound UDP port (0: none yet)
 std::string psp_upnp_status();        // one line for the Network page ("Off", "Looking for the router...", "Open: 1.2.3.4:27312", ...)
 std::string psp_upnp_public_address();  // "1.2.3.4:27312" while the port is open, else ""
-void psp_upnp_shutdown();             // remove the mapping (exit)
+void psp_upnp_shutdown();             // quit: the worker removes the mapping; waits for it, 1 s at most
 
 // PPSSPP-compatible mode (psp_adhoc_pro.cpp): every PDP (UDP) and PTP (TCP) port the game opened is forwarded as
 // PPSSPP's UPnP_Add does: the external port is the original port when "UPnP use original port" is on (internal = port +

@@ -1,6 +1,7 @@
 // Small portability layer: the POSIX calls the runtime uses that Windows (mingw, via the toolchain bundle) lacks or spells differently.
 // Header-only; on Linux/macOS everything here is a thin inline over the POSIX call, so behaviour there is unchanged.
 #pragma once
+#include "psp_env_gen.h"
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -99,14 +100,14 @@ inline bool free_bytes(const char* path, uint64_t* out) {
 // ---- environment and time ----
 inline void setenv_(const char* k, const char* v) {
 #ifdef _WIN32
-    _putenv_s(k, v);
+    _putenv_s(k, v); psp_env_changed();
 #else
     ::setenv(k, v, 1);
 #endif
 }
 inline void unsetenv_(const char* k) {
 #ifdef _WIN32
-    _putenv_s(k, "");
+    _putenv_s(k, ""); psp_env_changed();
 #else
     ::unsetenv(k);
 #endif

@@ -29,7 +29,8 @@
 // (deg, elevation of the eye above the target; default -5..80), R3 (right stick click, or the C key) puts the camera
 // back at once; PSPRECOMP_CAM_RECENTER=<seconds> (time constant for the offset to drift back to zero once the stick has
 // been idle for PSPRECOMP_CAM_RECENTER_DELAY seconds; defaults 1.0 and 0.5; 0 = hold the offset), Not locked on: the
-// camera is held (see g_hold_on) - PSPRECOMP_CAM_UNLOCK_HOLD=0 disables.
+// camera is held (see g_hold_on) - PSPRECOMP_CAM_UNLOCK_HOLD=0 disables. PSPRECOMP_LATE_CAMERA=0: the pictures between
+// two game frames do not take the stick and the mouse into account (see LiveTurn).
 
 #include "psp_memory.h"
 #include "psp_game_module.h"
@@ -45,6 +46,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
@@ -73,7 +75,9 @@ bool g_dissidia_entr_more = false;    // another banter follows this one at once
 uint32_t g_dissidia_entr_actor = 0; float g_dissidia_entr_pose_at = 0.f, g_dissidia_entr_until = 0.f, g_dissidia_entr_t0 = 0.f, g_dissidia_entr_scale = 1.f;
 uint32_t g_dissidia_vic_actor = 0;   // the winner of a finished tag battle (tagteam.cpp): vic_frame
 #include <atomic>
-extern std::atomic<bool> g_ge_resim;   // psp_render_queue.cpp: a rollback re-simulation is running (diagnostic below)
+extern std::atomic<bool> g_ge_resim;   // psp_render_queue.cpp: a rollback re-simulation is running
+float dissidia_frame_seconds();        // framerate.cpp: how much of the game's time the running frame takes (< 0: not in even steps)
+bool dissidia_hud_gen(uint32_t* gen);  // framerate.cpp: the number of the running game frame, which its display list is tagged with
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -88,7 +92,8 @@ int g_eye_calls = 0;
 bool g_free = true, g_invert = false;
 float g_sens = 1.0f, g_pitch_min = -5.f, g_pitch_max = 80.f, g_recenter = 1.0f, g_recenter_delay = 0.5f, g_idle = 0.f;
 float g_yaw = 0.f, g_pitch = 0.f;   // accumulated offsets (radians)
-double g_last_t = 0;
+float g_ahead_y = 0.f;              // how far g_yaw looks ahead of what the player sees now (LiveTurn)
+double g_last_t = 0, g_cam_clock = 0;   // g_cam_clock: the time the camera updates add up to
 int g_log_left = 0;
 float g_final_eye[3] = {0, 0, 0};   // the eye as SetEye leaves it (after our own changes)
 bool g_blocker_on = true;   // PSPRECOMP_CAM_BLOCKER_FADE=0: no fade of walls that block our own camera
@@ -165,7 +170,7 @@ float smooth01(float x) { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 *
 bool cine_frame(const float* eye, const float* tgt, float* E, float* F, float* w) {
     (void)tgt;
     if (!g_cine_on || !g_cine_actor) return false;
-    const double t = now_s() - g_cine_t0;
+    const double t = g_cam_clock - g_cine_t0;
     if (t < 0 || t > g_cine_len) { g_cine_actor = 0; return false; }
     *w = std::fmin(smooth01(static_cast<float>(t / 0.25)), smooth01(static_cast<float>((g_cine_len - t) / 0.4)));
     float P[3], T[3];
@@ -378,7 +383,7 @@ void dissidia_camera_set_view_follow(uint32_t actor) { g_view_actor = actor; }
 // only: it is applied to the local stick before it is sent, never to the pad slots every machine simulates with.
 float dissidia_camera_turn() {
     if (!(now_s() - g_last_t < 0.5 && g_last_t != 0)) return 0.f;
-    return g_holding ? g_turn : -g_yaw;
+    return g_holding ? g_turn + g_ahead_y : g_ahead_y - g_yaw;
 }
 
 namespace {
@@ -440,6 +445,184 @@ bool stick_phase_ok() {
     return old || (ph == 3u && (exb_old || !dissidia_tagteam_exb_running()));
 }
 
+constexpr float kRate = 2.6f;      // rad/s at full deflection and sens 1.0
+constexpr float kStep = 0.0012f;   // rad per mouse step at sens 1.0
+void stick_rates(float sx, float sy, bool active, float* wy, float* wp) {   // response curve: fine aim near the centre, full speed at the rim
+    const float m = std::sqrt(sx * sx + sy * sy);
+    const float c = m > 1e-4f ? std::pow(std::fmin(m, 1.f), 1.6f) / m : 0.f;
+    *wy = active ? -(g_invert_x ? -sx : sx) * c * g_sens * kRate : 0.f;          // stick right: the view turns right
+    *wp = active ? (g_invert ? sy : -sy) * c * g_sens * kRate * 0.6f : 0.f;      // stick up: the view tilts up
+}
+// Let go of the stick: after a short pause (a brief release while adjusting must not snap back) the offset eases back to
+// the game's own camera, so a big turn cannot leave the fighter out of sight. The pull ramps in over half a second.
+void ease_back(float h, float idle, float vy, float vp, float* y, float* p) {
+    if (idle <= g_recenter_delay) return;
+    const float k = std::exp(-h * smooth01((idle - g_recenter_delay) / 0.5f) / g_recenter);
+    *y *= k; *p *= k;
+    if (std::fabs(*y) < 0.002f && vy == 0.f) *y = 0.f;
+    if (std::fabs(*p) < 0.002f && vp == 0.f) *p = 0.f;
+}
+float wrap_pi(float a) { const float PI = 3.14159265f; while (a > PI) a -= 2 * PI; while (a < -PI) a += 2 * PI; return a; }
+
+// The turn the player asks for, in real time. With the frame replay (docs/frame-rate.md) the graphics card draws the
+// pictures between two game frames, some 45 ms after the camera of the later one was computed. The player's own turn
+// need not wait for that: the stick and the mouse are read again for every picture (late_view, called by the renderer),
+// and the picture shows the game frames' camera turned further about the fighter by what has been asked for since.
+// The game's camera update takes its turn from the same sum, looking ahead to the moment its frame will be on the screen,
+// so the two cannot part, and in an even turn there is nothing left to add. View state, like everything here.
+struct LiveTurn {
+    double at = 0, tick = 0;                              // the time the values stand for; the last camera update
+    float y = 0, p = 0, vy = 0, vp = 0, wy = 0, wp = 0;   // the turn, its speed, the speed the stick asks for (rad, rad/s)
+    float my = 0, mp = 0;                                 // the mouse's speed, smoothed: only for looking ahead
+    float idle = 0;
+    float ahead = 0;                                      // how long before it is seen the last picture that was turned on asked
+    bool gate = false, center = false;                    // the player turns the camera now; an idle turn eases back
+};
+struct LateFrame { uint32_t gen = 0; bool ok = false; double at = 0; float y = 0, p = 0, w = 0, piv[3] = {0, 0, 0}; };   // the turn a game frame's camera has, how far pictures may add to it (0..1), its pivot
+std::mutex g_live_mu;   // everything down to g_late_w
+LiveTurn g_live;
+LateFrame g_late_fr[8]; uint32_t g_late_gen = 0;
+double g_late_asked = 0;       // the last picture that asked
+constexpr double kStill = 0.3; // seconds without a picture, or without a camera update: there are none any more
+float g_late_lead = 0.047f;    // from a camera update to the moment its frame is on the screen as it is (t = 1)
+float g_late_w = 0.f;
+bool g_late_on = true, g_late_testing = false;
+float g_late_room = 0.12f;     // of the picture's width: what the game draws beside it
+float g_late_test[2] = {0.f, 0.f}, g_late_lead_fix = -1.f;
+int g_late_log = 0;
+bool g_framed = false;         // this update's camera was placed by entr_frame / vic_frame / cine_frame
+bool g_tilt_known = false; float g_tilt_lo = 0.f, g_tilt_hi = 0.f;   // the tilt the limits allow in this update
+
+float turn_in(float h, float v, float w) { return g_stick_tc > 0.f ? w * h + (v - w) * g_stick_tc * (1.f - std::exp(-h / g_stick_tc)) : w * h; }   // of a speed v that eases to w
+void live_step(double now) {   // (locked)
+    LiveTurn& L = g_live;
+    const float h = std::fmin(static_cast<float>(now - L.at), 0.1f);
+    if (!(h > 0.f)) return;
+    L.at = now;
+    float sx = 0, sy = 0;
+    bool active = L.gate && psp_ctrl_right_stick(&sx, &sy);
+    stick_rates(sx, sy, active, &L.wy, &L.wp);
+    L.y += turn_in(h, L.vy, L.wy); L.p += turn_in(h, L.vp, L.wp);
+    const float e = g_stick_tc > 0.f ? std::exp(-h / g_stick_tc) : 0.f;
+    L.vy = L.wy + (L.vy - L.wy) * e; L.vp = L.wp + (L.vp - L.wp) * e;
+    if (!active && std::fabs(L.vy) < 1e-3f) L.vy = 0.f;
+    if (!active && std::fabs(L.vp) < 1e-3f) L.vp = 0.f;
+    float mx = 0, my = 0, ty = 0, tp = 0;
+    if (psp_ctrl_take_mouse_look(&mx, &my) && L.gate && (mx != 0.f || my != 0.f)) {   // by the distance it moved: no curve, no easing, no top speed
+        ty = (g_invert_x ? mx : -mx) * kStep * g_sens; tp = (g_invert ? -my : my) * kStep * 0.6f * g_sens;
+        L.y += ty; L.p += tp; active = true;
+    }
+    const float k = 1.f - std::exp(-h / 0.03f);
+    L.my += (ty / h - L.my) * k; L.mp += (tp / h - L.mp) * k;
+    if (std::fabs(L.my) < 1e-2f) L.my = 0.f;
+    if (std::fabs(L.mp) < 1e-2f) L.mp = 0.f;
+    if (active) L.idle = 0.f;
+    else {
+        L.idle += h;
+        if (g_recenter > 0.f && L.center) ease_back(h, L.idle - 0.5f * h, L.vy, L.vp, &L.y, &L.p);
+    }
+    L.y = wrap_pi(L.y);
+}
+void live_ahead(float h, float* y, float* p) {   // the turn h seconds later if the player goes on like this (locked)
+    const LiveTurn& L = g_live;
+    *y = L.y + turn_in(h, L.vy, L.wy); *p = L.p + turn_in(h, L.vp, L.wp);
+    if (g_recenter > 0.f && L.center && L.idle > 0.f) ease_back(h, L.idle + 0.5f * h, L.vy, L.vp, y, p);
+}
+// The turn is set, not turned (back to the game's camera): the pictures of the frames before it are to stay as they are.
+void live_set(float y, float p) {   // (locked)
+    LiveTurn& L = g_live;
+    for (LateFrame& f : g_late_fr) { f.y += y - L.y; f.p += p - L.p; }
+    L.y = y; L.p = p; L.vy = L.vp = L.wy = L.wp = L.my = L.mp = L.idle = 0.f;
+}
+bool look_at(const float e[3], const float b[3], float R[3][3]) {   // rows right, up, back of a camera at e that looks along -b, upright
+    (void)e;
+    const float h = std::sqrt(b[0] * b[0] + b[2] * b[2]);
+    if (!(h > 1e-3f)) return false;
+    R[0][0] = b[2] / h; R[0][1] = 0.f; R[0][2] = -b[0] / h;                                      // (0,1,0) x b
+    for (int i = 0; i < 3; i++) R[2][i] = b[i];
+    R[1][0] = b[1] * R[0][2] - b[2] * R[0][1]; R[1][1] = b[2] * R[0][0] - b[0] * R[0][2]; R[1][2] = b[0] * R[0][1] - b[1] * R[0][0];   // b x right
+    return true;
+}
+// The camera of view matrix v (4x3, GE layout) turned by (ey, ep) about piv as dissidia_cam_seteye turns it: the motion of
+// view space that does it.
+bool turn_view(const float v[12], const float piv[3], float ey, float ep, float d[12]) {
+    float eye[3] = {0.f, 0.f, 0.f}, back[3] = {0.f, 0.f, 0.f};
+    for (int r = 0; r < 3; r++) {   // (a blended matrix is a touch short of orthonormal)
+        const float a[3] = {v[r], v[3 + r], v[6 + r]}, n = a[0] * a[0] + a[1] * a[1] + a[2] * a[2];
+        if (!(n > 1e-6f)) return false;
+        for (int i = 0; i < 3; i++) { eye[i] -= v[9 + r] * a[i] / n; if (r == 2) back[i] = a[i] / std::sqrt(n); }
+    }
+    float R0[3][3], R1[3][3];
+    if (!look_at(eye, back, R0)) return false;
+    float E[3] = {eye[0] - piv[0], eye[1] - piv[1], eye[2] - piv[2]};
+    const float horiz = std::sqrt(E[0] * E[0] + E[2] * E[2]);
+    if (!(horiz > 1e-2f)) return false;
+    const float el = std::atan2(E[1], horiz), d2r = 3.14159265f / 180.f;
+    const float nel = std::fmin(std::fmax(el + ep, std::fmin(g_pitch_min * d2r, el)), std::fmax(g_pitch_max * d2r, el));
+    const float cy = std::cos(ey), sy = std::sin(ey);
+    auto yaw = [&](float o[3]) { const float x = o[0] * cy + o[2] * sy, z = o[2] * cy - o[0] * sy; o[0] = x; o[2] = z; };
+    yaw(E); yaw(back);
+    const float ax = E[2] / horiz, az = -E[0] / horiz, th = -(nel - el), ct = std::cos(th), st = std::sin(th);
+    auto tilt = [&](float o[3]) {
+        const float dot = ax * o[0] + az * o[2], cx = -az * o[1], cyv = az * o[0] - ax * o[2], cz = ax * o[1];
+        const float q[3] = {o[0] * ct + cx * st + ax * dot * (1 - ct), o[1] * ct + cyv * st, o[2] * ct + cz * st + az * dot * (1 - ct)};
+        o[0] = q[0]; o[1] = q[1]; o[2] = q[2];
+    };
+    tilt(E); tilt(back);
+    const float e1[3] = {piv[0] + E[0], piv[1] + E[1], piv[2] + E[2]};
+    if (!look_at(e1, back, R1)) return false;
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) d[c * 3 + r] = R1[r][0] * R0[c][0] + R1[r][1] * R0[c][1] + R1[r][2] * R0[c][2];
+        d[9 + r] = R1[r][0] * (eye[0] - e1[0]) + R1[r][1] * (eye[1] - e1[1]) + R1[r][2] * (eye[2] - e1[2]);
+    }
+    return true;
+}
+bool late_view(uint32_t gen, float t, std::chrono::steady_clock::time_point shown, const float v[12], float d[12]) {   // render thread (GeLateView)
+    constexpr float kMaxYaw = 0.35f, kMaxPitch = 0.2f;   // what the game frame drew ends somewhere beside the picture
+    const double vis = std::chrono::duration<double>(shown.time_since_epoch()).count();
+    float ey, ep, piv[3];
+    {
+        std::lock_guard<std::mutex> lk(g_live_mu);
+        const double now = now_s();
+        LiveTurn& L = g_live;
+        g_late_asked = now;
+        const LateFrame* a = &g_late_fr[gen & 7u];
+        if (a->gen != gen) { a = &g_late_fr[g_late_gen & 7u]; t = 1.f; }   // no camera update in that frame (the pause menu): the last one stands
+        else if (t < 1.f && vis > a->at) g_late_lead += (std::fmin(static_cast<float>(vis - a->at) + (1.f - t) / 30.f, 0.15f) - g_late_lead) * 0.02f;
+        if (!a->ok) return false;
+        const LateFrame& b = g_late_fr[(a->gen - 1u) & 7u];
+        const LateFrame& q = b.ok && b.gen == a->gen - 1u ? b : *a;
+        if (now - L.tick < 0.12) { live_step(now); L.ahead = std::fmin(std::fmax(static_cast<float>(vis - now), 0.f), 0.03f); }
+        else if (now - L.tick < kStill) L.at = now;   // the game is late: the turn waits for it (and L.ahead with it, else it would tremble)
+        else {   // the game stands still: the picture settles on the last game frame's camera
+            const float k = 1.f - std::exp(-std::fmin(static_cast<float>(now - L.at), 0.1f) / 0.1f);
+            if (L.vy != 0.f || L.vp != 0.f || L.wy != 0.f || L.wp != 0.f) live_ahead(L.ahead, &L.y, &L.p);   // from where the pictures are
+            L.at = now; L.vy = L.vp = L.wy = L.wp = L.my = L.mp = 0.f;
+            const float dy = wrap_pi(a->y - L.y), dp = a->p - L.p;
+            if (std::fabs(dy) + std::fabs(dp) < 1e-4f) { L.y = a->y; L.p = a->p; } else { L.y += dy * k; L.p += dp * k; }
+        }
+        const float w = q.w + (a->w - q.w) * t;
+        float y, p;
+        live_ahead(L.ahead, &y, &p);
+        ey = wrap_pi(y - (q.y + wrap_pi(a->y - q.y) * t)) * w;
+        ep = (p - (q.p + (a->p - q.p) * t)) * w;
+        for (int i = 0; i < 3; i++) piv[i] = q.piv[i] + (a->piv[i] - q.piv[i]) * t;
+        if (g_late_log > 0) std::fprintf(stderr, "[LATE] vis=%.5f now=%.5f gen=%u t=%.3f turn=%.5f,%.5f frame=%.5f,%.5f w=%.2f lead=%.1f", vis, now, gen, t, y, p, a->y, a->p, w, g_late_lead * 1000.f);
+    }
+    if (g_late_testing) { ey = g_late_test[0]; ep = g_late_test[1]; }
+    ey = std::fmin(std::fmax(ey, -kMaxYaw), kMaxYaw); ep = std::fmin(std::fmax(ep, -kMaxPitch), kMaxPitch);
+    const bool on = (ey != 0.f || ep != 0.f) && turn_view(v, piv, ey, ep, d);
+    if (g_late_log > 0) {   // ... and the camera the picture has: direction and height angle as seen from the picture, before and after
+        g_late_log--;
+        float b0[3], b1[3];
+        for (int i = 0; i < 3; i++) { b0[i] = v[i * 3 + 2]; b1[i] = on ? d[2] * v[i * 3] + d[5] * v[i * 3 + 1] + d[8] * v[i * 3 + 2] : b0[i]; }
+        auto az = [](const float* b) { return std::atan2(b[0], b[2]); };
+        auto el = [](const float* b) { return std::atan2(b[1], std::sqrt(b[0] * b[0] + b[2] * b[2])); };
+        std::fprintf(stderr, " extra=%.5f,%.5f from=%.5f,%.5f to=%.5f,%.5f\n", on ? ey : 0.f, on ? ep : 0.f, az(b0), el(b0), az(b1), el(b1));
+    }
+    return on;
+}
+
 // CAM_UPDATE is a battle-overlay address; the menu/extra overlays map other code there.
 void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     uint32_t id = overlay_id();
@@ -455,9 +638,16 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     }
     const double t = now_s();
     double dt = t - g_last_t;
-    if (g_last_t == 0 || dt > 1.0) { g_rb_cam_have = g_rb_cam_pending = false; std::memset(g_rb_cam_off, 0, sizeof g_rb_cam_off); g_yaw = g_pitch = g_vyaw = g_vpitch = 0.f; dt = 0; g_ever_locked = g_held_valid = false; g_locked = true; g_piv_ok = g_rad_ok = g_off_ok = false; }   // new battle / long pause: reset
+    const bool fresh = g_last_t == 0 || dt > 1.0;
+    if (fresh) { g_rb_cam_have = g_rb_cam_pending = false; std::memset(g_rb_cam_off, 0, sizeof g_rb_cam_off); g_yaw = g_pitch = g_vyaw = g_vpitch = 0.f; dt = 0; g_ever_locked = g_held_valid = false; g_locked = true; g_piv_ok = g_rad_ok = g_off_ok = false; }   // new battle / long pause: reset
     g_last_t = t;
     if (dt > 0.1) dt = 0.1;
+    // Frames of the game are 1/30 s apart whatever moment they are computed at, and are shown that way: with measured times the turn of the
+    // right stick would run unevenly. A drawn-only frame of the 30 Hz logic and a rollback's re-simulated pass take no time.
+    static const bool even_off = std::getenv("PSPRECOMP_CAM_EVEN_OLD") != nullptr;
+    if (dt > 0 && !even_off) if (const float s = dissidia_frame_seconds(); s >= 0.f) dt = s;
+    if (::g_ge_resim.load(std::memory_order_relaxed)) dt = 0;
+    g_cam_clock += dt;
     g_dt = static_cast<float>(dt);
     g_mgr = static_cast<uint32_t>(ctx->r[4]);
     // Widescreen: the camera object keeps its aspect ratio at +0xCC (+0xC0 = {fov, near, far, aspect}, 480/272 on the
@@ -466,7 +656,9 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     static const bool wide_cull = !(std::getenv("PSPRECOMP_WIDE_CULL") && std::getenv("PSPRECOMP_WIDE_CULL")[0] == '0');   // =0: the PSP's own aspect (A/B tests)
     const bool set_wide = wide_cull && ge_draw_widescreen();
     auto set_aspect = [&](float asp) { gw_memcpy(rdram, rdram + psp_off((g_mgr + 0xCCu)), &asp, sizeof asp); };
-    if (set_wide) set_aspect(480.0f / 272.0f);
+    static bool roomy = false;
+    if (set_wide || roomy) set_aspect(480.0f / 272.0f);
+    roomy = false;
     float sx = 0, sy = 0;
     bool active = psp_ctrl_right_stick(&sx, &sy);
     if (!g_free) { active = false; sx = sy = 0.f; }
@@ -517,48 +709,76 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
         g_holding = known && !locked && g_held_valid;
         if (known && locked && g_relock_w <= 0.f) g_held_valid = false;
     }
-    if (psp_ctrl_take_camera_recenter()) { g_yaw = g_pitch = g_vyaw = g_vpitch = 0.f; g_idle = 0.f; }   // R3 / C: back to the game's camera now
+    const bool recenter = psp_ctrl_take_camera_recenter();   // R3 / C: back to the game's camera now
+    if (recenter) { g_yaw = g_pitch = g_vyaw = g_vpitch = 0.f; g_idle = 0.f; }
+    const bool gate = g_free && stick_phase_ok(), center = !(g_lock_known && !g_locked);
+    uint32_t gen = 0;
+    bool live = false;   // the pictures shown now ask for the turn themselves (late_view)
+    if (g_late_on && g_free && dt > 0 && dissidia_hud_gen(&gen)) {
+        std::lock_guard<std::mutex> lk(g_live_mu);
+        LiveTurn& L = g_live;
+        const double now = now_s();
+        live = now - g_late_asked < kStill;
+        if (live) {
+            if (fresh || recenter || !gate) { live_set(0.f, 0.f); L.at = now; g_late_w = 0.f; }
+            L.gate = gate; L.center = center; L.tick = now;
+            live_step(now);
+            const float ahead = g_late_lead_fix >= 0.f ? g_late_lead_fix : g_late_lead;
+            live_ahead(ahead, &g_yaw, &g_pitch);
+            g_yaw += L.my * ahead; g_pitch += L.mp * ahead;
+            g_ahead_y = g_yaw - L.y;
+            g_vyaw = L.vy; g_vpitch = L.vp; g_idle = L.idle;
+        }
+    }
     if (g_free) g_rstick_consumed_until_ms.store(now_ms() + 400, std::memory_order_relaxed);   // (off: the right stick stays the D-pad)
-    constexpr float kRate = 2.6f;   // rad/s at full deflection and sens 1.0
-    {   // response curve (fine aim near the centre, full speed at the rim), then ease the angular velocity towards it
-        const float m = std::sqrt(sx * sx + sy * sy);
-        const float c = m > 1e-4f ? std::pow(std::fmin(m, 1.f), 1.6f) / m : 0.f;
-        const float wy = active ? -(g_invert_x ? -sx : sx) * c * g_sens * kRate : 0.f;          // stick right: the view turns right
-        const float wp = active ? (g_invert ? sy : -sy) * c * g_sens * kRate * 0.6f : 0.f;      // stick up: the view tilts up
+    if (!live) {   // ease the angular velocity towards what the stick asks for
+        g_ahead_y = 0.f;
+        float wy, wp; stick_rates(sx, sy, active, &wy, &wp);
         const float k = ease_k(g_stick_tc);
         g_vyaw += (wy - g_vyaw) * k; g_vpitch += (wp - g_vpitch) * k;
         if (!active && std::fabs(g_vyaw) < 1e-3f) g_vyaw = 0.f;
         if (!active && std::fabs(g_vpitch) < 1e-3f) g_vpitch = 0.f;
         g_yaw += g_vyaw * g_dt; g_pitch += g_vpitch * g_dt;
     }
-    if (active) g_idle = 0.f;
+    // The mouse turns the view by the distance it moved: no curve, no easing, no top speed. A pass without time (drawn
+    // only, or re-simulated) leaves the distance for the next one.
+    if (float mx = 0, my = 0; !live && dt > 0 && psp_ctrl_take_mouse_look(&mx, &my) && gate && (mx != 0.f || my != 0.f)) {
+        g_yaw += (g_invert_x ? mx : -mx) * kStep * g_sens;
+        g_pitch += (g_invert ? -my : my) * kStep * 0.6f * g_sens;
+        active = true;
+    }
+    if (live) {}
+    else if (active) g_idle = 0.f;
     else {
         g_idle += static_cast<float>(dt);
-        // Let go of the stick: after a short pause (a brief release while adjusting must not snap back) the offset
-        // eases back to the game's own camera, so a big turn cannot leave the fighter out of sight. The pull ramps in
-        // over half a second.
-        if (g_recenter > 0.f && g_idle > g_recenter_delay && dt > 0 && !(g_lock_known && !g_locked)) {
-            const float ramp = smooth01((g_idle - g_recenter_delay) / 0.5f);
-            float k = std::exp(-static_cast<float>(dt) * ramp / g_recenter);
-            g_yaw *= k; g_pitch *= k;
-            if (std::fabs(g_yaw) < 0.002f && g_vyaw == 0.f) g_yaw = 0.f;
-            if (std::fabs(g_pitch) < 0.002f && g_vpitch == 0.f) g_pitch = 0.f;
-        }
+        if (g_recenter > 0.f && dt > 0 && center) ease_back(static_cast<float>(dt), g_idle, g_vyaw, g_vpitch, &g_yaw, &g_pitch);
     }
     // Test aid (multiplayer determinism): PSPRECOMP_CAM_FORCE_YAW=<radians> holds this machine's free camera at that yaw / PSPRECOMP_CAM_FORCE_PITCH likewise,
     // so machines with different local cameras can be run against each other (the simulation must not notice).
     { static const char* fy = std::getenv("PSPRECOMP_CAM_FORCE_YAW"); static const char* fp = std::getenv("PSPRECOMP_CAM_FORCE_PITCH"); if (fy) g_yaw = static_cast<float>(std::atof(fy)); if (fp) g_pitch = static_cast<float>(std::atof(fp)); }
-    // Yaw is unbounded but kept in (-pi, pi].
-    const float PI = 3.14159265f;
-    if (g_yaw > PI) g_yaw -= 2 * PI; else if (g_yaw < -PI) g_yaw += 2 * PI;
+    g_yaw = wrap_pi(g_yaw);   // unbounded, but kept in (-pi, pi]
     if (g_dissidia_cine_seq != g_cine_seen) {         // a new hitcam= request
         g_cine_seen = g_dissidia_cine_seq;
-        g_cine_actor = g_dissidia_cine_actor; g_cine_t0 = t; g_cine_len = g_dissidia_cine_ticks / 60.0; g_cine_side = 0.f;
+        g_cine_actor = g_dissidia_cine_actor; g_cine_t0 = g_cam_clock; g_cine_len = g_dissidia_cine_ticks / 60.0; g_cine_side = 0.f;
     }
     apply_fov(rdram);   // the update (lock-on ring placement) sees the wider view too
-    g_in_update = true; g_eye_calls = 0; g_cc_done = false;
+    g_in_update = true; g_eye_calls = 0; g_cc_done = false; g_framed = g_tilt_known = false;
     g_orig_update(rdram, ctx);
     g_in_update = false;
+    if (g_late_on && g_free && dt > 0) {   // what this frame's camera has of the turn, for the pictures shown of it
+        float P[3] = {0, 0, 0};
+        const bool pl = g_pivot_on && pl_pos(P);
+        std::lock_guard<std::mutex> lk(g_live_mu);
+        LiveTurn& L = g_live;
+        if (!live) { L = LiveTurn{}; L.y = g_yaw; L.p = g_pitch; L.vy = g_vyaw; L.vp = g_vpitch; L.idle = g_idle; L.at = L.tick = now_s(); L.gate = gate; L.center = center; }
+        else if (g_tilt_known) L.p = std::fmin(std::fmax(L.p, g_tilt_lo), g_tilt_hi);   // keep the sum inside the window (no wind-up)
+        g_late_w = live && gate && pl && !g_framed ? std::fmin(1.f, g_late_w + g_dt / 0.15f) : 0.f;
+        if (dissidia_hud_gen(&gen)) {
+            LateFrame& r = g_late_fr[gen & 7u];
+            r.gen = g_late_gen = gen; r.ok = pl; r.at = t; r.y = g_yaw; r.p = g_pitch; r.w = g_late_w;
+            for (int i = 0; i < 3; i++) r.piv[i] = g_piv_ok ? g_piv[i] : P[i] + (i == 1 ? 1.0f : 0.f);
+        }
+    }
     {   // PSPRECOMP_CAMF_LOG=<n>: one line per update for n updates (camera tests: smoothness of the final eye)
         static int left = [] { const char* e = std::getenv("PSPRECOMP_CAMF_LOG"); return e ? std::atoi(e) : 0; }();
         float P[3] = {0, 0, 0};
@@ -578,7 +798,13 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     // the intro is held the last retail fov stands in (a write here, unlike one inside SetEye, reaches the projection).
     if (dissidia_tagteam_intro_hold() && g_pre_fov > 1.f && !(rdf(g_mgr + 0xC0u) >= 1.f) && !std::getenv("PSPRECOMP_BANTER_NOFOVFIX")) wrf(g_mgr + 0xC0u, g_pre_fov);
     apply_fov(rdram);   // the render camera copy, culling and the GE projection use it
-    if (set_wide) set_aspect(static_cast<float>(ge_draw_widescreen_width()) / 272.0f);
+    // The pictures shown of this frame may be turned a little further than its camera (late_view), and the game leaves out what its
+    // own view does not reach: that view gets some room at the sides.
+    // (The GE projection takes its aspect ratio from the same place: the renderer gives the picture its own angle back.)
+    roomy = live && g_late_room > 0.f;
+    float aspect = static_cast<float>(set_wide ? ge_draw_widescreen_width() : 480) / 272.0f;
+    if (roomy) { aspect *= 1.f + g_late_room; ge_draw_set_cull_room(aspect, 1.f + g_late_room); }
+    if (set_wide || roomy) set_aspect(aspect);
 }
 
 // After a slot fighter's KO swap the game's camera sometimes computes eye / look-at = NaN (a lock block's +0x40..
@@ -722,7 +948,7 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
                 if (fv > 1e-3f && want > 1e-3f) { ge_set_fov_scale(std::tan(fv * r * 0.5f) / std::tan(want * r * 0.5f)); g_fov_scaled = true; }
                 if (std::getenv("PSPRECOMP_ENTRCAM_LOG")) { static int nf = 0; if (nf++ % 10 == 0) std::fprintf(stderr, "[ENTRCAM] fov: game %.2f, banter wants %.2f (w %.2f)\n", fv, g_entr_fov, w); }
             }
-            g_eye_calls++;
+            g_eye_calls++; g_framed = true;
         } else if (g_fov_scaled) { ge_set_fov_scale(1.f); g_fov_scaled = false; }
     }
     float pivot[3];
@@ -764,6 +990,7 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
                 const float lo = g_pitch_min * d2r, hi = g_pitch_max * d2r, lo_e = std::fmin(lo, el), hi_e = std::fmax(hi, el);
                 if (nel < lo_e) nel = lo_e; else if (nel > hi_e) nel = hi_e;
                 g_pitch = nel - el;                    // keep the accumulator inside the window (no wind-up)
+                g_tilt_known = true; g_tilt_lo = lo_e - el; g_tilt_hi = hi_e - el;
                 const float cy = std::cos(g_yaw), sy = std::sin(g_yaw);
                 auto yaw = [&](float v[3]) { const float x = v[0] * cy + v[2] * sy, z = v[2] * cy - v[0] * sy; v[0] = x; v[2] = z; };
                 yaw(E); yaw(T);
@@ -882,6 +1109,10 @@ void dissidia_camera_install(uint8_t* rdram) {
     if ((e = std::getenv("PSPRECOMP_CAMLOCK_LOG"))) g_lock_logs = std::atoi(e);
     if ((e = std::getenv("PSPRECOMP_CAM_HOLD_ARM"))) g_arm_ticks = static_cast<float>(std::atof(e));
     if ((e = std::getenv("PSPRECOMP_CAM_FORCE_UNLOCK"))) g_force_unlock_s = std::atof(e);
+    g_late_on = !((e = std::getenv("PSPRECOMP_LATE_CAMERA")) && e[0] == '0');
+    if ((e = std::getenv("PSPRECOMP_LATE_CAMERA_TEST"))) g_late_testing = std::sscanf(e, "%f,%f", &g_late_test[0], &g_late_test[1]) >= 1;   // test aid: every picture is turned by that much more (radians)
+    if ((e = std::getenv("PSPRECOMP_LATE_CAMERA_LEAD"))) g_late_lead_fix = static_cast<float>(std::atof(e)) / 1000.f;   // ms; 0: the game's camera does not look ahead
+    if ((e = std::getenv("PSPRECOMP_LATE_CAMERA_LOG"))) g_late_log = std::atoi(e);
     if (!g_free) { g_hold_on = false; g_cc_on = false; g_blocker_on = false; g_cine_on = false; g_recenter = 0.f; }
     g_lock_fn = dissidia_ovl_battle_lookup(LOCK_TARGET);
     g_orig_update = dissidia_ovl_battle_lookup(CAM_UPDATE);
@@ -892,6 +1123,8 @@ void dissidia_camera_install(uint8_t* rdram) {
     }
     psp_dispatch_register(CAM_UPDATE, dissidia_cam_update);
     psp_dispatch_register(CAM_SETEYE, dissidia_cam_seteye);
+    if ((e = std::getenv("PSPRECOMP_LATE_CAMERA_ROOM")) && e[0]) g_late_room = std::fmin(std::fmax(static_cast<float>(std::atof(e)) * 0.01f, 0.f), 1.f);
+    if (g_free && g_late_on) ge_draw_set_late_view(late_view);
     if (!g_free) { std::fprintf(stderr, "[CAM] analogue camera disabled (PSPRECOMP_CAM_FREE=0): the right stick does not turn the view\n"); return; }
     std::fprintf(stderr, "[CAM] analogue camera installed (sens %.2f%s, pitch %.0f..%.0f deg, recenter %.1fs)\n",
                  g_sens, g_invert ? ", inverted" : "", g_pitch_min, g_pitch_max, g_recenter);

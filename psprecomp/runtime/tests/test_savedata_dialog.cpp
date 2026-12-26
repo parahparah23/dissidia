@@ -174,6 +174,43 @@ int main() {
         d.render(g);
         CHECK(g.px != c.px);
     }
+    // The hints name the buttons of the device in use: another set of buttons has the dialog drawn again (the hint bar only), the same set does not.
+    {
+        SdButtons xbox;
+        xbox.cross = {SdButton::Letter, "A"}; xbox.circle = {SdButton::Letter, "B"}; xbox.square = {SdButton::Letter, "X"}; xbox.triangle = {SdButton::Letter, "Y"};
+        xbox.start = {SdButton::Cap, "MENU"}; xbox.marks = true;
+        SdButtons keys = xbox; keys.keys = true;
+        const auto differs = [](const Canvas& a, const Canvas& b, int y0, int y1) {
+            for (int y = y0 * a.scale; y < y1 * a.scale; ++y) if (std::memcmp(&a.px[size_t(y) * size_t(a.w)], &b.px[size_t(y) * size_t(b.w)], size_t(a.w) * 4)) return true;
+            return false;
+        };
+        ListDialog d;
+        d.begin(Kind::Load, make(2), true);
+        d.set_manage_hint(true);
+        KeyboardDialog k;
+        k.begin(u"Name", u"", 8, true);
+        Canvas a(2), b(2);
+        const auto check = [&](auto& dlg) {
+            const uint32_t rev = dlg.revision();
+            dlg.set_buttons(SdButtons{});
+            CHECK(dlg.revision() == rev);
+            dlg.render(a);
+            for (const SdButtons* s : {&xbox, &keys}) {
+                const uint32_t r = dlg.revision();
+                dlg.set_buttons(*s);
+                CHECK(dlg.revision() == r + 1);
+                dlg.set_buttons(*s);
+                CHECK(dlg.revision() == r + 1);
+                dlg.render(b);
+                CHECK(!differs(a, b, 0, 240) && differs(a, b, 240, SCREEN_H));
+            }
+            dlg.set_buttons(SdButtons{});
+            dlg.render(b);
+            CHECK(a.px == b.px);
+        };
+        check(d);
+        check(k);
+    }
     if (g_fail) { printf("test_savedata_dialog: %d FAILURES\n", g_fail); return 1; }
     printf("test_savedata_dialog: all passed\n");
     return 0;

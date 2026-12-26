@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -201,7 +202,7 @@ struct Effect {
     Canvas canvas; RayField rays; TextLayer text_a, text_b; std::vector<uint32_t> out; uint32_t seed = 1;
     bool se1 = false, se2 = false;
 };
-Effect g_fx;
+std::unique_ptr<Effect> g_fx;   // only while one runs: its pictures take some 40 MB
 double now_s() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 
 int shown_rank(int old_rank, int new_rank, int total, float t) {   // the counting number: from the old rank (or a few places below the list's end) to the new one
@@ -394,7 +395,7 @@ void handle_info(const psp_spectate_cfg::RankInfo& r, const std::function<void(i
     if (!forced && (mode == 2 || !r.notify)) { std::fprintf(stderr, "[RANKFX] %s %d -> %d: not shown (%s)\n", r.kind.c_str(), r.old_rank, r.new_rank, mode == 2 ? "off" : "setting"); return; }
     std::fprintf(stderr, "[RANKFX] %s %d -> %d%s\n", r.kind.c_str(), r.old_rank, r.new_rank, r.new_top3 ? " (top 3)" : "");
     ge_draw_toast(toast_text(r).c_str(), 5200);
-    if (r.kind != "down") start_effect(g_fx, r.new_top3, r.old_rank, r.new_rank, r.total, se);
+    if (r.kind != "down") { if (!g_fx) g_fx = std::make_unique<Effect>(); start_effect(*g_fx, r.new_top3, r.old_rank, r.new_rank, r.total, se); }
 }
 }  // namespace
 
@@ -414,7 +415,7 @@ void dissidia_rank_notify_tick(const std::function<void(int)>& se) {
     if (fresh_menu && g_started_poll && now > 10.0) { g_after_battle_poll[0] = now + 4.0; g_after_battle_poll[1] = now + 30.0; g_have_pending_after = true; }
     if (g_have_pending_after) { for (double& d : g_after_battle_poll) if (d > 0 && now >= d) { d = 0; psp_spectate_cfg::rank_poll_async(); } if (g_after_battle_poll[0] == 0 && g_after_battle_poll[1] == 0) g_have_pending_after = false; }
     if (psp_spectate_cfg::rank_hint_take() || now >= g_next_poll) { g_next_poll = now + 600.0; psp_spectate_cfg::rank_poll_async(); }
-    if (g_fx.active) { step_effect(g_fx, se); return; }
+    if (g_fx) { if (!step_effect(*g_fx, se)) g_fx.reset(); return; }
     psp_spectate_cfg::RankInfo r;
     if (psp_spectate_cfg::rank_take(&r)) handle_info(r, se, false);
 }
@@ -423,6 +424,7 @@ void dissidia_rank_notify_tick(const std::function<void(int)>& se) {
 // already running effect alive across short gaps and drops it when the menus are gone (the canvas has a 250 ms lifetime in the engine).
 void dissidia_rank_notify_frame() {
     static const bool test = std::getenv("PSPRECOMP_TEST_RANK_FX") != nullptr;
+    if (g_fx && g_fx->freeze < 0 && now_s() - g_fx->t_start > 2 * kTopSec) g_fx.reset();   // (the menus went away while it ran)
     if (!test) return;
     static const double t0 = now_s(); static bool done = false;
     static const double at = std::getenv("PSPRECOMP_TEST_RANK_AT") ? std::atof(std::getenv("PSPRECOMP_TEST_RANK_AT")) : 2.0;
@@ -432,5 +434,5 @@ void dissidia_rank_notify_frame() {
         psp_spectate_cfg::RankInfo r;
         if (psp_spectate_cfg::rank_take(&r)) { done = true; handle_info(r, nullptr, true); }
     }
-    if (g_fx.active) step_effect(g_fx, nullptr);
+    if (g_fx && !step_effect(*g_fx, nullptr)) g_fx.reset();
 }

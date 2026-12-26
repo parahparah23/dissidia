@@ -22,6 +22,7 @@
 #include "gim_decode.h"
 #include "menu_layer.h"
 #include "package_mods.h"
+#include "prompt_glyphs.h"
 #include "psp_ge_draw.h"
 #include "psp_runtime.h"
 #include "hle/psp_hle_io.h"
@@ -44,6 +45,11 @@ std::vector<TagHudOverhead> g_overhead; int g_overhead_style = 0; bool g_hide_pa
 const uint8_t* g_hud_ram = nullptr;
 float (*g_top_fn)(uint32_t) = nullptr;
 float top_of(uint32_t a) { return g_top_fn ? g_top_fn(a) : 2.05f; }
+bool smooth_old();
+// The parts over the fighters are painted once at this place of the layer and shown where the fighter is in every picture (MenuLayer::begin_mark).
+constexpr float kMarkX = 240.f, kMarkY = 136.f;
+bool marks_on() { return g_layer.has_marks() && !smooth_old(); }
+bool g_marks_over = false;   // the ones that lie over the HUD do so in this frame (not over the pause menu or the tag-in menu)
 double g_vig_t0 = -10.0, g_vig_dur = 0.4; float g_vig_str = 0.f; int g_vig_side = 0;
 float g_pic_shift = 0.f, g_pic_w = 480.f;   // widescreen: shift of the 480 layout on the wide canvas, canvas width
 // With Spread HUD on, the side panels and reserve rows go toward the screen edges by the same share as the retail HUD's
@@ -247,13 +253,25 @@ void hit_floating(double tnow) {
     if (hpdmg_mode() < 2) return;
     for (const HitRec& r : g_hits) {
         const double age = tnow - r.t0; if (age >= 1.1 || !r.h.have_pos) continue;
-        const float p[3] = {r.h.pos[0], r.h.pos[1] + (r.h.victim ? top_of(r.h.victim) : 2.05f) + 0.05f, r.h.pos[2]}; float sx, sy; if (!tagteam_fx_project(p, sx, sy)) continue;
-        if (sx < 10.f || sx > 470.f || sy < 8.f || sy > 262.f) continue;
-        TagHudHit h = r.h; const float w = text_w("-" + std::to_string(h.dmg), true, 8.f);
-        dmg_number(h, age, sx - w / 2.f, sy - static_cast<float>(age) * 14.f, false, 8.f, 0.f);
+        const float p[3] = {r.h.pos[0], r.h.pos[1] + (r.h.victim ? top_of(r.h.victim) : 2.05f) + 0.05f, r.h.pos[2]};
+        TagHudHit h = r.h; const float w = text_w("-" + std::to_string(h.dmg), true, 8.f), up = static_cast<float>(age) * 14.f;
+        if (marks_on()) {   // it stays where the hit was and rises
+            GeLayerMark m; for (int i = 0; i < 3; i++) m.cur[i] = m.prev[i] = p[i];
+            m.over = g_marks_over; m.lift = -up; m.rise = -14.f / 30.f; m.show[0] = m.show[2] = m.show[3] = 10.f; m.show[1] = 8.f;
+            g_layer.begin_mark(m, kMarkX, kMarkY); dmg_number(h, age, kMarkX - w / 2.f, kMarkY, false, 8.f, 0.f); g_layer.end_mark();
+            continue;
+        }
+        float sx, sy; if (!tagteam_fx_project(p, sx, sy)) continue;
+        if (sx < 10.f - g_pic_shift || sx > 470.f + g_pic_shift || sy < 8.f || sy > 262.f) continue;
+        dmg_number(h, age, sx - w / 2.f, sy - up, false, 8.f, 0.f);
     }
 }
 
+// "R+O", the press for a manual summon, in the words of the device in use.
+std::string summon_press() {
+    const auto word = [](int b) { const std::string w = dissidia::prompt_word(b); return w == "Circle" ? std::string("O") : w == "Cross" ? std::string("X") : w; };
+    return word(PSP_BTN_R) + "+" + word(PSP_BTN_CIRCLE);
+}
 // the summon orb as the retail HUD draws it (a red jewel with a small label: "R+O" yellow for a manual stone, a purple "A" badge for an AUTO one); greyed when the use is spent
 void stone_orb(float cx, float cy, bool autoStone, bool used, float a) {
     const float r = 3.6f;
@@ -266,7 +284,10 @@ void stone_orb(float cx, float cy, bool autoStone, bool used, float a) {
     });
     if (autoStone) { g_layer.band(cx + 1.6f, cy + 1.6f, cx + 5.4f, cy + 5.4f, [&](float, float) { return LayerColor{used ? 90.f : 150.f, used ? 90.f : 70.f, used ? 100.f : 235.f, 0.95f * a}; });
         shadow_text("A", true, 3.4f, cx + 2.3f, cy + 4.9f, LayerColor{255, 255, 255, 0.95f * a}); }
-    else shadow_text("R+O", true, 3.0f, cx - 3.6f, cy + 7.2f, used ? LayerColor{150, 150, 160, 0.9f * a} : LayerColor{255, 226, 90, a});
+    else {
+        const std::string t = summon_press(); const float w0 = text_w("R+O", true, 3.0f), w = text_w(t, true, 3.0f), em = w > 11.f ? 33.f / w : 3.0f;   // (centred where the PSP's label sits, at most 11 wide)
+        shadow_text(t, true, em, cx - 3.6f + (w0 - std::min(w, 11.f)) / 2.f, cy + 7.2f, used ? LayerColor{150, 150, 160, 0.9f * a} : LayerColor{255, 226, 90, a});
+    }
 }
 
 constexpr double kLethalPulse = 4.65;   // rad/s of the lethal-BRV glow (retail's shimmer, period 1.35 s, measured from window shots of the big panel)
@@ -502,7 +523,7 @@ void pause_menu(int state, int sel) {
         shadow_text(t, true, 8.4f, rx0 + 16.f, ry + rh / 2.f + 3.f, on ? LayerColor{255, 255, 255, 1.f} : LayerColor{40, 42, 65, 1.f});
         if (on) dissidia_menu_draw_hand(g_layer, rx0 - 20.f, ry + rh / 2.f - 12.f, 1.f);
     }
-    const std::string hint = state == 2 ? "Cross: select   Circle: back" : "Cross: select   Start: resume";
+    const std::string hint = dissidia::prompt_text(state == 2 ? "{cross}: select   {circle}: back" : "{cross}: select   {start}: resume");
     g_layer.text(hint, true, 6.2f, (x0 + x1) / 2.f - text_w(hint, true, 6.2f) / 2.f, y1 - 8.f, LayerColor{70, 74, 130, 1.f});
 }
 
@@ -545,23 +566,7 @@ TmAnim g_tm;
 float ease_out(float k) { k = std::clamp(k, 0.f, 1.f); return 1.f - (1.f - k) * (1.f - k) * (1.f - k); }
 float ease_back(float k) { k = std::clamp(k, 0.f, 1.f); const float c = 1.7f; return 1.f + (c + 1.f) * std::pow(k - 1.f, 3.f) + c * std::pow(k - 1.f, 2.f); }
 // rounded rectangle, vertical gradient top -> bottom (design units), anti-aliased corners
-void rrect(float x0, float y0, float x1, float y1, float rad, LayerColor top, LayerColor bot) {
-    g_layer.note(0x52524354u); for (float v : {x0, y0, x1, y1, rad, top.r, top.g, top.b, top.a, bot.r, bot.g, bot.b, bot.a, g_layer.opacity}) g_layer.notef(v);
-    if (!g_layer.want_raster()) return;
-    const float S = g_layer.S(), px0 = g_layer.PX(x0), py0 = g_layer.PY(y0), px1 = g_layer.PX(x1), py1 = g_layer.PY(y1), pr = std::max(0.5f, rad * S);
-    const int ix0 = std::max(0, static_cast<int>(px0) - 1), ix1 = std::min(g_layer.width() - 1, static_cast<int>(px1) + 1);
-    const int iy0 = std::max(0, static_cast<int>(py0) - 1), iy1 = std::min(g_layer.height() - 1, static_cast<int>(py1) + 1);
-    const float cx = (px0 + px1) * 0.5f, cy = (py0 + py1) * 0.5f, hw = (px1 - px0) * 0.5f - pr, hh = (py1 - py0) * 0.5f - pr;
-    for (int y = iy0; y <= iy1; y++) {
-        const float k = std::clamp((static_cast<float>(y) + 0.5f - py0) / std::max(1.f, py1 - py0), 0.f, 1.f);
-        const LayerColor c{top.r + (bot.r - top.r) * k, top.g + (bot.g - top.g) * k, top.b + (bot.b - top.b) * k, top.a + (bot.a - top.a) * k};
-        for (int x = ix0; x <= ix1; x++) {
-            const float qx = std::max(0.f, std::fabs(static_cast<float>(x) + 0.5f - cx) - hw), qy = std::max(0.f, std::fabs(static_cast<float>(y) + 0.5f - cy) - hh);
-            const float a = std::clamp(pr + 0.5f - std::hypot(qx, qy), 0.f, 1.f) * c.a;
-            if (a > 0.003f) g_layer.blend(x, y, c.r, c.g, c.b, a);
-        }
-    }
-}
+void rrect(float x0, float y0, float x1, float y1, float rad, LayerColor top, LayerColor bot) { dissidia::layer_round_box(g_layer, x0, y0, x1, y1, rad, top, bot); }
 // rounded rectangle outline (thick in design units)
 void rframe(float x0, float y0, float x1, float y1, float rad, float thick, LayerColor c) {
     g_layer.note(0x5246524Du); for (float v : {x0, y0, x1, y1, rad, thick, c.r, c.g, c.b, c.a, g_layer.opacity}) g_layer.notef(v);
@@ -577,99 +582,32 @@ void rframe(float x0, float y0, float x1, float y1, float rad, float thick, Laye
         if (a > 0.003f) g_layer.blend(x, y, c.r, c.g, c.b, a);
     }
 }
-void disc(float cx, float cy, float r, LayerColor c, float ring_t = 0.f) {   // ring_t > 0: a ring of that thickness
-    g_layer.note(0x44495343u); for (float v : {cx, cy, r, c.r, c.g, c.b, c.a, ring_t, g_layer.opacity}) g_layer.notef(v);
-    if (!g_layer.want_raster()) return;
-    const float S = g_layer.S(), pcx = g_layer.PX(cx), pcy = g_layer.PY(cy), pr = r * S, pt = ring_t * S;
-    const int x0 = std::max(0, static_cast<int>(pcx - pr - 2)), x1 = std::min(g_layer.width() - 1, static_cast<int>(pcx + pr + 2));
-    const int y0 = std::max(0, static_cast<int>(pcy - pr - 2)), y1 = std::min(g_layer.height() - 1, static_cast<int>(pcy + pr + 2));
-    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
-        const float d = std::hypot(static_cast<float>(x) + 0.5f - pcx, static_cast<float>(y) + 0.5f - pcy);
-        float a = std::clamp(pr + 0.5f - d, 0.f, 1.f);
-        if (pt > 0.f) a = std::min(a, std::clamp(d - (pr - pt) + 0.5f, 0.f, 1.f));
-        a *= c.a; if (a > 0.003f) g_layer.blend(x, y, c.r, c.g, c.b, a);
-    }
-}
+void disc(float cx, float cy, float r, LayerColor c, float ring_t = 0.f) { dissidia::layer_disc(g_layer, cx, cy, r, c, ring_t); }   // ring_t > 0: a ring of that thickness
 void disc_fill(float cx, float cy, float r, LayerColor c) { disc(cx, cy, r, c); }
-void segs(const std::vector<float>& seg, float thick, LayerColor c) {   // line segments (pairs of points, design units)
-    g_layer.note(0x53454753u); for (float v : seg) g_layer.notef(v); for (float v : {thick, c.r, c.g, c.b, c.a, g_layer.opacity}) g_layer.notef(v);
-    if (!g_layer.want_raster() || seg.size() < 4) return;
-    const float pt = std::max(1.f, thick * g_layer.S());
-    std::vector<float> p(seg.size()); float bx0 = 1e9f, by0 = 1e9f, bx1 = -1e9f, by1 = -1e9f;
-    for (size_t i = 0; i + 1 < seg.size(); i += 2) { p[i] = g_layer.PX(seg[i]); p[i + 1] = g_layer.PY(seg[i + 1]); bx0 = std::min(bx0, p[i]); bx1 = std::max(bx1, p[i]); by0 = std::min(by0, p[i + 1]); by1 = std::max(by1, p[i + 1]); }
-    const int x0 = std::max(0, static_cast<int>(bx0 - pt - 1)), x1 = std::min(g_layer.width() - 1, static_cast<int>(bx1 + pt + 1));
-    const int y0 = std::max(0, static_cast<int>(by0 - pt - 1)), y1 = std::min(g_layer.height() - 1, static_cast<int>(by1 + pt + 1));
-    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
-        const float qx = static_cast<float>(x) + 0.5f, qy = static_cast<float>(y) + 0.5f; float dmin = 1e9f;
-        for (size_t i = 0; i + 3 < p.size(); i += 4) {
-            const float ax = p[i], ay = p[i + 1], vx = p[i + 2] - ax, vy = p[i + 3] - ay, l2 = vx * vx + vy * vy;
-            const float t = l2 > 0.f ? std::clamp(((qx - ax) * vx + (qy - ay) * vy) / l2, 0.f, 1.f) : 0.f;
-            dmin = std::min(dmin, std::hypot(qx - (ax + t * vx), qy - (ay + t * vy)));
-        }
-        const float a = std::clamp(pt * 0.5f + 0.5f - dmin, 0.f, 1.f) * c.a;
-        if (a > 0.003f) g_layer.blend(x, y, c.r, c.g, c.b, a);
-    }
-}
+void segs(const std::vector<float>& seg, float thick, LayerColor c) { dissidia::layer_lines(g_layer, seg, thick, c); }   // line segments (pairs of points, design units)
 void centred_text(const std::string& s, bool bold, float em, float cx, float base, LayerColor c) { g_layer.text(s, bold, em, cx - text_w(s, bold, em) * 0.5f, base, c); }
-// A PSP face button (0 Triangle, 1 Circle, 2 Cross, 3 Square) as the pad in use shows it, a round button of radius r at (cx, cy). dim: greyed.
-void face_glyph(int f, float cx, float cy, float r, bool dim) {
-    const PspPrompts P = psp_input_prompts();
-    g_layer.note(0x46474C59u); g_layer.note(static_cast<uint64_t>(P.style)); g_layer.note(static_cast<uint64_t>(P.cross | P.circle << 4 | P.square << 8 | P.triangle << 12));
-    const int pos = f == 0 ? P.triangle : f == 1 ? P.circle : f == 2 ? P.cross : P.square;   // PspPromptPos of the pad button that sends it
-    auto grey = [&](LayerColor c) { if (!dim) return c; const float l = 0.3f * c.r + 0.59f * c.g + 0.11f * c.b; return LayerColor{l * 0.7f, l * 0.7f, l * 0.7f, c.a}; };
-    if (P.style == PSP_PROMPT_KEYBOARD) {
-        static const int kIdx[4] = {3, 1, 0, 2};   // key_names order: cross, circle, square, triangle
-        std::string k = P.key_names[kIdx[f]]; if (k.empty()) k = "?"; if (k.size() > 5) k = k.substr(0, 5);
-        const float em = r * (k.size() > 2 ? 0.8f : 1.05f), w = std::max(2.f * r, text_w(k, true, em) + r * 0.8f);
-        rrect(cx - w / 2, cy - r, cx + w / 2, cy + r, r * 0.35f, grey(LayerColor{235, 236, 242, 0.95f}), grey(LayerColor{170, 172, 186, 0.95f}));
-        centred_text(k, true, em, cx, cy + em * 0.36f, LayerColor{35, 28, 60, 1.f});
-        return;
-    }
-    if (P.style == PSP_PROMPT_XBOX || P.style == PSP_PROMPT_NINTENDO) {
-        static const char* kX[4] = {"A", "B", "X", "Y"}, *kN[4] = {"B", "A", "Y", "X"};   // by position: south, east, west, north
-        static const LayerColor kXc[4] = {{96, 186, 64, 1.f}, {226, 72, 64, 1.f}, {64, 130, 226, 1.f}, {236, 190, 50, 1.f}};
-        const bool x = P.style == PSP_PROMPT_XBOX; const std::string L = (x ? kX : kN)[pos & 3];
-        disc(cx, cy, r, grey(x ? LayerColor{30, 32, 38, 0.95f} : LayerColor{52, 52, 58, 0.95f}));
-        disc(cx, cy, r, grey(x ? kXc[pos & 3] : LayerColor{210, 210, 220, 0.9f}), r * 0.16f);
-        centred_text(L, true, r * 1.15f, cx, cy + r * 0.42f, grey(x ? kXc[pos & 3] : LayerColor{245, 245, 250, 1.f}));
-        return;
-    }
-    // PSP / PlayStation: the shapes in their colours on a dark button
-    static const LayerColor kPs[4] = {{64, 214, 170, 1.f}, {255, 92, 104, 1.f}, {110, 160, 255, 1.f}, {240, 130, 210, 1.f}};
-    const LayerColor c = grey(kPs[f]); const float s = r * 0.5f, t = r * 0.17f;
-    disc(cx, cy, r, grey(LayerColor{28, 26, 44, 0.95f})); disc(cx, cy, r, LayerColor{c.r, c.g, c.b, 0.35f}, r * 0.1f);
-    if (f == 0) { const float h = s * 1.1f; segs({cx, cy - h, cx + h, cy + h * 0.7f, cx + h, cy + h * 0.7f, cx - h, cy + h * 0.7f, cx - h, cy + h * 0.7f, cx, cy - h}, t, c); }
-    else if (f == 1) disc(cx, cy, s * 1.05f, c, t);
-    else if (f == 2) segs({cx - s, cy - s, cx + s, cy + s, cx - s, cy + s, cx + s, cy - s}, t, c);
-    else segs({cx - s, cy - s, cx + s, cy - s, cx + s, cy - s, cx + s, cy + s, cx + s, cy + s, cx - s, cy + s, cx - s, cy + s, cx - s, cy - s}, t, c);
-}
-std::string select_word() { const PspPrompts P = psp_input_prompts(); std::string w = P.style == PSP_PROMPT_XBOX ? "VIEW" : P.style == PSP_PROMPT_NINTENDO ? "-" : P.style == PSP_PROMPT_KEYBOARD ? std::string(P.key_names[7]) : "SELECT"; return w.empty() ? std::string("SELECT") : w; }
-float select_w(float h) { return std::max(h * 1.2f, text_w(select_word(), true, h * 0.62f) + h * 0.8f); }
-// SELECT as the pad in use names it (a pill with its word); returns its width
+// The face button of a bench place, in pick order (PspPromptButton); its symbol is what the device in use has for it (prompt_glyphs.h).
+constexpr int kPickButton[4] = {PSP_BTN_TRIANGLE, PSP_BTN_CIRCLE, PSP_BTN_CROSS, PSP_BTN_SQUARE};
+float select_w(float h) { return dissidia::prompt_glyph_width(g_layer, PSP_BTN_SELECT, h / 2); }
+// SELECT, `h` tall, from x on; returns its width
 float select_glyph(float x, float cy, float h) {
-    const PspPrompts P = psp_input_prompts(); g_layer.note(0x53454C47u); g_layer.note(static_cast<uint64_t>(P.style));
-    std::string w = P.style == PSP_PROMPT_XBOX ? "VIEW" : P.style == PSP_PROMPT_NINTENDO ? "-" : P.style == PSP_PROMPT_KEYBOARD ? std::string(P.key_names[7]) : "SELECT";
-    if (w.empty()) w = "SELECT";
-    const float em = h * 0.62f, pw = std::max(h * 1.2f, text_w(w, true, em) + h * 0.8f);
-    if (P.style == PSP_PROMPT_KEYBOARD) rrect(x, cy - h / 2, x + pw, cy + h / 2, h * 0.2f, LayerColor{235, 236, 242, 0.95f}, LayerColor{170, 172, 186, 0.95f});
-    else rrect(x, cy - h / 2, x + pw, cy + h / 2, h / 2, LayerColor{50, 52, 74, 0.95f}, LayerColor{30, 30, 50, 0.95f});
-    centred_text(w, true, em, x + pw / 2, cy + em * 0.36f, P.style == PSP_PROMPT_KEYBOARD ? LayerColor{35, 28, 60, 1.f} : LayerColor{225, 225, 240, 1.f});
-    return pw;
+    const float w = select_w(h);
+    dissidia::prompt_glyph(g_layer, PSP_BTN_SELECT, x + w / 2, cy, h / 2);
+    return w;
 }
 bool tagmenu_active(double tnow) { return g_tagmenu.on || tnow - g_tm.close_t < 0.2 || (g_tm.res_kind >= 0 && (g_tm.res_kind == 0 || tnow - g_tm.res_t < 2.2)); }
 void tagmenu_draw_old() {
     const TagHudMenu& m = g_tagmenu; if (!m.on) return;
-    static const char* btn[4] = {"TRIANGLE", "CIRCLE", "CROSS", "SQUARE"};
     const float y0 = 176.f, h = 40.f, bw = 104.f, gap = 6.f; const int n = std::max(1, std::min(4, static_cast<int>(m.names.size())));
     const float tw = n * bw + (n - 1) * gap, x0 = 240.f - tw / 2.f;
     g_layer.band(x0 - 6.f, y0 - 16.f, x0 + tw + 6.f, y0 + h + 4.f, [&](float, float) { return LayerColor{10, 16, 40, 0.72f}; });
-    const std::string head = m.block.empty() ? std::string("TAG-IN: pick, then let go of SELECT") : "TAG-IN: " + m.block;
+    const std::string head = m.block.empty() ? dissidia::prompt_text("TAG-IN: pick, then let go of {select}") : "TAG-IN: " + m.block;
     shadow_text(head, true, 8.f, 240.f - text_w(head, true, 8.f) / 2.f, y0 - 5.f, m.block.empty() ? LayerColor{255, 255, 255, 1.f} : LayerColor{255, 150, 120, 1.f});
     if (m.names.empty()) { const std::string t = "nobody on the bench"; shadow_text(t, false, 8.f, 240.f - text_w(t, false, 8.f) / 2.f, y0 + 22.f, LayerColor{200, 200, 200, 1.f}); return; }
     for (int k = 0; k < n; k++) {
         const float x = x0 + k * (bw + gap); const bool lit = k == m.sel;
         g_layer.band(x, y0, x + bw, y0 + h, [&](float, float yy) { const float q = (yy - y0) / h; return lit ? LayerColor{60.f + 40.f * (1.f - q), 120.f + 50.f * (1.f - q), 230.f, 0.95f} : LayerColor{30.f, 40.f + 10.f * (1.f - q), 80.f, 0.9f}; });
-        shadow_text(btn[k], true, 7.f, x + 4.f, y0 + 9.f, LayerColor{150, 200, 255, 1.f});
+        shadow_text(dissidia::prompt_word(kPickButton[k]), true, 7.f, x + 4.f, y0 + 9.f, LayerColor{150, 200, 255, 1.f});
         shadow_text(m.names[static_cast<size_t>(k)], true, 9.f, x + 4.f, y0 + 22.f, LayerColor{255, 255, 255, 1.f});
         if (static_cast<size_t>(k) < m.notes.size()) shadow_text(m.notes[static_cast<size_t>(k)], false, 7.f, x + 4.f, y0 + 34.f, LayerColor{210, 220, 240, 1.f});
     }
@@ -752,7 +690,7 @@ void tagmenu_draw(double tnow) {
         draw_face(code, fx0, fy0, fw, fh, kb ? 0.45f : 1.f, false);
         g_layer.opacity = prev * std::clamp((e - 0.55f) / 0.45f, 0.f, 1.f);   // the card's words come in at the end of the morph
         g_layer.band(rx0 + 6.f, ry0 + 1.2f, rx1 - 6.f, ry0 + 1.8f, [&](float, float) { return LayerColor{255, 255, 255, 0.18f + 0.2f * lit}; });
-        face_glyph(k, rx0 + 12.f, ry0 + 12.f, 8.f, kb);
+        dissidia::prompt_glyph(g_layer, kPickButton[k], rx0 + 12.f, ry0 + 12.f, 8.f, kb, 21.f);
         if (kb) segs({rx0 + 5.f, ry0 + 5.f, rx0 + 19.f, ry0 + 19.f, rx0 + 5.f, ry0 + 19.f, rx0 + 19.f, ry0 + 5.f}, 1.6f, LayerColor{255, 70, 60, 0.95f});
         const std::string& nm = m.names[ks]; float em = 9.5f; while (em > 6.5f && text_w(nm, true, em) > bw - 10.f) em -= 0.5f;
         shadow_text(nm, true, em, rx0 + 5.f, ry0 + 30.f, kb ? LayerColor{170, 165, 170, 1.f} : LayerColor{255, 255, 255, 1.f});
@@ -846,7 +784,7 @@ bool raw_pos(uint32_t actor, float p[3]) {
     return true;
 }
 void track_pos(uint32_t actor) {   // once per frame for every actor the HUD follows: records its position under this gameplay frame
-    if (!g_view_on || smooth_old()) return;
+    if (!g_view_gen || smooth_old()) return;
     PosRec r; r.gen = g_view_gen; if (!raw_pos(actor, r.p)) return;
     auto& h = g_poshist[actor];
     if (!h.empty() && h.back().gen == r.gen) { std::memcpy(h.back().p, r.p, 12); return; }
@@ -854,6 +792,23 @@ void track_pos(uint32_t actor) {   // once per frame for every actor the HUD fol
     h.push_back(r); if (h.size() > 8) h.erase(h.begin());
 }
 }  // namespace
+// Did it jump from `a` to `b` (one gameplay frame)? Over 3 m, unless it goes on as from `z` to `a` (a fast flight): the renderer's rule (psp_ge_draw.cpp ip_far).
+static bool pos_jumped(const float* z, const float* a, const float* b) {
+    float dd = 0.f, ee = 0.f;
+    for (int i = 0; i < 3; i++) { const float d = b[i] - a[i], e = z ? d - (a[i] - z[i]) : d; dd += d * d; ee += e * e; }
+    return dd > 9.0f && !(z && ee < 0.0625f * dd);
+}
+bool tagteam_hud_jumped(const float* before, const float* was, const float* now) { return pos_jumped(before, was, now); }
+void tagteam_hud_track(uint32_t actor) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); track_pos(actor); }
+bool tagteam_hud_mark(uint32_t actor, float up, GeLayerMark& m) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
+    const auto it = g_poshist.find(actor); if (it == g_poshist.end()) return false;
+    const PosRec *cur = nullptr, *prv = nullptr, *prv2 = nullptr;
+    for (const PosRec& r : it->second) { if (r.gen == g_view_gen) cur = &r; else if (r.gen + 1 == g_view_gen) prv = &r; else if (r.gen + 2 == g_view_gen) prv2 = &r; }
+    if (!cur || !std::isfinite(cur->p[0]) || !std::isfinite(cur->p[1]) || !std::isfinite(cur->p[2]) || std::fabs(cur->p[0]) > 1000.f || std::fabs(cur->p[2]) > 1000.f) return false;
+    m.still = !prv || pos_jumped(prv2 ? prv2->p : nullptr, prv->p, cur->p);
+    for (int i = 0; i < 3; i++) { m.cur[i] = cur->p[i] + (i == 1 ? up : 0.f); m.prev[i] = m.still ? m.cur[i] : prv->p[i] + (i == 1 ? up : 0.f); }
+    return true;
+}
 bool tagteam_hud_pos(uint32_t actor, float p[3]) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     if (!raw_pos(actor, p)) return false;
     if (!g_view_on || smooth_old() || smooth_mode() == 0) return true;
@@ -862,13 +817,12 @@ bool tagteam_hud_pos(uint32_t actor, float p[3]) { std::lock_guard<std::recursiv
     track_pos(actor);
     auto it = g_poshist.find(actor); if (it == g_poshist.end()) return true;
     const std::vector<PosRec>& h = it->second;
-    const PosRec* cur = nullptr; const PosRec* prv = nullptr;
-    for (const PosRec& r : h) { if (r.gen == rg) cur = &r; else if (r.gen + 1 == rg) prv = &r; }
+    const PosRec* cur = nullptr; const PosRec* prv = nullptr; const PosRec* prv2 = nullptr;
+    for (const PosRec& r : h) { if (r.gen == rg) cur = &r; else if (r.gen + 1 == rg) prv = &r; else if (r.gen + 2 == rg) prv2 = &r; }
     if (!cur) return true;                       // that list's gameplay frame is not recorded (too old / not followed then): the newest position
     std::memcpy(p, cur->p, 12);
     if (!prv) return true;
-    const float dx = cur->p[0] - prv->p[0], dy = cur->p[1] - prv->p[1], dz = cur->p[2] - prv->p[2];
-    if (dx * dx + dy * dy + dz * dz > 9.0f) return true;   // a teleport (the renderer does not blend over 3 m either)
+    if (pos_jumped(prv2 ? prv2->p : nullptr, prv->p, cur->p)) return true;   // a teleport (the renderer does not blend it either)
     const float t = smooth_mode() == 2 ? 1.0f + ph : ph;
     for (int i = 0; i < 3; i++) p[i] = prv->p[i] + (cur->p[i] - prv->p[i]) * t;
     return true;
@@ -882,23 +836,22 @@ void tagteam_hud_follow_target(uint32_t actor, bool has_target) { std::lock_guar
     auto it = g_poshist.find(actor); if (it == g_poshist.end() || it->second.empty() || it->second.back().gen != g_view_gen) return;
     const std::vector<PosRec>& h = it->second; const PosRec& c = h.back();
     const PosRec* pv = h.size() >= 2 && h[h.size() - 2].gen + 1 == c.gen ? &h[h.size() - 2] : nullptr;
+    const PosRec* pv2 = pv && h.size() >= 3 && h[h.size() - 3].gen + 2 == c.gen ? &h[h.size() - 3] : nullptr;
+    if (pv && pos_jumped(pv2 ? pv2->p : nullptr, pv->p, c.p)) pv = nullptr;
     ge_draw_set_follow_world(c.gen, pv ? pv->p : nullptr, c.p);
 }
 void tagteam_hud_view(bool on, uint32_t gen, float slow_rate) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     g_view_on = on; g_view_gen = gen; g_anim_rate = std::clamp(slow_rate, 0.f, 1.f);
+    // (here, while the frame is complete: the layer is drawn on another thread, and the next frame moves them)
+    for (const TagHudOverhead& o : g_overhead) track_pos(o.actor);
+    if (g_lockind.me) { track_pos(g_lockind.me); for (uint32_t a : g_lockind.by) track_pos(a); }
 }
 namespace {
 // One bar over a fighter's head (2.05 m above the feet): the retail HP bar's colours on a dark plate, the target's bravery above it.
-void overhead_bar(const TagHudOverhead& o) {
-    if (!g_hud_ram || !o.actor) return;
-    float pos[3]; if (!tagteam_hud_pos(o.actor, pos)) return;
-    if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[2]) || std::fabs(pos[0]) > 1000.f || std::fabs(pos[2]) > 1000.f) return;   // (a fighter parked away from the stage)
-    const float head[3] = {pos[0], pos[1] + top_of(o.actor), pos[2]};
-    float x, y; if (!tagteam_fx_project(head, x, y)) return;
-    if (g_overhead_style == 3) return;   // the game's own panels, half size (tagteam.cpp npanel)
+void overhead_paint(const TagHudOverhead& o, float x, float y) {
     if (g_overhead_style == 2) {   // the mini status panel: 64 x 19 above the head, the target's at 150 / 256 of full strength, the others at 70 / 256 (plugin v0.61)
         const float w = 64.f, h = 19.f, x0 = x - w * 0.5f, y0 = y - h;
-        if (x0 + w < 0.f || x0 > 480.f || y0 + h < 0.f || y0 > 272.f) return;
+        if (x0 + w < -g_pic_shift || x0 > 480.f + g_pic_shift || y0 + h < 0.f || y0 > 272.f) return;
         g_layer.opacity = o.target ? 150.f / 256.f : 70.f / 256.f;
         plate(x0, y0, x0 + w, y0 + h, 1.f, true);
         g_layer.band(x0 + w - 1.f, y0, x0 + w, y0 + h, [&](float, float) { return kEdgeR; });
@@ -918,7 +871,7 @@ void overhead_bar(const TagHudOverhead& o) {
     }
     // Every enemy gets the same full bar and its bravery; the lock target's is a little brighter and drawn last.
     const float w = 36.f, a = o.target ? 1.f : 0.55f;   // the other enemies more see-through
-    if (x < -w || x > 480.f + w || y < 0.f || y > 272.f) return;
+    if (x < -w - g_pic_shift || x > 480.f + w + g_pic_shift || y < 0.f || y > 272.f) return;
     const float x0 = x - w * 0.5f;
     g_layer.band(x0 - 1.f, y - 1.f, x0 + w + 1.f, y + 4.2f, [&](float, float) { return LayerColor{14, 16, 40, 0.7f * a}; });
     hp_bar(x0, y, w, static_cast<float>(o.hp) / static_cast<float>(std::max(1, o.hp_max)), false, a);
@@ -926,6 +879,18 @@ void overhead_bar(const TagHudOverhead& o) {
         const std::string b = std::to_string(o.brv);
         shadow_text(b, true, 7.f, x - text_w(b, true, 7.f) * 0.5f, y - 2.f, o.target ? LayerColor{255, 236, 170, a} : LayerColor{235, 225, 200, a});
     }
+}
+void overhead_bar(const TagHudOverhead& o) {
+    if (!g_hud_ram || !o.actor || g_overhead_style == 3) return;   // (3: the game's own panels, half size: tagteam.cpp npanel)
+    if (marks_on()) {
+        GeLayerMark m; if (!tagteam_hud_mark(o.actor, top_of(o.actor), m)) return;
+        g_layer.begin_mark(m, kMarkX, kMarkY); overhead_paint(o, kMarkX, kMarkY); g_layer.end_mark();
+        return;
+    }
+    float pos[3]; if (!tagteam_hud_pos(o.actor, pos)) return;
+    if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[2]) || std::fabs(pos[0]) > 1000.f || std::fabs(pos[2]) > 1000.f) return;   // (a fighter parked away from the stage)
+    const float head[3] = {pos[0], pos[1] + top_of(o.actor), pos[2]};
+    float x, y; if (tagteam_fx_project(head, x, y)) overhead_paint(o, x, y);
 }
 }  // namespace
 
@@ -981,51 +946,71 @@ void eye_icon(float cx, float cy, float w, float a, float pulse, float flash) {
     });
 }
 float lock_age(uint32_t a, double tnow) { auto it = g_lock_new.find(a); return it == g_lock_new.end() ? 99.f : static_cast<float>(tnow - it->second); }
+// The chevron over the player, its point at (cx, tipy): a V pointing down at him, "xN" beside it with more than one enemy locked on
+void chevron(float cx, float tipy, float pulse, size_t enemies) {
+    const float wd = 10.f, ht = 8.f, th = 4.8f, a = 0.95f;   // (its centre is the lowest)
+    g_layer.band(cx - wd - 1.5f, tipy - ht - 1.5f, cx + wd + 1.5f, tipy + th + 1.5f, [&](float x, float y) {   // dark outline of the chevron
+        const float yt = tipy - std::fabs(x - cx) * (ht / wd);
+        return (std::fabs(x - cx) <= wd + 1.4f && y >= yt - 1.4f && y <= yt + th + 1.4f) ? LayerColor{14, 10, 24, 0.75f * a} : LayerColor{0, 0, 0, 0};
+    });
+    g_layer.band(cx - wd, tipy - ht, cx + wd, tipy + th, [&](float x, float y) {
+        const float yt = tipy - std::fabs(x - cx) * (ht / wd);
+        if (std::fabs(x - cx) > wd || y < yt || y > yt + th) return LayerColor{0, 0, 0, 0};
+        const float t = (y - yt) / th;
+        return LayerColor{255.f, 90.f + 60.f * pulse - 30.f * t, 45.f + 30.f * pulse, a};
+    });
+    if (enemies > 1) shadow_text("x" + std::to_string(enemies), true, 9.f, cx + wd + 4.f, tipy - 3.f, LayerColor{255, 214, 150, 1.f});
+}
+void cross(float x, float y) { const auto green = [](float, float) { return LayerColor{80, 255, 80, 1.f}; }; g_layer.band(x - 4.f, y - 0.5f, x + 4.f, y + 0.5f, green); g_layer.band(x - 0.5f, y - 4.f, x + 0.5f, y + 4.f, green); }
 void lockind_draw(double tnow) {
     const TagHudLockInd& li = g_lockind;
     if (li.by.empty() || !li.me) return;
     const double anim = smooth_old() ? tnow : static_cast<double>(g_anim_t);   // pulse and bob: the clock that follows the game's slow motion
-    const float pulse = 0.5f + 0.5f * static_cast<float>(std::sin(anim * 6.0));
+    const bool marks = marks_on(), dbg = ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKIND_DBG") != nullptr;
+    float pulse = 0.5f + 0.5f * static_cast<float>(std::sin(anim * 6.0));
+    if (marks) pulse = std::round(pulse * 16.f) / 16.f;   // (so that the same sprites come back)
+    static const float up[4] = {7.f, 19.f, 30.f, 23.f};   // the eye above: nothing / the HP bar + BRV / the mini panel / the PPSSPP panel
+    const float dy = up[std::clamp(li.oh_style, 0, 3)];
     // -- on each enemy that is locked on: an eye over its head (above the overhead bar when there is one); off to the side of the screen: at the edge
     for (uint32_t a : li.by) {
+        const float age = lock_age(a, tnow), fl = age < 0.6f ? 1.f - age / 0.6f : 0.f;
+        const float pop = age < 0.18f ? 1.35f - 0.35f * (age / 0.18f) : 1.f;
+        if (marks) {
+            GeLayerMark m; m.over = g_marks_over;
+            if (dbg && tagteam_hud_mark(a, 0.9f, m)) { g_layer.begin_mark(m, kMarkX, kMarkY); cross(kMarkX, kMarkY); g_layer.end_mark(); }
+            if (!tagteam_hud_mark(a, top_of(a), m)) continue;
+            m.lift = -dy; m.keep[0] = m.keep[2] = 12.f; m.keep[1] = 30.f; m.keep[3] = 20.f; m.show[0] = m.show[2] = 12.f; m.show[3] = 20.f;
+            for (const bool edge : {false, true}) {   // which of the two is shown depends on the picture
+                m.outside = edge; g_layer.begin_mark(m, kMarkX, kMarkY); eye_icon(kMarkX, kMarkY, (edge ? 12.f : 14.f) * pop, edge ? 0.8f : 0.95f, pulse, fl); g_layer.end_mark();
+            }
+            continue;
+        }
         float pos[3]; if (!world_pos(a, pos)) continue;
         const float head[3] = {pos[0], pos[1] + top_of(a), pos[2]};
         float x, y; if (!tagteam_fx_project(head, x, y)) continue;
-        static const float up[4] = {7.f, 19.f, 30.f, 23.f};   // above: nothing / the HP bar + BRV / the mini panel / the PPSSPP panel
-        const float dy = up[std::clamp(li.oh_style, 0, 3)];
-        float ex = x, ey = y - dy; bool edge = false;
-        if (ex < 12.f) { ex = 12.f; edge = true; } else if (ex > 468.f) { ex = 468.f; edge = true; }
+        float ex = x, ey = y - dy; bool edge = false; const float lo = 12.f - g_pic_shift, hi = 468.f + g_pic_shift;
+        if (ex < lo) { ex = lo; edge = true; } else if (ex > hi) { ex = hi; edge = true; }
         if (ey < 30.f) ey = 30.f;
         if (ey > 252.f) { ey = 252.f; edge = true; }
-        const float age = lock_age(a, tnow), fl = age < 0.6f ? 1.f - age / 0.6f : 0.f;
-        const float pop = age < 0.18f ? 1.35f - 0.35f * (age / 0.18f) : 1.f;
-        if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKIND_DBG")) {   // test aid: a small green cross where the enemy's body centre (0.9 m up) projects: the retail lock-on ring should be centred on it
-            const float bc[3] = {pos[0], pos[1] + 0.9f, pos[2]}; float bx, by; if (tagteam_fx_project(bc, bx, by)) { g_layer.band(bx - 4.f, by - 0.5f, bx + 4.f, by + 0.5f, [&](float, float) { return LayerColor{80, 255, 80, 1.f}; }); g_layer.band(bx - 0.5f, by - 4.f, bx + 0.5f, by + 4.f, [&](float, float) { return LayerColor{80, 255, 80, 1.f}; }); }
+        if (dbg) {   // test aid: a small green cross where the enemy's body centre (0.9 m up) projects: the retail lock-on ring should be centred on it
+            const float bc[3] = {pos[0], pos[1] + 0.9f, pos[2]}; float bx, by; if (tagteam_fx_project(bc, bx, by)) cross(bx, by);
         }
         eye_icon(ex, ey, (edge ? 12.f : 14.f) * pop, edge ? 0.8f : 0.95f, pulse, fl);
     }
     // -- on the player: a pulsing red-orange chevron over its head, "xN" with more than one
+    const float bob = 1.5f * static_cast<float>(std::sin(anim * 5.0));
+    if (marks) {
+        static float last_bob = 0.f; static uint32_t last_gen = 0;
+        GeLayerMark m; if (!tagteam_hud_mark(li.me, top_of(li.me) + 0.3f, m)) return;
+        m.over = g_marks_over; m.lift = bob; m.rise = last_gen + 1 == g_view_gen ? bob - last_bob : 0.f; for (float& v : m.show) v = -20.f;
+        last_bob = bob; last_gen = g_view_gen;
+        g_layer.begin_mark(m, kMarkX, kMarkY); chevron(kMarkX, kMarkY, pulse, li.by.size()); g_layer.end_mark();
+        return;
+    }
     float me[3]; if (!world_pos(li.me, me)) return;
     const float head[3] = {me[0], me[1] + top_of(li.me) + 0.3f, me[2]};
-    float hx, hy; const bool ok_head = tagteam_fx_project(head, hx, hy);
-    if (ok_head && hx > -20.f && hx < 500.f && hy > -20.f && hy < 292.f) {
-        const float bob = 1.5f * static_cast<float>(std::sin(anim * 5.0)), cx = hx, tipy = hy + bob, wd = 10.f, ht = 8.f, th = 4.8f;   // a V (pointing down at the player): its centre is the lowest
-        const float a = 0.95f;
-        g_layer.band(cx - wd - 1.5f, tipy - ht - 1.5f, cx + wd + 1.5f, tipy + th + 1.5f, [&](float x, float y) {   // dark outline of the chevron
-            const float yt = tipy - std::fabs(x - cx) * (ht / wd);
-            return (std::fabs(x - cx) <= wd + 1.4f && y >= yt - 1.4f && y <= yt + th + 1.4f) ? LayerColor{14, 10, 24, 0.75f * a} : LayerColor{0, 0, 0, 0};
-        });
-        g_layer.band(cx - wd, tipy - ht, cx + wd, tipy + th, [&](float x, float y) {
-            const float yt = tipy - std::fabs(x - cx) * (ht / wd);
-            if (std::fabs(x - cx) > wd || y < yt || y > yt + th) return LayerColor{0, 0, 0, 0};
-            const float t = (y - yt) / th;
-            return LayerColor{255.f, 90.f + 60.f * pulse - 30.f * t, 45.f + 30.f * pulse, a};
-        });
-        if (li.by.size() > 1) {
-            const std::string s = "x" + std::to_string(li.by.size());
-            shadow_text(s, true, 9.f, cx + wd + 4.f, tipy - 3.f, LayerColor{255, 214, 150, 1.f});
-        }
-    }
+    float hx, hy;
+    if (tagteam_fx_project(head, hx, hy) && hx > -20.f - g_pic_shift && hx < 500.f + g_pic_shift && hy > -20.f && hy < 292.f) chevron(hx, hy + bob, pulse, li.by.size());
 }
 }  // namespace
 
@@ -1040,7 +1025,7 @@ void tagteam_hud_draw(const std::vector<TagHudFighter>& fighters, const std::vec
 void tagteam_hud_hide() { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") && !g_reserves.empty()) std::fprintf(stderr, "[RESHUD] %.2f s hide (the rows dropped)\n", now_s()); g_tagmenu = TagHudMenu(); g_bigcd[0] = g_bigcd[1] = -1.f; g_cd_was.clear(); g_cd_ready.clear(); g_hits.clear(); g_fighters.clear(); g_reserves.clear(); g_overhead.clear(); g_banner.clear(); g_spec_label.clear(); g_notices.clear(); g_lockind = TagHudLockInd(); g_lock_new.clear(); g_vig_t0 = -10.0; }
 
-bool tagteam_fx_draw(dissidia::MenuLayer& layer);   // tagteam_fx.cpp
+bool tagteam_fx_draw(dissidia::MenuLayer& layer, bool over);   // tagteam_fx.cpp; over: above the HUD
 
 // once per frame: the HUD and the effects on the game layer
 namespace {
@@ -1061,8 +1046,6 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     const double tnow = now_s();
     if (in_battle && ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_TEST") && tnow - g_vig_t0 > 0.2) { g_vig_t0 = tnow - 0.08; g_vig_str = 1.f; g_vig_dur = 3.0; g_vig_side = 0; }   // test aid: the lock-on pulse held at its peak
     { const double dt = g_anim_wall < 0 ? 0.0 : std::min(0.1, std::max(0.0, tnow - g_anim_wall)); g_anim_wall = tnow; g_anim_t += static_cast<float>(dt * g_anim_rate); }
-    for (const TagHudOverhead& o : g_overhead) track_pos(o.actor);
-    if (g_lockind.me) { track_pos(g_lockind.me); for (uint32_t a : g_lockind.by) track_pos(a); }
     g_notices.erase(std::remove_if(g_notices.begin(), g_notices.end(), [&](const Notice& n) { return n.until <= tnow; }), g_notices.end());
     g_hits.erase(std::remove_if(g_hits.begin(), g_hits.end(), [&](const HitRec& r) { return tnow - r.t0 >= kFeedLife + 0.1; }), g_hits.end());
     int pm_sel = 0; const int pm = dissidia_ttnet_pause_menu(&pm_sel);
@@ -1074,7 +1057,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     g_layer.design_w = static_cast<int>(canvas_w); g_pic_shift = (canvas_w - 480.f) * 0.5f; g_pic_w = canvas_w;
     if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOG")) { static float l0 = -1e9f, l1 = -1e9f; const float d0 = spread_dx(0), d1 = spread_dx(1); if (d0 != l0 || d1 != l1) { l0 = d0; l1 = d1; std::fprintf(stderr, "[TTSPREAD] side panels / reserves moved by %.1f (left) %.1f (right), canvas %.0f wide\n", d0, d1, canvas_w); } }
     L.lap("prep"); g_layer.begin(std::max(2, psp_sddialog::output_scale())); L.lap("begin");
-    g_layer.set_shift(g_pic_shift);
+    g_layer.set_shift(g_pic_shift); g_layer.frame_gen(g_view_gen); g_marks_over = pm == 0 && !tagmenu_active(tnow);
     if (any) {
         for (const TagHudOverhead& o : g_overhead) if (!o.target) overhead_bar(o);   // (under the panels; the target's bar last, on top of the others)
         for (const TagHudOverhead& o : g_overhead) if (o.target) overhead_bar(o);
@@ -1105,8 +1088,8 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
           for (const Notice& n : g_notices) { if (n.kind == 0) { notice(n, yd, tnow); yd += 13.f; } else { notice(n, yj, tnow); yj += 19.f; } } }
     }
     if (pm) pause_menu(pm, pm_sel);
-    L.lap("notices"); const bool fx = tagteam_fx_draw(g_layer); L.lap("fx");
-    if (!any && !fx) { if (g_layer_shown) { g_layer.clear(); g_layer_shown = false; } return; }
+    L.lap("notices"); const bool fx = tagteam_fx_draw(g_layer, g_marks_over); L.lap("fx");
+    if (!any && !fx) { if (g_layer_shown) { g_layer.clear(); g_layer_shown = false; } g_layer.skip(); return; }
     g_layer.tag(pm ? "pause_menu" : "battle"); g_layer.publish(); L.lap("publish");
     g_layer_shown = true;
 }

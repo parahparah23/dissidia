@@ -134,7 +134,7 @@ def write_toolchain(adir, work):
     os.makedirs(bd, exist_ok=True)
     tc = os.path.join(bd, "toolchain.cmake")
     ndk = os.path.join(adir, "ndk").replace("\\", "/")
-    with open(tc, "w") as f:
+    with open(tc, "w", encoding="utf-8") as f:   # what CMake reads
         f.write('set(ANDROID_ABI %s)\nset(ANDROID_PLATFORM android-%d)\nset(ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES ON)\ninclude("%s/build/cmake/android.toolchain.cmake")\n'
                 'set(PSPRECOMP_DEPS_CMAKE "%s/deps/deps.cmake")\n' % (v["abi"], v["api"], ndk, adir.replace("\\", "/")))
     return bd, tc
@@ -333,7 +333,7 @@ def device_build(adir, work, jobs, say, tag, die, jobs_fixed=False):
     flags = ["-target", "aarch64-linux-android", "-nostdinc++", "-I" + sysroot + "/usr/include/c++/v1",
              "-isystem", sysroot + "/usr/include/aarch64-linux-android", "-isystem", sysroot + "/usr/include",
              "-DANDROID", "-U__ANDROID_API__", "-D__ANDROID_API__=%d" % api, "-fdata-sections", "-ffunction-sections", "-funwind-tables",
-             "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", "-std=gnu++17", "-fPIC", "-O2", "-fno-lto", "-fno-strict-aliasing", "-Wno-everything",
+             "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", "-std=gnu++17", "-fPIC", "-O2", "-g0", "-fno-lto", "-fno-strict-aliasing", "-Wno-everything",
              "-ffp-contract=off"]   # lock-step online play: no fused multiply-add (clang for ARM fuses a * b + c by default), same rounding as the PC build
     # Build profile: "full" = -O2 everywhere; "fast" (the phone's default, chosen in the setup app) = -O2 only for the batch files that hold
     # code that runs a lot (tools/hot_funcs.txt: measured during a battle and the menus), the cold batches with -O1: a shorter install

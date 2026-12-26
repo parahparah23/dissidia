@@ -24,8 +24,10 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "menu_layer.h"
+#include "prompt_glyphs.h"
 #include "tagteam_hud.h"
 #include "psp_ge_draw.h"
 #include "psp_memory.h"
@@ -33,12 +35,14 @@
 #include "recomp.h"
 #include "gw.h"
 #include "hle/psp_hle.h"
+#include "../../../runtime/src/hle/psp_savedata_dialog.h"
 
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
 bool dissidia_tagteam_menu_mode_on();   // tagteam_menu.cpp: a tag team battle was chosen in the menus
 bool psp_adhoc_in_session();
 int dissidia_fighter_char_id(uint32_t actor);   // framerate.cpp
+uint32_t dissidia_frame_gen();                  // framerate.cpp: the number of the game frame running
 std::string dissidia_move_name(uint8_t* rdram, uint32_t actor, uint32_t rec);   // spectate.cpp: the record's in-game ability name
 void dissidia_menu_style_list(const std::string& title, const std::string& sub, const std::vector<std::pair<std::string, std::string>>& rows, int sel, const std::string& help, const std::string& footer);   // tagteam_menu.cpp (the menu style)
 void dissidia_menu_style_clear();
@@ -73,7 +77,7 @@ constexpr uint32_t BTN_SELECT = 0x1u, BTN_START = 0x8u, BTN_UP = 0x10u, BTN_RIGH
 constexpr int JECHT_CHAR = 20;
 
 enum Opt { O_CPU, O_HP_YOU, O_HP_CPU, O_BRV_YOU, O_BRV_CPU, O_EX, O_ASSIST, O_SUMMON, O_INFO, O_RECOVER, O_STUNGUARD, O_CANCEL, O_JECHT, O_FRAMES, O_HITBOX, O_INPUTS, O_QRESET, O_DODGESPD, O_AIRREC, O_COUNT };   // (new rows go at the end: PSPRECOMP_TRAINING_OPTS keeps its order; panel_ids() places them)
-struct Row { const char* label; int n; const char* vals[5]; const char* help; };
+struct Row { const char* label; int n; const char* vals[5]; const char* help; };   // (values and help may hold button markers: prompt_text)
 const Row kRows[O_COUNT] = {
     {"CPU ACTION", 4, {"Normal AI", "Stand", "Guard", "Dodge"}, "What the opponent does. Normal AI: fights as usual (strength is set on the opponent page). Stand: does nothing. Guard: blocks whenever it can. Dodge: dodges your attacks (see DODGE SPEED)."},
     {"YOUR HP", 2, {"Refill at 0", "Infinite"}, "Refill at 0: your HP refills instead of you being KO'd. Infinite: your HP never drops."},
@@ -86,16 +90,17 @@ const Row kRows[O_COUNT] = {
     {"HIT INFO", 2, {"Off", "On"}, "Top left: the Bravery and HP damage of the last hit. Pause to see who hit whom and how often HP was refilled."},
     {"CPU RECOVERY", 3, {"Game", "Human", "Fastest"}, "How soon the opponent moves again after a hit, once the game allows it. Game: the hit animation plays out in full. Human: after a short, human reaction time. Fastest: on the first possible frame."},
     {"CPU AFTER HITSTUN", 3, {"Nothing", "Guard", "Dodge"}, "What the opponent does the moment a hit lets them act. Nothing. Guard: blocks. Dodge: dodges. Shows whether your combo or string has gaps."},
-    {"CANCEL WINDOWS", 3, {"Off", "You", "Both"}, "During an attack, lamps under the fighter light up while it can be cancelled into a dodge (R + Cross) or a dash (R + Triangle). Both: the opponent's lamps too."},
+    {"CANCEL WINDOWS", 3, {"Off", "You", "Both"}, "During an attack, lamps under the fighter light up while it can be cancelled into a dodge ({r} + {cross}) or a dash ({r} + {triangle}). Both: the opponent's lamps too."},
     {"JECHT TIMING", 2, {"Off", "On"}, "Jecht only: the screen edge flashes green when the next timed press opens, and each press is rated GOOD, TOO EARLY or TOO LATE."},
     {"FRAME DATA", 2, {"Off", "On"}, "Top left: your last attack's startup, total length and advantage on hit or guard. Pause for the full breakdown. Frames are 1/60 s."},
     {"HITBOXES", 3, {"Off", "Attacks", "Attacks + body"}, "Shows hit spheres. Red: attacks and projectiles while they can hit. Yellow: guard. Attacks + body: also the blue spheres where a fighter can be hit."},
     {"INPUT HISTORY", 2, {"Off", "On"}, "Right side: your recent stick directions and buttons, with how many frames (1/60 s) each was held."},
-    {"QUICK RESET", 2, {"Off", "Select"}, "Select: press Select during the fight to put both fighters back at their starting spots."},
+    {"QUICK RESET", 2, {"Off", "{select}"}, "{select}: press {select} during the fight to put both fighters back at their starting spots."},
     {"DODGE SPEED", 4, {"Perfect", "Fast", "Human", "Slow"}, "How fast the opponent dodges. Perfect: just before each hit comes out. Fast / Human / Slow: about 0.13 / 0.3 / 0.6 s after your attack starts, so quick attacks can land."},
-    {"CPU AIR RECOVERY", 4, {"Off", "Slow", "Human", "Fastest"}, "When knocked flying, the opponent presses Cross to recover in mid-air, as a player can. Off: never. Slow / Human / Fastest: about 0.6 / 0.25 / 0 s into the fall. Hits that land before then are true combos."},
+    {"CPU AIR RECOVERY", 4, {"Off", "Slow", "Human", "Fastest"}, "When knocked flying, the opponent presses {cross} to recover in mid-air, as a player can. Off: never. Slow / Human / Fastest: about 0.6 / 0.25 / 0 s into the fall. Hits that land before then are true combos."},
 };
 constexpr int ROW_RESET = O_COUNT;   // the panel's last row: RESET POSITIONS
+std::string val_text(int id, int v) { return dissidia::prompt_text(kRows[id].vals[v]); }
 
 bool g_chosen = false, g_env_done = false;
 int g_opt[O_COUNT] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 2, 2};   // CPU RECOVERY Human, DODGE SPEED Human, CPU AIR RECOVERY Human
@@ -494,13 +499,13 @@ void panel_draw() {
     std::vector<std::pair<std::string, std::string>> rows;
     for (int i = top; i < std::min(n, top + kVisible); i++) {
         const int id = ids[static_cast<size_t>(i)];
-        if (id == ROW_RESET) rows.push_back({"RESET POSITIONS", ""}); else rows.push_back({kRows[id].label, kRows[id].vals[std::clamp(g_opt[id], 0, kRows[id].n - 1)]});
+        if (id == ROW_RESET) rows.push_back({"RESET POSITIONS", ""}); else rows.push_back({kRows[id].label, val_text(id, std::clamp(g_opt[id], 0, kRows[id].n - 1))});
     }
     const int id = ids[static_cast<size_t>(g_row)];
     std::string sub = "Options";
     if (top > 0 || top + kVisible < n) sub += "  (" + std::to_string(g_row + 1) + " / " + std::to_string(n) + ")";
     dissidia_menu_style_list("TRAINING", sub, rows, g_row - top, id == ROW_RESET ? "Puts both fighters back at their starting spots for this fight." : kRows[id].help,
-                             "Up/Down: row   Left/Right: change   Cross: choose   Circle: back");
+                             "Up/Down: row   Left/Right: change   {cross}: choose   {circle}: back");
 }
 
 }  // namespace
@@ -508,7 +513,7 @@ void panel_draw() {
 // ---- API ----
 void dissidia_training_set(bool on) { if (g_chosen != on || !g_env_done) std::fprintf(stderr, "[TRAIN] Training %s\n", on ? "chosen" : "off"); g_chosen = on; g_env_done = true; }
 bool dissidia_training_chosen() { return env_on(); }
-void dissidia_training_set_opt(int row, int val) { if (row >= 0 && row < O_COUNT && val >= 0 && val < kRows[row].n) { g_opt[row] = val; std::fprintf(stderr, "[TRAIN] %s = %s (script)\n", kRows[row].label, kRows[row].vals[val]); } }
+void dissidia_training_set_opt(int row, int val) { if (row >= 0 && row < O_COUNT && val >= 0 && val < kRows[row].n) { g_opt[row] = val; std::fprintf(stderr, "[TRAIN] %s = %s (script)\n", kRows[row].label, val_text(row, val).c_str()); } }
 void dissidia_training_inject_cross() { g_inject_cross.store(9, std::memory_order_relaxed); }
 // framerate.cpp's Jecht combo helper runs while this is true (the Debug menu's "Jecht Combo Timing" does the same in any fight)
 bool dissidia_training_jecht_timing() { return g_opt[O_JECHT] && g_fight_on.load(std::memory_order_relaxed) && g_you && dissidia_fighter_char_id(g_you) == JECHT_CHAR; }
@@ -622,8 +627,8 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
             const int id = ids[static_cast<size_t>(g_row)];
             if (id != ROW_RESET) {
                 const Row& r = kRows[id]; int v = g_opt[id];
-                if (pressed & (BTN_RIGHT | BTN_CROSS)) { v = (v + 1) % r.n; g_opt[id] = v; dissidia_menu_play_se(rdram, ctx, 1); std::fprintf(stderr, "[TRAIN] %s = %s\n", r.label, r.vals[v]); }
-                if (pressed & BTN_LEFT) { v = (v + r.n - 1) % r.n; g_opt[id] = v; dissidia_menu_play_se(rdram, ctx, 1); std::fprintf(stderr, "[TRAIN] %s = %s\n", r.label, r.vals[v]); }
+                if (pressed & (BTN_RIGHT | BTN_CROSS)) { v = (v + 1) % r.n; g_opt[id] = v; dissidia_menu_play_se(rdram, ctx, 1); std::fprintf(stderr, "[TRAIN] %s = %s\n", r.label, val_text(id, v).c_str()); }
+                if (pressed & BTN_LEFT) { v = (v + r.n - 1) % r.n; g_opt[id] = v; dissidia_menu_play_se(rdram, ctx, 1); std::fprintf(stderr, "[TRAIN] %s = %s\n", r.label, val_text(id, v).c_str()); }
             } else if (pressed & BTN_CROSS) { g_reset_req = true; g_panel = false; g_panel_clear = true; dissidia_menu_play_se(rdram, ctx, 2); std::fprintf(stderr, "[TRAIN] reset positions requested\n"); }
             if (pressed & BTN_CIRCLE) { g_panel = false; g_panel_clear = true; dissidia_menu_play_se(rdram, ctx, 1); std::fprintf(stderr, "[TRAIN] options panel closed\n"); }
             if (g_panel.load()) { panel_draw(); drew = true; g_panel_beat = steady_now_ms(); }
@@ -688,49 +693,58 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
 namespace {
 dissidia::MenuLayer g_layer("training", true); std::atomic<bool> g_layer_up{false};
 
-// Projects a world point to design units across the picture's width g_pic_w (480, or the widescreen width: the stored projection is the one the
-// runtime draws with, already widened, so its x range spans the whole wide picture) minus g_pic_x0 (the canvas start); false behind the camera.
-float g_pic_w = 480.f, g_pic_x0 = 0.f;
-bool project(const float V[12], const float P[16], const float p[3], float& sx, float& sy, float* w = nullptr) {
-    const float v[3] = {p[0] * V[0] + p[1] * V[3] + p[2] * V[6] + V[9], p[0] * V[1] + p[1] * V[4] + p[2] * V[7] + V[10], p[0] * V[2] + p[1] * V[5] + p[2] * V[8] + V[11]};
-    float c[4];
-    for (int i = 0; i < 4; i++) c[i] = P[i] * v[0] + P[4 + i] * v[1] + P[8 + i] * v[2] + P[12 + i];
-    if (c[3] <= 0.05f) return false;
-    sx = (c[0] / c[3] * 0.5f + 0.5f) * g_pic_w - g_pic_x0; sy = (0.5f - c[1] / c[3] * 0.5f) * 272.f;
-    if (w) *w = c[3];
-    return std::isfinite(sx) && std::isfinite(sy);
-}
-struct Circle { float x, y, r; int kind; };   // kind 0 hit, 1 hurt, 2 guard
+struct Circle { GeLayerMark m; float x, y, r, painted, line; int kind; };   // kind 0 hit, 1 hurt, 2 guard; x, y, r: in the last picture, design units; painted, line: its sprite's radius, and its line's width as a part of the shown one
 struct Scene {
     float W = 480.f;                 // canvas width in design units (wider on a widescreen picture: the info at its left edge, the inputs at its right)
+    uint32_t gen = 0;                // the game frame
     bool full = false;               // the paused (full) info, with its title
     std::vector<std::string> info;   // top left
-    struct Lamps { bool dodge = false, dash = false; float x = 240.f, y = 200.f; };
+    struct Lamps { bool dodge = false, dash = false, placed = false; GeLayerMark m; float x = 240.f, y = 200.f; };   // placed: under the fighter (m), else at x, y
     std::vector<Lamps> lamps;   // cancel lamps: you, and with CANCEL WINDOWS Both the CPU
     std::vector<Circle> circles;
     std::vector<InRow> hist;
 };
+// One sphere. `id`: its place in the game's lists, `n` how long that list is, `step`: how far its fighter went since the game frame before (null: not known),
+// `shown`: where the last picture has the fighter, from where he is in this frame. It is blended from its own place in the frame before; when the list
+// changed, it went with its fighter.
+void add_circle(Scene& s, const float V[12], const float P[16], uint64_t id, int n, const float c[3], float r, int kind, const float* step, const float* shown) {
+    struct Was { uint32_t gen[2]; int n[2]; float r[2], sr[2], p[2][3]; };   // [0] this game frame, [1] the one before
+    static std::unordered_map<uint64_t, Was> was; if (was.size() > 1024) was.clear();
+    float right[3] = {V[0], V[3], V[6]}; const float rl = std::sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]); if (rl > 1e-6f) for (float& v : right) v /= rl;
+    const float at[3] = {c[0] + (shown ? shown[0] : 0.f), c[1] + (shown ? shown[1] : 0.f), c[2] + (shown ? shown[2] : 0.f)};
+    const float edge[3] = {at[0] + right[0] * r, at[1] + right[1] * r, at[2] + right[2] * r};
+    float sx = 0, sy = 0, ex = 0, ey = 0;
+    const bool seen = ge_draw_project(V, P, at, sx, sy) && ge_draw_project(V, P, edge, ex, ey); const float sr = seen ? std::hypot(ex - sx, ey - sy) : 0.f;
+    Was& w = was.try_emplace(id, Was{}).first->second;
+    if (w.gen[0] != s.gen) { w.gen[1] = w.gen[0]; w.n[1] = w.n[0]; w.r[1] = w.r[0]; w.sr[1] = w.sr[0]; std::memcpy(w.p[1], w.p[0], 12); w.gen[0] = s.gen; }
+    w.n[0] = n; w.r[0] = r; w.sr[0] = sr; std::memcpy(w.p[0], c, 12);
+    if (!seen || sr < 0.5f || sr > 400.f) return;
+    const bool own = w.gen[1] + 1 == s.gen && w.n[1] == n && std::fabs(w.r[1] - r) < 0.01f * r && !tagteam_hud_jumped(nullptr, w.p[1], c);
+    Circle o; o.x = sx; o.y = sy; o.r = sr; o.kind = kind;
+    o.m.still = !own && !step;
+    for (int k = 0; k < 3; k++) { o.m.cur[k] = c[k]; o.m.prev[k] = own ? w.p[1][k] : step ? c[k] - step[k] : c[k]; }
+    // In steps, so that a sprite serves for all spheres of about that size; the renderer scales the rest. A large one is a stretched smaller one with a thinner line
+    constexpr float kLargest = 64.f; const auto in_steps = [](float v, float n) { return std::exp(std::round(std::log(v) * n) / n); };
+    o.painted = sr > kLargest ? kLargest : in_steps(sr, 25.f); o.line = sr > kLargest ? 1.f / in_steps(sr / kLargest, 6.f) : 1.f;
+    o.m.size = sr / o.painted; o.m.grow = own && w.sr[1] > 0.f ? (sr - w.sr[1]) / o.painted : 0.f;
+    s.circles.push_back(o);
+}
 // The spheres of one volume set (docs/archive/hit-contact: set +4 u16 count of the spheres active this tick, elements at +12, 28 bytes: +4 radius, +0x10 centre
-// in world space), moved by the renderer's interpolation offset of the fighter (its feet as drawn minus +0x80).
+// in world space).
 void add_spheres(Scene& s, const float V[12], const float P[16], uint32_t actor, uint32_t off, int kind) {
     const uint32_t set = rd(actor + off);
     if (!ok(set, 12)) return;
     const int n = std::min<int>(static_cast<int>(rdh(set + 4u)), 24);
-    float d[3] = {0, 0, 0}; float drawn[3];
-    if (tagteam_hud_pos(actor, drawn)) { d[0] = drawn[0] - rdf(actor + 0x80u); d[1] = drawn[1] - rdf(actor + 0x84u); d[2] = drawn[2] - rdf(actor + 0x88u); if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 4.f) d[0] = d[1] = d[2] = 0.f; }
-    float right[3] = {V[0], V[3], V[6]}; const float rl = std::sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]); if (rl > 1e-6f) for (float& c : right) c /= rl;
+    float shown[3] = {0, 0, 0}, drawn[3];
+    if (tagteam_hud_pos(actor, drawn)) { for (int k = 0; k < 3; k++) shown[k] = drawn[k] - rdf(actor + 0x80u + 4u * static_cast<uint32_t>(k)); if (shown[0] * shown[0] + shown[1] * shown[1] + shown[2] * shown[2] > 4.f) shown[0] = shown[1] = shown[2] = 0.f; }
+    GeLayerMark feet; const bool moved = tagteam_hud_mark(actor, 0.f, feet) && !feet.still;
+    const float step[3] = {feet.cur[0] - feet.prev[0], feet.cur[1] - feet.prev[1], feet.cur[2] - feet.prev[2]};
     for (int i = 0; i < n; i++) {
         const uint32_t e = set + 12u + 28u * static_cast<uint32_t>(i);
         if (!ok(e, 28)) break;
-        const float r = rdf(e + 4u);
-        const float c[3] = {rdf(e + 0x10u) + d[0], rdf(e + 0x14u) + d[1], rdf(e + 0x18u) + d[2]};
-        if (!(r > 0.f && r < 20.f) || !std::isfinite(c[0])) continue;
-        const float edge[3] = {c[0] + right[0] * r, c[1] + right[1] * r, c[2] + right[2] * r};
-        float sx, sy, ex, ey;
-        if (!project(V, P, c, sx, sy) || !project(V, P, edge, ex, ey)) continue;
-        const float sr = std::hypot(ex - sx, ey - sy);
-        if (sr < 0.5f || sr > 400.f) continue;
-        s.circles.push_back({sx, sy, sr, kind});   // (480 units: the overlay adds the wide offset)
+        const float r = rdf(e + 4u), c[3] = {rdf(e + 0x10u), rdf(e + 0x14u), rdf(e + 0x18u)};
+        if (!(r > 0.f && r < 20.f) || !std::isfinite(c[0]) || !std::isfinite(c[1]) || !std::isfinite(c[2])) continue;
+        add_circle(s, V, P, static_cast<uint64_t>(actor) << 24 | static_cast<uint64_t>(off) << 8 | static_cast<uint64_t>(i), n, c, r, kind, moved ? step : nullptr, shown);
     }
 }
 
@@ -745,7 +759,6 @@ void add_bullets(Scene& s, const float V[12], const float P[16]) {
     { std::lock_guard<std::mutex> lk(g_bul_mu); const uint32_t f = g_bul_frame.load();
       g_bullets.erase(std::remove_if(g_bullets.begin(), g_bullets.end(), [f](const auto& b) { return f - b.second > 3u; }), g_bullets.end());
       for (const auto& b : g_bullets) live.push_back(b.first); }
-    float right[3] = {V[0], V[3], V[6]}; const float rl = std::sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]); if (rl > 1e-6f) for (float& c : right) c /= rl;
     for (uint32_t b : live) {
         if (!ok(b, 0x110)) continue;
         const uint32_t h = rd(b + 256u);
@@ -753,17 +766,11 @@ void add_bullets(Scene& s, const float V[12], const float P[16]) {
         const uint32_t shape = rd(h + 184u);
         const float r = rdf(h + 176u), hh = rdf(h + 180u);
         const float c0[3] = {rdf(h + 144u), rdf(h + 148u), rdf(h + 152u)};
-        if ((shape != 1u && shape != 3u) || !(r > 0.f && r < 30.f) || !std::isfinite(c0[0])) continue;
+        if ((shape != 1u && shape != 3u) || !(r > 0.f && r < 30.f) || !std::isfinite(c0[0]) || !std::isfinite(c0[1]) || !std::isfinite(c0[2])) continue;
         const float span = (shape == 1u && hh > r) ? hh - r : 0.f;
-        for (const float dy : {0.f, -span, span}) {
-            if (dy != 0.f && span == 0.f) continue;
-            const float c[3] = {c0[0], c0[1] + dy, c0[2]};
-            const float edge[3] = {c[0] + right[0] * r, c[1] + right[1] * r, c[2] + right[2] * r};
-            float sx, sy, ex, ey;
-            if (!project(V, P, c, sx, sy) || !project(V, P, edge, ex, ey)) continue;
-            const float sr = std::hypot(ex - sx, ey - sy);
-            if (sr < 0.5f || sr > 400.f) continue;
-            s.circles.push_back({sx, sy, sr, 0});
+        for (int k = 0; k < (span > 0.f ? 3 : 1); k++) {
+            const float c[3] = {c0[0], c0[1] + (k == 1 ? -span : k == 2 ? span : 0.f), c0[2]};
+            add_circle(s, V, P, static_cast<uint64_t>(b) << 24 | static_cast<uint64_t>(k), 1, c, r, 0, nullptr, nullptr);
         }
     }
 }
@@ -805,8 +812,15 @@ void strokes(const std::vector<float>& seg, float thick, LayerColor c) {
         if (a > 0.003f) g_layer.blend(x, y, c.r, c.g, c.b, a);
     }
 }
-// a PSP button icon centred at (x, y), size h (design units); returns its width
+// a button's icon at (x, y), size h (design units), as the pad or keyboard in use has it; x: the centre of an icon as wide as high (a wider one grows to the right). Returns its width
 float button_icon(uint32_t bit, float x, float y, float h) {
+    if (psp_input_prompts().style != PSP_PROMPT_PSP) {
+        static constexpr uint32_t kBit[PSP_BTN_COUNT] = {BTN_CROSS, BTN_CIRCLE, BTN_SQUARE, BTN_TRIANGLE, BTN_L, BTN_R, BTN_START, BTN_SELECT};   // the order of PspPromptButton
+        const int b = std::min(static_cast<int>(std::find(kBit, kBit + PSP_BTN_COUNT, bit) - kBit), PSP_BTN_COUNT - 1);
+        const float w = dissidia::prompt_glyph_width(g_layer, b, h * 0.5f);
+        dissidia::prompt_glyph(g_layer, b, x + (w - h) * 0.5f, y, h * 0.5f);
+        return w;
+    }
     const float r = h * 0.42f, t = h * 0.13f;
     switch (bit) {
         case BTN_CIRCLE: ring(x, y, r, t, LayerColor{255, 96, 110, 1.f}, 0.f); return h;
@@ -838,10 +852,7 @@ void dissidia_training_overlay(bool paused_hint) {
     Scene s;
     static const bool wide_old = std::getenv("PSPRECOMP_TRAINING_WIDE_OLD") != nullptr;
     if (!wide_old && ge_draw_widescreen()) s.W = static_cast<float>(std::max(480, ge_draw_widescreen_width()));
-    // projected points: the picture's width, and where the canvas starts on it
-    static const bool wproj_old = std::getenv("PSPRECOMP_TRAINING_WIDEPROJ_OLD") != nullptr;
-    const float pic_w = ge_draw_widescreen() ? static_cast<float>(std::max(480, ge_draw_widescreen_width())) : 480.f;
-    g_pic_w = wproj_old ? 480.f : pic_w; g_pic_x0 = wproj_old ? -(s.W - 480.f) * 0.5f : (pic_w - s.W) * 0.5f;
+    s.gen = dissidia_frame_gen();
     // Unpaused: only the last hit's damage and the last move in one line. Paused: everything, with the hints
     static const bool full_old = std::getenv("PSPRECOMP_TRAINING_HUDFULL_OLD") != nullptr;
     s.full = paused_hint || full_old;
@@ -853,8 +864,8 @@ void dissidia_training_overlay(bool paused_hint) {
         }
         if (g_opt[O_FRAMES]) for (std::string& l : frame_lines()) s.info.push_back(std::move(l));
         if (dissidia_training_jecht_timing()) s.info.push_back("JECHT TIMING ON");
-        s.info.push_back("Select: Training options");
-        if (g_opt[O_QRESET]) s.info.push_back("Select in the fight: reset positions");
+        s.info.push_back(dissidia::prompt_text("{select}: Training options"));
+        if (g_opt[O_QRESET]) s.info.push_back(dissidia::prompt_text("{select} in the fight: reset positions"));
     } else {
         if (g_opt[O_INFO]) {
             const Hit& h = g_hit_hp.have && g_hit_hp.seq >= g_hit_brv.seq ? g_hit_hp : g_hit_brv;
@@ -867,16 +878,20 @@ void dissidia_training_overlay(bool paused_hint) {
     const bool view = !paused_hint && ge_draw_last_view_proj(V, P);
     for (const uint32_t a : {H, C}) {
         if (!g_opt[O_CANCEL] || !a || !in_action(a) || (a == C && g_opt[O_CANCEL] != 2)) continue;
-        Scene::Lamps l; l.dodge = dodge_open(a); l.dash = dash_open(a);
-        float feet[3];
-        if (view && tagteam_hud_pos(a, feet)) { float x, y; if (project(V, P, feet, x, y)) { l.x = std::clamp(x, 50.f, s.W - 50.f); l.y = std::clamp(y + 12.f, 20.f, 225.f); } }
-        else if (a == C) continue;   // the CPU's lamps only where he stands
+        Scene::Lamps l; l.dodge = dodge_open(a); l.dash = dash_open(a); l.x = s.W * 0.5f;
+        float feet[3], x, y;
+        if (view) tagteam_hud_track(a);
+        if (view && tagteam_hud_pos(a, feet) && ge_draw_project(V, P, feet, x, y)) {
+            l.x = std::clamp(x + (s.W - 480.f) * 0.5f, 50.f, s.W - 50.f); l.y = std::clamp(y + 12.f, 20.f, 225.f);
+            l.placed = tagteam_hud_mark(a, 0.f, l.m); l.m.lift = 12.f; l.m.keep[0] = l.m.keep[2] = 50.f; l.m.keep[1] = 20.f; l.m.keep[3] = 47.f;
+        } else if (a == C) continue;   // the CPU's lamps only where he stands
         s.lamps.push_back(l);
     }
-    if (view && std::getenv("PSPRECOMP_TRAINING_PROJLOG")) { static int n = 0; if (n++ % 120 == 0) std::fprintf(stderr, "[TRAINPROJ] P0 %.4f P5 %.4f P8 %.4f P12 %.4f aspect %.3f pic_w %.0f canvas %.0f\n", P[0], P[5], P[8], P[12], P[0] != 0.f ? P[5] / P[0] : 0.f, pic_w, s.W); }
+    if (view && std::getenv("PSPRECOMP_TRAINING_PROJLOG")) { static int n = 0; if (n++ % 120 == 0) std::fprintf(stderr, "[TRAINPROJ] P0 %.4f P5 %.4f P8 %.4f P12 %.4f aspect %.3f canvas %.0f\n", P[0], P[5], P[8], P[12], P[0] != 0.f ? P[5] / P[0] : 0.f, s.W); }
     if (g_opt[O_HITBOX] && view) {
         for (uint32_t a : {H, C}) {
             if (!a || !ok(a, 0x12D0)) continue;
+            tagteam_hud_track(a);
             if (g_opt[O_HITBOX] == 2) { add_spheres(s, V, P, a, 0x46Cu, 1); add_spheres(s, V, P, a, 0x470u, 1); }
             add_spheres(s, V, P, a, 0x474u, 2);
             add_spheres(s, V, P, a, 0x48Cu, 0);
@@ -887,7 +902,8 @@ void dissidia_training_overlay(bool paused_hint) {
     g_layer_up = true;
     dissidia_layer_job_post(1, [s = std::move(s)] {
         g_layer.design_w = static_cast<int>(s.W);
-        g_layer.begin(2);
+        g_layer.begin(std::max(2, psp_sddialog::output_scale())); g_layer.frame_gen(s.gen);
+        const bool marks = g_layer.has_marks(); const float mx = s.W * 0.5f, my = 136.f;   // where a mark is painted
         // text with a dark shadow (no background boxes)
         auto stext = [](const std::string& t, float em, float x, float y, LayerColor c) {
             g_layer.text(t, true, em, x + 0.7f, y + 0.7f, LayerColor{0, 0, 0, 0.85f * c.a});
@@ -896,7 +912,9 @@ void dissidia_training_overlay(bool paused_hint) {
         // hit / hurt / guard spheres (under the text)
         for (const Circle& c : s.circles) {
             const LayerColor col = c.kind == 0 ? LayerColor{255, 60, 60, 0.95f} : c.kind == 2 ? LayerColor{255, 220, 60, 0.85f} : LayerColor{80, 170, 255, 0.8f};
-            ring(c.x, c.y, c.r, c.kind == 0 ? 1.4f : 1.0f, col, c.kind == 0 ? 0.22f : 0.08f);
+            const float line = c.kind == 0 ? 1.4f : 1.0f, fill = c.kind == 0 ? 0.22f : 0.08f;
+            if (!marks) { ring(c.x + (s.W - 480.f) * 0.5f, c.y, c.r, line, col, fill); continue; }
+            g_layer.begin_mark(c.m, mx, my); ring(mx, my, c.painted, line * c.line, col, fill); g_layer.end_mark();
         }
         // top left: hit info and frame data
         if (!s.info.empty()) {
@@ -907,7 +925,8 @@ void dissidia_training_overlay(bool paused_hint) {
         }
         // cancel lamps under you
         for (const Scene::Lamps& lp : s.lamps) {
-            const float w = 34.f, h = 10.f, gap = 4.f, x0 = lp.x - w - gap * 0.5f, y0 = lp.y;
+            const bool mark = marks && lp.placed; if (mark) g_layer.begin_mark(lp.m, mx, my);
+            const float w = 34.f, h = 10.f, gap = 4.f, x0 = (mark ? mx : lp.x) - w - gap * 0.5f, y0 = mark ? my : lp.y;
             const struct { const char* t; bool on; float x; } L[2] = {{"DODGE", lp.dodge, x0}, {"DASH", lp.dash, x0 + w + gap}};
             for (const auto& l : L) {
                 const LayerColor bg = l.on ? LayerColor{40, 200, 90, 0.85f} : LayerColor{30, 30, 40, 0.55f};
@@ -915,6 +934,7 @@ void dissidia_training_overlay(bool paused_hint) {
                 const float tw = g_layer.text(l.t, true, 5.f, 0.f, 0.f, LayerColor{0, 0, 0, 0}, true);
                 g_layer.text(l.t, true, 5.f, l.x + (w - tw) * 0.5f, y0 + 7.2f, l.on ? LayerColor{255, 255, 255, 1.f} : LayerColor{150, 150, 160, 1.f});
             }
+            g_layer.end_mark();
         }
         // input history, right side
         if (!s.hist.empty()) {

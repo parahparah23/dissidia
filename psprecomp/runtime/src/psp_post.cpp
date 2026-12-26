@@ -295,7 +295,15 @@ void main() {
 }
 )GLSL";
 
+uint32_t g_presents = 0;   // psp_post_idle calls. Each group of textures below notes the one it was last used at
+void free_target(GLuint& tex, GLuint& fbo) {
+    if (fbo) glDeleteFramebuffers(1, &fbo);
+    if (tex) glDeleteTextures(1, &tex);
+    tex = fbo = 0;
+}
+
 GLuint g_fsr_prog[2] = {0, 0}, g_fsr_fbo = 0, g_fsr_tex = 0;
+uint32_t g_fsr_used = 0;
 int g_fsr_w = 0, g_fsr_h = 0;
 bool g_fsr_hdr = false, g_fsr_failed = false;
 std::atomic<int> g_fsr_sharp{-2};   // hundredths of a stop of RCAS attenuation (0 = sharpest); -1 = RCAS off; -2 = not read yet
@@ -309,6 +317,7 @@ GLuint g_sm_prog[3] = {0, 0, 0};
 GLuint g_sm_edges = 0, g_sm_blend = 0, g_sm_out = 0, g_sm_area = 0, g_sm_search = 0;
 GLuint g_sm_fbo[3] = {0, 0, 0};
 int g_sm_w = 0, g_sm_h = 0;
+uint32_t g_sm_used = 0;
 bool g_sm_hdr = false;
 bool g_sm_failed = false;
 
@@ -376,6 +385,7 @@ void make_sm_tex(GLuint& tex, GLenum ifmt, GLenum fmt, int w, int h, const void*
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);   // no mip levels: a quarter less memory
     glTexImage2D(GL_TEXTURE_2D, 0, ifmt, w, h, 0, fmt, GL_UNSIGNED_BYTE, data);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -400,6 +410,7 @@ bool ensure_smaa(int w, int h) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         std::fprintf(stderr, "[POST] SMAA ready\n");
     }
+    g_sm_used = g_presents;
     const bool want_hdr = psp_hdr_scene_live();
     if (g_sm_w != w || g_sm_h != h || g_sm_hdr != want_hdr) {
         g_sm_hdr = want_hdr;   // fp16 intermediates keep the scene's values above 1.0 through the AA pass
@@ -430,7 +441,8 @@ GLuint smaa_run(GLuint tex, int w, int h) {
         glUniform4f(glGetUniformLocation(g_sm_prog[i], "u_rt"), 1.f / w, 1.f / h, float(w), float(h));
         return g_sm_prog[i];
     };
-    GLuint p = pass(0, g_sm_fbo[0]);                                   // 1: edges
+    GLuint p = pass(0, g_sm_fbo[0]);                                   // 1: edges. Pixels without one are discarded, so the last frame's must go first
+    glClearColor(0.f, 0.f, 0.f, 0.f); glClear(GL_COLOR_BUFFER_BIT);
     bind(0, tex, g_sampler_lin); glUniform1i(glGetUniformLocation(p, "u_color"), 0);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     p = pass(1, g_sm_fbo[1]);                                          // 2: blend weights
@@ -534,6 +546,7 @@ void main() {
 )GLSL";
 
 GLuint g_fprog = 0, g_scene_tex = 0, g_comp_tex = 0, g_scene_fbo = 0, g_comp_fbo = 0;
+uint32_t g_scene_used = 0, g_comp_used = 0;
 int g_ftw = 0, g_fth = 0;
 bool g_ffailed = false, g_scene_valid = false;
 GLint fu_scene = -1, fu_comp = -1, fu_sat = -1, fu_bright = -1, fu_contrast = -1, fu_enc = -1, fu_peak = -1, fu_paper = -1, fu_boost = -1, fu_texel = -1, fu_gamut = -1, fu_scrgb = -1, fu_hscene = -1;
@@ -564,6 +577,7 @@ bool g_copy_hdr = false;   // the scene / window copies are fp16 (HDR Scene on):
 void make_copy_target(GLuint& tex, GLuint& fbo, int w, int h) {
     if (!tex) glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
     if (g_copy_hdr) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
     else glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -575,16 +589,19 @@ void make_copy_target(GLuint& tex, GLuint& fbo, int w, int h) {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
 }
 
-bool ensure_copy_targets(int w, int h) {
+// One of the two copies: only HDR output reads the scene's, a colour grade alone makes do with the finished picture's.
+void ensure_copy_target(GLuint& tex, GLuint& fbo, uint32_t& used, int w, int h) {
+    used = g_presents;
     const bool hdr = psp_hdr_scene_live();
-    if (g_scene_tex && g_ftw == w && g_fth == h && g_copy_hdr == hdr) return true;
-    g_copy_hdr = hdr;
-    make_copy_target(g_scene_tex, g_scene_fbo, w, h);
-    make_copy_target(g_comp_tex, g_comp_fbo, w, h);
+    if (g_ftw != w || g_fth != h || g_copy_hdr != hdr) {
+        free_target(g_scene_tex, g_scene_fbo); free_target(g_comp_tex, g_comp_fbo);
+        g_scene_valid = false;
+        g_copy_hdr = hdr; g_ftw = w; g_fth = h;
+    }
+    if (tex) return;
+    make_copy_target(tex, fbo, w, h);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
-    g_ftw = w; g_fth = h;
-    return true;
 }
 
 }  // namespace
@@ -663,7 +680,8 @@ bool psp_post_final_active() {
 
 void psp_post_scene_snapshot(int dw, int dh) {
     g_scene_valid = false;
-    if (dw <= 0 || dh <= 0 || psp_hdr_encoding() == 0 || !ensure_final_program() || !ensure_copy_targets(dw, dh)) return;
+    if (dw <= 0 || dh <= 0 || psp_hdr_encoding() == 0 || !ensure_final_program()) return;
+    ensure_copy_target(g_scene_tex, g_scene_fbo, g_scene_used, dw, dh);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scene_fbo);
     glBlitFramebuffer(0, 0, dw, dh, 0, 0, dw, dh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
@@ -673,7 +691,8 @@ void psp_post_scene_snapshot(int dw, int dh) {
 
 bool psp_post_final(int dw, int dh) {
     psp_perf::Scope perf_scope_(psp_perf::POST);
-    if (dw <= 0 || dh <= 0 || !psp_post_final_active() || !ensure_final_program() || !ensure_copy_targets(dw, dh)) return false;
+    if (dw <= 0 || dh <= 0 || !psp_post_final_active() || !ensure_final_program()) return false;
+    ensure_copy_target(g_comp_tex, g_comp_fbo, g_comp_used, dw, dh);
     const int enc = psp_hdr_encoding();
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_comp_fbo);
@@ -713,7 +732,8 @@ bool psp_post_final(int dw, int dh) {
 
 namespace {
 // FSR 1: EASU (source -> output size, into an intermediate) then RCAS into the window rectangle. Same size in and out: RCAS only.
-bool fsr_ensure(int ow, int oh) {
+// `mid`: both passes run, so the picture between them needs its texture.
+bool fsr_ensure(int ow, int oh, bool mid) {
     if (g_fsr_failed) return false;
     if (!g_fsr_prog[0]) {
         if (!glBindSampler || !glGetUniformLocation || !glUniform1i || !glUniform1f || !glUniform2f || !glGenFramebuffers || !glFramebufferTexture2D || !glCheckFramebufferStatus) {   // a GL layer without these (a null call = a crash): plain upscale instead
@@ -726,6 +746,8 @@ bool fsr_ensure(int ow, int oh) {
         if (!g_fsr_prog[0] || !g_fsr_prog[1]) { g_fsr_failed = true; return false; }
         std::fprintf(stderr, "[POST] FSR 1 ready\n");
     }
+    if (!mid) return true;
+    g_fsr_used = g_presents;
     const bool want_hdr = psp_hdr_scene_live();
     if (g_fsr_w != ow || g_fsr_h != oh || g_fsr_hdr != want_hdr || !g_fsr_tex) {
         g_fsr_hdr = want_hdr;
@@ -747,9 +769,9 @@ bool fsr_ensure(int ow, int oh) {
 
 bool fsr_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, GLuint sampler_nn) {
     const int ow = x1 - x0, oh = y1 - y0;
-    if (!fsr_ensure(ow, oh)) return false;
     const int sharp = psp_post_fsr_sharpness();
     const bool same = (ow == sw && oh == sh);
+    if (!fsr_ensure(ow, oh, !same && sharp >= 0)) return false;
     if (same && sharp < 0) return false;   // nothing to do: plain blit
     glDisable(GL_SCISSOR_TEST); glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_CULL_FACE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -850,6 +872,18 @@ int psp_post_fsr_sharpness() {
     return v;
 }
 void psp_post_set_fsr_sharpness(int hundredths) { g_fsr_sharp.store(hundredths < 0 ? -1 : hundredths > 200 ? 200 : hundredths); }
+
+void psp_post_idle() {
+    ++g_presents;
+    const auto stale = [](uint32_t used) { return g_presents - used > (uint32_t)PSP_FX_IDLE_PRESENTS; };
+    if (g_sm_w && stale(g_sm_used)) {
+        free_target(g_sm_edges, g_sm_fbo[0]); free_target(g_sm_blend, g_sm_fbo[1]); free_target(g_sm_out, g_sm_fbo[2]);
+        g_sm_w = g_sm_h = 0;
+    }
+    if (g_fsr_tex && stale(g_fsr_used)) free_target(g_fsr_tex, g_fsr_fbo);
+    if (g_scene_tex && stale(g_scene_used)) free_target(g_scene_tex, g_scene_fbo);
+    if (g_comp_tex && stale(g_comp_used)) free_target(g_comp_tex, g_comp_fbo);
+}
 
 bool psp_post_active() {
     return psp_post_aa() != POST_AA_OFF || psp_post_sharpen() > 0 || psp_post_upscale() != POST_UP_BILINEAR;

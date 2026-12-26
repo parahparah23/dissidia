@@ -190,6 +190,8 @@ GeState& ge_get_state_mut();
 /// Bumped by every GE command that can change something a draw's batch key reads (everything except VADDR / IADDR /
 /// PRIM / BASE / OFFSETADDR / ORIGIN / flow control), and wherever the state is swapped by hand.
 extern uint32_t g_ge_state_gen;
+/// Bumped when a matrix or the texture scale / offset changes, and wherever the state is swapped by hand.
+extern uint32_t g_ge_xf_gen;
 
 // Field-of-view offset in degrees (vertical), applied to every perspective projection the game uploads. 0 = the game's own.
 // PSPRECOMP_FOV / settings 'fov'; -20..40.

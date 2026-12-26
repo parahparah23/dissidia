@@ -196,7 +196,7 @@ are green. Provide game data via `PSPRECOMP_DISC0=/path/to/extracted/iso`
 Full methodology is in [DEBUGGING.md](../DEBUGGING.md); the two tools you need
 for bring-up:
 
-**Runtime debug socket** (TCP `127.0.0.1:9999`, started automatically). One
+**Runtime debug socket** (TCP `127.0.0.1:9999`, started automatically in dev builds; a tagged release needs `PSPRECOMP_DEBUG_PORT=9999`). One
 command per line via `nc` — read/write guest memory, query subsystem info, and
 capture a screenshot:
 

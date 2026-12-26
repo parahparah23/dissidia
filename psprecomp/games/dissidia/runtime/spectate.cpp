@@ -251,6 +251,7 @@ void viewer_note_draw(int n) {
         layer.glow(x0 + 5.f, 9.f, 2.4f, dissidia::LayerColor{255, 72, 72, 0.95f});
         layer.text(s, true, 5.2f, x0 + 9.5f, 11.2f, dissidia::LayerColor{255, 255, 255, 0.9f});
         const auto img = layer.bake();
+        layer.release();   // (drawn again only when the number changes)
         ge_draw_set_game_overlay(img->data(), layer.width(), layer.height());
     });
 }
@@ -1321,14 +1322,22 @@ void sender_main() {
 #endif
     Net n;
     std::vector<TickEntry> batch; std::vector<PendEv> pend; uint16_t next_seq = 1; uint32_t cur_gen = 0; uint32_t sent_header_rev = 0; int64_t batch_t0 = 0; bool result_sent_once = false; int64_t result_t0 = 0; bool announced = false; uint32_t bye_gen = 0; int ents_empty_left = 0;
+    int64_t ended_at = 0;   // when this thread first saw the end of the match, 0 = it runs
     for (;;) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        // Silent before the first match and from 30 s after the end of one: the server has closed the match by then and
+        // answers nothing more. A RESULT without an answer is repeated for 5 minutes: a server that is just being
+        // restarted takes it when it is back. The next match is seen within 200 ms (the ring holds 8 s).
+        const bool quiet = cur_gen == 0 || (ended_at && now_ms() - ended_at > (n.result_ok ? 30000 : 300000));
+        std::this_thread::sleep_for(std::chrono::milliseconds(quiet ? 200 : 8));
         const int64_t t = now_ms();
         const std::string server = psp_spectate_cfg::server();
         const bool want = psp_spectate_cfg::enabled() && !server.empty();
         // drain the ring regardless (keeps it from filling)
         MatchMsg m; { std::lock_guard<std::mutex> l(g_mu); m = g_match; }
-        if (m.gen != cur_gen) { cur_gen = m.gen; if (n.have_id) psp_spectate_cfg::identity_sync_async(); batch.clear(); pend.clear(); sent_header_rev = 0; n.have_header = false; n.result_ok = false; n.ev_acked_any = false; n.active = false; n.last_ticks_sent = 0; result_sent_once = false; announced = false; g_viewers.store(0); }
+        if (m.gen != cur_gen) { cur_gen = m.gen; if (n.have_id) psp_spectate_cfg::identity_sync_async(); batch.clear(); pend.clear(); sent_header_rev = 0; n.have_header = false; n.result_ok = false; n.ev_acked_any = false; n.active = false; n.last_ticks_sent = 0; result_sent_once = false; announced = false; g_viewers.store(0); ended_at = 0; }
+        else if (quiet) continue;
+        if (m.ended && !ended_at) ended_at = t;
+        const bool over = ended_at && t - ended_at > 30000;
         std::vector<TickEntry> got;
         for (uint32_t tl = g_tail.load(std::memory_order_relaxed); tl != g_head.load(std::memory_order_acquire); tl++) { const TickEntry& e = g_ring[tl % RING]; if (e.gen == cur_gen) got.push_back(e); g_tail.store(tl + 1, std::memory_order_release); }
         if (!want && !server.empty() && n.sock >= 0 && n.have_id && announced && bye_gen != m.gen && m.gen != 0) {   // sharing switched off during a match we told the server about: BYE reason 3 (opt-out)
@@ -1388,7 +1397,7 @@ void sender_main() {
             if (m.header_rev != sent_header_rev) n.have_header = false; announced = true; send_msg(n, 0x02, m.match_id, m.header, sent_header_rev == m.header_rev); sent_header_rev = m.header_rev; n.last_header = t;
         }
         // heartbeat
-        if (t - n.last_hb >= 1000) { n.last_hb = t; Buf hb; p32(hb, g_cur_tick.load()); p8(hb, m.ended ? 2 : 1); p8(hb, active ? 1 : 0); p16(hb, uint32_t(std::min(65535.0, std::max(0.0, n.rtt_ms + 0.5)))); send_msg(n, 0x04, m.match_id, hb); }
+        if (!over && t - n.last_hb >= 1000) { n.last_hb = t; Buf hb; p32(hb, g_cur_tick.load()); p8(hb, m.ended ? 2 : 1); p8(hb, active ? 1 : 0); p16(hb, uint32_t(std::min(65535.0, std::max(0.0, n.rtt_ms + 0.5)))); send_msg(n, 0x04, m.match_id, hb); }
         // ticks
         if (active) {
             for (const TickEntry& e : got) { if (n.decimate > 1 && (e.tick % n.decimate) != 0) continue;   // (events of skipped ticks already joined `pend`) if (!batch.empty() && batch.back().mask != e.mask) { /* mask change: flush first */ }
@@ -1412,7 +1421,7 @@ void sender_main() {
             if (batch.empty() && !pend.empty() && t - n.last_ticks_sent >= 1000 && !got.empty()) { /* handled by next batch */ }
         }
         // result
-        if (m.ended && !m.result.empty() && !n.result_ok) { if (!result_sent_once || t - result_t0 >= 1500) { if (!result_sent_once) result_t0 = t; send_msg(n, 0x05, m.match_id, m.result, result_sent_once); result_sent_once = true; result_t0 = t; } }
+        if (m.ended && !m.result.empty() && !n.result_ok) { if (!result_sent_once || t - result_t0 >= (over ? 10000 : 1500)) { if (!result_sent_once) result_t0 = t; send_msg(n, 0x05, m.match_id, m.result, result_sent_once); result_sent_once = true; result_t0 = t; } }
         if (m.ended && !n.result_ok && !acking && result_sent_once && t - result_t0 > 5000) { /* no server answering: give up quietly */ }
         if (log_on() && t - g_stats.last_log >= 5000) { if (g_stats.last_log) { const double s = double(t - g_stats.last_log) / 1000.0; std::fprintf(stderr, "[SPECSITE] sender: %s, %llu datagram(s), %.2f KB/s, %llu tick(s), %llu ring drop(s), pending events %zu\n", active ? "ACTIVE" : "standby", (unsigned long long)g_stats.dgrams, double(g_stats.bytes) / 1000.0 / s, (unsigned long long)g_stats.ticks, (unsigned long long)g_dropped.load(), pend.size()); } g_stats.bytes = 0; g_stats.dgrams = 0; g_stats.ticks = 0; g_stats.last_log = t; }
     }
@@ -1462,7 +1471,7 @@ void dissidia_spectate_note_actor(uint32_t actor) {   // framerate.cpp's actor s
     static const bool test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr;
     if (g_ram && (test || g_live.load(std::memory_order_relaxed)) && ok(actor) && r8(actor + 0x542u) != 0) trk_note(actor, 2);
 }
-void dissidia_rank_notify_frame();   // rank_fx.cpp (test rig only)
+void dissidia_rank_notify_frame();   // rank_fx.cpp
 void dissidia_spectate_frame(bool running, float age) {
     dissidia_rank_notify_frame();
     viewer_note_frame();

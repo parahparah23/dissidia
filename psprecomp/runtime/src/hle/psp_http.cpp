@@ -72,6 +72,32 @@ void set_timeouts(sock_t s, int ms) {
 #endif
 }
 
+#ifdef PSPRECOMP_HAVE_MBEDTLS
+void set_non_blocking(sock_t s) {
+#ifdef _WIN32
+    u_long nb = 1;
+    ioctlsocket(s, FIONBIO, &nb);
+#else
+    fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
+#endif
+}
+
+// Waits until the socket can be read (or written). false = nothing happened for `timeout_ms`.
+bool wait_socket(sock_t s, bool for_write, int timeout_ms) {
+#ifdef _WIN32
+    fd_set f, e;
+    FD_ZERO(&f); FD_ZERO(&e); FD_SET(s, &f); FD_SET(s, &e);
+    timeval tv{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
+    return select(0, for_write ? nullptr : &f, for_write ? &f : nullptr, &e, &tv) > 0;
+#else
+    pollfd p{s, short(for_write ? POLLOUT : POLLIN), 0};
+    int r;
+    do { r = poll(&p, 1, timeout_ms); } while (r < 0 && errno == EINTR);
+    return r > 0;
+#endif
+}
+#endif
+
 // TCP connect with a timeout; blocking with I/O timeouts afterwards.
 sock_t connect_to(const std::string& host, int port, int timeout_ms, std::string* err) {
     net_init();
@@ -142,7 +168,13 @@ sock_t connect_to(const std::string& host, int port, int timeout_ms, std::string
 }
 
 #ifdef PSPRECOMP_HAVE_MBEDTLS
-struct TrustStore {
+// mbedTLS 3.6 runs TLS 1.3 / hashes / key exchange through PSA, whose global state (key slots, RNG) is NOT thread-safe unless the library is built with
+// MBEDTLS_THREADING_C (ours is not): concurrent TLS connections corrupted the heap (the cloud sync has up to 6 threads, and the report, update and
+// texture downloads run on others). One thread at a time inside the library, process-wide: every mbedtls_* / psa_* call that is more than a table
+// lookup is made under this lock. It is not held while a connection waits for the network, so a long download does not hold up the other requests.
+std::mutex& tls_mutex() { static std::mutex m; return m; }
+
+struct TrustStore {   // built and used under tls_mutex()
     mbedtls_x509_crt crt;
     bool ok = false;
     TrustStore() {
@@ -172,14 +204,14 @@ int bio_send(void* ctx, const unsigned char* buf, size_t len) {
     const sock_t s = *static_cast<sock_t*>(ctx);
 #ifdef _WIN32
     const int r = ::send(s, reinterpret_cast<const char*>(buf), int(len), 0);
-    if (r < 0) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    if (r < 0) return WSAGetLastError() == WSAEWOULDBLOCK ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 #else
     int flags = 0;
 #ifdef MSG_NOSIGNAL
     flags = MSG_NOSIGNAL;
 #endif
     const ssize_t r = ::send(s, buf, len, flags);
-    if (r < 0) return errno == EINTR ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    if (r < 0) return errno == EINTR || errno == EAGAIN ? MBEDTLS_ERR_SSL_WANT_WRITE : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 #endif
     return int(r);
 }
@@ -187,10 +219,10 @@ int bio_recv(void* ctx, unsigned char* buf, size_t len) {
     const sock_t s = *static_cast<sock_t*>(ctx);
 #ifdef _WIN32
     const int r = ::recv(s, reinterpret_cast<char*>(buf), int(len), 0);
-    if (r < 0) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;     // includes the receive timeout
+    if (r < 0) return WSAGetLastError() == WSAEWOULDBLOCK ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 #else
     const ssize_t r = ::recv(s, buf, len, 0);
-    if (r < 0) return errno == EINTR ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_SSL_INTERNAL_ERROR;   // EAGAIN = timeout
+    if (r < 0) return errno == EINTR || errno == EAGAIN ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
 #endif
     return int(r);
 }
@@ -205,27 +237,11 @@ public:
         if (sock_ == kBadSock) return false;
         if (scheme == "https") {
 #ifdef PSPRECOMP_HAVE_MBEDTLS
-            if (!trust().ok) { *err = "the embedded CA certificates could not be loaded"; return false; }
-            mbedtls_ssl_init(&ssl_); mbedtls_ssl_config_init(&conf_);
-            mbedtls_entropy_init(&entropy_); mbedtls_ctr_drbg_init(&drbg_);
-            tls_ = true;
-            int rc = mbedtls_ctr_drbg_seed(&drbg_, mbedtls_entropy_func, &entropy_, nullptr, 0);
-            if (rc == 0) rc = mbedtls_ssl_config_defaults(&conf_, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
-                                                          MBEDTLS_SSL_PRESET_DEFAULT);
-            if (rc != 0) { *err = "TLS setup failed: " + tls_error(rc); return false; }
-            mbedtls_ssl_conf_min_tls_version(&conf_, MBEDTLS_SSL_VERSION_TLS1_2);
-            mbedtls_ssl_conf_authmode(&conf_, MBEDTLS_SSL_VERIFY_REQUIRED);
-            mbedtls_ssl_conf_ca_chain(&conf_, &trust().crt, nullptr);
-            mbedtls_ssl_conf_rng(&conf_, mbedtls_ctr_drbg_random, &drbg_);
-            if ((rc = mbedtls_ssl_setup(&ssl_, &conf_)) != 0 || (rc = mbedtls_ssl_set_hostname(&ssl_, host.c_str())) != 0) {
-                *err = "TLS setup failed: " + tls_error(rc);
-                return false;
-            }
-            mbedtls_ssl_set_bio(&ssl_, &sock_, bio_send, bio_recv, nullptr);
-            for (;;) {
-                rc = mbedtls_ssl_handshake(&ssl_);
-                if (rc == 0) break;
-                if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+            set_non_blocking(sock_);
+            timeout_ms_ = timeout_ms;
+            if (!setup_tls(host, err)) return false;
+            const int rc = tls_call([&] { return mbedtls_ssl_handshake(&ssl_); });
+            if (rc != 0) {
                 *err = "TLS handshake with " + host + " failed: " + tls_error(rc);
                 if (rc == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
                     char info[256];
@@ -247,14 +263,11 @@ public:
     long read(uint8_t* buf, size_t n, std::string* err) {
 #ifdef PSPRECOMP_HAVE_MBEDTLS
         if (tls_) {
-            for (;;) {
-                const int r = mbedtls_ssl_read(&ssl_, buf, n);
-                if (r > 0) return r;
-                if (r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return 0;
-                if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-                *err = "read failed (timed out or the connection dropped): " + tls_error(r);
-                return -1;
-            }
+            const int r = tls_call([&] { return mbedtls_ssl_read(&ssl_, buf, n); });
+            if (r > 0) return r;
+            if (r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return 0;
+            *err = "read failed (timed out or the connection dropped): " + tls_error(r);
+            return -1;
         }
 #endif
 #ifdef _WIN32
@@ -271,8 +284,7 @@ public:
             long w;
 #ifdef PSPRECOMP_HAVE_MBEDTLS
             if (tls_) {
-                const int r = mbedtls_ssl_write(&ssl_, p, n);
-                if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
+                const int r = tls_call([&] { return mbedtls_ssl_write(&ssl_, p, n); });
                 if (r < 0) { *err = "write failed: " + tls_error(r); return false; }
                 w = r;
             } else
@@ -296,7 +308,8 @@ public:
     void close() {
 #ifdef PSPRECOMP_HAVE_MBEDTLS
         if (tls_) {
-            if (sock_ != kBadSock) mbedtls_ssl_close_notify(&ssl_);
+            std::lock_guard<std::mutex> l(tls_mutex());
+            if (sock_ != kBadSock) mbedtls_ssl_close_notify(&ssl_);   // one try: the answer is complete, or the connection is given up
             mbedtls_ssl_free(&ssl_); mbedtls_ssl_config_free(&conf_);
             mbedtls_ctr_drbg_free(&drbg_); mbedtls_entropy_free(&entropy_);
             tls_ = false;
@@ -305,9 +318,46 @@ public:
         if (sock_ != kBadSock) { close_sock(sock_); sock_ = kBadSock; }
     }
 private:
+#ifdef PSPRECOMP_HAVE_MBEDTLS
+    bool setup_tls(const std::string& host, std::string* err) {
+        std::lock_guard<std::mutex> l(tls_mutex());
+        if (!trust().ok) { *err = "the embedded CA certificates could not be loaded"; return false; }
+        mbedtls_ssl_init(&ssl_); mbedtls_ssl_config_init(&conf_);
+        mbedtls_entropy_init(&entropy_); mbedtls_ctr_drbg_init(&drbg_);
+        tls_ = true;
+        int rc = mbedtls_ctr_drbg_seed(&drbg_, mbedtls_entropy_func, &entropy_, nullptr, 0);
+        if (rc == 0) rc = mbedtls_ssl_config_defaults(&conf_, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                                      MBEDTLS_SSL_PRESET_DEFAULT);
+        if (rc != 0) { *err = "TLS setup failed: " + tls_error(rc); return false; }
+        mbedtls_ssl_conf_min_tls_version(&conf_, MBEDTLS_SSL_VERSION_TLS1_2);
+        mbedtls_ssl_conf_authmode(&conf_, MBEDTLS_SSL_VERIFY_REQUIRED);
+        mbedtls_ssl_conf_ca_chain(&conf_, &trust().crt, nullptr);
+        mbedtls_ssl_conf_rng(&conf_, mbedtls_ctr_drbg_random, &drbg_);
+        if ((rc = mbedtls_ssl_setup(&ssl_, &conf_)) != 0 || (rc = mbedtls_ssl_set_hostname(&ssl_, host.c_str())) != 0) {
+            *err = "TLS setup failed: " + tls_error(rc);
+            return false;
+        }
+        mbedtls_ssl_set_bio(&ssl_, &sock_, bio_send, bio_recv, nullptr);
+        return true;
+    }
+    // One step of the connection (handshake, read or write): called again, with the same arguments, each time the network is ready for more.
+    template <class F> int tls_call(F step) {
+        for (;;) {
+            int rc;
+            {
+                std::lock_guard<std::mutex> l(tls_mutex());
+                rc = step();
+            }
+            if (rc == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;   // not used, not an error
+            if (rc != MBEDTLS_ERR_SSL_WANT_READ && rc != MBEDTLS_ERR_SSL_WANT_WRITE) return rc;
+            if (!wait_socket(sock_, rc == MBEDTLS_ERR_SSL_WANT_WRITE, timeout_ms_)) return MBEDTLS_ERR_SSL_TIMEOUT;
+        }
+    }
+#endif
     sock_t sock_ = kBadSock;
 #ifdef PSPRECOMP_HAVE_MBEDTLS
     bool tls_ = false;
+    int timeout_ms_ = 0;
     mbedtls_ssl_context ssl_;
     mbedtls_ssl_config conf_;
     mbedtls_entropy_context entropy_;
@@ -338,16 +388,8 @@ bool decode_chunked(const Bytes& in, size_t pos, Bytes* body, bool* bad, size_t 
     }
 }
 
-// mbedTLS 3.6 runs TLS 1.3 / hashes / key exchange through PSA, whose global state (key slots, RNG) is NOT thread-safe unless the library is built with
-// MBEDTLS_THREADING_C (ours is not). The cloud sync downloads its metadata files from up to 6 threads, and the report / update checks run on others:
-// concurrent TLS connections corrupted the heap (Steam Deck, 30 Nov: glibc malloc fault on a worker thread right after the cloud sync started).
-// One https request at a time, process-wide.
-std::mutex& tls_mutex() { static std::mutex m; return m; }
-
 Response once(const Request& rq, const Url& u) {
     Response out;
-    std::unique_lock<std::mutex> tls_lock(tls_mutex(), std::defer_lock);
-    if (u.scheme == "https") tls_lock.lock();
     Conn c;
     if (!c.open(u.scheme, u.host, u.port, rq.timeout_ms, &out.error)) return out;
 

@@ -7,6 +7,9 @@
 
 #include "psp_download.h"
 #include "psp_texpacks.h"
+#ifdef __ANDROID__
+#include "psp_android.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -53,6 +56,16 @@ bool use_astc() {
     if (const char* e = std::getenv("PSPRECOMP_TEXPACK_FORMAT")) return std::strcmp(e, "astc") == 0;
 #ifdef __ANDROID__
     return true;
+#else
+    return false;
+#endif
+}
+// Mobile data or a hotspot, as Android sees it: nothing big starts by itself, and the Download row asks once.
+// PSPRECOMP_METERED=0|1 overrides it (tests).
+bool metered() {
+    if (const char* e = std::getenv("PSPRECOMP_METERED")) return std::atoi(e) != 0;
+#ifdef __ANDROID__
+    return psp_android_metered_network();
 #else
     return false;
 #endif
@@ -106,10 +119,15 @@ bool fetch(const Download& d, uint64_t expect, const fs::path& to, uint64_t befo
 
 bool download_recomp_hd(const std::string& mods_dir, std::atomic<int>* pct, std::string* err) {
     if (!psp_download_available()) { *err = "this build can not download over https"; return false; }
+    const Download& d = kDownloads[use_astc() ? 1 : 0];
+    static std::atomic<bool> asked{false};
+    if (metered() && !asked.exchange(true)) {
+        *err = "mobile data is in use\nThe pack is about " + std::to_string(d.expect >> 20) + " MB. Connect to Wi-Fi first, or choose Download again to load it anyway.";
+        return false;
+    }
     const fs::path packs = fs::u8path(mods_dir) / "texpacks";
     std::error_code ec;
     fs::create_directories(packs, ec);
-    const Download& d = kDownloads[use_astc() ? 1 : 0];
     const uint64_t m = measured_bytes(d, packs);
     const uint64_t expect = m ? m : d.expect;
     auto cleanup = [&] { fs::remove(packs / d.file, ec); };
@@ -218,17 +236,19 @@ void autoupdate(const fs::path dir) {
     auto local = read_hashes(state);
     const bool first = local.empty();
     int updated = 0, failed = 0;
+    bool stopped = false;
     std::vector<uint64_t> changed;
     for (const auto& kv : remote) {
         const fs::path png = dir / (kv.first + ext);
         auto it = local.find(kv.first);
-        if (it == local.end() || first) {   // first run (an install from before this updater): hash what is on disk
+        if (it == local.end() || it->second != kv.second) {   // hash what is on disk: an install from before this updater, or an update that was stopped before it wrote `state`
             bool ok = false;
             const uint64_t h = fnv_file(png, &ok);
             if (ok) { local[kv.first] = h; it = local.find(kv.first); }
         }
         if (it != local.end() && it->second == kv.second && fs::exists(png, ec)) continue;
         wait_out_battle();
+        if (metered()) { std::fprintf(stderr, "[TEXUPDATE] stopped, the connection is metered now: the rest follows at the next start\n"); stopped = true; break; }
         const fs::path tmp = dir / (kv.first + ext + ".dl");
         if (!psp_download_to_file(raw + "textures/" + kv.first + ext, tmp.u8string(), nullptr, &err)) {
             std::fprintf(stderr, "[TEXUPDATE] %s: %s\n", kv.first.c_str(), err.c_str());
@@ -270,7 +290,7 @@ void autoupdate(const fs::path dir) {
     for (auto it = local.begin(); it != local.end();) it = remote.count(it->first) ? std::next(it) : local.erase(it);
     psp_texpack_files_changed(dir.u8string(), changed);
     write_hashes(state, local);
-    if (!failed) std::ofstream(stamp, std::ios::trunc) << "checked\n";
+    if (!failed && !stopped) std::ofstream(stamp, std::ios::trunc) << "checked\n";
     std::fprintf(stderr, "[TEXUPDATE] %zu textures in the list, %d updated, %d removed, %d failed%s\n", remote.size(), updated, removed, failed,
                  first ? " (first check)" : "");
     if (updated || removed) {
@@ -363,6 +383,7 @@ void dissidia_texpack_autoupdate_start(std::string (*mods_dir)()) {
         const fs::path dir = fs::u8path(mods_dir()) / "texpacks" / "recomp-hd";
         std::error_code ec;
         if (!fs::is_directory(dir, ec)) return;
+        if (metered()) { std::fprintf(stderr, "[TEXUPDATE] metered connection (mobile data): no check for newer HD textures\n"); return; }
 #ifdef __ANDROID__   // phones only: desktops keep their PNG pack whatever PSPRECOMP_TEXPACK_FORMAT says
         if (use_astc() && !std::getenv("PSPRECOMP_NO_ASTC_MIGRATE") && has_flat_png(dir)) migrate_to_astc(dir);
 #endif

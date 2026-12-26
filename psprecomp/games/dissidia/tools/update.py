@@ -13,9 +13,10 @@ check   prints exactly one line and exits 0 whatever happens (a failed check mus
           ERROR <message>
         rebuild=1: the translation inputs changed (recompiler, analysis, game tools, toolchain), the game has to be generated and
         compiled again; relink=1: only the prebuilt runtime core changed (a fast relink); both 0: files only.
-apply   downloads the archive for this platform, verifies its sha256, replaces the release's files (the running wizard is moved
-        aside on Windows), removes files the new release dropped and writes the new release.json last, so an interrupted update
-        is simply run again. Prints "[update] PROGRESS <percent>" lines and "[update] DONE" or "[update] ERROR <message>".
+apply   downloads the archive for this platform, verifies its sha256, unpacks the files that differ from the installed ones to
+        RELEASE_DIR/.update (always removed again), replaces them (the running wizard is moved aside on Windows), removes files the
+        new release dropped and writes the new release.json last, so an interrupted update is simply run again. Prints
+        "[update] PROGRESS <percent>" lines and "[update] DONE" or "[update] ERROR <message>".
 
 --components (the wizard since the installer / game split, docs/installer.md "Separate installer and game releases"): the release is
 two parts with their own versions, the installer (the wizard program) and the game (everything else). check prints the same one line
@@ -26,21 +27,23 @@ files. A manifest from before the split (no "components") is handled as without 
 
 The install's work folder (disc0, saves, settings.ini, mods) lives outside the release folder and is not touched.
 Signed manifests: with game/update_key.pub present, <manifest url>.sig must verify (see load_manifest).
+Downloads: fetch_changed.py (of a .zip only the files that changed, a broken one is continued).
 Opt-out: settings.ini "check_updates=0" in the work folder, or PSPRECOMP_UPDATE_CHECK=0 (checked by the wizard before it calls this).
 Python 3 standard library only.
 """
 import argparse
-import hashlib
 import json
 import os
 import shutil
 import sys
 import tarfile
+import time
 import urllib.request
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ed25519  # noqa: E402
+import fetch_changed  # noqa: E402
 import tls  # noqa: E402  (HTTPS with the shipped CA bundle)
 
 TIMEOUT = 8
@@ -50,8 +53,8 @@ def say(msg):
     print(msg, flush=True)
 
 
-def fetch(url, timeout=TIMEOUT):
-    req = urllib.request.Request(url, headers={"User-Agent": "psprecomp-updater/1"})
+def fetch(url, timeout=TIMEOUT, headers=None):
+    req = urllib.request.Request(url, headers=dict({"User-Agent": "psprecomp-updater/1"}, **(headers or {})))
     return urllib.request.urlopen(req, timeout=timeout, context=tls.context())
 
 
@@ -192,12 +195,7 @@ def cmd_check(a):
     return 0
 
 
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+sha256_file = fetch_changed.sha256_file
 
 
 def err(msg):
@@ -205,109 +203,160 @@ def err(msg):
     return 1
 
 
-def extract(archive, dest):
+def installed_as(root, rel, info):
+    """The release folder has this file with the content its list entry (sha256, size) names."""
+    p = os.path.join(root, *rel.split("/"))
+    try:
+        return ("size" not in info or os.path.getsize(p) == info["size"]) and sha256_file(p) == info["sha256"]
+    except OSError:
+        return False
+
+
+def extract(archive, dest, listing, root):
+    """Unpack the files of a release archive that differ from the installed ones in root into dest, without the archive's top folder. `listing`
+    is the archive's own list of its files (component.json, release.json). A .tar.xz can only be read from front to back: what comes before the
+    list is unpacked as well. Returns (the content of the list, the paths of the files that differ)."""
     os.makedirs(dest)
+    meta, changed = None, None
+
+    def put(name, mode, opened):
+        nonlocal meta, changed
+        parts = [p for p in name.split("/") if p]
+        if ".." in parts or not parts[1:]:
+            return
+        rel = "/".join(parts[1:])
+        if changed is not None and rel not in changed:
+            return
+        t = os.path.join(dest, *parts[1:])
+        os.makedirs(os.path.dirname(t), exist_ok=True)
+        with opened() as s, open(t, "wb") as o:
+            shutil.copyfileobj(s, o)
+        os.chmod(t, (mode or 0o644) | 0o200)   # never read-only: the next update replaces it
+        if rel == listing:
+            with open(t, encoding="utf-8") as f:
+                meta = json.load(f)
+            changed = {r for r, info in meta["files"].items() if not installed_as(root, r, info)}
+
     if archive.endswith(".zip"):
         with zipfile.ZipFile(archive) as z:
-            for info in z.infolist():
-                parts = [p for p in info.filename.split("/") if p]
-                if ".." in parts or not parts[1:]:
-                    continue
-                t = os.path.join(dest, *parts[1:])
-                if info.is_dir():
-                    os.makedirs(t, exist_ok=True)
-                    continue
-                os.makedirs(os.path.dirname(t), exist_ok=True)
-                with z.open(info) as s, open(t, "wb") as o:
-                    shutil.copyfileobj(s, o)
-                mode = (info.external_attr >> 16) & 0o777
-                os.chmod(t, mode or 0o644)
+            for info in sorted(z.infolist(), key=lambda i: i.filename.split("/")[1:] != [listing]):   # the list first
+                if not info.is_dir():
+                    put(info.filename, (info.external_attr >> 16) & 0o777, lambda i=info: z.open(i))
     else:
         with tarfile.open(archive) as tf:
             for m in tf:
-                parts = [p for p in m.name.split("/") if p]
-                if ".." in parts or not parts[1:]:
-                    continue
-                t = os.path.join(dest, *parts[1:])
-                if m.isdir():
-                    os.makedirs(t, exist_ok=True)
-                elif m.isfile():
-                    os.makedirs(os.path.dirname(t), exist_ok=True)
-                    with tf.extractfile(m) as s, open(t, "wb") as o:
-                        shutil.copyfileobj(s, o)
-                    os.chmod(t, m.mode & 0o777)
+                if m.isfile():
+                    put(m.name, m.mode & 0o777, lambda i=m: tf.extractfile(i))
+    if meta is None:
+        raise RuntimeError("the download has no " + listing)
+    return meta, changed
+
+
+def remove_file(path):
+    try:
+        os.remove(path)
+    except PermissionError:   # read-only
+        os.chmod(path, 0o666)
+        os.remove(path)
+
+
+def move(src, dst):
+    """os.replace(), for three seconds again and again: a virus scanner can hold a file that was just written or renamed."""
+    for wait in (0.1,) * 30 + (0,):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError:
+            if not wait:
+                raise
+        time.sleep(wait)
 
 
 def place(src, dst):
-    """Move src over dst; a running executable cannot be overwritten on Windows but can be renamed."""
+    """Move src over dst; a running executable cannot be overwritten on Windows but can be renamed. When it fails, the old file is still there."""
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     try:
         os.replace(src, dst)
     except OSError:
-        if os.path.exists(dst):
-            old = dst + ".old"
+        old = dst + ".old" if os.path.exists(dst) else None
+        if old:
             if os.path.exists(old):
-                os.remove(old)
+                remove_file(old)
             os.replace(dst, old)
-        os.replace(src, dst)
+        try:
+            move(src, dst)
+        except OSError:
+            if old:
+                move(old, dst)
+            raise
+
+
+def put_files(root, new_dir, files, changed, dropped):
+    """The changed files from new_dir into the release folder, and the dropped ones out of it, with the folders that leaves empty. Nothing is
+    touched before every new file is known to be complete."""
+    for rel in changed:
+        src = os.path.join(new_dir, *rel.split("/"))
+        if not os.path.isfile(src) or sha256_file(src) != files[rel]["sha256"]:
+            raise RuntimeError("%s in the download does not match its list" % rel)
+    for rel in sorted(changed):
+        place(os.path.join(new_dir, *rel.split("/")), os.path.join(root, *rel.split("/")))
+    names = {rel.lower(): rel for rel in files}
+    for rel in dropped:
+        p, new = os.path.join(root, *rel.split("/")), names.get(rel.lower())
+        try:
+            if new and os.path.samefile(p, os.path.join(root, *new.split("/"))):   # only the case of its name changed (Windows, macOS)
+                continue
+            remove_file(p)
+            while "/" in rel:
+                rel = rel.rsplit("/", 1)[0]
+                os.rmdir(os.path.join(root, *rel.split("/")))
+        except OSError:   # gone already, in use, or the folder still holds something
+            pass
 
 
 def download(p, dest, step, steps):
+    """The archive of the manifest entry `p` as RELEASE_DIR/.update/<asset>, checked; None or what went wrong. For a .zip it holds only the files that
+    differ from the installed ones."""
     say("[update] STEP %d/%d Downloading %s" % (step, steps, p["asset"]))
+    root, last = os.path.dirname(os.path.dirname(dest)), -1
+
+    def progress(got, total):
+        nonlocal last
+        pc = min(100, got * 100 // max(1, total))
+        if pc != last:
+            say("[update] PROGRESS %d" % pc)
+            last = pc
+
+    def open_url(url, headers):
+        return fetch(url, 60, headers)
     try:
-        with fetch(p["url"], 60) as r, open(dest, "wb") as f:
-            total = int(r.headers.get("Content-Length") or p["size"])
-            got = 0
-            last = -1
-            while True:
-                chunk = r.read(1 << 20)
-                if not chunk:
-                    break
-                f.write(chunk)
-                got += len(chunk)
-                pc = min(100, got * 100 // max(1, total))
-                if pc != last:
-                    say("[update] PROGRESS %d" % pc)
-                    last = pc
+        if not fetch_changed.changed(p, dest, root, open_url, progress, say):
+            fetch_changed.whole(p, dest, root, open_url, progress)
+    except fetch_changed.Damaged as e:
+        return str(e)
     except Exception as e:  # noqa: BLE001
         return "download failed: %s" % e
-    if sha256_file(dest) != p["sha256"]:
-        return "the downloaded file is damaged (checksum mismatch); nothing was changed"
     return None
 
 
 def write_release_json(root, rj):
-    with open(os.path.join(root, "release.json.tmp"), "w", encoding="utf-8") as f:
+    tmp = os.path.join(root, ".update", "release.json")
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(rj, f, indent=1, sort_keys=True)
-    place(os.path.join(root, "release.json.tmp"), os.path.join(root, "release.json"))
+    place(tmp, os.path.join(root, "release.json"))
 
 
-def install_component(root, rj, comp, new_dir):
-    """Put one part's files (an unpacked component archive: its files + component.json) into the release and update release.json.
+def install_component(root, rj, comp, archive, new_dir):
+    """Put one part's files (its component archive: the files + component.json) into the release and update release.json.
     Files of that part the new archive no longer has are removed; the other part's files are not touched."""
-    meta = json.load(open(os.path.join(new_dir, "component.json"), encoding="utf-8"))
+    meta, changed = extract(archive, new_dir, "component.json", root)
     if meta.get("component") != comp or meta.get("platform") != rj["platform"]:
         raise RuntimeError("the download is the %s part for %s, not the %s part for %s" % (meta.get("component"), meta.get("platform"), comp, rj["platform"]))
     files = meta["files"]
     if any(component_of(rel) != comp for rel in files):
         raise RuntimeError("the %s part lists files of the other part" % comp)
-    n = 0
-    for rel, info in files.items():
-        dst = os.path.join(root, *rel.split("/"))
-        if os.path.isfile(dst) and sha256_file(dst) == info["sha256"]:
-            continue
-        src = os.path.join(new_dir, *rel.split("/"))
-        if sha256_file(src) != info["sha256"]:
-            raise RuntimeError("%s in the download does not match its list" % rel)
-        place(src, dst)
-        n += 1
     old = rj.get("files", {})
-    for rel in old:
-        if component_of(rel) == comp and rel not in files:
-            try:
-                os.remove(os.path.join(root, *rel.split("/")))
-            except OSError:
-                pass
+    put_files(root, new_dir, files, changed, [rel for rel in old if component_of(rel) == comp and rel not in files])
     rj["files"] = dict({k: v for k, v in old.items() if component_of(k) != comp}, **files)
     comps = cur_components(rj)
     if comp == "installer":
@@ -320,7 +369,7 @@ def install_component(root, rj, comp, new_dir):
                 rj[k] = meta[k]
     rj["components"] = comps
     write_release_json(root, rj)
-    return n
+    return len(changed)
 
 
 def cmd_apply_components(a, cur, m):
@@ -333,9 +382,7 @@ def cmd_apply_components(a, cur, m):
     if not todo:
         say("[update] DONE (already up to date)")
         return 0
-    stage = os.path.join(a.root, ".update")
-    shutil.rmtree(stage, ignore_errors=True)
-    os.makedirs(stage)
+    stage = new_stage(a.root)
     # every download first and checked, then the parts are put in (installer first): a failed download changes nothing
     steps = 2 * len(todo) + 1
     got = []
@@ -351,20 +398,34 @@ def cmd_apply_components(a, cur, m):
     rj["components"] = cur_components(cur)
     total = 0
     for comp, arch in got:
-        new_dir = os.path.join(stage, comp)
         try:
-            extract(arch, new_dir)
-            total += install_component(a.root, rj, comp, new_dir)
+            total += install_component(a.root, rj, comp, arch, os.path.join(stage, comp))
         except Exception as e:  # noqa: BLE001
             return err("cannot install the %s part: %s" % (comp, e))
         say("[update] %s part %s installed" % (comp, rj["components"][comp]["version"]))
-    shutil.rmtree(stage, ignore_errors=True)
     say("[update] %d files replaced" % total)
     say("[update] DONE")
     return 0
 
 
+def new_stage(root):
+    """An empty RELEASE_DIR/.update for the download and what is unpacked from it (a stopped update leaves one)."""
+    stage = os.path.join(root, ".update")
+    shutil.rmtree(stage, ignore_errors=True)
+    os.makedirs(stage, exist_ok=True)
+    return stage
+
+
 def cmd_apply(a):
+    try:
+        return apply_update(a)
+    except OSError as e:   # no space, a folder without write access
+        return err(str(e))
+    finally:
+        shutil.rmtree(os.path.join(a.root, ".update"), ignore_errors=True)
+
+
+def apply_update(a):
     cur = installed(a.root)
     if not cur:
         return err("%s has no release.json" % a.root)
@@ -380,9 +441,7 @@ def cmd_apply(a):
     if not p:
         say("[update] DONE (already up to date)")
         return 0
-    stage = os.path.join(a.root, ".update")
-    shutil.rmtree(stage, ignore_errors=True)
-    os.makedirs(stage)
+    stage = new_stage(a.root)
     arch = os.path.join(stage, p["asset"])
     e = download(p, arch, 1, 3)
     if e:
@@ -391,31 +450,17 @@ def cmd_apply(a):
     say("[update] STEP 3/3 Installing")
     new_dir = os.path.join(stage, "new")
     try:
-        extract(arch, new_dir)
+        new_rj, changed = extract(arch, new_dir, "release.json", a.root)
     except Exception as e:  # noqa: BLE001
         return err("cannot unpack the download: %s" % e)
-    try:
-        new_rj = json.load(open(os.path.join(new_dir, "release.json"), encoding="utf-8"))
-    except (OSError, ValueError):
-        return err("the download has no release.json")
     new_rj["manifest_url"] = cur.get("manifest_url", new_rj.get("manifest_url"))
     files = new_rj["files"]
-    n = 0
-    for rel, info in files.items():
-        dst = os.path.join(a.root, *rel.split("/"))
-        if os.path.isfile(dst) and sha256_file(dst) == info["sha256"]:
-            continue
-        place(os.path.join(new_dir, *rel.split("/")), dst)
-        n += 1
-    for rel in cur.get("files", {}):
-        if rel not in files:
-            try:
-                os.remove(os.path.join(a.root, *rel.split("/")))
-            except OSError:
-                pass
-    write_release_json(a.root, new_rj)
-    shutil.rmtree(stage, ignore_errors=True)
-    say("[update] %d files replaced" % n)
+    try:
+        put_files(a.root, new_dir, files, changed, [rel for rel in cur.get("files", {}) if rel not in files])
+        write_release_json(a.root, new_rj)
+    except Exception as e:  # noqa: BLE001
+        return err("cannot install the update: %s" % e)
+    say("[update] %d files replaced" % len(changed))
     say("[update] DONE")
     return 0
 

@@ -114,8 +114,15 @@ uint64_t ge_decode_cache_generation();
 /// Decode `count` non-through vertices (honouring the index buffer) into model-space GeGpuVertex records with no CPU
 /// skinning / lighting / transform; weights only for weighted vertex types. Returns false (nothing written) if guest
 /// memory is out of range; the caller then takes the CPU path, which reproduces the NULL-page semantics.
+/// once: made for this one draw, not kept in the decode cache.
 bool ge_decode_vertices_gpu(
-    uint8_t* rdram, const GeState& state, int count, GeGpuVertex* out);
+    uint8_t* rdram, const GeState& state, int count, GeGpuVertex* out, bool once = false);
+
+/// The model-space position of a draw's first vertex; false when guest memory is out of range.
+bool ge_first_vertex_pos(uint8_t* rdram, const GeState& state, float out[3]);
+
+/// A hash of a draw's first, middle and last vertex as the game wrote them: did it write them anew? 0 = not known (indexed, out of range).
+uint64_t ge_vertex_probe(const uint8_t* rdram, const GeState& state, int count);
 
 /// True when the real MVP path can run on the GPU for this draw: matrices are
 /// sane and no game-module degenerate-matrix fallback is installed (such a

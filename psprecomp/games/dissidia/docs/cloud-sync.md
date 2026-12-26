@@ -22,11 +22,22 @@ Keeps the save folders of several installs (Windows, Linux, Android; any region)
 
 | When | What |
 |---|---|
-| Start of the game | a full sync (uploads and downloads), in the background. The game waits for it (up to 20 s) before its first save dialog, so a download never replaces a save the game is reading |
-| A few seconds after the game saves | a full sync: your save goes up and newer saves from your other devices come down. The game waits for a running sync before its next save dialog, so a download never lands while it reads a save. A save changed on two devices is a conflict, as always |
-| **Sync now** | a full sync |
+| Start of the game | a full sync (uploads and downloads), in the background. The first save dialog waits for it, 20 s at most |
+| A few seconds after the game saves | a full sync: your save goes up and newer saves from your other devices come down, except those the running game has loaded or saved itself (below). Save dialogs do not wait for this one |
+| **Sync now**, a choice in a conflict, a delete | the full sync, or the one save; save dialogs wait for it as at the start |
+| Quit | a sync still waiting for its few seconds runs at once, uploads only; the game waits 4 s at most |
 
 *Sync Automatically: Off* leaves only **Sync now**. Replays are left out unless *Include Replays* is on.
+
+**The game goes on meanwhile.** A save dialog that waits stays "running" (as with a slow memory stick), so the picture and the
+sound go on. Sync and dialog share a lock (`svc::files_gate()`) that is held only while save files are read or replaced, a few
+milliseconds at a time, never across the network: neither sees a save half written. A save is hashed, described and packed in one
+go, and right before a download replaces a save the sync looks again: written by the game in the meantime, it is a conflict.
+
+**Saves in use.** The game keeps a loaded save in memory and writes it back later. If a sync replaced the file in between, that
+next save would go over the newer one without a question. The automatic syncs therefore leave a slot alone that this run of the
+game has loaded or saved (*newer cloud saves arrive at the next start*); if the game saves it as well, it becomes a conflict to
+choose from. **Sync now** takes every save.
 
 ## Conflicts
 
@@ -84,10 +95,10 @@ create the client) and replace the two values, or set `PSPRECOMP_GOOGLE_CLIENT_I
 | File | Role |
 |---|---|
 | `psp_cloudsync.{h,cpp}` | provider interface, folder provider, SHA-256, save container, the three-way sync and conflict handling |
-| `psp_cloud_providers.{h,cpp}` | WebDAV and Google Drive (device sign-in, refresh, a "Dissidia PSPRecomp Saves" folder in Drive) |
-| `psp_http.{h,cpp}` | blocking HTTP/1.1 client; HTTPS through mbedTLS with the embedded Mozilla CA bundle (`assets/ca`), certificate and host name checked |
+| `psp_cloud_providers.{h,cpp}` | WebDAV and Google Drive (device sign-in, refresh, a "Dissidia PSPRecomp Saves" folder in Drive). The service keeps one between syncs: a `.meta` whose ETag / MD5 in the listing is unchanged is not downloaded again, so a sync after a save is three requests |
+| `psp_http.{h,cpp}` | blocking HTTP/1.1 client; HTTPS through mbedTLS with the embedded Mozilla CA bundle (`assets/ca`), certificate and host name checked. mbedTLS is built without thread support: a lock lets one thread at a time into the library, but not while a connection waits for the network, so a texture pack download does not hold up a sync |
 | `psp_cloud_service.{h,cpp}` | configuration, worker thread, status, debounced push after a save |
-| `psp_cloud_glue.{h,cpp}` | the few calls the runtime makes (boot, wait before the first save dialog, after a save, shutdown) |
+| `psp_cloud_glue.{h,cpp}` | the few calls the runtime makes (boot, before and after each step of a save dialog, after a save, shutdown) |
 | `psp_saves_page.cpp`, `psp_settings.cpp` | Settings > Saves (conflicts, backups) and Settings > Cloud |
 
 HTTPS needs **mbedTLS 3.6+** (optional at build time: without it Folder sync still works and https reports "no TLS support").
@@ -97,7 +108,8 @@ The toolchain bundle builds it from a pinned source (`toolchain/versions.json`);
 ## Tests (no network, no accounts)
 
 `test_cloudsync` (two installs through a folder: upload, cross-region download, conflicts, backups, damaged downloads, unsafe
-containers), `tests/run_http.sh` (HTTP/TLS client against a local server: chunked and close-delimited bodies, redirects,
-timeouts, truncation, an untrusted certificate and a wrong host name refused), `tests/run_cloud.sh` (WebDAV and Google Drive
+containers, a game that saves and loads during a sync), `tests/run_savedata_hle.sh` (a save dialog during a sync), `tests/run_http.sh` (HTTP/TLS client against a local server: chunked and close-delimited bodies, redirects,
+timeouts, truncation, an untrusted certificate and a wrong host name refused, a small request during a long download, six
+threads at once), `tests/run_cloud.sh` (WebDAV and Google Drive
 against a fake server, the service with its real worker thread, sign-in, refresh, revoked sign-in), `test_savemgr` (the conflict
 screens with a fake service).

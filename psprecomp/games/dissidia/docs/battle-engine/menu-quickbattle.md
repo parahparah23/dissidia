@@ -2,7 +2,7 @@
 
 Written 9 Dec 2026. Source: the fresh Ghidra decompile of the **menu overlay** (`~/dissidia/ghidra_out_menu`, read with
 `DISSIDIA_GHIDRA_OUT=~/dissidia/ghidra_out_menu tools/gh.py ADDR`), the overlay data segment
-(`work_tsgen6/overlays/menu/data_sections.cpp`, one segment from `0x089DD4C0`), and the EBOOT decompile for the sequencer / referee.
+(`work_tsgen6/OVL_MENU_APP.bin`, one segment from `0x089DD4C0`), and the EBOOT decompile for the sequencer / referee.
 **The menu overlay shares the address window `0x089DD4C0+` with the battle overlay: every address below `>= 0x089DD4C0` is a menu function
 unless it says "battle ovl".** Tags: **[C]** confirmed from code / data read, **[G]** guess (names of screens, text meaning; no text pak was read).
 

@@ -7,6 +7,7 @@
 #include "tagteam_lobby.h"
 #include "gim_decode.h"
 #include "menu_layer.h"
+#include "prompt_glyphs.h"
 #include "package_mods.h"
 #include "psp_ge_draw.h"
 #include "hle/psp_hle_io.h"
@@ -219,7 +220,7 @@ void draw_screen(const FfaResult& R, float t, float white) {
     // the prompt, when it is over
     if (t >= ready_t(n)) {
         const float pa = 0.65f + 0.35f * std::sin(t / 260.f);
-        const std::string k = "Cross:", a = " Continue"; const float w = tw(k + a, 6.6f);
+        const std::string k = dissidia::prompt_word(PSP_BTN_CROSS) + ":", a = " Continue"; const float w = tw(k + a, 6.6f);
         g_L.band(240.f - w / 2.f - 12.f, 255.f, 240.f + w / 2.f + 12.f, 269.f, [&](float x, float y) { const float rr = 7.f, cx2 = std::clamp(x, 240.f - w / 2.f - 5.f, 240.f + w / 2.f + 5.f), d = std::sqrt((x - cx2) * (x - cx2) + (y - 262.f) * (y - 262.f)); return LayerColor{22.f, 22.f, 70.f, 0.8f * std::clamp((rr - d) * 2.f, 0.f, 1.f)}; });
         const float kw = g_L.text(k, true, 6.6f, 240.f - w / 2.f, 264.6f, LayerColor{110, 232, 240, pa});
         g_L.text(a, true, 6.6f, 240.f - w / 2.f + kw, 264.6f, LayerColor{255, 255, 255, pa});

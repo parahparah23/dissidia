@@ -14,9 +14,13 @@
 #include "psp_fx_shader.h"
 #include "psp_refl_table.h"
 #include "psp_memory.h"
+#include "psp_mem_report.h"
 #include "recomp.h"
 
 #include "psp_gl.h"
+#ifdef PSPRECOMP_HAVE_VKGL
+#include "vk/vkgl.h"
+#endif
 #include <array>
 #include <vector>
 void psp_ge_note_tex_range(uint32_t addr, uint32_t len);   // psp_render_queue.cpp (rollback: texture source memory)
@@ -426,6 +430,72 @@ static bool key_matches(const TexCacheEntry& e, const TexKey& k) {
         && (uint32_t)e.format == k.format && e.swizzle == k.swizzle;
 }
 
+// ---- What the pictures take ----
+// 256 slots are no limit with an HD pack: a picture can take 5 MB and more. Above cache_limit() the longest unused ones go, never one that was drawn a moment ago.
+static size_t g_tex_bytes = 0;   // all entries
+static constexpr uint32_t kFreshLists = 600;   // display lists (one or a few per frame) in which a drawn texture is safe from the limit
+static void set_bytes(TexCacheEntry& e, size_t n) {
+    static std::atomic<int64_t>& own = psp_mem::owner("game textures");
+    g_tex_bytes += n - e.bytes;
+    e.bytes = n;
+    own.store((int64_t)g_tex_bytes, std::memory_order_relaxed);
+}
+/// The entry's texture goes, its slot is free.
+static void drop_entry(TexCacheEntry& e) {
+    if (e.gl_tex != 0) {
+        if (g_bound_tex == e.gl_tex) g_bound_tex = ~0u;
+        glDeleteTextures(1, &e.gl_tex);
+        e.gl_tex = 0;
+    }
+    set_bytes(e, 0);
+    e.valid = false;
+    e.digest = 0;
+}
+/// PSPRECOMP_TEX_CACHE_MB, else a sixteenth of the RAM and at most a quarter of the graphics card's memory, 256 MB to 1 GB.
+static size_t cache_limit() {
+    static const size_t limit = [] {
+        if (const char* v = std::getenv("PSPRECOMP_TEX_CACHE_MB"); v && std::atoi(v) > 0) return (size_t)std::atoi(v) << 20;
+        const int64_t ram = psp_mem::system_ram();
+        int64_t n = ram > 0 ? ram / 16 : int64_t(512) << 20;
+#ifdef PSPRECOMP_HAVE_VKGL
+        vkgl::DeviceInfo di;
+        if (vkgl::active() && vkgl::device_info(&di) && di.vram_total_gb > 0) n = std::min(n, int64_t(di.vram_total_gb * 0.25 * 1073741824.0));
+#endif
+        return (size_t)std::clamp(n, int64_t(256) << 20, int64_t(1024) << 20);
+    }();
+    return limit;
+}
+/// Deletes up to max_n textures last drawn before list `before`, the longest unused first, until `keep` bytes are left. Returns how many went.
+static int shrink_cache(size_t keep, uint32_t before, int max_n) {
+    int n = 0;
+    for (; n < max_n && g_tex_bytes > keep; n++) {
+        TexCacheEntry* old = nullptr;
+        for (auto& e : g_tex_cache)
+            if (e.gl_tex != 0 && e.last_frame < before && (!old || e.last_frame < old->last_frame)) old = &e;
+        if (!old) break;
+        drop_entry(*old);
+    }
+    return n;
+}
+static std::atomic<uint64_t> g_trim_ask{0};   // ge_texture_trim: lists << 32 | MB to keep + 1
+static bool g_trimming = false;
+void ge_texture_trim(uint32_t unused, size_t keep_bytes) {
+    g_trim_ask.store((uint64_t)unused << 32 | (uint64_t)(std::min<size_t>(keep_bytes >> 20, 1u << 30) + 1), std::memory_order_relaxed);
+}
+/// The first textured draws of the lists after a ge_texture_trim.
+static void trim_step(uint32_t frame_num) {
+    static uint32_t before = 0, done_in = 0;
+    static size_t keep = 0;
+    if (const uint64_t ask = g_trim_ask.exchange(0, std::memory_order_relaxed)) {
+        const uint32_t unused = (uint32_t)(ask >> 32);
+        before = frame_num > unused ? frame_num - unused : 0;
+        keep = (size_t)((uint32_t)ask - 1) << 20;
+        g_trimming = true;
+    } else if (done_in == frame_num) return;
+    done_in = frame_num;
+    if (shrink_cache(keep, before, 16) < 16) g_trimming = false;
+}
+
 /// Find the entry matching the key, else a free slot, else evict LRU.
 static int find_or_evict(const TexKey& key) {
     int best_slot = 0;
@@ -451,15 +521,7 @@ static int find_or_evict(const TexKey& key) {
     }
     if (free_slot >= 0) return free_slot;
 
-    // Evict oldest
-    auto& evict = g_tex_cache[best_slot];
-    if (evict.gl_tex != 0) {
-        if (g_bound_tex == evict.gl_tex) g_bound_tex = ~0u;
-        glDeleteTextures(1, &evict.gl_tex);
-        evict.gl_tex = 0;
-    }
-    evict.valid = false;
-    evict.digest = 0;
+    drop_entry(g_tex_cache[best_slot]);   // the longest unused
     return best_slot;
 }
 
@@ -470,8 +532,8 @@ static int find_or_evict(const TexKey& key) {
 ///   TEXFILTER: bits0-2 min (0 NEAREST, 1 LINEAR, 4/6 NEAREST_MIPMAP_*,
 ///              5/7 LINEAR_MIPMAP_*), bit8 mag (0 NEAREST, 1 LINEAR)
 static void apply_tex_params(TexCacheEntry& e, const GeState& state) {
-    uint32_t clamp_u = state.tex_wrap & 1;
-    uint32_t clamp_v = (state.tex_wrap >> 8) & 1;
+    uint32_t clamp_u = (state.tex_wrap & 1) | uint32_t(e.screen_pic);   // (a repeat would mix the far, unset side into the first column and row)
+    uint32_t clamp_v = ((state.tex_wrap >> 8) & 1) | uint32_t(e.screen_pic);
     uint32_t wrap_key = clamp_u | (clamp_v << 1);
     if (e.wrap != wrap_key) {
         e.wrap = wrap_key;
@@ -542,26 +604,57 @@ void ge_texture_init() {
 void ge_texture_shutdown() {
     psp_texpack_flush();
     g_bound_tex = ~0u;
-    for (auto& e : g_tex_cache) {
-        if (e.gl_tex != 0) {
-            glDeleteTextures(1, &e.gl_tex);
-            e.gl_tex = 0;
-        }
-        e.valid = false;
-    }
+    for (auto& e : g_tex_cache) drop_entry(e);
     g_tex_initialized = false;
     std::fprintf(stderr, "[TEX] Texture cache shutdown\n");
 }
 
 void ge_texture_invalidate_all() {
     g_bound_tex = ~0u;
+    for (auto& e : g_tex_cache) drop_entry(e);
+}
+
+/// Forget the cached textures `which` picks; the others stay loaded.
+template <typename Which> static void drop_entries(Which which) {
     for (auto& e : g_tex_cache) {
-        if (e.gl_tex != 0) {
-            glDeleteTextures(1, &e.gl_tex);
-            e.gl_tex = 0;
-        }
-        e.valid = false;
+        if (!e.valid || !which(e)) continue;
+        drop_entry(e);
     }
+    g_bound_tex = ~0u;
+}
+
+// A picture of the PSP's whole screen: 480 x 272 texels in rows of 480, declared as 512 x 512 as sizes are powers of two. What lies behind it in memory is not
+// part of it, so the picture alone is hashed and named (psp_texpack_make_id with 480 x 272, the id tools/texpack_extract.py gives it) and shown to the
+// editor. The game's coordinates reach the same corner of the texture whatever its size: a larger version is put there. 16 MB for one at four times the size,
+// so it does not wait for the cache to be full to be freed.
+static constexpr int kScreenW = 480, kScreenH = 272;
+static constexpr uint32_t kScreenPicFrames = 60;   // unused for that many display lists: freed
+static bool g_screen_pics = false;                 // there may be some
+static void drop_old_screen_pics(uint32_t frame) {
+    static uint32_t seen = 0;
+    if (seen == frame) return;
+    seen = frame;
+    g_screen_pics = false;
+    drop_entries([&](const TexCacheEntry& e) {
+        if (!e.screen_pic) return false;
+        if (frame - e.last_frame > kScreenPicFrames) return true;
+        g_screen_pics = true;
+        return false;
+    });
+}
+/// The texture bound becomes tex_w x tex_h with `px` (w x h) in its corner; the rest stays unset. No mip levels: they would mix in what is beyond it. Its last
+/// column and row are repeated once for the linear filter; at the first ones apply_tex_params clamps.
+static void upload_screen_pic(const std::vector<uint8_t>& px, int w, int h, int& tex_w, int& tex_h) {
+    tex_w = std::max((w * 512 + kScreenW / 2) / kScreenW, w + 1);   // (a pack's picture may be a few pixels wide)
+    tex_h = std::max((h * 512 + kScreenH / 2) / kScreenH, h + 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tex_w, tex_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    std::vector<uint32_t> edge((size_t)std::max(w + 1, h));
+    for (int y = 0; y < h; y++) std::memcpy(&edge[y], px.data() + ((size_t)y * w + w - 1) * 4, 4);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, w, 0, 1, h, GL_RGBA, GL_UNSIGNED_BYTE, edge.data());
+    std::memcpy(edge.data(), px.data() + (size_t)(h - 1) * w * 4, (size_t)w * 4);
+    edge[w] = edge[w - 1];
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, h, w + 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, edge.data());
 }
 
 // Debug socket `TS <frames> <dir>`: the texture-pack id of every texture bound in the next frames, logged as
@@ -609,21 +702,46 @@ static uint64_t g_bound_pack_id = 0;
 uint64_t ge_texture_bound_pack_id() { return g_bound_pack_id; }
 // Content ids for other users (ge_texture_want_ids): the id last bound at each texture address, so a draw can be
 // matched by what its texture holds before it is bound (a game texture's address can change between scenes).
-// Direct-mapped, render thread.
+// Direct-mapped, by the whole address (its high part comes with TEXBUFWIDTH). Render thread.
 static std::atomic<bool> g_want_ids{false};
 void ge_texture_want_ids(bool on) { g_want_ids.store(on); }
 struct AddrId { uint32_t addr; uint64_t id; };
 static AddrId g_addr_ids[512];
 static inline void note_addr_id(uint32_t addr, uint64_t id) {
     if (!g_want_ids.load(std::memory_order_relaxed)) return;
-    addr &= 0xFFFFFFu;
     AddrId& e = g_addr_ids[((addr >> 4) ^ (addr >> 13)) & 511u];
     e.addr = addr; e.id = id;
 }
-uint64_t ge_texture_id_at(uint32_t addr) {
-    addr &= 0xFFFFFFu;
+uint64_t ge_texture_id_of(const GeState& st) {
+    if (!st.texture_enable) return 0;
+    const uint32_t addr = psp_off(psp_ge_addr((st.tex_addr[0] & 0xFFFFFFu) | (((st.tex_bufw[0] >> 16) & 0xFFu) << 24)));
     const AddrId& e = g_addr_ids[((addr >> 4) ^ (addr >> 13)) & 511u];
     return e.addr == addr ? e.id : 0;
+}
+// Halves of redrawn pictures (GeTexHalves), by the editor's key: that the game's pieces were met holds for the session. A draw finds them by the
+// texture's address, as the vertices are made before the texture is bound: the first draw after a load still shows the picture the game's way.
+static std::vector<std::pair<std::string, GeTexHalves>> g_halves;
+static struct { uint32_t addr; uint8_t halves; bool read; } g_halves_at[4];
+int g_ge_tex_halves = 0;   // entries in use
+static uint32_t tex_address(const GeState& state) { return state.tex_addr[0] | ((state.tex_bufw[0] >> 16) & 0xFFu) << 24; }
+GeTexHalves* ge_texture_halves(const GeState& state, bool* read) {
+    const uint32_t addr = tex_address(state);
+    for (int i = 0; i < g_ge_tex_halves; i++)
+        if (g_halves_at[i].addr == addr) { *read = g_halves_at[i].read; return &g_halves[size_t(g_halves_at[i].halves) - 1].second; }
+    return nullptr;
+}
+static void restyle_halves() {   // what is not drawn in the new style is read the game's way again from its first draw on
+    const PspTexEditMatchFn match = psp_texpack_editor_match();
+    for (int i = g_ge_tex_halves; i-- > 0;)
+        if (!match || match(g_halves[size_t(g_halves_at[i].halves) - 1].first) != PSP_TEXEDIT_DRAW) g_halves_at[i] = g_halves_at[--g_ge_tex_halves];
+}
+static void note_halves(const TexCacheEntry& e) {   // at every bind while there are some
+    int i = 0;
+    while (i < g_ge_tex_halves && g_halves_at[i].addr != e.psp_addr) i++;
+    if (!e.halves) { if (i < g_ge_tex_halves) g_halves_at[i] = g_halves_at[--g_ge_tex_halves]; return; }
+    if (i == int(std::size(g_halves_at))) i = 0;
+    else if (i == g_ge_tex_halves) g_ge_tex_halves++;
+    g_halves_at[i] = {e.psp_addr, e.halves, e.halves_read};
 }
 static uint32_t g_bound_avg = 0xFFFFFFFFu;
 uint32_t ge_texture_bound_avg_color() { return g_bound_avg; }
@@ -731,27 +849,25 @@ GLuint ge_texture_bind(
     g_bound_avg = 0xFFFFFFFFu;
     g_bound_hash = 0;
     g_bound_refl = 0.f;
+    if (g_trimming || g_trim_ask.load(std::memory_order_relaxed)) trim_step(frame_num);
     if (g_aniso_seen_epoch != g_aniso_epoch.load()) {   // anisotropic setting changed: reload every texture
         g_aniso_seen_epoch = g_aniso_epoch.load();
         ge_texture_invalidate_all();
     }
-    {   // the texture editor draws something else now (another controller style): reload every texture
-        static unsigned seen = 0;
-        const unsigned ep = psp_texpack_editor_epoch();
-        if (seen != ep) { seen = ep; ge_texture_invalidate_all(); }
+    {   // another texture editor: reload every texture; it draws something else now (another controller style): only the ones it knows
+        static unsigned seen = 0, seen_style = 0;
+        const unsigned ep = psp_texpack_editor_epoch(), style = psp_texpack_restyle_epoch();
+        if (seen != ep) { seen = ep; seen_style = style; ge_texture_invalidate_all(); }
+        if (seen_style != style) { seen_style = style; drop_entries([](const TexCacheEntry& e) { return e.editable; }); restyle_halves(); }
     }
     {   // files of the pack changed on disk (a pack update while playing): reload only those textures
         static std::vector<uint64_t> ids;
         if (psp_texpack_take_changed_ids(ids)) {
             std::unordered_set<uint64_t> set(ids.begin(), ids.end()); ids.clear();
-            for (auto& e : g_tex_cache) {
-                if (!e.valid || !e.pack_id || !set.count(e.pack_id)) continue;
-                if (e.gl_tex != 0) { glDeleteTextures(1, &e.gl_tex); e.gl_tex = 0; }
-                e.valid = false;
-            }
-            g_bound_tex = ~0u;
+            drop_entries([&](const TexCacheEntry& e) { return e.pack_id && set.count(e.pack_id); });
         }
     }
+    if (g_screen_pics) drop_old_screen_pics(frame_num);
     if (!state.texture_enable) {
         bind_tex2d(0);
         return 0;
@@ -771,11 +887,7 @@ GLuint ge_texture_bind(
     int fmt    = state.tex_format;
 
     // Compute PSP address
-    uint32_t psp_addr = state.tex_addr[0];
-    // Combine with TEXBUFWIDTH upper bits for high address
-    uint32_t bufw_upper =
-        (state.tex_bufw[0] >> 16) & 0xFF;
-    psp_addr |= (bufw_upper << 24);
+    uint32_t psp_addr = tex_address(state);   // (with TEXBUFWIDTH's upper bits)
     uint32_t masked_addr = psp_off(psp_ge_addr(psp_addr));
 
     // Compute data size and hash. TEXBUFWIDTH is the row stride in texels and may differ from the power-of-two texture
@@ -804,6 +916,8 @@ GLuint ge_texture_bind(
         bind_tex2d(0);
         return 0;
     }
+    const bool screen_pic = fmt == GE_TFMT_CLUT8 && width == 512 && height == 512 && bufw == kScreenW;
+    if (screen_pic && hash_mode == 1) hash_bytes = kScreenW * kScreenH;
 
     // Movie frame fast path. sceMpeg writes each decoded frame to a known
     // guest buffer and bumps a serial per write, so the texture never needs
@@ -848,7 +962,7 @@ GLuint ge_texture_bind(
             psp_prof::tex_hash_memo++;
         } else {
         content_hash = fnv1a_hash(rdram + masked_addr, hash_bytes);
-        if (hash_mode == 1 && data_bytes > hash_bytes && (uint64_t)masked_addr + data_bytes <= PSP_MEM_SIZE) {
+        if (hash_mode == 1 && !screen_pic && data_bytes > hash_bytes && (uint64_t)masked_addr + data_bytes <= PSP_MEM_SIZE) {
             // 48 strided 64-byte windows over the remainder of the texture.
             const int rest = data_bytes - hash_bytes;
             const int step = std::max(64, rest / 48);
@@ -880,6 +994,7 @@ GLuint ge_texture_bind(
     if (movie && psp_prof::enabled) psp_prof::movie_binds++;
     // A provisional entry (the game's own texels shown while the HD replacement decodes on a worker) is decoded again once it is ready.
     if (key_matches(entry, key) && entry.pending_id && psp_texpack_pending_ready(entry.pending_id)) entry.valid = false;
+    if (entry.halves && !entry.halves_read && g_halves[size_t(entry.halves) - 1].second.met) entry.valid = false;   // (found: drawn again with both halves)
     const bool snap = !movie && fmt <= GE_TFMT_CLUT8 && snap_on(frame_num);
     if (snap && key_matches(entry, key)) {
         if (entry.pack_id && (entry.replaced || entry.pending_id)) snap_note(entry.pack_id, width, height, true, nullptr);
@@ -892,6 +1007,7 @@ GLuint ge_texture_bind(
         note_addr_id(static_cast<uint32_t>(masked_addr), entry.pack_id);
         g_bound_avg = entry.avg_rgba;
         g_bound_refl = entry_refl(entry);
+        if (g_ge_tex_halves || entry.halves) note_halves(entry);
         bind_tex2d(entry.gl_tex);
         if (movie && entry.movie_serial != mv_serial) {
             upload_movie_rows(entry, rdram, masked_addr, width, height, bufw, mv_rows, mv_serial);
@@ -904,8 +1020,9 @@ GLuint ge_texture_bind(
         // First sight of this movie buffer (or its slot was evicted).
         if (entry.gl_tex == 0) glGenTextures(1, &entry.gl_tex);
         bind_tex2d(entry.gl_tex);
-        if (entry.astc) { glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000); entry.astc = false; }   // (the slot last held ASTC levels)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);   // no mip levels
         entry.width = 0; entry.height = 0;   // force storage allocation
+        set_bytes(entry, (size_t)width * height * 4);
         upload_movie_rows(entry, rdram, masked_addr, width, height, bufw, mv_rows, mv_serial);
         entry.psp_addr = psp_addr;
         entry.content_hash = content_hash;
@@ -919,6 +1036,9 @@ GLuint ge_texture_bind(
         entry.mips = false;
         entry.replaced = false;
         entry.pack_id = 0; entry.pending_id = 0;
+        entry.editable = false;
+        entry.screen_pic = false;
+        entry.halves = 0; entry.halves_read = false;
         entry.avg_rgba = 0xFF808080u;
         g_bound_avg = entry.avg_rgba;
         entry.refl = 0.f; entry.refl_gen = psp_refl_generation();
@@ -963,6 +1083,7 @@ GLuint ge_texture_bind(
     // expect; texels past the stride (bufw < width) are undefined on the PSP,
     // left zero here.
     std::vector<uint8_t> packed_data;
+    const uint8_t* const rows = src_data;   // as stored: bufw texels each
     if (stride_bytes != width_bytes) {
         packed_data.assign((size_t)width_bytes * height, 0);
         int copy = std::min(stride_bytes, width_bytes);
@@ -990,6 +1111,9 @@ GLuint ge_texture_bind(
     if (id_on)
         tid = psp_texpack_make_id(src_data, (size_t)width_bytes * height, fmt, width, height,
                                   fmt == GE_TFMT_CLUT4 ? 4 : fmt == GE_TFMT_CLUT8 ? 8 : 0, clut_rgba);
+    const PspTexEditFn edit = fmt <= GE_TFMT_CLUT8 && masked_addr < PSP_MEM_SIZE ? psp_texpack_editor() : nullptr;
+    uint64_t screen_id = screen_pic && (id_on || edit) ? psp_texpack_make_id(rows, (size_t)kScreenW * kScreenH, fmt, kScreenW, kScreenH, 8, clut_rgba) : 0;
+    if (screen_id && id_on) { if (psp_texpack_has(tid)) screen_id = 0; else tid = screen_id; }   // (0 from here on: a pack has a picture of the whole texture)
     psp_texpack_take_pending();
     std::vector<uint8_t> pack_astc;    // an .astc replacement kept as GPU blocks: its file
     if (pack_on && !replaced) {
@@ -997,6 +1121,12 @@ GLuint ge_texture_bind(
         PspTexWant want;
         want.blocks_ok = astc_gpu() && !psp_texpack_is_watched(tid);
         want.orig_w = width; want.orig_h = height; want.mips_always = aniso_applied() > 1.f;
+        if (screen_id) {   // pixels: blocks cannot be put into a corner that is no multiple of their size
+            want.blocks_ok = false;
+#ifdef __ANDROID__
+            want.max_w = 2 * kScreenW;         // (a quarter of the memory)
+#endif
+        }
         PspTexReplacement rep;
         replaced = psp_texpack_load_replacement_ex(tid, want, rep);
         if (replaced) { pack_w = rep.w; pack_h = rep.h; if (rep.astc.empty()) pack_px.swap(rep.rgba); else pack_astc.swap(rep.astc); }
@@ -1031,6 +1161,7 @@ GLuint ge_texture_bind(
     if (!replaced && fmt <= GE_TFMT_CLUT8 && psp_texpack_ppsspp_active() && masked_addr < PSP_MEM_SIZE) {
         const PspPpssppTex pt = ppsspp_tex();
         replaced = psp_texpack_ppsspp_lookup(pt, pack_px, pack_w, pack_h);
+        if (replaced) screen_id = 0;
     }
     // HD text: a CLUT4 buffer the game filled with sceFontGetCharGlyphImage (psp_hle_font.h) is replaced by the glyphs
     // drawn again at a higher resolution; the coverage is mapped through the strip's own palette.
@@ -1094,48 +1225,63 @@ GLuint ge_texture_bind(
         break;
     }
     };
-    // The button symbols follow the controller even where a texture pack (the HD upscales) supplies the sheet: the module redraws
-    // the game's own pixels, and its result wins; with nothing to draw (the PSP style) the pack's image stays.
-    if (replaced && fmt <= GE_TFMT_CLUT8 && masked_addr < PSP_MEM_SIZE) {
+    // The game module's redraw of its textures (button symbols in the controller's style): the key alone says whether this is one of
+    // them, so no other texture is ever decoded for it.
+    int edit_match = PSP_TEXEDIT_NO;
+    std::string edit_key;
+    const int pic_w = screen_id ? kScreenW : width, pic_h = screen_id ? kScreenH : height;   // what the editor and the pack's tools get
+    if (edit) {
         const PspTexEditKeyedFn keyed = psp_texpack_editor_keyed();
-        const PspTexEditFn edit = psp_texpack_editor();
-        bool edited = false;
-        if (keyed && edit && keyed(width, height)) {
-            decode_original();
-            const std::string pkey = psp_texpack_ppsspp_key(ppsspp_tex());
-            // the symbols are painted over the pack's picture (our HD sheet), not over the game's pixels scaled up
-            std::vector<uint8_t> base_px; int bw = pack_w, bh = pack_h;
-            const uint8_t* base = nullptr;
-            if (!pack_px.empty()) base = pack_px.data();
-            else if (!pack_astc.empty()) { std::string err; if (psp_astc_decode_rgba(pack_astc.data(), pack_astc.size(), base_px, bw, bh, &err)) base = base_px.data(); }
-            psp_texpack_set_edit_base(base, bw, bh);
-            std::vector<uint8_t> ed;
-            int ew = 0, eh = 0;
-            const bool ok = edit(pkey, rgba.data(), width, height, ed, ew, eh);
-            psp_texpack_set_edit_base(nullptr, 0, 0);
-            if (ok) { pack_px.swap(ed); pack_w = ew; pack_h = eh; edited = true; pack_astc.clear(); }
+        const PspTexEditMatchFn match = psp_texpack_editor_match();
+        if (keyed && match && keyed(pic_w, pic_h)) {
+            if (screen_id) { char id[20]; std::snprintf(id, sizeof id, "%016llx", (unsigned long long)screen_id); edit_key = id; }
+            else edit_key = psp_texpack_ppsspp_key(ppsspp_tex());
+            edit_match = match(edit_key);
         }
-        if (!edited) rgba.clear();
+    }
+    std::vector<uint8_t> screen_px;   // the full-screen picture out of rgba
+    const auto original = [&]() -> const uint8_t* {   // pic_w x pic_h, once it is decoded
+        if (!screen_id) return rgba.data();
+        if (screen_px.empty()) {
+            screen_px.resize((size_t)kScreenW * kScreenH * 4);
+            for (int y = 0; y < kScreenH; y++) std::memcpy(screen_px.data() + (size_t)y * kScreenW * 4, rgba.data() + (size_t)y * width * 4, (size_t)kScreenW * 4);
+        }
+        return screen_px.data();
+    };
+    const auto known_halves = [&] { return std::find_if(g_halves.begin(), g_halves.end(), [&](const auto& h) { return h.first == edit_key; }); };
+    if (edit_match == PSP_TEXEDIT_DRAW) { const auto h = known_halves(); psp_texpack_halves_begin(h != g_halves.end() && h->second.met); }
+    // The button symbols follow the controller even where a texture pack (the HD upscales) supplies the sheet: the module paints them
+    // over the pack's picture, and its result wins; with nothing to draw (the PSP style) the pack's image stays.
+    if (replaced && edit_match == PSP_TEXEDIT_DRAW) {
+        decode_original();
+        std::vector<uint8_t> base_px, ed;
+        const std::vector<uint8_t>& stored = pack_px.empty() ? pack_astc : pack_px;
+        psp_texpack_set_edit_base(screen_id ? (uint32_t)screen_id : psp_texpack_xxh32(stored.data(), stored.size(), 0), [&](int& bw, int& bh) -> const uint8_t* {
+            if (!pack_px.empty()) { bw = pack_w; bh = pack_h; return pack_px.data(); }
+            std::string err;
+            if (base_px.empty() && !psp_astc_decode_rgba(pack_astc.data(), pack_astc.size(), base_px, pack_w, pack_h, &err)) return nullptr;
+            bw = pack_w; bh = pack_h;
+            return base_px.data();
+        });
+        int ew = 0, eh = 0;
+        const bool ok = edit(edit_key, original(), pic_w, pic_h, ed, ew, eh);
+        psp_texpack_set_edit_base(0, nullptr);
+        if (ok) { pack_px.swap(ed); pack_w = ew; pack_h = eh; pack_astc.clear(); }
+        else rgba.clear();
     }
     if (!replaced) {
     decode_original();
-    // A game module's redraw of this texture (button symbols in the controller's style), over the decoded pixels.
-    if (fmt <= GE_TFMT_CLUT8 && masked_addr < PSP_MEM_SIZE) {
-        const PspTexEditKeyedFn keyed = psp_texpack_editor_keyed();
-        const PspTexEditFn edit = psp_texpack_editor();
-        if (keyed && edit && keyed(width, height)) {
-            const std::string pkey = psp_texpack_ppsspp_key(ppsspp_tex());
-            std::vector<uint8_t> ed;
-            int ew = 0, eh = 0;
-            if (edit(pkey, rgba.data(), width, height, ed, ew, eh)) { pack_px.swap(ed); pack_w = ew; pack_h = eh; }
-        }
+    if (edit_match == PSP_TEXEDIT_DRAW) {
+        std::vector<uint8_t> ed;
+        int ew = 0, eh = 0;
+        if (edit(edit_key, original(), pic_w, pic_h, ed, ew, eh)) { pack_px.swap(ed); pack_w = ew; pack_h = eh; }
     }
     if (pack_on) {
-        PspTexMeta meta{width, height, fmt, is_pal ? (int)(state.clut_format & 3) : -1, psp_addr};
-        psp_texpack_note(tid, meta, rgba.data());   // dumps keep the game's own picture
+        PspTexMeta meta{pic_w, pic_h, fmt, is_pal ? (int)(state.clut_format & 3) : -1, psp_addr};
+        psp_texpack_note(tid, meta, original());   // dumps keep the game's own picture
         std::vector<uint8_t> up;
         int uw = 0, uh = 0;
-        if (pack_px.empty() && psp_texpack_upscale(tid, rgba.data(), width, height, up, uw, uh)) {
+        if (pack_px.empty() && psp_texpack_upscale(tid, original(), pic_w, pic_h, up, uw, uh)) {
             pack_px.swap(up); pack_w = uw; pack_h = uh;
         }
     }
@@ -1221,33 +1367,49 @@ GLuint ge_texture_bind(
         if (!psp_astc_decode_rgba(pack_astc.data(), pack_astc.size(), pack_px, pack_w, pack_h, &err)) { pack_px.clear(); replaced = false; decode_original(); }   // (then the game's own texture)
         pack_astc.clear();
     }
-    if (astc_levels == 0 && entry.astc) { glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000); }   // this texture object held ASTC levels
-    entry.astc = astc_levels > 0;
-    const bool pack_px_used = !pack_px.empty() || entry.astc;
-    if (snap) snap_note(tid, width, height, pack_px_used || pending_id, rgba.data());
-    if (entry.astc) {
+    const bool pack_px_used = !pack_px.empty() || astc_levels > 0;
+    if (snap) snap_note(tid, screen_id ? kScreenW : width, screen_id ? kScreenH : height, pack_px_used || pending_id, rgba.empty() ? nullptr : original());
+    entry.screen_pic = pack_px_used && screen_id && astc_levels == 0;
+    if (astc_levels > 0) {
         entry.mips = astc_levels > 1;   // its own levels (the loader took it only when it needs none or has them)
-    } else if (pack_px_used) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pack_w, pack_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pack_px.data());
+        set_bytes(entry, pack_astc.size());
+    } else if (entry.screen_pic) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+        upload_screen_pic(pack_px, pack_w, pack_h, pack_w, pack_h);
+        entry.mips = false;
+        g_screen_pics = true;
+        set_bytes(entry, (size_t)pack_w * pack_h * 4);
+    } else {
         // Minified replacements alias without mips; generate them when the
         // image is more than 2x the original (the game picks whether they are
         // sampled, see apply_tex_params).
-        entry.mips = pack_w > 2 * width || pack_h > 2 * height || aniso_applied() > 1.f;
-        if (entry.mips) glGenerateMipmap(GL_TEXTURE_2D);
-    } else {
+        entry.mips = pack_px_used ? pack_w > 2 * width || pack_h > 2 * height || aniso_applied() > 1.f
+                                  : aniso_applied() > 1.f && width >= 4 && height >= 4;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, entry.mips ? 1000 : 0);   // before the upload: the Vulkan layer makes room for as many levels as this allows
         glTexImage2D(
             GL_TEXTURE_2D, 0, GL_RGBA8,
-            width, height, 0,
+            pack_px_used ? pack_w : width, pack_px_used ? pack_h : height, 0,
             GL_RGBA, GL_UNSIGNED_BYTE,
-            rgba.data());
-        entry.mips = aniso_applied() > 1.f && width >= 4 && height >= 4;
+            pack_px_used ? pack_px.data() : rgba.data());
         if (entry.mips) glGenerateMipmap(GL_TEXTURE_2D);
+        const size_t px = pack_px_used ? (size_t)pack_w * pack_h : (size_t)width * height;
+        set_bytes(entry, entry.mips ? px * 16 / 3 : px * 4);
     }
     entry.replaced = pack_px_used;
     entry.pack_id = tid;
     // A pack image still loading stays pending even when the editor drew this provisional copy from the game's pixels
     // (it used to count as replaced, so the HD sheet of a button-prompt texture was never looked up again).
     entry.pending_id = replaced ? 0 : pending_id;
+    entry.editable = edit_match != PSP_TEXEDIT_NO;   // (from the key, also when nothing was drawn: a change of style must find it)
+    entry.halves = 0; entry.halves_read = false;
+    if (PspTexHalf parts[PSP_TEX_HALVES_MAX]; edit_match == PSP_TEXEDIT_DRAW)
+        if (const int n = psp_texpack_halves_take(parts, entry.halves_read); n > 0) {   // (also when nothing was drawn: the picture waits for them)
+            auto h = known_halves();
+            if (h == g_halves.end()) h = g_halves.insert(h, {edit_key, {}});
+            std::copy(parts, parts + n, h->second.part);
+            h->second.n = n;
+            entry.halves = uint8_t(h - g_halves.begin() + 1);
+        }
     g_bound_pack_id = tid;
     note_addr_id(static_cast<uint32_t>(masked_addr), tid);
     entry.avg_rgba = rgba.empty() ? 0xFF808080u : average_rgba(rgba.data(), (long)width * height);
@@ -1271,6 +1433,8 @@ GLuint ge_texture_bind(
     entry.last_frame = frame_num;
     entry.valid = true;
     entry.digest = key_digest(key);
+    if (g_ge_tex_halves || entry.halves) note_halves(entry);
+    if (g_tex_bytes > cache_limit() && frame_num > kFreshLists) shrink_cache(cache_limit(), frame_num - kFreshLists, 4);
 
     apply_tex_params(entry, state);
     return entry.gl_tex;

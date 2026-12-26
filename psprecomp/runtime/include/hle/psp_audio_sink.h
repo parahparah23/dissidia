@@ -26,6 +26,9 @@ void psp_audio_push(int source, const int16_t* pcm, int frames, int channels,
 // queued (queued=true) and the sink is live this waits for the sink to drain
 // (real backpressure); otherwise it sleeps to an absolute timeline.
 //   PSPRECOMP_AUDIO_LAT_MS=N         queue depth held, in ms (default 64)
+//   PSPRECOMP_AUDIO_ADAPT=1          the depth follows what this machine needs, 64 down to 28 ms (psp_audio_depth.h),
+//                                    with a device buffer of 512 frames; 64 ms again after a load and in a linked session.
+//                                    Off when PSPRECOMP_AUDIO_LAT_MS is given
 //   PSPRECOMP_AUDIO_DEV_SAMPLES=N    SDL device buffer in frames (default 1024)
 //   PSPRECOMP_AUDIO_STATS=1          [AUDIO] underrun/ring-fill line every 5 s
 void psp_audio_pace(int source, int frames, bool queued);

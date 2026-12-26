@@ -330,12 +330,12 @@ bool dissidia_rbj_journal(bool on) {
     if (!g_native || g_census) return false;
     if (on && !g_jmap) { g_jmap = new_map(); g_lmap = new_map(); g_dmap = new_map(); }
     if (on && !g_journal) {   // a fresh start: nothing older counts
-        std::vector<uint32_t> t; psp_wmap_take(g_jmap, 0, PSP_MEM_SIZE, &t, false); t.clear(); psp_wmap_take(g_lmap, 0, PSP_MEM_SIZE, &t, false); t.clear(); psp_wmap_take(g_dmap, 0, PSP_MEM_SIZE, &t, false);
+        for (uint8_t* m : {g_jmap, g_lmap, g_dmap}) psp_wmap_take(m, 0, PSP_MEM_SIZE, nullptr, false);
         // the other threads' and the file reads' maps too: they are global and hold everything written since the last
         // fight, loading included. Left in, the first take would mark the heap the load read files into, where battle
-        // objects now live, as live / sound memory that is never undone. The shadow is a full copy taken at the
-        // tracker's start, so nothing older is needed.
-        t.clear(); psp_wmap_take(psp_wmap_other, 0, PSP_MEM_SIZE, &t, true); t.clear(); psp_wmap_take(psp_wmap_io, 0, PSP_MEM_SIZE, &t, true);
+        // objects now live, as live / sound memory that is never undone. The shadow is a full copy taken after this,
+        // so nothing older is needed.
+        for (uint8_t* m : {psp_wmap_other, psp_wmap_io}) psp_wmap_take(m, 0, PSP_MEM_SIZE, nullptr, true);
     }
     if (!on && g_journal && (psp_wmap_get() == g_jmap || psp_wmap_get() == g_dmap)) psp_wmap_set(nullptr);   // (called on the game thread)
     g_journal = on;

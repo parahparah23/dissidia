@@ -206,6 +206,11 @@ std::string new_device_id() {
 }
 
 // ---------------- one sync run ----------------
+struct FileGate {   // Options::gate, held for as long as this lives
+    std::unique_lock<std::mutex> lk;
+    explicit FileGate(const Options& o) { if (o.gate) lk = std::unique_lock<std::mutex>(*o.gate); }
+};
+
 struct Run {
     Provider& p;
     const Options& o;
@@ -215,14 +220,19 @@ struct Run {
     std::map<std::string, Meta> remote;
     std::set<std::string> remote_blobs;
     const char* pull_reason = psp_savebackup::kCloudDownload;   // the backup a replaced local save goes into
+    enum class Meanwhile { Nothing, InUse, Changed } meanwhile = Meanwhile::Nothing;   // why a finished download was not put in place
+    std::string target;                                         // the folder the last download was for
 
     Run(Provider& p_, const Options& o_) : p(p_), o(o_) { st = load_state(o.state_path); }
 
     bool included(const std::string& sfx) const { return !o.include || o.include(sfx); }
+    bool in_use(const std::string& sfx) const { return o.in_use && o.in_use(sfx); }
 
     void scan_local() {
         local.clear(); local_hash.clear();
-        for (const psp_savemgr::SaveInfo& s : psp_savemgr::scan(o.saves_root)) {
+        std::vector<psp_savemgr::SaveInfo> found;
+        { FileGate gate(o); found = psp_savemgr::scan(o.saves_root); }
+        for (const psp_savemgr::SaveInfo& s : found) {
             if (!plain_suffix(s.suffix) || !included(s.suffix)) continue;
             auto it = local.find(s.suffix);
             if (it != local.end() && it->second.disc == o.disc_id) continue;   // keep this install's own ID's save
@@ -230,7 +240,8 @@ struct Run {
             local[s.suffix] = s;
         }
         for (auto& kv : local) {
-            const std::string h = hash_save(kv.second.path);
+            std::string h;
+            { FileGate gate(o); h = hash_save(kv.second.path); }
             if (h.empty()) continue;
             local_hash[kv.first] = h;
         }
@@ -280,9 +291,21 @@ struct Run {
     }
 
     std::string push(const std::string& sfx, bool keep_old_remote) {
-        const psp_savemgr::SaveInfo& s = local.at(sfx);
+        psp_savemgr::SaveInfo& s = local.at(sfx);
         Bytes blob;
-        if (std::string e = pack_save(s.path, &blob); !e.empty()) return e;
+        std::string summary;
+        {
+            // The game may have saved again since the scan: hash, description and content are read together here, so the
+            // .meta always describes the bytes that go up.
+            FileGate gate(o);
+            if (std::string e = pack_save(s.path, &blob); !e.empty()) return e;
+            const std::string h = hash_save(s.path);
+            if (h.empty()) return "cannot read the save";
+            local_hash[sfx] = h;
+            psp_savemgr::SaveInfo now;
+            if (psp_savemgr::read_save(s.path, &now, false)) s = now;
+            summary = psp_savemgr::save_summary(s.path);
+        }
         if (keep_old_remote && remote_blobs.count(sfx)) {
             Bytes old;
             if (p.get(sfx + ".save", &old).empty()) p.put(sfx + ".bak", old);   // best effort: a one-slot undo
@@ -297,7 +320,7 @@ struct Run {
         m.device_name = o.device_name;
         m.savetitle = psp_savemgr::one_line(s.savetitle);
         m.detail = psp_savemgr::one_line(s.detail);
-        m.summary = psp_savemgr::save_summary(s.path);
+        m.summary = summary;
         const std::string t = meta_to_text(m);
         if (std::string e = p.put(sfx + ".meta", Bytes(t.begin(), t.end())); !e.empty()) return e;
         remote[sfx] = m;
@@ -306,7 +329,10 @@ struct Run {
         return "";
     }
 
+    // Downloads the cloud copy and puts it in place. "" with `meanwhile` set: it was not, because the game loaded or
+    // changed this save while the download ran.
     std::string pull(const std::string& sfx) {
+        meanwhile = Meanwhile::Nothing;
         const Meta& m = remote.at(sfx);
         Bytes blob;
         if (std::string e = p.get(sfx + ".save", &blob); !e.empty()) return e;
@@ -322,10 +348,15 @@ struct Run {
         psp_savemgr::SaveInfo info;
         if (!psp_savemgr::read_save(S(dir), &info, false)) return "downloaded save has no valid PARAM.SFO";
         std::string local_disc = psp_savemgr::valid_disc_id(o.disc_id) ? o.disc_id : disc;
-        std::string existing = o.existing ? o.existing(sfx) : "";
-        if (existing.empty()) { auto it = local.find(sfx); if (it != local.end()) existing = it->second.name; }
+        FileGate gate(o);
+        const auto mine = local.find(sfx);
+        const std::string existing = mine != local.end() ? mine->second.name : o.existing ? o.existing(sfx) : "";
         std::string d, x;
         if (!existing.empty() && psp_savemgr::split_name(existing, &d, &x)) local_disc = d;
+        target = S(P(o.saves_root) / P(local_disc + sfx));
+        if (in_use(sfx)) { meanwhile = Meanwhile::InUse; return ""; }
+        // `decide` compared these bytes (none: the slot was empty); others by now = this device changed it too
+        if (hash_save(target) != (mine != local.end() ? local_hash.at(sfx) : "")) { meanwhile = Meanwhile::Changed; return ""; }
         std::string name;
         if (std::string e = psp_savemgr::copy_save(info, o.saves_root, local_disc, true, &name, o.backup_root, pull_reason); !e.empty())
             return e;
@@ -347,13 +378,16 @@ struct Run {
             const std::string who = r->second.device_name.empty() ? "another device" : r->second.device_name;
             if (l == local_hash.end()) { st.base.erase(sfx); it.action = Action::Same; it.note = "deleted"; return it; }
             if (!base.empty() && l->second == base) {      // unchanged here since: delete it here too (into the backups)
-                if (!o.allow_pull) { it.action = Action::Skipped; it.note = "deleted on " + who + "; removed here at the next sync"; return it; }
-                const std::string e = psp_savebackup::set_aside(local.at(sfx).path, o.backup_root, psp_savebackup::kDeleted);
-                if (!e.empty()) { it.action = Action::Error; it.note = e; return it; }
-                st.base.erase(sfx);
-                it.action = Action::Removed;
-                it.note = "deleted on " + who + " (this device's copy is in the backups)";
-                return it;
+                FileGate gate(o);
+                if (!o.allow_pull || in_use(sfx)) { it.action = Action::Skipped; it.note = "deleted on " + who + "; removed here at the next sync"; return it; }
+                if (hash_save(local.at(sfx).path) == base) {
+                    const std::string e = psp_savebackup::set_aside(local.at(sfx).path, o.backup_root, psp_savebackup::kDeleted);
+                    if (!e.empty()) { it.action = Action::Error; it.note = e; return it; }
+                    st.base.erase(sfx);
+                    it.action = Action::Removed;
+                    it.note = "deleted on " + who + " (this device's copy is in the backups)";
+                    return it;
+                }
             }
             const std::string err = push(sfx, false);   // changed here after the delete (or no history): it stays, and goes up again
             it.action = err.empty() ? Action::Pushed : Action::Error;
@@ -373,18 +407,15 @@ struct Run {
             it.note = err.empty() ? "uploaded (new)" : err;
         } else if (l == local_hash.end()) {            // only there
             if (!o.allow_pull) { it.action = Action::Skipped; it.note = "in the cloud; downloaded at the next sync"; return it; }
-            err = pull(sfx);
-            it.action = err.empty() ? Action::Pulled : Action::Error;
-            it.note = err.empty() ? "downloaded (new)" : err;
+            it = take_remote(it, "downloaded (new)");
         } else if (!base.empty() && base == r->second.hash) {
             err = push(sfx, false);
             it.action = err.empty() ? Action::Pushed : Action::Error;
             it.note = err.empty() ? "uploaded" : err;
         } else if (!base.empty() && base == l->second) {
             if (!o.allow_pull) { it.action = Action::Skipped; it.note = "newer in the cloud; downloaded at the next sync"; return it; }
-            err = pull(sfx);
-            it.action = err.empty() ? Action::Pulled : Action::Error;
-            it.note = err.empty() ? "downloaded" : err;
+            if (in_use(sfx)) { it.action = Action::Skipped; it.note = kInUse; return it; }
+            it = take_remote(it, "downloaded");
         } else {
             it.action = Action::Conflict;
             it.note = "changed on both sides";
@@ -396,6 +427,24 @@ struct Run {
         return it;
     }
 
+    static constexpr const char* kInUse = "newer in the cloud, but the game is using this device's save; downloaded at the next start";
+
+    // pull() and what became of it; `note` = the text for a download that is in place.
+    Item take_remote(Item it, const std::string& note) {
+        const std::string err = pull(it.suffix);
+        if (!err.empty()) { it.action = Action::Error; it.note = err; }
+        else if (meanwhile == Meanwhile::InUse) { it.action = Action::Skipped; it.note = kInUse; }
+        else if (meanwhile == Meanwhile::Changed) {
+            psp_savemgr::SaveInfo now;
+            if (psp_savemgr::read_save(target, &now, false)) {
+                it.action = Action::Conflict;
+                it.note = "changed on both sides";
+                it.local_mtime = now.mtime;
+            } else { it.action = Action::Skipped; it.note = "removed here while it was downloaded"; }
+        } else { it.action = Action::Pulled; it.note = note; }
+        return it;
+    }
+
     Item apply(const std::string& sfx, Choice c, Item it) {
         std::string err;
         if (c == Choice::KeepLocal) {
@@ -404,10 +453,8 @@ struct Run {
             it.note = err.empty() ? "kept this device's save (the cloud copy is kept as " + sfx + ".bak)" : err;
         } else if (c == Choice::KeepRemote) {
             pull_reason = psp_savebackup::kCloudConflict;
-            err = pull(sfx);
+            it = take_remote(it, "took the cloud save (yours is in the backup folder)");
             pull_reason = psp_savebackup::kCloudDownload;
-            it.action = err.empty() ? Action::Pulled : Action::Error;
-            it.note = err.empty() ? "took the cloud save (yours is in the backup folder)" : err;
         } else {
             it.action = Action::Skipped;
             it.note = "left alone";

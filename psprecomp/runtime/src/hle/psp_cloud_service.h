@@ -4,17 +4,21 @@
 // on the worker thread.
 //
 // When things run:
-//   start-up        a full sync (uploads and downloads) when enabled; the savedata HLE waits for it (wait_ready) before the
-//                   game's first save dialog, so a download never replaces a save the game is reading
-//   after a save    a full sync a few seconds later (debounced); the savedata HLE waits for a running sync before the game's next
-//                   save dialog, so a download never lands while the game is reading a save
+//   start-up        a full sync (uploads and downloads) when enabled
+//   after a save    a full sync a few seconds later (debounced)
 //   on request      "Sync now" from a menu: full sync
+//   at quit         a sync still waiting for its few seconds runs at once, uploads only
+// The game's save dialogs and a running sync: a dialog that begins waits for the start-up sync and for a sync asked for by
+// hand (dialog_should_wait), never for the one after a save. files_gate() keeps the two apart while files are touched; a sync
+// holds it for a moment at a time, never across the network. The automatic syncs replace no save the running game has
+// loaded or written (slot_used): the game would write its older state over it.
 // Conflicts (both sides changed) are never resolved silently: they wait in status().items until resolve() is called.
 #pragma once
 
 #include "psp_cloudsync.h"
 
 #include <ctime>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -51,8 +55,8 @@ struct Status {
 
 // Loads cloud.ini and remembers the paths. Safe to call again (a new game directory).
 void init(const Paths& p);
-// Stops the worker (lets a running transfer finish for up to wait_ms).
-void shutdown(int wait_ms = 3000);
+// Stops the worker: lets what is running or waiting finish for up to wait_ms. False = it was still working then.
+bool shutdown(int wait_ms = 3000);
 
 bool initialised();                     // init() was called (the game's folders are known)
 
@@ -75,6 +79,11 @@ Status status();
 std::string device_name();
 // Waits until no sync is running (true) or the timeout passes (false). Conflicts waiting for a choice do not block it.
 bool wait_ready(int timeout_ms);
+
+// For the savedata HLE (see the top of this file); none of these waits.
+bool dialog_should_wait();
+std::mutex& files_gate();
+void slot_used(const std::string& suffix);
 
 inline const char* provider_name(Provider p) {
     switch (p) {

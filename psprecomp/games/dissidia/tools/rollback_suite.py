@@ -168,7 +168,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     # A lock-step link (ROLLBACK=0) logs no 'check at frame N agrees' line (comm_battle.cpp prints those for rollback
     # links only; a lock-step mismatch ends the battle with 'the battles differ', caught by battle_not_ended_early): its
     # checks are counted from the summary line.
-    if rb_off and not os.environ.get('RBQA_LSCHECKS_OLD'):
+    if (rb_off or sc.get('expect') == 'rb_off_one') and not os.environ.get('RBQA_LSCHECKS_OLD'):   # (rb_off_one: the copy with rollback steps down, both run in lock step)
         for _, s_, g in evs(tails, 'lsstat'):
             M['checks_agree'][s_] = max(M['checks_agree'].get(s_, 0), int(g[1]))
     M['checks_differ'] = {s: sum(1 for a in differ if a[1] == s) for s in tails}

@@ -2,7 +2,7 @@
 
 Written 9 Dec 2026 from the menu-overlay Ghidra export (`DISSIDIA_GHIDRA_OUT=~/dissidia/ghidra_out_menu python3 tools/gh.py ADDR`) and the recompiled C++
 (`tools/fn_view.py --gen ~/dissidia/work_tsgen6/overlays/menu/generated 0xADDR`; the Ghidra export misses many functions, e.g. `0x08A78100`, `0x08A779F8`, all
-`0x08A6Dxxx` state bodies: those were read with fn_view). Overlay data (vtables, tables) from `data_sections.cpp` (segment `0x089DD4C0`).
+`0x08A6Dxxx` state bodies: those were read with fn_view). Overlay data (vtables, tables) from `<work>/OVL_MENU_APP.bin` (loaded at `0x089DD4C0`).
 Tags: **[C]** confirmed from the code read (address given), **[G]** guess. Texts are cited as `mess_pk_multi_lobby_0 0/N` (`~/dissidia/text_dump/mess_pk_multi_lobby_0.txt`;
 the pak name string is at `0x08A74AD4`, used by the text object `FUN_08A745C4`). Background: [menu-comm.md](menu-comm.md) (entry, `LBY` app, prep app), [lobby.md](lobby.md) (net layer),
 [multiplayer.md](multiplayer.md) (battle net object).

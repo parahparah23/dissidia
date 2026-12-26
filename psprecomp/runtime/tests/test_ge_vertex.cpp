@@ -15,7 +15,8 @@
 
 // psp_ge_vertex.cpp asks the draw module whether a frame trace is armed; the test links only the vertex decoder.
 bool ge_draw_frame_trace_on() { return false; }
-bool ge_draw_hud_follow_scale(const GeState&, float*) { return false; }
+bool ge_draw_follow_mark(const GeState&, const DecodedVertex*, size_t) { return false; }
+float ge_draw_hud_follow_scale() { return 1.0f; }
 bool ge_draw_through_ip(float, float, float*, float*) { return false; }
 
 static int failures = 0;

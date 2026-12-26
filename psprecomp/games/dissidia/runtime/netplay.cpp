@@ -587,6 +587,8 @@ void send_plan(const RsPlan& p) {
 void send_data(const RsPlan& p) {
     for (size_t i = 0; i < p.ch.size(); i++) { std::vector<uint8_t> b = {'R', 'D', 1}; rs_put32(b, p.id); rs_put16(b, (uint16_t)i); b.insert(b.end(), p.data[i].begin(), p.data[i].end()); rs_send(b); }
 }
+// A piece as add_chunks makes it: one word by itself, or a part of a fighter's block.
+bool chunk_ok(const RsChunk& c) { return c.off >= 0x8000 ? c.len == 4 : c.len && c.len <= BLOCK && !(c.len & 3) && c.off + c.len <= BLOCK_END; }
 void rs_pump(uint32_t frame) {
     uint8_t src[6], buf[0x1000]; int n;
     while ((n = psp_adhoc_side_recv(CH_RESYNC, src, buf, sizeof buf)) >= 0) {
@@ -597,6 +599,7 @@ void rs_pump(uint32_t frame) {
             if (id == g_plan.id || n < 13 + 7 * cnt || cnt > 48 || dissidia_tagteam_roster_host()) continue;
             RsPlan p; p.id = id; p.fp = fp;
             for (int i = 0; i < cnt; i++) { const uint8_t* q = buf + 13 + 7 * i; p.ch.push_back({q[0], rs_get16(q + 1), rs_get16(q + 3), rs_get16(q + 5)}); }
+            if (!std::all_of(p.ch.begin(), p.ch.end(), chunk_ok)) continue;
             p.data.assign(p.ch.size(), {});
             g_plan = std::move(p);
             std::fprintf(stderr, "[RESYNC] plan %u from %s: patch at frame %u (now %u), %d chunk(s)%s\n", id, rs_mac(src).c_str(), fp, frame, cnt, fp <= frame ? " - TOO LATE" : "");
@@ -667,9 +670,10 @@ void rs_frame_start(uint32_t frame) {   // before the frame's hash: pump, apply 
         std::fprintf(stderr, "[RESYNC] plan %u: mismatch at frame %u (%d field(s), first %s): host patches frame %u, %zu chunk(s)\n", g_plan.id, ev.frame, ev.count, ev.count ? g_names[ev.fields[0]] : "?", g_plan.fp, g_plan.ch.size());
         send_plan(g_plan); g_plan.resent_p = 1;
     }
-    if (g_plan.id && g_plan.applied && !g_plan.result_done && frame >= g_plan.fp + 30) {
+    static const uint32_t hold = std::max(30u, 6u * static_cast<uint32_t>(psp_netplay_check_every()));   // 6 checks, or 30 frames
+    if (g_plan.id && g_plan.applied && !g_plan.result_done && frame >= g_plan.fp + hold) {
         g_plan.result_done = true; g_patch_fails = 0; g_widen = false; g_patch_fields.clear();
-        std::fprintf(stderr, "[RESYNC] plan %u: result OK: NETSYNC matches for the 30 frames after patch frame %u\n", g_plan.id, g_plan.fp);
+        std::fprintf(stderr, "[RESYNC] plan %u: result OK: NETSYNC matches for the %u frames after patch frame %u\n", g_plan.id, hold, g_plan.fp);
     }
 }
 void rs_test_corrupt(uint32_t frame) {
@@ -724,7 +728,7 @@ void dissidia_netplay_frame_delivered_rb(uint32_t frame) { g_ls_frame = frame; g
 // here once a confirmed frame was found to differ.
 void dissidia_netplay_ring_capture(uint32_t frame) { if (ring_on()) ring_capture(frame); }
 void dissidia_netplay_submit_confirmed(uint32_t frame, const uint32_t* v, int n) {
-    if (psp_netplay_sync_check()) psp_netplay_submit_state(frame, v, n);
+    if (psp_netplay_sync_check() && frame % static_cast<uint32_t>(psp_netplay_check_every()) == 0) psp_netplay_submit_state(frame, v, n);
     if (!ring_on() || g_ring_dumped) return;
     const uint32_t bad = psp_netplay_first_mismatch();
     if (bad == 0xFFFFFFFFu) return;
@@ -735,10 +739,10 @@ void dissidia_netplay_frame_delivered(uint32_t frame) {
     g_ls_frame = frame; g_hw_frame = frame;
     stall_watch_start(); g_wd_frame = frame; g_wd_ms = wd_now();
     if (!g_ram) return;
-    // The check's hashes (2 fighters x 4352 words, byte-wise FNV, plus a ~640 B packet) are taken every
-    // PSPRECOMP_NETSYNC_EVERY-th frame (default 1 = every frame; about 0.1% of a frame). Every machine uses the frame
-    // number, so the compared frames agree; a difference is found late by at most the interval minus one.
-    static const uint32_t every = [] { const char* e = std::getenv("PSPRECOMP_NETSYNC_EVERY"); const int v = e ? std::atoi(e) : 1; return static_cast<uint32_t>(v < 1 ? 1 : v > 30 ? 30 : v); }();
+    // The check's hashes (2 fighters x 4352 words, byte-wise FNV, plus a 339 B packet to everyone) are taken every 10th
+    // frame (PSPRECOMP_NETSYNC_EVERY). Every machine uses the frame number, so the compared frames agree; a difference
+    // is found late by at most the interval minus one.
+    static const uint32_t every = static_cast<uint32_t>(psp_netplay_check_every());
     static double cost_us = 0; static uint32_t cost_n = 0;
     using SC = std::chrono::steady_clock; auto lap = [](SC::time_point& t) { const auto n = SC::now(); const double us = std::chrono::duration<double, std::micro>(n - t).count(); t = n; return us; };
     static double a_rs = 0, a_hash = 0, a_dump = 0, a_raw = 0, a_ring = 0; static uint32_t a_n = 0; static SC::time_point a_t0 = SC::now(); static double w0 = 0; static uint32_t k0 = 0;
@@ -746,7 +750,8 @@ void dissidia_netplay_frame_delivered(uint32_t frame) {
     rs_test_corrupt(frame);
     rs_frame_start(frame);
     a_rs += lap(tl);
-    if (psp_netplay_sync_check() && (frame % every) == 0) {
+    if (psp_netplay_sync_check() && (frame % every) != 0) dump_start(frame);
+    else if (psp_netplay_sync_check()) {
         const auto t0 = std::chrono::steady_clock::now();
         uint32_t vals[NVALUES]; const int n = collect(vals); psp_netplay_submit_state(frame, vals, n); dump_start(frame);
         cost_us += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();

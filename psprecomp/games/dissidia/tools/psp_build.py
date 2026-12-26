@@ -9,6 +9,9 @@ The same four steps as pipeline.sh, in Python so a Windows install needs no bash
                 or the source tree's runtime/ (developers)
   4. build      cmake --build -> <work>/build/psprecomp_runtime
 
+The game that is already in <work>/build stays and can be played until the new one is finished: a build with an SDK links into
+<work>/build/new and moves the result into place at the end.
+
   psp_build.py <workdir> [--sdk DIR | --repo DIR] [--game DIR] [--psprecomp BIN] [--toolchain DIR]
                          [--jobs N] [--force] [--progress]
 
@@ -37,6 +40,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -53,6 +57,13 @@ PROGRESS = False
 
 def say(msg):
     print(msg, flush=True)
+
+
+def safe_output():
+    """A letter that the PC's code page does not have (in a folder name, in a compiler message) is printed as "?": it must not end the build."""
+    for f in (sys.stdout, sys.stderr):
+        if hasattr(f, "reconfigure"):
+            f.reconfigure(errors="replace")
 
 
 def tag(kind, text=""):
@@ -99,6 +110,131 @@ def run(cmd, env=None, cwd=None, filt=None):
             filt(line)
     if p.wait() != 0:
         die("%s failed (exit %d)" % (os.path.basename(cmd[0]), p.returncode))
+
+
+def cache_value(build, name):
+    """A value of a build folder's CMakeCache.txt, None without one. CMake writes that file in UTF-8, whatever the code page of the PC is."""
+    try:
+        with open(os.path.join(build, "CMakeCache.txt"), encoding="utf-8", errors="replace") as f:
+            m = re.search(r"^%s:[A-Z]+=(.*)$" % re.escape(name), f.read(), re.M)
+    except OSError:
+        return None
+    return m.group(1) if m else None
+
+
+def same_path(a, b):
+    """Two paths as text, None for "no path": CMake writes forward slashes on Windows too, and Windows ignores upper and lower case."""
+    a, b = (os.path.normcase(os.path.normpath(p.strip())) if p else "" for p in (a, b))
+    return a == b
+
+
+def is_link(p):
+    """A symlink or a Windows junction (os.path.islink() knows only the first)."""
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or getattr(st, "st_reparse_tag", 0) == 0xA0000003   # IO_REPARSE_TAG_MOUNT_POINT
+
+
+def rm(p):
+    """Deletes a file or a folder, read-only ones too; of a link only the link. True when nothing is there any more."""
+    for last in (False, True):
+        try:
+            if os.path.isdir(p) and not is_link(p):
+                for n in os.listdir(p):
+                    rm(os.path.join(p, n))
+                os.rmdir(p)
+            else:
+                os.remove(p)
+        except PermissionError:
+            if not last and not is_link(p):
+                try:
+                    os.chmod(p, stat.S_IRWXU)
+                    continue
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        break
+    return not os.path.lexists(p)
+
+
+def set_aside(p):
+    """Renames a file to a free name (<p>.replaced) and returns that: Windows lets a running program be renamed, not deleted or replaced."""
+    for i in range(100):
+        old = "%s.replaced%s" % (p, i or "")
+        if rm(old):
+            os.rename(p, old)
+            return old
+    raise OSError("no free name to move %s out of the way" % p)
+
+
+def set_aside_files(p):
+    """What set_aside(p) left because it was running, the latest last."""
+    d, n = os.path.split(p)
+    found = [os.path.join(d, f) for f in os.listdir(d) if re.match(re.escape(n) + r"\.replaced\d*$", f)]
+    return sorted(found, key=lambda f: os.stat(f).st_mtime)
+
+
+def put_back(old, target):
+    """What set_aside() moved gets its name again."""
+    for wait in (0.1,) * 30 + (0,):
+        try:
+            os.rename(old, target)
+            return
+        except OSError:
+            if not wait:
+                raise
+        time.sleep(wait)
+
+
+def put_in_place(new, target):
+    """The finished file `new` becomes `target`. When that is not possible (OSError), the old target is still there."""
+    try:
+        with open(new, "rb+") as f:   # on the disk first: a power cut leaves the old file or the whole new one
+            os.fsync(f.fileno())
+    except OSError:
+        pass
+    for wait in (0.5,) * 10 + (0,):   # a virus scanner can hold a new program for a moment
+        try:
+            os.replace(new, target)
+            return
+        except OSError:
+            if not os.path.lexists(new) or not (wait or os.path.lexists(target)):
+                raise
+        old = None
+        try:
+            if os.path.lexists(target):   # (set_aside() empties the name it uses: without a target the game of a power cut may be there)
+                old = set_aside(target)
+                os.replace(new, target)
+                rm(old)
+                return
+        except OSError:
+            if old:
+                put_back(old, target)
+            if not wait:
+                raise
+        time.sleep(wait)
+
+
+def write_file(path, text):
+    """A small text file, whole or unchanged. Not written at all (no space): the old one is deleted, it would say something wrong."""
+    try:
+        with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        put_in_place(path + ".part", path)
+    except OSError:
+        rm(path + ".part")
+        rm(path)
+
+
+def read_file(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
 
 
 def mem_free_kb():
@@ -163,27 +299,10 @@ def android_build(a, work, env, jobs, exe):
     ab.fetch_ndk(adir, say, tag, die)
     bd, tc = ab.write_toolchain(adir, work)
     cache = os.path.join(bd, "CMakeCache.txt")
-    if os.path.isfile(cache) and os.path.realpath(re.search(r"^CMAKE_HOME_DIRECTORY:INTERNAL=(.*)$", open(cache).read(), re.M).group(1)) != os.path.realpath(os.path.join(adir, "sdk")):
+    home = cache_value(bd, "CMAKE_HOME_DIRECTORY")
+    if os.path.isfile(cache) and not (home and same_path(os.path.realpath(home), os.path.realpath(os.path.join(adir, "sdk")))):
         shutil.rmtree(bd + os.sep + "CMakeFiles", ignore_errors=True)
         os.remove(cache)
-    # Zip archives carry no time zone: a release built in UTC and unpacked west of it has files dated in the FUTURE, so
-    # ninja regenerates build.ninja forever ("still dirty after 100 tries"). Pull any future timestamp of the build
-    # inputs back to now.
-    now = time.time()
-    fixed = 0
-    for top in {src, os.path.join(repo, "toolchain") if not a.toolchain else os.path.abspath(a.toolchain), game, os.path.join(work, "output"),
-                os.path.join(work, "overlays")}:
-        for dp, dns, fns in os.walk(top):
-            for fn in fns:
-                fp = os.path.join(dp, fn)
-                try:
-                    if os.stat(fp).st_mtime > now:
-                        os.utime(fp, (now, now))
-                        fixed += 1
-                except OSError:
-                    pass
-    if fixed:
-        say("Fixed %d files dated in the future (time zone of the archive)" % fixed)
     ovl = ";".join(os.path.join(work, "overlays", n) for n in ("battle", "menu", "extra", "supacc", "xmods"))
     v = ab.load_versions(adir)
     run(["cmake", "-S", os.path.join(adir, "sdk"), "-B", bd, "-G", "Ninja", "-DCMAKE_TOOLCHAIN_FILE=" + tc, "-DCMAKE_BUILD_TYPE=Release",
@@ -230,23 +349,203 @@ def cpu_has_v3():
 
 def tidy_work(work):
     """Wizard installs (PSPRECOMP_TIDY=1): delete the intermediates of a finished desktop build from the install folder: the generated
-    code, the analysis and the extracted EBOOT / overlay files (about 0.5 GB; the build folder, the object cache and the compiler cache
-    stay so an update recompiles only what changed). Everything is made again by the next run (hydrated from the shipped analysis and the
-    disc in disc0; eboot_elf above) so updates still work. Never fatal."""
+    code, the analysis, the extracted EBOOT / overlay files, and in the build folder the objects and libraries the game was linked from
+    (the object cache has every object of the game, so an update still compiles only what changed). Everything is made again by the next
+    run (hydrated from the shipped analysis and the disc in disc0; eboot_elf above) so updates still work. Never fatal."""
     gone = 0
     for n in sorted(os.listdir(work)):
         p = os.path.join(work, n)
         if n in ("output", "overlays", "eboot_image.bin", ".recompile.stamp") or \
            re.match(r"(analysis.*\.json|EBOOT\.(dec\.elf|enc\.bin)|OVL_[A-Z_]+\.bin)$", n):
-            try:
-                if os.path.isdir(p) and not os.path.islink(p):
-                    shutil.rmtree(p)
-                else:
-                    os.remove(p)
-                gone += 1
-            except OSError:
-                pass
+            gone += rm(p)
+    for d, dirs, files in os.walk(os.path.join(work, "build")):
+        dirs[:] = [n for n in dirs if not is_link(os.path.join(d, n))]
+        for n in files:
+            if n.endswith((".o", ".obj", ".a", ".lib")) or n == ".ninja_deps":
+                gone += rm(os.path.join(d, n))
     say("Tidied %d work items from %s" % (gone, work))
+
+
+# what CMake, ninja and this file make in a build folder besides the game
+BUILD_MADE = re.compile(r"(CMakeCache\.txt|CMakeFiles|cmake_install\.cmake|compile_commands\.json|build\.ninja|Makefile|\.ninja_.*|recomp_build|"
+                        r"objcache\.manifest|new|toolchain\.sha256|.*\.(o|obj|a|lib))$")
+
+
+def start_over(build):
+    """Empties a build folder; the game the player starts, and what somebody else put there, stay."""
+    for n in os.listdir(build):
+        if BUILD_MADE.match(n):
+            rm(os.path.join(build, n))
+    if os.path.lexists(os.path.join(build, "CMakeCache.txt")):
+        die("%s cannot be deleted: close the programs that use this folder and build again" % os.path.join(build, "CMakeCache.txt"))
+
+
+def link_cache(d):
+    """zig's cache folder of the link: libc++, the start-up code and the import libraries, made once. An older version kept a copy of every
+    object of the game in it as well: such a folder is deleted once, as a whole, because zig keeps lists of what is in it."""
+    old, mark = d + ".old", os.path.join(d, "link-only")
+    rm(old)
+    if os.path.isfile(mark):
+        return
+    try:
+        if os.path.lexists(d):
+            os.rename(d, old)
+        os.makedirs(d)
+        open(mark, "w").close()
+    except OSError:   # in use: the next build
+        return
+    rm(old)
+
+
+def release_id(sdk):
+    """What tells one release's game from another's, from the release.json next to the SDK; None when the SDK is not in a release."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(sdk)), "release.json"), encoding="utf-8") as f:
+            r = json.load(f)
+        return {k: str(r[k]) for k in ("version", "rebuild_fingerprint", "relink_fingerprint")}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def unknown_game(work, sdk, exe):
+    """At the start of a build: a game without a record of its release (built_for.json, desktop_build) gets one that says "not known". When
+    this build does not get to its end, the wizard then knows that the game is the one from before."""
+    build = os.path.join(work, "build")
+    record, release = os.path.join(build, "built_for.json"), release_id(sdk)
+    if release and os.path.isfile(os.path.join(build, "psprecomp_runtime" + exe)) and not os.path.isfile(record):
+        write_file(record, json.dumps(dict.fromkeys(release, "")) + "\n")
+
+
+def desktop_build(a, work, game, repo, env, tc_file, jobs, exe):
+    """Steps 4-5 for this PC: configure, compile the generated game, link it with the runtime."""
+    global SOFT
+    step(4, "Configuring the build")
+    build = os.path.join(work, "build")
+    src = os.path.abspath(a.sdk) if a.sdk else os.path.join(repo, "runtime")
+    binary = os.path.join(build, "psprecomp_runtime" + exe)
+    new = os.path.join(build, "new") if a.sdk else build   # where the link writes; a developer's build stays as CMake makes it
+    linked = os.path.join(new, os.path.basename(binary))
+    # x86_level.txt: the launchers compare it with the CPU, an install copied to an older PC must be built again.
+    # built_for.json: the wizard compares it with its release.json, so that it notices a game from before an update that did not finish.
+    level_file, record, tc_stamp = (os.path.join(build, n) for n in ("x86_level.txt", "built_for.json", "toolchain.sha256"))
+    stale_v3 = (binary[:-4] + ".v3.exe") if exe else binary + ".v3"   # of an old two-binary install: the new game would hand over to it
+    release = release_id(a.sdk) if a.sdk else None
+    tidy = os.environ.get("PSPRECOMP_TIDY") == "1"
+    os.makedirs(build, exist_ok=True)
+    if a.sdk:
+        was = set_aside_files(binary)
+        if was and not os.path.lexists(binary):   # the power went between the two renames of put_in_place
+            try:
+                put_back(was.pop(), binary)
+            except OSError as e:
+                say("The game from before stays set aside (%s); this build makes a new one" % e)
+        for p in was + set_aside_files(stale_v3) + [new]:
+            rm(p)
+        unknown_game(work, a.sdk, exe)
+
+    # Another compiler, or another one under the same path (an update of the release folder): nothing it made can be used.
+    tc_id = ""
+    if tc_file and os.path.isfile(os.path.join(os.path.dirname(tc_file), "toolchain.json")):
+        tc_id = sha256_files([os.path.join(os.path.dirname(tc_file), "toolchain.json")])
+    if os.path.isfile(os.path.join(build, "CMakeCache.txt")) and \
+            not (same_path(cache_value(build, "CMAKE_TOOLCHAIN_FILE"), tc_file) and read_file(tc_stamp).strip() == tc_id):
+        say("Build dir was configured with a different toolchain; reconfiguring from scratch")
+        start_over(build)
+    if tc_id:
+        write_file(tc_stamp, tc_id + "\n")
+    if tc_file:
+        env["PSPRECOMP_ZIG_OBJ_CACHE"] = os.path.join(work, ".zig-cache-obj")
+        rm(env["PSPRECOMP_ZIG_OBJ_CACHE"])
+        if tidy:
+            link_cache(env["ZIG_GLOBAL_CACHE_DIR"])
+
+    ovl = ";".join(os.path.join(work, "overlays", n) for n in ("battle", "menu", "extra", "supacc", "xmods"))
+    sdk3 = os.path.join(os.path.dirname(os.path.abspath(a.sdk)), "sdk_v3") if a.sdk else ""
+    # One compile, not two: on a CPU with x86-64-v3 the game binary itself is the v3 build (sdk_v3); the standard build is only the fallback
+    # when that fails (or PSPRECOMP_NO_V3=1, a CPU without v3, no sdk_v3). main.cpp then finds no .v3 next to it and just runs.
+    v3_only = bool(a.sdk and not os.environ.get("PSPRECOMP_NO_V3")
+                   and os.path.isfile(os.path.join(sdk3, "CMakeLists.txt")) and cpu_has_v3())
+
+    def configure_and_compile(level):
+        src_dir = sdk3 if level == "v3" else src
+        home = cache_value(build, "CMAKE_HOME_DIRECTORY")
+        if home and not same_path(os.path.realpath(home), os.path.realpath(src_dir)):   # the other level's sources: reconfigure from this one
+            for n in ("CMakeCache.txt", "CMakeFiles", ".ninja_log", ".ninja_deps"):
+                rm(os.path.join(build, n))
+        cfg = ["cmake", "-S", src_dir, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DPSPRECOMP_OUTPUT_DIR=" + os.path.join(work, "output"),
+               "-DPSPRECOMP_OVERLAY_DIRS=" + ovl, "-DPSPRECOMP_X86_LEVEL=" + level]
+        if a.sdk:
+            cfg.append("-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=" + (new.replace("\\", "/") if os.name == "nt" else new))
+        else:
+            cfg.append("-DPSPRECOMP_GAME=dissidia")
+        if tc_file:
+            cfg += ["-G", "Ninja", "-DCMAKE_TOOLCHAIN_FILE=" + tc_file, "-DCMAKE_EXE_LINKER_FLAGS=-s"]   # -s: no symbols in the game
+        elif shutil.which("ninja", path=env["PATH"]):
+            cfg += ["-G", "Ninja"] if not os.path.isfile(os.path.join(build, "CMakeCache.txt")) else []
+        launcher = objcache_setup(work, env, build, level)   # ours works without anything installed and survives the release folder changing
+        if launcher:
+            cfg += launcher
+        elif shutil.which("ccache", path=env["PATH"]):
+            cfg.append("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache")
+        run(cfg, env=env)
+
+        step(5, "Compiling the game (the long step; about 1.5 GB RAM per job)" + (" for this CPU (x86-64-v3)" if level == "v3" else ""))
+        pct = re.compile(r"^\[\s*(\d+)%\]")
+        ninja = re.compile(r"^\[(\d+)/(\d+)\]")
+
+        def prog(line):
+            m = pct.match(line)
+            if m:
+                tag("PROGRESS", m.group(1))
+                return
+            m = ninja.match(line)
+            if m and int(m.group(2)):
+                tag("PROGRESS", str(100 * int(m.group(1)) // int(m.group(2))))
+
+        run(["cmake", "--build", build, "-j", str(jobs), "--target", "psprecomp_runtime"], env=env, filt=prog)
+        if not os.path.isfile(linked):
+            die("the build finished but %s is missing" % linked)
+        objcache_done(work, env)
+
+    level_built = ""
+    if v3_only:
+        SOFT = True   # a failure raises here instead of ending the program: the standard build below is the fallback
+        try:
+            configure_and_compile("v3")
+            level_built = "v3"
+        except BaseException as e:   # die() raises RuntimeError
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            say("The x86-64-v3 build failed (%s); building the standard version instead." % e)
+            rm(linked)
+        finally:
+            SOFT = False
+    if not level_built:
+        configure_and_compile("")
+        level_built = "baseline"
+
+    try:
+        if not rm(stale_v3):
+            set_aside(stale_v3)
+        rm(stale_v3 + ".tmp")
+        if linked != binary:
+            put_in_place(linked, binary)
+    except OSError as e:
+        die("the new game is finished but could not replace the old one (%s): close the game and build again" % e)
+    write_file(level_file, level_built + "\n")
+    if release:
+        write_file(record, json.dumps(dict(release, level=level_built)) + "\n")
+    else:
+        rm(record)
+    say("Game built for: %s" % level_built)
+    if linked != binary:
+        rm(new)
+    if tc_file:
+        rm(env["PSPRECOMP_ZIG_OBJ_CACHE"])
+    if tidy:
+        tidy_work(work)
+    tag("DONE", binary)
+    say("\nDone: %s\nRun it: %s" % (binary, os.path.join(game, "tools", "run.sh") + " " + work))
 
 
 def main():
@@ -267,6 +566,7 @@ def main():
                     help="build the Android version (an APK) instead of the desktop game; DIR = the release's android/ folder")
     a = ap.parse_args()
     PROGRESS = a.progress
+    safe_output()
 
     work = os.path.abspath(a.workdir)
     game = os.path.abspath(a.game)
@@ -277,6 +577,7 @@ def main():
     if discdir.home() and not discdir.has_game(os.path.dirname(disc)):
         die("the game's files are not in %s (the folder was deleted?): pick your game file (.iso / .cso) again to build it from the disc" % os.path.dirname(disc))
     env = dict(os.environ)
+    env.setdefault("PYTHONIOENCODING", ":replace")   # safe_output() for the Python tools started here
     # Compile jobs: unless `--jobs N` is given, one per core, and each compile waits in the launcher (objcache.py, the
     # memory gate) until the free memory covers it. Where free memory cannot be read (macOS) or the launcher is off: at
     # most 4. android_build.py has the same rule.
@@ -292,6 +593,8 @@ def main():
             say("Compile jobs: %d (%d cores)" % (jobs, cpus))
 
     exe = ".exe" if os.name == "nt" else ""
+    if a.sdk and not a.android and not a.no_compile:
+        unknown_game(work, a.sdk, exe)
     tc_file = None   # the bundle's CMake toolchain file, when --toolchain is a bundle
     if a.toolchain:
         tc = os.path.abspath(a.toolchain)
@@ -365,7 +668,7 @@ def main():
             out = os.path.join(work, n + ".json")
             if os.path.isfile(out) and not a.force and os.path.getmtime(out) >= os.path.getmtime(os.path.join(shipped, n + ".json.gz")):
                 continue
-            run(PYEXE + ([] if os.environ.get("PYTHONHOME") else ["-I"]) + [os.path.join(HERE, "ship_analysis.py"), "hydrate",
+            run(PYEXE + ([] if os.environ.get("PYTHONHOME") else ["-I", "-X", "utf8"]) + [os.path.join(HERE, "ship_analysis.py"), "hydrate",   # -I ignores PYTHONIOENCODING
                  os.path.join(shipped, n + ".json.gz"), sources[n], out], env=env)
     for name, lo in (("analysis", 5000), ("analysis_battle", 3000), ("analysis_menu", 3000), ("analysis_extra", 40), ("analysis_supacc", 30)):
         with open(os.path.join(work, name + ".json")) as f:
@@ -430,101 +733,7 @@ def main():
         android_build(a, work, env, jobs, exe)
         return
 
-    # ------------------------------------------------------------------ 4. configure + build
-    step(4, "Configuring the build")
-    build = os.path.join(work, "build")
-    src = os.path.abspath(a.sdk) if a.sdk else os.path.join(repo, "runtime")
-    cache = os.path.join(build, "CMakeCache.txt")
-    if os.path.isfile(cache):   # configured with another compiler (e.g. the system one before the bundle was used): start over
-        c = open(cache).read()
-        m = re.search(r"^CMAKE_TOOLCHAIN_FILE:[A-Z]+=(.*)$", c, re.M)
-        if (m.group(1) if m else None) != tc_file:
-            say("Build dir was configured with a different toolchain; reconfiguring from scratch")
-            shutil.rmtree(build, ignore_errors=True)
-    ovl = ";".join(os.path.join(work, "overlays", n) for n in ("battle", "menu", "extra", "supacc", "xmods"))
-    sdk3 = os.path.join(os.path.dirname(os.path.abspath(a.sdk)), "sdk_v3") if a.sdk else ""
-    # One compile, not two: on a CPU with x86-64-v3 the game binary itself is the v3 build (sdk_v3); the standard build is only the fallback
-    # when that fails (or PSPRECOMP_NO_V3=1, a CPU without v3, no sdk_v3). main.cpp then finds no .v3 next to it and just runs.
-    v3_only = bool(a.sdk and not a.android and not os.environ.get("PSPRECOMP_NO_V3")
-                   and os.path.isfile(os.path.join(sdk3, "CMakeLists.txt")) and cpu_has_v3())
-    binary = os.path.join(build, "psprecomp_runtime" + exe)
-    stale_v3 = (binary[:-4] + ".v3.exe") if binary.endswith(".exe") else binary + ".v3"
-    for p in (stale_v3, stale_v3 + ".tmp"):   # an old two-binary install: the standard binary would hand over to a v3 of an older build
-        try: os.remove(p)
-        except OSError: pass
-    stamp_lvl = os.path.join(build, "x86_level.txt")
-    try: os.remove(stamp_lvl)
-    except OSError: pass
-
-    def configure_and_compile(level):
-        src_dir = sdk3 if level == "v3" else src
-        c = os.path.join(build, "CMakeCache.txt")
-        if os.path.isfile(c):   # the other level's sources: reconfigure from this one
-            m = re.search(r"^CMAKE_HOME_DIRECTORY:INTERNAL=(.*)$", open(c).read(), re.M)
-            if m and os.path.realpath(m.group(1)) != os.path.realpath(src_dir):
-                os.remove(c)
-                shutil.rmtree(os.path.join(build, "CMakeFiles"), ignore_errors=True)
-        cfg = ["cmake", "-S", src_dir, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DPSPRECOMP_OUTPUT_DIR=" + os.path.join(work, "output"),
-               "-DPSPRECOMP_OVERLAY_DIRS=" + ovl, "-DPSPRECOMP_X86_LEVEL=" + level]
-        if not a.sdk:
-            cfg.append("-DPSPRECOMP_GAME=dissidia")
-        if tc_file:
-            cfg += ["-G", "Ninja", "-DCMAKE_TOOLCHAIN_FILE=" + tc_file, "-DCMAKE_EXE_LINKER_FLAGS=-s"]   # -s: no debug info (212 -> ~45 MB)
-        elif shutil.which("ninja", path=env["PATH"]):
-            cfg += ["-G", "Ninja"] if not os.path.isfile(c) else []
-        launcher = objcache_setup(work, env, build, level)   # ours works without anything installed and survives the release folder changing
-        if launcher:
-            cfg += launcher
-        elif shutil.which("ccache", path=env["PATH"]):
-            cfg.append("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache")
-        run(cfg, env=env)
-
-        step(5, "Compiling the game (the long step; about 1.5 GB RAM per job)" + (" for this CPU (x86-64-v3)" if level == "v3" else ""))
-        pct = re.compile(r"^\[\s*(\d+)%\]")
-        ninja = re.compile(r"^\[(\d+)/(\d+)\]")
-
-        def prog(line):
-            m = pct.match(line)
-            if m:
-                tag("PROGRESS", m.group(1))
-                return
-            m = ninja.match(line)
-            if m and int(m.group(2)):
-                tag("PROGRESS", str(100 * int(m.group(1)) // int(m.group(2))))
-
-        run(["cmake", "--build", build, "-j", str(jobs), "--target", "psprecomp_runtime"], env=env, filt=prog)
-        if not os.path.isfile(binary):
-            die("the build finished but %s is missing" % binary)
-        objcache_done(work, env)
-
-    global SOFT
-    level_built = ""
-    if v3_only:
-        SOFT = True   # a failure raises here instead of ending the program: the standard build below is the fallback
-        try:
-            configure_and_compile("v3")
-            level_built = "v3"
-        except BaseException as e:   # die() raises RuntimeError
-            if isinstance(e, KeyboardInterrupt):
-                raise
-            say("The x86-64-v3 build failed (%s); building the standard version instead." % e)
-            try: os.remove(binary)
-            except OSError: pass
-        finally:
-            SOFT = False
-    if not level_built:
-        configure_and_compile("")
-        level_built = "baseline"
-    try:
-        with open(stamp_lvl, "w") as f:   # the launchers compare this with the CPU: an install copied to an older PC must be rebuilt
-            f.write(level_built + "\n")
-    except OSError:
-        pass
-    say("Game built for: %s" % level_built)
-    if os.environ.get("PSPRECOMP_TIDY") == "1":
-        tidy_work(work)
-    tag("DONE", binary)
-    say("\nDone: %s\nRun it: %s" % (binary, os.path.join(game, "tools", "run.sh") + " " + work))
+    desktop_build(a, work, game, repo, env, tc_file, jobs, exe)
 
 
 if __name__ == "__main__":

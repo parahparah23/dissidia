@@ -5,6 +5,7 @@
 // on its own worker thread.
 #include "hle/psp_upnp.h"
 #include "psp_platform.h"
+#include "psp_quit.h"
 
 #include <algorithm>
 #include <atomic>
@@ -24,7 +25,7 @@ namespace {
 
 std::mutex g_mu;
 std::condition_variable g_cv;
-bool g_enabled = false, g_started = false, g_quit = false;
+bool g_enabled = false, g_started = false, g_quit = false, g_done = false;   // done: the worker has ended, the forwards are gone
 std::vector<PspUpnpPort> g_ports;     // what to forward (the DSAH path: one UDP port; PPSSPP-compatible mode: every PDP / PTP port, psp_upnp_set_ports)
 std::string g_status = "Off", g_public;
 // the mapping in place (for renewal and removal)
@@ -269,6 +270,9 @@ void worker() {
     }
     lk.unlock();
     remove_mapping();
+    lk.lock();
+    g_done = true;
+    g_cv.notify_all();
 }
 
 void ensure_thread() {
@@ -276,7 +280,7 @@ void ensure_thread() {
     g_started = true;
     psp_plat::net_init();
     std::thread(worker).detach();
-    std::atexit([] { psp_upnp_shutdown(); });   // take the forward down when the game quits (else the one-hour lease runs out)
+    psp_on_quit(psp_upnp_shutdown);   // take the forward down when the game quits (else it stays until the one-hour lease runs out)
 }
 
 }  // namespace
@@ -305,11 +309,10 @@ void psp_upnp_set_ports(const std::vector<PspUpnpPort>& ports) {
 }
 std::string psp_upnp_status() { std::lock_guard<std::mutex> lk(g_mu); return g_status; }
 std::string psp_upnp_public_address() { std::lock_guard<std::mutex> lk(g_mu); return g_public; }
-void psp_upnp_shutdown() {
-    {
-        std::lock_guard<std::mutex> lk(g_mu);
-        if (!g_started) return;
-        g_enabled = false;
-    }
-    remove_mapping();
+void psp_upnp_shutdown() {   // the worker removes the forwards; a router that does not answer holds the quit for a second at most
+    std::unique_lock<std::mutex> lk(g_mu);
+    if (!g_started) return;
+    g_quit = true;
+    g_cv.notify_all();
+    g_cv.wait_for(lk, std::chrono::seconds(1), [] { return g_done; });
 }

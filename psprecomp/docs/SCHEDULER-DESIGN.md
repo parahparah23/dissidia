@@ -93,9 +93,10 @@ scope here.)
 
 ### 1.6 `sceKernelDelayThread` / sleep / sema behavior
 
-- **DelayThread** (`psp_hle_kernel_thread.cpp:296-309`): dispatches pending IO callbacks,
-  calls `sched_yield_point()`, then **`std::this_thread::sleep_for(usec)`**. The host OS thread
-  literally sleeps for the requested microseconds; it does not model a PSP scheduler quantum.
+- **DelayThread** (`hle_sceKernelDelayThread` in `psp_hle_kernel_thread.cpp`): runs the calling
+  thread's pending callbacks, calls `sched_yield_point()`, then sleeps with **`psp_sleep_for(usec)`**
+  (`psp_wait.h`). The host OS thread literally sleeps for the requested microseconds; it does not
+  model a PSP scheduler quantum.
 - **SleepThread** (`:318-325`): `sched_yield_point()` then `psp_thread_sleep_current()`
   (`psp_scheduler.cpp:325-374`), which uses PPSSPP-style `wakeup_count` semantics (pre-woken →
   return immediately; else `WAIT_SLEEP` until `psp_thread_wakeup` sets it back to `READY`),

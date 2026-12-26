@@ -23,9 +23,10 @@ WHY A FILE WAS COMPILED: the parts of the last compile of every source are remem
 part changed (explain): "its code changed", "the header funcs.h changed", "the compiler changed", "the compiler flags changed".
 The builds print the reasons; an update that compiles everything says why.
 
-Objects live in <cache>/<2 hex>/<key>.o. The launcher notes which entry each object of the build folder uses (one small file per
-object in <build>/objcache.manifest/); prune_build() after a build removes all other entries, so the cache holds one copy of the
-game's objects (no growth across updates), also after a build that had nothing to do.
+Objects live in <cache>/<2 hex>/<key>.o, the compiler's list of the headers each one includes (75 KB) compressed in <key>.dz (.d: as
+older versions wrote it). The launcher notes which entry each object of the build folder uses (one small file per object in
+<build>/objcache.manifest/); prune_build() after a build removes all other entries, so the cache holds one copy of the game's objects
+(no growth across updates), also after a build that had nothing to do.
 
 Two uses:
   - a library: android_build.device_build (the phone's own build loop; its object folder is the cache);
@@ -33,6 +34,8 @@ Two uses:
     PSPRECOMP_OBJCACHE=<cache dir>, PSPRECOMP_OBJCACHE_WORK=<work dir>, PSPRECOMP_OBJCACHE_MANIFEST=<dir>,
     PSPRECOMP_OBJCACHE_BUILD=<id of this run>. Without them (or with PSPRECOMP_NO_OBJCACHE=1) it only runs the compiler.
     PSPRECOMP_OBJCACHE_LOG=1 prints one line per hit / miss. An error in the cache itself never fails a compile: the compiler runs.
+    PSPRECOMP_ZIG_OBJ_CACHE=<dir>: every compile gets a zig cache folder of its own below it, deleted right after. zig copies each object
+    it compiles into its cache and, asked for a dependency file as CMake does, never uses the copy.
 
 The launcher is also the MEMORY GATE of the PC build (PSPRECOMP_OBJCACHE_GATE=1, set by psp_build.py when it chose the job count
 itself): the build tool starts one compile per core, and each compile waits here until the memory that is free right now covers
@@ -50,8 +53,10 @@ import shutil
 import subprocess
 import sys
 import time
+import zlib
 
 VERSION = "objcache 2"   # part of every key: raise it when the meaning of a key changes
+EXTS = (".o", ".dz", ".d")   # the files of a cache entry
 FIRST_EST_KB = 1536 * 1024   # what a compile is taken to need until one has been measured
 RESERVE_KB = 800 * 1024      # memory the gate keeps free
 YOUNG_S = 20.0               # a compile this young has not reached its memory yet: counted again in full
@@ -118,7 +123,7 @@ _PATH_PREFIXES = ("-I", "-isystem", "-iquote", "-idirafter", "-MF", "-MT", "-MQ"
 
 
 def normalize_flags(flags, _depth=0):
-    """The flags that decide what the compiler produces, without folder paths."""
+    """The flags that decide what the compiler produces, without folder paths. -g0 (no debug info) is left out: it changes no code."""
     out, skip = [], False
     for t in flags:
         if skip:
@@ -138,7 +143,7 @@ def normalize_flags(flags, _depth=0):
                     inner = None
             out += normalize_flags(inner, _depth + 1) if inner is not None else ["@" + os.path.basename(t)]
             continue
-        if t in ("-MD", "-MMD") or t.startswith(_PATH_PREFIXES) or t.endswith((".cpp", ".cc", ".c", ".o", ".obj")):
+        if t in ("-MD", "-MMD", "-g0") or t.startswith(_PATH_PREFIXES) or t.endswith((".cpp", ".cc", ".c", ".o", ".obj")):
             continue
         if "=" in t:
             a, b = t.split("=", 1)
@@ -282,11 +287,25 @@ def explain(old, new):
 
 
 # ---------------------------------------------------------------------------------------------------------------- the store
-def _write_atomic(path, text):
+def _put(path, write):
+    """write(<temporary name>), then the file under its own name: whole or not there, and nothing half written stays (a full disk)."""
     tmp = "%s.%d.tmp" % (path, os.getpid())
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    os.replace(tmp, path)
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _write_atomic(path, text):
+    def write(tmp):
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+    _put(path, write)
 
 
 def entry(cache_dir, k, ext=".o"):
@@ -298,14 +317,43 @@ def lookup(cache_dir, k):
     return p if os.path.isfile(p) else None
 
 
+def _store_dep(cache_dir, k, dep):
+    with open(dep, "rb") as f:
+        data = f.read()
+
+    def write(tmp):
+        with open(tmp, "wb") as f:
+            f.write(zlib.compress(data, 6))
+    _put(entry(cache_dir, k, ".dz"), write)
+
+
+def _read_dep(cache_dir, k):
+    """The kept dependency file; b"" when it is missing or damaged."""
+    try:
+        with open(entry(cache_dir, k, ".dz"), "rb") as f:
+            return zlib.decompress(f.read())
+    except (OSError, zlib.error):
+        pass
+    old = entry(cache_dir, k, ".d")
+    try:
+        with open(old, "rb") as f:
+            data = f.read()
+    except OSError:
+        return b""
+    try:
+        _store_dep(cache_dir, k, old)
+        os.remove(old)
+    except OSError:
+        pass
+    return data
+
+
 def store(cache_dir, k, obj, dep=None):
     p = entry(cache_dir, k)
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    tmp = "%s.%d.tmp" % (p, os.getpid())
-    shutil.copyfile(obj, tmp)
-    os.replace(tmp, p)
     if dep and os.path.isfile(dep):
-        shutil.copyfile(dep, entry(cache_dir, k, ".d"))
+        _store_dep(cache_dir, k, dep)
+    _put(p, lambda tmp: shutil.copyfile(obj, tmp))
     return p
 
 
@@ -378,7 +426,7 @@ def prune(cache_dir, keep_keys):
             continue
         for n in os.listdir(sub):
             k, ext = os.path.splitext(n)
-            if ext not in (".o", ".d", ".tmp"):
+            if ext not in EXTS + (".tmp",):
                 continue
             if ext != ".tmp" and k in keep_keys:
                 kept += ext == ".o"
@@ -677,15 +725,11 @@ def _serve_hit(cache_dir, k, argv, src, obj, dep):
     os.makedirs(os.path.dirname(os.path.abspath(obj)), exist_ok=True)
     shutil.copyfile(hit, obj)   # a fresh time stamp: newer than the source for ninja / make
     if dep:
-        d = entry(cache_dir, k, ".d")
-        text = ""
-        if os.path.isfile(d):
-            with open(d, errors="replace") as f:
-                text = f.read()
-        colon = text.find(": ")
-        body = text[colon + 2:] if colon >= 0 else (_dep_escape(src) + "\n")
-        with open(dep, "w") as f:
-            f.write(_dep_escape(_arg_after(argv, "-MT") or obj) + ": " + body)
+        data = _read_dep(cache_dir, k)   # bytes: the compiler writes paths in UTF-8, whatever the code page of the PC is
+        colon = data.find(b": ")
+        body = data[colon + 2:] if colon >= 0 else os.fsencode(_dep_escape(src)) + b"\n"
+        with open(dep, "wb") as f:
+            f.write(os.fsencode(_dep_escape(_arg_after(argv, "-MT") or obj)) + b": " + body)
     return True
 
 
@@ -707,7 +751,7 @@ def launch(argv):
                     sys.stderr.write("[OBJCACHE] hit %s\n" % os.path.basename(src))
                 return 0
             sys.stderr.write("[OBJCACHE] cached object of %s is incomplete: dropped, compiling it again\n" % os.path.basename(src))
-            for ext in (".o", ".d"):
+            for ext in EXTS:
                 try:
                     os.remove(entry(cache_dir, k, ext))
                 except OSError:
@@ -723,6 +767,15 @@ def launch(argv):
         except Exception:
             gate = None
     peak = 0
+    zig = env.get("PSPRECOMP_ZIG_OBJ_CACHE")
+    zig_was = env.get("ZIG_GLOBAL_CACHE_DIR")
+    if zig:
+        zig = os.path.join(zig, str(os.getpid()))
+        try:
+            os.makedirs(zig, exist_ok=True)
+            env["ZIG_GLOBAL_CACHE_DIR"] = zig
+        except OSError:
+            zig = None
     try:
         for attempt in (1, 2):
             r, peak = run_measured(argv)
@@ -736,6 +789,12 @@ def launch(argv):
                 pass
             r = 1   # if the second attempt is incomplete too, the build stops here instead of at the link
     finally:
+        if zig:
+            shutil.rmtree(zig, ignore_errors=True)
+            if zig_was is None:
+                env.pop("ZIG_GLOBAL_CACHE_DIR", None)
+            else:
+                env["ZIG_GLOBAL_CACHE_DIR"] = zig_was
         if gate:
             try:
                 gate.leave(peak)

@@ -91,6 +91,7 @@
     X(vkEnumerateDeviceExtensionProperties) \
     X(vkEnumeratePhysicalDevices) \
     X(vkFreeCommandBuffers) \
+    X(vkFreeDescriptorSets) \
     X(vkFreeMemory) \
     X(vkGetAccelerationStructureBuildSizesKHR) \
     X(vkGetAccelerationStructureDeviceAddressKHR) \

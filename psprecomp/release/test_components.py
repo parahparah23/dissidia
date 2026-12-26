@@ -9,6 +9,7 @@
   5. Android: the setup app (APK, the installer part's android-aarch64) and the game part (zip) in the manifest across a first split
      release, a game-only and an app-only release, the key apps from before the split read, and the app's update checker
      (android/setup/updater/update_check.py): first start, a part-only update, an app-only update, signatures, layout
+  6. what a release leaves out of the compiler bundle (assemble.py toolchain_skip)
 
   python3 release/test_components.py        (Linux; writes under $TMPDIR)
 """
@@ -26,6 +27,19 @@ NEXT = ".".join(IV.split(".")[:2] + [str(int(IV.split(".")[2]) + 1)])   # a newe
 REPO = os.path.abspath(os.path.join(HERE, ".."))
 UPDATE = os.path.join(REPO, "games", "dissidia", "tools", "update.py")
 PLAT = "linux-x86_64"
+# files of a bundle: in no release / in every release / only in the Windows one / only in the Linux one / dropped although a Mac keeps them
+NEVER = ("cmake/doc/cmake-4.4/cmsys/Copyright.txt", "cmake/man/man1/cmake.1", "cmake/share/cmake-4.4/Help/manual/cmake.1.rst", "zig/doc/langref.html", "zig/zig.pdb")
+ALWAYS = ("toolchain.cmake", "deps.cmake", "bin/ninja", "bin/zig-cc.exe", "bin/pspdecrypt", "cmake/bin/cmake", "cmake/bin/cmake.exe",
+          "cmake/share/cmake-4.4/Modules/CTest.cmake", "cmake/share/cmake-4.4/Templates/CTestScript.cmake.in", "zig/zig", "zig/LICENSE", "zig/lib/std/std.zig",
+          "zig/lib/compiler_rt.zig", "zig/lib/include/immintrin.h", "zig/lib/libcxx/include/vector", "zig/lib/libcxxabi/src/cxa_guard.cpp",
+          "zig/lib/libunwind/src/libunwind.cpp", "zig/lib/libc/README.md", "deps/include/SDL2/SDL_vulkan.h", "deps/include/libavcodec/vulkan_video.h",
+          "deps/lib/libglslang.a")
+WINDOWS = ("zig/lib/libc/mingw/crt/crtexe.c", "zig/lib/libc/include/any-windows-any/windows.h")
+LINUX = ("zig/lib/libc/glibc/abilists", "zig/lib/libc/include/any-linux-any/linux/futex.h", "zig/lib/libc/include/generic-glibc/stdio.h",
+         "zig/lib/libc/include/x86-linux-any/asm/unistd.h", "zig/lib/libc/include/x86-linux-gnu/bits/wordsize.h")
+MAC_ONLY = ("cmake/bin/ctest", "cmake/bin/cpack.exe", "cmake/bin/cmake-gui.exe", "zig/lib/libtsan/interception/interception.h", "zig/lib/libc/musl/src/math/sin.c",
+            "zig/lib/libc/darwin/libSystem.tbd", "zig/lib/libc/include/aarch64-linux-gnu/bits/wordsize.h", "deps/include/vulkan/vulkan_core.h",
+            "deps/include/vk_video/vulkan_video_codecs_common.h")
 fails = 0
 
 
@@ -49,6 +63,9 @@ def fake_toolchain(d):
     for sub in ("tc", "sdk"):
         os.makedirs(os.path.join(d, sub, "bin"), exist_ok=True)
         json.dump(meta, open(os.path.join(d, sub, "toolchain.json"), "w"))
+    for rel in NEVER + ALWAYS + WINDOWS + LINUX + MAC_ONLY:
+        os.makedirs(os.path.dirname(os.path.join(d, "tc", rel)), exist_ok=True)
+        open(os.path.join(d, "tc", rel), "w").write("bundle\n")
     open(os.path.join(d, "sdk", "lib.a"), "w").write("core\n")
     open(os.path.join(d, "tc", "bin", "zig"), "w").write("zig\n")
     os.symlink("zig", os.path.join(d, "tc", "bin", "cc"))   # the bundle has links: they must survive a reused game part
@@ -176,6 +193,19 @@ def android_cases(base):
     check(open(got).read() == "apk 1.0.1\n", "fetch_part android: the published app (the installer's APK)")
 
 
+def trim_cases(release):
+    from assemble import toolchain_skip
+    for plat, keeps in (("windows-x86_64", ALWAYS + WINDOWS), ("linux-x86_64", ALWAYS + LINUX), ("darwin-arm64", ALWAYS + WINDOWS + LINUX + MAC_ONLY)):
+        wrong = [rel for rel in NEVER + ALWAYS + WINDOWS + LINUX + MAC_ONLY if toolchain_skip(rel, plat) == (rel in keeps)]
+        check(not wrong, "%s: what a release leaves out of the bundle %s" % (plat, wrong))
+    tc = os.path.join(release, "toolchain")
+    got = {os.path.relpath(os.path.join(dp, fn), tc) for dp, _, fns in os.walk(tc) for fn in fns}
+    check(got == set(ALWAYS + LINUX) | {"toolchain.json", "bin/zig", "bin/cc"}, "the assembled release holds the rest of the bundle, without empty folders")
+    check(not [dp for dp, dns, fns in os.walk(tc) if not dns and not fns], "... and no empty folders")
+    check(sorted(rj(release)["files"]) == sorted(os.path.relpath(os.path.join(dp, fn), release) for dp, _, fns in os.walk(release) for fn in fns
+                                                 if fn != "release.json" and not os.path.islink(os.path.join(dp, fn))), "... and its list names exactly its files")
+
+
 def main():
     base = tempfile.mkdtemp(prefix="test_components_", dir=os.environ.get("TMPDIR"))
     tc, sdk = fake_toolchain(base)
@@ -186,8 +216,9 @@ def main():
 
     # A: both parts
     A = os.path.join(base, "A"); os.makedirs(A)
-    assemble(A, "DissidiaRecomp-0.2.0-" + PLAT, ["--version", "0.2.0", "--wizard", w1, "--recompiler", r1, "--toolchain", tc, "--sdk", sdk,
-                                                 "--component-archives", "installer,game"])
+    outA = assemble(A, "DissidiaRecomp-0.2.0-" + PLAT, ["--version", "0.2.0", "--wizard", w1, "--recompiler", r1, "--toolchain", tc, "--sdk", sdk,
+                                                        "--component-archives", "installer,game"])
+    trim_cases(outA)
     mA = manifest(A, "0.2.0")
     ma = json.load(open(mA))
     check(ma["version"] == "0.2.0" and PLAT in ma["platforms"], "A: keys for installs from before the split")

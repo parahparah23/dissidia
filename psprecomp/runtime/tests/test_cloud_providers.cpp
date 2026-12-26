@@ -7,6 +7,7 @@
 #include "cloud_fixture.h"
 
 #include <algorithm>
+#include <functional>
 #ifndef _WIN32
 #include <unistd.h>   // mkdtemp (macOS declares it only here)
 #endif
@@ -99,6 +100,44 @@ static void two_devices(Provider& p, const std::string& T, const char* what) {
     CHECK(it.action == Action::Pulled && slurp(B.dir("GameData00") / "DISSIDIA.BIN") == slurp(A.dir("GameData00") / "DISSIDIA.BIN"));
 }
 
+// One provider for several syncs, as the service keeps it: what did not change on the server is not read again, what did
+// change is, and a folder deleted on the server meanwhile is made again.
+static void kept(const std::function<std::unique_ptr<Provider>()>& make, const std::string& T, const char* what) {
+    std::printf("-- %s: one provider for several syncs\n", what);
+    admin("bigpages");
+    Dev A{T + "/A", "ULUS10566"}, B{T + "/B", "ULES01505"};
+    for (int i = 0; i < 10; ++i)
+        make_save(A.saves(), "ULUS10566GameData0" + std::to_string(i), "DISSIDIA 012 FINAL FANTASY", "PLAYER: Ender", "DISSIDIA.BIN", uint8_t(i + 1));
+    std::vector<Item> r;
+    auto sync = [&](Provider& p, const Dev& d) { const int n = std::atoi(stat("requests").c_str()); r = sync_all(p, d.opts()); return std::atoi(stat("requests").c_str()) - n; };
+    auto count = [&](Action a) { return int(std::count_if(r.begin(), r.end(), [&](const Item& i) { return i.action == a; })); };
+    auto data = [](const Dev& d, const char* sfx) { return slurp(d.dir(sfx) / "DISSIDIA.BIN"); };
+    auto pa = make(), pb = make();
+    sync(*pa, A);
+    CHECK(count(Action::Pushed) == 10);
+    CHECK(sync(*pa, A) <= 2);                                          // (Drive looks up a folder it has just made once more)
+    CHECK(sync(*pa, A) == 1 && count(Action::Same) == 10);             // the listing alone
+    A.change("GameData03", "DISSIDIA.BIN", 77);
+    const int after_save = sync(*pa, A);
+    CHECK(after_save == 3 && r[3].action == Action::Pushed);           // the listing, .save and .meta
+    A.change("GameData03", "DISSIDIA.BIN", 78);
+    std::printf("   requests for the sync after a save, 10 saves: %d, with a new provider %d\n", after_save, sync(*make(), A));
+    sync(*pb, B);
+    CHECK(count(Action::Pulled) == 10);
+    B.change("GameData04", "DISSIDIA.BIN", 79);
+    CHECK(sync(*pb, B) == 3 && r[4].action == Action::Pushed);
+    CHECK(sync(*pa, A) == 4 && r[3].action == Action::Same && r[4].action == Action::Pulled);   // both changed .meta files, one .save
+    CHECK(data(A, "GameData04") == data(B, "GameData04") && data(A, "GameData03") == data(B, "GameData03"));
+    admin("nofolder");
+    sync(*pa, A);
+    CHECK(count(Action::Pushed) == 10);
+    A.change("GameData05", "DISSIDIA.BIN", 80);
+    sync(*pa, A);
+    CHECK(count(Action::Same) == 9 && count(Action::Pushed) == 1);
+    sync(*pb, B);
+    CHECK(count(Action::Same) == 9 && count(Action::Pulled) == 1 && data(A, "GameData05") == data(B, "GameData05"));
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
     g_base = std::string("http://127.0.0.1:") + argv[1];
@@ -115,6 +154,8 @@ int main(int argc, char** argv) {
         conformance(*p, "WebDAV");
         admin("reset");
         two_devices(*make_webdav_provider(dc), T + "/dav", "WebDAV");
+        admin("reset");
+        kept([&] { return make_webdav_provider(dc); }, T + "/davkept", "WebDAV");
         // wrong password: a clear error, nothing listed
         WebDavConfig bad = dc; bad.password = "wrong";
         std::vector<RemoteItem> items;
@@ -162,12 +203,12 @@ int main(int argc, char** argv) {
         CHECK(stat("refreshes") == "1");                              // one access token for the whole run
         CHECK(stat("folders_created") == "1");                        // the saves folder is created once, then found
         // the access token expires between calls: refreshed transparently, the call still succeeds
-        CHECK(p->put("Zed.meta", Bytes{'z'}).empty());
+        CHECK(p->put("Zed.save", blob(20000, 5)).empty());
         admin("expire");
         Bytes got;
-        CHECK(p->get("Zed.meta", &got).empty() && got == Bytes{'z'});
+        CHECK(p->get("Zed.save", &got).empty() && got == blob(20000, 5));
         CHECK(stat("refreshes") == "2");
-        CHECK(p->remove("Zed.meta").empty());
+        CHECK(p->remove("Zed.save").empty());
         // a second device (fresh provider, no cached ids) finds the same folder and files; it does not create another folder
         CHECK(make_google_drive_provider(gc)->put("Shared0.meta", Bytes{'s'}).empty());
         CHECK(stat("folders_created") == "1");
@@ -187,6 +228,9 @@ int main(int argc, char** argv) {
     }
     admin("reset");
     two_devices(*make_google_drive_provider(gc), T + "/drive", "Google Drive");
+    admin("reset");
+    kept([&] { return make_google_drive_provider(gc); }, T + "/drivekept", "Google Drive");
+    CHECK(stat("folders_created") == "2");                             // the second after the folder was deleted, one for both devices
 
     // an unreachable server: errors, never a crash or a hang
     {

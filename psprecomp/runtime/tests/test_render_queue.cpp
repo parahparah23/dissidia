@@ -8,17 +8,48 @@
 #include "psp_render_queue.h"
 #include "psp_ge.h"
 #include "psp_ge_draw.h"
+#include "psp_replay.h"
+#include "psp_wait.h"
 
 #include <atomic>
 #include <cstdio>
 #include <functional>
+#include <string>
 
 std::atomic<bool> g_should_exit{false};
 void sched_yield_point() {}
-GeInterpTag ge_interp_current_tag() { return {}; }
+static GeInterpTag cur_tag;
+GeInterpTag ge_interp_current_tag() { return cur_tag; }
 void ge_interp_list_tag(const GeInterpTag&) {}
 thread_local uint32_t g_last_func_addr = 0;
-void ge_present_frame(uint8_t*, uint32_t, uint32_t, uint32_t) {}
+void ge_present_frame(uint8_t*, uint32_t, uint32_t, uint32_t, bool) {}
+
+// The frame replay and the recordings: what the queue asked of them, in order.
+static std::string calls;
+static bool replay = false, can_begin = true;    // the replay is on / a recording can begin
+static bool keeps = true; static int slot = 0;   // what a recording's end answers
+bool g_ge_no_callbacks = false;
+uint32_t g_ge_state_gen = 0, g_ge_xf_gen = 0;
+GeState& ge_get_state_mut() { static GeState s; return s; }
+bool ge_draw_take_ok() { return true; }
+void ge_draw_take_poll() {}
+bool ge_draw_take_begin() { calls += can_begin ? "begin " : "no-begin "; return can_begin; }
+bool ge_draw_take_end(GeTakeFrame* f) { calls += "end "; *f = GeTakeFrame{}; f->slot = slot; return keeps; }
+void ge_draw_take_drop(const GeTakeFrame&) { calls += "drop "; }
+int ge_draw_take_check_every() { return 0; }
+void ge_draw_take_check_grab(int, uint32_t) {}
+void ge_draw_take_check_pictures(bool) {}
+void ge_draw_take_check_play(const GeTakeFrame&, float) {}
+void ge_draw_take_check_compare(float, bool) {}
+bool psp_replay_on() { return replay; }
+bool psp_replay_showing() { return false; }
+void psp_replay_run(bool) {}
+void psp_replay_stop() { calls += "stop "; }
+void psp_replay_add(const GeTakeFrame&, std::chrono::steady_clock::time_point, double, double) { calls += "add "; }
+std::chrono::steady_clock::time_point psp_display_tick() { return {}; }
+double psp_display_tick_ms() { return 0; }
+void psp_main_wake() {}
+void psp_main_wait(std::chrono::steady_clock::time_point) {}
 
 // The GE interpreter: runs a list from `pc` to its stall address, or to its end
 // at k_list_end. `during` runs while it does, as the game thread can: the main
@@ -85,10 +116,50 @@ static void test_no_stall() {
     CHECK(render_queue_draw_sync(1) == 0, "DrawSync poll: nothing pending");
 }
 
+// A gameplay frame's list is recorded and handed to the replay; anything else ends the replay and is drawn as usual.
+static std::string run_list(uint32_t stall) {
+    calls.clear();
+    render_queue_enqueue_ge_list(nullptr, 0x100, stall);
+    render_queue_process();
+    return calls;
+}
+static void test_recording() {
+    cur_tag.take = true;
+    CHECK(run_list(0) == "stop ", "the replay is off: drawn as usual");
+    replay = true;
+    CHECK(run_list(0) == "begin end add ", "recorded once and handed over");
+    can_begin = false;
+    CHECK(run_list(0) == "no-begin stop ", "no recording possible: drawn as usual");
+    can_begin = true; keeps = false; slot = 0;
+    CHECK(run_list(0) == "begin end drop stop ", "the recording could not be kept: the replay ends");
+    slot = -1;
+    CHECK(run_list(0) == "begin end ", "a list that shows nothing leaves the replay alone");
+    keeps = true; slot = 0;
+    cur_tag.take = false;
+    CHECK(run_list(0) == "stop ", "a list without the tag: drawn as usual");
+    CHECK(render_queue_all_ge_done(), "all of them done");
+}
+// A list that stalls half way is not a whole frame: its recording is dropped, and the rest is drawn as usual.
+static void test_recording_of_a_stalled_list() {
+    cur_tag.take = true;
+    calls.clear();
+    const int uid = render_queue_enqueue_ge_list(nullptr, 0x100, 0x200);
+    render_queue_process();
+    CHECK(calls == "begin end drop stop ", "stalled: the half recording is dropped");
+    calls.clear();
+    render_queue_update_stall(uid, 0x300);
+    render_queue_process();
+    CHECK(calls == "stop ", "its second half is not recorded");
+    CHECK(render_queue_all_ge_done(), "and the list is done");
+    cur_tag.take = replay = false;
+}
+
 int main() {
     test_stall_then_resume();
     test_stall_moved_while_running();
     test_no_stall();
+    test_recording();
+    test_recording_of_a_stalled_list();
 
     if (failures == 0) {
         std::printf("test_render_queue: %d/%d PASS\n", tests_run, tests_run);

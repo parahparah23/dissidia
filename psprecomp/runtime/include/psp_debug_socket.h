@@ -77,6 +77,10 @@ struct PspDebugReply {
     std::vector<uint8_t> payload;
 };
 
+/// True for the first line of a web request ("POST / HTTP/1.1"). Any web page can make a browser send one to this port, and
+/// the lines of its body would run as commands, so such a connection is closed. Exposed for the unit test.
+bool psp_debug_is_web_request(const char* line);
+
 /// Parse and execute one command line (no socket I/O) — the testable
 /// command layer. `line` is NUL-terminated without the trailing newline.
 PspDebugReply psp_debug_handle_line(const char* line,
@@ -90,8 +94,8 @@ void psp_debug_socket_set_bind_default(bool lan);
 /// Start the TCP debug socket server on the given port (loopback unless the bind policy says LAN).
 /// Runs a background accept thread; each client gets its own thread.
 ///
-/// @param rdram      Pointer to the 128MB PSP memory buffer.
-/// @param rdram_size Size of rdram in bytes (PSP_MEM_SIZE = 0x08000000).
+/// @param rdram      Pointer to the guest memory (psp_memory_init).
+/// @param rdram_size Size of rdram in bytes (PSP_MEM_SIZE).
 /// @param port       TCP port to listen on (default 9999).
 void psp_debug_socket_start(uint8_t* rdram, size_t rdram_size, int port);
 

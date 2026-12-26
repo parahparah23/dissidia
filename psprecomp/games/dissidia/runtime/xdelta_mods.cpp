@@ -965,8 +965,10 @@ FuncPtr dissidia_xmod_changed_code(uint32_t vaddr) {
 // when an xdelta mod is on: the hook then runs the mod's version of that function (interpreted) whenever the overlay in
 // memory holds one, as it would with the mod's code compiled in.
 FuncPtr dissidia_xmod_capture(int m, uint32_t vaddr, FuncPtr f) {
-    const bool force = std::getenv("PSPRECOMP_XMOD_INTERP_ALL") != nullptr;
-    if (!g_capture || (g_active.empty() && !force) || !f || m < 0 || m > 3) return f;
+    // Every overlay function call comes through here (the resolver): no getenv before the cheap test. Windows' getenv walks
+    // the whole environment under a lock, which cost about half of the game thread's time in a battle.
+    if (!g_capture || !f || m < 0 || m > 3) return f;
+    if (g_active.empty() && !std::getenv("PSPRECOMP_XMOD_INTERP_ALL")) return f;
     uint32_t fs, fz;
     if (!fn_of(m, vaddr, &fs, &fz) || fs != vaddr) return f;
     std::lock_guard<std::mutex> lk(g_wrap_mu);

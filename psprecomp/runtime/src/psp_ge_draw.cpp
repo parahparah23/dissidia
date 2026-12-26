@@ -8,11 +8,15 @@
 #include "hle/psp_hle_adhoc.h"
 #include "psp_post.h"
 #include "psp_screenfx.h"
+#include "psp_debug_cam.h"
 #include "psp_rt.h"
 #include "psp_ge.h"
 #include "psp_ge_constants.h"
 #include "psp_ge_vertex.h"
 #include "psp_model_lod.h"
+#include "psp_flat.h"
+#include "psp_pieces.h"
+#include "psp_turn.h"
 #include "psp_draw_variant.h"
 #include "psp_ge_texture.h"
 #include "psp_ge_shader.h"
@@ -22,6 +26,7 @@
 #include "psp_fep_log.h"
 #include "psp_event_loop.h"
 #include "psp_prof.h"
+#include "psp_mem_report.h"
 #include "psp_perfline.h"
 #include "psp_memory.h"
 
@@ -43,6 +48,8 @@
 #include <cstdarg>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
+#include <iterator>
 #include <mutex>
 #include <array>
 #include <string>
@@ -130,7 +137,7 @@ void ge_draw_hud_sides_restrict(bool on) { ge_wide_hud_restrict(on); }
 void ge_draw_set_hud_restrict_ids(const uint64_t* ids, int n) { ge_wide_hud_set_restrict_ids(ids, n); }
 void ge_draw_set_hud_sides(int span, int box_min_h, bool keep_vram) { g_hud_sides = true; ge_wide_hud_config(span, box_min_h, keep_vram); }
 void ge_draw_add_hud_glide_piece(uint64_t id, int u0, int u1, int v0, int v1, int dx0, int dx1) { ge_wide_hud_add_glide_piece(id, u0, u1, v0, v1, dx0, dx1); }
-uint64_t ge_texture_id_at(uint32_t addr);   // psp_ge_texture.cpp
+uint64_t ge_texture_id_of(const GeState& st);   // psp_ge_texture.cpp
 static uint64_t g_hud_anchor[4];
 static int g_hud_anchor_n = 0;
 static uint32_t g_hud_anchor_seen = 0;          // present count when an anchor texture was last drawn
@@ -166,31 +173,22 @@ int ge_draw_wide_hud_amount() {
 }
 void ge_draw_set_wide_hud_amount(int percent) { g_wide_hud_amount.store(std::clamp(percent, 10, 100)); }
 int ge_draw_tall_rows() { return g_tall_px; }
-static uint32_t g_hud_fixed[8];
-static int g_hud_fixed_n = 0;
-void ge_draw_set_hud_fixed_tex(const uint32_t* addrs, int n) {
-    g_hud_fixed_n = std::clamp(n, 0, 8);
-    for (int i = 0; i < g_hud_fixed_n; i++) g_hud_fixed[i] = addrs[i] & 0xFFFFFFu;
+static bool hud_fixed_tex(const GeState& st) {   // a 2D draw that stays on the picture (ge_draw_set_hud_fixed_ids)
+    if (!g_hud_fixed_ids_n) return false;
+    const uint64_t id = ge_texture_id_of(st);
+    for (int i = 0; id && i < g_hud_fixed_ids_n; i++) if (g_hud_fixed_ids[i] == id) return true;
+    return false;
 }
-// The same textures by content (ge_draw_set_hud_fixed_tex_hash), since the battle HUD archive is not at one address in
-// every run: FNV-1a of the first 256 bytes of the texture's memory.
-static uint64_t g_hud_fixed_hash[8];
-static int g_hud_fixed_hash_n = 0;
-static const uint8_t* g_hud_fixed_ram = nullptr;
-void ge_draw_set_hud_fixed_tex_hash(const uint64_t* hashes, int n, const uint8_t* rdram) {
-    g_hud_fixed_hash_n = std::clamp(n, 0, 8); g_hud_fixed_ram = rdram;
-    for (int i = 0; i < g_hud_fixed_hash_n; i++) g_hud_fixed_hash[i] = hashes[i];
+struct HudFollowPiece { uint64_t id; int u0, u1, v0, v1; };
+static HudFollowPiece g_hud_follow[4];
+static int g_hud_follow_n = 0;
+void ge_draw_add_hud_follow_piece(uint64_t id, int u0, int u1, int v0, int v1) {
+    if (g_hud_follow_n < 4) g_hud_follow[g_hud_follow_n++] = {id, u0, u1, v0, v1};
 }
-static bool hud_fixed_tex(const GeState& st) {
-    if (!st.texture_enable) return false;
-    const uint32_t a = st.tex_addr[0] & 0xFFFFFFu;
-    for (int i = 0; i < g_hud_fixed_n; i++) if (g_hud_fixed[i] == a) return true;
-    if (g_hud_fixed_hash_n > 0 && g_hud_fixed_ram && a >= 0x040000u && a < 0x1000000u) {
-        uint64_t hv = 1469598103934665603ull; const uint32_t ba = psp_off((a | 0x08000000u));
-        if (ba + 256u > 0x08000000u) return false;
-        for (uint32_t k = 0; k < 256; k += 4) { uint32_t w; std::memcpy(&w, g_hud_fixed_ram + ba + k, 4); hv = (hv ^ w) * 1099511628211ull; }
-        for (int i = 0; i < g_hud_fixed_hash_n; i++) if (g_hud_fixed_hash[i] == hv) return true;
-    }
+static bool hud_follow_tex(const GeState& st) {   // its texture holds such a piece; which piece is drawn is known once the vertices are (ge_draw_follow_mark)
+    if (!g_hud_follow_n) return false;
+    const uint64_t id = ge_texture_id_of(st);
+    for (int i = 0; id && i < g_hud_follow_n; i++) if (g_hud_follow[i].id == id) return true;
     return false;
 }
 // Untextured draws whose glow is never an effect light, by vertex type, primitive and vertex count (ge_draw_set_fx_light_skip_draws: the
@@ -213,11 +211,7 @@ static bool fx_light_skip_draw(const GeState& st, int prim_type, int count) {
 // lengths; size is kept.
 static std::atomic<float> g_hud_follow_k{1.0f};
 void ge_draw_set_hud_follow_scale(float k) { g_hud_follow_k.store(k > 0.1f && k < 10.f ? k : 1.0f); }
-bool ge_draw_hud_follow_scale(const GeState& st, float* k) {
-    const float v = g_hud_follow_k.load();
-    if (v == 1.0f || !hud_fixed_tex(st)) return false;
-    *k = v; return true;
-}
+float ge_draw_hud_follow_scale() { return g_hud_follow_k.load(std::memory_order_relaxed); }
 static uint32_t g_main_keys[8];
 static int g_main_n = 0;
 static const bool g_scale_all = [] { const char* e = std::getenv("PSPRECOMP_RENDER_SCALE_ALL"); return e && e[0] && e[0] != '0'; }();
@@ -228,11 +222,12 @@ static bool is_main_key(uint32_t key) {
 }
 
 static int g_current_target = -1;   // slot the GE is rendering into
-static struct { uint32_t seq = 0, n = 0; } g_tgt_trace[GE_MAX_TARGETS];   // diagnostic (PSPRECOMP_INTERP_TRACE): the list tag and the 3D draws last made into each target
+static struct { uint32_t seq = 0, n = 0; } g_tgt_trace[GE_MAX_TARGETS];   // the list tag and the number of draws last made into each target (all kinds of draws)
 static std::atomic<int> g_rb_tgtlog{0};
 static uint32_t rb_cur_tag();   // (g_ip_seq, defined further down)
 static float cur_rs();                // scale of that target (g_rs when none)
 static int g_front_target = -1;     // slot last presented / most recent render
+static unsigned long long g_front_take = 0;   // frame replay: the recording whose picture it shows (0: drawn as usual)
 static uint64_t g_target_clock = 0; // monotonic LRU counter
 
 // Normalize any guest framebuffer address to its eDRAM 2 MB offset key. Strips the cached/uncached/eDRAM base via the
@@ -249,6 +244,7 @@ static int cur_w480() { return (g_current_target >= 0 && g_targets[g_current_tar
 static int cur_h272() { return (g_current_target >= 0 && g_targets[g_current_target].fbo) ? g_targets[g_current_target].h272 : g_tall_px; }
 static void flush_batch();
 static void delete_scratch();
+static void takes_forget();   // before the pictures get new storage (Frame replay)
 // One scratch copy per target scale (the blur chain at 1x and the main picture at g_rs alternate every frame).
 static GLuint g_fb_scratch_tex = 0, g_fb_scratch_fbo = 0;       // the one for the current target's scale
 struct ScratchEntry { int w = 0, h = 0; GLuint tex = 0, fbo = 0; };
@@ -739,7 +735,7 @@ static void composite_game_overlay(std::vector<uint8_t>& rgba, int w, int h) {  
 }
 
 static void composite_dialog_overlay(std::vector<uint8_t>& rgba, int w, int h) {
-    static std::vector<uint32_t> ovl;
+    std::vector<uint32_t> ovl;
     int ow = 0, oh = 0;
     if (!psp_sddialog::overlay_fetch(ovl, &ow, &oh) || ow <= 0 || oh <= 0 ||
         ovl.size() != size_t(ow) * size_t(oh) || rgba.size() < size_t(w) * h * 4)
@@ -764,8 +760,21 @@ static void composite_dialog_overlay(std::vector<uint8_t>& rgba, int w, int h) {
     }
 }
 
+// While one lives the front buffer is read as it was shown, not as the recordings that are waiting for their turn will leave it.
+struct FrontView {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    FrontView() { if (g_front_take) vkgl::take_view(g_front_take); }
+    ~FrontView() { vkgl::take_view(0); }
+#else
+    FrontView() {}
+    ~FrontView() {}
+#endif
+    FrontView(const FrontView&) = delete; FrontView& operator=(const FrontView&) = delete;
+};
+
 static bool capture_fbo_to_tga(const char* path) {
     ge_draw_flush();
+    FrontView view;
     GLuint fbo = front_fbo_id();
     std::vector<uint8_t> flipped;
     int w = 480, h = 272;
@@ -1099,7 +1108,7 @@ void ge_draw_select_target(uint32_t fb_addr_raw) {
     if (g_rb_tgtlog.load() > 0) { g_rb_tgtlog--; const int c = g_current_target; extern uint32_t g_ge_cur_pc; std::fprintf(stderr, "[RBTGT] select %06X (slot %d) at GE pc %08X tag %u; leaving slot %d with %u draws of tag %u\n", key, slot, g_ge_cur_pc, rb_cur_tag(), c, c >= 0 ? g_tgt_trace[c].n : 0u, c >= 0 ? g_tgt_trace[c].seq : 0u); }
     g_current_target = slot;
     g_targets[slot].mip_dirty = true;   // about to be drawn into
-    if (g_front_target < 0) g_front_target = slot;
+    if (g_front_target < 0) { g_front_target = slot; g_front_take = 0; }
     glBindFramebuffer(GL_FRAMEBUFFER, g_targets[slot].fbo);
 }
 
@@ -1383,10 +1392,13 @@ struct Stream {
     GLuint vao = 0;          // 2D: CPU-transformed; 3D: skinned layout
     GLuint vao_plain = 0;    // 3D: unskinned layout (weights disabled)
     size_t stride = 0;
+    uint32_t fmask = 0, umask = 0;   // the 32-bit words of a vertex that are floats / four 8-bit parts (vkgl::take_vertices)
     size_t cap = 0;          // ring capacity in vertices
     size_t write = 0;        // next free ring slot (vertices)
     std::vector<uint8_t> stage;
     size_t stage_n = 0;      // vertices staged for the active batch
+    std::vector<uint8_t> prev;   // recording for replay: the same vertices as they were on the gameplay frame before ...
+    bool has_prev = false;       // ... when some draw of the batch has moved
 };
 // The ring is synchronised by orphaning, not fences: vertices are appended and on wrap the buffer is re-specified (on
 // GLES, where Adreno ignores orphaning, glFinish first). PSPRECOMP_GE_RING=sub, map (unsynchronised mapping) or orphan
@@ -1414,13 +1426,31 @@ static float g_dbg_eye[3] = {0, 0, 0}, g_dbg_fwd[3] = {0, 0, 1};
 // The view (4x3) and projection (4x4) matrices of the last completed main scene (the camera most of its 3D draws used, widescreen /
 // tall screen included): game modules project world points onto the screen with them
 // (effects drawn on the game layer at a fighter's position).
-static float g_last_view[12] = {}, g_last_proj[16] = {}; static bool g_last_vp_ok = false;
+static float g_last_view[12] = {}, g_last_proj[16] = {}; static std::atomic<bool> g_last_vp_ok{false};
+static std::mutex g_last_vp_mu;   // the render thread writes them while other threads read
 static std::atomic<uint64_t> g_last_vp_tag{0};   // (gen << 32 | phase bits) of the display list the last view / projection came from
 bool ge_draw_last_view_proj_tag(uint32_t* gen, float* phase) {   // interpolation tag of that list (phase -1: not interpolated)
     const uint64_t v = g_last_vp_tag.load(); const uint32_t pb = static_cast<uint32_t>(v); float ph; std::memcpy(&ph, &pb, 4);
     *gen = static_cast<uint32_t>(v >> 32); *phase = ph; return g_last_vp_ok;
 }
-bool ge_draw_last_view_proj(float view[12], float proj[16]) { std::memcpy(view, g_last_view, sizeof g_last_view); std::memcpy(proj, g_last_proj, sizeof g_last_proj); return g_last_vp_ok; }
+bool ge_draw_last_view_proj(float view[12], float proj[16]) { std::lock_guard<std::mutex> lk(g_last_vp_mu); std::memcpy(view, g_last_view, sizeof g_last_view); std::memcpy(proj, g_last_proj, sizeof g_last_proj); return g_last_vp_ok; }
+static void note_last_vp(const float* view, const float* proj, uint32_t gen, float phase) {
+    uint32_t pb; std::memcpy(&pb, &phase, 4);
+    std::lock_guard<std::mutex> lk(g_last_vp_mu);
+    std::memcpy(g_last_view, view, sizeof g_last_view); std::memcpy(g_last_proj, proj, sizeof g_last_proj);
+    g_last_vp_tag.store((uint64_t(gen) << 32) | pb); g_last_vp_ok = true;
+}
+static std::atomic<uint32_t> g_shown_size{480u | 272u << 16};   // the picture being shown, PSP pixels: width, height
+bool ge_draw_project(const float V[12], const float P[16], const float p[3], float& x, float& y) {
+    float v[3], c[4];
+    for (int i = 0; i < 3; i++) v[i] = p[0] * V[i] + p[1] * V[3 + i] + p[2] * V[6 + i] + V[9 + i];
+    for (int i = 0; i < 4; i++) c[i] = P[i] * v[0] + P[4 + i] * v[1] + P[8 + i] * v[2] + P[12 + i];
+    if (!(c[3] > 0.05f)) return false;
+    const uint32_t s = g_shown_size.load(std::memory_order_relaxed); const int w = int(s & 0xFFFFu), h = int(s >> 16);   // the matrices span the whole picture, the PSP's 480 x 272 are a part of it
+    x = (c[0] / c[3] * 0.5f + 0.5f) * float(w) - float(w - 480) * 0.5f;
+    y = (0.5f - c[1] / c[3] * 0.5f) * float(h) - float(h - 272 - band_b(h));
+    return std::isfinite(x) && std::isfinite(y);
+}
 void ge_draw_last_eye(float eye[3], float fwd[3]) { for (int i = 0; i < 3; i++) { eye[i] = g_dbg_eye[i]; fwd[i] = g_dbg_fwd[i]; } }   // view blocker fade (ge_draw_set_view_blocker)
 static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim);
 static std::atomic<bool> g_cc_collect{false};   // camera collision: cache the main view's stage geometry (a battle camera is running)
@@ -1469,6 +1499,53 @@ struct Xf3D {
     float lt[20][4];
 };
 
+// ---- Frame replay (psp_ge_draw.h): the list being drawn is recorded ----
+// It is drawn with its own matrices; those of the gameplay frame before go along as the other end of the blend. g_tk_pv: this draw's entry
+// among them + 1 (set by ip_apply per draw); 0 = it has none and stays where this frame has it.
+static bool g_tk_rec = false;
+static uint32_t g_tk_pv = 0;
+static constexpr uint32_t kTkGuess = 0x80000000u;   // (in g_tk_pv: the rest is an entry of g_ip_guess)
+static bool g_once = false; static const DecodedVertex* g_once_was = nullptr; static const int* g_once_order = nullptr;   // ge_draw_prim_once
+static float g_tk_2d[2] = {};    // a 2D mark that follows a fighter (lock-on ring): its offset at the previous frame's end of the blend ...
+static int g_tk_2d_on = 0;       // ... 1: in PSP pixels, 2: in clip space (0: this draw is no such mark)
+// Late view (psp_ge_draw.h): the perspective projections of the recording by number (vkgl.h take_late), and how the next batch turns (< 0: by its
+// own projection).
+static bool g_tk_late = false;
+static float g_tk_projs[31][16]; static int g_tk_nprojs = 0;
+static int g_tk_late_as = -1, g_tk_late_proj = 0;
+static int tk_proj(const float* p) {
+    if (p[3] != 0.0f || p[7] != 0.0f || p[11] == 0.0f || p[15] != 0.0f) return -1;   // no perspective: nothing of the scene
+    for (int i = g_tk_nprojs - 1; i >= 0; i--) if (!std::memcmp(g_tk_projs[i], p, 64)) return i;
+    if (g_tk_nprojs >= 31) return -1;
+    std::memcpy(g_tk_projs[g_tk_nprojs], p, 64);
+    return g_tk_nprojs++;
+}
+static struct TkStat { uint32_t moved, still, cpu3d, cpu3d_moved, follow, through; } g_tk_stat;   // of the take being recorded, per draw: matrices blended, no previous state, transformed by the CPU (all, those that should move), marks, 2D
+// Effect meshes the game writes anew every frame: set by ip_apply when the draw is one, its vertices are blended too (ip_mesh).
+struct IpVtx { float pos[3], uv[2]; uint8_t color[4]; };
+static bool g_ip_mesh_on = false;
+static const IpVtx* ip_mesh(const IpVtx* now, int n, int prim_type);
+static float ip_blend_at();
+static const PspFlatVtx* ip_flat(const GeState& st, int prim_type, const std::vector<PackedVertex>& now);
+template <class V> static const IpVtx* ip_mesh_of(const V* v, int n, int prim_type) {
+    static thread_local std::vector<IpVtx> now;
+    now.resize((size_t)n);
+    for (int i = 0; i < n; i++) { IpVtx& o = now[(size_t)i]; std::memcpy(o.pos, v[i].pos, sizeof o.pos); std::memcpy(o.uv, v[i].uv, sizeof o.uv); std::memcpy(o.color, v[i].color, sizeof o.color); }
+    return ip_mesh(now.data(), n, prim_type);
+}
+template <class V> static void ip_mesh_put(V* v, int n, const IpVtx* was) { for (int i = 0; i < n; i++) { std::memcpy(v[i].pos, was[i].pos, sizeof was->pos); std::memcpy(v[i].uv, was[i].uv, sizeof was->uv); std::memcpy(v[i].color, was[i].color, sizeof was->color); } }
+template <class V> static void ip_mesh_blend(V* v, int n, const IpVtx* was) {
+    const float t = ip_blend_at(), c = std::clamp(t, 0.0f, 1.0f);
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < 3; j++) v[i].pos[j] = was[i].pos[j] + (v[i].pos[j] - was[i].pos[j]) * t;
+        for (int j = 0; j < 2; j++) v[i].uv[j] = was[i].uv[j] + (v[i].uv[j] - was[i].uv[j]) * t;
+        for (int j = 0; j < 4; j++) v[i].color[j] = static_cast<uint8_t>(std::lround(float(was[i].color[j]) + (float(v[i].color[j]) - float(was[i].color[j])) * c));
+    }
+}
+static void tk_prev_xf(const GeState& st, const Xf3D& cur, GLuint fbo_tex, Xf3D& o);
+static void tk_prev_state(GeState& st);
+static inline void tk_key(KeyBuf& k) { if (g_tk_rec) { k.u(0x54414B45u); k.u(g_tk_pv); } }   // draws whose previous matrices differ cannot share a batch
+
 static inline float rgb_f(uint32_t c, int ch) {
     return static_cast<float>((c >> (ch * 8)) & 0xFFu) * (1.0f / 255.0f);
 }
@@ -1476,15 +1553,26 @@ static inline float rgb_f(uint32_t c, int ch) {
 // Widescreen: the factor for this draw's clip / NDC x, 480 / (target width in PSP pixels), or 1. 3D draws with a
 // full-screen viewport and all through-mode draws get it; a partial-viewport 3D draw (model preview) keeps its scale
 // and is shifted instead.
-static float draw_wide_x(const GeState& st) {
+static std::atomic<uint64_t> g_cull_room{0};   // ge_draw_set_cull_room: aspect ratio and factor, two floats
+void ge_draw_set_cull_room(float aspect, float room) { const float v[2] = {aspect, room}; uint64_t b; std::memcpy(&b, v, sizeof b); g_cull_room.store(b, std::memory_order_relaxed); }
+static inline float cull_room_x(const float* p) {
+    const uint64_t b = g_cull_room.load(std::memory_order_relaxed);
+    if (!b || p[11] == 0.0f) return 1.0f;
+    float v[2]; std::memcpy(v, &b, sizeof v);
+    return std::fabs(p[5] - v[0] * p[0]) < 1e-4f * std::fabs(p[5]) ? v[1] : 1.0f;   // (the GE keeps 16 bits of a number)
+}
+static float draw_wide_x(const GeState& st, const float* proj = nullptr) {   // proj: another projection for the same draw (null: its own)
     const int w = cur_w480();
-    if (w <= 480) return 1.0f;
-    if (ge_vtype_through(st.vertex_type)) return 480.0f / float(w);
+    const bool through = ge_vtype_through(st.vertex_type);
+    if (!proj) proj = st.proj_matrix;
+    const float room = through ? 1.0f : cull_room_x(proj);
+    if (w <= 480) return room;
+    if (through) return 480.0f / float(w);
     const GeViewportDepth vp = compute_state_viewport_depth(st);
     // A projection whose aspect (y scale / x scale) is already as wide as the target (the game was given the wide aspect, so
     // it culls with it too) needs no scaling here.
-    if (st.proj_matrix[0] != 0.0f && st.proj_matrix[5] / st.proj_matrix[0] >= 0.98f * float(w) / 272.0f) return 1.0f;
-    return (vp.x <= 0 && vp.x + vp.w >= 480) ? 480.0f / float(w) : 1.0f;
+    if (proj[0] != 0.0f && proj[5] / (proj[0] * room) >= 0.98f * float(w) / 272.0f) return room;
+    return (vp.x <= 0 && vp.x + vp.w >= 480) ? 480.0f / float(w) * room : room;
 }
 
 // Tall buffer (g_tall_px): a full-screen 3D draw gets the whole buffer as viewport and clip y' = y * s + t * w, s = 272
@@ -1530,6 +1618,30 @@ static void tall_extend_strips(std::vector<DecodedVertex>& d, int prim_type) {
             b0.pos[1] = bot.pos[1]; b0.uv[1] = bot.uv[1];
             b1.pos[1] = bot.pos[1] + below; b1.uv[1] = mirror ? bot.uv[1] - below * dv : bot.uv[1] + below * dv;
             d.push_back(b0); d.push_back(b1);
+        }
+    }
+}
+
+// A symbol the game stores as one half, in a picture the game module draws again (psp_tex_halves.h): each of its two pieces reads a half of its
+// own, once both have been met. After ge_transform_vertices, so that the wide HUD sorts the pieces by the game's own texture coordinates.
+static void read_tex_halves(std::vector<DecodedVertex>& d, const GeState& st, int prim_type) {
+    bool read = false;
+    GeTexHalves* const h = ge_texture_halves(st, &read);
+    if (!h || d.empty() || !d[0].has_uv || !st.texture_enable) return;
+    const size_t k = prim_type == GE_PRIM_RECTANGLES ? 2 : prim_type == GE_PRIM_TRIANGLES ? 6 : d.size() == 4 ? 4 : 0;   // a sprite, a quad of a list, a strip or fan of one quad
+    if (!k) return;
+    const float w = float(1u << (st.tex_size[0] & 0xFu)), ht = float(1u << ((st.tex_size[0] >> 8) & 0xFu));
+    for (size_t i = 0; i + k <= d.size(); i += k) {
+        struct { float pos[2], uv[2]; } v[6];
+        for (size_t j = 0; j < k; j++) { const DecodedVertex& s = d[i + j]; v[j] = {{s.pos[0], -s.pos[1]}, {s.uv[0] * w, s.uv[1] * ht}}; }   // (y points up by now)
+        for (int p = 0; p < h->n; p++) {
+            const bool change = read && h->met;
+            const int piece = psp_tex_half_piece(h->part[p], v, int(k), change);
+            if (!piece) continue;
+            if (change) for (size_t j = 0; j < k; j++) { d[i + j].uv[0] = v[j].uv[0] / w; d[i + j].uv[1] = v[j].uv[1] / ht; }
+            h->seen[p] |= uint8_t(piece);
+            if (h->seen[p] == 3 && !h->met) { h->met = true; std::fprintf(stderr, "[TEX] mirrored halves met: a redrawn symbol gets a half for each\n"); }
+            break;
         }
     }
 }
@@ -1763,6 +1875,14 @@ static void fxl_free(FxLayer& L) {
     if (L.depth) glDeleteTextures(1, &L.depth);
     L = FxLayer{};
 }
+// Once per present: what switched-off effects keep on the graphics card goes after PSP_FX_IDLE_PRESENTS presents.
+static void effects_idle() {
+    psp_screenfx_idle();
+    psp_post_idle();
+    static int off = 0;
+    if (psp_fx_ssr() > 0 && !psp_rt_refl_active()) off = 0;   // only the screen-space reflections read the layers (fx_track)
+    else if (off < PSP_FX_IDLE_PRESENTS && ++off == PSP_FX_IDLE_PRESENTS) for (FxLayer& L : g_fxl) if (L.fbo) fxl_free(L);
+}
 // Binds the layer of target `ti` as the draw framebuffer (created / resized / cleared as needed); false = unavailable.
 static bool fxl_bind(int ti) {
     const GeTarget& t = g_targets[ti];
@@ -1774,6 +1894,7 @@ static bool fxl_bind(int ti) {
         L.w = w; L.h = h;
         glGenTextures(1, &L.color);
         glBindTexture(GL_TEXTURE_2D, L.color);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);   // no mip levels: a quarter less memory (also below)
         glTexImage2D(GL_TEXTURE_2D, 0, scene_ifmt(), w, h, 0, GL_RGBA, scene_type(), nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -1873,6 +1994,10 @@ static void flush_batch() {
         if (!done)
             glBufferSubData(GL_COPY_WRITE_BUFFER, (GLintptr)(s.write * s.stride),
                             (GLsizeiptr)(n * s.stride), s.stage.data());
+#if defined(PSPRECOMP_HAVE_VKGL)
+        if (s.has_prev) vkgl::take_vertices(s.vbo, s.write * s.stride, s.stride, n, s.prev.data(), s.stage.data(), s.fmask, s.umask);
+#endif
+        s.has_prev = false;
     }
     const GLint first = persist_n ? 0 : static_cast<GLint>(s.write);
     if (!persist_n) s.write += n;
@@ -2028,6 +2153,7 @@ static const GpuVBuf& gpu_vcache_get(uint64_t id, const GeGpuVertex* v, size_t n
 
 static void setup_stream(Stream& s, size_t stride, bool is3d) {
     s.stride = stride;
+    s.fmask = is3d ? 0xFFu : 0x3Fu; s.umask = is3d ? 0x100u : 0x40u;   // 3D: position, normal, uv, colour (GeGpuVertex); 2D: position, uv, colour (PackedVertex)
     s.cap = RING_VERTS;
     s.write = 0;
     s.stage.resize(8192 * stride);
@@ -2093,6 +2219,7 @@ static unsigned fx_screen_copy(int* w, int* h) {
     if (!g_fx_screen_tex || g_fx_screen_w != W || g_fx_screen_h != H) {
         if (!g_fx_screen_tex) glGenTextures(1, &g_fx_screen_tex);
         glBindTexture(GL_TEXTURE_2D, g_fx_screen_tex);   // caller's unit (not unit 0)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
         glTexImage2D(GL_TEXTURE_2D, 0, scene_ifmt(), W, H, 0, GL_RGBA, scene_type(), nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -2178,7 +2305,7 @@ static void fx_batch(const GeState& state, GLuint fbo_tex, const GeXform3D* g) {
 // more vertices in stream `s`, applying the GL pipeline when a new batch starts.
 static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, size_t need,
                          uint8_t* rdram, const GeState& state, int prim_type,
-                         GLuint fbo_tex, const Xf3D* xf) {
+                         GLuint fbo_tex, const Xf3D* xf, const Xf3D* prev = nullptr) {
     if (!g_nobatch && g_batch.active && g_batch.s == &s && g_batch.key == k && s.stage_n + need <= s.cap)
         return;
     flush_batch();
@@ -2210,6 +2337,14 @@ static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, si
         std::memcpy(g.lt, xf->lt, (size_t)xf->nl * 20 * sizeof(float));
         ge_shader_set_xform_3d(g);
     }
+    if (g_tk_rec) {
+        GeXform3D p{};
+        if (prev) { p.world = prev->world; p.view = prev->view; p.proj = prev->proj; std::memcpy(p.uvxf, prev->uvxf, sizeof p.uvxf); p.skin_n = prev->skin_n; p.bones = prev->bones; }
+        ge_shader_set_xform_prev(prev ? &p : nullptr);
+        int as = g_tk_late ? g_tk_late_as : 0, pj = g_tk_late_proj;
+        if (as < 0) { pj = xf ? tk_proj(xf->proj) : -1; as = pj >= 0 ? 1 : 0; }
+        ge_shader_set_late(as, as ? pj : 0);
+    }
     if (g_fx_on != 0) fx_batch(state, fbo_tex, xf ? &g : nullptr);
 }
 
@@ -2217,6 +2352,15 @@ static inline uint8_t* stage_reserve(Stream& s, size_t n) {
     const size_t need = (s.stage_n + n) * s.stride;
     if (s.stage.size() < need) s.stage.resize(std::max(need, s.stage.size() * 2));
     return s.stage.data() + s.stage_n * s.stride;
+}
+
+// Recording for replay: `n` vertices were just staged (not counted yet) and were `prev` on the gameplay frame before (null: the same).
+static void stage_prev(Stream& s, size_t n, const void* prev) {
+    if (!prev && !s.has_prev) return;
+    if (s.prev.size() < (s.stage_n + n) * s.stride) s.prev.resize(std::max((s.stage_n + n) * s.stride, s.prev.size() * 2));
+    if (!s.has_prev) std::memcpy(s.prev.data(), s.stage.data(), s.stage_n * s.stride);
+    s.has_prev = true;
+    std::memcpy(s.prev.data() + s.stage_n * s.stride, prev ? prev : s.stage.data() + s.stage_n * s.stride, n * s.stride);
 }
 
 // Sprites in transform mode: ge_transform_vertices leaves clip-space positions but the rectangle expansion emits w=1
@@ -2259,13 +2403,16 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         bool gpu = false;
         int path = 0;
         bool has2d = false;
+        bool rec = false;        // recorded for replay, with previous matrices pv
+        uint32_t pv = 0;
         KeyBuf key, key2d;
-        Xf3D xf;
+        Xf3D xf, pxf;
     } kc;
     static uint32_t key_serial = 0;
     const int w480 = cur_w480();
     if (!(kc.valid && kc.gen == g_ge_state_gen && kc.mode == mode && kc.prim_type == prim_type && kc.fbo_tex == fbo_tex
-          && kc.w480 == w480 && kc.fbw480 == g_fbtex_w480)) {
+          && kc.w480 == w480 && kc.fbw480 == g_fbtex_w480 && kc.pv == g_tk_pv && kc.rec == g_tk_rec)) {
+        kc.pv = g_tk_pv; kc.rec = g_tk_rec;
         kc.valid = true; kc.gen = g_ge_state_gen; kc.mode = mode; kc.prim_type = prim_type; kc.fbo_tex = fbo_tex;
         kc.w480 = w480; kc.fbw480 = g_fbtex_w480;
         kc.gpu = !through && prim_type != GE_PRIM_RECTANGLES && !g_cpu_xform && ge_gpu_transform_ok(state);
@@ -2284,10 +2431,14 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             }
             kc.path = xf.skin_n > 0 ? 2 : 1;
             build_key(kc.key, state, mode, kc.path, prim_type, fbo_tex, &xf);
+            tk_key(kc.key);
+            if (g_tk_pv) tk_prev_xf(state, xf, fbo_tex, kc.pxf);
             kc.key.id = ++key_serial; kc.key.seal();
         }
     }
     bool gpu = kc.gpu;
+    const Xf3D* const pxf = g_tk_pv ? &kc.pxf : nullptr;
+    if (g_tk_rec) { if (through) g_tk_stat.through++; else if (gpu) (g_tk_pv ? g_tk_stat.moved : g_tk_stat.still)++; else { g_tk_stat.cpu3d++; if (g_tk_pv) g_tk_stat.cpu3d_moved++; } }
     static const bool kc_verify = std::getenv("PSPRECOMP_KEYCACHE_VERIFY") != nullptr;   // debug: cached key vs a fresh build, per draw
     if (kc_verify && gpu) {
         Xf3D xf2; KeyBuf k2;
@@ -2297,6 +2448,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             xf2.uvxf[2] = xf2.uvxf[2] * fs + fo; xf2.uvxf[0] *= fs;
         }
         build_key(k2, state, mode, kc.path, prim_type, fbo_tex, &xf2);
+        tk_key(k2);
         static int bad = 0, total = 0;
         total++;
         if (!(k2.n == kc.key.n && !std::memcmp(k2.w, kc.key.w, (size_t)k2.n * 4)) && bad++ < 20)
@@ -2326,10 +2478,11 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             vb_state = state; vb_state.alpha_blend_enable = true; vb_state.blend_mode = GE_SRCBLEND_FIXA | (GE_DSTBLEND_FIXB << 4); vb_state.depth_write_disable = true; vb_state.alpha_test_enable = false;
             vb_state.blend_fix_a = v8 * 0x010101u; vb_state.blend_fix_b = (255u - v8) * 0x010101u;
             build_key(vb_key, vb_state, mode, path, prim_type, fbo_tex, &xf);
+            tk_key(vb_key);
             vb_key.id = key.id ^ 0x40000000u; vb_key.seal();
         }
         ensure_batch(vb_on ? vb_key : key, g_s3d, path == 2 ? g_s3d.vao : g_s3d.vao_plain, mode, (size_t)n,
-                     rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
+                     rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf, pxf);
         // PSPRECOMP_FEP_LOG (psp_fep_log.h): the size / position this draw really has in the world; the batch's
         // texture is bound now, so its pack id is this draw's.
         static const bool fep_log = psp_fep_log_on();
@@ -2345,7 +2498,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
                 if (seen[k]++ == 0) std::fprintf(stderr, "[FMASK] vt %06x path %d weights %d zwrite %d ztest %d blend %d atest %d tex %08x n %d -> %s\n", (unsigned)state.vertex_type, path, ge_vtype_weight(state.vertex_type), state.depth_write_disable ? 0 : 1, state.depth_test_enable, state.alpha_blend_enable, state.alpha_test_enable, (unsigned)state.tex_addr[0], n, in ? "MASK" : "-");
             }
         }
-        if (!g_verify && n >= 512 && gpu_vcache_on()) {
+        if (!g_verify && n >= 512 && !g_once && !g_ip_mesh_on && gpu_vcache_on()) {
             // a big draw whose decoded vertices the decode cache holds (characters: the same every frame): drawn from a
             // resident buffer made once, instead of copying ~70 bytes a vertex into the frame's ring and uploading it
             uint64_t id = 0;
@@ -2358,7 +2511,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
                 const GpuVBuf& vb = gpu_vcache_get(id, cv, (size_t)n);
                 flush_batch();                                   // its own batch: the one before it is drawn first
                 ensure_batch(vb_on ? vb_key : key, g_s3d, path == 2 ? vb.vao : vb.vao_plain, mode, 0,
-                             rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
+                             rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf, pxf);
                 g_batch.persist_vao = path == 2 ? vb.vao : vb.vao_plain;
                 g_batch.persist_n = (size_t)n;
                 flush_batch();
@@ -2371,7 +2524,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         bool ok;
         {
             psp_prof::Scope ps(psp_prof::S_DECODE);
-            ok = ge_decode_vertices_gpu(rdram, state, n, reinterpret_cast<GeGpuVertex*>(dst));
+            ok = ge_decode_vertices_gpu(rdram, state, n, reinterpret_cast<GeGpuVertex*>(dst), g_once);
         }
         if (ok && g_verify && (mode == GL_TRIANGLES || mode == GL_TRIANGLE_STRIP || mode == GL_TRIANGLE_FAN)) {
             static thread_local std::vector<DecodedVertex> ref;
@@ -2402,6 +2555,24 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             g_expect_lit = state.lighting_enable;
             g_expect_skin = xf.skin_n > 0;
         }
+        const IpVtx* mesh_was = ok && g_ip_mesh_on ? ip_mesh_of(reinterpret_cast<const GeGpuVertex*>(dst), n, prim_type) : nullptr;
+        if (mesh_was && !g_tk_rec) ip_mesh_blend(reinterpret_cast<GeGpuVertex*>(dst), n, mesh_was);
+        if (ok && g_tk_rec) {   // recorded for replay: the vertices of a patch or an effect mesh on the gameplay frame before
+            static thread_local std::vector<GeGpuVertex> pv;
+            if (g_once_was || mesh_was) { pv.resize((size_t)n); std::memcpy(pv.data(), dst, (size_t)n * sizeof(GeGpuVertex)); }
+            if (mesh_was) ip_mesh_put(pv.data(), n, mesh_was);
+            else if (g_once_was) {
+                const bool tc = ge_vtype_tc(state.vertex_type) != GE_VTYPE_TC_NONE, col = ge_vtype_col(state.vertex_type) != GE_VTYPE_COL_NONE, nrm = ge_vtype_nrm(state.vertex_type) != GE_VTYPE_NRM_NONE;
+                for (int i = 0; i < n; i++) {
+                    const DecodedVertex& w = g_once_was[g_once_order[i]]; GeGpuVertex& o = pv[(size_t)i];
+                    std::memcpy(o.pos, w.pos, sizeof o.pos);
+                    if (tc) std::memcpy(o.uv, w.uv, sizeof o.uv);
+                    if (col) std::memcpy(o.color, w.color, sizeof o.color);
+                    if (nrm) std::memcpy(o.normal, w.normal, sizeof o.normal);
+                }
+            }
+            stage_prev(g_s3d, (size_t)n, g_once_was || mesh_was ? pv.data() : nullptr);
+        }
         if (ok) {
             g_batch.firsts.push_back(static_cast<GLint>(g_s3d.stage_n));
             g_batch.counts.push_back(n);
@@ -2414,21 +2585,41 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
     }
 
     // ---- CPU-transformed path ----
-    static thread_local std::vector<DecodedVertex> decoded;
-    static thread_local std::vector<PackedVertex> packed;
+    static thread_local std::vector<DecodedVertex> decoded, decoded_was;
+    static thread_local std::vector<PackedVertex> packed, packed_was;
     {
         psp_prof::Scope ps(psp_prof::S_DECODE);
         ge_decode_vertices(rdram, state, prim_type, count, decoded);
     }
     if (decoded.empty()) return;
+    const IpVtx* mesh_was = g_ip_mesh_on && !through && decoded.size() == (size_t)count ? ip_mesh_of(decoded.data(), count, prim_type) : nullptr;
+    if (mesh_was && !g_tk_rec) ip_mesh_blend(decoded.data(), count, mesh_was);
     {
         psp_prof::Scope ps(psp_prof::S_XFORM);
         tall_extend_strips(decoded, prim_type);
         ge_transform_vertices(decoded, state);
         rect_clip_to_ndc(decoded, state, prim_type);
+        if (through && g_ge_tex_halves) read_tex_halves(decoded, state, prim_type);
     }
-    packed.clear();
-    {
+    bool was = false;   // recorded for replay: the same vertices with the matrices of the gameplay frame before
+    if (g_tk_rec && g_tk_pv && !through) {
+        static GeState ws;
+        ws = state;
+        tk_prev_state(ws);
+        ge_decode_vertices(rdram, ws, prim_type, count, decoded_was);
+        if (mesh_was && decoded_was.size() == (size_t)count) ip_mesh_put(decoded_was.data(), count, mesh_was);
+        tall_extend_strips(decoded_was, prim_type);
+        ge_transform_vertices(decoded_was, ws);
+        rect_clip_to_ndc(decoded_was, ws, prim_type);
+        was = decoded_was.size() == decoded.size();
+        if (was && prim_type == GE_PRIM_RECTANGLES)
+            for (size_t i = 0; i + 1 < decoded.size(); i += 2) {   // (a sprite behind the eye at either end does not move)
+                const bool now_ok = decoded[i].w > 0.0f && decoded[i + 1].w > 0.0f, was_ok = decoded_was[i].w > 0.0f && decoded_was[i + 1].w > 0.0f;
+                if (!now_ok || !was_ok) { decoded_was[i] = decoded[i]; decoded_was[i + 1] = decoded[i + 1]; }
+            }
+    }
+    auto pack = [&](const std::vector<DecodedVertex>& decoded, std::vector<PackedVertex>& packed) {
+        packed.clear();
         psp_prof::Scope ps(psp_prof::S_PACK);
         if (prim_type == GE_PRIM_RECTANGLES) {
             const int rect_count = static_cast<int>(decoded.size()) / 2;   // (tall_extend_strips may have added sprites)
@@ -2462,18 +2653,57 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
                              {v.color[0], v.color[1], v.color[2], v.color[3]}};
             }
         }
-    }
+    };
+    pack(decoded, packed);
     if (packed.empty()) return;
+    if (was) { pack(decoded_was, packed_was); was = packed_was.size() == packed.size(); }
     const size_t pn = packed.size();
+    if (through && !fbo_tex && !g_verify)
+        if (const PspFlatVtx* o = ip_flat(state, prim_type, packed)) {   // a HUD piece on its way between two gameplay frames
+            if (g_tk_rec) {
+                packed_was = packed; was = true;
+                for (size_t i = 0; i < pn; i++) { PackedVertex& v = packed_was[i]; v.pos[0] = o[i].x; v.pos[1] = o[i].y; std::memcpy(v.color, o[i].c, 4); }
+            } else {
+                const float t = ip_blend_at(), c = std::clamp(t, 0.0f, 1.0f);
+                for (size_t i = 0; i < pn; i++) {
+                    PackedVertex& v = packed[i];
+                    v.pos[0] = o[i].x + (v.pos[0] - o[i].x) * t; v.pos[1] = o[i].y + (v.pos[1] - o[i].y) * t;
+                    for (int k = 0; k < 4; k++) v.color[k] = static_cast<uint8_t>(std::lround(float(o[i].c[k]) + (float(v.color[k]) - float(o[i].c[k])) * c));
+                }
+            }
+        }
     if (!kc.has2d) {
         kc.key2d.n = 0; kc.key2d.h = 0;
         build_key(kc.key2d, state, mode, 0, prim_type, fbo_tex, nullptr);
         kc.key2d.id = ++key_serial; kc.key2d.seal();
         kc.has2d = true;
     }
-    const KeyBuf& key = kc.key2d;
-    ensure_batch(key, g_s2d, g_s2d.vao, mode, pn, rdram, state, prim_type, fbo_tex, nullptr);
+    static const Xf3D still = [] { Xf3D x{}; for (int i = 0; i < 3; i++) x.world[i * 4] = x.view[i * 4] = 1.0f; for (int i = 0; i < 4; i++) x.proj[i * 5] = 1.0f; x.uvxf[0] = x.uvxf[1] = 1.0f; return x; }();
+    int cpu_proj = -1;   // a sprite of the scene, transformed above: through the matrix path too, so the late view can turn it
+    if (g_tk_rec && g_tk_late && !through && prim_type == GE_PRIM_RECTANGLES) { Xf3D x; build_xf(state, x); cpu_proj = tk_proj(x.proj); }
+    if (cpu_proj >= 0) {
+        KeyBuf fk;
+        build_key(fk, state, mode, 1, prim_type, fbo_tex, &still);
+        fk.u(0x54414B33u); fk.u((uint32_t)cpu_proj);
+        fk.id = ++key_serial; fk.seal();
+        g_tk_late_as = 2; g_tk_late_proj = cpu_proj;
+        ensure_batch(fk, g_s2d, g_s2d.vao, mode, pn, rdram, state, prim_type, fbo_tex, &still);
+        g_tk_late_as = -1;
+    } else if (g_tk_rec && g_tk_2d_on == 2) {   // a mark that follows a fighter: a batch of its own through the matrix path, so the replays can move it
+        static Xf3D was;
+        was = still; was.world[9] = g_tk_2d[0]; was.world[10] = g_tk_2d[1];
+        KeyBuf fk;
+        build_key(fk, state, mode, 1, prim_type, fbo_tex, &still);
+        fk.u(0x54414B32u); fk.f(g_tk_2d[0]); fk.f(g_tk_2d[1]);
+        fk.id = ++key_serial; fk.seal();
+        g_tk_late_as = 3; g_tk_late_proj = 31;
+        ensure_batch(fk, g_s2d, g_s2d.vao, mode, pn, rdram, state, prim_type, fbo_tex, &still, &was);
+        g_tk_late_as = -1;
+        g_tk_stat.follow++;
+    } else
+    ensure_batch(kc.key2d, g_s2d, g_s2d.vao, mode, pn, rdram, state, prim_type, fbo_tex, nullptr);
     std::memcpy(stage_reserve(g_s2d, pn), packed.data(), pn * sizeof(PackedVertex));
+    if (g_tk_rec) stage_prev(g_s2d, pn, was ? packed_was.data() : nullptr);
     g_batch.firsts.push_back(static_cast<GLint>(g_s2d.stage_n));
     g_batch.counts.push_back(static_cast<GLsizei>(pn));
     g_s2d.stage_n += pn;
@@ -2829,8 +3059,12 @@ static void ge_draw_prim_one(uint8_t* rdram, int prim_type, int count);
 
 // ---- Frame interpolation (ge_interp_set_frame, psp_ge_draw.h) ----
 namespace {
-static void ip_note_vp_tag();
-struct IpMats { float w[12], v[12], p[16], b[96], tg[12], uv[4]; float duv[2] = {}; uint8_t steady[2] = {}; };   // uv: texture scale u/v, offset u/v (scrolling textures); duv: the offsets' change since the gameplay frame before, steady: how many changes before it were the same (a scroll)
+static void ip_note_vp(const float* view, const float* proj);
+// A draw's transforms. uv: texture scale u/v, offset u/v (scrolling textures). What they did since the gameplay frame before: duv the offsets'
+// change, steady how many changes before it were the same (a scroll), dw / de how far its place and the camera's eye went, moved: these are known.
+struct IpMats { float w[12], v[12], p[16], b[96], tg[12], uv[4]; float duv[2] = {}, dw[3] = {}, de[3] = {}; uint8_t steady[2] = {}, moved = 0, pad = 0; };
+static_assert(sizeof(IpMats) == 161 * 4, "no gaps: entries are compared as bytes");
+uint32_t g_pic_gen = 0;                // game frame of the picture on the screen, or of the list drawn for the next one (render thread; 0: not numbered)
 std::mutex g_ip_set_mu;
 GeInterpTag g_ip_set;                  // the tag the game thread set for the frame it is building
 uint32_t g_ip_gen = 0;                 // tag of the list being processed (render thread)
@@ -2864,41 +3098,171 @@ struct IpFlat {
     }
     void clear() { n = 0; if (++epoch == 0) { std::fill(ep.begin(), ep.end(), 0u); epoch = 1; } }
 };
-struct IpTab {   // a gameplay frame's draws: key -> index into mats (the exact and the loose key share one entry)
-    IpFlat idx; std::vector<IpMats> mats;
-    void clear() { idx.clear(); mats.clear(); }
-    void swap(IpTab& o) { std::swap(idx, o.idx); mats.swap(o.mats); }
-    const IpMats* find(uint64_t key) { const uint32_t* i = idx.find(key); return i ? &mats[*i] : nullptr; }
-    void put(uint64_t a, uint64_t b, const IpMats& m) { const uint32_t i = uint32_t(mats.size()); mats.push_back(m); idx.slot(a) = i; idx.slot(b) = i; }
+// The 3D draws of one gameplay frame in drawing order, with their transforms, to find what each draw of the next frame was on this one.
+// The game draws its things in a fixed order: one that ends drops out, a new one joins, the others keep their turn. So the draws of one kind
+// (texture, vertex format, count) are a chain, and a draw is looked for in it from the last one found on: the one nearest to where the draw
+// should have been, each one passed over counting against it. Models have a vertex address of their own, which goes first; particles pick the
+// pictures of their flipbook with it, but each has a size that stays exactly the same while it lives. Measured against real frames in between
+// (the logic at 120 Hz): 99.5 % found right; the nearest one with the same address is right for 94 to 96 %.
+struct IpRec {
+    uint64_t key = 0, loose = 0, probe = 0;                      // probe: a hash of some of its vertices (effect meshes, ip_mesh)
+    uint32_t mats = 0, grp = 0, prev = 0, next = 0, hit = ~0u;   // prev / next: its neighbours in the chain of its kind (entry + 1); hit: the last list that paired a draw with it
+    float at[3] = {}, go[3] = {}, size = 0.f, pace = -1.f;       // where it is and how far it went since the frame before; size: of a particle (0: none); pace: how fast the pieces of an effect mesh go (-1: not known)
+    uint32_t vtx = 0, vtx_n = 0;                                 // the vertices of an effect mesh
+    uint8_t kept = 0, still = 0;                                 // kept: a particle that 1 kept / 2 changed its size; still: for how many frames its vertices stayed the same
+};
+// A draw to be found. at: its place, for a particle in front of the camera; stance: how much its axes count; list: a list of pieces the game placed.
+struct IpAsk { uint64_t key = 0, loose = 0; float at[3] = {}, size = 0.f, stance = 0.f; const float* w = nullptr; bool list = false; };
+struct IpTab {
+    struct Grp { uint32_t first = 0, tail = 0, n = 0, now = 0, list = ~0u, at = 0, seen = 0, exact = 0; float keeps = 0.f; };   // now: the same kind in the next frame's table (group + 1); at: the entry + 1 last paired in `list`; seen / exact: particles looked for, found by their size; keeps: ip_next_frame
+    std::vector<IpRec> rec; std::vector<IpMats> mats; std::vector<IpVtx> verts; std::vector<Grp> grp; std::vector<uint64_t> vh;   // vh: a hash of each draw's vertices (PSPRECOMP_INTERP_LOG)
+    IpFlat by_loose; uint32_t cursor = 0;
+    void clear() { rec.clear(); mats.clear(); verts.clear(); grp.clear(); vh.clear(); by_loose.clear(); cursor = 0; }
+    static bool same_size(float a, float b) { return std::fabs(a - b) < 3e-4f * std::max(a, b); }
+    // hint: where the group of its kind is noted (group + 1, 0 = not yet)
+    void push(IpRec r, uint32_t* hint) {
+        const uint32_t i = uint32_t(rec.size()) + 1;
+        uint32_t g = hint ? *hint : 0;
+        if (!g) {
+            uint32_t& s = by_loose.slot(r.loose);
+            if (!s) { grp.push_back({}); grp.back().first = i; s = uint32_t(grp.size()); }
+            g = s; if (hint) *hint = g;
+        }
+        Grp& k = grp[g - 1];
+        r.grp = g - 1; r.prev = k.tail; if (k.tail) rec[k.tail - 1].next = i;
+        k.tail = i; k.n++;
+        rec.push_back(r);
+    }
+    // How far the draw is from where this one should be by now, in metres; another stance or size counts as well.
+    float off(const IpRec& r, const IpAsk& q) const {
+        float d = 0.f; for (int i = 0; i < 3; i++) { const float x = q.at[i] - r.at[i] - r.go[i]; d += x * x; }
+        if (q.size > 0.f) return std::sqrt(d) + std::min(4.0f * std::fabs(q.size - r.size) / std::max(q.size, r.size), 0.5f) + (r.key != q.key ? 0.02f : 0.f);
+        if (q.list) return std::min(std::sqrt(d), 1.0f);   // (its first piece may have ended)
+        const float* a = mats[r.mats].w; float e = 0.f; for (int i = 0; i < 9; i++) { const float x = q.w[i] - a[i]; e += x * x; }
+        return std::sqrt(d + q.stance * e);
+    }
+    // The best entry + 1 of the chain. mode 1: only particles of exactly this size; 2: only those that changed theirs the last time too.
+    uint32_t walk(const Grp& k, const IpAsk& q, uint32_t list, int mode) const {
+        const bool part = q.size > 0.f;
+        const uint32_t last = k.list == list ? k.at : 0;
+        float cost[2] = {3.0f, 3.0f}, skip = 0.f, skip_own = 0.f; uint32_t best[2] = {0, 0};   // [0]: with the draw's own vertex address
+        const auto look = [&](uint32_t j, float extra, bool own) {
+            const IpRec& c = rec[j - 1];
+            if ((mode == 1 && !same_size(c.size, q.size)) || (mode == 2 && c.kept != 2) || extra >= cost[own ? 0 : 1]) return;
+            if (const float d = off(c, q) + extra; d < cost[own ? 0 : 1]) { cost[own ? 0 : 1] = d; best[own ? 0 : 1] = j; }
+        };
+        int left = mode ? 64 : 24, steps = 160;
+        for (uint32_t j = last ? rec[last - 1].next : k.first; j && left && steps--; j = rec[j - 1].next) {
+            const IpRec& c = rec[j - 1]; const bool own = !part && c.key == q.key;
+            const float extra = part ? 0.15f * skip : 0.8f * (own ? skip_own : skip);
+            if (part ? extra >= cost[1] : best[0] && 0.8f * skip_own >= cost[0]) break;   // nothing further on can be nearer
+            skip += 1.0f; if (own) skip_own += 1.0f;
+            if (c.hit == list || (c.size > 0.f) != part) continue;
+            left--; look(j, extra, own);
+        }
+        if (part) for (uint32_t j = last, n = mode ? 16 : 8, s = 32; j && n && s; j = rec[j - 1].prev, s--) if (rec[j - 1].hit != list && rec[j - 1].size > 0.f) { n--; look(j, 0.6f, false); }
+        return best[0] ? best[0] : best[1];
+    }
+    uint32_t pair(Grp& k, uint32_t at, uint32_t list) { if (at) { rec[at - 1].hit = list; k.list = list; k.at = at; cursor = at; } return at; }
+    // What the draw was: entry + 1, 0 = it is new. *g: the group of its kind + 1 (0: none). count: this list is the gameplay frame's first (keeps).
+    uint32_t match(const IpAsk& q, uint32_t list, bool count, uint32_t* g) {
+        const bool part = q.size > 0.f;
+        if (cursor < rec.size()) {   // nearly always the next one; close enough, nothing else can win
+            const IpRec& r = rec[cursor];
+            if (r.loose == q.loose && r.hit != list && (part ? same_size(r.size, q.size) : r.key == q.key && r.size == 0.f)) {
+                Grp& k = grp[r.grp];
+                if (r.prev == (k.list == list ? k.at : 0) && off(r, q) < (part ? 0.15f : 0.8f)) { *g = r.grp + 1; if (part && count) { k.seen++; k.exact++; } return pair(k, cursor + 1, list); }
+            }
+        }
+        const uint32_t* h = by_loose.find(q.loose);
+        *g = h ? *h : 0;
+        if (!h) return 0;
+        Grp& k = grp[*h - 1];
+        if (!part) return pair(k, walk(k, q, list, 0), list);
+        const uint32_t e = walk(k, q, list, 1);
+        if (count) { k.seen++; if (e) k.exact++; }
+        return pair(k, e ? e : walk(k, q, list, k.keeps > 0.6f ? 2 : 0), list);
+    }
 };
 IpTab g_ip_prev, g_ip_cur;
-IpFlat g_ip_occ;   // occurrences of each draw key in the frame being drawn
-uint32_t g_ip_occ_seq = ~0u;
+IpFlat g_ip_keeps;                           // per kind of particle: how many of them kept their size over the last frames (1 + the share, as float bits)
+// The table that was filled becomes the one of the gameplay frame before.
+void ip_next_frame() {
+    auto& was = g_ip_prev;
+    if (g_ip_keeps.n > 20000) g_ip_keeps.clear();
+    for (uint32_t i = 0; i < was.grp.size(); i++) if (const IpTab::Grp& k = was.grp[i]; k.seen) {
+        uint32_t& s = g_ip_keeps.slot(was.rec[k.first - 1].loose);
+        float f = 1.0f + std::min(1.0f, float(k.exact) / float(std::min(k.seen, k.n))), o; std::memcpy(&o, &s, 4);
+        if (s) f = 0.5f * (o + f);
+        std::memcpy(&s, &f, 4);
+    }
+    std::swap(g_ip_prev, g_ip_cur); g_ip_cur.clear();
+    for (IpTab::Grp& k : g_ip_prev.grp) if (g_ip_prev.rec[k.first - 1].size > 0.f) if (const uint32_t* s = g_ip_keeps.find(g_ip_prev.rec[k.first - 1].loose)) { float f; std::memcpy(&f, s, 4); k.keeps = f - 1.0f; }
+}
+uint32_t g_ip_list = ~0u, g_ip_cut_list = ~0u;   // the list the pairing below belongs to; the last one whose camera shows another shot
+// What the matched draws of this list tell about it: every camera with what it was on the gameplay frame before, and where the fighters
+// (skinned draws) stand and stood. Draws without a state of their own on that frame take theirs from here (ip_guess).
+struct IpView { float v1[12], p1[16], v0[12], p0[16]; };
+struct IpRoot { float now[3], was[3]; };
+std::vector<IpView> g_ip_views; std::vector<IpRoot> g_ip_roots; std::vector<IpMats> g_ip_guess;
+const float* g_ip_patch_w = nullptr;         // the draw is a curved patch paired by ge_draw_patch_prev: its world matrix then
 int ip_mode() {
     static const int m = [] { const char* e = std::getenv("PSPRECOMP_INTERP"); return e && e[0] ? std::atoi(e) : 1; }();
     return m;
 }
-uint64_t ip_key(const GeState& st, int prim_type, int count, bool loose = false) {
-    uint64_t h = loose ? 0x5bd1e9955bd1e995ull : 1469598103934665603ull;
-    auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
-    if (!loose) { mix(st.vertex_addr); mix(st.index_addr); }   // loose: without the addresses (the game double-buffers some vertex data, e.g. weapons)
-    mix(st.vertex_type); mix(static_cast<uint64_t>(prim_type)); mix(static_cast<uint64_t>(count));
-    mix(st.tex_addr[0]);   // not the render target: the game alternates two framebuffers every frame
-    return h;
+struct IpKey { uint64_t key, loose; };
+// loose: without the addresses (the game double-buffers some vertex data, e.g. weapons). list: a list of pieces whose length changes, `loose` goes without its count.
+IpKey ip_key(const GeState& st, int prim_type, int count, bool list) {
+    auto mix = [](uint64_t h, uint64_t v) { return (h ^ v) * 1099511628211ull; };
+    uint64_t h = mix(0x5bd1e9955bd1e995ull, st.vertex_type);
+    h = mix(h ^ (h >> 29), (static_cast<uint64_t>(list ? 0u : static_cast<uint32_t>(count)) << 8) | static_cast<uint32_t>(prim_type));
+    h = mix(h ^ (h >> 29), st.tex_addr[0]);   // not the render target: the game alternates two framebuffers every frame
+    const uint64_t loose = h ^ (h >> 31);
+    h = mix(loose + 0x9E3779B97F4A7C15ull, (static_cast<uint64_t>(st.vertex_addr) << 32) | st.index_addr);
+    if (list) h = mix(h ^ (h >> 29), static_cast<uint32_t>(count));
+    return {h ^ (h >> 31), loose};
 }
-static void ip_note_vp_tag() { uint32_t pb; std::memcpy(&pb, &g_ip_phase, 4); g_last_vp_tag.store((uint64_t(g_ip_gen) << 32) | pb); }   // ge_draw_last_view_proj_tag
+static void ip_note_vp(const float* view, const float* proj) { note_last_vp(view, proj, g_ip_gen, g_ip_phase); }   // ge_draw_last_view_proj: the list being processed
 void ip_lerp(float* dst, const float* a, const float* b, float t, int n) { psp_simd::lerp(dst, a, b, t, n); }   // SIMD, bit-exact (psp_simd.h; PSPRECOMP_SIMD=0 = the scalar loop)
-bool ip_far(const float* a, const float* b) {   // world positions more than 3 m apart: a teleport, do not blend
-    const float dx = a[9] - b[9], dy = a[10] - b[10], dz = a[11] - b[11];
-    return dx * dx + dy * dy + dz * dz > 9.0f;
+void ip_world(float* dst, const float* a, const float* b, float t) {   // an object's placement: it keeps its size through a fast turn (psp_turn.h)
+    static const bool turn = [] { const char* e = std::getenv("PSPRECOMP_INTERP_TURN"); return !(e && e[0] == '0'); }();
+    ip_lerp(dst, a, b, t, 12);
+    if (turn) psp_turn_axes(dst, a, b, 3, t);
+}
+// More than 3 m in one gameplay frame: a teleport, not blended, unless it goes on like the frame before (a fast flight).
+bool ip_leap(const IpRec& a, const IpAsk& b) {   // the same for a particle, in front of the camera
+    float dd = 0.f, ee = 0.f;
+    for (int i = 0; i < 3; i++) { const float d = b.at[i] - a.at[i], e = d - a.go[i]; dd += d * d; ee += e * e; }
+    return dd > 9.0f && !(ee < 0.0625f * dd);
+}
+bool ip_far(const IpMats& a, const IpMats& b) {
+    float d[3], dd = 0.f, ee = 0.f;
+    for (int i = 0; i < 3; i++) { d[i] = b.w[9 + i] - a.w[9 + i]; dd += d[i] * d[i]; const float e = d[i] - a.dw[i]; ee += e * e; }
+    return dd > 9.0f && !(a.moved && ee < 0.0625f * dd);
 }
 void ip_eye(const float* m, float* e) {   // camera position of a GE view matrix (rows 0..2 the basis, row 3 = m[9..11] the translation): e = -t R^T
     for (int j = 0; j < 3; j++) e[j] = -(m[9] * m[j * 3 + 0] + m[10] * m[j * 3 + 1] + m[11] * m[j * 3 + 2]);
 }
-bool ip_cut(const float* a, const float* b) {   // the camera moved more than 3 m between two gameplay frames: a cut, do not blend
-    float ea[3], eb[3]; ip_eye(a, ea); ip_eye(b, eb);
-    const float dx = ea[0] - eb[0], dy = ea[1] - eb[1], dz = ea[2] - eb[2];
-    return dx * dx + dy * dy + dz * dz > 9.0f;
+// Another shot, not a camera that moves: it looks or leans more than 50 degrees elsewhere, has another lens (a quick zoom looks the same way from
+// the same place), or its eye jumped over 3 m without swinging around the same point (a fast turn about a fighter) and without going on like the
+// frame before. For views of the scene, not for a particle's.
+bool ip_cut(const IpMats& a, const IpMats& b) {
+    if (std::memcmp(a.v, b.v, sizeof a.v) == 0) return false;
+    const float fw = a.v[2] * b.v[2] + a.v[5] * b.v[5] + a.v[8] * b.v[8], up = a.v[1] * b.v[1] + a.v[4] * b.v[4] + a.v[7] * b.v[7];
+    if (fw < 0.64f || up < 0.64f) return true;
+    const float z = a.p[5] != b.p[5] && a.p[5] != 0.f ? b.p[5] / a.p[5] : 1.0f;
+    if (!(z < 2.0f && z > 0.5f)) return true;
+    float ea[3], eb[3]; ip_eye(a.v, ea); ip_eye(b.v, eb);
+    float dd = 0.f, ee = 0.f, ss = 0.f;
+    for (int i = 0; i < 3; i++) { const float d = eb[i] - ea[i], e = d - a.de[i], s = b.v[i * 3 + 2] - a.v[i * 3 + 2]; dd += d * d; ee += e * e; ss += s * s; }
+    if ((z > 1.2f || z < 1.0f / 1.2f) && (fw < 0.9903f || dd > 1.0f)) return true;
+    if (dd <= 9.0f || (a.moved && ee < 0.0625f * dd)) return false;
+    if (ss > 0.0025f) {   // both eyes look at the point r in front of them (-z)
+        const float r = std::sqrt(dd / ss);
+        float q = 0.f; for (int i = 0; i < 3; i++) { const float d = (eb[i] - b.v[i * 3 + 2] * r) - (ea[i] - a.v[i * 3 + 2] * r); q += d * d; }
+        if (r < 20.0f && q < 2.25f) return false;
+    }
+    return true;
 }
 }  // namespace
 
@@ -2910,15 +3274,17 @@ static int ip_trace_level() {   // PSPRECOMP_INTERP_TRACE: 1 = per frame the dra
 }
 void ge_interp_list_tag(const GeInterpTag& tag) {
     if (ip_trace_level() >= 2) std::fprintf(stderr, "[IPL] list tag seq %u gen %u rec %d phase %.3f\n", tag.seq, tag.gen, tag.record ? 1 : 0, tag.phase);
+    static const bool every = std::getenv("PSPRECOMP_INTERP_DUMP_ALL") != nullptr;   // test aid (with PSPRECOMP_LOGIC30=0): every list is a gameplay frame, drawn as it is
+    if (every) { static uint32_t n = 0; g_ip_gen = g_ip_seq = tag.gen ? tag.gen : ++n; g_ip_phase = 1.0f; g_ip_rec = true; g_pic_gen = tag.gen; return; }
     g_ip_gen = tag.gen; g_ip_phase = tag.phase; g_ip_seq = tag.seq; g_ip_rec = tag.record;
+    if (!tag.take) g_pic_gen = tag.gen;   // (a recorded list: when its picture is shown)
 }
 
 // Swap the draw's matrices for interpolated ones (restored by the caller); false = drawn as issued.
-struct IpStat { float pw[3] = {}, eye[3] = {}; int pcount = -1; uint32_t gen = 0, seq = ~0u; float phase = -2.f; int draws = 0, applied = 0, nomatch = 0, cut_n = 0, noprev = 0, flat = 0, skinned = 0, matmove = 0, vtxonly = 0, vtxprims = 0;
+struct IpStat { float pw[3] = {}, eye[3] = {}; int pcount = -1; uint32_t gen = 0, seq = ~0u; float phase = -2.f; int draws = 0, applied = 0, nomatch = 0, cut_n = 0, noprev = 0, guessed = 0, flat = 0, skinned = 0, matmove = 0, vtxonly = 0, vtxboth = 0, vtxprims = 0, bones = 0, turn_w[5] = {}, turn_b[5] = {}, meshes = 0, mesh_v = 0, mesh_new = 0;
     int scount = -1; float s_live[3] = {}, s_prev[3] = {}, s_blend[3] = {}; uint32_t s_key = 0; int s_how = 0; bool s_rec = false; };   // trace 2: the biggest unskinned 3D draw (stage): eye of its live / previous / blended view
-std::unordered_map<uint64_t, uint64_t> g_ip_vhash_prev, g_ip_vhash_cur;   // diagnostic (PSPRECOMP_INTERP_LOG): vertex bytes per draw key on gameplay frames
 uint8_t* g_ip_rdram = nullptr;
-// 2D draws that follow a fighter (lock-on ring, target pointer) are aimed at the newest state while the 3D scene is
+// 2D draws that follow a fighter (the lock-on ring) are aimed at the newest state while the 3D scene is
 // blended. Each frame records every skinned draw's on-screen root with newest and blended matrices; a following 2D draw
 // moves by the difference of the nearest one.
 struct IpAnchor { float live[2], drawn[2]; };
@@ -2940,10 +3306,12 @@ bool ip_screen(const float* w, const float* v, const float* p, const float* b, f
     return true;
 }
 static IpStat g_ip_stat;
+static PspFlatDraws g_ip_flats;   // the 2D draws of the last two gameplay frames (ip_flat)
 static void ip_stat_flush() {
     static int left = [] { const char* e = std::getenv("PSPRECOMP_INTERP_LOG"); return e ? std::atoi(e) : 0; }();
-    if (left > 0 && g_ip_stat.draws > 0) { left--; std::fprintf(stderr, "[INTERP] gen %u phase %.2f: %d 3D draws, %d blended, %d no match, %d far, %d no previous frame, %d 2D; %d skinned, %d moved by matrix, %d moved by vertices only (%d prims)\n",
-        g_ip_stat.gen, g_ip_stat.phase, g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.cut_n, g_ip_stat.noprev, g_ip_stat.flat, g_ip_stat.skinned, g_ip_stat.matmove, g_ip_stat.vtxonly, g_ip_stat.vtxprims); }
+    if (left > 0 && g_ip_stat.draws > 0) { left--; std::fprintf(stderr, "[INTERP] gen %u phase %.2f: %d 3D draws, %d blended, %d no match, %d far, %d of these placed with the scene, %d no previous frame, %d 2D (%d on their way, %d jump, %d new); %d skinned, %d moved by matrix, %d by vertices only, %d by both (%d vertices); turned by 8/30/60/90/150 degrees: objects %d/%d/%d/%d/%d, bones %d/%d/%d/%d/%d of %d; %d effect meshes lined up (%d vertices, %d of them new)\n",
+        g_ip_stat.gen, g_ip_stat.phase, g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.cut_n, g_ip_stat.guessed, g_ip_stat.noprev, g_ip_stat.flat, g_ip_flats.moving, g_ip_flats.jumps, g_ip_flats.fresh, g_ip_stat.skinned, g_ip_stat.matmove, g_ip_stat.vtxonly, g_ip_stat.vtxboth, g_ip_stat.vtxprims,
+        g_ip_stat.turn_w[0], g_ip_stat.turn_w[1], g_ip_stat.turn_w[2], g_ip_stat.turn_w[3], g_ip_stat.turn_w[4], g_ip_stat.turn_b[0], g_ip_stat.turn_b[1], g_ip_stat.turn_b[2], g_ip_stat.turn_b[3], g_ip_stat.turn_b[4], g_ip_stat.bones, g_ip_stat.meshes, g_ip_stat.mesh_v, g_ip_stat.mesh_new); }
     static const bool trace = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr;   // per frame: where the biggest skinned draw (a fighter) and the camera are drawn
     if (trace && g_ip_stat.pcount >= 0) std::fprintf(stderr, "[IPTRACE] seq %u gen %u phase %.3f rec %d model %.4f %.4f %.4f eye %.4f %.4f %.4f draws %d blended %d nomatch %d noprev %d 2d %d\n", g_ip_stat.seq, g_ip_stat.gen, g_ip_stat.phase,
         0, g_ip_stat.pw[0], g_ip_stat.pw[1], g_ip_stat.pw[2], g_ip_stat.eye[0], g_ip_stat.eye[1], g_ip_stat.eye[2], g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.noprev, g_ip_stat.flat);
@@ -2987,16 +3355,58 @@ static bool rb_tgtlog_on() { static const bool on = std::getenv("PSPRECOMP_RB_TG
 static uint32_t rb_cur_tag() { return g_ip_seq; }
 void ge_draw_note_rollback() { g_rb_window.store(4); static int n = 0; if (rb_tgtlog_on() && n++ < 30) { g_rb_tgtlog.store(40); std::fprintf(stderr, "[RBTGT] ---- rollback (list tag now %u)\n", g_ip_seq); } }
 static bool ip_same_step(float a, float b) { const float d = a - b; return std::fabs(d - std::round(d)) < 1e-3f; }   // two offset changes equal mod 1 (a wrap is the same scroll)
-static bool ip_apply(int prim_type, int count, IpMats* saved) {
-    psp_spike::Scope pf_spk_(psp_spike::P_IP);
+// Texture scale / offset i (0..3) of a draw jumps instead of moving: more than half a texture (a scroll that wrapped, a scale that jumped), or an
+// offset that moved more than 1/16 of the texture in one gameplay frame and is not a scroll (the same change as on the two gameplay frames before,
+// mod 1): a flipbook picking another cell. Shown as it jumps, as on the PSP. *step: the second kind.
+static bool ip_uv_jumps(const IpMats& pv, const float* cur, int i, bool* step = nullptr) {
+    static const bool uvstep_old = std::getenv("PSPRECOMP_INTERP_UVSTEP_OLD") != nullptr;
+    const float d = std::fabs(cur[i] - pv.uv[i]);
+    if (d > 0.5f) return true;
+    if (i < 2 || uvstep_old || d <= 1.0f / 16.0f || (pv.steady[i - 2] >= 1 && ip_same_step(cur[i] - pv.uv[i], pv.duv[i - 2]))) return false;
+    if (step) *step = true;
+    return true;
+}
+static const IpMats& tk_prev_mats() { return g_tk_pv & kTkGuess ? g_ip_guess[(g_tk_pv & ~kTkGuess) - 1] : g_ip_prev.mats[g_tk_pv - 1]; }
+// Frame replay: the transforms this draw (its own: `cur`) had on the gameplay frame before, through the same screen mapping.
+static void tk_prev_xf(const GeState& st, const Xf3D& cur, GLuint fbo_tex, Xf3D& o) {
+    const IpMats& pv = tk_prev_mats();
+    std::memcpy(o.world, pv.w, sizeof o.world); std::memcpy(o.view, pv.v, sizeof o.view); std::memcpy(o.proj, pv.p, sizeof o.proj);
+    if (const float wx = draw_wide_x(st, pv.p); wx != 1.0f) { o.proj[0] *= wx; o.proj[4] *= wx; o.proj[8] *= wx; o.proj[12] *= wx; }
+    tall_proj(o.proj, draw_tall_y(st));
+    std::memcpy(o.uvxf, cur.uvxf, sizeof o.uvxf);
+    if (ge_vtype_tc(st.vertex_type) != GE_VTYPE_TC_NONE) {
+        const float own[4] = {st.tex_scale_u, st.tex_scale_v, st.tex_offset_u, st.tex_offset_v};
+        for (int i = 0; i < 4; i++) o.uvxf[i] = ip_uv_jumps(pv, own, i) ? own[i] : pv.uv[i];
+        if (fbo_tex && g_fbtex_w480 > 480 && st.texture_enable) {   // (as in fast_prim: a wide render target as the texture)
+            const float fs = 480.0f / float(g_fbtex_w480), fo = 0.5f * float(g_fbtex_w480 - 480) / float(g_fbtex_w480);
+            o.uvxf[2] = o.uvxf[2] * fs + fo; o.uvxf[0] *= fs;
+        }
+    }
+    o.skin_n = cur.skin_n;
+    if (o.skin_n) std::memcpy(o.bones, pv.b, (size_t)o.skin_n * 12 * sizeof(float));
+}
+// The same as GE state, for draws whose vertices the CPU transforms.
+static void tk_prev_state(GeState& st) {
+    const IpMats& pv = tk_prev_mats();
+    std::memcpy(st.world_matrix, pv.w, sizeof pv.w); std::memcpy(st.view_matrix, pv.v, sizeof pv.v); std::memcpy(st.proj_matrix, pv.p, sizeof pv.p);
+    std::memcpy(st.bone_matrix, pv.b, sizeof pv.b); std::memcpy(st.tgen_matrix, pv.tg, sizeof pv.tg);
+    const float own[4] = {st.tex_scale_u, st.tex_scale_v, st.tex_offset_u, st.tex_offset_v}; float uv[4];
+    for (int i = 0; i < 4; i++) uv[i] = ip_uv_jumps(pv, own, i) ? own[i] : pv.uv[i];
+    st.tex_scale_u = uv[0]; st.tex_scale_v = uv[1]; st.tex_offset_u = uv[2]; st.tex_offset_v = uv[3];
+}
+// Per-draw diagnostics (PSPRECOMP_TEX_DIFF, PSPRECOMP_GE_TEXHIST, PSPRECOMP_GE_TEXLOG*).
+static bool ip_draw_log_on() {
+    for (const char* n : {"PSPRECOMP_TEX_DIFF", "PSPRECOMP_GE_TEXHIST", "PSPRECOMP_GE_TEXLOG", "PSPRECOMP_GE_TEXLOG_NEW", "PSPRECOMP_GE_TEXLOG_VA", "PSPRECOMP_GE_TEXLOG_GO", "PSPRECOMP_GE_TEXLOG_NEAR",
+                          "PSPRECOMP_GE_TEXLOG_ALL", "PSPRECOMP_GE_TEXLOG_NEWGO", "PSPRECOMP_GE_TEXLOG_2D"}) if (std::getenv(n)) return true;
+    return false;
+}
+static void ip_draw_log(int count) {
     { static const bool tx = std::getenv("PSPRECOMP_TEX_DIFF") != nullptr;   // diagnostic: which textures a list with far fewer 3D draws than the one before lacks
       if (tx) { static std::map<uint32_t, uint32_t> cur, prev; static uint32_t cseq = ~0u; static uint32_t pn = 0, cn = 0;
         if (g_ip_seq != cseq) { if (pn && cn < pn * 93 / 100) { std::fprintf(stderr, "[TEXDIFF] list tag %u: %u 3D draws after %u; textures with fewer draws:", cseq, cn, pn);
               int k = 0; for (auto& [a, n] : prev) { const uint32_t c = cur.count(a) ? cur[a] : 0; if (c + 0 < n && k++ < 14) std::fprintf(stderr, " %08X(%u>%u)", a, n, c); } std::fprintf(stderr, "\n"); }
           prev.swap(cur); pn = cn; cur.clear(); cn = 0; cseq = g_ip_seq; }
         cur[ge_get_state_mut().tex_addr[0]]++; cn++; } }
-    if (g_current_target >= 0 && g_ip_seq != 0) { auto& t = g_tgt_trace[g_current_target]; if (t.seq != g_ip_seq) { t.seq = g_ip_seq; t.n = 0; } t.n++; }
-    tt_count(g_ip_seq, ge_get_state_mut());
     {   // diagnostic: PSPRECOMP_GE_TEXHIST=1 = every 2000 lists the 3D draws per texture (find an effect's texture); PSPRECOMP_GE_TEXLOG=<hex tex addr>[,<n>] = each 3D draw
         // with that texture: list tag, gameplay generation, phase, vertex address / count, world translation and a hash of the first 64 vertex bytes
         static const bool hist = std::getenv("PSPRECOMP_GE_TEXHIST") != nullptr;
@@ -3032,92 +3442,417 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
                              hs.view_matrix[9], hs.view_matrix[10], hs.view_matrix[11], hs.bone_matrix[9], hs.bone_matrix[10], hs.bone_matrix[11], hs.tgen_matrix[9], hs.tgen_matrix[10], (unsigned)hs.vertex_type, hs.world_matrix[0], hs.world_matrix[1], hs.world_matrix[2], vw[0], vw[1], vw[2], vw[3], vw[4], vw[5], mx.c_str()); }
         }
     }
+}
+static IpAsk g_ip_ask; static bool g_ip_unit = false;   // of g_ip_now: where it is and how big, once for draws that share their transforms; unit: no world matrix, the vertices may be placed already
+static void ip_root(const IpMats& m, float* o) { for (int j = 0; j < 3; j++) o[j] = m.b[9] * m.w[j] + m.b[10] * m.w[3 + j] + m.b[11] * m.w[6 + j] + m.w[9 + j]; }   // where bone 0 is
+// A draw without a state of its own on the gameplay frame before (a new object, an effect whose size or texture changes every frame, a
+// teleport): the scene around it is drawn from the blended camera, so with the newest camera it would swim against the scene 30 times
+// a second. Its state then: the camera the scene had, and, for a model that starts at a fighter, the place that fighter had (measured
+// against real frames: particles and effect meshes are nearer to where they belong when they stay). Entry + 1 in g_ip_guess, 0 = nothing known.
+static uint32_t ip_guess(const GeState& st, const IpAsk& q, const IpMats& cur, bool follow) {
+    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_INTERP_GUESS"); return !(e && e[0] == '0'); }();
+    if (!on) return 0;
+    const IpView* v = nullptr;
+    if (q.size > 0.f) {   // a particle: it stays where it is in the world, its place in front of the camera follows from how the scene's camera moved
+        for (const IpView& e : g_ip_views) if (!v || !std::memcmp(e.p1, cur.p, sizeof cur.p)) v = &e;   // (the one with the same lens)
+        if (!v || g_ip_cut_list == g_ip_seq) return 0;
+        float d[3], X[3]; for (int j = 0; j < 3; j++) d[j] = q.at[j] - v->v1[9 + j];
+        for (int i = 0; i < 3; i++) X[i] = d[0] * v->v1[i * 3] + d[1] * v->v1[i * 3 + 1] + d[2] * v->v1[i * 3 + 2];
+        IpMats g = cur; std::memcpy(g.p, v->p0, sizeof g.p);
+        for (int j = 0; j < 3; j++) { g.v[9 + j] += X[0] * v->v0[j] + X[1] * v->v0[3 + j] + X[2] * v->v0[6 + j] + v->v0[9 + j] - q.at[j]; if (!std::isfinite(g.v[9 + j])) return 0; }
+        g_ip_guess.push_back(g);
+        return uint32_t(g_ip_guess.size());
+    }
+    for (const IpView& e : g_ip_views) if (!std::memcmp(e.v1, cur.v, sizeof cur.v) && !std::memcmp(e.p1, cur.p, sizeof cur.p)) { v = &e; break; }
+    if (!v) return 0;
+    IpMats g = cur;
+    std::memcpy(g.v, v->v0, sizeof g.v); std::memcpy(g.p, v->p0, sizeof g.p);
+    if (g_ip_patch_w) std::memcpy(g.w, g_ip_patch_w, sizeof g.w);
+    else if (follow && !g_ip_roots.empty() && (!g_ip_unit || (st.vertex_type & 0x1C000u))) {   // (an effect mesh stays where it is in the world, like a particle)
+        float at[3] = {cur.w[9], cur.w[10], cur.w[11]};
+        if (st.vertex_type & 0x1C000u) ip_root(cur, at);
+        const IpRoot* best = nullptr; float bd = 2.5f * 2.5f;
+        for (const IpRoot& r : g_ip_roots) { float d = 0.f; for (int j = 0; j < 3; j++) d += (at[j] - r.now[j]) * (at[j] - r.now[j]); if (d < bd) { bd = d; best = &r; } }
+        if (best) for (int j = 0; j < 3; j++) g.w[9 + j] += best->was[j] - best->now[j];
+    }
+    if (g_ip_guess.empty() || std::memcmp(&g_ip_guess.back(), &g, sizeof g) != 0) g_ip_guess.push_back(g);
+    return uint32_t(g_ip_guess.size());
+}
+// Curved patches (psp_ge.cpp ge_draw_spline: weapon trails). Their vertices come from a scratch ring and their length changes, so no key ever
+// finds them again; they are paired by texture and shape, the nearest first. Equal rows of a trail are equally old; a row it did not have
+// yet starts at its last one. `was`: the control points on the gameplay frame before, arranged like `cps` (recorded for replay); without a
+// recording `cps` itself is moved to the blend. True: g_ip_patch_w is set for the draw that follows (ge_draw_patch_done).
+struct IpPatch { uint64_t key; int uc, vc; uint32_t used; float w[12]; std::vector<DecodedVertex> cps; };
+static std::vector<IpPatch> g_ip_patch_prev, g_ip_patch_cur; static size_t g_ip_patch_n = 0, g_ip_patch_pn = 0; static uint32_t g_ip_patch_gen = 0; static bool g_ip_patch_have = false;
+static float g_ip_patch_wbuf[12];
+bool ge_draw_patch_prev(const GeState& st, std::vector<DecodedVertex>& cps, int uc, int vc, std::vector<DecodedVertex>* was, bool* has_was) {
+    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_INTERP_SPLINE"); return !(e && e[0] == '0'); }();
+    *has_was = false;
+    if (!on || g_ip_phase <= -1.0f || ip_mode() == 0 || ge_vtype_through(st.vertex_type) || cps.size() != size_t(uc) * size_t(vc)) return false;
+    if (g_ip_rec && g_ip_patch_gen != g_ip_gen) {
+        g_ip_patch_prev.swap(g_ip_patch_cur); g_ip_patch_pn = g_ip_patch_n; g_ip_patch_n = 0;
+        g_ip_patch_have = g_ip_patch_gen + 1 == g_ip_gen; g_ip_patch_gen = g_ip_gen;
+    }
+    const uint64_t key = (uint64_t(st.tex_addr[0]) << 32) ^ (uint64_t(st.vertex_type & 0xFFFFFFu) << 8) ^ uint64_t(uc);
+    if (g_ip_rec) {
+        if (g_ip_patch_n == g_ip_patch_cur.size()) g_ip_patch_cur.emplace_back();
+        IpPatch& p = g_ip_patch_cur[g_ip_patch_n++];
+        p.key = key; p.uc = uc; p.vc = vc; p.used = ~0u; std::memcpy(p.w, st.world_matrix, sizeof p.w); p.cps = cps;
+    }
+    if (!g_ip_patch_have || g_ip_patch_gen != g_ip_gen) return false;
+    auto far2 = [](const DecodedVertex& a, const DecodedVertex& b) { float d = 0.f; for (int j = 0; j < 3; j++) d += (a.pos[j] - b.pos[j]) * (a.pos[j] - b.pos[j]); return d; };
+    IpPatch* best = nullptr; float bd = 9.0f;
+    for (size_t i = 0; i < g_ip_patch_pn; i++) {
+        IpPatch& p = g_ip_patch_prev[i];
+        if (p.key != key || p.uc != uc || p.used == g_ip_seq || p.vc < 1) continue;
+        const float d = std::max(far2(p.cps[0], cps[0]), far2(p.cps[size_t(uc) - 1], cps[size_t(uc) - 1]));
+        if (d < bd) { bd = d; best = &p; }
+    }
+    if (!best) return false;
+    for (int v = 0; v < vc; v++) for (int u = 0; u < uc; u++)
+        if (far2(best->cps[size_t(std::min(v, best->vc - 1)) * uc + u], cps[size_t(v) * uc + u]) > 9.0f) return false;   // another swing
+    best->used = g_ip_seq;
+    const float t = ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase;
+    if (g_tk_rec) was->resize(cps.size());
+    for (int v = 0; v < vc; v++) for (int u = 0; u < uc; u++) {
+        const DecodedVertex& a = best->cps[size_t(std::min(v, best->vc - 1)) * uc + u]; DecodedVertex& b = cps[size_t(v) * uc + u];
+        if (g_tk_rec) { DecodedVertex& o = (*was)[size_t(v) * uc + u]; o = b; std::memcpy(o.pos, a.pos, sizeof o.pos); std::memcpy(o.normal, a.normal, sizeof o.normal); std::memcpy(o.uv, a.uv, sizeof o.uv); std::memcpy(o.color, a.color, sizeof o.color); }
+        else {
+            for (int j = 0; j < 3; j++) { b.pos[j] = a.pos[j] + (b.pos[j] - a.pos[j]) * t; b.normal[j] = a.normal[j] + (b.normal[j] - a.normal[j]) * t; }
+            for (int j = 0; j < 2; j++) b.uv[j] = a.uv[j] + (b.uv[j] - a.uv[j]) * t;
+            for (int j = 0; j < 4; j++) b.color[j] = static_cast<uint8_t>(std::lround(float(a.color[j]) + (float(b.color[j]) - float(a.color[j])) * std::clamp(t, 0.f, 1.f)));
+        }
+    }
+    *has_was = g_tk_rec;
+    std::memcpy(g_ip_patch_wbuf, best->w, sizeof g_ip_patch_wbuf);
+    g_ip_patch_w = g_ip_patch_wbuf;
+    return true;
+}
+void ge_draw_patch_done() { g_ip_patch_w = nullptr; }
+// What a draw did since the gameplay frame before, found once for draws in a row that share their transforms.
+struct IpPair { uint32_t serial = 0, prev = 0, mats = ~0u; uint8_t how = 0; bool root = false; };   // how: 0 no state on that frame, 1 blended, 2 it jumped, 3 another shot; mats: its entry in g_ip_cur
+static IpMats g_ip_now; static uint32_t g_ip_now_gen = 0, g_ip_now_serial = 0;   // the transforms of the draw being processed, read again only when one changed (g_ge_xf_gen)
+static IpPair g_ip_pair;
+static void ip_learn_view(const IpMats& pv, const IpMats& cur) {
+    for (size_t i = g_ip_views.size(); i-- > 0;) if (!std::memcmp(g_ip_views[i].v1, cur.v, sizeof cur.v) && !std::memcmp(g_ip_views[i].p1, cur.p, sizeof cur.p)) return;
+    if (g_ip_views.size() >= 32) return;
+    IpView v; std::memcpy(v.v1, cur.v, sizeof v.v1); std::memcpy(v.p1, cur.p, sizeof v.p1); std::memcpy(v.v0, pv.v, sizeof v.v0); std::memcpy(v.p0, pv.p, sizeof v.p0);
+    g_ip_views.push_back(v);
+}
+static float ip_blend_at_phase(float phase) { return ip_mode() == 2 ? 1.0f + phase : phase; }
+static float ip_blend_at() { return g_tk_rec ? 0.0f : ip_blend_at_phase(g_ip_phase); }   // 1: prev -> cur (one frame behind); 2: cur projected ahead; recorded for replay: the previous frame's end
+// A projection as the PSP's own picture has it: the game may have been given a wider aspect ratio (widescreen).
+static void psp_aspect(float* p) {
+    if (p[0] == 0.0f || p[11] == 0.0f) return;   // (no perspective)
+    const float k = p[5] / p[0] * (272.0f / 480.0f);
+    if (k > 1.001f) for (int c = 0; c < 4; c++) p[c * 4] *= k;
+}
+// A skinned draw (a fighter): its root on screen, newest and blended (for following 2D draws), and in the world (for effects at it).
+static void ip_learn_root(const IpMats& pv, const IpMats& cur) {
+    if (g_ip_anchor_seq != g_ip_seq) { g_ip_anchors.clear(); g_ip_anchor_seq = g_ip_seq; }
+    const float t = ip_blend_at();
+    float bw[12], bv[12], bp[16], bb[12];
+    ip_world(bw, pv.w, cur.w, t); ip_lerp(bv, pv.v, cur.v, t, 12);
+    ip_lerp(bp, pv.p, cur.p, t, 16); ip_lerp(bb, pv.b, cur.b, t, 12);
+    float cp[16]; std::memcpy(cp, cur.p, sizeof cp);
+    psp_aspect(cp); psp_aspect(bp);
+    IpAnchor a;
+    if (g_ip_anchors.size() < 64 && ip_screen(cur.w, cur.v, cp, cur.b, a.live) && ip_screen(bw, bv, bp, bb, a.drawn)) g_ip_anchors.push_back(a);
+    if (g_ip_cam.seq != g_ip_seq) { g_ip_cam.seq = g_ip_seq; std::memcpy(g_ip_cam.v0, cur.v, sizeof cur.v); std::memcpy(g_ip_cam.p0, cp, sizeof cp); std::memcpy(g_ip_cam.v1, bv, sizeof bv); std::memcpy(g_ip_cam.p1, bp, sizeof bp); }   // the scene's camera, newest and blended
+    IpRoot r; ip_root(cur, r.now); ip_root(pv, r.was);
+    for (const IpRoot& o : g_ip_roots) if (!std::memcmp(&o, &r, sizeof r)) return;
+    if (g_ip_roots.size() < 64) g_ip_roots.push_back(r);
+}
+// An effect mesh the game writes anew every frame (psp_pieces.h), as decoded: kept for the next gameplay frame, and what each vertex was on the
+// one before (null: not known, it stays where it is). Lists of sprites or quads are lined up piece by piece, a strip goes vertex by vertex.
+struct IpMesh { uint32_t rec = 0, prev = 0; };   // the entry + 1 in g_ip_cur to keep it at, in g_ip_prev to find it at (0: none)
+static IpMesh g_ip_mesh;
+static const IpVtx* ip_mesh(const IpVtx* now, int n, int prim_type) {
+    IpRec* r = g_ip_mesh.rec ? &g_ip_cur.rec[g_ip_mesh.rec - 1] : nullptr;
+    if (r) { r->vtx = uint32_t(g_ip_cur.verts.size()); r->vtx_n = uint32_t(n); g_ip_cur.verts.insert(g_ip_cur.verts.end(), now, now + n); }
+    if (!g_ip_mesh.prev) return nullptr;
+    const IpRec& p = g_ip_prev.rec[g_ip_mesh.prev - 1];
+    const int pn = int(p.vtx_n);
+    if (!pn) return nullptr;
+    const IpVtx* old = &g_ip_prev.verts[p.vtx];
+    static std::vector<IpVtx> was;
+    was.assign(now, now + n);
+    const auto take = [&](int i, const IpVtx& o) {
+        IpVtx& v = was[size_t(i)];
+        std::memcpy(v.pos, o.pos, sizeof v.pos); std::memcpy(v.color, o.color, sizeof v.color);
+        for (int k = 0; k < 2; k++) if (std::fabs(o.uv[k] - v.uv[k]) < 1.0f / 16.0f) v.uv[k] = o.uv[k];   // (more: another picture of a flipbook)
+    };
+    g_ip_stat.meshes++; g_ip_stat.mesh_v += n;
+    const int k = prim_type == GE_PRIM_RECTANGLES ? 2 : prim_type == GE_PRIM_TRIANGLES ? (n % 6 == 0 && pn % 6 == 0 ? 6 : 3) : 0;
+    if (!k) {
+        if (pn != n) { g_ip_stat.mesh_new += n; return nullptr; }
+        for (int i = 0; i < n; i++) { float d = 0.f; for (int j = 0; j < 3; j++) { const float x = now[i].pos[j] - old[i].pos[j]; d += x * x; } if (!(d < 9.0f)) { g_ip_stat.mesh_new += n; return nullptr; } }
+        for (int i = 0; i < n; i++) take(i, old[i]);
+        return was.data();
+    }
+    static std::vector<PspPiece> a, b; static std::vector<int> from; static std::vector<float> way[4]; static PspLineUp work;
+    const int na = pn / k, nb = n / k;
+    const auto pieces = [k](std::vector<PspPiece>& o, const IpVtx* v, int c, const float* go) {
+        o.resize(size_t(c));
+        for (int i = 0; i < c; i++, v += k) for (int e = 0; e < 2; e++) { const IpVtx& x = v[e ? k - 1 : 0]; std::memcpy(o[size_t(i)].p[e], x.pos, 12); std::memcpy(o[size_t(i)].uv[e], x.uv, 8); std::memcpy(o[size_t(i)].go, go, 12); }
+    };
+    pieces(a, old, na, p.go); pieces(b, now, nb, p.go);
+    from.resize(size_t(nb) + 1);
+    psp_line_up(a.data(), na, b.data(), nb, p.pace < 0.f ? 0.75f : std::min(1.5f, 0.4f + 3.0f * p.pace), 0.1f, from.data(), work);
+    for (auto& w : way) w.clear();
+    for (int j = 0; j < nb; j++) {
+        const int i = from[size_t(j)];
+        if (i < 0) { g_ip_stat.mesh_new += k; continue; }
+        for (int v = 0; v < k; v++) take(j * k + v, old[i * k + v]);
+        float l = 0.f; for (int c = 0; c < 3; c++) { const float m = 0.5f * (b[size_t(j)].p[0][c] + b[size_t(j)].p[1][c] - a[size_t(i)].p[0][c] - a[size_t(i)].p[1][c]); way[c].push_back(m); l += m * m; }
+        way[3].push_back(std::sqrt(l));
+    }
+    if (way[3].empty()) return nullptr;
+    if (r) {   // where the pieces should be on the next frame, and how far off they may be
+        float m[4]; for (int c = 0; c < 4; c++) { const auto mid = way[c].begin() + long(way[c].size() / 2); std::nth_element(way[c].begin(), mid, way[c].end()); m[c] = *mid; }
+        std::memcpy(r->go, m, sizeof r->go); r->pace = m[3];
+    }
+    return was.data();
+}
+// PSPRECOMP_INTERP_LOG: what moves this draw between gameplay frames (its matrices, its vertex bytes) and how far things turn in one.
+static void ip_census(const GeState& st, int count, uint32_t at, const IpMats& cur) {
+    if (st.vertex_type & 0x1C000u) g_ip_stat.skinned++;   // weight count bits: GE skinning
+    uint64_t vh = 1469598103934665603ull; const uint32_t va = psp_off(st.vertex_addr);
+    for (uint32_t i = 0; i < 256 && va + i < PSP_MEM_SIZE; i += 4) { uint32_t w; std::memcpy(&w, g_ip_rdram + va + i, 4); vh = (vh ^ w) * 1099511628211ull; }
+    g_ip_cur.vh.push_back(vh);
+    if (!at || g_ip_prev.vh.size() != g_ip_prev.rec.size()) return;
+    const IpMats& pm = g_ip_prev.mats[g_ip_prev.rec[at - 1].mats];
+    const bool mat = std::memcmp(pm.w, cur.w, sizeof cur.w) || std::memcmp(pm.v, cur.v, sizeof cur.v) || std::memcmp(pm.b, cur.b, sizeof cur.b), vtx = g_ip_prev.vh[at - 1] != vh;
+    if (mat) g_ip_stat.matmove++;
+    if (vtx) { (mat ? g_ip_stat.vtxboth : g_ip_stat.vtxonly)++; g_ip_stat.vtxprims += count; }
+    auto turn = [](const float* a, const float* b, int* h) {
+        float c = 0.f;
+        for (int k = 0; k < 3; k++) {
+            const float* p = a + k * 3; const float* q = b + k * 3;
+            const float l = std::sqrt((p[0] * p[0] + p[1] * p[1] + p[2] * p[2]) * (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]));
+            if (!(l > 1e-9f)) return;
+            c += (p[0] * q[0] + p[1] * q[1] + p[2] * q[2]) / l;
+        }
+        const float deg = std::acos(std::clamp((c - 1.0f) * 0.5f, -1.0f, 1.0f)) * 57.29578f;
+        static const float kAt[5] = {8.f, 30.f, 60.f, 90.f, 150.f};
+        for (int i = 0; i < 5; i++) if (deg >= kAt[i]) h[i]++;
+    };
+    turn(pm.w, cur.w, g_ip_stat.turn_w);
+    if (const int wn = ge_vtype_weight(st.vertex_type) ? int((st.vertex_type >> GE_VTYPE_WEIGHTCOUNT_SHIFT) & GE_VTYPE_WEIGHTCOUNT_MASK) + 1 : 0)
+        for (int k = 0; k < wn && k < 8; k++) { g_ip_stat.bones++; turn(pm.b + k * 12, cur.b + k * 12, g_ip_stat.turn_b); }
+}
+// PSPRECOMP_INTERP_DUMP=<file>[,<first gameplay frame>,<frames>]: the transforms of every 3D draw that moves (and of one in 16 of the others) with a
+// few of its vertices, to measure how close blended frames come to real ones.
+static void ip_dump(const GeState& st, int prim, int count, const IpKey& k, uint32_t idx, uint32_t at, uint8_t how, const IpMats& cur) {
+    static uint32_t first = 0, frames = 600;
+    static FILE* f = [] {
+        const char* e = std::getenv("PSPRECOMP_INTERP_DUMP"); if (!e || !e[0]) return (FILE*)nullptr;
+        std::string s = e; const size_t c = s.find(',');
+        if (c != std::string::npos) { std::sscanf(s.c_str() + c, ",%u,%u", &first, &frames); s.resize(c); }
+        FILE* o = std::fopen(s.c_str(), "wb"); if (o) { std::setvbuf(o, nullptr, _IOFBF, 8u << 20); std::fwrite("IPD1", 1, 4, o); }
+        return o;
+    }();
+    if (!f || g_ip_gen < first) return;
+    if (g_ip_gen >= first + frames) { std::fclose(f); f = nullptr; std::fprintf(stderr, "[INTERP] recording finished\n"); return; }
+    const int nb = ge_vtype_weight(st.vertex_type) ? int((st.vertex_type >> GE_VTYPE_WEIGHTCOUNT_SHIFT) & GE_VTYPE_WEIGHTCOUNT_MASK) + 1 : 0;
+    static const float unit[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    const bool placed = !nb && !std::memcmp(cur.w, unit, sizeof unit) && cur.w[9] == 0.f && cur.w[10] == 0.f && cur.w[11] == 0.f;   // vertices written by the game, in the world
+    const bool still = at && !std::memcmp(g_ip_prev.mats[g_ip_prev.rec[at - 1].mats].w, cur.w, sizeof cur.w);
+    if (!nb && !placed && still && ((k.key >> 20) & 15) != 0) return;
+    struct S { float pos[3], wt[8], uv[2]; uint8_t col[4]; };
+    static std::unordered_map<uint64_t, std::vector<S>> cache; static std::vector<GeGpuVertex> tmp;
+    std::vector<S> own; std::vector<S>* s = placed ? &own : &cache[k.key];
+    if (s->empty() && count > 0 && g_ip_rdram) {
+        tmp.resize(size_t(count) + 8);
+        if (ge_decode_vertices_gpu(g_ip_rdram, st, count, tmp.data(), true)) {
+            const int n = placed ? std::min(count, 256) : std::min(count, 6);
+            for (int i = 0; i < n; i++) {
+                const GeGpuVertex& v = tmp[size_t(placed || n < 2 ? i : (long long)i * (count - 1) / (n - 1))];
+                S o{}; std::memcpy(o.pos, v.pos, sizeof o.pos); for (int j = 0; j < nb && j < 8; j++) o.wt[j] = v.weights[j]; std::memcpy(o.uv, v.uv, sizeof o.uv); std::memcpy(o.col, v.color, sizeof o.col); s->push_back(o);
+            }
+        }
+    }
+    const uint32_t h[14] = {g_ip_gen, idx, at, st.vertex_type, st.tex_addr[0], st.vertex_addr, uint32_t(count), uint32_t(prim) | uint32_t(how) << 8 | uint32_t(nb) << 16 | uint32_t(placed) << 24, uint32_t(s->size()),
+                            uint32_t(k.loose), uint32_t(k.loose >> 32), uint32_t(k.key), uint32_t(k.key >> 32), 0x1BD1u};
+    std::fwrite(h, 4, 14, f); std::fwrite(cur.w, 4, 12, f); std::fwrite(cur.v, 4, 12, f); std::fwrite(cur.p, 4, 16, f); std::fwrite(cur.uv, 4, 4, f);
+    if (nb) std::fwrite(cur.b, 4, size_t(nb) * 12, f);
+    if (!s->empty()) std::fwrite(s->data(), sizeof(S), s->size(), f);
+}
+static const PspFlatVtx* ip_flat(const GeState& st, int prim_type, const std::vector<PackedVertex>& now) {
+    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_INTERP_2D"); return !(e && e[0] == '0'); }();
+    if (!on || g_ip2d_on || g_ip_phase <= -1.0f || ip_mode() == 0 || g_ip_gen != g_ip_tab_gen || now.size() > 6000) return nullptr;
+    static std::vector<PspFlatVtx> v;
+    v.resize(now.size());
+    uint64_t look = 0;
+    for (size_t i = 0; i < now.size(); i++) {
+        const PackedVertex& p = now[i];
+        v[i].x = p.pos[0]; v[i].y = p.pos[1]; std::memcpy(v[i].c, p.color, 4);
+        uint64_t u; std::memcpy(&u, p.uv, 8);
+        if (st.texture_enable) look = PspFlatDraws::mix(look, u);
+    }
+    uint64_t kind = PspFlatDraws::mix(st.texture_enable ? st.tex_addr[0] : 0u, (uint64_t(st.vertex_type) << 32) | uint64_t(now.size()) << 4 | uint32_t(prim_type));
+    const PspFlatVtx* const o = g_ip_flats.add(kind, look, v.data(), uint32_t(v.size()), g_ip_seq, g_ip_rec);
+    if (ip_trace_level() >= 4 && g_ip_rec) {   // what the 2D draws do: at (PSP pixels), moved
+        static const float mid = 240.0f;
+        std::fprintf(stderr, "[IPFLAT] gen %u tex %08X look %08X n %u at %.2f,%.2f size %.2f,%.2f col %02X%02X%02X%02X %s", g_ip_gen, st.texture_enable ? st.tex_addr[0] : 0u, uint32_t(look), uint32_t(v.size()), (v[0].x + 1.0f) * mid, (1.0f - v[0].y) * 136.0f,
+            v.size() > 2 ? (v[2].x - v[0].x) * mid : 0.0f, v.size() > 2 ? (v[0].y - v[2].y) * 136.0f : 0.0f, v[0].c[0], v[0].c[1], v[0].c[2], v[0].c[3], o ? "way" : "as it is");
+        if (o) std::fprintf(stderr, " %.2f,%.2f col %02X%02X%02X%02X", (v[0].x - o[0].x) * mid, (o[0].y - v[0].y) * 136.0f, o[0].c[0], o[0].c[1], o[0].c[2], o[0].c[3]);
+        std::fprintf(stderr, "\n");
+    }
+    return o;
+}
+static void ip_ask_place(const IpMats& m) {
+    IpAsk& q = g_ip_ask; q.w = m.w;
+    const float z = m.v[2] * m.v[2] + m.v[5] * m.v[5] + m.v[8] * m.v[8];
+    if (z > 0.98f && z < 1.02f) {
+        static const float unit[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        g_ip_unit = !std::memcmp(m.w, unit, sizeof unit) && m.w[9] == 0.f && m.w[10] == 0.f && m.w[11] == 0.f;
+        q.size = 0.f; std::memcpy(q.at, m.w + 9, sizeof q.at);
+        return;
+    }
+    // not a camera: a particle, its view matrix holds its place in front of the camera and its size
+    g_ip_unit = false;
+    for (int j = 0; j < 3; j++) q.at[j] = m.w[9] * m.v[j] + m.w[10] * m.v[3 + j] + m.w[11] * m.v[6 + j] + m.v[9 + j];
+    q.size = std::max(1e-12f, std::sqrt((m.v[0] * m.v[0] + m.v[1] * m.v[1] + m.v[2] * m.v[2]) * (m.w[0] * m.w[0] + m.w[1] * m.w[1] + m.w[2] * m.w[2])));
+}
+static bool ip_apply(int prim_type, int count, IpMats* saved) {
+    psp_spike::Scope pf_spk_(psp_spike::P_IP);
+    GeState& st = ge_get_state_mut();
+    static const bool draw_log = ip_draw_log_on();
+    if (draw_log) ip_draw_log(count);
+    if (g_current_target >= 0 && g_ip_seq != 0) { auto& t = g_tgt_trace[g_current_target]; if (t.seq != g_ip_seq) { t.seq = g_ip_seq; t.n = 0; } t.n++; }
+    tt_count(g_ip_seq, st);
     if (g_ip_phase <= -1.0f || ip_mode() == 0) return false;   // -1 = off; a gameplay frame shown a bit early has a small negative phase
     if (g_ip_stat.seq != g_ip_seq) ip_stat_flush();
-    GeState& st = ge_get_state_mut();
     if (st.clear_mode) { g_ip_stat.flat++; return false; }
-    if (g_ip_rec && (!g_ip_have || g_ip_gen != g_ip_tab_gen)) {   // a new gameplay frame: its draws become the current table
-        g_ip_prev.swap(g_ip_cur); g_ip_cur.clear();
-        g_ip_have = g_ip_tab_gen + 1 == g_ip_gen;                       // the previous table is the gameplay frame just before
+    if (g_ip_rec && g_ip_gen != g_ip_tab_gen) {   // a new gameplay frame: its draws become the current table
+        ip_next_frame();
+        g_ip_have = g_ip_tab_gen + 1 == g_ip_gen && !g_ip_prev.rec.empty();   // the previous table is the gameplay frame just before
+        g_ip_flats.next_frame(g_ip_tab_gen + 1 == g_ip_gen);
         g_ip_tab_gen = g_ip_gen;
     }
-    if (g_ip_seq != g_ip_occ_seq) { g_ip_occ.clear(); g_ip_occ_seq = g_ip_seq; }
-    if (ge_vtype_through(st.vertex_type)) {   // 2D (HUD, screen copies): no matrices. The HUD that follows a fighter (lock-on ring, target
-        g_ip_stat.flat++;                     // pointer: hud_fixed_tex) is placed by the game on gameplay frames only: its screen position is
-        if (hud_fixed_tex(st)) g_ip2d_on = true;   // moved with the blended fighter it is on (ge_draw_through_ip, called by the vertex decoder)
+    if (g_ip_list != g_ip_seq) {
+        g_ip_list = g_ip_seq; g_ip_prev.cursor = 0; g_ip_views.clear(); g_ip_roots.clear(); g_ip_guess.clear(); g_ip_pair = IpPair{};
+        if (g_ip_rec) g_ip_flats.again();
+        if (g_ip_rec && !g_ip_cur.rec.empty()) { g_ip_cur.clear(); for (IpTab::Grp& k : g_ip_prev.grp) k.now = k.seen = k.exact = 0; }   // (the same frame a second time: PSPRECOMP_TAKE_CHECK)
+    }
+    if (ge_vtype_through(st.vertex_type)) {   // 2D (HUD, screen copies): no matrices. The mark that follows a fighter (lock-on ring:
+        g_ip_stat.flat++;                     // ge_draw_add_hud_follow_piece) is placed by the game on gameplay frames only: its screen position is
+        if (hud_follow_tex(st)) g_ip2d_on = true;   // moved with the blended fighter it is on (ge_draw_through_ip, called by the vertex decoder)
         return false;
     }
     g_ip_stat.draws++;
-    const uint64_t base = ip_key(st, prim_type, count), lbase = ip_key(st, prim_type, count, true);
-    const uint64_t key = base ^ (static_cast<uint64_t>(g_ip_occ.slot(base)++) * 0x9E3779B97F4A7C15ull);
-    const uint64_t lkey = lbase ^ (static_cast<uint64_t>(g_ip_occ.slot(lbase)++) * 0x9E3779B97F4A7C15ull);
-    IpMats cur;
-    std::memcpy(cur.w, st.world_matrix, sizeof cur.w); std::memcpy(cur.v, st.view_matrix, sizeof cur.v);
-    std::memcpy(cur.p, st.proj_matrix, sizeof cur.p); std::memcpy(cur.b, st.bone_matrix, sizeof cur.b);
-    std::memcpy(cur.tg, st.tgen_matrix, sizeof cur.tg);
-    cur.uv[0] = st.tex_scale_u; cur.uv[1] = st.tex_scale_v; cur.uv[2] = st.tex_offset_u; cur.uv[3] = st.tex_offset_v;
-    if (g_ip_rec && g_ip_gen == g_ip_tab_gen) {
-        const IpMats* q = g_ip_have ? g_ip_prev.find(key) : nullptr; if (!q && g_ip_have) q = g_ip_prev.find(lkey);
-        if (q) for (int i = 0; i < 2; i++) { cur.duv[i] = cur.uv[2 + i] - q->uv[2 + i]; cur.steady[i] = ip_same_step(cur.duv[i], q->duv[i]) ? static_cast<uint8_t>(std::min(q->steady[i] + 1, 3)) : 0; }
-        g_ip_cur.put(key, lkey, cur);
+    IpMats& cur = g_ip_now;
+    if (g_ip_now_gen != g_ge_xf_gen) {
+        g_ip_now_gen = g_ge_xf_gen; g_ip_now_serial++;
+        std::memcpy(cur.w, st.world_matrix, sizeof cur.w); std::memcpy(cur.v, st.view_matrix, sizeof cur.v);
+        std::memcpy(cur.p, st.proj_matrix, sizeof cur.p); std::memcpy(cur.b, st.bone_matrix, sizeof cur.b);
+        std::memcpy(cur.tg, st.tgen_matrix, sizeof cur.tg);
+        cur.uv[0] = st.tex_scale_u; cur.uv[1] = st.tex_scale_v; cur.uv[2] = st.tex_offset_u; cur.uv[3] = st.tex_offset_v;
+        ip_ask_place(cur);
     }
-    static const bool diag = std::getenv("PSPRECOMP_INTERP_LOG") != nullptr;
-    if (diag && g_ip_rec && g_ip_rdram) {   // what moves this draw between gameplay frames: its matrices or its vertex bytes
-        if (st.vertex_type & 0x1C000u) g_ip_stat.skinned++;   // weight count bits: GE skinning
-        uint64_t vh = 1469598103934665603ull; const uint32_t va = psp_off(st.vertex_addr);
-        for (uint32_t i = 0; i < 256 && va + i < PSP_MEM_SIZE; i += 4) { uint32_t w; std::memcpy(&w, g_ip_rdram + va + i, 4); vh = (vh ^ w) * 1099511628211ull; }
-        if (g_ip_gen == g_ip_tab_gen) { if (g_ip_vhash_cur.empty() || g_ip_vhash_cur.count(~0ull) == 0 || g_ip_vhash_cur[~0ull] != g_ip_gen) { g_ip_vhash_prev.swap(g_ip_vhash_cur); g_ip_vhash_cur.clear(); g_ip_vhash_cur[~0ull] = g_ip_gen; } g_ip_vhash_cur[key] = vh; }
-        const IpMats* pm = g_ip_prev.find(key); auto ph = g_ip_vhash_prev.find(key);
-        if (pm && ph != g_ip_vhash_prev.end()) {
-            const bool mat = std::memcmp(pm->w, cur.w, sizeof cur.w) || std::memcmp(pm->v, cur.v, sizeof cur.v) || std::memcmp(pm->b, cur.b, sizeof cur.b);
-            if (mat) g_ip_stat.matmove++; else if (ph->second != vh) { g_ip_stat.vtxonly++; g_ip_stat.vtxprims += count; }
+    const bool have = g_ip_have && g_ip_gen == g_ip_tab_gen, rec = g_ip_rec && g_ip_gen == g_ip_tab_gen && !g_once;   // (curved patches: ge_draw_patch_prev)
+    const bool placed = g_ip_unit && !ge_vtype_weight(st.vertex_type), list = placed && !g_once && (prim_type == GE_PRIM_TRIANGLES || prim_type == GE_PRIM_RECTANGLES);
+    const IpKey k = ip_key(st, prim_type, count, list);
+    IpAsk& q = g_ip_ask;
+    q.key = k.key; q.loose = k.loose; q.list = list; q.stance = ge_vtype_pos(st.vertex_type) == GE_VTYPE_POS_FLOAT ? 0.0625f / 3.0f : 1.0f / 3.0f;   // (models in 16 bits are scaled up by their axes)
+    if (g_ip_unit && !(placed && g_ip_rdram && ge_first_vertex_pos(g_ip_rdram, st, q.at))) q.at[0] = q.at[1] = q.at[2] = 0.f;
+    uint32_t grp = 0;
+    const uint32_t at = have && !g_once ? g_ip_prev.match(q, g_ip_seq, rec, &grp) : 0;
+    const IpRec* was = at ? &g_ip_prev.rec[at - 1] : nullptr;
+    const uint32_t pm = was ? was->mats + 1 : 0;
+    // an effect mesh: did the game write its vertices anew?
+    static const bool meshes = [] { const char* e = std::getenv("PSPRECOMP_INTERP_MESH"); return !(e && e[0] == '0'); }();
+    uint64_t probe = 0; bool same = false;
+    if (meshes && placed && !g_once && prim_type >= GE_PRIM_TRIANGLES && count <= 2048 && g_ip_rdram && (rec || was)) {
+        const bool stage = was && was->still >= 60 && was->key == q.key && !std::memcmp(was->at, q.at, sizeof q.at) && ((g_ip_gen + at) & 7u);   // still for 2 s: looked at every 8th frame
+        probe = stage ? was->probe : ge_vertex_probe(g_ip_rdram, st, count);
+        same = was && was->probe == probe;
+    }
+    IpPair& pr = g_ip_pair;
+    if (pr.serial != g_ip_now_serial || pr.prev != pm) {
+        pr = IpPair{}; pr.serial = g_ip_now_serial; pr.prev = pm;
+        std::memset(cur.duv, 0, sizeof(IpMats) - offsetof(IpMats, duv));
+        if (pm) {
+            const IpMats& pv = g_ip_prev.mats[pm - 1];
+            for (int i = 0; i < 2; i++) { cur.duv[i] = cur.uv[2 + i] - pv.uv[2 + i]; cur.steady[i] = ip_same_step(cur.duv[i], pv.duv[i]) ? static_cast<uint8_t>(std::min(pv.steady[i] + 1, 3)) : 0; }
+            float ea[3], eb[3]; ip_eye(pv.v, ea); ip_eye(cur.v, eb);
+            for (int i = 0; i < 3; i++) { cur.dw[i] = cur.w[9 + i] - pv.w[9 + i]; cur.de[i] = eb[i] - ea[i]; }
+            cur.moved = 1;
+            if (q.size > 0.f) pr.how = g_ip_cut_list == g_ip_seq ? 3 : ip_leap(*was, q) ? 2 : 1;
+            else {
+                pr.how = ip_cut(pv, cur) ? 3 : ip_far(pv, cur) ? 2 : 1;
+                if (pr.how == 3) g_ip_cut_list = g_ip_seq;
+                if (pr.how == 1) ip_learn_view(pv, cur);
+            }
+            static const bool cutlog = std::getenv("PSPRECOMP_INTERP_LOG") != nullptr;
+            static uint32_t cut_gen = ~0u;
+            if (pr.how == 3 && q.size == 0.f && cutlog && cut_gen != g_ip_gen) {
+                cut_gen = g_ip_gen;
+                const float fw = pv.v[2] * cur.v[2] + pv.v[5] * cur.v[5] + pv.v[8] * cur.v[8], up = pv.v[1] * cur.v[1] + pv.v[4] * cur.v[4] + pv.v[7] * cur.v[7];
+                auto deg = [](float c) { return std::acos(std::clamp(c, -1.0f, 1.0f)) * 57.29578f; };
+                std::fprintf(stderr, "[IPCUT] gen %u: another shot: looks %.1f, leans %.1f degrees elsewhere, eye %.2f m away (the frame before: %.2f m), lens x%.3f\n", g_ip_gen, deg(fw), deg(up),
+                    std::sqrt(cur.de[0] * cur.de[0] + cur.de[1] * cur.de[1] + cur.de[2] * cur.de[2]), std::sqrt(pv.de[0] * pv.de[0] + pv.de[1] * pv.de[1] + pv.de[2] * pv.de[2]), pv.p[5] != 0.f ? cur.p[5] / pv.p[5] : 0.f);
+            }
+            static int lg = [] { const char* e = std::getenv("PSPRECOMP_INTERP_LOG"); return e ? 12 : 0; }();
+            if (pr.how != 1 && lg > 0) { lg--;
+                std::fprintf(stderr, "[INTERPFAR] %s, phase %.2f w %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  v %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  eye %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f\n", pr.how == 3 ? "another shot" : "jump", g_ip_phase,
+                    pv.w[9], pv.w[10], pv.w[11], cur.w[9], cur.w[10], cur.w[11], pv.v[9], pv.v[10], pv.v[11], cur.v[9], cur.v[10], cur.v[11], ea[0], ea[1], ea[2], eb[0], eb[1], eb[2]); }
         }
+    }
+    if (rec) {
+        if (pr.mats == ~0u) {   // draws in a row that share all their matrices share the entry too
+            if (g_ip_cur.mats.empty() || std::memcmp(&g_ip_cur.mats.back(), &cur, sizeof cur) != 0) g_ip_cur.mats.push_back(cur);
+            pr.mats = uint32_t(g_ip_cur.mats.size()) - 1;
+        }
+        IpRec r; r.key = k.key; r.loose = k.loose; r.mats = pr.mats; r.size = q.size; std::memcpy(r.at, q.at, sizeof r.at);
+        if (was) { for (int i = 0; i < 3; i++) r.go[i] = q.at[i] - was->at[i]; if (q.size > 0.f) r.kept = IpTab::same_size(q.size, was->size) ? 1 : 2; }
+        if (probe && was) {
+            r.pace = was->pace; if (list) std::memcpy(r.go, was->go, sizeof r.go);   // (ip_mesh finds out more)
+            if (same) {
+                r.still = static_cast<uint8_t>(std::min(was->still + 1, 255));
+                if (was->vtx_n && r.still < 30) { r.vtx = uint32_t(g_ip_cur.verts.size()); r.vtx_n = was->vtx_n; const auto from = g_ip_prev.verts.begin() + was->vtx; g_ip_cur.verts.insert(g_ip_cur.verts.end(), from, from + was->vtx_n); }   // an effect that is frozen for a moment
+            }
+        }
+        r.probe = probe;
+        g_ip_cur.push(r, grp ? &g_ip_prev.grp[grp - 1].now : nullptr);
+        static const bool diag = std::getenv("PSPRECOMP_INTERP_LOG") != nullptr;
+        if (diag && g_ip_rdram) ip_census(st, count, at, cur);
+        static const bool dump = std::getenv("PSPRECOMP_INTERP_DUMP") != nullptr;
+        if (dump) ip_dump(st, prim_type, count, k, uint32_t(g_ip_cur.rec.size()) - 1, at, pr.how, cur);
+    }
+    if (probe && !same) {
+        g_ip_mesh = {rec && have ? uint32_t(g_ip_cur.rec.size()) : 0u, pr.how == 1 && was->vtx_n ? at : 0u};
+        g_ip_mesh_on = g_ip_mesh.rec || g_ip_mesh.prev;
     }
     const bool stage_tr = ip_trace_level() >= 2 && !(st.vertex_type & 0x1C000u) && !st.depth_write_disable && st.depth_test_enable && count > g_ip_stat.scount;
     if (stage_tr) {   // trace 2: this (so far biggest unskinned, depth-writing) draw's live view, drawn as issued unless replaced below
-        g_ip_stat.scount = count; g_ip_stat.s_key = static_cast<uint32_t>(base); g_ip_stat.s_how = 0; g_ip_stat.s_rec = g_ip_rec;
+        g_ip_stat.scount = count; g_ip_stat.s_key = static_cast<uint32_t>(k.loose); g_ip_stat.s_how = 0; g_ip_stat.s_rec = g_ip_rec;
         ip_eye(cur.v, g_ip_stat.s_live); ip_eye(cur.v, g_ip_stat.s_blend); std::memset(g_ip_stat.s_prev, 0, sizeof g_ip_stat.s_prev);
+        if (pm) { g_ip_stat.s_how = was->key == k.key ? 1 : 2; ip_eye(g_ip_prev.mats[pm - 1].v, g_ip_stat.s_prev); }
     }
-    if (!g_ip_have) { g_ip_stat.noprev++; return false; }
-    const IpMats* pvp = g_ip_prev.find(key);
-    const bool exact = pvp != nullptr;
-    if (!pvp) pvp = g_ip_prev.find(lkey);   // the same draw from the other of two vertex buffers
-    if (!pvp) { g_ip_stat.nomatch++; return false; }
-    const IpMats& pv = *pvp;
-    if (stage_tr) { g_ip_stat.s_how = exact ? 1 : 2; ip_eye(pv.v, g_ip_stat.s_prev); }
-    if (ip_far(pv.w, cur.w) || ip_cut(pv.v, cur.v)) {
-        static int lg = [] { const char* e = std::getenv("PSPRECOMP_INTERP_LOG"); return e ? 12 : 0; }();
-        if (lg > 0) { lg--; float ea[3], eb[3]; ip_eye(pv.v, ea); ip_eye(cur.v, eb);
-            std::fprintf(stderr, "[INTERPFAR] phase %.2f w %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  v %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  eye %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f\n", g_ip_phase,
-                pv.w[9], pv.w[10], pv.w[11], cur.w[9], cur.w[10], cur.w[11], pv.v[9], pv.v[10], pv.v[11], cur.v[9], cur.v[10], cur.v[11], ea[0], ea[1], ea[2], eb[0], eb[1], eb[2]); }
-        g_ip_stat.cut_n++; return false; }
-    g_ip_stat.applied++;
+    if (!have) { g_ip_stat.noprev++; return false; }
+    uint32_t guess = 0;
+    if (pr.how == 1) {
+        g_ip_stat.applied++;
+        if (!pr.root && (st.vertex_type & 0x1C000u)) { pr.root = true; ip_learn_root(g_ip_prev.mats[pm - 1], cur); }
+    } else {
+        if (pr.how == 0) g_ip_stat.nomatch++; else g_ip_stat.cut_n++;
+        if (pr.how == 3 || !(guess = ip_guess(st, q, cur, pr.how == 0))) return false;
+        g_ip_stat.guessed++;
+    }
+    if (g_tk_rec) { g_tk_pv = guess ? kTkGuess | guess : pm; return false; }   // drawn as it is; the graphics card blends when it is replayed
+    const IpMats& pv = guess ? g_ip_guess[guess - 1] : g_ip_prev.mats[pm - 1];
+    const float t = ip_blend_at();
     *saved = cur;
-    if (st.vertex_type & 0x1C000u) {   // a skinned draw (fighter): its root on screen, newest and blended (for following 2D draws)
-        if (g_ip_anchor_seq != g_ip_seq) { g_ip_anchors.clear(); g_ip_anchor_seq = g_ip_seq; }
-        float bw[12], bv[12], bp[16], bb[12];
-        ip_lerp(bw, pv.w, cur.w, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 12); ip_lerp(bv, pv.v, cur.v, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 12);
-        ip_lerp(bp, pv.p, cur.p, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 16); ip_lerp(bb, pv.b, cur.b, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 12);
-        IpAnchor a;
-        if (g_ip_anchors.size() < 64 && ip_screen(cur.w, cur.v, cur.p, cur.b, a.live) && ip_screen(bw, bv, bp, bb, a.drawn)) g_ip_anchors.push_back(a);
-        if (g_ip_cam.seq != g_ip_seq) { g_ip_cam.seq = g_ip_seq; std::memcpy(g_ip_cam.v0, cur.v, sizeof cur.v); std::memcpy(g_ip_cam.p0, cur.p, sizeof cur.p); std::memcpy(g_ip_cam.v1, bv, sizeof bv); std::memcpy(g_ip_cam.p1, bp, sizeof bp); }   // the scene's camera, newest and blended
-    }
     g_ge_state_gen++;   // the draw-key cache (keyed by this) must not reuse matrices built for another draw: the blend changes them without a GE command
-    const float t = ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase;   // 1: prev -> cur (one frame behind); 2: cur projected ahead
-    ip_lerp(st.world_matrix, pv.w, cur.w, t, 12); ip_lerp(st.view_matrix, pv.v, cur.v, t, 12);
-    ip_lerp(st.proj_matrix, pv.p, cur.p, t, 16); ip_lerp(st.bone_matrix, pv.b, cur.b, t, 96);
+    ip_world(st.world_matrix, pv.w, cur.w, t); ip_lerp(st.view_matrix, pv.v, cur.v, t, 12);
+    ip_lerp(st.proj_matrix, pv.p, cur.p, t, 16);
+    if (ge_vtype_weight(st.vertex_type)) ip_lerp(st.bone_matrix, pv.b, cur.b, t, (int((st.vertex_type >> GE_VTYPE_WEIGHTCOUNT_SHIFT) & GE_VTYPE_WEIGHTCOUNT_MASK) + 1) * 12);
     ip_lerp(st.tgen_matrix, pv.tg, cur.tg, t, 12);
     float uv[4]; ip_lerp(uv, pv.uv, cur.uv, t, 4);
-    // A texture offset that moved more than 1/16 of the texture in one gameplay frame is blended only when it is a
-    // scroll: the same change as on the two gameplay frames before (mod 1). Otherwise it is a step (a flipbook picking
-    // another cell) and is shown as it jumps, as on the PSP. Steps over half the texture (wraps) were never blended.
-    static const bool uvstep_old = std::getenv("PSPRECOMP_INTERP_UVSTEP_OLD") != nullptr;
     bool uv_held_step[2] = {};
-    for (int i = 0; i < 4; i++) {
-        const float d = std::fabs(cur.uv[i] - pv.uv[i]);
-        if (d > 0.5f) { uv[i] = cur.uv[i]; continue; }   // a scrolling offset that wrapped (or a scale that jumped): no blend
-        if (i >= 2 && !uvstep_old && d > 1.0f / 16.0f && !(pv.steady[i - 2] >= 1 && ip_same_step(cur.uv[i] - pv.uv[i], pv.duv[i - 2]))) { uv[i] = cur.uv[i]; uv_held_step[i - 2] = true; }
-    }
+    for (int i = 0; i < 4; i++) { bool step = false; if (ip_uv_jumps(pv, cur.uv, i, &step)) uv[i] = cur.uv[i]; if (step) uv_held_step[i - 2] = true; }
     {   // PSPRECOMP_INTERP_UVLOG=1 (test aid): every 5 s, how the texture offset changes over 1/16 of the texture (up
         // to 1/2) were drawn: scrolls blended, steps blended and steps held
         static const bool uvlog = std::getenv("PSPRECOMP_INTERP_UVLOG") != nullptr;
@@ -3153,10 +3888,33 @@ static bool ip_world_screen(const float* X, const float* v, const float* p, floa
     return true;
 }
 
+// Whether these 2D vertices (texture coordinates in texels) are a piece that follows a fighter (ge_draw_add_hud_follow_piece); called
+// by the vertex decoder before the two below. Other pieces of the same texture are blended like the rest of the 2D (ip_flat).
+bool ge_draw_follow_mark(const GeState& st, const DecodedVertex* v, size_t n) {
+    if (!n || !hud_follow_tex(st)) return false;
+    const uint64_t id = ge_texture_id_of(st);
+    float u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
+    for (size_t i = 0; i < n; i++) if (v[i].has_uv) { u0 = std::min(u0, v[i].uv[0]); u1 = std::max(u1, v[i].uv[0]); v0 = std::min(v0, v[i].uv[1]); v1 = std::max(v1, v[i].uv[1]); }
+    for (int i = 0; i < g_hud_follow_n; i++) {
+        const HudFollowPiece& p = g_hud_follow[i];
+        if (p.id == id && u0 >= float(p.u0) && u1 <= float(p.u1) && v0 >= float(p.v0) && v1 <= float(p.v1)) return true;
+    }
+    g_ip2d_on = false;
+    return false;
+}
+
 // Through mode (PSP pixels): the offset that moves this 2D draw at (cx, cy) to the blend of the last two gameplay
 // frames; false = leave it. With a target (ge_draw_set_follow_world) it projects that world position; the nearest
 // skinned root is the fallback (PSPRECOMP_HUD_FOLLOW_NEAREST=1).
+static bool through_ip_offset(float cx, float cy, float* dx, float* dy);
 bool ge_draw_through_ip(float cx, float cy, float* dx, float* dy) {
+    if (!through_ip_offset(cx, cy, dx, dy)) return false;
+    if (!g_tk_rec) return true;
+    g_tk_2d[0] = *dx; g_tk_2d[1] = *dy; g_tk_2d_on = 1;   // recorded for replay: drawn where it is, the offset goes along (fast_prim)
+    return false;
+}
+void ge_draw_through_ip_scale(float kx, float ky) { if (g_tk_2d_on == 1) { g_tk_2d[0] *= kx; g_tk_2d[1] *= ky; g_tk_2d_on = 2; } }
+static bool through_ip_offset(float cx, float cy, float* dx, float* dy) {
     if (!g_ip2d_on || g_ip_anchor_seq != g_ip_seq || g_ip_anchors.empty()) return false;
     static const bool s_old = std::getenv("PSPRECOMP_HUD_FOLLOW_NEAREST") != nullptr;
     if (!s_old && g_ip_cam.seq == g_ip_seq) {
@@ -3165,8 +3923,8 @@ bool ge_draw_through_ip(float cx, float cy, float* dx, float* dy) {
         if (w.used && w.gen == g_ip_gen) {
             float Xc[3] = {w.cur[0], w.cur[1] + 0.9f, w.cur[2]}, Xb[3] = {Xc[0], Xc[1], Xc[2]};
             if (w.has_prev) {
-                const float ddx = w.cur[0] - w.prev[0], ddy = w.cur[1] - w.prev[1], ddz = w.cur[2] - w.prev[2];
-                if (ddx * ddx + ddy * ddy + ddz * ddz <= 9.0f) { const float t = ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase; for (int i = 0; i < 3; i++) Xb[i] = w.prev[i] + (w.cur[i] - w.prev[i]) * t + (i == 1 ? 0.9f : 0.0f); }
+                const float t = ip_blend_at();
+                for (int i = 0; i < 3; i++) Xb[i] = w.prev[i] + (w.cur[i] - w.prev[i]) * t + (i == 1 ? 0.9f : 0.0f);
             }
             float s0[2], s1[2];
             if (ip_world_screen(Xc, g_ip_cam.v0, g_ip_cam.p0, s0) && ip_world_screen(Xb, g_ip_cam.v1, g_ip_cam.p1, s1)) {
@@ -3190,8 +3948,14 @@ bool ge_draw_through_ip(float cx, float cy, float* dx, float* dy) {
     return true;
 }
 
+void ge_draw_prim_once(uint8_t* rdram, int prim_type, int count, const DecodedVertex* was, const int* order) {
+    g_once = true; g_once_was = was; g_once_order = order;
+    ge_draw_prim(rdram, prim_type, count);
+    g_once = false; g_once_was = nullptr; g_once_order = nullptr;
+}
 void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
     g_ip_rdram = rdram;
+    g_tk_pv = 0; g_tk_2d_on = 0; g_ip_mesh_on = false;
     struct Ip2dOff { ~Ip2dOff() { g_ip2d_on = false; } } ip2d_off;
     IpMats ip_saved;
     struct IpRestore { IpMats* m; bool on; ~IpRestore() { if (!on) return; GeState& st = ge_get_state_mut();
@@ -4269,6 +5033,7 @@ static void glow_draw(int cur, const GeState& st, const float* T, size_t nf) {
 }
 // The main scene's camera without the screen effects (fx_track keeps it otherwise): the view / projection most opaque 3D draws of the main
 // target use, for ge_draw_last_view_proj.
+static GeTakeFrame g_tk_cur;   // the take being recorded
 static void main_camera_vote(const GeState& st) {
     static float vp[16], vv[12]; static int n = 0;
     if (g_current_target < 0 || g_ab_shadow || !is_main_key(g_targets[g_current_target].key)) return;
@@ -4279,7 +5044,14 @@ static void main_camera_vote(const GeState& st) {
     tall_proj(proj, draw_tall_y(st));
     const bool same = n > 0 && !std::memcmp(vp, proj, sizeof vp) && !std::memcmp(vv, st.view_matrix, sizeof vv);
     if (same) { if (n < 1000) n++; } else if (n > 0) n--; else { std::memcpy(vp, proj, sizeof vp); std::memcpy(vv, st.view_matrix, sizeof vv); n = 1; }
-    if (same && n >= 8) { std::memcpy(g_last_view, vv, sizeof g_last_view); std::memcpy(g_last_proj, vp, sizeof g_last_proj); g_last_vp_ok = true; ip_note_vp_tag(); }
+    if (same && n >= 8) {
+        ip_note_vp(vv, vp);
+        if (g_tk_rec && (!g_tk_cur.cam || std::memcmp(g_tk_cur.v1, vv, sizeof vv) || std::memcmp(g_tk_cur.p1, vp, sizeof vp))) {   // recorded for replay: the camera it is blended from, too
+            g_tk_cur.cam = true;
+            std::memcpy(g_tk_cur.v1, vv, sizeof vv); std::memcpy(g_tk_cur.p1, vp, sizeof vp); std::memcpy(g_tk_cur.v0, vv, sizeof vv); std::memcpy(g_tk_cur.p0, vp, sizeof vp);
+            if (g_tk_pv) { Xf3D own{}, was; tk_prev_xf(st, own, 0, was); std::memcpy(g_tk_cur.v0, was.view, sizeof was.view); std::memcpy(g_tk_cur.p0, was.proj, sizeof was.proj); }
+        }
+    }
 }
 static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count) {
     psp_spike::Scope pf_spk_(psp_spike::P_FX);
@@ -4344,7 +5116,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
             if (const float wx = draw_wide_x(st); wx != 1.0f) { proj[0] *= wx; proj[4] *= wx; proj[8] *= wx; proj[12] *= wx; }
             tall_proj(proj, draw_tall_y(st));
             const bool same = v.n > 0 && !std::memcmp(v.proj, proj, sizeof v.proj) && !std::memcmp(v.view, st.view_matrix, sizeof v.view);
-            if (same && v.n >= 8 && is_main_key(g_targets[cur].key)) { std::memcpy(g_last_view, v.view, sizeof g_last_view); std::memcpy(g_last_proj, v.proj, sizeof g_last_proj); g_last_vp_ok = true; ip_note_vp_tag(); }   // ge_draw_last_view_proj
+            if (same && v.n >= 8 && is_main_key(g_targets[cur].key)) ip_note_vp(v.view, v.proj);   // ge_draw_last_view_proj
             if (same) v.n++;
             else if (v.n > 0) v.n--;
             else {
@@ -4418,7 +5190,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         std::memcpy(s.view, g_fx_vote[i].view, sizeof s.view);
         s.near_z = g_fx_vote[i].near_z; s.far_z = g_fx_vote[i].far_z;
         s.clear_z = g_fx_clearz[i];
-        std::memcpy(g_last_view, s.view, sizeof g_last_view); std::memcpy(g_last_proj, s.proj, sizeof g_last_proj); g_last_vp_ok = true; ip_note_vp_tag();   // ge_draw_last_view_proj
+        ip_note_vp(s.view, s.proj);   // ge_draw_last_view_proj
         { static int dbg = 0; if (psp_rt_available() && dbg++ % 600 == 0) std::fprintf(stderr, "[RT] scene complete: %zu captured triangles, rt %d\n", g_rt_tris[i].size() / 9, (int)psp_rt_available()); }
         if (psp_rt_scene_wanted() && (!g_rt_tris[i].empty() || !g_rt_persist[i].empty())) rt_persist_merge(i, s.proj, s.view);
         if (psp_rt_scene_wanted()) rt_static_refresh(i);
@@ -4733,7 +5505,7 @@ static void ge_draw_prim_one(
             const float v0[3] = {w0[0] * V[0] + w0[1] * V[3] + w0[2] * V[6] + V[9], w0[0] * V[1] + w0[1] * V[4] + w0[2] * V[7] + V[10], w0[0] * V[2] + w0[1] * V[5] + w0[2] * V[8] + V[11]};
             const float cx = v0[0] * P[0] + v0[1] * P[4] + v0[2] * P[8] + P[12], cy = v0[0] * P[1] + v0[1] * P[5] + v0[2] * P[9] + P[13];
             const int px = int((cx + 1.0f) * 240.0f), py = int((1.0f - cy) * 136.0f);
-            const uint64_t id = state.texture_enable ? ge_texture_id_at(state.tex_addr[0]) : 0;
+            const uint64_t id = ge_texture_id_of(state);
             static std::unordered_set<uint64_t> seen;
             const uint64_t key = id ^ (uint64_t(state.tex_addr[0] & 0xFFFFFFu) << 20) ^ (uint64_t(px / 16 + 64) << 52) ^ (uint64_t(py / 16 + 64) << 44);
             if (seen.size() < 50000 && seen.insert(key).second)
@@ -4743,7 +5515,7 @@ static void ge_draw_prim_one(
     }
     {   // widescreen HUD sides: shift = the room on each side of the centred 480 px, in NDC
         const uint64_t tid = (state.texture_enable && ge_vtype_through(state.vertex_type) && (g_hud_anchor_n || g_hud_fixed_ids_n))
-                                 ? ge_texture_id_at(state.tex_addr[0]) : 0;
+                                 ? ge_texture_id_of(state) : 0;
         for (int i = 0; tid && i < g_hud_anchor_n; i++) if (g_hud_anchor[i] == tid) g_hud_anchor_seen = g_present_count + 1;   // the HUD is up
         bool fixed_id = false;   // a marker that follows a fighter (by content)
         for (int i = 0; tid && i < g_hud_fixed_ids_n; i++) fixed_id |= g_hud_fixed_ids[i] == tid;
@@ -4926,6 +5698,7 @@ static void ge_draw_prim_one(
         tall_extend_strips(decoded, prim_type);
         ge_transform_vertices(decoded, state);
         rect_clip_to_ndc(decoded, state, prim_type);
+        if (g_ge_tex_halves && ge_vtype_through(state.vertex_type)) read_tex_halves(decoded, state, prim_type);
     }
     static int vtx_trace_n = 0;
     if (draw_trace && vtx_trace_n < trace_max) {
@@ -5566,7 +6339,8 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
 
 // ---- Game layer (ge_draw_set_game_layer) ----
 static std::mutex g_gl_mu;
-static bool g_ls_mode = false, g_ls_dirty = false;   // the layer is made of sprites (ge_draw_set_game_layer_sprites, below)
+static bool g_ls_mode = false;   // the layer is made of sprites (ge_draw_set_game_layer_sprites, below)
+static void ls_end();            // it no longer is
 static std::vector<uint32_t> g_gl_px;
 static int g_gl_w = 0, g_gl_h = 0;
 static bool g_gl_dirty = false;
@@ -5596,7 +6370,7 @@ static void game_layer_set(const uint32_t* rgba, int w, int h, const uint8_t* ro
     if (!rgba || w <= 0 || h <= 0) { ge_draw_clear_game_layer(); return; }
     std::lock_guard<std::mutex> lk(g_gl_mu);
     if (g_gl_copies_have_staged) { g_gl_copies.swap(g_gl_copies_staged); g_gl_copies_staged.clear(); g_gl_copies_have_staged = false; }
-    if (g_ls_mode) { g_ls_mode = false; g_gl_full = true; }   // (back from sprites: the whole image)
+    if (g_ls_mode) { ls_end(); g_gl_full = true; }   // (back from sprites: the whole image)
     // When the image has the shape of the one held, only the rows / columns that differ are copied and uploaded.
     if (!g_gl_old_upload && !g_gl_full && g_gl_w == w && g_gl_h == h && g_gl_px.size() == size_t(w) * size_t(h)) {
         int y0 = -1, y1 = -1, x0 = w, x1 = -1;
@@ -5639,7 +6413,7 @@ void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8
 void ge_draw_set_game_layer_zones(const uint32_t* rgba, int w, int h, const uint16_t* zones) { game_layer_set(rgba, w, h, nullptr, zones); }
 void ge_draw_clear_game_layer() {
     std::lock_guard<std::mutex> lk(g_gl_mu);
-    g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; g_gl_serial++; g_ls_mode = false;
+    g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; g_gl_serial++; ls_end();
     g_gl_copies.clear(); g_gl_copies_staged.clear(); g_gl_copies_have_staged = false;
 }
 void ge_draw_set_game_layer_copies(const GeLayerCopy* c, int n) {
@@ -5650,131 +6424,311 @@ void ge_draw_set_game_layer_copies(const GeLayerCopy* c, int n) {
 // ---- Game layer from sprites (ge_draw_set_game_layer_sprites) ----
 // The layer is a list of small images the module paints once each (painting whole-layer images costs the game thread
 // too much). The render thread keeps them as textures and composites them into one premultiplied texture only when the
-// list changes, shown like the image layer. Staged under g_gl_mu; GL objects only on the render thread.
+// list changes, shown like the image layer. What belongs to a point of the scene (GeLayerMark) is composited apart, one
+// cell per mark in a small sheet, and drawn over every picture where the point is in that picture. A list with a game
+// frame's number waits for that frame's first picture, so the layer and the scene under it show the same moment.
+// Staged under g_gl_mu; GL objects only on the render thread.
 struct LsOp { uint64_t id; int w, h; std::vector<uint32_t> px; bool drop; };
-static std::vector<LsOp> g_ls_ops;                // adds and drops in order
-static std::vector<GeLayerQuad> g_ls_quads;       // the frame
+struct LsList {
+    uint32_t gen = 0; int w = 0, h = 0;
+    std::vector<LsOp> ops;   // what was added and dropped before it, in order
+    std::vector<GeLayerQuad> quads; std::vector<GeLayerMark> marks;
+    std::chrono::steady_clock::time_point at;
+};
+static std::vector<LsOp> g_ls_ops;       // since the last list
+static std::deque<LsList> g_ls_wait;     // not shown yet, oldest first
+static uint32_t g_ls_ends = 0;           // how often a sprite layer ended: the list on the screen is void after that
 void ge_draw_layer_sprite_add(uint64_t id, int w, int h, const uint32_t* rgba) {
     if (w <= 0 || h <= 0 || !rgba) return;
     std::lock_guard<std::mutex> lk(g_gl_mu);
     g_ls_ops.push_back(LsOp{id, w, h, std::vector<uint32_t>(rgba, rgba + size_t(w) * size_t(h)), false});
 }
 void ge_draw_layer_sprite_drop(uint64_t id) { std::lock_guard<std::mutex> lk(g_gl_mu); g_ls_ops.push_back(LsOp{id, 0, 0, {}, true}); }
-void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n) {
+static void ls_unwait() {   // the lists that wait are not shown any more; the sprites that came with them stay
+    if (g_ls_wait.empty()) return;
+    std::vector<LsOp> ops;
+    for (LsList& l : g_ls_wait) std::move(l.ops.begin(), l.ops.end(), std::back_inserter(ops));
+    std::move(g_ls_ops.begin(), g_ls_ops.end(), std::back_inserter(ops));
+    g_ls_ops.swap(ops); g_ls_wait.clear();
+}
+static void ls_end() { g_ls_mode = false; g_ls_ends++; ls_unwait(); }
+void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n, const GeLayerMark* m, int nm, uint32_t gen) {
     if (w <= 0 || h <= 0) { ge_draw_clear_game_layer(); return; }
+    const auto now = std::chrono::steady_clock::now();
+    LsList l; l.gen = gen; l.w = w; l.h = h; l.at = now;
+    if (q && n > 0) l.quads.assign(q, q + n);
+    if (m && nm > 0) l.marks.assign(m, m + nm);
     std::lock_guard<std::mutex> lk(g_gl_mu);
     if (g_gl_copies_have_staged) { g_gl_copies.swap(g_gl_copies_staged); g_gl_copies_staged.clear(); g_gl_copies_have_staged = false; }
-    g_ls_quads.assign(q, q + std::max(0, n));
-    g_ls_mode = true; g_ls_dirty = true;
+    if (!gen) ls_unwait();   // (shown at once, in place of what waits)
+    l.ops.swap(g_ls_ops); g_ls_wait.push_back(std::move(l));
+    g_ls_mode = true;
     g_gl_px.clear(); g_gl_w = w; g_gl_h = h; g_gl_full = true; g_gl_dirty = false; g_gl_serial++;   // (an image layer after this one is uploaded whole)
-    g_gl_time = std::chrono::steady_clock::now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
+    g_gl_time = now; g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
 }
-// Render thread: apply the staged sprite ops; composite the list into the layer texture when it changed. Returns that texture (0 = none).
-static GLuint layer_sprites_texture(int w, int h) {
-    struct Tex { GLuint tex; int w, h; };
-    static std::unordered_map<uint64_t, Tex> texs;
-    static GLuint fbo = 0, out = 0, prog = 0, vao = 0, vbo = 0; static GLint u_tex = -1; static int ow = 0, oh = 0; static bool failed = false;
-    std::vector<LsOp> ops; std::vector<GeLayerQuad> quads; bool dirty;
-    { std::lock_guard<std::mutex> lk(g_gl_mu); ops.swap(g_ls_ops); dirty = g_ls_dirty; g_ls_dirty = false; if (dirty) quads = g_ls_quads; }
-    GLint prev_tex = 0, prev_active = 0, prev_align = 4, prev_row = 0;
-    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active); glActiveTexture(GL_TEXTURE0);
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
+
+// The GL state an overlay pass changes, put back at the end of the scope; texture unit 0 is active meanwhile.
+struct OverlayGl {
+    GLint prog = 0, vao = 0, abo = 0, vp[4], srgb, drgb, sa, da, fbo = 0, tex = 0, active = 0;
+    GLboolean blend, depth, cull, scissor, stencil, mask[4]; GLfloat clear[4];
+    OverlayGl() {
+        blend = glIsEnabled(GL_BLEND); depth = glIsEnabled(GL_DEPTH_TEST); cull = glIsEnabled(GL_CULL_FACE); scissor = glIsEnabled(GL_SCISSOR_TEST); stencil = glIsEnabled(GL_STENCIL_TEST);
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &active); glActiveTexture(GL_TEXTURE0); glGetIntegerv(GL_TEXTURE_BINDING_2D, &tex);
+        glGetIntegerv(GL_CURRENT_PROGRAM, &prog); glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao); glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &abo);
+        glGetIntegerv(GL_VIEWPORT, vp); glGetIntegerv(GL_BLEND_SRC_RGB, &srgb); glGetIntegerv(GL_BLEND_DST_RGB, &drgb);
+        glGetIntegerv(GL_BLEND_SRC_ALPHA, &sa); glGetIntegerv(GL_BLEND_DST_ALPHA, &da); glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
+        glGetBooleanv(GL_COLOR_WRITEMASK, mask); glGetFloatv(GL_COLOR_CLEAR_VALUE, clear);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST);
+    }
+    ~OverlayGl() {
+        glBindBuffer(GL_ARRAY_BUFFER, GLuint(abo)); glBindVertexArray(GLuint(vao)); glUseProgram(GLuint(prog));
+        glBlendFuncSeparate(srgb, drgb, sa, da);
+        if (blend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+        if (depth) glEnable(GL_DEPTH_TEST);
+        if (cull) glEnable(GL_CULL_FACE);
+        if (scissor) glEnable(GL_SCISSOR_TEST);
+        if (stencil) glEnable(GL_STENCIL_TEST);
+        glColorMask(mask[0], mask[1], mask[2], mask[3]); glClearColor(clear[0], clear[1], clear[2], clear[3]);
+        glViewport(vp[0], vp[1], vp[2], vp[3]);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(fbo));
+        glBindTexture(GL_TEXTURE_2D, GLuint(tex)); glActiveTexture(GLenum(active));
+        glc::invalidate();
+        ge_shader_note_external_program();
+    }
+    OverlayGl(const OverlayGl&) = delete;
+    OverlayGl& operator=(const OverlayGl&) = delete;
+};
+
+// Render thread: the staged sprite ops.
+struct LsTex { GLuint tex; int w, h; };
+static std::unordered_map<uint64_t, LsTex> g_ls_texs;
+static LsList g_ls_now; static uint32_t g_ls_now_ends = 0;   // the list on the screen (w 0: none)
+struct LsCanvas { GLuint tex = 0, fbo = 0; int w = 0, h = 0; std::vector<GeLayerQuad> quads; };   // a texture made of sprites, and of which
+static LsCanvas g_ls_flat, g_ls_sheet;                       // what stays in place; the marks' cells
+struct LsCell { int x = 0, y = 0, w = 0, h = 0, lx = 0, ly = 0; };   // a mark's place in the sheet (w 0: nothing painted); lx, ly: the layer pixel at its corner
+static std::vector<LsCell> g_ls_cells;
+static GLuint g_ls_prog = 0, g_ls_vao = 0, g_ls_vbo = 0; static GLint g_ls_u_tex = -1, g_ls_u_mul = -1;
+static void layer_sprites_apply(const std::vector<LsOp>& ops) {
+    if (ops.empty()) return;
+    auto& texs = g_ls_texs;
+    GLint prev_align = 4, prev_row = 0, prev_tex = 0, prev_active = 0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active); glActiveTexture(GL_TEXTURE0); glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
     glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_align); glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prev_row);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4); glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    for (LsOp& o : ops) {
+    for (const LsOp& o : ops) {
         auto it = texs.find(o.id);
         if (o.drop) { if (it != texs.end()) { glDeleteTextures(1, &it->second.tex); texs.erase(it); } continue; }
         GLuint t = it != texs.end() ? it->second.tex : 0;
         if (!t) glGenTextures(1, &t);
         glBindTexture(GL_TEXTURE_2D, t);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, o.w, o.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, o.px.data());
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        texs[o.id] = Tex{t, o.w, o.h};
+        texs[o.id] = LsTex{t, o.w, o.h};
     }
     glPixelStorei(GL_UNPACK_ALIGNMENT, prev_align); glPixelStorei(GL_UNPACK_ROW_LENGTH, prev_row);
-    if (failed) { glBindTexture(GL_TEXTURE_2D, GLuint(prev_tex)); glActiveTexture(GLenum(prev_active)); return 0; }
-    if (!prog) {
-        const char* vs_body = "in vec2 a_pos;\nin vec2 a_uv;\nout vec2 v_uv;\n"
-                              "void main() { v_uv = a_uv; gl_Position = vec4(a_pos, 0.0, 1.0); }\n";
-        const char* fs_body = "in vec2 v_uv;\nout vec4 o_col;\nuniform sampler2D u_tex;\n"
-                              "void main() { vec4 c = texture(u_tex, v_uv); o_col = vec4(c.rgb * c.a, c.a); }\n";   // straight in, premultiplied out
-        auto compile = [](GLenum type, const char* body) {
-            const char* src[2] = {PSP_GLSL_VERSION, body};
-            GLuint sh = glCreateShader(type); glShaderSource(sh, 2, src, nullptr); glCompileShader(sh);
-            GLint ok = 0; glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
-            if (!ok) { char log[512] = {}; glGetShaderInfoLog(sh, sizeof log, nullptr, log); std::fprintf(stderr, "[LAYERSPR] shader compile failed: %s\n", log); glDeleteShader(sh); return GLuint(0); }
-            return sh;
-        };
-        GLuint vs = compile(GL_VERTEX_SHADER, vs_body), fs = compile(GL_FRAGMENT_SHADER, fs_body);
-        if (!vs || !fs) { failed = true; return 0; }
-        prog = glCreateProgram(); glAttachShader(prog, vs); glAttachShader(prog, fs);
-        glBindAttribLocation(prog, 0, "a_pos"); glBindAttribLocation(prog, 1, "a_uv"); glLinkProgram(prog);
-        glDeleteShader(vs); glDeleteShader(fs);
-        GLint ok = 0; glGetProgramiv(prog, GL_LINK_STATUS, &ok);
-        if (!ok) { std::fprintf(stderr, "[LAYERSPR] program link failed\n"); glDeleteProgram(prog); prog = 0; failed = true; return 0; }
-        u_tex = glGetUniformLocation(prog, "u_tex");
-        GLint prev_vao = 0, prev_abo = 0; glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao); glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_abo);
-        glGenVertexArrays(1, &vao); glGenBuffers(1, &vbo); glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);
-        glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
-        glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
-        glBindBuffer(GL_ARRAY_BUFFER, GLuint(prev_abo)); glBindVertexArray(GLuint(prev_vao));
-    }
-    if (!out || ow != w || oh != h) {
-        if (!out) glGenTextures(1, &out);
-        glBindTexture(GL_TEXTURE_2D, out);
+    glBindTexture(GL_TEXTURE_2D, GLuint(prev_tex)); glActiveTexture(GLenum(prev_active));
+}
+static void ls_canvas_free(LsCanvas& c) {
+    if (c.fbo) glDeleteFramebuffers(1, &c.fbo);
+    if (c.tex) glDeleteTextures(1, &c.tex);
+    c = LsCanvas{};
+}
+// Render thread, while no sprite layer is shown: the drops of a closed screen, and after 10 s without one the composited textures go too.
+static void layer_sprites_idle(std::chrono::steady_clock::time_point last_shown) {
+    std::vector<LsOp> ops;
+    { std::lock_guard<std::mutex> lk(g_gl_mu); if (!g_ls_mode) ops.swap(g_ls_ops); }
+    layer_sprites_apply(ops);
+    if ((g_ls_flat.tex || g_ls_sheet.tex) && std::chrono::steady_clock::now() - last_shown > std::chrono::seconds(10)) { ls_canvas_free(g_ls_flat); ls_canvas_free(g_ls_sheet); g_ls_cells.clear(); g_ls_now = LsList{}; }
+}
+static bool ls_program() {   // sprites into a canvas (straight colour in, premultiplied out: u_mul 0) and the marks' cells onto the picture (premultiplied: u_mul 1)
+    static bool failed = false;
+    if (g_ls_prog || failed) return !failed;
+    failed = true;
+    const char* vs_body = "in vec2 a_pos;\nin vec2 a_uv;\nout vec2 v_uv;\n"
+                          "void main() { v_uv = a_uv; gl_Position = vec4(a_pos, 0.0, 1.0); }\n";
+    const char* fs_body = "in vec2 v_uv;\nout vec4 o_col;\nuniform sampler2D u_tex;\nuniform float u_mul;\n"
+                          "void main() { vec4 c = texture(u_tex, v_uv); o_col = vec4(c.rgb * max(c.a, u_mul), c.a); }\n";
+    auto compile = [](GLenum type, const char* body) {
+        const char* src[2] = {PSP_GLSL_VERSION, body};
+        GLuint sh = glCreateShader(type);
+        glShaderSource(sh, 2, src, nullptr);
+        glCompileShader(sh);
+        GLint ok = 0;
+        glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+        if (!ok) { char log[512] = {}; glGetShaderInfoLog(sh, sizeof log, nullptr, log); std::fprintf(stderr, "[OVERLAY] sprite shader compile failed: %s\n", log); glDeleteShader(sh); return GLuint(0); }
+        return sh;
+    };
+    const GLuint vs = compile(GL_VERTEX_SHADER, vs_body), fs = compile(GL_FRAGMENT_SHADER, fs_body);
+    if (!vs || !fs) return false;
+    const GLuint p = glCreateProgram();
+    glAttachShader(p, vs); glAttachShader(p, fs);
+    glBindAttribLocation(p, 0, "a_pos"); glBindAttribLocation(p, 1, "a_uv");
+    glLinkProgram(p);
+    glDeleteShader(vs); glDeleteShader(fs);
+    GLint ok = 0; glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) { char log[1024] = {}; glGetProgramInfoLog(p, sizeof log, nullptr, log); std::fprintf(stderr, "[OVERLAY] sprite program link failed: %s\n", log); glDeleteProgram(p); return false; }
+    g_ls_u_tex = glGetUniformLocation(p, "u_tex"); g_ls_u_mul = glGetUniformLocation(p, "u_mul");
+    GLint prev_vao = 0, prev_abo = 0; glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao); glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_abo);
+    glGenVertexArrays(1, &g_ls_vao); glGenBuffers(1, &g_ls_vbo); glBindVertexArray(g_ls_vao); glBindBuffer(GL_ARRAY_BUFFER, g_ls_vbo);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
+    glBindBuffer(GL_ARRAY_BUFFER, GLuint(prev_abo)); glBindVertexArray(GLuint(prev_vao));
+    g_ls_prog = p; failed = false;
+    return true;
+}
+static bool ls_same(const std::vector<GeLayerQuad>& a, const std::vector<GeLayerQuad>& b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const GeLayerQuad& p, const GeLayerQuad& q) { return p.id == q.id && p.x == q.x && p.y == q.y && p.mark == q.mark; });
+}
+// Sprites into a canvas of w x h pixels, row 0 at texture row 0 (the image layer's orientation: a present draws v 0 at the top). at(quad): where its corner goes.
+template <class F> static void ls_compose(LsCanvas& c, int w, int h, std::vector<GeLayerQuad>&& quads, F at) {
+    OverlayGl keep;
+    if (!c.tex || c.w != w || c.h != h) {
+        if (!c.tex) glGenTextures(1, &c.tex);
+        glBindTexture(GL_TEXTURE_2D, c.tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        GLint prev_fbo = 0; glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
-        if (!fbo) glGenFramebuffers(1, &fbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo); glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, out, 0);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(prev_fbo));
-        ow = w; oh = h; dirty = true;
-        if (quads.empty()) { std::lock_guard<std::mutex> lk(g_gl_mu); quads = g_ls_quads; }
+        if (!c.fbo) glGenFramebuffers(1, &c.fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, c.fbo); glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, c.tex, 0);
+        c.w = w; c.h = h;
     }
-    if (dirty) {
-        // layer pixel (x, y), y down -> clip space with layer row 0 at texture row 0 (the image layer's orientation: present draws v 0 at the top)
-        std::vector<float> v; v.reserve(quads.size() * 24); std::vector<GLuint> tq; tq.reserve(quads.size());
-        for (const GeLayerQuad& q : quads) {
-            auto it = texs.find(q.id); if (it == texs.end()) continue;
-            const float x0 = float(q.x) / float(w) * 2.f - 1.f, x1 = float(q.x + it->second.w) / float(w) * 2.f - 1.f;
-            const float y0 = float(q.y) / float(h) * 2.f - 1.f, y1 = float(q.y + it->second.h) / float(h) * 2.f - 1.f;
-            const float t[24] = {x0, y0, 0, 0, x1, y0, 1, 0, x0, y1, 0, 1, x1, y0, 1, 0, x1, y1, 1, 1, x0, y1, 0, 1};
-            v.insert(v.end(), t, t + 24); tq.push_back(it->second.tex);
-        }
-        GLint prev_prog = 0, prev_vao = 0, prev_abo = 0, prev_vp[4], bsrc_rgb, bdst_rgb, bsrc_a, bdst_a, prev_fbo = 0;
-        GLboolean prev_blend = glIsEnabled(GL_BLEND), prev_depth = glIsEnabled(GL_DEPTH_TEST), prev_cull = glIsEnabled(GL_CULL_FACE),
-                  prev_scissor = glIsEnabled(GL_SCISSOR_TEST), prev_stencil = glIsEnabled(GL_STENCIL_TEST);
-        GLboolean cmask[4]; GLfloat cc[4];
-        glGetIntegerv(GL_CURRENT_PROGRAM, &prev_prog); glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao); glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_abo);
-        glGetIntegerv(GL_VIEWPORT, prev_vp); glGetIntegerv(GL_BLEND_SRC_RGB, &bsrc_rgb); glGetIntegerv(GL_BLEND_DST_RGB, &bdst_rgb);
-        glGetIntegerv(GL_BLEND_SRC_ALPHA, &bsrc_a); glGetIntegerv(GL_BLEND_DST_ALPHA, &bdst_a); glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
-        glGetBooleanv(GL_COLOR_WRITEMASK, cmask); glGetFloatv(GL_COLOR_CLEAR_VALUE, cc);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo); glViewport(0, 0, w, h);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST);
-        glClearColor(0.f, 0.f, 0.f, 0.f); glClear(GL_COLOR_BUFFER_BIT);
+    std::vector<float> v; v.reserve(quads.size() * 24); std::vector<GLuint> tq; tq.reserve(quads.size());
+    for (const GeLayerQuad& q : quads) {
+        const auto it = g_ls_texs.find(q.id); if (it == g_ls_texs.end()) continue;
+        int px, py; if (!at(q, px, py)) continue;
+        const float x0 = float(px) / float(w) * 2.f - 1.f, x1 = float(px + it->second.w) / float(w) * 2.f - 1.f;
+        const float y0 = float(py) / float(h) * 2.f - 1.f, y1 = float(py + it->second.h) / float(h) * 2.f - 1.f;
+        const float t[24] = {x0, y0, 0, 0, x1, y0, 1, 0, x0, y1, 0, 1, x1, y0, 1, 0, x1, y1, 1, 1, x0, y1, 0, 1};
+        v.insert(v.end(), t, t + 24); tq.push_back(it->second.tex);
+    }
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, c.fbo); glViewport(0, 0, w, h);
+    glClearColor(0.f, 0.f, 0.f, 0.f); glClear(GL_COLOR_BUFFER_BIT);
+    if (!tq.empty()) {
         glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        glUseProgram(prog); glUniform1i(u_tex, 0);
-        glBindVertexArray(vao); glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glUseProgram(g_ls_prog); glUniform1i(g_ls_u_tex, 0); glUniform1f(g_ls_u_mul, 0.f);
+        glBindVertexArray(g_ls_vao); glBindBuffer(GL_ARRAY_BUFFER, g_ls_vbo);
         glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(float)), v.data(), GL_STREAM_DRAW);
         for (size_t i = 0; i < tq.size(); i++) { glBindTexture(GL_TEXTURE_2D, tq[i]); glDrawArrays(GL_TRIANGLES, GLint(i * 6), 6); }
-        glBindBuffer(GL_ARRAY_BUFFER, GLuint(prev_abo)); glBindVertexArray(GLuint(prev_vao)); glUseProgram(GLuint(prev_prog));
-        glBlendFuncSeparate(bsrc_rgb, bdst_rgb, bsrc_a, bdst_a);
-        if (!prev_blend) glDisable(GL_BLEND);
-        if (prev_depth) glEnable(GL_DEPTH_TEST);
-        if (prev_cull) glEnable(GL_CULL_FACE);
-        if (prev_scissor) glEnable(GL_SCISSOR_TEST);
-        if (prev_stencil) glEnable(GL_STENCIL_TEST);
-        glColorMask(cmask[0], cmask[1], cmask[2], cmask[3]); glClearColor(cc[0], cc[1], cc[2], cc[3]);
-        glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(prev_fbo));
-        glc::invalidate();
-        ge_shader_note_external_program();
     }
-    glBindTexture(GL_TEXTURE_2D, GLuint(prev_tex)); glActiveTexture(GLenum(prev_active));
-    return out;
+    c.quads = std::move(quads);
+}
+// A cell for each mark: the box of its sprites with a clear pixel around, in rows. Marks with the same sprites in the same places share one.
+static std::vector<size_t> g_ls_same;   // for each mark: the first one like it, whose sprites are the cell's
+static void ls_cells(const std::vector<GeLayerQuad>& parts, size_t marks, int& w, int& h) {
+    static const int limit = [] { GLint n = 0; glGetIntegerv(GL_MAX_TEXTURE_SIZE, &n); return std::clamp(int(n), 1024, 8192) & ~255; }();
+    g_ls_cells.assign(marks, LsCell{}); g_ls_same.resize(marks);
+    std::vector<uint64_t> key(marks, 1469598103934665603ull);
+    for (const GeLayerQuad& q : parts) {
+        uint64_t& k = key[size_t(q.mark)]; for (const uint64_t v : {q.id, uint64_t(uint32_t(q.x)) << 32 | uint32_t(q.y)}) { k = (k ^ v) * 0x100000001b3ull; k ^= k >> 29; }
+        const auto it = g_ls_texs.find(q.id); if (it == g_ls_texs.end()) continue;
+        LsCell& c = g_ls_cells[size_t(q.mark)];
+        const int x0 = q.x - 1, y0 = q.y - 1, x1 = q.x + it->second.w + 1, y1 = q.y + it->second.h + 1;
+        if (!c.w) { c.lx = x0; c.ly = y0; c.w = x1 - x0; c.h = y1 - y0; continue; }
+        const int ex = std::max(c.lx + c.w, x1), ey = std::max(c.ly + c.h, y1);
+        c.lx = std::min(c.lx, x0); c.ly = std::min(c.ly, y0); c.w = ex - c.lx; c.h = ey - c.ly;
+    }
+    std::unordered_map<uint64_t, size_t> first; double area = 0.0; int widest = 0;
+    for (size_t i = 0; i < marks; i++) {
+        g_ls_same[i] = first.try_emplace(key[i], i).first->second;
+        if (g_ls_same[i] == i) { area += double(g_ls_cells[i].w) * g_ls_cells[i].h; widest = std::max(widest, g_ls_cells[i].w); }
+    }
+    w = std::min((std::max({512, widest, int(std::sqrt(area * 1.3))}) + 255) & ~255, limit);
+    int x = 0, y = 0, row = 0;
+    for (size_t i = 0; i < marks; i++) {
+        LsCell& c = g_ls_cells[i];
+        if (g_ls_same[i] != i) { c = g_ls_cells[g_ls_same[i]]; continue; }
+        if (!c.w) continue;
+        if (x + c.w > w) { x = 0; y += row; row = 0; }
+        if (c.w > w || y + c.h > limit) { c = LsCell{}; continue; }   // (more than any sheet holds: not shown)
+        c.x = x; c.y = y; x += c.w; row = std::max(row, c.h);
+    }
+    h = std::min((y + row + 127) & ~127, limit);
+}
+// Render thread: the list that goes with the picture about to be shown, its sprites, and the two textures made of them.
+static void layer_sprites_update(std::chrono::steady_clock::time_point now) {
+    std::vector<LsOp> ops; bool fresh = false;
+    {
+        std::lock_guard<std::mutex> lk(g_gl_mu);
+        if (g_ls_now_ends != g_ls_ends) { g_ls_now_ends = g_ls_ends; g_ls_now = LsList{}; }   // (a layer that ended since: nothing of it under the next one)
+        while (!g_ls_wait.empty()) {
+            LsList& l = g_ls_wait.front(); const int32_t ahead = int32_t(l.gen - g_pic_gen);
+            if (l.gen && g_pic_gen && ahead > 0 && ahead < 64 && g_ls_wait.size() < 64 && now - l.at < std::chrono::milliseconds(250)) break;
+            std::move(l.ops.begin(), l.ops.end(), std::back_inserter(ops)); l.ops.clear();
+            g_ls_now = std::move(l); g_ls_wait.pop_front(); fresh = true;
+        }
+        if (g_ls_wait.empty()) { std::move(g_ls_ops.begin(), g_ls_ops.end(), std::back_inserter(ops)); g_ls_ops.clear(); }
+    }
+    layer_sprites_apply(ops);
+    if (!fresh || !ls_program()) return;
+    std::vector<GeLayerQuad> flat, parts;
+    for (const GeLayerQuad& q : g_ls_now.quads) (q.mark < 0 ? flat : parts).push_back(q);
+    if (!g_ls_flat.tex || g_ls_flat.w != g_ls_now.w || g_ls_flat.h != g_ls_now.h || !ls_same(flat, g_ls_flat.quads)) {
+        if (flat.empty()) g_ls_flat.quads.clear();
+        else ls_compose(g_ls_flat, g_ls_now.w, g_ls_now.h, std::move(flat), [](const GeLayerQuad& q, int& x, int& y) { x = q.x; y = q.y; return true; });
+    }
+    parts.erase(std::remove_if(parts.begin(), parts.end(), [](const GeLayerQuad& q) { return size_t(q.mark) >= g_ls_now.marks.size(); }), parts.end());
+    if (g_ls_cells.size() != g_ls_now.marks.size() || !ls_same(parts, g_ls_sheet.quads)) {
+        int w = 0, h = 0; ls_cells(parts, g_ls_now.marks.size(), w, h);
+        const int64_t had = int64_t(g_ls_sheet.w) * g_ls_sheet.h, need = int64_t(w) * h;
+        if (had && g_ls_sheet.w >= w && g_ls_sheet.h >= h && had <= need * 8) { w = g_ls_sheet.w; h = g_ls_sheet.h; }   // (the texture there is, unless it is far too large)
+        if (parts.empty() || h <= 0) g_ls_sheet.quads = std::move(parts);
+        else ls_compose(g_ls_sheet, w, h, std::move(parts), [](const GeLayerQuad& q, int& x, int& y) {
+            const size_t i = size_t(q.mark); const LsCell& c = g_ls_cells[i]; x = c.x + q.x - c.lx; y = c.y + q.y - c.ly; return c.w > 0 && g_ls_same[i] == i; });
+    }
+}
+// The marks above (over) or under the rest of the layer, each where its point is in the picture just drawn. band: the PSP's 480 x 272 of it, full: all of it.
+static void layer_marks_draw(const PresentRect& band, const PresentRect& full, bool over) {
+    const LsList& l = g_ls_now;
+    if (l.marks.empty() || g_ls_cells.size() != l.marks.size() || !g_ls_sheet.tex) return;
+    float V[12], P[16]; uint32_t pg = 0; float ph = -1.f;
+    if (!ge_draw_last_view_proj(V, P) || !ge_draw_last_view_proj_tag(&pg, &ph)) return;
+    // 0: the game frame before the list's, 1: the list's own; past it when the picture is of the next one, whose list is not here yet
+    float s = 1.f;
+    if (const int32_t d = int32_t(pg - l.gen); l.gen && pg && d > -3 && d < 3) s = std::clamp(float(d) + (ph > -1.f ? ip_blend_at_phase(ph) : 1.f), -0.25f, 2.f);
+    int dw = 0, dh = 0; psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
+    if (dw <= 0 || dh <= 0) return;
+    const float ux = float(band.x1 - band.x0) / 480.f, uy = float(band.y1 - band.y0) / 272.f;   // window pixels per design unit
+    const float lx = ux * 272.f / float(l.h), ly = uy * 272.f / float(l.h);                     // window pixels per layer pixel
+    const float fx0 = float(full.x0), fx1 = float(full.x1), fy0 = float(full.y0), fy1 = float(full.y1);
+    const float edge[4] = {float(full.x0 - band.x0) / ux, float(band.y1 - full.y1) / uy, 480.f + float(full.x1 - band.x1) / ux, 272.f + float(band.y0 - full.y0) / uy};   // the picture's left, top, right, bottom, design units
+    static std::vector<float> v; v.clear();
+    for (size_t i = 0; i < l.marks.size(); i++) {
+        const GeLayerMark& m = l.marks[i]; const LsCell& c = g_ls_cells[i];
+        if (!c.w || m.over != over) continue;
+        float p[3], x, y; for (int k = 0; k < 3; k++) p[k] = m.still ? m.cur[k] : m.prev[k] + (m.cur[k] - m.prev[k]) * s;
+        if (!ge_draw_project(V, P, p, x, y)) continue;
+        y += m.lift + m.rise * (s - 1.f);
+        if ((x >= edge[0] + m.show[0] && y >= edge[1] + m.show[1] && x <= edge[2] - m.show[2] && y <= edge[3] - m.show[3]) == m.outside) continue;
+        x = std::max(std::min(x, edge[2] - m.keep[2]), edge[0] + m.keep[0]); y = std::max(std::min(y, edge[3] - m.keep[3]), edge[1] + m.keep[1]);
+        const float size = m.size + m.grow * (s - 1.f), kx = lx * size, ky = ly * size;
+        if (!(size > 0.f)) continue;
+        // window pixels, GL's y up; the parts outside the picture are cut off
+        float x0 = float(band.x0) + x * ux + (float(c.lx) - m.ox) * kx, x1 = x0 + float(c.w) * kx;
+        float yt = float(band.y1) - y * uy - (float(c.ly) - m.oy) * ky, yb = yt - float(c.h) * ky;
+        float u0 = float(c.x), u1 = float(c.x + c.w), vt = float(c.y), vb = float(c.y + c.h);
+        if (x1 <= fx0 || x0 >= fx1 || yt <= fy0 || yb >= fy1) continue;
+        if (x0 < fx0) { u0 += (fx0 - x0) / kx; x0 = fx0; }
+        if (x1 > fx1) { u1 -= (x1 - fx1) / kx; x1 = fx1; }
+        if (yt > fy1) { vt += (yt - fy1) / ky; yt = fy1; }
+        if (yb < fy0) { vb -= (fy0 - yb) / ky; yb = fy0; }
+        x0 = x0 / float(dw) * 2.f - 1.f; x1 = x1 / float(dw) * 2.f - 1.f; yt = yt / float(dh) * 2.f - 1.f; yb = yb / float(dh) * 2.f - 1.f;
+        u0 /= float(g_ls_sheet.w); u1 /= float(g_ls_sheet.w); vt /= float(g_ls_sheet.h); vb /= float(g_ls_sheet.h);
+        const float t[24] = {x0, yt, u0, vt, x1, yt, u1, vt, x0, yb, u0, vb, x1, yt, u1, vt, x1, yb, u1, vb, x0, yb, u0, vb};
+        v.insert(v.end(), t, t + 24);
+    }
+    if (v.empty()) return;
+    OverlayGl keep;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0); glViewport(0, 0, dw, dh);
+    glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(g_ls_prog); glUniform1i(g_ls_u_tex, 0); glUniform1f(g_ls_u_mul, 1.f);
+    glBindTexture(GL_TEXTURE_2D, g_ls_sheet.tex);
+    glBindVertexArray(g_ls_vao); glBindBuffer(GL_ARRAY_BUFFER, g_ls_vbo);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(float)), v.data(), GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, GLsizei(v.size() / 4));
 }
 // Redraws parts of the shown picture elsewhere (ge_draw_set_game_layer_copies), straight from the game's colour target `src_tex`
 // (sw x sh texels, GL rows bottom up, the PSP's 480x272 part where the band and wide extension put it), into the PSP area `band`.
@@ -5806,18 +6760,25 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
     static GLuint tex = 0;
     static int tw = 0, th = 0;
     static bool shown = false;
-    int sw = 0, sh = 0;   // sprite layer size (0 = the image layer)
+    bool sprites = false;   // (else the image layer)
     {
         std::lock_guard<std::mutex> lk(g_gl_mu);
-        if (g_gl_w > 0 && std::chrono::steady_clock::now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; g_ls_mode = false; }
-        if (g_ls_mode) { sw = g_gl_w; sh = g_gl_h; }
+        if (g_gl_w > 0 && std::chrono::steady_clock::now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; ls_end(); }
+        sprites = g_ls_mode;
     }
-    if (sw > 0) {
-        const GLuint st = layer_sprites_texture(sw, sh);
-        if (!st) return;
-        PresentRect r = band;
-        if (int64_t(sw) * 272 > int64_t(sh) * 480 + int64_t(sh) * 4 && full.x1 - full.x0 > band.x1 - band.x0) { r.x0 = full.x0; r.x1 = full.x1; }
-        g_overlay_quad_premul = true; draw_overlay_alpha(st, r); g_overlay_quad_premul = false;
+    static std::chrono::steady_clock::time_point ls_shown{}, img_shown{};
+    if (!sprites) layer_sprites_idle(ls_shown);
+    if (sprites) {
+        ls_shown = std::chrono::steady_clock::now();
+        layer_sprites_update(ls_shown);
+        if (g_ls_now.w <= 0 || !ls_program()) return;
+        layer_marks_draw(band, full, false);
+        if (g_ls_flat.tex && !g_ls_flat.quads.empty()) {
+            PresentRect r = band;
+            if (int64_t(g_ls_now.w) * 272 > int64_t(g_ls_now.h) * 480 + int64_t(g_ls_now.h) * 4 && full.x1 - full.x0 > band.x1 - band.x0) { r.x0 = full.x0; r.x1 = full.x1; }
+            g_overlay_quad_premul = true; draw_overlay_alpha(g_ls_flat.tex, r); g_overlay_quad_premul = false;
+        }
+        layer_marks_draw(band, full, true);
         return;
     }
     {
@@ -5836,6 +6797,7 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
                 glBindTexture(GL_TEXTURE_2D, tex);
                 bool resized = false;
                 if (tw != g_gl_w || th != g_gl_h) {
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
                     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, g_gl_w, g_gl_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
                     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -5855,7 +6817,11 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
             }
         }
     }
-    if (!shown || !tex) return;
+    if (!shown || !tex) {
+        if (tex && std::chrono::steady_clock::now() - img_shown > std::chrono::seconds(10)) { glDeleteTextures(1, &tex); tex = 0; tw = th = 0; }
+        return;
+    }
+    img_shown = std::chrono::steady_clock::now();
     PresentRect r = band;
     if (th > 0 && int64_t(tw) * 272 > int64_t(th) * 480 + int64_t(th) * 4 && full.x1 - full.x0 > band.x1 - band.x0) { r.x0 = full.x0; r.x1 = full.x1; }
     draw_overlay_alpha(tex, r);
@@ -5880,41 +6846,60 @@ static PresentRect band_rect(const PresentRect& pr) {
 // pr: where a 480x272 canvas goes (the PSP's band); full: the whole picture, for a taller canvas (the settings screen on a tall window)
 static void present_dialog_overlay(const PresentRect& band, const PresentRect& full) {
     static GLuint ovl_tex = 0, ovl_fbo = 0;
-    static int tex_w = 0, tex_h = 0;
-    static std::vector<uint32_t> px;
+    static int tex_w = 0, tex_h = 0; static uint64_t tex_serial = 0;   // what is on the graphics card
+    static int unused = 0;                                             // presents without an overlay since the last one
     int ow = 0, oh = 0;
     bool translucent = false;
-    if (!psp_sddialog::overlay_fetch(px, &ow, &oh, &translucent) || ow <= 0 || oh <= 0 ||
-        px.size() != size_t(ow) * size_t(oh))
+    GLint prev_tex = 0, prev_align = 4, prev_row_len = 0;
+    if (!psp_sddialog::overlay_view([&](const psp_sddialog::OverlayPic& o) {
+        ow = o.w; oh = o.h; translucent = o.translucent;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_align);
+        glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prev_row_len);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        if (!ovl_tex) {
+            glGenTextures(1, &ovl_tex);
+            glBindTexture(GL_TEXTURE_2D, ovl_tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glGenFramebuffers(1, &ovl_fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, ovl_fbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                   GL_TEXTURE_2D, ovl_tex, 0);
+        }
+        glBindTexture(GL_TEXTURE_2D, ovl_tex);
+        if (tex_w != ow || tex_h != oh) {   // (re)allocate when the overlay scale changes
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, ow, oh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            tex_w = ow; tex_h = oh; tex_serial = 0;
+        }
+        if (tex_serial != o.serial) {   // the parts that differ from what is there
+            static std::vector<uint64_t> tex_cells;
+            static std::vector<psp_sddialog::PxRect> parts;
+            if (!tex_serial) tex_cells.clear();
+            psp_sddialog::changed_parts(tex_cells, o.cells, ow, oh, o.cell, 6, parts);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, ow);
+            for (const psp_sddialog::PxRect& p : parts)
+                glTexSubImage2D(GL_TEXTURE_2D, 0, p.x0, p.y0, p.x1 - p.x0, p.y1 - p.y0, GL_RGBA, GL_UNSIGNED_BYTE, o.px + size_t(p.y0) * size_t(ow) + size_t(p.x0));
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+            tex_cells = o.cells;
+            tex_serial = o.serial;
+        }
+    })) {
+        if (ovl_tex && ++unused >= PSP_FX_IDLE_PRESENTS) {
+            glDeleteFramebuffers(1, &ovl_fbo); glDeleteTextures(1, &ovl_tex);
+            ovl_fbo = ovl_tex = 0; tex_w = tex_h = 0;
+        }
         return;
+    }
+    unused = 0;
     PresentRect pr = band;
     if (int64_t(oh) * 480 > int64_t(ow) * 272 + ow) {   // taller than 480:272: the whole picture's width, from its top (GL y up)
         pr = full;
         pr.y0 = pr.y1 - int(int64_t(pr.x1 - pr.x0) * oh / ow);
         note_overlay_rect(psp_get_sdl_window(), pr);   // pointer mapping (the settings screen) follows
     }
-    GLint prev_tex = 0, prev_align = 4, prev_row_len = 0;
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
-    glGetIntegerv(GL_UNPACK_ALIGNMENT, &prev_align);
-    glGetIntegerv(GL_UNPACK_ROW_LENGTH, &prev_row_len);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    if (!ovl_tex) {
-        glGenTextures(1, &ovl_tex);
-        glBindTexture(GL_TEXTURE_2D, ovl_tex);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glGenFramebuffers(1, &ovl_fbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, ovl_fbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                               GL_TEXTURE_2D, ovl_tex, 0);
-    }
-    glBindTexture(GL_TEXTURE_2D, ovl_tex);
-    if (tex_w != ow || tex_h != oh) {   // (re)allocate when the overlay scale changes
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, ow, oh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        tex_w = ow; tex_h = oh;
-    }
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ow, oh, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
     if (translucent) {   // draw with alpha so the game's picture shows where the canvas is transparent
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -5998,20 +6983,10 @@ static double perf_session_percentile_ms(double frac) {
 
 static bool perf_stats_wanted() { return g_perf_hud.load(std::memory_order_relaxed) || g_fps_counter.load(std::memory_order_relaxed); }
 
-// Resident memory of the process in MB, or -1 where it isn't cheap to read.
+// Resident memory of the process in MB, or -1 where it isn't known.
 static int perf_rss_mb() {
-#ifdef __linux__
-    static FILE* f = nullptr;
-    if (!f) f = std::fopen("/proc/self/statm", "r");
-    if (!f) return -1;
-    std::rewind(f);
-    long total = 0, rss = 0;
-    if (std::fscanf(f, "%ld %ld", &total, &rss) != 2) return -1;
-    std::fflush(f);
-    return int(rss * 4096L / (1024L * 1024L));
-#else
-    return -1;
-#endif
+    const int64_t r = psp_mem::use().resident;
+    return r < 0 ? -1 : int(r >> 20);
 }
 
 #ifndef PSPRECOMP_RELEASE_VERSION
@@ -6019,7 +6994,7 @@ static int perf_rss_mb() {
 #endif
 std::string psp_release_version() { return PSPRECOMP_RELEASE_VERSION; }   // also read by games/dissidia/runtime/discord_presence.cpp
 
-// ---- system information for the performance overlay (Linux; elsewhere the fields read "n/a") ----
+// ---- system information for the performance overlay (Linux; elsewhere most fields read "n/a") ----
 struct SysInfo {
     std::string cpu_model, gpu_model, gl_version, api_name, release;   // api_name: "OpenGL" / "Vulkan 1.2.x"
     int cpu_threads = 0;
@@ -6144,11 +7119,6 @@ static void sys_info_sample() {
             s.last_proc = proc; s.last_t = now;
         }
     }
-    {
-        const std::string tot = sys_read_line("/proc/meminfo", "MemTotal"), av = sys_read_line("/proc/meminfo", "MemAvailable");
-        const double t = std::atof(tot.c_str()) / (1024.0 * 1024.0), a = std::atof(av.c_str()) / (1024.0 * 1024.0);   // kB -> GB
-        if (t > 0) { s.ram_total_gb = t; s.ram_used_gb = t - a; }
-    }
     const std::string d = sys_amdgpu_dir();
     if (!d.empty()) {
         const long long used = sys_read_ll(d + "mem_info_vram_used"), tot = sys_read_ll(d + "mem_info_vram_total");
@@ -6156,6 +7126,9 @@ static void sys_info_sample() {
         s.gpu_busy = int(sys_read_ll(d + "gpu_busy_percent"));
     }
 #endif
+    int64_t ram_free = 0;
+    const int64_t ram = psp_mem::system_ram(&ram_free);
+    if (ram > 0) { s.ram_total_gb = double(ram) / 1073741824.0; s.ram_used_gb = double(ram - ram_free) / 1073741824.0; }
     if (s.vram_total_gb < 0 && s.have_nvx) {
         GLint total_kb = 0, avail_kb = 0;
         glGetIntegerv(0x9048, &total_kb);   // GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX
@@ -6634,18 +7607,30 @@ static void present_flash(const PresentRect& pr) {
 // non-black picture (the publisher logo) or 60 s. Overlays drawn after it stay visible. The check reads back a 64x36
 // copy only while the splash is up.
 static bool g_startup_splash = true;
-static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
-    if (!g_startup_splash) return;
+static GLuint g_splash_tex = 0, g_splash_probe_tex = 0, g_splash_probe_fbo = 0;
+static void startup_splash_end() {   // the picture has the window's size: not kept
+    g_startup_splash = false;
+    if (g_splash_probe_fbo) glDeleteFramebuffers(1, &g_splash_probe_fbo);
+    if (g_splash_probe_tex) glDeleteTextures(1, &g_splash_probe_tex);
+    if (g_splash_tex) glDeleteTextures(1, &g_splash_tex);
+    g_splash_tex = g_splash_probe_tex = g_splash_probe_fbo = 0;
+    ge_texture_invalidate_bind_cache();
+}
+// True: the window need not be shown again. While the game starts it presents some 40 black frames under the splash; with vsync each of them
+// would wait for the display, so the splash is only shown 30 times a second and the frames in between just look whether the game drew something.
+static bool present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
+    if (!g_startup_splash) return false;
     static const bool off = [] { const char* e = std::getenv("PSPRECOMP_SPLASH_OLD"); return e && e[0] && e[0] != '0'; }();
     static const auto t0 = std::chrono::steady_clock::now();
     if (off || std::chrono::steady_clock::now() - t0 > std::chrono::seconds(60) || !scene_fbo || scene_w <= 0 || scene_h <= 0) {
-        g_startup_splash = false;
-        return;
+        startup_splash_end();
+        psp_display_boot_hurry(false);
+        return false;
     }
     GLint prev_read = 0, prev_draw = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
-    static GLuint probe_fbo = 0, probe_tex = 0;
+    GLuint &probe_fbo = g_splash_probe_fbo, &probe_tex = g_splash_probe_tex;
     constexpr int PW = 64, PH = 36;
     if (!probe_fbo) {
         glGenTextures(1, &probe_tex);
@@ -6674,30 +7659,36 @@ static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
     if (lit >= 4 && !fading) {
         fading = true;
         fade_t0 = std::chrono::steady_clock::now();
+        psp_display_boot_hurry(false);
         psp_startup_mark("start-up splash fading out (the game drew a picture)");
     }
     float alpha = 1.f;
     if (fading) {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fade_t0).count();
-        if (ms >= kFadeMs) { g_startup_splash = false; return; }
+        if (ms >= kFadeMs) { startup_splash_end(); return false; }
         const double t = ms / kFadeMs;
         alpha = float((1.0 - t) * (1.0 - t) * (1.0 - t));   // ease-out: most of the splash is gone in the first third, the logo shows at once
     } else {
+        static std::chrono::steady_clock::time_point shown{};
+        const auto now = std::chrono::steady_clock::now();
+        if (now - shown < std::chrono::milliseconds(30)) return true;
+        shown = now;
         // a slow "breathing" while the game starts, so the screen does not look frozen: 85-100 % over the black behind it
         const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         alpha = float(0.925 + 0.075 * std::cos(s * 2.0 * 3.14159265 / 2.4));
     }
     int dw = 0, dh = 0;
     psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
-    if (dw < 64 || dh < 64) return;
-    static GLuint tex = 0;
+    if (dw < 64 || dh < 64) return false;
+    GLuint& tex = g_splash_tex;
     static int tw = 0, th = 0;
     if (!tex || tw != dw || th != dh) {
         std::vector<uint32_t> rgba;
-        if (!psp_splash_rgba(dw, dh, &rgba)) return;
+        if (!psp_splash_rgba(dw, dh, &rgba)) return false;
         if (!tex) glGenTextures(1, &tex);
         glBindTexture(GL_TEXTURE_2D, tex);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, dw, dh, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -6727,6 +7718,7 @@ static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
     glc::invalidate();
     ge_texture_invalidate_bind_cache();
     ge_shader_note_external_program();
+    return false;
 }
 
 // Online status icons, top-right: 0 = lag spike (waited for the other player's input, or a deep correction), 1 = input
@@ -6946,6 +7938,7 @@ static void present_blend_hud(HudBlend& st, const std::string& text, bool& text_
         if (!tex) {
             glGenTextures(1, &tex);
             glBindTexture(GL_TEXTURE_2D, tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -7028,6 +8021,8 @@ static void present_blend_hud(HudBlend& st, const std::string& text, bool& text_
     ge_shader_note_external_program();
 }
 
+static void hud_blend_free(HudBlend& st) { if (st.tex) { glDeleteTextures(1, &st.tex); st = HudBlend{}; } }   // (what it drew is gone from the screen)
+
 static void present_fps_counter(const PresentRect& pr) {
     static HudBlend st;
     static std::string shown, ping_text;
@@ -7055,14 +8050,14 @@ static void present_game_overlay(const PresentRect& pr) {
     bool dirty = false;
     {
         std::lock_guard<std::mutex> lk(g_game_canvas.m);
-        if (g_game_canvas.w <= 0 || g_game_canvas.h <= 0) return;
+        if (g_game_canvas.w <= 0 || g_game_canvas.h <= 0) { hud_blend_free(st); return; }
         dirty = g_game_canvas.dirty; g_game_canvas.dirty = false;
     }
     present_blend_hud(st, std::string(), dirty, false, 1.0f, pr, nullptr, 0, true);
 }
 void ge_draw_set_game_overlay(const uint32_t* rgba, int w, int h) {
     std::lock_guard<std::mutex> lk(g_game_canvas.m);
-    if (!rgba || w <= 0 || h <= 0) { g_game_canvas.w = g_game_canvas.h = 0; return; }
+    if (!rgba || w <= 0 || h <= 0) { g_game_canvas.w = g_game_canvas.h = 0; std::vector<uint32_t>().swap(g_game_canvas.px); return; }
     g_game_canvas.px.assign(rgba, rgba + size_t(w) * size_t(h));
     g_game_canvas.w = w; g_game_canvas.h = h; g_game_canvas.dirty = true;
 }
@@ -7072,15 +8067,15 @@ static void present_fx_overlay(const PresentRect& pr) {
     bool dirty = false;
     {
         std::lock_guard<std::mutex> lk(g_fx_canvas.m);
-        if (g_fx_canvas.w <= 0 || g_fx_canvas.h <= 0) return;
-        if (std::chrono::steady_clock::now() - g_fx_canvas.t > std::chrono::milliseconds(250)) { g_fx_canvas.w = g_fx_canvas.h = 0; return; }   // the owner stopped refreshing (menus gone)
+        if (g_fx_canvas.w <= 0 || g_fx_canvas.h <= 0) { hud_blend_free(st); return; }
+        if (std::chrono::steady_clock::now() - g_fx_canvas.t > std::chrono::milliseconds(250)) { g_fx_canvas.w = g_fx_canvas.h = 0; std::vector<uint32_t>().swap(g_fx_canvas.px); return; }   // the owner stopped refreshing (menus gone)
         dirty = g_fx_canvas.dirty; g_fx_canvas.dirty = false;
     }
     present_blend_hud(st, std::string(), dirty, false, 1.0f, pr, nullptr, 0, true, nullptr, &g_fx_canvas);
 }
 void ge_draw_set_fx_overlay(const uint32_t* rgba, int w, int h) {
     std::lock_guard<std::mutex> lk(g_fx_canvas.m);
-    if (!rgba || w <= 0 || h <= 0) { g_fx_canvas.w = g_fx_canvas.h = 0; return; }
+    if (!rgba || w <= 0 || h <= 0) { g_fx_canvas.w = g_fx_canvas.h = 0; std::vector<uint32_t>().swap(g_fx_canvas.px); return; }
     g_fx_canvas.px.assign(rgba, rgba + size_t(w) * size_t(h));
     g_fx_canvas.w = w; g_fx_canvas.h = h; g_fx_canvas.dirty = true; g_fx_canvas.t = std::chrono::steady_clock::now();
 }
@@ -7223,6 +8218,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     present_service_screenshot(fbo);
     g_present_w480 = w480_of_fbo(fbo);
     g_present_h272 = h272_of_fbo(fbo);
+    g_shown_size.store(uint32_t(g_present_w480) | uint32_t(g_present_h272) << 16, std::memory_order_relaxed);
     const PresentRect pr = present_layout(window);
     // Widescreen: the dialog / settings overlays are 480x272 canvases; they go in the middle of the picture
     const PresentRect cpr = band_rect(pr);
@@ -7319,7 +8315,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         present_game_layer_copies(src_tex, spw, h272_of_fbo(fbo), cpr);
     }
     present_game_layer(cpr, pr);
-    present_startup_splash(fbo, spw * srs, h272_of_fbo(fbo) * srs);
+    if (present_startup_splash(fbo, spw * srs, h272_of_fbo(fbo) * srs)) { glBindFramebuffer(GL_FRAMEBUFFER, 0); g_present_dirty = false; return; }
     if (std::strcmp(why, "menu") != 0) { present_game_overlay(cpr); present_perf_hud(pr); present_fps_counter(pr); present_toast(pr); present_fx_overlay(cpr); present_net_icons(pr); present_flash(pr); }
     present_dialog_overlay(cpr, pr);
     if (psp_touch_enabled() && (!psp_settings_menu_open() || psp_touch_editing() || psp_settings_test_open())) {   // on-screen controls over the whole window (hidden while the settings menu is open: it takes touches itself) (own program/VAO: the GE's cached GL state is reset after)
@@ -7353,6 +8349,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     }
     g_present_dirty = false;
     g_last_present = std::chrono::steady_clock::now();
+    effects_idle();
 }
 
 
@@ -7417,6 +8414,7 @@ static int wide_px_for_window() {
 static void wide_update() {
     const int px = wide_px_for_window();
     if (px == g_wide_px) return;
+    takes_forget();
     g_wide_px = px;
     std::fprintf(stderr, "[DRAW] widescreen: displayed buffers %d x 272 PSP pixels%s\n", px, px == 480 ? " (off)" : "");
     for (int i = 0; i < g_main_n; i++) mark_main_key(g_main_keys[i]);   // grows / shrinks them, keeping the picture
@@ -7465,6 +8463,7 @@ static void tall_update() {
     }
     const int px = tall_px_for_window();
     if (px == g_tall_px) return;
+    takes_forget();
     g_tall_px = px;
     std::fprintf(stderr, "[DRAW] tall window: displayed buffers 480 x %d PSP pixels%s\n", px, px == 272 ? " (off)" : " (the PSP's picture in the top 272 rows)");
     for (int i = 0; i < g_main_n; i++) mark_main_key(g_main_keys[i]);   // grows / shrinks them, keeping the picture
@@ -7478,7 +8477,8 @@ void ge_present_frame(
     uint8_t* rdram,
     uint32_t fb_addr,
     uint32_t fb_stride,
-    uint32_t fb_format
+    uint32_t fb_format,
+    bool show
 ) {
     (void)rdram;
     (void)fb_stride;
@@ -7568,8 +8568,9 @@ void ge_present_frame(
         }
     }
     if (slot < 0) return;  // nothing rendered yet
+    if (!show) { g_targets[slot].last_use = ++g_target_clock; return; }
 
-    g_front_target = slot;
+    g_front_target = slot; g_front_take = 0;
     g_targets[slot].last_use = ++g_target_clock;
     if (std::getenv("PSPRECOMP_MOVIE_TEXDBG"))
         std::fprintf(stderr, "[DISPSET] fb=%08X key=%06X slot=%d\n", fb_addr, key, slot);
@@ -7609,8 +8610,240 @@ void ge_present_frame(
         if (tagged && n >= 200) last_n = n;
     }
     if (g_rb_tgtlog.load() > 0) { g_rb_tgtlog--; std::fprintf(stderr, "[RBTGT] present fb %08X slot %d: tag %u, %u draws (current tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
-    { static const bool tt = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr; if (tt) std::fprintf(stderr, "[PRESENTED] fb 0x%08X slot %d: its last list tag seq %u with %u 3D draws (current list tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
+    { static const bool tt = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr; if (tt) std::fprintf(stderr, "[PRESENTED] fb 0x%08X slot %d: its last list tag seq %u with %u draws (current list tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
     present_blit(g_targets[slot].fbo);
+}
+
+// ---- Frame replay (psp_ge_draw.h) ----
+static std::atomic<bool> g_tk_ok{false};
+static uint32_t g_tk_epoch = 1;
+static void takes_forget() {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (vkgl::active()) vkgl::take_drop_all();
+#endif
+    g_tk_epoch++;
+}
+bool ge_draw_present_ready() {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    return !vkgl::active() || vkgl::swap_ready();
+#else
+    return true;
+#endif
+}
+static std::atomic<GeLateView> g_late_hook{nullptr};
+void ge_draw_set_late_view(GeLateView hook) { g_late_hook.store(hook); }
+bool ge_draw_take_ok() { return g_tk_ok.load(std::memory_order_relaxed); }
+bool ge_draw_take_recording() { return g_tk_rec; }
+unsigned ge_draw_takes_unseen() {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    return vkgl::take_unseen();
+#else
+    return 0;
+#endif
+}
+void ge_draw_take_poll() {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_TAKES"); return e && e[0] == '0'; }();
+    // Not with what draws a second time outside the list's own draws (screen-space effects, ray tracing, FX shader overrides), with the debug
+    // camera (it replaces the view while the list is processed), or with the diagnostic drawing modes.
+    g_tk_ok.store(!off && vkgl::active() && g_fast_enabled && !g_debug_env && !g_ab && !g_verify && !g_nobatch && !g_cpu_xform && g_sync_mode == 0 && g_no_raster == 0 && ip_mode() == 1
+                  && !(g_fx_on == 1 && g_fx_live.load(std::memory_order_relaxed)) && !psp_screenfx_active() && !psp_debug_cam_active() && vkgl::take_supported(), std::memory_order_relaxed);
+#endif
+}
+bool ge_draw_take_begin() {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    ge_draw_take_poll();
+    if (!ge_draw_take_ok() || g_tk_rec) return false;
+    flush_batch();
+    const unsigned long long id = vkgl::take_begin();
+    if (!id) return false;
+    g_tk_cur = GeTakeFrame{};
+    g_tk_cur.id = id; g_tk_cur.gen = g_ip_gen; g_tk_cur.seq = g_ip_seq; g_tk_cur.epoch = g_tk_epoch;
+    g_tk_stat = TkStat{};
+    g_tk_late = g_late_hook.load(std::memory_order_relaxed) != nullptr; g_tk_nprojs = 0; g_tk_late_as = -1;
+    g_tk_rec = true;
+    g_ge_state_gen++;   // (keys built outside the recording say nothing about previous matrices)
+    return true;
+#else
+    return false;
+#endif
+}
+bool ge_draw_take_end(GeTakeFrame* out) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (!g_tk_rec) return false;
+    flush_batch();
+    g_tk_rec = false; g_tk_pv = 0; g_tk_2d_on = 0;
+    g_ge_state_gen++;
+    vkgl::TakeInfo info;
+    const bool ok = vkgl::take_end(&info);
+    uint32_t most = 0;   // what it shows: the displayed buffer it drew the most into
+    for (int i = 0; i < GE_MAX_TARGETS; ++i)
+        if (g_targets[i].fbo && g_tgt_trace[i].seq == g_ip_seq && g_tgt_trace[i].n > most && is_main_key(g_targets[i].key)) { most = g_tgt_trace[i].n; g_tk_cur.slot = i; g_tk_cur.key = g_targets[i].key; }
+    if (g_tk_cur.cam)   // the scene's camera, whatever the target: the same depth range and the same angle one way (a wide or tall picture scales the other)
+        for (int i = 0; i < g_tk_nprojs; i++) {
+            const float* const p = g_tk_projs[i]; const float* const m = g_tk_cur.p1;
+            if (p[10] == m[10] && p[14] == m[14] && p[11] == m[11] && (p[0] == m[0] || p[5] == m[5])) g_tk_cur.projs |= 1u << i;
+        }
+    static int left = [] { const char* e = std::getenv("PSPRECOMP_TAKE_LOG"); return e ? std::atoi(e) : 0; }();
+    if (left > 0) { std::fprintf(stderr, "[TAKE] projections %d, the scene's %08X, late blocks %u |", g_tk_nprojs, g_tk_cur.projs, info.late);
+        for (int i = 0; i < g_tk_nprojs; i++) std::fprintf(stderr, " %.5f,%.5f,%.5f,%.3f", g_tk_projs[i][0], g_tk_projs[i][5], g_tk_projs[i][10], g_tk_projs[i][14]);
+        std::fprintf(stderr, " | camera %.5f,%.5f,%.5f,%.3f\n", g_tk_cur.p1[0], g_tk_cur.p1[5], g_tk_cur.p1[10], g_tk_cur.p1[14]); }
+    if (left > 0) { left--; std::fprintf(stderr, "[TAKE] gen %u: %u 3D draws blended, %u without a previous state, %u through the CPU (%u of them should move), %u 2D, %u marks | recorded%s: %u draws in %u passes, %u uniform blocks, %u blended, %u vertices blended, %u images, %u kept | shows %06X, camera %s\n",
+        g_tk_cur.gen, g_tk_stat.moved, g_tk_stat.still, g_tk_stat.cpu3d, g_tk_stat.cpu3d_moved, g_tk_stat.through, g_tk_stat.follow, ok ? "" : " (ended early)", info.draws, info.passes, info.blocks, info.jobs, info.verts, info.images, info.kept, g_tk_cur.key, g_tk_cur.cam ? "known" : "unknown"); }
+    if (out) *out = g_tk_cur;
+    if (!ok) return false;
+    if (g_tk_cur.slot < 0) { vkgl::take_play(g_tk_cur.id, 1.0f); vkgl::take_drop(g_tk_cur.id); return false; }   // nothing to show: drawn once, for the pictures it may have prepared
+    return true;
+#else
+    (void)out; return false;
+#endif
+}
+void ge_draw_take_drop(const GeTakeFrame& f) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (f.id) vkgl::take_drop(f.id);
+#else
+    (void)f;
+#endif
+}
+#if defined(PSPRECOMP_HAVE_VKGL)
+// The late view of the picture shown next: the matrices for the graphics card, and its view matrix with the turn.
+struct LatePic { bool on = false; vkgl::TakeTurn turn; float view[12]; };
+static LatePic g_late_next, g_late_shown;
+static void mul44(const float* a, const float* b, float* o) {   // column-major, o = a * b
+    for (int c = 0; c < 4; c++) for (int r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+}
+static bool inv44(const float* m, float* o) {   // Gauss-Jordan with row pivots
+    double a[4][8];
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) { a[r][c] = m[c * 4 + r]; a[r][4 + c] = r == c ? 1.0 : 0.0; }
+    for (int c = 0; c < 4; c++) {
+        int b = c;
+        for (int r = c + 1; r < 4; r++) if (std::fabs(a[r][c]) > std::fabs(a[b][c])) b = r;
+        if (std::fabs(a[b][c]) < 1e-12) return false;
+        if (b != c) for (int k = 0; k < 8; k++) std::swap(a[b][k], a[c][k]);
+        const double d = 1.0 / a[c][c];
+        for (int k = 0; k < 8; k++) a[c][k] *= d;
+        for (int r = 0; r < 4; r++) if (r != c) { const double q = a[r][c]; if (q != 0.0) for (int k = 0; k < 8; k++) a[r][k] -= q * a[c][k]; }
+    }
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) o[c * 4 + r] = static_cast<float>(a[r][4 + c]);
+    return true;
+}
+#endif
+bool ge_draw_take_late(const GeTakeFrame& f, float t, std::chrono::steady_clock::time_point shown) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    LatePic n;
+    const GeLateView hook = g_late_hook.load(std::memory_order_relaxed);
+    float v[12], p[16], d[12];
+    if (hook && f.cam && f.projs) {
+        ip_lerp(v, f.v0, f.v1, t, 12); ip_lerp(p, f.p0, f.p1, t, 16);
+        n.on = hook(f.gen, t, shown, v, d);
+    }
+    if (n.on) {
+        n.turn.projs = f.projs;
+        for (int c = 0; c < 4; c++) { for (int r = 0; r < 3; r++) n.turn.view[c * 4 + r] = d[c * 3 + r]; n.turn.view[c * 4 + 3] = c == 3 ? 1.0f : 0.0f; }
+        for (int c = 0; c < 4; c++) for (int r = 0; r < 3; r++) n.view[c * 3 + r] = d[r] * v[c * 3] + d[3 + r] * v[c * 3 + 1] + d[6 + r] * v[c * 3 + 2] + (c == 3 ? d[9 + r] : 0.0f);
+        float ip[16], pd[16];
+        if (inv44(p, ip)) { mul44(p, n.turn.view, pd); mul44(pd, ip, n.turn.clip); }
+        else for (int i = 0; i < 16; i++) n.turn.clip[i] = i % 5 == 0 ? 1.0f : 0.0f;
+        for (int i = 0; i < 16; i++) n.turn.mark[i] = i % 5 == 0 ? 1.0f : 0.0f;
+        IpFollowW w; { std::lock_guard<std::mutex> lk(g_ip_fw_mu); w = g_ip_fw[f.gen & 7u]; }
+        if (w.used && w.gen == f.gen && !w.none) {   // the mark goes where its fighter goes
+            float X[3], s0[2], s1[2];
+            for (int i = 0; i < 3; i++) X[i] = (w.has_prev ? w.prev[i] + (w.cur[i] - w.prev[i]) * t : w.cur[i]) + (i == 1 ? 0.9f : 0.0f);
+            if (ip_world_screen(X, v, p, s0) && ip_world_screen(X, n.view, p, s1)) { n.turn.mark[12] = (s1[0] - s0[0]) / 240.0f; n.turn.mark[13] = -(s1[1] - s0[1]) / 136.0f; n.turn.projs |= 1u << 31; }
+        }
+    }
+    g_late_next = n;
+    return n.on != g_late_shown.on || (n.on && std::memcmp(&n.turn, &g_late_shown.turn, sizeof n.turn) != 0);
+#else
+    (void)f; (void)t; (void)shown; return false;
+#endif
+}
+#if defined(PSPRECOMP_HAVE_VKGL)
+static bool take_play(const GeTakeFrame& f, float t, const LatePic* late = nullptr) {
+#else
+static bool take_play(const GeTakeFrame& f, float t, const void* = nullptr) {
+#endif
+#if defined(PSPRECOMP_HAVE_VKGL)
+    flush_batch();
+    if (late && !late->on) late = nullptr;
+    if (g_tk_rec || f.slot < 0 || f.epoch != g_tk_epoch || !g_targets[f.slot].fbo || g_targets[f.slot].key != f.key || !vkgl::take_play(f.id, t, late ? &late->turn : nullptr)) return false;
+    if (f.cam) {   // overlays placed in the scene (ge_draw_last_view_proj) follow the picture shown
+        float v[12], p[16]; ip_lerp(v, f.v0, f.v1, t, 12); ip_lerp(p, f.p0, f.p1, t, 16);
+        note_last_vp(late ? late->view : v, p, f.gen, t);
+    }
+    g_pic_gen = f.gen;
+    return true;
+#else
+    (void)f; (void)t; return false;
+#endif
+}
+bool ge_draw_take_present(const GeTakeFrame& f, float t) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (!take_play(f, t, &g_late_next)) return false;
+    g_late_shown = g_late_next;
+#else
+    if (!take_play(f, t)) return false;
+#endif
+    g_front_target = f.slot; g_front_take = f.id;
+    g_targets[f.slot].last_use = ++g_target_clock;
+    g_targets[f.slot].mip_dirty = true;
+    FrontView view;
+    present_blit(g_targets[f.slot].fbo);
+    return true;
+}
+
+// PSPRECOMP_TAKE_CHECK: the displayed picture of a list drawn both ways.
+int ge_draw_take_check_every() { static const int n = [] { const char* e = std::getenv("PSPRECOMP_TAKE_CHECK"); return e ? std::max(0, std::atoi(e)) : 0; }(); return n; }
+static struct { std::vector<uint8_t> px[2]; int w = 0, h = 0; } g_tk_chk;
+void ge_draw_take_check_grab(int which, uint32_t seq) {
+    flush_batch();
+    int slot = -1; uint32_t most = 0;
+    for (int i = 0; i < GE_MAX_TARGETS; ++i) if (g_targets[i].fbo && g_tgt_trace[i].seq == seq && g_tgt_trace[i].n > most && is_main_key(g_targets[i].key)) { most = g_tgt_trace[i].n; slot = i; }
+    g_tk_chk.px[which].clear();
+    if (slot < 0) return;
+    const GeTarget& t = g_targets[slot];
+    g_tk_chk.w = rs_px(t.w480, t.rs); g_tk_chk.h = rs_px(t.h272, t.rs);
+    g_tk_chk.px[which].resize(size_t(g_tk_chk.w) * g_tk_chk.h * 4);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, t.fbo);
+    glReadPixels(0, 0, g_tk_chk.w, g_tk_chk.h, GL_RGBA, GL_UNSIGNED_BYTE, g_tk_chk.px[which].data());
+}
+void ge_draw_take_check_play(const GeTakeFrame& f, float t) { take_play(f, t); }
+void ge_draw_take_check_pictures(bool restore) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    flush_batch();
+    if (restore) vkgl::pictures_restore(); else vkgl::pictures_save();
+#else
+    (void)restore;
+#endif
+}
+void ge_draw_take_check_compare(float t, bool take_first) {
+    auto& a = g_tk_chk.px[0]; auto& b = g_tk_chk.px[1];
+    if (a.empty() || a.size() != b.size()) return;
+    static const char* dir = std::getenv("PSPRECOMP_TAKE_CHECK_DIR");
+    static uint64_t n = 0, n_same = 0, px_all = 0, px_off[3] = {}; static int worst = 0, dumped = 0; static double worst_share = 0;
+    size_t over[3] = {}; int mx = 0;
+    for (size_t k = 0; k < a.size(); k += 4) {
+        int m = 0; for (int c = 0; c < 3; c++) m = std::max(m, std::abs(int(a[k + c]) - int(b[k + c])));
+        mx = std::max(mx, m); over[0] += m > 1; over[1] += m > 8; over[2] += m > 32;
+    }
+    const size_t px = a.size() / 4; const double share = 100.0 * double(over[1]) / double(px);
+    n++; n_same += over[0] == 0; px_all += px; for (int i = 0; i < 3; i++) px_off[i] += over[i];
+    worst = std::max(worst, mx);
+    if (share > 0.05 && dir && dumped < 12 && share > worst_share * 0.5) {
+        std::vector<uint8_t> p(a.size()); char path[512];
+        auto put = [&](const char* what, auto get) { for (int y = 0; y < g_tk_chk.h; y++) for (int x = 0; x < g_tk_chk.w; x++) { const size_t s = (size_t(g_tk_chk.h - 1 - y) * g_tk_chk.w + x) * 4, o = (size_t(y) * g_tk_chk.w + x) * 4; for (int c = 0; c < 3; c++) p[o + c] = get(s + c); p[o + 3] = 255; }
+            std::snprintf(path, sizeof path, "%s/take_%02d_%s.tga", dir, dumped, what); write_tga(path, p.data(), g_tk_chk.w, g_tk_chk.h); };
+        put("usual", [&](size_t i) { return a[i]; }); put("take", [&](size_t i) { return b[i]; }); put("diff", [&](size_t i) { return uint8_t(std::min(255, 4 * std::abs(int(a[i]) - int(b[i])))); });
+        dumped++;
+    }
+    worst_share = std::max(worst_share, share);
+    static const bool all = std::getenv("PSPRECOMP_TAKE_CHECK_ALL") != nullptr;   // a line for each list, with the brightness of both pictures
+    if (all) { double m[2] = {}; for (int i = 0; i < 2; i++) { const auto& p = i ? b : a; for (size_t k = 0; k < p.size(); k += 4) m[i] += p[k] + p[k + 1] + p[k + 2]; }
+        std::fprintf(stderr, "[TAKECHK] gen %u blend %.2f: mean brightness %.1f usual, %.1f take, %.3f%% of the pixels off by more than 8\n", g_ip_gen, t, m[0] / (3.0 * double(px)), m[1] / (3.0 * double(px)), share); }
+    if (share > 0.05 || n <= 4 || n % 50 == 0)
+        std::fprintf(stderr, "[TAKECHK] list %llu at blend %.2f (%s first): %zu of %zu pixels differ by more than 1, %zu by more than 8 (%.3f%%), %zu by more than 32, at most %d | so far %llu lists, %llu alike, %.4f%% / %.4f%% / %.4f%% of all pixels, worst list %.3f%%\n",
+                     (unsigned long long)n, t, take_first ? "take" : "usual", over[0], px, over[1], share, over[2], mx, (unsigned long long)n, (unsigned long long)n_same,
+                     100.0 * double(px_off[0]) / double(px_all), 100.0 * double(px_off[1]) / double(px_all), 100.0 * double(px_off[2]) / double(px_all), worst_share);
 }
 
 // Liveness net (§2.1): if lists were processed but no real page-flip arrived within the stale budget, present the
@@ -7622,6 +8855,7 @@ void ge_draw_present_if_stale(uint8_t* rdram) {
     if (age < std::chrono::milliseconds(g_present_stale_ms)) return;
     GLuint fbo = front_fbo_id();
     if (fbo == 0) { g_present_dirty = false; return; }
+    FrontView view;
     present_blit(fbo, "stale");
 }
 
@@ -7638,6 +8872,7 @@ bool ge_draw_set_render_scale(float n) {
     if (n == g_rs) return true;
     if (g_ab) return false;
     flush_batch();
+    takes_forget();
     const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
     if (sc) glDisable(GL_SCISSOR_TEST);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -7698,6 +8933,7 @@ bool ge_draw_sync_scene_format() {
     const bool want = psp_hdr_scene_live();
     if (want == g_scene_fp16 || g_ab) return false;
     flush_batch();
+    takes_forget();
     const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
     if (sc) glDisable(GL_SCISSOR_TEST);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -7743,7 +8979,7 @@ bool ge_draw_sync_scene_format() {
 // Present now (the game may be paused): the last game frame with the dialog /
 // menu overlay over it, or black under the overlay before the first frame.
 void ge_draw_present_overlay_now() {
-    if (GLuint fbo = front_fbo_id()) { present_blit(fbo, "menu"); return; }
+    if (GLuint fbo = front_fbo_id()) { FrontView view; present_blit(fbo, "menu"); return; }
     SDL_Window* window = psp_get_sdl_window();
     if (!window) return;
     const PresentRect pr = present_layout(window), cpr = band_rect(pr);

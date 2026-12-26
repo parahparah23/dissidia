@@ -2,7 +2,7 @@
 
 Written 9 Dec 2026 from the fresh Ghidra export of the **menu overlay** (`~/dissidia/ghidra_out_menu`, read with
 `DISSIDIA_GHIDRA_OUT=~/dissidia/ghidra_out_menu python3 tools/gh.py ADDR`; note that export names are lower case hex, so `-g` regexes must be lower case) and the
-overlay image (`~/dissidia/work_tsgen6/overlays/menu/data_sections.cpp`, segment `0x089DD4C0`, for vtables and tables).
+overlay image (`~/dissidia/work_tsgen6/OVL_MENU_APP.bin`, loaded at `0x089DD4C0`, for vtables and tables).
 Tags: **[C]** confirmed from the code read (address given), **[G]** guess. The menu overlay shares `0x089DD4C0+` with the battle overlay: every address
 `0x089Exxxx..0x08B5xxxx` here is a *menu* function. EBOOT / shared functions (`0x0888xxxx-0x089Cxxxx`) are as in [lobby.md](lobby.md) and
 [multiplayer.md](multiplayer.md). No text pak (`mess_pk_network_0`, `mess_pk_multi_lobby_0`) is available here, so **screen names are inferred from behaviour** [G];

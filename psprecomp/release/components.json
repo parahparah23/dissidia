@@ -1,7 +1,7 @@
 {
  "_doc": "The two parts of a release (docs/installer.md \"Separate installer and game releases\"). installer.version: raise it in every change that touches installer.sources (the pull request check, release/check_parts.py, enforces this; the next release, game or installer-v<version> tag, then builds the new installer). installer.layout_api: what the wizard understands of a release folder (setup/install.h Layout, update.py's output); raise it when a game part could need the new wizard. game.min_layout_api: the lowest installer layout_api the game part works with; raise it in the same change as a game part that needs a newer wizard. installer.sources: what the wizard program is built from (setup/CMakeLists.txt) and what the Android setup app (the installer part's android-aarch64 platform, an APK: Java pages, the install engine, the programs it runs, the update checker) is built from (release/build_android_app.py shell): add a file here when either starts using it.",
  "installer": {
-  "version": "1.0.2",
+  "version": "1.0.3",
   "layout_api": 1,
   "sources": [
    "setup/*",

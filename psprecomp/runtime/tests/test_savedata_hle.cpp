@@ -4,10 +4,23 @@
 //   runtime/tests/run_savedata_hle.sh   (g++ only)
 // Covers: encrypted save -> PARAM.SFO (FILE_LIST + SAVEDATA_PARAMS) -> load
 // round trip, wrong-key/no-key behaviour, plain legacy saves (fallback), the
-// MAKEDATA/READDATA non-secure path, WRITEDATA, and headless LIST selection.
+// MAKEDATA/READDATA non-secure path, WRITEDATA, headless LIST selection, and a dialog while a cloud sync is busy.
 #include "../src/hle/psp_hle_utility.cpp"
-void psp_cloud_glue_before_savedata() {}
+static bool g_sync_busy = false;
+static int g_begun = 0, g_ended = 0;
+static std::vector<std::string> g_used;
+bool psp_cloud_glue_dialog_begin(bool) { if (g_sync_busy) return false; ++g_begun; return true; }
+void psp_cloud_glue_dialog_end() { ++g_ended; }
+void psp_cloud_glue_slot_used(const std::string& dir) { g_used.push_back(dir); }
+psp_saves::Env psp_cloud_glue_saves_env() { return {}; }
+// the settings menu (Triangle on the list) is not part of this test
+unsigned psp_settings_open_serial() { return 0; }
+bool psp_settings_menu_open() { return false; }
+void psp_settings_request_open_saves() {}
+void psp_settings_cloud_prompt_window(bool) {}
 void psp_cloud_glue_after_save() {}
+PspPrompts psp_input_prompts() { return {}; }
+uint32_t psp_input_prompts_rev() { return 0; }
 
 #include <sys/mman.h>
 #include <cstdlib>
@@ -334,6 +347,44 @@ int main() {
         for (auto& e : ex2) { if (e == "Van00") van = true; if (e.find("Mod00") != std::string::npos) mod = true; }
         CHECK(van && !mod);
         CHECK(sd_alias_dir("ULUS10566", "Van00") == "ULUS10566Van00");
+    }
+
+    // --- while a cloud sync holds the saves a dialog stays RUNNING without touching them; it goes on once the sync is done ---
+    {
+        recomp_context c{};
+        auto status = [&] { hle_sceUtilitySavedataGetStatus(R, &c); return int32_t(c.r[2]); };
+        auto run = [&](int busy_polls) {
+            g_used.clear(); g_begun = g_ended = 0;
+            g_sync_busy = busy_polls > 0;
+            c.r[4] = int32_t(P);
+            hle_sceUtilitySavedataInitStart(R, &c);
+            CHECK(c.r[2] == 0 && status() == PSP_UTILITY_STATUS_INITIALIZE);
+            for (int i = 0; i < busy_polls; ++i) CHECK(status() == PSP_UTILITY_STATUS_RUNNING);
+            CHECK(g_begun == 0 && g_used.empty());
+            const bool there = sd_is_dir(dirpath("ULES01505GameData05"));
+            g_sync_busy = false;
+            CHECK(status() == PSP_UTILITY_STATUS_RUNNING && status() == PSP_UTILITY_STATUS_FINISHED);
+            CHECK(g_begun == 1 && g_ended == 1);
+            hle_sceUtilitySavedataShutdownStart(R, &c);
+            CHECK(status() == PSP_UTILITY_STATUS_SHUTDOWN && status() == PSP_UTILITY_STATUS_NONE);
+            return there;
+        };
+        auto data = payload(500, 3);
+        put(data);
+        setup(3, "GameData05", "DATA.BIN", 0, key, 500);
+        CHECK(!run(600));                                  // ten seconds of polls: nothing written meanwhile
+        CHECK(sd_is_dir(dirpath("ULES01505GameData05")));
+        CHECK(g_used == std::vector<std::string>{"ULES01505GameData05"});
+        clear_buf();
+        setup(2, "GameData05", "DATA.BIN", 0, key, 0);
+        CHECK(run(3) && get(500) == data);
+        CHECK(g_used == std::vector<std::string>{"ULES01505GameData05"});
+        setup(2, "GameData06", "DATA.BIN", 0, key, 0);     // nothing there: not a save the game uses
+        run(0);
+        CHECK(g_used.empty() && psp_mem_read<uint32_t>(R, P + UTILITY_COMMON_RESULT_OFFSET) != 0);
+        setup(8, "GameData05", "DATA.BIN", 0, key, 0);     // SIZES reads no save data
+        run(0);
+        CHECK(g_used.empty());
     }
 
     if (getenv("KEEP")) { printf("kept %s\n", g_root.c_str()); return g_fail ? 1 : 0; }

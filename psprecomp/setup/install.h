@@ -181,6 +181,14 @@ State load_state(const std::string& file);
 bool save_state(const std::string& file, const State& s);
 bool game_installed(const std::string& workdir);          // build/psprecomp_runtime exists
 std::string game_binary(const std::string& workdir);
+// Was the installed game built from this release? psp_build.py writes build/built_for.json when a new game is in place. `old`: it was not (an
+// update stopped before the new game was finished, or the Setup of another version was started). known = false: there is no record (an install
+// from before it existed, a development folder), nothing can be said.
+struct GameVersion {
+    bool known = false, old = false;
+    std::string game, release;   // the two versions; game is "" when only this much is known: an earlier one
+};
+GameVersion game_version(const Layout& l, const std::string& workdir);
 
 // ---- starting the game ----
 EnvList game_env(const std::string& workdir);
@@ -225,7 +233,7 @@ struct FailureCtx {
     bool cancelled = false;
 };
 struct Failure {
-    std::string kind;       // space, memory, iso, damaged, version, download, compile, link, translate, pack, device, cancelled, other
+    std::string kind;       // space, memory, iso, damaged, version, download, compile, link, translate, pack, device, cancelled, busy, other
     std::string where, why, todo;
     std::string title() const;  // a few words for the page ("Not enough space", "Out of memory", ...)
     std::string text() const;   // "<where>\n\nWhy: <why>\n\nWhat to do: <todo>" (what the failure pages show)

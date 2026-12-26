@@ -3,7 +3,7 @@
 Scope: the title / "prologue" app `FUN_089DE910 + FUN_089DE94C` of the **menu overlay** (`ovl_menu_app.elf`, `0x089DD4C0+`), what runs before it
 (EBOOT boot), what it starts afterwards, and its idle / attract behaviour. Source: Ghidra decompile of the menu overlay
 (`~/dissidia/ghidra_out_menu/089d0000.c`, functions `089DD4D0..089DFD6C`), EBOOT decompile (`~/dissidia/ghidra_out`), and the overlay data read from
-`data_sections.cpp` (state table, voice tables, resource names). Tags: [C] = read directly in code / data, [G] = guess. Text labels cite
+`<work>/OVL_MENU_APP.bin` (loaded at `0x089DD4C0`; state table, voice tables, resource names). Tags: [C] = read directly in code / data, [G] = guess. Text labels cite
 `mess_pk_<name> entry/index` from `~/dissidia/text_dump`.
 
 ## 0. Summary

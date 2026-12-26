@@ -171,7 +171,53 @@ bool parse_json(const std::string& text, Json* out) {
     return jp.ok && out->type != Json::Null;
 }
 
+// ---------------------------------------------------------------- small objects kept between two syncs
+// The last listing, and the small objects (each save's .meta, the identity) read or written since, each with the tag the
+// server gave that content (ETag, MD5; "" = none). While a listing shows the same tag the object is not downloaded again.
+class Kept {
+public:
+    void listed(std::map<std::string, std::string> tags) {   // name -> tag of everything there
+        std::lock_guard<std::mutex> lk(mu_);
+        tags_ = std::move(tags);
+        listed_ = true;
+        for (auto it = have_.begin(); it != have_.end();) it = tag_of(it->first) == it->second.first ? std::next(it) : have_.erase(it);
+    }
+    bool missing(const std::string& name) const { std::lock_guard<std::mutex> lk(mu_); return listed_ && !tags_.count(name); }
+    bool get(const std::string& name, Bytes* out) const {
+        std::lock_guard<std::mutex> lk(mu_);
+        const auto it = have_.find(name);
+        if (it == have_.end()) return false;
+        *out = it->second.second;
+        return true;
+    }
+    // `data` was just read; `tag` as sent with it, "" = take the listing's.
+    void read(const std::string& name, const Bytes& data, const std::string& tag = "") {
+        std::lock_guard<std::mutex> lk(mu_);
+        keep(name, data, tag.empty() ? tag_of(name) : tag);
+    }
+    void written(const std::string& name, const Bytes& data, const std::string& tag) {
+        std::lock_guard<std::mutex> lk(mu_);
+        tags_[name] = tag;
+        keep(name, data, tag);
+    }
+    void removed(const std::string& name) { std::lock_guard<std::mutex> lk(mu_); tags_.erase(name); have_.erase(name); }
+
+private:
+    std::string tag_of(const std::string& name) const { const auto it = tags_.find(name); return it == tags_.end() ? "" : it->second; }
+    void keep(const std::string& name, const Bytes& data, const std::string& tag) {
+        if (tag.empty() || data.size() > 4096) have_.erase(name);
+        else have_[name] = {tag, data};
+    }
+    mutable std::mutex mu_;
+    bool listed_ = false;
+    std::map<std::string, std::string> tags_;
+    std::map<std::string, std::pair<std::string, Bytes>> have_;
+};
+
 // ---------------------------------------------------------------- WebDAV
+// An ETag that stands for exact bytes; "" for a weak one (W/"...") or none.
+std::string strong_etag(const std::string& t) { return t.size() > 2 && t.front() == '"' && t.back() == '"' ? t : ""; }
+
 std::string percent_decode(const std::string& s) {
     std::string o;
     for (size_t i = 0; i < s.size(); i++) {
@@ -230,10 +276,11 @@ public:
         r.headers.emplace_back("Depth", "1");
         r.headers.emplace_back("Content-Type", "application/xml");
         const std::string body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:getcontentlength/>"
-                                 "<d:resourcetype/></d:prop></d:propfind>";
+                                 "<d:getetag/><d:resourcetype/></d:prop></d:propfind>";
         r.body.assign(body.begin(), body.end());
         const Response res = psp_http::perform(r);
-        if (res.status == 404) return "";                      // nothing uploaded yet
+        std::map<std::string, std::string> tags;
+        if (res.status == 404) { kept_.listed({}); return ""; } // nothing uploaded yet
         if (res.status != 207 && !res.ok()) return http_error(res, "WebDAV list");
         const std::string xml = res.text();
         size_t pos = 0;
@@ -270,15 +317,20 @@ public:
             RemoteItem it;
             it.name = name;
             it.size = uint64_t(std::strtoull(xml_text(block, "getcontentlength").c_str(), nullptr, 10));
+            tags[name] = strong_etag(xml_text(block, "getetag"));
             out->push_back(it);
         }
+        kept_.listed(std::move(tags));
         return "";
     }
 
     std::string get(const std::string& name, Bytes* out) override {
+        if (kept_.get(name, out)) return "";
+        if (kept_.missing(name)) return "WebDAV download of " + name + ": not there";
         const Response r = psp_http::perform(req("GET", item(name)));
         if (!r.ok()) return http_error(r, "WebDAV download of " + name);
         *out = r.body;
+        kept_.read(name, r.body, strong_etag(r.header("etag")));
         return "";
     }
 
@@ -288,7 +340,7 @@ public:
             r.body = data;
             r.headers.emplace_back("Content-Type", "application/octet-stream");
             const Response res = psp_http::perform(r);
-            if (res.status == 200 || res.status == 201 || res.status == 204) return "";
+            if (res.status == 200 || res.status == 201 || res.status == 204) { kept_.written(name, data, strong_etag(res.header("etag"))); return ""; }
             if ((res.status == 409 || res.status == 404) && attempt == 0) {     // the folder does not exist yet
                 const Response mk = psp_http::perform(req("MKCOL", c_.url + "/"));
                 if (mk.status == 201 || mk.status == 405) continue;               // created, or it was there after all
@@ -301,7 +353,7 @@ public:
 
     std::string remove(const std::string& name) override {
         const Response r = psp_http::perform(req("DELETE", item(name)));
-        if (r.ok() || r.status == 404) return "";
+        if (r.ok() || r.status == 404) { kept_.removed(name); return ""; }
         return http_error(r, "WebDAV delete of " + name);
     }
 
@@ -318,6 +370,7 @@ private:
         return r;
     }
     WebDavConfig c_;
+    Kept kept_;
 };
 
 // ---------------------------------------------------------------- Google Drive
@@ -328,19 +381,34 @@ public:
     bool concurrent_get() const override { return true; }   // after list(): token_ and ids_ are guarded by mu_
 
     std::string list(std::vector<RemoteItem>* out) override {
+        if (made_folder_) { folder_.clear(); made_folder_ = false; }   // two devices may have made one at once: the oldest counts
+        const bool known = !folder_.empty();
+        bool gone = false;
+        std::string e = list_folder(out, &gone);
+        if (known && gone) {                                // found at an earlier sync, deleted (or in the bin) since?
+            folder_.clear();
+            e = list_folder(out, &gone);
+        }
+        return e;
+    }
+
+    std::string list_folder(std::vector<RemoteItem>* out, bool* gone) {   // *gone: the folder is empty or not there
         out->clear();
+        *gone = false;
+        std::map<std::string, std::string> tags;
         { std::lock_guard<std::mutex> lk(mu_); ids_.clear(); }
         if (std::string e = ensure_folder(false); !e.empty()) return e;
-        if (folder_.empty()) return "";                     // nothing uploaded yet
+        if (folder_.empty()) { kept_.listed({}); return ""; }   // nothing uploaded yet
         std::string page;
         for (int guard = 0; guard < 50; guard++) {
             std::string url = c_.api_base + "/drive/v3/files?pageSize=1000&fields=" +
-                              psp_http::url_encode("nextPageToken,files(id,name,size)") +
+                              psp_http::url_encode("nextPageToken,files(id,name,size,md5Checksum)") +
                               "&q=" + psp_http::url_encode("'" + folder_ + "' in parents and trashed = false");
             if (!page.empty()) url += "&pageToken=" + psp_http::url_encode(page);
             Response r;
             if (std::string e = call("GET", url, {}, &r); !e.empty()) return e;
             Json j;
+            if (r.status == 404) *gone = true;
             if (!r.ok() || !parse_json(r.text(), &j)) return http_error(r, "Google Drive list");
             if (const Json* f = j.get("files"))
                 for (const Json& file : f->a) {
@@ -354,23 +422,28 @@ public:
                         if (ids_.count(it.name)) continue;      // a duplicate name (two devices created it at once): keep the first
                         ids_[it.name] = id;
                     }
+                    tags[it.name] = file.str("md5Checksum");
                     out->push_back(it);
                 }
             page = j.str("nextPageToken");
             if (page.empty()) break;
         }
+        *gone = out->empty();
+        kept_.listed(std::move(tags));
         return "";
     }
 
     std::string get(const std::string& name, Bytes* out) override {
+        if (kept_.get(name, out)) return "";
         std::string id;
-        if (std::string e = find(name, &id); !e.empty()) return e;
+        if (!kept_.missing(name)) if (std::string e = find(name, &id); !e.empty()) return e;
         if (id.empty()) return name + " is not in Google Drive";
         Response r;
         if (std::string e = call("GET", c_.api_base + "/drive/v3/files/" + psp_http::url_encode(id) + "?alt=media", {}, &r); !e.empty())
             return e;
         if (!r.ok()) return http_error(r, "Google Drive download of " + name);
         *out = r.body;
+        kept_.read(name, r.body);
         return "";
     }
 
@@ -378,11 +451,14 @@ public:
         std::string id;
         if (std::string e = find(name, &id); !e.empty()) return e;
         Response r;
+        Json j;
         if (!id.empty()) {
             Bytes body = data;
-            if (std::string e = call("PATCH", c_.api_base + "/upload/drive/v3/files/" + psp_http::url_encode(id) + "?uploadType=media",
+            if (std::string e = call("PATCH", c_.api_base + "/upload/drive/v3/files/" + psp_http::url_encode(id) + "?uploadType=media&fields=" +
+                                     psp_http::url_encode("id,md5Checksum"),
                                      {{"Content-Type", "application/octet-stream"}}, &r, &body); !e.empty()) return e;
             if (!r.ok()) return http_error(r, "Google Drive upload of " + name);
+            kept_.written(name, data, parse_json(r.text(), &j) ? j.str("md5Checksum") : "");
             return "";
         }
         if (std::string e = ensure_folder(true); !e.empty()) return e;
@@ -393,11 +469,12 @@ public:
         Bytes body(head.begin(), head.end());
         body.insert(body.end(), data.begin(), data.end());
         body.insert(body.end(), tail.begin(), tail.end());
-        if (std::string e = call("POST", c_.api_base + "/upload/drive/v3/files?uploadType=multipart&fields=id",
+        if (std::string e = call("POST", c_.api_base + "/upload/drive/v3/files?uploadType=multipart&fields=" + psp_http::url_encode("id,md5Checksum"),
                                  {{"Content-Type", "multipart/related; boundary=" + boundary}}, &r, &body); !e.empty()) return e;
         if (!r.ok()) return http_error(r, "Google Drive upload of " + name);
-        Json j;
-        if (parse_json(r.text(), &j) && !j.str("id").empty()) ids_[name] = j.str("id");
+        const bool parsed = parse_json(r.text(), &j);
+        if (parsed && !j.str("id").empty()) ids_[name] = j.str("id");
+        kept_.written(name, data, parsed ? j.str("md5Checksum") : "");
         return "";
     }
 
@@ -407,7 +484,7 @@ public:
         if (id.empty()) return "";
         Response r;
         if (std::string e = call("DELETE", c_.api_base + "/drive/v3/files/" + psp_http::url_encode(id), {}, &r); !e.empty()) return e;
-        if (r.ok() || r.status == 404) { ids_.erase(name); return ""; }
+        if (r.ok() || r.status == 404) { ids_.erase(name); kept_.removed(name); return ""; }
         return http_error(r, "Google Drive delete of " + name);
     }
 
@@ -464,6 +541,7 @@ private:
             return e;
         if (!r.ok() || !parse_json(r.text(), &j) || j.str("id").empty()) return http_error(r, "Google Drive cannot create the saves folder");
         folder_ = j.str("id");
+        made_folder_ = true;
         return "";
     }
 
@@ -517,6 +595,8 @@ private:
     std::string token_;
     std::map<std::string, std::string> ids_;     // object name -> Drive file id
     std::string folder_;                         // Drive id of the saves folder ("" = not looked up / not there)
+    bool made_folder_ = false;                   // folder_ was made here and not looked up since
+    Kept kept_;
 };
 
 }  // namespace

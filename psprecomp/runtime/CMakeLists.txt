@@ -8,6 +8,16 @@ project(psprecomp_runtime CXX C)
 # code, the VFPU and the game's own C++ round every operation the same way on every platform.
 add_compile_options(-ffp-contract=off)
 
+# No debug info in the objects: zig's clang writes it without being asked, and it is four fifths of every object and library. It changes
+# no code, and the release's link leaves it out. PSPRECOMP_DEBUG_INFO=ON puts it in (source lines for a debugger, addr2line or the
+# module offset in a player's crash report; link without -s then).
+option(PSPRECOMP_DEBUG_INFO "Debug info in the objects" OFF)
+if(PSPRECOMP_DEBUG_INFO)
+    add_compile_options(-g)
+elseif(ANDROID OR NOT CMAKE_CXX_FLAGS MATCHES "(^| )-g")   # a -g of your own stays; the NDK always passes one
+    add_compile_options($<$<NOT:$<CONFIG:Debug,RelWithDebInfo>>:-g0>)
+endif()
+
 # Optional x86-64-v3 build (AVX2/BMI/F16C/LZCNT/MOVBE, tuned for Zen 2). Contraction stays off, so results are bit-identical to the
 # baseline build. Shipped as psprecomp_runtime.v3 next to the baseline binary, which execs it when the CPU supports it (main.cpp).
 set(PSPRECOMP_X86_LEVEL "" CACHE STRING "x86-64 level for this build: empty = baseline, v3 = -march=x86-64-v3 -mtune=znver2")
@@ -263,6 +273,7 @@ set(RUNTIME_SOURCES
     src/psp_vcdiff.cpp
     src/psp_file_dialog.cpp
     src/psp_memory.cpp
+    src/psp_mem_report.cpp
     src/psp_dispatch.cpp
     src/psp_fn_watch.cpp
     src/psp_scheduler.cpp
@@ -273,6 +284,11 @@ set(RUNTIME_SOURCES
     src/psp_debug_cam.cpp
     src/psp_padmap.cpp
     src/psp_present_sync.cpp
+    src/psp_env_win.cpp
+    src/psp_wait.cpp
+    src/psp_readahead.cpp
+    src/psp_window_hold.cpp
+    src/psp_replay.cpp
     src/psp_startup.cpp
     src/psp_settings.cpp
     src/psp_report.cpp
@@ -644,11 +660,11 @@ add_executable(test_texpacks tests/test_texpacks.cpp src/psp_texpacks.cpp)
 target_include_directories(test_texpacks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_texpacks PRIVATE ZLIB::ZLIB)
 add_test(NAME texpacks COMMAND test_texpacks)
-add_executable(test_tex_pack_ppsspp tests/test_tex_pack_ppsspp.cpp src/psp_tex_pack.cpp src/psp_astc.cpp ${PSP_ASTCENC_SOURCES})
+add_executable(test_tex_pack_ppsspp tests/test_tex_pack_ppsspp.cpp src/psp_tex_pack.cpp src/psp_astc.cpp src/psp_mem_report.cpp ${PSP_ASTCENC_SOURCES})
 target_include_directories(test_tex_pack_ppsspp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_tex_pack_ppsspp PRIVATE ZLIB::ZLIB $<$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<PLATFORM_ID:Android>>>:pthread>)
 add_test(NAME tex_pack_ppsspp COMMAND test_tex_pack_ppsspp)
-add_executable(test_astc_levels tests/test_astc_levels.cpp src/psp_tex_pack.cpp src/psp_astc.cpp ${PSP_ASTCENC_SOURCES})
+add_executable(test_astc_levels tests/test_astc_levels.cpp src/psp_tex_pack.cpp src/psp_astc.cpp src/psp_mem_report.cpp ${PSP_ASTCENC_SOURCES})
 target_include_directories(test_astc_levels PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_astc_levels PRIVATE ZLIB::ZLIB $<$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<PLATFORM_ID:Android>>>:pthread>)
 add_test(NAME astc_levels COMMAND test_astc_levels)
@@ -745,6 +761,26 @@ target_compile_options(test_refer_info PRIVATE
 
 add_test(NAME refer_info_tests COMMAND test_refer_info)
 
+# Callback table unit tests (hle/psp_callbacks.h): order, owner, deletion and notification while a callback runs, several threads.
+add_executable(test_callbacks tests/test_callbacks.cpp)
+target_include_directories(test_callbacks PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_options(test_callbacks PRIVATE -O2 -Wall -Wextra)
+target_link_libraries(test_callbacks PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
+add_test(NAME callback_tests COMMAND test_callbacks)
+
+# The read ahead: what is read, the wait for the game's own reads, the limit, missing files, the end of the thread.
+add_executable(test_readahead tests/test_readahead.cpp src/psp_readahead.cpp)
+target_include_directories(test_readahead PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_options(test_readahead PRIVATE -O2 -Wall -Wextra)
+target_link_libraries(test_readahead PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
+add_test(NAME readahead_tests COMMAND test_readahead)
+
+# The adaptive depth of the sound queue: its rules, and half an hour of a modelled queue with stalls of the mixer thread.
+add_executable(test_audio_depth tests/test_audio_depth.cpp)
+target_include_directories(test_audio_depth PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_options(test_audio_depth PRIVATE -O2 -Wall -Wextra)
+add_test(NAME audio_depth_tests COMMAND test_audio_depth)
+
 # Host-heap allocator unit tests: psp_hle_kernel_memory.cpp is included into the test (file-static
 # heap state) and built once per stand-in recomp_game_config.h — no host-heap keys (the historical
 # 0x0B000000 cap) and Dissidia's two-region config. The stand-in dir comes first on the
@@ -809,6 +845,12 @@ target_compile_options(test_ge_viewport PRIVATE
 
 add_test(NAME ge_viewport_tests COMMAND test_ge_viewport)
 
+# Frames in between: the rules for effect meshes (psp_pieces.h) and turning objects (psp_turn.h). Headers only.
+add_executable(test_blend tests/test_blend.cpp)
+target_include_directories(test_blend PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_options(test_blend PRIVATE -O2 -Wall -Wextra)
+add_test(NAME blend_tests COMMAND test_blend)
+
 # GE list FIFO unit test: stall / resume bookkeeping in psp_render_queue.cpp,
 # with the GE interpreter, presenter and scheduler stubbed -- no SDL2/GL.
 add_executable(test_render_queue
@@ -866,6 +908,22 @@ target_compile_definitions(test_fep_log PRIVATE PSP_FEP_LOG_PURE)
 target_compile_options(test_fep_log PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME fep_log_tests COMMAND test_fep_log)
 
+# The [MEM] line's numbers (psp_mem_report.h) against memory the test itself takes and gives back.
+add_executable(test_mem_report tests/test_mem_report.cpp src/psp_mem_report.cpp)
+target_include_directories(test_mem_report PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(test_mem_report PRIVATE $<$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<PLATFORM_ID:Android>>>:pthread>)
+target_compile_options(test_mem_report PRIVATE -O1 -Wall -Wextra)
+add_test(NAME mem_report_tests COMMAND test_mem_report)
+
+# The game's texture cache over a stand-in for OpenGL: what every draw samples, the byte count, the limit, the trim. No window.
+if(NOT ANDROID)   # it stands in for glad's function pointers
+    add_executable(test_ge_texture_cache tests/test_ge_texture_cache.cpp src/psp_ge_texture.cpp src/psp_astc_gl.cpp src/psp_mem_report.cpp src/glad.c)
+    target_include_directories(test_ge_texture_cache PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${PSPRECOMP_OUTPUT_DIR}/include)
+    target_link_libraries(test_ge_texture_cache PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread> ${CMAKE_DL_LIBS})
+    target_compile_options(test_ge_texture_cache PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
+    add_test(NAME ge_texture_cache COMMAND test_ge_texture_cache)
+endif()
+
 
 # ── SDK install (release builds) ─────────────────────────────────────────────
 # cmake --install <build> --prefix <sdk> --component sdk  puts the prebuilt runtime core and what a player's machine needs to
@@ -873,6 +931,7 @@ add_test(NAME fep_log_tests COMMAND test_fep_log)
 install(TARGETS psprecomp_core ARCHIVE DESTINATION lib COMPONENT sdk)
 install(DIRECTORY include/ DESTINATION include COMPONENT sdk FILES_MATCHING PATTERN "*.h")
 install(FILES src/main.cpp src/psp_x86_level.h DESTINATION src COMPONENT sdk)   # main.cpp includes psp_x86_level.h (v3 hand-over)
+install(FILES src/vk/vkgl.h DESTINATION src/vk COMPONENT sdk)   # main.cpp and include/psp_gl_window.h include it
 install(FILES sdk/CMakeLists.txt cmake/psp_mbedtls.cmake cmake/psp_gen_fp.cmake DESTINATION . COMPONENT sdk)
 # The ABI identity of the toolchain bundle this core was built with: psp_build.py refuses to link it with code compiled by another.
 if(PSPRECOMP_TOOLCHAIN_JSON)
@@ -889,13 +948,21 @@ if(NOT ANDROID)
     add_test(NAME astc_gl COMMAND test_astc_gl)
 endif()
 
+# Button prompts: which input or key is named, the hints of the dialogs, the symbols stored as halves (SDL only for the names of the keys).
+if(NOT ANDROID)
+    add_executable(test_prompts tests/test_prompts.cpp src/psp_padmap.cpp)
+    target_include_directories(test_prompts PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(test_prompts PRIVATE PkgConfig::SDL2)
+    add_test(NAME prompts COMMAND test_prompts)
+endif()
+
 # Vulkan backend foundation (docs/VULKAN_PORT.md). Standalone test: headless device + clear/readback, and with --window
 # an SDL Vulkan swapchain. These dev-machine tests need the system Vulkan headers; the loader (psp_vk_loader.cpp) opens libvulkan at run time.
 find_path(PSP_VULKAN_INCLUDE_DIR vulkan/vulkan.h)
 if(PSP_VULKAN_INCLUDE_DIR AND NOT ANDROID AND NOT PSPRECOMP_BUNDLED_DEPS)
     add_executable(test_vk_context tests/test_vk_context.cpp src/vk/psp_vk_context.cpp src/vk/psp_vk_loader.cpp)
-    target_include_directories(test_vk_context PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${SDL2_INCLUDE_DIRS} ${PSP_VULKAN_INCLUDE_DIR})
-    target_link_libraries(test_vk_context PRIVATE PkgConfig::SDL2)
+    target_include_directories(test_vk_context PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${SDL2_INCLUDE_DIRS} ${PSP_VULKAN_INCLUDE_DIR})
+    target_link_libraries(test_vk_context PRIVATE PkgConfig::SDL2 $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
     target_compile_options(test_vk_context PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
     add_test(NAME vk_context_tests COMMAND test_vk_context)
 endif()

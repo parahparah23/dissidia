@@ -174,6 +174,7 @@ class XCopy(m.Copy):
                  PSPRECOMP_ADHOC_NICK=self.side, PSPRECOMP_DEBUG_PORT=str(self.rport), PSPRECOMP_CHARMOD='0', PSPRECOMP_AUDIO='0', PSPRECOMP_SAVEDATA_AUTO='0', PSPRECOMP_NO_SAVE='1', PSPRECOMP_SPECTATE_DEBUG='1',
                  PSPRECOMP_NET_TRACE='1', PSPRECOMP_CLOUD='0', PSPRECOMP_CROSS_MID='1', PSPRECOMP_NO_PADS='1', SDL_AUDIODRIVER='dummy',
                  PSPRECOMP_TAGTEAM_LOG='1')
+        e.setdefault('PSPRECOMP_NETSYNC_EVERY', os.environ.get('PSPRECOMP_NETSYNC_EVERY', '1'))   # as mp_test.Copy: every frame is checked
         e.update(base)
         e.pop('PSPRECOMP_DEBUG_BIND', None)
         return e

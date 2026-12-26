@@ -210,7 +210,7 @@ bool compile_to_spirv(Stage stage, const std::string& glsl, std::vector<uint32_t
     static std::once_flag once;
     std::call_once(once, [] { glslang::InitializeProcess(); });
     const EShLanguage lang = stage == Stage::Vertex ? EShLangVertex : stage == Stage::Fragment ? EShLangFragment : EShLangCompute;
-    const bool v12 = stage == Stage::Compute || glsl.find("GL_EXT_ray_query") != std::string::npos;
+    const bool v12 = glsl.find("GL_EXT_ray_query") != std::string::npos;
     glslang::TShader shader(lang);
     const char* s = glsl.c_str();
     shader.setStrings(&s, 1);

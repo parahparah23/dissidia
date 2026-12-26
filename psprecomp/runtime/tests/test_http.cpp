@@ -3,10 +3,12 @@
 //   test_http untrusted <http_port> <https_port>   no extra CA: https must be refused
 #include "psp_http.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
 using namespace psp_http;
 
@@ -67,6 +69,38 @@ int main(int argc, char** argv) {
         p.method = "PROPFIND"; p.body.clear();
         r = perform(p);
         CHECK(r.ok() && r.header("X-Method") == "PROPFIND");
+
+        // a small request does not wait for a long download to end
+        std::atomic<bool> started{false}, ended{false};
+        size_t got = 0;
+        Response dl;
+        std::thread d([&] {
+            Request q = get(S + "/drip");
+            q.sink = [&](const uint8_t*, size_t n) { got += n; started = true; return true; };
+            dl = perform(q);
+            ended = true;
+        });
+        while (!started && !ended) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        r = perform(get(S + "/hello"));
+        CHECK(r.ok() && !ended);
+        d.join();
+        CHECK(dl.ok() && got == 30 * 1000);
+
+        // connections of several threads at once
+        std::vector<std::thread> ts;
+        std::atomic<int> bad{0};
+        for (int t = 0; t < 6; t++)
+            ts.emplace_back([&, t] {
+                for (int i = 0; i < 40; i++) {
+                    Request q = get(S + "/echo");
+                    q.method = "PUT";
+                    q.body.assign(size_t(1 + 997 * i), uint8_t(i + t));
+                    const Response a = perform(q);
+                    if (!a.ok() || a.body != q.body) bad++;
+                }
+            });
+        for (auto& t : ts) t.join();
+        CHECK(bad == 0);
     }
 
     // framing (plain and TLS): chunked, close-delimited, large, truncated

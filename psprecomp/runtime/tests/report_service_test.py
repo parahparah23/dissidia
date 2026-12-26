@@ -1,4 +1,4 @@
-import hashlib, hmac, importlib.util, io, json, os, subprocess, sys, threading, time, urllib.request, zipfile
+import hashlib, hmac, importlib.util, io, json, os, subprocess, sys, tempfile, threading, time, urllib.request, zipfile
 binary, out = sys.argv[1], sys.argv[2]
 here = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("report_service", os.path.join(here, "../../tools/report_service/report_service.py"))
@@ -80,7 +80,17 @@ dzips = [f for f in os.listdir(dz) if f.endswith(".zip")]
 assert len(dzips) == 2 and len(made) == 1, (dzips, len(made))
 dr = json.loads(zipfile.ZipFile(os.path.join(dz, dzips[0])).read("report.json"))
 assert dr["kind"] == "auto-desync" and dr["desync"]["first_frame"] == "321" and dr["desync"]["first_field"] == "fighter0.hp", dr
-assert "ram.bin" not in zipfile.ZipFile(os.path.join(dz, dzips[0])).namelist()
+az = zipfile.ZipFile(os.path.join(dz, dzips[0]))
+assert not set(az.namelist()) & {"ram.bin", "prev_run.log", "crash-1.txt"} and {"last_run.log", "setup.log", "settings.ini"} <= set(az.namelist()), az.namelist()
+al = az.read("last_run.log").decode()   # the start of the log, the room before the last battle, the first and the last half of its 3 MB
+assert al.startswith("[main] first line of the program\n") and al.endswith("end of log\n") and "alice" not in al
+assert "[room] line 399 of the room before battle 3," in al and "[game] line 0 of battle 3," in al and "[game] line 32999 of battle 3," in al
+assert "[game] line 0 of battle 2," not in al and al.count("bytes left out ...]") == 2 and all(l.startswith(("[", "end")) for l in al.splitlines()), al[:200]
+assert len(al) < 1.2 * 1024 * 1024, len(al)
+el = zipfile.ZipFile(os.path.join(tempfile.gettempdir(), "report_test_work", "edge.zip")).read("last_run.log").decode()   # the log's start and the battle touch: nothing between them is lost
+assert el.splitlines()[:401] == ["[room] line %d, some more text to fill the line up to its end" % i for i in range(400)] + ["[NETSYNC] battle begins"], el[:300]
+assert el.count("bytes left out ...]") == 1 and el.endswith("end of log\n") and len(el) < 1.2 * 1024 * 1024, len(el)
+print("automatic report: %d bytes of log, zip %d bytes" % (len(al), os.path.getsize(os.path.join(dz, dzips[0]))))
 idx = [json.loads(l) for l in open(os.path.join(dz, "index.jsonl"))]
 assert len(idx) == 2 and idx[0]["build"] == "abc1234" and idx[0]["mode"] == "tag team"
 assert len(gotified) == 1 and gotified[0]["title"] == "Dissidia desync log" and gotified[0]["priority"] == 5, gotified

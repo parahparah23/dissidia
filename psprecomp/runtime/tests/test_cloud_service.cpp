@@ -1,5 +1,6 @@
 // Host test for the cloud sync service (psp_cloud_service): configuration file, start-up sync, push-only sync after a
-// save, conflicts that wait for a choice, the Google sign-in flow against the fake server, sign-out and persistence.
+// save, conflicts that wait for a choice, save dialogs and quitting during a sync, the Google sign-in flow against the fake
+// server, sign-out and persistence.
 // The worker thread is real; "the other device" is a second install synced through the same cloud folder.
 #include "psp_cloud_service.h"
 #include "psp_cloud_providers.h"
@@ -7,6 +8,7 @@
 #include "psp_savemgr.h"
 #include "cloud_fixture.h"
 
+#include <atomic>
 #include <chrono>
 #include <thread>
 #include <sys/stat.h>
@@ -29,6 +31,19 @@ static bool wait_for(const std::function<bool()>& pred, int ms = 15000) {
     return pred();
 }
 static bool idle_after_sync() { return svc::wait_ready(15000); }
+
+// The cloud folder behind a slow network: every listing takes g_slow_ms.
+static std::atomic<int> g_slow_ms{0};
+struct Slow : Provider {
+    std::unique_ptr<Provider> p;
+    explicit Slow(const std::string& dir) : p(make_folder_provider(dir)) {}
+    std::string label() const override { return p->label(); }
+    std::string list(std::vector<RemoteItem>* out) override { std::this_thread::sleep_for(std::chrono::milliseconds(g_slow_ms)); return p->list(out); }
+    std::string get(const std::string& n, Bytes* out) override { return p->get(n, out); }
+    std::string put(const std::string& n, const Bytes& d) override { return p->put(n, d); }
+    std::string remove(const std::string& n) override { return p->remove(n); }
+};
+static std::unique_ptr<Provider> slow_provider(const svc::Config& c) { return std::make_unique<Slow>(c.folder); }
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
@@ -120,8 +135,58 @@ int main(int argc, char** argv) {
     CHECK(meta_from_text(std::string(meta.begin(), meta.end())).hash != hash_save(A.dir("FCard00").string()));
     c.auto_sync = true; svc::set_config(c);
 
+    // ---------------- the game goes on while a sync runs
+    auto data = [](const Dev& d, const char* sfx, const char* file) { return slurp(d.dir(sfx) / file); };
+    auto uploaded = [&](const char* sfx) {
+        Bytes b;
+        return make_folder_provider(cloud)->get(std::string(sfx) + ".meta", &b).empty() &&
+               meta_from_text(std::string(b.begin(), b.end())).hash == hash_save(A.dir(sfx).string());
+    };
+    auto syncing = [] { return svc::status().state == svc::Status::Syncing; };
+    svc::sync_now();
+    CHECK(idle_after_sync());
+    sync_all(*cloud_prov, ob);
+    svc::set_provider_factory_for_tests(slow_provider);
+    g_slow_ms = 500;
+    // a save dialog waits for the start-up sync and for "Sync now", not for the sync after a save; the save files are free
+    // while the network is busy
+    for (int by_hand = 0; by_hand < 2; ++by_hand) {
+        CHECK(!svc::dialog_should_wait());
+        if (by_hand) svc::sync_now(); else svc::startup_sync();
+        CHECK(svc::dialog_should_wait() && wait_for(syncing));
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        CHECK(syncing() && svc::dialog_should_wait() && svc::files_gate().try_lock());
+        svc::files_gate().unlock();
+        CHECK(idle_after_sync() && !svc::dialog_should_wait());
+    }
+    svc::after_save();
+    CHECK(!svc::dialog_should_wait() && wait_for(syncing) && !svc::dialog_should_wait());
+    CHECK(idle_after_sync());
+    // a save the game has loaded is not replaced by the sync after a save, any other is; "Sync now" takes it
+    svc::slot_used("GameData00");
+    B.change("GameData00", "DISSIDIA.BIN", 51);
+    B.change("FCard00", "FCARD.BIN", 52);
+    sync_all(*cloud_prov, ob);
+    svc::after_save();
+    CHECK(wait_for([&] { return data(A, "FCard00", "FCARD.BIN") == data(B, "FCard00", "FCARD.BIN"); }) && idle_after_sync());
+    CHECK(data(A, "GameData00", "DISSIDIA.BIN") != data(B, "GameData00", "DISSIDIA.BIN"));
+    CHECK(svc::status().text.find("arrive at the next start") != std::string::npos);
+    std::printf("   status: %s\n", svc::status().text.c_str());
+    svc::sync_now();
+    CHECK(idle_after_sync() && data(A, "GameData00", "DISSIDIA.BIN") == data(B, "GameData00", "DISSIDIA.BIN"));
+    // quitting right after a save: it goes up at once, and nothing comes down
+    B.change("FCard00", "FCARD.BIN", 53);
+    sync_all(*cloud_prov, ob);
+    A.change("GameData00", "DISSIDIA.BIN", 54);
+    svc::after_save();
+    auto t0 = std::chrono::steady_clock::now();
+    auto ms = [&] { return int(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()); };
+    CHECK(svc::shutdown(4000));
+    std::printf("   save, then quit: uploaded after %d ms\n", ms());
+    CHECK(ms() < 3000 && uploaded("GameData00") && data(A, "FCard00", "FCARD.BIN") != data(B, "FCard00", "FCARD.BIN"));
+    svc::set_provider_factory_for_tests(nullptr);
+
     // persistence: a new init reads the ini back
-    svc::shutdown();
     svc::init(paths);
     c = svc::config();
     CHECK(c.provider == svc::Provider::Folder && c.folder == cloud && c.webdav_pass == "s3cret" && c.auto_sync && !c.replays);
@@ -169,7 +234,16 @@ int main(int argc, char** argv) {
     CHECK(svc::config().google_refresh.empty() && svc::config().provider == svc::Provider::Off && !svc::configured());
     CHECK(svc::status().state == svc::Status::Off);
 
-    svc::shutdown();
+    // a server that does not answer in time: quitting does not wait for it
+    CHECK(svc::shutdown());
+    c = svc::config(); c.provider = svc::Provider::Folder; svc::set_config(c);
+    svc::set_provider_factory_for_tests(slow_provider);
+    g_slow_ms = 1500;
+    svc::after_save();
+    t0 = std::chrono::steady_clock::now();
+    CHECK(!svc::shutdown(300) && ms() >= 300 && ms() < 1200);
+    CHECK(idle_after_sync());                               // (the worker ends by itself later)
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
     std::error_code ec;
     fs::remove_all(T, ec);
     if (g_fail) { std::printf("%d check(s) failed\n", g_fail); return 1; }

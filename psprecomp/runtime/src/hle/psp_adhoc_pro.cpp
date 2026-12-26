@@ -1158,6 +1158,7 @@ void net_thread() {
         const bool ext_on_now = g_cfg.ext;
         static int64_t mi_next = 0;
         const bool mi_due = g_mi_local && g_ext_sock && g_state == S_CONNECTED && now >= mi_next;
+        const bool idle = !g_adhoc_init && !g_ctl_init && g_srv.fd < 0;   // the game is outside Communications mode
         if (mi_due) mi_next = now + 2000000;
         lk.unlock();
         for (auto& o : ext) {   // outside the lock: these handlers send in turn
@@ -1177,7 +1178,7 @@ void net_thread() {
             }
         }
         if (!ext.empty()) { std::this_thread::sleep_for(std::chrono::microseconds(100)); lk.lock(); continue; }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::this_thread::sleep_for(std::chrono::milliseconds(idle ? 20 : 1));
         lk.lock();
     }
 }

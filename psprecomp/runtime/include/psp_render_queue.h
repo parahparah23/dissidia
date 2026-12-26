@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include "psp_ge_draw.h"   // GeInterpTag
 
@@ -45,6 +46,10 @@ struct GePendingList {
     GeInterpTag ip_tag;        // frame interpolation tag captured at enqueue (ge_interp_set_frame, psp_ge_draw.h)
     bool resim = false;        // enqueued while a rollback re-simulated frames (g_ge_resim): run for its state, draw nothing
     uint32_t enq_epoch = 0;    // g_ge_restore_epoch at enqueue (diagnostic: a list run after a later restore)
+    bool flip = false;         // frame replay: the page flip before this list (render_queue_flip)
+    uint32_t flip_fb = 0, flip_stride = 0, flip_format = 0;
+    std::chrono::steady_clock::time_point tick{};   // frame replay: when the game frame that built it began ...
+    double tick_ms = 0;                             // ... and how long that frame lasts
 };
 
 /// Game thread side: post FramePresent request and block until main thread
@@ -58,6 +63,8 @@ void render_queue_post(RenderRequest& req);
 /// list, and a second request waits until it is free.
 void render_queue_post_async(RenderRequest& req);
 bool render_queue_async_present_enabled();
+/// Frame replay (psp_replay.h): a page flip that nobody waits for; it goes with the next display list.
+void render_queue_flip(RenderRequest& req);
 
 /// Non-blocking GE list enqueue. Returns a list UID immediately.
 /// The game thread can continue CPU work after this call.
@@ -90,5 +97,5 @@ bool render_queue_has_pending_ge();
 /// Returns immediately if nothing is pending.
 void render_queue_process();
 
-/// Main-thread idle wait: returns as soon as a list/present is posted, or after timeout_ms.
-void render_queue_wait_for_work(int timeout_ms);
+/// Main-thread idle wait: returns as soon as a list/present is posted or the window has an event, or at `until`.
+void render_queue_wait_for_work(std::chrono::steady_clock::time_point until);

@@ -15,10 +15,13 @@
 #include <vector>
 
 uint8_t* psp_memory_init() {
-    // macOS uses MAP_ANON (not MAP_ANONYMOUS).
-    // MAP_PRIVATE | MAP_ANON creates a sparse allocation — only touched
-    // pages consume physical memory. This avoids committing the full 128MB.
+    // Sparse: only the pages something touches use physical memory.
+#ifdef _WIN32
+    void* mem = VirtualAlloc(nullptr, PSP_MEM_SIZE, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE);   // (the watch: psp_memory_touched)
+    if (!mem) mem = psp_plat::alloc_zeroed(PSP_MEM_SIZE);
+#else
     void* mem = psp_plat::alloc_zeroed(PSP_MEM_SIZE);
+#endif
 
     if (!mem) {
         std::fprintf(stderr, "psp_memory_init: mmap(%zu bytes) failed\n",
@@ -35,8 +38,42 @@ void psp_memory_cleanup(uint8_t* rdram) {
     }
 }
 
+bool psp_memory_touched(const uint8_t* rdram, std::vector<uint64_t>* pages) {
+    pages->assign((PSP_MEM_SIZE >> 12) / 64, 0);
+#if defined(_WIN32)
+    // Write watch, never reset: every page written since the mapping was made, by a thread or by a file read. Asked in pieces: page faults of
+    // other threads wait for the answer.
+    constexpr size_t PIECE = 4096;
+    std::vector<void*> at(PIECE);
+    for (size_t off = 0; off < PSP_MEM_SIZE; off += PIECE << 12) {
+        ULONG_PTR n = PIECE; ULONG grain = 0;
+        if (GetWriteWatch(0, const_cast<uint8_t*>(rdram) + off, PIECE << 12, at.data(), &n, &grain) != 0 || grain != 4096) return false;
+        for (size_t i = 0; i < n; i++) { const size_t p = static_cast<size_t>(static_cast<uint8_t*>(at[i]) - rdram) >> 12; (*pages)[p >> 6] |= 1ull << (p & 63); }
+    }
+    return true;
+#elif defined(__linux__)
+    // The page table: a page of private memory that is neither present (bit 63) nor swapped out (bit 62) was never touched.
+    const int fd = ::open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    const size_t host = static_cast<size_t>(sysconf(_SC_PAGESIZE)), per = host >> 12, count = PSP_MEM_SIZE / host;   // (16 KB pages on some phones)
+    std::vector<uint64_t> e(4096);
+    bool ok = per > 0;
+    for (size_t i = 0; ok && i < count;) {
+        const ssize_t got = ::pread(fd, e.data(), std::min(e.size(), count - i) * 8, static_cast<off_t>((reinterpret_cast<uintptr_t>(rdram) / host + i) * 8));
+        if (got < 8) { ok = false; break; }
+        for (size_t k = 0; k < static_cast<size_t>(got) / 8; k++, i++)
+            if (e[k] >> 62) for (size_t p = i * per; p < (i + 1) * per; p++) (*pages)[p >> 6] |= 1ull << (p & 63);
+    }
+    ::close(fd);
+    return ok;
+#else
+    (void)rdram;
+    return false;
+#endif
+}
+
 // ---- write journal (recomp.h psp_wmark) ----
-// One byte per 64-byte line of the 128 MB mapping. Every thread starts on psp_wmap_other; a game module can point a
+// One byte per 64-byte line of the mapping. Every thread starts on psp_wmap_other; a game module can point a
 // thread at its own maps (psp_wmap_set) to learn which lines it wrote, with no memory compare. Byte stores from several
 // threads into the shared map race benignly (each only writes 1); readers collect it with psp_wmap_take.
 alignas(64) uint8_t psp_wmap_other[PSP_WMAP_BYTES];
@@ -92,10 +129,10 @@ void psp_rwatch_dump(const char*) {}
 
 size_t psp_wmap_take(uint8_t* map, uint32_t off_lo, uint32_t off_hi, std::vector<uint32_t>* lines, bool atomic) {
     // Lines of [off_lo, off_hi) marked in map are appended (offset >> 6, ascending) and cleared; only pages whose page
-    // byte is set are read. atomic: other threads write meanwhile. A page byte is then cleared only after 64 empty
+    // byte is set are read. lines null: only cleared. atomic: other threads write meanwhile. A page byte is then cleared only after 64 empty
     // looks in a row, since the writers' line and page stores may become visible in either order and an early clear
     // would hide a line for good.
-    const size_t before = lines->size();
+    const size_t before = lines ? lines->size() : 0;
     uint64_t* w = reinterpret_cast<uint64_t*>(map);
     uint8_t* pg = map + PSP_WMAP_LINES;
     const uint32_t wlo = (off_lo >> 6) / 8, whi = std::min<uint32_t>(static_cast<uint32_t>(PSP_WMAP_LINES / 8), ((off_hi >> 6) + 7) / 8);
@@ -122,7 +159,7 @@ size_t psp_wmap_take(uint8_t* map, uint32_t off_lo, uint32_t off_hi, std::vector
             uint64_t v = atomic ? __atomic_exchange_n(&w[i], 0ull, __ATOMIC_ACQ_REL) : w[i];
             if (!atomic) w[i] = 0;
             if (v) found = true;
-            for (uint32_t k = 0; v && k < 8; k++, v >>= 8)
+            for (uint32_t k = 0; lines && v && k < 8; k++, v >>= 8)
                 if (v & 0xFF) lines->push_back(i * 8 + k);
         }
         if (atomic && whole) {
@@ -131,7 +168,7 @@ size_t psp_wmap_take(uint8_t* map, uint32_t off_lo, uint32_t off_hi, std::vector
             else if (++g >= 64) { g = 0; __atomic_store_n(&pg[p], static_cast<uint8_t>(0), __ATOMIC_RELAXED); }
         }
     }
-    return lines->size() - before;
+    return lines ? lines->size() - before : 0;
 }
 
 // File data: every line a file read filled (sceIoRead / sceIoReadAsync), whichever thread read it. Also marked in the reading thread's map.

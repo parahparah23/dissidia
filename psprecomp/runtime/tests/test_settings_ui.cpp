@@ -3,10 +3,13 @@
 #include "../src/hle/psp_savedata_dialog.h"
 #include "../src/hle/psp_qr.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 using namespace psp_sddialog;
 static int g_fail = 0;
@@ -116,12 +119,82 @@ int main() {
         s.dlg.active = false; s.dlg.qr_n = 0; s.dlg.qr.clear();
         for (int i = 0; i < 30; ++i) { t += 16; v.render(c, s, t); }
     }
+    // the artwork and the panels are painted once and kept, for one canvas size: the pictures are the same after they were freed or another size was drawn
+    for (int dh : {SCREEN_H, 360}) {
+        Canvas a(scale, dh), b(scale, dh), other(1);
+        s.kb.active = true; s.hide_side = dh == 360;
+        for (int i = 0; i < 20; ++i) { t += 16; v.render(a, s, t); }
+        CHECK(std::fabs(v.geom().kb_field.y - 64.f - float(dh - SCREEN_H) / 2.f) < 0.5f);   // (the text entry sits on its panel, in the middle)
+        settings_free_images();
+        v.render(b, s, t);
+        CHECK(a.px == b.px);
+        v.render(other, s, t);
+        b.clear(0);
+        v.render(b, s, t);
+        CHECK(a.px == b.px);
+        settings_free_images();
+        t += 40; v.render(a, s, t);   // (paints what changed only)
+        b.clear(0);
+        v.render(b, s, t);
+        CHECK(a.px == b.px);
+        s.kb.active = s.hide_side = false;
+    }
     // close
     v.set_open(false);
     for (int i = 0; i < 6; ++i) { t += 16; v.render(c, s, t); }
     dump(dir, "closing", c);
     for (int i = 0; i < 60; ++i) { t += 16; v.render(c, s, t); }
     CHECK(v.closed());
+    // only what changes is painted: at every step the picture is the one that painting everything gives, changed_parts() names every pixel that
+    // changed (`card`: a copy kept up to date with it, as the presenter's texture is), and a menu nobody touches comes to rest
+    {
+        SettingsView part, whole;
+        Canvas a(scale), b(scale);
+        std::vector<uint32_t> card(a.px.size(), 0);
+        std::vector<uint64_t> was;
+        size_t painted = 0;
+        int wrong = 0, stale = 0;
+        s = scene(); t = 0;
+        part.set_open(true); whole.set_open(true);
+        auto steps = [&](int n) {
+            painted = 0;
+            for (int i = 0; i < n; ++i) {
+                t += 16;
+                part.render(a, s, t);
+                b.cells.clear();   // not known: painted whole
+                whole.render(b, s, t);
+                wrong += a.px != b.px;
+                std::vector<PxRect> parts;
+                changed_parts(was, a.cells, a.w, a.h, CELL * scale, 6, parts);
+                for (const PxRect& r : parts) {
+                    for (int y = r.y0; y < r.y1; ++y) std::copy_n(&a.px[size_t(y) * size_t(a.w) + size_t(r.x0)], r.x1 - r.x0, &card[size_t(y) * size_t(a.w) + size_t(r.x0)]);
+                    painted += size_t(r.x1 - r.x0) * size_t(r.y1 - r.y0);
+                }
+                was = a.cells;
+                stale += card != a.px;
+            }
+            painted = painted * 100 / (a.px.size() * size_t(n));   // per cent of the picture, per step
+        };
+        steps(90);                                                       // opens
+        s.sel = 3; steps(20); s.sel = 7; steps(20); s.sel = 12; steps(40);   // selects and scrolls
+        CHECK(painted < 60);
+        s.cat = 5; part.page_changed(1); whole.page_changed(1); steps(30);
+        s.device = 1; s.hover_row = 3; s.hover_part = 2; steps(20); s.hover_row = -1; s.hover_back = true; steps(20);
+        s.kb.active = true; s.kb.title = "Server"; s.kb.text = "a"; s.kb.row = 1; s.kb.col = 3; steps(30); s.kb.text = "ab"; s.kb.col = 5; steps(20); s.kb.active = false; steps(30);
+        s.dlg.active = true; s.dlg.title = "Quit"; s.dlg.text = "Really?"; s.dlg.buttons = {"No", "Yes"}; steps(30); s.dlg.active = false; steps(30);
+        CHECK(!part.at_rest(s) && wrong == 0 && stale == 0);
+        int n = 0;
+        while (!part.at_rest(s) && n < 4000) { steps(10); n += 10; }
+        CHECK(part.at_rest(s));
+        steps(5);
+        CHECK(painted == 0 && part.can_wait(s, t));
+        s.hover_back = false;
+        CHECK(!part.at_rest(s) && !part.can_wait(s, t));   // a change is shown at once
+        steps(5);
+        part.set_open(false); whole.set_open(false); steps(60);
+        CHECK(part.closed() && wrong == 0 && stale == 0);
+        if (wrong || stale) printf("%d pictures differ from painting everything, %d from the presenter's copy\n", wrong, stale);
+    }
     // all frame times (informational)
     {
         v.set_open(true);
@@ -134,6 +207,28 @@ int main() {
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 60.0;
             printf("render scale %d: %.1f ms/frame\n", sc, ms);
         }
+    }
+    // at rest: what moves on its own stops a few seconds after the last change, with still_ (the setup wizard during a build) at once
+    {
+        s = scene();
+        SettingsView r;
+        double now = 0;
+        auto run = [&](double ms) { for (const double end = now + ms; now < end;) { now += 50; r.render(c, s, now); } };
+        r.set_open(true);
+        run(3000);
+        CHECK(!r.at_rest(s));
+        run(4000);
+        CHECK(r.at_rest(s));
+        s.rows[11].value = "changed";
+        CHECK(!r.at_rest(s));
+        run(2000);
+        CHECK(!r.at_rest(s));
+        r.still_ = true;
+        run(1000);
+        CHECK(r.at_rest(s));
+        s.rows[11].value = "again";
+        run(600);
+        CHECK(r.at_rest(s));
     }
     if (g_fail) { printf("test_settings_ui: %d FAILED\n", g_fail); return 1; }
     printf("test_settings_ui: all passed\n");

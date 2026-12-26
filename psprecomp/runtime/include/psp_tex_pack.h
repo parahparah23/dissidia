@@ -16,8 +16,10 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
+#include "psp_tex_halves.h"
 
 using PspTexPackDirFn = std::string (*)();
 /// Game-module seam: return the texture pack directory (called lazily, once,
@@ -49,11 +51,14 @@ bool psp_texpack_read_replacement_now(uint64_t id, std::vector<uint8_t>& rgba, i
 /// GPU ASTC: with psp_texpack_set_gpu_astc(true), psp_texpack_load_replacement_ex hands over an <id>.astc file
 /// undecoded (out.astc, out.rgba empty) when the caller allows blocks and the file has the mip levels needed (none
 /// needed: at most 2x the original and mips_always off). Otherwise out.rgba holds decoded pixels.
-struct PspTexWant { bool blocks_ok = false; int orig_w = 0, orig_h = 0; bool mips_always = false; };
+/// max_w: a wider picture is halved (by the thread that decodes it) until it is no wider; 0 = as it is.
+struct PspTexWant { bool blocks_ok = false; int orig_w = 0, orig_h = 0; bool mips_always = false; int max_w = 0; };
 struct PspTexReplacement { std::vector<uint8_t> rgba; std::vector<uint8_t> astc; int w = 0, h = 0; };
 void psp_texpack_set_gpu_astc(bool on);
 bool psp_texpack_gpu_astc();
 bool psp_texpack_load_replacement_ex(uint64_t id, const PspTexWant& want, PspTexReplacement& out);
+/// Whether the pack has a file for `id` (nothing is read).
+bool psp_texpack_has(uint64_t id);
 
 /// Render thread only. With async on, a replacement not decoded yet answers false (queued on workers) and the caller
 /// binds the game's texture; psp_texpack_take_pending() then returns the id to wait for (0 = none; reading clears it)
@@ -101,21 +106,32 @@ bool psp_texpack_ppsspp_lookup(const PspPpssppTex& t, std::vector<uint8_t>& rgba
 /// hash), as PPSSPP's Dump textures names files (default hash, ignoreAddress): the same on every run and disc region.
 std::string psp_texpack_ppsspp_key(const PspPpssppTex& t);
 /// A game module may redraw chosen textures as they load (the game's button symbols in the player's controller style): `keyed`
-/// says whether a texture of that size might be one (cheap, before the key is hashed); `edit` gets the decoded RGBA pixels and
-/// the key, and returns true with a replacement (any size, drawn with the original's texture coordinates).
+/// says whether a texture of that size might be one (cheap, before the key is hashed); `match` gets the key alone, before
+/// anything is decoded, and says what the texture is (PspTexEditMatch); `edit` is only asked after PSP_TEXEDIT_DRAW: it gets the
+/// decoded RGBA pixels and the key, and returns true with a replacement (any size, drawn with the original's texture coordinates).
+/// A full-screen picture is offered as 480 x 272, its key is its id (psp_texpack_make_id of these texels, 16 hex digits).
+enum PspTexEditMatch { PSP_TEXEDIT_NO = 0, /* not one of the module's */ PSP_TEXEDIT_KEEP = 1, /* one of them, nothing to draw now */ PSP_TEXEDIT_DRAW = 2 };
 using PspTexEditKeyedFn = bool (*)(int w, int h);
+using PspTexEditMatchFn = int (*)(const std::string& key);
 using PspTexEditFn = bool (*)(const std::string& key, const uint8_t* rgba, int w, int h, std::vector<uint8_t>& out, int& ow, int& oh);
-void psp_texpack_set_editor(PspTexEditKeyedFn keyed, PspTexEditFn edit);
+void psp_texpack_set_editor(PspTexEditKeyedFn keyed, PspTexEditMatchFn match, PspTexEditFn edit);
 PspTexEditKeyedFn psp_texpack_editor_keyed();
+PspTexEditMatchFn psp_texpack_editor_match();
 PspTexEditFn psp_texpack_editor();
 /// While the editor runs on a texture the pack supplies: the pack's own picture (RGBA), so the editor paints over it
-/// instead of the game's pixels scaled up. Null outside such a call. Set by the texture binder, read by the editor
-/// (same thread).
-void psp_texpack_set_edit_base(const uint8_t* rgba, int w, int h);
+/// instead of the game's pixels scaled up. Null outside such a call. An .astc picture is decoded at the first
+/// psp_texpack_edit_base call; the stamp (a hash of the file's pixels or blocks, for a full-screen picture only its id; 0 = no
+/// pack picture) tells two pictures apart without that. Set by the texture binder, read by the editor (same thread).
+using PspTexEditBaseFn = std::function<const uint8_t*(int& w, int& h)>;
+void psp_texpack_set_edit_base(uint32_t stamp, PspTexEditBaseFn get);   // (0, nullptr) after the call
+uint32_t psp_texpack_edit_base_stamp();
 const uint8_t* psp_texpack_edit_base(int& w, int& h);
-/// What the editor draws changed (e.g. another controller style): every texture is decoded again at its next use.
+/// Every texture is decoded again at its next use (another editor; the test switch PSPRECOMP_TEXPACK_CHANGED_ALL).
 void psp_texpack_editor_changed();
 unsigned psp_texpack_editor_epoch();
+/// What the editor draws changed (e.g. another controller style): only the textures its `match` knows are decoded again.
+void psp_texpack_editor_restyled();
+unsigned psp_texpack_restyle_epoch();
 /// The two hashes, exposed for tests: XXH32 and the PPSSPP content hash of a texture's raw bytes (kind 3 = quick, 2 = xxh64, 1 = xxh32).
 uint32_t psp_texpack_xxh32(const uint8_t* p, size_t len, uint32_t seed);
 uint32_t psp_texpack_ppsspp_content_hash(const uint8_t* mem, size_t mem_len, int fmt, int w, int h, int bufw, int kind, uint32_t guest_addr = 0);
@@ -124,8 +140,10 @@ uint32_t psp_texpack_quick_hash(const uint8_t* p, size_t size, bool aligned);
 
 /// Art a game module draws itself should use the same HD image the game gets. Register the texture's id
 /// (psp_texpack_make_id of the original texels) with psp_texpack_watch (turns id computation on); once the game binds
-/// it, psp_texpack_watched returns the replacement (false until bound or if nothing replaces it). Any thread.
+/// it, psp_texpack_watched returns the replacement (false until bound or if nothing replaces it). The picture is kept for that (16 MB for a
+/// 512x512 texture of a 4x pack) until psp_texpack_unwatch. Any thread.
 void psp_texpack_watch(uint64_t id);
+void psp_texpack_unwatch(uint64_t id);
 bool psp_texpack_watching();
 bool psp_texpack_is_watched(uint64_t id);   // a watch is registered for this id
 bool psp_texpack_watched(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h);

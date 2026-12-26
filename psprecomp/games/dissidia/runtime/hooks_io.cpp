@@ -16,6 +16,7 @@
 #include "voice_merge.h"
 #include "psp_quit.h"
 #include "psp_platform.h"
+#include "psp_readahead.h"
 #include "psp_settings.h"
 #include "psp_model_lod.h"
 #include "psp_draw_variant.h"
@@ -1049,6 +1050,26 @@ bool dissidia_mods_remove_override(uint8_t* rdram, const std::string& asset) {
     return ok;
 }
 std::string dissidia_package_dir() { return g_data_dir; }
+// The package files `assets` (asset paths) will be loaded soon: they are brought into the system's file cache in the
+// background, in this order (psp_readahead.h). Where a mod supplies a file, that one; what the package does not have is
+// left out. Game thread; only reads the game's index.
+extern bool dissidia_index_get_entry(uint8_t* rdram, uint32_t crc, uint32_t* sector, uint32_t* size_flags);
+void dissidia_assets_read_ahead(uint8_t* rdram, const std::vector<std::string>& assets) {
+    static const std::string package = psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA/PACKAGE.BIN");
+    std::map<uint32_t, std::pair<std::string, uint32_t>> loose;   // crc -> the mod's file and its size
+    std::vector<uint32_t> crcs;
+    for (const std::string& a : assets) { crcs.push_back(dissidia::package_crc(dissidia::normalize_asset_path(a))); loose[crcs.back()]; }
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
+        if (g_active) for (const auto& o : g_mods.overrides()) if (const auto it = loose.find(o.crc); it != loose.end()) it->second = {o.file, o.size};
+    }
+    for (const uint32_t crc : crcs) {
+        const auto& own = loose[crc];
+        uint32_t sector = 0, sf = 0;
+        if (!own.first.empty()) psp_readahead(own.first, 0, own.second);
+        else if (dissidia_index_get_entry(rdram, crc, &sector, &sf)) psp_readahead(package, uint64_t(sector) * dissidia::kSectorSize, sf & dissidia::kSizeMask);
+    }
+}
 // hooks_index.cpp, game thread, after every index lookup (by name or by number): a lazy model file (PackageMods::bind) gets its place
 // in the virtual PACKAGE.BIN now. -> false when `crc` is not a lazy file; else its entry as the game's index must read.
 bool dissidia_mods_bind(uint32_t crc, uint32_t* sector, uint32_t* size_flags) {

@@ -1,4 +1,5 @@
 #include "psp_rank_notify.h"
+#include "psp_platform.h"
 #include "psp_spectate_cfg.h"
 
 #include <chrono>
@@ -81,11 +82,8 @@ bool show_native(const std::string& title, const std::string& body) {
 int psp_rank_helper_main(int argc, char** argv) {
     std::string base, settings;
     for (int i = 2; i + 1 < argc; i++) { if (!std::strcmp(argv[i], "--base")) base = argv[i + 1]; else if (!std::strcmp(argv[i], "--settings")) settings = argv[i + 1]; }
-#ifdef _WIN32
-    if (!settings.empty()) _putenv_s("PSPRECOMP_SETTINGS", settings.c_str()); if (!base.empty()) _putenv_s("PSPRECOMP_SPECTATE_HTTP", base.c_str());
-#else
-    if (!settings.empty()) setenv("PSPRECOMP_SETTINGS", settings.c_str(), 1); if (!base.empty()) setenv("PSPRECOMP_SPECTATE_HTTP", base.c_str(), 1);
-#endif
+    if (!settings.empty()) psp_plat::setenv_("PSPRECOMP_SETTINGS", settings.c_str());
+    if (!base.empty()) psp_plat::setenv_("PSPRECOMP_SPECTATE_HTTP", base.c_str());
     struct stat sb;   // the game itself is running: it shows the news in the game
     if (stat(alive_path().c_str(), &sb) == 0 && difftime(time(nullptr), sb.st_mtime) < 90 && !env_on("PSPRECOMP_TEST_RANK")) { std::fprintf(stderr, "[RANKBG] game running: nothing to do\n"); return 0; }
     psp_spectate_cfg::RankInfo r;

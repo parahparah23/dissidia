@@ -59,7 +59,8 @@ void acos_log_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t fr = dissidia_netplay_ls_frame(), out = static_cast<uint32_t>(ctx->fi[0]);
     if (g_acos_all) { if (g_acos_n++ < 400000) std::fprintf(stderr, "[ACOSLOG] f%u ra %08X in %08X out %08X\n", fr, ra, in, out); return; }
     // default (no env.txt needed): the calls of one lock-step frame in 30 (all of them: frame, caller, input, output bits), 6000 lines at most; diff the two machines' lines (the two callers also run for per-viewer code, so only compare frames after NETSYNC's first mismatch)
-    if (fr % 30 == 0 && g_acos_n++ < 6000) std::fprintf(stderr, "[ACOSLOG] f%u ra %08X in %08X out %08X\n", fr, ra, in, out);
+    // (frame 0 = not in a linked fight: nothing to compare, and it was most of an offline log)
+    if (fr != 0 && fr % 30 == 0 && g_acos_n++ < 6000) std::fprintf(stderr, "[ACOSLOG] f%u ra %08X in %08X out %08X\n", fr, ra, in, out);
 }
 }  // namespace
 void dissidia_acoslog_install() {

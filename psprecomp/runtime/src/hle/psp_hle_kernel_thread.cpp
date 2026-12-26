@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <atomic>
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_kernel.h"
@@ -6,8 +7,10 @@
 #include "psp_scheduler.h"
 #include "psp_memory.h"
 #include "psp_game_module.h"
+#include "psp_wait.h"
 #include "recomp.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <chrono>
@@ -36,7 +39,7 @@ static std::unordered_map<int, PspThreadInfo> g_thread_by_uid;
 static std::unordered_map<int, int> g_thid_to_uid;
 
 // ---- Callback Table ----
-static std::unordered_map<int, PspCallback> g_callbacks;
+static PspCallbackTable g_callbacks;
 
 // Game-module callback-dispatch observer (#47 P5 seam): invoked right before sceKernelCheckCallback dispatches a
 // pending callback. Lets a game module attach address-keyed diagnostics without a special case in the generic
@@ -313,7 +316,16 @@ static void hle_sceKernelDelayThread(
     sched_yield_point();
     if (usec >= 200000) std::fprintf(stderr, "[HLE] sceKernelDelayThread(%u us = %u ms) ra=0x%08X\n", usec, usec / 1000,
                                      static_cast<uint32_t>(ctx->r[31]));
-    std::this_thread::sleep_for(std::chrono::microseconds(usec));
+    // Exact. The standard sleep of the Windows toolchain is up to 2 ms late and never shorter than 1 ms: that least time stays
+    // there, so a guest loop that polls does not take a core. PSPRECOMP_DELAY_OLD=1: the standard sleep.
+    static const bool old_sleep = [] { const char* e = std::getenv("PSPRECOMP_DELAY_OLD"); return e && e[0] == '1'; }();
+#ifdef _WIN32
+    constexpr uint32_t least_us = 1000;
+#else
+    constexpr uint32_t least_us = 1;
+#endif
+    if (old_sleep) std::this_thread::sleep_for(std::chrono::microseconds(usec));
+    else if (usec) psp_sleep_for(std::chrono::microseconds(std::max(usec, least_us)));
     ctx->r[2] = SCE_OK;
 }
 
@@ -567,10 +579,9 @@ static void hle_sceKernelCreateCallback(
     std::strncpy(cb.name, name, sizeof(cb.name) - 1);
     cb.func_addr = func_addr;
     cb.user_arg = user_arg;
-    cb.pending = false;
-    cb.notify_count = 0;
-    cb.notify_arg = 0;
-    g_callbacks[uid] = cb;
+    const PspThread* self = psp_get_current_thread();
+    cb.owner = self ? self->id : -1;
+    g_callbacks.add(cb);
 
     std::fprintf(stderr,
         "[HLE] sceKernelCreateCallback(\"%s\", 0x%08X, "
@@ -589,77 +600,108 @@ static void hle_sceKernelDeleteCallback(
     (void)rdram;
 }
 
+// ---- Running callbacks ----
+
+// The old way: a check runs one pending callback on whichever thread checks (mostly the sound thread, once per block of 11.6 ms)
+// and the vblank wait runs none. It stays while an ad-hoc group is joined: online the players' loading passes are compared with
+// each other, and the callbacks decide in which pass a file has arrived. PSPRECOMP_CB_OLD=1: always.
+static bool callbacks_old_way() {
+    static const bool old = [] { const char* e = std::getenv("PSPRECOMP_CB_OLD"); return e && e[0] == '1'; }();
+    return old || psp_adhoc_connected();
+}
+
+// All registers are put back afterwards, the VFPU's too: the wait that the callback interrupts must find them as they were. Not run
+// on a copy of them: hooks of the game module keep the pointer to their thread's registers for later calls.
+static void call_callback(uint8_t* rdram, recomp_context* ctx, const PspCallback& cb) {
+    FuncPtr fn = RECOMP_LOOKUP(cb.func_addr);
+    if (!fn) {
+        std::fprintf(stderr,
+            "[HLE] CheckCallback: LOOKUP_MISS for "
+            "cb uid=%d func=0x%08X\n",
+            cb.uid, cb.func_addr);
+        return;
+    }
+
+    // PSP callback ABI (PPSSPP HLE/sceKernelThread.cpp):
+    // a0=notify_count, a1=notify_arg, a2=common_arg
+    const recomp_context saved = *ctx;
+    ctx->r[4] = cb.notify_count;
+    ctx->r[5] = cb.notify_arg;
+    ctx->r[6] = static_cast<int32_t>(cb.user_arg);
+    ctx->r[31] = 0;  // ra=0 so callback returns cleanly
+
+    // one pair of messages per file read: the first ones are enough (PSPRECOMP_IO_LOG=1 prints all)
+    static const int log_max = [] { const char* e = std::getenv("PSPRECOMP_IO_LOG"); return e && e[0] == '1' ? 2000000000 : 60; }();
+    static std::atomic<int> log_n{0};
+    const bool chat = log_n.load(std::memory_order_relaxed) < log_max;
+    if (chat) {
+        log_n.fetch_add(1, std::memory_order_relaxed);
+        const PspThread* self = psp_get_current_thread();
+        std::fprintf(stderr,
+            "[HLE] CheckCallback: DISPATCHING cb uid=%d "
+            "func=0x%08X notify_count=%d notify_arg=%d "
+            "user_arg=0x%08X thread=\"%s\"\n",
+            cb.uid, cb.func_addr, cb.notify_count,
+            cb.notify_arg, cb.user_arg, self ? self->name : "-");
+    }
+
+    // Game-module observer (#47 P5 seam): address-keyed callback
+    // diagnostics live in the game module, not here.
+    if (g_callback_dispatch_observer != nullptr) {
+        g_callback_dispatch_observer(
+            rdram, cb.func_addr, cb.notify_arg);
+    }
+
+    fn(rdram, ctx);
+
+    if (chat) std::fprintf(stderr,
+        "[HLE] CheckCallback: RETURNED from cb uid=%d "
+        "func=0x%08X v0=0x%08X\n",
+        cb.uid, cb.func_addr,
+        static_cast<uint32_t>(ctx->r[2]));
+    *ctx = saved;
+}
+
+static int run_own_callbacks(uint8_t* rdram, recomp_context* ctx, int64_t budget_us) {
+    const PspThread* self = psp_get_current_thread();
+    return g_callbacks.run_own(self ? self->id : -1, 64, std::chrono::microseconds(budget_us),
+                               [&](const PspCallback& cb) { call_callback(rdram, ctx, cb); });
+}
+
+// A callback that no thread has come to for 500 ms: better here than never.
+static bool run_late_callback(uint8_t* rdram, recomp_context* ctx) {
+    return g_callbacks.run_stale(std::chrono::milliseconds(500), [&](const PspCallback& cb) {
+        static std::atomic<int> times{0};
+        const int n = times.fetch_add(1) + 1;
+        const PspThread* self = psp_get_current_thread();
+        if (n <= 10 || n % 100 == 0) std::fprintf(stderr,
+            "[HLE] callback uid=%d (\"%s\") ran late, after %lld ms, on \"%s\" (%d so far)\n",
+            cb.uid, cb.name, static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - cb.since).count()), self ? self->name : "-", n);
+        call_callback(rdram, ctx, cb);
+    });
+}
+
+static std::atomic<bool> g_cb_elsewhere{false};
+void psp_kernel_callbacks_elsewhere(bool on) { g_cb_elsewhere.store(on, std::memory_order_relaxed); }
+
 static void hle_sceKernelCheckCallback(
     uint8_t* rdram, recomp_context* ctx
 ) {
     psp_adhoc_pump(rdram, ctx);  // ad-hoc handlers/callbacks queued by the network thread
-    // Iterate callbacks looking for pending dispatch
-    for (auto& [id, cb] : g_callbacks) {
-        if (!cb.pending) {
-            continue;
+    bool ran = false;
+    if (g_callbacks.pending() != 0) {
+        if (callbacks_old_way()) {
+            ran = g_callbacks.run_any([&](const PspCallback& cb) { call_callback(rdram, ctx, cb); });
+        } else {
+            ran = run_own_callbacks(rdram, ctx, 4000) > 0;
+            ran |= g_cb_elsewhere.load(std::memory_order_relaxed)
+                       ? g_callbacks.run_stale(std::chrono::milliseconds(0), [&](const PspCallback& cb) { call_callback(rdram, ctx, cb); })
+                       : run_late_callback(rdram, ctx);
         }
-        cb.pending = false;
-
-        FuncPtr fn = RECOMP_LOOKUP(cb.func_addr);
-        if (!fn) {
-            std::fprintf(stderr,
-                "[HLE] CheckCallback: LOOKUP_MISS for "
-                "cb uid=%d func=0x%08X\n",
-                cb.uid, cb.func_addr);
-            continue;
-        }
-
-        // Save registers that callback will clobber
-        int32_t saved_a0 = ctx->r[4];
-        int32_t saved_a1 = ctx->r[5];
-        int32_t saved_a2 = ctx->r[6];
-        int32_t saved_ra = ctx->r[31];
-
-        // PSP callback ABI (PPSSPP HLE/sceKernelThread.cpp):
-        // a0=notify_count, a1=notify_arg, a2=common_arg
-        ctx->r[4] = cb.notify_count;
-        ctx->r[5] = cb.notify_arg;
-        ctx->r[6] = static_cast<int32_t>(cb.user_arg);
-        ctx->r[31] = 0;  // ra=0 so callback returns cleanly
-
-        std::fprintf(stderr,
-            "[HLE] CheckCallback: DISPATCHING cb uid=%d "
-            "func=0x%08X notify_count=%d notify_arg=%d "
-            "user_arg=0x%08X\n",
-            cb.uid, cb.func_addr, cb.notify_count,
-            cb.notify_arg, cb.user_arg);
-
-        // Game-module observer (#47 P5 seam): address-keyed callback
-        // diagnostics live in the game module, not here.
-        if (g_callback_dispatch_observer != nullptr) {
-            g_callback_dispatch_observer(
-                rdram, cb.func_addr, cb.notify_arg);
-        }
-
-        fn(rdram, ctx);
-
-        std::fprintf(stderr,
-            "[HLE] CheckCallback: RETURNED from cb uid=%d "
-            "func=0x%08X v0=0x%08X\n",
-            cb.uid, cb.func_addr,
-            static_cast<uint32_t>(ctx->r[2]));
-
-        // Restore caller registers
-        ctx->r[4] = saved_a0;
-        ctx->r[5] = saved_a1;
-        ctx->r[6] = saved_a2;
-        ctx->r[31] = saved_ra;
-
-        // Return count=1 (one callback dispatched)
-        ctx->r[2] = 1;
-        return;
     }
-
-    // No pending callbacks
-    ctx->r[2] = 0;
+    ctx->r[2] = ran ? 1 : 0;
 }
-
-// ---- Callback Check (called from *CB HLE variants) ----
 
 void psp_kernel_check_callbacks(
     uint8_t* rdram, recomp_context* ctx
@@ -667,26 +709,34 @@ void psp_kernel_check_callbacks(
     hle_sceKernelCheckCallback(rdram, ctx);
 }
 
+int psp_kernel_run_callbacks(uint8_t* rdram, recomp_context* ctx, int64_t budget_us) {
+    if (g_callbacks.pending() == 0 || callbacks_old_way()) return 0;
+    if (g_cb_elsewhere.load(std::memory_order_relaxed)) return run_late_callback(rdram, ctx) ? 1 : 0;
+    return run_own_callbacks(rdram, ctx, budget_us);
+}
+
+void psp_kernel_run_callback(uint8_t* rdram, recomp_context* ctx, int cbId) {
+    if (callbacks_old_way()) { hle_sceKernelCheckCallback(rdram, ctx); return; }   // (the first pending one, whichever that is)
+    g_callbacks.run_uid(cbId, [&](const PspCallback& cb) { call_callback(rdram, ctx, cb); });
+}
+
 // ---- Callback Notification (called from IO subsystem) ----
 
 void psp_kernel_notify_callback(int cbId, int notifyArg) {
-    auto it = g_callbacks.find(cbId);
-    if (it == g_callbacks.end()) {
+    PspCallback was;
+    if (!g_callbacks.notify(cbId, notifyArg, &was)) {
         return;
     }
-    static int notify_log_count = 0;
-    if (notify_log_count < 200) {
+    static std::atomic<int> notify_log_count{0};
+    if (notify_log_count.load(std::memory_order_relaxed) < 60) {
         std::fprintf(stderr,
             "[HLE] notify_callback(cbId=%d, notifyArg=0x%08X) "
             "was_pending=%d old_arg=0x%08X\n",
             cbId, static_cast<uint32_t>(notifyArg),
-            it->second.pending ? 1 : 0,
-            static_cast<uint32_t>(it->second.notify_arg));
-        notify_log_count++;
+            was.pending ? 1 : 0,
+            static_cast<uint32_t>(was.notify_arg));
+        notify_log_count.fetch_add(1, std::memory_order_relaxed);
     }
-    it->second.pending = true;
-    it->second.notify_count++;
-    it->second.notify_arg = notifyArg;
 }
 
 static void hle_sceKernelSuspendThread(

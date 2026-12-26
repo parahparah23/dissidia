@@ -5,7 +5,7 @@ Usage: setup_from_iso.py <game.iso> <workdir> [options]
 
 Creates, under <workdir>:
   disc0/PSP_GAME/SYSDIR/EBOOT.BIN   decrypted ELF (what the runtime boots)
-  disc0/PSP_GAME/SYSDIR/BOOT.BIN    same decrypted ELF
+  disc0/PSP_GAME/SYSDIR/...         the other small files (a firmware update on some discs), without those that hold only zeros
   disc0/PSP_GAME/USRDIR/...         everything under USRDIR (PACKAGE.BIN, OVL_*.ELF, MODULE/, BGM/, MOVIE/ ...)
   disc0/PSP_GAME/PARAM.SFO, ICON0.PNG ... (small metadata files, if present)
   EBOOT.enc.bin                     original encrypted EBOOT.BIN from the ISO
@@ -314,6 +314,17 @@ class Iso9660:
             else:
                 yield p, r
 
+    def is_zero(self, rec, chunk=8 << 20):
+        """Does the file hold only zeros (padding of the disc image)? Stops reading at the first block with anything else."""
+        self.f.seek(rec["extent"] * SECTOR)
+        left = rec["size"]
+        while left > 0:
+            b = self.f.read(min(chunk, left))
+            if not b or b != bytes(len(b)):
+                return False
+            left -= len(b)
+        return True
+
     def read_file(self, rec, dest, want_md5=False, progress=None, chunk=8 << 20):
         """Stream a file record to the path dest (never holds the whole file in memory)."""
         h = hashlib.md5() if want_md5 else None
@@ -532,6 +543,9 @@ def extract(iso, workdir, force):
         for rel, r in iso.walk(sysdir):
             if rel.upper() in ("EBOOT.BIN", "BOOT.BIN"):
                 continue
+            if r["size"] >= 1 << 20 and iso.is_zero(r):   # the EU PSN image: 43 MB. A mod patch that copies from them takes the zeros from its disc table.
+                print("  SYSDIR/%s holds only zeros (%s): not copied" % (rel, fmt_size(r["size"])))
+                continue
             if r["size"] <= 64 << 20:
                 iso.read_file(r, os.path.join(disc, "SYSDIR", rel))
 
@@ -613,8 +627,7 @@ def postprocess(workdir, pspdecrypt, decrypted=None):
     disc = os.path.join(discdir.disc_dir(workdir), "PSP_GAME")
     sysdir = os.path.join(disc, "SYSDIR")
     os.makedirs(sysdir, exist_ok=True)
-    shutil.copy2(dec, os.path.join(sysdir, "EBOOT.BIN"))
-    shutil.copy2(dec, os.path.join(sysdir, "BOOT.BIN"))
+    shutil.copy2(dec, os.path.join(sysdir, "EBOOT.BIN"))   # game.toml's boot_path
 
     with open(dec, "rb") as f:
         edata = f.read()
@@ -663,6 +676,9 @@ def main(argv=None):
         return 2
     os.makedirs(workdir, exist_ok=True)
 
+    for f in (sys.stdout, sys.stderr):   # a letter of a folder name that the PC's code page does not have is printed as "?"
+        if hasattr(f, "reconfigure"):
+            f.reconfigure(errors="replace")
     print("[1/4] Reading ISO %s" % iso_path)
     try:
         iso = Iso9660(iso_path)

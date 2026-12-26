@@ -2,7 +2,7 @@
 
 Research note, 2026-10-24. Source: the static recompilation (`work/output/generated`, `work/overlays/battle/generated`,
 read with `work/magi_re/fn.py`), the EBOOT image (`work/eboot_image.bin`, base 0x08804000), the battle overlay image
-(`overlays/battle/data_sections.cpp`, segment 0x089DD4C0), the battle parameter pack `spec` records
+(`work/OVL_BATTLE_APP.bin`, loaded at 0x089DD4C0), the battle parameter pack `spec` records
 (`work/mods/by_crc/93307c1c.bin`, 40 records of 380 bytes from file offset 0x248) and the atkp / timeline / motion-map
 sections of the 31 retail fighters (`work/exmode_re/all/*.objx`, unpacked with `charmod_objx.unpack`). Nothing in the
 game, mods, tools or studio was changed. Follows on from [../hit-contact/README.md](../hit-contact/README.md) (the

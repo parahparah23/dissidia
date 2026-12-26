@@ -60,6 +60,9 @@ extern std::atomic<int64_t>  g_injected_ranalog_deadline_ms;
 /// Right stick as a normalised vector: x right+, y UP+ (both -1..1, radial dead
 /// zone removed and rescaled). Returns true when outside the dead zone.
 bool psp_ctrl_right_stick(float* x, float* y);
+/// How far the mouse went since the last call, in its own steps (x right+, y down+), while the mouse camera has captured it;
+/// false when it has not.
+bool psp_ctrl_take_mouse_look(float* x, float* y);
 /// True once per camera re-center request (R3 on a pad, or the C key); false otherwise.
 bool psp_ctrl_take_camera_recenter();
 /// A game module says whether a fight with a free camera is up (Dissidia: the battle overlay). While it is:
@@ -112,19 +115,31 @@ void psp_install_signal_handlers();
 
 // ---- Button prompts: what the game's button symbols should look like (games/<id>/runtime redraws them) ----
 enum PspPromptStyle { PSP_PROMPT_PSP = 0, PSP_PROMPT_XBOX = 1, PSP_PROMPT_PLAYSTATION = 2, PSP_PROMPT_NINTENDO = 3, PSP_PROMPT_KEYBOARD = 4 };
-enum PspPromptPos { PSP_POS_SOUTH = 0, PSP_POS_EAST = 1, PSP_POS_WEST = 2, PSP_POS_NORTH = 3 };
+enum PspPromptButton { PSP_BTN_CROSS, PSP_BTN_CIRCLE, PSP_BTN_SQUARE, PSP_BTN_TRIANGLE, PSP_BTN_L, PSP_BTN_R, PSP_BTN_START, PSP_BTN_SELECT, PSP_BTN_COUNT };
+/// Where the pad button (or key) is that presses a PSP button: one of the four face buttons by its place (its letter or shape follows from
+/// place and style), the pad's own Start or Select, a direction (D-pad or arrow key), or any other button or key, which only has a name.
+enum PspPromptPos { PSP_POS_NONE = -1 /* nothing presses it */, PSP_POS_SOUTH = 0, PSP_POS_EAST, PSP_POS_WEST, PSP_POS_NORTH, PSP_POS_START, PSP_POS_SELECT,
+                    PSP_POS_UP, PSP_POS_RIGHT, PSP_POS_DOWN, PSP_POS_LEFT, PSP_POS_NAMED };
+struct PspPromptLabel {
+    int8_t pos;                               // PspPromptPos
+    char name[23];                            // as the pad or the key is printed, short (UTF-8): "A", "Cross", "RB", "OPTIONS", "SPACE"; "" with PSP_POS_NONE
+};
 struct PspPrompts {
     int style;                                // PspPromptStyle
-    int cross, circle, square, triangle;      // PspPromptPos of the pad button that sends each PSP face button
-    bool numbered_shoulders;                  // L1 / R1 (PlayStation, Steam Deck) instead of LB / RB
-    bool lr_on_triggers;                      // the PSP's L and R are on the triggers (Controls > Swap shoulders and triggers)
-    char key_names[8][12];                    // keyboard style: the key for cross, circle, square, triangle, L, R, START, SELECT ("" none)
+    PspPromptLabel button[PSP_BTN_COUNT];     // what presses each PSP button (PspPromptButton) in the current layout
 };
 /// The setting: -1 Automatic (the device player 1 used last), else a PspPromptStyle.
 void psp_input_set_prompt_setting(int setting);
 int psp_input_prompt_setting();
 /// What to draw now (thread-safe; any thread).
 PspPrompts psp_input_prompts();
+/// Counts the changes of it: a picture with prompts in it is drawn again when this has moved.
+uint32_t psp_input_prompts_rev();
+/// The same for the settings menu, which reads the pad itself, not through the layout: `button` holds the pad's own buttons, named by the PSP button
+/// in their place (Cross: SDL's A, L: the left shoulder, Start: Start). Never the keyboard's keys.
+PspPrompts psp_input_menu_prompts();
+/// What player 1 uses, for a menu that comes up on its own: 0 a controller, 1 the keyboard, 2 the on-screen touch controls. Main thread.
+int psp_input_device();
 /// Controls > L / R Buttons: false shoulders (LB / RB press L / R, as the triggers do unless PSPRECOMP_PAD_L2 / R2 say otherwise),
 /// true triggers (LT / RT press L / R, the shoulders nothing; the prompts name the triggers).
 void psp_input_set_lr_triggers(bool on);
@@ -135,6 +150,7 @@ void psp_input_remap_changed();
 struct PspPadSubject {
     bool present = false, deck = false, generic = false, steam_virtual = false;
     int style = 1;                        // PspPromptStyle of the physical pad (names of its buttons)
+    int sdl_type = 0;                     // SDL_GameControllerType
     std::string guid, name, type, ids;    // ids: "vid:pid, mapping source" for the info line
 };
 PspPadSubject psp_input_layout_pad();

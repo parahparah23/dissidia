@@ -45,11 +45,14 @@ using Values = std::vector<uint32_t>;
 std::mutex g_mu;
 const char* const* g_names = nullptr;
 int g_name_count = 0;
-std::map<uint32_t, Values> g_local;            // frame -> values not compared yet
-std::map<Mac, std::map<uint32_t, Values>> g_remote;
+constexpr uint32_t NEAR_FRAMES = 64;           // two players of one battle are never this far apart: a bigger step back in a frame number is another battle
+struct Local { Values v; bool bad = false; };   // bad: this frame differed from some player already (g_mismatched counts frames, not pairs)
+struct Remote { std::map<uint32_t, Values> v; uint32_t last = 0; };   // values that came before ours; last: the newest frame heard from that player
+std::map<uint32_t, Local> g_local;             // frame -> our values, kept for KEEP_FRAMES: every other player's are compared with them
+std::map<Mac, Remote> g_remote;
 uint32_t g_last_local = 0;
-bool g_have_local = false;
-uint64_t g_compared = 0, g_mismatched = 0;
+bool g_have_local = false, g_over = false;     // over: the battle flag fell, the next battle's values may come before ours
+uint64_t g_compared = 0, g_mismatched = 0;     // pairs / frames
 int g_reports = 0;                             // mismatching frames reported in full so far (the first few: tells a fixed difference, e.g. leftover memory, from a growing one, e.g. float drift)
 int64_t g_next_summary = 0;
 std::deque<PspNetMismatch> g_events;               // mismatches not yet taken by the game module (capped)
@@ -69,6 +72,7 @@ std::string (*g_mode_hook)() = nullptr;
 std::deque<int64_t> g_auto_sent;               // times of the automatic uploads (AUTO_PER_HOUR per hour)
 std::atomic<int> g_auto_result{0};             // set by the upload thread: 1 sent (toast), 2 failed (quiet)
 constexpr int AUTO_PER_HOUR = 30;   // no GitHub issue is made for these (stored privately), so allow one for nearly every match
+constexpr const char* BATTLE_MARK = "[NETSYNC] battle begins";   // log line at the start of every online battle: where the report's log begins
 
 int64_t now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -86,7 +90,8 @@ void summary(const char* why) {   // caller holds g_mu
                      (unsigned long long)g_mismatched);
 }
 
-void compare(const Mac& peer, uint32_t frame, const Values& mine, const Values& theirs) {   // caller holds g_mu
+void compare(const Mac& peer, uint32_t frame, Local& ours, const Values& theirs) {   // caller holds g_mu
+    const Values& mine = ours.v;
     g_compared++;
     int differ = 0, first = -1;
     const size_t n = std::min(mine.size(), theirs.size());
@@ -94,13 +99,16 @@ void compare(const Mac& peer, uint32_t frame, const Values& mine, const Values& 
         if (mine[i] != theirs[i]) { if (first < 0) first = (int)i; differ++; }
     if (mine.size() != theirs.size()) differ++;
     if (!differ) return;
-    g_mismatched++;
+    const bool news = !ours.bad;   // the first player this frame differs from
+    ours.bad = true;
+    if (news) g_mismatched++;
     if (first >= 0 && g_events.size() < 32) {
         PspNetMismatch e{}; e.frame = frame; std::memcpy(e.mac, peer.data(), 6);
         for (size_t i = 0; i < n && e.count < 96; i++) if (mine[i] != theirs[i]) e.fields[e.count++] = (uint16_t)i;
         g_events.push_back(e);
     }
-    if (g_reports >= 3 && (g_mismatched % 150) == 0) {   // later on: which fields still differ (a fixed word or a spreading split)
+    static const uint64_t say = std::max(1, 150 / psp_netplay_check_every());   // checks in 150 frames (5 s)
+    if (news && g_reports >= 3 && (g_mismatched % say) == 0) {   // later on: which fields still differ (a fixed word or a spreading split)
         std::string names;
         for (size_t i = 0; i < n; i++) if (mine[i] != theirs[i]) { names += ' '; names += field_name((int)i); }
         std::fprintf(stderr, "[NETSYNC] frame %u: %d fields differ:%s\n", frame, differ, names.c_str());
@@ -109,7 +117,7 @@ void compare(const Mac& peer, uint32_t frame, const Values& mine, const Values& 
     // of them, see docs/multiplayer.md "Persistent desync"): the first toast lasts 6 s only, so say it again every ~5 s
     // of mismatching with what to do.
     static const bool old_toast = std::getenv("PSPRECOMP_DESYNC_TOAST_OLD") != nullptr;
-    if (!old_toast && g_mismatched >= 150 && (g_mismatched % 150) == 0 && (!g_rb_owns.load() || g_mismatched >= 900)) {
+    if (news && !old_toast && g_mismatched >= say && (g_mismatched % say) == 0 && (!g_rb_owns.load() || g_mismatched >= 6 * say)) {
         std::fprintf(stderr, "[NETSYNC] still out of sync with %s after %llu mismatched frames: the fight differs on the machines (other build, other mods, other save data): leave the match from the pause menu\n",
                      mac_str(peer).c_str(), (unsigned long long)g_mismatched);
         // Name the player this machine differs from when known.
@@ -128,7 +136,7 @@ void compare(const Mac& peer, uint32_t frame, const Values& mine, const Values& 
             if (g_mode_hook) d.mode = g_mode_hook();
         }
         d.any = true;
-        d.count++;
+        if (news) d.count++;
         if (d.peers.size() < 8) d.peers.insert(mac_str(peer));
     }
     if (g_reports >= 3) return;
@@ -151,10 +159,12 @@ void compare(const Mac& peer, uint32_t frame, const Values& mine, const Values& 
 }
 
 void prune(uint32_t newest) {   // caller holds g_mu
-    auto old = [&](uint32_t f) { return f + KEEP_FRAMES < newest || f > newest + KEEP_FRAMES; };
-    for (auto it = g_local.begin(); it != g_local.end();) it = old(it->first) ? g_local.erase(it) : std::next(it);
-    for (auto& [mac, m] : g_remote)
-        for (auto it = m.begin(); it != m.end();) it = old(it->first) ? m.erase(it) : std::next(it);
+    auto cut = [&](auto& m) {
+        m.erase(m.begin(), m.lower_bound(newest > KEEP_FRAMES ? newest - KEEP_FRAMES : 0));
+        m.erase(m.upper_bound(newest + KEEP_FRAMES), m.end());
+    };
+    cut(g_local);
+    for (auto& [mac, r] : g_remote) cut(r.v);
 }
 }  // namespace
 
@@ -168,7 +178,7 @@ void finish_match() {
         d = std::move(g_desync);
         g_desync = MatchDesync();
     }
-    std::fprintf(stderr, "[NETSYNC] match had a desync (first frame %u, %s, %llu frames)\n", d.first_frame, d.first_field.c_str(), (unsigned long long)d.count);
+    std::fprintf(stderr, "[NETSYNC] match had a desync (first frame %u, %s, %llu checked frames)\n", d.first_frame, d.first_field.c_str(), (unsigned long long)d.count);
     if (g_rb_seen) { g_rb_seen = false; std::fprintf(stderr, "[NETSYNC] rollback battle: its own resync handles desyncs; no automatic report\n"); return; }
     if (!psp_netplay_auto_report()) return;
     {
@@ -183,10 +193,12 @@ void finish_match() {
     p.title = "auto-desync";
     p.description = "Sent automatically after a lock-step match went out of sync.";
     p.include_dump = false;
+    p.log_mark = BATTLE_MARK;
+    p.hold = [] { return psp_netplay_in_battle(); };   // (the retry two minutes later may fall into the next battle)
     std::string peers;
     for (const auto& m : d.peers) peers += (peers.empty() ? "" : ",") + m;
     p.desync = {{"build", psp_git_commit()}, {"mode", d.mode}, {"first_frame", std::to_string(d.first_frame)}, {"first_field", d.first_field},
-                {"fields", d.fields}, {"count", std::to_string(d.count)}, {"peers", peers}};
+                {"fields", d.fields}, {"count", std::to_string(d.count * static_cast<uint64_t>(psp_netplay_check_every()))}, {"peers", peers}};   // (count: in frames)
     if (psp_settings_report_contact()) p.contact = psp_report::contact_lines();   // names only when "Include my names" is on, as for a normal report
     psp_report::send_background(p, [](bool ok) { g_auto_result.store(ok ? 1 : 2); });
 }
@@ -194,7 +206,15 @@ void finish_match() {
 
 void psp_netplay_frame_end(bool battle) {
     g_frame.fetch_add(1, std::memory_order_relaxed);
-    if (g_battle.exchange(battle, std::memory_order_relaxed) && !battle) finish_match();
+    const bool was = g_battle.exchange(battle, std::memory_order_relaxed);
+    if (battle && !was && psp_adhoc_in_session()) std::fprintf(stderr, "%s\n", BATTLE_MARK);
+    if (was && !battle) {
+        finish_match();
+        std::lock_guard<std::mutex> lk(g_mu);   // nothing of this battle may meet the next one, whose frame numbers start again
+        g_local.clear();
+        g_remote.clear();
+        g_over = true;
+    }
     const int r = g_auto_result.exchange(0);
     if (r == 1) ge_draw_toast("A sync problem happened in that match. A report was sent to the developer", 6000, 40);
 }
@@ -204,6 +224,7 @@ bool psp_netplay_take_mismatch(PspNetMismatch* out) {
     *out = g_events.front(); g_events.pop_front();
     return true;
 }
+bool psp_netplay_in_battle() { return g_battle.load(std::memory_order_relaxed); }
 bool psp_netplay_auto_report() {
     int a = g_auto.load(std::memory_order_relaxed);
     if (a < 0) { const char* e = std::getenv("PSPRECOMP_AUTO_DESYNC"); a = (e && e[0] == '0') ? 0 : 1; g_auto.store(a, std::memory_order_relaxed); }
@@ -240,11 +261,11 @@ static std::atomic<bool> g_rollback{false};
 void psp_netplay_set_rb_owns_repair(bool on) { g_rb_owns.store(on, std::memory_order_relaxed); if (on) g_rb_seen = true; }
 void psp_netplay_set_rollback(bool on) { g_rollback.store(on, std::memory_order_relaxed); }
 bool psp_netplay_rollback() { return g_rollback.load(std::memory_order_relaxed); }
-int psp_netplay_pick_delay() {
+int psp_netplay_pick_delay(const uint8_t (*macs)[6], int n) {
     const int set = psp_netplay_delay_setting();
     if (set != PSP_NETPLAY_AUTO_DELAY) return set;
-    const int rtt = psp_adhoc_ping_ms(), jit = psp_adhoc_ping_jitter_ms();
-    const int loss = psp_adhoc_ping_loss_permille();
+    int jit = -1, loss = 0;
+    const int rtt = psp_adhoc_ping_stats(macs, n, &jit, &loss);
     // A path that loses packets (1 % of the pings or more): one frame more. A lost packet's words come with the next
     // one, a frame later, and with jitter on top the delay for a clean path is one frame short for it.
     const int d = rtt < 0 ? PSP_NETPLAY_DEFAULT_DELAY : std::min(PSP_NETPLAY_MAX_DELAY, psp_netplay_delay_for(rtt, jit) + (loss >= 10 ? 1 : 0));
@@ -264,6 +285,10 @@ bool psp_netplay_sync_check() {
     return c != 0;
 }
 void psp_netplay_set_sync_check(bool on) { g_check.store(on ? 1 : 0, std::memory_order_relaxed); }
+int psp_netplay_check_every() {
+    static const int every = [] { const char* e = std::getenv("PSPRECOMP_NETSYNC_EVERY"); return e && *e ? std::clamp(std::atoi(e), 1, 30) : 10; }();
+    return every;
+}
 
 void psp_netplay_set_fields(const char* const* names, int count) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -280,25 +305,27 @@ void psp_netplay_submit_state(uint32_t frame, const uint32_t* values, int count)
             summary("battle over");
             if (g_desync.any) { lk.unlock(); finish_match(); lk.lock(); }
             g_local.clear();
-            for (auto& [mac, m] : g_remote)
-                for (auto it = m.begin(); it != m.end();) it = it->first >= frame + KEEP_FRAMES ? m.erase(it) : std::next(it);
+            for (auto& [mac, r] : g_remote) {   // what is left from the old battle
+                r.v.erase(r.v.lower_bound(frame + NEAR_FRAMES), r.v.end());
+                r.last = r.v.empty() ? 0 : r.v.rbegin()->first;
+            }
             g_compared = g_mismatched = 0;
             g_reports = 0;
             g_events.clear();
             g_first_bad.store(0xFFFFFFFFu, std::memory_order_relaxed);
         }
         g_have_local = true;
+        g_over = false;
         g_last_local = frame;
-        Values v(values, values + count);
-        bool matched = false;
-        for (auto& [mac, m] : g_remote) {
-            auto it = m.find(frame);
-            if (it == m.end()) continue;
-            compare(mac, frame, v, it->second);
-            m.erase(it);
-            matched = true;
+        Local& l = g_local[frame];
+        l.v.assign(values, values + count);
+        l.bad = false;
+        for (auto& [mac, r] : g_remote) {
+            auto it = r.v.find(frame);
+            if (it == r.v.end()) continue;
+            compare(mac, frame, l, it->second);
+            r.v.erase(it);
         }
-        if (!matched) g_local[frame] = std::move(v);
         prune(frame);
         const int64_t t = now_ms();
         if (t >= g_next_summary) {
@@ -321,19 +348,22 @@ void psp_netplay_on_message(const uint8_t src_mac[6], const uint8_t* data, size_
     if (n < MSG_HDR + 4 * count || !psp_netplay_sync_check()) return;
     uint32_t frame;
     std::memcpy(&frame, data + 8, 4);
+    if (frame % static_cast<uint32_t>(psp_netplay_check_every())) return;   // no values of ours for it (an older build sends every frame)
     Values v(count);
     std::memcpy(v.data(), data + MSG_HDR, 4 * count);
     Mac mac;
     std::memcpy(mac.data(), src_mac, 6);
     std::lock_guard<std::mutex> lk(g_mu);
-    auto it = g_local.find(frame);
-    if (it != g_local.end()) {
-        compare(mac, frame, it->second, v);
-        g_local.erase(it);   // (with more than one other player the first answer is the one compared)
-        return;
+    Remote& r = g_remote[mac];
+    if (frame + NEAR_FRAMES < r.last) {   // that player's next battle (or a very late packet)
+        if (!g_over) return;
+        r = Remote{};
     }
-    if (g_have_local && (frame + KEEP_FRAMES < g_last_local)) return;   // too old: this side has moved on
-    g_remote[mac][frame] = std::move(v);
+    r.last = std::max(r.last, frame);
+    auto it = g_local.find(frame);
+    if (it != g_local.end()) { compare(mac, frame, it->second, v); return; }   // (kept: every player's answer is compared)
+    if (g_have_local && !g_over && frame + KEEP_FRAMES < g_last_local) return;   // too old: this side has moved on
+    r.v[frame] = std::move(v);
 }
 
 bool psp_netplay_trace_on() { return g_trace; }

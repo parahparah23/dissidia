@@ -1,6 +1,7 @@
 #include "psp_spike.h"
 #include "psp_tex_pack.h"
 #include "psp_platform.h"
+#include "psp_mem_report.h"
 #include "hle/psp_hle_io.h"
 
 #include <zlib.h>
@@ -89,8 +90,8 @@ struct State {
     size_t up_bytes = 0;
     size_t up_budget = 192u << 20;
     // Decoded replacement pixels (LRU), so a texture-cache miss does not re-read and re-decode the PNG on the render
-    // thread (a visible hitch). PSPRECOMP_TEXPACK_CACHE_MB, default 384. astc: holds the .astc file itself (blocks for
-    // the GPU, issue #145) instead; px is then empty.
+    // thread (a visible hitch). PSPRECOMP_TEXPACK_CACHE_MB, default a thirty-second of the RAM, 128 to 384 MB. astc:
+    // holds the .astc file itself (blocks for the GPU, issue #145) instead; px is then empty.
     struct ReplEntry { std::vector<uint8_t> px; int w, h; std::list<uint64_t>::iterator lru; std::vector<uint8_t> astc; };
     std::unordered_map<uint64_t, ReplEntry> repl_cache;
     std::list<uint64_t> repl_lru;              // front = most recently used
@@ -180,6 +181,7 @@ void init_once() {
     }
     bool want_replace = !((e = std::getenv("PSPRECOMP_TEX_REPLACE")) && e[0] == '0');
     if ((e = std::getenv("PSPRECOMP_TEXPACK_CACHE_MB")) && e[0]) g.repl_budget = (size_t)std::strtoull(e, nullptr, 10) << 20;
+    else if (const int64_t ram = psp_mem::system_ram(); ram > 0) g.repl_budget = (size_t)std::clamp(ram / 32, int64_t(128) << 20, int64_t(384) << 20);
     if ((e = std::getenv("PSPRECOMP_TEXPACK_SLOW_MS")) && e[0]) g.slow_ms = std::atof(e);
 
     if ((e = std::getenv("PSPRECOMP_TEXPACK")) && e[0]) {
@@ -286,6 +288,11 @@ void psp_texpack_watch(uint64_t id) {
     std::lock_guard<std::mutex> lk(g_watch_mu);
     g_watch[id];
     g_watch_any = true;
+}
+void psp_texpack_unwatch(uint64_t id) {
+    std::lock_guard<std::mutex> lk(g_watch_mu);
+    g_watch.erase(id);
+    g_watch_any = !g_watch.empty();
 }
 bool psp_texpack_watching() { return g_watch_any.load(std::memory_order_relaxed); }
 bool psp_texpack_is_watched(uint64_t id) {
@@ -463,7 +470,7 @@ struct AsyncDone { std::vector<uint8_t> px; int w = 0, h = 0; bool ok = false; s
 // What the caller can take as GPU blocks: an .astc file is kept compressed (not decoded) when the GPU samples ASTC and
 // the file needs no mip levels it does not have; the rule is the texture binder's own (psp_ge_texture.cpp: mips when
 // the replacement is more than 2x the original, or with anisotropic filtering).
-struct Want { bool astc = false; int orig_w = 0, orig_h = 0; bool mips_always = false; };
+struct Want { bool astc = false; int orig_w = 0, orig_h = 0; bool mips_always = false; int max_w = 0; };
 struct AsyncJob { uint64_t id; std::string path; Want want; };
 std::atomic<bool> g_gpu_astc{false};
 
@@ -480,6 +487,24 @@ struct Async {
 std::atomic<bool> g_async_on{false};
 Async* g_async = nullptr;
 thread_local uint64_t t_pending = 0;
+
+// Half the size: the mean of each four pixels, colours weighted by their alpha.
+void halve(std::vector<uint8_t>& px, int& w, int& h) {
+    const int nw = w / 2, nh = h / 2;
+    std::vector<uint8_t> out((size_t)nw * nh * 4);
+    for (int y = 0; y < nh; y++) {
+        const uint8_t* a = px.data() + (size_t)y * 2 * w * 4;
+        const uint8_t* b = a + (size_t)w * 4;
+        uint8_t* to = out.data() + (size_t)y * nw * 4;
+        for (int x = 0; x < nw; x++, a += 8, b += 8, to += 4) {
+            const uint32_t sum = (uint32_t)a[3] + a[7] + b[3] + b[7];
+            for (int c = 0; c < 3; c++)
+                to[c] = sum ? (uint8_t)((a[c] * a[3] + a[4 + c] * a[7] + b[c] * b[3] + b[4 + c] * b[7] + sum / 2) / sum) : 0;
+            to[3] = (uint8_t)((sum + 2) / 4);
+        }
+    }
+    px.swap(out); w = nw; h = nh;
+}
 
 bool read_decode(const std::string& path, AsyncDone& d, const Want& want = Want{}) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -503,6 +528,8 @@ bool read_decode(const std::string& path, AsyncDone& d, const Want& want = Want{
     }
     d.ok = !file.empty() && (psp_astc_is(file.data(), file.size()) ? psp_astc_decode_rgba(file.data(), file.size(), d.px, d.w, d.h, &d.err)
                                                                    : psp_png_decode_rgba(file.data(), file.size(), d.px, d.w, d.h, &d.err));
+    if (d.ok && want.max_w > 0)
+        while (d.w > want.max_w && d.h > 1) halve(d.px, d.w, d.h);
     d.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return d.ok;
 }
@@ -584,6 +611,8 @@ bool load_cached(uint64_t id, const std::string& path, PspTexReplacement& out, c
             g.repl_lru.push_front(id);
             g.repl_cache[id] = State::ReplEntry{d.px, d.w, d.h, g.repl_lru.begin(), d.astc};
             g.repl_bytes += sz;
+            static std::atomic<int64_t>& own = psp_mem::owner("texture pack");
+            own.store((int64_t)g.repl_bytes, std::memory_order_relaxed);
         }
         if (!blocks) { out.rgba = std::move(d.px); return true; }
         if (want.astc) { out.astc = std::move(d.astc); return true; }
@@ -638,7 +667,7 @@ void apply_changed() {
     for (const auto& c : v) {
         const uint64_t id = c.first;
         if (auto it = g.repl_cache.find(id); it != g.repl_cache.end()) { g.repl_bytes -= it->second.px.size() + it->second.astc.size(); g.repl_lru.erase(it->second.lru); g.repl_cache.erase(it); }
-        g.up_cache.erase(id);
+        if (auto u = g.up_cache.find(id); u != g.up_cache.end()) { g.up_bytes -= u->second.px.size(); g.up_cache.erase(u); }
         g.bad.erase(id);
         {   // the updater may have put an .astc (phone pack) or a .png there
             char stem[24]; std::snprintf(stem, sizeof stem, "/%016llx", (unsigned long long)id);
@@ -700,7 +729,7 @@ bool psp_texpack_load_replacement_ex(uint64_t id, const PspTexWant& w, PspTexRep
     auto xd = g.extra_dir.find(id);
     Want want;
     want.astc = is_astc && w.blocks_ok && g_gpu_astc.load(std::memory_order_relaxed);
-    want.orig_w = w.orig_w; want.orig_h = w.orig_h; want.mips_always = w.mips_always;
+    want.orig_w = w.orig_w; want.orig_h = w.orig_h; want.mips_always = w.mips_always; want.max_w = w.max_w;
     const bool ok = load_cached(id, (xd != g.extra_dir.end() ? xd->second : g.dir) + name, out, want);
     static const bool log_ids = std::getenv("PSPRECOMP_TEXPACK_LOG_IDS") != nullptr;   // one line per id the first time it is bound
     if (ok && log_ids) {
@@ -710,6 +739,12 @@ bool psp_texpack_load_replacement_ex(uint64_t id, const PspTexWant& w, PspTexRep
     return ok;
 }
 
+bool psp_texpack_has(uint64_t id) {
+    init_once();
+    apply_changed();
+    return g.replace && g.pack.count(id) && !g.bad.count(id);
+}
+
 bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& w, int& h) {
     PspTexReplacement r;
     if (!psp_texpack_load_replacement_ex(id, PspTexWant{}, r)) return false;
@@ -717,9 +752,10 @@ bool psp_texpack_load_replacement(uint64_t id, std::vector<uint8_t>& rgba, int& 
     return true;
 }
 
-namespace { thread_local const uint8_t* t_edit_base = nullptr; thread_local int t_edit_bw = 0, t_edit_bh = 0; }
-void psp_texpack_set_edit_base(const uint8_t* rgba, int w, int h) { t_edit_base = rgba; t_edit_bw = w; t_edit_bh = h; }
-const uint8_t* psp_texpack_edit_base(int& w, int& h) { w = t_edit_bw; h = t_edit_bh; return t_edit_base; }
+namespace { PspTexEditBaseFn g_edit_base; uint32_t g_edit_base_stamp = 0; }   // the render thread's, only set while the editor runs
+void psp_texpack_set_edit_base(uint32_t stamp, PspTexEditBaseFn get) { g_edit_base_stamp = get ? (stamp ? stamp : 1u) : 0u; g_edit_base = std::move(get); }
+uint32_t psp_texpack_edit_base_stamp() { return g_edit_base_stamp; }
+const uint8_t* psp_texpack_edit_base(int& w, int& h) { w = h = 0; return g_edit_base ? g_edit_base(w, h) : nullptr; }
 
 // Any thread: reads + decodes the main pack's file now (no cache, no async worker), for one-off users off the render thread.
 // shortcut: reads g.dir/g.replace without the render thread's lock and only the main pack dir; fine once the pack is set up.
@@ -938,14 +974,31 @@ std::string psp_texpack_ppsspp_key(const PspPpssppTex& t) {
 
 namespace {
 std::atomic<PspTexEditKeyedFn> g_edit_keyed{nullptr};
+std::atomic<PspTexEditMatchFn> g_edit_match{nullptr};
 std::atomic<PspTexEditFn> g_edit_fn{nullptr};
-std::atomic<unsigned> g_edit_epoch{0};
+std::atomic<unsigned> g_edit_epoch{0}, g_restyle_epoch{0};
 }  // namespace
-void psp_texpack_set_editor(PspTexEditKeyedFn keyed, PspTexEditFn edit) { g_edit_keyed = keyed; g_edit_fn = edit; g_edit_epoch++; }
+void psp_texpack_set_editor(PspTexEditKeyedFn keyed, PspTexEditMatchFn match, PspTexEditFn edit) { g_edit_keyed = keyed; g_edit_match = match; g_edit_fn = edit; g_edit_epoch++; }
 PspTexEditKeyedFn psp_texpack_editor_keyed() { return g_edit_keyed.load(std::memory_order_relaxed); }
+PspTexEditMatchFn psp_texpack_editor_match() { return g_edit_match.load(std::memory_order_relaxed); }
 PspTexEditFn psp_texpack_editor() { return g_edit_fn.load(std::memory_order_relaxed); }
 void psp_texpack_editor_changed() { g_edit_epoch++; }
 unsigned psp_texpack_editor_epoch() { return g_edit_epoch.load(std::memory_order_relaxed); }
+void psp_texpack_editor_restyled() { g_restyle_epoch++; }
+static struct { PspTexHalf h[PSP_TEX_HALVES_MAX]; int n = 0; bool drawn = false, met = false; } g_edit_halves;   // of the edit that runs: the render thread's
+bool psp_texpack_edit_halves_met() { return g_edit_halves.met; }
+void psp_texpack_edit_halves(const PspTexHalf* h, int n, bool drawn) {
+    g_edit_halves.n = std::min(n, PSP_TEX_HALVES_MAX);
+    g_edit_halves.drawn = drawn;
+    std::copy(h, h + g_edit_halves.n, g_edit_halves.h);
+}
+void psp_texpack_halves_begin(bool met) { g_edit_halves.n = 0; g_edit_halves.met = met; }
+int psp_texpack_halves_take(PspTexHalf* out, bool& drawn) {
+    std::copy(g_edit_halves.h, g_edit_halves.h + g_edit_halves.n, out);
+    drawn = g_edit_halves.drawn;
+    return g_edit_halves.n;
+}
+unsigned psp_texpack_restyle_epoch() { return g_restyle_epoch.load(std::memory_order_relaxed); }
 
 bool psp_texpack_ppsspp_lookup(const PspPpssppTex& t, std::vector<uint8_t>& rgba, int& w, int& h) {
     pp_init();

@@ -38,12 +38,17 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Length", "100"); self.send_header("Connection", "close")
             self.end_headers(); self.wfile.write(b"short")
         elif p == "/slow": time.sleep(3); self._send(200, b"late")
+        elif p == "/drip":                              # a download that takes 3 s
+            self.send_response(200); self.send_header("Content-Length", "30000"); self.send_header("Connection", "close")
+            self.end_headers()
+            for _ in range(30): self.wfile.write(b"d" * 1000); time.sleep(0.1)
         else: self._send(400, b"?")
     do_GET = do_POST = do_PUT = do_DELETE = do_PROPFIND = do_any
 
 PORTS = [0, 0]
 class S(http.server.ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 64
 
 cert, key = sys.argv[1], sys.argv[2]
 plain = S(("127.0.0.1", 0), H)

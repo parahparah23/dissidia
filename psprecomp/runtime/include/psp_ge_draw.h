@@ -1,4 +1,6 @@
 #pragma once
+#include <vector>
+#include <chrono>
 #include <cstdint>
 
 /// Computed GL viewport rectangle (FBO pixels, GL bottom-left origin) and
@@ -49,9 +51,13 @@ void ge_draw_set_hud_sides(int span, int box_min_h, bool keep_vram);
 void ge_draw_add_hud_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, int min_row, int max_dx);
 void ge_draw_add_hud_glide_piece(uint64_t id, int u0, int u1, int v0, int v1, int dx0, int dx1);
 void ge_draw_set_hud_anchor_tex(const uint64_t* ids, int n);
-// Textures by content id (ge_texture_id_at: psp_texpack_make_id of the texels, the same in every fight while addresses are not;
-// the game module turns ids on with ge_texture_want_ids) whose draws the sides never move: markers that follow a fighter.
+// Textures by content id (ge_texture_id_of: psp_texpack_make_id of the texels, the same in every fight while addresses are not;
+// the game module turns ids on with ge_texture_want_ids) whose 2D draws stay on the picture: neither the sides nor the tall window's
+// zones move them (markers that follow a fighter, the lettering before a fight).
 void ge_draw_set_hud_fixed_ids(const uint64_t* ids, int n);
+// A piece of such a texture (its uv box within [u0,u1] x [v0,v1] texels) that marks a fighter on the picture (the lock-on ring; up
+// to 4): it moves with the blended scene (ge_draw_set_follow_world) and with a changed field of view (ge_draw_set_hud_follow_scale).
+void ge_draw_add_hud_follow_piece(uint64_t id, int u0, int u1, int v0, int v1);
 // Called by the game module every frame the sides may be moved (the fight running, not paused). Any thread.
 void ge_draw_note_hud_sides();
 void ge_draw_hud_sides_off();   // at once (the pause menu opened), until the next ge_draw_note_hud_sides
@@ -80,13 +86,10 @@ void ge_draw_set_wide_hud_mode(int mode);
 int ge_draw_wide_hud_amount();
 void ge_draw_set_wide_hud_amount(int percent);
 int ge_draw_hud_bottom_rows();   // the room kept for the HUD under the touch controls, PSP rows (0 = none)
-// Textures (tex_addr & 0xFFFFFF) whose 2D draws are never pinned: markers that follow a fighter (the lock-on ring) stay on the picture.
-void ge_draw_set_hud_fixed_tex(const uint32_t* addrs, int n);
 // The world position (feet) of the target the lock-on ring is on, for gameplay frame `gen` (the interpolation tag's
-// gen): newest `cur` and the frame before `prev` (null: unknown); cur null = the target has no usable position: the
+// gen): newest `cur` and the frame before `prev` (null: unknown, or it jumped); cur null = the target has no usable position: the
 // ring gets no offset.
 void ge_draw_set_follow_world(uint32_t gen, const float* prev, const float cur[3]);
-void ge_draw_set_hud_fixed_tex_hash(const uint64_t* hashes, int n, const uint8_t* rdram);   // the same by content (FNV-1a of the first 256 bytes of the texture's memory): the address moves between builds
 // Untextured draws that never become an effect light (FX lights, docs/VULKAN_PORT.md): {vertex type, primitive, vertex count},
 // up to 8 (the 3D lock-on ring)
 void ge_draw_set_fx_light_skip_draws(const uint32_t (*sig)[3], int n);
@@ -98,12 +101,51 @@ void ge_draw_request_no_raster(int mode);
 /// Frame interpolation tag, set by the game thread before a frame's lists are enqueued. gen: gameplay frame shown;
 /// phase: how far past it, in gameplay frames (-1 off); record: this is the gameplay frame itself; seq numbers frames.
 /// 3D matrices are blended between the last two gameplay frames (PSPRECOMP_INTERP=1, default), projected ahead (=2), or
-/// off (=0). Unmatched draws and cuts stay as issued.
-struct GeInterpTag { uint32_t gen = 0, seq = 0; float phase = -1.0f; bool record = false; };
+/// off (=0). Unmatched draws and cuts stay as issued. take: record the list instead (Frame replay, below).
+struct GeInterpTag { uint32_t gen = 0, seq = 0; float phase = -1.0f; bool record = false, take = false; };
 void ge_interp_set_frame(const GeInterpTag& tag);
 void ge_draw_note_rollback();   // rollback netcode: a re-simulation just ran; the next few presents are checked (a frame that lost most of its 3D draws is not shown, the previous one stays)
 GeInterpTag ge_interp_current_tag();                // render queue: the tag a list gets at enqueue
 void ge_interp_list_tag(const GeInterpTag& tag);    // render thread: the tag of the list about to be processed
+
+/// Frame replay: a gameplay frame's list is processed once, with its own matrices, into a recording the graphics card draws again for every
+/// frame shown until the next one, each time with all matrices blended between the gameplay frame before (t = 0) and this one (t = 1). The
+/// frames in between then need no display list and next to no CPU time. Render thread only, except ge_draw_take_ok.
+struct GeTakeFrame {
+    unsigned long long id = 0;             // vkgl take
+    uint32_t gen = 0, seq = 0, key = 0;    // gameplay frame and list tag; the displayed buffer it drew
+    uint32_t epoch = 0;                    // the picture sizes it was recorded with
+    int slot = -1;                         // that buffer's render target
+    bool cam = false;                      // the scene's camera, previous (0) and own (1) view / projection, as ge_draw_last_view_proj gives it
+    float v0[12], p0[16], v1[12], p1[16];
+    uint32_t projs = 0;                    // which of its projections are that camera's (late view)
+};
+/// Late view: the game may turn the scene's camera of a kept picture further at the moment it is shown, by what the player has asked for since
+/// the game frame was computed. The hook (render thread) gets the gameplay frame, the blend, the time the picture will be on the screen and its
+/// view matrix (4x3, GE layout); it returns the rigid motion of view space to put after that view, or false. Everything drawn with
+/// the scene's projection turns, and with it the marks of ge_draw_set_follow_world and what is placed with ge_draw_last_view_proj.
+using GeLateView = bool (*)(uint32_t gen, float t, std::chrono::steady_clock::time_point shown, const float view[12], float turn[12]);
+void ge_draw_set_late_view(GeLateView hook);   // null: none
+/// A game leaves out what its camera does not reach, and a late view reaches a little further. It can be given a wider aspect ratio for that:
+/// 3D drawn with a projection of exactly this aspect ratio (y scale / x scale) is made `room` times as wide, which gives the picture its own
+/// angle back. Any thread; it goes by the projection, so lists on their way keep what they were made with.
+void ge_draw_set_cull_room(float aspect, float room);
+bool ge_draw_take_late(const GeTakeFrame& f, float t, std::chrono::steady_clock::time_point shown);   // asks the hook for the picture shown next; true: it differs from the last one
+bool ge_draw_take_ok();                        // any thread: the renderer and the picture settings in use allow it (kept up to date by ge_draw_take_poll)
+void ge_draw_take_poll();
+bool ge_draw_take_begin();                     // the list about to be processed is recorded; false: draw it as usual
+bool ge_draw_take_end(GeTakeFrame* out);       // false: it could not be kept (it is drawn already, as usual)
+bool ge_draw_take_present(const GeTakeFrame& f, float t);   // draw it at blend t and show it
+void ge_draw_take_drop(const GeTakeFrame& f);  // it and every older one are not needed any more
+bool ge_draw_present_ready();                  // showing a picture now would not wait for the display
+bool ge_draw_take_recording();
+unsigned ge_draw_takes_unseen();               // recordings drawn without being shown since the last call (diagnostics)
+/// PSPRECOMP_TAKE_CHECK=<n> (test aid): every n-th gameplay list is drawn both ways and the pictures are compared ([TAKECHK]).
+int ge_draw_take_check_every();
+void ge_draw_take_check_grab(int which, uint32_t seq);   // 0: drawn the usual way, 1: from the recording
+void ge_draw_take_check_pictures(bool restore);   // keeps / puts back what can be drawn into, so both passes start alike
+void ge_draw_take_check_play(const GeTakeFrame& f, float t);
+void ge_draw_take_check_compare(float t, bool take_first);
 // Height (PSP rows) of the displayed buffers: 272, or more on a tall window. The settings screen draws a canvas that tall; an overlay
 // canvas taller than 480:272 is drawn over the whole picture instead of the PSP's band.
 int ge_draw_tall_rows();
@@ -216,10 +258,28 @@ void ge_draw_set_game_layer_copies(const GeLayerCopy* c, int n);
 /// Game layer from sprites, composited on the GPU so a frame with little change uploads little. A sprite is a small
 /// RGBA image (straight alpha, row 0 = top) kept under `id` until dropped; a frame places sprites at (x, y) of a w x h
 /// layer, drawn in order. Shown, timed out and cleared like ge_draw_set_game_layer. Any thread.
-struct GeLayerQuad { uint64_t id; int x, y; };
+struct GeLayerQuad { uint64_t id; int x, y; int mark = -1; };   // mark: the GeLayerMark it belongs to (-1: it stays where it is)
+/// A group of sprites that belongs to a point of the scene (a bar over a fighter). The module paints it once at any place of the layer; the
+/// renderer puts it where the point is in every picture shown, between the game frames too. Marks lie under the rest of the layer, in order.
+/// Design units: 1/480 of the PSP picture's width, y down; on a wide or tall picture they go on beyond 0..480 and 0..272.
+struct GeLayerMark {
+    float ox = 0, oy = 0;                    // layer pixel the point was painted at
+    float cur[3] = {}, prev[3] = {};         // the point in the list's game frame and in the one before
+    bool still = true;                       // not blended: a fixed point, a jump, or no frame before it
+    bool over = false;                       // above the rest of the layer
+    bool outside = false;                    // shown only outside of `show`, instead of only inside
+    float lift = 0, rise = 0;                // design units downwards from the point's place, and their change per game frame
+    float size = 1, grow = 0;                // scale about the point, and its change per game frame
+    // Where the lifted place must be to be shown, and what it is kept inside of: distances from the left, top, right and bottom edge of the whole picture
+    float show[4] = {-1e9f, -1e9f, -1e9f, -1e9f}, keep[4] = {-1e9f, -1e9f, -1e9f, -1e9f};
+};
 void ge_draw_layer_sprite_add(uint64_t id, int w, int h, const uint32_t* rgba);
 void ge_draw_layer_sprite_drop(uint64_t id);
-void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n);
+/// gen: the game frame the list belongs to (GeInterpTag::gen): it is shown from that frame's first picture on; 0: at once.
+void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n, const GeLayerMark* m = nullptr, int nm = 0, uint32_t gen = 0);
+/// Where a world point is in a picture made with these matrices (ge_draw_last_view_proj), in design units as above, for the size of the picture
+/// being shown (widescreen, tall window); false: behind the camera.
+bool ge_draw_project(const float view[12], const float proj[16], const float p[3], float& x, float& y);
 
 /// Present the last frame with the dialog/menu overlay now (game paused).
 /// Main (GL) thread.
@@ -239,6 +299,16 @@ void ge_draw_begin_list();
 
 /// Called at end of display list processing.
 void ge_draw_end_list();
+
+/// A primitive whose vertices were made for this one draw (a tessellated patch): kept out of the vertex caches. `was` (or null): the
+/// points it is made of on the gameplay frame before, vertex i = was[order[i]] (frame replay blends from there).
+struct DecodedVertex;
+void ge_draw_prim_once(uint8_t* rdram, int prim_type, int count, const DecodedVertex* was, const int* order);
+/// Frame interpolation of a patch: its control points `cps` (uc x vc, u fastest) are paired with the patch they were on the gameplay
+/// frame before. Recorded for replay: that one's go to `was` (*has_was); otherwise `cps` is moved to the blend. Then ge_draw_patch_done.
+struct GeState;
+bool ge_draw_patch_prev(const GeState& st, std::vector<DecodedVertex>& cps, int uc, int vc, std::vector<DecodedVertex>* was, bool* has_was);
+void ge_draw_patch_done();
 
 /// Bind the GL FBO for the guest framebuffer address fb_addr_raw (FRAMEBUFPTR or sceDisplaySetFrameBuf), creating it in
 /// the generic per-address pool if needed. key==0 keeps the current target. Render (GL) thread.
@@ -268,11 +338,13 @@ void ge_draw_prim(
 
 /// Present the FBO to the SDL2 window via glBlitFramebuffer.
 /// Does NOT read rdram for pixel data (FBO blit only).
+/// show = false: the page flip counts, but what is on the screen comes from the frame replay.
 void ge_present_frame(
     uint8_t* rdram,
     uint32_t fb_addr,
     uint32_t fb_stride,
-    uint32_t fb_format
+    uint32_t fb_format,
+    bool show = true
 );
 
 /// Snapshot the GE draw counters (issue #35 debug socket I command).

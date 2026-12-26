@@ -4,7 +4,7 @@
 #include <vector>
 
 /// PSP address space constants (matching emitter's recomp.h mask 0x07FFFFFFU).
-/// The runtime allocates 128MB via mmap(MAP_ANON) for sparse page allocation.
+/// The runtime allocates PSP_MEM_SIZE bytes; only touched pages use physical memory.
 
 /// Address mask applied by emitter's MEM_* accessors
 static constexpr uint32_t PSP_ADDR_MASK       = 0x07FFFFFFu;
@@ -69,16 +69,19 @@ inline bool psp_guest_ok(uint32_t a, uint32_t n = 1) {
 /// Same, for game-data pointers that must lie above the kernel area (0x08800000).
 inline bool psp_guest_user_ok(uint32_t a, uint32_t n = 1) { return a >= 0x08800000u && psp_guest_ok(a, n); }
 
-/// Allocate 128MB sparse memory region via mmap(MAP_ANON).
-/// Returns nullptr on failure.
+/// Allocate the guest memory (PSP_MEM_SIZE, zeroed, sparse). Returns nullptr on failure.
 uint8_t* psp_memory_init();
 
-/// Release the mmap allocation.
+/// Release it.
 void psp_memory_cleanup(uint8_t* rdram);
+
+/// Which 4 KB pages of the guest memory were ever written, one bit per page. A page without its bit is all zero; a page with it may be.
+/// false: this system cannot tell (then every page must be looked at).
+bool psp_memory_touched(const uint8_t* rdram, std::vector<uint64_t>* pages);
 
 /// Write journal (see recomp.h psp_wmark and psp_memory.cpp): the shared line map every thread starts on, the calling
 /// thread's map pointer (set returns the old one; nullptr = the shared map), and a collector that appends and clears
-/// the marked lines of an offset range (line = offset >> 6). A map is PSP_WMAP_LINES line bytes followed by
+/// the marked lines of an offset range (line = offset >> 6; lines null: only clears). A map is PSP_WMAP_LINES line bytes followed by
 /// PSP_WMAP_PAGES page bytes (a line of that 4 KB page is marked; recomp.h psp_wmark).
 static constexpr size_t PSP_WMAP_LINES = PSP_MEM_SIZE >> 6, PSP_WMAP_PAGES = PSP_MEM_SIZE >> 12, PSP_WMAP_BYTES = PSP_WMAP_LINES + PSP_WMAP_PAGES;
 inline void psp_wmap_mark_line(uint8_t* m, uint32_t line) { m[line] = 1; m[PSP_WMAP_LINES + (line >> 6)] = 1; }

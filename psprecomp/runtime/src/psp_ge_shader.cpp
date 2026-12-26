@@ -1,5 +1,8 @@
 #include "psp_spike.h"
 #include "psp_ge_shader.h"
+#if defined(PSPRECOMP_HAVE_VKGL)
+#include "vk/vkgl.h"
+#endif
 #include "psp_ge.h"
 #include "psp_ge_constants.h"
 
@@ -257,6 +260,28 @@ void ge_shader_set_xform_3d(const GeXform3D& x) {
             && u_changed(g_uniforms.u_lt, x.lt, (size_t)x.nlights * 5 * 4 * sizeof(float)))
             glUniform4fv(g_uniforms.u_lt, x.nlights * 5, &x.lt[0][0]);
     }
+}
+
+void ge_shader_set_xform_prev(const GeXform3D* x) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (!x) { vkgl::take_prev(nullptr); return; }
+    float w[16], v[16], b[8 * 16];
+    pad43(x->world, w);
+    pad43(x->view, v);
+    for (int k = 0; k < x->skin_n; k++) pad43(x->bones + k * 12, b + k * 16);
+    const vkgl::TakePrev p{w, v, x->proj, x->uvxf, b, x->skin_n};
+    vkgl::take_prev(&p);
+#else
+    (void)x;
+#endif
+}
+
+void ge_shader_set_late(int kind, int proj) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    vkgl::take_late(kind, proj);
+#else
+    (void)kind; (void)proj;
+#endif
 }
 
 GLuint ge_shader_get_program() {

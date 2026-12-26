@@ -8,9 +8,13 @@
 #include "../../include/psp_android.h"
 #endif
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <thread>
 
 #define VMA_STATIC_VULKAN_FUNCTIONS 0
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
@@ -28,6 +32,161 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL dbg_cb(VkDebugUtilsMessageSeverityFlagBits
 static bool has_ext(const std::vector<VkExtensionProperties>& v, const char* n) {
     for (auto& e : v) if (!std::strcmp(e.extensionName, n)) return true;
     return false;
+}
+
+// The allocator's way to the driver. It takes memory in blocks and gives an empty block back as soon as anything else of that memory type is freed: a vertex
+// ring that is renewed every few frames and just does not fit into the other blocks would cost a new block each time, in the middle of a fight. So a block that
+// is given back waits here for some seconds and is handed out again. Blocks stay mapped until the driver gets them back.
+struct MemBlock { VkDevice dev; VkDeviceMemory mem; VkDeviceSize size; uint32_t type; void* map; double since; };
+static constexpr double kBlockKeepSec = 5.0;
+static std::mutex g_mem_mu;
+static std::vector<MemBlock> g_mem_used, g_mem_kept;
+static Context::DriverMemory g_mem_stat;
+// The driver's calls for a block can hold up a frame as well, most of all where graphics memory is the machine's RAM and has to be cleared first. So a thread makes
+// them, one at a time: while the blocks of a memory type are nearly full and still filling it takes the next one (Context::memory_ahead), which waits in g_mem_kept
+// until the allocator asks for it or the type has not grown for kAheadKeepSec, and it gives back the blocks nobody wanted (Context::memory_tick).
+static constexpr double kAheadKeepSec = 20.0;
+static struct { bool busy; uint32_t type; VkDeviceSize size; double not_before; } g_job;   // size: of the block it takes, 0 = it gives one back. not_before: no block is taken ahead until then
+static std::condition_variable g_job_cv;
+static double mem_now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+static MemBlock* mem_block(VkDevice dev, VkDeviceMemory mem) { for (MemBlock& b : g_mem_used) if (b.mem == mem && b.dev == dev) return &b; return nullptr; }
+static void mem_count(double t0, unsigned calls) {   // a frame was held up from t0 to now
+    const double ms = (mem_now() - t0) * 1e3;
+    g_mem_stat.calls += calls; g_mem_stat.ms += ms; g_mem_stat.longest_ms = std::max(g_mem_stat.longest_ms, ms);
+}
+static void mem_release(VkDevice dev) {   // all that waits goes to the driver
+    for (size_t i = g_mem_kept.size(); i-- > 0;) {
+        if (g_mem_kept[i].dev != dev) continue;
+        vkFreeMemory(dev, g_mem_kept[i].mem, nullptr);
+        g_mem_kept.erase(g_mem_kept.begin() + (std::ptrdiff_t)i);
+    }
+}
+static VKAPI_ATTR VkResult VKAPI_CALL mem_allocate(VkDevice dev, const VkMemoryAllocateInfo* ai, const VkAllocationCallbacks* cb, VkDeviceMemory* out) {
+    std::unique_lock<std::mutex> lk(g_mem_mu);
+    const bool block = ai->pNext == nullptr;   // (memory for a single image or buffer names it there)
+    if (block && g_job.busy && g_job.type == ai->memoryTypeIndex && g_job.size == ai->allocationSize) {   // the thread is at it: sooner there than with a call from here
+        const double t0 = mem_now();
+        g_job_cv.wait(lk, [] { return !g_job.busy; });
+        mem_count(t0, 0);
+    }
+    if (block)
+        for (size_t i = g_mem_kept.size(); i-- > 0;) {
+            const MemBlock b = g_mem_kept[i];
+            if (b.dev != dev || b.type != ai->memoryTypeIndex || b.size != ai->allocationSize) continue;
+            g_mem_kept.erase(g_mem_kept.begin() + (std::ptrdiff_t)i);
+            g_mem_used.push_back(b);
+            *out = b.mem;
+            return VK_SUCCESS;
+        }
+    const double t0 = mem_now();
+    VkResult r = vkAllocateMemory(dev, ai, cb, out);
+    if (r != VK_SUCCESS) {   // no memory left: once more without what waits here
+        const bool more = g_job.busy || !g_mem_kept.empty();
+        g_job_cv.wait(lk, [] { return !g_job.busy; });
+        g_job.not_before = t0 + 60;
+        if (more) { mem_release(dev); r = vkAllocateMemory(dev, ai, cb, out); }
+    }
+    mem_count(t0, 1);
+    if (r == VK_SUCCESS && block) g_mem_used.push_back({dev, *out, ai->allocationSize, ai->memoryTypeIndex, nullptr, 0});
+    return r;
+}
+static VKAPI_ATTR void VKAPI_CALL mem_free(VkDevice dev, VkDeviceMemory mem, const VkAllocationCallbacks* cb) {
+    std::lock_guard<std::mutex> lk(g_mem_mu);
+    if (MemBlock* b = mem_block(dev, mem)) {
+        b->since = mem_now();
+        g_mem_kept.push_back(*b);
+        g_mem_used.erase(g_mem_used.begin() + (b - g_mem_used.data()));
+        return;
+    }
+    vkFreeMemory(dev, mem, cb);
+}
+static VKAPI_ATTR VkResult VKAPI_CALL mem_map(VkDevice dev, VkDeviceMemory mem, VkDeviceSize off, VkDeviceSize size, VkMemoryMapFlags flags, void** out) {
+    std::lock_guard<std::mutex> lk(g_mem_mu);
+    MemBlock* b = mem_block(dev, mem);
+    if (!b) return vkMapMemory(dev, mem, off, size, flags, out);
+    if (!b->map) if (const VkResult r = vkMapMemory(dev, mem, 0, VK_WHOLE_SIZE, flags, &b->map); r != VK_SUCCESS) { b->map = nullptr; return r; }
+    *out = (char*)b->map + off;
+    return VK_SUCCESS;
+}
+static VKAPI_ATTR void VKAPI_CALL mem_unmap(VkDevice dev, VkDeviceMemory mem) {
+    std::lock_guard<std::mutex> lk(g_mem_mu);
+    if (!mem_block(dev, mem)) vkUnmapMemory(dev, mem);
+}
+uint64_t Context::kept_bytes() const {
+    std::lock_guard<std::mutex> lk(g_mem_mu);
+    uint64_t n = 0;
+    for (const MemBlock& b : g_mem_kept) if (b.dev == dev_) n += b.size;
+    return n;
+}
+Context::DriverMemory Context::take_driver_memory() {
+    const uint64_t kept = kept_bytes();
+    std::lock_guard<std::mutex> lk(g_mem_mu);
+    DriverMemory d = g_mem_stat;
+    g_mem_stat = {};
+    d.kept_bytes = kept;
+    return d;
+}
+static void mem_job(MemBlock b) {   // the thread: gives b back, or takes a block like b when b has no memory
+    const bool take = b.mem == VK_NULL_HANDLE;
+    bool ok = true;
+    if (take) {
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = b.size; ai.memoryTypeIndex = b.type;
+        ok = vkAllocateMemory(b.dev, &ai, nullptr, &b.mem) == VK_SUCCESS;
+    } else vkFreeMemory(b.dev, b.mem, nullptr);
+    std::lock_guard<std::mutex> lk(g_mem_mu);
+    if (take && ok) {
+        b.since = mem_now() + kAheadKeepSec - kBlockKeepSec;
+        try { g_mem_kept.push_back(b); g_mem_stat.ahead++; }
+        catch (const std::exception&) { vkFreeMemory(b.dev, b.mem, nullptr); ok = false; }
+    }
+    if (!ok) g_job.not_before = mem_now() + 60;
+    g_job.busy = false;
+    g_job_cv.notify_all();
+}
+static bool mem_start(const MemBlock& b) {   // (g_mem_mu is held, the thread is not busy)
+    g_job.busy = true; g_job.type = b.type; g_job.size = b.mem == VK_NULL_HANDLE ? b.size : 0;
+    try { std::thread(mem_job, b).detach(); }
+    catch (const std::exception&) { g_job.busy = false; g_job.not_before = mem_now() + 60; }
+    return g_job.busy;
+}
+void Context::memory_ahead() {
+    const VkPhysicalDeviceMemoryProperties* mp;
+    vmaGetMemoryProperties(vma_, &mp);
+    VmaTotalStatistics s;
+    vmaCalculateStatistics(vma_, &s);
+    VmaBudget heaps[VK_MAX_MEMORY_HEAPS] = {};
+    vmaGetHeapBudgets(vma_, heaps);
+    const double now = mem_now();
+    std::lock_guard<std::mutex> lk(g_mem_mu);
+    for (uint32_t t = 0; t < mp->memoryTypeCount; t++) {
+        const uint32_t h = mp->memoryTypes[t].heapIndex;
+        if (mp->memoryHeaps[h].size <= VMA_SMALL_HEAP_MAX_SIZE) continue;   // (other block sizes)
+        const VkDeviceSize used = s.memoryType[t].statistics.allocationBytes, room = s.memoryType[t].unusedRangeSizeMax;
+        const bool grows = room >= block_ / 2 || used > most_[t];   // (what only comes and goes takes no block)
+        if (grows) most_[t] = used;
+        if (!grows || room >= block_ / 4) continue;
+        VkDeviceSize largest = 0;
+        for (const MemBlock& b : g_mem_used) if (b.dev == dev_ && b.type == t) largest = std::max(largest, b.size);
+        if (largest < block_ / 2) continue;   // (a type begins with blocks of an eighth, a quarter and half the size)
+        MemBlock* next = nullptr;
+        for (MemBlock& b : g_mem_kept) if (b.dev == dev_ && b.type == t && b.size == block_) next = &b;
+        if (next) next->since = now + kAheadKeepSec - kBlockKeepSec;
+        else if (!g_job.busy && now >= g_job.not_before && heaps[h].usage + 2 * block_ <= heaps[h].budget) mem_start({dev_, VK_NULL_HANDLE, block_, t, nullptr, 0});
+    }
+}
+void Context::memory_tick() {
+    if (ahead_ && ++ticks_ % 32 == 0) memory_ahead();
+    std::lock_guard<std::mutex> lk(g_mem_mu);
+    if (g_mem_kept.empty() || g_job.busy) return;
+    const double now = mem_now();
+    for (size_t i = 0; i < g_mem_kept.size(); i++) {   // blocks nobody wanted go back, one a frame
+        const MemBlock b = g_mem_kept[i];
+        if (b.dev != dev_ || b.since > now - kBlockKeepSec) continue;
+        if (!ahead_ || !mem_start(b)) { vkFreeMemory(dev_, b.mem, nullptr); mem_count(now, 1); }
+        g_mem_kept.erase(g_mem_kept.begin() + (std::ptrdiff_t)i);
+        return;
+    }
 }
 
 bool Context::init(const ContextOptions& opt, std::string* err) {
@@ -178,11 +337,19 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     vi.physicalDevice = phys_; vi.device = dev_; vi.instance = instance_; vi.vulkanApiVersion = VK_API_VERSION_1_1;
     VmaVulkanFunctions vf{};
     vf.vkGetInstanceProcAddr = vkGetInstanceProcAddr; vf.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+    vf.vkAllocateMemory = mem_allocate; vf.vkFreeMemory = mem_free; vf.vkMapMemory = mem_map; vf.vkUnmapMemory = mem_unmap;
     vi.pVulkanFunctions = &vf;
+    // What is reserved and empty is up to about a block of each memory type, and the one taken ahead. Images and buffers above half a block get memory of their own.
+    const char* bm = std::getenv("PSPRECOMP_VK_BLOCK_MB");
+    block_ = (VkDeviceSize)(bm && std::atoi(bm) >= 4 ? std::min(std::atoi(bm), 1024) : 64) << 20;
+    vi.preferredLargeHeapBlockSize = block_;
     VmaAllocator a = nullptr;
     r = vmaCreateAllocator(&vi, &a);
     if (r != VK_SUCCESS) return fail("vmaCreateAllocator failed", r);
     vma_ = a;
+    const char* ah = std::getenv("PSPRECOMP_VK_BLOCK_AHEAD");
+    ahead_ = !(ah && ah[0] == '0') && block_ <= VkDeviceSize(64) << 20;
+    std::fill(std::begin(most_), std::end(most_), VkDeviceSize(0));
     std::fprintf(stderr, "[VK] device: %s (Vulkan %u.%u.%u)%s%s\n", name_.c_str(), VK_VERSION_MAJOR(props_.apiVersion),
                  VK_VERSION_MINOR(props_.apiVersion), VK_VERSION_PATCH(props_.apiVersion),
                  using_custom_driver() ? " [custom driver]" : "", ray_query_ ? " [ray query]" : "");
@@ -341,7 +508,14 @@ bool Context::end_once(VkCommandBuffer cb) {
 void Context::destroy() {
     if (dev_) vkDeviceWaitIdle(dev_);
     destroy_swapchain();
-    if (vma_) { vmaDestroyAllocator((VmaAllocator)vma_); vma_ = nullptr; }
+    if (vma_) {
+        vmaDestroyAllocator((VmaAllocator)vma_); vma_ = nullptr;
+        ahead_ = false;
+        std::unique_lock<std::mutex> lk(g_mem_mu);
+        g_job_cv.wait(lk, [] { return !g_job.busy; });
+        g_job = {};
+        mem_release(dev_);
+    }
     if (pool_) { vkDestroyCommandPool(dev_, pool_, nullptr); pool_ = VK_NULL_HANDLE; }
     if (dev_) { vkDestroyDevice(dev_, nullptr); dev_ = VK_NULL_HANDLE; }
     if (surface_) { vkDestroySurfaceKHR(instance_, surface_, nullptr); surface_ = VK_NULL_HANDLE; }

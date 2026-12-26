@@ -11,6 +11,8 @@ namespace vkgl {
 
 /// PSPRECOMP_RENDERER=vulkan (or "vk") and Vulkan is usable here; asking for it on a machine without Vulkan falls back to OpenGL.
 bool requested();
+bool wanted();      // Vulkan is chosen, or nothing is (it is the default); says nothing about this machine
+void preload();     // desktops: load and start the graphics driver on a thread of its own while the rest of the program starts
 /// Whether a Vulkan 1.1 device can be used on this machine (probed once, needs SDL video initialised). *why says why not.
 bool available(std::string* why);
 /// Creates the Vulkan context for `window` (which must have been created with SDL_WINDOW_VULKAN) and installs the GL
@@ -19,6 +21,8 @@ bool init(SDL_Window* window, bool vsync, std::string* err);
 void shutdown();
 /// SDL_GL_SwapWindow equivalent: submit the frame, flip-blit the default framebuffer to the swapchain, present.
 void swap();
+/// False while the display still holds every image of the swap chain: swap() would wait for one. (A true answer has taken the image.)
+bool swap_ready();
 void set_swap_interval(bool vsync);
 /// SDL_GL_GetDrawableSize equivalent. Also resizes the default framebuffer to the new size (so a resize is never seen
 /// half-applied by the renderer).
@@ -45,6 +49,44 @@ struct PerfSample {
 };
 void set_profile(bool on);
 bool take_perf(PerfSample* out);
+/// Takes. Everything drawn between take_begin() and take_end() is recorded once and kept; take_play() has the GPU draw it again, into
+/// the same targets, with the matrices given by take_prev() blended towards the recorded ones (t = 0: the previous frame's, 1: as
+/// recorded). The frames between two game frames then cost the CPU next to nothing. Render thread only.
+/// Every take is played at least once and in order (one dropped before its turn is played on the way out): later frames build on its
+/// uploads and pictures. Reading pixels back or flushing inside a take ends it early: it is drawn once and cannot be played again.
+struct TakePrev {
+    const float* world;     // 4x4 column-major, like the uniforms
+    const float* view;
+    const float* proj;
+    const float* uvxf;      // 4 floats
+    const float* bones;     // nbones 4x4 matrices
+    int nbones;
+};
+struct TakeInfo { unsigned draws = 0, passes = 0, blocks = 0, jobs = 0, verts = 0, images = 0, kept = 0, late = 0; };
+bool take_supported();
+unsigned long long take_begin();                    // 0: not now (no Vulkan, no free take): draw as usual
+void take_prev(const TakePrev* p);                  // for the next draws of the bound program; null: nothing to blend
+/// Vertices that move by themselves: the `n` vertices of `stride` bytes at byte `off` of a vertex buffer were `prev` on the frame before and
+/// are `cur` as recorded (both laid out like the buffer). fmask: the 32-bit words of a vertex that are floats, umask: words of four 8-bit parts.
+void take_vertices(unsigned buffer, size_t off, size_t stride, size_t n, const void* prev, const void* cur, unsigned fmask, unsigned umask);
+bool take_end(TakeInfo* info = nullptr);            // false: the take was ended early (already drawn, not playable)
+/// Late turn: what a take is turned by when it is shown, on top of the blend. take_late() says what the next draws of the bound program are:
+/// 1 = drawn with projection number `proj` (0..30, the caller's numbering), 2 = placed in that projection's clip space already, 3 = a mark in clip
+/// space that follows a point of the scene, 0 = nothing that turns. take_play() multiplies the projection of each such draw from the right by the
+/// matrix of its kind (4x4 column-major) if its projection's bit is set in `projs` (marks: bit 31).
+struct TakeTurn { unsigned projs = 0; float view[16], clip[16], mark[16]; };
+void take_late(int kind, int proj);
+bool take_play(unsigned long long id, float t, const TakeTurn* turn = nullptr);
+void take_drop(unsigned long long id);              // not wanted any more (this one and every older one)
+void take_drop_all();
+/// The picture of take `id`, just played, is about to be shown or read (0: done with it). Takes recorded since draw into the same buffers, and
+/// what uses a buffer in the normal way first plays all of them; until take_view(0) what `id` drew is used as it is instead.
+void take_view(unsigned long long id);
+unsigned take_unseen();                             // takes played for their effects only, since the last call (diagnostics)
+bool take_recording();
+/// Test aid: copies of everything that can be drawn into, and putting them back.
+void pictures_save();
+void pictures_restore();
 /// "Preparing graphics": warmup_shaders compiles the shaders of assets/shaders.pack (PSPRECOMP_SHADER_PACK=<file>)
 /// missing from the SPIR-V cache, with a progress screen. selftest draws known scenes to test the Vulkan driver; false
 /// (with *why) = it draws wrong, shut the layer down and fall back. Call both after init().

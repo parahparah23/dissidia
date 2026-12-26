@@ -161,7 +161,7 @@ int psp_thread_start(int thid) {
     if (!t.in_use || t.status != DORMANT) {
         return -1;
     }
-    t.status = READY;
+    t.status = g_alive_threads.load() == 0 ? RUNNING : READY;   // the first one has nobody who would hand over to it
     g_alive_threads.fetch_add(1);
     t.host_thread = std::thread(thread_entry_wrapper, &t);
 #ifdef PSP_BOOT_SAMPLER

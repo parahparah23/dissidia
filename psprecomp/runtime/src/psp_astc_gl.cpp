@@ -45,13 +45,13 @@ bool psp_astc_gl_upload(const uint8_t* file, size_t len, bool check, int* levels
     if (!psp_astc_levels(file, len, L, &err)) return false;
     const unsigned fm = psp_astc_gl_format(L.bx, L.by);
     if (check) while (glGetError() != GL_NO_ERROR) {}
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, L.levels - 1);   // a short chain is complete up to its last level; before level 0: the Vulkan layer makes room for this many
     int w = L.w, h = L.h;
     for (int i = 0; i < L.levels; i++) {
         glCompressedTexImage2D(GL_TEXTURE_2D, i, fm, w, h, 0, (GLsizei)L.size[i], L.data[i]);
         w = std::max(1, w >> 1); h = std::max(1, h >> 1);
     }
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, L.levels - 1);   // a short chain is complete up to its last level
     if (check) {
         const GLenum ge = glGetError();
         if (ge != GL_NO_ERROR) {

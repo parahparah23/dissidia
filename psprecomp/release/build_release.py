@@ -8,18 +8,21 @@
 A release ships two parts (docs/installer.md "Separate installer and game releases"): the installer (the wizard program) and the
 game (everything else). A game release reuses the published installer with --installer-from (a dir holding its DissidiaRecomp[.exe]
 and component.json: release/fetch_part.py part --component installer); an installer release reuses the published game part with
---game-from (its component archive) and builds only the wizard (steps 1, 4, 5, 6). Without either, both parts are built.
+--game-from (its component archive) and builds only the wizard (steps 1, 4, 5, 7). Without either, both parts are built.
 
 Runs on a Linux host (Windows is cross-built; its recompiler comes from a Windows runner via --recompiler since cargo builds it
 natively there). This is what the GitHub workflow runs per platform (.github/workflows/release.yml) and what can be run by hand
 to check a release.
 
+  0. checks      release/check_names.py (a name in a Python tool that nothing defines); with --check-only also the self-tests below
   1. bundle      toolchain/build_bundle.py (skipped with --bundle: an existing bundle dir of this platform)
   2. stub        psprecomp recompile --headers-only on the shipped analysis: the four small generated headers the core needs,
                  no game code and no game bytes (CI has no game)
   3. core + SDK  cmake with the bundle's toolchain file; psprecomp_core; cmake --install --component sdk
   4. wizard      setup/ built the same way
   5. assemble    release/assemble.py
+  6. build test  release/test_build.py: the assembled folder compiles a small made-up game (not on macOS)
+  7. single file release/make_single.py (not on macOS)
 """
 import argparse
 import gzip
@@ -30,6 +33,10 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
+# need no game files, no compiler and no network
+SELF_TESTS = ("games/dissidia/tools/test_psp_build.py", "games/dissidia/tools/test_objcache.py", "games/dissidia/tools/test_setup_from_iso.py",
+              "games/dissidia/tools/test_discdir.py", "games/dissidia/tools/test_ship_analysis.py", "games/dissidia/tools/test_update_signature.py",
+              "games/dissidia/tools/test_update_apply.py", "release/test_components.py", "release/test_mac_parts.py", "toolchain/test_relocate_bundle.py")
 
 
 def run(cmd, env=None, cwd=None):
@@ -80,6 +87,11 @@ def main():
     work = os.path.abspath(a.work)
     os.makedirs(work, exist_ok=True)
     j = str(a.jobs)
+
+    # 0. checks
+    run([sys.executable, "-I", os.path.join(HERE, "check_names.py")])
+    for t in SELF_TESTS if a.check_only else ():
+        run([sys.executable, os.path.join(REPO, t)])
 
     # 1. bundle
     bundle = os.path.abspath(a.bundle) if a.bundle else os.path.join(work, "bundle-" + plat)
@@ -155,12 +167,19 @@ def main():
         if sdk_v3:
             cmd += ["--sdk-v3", sdk_v3]
     run(cmd)
-
-    # 6. single-file release: the wizard with the assembled folder appended (setup/payload.h); the archives stay too.
-    # Not on macOS: data appended to a signed Mach-O breaks its code signature (arm64 runs only signed code), so a Mac player
-    # unpacks the combined archive instead.
     if mac:
         return
+
+    # 6. a small game built with the assembled folder: a file its toolchain or SDK lacks shows here and not on the players' PCs
+    if not a.game_from:
+        cmd = [sys.executable, "-I", os.path.join(HERE, "test_build.py"), asm, "--work", work, "--jobs", j]
+        if cross:   # the release's own programs do not run here
+            cmd += ["--tools", bundle + ".host", "--recompiler", os.path.join(REPO, "target", "release", "psprecomp")]
+        run(cmd)
+
+    # 7. single-file release: the wizard with the assembled folder appended (setup/payload.h); the archives stay too.
+    # Not on macOS: data appended to a signed Mach-O breaks its code signature (arm64 runs only signed code), so a Mac player
+    # unpacks the combined archive instead.
     single = os.path.join(work, "DissidiaRecomp-Setup-%s-%s%s" % (a.version, plat, ".exe" if win else ""))
     run([sys.executable, "-I", os.path.join(HERE, "make_single.py"), "--wizard", wizard, "--release-dir", asm,
          "--version", a.version, "-o", single])

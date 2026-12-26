@@ -7,5 +7,5 @@
 // disc0_dir: the mapped disc0 folder, ms0_dir: the emulated memory stick folder. Loads cloud.ini and starts the first sync in the
 // background when cloud sync is on. PSPRECOMP_CLOUD=0 switches the whole feature off.
 void psp_cloud_glue_boot(const std::string& disc0_dir, const std::string& ms0_dir);
-// Lets a running upload finish (a few seconds at most).
-void psp_cloud_glue_shutdown();
+// Before the process ends: a running sync and an upload that is still due get `wait_ms` to finish.
+void psp_cloud_glue_shutdown(int wait_ms = 4000);

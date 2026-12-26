@@ -1,5 +1,6 @@
 #include "install.h"
 #include "extras.h"
+#include "payload.h"
 
 #include <algorithm>
 #include <cctype>
@@ -452,6 +453,29 @@ static void finish_plan(std::vector<Step>& plan) {
     for (auto& s : plan) { s.weight /= total; s.base = at; at += s.weight; }
 }
 
+// Path of the running program (the wizard) as text, "" if unknown.
+static std::string own_path() {
+#ifdef _WIN32
+    char buf[4096];   // not self_exe().string(): that throws when the folder's name has a letter the code page lacks, here it becomes a "?"
+    const DWORD n = GetModuleFileNameA(nullptr, buf, sizeof buf);
+    return n > 0 && n < sizeof buf ? std::string(buf, n) : std::string();
+#else
+    return self_exe().string();
+#endif
+}
+
+// The last step after a build, when there are any: the release folders of earlier versions (payload.h). This program does it itself, like the saves.
+static void append_cleanup(std::vector<Step>& p, const Layout& l, const std::string& workdir) {
+    if (!is_file(l.self) || old_releases(l.root, workdir).empty()) return;
+    Step c;
+    c.label = "Removing old program files";
+    c.explain = "Deletes the program files of earlier versions, which nothing uses any more. Your game, saves, settings and mods are in other folders and stay.";
+    c.argv = {l.self, "--remove-old-releases", "--dir", workdir};
+    c.optional = true;
+    c.weight = 0.01;
+    p.push_back(c);
+}
+
 std::vector<Step> plan_rebuild(const Layout& l, const std::string& workdir, const Options& o) {
     std::vector<Step> p;
     Step b = build_step(l, workdir, false);
@@ -462,6 +486,7 @@ std::vector<Step> plan_rebuild(const Layout& l, const std::string& workdir, cons
         a.weight = 0.60;
         p.push_back(a);
     }
+    append_cleanup(p, l, workdir);
     finish_plan(p);
     return p;
 }
@@ -495,11 +520,12 @@ std::vector<Step> plan_install(const Layout& l, const std::string& iso, const st
     x.env = {{"PSPRECOMP_TOOLCHAIN", l.toolchain}, {"PYTHONUNBUFFERED", "1"}};
     x.weight = 0.08;
     std::vector<Step> p{x};
-    for (auto& s : plan_rebuild(l, workdir, o)) p.push_back(s);   // weights are renormalised below
+    for (auto& s : plan_rebuild(l, workdir, o)) if (s.is_build) p.push_back(s);   // weights are renormalised below
     // plan_rebuild() normalised its own steps; restore their relative sizes
     for (size_t i = 1; i < p.size(); i++) p[i].weight = i == 1 ? 0.84 : 0.60;
     append_extras(p, l, workdir, o, nullptr);
     if (o.steam && feature_available(l, "steam")) for (auto& st : plan_steam(l, workdir)) { st.weight = 0.03; p.push_back(st); }
+    append_cleanup(p, l, workdir);
     finish_plan(p);
     return p;
 }
@@ -518,10 +544,8 @@ std::vector<Step> plan_extras(const Layout& l, const std::string& workdir, const
     return p;
 }
 
-static std::string self_exe();
-
 std::vector<Step> plan_steam(const Layout& l, const std::string& workdir) {
-    std::string exe = self_exe();
+    std::string exe = own_path();
     if (!l.root.empty() && is_file(join(l.root, std::string("DissidiaRecomp") + EXE))) exe = join(l.root, std::string("DissidiaRecomp") + EXE);
     Step st;
     st.label = "Adding the game to Steam";
@@ -718,6 +742,7 @@ std::vector<Step> plan_update(const Layout& l, const std::string& workdir, const
     }
     // the extras that came from the player's own files (Bartz's Dissidia 1 moves ...): the new release may carry newer patches for them
     plan_update_extra_steps(p, ExtraCtx{l, workdir, false, near_disc}, o);
+    if (u.rebuild || u.relink) append_cleanup(p, l, workdir);
     finish_plan(p);
     return p;
 }
@@ -866,6 +891,21 @@ bool save_state(const std::string& file, const State& s) {
 std::string game_binary(const std::string& workdir) { return join(workdir, std::string("build/psprecomp_runtime") + EXE); }
 bool game_installed(const std::string& workdir) { return !workdir.empty() && is_file(game_binary(workdir)); }
 
+GameVersion game_version(const Layout& l, const std::string& workdir) {
+    GameVersion g;
+    const std::string record = join(workdir, "build/built_for.json"), release = join(l.root, "release.json");
+    if (!game_installed(workdir) || !is_file(record) || !is_file(release)) return g;
+    auto have = json_texts(record), want = json_texts(release);
+    g.game = have["version"];
+    g.release = want["version"];
+    for (const char* k : {"rebuild_fingerprint", "relink_fingerprint"}) {
+        if (want[k].empty()) return GameVersion();
+        g.old = g.old || have[k] != want[k];
+    }
+    g.known = true;
+    return g;
+}
+
 EnvList game_env(const std::string& workdir) {
     // What games/dissidia/tools/run.sh sets for a plain start.
     EnvList e;
@@ -911,21 +951,8 @@ bool launch_game(const std::string& workdir, std::string* error) {
     return spawn_detached({game_binary(workdir)}, game_env(workdir), workdir, error, cur);
 }
 
-// Path of the running program (the wizard), "" if unknown.
-static std::string self_exe() {
-#ifdef _WIN32
-    char buf[4096];
-    DWORD n = GetModuleFileNameA(nullptr, buf, sizeof buf);
-    return n > 0 && n < sizeof buf ? std::string(buf, n) : std::string();
-#else
-    std::error_code ec;
-    fs::path p = fs::read_symlink("/proc/self/exe", ec);
-    return ec ? std::string() : p.string();
-#endif
-}
-
 bool create_shortcut(const std::string& workdir, const std::string& root, std::string* where, std::string* error) {
-    std::string exe = self_exe();
+    std::string exe = own_path();
     if (!root.empty() && is_file(join(root, std::string("DissidiaRecomp") + EXE))) exe = join(root, std::string("DissidiaRecomp") + EXE);
     if (exe.empty()) { if (error) *error = "cannot find the setup program's own path"; return false; }
     std::error_code ec;
@@ -977,7 +1004,7 @@ bool create_shortcut(const std::string& workdir, const std::string& root, std::s
 
 bool create_installer_shortcut(std::string* error) {
 #ifdef _WIN32
-    const std::string exe = self_exe();
+    const std::string exe = own_path();
     if (exe.empty()) { if (error) *error = "cannot find the setup program's own path"; return false; }
     const std::string name = "Dissidia 012 Installer";
     auto q = [](const std::string& x) { std::string r = "'"; for (char c : x) { if (c == '\'') r += "''"; else r += c; } return r + "'"; };
@@ -991,7 +1018,7 @@ bool create_installer_shortcut(std::string* error) {
     }
     return true;
 #else
-    const std::string exe = self_exe();
+    const std::string exe = own_path();
     if (exe.empty()) { if (error) *error = "cannot find the setup program's own path"; return false; }
     std::error_code ec;
     const char* xdg = std::getenv("XDG_DATA_HOME");
@@ -1106,7 +1133,7 @@ std::string space_problem(const std::string& workdir, long long need, bool andro
 std::string Failure::title() const {
     static const std::pair<const char*, const char*> t[] = {{"space", "Not enough space"}, {"memory", "Out of memory"}, {"iso", "Wrong game file"}, {"damaged", "Damaged file"},
         {"version", "Unknown disc version"}, {"download", "Download failed"}, {"compile", "Compiler error"}, {"link", "Link error"}, {"translate", "Translation error"},
-        {"pack", "Packing error"}, {"device", "No device"}, {"cancelled", "Cancelled"}};
+        {"pack", "Packing error"}, {"device", "No device"}, {"cancelled", "Cancelled"}, {"busy", "Game in use"}};
     for (auto& k : t) if (kind == k.first) return k.second;
     return "Step failed";
 }
@@ -1154,6 +1181,10 @@ Failure explain_failure(const FailureCtx& c0) {
     if (c.cancelled) {
         f.kind = "cancelled"; f.where = "The install was cancelled."; f.why = "You stopped it.";
         f.todo = "Start again whenever you like: it continues where it stopped.";
+    } else if (has(all, {"could not replace the old one"})) {   // psp_build.py: the last step, putting the new game in place
+        f.kind = "busy";
+        f.why = "The new game is finished, but the old one could not be replaced: it is probably still running, or another program has it open.";
+        f.todo = "Close the game, then Try again: only the last part is repeated." + log;
     } else if (has(all, {"cachecheckfailed", "nospaceleft", "no space left", "not enough free disk space", "disk full", "errno 28", "enospc", "not enough space", "no room left"})) {
         f.kind = "space";
         const long long free = free_space(c.workdir.empty() ? "." : c.workdir);
@@ -1191,7 +1222,9 @@ Failure explain_failure(const FailureCtx& c0) {
         f.why = "The compiled game could not be linked into one program.";
         if (has(all, {"undefined symbol: fun_"})) {
             f.why = "Some of the compiled game code is missing (an interrupted or damaged compile result).";
-            f.todo = "Try again once. If it fails again, delete the folders 'build' and 'objcache' inside the game folder and Try again (it compiles everything again), then press Report an issue if it still fails." + log;
+            f.todo = "Try again once. If it fails again, delete the folder 'objcache' inside the game folder" +
+                     std::string(c.android ? " and the folder 'build'" : " and everything in the folder 'build' except the game itself (psprecomp_runtime and x86_level.txt)") +
+                     ", and Try again (it compiles everything again), then press Report an issue if it still fails." + log;
         } else {
             f.todo = "Try again once; if it fails again, press Report an issue." + log;
         }
@@ -1246,7 +1279,6 @@ std::string reset_game_settings(const std::string& dir, bool* ok) {
 // Uninstall (10 Dec, TODO "uninstaller for desktop and Android"): everything the game and this program created.
 #include "proc.h"
 namespace setup {
-std::filesystem::path data_dir();   // payload.cpp
 namespace {
 int run_capture(const std::vector<std::string>& argv, const EnvList& env, std::string* out) {
     Proc pr;
@@ -1267,9 +1299,7 @@ int run_capture(const std::vector<std::string>& argv, const EnvList& env, std::s
 void rm(const fs::path& p, std::vector<std::string>& done, std::vector<std::string>& failed) {
     std::error_code ec;
     if (!fs::exists(fs::symlink_status(p, ec))) return;
-    if (fs::is_symlink(fs::symlink_status(p, ec))) fs::remove(p, ec);
-    else fs::remove_all(p, ec);
-    (ec || fs::exists(fs::symlink_status(p, ec)) ? failed : done).push_back(p.string());
+    (remove_tree(p) ? done : failed).push_back(p.string());   // links and junctions are removed, not followed
 }
 }  // namespace
 

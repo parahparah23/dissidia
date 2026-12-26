@@ -63,6 +63,7 @@ def main():
         assert sorted(p0["headers"]) == ["output/funcs.h", "output/include/recomp.h"], p0["headers"]
         assert base == key(b, S, fb), "the key must not depend on the work folder or on folder paths in the flags"
         assert base != key(a, O, fa), "a file of the same name in another module is another object"
+        assert base == key(a, S, fa + ["-g0"]) and base != key(a, S, fa + ["-g"]), "-g0 changes no code: objects compiled without it stay valid"
         with open(os.path.join(a, "output/include/recomp_fingerprint.h"), "w") as f:
             f.write("#define T 2\n")
         assert base == key(a, S, fa), "a header the source does not include must not change its key"
@@ -154,14 +155,16 @@ def main():
             f.write("import sys\na = sys.argv\nsrc, obj, dep = a[a.index('-c') + 1], a[a.index('-o') + 1], a[a.index('-MF') + 1]\n"
                     "b = bytearray(150 << 20)\nb[::4096] = b'\\x01' * len(b[::4096])\n"
                     "open(obj, 'w').write(open(src).read())\nopen(dep, 'w').write(obj.replace(' ', '\\\\ ') + ': ' + src + ' /some/header.h\\n')\n"
-                    "open(obj + '.ran', 'a').write('x')\n")
+                    "open(obj + '.ran', 'a').write('x')\n"
+                    "import os\nz = os.environ['ZIG_GLOBAL_CACHE_DIR']\nopen(obj + '.zig', 'w').write(z)\nopen(os.path.join(z, 'copy'), 'w').write('x')\n")
         src = os.path.join(a, S)
         o1, o2 = os.path.join(a, "b 1", "t.o"), os.path.join(a, "b 2", "t.o")   # folders with a space, as a Windows user folder has
         os.makedirs(os.path.dirname(o1))
         os.makedirs(os.path.dirname(o2))
         cache2 = os.path.join(a, "cache2")
         os.environ.update({"PSPRECOMP_OBJCACHE": cache2, "PSPRECOMP_OBJCACHE_WORK": a, "PSPRECOMP_OBJCACHE_MANIFEST": os.path.join(a, "man2"),
-                           "PSPRECOMP_OBJCACHE_BUILD": "run 3", "PSPRECOMP_OBJCACHE_GATE": "1"})
+                           "PSPRECOMP_OBJCACHE_BUILD": "run 3", "PSPRECOMP_OBJCACHE_GATE": "1",
+                           "ZIG_GLOBAL_CACHE_DIR": a, "PSPRECOMP_ZIG_OBJ_CACHE": os.path.join(a, "zig objects")})
         oc._digests.clear()
         comp = [sys.executable, cc]
         assert oc.launch(comp + ["-O2", "-I/rel-1/inc", "-MD", "-MT", o1, "-MF", o1 + ".d", "-o", o1, "-c", src]) == 0
@@ -171,8 +174,29 @@ def main():
         assert os.path.isfile(o1 + ".ran") and not os.path.isfile(o2 + ".ran"), "the second compile is a hit: the compiler does not run"
         with open(o2 + ".d") as f:
             assert f.read() == o2.replace(" ", "\\ ") + ": " + src + " /some/header.h\n", "a hit writes the dependency file for its own object"
+        # every compile gets a zig cache folder of its own, which is gone afterwards
+        with open(o1 + ".zig") as f:
+            assert os.path.dirname(f.read()) == os.path.join(a, "zig objects")
+        assert os.listdir(os.path.join(a, "zig objects")) == [] and os.environ["ZIG_GLOBAL_CACHE_DIR"] == a
+        # the dependency file is kept compressed; one an older version left as text is used and compressed; a damaged one costs only the header list
+        k3 = oc.key(a, src, comp[1:] + ["-O2", "-c", src], oc.compiler_id([comp[0]], cache2))
+        dz, d = oc.entry(cache2, k3, ".dz"), oc.entry(cache2, k3, ".d")
+        text = oc._read_dep(cache2, k3)
+        assert text.rstrip().endswith(b" /some/header.h") and os.path.isfile(dz) and not os.path.exists(d)
+        os.remove(dz)
+        with open(d, "wb") as f:
+            f.write(text)
+        assert oc._read_dep(cache2, k3) == text and os.path.isfile(dz) and not os.path.exists(d)
+        with open(dz, "wb") as f:
+            f.write(b"x\x9cgarbage")
+        assert oc.launch(comp + ["-O2", "-MD", "-MT", o2, "-MF", o2 + ".d", "-o", o2, "-c", src]) == 0 and not os.path.isfile(o2 + ".ran")
+        with open(o2 + ".d") as f:
+            assert f.read() == oc._dep_escape(o2) + ": " + oc._dep_escape(src) + "\n"
         r = oc.prune_build(cache2, os.environ["PSPRECOMP_OBJCACHE_MANIFEST"], build="run 3")
         assert (r["hit"], r["miss"], r["reasons"]) == (1, 1, {"first build": 1}), r
+        assert oc.prune(cache2, ["0" * 64]) == (0, 1) and not os.path.exists(dz), "an entry goes with its dependency file"
+        os.remove(o1 + ".ran")
+        assert oc.launch(comp + ["-O2", "-MD", "-MT", o1, "-MF", o1 + ".d", "-o", o1, "-c", src]) == 0 and os.path.isfile(o1 + ".ran")
         g = oc.Gate(cache2)
         assert not [n for n in os.listdir(g.dir) if n[0].isdigit()], "the gate's job files are removed"
         if hasattr(os, "wait4") or os.name == "nt":
@@ -184,7 +208,7 @@ def main():
         with open(o2) as f:
             assert os.path.isfile(o2 + ".ran") and f.read().endswith("// y\n"), "a changed source is compiled"
         r = oc.prune_build(cache2, os.environ["PSPRECOMP_OBJCACHE_MANIFEST"], build="run 3")
-        assert r["reasons"] == {"first build": 1, "its code changed": 1}, r
+        assert r["reasons"] == {"its object was not kept": 1, "its code changed": 1}, r
 
         # an error in the cache must not fail the compile: the cache folder is a file here
         bad = os.path.join(a, "notafolder")

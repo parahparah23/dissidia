@@ -19,6 +19,9 @@ is stored); the palette half depends on guest memory beside the palette, so it c
 whose pixels are in the pack under another palette counts as covered: a palette variant the pack does not have
 keeps its original look, which is the safe direction.
 
+The game binds a picture whose size is no power of two as the next larger texture, and the runtime makes the id of
+that one. Only a full-screen picture (480x272, 8-bit) gets the id made here; any other is listed at the end.
+
 Only the 8-bit and 4-bit indexed and 32-bit GIMs the game uses are handled. Requires numpy, Pillow, xxhash (pip install
 xxhash; without it a pure Python xxh64 is used, about 20x slower).
 """
@@ -97,8 +100,13 @@ def ppsspp_content_hash(raw, bpp, w, h, bufw):
     return r
 
 
+def same_id(w, h, fmt, bufw):
+    """Whether the runtime gives a texture of this size the id made here (psp_ge_texture.cpp: powers of two, and screen_pic)."""
+    return not (w & (w - 1) or h & (h - 1)) or (w, h, fmt, bufw) == (480, 272, GE_CLUT8, 480)
+
+
 def decode_gim(g):
-    """-> dict(w, h, fmt, rgba (H,W,4), id, chash) or None for a GIM this tool does not handle."""
+    """-> dict(w, h, fmt, rgba (H,W,4), id, chash, same_id) or None for a GIM this tool does not handle."""
     ims, pals = G._find(g, 4), G._find(g, 5)
     if len(ims) != 1 or len(pals) > 1:
         return None
@@ -146,7 +154,7 @@ def decode_gim(g):
         return None
     raw_h = xxh64(tb, 0)
     tid = xxh64(struct.pack("<5Q", raw_h, clut_h, fmt, w, h), 0x70737074)
-    return dict(w=w, h=h, fmt=fmt, rgba=rgba, id=tid, chash=chash)
+    return dict(w=w, h=h, fmt=fmt, rgba=rgba, id=tid, chash=chash, same_id=same_id(w, h, fmt, bufw))
 
 
 def pack_content_hashes(pack_dir):
@@ -204,6 +212,7 @@ def main():
     src_dir = os.path.join(a.out, "src")
     os.makedirs(src_dir, exist_ok=True)
     seen = {}                       # id -> [w,h,fmt,uses,covered,[sources]]
+    unknown = set()                 # ids the runtime never makes
     n_gim = n_skip = 0
     entries = sorted(pk.entries)
     for k, crc in enumerate(entries):
@@ -223,6 +232,8 @@ def main():
             if e is None:
                 Image.fromarray(r["rgba"], "RGBA").save(os.path.join(src_dir, "%016x.png" % r["id"]))
                 seen[r["id"]] = e = [r["w"], r["h"], r["fmt"], 0, int(r["chash"] in covered_h), []]
+                if not r["same_id"]:
+                    unknown.add(r["id"])
             e[3] += 1
             if len(e[5]) < 3:
                 e[5].append("%s#%d" % (name, gi))
@@ -236,6 +247,10 @@ def main():
     cov = sum(1 for v in seen.values() if v[4])
     print("[extract] %d GIMs (%d unsupported), %d unique textures, %d covered by the pack, %d uncovered -> %s"
           % (n_gim, n_skip, len(seen), cov, len(seen) - cov, a.out))
+    for i in sorted(unknown):
+        w, h, fmt, _, _, srcs = seen[i]
+        print("[extract] warning: %016x (%dx%d %s, %s): the runtime makes another id for a texture of this size, a replacement for it never shows"
+              % (i, w, h, names_fmt[fmt], srcs[0]))
 
 
 if __name__ == "__main__":

@@ -14,6 +14,9 @@
 #include "vk/psp_vk_glsl.h"
 #endif
 #include "psp_settings.h"
+#include "psp_wait.h"
+#include "psp_window_hold.h"
+#include "psp_replay.h"
 #include "psp_gpu_driver.h"
 #include "psp_report.h"
 #include "psp_tex_pack.h"
@@ -132,7 +135,14 @@ std::atomic<bool> g_mouse_cam{[] { const char* v = std::getenv("PSPRECOMP_MOUSE_
 void psp_ctrl_set_fight_camera(bool on) { g_fight_cam.store(on, std::memory_order_relaxed); }   // publish_input reads it at the next key / pad change
 bool psp_ctrl_mouse_camera() { return g_mouse_cam.load(std::memory_order_relaxed); }
 void psp_ctrl_set_mouse_camera(bool on) { g_mouse_cam.store(on, std::memory_order_relaxed); }
-namespace { int16_t g_mouse_rx = 0, g_mouse_ry = 0; float g_mouse_acc_x = 0, g_mouse_acc_y = 0; bool g_mouse_captured = false; }
+namespace { std::atomic<int> g_look_x{0}, g_look_y{0}; std::atomic<bool> g_mouse_captured{false}; }
+bool psp_ctrl_take_mouse_look(float* x, float* y) {
+    static const float sens = [] { const char* v = std::getenv("PSPRECOMP_MOUSE_CAMERA_SENS"); const float f = v ? float(std::atof(v)) : 1.f; return f > 0 ? f : 1.f; }();
+    const int dx = g_look_x.exchange(0, std::memory_order_relaxed), dy = g_look_y.exchange(0, std::memory_order_relaxed);
+    if (!g_mouse_captured.load(std::memory_order_relaxed)) return false;
+    *x = float(dx) * sens; *y = float(dy) * sens;
+    return true;
+}
 // Camera re-center request: R3 (right stick click) on a pad, or the C key. Taken once by the game module that owns
 // a free camera (psp_ctrl_take_camera_recenter). L3 together with R3 is the settings menu hotkey, so a press
 // while L3 is down, or while the menu is open, is not a request.
@@ -209,18 +219,22 @@ void update_triggers() {   // a defaults change (L / R Buttons): the layouts are
 
 // ---- Button prompts (psp_input_prompts) ----
 std::mutex g_prompt_mu;
-PspPrompts g_prompts{PSP_PROMPT_PSP, PSP_POS_SOUTH, PSP_POS_EAST, PSP_POS_WEST, PSP_POS_NORTH, false, false, {}};
+PspPrompts g_prompts = [] { PspPrompts p{}; padmap::prompt_buttons(p, padmap::Layout{}, false, false, 0); return p; }();   // the PSP's own symbols
+PspPrompts g_menu_prompts = g_prompts;   // for the settings menu (psp_input_menu_prompts)
+std::atomic<uint32_t> g_prompts_rev{0};
 int g_prompt_setting = -1;    // -1 Automatic
-int g_last_device = 0;        // 0 none (touch or nothing yet), 1 keyboard, 2 gamepad
+int g_last_device = 0;        // 0 nothing yet, 1 keyboard, 2 gamepad (the on-screen touch controls are one too: g_last_pad = PSP_TOUCH_PAD_ID)
+bool g_pads_known = false;    // the pads connected at start have been opened
 std::string g_p1_pad;         // Controls > Player 1 Controller: "" any, "keyboard" keyboard only, else the pad's GUID
-std::map<SDL_Keycode, uint32_t> g_kb_held;   // the keys held and what each presses (a move key presses two buttons)
+struct HeldKey { uint32_t buttons; uint8_t arrow; };   // what a key presses (a move key presses two buttons), its bit of g_kb_arrows
+std::map<int, HeldKey> g_kb_held;   // the keys held, by scancode: a key's character can change while it is down (another keyboard layout)
 bool pad_allowed(SDL_JoystickID which);
 SDL_JoystickID g_last_pad = -1;
 void prompts_update();
 uint32_t key_to_psp_button(SDL_Keycode key) { return padmap::key_mask(key) & ~padmap::CAM; }   // Controls > Keyboard Controls (psp_padmap.cpp)
 
-// What the game's button symbols should look like: the setting, or (Automatic) the device player 1 used last, and where
-// on the pad the button for each PSP face button is. Main thread; the renderer reads the result (psp_input_prompts).
+// What the game's button symbols should look like: the setting, or (Automatic) the device player 1 used last, and what presses each of the PSP's
+// buttons in the current layout. Main thread; the renderer reads the result (psp_input_prompts).
 std::string pad_guid(SDL_GameController* gc);
 static std::string pad_guid_str(SDL_GameController* gc) { return pad_guid(gc); }
 int pad_prompt_style(SDL_GameController* gc, bool* numbered) {
@@ -254,6 +268,7 @@ std::string pad_guid(SDL_GameController* gc) {
     return guid;
 }
 bool pad_allowed(SDL_JoystickID which) {
+    if (which == PSP_TOUCH_PAD_ID) return true;   // the on-screen controls are player 1's, whatever pad is chosen
     if (g_hidden.count(which)) return false;
     if (g_p1_pad.empty()) return true;
     if (g_p1_pad == "keyboard") return false;
@@ -267,52 +282,46 @@ void prompts_update() {
     PspPrompts p{};
     bool numbered = false;
     const int pad_style = pad_prompt_style(gc, &numbered);
-    int style = g_prompt_setting;
-    if (style < 0) style = g_last_device == 1 ? PSP_PROMPT_KEYBOARD : gc ? pad_style : PSP_PROMPT_PSP;
-    p.style = style;
-    p.numbered_shoulders = style == PSP_PROMPT_PLAYSTATION || (style == pad_style && numbered);
-    p.lr_on_triggers = g_lr_triggers;
+    p.style = g_prompt_setting;
+    if (p.style < 0) {
+        if (g_last_device == 1) p.style = PSP_PROMPT_KEYBOARD;
+        else if (g_last_device == 2 && g_last_pad == PSP_TOUCH_PAD_ID) p.style = PSP_PROMPT_PSP;   // the on-screen controls carry the PSP's shapes
+        else if (gc) p.style = pad_style;
+        else p.style = g_pads_known && !psp_touch_enabled() ? PSP_PROMPT_KEYBOARD : PSP_PROMPT_PSP;   // no pad: only the keyboard is left
+    }
     // SDL names a Nintendo pad's buttons by their labels unless told otherwise: its A (Cross by default) is the right button.
     // (A Steam Input virtual pad has an Xbox pad's positions whatever is behind it: its buttons are never swapped.)
     const bool labels = pad_style == PSP_PROMPT_NINTENDO && gc && !padmap::is_steam_virtual_guid(pad_guid(gc)) &&
                         SDL_GetHintBoolean(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, SDL_TRUE);
-    auto pos = [&](uint8_t sdl) {
-        switch (sdl) {
-        case SDL_CONTROLLER_BUTTON_A: return labels ? PSP_POS_EAST : PSP_POS_SOUTH;
-        case SDL_CONTROLLER_BUTTON_B: return labels ? PSP_POS_SOUTH : PSP_POS_EAST;
-        case SDL_CONTROLLER_BUTTON_X: return labels ? PSP_POS_NORTH : PSP_POS_WEST;
-        default: return labels ? PSP_POS_WEST : PSP_POS_NORTH;
-        }
-    };
-    // where on the pad the button that sends each PSP face button is (the pad's layout, Controls > Controller Layout); a face button
-    // that sits on no face button of the pad keeps the default place
-    const padmap::Layout lay = gc ? padmap::layout(pad_guid(gc)) : padmap::default_layout();
-    auto face = [&](uint32_t mask, uint8_t dflt) {
-        for (uint8_t b : {uint8_t(SDL_CONTROLLER_BUTTON_A), uint8_t(SDL_CONTROLLER_BUTTON_B), uint8_t(SDL_CONTROLLER_BUTTON_X), uint8_t(SDL_CONTROLLER_BUTTON_Y)})
-            if (lay.in[b] == mask) return pos(b);
-        return pos(dflt);
-    };
-    p.cross = face(P_CROSS, g_swap_ab ? SDL_CONTROLLER_BUTTON_B : SDL_CONTROLLER_BUTTON_A);
-    p.circle = face(P_CIRCLE, g_swap_ab ? SDL_CONTROLLER_BUTTON_A : SDL_CONTROLLER_BUTTON_B);
-    p.square = face(P_SQUARE, SDL_CONTROLLER_BUTTON_X);
-    p.triangle = face(P_TRI, SDL_CONTROLLER_BUTTON_Y);
-    // keyboard style: the first key bound to each button
-    static const uint32_t order[8] = {P_CROSS, P_CIRCLE, P_SQUARE, P_TRI, P_L, P_R, P_START, P_SELECT};
-    for (int i = 0; i < 8; i++) {
-        const SDL_Keycode k = padmap::first_key(order[i]);
-        if (k != SDLK_UNKNOWN) std::snprintf(p.key_names[i], sizeof p.key_names[i], "%s", SDL_GetKeyName(k));
-    }
+    // the pad's layout (Controls > Controller Layout), or the keys (Keyboard Controls)
+    padmap::prompt_buttons(p, gc ? padmap::layout(pad_guid(gc)) : padmap::default_layout(), p.style == pad_style && numbered, labels,
+                           gc ? SDL_GameControllerGetType(gc) : SDL_CONTROLLER_TYPE_PS4);
+    static const padmap::Layout plain = [] {   // the pad as it is, without a layout
+        padmap::Layout l{};
+        l.in[SDL_CONTROLLER_BUTTON_A] = P_CROSS; l.in[SDL_CONTROLLER_BUTTON_B] = P_CIRCLE; l.in[SDL_CONTROLLER_BUTTON_X] = P_SQUARE; l.in[SDL_CONTROLLER_BUTTON_Y] = P_TRI;
+        l.in[SDL_CONTROLLER_BUTTON_LEFTSHOULDER] = P_L; l.in[SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] = P_R;
+        l.in[SDL_CONTROLLER_BUTTON_START] = P_START; l.in[SDL_CONTROLLER_BUTTON_BACK] = P_SELECT;
+        return l;
+    }();
+    PspPrompts menu{};
+    menu.style = g_prompt_setting >= 0 && g_prompt_setting != PSP_PROMPT_KEYBOARD ? g_prompt_setting : pad_style;
+    padmap::prompt_buttons(menu, plain, menu.style == pad_style && numbered, labels, gc ? SDL_GameControllerGetType(gc) : SDL_CONTROLLER_TYPE_PS4);
     bool changed;
     {
         std::lock_guard<std::mutex> lk(g_prompt_mu);
         changed = std::memcmp(&p, &g_prompts, sizeof p) != 0;
         g_prompts = p;
+        g_menu_prompts = menu;
     }
     if (changed) {
         static const char* const names[] = {"PSP", "Xbox", "PlayStation", "Nintendo", "Keyboard"};
-        std::fprintf(stderr, "[RT] button prompts: %s%s%s\n", names[p.style], p.numbered_shoulders ? ", L1/R1" : "",
-                     p.lr_on_triggers ? ", L and R on the triggers" : "");
-        psp_texpack_editor_changed();
+        static const char* const psp[PSP_BTN_COUNT] = {"Cross", "Circle", "Square", "Triangle", "L", "R", "START", "SELECT"};
+        std::string all;
+        for (int i = 0; p.style != PSP_PROMPT_PSP && i < PSP_BTN_COUNT; i++)
+            all += std::string(i ? ", " : " (") + psp[i] + " = " + (p.button[i].name[0] ? p.button[i].name : "nothing");
+        std::fprintf(stderr, "[RT] button prompts: %s%s%s\n", names[p.style], all.c_str(), all.empty() ? "" : ")");
+        g_prompts_rev.fetch_add(1, std::memory_order_release);
+        psp_texpack_editor_restyled();
     }
 }
 
@@ -363,8 +372,9 @@ void publish_input() {
     }
     uint32_t kb = g_kb_buttons;
     if (g_fight_cam.load(std::memory_order_relaxed) && g_kb_arrows && !g_arrows_dpad_only) {   // in a fight the direction keys steer only (the D-pad is the camera there)
-        for (const auto& h : g_kb_held) if (h.second == P_UP || h.second == P_DOWN || h.second == P_LEFT || h.second == P_RIGHT) kb &= ~h.second;
+        for (const auto& h : g_kb_held) if (h.second.arrow) kb &= ~h.second.buttons;
     }
+    psp_ctrl_note_pressed((kb | pad_buttons | pad_triggers) & ~g_host_buttons.load(std::memory_order_relaxed));
     g_host_buttons.store(kb | pad_buttons | pad_triggers,
                          std::memory_order_relaxed);
     {   // PSPRECOMP_KEY_LOG=1: every change of the buttons the game will read (keyboard move keys: both bits in one change)
@@ -373,10 +383,7 @@ void publish_input() {
         const uint32_t now = kb | pad_buttons | pad_triggers;
         if (key_log && now != last) { std::fprintf(stderr, "[KEYS] buttons 0x%04x\n", now); last = now; }
     }
-    const bool use_mouse = rx_raw == 0 && ry_raw == 0 && (g_mouse_rx || g_mouse_ry);   // the mouse camera stands in while the pad's right stick rests
-    g_host_ranalog.store(static_cast<uint32_t>(axis_to_psp_raw(use_mouse ? g_mouse_rx : rx_raw)) |
-                         (static_cast<uint32_t>(axis_to_psp_raw(use_mouse ? g_mouse_ry : ry_raw)) << 8),
-                         std::memory_order_relaxed);
+    g_host_ranalog.store(static_cast<uint32_t>(axis_to_psp_raw(rx_raw)) | (static_cast<uint32_t>(axis_to_psp_raw(ry_raw)) << 8), std::memory_order_relaxed);
     g_host_analog.store(lx | (static_cast<uint32_t>(ly) << 8),
                         std::memory_order_relaxed);
 }
@@ -639,7 +646,10 @@ static void osk_tick() {
 
 // Handle one SDL event: window close, keyboard and game controller state.
 static void handle_sdl_event(const SDL_Event& ev) {
-    if (ev.type == SDL_MOUSEMOTION && g_mouse_captured) { g_mouse_acc_x += ev.motion.xrel; g_mouse_acc_y += ev.motion.yrel; return; }
+    if (ev.type == SDL_MOUSEMOTION && g_mouse_captured) {
+        g_look_x.fetch_add(ev.motion.xrel, std::memory_order_relaxed); g_look_y.fetch_add(ev.motion.yrel, std::memory_order_relaxed);
+        return;
+    }
     psp_touch_event(ev);   // on-screen touch controls: fingers become synthetic pad events (and real pad input hides them)
     {   // settings menu first: its hotkey is swallowed; opening / closing re-gates the game's input
         const bool was_open = psp_settings_menu_open();
@@ -668,7 +678,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
             const SDL_Keycode k = ev.key.keysym.sym;
             if (k == SDLK_BACKSPACE || k == SDLK_DELETE) { psp_sddialog::osk_push_key(8); return; }
             if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { if (!ev.key.repeat) psp_sddialog::osk_push_key(13); return; }
-            if (k >= 32 && k < 127) return;   // arrives as SDL_TEXTINPUT; must not also press a PSP button
+            if (k >= 32 && !(k & SDLK_SCANCODE_MASK)) return;   // a character: arrives as SDL_TEXTINPUT; must not also press a PSP button
         }
     }
     switch (ev.type) {
@@ -676,6 +686,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
         psp_crash::mark_clean_exit();   // an orderly quit has begun: a kill later in the teardown is not a crash (a crash-*.txt still wins)
         g_should_exit.store(true);
         return;
+    case SDL_KEYMAPCHANGED: prompts_update(); return;   // another keyboard layout: the keys' names
     case SDL_KEYDOWN:
     case SDL_KEYUP: {
         if (ev.key.repeat) return;  // ignore OS key repeat
@@ -732,21 +743,22 @@ static void handle_sdl_event(const SDL_Event& ev) {
             return;
         }
         // Controls > Keyboard Controls: what the key does (psp_padmap.cpp). The keys bound to the D-pad also steer while the pad stick rests.
-        const uint32_t kmask = padmap::key_mask(k);
+        const uint32_t kmask = padmap::key_mask(padmap::game_key(ev.key.keysym));
         if (env_flag("PSPRECOMP_KEY_LOG")) std::fprintf(stderr, "[KEYS] key %s %s -> mask 0x%x\n", SDL_GetKeyName(k), down ? "down" : "up", kmask);
-        uint8_t arrow = kmask == P_UP ? 1 : kmask == P_DOWN ? 2 :
-                        kmask == P_LEFT ? 4 : kmask == P_RIGHT ? 8 : 0;
-        if (arrow) {
-            if (down) g_kb_arrows |= arrow; else g_kb_arrows &= ~arrow;
-        }
-        uint32_t bit = kmask & ~padmap::CAM;
-        if (bit) {   // what every held key presses (a move key's R must not let go while W still holds R)
-            if (down) g_kb_held[k] = bit; else g_kb_held.erase(k);
+        const uint8_t arrow = kmask == P_UP ? 1 : kmask == P_DOWN ? 2 :
+                              kmask == P_LEFT ? 4 : kmask == P_RIGHT ? 8 : 0;
+        const uint32_t bit = kmask & ~padmap::CAM;
+        const int key = ev.key.keysym.scancode ? static_cast<int>(ev.key.keysym.scancode) : static_cast<int>(k);
+        bool held = bit != 0;
+        if (!down) held |= g_kb_held.erase(key) != 0;
+        else if (bit) g_kb_held[key] = {bit, arrow};
+        if (held) {   // what every held key presses (a move key's R must not let go while W still holds R)
             g_kb_buttons = 0;
-            for (const auto& h : g_kb_held) g_kb_buttons |= h.second;
+            g_kb_arrows = 0;
+            for (const auto& h : g_kb_held) { g_kb_buttons |= h.second.buttons; g_kb_arrows |= h.second.arrow; }
+            publish_input();
         }
-        if (bit || arrow) publish_input();
-        if (down && (bit || arrow) && g_last_device != 1) { g_last_device = 1; prompts_update(); }
+        if (down && bit && g_last_device != 1) { g_last_device = 1; prompts_update(); }
         if (down && (kmask & padmap::CAM) && !psp_settings_menu_open() && !(ev.key.keysym.mod & (KMOD_ALT | KMOD_GUI | KMOD_CTRL)))
             g_recenter_request.store(true);
         return;
@@ -819,6 +831,9 @@ static void handle_sdl_event(const SDL_Event& ev) {
         publish_input();
         return;
     case SDL_WINDOWEVENT:
+        if (ev.window.event == SDL_WINDOWEVENT_EXPOSED || ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || ev.window.event == SDL_WINDOWEVENT_RESTORED ||
+            ev.window.event == SDL_WINDOWEVENT_SHOWN || ev.window.event == SDL_WINDOWEVENT_MAXIMIZED)
+            psp_settings_redraw();   // a settings menu at rest draws nothing by itself
         if (ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
             int dw = 0, dh = 0;
             psp_gl_drawable_size(SDL_GetWindowFromID(ev.window.windowID), &dw, &dh);
@@ -869,8 +884,10 @@ static SDL_GLContext g_gl_context = nullptr;
 static bool g_vk_fallback_notice = false;
 static bool g_driver_failed_notice = false, g_driver_failed_custom = false;     // the Vulkan driver drew a wrong picture in the self-test (vkgl::selftest)
 static bool vk_renderer_requested() {
-#if defined(PSPRECOMP_HAVE_VKGL)
+#if defined(PSPRECOMP_HAVE_VKGL) && defined(__ANDROID__)
     return vkgl::requested();
+#elif defined(PSPRECOMP_HAVE_VKGL)
+    return vkgl::wanted();   // not tried out first (that would start the driver twice): the window and vkgl::init below fall back to OpenGL
 #else
     return false;
 #endif
@@ -982,8 +999,15 @@ static void splash_rgba(int W, int H, std::vector<uint32_t>* out) {
     const int tw = int(std::strlen(label)) * 6 * sc - sc;
     splash_text(px, W, W, H, (W - tw) / 2, H / 2 + box * 45 / 100, sc, label, tc);
 }
+static std::vector<uint32_t> g_splash_px;   // the picture splash_show put into the window, for the renderer's splash that follows it
+static int g_splash_w = 0, g_splash_h = 0;
 bool psp_splash_rgba(int W, int H, std::vector<uint32_t>* out) {
     if (W < 64 || H < 64 || !out) return false;
+    if (!g_splash_px.empty()) {
+        *out = std::move(g_splash_px);
+        g_splash_px = {};
+        if (g_splash_w == W && g_splash_h == H) return true;
+    }
     splash_rgba(W, H, out);
     return true;
 }
@@ -1004,6 +1028,7 @@ static void splash_show(SDL_Window* w) {
     std::vector<uint32_t> img; splash_rgba(W, H, &img);   // (one picture for every path: the renderer's splash draws the same)
     for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) { const uint32_t c = img[size_t(y) * W + x]; px[size_t(y) * pitch + x] = SDL_MapRGB(s->format, uint8_t(c), uint8_t(c >> 8), uint8_t(c >> 16)); }
     SDL_UpdateWindowSurface(w);
+    g_splash_px = std::move(img); g_splash_w = W; g_splash_h = H;
     SDL_PumpEvents();
 #if SDL_VERSION_ATLEAST(2, 28, 0)
     SDL_DestroyWindowSurface(w);   // the Vulkan / GL surface of the window is made next; the picture stays until a frame replaces it
@@ -1028,11 +1053,11 @@ int psp_runtime_init_sdl() {
     }
     g_lr_triggers = env_flag("PSPRECOMP_LR_TRIGGERS");
     if (const char* pc = std::getenv("PSPRECOMP_P1_CONTROLLER")) g_p1_pad = std::strcmp(pc, "any") == 0 ? "" : pc;
-    prompts_update();   // the style to draw from the start (a pad connected at start-up updates it again)
     g_arrows_dpad_only = env_flag("PSPRECOMP_ARROWS_DPAD_ONLY");
     g_trig_l_mask      = parse_button_set("PSPRECOMP_PAD_L2", P_L);
     g_trig_r_mask      = parse_button_set("PSPRECOMP_PAD_R2", P_R);
     padmap::set_defaults(g_swap_ab, g_lr_triggers, g_trig_l_mask, g_trig_r_mask);   // the layouts' defaults (psp_padmap.cpp)
+    prompts_update();   // the style to draw from the start (a pad connected at start-up updates it again)
     padmap::init_hints();                                                             // Steam's virtual gamepads, before SDL looks for pads
     // Keep pad input flowing even when the window is unfocused.
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -1142,6 +1167,7 @@ int psp_runtime_init_sdl() {
         }
     }
     const char* fs_env = std::getenv("PSPRECOMP_FULLSCREEN");
+    psp_startup_mark("controllers and display read");
     bool use_vk = vk_renderer_requested();
     {   // Vulkan is the default: no renderer chosen and none usable = an automatic fallback to OpenGL (announced below)
         const char* rr0 = std::getenv("PSPRECOMP_RENDERER");
@@ -1346,6 +1372,10 @@ int psp_runtime_init_sdl() {
 static std::atomic<bool> g_signin_clip_failed{false};   // the code could not be put on the clipboard: Settings shows a QR code of the sign-in link instead
 bool psp_cloud_signin_clip_failed() { return g_signin_clip_failed.load(); }
 static void cloud_signin_assist() {
+    static std::chrono::steady_clock::time_point next{};
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next) return;
+    next = now + std::chrono::milliseconds(200);
     static std::string opened_code;
     static bool minimized = false;   // we stepped aside for the browser: come back when the sign-in is over
     const psp_cloud_svc::Status st = psp_cloud_svc::status();
@@ -1409,7 +1439,8 @@ static void test_events_pump() {
                 if (k == SDLK_UNKNOWN) { std::fprintf(stderr, "[TEST] unknown key '%s'\n", name.c_str()); continue; }
                 ev.e.type = !std::strcmp(b, "up") ? SDL_KEYUP : SDL_KEYDOWN;
                 ev.e.key.keysym.sym = k;
-                ev.e.key.keysym.scancode = SDL_GetScancodeFromKey(k);
+                for (char* ch = c; *ch; ++ch) if (*ch == '_') *ch = ' ';
+                ev.e.key.keysym.scancode = c[0] ? SDL_GetScancodeFromName(c) : SDL_GetScancodeFromKey(k);   // a third word: the key's place on a US keyboard
                 ev.e.key.state = ev.e.type == SDL_KEYDOWN ? SDL_PRESSED : SDL_RELEASED;
             } else if (!std::strcmp(kind, "mouse")) {
                 const int x = std::atoi(a), y = std::atoi(b);
@@ -1425,32 +1456,78 @@ static void test_events_pump() {
     while (next < evs.size() && evs[next].ms <= now) { std::fprintf(stderr, "[TEST] scripted event %zu at %lld ms (type 0x%x)\n", next, (long long)now, evs[next].e.type); SDL_PushEvent(&evs[next].e); ++next; }
 }
 
-// Controls > Mouse Camera: during a fight (no menu, window focused) the pointer is captured and its speed is the right
-// stick; PSPRECOMP_MOUSE_CAMERA_SENS (default 1.0) = full deflection at 1500 px/s. Released on a menu or on leaving the
-// fight.
+// Controls > Mouse Camera: during a fight (no menu, window focused) the pointer is captured and turns the camera: the game
+// module takes the distance once per camera update (psp_ctrl_take_mouse_look; PSPRECOMP_MOUSE_CAMERA_SENS, default 1.0).
+// Released on a menu or on leaving the fight.
 static void mouse_camera_tick() {
-    static const float sens = [] { const char* v = std::getenv("PSPRECOMP_MOUSE_CAMERA_SENS"); const float f = v ? float(std::atof(v)) : 1.f; return f > 0 ? f : 1.f; }();
+    static const bool rig = [] { const char* f = std::getenv("PSPRECOMP_TEST_SDL_EVENTS"); return f && f[0]; }();   // scripted events: the real pointer is left alone
     const bool want = g_mouse_cam.load(std::memory_order_relaxed) && g_fight_cam.load(std::memory_order_relaxed) && !psp_settings_menu_open() &&
-                      SDL_GetKeyboardFocus() != nullptr && !psp_sddialog::osk_active();
-    if (want != g_mouse_captured) {
-        SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE);
-        g_mouse_captured = want; g_mouse_acc_x = g_mouse_acc_y = 0;
-        std::fprintf(stderr, "[INPUT] mouse camera %s\n", want ? "captures the mouse" : "released the mouse");
-        if (!want && (g_mouse_rx || g_mouse_ry)) { g_mouse_rx = g_mouse_ry = 0; publish_input(); }
+                      (rig || SDL_GetKeyboardFocus() != nullptr) && !psp_sddialog::osk_active();
+    if (want == g_mouse_captured.load(std::memory_order_relaxed)) return;
+    if (!rig) SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE);
+    g_look_x = 0; g_look_y = 0;
+    g_mouse_captured = want;
+    std::fprintf(stderr, "[INPUT] mouse camera %s\n", want ? "captures the mouse" : "released the mouse");
+}
+
+// How long the main loop may idle. Work from the game and (Windows) window events end the wait at once; the time limit
+// is for what has to be polled: controllers, vibration steps, requests from other threads.
+static std::chrono::steady_clock::time_point idle_until() {
+    using namespace std::chrono;
+    const auto now = steady_clock::now();
+    if (psp_settings_menu_open()) {   // it says when it draws next; a controller must still be read in time for a press
+#ifdef _WIN32
+        const int most = g_pads.empty() ? 16 : 4;
+#else
+        const int most = g_pads.empty() ? 8 : 4;   // (window events do not end the wait here)
+#endif
+        return now + milliseconds(std::clamp(psp_settings_due_ms(), 1, most));
     }
-    if (!g_mouse_captured) return;
-    static auto last = std::chrono::steady_clock::now();
-    const auto now = std::chrono::steady_clock::now();
-    const float ms = std::chrono::duration<float, std::milli>(now - last).count();
-    if (ms < 8.f) return;
-    last = now;
-    auto axis = [&](float acc) { const float v = acc / ms * 1000.f / 1500.f * sens; return static_cast<int16_t>(std::clamp(v, -1.f, 1.f) * 32767.f); };
-    const int16_t rx = axis(g_mouse_acc_x), ry = axis(g_mouse_acc_y);
-    g_mouse_acc_x = g_mouse_acc_y = 0;
-    if (rx != g_mouse_rx || ry != g_mouse_ry) { g_mouse_rx = rx; g_mouse_ry = ry; publish_input(); }
+    auto t = now + milliseconds(4);
+    const auto input = psp_next_input_time() - microseconds(800);   // read the controllers just before the game's frame does
+    if (input > now && input < t) t = input;
+    return std::min(t, psp_replay_next());
+}
+
+// The part of a round that draws: the game's lists, the pictures between its frames, the settings menu.
+static void draw_round(uint8_t* rdram) {
+    static bool busy = false;
+    if (busy) return;   // (a window message handled while something in here waits)
+    busy = true;
+    // 2. Drain render queue: execute pending GL work from game threads
+    render_queue_process();
+    psp_replay_run(false);   // the pictures between the game's frames (psp_replay.h)
+
+    // 2a. Liveness net: present the front buffer if lists were processed but no real page-flip arrived recently. No-op
+    //     when a flip just presented (not dirty / within budget).
+    ge_draw_present_if_stale(rdram);
+
+    // 2b. Service any pending debug-socket screenshot request here on the main (GL) thread; the socket thread never
+    //     touches GL.
+    ge_draw_service_screenshot_request();
+
+    // 2c. Settings menu: input repeat, drawing and presenting while the game is paused.
+    psp_settings_tick();
+    if (psp_settings_take_gate_dirty()) publish_input();   // the menu opened / closed from the tick: gate (or release) the game's input
+    busy = false;
+}
+
+static uint8_t* g_loop_rdram = nullptr;
+// A round while Windows holds the main thread (psp_window_hold.h). Only the controllers are read: taking window messages
+// here would take them away from the loop that waits for the mouse button.
+static void held_round(std::chrono::steady_clock::time_point end) {
+    if (!g_loop_rdram || g_should_exit.load()) { psp_sleep_until(end); return; }
+    SDL_GameControllerUpdate();
+    SDL_Event ev;
+    while (SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_CONTROLLERAXISMOTION, SDL_CONTROLLERBUTTONUP) > 0) handle_sdl_event(ev);
+    psp_rumble_pump();
+    draw_round(g_loop_rdram);
+    render_queue_wait_for_work(std::min(end, idle_until()));
 }
 
 void psp_event_loop(uint8_t* rdram) {
+    g_loop_rdram = rdram;
+    psp_window_hold_install(g_window, held_round);
     struct QuitMark { ~QuitMark() { psp_crash::mark_clean_exit(); } } quit_mark;   // any way out of the loop = orderly quit (in-game Quit, settings, window, signal)
     while (!g_should_exit.load()) {
         // 1. Pump SDL events (window close, keyboard input)
@@ -1458,6 +1535,7 @@ void psp_event_loop(uint8_t* rdram) {
         while (SDL_PollEvent(&ev)) {
             handle_sdl_event(ev);
         }
+        if (!g_pads_known) { g_pads_known = true; prompts_update(); }   // the pads connected at start are open now
         psp_rumble_pump();   // controller vibration asked for by the game (psp_rumble.h)
         mouse_camera_tick();
 
@@ -1472,24 +1550,11 @@ void psp_event_loop(uint8_t* rdram) {
             }
         }
         // 1b. Test rigs: PSPRECOMP_TEST_SDL_EVENTS=<file> pushes keyboard / mouse events at set times (lines: "<ms since start> key <SDL key name> down|up",
-        //     "<ms> mouse <x> <y> down|up|move" in window pixels); the video driver of a headless run (offscreen) has no keyboard or mouse of its own.
+        //     with a fourth word for the key's place on a US keyboard, "<ms> mouse <x> <y> down|up|move" in window pixels); the video driver of a headless run (offscreen) has no keyboard or mouse of its own.
         test_events_pump();
 
-        // 2. Drain render queue — execute pending GL work from game threads
-        render_queue_process();
-
-        // 2a. Liveness net: present the front buffer if lists
-        //     were processed but no real page-flip arrived recently. No-op
-        //     when a flip just presented (not dirty / within budget).
-        ge_draw_present_if_stale(rdram);
-
-        // 2b. Service any pending debug-socket screenshot request here on
-        //     the main (GL) thread — the socket thread never touches GL.
-        ge_draw_service_screenshot_request();
-
-        // 2c. Settings menu: input repeat, drawing and presenting while the game is paused.
-        psp_settings_tick();
-        if (psp_settings_take_gate_dirty()) publish_input();   // the menu opened / closed from the tick: gate (or release) the game's input
+        // 2. Everything that draws
+        draw_round(rdram);
         osk_tick();
         cloud_signin_assist();
 
@@ -1513,9 +1578,8 @@ void psp_event_loop(uint8_t* rdram) {
             break;
         }
 
-        // 4. Brief sleep — 1ms balances CPU usage vs responsiveness.
-        //    Skip delay when GE lists are pending to drain them faster.
-        render_queue_wait_for_work(1);
+        // 4. Idle until there is something to do.
+        render_queue_wait_for_work(idle_until());
     }
 
     // Final drain to unblock any game thread blocked in render_queue_post
@@ -1595,6 +1659,14 @@ void psp_runtime_shutdown() {
 void psp_input_set_prompt_setting(int setting) { g_prompt_setting = setting < -1 || setting > PSP_PROMPT_KEYBOARD ? -1 : setting; prompts_update(); }
 int psp_input_prompt_setting() { return g_prompt_setting; }
 PspPrompts psp_input_prompts() { std::lock_guard<std::mutex> lk(g_prompt_mu); return g_prompts; }
+uint32_t psp_input_prompts_rev() { return g_prompts_rev.load(std::memory_order_acquire); }
+PspPrompts psp_input_menu_prompts() { std::lock_guard<std::mutex> lk(g_prompt_mu); return g_menu_prompts; }
+int psp_input_device() {
+    if (g_last_device == 2) return g_last_pad == PSP_TOUCH_PAD_ID ? 2 : 0;
+    if (g_last_device == 1) return 1;
+    for (const auto& pr : g_pads) if (pad_allowed(pr.first)) return 0;
+    return psp_touch_enabled() ? 2 : 1;
+}
 
 void psp_input_set_lr_triggers(bool on) { g_lr_triggers = on; update_triggers(); prompts_update(); publish_input(); }
 void psp_input_remap_changed() { recompute_pad(); publish_input(); prompts_update(); }   // a layout or the keyboard map changed (the remap screens)
@@ -1627,6 +1699,7 @@ PspPadSubject psp_input_layout_pad() {
     r.present = true;
     r.style = pad_prompt_style(gc, &numbered);
     r.deck = numbered && r.style == PSP_PROMPT_XBOX;
+    r.sdl_type = SDL_GameControllerGetType(gc);
     r.guid = pad_guid(gc);
     const padmap::PadInfo pi = padmap::describe_pad(gc, -1);
     r.name = pi.name; r.type = pi.type; r.steam_virtual = pi.steam_virtual; r.generic = pi.generic;

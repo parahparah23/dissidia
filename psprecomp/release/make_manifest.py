@@ -21,6 +21,8 @@ into "components":
                  "game": {"version": .., "min_layout_api": N, "platforms": {<platform>: {asset, url, sha256, size, bundle_version,
                           rebuild_fingerprint, relink_fingerprint}}}}
 
+A .zip part also has "files_sha256", the sha256 of its component.json: the updater then downloads only the files that changed.
+
 Android (android/pack_setup_app.py): the setup app DissidiaRecomp-Setup-<installer version>-android.apk (+ .component.json) is the
 installer part's "android-aarch64" platform, DissidiaRecomp-game-<v>-android-aarch64.zip (component.json at its root) the game part's,
 whose entry carries "build_fingerprint" (the app rebuilds the game when it differs from the last build's). Apps from before the split
@@ -63,14 +65,14 @@ def read_release_json(path):
         return json.loads(t.extractfile(name).read())
 
 
-def read_component_json(path):
+def component_json(path):
     if path.endswith(".zip"):
         with zipfile.ZipFile(path) as z:   # one top folder (desktop parts) or none (the Android game part)
             name = next(n for n in z.namelist() if n == "component.json" or (n.endswith("/component.json") and n.count("/") == 1))
-            return json.loads(z.read(name))
+            return z.read(name)
     with tarfile.open(path) as t:
         name = next(n for n in t.getnames() if n.endswith("/component.json") and n.count("/") == 1)
-        return json.loads(t.extractfile(name).read())
+        return t.extractfile(name).read()
 
 
 def main():
@@ -97,7 +99,8 @@ def main():
               or re.fullmatch(r"DissidiaRecomp-(game)-(.+)-(android-aarch64)\.(zip)", fn))
         am = re.fullmatch(r"DissidiaRecomp-Setup-(.+)-android\.apk", fn)
         if cm or am:
-            meta = read_component_json(path) if cm else json.load(open(path + ".component.json"))
+            text = component_json(path) if cm else open(path + ".component.json", "rb").read()
+            meta = json.loads(text)
             comp, ver, plat = cm.groups()[:3] if cm else ("installer", am.group(1), "android-aarch64")
             if meta.get("component") != comp or meta.get("version") != ver or meta.get("platform") != plat:
                 sys.exit("%s: its component.json says %s %s %s" % (fn, meta.get("component"), meta.get("version"), meta.get("platform")))
@@ -111,6 +114,8 @@ def main():
             else:
                 c["min_layout_api"] = int(meta.get("min_layout_api", 1))
             e = {"asset": fn, "url": url(fn), "sha256": sha256(path), "size": os.path.getsize(path)}
+            if plat.startswith("windows") and fn.endswith(".zip"):   # with this the updater can take single files out of the archive (games/dissidia/tools/fetch_changed.py)
+                e["files_sha256"] = hashlib.sha256(text).hexdigest()
             if comp == "game":
                 for k in (("build_fingerprint",) if plat == "android-aarch64" else ("bundle_version", "rebuild_fingerprint", "relink_fingerprint")):
                     e[k] = meta[k]

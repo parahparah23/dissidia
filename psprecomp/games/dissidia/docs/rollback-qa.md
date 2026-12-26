@@ -56,7 +56,7 @@ Checks per run (all must hold; the name is what `failing checks` lists):
 - `no_stall`: at most 1.5 s between two agreeing checks (every 10 frames), outside injected fault windows; `fps`: lowest 5 s sample >= 93 % of the setting (copies <= 60 fps).
 - `no_wait_storm` (<= 15 `waiting for the other player` / `rollback: waiting` lines in 10 s), `rollback_depth` (<= `PSPRECOMP_ROLLBACK_MAX` 8, +4 for forced rollbacks), `scan_cost` (<= 4 ms/frame), `undo_size` (<= 400 kB/frame),
   `no_memory_growth` (RSS slope <= 25 MB/min after the first 20 s; 8 MB/min in the soak), `battle_not_ended_early`.
-- `fault_rb_off_one`: PASS when the copies agree and play on, or the mix is reported (toast / fallback line); FAIL on a silent desync.
+- `fault_rb_off_one`: PASS when the copies agree and play on (both in lock step: the copy with rollback steps down), or the mix is reported (toast / fallback line); FAIL on a silent desync.
 - `fault_peer_leaves`: the survivor must stay alive and answer its debug socket, and log `battle ends` within 30 s.
 - Baselines (`rollback=False`) only check crash / agree / link; stall and fps are not judged (lock step at 100 ms is slow by design).
 
@@ -96,7 +96,7 @@ exists for the offline `battle_test.py` runs, and a tag-KO comes only from `mp_d
 | net_reorder (20,120,0) | 3 | 0 | 3 | 2 | 3 | |
 | net_30v60_100 | 5 | 0 | 5 | 3 | 3 | |
 | det_force* (6 scenarios x 2) | 11 | 1 | 2 | 2 | 6 | **0 VERIFY mismatches in all 11 runs** (the exactness holds); failures are GE / fps / splits |
-| fault_* (9 scenarios x 2) | 15 | 1 | 11 | 6 | 8 | rb_off_one PASS (ends the match at frame 12, see below) |
+| fault_* (9 scenarios x 2) | 15 | 1 | 11 | 6 | 8 | rb_off_one PASS (ended the match at frame 12 then, see below) |
 | soak_10min | 1 | 0 | 1 | 1 | 1 | the fight ran 6177 frames (3.4 min of the 10), then one copy froze |
 
 Over all 61 valid runs: divergence seen in 45 (74 %), still open at the end in 29 (48 %); first differing check at frame 10 in 19 runs, <= 100 in 29 runs;
@@ -450,7 +450,7 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   - `PSPRECOMP_ROLLBACK_STARTDIFF=2` with a read-marking build (`[RDLEAK]`; `recomp.h` `psp_rmark` / `psp_rwmark` into a per-word map,
     `psp_rmap_set`, `runtime/src/psp_memory.cpp`; diagnostic tree `~/dissidia/work_rmap` with a patched `output/include/recomp.h`, the emitter does
     not emit the marks): the words a replayed pass READ before writing them whose bytes differed from its first pass's start. `PSPRECOMP_RWATCH=lo-hi,...`
-    records a short backtrace for every read of a watched range (`[RWATCH]`, resolve with `addr2line -f -e psprecomp_runtime`).
+    records a short backtrace for every read of a watched range (`[RWATCH]`, resolve with `addr2line -f -e psprecomp_runtime`; source lines need a build with `-DPSPRECOMP_DEBUG_INFO=ON`).
     Results (rd0 / rw0 / rw1, forced FFA): (1) the sound pool's free list (`0999D954`, `0999DF68`, `09B4CF9C`, class FS/T: the live sound task frees
     nodes, never undone) and the fighter's sound handle `+0xCF4` (DC/T); (2) the camera matrices `08C10EB0..`, `08C11500..`, `0BD17Bxx` (P/R, from the
     second replayed pass on: the replayed pass's camera update ran with our hooks' real-time state), read mostly by `FUN_08940ccc` (callers
@@ -845,7 +845,7 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
 6. **Faults not always detected**: `fault_corrupt_pad_300_r1` (B plays another pad than it sent) shows no differing check at all (`fault_detected`), `fault_corrupt_20_load_r0` likewise: a divergence injected during the loads is not noticed in 1 of 2 runs. This is a silent desync.
 7. **Rollback depth above the limit**: 30 of 61 runs have rollbacks of 9 or more frames (`PSPRECOMP_ROLLBACK_MAX` = 8; histogram 9+ bucket up to 63 per run). Probably a resync's re-simulation counted as a rollback, otherwise the limit is not enforced.
 8. **Scan cost** above 4 ms/frame in 9 runs (3 ms during learning is expected; the doc says ~1 ms); **RSS growth** above 25 MB/min in 5 runs (no growth in the 3-minute `det` runs of the same kind, so related to resyncs / the GE problem); soak slope 0.8 MB/min while the fight lasted.
-9. **ROLLBACK=0 on one side only**: not a bug, graceful. The copy with rollback waits, the lock-step copy ends the match at frame 12 with `the battles differ` (no silent desync); a toast explaining the mismatch (different rollback setting) would help the player.
+9. **ROLLBACK=0 on one side only**: both copies now play that fight in lock step (multiplayer.md "Different settings in one fight"). Before, the lock-step copy ended the match at frame 12 with `the battles differ`.
 10. Infrastructure: the menu walk fails to link in 13 % of runs (`ERROR`); it is not a rollback finding but halves the throughput.
 
 Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; details in testing.md "Known issues"):

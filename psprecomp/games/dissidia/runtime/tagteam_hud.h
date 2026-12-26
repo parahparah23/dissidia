@@ -113,10 +113,16 @@ void tagteam_hud_hp_hit(const TagHudHit& h);
 void tagteam_hud_big_panels(uint32_t left_actor, uint32_t right_actor);
 bool tagteam_fx_project(const float p[3], float& sx, float& sy);   // tagteam_fx.cpp
 
-// View smoothing: called once per frame before tagteam_hud_pos / tagteam_layer_frame. on = 30 Hz logic interpolation is
-// running, gen = the gameplay frame the frame that just ran belongs to, slow_rate = the battle's slow-motion rate (1 =
-// normal; the HUD's pulse clock follows it).
+// View smoothing: called once per frame, at its end, before tagteam_hud_pos / tagteam_layer_frame. on = the pictures shown are blended between
+// 30 Hz game frames, gen = the number of the frame that just ran (dissidia_frame_gen), slow_rate = the battle's slow-motion rate (1 = normal;
+// the HUD's pulse clock follows it). Takes down where the fighters the HUD follows are in this frame.
 void tagteam_hud_view(bool on, uint32_t gen, float slow_rate);
+// A point `up` metres over a fighter's feet as a mark of the layer (menu_layer.h): in the frame tagteam_hud_view() was called for and in the one before.
+// false: not known (a fighter it does not follow, one parked away from the stage).
+struct GeLayerMark;
+bool tagteam_hud_mark(uint32_t actor, float up, GeLayerMark& m);
+void tagteam_hud_track(uint32_t actor);   // follow this one too in this frame (after tagteam_hud_view, game thread)
+bool tagteam_hud_jumped(const float* before, const float* was, const float* now);   // a teleport between two game frames, not a flight (before: a frame earlier, may be null)
 // A fighter's feet (actor + 0x80) as the renderer's interpolated scene has them (the position to project with ge_draw_last_view_proj); false = no actor / memory.
 bool tagteam_hud_pos(uint32_t actor, float p[3]);
 // The actor the retail lock-on ring is on (0 = none): its position goes to the renderer so the ring is moved with the interpolated scene (call after tagteam_hud_view).

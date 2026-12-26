@@ -56,6 +56,8 @@ std::string psp_io_ms0_host_path();
 
 // Map PSP path to host path
 std::string psp_path_to_host(const char* psp_path);
+/// Bytes the game has read from files since the start. Any thread.
+uint64_t psp_io_bytes_total();
 
 // ---- Game-module IO policy (issue #47 Phase 5 seam) ----
 // Title-specific IO behaviour (archive reroute, IO-slot staging, extraction-artifact rejection, diagnostics) installs

@@ -765,7 +765,7 @@ static float g_whud_box[2][4] = {{0, 0, -1, -1}, {0, 0, -1, -1}};   // this fram
 struct WhudPiece { uint64_t id; float u0, u1, v0, v1; float min_row; float max_dx; bool glide; };
 static WhudPiece g_whud_pieces[16];
 static int g_whud_npieces = 0;
-uint64_t ge_texture_id_at(uint32_t addr);   // psp_ge_texture.cpp
+uint64_t ge_texture_id_of(const GeState& st);   // psp_ge_texture.cpp
 bool ge_screen_space_3d(const GeState& st);
 static float g_whud_k_top = 1.0f, g_whud_k_bottom = 1.0f;   // the part of the shift the top / bottom strip takes (Spread HUD mode and amount)
 void ge_set_wide_hud(int top_rows, int bottom_rows, float shift, float k_top, float k_bottom) {
@@ -1047,26 +1047,24 @@ void ge_transform_vertices(
             if (g_hud_top_rows && maxy <= float(g_hud_top_rows)) tt = g_hud_top_t;
             else if (g_hud_bottom_rows && miny >= float(272 - g_hud_bottom_rows)) tt = g_hud_bottom_t;
         }
-        if (!verts.empty()) {   // FOV changed by the game module: the lock-on ring / target pointer move to where the new view puts the fighter
-            extern bool ge_draw_hud_follow_scale(const GeState& st, float* k);
-            float k = 1.0f;
-            if (ge_draw_hud_follow_scale(state, &k)) {
-                float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
-                for (const auto& v : verts) { minx = std::min(minx, v.pos[0]); maxx = std::max(maxx, v.pos[0]); miny = std::min(miny, v.pos[1]); maxy = std::max(maxy, v.pos[1]); }
-                const float cx = 0.5f * (minx + maxx), cy = 0.5f * (miny + maxy);
-                const float dx = (240.0f + (cx - 240.0f) * k) - cx, dy = (136.0f + (cy - 136.0f) * k) - cy;
+        extern bool ge_draw_follow_mark(const GeState& st, const DecodedVertex* v, size_t n);
+        if (ge_draw_follow_mark(state, verts.data(), verts.size())) {   // a mark on a fighter (the lock-on ring): the game placed it for its own FOV and for the newest gameplay frame
+            float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
+            for (const auto& v : verts) { minx = std::min(minx, v.pos[0]); maxx = std::max(maxx, v.pos[0]); miny = std::min(miny, v.pos[1]); maxy = std::max(maxy, v.pos[1]); }
+            float cx = 0.5f * (minx + maxx), cy = 0.5f * (miny + maxy);
+            extern float ge_draw_hud_follow_scale();
+            const float k = ge_draw_hud_follow_scale();
+            if (k != 1.0f) {   // FOV changed by the game module: the mark moves to where the new view puts the fighter
+                const float nx = 240.0f + (cx - 240.0f) * k, ny = 136.0f + (cy - 136.0f) * k;
                 // the mark's size follows the focal length too (it sizes with the fighter's distance, the game worked it out with its own FOV): about its own centre
                 static const float sk = [] { const char* e = std::getenv("PSPRECOMP_FOV_RING_SIZE"); return e && e[0] == '0' ? 0.0f : 1.0f; }();
                 const float zs = sk > 0.0f ? k : 1.0f;
-                for (auto& v : verts) { v.pos[0] = cx + (v.pos[0] - cx) * zs + dx; v.pos[1] = cy + (v.pos[1] - cy) * zs + dy; }
+                for (auto& v : verts) { v.pos[0] = nx + (v.pos[0] - cx) * zs; v.pos[1] = ny + (v.pos[1] - cy) * zs; }
+                cx = nx; cy = ny;
             }
-        }
-        if (!verts.empty()) {   // frame interpolation: a 2D draw that follows a fighter moves with the blended 3D scene (psp_ge_draw.cpp)
-            extern bool ge_draw_through_ip(float cx, float cy, float* dx, float* dy);
-            float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
-            for (const auto& v : verts) { minx = std::min(minx, v.pos[0]); maxx = std::max(maxx, v.pos[0]); miny = std::min(miny, v.pos[1]); maxy = std::max(maxy, v.pos[1]); }
+            extern bool ge_draw_through_ip(float cx, float cy, float* dx, float* dy);   // frame interpolation: it moves with the blended 3D scene (psp_ge_draw.cpp)
             float dx = 0.0f, dy = 0.0f;
-            if (ge_draw_through_ip(0.5f * (minx + maxx), 0.5f * (miny + maxy), &dx, &dy)) for (auto& v : verts) { v.pos[0] += dx; v.pos[1] += dy; }
+            if (ge_draw_through_ip(cx, cy, &dx, &dy)) for (auto& v : verts) { v.pos[0] += dx; v.pos[1] += dy; }
         }
         {   // PSPRECOMP_WIDE_HUD_LOG=2: every distinct 2D draw (texture content id, uv box, rows by 8, side of the middle), once
             static const bool all_log = [] { const char* e = std::getenv("PSPRECOMP_WIDE_HUD_LOG"); return e && e[0] == '2'; }();
@@ -1078,7 +1076,7 @@ void ge_transform_vertices(
                 }
                 const uint32_t tex = state.texture_enable ? (state.tex_addr[0] & 0xFFFFFFu) : 0u;
                 const bool vram = state.texture_enable && (((state.tex_bufw[0] >> 16) & 0x3Fu) == 0x04u);
-                const uint64_t id = tex ? ge_texture_id_at(tex) : 0;
+                const uint64_t id = ge_texture_id_of(state);
                 const uint64_t key = id ^ (uint64_t(int(u0)) << 8) ^ (uint64_t(int(v0)) << 20) ^ (uint64_t(int(u1)) << 32) ^ (uint64_t(int(v1)) << 44)
                                      ^ (uint64_t(int(miny) / 8 + 64) << 56) ^ (uint64_t(tex) * 0x9E3779B97F4A7C15ull) ^ (minx < 240.0f ? 1u : 2u);
                 static std::unordered_set<uint64_t> seen;
@@ -1097,7 +1095,7 @@ void ge_transform_vertices(
                 if (v.has_uv) { u0 = std::min(u0, v.uv[0]); u1 = std::max(u1, v.uv[0]); v0 = std::min(v0, v.uv[1]); v1 = std::max(v1, v.uv[1]); }
             }
             const uint32_t tex = state.texture_enable ? (state.tex_addr[0] & 0xFFFFFFu) : 0u;
-            const uint64_t tid = tex ? ge_texture_id_at(tex) : 0;   // the texture's content id (its address can change between fights)
+            const uint64_t tid = ge_texture_id_of(state);   // the texture's content id (its address can change between fights)
             bool zone = (g_whud_top && maxy <= float(g_whud_top)) || (g_whud_bottom && miny >= float(272 - g_whud_bottom));
             for (int i = 0; i < g_whud_ntall && !zone && tid; i++) zone = g_whud_tall_id[i] == tid && g_whud_top && miny < g_whud_tall_row[i];   // further down
             const char* why = "";
@@ -1168,6 +1166,8 @@ void ge_transform_vertices(
                              verts[0].has_color ? int(verts[0].color[3]) : -1, state.stencil_test_enable ? 1 : 0,
                              sx < 0 ? "left" : sx > 0 ? "right" : !zone ? "outside" : "centre", why);
         }
+        extern void ge_draw_through_ip_scale(float kx, float ky);   // (its offset in a recording: pixels -> clip space)
+        ge_draw_through_ip_scale(wx / 240.0f, -ty / 136.0f);
         for (auto& v : verts) {
             v.pos[0] = (v.pos[0] / 240.0f - 1.0f) * wx + sx;
             v.pos[1] = (1.0f - v.pos[1] / 136.0f) * ty + tt;
@@ -1298,7 +1298,7 @@ void ge_transform_vertices(
             if (whud_log) {
                 const uint32_t tex = state.texture_enable ? (state.tex_addr[0] & 0xFFFFFFu) : 0u;
                 std::fprintf(stderr, "[WHUD] 3d x[%.1f,%.1f] y[%.1f,%.1f] tex=%06X id=%016llX n=%zu -> %s\n", minx, maxx, miny, maxy, tex,
-                             (unsigned long long)(tex ? ge_texture_id_at(tex) : 0), verts.size(), sx < 0 ? "left" : sx > 0 ? "right" : "centre");
+                             (unsigned long long)ge_texture_id_of(state), verts.size(), sx < 0 ? "left" : sx > 0 ? "right" : "centre");
             }
         }
     }
@@ -1319,7 +1319,7 @@ bool ge_gpu_transform_ok(const GeState& state) {
     if (g_degenerate_fallback != nullptr) return false;
     // ultrawide HUD sides look at screen-space effects on the CPU (rare draws; textures with a content id: not the glow passes, which
     // read render targets)
-    if (g_whud_npieces && ge_screen_space_3d(state) && state.texture_enable && ge_texture_id_at(state.tex_addr[0]) != 0) return false;
+    if (g_whud_npieces && ge_screen_space_3d(state) && ge_texture_id_of(state) != 0) return false;
     return !ge_view_matrix_all_zero(state) && !ge_proj_matrix_degenerate(state);
 }
 
@@ -1525,10 +1525,10 @@ static const DecodeEntry* decode_cache_entry(uint8_t* rdram, const GeState& stat
 }
 
 bool ge_decode_vertices_gpu(
-    uint8_t* rdram, const GeState& state, int count, GeGpuVertex* out
+    uint8_t* rdram, const GeState& state, int count, GeGpuVertex* out, bool once
 ) {
     psp_spike::Scope pf_spk_(psp_spike::P_VTX);
-    if (count >= kDecodeCacheMin && decode_cache_on()) {
+    if (!once && count >= kDecodeCacheMin && decode_cache_on()) {
         DecodeCache& c = decode_cache();
         std::lock_guard<std::mutex> lk(c.mu);
         if (const DecodeEntry* e = decode_cache_entry(rdram, state, count)) {
@@ -1537,6 +1537,32 @@ bool ge_decode_vertices_gpu(
         }
     }
     return decode_vertices_gpu_uncached(rdram, state, count, out);
+}
+
+bool ge_first_vertex_pos(uint8_t* rdram, const GeState& state, float out[3]) {
+    const VtxLayout L = vtx_layout(state.vertex_type);
+    const int idx = ge_vtype_idx(state.vertex_type), pos = ge_vtype_pos(state.vertex_type);
+    if (L.stride <= 0 || (idx != GE_VTYPE_IDX_NONE && uint64_t(psp_off(state.index_addr)) + 4 > PSP_MEM_SIZE)) return false;
+    const uint32_t i = idx == GE_VTYPE_IDX_8BIT ? read_u8(rdram, state.index_addr) : idx == GE_VTYPE_IDX_16BIT ? read_u16(rdram, state.index_addr) : idx == GE_VTYPE_IDX_32BIT ? read_u32(rdram, state.index_addr) : 0u;
+    const uint64_t at = uint64_t(psp_off(state.vertex_addr)) + uint64_t(i) * uint32_t(L.stride) + uint32_t(L.pos_off);
+    if (at + 12 > PSP_MEM_SIZE) return false;
+    const uint8_t* p = rdram + at;
+    if (pos == GE_VTYPE_POS_FLOAT) std::memcpy(out, p, 12);
+    else if (pos == GE_VTYPE_POS_16BIT) { int16_t s[3]; std::memcpy(s, p, 6); for (int k = 0; k < 3; k++) out[k] = s[k] / 32768.0f; }
+    else for (int k = 0; k < 3; k++) out[k] = static_cast<int8_t>(p[k]) / 128.0f;
+    return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+
+uint64_t ge_vertex_probe(const uint8_t* rdram, const GeState& state, int count) {
+    const VtxLayout L = vtx_layout(state.vertex_type);
+    const uint64_t base = psp_off(state.vertex_addr);
+    if (L.stride <= 0 || count < 1 || ge_vtype_idx(state.vertex_type) != GE_VTYPE_IDX_NONE || base + uint64_t(count) * uint32_t(L.stride) > PSP_MEM_SIZE) return 0;
+    uint64_t h = 1469598103934665603ull;
+    for (const int i : {0, count / 2, count - 1}) {
+        const uint8_t* p = rdram + base + uint64_t(i) * uint32_t(L.stride);
+        for (int k = 0; k < L.stride; k += 4) { uint32_t w = 0; std::memcpy(&w, p + k, size_t(std::min(4, L.stride - k))); h = (h ^ w) * 1099511628211ull; }
+    }
+    return h | 1u;
 }
 
 const GeGpuVertex* ge_decode_vertices_gpu_cached(uint8_t* rdram, const GeState& state, int count, uint64_t* id) {

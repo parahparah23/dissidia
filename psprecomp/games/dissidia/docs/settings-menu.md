@@ -20,14 +20,33 @@ A long description scrolls by itself. The chip next to a description's title say
 (restart the game to apply) or **This session**.
 
 **Controls > Button Prompts** (Automatic, PSP, Xbox, PlayStation, Nintendo, Keyboard; saved as `button_prompts`,
-`PSPRECOMP_BUTTON_PROMPTS`): the game's button symbols drawn as the buttons you press. Automatic follows the device player 1 used
-last: a PlayStation pad's shapes, a Nintendo pad's letters, Xbox letters for any other pad (a Steam Deck's A B X Y with L1 / R1), the
-keyboard's keys (on the game's silver key caps) after a key press, the PSP's own with neither. The face symbol shown is the one of the
-button that sends the PSP's button (`PSPRECOMP_SWAP_AB` and a Nintendo pad's label layout move them). The game draws its prompts
-from nine textures; `games/dissidia/runtime/button_prompts.cpp` redraws them at four times their size as they load (the drawing is
-VCKing101's, MIT), through the runtime's texture editor (`psp_texpack_set_editor`, keyed by PPSSPP's xxh64 dump keys, which a texture
-pack's own image for the same texture overrides). `PSPRECOMP_NO_TEXTURE_EDITS=1` keeps the PSP's symbols, `PSPRECOMP_PROMPTS_LOG=1`
-logs each redraw. The Controls page is now on every device; its Touch screen rows only with a touch screen.
+`PSPRECOMP_BUTTON_PROMPTS=auto|psp|xbox|playstation|nintendo|keyboard`): the game's button symbols drawn as the buttons you press.
+Automatic follows the device player 1 used last: a PlayStation pad's shapes, a Nintendo pad's letters, Xbox letters for any other pad (a
+Steam Deck's A B X Y with L1 / R1), the keyboard's keys (on the game's silver key caps) after a key press, the PSP's own after the
+on-screen touch controls. Before anything is used it is the connected pad; without a pad the keyboard, on a touch screen the PSP's own.
+A symbol names what sends the PSP's button in the layout in use (Controller Layout, Keyboard Controls, L / R Buttons,
+`PSPRECOMP_SWAP_AB`, a Nintendo pad's label layout): a face button by its place, a D-pad direction or arrow key as an arrow, any other
+button or key by its name (RB, L3, SPACE; a PlayStation pad's Share and Options as that pad calls them, on the Controller Layout page too:
+Select and Start on a PS3 pad, Create on a PS5 pad). Where several do, a face button is named before a shoulder, a trigger, a stick click; a button
+that sends two at once (Dodge) is not one of them. What nothing sends keeps the PSP's symbol, greyed. The log says what is shown:
+`[RT] button prompts: Xbox (Cross = A, Circle = B, ...)`.
+
+The game draws its prompts from 29 textures (`kTextures` in `games/dissidia/runtime/button_prompts.cpp`: menus, battle, the button games of
+the EX Bursts, Customization, Collection, Labyrinth, RPG battles, summons) and on 32 of its English tutorial slides (`kSlides`). As one loads,
+the runtime's texture editor (`psp_texpack_set_editor`) hands its pixels, or the texture pack's picture of it, to that file, which draws the
+symbols again: a sheet at four times its size (a pack's picture of any other size is brought to it), a slide at twice its size or as large as
+the pack's (the drawing builds on VCKing101's, MIT). The sheets are known by PPSSPP's xxh64 dump keys,
+the slides by our texture ids ([texture-packs.md](texture-packs.md)); no other texture is decoded for it.
+Finished sheets are kept in memory, and a change of style loads only these textures again. The large symbol of the EX Burst and some of the
+Emperor's and Kain's are stored as one half that the game draws twice, once mirrored: a letter needs both halves, so the runtime gives each of the
+two pieces its own (`runtime/include/psp_tex_halves.h`) once it has seen both (`[TEX] mirrored halves met`); until then they keep the PSP's
+symbol. `PSPRECOMP_NO_TEXTURE_EDITS=1` keeps the PSP's symbols in the game's textures, `PSPRECOMP_PROMPTS_LOG=1` logs each redraw with its time,
+and the keys of other textures of the same sizes.
+
+The save dialogs, the on-screen keyboard, this menu and the screens the mod adds name the same buttons (`runtime/src/hle/psp_sd_buttons.h`,
+`games/dissidia/runtime/prompt_glyphs.h`); the documents here quote their hints with the PSP's names. This menu reads the pad and the keyboard itself,
+not through the layout: its hints name the pad's own A, B, LB and RB, or Enter and Esc. Test Controls always shows the PSP's names. The Controls page
+is on every device; its Touch screen rows only with a touch screen.
 
 **Controls > Controller Layout / Keyboard Controls** (remapping, per controller GUID and a keyboard map, `pad.<guid>` / `keymap` in settings.ini; capture dialog with 8 s timeout, swap on conflict, Reset to Default): see [controllers.md](controllers.md), which also covers the `[PAD]` log lines, the controller database, unmapped joysticks and Steam Input. Test rigs: `PSPRECOMP_TEST_OPEN_PAGE=padmap|keys[:<s>]`.
 
@@ -107,8 +126,17 @@ connection line; see [discord.md](discord.md).
 The Network category also has a **Spectator Site** section: Share My Online Matches (default On), Name On The Site (Discord Name | Save Name), Spectator Server and Delete My
 Shared Matches; see [spectator.md](spectator.md).
 
-The screen is drawn by up to 8 threads in horizontal bands (`PSPRECOMP_SETTINGS_THREADS=N` to change, 1 = one thread);
-`PSPRECOMP_SETTINGS_PROFILE=1` logs the drawing time per part.
+Only what changed is drawn. The drawing code runs through the whole screen and notes its steps (`DrawList`, `src/hle/psp_savedata_dialog.cpp`); each
+square of 8 x 8 units sums up the steps that touch it, only squares whose sum differs from the last picture are painted, and only those go to the
+graphics card (`changed_parts`). Large repaints (opening, a new page) use up to 4 threads. What moves on its own (background motes, pulses, a long help
+text) moves 40 times a second and comes to rest four seconds after the last input; from then on nothing is drawn until something changes.
+A new drawing step must be added through `Painter::paint` with everything it depends on in its closure (by value; pointers only to data that stays
+as it is): what the sum does not cover is not repainted. `PSPRECOMP_SETTINGS_CHECK=1` compares every picture with one painted whole and logs
+differences, `PSPRECOMP_SETTINGS_PROFILE=1` logs the drawing time per part and the share that was painted. `runtime/tests/run_settings_ui.sh` checks both.
+
+The artwork at the canvas' size and the frosted panels are painted once, for one canvas size at a time, and copied from then on (the text entry's
+panel once a text is entered). They are freed with the canvas 20 seconds after the screen was closed (`settings_free_images`, some 30 MB on a large
+window); the picture's texture goes 240 presents after the last overlay.
 
 ## For game modules
 
@@ -156,13 +184,23 @@ see [texture-packs.md](texture-packs.md) "Several packs, one applied".
 
 **HD texture packs.** The added rows take their look from what the game really draws, so they follow both packs (our id-named
 upscales and PPSSPP-style packs a player installs): the runtime keeps the image a watched texture was replaced with
-(`psp_texpack_watch`), and the rows use the HD pointing hand of the common UI sheet (id `c6f05e9985eebe31`) and, on the title, the
+(`psp_texpack_watch`) until the module has taken what it needs from it, and the rows use the HD pointing hand of the common UI sheet (id `c6f05e9985eebe31`) and, on the title, the
 lettering colour and size of the labels on the HD title sheet (id `585ca08f8a5250d3`; e.g. white and about 0.6x on a pack with a
 black title). The title bar, hand and underline are the game's own pixels. The pause menu row is the game's own and needs nothing. Ids
 of retail textures: `tools/texpack_extract.py`.
 
 A loose-file mod that replaces one of the two layout files keeps its own layout (the built-in edit is skipped), and the start
 menu / title rows then overlap the retail rows; the pause menu row does not depend on files.
+
+**What the game layer keeps in memory** (`menu_layer.cpp`, every added screen and the tag team HUD). A frame is a list of sprites, one per
+primitive. A new one is painted in a float canvas (1920x1088x16 bytes at 4x), cut out and handed to the renderer, which keeps it as a texture; the
+canvas is then empty again. All screens share the canvases, one per primitive being painted at the same moment: one, or two while the HUD's worker
+thread and the game thread both paint. A sprite used in one frame only (a moving part) goes after 12 frames, any other after 90 frames without use.
+`MenuLayer::trim()`, called every frame, takes the sprites of a screen that was not shown for 10 seconds, a few per frame, and gives back a canvas
+nothing was painted in for 10 seconds; opening the screen again paints them again, as the first time. `begin()` without `publish()` needs `skip()`,
+or the layer counts as being painted and keeps its sprites. A screen that bakes its picture itself (`begin_raw`, `bake`) has buffers of its own until
+it calls `release()`. `PSPRECOMP_MENUGPU_VERIFY=1` (test, slow) reports a canvas that is not empty when it is taken. Host test:
+`tests/run_menu_layer_test.sh`.
 
 ## Debug page notes (21 Nov)
 - `psp_settings_add_debug_toggle` has no small cap any more (it was 10: the Jecht Combo Timing row, registered third, was dropped once the tag team added rows). The rows are a range of 256 row ids (`ROW_DBG0..ROW_DBG_END`, ids are per-row animation slots, `SET_MAX_IDS` = 1024) and the page scrolls.

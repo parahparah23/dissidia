@@ -4,6 +4,8 @@
 #include <algorithm>
 #include "psp_perfline.h"
 #include "psp_render_queue.h"
+#include "psp_replay.h"
+#include "psp_wait.h"
 #include "psp_prof.h"
 #include "psp_runtime.h"
 #include "psp_ge.h"
@@ -27,8 +29,6 @@
 // ---------------------------------------------------------------------------
 static std::mutex g_render_mutex;
 static std::condition_variable g_render_cv;
-// Wakes the main (GL) thread as soon as work is posted (replaces a 1 ms poll).
-static std::condition_variable g_work_cv;
 
 // ---------------------------------------------------------------------------
 // Single-slot blocking path (FramePresent)
@@ -76,8 +76,20 @@ void render_queue_post_async(RenderRequest& req) {
     g_render_req.pending = true;
     g_render_req.done = false;
     g_render_cv.notify_all();
-    g_work_cv.notify_one();
+    psp_main_wake();
     psp_prof::seq("post-async-end");
+}
+
+static RenderRequest g_flip;       // under g_render_mutex
+static bool g_flip_set = false;
+void render_queue_flip(RenderRequest& req) {
+    RenderRequest old;
+    {
+        std::lock_guard<std::mutex> lock(g_render_mutex);
+        if (!g_flip_set) { g_flip = req; g_flip_set = true; return; }
+        old = g_flip; g_flip = req;
+    }
+    render_queue_post(old);   // no list since the last one: a loop that draws nothing
 }
 
 void render_queue_post(RenderRequest& req) {
@@ -100,7 +112,7 @@ void render_queue_post(RenderRequest& req) {
     g_render_req.done = false;
 
     g_render_cv.notify_one();
-    g_work_cv.notify_one();
+    psp_main_wake();
 
     g_render_cv.wait(lock, [] {
         return g_render_req.done || g_should_exit.load();
@@ -140,6 +152,9 @@ int render_queue_enqueue_ge_list(
     entry.begun = false;
     entry.ip_tag = ge_interp_current_tag();
     entry.enq_epoch = g_ge_restore_epoch.load();
+    if (g_flip_set) { entry.flip = psp_replay_on(); entry.flip_fb = g_flip.fb_addr; entry.flip_stride = g_flip.fb_stride; entry.flip_format = g_flip.fb_format; g_flip_set = false; }
+    entry.tick = psp_display_tick();
+    entry.tick_ms = psp_display_tick_ms();
     // A list submitted by a rollback's re-simulated frame. The re-simulation runs draw tasks (their state is game
     // state) but no frame end, so these lists would pile into the frame being built, drawing old copies on top. They
     // run for their state only (matrices, pointers, transfers, signals) and draw nothing.
@@ -162,7 +177,7 @@ int render_queue_enqueue_ge_list(
     g_lists_since_present++;
 
     g_render_cv.notify_one();
-    g_work_cv.notify_one();
+    psp_main_wake();
 
     return uid;
 }
@@ -179,7 +194,7 @@ int render_queue_update_stall(int uid, uint32_t new_stall) {
             entry.stall_addr = new_stall;
             entry.stalled = false;  // Unstall so it gets re-processed
             g_render_cv.notify_one();
-            g_work_cv.notify_one();
+            psp_main_wake();
             return 0;
         }
     }
@@ -291,7 +306,7 @@ int render_queue_wait_caught_up(int timeout_ms) {
             for (const auto& e : g_ge_queue) if (!e.stalled) { caught_up = false; break; }
             if (caught_up || g_should_exit.load())
                 return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
-            g_work_cv.notify_one();
+            psp_main_wake();
         }
         // A GE that is still working (inside a list, or lists finished since the last check) is waited for beyond
         // timeout_ms (up to 30 s in all): a 3 s limit let a rebuild free model memory under a running list on a slow
@@ -318,6 +333,42 @@ void render_queue_dump(const char* why) {
 bool render_queue_has_pending_ge() {
     std::unique_lock<std::mutex> lock(g_render_mutex);
     return !g_ge_queue.empty();
+}
+
+// PSPRECOMP_TAKE_CHECK=<n>: every n-th gameplay list is processed twice, blended while it is drawn (as usual) and recorded and played back at the
+// same blend, in turns which goes first, and the two pictures are compared. False: not this list.
+static bool take_check(GePendingList& e, GeListResult* res) {
+    const int every = ge_draw_take_check_every();
+    if (!every || !e.ip_tag.record || e.resim || e.begun || !ge_draw_take_ok()) { if (every) ge_draw_take_poll(); return false; }
+    static uint32_t n = 0;
+    if (n++ % uint32_t(every)) return false;
+    static const float kT[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 0.37f, 0.9f};
+    static uint32_t k = 0; k++;
+    static const float fixed_t = [] { const char* p = std::getenv("PSPRECOMP_TAKE_CHECK_T"); return p && p[0] ? float(std::atof(p)) : -1.0f; }();   // always the same blend
+    const float t = fixed_t >= 0 ? fixed_t : kT[k % 7]; const bool take_first = (k / 7) & 1;
+    extern bool g_ge_no_callbacks; extern uint32_t g_ge_state_gen, g_ge_xf_gen;
+    const GeState before = ge_get_state_mut();
+    bool ok = true;
+    for (int pass = 0; pass < 2 && ok; pass++) {
+        const bool take = take_first == (pass == 0);
+        if (pass) { ge_get_state_mut() = before; g_ge_state_gen += 2; g_ge_xf_gen++; }
+        ge_draw_take_check_pictures(pass != 0);
+        GeInterpTag tag = e.ip_tag; tag.phase = take ? 1.0f : t; tag.seq += take ? 0x40000000u : 0u;
+        ge_interp_list_tag(tag);
+        if (take && !ge_draw_take_begin()) { ok = false; if (pass) break; }
+        g_ge_no_callbacks = pass != 0;
+        *res = ge_process_display_list(e.rdram, e.current_pc, e.stall_addr);
+        g_ge_no_callbacks = false;
+        if (take && ok) {
+            GeTakeFrame f;
+            ok = ge_draw_take_end(&f);
+            static const int plays = [] { const char* p = std::getenv("PSPRECOMP_TAKE_CHECK_PLAYS"); return p ? std::max(1, std::atoi(p)) : 1; }();   // more than once: a play must not see what the one before drew
+            if (ok) { for (int i = 1; i < plays; i++) ge_draw_take_check_play(f, float(i) / float(plays)); ge_draw_take_check_play(f, t); ge_draw_take_check_grab(1, tag.seq); ge_draw_take_drop(f); }
+        } else if (!take) ge_draw_take_check_grab(0, tag.seq);
+        if (!res->completed) ok = false;
+    }
+    if (ok) ge_draw_take_check_compare(t, take_first);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -348,6 +399,7 @@ void render_queue_process() {
                     if (busy) { g_present_dropped++; break; }
                     psp_perfline::RtScope pf_present(psp_perfline::RT_PRESENT);
                     psp_spike::Scope pf_spk_(psp_spike::P_PRESENT);
+                    psp_replay_stop();
                     ge_present_frame(
                         g_render_req.rdram,
                         g_render_req.fb_addr,
@@ -401,19 +453,34 @@ void render_queue_process() {
         static int slow_n = 0;
         g_ge_busy.store(true);
         for (auto& entry : to_process) {
+            if (entry.flip) {
+                psp_perfline::RtScope pf_present(psp_perfline::RT_PRESENT);
+                ge_present_frame(entry.rdram, entry.flip_fb, entry.flip_stride, entry.flip_format, !psp_replay_showing());
+            }
+            psp_replay_run(true);
             psp_prof::seq("list-begin", entry.uid);
             ge_interp_list_tag(entry.ip_tag);
             GeListResult result;
+            const auto t_list = std::chrono::steady_clock::now();
+            const bool take = entry.ip_tag.take && psp_replay_on() && !entry.resim && !entry.begun && ge_draw_take_begin();
+            if (!take && !entry.resim) psp_replay_stop();   // drawn the usual way, for the next page flip
             {
                 psp_perfline::RtScope pf_list(psp_perfline::RT_LIST);
                 psp_spike::Scope pf_spk_(psp_spike::P_GE); psp_spike::count_list();
                 g_ge_skip_draws = entry.resim;
                 g_ge_cur_list_info[0] = static_cast<uint32_t>(entry.uid); g_ge_cur_list_info[1] = entry.enq_epoch; g_ge_cur_list_info[2] = g_ge_restore_epoch.load(); g_ge_cur_list_info[3] = (entry.resim ? 1u : 0u) | (g_ge_resim.load() ? 2u : 0u);
+                if (!take_check(entry, &result))
                 result = ge_process_display_list(
                     entry.rdram,
                     entry.current_pc,
                     entry.stall_addr);
                 g_ge_skip_draws = false;
+            }
+            if (take) {
+                GeTakeFrame frame;
+                const bool kept = ge_draw_take_end(&frame);
+                if (kept && result.completed) psp_replay_add(frame, entry.tick, entry.tick_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_list).count());
+                else if (kept || frame.slot >= 0) { ge_draw_take_drop(frame); psp_replay_stop(); }   // (a list that shows nothing leaves the pictures alone)
             }
 
             ge_note_list_range(entry.current_pc, result.stopped_pc);
@@ -471,14 +538,14 @@ void render_queue_process() {
 }
 
 // ---------------------------------------------------------------------------
-// render_queue_wait_for_work -- main thread idle wait (<= timeout_ms)
+// render_queue_wait_for_work -- main thread idle wait (posting work ends it: psp_main_wake)
 // ---------------------------------------------------------------------------
-void render_queue_wait_for_work(int timeout_ms) {
-    std::unique_lock<std::mutex> lock(g_render_mutex);
-    g_work_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [] {
-        if (g_render_req.pending || g_should_exit.load()) return true;
+void render_queue_wait_for_work(std::chrono::steady_clock::time_point until) {
+    {
+        std::lock_guard<std::mutex> lock(g_render_mutex);
+        if (g_render_req.pending || g_should_exit.load()) return;
         for (const auto& e : g_ge_queue)
-            if (!e.stalled) return true;
-        return false;
-    });
+            if (!e.stalled) return;
+    }
+    psp_main_wait(until);
 }

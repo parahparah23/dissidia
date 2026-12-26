@@ -7,6 +7,7 @@
 #include "psp_runtime.h"
 #include "psp_savedata_crypto.h"
 #include "psp_savedata_dialog.h"
+#include "psp_sd_buttons.h"
 #include "psp_settings.h"
 #include "psp_cloud_glue.h"
 #include "psp_scheduler.h"
@@ -2249,8 +2250,13 @@ static bool sd_manager_enabled() {
 static std::string sd_manage_label() {
     const psp_saves::Env env = psp_cloud_glue_saves_env();
     const int n = env.cloud_status ? env.cloud_status().conflicts : 0;
-    if (n <= 0) return "Triangle: Manage saves";
-    return "Triangle: Manage saves (" + std::to_string(n) + (n == 1 ? " needs" : " need") + " a choice)";
+    if (n <= 0) return "Manage saves";
+    return "Manage saves (" + std::to_string(n) + (n == 1 ? " needs" : " need") + " a choice)";
+}
+// The dialog's hints name the buttons of the device in use: handed over when those changed since `seen`, which also has the dialog drawn again.
+template <class Dialog> static void dialog_buttons(Dialog& d, uint32_t& seen) {
+    const uint32_t rev = psp_input_prompts_rev();
+    if (seen != rev) { seen = rev; d.set_buttons(psp_sd_buttons(psp_input_prompts())); }
 }
 
 struct SavedataUi {
@@ -2259,11 +2265,11 @@ struct SavedataUi {
     unsigned settings_serial = 0;   // psp_settings_open_serial() when the list was built: the menu opened since = saves may have changed
     bool load = true;
     uint32_t prev_buttons = 0;
+    uint32_t prompts_seen = ~0u;    // dialog_buttons()
     // What was last published: re-render only when the dialog state or the
     // output scale changes (the canvas is up to 1920x1088).
     uint32_t pub_rev = 0;
     int pub_scale = 0;
-    psp_sddialog::Canvas canvas;
 };
 static SavedataUi g_sd_ui;
 
@@ -2411,14 +2417,15 @@ static bool sd_ui_step(uint8_t* rdram, uint32_t p, uint32_t mode,
         }
     }
     g_sd_ui.prev_buttons = buttons;
+    dialog_buttons(g_sd_ui.dlg, g_sd_ui.prompts_seen);
     Result r = g_sd_ui.dlg.update(buttons, now_ms);
     if (r == Result::Running) {
         const int scale = output_scale();
         if (scale != g_sd_ui.pub_scale || g_sd_ui.dlg.revision() != g_sd_ui.pub_rev) {
-            g_sd_ui.canvas = Canvas(scale);
-            g_sd_ui.dlg.render(g_sd_ui.canvas);
+            Canvas canvas(scale);
+            g_sd_ui.dlg.render(canvas);
             // blitted over the frame by present_dialog_overlay() in psp_ge_draw.cpp
-            overlay_publish(g_sd_ui.canvas);
+            overlay_publish(canvas);
             g_sd_ui.pub_scale = scale;
             g_sd_ui.pub_rev = g_sd_ui.dlg.revision();
         }
@@ -2447,6 +2454,9 @@ static int32_t savedata_dispatch_hooked(uint8_t* rdram, uint32_t p, uint32_t mod
     if (g_psp_savedata_hook) g_psp_savedata_hook(rdram, p, mode, false, 0);
     const int32_t r = savedata_dispatch(rdram, p, mode);
     if (g_psp_savedata_hook) g_psp_savedata_hook(rdram, p, mode, true, r);
+    // the modes that load (0, 2, 4, 15, 16) or write (1, 3, 5, 13, 14, 17, 18) a save's data
+    static constexpr uint32_t kDataModes = 0x3Fu | 0x3Fu << 13;
+    if (r == 0 && mode < 32 && (kDataModes >> mode & 1u)) psp_cloud_glue_slot_used(sd_resolve_dirname(rdram, p, mode));
     return r;
 }
 
@@ -2454,6 +2464,13 @@ static void savedata_complete(UtilityDialogState& dlg, uint8_t* rdram) {
     if (dlg.param_addr == 0) {
         return;
     }
+    // A cloud sync that is reading or replacing saves: stay RUNNING and look again at the next poll (one per frame), so
+    // the picture goes on. A real memory stick takes its time here too.
+    if (!psp_cloud_glue_dialog_begin(g_sd_ui.stage == 0)) {
+        dlg.pending = true;
+        return;
+    }
+    struct End { ~End() { psp_cloud_glue_dialog_end(); } } end;
     uint32_t mode = psp_mem_read<uint32_t>(
         rdram, dlg.param_addr + SAVEDATA_MODE_OFFSET);
     int32_t result;
@@ -2501,7 +2518,6 @@ static void msgdialog_complete(UtilityDialogState& dlg, uint8_t* rdram) {
 static void hle_sceUtilitySavedataInitStart(
     uint8_t* rdram, recomp_context* ctx
 ) {
-    psp_cloud_glue_before_savedata();    // a start-up download must be finished before the game reads saves
     if (std::getenv("PSPRECOMP_SD_TRACE")) fprintf(stderr, "[HLE] sceUtilitySavedataInitStart ra=0x%08X param=0x%08X\n", (uint32_t)ctx->r[31], (uint32_t)ctx->r[4]);
     utility_dialog_init_start(g_savedata_dialog, ctx);
     (void)rdram;
@@ -2589,9 +2605,9 @@ static int g_osk_ticks = 0;
 struct OskUi {
     int stage = 0;               // 0 = not started, 1 = keyboard showing
     psp_sddialog::KeyboardDialog dlg;
+    uint32_t prompts_seen = ~0u;    // dialog_buttons()
     uint32_t pub_rev = 0;
     int pub_scale = 0;
-    psp_sddialog::Canvas canvas;
 };
 static OskUi g_osk_ui;
 
@@ -2653,12 +2669,13 @@ static void osk_complete(UtilityDialogState& dlg, uint8_t* rdram) {
             }
             int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count();
+            dialog_buttons(g_osk_ui.dlg, g_osk_ui.prompts_seen);
             if (g_osk_ui.dlg.update(sd_pad_buttons(), now_ms) == Result::Running) {
                 const int scale = output_scale();
                 if (scale != g_osk_ui.pub_scale || g_osk_ui.dlg.revision() != g_osk_ui.pub_rev) {
-                    g_osk_ui.canvas = Canvas(scale);
-                    g_osk_ui.dlg.render(g_osk_ui.canvas);
-                    overlay_publish(g_osk_ui.canvas);
+                    Canvas canvas(scale);
+                    g_osk_ui.dlg.render(canvas);
+                    overlay_publish(canvas);
                     g_osk_ui.pub_scale = scale;
                     g_osk_ui.pub_rev = g_osk_ui.dlg.revision();
                 }

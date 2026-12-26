@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <unordered_map>
 #include <memory>
+#include "hle/psp_callbacks.h"
 
 // ---- Thread UID Tracking ----
 struct PspThreadInfo {
@@ -64,25 +65,23 @@ struct PspEventFlag {
     std::condition_variable cv;
 };
 
-// ---- Callback ----
-struct PspCallback {
-    int uid;
-    char name[32];
-    uint32_t func_addr;   // Address of recompiled callback function
-    uint32_t user_arg;    // User argument passed to sceKernelCreateCallback
-    bool pending;         // Set true when notified, cleared after dispatch
-    int notify_count;     // Incremented each notification
-    int notify_arg;       // Argument from notification (e.g., async IO result)
-};
-
 /// Microseconds on the game's clock (what sceKernelGetSystemTimeWide returns).
 uint64_t psp_system_time_us();
 
 /// Mark a callback as pending so sceKernelCheckCallback will dispatch it.
 void psp_kernel_notify_callback(int cbId, int notifyArg);
 
-/// Dispatch one pending callback (if any). Called by *CB HLE variants.
+/// A callback wait of the calling thread begins (*CB HLE variants): runs the pending callbacks this thread created, and one of
+/// another thread that is not served for 500 ms. v0 = 1 if any ran.
 void psp_kernel_check_callbacks(uint8_t* rdram, recomp_context* ctx);
+
+/// The calling thread's own pending callbacks, for about `budget_us` (at least one); returns how many ran. The vblank wait of a
+/// game's frame loop is the PSP's usual place for them. Does nothing while the callbacks run the old way (psp_hle_kernel_thread.cpp),
+/// and only a late one while they are left to other threads (psp_kernel_callbacks_elsewhere, psp_hle.h).
+int psp_kernel_run_callbacks(uint8_t* rdram, recomp_context* ctx, int64_t budget_us);
+
+/// Runs this callback now if it is pending, on the calling thread.
+void psp_kernel_run_callback(uint8_t* rdram, recomp_context* ctx, int cbId);
 
 /// Game-module observer invoked right before a pending callback is
 /// dispatched (#47 P5 seam): (rdram, callback func addr, notify_arg).

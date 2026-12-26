@@ -39,7 +39,8 @@ bool convert_glsl_to_vulkan(const std::string& defines, const std::string& vs, c
 /// Drops "#version" and "precision" lines (the GL front matter) from a GL shader source.
 std::string strip_glsl_version(const std::string& src);
 
-// Compute is for the ray-query passes (psp_vk_rt.h): compiled for Vulkan 1.2 / SPIR-V 1.4, which GL_EXT_ray_query needs.
+// Compute: the ray-query passes (psp_vk_rt.h) and the frame replay (vkgl_core.cpp). What uses GL_EXT_ray_query is compiled for Vulkan 1.2 / SPIR-V 1.4,
+// everything else for Vulkan 1.1.
 enum class Stage { Vertex, Fragment, Compute };
 /// glslang (not available when built with PSPVK_NO_GLSLANG, e.g. Android: those builds only load cached SPIR-V).
 /// Thread-safe after the first call.

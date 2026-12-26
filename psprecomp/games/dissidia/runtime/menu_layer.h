@@ -3,6 +3,7 @@
 #pragma once
 #include "psp_simd.h"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -21,8 +22,11 @@ struct LayerColor { float r, g, b, a; };   // 0..255 for r, g, b; 0..1 for a
 class MenuLayer {
 public:
     // PSPRECOMP_MENUFPS_LOG=1: one line a second per screen.
-    MenuLayer() = default;
-    MenuLayer(const char* n, bool cache) : frame_cache(cache), name(n) {}
+    MenuLayer() { enlist(); }
+    MenuLayer(const char* n, bool cache) : frame_cache(cache), name(n) { enlist(); }
+    ~MenuLayer();
+    MenuLayer(const MenuLayer&) = delete;
+    MenuLayer& operator=(const MenuLayer&) = delete;
     bool frame_cache = false;
     bool incremental = true;     // may keep the unchanged start of an animated screen (off for the battle HUD: its first parts move every frame)
     int snap_cool_max = 1 << 30;  // upper bound of the pause after a dropped incremental frame (30 << drops frames): a screen with a heavy static ground sets it low
@@ -41,6 +45,17 @@ public:
     // every layer published with publish() is a list of sprites, one per primitive, painted once (keyed by its
     // parameter hash) and composited by the GPU (ge_draw_set_game_layer_sprites).
     static bool sprites_on();
+    // ---- parts that belong to a point of the scene (a sprite layer only: has_marks(), after begin()) ----
+    // What is drawn between begin_mark() and end_mark() goes where the mark's point is in every picture shown, between the game frames too (GeLayerMark,
+    // the renderer puts it there). Draw it at one fixed place of the canvas, with the point at (x, y): its sprites are then painted only once.
+    bool has_marks() const { return gpu_; }
+    void begin_mark(GeLayerMark m, float x, float y) { m.ox = PX(x); m.oy = PY(y); marks_.push_back(m); mark_ = int(marks_.size()) - 1; }
+    void end_mark() { mark_ = -1; }
+    // Everything between begin_group() and end_group() becomes one sprite: for an effect of many small parts that differ in every frame.
+    void begin_group();
+    void end_group();
+    // The game frame this layer frame belongs to (dissidia_frame_gen): it is shown from that frame's first picture on. Not called: at once.
+    void frame_gen(uint32_t gen) { gen_ = gen; }
     // A screen that writes pixels itself (blend): note() its parameters, then draw only if want_raster() (false in a hash-only pass and for the unchanged
     // leading part of an animated screen, whose pixels are already there).
     bool want_raster() { return gate(); }
@@ -72,6 +87,12 @@ public:
     static void publish_baked(const std::vector<uint32_t>& img, int w, int h);
     void publish();   // hand the image to the runtime (ge_draw_set_game_layer)
     void clear();     // remove it
+    void skip() { leave(); }   // ends a frame that shows nothing (begin() without publish()), so that trim() may look at the layer
+    // What a screen holds between its frames (sprites, and in the raster and raw modes whole images) is kept while it is shown and for some seconds
+    // after. release(): it goes now (the painting thread, not inside a frame). trim(): once per frame, one thread; takes it from every layer
+    // that was not published for a while, a few sprites a call, and gives the painting canvases back when nothing was painted.
+    void release();
+    static void trim(int keep_ms = 10000);
 
     void blend(int x, int y, float r, float g, float b, float a);   // pixel space, straight alpha "over" (a cached screen's own loops: note() their parameters, skip them when dry())
     float opacity = 1.f;   // multiplies every element drawn from now on (a faded group: the overhead mini panels)
@@ -90,7 +111,7 @@ private:
     // blend with the opacity already applied, inside the canvas, the bounding boxes already widened
     void put_nb(int x, int y, float r, float g, float b, float a) {
         if (a > 1.f) a = 1.f;
-        float* p = &px_[(size_t(y) * size_t(w_) + size_t(x)) * 4];
+        float* p = &pix_[(size_t(y) * size_t(w_) + size_t(x)) * 4];
         if (p[3] <= 0.f || a >= 1.f) { p[0] = r; p[1] = g; p[2] = b; p[3] = a; return; }
         const float da = p[3] * (1.f - a), oa = a + da, inv = 1.f / oa;
         p[0] = (r * a + p[0] * da) * inv; p[1] = (g * a + p[1] * da) * inv; p[2] = (b * a + p[2] * da) * inv; p[3] = oa;
@@ -99,15 +120,34 @@ private:
     void take_snapshot(size_t k);
     void restore_rows(const int bb[4]);
     void put(int x, int y, float r, float g, float b, float a);   // blend() without the dry check
+    struct Spr { int x = 0, y = 0, w = 0, h = 0; uint64_t used = 0; bool again = false; };   // w 0: the primitive drew nothing; again: used in more than one frame
     bool gpu_gate();      // gate() in sprite mode: the previous primitive's pixels become its sprite; true = paint this one into the (clear) canvas
     void spr_flush();
+    void spr_use(uint64_t k, Spr& s);
     void spr_publish();
-    struct Spr { int x = 0, y = 0, w = 0, h = 0; uint64_t used = 0; };   // w 0: the primitive drew nothing
+    void spr_sweep();
+    bool canvas_take();
+    void canvas_drop();   // the pending primitive is given up: its pixels go
+    size_t spr_drop(size_t most);   // drops up to that many sprites; returns how many are left
     bool gpu_ = false, spr_pend_ = false;
+    struct SprCanvas* cv_ = nullptr;   // sprite mode: the shared canvas while a primitive of this layer is in it
+    float* pix_ = nullptr;             // where the primitives paint: cv_'s pixels, or px_ in the raster and raw modes
+    void enlist();
+    void enter();   // a frame begins (waits while trim() is at this layer)
+    void leave() { st_.store(0, std::memory_order_release); }
+    void free_buffers();
+    std::atomic<int> st_{0};              // 0 between frames, 1 in a frame, 2 trim() is at work
+    std::atomic<int64_t> shown_ms_{0};    // the last publish
+    std::atomic<bool> holds_{false};      // there is something to free
+    uint32_t no_ = 0;                     // the layer's number, part of its sprites' ids
     uint64_t spr_k_ = 0, spr_seed_ = 0, frame_k_ = 0, spr_frame_ = 0, spr_pub_ = 0, spr_pub_serial_ = 0;
     int spr_new_ = 0; double spr_new_px_ = 0;
     std::unordered_map<uint64_t, Spr> sprites_;
     std::vector<GeLayerQuad> quads_;
+    std::vector<GeLayerMark> marks_, pub_marks_;   // this frame's, and the last ones published
+    int mark_ = -1, spr_mark_ = -1;                // the mark being drawn for (-1: none), and the pending primitive's
+    bool group_ = false;
+    uint32_t gen_ = 0;
     void convert(int x0, int y0, int x1, int y1) const;           // px_ -> out_ for the rectangle
     void row_done(int y, int lo, int hi) {   // a row's pixels lo..hi were written by put_nb: the spans and boxes once for the row
         rs_hit(y, lo, hi);
@@ -120,6 +160,7 @@ private:
     // ge_layer_zone_w(w_) pixels), index y * kGeLayerZones + z. Other cases use the bounding boxes.
     void rs_hit1(int y, int x) { const int i = y * kGeLayerZones + zone_of_[size_t(x)]; if (x < rs_x0_[i]) rs_x0_[i] = x; if (x > rs_x1_[i]) rs_x1_[i] = x; }
     void rs_hit(int y, int x0, int x1) {
+        if (gpu_) return;   // (a sprite has its box)
         const int zw = zw_; int z = zone_of_[size_t(x0)];
         for (int zl = zone_of_[size_t(x1)]; z <= zl; z++) {
             const int lo = std::max(x0, z * zw), hi = std::min(x1, z * zw + zw - 1), i = y * kGeLayerZones + z;
@@ -154,9 +195,9 @@ private:
     std::shared_ptr<const std::vector<uint32_t>> pub_img_;
     int s_ = 2, w_ = 0, h_ = 0;
     float zk_ = 1.f, zx_ = 0.f, zy_ = 0.f, sx_ = 0.f;
-    std::vector<float> px_;   // r, g, b (0..255, not premultiplied), a (0..1)
+    std::vector<float> px_;   // r, g, b (0..255, not premultiplied), a (0..1); empty in sprite mode
     std::vector<GeLayerCopy> copies_;
-    struct Late { std::function<void()> f; float op, zk, zx, zy, sx; };
+    struct Late { std::function<void()> f; float op, zk, zx, zy, sx; int mark; };
     std::vector<Late> late_;
     void run_late();
 };
@@ -195,7 +236,7 @@ template <class F> void MenuLayer::band(float x0, float y0, float x1, float y1, 
                 const float cov = std::min(top, bot);
                 for (int x = ix0; x < ix1; x += 64) {
                     int f, l;
-                    psp_simd::blend_row(&px_[(size_t(y) * size_t(w_) + size_t(x)) * 4], pr, pg, pb, pa, std::min(64, ix1 - x), cov, 1.f, &f, &l);
+                    psp_simd::blend_row(&pix_[(size_t(y) * size_t(w_) + size_t(x)) * 4], pr, pg, pb, pa, std::min(64, ix1 - x), cov, 1.f, &f, &l);
                 }
             }
         }
@@ -215,7 +256,7 @@ template <class F> void MenuLayer::band(float x0, float y0, float x1, float y1, 
                 const size_t i = size_t(x - ix0); pr[i] = c.r; pg[i] = c.g; pb[i] = c.b; pa[i] = c.a;
             }
             int f, l;
-            psp_simd::blend_row(&px_[(size_t(y) * size_t(w_) + size_t(ix0)) * 4], pr, pg, pb, pa, int(n), cov, opacity, &f, &l);
+            psp_simd::blend_row(&pix_[(size_t(y) * size_t(w_) + size_t(ix0)) * 4], pr, pg, pb, pa, int(n), cov, opacity, &f, &l);
             if (f >= 0) { lo = ix0 + f; hi = ix0 + l; }
         } else
         for (int x = ix0; x < ix1; ++x) {

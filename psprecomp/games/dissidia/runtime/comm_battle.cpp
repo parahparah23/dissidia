@@ -100,7 +100,7 @@ constexpr uint32_t PAD_MGR = 0x08C15B90u;      // raw[i] = PAD_MGR + i * 0x60
 constexpr uint32_t RAW_PAD = 0x60u, INJECTED = 0x40u;
 // net fields
 constexpr uint32_t N_QUIT_FRAME = 0x0Cu, N_FLAGS = 0x10u, N_CHECKS = 0x1Cu, N_CHECK_COUNT = 0x3Cu, N_ROLE = 0x40u,
-                   N_LOCAL = 0x44u, N_FRAME = 0x48u, N_PEER_CONFIRMED = 0x4Cu + 0x50u, N_SAMPLED = 0x568u, N_SPECTATORS = 0x358u;
+                   N_LOCAL = 0x44u, N_FRAME = 0x48u, N_PEER_MAC = 0x4Cu, N_PEER_CONFIRMED = 0x4Cu + 0x50u, N_SAMPLED = 0x568u, N_SPECTATORS = 0x358u;   // (N_PEER_MAC: a fighter's one peer, the other fighter)
 constexpr uint32_t F_OPEN = 1u, F_RUNNING = 2u, F_QUIT = 4u;
 
 constexpr uint8_t MSG = 'B', VERSION = 2, K_PADS = 0, K_LEAVE = 1, K_WATCH = 2, K_STREAM = 3, K_RS = 4;   // K_RS: rollback resync (rollback.cpp)
@@ -110,7 +110,7 @@ constexpr int HISTORY = 8;          // own pads repeated in every PADS packet
 constexpr uint32_t STREAM_MAX = 36; // frames in one STREAM packet
 constexpr uint32_t KEEP = 1800;     // frames the leader keeps for watchers (60 s)
 // Wire (side channel type byte 'B', little endian): 'B' version kind player tag(4), then by kind
-//   PADS   newest(4) n(1) n * {buttons(4) lx ly}   check frame(4) value(4)   watchers seen(1)
+//   PADS   newest(4) n(1) n * {buttons(4) lx ly}   check frame(4) value(4)   flags(1): 1 every watcher seen, 2 runs rollback, 4 can step down to lock step
 //   LEAVE  (as PADS)
 //   WATCH  have(4): the watcher holds every frame below this
 //   STREAM first(4) n(1) n * {player 0 pad(6), player 1 pad(6)}   check frame(4) value(4)
@@ -226,7 +226,7 @@ struct Link {
     // watchers
     uint32_t spectators = 0;            // fighter: how many the game says watch
     std::map<Mac, Watcher> watchers;    // fighter: the watchers that announced themselves
-    bool rb_warned = false;             // the rollback mismatch warning was logged
+    bool mode_clash = false;            // rollback is off here and on in the other copy, a build that cannot step down: the fight cannot run
     bool their_watch_ok = false;        // fighter: the other fighter saw every watcher too
     std::map<uint32_t, std::array<Pad, 2>> history;   // leader: both pads of every played frame (for the stream)
     std::map<uint32_t, uint32_t> stream_checks;       // leader: the latest check values; watcher: the leader's
@@ -251,6 +251,10 @@ std::vector<uint8_t> header(uint8_t kind) {
 }
 bool watchers_ok() { return g_link.spectators == 0 || g_link.watchers.size() >= g_link.spectators; }
 
+// The path to the other fighter's copy (a watcher: to the leader's), not to whoever is slowest in the room.
+int link_ping(int* jitter = nullptr) { return psp_adhoc_ping_stats(reinterpret_cast<const uint8_t (*)[6]>(g_link.peer.data()), g_link.peer_known ? 1 : 0, jitter, nullptr); }
+int link_jitter() { int j = -1; link_ping(&j); return j; }
+
 // A fighter's PADS (or LEAVE): to the other fighter once known, to the whole group while announcing. Rollback input
 // delay: 0 unless the other copy would have to wait. With L = frames late it sees ours (sustained 2 s, sent in every
 // packet), d = L - (g_rb_max - 2), at least PSPRECOMP_ROLLBACK_DELAY. PSPRECOMP_ROLLBACK_DELAY_PING=1: from the ping;
@@ -259,8 +263,9 @@ bool watchers_ok() { return g_link.spectators == 0 || g_link.watchers.size() >= 
 // The trip of the link is long enough to explain a lateness at the depth bound (half the ping plus its jitter >= 3
 // frames; see the time sync's pinned)
 bool ts_trip_long() {
-    const int rtt = psp_adhoc_ping_ms();
-    return rtt < 0 || (rtt / 2.0 + std::max(0, psp_adhoc_ping_jitter_ms())) >= 3.0 * (1000.0 / 30.0);
+    int jitter = -1;
+    const int rtt = link_ping(&jitter);
+    return rtt < 0 || (rtt / 2.0 + std::max(0, jitter)) >= 3.0 * (1000.0 / 30.0);
 }
 uint32_t rb_auto_delay() {
     static const bool off = std::getenv("PSPRECOMP_ROLLBACK_DELAY_AUTO") && std::getenv("PSPRECOMP_ROLLBACK_DELAY_AUTO")[0] == '0';
@@ -268,9 +273,10 @@ uint32_t rb_auto_delay() {
     if (off) return g_rb_delay;
     int d;
     if (ping_rule) {
-        const int rtt = psp_adhoc_ping_ms();
+        int jitter = -1;
+        const int rtt = link_ping(&jitter);
         if (rtt < 0) return g_rb_delay;
-        const double one_way_ms = rtt / 2.0 + std::max(0, psp_adhoc_ping_jitter_ms());
+        const double one_way_ms = rtt / 2.0 + std::max(0, jitter);
         d = static_cast<int>(std::ceil(one_way_ms / (1000.0 / 30.0))) + 2 - (static_cast<int>(g_rb_max) - 1);
     } else {
         if (g_link.peer_late < 0) return g_rb_delay;
@@ -319,7 +325,7 @@ void send(uint8_t kind) {
     uint32_t cf = 0xFFFFFFFFu, cv = 0;
     if (!g_link.my_checks.empty()) { cf = g_link.my_checks.rbegin()->first; cv = g_link.my_checks.rbegin()->second; }
     put32(b, cf); put32(b, cv);
-    b.push_back((watchers_ok() ? 1 : 0) | (g_link.rb ? 2 : 0));   // bit 1: this copy runs rollback (the other copy must too)
+    b.push_back((watchers_ok() ? 1 : 0) | (g_link.rb ? 2 : 0) | 4);   // bit 1: this copy runs rollback (the other copy must too), bit 2: it steps down to lock step when the other has it off
     put32(b, g_link.rb ? g_link.rb_floor : 0xFFFFFFFFu);   // (ack: every pad of the other copy below this is here)
     put32(b, g_link.frame);   // time sync: this copy's frame now, and how many frames late it sees the other's (x 256)
     put32(b, static_cast<uint32_t>(static_cast<int32_t>(std::lround(g_link.ts_local * 256.0))));
@@ -486,9 +492,21 @@ bool drain() {
         const uint8_t* c = &b[13 + 6 * n];
         if (get32(c) != 0xFFFFFFFFu) g_link.their_checks[get32(c)] = get32(c + 4);
         g_link.their_watch_ok = (c[8] & 1) != 0;
-        if (((c[8] & 2) != 0) != g_link.rb && !g_link.rb_warned) {
-            g_link.rb_warned = true;
-            std::fprintf(stderr, "[NETLINK] WARNING: rollback netcode is %s here but %s on the other copy; both players must use the same Rollback setting (Settings > Network), else the battle can desync or stall\n", g_link.rb ? "ON" : "OFF", g_link.rb ? "OFF" : "ON");
+        if (g_link.state == Link::ANNOUNCING) {
+            // One mode per fight, agreed while both announce: rollback only when both have it on. The copy with rollback
+            // steps down (the engine's hooks pass through until the link is up; the neutral pads already announced stay
+            // valid), and the other one links only with a packet sent after that. An older build never steps down: with
+            // it the check values could not agree, so the fight ends here with the reason.
+            const bool their_rb = (c[8] & 2) != 0, they_can = (c[8] & 4) != 0;
+            if (g_link.rb && !their_rb) {
+                g_link.rb = false;
+                g_delay = static_cast<uint32_t>(psp_netplay_pick_delay(reinterpret_cast<const uint8_t (*)[6]>(g_link.peer.data()), 1));
+                std::fprintf(stderr, "[NETLINK] rollback netcode is off on the other copy: this fight runs in lock step, input delay %u\n", g_delay);
+                psp_net_notice("rb_off", 30, "The other player has Rollback netcode off: this fight uses lock step.");
+            } else if (!g_link.rb && their_rb) {
+                if (!they_can) g_link.mode_clash = true;
+                continue;
+            }
         }
         if (b.size() >= 13 + 6u * n + 13u) { const uint32_t a = get32(c + 9); if (a == 0xFFFFFFFFu || g_link.peer_ack == 0xFFFFFFFFu || a > g_link.peer_ack) g_link.peer_ack = a; }
         if (b.size() >= 13 + 6u * n + 21u) {   // time sync: a newer frame of the other copy = one sample of how late its frames arrive here
@@ -607,7 +625,8 @@ void begin(uint32_t net, bool watcher) {
     static const bool rb_watched = !(std::getenv("PSPRECOMP_ROLLBACK_WATCHERS") && std::getenv("PSPRECOMP_ROLLBACK_WATCHERS")[0] == '0');
     const bool rb = g_rb_enabled && !watcher && (rb_watched || r32(net + N_SPECTATORS) == 0);
     // Rollback: no input delay at all (the Network Delay setting and the ping-based Auto choice are for the lock-step link only).
-    g_delay = rb ? std::max(g_rb_delay, g_rb_intro_delay) : static_cast<uint32_t>(psp_netplay_pick_delay());   // the Settings row may have changed since the last battle; Auto: from the ping now
+    g_delay = rb ? std::max(g_rb_delay, g_rb_intro_delay)
+                 : static_cast<uint32_t>(psp_netplay_pick_delay(reinterpret_cast<const uint8_t (*)[6]>(g_ram + psp_off(net + N_PEER_MAC)), watcher ? 0 : 1));   // the Settings row may have changed since the last battle; Auto: from the ping to the other fighter now
     uint8_t peers[16][6]; size_t n = 0; uint8_t own[6];
     psp_adhoc_group_peers(peers, 16, &n, own);
     if (n == 0) return;
@@ -644,7 +663,7 @@ void rb_tell_delay() {
     if (g_delay > g_rb_delay) {   // (only a rise past what was said: a delay going 3 -> 2 -> 3 is not news)
         if (g_delay <= g_link.rb_delay_told) return;
         g_link.rb_delay_told = g_delay;
-        psp_net_notice("rb_delay", 10, "Slow connection to %s (ping %d ms): input delay %u frame%s to keep the fight smooth", name, psp_adhoc_ping_ms(), g_delay, g_delay == 1 ? "" : "s");
+        psp_net_notice("rb_delay", 10, "Slow connection to %s (ping %d ms): input delay %u frame%s to keep the fight smooth", name, link_ping(), g_delay, g_delay == 1 ? "" : "s");
     } else if (g_link.rb_delay_told) {
         g_link.rb_delay_told = 0;
         psp_net_notice("rb_delay_ok", 20, "Connection to %s is steady again: no input delay", name);
@@ -658,8 +677,8 @@ void rb_tell_unstable(int64_t t) {
     uint32_t deep = 0, frames = 0; for (const auto& r : g_link.rb_recent) { frames += r.second; if (r.second >= 6) deep++; }
     if (deep < 4 || psp_net_notice_showing()) return;   // (not over another network notice: the next look, a second later)
     const std::string who = g_link.peer_known ? psp_adhoc_peer_nick(g_link.peer.data()) : std::string();
-    std::fprintf(stderr, "[NETLINK] %u rollbacks of 6+ frames in 3 s (%zu in all, %u frames re-simulated; ping %d ms, jitter %d ms)\n", deep, g_link.rb_recent.size(), frames, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms());
-    psp_net_notice("rb_unstable", 30, "Unstable connection to %s (ping %d ms, jitter %d ms): the fight is corrected often", who.empty() ? "the other player" : who.c_str(), psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms());
+    std::fprintf(stderr, "[NETLINK] %u rollbacks of 6+ frames in 3 s (%zu in all, %u frames re-simulated; ping %d ms, jitter %d ms)\n", deep, g_link.rb_recent.size(), frames, link_ping(), link_jitter());
+    psp_net_notice("rb_unstable", 30, "Unstable connection to %s (ping %d ms, jitter %d ms): the fight is corrected often", who.empty() ? "the other player" : who.c_str(), link_ping(), link_jitter());
     g_link.rb_recent.clear();
 }
 
@@ -673,9 +692,9 @@ void note_wait() {
     if (g_link.recent_waits.size() > 5) {
         const std::string who = g_link.peer_known ? psp_adhoc_peer_nick(g_link.peer.data()) : std::string();
         const char* name = who.empty() ? (g_link.watcher ? "the fighters" : "the other player") : who.c_str();
-        if (g_link.watcher) psp_net_notice("link_wait", 15, "Watching: the fight is late from %s (ping %d ms)", name, psp_adhoc_ping_ms());
-        else if (g_link.rb) psp_net_notice("link_wait", 15, "Connection to %s stalls: the game waits for their input (ping %d ms)", name, psp_adhoc_ping_ms());
-        else psp_net_notice("link_wait", 15, "Waiting for %s's input: slow or lossy connection (ping %d ms)", name, psp_adhoc_ping_ms());
+        if (g_link.watcher) psp_net_notice("link_wait", 15, "Watching: the fight is late from %s (ping %d ms)", name, link_ping());
+        else if (g_link.rb) psp_net_notice("link_wait", 15, "Connection to %s stalls: the game waits for their input (ping %d ms)", name, link_ping());
+        else psp_net_notice("link_wait", 15, "Waiting for %s's input: slow or lossy connection (ping %d ms)", name, link_ping());
     }
 }
 
@@ -1103,6 +1122,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_link.state == Link::ANNOUNCING) {
         send(K_PADS);
         drain();
+        if (g_link.mode_clash) return quit(ctx, net, "the other player has Rollback netcode on and you have it off (use the same setting in Settings > Network)");
         if (g_link.state == Link::ANNOUNCING) {
             if (now_us() - g_link.started_us > 5000000) {
                 const bool others = g_link.peer_known;
@@ -1124,7 +1144,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_link.rb && !g_link.rb_proper && dissidia_rb_battle_live() && (delay_early || dissidia_rb_ready())) {   // the battle proper starts: no intro input delay from now on (frames up to newest_mine keep the pads already sent)
         g_link.rb_proper = true;
         const uint32_t d = rb_auto_delay();
-        if (g_log || d != g_rb_delay) std::fprintf(stderr, "[NETLINK] battle proper at frame %u: intro input delay %u -> %u (own pads sampled up to frame %u; mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, d, g_link.newest_mine, g_link.peer_late, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms());
+        if (g_log || d != g_rb_delay) std::fprintf(stderr, "[NETLINK] battle proper at frame %u: intro input delay %u -> %u (own pads sampled up to frame %u; mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, d, g_link.newest_mine, g_link.peer_late, link_ping(), link_jitter());
         g_delay = d;
         if (d > 0) ge_draw_net_icon(1, 300, true);   // input delay from the start: the DELAY icon flashes red
         g_link.rb_delay_next = frame + 30;
@@ -1132,10 +1152,10 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         g_link.rb_delay_next = frame + 30;
         const uint32_t d = rb_auto_delay();
         const int64_t t = now_us();
-        if (d > g_delay) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, d, g_link.peer_late, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms()); g_delay = d; g_link.rb_delay_lower_since = 0; rb_tell_delay(); ge_draw_net_icon(1, 300, true); }
+        if (d > g_delay) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, d, g_link.peer_late, link_ping(), link_jitter()); g_delay = d; g_link.rb_delay_lower_since = 0; rb_tell_delay(); ge_draw_net_icon(1, 300, true); }
         else if (d < g_delay) {
             if (g_link.rb_delay_lower_since == 0) g_link.rb_delay_lower_since = t;
-            else if (t - g_link.rb_delay_lower_since >= 3000000) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, g_delay - 1, g_link.peer_late, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms()); g_delay--; g_link.rb_delay_lower_since = d < g_delay ? t : 0; rb_tell_delay(); }
+            else if (t - g_link.rb_delay_lower_since >= 3000000) { std::fprintf(stderr, "[NETLINK] frame %u: input delay %u -> %u (mine arrive %d frames late there; ping %d ms, jitter %d ms)\n", frame, g_delay, g_delay - 1, g_link.peer_late, link_ping(), link_jitter()); g_delay--; g_link.rb_delay_lower_since = d < g_delay ? t : 0; rb_tell_delay(); }
         } else g_link.rb_delay_lower_since = 0;
         rb_tell_unstable(t);
     }

@@ -45,6 +45,11 @@ public:
     uint32_t queue_family() const { return qfam_; }
     VkCommandPool command_pool() const { return pool_; }
     VmaAllocator_T* allocator() const { return vma_; }
+    // The allocator's calls to the driver since the last time this was asked, the blocks a thread took ahead, and what waits to be handed out (psp_vk_context.cpp).
+    struct DriverMemory { unsigned calls = 0, ahead = 0; double ms = 0, longest_ms = 0; uint64_t kept_bytes = 0; };
+    DriverMemory take_driver_memory();
+    uint64_t kept_bytes() const;
+    void memory_tick();                        // once a frame
     VkSurfaceKHR surface() const { return surface_; }
     const VkPhysicalDeviceProperties& props() const { return props_; }
     bool has_ray_query() const { return ray_query_; }
@@ -69,6 +74,11 @@ public:
     bool end_once(VkCommandBuffer cb);   // submit + wait
 
 private:
+    void memory_ahead();
+    VkDeviceSize block_ = 0;                   // the allocator's block size
+    VkDeviceSize most_[VK_MAX_MEMORY_TYPES] = {};   // per memory type: used at most since its blocks had plenty of room
+    bool ahead_ = false;                       // a thread takes the next block and gives back the ones not needed
+    unsigned ticks_ = 0;
     VkInstance instance_ = VK_NULL_HANDLE;
     VkDebugUtilsMessengerEXT messenger_ = VK_NULL_HANDLE;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;

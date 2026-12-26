@@ -242,7 +242,8 @@ def main():
         if plat.startswith("windows"):
             f.write('set(CMAKE_RC_COMPILER "%s/zig-rc")\n' % hb)
         f.write('set(CMAKE_MAKE_PROGRAM "%s/ninja" CACHE FILEPATH "")\n' % hb)
-        f.write('set(CMAKE_C_FLAGS_INIT "-fno-sanitize=undefined")\nset(CMAKE_CXX_FLAGS_INIT "-fno-sanitize=undefined")\n')
+        # -g0: zig's clang writes debug info unless told not to, about three quarters of each library
+        f.write('set(CMAKE_C_FLAGS_INIT "-fno-sanitize=undefined -g0")\nset(CMAKE_CXX_FLAGS_INIT "-fno-sanitize=undefined -g0")\n')
         f.write("set(CMAKE_POSITION_INDEPENDENT_CODE ON)\n")
 
     deps = os.path.join(out, "deps")
@@ -355,7 +356,7 @@ def main():
              "--disable-swscale", "--disable-swresample", "--disable-x86asm",
              "--enable-avcodec", "--enable-avutil", "--enable-decoder=atrac3,atrac3p,h264", thr,
              "--enable-static", "--disable-shared"] + ([] if plat.startswith("windows") else ["--enable-pic"]) + [   # mingw: no PIC (configure then passes lld an option zig rejects)
-             "--extra-cflags=-fno-sanitize=undefined"], env=env, cwd=fbd)
+             "--extra-cflags=-fno-sanitize=undefined -g0"], env=env, cwd=fbd)
         # configure finds sysctl() in zig's glibc stubs (glibc 2.28 still exported it) but the headers no longer have
         # <sys/sysctl.h>; nothing in a decoder-only build needs it.
         cfg = os.path.join(fbd, "config.h")
@@ -376,7 +377,7 @@ def main():
          "no-dso", "no-engine", "no-module", "no-legacy", "no-autoload-config", "no-ssl", "no-tls", "no-dtls", "no-comp", "no-ocsp",
          "no-cms", "no-ts", "no-ct", "no-srp", "no-psk",
          "--prefix=" + os.path.join(work, "openssl-inst"), "--libdir=lib",
-         "CC=%s/zig-cc" % hb, "AR=%s/zig-ar" % hb, "ARFLAGS=r", "RANLIB=%s/zig-ranlib" % hb, "CFLAGS=-fno-sanitize=undefined"],
+         "CC=%s/zig-cc" % hb, "AR=%s/zig-ar" % hb, "ARFLAGS=r", "RANLIB=%s/zig-ranlib" % hb, "CFLAGS=-fno-sanitize=undefined -g0"],
         env=env, cwd=osrc)
     run(["make", "-j", j, "build_libs"], env=env, cwd=osrc)
     log("building pspdecrypt")
@@ -391,7 +392,7 @@ def main():
                 continue
             o = os.path.join(pobj, (sub + "_" if sub else "") + base + ".o")
             cc = "zig-cc" if ext == ".c" else "zig-c++"
-            run([os.path.join(hb, cc), "-O3", "-fno-sanitize=undefined", "-I" + osrc + "/include", "-I" + os.path.join(deps, "include"),
+            run([os.path.join(hb, cc), "-O3", "-g0", "-fno-sanitize=undefined", "-I" + osrc + "/include", "-I" + os.path.join(deps, "include"),
                  "-I" + psrc, "-c", os.path.join(psrc, sub, fn), "-o", o], env=env)
             objs.append(o)
     run([os.path.join(hb, "zig-c++"), "-o", os.path.join(out, "bin", "pspdecrypt" + exe)] + objs +

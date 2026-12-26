@@ -6,10 +6,12 @@
 #include "psp_savemgr.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <mutex>
+#include <thread>
 
 namespace svc = psp_cloud_svc;
 namespace fs = std::filesystem;
@@ -64,9 +66,28 @@ void psp_cloud_glue_boot(const std::string& disc0_dir, const std::string& ms0_di
     }
 }
 
-void psp_cloud_glue_before_savedata() {
-    if (!g_on) return;
-    if (!svc::wait_ready(20000)) std::fprintf(stderr, "[CLOUD] start-up sync still running after 20 s; continuing\n");
+bool psp_cloud_glue_dialog_begin(bool fresh) {
+    using Clock = std::chrono::steady_clock;
+    static bool waiting = false, gave_up = false;   // about the sync that runs now (guest threads run one at a time)
+    static Clock::time_point since;
+    if (!g_on) return true;
+    if (!svc::dialog_should_wait()) waiting = gave_up = false;
+    else if (fresh && !gave_up) {
+        if (!waiting) { waiting = true; since = Clock::now(); }
+        if (Clock::now() - since < std::chrono::seconds(20)) return false;
+        gave_up = true;
+        std::fprintf(stderr, "[CLOUD] a sync is still running after 20 s; the save dialog goes on\n");
+    }
+    return svc::files_gate().try_lock();
+}
+
+void psp_cloud_glue_dialog_end() {
+    if (g_on) svc::files_gate().unlock();
+}
+
+void psp_cloud_glue_slot_used(const std::string& save_dir) {
+    std::string disc, suffix;
+    if (g_on && psp_savemgr::split_name(save_dir, &disc, &suffix) && psp_savemgr::is_dissidia012_save(disc, "")) svc::slot_used(suffix);
 }
 
 void psp_cloud_glue_after_save() {
@@ -90,8 +111,11 @@ psp_saves::Env psp_cloud_glue_saves_env() {
     return e;
 }
 
-void psp_cloud_glue_shutdown() {
+void psp_cloud_glue_shutdown(int wait_ms) {
     if (!g_on) return;
-    svc::shutdown(4000);       // lets a running upload finish
+    // The process ends after this: with the gate kept, a sync that is still working is not stopped halfway through
+    // replacing a save (not for ever: a stopped game thread may hold it).
+    if (!svc::shutdown(wait_ms))
+        for (int i = 0; i < 100 && !svc::files_gate().try_lock(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     g_on = false;
 }

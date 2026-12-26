@@ -192,14 +192,19 @@ void reset(const std::string& guid) {
     std::fprintf(stderr, "[PAD] layout %s reset to the default\n", guid.c_str());
 }
 
-std::string input_name(int input, int style, bool deck) {
+std::string input_name(int input, int style, bool deck, int type) {
     static const char* const xbox[] = {"A", "B", "X", "Y", "View", "Xbox", "Menu", "L3", "R3", "LB", "RB", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Share", "P1", "P2", "P3", "P4", "Touchpad"};
-    static const char* const ps[] = {"Cross", "Circle", "Square", "Triangle", "Create", "PS", "Options", "L3", "R3", "L1", "R1", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Mute", "Paddle 1", "Paddle 2", "Paddle 3", "Paddle 4", "Touchpad"};
+    static const char* const ps[] = {"Cross", "Circle", "Square", "Triangle", "Share", "PS", "Options", "L3", "R3", "L1", "R1", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Mute", "Paddle 1", "Paddle 2", "Paddle 3", "Paddle 4", "Touchpad"};
     static const char* const nin[] = {"A", "B", "X", "Y", "-", "Home", "+", "L3", "R3", "L", "R", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Capture", "P1", "P2", "P3", "P4", "Touchpad"};
     static const char* const dk[] = {"A", "B", "X", "Y", "View", "Steam", "Menu", "L3", "R3", "L1", "R1", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "QAM", "R4", "L4", "R5", "L5", "Touchpad"};
     if (input == I_LT) return style == PSP_PROMPT_PLAYSTATION || deck ? "L2" : style == PSP_PROMPT_NINTENDO ? "ZL" : "LT";
     if (input == I_RT) return style == PSP_PROMPT_PLAYSTATION || deck ? "R2" : style == PSP_PROMPT_NINTENDO ? "ZR" : "RT";
     if (input < 0 || input >= SDL_CONTROLLER_BUTTON_MAX) return "?";
+    if (style == PSP_PROMPT_PLAYSTATION && !deck) {   // what Share and Options are called on the other PlayStation pads
+        if (input == SDL_CONTROLLER_BUTTON_BACK && type == SDL_CONTROLLER_TYPE_PS5) return "Create";
+        if (input == SDL_CONTROLLER_BUTTON_BACK && type == SDL_CONTROLLER_TYPE_PS3) return "Select";
+        if (input == SDL_CONTROLLER_BUTTON_START && type == SDL_CONTROLLER_TYPE_PS3) return "Start";
+    }
     const char* const* t = deck ? dk : style == PSP_PROMPT_PLAYSTATION ? ps : style == PSP_PROMPT_NINTENDO ? nin : xbox;
     return input < 21 ? t[input] : "?";
 }
@@ -217,10 +222,18 @@ std::string mask_name(uint32_t mask) {
     if (mask & CAM) r += r.empty() ? "Camera re-center" : " + Camera";
     return r.empty() ? "Nothing" : r;
 }
-std::string describe(const Layout& l, int action, int style, bool deck) {
+int input_for(const Layout& l, uint32_t mask) {
+    static constexpr int kOrder[] = {SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_Y,
+                                     SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, I_LT, I_RT, SDL_CONTROLLER_BUTTON_BACK,
+                                     SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_LEFTSTICK, SDL_CONTROLLER_BUTTON_RIGHTSTICK};
+    for (int i : kOrder) if (l.in[i] == mask) return i;
+    for (int i = 0; i < N_INPUTS; ++i) if (l.in[i] == mask) return i;
+    return -1;
+}
+std::string describe(const Layout& l, int action, int style, bool deck, int type) {
     std::string s;
     for (int i = 0; i < N_INPUTS; ++i)
-        if (l.in[i] == kActions[action].mask) { if (!s.empty()) s += " + "; s += input_name(i, style, deck); }
+        if (l.in[i] == kActions[action].mask) { if (!s.empty()) s += " + "; s += input_name(i, style, deck, type); }
     return s.empty() ? "Unbound" : s;
 }
 
@@ -245,6 +258,81 @@ std::string key_names(int action) {
     for (const KeyBind& b : g_keys) if (b.mask == kActions[action].mask) { if (!s.empty()) s += ", "; s += SDL_GetKeyName(b.key); }
     return s.empty() ? "Unbound" : s;
 }
+std::string key_label(SDL_Keycode k) {
+    static const struct { SDL_Keycode key; const char* word; } kWords[] = {
+        {SDLK_SPACE, "SPACE"}, {SDLK_LSHIFT, "SHIFT"}, {SDLK_RSHIFT, "SHIFT"}, {SDLK_LCTRL, "CTRL"}, {SDLK_RCTRL, "CTRL"}, {SDLK_LALT, "ALT"},
+        {SDLK_RALT, "ALT"}, {SDLK_LGUI, "WIN"}, {SDLK_RGUI, "WIN"}, {SDLK_RETURN, "ENTER"}, {SDLK_KP_ENTER, "ENTER"}, {SDLK_ESCAPE, "ESC"},
+        {SDLK_BACKSPACE, "BKSP"}, {SDLK_TAB, "TAB"}, {SDLK_CAPSLOCK, "CAPS"}, {SDLK_INSERT, "INS"}, {SDLK_DELETE, "DEL"}, {SDLK_PAGEUP, "PGUP"},
+        {SDLK_PAGEDOWN, "PGDN"}, {SDLK_PRINTSCREEN, "PRTSC"}, {SDLK_SCROLLLOCK, "SCRLK"}, {SDLK_NUMLOCKCLEAR, "NUM"}, {SDLK_APPLICATION, "MENU"},
+        {SDLK_KP_DIVIDE, "KP/"}, {SDLK_KP_MULTIPLY, "KP*"}, {SDLK_KP_MINUS, "KP-"}, {SDLK_KP_PLUS, "KP+"}, {SDLK_KP_PERIOD, "KP."},
+        {SDL_SCANCODE_TO_KEYCODE(SDL_SCANCODE_NONUSBACKSLASH), "\\"}};
+    for (const auto& w : kWords) if (w.key == k) return w.word;
+    std::string s = SDL_GetKeyName(k);
+    if (k >= 0x370 && !(k & SDLK_SCANCODE_MASK)) {   // Greek, Cyrillic ...: the sign a US keyboard has on that key, such keyboards show it too
+        const char* us = SDL_GetScancodeName(SDL_GetScancodeFromKey(k));
+        if (us[0]) s = us;
+    }
+    if (s.rfind("Keypad ", 0) == 0) s = "KP" + s.substr(7);
+    for (size_t i = 0; i < s.size(); ++i) {   // capitals, the accented letters of Western Europe too
+        unsigned char& c = reinterpret_cast<unsigned char&>(s[i]);
+        if (c >= 'a' && c <= 'z') c -= 32;
+        else if (i && static_cast<unsigned char>(s[i - 1]) == 0xC3 && c >= 0xA0 && c <= 0xBE && c != 0xB7) c -= 32;
+    }
+    return s.empty() ? "?" : s;
+}
+SDL_Keycode latin_key(const SDL_Keysym& k) {
+    if (k.sym > 0x7F && !(k.sym & SDLK_SCANCODE_MASK) && k.scancode >= SDL_SCANCODE_A && k.scancode <= SDL_SCANCODE_Z) return SDLK_a + (k.scancode - SDL_SCANCODE_A);
+    return k.sym;
+}
+SDL_Keycode game_key(const SDL_Keysym& k) {
+    if (key_mask(k.sym)) return k.sym;
+    if (k.scancode >= SDL_SCANCODE_1 && k.scancode <= SDL_SCANCODE_9) return SDLK_1 + (k.scancode - SDL_SCANCODE_1);
+    if (k.scancode == SDL_SCANCODE_0) return SDLK_0;
+    return latin_key(k);
+}
+
+void prompt_buttons(PspPrompts& p, const Layout& l, bool deck, bool labels, int type) {
+    static constexpr uint32_t kMask[PSP_BTN_COUNT] = {K_CROSS, K_CIRCLE, K_SQUARE, K_TRI, K_L, K_R, K_START, K_SELECT};   // the order of PspPromptButton
+    static const PspPromptLabel kPsp[PSP_BTN_COUNT] = {{PSP_POS_SOUTH, "Cross"}, {PSP_POS_EAST, "Circle"}, {PSP_POS_WEST, "Square"}, {PSP_POS_NORTH, "Triangle"},
+                                                       {PSP_POS_NAMED, "L"}, {PSP_POS_NAMED, "R"}, {PSP_POS_START, "START"}, {PSP_POS_SELECT, "SELECT"}};
+    static const char* const kFace[3][4] = {{"A", "B", "X", "Y"}, {"Cross", "Circle", "Square", "Triangle"}, {"B", "A", "Y", "X"}};   // Xbox, PlayStation, Nintendo by place
+    for (int i = 0; i < PSP_BTN_COUNT; ++i) {
+        PspPromptLabel& b = p.button[i];
+        if (p.style == PSP_PROMPT_PSP) { b = kPsp[i]; continue; }
+        b = PspPromptLabel{PSP_POS_NONE, {}};
+        std::string name;
+        if (p.style == PSP_PROMPT_KEYBOARD) {
+            const SDL_Keycode k = first_key(kMask[i]);
+            if (k == SDLK_UNKNOWN) continue;
+            b.pos = k == SDLK_UP ? PSP_POS_UP : k == SDLK_RIGHT ? PSP_POS_RIGHT : k == SDLK_DOWN ? PSP_POS_DOWN : k == SDLK_LEFT ? PSP_POS_LEFT : PSP_POS_NAMED;
+            name = key_label(k);
+        } else {
+            const int in = input_for(l, kMask[i]);
+            if (in < 0) continue;
+            switch (in) {
+            case SDL_CONTROLLER_BUTTON_A: b.pos = labels ? PSP_POS_EAST : PSP_POS_SOUTH; break;
+            case SDL_CONTROLLER_BUTTON_B: b.pos = labels ? PSP_POS_SOUTH : PSP_POS_EAST; break;
+            case SDL_CONTROLLER_BUTTON_X: b.pos = labels ? PSP_POS_NORTH : PSP_POS_WEST; break;
+            case SDL_CONTROLLER_BUTTON_Y: b.pos = labels ? PSP_POS_WEST : PSP_POS_NORTH; break;
+            case SDL_CONTROLLER_BUTTON_START: b.pos = PSP_POS_START; break;
+            case SDL_CONTROLLER_BUTTON_BACK: b.pos = PSP_POS_SELECT; break;
+            case SDL_CONTROLLER_BUTTON_DPAD_UP: b.pos = PSP_POS_UP; break;
+            case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: b.pos = PSP_POS_RIGHT; break;
+            case SDL_CONTROLLER_BUTTON_DPAD_DOWN: b.pos = PSP_POS_DOWN; break;
+            case SDL_CONTROLLER_BUTTON_DPAD_LEFT: b.pos = PSP_POS_LEFT; break;
+            default: b.pos = PSP_POS_NAMED; break;
+            }
+            if (b.pos <= PSP_POS_NORTH) name = kFace[p.style - PSP_PROMPT_XBOX][b.pos];
+            else {
+                name = input_name(in, p.style, deck, type);
+                if (name.rfind("Paddle ", 0) == 0) name = "P" + name.substr(7);
+                if (name.rfind("D-pad ", 0) != 0) for (char& c : name) if (c >= 'a' && c <= 'z') c -= 32;
+            }
+        }
+        std::snprintf(b.name, sizeof b.name, "%s", name.c_str());
+    }
+}
+
 std::string bind_key(int action, SDL_Keycode key) {
     if (action < 0 || action >= kNumActions || key_reserved(key)) return "";
     std::lock_guard<std::mutex> lk(g_mu);

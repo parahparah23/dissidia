@@ -71,9 +71,9 @@ std::string pc_name(uintptr_t pc) {
 
 #ifdef PSP_SPIKE_SAMPLER
 void start_sampler() {
-    if (!enabled || g_started.exchange(true)) return;
+    if (!enabled() || g_started.exchange(true)) return;
     if (const char* e = std::getenv("PSPRECOMP_SPIKE_NOSAMPLE")) if (e[0] == '1') return;
-    g_sample_after_ms = std::min(40, std::max(1, spike_ms / 2));
+    g_sample_after_ms = std::min(40, std::max(1, limit_ms() / 2));
     struct sigaction sa; std::memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = handler; sa.sa_flags = SA_SIGINFO | SA_RESTART; sigemptyset(&sa.sa_mask);
     sigaction(SIGPROF, &sa, nullptr);
@@ -82,7 +82,7 @@ void start_sampler() {
 #endif
 
 void frame_begin(uint64_t now_ns) {
-    if (!enabled) return;
+    if (!enabled()) return;
 #ifdef PSP_SPIKE_SAMPLER
     start_sampler();
 #endif
@@ -92,11 +92,11 @@ void frame_begin(uint64_t now_ns) {
 }
 
 void frame_end(uint64_t now_ns, uint64_t frame_ns, const uint64_t waits_ns[4]) {
-    if (!enabled) return;
+    if (!enabled()) return;
     g_frame_start_ns.store(0, std::memory_order_release);
     g_sampling.store(false, std::memory_order_relaxed);
     const uint64_t tk_now = ticks();
-    if (frame_ns / 1000000 >= (uint64_t)spike_ms) {
+    if (frame_ns / 1000000 >= (uint64_t)limit_ms()) {
         if (now_ns - g_win_start > 5000000000ull) { g_win_start = now_ns; g_win_lines = 0; }
         if (g_win_lines++ < 20) {
             const double tk_ns = (tk_now > g_frame_start_tk) ? (double)frame_ns / (double)(tk_now - g_frame_start_tk) : 1.0;

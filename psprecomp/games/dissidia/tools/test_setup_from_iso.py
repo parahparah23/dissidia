@@ -2,7 +2,7 @@
 """Self-test for setup_from_iso.py: builds a tiny synthetic ISO 9660 image (no game data) and checks
 directory parsing, nested paths, ;1 suffixes, multi-sector directories, streaming extraction and the
 ELF helpers. Run: python3 test_setup_from_iso.py"""
-import hashlib, os, struct, sys, tempfile
+import hashlib, os, shutil, struct, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import setup_from_iso as S
 
@@ -110,6 +110,7 @@ def main():
     try: S.Iso9660(__file__); assert False
     except S.IsoError: pass
     more_tests(iso, d)
+    shutil.rmtree(d, ignore_errors=True)
     print('ok')
 
 
@@ -147,7 +148,6 @@ def expect_error(fn, needle):
 
 
 def more_tests(iso_bytes, d):
-    import shutil
     # --- CSO: transparent read, both alignments, extraction identical to the plain ISO
     for align in (0, 2):
         p = os.path.join(d, 'a%d.cso' % align)
@@ -206,12 +206,29 @@ def more_tests(iso_bytes, d):
     def boom(): raise AssertionError('pspdecrypt must not be needed')
     facts = S.postprocess(w, boom)
     assert open(os.path.join(w, 'EBOOT.dec.elf'), 'rb').read() == elf
-    assert open(os.path.join(w, 'disc0/PSP_GAME/SYSDIR/BOOT.BIN'), 'rb').read() == elf
+    assert open(os.path.join(w, 'disc0/PSP_GAME/SYSDIR/EBOOT.BIN'), 'rb').read() == elf
+    assert os.listdir(os.path.join(w, 'disc0/PSP_GAME/SYSDIR')) == ['EBOOT.BIN']
     assert facts['eboot_image'] == S.OVL_BASE - S.EBOOT_BASE
     open(os.path.join(w, 'EBOOT.enc.bin'), 'wb').write(b'~PSP' + b'\0' * 64)
     S.postprocess(w, boom, os.path.join(w, 'EBOOT.dec.elf'))
     try: S.postprocess(w, boom, os.path.join(d, 't.iso')); assert False
     except RuntimeError: pass
+    # --- SYSDIR: large files of zeros are left out, everything else is copied (a firmware update, a small file of zeros, zeros with something at the end)
+    M = 1 << 20
+    sysdir = {'EBOOT.BIN': elf, 'BOOT.BIN': bytes(2 * M), 'OPNSSMP.BIN': bytes(M), 'SMALL.BIN': bytes(M - 1), 'LATE.BIN': bytes(9 * M) + b'\1',
+              'UPDATE': {'DATA.BIN': bytes(9 * M + 5), 'EBOOT.BIN': os.urandom(M + 7), 'PARAM.SFO': b''}}
+    image = build_iso({'PSP_GAME': {'SYSDIR': sysdir, 'USRDIR': {'DATA': {'PACKAGE.BIN': b'p' * 5000}}}})
+    for name, data in (('sys.iso', image), ('sys.cso', make_cso(image, level=1))):
+        p = os.path.join(d, name); open(p, 'wb').write(data)
+        I = S.Iso9660(p)
+        S.extract(I, os.path.join(d, 'w' + name), False); I.close()
+        s = os.path.join(d, 'w' + name, 'disc0/PSP_GAME/SYSDIR')
+        got = {os.path.relpath(os.path.join(dp, f), s).replace(os.sep, '/'): open(os.path.join(dp, f), 'rb').read() for dp, _, fs in os.walk(s) for f in fs}
+        assert got == {'SMALL.BIN': sysdir['SMALL.BIN'], 'LATE.BIN': sysdir['LATE.BIN'], 'UPDATE/EBOOT.BIN': sysdir['UPDATE']['EBOOT.BIN'], 'UPDATE/PARAM.SFO': b''}, sorted(got)
+    cut = os.path.join(d, 'cut.iso'); open(cut, 'wb').write(image)
+    I = S.Iso9660(cut); r = I.find('PSP_GAME/SYSDIR/UPDATE/DATA.BIN')
+    os.truncate(cut, r['extent'] * SEC + 100)                       # a cut image is not taken for one with zeros
+    assert not I.is_zero(r); I.close()
     # --- end to end through main() with a CSO and an already-plain EBOOT
     tree = {'PSP_GAME': {'SYSDIR': {'EBOOT.BIN': elf},
                          'USRDIR': {'DATA': {'PACKAGE.BIN': b'p' * 5000,

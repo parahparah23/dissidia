@@ -6,6 +6,7 @@
 //   PSPRECOMP_TAGTEAM_EXTRAS=n 1 = the enemy's second fighter, 2 = the human's partner, 3 = both (default)
 //   PSPRECOMP_TAGTEAM_LOG=1    log what the hook does
 #include <utility>
+#include "psp_env_gen.h"
 #include "dmath.h"
 #include "psp_render_queue.h"
 #include "psp_memory.h"
@@ -13,11 +14,13 @@
 #include "psp_runtime.h"
 #include "recomp.h"
 #include "gw.h"
+#include "guest_copy.h"
 #include "psp_settings.h"
 #include "tagteam_hud.h"
 #include "tagteam_party.h"
 #include "tagteam_vs.h"
 #include "menu_layer.h"
+#include "prompt_glyphs.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
 #include "tagteam_result.h"
 #include "tagteam_teams.h"
@@ -129,6 +132,7 @@ void dissidia_tagteam_acc_take(double* ms, uint64_t* n) { *ms = g_tt_acc_ms; *n 
 void dissidia_model_pool_request_extra(uint32_t bytes);   // hooks_models.cpp: a bigger model pool for the extra characters
 void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag);
 bool dissidia_model_layout_fixed();   // hooks_models.cpp
+bool dissidia_model_pool_used(uint32_t* lo, uint32_t* hi, std::vector<std::pair<uint32_t, uint32_t>>& out);
 void dissidia_model_rb_track(uint32_t a, uint32_t n);
 void dissidia_bh_blocks(std::vector<std::array<uint32_t, 5>>& out);
 uint32_t dissidia_fx_fail_count();
@@ -153,6 +157,7 @@ static float kolist_now() { static const bool ls = std::getenv("PSPRECOMP_TAGTEA
 float dissidia_logic_tick_len();   // framerate.cpp: 1/60 s per game logic frame (2 at 30 Hz)
 uint32_t dissidia_player_actor();   // framerate.cpp
 bool dissidia_hud_gen(uint32_t* gen);   // framerate.cpp: the gameplay frame (interpolation gen) the frame that just ran belongs to
+uint32_t dissidia_frame_gen();          // framerate.cpp: the same number, also when nothing is blended between the frames
 // The tag team's own battle clock (1/60 s): advanced by the slot-0 fighter's brain tick, so it moves with the battle simulation itself.
 // framerate.cpp's battle age moves at each frame end, which also runs while a lock-step battle waits for the other players; timers on
 // it (break cap, call-in delay, entrance, burst hold) would fire on different simulation frames on each machine.
@@ -721,7 +726,7 @@ bool pre_intro_over();
 float fighter_top(uint32_t a); bool intro_done();
 void pre_hold_tasks(bool on) { static const bool off = std::getenv("PSPRECOMP_TAGTEAM_BANTERHOLD") && std::getenv("PSPRECOMP_TAGTEAM_BANTERHOLD")[0] == '0'; if (!off) dissidia_hold_flow(on); }   // (framerate.cpp task_run_hook)
 bool g_late = false;   // PSPRECOMP_TAGTEAM_LATE=1: the partner is made once the battle has started (not during the intro setup)
-struct Late { uint32_t side = 0, foe = 0, cpu_side = 0, info_slot = 0, slot_actor = 0; bool callin = false; int charId = 0; int driver = -1; int hp = -1; uint32_t brv = 0; bool quiet = false; int pl = -1; uint32_t due = 0; uint32_t from = 0; };   // due: lock-step frame from which its files may load (tag rollback, late_stamp); driver: the player (players_sorted index) who drives it, -1 = the AI
+struct Late { uint32_t side = 0, foe = 0, cpu_side = 0, info_slot = 0, slot_actor = 0; bool callin = false; int charId = 0; int driver = -1; int hp = -1; uint32_t brv = 0; bool quiet = false; int pl = -1; uint32_t due = 0; uint32_t from = 0; bool loaded = false; };   // due: lock-step frame from which its files may load (tag rollback, late_stamp); loaded: its files are in; driver: the player (players_sorted index) who drives it, -1 = the AI
 bool clones_allowed() { static const char* e = std::getenv("PSPRECOMP_TAGTEAM_CLONES"); static const bool on = e && std::strcmp(e, "0") != 0; return on; }   // (CLONES=0: off, for a test that needs the real partner rules)   // copies of the fighter on the stage as partners (test setups); off: a team without a second member has no partner
 std::set<int> g_partner_chars[2];   // per team: the characters standing beside the slot fighter as partners at the start (left out of the reserve list)
 int g_real_partner[2] = {0, 0};   // per team: how many of the party's next members stand beside the slot fighter (3 v 3: 2); 1 when the member on the stage beside the slot fighter is the real next member of the party (a group battle), not a clone
@@ -737,6 +742,10 @@ std::vector<Late> g_late_load;
 uint32_t late_lead() { static const uint32_t v = std::getenv("PSPRECOMP_TTRB_CALLIN_LEAD") ? static_cast<uint32_t>(std::atoi(std::getenv("PSPRECOMP_TTRB_CALLIN_LEAD"))) : 10u; return v; }   // call-in members whose character files still have to be loaded (done from the frame hook, outside any fighter's update)   // extras still to be made (after the intro)
 bool late_load_due() { const uint32_t f = dissidia_ttnet_frame(); for (const Late& l : g_late_load) if (l.due > f) return false; return true; }
 void late_stamp(Late& l) { l.due = (late_lead() && dissidia_ttrb_mode()) ? dissidia_ttnet_frame() + late_lead() : 0u; }
+// Without a linked session the work for several newcomers is spread: the files of one character per frame, one assist
+// actor per frame. Linked: all in the same frame as before, because the frame in which a fighter appears is game state.
+// PSPRECOMP_TAGTEAM_LOADSPREAD_OLD=1: always all in one frame.
+bool spread_on() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_LOADSPREAD_OLD") != nullptr; return !old && !psp_adhoc_connected() && !psp_adhoc_in_session() && !comms_battle(); }
 // A load must not have guessed frames pending before it, or a late input rolls back across it and corrupts the menu
 // heap. So in a tag rollback battle the member preload is planned late_lead() frames ahead, nothing is guessed while a
 // plan waits, and the load runs at its frame.
@@ -1988,11 +1997,10 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
     // 0x6D0 + 4 * side) and resets a few words of the old one, which loses the human from the camera. Snapshot guest
     // RAM so exactly those writes can be undone.
     const uint32_t old_lb = rd(slot_actor + ACT_LOCKBLK);
-    constexpr uint32_t SB = 0x08800000u, SN = (0x0A000000u - SB) / 4;
-    std::vector<uint32_t> snap;
+    constexpr uint32_t SB = GuestCopy::LO, SN = GuestCopy::WORDS;
     std::vector<std::pair<uint32_t, uint32_t>> undo;   // handed to the caller (g_last_undo)
     const bool guard = !std::getenv("PSPRECOMP_TAGTEAM_NOFIX");
-    if (guard) { snap.resize(SN); std::memcpy(snap.data(), g_ram + psp_off(SB), SN * 4); }
+    const GuestCopy snap(guard ? g_ram : nullptr);
     std::vector<uint32_t> cam;   // debug: the camera manager and its mode objects around the constructor
     const uint32_t mgr = dissidia_camera_manager();
     std::vector<uint32_t> modes;
@@ -2039,10 +2047,9 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
         if (std::getenv("PSPRECOMP_TAGTEAM_UNDO_LAST")) undo.push_back({LAST_FIGHTER_OBJ, snap[(LAST_FIGHTER_OBJ - SB) / 4]});   // (old behaviour, debug only: it is the object list's tail, see LAST_FIGHTER_OBJ)
         const uint32_t new_lb = rd(mem + ACT_LOCKBLK);
         uint32_t slot_at = 0;
-        for (uint32_t i = 0; i < SN; i++) {
-            const uint32_t a = SB + 4 * i;
-            if (snap[i] == old_lb && rd(a) == new_lb && !(a >= mem && a < mem + 0x12D0u)) { undo.push_back({a, old_lb}); slot_at = a; if (g_log) std::fprintf(stderr, "[TAGTEAM] camera slot %08X: %08X to go back to the retail lock block %08X when the extra starts\n", a, new_lb, old_lb); }
-        }
+        GuestCopy::each_word(g_ram, new_lb, [&](uint32_t a) {
+            if (snap.at(a) == old_lb && !(a >= mem && a < mem + 0x12D0u)) { undo.push_back({a, old_lb}); slot_at = a; if (g_log) std::fprintf(stderr, "[TAGTEAM] camera slot %08X: %08X to go back to the retail lock block %08X when the extra starts\n", a, new_lb, old_lb); }
+        });
         if (slot_at) {
             const uint32_t m = slot_at - 0x6D0u - 4u * side;   // the camera manager
             int n = 0;
@@ -2116,7 +2123,7 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
                 std::fprintf(stderr, "[XCTOR] t=%.2f extra %08X part %d +%03X%s\n", dissidia_battle_age() / 60.f, mem, bi, o, line.c_str()); } }
     }
     g_last_undo = undo;
-    if (guard && std::getenv("PSPRECOMP_TAGTEAM_GLOBDIFF")) { g_glob_snap.assign(snap.begin(), snap.begin() + (0x08C40000u - SB) / 4); g_glob_snap_for = mem; }
+    if (guard && std::getenv("PSPRECOMP_TAGTEAM_GLOBDIFF")) { g_glob_snap.assign(snap.data(), snap.data() + (0x08C40000u - SB) / 4); g_glob_snap_for = mem; }
     g_own_ctx = 0;
     g_ctx->r[29] = static_cast<int32_t>(sp0);
     look_reg_set(mem, made_look);
@@ -4972,8 +4979,8 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     if (!ok(mem, 0x12D0)) { std::fprintf(stderr, "[XAS] alloc failed\n"); g_ctx->r[29] = static_cast<int32_t>(sp0); return false; }
     g_owned[mem].clear(); g_owned[mem].push_back({mem, 0x12D0u}); g_own_ctx = mem;
     gw_memset(g_ram, g_ram + psp_off(mem), 0, 0x12D0); gw_memset(g_ram, g_ram + psp_off((sp0 - 0x900u)), 0, 0x900);
-    constexpr uint32_t SB = 0x08800000u, SN = (0x0A000000u - SB) / 4;
-    std::vector<uint32_t> snap(SN); std::memcpy(snap.data(), g_ram + psp_off(SB), SN * 4);
+    constexpr uint32_t SB = GuestCopy::LO, SN = GuestCopy::WORDS;
+    const GuestCopy snap(g_ram);
     const uint32_t cs = mgrc + 0x6D0u + 4u * (side + 2u), old_lb = rd(cs), rp0 = rd(REG_PAIR0), rp1 = rd(REG_PAIR1);
     const auto hidden = camslot_hide(old_lb);
     g_in_ctor = true; g_rel_obj = 0;
@@ -5006,7 +5013,7 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     g_own_ctx = 0;
     // what the constructor registered (camera slot, camera manager words, the old lock block's words): taken back once the assist is ready, as for an extra
     { const uint32_t new_lb = rd(mem + ACT_LOCKBLK);
-      for (uint32_t i = 0; i < SN; i++) { const uint32_t a = SB + 4 * i; if (snap[i] == old_lb && rd(a) == new_lb && !(a >= mem && a < mem + 0x12D0u) && a == cs) undo.push_back({a, old_lb}); }
+      if (GuestCopy::has(cs) && snap.at(cs) == old_lb && rd(cs) == new_lb && !(cs >= mem && cs < mem + 0x12D0u)) undo.push_back({cs, old_lb});
       for (uint32_t o = 0; o < 0xD00u; o += 4) { const uint32_t a = mgrc + o; if (a == cs) continue; const uint32_t ov = snap[(a - SB) / 4]; if (rd(a) != ov) undo.push_back({a, ov}); }
       if (old_lb) for (uint32_t o = 0; o < 0x440u; o += 4) { const uint32_t a = old_lb - 0x40u + o, ov = snap[(a - SB) / 4]; if (rd(a) != ov) undo.push_back({a, ov}); }
       if (g_log && std::getenv("PSPRECOMP_TAGTEAM_XASSIST_DIFF")) { int n = 0; for (uint32_t i = 0; i < (0x08C40000u - SB) / 4 && n < 200; i++) { const uint32_t a = SB + 4 * i; if (a >= mem && a < mem + 0x12D0u) continue; if (rd(a) != snap[i]) { std::fprintf(stderr, "[XASDIFF] %08X: %08X -> %08X\n", a, snap[i], rd(a)); n++; } } }
@@ -5109,7 +5116,7 @@ void xas_frame() {
     for (size_t i = 0; i < g_xas_unload_q.size();) {
         if (age - g_xas_unload_q[i].first >= 300.f) { const uint32_t f = g_xas_unload_q[i].second; if (!g_xas_refs.count(f)) xas_unlink_files(f); g_xas_unload_q.erase(g_xas_unload_q.begin() + static_cast<long>(i)); } else i++; }
     if (!g_nextra) { tdx_frame(); return; }
-    const bool off = assist_off_now();
+    const bool off = assist_off_now(); bool made = false;
     for (int i = 0; i < g_nextra; i++) {
         Extra& e = g_extra[i];
         if (!e.started || !ok(e.actor, 0x12D0)) continue;
@@ -5142,8 +5149,8 @@ void xas_frame() {
             continue; }
         float* last_try = g_xas_try;
         if (g_xas_try_gen != g_battle_gen) { g_xas_try_gen = g_battle_gen; for (float& t : g_xas_try) t = -1e9f; }   // per battle: the battle age restarts at 0, so a stale try time from the last battle blocked every spawn until the age passed it
-        if (age - last_try[i] < 120.f) continue; last_try[i] = age;
-        xas_spawn(i, off);
+        if (age - last_try[i] < 120.f || (made && spread_on())) continue; last_try[i] = age;
+        if (xas_spawn(i, off)) made = true;
     }
 }
 // Rollback (tag provider): an assist change (spawn, ready, release, the released block's free, a file unload) is due
@@ -5430,8 +5437,8 @@ void apply_drive(uint32_t A, int drive) {
         // every word of RAM CPU_MODE changes (the guest stack window excluded) is recorded: the first measurement (3 words in the brain) was not
         // the whole story, the fighter then ignored the pad after the undo (a1)
         (void)regs; (void)names;
-        constexpr uint32_t SB = 0x08800000u, SN = (0x0A000000u - SB) / 4;
-        std::vector<uint32_t> snap(SN); std::memcpy(snap.data(), g_ram + psp_off(SB), SN * 4);
+        constexpr uint32_t SB = GuestCopy::LO;
+        const GuestCopy snap(g_ram);
         const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
         uint32_t p0 = 0, p1 = 6;
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t cr = REC_BASE + 4192u * sd, t = rdh(cr + 3892u); if (t != 0 && t < 3) { p0 = rdh(cr + 3894u); p1 = rdh(cr + 3896u); break; } }
@@ -5456,10 +5463,10 @@ void apply_drive(uint32_t A, int drive) {
         if (ok(brain, 0x300)) { u.brain = brain; for (uint32_t o = 0; o < 0x300u; o += 4) u.brain_snap.push_back(snap[(brain + o - SB) / 4]); }
         if (ok(lb, 0x600)) { u.lb = lb; for (uint32_t o = 0; o < 0x600u; o += 4) u.lb_snap.push_back(snap[(lb + o - SB) / 4]); }
         if (ok(ctrl, 0x50)) { u.ctrl = ctrl; for (uint32_t o = 0; o < 0x50u; o += 4) u.ctrl_snap.push_back(snap[(ctrl + o - SB) / 4]); const uint32_t ps = snap[(ctrl + 0x40u - SB) / 4]; if (ok(ps, 0x60)) { u.pad = ps; for (uint32_t o = 0; o < 0x60u; o += 4) u.pad_snap.push_back(snap[(ps + o - SB) / 4]); } }
-        for (uint32_t i = 0; i < SN; i++) { const uint32_t a = SB + 4 * i, v = rd(a); if (v == snap[i]) continue; if (a + 0x4000u >= sp0 - 0x2000u && a < sp0 + 0x4000u) continue;   // the guest stack
-            u.w.push_back({a, snap[i]});
+        snap.each_changed(g_ram, [&](uint32_t a, uint32_t was) { if (a + 0x4000u >= sp0 - 0x2000u && a < sp0 + 0x4000u) return; const uint32_t v = rd(a);   // the guest stack
+            u.w.push_back({a, was});
             if (shown++ < 40) { char b[96]; const char* w = (a >= A && a < A + 0x12D0u) ? "actor" : (ok(brain, 0x300) && a >= brain && a < brain + 0x300u) ? "brain" : (ok(ctrl, 0x50) && a >= ctrl && a < ctrl + 0x50u) ? "ctrl" : (ok(lb, 0x600) && a >= lb && a < lb + 0x600u) ? "lb" : "";
-                if (*w) std::snprintf(b, sizeof b, " %s+%X:%08X->%08X", w, a - (!std::strcmp(w, "actor") ? A : !std::strcmp(w, "brain") ? brain : !std::strcmp(w, "ctrl") ? ctrl : lb), snap[i], v); else std::snprintf(b, sizeof b, " %08X:%08X->%08X", a, snap[i], v); diff += b; } }
+                if (*w) std::snprintf(b, sizeof b, " %s+%X:%08X->%08X", w, a - (!std::strcmp(w, "actor") ? A : !std::strcmp(w, "brain") ? brain : !std::strcmp(w, "ctrl") ? ctrl : lb), was, v); else std::snprintf(b, sizeof b, " %08X:%08X->%08X", a, was, v); diff += b; } });
         std::fprintf(stderr, "[TTLOCK] t=%.1fs %08X: CPU_MODE changed %zu words (sp %08X):%s\n", dissidia_battle_age() / 60.0f, A, u.w.size(), sp0, diff.c_str());
         g_cpu_undo[A] = u;
         if (ok(ctrl, 0x50)) { wr(ctrl + 0x48u, 1u); wr(ctrl + 0x30u, 0u); }
@@ -5597,25 +5604,31 @@ void leftover_scan(uint32_t A, const std::vector<Blk>& cand, LeftRefs& out) {
     const uint32_t bh_lo = chunks.empty() ? 0u : chunks.front().first, bh_hi = chunks.empty() ? 0u : chunks.back().second;
     // (and the used part of high RAM, region 3: the model pool, OBJDATA heap, texture overflow and sound heap can live there and point at a block)
     const uint32_t hi_used = PSP_HI_RAM_END - psp_kmem_free_region(3);
-    const std::pair<uint32_t, uint32_t> span[3] = {{0x08800000u, 0x0C000000u}, {PSP_HI_RAM_BASE, hi_used}, {PSP_XHI_GE_BASE, PSP_XHI_GE_END - psp_kmem_free_region(4)}};   // (+ a model pool in the GE window)
-    // (the pass over 56 MB was 25 ms of a call-in's frame: words are read in blocks of 16 and a block with no word in [lo, hi) is skipped at once; same result)
-    const uint32_t rng_w = hi - lo;
-    for (const auto& sp : span) for (uint32_t a = sp.first; a < sp.second; a += 4) {
-        if (((a - sp.first) & 63u) == 0 && sp.second - a >= 64u) {
-            uint32_t w[16]; std::memcpy(w, g_ram + psp_off(a), 64);
-            uint32_t any = 0; for (int k = 0; k < 16; k++) any |= static_cast<uint32_t>((w[k] - lo) < rng_w);
-            if (!any) { a += 60u; continue; }
-        }
-        const uint32_t v = rd(a); if (v < lo || v >= hi) continue;
-        auto it = std::upper_bound(r.begin(), r.end(), std::make_pair(v, 0xFFFFFFFFu)); if (it == r.begin()) continue; --it;
-        if (v < it->first || v >= it->second) continue;
-        if ((a >= A && a < A + 0x12D0u) || in_cand(a)) continue;
-        if (!scan_old) {
-            const bool in_bh = a >= bh_lo && a < bh_hi;
-            if (in_bh && !in_chunks(a, 0xFFFFFFFFu)) continue;   // a free gap of the battle heap: stale
-            if (v != it->first && !(a < kStaticsEnd || (in_bh && in_chunks(a, 0x4000u)) || in_ranges(structs, a))) continue;
-        }
-        out.holder.emplace(it->first, a);
+    const GuestSpans whole = {{0x08800000u, 0x0C000000u}, {PSP_HI_RAM_BASE, hi_used}, {PSP_XHI_GE_BASE, PSP_XHI_GE_END - psp_kmem_free_region(4)}};   // (+ a model pool in the GE window)
+    auto pass = [&](const GuestSpans& spans, std::map<uint32_t, uint32_t>& holder) {
+        for (const auto& sp : spans) guest_words_in(g_ram, sp.first, sp.second, lo, hi, [&](uint32_t a, uint32_t v) {
+            auto it = std::upper_bound(r.begin(), r.end(), std::make_pair(v, 0xFFFFFFFFu)); if (it == r.begin()) return; --it;
+            if (v < it->first || v >= it->second) return;
+            if ((a >= A && a < A + 0x12D0u) || in_cand(a)) return;
+            if (!scan_old) {
+                const bool in_bh = a >= bh_lo && a < bh_hi;
+                if (in_bh && !in_chunks(a, 0xFFFFFFFFu)) return;   // a free gap of the battle heap: stale
+                if (v != it->first && !(a < kStaticsEnd || (in_bh && in_chunks(a, 0x4000u)) || in_ranges(structs, a))) return;
+            }
+            holder.emplace(it->first, a);
+        });
+    };
+    // The model pool is most of those ranges, and most of it was never used: that part is zero and holds no pointer, so
+    // the result is the same without it. PSPRECOMP_TTLOCK_LEFTSCAN_FULL=1: all of it is read; PSPRECOMP_TTLOCK_LEFTSCAN_CHECK=1:
+    // both are done and compared.
+    static const bool full = std::getenv("PSPRECOMP_TTLOCK_LEFTSCAN_FULL") != nullptr, check = std::getenv("PSPRECOMP_TTLOCK_LEFTSCAN_CHECK") != nullptr;
+    uint32_t pool_lo = 0, pool_hi = 0; GuestSpans used;
+    const bool cut = !full && dissidia_model_pool_used(&pool_lo, &pool_hi, used);
+    pass(cut ? guest_spans_keep(whole, pool_lo, pool_hi, used) : whole, out.holder);
+    if (check && cut) {
+        std::map<uint32_t, uint32_t> all; pass(whole, all);
+        uint32_t kb = 0; for (const auto& u : used) kb += (u.second - u.first) >> 10;
+        std::fprintf(stderr, "[LEFTSCAN] check: %zu blocks, %zu referenced; model pool %u of %u KB read: %s\n", cand.size(), all.size(), kb, (pool_hi - pool_lo) >> 10, all == out.holder ? "same result as the whole pool" : "DIFFERENT from the whole pool");
     }
 }
 bool g_rebuild_fresh_brain = false;   // set by reuse_parked: the rebuilt extra gets the constructor's new brain (see there)
@@ -5664,9 +5677,8 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x200u);
     const uint32_t buf = sp0 - 0x1C0u;
     const uint32_t rec = call(SIDE_REC, side);
-    constexpr uint32_t SB = 0x08800000u, SN = (0x0A000000u - SB) / 4;
-    std::vector<uint32_t> snap(SN);
-    std::memcpy(snap.data(), g_ram + psp_off(SB), SN * 4);
+    constexpr uint32_t SB = GuestCopy::LO, SN = GuestCopy::WORDS;
+    const GuestCopy snap(g_ram);
     const uint32_t t0 = rd(REG_PAIR0), t1 = rd(REG_PAIR1), lastfo = rd(LAST_FIGHTER_OBJ);
     const uint32_t mgr = dissidia_camera_manager();
     if (g_log) std::fprintf(stderr, "[KOVOICE] t=%.2fs incoming member (char %d) comes in %.2f s after the defeated line of the fallen (%08X) started; the entrance line follows the warp-in\n", dissidia_battle_age() / 60.0f, charId, (dissidia_battle_age() - g_ko_line_t) / 60.0f, A);
@@ -5764,7 +5776,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (!lbcam.empty() && ok(new_lb, 0x310) && new_lb != j.L) for (uint32_t i = 0; i < lbcam.size(); i++) wr(new_lb + 4u * i, lbcam[i]);
     if (comms_handover() && ok(j.B, 0x300)) {   // diagnostic: who references the slot's old brain (a pad brain vs one that has been through CPU_MODE: AI -> pad stays frozen, a1-a5)
         std::string refs; int n = 0; const uint32_t sp = static_cast<uint32_t>(g_ctx->r[29]);
-        for (uint32_t a = 0x08800000u; a < 0x0A000000u; a += 4) { if (rd(a) != j.B) continue; if (a >= A && a < A + 0x12D0u) continue; if (a + 0x4000u >= sp - 0x2000u && a < sp + 0x4000u) continue; if (n++ < 30) { char b[24]; std::snprintf(b, sizeof b, " %08X", a); refs += b; } }
+        GuestCopy::each_word(g_ram, j.B, [&](uint32_t a) { if (a >= A && a < A + 0x12D0u) return; if (a + 0x4000u >= sp - 0x2000u && a < sp + 0x4000u) return; if (n++ < 30) { char b[24]; std::snprintf(b, sizeof b, " %08X", a); refs += b; } });
         std::fprintf(stderr, "[TTLOCK] rebuild %08X: old brain %08X (through CPU_MODE: %d) referenced from %d words outside the actor:%s\n", A, j.B, g_cpu_undo.count(A) ? 1 : 0, n, refs.c_str());
     }
     if (auto cu = g_cpu_undo.find(A); comms_handover() && cu != g_cpu_undo.end() && cu->second.gen == g_battle_gen && !std::getenv("PSPRECOMP_TTLOCK_OLDBRAIN")) {   // the slot was handed to the AI (CPU_MODE on its brain): keep the constructor's fresh brain instead (toggling CPU_MODE back left the fighter deaf to its pad, a1-a4)
@@ -5781,11 +5793,10 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     const std::set<uint32_t> links = objlist_links();
     int kept = 0;
     auto put = [&](uint32_t a, uint32_t ov) { if (links.count(a) || a == 0x089D4770u || a == 0x089D4774u) { kept++; return; } if (defer) j.undo.push_back({a, ov}); else wr(a, ov); undone++; };
-    if (!j.newlb) for (uint32_t i = 0; i < SN; i++) {   // the camera slot (and any other word) that now holds the new lock block goes back
-        const uint32_t a = SB + 4 * i;
-        if (a >= A && a < A + 0x12D0u) continue;
-        if (snap[i] != new_lb && rd(a) == new_lb && new_lb) put(a, snap[i]);
-    }
+    if (!j.newlb && new_lb) GuestCopy::each_word(g_ram, new_lb, [&](uint32_t a) {   // the camera slot (and any other word) that now holds the new lock block goes back
+        if (a >= A && a < A + 0x12D0u) return;
+        if (const uint32_t was = snap.at(a); was != new_lb) put(a, was);
+    });
     if (j.newlb) {   // the new block stays: nothing of the constructor's camera registrations is taken back (the old block is freed)
         if (g_log) { int n = 0; std::string d; if (ok(mgr, 0xD00)) for (uint32_t o = 0; o < 0xD00u; o += 4) { const uint32_t a = mgr + o, ov = snap[(a - SB) / 4]; if (rd(a) != ov && n++ < 40) { char t[40]; std::snprintf(t, sizeof t, " +%03X:%08X>%08X", o, ov, rd(a)); d += t; } }
             std::fprintf(stderr, "[TAGTEAM] rebuild %08X: new lock block %08X kept (old %08X freed by the constructor); camera manager words changed by it: %d%s\n", A, new_lb, j.L, n, d.c_str()); }
@@ -7184,6 +7195,7 @@ void dtor_hook(uint8_t* rdram, recomp_context* ctx) {
             g_sweep_due = false;   // (replaced by the per-actor sweep in dissidia_tagteam_after_free)
         }
         if (!std::getenv("PSPRECOMP_TAGTEAM_NOLEFTOVER")) for (const auto& kv : g_own_load) g_leftover_load[kv.first] = kv.second;
+        GuestCopy::drop();
         xas_reset(true); g_nextra = 0; g_bs = 0; voice_banks_release(); portrait_reset(true); g_extra_mod.clear(); g_extra_hdl.clear(); g_exb_frozen.clear(); g_exb_lasthit.clear(); g_hp_killer.clear(); g_hp_lethal.clear(); g_exb_fc.clear(); g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); g_xbroken.clear(); g_xbrv_last.clear(); g_sbrv_last.clear(); g_xbreak_t0.clear(); g_rebuild.clear(); g_rb_watch.clear(); g_down.clear(); reset_ko_state(); g_ko_mark.clear();
         g_late_q.clear(); g_late_load.clear(); g_banter_q.clear(); g_entrant = 0; g_cycs.clear();
         g_banner_until = 0; g_banner_text.clear(); tagteam_hud_set_banner(""); tagteam_hud_clear(); g_dissidia_entr_actor = 0; g_dissidia_vic_actor = 0;   // nothing of this battle's announcements reaches the next one
@@ -9614,6 +9626,7 @@ void reset_battle_state() {
     g_gfx_claimed.clear(); g_intro_pend_A = 0;
     g_rebuild_count = 0;
     TtStep tt_step_("reset_battle_state");
+    GuestCopy::drop();
     xas_reset(false);
     g_match_cache.clear(); g_comms_cache.clear(); g_sp_cache.clear(); g_sp_char_str.clear(); g_rec_cpu_made = false;
     for (Extra& x : g_extra) x = Extra();
@@ -17286,6 +17299,34 @@ void clock_stall_check() {
     std::fprintf(stderr, "\n");
     ml_state_now();
 }
+// The package files that load_character(), the character's own assist (xas_build) and his call line (voice_banks_load) read.
+static void character_files(int charId, std::vector<std::string>* out) {
+    const uint32_t r = info_for_char(charId); const std::string code = code_for_char(charId); if (!r || code.empty()) return;
+    const uint32_t lp = rd(0x089D5EF4u + 4u * rd(0x089D5ECCu));   // the voice language's folder ("EN"), as FUN_08867964 gives it
+    if (!ok(lp, 8)) return;
+    const auto text = [](uint32_t a, size_t n) { const char* s = reinterpret_cast<const char*>(g_ram + psp_off(a)); return std::string(s, strnlen(s, n)); };
+    const std::string name = text(r + 36u, 16), lang = text(lp, 8);
+    for (const char* f : {".gmo", ".cosx", ".exex", "_a.gmo"}) out->push_back("obj/" + name + f);
+    for (const char* a : {"", "_a"}) { out->push_back("obj/p_" + code + a + ".objx"); out->push_back("voice/" + lang + "/battle/voice_p_" + code + a + "_00.scd"); }
+}
+// The characters who come in later in this battle, the start partners first: their files are brought into the system's file
+// cache in the background, so that their loads in the fight do not wait for the disk. Once when the line-up is planned (the
+// VS page, or the battle's first frame) and once a second into the fight, when the list of waiting members is certain.
+void dissidia_assets_read_ahead(uint8_t* rdram, const std::vector<std::string>& assets);   // hooks_io.cpp
+static void lineup_read_ahead() {
+    static uint32_t gen = ~0u; static int pass = 0; static std::set<int> seen;
+    if (gen != g_battle_gen) { gen = g_battle_gen; pass = 0; seen.clear(); }
+    if (pass >= 2 || !g_bs || !g_ram) return;
+    const bool fight = rd(g_bs + 72) != 0 && dissidia_battle_age() >= 60.f;
+    if (!fight && (pass == 1 || g_planned_gen != g_battle_gen)) return;
+    pass = fight ? 2 : 1;
+    std::vector<std::string> files;
+    const auto add = [&](int c) { if (c > 0 && seen.insert(c).second) character_files(c, &files); };
+    for (const Late& l : g_late_load) add(l.charId);
+    for (const Late& l : g_late_q) if (l.info_slot >= 100u) add(static_cast<int>(l.info_slot) - 100);
+    for (size_t i = 0; i < 8; i++) for (const std::vector<int>& r : g_reserve_ids) if (i < r.size()) add(r[i]);   // (the next member of each side first)
+    if (!files.empty()) dissidia_assets_read_ahead(g_ram, files);
+}
 void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     if (hitch_ms() > 0.0) {   // hitch aid: the game thread's wall time between two frame ends, with the tag team steps that ran in it
         static std::chrono::steady_clock::time_point last; static double lastc = 0; static bool have = false; const auto now = std::chrono::steady_clock::now(); const double cnow = thr_cpu_ms();
@@ -17301,6 +17342,7 @@ void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     }
     TtStep tt_step_("frame_end");
     g_fe_ctr++;
+    lineup_read_ahead();
     clock_stall_check();
     exsphere_watch();
     if (g_bs && chasefx_log_rate()) {   // debug (PSPRECOMP_TAGTEAM_CHASEFX_RATE=1): the battle clock's advance per frame while a chase slows the battle (chase slow-motion channel < 1)
@@ -17331,7 +17373,7 @@ void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     }
     if (g_ram) { tagteam_hud_set_ram(g_ram); uint32_t hg = 0; const bool hon = dissidia_hud_gen(&hg);   // (view smoothing: the gameplay frame this frame belongs to, the slow-motion rate)
         float hr = 1.f; { const uint32_t mg = rd(0x08A62280u); if (hon && ok(mg, 0x40)) for (int ch = 0; ch < 10; ch++) { const float cv = rdf(mg + 4u + 4u * static_cast<uint32_t>(ch)); if (cv == cv && cv < 2.0f) hr *= cv * 0.5f; } }
-        tagteam_hud_view(hon, hg, hr);
+        tagteam_hud_view(hon, dissidia_frame_gen(), hr);
         { const uint32_t me = g_bs ? hud_panel_fighter(hud_side()) : dissidia_player_actor();   // the ring's target: what the human's lock block answers (a fighter, or a non-fighter such as an EX core, kind 0x542 = 6: the block, not +0x2FC, is where retail's selector 2 puts it)
           const uint32_t lb = ok(me, 0x12D0) ? rd(me + 0x5ACu) : 0u; uint32_t tg = ok(lb, 0x200) ? call(0x08B3B280u, lb) : 0u; if (!tg && ok(me, 0x12D0)) tg = rd(me + 0x2FCu);
           { const uint32_t h1 = ok(lb, 0x200) ? rd(lb + 304u) : 0u;   // the selector is on the EX core (2): retail's ring is on the nearest core of its list, not on the lock answer
@@ -17586,7 +17628,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         // per-viewer follow camera changes the battle.
         if (g_bs && !want_actor) if (const char* tf = tt_getenv_("PSPRECOMP_TAGTEAM_TESTFOLLOW")) { int xi = 0; float ts = 0.f;
             if (std::sscanf(tf, "%d:%f", &xi, &ts) == 2 && dissidia_battle_age() >= ts * 60.f && xi >= 0 && xi < g_nextra && g_extra[xi].started && ok(g_extra[xi].actor, 0x12D0)) want_actor = g_extra[xi].actor; }
-        if (g_bs && !want_actor) { g_ram = rdram; g_spec_view = ffa_spectate_target(); if (g_spec_view) { want_actor = g_spec_view; want = -1; } { { tagteam_hud_spectate(g_spec_view ? "Spectating " + char_label(actor_char(g_spec_view), true) + " - L: next" : std::string()); } } } else if (!g_bs) g_spec_view = 0;   // (ffa-spectate; online too: the slot camera of the out body is replaced by the chase view, view only)
+        if (g_bs && !want_actor) { g_ram = rdram; g_spec_view = ffa_spectate_target(); if (g_spec_view) { want_actor = g_spec_view; want = -1; } { { tagteam_hud_spectate(g_spec_view ? "Spectating " + char_label(actor_char(g_spec_view), true) + dissidia::prompt_text(" - {l}: next") : std::string()); } } } else if (!g_bs) g_spec_view = 0;   // (ffa-spectate; online too: the slot camera of the out body is replaced by the chase view, view only)
         if (want_actor != shown_actor) { shown_actor = want_actor; dissidia_camera_set_view_follow(want_actor); std::fprintf(stderr, "[TTLOCK] view: %s%08X\n", want_actor ? "chase camera on the extra this machine drives, " : "chase camera off, ", want_actor); }
         if (want != shown) { shown = want; dissidia_camera_set_view_slot(want < 0 ? -1 : want); if (want > -3) std::fprintf(stderr, "[TTLOCK] view: camera slot %d (%s)\n", want, want < 0 ? "the game's own" : "the fighter this machine drives"); }
         // [XVIEW]: every 10 ticks, the fighter this machine drives, its camera controller, the camera shown and the
@@ -17654,8 +17696,16 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     if (!g_late_load.empty() && g_bs && rd(g_bs + 72) != 0 && late_load_due() && !spawn_hold("late call-in", g_late_load.front().info_slot)) {   // a called-in member's files: loading them inside a fighter's update could stall the game
         g_ram = rdram; g_ctx = ctx;
-        for (const Late& l : g_late_load) { load_character(l.charId); g_late_q.push_back(l); }
-        g_late_load.clear();
+        static uint32_t last_fe = ~0u; const bool one = spread_on(); bool more = false;
+        for (Late& l : g_late_load) { if (l.loaded) continue; if (one && last_fe == g_fe_ctr) { more = true; break; } load_character(l.charId); l.loaded = true; last_fe = g_fe_ctr; }
+        if (!more) { g_late_q.insert(g_late_q.end(), g_late_load.begin(), g_late_load.end()); g_late_load.clear(); }
+    }
+    else if (g_late_load.empty() && !g_late_ready && g_bs && rd(g_bs + 72) != 0 && g_planned_gen == g_battle_gen && spread_on()) {   // (a test partner with a character of his own stays in the other queue: his files too come in before the frame that makes him)
+        for (Late& l : g_late_q) {
+            if (l.info_slot < 100u) continue;
+            const int c = static_cast<int>(l.info_slot) - 100; g_ahead.try_emplace(c, dissidia_battle_age());   // pinned until he is made (the reset at the battle start drops the pins, so again in every pass)
+            if (!l.loaded) { g_ram = rdram; g_ctx = ctx; l.loaded = true; load_character(c); break; }
+        }
     }
     if (g_pre_hold && !g_late_q.empty() && g_late_ready && g_bs && (g_planned_gen == g_battle_gen || tt_getenv_("PSPRECOMP_TAGTEAM_NOPLANWAIT")) && tt_getenv_("PSPRECOMP_BANTER_SPAWNINFRAME")) { g_ram = rdram; g_ctx = ctx; { TtStep s_("tf:spawn_late_queue"); spawn_late_queue(); } }   // the partners inside the held intro: spawned here, outside the object manager's walk
     if (g_log && g_nextra && g_bs && tt_getenv_("PSPRECOMP_TAGTEAM_SWAPPROBE")) {
@@ -18530,6 +18580,19 @@ int dissidia_tagteam_forfeit_win_side() {
 bool dissidia_tagteam_ffa_battle() { return ffa_now() != 0; }
 namespace { bool slot_driver_mac(int side, uint8_t mac[6]); }
 bool dissidia_tagteam_slot_driver_mac(int side, uint8_t mac[6]) { return slot_driver_mac(side, mac); }
+// The members who own a player's row of either party (the same roster on every machine): anyone else in the group only watches.
+int dissidia_tagteam_player_macs(uint8_t (*out)[6], int max) {
+    if (!comms_battle() || !g_bs || !g_roster_ok) return 0;
+    std::vector<NetPlayer> tmp; const std::vector<const NetPlayer*> ps = players_sorted(snap_or_live(tmp));
+    std::vector<bool> owns(ps.size());
+    for (int side = 0; side < 2; side++) {
+        TagEntry l[kOrderMax]; const int n = party_order(side, l, kOrderMax);
+        for (int i = 0; i < n; i++) if (!l[i].is_cpu && l[i].owner >= 0 && static_cast<size_t>(l[i].owner) < ps.size()) owns[static_cast<size_t>(l[i].owner)] = true;
+    }
+    int k = 0;
+    for (size_t p = 0; p < ps.size() && k < max; p++) if (owns[p]) std::memcpy(out[k++], ps[p]->mac, 6);
+    return k;
+}
 // ---- rollback support (tagteam_net.cpp / rollback.cpp) ----
 // The tag machinery keeps its state in host variables, not in the guest RAM the rollback engine restores. Two parts:
 //  - a signature of the state that changes at discrete events (an extra made / started / downed, a call-in or swap queued, a KO handled, the decision): when it changes
@@ -19168,7 +19231,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     {
         const char* h = std::getenv("PSPRECOMP_TAGTEAM_KOHOLD");
 #ifdef _WIN32
-        if (h && h[0] == '1') _putenv_s("PSPRECOMP_TAGTEAM_KOHOLD", "1"); else if (h) _putenv_s("PSPRECOMP_TAGTEAM_KOHOLD", "");
+        if (h && h[0] != '1') { _putenv_s("PSPRECOMP_TAGTEAM_KOHOLD", ""); psp_env_changed(); }
 #else
         if (h && h[0] != '1') unsetenv("PSPRECOMP_TAGTEAM_KOHOLD");
 #endif
@@ -20691,7 +20754,7 @@ void hint() {
     if (old_mode()) {
         if (g_list.size() < 2) { g_hl.clear(); return; }
         g_hl.begin(std::max(2, psp_sddialog::output_scale()));
-        char b[96]; std::snprintf(b, sizeof b, "Square: Next fighter   %d / %d%s", g_cur + 1, static_cast<int>(g_list.size()), g_list[size_t(g_cur)].own ? "   (your side)" : "");
+        char b[96]; std::snprintf(b, sizeof b, "%s: Next fighter   %d / %d%s", dissidia::prompt_word(PSP_BTN_SQUARE).c_str(), g_cur + 1, static_cast<int>(g_list.size()), g_list[size_t(g_cur)].own ? "   (your side)" : "");
         const float w = g_hl.text(b, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true);
         g_hl.text(b, true, 9.f, 480.f - 10.f - w + 0.6f, 266.6f, LayerColor{0, 0, 0, 0.7f});
         g_hl.text(b, true, 9.f, 480.f - 10.f - w, 266.f, LayerColor{240, 236, 220, 1.f});
@@ -20734,10 +20797,12 @@ void hint() {
         const float bx = x0, by = y + 1.f, bh = 11.f;
         char b[64]; std::snprintf(b, sizeof b, "Switch opponent   %d / %d", g_cur + 1, static_cast<int>(g_list.size()));
         const float tw = g_hl.text(b, true, 7.f, 0, 0, LayerColor{0, 0, 0, 0}, true);
-        const float bw = bh + 5.f + tw + 8.f;
+        const bool psp = psp_input_prompts().style == PSP_PROMPT_PSP;   // (another device: its own button)
+        const float ih = bh - 2.f, iw = psp ? ih : dissidia::prompt_glyph_width(g_hl, PSP_BTN_SQUARE, ih / 2.f), tx = iw + 6.f, bw = tx + tw + 9.f;
         g_hl.band(bx, by, bx + bw, by + bh, [&](float xx, float yy) { const float e = std::min({xx - bx, bx + bw - xx}) / 3.f; const float v = (yy - by) / bh; return LayerColor{40.f + 18.f * v, 44.f + 18.f * v, 112.f + 22.f * v, 0.95f * std::clamp(e, 0.f, 1.f)}; });
-        square_icon(bx + 1.5f, by + 1.f, bh - 2.f, 1.f);
-        g_hl.text(b, true, 7.f, bx + bh + 4.f, by + bh * 0.74f, LayerColor{255, 255, 255, 1.f});
+        if (psp) square_icon(bx + 1.5f, by + 1.f, ih, 1.f);
+        else dissidia::prompt_glyph(g_hl, PSP_BTN_SQUARE, bx + 1.5f + iw / 2.f, by + bh / 2.f, ih / 2.f);
+        g_hl.text(b, true, 7.f, bx + tx, by + bh * 0.74f, LayerColor{255, 255, 255, 1.f});
     }
     ge_draw_set_game_layer_ttl(200);
     g_hl.publish();

@@ -13,6 +13,7 @@ are `psprecomp/tools/spectate_server/` and `spectator/web/`. This page is the cl
 - **A separate sender thread** (nice 19 / lowest Windows priority) encodes and sends UDP, never blocks the game, drops the newest tick when the ring is full.
 - **Who publishes:** every client sends HELLO, the header and a 1 Hz heartbeat; the server elects ONE active publisher per match (lowest MAC rank by default, best link
   later) and only that client sends ticks. The fallback without any server answer: rank 0 sends. A host drop cannot end the broadcast.
+  Heartbeats stop 30 s after the fight; the RESULT is repeated until the server confirms it, at most 5 minutes. Between fights nothing is sent.
 - **Same match on every client:** `match_id` = hash(room key, sorted MACs, roster signature, stage, battle ordinal). Fighter ids are in a canonical order (owner MAC rank,
   role, character; teams numbered by first appearance), so the header is the same whatever a client's own slot order is (retail puts the local fighter in slot 0).
 - Online matches only (ad-hoc session with >= 2 players); offline and single-player matches are never sent. Tick numbers count the battle age including the intro.

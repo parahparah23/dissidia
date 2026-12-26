@@ -72,7 +72,8 @@ def main():
         s = re.sub(r'\bentry\b(?=\s*[(;])|(?<=, )entry(?=\))', f'{prefix}_entry', s)
         open(f, 'w').write(s)
     if module:
-        ds = os.path.join(out, 'data_sections.cpp'); t = sym.sub(ren, open(ds).read())
+        ds = os.path.join(out, 'data_sections.cpp')   # the module's bytes are string literals: names are only replaced outside the quotes
+        t = re.sub(r'"(?:[^"\\]|\\.)*"|[^"]+', lambda m: m.group() if m.group()[0] == '"' else sym.sub(ren, m.group()), open(ds).read())
         t = t.replace('void psp_init_data_sections(', f'void {prefix}_init_data_sections(')
         open(ds, 'w').write(t)
         st = os.path.join(out, 'syscall_table.cpp'); t = open(st).read()

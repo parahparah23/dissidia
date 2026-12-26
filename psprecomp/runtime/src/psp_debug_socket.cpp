@@ -674,6 +674,8 @@ static bool send_all(int fd, const void* data, size_t len) {
     return true;
 }
 
+bool psp_debug_is_web_request(const char* line) { return std::strstr(line, " HTTP/") != nullptr; }
+
 /// Handle one connected client: read lines, dispatch commands, send the
 /// framed reply. Returns when the client disconnects or the server stops.
 static void handle_client(int client_fd, bool remote) {
@@ -682,6 +684,7 @@ static void handle_client(int client_fd, bool remote) {
     size_t pos = 0;
     bool overflow = false;
     bool last_was_cr = false;
+    bool first_line = true;
 
     while (g_debug_running.load(std::memory_order_relaxed)) {
         // Read one byte at a time until '\n' (commands are tiny; the
@@ -707,6 +710,8 @@ static void handle_client(int client_fd, bool remote) {
         if (pos == 0 && !overflow && crlf_lf) continue;
         line[pos] = '\0';
         pos = 0;
+        if (first_line && psp_debug_is_web_request(line.data())) break;
+        first_line = false;
 
         PspDebugReply reply;
         if (overflow) {
@@ -748,7 +753,11 @@ static void server_loop(int port) {
     g_server_fd = fd;
 
     int opt = 1;
+#ifdef _WIN32   // SO_REUSEADDR there lets a second program take the same port
+    ::setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, PSP_SOCKOPT_CAST(&opt), sizeof(opt));
+#else
     ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, PSP_SOCKOPT_CAST(&opt), sizeof(opt));
+#endif
 
     struct sockaddr_in addr{};
     addr.sin_family      = AF_INET;
@@ -813,6 +822,7 @@ void psp_debug_socket_start(uint8_t* rdram, size_t rdram_size, int port) {
     g_rdram_size = rdram_size;
     g_start_time = std::chrono::steady_clock::now();
     g_start_time_set = true;
+    if (port <= 0) return;   // no port wanted (main.cpp)
     g_debug_running.store(true, std::memory_order_relaxed);
     g_debug_thread = std::thread(server_loop, port);
 }

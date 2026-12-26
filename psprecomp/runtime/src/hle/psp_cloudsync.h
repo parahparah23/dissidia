@@ -25,6 +25,7 @@
 #include <ctime>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -89,7 +90,7 @@ enum class Action {
     Pushed,      // uploaded
     Pulled,      // downloaded (the old local save went to the backup folder)
     Conflict,    // both changed: nothing was done, see Item::local / Item::remote
-    Skipped,     // the user chose to leave it alone for now
+    Skipped,     // left alone for now (the user's choice, or Options::allow_pull / in_use)
     Removed,     // deleted here because it was deleted on another device (moved into the backup folder)
     Error,       // Item::note says why
 };
@@ -116,9 +117,13 @@ struct Options {
     std::function<Choice(const Item&)> on_conflict;
     // Only these suffix kinds: false keeps out replays (big, rarely worth carrying). Default: everything.
     std::function<bool(const std::string& suffix)> include;
-    // false = push-only run (after the game saved): a save that would be downloaded is left alone (Action::Skipped), so a
-    // sync during play never replaces a save the game may be using.
+    // false = push-only run: a save that would be downloaded (or removed) is left alone (Action::Skipped).
     bool allow_pull = true;
+    // Slots the running game has in memory: like allow_pull = false for these. Asked again right before a save is replaced.
+    std::function<bool(const std::string& suffix)> in_use;
+    // Held while a run reads or changes files of saves_root, never while it waits for the network: whoever holds it can
+    // use the save files without seeing one half replaced. Null: no lock.
+    std::mutex* gate = nullptr;
 };
 
 // Compares every local save with the remote ones and acts as described above. Returns one Item per save seen on either

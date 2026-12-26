@@ -15,7 +15,7 @@
 //   PSPRECOMP_ADHOC_PEERS=a,b    LAN mode: extra peers to contact directly: host or host:port, comma separated
 //   PSPRECOMP_ADHOC_NICK=<name>  nickname shown to other players (default: what the game module passes to psp_adhoc_set_nickname
 //                                 (Dissidia: the save's player name), else "Player")
-//   PSPRECOMP_ADHOC_MAC=aa:bb:.. override the virtual MAC (default: random per launch)
+//   PSPRECOMP_ADHOC_MAC=aa:bb:.. override the virtual MAC (default: a random one per installation, kept in net_identity next to settings.ini)
 //   PSPRECOMP_ADHOC_LOG=1        log every packet-level event
 #include <cstddef>
 #include <cstdint>
@@ -125,6 +125,9 @@ bool psp_net_notice_showing();
 int psp_adhoc_ping_ms();
 int psp_adhoc_ping_loss_permille();   // lost pings of the worst path since the players joined, in 1/1000 (0: not known yet)
 int psp_adhoc_ping_jitter_ms();   // jitter of that path (mean deviation of single round trips, ms); -1 with no ping
+/// The same three values (the round trip is returned) for the slowest of these `n` players only: somebody who just
+/// watches must not decide the delay of those who fight. n = 0, or no ping from any of them yet: the whole group.
+int psp_adhoc_ping_stats(const uint8_t (*macs)[6], int n, int* jitter_ms, int* loss_permille);
 // Side channel for a game module: datagrams to one player (or the broadcast MAC ff:..:ff) of the group on channel
 // `chan`, on ports the game never uses. _recv pops the oldest message of that channel (-1 = none). Not reliable, not
 // ordered.

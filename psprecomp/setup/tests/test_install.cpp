@@ -236,6 +236,10 @@ int main() {
     CHECK(std::fabs(sum - 1.0) < 1e-9);
     CHECK(std::fabs(plan[1].base - plan[0].weight) < 1e-9);
     {   // Change extras on an installed game: no build step, only what changed (setup/extras.cpp)
+        const auto removes = [](const Step& s, const fs::path& what) {
+            return s.argv.size() > 2 && s.argv[1].find("remove_paths.py") != std::string::npos &&
+                   std::all_of(s.argv.begin() + 2, s.argv.end(), [&](const std::string& a) { return fs::path(a) == what; });
+        };
         const std::string w = (tmp / "w").string();
         Options prev, e;
         prev.set("hd_textures", "0");
@@ -253,9 +257,8 @@ int main() {
             Options pa = prev, ea = e;
             ea.set("hd_astc", "1");
             auto ap = plan_extras(l, w, pa, ea);
-            CHECK(ap.size() == 1 && !fs::exists(tmp / "w/mods/texpacks/recomp-hd") && fs::exists(tmp / "w/mods/texpacks/my-pack"));
-            if (ap.size() == 1) CHECK(std::find(ap[0].argv.begin(), ap[0].argv.end(), "astc") != ap[0].argv.end());
-            fs::create_directories(tmp / "w/mods/texpacks/recomp-hd");
+            CHECK(ap.size() == 2 && removes(ap[0], tmp / "w/mods/texpacks/recomp-hd"));
+            if (ap.size() == 2) CHECK(std::find(ap[1].argv.begin(), ap[1].argv.end(), "astc") != ap[1].argv.end());
             pa.set("hd_astc", "1");
             CHECK(plan_extras(l, w, pa, ea).empty());          // stays on: nothing to do
         }
@@ -282,8 +285,10 @@ int main() {
         { std::ofstream(tmp / "w/mods/texpacks/my-pack/textures.ini") << "x"; }
         Options off;
         off.set("hd_textures", "0");                         // turned off: our pack goes, the player's stays
-        CHECK(plan_extras(l, w, prev, off).empty());
-        CHECK(!fs::exists(tmp / "w/mods/texpacks/recomp-hd") && fs::exists(tmp / "w/mods/texpacks/my-pack"));
+        ep = plan_extras(l, w, prev, off);
+        CHECK(ep.size() == 1 && removes(ep[0], tmp / "w/mods/texpacks/recomp-hd"));
+        CHECK(fs::exists(tmp / "w/mods/texpacks/recomp-hd") && fs::exists(tmp / "w/mods/texpacks/my-pack"));   // by the step, not while planning
+        fs::remove_all(tmp / "w/mods/texpacks/recomp-hd");
         prev.set("hd_textures", "0");
         CHECK(plan_extras(l, w, prev, off).empty());
     }
@@ -458,6 +463,62 @@ int main() {
         prev.set("d1_moves", "1");
         CHECK(extras_needing_disc(l, false, e, &prev).empty());           // already added: no disc needed
         { std::ofstream f(tmp / "game" / "features.ini"); f << "hd_textures=1\njp_audio=0\n"; }
+    }
+
+    {   // the game that is there and the release it was built from; the step that removes the release folders of earlier versions
+        const fs::path w = tmp / "game folder", root = w / "setup/v0.1.40", record = w / "build/built_for.json";
+        const auto release = [](const fs::path& r, const std::string& version, const std::string& fp) {
+            fs::create_directories(r);
+            write_file(r / "release.json", "{\"files\": {}, \"rebuild_fingerprint\": \"" + fp + "\", \"relink_fingerprint\": \"l1\", \"version\": \"" + version + "\"}");
+        };
+        const auto built = [&](const std::string& version, const std::string& re, const std::string& li) {
+            write_file(record, "{\"level\": \"v3\", \"rebuild_fingerprint\": \"" + re + "\", \"relink_fingerprint\": \"" + li + "\", \"version\": \"" + version + "\"}\n");
+            return game_version(find_layout((w / "setup/v0.1.40").string()), w.string());
+        };
+        release(root, "0.1.40", "r2");
+        fs::create_directories(w / "build");
+        const Layout rl = find_layout(root.string());
+        CHECK(!game_version(rl, w.string()).known);                                     // no game
+        write_file(game_binary(w.string()), "game");
+        CHECK(!game_version(rl, w.string()).known && !game_version(rl, w.string()).old);   // a game without a record
+        GameVersion g = built("0.1.40", "r2", "l1");
+        CHECK(g.known && !g.old && g.game == "0.1.40" && g.release == "0.1.40");
+        g = built("0.1.39", "r2", "l1");
+        CHECK(g.known && !g.old);                                                       // another version, the same game: only files changed
+        g = built("0.1.39", "r1", "l1");
+        CHECK(g.known && g.old && g.game == "0.1.39" && g.release == "0.1.40");
+        CHECK(built("0.1.40", "r2", "l0").old);                                         // another runtime core
+        g = built("", "", "");
+        CHECK(g.known && g.old && g.game.empty());                                      // "not known": a build started and did not get to its end
+        write_file(record, "");
+        CHECK(game_version(rl, w.string()).old);                                        // a damaged record: build it again
+        CHECK(!game_version(find_layout((tmp / "game").string()), w.string()).known);   // a folder without release.json (development)
+
+        Options no;
+        for (const Extra& e : extras()) no.set(e.key, "0");
+        UpdateInfo u2; u2.available = true; u2.relink = true;
+        const auto last = [](const std::vector<Step>& p) { return p.empty() ? std::string() : p.back().label; };
+        const std::string clean = "Removing old program files";
+        CHECK(last(plan_rebuild(rl, w.string(), no)) != clean);                         // nothing old is there
+        release(w / "setup/v0.1.39", "0.1.39", "r1");
+        CHECK(last(plan_rebuild(rl, w.string(), no)) != clean);                         // no program that could do it (a development folder)
+        write_file(rl.self, "wizard");
+        for (const auto& p : {plan_rebuild(rl, w.string(), no), plan_install(rl, "x.iso", w.string(), no), plan_update(rl, w.string(), no, u2)}) {
+            CHECK(last(p) == clean && p.back().optional && !p.back().is_build && std::fabs(p.back().base + p.back().weight - 1.0) < 1e-9);
+            CHECK(std::count_if(p.begin(), p.end(), [&](const Step& s) { return s.label == clean; }) == 1);
+            CHECK(p.back().argv == (std::vector<std::string>{rl.self, "--remove-old-releases", "--dir", w.string()}));
+        }
+        u2.relink = false;
+        CHECK(last(plan_update(rl, w.string(), no, u2)) != clean);                      // no build: the game may still need the build of the folder before
+        CHECK(plan_extras(rl, w.string(), no, no).empty());
+
+        FailureCtx c; c.step = "Building the game"; c.stage = "Compiling the game"; c.workdir = w.string();
+        c.error = "the new game is finished but could not replace the old one ([WinError 32] The process cannot access the file): close the game and build again";
+        CHECK(explain_failure(c).kind == "busy" && explain_failure(c).title() == "Game in use" && explain_failure(c).todo.find("Close the game") != std::string::npos);
+        c.error = "ninja failed (exit 1)"; c.tail = "ld.lld: error: undefined symbol: fun_08804000\n";
+        CHECK(explain_failure(c).kind == "link" && explain_failure(c).todo.find("except the game itself") != std::string::npos);
+        c.android = true;
+        CHECK(explain_failure(c).todo.find("except the game itself") == std::string::npos);
     }
 
     // state round trip

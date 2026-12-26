@@ -47,6 +47,11 @@ void ge_shader_set_xform_passthrough();
 /// Vertex stage runs the GE transform pipeline on model-space vertices.
 void ge_shader_set_xform_3d(const GeXform3D& x);
 
+/// Frame replay: the previous gameplay frame's transforms of the draws that follow (null: the draw has none).
+/// Only world, view, proj, uvxf and the bones count. Call after ge_shader_set_xform_3d / _passthrough.
+void ge_shader_set_xform_prev(const GeXform3D* x);
+void ge_shader_set_late(int kind, int proj);   // recording: how the late turn reaches the next draws (vkgl.h take_late)
+
 /// Forget cached uniform values (after anything else touched the program).
 void ge_shader_invalidate_cache();
 

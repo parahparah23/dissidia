@@ -1315,6 +1315,7 @@ GLuint g_main_fbo = 0, g_fx_fbo[2] = {0, 0};                 // main: fx[0] + re
 GLuint g_refl_fbo = 0;                                        // refl alone (the glossy blur's second pass)
 GLuint g_rm_fbo = 0, g_rm_tex = 0, g_rm_depth = 0;            // reflectivity mask, full resolution (k_vs_rmask)
 GLuint g_rmf_fbo = 0, g_rmf_tex = 0, g_rmf_depth = 0;         // the fighters' part of it, with its own depth (k_fs_mask)
+bool g_rm_ok = false;                                         // both masks' targets are there (ensure_mask_targets)
 GLuint g_rm_vao = 0, g_rm_vbo = 0;
 GLuint g_env_tex = 0, g_env_fbo = 0;                          // the sky map (k_fs_env), not tied to the screen size
 bool g_env_fp16 = false;
@@ -1400,6 +1401,7 @@ GLuint make_tex(GLenum ifmt, GLenum fmt, GLenum type, int w, int h, GLint filter
     GLuint t = 0;
     glGenTextures(1, &t);
     glBindTexture(GL_TEXTURE_2D, t);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);   // no mip levels: a quarter less memory
     glTexImage2D(GL_TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
@@ -1417,6 +1419,7 @@ void free_targets() {
     }
     g_depth_fbo = g_color_fbo = g_main_fbo = g_fx_fbo[0] = g_fx_fbo[1] = g_refl_fbo = g_rm_fbo = g_rmf_fbo = 0;
     g_rm_tex = g_rm_depth = g_rmf_tex = g_rmf_depth = 0;
+    g_rm_ok = false;
     g_depth_tex = g_color_tex = g_fx_tex[0] = g_fx_tex[1] = g_refl_tex = 0;
 }
 
@@ -1459,22 +1462,26 @@ bool ensure_targets(int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER, g_refl_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_refl_tex, 0);
     ok = ok && complete();
-    g_rm_tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, GL_NEAREST);
-    g_rm_depth = make_tex(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, w, h, GL_NEAREST);
-    glGenFramebuffers(1, &g_rm_fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, g_rm_fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_rm_tex, 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g_rm_depth, 0);
-    ok = ok && complete();
-    g_rmf_tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, GL_NEAREST);
-    g_rmf_depth = make_tex(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, w, h, GL_NEAREST);
-    glGenFramebuffers(1, &g_rmf_fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, g_rmf_fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_rmf_tex, 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g_rmf_depth, 0);
-    ok = ok && complete();
     if (!ok) std::fprintf(stderr, "[SCREENFX] framebuffer incomplete (%dx%d)\n", w, h);
     return ok;
+}
+
+// The two masks, four full-size textures: made when the first reflective surface or fighter needs them (ambient occlusion alone never does).
+bool ensure_mask_targets() {
+    if (g_rm_fbo) return g_rm_ok;
+    g_rm_ok = true;
+    for (int i = 0; i < 2; ++i) {
+        GLuint& fbo = i ? g_rmf_fbo : g_rm_fbo; GLuint& tex = i ? g_rmf_tex : g_rm_tex; GLuint& depth = i ? g_rmf_depth : g_rm_depth;
+        tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, g_w, g_h, GL_NEAREST);
+        depth = make_tex(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, g_w, g_h, GL_NEAREST);
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, depth, 0);
+        g_rm_ok = g_rm_ok && complete();
+    }
+    if (!g_rm_ok) std::fprintf(stderr, "[SCREENFX] mask framebuffer incomplete (%dx%d)\n", g_w, g_h);
+    return g_rm_ok;
 }
 
 // column-major 4x4 inverse (general)
@@ -1592,6 +1599,16 @@ int psp_fx_ssr() {
 void psp_fx_set_ssr(int level) { g_sr.store(level < 0 ? 0 : level > 3 ? 3 : level); }
 
 bool psp_screenfx_active() { return psp_fx_ssao() || psp_fx_contact() || psp_fx_ssr() || psp_rt_active() || psp_rt_refl_active(); }
+
+void psp_screenfx_idle() {
+    static int off = 0;   // presents since the last effect was switched off
+    if (!g_depth_fbo || psp_screenfx_active()) { off = 0; return; }
+    if (++off < PSP_FX_IDLE_PRESENTS) return;
+    free_targets();
+    if (g_env_fbo) glDeleteFramebuffers(1, &g_env_fbo);
+    if (g_env_tex) glDeleteTextures(1, &g_env_tex);
+    g_env_fbo = g_env_tex = 0;
+}
 
 void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFxScene& sc) {
     psp_perf::Scope perf_scope_(psp_perf::SCREENFX);
@@ -1755,7 +1772,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     const bool refl_mask = sr && sc.refl_table;
     const bool fmask_want = cs > 0 && sc.fighters;
     const bool mask_on = (refl_mask || fmask_want) && build(g_mask_p, k_fs_mask);
-    const bool have_mask = mask_on && sc.refl_tris && sc.refl_nverts >= 3 && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask);
+    const bool have_mask = mask_on && sc.refl_tris && sc.refl_nverts >= 3 && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask) && ensure_mask_targets();
     const bool fmask = fmask_want && have_mask;
     if (have_mask) {   // the reflective triangles into the mask, two draws: the stage's, then the fighters' into their own mask (depth range and test as the scene's draws had them)
         if (!g_rm_vao) { glGenVertexArrays(1, &g_rm_vao); glGenBuffers(1, &g_rm_vbo); }

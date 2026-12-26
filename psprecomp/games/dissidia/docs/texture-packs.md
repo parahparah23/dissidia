@@ -50,6 +50,14 @@ clean-room edge-directed pixel scaler (Scale2x/Scale3x rules with a colour-dista
 aware), not the GPL xBRZ code; the names only select the factor. It helps hard-edged UI art, not photographic
 textures.
 
+**Memory.** Decoded pictures of a pack stay in RAM up to a thirty-second of the PC's memory (128 to 384 MB,
+`PSPRECOMP_TEXPACK_CACHE_MB`), the uploaded ones on the graphics card up to the texture cache's limit (docs/GRAPHICS.md
+"Texture cache", `PSPRECOMP_TEX_CACHE_MB`). On the loading screens before and after a fight the textures of the last scene
+are deleted from the card, the longest unused first, until 128 MB are left (`mem_scenes` in framerate.cpp). Without a pack
+there are about 80 MB of them in a fight (a third more with anisotropic filtering), so as a rule nothing goes. A scene that
+comes back uploads what went again from the decoded pictures.
+The title and UI sheets that the menu code reads (`psp_texpack_watch`) are freed when it has read them.
+
 Notes: ids of textures with partly uninitialised guest memory can differ between runs; textures drawn at
 runtime (text strips) produce a new id per distinct content. Stats are logged as `[TEXPACK]` lines.
 
@@ -126,9 +134,9 @@ alpha, like `glGenerateMipmap`), about +33% file size. The `.astc` name, `hashes
 a reader of the plain container (older builds, `astcenc -dl`) decodes level 0 and ignores the tail. A file is taken as blocks when it has
 the levels the texture needs, or needs none (at most 2x the original and anisotropic filtering off: the binder's own mip rule), so the
 first phone pack (level 0 only) keeps the CPU decode for the larger upscales until the `astc` branch is converted again with mips.
-Watched textures (`psp_texpack_watch`: the title and UI sheets) always get pixels. A sheet the game module redraws (button symbols)
-drops its blocks when the redraw happens; the redraw starts from the game's own pixels (until 16 Dec every texture of a prompt sheet's
-size, 128x128 / 64x64 / 512x512 / 128x32 originals, i.e. most character and stage art, was kept on the CPU). If the driver reports an
+Watched textures (`psp_texpack_watch`: the title and UI sheets) always get pixels, and so do the
+full-screen pictures (below). A texture the game module redraws (button symbols, settings-menu.md) is decoded when it is drawn: once per
+style, and only when its key says it is one of them. Every other texture stays blocks, also at a change of style. If the driver reports an
 error on one of the first 8 compressed uploads, ASTC files are decoded on the CPU for the rest of the run. Tests:
 `tests/test_astc_levels.cpp` (tail parsing, damaged tails, the loader's blocks / pixels choice; each level's decode against astcenc's),
 `tests/test_astc_gl.cpp` (the real upload on a GL driver with ASTC: every level drawn = our CPU decode, a minified draw reads the
@@ -178,6 +186,14 @@ produced the current pack. Known limits: outlined or glowing lettering becomes p
 
 The 480x272 images (tutorial slides, story and event art, 77 textures) are run with `texpack_upscale.py --max4x 480`, i.e. 1920x1088, so they fill a
 1080p screen without being stretched; every other texture above 256 px stays at 2x to keep the pack small.
+
+**Full-screen pictures.** The game declares such a picture as a 512x512 CLUT8 texture with rows of 480 texels, and what lies behind its 272 rows
+in memory is something else each time. The runtime takes the picture alone (`screen_pic` in `psp_ge_texture.cpp`): its id is made from 480x272, which is
+the id `texpack_extract.py` writes, only its bytes are hashed for the texture cache, and dumps, `TS` and the button prompts get 480x272. The pack's
+picture is put into the top left corner of a texture 512 / 480 as wide (2048x2048 for 4x: 16 MB, 22 under Vulkan; on phones a picture wider than 960 is
+halved first), without mip levels and never repeated (the rest of that texture is unset), and freed when 60 display lists in a row did not draw it
+(about a second). A pack that has an entry for the whole 512x512 texture (PPSSPP packs) is used as before. The one other picture on the disc whose size
+is no power of two is `map/twe00.gmo` (255x64); `texpack_extract.py` lists such textures at the end, as the runtime makes another id for them.
 
 
 ## PPSSPP packs with `hash=quick`, and installing your own pack
@@ -235,6 +251,16 @@ tree API for that ref (`measured_bytes`, log `[TEXUPDATE] <url>: N MB`); if that
 in `kDownloads` is used. `migrate_to_astc` checks free space the same way (zip + 128 MB).
 `tools/test_fetch_textures.py` (run by the pull request check) fails when fetch_textures.py, setup/extras.cpp or this file downloads from any
 GitHub repository but schindlershadow/dissidia-hd-textures.
+
+**Updates of the installed pack.** 10 s after the start, at most every 6 hours, an installed `recomp-hd` is brought up to date in the background
+(`dissidia_texpack_autoupdate_start`): the repository's `hashes.txt` (`<id> <fnv1a64 of the file>`) is compared with `.hdtex_hashes` in the pack's
+folder and, where they differ, with the file itself. Only textures that differ are downloaded, one at a time, not during a fight, and shown as they
+arrive. An update that was stopped goes on where it was. `PSPRECOMP_NO_TEXUPDATE=1` turns it off, `PSPRECOMP_TEXUPDATE_DELAY=<s>` changes the 10 s,
+`PSPRECOMP_TEST_TEXUPDATE_RAW=<url>` reads another copy of the repository (tests). Log: `[TEXUPDATE]`.
+
+**Mobile data (Android).** On a connection Android calls metered (mobile data, a hotspot) neither the update nor the switch to ASTC starts, a running
+update stops, and the Download row answers the first press with the size of the pack; the second press downloads it. `PSPRECOMP_METERED=0|1`
+overrides what Android says (also on a PC, where it is 0 otherwise).
 
 **Install a Texture Pack** (same page, always there) opens the system file picker (Android: the document picker, whose pick is copied to
 `<mods>/.picked-texpack` first; without a picker, e.g. Steam Deck game mode, the newest .zip / .7z / .rar in the mods folder) and installs the

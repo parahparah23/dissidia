@@ -73,6 +73,8 @@ extern void dissidia_tagteam_install(uint8_t* rdram);
 extern void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx);   // tagteam.cpp: the swap's safe point, once per scene tick
 // direct_battle.cpp: test-only, skips the menus (PSPRECOMP_TEST_DIRECT_BATTLE=1).
 extern void dissidia_direct_battle_install(uint8_t* rdram);
+extern void dissidia_load_wait_install();   // load_wait.cpp
+extern void dissidia_native_fns_install();   // native_fns.cpp
 extern void dissidia_tagteam_install(uint8_t* rdram);
 // input.cpp: continuous analogue stick direction (the game's own processing is 8-way).
 extern void dissidia_input_install(uint8_t* rdram);
@@ -367,6 +369,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     psp_set_window_title("Dissidia 012 Duodecim Final Fantasy");
     psp_set_window_icon(k_app_icon_rgba, k_app_icon_w, k_app_icon_h);
     psp_set_splash_art(k_splash_icon_rgba, k_splash_icon_w, k_splash_icon_h, k_splash_text_a, k_splash_text_w, k_splash_text_h);
+    dissidia_native_fns_install();    // native_fns.cpp: the copy / fill loops and the model library's chunk search; first, so that a mod's version of one of them replaces it
     dissidia_xmods_install();    // xdelta mods' code first (also in PPSSPP-compatible mode: an ISO patch is the patched disc a PPSSPP player runs; mod_roots lists nothing else there): the hooks below wrap the mod's version (xdelta_mods.cpp)
     dissidia_modinfo_install();    // game-data fingerprint of the ISO patch mods (runs on its own thread; xmod_fingerprint.cpp)
     psp_dispatch_register(0x089E0A88u, dissidia_menu_flag_cb<4>);
@@ -419,6 +422,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     psp_dispatch_register(0x08A50154u, dissidia_feral_field_burster);   // Regnum Dei's burster query (above)
     dissidia_roster_grid_install();   // wraps overlay functions: needs the overlay dispatch tables
     dissidia_direct_battle_install(rdram);  // direct_battle.cpp
+    dissidia_load_wait_install();    // load_wait.cpp: PSPRECOMP_LOAD_TURBO=1
     dissidia_tagteam_install(rdram);  // tagteam.cpp (2 v 2 battles, experimental)
     dissidia_camera_install(rdram);   // camera.cpp (wraps a battle-overlay function too)
     dissidia_labyrinth_log_install(rdram);   // labyrinth_log.cpp: [LABY] diagnostic log

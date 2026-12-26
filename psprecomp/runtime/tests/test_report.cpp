@@ -2,6 +2,7 @@
 // (run_report.sh starts tools/report_service/report_service.py with a fake GitHub on a test port):  test_report <base url>
 #include "psp_report.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -79,19 +80,47 @@ int main(int argc, char** argv) {
     }
     {   // the automatic desync report: kind + desync summary in report.json, no dump, the service stores it (report_service_test.py checks)
         setenv("PSPRECOMP_REPORT_URL", argv[1], 1);
+        {   // a long session: 12 MB of log, three battles, the last one with 3 MB
+            std::ofstream f("last_run.log", std::ios::binary);
+            f << "[main] first line of the program\n";
+            char l[160];
+            for (int i = 0; i < 20000; i++) { std::snprintf(l, sizeof l, "[menu] line %d of the start and the menus, from /home/alice/game, some more text to fill it\n", i); f << l; }
+            for (int m = 1; m <= 3; m++) {
+                for (int i = 0; i < 400; i++) { std::snprintf(l, sizeof l, "[room] line %d of the room before battle %d, some more text to fill the line up to its end\n", i, m); f << l; }
+                f << "[NETSYNC] battle begins\n";
+                for (int i = 0; i < 33000; i++) { std::snprintf(l, sizeof l, "[game] line %d of battle %d, hp %08x, some more text to fill the line up to its very end\n", i, m, i * 2654435761u); f << l; }
+            }
+            f << "end of log\n";
+        }
+        { std::ofstream("prev_run.log") << "the run before\n"; }
         static std::promise<bool> pr;
         Params a;
+        a.log_mark = "[NETSYNC] battle begins";
+        static std::atomic<int> held{2};   // "a battle is running" for two seconds
+        a.hold = [] { return held.fetch_sub(1) > 0; };
         a.kind = "auto-desync";
         a.title = "auto-desync";
         a.include_dump = true;   // must be ignored
         a.desync = {{"build", "abc1234"}, {"mode", "tag team"}, {"first_frame", "321"}, {"first_field", "fighter0.hp"}, {"fields", "fighter0.hp fighter1.x"}, {"count", "40"}, {"peers", "02:00:00:00:00:01"}};
         send_background(a, [](bool ok) { pr.set_value(ok); });
         CHECK(pr.get_future().get());
+        CHECK(held.load() < 0);
         // the same summary again: the service dedupes the notification (checked there)
         static std::promise<bool> pr2;
         a.desync[5].second = "41";   // (another body: the service refuses a replayed signature)
         send_background(a, [](bool ok) { pr2.set_value(ok); });
         CHECK(pr2.get_future().get());
+        {   // a log 20 KB longer than the 8 MB that are read, its only battle right at the start (report_service_test.py reads the zip)
+            std::ofstream f("last_run.log", std::ios::binary);
+            char l[160];
+            size_t n = 0;
+            const auto put = [&](const char* what, int i) { n += size_t(std::snprintf(l, sizeof l, "[%s] line %d, some more text to fill the line up to its end\n", what, i)); f << l; };
+            for (int i = 0; i < 400; i++) put("room", i);
+            f << "[NETSYNC] battle begins\n";
+            for (int i = 0; n < (8u << 20) + 20000; i++) put("game", i);
+            f << "end of log\n";
+        }
+        CHECK(build_zip_file(a, "edge.zip", nullptr));
     }
     std::printf(g_fail ? "FAILED\n" : "all ok\n");
     return g_fail ? 1 : 0;

@@ -2,6 +2,8 @@
 #include "menu_layer.h"
 #include "psp_simd.h"
 #include "psp_ge_draw.h"
+#include "psp_mem_report.h"
+#include "psp_platform.h"
 #include "psp_spike.h"
 #include "hle/psp_hle_font.h"
 
@@ -16,6 +18,8 @@
 #include <map>
 #include <unordered_map>
 #include <mutex>
+#include <system_error>
+#include <thread>
 
 extern const unsigned char psp_ui_font_bodyb[];   // runtime/assets/embed_fonts.cmake (Crimson Text SemiBold)
 extern const unsigned long psp_ui_font_bodyb_len;
@@ -101,6 +105,98 @@ void stat_flush(std::chrono::steady_clock::time_point now) {
 }
 }  // namespace
 
+// ---- memory ----
+// The canvas a sprite is painted in: r, g, b, a floats, as large as the largest layer. It holds one primitive, from gpu_gate() to spr_flush(), and is
+// all zero otherwise, so all layers and threads share them: there are as many as primitives painted at the same moment (the game thread's, the HUD
+// worker's). The memory comes as zero pages, only the parts painted in cost any.
+struct SprCanvas { float* px = nullptr; size_t bytes = 0; bool busy = false; int64_t used_ms = 0; };
+namespace {
+struct Shared {   // (never destroyed: the layers are static objects)
+    std::mutex mu; std::vector<SprCanvas*> canvases;
+    std::mutex layers_mu; std::vector<MenuLayer*> layers; uint32_t numbers = 0;
+};
+Shared& shared() { static Shared* s = new Shared; return *s; }
+int64_t mono_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+void canvas_free(float* px, size_t bytes) {   // on a thread of its own: a full canvas takes the system some milliseconds
+    if (!px) return;
+    static std::atomic<int64_t>& held = psp_mem::owner("menu canvas"); held -= int64_t(bytes);
+    try { std::thread([px, bytes] { psp_plat::free_pages(px, bytes); }).detach(); } catch (const std::system_error&) { psp_plat::free_pages(px, bytes); }
+}
+const bool g_canvas_verify = std::getenv("PSPRECOMP_MENUGPU_VERIFY") != nullptr;   // test aid: a canvas that is not empty when it is taken is reported
+}  // namespace
+
+void MenuLayer::enlist() { Shared& s = shared(); std::lock_guard<std::mutex> lk(s.layers_mu); s.layers.push_back(this); no_ = ++s.numbers; }
+MenuLayer::~MenuLayer() {   // (its sprites stay with the renderer: a layer that ends before the process does calls release() first)
+    canvas_drop();
+    Shared& s = shared(); std::lock_guard<std::mutex> lk(s.layers_mu);
+    s.layers.erase(std::remove(s.layers.begin(), s.layers.end(), this), s.layers.end());
+}
+void MenuLayer::enter() {
+    int v = st_.load(std::memory_order_relaxed);
+    for (;;) {
+        if (v == 2) { std::this_thread::yield(); v = st_.load(std::memory_order_relaxed); }
+        else if (st_.compare_exchange_weak(v, 1, std::memory_order_acquire, std::memory_order_relaxed)) return;
+    }
+}
+bool MenuLayer::canvas_take() {   // for the primitive about to be painted; false: no memory
+    const size_t need = size_t(w_) * size_t(h_) * 16;
+    Shared& s = shared(); std::lock_guard<std::mutex> lk(s.mu);
+    SprCanvas* c = nullptr;
+    for (SprCanvas* q : s.canvases) if (!q->busy && (!c || q->bytes > c->bytes)) c = q;
+    if (!c) { c = new SprCanvas; s.canvases.push_back(c); }
+    if (c->bytes < need) {
+        canvas_free(c->px, c->bytes);
+        c->px = static_cast<float*>(psp_plat::alloc_zeroed(need)); c->bytes = c->px ? need : 0;
+        if (!c->px) return false;
+        psp_mem::owner("menu canvas") += int64_t(need);
+    } else if (g_canvas_verify) {
+        size_t n = 0; for (size_t i = 0; i < c->bytes / 4; i++) if (c->px[i] != 0.f) { n++; c->px[i] = 0.f; }
+        if (n) std::fprintf(stderr, "[MENUGPU] VERIFY %s: the canvas was not empty (%zu values)\n", name, n);
+    }
+    c->busy = true; cv_ = c; pix_ = c->px;
+    return true;
+}
+static void canvas_back(SprCanvas* c) { const int64_t t = mono_ms(); std::lock_guard<std::mutex> lk(shared().mu); c->busy = false; c->used_ms = t; }
+void MenuLayer::canvas_drop() {
+    if (!spr_pend_) return;
+    spr_pend_ = false;
+    for (int y = px_bb_[1]; y <= px_bb_[3]; y++) if (px_bb_[2] >= px_bb_[0]) std::memset(&pix_[(size_t(y) * size_t(w_) + size_t(px_bb_[0])) * 4], 0, size_t(px_bb_[2] - px_bb_[0] + 1) * 16);
+    canvas_back(cv_); cv_ = nullptr; pix_ = nullptr;
+}
+size_t MenuLayer::spr_drop(size_t most) {
+    size_t cost = 0;   // (in sprites; a large one counts as more: the graphics card's memory for it goes too)
+    for (auto it = sprites_.begin(); it != sprites_.end() && cost < most; it = sprites_.erase(it)) {
+        if (it->second.w <= 0) continue;
+        ge_draw_layer_sprite_drop(it->first); cost += 1 + size_t(it->second.w) * size_t(it->second.h) / 65536;
+    }
+    if (sprites_.empty()) { std::unordered_map<uint64_t, Spr>().swap(sprites_); spr_pub_ = 0; }
+    return sprites_.size();
+}
+void MenuLayer::free_buffers() {
+    const auto gone = [](auto& v) { std::decay_t<decltype(v)>().swap(v); };
+    gone(px_); gone(out_); gone(snap_); gone(pin_px_); gone(rs_x0_); gone(rs_x1_); gone(ors_x0_); gone(ors_x1_); gone(row_mask_); gone(zone_of_); gone(pin_x0_); gone(pin_x1_);
+    cache_.clear(); seen_.clear(); pub_img_.reset(); if (!cv_) pix_ = nullptr;
+    px_ok_ = out_ok_ = snap_ok_ = pin_ok_ = inc_ = ors_ok_ = false; pub_key_ = wet_key_ = 0; hot_ = true; streak_ = 0;
+}
+void MenuLayer::release() { canvas_drop(); free_buffers(); spr_drop(~size_t(0)); holds_ = false; leave(); }
+void MenuLayer::trim(int keep_ms) {
+    const int64_t now = mono_ms(); Shared& s = shared();
+    {
+        std::unique_lock<std::mutex> lk(s.mu, std::try_to_lock);
+        if (lk) for (SprCanvas* c : s.canvases) if (c->px && !c->busy && now - c->used_ms > keep_ms) { canvas_free(c->px, c->bytes); c->px = nullptr; c->bytes = 0; }
+    }
+    std::unique_lock<std::mutex> lk(s.layers_mu, std::try_to_lock);
+    if (lk) for (MenuLayer* l : s.layers) {
+        if (!l->holds_.load(std::memory_order_relaxed) || now - l->shown_ms_.load(std::memory_order_relaxed) <= keep_ms) continue;
+        int idle = 0; if (!l->st_.compare_exchange_strong(idle, 2, std::memory_order_acquire)) continue;
+        if (now - l->shown_ms_.load(std::memory_order_relaxed) > keep_ms) {   // (published just now otherwise)
+            l->free_buffers();
+            if (!l->spr_drop(8)) l->holds_.store(false, std::memory_order_relaxed);
+        }
+        l->st_.store(0, std::memory_order_release);
+    }
+}
+
 void MenuLayer::clear_px() {   // only what the last frame wrote
     const size_t need = size_t(w_) * size_t(h_) * 4;
     if (g_old || !px_ok_ || px_.size() != need) {
@@ -117,6 +213,7 @@ void MenuLayer::clear_px() {   // only what the last frame wrote
     } else if (px_bb_[2] >= px_bb_[0] && px_bb_[3] >= px_bb_[1])
         for (int y = px_bb_[1]; y <= px_bb_[3]; y++) std::memset(&px_[(size_t(y) * size_t(w_) + size_t(px_bb_[0])) * 4], 0, size_t(px_bb_[2] - px_bb_[0] + 1) * 16);
     px_bb_[0] = sb_[0] = w_; px_bb_[1] = sb_[1] = h_; px_bb_[2] = px_bb_[3] = sb_[2] = sb_[3] = -1;
+    pix_ = px_.data();
 }
 
 void MenuLayer::restore_rows(const int bb[4]) {   // px_ back to the snapshot inside a rectangle
@@ -132,14 +229,37 @@ void MenuLayer::take_snapshot(size_t k) {   // px_ now holds the state after the
 
 bool MenuLayer::sprites_on() { static const bool v = std::getenv("PSPRECOMP_MENUGPU_OLD") == nullptr && !g_old; return v; }
 bool MenuLayer::gpu_gate() {
+    if (group_) return spr_pend_;   // (its parameters are part of the group's key)
     spr_flush();
     const uint64_t k = (hh_ ^ (hh_ >> 29)) * 0x9E3779B97F4A7C15ull;
     hh_ = spr_seed_;   // (each primitive's key is its own parameters, so an unchanged primitive is found again whatever moved before it)
-    frame_k_ = (frame_k_ ^ k) * 0x100000001b3ull; cum_.push_back(k);
-    if (auto it = sprites_.find(k); it != sprites_.end()) { it->second.used = spr_frame_; if (it->second.w > 0) quads_.push_back(GeLayerQuad{k, it->second.x, it->second.y}); return false; }
-    spr_pend_ = true; spr_k_ = k;
+    frame_k_ = (frame_k_ ^ k ^ (uint64_t(mark_ + 1) << 48)) * 0x100000001b3ull; cum_.push_back(k);
+    if (auto it = sprites_.find(k); it != sprites_.end()) { spr_use(k, it->second); return false; }
+    if (!canvas_take()) return false;
+    spr_pend_ = true; spr_k_ = k; spr_mark_ = mark_;
     px_bb_[0] = w_; px_bb_[1] = h_; px_bb_[2] = px_bb_[3] = -1;
     return true;
+}
+void MenuLayer::spr_use(uint64_t k, Spr& s) {   // a sprite painted before, in this frame's list
+    if (s.used != spr_frame_) { s.used = spr_frame_; s.again = true; }
+    if (s.w > 0) quads_.push_back(GeLayerQuad{k, s.x, s.y, mark_});
+}
+void MenuLayer::begin_group() {
+    if (!gpu_ || group_) return;
+    spr_flush();
+    group_ = true; frame_k_ = (frame_k_ ^ hh_) * 0x100000001b3ull; hh_ = spr_seed_ ^ 0x47525550u;
+    if (!canvas_take()) return;
+    spr_pend_ = true; spr_mark_ = mark_;
+    px_bb_[0] = w_; px_bb_[1] = h_; px_bb_[2] = px_bb_[3] = -1;
+}
+void MenuLayer::end_group() {
+    if (!group_) return;
+    group_ = false;
+    const uint64_t k = (hh_ ^ (hh_ >> 29)) * 0x9E3779B97F4A7C15ull;
+    hh_ = spr_seed_; frame_k_ = (frame_k_ ^ k ^ (uint64_t(mark_ + 1) << 48)) * 0x100000001b3ull; cum_.push_back(k);
+    if (!spr_pend_) return;
+    if (auto it = sprites_.find(k); it != sprites_.end()) { canvas_drop(); spr_use(k, it->second); return; }
+    spr_k_ = k; spr_flush();
 }
 void MenuLayer::spr_flush() {   // the canvas holds only the pending primitive: cut out its box, clear it
     if (!spr_pend_) return;
@@ -149,36 +269,64 @@ void MenuLayer::spr_flush() {   // the canvas holds only the pending primitive: 
         sp.x = px_bb_[0]; sp.y = px_bb_[1]; sp.w = px_bb_[2] - px_bb_[0] + 1; sp.h = px_bb_[3] - px_bb_[1] + 1;
         static thread_local std::vector<uint32_t> img; img.resize(size_t(sp.w) * size_t(sp.h));
         for (int y = 0; y < sp.h; y++) {
-            float* row = &px_[(size_t(sp.y + y) * size_t(w_) + size_t(sp.x)) * 4];
+            float* row = &pix_[(size_t(sp.y + y) * size_t(w_) + size_t(sp.x)) * 4];
             psp_simd::convert_rgba(row, &img[size_t(y) * size_t(sp.w)], sp.w);
             std::memset(row, 0, size_t(sp.w) * 16);
         }
+        canvas_back(cv_); cv_ = nullptr; pix_ = nullptr;
         ge_draw_layer_sprite_add(spr_k_, sp.w, sp.h, img.data());
-        quads_.push_back(GeLayerQuad{spr_k_, sp.x, sp.y});
+        quads_.push_back(GeLayerQuad{spr_k_, sp.x, sp.y, spr_mark_});
         spr_new_++; spr_new_px_ += double(sp.w) * double(sp.h);
-    }
+    } else { canvas_back(cv_); cv_ = nullptr; pix_ = nullptr; }
     sprites_[spr_k_] = sp;
     px_bb_[0] = w_; px_bb_[1] = h_; px_bb_[2] = px_bb_[3] = -1;
 }
+// Nothing to publish as far as the marks go: the ones shown already, and none of them moves.
+static bool marks_rest(const std::vector<GeLayerMark>& a, const std::vector<GeLayerMark>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); i++) {
+        const GeLayerMark &p = a[i], &q = b[i];
+        if (p.ox != q.ox || p.oy != q.oy || p.over != q.over || p.outside != q.outside || p.lift != q.lift || p.size != q.size || p.rise != 0.f || q.rise != 0.f || p.grow != 0.f || q.grow != 0.f) return false;
+        for (int k = 0; k < 3; k++) if (p.cur[k] != q.cur[k] || (!p.still && p.prev[k] != p.cur[k]) || (!q.still && q.prev[k] != q.cur[k])) return false;
+        for (int k = 0; k < 4; k++) if (p.show[k] != q.show[k] || p.keep[k] != q.keep[k]) return false;
+    }
+    return true;
+}
 void MenuLayer::spr_publish() {
     const auto t0 = std::chrono::steady_clock::now();
+    end_group(); end_mark();
     run_late();
     spr_flush();
     frame_k_ = (frame_k_ ^ hh_) * 0x100000001b3ull;   // (what was noted outside a primitive: the copies)
-    const bool same = frame_k_ == spr_pub_ && ge_draw_game_layer_serial() == spr_pub_serial_ && ge_draw_game_layer_touch();
+    const bool same = frame_k_ == spr_pub_ && marks_rest(marks_, pub_marks_) && ge_draw_game_layer_serial() == spr_pub_serial_ && ge_draw_game_layer_touch();
     if (!same) {
         ge_draw_set_game_layer_copies(copies_.data(), int(copies_.size()));
-        ge_draw_set_game_layer_sprites(w_, h_, quads_.data(), int(quads_.size()));
-        spr_pub_ = frame_k_; spr_pub_serial_ = ge_draw_game_layer_serial();
+        ge_draw_set_game_layer_sprites(w_, h_, quads_.data(), int(quads_.size()), marks_.data(), int(marks_.size()), gen_);
+        spr_pub_ = frame_k_; spr_pub_serial_ = ge_draw_game_layer_serial(); pub_marks_ = marks_;
     }
-    if ((spr_frame_ & 31) == 0 || sprites_.size() > 4096)   // sprites not used for 90 frames go (a moving part leaves one per pose)
-        for (auto it = sprites_.begin(); it != sprites_.end();) {
-            if (it->second.used + 90 < spr_frame_ || (sprites_.size() > 4096 && it->second.used < spr_frame_)) { if (it->second.w > 0) ge_draw_layer_sprite_drop(it->first); it = sprites_.erase(it); }
-            else ++it;
-        }
+    spr_sweep();
     inframe_ = false;
     if (g_log) stat_note(std::string(name) + ":" + (tag_ ? tag_ : "-"), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_begin_).count(), same ? 1 : 0,
                          int(quads_.size()), int(cum_.size()) - spr_new_, spr_new_px_ / (double(w_) * double(h_)), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+}
+
+// Sprites that were not used for 90 frames go. A moving part leaves one per pose, used in a single frame: those go after 12. With more than
+// 4,096 left the ones unused longest go.
+void MenuLayer::spr_sweep() {
+    holds_.store(true, std::memory_order_relaxed);
+    if ((spr_frame_ & 7) == 0)
+        for (auto it = sprites_.begin(); it != sprites_.end();) {
+            if (it->second.used + (it->second.again ? 90 : 12) < spr_frame_) { if (it->second.w > 0) ge_draw_layer_sprite_drop(it->first); it = sprites_.erase(it); }
+            else ++it;
+        }
+    if (sprites_.size() <= 4096) return;
+    std::vector<uint64_t> ages; ages.reserve(sprites_.size()); for (const auto& kv : sprites_) ages.push_back(kv.second.used);
+    const size_t surplus = sprites_.size() - 3500; std::nth_element(ages.begin(), ages.begin() + std::ptrdiff_t(surplus), ages.end());
+    const uint64_t oldest_kept = std::min(ages[surplus], spr_frame_);   // (never one this frame shows)
+    for (auto it = sprites_.begin(); it != sprites_.end();) {
+        if (it->second.used < oldest_kept) { if (it->second.w > 0) ge_draw_layer_sprite_drop(it->first); it = sprites_.erase(it); }
+        else ++it;
+    }
 }
 
 bool MenuLayer::gate() {
@@ -222,19 +370,20 @@ void MenuLayer::pin_here(uint64_t key) {   // the primitives drawn so far are th
 bool MenuLayer::late_old() { static const bool v = std::getenv("PSPRECOMP_MENULATE_OLD") != nullptr; return v; }
 void MenuLayer::late(std::function<void()> f) {
     if (!cache_on_ || late_old()) { f(); return; }   // (a hash-only pass queues too: its key must be the drawing pass's)
-    late_.push_back(Late{std::move(f), opacity, zk_, zx_, zy_, sx_});
+    late_.push_back(Late{std::move(f), opacity, zk_, zx_, zy_, sx_, mark_});
 }
 void MenuLayer::run_late() {
     if (late_.empty()) return;
     std::vector<Late> q; q.swap(late_);
     const float op = opacity, zk = zk_, zx = zx_, zy = zy_, sx = sx_;
-    for (Late& l : q) { opacity = l.op; zk_ = l.zk; zx_ = l.zx; zy_ = l.zy; sx_ = l.sx; l.f(); }
-    opacity = op; zk_ = zk; zx_ = zx; zy_ = zy; sx_ = sx;
+    for (Late& l : q) { opacity = l.op; zk_ = l.zk; zx_ = l.zx; zy_ = l.zy; sx_ = l.sx; mark_ = l.mark; l.f(); }
+    opacity = op; zk_ = zk; zx_ = zx; zy_ = zy; sx_ = sx; mark_ = -1;
 }
 
 void MenuLayer::begin_raw(int scale) {
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
-    cache_on_ = dry_ = false; gpu_ = false; spr_pend_ = false;
+    enter(); canvas_drop(); holds_.store(true, std::memory_order_relaxed);
+    cache_on_ = dry_ = false; gpu_ = false; group_ = false; mark_ = -1; marks_.clear(); gen_ = 0;
     s_ = std::max(1, std::min(4, scale));
     const int nw = std::max(480, design_w) * s_, nh = 272 * s_;
     if (nw != w_ || nh != h_) px_ok_ = false;
@@ -248,17 +397,15 @@ void MenuLayer::begin_raw(int scale) {
 
 void MenuLayer::begin(int scale) {
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
+    enter();
     if (sprites_on()) {
-        const int sc = std::max(1, std::min(4, scale));
-        s_ = sc; w_ = std::max(480, design_w) * s_; h_ = 272 * s_;
-        if (!gpu_ || px_.size() != size_t(w_) * size_t(h_) * 4) {   // (a new size, or back from a raw frame: an empty canvas, no sprite of another size)
-            px_ok_ = false; clear_px();
-            for (auto& kv : sprites_) if (kv.second.w > 0) ge_draw_layer_sprite_drop(kv.first);
-            sprites_.clear(); spr_pub_ = 0;
-        }
-        gpu_ = true; cache_on_ = true; dry_ = false; spr_pend_ = false; inframe_ = true;
-        spr_seed_ = (0xcbf29ce484222325ull ^ uint64_t(s_) ^ (uint64_t(w_) << 8)) * 0x100000001b3ull; hh_ = spr_seed_; frame_k_ = spr_seed_;
-        spr_frame_++; spr_new_ = 0; spr_new_px_ = 0; quads_.clear(); cum_.clear(); late_.clear(); copies_.clear();
+        canvas_drop();   // (begun again without a publish)
+        const int sc = std::max(1, std::min(4, scale)), nw = std::max(480, design_w) * sc, nh = 272 * sc;
+        if (!gpu_ || nw != w_ || nh != h_) { if (!px_.empty()) free_buffers(); spr_drop(~size_t(0)); }   // a new size, or back from a raw frame: no sprite of another size
+        s_ = sc; w_ = nw; h_ = nh;
+        gpu_ = true; cache_on_ = true; dry_ = false; inframe_ = true;
+        spr_seed_ = (0xcbf29ce484222325ull ^ uint64_t(s_) ^ (uint64_t(w_) << 8) ^ (uint64_t(no_) << 40)) * 0x100000001b3ull; hh_ = spr_seed_; frame_k_ = spr_seed_;   // (the number: two layers never share a sprite, each drops its own)
+        spr_frame_++; spr_new_ = 0; spr_new_px_ = 0; quads_.clear(); cum_.clear(); late_.clear(); copies_.clear(); marks_.clear(); mark_ = -1; group_ = false; gen_ = 0;
         aborted_ = false; pin_skip_ = 0;
         zk_ = 1.f; zx_ = zy_ = 0.f; sx_ = 0.f; opacity = 1.f;
         tag_ = nullptr; t_begin_ = std::chrono::steady_clock::now();
@@ -289,7 +436,7 @@ void MenuLayer::put(int x, int y, float r, float g, float b, float a) {
     a *= opacity;
     if (a <= 0.f || x < 0 || y < 0 || x >= w_ || y >= h_) return;
     if (a > 1.f) a = 1.f;
-    rs_hit1(y, x);
+    if (!gpu_) rs_hit1(y, x);
     if (x < px_bb_[0]) px_bb_[0] = x;
     if (x > px_bb_[2]) px_bb_[2] = x;
     if (y < px_bb_[1]) px_bb_[1] = y;
@@ -298,7 +445,7 @@ void MenuLayer::put(int x, int y, float r, float g, float b, float a) {
     if (x > sb_[2]) sb_[2] = x;
     if (y < sb_[1]) sb_[1] = y;
     if (y > sb_[3]) sb_[3] = y;
-    float* p = &px_[(size_t(y) * size_t(w_) + size_t(x)) * 4];
+    float* p = &pix_[(size_t(y) * size_t(w_) + size_t(x)) * 4];
     if (p[3] <= 0.f || a >= 1.f) { p[0] = r; p[1] = g; p[2] = b; p[3] = a; return; }   // empty pixel / opaque: the same result without the divisions
     const float da = p[3] * (1.f - a), oa = a + da;
     if (oa <= 0.f) return;
@@ -533,6 +680,7 @@ static void publish_watch(const char* tag) {
 }
 void MenuLayer::publish() {
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
+    struct End { MenuLayer* l; ~End() { l->shown_ms_.store(mono_ms(), std::memory_order_relaxed); l->leave(); } } end{this};
     publish_watch(tag_);
     if (gpu_) { spr_publish(); return; }
     run_late();
@@ -547,6 +695,7 @@ void MenuLayer::publish() {
         return;
     }
     using clk = std::chrono::steady_clock;
+    holds_.store(true, std::memory_order_relaxed);
     const auto t_pub_ = clk::now();
     const uint64_t key = hh_;
     const bool dry = dry_;

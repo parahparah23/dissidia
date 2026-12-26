@@ -1,6 +1,6 @@
 {
   "_comment": "Pinned inputs of the portable toolchain bundle (build_bundle.py). Every download is checked against its sha256. To upgrade a component: change version/url, run build_bundle.py --print-hashes, paste the new hashes. The bundle version (below) must change whenever anything here changes: the prebuilt runtime core is only link-compatible with generated code compiled by the very same compiler + C++ library.",
-  "bundle_version": 4,
+  "bundle_version": 5,
   "zig": {
     "version": "0.15.2",
     "files": {

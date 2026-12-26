@@ -11,7 +11,7 @@
 #include <sys/system_properties.h>
 #include "psp_android.h"
 #include "psp_crashreport.h"
-#include "hle/psp_cloud_service.h"
+#include "hle/psp_cloud_boot.h"
 #include <chrono>
 #include <thread>
 
@@ -142,12 +142,25 @@ int psp_android_display_hdr_peak_nits() {
     return nits;
 }
 
+// A Wi-Fi lock that was held before: taken again or released (neither is reference counted, so a second call does no harm).
+static void wifi_lock_switch(jobject lock, bool on) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    if (!env) return;
+    jclass lc = env->GetObjectClass(lock);
+    jmethodID m = lc ? env->GetMethodID(lc, on ? "acquire" : "release", "()V") : nullptr;
+    if (m && !env->ExceptionCheck()) env->CallVoidMethod(lock, m);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (lc) env->DeleteLocalRef(lc);
+}
+
 // LAN play: Android's Wi-Fi stack drops broadcast / multicast packets unless the app holds a WifiManager.MulticastLock.
 // Needs android.permission.CHANGE_WIFI_MULTICAST_STATE in the manifest (granted at install); without it acquire()
 // throws and this only logs. PSPRECOMP_ADHOC_NOMCASTLOCK=1: not taken.
-void psp_android_wifi_multicast_lock() {
+void psp_android_wifi_multicast_lock(bool on) {
     static bool done = false;
-    if (done || std::getenv("PSPRECOMP_ADHOC_NOMCASTLOCK")) return;
+    static jobject held = nullptr;
+    if (held) { wifi_lock_switch(held, on); return; }
+    if (!on || done || std::getenv("PSPRECOMP_ADHOC_NOMCASTLOCK")) return;
     done = true;
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
@@ -170,7 +183,7 @@ void psp_android_wifi_multicast_lock() {
     if (src && !env->ExceptionCheck()) env->CallVoidMethod(lock, src, JNI_FALSE);
     if (acq && !env->ExceptionCheck()) { env->CallVoidMethod(lock, acq); ok = !env->ExceptionCheck(); }
     if (env->ExceptionCheck()) { env->ExceptionClear(); ok = false; }
-    if (ok) env->NewGlobalRef(lock);   // held for the life of the process
+    if (ok) held = env->NewGlobalRef(lock);
     std::fprintf(stderr, "[ADHOC] Wi-Fi multicast lock %s\n", ok ? "held (LAN broadcasts reach the game)" : "NOT taken (no CHANGE_WIFI_MULTICAST_STATE permission in this APK?): LAN discovery may miss broadcasts");
     if (lc) env->DeleteLocalRef(lc);
     if (lock) env->DeleteLocalRef(lock);
@@ -186,11 +199,13 @@ void psp_android_wifi_multicast_lock() {
 
 // Online play: Wi-Fi power save delays packets by tens of ms at random. A WifiLock in WIFI_MODE_FULL_LOW_LATENCY (4)
 // asks the driver for low latency (only while in the foreground with the screen on). Needs
-// android.permission.WAKE_LOCK; without it acquire() throws and this only logs. Taken once when Communications Mode
-// starts the network. PSPRECOMP_ADHOC_NOWIFILOCK=1: not taken.
-void psp_android_wifi_low_latency_lock() {
+// android.permission.WAKE_LOCK; without it acquire() throws and this only logs. Held while Communications Mode uses the
+// network. PSPRECOMP_ADHOC_NOWIFILOCK=1: not taken.
+void psp_android_wifi_low_latency_lock(bool on) {
     static bool done = false;
-    if (done || std::getenv("PSPRECOMP_ADHOC_NOWIFILOCK")) return;
+    static jobject held = nullptr;
+    if (held) { wifi_lock_switch(held, on); return; }
+    if (!on || done || std::getenv("PSPRECOMP_ADHOC_NOWIFILOCK")) return;
     done = true;
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
@@ -213,7 +228,7 @@ void psp_android_wifi_low_latency_lock() {
     if (src && !env->ExceptionCheck()) env->CallVoidMethod(lock, src, JNI_FALSE);
     if (acq && !env->ExceptionCheck()) { env->CallVoidMethod(lock, acq); ok = !env->ExceptionCheck(); }
     if (env->ExceptionCheck()) { env->ExceptionClear(); ok = false; }
-    if (ok) env->NewGlobalRef(lock);   // held for the life of the process
+    if (ok) held = env->NewGlobalRef(lock);
     std::fprintf(stderr, "[ADHOC] Wi-Fi low-latency lock %s\n", ok ? "held (the radio does not sleep between packets while the game is on screen)" : "NOT taken (no WAKE_LOCK permission in this APK?): Wi-Fi power save may delay packets");
     if (lc) env->DeleteLocalRef(lc);
     if (lock) env->DeleteLocalRef(lock);
@@ -225,6 +240,32 @@ void psp_android_wifi_low_latency_lock() {
     if (app) env->DeleteLocalRef(app);
     if (ac) env->DeleteLocalRef(ac);
     env->DeleteLocalRef(act);
+}
+
+// The connection in use costs by the megabyte, as Android sees it: mobile data, a phone's hotspot. Needs
+// android.permission.ACCESS_NETWORK_STATE. false when nothing is connected or it cannot be told.
+bool psp_android_metered_network() {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !act) return false;
+    bool metered = false;
+    jclass ac = env->GetObjectClass(act);
+    jstring name = env->NewStringUTF("connectivity");
+    jmethodID gss = ac ? env->GetMethodID(ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;") : nullptr;
+    jobject cm = (gss && !env->ExceptionCheck()) ? env->CallObjectMethod(act, gss, name) : nullptr;
+    jclass cmc = (cm && !env->ExceptionCheck()) ? env->GetObjectClass(cm) : nullptr;
+    jmethodID gan = cmc ? env->GetMethodID(cmc, "getActiveNetwork", "()Landroid/net/Network;") : nullptr;
+    jobject net = (gan && !env->ExceptionCheck()) ? env->CallObjectMethod(cm, gan) : nullptr;
+    jmethodID met = (net && !env->ExceptionCheck()) ? env->GetMethodID(cmc, "isActiveNetworkMetered", "()Z") : nullptr;
+    if (met && !env->ExceptionCheck()) metered = env->CallBooleanMethod(cm, met);
+    if (env->ExceptionCheck()) { env->ExceptionClear(); metered = false; }
+    if (net) env->DeleteLocalRef(net);
+    if (cmc) env->DeleteLocalRef(cmc);
+    if (cm) env->DeleteLocalRef(cm);
+    if (name) env->DeleteLocalRef(name);
+    if (ac) env->DeleteLocalRef(ac);
+    env->DeleteLocalRef(act);
+    return metered;
 }
 
 void psp_android_frame_hint() {
@@ -365,7 +406,7 @@ static void watch_own_task() {
             gone = had_task && n == 0 ? gone + 1 : 0;
         }
         __android_log_print(ANDROID_LOG_WARN, "psprecomp", "%s: ending the process", gone >= 2 ? "the game was removed from the recent apps" : "the game's activity is destroyed");
-        if (gone >= 2) psp_cloud_svc::wait_ready(3000);
+        if (gone >= 2) psp_cloud_glue_shutdown(3000);   // the last save goes up
         else std::this_thread::sleep_for(std::chrono::seconds(2));
         psp_crash::mark_clean_exit();
         std::_Exit(0);
@@ -419,6 +460,29 @@ void psp_android_init() {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dissidia Recomp", msg.c_str(), nullptr);
         std::_Exit(1);
     }
+}
+
+std::string psp_android_device_id() {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !act) return "";
+    std::string out;
+    jclass ac = env->GetObjectClass(act);
+    jmethodID gcr = ac ? env->GetMethodID(ac, "getContentResolver", "()Landroid/content/ContentResolver;") : nullptr;
+    jobject cr = gcr ? env->CallObjectMethod(act, gcr) : nullptr;
+    jclass sc = cr ? env->FindClass("android/provider/Settings$Secure") : nullptr;
+    jmethodID gs = sc ? env->GetStaticMethodID(sc, "getString", "(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;") : nullptr;
+    jstring key = gs ? env->NewStringUTF("android_id") : nullptr;
+    jstring id = key ? static_cast<jstring>(env->CallStaticObjectMethod(sc, gs, cr, key)) : nullptr;
+    if (env->ExceptionCheck()) { env->ExceptionClear(); id = nullptr; }
+    if (const char* c = id ? env->GetStringUTFChars(id, nullptr) : nullptr) { out = c; env->ReleaseStringUTFChars(id, c); }
+    if (id) env->DeleteLocalRef(id);
+    if (key) env->DeleteLocalRef(key);
+    if (sc) env->DeleteLocalRef(sc);
+    if (cr) env->DeleteLocalRef(cr);
+    if (ac) env->DeleteLocalRef(ac);
+    env->DeleteLocalRef(act);
+    return out;
 }
 
 // ApplicationExitInfo of the previous process (crash popup, psp_crashreport.cpp): the newest entry of

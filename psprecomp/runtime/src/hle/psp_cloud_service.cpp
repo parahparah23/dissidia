@@ -16,6 +16,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #ifdef __ANDROID__
@@ -34,9 +35,10 @@ using Clock = std::chrono::steady_clock;
 using CloudProvider = psp_cloud::Provider;   // (psp_cloud_svc::Provider is the backend choice)
 
 struct Job {
-    enum Kind { Sync, Push, Resolve, Signin, Delete } kind = Sync;
+    enum Kind { Sync, Resolve, Signin, Delete } kind = Sync;
     std::string suffix;
     Choice choice = Choice::Skip;
+    enum Cause { ByHand, Startup, AfterSave } cause = ByHand;   // of a Sync
 };
 
 struct G {
@@ -48,12 +50,17 @@ struct G {
     Config cfg;
     Status st;
     std::deque<Job> jobs;
-    bool busy = false;                        // a sync / push / resolve is running
+    bool busy = false;                        // a sync / resolve / delete is running: `running`
+    Job running;
     bool push_pending = false;
     Clock::time_point push_at;
     bool signin_cancel = false;
     std::unique_ptr<CloudProvider> (*factory)(const Config&) = nullptr;
 } g;
+
+std::mutex g_files;                           // files_gate()
+std::mutex g_used_mu;
+std::set<std::string> g_used;                 // slot_used(), by suffix
 
 std::string one_line(std::string s) {
     for (char& c : s) if (c == '\n' || c == '\r') c = ' ';
@@ -140,7 +147,20 @@ std::unique_ptr<CloudProvider> make_provider(const Config& c, std::string* err) 
     }
 }
 
-Options make_options(const Config& c, const Paths& p, bool allow_pull) {
+// The provider of the last run again while the configuration is the same: it remembers its sign-in, its folder and the
+// small files it has read, so a sync after a save is a listing and two uploads. Worker thread only.
+std::shared_ptr<CloudProvider> provider_for(const Config& c, std::string* err) {
+    static std::shared_ptr<CloudProvider> last;
+    static std::string last_key;
+    std::string key = std::to_string(int(c.provider));
+    for (const std::string& s : {c.folder, c.webdav_url, c.webdav_user, c.webdav_pass, c.google_refresh, env_or("PSPRECOMP_GOOGLE_CLIENT_ID", ""),
+                                 env_or("PSPRECOMP_GOOGLE_CLIENT_SECRET", ""), env_or("PSPRECOMP_GOOGLE_AUTH_BASE", ""), env_or("PSPRECOMP_GOOGLE_API_BASE", "")})
+        key += "\n" + s;
+    if (!last || key != last_key || g.factory) { last = make_provider(c, err); last_key = key; }
+    return last;
+}
+
+Options make_options(const Config& c, const Paths& p, bool allow_pull, bool by_hand = true) {
     Options o;
     o.saves_root = p.saves_root;
     o.backup_root = p.backup_root;
@@ -161,6 +181,9 @@ Options make_options(const Config& c, const Paths& p, bool allow_pull) {
     };
     const bool replays = c.replays;
     o.include = [replays](const std::string& suffix) { return replays || suffix.rfind("Replay", 0) != 0; };
+    o.gate = &g_files;
+    if (!by_hand)
+        o.in_use = [](const std::string& suffix) { std::lock_guard<std::mutex> lk(g_used_mu); return g_used.count(suffix) != 0; };
     return o;
 }
 
@@ -172,8 +195,8 @@ std::string ago(time_t t) {
     return std::to_string(d / 86400) + " d ago";
 }
 
-// ---- results -> status (call with the lock held) ----
-void summarise(const std::vector<Item>& items, const std::string& fatal, bool push_only) {
+// ---- results -> status (call with the lock held) ---- `later`: what this run left in the cloud arrives at the next start
+void summarise(const std::vector<Item>& items, const std::string& fatal, bool later) {
     int up = 0, down = 0, conflicts = 0, errors = 0, skipped = 0, removed = 0;
     std::string first_error;
     for (const Item& i : items) {
@@ -196,7 +219,7 @@ void summarise(const std::vector<Item>& items, const std::string& fatal, bool pu
         if (removed) t += ", " + std::to_string(removed) + " deleted (in the backups)";
         if (conflicts) { g.st.state = Status::NeedsChoice; t = std::to_string(conflicts) + " save" + (conflicts == 1 ? "" : "s") + " changed on both sides: choose which to keep"; }
         else g.st.state = Status::Idle;
-        if (skipped && !conflicts && push_only) t += "; newer cloud saves arrive at the next start";
+        if (skipped && !conflicts && later) t += "; newer cloud saves arrive at the next start";
         g.st.text = t;
     }
     touch();
@@ -212,11 +235,12 @@ void sync_identity(CloudProvider& p, bool allow_pull) {
     if (mine.empty() && allow_pull) psp_spectate_cfg::key_import(std::string(remote.begin(), remote.end()));
 }
 
-void do_sync(std::unique_lock<std::mutex>& lk, bool allow_pull) {
+void do_sync(std::unique_lock<std::mutex>& lk, Job::Cause cause) {
+    const bool allow_pull = !g.quit, by_hand = cause == Job::ByHand;
     const Config cfg = g.cfg;
     const Paths paths = g.paths;
     std::string err;
-    std::unique_ptr<CloudProvider> p = make_provider(cfg, &err);
+    const std::shared_ptr<CloudProvider> p = provider_for(cfg, &err);
     if (!p) {
         g.st.state = err == "cloud sync is off" ? Status::Off : Status::Error;
         g.st.text = err == "cloud sync is off" ? "Off" : "Not set up: " + err;
@@ -228,17 +252,17 @@ void do_sync(std::unique_lock<std::mutex>& lk, bool allow_pull) {
     touch();
     lk.unlock();
     std::string fatal;
-    std::vector<Item> items = sync_all(*p, make_options(cfg, paths, allow_pull), &fatal);
+    std::vector<Item> items = sync_all(*p, make_options(cfg, paths, allow_pull, by_hand), &fatal);
     if (fatal.empty()) sync_identity(*p, allow_pull);
     lk.lock();
-    summarise(items, fatal, !allow_pull);
+    summarise(items, fatal, !allow_pull || !by_hand);
 }
 
 void do_resolve(std::unique_lock<std::mutex>& lk, const std::string& suffix, Choice c) {
     const Config cfg = g.cfg;
     const Paths paths = g.paths;
     std::string err;
-    std::unique_ptr<CloudProvider> p = make_provider(cfg, &err);
+    const std::shared_ptr<CloudProvider> p = provider_for(cfg, &err);
     if (!p) { g.st.state = Status::Error; g.st.text = "Not set up: " + err; touch(); return; }
     g.st.state = Status::Syncing;
     g.st.text = "Applying your choice...";
@@ -257,7 +281,7 @@ void do_delete(std::unique_lock<std::mutex>& lk, const std::string& suffix) {
     const Config cfg = g.cfg;
     const Paths paths = g.paths;
     std::string err;
-    std::unique_ptr<CloudProvider> p = make_provider(cfg, &err);
+    const std::shared_ptr<CloudProvider> p = provider_for(cfg, &err);
     if (!p) return;   // not set up: the deletion is local only
     g.st.state = Status::Syncing;
     g.st.text = "Deleting " + suffix + " in the cloud...";
@@ -329,19 +353,21 @@ void do_signin(std::unique_lock<std::mutex>& lk) {
 
 void worker_main() {
     std::unique_lock<std::mutex> lk(g.m);
-    while (!g.quit) {
+    for (;;) {   // on quit what is waiting still runs: the caller of shutdown() waits a few seconds for it
         Job job;
         bool have = false;
         if (!g.jobs.empty()) { job = g.jobs.front(); g.jobs.pop_front(); have = true; }
-        else if (g.push_pending && Clock::now() >= g.push_at) { g.push_pending = false; job.kind = Job::Sync; have = true; }
+        else if (g.push_pending && (g.quit || Clock::now() >= g.push_at)) { g.push_pending = false; job.cause = Job::AfterSave; have = true; }
         if (!have) {
+            if (g.quit) break;
             if (g.push_pending) g.cv.wait_until(lk, g.push_at);
             else g.cv.wait(lk);
             continue;
         }
-        if (job.kind == Job::Signin) { do_signin(lk); g.cv.notify_all(); continue; }
+        if (job.kind == Job::Signin) { if (!g.quit) do_signin(lk); g.cv.notify_all(); continue; }
         g.busy = true;
-        if (job.kind == Job::Sync || job.kind == Job::Push) do_sync(lk, true);
+        g.running = job;
+        if (job.kind == Job::Sync) do_sync(lk, job.cause);
         else if (job.kind == Job::Delete) do_delete(lk, job.suffix);
         else do_resolve(lk, job.suffix, job.choice);
         g.busy = false;
@@ -393,17 +419,18 @@ void init(const Paths& p) {
     else g.st.state = Status::Idle, g.st.text = "Not synced yet";
 }
 
-void shutdown(int wait_ms) {
+bool shutdown(int wait_ms) {
     std::unique_lock<std::mutex> lk(g.m);
-    if (!g.started) return;
+    if (!g.started) return true;
     g.quit = true;
     g.cv.notify_all();
     g.cv.wait_for(lk, std::chrono::milliseconds(wait_ms), [] { return g.worker_done; });
     const bool done = g.worker_done;
-    lk.unlock();
-    if (done) g.worker.join(); else g.worker.detach();
-    lk.lock();
+    std::thread worker = std::move(g.worker);   // (two threads may end the game at once on Android: the second finds none)
     g.started = false;
+    lk.unlock();
+    if (worker.joinable()) { if (done) worker.join(); else worker.detach(); }
+    return done;
 }
 
 bool initialised() { std::lock_guard<std::mutex> lk(g.m); return !g.paths.workdir.empty(); }
@@ -430,16 +457,17 @@ bool configured() {
     }
 }
 
-void sync_now() {
+static void queue_sync(Job::Cause cause) {
     std::lock_guard<std::mutex> lk(g.m);
     ensure_worker();
-    g.jobs.push_back({Job::Sync, "", Choice::Skip});
+    g.jobs.push_back({Job::Sync, "", Choice::Skip, cause});
     g.cv.notify_all();
 }
+void sync_now() { queue_sync(Job::ByHand); }
 
 void startup_sync() {
     if (!configured() || !config().auto_sync) return;
-    sync_now();
+    queue_sync(Job::Startup);
 }
 
 void after_save() {
@@ -505,6 +533,19 @@ bool wait_ready(int timeout_ms) {
         for (const Job& j : g.jobs) sync_queued |= j.kind != Job::Signin;
         return !g.busy && !sync_queued;
     });
+}
+
+bool dialog_should_wait() {
+    std::lock_guard<std::mutex> lk(g.m);
+    auto counts = [](const Job& j) { return j.kind != Job::Signin && !(j.kind == Job::Sync && j.cause == Job::AfterSave); };
+    return (g.busy && counts(g.running)) || std::any_of(g.jobs.begin(), g.jobs.end(), counts);
+}
+
+std::mutex& files_gate() { return g_files; }
+
+void slot_used(const std::string& suffix) {
+    std::lock_guard<std::mutex> lk(g_used_mu);
+    g_used.insert(suffix);
 }
 
 void set_provider_factory_for_tests(std::unique_ptr<CloudProvider> (*f)(const Config&)) {

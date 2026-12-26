@@ -29,7 +29,11 @@
 // (net_packs.cpp). Here, in the game target, not in the core: an SDK build (Android, the release installers) links a
 // prebuilt core that never saw this game's generated code.
 std::string psp_gen_fingerprint() { return PSPRECOMP_GEN_FP; }
+#include "psp_mem_report.h"
 #include "psp_startup.h"
+#if defined(PSPRECOMP_HAVE_VKGL)
+#include "vk/vkgl.h"
+#endif
 #include <string>
 std::string psp_release_version();
 #include "psp_game_module.h"
@@ -195,11 +199,14 @@ int main(int argc, char* argv[]) {
     psp_settings_load_early();
     psp_crash::begin();   // was the run before a crash / kill? (popup in psp_settings.cpp); writes this run's marker
     psp_startup_mark("settings loaded");
+#if defined(PSPRECOMP_HAVE_VKGL)
+    vkgl::preload();
+#endif
 
     // 1. Install SIGTERM/SIGINT signal handlers
     psp_install_signal_handlers();
 
-    // 2. Allocate PSP memory (128MB sparse mmap)
+    // 2. Allocate PSP memory (sparse: pages cost memory once they are touched)
     uint8_t* rdram = psp_memory_init();
     if (!rdram) {
         std::fprintf(stderr, "[RT] psp_memory_init failed\n");
@@ -209,21 +216,24 @@ int main(int argc, char* argv[]) {
         "[RT] Memory initialized (%zu MB)\n",
         PSP_MEM_SIZE / (1024 * 1024));
     psp_startup_mark("memory initialised");
+    psp_mem::log("start");
 
     // 2b. Start TCP debug socket (loopback port 9999) for external memory
     //     reads/writes, info queries, button injection, and screenshots.
     //     The hooks give the I and S commands read-only views into the GE,
     //     dispatch, and scheduler subsystems (issue #35).
-    // PSPRECOMP_DEBUG_PORT overrides the port so several runtimes can run side by side.
-    int debug_port = 9999;
-    if (const char* dp = std::getenv("PSPRECOMP_DEBUG_PORT")) { int v = std::atoi(dp); if (v > 0 && v < 65536) debug_port = v; }
-    {   // Android dev builds listen on the LAN so pull_log.py can fetch a phone's logs over Wi-Fi; a tagged release and
-        // every desktop build stay on loopback
-#ifdef __ANDROID__
+    // The port can write the game's memory and files, so a tagged release opens it only when PSPRECOMP_DEBUG_PORT names
+    // one (env.txt works too); a dev build always does. The variable also lets several runtimes run side by side; 0 = no port.
+    int debug_port;
+    {
         const std::string rv = psp_release_version();
-        psp_debug_socket_set_bind_default(rv == "dev" || rv.find("-g") != std::string::npos || rv.find("dirty") != std::string::npos);
+        const bool dev_build = rv == "dev" || rv.find("-g") != std::string::npos || rv.find("dirty") != std::string::npos;
+        debug_port = dev_build ? 9999 : 0;
+#ifdef __ANDROID__   // Android dev builds listen on the LAN so pull_log.py can fetch a phone's logs over Wi-Fi; everything else stays on loopback
+        psp_debug_socket_set_bind_default(dev_build);
 #endif
     }
+    if (const char* dp = std::getenv("PSPRECOMP_DEBUG_PORT")) { int v = std::atoi(dp); if (v >= 0 && v < 65536 && dp[0]) debug_port = v; }
     psp_debug_socket_start(rdram, PSP_MEM_SIZE, debug_port);
     psp_report::set_ram(rdram, PSP_MEM_SIZE);   // Settings > Debug > Report an issue
     {
@@ -553,6 +563,7 @@ int main(int argc, char* argv[]) {
     std::fprintf(stderr,
         "[RT] Calling module_start (0x%08X)...\n",
         RECOMP_MODULE_ENTRY);
+    psp_display_boot_hurry(true);   // until the game draws its first picture (psp_ge_draw.cpp)
     entry(rdram, &ctx);
     std::fprintf(stderr, "[RT] module_start returned\n");
     psp_startup_mark("module_start returned (game threads running)");

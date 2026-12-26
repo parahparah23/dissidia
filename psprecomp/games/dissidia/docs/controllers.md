@@ -2,7 +2,8 @@
 
 How the game finds controllers, what it logs about them, how a player remaps buttons and keys, and what to set in Steam.
 Code: `runtime/src/psp_padmap.cpp` (layouts, identification, database, Steam handling), `runtime/src/psp_event_loop.cpp` (events),
-`runtime/src/psp_settings.cpp` (the two settings pages). Tests: `tools/controller_test.py`, `tools/fake_pad.py`.
+`runtime/src/psp_settings.cpp` (the two settings pages). Tests: `tools/controller_test.py`, `tools/fake_pad.py`, ctest `prompts`
+(`runtime/tests/test_prompts.cpp`: the names of buttons and keys, keyboards of other languages).
 
 ## Remapping (Settings > Controls)
 
@@ -24,9 +25,13 @@ it now. Press Cross (confirm, or click / touch the row): a dialog asks for the b
   `a`, `leftshoulder`, `lefttrigger`, `misc1`, `paddle1` ...) and, for the keyboard, `keymap=<hex keycode>:<hex mask>,...` (the whole map once it was
   changed). The GUID identifies the model (bus, VID / PID, version, name), so two identical pads share a layout and an unknown pad gets its own the first
   time it is edited. The page edits the controller Player 1 uses (the one used last, else the first allowed; Player 1 Controller picks one).
+- **Keyboards of other languages.** A key is known by the character it types, so the default keys are where these letters are. A key that types nothing
+  bound counts as the digit of its place in the number row (a French keyboard types signs there) or, where it types no Latin letter, as the letter a US
+  keyboard has there (Russian, Greek ...), so the default keys and the settings menu's letters work on those too. A character that is bound itself
+  wins; the button prompts show a letter of another alphabet as the sign a US keyboard has on its key.
 - **Applied before the PSP button word exists.** The remap is the first step of the event handler (SDL button / trigger / key -> PSP mask), so the game,
   the chord window, the lock-step input and the online format only ever see PSP buttons: online play stays in sync whatever the layouts are. The
-  on-screen touch controls keep the default layout (they are the game's own picture of the PSP).
+  on-screen touch controls keep the default layout (they are the game's own picture of the PSP) and work whatever Player 1 Controller says.
 - **Cannot lock anybody out.** The settings menu never uses the layouts: it reads the raw SDL buttons (A / B / Start / L / R / D-pad) and the standard keys
   (arrows, X / Enter, Z / Backspace, Q / E, Esc / F1), and the Guide button or L3 + R3 always open and close it. The capture dialog ends by itself after 8 s
   with nothing changed, Esc / F1 / Android Back / the Guide button / a click or touch on Cancel end it at once, a pad's Back button also ends a key
@@ -76,7 +81,7 @@ own pad 28de:1205, a Steam Controller, any pad Steam Input is off for) visible. 
 - **Button prompts follow the real pad behind Steam.** With `SteamVirtualGamepadInfo` SDL reports the real pad's type (PlayStation, Switch, Xbox) for the
   virtual pad and the prompts follow it; a virtual pad's buttons always sit like an Xbox pad's (A south), so a Switch pad behind Steam is not label-swapped
   (SDL's `SDL_GAMECONTROLLER_USE_BUTTON_LABELS` only applies to real Nintendo pads). On a Deck without that file (`SteamDeck=1`) the prompts are the Deck's
-  (A B X Y, L1 / R1). Buttons shown follow the controller's layout (Controller Layout).
+  (A B X Y, L1 / R1). Buttons shown follow the controller's layout (Controller Layout), see settings-menu.md, Button Prompts.
 - The **Steam Deck** works as before: Game Mode (Steam Input virtual pad, or the real pad when Steam Input is off for the shortcut) and Desktop Mode
   (the Deck's own pad directly).
 
@@ -108,4 +113,5 @@ Steam account on the Deck); the steps above give the same result.
   pads and checks the log (identity lines, button -> PSP mask, Steam duplicates, remap capture / swap / timeout / save / in-game effect); screenshots of the
   remap pages go to the `--out` folder. The game only opens the fake pads (`SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT` = their VID:PID).
 - `PSPRECOMP_TEST_OPEN_PAGE=padmap|keys|net|netspec|netpro[:<s>]` opens that page by itself (net* = Settings > Network), `PSPRECOMP_TEST_SDL_EVENTS=<file>` pushes keyboard / mouse events
-  (`<ms> key <SDL key name, spaces as _> down|up`, `<ms> mouse <x> <y> down|up|move`) for headless runs (the offscreen video driver has none of its own).
+  (`<ms> key <SDL key name, spaces as _> down|up [<the key's place: its name on a US keyboard>]`, `<ms> mouse <x> <y> down|up|move`) for headless runs (the
+  offscreen video driver has none of its own); `1000 key & down 1` is the first key of a French number row.

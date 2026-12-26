@@ -17,6 +17,7 @@
 //   psprecomp_setup --headless ... --dlc GAMEFOLDER   also import Dissidia 012's DLC (PSP/GAME/<id>: the .edat files) as a mod
 //   psprecomp_setup --import-dlc GAMEFOLDER --dir DIR  copy the DLC into an install (an install step; no window)
 //   psprecomp_setup --import-saves SAVEDATA --dir DIR  copy Dissidia 012 saves into an install (an install step; no window)
+//   psprecomp_setup --remove-old-releases --dir DIR  delete the release folders of earlier versions of that install (the last step of a build; no window)
 //   psprecomp_setup --root DIR               use DIR as the release folder instead of this program's folder
 //   psprecomp_setup --report "TEXT" [--dir DIR] [--report-step "WHAT FAILED"]   send a "Report an issue" without a window (tests; PSPRECOMP_REPORT_URL picks the service)
 //   psprecomp_setup --screenshots OUTDIR     write PPM images of the pages (documentation / look checks) and exit
@@ -132,6 +133,7 @@ std::vector<std::pair<std::string, std::string>> paragraphs(const std::string& t
         if (!p.empty()) {
             if (p.compare(0, 5, "Why: ") == 0) v.push_back({"Why", p.substr(5)});
             else if (p.compare(0, 12, "What to do: ") == 0) v.push_back({"What to do", p.substr(12)});
+            else if (p.compare(0, 11, "Your game: ") == 0) v.push_back({"Your game", p.substr(11)});
             else v.push_back({v.empty() ? "What happened" : "More", p});
         }
         if (b == std::string::npos) break;
@@ -229,7 +231,7 @@ struct Browser {
 };
 
 // -------------------------------------------------------------------------------------------------------------- app
-enum class Screen { Welcome, PickInfo, PickIso, PickUndub, Waiting, InstallDir, BrowseDir, TypePath, Options, Build, Done, Failed, Checking, UpdateAvail, Message, Report, ReportText, Interrupted, ResetConfirm, UninstallConfirm, DiscNeeded };
+enum class Screen { Welcome, PickInfo, PickIso, PickUndub, Waiting, InstallDir, BrowseDir, TypePath, Options, Build, Done, Failed, Checking, UpdateAvail, Message, Report, ReportText, Interrupted, ResetConfirm, UninstallConfirm, DiscNeeded, BuildAgain };
 // What a file/folder pick is for.
 enum class Pick { Iso, Disc, Dir };   // Disc: the second disc image of an extra (pick_extra; setup/extras.cpp)
 
@@ -333,6 +335,8 @@ struct App {
         bool operator==(const OptRow& o) const { return kind == o.kind && extra == o.extra; }
     };
     std::string step_note;      // what an optional step (Steam) reported, shown at the end
+    setup::GameVersion old_game;   // BuildAgain: the game that is there and this release
+    bool keep_old_game = false;    // "play it as it is" was chosen: not asked again in this run
     bool extras_mode = false;   // the Options page opened from "Change extras" on an installed game: only the extras, applied without a rebuild
     bool extras_run = false;    // the running plan is such an apply
     std::vector<OptRow> option_rows() const {
@@ -377,7 +381,8 @@ struct App {
     setup::Progress prog;
     bool building = false;
     std::string fail_msg;
-    int64_t last_draw = 0;
+    int64_t last_draw = 0, last_asked = 0;   // last_asked: when a key or a new page last asked for a picture (dirty)
+    bool glides = false;                     // something still moved in the last picture
 
     bool installed() const { return setup::game_installed(state.workdir); }
 
@@ -531,12 +536,12 @@ struct App {
                 case OR_SAVES: {
                     MenuRow sv = row("Import saves", "", "None found");
                     if (!save_sources.empty()) {
-                        sv.help = "Copies your Dissidia 012 saves from PPSSPP or a memory stick into the game, whatever their region. The originals are not changed. You can also do this later in the game (Triangle in the save list).";
+                        sv.help = "Copies your Dissidia 012 saves from PPSSPP or a memory stick into the game, whatever their region. The originals are not changed. You can also do this later in the game (Settings > Saves, or Manage saves in the save list).";
                         sv.value = "Off";
                         for (auto& src : save_sources)
                             if (src.path == opt.import_saves) sv.value = src.label + " (" + std::to_string(psp_savemgr::scan(src.path, true, true).size()) + ")";
                         sv.can_dec = sv.can_inc = true;
-                    } else sv.help = "No PPSSPP or memory stick saves of Dissidia 012 were found. You can import saves later in the game (Triangle in the save list).";
+                    } else sv.help = "No PPSSPP or memory stick saves of Dissidia 012 were found. You can import saves later in the game (Settings > Saves, or Manage saves in the save list).";
                     p.rows.push_back(sv);
                     break;
                 }
@@ -651,6 +656,9 @@ struct App {
             p.rows = {row("Play now", "Start the game.")};
             if (setup::android_build_exists(cur_workdir()))
                 p.rows.push_back(row("Install on an Android device", "The Android version is built: " + cur_workdir() + "/android/dissidia.apk. This installs it on a device connected with USB or wireless debugging (adb in your PATH) and copies the game files to it. Or install the APK by hand and copy the folders (see docs/android.md)."));
+            if (const uintmax_t n = spare_disc_size())
+                p.rows.push_back(row("Your disc image", "The game does not need " + iso + " any more: everything it uses was copied into the install folder. You can move it to another "
+                                                        "drive or delete it. It is asked for again only by a new installation, or when the game files in the install folder were deleted.", human_size(n)));
             p.rows.push_back(row("Quit", (shortcut_note.empty() ? std::string() : shortcut_note + ". ") + "The game can also be started with this program any time."));
             break;
         case Screen::Interrupted:
@@ -659,6 +667,20 @@ struct App {
             p.rows = {row("Report an issue", "The last install did not finish: the program was closed or crashed while it ran. Send the install log to the developer so it can be fixed."),
                       row("Continue")};
             break;
+        case Screen::BuildAgain: {
+            const std::string& have = old_game.game;
+            const std::string want = "version " + old_game.release;
+            p.title = "BUILD THE GAME AGAIN";
+            p.tab = upper(want.substr(0, 1)) + want.substr(1);
+            const std::string why = have.empty() ? "The last build stopped before its end; the game that is there is the one from before." :
+                have == old_game.release ? "The program files were changed after the game was built." :
+                "The program files are " + want + ", but the game that is there was built from version " + have + ": an update stopped before its end, or the installer of another version was started.";
+            p.rows = {row("Build " + want + " now", why + " Compiles what changed. Your saves, settings and mods are kept."),
+                      row("Play the game as it is", "Starts the game that is there. Online, all players should have the same version, or a fight can go out of sync. You are asked again next time."),
+                      row("Report an issue", "Send the log of the last build to the developer. You see exactly what is sent before it goes."),
+                      row("Go to the start page")};
+            break;
+        }
         case Screen::Report: {
             p.title = "REPORT AN ISSUE";
             p.tab = "Send";
@@ -797,6 +819,22 @@ struct App {
         return !log_path.empty() && std::filesystem::is_regular_file(log_path, ec);
     }
     std::string cur_workdir() const { return !state.workdir.empty() ? state.workdir : workdir; }
+    // Size of the disc image the game was just installed from, 0 when there is none to speak of.
+    uintmax_t spare_disc_size() const {
+        std::error_code ec;
+        if (rebuild_only || iso.empty()) return 0;
+        const uintmax_t n = fs::file_size(fs::u8path(iso), ec);
+        return ec ? 0 : n;
+    }
+    // The installed game was not built from this release: ask what to do. False when there is nothing to ask.
+    bool ask_build() {
+        if (keep_old_game || !layout_problem.empty() || !installed()) return false;
+        old_game = setup::game_version(layout, state.workdir);
+        if (!old_game.old) return false;
+        go(Screen::BuildAgain);
+        return true;
+    }
+    void go_start() { if (!ask_build()) go(Screen::Welcome); }
     bool quit_after_msg = false;   // the uninstall's summary: the program closes after it
     // Where Uninstall exports the saves: Documents, else the home folder.
     static std::string export_dir() {
@@ -838,16 +876,16 @@ struct App {
         prog.step = 0;
         prog.start_ms = now_ms();
         building = true;
-        start_step();
         go(Screen::Build, 3);
+        start_step();   // after go(): a step that cannot start goes on to the failure page
     }
 
 
     void start_step() {
-        if (!proc.start(plan[(size_t)prog.step].argv, plan[(size_t)prog.step].env, "")) {
-            fail("Could not start: " + proc.error());
-            return;
-        }
+        const setup::Step& st = plan[(size_t)prog.step];
+        if (proc.start(st.argv, st.env, "")) return;
+        if (st.optional) prog.error = "Could not start: " + proc.error();   // pump_build() goes on as after an optional step that failed
+        else fail("Could not start: " + proc.error());
     }
 
     // setup.log in the install folder: every build line plus the failure reason (the wizard has no console on Windows)
@@ -870,6 +908,7 @@ struct App {
 
     void fail(const std::string& msg, int code = 0) {
         log_line("FAILED: " + msg);
+        const bool game_there = building && installed() && std::any_of(plan.begin(), plan.end(), [](const setup::Step& s) { return s.is_build; });
         building = false;
         marker(false);
         setup::FailureCtx fc;
@@ -882,6 +921,7 @@ struct App {
         const setup::Failure f = setup::explain_failure(fc);
         log_line("Reason (" + f.kind + "): " + f.why);
         fail_msg = f.text();
+        if (game_there) fail_msg += "\n\nYour game: It is still there and can be started: Back to the start, then Play.";
         fail_kind = f.kind;
         fail_title = f.title();
         rep_failed_step = (prog.stage.empty() ? std::string() : prog.stage + ": ") + msg;
@@ -896,7 +936,6 @@ struct App {
             log_line(line);
             if (line.compare(0, 10, "NEED_DISC ") == 0) note_need_disc(line);
             setup::feed_line(prog, plan, line, now_ms());
-            dirty = true;
         }
         bool step_over = building && !proc.busy();
         int code = 0;
@@ -915,7 +954,7 @@ struct App {
                     fail(prog.error.empty() ? "A step failed (exit code " + std::to_string(code) + "); see setup.log in the install folder." : prog.error + ".", code);
                     return;
                 }
-            } else if (opt_step) step_note = "The game was added to your Steam library.";
+            } else if (opt_step && plan[(size_t)prog.step].label.find("Steam") != std::string::npos) step_note = "The game was added to your Steam library.";
             prog.fraction = std::max(prog.fraction, setup::step_done_fraction(plan, prog.step));
             if (prog.step + 1 < (int)plan.size()) {
                 prog.step++;
@@ -1015,7 +1054,7 @@ struct App {
             msg_text = u.error.empty() ? "You have the newest version." : "Could not check for updates: " + u.error;
             go(Screen::Message);
         } else if (launch_mode) play();
-        else go(Screen::Welcome);
+        else go_start();
     }
 
 
@@ -1036,6 +1075,7 @@ struct App {
     }
 
     void play() {
+        if (ask_build()) return;
         std::string err;
         {   // an older install of an included mod is brought up to date before every start (docs/installer.md "Included mods")
             const std::string wd = state.workdir.empty() ? workdir : state.workdir;
@@ -1399,14 +1439,13 @@ struct App {
         case Screen::Build:
             if (sel == 3) {
                 proc.kill();
-                building = false;
                 fail("The installation was cancelled.");
             }
             break;
         case Screen::Checking:
             if (checking) check_proc.kill();
             checking = false;
-            if (launch_mode) play(); else go(Screen::Welcome);
+            if (launch_mode) play(); else go_start();
             break;
         case Screen::UpdateAvail:
             if (sel == 0) { opt = state.options; start_plan(false, true); }
@@ -1449,11 +1488,14 @@ struct App {
             if (back == Screen::PickInfo) begin_pick(msg_pick, disc_refresh ? Screen::DiscNeeded : Screen::Options); else go(back);
             break;
         }
-        case Screen::Done:
+        case Screen::Done: {
+            const int apk = setup::android_build_exists(cur_workdir()) ? 1 : 0, disc = spare_disc_size() ? 1 : 0;   // the rows between Play now and Quit
             if (sel == 0) play();
-            else if (sel == 1 && setup::android_build_exists(cur_workdir())) start_plan(false, false, true);
+            else if (apk && sel == 1) start_plan(false, false, true);
+            else if (disc && sel == 1 + apk) {}   // only says something
             else quit = true;
             break;
+        }
         case Screen::Failed: {
             const int np = (int)paragraphs(fail_msg).size();   // the reason rows come first
             if (sel < np) break;
@@ -1477,6 +1519,12 @@ struct App {
         }
         case Screen::Interrupted:
             if (sel == 0) begin_report(Screen::Welcome); else go(Screen::Welcome);
+            break;
+        case Screen::BuildAgain:
+            if (sel == 0) { opt = state.options; start_plan(true); }
+            else if (sel == 1) { keep_old_game = true; play(); }
+            else if (sel == 2) begin_report(Screen::BuildAgain);
+            else go(Screen::Welcome);
             break;
         case Screen::DiscNeeded:
             if (sel == 1 && !disc_keys.empty()) { disc_refresh = true; pick_extra = disc_keys.front(); opt = state.options; opt.clear_discs(); begin_pick(Pick::Disc, Screen::DiscNeeded); }
@@ -1538,6 +1586,9 @@ struct App {
             break;
         case Screen::DiscNeeded:
             skip_disc();
+            break;
+        case Screen::BuildAgain:
+            if (launch_mode) { keep_old_game = true; play(); } else go(Screen::Welcome);
             break;
         case Screen::Report:
             if (!rep_working) go(rep_back);
@@ -1837,8 +1888,10 @@ struct App {
             vis = sel - top;
         }
         if (!view_opened) { view.set_open(true); view_opened = true; }
-        view.render(canvas, make_scene(pg, vis), (double)now_ms());
-        if (view.animating()) dirty = true;   // keep drawing while something moves
+        const psp_sddialog::SetScene sc = make_scene(pg, vis);
+        view.still_ = building;
+        view.render(canvas, sc, (double)now_ms());
+        glides = !view.at_rest(sc);
     }
 
     void present() {
@@ -1981,6 +2034,14 @@ static int import_dlc_cli(const std::string& from, const std::string& workdir) {
     return r.ok ? 0 : 1;
 }
 
+// --remove-old-releases --dir DIR: run by the plans as their last step, after a build; no window. Only for a game that was built from this release.
+static int remove_old_releases_cli(const std::string& root, const std::string& workdir) {
+    const setup::GameVersion g = setup::game_version(setup::find_layout(root), workdir);
+    if (!g.known || g.old) { std::printf("the game in %s was not built from this release: nothing is removed\n", workdir.c_str()); return 0; }
+    setup::remove_old_releases(root, workdir, [](const std::string& line) { std::printf("%s\n", line.c_str()); std::fflush(stdout); });
+    return 0;
+}
+
 // Unpacks the bundled release, with a small window that only shows a progress bar (title carries the text).
 static std::string unpack_payload_with_window(const std::filesystem::path& exe, const setup::Payload& pl,
                                               const std::filesystem::path& dest, bool quiet) {
@@ -2033,7 +2094,7 @@ int main(int argc, char** argv) {
     bool autostart = false;
     bool headless = false, play = false, launch = false;
     std::string unpack_to, report_text, report_step, migrated_from, uninstall_mode;
-    bool uninstall_cli = false;
+    bool uninstall_cli = false, remove_old = false;
     std::vector<std::pair<std::string, std::string>> extras;
     std::vector<std::string> pass_args;   // this start's options, for the restart from a moved release folder
     for (int i = 1; i < argc; i++) pass_args.push_back(argv[i]);
@@ -2061,6 +2122,7 @@ int main(int argc, char** argv) {
         else if (a == "--unpack") next(unpack_to);
         else if (a == "--migrated-from") next(migrated_from);
         else if (a == "--uninstall") { uninstall_cli = true; if (i + 1 < argc && argv[i + 1][0] != '-') uninstall_mode = argv[++i]; }   // keep-saves | export=DIR | all   // internal: started from the moved release folder; tidy the old one   // single-file release: unpack the bundled release folder there and exit
+        else if (a == "--remove-old-releases") remove_old = true;
         else if (a == "--headless") headless = true;
         else if (a == "--autostart") autostart = true;   // test aid: with --iso and --dir, open the window straight on the install (as if Start installing was chosen)
         else if (a == "--extra" && i + 1 < argc) {
@@ -2084,6 +2146,10 @@ int main(int argc, char** argv) {
         if (dir.empty()) { std::fprintf(stderr, "--import-dlc needs --dir DIR\n"); return 2; }
         return import_dlc_cli(import_dlc_from, dir);
     }
+    if (remove_old) {
+        if (dir.empty()) { std::fprintf(stderr, "--remove-old-releases needs --dir DIR\n"); return 2; }
+        return remove_old_releases_cli(root.empty() ? setup::self_exe().parent_path().string() : root, dir);
+    }
     SDL_SetMainReady();
     // The install record (written by the wizard) is read early: once a game is installed, the release folder belongs in the
     // install folder (item: no work folder in the home folder). Older installs unpacked it to data_dir(): it is moved there
@@ -2105,7 +2171,7 @@ int main(int argc, char** argv) {
                 const std::filesystem::path home_copy = dest;
                 dest = setup::release_home(early_state.workdir) / ("v" + pl.version);
                 std::error_code mec;
-                if (std::filesystem::exists(home_copy / ".payload-ok", mec) && setup::move_release(home_copy, dest).empty())
+                if (!setup::is_link(home_copy) && std::filesystem::exists(home_copy / ".payload-ok", mec) && setup::move_release(home_copy, dest).empty())
                     setup::finish_release_move(home_copy, dest);
             }
             std::string err = unpack_payload_with_window(self, pl, dest, headless || !unpack_to.empty());
@@ -2123,6 +2189,15 @@ int main(int argc, char** argv) {
         root = base ? base : ".";
         SDL_free(base);
         while (root.size() > 1 && (root.back() == '/' || root.back() == '\\')) root.pop_back();
+    }
+    // Started from the path of an earlier version (a Steam entry): its files are gone, go on with the release that took over (payload.h).
+    if (const std::filesystem::path now = setup::moved_release(root); !now.empty()) {
+        std::vector<std::string> av{(now / setup::self_exe().filename()).string()};
+        av.insert(av.end(), pass_args.begin(), pass_args.end());
+        std::string serr;
+        const bool window = report_text.empty() && !uninstall_cli && !headless && !play && shots.empty();   // the others answer on this console
+        if (window && setup::spawn_detached(av, {}, now.string(), &serr)) return 0;
+        root = now.string();
     }
     if (!migrated_from.empty()) setup::finish_release_move(migrated_from, root);
     else if (unpack_to.empty() && !headless && installed_wd(early_state) && setup::under_data_dir(root) &&
@@ -2175,6 +2250,9 @@ int main(int argc, char** argv) {
         std::string wd = play_dir.empty() ? state.workdir : play_dir;
         std::string err;
         if (wd.empty() || !setup::game_installed(wd)) { std::fprintf(stderr, "no installed game found%s\n", wd.empty() ? "" : (" in " + wd).c_str()); return 1; }
+        if (const setup::GameVersion g = setup::game_version(layout, wd); g.old)
+            std::fprintf(stderr, "note: this game was built from %s, not from this release (version %s): start the installer to build it again\n",
+                         g.game.empty() ? "an earlier version" : ("version " + g.game).c_str(), g.release.c_str());
         setup::migrate_included_mods(layout, wd, state.iso);
         return setup::launch_game(wd, &err) ? 0 : (std::fprintf(stderr, "%s\n", err.c_str()), 1);
     }
@@ -2237,7 +2315,7 @@ int main(int argc, char** argv) {
         app.opt.set("hd_textures", "1");
         app.br.open(setup::home_dir(), false);
         int n = 0;
-        auto shot = [&](const char* name) { for (int f = 0; f < 90; f++) { app.render_page(); if (!app.view.animating()) break; SDL_Delay(16); } app.render_page(); write_ppm(app.canvas, shots + "/" + name + ".ppm"); n++; };
+        auto shot = [&](const char* name) { for (int f = 0; f < 90; f++) { app.render_page(); SDL_Delay(16); } app.render_page(); write_ppm(app.canvas, shots + "/" + name + ".ppm"); n++; };
         app.layout_problem.clear();
         app.go(Screen::Welcome); shot("1_welcome");
         app.pick = Pick::Iso; app.go(Screen::Waiting); shot("2_waiting");
@@ -2265,6 +2343,14 @@ int main(int argc, char** argv) {
         app.prog.start_ms = (long long)now_ms() - 7 * 60 * 1000; app.prog.compile_i = 183; app.prog.compile_n = 474; app.prog.compile_start_ms = (long long)now_ms() - 4 * 60 * 1000;
         app.go(Screen::Build, 3); shot("5_build");
         app.go(Screen::Done); shot("6_done");
+        {   // with a disc image that can go
+            const std::string was = app.iso;
+            app.iso = shots + "/game/Dissidia 012.iso";
+            { std::ofstream(app.iso) << std::string(4096, '\0'); }
+            app.go(Screen::Done, 1); shot("6b_done_disc");
+            std::error_code e2; fs::remove(app.iso, e2);
+            app.iso = was;
+        }
         app.fail_msg = "A step failed (exit code 1); see setup.log in the install folder.";
         app.log_path = (std::filesystem::path(shots) / "setup.log").string();   // a log to offer (the rows need the file)
         { std::ofstream(app.log_path) << "example\n"; }
@@ -2294,6 +2380,10 @@ int main(int argc, char** argv) {
         app.osk.begin(u"What went wrong", u"The compile step stops", 300, true);
         app.go(Screen::ReportText); shot("9c_report_text");
         app.go(Screen::Interrupted); shot("9d_interrupted");
+        app.old_game = {true, true, "0.1.39", "0.1.40"};
+        app.go(Screen::BuildAgain); shot("9e_build_again");
+        app.old_game.game.clear();
+        app.go(Screen::BuildAgain); shot("9f_build_again_unknown");
         std::printf("%d screenshots in %s\n", n, shots.c_str());
         SDL_Quit();
         return 0;
@@ -2320,6 +2410,7 @@ int main(int argc, char** argv) {
     if (app.installed() && app.layout_problem.empty()) {
         if (setup::update_check_enabled(app.state.workdir)) app.begin_check(false);
         else if (launch) app.play();
+        else app.ask_build();
     }
 
     while (!app.quit) {
@@ -2382,8 +2473,11 @@ int main(int argc, char** argv) {
         if (app.building) app.pump_build();
         app.update_input();
         int64_t t = now_ms();
-        if (app.dirty || ((app.building || app.rep_working) && t - app.last_draw > 250)) {
-            app.dirty = false;   // before drawing: the settings view asks for the next frame while it animates
+        if (app.dirty) app.last_asked = t;
+        // A picture costs processor time that the compiler could use: a running build gets four a second, smooth ones only right after a key.
+        // The four a second also show a change that no key made on a screen at rest.
+        if (app.dirty || (app.glides && !(app.building && t - app.last_asked > 1000)) || t - app.last_draw > 250) {
+            app.dirty = false;
             app.present();
             app.last_draw = t;
         }

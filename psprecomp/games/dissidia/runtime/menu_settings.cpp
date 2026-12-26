@@ -16,6 +16,7 @@
 #include "hle/psp_hle_adhoc.h"
 #include "gim_decode.h"
 #include "menu_layer.h"
+#include "prompt_glyphs.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
 #include "package_mods.h"
 #include "psp_tex_pack.h"
@@ -277,6 +278,7 @@ bool g_ui_hd_ok = false;
 void draw_hand_on(dissidia::MenuLayer& g_layer, float x, float y, float alpha) {
     if (!g_ui_hd_ok && psp_texpack_watched(kUiSheetTexId, g_ui_hd, g_ui_hd_w, g_ui_hd_h) && g_ui_hd_w >= 128 && g_ui_hd_h >= 128) {
         g_ui_hd_ok = true;
+        psp_texpack_unwatch(kUiSheetTexId);
         std::fprintf(stderr, "[MENUSET] pointing hand from the HD texture (%dx%d)\n", g_ui_hd_w, g_ui_hd_h);
     }
     if (g_ui_hd_ok) {
@@ -440,7 +442,7 @@ void draw_sub_row(float ox, float oy0, int sel, bool two) {   // sel: 0 = Tag Te
     g_layer.begin(std::max(2, psp_sddialog::output_scale()));
     g_layer.opacity = g_rows_opacity;
     for (int rr = 0; rr < (two ? 2 : 1); rr++) {
-        const float oy = oy0 + 16.f * static_cast<float>(rr); const char* label = rr == 0 ? kTagLabel : "Training"; const char* help = rr == 0 ? kTagHelp : "Practice in a one-on-one battle: no KO, refills, CPU actions, last-hit numbers (pause, Select).";
+        const float oy = oy0 + 16.f * static_cast<float>(rr); const char* label = rr == 0 ? kTagLabel : "Training"; const std::string help = rr == 0 ? std::string(kTagHelp) : dissidia::prompt_text("Practice in a one-on-one battle: no KO, refills, CPU actions, last-hit numbers (pause, {select}).");
     const float sa = rr == sel ? g_sub_sel * appear : 0.f, ia = rr == sel ? (1.f - g_sub_sel) * appear : appear;
     if (ia > 0.f) {   // idle: the thin line under the row, like the retail sub-rows
         g_layer.band(ox + 12.f, oy + 10.4f, 470.f, oy + 11.1f, [&](float x, float) {
@@ -697,6 +699,7 @@ void title_ink_update() {
     std::vector<uint8_t> px; int w = 0, h = 0;
     if (!psp_texpack_watched(kTitleSheetTexId, px, w, h) || w < 512 || h < 512) return;   // retail colours until an HD image shows up
     g_title_ink_done = true;
+    psp_texpack_unwatch(kTitleSheetTexId);
     const float f = w / 512.f;
     std::vector<std::array<float, 4>> ink;   // r, g, b, luminance of the opaque label pixels (NEW GAME / LOAD GAME / EXTRAS)
     for (int y = int(443 * f); y < int(495 * f); y++)

@@ -13,6 +13,8 @@ void psp_fx_set_ssr(int level);
 
 /// True when any of the effects is on.
 bool psp_screenfx_active();
+/// Once per present: the effects' textures go when all effects have been off for PSP_FX_IDLE_PRESENTS presents (psp_post.h).
+void psp_screenfx_idle();
 /// The game module reports the stage being fought (-1 = unknown / no battle); used for per-stage lighting looks.
 void psp_set_stage_id_provider(int (*fn)());
 int psp_stage_id();

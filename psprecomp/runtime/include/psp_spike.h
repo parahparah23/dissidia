@@ -19,7 +19,7 @@ namespace psp_spike {
 enum Ph { P_GE = 0, P_PRESENT, P_PRIM, P_VTX, P_TEX, P_TEXPACK, P_PIPE, P_RTCAP, P_RTPERSIST, P_FX, P_IP, P_HUD, P_RQLOCK, P_N };
 inline const char* const kPhName[P_N] = {"ge_list", "present", "prim", "vtx_decode", "tex_bind", "texpack_load", "pipeline", "rt_capture", "rt_persist",
                                          "fx_track", "ip_apply", "menu_hud", "rq_lock"};
-constexpr int kHleSlots = 256;
+constexpr int kHleSlots = 512;   // = HLE_TRACE_MAX_SLOTS (psp_hle_dispatch.cpp)
 
 inline uint64_t ticks() {
 #if defined(__x86_64__) || defined(__i386__)
@@ -39,8 +39,10 @@ struct Frame {
 };
 inline Frame g_f;                       // game thread only
 inline thread_local bool tl_game = false;   // set by psp_perfline::game_frame_end
-inline const int spike_ms = [] { const char* e = std::getenv("PSPRECOMP_SPIKE_MS"); return e && e[0] ? std::atoi(e) : 100; }();
-inline const bool enabled = spike_ms > 0;
+// Functions, not variables: the order in which two inline variables are set up at start is not defined across object
+// files, and on Windows the second one was set from a first one that was still 0 (the logger was always off there).
+inline int limit_ms() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_SPIKE_MS"); return e && e[0] ? std::atoi(e) : 100; }(); return v; }
+inline bool enabled() { return limit_ms() > 0; }
 
 struct Scope {
     Ph p; uint64_t t0;

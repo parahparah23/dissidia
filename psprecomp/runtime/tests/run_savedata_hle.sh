@@ -9,7 +9,7 @@ rt="$here/.."
 inc="${1:-${PSPRECOMP_OUTPUT_DIR:-/home/claude/recomp/psprecomp_work/output}/include}"
 out="${TMPDIR:-/tmp}/test_savedata_hle"
 g++ -std=c++17 -O1 -I"$rt/include" -I"$inc" -o "$out" \
-  "$here/test_savedata_hle.cpp" \
+  "$here/test_savedata_hle.cpp" "$here/stub_wmap.cpp" \
   "$rt/src/hle/psp_savedata_crypto.cpp" "$rt/src/hle/psp_savedata_dialog.cpp" "$fonts" \
   $(pkg-config --cflags --libs freetype2) -lpthread
 "$out"

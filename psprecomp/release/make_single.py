@@ -27,7 +27,7 @@ def main():
         sys.exit("version too long")
     tmp = a.output + ".zip.tmp"
     root = os.path.abspath(a.release_dir)
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for dp, dns, fns in os.walk(root):
             dns.sort()
             for name in sorted(dns) + sorted(fns):

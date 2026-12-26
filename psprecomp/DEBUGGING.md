@@ -64,6 +64,9 @@ PSPRECOMP_CROSS_MID=1 cargo run --release -- recompile analysis.json \
 cmake -B runtime/build -S runtime && cmake --build runtime/build -j$(sysctl -n hw.ncpu)
 cmake -B runtime/build-debug -S runtime -DCMAKE_BUILD_TYPE=Debug
 cmake --build runtime/build-debug -j$(sysctl -n hw.ncpu)
+# Release objects have no debug info. -DPSPRECOMP_DEBUG_INFO=ON writes it (the machine code stays the same): source lines for
+# addr2line, a profiler or the module+offset of a crash file. For a crash offset of a release, build that release's sources with it
+# and link without -s. Function names alone need only the link without -s.
 
 # Unit gates
 ./runtime/build/test_vfpu                                              # 118 tests
@@ -183,8 +186,9 @@ at the symptom site and let normal runs capture it.
 
 ## 6. Runtime debug socket (TCP 9999; loopback in a tagged release, all interfaces in dev builds)
 
-Started automatically (`runtime/src/psp_debug_socket.cpp`). One command per line via `nc`;
-multiple concurrent clients supported. **v2 framing:** every command replies
+Started automatically in dev builds (`runtime/src/psp_debug_socket.cpp`). It can write the game's memory and files, so a tagged
+release opens it only when `PSPRECOMP_DEBUG_PORT=<port>` asks for it (`0` keeps it closed in any build); a connection whose first line is a
+browser's HTTP request is closed. One command per line via `nc`; multiple concurrent clients supported. **v2 framing:** every command replies
 `OK <len>\n` + `<len>` payload bytes, or `ERR <reason>\n` — malformed input is never
 silently dropped. Full protocol details in the issue #35 section below.
 
@@ -778,7 +782,8 @@ window with SNR > 70 dB means decode + sink are bit-faithful.
 Findings: (1) `sceAudioOutput*Blocking` slept one full grain *after* the guest's own decode
 time, so the producer ran at ~92 % of real time -> ~320 dropouts/50 s. Pacing is now real
 backpressure (`psp_audio_pace`: block until the sink ring is drained to `PSPRECOMP_AUDIO_LAT_MS`,
-default 64 ms; absolute-timeline sleep when the sink is off), sources only start draining once
+default 64 ms, or with `PSPRECOMP_AUDIO_ADAPT=1` to what the machine needs, docs/ENV_FLAGS.md;
+absolute-timeline sleep when the sink is off), sources only start draining once
 primed, so a stall costs one clean re-buffer. (2) The game reserves channels with
 `sceAudioChReserve(-1, 256)` then switches the movie channel with
 `sceAudioSetChannelDataLen(ch, 2048)`; the stub ignored it, so only 256 of every 2048 decoded

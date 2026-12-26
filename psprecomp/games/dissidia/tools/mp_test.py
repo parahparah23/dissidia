@@ -86,6 +86,7 @@ class Copy:
         egl = os.environ.get('MP_EGL_VENDOR') or '/usr/share/glvnd/egl_vendor.d/10_nvidia.json'   # (MP_EGL_VENDOR: another vendor file, e.g. Mesa's when the NVIDIA driver is not loaded)
         if os.path.exists(egl):
             env['__EGL_VENDOR_LIBRARY_FILENAMES'] = egl
+        env.setdefault('PSPRECOMP_NETSYNC_EVERY', '1')   # the desync check at every frame: a split gets its exact frame, and the checks count compared frames
         if FAST:
             env.update(self.fast_env)
         env.update(self.env)

@@ -21,7 +21,9 @@
 #include <cstdint>
 #include <ctime>
 #include <memory>
+#include <functional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace psp_sddialog {
@@ -121,12 +123,29 @@ std::shared_ptr<const SdTheme> theme();
 enum class Kind { Load, Save };
 enum class Result { Running, Selected, Cancelled };
 
+// How a hint shows a button: one of the PSP's shapes, a letter in a ring (A, B, X, Y) or a cap with a word on it.
+struct SdButton {
+    enum Look { Cross, Circle, Square, Triangle, Letter, Cap } look = Cross;
+    std::string word;           // the letter, the word on the cap, the name of the shape: what a sentence calls the button
+    bool operator==(const SdButton& o) const { return look == o.look && word == o.word; }
+};
+// The buttons the hints name, as the device in use has them; the PSP's own when nothing else is set. (psp_sd_buttons.h fills it.)
+struct SdButtons {
+    SdButton cross{SdButton::Cross, "Cross"}, circle{SdButton::Circle, "Circle"}, square{SdButton::Square, "Square"}, triangle{SdButton::Triangle, "Triangle"};
+    SdButton l{SdButton::Cap, "L"}, r{SdButton::Cap, "R"}, start{SdButton::Cap, "Start"}, select{SdButton::Cap, "Select"};
+    bool marks = false;         // every button is drawn (letters, keys); false: a hint says the names of Square, Triangle and Start
+    bool keys = false;          // they are keys of a keyboard, which types into the on-screen keyboard directly
+    auto tied() const { return std::tie(cross, circle, square, triangle, l, r, start, select, marks, keys); }
+    bool operator==(const SdButtons& o) const { return tied() == o.tied(); }
+};
+
 // RGBA8 canvas of (SCREEN_W*scale) x (SCREEN_H*scale) pixels (byte order
 // R,G,B,A in memory; uint32 = 0xAABBGGRR on LE). Always opaque once rendered.
 // design_h: the height in design units (SCREEN_H; the settings screen is taller on a tall window, see ge_draw_tall_rows).
 struct Canvas {
     int scale, dh, w, h;
     std::vector<uint32_t> px;
+    std::vector<uint64_t> cells;   // what each square of CELL x CELL design units shows (see DrawList); empty: not known
     explicit Canvas(int s = 1, int design_h = SCREEN_H)
         : scale(s < 1 ? 1 : (s > MAX_SCALE ? MAX_SCALE : s)), dh(design_h < SCREEN_H ? SCREEN_H : design_h),
           w(SCREEN_W * scale), h(dh * scale),
@@ -134,8 +153,17 @@ struct Canvas {
     static constexpr uint32_t rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
         return uint32_t(r) | uint32_t(g) << 8 | uint32_t(b) << 16 | uint32_t(a) << 24;
     }
-    void clear(uint32_t c) { px.assign(px.size(), c); }
+    void clear(uint32_t c) { px.assign(px.size(), c); cells.clear(); }
 };
+constexpr int CELL = 8;   // design units, the side of the squares `cells` describes
+// A rectangle of pixels (x1, y1: just past the end).
+struct PxRect {
+    int x0, y0, x1, y1;
+    bool empty() const { return x0 >= x1 || y0 >= y1; }
+};
+// The parts of a w x h picture whose squares (`cell` pixels wide) differ between `was` and `now`, as rectangles; squares that are up to `gap` apart
+// in a row are taken together. The whole picture when one of the two is not known.
+void changed_parts(const std::vector<uint64_t>& was, const std::vector<uint64_t>& now, int w, int h, int cell, int gap, std::vector<PxRect>& out);
 
 class ListDialog {
 public:
@@ -153,15 +181,17 @@ public:
     // Bumped whenever what render() would draw changes (selection/scroll/begin).
     uint32_t revision() const { return rev_; }
     void render(Canvas& c) const;
-    // Shows the "Triangle: Manage saves" hint (the HLE opens Settings > Saves on that button); `label` replaces its text
-    // (e.g. when cloud saves wait for a choice).
-    void set_manage_hint(bool on, const std::string& label = "Triangle: Manage saves") {
+    // Shows the "Triangle: Manage saves" hint (the HLE opens Settings > Saves on that button); `label` replaces what it says
+    // the button does (e.g. when cloud saves wait for a choice).
+    void set_manage_hint(bool on, const std::string& label = "Manage saves") {
         if (manage_ != on || manage_label_ != label) { manage_ = on; manage_label_ = label; ++rev_; }
     }
+    void set_buttons(const SdButtons& b) { if (!(btn_ == b)) { btn_ = b; ++rev_; } }
 
 private:
     bool manage_ = false;
-    std::string manage_label_ = "Triangle: Manage saves";
+    std::string manage_label_ = "Manage saves";
+    SdButtons btn_;
     Kind kind_ = Kind::Load;
     std::vector<SaveEntry> entries_;
     bool confirm_cross_ = true;
@@ -216,14 +246,17 @@ struct SetRow {
     float progress = 0.f;       // Progress: 0..1
     int steps = 0, cur = 0;     // Slider: number of positions (>= 2) and the current one
     bool selectable() const { return kind != SetKind::Header; }
+    auto tied() const { return std::tie(kind, id, label, value, help, badge, cost, can_dec, can_inc, disabled, on, progress, steps, cur); }
+    bool operator==(const SetRow& o) const { return tied() == o.tied(); }
 };
 constexpr int SET_MAX_IDS = 1024;
-struct SetCat { std::string name; int icon = 0; };   // icon: see settings_icon()
+struct SetCat { std::string name; int icon = 0; bool operator==(const SetCat& o) const { return icon == o.icon && name == o.name; } };   // icon: see settings_icon()
 struct SetKeyboardState {    // the text-entry modal
     bool active = false;
     std::string title, text;
     bool secret = false, shift = false, symbols = false;
     int row = 0, col = 0;    // focused key (pad / keyboard)
+    bool operator==(const SetKeyboardState& o) const { return std::tie(active, title, text, secret, shift, symbols, row, col) == std::tie(o.active, o.title, o.text, o.secret, o.shift, o.symbols, o.row, o.col); }
 };
 struct SetDialog {                            // a question over the settings screen (e.g. restart now / later)
     bool active = false;
@@ -233,6 +266,7 @@ struct SetDialog {                            // a question over the settings sc
     int hover = -1;
     int qr_n = 0;                             // > 0: a QR code (qr_n x qr_n modules, 1 = dark, row by row) is drawn at the left of the text
     std::vector<uint8_t> qr;
+    bool operator==(const SetDialog& o) const { return std::tie(active, title, text, buttons, sel, hover, qr_n, qr) == std::tie(o.active, o.title, o.text, o.buttons, o.sel, o.hover, o.qr_n, o.qr); }
 };
 struct SetTest {                              // the Test Controls screen (full screen, replaces the settings list)
     bool active = false;
@@ -265,6 +299,7 @@ struct SetScene {
     int press_row = -1;                       // a row held down by the pointer
     int device = 0;                           // 0 pad, 1 keyboard / mouse, 2 touch: which hints and cursors to show
     bool confirm_cross = true;
+    SdButtons btn;                            // the pad's own buttons by their place (cross: the bottom one), which the menu reads without the layout
     bool in_sub = false;                      // the page is a sub-menu: Back goes up one level instead of closing
     bool hide_side = false;                   // no category sidebar: the list and the description panel use the full width (single-page screens such as the setup wizard)
     bool focus_tabs = false;                  // the category list (left) has the focus; Back there closes
@@ -272,6 +307,9 @@ struct SetScene {
     SetKeyboardState kb;
     SetDialog dlg;
     SetTest test;
+    // Would it look the same? (Test Controls show the controller live: never.) A new field belongs in here too.
+    auto tied() const { return std::tie(title, crumbs, cats, cat, rows, sel, hover_row, hover_cat, hover_back, hover_part, press_row, device, confirm_cross, btn, in_sub, hide_side, focus_tabs, brand, kb, dlg); }
+    bool operator==(const SetScene& o) const { return !test.active && !o.test.active && tied() == o.tied(); }
 };
 struct SetRect {
     float x = 0, y = 0, w = 0, h = 0;
@@ -297,27 +335,34 @@ public:
     bool closed() const { return !open_ && p_open_ <= 0.001f; }
     bool opening_or_closing() const { return (open_ && p_open_ < 0.999f) || (!open_ && p_open_ > 0.001f); }
     void page_changed(int dir);               // the active category changed (dir +1 = to a later one, -1 = earlier, 0 = sub-menu level)
-    void rows_changed() { rows_reset_ = true; }   // a different list is shown: jump the scroll instead of gliding
+    void rows_changed() { rows_reset_ = moving_ = true; }   // a different list is shown: jump the scroll instead of gliding
     void bump(int row_id);                    // a value was changed by the user: pulse that row
     // Draws a frame (advances the animation by the time since the previous call).
     void render(Canvas& c, const SetScene& s, double now_ms);
     const SetGeom& geom() const { return g_; }
     bool translucent() const { return translucent_; }
-    // True while something moves (the caller keeps drawing at the frame rate); false once everything has settled.
-    bool animating() const { return animating_; }
+    // The screen would look as it did the last time: nothing changed or glides any more, and the background and the pulsing marks, which move on
+    // their own, have come to rest (a few seconds after the last change; they start again with the next one). The caller need not draw it again.
+    bool at_rest(const SetScene& s) const;
+    // Drawing it now would show nothing that cannot wait: at rest, or only what moves on its own is left and that was drawn a moment ago.
+    bool can_wait(const SetScene& s, double now_ms) const;
     // Scrolling by hand (wheel, a dragged finger): pixels in design units, positive = down. `momentum` = a fling speed to coast on.
-    void scroll_by(float dy) { scroll_target_ += dy; manual_scroll_ = true; }
-    void fling(float v) { fling_v_ = v; }
-    void follow_selection() { manual_scroll_ = false; }
-    void scroll_cats(float dy) { cat_scroll_t_ += dy; cat_manual_ = true; }   // the category list (left)
+    void scroll_by(float dy) { scroll_target_ += dy; manual_scroll_ = moving_ = true; }
+    void fling(float v) { fling_v_ = v; moving_ = true; }
+    void follow_selection() { manual_scroll_ = false; moving_ = true; }
+    void scroll_cats(float dy) { cat_scroll_t_ += dy; cat_manual_ = moving_ = true; }   // the category list (left)
     float scroll_max() const { return scroll_max_; }
     float scroll_pos() const { return scroll_; }
-    void set_scroll_pos(float p) { scroll_ = scroll_target_ = p; manual_scroll_ = true; }
+    void set_scroll_pos(float p) { scroll_ = scroll_target_ = p; manual_scroll_ = moving_ = true; }
     // state; public only so the renderer (psp_settings_render.inc) can drive it
     SetGeom g_;
-    bool open_ = false, animating_ = false, rows_reset_ = true, manual_scroll_ = false;
+    bool open_ = false, rows_reset_ = true, manual_scroll_ = false;
+    bool moving_ = true; float calm_ = 0.f;   // something glides; how far what moves on its own has come to rest (1: it stands still)
+    bool still_ = false;                      // set by a caller that draws seldom: what moves on its own comes to rest at once
+    double busy_ms_ = 0; SetScene shown_; const void* shown_theme_ = nullptr;   // the last change, what was drawn last
     float p_open_ = 0.f;
     double last_ms_ = -1, t_ = 0;
+    double amb_t_ = 0; float amb_help_ = 0;   // t_ and help_t_ as they are drawn: up to 40 steps a second, however often something else needs a picture
     float scroll_ = 0, scroll_target_ = 0, scroll_max_ = 0, fling_v_ = 0;
     float cat_scroll_ = 0, cat_scroll_t_ = 0, cat_scroll_max_ = 0; bool cat_manual_ = false; int cat_follow_ = -1;   // category list scrolling
     bool translucent_ = false;                // this frame leaves part of the canvas transparent (the iris)
@@ -330,10 +375,14 @@ public:
     float knob_[SET_MAX_IDS] = {}, fill_[SET_MAX_IDS] = {}, pulse_[SET_MAX_IDS] = {};
     bool knob_init_[SET_MAX_IDS] = {};
     std::string last_val_[SET_MAX_IDS];
-    float help_t_ = 0; std::string help_key_; std::vector<std::string> help_lines_;   // description panel: auto-scroll and wrapped text
+    float help_t_ = 0, help_cyc_ = 0; std::string help_key_;   // help_cyc_: how long one pass of a text that does not fit takes (0: it fits)
+    std::vector<std::string> help_lines_;   // description panel: auto-scroll and wrapped text
     float kb_p_ = 0.f, kb_fx_ = 0, kb_fy_ = 0, kb_fw_ = 30.f;
     int ring_ = 0;
 };
+// Frees what the settings screen keeps from picture to picture (the scaled artwork, the panels) and the canvas it was drawn on; the next render()
+// paints them again. For the thread that calls render(); the memory itself, some 30 MB on a large window, goes on a thread of its own (a few ms).
+void settings_free_images(std::shared_ptr<Canvas> canvas = nullptr);
 // The keys of the text-entry modal (also used for navigation). Rect coordinates are filled in by SettingsView::render.
 std::vector<std::vector<SetKey>> settings_keyboard(bool shift, bool symbols);
 
@@ -345,8 +394,14 @@ void overlay_clear();                    // deactivates it
 bool overlay_fetch(std::vector<uint32_t>& out, int* w = nullptr, int* h = nullptr, bool* translucent = nullptr);   // translucent: pixels carry alpha (the settings screen's opening circle shows the game around it)
 // Settings-menu overlay: a second slot drawn over (instead of) the dialog one,
 // so opening the menu during a save dialog does not disturb it.
-void menu_overlay_publish(const Canvas& c, bool translucent = false);
+// The canvas itself is shown, not a copy: the next picture may be drawn into it, inside menu_overlay_draw().
+void menu_overlay_publish(const std::shared_ptr<const Canvas>& c, bool translucent = false);
+void menu_overlay_draw(const std::function<void()>& draw);   // runs draw() while no presenter looks at the overlay
 void menu_overlay_clear();
+// For the presenter: calls fn with the overlay that shows now (false: none), without a copy, so fn is brief. `serial` changes with every publish:
+// a picture that is on the graphics card already need not go there again. `cells` (may be empty) with changed_parts() tells which parts of it do.
+struct OverlayPic { const uint32_t* px; int w, h; bool translucent; uint64_t serial; const std::vector<uint64_t>& cells; int cell; };
+bool overlay_view(const std::function<void(const OverlayPic&)>& fn);
 
 // ---------------------------------------------------------------------------
 // On-screen keyboard (sceUtilityOsk, e.g. naming the player): a text field and
@@ -361,11 +416,13 @@ public:
     Result update(uint32_t buttons, int64_t now_ms);   // Selected = Done (never Cancelled)
     const std::u16string& text() const { return text_; }
     uint32_t revision() const { return rev_; }
+    void set_buttons(const SdButtons& b) { if (!(btn_ == b)) { btn_ = b; ++rev_; } }
     void render(Canvas& c) const;
     bool pointer(float x, float y, bool click);   // mouse: select (and with `click` press) the key under x, y (design units); false = not over a key
 
 private:
     std::u16string title_, text_;
+    SdButtons btn_;
     int max_ = 16;
     bool confirm_cross_ = true, armed_ = false, lower_ = false;
     int row_ = 1, col_ = 0;

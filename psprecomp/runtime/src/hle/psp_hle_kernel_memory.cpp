@@ -311,7 +311,7 @@ uint32_t psp_kmem_bump_alloc_named_r2(uint32_t size, const char* name) {
 }
 
 // ---- High region (region 3): guest addresses above the 64 MB RAM ----
-// Guest memory is rdram + psp_off(addr) over a 128 MB mapping (psp_memory.h). Guest 0x0C800000-0x0FFFFFFF (56 MB) is
+// Guest memory is rdram + psp_off(addr) over one mapping (psp_memory.h). Guest 0x0C800000-0x0FFFFFFF (56 MB) is
 // mapped, unused by the PSP, and handed out ONLY through psp_kmem_bump_alloc_hi. Every guest-pointer range check that
 // can see such a block must use psp_guest_ok / psp_guest_addr_ok instead of a hard-coded `< 0x0C000000`.
 static_assert(PSP_HI_RAM_BASE >= PSP_RAM_BASE + PSP_VRAM_BASE + 0x00800000U,

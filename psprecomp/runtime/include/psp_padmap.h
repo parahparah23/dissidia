@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+struct PspPrompts;   // psp_runtime.h
+
 namespace padmap {
 
 // The PSP button bits (as sceCtrl) and the camera pseudo-button (not a PSP button: Camera re-center).
@@ -35,10 +37,13 @@ bool layout_is_default(const std::string& guid);
 // without an input, else "".
 std::string bind(const std::string& guid, int action, int input);
 void reset(const std::string& guid);                // back to the defaults (the saved entry is cleared)
-std::string input_name(int input, int style /*PspPromptStyle*/, bool deck);
-std::string describe(const Layout& l, int action, int style, bool deck);   // "A + LT" or "Unbound"
+std::string input_name(int input, int style /*PspPromptStyle*/, bool deck, int type);   // type: SDL_GameControllerType, for the PlayStation pads' Share and Options
+std::string describe(const Layout& l, int action, int style, bool deck, int type);   // "A + LT" or "Unbound"
 std::string mask_name(uint32_t mask);                // "Cross", "R + Cross", "Camera re-center"
 int  action_of_mask(uint32_t mask);                  // -1 when no row stands for it
+// The input that presses exactly `mask` (a chord does not count), -1 = none. Of several: a face button, then a shoulder, a trigger, Back / Start,
+// a stick click, the rest.
+int input_for(const Layout& l, uint32_t mask);
 
 // ---- keyboard ----
 struct KeyBind { SDL_Keycode key; uint32_t mask; };
@@ -47,9 +52,19 @@ uint32_t key_mask(SDL_Keycode k);                   // 0 = not bound
 SDL_Keycode first_key(uint32_t mask);               // the first key bound to exactly this mask, SDLK_UNKNOWN if none
 bool key_reserved(SDL_Keycode k);                   // Esc, F1, F6-F9, F11 ...: used by the game / settings, cannot be rebound
 std::string key_names(int action);                  // "X, Return"
+std::string key_label(SDL_Keycode k);               // the short word on a key's cap: "SPACE", "PGUP", "KP5"
+SDL_Keycode latin_key(const SDL_Keysym& k);         // the key pressed; a letter key that types no Latin letter is the one a US keyboard has there
+// The key of the map a key press stands for. A bound key is itself; else a key of the number row is its digit (AZERTY types a sign there) and a
+// letter key is latin_key(), so the default keys work on other keyboards too.
+SDL_Keycode game_key(const SDL_Keysym& k);
 std::string bind_key(int action, SDL_Keycode key);  // like bind(); saved
 void reset_keys();
 bool keys_are_default();
+
+// ---- button prompts ----
+// Fills p.button for p.style (PspPromptStyle): where on the pad each PSP button is and what is printed there, or its key. `labels`: SDL names this
+// pad's face buttons by what is printed on them (a Nintendo pad's A is the right one). `type` as for input_name.
+void prompt_buttons(PspPrompts& p, const Layout& l, bool deck, bool labels, int type);
 
 // ---- identification ----
 struct PadInfo {

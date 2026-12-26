@@ -22,12 +22,14 @@
 #include "psp_platform.h"
 #include "psp_ge_draw.h"
 #include "hle/psp_upnp.h"
+#include "psp_quit.h"
 #ifdef __ANDROID__
 #include "psp_android.h"
 #endif
 #ifndef _WIN32
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <sys/un.h>
 #endif
 
 #include <algorithm>
@@ -36,11 +38,14 @@
 #include <atomic>
 #include <cstdarg>
 #include <chrono>
+#include <condition_variable>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -167,7 +172,9 @@ struct Match {
     std::vector<uint8_t> hello_opt;
     std::vector<uint8_t> last_acc, last_data;   // the game's latest accept payload / data message, replayed to overflow members when the room starts
     std::map<Mac, MPeer> peers;
-    int64_t next_hello = 0, next_ping = 0;
+    int64_t next_hello = 0, last_hello = 0, next_ping = 0;
+    int64_t fast_until = 0;              // hellos go out at the quick pace until then
+    std::map<Mac, std::pair<int, int64_t>> greet;   // players that just came into the group -> hellos still to send straight to them, when the next one
     uint32_t data_id = 1;
     std::vector<OutData> outq;           // data messages not acknowledged yet (retransmitted until acked, see periodic())
 };
@@ -207,6 +214,7 @@ std::mutex g_mu;
 std::condition_variable_any* g_unused = nullptr;
 bool g_enabled = true;
 const char* g_off_reason = "Off (PSPRECOMP_ADHOC=0)";
+bool g_mac_known = false;   // the MAC and the nickname are set (game thread)
 bool g_net_ready = false;
 std::atomic<bool> g_stop{false};
 int g_sock = -1;
@@ -229,7 +237,9 @@ sockaddr_in g_relay_addr{};
 bool g_relay_resolved = false, g_relay_resolve_failed = false, g_relay_ok = false;
 uint64_t g_relay_cookie = 0;
 int g_relay_players = 0;
-int64_t g_relay_hello_next = 0, g_relay_resolve_next = 0, g_relay_ok_at = 0, g_relay_resolved_at = 0;
+int64_t g_relay_hello_next = 0, g_relay_ok_at = 0;
+int64_t g_relay_resolve_next = 0, g_relay_resolve_wait = 0;   // the next name lookup, and how long after it the one after that
+std::string g_dns_for;                    // the server a lookup thread works on, "" = none
 int64_t g_relay_last_rx = 0;              // anything heard from the server
 // Direct paths (Internet mode): the relay introduces two players (INTRO / PEER, relay version 2), both send T_PUNCH to
 // the other's public and LAN address, and once one arrives packets go straight to its source. The relay stays the path
@@ -238,10 +248,14 @@ struct Direct {
     sockaddr_in pub{}, lan{}, active{};
     int state = 0;                     // 0 none, 1 punching, 2 up
     int64_t started = 0, last_rx = 0, next_punch = 0, asked = 0, up_at = 0;
+    int64_t retry = 0;                 // state 0: when to ask the server again
+    int asks = 0, fails = 0;           // INTROs without an answer; hole punches in a row that found no path
+    bool tell = false;                 // introduced by the other side: the server has to learn our LAN address too
     uint32_t sweep = 0;                // punch round counter (port prediction)
     std::string reason;                // why this player is reached through the relay (last failure), shown in the notification
 };
 std::map<Mac, Direct> g_direct;
+int64_t g_intro_next = 0;              // the server handles one INTRO of a client every 250 ms and drops the others
 struct ConnTold { int mode = 0; int64_t since = 0; };   // per player of the group: 0 nothing shown yet, 1 "connected directly" shown, 2 "via relay" shown
 std::map<Mac, ConnTold> g_conn_told;
 int g_relay_version = 0;
@@ -259,6 +273,15 @@ constexpr int MAX_GOSSIP = 64;
 uint64_t addr_key(const sockaddr_in& a) { return ((uint64_t)ntohl(a.sin_addr.s_addr) << 16) | ntohs(a.sin_port); }
 
 bool g_adhoc_init = false, g_ctl_init = false, g_match_init = false;
+constexpr int64_t PARK_US = 10000000;     // so long after the game ended sceNetAdhoc and sceNetAdhocctl the network thread leaves the server and sleeps
+int64_t g_idle_since = 0;                 // when it ended them, 0 = in use
+bool g_parked = false;
+std::condition_variable g_wake;           // with g_mu
+void in_use(bool& flag, bool on) {        // g_adhoc_init / g_ctl_init; caller holds g_mu
+    flag = on;
+    if (g_adhoc_init || g_ctl_init) { g_idle_since = 0; g_wake.notify_all(); }
+    else if (!g_idle_since) g_idle_since = now_us();
+}
 bool g_connected = false;
 char g_group[8] = {0};
 int g_next_handler = 1;
@@ -380,6 +403,22 @@ bool same_group(const Mac& m) {
            std::strncmp(it->second.group, g_group, 8) == 0;
 }
 
+// The address of a message to the whole group. Internet mode sends a broadcast through the server, which copies it to
+// everyone in the room; with one other player in the group and a direct path to it, it goes straight there. Caller holds g_mu.
+Mac everyone() {
+    const Mac all{0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    if (!g_relay_mode) return all;
+    const Mac* one = nullptr;
+    for (auto& [m, p] : g_peers) {
+        if (!same_group(m)) continue;
+        if (one) return all;
+        one = &m;
+    }
+    if (!one) return all;
+    auto it = g_direct.find(*one);
+    return it != g_direct.end() && it->second.state == 2 && now_us() - it->second.last_rx < 3000000 ? *one : all;
+}
+
 void queue_ctl(int flag, int err) {
     for (auto& [id, h] : g_handlers) {
         Ev e; e.kind = 0; e.func = h.first; e.arg = h.second; e.a = flag; e.b = err;
@@ -410,6 +449,7 @@ void match_send(Match& m, const Mac& to, uint8_t op, const std::vector<uint8_t>&
 }
 
 bool match_rel() { static const bool on = !(std::getenv("PSPRECOMP_ADHOC_MATCHREL_OLD") && std::atoi(std::getenv("PSPRECOMP_ADHOC_MATCHREL_OLD")) != 0); return on; }
+bool hello_old() { static const bool on = std::getenv("PSPRECOMP_ADHOC_HELLO_OLD") != nullptr; return on; }   // a hello every second for as long as the lobby is open
 constexpr int64_t MATCH_REXMT_US = 400000;        // retransmit period of join / accept / data
 // 8 s -> 12 s: above the 10 s silence limit (peer_expiry_us), so a lossy link's gap drops a peer in one place only.
 #define MATCH_ACCEPT_TIMEOUT_US (peer_expiry_old() ? 8000000 : 12000000)   // an accepted request that never becomes established
@@ -789,6 +829,23 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
 }
 
 // ---- beacons / packet intake ----
+std::atomic<bool> g_beacon_now{false};   // the next beacon goes out at once (the group changed, the server answered, someone came in)
+constexpr int64_t HELLO_US = 1000000, HELLO_CALM_US = 2200000;   // the pace of the lobby's hello (several KB to the whole group): while things change / afterwards. The game gets the event of an unchanged one every 2 s at most and asks for one hello in 5 s.
+// A ping of a member got lost within the last 20: a hello travels in several pieces and is lost with any of them, so it stays at the quick pace.
+bool group_loses_packets() {   // caller holds g_mu
+    for (auto& [mac, st] : g_ping) if (same_group(mac) && std::find(st.window.begin(), st.window.end(), false) != st.window.end()) return true;
+    return false;
+}
+// A player came into our group: it lists us with our next hello. In a lobby that is calm it gets that at once, and alone.
+void member_came_in(const Mac& mac) {   // caller holds g_mu
+    const int64_t t = now_us();
+    g_beacon_now = true;   // without it the newcomer does not know our group yet and drops the hello
+    for (auto& [id, m] : g_match) {
+        if (!m.started || m.mode == 2) continue;
+        if (t < m.fast_until) m.next_hello = std::min(m.next_hello, std::max(t + 60000, m.last_hello + 300000));
+        else m.greet[mac] = {3, t + 60000};
+    }
+}
 void handle_beacon(const Mac& src, const sockaddr_in& from, const uint8_t* body, size_t len) {
     if (len < 32 + 8 + 2) return;   // older beacons end here; newer ones append a peer list
     {   // matchmaking by mod set: 'M' 'T' <len> <tag> after the game bytes (absent = vanilla); another tag = not a peer for us
@@ -797,6 +854,7 @@ void handle_beacon(const Mac& src, const sockaddr_in& from, const uint8_t* body,
         std::string tag; if (at + 3 <= len && body[at] == 'M' && body[at + 1] == 'T' && at + 3 + body[at + 2] <= len) tag.assign((const char*)body + at + 3, body[at + 2]);
         if (tag != g_net_tag) { g_peers.erase(src); g_tag_mismatch_at = now_us(); return; }
     }
+    const bool was_member = same_group(src);
     Peer& p = g_peers[src];
     bool fresh = p.last_seen == 0;
     p.addr = from;
@@ -826,6 +884,7 @@ void handle_beacon(const Mac& src, const sockaddr_in& from, const uint8_t* body,
         if (at + 3 <= len && body[at] == 'G' && body[at + 1] == 'D') { const size_t n = std::min<size_t>(body[at + 2], sizeof p.game_data); if (at + 3 + n <= len) { std::memcpy(p.game_data, body + at + 3, n); p.game_len = (uint8_t)n; } }
     }
     if (fresh) ANOTE("peer %s (\"%s\") at %s:%u", mac_str(src).c_str(), p.nick, inet_ntoa(from.sin_addr), ntohs(from.sin_port));
+    if (!was_member && same_group(src)) member_came_in(src);
 }
 
 struct Reasm {
@@ -845,7 +904,10 @@ void handle_frag(const Mac& src, const sockaddr_in& from, const uint8_t* body, s
     const uint32_t id = get32(body + 6);
     const uint8_t idx = body[10], count = body[11], type = body[12];
     if (count == 0 || count > MAX_FRAGS || idx >= count || type < T_PDP || type > T_PTP) return;
-    if (g_reasm.size() > 64) return;   // bounded memory
+    if (!same_group(src)) return;   // the server copies a lobby's hellos to the whole room, fights included: nothing of another group is ever taken
+    if (type == T_MATCH && idx == 0 && len > 13 + 8 && body[13 + 8] == MO_HELLO)   // one lost piece loses the hello, but its sender is still there
+        for (auto& [mid, m] : g_match) { auto it = m.peers.find(src); if (m.port == get16(body + 13 + 6) && it != m.peers.end() && it->second.s == MPeer::HELLO) it->second.last_seen = now_us(); }
+    if (g_reasm.size() > 64 && !g_reasm.count({src, id})) g_reasm.erase(std::min_element(g_reasm.begin(), g_reasm.end(), [](auto& a, auto& b) { return a.second.first < b.second.first; }));   // bounded memory: the oldest incomplete one goes
     Reasm& r = g_reasm[{src, id}];
     if (r.count == 0) { r.count = count; r.type = type; r.parts.resize(count); r.first = now_us(); }
     if (r.count != count || r.parts[idx].size()) return;
@@ -967,17 +1029,25 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
                 if (dd && now_us() - d0 >= (int64_t)(std::atof(dd) * 1e6)) return;
             }
             Direct& dp = dit->second;
-            if (d[4] == T_PUNCH) {
-                if (blen < 6 || std::memcmp(body, g_mac.data(), 6) != 0) return;
+            auto same = [&](const sockaddr_in& a) { return a.sin_port && a.sin_addr.s_addr == from.sin_addr.s_addr && a.sin_port == from.sin_port; };
+            // The two sides come up a moment apart, and the first one sends everything straight at once. While punching, any
+            // packet from an address the relay introduced counts as the punch: waiting for the next punch (up to 500 ms when
+            // one is lost) would drop the fight's packets until then.
+            const bool punch = d[4] == T_PUNCH, early = !punch && dp.state == 1 && (same(dp.pub) || same(dp.lan));
+            if (punch || early) {
+                if (punch && (blen < 6 || std::memcmp(body, g_mac.data(), 6) != 0)) return;
                 if (dp.state != 2) ANOTE("direct: path to %s is up (%s:%u)", mac_str(src).c_str(), inet_ntoa(from.sin_addr), ntohs(from.sin_port));
-                if (dp.state != 2) dp.up_at = now_us();
+                if (dp.state != 2) {   // tell the other side before the first packet that goes straight there (an older build ignores those until a punch came)
+                    dp.up_at = now_us(); dp.next_punch = dp.up_at + 40000; dp.asks = dp.fails = 0; dp.tell = false;
+                    send_raw(from, T_PUNCH, std::vector<uint8_t>(src.begin(), src.end()));
+                }
                 // The ping so far went through the relay (the lobby toast showed 825 / 477 ms for a 7 ms LAN peer): start the smoothing over on the direct path.
                 // PSPRECOMP_PING_KEEP=1: keep the relay's numbers (the old behaviour).
                 if (dp.state != 2) { static const bool keep = std::getenv("PSPRECOMP_PING_KEEP") != nullptr; auto pg = g_ping.find(src); if (!keep && pg != g_ping.end()) { PingStat& st = pg->second; st.srtt_ms = -1; st.var_ms = 0; st.ever = false; st.outstanding.clear(); st.window.clear(); st.high = 0; } }
                 dp.active = from; dp.state = 2; dp.last_rx = now_us(); dp.reason.clear();
-                return;
+                if (punch) return;
             }
-            if (dp.state != 2 || dp.active.sin_addr.s_addr != from.sin_addr.s_addr || dp.active.sin_port != from.sin_port) return;
+            if (dp.state != 2 || !same(dp.active)) return;
             dp.last_rx = now_us();
             if (d[4] == T_RELAY || d[4] == T_BEACON) return;
             dispatch_packet(d[4], src, from, body, blen);
@@ -990,8 +1060,13 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
                 std::memcpy(&g_relay_cookie, body + 1, 8);
                 g_relay_hello_next = 0;   // answer at once
             } else if (body[0] == RO_OK && blen >= 3) {
-                if (!g_relay_ok) ANOTE("connected to %s", g_relay_host_shown.c_str());
+                if (!g_relay_ok) {   // what was sent before went nowhere
+                    ANOTE("connected to %s", g_relay_host_shown.c_str());
+                    g_beacon_now = true;
+                    for (auto& [id, m] : g_match) m.next_hello = now_us() + 60000;
+                }
                 g_relay_ok = true; g_relay_ok_at = now_us();
+                g_relay_resolve_failed = false; g_relay_resolve_next = g_relay_resolve_wait = 0;
                 g_relay_players = get16(body + 1);
                 if (blen >= 4) g_relay_version = body[3];
             } else if (body[0] == RO_PEER && blen >= 19 && !g_direct_off) {   // introduced: punch to both of its addresses
@@ -1004,19 +1079,14 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
                     a.sin_port = htons(get16(p + 4));
                     return a;
                 };
-                dp.pub = addr(body + 7);
+                const sockaddr_in to = addr(body + 7);
+                if (to.sin_addr.s_addr != dp.pub.sin_addr.s_addr || to.sin_port != dp.pub.sin_port) dp.fails = 0;   // a new address: a new chance
+                else if (dp.state == 0 && dp.fails && psp_netplay_in_battle()) return;   // no path at this address before: not during a fight
+                dp.pub = to;
                 dp.lan = addr(body + 13);
                 if (dp.state == 0) { dp.started = now_us(); dp.next_punch = 0; }
-                dp.state = 1;
-                if (now_us() - dp.asked > 2000000) {   // introduced by the other side's request: send ours too, so the relay learns our LAN
-                    dp.asked = now_us();                // address and introduces us again with both (two players behind one router)
-                    std::vector<uint8_t> b{RO_INTRO};
-                    b.insert(b.end(), m.begin(), m.end());
-                    const uint8_t* ip = (const uint8_t*)&g_lan_ip;
-                    b.insert(b.end(), ip, ip + 4);
-                    put16(b, (uint16_t)g_my_port);
-                    send_raw(g_relay_addr, T_RELAY, b);
-                }
+                dp.state = 1; dp.asks = 0;
+                if (now_us() - dp.asked > 2000000) dp.tell = true;   // introduced by the other side's request: send ours too, so the relay learns our LAN address and introduces us again with both (two players behind one router)
                 char pub[32], lan[32];
                 std::snprintf(pub, sizeof pub, "%s:%u", inet_ntoa(dp.pub.sin_addr), ntohs(dp.pub.sin_port));
                 std::snprintf(lan, sizeof lan, "%s:%u", inet_ntoa(dp.lan.sin_addr), ntohs(dp.lan.sin_port));
@@ -1103,20 +1173,26 @@ void send_beacons() {
     }
     game_trailer();
     std::vector<sockaddr_in> targets;
-    for (int i = 0; i < g_span; i++) {
-        uint16_t port = (uint16_t)(g_base_port + i);
-        if (port == g_my_port) continue;
-        sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(port);
-        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); targets.push_back(a);
-        a.sin_addr.s_addr = htonl(INADDR_BROADCAST); targets.push_back(a);
-        for (uint32_t bc : lan_broadcasts()) { a.sin_addr.s_addr = bc; targets.push_back(a); }
-    }
-    for (auto& a : g_extra_peers) targets.push_back(a);
     // every peer we hear gets our beacon directly too: if only one direction's broadcast gets through, both still find
     // each other
     static const bool direct_beacon = !std::getenv("PSPRECOMP_ADHOC_NODIRECTBEACON");
-    if (direct_beacon) for (auto& [m, pe] : g_peers) if (pe.addr.sin_port && pe.addr.sin_addr.s_addr && pe.addr.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) targets.push_back(pe.addr);
     int64_t now = now_us();
+    // The whole port range by broadcast (Wi-Fi sends those at its lowest rate, in everyone's air time) while nobody is
+    // known, then every 5 s: a newcomer's own search finds us, and the known players get this beacon directly.
+    static int64_t next_search = 0;
+    const bool search = !direct_beacon || g_peers.empty() || now >= next_search;
+    if (search) {
+        next_search = now + 5000000;
+        for (int i = 0; i < g_span; i++) {
+            uint16_t port = (uint16_t)(g_base_port + i);
+            sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(port);
+            if (port != g_my_port) { a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); targets.push_back(a); }
+            a.sin_addr.s_addr = htonl(INADDR_BROADCAST); targets.push_back(a);   // (our own port too: another machine has the same one)
+            for (uint32_t bc : lan_broadcasts()) { a.sin_addr.s_addr = bc; targets.push_back(a); }
+        }
+        for (auto& a : g_extra_peers) targets.push_back(a);
+    }
+    if (direct_beacon) for (auto& [m, pe] : g_peers) if (pe.addr.sin_port && pe.addr.sin_addr.s_addr && !(search && pe.addr.sin_addr.s_addr == htonl(INADDR_LOOPBACK))) targets.push_back(pe.addr);
     for (auto it = g_gossip.begin(); it != g_gossip.end();) {
         if (it->second < now) { it = g_gossip.erase(it); continue; }
         sockaddr_in a{}; a.sin_family = AF_INET;
@@ -1215,31 +1291,6 @@ void net_check(int64_t t) {
     if (g_relay_mode && g_relay_ok && g_relay_last_rx && t - g_relay_last_rx > 6000000)
         psp_net_notice("server_lost", 30, "Lost the connection to the server (nothing for %d s)", (int)((t - g_relay_last_rx) / 1000000));
     if (!g_connected) { g_ping.clear(); g_direct.clear(); g_conn_told.clear(); return; }
-    if (g_relay_mode && g_relay_ok && g_relay_version >= 2 && !g_direct_off) {   // ask the relay to introduce us to the others
-        if (!g_lan_ip) {   // our address toward the relay (the route's source address; no packet is sent)
-            const int fd = (int)socket(AF_INET, SOCK_DGRAM, 0);
-            if (fd >= 0) {
-                if (connect(fd, (const sockaddr*)&g_relay_addr, sizeof g_relay_addr) == 0) {
-                    sockaddr_in me{}; socklen_t ml = sizeof me;
-                    if (getsockname(fd, (sockaddr*)&me, &ml) == 0) g_lan_ip = me.sin_addr.s_addr;
-                }
-                psp_plat::close_socket(fd);
-            }
-        }
-        for (auto& [mac, p] : g_peers) {
-            if (!same_group(mac)) continue;
-            Direct& dp = g_direct[mac];
-            if (dp.state == 0 && t - dp.asked > 15000000) {
-                dp.asked = t;
-                std::vector<uint8_t> b{RO_INTRO};
-                b.insert(b.end(), mac.begin(), mac.end());
-                const uint8_t* ip = (const uint8_t*)&g_lan_ip;
-                b.insert(b.end(), ip, ip + 4);
-                put16(b, (uint16_t)g_my_port);
-                send_raw(g_relay_addr, T_RELAY, b);
-            }
-        }
-    }
     for (auto it = g_direct.begin(); it != g_direct.end();)   // players who left
         if (!g_peers.count(it->first) || !same_group(it->first)) it = g_direct.erase(it); else ++it;
     conn_toasts(t);
@@ -1285,6 +1336,41 @@ void net_check(int64_t t) {
     }
 }
 
+// Internet mode: ask the relay to introduce us to the others, one at a time (several at once would be dropped but for the
+// first). No answer: again after 1.5 s, from the fourth time on every 15 s. A hole punch that found no path is tried
+// again after 15 s, 30 s, 1, 2 and 4 minutes, then every 5 minutes, and never during a fight. Caller holds g_mu.
+void ask_introductions(int64_t t) {
+    if (t < g_intro_next || !g_connected || !g_relay_mode || !g_relay_ok || g_relay_version < 2 || g_direct_off) return;
+    const bool battle = psp_netplay_in_battle();
+    const Mac* who = nullptr; Direct* best = nullptr;
+    for (auto& [mac, p] : g_peers) {
+        if (!same_group(mac)) continue;
+        Direct& dp = g_direct[mac];
+        if (dp.state == 2 || !(dp.tell || (dp.state == 0 && t >= dp.retry && !(battle && dp.fails)))) continue;
+        if (!best || dp.asked < best->asked) { best = &dp; who = &mac; }
+    }
+    if (!best) return;
+    if (!g_lan_ip) {   // our address toward the relay (the route's source address; no packet is sent)
+        const int fd = (int)socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd >= 0) {
+            if (connect(fd, (const sockaddr*)&g_relay_addr, sizeof g_relay_addr) == 0) {
+                sockaddr_in me{}; socklen_t ml = sizeof me;
+                if (getsockname(fd, (sockaddr*)&me, &ml) == 0) g_lan_ip = me.sin_addr.s_addr;
+            }
+            psp_plat::close_socket(fd);
+        }
+    }
+    g_intro_next = t + 300000;
+    best->asked = t; best->tell = false; best->asks++;
+    best->retry = t + (best->asks < 4 ? 1500000 : 15000000);
+    std::vector<uint8_t> b{RO_INTRO};
+    b.insert(b.end(), who->begin(), who->end());
+    const uint8_t* ip = (const uint8_t*)&g_lan_ip;
+    b.insert(b.end(), ip, ip + 4);
+    put16(b, (uint16_t)g_my_port);
+    send_raw(g_relay_addr, T_RELAY, b);
+}
+
 void periodic() {
     int64_t t = now_us();
     std::lock_guard<std::mutex> lk(g_mu);
@@ -1299,6 +1385,7 @@ void periodic() {
     }
     if (g_scan_due && t >= g_scan_due) { g_scan_due = 0; queue_ctl(CTL_SCAN, 0); }
     if (t >= g_next_net_check) { g_next_net_check = t + 1000000; net_check(t); }
+    ask_introductions(t);
     for (auto& [mac, dp] : g_direct) {   // punch while trying, keep the path (and the routers' mappings) alive once up
         if (dp.state == 0 || t < dp.next_punch) continue;
         if (dp.state == 1 && t - dp.started > 8000000) {
@@ -1307,16 +1394,17 @@ void periodic() {
             std::snprintf(lan, sizeof lan, "%s:%u", inet_ntoa(dp.lan.sin_addr), ntohs(dp.lan.sin_port));
             (void)lan; dp.reason = std::string("no reply from ") + pub + " in 8 s (NAT/firewall, yours or theirs)";
             ANOTE("direct: no answer from %s; staying on the relay", mac_str(mac).c_str());
-            dp.state = 0;
+            dp.state = 0; dp.tell = false;
+            dp.retry = t + std::min<int64_t>(300000000, 15000000ll << std::min(dp.fails++, 5));
             continue;
         }
         if (dp.state == 2 && t - dp.last_rx > 3000000) {
             dp.reason = "direct path silent for 3 s (NAT mapping dropped?)";
             ANOTE("direct: path to %s went quiet; back to the relay", mac_str(mac).c_str());
-            dp.state = 0;
+            dp.state = 0; dp.retry = dp.asked + 15000000;
             continue;
         }
-        dp.next_punch = t + (dp.state == 1 ? 100000 : 500000);
+        dp.next_punch = t + (dp.state == 1 ? 100000 : t - dp.up_at < 400000 ? 40000 : 500000);   // (just up: several, so that one lost punch does not leave the other side deaf)
         std::vector<uint8_t> b(mac.begin(), mac.end());
         if (dp.state == 2) send_raw(dp.active, T_PUNCH, b);
         else {
@@ -1344,8 +1432,14 @@ void periodic() {
     for (auto& [id, m] : g_match) {
         if (!m.started) continue;
         if ((m.mode == 1 || m.mode == 3) && t >= m.next_hello) {
-            m.next_hello = t + std::clamp<int64_t>(m.hello_us, 200000, 1000000);
-            if (g_connected) match_send(m, Mac{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, MO_HELLO, m.hello_opt);
+            m.last_hello = t;
+            m.next_hello = t + std::clamp<int64_t>(m.hello_us, 200000, t < m.fast_until || hello_old() || group_loses_packets() ? HELLO_US : HELLO_CALM_US);
+            if (g_connected) match_send(m, everyone(), MO_HELLO, m.hello_opt);
+        }
+        for (auto it = m.greet.begin(); it != m.greet.end();) {
+            auto& [left, due] = it->second;
+            if (left > 0 && t >= due) { left--; due = t + HELLO_US; if (same_group(it->first)) match_send(m, it->first, MO_HELLO, m.hello_opt); }
+            if (left <= 0) it = m.greet.erase(it); else ++it;
         }
         if (t >= m.next_ping) {
             // Keep-alive to every peer we have a request or a link with. A pending request stays until it is accepted
@@ -1450,6 +1544,41 @@ void periodic() {
 
 void apply_pending_config();
 void relay_service();
+void send_bye() { if (g_relay_mode && g_relay_ok) send_raw(g_relay_addr, T_RELAY, std::vector<uint8_t>(1, RO_BYE)); }   // caller holds g_mu
+
+// Outside Communications mode the player is in nobody's room, sends nothing and the thread does not run. Returns true
+// when it slept. Settings changed meanwhile are applied after it.
+bool park() {
+    std::unique_lock<std::mutex> lk(g_mu);
+    if (!g_idle_since || now_us() - g_idle_since < PARK_US) return false;
+    send_bye();
+    g_relay_ok = false; g_relay_players = 0;
+    g_peers.clear(); g_gossip.clear();
+    g_parked = true;
+    ANOTE("Communications mode was left: the network sleeps");
+#ifdef __ANDROID__
+    lk.unlock();
+    psp_android_wifi_multicast_lock(false); psp_android_wifi_low_latency_lock(false);
+    lk.lock();
+#endif
+    g_wake.wait(lk, [] { return g_stop.load() || !g_idle_since; });
+    g_parked = false;
+    g_relay_hello_next = g_relay_resolve_next = g_relay_resolve_wait = 0;
+#ifdef __ANDROID__
+    lk.unlock();
+    psp_android_wifi_multicast_lock(true); psp_android_wifi_low_latency_lock(true);
+#endif
+    return true;
+}
+// The process ends (main thread; a stopped game thread may still hold the lock): the others see this player leave at once instead of 8 s later.
+void leave_at_quit() {
+    std::unique_lock<std::mutex> lk(g_mu, std::try_to_lock);
+    for (int i = 0; !lk.owns_lock() && i < 50; i++) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); (void)lk.try_lock(); }
+    if (!lk.owns_lock()) return;
+    send_bye();
+    g_stop = true;   // no new HELLO
+    g_wake.notify_all();
+}
 
 void net_thread() {
     load_lag_cfg();
@@ -1471,14 +1600,20 @@ void net_thread() {
         }
         flush_delayed();
         int64_t t = now_us();
-        if (t >= next_beacon) {
-            next_beacon = t + 500000;
+        if (t >= next_beacon || (t >= next_beacon - 400000 && g_beacon_now)) {
+            next_beacon = t + 500000; g_beacon_now = false;
             std::lock_guard<std::mutex> lk(g_mu);
             send_beacons();
         }
         { static const char* sw = std::getenv("PSPRECOMP_ADHOC_TEST_TOLAN"); static int64_t sw_at = sw ? t + (int64_t)(std::atof(sw) * 1e6) : -1;   // test aid: Settings > Network = LAN after <s> seconds
           if (sw_at >= 0 && t >= sw_at) { sw_at = -1; psp_adhoc_configure(false, "", "", ""); } }
-        if (t >= next_tick) { next_tick = t + 10000; apply_pending_config(); relay_service(); periodic(); }
+        if (t >= next_tick) {
+            next_tick = t + 10000; apply_pending_config(); relay_service(); periodic();
+            if (park()) {   // what the socket took in meanwhile is old
+                for (int i = 0; i < 4096 && recvfrom(g_sock, reinterpret_cast<char*>(buf), (int)sizeof buf, psp_plat::kMsgDontWait, nullptr, nullptr) > 0; i++) {}
+                g_delayed.clear(); next_beacon = 0; next_tick = 0;
+            }
+        }
     }
 }
 
@@ -1504,13 +1639,10 @@ void apply_pending_config() {
         if (!g_cfg_dirty) return;
         g_cfg_dirty = false;
         peers = g_cfg_peers; relay = g_relay_mode;
-        if (g_relay_ok) {   // tell the old server we are leaving
-            std::vector<uint8_t> bye(1, RO_BYE);
-            send_raw(g_relay_addr, T_RELAY, bye);
-        }
+        if (g_relay_ok) send_raw(g_relay_addr, T_RELAY, std::vector<uint8_t>(1, RO_BYE));   // tell the old server we are leaving
         g_peers.clear(); g_gossip.clear(); g_extra_peers.clear();
         g_relay_resolved = g_relay_resolve_failed = g_relay_ok = false;
-        g_relay_cookie = 0; g_relay_players = 0; g_relay_hello_next = 0; g_relay_resolve_next = 0;
+        g_relay_cookie = 0; g_relay_players = 0; g_relay_hello_next = g_relay_resolve_next = g_relay_resolve_wait = 0;
         for (auto& [id, m] : g_match) m.peers.clear();
         ANOTE("network: %s%s", relay ? "Internet via " : "LAN", relay ? g_cfg_server.c_str() : "");
     }
@@ -1545,7 +1677,47 @@ void apply_pending_config() {
     if (!g_relay_mode) g_extra_peers = ps;
 }
 
-// Network thread: keeps the registration with the relay server alive (resolve, hello, cookie).
+// The address of the relay server. A name is looked up in a thread of its own: that can take many seconds, and the
+// network thread carries the packets of a fight. A numeric address is there at once.
+void look_up_relay(const std::string& server) {
+    std::string host = server, port = "27500";
+    const size_t c = server.rfind(':');
+    if (c != std::string::npos) { host = server.substr(0, c); port = server.substr(c + 1); }
+    auto look = [=](int flags) {
+        addrinfo hints{}; hints.ai_family = AF_INET; hints.ai_socktype = SOCK_DGRAM; hints.ai_flags = flags;
+        addrinfo* res = nullptr;
+        const int rc = getaddrinfo(host.c_str(), port.c_str(), &hints, &res);
+        const bool ok = rc == 0 && res;
+        if (!ok && (flags & AI_NUMERICHOST)) return false;
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_dns_for == server) g_dns_for.clear();
+        const bool wanted = server == g_cfg_server;   // false: the setting was changed meanwhile
+        if (wanted && ok) {
+            const sockaddr_in a = *(const sockaddr_in*)res->ai_addr;
+            if (!g_relay_resolved || (!g_relay_ok && (a.sin_addr.s_addr != g_relay_addr.sin_addr.s_addr || a.sin_port != g_relay_addr.sin_port))) {   // (a late answer does not take a server away that answers again)
+                g_relay_addr = a; g_relay_ok = false; g_relay_cookie = 0; g_relay_hello_next = 0;
+                ANOTE("relay %s is %s:%u", host.c_str(), inet_ntoa(a.sin_addr), ntohs(a.sin_port));
+            }
+            g_relay_resolved = true; g_relay_resolve_failed = false;
+            g_relay_host_shown = host;
+        } else if (wanted) {
+            if (!g_relay_resolve_failed) ANOTE("cannot look up %s: %s", host.c_str(), gai_strerror(rc));
+            g_relay_resolve_failed = true;
+        }
+        if (res) freeaddrinfo(res);
+        return true;
+    };
+    if (look(AI_NUMERICHOST)) return;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_dns_for == server) return;   // the lookup before this one still waits for its answer
+        g_dns_for = server;
+    }
+    std::thread([=] { look(0); }).detach();
+}
+
+// Network thread: keeps the registration with the relay server alive (lookup, hello, cookie). The name is looked up at the start and
+// again while the server does not answer (its address may have changed): after 5, 10, then every 20 s.
 void relay_service() {
     std::string server, room; bool need_resolve = false;
     const int64_t t = now_us();
@@ -1553,33 +1725,13 @@ void relay_service() {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_relay_mode) return;
         server = g_cfg_server; room = g_cfg_room;
-        need_resolve = (!g_relay_resolved && t >= g_relay_resolve_next) ||
-                       (g_relay_resolved && t - g_relay_resolved_at > 300000000);
-    }
-    if (need_resolve) {
-        std::string host = server, port = "27500";
-        size_t c = server.rfind(':');
-        if (c != std::string::npos) { host = server.substr(0, c); port = server.substr(c + 1); }
-        addrinfo hints{}; hints.ai_family = AF_INET; hints.ai_socktype = SOCK_DGRAM;
-        addrinfo* res = nullptr;
-        int rc = getaddrinfo(host.c_str(), port.c_str(), &hints, &res);   // may block: no lock held
-        std::lock_guard<std::mutex> lk(g_mu);
-        if (rc == 0 && res) {
-            sockaddr_in a = *(sockaddr_in*)res->ai_addr;
-            if (!g_relay_resolved || a.sin_addr.s_addr != g_relay_addr.sin_addr.s_addr || a.sin_port != g_relay_addr.sin_port) {
-                g_relay_addr = a; g_relay_ok = false; g_relay_cookie = 0;
-                ANOTE("relay %s is %s:%u", host.c_str(), inet_ntoa(a.sin_addr), ntohs(a.sin_port));
-            }
-            g_relay_resolved = true; g_relay_resolve_failed = false;
-            g_relay_resolved_at = now_us();
-            g_relay_host_shown = host;
-        } else {
-            if (!g_relay_resolve_failed) ANOTE("cannot look up %s: %s", host.c_str(), gai_strerror(rc));
-            g_relay_resolve_failed = true;
-            g_relay_resolve_next = now_us() + 5000000;
+        need_resolve = t >= g_relay_resolve_next && (!g_relay_resolved || (!g_relay_ok && t - g_relay_ok_at > 5000000));
+        if (need_resolve) {
+            g_relay_resolve_wait = std::clamp<int64_t>(g_relay_resolve_wait * 2, 5000000, 20000000);
+            g_relay_resolve_next = t + g_relay_resolve_wait;
         }
-        if (res) freeaddrinfo(res);
     }
+    if (need_resolve) look_up_relay(server);
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_relay_mode || !g_relay_resolved) return;
     if (g_relay_ok && t - g_relay_ok_at > 5000000) { g_relay_ok = false; ANOTE("relay stopped answering"); }
@@ -1622,16 +1774,105 @@ std::vector<sockaddr_in> parse_peers_list(const std::string& str) {
     return out;
 }
 
-// Starts the socket and thread on first use. Returns false when networking is off or failed.
-bool ensure_net() {
+// ---- the MAC of this installation ----
+// The game knows a player's Friend Card by the MAC and by a number it makes anew whenever the MAC differs from the one in the save. With another MAC
+// at every start friends collect copies of one player until other cards are overwritten. So a random MAC is kept in the file net_identity next to
+// settings.ini, with a hash of the machine: a game folder copied to another machine gets its own (the server throws out the older of two players with
+// one MAC). Not taken from the save: people share save files.
+Mac random_mac() {   // locally administered. (A host-name hash collides: every Steam Deck is called "steamdeck")
+    std::random_device rd;
+    const uint32_t r1 = rd(), r2 = rd();
+    return Mac{0x02, (uint8_t)(r1 >> 24), (uint8_t)(r1 >> 16), (uint8_t)(r1 >> 8), (uint8_t)r1, (uint8_t)r2};
+}
+uint64_t machine_hash() {   // 0 = this machine cannot be told from another one
+    std::string id;
+#ifdef _WIN32
+    char win[MAX_PATH] = {}, name[128] = {}; DWORD serial = 0, n = sizeof name;
+    if (GetWindowsDirectoryA(win, sizeof win) && GetVolumeInformationA(std::string(win, 3).c_str(), nullptr, 0, &serial, nullptr, nullptr, nullptr, 0) && GetComputerNameA(name, &n))
+        id = std::to_string(serial) + " " + name;
+#elif defined(__ANDROID__)
+    id = psp_android_device_id();
+#elif defined(__linux__)
+    for (const char* f : {"/etc/machine-id", "/var/lib/dbus/machine-id"}) if (id.empty()) { std::ifstream in(f); std::getline(in, id); }
+#endif
+    if (id.empty()) return 0;
+    uint64_t h = 0xCBF29CE484222325ull;
+    for (unsigned char c : "psprecomp net " + id) h = (h ^ c) * 0x100000001B3ull;
+    return h ? h : 1;
+}
+bool claim_mac(const Mac& m) {   // held until the process ends; false: another running copy on this machine has it
+#ifdef _WIN32
+    const HANDLE h = CreateMutexA(nullptr, FALSE, ("Global\\psprecomp-net-" + mac_str(m)).c_str());
+    if (h && GetLastError() != ERROR_ALREADY_EXISTS) return true;
+    if (h) CloseHandle(h);
+    return false;
+#elif defined(__linux__)   // a socket name in the abstract namespace: no file, gone with the process
+    const std::string name = "psprecomp-net-" + mac_str(m);
+    sockaddr_un a{}; a.sun_family = AF_UNIX;
+    std::memcpy(a.sun_path + 1, name.data(), name.size());
+    const int fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd >= 0 && ::bind(fd, (const sockaddr*)&a, (socklen_t)(offsetof(sockaddr_un, sun_path) + 1 + name.size())) == 0) return true;
+    if (fd >= 0) ::close(fd);
+    return false;
+#else
+    (void)m; return false;
+#endif
+}
+Mac own_mac() {
+    const uint64_t host = machine_hash();
+    if (!host) return random_mac();
+    const char* e = std::getenv("PSPRECOMP_SETTINGS");
+    const std::string s = e && *e ? e : "settings.ini";
+    const size_t at = s.find_last_of("/\\") + 1;   // npos + 1 = 0
+    const std::string path = s.compare(at, std::string::npos, "settings.ini") == 0 ? s.substr(0, at) + "net_identity" : s + ".net_identity";
+    unsigned v[6]; unsigned long long saved = 0;
+    Mac m{};
+    bool have = false;
+    if (FILE* f = std::fopen(path.c_str(), "rb")) {
+        have = std::fscanf(f, "%2x:%2x:%2x:%2x:%2x:%2x %16llx", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &saved) == 7 && saved == host && (v[0] & 3) == 2;
+        std::fclose(f);
+    }
+    if (have) for (int i = 0; i < 6; i++) m[i] = (uint8_t)v[i];
+    else {
+        m = random_mac();
+        if (FILE* f = std::fopen(path.c_str(), "wb")) { std::fprintf(f, "%s %016llx\n", mac_str(m).c_str(), (unsigned long long)host); std::fclose(f); }
+        else ANOTE("cannot write %s: another MAC at the next start", path.c_str());
+    }
+    if (claim_mac(m)) return m;
+    ANOTE("another running copy has this installation's MAC: a random one for this run");
+    return random_mac();
+}
+
+// The virtual MAC and the nickname. The game asks for the MAC after every save load, also when nobody wants to play online: nothing is opened or sent here.
+void ensure_mac() {
     static std::once_flag once;
     std::call_once(once, [] {
         const char* en = std::getenv("PSPRECOMP_ADHOC");
         if (en && en[0] == '0') { g_enabled = false; return; }
-        if (const char* dr = std::getenv("PSPRECOMP_ADHOC_DIRECT"); dr && dr[0] == '0') g_direct_off = true;
         const char* lg = std::getenv("PSPRECOMP_ADHOC_LOG");
         g_log = lg && (lg[0] == '1' || lg[0] == '2');
         g_trace = lg && lg[0] == '2';
+        const char* mc = std::getenv("PSPRECOMP_ADHOC_MAC");
+        unsigned m[6];
+        Mac mac;
+        if (mc && std::sscanf(mc, "%x:%x:%x:%x:%x:%x", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) == 6)
+            for (int i = 0; i < 6; i++) mac[i] = (uint8_t)m[i];
+        else mac = own_mac();
+        const char* nick = std::getenv("PSPRECOMP_ADHOC_NICK");
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_mac = mac;
+        std::snprintf(g_nick, sizeof g_nick, "%s", nick && *nick ? nick : (!g_game_nick.empty() ? g_game_nick.c_str() : "Player"));
+        g_mac_known = true;
+    });
+}
+
+// Starts the socket and thread on first use (Communications mode). Returns false when networking is off or failed.
+bool ensure_net() {
+    ensure_mac();
+    static std::once_flag once;
+    std::call_once(once, [] {
+        if (!g_enabled) return;
+        if (const char* dr = std::getenv("PSPRECOMP_ADHOC_DIRECT"); dr && dr[0] == '0') g_direct_off = true;
         if (const char* bp = std::getenv("PSPRECOMP_ADHOC_PORT")) g_base_port = std::atoi(bp);
         load_cfg_from_env();
         psp_plat::net_init();
@@ -1640,9 +1881,12 @@ bool ensure_net() {
         int one = 1;
         setsockopt(g_sock, SOL_SOCKET, SO_BROADCAST, PSP_SOCKOPT_CAST(&one), sizeof one);
         psp_plat::set_nonblocking(g_sock);
+#ifndef _WIN32
+        fcntl(g_sock, F_SETFD, FD_CLOEXEC);   // "Restart now" (exec) must not leave the port taken
+#endif
 #ifdef __ANDROID__
-        psp_android_wifi_multicast_lock();   // LAN broadcasts reach us (Wi-Fi power save filters them otherwise)
-        psp_android_wifi_low_latency_lock();   // and the radio does not sleep between packets (jitter)
+        psp_android_wifi_multicast_lock(true);   // LAN broadcasts reach us (Wi-Fi power save filters them otherwise)
+        psp_android_wifi_low_latency_lock(true);   // and the radio does not sleep between packets (jitter)
 #endif
         if (const char* sp = std::getenv("PSPRECOMP_ADHOC_SPAN")) g_span = std::clamp(std::atoi(sp), 1, 64);
         for (int i = 0; i < g_span && !g_my_port; i++) {
@@ -1659,26 +1903,11 @@ bool ensure_net() {
         if (g_my_port) psp_upnp_port(g_relay_mode ? 0 : (uint16_t)g_my_port);   // direct (LAN) play only: Internet goes through the server
         if (!g_my_port) { ANOTE("could not bind UDP ports %d-%d; ad-hoc networking off", g_base_port, g_base_port + g_span - 1); psp_plat::close_socket(g_sock); g_sock = -1; g_off_reason = "Off: could not bind a UDP port"; g_enabled = false; return; }
 
-        const char* mc = std::getenv("PSPRECOMP_ADHOC_MAC");
-        unsigned m[6];
-        if (mc && std::sscanf(mc, "%x:%x:%x:%x:%x:%x", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) == 6)
-            for (int i = 0; i < 6; i++) g_mac[i] = (uint8_t)m[i];
-        else {
-            // A random locally administered MAC per launch. (A host-name hash collides: every Steam
-            // Deck is called "steamdeck", and two players with one MAC would kick each other off a relay.)
-            std::random_device rd;
-            uint32_t r1 = rd(), r2 = rd();
-            g_mac = Mac{0x02, (uint8_t)(r1 >> 24), (uint8_t)(r1 >> 16), (uint8_t)(r1 >> 8), (uint8_t)r1, (uint8_t)r2};
-        }
-        const char* nick = std::getenv("PSPRECOMP_ADHOC_NICK");
-        {
-            std::lock_guard<std::mutex> lk(g_mu);
-            std::snprintf(g_nick, sizeof g_nick, "%s", nick && *nick ? nick : (!g_game_nick.empty() ? g_game_nick.c_str() : "Player"));
-        }
         g_cfg_dirty = true;   // the network thread resolves the server / peers
         g_net_ready = true;
         ANOTE("ready: UDP %u, MAC %s, nick \"%s\", %s", g_my_port, mac_str(g_mac).c_str(), g_nick,
               g_relay_mode ? "Internet" : "LAN");
+        psp_on_quit(leave_at_quit);
         g_thread = std::thread(net_thread);
         g_thread.detach();
     });
@@ -1707,7 +1936,7 @@ inline void ret(recomp_context* ctx, int32_t v) { ctx->r[2] = v; }
 
 // ================= Wlan / Net helpers =================
 void h_GetEtherAddr(uint8_t* rdram, recomp_context* ctx) {  // sceWlanGetEtherAddr / sceNetGetLocalEtherAddr
-    ensure_net();
+    ensure_mac();
     uint32_t p = ARG(0);
     if (p) psp_wmark_range(psp_off(p), static_cast<uint32_t>(6)), std::memcpy(gp(rdram, p), g_mac.data(), 6);
     ret(ctx, 0);
@@ -1723,18 +1952,29 @@ void h_EtherNtostr(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // ================= sceNetAdhoc =================
-void h_AdhocInit(uint8_t*, recomp_context* ctx) { ensure_net(); g_adhoc_init = true; ret(ctx, 0); }
+void h_AdhocInit(uint8_t*, recomp_context* ctx) {
+    ensure_net();
+    std::lock_guard<std::mutex> lk(g_mu);
+    in_use(g_adhoc_init, true);
+    ret(ctx, 0);
+}
 void h_AdhocTerm(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_pdp.clear(); g_ptp.clear(); g_adhoc_init = false;
+    g_pdp.clear(); g_ptp.clear(); in_use(g_adhoc_init, false);
     ret(ctx, 0);
 }
 
 // ================= sceNetAdhocctl =================
-void h_CtlInit(uint8_t*, recomp_context* ctx) { ensure_net(); if (!g_ctl_init) g_ctl_init_at = now_us(); g_ctl_init = true; ret(ctx, 0); }
+void h_CtlInit(uint8_t*, recomp_context* ctx) {
+    ensure_net();
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_ctl_init) g_ctl_init_at = now_us();
+    in_use(g_ctl_init, true);
+    ret(ctx, 0);
+}
 void h_CtlTerm(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_ctl_init = false; g_connected = false; std::memset(g_group, 0, 8); g_handlers.clear();
+    in_use(g_ctl_init, false); g_connected = false; std::memset(g_group, 0, 8); g_handlers.clear();
     ret(ctx, 0);
 }
 void h_CtlAddHandler(uint8_t*, recomp_context* ctx) {
@@ -1752,7 +1992,7 @@ void join_group(const char name[8]) {
     // caller holds g_mu
     if (g_connected) queue_ctl(CTL_DISCONNECT, 0);
     std::memcpy(g_group, name, 8);
-    g_connected = true;
+    g_connected = true; g_beacon_now = true;
     ANOTE("joined group \"%.8s\"", g_group);
     queue_ctl(CTL_CONNECT, 0);
 }
@@ -1773,7 +2013,7 @@ void h_CtlJoin(uint8_t* rdram, recomp_context* ctx) {  // (scaninfo*) group name
 void h_CtlDisconnect(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_connected) {
-        g_connected = false;
+        g_connected = false; g_beacon_now = true;
         std::memset(g_group, 0, 8);
         for (auto& [id, m] : g_match) m.peers.clear();
         ANOTE("left group");
@@ -1894,7 +2134,7 @@ void h_MStart(uint8_t* rdram, recomp_context* ctx) {
     uint32_t optlen = ARG(5), opt = ARG(6);
     m->hello_opt.clear();
     if (opt && optlen && optlen < 0x4000) m->hello_opt.assign(gp(rdram, opt), gp(rdram, opt) + optlen);
-    m->started = true; m->next_hello = 0; m->next_ping = 0;
+    m->started = true; m->next_hello = 0; m->next_ping = 0; m->fast_until = now_us() + 10000000;
     ANOTE("matching %d started (hello opt %u bytes)", m->id, optlen);
     ret(ctx, 0);
 }
@@ -1930,7 +2170,7 @@ void h_MStop(uint8_t*, recomp_context* ctx) {
             if (p.s == MPeer::ESTAB) match_send(*m, mac, MO_BYE, {});
             else if (p.s == MPeer::REQ_BY || p.s == MPeer::REQ_OF || p.s == MPeer::ACCEPTED || p.s == MPeer::OVERFLOWED) match_send(*m, mac, MO_CANCEL, {});
         }
-    m->peers.clear(); m->outq.clear(); m->started = false;
+    m->peers.clear(); m->outq.clear(); m->greet.clear(); m->started = false;
     ret(ctx, 0);
 }
 void h_MDelete(uint8_t*, recomp_context* ctx) {
@@ -2010,8 +2250,12 @@ void h_MSetHelloOpt(uint8_t* rdram, recomp_context* ctx) {  // (id, optlen, opt*
     Match* m = find_match((int)ARG(0));
     if (!m) { ret(ctx, E_INVALID_ARG); return; }
     uint32_t optlen = ARG(1), opt = ARG(2);
-    m->hello_opt.clear();
+    std::vector<uint8_t> was; was.swap(m->hello_opt);
     if (opt && optlen && optlen < 0x4000) m->hello_opt.assign(gp(rdram, opt), gp(rdram, opt) + optlen);
+    if (was != m->hello_opt) {   // something changed: the quick pace for a while
+        m->fast_until = std::max(m->fast_until, now_us() + 3000000);
+        m->next_hello = std::min(m->next_hello, m->last_hello + HELLO_US);
+    }
     ret(ctx, 0);
 }
 
@@ -2368,12 +2612,11 @@ void psp_adhoc_send_aux(const uint8_t* data, size_t n) {
     if (!g_net_ready || n > 0x2000) return;
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_connected) return;
-    const Mac all{0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
-    std::vector<uint8_t> b;
-    b.insert(b.end(), all.begin(), all.end());
+    const Mac to = everyone();
+    std::vector<uint8_t> b(to.begin(), to.end());
     put16(b, AUX_PORT); put16(b, AUX_PORT);
     b.insert(b.end(), data, data + n);
-    send_to_mac(all, T_PDP, b);
+    send_to_mac(to, T_PDP, b);
 }
 void psp_adhoc_configure(bool internet, const char* server, const char* room, const char* peers) {
     load_cfg_from_env();   // consume the environment first so it cannot overwrite what the menu sets
@@ -2390,7 +2633,7 @@ void psp_adhoc_status(char* out, size_t n) {
     load_cfg_from_env();
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_enabled) { std::snprintf(out, n, "%s", g_off_reason); return; }
-    if (!g_net_ready) { std::snprintf(out, n, "Starts in Communications mode"); return; }
+    if (!g_net_ready || g_parked) { std::snprintf(out, n, "Starts in Communications mode"); return; }
     if (g_relay_mode) {
         if (g_relay_resolve_failed) std::snprintf(out, n, "Cannot find %s", g_cfg_server.c_str());
         else if (!g_relay_resolved) std::snprintf(out, n, "Looking up %s ...", g_cfg_server.c_str());
@@ -2621,7 +2864,7 @@ void (*g_pump_hook)(uint8_t* rdram) = nullptr;
 void psp_adhoc_set_pump_hook(void (*hook)(uint8_t* rdram)) { g_pump_hook = hook; }
 void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx) {
     if (psp_adhoc_pro::active()) { psp_adhoc_pro::pump(rdram, ctx); return; }
-    if (!g_net_ready) return;
+    if (!g_mac_known) return;   // from the first save load on: the game module gets its files ready before the lobby
     if (g_pumping.exchange(true)) return;
     if (g_pump_hook) g_pump_hook(rdram);   // the game module's game-thread work, before the queued callbacks run
     for (;;) {
@@ -2771,34 +3014,34 @@ void psp_net_notice(const char* key, int min_interval_s, const char* fmt, ...) {
 }
 bool psp_net_notice_showing() { return now_us() - g_notice_at.load(std::memory_order_relaxed) < 6000000; }
 
-int psp_adhoc_ping_ms() {
+// The worst of the paths to `macs` (to every player of our group: n = 0, or none of them has a ping yet).
+// Loss: the pings lost since a player joined, in 1/1000 (a ping is lost when either direction loses it); 0 with fewer
+// than 30 pings sent (half a minute in the room). The last two pings are not counted (their answers may still be on
+// the way). Jitter: how far single round trips are from the smoothed one, on average, on the slowest path.
+int psp_adhoc_ping_stats(const uint8_t (*macs)[6], int n, int* jitter_ms, int* loss_permille) {
     std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_connected) return -1;
-    double worst = -1;
-    for (auto& [mac, st] : g_ping)
-        if (st.ever && st.srtt_ms >= 0 && same_group(mac)) worst = std::max(worst, st.srtt_ms);
+    double worst = -1, slow = -1, var = -1;
+    int lost = 0;
+    for (bool all = n <= 0; g_connected; all = true) {
+        for (auto& [mac, st] : g_ping) {
+            if (!st.ever || !same_group(mac)) continue;
+            bool counts = all;
+            for (int i = 0; i < n && !counts; i++) counts = !std::memcmp(macs[i], mac.data(), 6);
+            if (!counts) continue;
+            if (st.asked >= 32) lost = std::max(lost, (int)(1000.0 * std::max(0.0, double(st.asked - 2) - st.answered) / (st.asked - 2)));
+            if (st.srtt_ms < 0) continue;
+            worst = std::max(worst, st.srtt_ms);
+            if (st.srtt_ms + 2 * st.var_ms > slow) { slow = st.srtt_ms + 2 * st.var_ms; var = st.var_ms; }
+        }
+        if (all || worst >= 0) break;
+    }
+    if (jitter_ms) *jitter_ms = var < 0 ? -1 : (int)(var + 0.5);
+    if (loss_permille) *loss_permille = lost;
     return worst < 0 ? -1 : (int)(worst + 0.5);
 }
-// Lost pings of the worst path since those players joined, in 1/1000 (a ping is lost when either direction loses it); 0
-// with fewer than 30 pings sent (half a minute in the room) or no ping at all. The last two pings are not counted
-// (their answers may still be on the way).
-int psp_adhoc_ping_loss_permille() {
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_connected) return 0;
-    int worst = 0;
-    for (auto& [mac, st] : g_ping)
-        if (st.ever && same_group(mac) && st.asked >= 32) worst = std::max(worst, (int)(1000.0 * std::max(0.0, double(st.asked - 2) - st.answered) / (st.asked - 2)));
-    return worst;
-}
-// The jitter of the slowest player's path: how far single round trips are from the smoothed one, on average (ms); -1 with no ping.
-int psp_adhoc_ping_jitter_ms() {
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_connected) return -1;
-    double worst = -1, var = -1;
-    for (auto& [mac, st] : g_ping)
-        if (st.ever && st.srtt_ms >= 0 && same_group(mac) && st.srtt_ms + 2 * st.var_ms > worst) { worst = st.srtt_ms + 2 * st.var_ms; var = st.var_ms; }
-    return var < 0 ? -1 : (int)(var + 0.5);
-}
+int psp_adhoc_ping_ms() { return psp_adhoc_ping_stats(nullptr, 0, nullptr, nullptr); }
+int psp_adhoc_ping_loss_permille() { int v = 0; psp_adhoc_ping_stats(nullptr, 0, nullptr, &v); return v; }
+int psp_adhoc_ping_jitter_ms() { int v = -1; psp_adhoc_ping_stats(nullptr, 0, &v, nullptr); return v; }
 // ---- side channel for game modules (see handle_pdp) ----
 void psp_adhoc_local_mac(uint8_t out[6]) { if (psp_adhoc_pro::active()) { psp_adhoc_pro::local_mac(out); return; } std::lock_guard<std::mutex> lk(g_mu); std::memcpy(out, g_mac.data(), 6); }
 int psp_adhoc_group_macs(uint8_t (*out)[6], char (*nicks)[32], int max) {
@@ -2818,6 +3061,7 @@ void psp_adhoc_side_send(const uint8_t mac[6], uint16_t chan, const uint8_t* d, 
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_connected || n < 0 || n > 0x1000) return;
     Mac dst; std::memcpy(dst.data(), mac, 6);
+    if (is_bcast(dst)) dst = everyone();
     std::vector<uint8_t> b;
     b.insert(b.end(), dst.begin(), dst.end());
     put16(b, (uint16_t)(SIDE_PORT0 + chan)); put16(b, (uint16_t)(SIDE_PORT0 + chan));

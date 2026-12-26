@@ -56,6 +56,7 @@ namespace {
 constexpr size_t kZipCap = 24u << 20;        // the whole report
 constexpr size_t kLogTail = 8u << 20;        // one log
 constexpr size_t kSmallTail = 1u << 20;      // ini / env / crash files
+constexpr size_t kMatchHead = 64u << 10, kMatchLog = 1u << 20;   // Params::log_mark: the start of the log (build, settings, mods, graphics), the match
 const auto g_t0 = std::chrono::steady_clock::now();
 
 std::mutex g_mu;
@@ -300,7 +301,7 @@ bool is_forbidden(const std::string& rel) {
     const std::string l = lower(rel);
     return l.find("spectate.key") != std::string::npos || l.find("spectate_debug.key") != std::string::npos || l.find("cloud.ini") != std::string::npos || l.rfind("cloud/", 0) == 0 || l.find("/cloud/") != std::string::npos;
 }
-std::vector<Src> sources(long crash_since = 0) {
+std::vector<Src> sources(long crash_since = 0, bool match_only = false) {
     std::vector<Src> v;
     std::error_code ec;
     auto add = [&](const std::string& rel, const std::string& path, size_t tail) {
@@ -312,11 +313,12 @@ std::vector<Src> sources(long crash_since = 0) {
         return v;
     }
     if (!crash_since) add("last_run.log", "last_run.log", kLogTail);
-    add("prev_run.log", "prev_run.log", kLogTail);   // the run before (kept by the launcher / the Android log pump)
+    if (!match_only) add("prev_run.log", "prev_run.log", kLogTail);   // the run before (kept by the launcher / the Android log pump)
     if (!crash_since) add("run.log", "run.log", kLogTail);
-    add("setup.log", "setup.log", kLogTail);
+    add("setup.log", "setup.log", match_only ? kMatchHead : kLogTail);
     add("settings.ini", settings_ini_path(), kSmallTail);
     add("env.txt", "env.txt", kSmallTail);
+    if (match_only) return v;
     for (const char* d : {".", "crash", "crashes"}) {
         for (auto it = fs::directory_iterator(fs::u8path(d), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
             std::error_code e2;
@@ -351,6 +353,34 @@ bool read_tail(const std::string& path, size_t tail, std::string* out) {
         if (nl != std::string::npos) out->erase(0, nl + 1);
         *out = "[... " + std::to_string(from) + " earlier bytes left out ...]\n" + *out;
     }
+    return true;
+}
+
+// Params::log_mark: the start of the file and what belongs to the last match, from 64 KB before the last line with
+// `mark` on (the set-up of the match). Of a match with more than kMatchLog of log the first and the last half.
+bool read_match_log(const std::string& path, const std::string& mark, std::string* out) {
+    std::ifstream f(fs::u8path(path), std::ios::binary);
+    if (!f) return false;
+    f.seekg(0, std::ios::end);
+    const size_t size = size_t(f.tellg()), base = size > kLogTail ? size - kLogTail : 0;
+    std::string head(std::min(size, kMatchHead), '\0'), t(size - base, '\0');
+    f.seekg(0);
+    f.read(&head[0], std::streamsize(head.size()));
+    f.seekg(std::streamoff(base));
+    f.read(&t[0], std::streamsize(t.size()));
+    t.resize(size_t(f.gcount()));
+    const auto line = [](const std::string& s, size_t at) { const size_t nl = s.find('\n', at); return nl == std::string::npos ? s.size() : nl + 1; };   // the next line after `at`
+    const auto left_out = [](size_t n) { return "[... " + std::to_string(n) + " bytes left out ...]\n"; };
+    const size_t m = t.rfind(mark);
+    size_t from = m != std::string::npos ? m - std::min(m, kMatchHead) : t.size() - std::min(t.size(), kMatchLog);
+    if (base + from <= head.size()) { from = 0; head.resize(base); }   // the two parts touch
+    else { from = line(t, from); head.resize(head.rfind('\n') + 1); head += left_out(base + from - head.size()); }
+    std::string part = t.substr(from);
+    if (part.size() > kMatchLog) {
+        const size_t a = line(part, kMatchLog / 2), b = line(part, part.size() - kMatchLog / 2);
+        if (b > a) part = part.substr(0, a) + left_out(b - a) + part.substr(b);
+    }
+    *out = head + part;
     return true;
 }
 
@@ -607,9 +637,9 @@ bool build_zip(const Params& p, const Pairs& system, const std::vector<uint8_t>&
     Zip z;
     std::string note, files_json;
     const size_t reserve = 96 * 1024;   // report.json
-    for (const Src& s : sources(p.crash_since)) {
+    for (const Src& s : sources(p.crash_since, !p.log_mark.empty())) {
         std::string t;
-        if (!read_tail(s.path, s.tail, &t)) continue;
+        if (!p.log_mark.empty() && s.tail == kLogTail ? !read_match_log(s.path, p.log_mark, &t) : !read_tail(s.path, s.tail, &t)) continue;
         t = scrub(t);
         if (!z.add(s.rel, reinterpret_cast<const uint8_t*>(t.data()), t.size(), 6, kZipCap - reserve)) { note += s.rel + " left out (too big); "; continue; }
         files_json += (files_json.empty() ? "" : ",") + json_escape(s.rel);
@@ -709,6 +739,7 @@ void send_background(const Params& p, void (*done)(bool ok)) {
         if (build_zip(pc, sys, {}, &zip, &notes)) {
             for (int attempt = 0; attempt < 2 && !ok; attempt++) {
                 if (attempt) std::this_thread::sleep_for(std::chrono::seconds(120));   // the one retry (network or service was down)
+                for (int i = 0; pc.hold && pc.hold() && i < 1800; i++) std::this_thread::sleep_for(std::chrono::seconds(1));
                 Status res;
                 upload(zip, service_base(), &res, false);
                 ok = res.state == Status::Done;

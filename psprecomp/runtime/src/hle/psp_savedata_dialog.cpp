@@ -16,6 +16,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <system_error>
 #include <tuple>
 #include <strings.h>
 
@@ -39,16 +40,19 @@ int output_scale() { return g_out_scale.load(); }
 static std::mutex g_theme_mu;
 static std::shared_ptr<const SdTheme> g_theme;
 static std::shared_ptr<const SdTheme> (*g_theme_provider)() = nullptr;
+static std::atomic<uint64_t> g_theme_gen{1};   // counts the themes installed (two may live at the same address one after the other)
 
 void set_theme(std::shared_ptr<const SdTheme> t) {
     std::lock_guard<std::mutex> g(g_theme_mu);
     g_theme = (t && t->valid()) ? std::move(t) : nullptr;
     g_theme_provider = nullptr;
+    g_theme_gen.fetch_add(1);
 }
 void set_theme_provider(std::shared_ptr<const SdTheme> (*provider)()) {
     std::lock_guard<std::mutex> g(g_theme_mu);
     g_theme = nullptr;
     g_theme_provider = provider;
+    g_theme_gen.fetch_add(1);
 }
 std::shared_ptr<const SdTheme> theme() {
     std::lock_guard<std::mutex> g(g_theme_mu);
@@ -198,9 +202,10 @@ struct Poly {
 
 // Vertical colour ramp over design-unit y.
 struct Ramp {
-    Col c0, c1, c2; float y0, y1; bool three;
-    Ramp(Col a, Col b, float ya, float yb) : c0(a), c1(b), c2(b), y0(ya), y1(yb), three(false) {}
-    Ramp(Col a, Col m, Col b, float ya, float yb) : c0(a), c1(m), c2(b), y0(ya), y1(yb), three(true) {}
+    Col c0, c1, c2; float y0, y1; int three;   // (an int: no unused bytes, see DrawList)
+    Ramp(Col k) : c0(k), c1(k), c2(k), y0(0.f), y1(1.f), three(0) {}   // one colour
+    Ramp(Col a, Col b, float ya, float yb) : c0(a), c1(b), c2(b), y0(ya), y1(yb), three(0) {}
+    Ramp(Col a, Col m, Col b, float ya, float yb) : c0(a), c1(m), c2(b), y0(ya), y1(yb), three(1) {}
     Col at(float y) const {
         float t = clamp01((y - y0) / (y1 - y0));
         if (!three) return mix(c0, c1, t);
@@ -259,17 +264,25 @@ struct GlyphInfo {
 };
 static std::mutex g_glyph_mu;
 static std::map<std::tuple<FT_Face, unsigned, uint32_t>, GlyphInfo> g_glyphs;
+static std::atomic<uint32_t> g_glyph_gen{1};   // counts the clears: what was looked up before is gone
 void glyph_cache_clear() {
     std::lock_guard<std::mutex> g(g_glyph_mu);
     g_glyphs.clear();
+    g_glyph_gen.fetch_add(1);
 }
 // Returns null when the face cannot be sized. The reference stays valid (std::map nodes do not move) until glyph_cache_clear().
 const GlyphInfo* glyph_get(FT_Face f, unsigned px, uint32_t cp) {
     if (!f) return nullptr;
+    struct Seen { FT_Face f; const GlyphInfo* g; unsigned px; uint32_t cp, gen; };
+    static thread_local Seen seen[512] = {};   // the letters this thread used last: no lock, no search
+    Seen& sn = seen[(cp * 31u + px * 7u + unsigned(uintptr_t(f) >> 5)) & 511u];
+    const uint32_t gen = g_glyph_gen.load(std::memory_order_acquire);
+    if (sn.g && sn.f == f && sn.px == px && sn.cp == cp && sn.gen == gen) return sn.g;
     std::lock_guard<std::mutex> g(g_glyph_mu);
+    const auto keep = [&](const GlyphInfo* gi) { sn = Seen{f, gi, px, cp, g_glyph_gen.load()}; return gi; };
     const auto key = std::make_tuple(f, px, cp);
     auto it = g_glyphs.find(key);
-    if (it != g_glyphs.end()) return &it->second;
+    if (it != g_glyphs.end()) return keep(&it->second);
     if (FT_Set_Pixel_Sizes(f, 0, FT_UInt(std::max(1u, px))) != 0) return nullptr;
     GlyphInfo gi;
     gi.gi = FT_Get_Char_Index(f, cp);
@@ -285,12 +298,126 @@ const GlyphInfo* glyph_get(FT_Face f, unsigned px, uint32_t cp) {
         for (unsigned y = 0; y < bm.rows; ++y)
             std::memcpy(gi.a.data() + size_t(y) * bm.width, bm.buffer + size_t(y) * unsigned(bm.pitch), bm.width);
     }
-    return &g_glyphs.emplace(key, std::move(gi)).first->second;
+    return keep(&g_glyphs.emplace(key, std::move(gi)).first->second);
 }
 
-// The rows [tl_band_y0, tl_band_y1) this thread may draw: the settings screen is drawn in horizontal bands on several
-// threads at once (every pixel writer checks it). The default is the whole canvas.
-thread_local int tl_band_y0 = 0, tl_band_y1 = 1 << 30;
+// ---- drawing as a list ---------------------------------------------------------------------------------------------------
+// The settings screen draws a picture whenever something slides or glints, and that is a small part of it at any moment. So its drawing code does not
+// paint: every step (a shape, a letter, a panel) is noted down with the rectangle it touches. Each square of the canvas adds up the steps that touch it,
+// and only squares whose sum is not the one the canvas already shows are painted. Nobody has to say what changed, and a square always ends up as if
+// everything had been drawn.
+inline PxRect cross(const PxRect& a, const PxRect& b) {
+    return {std::max(a.x0, b.x0), std::max(a.y0, b.y0), std::min(a.x1, b.x1), std::min(a.y1, b.y1)};
+}
+class DrawList {
+public:
+    // seed: anything else the picture depends on (which theme the pointers in the steps belong to).
+    void begin(const Canvas& c, uint64_t seed) {
+        w_ = c.w; h_ = c.h; cell_ = CELL * c.scale;
+        cw_ = (w_ + cell_ - 1) / cell_; ch_ = (h_ + cell_ - 1) / cell_;
+        sums_.assign(size_t(cw_) * size_t(ch_), seed);
+        box_.clear(); op_.clear(); mem_.clear();
+    }
+    // f(canvas, rectangle) paints the part of the step inside the rectangle. It is kept as its bytes, which also tell one step from another: it holds
+    // everything it needs by value (or a pointer to artwork) and no unused bytes between its members (those would differ for nothing).
+    template <class F> void add(const PxRect& r, const F& f) {
+        static_assert(std::is_trivially_copyable_v<F> && alignof(F) <= sizeof(Block));
+        const size_t at = mem_.size();
+        mem_.resize(at + (sizeof(F) + sizeof(Block) - 1) / sizeof(Block));
+        std::memcpy(static_cast<void*>(&mem_[at]), &f, sizeof(F));
+        const Run run = [](const void* p, Canvas& c, const PxRect& q) { (*static_cast<const F*>(p))(c, q); };
+        box_.push_back(r);
+        op_.push_back({run, uint32_t(at)});
+        const uint64_t k = sum(&f, sizeof(F), sum(&r, sizeof(r), uint64_t(reinterpret_cast<uintptr_t>(run))));
+        for (int y = r.y0 / cell_; y <= (r.y1 - 1) / cell_; ++y)
+            for (int x = r.x0 / cell_; x <= (r.x1 - 1) / cell_; ++x) {
+                uint64_t& s = sums_[size_t(y) * size_t(cw_) + size_t(x)];
+                s = (s ^ k) * 0x9E3779B97F4A7C15ull;   // (the order counts)
+                s ^= s >> 29;
+            }
+    }
+    // Paints what the canvas does not show yet; returns the number of pixels painted.
+    size_t finish(Canvas& c) {
+        changed_parts(c.cells, sums_, w_, h_, cell_, 1, part_);
+        size_t n = 0;
+        for (const PxRect& q : part_) n += size_t(q.x1 - q.x0) * size_t(q.y1 - q.y0);
+        // a few squares are quicker painted than handed out; a whole picture (the screen opens, a page slides in) goes to a few threads
+        const unsigned nt = std::min({4u, unsigned(n / 250000u) + 1u, std::max(1u, std::thread::hardware_concurrency())});
+        if (nt <= 1) {
+            for (const PxRect& q : part_) paint(c, q);
+        } else {
+            std::vector<PxRect> todo;
+            for (const PxRect& q : part_)
+                for (int y = q.y0; y < q.y1; y += 4 * cell_) todo.push_back({q.x0, y, q.x1, std::min(q.y1, y + 4 * cell_)});
+            std::atomic<size_t> next{0};
+            const auto work = [&] { for (size_t i; (i = next.fetch_add(1)) < todo.size();) paint(c, todo[i]); };
+            std::vector<std::thread> th;
+            for (unsigned i = 1; i < nt; ++i) th.emplace_back(work);
+            work();
+            for (std::thread& t : th) t.join();
+        }
+        c.cells.swap(sums_);
+        return n;
+    }
+    size_t steps() const { return op_.size(); }
+
+private:
+    struct alignas(16) Block { unsigned char b[16]; };
+    using Run = void (*)(const void*, Canvas&, const PxRect&);
+    struct Op { Run run; uint32_t at; };
+    static uint64_t sum(const void* p, size_t n, uint64_t h) {
+        const unsigned char* b = static_cast<const unsigned char*>(p);
+        for (;; b += 8, n -= 8) {
+            uint64_t v = 0;
+            std::memcpy(&v, b, std::min<size_t>(n, 8));
+            h = (h ^ v) * 0xFF51AFD7ED558CCDull;
+            h ^= h >> 32;
+            if (n <= 8) return h;
+        }
+    }
+    void paint(Canvas& c, const PxRect& q) const {
+        for (size_t i = 0; i < box_.size(); ++i) {
+            const PxRect r = cross(box_[i], q);
+            if (!r.empty()) op_[i].run(&mem_[op_[i].at], c, r);
+        }
+    }
+    int w_ = 0, h_ = 0, cell_ = 1, cw_ = 0, ch_ = 0;
+    std::vector<uint64_t> sums_;
+    std::vector<PxRect> box_, part_;
+    std::vector<Op> op_;
+    std::vector<Block> mem_;
+};
+thread_local DrawList* tl_list = nullptr;   // where this thread notes its steps down; null: it paints straight away
+// Artwork that is painted once and kept: f draws on c (as it is now) through a list of its own, so a few threads can share the work.
+template <class F> void paint_kept(Canvas& c, F f) {
+    DrawList list;
+    list.begin(c, 0);
+    DrawList* const was = tl_list;
+    tl_list = &list;
+    f();
+    tl_list = was;
+    list.finish(c);
+}
+// Paints f(canvas, rectangle) inside r, now or as a step of the list.
+template <class F> void paint_step(Canvas& c, const PxRect& r0, const F& f) {
+    const PxRect r = cross(r0, {0, 0, c.w, c.h});
+    if (r.empty()) return;
+    if (tl_list) tl_list->add(r, f);
+    else f(c, r);
+}
+
+// Lays a colour (r, g, b: 0..255) with opacity a over n pixels. The canvas is opaque and stays it.
+inline void blend_run(uint32_t* p, int n, float r, float g, float b, float a) {
+    if (a >= 1.f) {
+        const uint32_t k = uint32_t(int(r + 0.5f) & 255) | uint32_t(int(g + 0.5f) & 255) << 8 | uint32_t(int(b + 0.5f) & 255) << 16 | 0xFF000000u;
+        for (int i = 0; i < n; ++i) p[i] = k;
+        return;
+    }
+    for (int i = 0; i < n; ++i) {
+        const float pr = float(int(p[i] & 255)), pg = float(int((p[i] >> 8) & 255)), pb = float(int((p[i] >> 16) & 255));
+        p[i] = uint32_t(int(lerpf(pr, r, a) + 0.5f)) | uint32_t(int(lerpf(pg, g, a) + 0.5f)) << 8 | uint32_t(int(lerpf(pb, b, a) + 0.5f)) << 16 | 0xFF000000u;
+    }
+}
 
 struct Painter {
     Canvas& c;
@@ -302,78 +429,107 @@ struct Painter {
     void clip(float y0, float y1) { clip_y0 = int(std::floor(y0 * s)); clip_y1 = int(std::ceil(y1 * s)); }
     void unclip() { clip_y0 = 0; clip_y1 = 1 << 30; }
 
+    // One pixel, straight away (artwork; not for the settings screen).
     inline void put(int x, int y, const Col& k, float cov) {
         float a = k.a * cov * ga;
-        if (a <= 0.f || x < 0 || y < 0 || x >= c.w || y >= c.h || y < clip_y0 || y >= clip_y1 || y < tl_band_y0 || y >= tl_band_y1) return;
-        uint32_t& p = c.px[size_t(y) * size_t(c.w) + size_t(x)];
-        float r = float(p & 255), g = float((p >> 8) & 255), b = float((p >> 16) & 255);
-        r = lerpf(r, k.r * 255.f, a); g = lerpf(g, k.g * 255.f, a); b = lerpf(b, k.b * 255.f, a);
-        p = Canvas::rgba(uint8_t(r + 0.5f), uint8_t(g + 0.5f), uint8_t(b + 0.5f));
+        if (a <= 0.f || x < 0 || y < 0 || x >= c.w || y >= c.h || y < clip_y0 || y >= clip_y1) return;
+        blend_run(&c.px[size_t(y) * size_t(c.w) + size_t(x)], 1, k.r * 255.f, k.g * 255.f, k.b * 255.f, a);
     }
+    template <class F> void paint(const PxRect& r, const F& f) { paint_step(c, cross(r, {0, clip_y0, c.w, clip_y1}), f); }
 
-    // Generic SDF fill over a design-unit bbox. sdf(px,py) is in pixel space,
-    // col(y_design,x_design) gives the (possibly translucent) colour.
-    template <class SDF, class COL>
-    void shape(float x0, float y0, float x1, float y1, SDF sdf, COL col) {
-        int ix0 = std::max(0, int(std::floor(x0 * s)) - 2), iy0 = std::max(0, int(std::floor(y0 * s)) - 2);
-        int ix1 = std::min(c.w, int(std::ceil(x1 * s)) + 2), iy1 = std::min(c.h, int(std::ceil(y1 * s)) + 2);
-        iy0 = std::max({iy0, clip_y0, tl_band_y0}); iy1 = std::min({iy1, clip_y1, tl_band_y1});   // rows that cannot be drawn are not evaluated
-        for (int y = iy0; y < iy1; ++y)
-            for (int x = ix0; x < ix1; ++x) {
-                float d = sdf(x + 0.5f, y + 0.5f);
-                if (d >= 0.5f) continue;
-                put(x, y, col((y + 0.5f) / s, (x + 0.5f) / s), std::min(1.f, 0.5f - d));
+    // A shape inside the design-unit box, given by its signed distance in pixels (negative inside, never changing by more than the way gone):
+    // sdf(x, y) in pixels, `col` from top to bottom, its opacity times `alpha`. Convex: a row enters and leaves it once, so only the two ends are
+    // measured pixel by pixel. Otherwise the distance tells how far the next pixels are all inside or all outside.
+    template <bool Convex, class SDF>
+    void shape(float x0, float y0, float x1, float y1, const SDF& sdf, const Ramp& col, float alpha = 1.f) {
+        const PxRect r{int(std::floor(x0 * s)), int(std::floor(y0 * s)), int(std::ceil(x1 * s)), int(std::ceil(y1 * s))};
+        const float sc = s, all = ga;
+        paint(r, [=](Canvas& cv, const PxRect& q) {
+            for (int y = q.y0; y < q.y1; ++y) {
+                Col k = col.at((float(y) + 0.5f) / sc);
+                k.a *= alpha;
+                if (k.a * all <= 0.f) continue;
+                uint32_t* const row = &cv.px[size_t(y) * size_t(cv.w)];
+                const float yc = float(y) + 0.5f, cr = k.r * 255.f, cg = k.g * 255.f, cb = k.b * 255.f;
+                const auto rim = [&](int x, float d) { blend_run(row + x, 1, cr, cg, cb, k.a * (0.5f - d) * all); };
+                int xa = q.x0, xb = q.x1;
+                if constexpr (Convex) {
+                    while (xa < xb) {
+                        const float d = sdf(float(xa) + 0.5f, yc);
+                        if (d <= -0.5f) break;
+                        if (d < 0.5f) rim(xa++, d);
+                        else xa += d > 2.f ? int(d - 0.6f) : 1;
+                    }
+                    while (xb > xa) {
+                        const float d = sdf(float(xb) - 0.5f, yc);
+                        if (d <= -0.5f) break;
+                        if (d < 0.5f) rim(--xb, d);
+                        else xb -= d > 2.f ? int(d - 0.6f) : 1;
+                    }
+                    if (xa < xb) blend_run(row + xa, xb - xa, cr, cg, cb, k.a * all);
+                } else {
+                    while (xa < xb) {
+                        const float d = sdf(float(xa) + 0.5f, yc);
+                        if (d >= 0.5f) { xa += d > 2.f ? int(d - 0.6f) : 1; continue; }
+                        if (d > -0.5f) { rim(xa++, d); continue; }
+                        const int n = std::min(xb - xa, d < -2.f ? int(-d - 0.6f) + 1 : 1);
+                        blend_run(row + xa, n, cr, cg, cb, k.a * all);
+                        xa += n;
+                    }
+                }
             }
+        });
     }
 
     // grow: design units to expand (outline); blur: soft shadow width.
     void rrect(float x, float y, float w, float h, float r, const Ramp& ramp, float grow = 0, float a = 1) {
         float cx = (x + w / 2) * s, cy = (y + h / 2) * s, hx = w / 2 * s, hy = h / 2 * s, rr = r * s, g = grow * s;
-        shape(x - grow, y - grow, x + w + grow, y + h + grow,
-              [=](float px, float py) { return sd_rbox(px, py, cx, cy, hx, hy, rr) - g; },
-              [&](float yy, float) { Col k = ramp.at(yy); k.a *= a; return k; });
+        shape<true>(x - grow, y - grow, x + w + grow, y + h + grow, [=](float px, float py) { return sd_rbox(px, py, cx, cy, hx, hy, rr) - g; }, ramp, a);
     }
-    void rrect(float x, float y, float w, float h, float r, Col col, float grow = 0) {
-        rrect(x, y, w, h, r, Ramp(col, col, y, y + h), grow, 1.f);
-    }
+    void rrect(float x, float y, float w, float h, float r, Col col, float grow = 0) { rrect(x, y, w, h, r, Ramp(col), grow, 1.f); }
     void shadow(float x, float y, float w, float h, float r, float blur, float alpha) {
         float cx = (x + w / 2) * s, cy = (y + h / 2) * s, hx = w / 2 * s, hy = h / 2 * s, rr = r * s, bl = blur * s;
-        int ix0 = std::max(0, int((x - blur * 2) * s)), iy0 = std::max(0, int((y - blur * 2) * s));
-        int ix1 = std::min(c.w, int((x + w + blur * 2) * s) + 1), iy1 = std::min(c.h, int((y + h + blur * 2) * s) + 1);
-        Col k = rgb(40, 40, 110, 1.f);
-        for (int yy = iy0; yy < iy1; ++yy)
-            for (int xx = ix0; xx < ix1; ++xx) {
-                float d = sd_rbox(xx + 0.5f, yy + 0.5f, cx, cy, hx, hy, rr);
-                float t = 1.f - smooth(-bl, bl, d);
-                put(xx, yy, k, alpha * t * t);
+        const PxRect box{int((x - blur * 2) * s), int((y - blur * 2) * s), int((x + w + blur * 2) * s) + 1, int((y + h + blur * 2) * s) + 1};
+        const Col k = rgb(40, 40, 110, 1.f);
+        const float all = ga;
+        paint(box, [=](Canvas& cv, const PxRect& q) {
+            for (int yy = q.y0; yy < q.y1; ++yy) {
+                uint32_t* const row = &cv.px[size_t(yy) * size_t(cv.w)];
+                for (int xx = q.x0; xx < q.x1;) {
+                    const float d = sd_rbox(float(xx) + 0.5f, float(yy) + 0.5f, cx, cy, hx, hy, rr);
+                    int n = 1;   // how many pixels are as this one: further out than the blur there is nothing, further in it is even
+                    if (d >= bl) { xx += d > bl + 2.f ? int(d - bl - 0.1f) : 1; continue; }
+                    if (d < -bl - 2.f) n = std::min(q.x1 - xx, int(-d - bl - 0.1f));
+                    const float t = 1.f - smooth(-bl, bl, d), a = k.a * (alpha * t * t) * all;
+                    if (a > 0.f) blend_run(row + xx, n, k.r * 255.f, k.g * 255.f, k.b * 255.f, a);
+                    xx += n;
+                }
             }
+        });
     }
-    template <class COL>
-    void poly(const Poly& p, float grow, COL col) {
+    void poly(const Poly& p, float grow, const Ramp& col) {
         float g = grow * s;
         Poly q = p;
         for (int i = 0; i < q.n * 2; ++i) q.p[size_t(i)] *= s;
-        shape(p.bx0 - grow, p.by0 - grow, p.bx1 + grow, p.by1 + grow,
-              [&](float px, float py) { return q.sd(px, py) - g; }, col);
+        shape<false>(p.bx0 - grow, p.by0 - grow, p.bx1 + grow, p.by1 + grow, [=](float px, float py) { return q.sd(px, py) - g; }, col);
     }
     void segment(float ax, float ay, float bx, float by, float rad, Col col) {
-        float r = rad * s;
-        shape(std::min(ax, bx) - rad, std::min(ay, by) - rad, std::max(ax, bx) + rad, std::max(ay, by) + rad,
-              [=](float px, float py) { return sd_seg(px, py, ax * s, ay * s, bx * s, by * s) - r; },
-              [=](float, float) { return col; });
+        const float r = rad * s, x0 = ax * s, y0 = ay * s, x1 = bx * s, y1 = by * s;
+        shape<true>(std::min(ax, bx) - rad, std::min(ay, by) - rad, std::max(ax, bx) + rad, std::max(ay, by) + rad,
+                    [=](float px, float py) { return sd_seg(px, py, x0, y0, x1, y1) - r; }, col);
     }
     void ring(float cx, float cy, float rad, float thick, Col col) {
-        float R = rad * s, T = thick * s / 2;
-        shape(cx - rad - thick, cy - rad - thick, cx + rad + thick, cy + rad + thick,
-              [=](float px, float py) {
-                  return std::fabs(std::hypot(px - cx * s, py - cy * s) - R) - T;
-              },
-              [=](float, float) { return col; });
+        const float R = rad * s, T = thick * s / 2, x = cx * s, y = cy * s;
+        shape<false>(cx - rad - thick, cy - rad - thick, cx + rad + thick, cy + rad + thick,
+                     [=](float px, float py) { return std::fabs(std::hypot(px - x, py - y) - R) - T; }, col);
     }
     void hline(float x0, float x1, float y, float th, Col col) {
-        int ya = int(std::floor(y * s)), yb = std::max(ya + 1, int(std::floor((y + th) * s)));
-        for (int yy = ya; yy < yb; ++yy)
-            for (int xx = int(x0 * s); xx < int(x1 * s); ++xx) put(xx, yy, col, 1.f);
+        const int ya = int(std::floor(y * s)), yb = std::max(ya + 1, int(std::floor((y + th) * s)));
+        const float all = ga;
+        paint({int(x0 * s), ya, int(x1 * s), yb}, [=](Canvas& cv, const PxRect& q) {
+            if (col.a * all <= 0.f) return;
+            for (int yy = q.y0; yy < q.y1; ++yy) blend_run(&cv.px[size_t(yy) * size_t(cv.w) + size_t(q.x0)], q.x1 - q.x0, col.r * 255.f, col.g * 255.f, col.b * 255.f, col.a * all);
+        });
     }
 
     // ---- text ----
@@ -423,15 +579,18 @@ struct Painter {
         for (size_t i = 0; i < L.cps.size(); ++i) {
             const GlyphInfo* g = glyph_get(f, px, L.cps[i]);
             if (g && g->gi && g->w) {
-                const int gx = int(std::floor(pen)) + g->left;
-                const int gy = by - g->top;
-                for (unsigned yy = 0; yy < g->h; ++yy) {
-                    if (gy + int(yy) < clip_y0 || gy + int(yy) >= clip_y1) continue;
-                    for (unsigned xx = 0; xx < g->w; ++xx) {
-                        const uint8_t v = g->a[size_t(yy) * g->w + xx];
-                        if (v) put(gx + int(xx), gy + int(yy), col, v / 255.f);
+                const uint8_t* const cov = g->a.data();
+                const int gx = int(std::floor(pen)) + g->left, gy = by - g->top, gw = int(g->w);
+                const float all = ga;
+                paint({gx, gy, gx + gw, gy + int(g->h)}, [=](Canvas& cv, const PxRect& q) {
+                    const float cr = col.r * 255.f, cg = col.g * 255.f, cb = col.b * 255.f;
+                    for (int yy = q.y0; yy < q.y1; ++yy) {
+                        const uint8_t* const v = cov + size_t(yy - gy) * size_t(gw) - gx;
+                        uint32_t* const p = &cv.px[size_t(yy) * size_t(cv.w)];
+                        for (int xx = q.x0; xx < q.x1; ++xx)
+                            if (v[xx]) blend_run(p + xx, 1, cr, cg, cb, col.a * (float(v[xx]) / 255.f) * all);
                     }
-                }
+                });
             }
             pen += L.adv[i];
         }
@@ -503,9 +662,8 @@ Poly chevron(float x, float y, float w, float h, float tip) {
 // Navy header tab with pointed ends and a silver rim.
 void header_tab(Painter& P, FT_Face f, float x, float y, float w, float h, const std::string& label) {
     Poly p = chevron(x, y, w, h, h * 0.5f);
-    P.poly(p, 0.9f, [](float, float) { return rgb(214, 218, 240); });
-    Ramp r(rgb(86, 90, 168), rgb(44, 46, 122), rgb(24, 26, 84), y, y + h);
-    P.poly(p, 0, [&](float yy, float) { return r.at(yy); });
+    P.poly(p, 0.9f, rgb(214, 218, 240));
+    P.poly(p, 0, Ramp(rgb(86, 90, 168), rgb(44, 46, 122), rgb(24, 26, 84), y, y + h));
     P.text_shadowed(f, 11.5f, x + w / 2, y + h * 0.5f + 4.1f, label, rgb(255, 255, 255), rgb(10, 10, 50, 0.7f),
                     0, 0.8f, w - h, 2);
 }
@@ -518,6 +676,38 @@ void draw_btn_glyph(Painter& P, bool cross, float cx, float cy, Col col) {
     P.ring(cx, cy, 5.2f, 1.1f, col);
     if (cross) draw_cross(P, cx, cy, 2.4f, 1.2f, col);
     else P.ring(cx, cy, 2.4f, 1.1f, col);
+}
+// A button of a hint with its left edge at x, centred on cy; returns its width. `ground`: the colour behind the word on a cap.
+float btn_width(Painter& P, FT_Face f, float fs, const SdButton& b) { return b.look == SdButton::Cap ? std::max(11.f, P.text_width(f, 6.8f * fs, b.word) + 6.f) : 11.f; }
+float draw_btn(Painter& P, FT_Face f, float fs, const SdButton& b, float x, float cy, Col col, Col ground = rgb(46, 50, 124)) {
+    const float w = btn_width(P, f, fs, b), cx = x + w / 2.f;
+    switch (b.look) {
+    case SdButton::Cross: case SdButton::Circle: draw_btn_glyph(P, b.look == SdButton::Cross, cx, cy, col); break;
+    case SdButton::Square:
+        P.ring(cx, cy, 5.2f, 1.1f, col);
+        for (int k = 0; k < 4; ++k) {
+            static constexpr float kx[5] = {-1, 1, 1, -1, -1}, ky[5] = {-1, -1, 1, 1, -1};
+            P.segment(cx + 2.1f * kx[k], cy + 2.1f * ky[k], cx + 2.1f * kx[k + 1], cy + 2.1f * ky[k + 1], 0.55f, col);
+        }
+        break;
+    case SdButton::Triangle:
+        P.ring(cx, cy, 5.2f, 1.1f, col);
+        for (int k = 0; k < 3; ++k) {
+            static constexpr float kx[4] = {0, 2.5f, -2.5f, 0}, ky[4] = {-2.8f, 1.5f, 1.5f, -2.8f};
+            P.segment(cx + kx[k], cy + ky[k], cx + kx[k + 1], cy + ky[k + 1], 0.55f, col);
+        }
+        break;
+    case SdButton::Letter:
+        P.ring(cx, cy, 5.2f, 1.1f, col);
+        P.text(f, 7.2f * fs, cx, cy + 2.6f, b.word, col, 0, 2);
+        break;
+    case SdButton::Cap:
+        P.rrect(x, cy - 4.8f, w, 9.6f, 2.4f, col);
+        P.rrect(x + 0.9f, cy - 3.9f, w - 1.8f, 7.8f, 1.8f, ground);
+        P.text(f, 6.8f * fs, cx, cy + 2.4f, b.word, col, 0, 2);
+        break;
+    }
+    return w;
 }
 
 // The pointing-hand cursor (white glove, navy outline, gold cuff), pointing right.
@@ -622,20 +812,18 @@ void draw_icon(Painter& P, const SaveEntry& e, bool is_new, float x, float y, fl
 // Themed rendering: the game's own sprites (SdTheme)
 // ===========================================================================
 
-inline void blend_px(Canvas& c, int x, int y, float r, float g, float b, float a) {
-    if (a <= 0.f || x < 0 || y < 0 || x >= c.w || y >= c.h || y < tl_band_y0 || y >= tl_band_y1) return;
-    uint32_t& p = c.px[size_t(y) * size_t(c.w) + size_t(x)];
-    a = std::min(a, 1.f);
-    float dr = float(p & 255), dg = float((p >> 8) & 255), db = float((p >> 16) & 255);
-    p = Canvas::rgba(uint8_t(lerpf(dr, r, a) + 0.5f), uint8_t(lerpf(dg, g, a) + 0.5f),
-                     uint8_t(lerpf(db, b, a) + 0.5f));
-}
+// An SdSprite as a step of a DrawList keeps it (the theme that owns the image outlives the list).
+struct SpriteRef {
+    const SdImage* img;
+    int x, y, w, h, l, r, t, b;
+    int mirror, clamp_edges;
+};
 
 // Bilinear, premultiplied-alpha sample of `sp`'s rectangle at (sx,sy) in source
 // pixels relative to the rectangle origin. `edge_clamp`: coordinates clamp to the
 // rectangle (stretched slices); otherwise texels outside it are transparent, so
 // a sprite cut from a sheet fades out at its border instead of leaving a hard edge.
-inline void sample_sprite(const SdSprite& sp, float sx, float sy, float out[4], bool edge_clamp) {
+inline void sample_sprite(const SpriteRef& sp, float sx, float sy, float out[4], bool edge_clamp) {
     const SdImage& im = *sp.img;
     float fx = sx - 0.5f, fy = sy - 0.5f;
     if (edge_clamp) { fx = std::clamp(fx, 0.f, float(sp.w - 1)); fy = std::clamp(fy, 0.f, float(sp.h - 1)); }
@@ -664,19 +852,14 @@ inline void sample_sprite(const SdSprite& sp, float sx, float sy, float out[4], 
 float cursor_w(const SdTheme& T) { return T.cursor_w > 0 ? T.cursor_w : float(T.cursor.w); }
 float cursor_h(const SdTheme& T) { return T.cursor_h > 0 ? T.cursor_h : float(T.cursor.h); }
 
-void draw_sprite(Canvas& c, const SdSprite& sp, float dx, float dy, float dw, float dh, float alpha = 1.f,
-                 bool clamp_edges = false) {
-    if (!sp.valid() || dw <= 0.f || dh <= 0.f) return;
-    const float s = float(c.scale);
-    int ix0 = std::max(0, int(std::floor(dx * s))), iy0 = std::max(0, int(std::floor(dy * s)));
-    int ix1 = std::min(c.w, int(std::ceil((dx + dw) * s))), iy1 = std::min(c.h, int(std::ceil((dy + dh) * s)));
-    iy0 = std::max(iy0, tl_band_y0); iy1 = std::min(iy1, tl_band_y1);
-    const bool mL = sp.mirror == SdMirror::LeftFromRight, mR = sp.mirror == SdMirror::RightFromLeft;
+void paint_sprite(Canvas& c, const PxRect& q, const SpriteRef& sp, float dx, float dy, float dw, float dh, float s, float alpha) {
+    const bool mL = sp.mirror == int(SdMirror::LeftFromRight), mR = sp.mirror == int(SdMirror::RightFromLeft);
     const float capl = mL ? float(sp.r) : float(sp.l), capr = mR ? float(sp.l) : float(sp.r);
     const bool slice_x = (sp.l | sp.r) != 0, slice_y = (sp.t | sp.b) != 0;
     // Precompute the source x for each destination column.
-    std::vector<float> sxs(size_t(std::max(0, ix1 - ix0)));
-    for (int px = ix0; px < ix1; ++px) {
+    static thread_local std::vector<float> sxs;
+    sxs.resize(size_t(q.x1 - q.x0));
+    for (int px = q.x0; px < q.x1; ++px) {
         float u = (float(px) + 0.5f) / s - dx;
         float sx;
         if (!slice_x) sx = u / dw * float(sp.w);
@@ -694,9 +877,9 @@ void draw_sprite(Canvas& c, const SdSprite& sp, float dx, float dy, float dw, fl
                 sx = (msrc <= 0.f || mdst <= 0.f) ? lo : lo + (u - cl) / mdst * msrc;
             }
         }
-        sxs[size_t(px - ix0)] = sx;
+        sxs[size_t(px - q.x0)] = sx;
     }
-    for (int py = iy0; py < iy1; ++py) {
+    for (int py = q.y0; py < q.y1; ++py) {
         float v = (float(py) + 0.5f) / s - dy, sy;
         if (!slice_y) sy = v / dh * float(sp.h);
         else {
@@ -706,14 +889,23 @@ void draw_sprite(Canvas& c, const SdSprite& sp, float dx, float dy, float dw, fl
             else if (v >= dh - cb) sy = float(sp.h) - (dh - v) * (float(sp.b) / std::max(cb, 1e-3f));
             else sy = float(sp.t) + (v - ct) / (dh - ct - cb) * float(sp.h - sp.t - sp.b);
         }
-        for (int px = ix0; px < ix1; ++px) {
-            float q[4];
-            sample_sprite(sp, sxs[size_t(px - ix0)], sy, q, clamp_edges || slice_x || slice_y);
-            if (q[3] <= 0.001f) continue;
-            float inv = 1.f / q[3];
-            blend_px(c, px, py, q[0] * inv, q[1] * inv, q[2] * inv, q[3] * alpha);
+        uint32_t* const row = &c.px[size_t(py) * size_t(c.w)];
+        for (int px = q.x0; px < q.x1; ++px) {
+            float o[4];
+            sample_sprite(sp, sxs[size_t(px - q.x0)], sy, o, sp.clamp_edges || slice_x || slice_y);
+            if (o[3] <= 0.001f) continue;
+            const float inv = 1.f / o[3], a = std::min(o[3] * alpha, 1.f);
+            if (a > 0.f) blend_run(row + px, 1, o[0] * inv, o[1] * inv, o[2] * inv, a);
         }
     }
+}
+void draw_sprite(Canvas& c, const SdSprite& sp, float dx, float dy, float dw, float dh, float alpha = 1.f,
+                 bool clamp_edges = false) {
+    if (!sp.valid() || dw <= 0.f || dh <= 0.f) return;
+    const float s = float(c.scale);
+    const SpriteRef ref{sp.img.get(), sp.x, sp.y, sp.w, sp.h, sp.l, sp.r, sp.t, sp.b, int(sp.mirror), clamp_edges ? 1 : 0};
+    paint_step(c, {int(std::floor(dx * s)), int(std::floor(dy * s)), int(std::ceil((dx + dw) * s)), int(std::ceil((dy + dh) * s))},
+               [=](Canvas& cv, const PxRect& q) { paint_sprite(cv, q, ref, dx, dy, dw, dh, s, alpha); });
 }
 
 inline Col unpack(uint32_t v) {
@@ -780,7 +972,7 @@ void themed_hint(Painter& P, FT_Face f, float size, float x, float base, const s
 }
 
 void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<SaveEntry>& entries, int sel,
-                   int top, bool confirm_cross, bool manage, const std::string& manage_label) {
+                   int top, bool confirm_cross, bool manage, const std::string& manage_label, const SdButtons& btn) {
     const Fonts& F = fonts();
     ThemeFaces& TF = theme_faces(T);
     FT_Face body = TF.reg ? TF.reg : F.body;
@@ -888,7 +1080,7 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
         const SaveEntry* e = (sel >= 0 && sel < int(entries.size())) ? &entries[size_t(sel)] : nullptr;
         if (!e) {
             P.text(bodyb, 9.5f * fs, px + pw / 2, py + 19.f, "No save data found.", pt, 0, 2);
-            if (manage) P.text(body, 8.f * fs, px + pw / 2, py + 31.f, "Triangle: import saves (a folder, a .zip, PPSSPP, a memory stick)", pt, 0, 2);
+            if (manage) P.text(body, 8.f * fs, px + pw / 2, py + 31.f, btn.triangle.word + ": import saves (a folder, a .zip, PPSSPP, a memory stick)", pt, 0, 2);
         } else {
             std::string a, b;
             if (e->exists) {
@@ -912,20 +1104,21 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
         const Col wh = unpack(T.hint_text);
         const float base = by + bh / 2 + 3.3f;
         float x = bx + 24;
-        const SdSprite& g1 = confirm_cross ? T.glyph_cross : T.glyph_circle;
-        const SdSprite& g2 = confirm_cross ? T.glyph_circle : T.glyph_cross;
-        auto glyph = [&](const SdSprite& g, float gx) {
+        auto glyph = [&](const SdButton& b, float gx) {
+            if (b.look > SdButton::Circle) return draw_btn(P, bodyb, fs, b, gx, by + bh / 2, wh);
+            const SdSprite& g = b.look == SdButton::Cross ? T.glyph_cross : T.glyph_circle;
             if (g.valid()) draw_sprite(c, g, gx, by + (bh - float(g.h)) / 2, float(g.w), float(g.h));
             return float(g.w);
         };
-        x += glyph(g1, x) + 3;
+        x += glyph(confirm_cross ? btn.cross : btn.circle, x) + 3;
         themed_hint(P, bodyb, 8.8f * fs, x, base, "Select", wh);
         x += P.text_width(bodyb, 8.8f * fs, "Select") + 22;
-        x += glyph(g2, x) + 3;
+        x += glyph(confirm_cross ? btn.circle : btn.cross, x) + 3;
         themed_hint(P, bodyb, 8.8f * fs, x, base, "Back", wh);
         if (manage) {
             x += P.text_width(bodyb, 8.8f * fs, "Back") + 18;
-            themed_hint(P, bodyb, 8.8f * fs, x, base, manage_label.c_str(), wh);
+            if (btn.marks) x += glyph(btn.triangle, x) + 3;
+            themed_hint(P, bodyb, 8.8f * fs, x, base, btn.marks ? manage_label : btn.triangle.word + ": " + manage_label, wh);
         }
         const float rx = bx + bw - 28;
         const float tw = P.text_width(bodyb, 8.8f * fs, "Choose");
@@ -947,7 +1140,7 @@ void render_themed(const SdTheme& T, Canvas& c, Kind kind, const std::vector<Sav
 // ---------------------------------------------------------------------------
 void ListDialog::render(Canvas& c) const {
     if (std::shared_ptr<const SdTheme> th = theme()) {
-        render_themed(*th, c, kind_, entries_, sel_, top_, confirm_cross_, manage_, manage_label_);
+        render_themed(*th, c, kind_, entries_, sel_, top_, confirm_cross_, manage_, manage_label_, btn_);
         return;
     }
     const Fonts& F = fonts();
@@ -991,13 +1184,13 @@ void ListDialog::render(Canvas& c) const {
         for (int cy = 0; cy < 2; ++cy) {
             float x = PANEL_X + (cx ? PANEL_W - 4.f : 4.f), y = PANEL_Y + (cy ? PANEL_H - 4.f : 4.f);
             Poly d; d.add(x, y - 3); d.add(x + 3, y); d.add(x, y + 3); d.add(x - 3, y);
-            P.poly(d, 0.5f, [](float, float) { return rgb(190, 198, 228); });
-            P.poly(d, 0, [](float, float) { return rgb(255, 255, 255); });
+            P.poly(d, 0.5f, rgb(190, 198, 228));
+            P.poly(d, 0, rgb(255, 255, 255));
         }
 
     if (entries_.empty()) {
         P.text(F.body, 15.f, PANEL_X + PANEL_W / 2, PANEL_Y + PANEL_H / 2 + 4, "No save data found.", INK_DIM, 0, 2);
-        if (manage_) P.text(F.body, 11.f, PANEL_X + PANEL_W / 2, PANEL_Y + PANEL_H / 2 + 24, "Press Triangle to import saves (a folder, a .zip, PPSSPP, a memory stick).", INK_DIM, 0, 2);
+        if (manage_) P.text(F.body, 11.f, PANEL_X + PANEL_W / 2, PANEL_Y + PANEL_H / 2 + 24, "Press " + btn_.triangle.word + " to import saves (a folder, a .zip, PPSSPP, a memory stick).", INK_DIM, 0, 2);
     }
 
     const float ry0 = PANEL_Y + 4;
@@ -1011,15 +1204,13 @@ void ListDialog::render(Canvas& c) const {
 
         if (sel) {
             Poly p = chevron(ROW_X, y, ROW_W, h, 7);
-            P.poly(p, 2.4f, [](float, float) { return rgb(60, 66, 160, 0.16f); });   // soft drop
-            P.poly(p, 1.0f, [](float, float) { return rgb(206, 210, 238); });         // silver rim
+            P.poly(p, 2.4f, rgb(60, 66, 160, 0.16f));   // soft drop
+            P.poly(p, 1.0f, rgb(206, 210, 238));         // silver rim
             Ramp rp(ROYAL_T, ROYAL_M, ROYAL_B, y, y + h);
-            P.poly(p, 0, [&](float yy, float) { return rp.at(yy); });
+            P.poly(p, 0, rp);
             // gloss on the upper half
             Poly g = chevron(ROW_X + 2, y + 1, ROW_W - 4, h * 0.45f, 5);
-            P.poly(g, 0, [&](float yy, float) {
-                return rgb(255, 255, 255, 0.20f * (1.f - clamp01((yy - (y + 1)) / (h * 0.45f))));
-            });
+            P.poly(g, 0, Ramp(rgb(255, 255, 255, 0.20f), rgb(255, 255, 255, 0.f), y + 1, y + 1 + h * 0.45f));
         } else if (i + 1 < VISIBLE && idx + 1 < int(entries_.size())) {
             // hairline separator below unselected rows
             if (idx + 1 != sel_)
@@ -1071,19 +1262,21 @@ void ListDialog::render(Canvas& c) const {
     {
         const float by = SCREEN_H - 28.f, bh = 18.f;
         Poly p = chevron(14, by, PANEL_W, bh, 9);
-        P.poly(p, 0.9f, [](float, float) { return rgb(214, 218, 240); });
+        P.poly(p, 0.9f, rgb(214, 218, 240));
         Ramp rp(rgb(76, 80, 158), rgb(40, 42, 116), rgb(22, 24, 80), by, by + bh);
-        P.poly(p, 0, [&](float yy, float) { return rp.at(yy); });
+        P.poly(p, 0, rp);
         const Col wh = rgb(255, 255, 255);
         float x = 38;
         const float base = by + bh / 2 + 3.9f;
-        draw_btn_glyph(P, confirm_cross_, x + 5.5f, by + bh / 2, wh);
-        x += 14;
+        auto glyph = [&](const SdButton& b) { x += draw_btn(P, F.bodyb ? F.bodyb : F.body, 1.f, b, x, by + bh / 2, wh) + 3; };
+        glyph(confirm_cross_ ? btn_.cross : btn_.circle);
         x += P.text(F.cinzel, 10.5f, x, base, "Select", wh) + 18;
-        draw_btn_glyph(P, !confirm_cross_, x + 5.5f, by + bh / 2, wh);
-        x += 14;
+        glyph(confirm_cross_ ? btn_.circle : btn_.cross);
         x += P.text(F.cinzel, 10.5f, x, base, "Back", wh) + 18;
-        if (manage_) P.text(F.cinzel, 10.5f, x, base, manage_label_.c_str(), wh);
+        if (manage_) {
+            if (btn_.marks) glyph(btn_.triangle);
+            P.text(F.cinzel, 10.5f, x, base, btn_.marks ? manage_label_ : btn_.triangle.word + ": " + manage_label_, wh);
+        }
         // D-pad hint on the right
         const float rx = PANEL_X + PANEL_W - 26;
         float tw = P.text_width(F.cinzel, 10.5f, "Choose");
@@ -1091,8 +1284,8 @@ void ListDialog::render(Canvas& c) const {
         float ax = rx - tw - 12, ay = by + bh / 2;
         Poly up; up.add(ax, ay - 5.5f); up.add(ax + 3.6f, ay - 1.2f); up.add(ax - 3.6f, ay - 1.2f);
         Poly dn; dn.add(ax, ay + 5.5f); dn.add(ax - 3.6f, ay + 1.2f); dn.add(ax + 3.6f, ay + 1.2f);
-        P.poly(up, 0, [&](float, float) { return wh; });
-        P.poly(dn, 0, [&](float, float) { return wh; });
+        P.poly(up, 0, wh);
+        P.poly(dn, 0, wh);
     }
 }
 
@@ -1107,7 +1300,7 @@ void menu_arrow(Painter& P, float cx, float cy, bool right, Col col) {
     const float w = 3.2f, h = 4.2f;
     if (right) { p.add(cx + w, cy); p.add(cx - w, cy - h); p.add(cx - w, cy + h); }
     else { p.add(cx - w, cy); p.add(cx + w, cy + h); p.add(cx + w, cy - h); }
-    P.poly(p, 0, [&](float, float) { return col; });
+    P.poly(p, 0, col);
 }
 
 // Value column: "<  value  >" right-aligned at `right`.
@@ -1140,7 +1333,7 @@ static void scroll_arrow(Painter& P, float cx, float cy, bool up, Col col) {
     Poly p;
     if (up) { p.add(cx, cy - 3.f); p.add(cx + 4.f, cy + 2.f); p.add(cx - 4.f, cy + 2.f); }
     else { p.add(cx, cy + 3.f); p.add(cx + 4.f, cy - 2.f); p.add(cx - 4.f, cy - 2.f); }
-    P.poly(p, 0, [&](float, float) { return col; });
+    P.poly(p, 0, col);
 }
 
 // Rows are drawn in a window of MENU_ROWS that scrolls to keep the selected row visible (kept between frames).
@@ -1378,8 +1571,8 @@ void render_menu_plain(Canvas& c, const std::string& title, const std::string& t
             if (act) header_tab(P, F.cinzel, tx, 41, tw, 16, (*tabs)[ti]);
             else {   // inactive: lower, muted
                 Poly cp = chevron(tx, 44, tw, 13, 6.5f);
-                P.poly(cp, 0.9f, [](float, float) { return rgb(190, 193, 214); });
-                P.poly(cp, 0, [](float, float) { return rgb(96, 98, 140); });
+                P.poly(cp, 0.9f, rgb(190, 193, 214));
+                P.poly(cp, 0, rgb(96, 98, 140));
                 P.text(F.cinzel, 10.f, tx + tw / 2, 54.f, (*tabs)[ti], rgb(214, 216, 236), tw - 10, 2);
             }
             tx += tw + 2.f;
@@ -1405,9 +1598,9 @@ void render_menu_plain(Canvas& c, const std::string& title, const std::string& t
         const float y = ry0 + float(i) * rh, h = rh - 4.f;
         if (is_sel) {
             Poly p = chevron(ROW_X, y, ROW_W, h, 7);
-            P.poly(p, 1.0f, [](float, float) { return rgb(206, 210, 238); });
+            P.poly(p, 1.0f, rgb(206, 210, 238));
             Ramp rp(ROYAL_T, ROYAL_M, ROYAL_B, y, y + h);
-            P.poly(p, 0, [&](float yy, float) { return rp.at(yy); });
+            P.poly(p, 0, rp);
             draw_hand(P, PANEL_X + 2.f, y + (h - 16.f * 1.3f) / 2 + 0.5f);
         } else if (i + 1 < n && first + i + 1 != sel) {
             P.hline(ROW_X + 10, ROW_X + ROW_W - 10, y + h + 2.f, 1.f, rgb(206, 208, 232, 0.9f));
@@ -1427,9 +1620,9 @@ void render_menu_plain(Canvas& c, const std::string& title, const std::string& t
     }
     const float by = SCREEN_H - 28.f, bh = 18.f;
     Poly p = chevron(14, by, PANEL_W, bh, 9);
-    P.poly(p, 0.9f, [](float, float) { return rgb(214, 218, 240); });
+    P.poly(p, 0.9f, rgb(214, 218, 240));
     Ramp rp(rgb(76, 80, 158), rgb(40, 42, 116), rgb(22, 24, 80), by, by + bh);
-    P.poly(p, 0, [&](float yy, float) { return rp.at(yy); });
+    P.poly(p, 0, rp);
     const Col wh = rgb(255, 255, 255);
     float x = 38;
     const float base = by + bh / 2 + 3.9f;
@@ -1463,28 +1656,56 @@ void render_menu(Canvas& c, const std::string& title, const std::string& tab, co
     else render_menu_plain(c, title, tab, rows, sel, confirm_cross, tabs, tab_active);
 }
 
+void changed_parts(const std::vector<uint64_t>& was, const std::vector<uint64_t>& now, int w, int h, int cell, int gap, std::vector<PxRect>& out) {
+    out.clear();
+    const int cw = (w + cell - 1) / cell, ch = (h + cell - 1) / cell;
+    if (now.size() != size_t(cw) * size_t(ch) || was.size() != now.size()) { out.push_back({0, 0, w, h}); return; }
+    size_t open = 0;   // out[open..] end at the row above
+    for (int y = 0; y < ch; ++y) {
+        const uint64_t *a = &was[size_t(y) * size_t(cw)], *b = &now[size_t(y) * size_t(cw)];
+        const size_t row = out.size();
+        size_t grown = open;
+        for (int x = 0; x < cw; ++x) {
+            if (a[x] == b[x]) continue;
+            int end = x + 1;
+            for (int k = end; k < cw && k <= end + gap; ++k) if (a[k] != b[k]) end = k + 1;
+            const PxRect r{x * cell, y * cell, std::min(w, end * cell), std::min(h, (y + 1) * cell)};
+            x = end;
+            // the same columns as a rectangle that ends right above: it grows by a row
+            bool joined = false;
+            for (size_t i = grown; i < row && !joined; ++i)
+                if (out[i].x0 == r.x0 && out[i].x1 == r.x1 && out[i].y1 == r.y0) { out[i].y1 = r.y1; std::swap(out[i], out[grown++]); joined = true; }
+            if (!joined) out.push_back(r);
+        }
+        // what grew stays open next to what began; the rest is closed
+        std::rotate(out.begin() + ptrdiff_t(open), out.begin() + ptrdiff_t(grown), out.begin() + ptrdiff_t(row));
+        open = row - (grown - open);
+    }
+}
+
 // ---- overlay hand-off ----
 static std::mutex g_ovl_mu;
 static std::vector<uint32_t> g_ovl;
 static int g_ovl_w = 0, g_ovl_h = 0;
 static bool g_ovl_active = false;
-static std::vector<uint32_t> g_menu;
-static int g_menu_w = 0, g_menu_h = 0;
-static bool g_menu_active = false;
+static std::shared_ptr<const Canvas> g_menu;   // null: no menu
 
 static bool g_menu_translucent = false;
-void menu_overlay_publish(const Canvas& c, bool translucent) {
+static uint64_t g_ovl_serial = 0;   // of the last picture published
+void menu_overlay_publish(const std::shared_ptr<const Canvas>& c, bool translucent) {
     std::lock_guard<std::mutex> g(g_ovl_mu);
     g_menu_translucent = translucent;
-    g_menu = c.px;
-    g_menu_w = c.w;
-    g_menu_h = c.h;
-    g_menu_active = true;
+    g_menu = c;
+    g_ovl_serial++;
+}
+void menu_overlay_draw(const std::function<void()>& draw) {
+    std::lock_guard<std::mutex> g(g_ovl_mu);
+    draw();
 }
 void menu_overlay_clear() {
     std::lock_guard<std::mutex> g(g_ovl_mu);
-    g_menu_active = false;
-    g_menu.clear();
+    g_menu.reset();
+    g_ovl_serial++;   // (a dialog under it shows again)
 }
 
 void overlay_publish(const Canvas& c) {
@@ -1493,26 +1714,31 @@ void overlay_publish(const Canvas& c) {
     g_ovl_w = c.w;
     g_ovl_h = c.h;
     g_ovl_active = true;
+    g_ovl_serial++;
 }
 void overlay_clear() {
     std::lock_guard<std::mutex> g(g_ovl_mu);
     g_ovl_active = false;
-    g_ovl.clear();
+    std::vector<uint32_t>().swap(g_ovl);
+}
+bool overlay_view(const std::function<void(const OverlayPic&)>& fn) {
+    std::lock_guard<std::mutex> g(g_ovl_mu);
+    const bool menu = g_menu != nullptr;
+    if (!menu && !g_ovl_active) return false;
+    const std::vector<uint32_t>& px = menu ? g_menu->px : g_ovl;
+    static const std::vector<uint64_t> unknown;
+    const OverlayPic o{px.data(), menu ? g_menu->w : g_ovl_w, menu ? g_menu->h : g_ovl_h, menu && g_menu_translucent, g_ovl_serial, menu ? g_menu->cells : unknown, menu ? CELL * g_menu->scale : 1};
+    if (o.w <= 0 || o.h <= 0 || px.size() != size_t(o.w) * size_t(o.h)) return false;
+    fn(o);
+    return true;
 }
 bool overlay_fetch(std::vector<uint32_t>& out, int* w, int* h, bool* translucent) {
-    std::lock_guard<std::mutex> g(g_ovl_mu);
-    if (translucent) *translucent = g_menu_active && g_menu_translucent;
-    if (g_menu_active) {
-        out = g_menu;
-        if (w) *w = g_menu_w;
-        if (h) *h = g_menu_h;
-        return true;
-    }
-    if (!g_ovl_active) return false;
-    out = g_ovl;
-    if (w) *w = g_ovl_w;
-    if (h) *h = g_ovl_h;
-    return true;
+    return overlay_view([&](const OverlayPic& o) {
+        out.assign(o.px, o.px + size_t(o.w) * size_t(o.h));
+        if (w) *w = o.w;
+        if (h) *h = o.h;
+        if (translucent) *translucent = o.translucent;
+    });
 }
 
 // ---- On-screen keyboard ------------------------------------------------------
@@ -1750,25 +1976,41 @@ void KeyboardDialog::render(Canvas& c) const {
         else {
             Poly p = chevron(14, by, PANEL_W, bh - 2, 9);
             Ramp rp(rgb(76, 80, 158), rgb(40, 42, 116), rgb(22, 24, 80), by, by + bh);
-            P.poly(p, 0, [&](float yy, float) { return rp.at(yy); });
+            P.poly(p, 0, rp);
         }
         const float base = by + bh / 2 + 3.3f;
         float x = bx + 22;
-        auto glyph = [&](bool cross, float gxp) {
-            const SdSprite* g = T ? (cross ? &T->glyph_cross : &T->glyph_circle) : nullptr;
+        auto glyph = [&](const SdButton& b, float gxp) {
+            const SdSprite* g = T && b.look <= SdButton::Circle ? (b.look == SdButton::Cross ? &T->glyph_cross : &T->glyph_circle) : nullptr;
             if (g && g->valid()) {
                 draw_sprite(c, *g, gxp, by + (bh - float(g->h)) / 2, float(g->w), float(g->h));
                 return float(g->w);
             }
-            draw_btn_glyph(P, cross, gxp + 5.5f, by + bh / 2, c_hint);
-            return 11.f;
+            return draw_btn(P, bold, fs, b, gxp, by + bh / 2, c_hint);
         };
-        x += glyph(confirm_cross_, x) + 3;
-        themed_hint(P, bold, 8.8f * fs, x, base, "Enter", c_hint);
-        x += P.text_width(bold, 8.8f * fs, "Enter") + 16;
-        x += glyph(!confirm_cross_, x) + 3;
-        themed_hint(P, bold, 8.8f * fs, x, base, "Delete", c_hint);
-        themed_hint(P, bold, 8.8f * fs, bx + bw - 24, base, "Triangle: Space    Square: Aa    Start: Done", c_hint, 1);
+        auto hint = [&](const SdButton& b, const char* does) {
+            x += glyph(b, x) + 3;
+            themed_hint(P, bold, 8.8f * fs, x, base, does, c_hint);
+            x += P.text_width(bold, 8.8f * fs, does) + 16;
+        };
+        if (btn_.keys) {   // the keyboard writes the text itself, its letters press no buttons here (osk_push_key)
+            hint({SdButton::Cap, "ENTER"}, "Done");
+            hint({SdButton::Cap, "BKSP"}, "Delete");
+            themed_hint(P, bold, 8.8f * fs, bx + bw - 24, base, "Type on the keyboard", c_hint, 1);
+            return;
+        }
+        hint(confirm_cross_ ? btn_.cross : btn_.circle, "Enter");
+        hint(confirm_cross_ ? btn_.circle : btn_.cross, "Delete");
+        const std::pair<const SdButton*, const char*> more[3] = {{&btn_.triangle, "Space"}, {&btn_.square, "Aa"}, {&btn_.start, "Done"}};
+        if (btn_.marks) {   // right-aligned
+            x = bx + bw - 24 + 16;
+            for (const auto& m : more) x -= btn_width(P, bold, fs, *m.first) + 3 + P.text_width(bold, 8.8f * fs, m.second) + 16;
+            for (const auto& m : more) hint(*m.first, m.second);
+        } else {
+            std::string all;
+            for (const auto& m : more) all += (all.empty() ? "" : "    ") + m.first->word + ": " + m.second;
+            themed_hint(P, bold, 8.8f * fs, bx + bw - 24, base, all, c_hint, 1);
+        }
     }
 }
 

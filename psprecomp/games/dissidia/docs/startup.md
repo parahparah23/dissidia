@@ -41,11 +41,11 @@ after-numbers on the RP6 are in the hand-back report. Not changed: the time befo
 
 ## 3. One compile on the PC
 
-`psp_build.py` no longer builds the standard binary and then the v3 one. On a CPU with x86-64-v3 (and a release that ships `sdk_v3`,
+`psp_build.py` makes one binary, not the standard one and then the v3 one. On a CPU with x86-64-v3 (and a release that ships `sdk_v3`,
 no `PSPRECOMP_NO_V3`) it configures `build/` from `sdk_v3` with `-DPSPRECOMP_X86_LEVEL=v3` and compiles once; the binary is `build/psprecomp_runtime`
 itself (it identifies as a v3 binary, no `.v3` sibling, no hand-over). If that build fails the standard build from `sdk` runs as the fallback
 (`The x86-64-v3 build failed (...); building the standard version instead.`). `build/x86_level.txt` holds `v3` or `baseline`; an old `.v3`
-sibling is deleted. A standard binary still hands over to a `.v3` next to it (main.cpp / `psp_x86_level.h`), so older installs keep working.
+sibling is deleted when the new binary takes its place. A standard binary still hands over to a `.v3` next to it (main.cpp / `psp_x86_level.h`), so older installs keep working.
 
 **An install folder copied to an older PC** is detected three ways: `run.sh` (reads `x86_level.txt`, checks `/proc/cpuinfo` for avx2, fma, bmi1/2, f16c,
 movbe, and says to rebuild), the setup program's launcher (`launch_game`: "built for newer processors ... use Rebuild"), and the v3 binary itself

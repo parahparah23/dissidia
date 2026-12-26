@@ -29,6 +29,6 @@ json.dump({'version': 1, 'draws': L.fx_draws('preview', ids, L.settings({'lighti
 " "$tmp" "${LIGHT:-true}"
 g++ -std=c++17 -O1 -w -I"$root/runtime/include" -o "$tmp/char_light_preview" \
     "$here/char_light_preview.cpp" "$root/runtime/src/psp_fx_shader.cpp" "$root/runtime/src/psp_fx_manifest.cpp" \
-    "$root/runtime/src/psp_ge_shader.cpp" "$root/runtime/src/psp_tex_pack.cpp" -x c "$root/runtime/src/glad.c" \
+    "$root/runtime/src/psp_ge_shader.cpp" "$root/runtime/src/psp_tex_pack.cpp" "$root/runtime/src/psp_mem_report.cpp" -x c "$root/runtime/src/glad.c" \
     -lEGL -lz -ldl
 PSPRECOMP_FX_SHADERS_DIR="$tmp/fx" "$tmp/char_light_preview" "$tmp/mesh/mesh.bin" "$out" ${ANGLES:-20 70 160}

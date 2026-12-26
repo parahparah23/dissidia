@@ -58,6 +58,11 @@ bool psp_post_final_active();
 /// True when any post effect is on (the present then goes through psp_post_draw instead of glBlitFramebuffer).
 bool psp_post_active();
 
+/// Once per present: textures that a pass has not used for PSP_FX_IDLE_PRESENTS presents go (its setting was switched off; 2 s at 120 Hz, so
+/// that going through the choices in the settings menu does not make them anew each time).
+void psp_post_idle();
+constexpr int PSP_FX_IDLE_PRESENTS = 240;
+
 /// Draw `tex` (sw x sh texels, GL origin bottom-left) into the default framebuffer rectangle [x0,x1) x [y0,y1).
 /// `nearest` forces nearest sampling (integer scale); otherwise the upscale mode decides. Leaves GL state that the
 /// caller must treat as clobbered: call glc::invalidate() and ge_shader_note_external_program() afterwards.

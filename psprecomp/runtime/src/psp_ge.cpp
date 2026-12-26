@@ -26,8 +26,10 @@ uint32_t g_ge_skin_prim_seq = 1;
 // -- Module state --
 static GeState g_ge_state;
 uint32_t g_ge_state_gen = 1;
+uint32_t g_ge_xf_gen = 1;
 static bool g_ge_trace = false;
 bool g_ge_skip_draws = false;
+bool g_ge_no_callbacks = false;   // PSPRECOMP_TAKE_CHECK: the same list a second time: its FINISH / SIGNAL handlers (guest code) have run already
 static int g_total_lists = 0;
 static int g_total_prims = 0;
 static bool g_first_prim_logged = false;
@@ -95,10 +97,14 @@ static void ge_draw_spline(uint8_t* rdram, uint32_t data) {
     while ((uc - 3) * du * (vc - 3) * dv > 8000 && (du > 1 || dv > 1)) {   // PRIM counts are 16-bit: <= 48000 vertices
         if (du >= dv && du > 1) du--; else dv--;
     }
-    static thread_local std::vector<DecodedVertex> cps, grid;
+    static thread_local std::vector<DecodedVertex> cps, grid, cps_was, grid_was;
     ge_decode_vertices(rdram, g_ge_state, GE_PRIM_TRIANGLES, uc * vc, cps);
     int nu = 0, nv = 0;
+    bool was = false;   // frame interpolation: the patch it was on the gameplay frame before
+    struct PatchDone { ~PatchDone() { ge_draw_patch_done(); } } patch_done;
+    ge_draw_patch_prev(g_ge_state, cps, uc, vc, &cps_was, &was);
     if (!ge_spline_tessellate(cps, uc, vc, ut, vt, du, dv, grid, &nu, &nv)) return;
+    if (was) { int mu = 0, mv = 0; was = ge_spline_tessellate(cps_was, uc, vc, ut, vt, du, dv, grid_was, &mu, &mv) && mu == nu && mv == nv; }
 
     const uint32_t src = g_ge_state.vertex_type;
     const bool tc = ge_vtype_tc(src) != GE_VTYPE_TC_NONE, col = ge_vtype_col(src) != GE_VTYPE_COL_NONE,
@@ -150,7 +156,7 @@ static void ge_draw_spline(uint8_t* rdram, uint32_t data) {
     g_ge_state.vertex_type = vtype;
     g_ge_state.vertex_addr = at;
     g_ge_state_gen += 2;
-    ge_draw_prim(rdram, prim, count);
+    ge_draw_prim_once(rdram, prim, count, was ? grid_was.data() : nullptr, order.data());
     g_ge_state.vertex_type = keep_type;
     g_ge_state.vertex_addr = keep_addr;
     g_ge_state_gen += 2;
@@ -259,7 +265,7 @@ GeState& ge_get_state_mut() {
 }
 
 void ge_init() {
-    g_ge_state_gen += 2;
+    g_ge_state_gen += 2; g_ge_xf_gen++;
     g_ge_state.reset();
 
     // Set reasonable defaults
@@ -526,7 +532,7 @@ GeListResult ge_process_display_list(
                 }
             }
             if (g_ge_garbage_probe && n <= 20) { const uint32_t c = ge_nav_last_call(); if (c) g_ge_garbage_probe(c); if (pc0) g_ge_garbage_probe(((pc0 & ~0x3Fu) - 0x100u) | 1u); }   // (bit 0: around the first unknown command)
-            g_ge_state = snap; g_ge_state_gen += 2;
+            g_ge_state = snap; g_ge_state_gen += 2; g_ge_xf_gen++;
         }
     } garbage_guard(!garbage_old, &cmd_count);
     // Garbage containment: a slice that met unknown commands is running data, not a list. Its TRANSFERs into main RAM
@@ -676,7 +682,7 @@ GeListResult ge_process_display_list(
             // (sceGeSetCallback finish_func) with a0 = FINISH data & 0xffff (the token embedded in the list, 0xffff for
             // the frame tick) and a1 = the registered finish arg. The handler pushes a stack frame, so it needs a valid
             // guest sp.
-            if (g_finish_fn != 0) {
+            if (g_finish_fn != 0 && !g_ge_no_callbacks) {
                 FuncPtr fn = RECOMP_LOOKUP(g_finish_fn);
                 if (fn) {
                     static bool finish_logged = false;
@@ -786,7 +792,7 @@ GeListResult ge_process_display_list(
                 static int gs = 0; if (gs++ < 50) std::fprintf(stderr, "[GE_GARBAGE_SIGNAL] after %d unknown commands, list 0x%08X pc 0x%08X fn 0x%08X%s\n", garbage_guard.unk, list_addr, pc, g_signal_fn, garbage_drop ? " (dropped)" : "");
                 if (garbage_drop) break;
             }
-            if (g_signal_fn != 0) {
+            if (g_signal_fn != 0 && !g_ge_no_callbacks) {
                 FuncPtr fn = RECOMP_LOOKUP(g_signal_fn);
                 if (fn) {
                     recomp_context sig_ctx{};
@@ -935,7 +941,7 @@ GeListResult ge_process_display_list(
                     if ((g_ge_state.vertex_addr & 0x0FFFFFFFu) < 0x08000000u
                         && (g_ge_state.vertex_addr & 0x0F000000u) == 0) n3d_null++;
                     if (g_ge_state.texture_enable && g_ge_state.tex_addr[0] == 0) n3d_nulltex++;
-                    if (n3d % 50000 == 0)
+                    if (n3d % 50000 == 0 && (n3d <= 250000 || n3d % 5000000 == 0))
                         std::fprintf(stderr, "[GE_3D_STATS] 3d prims=%lu null-vertex-ptr=%lu null-tex-addr=%lu\n", n3d, n3d_null, n3d_nulltex);
                 }
             }
@@ -962,6 +968,7 @@ GeListResult ge_process_display_list(
             break;
         case GE_CMD_WORLDMATRIXDATA:
             if (g_ge_state.world_mtx_num < 12) {
+                g_ge_xf_gen++;
                 g_ge_state.world_matrix[
                     g_ge_state.world_mtx_num++] =
                     data_to_float(data);
@@ -980,6 +987,7 @@ GeListResult ge_process_display_list(
                 }
             }
             if (g_ge_state.view_mtx_num < 12) {
+                g_ge_xf_gen++;
                 g_ge_state.view_matrix[
                     g_ge_state.view_mtx_num++] =
                     data_to_float(data);
@@ -992,6 +1000,7 @@ GeListResult ge_process_display_list(
             break;
         case GE_CMD_PROJMATRIXDATA:
             if (g_ge_state.proj_mtx_num < 16) {
+                g_ge_xf_gen++;
                 g_ge_state.proj_matrix[
                     g_ge_state.proj_mtx_num++] =
                     data_to_float(data);
@@ -1016,6 +1025,7 @@ GeListResult ge_process_display_list(
                         (unsigned)g_ge_state.bone_mtx_num, data & 0xFFFFFF, data_to_float(data));
             }
             if (g_ge_state.bone_mtx_num < 96) {
+                g_ge_xf_gen++;
                 g_ge_bone_slot_last[g_ge_state.bone_mtx_num / 12] = g_ge_skin_prim_seq;
                 g_ge_state.bone_matrix[
                     g_ge_state.bone_mtx_num++] =
@@ -1028,6 +1038,7 @@ GeListResult ge_process_display_list(
             break;
         case GE_CMD_TGENMATRIXDATA:
             if (g_ge_state.tgen_mtx_num < 12) {
+                g_ge_xf_gen++;
                 g_ge_state.tgen_matrix[
                     g_ge_state.tgen_mtx_num++] =
                     data_to_float(data);
@@ -1055,16 +1066,16 @@ GeListResult ge_process_display_list(
             break;
 
         case GE_CMD_TEXSCALEU:
-            g_ge_state.tex_scale_u = data_to_float(data);
+            g_ge_state.tex_scale_u = data_to_float(data); g_ge_xf_gen++;
             break;
         case GE_CMD_TEXSCALEV:
-            g_ge_state.tex_scale_v = data_to_float(data);
+            g_ge_state.tex_scale_v = data_to_float(data); g_ge_xf_gen++;
             break;
         case GE_CMD_TEXOFFSETU:
-            g_ge_state.tex_offset_u = data_to_float(data);
+            g_ge_state.tex_offset_u = data_to_float(data); g_ge_xf_gen++;
             break;
         case GE_CMD_TEXOFFSETV:
-            g_ge_state.tex_offset_v = data_to_float(data);
+            g_ge_state.tex_offset_v = data_to_float(data); g_ge_xf_gen++;
             break;
 
         case GE_CMD_OFFSETX:
@@ -1375,7 +1386,7 @@ GeListResult ge_process_display_list(
                              sbase, sx, sy, sstride, dbase, dx, dy, dstride, w, h, bpp);
             if ((dbase & 0x3F000000u) != 0x04000000u) {
                 static int nv_n = 0;
-                if (nv_n++ < 200)
+                if (nv_n++ < 40)
                     std::fprintf(stderr, "[GE_XFER_NONVRAM] 0x%08X(%u,%u,stride %u) -> 0x%08X(%u,%u,stride %u) %ux%u bpp=%u\n",
                                  sbase, sx, sy, sstride, dbase, dx, dy, dstride, w, h, bpp);
             }

@@ -11,8 +11,10 @@ part is the frame-rate rule in `runtime/framerate.cpp`.
 ## Playing
 
 Open Communications mode in the menu and challenge a player as on a PSP. Nothing else needs turning on: the network
-layer starts the first time the game uses it. Players need the same game version and character set (do not mix a
-modded roster with an unmodded one). Packs listed below are the exception: they are sent to players who lack them.
+layer starts when Communications mode is opened. Ten seconds after it was left, the player leaves the party server and nothing is
+sent or received until it is opened again; a player who only plays alone is never registered there. Players need the same game
+version and character set (do not mix a modded roster with an unmodded one). Packs listed below are the exception: they are sent to
+players who lack them.
 
 ### Internet (the default)
 
@@ -30,7 +32,7 @@ between players. Nobody has to forward a port or know anyone's address.
   | Room | blank = the public room; Cross edits |
   | Direct Peers | LAN only: extra addresses to contact directly; Cross edits |
   | Network Delay | **Auto** (default) or 1-8 battle frames; see "Input delay" below |
-  | Status | `Connected, 3 online`, `No answer from the server yet`, `Cannot find ...`, `LAN: 2 nearby` |
+  | Status | `Connected, 3 online`, `No answer from the server yet`, `Cannot find ...`, `LAN: 2 nearby`; `Starts in Communications mode` while the network is not in use |
 
   Editing text: type on a keyboard (Enter saves, Esc cancels), or with a controller pick a letter with left / right,
   add it with Cross, delete with Circle, and save with Start or the Done row. Changes apply at once and are saved
@@ -73,11 +75,9 @@ WANPPPConnection service, AddPortMapping with a one-hour lease renewed every 30 
 routers have UPnP off by default (UniFi among them); when no router answers or it refuses, the game says so and the port has to be
 forwarded by hand. Only the router on the local network is contacted.
 
-**Expect latency to matter.** The game runs a lock-step battle over reliable streams, and nothing here delays or
-predicts input. It was built for a few milliseconds of WiFi latency. A relay adds the trip to the server on top of the
-direct path; how much round-trip time the game tolerates has not been measured, so try a nearby partner first.
 **Expect latency to matter.** Battles run on our pad link (see "Battles: our pad link"). The default network delay, Auto,
-picks the delay from the measured ping at the start of every battle; a fixed 1-8 still works as before.
+picks the delay from the measured ping at the start of every battle; a fixed 1-8 still works as before. The relay adds the
+trip to the server on top of the direct path.
 
 ### Input delay
 
@@ -93,22 +93,27 @@ arrive. The delays of both players add up; a rough guide is one frame per 70 ms 
 value on both sides (the two copies work with different values too, each pad is labelled by its frame). There is no
 "Off" any more: 0 was the game's own exchange, which main's pad link replaces.
 
-**Auto** (26 Nov). At every battle start `psp_netplay_pick_delay()` reads the ad-hoc pings of the slowest path
-(`psp_hle_adhoc.cpp`: the smoothed round trip, its jitter as TCP's RTTVAR, and the share of pings lost since the players
-joined) and takes the smallest delay whose budget (two delays = 66.7 ms per frame at the 30 Hz logic) covers round trip +
+**Auto** (26 Nov). At every battle start `psp_netplay_pick_delay()` reads the ad-hoc pings of the slowest path to a player
+who fights (`psp_adhoc_ping_stats`: the smoothed round trip, its jitter as TCP's RTTVAR, and the share of pings lost since
+the players joined; a member who only watches does not count, it runs a trip behind on its own) and takes the smallest delay whose budget (two delays = 66.7 ms per frame at the 30 Hz logic) covers round trip +
 4 x jitter + 12 ms; one frame more off a LAN (round trip over 20 ms: a lost packet's words come a frame later with the next
 one), and one more when 1 % or more of the pings were lost. With no ping yet it is 2. The log says what it chose:
 `[NETPLAY] network delay Auto: 4 frame(s) for a round trip of 110 ms, jitter 8 ms, 0.0 % of the pings lost`.
 Plain battles keep it for the whole fight. The tag lock-step starts there and then follows the link (`tagteam_net.cpp`):
 
 - the lead (the input delay felt) grows only when the other machine reports that our words keep arriving late (two holds
-  of 8 ms or more in its last 5 s; at most once per 5.5 s, so the same holds are not counted twice), up to 3 above the start;
+  of 8 ms or more in its last 5 s; at most once per 5.5 s, so the same holds are not counted twice), at most 1 above the start
+  (`PSPRECOMP_TTLOCK_CAP_OLD=1`: 3);
 - the retail rule that a waited frame samples the pad anyway (the lead climbed to 5 even on a LAN) is replaced: no new
   sample after a wait while every peer still holds 2 or more of our words;
+- the battle begins with exactly the delay Auto chose, however long the wait for the roster, the start barrier or a slow
+  first frame was: those waits, and the held frames of the first 5 s, add no sample (`PSPRECOMP_TTLOCK_STARTLEAD_OLD=1`:
+  they do, and the copies that waited start 2 frames or more above the chosen delay). With no ping known yet they still do;
 - a late word is waited for up to 25 ms (resending every 8 ms) before a whole frame is given up;
 - a copy that runs ahead (it keeps holding frames for a player that has plenty of its words) gives up one frame itself,
   which moves the slack to its own side;
-- shortening in the middle of a fight is off (it made a jittery link worse): `PSPRECOMP_TTLOCK_SHORTEN=1`.
+- after 10 s in which every player held 3 or more of our words and nobody waited, the lead gets one frame shorter, again
+  and again; if it then has to grow within 40 s, the quiet time doubles, up to 80 s (`PSPRECOMP_TTLOCK_SHORTEN=0`: never shorter).
 
 Measured with two copies on one PC (`PSPRECOMP_NET_LAG_MS` / `_JITTER_MS` / `_LOSS`, 60 s of moves, 30 fps, tag battle;
 "over 50 ms" = delivered frames more than 50 ms apart in the whole battle, copy A / copy B; 0 mismatched frames everywhere):
@@ -124,14 +129,20 @@ Frames over 50 ms also come from the PC itself: whenever the two copies dropped 
 whatever the netcode (old code included); compare runs only where the PC kept full speed.
 
 Android: the ad-hoc layer also takes a `WIFI_MODE_FULL_LOW_LATENCY` Wi-Fi lock while online
-(`psp_android_wifi_low_latency_lock`, `PSPRECOMP_ADHOC_NOWIFILOCK=1` = off; the manifest has `WAKE_LOCK`). Not tested on a phone.
+(`psp_android_wifi_low_latency_lock`, `PSPRECOMP_ADHOC_NOWIFILOCK=1` = off; the manifest has `WAKE_LOCK`). It and the multicast lock are
+released while the network sleeps (Communications mode left). Not tested on a phone.
 
 ### Desync check (tag team battles)
 
 Plain battles are checked by the pad link (the game's own check value every 10 frames, 'checks agreed' in the
 `PSPRECOMP_NET_LINK_LOG=1` log). The runtime's own per-field check below runs in tag team battles only (`tagteam_net.cpp` submits
-the state of every delivered frame; `netplay.cpp` no longer hooks the game's exchange). Both copies hash the battle state at every frame the lock-step plays and send the hashes to each other (on by default;
-`PSPRECOMP_NET_SYNCCHECK=0` turns it off). Every 10 s the log says `[NETSYNC] so far: frames compared N, mismatched M`;
+the state of the delivered frames; `netplay.cpp` no longer hooks the game's exchange). Every copy hashes the battle state at every 10th frame the lock-step plays and sends the hashes to the others (on by default;
+`PSPRECOMP_NET_SYNCCHECK=0` turns it off). `PSPRECOMP_NETSYNC_EVERY=1` (up to 30) changes the interval; set it on every copy to
+find the exact frame of a split (the test tools do). Copies with different intervals, and builds that send every frame, compare the
+frames both have. A split is found at most 9 frames later than with 1, and the repair starts that much later. Each copy
+compares its values with those of every other player, not only with the first answer. With one other player in the group and a
+direct path to them the hashes take that path instead of the server. Every 10 s the log says
+`[NETSYNC] so far: frames compared N, mismatched M` (N: one per frame and other player, M: frames that differ from any player);
 the first frame that differs is logged with every field that differs, and a message appears on screen:
 
 ```
@@ -150,7 +161,7 @@ blocks word by word every frame (`[NETDUMP]`) so the two logs can be diffed to f
 
 The game has a much coarser check of its own (a sum of both fighters' positions and the battle clock every 10 frames,
 sent in its input packets): when that one fails, the game ends the match (`[NETPLAY] the game's own lock-step checksum
-failed at frame N`). Our check reports the exact frame and field before that happens.
+failed at frame N`). Our check names the frame and the field before that happens.
 
 ## Ping and network warnings
 
@@ -192,19 +203,27 @@ The in-game settings menu (Esc / F1, Guide) pauses the game, which would stall t
 ## Direct paths through the party server (hole punching)
 
 In Internet mode everything used to go through the party server, so every packet paid the extra trip. Now, once two players are in
-one group, each asks the server to introduce it to the other (relay op INTRO, server version 2). The server sends both of them the
-other's public address (what it sees) and the LAN address the other reported (relay op PEER); both then send small T_PUNCH packets
-to those addresses every 100 ms for up to 6 s, which opens most home routers to the other side. The first punch that arrives sets
+one group, a copy that was not introduced to the other yet asks the server for it (relay op INTRO, server version 2). The server sends both of them the
+other's public address (what it sees) and the LAN address the other reported (relay op PEER). It handles one INTRO of a client every
+250 ms and drops the rest, so a copy asks for one player at a time, every 300 ms, and again after 1.5 s without an answer (from the
+fourth time on every 15 s). Both then send small T_PUNCH packets
+to those addresses every 100 ms for up to 8 s, which opens most home routers to the other side. The first punch that arrives sets
 the direct path, and from then on packets to that player go straight to the address it came from; broadcasts (lobby beacons) still
 go through the server. A direct path is kept alive with a punch every 0.5 s; silent for 3 s, it is dropped and traffic goes through
-the server again (tried again after 15 s). Packets from outside the server are accepted only from the address a punch confirmed
+the server again (tried again 15 s after the last request at the earliest). When the punches find no path, the next try comes after
+15 s, 30 s, 1, 2 and 4 minutes, then every 5 minutes, and none during a fight; a new public address of the other player starts over.
+Packets from outside the server are accepted only from the address a punch confirmed
 for that player. An older server ignores INTRO and an older game never sends it: they play through the server as before.
+The two sides notice the path a moment apart, and this can happen in the middle of a fight. The first one sends straight at once,
+so it answers with a punch right away and repeats it every 40 ms for 0.4 s, and a copy that is still punching takes any packet
+from an introduced address as the punch (a build without this ignores everything on the new path until a punch gets through,
+half a second when one is lost).
 `PSPRECOMP_ADHOC_DIRECT=0` keeps everything on the server. The `[ADHOC] direct:` log lines say what happened.
 
 Tested 19 Nov 2026 with two copies and a local server: introduced, the direct path up on both, the battle link linked over it;
 in the fight's minute the server forwarded 357 packets (the presence beacons) where a fight through it forwards about 4,200. With
 one copy at `PSPRECOMP_ADHOC_DIRECT=0` the punches got no answer, both stayed on the server and the fight ran (359 checks agreed).
-Not tested: real routers (strict or carrier-grade NAT gets no direct path and stays on the server), two players behind one router.
+Not tested: real routers (strict or carrier-grade NAT gets no direct path and stays on the server), two players behind one real router.
 The party server has to run the new `tools/adhoc_relay` for any of this.
 
 ## Battles: our pad link
@@ -246,7 +265,9 @@ fight.
 | `PSPRECOMP_NET_DELAY=auto\|<frames>` | input delay: Auto (default, from the ping at battle start) or 1 to 8 frames |
 | `PSPRECOMP_TTLOCK_ADAPT=0` | tag lock-step: the old fixed lead (retail sampling, no reports) |
 | `PSPRECOMP_TTLOCK_SHORTWAIT_MS=<ms>` | tag lock-step: how long a late word is waited for before a frame is given up (25; 0 = off) |
-| `PSPRECOMP_TTLOCK_LATE_MIN=<n>`, `_SHORTEN=1`, `_SHRINK_S=<s>`, `_SHRINK_MIN=<n>` | tag lock-step lead tuning (2 late holds; shortening off; 10 s; 3 words) |
+| `PSPRECOMP_TTLOCK_LATE_MIN=<n>`, `_SHORTEN=0`, `_SHRINK_S=<s>`, `_SHRINK_MIN=<n>` | tag lock-step lead tuning (2 late holds; shortening on; 10 s; 3 words) |
+| `PSPRECOMP_TTLOCK_STARTLEAD_OLD=1` | tag lock-step: waits before the first frame and in the first 5 s make the lead longer (as before) |
+| `PSPRECOMP_TTLOCK_CAP_OLD=1` | tag lock-step: the lead may grow to 3 above the start instead of 1 |
 | `PSPRECOMP_NET_LINK_LOG=1` | log the link (linked, every 900 frames: checks agreed, frames waited, how a fight ended) |
 | `PSPRECOMP_NET_LINK_DROP=<percent>` | drop that share of the pad packets sent (tests) |
 
@@ -271,7 +292,10 @@ displayed frame, fixed in `task_run_hook`, `PSPRECOMP_L30_PAUSEDRAW_OLD=1` = old
 `PSPRECOMP_NET_SAME_FPS=1` always uses the lowest rate. It returns to the player's own setting when the group ends. The agreed rate is logged (`[FPS] negotiated frame rate`); since 10 Dec it is not shown on screen. This logic is in
 `runtime/framerate.cpp` (`psp_adhoc_group_fps_cap()`).
 
-Above 30 fps a fight runs on 30 Hz logic ([frame-rate.md](frame-rate.md)): the game advances on one displayed frame in two, three or
+With the frame replay ([frame-rate.md](frame-rate.md) "Frame replay", Vulkan) a copy above 30 fps runs the game exactly like a player at plain 30 fps, and
+the rest of this section does not apply to it. It is on where such a player may have their own rate, so not in tag battles with tag rollback.
+
+Without it, above 30 fps a fight runs on 30 Hz logic: the game advances on one displayed frame in two, three or
 four. Its network manager task (`FUN_0890E794`, which runs the battle's per-frame pad exchange `FUN_0890D664`) only runs on those logic
 frames. Until 19 November 2026 it ran on every displayed frame; on the in-between frames the other copy's pad for the next frame was
 not there yet, the exchange counted a waiting frame, and after the game's 900 waiting frames it ended the session without a message:
@@ -290,11 +314,12 @@ brings the old behaviour back for tests.
 | `PSPRECOMP_ADHOC_SPAN=<n>` | how many consecutive ports are tried and probed (default 16, up to 64) |
 | `PSPRECOMP_ADHOC_PEERS=a,b` | LAN mode: extra peers to contact directly: `host` or `host:port` (a bare host probes the whole port span) |
 | `PSPRECOMP_ADHOC_NICK=<name>` | nickname other adhocctl clients see (default: the save's player name once a save is loaded, else "Player"; Discord status names players by it) |
-| `PSPRECOMP_ADHOC_MAC=aa:bb:cc:dd:ee:ff` | virtual MAC; default is random per launch (a host-name hash collides: every Steam Deck is called `steamdeck`) |
+| `PSPRECOMP_ADHOC_MAC=aa:bb:cc:dd:ee:ff` | virtual MAC; default is a random one kept per installation ([below](#one-mac-per-installation)) |
 | `PSPRECOMP_ADHOC_LOG=1` | log every call and event with arguments, results and the first bytes of each message |
 | `PSPRECOMP_PAD_BACKGROUND=1` | let controllers act while the window is unfocused |
 | `PSPRECOMP_NET_INPUT_DELAY` | old name of `PSPRECOMP_NET_DELAY` |
 | `PSPRECOMP_NET_SYNCCHECK=0` | turn the desync check off |
+| `PSPRECOMP_NETSYNC_EVERY=<n>` | the desync check runs at every n-th logic frame (1 to 30, default 10) |
 | `PSPRECOMP_NET_TRACE=1` | log every PTP / PDP message with the frame number (`[NETTRACE]`) and the lock-step state of every frame (`[NETLS] rc= frame= seq= lead=`) |
 | `PSPRECOMP_NET_LAG_MS=<ms>`, `PSPRECOMP_NET_JITTER_MS=<ms>`, `PSPRECOMP_NET_LOSS=<percent>` | testing: delay (plus 0..jitter) or drop the game packets this copy receives; set on both copies (round trip = twice the delay) |
 | `PSPRECOMP_NET_PERTURB=<frame>` | testing: move fighter 0 by 0.25 on this copy only after that lock-step frame (the desync check must report frame+1) |
@@ -309,14 +334,17 @@ The game uses four layers of the PSP network API; each is emulated:
 
 | Layer | Calls | Emulation |
 |---|---|---|
-| Wlan / net helpers | `sceWlanGetEtherAddr`, `sceNetGetLocalEtherAddr`, `sceNetEtherNtostr` | a virtual MAC per instance |
+| Wlan / net helpers | `sceWlanGetEtherAddr`, `sceNetGetLocalEtherAddr`, `sceNetEtherNtostr` | a virtual MAC per installation ([below](#one-mac-per-installation)). The game asks for it after every save load; this opens no socket |
 | Ad-hoc control (adhocctl) | `Init/Term/AddHandler/DelHandler`, `Create/Connect/Join/Disconnect/Scan`, `GetScanInfo/GetPeerList/GetPeerInfo` | a "group" is a name; peers advertise their group in beacons. Events (connect, disconnect, scan) are queued and delivered to the game's handlers |
 | Matching | `MatchingInit/Create/Start/Stop/Delete`, `SelectTarget/CancelTarget/SendData/SetHelloOpt` | the lobby state machine: hello, request, accept, established, leave, cancel, data and ping/timeout, as events on the game's callback |
 | PDP / PTP | `PdpCreate/Send/Recv`, `PtpListen/Open/Connect/Accept/Send/Recv/Flush/Close` | PDP is a datagram per call; PTP is a TCP-like reliable stream (connection ids, go-back-N retransmission, partial sends) |
 
 Messages larger than 1.3 KB (the lobby hello is 4.7 KB) are split into 1.1 KB `T_FRAG` packets and reassembled by the receiver, because IP-fragmented datagrams are dropped by many routers (a home router's loop-back NAT did exactly that). Transport: one UDP socket and one network thread. In LAN mode the socket takes the first free port from 27312 and sends to the LAN, loopback and listed peers; in Internet mode every packet goes to the relay server. Packets start with `DSAH`, a type, the sender's MAC and a body
-length. Types: beacon (nickname, group, wanted frame rate, known peers), PDP, matching, PTP. Beacons go out twice a
-second to the local ports, the LAN broadcast address and any listed peers; a peer is dropped after 4 s of silence.
+length. Types: beacon (nickname, group, wanted frame rate, known peers), PDP, matching, PTP. Beacons go out twice a second, and at once
+when the player changes the group, the server answers for the first time or somebody comes into the group. On a LAN they
+go straight to every known player; the search (every port from 27312 on this machine, by broadcast on the network, and the listed
+peers) runs twice a second while nobody is known and every 5 s after that. The search includes the own port number: on another
+machine it is the most likely one. A peer is dropped after 10 s of silence.
 
 Guest callbacks never run on the network thread. They are queued and run on a game thread, from
 `sceKernelCheckCallback` and the vblank wait (`psp_adhoc_pump`), because they call back into recompiled code.
@@ -325,9 +353,14 @@ Details worth knowing when changing it:
 
 - A matching request that is still pending (sent, received, or accepted but not yet established) stays until it is
   accepted or cancelled, as on a PSP: both sides ping each other every second while it waits (a ping flag marks it as
-  pending), so a host may take as long as it likes to start a room. Only when a side's pings stop for 6 s is the other
+  pending), so a host may take as long as it likes to start a room. Only when a side's pings stop for 10 s is the other
   side told (cancel for a requester that is gone, timeout for a target that is gone); a pending ping to a side that has
   no such request is answered with a cancel, so no stale entry is left when a cancel is lost.
+- The lobby's hello (4.7 KB) goes to the whole group, and in Internet mode the server copies it to everyone in the room, so it is most of
+  what a lobby costs. It is sent every second in the first 10 s, for 3 s after its content changed and while a member's pings get lost (a
+  hello is lost with any of its pieces); otherwise every 2.2 s (the game asks for one in 5 s and gets the event of an unchanged one
+  every 2 s at most). A player who comes into the group gets it straight away, addressed to it alone, three times a second apart. With
+  one other member and a direct path to it, the hello takes that path. `PSPRECOMP_ADHOC_HELLO_OLD=1`: every second.
 - The game checks every peer with `sceNetAdhocctlGetPeerInfo` and drops anyone whose `last_recv` (game clock) is older
   than 20 s, so the field is filled from the beacon time.
 - After the PTP handshake the game keeps opening new sockets on the same ports whenever a connect fails. A SYN with no
@@ -534,11 +567,33 @@ for the same discs: rebuilding from scratch gave identical files).
 
 ## Persistent desync (27 Nov)
 
-The desync check cannot repair a fight, it only reports it. A fight that stays out of sync is a different fight on each machine (a player can be stunned or unable to move on one of them while the others play on). The first three reports show a 6 s toast; after that a toast every ~150 mismatched frames says "Out of sync with another player: ... Leave from the pause menu" and the log has `[NETSYNC] still out of sync with <mac> after N mismatched frames`. No automatic resync or match end yet (needs state transfer / rollback). `PSPRECOMP_DESYNC_TOAST_OLD=1` = only the first three reports.
+The desync check cannot repair a fight, it only reports it. A fight that stays out of sync is a different fight on each machine (a player can be stunned or unable to move on one of them while the others play on). The first three reports show a 6 s toast; after that a toast about every 5 s of mismatching says "Out of sync with another player: ... Leave from the pause menu" and the log has `[NETSYNC] still out of sync with <mac> after N mismatched frames` (N: checked frames). No automatic resync or match end yet (needs state transfer / rollback). `PSPRECOMP_DESYNC_TOAST_OLD=1` = only the first three reports.
+
+When such a lock-step fight ends, its log goes to the developer (Settings > Network > Advanced > Send Sync Problem Logs; `PSPRECOMP_AUTO_DESYNC=0`):
+the first 64 KB of the run log (build, settings, mods) and the part from 64 KB before the last line `[NETSYNC] battle begins`, at most 1 MB
+(of a longer one the first and the last half; the line comes once per fight, a cut-in or the pause menu is no new one), with `setup.log` (64 KB), `settings.ini` and `env.txt`. About 0.1 MB packed. If the service does not
+answer, one more try after 2 minutes, not while a battle runs. `PSPRECOMP_REPORT_DRYRUN=<folder>` writes the zip there instead.
 
 ## Build id (26 Nov)
 
 Both players should run the same build: a different one can desync (plans, line-ups, banters, lock-step state). Every build sends its git commit and a netcode protocol version to the other players: at the end of the pack manifest (once a second while in a lobby; `'V'` u16 protocol, u8 length, commit string - older builds stop reading before it and show up as "an older build") and, in a tag battle, as a `'TV'` message on the roster channel. The log has `[BUILD]` lines. A different commit with the same protocol only warns on screen ("Online: another player runs build X (netcode 1), this game build Y (netcode 1). Fights may desync."). A different protocol version refuses the match on both sides, like a mod pack mismatch ("no match with a player in the lobby: ..."). Bump `kNetProtocolReal` (`runtime/net_packs.cpp`) when a change makes lock-step play incompatible. `PSPRECOMP_NETBUILD_FAKE=<id>[:<protocol>]` announces another build (tests).
+
+## One MAC per installation
+
+The game knows a Friend Card by its owner's MAC and a number, and it makes a new number whenever the MAC differs from the one in the save.
+With a new MAC at every start one friend would fill the list of 25 cards after 25 evenings, and the cards of others would be overwritten.
+So the first start makes a random MAC and keeps it in the file `net_identity` next to settings.ini (a settings file with another name:
+`<settings path>.net_identity`), with a hash of the machine. (No host-name hash: every Steam Deck is called `steamdeck`.)
+
+- A game folder copied to another machine gets a new MAC there: a server throws out the older of two players with one MAC.
+- A second copy that runs at the same time takes a random MAC for that run. The log says so.
+- The MAC is not read from the save, because people share save files. A save that is used on two machines gets a new number at every change
+  of the machine.
+- Delete the file for a new MAC. Where the machine cannot be told from others (no machine id) or the file cannot be written, every start has
+  another MAC.
+
+The MAC is only a random number, but it stays the same: the players of a room see it, and the party server logs it with the address and the
+nickname (kept 90 days by default).
 
 ## The party server
 
@@ -548,8 +603,9 @@ copies its beacons to the rest of the room and its PDP / matching / PTP packets 
 destination (everyone else for the broadcast MAC). Packets are forwarded untouched; the client sends one copy and
 the server fans out, so a 10-player room costs each player the same upstream as two. Per-client rate limits and a
 32-player room size protect it. The client keeps the registration alive with a hello every second and treats 5 s of
-silence as a lost server. `party.schindlershadow.com` runs it as a user service on a home server, with UDP 27500
-forwarded; run your own with the README's two lines and point Server at it.
+silence as a lost server. It looks the server's name up at the start and again while the server does not answer (at once, after 5 and 10 s, then
+every 20 s), in a thread of its own: a slow name server never holds the packets of a fight back. `party.schindlershadow.com` runs it as a user
+service on a home server, with UDP 27500 forwarded; run your own with the README's two lines and point Server at it.
 
 ## PPSSPP compatible mode (`pro`, 3 Dec, opt-in)
 
@@ -651,7 +707,9 @@ Result, in the goals' order:
 
 **512 MB map (17 Dec, nt-installer)**: the GE stale-line table (`rollback.cpp` `GESTALE_WORDS`) was still sized for 128 MB, so a display list in the extra region read past it (`rb::ge_stale_line`, SIGSEGV within a minute of a forced-rollback 1-on-1). It is sized from `OFF_SPAN` now: forced rollbacks (`PSPRECOMP_ROLLBACK_FORCE=7`, `PSPRECOMP_NET_SIMLAG=100,20,2`) ran 120 s, ~800 rollbacks a copy, verify / FULLHASH counts as the older build's (37 / 3), with and without NT model mods. Open: on this build a tag battle with `PSPRECOMP_ROLLBACK=1 PSPRECOMP_TTROLLBACK=1 PSPRECOMP_TTRB_MISPREDICT=1` runs in plain lock-step (no `[TTRB]` line, 0 rollbacks); the older build (work_ntlvk) with the same variables does roll back.
 
-**Switch (5 Dec, history)**: off by default (stalls, tag desyncs, Deck freezes) until 11 Dec. The setting (settings.ini `net_rollback=1`, warning in its help text) is turned into `PSPRECOMP_ROLLBACK=1` + `PSPRECOMP_TTROLLBACK=1` at start-up (the engine's hooks are installed then, so it takes effect after a restart); one switch covers 1-on-1, Group Battle and Tag Team. The environment variables win both ways (`=0` forces off). Both players must turn it on: each pad packet carries a rollback bit and a mismatch is logged as `[NETLINK] WARNING: rollback netcode is ON here but OFF on the other copy` (no automatic fallback).
+**Switch (5 Dec, history)**: off by default (stalls, tag desyncs, Deck freezes) until 11 Dec. The setting (settings.ini `net_rollback=1`, warning in its help text) is turned into `PSPRECOMP_ROLLBACK=1` + `PSPRECOMP_TTROLLBACK=1` at start-up (the engine's hooks are installed then, so it takes effect after a restart); one switch covers 1-on-1, Group Battle and Tag Team. The environment variables win both ways (`=0` forces off).
+
+**Different settings in one fight.** The two fighters agree on one mode while they announce the pad link (`comm_battle.cpp` `drain`): each PADS packet's flags byte says whether the copy runs rollback (2) and whether it can step down (4). Rollback needs both; if one has it off, the other steps down to lock step with its own Network Delay for this fight, before frame 0 (`[NETLINK] rollback netcode is off on the other copy: ...`, and a message on screen). The copy that has it off links only with a packet sent after the step down. This also works against an older build that has it off. An older build with rollback on never steps down; the copy with rollback off then ends the fight at once and says which setting differs, because the two modes check different values and the fight would end at the first check anyway. Watchers follow the leader's stream, which names the mode. Tag Team and Free-for-all have no such agreement: there every player must use the same setting.
 
 Implemented in `runtime/rollback.cpp` (snapshots, re-simulation, resync) and `runtime/comm_battle.cpp` (prediction, pad exchange). Both
 copies must run it. Only differences in memory are stored or sent.
@@ -660,7 +718,7 @@ copies must run it. Only differences in memory are stored or sent.
   inside one call on the game thread, with draw/audio tasks skipped (framerate.cpp global step hook defers to `dissidia_rb_resim_active()`).
 - **Snapshots are undo logs**: after each pass the tracked RAM pages are scanned (64-byte lines against a shadow copy, hot pages every frame,
   a slice of the cold pages per frame); only changed lines are kept with their old bytes, 48 frames deep. Measured: ~105 KB / ~1650 lines per
-  frame, restore ~0.05 ms per rollback. The cold slice is sized from a timed compare at battle start (`[ROLLBACK] page compare ... us`): about 1 ms
+  frame, restore ~0.05 ms per rollback. Without the write journal (below) the cold slice is sized from a timed compare at battle start (`[ROLLBACK] page compare ... us`): about 1 ms
   of memcmp per frame (4096 pages on a desktop, ~330 on a Steam Deck), 3 ms while learning; `PSPRECOMP_ROLLBACK_SCAN_MS=<factor>` scales both.
   The first versions looked at all 21888 pages twice per root pass while learning and every frame for 600 frames after: 67 ms a frame on the
   Deck, 20 ms on the RP6 (a 240 Hz display runs 8 root passes per logic frame). Now only gameplay passes are scanned, the lock-step warm-up is
@@ -686,7 +744,8 @@ copies must run it. Only differences in memory are stored or sent.
   `PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS` (default 70; 0 = off): the stage glides, only the enemy snaps. View only (the final eye / target on the stack,
   like the stick turn; never in a re-simulated pass); a jump over 2.5 m (a cut) goes through. `[CAMRB]` counts the smoothed corrections. 90 fps,
   80 ms one way +-25, 2 % loss: camera jerk of the 5 drawn frames after a rollback 0.36 -> 0.19 (p95 1.5 -> 1.0; no rollback: 0.03), 0 differing checks.
-- **The interrupted frame draws nothing**: a frame's display list is enqueued in the next pass, and a rollback runs at that pass's start, so
+- **The interrupted frame draws nothing** (drawn-only frames; with the frame replay the list is sent at the end of its own frame, frame-rate.md "Input",
+  and no rollback comes between): a frame's display list is enqueued in the next pass, and a rollback runs at that pass's start, so
   the list of the frame it interrupted was built before it and run after it. The undo and the re-simulated passes had changed what that list
   uses (its matrices / sublists went back to the rollback point, and the re-simulation does not build them again), so that one drawn frame
   showed the fighters and the camera at the frame rolled back to (90 fps trace: the fighter drawn 0.46 m back, the camera 0.25 m). The
@@ -705,7 +764,7 @@ copies must run it. Only differences in memory are stored or sent.
 - **Desync repair** (never blocks, never ends the battle): a periodic state check (every 10 frames) that differs makes both copies log which hashed
   values differ (`VALS` messages: `[ROLLBACK] frame N: k of M hashed values differ ... name: here, there`), and the second fighter asks the first
   for a resync. Neither copy stops: each builds a snapshot of the hot pages as they were after the checked frame (live pages with the undo
-  records put back, in a copy), the first fighter sends 16-bit hashes of every line (406-byte messages, 32-bit page numbers since 17 Dec, paced 8 per root pass), the second
+  records put back, in a copy), the first fighter sends 16-bit hashes of every line (406-byte messages, 32-bit page numbers since 17 Dec), the second
   compares (the hash leaves guest-pointer words out), asks for the lines that differ while the hashes are still coming (NEED / DATA, <= 6 lines a
   message) and, when all are in, goes back to the frame, copies the differing words (never a word holding a guest heap pointer, never a line
   learned to differ by design) and re-simulates forward in one go (undo records are kept back to the frame while a resync runs, up to 360).
@@ -713,7 +772,14 @@ copies must run it. Only differences in memory are stored or sent.
   buffer back and ended a fight in a call through 0xCDCDCDCD (`PSPRECOMP_ROLLBACK_NOCROSS=1`: no rollback at all across a loading step). Pads and heartbeats keep
   flowing the whole time (any resync message counts as "heard"); a resync with no answer for 3.5 s (9 s at most) is dropped with a log line, retried
   after 4 s at the next differing check; `the battles differ` never ends a rollback battle. Messages stay below 450 bytes because the ad-hoc
-  layer fragments larger ones and one lost fragment loses the whole message.
+  layer fragments larger ones and one lost fragment loses the whole message. The first fighter sends by the clock, 325 bytes a millisecond
+  (2.6 Mbit/s) in a repair and 140 (1.1 Mbit/s) in one of the two learning passes of every fight, however many passes a second its display
+  makes: sent by the pass, the 50 KB of hashes pushed the pads out of a small uplink. Two players of a tag battle who are served at once share
+  1.5 times that, three and more twice. A hash packet that later ones overtook is asked for again after 40 ms, the last ones after 200 ms of
+  silence (or the ping + 120 ms). A REQ says so with a byte behind its list; to a player who does not say it every hash packet of a repair goes
+  out twice, as before. A request for a frame the first fighter has not played yet gets no answer and comes again after 700 ms; a learning pass
+  that comes to nothing is tried again 2 to 4 s later. `PSPRECOMP_ROLLBACK_RS_PACE_OLD=1`: packets by the pass and twice, as before (each copy's
+  own side).
 - **Test options**: `PSPRECOMP_ROLLBACK_SCAN_MS=<factor>` (0.2 emulates a Deck's slow memory with the slices), `PSPRECOMP_ROLLBACK_FULLSCAN=1` (every page every frame:
   exact; a fight that diverges with slices and not with it means a page was found late), `PSPRECOMP_NET_SIMLAG=<one-way ms>,<jitter ms>,<loss %>` (also `_GATE=<file>`), `PSPRECOMP_ROLLBACK_FORCE=<n>`,
   `PSPRECOMP_ROLLBACK_CORRUPT[_PAD]=<frame>`, `PSPRECOMP_ROLLBACK_RESYNC_AT=<frame>`, `PSPRECOMP_ROLLBACK_PROBE`.
@@ -807,7 +873,28 @@ per writer the lines it wrote, and which lines have more than one writer (`[RBJ]
 game thread wrote in the pass (pre-images from the shadow); lines other threads and file reads wrote, and the lines of the live tasks (sound
 `FUN_088A1AE4`, frame end `FUN_08883EE8`, network manager `FUN_0890E794`: never re-run) are live, never undone. A line a sim task and a live task
 both wrote is undone; a line an asynchronous writer also wrote in the window stays live. A re-simulated pass runs every root task but the live
-ones. Nothing is learned, no warm-up. Measured on the desktop (two copies, `mp_fast.py`):
+ones. Nothing is learned, no warm-up.
+
+**The tracker's start** (`rollback.cpp` `init_tracker`, `rb_tables.h`): when the battle proper begins, the journal is switched on and then the
+shadow copy is taken, so what other threads write meanwhile is marked and the next scan brings it in. About 94,000 pages are tracked, most of
+them the free part of the model pool. A page nothing was ever written to is zero, like the fresh shadow, so it is neither read nor copied
+(reading it would make it cost memory). `psp_memory_touched` names the written pages: the guest mapping's write watch on Windows, the page
+table (`/proc/self/pagemap`) on Linux and Android; where neither answers, every page is read.
+
+The copy is made twice (`rbt::Copy`). During the intro (battle phase 2) a thread already copies the written pages and works out their hashes while
+the game goes on. At the start, with the game standing still, up to four threads compare every written page with that copy and copy and hash
+again only those that changed; the outcome is that of a new copy. `PSPRECOMP_ROLLBACK_COPY_AHEAD=0`: only at the start.
+
+The shadow and the tables (`ZeroTable`) are zero pages straight from the system: only what is written costs memory, about 115 MB in a fight, and
+all of it goes back when the fight ends or the battle is left during the intro. Without memory for them the fight stays in lock step. Log:
+`[ROLLBACK] copy of the game's memory made ahead: ...`, `[ROLLBACK] copy of the game's memory: ...` (the time the game stood still), `[MEM] rollback
+start` / `rollback stop`. `PSPRECOMP_ROLLBACK_INIT_VERIFY=1` (test) reads every tracked page after the copy, compares it with the shadow and works
+out all hashes again: `[ROLLBACK] INIT_VERIFY ok` or `FAILED` with the lines (it makes all pages resident and takes as long as a plain copy of
+everything). With `PSPRECOMP_ROLLBACK_JOURNAL=0` lines that differ give `unclear`: nothing tells whether another thread wrote them meanwhile.
+Host test: `tests/run_rb_tables_test.sh` (the plain way and this one over random pages, frames, undos and fights; `time` as its
+argument measures both).
+
+Measured on the desktop (two copies, `mp_fast.py`):
 
 | | journal | shadow compare |
 |---|---|---|
@@ -861,6 +948,9 @@ every unref with the refcount and list line classes).
 
 ### Rollback: GE lists, barriers, loading passes (2 Dec findings)
 
+- **Loading steps while a group is joined**: file callbacks run one per check on whichever thread checks (`callbacks_old_way()` in `psp_hle_kernel_thread.cpp`),
+  the loading turbo is off, and all newcomers of a tag battle are loaded in the same frame. Offline the callbacks run on the main thread at every
+  vblank wait (in a fight on the sound thread) and the newcomers come in one per frame ([loading.md](loading.md)).
 - **Deck at 1 frame/s (real device)**: the first rollback put old bytes back under a display list the (slow, RT) GE had not run yet; the list ran to the command limit
   (`[GE] Hit command limit ... without END`) or into a stray RET and was kept as "stalled" in the GE queue forever, so every `sceGeListSync` waited 500+500 ms
   (`DrawSync timeout: 1 lists still pending`). Reproduced on the host with a slow GE: `PSPRECOMP_GE_SLOW=20:1 PSPRECOMP_GE_SLOW_FILE=<gate file>` + `NET_SIMLAG` (~50 % of
@@ -897,7 +987,7 @@ every unref with the refcount and list line classes).
 - **Exact replay of loading-pass frames (`PSPRECOMP_ROLLBACK_M2`, removed 2 Dec)**: the experiment stored a frame delivered by a mask-2 pass with the previous record and replayed it. It hung the game thread
   in `sceDisplayWaitVblankStart` (the undo also rewinds loader variables the loader thread has moved on from) and is gone. A loading step is never re-simulated: see "Foundation" below.
 
-**Tag-team rollback is ON by default since 4 Dec** (`tagteam_net.cpp`; `PSPRECOMP_TTROLLBACK=0` opts out, `PSPRECOMP_ROLLBACK=0` turns all rollback off). It was off 2-4 Dec while the QA tag checks failed with it (2/13); after the fixes of 3-4 Dec (field ownership: assist changes on confirmed frames, the tag code's per-frame state saved, the out-of-map queue restored, a catch-up scan before every undo) QA passed every battle that started (10/10). Known open (forced-mispredict stress test): one hang right after a resync (an allocation record of the GE sublist pools linked to itself; the cause is not found yet: those heap lines are resynced like any other), one lock-step stall with both copies waiting, and FFA splits now and then (battle_clock first). 1-on-1 rollback stays on.
+**Tag-team rollback is opt-in** (`tagteam_net.cpp`; Settings > Network > Rollback netcode "All modes" or `PSPRECOMP_TTROLLBACK=1`; `PSPRECOMP_ROLLBACK=0` turns all rollback off). It was off 2-4 Dec while the QA tag checks failed with it (2/13); after the fixes of 3-4 Dec (field ownership: assist changes on confirmed frames, the tag code's per-frame state saved, the out-of-map queue restored, a catch-up scan before every undo) QA passed every battle that started (10/10). Known open (forced-mispredict stress test): one hang right after a resync (an allocation record of the GE sublist pools linked to itself; the cause is not found yet: those heap lines are resynced like any other), one lock-step stall with both copies waiting, and FFA splits now and then (battle_clock first). 1-on-1 rollback stays on.
 
 ### Foundation: measure, then make it safe (2 Dec, phases 1-2 of `rollback/opus_design_review.md`)
 
@@ -937,7 +1027,7 @@ Safety defaults:
   (`*0x089D6A10 + 72`) reaches phase 3 (`[ROLLBACK] battle phase N at frame F` lines); until then strict lock-step. One detector, `dissidia_rb_battle_live()` in rollback.cpp, which the tag provider's gate
   (`dissidia_tagteam_rb_gate`) now also requires (banters are longer in tag battles: no frame counts). `PSPRECOMP_ROLLBACK_INTRO=1` = track from the first frame (old).
 - **One repair mechanism per battle**: the 1-on-1 pad link never calls netplay.cpp's lock-step desync check / exchange / host patch (`dissidia_netplay_frame_delivered`, only the lock-step tag path does), so
-  rollback's own check + resync is the only repair there. In a tag battle with rollback (default; `TTROLLBACK=0` opts out) only the confirmed frames' 66 values are submitted (same `collect()` as rollback's record values),
+  rollback's own check + resync is the only repair there. In a tag battle with rollback (opt-in) only the confirmed frames' 66 values are submitted (same `collect()` as rollback's record values),
   the host patch does not run, the "still out of sync" toast waits 30 s and the automatic upload is skipped (`psp_netplay_set_rb_owns_repair`). Lock-step tag battles (the default) are unchanged.
 
 **Measured (2 Dec, host rig `rollback_fnd`, 30 fps, `NET_SIMLAG=100,20,2`, 90 s, 1-on-1):**

@@ -9,6 +9,8 @@
 #include "hle/psp_hle.h"
 #include "recomp.h"
 #include "psp_ge_draw.h"
+#include "psp_mem_report.h"
+#include "rb_tables.h"
 
 #include <algorithm>
 #include <utility>
@@ -95,6 +97,7 @@ void dissidia_comm_rb_resim_post(uint32_t frame);
 void dissidia_comm_rb_stats(uint64_t* rollbacks, uint64_t* frames, uint64_t* predicted);
 // The tag team's N-stream provider (tagteam_net.cpp); the engine below talks to one provider at a time (the pad link's or this one).
 bool dissidia_ttrb_mode();
+bool dissidia_ttrb_coming();
 uint32_t dissidia_ttrb_frame();
 bool dissidia_ttrb_take(uint32_t* from);
 bool dissidia_ttrb_pads_changed(bool clear);
@@ -516,14 +519,16 @@ constexpr uint32_t T_UI = 0x088D1598u;
 bool resim_ui() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_RESIM_UI") && std::getenv("PSPRECOMP_ROLLBACK_RESIM_UI")[0] == '0'); return on; }
 
 constexpr uint32_t NOISE_FLAG = 0x80000000u;
-std::vector<uint64_t> noise;   // lines that differ between the two copies by design (camera, HUD, pointers): left out of a repair
+template <class T> using Table = rbt::ZeroTable<T>;
+constexpr size_t BIT_WORDS = OFF_SPAN / LINE / 64;   // of a table with one bit per line
+Table<uint64_t> noise;   // lines that differ between the two copies by design (camera, HUD, pointers): left out of a repair
 // Lines the game thread's passes wrote since the tracking began (learning included: inside_bits). A resync now patches
 // a line only when one of the two copies wrote it in the fight (the host flags its lines in the hash's low bit).
-std::vector<uint64_t> g_fwritten;
+Table<uint64_t> g_fwritten;
 inline void fw_set(uint32_t line) { if (!g_fwritten.empty()) g_fwritten[line >> 6] |= 1ull << (line & 63); }
 bool fight_written(uint32_t line);
 bool noise_bit(uint32_t line) { return !noise.empty() && (noise[line >> 6] >> (line & 63) & 1); }
-void set_noise(uint32_t line) { if (noise.empty()) noise.assign(OFF_SPAN / LINE / 64, 0); noise[line >> 6] |= 1ull << (line & 63); }
+void set_noise(uint32_t line) { if (noise.empty()) noise.make(BIT_WORDS); noise[line >> 6] |= 1ull << (line & 63); }
 // In the simulation's fixed-layout structures, learned by-design words are left alone word by word, since they share
 // lines with checked state (a local-player flag at +0x1078, a view vector at +0x740..0x764, handles at
 // +0x12DC..0x1E5C). Elsewhere a learned line stays out whole: word patches of heap records, whose indices and counts
@@ -631,23 +636,23 @@ void append_undo(Undo& dst, const Undo& src, uint8_t cls) {
 // The full-state hash of a record (see "full-state hash" below): all tracked lines / the lines that are not foreign; exact = the pass was scanned with every page.
 struct Rec { uint32_t frame = 0; Undo u; uint32_t hash = 0; uint32_t fh_all = 0, fh_nf = 0; bool fh_exact = false; bool done = false; bool step_first = false; std::vector<uint32_t> vals; uint32_t sig = 0; std::vector<uint8_t> host; std::vector<uint32_t> fchg; std::vector<std::pair<uint32_t, uint32_t>> nsw; uint64_t orb = 0; };   // orb: PSPRECOMP_ORBDIG sphere hash; sig: host-side event signature after the pass; host: host-side scalars at its start
 
-uint8_t* shadow = nullptr;
+rbt::Copy g_copy; uint8_t*& shadow = g_copy.shadow;
 // Asset lines (textures, models, anything read from files, and the memory the GE decodes textures from) can differ
 // between players (texture packs, mods), so a resync never asks for, sends or patches them
 // (PSPRECOMP_ROLLBACK_ASSETS_SYNC=1: exchanged). A line stops being an asset when a recorded pass writes it (heap
 // memory reused for simulation state).
-std::vector<uint64_t> g_asset;
+Table<uint64_t> g_asset;
 inline bool asset(uint32_t line) { return !g_asset.empty() && (g_asset[line >> 6] >> (line & 63) & 1); }
 void mark_asset(uint32_t off, uint32_t n) {
     static const bool off_sw = std::getenv("PSPRECOMP_ROLLBACK_ASSETS_SYNC") && std::getenv("PSPRECOMP_ROLLBACK_ASSETS_SYNC")[0] == '1';
     if (off_sw || g_asset.empty() || !n || off + n > OFF_SPAN) return;
     for (uint32_t l = off / LINE; l <= (off + n - 1) / LINE; l++) g_asset[l >> 6] |= 1ull << (l & 63);
 }
-std::vector<uint64_t> g_gapundo;           // lines a drawn-only pass writes that are simulation state (see apply_undo)
-std::vector<uint64_t> g_simw;             // keep-live: one bit per line ever written by a re-simulated pass (simulation state; see keep_live_on)
-std::vector<uint64_t> foreign;             // one bit per 64-byte line: written by others (only outside the passes)
-std::vector<uint8_t> outside_cnt;          // (learning) in how many passes' gaps a line changed
-std::vector<uint64_t> inside_bits;         // (learning) lines the game thread's passes wrote
+Table<uint64_t> g_gapundo;                 // lines a drawn-only pass writes that are simulation state (see apply_undo)
+Table<uint64_t> g_simw;                   // keep-live: one bit per line ever written by a re-simulated pass (simulation state; see keep_live_on)
+Table<uint64_t> foreign;                   // one bit per 64-byte line: written by others (only outside the passes)
+Table<uint8_t> outside_cnt;                // (learning) in how many passes' gaps a line changed
+Table<uint64_t> inside_bits;               // (learning) lines the game thread's passes wrote; both tables exist only without the journal
 std::vector<uint32_t> elig;                // eligible pages
 std::vector<uint8_t> is_hot;
 std::vector<uint16_t> blk_hot;             // hot pages per 64 KB block
@@ -726,22 +731,9 @@ bool log_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_LOG") != 
 //
 // It follows the shadow, so it is exact only when every page was scanned (PSPRECOMP_ROLLBACK_FULLSCAN=1); otherwise
 // flagged exact=0.
-std::vector<uint32_t> lhash, phash;   // per line contribution / per 4 KB page XOR of them (the page digest: PAGEHASH)
+Table<uint32_t>& lhash = g_copy.lhash; std::vector<uint32_t>& phash = g_copy.phash;   // per line contribution / per 4 KB page XOR of them (the page digest: PAGEHASH)
 uint32_t h_all = 0, h_fg = 0;
-constexpr uint32_t LINE_NO_OF(uint32_t guest) { return psp_off(guest) / 64u; }
-uint32_t line_contrib(uint32_t line, const uint8_t* p) {
-    if (line == LINE_NO_OF(0x09AFB89Cu)) return 0;
-    uint32_t h = 2166136261u; uint32_t any = 0;
-    for (int i = 0; i < 64; i += 4) {
-        uint32_t w; std::memcpy(&w, p + i, 4);
-        if (w >= 0x08800000u && w < PSP_XHI_END) w = 0;
-        any |= w;
-        h = (h ^ w) * 16777619u; h ^= h >> 15;
-    }
-    if (!any) return 0;
-    h ^= (line + 1u) * 0x9E3779B1u; h *= 0x85EBCA6Bu; h ^= h >> 13;
-    return h ? h : 1u;
-}
+using rbt::line_contrib;
 // Stale GE-list lines. An undo can bring back an older list whose CALL points into a block since re-laid out, and the
 // re-simulation does not rebuild every list line. So each list line an undo changes is marked stale until written again
 // (marks expire GESTALE_PASSES gameplay passes later), and the GE checks the target of a CALL / JUMP in a stale line
@@ -804,21 +796,21 @@ void h_set(uint32_t line, const uint8_t* newbytes) {   // the shadow's line now 
 // init_tracker). `fdyn` holds the ranges the game thread's file reads and the GE's display lists touched since; a line
 // not touched for FDYN_TTL gameplay passes expires, and the set is capped at FDYN_CAP lines so the exclusion cannot
 // grow without bound.
-std::vector<uint64_t> fdyn;
+Table<uint64_t> fdyn;
 // Diagnostic (PSPRECOMP_ROLLBACK_WATCHDOG): per line, how and at which lock-step frame its last change was found: 'p'
 // gameplay scan, 'R' re-simulated pass, 'g' between passes (kept by a rollback), 'w' wait, 'l' loading, 'd' drawn-only.
 //
 // Lines in fdyn only because the GE read a list from them stay out of the hash; with PSPRECOMP_ROLLBACK_GEUNDO=1 (off
 // by default) they are undone like state.
-std::vector<uint64_t> fdyn_ge; uint64_t g_geundo_lines = 0;
+Table<uint64_t> fdyn_ge; uint64_t g_geundo_lines = 0;
 // Every line the GE read a display list from in this battle (no cap, no expiry): a repair never writes one.
-std::vector<uint64_t> gelist;
+Table<uint64_t> gelist;
 bool gelist_line(uint32_t line) { return !gelist.empty() && (gelist[line >> 6] >> (line & 63) & 1); }
 // Lines the battle scene's draw-only tasks wrote in this battle (rb_journal.cpp g_dmap; journal mode): presentation, never patched by a resync.
-std::vector<uint64_t> pres;
+Table<uint64_t> pres;
 bool pres_line(uint32_t line) { return !pres.empty() && (pres[line >> 6] >> (line & 63) & 1); }
 bool geundo_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_GEUNDO") && std::getenv("PSPRECOMP_ROLLBACK_GEUNDO")[0] == '1'; return on; }   // opt-in: 16 forced rounds same hang rate with it
-std::vector<uint32_t> fdyn_stamp, fdyn_list;
+Table<uint32_t> fdyn_stamp; std::vector<uint32_t> fdyn_list;
 uint32_t g_age = 0;                       // gameplay passes since the battle began
 constexpr uint32_t FDYN_TTL = 1800, FDYN_CAP = 1u << 16;
 uint64_t fdyn_added[2] = {0, 0}, fdyn_expired = 0, fdyn_capped = 0, fdyn_added_last[2] = {0, 0}, fdyn_expired_last = 0, fdyn_capped_last = 0;   // [0] = IO ranges, [1] = GE list ranges
@@ -847,7 +839,7 @@ void expire_dyn() {
 //
 // PSPRECOMP_ROLLBACK_SOUND_KEEP=0: tracked normally. PSPRECOMP_ROLLBACK_SKEEP_PAGES=1: whole windows.
 constexpr uint32_t S_RANGES[4][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}, {0x098F5000u, 0x098F6000u}, {0x0993E000u, 0x0993F000u}};
-std::vector<uint64_t> g_sndown; uint64_t g_snd_learned = 0;
+Table<uint64_t> g_sndown; uint64_t g_snd_learned = 0;
 bool skeep_on() { static const bool on = !(std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP") && std::getenv("PSPRECOMP_ROLLBACK_SOUND_KEEP")[0] == '0'); return on; }
 inline bool snd_window(uint32_t line) { const uint32_t a = 0x08000000u + line * LINE; for (auto& r : S_RANGES) if (a >= r[0] && a < r[1]) return true; return false; }
 inline bool snd_line(uint32_t line) { return !g_sndown.empty() && (g_sndown[line >> 6] >> (line & 63) & 1); }
@@ -869,19 +861,87 @@ void snd_init(bool exact) {   // at the start of tracking: exact (journal) = lea
     }
 }
 
-void init_tracker() {
+// PSPRECOMP_ROLLBACK_INIT_VERIFY=1 (test): every tracked page is compared with its copy, also those never written, and the hashes are
+// worked out again. A line another thread wrote meanwhile may differ: the journal has its mark and the next scan brings it in. Without the
+// journal such a line cannot be told from a wrong copy.
+void verify_start() {
+    static const bool on = std::getenv("PSPRECOMP_ROLLBACK_INIT_VERIFY") && std::getenv("PSPRECOMP_ROLLBACK_INIT_VERIFY")[0] == '1';
+    if (!on) return;
+    const double t0 = now_ms();
+    std::vector<uint32_t> differ; size_t bad_hash = 0; uint32_t all = 0;
+    for (uint32_t p : elig) {
+        const uint8_t* a = g_ram + (static_cast<size_t>(p) << PAGE_SHIFT); const uint8_t* sh = shadow + (static_cast<size_t>(p) << PAGE_SHIFT);
+        uint32_t x = 0;
+        for (uint32_t l = 0; l < 4096 / LINE; l++) {
+            const uint32_t line = p * (4096 / LINE) + l, c = line_contrib(line, sh + l * LINE);
+            x ^= c; bad_hash += lhash[line] != c;
+            if (std::memcmp(a + l * LINE, sh + l * LINE, LINE)) differ.push_back(line);
+        }
+        all ^= x; bad_hash += phash[p] != x;
+    }
+    bad_hash += all != h_all || g_copy.hash() != all;
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));   // (a store and its mark can be seen in either order)
+    size_t marked = 0; std::string where; char b[16];
+    for (uint32_t l : differ) if (g_jm && dissidia_rbj_line_marked(l)) marked++; else if (where.size() < 200) { std::snprintf(b, sizeof b, " %08X", 0x08000000u + l * LINE); where += b; }
+    const char* verdict = bad_hash || (g_jm && differ.size() != marked) ? "FAILED" : differ.size() == marked ? "ok" : "unclear (no journal: nothing tells who wrote the lines)";
+    std::fprintf(stderr, "[ROLLBACK] INIT_VERIFY %s: %zu pages compared with their copy: %zu lines differ, %zu of them written meanwhile, %zu wrong hashes (%.0f ms)%s\n", verdict,
+                 elig.size(), differ.size(), marked, bad_hash, now_ms() - t0, where.c_str());
+}
+uint32_t g_fight_no = 0;   // counts the trackers made (soundtask: a new one = a new fight)
+void free_tracker();
+std::vector<uint32_t> tracked_pages() {
     g_blk_pg.assign(OFF_SPAN >> PAGE_SHIFT, 0);
     for (const auto& [a, n] : dissidia_model_rb_blocks())
         for (uint32_t o = psp_off(a) & ~0xFFFu; o < psp_off(a) + n && o < OFF_SPAN; o += 0x1000u) g_blk_pg[o >> PAGE_SHIFT] = 1;
-    shadow = static_cast<uint8_t*>(std::calloc(OFF_SPAN, 1));
-    foreign.assign(OFF_SPAN / LINE / 64, 0);
-    g_simw.assign(OFF_SPAN / LINE / 64, 0);
-    g_gapundo.assign(OFF_SPAN / LINE / 64, 0);
-    g_asset.assign(OFF_SPAN / LINE / 64, 0);
+    std::vector<uint32_t> v;
+    for (uint32_t p = 0; p < (OFF_SPAN >> PAGE_SHIFT); p++) if (eligible(p)) v.push_back(p);
+    return v;
+}
+// Brings g_copy up to date. Most tracked pages were never written (the model pool's free part): they are zero, as the shadow is, and reading them
+// would only make them cost memory. An answer without the page of the battle object's pointer is no answer.
+struct CopyRun { rbt::Copy::Stats n; bool known; double ask_ms, copy_ms; };
+CopyRun update_copy(const std::vector<uint32_t>& pages, int threads, const std::atomic<bool>* stop = nullptr) {
+    const double t0 = now_ms();
+    std::vector<uint64_t> touched; const uint32_t bp = psp_off(0x089D6A10u) >> PAGE_SHIFT;
+    const bool known = psp_memory_touched(g_ram, &touched) && (touched[bp >> 6] >> (bp & 63) & 1);
+    const double t1 = now_ms();
+    const rbt::Copy::Stats n = g_copy.update(g_ram, pages, known ? &touched : nullptr, threads, stop);
+    psp_mem::owner("rollback").store(static_cast<int64_t>(std::count(g_copy.held.begin(), g_copy.held.end(), 1)) * (4096 + 256));
+    return {n, known, t1 - t0, now_ms() - t1};
+}
+// The copy made ahead: while the intro of an online fight runs (battle phase 2), a thread already makes the copy and its hashes. The game goes on
+// writing meanwhile; init_tracker then compares the written pages with that copy and brings those that changed up to date. The outcome is that of a
+// new copy, the game stands still for a fraction of its time. PSPRECOMP_ROLLBACK_COPY_AHEAD=0: off.
+std::thread* g_ahead = nullptr; std::atomic<bool> g_ahead_stop{false};   // (g_copy belongs to the thread until it is joined)
+void ahead_join() { if (g_ahead) { g_ahead_stop = true; g_ahead->join(); delete g_ahead; g_ahead = nullptr; } }
+void copy_ahead() {   // every root pass outside a tracked fight
+    static const bool off = std::getenv("PSPRECOMP_ROLLBACK_COPY_AHEAD") && std::getenv("PSPRECOMP_ROLLBACK_COPY_AHEAD")[0] == '0';
+    static bool tried = false;
+    if (off) return;
+    const uint32_t phase = battle_phase();
+    const bool coming = phase <= 3 && (dissidia_comm_rb_mode() || dissidia_ttrb_coming());
+    if (!coming) { tried = false; if (shadow) { ahead_join(); free_tracker(); } return; }   // (left in the intro: its memory goes back)
+    if (phase != 2 || tried || shadow) return;
+    tried = true;
+    if (!g_copy.make()) { free_tracker(); return; }
+    g_ahead_stop = false;
+    try { g_ahead = new std::thread([pages = tracked_pages()] {
+        const CopyRun r = update_copy(pages, 1, &g_ahead_stop);
+        std::fprintf(stderr, "[ROLLBACK] copy of the game's memory made ahead: %zu pages in %.1f ms%s\n", r.n.copied, r.ask_ms + r.copy_ms, g_ahead_stop ? " (cut short)" : "");
+    }); } catch (const std::exception&) { g_ahead = nullptr; }
+}
+// The tables and the shadow of a new fight. false: there is no memory for them.
+bool init_tracker() {
+    const double t0 = now_ms();
+    ahead_join();
+    std::vector<uint32_t> pages = tracked_pages();
+    bool ok = (shadow || g_copy.make()) && fdyn_stamp.make(OFF_SPAN / LINE);
+    for (Table<uint64_t>* t : {&foreign, &g_simw, &g_gapundo, &g_asset, &fdyn, &fdyn_ge, &gelist, &pres, &g_sndown, &g_fwritten}) ok = ok && t->make(BIT_WORDS);
+    if (!g_jm) ok = ok && inside_bits.make(BIT_WORDS) && outside_cnt.make(OFF_SPAN / LINE);
+    if (!ok) { free_tracker(); return false; }
     if (std::getenv("PSPRECOMP_ROLLBACK_WATCHDOG")) { g_lcls.assign(OFF_SPAN / LINE, '-'); g_lfr.assign(OFF_SPAN / LINE, 0); g_lundo.assign(OFF_SPAN / LINE, 0); g_lsw.assign(OFF_SPAN / LINE, 0); g_lsu.assign(OFF_SPAN / LINE, 0); }
-    fdyn.assign(OFF_SPAN / LINE / 64, 0); fdyn_ge.assign(OFF_SPAN / LINE / 64, 0); gelist.assign(OFF_SPAN / LINE / 64, 0); pres.assign(OFF_SPAN / LINE / 64, 0); fdyn_stamp.assign(OFF_SPAN / LINE, 0); fdyn_list.clear(); g_age = 0;
+    fdyn_list.clear(); g_age = 0;
     fdyn_added[0] = fdyn_added[1] = fdyn_expired = fdyn_capped = fdyn_added_last[0] = fdyn_added_last[1] = fdyn_expired_last = fdyn_capped_last = 0;
-    lhash.assign(OFF_SPAN / LINE, 0); phash.assign(OFF_SPAN >> PAGE_SHIFT, 0); h_all = h_fg = 0;
     // The display object FUN_0899FBE4 swaps every frame (0x09AF67E8: +44 / +48 the draw and the shown frame buffer) is
     // presentation state, never put back: an undo of it (the swaps of the drawn-only passes since the rollback point
     // are an odd or even number) made the next frame draw into the frame buffer on show: one frame without fighters and
@@ -893,25 +953,20 @@ void init_tracker() {
     // never put back: undone, the next frame is built into the list buffer the GE is still drawing.
     if (!(std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN") && std::getenv("PSPRECOMP_ROLLBACK_DISPLAY_FOREIGN")[0] == '0'))
         set_foreign(psp_off(0x09AF6A00u) / LINE);
-    g_sndown.assign(OFF_SPAN / LINE / 64, 0);   // (the sound lines: snd_init, once the tracking mode is known)
-    inside_bits.assign(OFF_SPAN / LINE / 64, 0);
-    g_fwritten.assign(OFF_SPAN / LINE / 64, 0);
-    outside_cnt.assign(OFF_SPAN / LINE, 0);
+    h_fg = 0;   // (these lines count in it from their next change on, not with the value the copy starts with)
     is_hot.assign(OFF_SPAN >> PAGE_SHIFT, 0);
     blk_hot.assign(OFF_SPAN >> 16, 0);
     in_active.assign(OFF_SPAN >> PAGE_SHIFT, 0); active_np.clear(); act_cursor = 0; far_found = false;
-    hot.clear(); elig.clear(); recs.clear();
-    static uint8_t zero[4096];
-    for (uint32_t p = 0; p < (OFF_SPAN >> PAGE_SHIFT); p++) {
-        if (!eligible(p)) continue;
-        elig.push_back(p);
-        const uint8_t* a = g_ram + (static_cast<size_t>(p) << PAGE_SHIFT);
-        if (std::memcmp(a, zero, 4096)) {
-            std::memcpy(shadow + (static_cast<size_t>(p) << PAGE_SHIFT), a, 4096);
-            for (uint32_t l = 0; l < 4096 / LINE; l++) { const uint32_t line = p * (4096 / LINE) + l; const uint32_t c = line_contrib(line, a + l * LINE); lhash[line] = c; h_all ^= c; phash[p] ^= c; }
-        }
-    }
-    cold_cursor = 0;
+    hot.clear(); elig.swap(pages); recs.clear();
+    g_copy.keep_only(elig);
+    const double t1 = now_ms();
+    const CopyRun r = update_copy(elig, std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 4));
+    h_all = g_copy.hash();
+    cold_cursor = 0; g_fight_no++;
+    std::fprintf(stderr, "[ROLLBACK] copy of the game's memory: %zu tracked pages, %zu looked at%s, %zu copied: %.1f ms (tables %.1f, written pages %.1f, copy %.1f on %d threads)\n", elig.size(), r.n.looked,
+                 r.known ? "" : " (this system does not tell which were written)", r.n.copied, now_ms() - t0, t1 - t0, r.ask_ms, r.copy_ms, r.n.threads);
+    verify_start();
+    return true;
 }
 void calibrate();
 void rs_reset();
@@ -938,7 +993,13 @@ void mark_io_foreign() {
     }
     r.clear();
 }
-void free_tracker() { std::free(shadow); shadow = nullptr; recs.clear(); hot.clear(); elig.clear(); is_hot.clear(); foreign.clear(); fdyn.clear(); fdyn_stamp.clear(); fdyn_list.clear(); lhash.clear(); phash.clear(); h_all = h_fg = 0; }
+void free_tracker() {
+    std::vector<rbt::Block> mem{fdyn_stamp.take(), outside_cnt.take()}; g_copy.take(&mem);
+    for (Table<uint64_t>* t : {&foreign, &g_simw, &g_gapundo, &g_asset, &fdyn, &fdyn_ge, &gelist, &pres, &g_sndown, &g_fwritten, &inside_bits, &noise}) mem.push_back(t->take());
+    rbt::free_aside(mem);
+    recs.clear(); hot.clear(); elig.clear(); is_hot.clear(); fdyn_list.clear(); h_all = h_fg = 0;
+    psp_mem::owner("rollback").store(0);
+}
 
 enum Mode { FOREIGN, UNDO, SYNC, INSIDE, OUTSIDE };
 // Fast equality of two 64-byte-aligned-length blocks (multiple of 64 bytes). libc memcmp is not used: musl/zig builds (the Deck) and
@@ -1434,7 +1495,8 @@ void stop() {
     tracking = false;
     if (g_jm) { dissidia_rbj_journal(false); g_jm = false; }
     rs_reset(); early.clear(); load_barrier = 0;
-    noise.clear(); noise_w.clear(); noise_at[0] = noise_at[1] = 0;
+    noise_w.clear(); noise_at[0] = noise_at[1] = 0;
+    psp_mem::log("rollback stop");
     free_tracker();
 }
 
@@ -2184,8 +2246,14 @@ bool has_ptr(const uint8_t* p) { for (int i = 0; i < 64; i += 4) { uint32_t w; s
 constexpr size_t PAGES_PER_PACKET = 3;     // 3 x (4 + 128) + 10 = 406 bytes
 constexpr int LINES_PER_DATA = 6;          // 6 x 64 + 17 = 401 bytes
 constexpr size_t NEEDS_PER_PACKET = 32;    // 32 x 12 + 6 = 390 bytes
-constexpr int PACKETS_PER_PASS = 24;       // sent per root pass at least (30 passes a second: 720 packets, 290 KB a second)
+constexpr int PACKETS_PER_PASS = 24;       // (PACE_OLD) sent per root pass at least
+// The host sends by the clock, not by the pass: a pass runs with every picture, and at 144 a second the packets would push the pads out of a small
+// uplink. Bytes a millisecond to one player, headers included: a repair is urgent (2.6 Mbit/s), a learning pass has time (1.1 Mbit/s).
+constexpr double REPAIR_RATE = 325, LEARN_RATE = 140, FIRST_MS = 35, SAVED_MS = 60;   // (the first pass sends 35 ms' worth, a late one makes up for 60)
+constexpr int WIRE_HEAD = 59;              // of a packet: UDP/IP 28, the relay's and the link's 31
 constexpr double GUEST_IDLE_MS = 3500, GUEST_MAX_MS = 10000, HOST_IDLE_MS = 14000;
+// PSPRECOMP_ROLLBACK_RS_PACE_OLD=1: packets by the pass, every hash packet twice, a lost one asked for after a silence only (this copy's side of it).
+bool pace_old() { static const bool v = std::getenv("PSPRECOMP_ROLLBACK_RS_PACE_OLD") != nullptr; return v; }
 
 // The memory of the hot pages as it was after frame f.
 struct Snap {
@@ -2227,7 +2295,7 @@ struct HostPeer {
     double last = 0; bool done = false;
     size_t cursor = 0;                          // the next HASH packet to send
     std::deque<uint16_t> resend;                // HASH packets asked for again
-    bool second_round = false;                  // every HASH packet goes out twice the first time (a lost one would cost a round trip and more)
+    bool second_round = false;                  // every HASH packet goes out twice: only in a repair, to a player of an earlier version (it asks for a lost one after 350 ms of silence)
     std::deque<std::vector<uint8_t>> out;       // DATA answers
     std::set<std::pair<uint32_t, uint64_t>> queued;   // (page, mask) answers waiting in `out` (a repeated NEED does not queue them twice)
 };
@@ -2236,7 +2304,7 @@ struct HostSess {
     Snap snap; std::vector<uint16_t> hashes;   // 64 per snapshot page, 0 = a line other threads write (not compared)
     size_t total = 0;                           // HASH packets
     std::map<Mac, HostPeer> peers;
-    double last_pump = 0;
+    double last_pump = 0, tokens = 0;           // bytes that may go out now (all players together)
     uint32_t needs_in = 0, data_out = 0, hashes_out = 0, pumps = 0; double t_start = 0;
 } g_host;
 struct GuestSess {
@@ -2246,6 +2314,8 @@ struct GuestSess {
     Snap snap;
     std::map<uint32_t, std::array<uint16_t, 64>> theirs;
     std::set<uint16_t> got; uint16_t total = 0;
+    double rtt = 0;                         // from the first question to the first hash packet
+    int newest = -1; std::map<uint16_t, double> holes;   // hash packets a later one overtook -> when they are asked for
     std::map<std::pair<uint32_t, uint64_t>, std::vector<uint8_t>> need;   // (page, mask) -> the lines once they are here
     size_t left = 0;           // line groups asked for and not here yet
     uint32_t data_in = 0, hash_in = 0, asked = 0, passes = 0;
@@ -2276,6 +2346,9 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
             host_end("replaced by a newer request");   // (the one player it served has dropped that resync and asks again)
         }
         if (!g_host.on) {
+            // Not played here yet: no answer, the player asks again after 700 ms.
+            const uint32_t next = (id & ~NOISE_FLAG) + 1;
+            if (!pace_old() && !learning && !recs.empty() && (recs.back().frame < next || (recs.back().frame == next && !recs.back().done))) return;
             g_host = HostSess{};
             std::vector<uint32_t> pages = hot;
             std::sort(pages.begin(), pages.end());
@@ -2340,7 +2413,8 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
         HostPeer& pe = g_host.peers[who];
         pe.done = false; pe.last = now_ms();
         const uint32_t n = m[5];
-        if (n == 0) { pe.cursor = 0; pe.second_round = true; }   // (first ask: everything)
+        const bool asks = m.size() > 6 + 2 * n && (m[6 + 2 * n] & 1);   // (a byte behind the list: this player asks for a lost packet at once)
+        if (n == 0) { pe.cursor = 0; pe.second_round = pace_old() || (!asks && !(id & NOISE_FLAG)); }   // (first ask: everything)
         else for (uint32_t k = 0; k < n && 6 + 2 * (k + 1) <= m.size(); k++) { const uint16_t seq = g16(&m[6 + 2 * k]); if (seq < g_host.total && pe.resend.size() < 512) pe.resend.push_back(seq); }
     } else if (g_host.on && g_host.id == id && g_host.peers.count(who)) {
         HostPeer& pe = g_host.peers[who];
@@ -2368,7 +2442,7 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
         }
     }
 }
-void host_hash_packet(size_t seq, const Mac& to) {
+size_t host_hash_packet(size_t seq, const Mac& to) {   // -> its size
     auto o = rs_msg(1, g_host.id); p16(o, seq); p16(o, g_host.total);
     const size_t first = seq * PAGES_PER_PACKET, n = std::min(PAGES_PER_PACKET, g_host.snap.pages.size() - first);
     o.push_back(static_cast<uint8_t>(n));
@@ -2378,32 +2452,49 @@ void host_hash_packet(size_t seq, const Mac& to) {
     }
     P_rs_send(to.data(), o.data(), o.size());
     g_host.hashes_out++;
+    return o.size();
 }
 void host_pump() {
     if (!g_host.on) return;
     const double now = now_ms();
-    // packets per pass and player: at least PACKETS_PER_PASS, more when the passes are far apart (a slow frame rate, a waiting game): about 1 packet a millisecond
-    const int per = std::clamp(static_cast<int>((g_host.last_pump ? now - g_host.last_pump : 0) * 1.0), PACKETS_PER_PASS, 80);
+    const double since = g_host.last_pump ? now - g_host.last_pump : 0;
+    double busy = 0;                            // players that still get something
+    for (auto& [k, v] : g_host.peers) busy += !v.done && (!v.out.empty() || !v.resend.empty() || v.cursor < g_host.total);
+    busy = std::max(busy, 1.0);
+    const double rate = ((g_host.id & NOISE_FLAG) ? LEARN_RATE : REPAIR_RATE) * std::min(2.0, 0.5 + 0.5 * busy);   // (all together: two players 1.5 times, three and more twice as much)
+    g_host.tokens = g_host.last_pump ? std::min(g_host.tokens + since * rate, SAVED_MS * rate) : FIRST_MS * rate;
+    const int per = pace_old() ? std::clamp(static_cast<int>(since), PACKETS_PER_PASS, 80) : static_cast<int>(g_host.tokens / busy);
+    auto cost = [](size_t bytes) { return pace_old() ? 1 : static_cast<int>(bytes) + WIRE_HEAD; };
     g_host.last_pump = now; g_host.pumps++;
     for (auto it = g_host.peers.begin(); it != g_host.peers.end();) {
         HostPeer& pe = it->second; const Mac& to = it->first;
-        int budget = per;
+        int budget = pe.done && !pace_old() ? 0 : per;
+        const int had = budget;
         while (budget > 0 && !pe.out.empty()) {
             const auto& o = pe.out.front();
             P_rs_send(to.data(), o.data(), o.size());
+            budget -= cost(o.size());
             pe.queued.erase({g32(&o[5]), g64(&o[9])});
-            pe.out.pop_front(); budget--; g_host.data_out++;
+            pe.out.pop_front(); g_host.data_out++;
         }
-        while (budget > 0 && !pe.resend.empty()) { host_hash_packet(pe.resend.front(), to); pe.resend.pop_front(); budget--; }
+        while (budget > 0 && !pe.resend.empty()) { budget -= cost(host_hash_packet(pe.resend.front(), to)); pe.resend.pop_front(); }
         while (budget > 0 && pe.cursor < g_host.total) {
-            host_hash_packet(pe.cursor++, to); budget--;
+            budget -= cost(host_hash_packet(pe.cursor++, to));
             if (pe.cursor == g_host.total && pe.second_round) { pe.second_round = false; pe.cursor = 0; }
         }
+        g_host.tokens -= had - budget;
         if (now_ms() - pe.last > HOST_IDLE_MS) it = g_host.peers.erase(it); else ++it;
     }
     if (g_host.peers.empty()) host_end("the other copy went quiet");
 }
 
+// A learning pass that came to nothing (no answer, no record of its frame) is tried again: with nothing learned a repair also patches what each copy
+// has for itself. A round frame number: several players of a tag battle then ask for the same one.
+void learn_again(uint32_t f) {
+    const uint32_t now = P_frame();
+    if (pace_old() || now >= 3000) return;
+    for (int k = 0; k < 2; k++) if (noise_at[k] == f + 12) { noise_at[k] = (now / 60 + 2) * 60; if (k == 0 && noise_at[1] < noise_at[0] + 120) noise_at[1] = noise_at[0] + 120; }
+}
 void guest_end(bool ok, const char* why) {
     if (!g_guest.on) return;
     const bool learn = g_guest.learn;
@@ -2427,7 +2518,8 @@ void guest_end(bool ok, const char* why) {
     // A failed or dropped session tells the host it left.
     else if (!leave_old() && !g_guest.nak) { auto o = rs_msg(6, g_guest.id); for (int i = 0; i < 2; i++) P_rs_send(nullptr, o.data(), o.size()); }
     g_guest = GuestSess{};
-    P_rs_finish(ok && !learn ? f : 0xFFFFFFFFu, ok);
+    if (learn && !ok) learn_again(f);
+    P_rs_finish(ok && !learn ? f : 0xFFFFFFFFu, ok || learn);   // (a learning pass that failed does not hold up a repair)
 }
 // A resync from the state after frame f would rewind over a load (dropped; the next check asks from a newer frame): the reason, else nullptr.
 const char* rs_over_load(uint32_t f) {
@@ -2446,7 +2538,7 @@ void guest_start(uint32_t id) {
     g_guest.t0 = g_guest.last_rx = now_ms(); g_guest.last_req = 0;
     std::vector<uint32_t> pages = hot;
     std::sort(pages.begin(), pages.end());
-    if (learning || !build_snap(g_guest.f, pages, g_guest.snap)) { std::fprintf(stderr, "[ROLLBACK] resync from frame %u: no undo record that far back (oldest %u)%s\n", g_guest.f, recs.empty() ? 0 : recs.front().frame, learning ? " (still learning)" : ""); g_guest.on = false; P_rs_finish(0xFFFFFFFFu, false); }
+    if (learning || !build_snap(g_guest.f, pages, g_guest.snap)) { std::fprintf(stderr, "[ROLLBACK] resync from frame %u: no undo record that far back (oldest %u)%s\n", g_guest.f, recs.empty() ? 0 : recs.front().frame, learning ? " (still learning)" : ""); g_guest.on = false; if (g_guest.learn) learn_again(g_guest.f); P_rs_finish(0xFFFFFFFFu, g_guest.learn); }
 }
 // A page of the other copy's hashes arrived: which of its lines differ from this copy's state after the frame? In a
 // learning pass those are the by-design ones. Diagnostic PSPRECOMP_ROLLBACK_LEARN_WORDS=1: a learning pass also fetches
@@ -2481,6 +2573,7 @@ void learn_words_report() {
 }
 void guest_compare_page(uint32_t pg, const std::array<uint16_t, 64>& h) {
     GuestSess& g = g_guest;
+    if (pg >= g.snap.slot.size()) return;   // (no page of the game's memory)
     g.theirs[pg] = h;   // (rs_apply: a handle-heap block header line that was not fetched is equal only if its page was compared, fx_block)
     uint64_t mask = 0;
     for (uint32_t l = 0; l < 64; l++) {
@@ -2507,9 +2600,13 @@ void guest_message(const std::vector<uint8_t>& m) {
     g.last_rx = now_ms();
     if (m[0] == 5) { g_guest.nak = true; guest_end(false, "the other copy has no record that far back"); return; }
     if (m[0] == 1 && m.size() >= 10) {
-        const uint16_t seq = g16(&m[5]); g.total = g16(&m[7]); const uint32_t n = m[9];
-        if (!g.got.count(seq) && m.size() >= 10 + n * 132) {
+        const uint16_t seq = g16(&m[5]); const uint32_t n = m[9];
+        if (!g.total && g.last_req) g.rtt = now_ms() - g.last_req;
+        g.total = g16(&m[7]);
+        if (!g.got.count(seq) && seq < g.total && m.size() >= 10 + n * 132) {
             g.got.insert(seq); g.hash_in++; g.last_hash = now_ms();
+            if (!pace_old()) for (int q = g.newest + 1; q < seq; q++) g.holes[static_cast<uint16_t>(q)] = g.last_hash + 40;   // (40 ms: it may only be late)
+            g.newest = std::max<int>(g.newest, seq); g.holes.erase(seq);
             for (uint32_t k = 0; k < n; k++) {
                 const uint8_t* q = &m[10 + k * 132];
                 std::array<uint16_t, 64> h; for (int l = 0; l < 64; l++) h[l] = g16(q + 4 + 2 * l);
@@ -2529,17 +2626,21 @@ void guest_pump() {
     const double t = now_ms();
     if (t - g.last_rx > GUEST_IDLE_MS || t - g.t0 > GUEST_MAX_MS) { guest_end(false, "GAVE UP (no answer; the battle goes on)"); return; }
     const bool all_hashes = g.total && g.got.size() >= g.total;
-    if (!all_hashes && t - std::max(g.last_req, g.last_hash) > (g.total ? 350 : 700)) {   // nothing new for a moment: ask for all (first time) or for the packets still missing
-        auto o = rs_msg(0, g.id);
-        if (!g.total) o.push_back(0);
-        else {
-            std::vector<uint16_t> miss;
-            for (uint16_t q = 0; q < g.total && miss.size() < 40; q++) if (!g.got.count(q)) miss.push_back(q);
-            o.push_back(static_cast<uint8_t>(miss.size()));
-            for (uint16_t q : miss) p16(o, q);
-        }
+    const double answer = std::max(200.0, g.rtt + 120);   // an answer to a second question would be here by then
+    std::vector<uint16_t> miss;                           // (none: all of them, the first question)
+    auto ask = [&] {
+        auto o = rs_msg(0, g.id); o.push_back(static_cast<uint8_t>(miss.size()));
+        for (uint16_t q : miss) p16(o, q);
+        if (!pace_old()) o.push_back(1);   // (see host_message; an earlier version does not read it)
         P_rs_send(nullptr, o.data(), o.size());
+    };
+    if (!all_hashes && t - std::max(g.last_req, g.last_hash) > (!g.total ? 700 : pace_old() ? 350 : answer)) {   // nothing new for a moment: ask for all (first time) or for the packets still missing
+        for (uint16_t q = 0; q < g.total && miss.size() < 40; q++) if (!g.got.count(q)) { miss.push_back(q); if (!pace_old()) g.holes[q] = t + answer; }
+        ask();
         g.last_req = t;
+    } else if (!all_hashes) {   // packets that later ones overtook are lost: asked for at once
+        for (auto& [q, due] : g.holes) if (t >= due && miss.size() < 40) { miss.push_back(q); due = t + answer; }
+        if (!miss.empty()) ask();
     }
     if (all_hashes && !g.left && g.ask_q.empty()) {
         if (g.learn) {
@@ -2572,7 +2673,7 @@ void guest_pump() {
         else g.ready = true;
         return;
     }
-    if (g.ask_q.empty() && g.left && t - std::max(g.last_need, g.last_data) > 450 && g.last_need) {   // quiet: ask again for what is still missing
+    if (g.ask_q.empty() && g.left && t - std::max(g.last_need, g.last_data) > (pace_old() ? 450 : answer) && g.last_need) {   // quiet: ask again for what is still missing
         for (auto& [k, v] : g.need) if (v.empty()) g.ask_q.push_back(k);
         g.last_need = t;
     }
@@ -3056,7 +3157,10 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     chainchk::taskpool();
     struct InPass { InPass() { g_in_root = true; } ~InPass() { g_in_root = false; } } in_pass;   // (the lock-step delivers frames only inside a root pass: see dissidia_rb_in_root_pass)
-    if (!P_mode() || !rb_fight_on()) { dissidia_step_pending_run(rdram, false); stop(); g_orig_pump(rdram, ctx); return; }
+    if (!tracking) copy_ahead();
+    static bool no_memory = false;   // this fight goes on without the tracker: lock step, as in the intro
+    if (!P_mode() || !rb_fight_on()) { no_memory = false; dissidia_step_pending_run(rdram, false); stop(); g_orig_pump(rdram, ctx); return; }
+    if (no_memory) { g_orig_pump(rdram, ctx); return; }
     if (!P_tt() && P_frame() != 0xFFFFFFFFu) ::g_mem_watch_tag = P_frame() & 0x3FFFFFFFu;   // ([MEM_WATCH] f<frame to deliver>; bit 30 = a drawn-only pass, set below; the tag provider sets its own)
     if (!tracking && !P_tt()) {
         // The intro (pre-fight banters, the 'VS <name>' zoom, the camera) differs per player and runs through the same
@@ -3079,7 +3183,12 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         {   // the ranges the game thread's reads filled since boot (menus, loading screens) are not battle state: only reads from now on are foreign (they made 97-105 thousand lines foreign)
             std::vector<std::pair<uint32_t, uint32_t>> stale; psp_io_take_game_ranges(&stale); g_stale_io.swap(stale); stale.clear(); psp_ge_take_list_ranges(&stale);
         }
-        init_tracker();
+        g_jm = journal_wanted() && dissidia_rbj_journal(true);   // (before the copy: what other threads write while it is made has its marks)
+        if (!init_tracker()) {
+            std::fprintf(stderr, "[ROLLBACK] no memory for the copy of the game's state: this fight stays in lock step\n");
+            if (g_jm) { dissidia_rbj_journal(false); g_jm = false; }
+            no_memory = true; g_orig_pump(rdram, ctx); return;
+        }
         if (P_tt()) { void attr_arm(); attr_arm(); }   // (diagnostic PSPRECOMP_ROLLBACK_ATTR: the tag provider never goes through the 1-on-1 intro gate above)
         // The file reads before tracking are not made assets: the loads reuse much of that memory for simulation state
         // before tracking starts, and marked it would never be patched by a resync. Textures among it are caught by the
@@ -3087,7 +3196,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         static const bool stale_assets = std::getenv("PSPRECOMP_ROLLBACK_ASSETS_STALE") && std::getenv("PSPRECOMP_ROLLBACK_ASSETS_STALE")[0] == '1';
         if (stale_assets) for (auto& [a, n] : g_stale_io) mark_asset(psp_off(a), n);
         g_stale_io.clear();
-        calibrate();
+        if (!g_jm) calibrate();
         g_hh_id0[0] = r32(0x09B4D420u + 16u); g_hh_id0[1] = r32(0x09B4CF80u + 16u);
         // Both barriers start at 0 with each battle: frame numbers restart, so a barrier left from the previous battle
         // would block prediction until passed. Test aid PSPRECOMP_ROLLBACK_TEST_STALE_BARRIER=<frame>: the barrier a
@@ -3096,7 +3205,6 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         { static const bool keep_old = std::getenv("PSPRECOMP_ROLLBACK_BARRIER_KEEP_OLD") != nullptr; if (barrier || load_barrier) std::fprintf(stderr, "[ROLLBACK] barrier %u / loading barrier %u left from the battle before: %s\n", barrier, load_barrier, keep_old ? "kept (BARRIER_KEEP_OLD)" : "reset"); if (!keep_old) barrier = load_barrier = 0; }
         tracking = true; learning = true; logic_passes = 0; st = Stats{}; g_redo = RedoTotals{}; g_hard = HardStats{}; g_hle_tot.clear(); g_hle_passes.clear(); g_steady_from = 0; g_unsteady_by[0] = g_unsteady_by[1] = g_unsteady_by[2] = g_unsteady_by[3] = 0; g_cur_frame = 0xFFFFFFFFu;
         psp_hle_set_call_hook(hard_hook);
-        g_jm = journal_wanted() && dissidia_rbj_journal(true);
         if (!g_lcls.empty()) ::g_ge_garbage_probe = ge_garbage_probe;
         snd_init(g_jm);
         if (g_jm) {   // nothing to learn: the journal knows every writer
@@ -3107,6 +3215,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (const char* e = std::getenv("PSPRECOMP_ROLLBACK_WARM")) warm_frames = static_cast<uint32_t>(std::max(10, std::atoi(e)));
         std::fprintf(stderr, "[ROLLBACK] on: %zu pages tracked, lock step for %u frames while the lines other threads write are learned\n", elig.size(), warm_frames);
         }
+        psp_mem::log("rollback start");
     }
     rs_service();   // resync messages (every pass; never waits)
     mark_io_foreign();
@@ -3132,9 +3241,9 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         if (++logic_passes >= std::max<uint32_t>(warm_frames, 2 * static_cast<uint32_t>((elig.size() + slice_learn - 1) / slice_learn))) {
             learning = false; far_found = false;
             for (uint32_t l = 0; l < OFF_SPAN / LINE; l++) if (outside_cnt[l] >= OUTSIDE_MIN && !(inside_bits[l >> 6] >> (l & 63) & 1)) set_foreign(l);   // streaming buffers, not one-off callbacks
-            outside_cnt.clear(); outside_cnt.shrink_to_fit();
+            outside_cnt.release();
             for (size_t i = 0; i < 0; i++) foreign[i] &= ~inside_bits[i];   // lines the passes write too are the game's state: restored (a race with the other writer is the lesser evil)
-            inside_bits.clear(); inside_bits.shrink_to_fit();
+            inside_bits.release();
             { std::map<uint32_t, uint32_t> blk; for (uint32_t l = 0; l < OFF_SPAN / LINE; l++) if (is_foreign(l)) blk[(l * LINE) >> 12]++;
               std::fprintf(stderr, "[ROLLBACK] foreign lines by page:"); int k = 0; for (auto& [pg, c] : blk) if (k++ < 60) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (pg << 12), c); std::fprintf(stderr, "\n"); }
             std::fprintf(stderr, "[ROLLBACK] learned %u foreign lines (+ %zu from IO/GE ranges); prediction and rollback start\n", [] { uint32_t c = 0; for (uint64_t w : foreign) c += __builtin_popcountll(w); return c; }(), fdyn_list.size());
@@ -3726,7 +3835,7 @@ namespace soundtask {
 // and the pages it wrote are compared from then on. PSPRECOMP_ROLLBACK_SOUND_FOREIGN=0: off.
 constexpr uint32_t FN = 0x088A1AE4u, LO = 0x08800000u, HI = 0x0A000000u, PG = 0x1000u;
 constexpr uint32_t WIN[2][2] = {{0x09990000u, 0x099C0000u}, {0x09B4C000u, 0x09B4E000u}};
-FuncPtr orig = nullptr; std::vector<uint8_t> before; uint64_t marked = 0; uint32_t calls = 0; void* gen = nullptr;
+FuncPtr orig = nullptr; std::vector<uint8_t> before; uint64_t marked = 0; uint32_t calls = 0, fight = 0;
 std::vector<uint32_t> pages;   // guest page addresses to compare after the learning calls
 std::unordered_set<uint32_t> page_set;
 // A fighter's own struct is simulation state even where the sound task writes it (its voice / SE state at +0xD00..: a
@@ -3750,7 +3859,7 @@ void mark(uint32_t a) {
 }
 void hook(uint8_t* rdram, recomp_context* ctx) {
     if (!rb::tracking || rb::g_resim_on || !rb::shadow) { orig(rdram, ctx); return; }
-    if (gen != rb::shadow) { gen = rb::shadow; calls = 0; pages.clear(); page_set.clear(); for (auto& w : WIN) for (uint32_t a = w[0]; a < w[1]; a += PG) if (page_set.insert(a).second) pages.push_back(a); }   // (a new fight: init_tracker made a new shadow)
+    if (fight != rb::g_fight_no) { fight = rb::g_fight_no; calls = 0; pages.clear(); page_set.clear(); for (auto& w : WIN) for (uint32_t a = w[0]; a < w[1]; a += PG) if (page_set.insert(a).second) pages.push_back(a); }   // (a new fight)
     const bool full = calls < 160;
     const uint32_t SL = (HI - LO) / 8u, slo = LO + (calls % 8u) * SL;
     calls++;
@@ -3758,7 +3867,7 @@ void hook(uint8_t* rdram, recomp_context* ctx) {
     else { before.resize(pages.size() * PG); for (size_t k = 0; k < pages.size(); k++) std::memcpy(before.data() + k * PG, g_ram + psp_off(pages[k]), PG); }
     orig(rdram, ctx);
     if (full) { for (uint32_t o = 0; o < SL; o += rb::LINE) if (std::memcmp(before.data() + o, g_ram + psp_off((slo + o)), rb::LINE)) mark(slo + o);
-        if (calls == 160 && std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task: %zu pages watched after learning\n", pages.size()); }
+        if (calls == 160) { std::vector<uint8_t>().swap(before); if (std::getenv("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task: %zu pages watched after learning\n", pages.size()); } }
     else for (size_t k = 0; k < pages.size(); k++) for (uint32_t o = 0; o < PG; o += rb::LINE) if (std::memcmp(before.data() + k * PG + o, g_ram + psp_off((pages[k] + o)), rb::LINE)) mark(pages[k] + o);
 }
 void install() {

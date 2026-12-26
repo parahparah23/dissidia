@@ -35,7 +35,8 @@ bool read_pack(std::vector<uint8_t>* out) {
 
 void draw_progress(int done, int total, const char* what = "Compiling shaders") {
     using psp_sddialog::Canvas;
-    Canvas c(psp_sddialog::output_scale());
+    const auto canvas = std::make_shared<Canvas>(psp_sddialog::output_scale());
+    Canvas& c = *canvas;
     psp_sddialog::MenuRow row;
     row.label = what;
     row.value = std::to_string(done) + " / " + std::to_string(total);
@@ -50,7 +51,7 @@ void draw_progress(int done, int total, const char* what = "Compiling shaders") 
             const bool border = y < y0 + 2 || y >= y1 - 2 || x < x0 + 2 || x >= x1 - 2;
             c.px[size_t(y) * size_t(c.w) + size_t(x)] = border ? edge : (x - x0 < fill ? bar : back);
         }
-    psp_sddialog::menu_overlay_publish(c);
+    psp_sddialog::menu_overlay_publish(canvas);
     ge_draw_present_overlay_now();
 }
 

@@ -9,11 +9,14 @@
 #include "hle/psp_hle_kernel.h"
 #include "psp_npdrm.h"
 #include "psp_memory.h"
+#include "psp_readahead.h"
 #include "psp_scheduler.h"
 #include "recomp.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <set>
@@ -30,13 +33,29 @@ static std::string g_disc0_path;
 // Memory Stick root (ms0:/). Default <disc0>/../ms0, override with
 // PSPRECOMP_MS0. Created on demand; games write saves and installed data here.
 static std::string g_ms0_path;
-static std::unordered_map<int, PspFileDesc> g_fd_table;
-static int g_next_fd = PSP_FD_BASE;
+
+// The open files. Guest threads open, read and close at the same time, so each look-up is locked (never while a file is read
+// or guest code runs). An entry keeps its place while others come and go: `it->second` is good until that file is closed.
+class FdTable {
+public:
+    using iterator = std::map<int, PspFileDesc>::iterator;
+    iterator find(int fd) { std::lock_guard<std::mutex> lk(m_); return files_.find(fd); }
+    iterator end() { return files_.end(); }   // (always the same)
+    PspFileDesc& operator[](int fd) { std::lock_guard<std::mutex> lk(m_); return files_[fd]; }
+    void erase(iterator it) { std::lock_guard<std::mutex> lk(m_); files_.erase(it); }
+    size_t size() { std::lock_guard<std::mutex> lk(m_); return files_.size(); }
+private:
+    std::mutex m_;
+    std::map<int, PspFileDesc> files_;
+};
+static FdTable g_fd_table;
+static std::atomic<int> g_next_fd{PSP_FD_BASE};
 
 // ---- Pre-registration state ----
 // When sceIoSetAsyncCallback is called with fd=0 (before OpenAsync), the game is pre-registering the callback for the
 // NEXT async operation. On real hardware fd is the async fd that will be opened; here OpenAsync allocates a new fd, so
 // the pending registration is stored and applied to the next sceIoOpenAsync fd.
+static std::mutex g_prereg_mutex;   // these two and g_last_cbarg_for_cbid
 static int g_pending_prereg_callbackId  = 0;
 static int g_pending_prereg_callbackArg = 0;
 
@@ -90,10 +109,12 @@ static void tag_fd_for_overlay(int psp_fd, const char* psp_path) {
 // If the game module supplies this read, advance the fd position and return true with the byte count in *out. Also
 // keeps read statistics (wall time and bytes of the game's file reads since the last query) for the game module's hitch
 // aid.
-static std::atomic<uint64_t> g_io_ns{0}, g_io_bytes{0}, g_io_n{0};
+static std::atomic<uint64_t> g_io_ns{0}, g_io_bytes{0}, g_io_n{0}, g_io_total{0};
+uint64_t psp_io_bytes_total() { return g_io_total.load(std::memory_order_relaxed); }
 static void io_stat_note(std::chrono::steady_clock::time_point t0, ssize_t bytes) {
     g_io_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()), std::memory_order_relaxed);
-    g_io_bytes.fetch_add(bytes > 0 ? static_cast<uint64_t>(bytes) : 0u, std::memory_order_relaxed); g_io_n.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t n = bytes > 0 ? static_cast<uint64_t>(bytes) : 0u;
+    g_io_bytes.fetch_add(n, std::memory_order_relaxed); g_io_total.fetch_add(n, std::memory_order_relaxed); g_io_n.fetch_add(1, std::memory_order_relaxed);
 }
 void psp_io_read_stats_take(double* ms, uint64_t* bytes, uint64_t* n) {
     *ms = static_cast<double>(g_io_ns.exchange(0)) / 1e6; *bytes = g_io_bytes.exchange(0); *n = g_io_n.exchange(0);
@@ -267,6 +288,15 @@ static void async_op_completed(int fd) {
     }
 }
 
+// A file of the disc that the game opens for itself (music, code overlays) is read in small parts, each when it is needed:
+// the whole of it is brought into the system's file cache in the background. Not the big containers.
+static void read_ahead_opened(const char* psp_path, const std::string& host_path, int posix_flags, int64_t size) {
+    if (posix_flags != O_RDONLY || size < (256 << 10) || size > (16 << 20)) return;
+    constexpr char kDisc[] = "disc0:";
+    for (int i = 0; kDisc[i]; i++) if (std::tolower(static_cast<unsigned char>(psp_path[i])) != kDisc[i]) return;
+    psp_readahead(host_path, 0, static_cast<uint64_t>(size));
+}
+
 static void hle_sceIoOpen(
     uint8_t* rdram, recomp_context* ctx
 ) {
@@ -359,7 +389,8 @@ static void hle_sceIoOpen(
     // but sceIoOpen on real firmware does not open directories (that's
     // sceIoDopen). Reject so the game sees ENOENT, not a 160-byte APFS dir.
     struct stat open_st;
-    if (::fstat(host_fd, &open_st) == 0 && S_ISDIR(open_st.st_mode)) {
+    const bool known = ::fstat(host_fd, &open_st) == 0;
+    if (known && S_ISDIR(open_st.st_mode)) {
         ::close(host_fd);
         if (g_io_open_log_count < IO_LOG_LIMIT) {
             std::fprintf(stderr,
@@ -389,6 +420,7 @@ static void hle_sceIoOpen(
     };
 
     tag_fd_for_overlay(psp_fd, psp_path);
+    if (known) read_ahead_opened(psp_path, host_path, posix_flags, open_st.st_size);
     ctx->r[2] = psp_fd;
     sched_yield_point();
 }
@@ -503,8 +535,11 @@ static void hle_sceIoRead(
     size = clamp_read_to_slice(it->second, size);
     ssize_t bytes_read;
     const auto io_t0 = std::chrono::steady_clock::now();
-    if (!try_overlay_read(it->second, dest, size, &bytes_read))
-        bytes_read = ::read(it->second.host_fd, dest, size);
+    {
+        const PspGuestRead reading;
+        if (!try_overlay_read(it->second, dest, size, &bytes_read))
+            bytes_read = ::read(it->second.host_fd, dest, size);
+    }
     io_stat_note(io_t0, bytes_read);
     note_io_range(buf_ptr, bytes_read);
     if (bytes_read < 0) {
@@ -551,11 +586,24 @@ static void hle_sceIoWrite(
     sched_yield_point();
 }
 
+/// The messages of single file reads: a loading screen prints hundreds, each a write of its own, and they are most of a
+/// log. The first ones show how a game reads its files; PSPRECOMP_IO_LOG=1 prints all of them.
+static bool io_chat() {
+    static const bool all = [] { const char* e = std::getenv("PSPRECOMP_IO_LOG"); return e && e[0] == '1'; }();
+    if (all) return true;
+    constexpr int kFirst = 300;
+    static std::atomic<int> n{0};
+    if (n.load(std::memory_order_relaxed) > kFirst) return false;
+    const int k = n.fetch_add(1, std::memory_order_relaxed);
+    if (k == kFirst) std::fprintf(stderr, "[HLE] further messages of single file reads are not printed (PSPRECOMP_IO_LOG=1 prints them)\n");
+    return k < kFirst;
+}
+
 static void hle_sceIoLseek(
     uint8_t* rdram, recomp_context* ctx
 ) {
     int fd = ctx->r[4];
-    std::fprintf(stderr,
+    if (io_chat()) std::fprintf(stderr,
         "[IO_DIAG] sceIoLseek(fd=%d, r4=%d, r5=%d, offset=0x%08X:%08X, whence=%d) "
         "caller=0x%08X sp=0x%08X\n",
         fd, (int)ctx->r[4], (int)ctx->r[5],
@@ -601,7 +649,7 @@ static void hle_sceIoLseek(
     // exactly the asset size — the size the game uses to allocate its read buffer — with NO arbitrary cap.
     off_t pos = slice_aware_lseek(it->second, offset, posix_whence);
 
-    std::fprintf(stderr,
+    if (io_chat()) std::fprintf(stderr,
         "[IO_DIAG] sceIoLseek(fd=%d, whence=%d) -> pos=%lld (0x%llX)\n",
         fd, whence, (long long)pos, (unsigned long long)pos);
 
@@ -848,10 +896,14 @@ static void hle_sceIoOpenAsync(
     // Consume any pending pre-registration from sceIoSetAsyncCallback(fd=0)
     // up front: it was aimed at THIS open, so even an immediately-failing
     // open must not leave it dangling for the next unrelated OpenAsync.
-    int prereg_cbId  = g_pending_prereg_callbackId;
-    int prereg_cbArg = g_pending_prereg_callbackArg;
-    g_pending_prereg_callbackId  = 0;
-    g_pending_prereg_callbackArg = 0;
+    int prereg_cbId, prereg_cbArg;
+    {
+        std::lock_guard<std::mutex> lk(g_prereg_mutex);
+        prereg_cbId  = g_pending_prereg_callbackId;
+        prereg_cbArg = g_pending_prereg_callbackArg;
+        g_pending_prereg_callbackId  = 0;
+        g_pending_prereg_callbackArg = 0;
+    }
 
     // Faithful: PPSSPP (sceIo.cpp:2195-2200) returns the same immediate
     // error for a NULL path here — no fd is allocated.
@@ -997,7 +1049,7 @@ static void hle_sceIoReadAsync(
     uint32_t buf_ptr = static_cast<uint32_t>(ctx->r[5]);
     uint32_t size = static_cast<uint32_t>(ctx->r[6]);
 
-    std::fprintf(stderr,
+    if (io_chat()) std::fprintf(stderr,
         "[HLE] sceIoReadAsync(fd=%d, buf=0x%08X, size=%u)\n",
         fd, buf_ptr, size);
 
@@ -1013,8 +1065,11 @@ static void hle_sceIoReadAsync(
     size = clamp_read_to_slice(it->second, size);
     ssize_t bytes_read;
     const auto io_t0 = std::chrono::steady_clock::now();
-    if (!try_overlay_read(it->second, dest, size, &bytes_read))
-        bytes_read = ::read(it->second.host_fd, dest, size);
+    {
+        const PspGuestRead reading;
+        if (!try_overlay_read(it->second, dest, size, &bytes_read))
+            bytes_read = ::read(it->second.host_fd, dest, size);
+    }
     io_stat_note(io_t0, bytes_read);
     note_io_range(buf_ptr, bytes_read);
     if (bytes_read < 0) {
@@ -1037,7 +1092,7 @@ static void hle_sceIoCloseAsync(
     uint8_t* rdram, recomp_context* ctx
 ) {
     int fd = ctx->r[4];
-    std::fprintf(stderr, "[HLE] sceIoCloseAsync(fd=%d)\n", fd);
+    if (io_chat()) std::fprintf(stderr, "[HLE] sceIoCloseAsync(fd=%d)\n", fd);
     auto it = g_fd_table.find(fd);
     if (it != g_fd_table.end()) {
         if (it->second.host_fd >= 0) {
@@ -1065,7 +1120,7 @@ static void hle_sceIoLseekAsync(
     uint32_t offset_hi = static_cast<uint32_t>(ctx->r[7]);
     int32_t whence = static_cast<int32_t>(ctx->r[8]);
 
-    std::fprintf(stderr,
+    if (io_chat()) std::fprintf(stderr,
         "[HLE] sceIoLseekAsync(fd=%d, offset=0x%08X%08X, whence=%d)\n",
         fd, offset_hi, offset_lo, whence);
 
@@ -1087,7 +1142,7 @@ static void hle_sceIoLseekAsync(
     if (whence == PSP_SEEK_END) posix_whence = SEEK_END;
 
     off_t pos = slice_aware_lseek(it->second, offset, posix_whence);
-    std::fprintf(stderr,
+    if (io_chat()) std::fprintf(stderr,
         "[HLE] sceIoLseekAsync: fd=%d host_fd=%d offset=%lld whence=%d -> pos=%lld asyncPending_before=%d\n",
         fd, it->second.host_fd, (long long)offset, posix_whence,
         (long long)pos, (int)it->second.asyncPending);
@@ -1110,7 +1165,7 @@ static void hle_sceIoLseek32Async(
     int32_t offset = static_cast<int32_t>(ctx->r[5]);
     int32_t whence = static_cast<int32_t>(ctx->r[6]);
 
-    std::fprintf(stderr,
+    if (io_chat()) std::fprintf(stderr,
         "[HLE] sceIoLseek32Async(fd=%d, offset=0x%08X, whence=%d)\n",
         fd, offset, whence);
 
@@ -1153,7 +1208,7 @@ static void hle_sceIoPollAsync(
 
     auto it = g_fd_table.find(fd);
     if (it != g_fd_table.end() && res_ptr != 0) {
-        std::fprintf(stderr,
+        if (io_chat()) std::fprintf(stderr,
             "[IO_DIAG] PollAsync fd=%d asyncResult=%lld asyncPending=%d\n",
             fd, (long long)it->second.asyncResult,
             (int)it->second.asyncPending);
@@ -1192,7 +1247,7 @@ static void hle_sceIoWaitAsync(
             g_fd_table.erase(it);
         }
     }
-    std::fprintf(stderr,
+    if (io_chat()) std::fprintf(stderr,
         "[HLE] sceIoWaitAsync(fd=%d, res_ptr=0x%08X) -> "
         "result=0x%llX\n",
         fd, res_ptr, (unsigned long long)result);
@@ -1253,6 +1308,7 @@ static void hle_sceIoSetAsyncCallback(
     // sceIoOpenAsync is called it will transfer cbId/cbArg to the new fd
     // so that notify_fd_callback fires with busy=1 already set.
     if (fd < PSP_FD_BASE && callbackId != 0) {
+        std::unique_lock<std::mutex> prereg_lock(g_prereg_mutex);
         // Inherit cbArg if the game passes 0 — it means "same slot as before".
         if (callbackArg == 0) {
             auto it2 = g_last_cbarg_for_cbid.find(callbackId);
@@ -1268,6 +1324,7 @@ static void hle_sceIoSetAsyncCallback(
             fd, callbackId, callbackArg, g_last_func_addr);
         g_pending_prereg_callbackId  = callbackId;
         g_pending_prereg_callbackArg = callbackArg;
+        prereg_lock.unlock();
         ctx->r[2] = SCE_OK;
         (void)rdram;
         sched_yield_point();
@@ -1285,6 +1342,7 @@ static void hle_sceIoSetAsyncCallback(
 
         // Track last known cbArg for this cbId (for inheritance when cbArg=0)
         if (callbackId != 0 && callbackArg != 0) {
+            std::lock_guard<std::mutex> lk(g_prereg_mutex);
             g_last_cbarg_for_cbid[callbackId] = callbackArg;
         }
 
@@ -1294,7 +1352,7 @@ static void hle_sceIoSetAsyncCallback(
         // subsequent sceIoSetAsyncCallback calls (to prepare
         // for the next async operation) don't re-fire for
         // the same completed operation.
-        std::fprintf(stderr,
+        if (io_chat()) std::fprintf(stderr,
             "[HLE] sceIoSetAsyncCallback(fd=%d) asyncPending=%d "
             "callbackId=%d callbackArg=0x%X -> notifying=%d\n",
             fd, it->second.asyncPending ? 1 : 0,
@@ -1322,7 +1380,7 @@ static void hle_sceIoSetAsyncCallback(
                 pre_state = psp_mem_read<uint32_t>(
                     rdram, static_cast<uint32_t>(callbackArg));
             }
-            psp_kernel_check_callbacks(rdram, ctx);
+            psp_kernel_run_callback(rdram, ctx, callbackId);
             if (callbackArg != 0) {
                 uint32_t post_state = psp_mem_read<uint32_t>(
                     rdram, static_cast<uint32_t>(callbackArg));
@@ -1336,7 +1394,7 @@ static void hle_sceIoSetAsyncCallback(
         }
     }
 
-    std::fprintf(stderr,
+    if (io_chat()) std::fprintf(stderr,
         "[HLE] sceIoSetAsyncCallback(fd=%d, cbId=%d, "
         "cbArg=0x%X) caller=0x%08X\n",
         fd, callbackId, callbackArg, g_last_func_addr);
@@ -1375,7 +1433,7 @@ static void hle_sceIoDevctl(
             // wait function would naturally dispatch it.
             psp_kernel_notify_callback(
                 static_cast<int>(cbId), 1);
-            psp_kernel_check_callbacks(rdram, ctx);
+            psp_kernel_run_callback(rdram, ctx, static_cast<int>(cbId));
         }
         ctx->r[2] = SCE_OK;
         sched_yield_point();
@@ -1442,7 +1500,7 @@ static void hle_sceIoIoctlAsync(
         it->second.asyncResult = 0;       // device-control success
         it->second.asyncPending = true;   // arm the completion callback
     }
-    std::fprintf(stderr,
+    if (io_chat()) std::fprintf(stderr,
         "[HLE] sceIoIoctlAsync(fd=%d, cmd=0x%08X) -> asyncPending=1\n",
         fd, static_cast<uint32_t>(ctx->r[5]));
     ctx->r[2] = SCE_OK;

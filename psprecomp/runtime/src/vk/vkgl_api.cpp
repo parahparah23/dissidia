@@ -8,8 +8,11 @@
 #include "vkgl_internal.h"
 #include <SDL.h>
 #include <SDL_vulkan.h>
+#include "../../include/psp_startup.h"
 #include <cstdio>
 #include <cstring>
+#include <future>
+#include <thread>
 #ifndef APIENTRY
 #define APIENTRY KHRONOS_APIENTRY
 #endif
@@ -402,11 +405,51 @@ bool available(std::string* why) {
     return state > 0;
 }
 
+// Vulkan whenever the GPU / driver supports it, on every platform (PSPRECOMP_RENDERER=gl or the Settings row picks OpenGL)
+bool wanted() {
+    const char* r = std::getenv("PSPRECOMP_RENDERER");
+    return !(r && r[0]) || !std::strcmp(r, "vulkan") || !std::strcmp(r, "vk");
+}
+
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+// Most of the first vkCreateInstance is the driver being read from the disk and started. The instance made here is only for
+// that; it stays until the renderer has its own, or the driver would be unloaded again in between. The functions are its own
+// too: the renderer's table belongs to the main thread.
+static std::promise<void>* g_preload_over = nullptr;   // (never deleted: the thread may outlive main())
+void preload() {
+    if (!wanted() || g_preload_over || std::getenv("PSPRECOMP_VK_NO_PRELOAD")) return;
+    g_preload_over = new std::promise<void>;
+    std::thread([over = g_preload_over->get_future()]() mutable {
+#ifdef _WIN32
+        void* lib = SDL_LoadObject("vulkan-1.dll");
+#else
+        void* lib = SDL_LoadObject("libvulkan.so.1");
+#endif
+        const auto gipa = lib ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_LoadFunction(lib, "vkGetInstanceProcAddr")) : nullptr;
+        const auto create = gipa ? reinterpret_cast<PFN_vkCreateInstance>(gipa(nullptr, "vkCreateInstance")) : nullptr;
+        VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        ai.apiVersion = VK_API_VERSION_1_1;
+        VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        ci.pApplicationInfo = &ai;
+        VkInstance inst = VK_NULL_HANDLE;
+        if (!create || create(&ci, nullptr, &inst) != VK_SUCCESS) return;
+        const auto list = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(gipa(inst, "vkEnumeratePhysicalDevices"));
+        uint32_t n = 0;
+        if (list) list(inst, &n, nullptr);
+        psp_startup_mark("graphics driver loaded (side thread)");
+        over.wait();
+        if (const auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(gipa(inst, "vkDestroyInstance"))) destroy(inst, nullptr);
+    }).detach();
+}
+static void preload_over() { if (g_preload_over) { static bool once = false; if (!once) { once = true; g_preload_over->set_value(); } } }
+#else
+void preload() {}
+static void preload_over() {}
+#endif
+
 bool requested() {
     const char* r = std::getenv("PSPRECOMP_RENDERER");
-    const bool by_default = true;    // Vulkan whenever the GPU/driver supports it, on every platform (PSPRECOMP_RENDERER=gl or the Settings row picks OpenGL); falls back to OpenGL when the probe or init fails
-    const bool want = r && r[0] ? (!std::strcmp(r, "vulkan") || !std::strcmp(r, "vk")) : by_default;
-    if (!want) return false;
+    if (!wanted()) return false;
     std::string why;
     if (available(&why)) return true;
     std::fprintf(stderr, "[VKGL] Vulkan %s but unavailable (%s); using OpenGL\n", r && r[0] ? "requested" : "is the default here", why.c_str());
@@ -419,7 +462,9 @@ void set_profile(bool on) { if (g_active) core_set_profile(on); }
 bool take_perf(PerfSample* out) { return g_active && core_take_perf(out); }
 
 bool init(SDL_Window* window, bool vsync, std::string* err) {
-    if (!core_init(window, vsync, err)) return false;
+    const bool up = core_init(window, vsync, err);
+    preload_over();
+    if (!up) return false;
     install();
     g_active = true;
     g_psp_rt.unavailable_reason = rt_unavailable_reason;
@@ -437,6 +482,7 @@ bool init(SDL_Window* window, bool vsync, std::string* err) {
 }
 void shutdown() { if (g_active) { core_shutdown(); g_active = false; } }
 void swap() { if (g_active) core_swap(); }
+bool swap_ready() { return !g_active || core_swap_ready(); }
 void set_swap_interval(bool vsync) { core_set_vsync(vsync); }
 void drawable_size(SDL_Window* window, int* w, int* h) { core_drawable_query(window, w, h); }
 

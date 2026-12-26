@@ -52,7 +52,7 @@ void draw_icon(Painter& P, int icon, float cx, float cy, Col k) {
         break;
     case 1: {   // graphics: a cut crystal
         Poly d; d.add(cx, cy - 6.f); d.add(cx + 5.f, cy - 1.5f); d.add(cx, cy + 6.f); d.add(cx - 5.f, cy - 1.5f);
-        P.poly(d, 0.f, [&](float, float) { return k; });
+        P.poly(d, 0.f, k);
         const Col hi = with_a(C_WHITE, 0.75f);
         P.segment(cx - 5.f, cy - 1.5f, cx + 5.f, cy - 1.5f, 0.45f, hi);
         P.segment(cx - 1.8f, cy - 1.5f, cx, cy - 6.f, 0.45f, hi);
@@ -72,7 +72,7 @@ void draw_icon(Painter& P, int icon, float cx, float cy, Col k) {
         Poly s;
         s.add(cx, cy - 6.5f); s.add(cx + 1.5f, cy - 1.5f); s.add(cx + 6.5f, cy); s.add(cx + 1.5f, cy + 1.5f);
         s.add(cx, cy + 6.5f); s.add(cx - 1.5f, cy + 1.5f); s.add(cx - 6.5f, cy); s.add(cx - 1.5f, cy - 1.5f);
-        P.poly(s, 0.f, [&](float, float) { return k; });
+        P.poly(s, 0.f, k);
         break;
     }
     case 4:   // controls: a pad
@@ -156,17 +156,16 @@ inline ChevSd chev_sd(float x, float y, float w, float h, float tip, float s) {
     d.len = std::sqrt(d.hh * d.hh + d.tip * d.tip);
     return d;
 }
-template <class COL>
-void chev(Painter& P, float x, float y, float w, float h, float tip, float grow, COL col) {
+void chev(Painter& P, float x, float y, float w, float h, float tip, float grow, const Ramp& col, float alpha = 1.f) {
     const ChevSd sd = chev_sd(x, y, w, h, tip, P.s);
-    const float g = grow * P.s;
-    P.shape(x - grow, y - grow, x + w + grow, y + h + grow, [&](float px, float py) { return sd(px, py) - g; }, col);
+    const float g = grow * P.s, tips = 2.f / P.s;   // (the distance falls short at the pointed ends: they reach a little further)
+    P.shape<true>(x - grow - tips, y - grow, x + w + grow + tips, y + h + grow, [=](float px, float py) { return sd(px, py) - g; }, col, alpha);
 }
 
 // A small diamond (the game's crystal marker).
 void diamond(Painter& P, float cx, float cy, float r, Col k) {
     Poly d; d.add(cx, cy - r); d.add(cx + r * 0.75f, cy); d.add(cx, cy + r); d.add(cx - r * 0.75f, cy);
-    P.poly(d, 0.f, [&](float, float) { return k; });
+    P.poly(d, 0.f, k);
 }
 // A chevron arrow (">") of two strokes.
 void chevron_mark(Painter& P, float cx, float cy, float h, float th, bool right, Col k) {
@@ -193,30 +192,31 @@ void glass_panel(Painter& P, const SetRect& r, float radius, float strength = 1.
 }
 // A navy chevron plate (header tab / hint bar / button).
 void navy_plate(Painter& P, float x, float y, float w, float h, float tip, float lift = 0.f, float alpha = 1.f) {
-    chev(P, x, y, w, h, tip, 0.9f, [=](float, float) { return rgb(214, 218, 240, alpha); });
+    chev(P, x, y, w, h, tip, 0.9f, rgb(214, 218, 240, alpha));
     Ramp r(col_mix(rgb(86, 90, 168), C_WHITE, lift), col_mix(rgb(44, 46, 122), C_WHITE, lift * 0.6f), col_mix(rgb(24, 26, 84), C_WHITE, lift * 0.3f), y, y + h);
-    chev(P, x, y, w, h, tip, 0.f, [&](float yy, float) { return with_a(r.at(yy), alpha); });
+    chev(P, x, y, w, h, tip, 0.f, r, alpha);
 }
 
 
 // ---- cached panel layers ----------------------------------------------------------------------------------------------
 // The frosted panels (shadow, rim, translucent body) are the most expensive shapes on the screen and never change, so each is drawn
-// once per canvas scale into a premultiplied RGBA image and composited every frame (at any offset and opacity: the open animation
-// slides them in). The alpha is recovered by drawing the panel over black and over white.
+// once into a premultiplied RGBA image and composited every frame (at any offset and opacity: the open animation slides them in).
+// The alpha is recovered by drawing the panel over black and over white.
 const SetRect R0_KB{44, 46, 392, 198};
 SetRect R_KB = R0_KB;   // centred on a taller canvas (layout_for_kb)
 struct PanelImg { int x0 = 0, y0 = 0, w = 0, h = 0; std::vector<uint32_t> px; };
-struct PanelCache {
-    bool built[MAX_SCALE + 1] = {};
-    int built_dh[MAX_SCALE + 1] = {};
-    PanelImg img[MAX_SCALE + 1][6];
+// What is painted once and kept from picture to picture, for one canvas size only: it is some 20 MB on a large window.
+struct KeptImages {
+    int scale = 0, dh = 0; uint64_t theme = 0;   // what it was painted for
+    std::vector<uint32_t> art;                   // SettingsDraw::backdrop
+    PanelImg panel[6];                           // by the numbers of panel_img
 };
+KeptImages g_kept;
 void build_panel_img(PanelImg& out, const SetRect& r, float radius, float strength, int scale) {
     Canvas cb(scale, g_layout_dh), cw(scale, g_layout_dh);   // as tall as the layout (a panel may sit below row 272)
     cb.clear(Canvas::rgba(0, 0, 0));
     cw.clear(Canvas::rgba(255, 255, 255));
-    { Painter p(cb); glass_panel(p, r, radius, strength); }
-    { Painter p(cw); glass_panel(p, r, radius, strength); }
+    for (Canvas* const c : {&cb, &cw}) paint_kept(*c, [&] { Painter p(*c); glass_panel(p, r, radius, strength); });
     const float m = 10.f, s = float(scale);
     const int x0 = std::max(0, int(std::floor((r.x - m) * s))), y0 = std::max(0, int(std::floor((r.y - m) * s)));
     const int x1 = std::min(cb.w, int(std::ceil((r.x + r.w + m) * s))), y1 = std::min(cb.h, int(std::ceil((r.y + r.h + m) * s)));
@@ -230,43 +230,32 @@ void build_panel_img(PanelImg& out, const SetRect& r, float radius, float streng
         }
 }
 const PanelImg& panel_img(int kind, int scale) {
-    static PanelCache pc;
-    scale = std::clamp(scale, 1, MAX_SCALE);
-    if (!pc.built[scale] || pc.built_dh[scale] != g_layout_dh) {   // once per canvas scale and height (they change only with the output size, or drawing is slow)
-        pc.built[scale] = true;
-        pc.built_dh[scale] = g_layout_dh;
-        build_panel_img(pc.img[scale][0], R_SIDE, 6.f, 0.92f, scale);
-        build_panel_img(pc.img[scale][1], R_LIST, 6.f, 1.f, scale);
-        build_panel_img(pc.img[scale][2], R_DETAIL, 6.f, 1.f, scale);
-        build_panel_img(pc.img[scale][3], R_KB, 7.f, 1.f, scale);
-        build_panel_img(pc.img[scale][4], R_LIST_W, 6.f, 1.f, scale);
-        build_panel_img(pc.img[scale][5], R_DETAIL_W, 6.f, 1.f, scale);
+    PanelImg& im = g_kept.panel[kind];
+    if (im.px.empty()) {
+        const SetRect* const where[6] = {&R_SIDE, &R_LIST, &R_DETAIL, &R_KB, &R_LIST_W, &R_DETAIL_W};
+        build_panel_img(im, *where[kind], kind == 3 ? 7.f : 6.f, kind == 0 ? 0.92f : 1.f, scale);
     }
-    return pc.img[scale][kind];
+    return im;
 }
-// Composites a cached panel moved by (dx, dy) pixels with opacity `ga`.
+// Composites a cached panel moved by (dx, dy) pixels with opacity `ga`, inside the rows a Painter may draw.
 void blit_panel(Canvas& c, const PanelImg& im, int dx, int dy, float ga) {
-    const int g256 = int(clamp01(ga) * 256.f + 0.5f);
-    if (g256 <= 0) return;
-    for (int y = 0; y < im.h; ++y) {
-        const int yy = im.y0 + y + dy;
-        if (yy < 0 || yy >= c.h || yy < tl_band_y0 || yy >= tl_band_y1) continue;
-        const uint32_t* src = &im.px[size_t(y) * size_t(im.w)];
-        for (int x = 0; x < im.w; ++x) {
-            const uint32_t sp = src[x];
-            unsigned a = sp >> 24;
-            if (!a) continue;
-            const int xx = im.x0 + x + dx;
-            if (xx < 0 || xx >= c.w) continue;
-            uint32_t& d = c.px[size_t(yy) * size_t(c.w) + size_t(xx)];
-            a = (a * unsigned(g256)) >> 8;
-            const unsigned ia = 255u - std::min(255u, a);
-            const unsigned r = (((sp & 255u) * unsigned(g256)) >> 8) + (((d & 255u) * ia + 127u) / 255u);
-            const unsigned g = ((((sp >> 8) & 255u) * unsigned(g256)) >> 8) + ((((d >> 8) & 255u) * ia + 127u) / 255u);
-            const unsigned b = ((((sp >> 16) & 255u) * unsigned(g256)) >> 8) + ((((d >> 16) & 255u) * ia + 127u) / 255u);
-            d = 0xFF000000u | (std::min(255u, b) << 16) | (std::min(255u, g) << 8) | std::min(255u, r);
+    struct { const PanelImg* im; int dx, dy, g256, unused; } const b{&im, dx, dy, int(clamp01(ga) * 256.f + 0.5f), 0};
+    if (b.g256 <= 0) return;
+    paint_step(c, {im.x0 + dx, im.y0 + dy, im.x0 + dx + im.w, im.y0 + dy + im.h}, [b](Canvas& cv, const PxRect& q) {
+        const uint32_t g256 = uint32_t(b.g256);
+        const int n = q.x1 - q.x0;
+        for (int y = q.y0; y < q.y1; ++y) {
+            const uint32_t* const src = &b.im->px[size_t(y - b.dy - b.im->y0) * size_t(b.im->w) + size_t(q.x0 - b.dx - b.im->x0)];
+            uint32_t* const dst = &cv.px[size_t(y) * size_t(cv.w) + size_t(q.x0)];
+            for (int x = 0; x < n; ++x) {
+                const uint32_t sp = src[x], d = dst[x], ia = 255u - (((sp >> 24) * g256) >> 8);
+                // (v + 127) / 255 for v up to 255 * 255, without a division
+                const auto over = [&](uint32_t s, uint32_t v) { const uint32_t t = v * ia + 127u; return std::min(255u, ((s * g256) >> 8) + ((t + 1u + (t >> 8)) >> 8)); };
+                const uint32_t o = 0xFF000000u | over((sp >> 16) & 255u, (d >> 16) & 255u) << 16 | over((sp >> 8) & 255u, (d >> 8) & 255u) << 8 | over(sp & 255u, d & 255u);
+                dst[x] = sp >> 24 ? o : d;
+            }
         }
-    }
+    });
 }
 
 }  // namespace
@@ -304,8 +293,8 @@ std::vector<std::vector<SetKey>> settings_keyboard(bool shift, bool symbols) {
 }
 
 void SettingsView::set_open(bool open) { open_ = open; }
-void SettingsView::page_changed(int dir) { page_dir_ = dir; page_p_ = 0.f; rows_reset_ = true; }
-void SettingsView::bump(int id) { if (id >= 0 && id < SET_MAX_IDS) pulse_[id] = 1.f; }
+void SettingsView::page_changed(int dir) { page_dir_ = dir; page_p_ = 0.f; rows_reset_ = moving_ = true; }
+void SettingsView::bump(int id) { if (id >= 0 && id < SET_MAX_IDS) { pulse_[id] = 1.f; moving_ = true; } }
 
 namespace {
 struct SettingsDraw {
@@ -354,6 +343,11 @@ struct SettingsDraw {
     void step(float dt) {
         SettingsView& v = V;
         const float open_rate = v.open_ ? 1.f / 1.20f : 1.f / 0.70f;
+        bool moves = false;   // something is not where it is going yet
+        const auto ease = [&](float& x, float to, float rate, float snap) {
+            x += (to - x) * (1.f - std::exp(-dt * rate));
+            if (std::fabs(to - x) < snap) x = to; else moves = true;
+        };
         v.p_open_ = clamp01(v.p_open_ + (v.open_ ? 1.f : -1.f) * dt * open_rate);
         // the iris opens first (p 0 .. 0.4); only then do the panels slide in one after the other (p 0.4 .. 1)
         const float p = clamp01((v.p_open_ - 0.40f) / 0.60f);
@@ -387,14 +381,11 @@ struct SettingsDraw {
         } else v.fling_v_ = 0.f;
         v.scroll_target_ = std::clamp(v.scroll_target_, 0.f, v.scroll_max_);
         if (v.rows_reset_ || !v.glide_init_) v.scroll_ = v.scroll_target_;
-        else {
-            v.scroll_ += (v.scroll_target_ - v.scroll_) * (1.f - std::exp(-dt * 16.f));
-            if (std::fabs(v.scroll_target_ - v.scroll_) < 0.05f) v.scroll_ = v.scroll_target_;
-        }
+        else ease(v.scroll_, v.scroll_target_, 16.f, 0.05f);
         // highlight glide (content space) and category glide
         const float hl = n > 0 ? ry[size_t(sel)] : 0.f;
         if (v.rows_reset_ || !v.glide_init_) v.sel_y_ = hl;
-        else v.sel_y_ += (hl - v.sel_y_) * (1.f - std::exp(-dt * 22.f));
+        else ease(v.sel_y_, hl, 22.f, 0.02f);
         {   // the category list scrolls like the rows when there are more categories than fit
             const float cp = 24.f, vis = R_SIDE.h - 8.f;
             v.cat_scroll_max_ = std::max(0.f, float(S.cats.size()) * cp - vis);
@@ -408,14 +399,14 @@ struct SettingsDraw {
             }
             v.cat_scroll_t_ = std::clamp(v.cat_scroll_t_, 0.f, v.cat_scroll_max_);
             if (!v.glide_init_) v.cat_scroll_ = v.cat_scroll_t_;
-            else v.cat_scroll_ += (v.cat_scroll_t_ - v.cat_scroll_) * (1.f - std::exp(-dt * 16.f));
+            else ease(v.cat_scroll_, v.cat_scroll_t_, 16.f, 0.02f);
         }
         v.translucent_ = clamp01(v.p_open_ / 0.42f) < 0.999f;
         v.dlg_p_ = clamp01(v.dlg_p_ + (S.dlg.active ? 1.f : -1.f) * dt / 0.16f);
-        v.tab_focus_ += ((S.focus_tabs ? 1.f : 0.f) - v.tab_focus_) * (1.f - std::exp(-dt * 18.f));
+        ease(v.tab_focus_, S.focus_tabs ? 1.f : 0.f, 18.f, 0.002f);
         const float cat_t = float(S.cat);
         if (!v.glide_init_) v.cat_y_ = cat_t;
-        else v.cat_y_ += (cat_t - v.cat_y_) * (1.f - std::exp(-dt * 16.f));
+        else ease(v.cat_y_, cat_t, 16.f, 0.001f);
         // per-row animation memory
         for (const SetRow& r : S.rows) {
             if (r.id < 0 || r.id >= SET_MAX_IDS || r.kind == SetKind::Header) continue;
@@ -426,70 +417,78 @@ struct SettingsDraw {
                 v.knob_[r.id] = kt; v.fill_[r.id] = ft; v.pulse_[r.id] = 0.f; v.knob_init_[r.id] = true;
             } else {
                 if (v.last_val_[r.id] != sig) v.pulse_[r.id] = 1.f;
-                v.knob_[r.id] += (kt - v.knob_[r.id]) * (1.f - std::exp(-dt * 20.f));
-                v.fill_[r.id] += (ft - v.fill_[r.id]) * (1.f - std::exp(-dt * 20.f));
-                if (std::fabs(kt - v.knob_[r.id]) < 0.004f) v.knob_[r.id] = kt;
-                if (std::fabs(ft - v.fill_[r.id]) < 0.002f) v.fill_[r.id] = ft;
+                ease(v.knob_[r.id], kt, 20.f, 0.004f);
+                ease(v.fill_[r.id], ft, 20.f, 0.002f);
                 v.pulse_[r.id] = std::max(0.f, v.pulse_[r.id] - dt * 2.6f);
+                moves |= v.pulse_[r.id] > 0.f;
             }
             v.last_val_[r.id] = sig;
         }
         v.rows_reset_ = false;
         v.glide_init_ = true;
         v.kb_p_ = clamp01(v.kb_p_ + (S.kb.active ? 1.f : -1.f) * dt / 0.18f);
-        v.t_ += 0.f;
+        v.moving_ = moves || v.opening_or_closing() || v.page_p_ < 1.f || v.fling_v_ != 0.f || S.kb.active || v.kb_p_ > 0.f || v.dlg_p_ != (S.dlg.active ? 1.f : 0.f);
         list_scroll = v.scroll_;
     }
 
     // -- background ---------------------------------------------------------------------------------------------------
-    void draw_background() {
+    // The artwork behind everything at the canvas' size. It never changes, and scaling it is dear: it is kept.
+    const std::vector<uint32_t>& backdrop() {
+        std::vector<uint32_t>& kept = g_kept.art;
+        if (!kept.empty()) return kept;
         if (T && T->background.valid()) {
-            // the scaled artwork never changes: scaling it every frame was most of the drawing time (a slow CPU then dropped
-            // the picture to a lower, blurry scale)
-            static std::vector<uint32_t> cache[MAX_SCALE + 1];
-            static const SdSprite* cached_for = nullptr;
-            std::vector<uint32_t>& cb = cache[std::clamp(c.scale, 0, int(MAX_SCALE))];
-            if (cached_for != &T->background) { for (auto& v : cache) v.clear(); cached_for = &T->background; }
-            if (cb.size() != c.px.size()) {
-                c.clear(Canvas::rgba(200, 204, 232));
-                if (c.dh == SCREEN_H) draw_sprite(c, T->background, 0, 0, float(SCREEN_W), float(SCREEN_H), 1.f, true);
-                else {   // a taller canvas: the artwork covers it (its height, cropped at the sides), not squashed
-                    const float bw = float(SCREEN_W) * float(c.dh) / float(SCREEN_H);
-                    draw_sprite(c, T->background, (float(SCREEN_W) - bw) / 2.f, 0, bw, float(c.dh), 1.f, true);
-                }
-                cb = c.px;
-            } else {
-                const int y0 = std::max(0, tl_band_y0), y1 = std::min(c.h, tl_band_y1);
-                if (y1 > y0) std::memcpy(&c.px[size_t(y0) * size_t(c.w)], &cb[size_t(y0) * size_t(c.w)], size_t(y1 - y0) * size_t(c.w) * 4);
-            }
-        } else {   // no game theme (a host test): the painted background, built once per scale
-            static std::vector<uint32_t> plain[MAX_SCALE + 1];
-            std::vector<uint32_t>& pb = plain[std::clamp(c.scale, 0, int(MAX_SCALE))];
-            if (pb.size() != c.px.size()) {
-                const std::vector<uint32_t>& b0 = background(c.scale);   // 480 x 272: stretched down a taller canvas (a soft gradient)
-                const int h0 = SCREEN_H * c.scale;
-                pb.resize(c.px.size());
-                for (int y = 0; y < c.h; ++y) std::memcpy(&pb[size_t(y) * size_t(c.w)], &b0[size_t(std::min(h0 - 1, y * h0 / c.h)) * size_t(c.w)], size_t(c.w) * 4);
-                c.px = pb;
-            }
-            else {
-                const int y0 = std::max(0, tl_band_y0), y1 = std::min(c.h, tl_band_y1);
-                if (y1 > y0) std::memcpy(&c.px[size_t(y0) * size_t(c.w)], &pb[size_t(y0) * size_t(c.w)], size_t(y1 - y0) * size_t(c.w) * 4);
-            }
+            Canvas art(c.scale, c.dh);
+            art.clear(Canvas::rgba(200, 204, 232));
+            // a taller canvas: the artwork covers it (its height, cropped at the sides), not squashed
+            const float bw = c.dh == SCREEN_H ? float(SCREEN_W) : float(SCREEN_W) * float(c.dh) / float(SCREEN_H);
+            paint_kept(art, [&] { draw_sprite(art, T->background, (float(SCREEN_W) - bw) / 2.f, 0, bw, float(c.dh), 1.f, true); });
+            kept.swap(art.px);
+            return kept;
         }
-        const float t = float(V.t_);
+        // no game theme (a host test): the painted background
+        const std::vector<uint32_t>& b0 = background(c.scale);   // 480 x 272: stretched down a taller canvas (a soft gradient)
+        const int h0 = SCREEN_H * c.scale;
+        kept.resize(c.px.size());
+        for (int y = 0; y < c.h; ++y) std::memcpy(&kept[size_t(y) * size_t(c.w)], &b0[size_t(std::min(h0 - 1, y * h0 / c.h)) * size_t(c.w)], size_t(c.w) * 4);
+        return kept;
+    }
+    // Paints what this picture shows and is not kept yet: the panels (panel_img) while the artwork is made, for both take longer than a picture.
+    void keep_images() {
+        const int k0 = S.hide_side ? 4 : 0, k1 = S.hide_side ? 5 : 2;
+        bool missing = false;
+        for (int k = k0; k <= k1; ++k) missing |= g_kept.panel[k].px.empty();
+        std::thread th;
+        if (missing && !S.test.active) try { th = std::thread([&] { for (int k = k0; k <= k1; ++k) panel_img(k, c.scale); }); } catch (const std::system_error&) {}   // (none to be had: panel_img paints them where they are shown)
+        backdrop();
+        if (th.joinable()) th.join();
+    }
+    void draw_background() {
+        const uint32_t* const art = backdrop().data();
+        paint_step(c, {0, 0, c.w, c.h}, [art](Canvas& cv, const PxRect& q) {
+            for (int y = q.y0; y < q.y1; ++y) std::memcpy(&cv.px[size_t(y) * size_t(cv.w) + size_t(q.x0)], art + size_t(y) * size_t(cv.w) + size_t(q.x0), size_t(q.x1 - q.x0) * 4);
+        });
+        const float t = float(V.amb_t_);
         // a slow diagonal sheen crossing the screen (a soft white band, added per pixel)
         {
             const float cyc = 8.f, ph = std::fmod(t, cyc) / cyc;
-            if (ph < 0.55f) {
-                const float u = ph / 0.55f, x0 = -120.f + u * 720.f, amp = 0.17f * std::sin(u * 3.14159f), hw = 40.f;
-                for (int y = 0; y < c.h; ++y) {
-                    const float yd = (float(y) + 0.5f) / P.s, cx = x0 - 130.f * yd / float(c.dh);
-                    const int xa = std::max(0, int((cx - hw) * P.s)), xb = std::min(c.w, int((cx + hw) * P.s) + 1);
-                    for (int x = xa; x < xb; ++x) {
-                        const float d = 1.f - std::fabs((float(x) + 0.5f) / P.s - cx) / hw;
-                        if (d > 0.f) P.put(x, y, C_WHITE, amp * d * d);
-                    }
+            const float u = ph / 0.55f, x0 = -120.f + u * 720.f, amp = 0.17f * std::sin(u * 3.14159f) * (1.f - V.calm_), hw = 40.f;
+            if (ph < 0.55f && amp > 0.f) {
+                const float s = P.s, dh = float(c.dh);
+                const int step = CELL * c.scale;
+                for (int ya = 0; ya < c.h; ya += step) {   // in slices: each touches only the squares the band crosses there
+                    const auto mid = [=](int y) { return x0 - 130.f * ((float(y) + 0.5f) / s) / dh; };   // the band's middle on a row
+                    const int yb = std::min(c.h, ya + step);
+                    P.paint({std::max(0, int((mid(yb - 1) - hw) * s)), ya, int((mid(ya) + hw) * s) + 1, yb}, [=](Canvas& cv, const PxRect& q) {
+                        for (int y = q.y0; y < q.y1; ++y) {
+                            const float cx = mid(y);
+                            uint32_t* const row = &cv.px[size_t(y) * size_t(cv.w)];
+                            const int xa = std::max(q.x0, int((cx - hw) * s)), xb = std::min(q.x1, int((cx + hw) * s) + 1);
+                            for (int x = xa; x < xb; ++x) {
+                                const float d = 1.f - std::fabs((float(x) + 0.5f) / s - cx) / hw, a = amp * d * d;
+                                if (d > 0.f && a > 0.f) blend_run(row + x, 1, 255.f, 255.f, 255.f, a);
+                            }
+                        }
+                    });
                 }
             }
         }
@@ -527,12 +526,15 @@ struct SettingsDraw {
             static const float ay[4] = {0.95f, 0.75f, 0.45f, 0.25f};
             static const uint8_t lum[4] = {250, 214, 168, 128};
             const Col k = rgb(lum[row], lum[row] + (255 - lum[row]) / 4, 255, ay[row]);
-            const int xe = SCREEN_W * c.scale;
+            const float xe = float(SCREEN_W * c.scale), all = P.ga;
             const int y0 = int((36.f + dy + float(row)) * float(c.scale)), y1 = int((36.f + dy + float(row) + 1.f) * float(c.scale));
-            for (int xx = 0; xx < xe; ++xx) {
-                const float fade = 1.f - 0.65f * float(xx) / float(xe);
-                for (int yy = y0; yy < y1; ++yy) P.put(xx, yy, k, fade);
-            }
+            P.paint({0, y0, c.w, y1}, [=](Canvas& cv, const PxRect& q) {
+                for (int yy = q.y0; yy < q.y1; ++yy)
+                    for (int xx = q.x0; xx < q.x1; ++xx) {
+                        const float a = k.a * (1.f - 0.65f * float(xx) / xe) * all;
+                        if (a > 0.f) blend_run(&cv.px[size_t(yy) * size_t(cv.w) + size_t(xx)], 1, k.r * 255.f, k.g * 255.f, k.b * 255.f, a);
+                    }
+            });
         }
         // top right: the project name; inside a sub-menu a Back button
         if (!S.in_sub) {
@@ -558,9 +560,7 @@ struct SettingsDraw {
         const char* label = "Back";
         float lx = bk.x + 14.f;
         if (S.device == 0) {   // the pad button that does it
-            const SdSprite& g = (S.confirm_cross ? (T ? T->glyph_circle : SdSprite{}) : (T ? T->glyph_cross : SdSprite{}));
-            if (false) { (void)g; }
-            else { draw_btn_glyph(P, !S.confirm_cross, lx + 5.5f, bk.y + bk.h / 2, C_WHITE); lx += 14.f; }
+            lx += draw_btn(P, bodyb, fs, S.confirm_cross ? S.btn.circle : S.btn.cross, lx, bk.y + bk.h / 2, C_WHITE) + 3.f;
         } else {   // a cross to tap
             draw_cross(P, lx + 3.f, bk.y + bk.h / 2, 2.4f, 1.2f, C_WHITE);
             lx += 11.f;
@@ -588,13 +588,13 @@ struct SettingsDraw {
         const float hy = y0 + V.cat_y_ * pitch;
         {
             const float tf = V.tab_focus_, ga0 = P.ga;
-            chev(P, ix, hy, iw, ih, 5.f, 0.9f, [](float, float) { return rgb(214, 218, 240); });
+            chev(P, ix, hy, iw, ih, 5.f, 0.9f, rgb(214, 218, 240));
             P.ga = ga0 * (0.5f + 0.5f * tf);   // the category you are inside shows quieter than the one you are choosing
             Ramp rp(rgb(104, 118, 255), rgb(40, 48, 222), rgb(20, 22, 150), hy, hy + ih);
-            chev(P, ix, hy, iw, ih, 5.f, 0.f, [&](float yy, float) { return rp.at(yy); });
+            chev(P, ix, hy, iw, ih, 5.f, 0.f, rp);
             P.ga = ga0;
-            chev(P, ix + 2.f, hy + 1.f, iw - 4.f, ih * 0.42f, 4.f, 0.f, [](float, float) { return rgb(255, 255, 255, 0.26f); });
-            const float pulse = 0.5f + 0.5f * std::sin(float(V.t_) * 3.2f);
+            chev(P, ix + 2.f, hy + 1.f, iw - 4.f, ih * 0.42f, 4.f, 0.f, rgb(255, 255, 255, 0.26f));
+            const float pulse = 0.5f + 0.5f * std::sin(float(V.amb_t_) * 3.2f);
             diamond(P, ix + 7.f, hy + ih / 2.f, 2.5f + 0.5f * pulse, rgb(250, 220, 120));
         }
         for (int i = 0; i < n; ++i) {
@@ -602,7 +602,7 @@ struct SettingsDraw {
             V.g_.cats[size_t(i)] = r;
             const float sf = clamp01(1.f - std::fabs(float(i) - V.cat_y_));
             if (S.hover_cat == i && S.device == 1 && sf < 0.5f) {
-                chev(P, r.x, r.y, r.w, r.h, 5.f, 0.f, [](float, float) { return rgb(120, 134, 255, 0.20f); });
+                chev(P, r.x, r.y, r.w, r.h, 5.f, 0.f, rgb(120, 134, 255, 0.20f));
             }
             const Col fg = col_mix(C_INK, C_WHITE, sf * (0.7f + 0.3f * V.tab_focus_));
             draw_icon(P, S.cats[size_t(i)].icon, r.x + 17.f, r.y + r.h / 2.f, fg);
@@ -610,9 +610,9 @@ struct SettingsDraw {
         }
         P.unclip();
         if (V.cat_scroll_max_ > 0.5f) {   // more categories above / below
-            const float bl = 0.5f + 0.5f * std::sin(float(V.t_) * 5.f), cxm = side.x + side.w / 2.f;
-            if (V.cat_scroll_ > 1.f) { Poly t; t.add(cxm, side.y + 3.f); t.add(cxm + 4.f, side.y + 8.f); t.add(cxm - 4.f, side.y + 8.f); P.poly(t, 0.f, [&](float, float) { return rgb(226, 160, 40, 0.4f + 0.6f * bl); }); }
-            if (V.cat_scroll_ < V.cat_scroll_max_ - 1.f) { Poly t; t.add(cxm, side.y + side.h - 3.f); t.add(cxm + 4.f, side.y + side.h - 8.f); t.add(cxm - 4.f, side.y + side.h - 8.f); P.poly(t, 0.f, [&](float, float) { return rgb(226, 160, 40, 0.4f + 0.6f * bl); }); }
+            const float bl = std::max(0.5f + 0.5f * std::sin(float(V.amb_t_) * 5.f), V.calm_), cxm = side.x + side.w / 2.f;
+            if (V.cat_scroll_ > 1.f) { Poly t; t.add(cxm, side.y + 3.f); t.add(cxm + 4.f, side.y + 8.f); t.add(cxm - 4.f, side.y + 8.f); P.poly(t, 0.f, rgb(226, 160, 40, 0.4f + 0.6f * bl)); }
+            if (V.cat_scroll_ < V.cat_scroll_max_ - 1.f) { Poly t; t.add(cxm, side.y + side.h - 3.f); t.add(cxm + 4.f, side.y + side.h - 8.f); t.add(cxm - 4.f, side.y + side.h - 8.f); P.poly(t, 0.f, rgb(226, 160, 40, 0.4f + 0.6f * bl)); }
         }
         P.ga = 1.f;
     }
@@ -690,7 +690,7 @@ struct SettingsDraw {
             const Col ring = r.kind == SetKind::Danger ? col_mix(C_RED, rgb(255, 214, 214), sf) : col_mix(rgb(214, 160, 50), rgb(255, 232, 150), sf);
             P.ring(xr - 3.f, cy, 4.6f, 1.1f, ring);
             Poly t; t.add(xr - 1.6f, cy); t.add(xr - 4.4f, cy - 2.2f); t.add(xr - 4.4f, cy + 2.2f);
-            P.poly(t, 0.f, [&](float, float) { return ring; });
+            P.poly(t, 0.f, ring);
             float left = xr - 12.f;
             if (!r.value.empty()) {
                 const float w = P.text(bodyb, vs, left, cy + 3.2f, r.value, r.kind == SetKind::Danger ? col_mix(C_RED, C_WHITE, sf) : vcol, 150.f, 1);
@@ -760,21 +760,21 @@ struct SettingsDraw {
             P.ga = ga_l * lf;
             const float hy = list.y + V.sel_y_ - list_scroll + 0.5f, hh = ROW_PITCH - 1.5f;
             hl_c = hy + hh / 2.f;
-            chev(P, rx, hy, rw, hh, 6.f, 0.9f, [](float, float) { return rgb(214, 218, 240); });
+            chev(P, rx, hy, rw, hh, 6.f, 0.9f, rgb(214, 218, 240));
             Ramp rp(rgb(104, 118, 255), rgb(40, 48, 222), rgb(20, 22, 150), hy, hy + hh);
-            chev(P, rx, hy, rw, hh, 6.f, 0.f, [&](float yy, float) { return rp.at(yy); });
-            chev(P, rx + 2.f, hy + 1.f, rw - 4.f, hh * 0.42f, 4.f, 0.f, [](float, float) { return rgb(255, 255, 255, 0.24f); });
+            chev(P, rx, hy, rw, hh, 6.f, 0.f, rp);
+            chev(P, rx + 2.f, hy + 1.f, rw - 4.f, hh * 0.42f, 4.f, 0.f, rgb(255, 255, 255, 0.24f));
             {   // light sweep crossing the bar
                 const ChevSd q = chev_sd(rx, hy, rw, hh, 6.f, P.s);
-                const float cyc = 2.4f, u = std::fmod(float(V.t_), cyc) / cyc;
+                const float cyc = 2.4f, u = std::fmod(float(V.amb_t_), cyc) / cyc;
                 if (u < 0.55f) {
-                    const float sx = (rx - 14.f + (u / 0.55f) * (rw + 28.f)) * P.s, ym = (hy + hh / 2.f) * P.s, hw = 7.f * P.s;
-                    P.shape(rx, hy, rx + rw, hy + hh,
-                            [&](float px, float py) { return std::max(q(px, py), std::fabs(px - sx - (py - ym) * 0.7f) - hw); },
-                            [](float, float) { return rgb(255, 255, 255, 0.30f); });
+                    const float at = rx - 14.f + (u / 0.55f) * (rw + 28.f), reach = 7.f + 0.35f * hh + 1.f;   // it leans: 0.7 along for every unit down
+                    const float sx = at * P.s, ym = (hy + hh / 2.f) * P.s, hw = 7.f * P.s;
+                    P.shape<true>(std::max(rx - 1.f, at - reach), hy, std::min(rx + rw + 1.f, at + reach), hy + hh, [=](float px, float py) { return std::max(q(px, py), std::fabs(px - sx - (py - ym) * 0.7f) - hw); },
+                                  rgb(255, 255, 255, 0.30f * (1.f - V.calm_)));
                 }
             }
-            const float pl = 0.5f + 0.5f * std::sin(float(V.t_) * 3.6f);
+            const float pl = 0.5f + 0.5f * std::sin(float(V.amb_t_) * 3.6f);
             diamond(P, rx + 8.f, hy + hh / 2.f, 2.6f + 0.5f * pl, rgb(250, 220, 120));
             P.ga = ga_l;
             if (lf < 0.5f) hl_c = -1e9f;
@@ -799,10 +799,10 @@ struct SettingsDraw {
             const float sf = ease_io(clamp01(1.f - std::fabs(cy - hl_c) / (ROW_PITCH * 0.85f)));
             const bool hov = S.hover_row == i && S.device == 1;
             if (hov && sf < 0.6f) {
-                chev(P, rr.x, rr.y + 0.5f, rr.w, rr.h - 1.5f, 6.f, 0.f, [](float, float) { return rgb(110, 124, 255, 0.16f); });
+                chev(P, rr.x, rr.y + 0.5f, rr.w, rr.h - 1.5f, 6.f, 0.f, rgb(110, 124, 255, 0.16f));
             }
             if (S.press_row == i && sf < 0.9f) {
-                chev(P, rr.x, rr.y + 0.5f, rr.w, rr.h - 1.5f, 6.f, 0.f, [](float, float) { return rgb(60, 70, 220, 0.22f); });
+                chev(P, rr.x, rr.y + 0.5f, rr.w, rr.h - 1.5f, 6.f, 0.f, rgb(60, 70, 220, 0.22f));
             }
             if (sf < 0.2f && i + 1 < n && S.rows[size_t(i) + 1].kind != SetKind::Header && i != sel - 1)
                 P.hline(rr.x + 10.f, rr.x + rr.w - 10.f, y + rr.h - 0.4f, 0.6f, rgb(190, 196, 228, 0.7f));
@@ -899,16 +899,18 @@ struct SettingsDraw {
         const std::string key = text + "#" + std::to_string(c.scale) + (T ? "t" : "p");
         if (V.help_key_ != key) {
             V.help_key_ = key;
-            V.help_t_ = 0.f;
+            V.help_t_ = V.amb_help_ = 0.f;
             V.help_lines_ = wrap_text(P, body, size, text, x1 - x0, 60);
         }
         const float total = float(V.help_lines_.size()) * line_h, avail = by1 - by0;
         float off = 0.f;
         const bool overflow = total > avail + 1.f;
-        if (overflow) {
+        if (!overflow) V.help_cyc_ = 0.f;
+        else {
             const float maxoff = total - avail, speed = 7.5f, delay = 2.0f, hold = 1.6f;
             const float cyc = delay + maxoff / speed + hold;
-            const float t = std::fmod(V.help_t_, cyc);
+            V.help_cyc_ = cyc;
+            const float t = std::fmod(V.amb_help_, cyc);
             off = std::clamp((t - delay) * speed, 0.f, maxoff);
         }
         P.clip(by0 - 1.f, by1 + 0.5f);
@@ -922,27 +924,18 @@ struct SettingsDraw {
         }
         P.unclip();
         if (overflow) {   // a blinking "more" marker
-            const float bl = 0.5f + 0.5f * std::sin(float(V.t_) * 5.f);
+            const float bl = std::max(0.5f + 0.5f * std::sin(float(V.amb_t_) * 5.f), V.calm_);
             Poly tri; tri.add(x1 - 1.f, by1 - 1.f); tri.add(x1 - 7.f, by1 - 1.f); tri.add(x1 - 4.f, by1 + 2.f);
-            P.poly(tri, 0.f, [&](float, float) { return rgb(226, 160, 40, 0.4f + 0.6f * bl); });
+            P.poly(tri, 0.f, rgb(226, 160, 40, 0.4f + 0.6f * bl));
         }
         P.ga = 1.f;
     }
 
     // -- hint bar --------------------------------------------------------------------------------------------------------
     struct Hint { int kind; std::string text; };   // kind: icon id
-    void keycap(float x, float cy, const std::string& t, float& w) {
-        const float tw = P.text_width(bodyb, 6.8f * fs, t);
-        w = std::max(11.f, tw + 6.f);
-        P.rrect(x, cy - 4.8f, w, 9.6f, 2.4f, C_WHITE);
-        P.rrect(x + 0.9f, cy - 3.9f, w - 1.8f, 7.8f, 1.8f, rgb(46, 50, 124));
-        P.text(bodyb, 6.8f * fs, x + w / 2.f, cy + 2.4f, t, C_WHITE, 0, 2);
-    }
-    float glyph_btn(float x, float cy, bool cross) {
-        // drawn as vectors: the game's own button sprites are only ~20 px and look soft scaled up
-        draw_btn_glyph(P, cross, x + 5.5f, cy, C_WHITE);
-        return 11.f;
-    }
+    void keycap(float x, float cy, const std::string& t, float& w) { w = draw_btn(P, bodyb, fs, {SdButton::Cap, t}, x, cy, C_WHITE); }
+    // drawn as vectors: the game's own button sprites are only ~20 px and look soft scaled up
+    float pad_btn(float x, float cy, const SdButton& b) { return draw_btn(P, bodyb, fs, b, x, cy, C_WHITE); }
     void draw_footer() {
         const float dy = (1.f - e_foot) * 26.f;
         P.ga = e_foot;
@@ -956,11 +949,12 @@ struct SettingsDraw {
             P.text(bodyb, ts, rx - w, ty, t, C_WHITE);
             rx -= w + 3.f + gw;
         };
+        const SdButton &ok = S.confirm_cross ? S.btn.cross : S.btn.circle, &cancel = S.confirm_cross ? S.btn.circle : S.btn.cross;
         if (S.kb.active) {
             if (S.device == 0) {
-                x += glyph_btn(x, cy, S.confirm_cross) + 3.f; label("Press key");
-                x += glyph_btn(x, cy, !S.confirm_cross) + 3.f; label("Delete");
-                float w; keycap(x, cy, "Start", w); x += w + 3.f; label("Done");
+                x += pad_btn(x, cy, ok) + 3.f; label("Press key");
+                x += pad_btn(x, cy, cancel) + 3.f; label("Delete");
+                x += pad_btn(x, cy, S.btn.start) + 3.f; label("Done");
             } else {
                 float w; keycap(x, cy, "Enter", w); x += w + 3.f; label("Done");
                 keycap(x, cy, "Esc", w); x += w + 3.f; label("Cancel");
@@ -970,10 +964,9 @@ struct SettingsDraw {
             return;
         }
         if (S.device == 0) {
-            x += glyph_btn(x, cy, S.confirm_cross) + 3.f; label("Select");
-            x += glyph_btn(x, cy, !S.confirm_cross) + 3.f; label((S.in_sub || !S.focus_tabs) ? "Back" : "Close");
-            float w;
-            if (!S.hide_side) { keycap(x, cy, "L", w); x += w + 2.f; keycap(x, cy, "R", w); x += w + 3.f; label("Category"); }
+            x += pad_btn(x, cy, ok) + 3.f; label("Select");
+            x += pad_btn(x, cy, cancel) + 3.f; label((S.in_sub || !S.focus_tabs) ? "Back" : "Close");
+            if (!S.hide_side) { x += pad_btn(x, cy, S.btn.l) + 2.f; x += pad_btn(x, cy, S.btn.r) + 3.f; label("Category"); }
             // right: d-pad glyphs
             const float dk = 0.78f;
             if (false) {
@@ -997,7 +990,7 @@ struct SettingsDraw {
                     const float tx = rx + 3.f + float(k) * 8.f;
                     if (k == 0) { tri.add(tx, cy - 3.6f); tri.add(tx + 3.6f, cy + 2.6f); tri.add(tx - 3.6f, cy + 2.6f); }
                     else { tri.add(tx, cy + 3.6f); tri.add(tx + 3.6f, cy - 2.6f); tri.add(tx - 3.6f, cy - 2.6f); }
-                    P.poly(tri, 0.f, [](float, float) { return C_WHITE; });
+                    P.poly(tri, 0.f, C_WHITE);
                 }
             }
         } else if (S.device == 1) {
@@ -1076,13 +1069,13 @@ struct SettingsDraw {
             V.g_.dlg_btns.push_back(r);
             const bool sel = i == D.sel, hov = i == D.hover;
             if (sel) {
-                chev(P, r.x, r.y, r.w, r.h, 6.f, 0.9f, [](float, float) { return rgb(214, 218, 240); });
+                chev(P, r.x, r.y, r.w, r.h, 6.f, 0.9f, rgb(214, 218, 240));
                 Ramp rp(rgb(104, 118, 255), rgb(40, 48, 222), rgb(20, 22, 150), r.y, r.y + r.h);
-                chev(P, r.x, r.y, r.w, r.h, 6.f, 0.f, [&](float yy, float) { return rp.at(yy); });
-                chev(P, r.x + 2.f, r.y + 1.f, r.w - 4.f, r.h * 0.42f, 4.f, 0.f, [](float, float) { return rgb(255, 255, 255, 0.24f); });
+                chev(P, r.x, r.y, r.w, r.h, 6.f, 0.f, rp);
+                chev(P, r.x + 2.f, r.y + 1.f, r.w - 4.f, r.h * 0.42f, 4.f, 0.f, rgb(255, 255, 255, 0.24f));
             } else {
-                chev(P, r.x, r.y, r.w, r.h, 6.f, 0.9f, [](float, float) { return rgb(190, 196, 228); });
-                chev(P, r.x + 0.8f, r.y + 0.8f, r.w - 1.6f, r.h - 1.6f, 5.f, 0.f, [&](float, float) { return hov ? rgb(206, 212, 250) : rgb(232, 235, 250); });
+                chev(P, r.x, r.y, r.w, r.h, 6.f, 0.9f, rgb(190, 196, 228));
+                chev(P, r.x + 0.8f, r.y + 0.8f, r.w - 1.6f, r.h - 1.6f, 5.f, 0.f, hov ? rgb(206, 212, 250) : rgb(232, 235, 250));
             }
             P.text(bodyb, 9.2f * fs, r.x + r.w / 2.f, r.y + r.h / 2.f + 3.3f, D.buttons[size_t(i)], sel ? C_WHITE : C_INK, r.w - 8.f, 2);
             bx += bw + gap;
@@ -1098,7 +1091,7 @@ struct SettingsDraw {
         P.ga = 1.f;
         P.rrect(0, 0, float(SCREEN_W), float(c.dh), 0.f, rgb(12, 14, 46, 0.60f * p));
         P.ga = p;
-        const SetRect pn{44.f, 46.f + (1.f - p) * 26.f, 392.f, 198.f};
+        const SetRect pn = shifted(R_KB, 0, (1.f - p) * 26.f);
         blit_panel(c, panel_img(3, c.scale), 0, int(std::lround((1.f - p) * 26.f * P.s)), P.ga);
         corner_ticks(P, pn, 2.6f, with_a(GOLD, 0.95f));
         navy_plate(P, pn.x + 14.f, pn.y - 9.f, 168.f, 19.f, 9.5f);
@@ -1116,7 +1109,7 @@ struct SettingsDraw {
         P.clip(fld.y + 1.f, fld.y + fld.h - 1.f);
         const float tw2 = P.text(bodyb, 10.f * fs, fld.x + 8.f, fld.y + 15.2f, shown, C_NAVY);
         P.unclip();
-        if (std::fmod(float(V.t_), 1.0f) < 0.55f) P.segment(fld.x + 9.f + tw2, fld.y + 5.f, fld.x + 9.f + tw2, fld.y + fld.h - 5.f, 0.55f, C_INK);
+        if (std::fmod(float(V.amb_t_), 1.0f) < 0.55f) P.segment(fld.x + 9.f + tw2, fld.y + 5.f, fld.x + 9.f + tw2, fld.y + fld.h - 5.f, 0.55f, C_INK);
         // keys
         auto keys = settings_keyboard(S.kb.shift, S.kb.symbols);
         const float gx0 = pn.x + 14.f, gw = pn.w - 28.f, kh = 21.f, gap = 3.5f, gy0 = pn.y + 48.f;
@@ -1180,28 +1173,29 @@ struct SettingsDraw {
         const float cx = float(SCREEN_W) / 2.f, cy = float(c.dh) / 2.f, R = e * (310.f + float(c.dh - SCREEN_H) * 0.6f);
         const float s = float(c.scale);
         const float edge = 14.f;
-        const int ya = std::max(0, tl_band_y0), yb = std::min(c.h, tl_band_y1);
         const float R2 = R * R, Re2 = (R + edge) * (R + edge);
         // outside the circle the canvas is transparent: the game's own picture shows there (a soft edge `edge` wide)
-        auto shade = [&](uint32_t& px, float veil) { px = (px & 0x00FFFFFFu) | (uint32_t(std::clamp(int((1.f - veil) * 255.f + 0.5f), 0, 255)) << 24); };
-        for (int y = ya; y < yb; ++y) {
-            const float dy = (float(y) + 0.5f) / s - cy, dy2 = dy * dy * 1.6f;
-            uint32_t* row = &c.px[size_t(y) * size_t(c.w)];
-            // columns inside the opening are skipped, columns beyond the soft edge get the flat veil: no sqrt for either
-            const int xin0 = dy2 >= R2 ? c.w : int(std::ceil((cx - std::sqrt(R2 - dy2)) * s - 0.5f));
-            const int xin1 = dy2 >= R2 ? c.w : int(std::floor((cx + std::sqrt(R2 - dy2)) * s - 0.5f));
-            const bool flat_all = dy2 >= Re2;
-            const int xf0 = flat_all ? c.w : int(std::floor((cx - std::sqrt(Re2 - dy2)) * s - 0.5f));
-            const int xf1 = flat_all ? 0 : int(std::ceil((cx + std::sqrt(Re2 - dy2)) * s - 0.5f));
-            for (int x = 0; x < c.w; ++x) {
-                if (x >= xin0 && x <= xin1) { x = xin1; continue; }
-                if (flat_all || x <= xf0 || x >= xf1) { shade(row[x], 1.f); continue; }
-                const float dxp = (float(x) + 0.5f) / s - cx;
-                const float d = std::sqrt(dxp * dxp + dy2);
-                if (d <= R) continue;
-                shade(row[x], clamp01((d - R) / edge));
+        paint_step(c, {0, 0, c.w, c.h}, [=](Canvas& cv, const PxRect& q) {
+            const auto shade = [](uint32_t& px, float veil) { px = (px & 0x00FFFFFFu) | (uint32_t(std::clamp(int((1.f - veil) * 255.f + 0.5f), 0, 255)) << 24); };
+            for (int y = q.y0; y < q.y1; ++y) {
+                const float dy = (float(y) + 0.5f) / s - cy, dy2 = dy * dy * 1.6f;
+                uint32_t* row = &cv.px[size_t(y) * size_t(cv.w)];
+                // columns inside the opening are skipped, columns beyond the soft edge get the flat veil: no sqrt for either
+                const int xin0 = dy2 >= R2 ? cv.w : int(std::ceil((cx - std::sqrt(R2 - dy2)) * s - 0.5f));
+                const int xin1 = dy2 >= R2 ? cv.w : int(std::floor((cx + std::sqrt(R2 - dy2)) * s - 0.5f));
+                const bool flat_all = dy2 >= Re2;
+                const int xf0 = flat_all ? cv.w : int(std::floor((cx - std::sqrt(Re2 - dy2)) * s - 0.5f));
+                const int xf1 = flat_all ? 0 : int(std::ceil((cx + std::sqrt(Re2 - dy2)) * s - 0.5f));
+                for (int x = q.x0; x < q.x1; ++x) {
+                    if (x >= xin0 && x <= xin1) { x = xin1; continue; }
+                    if (flat_all || x <= xf0 || x >= xf1) { shade(row[x], 1.f); continue; }
+                    const float dxp = (float(x) + 0.5f) / s - cx;
+                    const float d = std::sqrt(dxp * dxp + dy2);
+                    if (d <= R) continue;
+                    shade(row[x], clamp01((d - R) / edge));
+                }
             }
-        }
+        });
         // a gold ring riding the rim of the opening
         const float ra = std::sin(clamp01(p) * 3.14159f);
         for (int i = 0; i < 3; ++i) P.ring(cx, cy, R / 1.f * (1.f - 0.012f * float(i)), 1.4f - 0.4f * float(i), rgb(250, 220, 130, 0.65f * ra / float(i + 1)));
@@ -1461,7 +1455,7 @@ struct SettingsDraw {
         auto tick = [&](int i, Clk::time_point& t0) { const auto t1 = Clk::now(); acc[i] += std::chrono::duration<double, std::milli>(t1 - t0).count(); t0 = t1; };
         auto t0 = Clk::now();
         V.g_.back = SetRect{};
-        if (S.test.active) { draw_background(); draw_test(); V.animating_ = true; return; }
+        if (S.test.active) { draw_background(); draw_test(); return; }
         V.g_.test_tabs.clear(); V.g_.test_exit = SetRect{};
         draw_background(); tick(0, t0);
         draw_header(); tick(1, t0);
@@ -1479,17 +1473,24 @@ struct SettingsDraw {
             std::fprintf(stderr, "[SETTINGS] draw ms: bg %.1f header %.1f side %.1f list %.1f detail %.1f footer %.1f kb+iris %.1f\n", acc[0]/cnt, acc[1]/cnt, acc[2]/cnt, acc[3]/cnt, acc[4]/cnt, acc[5]/cnt, acc[6]/cnt);
             cnt = 0; for (double& a : acc) a = 0;
         }
-        V.animating_ = true;
     }
 };
 
 }  // namespace
 
+bool SettingsView::at_rest(const SetScene& s) const { return calm_ >= 1.f && !moving_ && !opening_or_closing() && theme().get() == shown_theme_ && s == shown_; }
 void SettingsView::render(Canvas& c, const SetScene& s, double now_ms) {
     const float dt = last_ms_ < 0 ? 0.f : float(std::clamp((now_ms - last_ms_) / 1000.0, 0.0, 0.1));
     last_ms_ = now_ms;
-    t_ += dt;
+    if (moving_ || !(s == shown_)) busy_ms_ = now_ms;
+    shown_ = s; shown_theme_ = theme().get();
+    // four seconds after the last change what moves on its own comes to rest (a long help text once it was shown twice, at its start)
+    const bool rest = still_ || (now_ms - busy_ms_ > 4000.0 && (help_cyc_ <= 0.f || (help_t_ >= 2.f * help_cyc_ && std::fmod(help_t_, help_cyc_) < 1.2f)));
+    calm_ = clamp01(calm_ + (rest ? dt / 0.8f : -dt / 0.25f));
+    t_ += dt * (1.f - calm_);
     help_t_ += dt;
+    if (t_ - amb_t_ >= 0.025) amb_t_ = t_;
+    if (help_t_ - amb_help_ >= 0.025f) amb_help_ = help_t_;
     if (c.dh != g_layout_dh) {   // the canvas height changed (a tall window): stretch the panels
         layout_for(c.dh);
         R_KB = R0_KB; R_KB.y += float(c.dh - SCREEN_H) / 2.f;
@@ -1497,33 +1498,50 @@ void SettingsView::render(Canvas& c, const SetScene& s, double now_ms) {
     SettingsDraw D(*this, s, c);
     D.lastdt = dt;
     D.step(dt);
-    // The canvas is drawn in horizontal bands on several threads (a CPU-drawn 1440 x 816 picture is the whole cost of this
-    // screen). Each band runs the complete drawing with every pixel write limited to its rows. The first picture of a
-    // size is drawn on one thread: it builds the scaled artwork the others copy.
-    static unsigned primed = 0;
-    static const int cfg = [] { const char* e = std::getenv("PSPRECOMP_SETTINGS_THREADS"); return e ? std::atoi(e) : 0; }();
-    int nt = cfg > 0 ? cfg : int(std::min(8u, std::max(1u, std::thread::hardware_concurrency() > 1 ? std::thread::hardware_concurrency() - 1 : 1u)));
-    static int primed_dh = SCREEN_H;
-    if (c.dh != primed_dh) { primed = 0; primed_dh = c.dh; }   // a new canvas height: the scaled artwork is built again
-    const unsigned bit = 1u << std::clamp(c.scale, 0, 31);
-    if (!(primed & bit) || nt <= 1) { primed |= bit; D.draw_all(); return; }
-    const int nbands = nt * 3;
-    std::atomic<int> next{0};
-    auto run = [&](SettingsView& view) {
-        for (int b; (b = next.fetch_add(1)) < nbands;) {
-            tl_band_y0 = c.h * b / nbands; tl_band_y1 = c.h * (b + 1) / nbands;
-            SettingsDraw Db(view, s, c);
-            Db.lastdt = dt;
-            Db.compute_rows();
-            Db.e_hdr = D.e_hdr; Db.e_side = D.e_side; Db.e_list = D.e_list; Db.e_detail = D.e_detail; Db.e_foot = D.e_foot;
-            Db.list_scroll = D.list_scroll;
-            Db.draw_all();
-        }
-        tl_band_y0 = 0; tl_band_y1 = 1 << 30;
-    };
-    std::vector<SettingsView> copies(size_t(nt - 1), *this);   // the other threads draw into throw-away geometry
-    std::vector<std::thread> th;
-    for (int i = 0; i < nt - 1; ++i) th.emplace_back([&run, &copies, i] { run(copies[size_t(i)]); });
-    run(*this);
-    for (auto& t : th) t.join();
+    static thread_local DrawList steps;
+    const uint64_t art_id = uint64_t(reinterpret_cast<uintptr_t>(shown_theme_)) * 31u + g_theme_gen.load() * 0x100000001B3ull, theme_id = art_id + g_glyph_gen.load();
+    if (g_kept.scale != c.scale || g_kept.dh != c.dh || g_kept.theme != art_id) {
+        g_kept = KeptImages();
+        g_kept.scale = c.scale; g_kept.dh = c.dh; g_kept.theme = art_id;
+    }
+    D.keep_images();
+    steps.begin(c, theme_id);
+    tl_list = &steps;
+    D.draw_all();
+    tl_list = nullptr;
+    const size_t n = steps.finish(c);
+    static const bool prof = std::getenv("PSPRECOMP_SETTINGS_PROFILE") != nullptr;
+    if (prof) {
+        static double share = 0; static size_t cnt = 0;
+        share += double(n) / double(c.px.size());
+        if (++cnt == 120) { std::fprintf(stderr, "[SETTINGS] painted %.1f %% of the picture, %zu steps\n", 100.0 * share / 120.0, steps.steps()); share = 0; cnt = 0; }
+    }
+    static const bool check = std::getenv("PSPRECOMP_SETTINGS_CHECK") != nullptr;   // debug: is it what painting everything gives?
+    if (check) {
+        Canvas whole(c.scale, c.dh);
+        steps.begin(whole, 0);
+        tl_list = &steps;
+        const SettingsView was = *this;
+        SettingsDraw E(*this, s, whole);
+        E.lastdt = 0.f; E.compute_rows();
+        E.e_hdr = D.e_hdr; E.e_side = D.e_side; E.e_list = D.e_list; E.e_detail = D.e_detail; E.e_foot = D.e_foot; E.list_scroll = D.list_scroll;
+        E.draw_all();
+        tl_list = nullptr;
+        steps.finish(whole);
+        *this = was;
+        size_t bad = 0;
+        for (size_t i = 0; i < whole.px.size(); ++i) bad += whole.px[i] != c.px[i];
+        static size_t pics = 0, wrong = 0;
+        ++pics; wrong += bad != 0;
+        if (bad || pics % 200 == 0) std::fprintf(stderr, "[SETTINGS] check: %zu pictures, %zu wrong, %zu pixels differ now\n", pics, wrong, bad);
+    }
+}
+bool SettingsView::can_wait(const SetScene& s, double now_ms) const {
+    if (at_rest(s)) return true;
+    return now_ms - last_ms_ < 25.0 && !moving_ && !opening_or_closing() && theme().get() == shown_theme_ && s == shown_;
+}
+void settings_free_images(std::shared_ptr<Canvas> canvas) {
+    KeptImages k = std::move(g_kept);
+    g_kept = KeptImages();
+    try { std::thread([k = std::move(k), canvas = std::move(canvas)] {}).detach(); } catch (const std::system_error&) {}   // (no thread to be had: they go here)
 }

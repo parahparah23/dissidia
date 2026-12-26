@@ -16,6 +16,7 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
 #include "menu_layer.h"
+#include "prompt_glyphs.h"
 #include "gim_decode.h"
 #include "tagteam_result.h"
 #include "tagteam_lobby.h"
@@ -297,9 +298,16 @@ void tag(float x0, float y0, float x1, float y1, const char* s, float a) {
 }
 
 // A button key of the bar, drawn like the screen's own: the face button as a dark disc with a white symbol, a shoulder
-// button as a light key with a dark outline and letter. Returns the key's left edge.
-float key(float right, const char* letter, bool square, float a) {
-    if (square) {
+// button as a light key with a dark outline and letter. A device with other buttons: as it has them (prompt_glyphs.h). Returns the key's left edge.
+float key(float right, int button, float a) {
+    if (psp_input_prompts().style != PSP_PROMPT_PSP) {
+        const float r = 5.6f, w = dissidia::prompt_glyph_width(g_layer, button, r), o = g_layer.opacity;
+        g_layer.opacity = o * a;
+        dissidia::prompt_glyph(g_layer, button, right - w / 2.f, 15.4f, r);
+        g_layer.opacity = o;
+        return right - w;
+    }
+    if (button == PSP_BTN_SQUARE) {
         const float cx = right - 5.5f, cy = 15.4f, rad = 5.3f;
         g_layer.band(cx - rad - 1.f, cy - rad - 1.f, cx + rad + 1.f, cy + rad + 1.f, [&](float x, float y) {
             const float d = std::sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
@@ -318,14 +326,24 @@ float key(float right, const char* letter, bool square, float a) {
         const float e = std::min({x - kx0, kx1 - x, y - y0, y1 - y});
         return e < 0.8f ? LayerColor{60, 60, 76, a} : LayerColor{236, 236, 242, a};
     });
+    const char* letter = button == PSP_BTN_R ? "R" : "L";
     const float lw = g_layer.text(letter, true, 7.4f, 0, 0, LayerColor{0, 0, 0, 0}, true);
     g_layer.text(letter, true, 7.4f, (kx0 + kx1) / 2.f - lw / 2.f, 18.6f, LayerColor{40, 40, 52, a});
     return kx0;
 }
-float bar_text(float right, const std::string& s, float a) {
+// (the texts may hold button markers: prompt_text)
+float bar_text(float right, const std::string& text, float a) {
+    const std::string s = dissidia::prompt_text(text);
     const float em = 7.0f, w = g_layer.text(s, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true);
     g_layer.text(s, true, em, right - w, 19.2f, LayerColor{40, 42, 65, a});
     return right - w;
+}
+// The letter size at which a line is at most `room` wide (some keys have long names).
+float fit_em(const std::string& s, float em, float room) { const float w = g_layer.text(s, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); return w > room ? em * room / w : em; }
+void hint_line(const std::string& text, float em, float cx, float baseline, float room, LayerColor c) {
+    const std::string s = dissidia::prompt_text(text);
+    em = fit_em(s, em, room);
+    g_layer.text(s, true, em, cx - g_layer.text(s, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true) / 2.f, baseline, c);
 }
 
 const char* kFieldName[3] = {"STRENGTH", "LEVEL", "TYPE"};
@@ -374,9 +392,7 @@ void dialog(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float dt, flo
         const float vw = g_layer.text(v, true, 7.6f, 0, 0, LayerColor{0, 0, 0, 0}, true);
         g_layer.text(v, true, 7.6f, x1 - 16.f - vw, ry + 14.f, LayerColor{255, 255, 255, a});
     }
-    const char* hint = "Up/Down  Left/Right  (L/R: x10)  Select: close";
-    const float hw = g_layer.text(hint, true, 5.6f, 0, 0, LayerColor{0, 0, 0, 0}, true);
-    g_layer.text(hint, true, 5.6f, (x0 + x1) / 2.f - hw / 2.f, y1 - 5.f, LayerColor{200, 205, 240, a});
+    hint_line("Up/Down  Left/Right  ({l}/{r}: x10)  {select}: close", 5.6f, (x0 + x1) / 2.f, y1 - 5.f, x1 - x0 - 12.f, LayerColor{200, 205, 240, a});
 }
 
 // The CPU party's character picker (host, setup screen: L on the order column): a list of the roster, Up / Down (L / R: a page), Cross adds, Circle closes.
@@ -403,9 +419,7 @@ void picker(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float a) {
         if (k == g_pick_sel) g_layer.band(x0 + 8.f, ry, x1 - 8.f, ry + 18.f, [&](float, float y) { return LayerColor{120, 150, 230, 0.55f * a * (1.f - 0.4f * (y - ry) / 18.f)}; });
         g_layer.text(dissidia_tagteam_char_name(g_pick_list[k]), true, 7.6f, x0 + 16.f, ry + 13.f, LayerColor{235, 238, 255, a});
     }
-    const char* hint = "Up/Down  L/R: page  Cross: add  Circle: close";
-    const float hw = g_layer.text(hint, true, 5.6f, 0, 0, LayerColor{0, 0, 0, 0}, true);
-    g_layer.text(hint, true, 5.6f, (x0 + x1) / 2.f - hw / 2.f, y1 - 5.f, LayerColor{200, 205, 240, a});
+    hint_line("Up/Down  {l}/{r}: page  {cross}: add  {circle}: close", 5.6f, (x0 + x1) / 2.f, y1 - 5.f, x1 - x0 - 12.f, LayerColor{200, 205, 240, a});
 }
 
 // ---- The battle lobby (docs/tag-team.md "Battle lobby"): Select on one of the player's own rows (not a CPU row) opens it. The host edits every row; the
@@ -724,11 +738,13 @@ void gs_title(const std::string& s, const std::string& sub = std::string()) {
     }
 }
 // The hint line: "Key: action   Key: action"; the key part in the cyan of the Options screen's help panel, the action white. `help` (optional) is the row's help text above it.
-void gs_footer(const std::string& s, const std::string& help = std::string()) {
+// Both may hold button markers (prompt_text).
+void gs_footer(const std::string& hints, const std::string& help_text = std::string()) {
+    const std::string s = dissidia::prompt_text(hints), help = dissidia::prompt_text(help_text);
     if (style_old()) {
         g_layer.band(0.f, 248.f, kScrW, kScrH, [&](float, float y) { const float t = (y - 248.f) / 24.f; return LayerColor{30 + 18 * (1 - t), 30 + 18 * (1 - t), 100 + 30 * (1 - t), 1.f}; });
-        const float w = g_layer.text(s, true, 6.4f, 0, 0, LayerColor{0, 0, 0, 0}, true);
-        g_layer.text(s, true, 6.4f, kScrW / 2.f - w / 2.f, 264.f, LayerColor{235, 238, 255, 1.f});
+        const float em = fit_em(s, 6.4f, kScrW - 8.f), w = g_layer.text(s, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true);
+        g_layer.text(s, true, em, kScrW / 2.f - w / 2.f, 264.f, LayerColor{235, 238, 255, 1.f});
         return;
     }
     const float top = help.empty() ? 244.f : 222.f;
@@ -764,9 +780,11 @@ void gs_footer(const std::string& s, const std::string& help = std::string()) {
         if (c == std::string::npos) parts.push_back({seg, ""}); else parts.push_back({seg.substr(0, c + 1), seg.substr(c + 1)});
         i = e; while (i < s.size() && s[i] == ' ') i++;
     }
-    const float em = 6.3f, gap = 12.f; float tw = 0.f;
+    float em = 6.3f, gap = 12.f, tw = 0.f;
     for (const auto& p : parts) tw += g_layer.text(p.first + p.second, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true) + gap;
-    tw -= gap; float x = kScrW / 2.f - tw / 2.f; const float by = kScrH - 8.f;
+    tw -= gap;
+    if (const float room = kScrW - 8.f; tw > room) { em *= room / tw; gap *= room / tw; tw = room; }   // (long key names)
+    float x = kScrW / 2.f - tw / 2.f; const float by = kScrH - 8.f;
     for (const auto& p : parts) {
         x += g_layer.text(p.first, true, em, x, by, LayerColor{110, 232, 240, 1.f});
         x += g_layer.text(p.second, true, em, x, by, LayerColor{255, 255, 255, 1.f}) + gap;
@@ -893,7 +911,7 @@ uint8_t g_seen_p1[2] = {0xFF, 0xFF}, g_seen_pick[3] = {0xFF, 0xFF, 0xFF};   // t
 bool g_ms_first = true, g_ms_ffa = false; int g_ms_sel = 0; int g_ms_last = -1;   // (the Mode Select row last chosen, -1 = none yet this run)
 bool g_ms_room = false;   // the Mode Select is the room host's, drawn after Create Room (Group Battle > Create Room > Game Type)
 const char* const kModeSelHelp[] = {
-    "One fighter a side, the rest of the team tags in: Select brings in a tag-in, a KO the next one. Online the other place is a CPU if nobody joins.",
+    "One fighter a side, the rest of the team tags in: {select} brings in a tag-in, a KO the next one. Online the other place is a CPU if nobody joins.",
     "Two fighters a side: CPU rows, CPU fill or the enemy party fill the places. Party Select, then the lobby.",
     "Three fighters a side. Party Select, then the lobby.",
     "Every fighter for themselves, up to 4 players with a character each (and a tag-in). Party Select, then the Free-for-all player setup.",
@@ -966,7 +984,7 @@ const MsImg& ms_bake(int sel, bool online, int sc) {
     if (it != g_ms_cache.end()) return it->second;
     const int keep = g_ms_sel; g_ms_sel = sel;
     g_layer.begin_raw(sc); modesel_draw_body(online); g_ms_sel = keep;
-    MsImg m; m.img = g_layer.bake(); m.w = g_layer.width(); m.h = g_layer.height();
+    MsImg m; m.img = g_layer.bake(); m.w = g_layer.width(); m.h = g_layer.height(); g_layer.skip();
     return g_ms_cache.emplace(ms_key(sel, online, sc), std::move(m)).first->second;
 }
 void modesel_draw(bool group_online) {
@@ -990,12 +1008,12 @@ void modesel_draw_body(bool group_online) {
     for (int i = 0, r = 0; i < kLobbyModeCount; i++) if (ms_row_on(i, group_online)) gs_row(x0, x1, y0 + h * float(r++), h - 2.f, i == g_ms_sel, kLobbyModes[i].label, "", false, 9.f);
     gs_card(40.f, 204.f, 440.f, 240.f);
     static_assert(sizeof kModeSelHelp / sizeof kModeSelHelp[0] == kLobbyModeCount, "one help line per mode");
-    const std::string help = kModeSelHelp[std::clamp(g_ms_sel, 0, kLobbyModeCount - 1)];
+    const std::string help = dissidia::prompt_text(kModeSelHelp[std::clamp(g_ms_sel, 0, kLobbyModeCount - 1)]);
     // wrap at ~66 characters
     std::string l1 = help, l2; if (help.size() > 66) { size_t c = help.rfind(' ', 66); l1 = help.substr(0, c); l2 = help.substr(c + 1); }
     g_layer.text(l1, true, 6.4f, 50.f, 220.f, LayerColor{40, 42, 80, 1.f});
     if (!l2.empty()) g_layer.text(l2, true, 6.4f, 50.f, 232.f, LayerColor{40, 42, 80, 1.f});
-    gs_footer(g_ms_room ? "Up/Down: choose   Cross: open the room as this game type" : "Up/Down: choose   Cross: confirm   Circle: back");
+    gs_footer(g_ms_room ? "Up/Down: choose   {cross}: open the room as this game type" : "Up/Down: choose   {cross}: confirm   {circle}: back");
 }
 
 // ---- The Free-for-all player setup (single player): up to four players, each with his own colour. P1 is you (his characters are the first two rows of your party from Party Select),
@@ -1046,7 +1064,7 @@ void ffa_picker(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
             const int k = top + i;
             gs_row(110.f, 370.f, 48.f + 24.f * float(i), 22.f, k == g_pk_sel, slot_char_text(g_pk_opts[k], g_pk_field == 2), "", false, 8.f);
         }
-        gs_footer("Up/Down  L/R: page   Cross: choose   Circle: back");
+        gs_footer("Up/Down  {l}/{r}: page   {cross}: choose   {circle}: back");
         return;
     }
     const float tw = 88.f, th = 20.f, gx = 8.f, gy = 2.f, x0 = (kScrW - (kPkCols * tw + (kPkCols - 1) * gx)) / 2.f, y0 = 44.f;
@@ -1064,7 +1082,7 @@ void ffa_picker(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
     const std::string cur = slot_char_text(g_pk_opts[g_pk_sel], g_pk_field == 2);
     const float cw = g_layer.text(cur, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true);
     g_layer.text(cur, true, 9.f, (kScrW - cw) / 2.f, 240.f, LayerColor{40, 42, 80, 1.f});
-    gs_footer("Arrows: choose   Cross: confirm   Circle: back");
+    gs_footer("Arrows: choose   {cross}: confirm   {circle}: back");
 }
 // The TEAM column: team letters A..D per player (default: everyone on their own team = FFA). The players that are in go
 // to the team model (dissidia_tagteam_ffa_teams_set); any grouping with at least two teams works.
@@ -1193,10 +1211,12 @@ void jobmenu_draw() {
     }
     // the drawer's own hint line
     g_layer.band(x0, kScrH - 16.f, kScrW, kScrH, [&](float, float y) { const float t = (y - (kScrH - 16.f)) / 16.f; return LayerColor{58 - 20 * t, 54 - 18 * t, 140 - 30 * t, 1.f}; });
-    float hx = x0 + 10.f;
-    for (const auto& kv : {std::pair<const char*, const char*>{"Up/Down:", " job"}, {"Cross:", " set"}, {"Circle:", " back"}}) {
-        hx += g_layer.text(kv.first, true, 5.6f, hx, kScrH - 5.f, LayerColor{110, 232, 240, 1.f});
-        hx += g_layer.text(kv.second, true, 5.6f, hx, kScrH - 5.f, LayerColor{255, 255, 255, 1.f}) + 8.f;
+    const std::pair<std::string, const char*> hints[] = {{"Up/Down:", " job"}, {dissidia::prompt_text("{cross}:"), " set"}, {dissidia::prompt_text("{circle}:"), " back"}};
+    std::string all; for (const auto& kv : hints) all += kv.first + kv.second;
+    const float hem = fit_em(all, 5.6f, W - 10.f - 8.f * 3.f); float hx = x0 + 10.f;
+    for (const auto& kv : hints) {
+        hx += g_layer.text(kv.first, true, hem, hx, kScrH - 5.f, LayerColor{110, 232, 240, 1.f});
+        hx += g_layer.text(kv.second, true, hem, hx, kScrH - 5.f, LayerColor{255, 255, 255, 1.f}) + 8.f;
     }
     if (std::getenv("PSPRECOMP_TAGTEAM_JOBMENU_LOG")) { static int lc = -1; if (lc != g_jm.cur) { lc = g_jm.cur; std::fprintf(stderr, "[JOBMENU] cursor on %s\n", g_jm.cur >= 16 ? "Random" : kFfaoJob[g_jm.cur]); } }
 }
@@ -1344,7 +1364,7 @@ void ffa_screen(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
         const float w = g_layer.text(line, true, 6.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(line, true, 6.2f, (kScrW - w) / 2.f, 225.f, lc);
     }
     gs_row(170.f, 310.f, 228.f, 15.f, g_ffa_slot == 4, "DONE", "", false, 7.2f);
-    gs_footer(g_ffa_flow ? (jobs_ui ? (jobmenu_old() ? "Up/Down: player   Left/Right: field   Cross: pick / next team / next job   Square: prev job   L: Off / None   Circle: back" : "Up/Down: player   Left/Right: field   Cross: pick / next team / job   L: Off / None   Circle: back") : "Up/Down: player   Left/Right: field   Cross: pick / next team   L: Off / None   Circle: back") : "Up/Down: player   Left/Right: field   Cross: change   Done: Cross / Circle", jobmenu_old() ? jhelp : std::string());
+    gs_footer(g_ffa_flow ? (jobs_ui ? (jobmenu_old() ? "Up/Down: player   Left/Right: field   {cross}: pick / next team / next job   {square}: prev job   {l}: Off / None   {circle}: back" : "Up/Down: player   Left/Right: field   {cross}: pick / next team / job   {l}: Off / None   {circle}: back") : "Up/Down: player   Left/Right: field   {cross}: pick / next team   {l}: Off / None   {circle}: back") : "Up/Down: player   Left/Right: field   {cross}: change   Done: {cross} / {circle}", jobmenu_old() ? jhelp : std::string());
     jobmenu_draw();
 }
 
@@ -1499,9 +1519,9 @@ void lobby_dialog(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float a
     const int cur = vis[g_lob_row];
     const std::string help = [&]() -> std::string {
         static const char* const kRowHelp[] = {"", "The stage of the battle. Random picks one when it starts.", "The rules of the match (None, Official, or a centred rule set).", "The judgment setting of the match (None, Cosmos, Chaos, Double, Random).", "How the EX Burst behaves in this battle.", "How the Assist gauge behaves in this battle.", "On: empty places are filled with CPU fighters.", "Strength of the CPU fill fighters.", "", "", ""};
-        std::string h = cur == 0 ? kLobbyModes[lobby_mode_index(L)].help : cur == 12 ? std::string("Fighters on the stage at once; the other seats wait and come in when a teammate falls") : cur == 8 ? "Cross: choose the players of the free-for-all" : cur == 11 ? (host ? "Cross: group the fighters into teams (A-D); everybody in the room sees it" : "The host groups the fighters into teams") : cur == 9 ? "Left/Right: every CPU (fill, partners, enemies, free-for-all) gets this strength" : cur == 10 ? "Chasers only: the slow motion of a Chase affects only the two fighters in it. Everyone: retail, the whole battle slows (the host decides online)" : (cur >= 6 ? "Empty places are filled with CPU fighters of this strength" : "");
+        std::string h = cur == 0 ? kLobbyModes[lobby_mode_index(L)].help : cur == 12 ? std::string("Fighters on the stage at once; the other seats wait and come in when a teammate falls") : cur == 8 ? "{cross}: choose the players of the free-for-all" : cur == 11 ? (host ? "{cross}: group the fighters into teams (A-D); everybody in the room sees it" : "The host groups the fighters into teams") : cur == 9 ? "Left/Right: every CPU (fill, partners, enemies, free-for-all) gets this strength" : cur == 10 ? "Chasers only: the slow motion of a Chase affects only the two fighters in it. Everyone: retail, the whole battle slows (the host decides online)" : (cur >= 6 ? "Empty places are filled with CPU fighters of this strength" : "");
         if (h.empty() && cur >= 1 && cur <= 7) h = kRowHelp[cur];
-        return h;
+        return dissidia::prompt_text(h);
     }();
     if (style_old() && !help.empty()) g_layer.text(help, true, 5.6f, x0 + 6.f, y0 + h * float(rows) + 12.f, LayerColor{60, 62, 120, 1.f});
     // the right card: your party (single player) / the room's players
@@ -1534,7 +1554,7 @@ void lobby_dialog(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float a
             g_layer.text(c, true, 6.4f, cx1 - 10.f - cw, ry, LayerColor{40, 42, 65, 1.f});
         }
         }
-        std::string note = L[0] == 3 ? "You + the CPU players of the player setup" : L[0] == 1 ? "CPU rows (L on the setup screen) are your partners" : "One fighter each; party members tag in on a KO";
+        std::string note = L[0] == 3 ? "You + the CPU players of the player setup" : L[0] == 1 ? dissidia::prompt_text("CPU rows ({l} on the setup screen) are your partners") : "One fighter each; party members tag in on a KO";
         if (L[0] == 3 && ffa_team_custom()) {   // who fights whom
             note.clear(); for (int t = 0; t < 4; t++) { std::string m; for (int p = 0; p < 4; p++) { uint8_t sl[4] = {1, 0, 0, 5}; if (p) dissidia_tagteam_ffa_get(p - 1, sl); if (sl[0] && (g_ffa_team_ui[p] & 3) == t) m += std::string(m.empty() ? "" : "+") + kSlotName[p]; }
                 if (!m.empty()) note += std::string(note.empty() ? "" : " vs ") + kTeamLetter[t] + ": " + m; }
@@ -1553,8 +1573,8 @@ void lobby_dialog(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float a
         else if (L[0] == 3) { const int nsx = std::clamp(lobby_fighters(L, np), 2, ffa_seats_max()); bool seen[6] = {}; int k = 0, nd = 0; for (int i = 0; i < nsx; i++) { const int t = std::clamp(dissidia_tagteam_lobby_team_of(i), 0, 5); if (t != i) nd++; if (!seen[t]) { seen[t] = true; k++; } }
                               if (nd && k < 2) g_layer.text("Needs two teams: the default is used", true, 5.6f, cx0 + 10.f, 211.f, LayerColor{190, 50, 40, 1.f}); }
     }
-    if (g_lob_team_edit) { gs_footer("Up/Down: fighter   Left/Right: team   Circle: done"); (void)have; return; }
-    gs_footer(g_ffa_flow && sp && L[0] == 3 ? "Up/Down: row   Left/Right: change   Cross: start the battle   Circle: back" : host ? (g_lob_flow && sp && L[0] != 3 && !menuback_old() ? "Up/Down: row   Left/Right: change   Cross: done   Circle: back" : "Up/Down: row   Left/Right: change   Cross / Circle: done") : "Set by the host   Circle: close", style_old() ? std::string() : (help.empty() ? std::string("Left/Right: change the value of the selected row") : help));
+    if (g_lob_team_edit) { gs_footer("Up/Down: fighter   Left/Right: team   {circle}: done"); (void)have; return; }
+    gs_footer(g_ffa_flow && sp && L[0] == 3 ? "Up/Down: row   Left/Right: change   {cross}: start the battle   {circle}: back" : host ? (g_lob_flow && sp && L[0] != 3 && !menuback_old() ? "Up/Down: row   Left/Right: change   {cross}: done   {circle}: back" : "Up/Down: row   Left/Right: change   {cross} / {circle}: done") : "Set by the host   {circle}: close", style_old() ? std::string() : (help.empty() ? std::string("Left/Right: change the value of the selected row") : help));
     (void)have;
 }
 
@@ -1576,7 +1596,7 @@ void lobby_panel(const uint8_t* L, float a) {
         const std::string mode = kLobbyModes[lobby_mode_index(L)].label;
         const float mw = g_layer.text(mode, true, 6.8f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(mode, true, 6.8f, x1 - 10.f - mw, y0 + 16.f, LayerColor{255, 236, 190, a});
         const std::string l1 = std::string(kStages[std::min<int>(L[4], 34)]) + "  /  " + kRules[std::min<int>(L[5], 5)] + "  /  " + kJudge[std::min<int>(L[6], 4)];
-        const std::string l2 = std::string("Assist ") + (L[8] ? "Normal" : "Partner") + ((dissidia_tagteam_lobby_sp() || std::getenv("PSPRECOMP_TAGTEAM_LOBBYCPUROWS_OLD")) && !(L[0] == 3 && ffa_fill_hidden()) ? std::string("  /  CPU fill ") + (L[2] ? "on" : "off") : std::string()) + "  /  Select: Battle Lobby";
+        const std::string l2 = std::string("Assist ") + (L[8] ? "Normal" : "Partner") + ((dissidia_tagteam_lobby_sp() || std::getenv("PSPRECOMP_TAGTEAM_LOBBYCPUROWS_OLD")) && !(L[0] == 3 && ffa_fill_hidden()) ? std::string("  /  CPU fill ") + (L[2] ? "on" : "off") : std::string()) + dissidia::prompt_text("  /  {select}: Battle Lobby");
         g_layer.text(l1, true, 5.8f, x0 + 8.f, y0 + 30.f, LayerColor{200, 210, 250, a}); g_layer.text(l2, true, 5.4f, x0 + 8.f, y0 + 40.f, LayerColor{150, 164, 225, a});
         g_layer.band(x0 + 6.f, y0 + 44.f, x1 - 6.f, y0 + 44.8f, [&](float, float) { return LayerColor{150, 160, 230, 0.6f * a}; });
         char names[16][32] = {}; uint8_t chars[16] = {}; int8_t parties[16] = {}; bool hosts[16] = {};
@@ -1691,40 +1711,36 @@ void draw(uint8_t* rdram, recomp_context* ctx, uint32_t screen) {
     }
     if (n >= 1 && n < 5) {   // the next free row: it adds a character (yours; Square makes it a CPU)
         const float y = kRowY0 + kRowPitch * float(n);
-        const char* hint = "Add a character   (L: Add CPU)";
-        const float w = g_layer.text(hint, true, 7.0f, 0, 0, LayerColor{0, 0, 0, 0}, true);
-        g_layer.text(hint, true, 7.0f, (kColX0 + kColX1) / 2.f + 12.f - w / 2.f, y + 12.6f, LayerColor{92, 88, 128, 0.85f * a});
+        hint_line("Add a character   ({l}: Add CPU)", 7.0f, (kColX0 + kColX1) / 2.f + 12.f, y + 12.6f, kColX1 - kColX0 - 28.f, LayerColor{92, 88, 128, 0.85f * a});
     }
     // The button bar, right to left from the screen's own R hint: Square (on a switchable row), then the host's choice.
     float right = 318.f;
     if (bpp >= 0) {   // the CPU party's hints
         const std::string pname = std::string("Party ") + (bpp == 0 ? "A" : "B");
         if (bp_host && ord && !g_dlg_open) {
-            if (row < bpn) { right = bar_text(right, "Select: CPU Settings", a) - 8.f; right = bar_text(right, "Remove", a); right = key(right - 3.f, "", true, a) - 8.f; }
-            else if (bpn < 5) { right = bar_text(right, "Add CPU opponent", a); right = key(right - 3.f, "L", false, a) - 8.f; }
+            if (row < bpn) { right = bar_text(right, "{select}: CPU Settings", a) - 8.f; right = bar_text(right, "Remove", a); right = key(right - 3.f, PSP_BTN_SQUARE, a) - 8.f; }
+            else if (bpn < 5) { right = bar_text(right, "Add CPU opponent", a); right = key(right - 3.f, PSP_BTN_L, a) - 8.f; }
         }
         std::string note = pname + " is a CPU party (" + std::to_string(bpn) + (bpn == 1 ? " opponent" : " opponents") + ")";
-        if (bp_host) note += bpn < 5 ? ":  move to the 1st-5th rows, L adds an opponent" : "";
+        if (bp_host) note += bpn < 5 ? ":  move to the 1st-5th rows, {l} adds an opponent" : "";
         else note += ": the host sets it up";
-        if (enter_blocked) note = bp_host ? "Add at least one CPU opponent (cursor on a 1st-5th row, L) before Enter Battle" : "Waiting for the host to add the CPU opponents";
-        const float em = 5.6f, w = g_layer.text(note, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true);
-        g_layer.text(note, true, em, 240.f - w / 2.f, 266.f, enter_blocked ? LayerColor{150, 40, 40, a} : LayerColor{60, 60, 110, a});
+        if (enter_blocked) note = bp_host ? "Add at least one CPU opponent (cursor on a 1st-5th row, {l}) before Enter Battle" : "Waiting for the host to add the CPU opponents";
+        hint_line(note, 5.6f, 240.f, 266.f, kScrW - 8.f, enter_blocked ? LayerColor{150, 40, 40, a} : LayerColor{60, 60, 110, a});
     }
-    if (cpu_row && !g_dlg_open) right = bar_text(right, "Select: CPU Settings", a) - 8.f;
+    if (cpu_row && !g_dlg_open) right = bar_text(right, "{select}: CPU Settings", a) - 8.f;
     if (switchable) {
         right = bar_text(right, (mask >> row) & 1 ? "Player" : "CPU", a);
-        right = key(right - 3.f, "", true, a) - 8.f;
+        right = key(right - 3.f, PSP_BTN_SQUARE, a) - 8.f;
     }
     // The battle lobby (Select on one of the player's own rows): its hint in the button bar, the host's settings on one line at the bottom.
     {
         uint8_t L[10] = {1, 2, 0, 5, 0, 0, 0, 0, 0, 1};
         const bool have = dissidia_tagteam_lobby_get(L);
-        if (left && !cpu_row && !g_dlg_open) right = bar_text(right, "Select: Battle Lobby", a) - 8.f;
+        if (left && !cpu_row && !g_dlg_open) right = bar_text(right, "{select}: Battle Lobby", a) - 8.f;
         if (have && bpp < 0 && !std::getenv("PSPRECOMP_TAGTEAM_TOURNAMENT")) lobby_panel(L, a);
         if (have && bpp < 0 && !g_dlg_open && lob_short > 0) {
-            const std::string s = lob_short > 0 ? "Waiting for " + std::to_string(lob_short) + " more player(s) for " + kLobbyModes[lobby_mode_index(L)].label + "  (Select: Battle Lobby to change the mode)" : lobby_summary(L);
-            const float em = 5.6f, w = g_layer.text(s, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true);
-            g_layer.text(s, true, em, 240.f - w / 2.f, 266.f, lob_short > 0 ? LayerColor{150, 40, 40, a} : LayerColor{60, 60, 110, a});
+            const std::string s = lob_short > 0 ? "Waiting for " + std::to_string(lob_short) + " more player(s) for " + kLobbyModes[lobby_mode_index(L)].label + "  ({select}: Battle Lobby to change the mode)" : lobby_summary(L);
+            hint_line(s, 5.6f, 240.f, 266.f, kScrW - 8.f, lob_short > 0 ? LayerColor{150, 40, 40, a} : LayerColor{60, 60, 110, a});
         }
     }
     { static bool po = false; static int pm = -1; const bool o2 = g_dlg_open.load(); if (o2 != po || (o2 && g_dlg_mode != pm)) { po = o2; pm = g_dlg_mode;
@@ -2254,10 +2270,10 @@ void sp_draw(uint8_t* rdram, recomp_context* ctx, uint32_t screen, bool hide) {
             tag(141.f, y + 5.f, 162.f, y + 14.f, "CPU", a);   // after the member's job name, before the matchup's "2nd"
         }
         float right = 334.f;   // the bar at the top, left of the screen's own hints
-        if (sq_ours && !g_dlg_open) { right = bar_text(right, dissidia_tagteam_sp_assist_on() ? "Assist: Default" : "Assist: Partner", a); key(right - 3.f, "", true, a); right -= 20.f; }   // Square (not drawn by the game: its "Swap format" is blocked); host-unverified placement
-        if (cpu_row && !g_dlg_open) right = bar_text(right, "Select: CPU Settings", a) - 8.f;
-        if (lobby_ok && !g_dlg_open) right = bar_text(right, "Select: Lobby", a) - 8.f;
-        if (switchable && !g_dlg_open) { right = bar_text(right, (mask >> row) & 1 ? "Player" : "CPU", a); key(right - 3.f, "L", false, a); }
+        if (sq_ours && !g_dlg_open) { right = bar_text(right, dissidia_tagteam_sp_assist_on() ? "Assist: Default" : "Assist: Partner", a); right = key(right - 3.f, PSP_BTN_SQUARE, a) - 6.2f; }   // Square (not drawn by the game: its "Swap format" is blocked); host-unverified placement
+        if (cpu_row && !g_dlg_open) right = bar_text(right, "{select}: CPU Settings", a) - 8.f;
+        if (lobby_ok && !g_dlg_open) right = bar_text(right, "{select}: Lobby", a) - 8.f;
+        if (switchable && !g_dlg_open) { right = bar_text(right, (mask >> row) & 1 ? "Player" : "CPU", a); key(right - 3.f, PSP_BTN_L, a); }
         if (list && !g_dlg_open && !std::getenv("PSPRECOMP_TAGTEAM_SPLOBBY_OFF")) {   // the lobby's choice on one line at the bottom
             uint8_t L[10] = {1, 2, 0, 5, 0, 0, 0, 0, 0, 1};
             if (dissidia_tagteam_lobby_get(L)) {
@@ -2780,7 +2796,7 @@ uint32_t room_page_tick(uint32_t raw) {   // every pad poll (menu_pad_inner): re
         g_layer.text(t, true, 6.6f, x0 + 5.f, cy + 2.4f, dark ? LayerColor{255, 255, 255, 1.f} : LayerColor{40, 42, 80, 1.f});
         return x0;
     };
-    if (n > 0) { char t[32]; if (g_room_page) std::snprintf(t, sizeof t, "L  1-10"); else if (n == 1) std::snprintf(t, sizeof t, "R  11"); else std::snprintf(t, sizeof t, "R  11-%d", 10 + n); pill(t, 454.f, true); }
+    if (n > 0) { const std::string t = g_room_page ? "{l}  1-10" : n == 1 ? "{r}  11" : "{r}  11-" + std::to_string(10 + n); pill(dissidia::prompt_text(t).c_str(), 454.f, true); }
     if (total > 0) { char t[32]; std::snprintf(t, sizeof t, "%d player%s", total, total == 1 ? "" : "s"); pill(t, 474.f, false, 23.f); }   // (the count: the title bar's right end, under "Cancel wireless")
     g_layer.tag("roompage"); g_layer.publish();
     return n > 0 ? raw & ~(BTN_L | BTN_R) : raw;
@@ -3060,7 +3076,8 @@ void pp_draw(bool host, const FfaoRow* rows, int n, const uint8_t L[10], const F
         g_layer.text(nm, true, 7.f, tx, y + sh * 0.4f, ch ? LayerColor{30, 32, 70, 1.f} : LayerColor{110, 114, 160, 1.f});
         if (ch) rb_pill(tx, tx + 80.f, y + sh * 0.56f, 10.f, kFfaoJob[pp_slot_job(r, i)], false, live, human && !mine);
         if (cur && live) {   // (the hints of the slot under the cursor, 5.2: was 4.4)
-            std::vector<std::string> hs{ch ? "Cross: change" : (cpued ? "Cross: add" : "Cross: pick")}; if (ch) hs.push_back("Triangle: job"); if (cpued && ch) hs.push_back(i == 0 ? "Square: remove CPU" : "Square: remove");
+            std::vector<std::string> hs{ch ? "{cross}: change" : (cpued ? "{cross}: add" : "{cross}: pick")}; if (ch) hs.push_back("{triangle}: job"); if (cpued && ch) hs.push_back(i == 0 ? "{square}: remove CPU" : "{square}: remove");
+            for (std::string& h : hs) h = dissidia::prompt_text(h);
             const float step = hs.size() > 2 ? sh * 0.28f : sh * 0.32f, y0 = y + sh * 0.5f - step * float(hs.size() - 1) / 2.f + 2.f;
             for (size_t li = 0; li < hs.size(); li++) { const float w1 = g_layer.text(hs[li], true, 5.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(hs[li], true, 5.2f, px1 - 14.f - w1, y0 + step * float(li), LayerColor{60, 70, 200, 1.f}); } }
     }
@@ -3273,19 +3290,20 @@ void ce_draw(const FfaoRow* rows, int n) {
         const std::string l1 = "Remove this CPU?", l2 = "P" + std::to_string(row + 1) + " CPU and its " + std::to_string(nf) + (nf == 1 ? " fighter leave TEAM " : " fighters leave TEAM ") + kTeamLetter[t];
         const float w1 = g_layer.text(l1, true, 9.f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(l1, true, 9.f, x0 + (W - w1) / 2.f, y0 + 20.f, LayerColor{30, 32, 70, 1.f});
         const float w2 = g_layer.text(l2, true, 6.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(l2, true, 6.2f, x0 + (W - w2) / 2.f, y0 + 33.f, LayerColor{90, 94, 150, 1.f});
-        la_row(x0 + 30.f, x0 + 108.f, y0 + 41.f, 14.f, true, "Cross: remove", "", false, 6.2f);
-        la_row(x0 + 120.f, x0 + 198.f, y0 + 41.f, 14.f, false, "Circle: keep", "", false, 6.2f);
+        const std::string yes = dissidia::prompt_text("{cross}: remove"), no = dissidia::prompt_text("{circle}: keep");   // (48: the row between its gem and its pointed end)
+        la_row(x0 + 30.f, x0 + 108.f, y0 + 41.f, 14.f, true, yes, "", false, fit_em(yes, 6.2f, 48.f));
+        la_row(x0 + 120.f, x0 + 198.f, y0 + 41.f, 14.f, false, no, "", false, fit_em(no, 6.2f, 48.f));
     }
 }
 const char* pp_footer(bool host, const FfaoRow* rows, int n) {
-    if (g_ccf.open) return "Cross: remove the CPU   Circle: keep it";
-    if (g_cpk.open) return "Arrows: fighter   Cross: set   Circle: back";
+    if (g_ccf.open) return "{cross}: remove the CPU   {circle}: keep it";
+    if (g_cpk.open) return "Arrows: fighter   {cross}: set   {circle}: back";
     if (g_pp.open) { const bool ok = g_pp.row >= 0 && g_pp.row < n;
-        if (ok && rows[g_pp.row].kind == 0 && rows[g_pp.row].local) return "Up/Down: fighter   Cross: pick   Triangle: job   Square: remove   Circle: back";
-        if (ok && ce_can_edit(rows, n, host, g_pp.row)) return "Up/Down: fighter   Cross: change / add   Triangle: job   Square: remove   Circle: back";
-        return "Up/Down: fighter   Circle: back"; }
-    if (!host && dissidia_tagteam_cpuedit_on()) return "Up/Down: row   Left/Right: field   Cross: pick / party / team   Triangle: party   Square: remove CPU   Circle: leave";
-    return host ? "Up/Down: row   Left/Right: field   Cross: pick / add / team   Triangle: party   Square: remove CPU   Circle: leave" : "Left/Right: field   Cross: pick / party / team   Triangle: party   Circle: leave";
+        if (ok && rows[g_pp.row].kind == 0 && rows[g_pp.row].local) return "Up/Down: fighter   {cross}: pick   {triangle}: job   {square}: remove   {circle}: back";
+        if (ok && ce_can_edit(rows, n, host, g_pp.row)) return "Up/Down: fighter   {cross}: change / add   {triangle}: job   {square}: remove   {circle}: back";
+        return "Up/Down: fighter   {circle}: back"; }
+    if (!host && dissidia_tagteam_cpuedit_on()) return "Up/Down: row   Left/Right: field   {cross}: pick / party / team   {triangle}: party   {square}: remove CPU   {circle}: leave";
+    return host ? "Up/Down: row   Left/Right: field   {cross}: pick / add / team   {triangle}: party   {square}: remove CPU   {circle}: leave" : "Left/Right: field   {cross}: pick / party / team   {triangle}: party   {circle}: leave";
 }
 void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], const std::vector<int>& sel, bool lobby_busy) {
     const int64_t now = steady_ms(); const float dt = g_rb.last ? std::min(0.1f, float(now - g_rb.last) / 1000.f) : 1.f; g_rb.last = now;
@@ -3469,7 +3487,7 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
         g_layer.band(x0, y0, x1, y1, [&](float, float) { return LayerColor{214, 218, 238, 1.f}; });
         if (pr > 0.f) g_layer.band(x0, y0, x0 + (x1 - x0) * pr, y1, [&](float, float yy) { const float v = (yy - y0) / (y1 - y0); return LayerColor{70 + 50 * v, 80 + 50 * v, 200.f - 20 * v, 1.f}; });
         char pc[16]; std::snprintf(pc, sizeof pc, "%d%%", int(pr * 100.f + 0.5f)); const float w2 = g_layer.text(pc, true, 6.6f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(pc, true, 6.6f, (kScrW - w2) / 2.f, y1 + 16.f, LayerColor{60, 62, 120, 1.f});
-        gs_footer("Circle: leave");
+        gs_footer("{circle}: leave");
         g_layer.tag("ffao"); g_layer.publish(); prop_mark(true, std::getenv("PSPRECOMP_TAGTEAM_FFAFLASH_OLD") ? 120 : 1000); return;
     }
     if (started) {
@@ -3478,9 +3496,9 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
     }
     if (rosterb_on()) {   // mock-up B
         ffao_draw_b(host, rows, n, L, sel, lobby_busy);
-        gs_footer(partypanel_on() ? pp_footer(host, rows, n) : jobmenu_old() ? (host ? "Up/Down: row   Left/Right: field   Cross: pick / add / next job   Square: remove CPU team / prev job   Circle: leave" : "Left/Right: field   Cross: pick your fighter / next job   Square: prev job   Circle: leave")
-                                : dissidia_tagteam_lobby_preset() ? (host ? "Up/Down: row   Left/Right: field   Cross: pick / job / team   Circle: leave" : "Left/Right: field   Cross: pick your fighter / job / team   Circle: leave")
-                                : (host ? "Up/Down: row   Left/Right: field   Cross: pick / add / job / team   Square: remove CPU team   Circle: leave" : "Left/Right: field   Cross: pick your fighter / job / team   Circle: leave"));
+        gs_footer(partypanel_on() ? pp_footer(host, rows, n) : jobmenu_old() ? (host ? "Up/Down: row   Left/Right: field   {cross}: pick / add / next job   {square}: remove CPU team / prev job   {circle}: leave" : "Left/Right: field   {cross}: pick your fighter / next job   {square}: prev job   {circle}: leave")
+                                : dissidia_tagteam_lobby_preset() ? (host ? "Up/Down: row   Left/Right: field   {cross}: pick / job / team   {circle}: leave" : "Left/Right: field   {cross}: pick your fighter / job / team   {circle}: leave")
+                                : (host ? "Up/Down: row   Left/Right: field   {cross}: pick / add / job / team   {square}: remove CPU team   {circle}: leave" : "Left/Right: field   {cross}: pick your fighter / job / team   {circle}: leave"));
         jobmenu_draw(); g_layer.tag("ffao"); g_layer.publish(); prop_mark(true, std::getenv("PSPRECOMP_TAGTEAM_FFAFLASH_OLD") ? 120 : 1000); return;
     }
     const float xa = 24.f, xb = 456.f, cx[6] = {0.f, 26.f, 104.f, 182.f, 260.f, 338.f};
@@ -3537,8 +3555,8 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
     if (help.empty()) { const float w = g_layer.text(st, true, 6.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(st, true, 6.2f, (kScrW - w) / 2.f, 199.f, LayerColor{60, 62, 120, 1.f}); }
     (void)humans;
     if (!jobmenu_old()) help.clear();
-    gs_footer(jobmenu_old() ? (host ? "Up/Down: row   Left/Right: field   Cross: pick / add / next job   Square: remove CPU team / prev job   Circle: leave" : "Left/Right: field   Cross: pick your fighter / next job   Square: prev job   Circle: leave")
-                            : (host ? "Up/Down: row   Left/Right: field   Cross: pick / add / job   Square: remove CPU team   Circle: leave" : "Left/Right: field   Cross: pick your fighter / job   Circle: leave"), help);
+    gs_footer(jobmenu_old() ? (host ? "Up/Down: row   Left/Right: field   {cross}: pick / add / next job   {square}: remove CPU team / prev job   {circle}: leave" : "Left/Right: field   {cross}: pick your fighter / next job   {square}: prev job   {circle}: leave")
+                            : (host ? "Up/Down: row   Left/Right: field   {cross}: pick / add / job   {square}: remove CPU team   {circle}: leave" : "Left/Right: field   {cross}: pick your fighter / job   {circle}: leave"), help);
     jobmenu_draw();
     g_layer.tag("ffao"); g_layer.publish(); prop_mark(true, std::getenv("PSPRECOMP_TAGTEAM_FFAFLASH_OLD") ? 120 : 1000);
 }

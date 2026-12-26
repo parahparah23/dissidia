@@ -88,6 +88,32 @@ def copy_tree(src, dst, skip=lambda rel: False):
                 shutil.copy2(s, d)
 
 
+CMAKE_PROGRAMS = ("cmake-gui", "ccmake", "ctest", "cpack", "cmcldeps")   # no step of a build starts them
+ZIG_LIBC = {   # platform: (folders of zig/lib/libc for other systems, the folders of zig/lib/libc/include its target uses)
+    "windows-x86_64": (("musl", "glibc", "wasi", "darwin", "freebsd", "netbsd"), ("any-windows-any",)),
+    "linux-x86_64": (("musl", "mingw", "wasi", "darwin", "freebsd", "netbsd"), ("any-linux-any", "generic-glibc", "x86-linux-any", "x86-linux-gnu")),
+}
+
+
+def toolchain_skip(rel, platform):
+    """Files and folders of the bundle a release leaves out: what only developers read, and what a player's build never opens. The Vulkan
+    headers are among them: only the core needs them, and it is built with the whole bundle. release/test_build.py builds a small game with
+    what is left."""
+    p = rel.split("/")
+    if rel.startswith(("cmake/doc", "cmake/man", "zig/doc")) or rel.endswith(".pdb"):
+        return True
+    if len(p) >= 4 and p[0] == "cmake" and p[1] == "share" and p[2].startswith("cmake-") and p[3] == "Help":
+        return True
+    if platform not in ZIG_LIBC:
+        return False
+    other, include = ZIG_LIBC[platform]
+    if p[:2] == ["cmake", "bin"]:
+        return len(p) == 3 and os.path.splitext(p[2])[0] in CMAKE_PROGRAMS
+    if p[:3] == ["zig", "lib", "libc"] and len(p) > 3:
+        return p[3] in other or (p[3] == "include" and len(p) > 4 and p[4] not in include)
+    return p[:3] in (["zig", "lib", "libtsan"], ["deps", "include", "vulkan"], ["deps", "include", "vk_video"])
+
+
 INSTALLER_FILES = ("DissidiaRecomp", "DissidiaRecomp.exe")   # = games/dissidia/tools/update.py INSTALLER_FILES
 
 
@@ -137,7 +163,7 @@ def unpack_part(archive, dest):
 
 def write_archive(arch, top, root, select, win, extra=None):
     """arch (.zip on Windows, .tar.xz otherwise) of the files under root that select(rel) keeps, below the folder `top`;
-    extra = {rel: bytes} written as well (component.json)."""
+    extra = {rel: bytes} written as well, in front of the others (component.json: the updater reads it to know which files it needs)."""
     entries = []
     for dp, dns, fns in os.walk(root):
         dns.sort()
@@ -154,7 +180,7 @@ def write_archive(arch, top, root, select, win, extra=None):
         for rel, data in extra.items():
             with open(os.path.join(tmpdir, rel), "wb") as f:
                 f.write(data)
-            entries.append((os.path.join(tmpdir, rel), rel))
+            entries.insert(0, (os.path.join(tmpdir, rel), rel))
     if os.path.exists(arch):
         os.remove(arch)
     if win:
@@ -251,13 +277,7 @@ def main():
     os.chmod(os.path.join(out, "DissidiaRecomp" + exe), 0o755)
     os.chmod(os.path.join(out, "bin", "psprecomp" + exe), 0o755)
 
-    # the bundle without what only developers read (cmake's help/manuals, zig's docs)
-    def tc_skip(rel):
-        parts = rel.split("/")
-        if rel.startswith(("cmake/doc", "cmake/man", "zig/doc")) or rel.endswith(".pdb"):
-            return True
-        return len(parts) >= 4 and parts[0] == "cmake" and parts[1] == "share" and parts[2].startswith("cmake-") and parts[3] == "Help"
-    copy_tree(a.toolchain, os.path.join(out, "toolchain"), tc_skip)
+    copy_tree(a.toolchain, os.path.join(out, "toolchain"), lambda rel: toolchain_skip(rel, a.platform))
     tj = os.path.join(out, "toolchain", "toolchain.json")
     if not os.path.isfile(tj):
         die("%s is not a toolchain bundle (no toolchain.json)" % a.toolchain)

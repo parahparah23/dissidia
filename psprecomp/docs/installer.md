@@ -46,10 +46,11 @@ of the fork.
    - Runtime CMake: `PSPRECOMP_DEPS_CMAKE` (set by `toolchain.cmake`) makes `runtime/CMakeLists.txt` and `runtime/sdk/CMakeLists.txt`
      take SDL2/FreeType/AVCODEC/zlib from `deps.cmake` instead of pkg-config; without it nothing changed for developers.
    - `psp_build.py --toolchain <bundle>` uses `toolchain.cmake` with Ninja, puts the bundle's tools on PATH, keeps zig's cache in
-     `<work>/.zig-cache`, links with `-s`, and wipes a build dir configured with another compiler.
+     `<work>/.zig-cache`, links with `-s`, and starts over in a build dir configured with another compiler (the finished game in it stays
+     until the new one takes its place).
    - Known limits: ffmpeg is built with `--disable-x86asm` (no nasm in the bundle; fine for 480x272 H.264, revisit if movie
      playback is slow); `sysctl` is patched out of ffmpeg's config.h (zig's glibc 2.28 stubs export it but the headers do not);
-     the bundle is ~630 MB unpacked (cmake docs and zig extras can be trimmed); macOS is not covered.
+     the bundle is ~630 MB unpacked (a release leaves part of it out, see "Release contents"); macOS is not covered.
    - Open for milestone 5: the core configure needs the four small generated headers of an output dir (`recomp_module.h`,
      `recomp_game_config.h`, `recomp_fingerprint.h`, `recomp.h`; binary facts and addresses, no game code) and CI has no game; the
      release workflow has to supply them (a committed header-only stub, or hydrate the shipped analysis).
@@ -69,6 +70,15 @@ of the fork.
    - **Progress page**: stage name and step count, a bar, a detail line (ninja's "Compiled 183 of 474: file"), elapsed time, an ETA
      ("About 6 minutes left", from ninja's file counter during the compile, from the overall fraction elsewhere) and an explanation
      of what the current stage does in the information panel. The step weights live in `setup/install.cpp`.
+   - **Done page**: Play now, and after a full install the disc image it was made from with its size: the game does not need it any
+     more (everything it uses is in `disc0`). The wizard only says so, it never deletes the image.
+   - **Build the game again** (`Screen::BuildAgain`): shown before the start page and before a start of the game when the game that is
+     there was not built from this release (`game_version`: `build/built_for.json`, written by `psp_build.py`, against the two fingerprints
+     of `release.json`). That is the case after an update that was cancelled or failed (the old game stays playable until the new one is
+     finished), and when a newer Setup was started and closed. Choices: build now, play the game as it is, report an issue. An install
+     without that record (built by 0.1.39 or older) is not asked.
+   - **Old release folders**: the last step of an install, rebuild or update that compiled or linked the game deletes the release folders of
+     earlier versions ("Single-file release" below).
    - **Add to Steam** (desktop only; an Options toggle, and a row on the start page of an installed game): `plan_steam` runs `games/dissidia/tools/steam_shortcut.py` (Linux, Windows; the script also serves the Steam Deck setup) to add a non-Steam shortcut to every Steam account on the machine, pointing at `DissidiaRecomp --launch` (check for an update, then play), with the game's icon and the disc's PIC1.PNG as banner. With the disc's PIC1.PNG the script also draws the full set of library pictures (`steam_art.py`: portrait capsule 600x900, wide capsule 920x430, hero 1920x620, logo 1280x400, icon 256) into a temporary folder before Steam is closed, and writes them to every account's `userdata/<id>/config/grid/` as `<appid>p.png`, `<appid>.png`, `<appid>_hero.png`, `<appid>_logo.png` (+ `<appid>.json`), `<appid>_icon.png`; if drawing fails (no Pillow / no network for its private environment) it falls back to the plain icon and PIC1 as wide capsule and hero. Steam is closed for a moment (`-shutdown`) and started again, because it rewrites its shortcut list on exit. The step is optional: no Steam installed only adds a note to the last page.
    - **Change extras** (start page of an installed game): the Extras page again, applied without a rebuild (`plan_extras`): downloads / swaps / removes the HD texture pack, adds the Japanese voices, builds the Android version once.
    - **The extras are one list for every installer**: `setup/extras.cpp` (`extras()`). Each entry has its key (install.ini), the `features.ini` line
@@ -101,15 +111,17 @@ of the fork.
    - Release layout the wizard expects (see `setup/install.h`): `DissidiaRecomp`, `bin/psprecomp`, `toolchain/`, `sdk/`,
      `game/` (= `games/dissidia`), `python/` on Windows. It remembers the install in the user's pref dir (`install.ini`).
    - Command line: `--play [DIR]` starts the installed game; `--headless --iso F --dir D` runs the install steps without a window
-     (used for tests); `--root DIR`; `--screenshots DIR` renders every page to PPM without a display (look checks).
+     (used for tests); `--root DIR`; `--screenshots DIR` renders every page to PPM without a display (look checks);
+     `--remove-old-releases --dir D` is the clean-up step (it does nothing when the game in D was not built from this release).
    - Not yet: the update check (a welcome-page row is reserved), Windows run, per-step failure hints, an installer exe / desktop
      shortcut.
 5. **Release workflow** (written 2026-11-10; the local run below works, the GitHub Actions run itself has not been run yet because nothing is pushed).
    - **Before tagging**: `games/dissidia/tools/full_regression.sh --work W --release` (the full regression plus the extended, release-only tag-team checks, games/dissidia/docs/tag-team.md "Regression: extended / release-only checks"; without `--release` the extended ones are left out).
    - `release/build_release.py --platform P --version V --work DIR` is the whole build for one platform on a Linux host: bundle
      (`toolchain/build_bundle.py`) -> header stub -> core + SDK -> wizard -> `release/assemble.py` -> `DissidiaRecomp-V-P.tar.xz`
-     (Linux) / `.zip` (Windows) + `.sha256`. Windows is cross-built; `build_bundle.py` keeps `<bundle>.host/` (host-runnable zig,
-     cmake, ninja + `toolchain-cross.cmake`) for that, and the Windows recompiler comes from a Windows runner.
+     (Linux) / `.zip` (Windows) + `.sha256` -> build test -> single file. Windows is cross-built; `build_bundle.py` keeps
+     `<bundle>.host/` (host-runnable zig, cmake, ninja + `toolchain-cross.cmake`) for that, and the Windows recompiler comes from a
+     Windows runner.
    - **Header stub** (the open question of milestone 3, solved): `psprecomp recompile <shipped analysis> --config game.toml
      --headers-only` writes the four small generated headers (`recomp.h`, `recomp_module.h`, `recomp_game_config.h`,
      `recomp_fingerprint.h`) plus a CMakeLists defining `psp::recomp` as an empty interface target, from the shipped analysis
@@ -129,11 +141,19 @@ of the fork.
      The update pages show these bodies (`games/dissidia/tools/release_notes.py`, the part above the table): a game update the releases
      `vX.Y.Z` between the installed and the offered version, an Android setup app update (`--part installer`) the releases that uploaded
      `DissidiaRecomp-Setup-<version>-android.apk` (an `installer-v` release, or a game release that built the app). Nothing to do by hand.
-   - **Release contents** (`assemble.py`): the wizard, `bin/psprecomp`, the trimmed bundle, the SDK, `game/` (whitelist: analysis
+   - **Build test** (`release/test_build.py`, step 6): a few made-up PSP instructions are recompiled and compiled with the assembled
+     folder, the way a player's PC builds the game: the generated code, the SDK's `main.cpp`, and a small program that uses every
+     library of the bundle, against `sdk/` and `sdk_v3/`, starting with an empty zig cache. A file that the bundle's copy or
+     `cmake --install --component sdk` left out fails there. It needs no game. A Windows release is tested on the Linux host with
+     `<bundle>.host`'s programs and the release's own `zig/lib`, `deps/` and SDK. By hand: `release/test_build.py <release folder> --work DIR`.
+   - **Release contents** (`assemble.py`): the wizard, `bin/psprecomp`, the bundle without what a player's build never opens
+     (`toolchain_skip`: manuals, CMake's other programs, the C libraries of other systems in `zig/lib/libc`, the Vulkan headers; 136 MB
+     and half of the files of the Windows bundle), the SDK, `game/` (whitelist: analysis
      metadata, game.toml, overlay tomls, features.ini, fx_shaders, `tools/*.py|json|txt` without tests), embedded Python on Windows
      (pinned in `toolchain/versions.json`; its `._pth` gets `..\game\tools` added), `licenses/`, `release.json` (version,
      platform, bundle identity, sha256 of every file, `rebuild_fingerprint`, `relink_fingerprint`). `assemble.py` refuses an SDK
-     built with a different bundle than the one it ships.
+     built with a different bundle than the one it ships. The runtime core needs the Vulkan headers: build it with the whole bundle, not
+     with a release's `toolchain/`.
    - **manifest.json** (what the updater downloads first): per platform asset name, url, sha256, size, `bundle_version` and the two
      fingerprints from the archive's `release.json`; plus `min_wizard_version`.
    - Licenses: pspdecrypt is GPL-3.0 and ships as a separate executable (source and license pinned in the bundle), OpenSSL 3.0
@@ -144,9 +164,11 @@ of the fork.
      `check` fetches `manifest.json` (URL written into `release.json` at assemble time: the fork's latest release,
      `PSPRECOMP_MANIFEST_URL` overrides) and prints one line (`UPDATE version=.. current=.. size=.. rebuild=0|1 relink=0|1`,
      `NOUPDATE ..` or `ERROR ..`) and always exits 0, with an 8 s network timeout, so a failed check never stops the game.
-     `apply` downloads the archive for the platform with progress lines, verifies its sha256, unpacks it to `<root>/.update`,
-     replaces only files whose hash differs (a running exe is renamed to `.old` first on Windows), deletes files the new release
-     dropped and writes `release.json` last (an interrupted update is just run again).
+     `apply` downloads the archive for the platform with progress lines, verifies its sha256, unpacks the files whose hash differs
+     from the installed ones to `<root>/.update`, replaces them once all are there and right (a running exe is renamed to `.old` first on
+     Windows), deletes files the new release dropped, with the folders that leaves empty, and writes `release.json` last (an interrupted
+     update is just run again). The archive's list of its files (`component.json`; `release.json` in the combined archive) stands at its
+     start, because a `.tar.xz` is unpacked whole up to the list. Tests: `games/dissidia/tools/test_update_apply.py`.
    - What follows an update: `rebuild=1` when the recompiler, analysis, overlay tomls, game tools or the toolchain bundle changed (the
      generated code must be regenerated and compiled: `psp_build.py`, whose stamps skip whatever is still valid), `relink=1` when only
      the prebuilt core (`sdk/`) changed (the same command relinks in seconds), neither: files only. The work folder (disc0, saves,
@@ -156,8 +178,15 @@ of the fork.
      now / Not now) and, from the start page, "Check for updates" on demand. `DissidiaRecomp --launch` is the shortcut mode for
      starting the game: check, then play at once when there is nothing to do.
    - **Opt-out**: `check_updates=0` in the work folder's `settings.ini` (the wizard writes the player's choice from the Options
-     page at install time), or `PSPRECOMP_UPDATE_CHECK=0`. In-game: Settings > System > Check for Updates writes the same `check_updates=` line (built 2026-11-10). Signed manifests: see below. Not yet: delta downloads, wizard self-restart after
+     page at install time), or `PSPRECOMP_UPDATE_CHECK=0`. In-game: Settings > System > Check for Updates writes the same `check_updates=` line (built 2026-11-10). Signed manifests: see below. Not yet: wizard self-restart after
      an update.
+   - **Downloads** (`games/dissidia/tools/fetch_changed.py`, HTTP Range requests). Of a Windows part (`.zip`) the updater fetches only the
+     file list (`component.json`) and the files that differ from the installed ones, straight out of the published archive: no other
+     release files are needed. The manifest entry's `files_sha256` is the sha256 of that list, so the signature covers every file; all of
+     them are checked before anything is replaced. A `.tar.xz`, a manifest without `files_sha256`, a server that does not know ranges or
+     anything unexpected: the whole archive. A connection that breaks is continued where it stopped, up to five times in a row without a new
+     byte; what an update that failed or was stopped left (`<root>/.update-<part>-<sha256>.part`) is continued by the next one. Tests:
+     `games/dissidia/tools/test_fetch_changed.py`.
    - **Signed manifests** (built 2026-11-10; `games/dissidia/tools/ed25519.py` is pure-Python RFC 8032, checked against the RFC vector and
      against OpenSSL both ways). If a release ships `game/update_key.pub` (the committed `games/dissidia/update_key.pub`), `update.py`
      fetches `<manifest url>.sig` and refuses a manifest with a missing or wrong signature, so a hijacked download host cannot push
@@ -304,10 +333,22 @@ Wine (`WINEDEBUG=-all`, command line only) produced the identical ELF as well.
 
 Besides the archives, each release carries `DissidiaRecomp-Setup-<version>-windows-x86_64.exe` and `DissidiaRecomp-Setup-<version>-linux-x86_64`:
 the wizard program with the assembled release folder appended as a zip (`release/make_single.py`, `setup/payload.{h,cpp}`, miniz).
-On its first start the wizard unpacks the zip into `%LOCALAPPDATA%\psprecomp\v<version>` (Linux: `~/.local/share/psprecomp/v<version>`;
-a small progress window, first start only) and runs from there; the unpacked folder contains the plain wizard, so it never unpacks
-twice. `--unpack DIR` unpacks into DIR and exits (CI uses it to check the Linux file). The updater keeps working on the unpacked
-folder. Downloading a newer single file unpacks next to the old one; the old folder can be deleted. Unpacked size is about 530 MB.
+On its first start the wizard unpacks the zip into `%LOCALAPPDATA%\DissidiaRecomp\v<version>` (Linux: `~/.local/share/psprecomp/v<version>`,
+or `$XDG_DATA_HOME/DissidiaRecomp/v<version>` when that is set; a small progress window, first start only) and runs from there; the unpacked folder contains
+the plain wizard, so it never unpacks twice. `--unpack DIR` unpacks into DIR and exits (CI uses it to check the Linux file). The updater
+keeps working on the unpacked folder.
+
+**Release folders of earlier versions.** A newer single file unpacks next to the old one. Once the game is built from the new release, the last
+step of that build deletes the old folders (`setup::old_releases`, `remove_old_releases`; test: `setup/tests/test_releases.cpp`):
+- Only folders named `v<number>...` in `<install>/setup` and in the per-user folder above, with a `release.json` of a lower or the same version. Nothing is
+  deleted when a newer release is there too, or when the wizard runs from another place (an unpacked archive). Links are never followed.
+- A folder with a file that did not come with its release (a disc image or an install folder somebody put there) is kept as it is. What
+  the tools make in it (`__pycache__`, `game/tools/.venv`, the NDK of the Android build, an unfinished download of the updater) does not count.
+- In its place stays a small folder with the wizard program and `moved_to.txt`, because Steam entries and shortcuts hold the old path: started from
+  there, the program goes on with the release named in that file (Linux: also `game/icon/icon.png`, the picture of the installer's menu entry).
+  It is a real folder and not a link: the Setups up to 0.1.39 delete through a junction when they are started again, and would empty the
+  release it leads to.
+- A folder in use (Windows) is kept until the next build; an interrupted clean-up is finished by the next one.
 
 **Release folder in the install folder (10 Dec).** Once a game is installed, the release folder lives in the install folder,
 `<install>/setup/v<version>`, not in the home folder: a single-file start with an installed game unpacks there directly, and
@@ -343,7 +384,7 @@ main's old updater). **Not yet run on the real release runners, and not tested i
 `release.json` gets `components` (version per part).
 
 **Manifest.** `components.installer` / `components.game`, per platform asset, url, sha256, size (the game's also `bundle_version`,
-`rebuild_fingerprint`, `relink_fingerprint`). `make_manifest.py --previous` takes the part a release did not build from the published
+`rebuild_fingerprint`, `relink_fingerprint`; a Windows part's also `files_sha256`, see "Downloads" above). `make_manifest.py --previous` takes the part a release did not build from the published
 manifest, its urls still pointing at the release that built it (nothing is re-uploaded). The keys old installs read (`version`,
 `platforms.<plat>` = the combined archive, `platforms.android-aarch64` = the APK) are this release's when it built them, else carried
 over.

@@ -1,5 +1,6 @@
 #include "hle/psp_hle.h"
 #include "psp_runtime.h"
+#include "psp_replay.h"
 #include "psp_scheduler.h"
 #include "psp_memory.h"
 #include "recomp.h"
@@ -151,12 +152,25 @@ static uint32_t chord_apply(uint32_t raw, int64_t now_us) {
     return out;
 }
 
+// Frame replay (psp_replay.h): the game reads the pad 30 times a second, so a tap can begin and end between two reads. The buttons pressed since the
+// frame before are given to the whole frame.
+static std::atomic<uint32_t> g_pressed{0};
+void psp_ctrl_note_pressed(uint32_t bits) { g_pressed.fetch_or(bits, std::memory_order_relaxed); }
+static uint32_t pressed_since() {
+    if (!psp_replay_on()) { g_pressed.store(0, std::memory_order_relaxed); return 0; }
+    static std::atomic<std::chrono::steady_clock::time_point> of{};
+    static std::atomic<uint32_t> bits{0};
+    const auto t = psp_display_tick();
+    if (of.exchange(t, std::memory_order_relaxed) != t) bits.store(g_pressed.exchange(0, std::memory_order_relaxed), std::memory_order_relaxed);
+    return bits.load(std::memory_order_relaxed);
+}
+
 // The pad as a read now would give it (buttons, analog x | y << 8), without writing a sample: the same sources and order
 // as write_ctrl_data (host pad / keyboard, debug-socket injections, right-stick D-pad, test script, button filter).
 static void current_pad(uint32_t* out_buttons, uint32_t* out_analog) {
     auto now = std::chrono::steady_clock::now();
     uint32_t buttons =
-        g_host_buttons.load(std::memory_order_relaxed);
+        g_host_buttons.load(std::memory_order_relaxed) | pressed_since();
     auto now_ms = std::chrono::duration_cast<
         std::chrono::milliseconds>(
             now.time_since_epoch()).count();

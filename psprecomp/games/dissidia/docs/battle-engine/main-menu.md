@@ -1,6 +1,6 @@
 # Main / Start Menu (the hub after the title screen)
 
-Written 9 Dec 2026. Tags: **[C]** confirmed from code (Ghidra export of the menu overlay `~/dissidia/ghidra_out_menu`, EBOOT export `~/dissidia/ghidra_out`, overlay image `~/dissidia/work_tsgen6/overlays/menu/data_sections.cpp`, segment base `0x089DD4C0`), **[G]** guess. Nothing was run.
+Written 9 Dec 2026. Tags: **[C]** confirmed from code (Ghidra export of the menu overlay `~/dissidia/ghidra_out_menu`, EBOOT export `~/dissidia/ghidra_out`, overlay image `~/dissidia/work_tsgen6/OVL_MENU_APP.bin`, loaded at `0x089DD4C0`), **[G]** guess. Nothing was run.
 **Address warning:** the menu overlay shares `0x089DD4C0+` with the battle overlay. Every `089Exxxx..08B5xxxx` address here is a **menu overlay** function; `0887xxxx-0891xxxx` are EBOOT. Labels are the real English strings from `~/dissidia/text_dump/mess_pk_start_menu_0.txt`, cited as `start_menu <section>/<index>`.
 Companion docs: [menu-other.md](menu-other.md) (apps launched from here, return callbacks), [menu-comm.md](menu-comm.md) (Communications), [menu-quickbattle.md](menu-quickbattle.md), [scene.md](scene.md), [modes.md](modes.md).
 

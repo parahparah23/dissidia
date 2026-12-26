@@ -15,7 +15,7 @@ cp -R "$root/work/mods/fx_shaders" "$tmp/fx"
 python3 "$here/fx_shader_preview_samples.py" "$root/work/mods/fx_shaders/manifest.json" "$tmp/fx/manifest.json" "$tmp/samples.txt"
 g++ -std=c++17 -O1 -w -I"$root/runtime/include" -o "$tmp/fx_shader_preview" \
     "$here/fx_shader_preview.cpp" "$root/runtime/src/psp_fx_shader.cpp" "$root/runtime/src/psp_fx_manifest.cpp" \
-    "$root/runtime/src/psp_ge_shader.cpp" "$root/runtime/src/psp_tex_pack.cpp" -x c "$root/runtime/src/glad.c" \
+    "$root/runtime/src/psp_ge_shader.cpp" "$root/runtime/src/psp_tex_pack.cpp" "$root/runtime/src/psp_mem_report.cpp" -x c "$root/runtime/src/glad.c" \
     -lEGL -lz -ldl
 PSPRECOMP_FX_SHADERS_DIR="$tmp/fx" "$tmp/fx_shader_preview" "$tmp/samples.txt" "${1:-$tmp/sheet.png}" 2>"$tmp/log.txt" \
     || { cat "$tmp/log.txt"; exit 1; }

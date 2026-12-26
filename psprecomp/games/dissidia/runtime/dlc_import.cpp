@@ -132,7 +132,7 @@ Result import_folder(const std::string& src, const std::string& mods_dir) {
         for (auto it = fs::recursive_directory_iterator(fs::u8path(src), ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
             const std::string n = it->path().filename().u8string();
             if (n == "PARAM.SFO" || n == "DISSIDIA.BIN") {
-                r.text = "Not installed: this is a save, not DLC. Import saves in Settings > Saves (Triangle in the save list).";
+                r.text = "Not installed: this is a save, not DLC. Import saves in Settings > Saves, or with Manage saves in the save list.";
                 return r;
             }
         }

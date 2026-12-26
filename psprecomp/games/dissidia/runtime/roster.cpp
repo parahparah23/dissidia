@@ -67,6 +67,7 @@ void psp_func_trace_enable();   // runtime/src/psp_dispatch.cpp
 #include "ability_merge.h"
 #include "extras_merge.h"
 #include "menu_layer.h"
+#include "prompt_glyphs.h"
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: <mods>/<folder>/install of the mod folders that are on
 
 void dissidia_net_packs_abilities(std::vector<std::pair<std::string, std::vector<uint16_t>>>* out, std::vector<int>* chars);   // net_packs.cpp
@@ -1839,8 +1840,7 @@ void roster_frame_impl(uint8_t* rdram, recomp_context* ctx) {
     if (!show) { if (g_hint_up) { layer.begin(2); layer.publish(); g_hint_up = false; } return; }
     static bool once = false; if (!once) { once = true; std::fprintf(stderr, "[ROSTER] page hint: first draw (page %d of %d)\n", g_page + 1, g_pages); }
     layer.begin(2);
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "L / R   Page %d / %d", g_page + 1, g_pages);
+    const std::string buf = dissidia::prompt_text("{l} / {r}   Page ") + std::to_string(g_page + 1) + " / " + std::to_string(g_pages);
     const float w = layer.text(buf, true, 6.0f, 0, 0, dissidia::LayerColor{255, 255, 255, 1.f}, true);
     const float x = 476.f - w - 8.f, y = 36.f;
     layer.band(x - 4.f, y, 476.f, y + 12.f, [&](float, float) { return dissidia::LayerColor{14, 18, 50, 0.72f}; });

@@ -259,3 +259,13 @@ void psp_display_set_vblank_hz(int hz);
 /// (default 1000). The game module turns it on only where its own logic does not depend on the vblank clock.
 void psp_display_set_unlocked(bool on);
 bool psp_display_unlocked();
+
+/// Loading turbo, for a loop of the game that draws frames until a file is in (the game module brackets the loop with it, on the
+/// loop's thread): when file callbacks ran in a vblank wait, that frame does not sleep. The game's clock moves on to the vblank
+/// instead, so the game sees the frames it would have seen. At most one picture per vblank period is shown meanwhile.
+void psp_display_load_hurry(bool on);
+
+/// While on, the vblank wait leaves the file callbacks to the next other thread that comes to a callback wait, one per check
+/// (the sound thread: one per block). For a game module during a fight: the file read that a callback starts then holds up no
+/// frame. Any thread.
+void psp_kernel_callbacks_elsewhere(bool on);

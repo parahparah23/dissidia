@@ -16,6 +16,16 @@ project(psprecomp_game CXX C)
 # (see the same line in runtime/CMakeLists.txt; an Android copy drifted from a PC copy from frame 1).
 add_compile_options(-ffp-contract=off)
 
+# No debug info in the objects: zig's clang writes it without being asked, and it is four fifths of every object and library. It changes
+# no code, and the release's link leaves it out. PSPRECOMP_DEBUG_INFO=ON puts it in (source lines for a debugger, addr2line or the
+# module offset in a player's crash report; link without -s then).
+option(PSPRECOMP_DEBUG_INFO "Debug info in the objects" OFF)
+if(PSPRECOMP_DEBUG_INFO)
+    add_compile_options(-g)
+elseif(ANDROID OR NOT CMAKE_CXX_FLAGS MATCHES "(^| )-g")   # a -g of your own stays; the NDK always passes one
+    add_compile_options($<$<NOT:$<CONFIG:Debug,RelWithDebInfo>>:-g0>)
+endif()
+
 # Optional x86-64-v3 build (AVX2/BMI/F16C/LZCNT/MOVBE, tuned for Zen 2). Contraction stays off, so results are bit-identical to the
 # baseline build. Shipped as psprecomp_runtime.v3 next to the baseline binary, which execs it when the CPU supports it (main.cpp).
 set(PSPRECOMP_X86_LEVEL "" CACHE STRING "x86-64 level for this build: empty = baseline, v3 = -march=x86-64-v3 -mtune=znver2")

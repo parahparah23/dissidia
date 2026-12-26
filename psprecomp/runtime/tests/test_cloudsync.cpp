@@ -1,18 +1,23 @@
 // Host test for cloud sync (psp_cloudsync): two simulated installs (a US and an EU one) syncing through a folder
 // provider: first upload, download across regions, no-op resync, one-sided changes, conflicts (never silent, both
-// resolutions, backups), damaged downloads, unsafe containers and the content hash.
+// resolutions, backups), damaged downloads, unsafe containers, the content hash, and a game that saves and loads while a
+// sync is running.
 #include "psp_cloudsync.h"
 #include "psp_savebackup.h"
 #include "psp_savemgr.h"
 #include "cloud_fixture.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
+#include <thread>
 #ifndef _WIN32
 #include <unistd.h>   // mkdtemp (macOS declares it only here)
 #endif
@@ -28,6 +33,23 @@ static const Item* find(const std::vector<Item>& v, const std::string& sfx) {
     return nullptr;
 }
 static int count(const std::vector<Item>& v, Action a) { int n = 0; for (auto& i : v) n += i.action == a; return n; }
+
+// A provider with something happening on this device while the network is busy: `during` runs inside each call, with its name.
+struct Busy : Provider {
+    std::unique_ptr<Provider> p;
+    std::function<void(const std::string& call, const std::string& name)> during;
+    explicit Busy(const std::string& dir) : p(make_folder_provider(dir)) {}
+    void at(const char* call, const std::string& name) { if (during) during(call, name); }
+    std::string label() const override { return p->label(); }
+    std::string list(std::vector<RemoteItem>* out) override { at("list", ""); return p->list(out); }
+    std::string get(const std::string& n, Bytes* out) override { at("get", n); return p->get(n, out); }
+    std::string put(const std::string& n, const Bytes& d) override { at("put", n); return p->put(n, d); }
+    std::string remove(const std::string& n) override { at("remove", n); return p->remove(n); }
+};
+static Meta meta_of(Provider& p, const std::string& sfx) {
+    Bytes b;
+    return p.get(sfx + ".meta", &b).empty() ? meta_from_text(std::string(b.begin(), b.end())) : Meta{};
+}
 static int backups(const Dev& d) {
     int n = 0; std::error_code ec;
     if (fs::exists(d.root + "/backup", ec)) for (auto& e : fs::directory_iterator(d.root + "/backup")) { (void)e; ++n; }
@@ -326,6 +348,136 @@ int main() {
         make_save(E.saves(), "ULUS98765DATA00", "SOME OTHER GAME", "", "DATA.BIN", 9);
         auto found = psp_savemgr::scan(E.saves());
         CHECK(found.size() == 1 && found[0].name == "ULUS10566ExtGameData00");
+    }
+
+    // the game goes on while a sync waits for the network: it saves, loads and creates saves in between
+    {
+        const std::string cloud3 = T + "/cloud3";
+        auto cloud = make_folder_provider(cloud3);
+        Dev A3{T + "/playA", "ULUS10566"}, B3{T + "/playB", "ULES01505"};
+        const char* const kTitle = "DISSIDIA 012 FINAL FANTASY";
+        make_save(A3.saves(), "ULUS10566GameData00", kTitle, "PLAYER: Ender", "DISSIDIA.BIN", 1);
+        make_save(A3.saves(), "ULUS10566GameData01", kTitle, "PLAYER: Ender", "DISSIDIA.BIN", 2);
+        sync_all(*cloud, A3.opts());
+        sync_all(*cloud, B3.opts());
+        const auto data = [](const Dev& d, const char* sfx) { return slurp(d.dir(sfx) / "DISSIDIA.BIN"); };
+
+        // the gate is free during every call to the network, and taken by nobody afterwards
+        std::mutex gate;
+        Busy net(cloud3);
+        int calls = 0, held = 0;
+        Options oa = A3.opts();
+        oa.gate = &gate;
+        net.during = [&](const std::string&, const std::string&) {
+            ++calls;
+            std::thread([&] { if (gate.try_lock()) gate.unlock(); else ++held; }).join();
+        };
+        A3.change("GameData00", "DISSIDIA.BIN", 21);
+        B3.change("GameData01", "DISSIDIA.BIN", 22);
+        sync_all(*cloud, B3.opts());
+        r = sync_all(net, oa, &err);
+        CHECK(err.empty() && count(r, Action::Pushed) == 1 && count(r, Action::Pulled) == 1 && calls >= 6 && held == 0);
+        CHECK(gate.try_lock());
+        gate.unlock();
+        // ... and while someone else holds it no save is read or replaced
+        A3.change("GameData00", "DISSIDIA.BIN", 23);
+        net.during = nullptr;
+        gate.lock();
+        std::atomic<bool> done{false};
+        std::thread t([&] { sync_all(net, oa); done = true; });
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK(!done && meta_of(*cloud, "GameData00").hash != hash_save(A3.dir("GameData00").string()));
+        gate.unlock();
+        t.join();
+        CHECK(meta_of(*cloud, "GameData00").hash == hash_save(A3.dir("GameData00").string()));
+        sync_all(*cloud, B3.opts());
+
+        // the game saves again before the upload: what goes up fits its .meta, so the other device can take it
+        A3.change("GameData00", "DISSIDIA.BIN", 24);
+        net.during = [&](const std::string& call, const std::string&) { if (call == "list") A3.change("GameData00", "DISSIDIA.BIN", 25); };
+        r = sync_all(net, oa);
+        CHECK(find(r, "GameData00")->action == Action::Pushed);
+        r = sync_all(*cloud, B3.opts());
+        CHECK(find(r, "GameData00")->action == Action::Pulled && data(B3, "GameData00") == data(A3, "GameData00"));
+        // ... and during the upload: the newer save goes up next time
+        A3.change("GameData00", "DISSIDIA.BIN", 26);
+        net.during = [&](const std::string& call, const std::string& n) { if (call == "put" && n == "GameData00.save") A3.change("GameData00", "DISSIDIA.BIN", 27); };
+        sync_all(net, oa);
+        net.during = nullptr;
+        r = sync_all(net, oa);
+        CHECK(find(r, "GameData00")->action == Action::Pushed);
+        r = sync_all(*cloud, B3.opts());
+        CHECK(find(r, "GameData00")->action == Action::Pulled && data(B3, "GameData00") == data(A3, "GameData00"));
+
+        // the game writes a save while a newer one of the other device comes down: both changed, nothing is replaced
+        B3.change("GameData00", "DISSIDIA.BIN", 31);
+        sync_all(*cloud, B3.opts());
+        net.during = [&](const std::string& call, const std::string& n) { if (call == "get" && n == "GameData00.save") A3.change("GameData00", "DISSIDIA.BIN", 32); };
+        const int before = backups(A3);
+        r = sync_all(net, oa);
+        const Bytes mine = data(A3, "GameData00");
+        CHECK(find(r, "GameData00")->action == Action::Conflict && mine != data(B3, "GameData00") && backups(A3) == before);
+        net.during = nullptr;
+        r = sync_all(net, oa);
+        CHECK(find(r, "GameData00")->action == Action::Conflict && data(A3, "GameData00") == mine);
+        CHECK(resolve_conflict(net, oa, "GameData00", Choice::KeepRemote).action == Action::Pulled && data(A3, "GameData00") == data(B3, "GameData00"));
+        // ... also in a slot that was empty when the sync looked
+        make_save(B3.saves(), "ULES01505GameData02", kTitle, "PLAYER: Tidus", "DISSIDIA.BIN", 33);
+        sync_all(*cloud, B3.opts());
+        net.during = [&](const std::string& call, const std::string& n) {
+            if (call == "get" && n == "GameData02.save") make_save(A3.saves(), "ULUS10566GameData02", kTitle, "PLAYER: Ender", "DISSIDIA.BIN", 34);
+        };
+        r = sync_all(net, oa);
+        CHECK(find(r, "GameData02")->action == Action::Conflict && data(A3, "GameData02") != data(B3, "GameData02"));
+        CHECK(resolve_conflict(net, oa, "GameData02", Choice::KeepLocal).action == Action::Pushed);
+        sync_all(*cloud, B3.opts());
+        // ... and a save deleted here meanwhile does not come back by itself in this run
+        B3.change("GameData02", "DISSIDIA.BIN", 35);
+        sync_all(*cloud, B3.opts());
+        net.during = [&](const std::string& call, const std::string& n) { if (call == "get" && n == "GameData02.save") fs::remove_all(A3.dir("GameData02")); };
+        r = sync_all(net, oa);
+        CHECK(find(r, "GameData02")->action == Action::Skipped && !fs::exists(A3.dir("GameData02")));
+        net.during = nullptr;
+
+        // a save the running game has loaded stays; when the game writes it, that is a conflict and not a silent loss
+        B3.change("GameData00", "DISSIDIA.BIN", 41);
+        B3.change("GameData01", "DISSIDIA.BIN", 42);
+        sync_all(*cloud, B3.opts());
+        oa.in_use = [](const std::string& s) { return s == "GameData00"; };
+        r = sync_all(net, oa);
+        CHECK(find(r, "GameData00")->action == Action::Skipped && data(A3, "GameData00") != data(B3, "GameData00"));
+        CHECK(find(r, "GameData01")->action == Action::Pulled && data(A3, "GameData01") == data(B3, "GameData01"));
+        A3.change("GameData00", "DISSIDIA.BIN", 43);
+        r = sync_all(net, oa);
+        CHECK(find(r, "GameData00")->action == Action::Conflict && meta_of(*cloud, "GameData00").hash == hash_save(B3.dir("GameData00").string()));
+        CHECK(resolve_conflict(net, oa, "GameData00", Choice::KeepLocal).action == Action::Pushed);
+        sync_all(*cloud, B3.opts());
+        // ... loaded while the download runs
+        B3.change("GameData00", "DISSIDIA.BIN", 44);
+        sync_all(*cloud, B3.opts());
+        bool loaded = false;
+        oa.in_use = [&](const std::string& s) { return loaded && s == "GameData00"; };
+        net.during = [&](const std::string& call, const std::string& n) { loaded |= call == "get" && n == "GameData00.save"; };
+        r = sync_all(net, oa);
+        CHECK(find(r, "GameData00")->action == Action::Skipped && data(A3, "GameData00") != data(B3, "GameData00"));
+        // ... the next start (nothing in use) takes it
+        oa.in_use = nullptr;
+        r = sync_all(net, oa);
+        CHECK(find(r, "GameData00")->action == Action::Pulled && data(A3, "GameData00") == data(B3, "GameData00"));
+
+        // deleted on the other device: a save in use stays for now, one written meanwhile stays and goes up again
+        fs::remove_all(B3.dir("GameData00"));
+        CHECK(delete_remote(*cloud, B3.opts(), "GameData00").action == Action::Removed);
+        oa.in_use = [](const std::string& s) { return s == "GameData00"; };
+        net.during = nullptr;
+        r = sync_all(net, oa);
+        CHECK(find(r, "GameData00")->action == Action::Skipped && fs::exists(A3.dir("GameData00")));
+        oa.in_use = nullptr;
+        net.during = [&](const std::string& call, const std::string& n) { if (call == "get" && n == "GameData00.meta") A3.change("GameData00", "DISSIDIA.BIN", 45); };
+        r = sync_all(net, oa);
+        CHECK(find(r, "GameData00")->action == Action::Pushed && fs::exists(A3.dir("GameData00")));
+        CHECK(!meta_of(*cloud, "GameData00").deleted && meta_of(*cloud, "GameData00").hash == hash_save(A3.dir("GameData00").string()));
+        std::printf("   play during a sync: ok\n");
     }
 
     std::error_code ec;
