@@ -77,6 +77,7 @@ bool g_dissidia_entr_tight = false;   // the shot is a start-of-battle banter's:
 bool g_dissidia_entr_more = false;    // another banter follows this one at once: no ease out to the game's camera between them
 uint32_t g_dissidia_entr_actor = 0; float g_dissidia_entr_pose_at = 0.f, g_dissidia_entr_until = 0.f, g_dissidia_entr_t0 = 0.f, g_dissidia_entr_scale = 1.f;
 uint32_t g_dissidia_vic_actor = 0;   // the winner of a finished tag battle (tagteam.cpp): vic_frame
+uint32_t g_dissidia_entr_shown = 0;    // the fighter of the banter shot on the screen (the next one's starts kBanterLead later)
 #include <atomic>
 extern std::atomic<bool> g_ge_resim;   // psp_render_queue.cpp: a rollback re-simulation is running
 float dissidia_frame_seconds();        // framerate.cpp: how much of the game's time the running frame takes (< 0: not in even steps)
@@ -292,7 +293,7 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
         // starts kBanterLead ticks later; until then the previous shot stays (the last banter's last frame, or retail's
         // frozen camera for the first banter).
         if (since < kBanterLead) { if (have_b && age >= last_b_age && age - last_b_age < 120.f) { for (int i = 0; i < 3; i++) { E[i] = last_bE[i]; F[i] = last_bF[i]; } g_entr_fov = last_bfov; *w = 1.f; return true; } return false; }
-        since -= kBanterLead;
+        since -= kBanterLead; g_dissidia_entr_shown = g_dissidia_entr_actor;
         const int nk = static_cast<int>(sizeof ks / sizeof ks[0]);
         K c = since < 0.f ? ks[0] : ks[nk - 1];
         for (int i = 0; i + 1 < nk; i++) if (since >= ks[i].t && since < ks[i + 1].t) { const float u = (since - ks[i].t) / (ks[i + 1].t - ks[i].t);

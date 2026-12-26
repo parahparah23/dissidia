@@ -118,6 +118,12 @@ bool burst();
 struct Man { float pos[3], floor; };
 constexpr int kMen = 14;                                      // two fighters and ten more of a tag team, and some to spare
 void set_men(const Man* m, int n);
+/// Who speaks in such a scene: the player sits in front of him. fwd: his facing (x, z). id 0: nobody known, the shot decides.
+/// clear: how much of the way from his chest to each seat (seat_before) the stage leaves free, 1 = all of it.
+constexpr int kSeats = 9;
+struct Speaker { unsigned id = 0; float pos[3] = {}, fwd[2] = {}, height = 0, clear[kSeats] = {1, 1, 1, 1, 1, 1, 1, 1, 1}; };
+void seat_before(const Speaker& s, int i, float eye[3]);   // the i-th place to try, best first
+void set_speaker(const Speaker& s);
 constexpr float kEyes = 1.2f;
 bool floor_at(float x, float z, float* y);   // the floor under the fighter within 3 m of there, in such a scene
 float fade();                     // how bright the scene is shown (1 = normal): it goes dark for a moment while the viewer changes place
@@ -126,6 +132,11 @@ bool sphere_visible(const float centre[3], float radius);
 /// Recording for replay: the pictures made from it are seen a little later. rebase_camera: the viewer stays where the last picture had them, the scene is given
 /// with this camera from now on. slack: what sphere_visible lets the head turn meanwhile (tangent of the angle; 0: nothing). false: the game's camera went elsewhere, now or in the last 0.3 s.
 bool rebase_camera(const float view43[12]);
+/// What a recording was made for (the viewer's place, who speaks): asked at its camera, given back with every picture made from it. A new speaker's seat waits for
+/// the first recording that has its view; after any other change of place the scene stays dark until then.
+struct Made { unsigned seat = 0, speaker = 0; bool all = true; };
+Made made();
+void show_made(const Made&);
 void set_cull_slack(float slack);
 // Views 1 (at rest) and 2 stand where the game's camera does not: where the player's eyes are in the world and the chests of his fighter and of
 // the target (without one: his fighter's again), for the fade of walls between them. view: the game camera's 4x3 view matrix (GE layout). false: the picture is the game camera's, or nobody to look at.

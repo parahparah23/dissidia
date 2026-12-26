@@ -130,7 +130,7 @@ int main() {
         sees(eye[0], eye[1], eye[2]); assert(std::fabs(o[0]) < 1e-3 && std::fabs(o[1]) < 1e-3 && std::fabs(o[3]) < 1e-3);
         assert(chest[0] - eye[0] > 3);
     }
-    set_duel(me, north, 2); set_camera(still);                                     // a new target: dark first, then facing it
+    test_clock(800); set_duel(me, north, 2); set_camera(still);                    // a new target: dark first, then facing it
     assert(ahead(8, 1, -10, 16.5, 14.5));
     test_clock(100); set_camera(still);
     assert(ahead(0, 1, -30, 28.5, 26.5) && std::fabs(stick_turn()) < 0.2 && fade() < 1.f);
@@ -163,10 +163,16 @@ int main() {
     }
     const float aside[3] = {3, 0, -30}; set_duel(me, aside, 2); set_camera(still);  // a small move of the same target turns nothing
     assert(ahead(0, 1, -30, 28.5, 26.5));
-    const float off_[3] = {42, 0, -38}; set_duel(me, off_, 3); set_camera(still);   // a target 50 m away, to one side: the player's fighter stays in sight
+    test_clock(800); const float off_[3] = {42, 0, -38}; set_duel(me, off_, 3); set_camera(still);   // a target 50 m away, to one side: the player's fighter stays in sight
     test_clock(100); set_camera(still);
     assert(ahead(0, 1, -10, 9, 7) && std::fabs(sees(42, 1, -38)) < 0.25);
-    set_duel(me, north, 2); set_camera(still); test_clock(100); set_camera(still);
+    {   // the lock moves on several times in a row: one step, to the last of them; a new target that is in view already: none
+        const float a1[3] = {0, 0, 20}, a2[3] = {-30, 0, -10}, a3[3] = {4, 0, -30}; int dark = 0; bool was = false;
+        const auto run = [&](const float* foe, unsigned id, int ms) { for (int i = 0; i < ms / 20; i++) { set_duel(me, foe, id); set_camera(still); test_clock(20); const bool now = fade() < 0.5f; dark += now && !was; was = now; } };
+        test_clock(800); run(a1, 11, 200); run(a2, 12, 160); run(a1, 13, 160); run(north, 2, 1500); assert(dark == 2 && ahead(0, 1, -30, 28.5, 26.5));   // the first at once, then one for the rest
+        dark = 0; run(a3, 14, 1000); assert(dark == 0 && ahead(0, 1, -30, 29.5, 25.5));
+        run(north, 2, 1000); assert(dark == 0);
+    }
     {   // a summon holds the fight: the game's camera stands still and says nothing for seconds, and the others stand far apart. The view stays at the player's fighter
         const float a1[3] = {60, 0, 40}, a2[3] = {-20, 12, 60};
         const auto held = [&](int ms) { for (int i = 0; i < ms / 20; i++) { test_clock(20); note_fighter(me); note_fighter(a1); note_fighter(a2); set_camera(still); } };
@@ -225,6 +231,20 @@ int main() {
         float y = 0; assert(floor_at(1, -5, &y) && y == 0 && floor_at(50, -4, &y) && y == 7 && !floor_at(10, -5, &y));
         Man six[6]; for (int i = 0; i < 6; i++) six[i] = {{20.f * i, 0, 0}, float(i)}; set_men(six, 6); assert(floor_at(100, 0, &y) && y == 5);   // a free-for-all: the sixth counts too
         set_men(nullptr, 0); assert(!floor_at(1, -5, &y));
+    }
+    {   // who speaks is known: the player sits before him, whatever stands nearer to the game's camera, stays through its cuts, and nobody blocks the view
+        const Man two[3] = {{{0, 0, -5}, 0}, {{30, 0, 0}, 0}, {{31, 0, 1.4f}, 0}};   // the third stands right in front of the speaker, a little to one side
+        Speaker s; s.id = 7; s.pos[0] = 30; s.fwd[1] = 1; s.height = 1.6f; set_men(two, 3); set_speaker(s); show_made(made()); begin_picture(); set_camera(still);
+        assert(ahead(30, 1.4, 0, 3.2, 2.4)); const double at = o[3];
+        assert(std::fabs(sees(31, 1.4, 1.4)) > 0.3 || o[3] < 0);
+        const float jump[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, -50, 0, 0};
+        for (const float* v : {jump, jump, still, still}) set_camera(v);
+        assert(ahead(30, 1.4, 0, 3.2, 2.4) && std::fabs(o[3] - at) < 1e-3);
+        s.id = 8; s.pos[0] = 0; s.pos[2] = -5; set_speaker(s); show_made(made()); set_camera(still); assert(ahead(0, 1.4, -5, 3.2, 2.4));
+        s.pos[0] = 12; set_speaker(s); show_made(made()); set_camera(still); assert(ahead(12, 1.4, -5, 3.2, 2.4)); s.pos[0] = 0; set_speaker(s); show_made(made()); set_camera(still);   // put somewhere else: seen from the front there at once
+        s.id = 9; s.clear[0] = s.clear[1] = 0.3f; set_speaker(s); show_made(made()); set_camera(still); { float e0[3], e2[3]; seat_before(s, 0, e0); seat_before(s, 2, e2);   // a rock there: further round
+            sees(e2[0], 1.4, e2[2]); assert(std::fabs(o[3]) < 0.05); sees(e0[0], 1.4, e0[2]); assert(std::fabs(o[3]) + std::fabs(o[0]) > 0.3); }
+        set_speaker({}); show_made(made()); set_men(nullptr, 0);
     }
     set_burst(true, true); begin_picture(); assert(eyes_now().window && !eyes_now().burst && burst() && fade() == 1.f);   // an EX Burst: the 3D window in every view
     set_burst(false); begin_picture();
@@ -287,8 +307,9 @@ int main() {
         }
         // recording for replay: after a cut of the game's camera nothing may be left out until the viewer's new place is found
         float shot[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1, -5};
-        set_camera(shot); rebase_camera(shot); test_clock(400); assert(rebase_camera(shot));
-        shot[9] = 6; assert(!rebase_camera(shot)); test_clock(100); assert(!rebase_camera(shot)); test_clock(250); assert(rebase_camera(shot));
+        const auto shows = [] { for (int i = 0; i < 9; i++) show_made(made()); };
+        set_camera(shot); rebase_camera(shot); test_clock(400); shows(); assert(rebase_camera(shot));
+        shot[9] = 6; assert(!rebase_camera(shot)); test_clock(100); assert(!rebase_camera(shot)); test_clock(250); assert(!rebase_camera(shot)); shows(); assert(rebase_camera(shot));   // (a hitch: time alone is not enough)
         // a white flash becomes a dim grey, evenly; black, grey below it and strong colours stay
         uint8_t white[4] = {255, 255, 255, 200}, black[4] = {0, 0, 0, 255}, red[4] = {255, 40, 0, 90};
         dim_flash(white); dim_flash(black); dim_flash(red);

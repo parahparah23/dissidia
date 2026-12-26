@@ -1881,7 +1881,7 @@ static bool rect_covers_screen(const std::vector<PackedVertex>& v) {
 // previews) goes on the flat panel. packed: the CPU-transformed vertices (null for a GPU-transformed draw).
 // Where the fighters are in the game's own picture this frame (from their draws, before the 2D comes): place and depth.
 static VrMark g_vr_marks[8], g_vr_tag;
-static bool g_vr_played = false;   // the last picture came from a recording
+static psp_vr::Made g_vr_made; static bool g_vr_played = false;   // the last picture came from a recording
 static bool g_vr_recording = false; static std::vector<std::array<float, 3>> g_vr_men;   // one is being made: where the fighters are in it
 static int g_vr_nmarks = 0;
 static uint32_t g_vr_marks_at = ~0u;
@@ -2004,8 +2004,9 @@ static void vr_note_draw(const GeState& st) {
     const float* c = st.view_matrix; const float len = c[0] * c[0] + c[3] * c[3] + c[6] * c[6];
     if (g_vr_cam_frame != g_present_count && len > 0.98f && len < 1.02f) {
         g_vr_cam_frame = g_present_count;
-        if (g_vr_recording && g_vr_played && !psp_vr::eyes_now().window) psp_vr::set_cull_slack(psp_vr::rebase_camera(st.view_matrix) ? 0.27f : 1e6f);   // the viewer moves only with the pictures shown; a cut: nothing is left out
-        else { if (g_vr_recording) for (const auto& q : g_vr_men) psp_vr::note_fighter(q.data()); psp_vr::set_camera(st.view_matrix); if (g_vr_recording) psp_vr::set_cull_slack(0.27f); else g_vr_played = false; }
+        const psp_vr::Made made = psp_vr::made(); g_vr_made = made;
+        if (g_vr_recording && g_vr_played && !psp_vr::eyes_now().window) { g_vr_made.all = !psp_vr::rebase_camera(st.view_matrix); psp_vr::set_cull_slack(g_vr_made.all ? 1e6f : 0.27f); }   // the viewer moves only with the pictures shown; a cut: nothing is left out
+        else { psp_vr::show_made({made.seat, made.speaker, true}); if (g_vr_recording) for (const auto& q : g_vr_men) psp_vr::note_fighter(q.data()); psp_vr::set_camera(st.view_matrix); if (g_vr_recording) psp_vr::set_cull_slack(0.27f); else g_vr_played = false; }
         std::copy(st.view_matrix, st.view_matrix + 12, g_vr_view); std::copy(st.proj_matrix, st.proj_matrix + 16, g_vr_viewproj);
         const GeViewportDepth vp = compute_state_viewport_depth(st); g_vr_depth = {vp.near_z, vp.far_z, map_depth_func(st.depth_func, depth_range_reversed(vp))};
     }
@@ -2345,7 +2346,7 @@ static void vr_place_matrix(int eye, const VrPlace& p, const psp_vr::WorldMark* 
 }
 // Frame replay (psp_ge_draw.h) in a headset: what the eyes' matrices of every picture made from a recording are computed from.
 struct VrTake {
-    unsigned long long id = 0; bool full = false, cam = false;
+    unsigned long long id = 0; bool full = false, cam = false; psp_vr::Made made;
     float v0[12], p0[16], v1[12], p1[16];
     std::vector<VrPlace> places; std::vector<psp_vr::WorldMark> marks; std::vector<std::array<float, 3>> was, men;   // was: where each mark was on the game frame before
     bool scene = false, hud = false; uint32_t frame = 0, parts = 0, gen = 0;   // its target and its HUD as recorded: the next recording may be in the same ones before this is shown
@@ -11524,7 +11525,7 @@ bool ge_draw_take_end(GeTakeFrame* out) {
     g_tk_cur.glow = g_tk_cur.slot >= 0 && g_glow[g_tk_cur.slot].used;
     if (VrTake* t = g_vr_rec) {
         g_vr_rec = nullptr;
-        psp_vr::set_cull_slack(0); g_vr_recording = false; t->men = g_vr_men;
+        psp_vr::set_cull_slack(0); g_vr_recording = false; t->men = g_vr_men; t->made = g_vr_made;
         if (const int i = g_tk_cur.slot; i >= 0) {
             const VrHud& L = g_vr_hud[i];
             t->scene = g_targets[i].vr_scene; t->frame = g_targets[i].vr_frame; t->hud = L.fbo && L.frame == t->frame; t->parts = L.parts; t->gen = L.gen;
@@ -11634,6 +11635,7 @@ static bool vr_take_eyes(const GeTakeFrame& f, float t, vkgl::TakeEyes& out) {
     if (k.cam) {
         float v[12], p[16]; ip_lerp(v, k.v0, k.v1, t, 12); ip_lerp(p, k.p0, k.p1, t, 16);
         for (const auto& m : k.men) psp_vr::note_fighter(m.data());
+        psp_vr::show_made(k.made);
         psp_vr::set_camera(v);
         std::memcpy(g_vr_view, v, sizeof v); std::memcpy(g_vr_viewproj, p, sizeof p);
     }
