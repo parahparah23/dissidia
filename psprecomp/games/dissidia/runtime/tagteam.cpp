@@ -5,6 +5,7 @@
 //   PSPRECOMP_TAGTEAM=1        turn the spike on
 //   PSPRECOMP_TAGTEAM_EXTRAS=n 1 = the enemy's second fighter, 2 = the human's partner, 3 = both (default)
 //   PSPRECOMP_TAGTEAM_LOG=1    log what the hook does
+#include "hle/psp_audio_sink.h"
 #include "psp_vr.h"
 #include "psp_env_gen.h"
 #include <utility>
@@ -11576,6 +11577,13 @@ void ko_oneround() {
         if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs battle phase 4 (finish) put back to 3 after the KO swap\n", age / 60.0f);
     }
     spawn_busy_tick();
+    {   // A tag-in loads and builds its fighter in one step (about 115 ms on a Quest 3): the sound queue is filled up before it, else the sound cuts out. PSPRECOMP_AUDIO_LEAD_OLD=1: off.
+        static const bool lead_old = ENV_HOT("PSPRECOMP_AUDIO_LEAD_OLD") != nullptr;
+        bool soon = !g_late_q.empty() || !g_late_load.empty();
+        for (const SlotCallin& c : g_slot_callin) soon |= c.due - age < 360.f;   // (6 s: its files load up to 5 s ahead)
+        for (const DownRec& d : g_downrec) soon |= std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age < 360.f;
+        if (soon && !lead_old) psp_audio_lead();
+    }
     for (size_t i = 0; i < g_slot_callin.size();) {
         SlotCallin& c = g_slot_callin[i];
         int k = -1; for (uint32_t q = 0; q < 2; q++) if (srd(g_bs + 56u + 4u * q) == c.S) k = static_cast<int>(q);
@@ -15820,7 +15828,7 @@ void pool_own_sweep() {
         if (kind != 3 && (c <= 0 || still(c))) { kept++; if (g_log) std::fprintf(stderr, "[POOLGEN]   kept %08X (%u B, %s, char %d: %s)\n", b[0], b[4], kind == 1 ? "load" : "spawn", c, c <= 0 ? "no character" : "still loaded"); continue; }
         call(0x0885C538u, pool, b[0], b[1]); n[kind & 3]++; bytes += b[4]; if (kind == 3) ports = true;
     }
-    if (ports) { g_port_hud = 0; g_port_obj.clear(); g_port_pic_char.clear(); g_port_sum.clear(); g_port_orig_pic[0] = g_port_orig_pic[1] = 0; g_port_node[0] = g_port_node[1] = g_port_node_orig[0] = g_port_node_orig[1] = 0; }
+    if (ports) { g_port_obj.clear(); g_port_sum.clear(); }   // only the freed sprites: the new battle's HUD is made before this runs, and forgetting it left the big panel on the first opponent from the 2nd battle on
     static int lg = 0; if (lg++ < 40) std::fprintf(stderr, "[POOLGEN] setup: %u KB of the earlier battles' blocks freed (load %d, spawn %d, portrait %d blocks), %d kept (character still loaded / unknown), %d already gone\n",
                                                  bytes >> 10, n[1], n[2], n[3], kept, stale);
 }

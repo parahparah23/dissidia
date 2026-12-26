@@ -66,6 +66,8 @@ uint64_t g_dump_frames = 0, g_dump_nonzero = 0;
 // with multi-ms stalls, so keep a little more than that queued.
 int g_lat_ms = 64;
 bool g_adapt = false;   // each source's own depth instead
+constexpr int kLeadMs = 160;   // the depth while a long step of the game is about to come (psp_audio_lead)
+std::atomic<Clock::rep> g_lead_until{0};
 int g_dev_samples = 1024;
 bool g_stats = false;
 uint64_t g_cb_count = 0, g_clip_frames = 0, g_cb_late = 0;
@@ -121,6 +123,8 @@ void mix(int16_t* out, int frames) {
                 // live (pushed within the last 100 ms), not a sound that ended.
                 if (live) {
                     s.underruns++;
+                    static int said = 0;
+                    if (said < 40) { said++; std::fprintf(stderr, "[AUDIO] src%d ran dry: %.0f ms since its last push\n", static_cast<int>(&s - g_src), std::chrono::duration<double, std::milli>(now - s.last_push).count()); }
                     s.short_frames += static_cast<uint64_t>(frames) - n;
                 }
                 s.primed = false;
@@ -337,7 +341,7 @@ void psp_audio_pace(int source, int frames, bool queued) {
         const auto t0 = Clock::now();
         std::unique_lock<std::mutex> lk(g_mtx);
         if (g_adapt) hold_depths(t0, linked);
-        const int depth = g_adapt ? s.depth.ms() : g_lat_ms;
+        const int depth = std::max(g_adapt ? s.depth.ms() : g_lat_ms, t0.time_since_epoch().count() < g_lead_until.load(std::memory_order_relaxed) ? kLeadMs : 0);
         const size_t target = std::max(static_cast<size_t>(frames),
                                        static_cast<size_t>(depth) * SINK_RATE / 1000);
         bool ok = g_cv.wait_for(lk, period * 4 + std::chrono::milliseconds(depth),
@@ -356,6 +360,8 @@ void psp_audio_pace(int source, int frames, bool queued) {
     lk.unlock();
     std::this_thread::sleep_until(dl);
 }
+
+void psp_audio_lead() { g_lead_until.store((Clock::now() + std::chrono::milliseconds(200)).time_since_epoch().count(), std::memory_order_relaxed); }
 
 size_t psp_audio_queued_frames(int source) {
     if (source < 0 || source >= PSP_AUDIO_SRC_COUNT) return 0;

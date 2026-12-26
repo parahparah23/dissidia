@@ -34,6 +34,10 @@ void psp_audio_push(int source, const int16_t* pcm, int frames, int channels,
 //   PSPRECOMP_AUDIO_STATS=1          [AUDIO] underrun/ring-fill line every 5 s
 void psp_audio_pace(int source, int frames, bool queued);
 
+// The game is about to run a step longer than the queue lasts (a fighter's files in the middle of a fight): 160 ms are
+// kept queued for the next 200 ms. Call it every frame until the step is over; any thread.
+void psp_audio_lead();
+
 // Frames currently queued for `source` (sceAudioGetChannelRestLength).
 size_t psp_audio_queued_frames(int source);
 
