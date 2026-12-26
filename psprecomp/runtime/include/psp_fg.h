@@ -45,6 +45,8 @@ int  psp_fg_real_cap(int target);           // fps the game should draw at; `tar
 // its display list. Render thread.
 bool psp_fg_needs_lists();
 bool psp_fg_can_generate();             // a mode is picked and its generator runs or can take over (not stepped back)
+// The replay gate (psp_ge_draw.cpp), while the generator is out. trial: it is comparing now; plain: plain drawing's rate, just measured (else 0).
+void psp_fg_replay_gate(bool trial, double plain);
 /// Can it be turned on here? *why says why not. Any thread; off the main thread the main thread's last answer.
 bool psp_fg_available(std::string* why);
 // Queues generated frames the host has finished since the real frame was presented, without waiting. Render thread, between

@@ -1,6 +1,7 @@
 // Frame generation's decisions (psp_fg_logic.h): sizes, the vsync limit, the loss window, what is sent with which value.
 #include "psp_fg_logic.h"
 #include "psp_fg_pace.h"
+#include "psp_replay_gate.h"
 #include "psp_vblank_late.h"
 #include <cmath>
 #include <deque>
@@ -20,6 +21,46 @@ static bool gate_drawn(FgGate& g, double& now, double& gpu, int ms, double cost,
 // a replay stretch of `ms` with the GPU busy `load` of the time
 static void gate_replay(FgGate& g, double& now, double& gpu, int ms, double load) {
     for (int t = 0; t < ms; t += 8) { now += 8; gpu += 8 * load; g.replaying(now, gpu); }
+}
+
+// The back-off beside the replay gate (which compares replay with drawing while the generator is out).
+static void test_beside_replay_gate() {
+    {   // no retry in the middle of a comparison, however long over
+        FgBackoff b;
+        b.until = 1000;
+        b.wait = true;
+        bool retry = false;
+        CHECK(b.off(5000, &retry) && !retry);
+        b.wait = false;
+        CHECK(!b.off(5001, &retry) && retry);
+    }
+    {   // generation has to beat plain drawing too where that was the faster of the two: 63 fps shown pays against replay's 44, not against 59
+        for (const double plain : {0.0, 59.0}) {
+            FgBackoff b;
+            b.settle = 0;
+            b.base = 44;
+            b.plain = plain;
+            bool back = false;
+            for (int i = 0; i < 200 && !back; i++) back = b.add(i * 31.7, 31.7, 1, 120);   // 31.5 real + 31.5 generated
+            CHECK(back == (plain > 0));
+            CHECK(!back || b.saw_base == 44);   // what the lighter-scene test compares with stays as measured
+        }
+        FgBackoff b;
+        b.plain = 59;
+        b.new_fight();
+        CHECK(b.plain == 0);
+    }
+    {   // the replay gate starts afresh after the generator ran: pictures shown meanwhile are in no comparison
+        ReplayGate g;
+        double t = 0, pictures = 0;
+        const auto run = [&](double ms) { for (const double end = t + ms; t < end && !g.trial; t += 33) { pictures += 40 * 0.033; g.step(t, true, true, uint32_t(pictures), 120); } };
+        run(1000);
+        g = ReplayGate{};   // tk_gate, while the generator runs
+        pictures += 100000;
+        t += 5000;
+        run(10000);
+        CHECK(g.trial && g.with > 35 && g.with < 45);
+    }
 }
 
 static void test_gate() {
@@ -205,6 +246,7 @@ static void test_gate() {
 
 int main() {
     test_gate();
+    test_beside_replay_gate();
     {   // the back-off's question: the player's scale change is another one; a dynamic scale step and a camera cut are not inputs
         const FgJudged was{90, 90, 1280, 720, 3};
         CHECK(!(was != FgJudged{90, 90, 1280, 720, 3}));

@@ -157,7 +157,7 @@ the first two.
 | `PSPRECOMP_FG_DUMP_GEN` | folder | Test: once `<folder>/go` exists, writes 24 generated frames with what they were made of |
 | `PSPRECOMP_FG_TEST_GATE` | `1`, `2` or ms | Test: the frame generator takes over from frame replay at once and stays (`1`, and the back-off never switches it off; `2`, back-off as ever), or changes every that many ms |
 | `PSPRECOMP_TEST_TAKE_SLOW` | ms | Test: each replayed picture is shown that much later, so that drawing is the faster way (`fg_check.py` case `gates`) |
-| `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg`, optionally followed by a Frame Gen Mode, written there changes them in a running game |
+| `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg`, optionally followed by a Frame Gen Mode, written there changes them in a running game. Also `off` / `2x` (the mode), `menu` (as with a menu open), `newfight`, `stepback` (as if generation did not pay) |
 
 With a mode on at the start the game also sets `DISABLE_LSFGVK=1` and `DISABLE_MAKO=1`, which programs it starts inherit.
 

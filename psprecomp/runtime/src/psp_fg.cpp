@@ -54,6 +54,9 @@ std::atomic<bool> g_capping{false};   // there is an open host context (destroy_
 std::atomic<bool> g_gate{false};
 std::atomic<bool> g_stepped{false};   // the generator is out for now (stepped back, or off for the session)
 std::atomic<bool> g_test_menu{false};   // test aid: PSPRECOMP_FG_ENGINE_FILE "menu"
+std::atomic<bool> g_test_stepback{false};   // test aid: PSPRECOMP_FG_ENGINE_FILE "stepback", as if generation did not pay
+std::atomic<double> g_trial_at{-1e9};   // psp_fg_replay_gate: when the replay gate was last comparing
+std::atomic<double> g_plain_new{0};     // and what it just measured for plain drawing (0: nothing new)
 // Test aid PSPRECOMP_FG_TEST_GATE: 1 = the generator takes over at once and stays, and FgBackoff never switches it off
 // (for tests that count pictures); 2 = it stays, FgBackoff as ever (rate tests); N >= 100 = it changes every N ms, no FgBackoff.
 int gate_test() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_FG_TEST_GATE"); return e ? std::atoi(e) : 0; }(); return v; }
@@ -135,6 +138,7 @@ struct State {
     FgNeed gate_need;
     double replay_wait = 0;   // back to replay: until then nothing is generated while it starts
     bool unasked = false;     // replay shows, so nothing asks for the scene split: the drawn path has to again
+    bool base_replay = false;   // the back-off's baseline was measured with frame replay showing (for the log)
     double replay_ms = 0, replay_at = 0;
     int switches = 0;
     const char* why = nullptr;   // why real frames are being presented (logged on a change)
@@ -276,6 +280,7 @@ bool generator_out() { return S.off || S.step == Step::None || (S.step == Step::
 // Gate open, a drawn real frame: back to replay when the generator does not help, or when replay would now reach the target.
 void gate_watch(double now, double target) {
     if (generator_out()) return gate_to(false, "the generator cannot run");
+    if (g_test_stepback.exchange(false)) S.backoff.until = now + S.backoff.pause;
     if (g_fights != S.fights) return;   // a new fight: the last one's retry time and measuring pause decide nothing (present())
     if (S.backoff.until > 0) return gate_to(false, "generation does not help here");
     if (S.backoff.again) {   // staying: a pause would only show the slower replay for a few seconds
@@ -658,6 +663,12 @@ void judge(double limit, double hz, int pw, int ph) {
     }
 }
 
+// What the replay gate did since the last frame (after any reset: a new question forgets the measurement).
+void gate_news(double now) {
+    S.backoff.wait = now - g_trial_at < 500;   // (500: a gate that is no longer asked holds nothing up)
+    if (const double p = g_plain_new.exchange(0); p > 0) S.backoff.plain = p;
+}
+
 bool present(GLuint fbo) {
     const double now = present_now_ms();
     const double queue_until = now + 100;   // one limit for this frame's waits for a free slot of the present queue
@@ -725,15 +736,18 @@ bool present(GLuint fbo) {
     if (g_gate) S.gate.judged = S.judged;
     if (usable && cur.cut) S.backoff.cut();
     bool retry = false;
+    gate_news(now);
     const bool stepped_back = S.backoff.off(now, &retry);
     if (retry) std::fprintf(stderr, "[FG] trying again\n");
     const bool wants = !stepped_back && (nx || (S.real_ms > 0 && S.need.update(1000.0 / S.real_ms, target, now)));
     if (!wants && !stepped_back) S.backoff.fill_idle(S.real_ms, limit);
     const bool real_only = stepped_back || (wants && S.backoff.again);
     if ((real_only || !wants) && !g_gate && !S.timed && dt > 0 && dt < FgBackoff::kLong) {   // presented as with Off
-        if (S.backoff.off_frame(dt, limit, !nx)) std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base);
+        if (S.backoff.off_frame(dt, limit, !nx)) { S.base_replay = false; std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base); }
         if (stepped_back && S.backoff.until <= 0) std::fprintf(stderr, "[FG] trying again: the scene got heavier\n");
     }
+    // a retry while plain drawing shows: replay gets its second first, as after the gate closes (the generator's submits would end its recording)
+    if (retry || (stepped_back && S.backoff.until <= 0)) { g_stepped = generator_out(); S.replay_wait = now + 1000; }
     g_real_only = S.backoff.until > 0 || S.backoff.again;
     ge_draw_want_scene(!(real_only && !S.timed));   // once the queue is empty: no split either, as with Off
     double stuck_pause = 0;
@@ -867,8 +881,9 @@ bool present(GLuint fbo) {
         S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
         double pause = 0;
         if (!S.gate.settling(now) && !S.backoff.catching_up(S.pace.behind(), dt) && backoff_allowed() && S.backoff.add(now, dt, n, limit, &pause))
-            std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation; trying again in %.0f s\n",
-                         S.backoff.saw_shown, S.backoff.saw_real, S.backoff.saw_base, pause / 1000);
+            std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation (%s); trying again in %.0f s\n",
+                         S.backoff.saw_shown, S.backoff.saw_real, std::max(S.backoff.saw_base, S.backoff.plain),
+                         S.base_replay && S.backoff.saw_base >= S.backoff.plain ? "frame replay" : "plain drawing", pause / 1000);
         g_real_only = S.backoff.until > 0 || (S.backoff.again && !(g_gate && S.gate.stay && S.backoff.base > 0 && !S.backoff.carried));   // (a skipped pause lifts no cap)
     }
     const double due = shows[gens].due_ms, t1 = present_now_ms();
@@ -915,6 +930,7 @@ void engine_file_poll() {
             if (f >> want) {   // "off" and "2x": the mode, as the Frame Generation row; "newfight": once each time it is written anew
                 if (want == "newfight") { if (last != want) g_fights++; g_test_menu = false; }
                 else if (want == "menu") g_test_menu = true;   // as with a menu open, until "newfight"
+                else if (want == "stepback") { if (last != want) g_test_stepback = true; }
                 else if (want == "off" || want == "2x") g_mode = want == "off" ? FgMode::Off : FgMode::X2;
                 else g_engine = want == "lsfg" ? FgEngine::Lsfg : FgEngine::Mako;
                 last = want;
@@ -940,6 +956,14 @@ bool psp_fg_can_generate() {
     return g_mode != FgMode::Off && !split_screen() && !g_stepped;
 #else
     return false;
+#endif
+}
+void psp_fg_replay_gate(bool trial, double plain) {
+#ifdef PSPRECOMP_HAVE_FG
+    if (trial) g_trial_at = present_now_ms();
+    if (plain > 0) g_plain_new = plain;
+#else
+    (void)trial; (void)plain;
 #endif
 }
 bool psp_fg_needs_lists() {
@@ -1086,18 +1110,21 @@ void psp_fg_replayed(GLuint fbo) {
     if (const unsigned f = g_fights; f != S.fights) { S.fights = f; S.backoff.new_fight(); std::fprintf(stderr, "[FG] new fight\n"); S.gate.question(); }
     // Off, to FgBackoff, is the rate with replay
     bool retry = false;
+    gate_news(now);
     const bool stepped_back = S.backoff.off(now, &retry);
     if (retry) std::fprintf(stderr, "[FG] trying again\n");
-    if (S.backoff.off_frame(dt, limit, !nx)) std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base);
+    if (S.backoff.off_frame(dt, limit, !nx)) { S.base_replay = true; std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base); }
     g_real_only = true;   // no cap on the game
     S.gate.replaying(now, vkgl::gpu_total_ms());
     if (gate_test() >= 100) { if ((int64_t(now / gate_test()) & 1) && S.step == Step::Ready) gate_to(true, "test"); return; }
     if (stepped_back || S.backoff.again || S.backoff.settle > 0 || S.replay_ms <= 0) { S.gate_need.reset(); return; }
     const double rate = 1000.0 / S.replay_ms;
     if (!S.gate_need.update(rate, target, now) || S.step != Step::Ready) return;
-    char why[64];
-    std::snprintf(why, sizeof why, "replay shows %.0f of %.0f fps", rate, target);
+    char why[96];
+    const int len = std::snprintf(why, sizeof why, "replay shows %.0f of %.0f fps", rate, target);
+    if (S.backoff.plain > rate) std::snprintf(why + len, sizeof why - len, ", plain drawing %.0f", S.backoff.plain);
     S.backoff.base = rate;
+    S.base_replay = true;
     S.backoff.carried = false;
     // FgNeed has already asked for its 500 ms: the drawn path need not ask again
     S.real_ms = S.replay_ms;

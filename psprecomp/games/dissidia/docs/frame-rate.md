@@ -154,6 +154,8 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   - While the generator can take over or runs, replay's own comparison against drawing (GRAPHICS.md "Frame replay") is off: the choice
     is replay or the generator, and the back-off's "Off" rate is replay's. Where it cannot (split screen, stepped back, off for the
     session, its program or Lossless Scaling missing, a size it refused) the comparison works as with Off, and it starts afresh each time.
+    A back-off retry waits for a running comparison, and the generator then has to beat the better of replay and plain drawing
+    (the rate the last comparison measured; the step-back line names which).
   - A new fight starts where the last one ended, if the generator was running and the mode, window size, Internal Resolution and
     target are the same: it starts with the generator, without the 5.5 s of replay first. Back by GPU time, or by one more try with
     replay 30 s after the settle time (in each such fight, also where the card was the limit); nothing is judged in the first 5 s.

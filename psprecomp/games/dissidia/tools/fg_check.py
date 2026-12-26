@@ -1110,6 +1110,29 @@ def case_again(a, bad):
         bad.append('again: the second fight did not start and go on with the generator: %s' % changes)
 
 
+def case_plain(a, bad):
+    """The generator steps back (raised through the engine file) where plain drawing is faster than replay: replay's own gate picks drawing during the hold, the retry
+    comes after that comparison, and the take-over then measures the generator against plain drawing."""
+    r = Run(a, 'plain', 120, env={'PSPRECOMP_FG_TEST_GATE': '0', 'PSPRECOMP_TEST_TAKE_SLOW': '20'}, window='480x272', fps=120)
+    try:
+        r.wait(r'\[FG\] gate: generator', timeout=200)
+        time.sleep(5)
+        at = len(r.log())
+        with open(r.engine_file, 'w') as f:
+            f.write('stepback')
+        r.wait(r'\[REPLAY\] \d+ pictures/s with it, \d+ without: off', after=at, timeout=20)
+        r.wait(r'\[FG\] gate: generator \(.*plain drawing \d+\)', after=at, timeout=60)
+        time.sleep(10)
+        log = r.log()[at:]
+    finally:
+        r.close()
+    changes = re.findall(r'\[FG\] gate: (\w+) \((.*)\), switch', log)
+    made = [int(x) for x in re.findall(r'\[FG\] real \d+ shown \d+ generated (\d+)', log)]
+    print('plain: %s; %s; generated a second %s' % (re.findall(r'\[REPLAY\] \d+ pictures/s.*', log), changes, made[-8:]))
+    if [c[0] for c in changes] != ['replay', 'generator'] or 'stepping back' in log or not any(made[-5:]):
+        bad.append('plain: %s' % changes)
+
+
 def case_gates(a, bad):
     """No test switch. Replay too slow and the GPU idle (a slow processor): the generator takes over, one more try with replay after 30 s, then the generator stays. With no
     generator to be had (its program missing) replay's own gate turns a dear replay off. A GPU too slow for replay (scale 11) that then is not: back to replay."""
@@ -1136,7 +1159,7 @@ def case_gates(a, bad):
         bad.append('gates: a GPU load that ends: no return to replay (%s)' % [c[0] for c in ch])
 
 
-CASES = {'gate': case_gate, 'gates': case_gates, 'pick': case_pick, 'again': case_again, '2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
+CASES = {'gate': case_gate, 'gates': case_gates, 'pick': case_pick, 'again': case_again, 'plain': case_plain, '2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
          'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize, 'minimize': case_minimize,
          'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality, 'layer': case_layer, 'dynres': case_dynres}
 

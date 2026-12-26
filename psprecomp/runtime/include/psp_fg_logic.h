@@ -109,6 +109,8 @@ struct FgBackoff {
     double last[2] = {0, 0};         // the two measurements before this one, since generating last
     double ms = 0, held = 0, unchecked = 0, pause = 30000, until = 0;   // until 0: not stepped back
     double saw_shown = 0, saw_real = 0, saw_base = 0;                   // fps of the window that stepped back
+    double plain = 0;                // plain drawing's rate from the replay gate's last comparison: generation has to beat that too
+    bool wait = false;               // the replay gate is comparing: no retry now (it would be cut off)
     double asked = 0;                // ms of frames the measuring pause has had
     int frames = 0, shown = 0;
     double caught = 0;               // ms not judged for catching up, since the last judgement
@@ -147,7 +149,7 @@ struct FgBackoff {
     void fill_idle(double real_ms, double limit) { if (real_ms > 0 && real_ms * 0.99 * limit <= 1000) again = false; }
     // True while stepped back. *retry: it ends with this call.
     bool off(double now_ms, bool* retry = nullptr) {
-        const bool over = until > 0 && now_ms >= until;
+        const bool over = until > 0 && now_ms >= until && !wait;
         if (over) until = 0;
         if (retry) *retry = over;
         return until > 0;
@@ -180,7 +182,7 @@ struct FgBackoff {
         last[0] = now_rate;
         const bool waited = again || base <= 0;
         meas = Rate{};
-        const bool early = three && until > 0 && rate < 0.9 * saw_base && saw_shown >= std::min(1.15 * rate, 0.95 * limit)
+        const bool early = three && until > 0 && !wait && rate < 0.9 * saw_base && saw_shown >= std::min(1.15 * rate, 0.95 * limit)
             && !slower(saw_real, rate);
         if (early) {
             until = 0;
@@ -215,7 +217,8 @@ struct FgBackoff {
         const bool often = long_n * 5 > frames + long_n;
         const double real = (frames + (often ? long_n : 0)) * 1000.0 / (ms + (often ? long_ms : 0));
         const bool behind = out < 0.95 * limit || slower(real, kGameFps);
-        const bool worse = out < std::min(1.15 * base, 0.95 * limit) || (base > 0 && slower(real, base));
+        const double ref = std::max(base, plain);   // the better of the two ways that were on screen
+        const bool worse = out < std::min(1.15 * ref, 0.95 * limit) || (ref > 0 && slower(real, ref));
         if (behind) unchecked += ms;
         if (worse && !carried) {
             saw_shown = out;
