@@ -285,6 +285,10 @@ int main() {
             double w[4]; for (int r = 0; r < 4; r++) w[r] = M2[r] * p.x + M2[4 + r] * (p.y + 1) - M2[8 + r] + M2[12 + r];   // the same direction as a point of the room (the eye is 1 m up)
             assert(std::fabs(o[0] / o[3] - w[0] / w[3]) < 1e-4 && std::fabs(o[1] / o[3] - w[1] / w[3]) < 1e-4);
         }
+        // recording for replay: after a cut of the game's camera nothing may be left out until the viewer's new place is found
+        float shot[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1, -5};
+        set_camera(shot); rebase_camera(shot); test_clock(400); assert(rebase_camera(shot));
+        shot[9] = 6; assert(!rebase_camera(shot)); test_clock(100); assert(!rebase_camera(shot)); test_clock(250); assert(rebase_camera(shot));
         // a white flash becomes a dim grey, evenly; black, grey below it and strong colours stay
         uint8_t white[4] = {255, 255, 255, 200}, black[4] = {0, 0, 0, 255}, red[4] = {255, 40, 0, 90};
         dim_flash(white); dim_flash(black); dim_flash(red);

@@ -19585,7 +19585,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
     {   // view only (multiplayer handovers): this machine's camera shows the fighter it drives: another slot's camera (dissidia_camera_set_view_slot,
         // the camera manager's slot table itself is simulation state) or a human-driven extra's camera slot; -1 = the game's own choice.
         static int shown = -3; static uint32_t shown_actor = 0;
-        int want = -1; uint32_t want_actor = 0;
+        int want = -1; uint32_t want_actor = 0; bool burst_view = false;   // burst_view: an EX Burst that holds everyone is shown to everyone
         if (g_bs && comms_battle() && dissidia_ttnet_running()) {
             g_ram = rdram;
             const uint32_t f = dissidia_ttnet_frame(); const int hs = static_cast<int>(rd(g_bs + 84u) & 1u);
@@ -19610,7 +19610,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
                     for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && dissidia_ttnet_local_drives(2 + i, f)) me = g_extra[i].actor; }
                 else me = srd(g_bs + 56u + 4u * hs);
                 const bool inside = me && (me == exb_p0(c) || me == exb_p1(c));
-                want = -1; want_actor = 0;
+                want = -1; want_actor = 0; burst_view = !exb_rule_fight();
                 if (!inside && exb_rule_fight() && ok(me, 0x12D0)) { const uint32_t mgr = dissidia_camera_manager(), lb = rd(me + ACT_LOCKBLK);
                     for (int s = 0; s < 8 && mgr; s++) if (lb && rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(s)) == lb) want = s;
                     g_view_outside_exb = !tt_getenv_("PSPRECOMP_TAGTEAM_NOEXBFXHIDE"); }   // (=1: show the burst presentation anyway, an A/B test aid)
@@ -19622,7 +19622,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         // per-viewer follow camera changes the battle.
         if (g_bs && !want_actor) if (const char* tf = tt_getenv_("PSPRECOMP_TAGTEAM_TESTFOLLOW")) { int xi = 0; float ts = 0.f;
             if (std::sscanf(tf, "%d:%f", &xi, &ts) == 2 && dissidia_battle_age() >= ts * 60.f && xi >= 0 && xi < g_nextra && g_extra[xi].started && ok(g_extra[xi].actor, 0x12D0)) want_actor = g_extra[xi].actor; }
-        if (g_bs && !want_actor) { g_ram = rdram; g_spec_view = split_cfg() && !comms_battle() ? 0u : ffa_spectate_target(); if (g_spec_view) { want_actor = g_spec_view; want = -1; } { { tagteam_hud_spectate(g_spec_view && !g_watch.on ? "Spectating " + char_label(actor_char(g_spec_view), true) + dissidia::prompt_text(" - {l}: next") : std::string()); } } } else if (!g_bs) g_spec_view = 0;   // (ffa-spectate; online too: the slot camera of the out body is replaced by the chase view, view only)
+        if (g_bs && !want_actor) { g_ram = rdram; g_spec_view = split_cfg() && !comms_battle() ? 0u : ffa_spectate_target(); if (g_spec_view && (g_watch.on || !burst_view)) { want_actor = g_spec_view; want = -1; } { { tagteam_hud_spectate(g_spec_view && !g_watch.on && !burst_view ? "Spectating " + char_label(actor_char(g_spec_view), true) + dissidia::prompt_text(" - {l}: next") : std::string()); } } } else if (!g_bs) g_spec_view = 0;   // (ffa-spectate; online too: the slot camera of the out body is replaced by the chase view, view only)
         if (g_watch.on && g_spec_view) for (int k = 0; k < 2; k++) if (g_bs && srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)) == g_spec_view) { want = k; want_actor = 0; }   // (a slot fighter has a camera of his own)
         // The watched fighter is in a chase: his own chase shot (his camera slot, view only, as for an EX Burst above); a fighter without a slot keeps the follow view. PSPRECOMP_TAGTEAM_SPECCHASE_OLD=1: always the follow view.
         static const bool specchase_old = tt_getenv_("PSPRECOMP_TAGTEAM_SPECCHASE_OLD") != nullptr;

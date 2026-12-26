@@ -4030,7 +4030,10 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         g_vr_part = part; g_vr_tag = tag;
         // the game's white flashes (start of a fight, of a burst) cover all the player sees
         if (vkind == psp_vr::Kind::Screen && !fbo_tex && !state.texture_enable && vr_fight() && g_current_target >= 0 && is_main_key(g_targets[g_current_target].key))
+        {   // both ends of a recorded fade, or its replays jump back to full white 30 times a second
             for (PackedVertex& p : packed) psp_vr::dim_flash(p.color);
+            if (was) for (PackedVertex& p : packed_was) psp_vr::dim_flash(p.color);
+        }
     }
     if (vr && g_batch.active && (g_batch.vr_kind != vkind || g_batch.vr_part != g_vr_part || (vkind == psp_vr::Kind::Tag && g_batch.vr_tag.x != g_vr_tag.x))) flush_batch();
     const Xf3D& still = xf_still();

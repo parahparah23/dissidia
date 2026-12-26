@@ -124,7 +124,7 @@ float fade();                     // how bright the scene is shown (1 = normal):
 /// Headset: a sphere in the game camera's space is seen by at least one eye.
 bool sphere_visible(const float centre[3], float radius);
 /// Recording for replay: the pictures made from it are seen a little later. rebase_camera: the viewer stays where the last picture had them, the scene is given
-/// with this camera from now on. slack: what sphere_visible lets the head turn meanwhile (tangent of the angle; 0: nothing). false: the game's camera went elsewhere.
+/// with this camera from now on. slack: what sphere_visible lets the head turn meanwhile (tangent of the angle; 0: nothing). false: the game's camera went elsewhere, now or in the last 0.3 s.
 bool rebase_camera(const float view43[12]);
 void set_cull_slack(float slack);
 // Views 1 (at rest) and 2 stand where the game's camera does not: where the player's eyes are in the world and the chests of his fighter and of

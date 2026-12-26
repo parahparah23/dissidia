@@ -697,7 +697,9 @@ bool rebase_camera(const float view43[12]) {
     if (!g_stage_ok || !invert(v, inv)) return false;
     double m[16]; mul(g_view, inv, m);   // this camera's space -> the last one's
     mul(g_stage, m, g_stage); std::copy(v, v + 16, g_view); g_planes_ok = false;
-    return m[12] * m[12] + m[13] * m[13] + m[14] * m[14] < 2.0 * 2.0 && m[0] + m[5] + m[10] > 2.8;   // 26 degrees
+    static clk::time_point cut{};   // the viewer's place is found again a few pictures after a cut (burst_seat): what is recorded until then must hold all of the new shot
+    if (m[12] * m[12] + m[13] * m[13] + m[14] * m[14] >= 2.0 * 2.0 || m[0] + m[5] + m[10] <= 2.8) cut = clock_now();   // 2 m, 26 degrees
+    return since(cut) > 0.3;
 }
 bool sphere_visible(const float c[3], float radius) {
     if (!g_headset || !g_stage_ok || !g_eyes.valid) return true;
