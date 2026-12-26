@@ -113,6 +113,15 @@ int main(int argc, char** argv) {
 
     PackageMods mods; std::string log;
     CHECK(mods.build(orig, package_size, dir, &log, &err));
+    {   // listed ahead on another thread (the voice pack at start): the same index and the same log
+        package_mods_prescan(dir);
+        PackageMods ahead; std::string l2, e2;
+        CHECK(ahead.build(orig, package_size, dir, &l2, &e2) && l2 == log && ahead.overrides().size() == mods.overrides().size());
+        spit(dir + "/obj/zz_prescan_probe.gmo", std::vector<uint8_t>(64, 1));   // the listing is used once: a later build sees a new file
+        PackageMods later; std::string l3;
+        CHECK(later.build(orig, package_size, dir, &l3, &e2) && l3 != log);
+        (void)!std::system(("rm -f " + dir + "/obj/zz_prescan_probe.gmo").c_str());
+    }
     std::printf("%s", log.c_str());
     CHECK(mods.overrides().size() == 4);
 
