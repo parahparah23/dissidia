@@ -10,7 +10,7 @@
 void dissidia_loader_guard_install();
 
 namespace {
-constexpr uint32_t OBJ = 0x08900000u, OPEN_DONE = 0x088636C4u, READ_DONE = 0x088637A8u, READ = 0x088647F8u, SEEK = 0x08864A3Cu;
+constexpr uint32_t OBJ = 0x08900000u, OPEN_DONE = 0x088636C4u, READ_DONE = 0x088637A8u, SEEK_DONE = 0x08863968u, READ = 0x088647F8u, SEEK = 0x08864A3Cu;
 std::map<uint32_t, FuncPtr> g_table;
 thread_local PspThread* t_self = nullptr;
 std::atomic<bool> g_window{false}, g_file_done{false};
@@ -27,6 +27,7 @@ void open_done_orig(uint8_t* rdram, recomp_context* ctx) {
     go(READ, rdram, ctx);   // the next step from inside the callback must not wait
 }
 void read_done_orig(uint8_t* rdram, recomp_context*) { MEM_W_WRITE(rdram, OBJ + 32, 0); ms(20); g_file_done = true; }
+void seek_done_orig(uint8_t* rdram, recomp_context*) { MEM_W_WRITE(rdram, OBJ + 32, 0); }
 }  // namespace
 
 FuncPtr psp_dispatch_probe_lookup(uint32_t a) { auto it = g_table.find(a); return it == g_table.end() ? nullptr : it->second; }
@@ -37,7 +38,7 @@ void sched_yield_point() {}
 int main() {
     std::vector<uint8_t> ram(512u << 20);
     uint8_t* rdram = ram.data();
-    g_table = {{OPEN_DONE, open_done_orig}, {READ_DONE, read_done_orig}, {READ, read_orig}, {SEEK, seek_orig}};
+    g_table = {{OPEN_DONE, open_done_orig}, {READ_DONE, read_done_orig}, {READ, read_orig}, {SEEK, seek_orig}, {SEEK_DONE, seek_done_orig}};
     dissidia_loader_guard_install();
     static PspThread audio, game;
     MEM_W_WRITE(rdram, OBJ + 32, 1);
@@ -54,6 +55,13 @@ int main() {
     go(SEEK, rdram, &c);
     a.join();
     if (MEM_W(rdram, OBJ + 32) != 2) g_bad++;
+    // online: the seek finishes, then a rollback puts the "busy" word of before back. No request is running: the next start must not wait for one.
+    std::thread b([&] { t_self = &audio; recomp_context c2{}; go(SEEK_DONE, rdram, &c2); });
+    b.join();
+    MEM_W_WRITE(rdram, OBJ + 32, 2);
+    const auto t1 = std::chrono::steady_clock::now();
+    go(READ, rdram, &c);
+    if (std::chrono::steady_clock::now() - t1 > std::chrono::milliseconds(500)) { g_bad++; std::printf("waited for a request that had finished\n"); }
     std::printf("loader guard: %s\n", g_bad ? "FAILED" : "ok");
     return g_bad ? 1 : 0;
 }
