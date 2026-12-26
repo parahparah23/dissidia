@@ -11,6 +11,7 @@ int main() {
     { Run r; r.play(120000, 55, 40, 90); check(r.on && r.off_ms < 8000, "below the goal, but worse without: stays on"); check(r.offs <= 3, "tried seldom"); }
     { Run r; r.play(20000, 80, 91, 120); check(!r.on, "80 with, 91 without (RP6, ray tracing): off"); }
     { Run r; r.play(20000, 45, 45, 120); check(!r.on, "the same: off, it steps the game at 30 and shows it later"); }
+    { Run r; r.play(20000, 58, 56, 120); check(!r.on, "58 with, 56 without (RP6): within the noise of one look, off"); }
     { Run r; r.play(20000, 95, 108, 120); check(!r.on, "79 % of the goal: compared too"); }
     { Run r; r.play(120000, 110, 60, 120); check(r.offs == 0, "nearly the goal: never tried"); }
     { Run r; r.play(20000, 36, 100, 120, false); check(r.offs == 0, "menus are not measured"); }
