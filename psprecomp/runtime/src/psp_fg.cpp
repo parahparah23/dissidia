@@ -56,7 +56,7 @@ std::atomic<bool> g_stepped{false};   // the generator is out for now (stepped b
 std::atomic<bool> g_test_menu{false};   // test aid: PSPRECOMP_FG_ENGINE_FILE "menu"
 std::atomic<bool> g_test_stepback{false};   // test aid: PSPRECOMP_FG_ENGINE_FILE "stepback", as if generation did not pay
 std::atomic<double> g_trial_at{-1e9};   // psp_fg_replay_gate: when the replay gate was last comparing
-std::atomic<double> g_plain_new{0};     // and what it just measured for plain drawing (0: nothing new)
+FgPlain g_plain;   // and what it just measured for plain drawing
 // Test aid PSPRECOMP_FG_TEST_GATE: 1 = the generator takes over at once and stays, and FgBackoff never switches it off
 // (for tests that count pictures); 2 = it stays, FgBackoff as ever (rate tests); N >= 100 = it changes every N ms, no FgBackoff.
 int gate_test() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_FG_TEST_GATE"); return e ? std::atoi(e) : 0; }(); return v; }
@@ -303,6 +303,7 @@ void gate_watch(double now, double target) {
 void reset_backoff() {
     ge_draw_want_scene(!S.off);
     S.backoff.reset();
+    g_plain.reset();   // (measured with the mode off, say: not this question's)
     g_stepped = false;
     g_real_only = true;
 }
@@ -666,7 +667,7 @@ void judge(double limit, double hz, int pw, int ph) {
 // What the replay gate did since the last frame (after any reset: a new question forgets the measurement).
 void gate_news(double now) {
     S.backoff.wait = now - g_trial_at < 500;   // (500: a gate that is no longer asked holds nothing up)
-    if (const double p = g_plain_new.exchange(0); p > 0) S.backoff.plain = p;
+    g_plain.give(S.backoff);
 }
 
 bool present(GLuint fbo) {
@@ -792,7 +793,7 @@ bool present(GLuint fbo) {
         S.seen_taken = S.taken; S.seen_skips = S.skips;
         std::fprintf(stderr, "[FG] generating at %dx%d, screen limit %.0f Hz\n", S.im.w, S.im.h, hz);
     }
-    S.backoff.generating(dt, !nx);
+    if (S.backoff.generating(dt, !nx)) S.base_replay = false;
     S.why = nullptr;
     S.draining = false;
     g_active = true;
@@ -882,8 +883,8 @@ bool present(GLuint fbo) {
         double pause = 0;
         if (!S.gate.settling(now) && !S.backoff.catching_up(S.pace.behind(), dt) && backoff_allowed() && S.backoff.add(now, dt, n, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation (%s); trying again in %.0f s\n",
-                         S.backoff.saw_shown, S.backoff.saw_real, std::max(S.backoff.saw_base, S.backoff.plain),
-                         S.base_replay && S.backoff.saw_base >= S.backoff.plain ? "frame replay" : "plain drawing", pause / 1000);
+                         S.backoff.saw_shown, S.backoff.saw_real, std::max(S.backoff.saw_base, S.backoff.saw_plain),
+                         S.base_replay && S.backoff.saw_base >= S.backoff.saw_plain ? "frame replay" : "plain drawing", pause / 1000);
         g_real_only = S.backoff.until > 0 || (S.backoff.again && !(g_gate && S.gate.stay && S.backoff.base > 0 && !S.backoff.carried));   // (a skipped pause lifts no cap)
     }
     const double due = shows[gens].due_ms, t1 = present_now_ms();
@@ -961,7 +962,7 @@ bool psp_fg_can_generate() {
 void psp_fg_replay_gate(bool trial, double plain) {
 #ifdef PSPRECOMP_HAVE_FG
     if (trial) g_trial_at = present_now_ms();
-    if (plain > 0) g_plain_new = plain;
+    g_plain.offer(plain, !split_screen());
 #else
     (void)trial; (void)plain;
 #endif

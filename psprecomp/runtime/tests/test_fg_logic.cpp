@@ -50,6 +50,36 @@ static void test_beside_replay_gate() {
         b.new_fight();
         CHECK(b.plain == 0);
     }
+    {   // a light moment's plain rate, then a heavy scene with no more comparisons: it costs one step back, the retry is judged without it
+        FgBackoff b;
+        b.settle = 0;
+        b.base = 44;
+        b.plain = 59;
+        double t = 0;
+        const auto judged = [&] { for (int i = 0; i < 200; i++) if (b.add(t += 31.7, 31.7, 1, 120)) return true; return false; };
+        CHECK(judged() && b.saw_plain == 59 && b.plain == 0);
+        CHECK(!b.off(t += 40000));
+        b.restart_window();
+        CHECK(!judged());
+    }
+    {   // a rate measured before a reset (mode off, another size) is not the next question's; nor one from split screen
+        FgPlain p;
+        FgBackoff b;
+        p.offer(59, true);
+        p.reset();
+        p.give(b);
+        CHECK(b.plain == 0);
+        p.offer(59, false);
+        p.give(b);
+        CHECK(b.plain == 0);
+        p.offer(59, true);
+        p.give(b);
+        CHECK(b.plain == 59);
+        CHECK(!b.generating(30, true));   // nothing drawn yet: the baseline stays
+        b.cur = {1000, 60};
+        b.prev = {250, 15};
+        CHECK(b.generating(30, true) && b.base == 60);
+    }
     {   // the replay gate starts afresh after the generator ran: pictures shown meanwhile are in no comparison
         ReplayGate g;
         double t = 0, pictures = 0;

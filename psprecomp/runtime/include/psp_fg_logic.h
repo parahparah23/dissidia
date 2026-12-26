@@ -2,6 +2,7 @@
 #pragma once
 #include "psp_fg_pace.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -108,8 +109,8 @@ struct FgBackoff {
     Rate cur, prev, meas;            // settled Off frames: the running quarter second, the one before, the measurement
     double last[2] = {0, 0};         // the two measurements before this one, since generating last
     double ms = 0, held = 0, unchecked = 0, pause = 30000, until = 0;   // until 0: not stepped back
-    double saw_shown = 0, saw_real = 0, saw_base = 0;                   // fps of the window that stepped back
-    double plain = 0;                // plain drawing's rate from the replay gate's last comparison: generation has to beat that too
+    double saw_shown = 0, saw_real = 0, saw_base = 0, saw_plain = 0;    // fps of the window that stepped back
+    double plain = 0;                // plain drawing's rate from the replay gate's last comparison: generation has to beat that too, for one step back
     bool wait = false;               // the replay gate is comparing: no retry now (it would be cut off)
     double asked = 0;                // ms of frames the measuring pause has had
     int frames = 0, shown = 0;
@@ -195,11 +196,14 @@ struct FgBackoff {
         return waited;
     }
     // Every real frame that is generated from: the Off frames before are used up. fill: they are the baseline.
-    void generating(double dt_ms, bool fill) {
-        if (fill && prev.n) { base = (prev.n + cur.n) * 1000.0 / (prev.ms + cur.ms); carried = false; }
+    // True: the baseline is now what was just drawn (Fill).
+    bool generating(double dt_ms, bool fill) {
+        const bool drawn = fill && prev.n;
+        if (drawn) { base = (prev.n + cur.n) * 1000.0 / (prev.ms + cur.ms); carried = false; }
         settle = std::max(settle - std::clamp(dt_ms, 0.0, 250.0), kSettle);
         cur = prev = meas = Rate{};
         last[0] = last[1] = 0;
+        return drawn;
     }
     // A generating frame that counts, dt_ms after the one before, and the generated frames of it that reached the screen
     // (less than 0: real frames were lost). True: it steps back now.
@@ -224,6 +228,8 @@ struct FgBackoff {
             saw_shown = out;
             saw_real = real;
             saw_base = base;
+            saw_plain = plain;   // a scene that got heavier may stop the comparisons: an old rate must not keep the generator off
+            plain = 0;
             if (pause_ms) *pause_ms = pause;
             until = now_ms + pause;
             pause = std::min(2 * pause, 300000.0);
@@ -236,6 +242,14 @@ struct FgBackoff {
         restart_window();
         return worse && !carried;
     }
+};
+
+// Plain drawing's rate on its way from the replay gate (another thread) to the back-off. A new question drops it.
+struct FgPlain {
+    std::atomic<double> next{0};
+    void offer(double fps, bool one_view) { if (fps > 0 && one_view) next = fps; }
+    void reset() { next = 0; }
+    void give(FgBackoff& b) { if (const double p = next.exchange(0); p > 0) b.plain = p; }
 };
 
 // Frame replay or the generator: when they change places (psp_fg.cpp). Replay leads; the generator takes over when replay
