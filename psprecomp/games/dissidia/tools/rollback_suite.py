@@ -556,6 +556,9 @@ def scenarios():
     # bound) at the battle proper
     L.append(S('net_ts_start', 'net', ['net', 'all'], 'no lag, B hitches 330 ms at frame 150 (intro): A ~8 frames ahead at the battle proper on a short link; no input delay for it', secs=90, rss_from=40,
                env_b={'PSPRECOMP_TEST_TS_HITCH': '150:330'}))
+    # Frame replay goes on and off every 2.5 s: switched on after a drawn-only pass, the fight stood still while it was on (PSPRECOMP_REPLAY_STEP_OLD=1: no_stall fails)
+    L.append(S('net_replay_flip', 'net', ['net', 'all'], 'SIMLAG 40,10,0, frame replay on and off every 2.5 s', simlag='40,10,0', secs=120, rss_from=50, fps_a=120, fps_b=120, fps_target={'A': 30, 'B': 30},
+               env={'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_REPLAY_GATE': '0', 'PSPRECOMP_TEST_REPLAY_FLIP': '2500'}, limits={'min_fps_frac': 0.5}))
     L.append(S('net_30v60_100', 'net', ['net', 'all'], 'SIMLAG 100,20,2, A 30 fps / B 60 fps', simlag=LAGS['100'], secs=120, rss_from=50, fps_b=60, fps_target={'A': 30, 'B': 60}))
     # 3 soak
     sched = []

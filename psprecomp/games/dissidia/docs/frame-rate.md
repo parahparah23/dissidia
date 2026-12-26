@@ -615,6 +615,9 @@ that picture is on the screen. A picture between costs one small submit: no game
 - **Online**: to the others this machine plays at 30 fps, so the replay is on where such a player may have their own rate (multiplayer.md "Frame rate"):
   1-on-1 and tag battles, with or without rollback (check: `mp_rb_tag_replay`). Drawing is behind the exchange of the pads and changes
   nothing in it. `PSPRECOMP_NET_REPLAY=0`: drawn-only frames in linked sessions.
+  Online the 30 Hz logic stays on beside the replay, so the replay has to say itself that every pass is a gameplay frame (`g_l30_logic_now`). It did not:
+  switched on right after a drawn-only pass, no fighter stepped for 12 s and the other player saw "Connection lost" (26 Dec; `PSPRECOMP_REPLAY_STEP_OLD=1`,
+  check `rollback_suite.py run --only net_replay_flip`).
 - **What it repairs on the way**: a full-screen effect the game shows for a number of drawn frames had that number of *pictures* above 30 fps. The
   white flash that ends an EX Burst lasts 0.46 s on the PSP (30 and 60 fps: 0.45 to 0.47 s), two flashes of 0.04 s with drawn-only frames, and
   0.46 to 0.49 s with the replay.
