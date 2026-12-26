@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The player's own copy of Lossless Scaling, for the LSFG helper. Reads files only: nothing from it is copied or changed.
+// The player's own copy of Lossless Scaling, for the LSFG helper. On desktop it is only read where it is. On Android the picked
+// file is moved into the app's storage and kept there (psp_take_lossless).
 #pragma once
 #include <string>
 
 struct Lossless { std::string dll, version; bool ok = false; std::string why; };
+
+/// Tests only (nothing outside them sets it): the shader set's sha256 to accept instead of the real one, which no made-up file has.
+inline std::string psp_lossless_test_shaders;
 
 /// PSPRECOMP_LSFG_DLL, else the Steam libraries of this user. `steam_path` (UTF-8) replaces the places Steam is looked for
 /// in (its own entry in the registry on Windows, the usual folders under HOME elsewhere). `dll` is set when a file was found,

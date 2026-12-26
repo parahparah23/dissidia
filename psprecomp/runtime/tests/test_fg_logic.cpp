@@ -81,16 +81,26 @@ static void test_beside_replay_gate() {
         CHECK(b.generating(30, true) && b.base == 60);
     }
     {   // the replay gate starts afresh after the generator ran: pictures shown meanwhile are in no comparison
-        ReplayGate g;
+        ReplayGate fresh;
+        fresh.margin = 1.15;   // (as PSPRECOMP_REPLAY_GATE_OLD sets it)
+        ReplayGate g = fresh;
         double t = 0, pictures = 0;
         const auto run = [&](double ms) { for (const double end = t + ms; t < end && !g.trial; t += 33) { pictures += 40 * 0.033; g.step(t, true, true, uint32_t(pictures), 120); } };
         run(1000);
-        g = ReplayGate{};   // tk_gate, while the generator runs
+        CHECK(!fg_gate_stands_still(g, fresh, false));
+        CHECK(fg_gate_stands_still(g, fresh, true) && g.t0 < 0 && g.margin == 1.15);
         pictures += 100000;
         t += 5000;
         run(10000);
         CHECK(g.trial && g.with > 35 && g.with < 45);
     }
+}
+
+static void test_dynres_goal() {
+    CHECK(fg_dynres_goal(true, 120, 60, 60) == 60);    // generating, 2x at 120
+    CHECK(fg_dynres_goal(true, 120, 120, 60) == 60);   // replay shows the pictures: the share all the same
+    CHECK(fg_dynres_goal(false, 120, 60, 60) == 60);   // a burst or the pause menu: the game is still capped, 120 would drop the scale
+    CHECK(fg_dynres_goal(false, 120, 120, 60) == 120); // no cap
 }
 
 static void test_gate() {
@@ -276,6 +286,7 @@ static void test_gate() {
 
 int main() {
     test_gate();
+    test_dynres_goal();
     test_beside_replay_gate();
     {   // the back-off's question: the player's scale change is another one; a dynamic scale step and a camera cut are not inputs
         const FgJudged was{90, 90, 1280, 720, 3};

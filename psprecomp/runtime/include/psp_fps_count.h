@@ -8,7 +8,7 @@
 
 // Pictures the presenter queue has shown since the program started: all of them in the low half, the game's own in the high
 // one (one word, so that a reader never sees the one without the other). Never reset: presenters come and go.
-// shortcut: the low half carries into the high one after 2^32 pictures (207 days at 240 fps).
+// shortcut: the low half carries into the high one after 2^32 pictures (207 days at 240 fps), two words read under a lock if a run can last that long.
 inline std::atomic<uint64_t> g_fps_queue_shown{0};
 inline void fps_queue_shown(bool real) { g_fps_queue_shown.fetch_add(real ? (uint64_t(1) << 32) + 1 : 1, std::memory_order_relaxed); }
 

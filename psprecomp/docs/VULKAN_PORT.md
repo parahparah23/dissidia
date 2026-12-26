@@ -222,7 +222,9 @@ off.
 - **Shared images** (`runtime/src/vk/vkgl_share.cpp`): RGBA8 images in exportable memory and one exportable timeline semaphore, passed
   to the generator as opaque fds (Linux) or NT handles (Windows) after it picked the device with the game's UUIDs. The device extensions
   (external memory, external semaphore, timeline semaphore) are enabled when the driver has them. The shared images are only blitted
-  into and sampled, never colour attachments.
+  into and sampled, never colour attachments. Where the driver cannot export a timeline semaphore (Android: Turnip, Qualcomm; on
+  Linux only with `PSPRECOMP_FG_SYNC_FD=1`, for tests with our helper) both sides exchange sync fds instead, and the timeline stays
+  the game's own: `pump` imports each finished host batch and signals its value.
 - **Order:** the game signals value `v` after writing a source; the generator signals the values after it, one per output. The game
   only submits a wait for a value the host has already reached (it polls with a CPU wait first), so a hung or dead generator cannot
   hang the queue. Every timeline submit holds the queue mutex.

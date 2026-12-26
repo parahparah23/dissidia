@@ -294,13 +294,14 @@ at 60. The build before the pacing rework, run in turn with it, gave the same wi
 
 ### Platforms and engines
 
-| Engine | Linux x86_64 | Windows x86_64 (10 or newer) |
-|---|---|---|
-| MAKO FG (default) | the author's `mako-fg-host`, V1.34, downloaded (24 MB) | our `psprecomp-fg-mako` helper (Bloodframe's runtime) with the V1.24 model, downloaded (about 100 KB) |
-| LSFG (only with your own Lossless Scaling 3.3 or newer) | our `psprecomp-fg-lsfg` helper (LSFG4-VK) | the same |
+| Engine | Linux x86_64 | Windows x86_64 (10 or newer) | Android (ARM64, see below) |
+|---|---|---|---|
+| MAKO FG (default) | the author's `mako-fg-host`, V1.34, downloaded (24 MB) | our `psprecomp-fg-mako` helper (Bloodframe's runtime) with the V1.24 model, downloaded (about 100 KB) | as on Windows |
+| LSFG (only with your own Lossless Scaling 3.3 or newer) | our `psprecomp-fg-lsfg` helper (LSFG4-VK) | the same | the same, with a picked `Lossless.dll` |
 
 - On Windows MAKO FG is an older model with another motion search, so the picture differs from Linux: see the next section.
-- Vulkan only, with a driver that shares memory and timeline semaphores between programs; our two helpers need a Vulkan 1.2 device.
+- Vulkan only, with a driver that shares memory and timeline semaphores between programs (on Android sync fds do where it cannot
+  export a timeline semaphore); our two helpers need a Vulkan 1.2 device.
   Picking a mode on OpenGL switches the renderer (restart).
 - MAKO FG on Linux also needs what the author's host needs: glibc 2.35 or newer and Vulkan 1.1 with `VK_KHR_push_descriptor`. The game
   does not check either beforehand. If a host does not start, it is tried three times, 2 s apart, then a toast and the Result row say
@@ -345,7 +346,8 @@ at 60. The build before the pacing rework, run in turn with it, gave the same wi
 The download (`runtime/src/psp_fg_install.cpp`) is pinned by revision and SHA-256 and goes from the author's Hugging Face repository to
 `~/.local/share/psprecomp/mako-fg/1.34` (`$XDG_DATA_HOME`), Windows `%LOCALAPPDATA%\psprecomp\mako-fg\1.24`; `PSPRECOMP_MAKO_FG_DIR`
 names another folder. MAKO FG by Eugenio Segala is CC BY-NC 4.0 and none of it is part of a release. LSFG reads the `Lossless.dll` of
-your Steam installation where it is; nothing from it is copied or written to disk. Only the shader set of the versions LSFG4-VK knows
+your Steam installation where it is; on Linux and Windows nothing from it is copied or written to disk. On Android the picked file is moved
+into the app's storage and kept there. Only the shader set of the versions LSFG4-VK knows
 is accepted, so an update of Lossless Scaling can make LSFG unavailable.
 
 ### The Windows MAKO picture
@@ -375,7 +377,7 @@ better on these frames but tears some of the same ones.
 
 Both engines, as separate programs in the APK (`lib/arm64-v8a/libpsprecomp-fg-{mako,lsfg}.so`, started from the native library
 folder; a custom GPU driver is opened in them too). MAKO is the V1.24 model, downloaded into the app's storage; LSFG needs
-`Lossless.dll` chosen with the "Lossless.dll" row, which the game copies. Where the driver cannot export a timeline semaphore
+`Lossless.dll` chosen with the "Lossless.dll" row; the picked file is moved into the app's storage and kept there. Where the driver cannot export a timeline semaphore
 (Turnip, Qualcomm) the game and the generator exchange sync fds. Not offered in a headset.
 
 SELinux: shared pictures are dma-bufs, which Turnip takes from `/dev/dma_heap/system`. The game tries one small image first; where
@@ -396,7 +398,7 @@ The generator needs 16 ms a picture there at scale 3 and 24-29 ms at scale 4, so
 ### How it is built
 
 The generator is a separate program; the game talks to it over a local socket (Windows: a named pipe) and shares two source images,
-up to three output images and a timeline semaphore with it (`runtime/src/psp_fg_host.cpp`, `psp_fg_protocol.h`,
+up to three output images and a timeline semaphore (sync fds where the driver cannot export one) with it (`runtime/src/psp_fg_host.cpp`, `psp_fg_protocol.h`,
 [VULKAN_PORT.md](../../../docs/VULKAN_PORT.md#frame-generation)). Per real frame the render thread (`psp_fg.cpp`) copies the picture as
 it was before the game's UI draw task (`FUN_088D15BC`), sends it, asks `psp_fg_pace.cpp` which frames to show and when, lays the newest
 HUD over each and queues them on the presenter thread. The HUD is kept as two layers (over black with coverage, and over white:
@@ -914,18 +916,4 @@ little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can me
 - GPU time leaves out the copy to the window (`core_swap`): with vertical sync that copy waits for the screen and read as load.
 - Text keeps the chosen scale (`ge_draw_chosen_scale`), so a switch does not redraw it.
 - Measured on a GTX 1660 SUPER, 60 fps cap, no presenting: 8x with SSR, SSAO and FXAA ran at 50 fps with it off and at a steady 60 (5.8x to 6.4x) with it on.
-  Switches between 1.2x and 4x: the worst frame after one was at most 1.5 ms over a normal one.
-
-## Dynamic resolution
-
-Goal: a steady frame rate at the player's Battle Frame Cap; the sharpest picture that allows it comes second. At a 60 fps cap a frame that takes a
-little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can mean 30 fps, not 58.
-- Rate to hold (`psp_dynres_goal`): the cap, at most the screen's refresh rate with vertical sync. Unlocked: the screen's rate (VRR: just under it);
-  Unlocked without vertical sync has nothing to hold and stays at the chosen scale.
-- Every half second (`psp_dynres_update`): lower when frames are late and the GPU needs over 80 % of a frame, at once if the rate is far off, else on
-  the second look. Raise after 3 s with room; the pause doubles (up to 60 s) each time a rise had to be taken back. A slow CPU changes nothing.
-- The switch happens right after a shown frame (`dynamic_scale_tick`). New targets are placed in memory kept from the old ones
-  (`core_keep_images`), because new GPU memory cost up to 30 ms. One round trip as the battle loads prepares it.
-- Text keeps the chosen scale (`ge_draw_chosen_scale`), so a switch does not redraw it.
-- Measured on a GTX 1660 SUPER, 60 fps cap, no presenting: 8x with SSR, SSAO and FXAA ran at 50 fps with it off and at a steady 60 (6.4x) with it on.
   Switches between 1.2x and 4x: the worst frame after one was at most 1.5 ms over a normal one.

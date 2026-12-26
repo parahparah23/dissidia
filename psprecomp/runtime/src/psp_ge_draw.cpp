@@ -11471,7 +11471,7 @@ static bool tk_gate() {
     static const ReplayGate fresh = [] { ReplayGate g; if (ENV_HOT("PSPRECOMP_REPLAY_GATE_OLD")) { g.margin = 1.15; g.enough = 0.75; } return g; }();
     static ReplayGate gate = fresh;
     // While the generator can take over the choice is replay or it (psp_fg.cpp): a measurement here would count generated pictures as drawing.
-    if (psp_fg_can_generate()) { gate = fresh; return true; }   // (and it starts fresh afterwards)
+    if (fg_gate_stands_still(gate, fresh, psp_fg_can_generate())) return true;
     if (off || psp_vr::headset() || g_psp_battery_saver) return true;
     const ReplayGate::Say was = gate.said;
     const bool ok = gate.step(double(tk_now_ms()), ge_draw_perf_gameplay() && !psp_settings_menu_open(), psp_replay_showing(), g_pictures, psp_replay_goal());

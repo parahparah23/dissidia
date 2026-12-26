@@ -126,7 +126,7 @@ Lossless check(const fs::path& path) {
             for (int k = 0; k < 4; k++) programs.push_back(uint8_t(n >> (8 * k)));
             programs.insert(programs.end(), bytes.begin() + at, bytes.begin() + at + n);
         }
-        l.ok = psp_cloud::sha256_hex(programs) == kShaders;
+        l.ok = psp_cloud::sha256_hex(programs) == (psp_lossless_test_shaders.empty() ? kShaders : psp_lossless_test_shaders.c_str());
         if (!l.ok) l.why = "This version of Lossless Scaling is not supported yet";
     } catch (const std::exception&) {
         l.why = kBroken;

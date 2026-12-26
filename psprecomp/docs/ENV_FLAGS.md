@@ -159,6 +159,12 @@ the first two.
 | `PSPRECOMP_FG_MAX_HOST_MS` | 12..40 ms (default 12; Android 28) | Test: how long the frame generator may take before its picture is dropped; the schedule may be delayed by 4 ms more than this. Wider shows more generated pictures on a slow GPU and adds input delay |
 | `PSPRECOMP_TEST_TAKE_SLOW` | ms | Test: each replayed picture is shown that much later, so that drawing is the faster way (`fg_check.py` case `gates`) |
 | `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg`, optionally followed by a Frame Gen Mode, written there changes them in a running game. Also `off` / `2x` (the mode), `menu` (as with a menu open), `newfight`, `stepback` (as if generation did not pay) |
+| `PSPRECOMP_FG_TEST_COPY` | `=1` | Test: a copy of the real frame goes out instead of the generator's picture (fg_check must fail on it) |
+| `PSPRECOMP_FG_TEST_GLIBC` | version | Test (Linux): the glibc version taken as the system's, for the old-glibc message |
+| `PSPRECOMP_FG_TEST_HUDFEED` | `=1` or `x0,y0,x1,y1` | Test: the HUD goes through the engine too (only that rectangle, in PSP pixels) |
+| `PSPRECOMP_FG_TEST_HUDHASH` | `=1` | Test (fg_check `hudsame`): a hash of the HUD layers, read back from what goes out |
+| `PSPRECOMP_FG_TEST_LAYER` | `=1` | Test (fg_check `layer`): logs the game module's layer each picture went out with |
+| `PSPRECOMP_FG_TEST_PROGRAM` | file | Test: run this as the host instead (a missing or broken one) |
 
 With a mode on at the start the game also sets `DISABLE_LSFGVK=1` and `DISABLE_MAKO=1`, which programs it starts inherit.
 

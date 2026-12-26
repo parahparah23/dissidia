@@ -978,10 +978,10 @@ bool psp_fg_needs_lists() {
 // pictures: the generator takes over where replay misses the target, so only its share is worth a lower resolution.
 int psp_fg_goal(int target) {
     const FgMode m = g_mode;
-    if (!g_allow || g_stepped || m < FgMode::X2 || split_screen()) return target;
+    if (g_stepped || m < FgMode::X2 || split_screen()) return target;
 #ifdef PSPRECOMP_HAVE_FG
     const int chosen = g_target;
-    return fg_real_cap(int(m), chosen > 0 ? std::min(target, chosen) : target);
+    return fg_dynres_goal(g_allow, target, psp_fg_real_cap(target), fg_real_cap(int(m), chosen > 0 ? std::min(target, chosen) : target));
 #else
     return target;
 #endif

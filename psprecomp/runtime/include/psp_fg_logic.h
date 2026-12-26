@@ -244,6 +244,17 @@ struct FgBackoff {
     }
 };
 
+// Dynamic Resolution's goal with 2x / 3x / 4x picked: the real frames' share. While no frame may be generated (an EX Burst, a
+// cut-in, the pause menu) the cap stays on, and only without one (capped == target) is it the full target.
+inline int fg_dynres_goal(bool allow, int target, int capped, int share) { return !allow && capped == target ? target : share; }
+
+// Replay's own gate (psp_replay_gate.h, tk_gate) stands still while the generator can take over, and starts afresh after it, as
+// it was configured. True: it stands still.
+template <class Gate> bool fg_gate_stands_still(Gate& gate, const Gate& fresh, bool can_generate) {
+    if (can_generate) gate = fresh;
+    return can_generate;
+}
+
 // Plain drawing's rate on its way from the replay gate (another thread) to the back-off. A new question drops it.
 struct FgPlain {
     std::atomic<double> next{0};

@@ -1,6 +1,7 @@
 // psp_find_lossless (fg_helper/lossless_find.h) on made-up Steam folders and made-up PE files. `--find` prints what it finds
 // for the real user instead.
 #include "../fg_helper/lossless_find.h"
+#include "../src/hle/psp_cloudsync.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -251,13 +252,12 @@ static void none() {
     CHECK(!l.ok && l.dll.empty() && !l.why.empty());
 }
 
-// A picked file that is no usable Lossless.dll: refused with a reason, the one there is stays.
+// A picked file that is no usable Lossless.dll is refused with a reason and the one there is stays; a usable one replaces it.
 static void test_take() {
     const fs::path dir = fs::temp_directory_path() / "psp_take_lossless";
     fs::remove_all(dir);
     fs::create_directories(dir);
     const fs::path picked = dir / "picked", dest = dir / "Lossless.dll";
-    auto write = [](const fs::path& p, const Bytes& b) { std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size())); };
     const Bytes other_pe = make_pe({{{10, 401}, Bytes(8, 1)}}), text = {'h', 'e', 'l', 'l', 'o'};
     for (const Bytes* bad : {&text, &other_pe}) {
         write(dest, text);
@@ -267,6 +267,16 @@ static void test_take() {
     }
     CHECK(!psp_take_lossless((dir / "none").u8string(), dest.u8string()).empty());
     CHECK(fs::exists(dest));
+    Bytes programs;   // what the finder hashes of other_shaders(): each program's length and bytes
+    for (uint32_t id = 401; id <= 432; id++) {
+        for (int k = 0; k < 4; k++) programs.push_back(uint8_t(48u >> (8 * k)));
+        programs.insert(programs.end(), 48, uint8_t(id));
+    }
+    psp_lossless_test_shaders = psp_cloud::sha256_hex(programs);
+    write(picked, other_shaders());   // a usable one takes the place of the file that is there
+    CHECK(psp_take_lossless(picked.u8string(), dest.u8string()).empty());
+    CHECK(!fs::exists(picked) && fs::file_size(dest) == other_shaders().size());
+    psp_lossless_test_shaders.clear();
     fs::remove_all(dir);
 }
 

@@ -1135,7 +1135,8 @@ def case_plain(a, bad):
 
 def case_gates(a, bad):
     """No test switch. Replay too slow and the GPU idle (a slow processor): the generator takes over, one more try with replay after 30 s, then the generator stays. With no
-    generator to be had (its program missing) replay's own gate turns a dear replay off. A GPU too slow for replay (scale 16: at 11 a free GTX 1660 still made all 120) that then is not: back to replay."""
+    generator to be had (its program missing) replay's own gate turns a dear replay off. A GPU too slow for replay (scale 16: at 11 a free GTX 1660 still made all 120) that then is not: back to
+    replay at least once, for whatever reason (the check does not tell the GPU-time rule from the one more try)."""
     os.makedirs(a.out, exist_ok=True)
     # replay short of 120 (each of its pictures 12 ms late) with an idle GPU, as with a slow processor; the drawn path is not slowed
     _, ch = gate_run(a, 'gates_cpu', 60, {'PSPRECOMP_TEST_TAKE_SLOW': '12'})

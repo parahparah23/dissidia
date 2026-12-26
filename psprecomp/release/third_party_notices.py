@@ -168,6 +168,11 @@ def main():
     a = ap.parse_args()
     helpers = FG_HELPERS.get(a.fg_helpers, [])
     v = json.load(open(a.versions))
+    if a.fg_helpers == "android":   # there both helpers link the custom-driver loader statically: part of the GPL program's source
+        src = ["%s (sha256 %s)" % (v["sources"][n]["url"], v["sources"][n]["sha256"]) for n in ("libadrenotools", "liblinkernsbypass")]
+        name, lic, use, text = helpers[0]
+        helpers = [(name, lic, use + ". On Android it also links libadrenotools and liblinkernsbypass (both BSD-2-Clause) statically, so their "
+                    "source tarballs %s and %s, and psprecomp/android/build_deps.py, which builds them, are part of that source" % tuple(src), text)] + helpers[1:]
     out = ["THIRD-PARTY NOTICES", "", "This release bundles the components below. Their license texts are in this folder (licenses/) and in",
            "toolchain/licenses/. The program itself (psprecomp) is under the license in psprecomp-LICENSE.txt. The game's own files are",
            "never part of a release: they are read from your own disc image on your machine.", ""]
