@@ -178,7 +178,7 @@ Outgoing fighters keep HP, BRV, assist bar and EX bar on the bench and come back
 queue order (face, name, HP, BRV, assist bar, EX bar; greyed with the reason when a tag is not allowed: cooldown s, no assist bar, not neutral, KO only). While held:
 d-pad up / down moves, or Triangle / Circle / Cross / Square pick bench places 1-4; the stick still moves the fighter. Release SELECT = confirm
 (the tag starts on the first frame the rules allow; refused = refusal sound + reason). A tap, or a hold released with nothing chosen, does
-nothing (that is how a player views the bench and its stats); today's instant SELECT tag goes away in these modes. No accept by the chosen player. Nobody tags in or out, player or CPU, before the fight starts (battle phase 3, `before_fight`): not during the lines. The strip is driven only by the synced pad words of the fighter's stream: same choice, same frame on every machine; only drawing is local.
+nothing (that is how a player views the bench and its stats); today's instant SELECT tag goes away in these modes. No accept by the chosen player. Nobody tags in or out, player or CPU, before the fight starts (battle phase 3, `before_fight`): not during the lines (`PSPRECOMP_TAGTEAM_EARLYTAG_OLD=1`: allowed; check `sp_ffa_earlytag`). The strip is driven only by the synced pad words of the fighter's stream: same choice, same frame on every machine; only drawing is local.
 
 **The strip as built (16 Dec, user: "very high quality with animations and transparent", "the controller icons from the automatic controller
 settings", "obvious if the player cannot tag in", "the assist icon as well as player name", "the reserve list should show the order of tag-ins if a

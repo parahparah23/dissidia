@@ -78,6 +78,11 @@ struct ScreenFxScene {
     const float* refl_mesh = nullptr;   // the stage meshes' part of them: each vertex once (the same five numbers) and the triangles by number
     const uint32_t* refl_mesh_idx = nullptr;
     int refl_mesh_nverts = 0, refl_mesh_n = 0;
+    // Or, usually, those as they lie in the stage meshes' own buffers (position first in a vertex of refl_piece_stride bytes): triangles n numbers from byte
+    // `at` on, which use the vertices lo..hi; `now` / `was` (recorded for replay) take the position to clip space, column-major.
+    struct ReflPiece { float now[16], was[16]; float mat; size_t at; int n; uint32_t lo, hi; };
+    const ReflPiece* refl_pieces = nullptr; size_t n_refl_pieces = 0;
+    GLuint refl_piece_vbo = 0, refl_piece_ibo = 0; int refl_piece_stride = 0;
     bool fighters = false;     // there are fighter triangles (material byte 1): the shadow pass leaves out a fighter's own body
     bool fighters_inline = false;              // some of them are in refl_tris
     const PspTriPart* fighter_parts = nullptr;   // the others: indexed, the same five floats per vertex
@@ -88,7 +93,7 @@ struct ScreenFxScene {
     float fx_lights[8][9];
     // One eye's picture in a target that holds both side by side (proj and view are that eye's own then):
     int x0 = 0, target_w = 0;          // its first column; the whole target's width (0: this is all of it)
-    const float* refl_to = nullptr;    // refl_tris / refl_mesh: (clip x, clip y, 1, clip w) -> this eye's clip space; null: they are in it
+    const float* refl_to = nullptr;    // refl_tris / refl_mesh / refl_pieces: (clip x, clip y, 1, clip w) -> this eye's clip space; null: they are in it
     std::function<bool()> grass;       // draws the grass again as it was drawn, for the whole target; none: psp_grass_draw_again(view)
     int eye = 0, eye_at = -1;          // recorded for replay: which eye, and the entry of the eye table (vkgl.h take_eye_uniform) with view, view_inv, proj, its inverse, refl_to. -1: not
     float edge[4] = {};                // what the lens shows: tangents at the left, bottom, right, top edge. The effects fade out away from its middle. All 0: they do not

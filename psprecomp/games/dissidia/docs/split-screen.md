@@ -15,6 +15,8 @@ HUD, lock-on ring and messages. PC only (Windows and Linux); phones and online b
 | **LOCAL PLAYERS** | 1 to 4 where that many fighters start on the stage: team battles from 2 vs 2 up, and a Free-for-all with as many players. Else 1 or 2 |
 | **LOCAL TEAMS** (not in a Free-for-all) | 2 players: `P1 vs P2`, `P1 + P2 vs CPU`. 3 players: `P1 + P3 vs P2`, `P1 + P2 vs P3`, `P1 vs P2 + P3`. 4 players: `P1 + P3 vs P2 + P4`, `P1 + P2 vs P3 + P4`, `P1 + P4 vs P2 + P3` |
 
+Custom has no LOCAL PLAYERS row. With two or more local players there is no tag-in by choice (SELECT) and its lobby rows are hidden: a member comes in on a KO.
+
 Both rows count for this run of the program only: the next start is one player again.
 
 - A place that no local player takes is a CPU, on both sides. L on the setup screen makes such a row on player 1's side a member of the

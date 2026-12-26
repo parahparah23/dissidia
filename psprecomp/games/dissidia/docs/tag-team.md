@@ -1702,6 +1702,10 @@ Free-for-all needs its own player setup (players, characters, teams clear).
   `ffa_solo_begin` makes the player list the seat code reads (`g_snap`) with only you in it and takes your lobby as the shared rules (`host_battle_rules`, the online host's own code). `comms_battle()` = the seat
   rules are on (also offline), `net_battle()` = other machines are in the battle (never offline): everything that sends, waits for or reads another machine asks `net_battle()`. No room, no lock-step, no retail
   communications menu; the only socket is the one the game opens itself after the save load, in every mode. `PSPRECOMP_TAGTEAM_FFASOLO_OLD=1`: the four-player Free-for-all of before, no Custom row.
+  - Team 1 vs 1 / 2 vs 2 / 3 vs 3 run on the seat rules too (26 Dec, user: "all offline modes should have tag-in options like online"): 2, 4 or 6 seats in two teams, the first CPU always an enemy (it is the
+    second slot fighter). The plan of both teams (`g_sp_plan`) and its rules are kept for split screen and for `PSPRECOMP_TAGTEAM_PRESETSOLO_OLD=1` (`dissidia_tagteam_sp_plan_rules`).
+  - With two or more LOCAL PLAYERS (split screen) the seat rules are off (`dissidia_tagteam_ffasolo_on`): the views and pads of split screen do not run in a `comms_battle()`. The tag-in rows are hidden then, the
+    Free-for-all has four fighters, and Custom has no LOCAL PLAYERS row. (25-26 Dec the seat rules had switched the split Free-for-all off.)
   - Lobby rows offline: TAG-IN, TAG COOLDOWN, TAG COST, TAG TIMING, BANTER INTRO; in Custom also ON STAGE and FIGHTERS. Custom has its lobby before the picks, as online.
   - Your team record is side 0; side 1's record is CPU row 0 (the second slot fighter), the other CPUs are extras. The tag-in menu reads SELECT from the local pad (`dissidia_tagteam_solo_buttons`).
   - CPUs tag in by choice (`solo_cpu_think`, offline only): under 40 % HP, able to act, the lobby's cooldown, cost and KO-only rule as for you, and only for a fighter with more HP. The one that goes out keeps its HP

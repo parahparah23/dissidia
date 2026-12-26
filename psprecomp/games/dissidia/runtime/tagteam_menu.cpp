@@ -64,7 +64,7 @@ void dissidia_tagteam_room_host_set(bool on); int dissidia_tagteam_room_type(con
 bool dissidia_tagteam_lobby_editable();   // the host, or single player
 bool dissidia_tagteam_lobby_sp();
 void dissidia_tagteam_ffa_x0_set(const uint8_t ch[3], const uint8_t job[3]);   // tagteam.cpp
-bool dissidia_tagteam_ffasolo_on();   // tagteam.cpp: the offline Free-for-all has the online seats, teams and tag-in rules
+bool dissidia_tagteam_sp_plan_rules(); bool dissidia_tagteam_ffasolo_on();   // tagteam.cpp: the offline Free-for-all has the online seats, teams and tag-in rules
 void dissidia_tagteam_ffa_get(int slot, uint8_t out[4]);   // Free-for-all CPU slots P2..P4 (0..2): {on, main, tag-in, strength}
 void dissidia_tagteam_ffa_set(int slot, const uint8_t in[4]);
 int dissidia_tagteam_roster(uint8_t out[40]);   // the characters that can be picked
@@ -495,8 +495,8 @@ bool g_no_allcpu = ENV_HOT("PSPRECOMP_TAGTEAM_NOALLCPU") != nullptr;
 // The rows the dialog shows (logical row numbers): single player has no ASSIST row (Square on the setup screen toggles it), CPU STRENGTH only with CPU FILL on.
 int lobby_visible(const uint8_t* L, int out[kLobbyRows]) {
     int n = 0; const bool sp = dissidia_tagteam_lobby_sp();
-    if (sp) { out[n++] = 19; if (L[0] != 3 && dissidia_split_local_players() > 1) out[n++] = 20; }   // split screen on this PC: first, single player only
-    const bool spr = sp && !(spshared_on() && dissidia_tagteam_ffasolo_on() && L[0] == 3 && !dissidia_tagteam_lobby_preset());   // offline without the online Free-for-all's rows
+    if (sp && !(L[0] == 3 && dissidia_tagteam_lobby_teamplay() && !dissidia_tagteam_lobby_preset())) { out[n++] = 19; if (L[0] != 3 && dissidia_split_local_players() > 1) out[n++] = 20; }   // split screen on this PC: first, single player only
+    const bool spr = sp && !(spshared_on() && dissidia_tagteam_ffasolo_on() && L[0] == 3 && !dissidia_tagteam_sp_plan_rules());   // offline without the online Free-for-all's rows
     for (int r = 1; r < 19; r++) { if (r == 4) continue; /* EX BURST rule: not offered (freeze always; keep fighting is a debug setting, docs Batch sixty-six) */ if (r == 5 && (sp || (L[0] == 3 && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAASSISTROW_OLD")))) continue; /* FFA: assist is always on, no row */ if (r == 7 && !L[2]) continue; if ((r == 6 || r == 7) && L[0] == 3 && ffa_fill_hidden()) continue; /* no CPU fill in the Free-for-all (the
                                                                                                                                                                                                                                                                                                                                                                                                                       players screen sets every CPU) */ if ((r == 6 || r == 7 || r == 9) && (!sp || spshared_on()) && L[0] == 3 && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAMENU_OLD")) continue; /* the online Free-for-all's CPU teams and
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         their STRENGTH are on the players
@@ -3893,7 +3893,8 @@ void ps_frame(const PsHost& H) {   // one frame of the players screen: input, ev
             static int logged = -1;   // log the fill once per count (also when the rows were already right)
             if (have != want) { ffao_set_cpus(L, humans, want); std::fprintf(stderr, "[ONLINEMS] Team %d vs %d: %d CPU row(s) for %d player(s)\n", pr, pr, want, humans); logged = pr * 100 + want * 10 + humans; }
             else { if (logged != pr * 100 + want * 10 + humans) { logged = pr * 100 + want * 10 + humans; std::fprintf(stderr, "[ONLINEMS] Team %d vs %d: %d CPU row(s) for %d player(s)\n", pr, pr, want, humans); } int cnt[2] = {}; for (int i = 0; i < n; i++) if (rows[i].kind == 0) cnt[ffao_row_team(rows, n, i) & 1]++;
-                for (int k = 0; k < want; k++) { const int t = cnt[0] < pr ? 0 : 1; cnt[t]++; for (int s2 = 0; s2 < 4 && dissidia_tagteam_cpu_row_team(k) != t; s2++) dissidia_tagteam_cpu_row_team_step(k, 1); } }
+                const int mt = !H.online && !dissidia_tagteam_sp_plan_rules() && own >= 0 ? ffao_row_team(rows, n, own) & 1 : -1;   // offline on the seat rules CPU row 0 is the other slot fighter: an enemy
+                for (int k = 0; k < want; k++) { const int t = mt >= 0 ? mt ^ (~k & 1) : cnt[0] < pr ? 0 : 1; cnt[t]++; for (int s2 = 0; s2 < 4 && dissidia_tagteam_cpu_row_team(k) != t; s2++) dissidia_tagteam_cpu_row_team_step(k, 1); } }
         }
     }
     if (!g_ffao_started && dissidia_tagteam_budget_on() && list) {   // the limit can drop or two members take the last place at once: the highest seat's last pick goes back, every copy decides the same
@@ -4145,7 +4146,7 @@ void sps_pick(int field) {   // the game's Player Select for one of your fighter
 void sps_done(const FfaoRow* rows, int n, int humans, const uint8_t* L) {
     sps_remember(); const int own = ce_own(rows, n), str = std::clamp<int>(L[3], 1, 9); if (own < 0) return; const FfaoRow& me = rows[own];
     play_se(nullptr, nullptr, 2);
-    if (!dissidia_tagteam_lobby_preset()) {   // the Free-for-all: you and the first three CPUs into its slots (the seat rules draw the rest at the battle), then the Battle Lobby starts it
+    if (!dissidia_tagteam_sp_plan_rules()) {   // on the seat rules: you and the first three CPUs into its slots (the seat rules draw the rest at the battle), then the Battle Lobby starts it
         sps_no_plan();
         { uint8_t x[3] = {}, xj[3] = {}; if (humans < n) for (int q = 0; q < 3; q++) { x[q] = static_cast<uint8_t>(pp_slot_ch(rows[humans], q + 2)); xj[q] = static_cast<uint8_t>(pp_slot_job(rows[humans], q + 2)); } dissidia_tagteam_ffa_x0_set(x, xj); }
         const uint8_t p1[2] = {static_cast<uint8_t>(me.main), static_cast<uint8_t>(me.tag ? me.tag : 255)}; dissidia_tagteam_ffa_p1_set(p1);
@@ -4154,8 +4155,8 @@ void sps_done(const FfaoRow* rows, int n, int humans, const uint8_t* L) {
             const uint8_t sl[4] = {static_cast<uint8_t>(on), static_cast<uint8_t>(r.main), static_cast<uint8_t>(r.tag ? r.tag : r.main ? 255 : 0), static_cast<uint8_t>(str)}; dissidia_tagteam_ffa_set(k, sl);
             dissidia_tagteam_ffa_job_set(k + 1, 0, r.job); dissidia_tagteam_ffa_job_set(k + 1, 1, r.job_tag); }
         if (!dissidia_tagteam_lobby_teamplay()) { g_dlg_mode = 2; g_lob_row = 0; std::fprintf(stderr, "[SPSHARED] Done: the Battle Lobby\n"); return; }
-        g_dlg_open = false; g_dlg_mode = 0; g_ffa_flow = false; g_ffa_autostart = true; g_cover_until = std::chrono::steady_clock::now() + std::chrono::seconds(8);   // Custom had its lobby before the picks
-        std::fprintf(stderr, "[SPSHARED] Done: the battle starts (Custom)\n"); return;
+        g_dlg_open = false; g_dlg_mode = 0; g_ffa_flow = false; g_ffa_autostart = true; g_cover_until = std::chrono::steady_clock::now() + std::chrono::seconds(8);   // the team modes had their lobby before the picks
+        std::fprintf(stderr, "[SPSHARED] Done: the battle starts (%s)\n", sps_mode_name()); return;
     }
     int cnt[2] = {}; uint8_t ch[2][5] = {}, job[2][5] = {}, cpu = 0; const int mt = ffao_row_team(rows, n, own);
     auto add = [&](int side, int c, int j, bool is_cpu) { if (cnt[side] >= 5) return; for (int i = 0; i < cnt[side]; i++) if (c && ch[side][i] == c) c = 0;

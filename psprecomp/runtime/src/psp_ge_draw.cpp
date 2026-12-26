@@ -2596,7 +2596,10 @@ static bool g_fxl_flag = false;   // the draws being queued are effects draws (s
 // captured in clip space with the material byte (psp_refl_encode) and drawn into a mask by the screen-space pass in one
 // go (psp_screenfx.cpp), which keeps a mask texel only where its depth matches the scene's: whatever was drawn over a
 // reflective floor later hides it.
-struct RmlMesh { std::vector<float> v; std::vector<uint32_t> idx; void clear() { v.clear(); idx.clear(); } };
+// A stage mesh is not captured vertex by vertex: it lies on the graphics card already (g_mesh_store), the mask draws it from there with the matrix of its draw. (Deck, relief
+// and reflections on: 2.4 ms a picture for working its corners out and sending them.) PSPRECOMP_RML_MESH_OLD=1: as before.
+struct RmlPiece { const GeStageMesh* m; uint32_t frame; float now[16], was[16], mat; };   // m: only good in the picture `frame` (GeStageMeshes::next)
+struct RmlMesh { std::vector<float> v; std::vector<uint32_t> idx; std::vector<RmlPiece> pieces; void clear() { v.clear(); idx.clear(); pieces.clear(); } };
 // Recorded for replay (g_tk_rec): the same lists as they were on the gameplay frame before, number for number. Whoever adds to a list may add
 // the previous state too (was_add); what has none stands still (was_fill).
 static PspRawVec<float> g_rml_tris_was[GE_MAX_TARGETS]; static RmlMesh g_rml_mesh_was[GE_MAX_TARGETS];
@@ -6139,10 +6142,46 @@ static void rt_capture_fx(const GeState& st, uint8_t* rdram, int prim_type, int 
         if (memo && n <= 2) { RtFxMemo& w = *rt_fx_memo_find(key, true); w.key = key; w.n = uint32_t(n); std::memcpy(w.tri, out.data() + t0, n * 36); std::memcpy(w.col, cols.data() + c0, n * 4); }
     }
 }
+// Position in the draw's own space to clip space, with the widescreen factor.
+static void rml_clip(const GeState& st, float* c) {
+    const float *m = st.world_matrix, *v = st.view_matrix, *p = st.proj_matrix; const float wx = draw_wide_x(st);
+    float vw[16];
+    for (int k = 0; k < 4; k++) for (int r = 0; r < 3; r++) vw[k * 4 + r] = v[r] * m[k * 3] + v[3 + r] * m[k * 3 + 1] + v[6 + r] * m[k * 3 + 2] + (k == 3 ? v[9 + r] : 0.f);
+    for (int k = 0; k < 4; k++) for (int r = 0; r < 4; r++) c[k * 4 + r] = (p[r] * vw[k * 4] + p[4 + r] * vw[k * 4 + 1] + p[8 + r] * vw[k * 4 + 2] + (k == 3 ? p[12 + r] : 0.f)) * (r ? 1.f : wx);
+}
+// The stage meshes of the mask as ScreenFxScene wants them; valid until the next call.
+static void rml_pieces(const RmlMesh& l, ScreenFxScene& s) {
+    static std::vector<ScreenFxScene::ReflPiece> out; out.clear();
+    auto& b = g_mesh_store;
+    for (int pass = 0; pass < 3; pass++) {   // full buffers are replaced by larger ones: once more, for those that were in the old ones
+        const uint32_t gen = b.gen;
+        for (const RmlPiece& p : l.pieces) if (p.frame == g_mesh_frame) mesh_store_at(*p.m);
+        if (b.gen == gen) break;
+    }
+    for (const RmlPiece& p : l.pieces) {
+        if (p.frame != g_mesh_frame || p.m->store != b.gen || p.m->idx.empty()) continue;
+        const uint32_t lo = p.m->at, hi = lo + uint32_t(p.m->v.size()) - 1;
+        if (!out.empty()) if (auto& o = out.back(); o.at + size_t(o.n) * 4 == size_t(p.m->iat) * 4 && o.mat == p.mat && !std::memcmp(o.now, p.now, sizeof p.now) && !std::memcmp(o.was, p.was, sizeof p.was)) {
+            o.n += int(p.m->idx.size()); o.lo = std::min(o.lo, lo); o.hi = std::max(o.hi, hi); continue;
+        }
+        auto& o = out.emplace_back(); std::memcpy(o.now, p.now, sizeof o.now); std::memcpy(o.was, p.was, sizeof o.was);
+        o.mat = p.mat; o.at = size_t(p.m->iat) * 4; o.n = int(p.m->idx.size()); o.lo = lo; o.hi = hi;
+    }
+    s.refl_pieces = out.data(); s.n_refl_pieces = out.size(); s.refl_piece_vbo = b.vbo; s.refl_piece_ibo = b.ibo; s.refl_piece_stride = int(sizeof(GeGpuVertex));
+    static int n = 0; if (n < 600 ? n == 300 : n % 600 == 0) std::fprintf(stderr, "[RML] reflection mask: %zu stage meshes in %zu draws, %zu corners of others by the CPU\n", l.pieces.size(), out.size(), l.v.size() / 5); n++;
+}
 static void rml_capture(const GeState& st, uint8_t* rdram, int prim_type, int count, float refl) {
     if (g_current_target < 0 || count < 3 || prim_type < GE_PRIM_TRIANGLES || prim_type > GE_PRIM_TRIANGLE_FAN) return;
     PspRawVec<float>& out = g_rml_tris[g_current_target]; RmlMesh& mesh = g_rml_mesh[g_current_target];
     if (out.size() > 5u * 3u * 200000u || mesh.idx.size() > 3u * 200000u) return;
+    static const char* const old = ENV_HOT("PSPRECOMP_RML_MESH_OLD");
+    const bool by_cpu = !gpu_vcache_on() || (old && (old[0] != '2' || (tk_now_ms() / 1000 & 1)));   // 2: every other second (to compare one view)
+    if (const GeStageMesh* q = by_cpu ? nullptr : stage_mesh(st, rdram, prim_type, count)) {
+        RmlPiece& p = mesh.pieces.emplace_back(); p.m = q; p.frame = g_mesh_frame; p.mat = std::floor(refl * 255.f + 0.5f);
+        rml_clip(st, p.now); std::memcpy(p.was, p.now, sizeof p.was);
+        if (g_tk_rec && g_tk_pv) { static GeState was; was = st; tk_prev_state(was); rml_clip(was, p.was); }
+        return;
+    }
     const size_t t0 = out.size(), v0 = mesh.v.size();
     rml_emit(st, rdram, prim_type, count, refl, out, mesh);
     if (!g_tk_rec || !g_tk_pv) return;
@@ -6164,9 +6203,7 @@ static void rml_emit(const GeState& st, uint8_t* rdram, int prim_type, int count
     };
     const size_t o0 = out.size();
     if (const GeStageMesh* q = stage_mesh(st, rdram, prim_type, count)) {   // each vertex once, then the triangles by number
-        float vw[16], c[16];
-        for (int k = 0; k < 4; k++) for (int r = 0; r < 3; r++) vw[k * 4 + r] = v[r] * m[k * 3] + v[3 + r] * m[k * 3 + 1] + v[6 + r] * m[k * 3 + 2] + (k == 3 ? v[9 + r] : 0.f);
-        for (int k = 0; k < 4; k++) for (int r = 0; r < 4; r++) c[k * 4 + r] = (p[r] * vw[k * 4] + p[4 + r] * vw[k * 4 + 1] + p[8 + r] * vw[k * 4 + 2] + (k == 3 ? p[12 + r] : 0.f)) * (r ? 1.f : wx);
+        float c[16]; rml_clip(st, c);
         RmlMesh& l = mesh; const size_t v0 = l.v.size() / 5, i0 = l.idx.size();
         l.v.resize(l.v.size() + q->v.size() * 5); l.idx.resize(i0 + q->idx.size());
         float* o = l.v.data() + v0 * 5;
@@ -7190,6 +7227,7 @@ static void fx_scene_complete() {
         s.refl_nverts = (int)(g_rml_tris[i].size() / 5);
         s.refl_mesh = g_rml_mesh[i].v.data(); s.refl_mesh_nverts = (int)(g_rml_mesh[i].v.size() / 5);
         s.refl_mesh_idx = g_rml_mesh[i].idx.data(); s.refl_mesh_n = (int)g_rml_mesh[i].idx.size();
+        rml_pieces(g_rml_mesh[i], s);
         s.fighters = g_rml_fighters[i]; s.fighters_inline = g_rml_inline[i];
         s.fighter_parts = g_rml_parts[i].p.data(); s.n_fighter_parts = g_rml_parts[i].p.size();
         if (g_tk_rec) {
@@ -11418,10 +11456,10 @@ unsigned ge_draw_takes_unseen() {
 #endif
 }
 #if defined(PSPRECOMP_HAVE_VKGL)
-// PSPRECOMP_REPLAY_GATE=0: frame replay also where the machine shows more pictures without it.
+// PSPRECOMP_REPLAY_GATE=0: frame replay also where the machine shows more pictures without it. PSPRECOMP_REPLAY_GATE_OLD=1: unless it is 15 % more.
 static bool tk_gate() {
     static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_REPLAY_GATE"); return e && e[0] == '0'; }();
-    static ReplayGate gate;
+    static ReplayGate gate = [] { ReplayGate g; if (ENV_HOT("PSPRECOMP_REPLAY_GATE_OLD")) { g.margin = 1.15; g.enough = 0.75; } return g; }();
     if (off || psp_vr::headset() || g_psp_battery_saver) return true;
     const ReplayGate::Say was = gate.said;
     const bool ok = gate.step(double(tk_now_ms()), ge_draw_perf_gameplay() && !psp_settings_menu_open(), psp_replay_showing(), g_pictures, psp_replay_goal());
