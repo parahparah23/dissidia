@@ -8,7 +8,10 @@
   Sync on (so it follows the display's refresh rate). Menus stay at 30, battles run at the
   chosen rate. A rate the device cannot reach does not slow a fight while it draws at least 30 (30 Hz logic paces
   gameplay by the clock); with `PSPRECOMP_LOGIC30=0` the fight slows down. **FPS Counter** shows a small frames-per-second number in the top-right corner (saved as `fps_counter`,
-  `PSPRECOMP_FPS_COUNTER=1` turns it on without the menu).
+  `PSPRECOMP_FPS_COUNTER=1` turns it on without the menu). With Frame Generation picked (Fill, 2x, 3x, 4x) it shows two numbers,
+  as `113 (56)`: pictures shown on the screen a second, and in brackets the game's own among them. Pictures of frame replay count
+  as the game's own, so the two are equal while nothing is generated (replay is enough, or the generator has stepped back).
+  Where frame generation cannot run (split screen, not installed, failed for the session) the counter is the plain one.
 - **Debug page**: L / R (shoulder buttons), or Q / E / Tab on a keyboard, switches between System and Debug:
   - Performance Overlay: for debugging. Frames per second, average and worst frame time over the last half second,
     presents per second (a gap to the fps means the presenter runs without new game frames), render scale and process

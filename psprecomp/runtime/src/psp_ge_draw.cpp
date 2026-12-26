@@ -21,6 +21,7 @@
 #include "psp_layer_clock.h"
 #include "psp_ge_draw.h"
 #include "psp_fg.h"
+#include "psp_fps_count.h"
 #include "psp_glow_set.h"
 #include "psp_mark.h"
 #include "hle/psp_hle_adhoc.h"
@@ -9590,6 +9591,15 @@ static std::string perf_detail_text(double frame_ms) {
     return r;
 }
 
+static FpsCount g_fps_count;   // the counter with Frame Generation; apart from g_perf, which is reset whole
+static void fps_queue_counts(uint64_t* all, uint64_t* real) {
+    *all = *real = 0;
+#ifdef PSPRECOMP_HAVE_FG
+    uint64_t late = 0, replaced = 0;
+    vkgl::present_counts(all, &late, &replaced, nullptr, real);
+#endif
+}
+static void fps_restart() { uint64_t q, q_real; fps_queue_counts(&q, &q_real); g_fps_count.restart(q, q_real); }
 static uint32_t g_pictures = 0;   // shown, however they were made (ReplayGate)
 static void perf_note_present() {
     g_pictures++;
@@ -9606,11 +9616,12 @@ static void perf_note_flip() {
         g_perf.text = "-- fps";
         g_perf.fps_text = "--";
         g_perf.dirty = g_perf.fps_dirty = true;
+        fps_restart();
         return;
     }
     const double ms = duration<double, std::milli>(now - g_perf.last).count();
     g_perf.last = now;
-    if (ms > 1000.0) { g_perf.win0 = now; g_perf.frames = g_perf.presents = 0; g_perf.sum_ms = g_perf.worst_ms = 0; return; }   // paused
+    if (ms > 1000.0) { g_perf.win0 = now; g_perf.frames = g_perf.presents = 0; g_perf.sum_ms = g_perf.worst_ms = 0; fps_restart(); return; }   // paused
     g_perf.frames++;
     g_perf.sum_ms += ms;
     g_perf.worst_ms = std::max(g_perf.worst_ms, ms);
@@ -9629,9 +9640,13 @@ static void perf_note_flip() {
     const double win = duration<double, std::milli>(now - g_perf.win0).count();
     if (win >= 500.0 && g_perf.frames > 0) {
         const double fps = g_perf.frames * 1000.0 / win;
+        uint64_t q, q_real, all, real;
+        fps_queue_counts(&q, &q_real);
+        g_fps_count.take(q, q_real, &all, &real);
+        const bool fg = psp_fg_counting();
+        const std::string counter = fps_counter_text(fg, fps, all, real, win);
+        if (g_perf.fps_text != counter) { g_perf.fps_text = counter; g_perf.fps_dirty = true; }
         char buf[160];
-        std::snprintf(buf, sizeof buf, "%.0f", fps);
-        if (g_perf.fps_text != buf) { g_perf.fps_text = buf; g_perf.fps_dirty = true; }
         if (g_perf_hud.load(std::memory_order_relaxed)) {
             for (int i = 0; i < psp_perf::N_IDS; ++i)
                 g_perf.ph_ms[i] = double(psp_perf::g_ns[i].exchange(0, std::memory_order_relaxed)) * 1e-6 / double(g_perf.frames);
@@ -9647,7 +9662,7 @@ static void perf_note_flip() {
             }
 #endif
             int n = std::snprintf(buf, sizeof buf, "%.0f fps  %.1f ms  worst %.1f ms  |  present %.0f/s  |  %gx",
-                                  fps, g_perf.sum_ms / g_perf.frames, g_perf.worst_ms, g_perf.presents * 1000.0 / win,
+                                  fps, g_perf.sum_ms / g_perf.frames, g_perf.worst_ms, (fg ? double(all) : g_perf.presents) * 1000.0 / win,   // the counter's figure
                                   ge_draw_render_scale());
             if (ge_draw_widescreen() && n > 0 && n < int(sizeof buf)) std::snprintf(buf + n, sizeof buf - n, " wide");
             sys_info_sample();
@@ -11081,6 +11096,10 @@ static void present_blit(GLuint fbo, const char* why = "flip", const PresentImag
         psp_perf::Scope swap_scope_(psp_perf::SWAP);
         psp_gl_swap(window);
     }
+#ifdef PSPRECOMP_HAVE_FG
+    // a queued picture is counted by the presenter, when it is on the screen
+    if (real && !std::strcmp(why, "flip") && perf_stats_wanted() && !vkgl::present_queued()) g_fps_count.direct++;
+#endif
     {
         static bool first = true;
         if (first) { first = false; psp_startup_mark("first game frame presented"); }

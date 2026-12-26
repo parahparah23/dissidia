@@ -2519,7 +2519,11 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "FPS Counter";
             m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
-            m.help = "FPS counter\nShows the frames per second in the top-right corner.";
+            m.help = "FPS counter\nShows the frames per second in the top-right corner."
+#ifdef PSPRECOMP_HAVE_FG
+                     " With Frame Generation on it shows two numbers, as 113 (56): pictures shown a second, and in brackets the ones the game drew itself."
+#endif
+                     ;
             break;
         }
         case ROW_PERF: {

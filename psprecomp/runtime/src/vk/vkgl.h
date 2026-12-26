@@ -37,7 +37,7 @@ void present_drop();
 void present_drop_generated();
 /// Since the presenter started (it ends with present_timed(false)): frames on screen, skipped as late, replaced by a
 /// newer one or not queued for want of a free slot.
-void present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost = nullptr);
+void present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost = nullptr, uint64_t* real_shown = nullptr);
 /// The last swap() was queued: the presenter thread times its present.
 bool present_queued();
 /// Nothing is queued for the screen and nothing is on its way there.

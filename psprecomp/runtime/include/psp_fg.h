@@ -55,6 +55,8 @@ void psp_fg_replayed(GLuint fbo);
 bool psp_fg_present(GLuint fbo);            // render thread; true = everything for this frame was presented
 struct FgStats { int real, shown, generated; bool active; };
 FgStats psp_fg_stats();
+// Render thread, FPS counter: a mode is picked and can run here (stepped back or replay showing included).
+bool psp_fg_counting();
 // Render thread: something else is about to be shown (menu, liveness present): queued frames are dropped at once.
 void psp_fg_interrupt();
 void psp_fg_note_rollback();                // any thread: a re-simulation ran; no blending across it

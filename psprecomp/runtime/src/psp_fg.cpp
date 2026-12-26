@@ -1119,3 +1119,11 @@ void psp_fg_shutdown() {
 }
 
 FgStats psp_fg_stats() { return {g_real, g_shown, g_generated, g_active}; }
+
+bool psp_fg_counting() {
+#ifdef PSPRECOMP_HAVE_FG
+    return g_mode != FgMode::Off && !split_screen() && S.on && !generator_out();
+#else
+    return false;
+#endif
+}
