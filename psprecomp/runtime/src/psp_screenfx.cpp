@@ -1510,10 +1510,23 @@ void free_targets() {
 
 bool complete() { return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE; }
 
+// What the effects are drawn at: half the picture, a third while ray tracing is at Low (4 rays instead of 9; it is the dearest pass there, 3-4 of the
+// Deck's 11 ms). PSPRECOMP_RT_LOW_SIZE_OLD=1: always half; 2: turn and turn about every two seconds (to compare speed), 3: every picture (to
+// compare the look on one scene).
+int fx_div() {
+    static const int old = ENV_HOT("PSPRECOMP_RT_LOW_SIZE_OLD") ? std::atoi(ENV_HOT("PSPRECOMP_RT_LOW_SIZE_OLD")) : 0;
+    const int q = std::max(psp_rt_active() ? psp_rt_quality() : 0, psp_rt_refl_active() ? psp_rt_refl_quality() : 0);
+    if (q != 1 || old == 1 || psp_rt_gi_active()) return 2;
+    if (old == 2) return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / 2 % 2 ? 2 : 3;
+    if (old == 3) { static bool half = false; half = !half; return half ? 2 : 3; }
+    return 3;
+}
 bool ensure_targets(int w, int h) {
-    if (g_w == w && g_h == h && g_depth_fbo) return true;
+    const int d = fx_div(), hw = (w + d - 1) / d, hh = (h + d - 1) / d;
+    if (g_w == w && g_h == h && g_hw == hw && g_hh == hh && g_depth_fbo) return true;
     free_targets();
-    g_w = w; g_h = h; g_hw = (w + 1) / 2; g_hh = (h + 1) / 2;
+    g_w = w; g_h = h; g_hw = hw; g_hh = hh;
+    { static int said = 0; if (said++ < 40) std::fprintf(stderr, "[SCREENFX] effects drawn at %dx%d of %dx%d (1/%d)\n", hw, hh, w, h, d); }
     g_depth_tex = make_tex(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, w, h, GL_NEAREST);
     glGenFramebuffers(1, &g_depth_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, g_depth_fbo);

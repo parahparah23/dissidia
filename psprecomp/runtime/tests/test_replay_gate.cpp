@@ -1,4 +1,4 @@
-// psp_replay_gate.h: frame replay is left out only where the machine shows clearly more pictures without it.
+// psp_replay_gate.h: frame replay is left out where it does not show more pictures than drawing every one.
 #include "psp_replay_gate.h"
 #include <cstdio>
 static int bad = 0;
@@ -9,7 +9,11 @@ int main() {
     { Run r; r.play(60000, 36, 100, 120); check(!r.on || r.off_ms > 40000, "36 with, 100 without: off for most of the minute"); check(r.offs <= 2, "and hardly any switching"); }
     { Run r; r.play(120000, 90, 60, 90); check(r.offs == 0, "the goal is reached: never tried"); }
     { Run r; r.play(120000, 55, 40, 90); check(r.on && r.off_ms < 8000, "below the goal, but worse without: stays on"); check(r.offs <= 3, "tried seldom"); }
-    { Run r; r.play(60000, 50, 53, 90); check(r.on, "about the same: stays on"); }
+    { Run r; r.play(20000, 80, 91, 120); check(!r.on, "80 with, 91 without (RP6, ray tracing): off"); }
+    { Run r; r.play(20000, 45, 45, 120); check(!r.on, "the same: off, it steps the game at 30 and shows it later"); }
+    { Run r; r.play(20000, 58, 56, 120); check(!r.on, "58 with, 56 without (RP6): within the noise of one look, off"); }
+    { Run r; r.play(20000, 95, 108, 120); check(!r.on, "79 % of the goal: compared too"); }
+    { Run r; r.play(120000, 110, 60, 120); check(r.offs == 0, "nearly the goal: never tried"); }
     { Run r; r.play(20000, 36, 100, 120, false); check(r.offs == 0, "menus are not measured"); }
     { Run r; r.play(20000, 36, 100, 120); check(!r.on, "off"); r.play(400000, 118, 60, 120); check(r.on, "lighter later: on again"); }
     return bad != 0;

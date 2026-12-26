@@ -251,7 +251,7 @@ int lobby_rows_now(int dflt);   // below
 int lobby_cpu_rows_live(int humans, bool* ok);   // below
 extern uint32_t g_mem_watch_tag;   // runtime psp_dispatch.cpp: the frame being simulated (tagteam_net.cpp sets it; bit 31 = re-simulated)
 bool dissidia_tagteam_sps_on();   // tagteam_menu.cpp: the offline players screen flow is running
-int dissidia_tagteam_lobby_preset();
+int dissidia_tagteam_lobby_preset(); bool dissidia_tagteam_ffasolo_on(); bool dissidia_tagteam_sp_plan_rules();
 bool dissidia_tagteam_sp_mode();
 int dissidia_tagteam_split_passes(); int dissidia_l30_pass_bits();   // below; framerate.cpp
 namespace {
@@ -11456,7 +11456,7 @@ void ko_oneround() {
         if (rg != g_battle_gen) { rg = g_battle_gen; ready = false; }
         if (!ready) {
             std::vector<NetPlayer> tmp; int humans = 0; for (const NetPlayer& p : snap_or_live(tmp)) if (p.party >= 0 && p.n > 0) humans++;
-            const int want = std::max(2, cpu_fill_now() ? ffa_now() : std::min(ffa_now(), humans));
+            const int want = std::max(2, cpu_fill_now() ? (g_ffa_solo ? std::min(ffa_now(), dissidia_tagteam_lobby_size()) : ffa_now()) : std::min(ffa_now(), humans));   // (offline Team 1 vs 1: two seats)
             uint32_t fl[8]; const int nf = all_fighters(fl); int up = 0; for (int i = 0; i < nf; i++) if (ok(fl[i], 0x12D0) && actor_char(fl[i]) > 0) up++;
             if (up >= want) ready = true;
         }
@@ -21553,13 +21553,14 @@ struct SplitTeams { const char* teams; const char* label; };
 const SplitTeams kSplitTeams[3][3] = {{{"ABAB", "P1 vs P2"}, {"AABB", "P1 + P2 vs CPU"}, {nullptr, nullptr}},
                                      {{"ABAB", "P1 + P3 vs P2"}, {"AABB", "P1 + P2 vs P3"}, {"ABBA", "P1 vs P2 + P3"}},
                                      {{"ABAB", "P1 + P3 vs P2 + P4"}, {"AABB", "P1 + P2 vs P3 + P4"}, {"ABBA", "P1 + P4 vs P2 + P3"}}};
-int split_ui_max() { return g_lobby.mode == 3 ? dissidia_tagteam_ffa_players() : g_lobby.mode == 1 && g_lobby.size >= 2 ? 4 : 2; }   // as many as fighters start on the stage
+int split_ui_max() { if (g_lobby.mode == 3 && g_lobby.teamplay && !dissidia_tagteam_lobby_preset()) return 1;   /* Custom: the seat rules, one local player */ return g_lobby.mode == 3 ? dissidia_tagteam_ffa_players() : g_lobby.mode == 1 && g_lobby.size >= 2 ? 4 : 2; }   // as many as fighters start on the stage
 const SplitTeams& split_ui_team() { const int n = std::clamp(std::min(g_split_ui_n, split_ui_max()), 2, 4); const SplitTeams& t = kSplitTeams[n - 2][std::clamp(g_split_ui_t, 0, 2)]; return t.teams ? t : kSplitTeams[n - 2][0]; }
 const char* split_ui_teams() { return split_ui_team().teams; }
 int dissidia_split_local_players() { if (g_split_ui_n < 2 || !g_lobby_init || !dissidia_tagteam_sp_mode()) return 0; const int n = std::min(g_split_ui_n, split_ui_max()); return n >= 2 ? n : 0; }
 void dissidia_split_ui_step(int row, int dir) {   // row 0 = the number of players, 1 = the teams
     const int d = dir > 0 ? 1 : -1;
-    if (row == 0) { const int mx = split_ui_max(), c = std::min(g_split_ui_n, mx); g_split_ui_n = (c - 1 + d + mx) % mx + 1; g_split_ui_t = 0; }
+    if (row == 0) { const int mx = split_ui_max(), c = std::min(g_split_ui_n, mx); g_split_ui_n = (c - 1 + d + mx) % mx + 1; g_split_ui_t = 0;
+        if (g_lobby.mode == 3 && !g_lobby.teamplay && !dissidia_tagteam_ffasolo_on()) g_lobby.size = std::min<uint8_t>(g_lobby.size, 4); }   // (the split Free-for-all has four)
     else { const int n = std::max(2, dissidia_split_local_players()); int k = 0; while (k < 3 && kSplitTeams[n - 2][k].teams) k++; g_split_ui_t = (std::min(g_split_ui_t, k - 1) + d + k) % k; }
     std::fprintf(stderr, "[SPLIT1] lobby: %d local players%s%s\n", std::max(1, dissidia_split_local_players()), dissidia_split_local_players() && g_lobby.mode != 3 ? ", " : "", dissidia_split_local_players() && g_lobby.mode != 3 ? split_ui_team().label : "");
 }
@@ -21594,8 +21595,9 @@ void ffa_test_cfg() {   // test aid PSPRECOMP_TAGTEAM_TEST_FFACFG="<main>,<tag>;
     int i = 0; for (const char* q = e; *q && i < 3; i++) { int m = 0, t = 0, n = 0; if (std::sscanf(q, "%d,%d%n", &m, &t, &n) < 2) break; g_ffa_cfg[i].main = static_cast<uint8_t>(m); g_ffa_cfg[i].tag = static_cast<uint8_t>(t); q += n; if (*q == ';') q++; }
 }
 bool sp_ffa_custom() { if (g_dbg_ffa && ENV_HOT("PSPRECOMP_TAGTEAM_TEST_FFACUSTOM")) { ffa_test_cfg(); return true; }   /* test aid: the lobby's custom FFA (P3 / P4 slots, tag-ins) without the menus */
-    return lobby_sp() && g_lobby_init && g_lobby.mode == 3 && !g_dbg_ffa && !dissidia_tagteam_lobby_preset() && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_NOSLOTS"); }
-bool dissidia_tagteam_ffasolo_on() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FFASOLO_OLD") != nullptr; return !old && ownteams_on(); }   // =1: the offline Free-for-all keeps its own four-player rules
+    return lobby_sp() && g_lobby_init && g_lobby.mode == 3 && !g_dbg_ffa && !dissidia_tagteam_sp_plan_rules() && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_NOSLOTS"); }
+bool dissidia_tagteam_ffasolo_on() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FFASOLO_OLD") != nullptr; return !old && ownteams_on() && split_cfg() < 2; }   // =1: the offline Free-for-all keeps its own four-player rules, which split screen needs too (its views and pads are off in a comms_battle)
+bool dissidia_tagteam_sp_plan_rules() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_PRESETSOLO_OLD") != nullptr; return dissidia_tagteam_lobby_preset() && (old || !dissidia_tagteam_ffasolo_on()); }   // an offline Team 1v1 / 2v2 / 3v3 on the two-team plan (g_sp_plan) instead of the seat rules: no tag-in menu
 namespace {
 bool ffa_solo_mode() { return dissidia_tagteam_ffasolo_on() && !g_watch.on && !g_dbg_ffa && !psp_adhoc_in_session() && sp_ffa_custom(); }   // (the menus: before the picks too)
 bool ffa_solo_want() { return ffa_solo_mode() && g_me.pick_main; }
@@ -22082,7 +22084,7 @@ void sp_mode_refresh() {
         lobby_init_host();
         const LobbyCfg& c = g_lobby;
         if (!forced) {
-            if (const int pr = dissidia_tagteam_lobby_preset()) { three = pr == 3 ? 1 : 0; duel = td = pr == 1; }   // the players screen's team modes
+            if (const int pr = dissidia_tagteam_sp_plan_rules() ? dissidia_tagteam_lobby_preset() : 0) { three = pr == 3 ? 1 : 0; duel = td = pr == 1; }   // the players screen's team modes
             else if (c.mode == 3) ffa = 4;
             else if (c.mode == 1 && c.size == 1 && !ENV_HOT("PSPRECOMP_TAGTEAM_ONEVONE_OLD")) { duel = true; td = true; }   // one fighter a side in ONE battle, the party comes in on a KO (the Tag Duel flow)
             else if (c.mode == 1) three = c.size == 3 ? 1 : 0;

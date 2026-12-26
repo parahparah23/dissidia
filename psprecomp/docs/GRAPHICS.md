@@ -399,9 +399,13 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   list is recorded each part also names its vertices on the frame before (`PspTriPart::was`, `cap_collect`), and `take_parts` hands both to the vertex blend,
   every vertex once. Until 26 Dec the parts were taken apart into separate triangles first (`PSPRECOMP_TAKE_FLATTEN_OLD=1`): with NT models, ray tracing on,
   a recorded list took 7.2 ms in a 1v1 and 15.5 ms in a 3v3 instead of 4.4 and 6.8 (drawn the usual way: 2.4 and 4.4; desktop).
-- **Is it worth it?** A recorded list still costs more than a drawn one, and no picture can be shown while it is made. Where the replay misses three
-  quarters of its goal, `ReplayGate` (`psp_replay_gate.h`) measures both ways in turn and leaves the replay out if the game shows at least 15 % more pictures
-  without; it looks again after 30 s, then after twice as long each time (`[REPLAY] ... with it, ... without`). Not with a frame generation mode picked (there the choice is replay or the generator, games/dissidia/docs/frame-rate.md). `PSPRECOMP_REPLAY_GATE=0`: always replay. Measure with that.
+- **Is it worth it?** A recorded list still costs more than a drawn one, and no picture can be shown while it is made. Where the replay misses nine
+  tenths of its goal, `ReplayGate` (`psp_replay_gate.h`) measures both ways in turn. The replay stays only if drawing shows less than 0.87 of its pictures: it
+  steps the game at 30 and shows it 40-80 ms later, and one look is off by 10 % and more (58 with and 56 without kept it on for a minute at 60, where drawing
+  showed 70-80). Not used in Battery Saver. Until 26 Dec: compared below three quarters, and up to 15 % fewer pictures were accepted
+  (`PSPRECOMP_REPLAY_GATE_OLD=1`; RP6, limited by the graphics chip: 80 with, 91 without, stayed on). It looks again after 30 s, then after twice as long each time (`[REPLAY] ... with it, ... without`). Not while a frame generation mode
+  runs or can take over (there the choice is replay or the generator, games/dissidia/docs/frame-rate.md); while the generator is stepped back or cannot run it
+  compares as without it. `PSPRECOMP_REPLAY_GATE=0`: always replay. Measure with that.
 - With many big character models recording is too much, so a scene over `PSPRECOMP_TAKE_HEAVY_TRIS` stops the recording until none came for a minute (`tk_note_scene`): each switch
   moves the picture in time, and with NT models just over the limit a fighter out of view for 2 s was enough for two of them (`PSPRECOMP_TAKE_HEAVY_OLD=1`: those 2 s). A stand-in
   drawn for a fighter has bones of its own; it blends from the ones it had on the frame before (`psp_model_lod_prev_bones`).
@@ -665,6 +669,8 @@ scale applied to row 0.
 
 Passes (cost is what matters on a handheld: the first version, full resolution, took the RP6 from 120 to 55 fps):
 1. half resolution: one pass computes AO + contact shadow (RG) and the reflection (premultiplied RGBA, MRT);
+   With ray tracing at Low (the higher of the two levels) passes 1 and 2 run at a third instead (`fx_div()`, 26 Dec): Deck, 1440x816, ray pass 2.95 -> 1.75 ms, 82-84 ->
+   86-89 pictures/s at a 90 limit; RP6, 960x544, 4.2 -> 2.1 ms, 78-103 -> 104-116 pictures/s at a 120 limit; 0.1-1.4 % of the pixels change by more than 8 of 255, at edges. `PSPRECOMP_RT_LOW_SIZE_OLD=1`: half;
 2. half resolution: depth-aware blur of the AO / shadow in two directions (5 taps each);
 3. full resolution: AO * (1 - shadow) multiplied into the scene (2x2 depth-weighted upsample, so nothing bleeds across a
    silhouette), then the reflection blended over the result, so a shadow darkens the floor but not the reflection in it.
