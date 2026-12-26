@@ -1655,6 +1655,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const bool fight = fg_fight_phase() && in_fight();   // a pause or a burst changes neither
         if (fight && !was_fight) psp_fg_new_fight();
         was_fight = fight;
+        psp_fg_in_fight(fight);
         const bool fighting = fg_fight_phase() && battle_running() && in_fight() && !g_hud_pause_hold && !on_world_map() && !burst && !held;
         psp_fg_allow(fighting, fight && !g_hud_pause_hold && (burst || held));   // not allowed for a burst or cut-in, not a pause
         // EX Bursts and summon cut-ins too: the 30 Hz logic stays on and clock-paced through them (l30_active)

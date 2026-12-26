@@ -41,7 +41,7 @@ std::atomic<FgQuality> g_quality{FgQuality::Balanced};
 std::atomic<int> g_target{0};
 std::atomic<bool> g_unlocked{false};   // Battle Frame Cap "Unlocked": g_target is the refresh rate
 bool split_screen() { int n = 0, v = 0; psp_split_get(&n, &v); return n > 1; }
-std::atomic<bool> g_allow{false}, g_cut_in{false};
+std::atomic<bool> g_allow{false}, g_cut_in{false}, g_in_fight{false};
 std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0}, g_picks{0}, g_fights{0};
 std::atomic<bool> g_damaged{false};
 std::string g_refusal;   // render thread
@@ -952,6 +952,7 @@ FgEngine psp_fg_engine() { return g_engine; }
 void psp_fg_set_target(int fps, bool unlocked) { g_target = fps; g_unlocked = unlocked; }
 void psp_fg_allow(bool fight, bool cut_in) { g_cut_in = cut_in; g_allow = fight; }
 void psp_fg_new_fight() { g_fights++; }
+void psp_fg_in_fight(bool in_fight) { g_in_fight = in_fight; }
 bool psp_fg_can_generate() {
 #ifdef PSPRECOMP_HAVE_FG
     return g_mode != FgMode::Off && !split_screen() && !g_stepped;
@@ -977,14 +978,7 @@ bool psp_fg_needs_lists() {
 // What Dynamic Resolution has to reach. 2x / 3x / 4x: the real frames' share all the time, also while frame replay shows the
 // pictures: the generator takes over where replay misses the target, so only its share is worth a lower resolution.
 int psp_fg_goal(int target) {
-    const FgMode m = g_mode;
-    if (g_stepped || m < FgMode::X2 || split_screen()) return target;
-#ifdef PSPRECOMP_HAVE_FG
-    const int chosen = g_target;
-    return fg_dynres_goal(g_allow, target, psp_fg_real_cap(target), fg_real_cap(int(m), chosen > 0 ? std::min(target, chosen) : target));
-#else
-    return target;
-#endif
+    return fg_dynres_goal(int(g_mode.load()), psp_fg_can_generate(), g_in_fight, target, g_target);
 }
 int psp_fg_real_cap(int target) {
     const FgMode m = g_mode;

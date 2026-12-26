@@ -96,11 +96,16 @@ static void test_beside_replay_gate() {
     }
 }
 
+// psp_fg_goal is this with the mode, psp_fg_can_generate(), the game module's fight flag and the chosen rate
 static void test_dynres_goal() {
-    CHECK(fg_dynres_goal(true, 120, 60, 60) == 60);    // generating, 2x at 120
-    CHECK(fg_dynres_goal(true, 120, 120, 60) == 60);   // replay shows the pictures: the share all the same
-    CHECK(fg_dynres_goal(false, 120, 60, 60) == 60);   // a burst or the pause menu: the game is still capped, 120 would drop the scale
-    CHECK(fg_dynres_goal(false, 120, 120, 60) == 120); // no cap
+    CHECK(fg_dynres_goal(0, false, true, 120, 120) == 120);  // Off
+    CHECK(fg_dynres_goal(1, true, true, 120, 120) == 120);   // Fill
+    CHECK(fg_dynres_goal(2, true, true, 120, 120) == 60);    // 2x in a fight: generating, replay showing, a burst or the pause menu
+    CHECK(fg_dynres_goal(3, true, true, 120, 120) == 60);    // 3x: 40, rounded up to the game's next step
+    CHECK(fg_dynres_goal(2, true, true, 240, 90) == 60);     // Unlocked display, 90 chosen
+    CHECK(fg_dynres_goal(2, true, true, 120, 0) == 60);      // nothing chosen
+    CHECK(fg_dynres_goal(2, true, false, 120, 120) == 120);  // results, world map, the next fight's intro: nothing is capped
+    CHECK(fg_dynres_goal(2, false, true, 120, 120) == 120);  // stepped back, no generator, split screen
 }
 
 static void test_gate() {

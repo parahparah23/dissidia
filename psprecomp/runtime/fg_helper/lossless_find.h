@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The player's own copy of Lossless Scaling, for the LSFG helper. On desktop it is only read where it is. On Android the picked
-// file is moved into the app's storage and kept there (psp_take_lossless).
+// The player's own copy of Lossless Scaling, for the LSFG helper. On desktop it is only read where it is. On Android the file picker makes a
+// copy, which is moved into the app's storage and kept there (psp_take_lossless); the player's file stays.
 #pragma once
 #include <string>
 

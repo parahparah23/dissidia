@@ -77,6 +77,7 @@ bool psp_fg_retry() { ++g_retries; const bool d = g_damaged_files; g_damaged_fil
 void psp_fg_dll_found() { ++g_found; }
 void psp_fg_set_target(int fps, bool) { g_target = fps; ++g_target_calls; }
 void psp_fg_allow(bool, bool) {}
+void psp_fg_in_fight(bool) {}
 void psp_fg_new_fight() {}
 int psp_fg_real_cap(int target) { return target; }
 int psp_fg_goal(int target) { return target; }

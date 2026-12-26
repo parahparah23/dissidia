@@ -150,7 +150,8 @@ Battles can show extra frames made between the real ones. **Settings > Display >
     but for one more try with replay after 30 s (a short stretch of hitches looks the same); needed again within 10 s of that, it stays
     for good. It also stays without GPU timestamps. While it has decided to stay, the two-minute measuring pause is skipped. Also back when generation is stepped back, a rate without it is measured ("without
     generation" now means with replay) or the generator cannot run (its program or Lossless Scaling missing, a size it refused); with
-    such a generator replay is never left, and Dynamic Resolution aims for the full number.
+    such a generator replay is never left, and Dynamic Resolution aims for the full number. Otherwise it aims for the real frames'
+    share from a fight's first moment to its end (bursts and the pause menu included), and for the full number outside fights.
   - The host is started and opened while replay still shows, so a change needs no wait for it. The one real frame replay has recorded
     and not yet shown when the generator takes over is dropped.
     Going back, nothing is generated while replay starts (up to 1 s): the generator's own GPU submits would end its recordings.
@@ -346,8 +347,8 @@ at 60. The build before the pacing rework, run in turn with it, gave the same wi
 The download (`runtime/src/psp_fg_install.cpp`) is pinned by revision and SHA-256 and goes from the author's Hugging Face repository to
 `~/.local/share/psprecomp/mako-fg/1.34` (`$XDG_DATA_HOME`), Windows `%LOCALAPPDATA%\psprecomp\mako-fg\1.24`; `PSPRECOMP_MAKO_FG_DIR`
 names another folder. MAKO FG by Eugenio Segala is CC BY-NC 4.0 and none of it is part of a release. LSFG reads the `Lossless.dll` of
-your Steam installation where it is; on Linux and Windows nothing from it is copied or written to disk. On Android the picked file is moved
-into the app's storage and kept there. Only the shader set of the versions LSFG4-VK knows
+your Steam installation where it is; on Linux and Windows nothing from it is copied or written to disk. On Android the file picker makes a copy,
+which the app keeps in its own storage; the player's file stays where it is. Only the shader set of the versions LSFG4-VK knows
 is accepted, so an update of Lossless Scaling can make LSFG unavailable.
 
 ### The Windows MAKO picture
@@ -377,7 +378,7 @@ better on these frames but tears some of the same ones.
 
 Both engines, as separate programs in the APK (`lib/arm64-v8a/libpsprecomp-fg-{mako,lsfg}.so`, started from the native library
 folder; a custom GPU driver is opened in them too). MAKO is the V1.24 model, downloaded into the app's storage; LSFG needs
-`Lossless.dll` chosen with the "Lossless.dll" row; the picked file is moved into the app's storage and kept there. Where the driver cannot export a timeline semaphore
+`Lossless.dll` chosen with the "Lossless.dll" row; a copy of the picked file is kept in the app's storage (the player's file stays). Where the driver cannot export a timeline semaphore
 (Turnip, Qualcomm) the game and the generator exchange sync fds. Not offered in a headset.
 
 SELinux: shared pictures are dma-bufs, which Turnip takes from `/dev/dma_heap/system`. The game tries one small image first; where

@@ -244,9 +244,12 @@ struct FgBackoff {
     }
 };
 
-// Dynamic Resolution's goal with 2x / 3x / 4x picked: the real frames' share. While no frame may be generated (an EX Burst, a
-// cut-in, the pause menu) the cap stays on, and only without one (capped == target) is it the full target.
-inline int fg_dynres_goal(bool allow, int target, int capped, int share) { return !allow && capped == target ? target : share; }
+// Dynamic Resolution's goal. 2x / 3x / 4x: the real frames' share for as long as a fight lasts (a burst, cut-in or pause
+// included: the cap stays through them), the full target outside one (nothing is capped there) and with no generator to run.
+// n: the picked FgMode (Off 0, Fill 1, 2x 2 ..); chosen: the player's frame rate, <= 0 = none.
+inline int fg_dynres_goal(int n, bool can_generate, bool in_fight, int target, int chosen) {
+    return n >= 2 && can_generate && in_fight ? fg_real_cap(n, chosen > 0 ? std::min(target, chosen) : target) : target;
+}
 
 // Replay's own gate (psp_replay_gate.h, tk_gate) stands still while the generator can take over, and starts afresh after it, as
 // it was configured. True: it stands still.

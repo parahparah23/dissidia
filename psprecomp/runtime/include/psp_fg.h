@@ -39,6 +39,7 @@ void psp_fg_set_target(int fps, bool unlocked = false);            // what the p
 // game module, any thread. cut_in: not allowed for a moment only (the fight goes on): nothing is judged afresh
 void psp_fg_allow(bool fight, bool cut_in = false);
 void psp_fg_new_fight();                    // game module: a battle has begun; its frame rate is judged afresh
+void psp_fg_in_fight(bool in_fight);        // game module: a fight is on (a pause or a burst changes nothing)
 int  psp_fg_goal(int target);               // fps Dynamic Resolution aims for; `target` without 2x / 3x / 4x
 int  psp_fg_real_cap(int target);           // fps the game should draw at; `target` when nothing is capped
 // The generator has taken over from frame replay (psp_replay.h), which could not keep up: every game frame must be drawn from
