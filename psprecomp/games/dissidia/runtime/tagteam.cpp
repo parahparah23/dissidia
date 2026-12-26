@@ -10460,6 +10460,9 @@ void extra_from_bench(const Extra& e) {
     }
     std::fprintf(stderr, "[TAGMENU] t=%.1fs %s comes back from the bench as an extra with hp %d of %d\n", dissidia_battle_age() / 60.f, char_label(e.charId, true).c_str(), br.hp, mx);
 }
+// The lines before the fight still run (battle phase below 3): nobody tags in or out, player or CPU. A CPU whose
+// gear starts it at a tenth of its HP took that for being hurt and called its tag-in in the middle of them. Guest memory only, so every machine agrees.
+bool before_fight() { return g_bs && rd(g_bs + 72u) < 3u; }
 // The next bench member of side sd (index into l, -1 = nobody): the next order entry not fielded. *st_out = the stage entry.
 int tagduel_next(int sd, uint32_t S, const TagEntry* l, int n, int* st_out) {
     order_reset();
@@ -10475,7 +10478,7 @@ int tagduel_next(int sd, uint32_t S, const TagEntry* l, int n, int* st_out) {
 bool tagduel_swap(int sd, const char* how, const float* spot) {   // spot: where the member comes in (null: where the one going out stands)
     const float age = dissidia_battle_age();
     const uint32_t S = srd(g_bs + 56u + 4u * static_cast<uint32_t>(sd));
-    if (!ok(S, 0x12D0)) return false;
+    if (!ok(S, 0x12D0) || before_fight()) return false;
     TagEntry l[kOrderMax]; const int n = party_order(sd, l, kOrderMax);
     int st = -1; const int pick = tagduel_next(sd, S, l, n, &st);
     if (pick < 0) { std::fprintf(stderr, "[TAGDUEL] t=%.1fs side %d %s: no swap, nobody on the bench\n", age / 60.f, sd, how); return false; }
@@ -10545,6 +10548,7 @@ void teamtag_reset_gen() { if (g_tmenu_gen != g_battle_gen) { g_tmenu_gen = g_ba
 uint32_t teamtag_buttons(int s, uint32_t b) {
     if (s < 0 || s >= 16 || !g_bs || !teamtag_on()) return b;
     teamtag_reset_gen(); TagMenu& m = g_tmenu[s];
+    if (before_fight()) { m = TagMenu(); return b & ~1u; }
     const uint8_t face = static_cast<uint8_t>((b >> 12) & 0xFu);   // bit 0 Triangle, 1 Circle, 2 Cross, 3 Square
     if (b & 1u) {   // SELECT held: the menu is open
         if (!m.held) { m.held = 1; m.sel = -1; }
@@ -10710,6 +10714,7 @@ void teamtag_tick() {
         // team's line too.
         if (static const bool ra_old = ENV_HOT("PSPRECOMP_TAGTEAM_RESALL_OLD") != nullptr; !ra_old) for (const TagBenchView& v : g_tmenu_bv) if (v.actor && v.team >= 0 && v.team < kMaxPlayers) { const Extra* x = extra_of(v.actor); if (x && x->driver < 0) add(g_team_line[v.team], cputag_peek(v.actor)); } }
     const float age = dissidia_battle_age();
+    if (before_fight()) return;
     const float cd = teamtag_cd_secs();
     static const bool free_tag = ENV_HOT("PSPRECOMP_TAGTEAM_TAGMENU_FREE") != nullptr;
     solo_cpu_think(age, cd, free_tag);

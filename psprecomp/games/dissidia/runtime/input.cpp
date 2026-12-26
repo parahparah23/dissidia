@@ -409,32 +409,56 @@ void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly) {
 extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
 
 uint32_t dissidia_player_actor();   // framerate.cpp
-constexpr uint32_t PICK_ATTACK = 0x08849B50u, START_DODGE = 0x08B2D84Cu, ACT_AT = 0x80u, ACT_STICK = 0x550u;
-FuncPtr g_orig_pick = nullptr, g_orig_dodge = nullptr;
+constexpr uint32_t PICK_ATTACK = 0x08849B50u, START_DODGE = 0x08B2D84Cu, CHASE_ATTACK = 0x08AB42C4u, PAD_UP = 0x08B32AC4u, PAD_DOWN = 0x08B32B6Cu, ACT_AT = 0x80u, ACT_STICK = 0x550u;
+FuncPtr g_orig_pick = nullptr, g_orig_dodge = nullptr, g_orig_chase = nullptr, g_orig_up = nullptr, g_orig_down = nullptr;
 // A headset's view 2 stands anywhere around the fighters, so the angle the game measures (the stick through its own camera, against the opponent) is not what
 // the player means: with the opponent between them and their fighter it comes out reversed. As the game decides, the direction is set to what they hold: an attack
 // counts from the opponent, a dodge from the player's view. Online the turned stick has to do: these words must be the same on every machine.
-static void own_direction(uint32_t actor, uint32_t target, bool dodge) {
-    if (!psp_vr::arena() || !psp_vr::own_directions() || !g_own_pad || !actor || actor != dissidia_player_actor()) return;
-    if (psp_adhoc_in_session() || dissidia_comm_link_active() || dissidia_ttnet_running()) return;
+static bool own_stick_counts(uint32_t actor) {
+    return psp_vr::arena() && psp_vr::own_directions() && g_own_pad && actor && actor == dissidia_player_actor() &&
+        !psp_adhoc_in_session() && !dissidia_comm_link_active() && !dissidia_ttnet_running();
+}
+static float own_direction(uint32_t actor, uint32_t target, bool dodge) {   // returns the stick's up (1) or down (-1) for an attack, 0: leave it to the game
+    if (!own_stick_counts(actor)) return 0.f;
     const float vx = rdf(actor + ACT_STICK), vz = rdf(actor + ACT_STICK + 8), had = std::hypot(vx, vz), len = had < 0.01f ? 1.f : had;   // (0: stick and button in the same instant)
     uint32_t now = 0, analog = 0x8080u; psp_ctrl_last_sample(&now, &analog);
     const float rx = float(analog & 255u) - 127.5f, ry = float(analog >> 8 & 255u) - 127.5f;
     float heading = psp_vr::view_heading(), x = 0.f, z = 0.f;
-    if (std::hypot(rx, ry) < g_dz * 127.5f || (!dodge && !target)) return;
-    if (!dodge) heading = std::atan2(rdf(actor + ACT_AT) - rdf(target + ACT_AT), rdf(actor + ACT_AT + 8) - rdf(target + ACT_AT + 8));
+    if (std::hypot(rx, ry) < g_dz * 127.5f ) return 0.f;
+    if (!dodge && target) heading = std::atan2(rdf(actor + ACT_AT) - rdf(target + ACT_AT), rdf(actor + ACT_AT + 8) - rdf(target + ACT_AT + 8));
     psp_vr::meant_direction(heading, rx, ry, !dodge, &x, &z);
-    wrf(actor + ACT_STICK, x * len); wrf(actor + ACT_STICK + 8, z * len);
+    wrf(actor + ACT_STICK, x * len); wrf(actor + ACT_STICK + 4, 0.f); wrf(actor + ACT_STICK + 8, z * len);
     if (static int left = 400; left > 0) {   // which way each attack and dodge went, in degrees to the left of -z: a report of a wrong move can be read from the log
         left--; const float k = 57.29578f;
         std::fprintf(stderr, "[VRDIR] %s stick %.0f,%.0f: the game had %.0f%s, now %.0f (opponent %.0f, view %.0f)\n", dodge ? "dodge" : "attack", rx, ry, std::atan2(-vx, -vz) * k, had < 0.01f ? " (none)" : "", std::atan2(-x, -z) * k,
             target ? std::atan2(rdf(actor + ACT_AT) - rdf(target + ACT_AT), rdf(actor + ACT_AT + 8) - rdf(target + ACT_AT + 8)) * k : 0.f, psp_vr::view_heading() * k);
     }
+    return dodge || std::fabs(ry) < 0.383f * std::hypot(rx, ry) ? 0.f : ry < 0.f ? 1.f : -1.f;
 }
 void pick_attack_hook(uint8_t* rdram, recomp_context* ctx) {
-    own_direction(static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6]), false);
+    const uint32_t bits_at = static_cast<uint32_t>(ctx->r[4]) + 0x78u;
+    const float up = own_direction(static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6]), false);
     g_orig_pick(rdram, ctx);
+    if (up == 0.f) return;
+    // Right after an assist's teleport the opponent is nearly straight above or below, and the measured angle says little: up and down are set as they are held.
+    // The game's bits: 0x2 / 0x80 / 0x20 towards, 0x4 / 0x100 / 0x40 away, 0x8 / 0x10 the sides, 0x1 no stick.
+    const uint32_t had = rdw(bits_at), now = (had & ~0x1FFu) | (up > 0.f ? 0xA2u : 0x144u);
+    std::memcpy(g_ram + psp_off(bits_at), &now, 4);
+    if (static int left = 200; had != now && left > 0) { left--; std::fprintf(stderr, "[VRDIR] the game would have taken %X, set to %X (%s)\n", had, now, up > 0.f ? "towards" : "away"); }
 }
+// An attack in a chase asks for the pad's virtual Up and Down instead: those come from the turned stick, so there too the stick as it is held answers.
+bool g_chase_pick = false;
+void chase_attack_hook(uint8_t* rdram, recomp_context* ctx) { g_chase_pick = true; g_orig_chase(rdram, ctx); g_chase_pick = false; }
+static void held(uint8_t* rdram, recomp_context* ctx, FuncPtr orig, float sign) {
+    const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
+    orig(rdram, ctx);
+    if (!g_chase_pick || !own_stick_counts(actor)) return;
+    uint32_t now = 0, analog = 0x8080u; psp_ctrl_last_sample(&now, &analog);
+    const float rx = float(analog & 255u) - 127.5f, ry = float(analog >> 8 & 255u) - 127.5f, len = std::hypot(rx, ry);
+    if (len >= g_dz * 127.5f) ctx->r[2] = ry * sign > 0.383f * len;
+}
+void pad_up_hook(uint8_t* rdram, recomp_context* ctx) { held(rdram, ctx, g_orig_up, -1.f); }
+void pad_down_hook(uint8_t* rdram, recomp_context* ctx) { held(rdram, ctx, g_orig_down, 1.f); }
 void start_dodge_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t a = static_cast<uint32_t>(ctx->r[4]), foe = rdw(a + 0x2FCu);
     own_direction(a, foe ? foe : rdw(a + 0x300u), true);
@@ -465,7 +489,10 @@ void dissidia_input_install(uint8_t* rdram) {
 
     if ((g_orig_pick = psp_dispatch_probe_lookup(PICK_ATTACK))) psp_dispatch_register(PICK_ATTACK, pick_attack_hook);
     if ((g_orig_dodge = ovl_battle_lookup(START_DODGE))) psp_dispatch_register(START_DODGE, start_dodge_hook);
-    if (!g_orig_pick || !g_orig_dodge) std::fprintf(stderr, "[INPUT] attack and dodge directions NOT hooked\n");
+    if ((g_orig_chase = ovl_battle_lookup(CHASE_ATTACK)) && (g_orig_up = ovl_battle_lookup(PAD_UP)) && (g_orig_down = ovl_battle_lookup(PAD_DOWN))) {
+        psp_dispatch_register(CHASE_ATTACK, chase_attack_hook); psp_dispatch_register(PAD_UP, pad_up_hook); psp_dispatch_register(PAD_DOWN, pad_down_hook);
+    }
+    if (!g_orig_pick || !g_orig_dodge || !g_orig_down) std::fprintf(stderr, "[INPUT] attack and dodge directions NOT hooked\n");
 
     g_walk_local = g_full && !((e = ENV_HOT("PSPRECOMP_ANALOG_WALK")) && e[0] == '0');
     if (!g_walk_local) { std::fprintf(stderr, "[INPUT] walking: original 8 ways\n"); if (g_online_old) return; }
