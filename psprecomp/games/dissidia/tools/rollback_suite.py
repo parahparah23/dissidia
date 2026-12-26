@@ -391,6 +391,8 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     if timed and exp not in ('rb_off_one',):
         if not sc.get('baseline'):
             C.append(ck('no_stall', M['max_gap_s'] <= lim['max_stall'], M['max_gap_s'], '<=%.1f s between checks (outside injected faults)' % lim['max_stall']))
+            # The game's own holds are a few seconds. One that lasts until the 12 s timer of the 30 Hz logic (framerate.cpp l30_active) is a frozen fight, which passed as a cut-in before 26 Dec.
+            C.append(ck('no_frozen_hold', M.get('max_gap_cutin_s', 0) <= 10.0, M.get('max_gap_cutin_s', 0), '<=10 s for a cut-in that holds the fight'))
             fl = {s: v for s, v in M['fps_min'].items() if v is not None}
             tgt = sc.get('fps_target', {'A': 30, 'B': 30})
             bad = {s: v for s, v in fl.items() if tgt.get(s, 30) <= 60 and v < lim['min_fps_frac'] * tgt.get(s, 30)}
