@@ -9592,14 +9592,6 @@ static std::string perf_detail_text(double frame_ms) {
 }
 
 static FpsCount g_fps_count;   // the counter with Frame Generation; apart from g_perf, which is reset whole
-static void fps_queue_counts(uint64_t* all, uint64_t* real) {
-    *all = *real = 0;
-#ifdef PSPRECOMP_HAVE_FG
-    uint64_t late = 0, replaced = 0;
-    vkgl::present_counts(all, &late, &replaced, nullptr, real);
-#endif
-}
-static void fps_restart() { uint64_t q, q_real; fps_queue_counts(&q, &q_real); g_fps_count.restart(q, q_real); }
 static uint32_t g_pictures = 0;   // shown, however they were made (ReplayGate)
 static void perf_note_present() {
     g_pictures++;
@@ -9616,12 +9608,12 @@ static void perf_note_flip() {
         g_perf.text = "-- fps";
         g_perf.fps_text = "--";
         g_perf.dirty = g_perf.fps_dirty = true;
-        fps_restart();
+        g_fps_count.restart();
         return;
     }
     const double ms = duration<double, std::milli>(now - g_perf.last).count();
     g_perf.last = now;
-    if (ms > 1000.0) { g_perf.win0 = now; g_perf.frames = g_perf.presents = 0; g_perf.sum_ms = g_perf.worst_ms = 0; fps_restart(); return; }   // paused
+    if (ms > 1000.0) { g_perf.win0 = now; g_perf.frames = g_perf.presents = 0; g_perf.sum_ms = g_perf.worst_ms = 0; g_fps_count.restart(); return; }   // paused
     g_perf.frames++;
     g_perf.sum_ms += ms;
     g_perf.worst_ms = std::max(g_perf.worst_ms, ms);
@@ -9640,9 +9632,8 @@ static void perf_note_flip() {
     const double win = duration<double, std::milli>(now - g_perf.win0).count();
     if (win >= 500.0 && g_perf.frames > 0) {
         const double fps = g_perf.frames * 1000.0 / win;
-        uint64_t q, q_real, all, real;
-        fps_queue_counts(&q, &q_real);
-        g_fps_count.take(q, q_real, &all, &real);
+        uint64_t all, real;
+        g_fps_count.take(&all, &real);
         const bool fg = psp_fg_counting();
         const std::string counter = fps_counter_text(fg, fps, all, real, win);
         if (g_perf.fps_text != counter) { g_perf.fps_text = counter; g_perf.fps_dirty = true; }
@@ -11098,7 +11089,7 @@ static void present_blit(GLuint fbo, const char* why = "flip", const PresentImag
     }
 #ifdef PSPRECOMP_HAVE_FG
     // a queued picture is counted by the presenter, when it is on the screen
-    if (real && !std::strcmp(why, "flip") && perf_stats_wanted() && !vkgl::present_queued()) g_fps_count.direct++;
+    if (real && !std::strcmp(why, "flip") && perf_stats_wanted() && !vkgl::present_queued() && !vkgl::minimized()) g_fps_count.direct++;
 #endif
     {
         static bool first = true;

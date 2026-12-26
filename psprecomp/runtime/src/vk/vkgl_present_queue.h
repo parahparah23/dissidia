@@ -1,6 +1,7 @@
 // The queue between the render thread and the presenter thread (vkgl_present.cpp): kSlots images, shown in the order
 // they were queued, each at its due time. No Vulkan here, so it is tested without a GPU (tests/test_present_queue.cpp).
 #pragma once
+#include "psp_fps_count.h"
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -150,7 +151,7 @@ public:
         std::lock_guard<std::mutex> lk(m_);
         used_[slot] = false; busy_ = false;
         shown_ += shown;
-        real_shown_ += busy_real_ && shown;
+        if (shown) fps_queue_shown(busy_real_);
         if (busy_real_ && shown) real_shown_ms_ = present_now_ms();
         real_lost_ += busy_real_ && !shown;
         cv_.notify_all();
@@ -163,11 +164,10 @@ public:
     }
     bool dead() { std::lock_guard<std::mutex> lk(m_); return dead_; }
     /// real_lost: the game's own frames that never reached the screen (no slot, dropped).
-    void counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* full, uint64_t* real_lost = nullptr, uint64_t* real_shown = nullptr) {
+    void counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* full, uint64_t* real_lost = nullptr) {
         std::lock_guard<std::mutex> lk(m_);
         *shown = shown_; *late = late_; *replaced = replaced_; *full = full_;
         if (real_lost) *real_lost = real_lost_;
-        if (real_shown) *real_shown = real_shown_;
     }
 
 private:
@@ -192,7 +192,7 @@ private:
     bool busy_real_ = false;
     double shown_due_ = 0;   // of the frame last taken to be shown
     double real_shown_ms_ = -1e18;   // when one of the game's own was last presented
-    uint64_t real_lost_ = 0, real_shown_ = 0;
+    uint64_t real_lost_ = 0;
     bool busy_ = false, quit_ = false, dead_ = false;
     uint64_t gen_ = 0, busy_gen_ = 0, shown_ = 0, late_ = 0, replaced_ = 0, full_ = 0;
 };

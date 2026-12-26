@@ -27,7 +27,7 @@ constexpr double kMaxHost = 28;
 constexpr double kMaxHost = 12;
 #endif
 double max_host() {
-    static const double v = [] { const char* e = std::getenv("PSPRECOMP_FG_MAX_HOST_MS"); return std::clamp(e ? std::atof(e) : kMaxHost, 12.0, 40.0); }();
+    static const double v = [] { const char* e = std::getenv("PSPRECOMP_FG_MAX_HOST_MS"); const double set = e ? std::atof(e) : 0; return std::clamp(set > 0 ? set : kMaxHost, 12.0, 40.0); }();   // empty or not a number: the default
     return v;
 }
 double max_shift() { return max_host() + 4; }

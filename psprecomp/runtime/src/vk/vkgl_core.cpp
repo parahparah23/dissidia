@@ -3899,10 +3899,10 @@ int core_hdr_encoding() { return G ? G->ctx.swapchain().hdr : 0; }
 const char* core_hdr_reason() { return G ? G->ctx.hdr_reason().c_str() : "The Vulkan renderer is not running."; }
 
 void core_present_due(double due_ms, double wait_until, bool real) { if (G) { G->next_due = due_ms; G->next_wait_until = wait_until; G->next_real = real; } }
-void core_present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost, uint64_t* real_shown) {
+void core_present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost) {
     if (!G || !G->presenter) return;
     uint64_t full = 0;
-    G->presenter->queue.counts(shown, late, replaced, &full, real_lost, real_shown);
+    G->presenter->queue.counts(shown, late, replaced, &full, real_lost);
     *replaced += full;
 }
 static int screen_hz();

@@ -523,10 +523,10 @@ void state_save() { if (G) g_saved_state = st(); }
 void state_restore() { if (G) st() = g_saved_state; }
 void present_timed(bool on) { if (g_active) core_present_timed(on); }
 void present_due(double due_ms, double wait_until, bool real) { if (g_active) core_present_due(due_ms, wait_until, real); }
-void present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost, uint64_t* real_shown) {
+void present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost) {
     *shown = *late = *replaced = 0;
     if (real_lost) *real_lost = 0;
-    if (g_active) core_present_counts(shown, late, replaced, real_lost, real_shown);
+    if (g_active) core_present_counts(shown, late, replaced, real_lost);
 }
 void present_drop() { if (g_active) core_present_drop(); }
 void present_drop_generated() { if (g_active) core_present_drop_generated(); }
