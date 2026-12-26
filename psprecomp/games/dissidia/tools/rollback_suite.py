@@ -553,7 +553,7 @@ def scenarios():
     # VBLANK_LATE=1: a frame up to a whole sync late goes at once, so a sleep alone is always absorbed (at the default half, in about half the runs).
     # Needs a Vulkan GPU and MAKO FG's files (PSPRECOMP_MAKO_FG_DIR); not in 'all'.
     L.append(S('net_ts_lead_fg2', 'net', ['fg'], 'net_ts_lead with frame generation 2x at a cap of 60 (30 real frames)', secs=90, rss_from=40, fps_a=60, fps_b=60, fps_target={'A': 30, 'B': 30},
-               env={'PSPRECOMP_TEST_TS_LOG': '60', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_FRAME_GEN': '2', 'PSPRECOMP_VBLANK_LATE': '1'}, env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}, max_lead=2.5, need_fg=True))
+               env={'PSPRECOMP_TEST_TS_LOG': '60', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_FRAME_GEN': '2', 'PSPRECOMP_VBLANK_LATE': '1', 'PSPRECOMP_FG_TEST_GATE': '1'}, env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}, max_lead=2.5, need_fg=True))
     # B hitches 330 ms at frame 150, in the intro: ~8 frames behind (the intro delay caps it; 260 ms gave 6.7, under the
     # bound) at the battle proper
     L.append(S('net_ts_start', 'net', ['net', 'all'], 'no lag, B hitches 330 ms at frame 150 (intro): A ~8 frames ahead at the battle proper on a short link; no input delay for it', secs=90, rss_from=40,
