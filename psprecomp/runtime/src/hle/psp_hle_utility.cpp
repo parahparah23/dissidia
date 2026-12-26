@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <sys/stat.h>
@@ -33,6 +34,7 @@
 // calls completed (games/dissidia/runtime/direct_battle.cpp keys its menu-walk replay on them).
 std::atomic<uint32_t> g_savedata_list_opened{0}, g_savedata_completed{0};
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -1411,7 +1413,27 @@ static bool sd_write_file(const std::string& path, const void* d, size_t n) {
     FILE* f = fopen(path.c_str(), "wb");
     if (!f) return false;
     bool ok = n == 0 || fwrite(d, 1, n, f) == n;
-    fclose(f);
+    return fclose(f) == 0 && ok;   // a full disk may only show here
+}
+// All files of a save or none: each is written beside its target first, so a failure leaves the old save whole.
+static bool sd_write_files(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& files) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    bool ok = true;
+    for (auto& [path, d] : files)
+        if (!sd_write_file(path + ".tmp", d.data(), d.size())) {
+            fprintf(stderr, "[HLE] sceUtilitySavedata: SAVE FAILED, cannot write %s (%s)\n", path.c_str(), strerror(errno));
+            ok = false;
+            break;
+        }
+    for (auto& [path, d] : files) {
+        if (ok) fs::rename(fs::u8path(path + ".tmp"), fs::u8path(path), ec);
+        if (ok && ec) {
+            fprintf(stderr, "[HLE] sceUtilitySavedata: SAVE FAILED, cannot replace %s (%s)\n", path.c_str(), ec.message().c_str());
+            ok = false;
+        }
+        if (!ok) { std::error_code e2; fs::remove(fs::u8path(path + ".tmp"), e2); }
+    }
     return ok;
 }
 
@@ -1535,6 +1557,7 @@ static constexpr uint32_t SD_SAVENAMELIST = 0x60, SD_DATABUFSIZE = 0x78,
     SD_ICON_BASE = 0x584, SD_MSFREE = 0x5D0, SD_MSDATA = 0x5D4,
     SD_UTILDATA = 0x5D8, SD_IDLIST = 0x5F4, SD_FILELIST = 0x5F8;
 static constexpr uint32_t SD_CLUSTER = 32768;
+static constexpr uint32_t SD_ERR_SAVE_ACCESS = 0x80110385U, SD_ERR_RW_ACCESS = 0x80110325U;
 static constexpr uint32_t SD_ERR_RW_FILE_NOT_FOUND = 0x80110322U;
 static constexpr uint32_t SD_ERR_DELETE_NO_DATA = 0x80110347U;
 static const char* const SD_SYS_FILES[4] = {
@@ -2173,10 +2196,9 @@ static int32_t savedata_do_save(uint8_t* rdram, uint32_t p,
         if (r < 0)
             fprintf(stderr, "[HLE] sceUtilitySavedata: PARAM.SFO signing failed (%d)\n", r);
     }
-    sd_write_file(dir + "/PARAM.SFO", sfo_bytes.data(), sfo_bytes.size());
-
-    if (have_data)
-        sd_write_file(dir + "/" + file, file_bytes.data(), file_bytes.size());
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> files;
+    if (have_data) files.emplace_back(dir + "/" + file, std::move(file_bytes));
+    files.emplace_back(dir + "/PARAM.SFO", std::move(sfo_bytes));
     for (int k = 0; k < 4; ++k) {
         uint32_t a = p + SD_ICON_BASE + 16 * k;
         uint32_t ibuf = psp_mem_read<uint32_t>(rdram, a);
@@ -2185,9 +2207,10 @@ static int32_t savedata_do_save(uint8_t* rdram, uint32_t p,
             std::vector<uint8_t> d(isz);
             for (uint32_t i = 0; i < isz; ++i)
                 d[i] = psp_mem_read<uint8_t>(rdram, ibuf + i);
-            sd_write_file(dir + "/" + SD_SYS_FILES[k], d.data(), d.size());
+            files.emplace_back(dir + "/" + SD_SYS_FILES[k], std::move(d));
         }
     }
+    if (!sd_write_files(files)) return int32_t(sub_write ? SD_ERR_RW_ACCESS : SD_ERR_SAVE_ACCESS);
     fprintf(stderr, "[HLE] sceUtilitySavedata: saved %s/%s (%u bytes%s)\n",
             dirname.c_str(), file.c_str(), sz,
             encrypted ? psp_sdcrypto::crypt_mode_has_key(crypt_mode) ? ", encrypted+key" : ", encrypted" : "");
