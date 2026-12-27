@@ -14,6 +14,11 @@ static void apply(const float* m, const double* v, double* o) {
 }
 
 int main() {
+    {   // Space Warp without a choice: only on the headset itself, from 90 Hz; a choice wins
+        using namespace psp_vr;
+        assert(!space_warp_default(true, 0) && !space_warp_default(true, 72) && !space_warp_default(true, 80) && space_warp_default(true, 90) && space_warp_default(true, 120) && !space_warp_default(false, 120));
+        assert(!space_warp()); set_space_warp(true); assert(space_warp()); set_space_warp(false); assert(!space_warp());
+    }
     test_clock(0);
     // 45 degrees, near 0.5, far 500
     float P[16] = {}; P[5] = 2.4142f; P[0] = P[5] * 272.f / 480.f; P[10] = -1.002f; P[11] = -1.f; P[14] = -1.001f;

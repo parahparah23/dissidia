@@ -163,9 +163,10 @@ struct PipeKey {
     uint8_t cmask = 15;
     uint8_t depth_func = 0, stencil_func = 0, sfail = 0, zfail = 0, zpass = 0, cull = 0;
     uint8_t bsrc_rgb = 0, bdst_rgb = 0, bsrc_a = 0, bdst_a = 0, beq_rgb = 0, beq_a = 0;
-    uint8_t nbind = 0, nattr = 0, ncolor = 1, pad_[5] = {};
+    uint8_t nbind = 0, nattr = 0, ncolor = 1, pad_[7] = {};   // (no unnamed bytes: keys are compared and hashed whole)
     uint32_t strides[kMaxAttribs] = {};
     uint32_t attr[kMaxAttribs][4] = {};   // location, binding, format, offset
+    uint32_t end_ = 0;
     bool operator==(const PipeKey& o) const;
 };
 struct PipeKeyHash { size_t operator()(const PipeKey& k) const; };

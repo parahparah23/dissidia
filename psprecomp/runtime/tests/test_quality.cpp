@@ -51,11 +51,11 @@ int main() {
     for (const auto& [w, h, most] : {std::tuple{1280, 800, 3.f}, {1280, 720, 3.f}, {1920, 1080, 4.f}, {1920, 1200, 4.f}, {3440, 1440, 6.f}, {2560, 1440, 6.f}, {3840, 2160, 8.f}, {1080, 1920, 2.5f}, {480, 272, 1.f}, {0, 0, 0.f}})
         CHECK(psp_quality_scale_cap(w, h) == most);
     {   // Automatic learns: seconds, slowest tenth, GPU ms, share of the scale, online
-        const PspFight fine{60, 118, 2, 1}, slow{60, 50, 15, 1}, awful{60, 20, 40, 1}, blurred{60, 119, 8, 0.5}, stalled{60, 40, 2, 1, true}, busy{60, 119, 6, 1}, brief{10, 20, 40, 1};
+        const PspFight fine{60, 118, 2, 1}, slow{60, 50, 15, 1}, awful{60, 20, 40, 1}, blurred{60, 119, 8, 0.6}, mush{60, 87, 7.4, 0.46}, stalled{60, 40, 2, 1, true}, busy{60, 119, 6, 1}, brief{10, 20, 40, 1};
         const auto after = [](PspLearn l, const PspFight& f, int n, int fps = 120) { while (n--) l = psp_quality_learn(l, f, fps); return l; };
         const PspLearn med{PSP_Q_MEDIUM}, high{PSP_Q_HIGH};
         CHECK(after(high, slow, 1).level == PSP_Q_HIGH && after(high, slow, 2).level == PSP_Q_MEDIUM && after(high, awful, 1).level == PSP_Q_MEDIUM && after(high, awful, 9).level == PSP_Q_LOW);
-        CHECK(after(high, blurred, 2).level == PSP_Q_MEDIUM && after(high, stalled, 9).level == PSP_Q_HIGH && after(high, brief, 9).level == PSP_Q_HIGH && after(high, busy, 9).level == PSP_Q_HIGH);
+        CHECK(after(high, blurred, 1).level == PSP_Q_HIGH && after(high, blurred, 2).level == PSP_Q_MEDIUM && after(high, mush, 1).level == PSP_Q_MEDIUM && after(high, stalled, 9).level == PSP_Q_HIGH && after(high, brief, 9).level == PSP_Q_HIGH && after(high, busy, 9).level == PSP_Q_HIGH);
         CHECK(after(high, fine, 1).level == PSP_Q_HIGH && after(high, fine, 2).level == PSP_Q_ULTRA && after(high, fine, 99).level == PSP_Q_ULTRA);
         CHECK(after(after(high, slow, 2), {60, 119, 1, 1}, 9).level == PSP_Q_MEDIUM && after(after(high, slow, 2), {60, 119, 1, 1}, 10).level == PSP_Q_HIGH);   // it was too much before: ten good fights first
         CHECK(after(med, {60, 59, 2, 1}, 2, 60).level == PSP_Q_HIGH && after(high, {60, 29, 9, 1}, 9, 30).level == PSP_Q_ULTRA && after(high, slow, 9, 0).level == PSP_Q_HIGH);
@@ -64,6 +64,8 @@ int main() {
     {   // a headset: never the one-eyed effects; a standalone one is sharper the lower its rate is, and a preset picked by hand keeps its own scale (psp_settings.cpp quality_value)
         const auto scale = [](int hz) { const char* v = psp_quality_headset("render_scale", true, true, hz); return v ? std::atof(v) : 0.0; };
         CHECK(scale(0) == scale(72) && scale(72) >= scale(80) && scale(80) >= scale(90) && scale(90) >= scale(120) && scale(120) >= 1.5);
+        for (int hz : {72, 80, 90, 120}) CHECK(std::atof(psp_quality_headset("render_scale", true, true, hz, true)) >= scale(hz));   // Space Warp leaves time for a sharper picture, never a coarser one
+        CHECK(!psp_quality_headset("render_scale", true, false, 90, true) && !std::strcmp(psp_quality_headset("menu_render_scale", true, true, 90, true), "3"));
         CHECK(!psp_quality_headset("render_scale", false, true, 90) && !psp_quality_headset("render_scale", true, false, 90) && !psp_quality_headset("ssao", false, true, 90) && !std::strcmp(psp_quality_headset("ssao", true, false, 90), "0") && !std::strcmp(psp_quality_headset("rt_shadow_level", false, false, 72), "0"));
         CHECK(!std::strcmp(psp_quality_headset("grass", true, true, 72), "1") && !psp_quality_headset("grass", true, false, 72));
     }

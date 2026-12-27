@@ -748,7 +748,7 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
 - **The render scale stops at the display** (`psp_quality_scale_cap`): the first step whose picture is at least as large as the screen, so 3x on the Deck, 4x at 1080p, 6x at 1440p, 8x at 4K.
   It follows a change of display within two seconds. A scale the player sets is not limited. Not in a headset.
 - **Automatic learns** (`psp_quality_learn`, `auto_tick`). It starts from the hardware (`psp_quality_auto`) and measures every fight of 20 seconds or more: pictures per second, graphics time, how far Dynamic Resolution
-  went down. After the fight, never during it, it may move by one preset, and a message says so and why. Down after two fights in a row (one if far off) whose slowest tenth is under 60 or the cap, or which ran at under 70 % of the
+  went down. After the fight, never during it, it may move by one preset, and a message says so and why. Down after two fights in a row (one if far off: under 42, or half the render scale) whose slowest tenth is under 60 or the cap, or which ran at under 70 % of the
   render scale; online only if the graphics chip was busy, as a slow opponent holds the game up too. Up after two fights if the next preset would hold the cap (at most 120 counted) with a third to spare; a preset that was too much before needs ten.
   Saved as `auto_level` with the graphics chip and the display's limit; another chip or display starts again. The benchmark's result counts as learned. Off with Frame Generation, in a headset and with a settings file of its own
   (`PSPRECOMP_SETTINGS`, tests) unless `PSPRECOMP_TEST_AUTO_LEARN=1`. `[AUTO]` lines.
@@ -756,7 +756,7 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   The mark is `auto_once=1` in settings.ini. Not with `PSPRECOMP_SETTINGS`, unless `PSPRECOMP_TEST_AUTO_ONCE=1`.
 - **In a headset** (`psp_quality_headset`): ray tracing and anti-aliasing know one eye only and are off in every preset; on a standalone headset ambient
   occlusion, contact shadows and reflections too, for its speed. With Automatic the stage effects stay on Low and texture filtering at 1 (everything is drawn twice), with menus at 3x and the fight's render scale by the
-  refresh rate: 72 Hz 3x, 80 Hz 2.5x, 90 Hz 2x, 120 Hz 1.5x; it follows a change of the rate. A preset picked by hand keeps its own scale. Numbers: [VR.md](VR.md).
+  refresh rate: 72 Hz 3x, 80 Hz 2.5x, 90 Hz 2x, 120 Hz 1.5x, and while Space Warp is on (by itself from 90 Hz) 3x up to 90 Hz and 2x above; it follows a change of the rate, of Space Warp and of the view (view 3 has none). A preset picked by hand keeps its own scale. Numbers: [VR.md](VR.md).
 - Battery Saver has its own frame caps, saved as `battery_fps` and `battery_menu_fps` when the player changes a cap while it is on; without them 30
   (`psp_battery_fps`). On the RP6 a fight at 30 took 2.7 W, at 60 3.3 W (whole device, 25 Dec). `fps` and `menu_fps` stay as they were and apply again when it is left. Automatic never picks it.
 - **Calibration, 27 Dec** (the presets and Automatic follow from it). 3v3, all six fighters moving, dynamic resolution off, the presets taking turns inside one fight

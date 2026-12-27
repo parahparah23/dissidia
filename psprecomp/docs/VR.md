@@ -281,6 +281,34 @@ Settings > Display > VR > Foveated Rendering (`vr_foveation`: Off, Low, High; de
 
 About 0.26 ms, 3 %. The whole work per picture does not change measurably (-0.16 to +0.12 ms, each +-0.16 to 0.28), so no more pictures per second are to be expected at these settings. With everything coarse, faults included, it was 0.6-0.85 ms on either driver. Not measured with Turnip since the full-rate rules.
 
+### Space Warp
+
+Settings > Display > VR > Space Warp (`vr_space_warp`; without a choice of the player's it is On from 90 Hz on the headset itself, Off below and on a PC, `space_warp_default`; the row is there only when the headset's software has `XR_FB_space_warp`): the game draws half of the headset's pictures and the headset makes the others. For that it gets, beside the picture, one that says how far each point moved since the picture before (clip space with y upwards, also in Vulkan; now minus before, 16-bit floats) and one with the depth, both in the size the headset asks for. `xr_motion` in `vkgl_core.cpp` draws them after the scene; `psp_xr.cpp` hangs them on the projection layer. The HUD's layers are not touched.
+
+- **The world**: from the scene's depth and the two views, one triangle over the picture. The game's depth runs backwards within its own range (0.763 to 0.153), noted per recording.
+- **What moves** (fighters, weapons, moving stage parts): drawn again with this and the previous game step's matrices (`note_mover`). Frame replay already keeps both. When the picture before came from an older recording, its place is extrapolated, so a skipped game step makes limbs wrong for one picture.
+- **Not covered**: see-through things (beams, sparks, the lock-on ring) write no depth and take the motion of what is behind them.
+- **No motion is sent** after a cut (over 1.5 m or 20 degrees in one picture), in a fade, in view 3, in menus and without frame replay. The headset then shows the pictures as they are.
+- The game clears the depth after the fight, for its 2D. In a headset the HUD has its own buffer, so that clear waits for the next pass that uses the depth (`vkgl::clear_late`); this also saves a pass. `PSPRECOMP_VR_CLEAR_OLD=1` clears at once.
+- Dynamic Resolution aims for half of the refresh rate while it runs. The headset halves the game's rate by itself as soon as it gets motion (`xrWaitFrame`, `predictedDisplayPeriod`).
+
+3v3 on a Quest 3 at 72 Hz, 2.5x: 36 game pictures a second, 16 ms of chip time each, 4 of them for the motion (58% of the time there is), against 11.4 ms and 72 pictures (82%) without. The game's step reaches the display 10-20 ms later.
+
+Presets (Automatic) by refresh rate, 3v3 in view 2, Dynamic Resolution on, battery at 43 C:
+
+| Rate | Space Warp | Render scale, at most | It went down to | Game pictures/s | Chip time per picture |
+|---|---|---|---|---|---|
+| 72 Hz | off | 3x | 2.6x | 70.5 of 72 | 11 of 13.9 ms |
+| 80 Hz | off | 2.5x | 2.2x | 78.4 of 80 | 10 of 12.5 ms |
+| 90 Hz | on | 3x | 2.9x | 45 of 45 | 16 of 22.2 ms |
+| 120 Hz | on | 2x | 1.6x | 60 of 60 | 12 of 16.7 ms |
+
+At a fixed scale: 90 Hz with it 3x holds; 120 Hz with it 2x holds, 2.5x gives 55-60 of 60. Without it 72 Hz at 3x 65-72, 80 Hz at 2.5x 75-80, 90 Hz at 2x 86-90, 120 Hz at 1.5x 107-120.
+
+The motion's direction shows in a film of the headset (`screenrecord` holds the pictures it made itself too): run in view 1 and look at the ground near the feet. Even steps are right; back and forth is the wrong sign, stop and go is no motion. `PSPRECOMP_XR_WARP_SCALE` gives all three.
+
+Check: `PSPRECOMP_XR_WARP_TEST=<folder>,<first>,<number>` keeps pictures and their motion, also without a headset that can do it, and `tools/warp_check.py <folder>` moves each picture along the motion and compares it with the next. Set the game to 72 fps for it: at a higher setting the test fight runs faster than real time and skips game steps.
+
 ### Custom graphics driver on the Quest
 
 The app can load a Mesa Turnip driver instead of Meta's (Settings > Drivers, `psp_gpu_driver.cpp`; no root). The APK must carry libadrenotools' four hook libraries next to `libmain.so` (`libmain_hook`, `libhook_impl`, `libfile_redirect_hook`, `libgsl_alloc_hook`). The ready-made community builds do not run on the Quest. `android/vr/turnip-quest3.patch` (against Mesa 26.3.3) changes three things:

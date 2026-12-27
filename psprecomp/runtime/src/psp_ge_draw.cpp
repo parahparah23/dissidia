@@ -7842,6 +7842,12 @@ static void ge_draw_prim_one(
             g_glow[g_current_target].used = false;
             g_hud[g_current_target].split = false;   // also a split that was never presented (rollback hold, dropped present)
         }
+#if defined(PSPRECOMP_HAVE_VKGL)
+        // The game separates its 2D from the fight with this. In a headset the 2D has a buffer of its own: the fight's depth stays for space warp.
+        static const bool late_old = ENV_HOT("PSPRECOMP_VR_CLEAR_OLD") != nullptr;
+        if (!late_old && !(clear_bits & GL_COLOR_BUFFER_BIT) && psp_vr::headset() && vkgl::active() && g_current_target >= 0 && g_targets[g_current_target].vr_scene && g_targets[g_current_target].vr_frame == g_present_count) vkgl::clear_late(clear_bits);
+        else
+#endif
         glClear(clear_bits);
         vr_hud_clear(g_current_target, clear_bits);
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -10932,7 +10938,7 @@ static void present_blit(GLuint fbo, const char* why = "flip", const PresentImag
             vr_ti = i;
             // The game stands still behind our settings and the save dialogs: a frozen world would come apart as soon as
             // the player looks around, so only the panel is shown.
-            if (std::strcmp(why, "menu") != 0 && !psp_settings_menu_open()) vkgl::set_xr_scene(g_targets[i].color_tex);
+            if (std::strcmp(why, "menu") != 0 && !psp_settings_menu_open()) vkgl::set_xr_scene(g_targets[i].color_tex, g_targets[i].depth_rb);
         } else if (g_targets[i].vr_eyes.layers && g_vr_hud[i].fbo && g_vr_hud[i].frame == g_targets[i].vr_frame && !psp_sddialog::overlay_opaque()) vr_ti = i;
         // (a dialog that covers the panel: the layers behind it would only look out at its edges)
 #endif
@@ -11690,6 +11696,12 @@ static bool vr_take_eyes(const GeTakeFrame& f, float t, vkgl::TakeEyes& out) {
         for (int j = 0; j < 2; j++) if (psp_vr::invert(c[j], r)) for (int i = 0; i < 16; i++) { fx[e][j * 2][i] = float(c[j][i]); fx[e][j * 2 + 1][i] = float(r[i]); }
     }
     static std::vector<float> table; table.resize(k.places.size() * 32);
+    static double world[2][16]; static float view[16]; static std::vector<unsigned char> plain;
+    if (k.cam) {
+        for (int i = 0; i < 16; i++) { world[0][i] = F[0][i % 4][i / 4]; world[1][i] = F[1][i % 4][i / 4]; view[i] = i % 4 == 3 ? i == 15 : k.v1[i / 4 * 3 + i % 4]; }
+        plain.clear(); for (const VrPlace& q : k.places) plain.push_back(q.kind == psp_vr::Kind::Scene && !q.fx && !q.own && !q.sheet && q.world < 0 && !std::memcmp(q.proj, k.p1, sizeof k.p1));
+        out.world = world[0]; out.view = view; out.scene = plain.data();
+    }
     static psp_vr::WorldMark mark; static VrPlace p;
     for (size_t i = 0; i < k.places.size(); i++) {
         p = k.places[i];
