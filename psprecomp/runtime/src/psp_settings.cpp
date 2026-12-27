@@ -1652,10 +1652,10 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         }
         case ROW_VR_ON: {
             const bool on = vr_on_saved();
-            m.label = "VR Headset";
+            m.label = "VR Headset (Experimental)";
             m.value = std::string(on ? "On" : "Off") + (on != vr_on_at_start() ? "  (next start)" : ""); m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
-            m.help = "VR headset\nPlay in a VR headset connected to this PC (SteamVR, Meta Quest Link, WiVRn or another OpenXR program). This row is here while a headset is connected. Without one the game runs in its window. Needs Vulkan.";
+            m.help = "VR headset (experimental)\nStill in development: expect faults. Play in a VR headset connected to this PC (SteamVR, Meta Quest Link, WiVRn or another OpenXR program). This row is here while a headset is connected. Without one the game runs in its window. Needs Vulkan.";
             if (*psp_vr::headset_missing()) m.help = std::string("VR headset not in use\nReason: ") + psp_vr::headset_missing() + ".";
             break;
         }
@@ -2393,7 +2393,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             break;
         }
         case ROW_SEC_WINDOW: m.label = "Window"; break;
-        case ROW_SEC_VR: m.label = "VR"; break;
+        case ROW_SEC_VR: m.label = "VR (Experimental)"; break;
         case ROW_SEC_PERF: m.label = "Performance"; break;
         case ROW_SEC_QUALITY: m.label = "Image quality"; break;
         case ROW_SEC_AA: m.label = "Edges and sharpness"; break;

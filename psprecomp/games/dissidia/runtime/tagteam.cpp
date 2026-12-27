@@ -11614,7 +11614,7 @@ void ko_oneround() {
         bool soon = !g_late_q.empty() || !g_late_load.empty();
         for (const SlotCallin& c : g_slot_callin) soon |= c.due - age < 360.f;   // (6 s: its files load up to 5 s ahead)
         for (const DownRec& d : g_downrec) soon |= std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age < 360.f;
-        if (soon && !lead_old) psp_audio_lead();
+        if (soon && !lead_old && psp_vr::headset()) psp_audio_lead();   // (a flat game's sound would come 0.1 s late for seconds)
     }
     for (size_t i = 0; i < g_slot_callin.size();) {
         SlotCallin& c = g_slot_callin[i];

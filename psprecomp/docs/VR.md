@@ -1,6 +1,6 @@
 # VR support (issue #132): design notes and prototype
 
-Status: plays on the Quest 3 (its own app) and on a PC with an OpenXR headset (seen with a simulated headset only so far). Three views, chosen in the settings. Plan: [superpowers/plans/2026-12-22-vr.md](superpowers/plans/2026-12-22-vr.md).
+Status: **experimental**, and labelled so in the settings. Plays on the Quest 3 (its own app) and on a PC with an OpenXR headset (seen with a simulated headset only so far). Three views, chosen in the settings. Plan: [superpowers/plans/2026-12-22-vr.md](superpowers/plans/2026-12-22-vr.md).
 
 ## Try it
 
