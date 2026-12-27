@@ -372,12 +372,16 @@ struct Tmr {
 static void defer(std::function<void()> f, uint64_t used_by = ~0ull) {
     Globals& gl = *G;
     if (used_by && !gl.take_q.empty() && take_live(used_by)) {
-        for (Take* k : gl.take_q)
-            if (k->id >= used_by || k == gl.take_q.back()) {
-                k->deferred.push_back(std::move(f));
-                k->last_serial = std::max(k->last_serial, gl.serial);   // the normal stream may have used it too
-                return;
-            }
+        // A take that was played and dropped is never played again: this frame's list is late enough for what it used. Held by it, each frame's frees (ray tracing can have some in every frame)
+        // moved its last_serial on, so after the last recording it was never retired and all of them piled up. PSPRECOMP_TAKE_HOLD_OLD=1: as before.
+        static const bool old = ENV_HOT("PSPRECOMP_TAKE_HOLD_OLD") != nullptr;
+        for (auto it = gl.take_q.rbegin(); it != gl.take_q.rend(); ++it) {   // the newest one that may still use it
+            Take* k = *it;
+            if (k->id > used_by || (!old && k->dead && k->closed && k->played)) continue;
+            k->deferred.push_back(std::move(f));
+            k->last_serial = std::max(k->last_serial, gl.serial);   // the normal stream may have used it too
+            return;
+        }
     }
     nf().deferred.push_back(std::move(f));
 }
@@ -587,6 +591,8 @@ static void frame_begin(int i) {
     f.deferred.clear();
     recording_reset(f);
     take_retire();
+    static const bool each = std::getenv("PSPRECOMP_TEST_FREE_EACH_FRAME") != nullptr;   // test aid: something is freed in every frame, as with ray tracing on a slow graphics chip
+    if (each) defer([] {});
 }
 
 // Submit everything recorded so far. wait: block until the GPU is done with it.
@@ -3810,11 +3816,12 @@ static void log_stats() {
             for (auto& b : gl.buf) if (b) nbuf++;
             for (auto& r : gl.rbo) if (r) nrbo++;
             for (auto& f : gl.fbo) if (f) nfbo++;
-            size_t ndef = 0; for (auto& f : gl.frames) ndef += f.deferred.size();
+            size_t ndef = 0, nheld = 0; for (auto& f : gl.frames) ndef += f.deferred.size();
+            for (Take* k : gl.take_q) nheld += k->deferred.size();
             const Context::DriverMemory dm = gl.ctx.take_driver_memory();
-            std::fprintf(stderr, "[VKMEM] VMA %.0f MB in %u allocations (%u blocks, %.0f MB reserved) | textures %zu (%.1f Mpx), buffers %zu, renderbuffers %zu, fbos %zu, deferred frees %zu, texture names used %u, command buffers %zu | driver memory calls %u (%.2f ms, longest %.2f), %u blocks taken ahead, %.0f MB kept for reuse\n",
+            std::fprintf(stderr, "[VKMEM] VMA %.0f MB in %u allocations (%u blocks, %.0f MB reserved) | textures %zu (%.1f Mpx), buffers %zu, renderbuffers %zu, fbos %zu, deferred frees %zu + %zu held by recordings, texture names used %u, command buffers %zu | driver memory calls %u (%.2f ms, longest %.2f), %u blocks taken ahead, %.0f MB kept for reuse\n",
                          (double)vs.total.statistics.allocationBytes / 1048576.0, vs.total.statistics.allocationCount, vs.total.statistics.blockCount,
-                         (double)vs.total.statistics.blockBytes / 1048576.0, ntex, (double)texpx / 1e6, nbuf, nrbo, nfbo, ndef, gl.tex.next - 1, gl.frames[0].cbs.size() + gl.frames[1].cbs.size(), dm.calls, dm.ms, dm.longest_ms, dm.ahead, (double)dm.kept_bytes / 1048576.0);
+                         (double)vs.total.statistics.blockBytes / 1048576.0, ntex, (double)texpx / 1e6, nbuf, nrbo, nfbo, ndef, nheld, gl.tex.next - 1, gl.frames[0].cbs.size() + gl.frames[1].cbs.size(), dm.calls, dm.ms, dm.longest_ms, dm.ahead, (double)dm.kept_bytes / 1048576.0);
             static const bool sites = ENV_HOT("PSPRECOMP_VK_TEXSITES_OFF") == nullptr;
             if (sites) {   // which callers hold the live textures (a debug aid for a texture count that climbs)
                 std::unordered_map<void*, size_t> by; gl.tex.each([&](Tex& t) { by[t.site]++; });
