@@ -6801,6 +6801,8 @@ void exb_test_react() {   // PSPRECOMP_TAGTEAM_TEST_EXBREACT=1: while a burst on
         std::fprintf(stderr, "[TESTEXBREACT] t=%.2fs reaction delivered to %s's handler %08X during the burst %s -> %s\n", dissidia_battle_age() / 60.0f, role_of(o), it->second, role_of(p0), role_of(p1));
         recomp_context cc = *g_ctx; cc.r[4] = static_cast<int32_t>(it->second); cc.r[5] = static_cast<int32_t>(g_tp_react_args[0]); cc.r[6] = static_cast<int32_t>(g_tp_react_args[1]); cc.r[7] = static_cast<int32_t>(g_tp_react_args[2]); cc.r[29] = static_cast<int32_t>(static_cast<uint32_t>(cc.r[29]) - 0x200u); hitreact2_hook(g_ram, &cc); } }
 }
+// A burst without the EX manager (FUN_08ACB208). The manager stops the voice lines and frees their two buffers first (FUN_08B0DDC8); without it the burst's background can overrun the stage collision.
+void exb_debug_call(uint32_t c, uint32_t a, uint32_t foe) { call(0x08B0DDC8u, rd(0x08B11E28u), 0u); call(EXB_START, c, a, foe); }
 void exb_debug_start() {
     exb_test_react();
     if (const char* w = ENV_HOT("PSPRECOMP_TAGTEAM_WATCHAT")) {   // debug: "<s>:<who>:<hex offset>": memory watch on that fighter's word from tag-clock time s
@@ -6855,7 +6857,7 @@ void exb_debug_start() {
         const bool through_rule = ENV_HOT("PSPRECOMP_TAGTEAM_EXBRULE") != nullptr;
         if (through_rule) if (const char* sd = ENV_HOT("PSPRECOMP_TAGTEAM_EXBHITSEED")) { char w[8] = {}, v[8] = {}; if (std::sscanf(sd, "%7[^=]=%7s", w, v) == 2 && exb_fighter(w) == a && ok(exb_fighter(v), 0x12D0)) g_exb_lasthit[a] = {exb_fighter(v), dissidia_battle_age()}; }
         if (through_rule) { const recomp_context sv = *g_ctx; g_ctx->r[4] = static_cast<int32_t>(c); g_ctx->r[5] = static_cast<int32_t>(a); g_ctx->r[6] = static_cast<int32_t>(foe); exbstart_hook(g_ram, g_ctx); *g_ctx = sv; }   // (as retail's caller reaches the hook)
-        else { g_exb_debug_call = true; split_burst_mark(a, foe); dissidia_split_burst_code(true); call(EXB_START, c, a, foe); dissidia_split_burst_code(false); split_burst_step(); g_exb_debug_call = false; }
+        else { g_exb_debug_call = true; split_burst_mark(a, foe); dissidia_split_burst_code(true); exb_debug_call(c, a, foe); dissidia_split_burst_code(false); split_burst_step(); g_exb_debug_call = false; }
         std::fprintf(stderr, "[EXBAT] t=%.2fs burst %s %08X (foe asked %08X): running=%u, in it %08X / %08X\n", dissidia_battle_age() / 60.0f, sp.who, a, foe, rd(c + 0x278u), exb_p0(c), exb_p1(c));
         { const uint32_t ad = rd(a + 1444u); if (ok(ad, 8)) std::fprintf(stderr, "[EXBAT]   burster record +1444 %08X: %08X %08X\n", ad, rd(ad), rd(ad + 4u)); }
         break;
@@ -13495,7 +13497,7 @@ void chase2_event(const char* spec) {
     } else if (w == "hit") g_ch[k].hit = {side_of(oa) == side_of(po) ? oo : oa, po, g_hframe};
     else if (w == "perturb") wrf(c + 0x14u, rdf(c + 0x14u) + 1.0f);
     else if (w == "break") { brk = po; since = dissidia_battle_age(); }
-    else if (w == "exburst") { wr(pa + 0x2FCu, po); wr(pa + 0x300u, po); g_exb_debug_call = true; call(EXB_START, rd(0x08A405E0u), pa, po); g_exb_debug_call = false; }
+    else if (w == "exburst") { wr(pa + 0x2FCu, po); wr(pa + 0x300u, po); g_exb_debug_call = true; exb_debug_call(rd(0x08A405E0u), pa, po); g_exb_debug_call = false; }
     else if (w == "assist" && ok(g_amgr, 0x80)) { const uint32_t side = side_of(pa) == side_of(srd(g_bs + 56u)) ? 0u : 1u; wr(g_amgr + 8u + 24u * side, 0u); gw_b(g_ram, psp_off((g_amgr + 12u + 24u * side))) = 1; }
     else if (w == "pull") { const uint32_t foe = foes(oo, pa) ? oo : oa; const int ck = chase_begin(pa, foe);
         if (ck >= 0) { chase_pair_start(ck, pa, foe); chase_camera(pa, foe); call(0x08AB6348u, chase_ctl(ck), pa, foe, 0); } call(0x08B35018u, pa); call(0x08B35018u, foe); call(0x08B333F0u, pa); }
