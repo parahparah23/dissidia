@@ -884,7 +884,7 @@ void fx_jump_log(float age, const uint32_t* men, int n) {
     if (!ok(e, 0x70)) return;
     const auto near = [&](const float* q) { for (int i = 0; i < n; i++) if (ok(men[i], 0x90) && std::hypot(rdf(men[i] + 0x80u) - q[0], rdf(men[i] + 0x84u) + 1.f - q[1], rdf(men[i] + 0x88u) - q[2]) < 2.5f) return men[i]; return 0u; };
     int k = 0;
-    for (uint32_t o = rd(e + 0x68u); ok(o, 0x190) && k < 256; o = rd(o + 0x154u), k++) {
+    for (uint32_t o = rd(e + 0x68u); ok(o, 0x1CC) && k < 256; o = rd(o + 0x154u), k++) {
         const float a[3] = {rdf(o + 0x90u), rdf(o + 0x94u), rdf(o + 0x98u)}; float q[3] = {a[0], a[1], a[2]};
         if (const uint32_t m = rd(o + 0x17Cu); ok(m, 64)) for (int c = 0; c < 3; c++) q[c] = rdf(m + 4u * c) * a[0] + rdf(m + 16u + 4u * c) * a[1] + rdf(m + 32u + 4u * c) * a[2] + rdf(m + 48u + 4u * c);
         Was& w = was[o]; const uint32_t kind = rd(o + 0x1C8u); const float runs = rdf(o + 0x15Cu);   // its emitter; its own time (a freed object's place is soon another's: that one starts again)

@@ -2710,3 +2710,4 @@ fx_jump_log:said	tagteam.cpp:878	DIAG	[FXJUMP] log bookkeeping (log on only, not
 fx_jump_log:was	tagteam.cpp:878	DIAG	[FXJUMP] log bookkeeping (log on only, not in a re-simulated pass); never read back into game behaviour
 fx_jump_log:told	tagteam.cpp:894	DIAG	[FXJUMP] log bookkeeping (log on only, not in a re-simulated pass); never read back into game behaviour
 stage_brv_sync:off	tagteam.cpp:13775	VIEW	frames the stage Bravery number on the HUD differs from the pool; runs in the HUD update (as hudref_hook:lastP), which no re-simulated pass runs; writes the HUD number only
+fx_jump_log:steps	tagteam.cpp:879	DIAG	[FXJUMP] log bookkeeping (log on only, not in a re-simulated pass); never read back into game behaviour
