@@ -811,13 +811,15 @@ void receive() {
     }
 }
 
-// Resync messages (rollback.cpp): 'R' 'B' 1 + payload. Only the host takes requests (kinds 0 / 2 / 4 / 6), only the others take its answers (1 / 3 / 5).
+// Resync messages (rollback.cpp): 'R' 'B' 1 + payload. Only the host takes requests (kinds 0 / 2 / 4 / 6 / 10), only the others take its answers (1 / 3 / 5 / 11).
+// PSPRECOMP_TTRB_OWNPAGES_DROP_OLD=1: kind 10 (pages only that player has written) is dropped, as before 27 Dec: each repair waited 3 s for it and left those pages wrong.
 void rb_receive() {
     uint8_t src[6], buf[0x1000]; int n;
     const bool host = dissidia_tagteam_roster_host();
+    static const bool own_drop = ENV_HOT("PSPRECOMP_TTRB_OWNPAGES_DROP_OLD") != nullptr;
     while ((n = psp_adhoc_side_recv(CH_RB, src, buf, sizeof buf)) >= 0) {
         if (n < 5 || buf[0] != 'R' || buf[1] != 'B' || buf[2] != 1) continue;
-        const uint8_t kind = buf[3]; const bool request = kind == 0 || kind == 2 || kind == 4 || kind == 6;
+        const uint8_t kind = buf[3]; const bool request = kind == 0 || kind == 2 || kind == 4 || kind == 6 || (kind == 10 && !own_drop);
         if (request != host) continue;
         Mac m; std::memcpy(m.data(), src, 6);
         if (g_rs_in.size() > 1024) g_rs_in.pop_front();

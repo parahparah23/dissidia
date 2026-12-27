@@ -934,6 +934,11 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
      `PSPRECOMP_ROLLBACK_RS_OWNPAGES_OLD=1` = old). With them
      compared, the ordinary line repair makes such an object solid again (checked: collision; not checked: how it is drawn).
      Suite scenario `fault_corrupt_stage` (test aid `PSPRECOMP_ROLLBACK_CORRUPT_STAGE=<frame>`; the opt-out failed 1 of 2: it passes when the host wrote those pages itself). New messages: every player needs the same build.
+     Until 27 Dec this worked in 1-on-1 only: the tag provider's receive filter (`rb_receive`, tagteam_net.cpp) dropped message 10 on the host, so in tag, team and FFA battles every repair
+     and learning pass waited 3 s, left those pages wrong (`pages only this copy has written: no answer`) and sometimes gave up. `PSPRECOMP_TTRB_OWNPAGES_DROP_OLD=1` = old, check `mp_rb_resync_ffa`.
+  3. *The frame after a repair ran with a timer step of 0* (27 Dec, all modes, copies above 30 fps). `rs_apply` read the frame timer's step (`*(0x089D69E0)+0x18`) after the undo and put
+     that back: often the 0 of a drawn-only frame. Every timer that reads it stood still for one frame, so the copies parted again two frames later: first a CPU brain's +0x10 and a fighter's
+     +0xD00 (only `PSPRECOMP_NETSYNC_WIDE=1` compares those), 10 to 25 s later the CPU's decisions. `PSPRECOMP_ROLLBACK_RS_LIVEDT_OLD=1` = old (`RSINV`), check `mp_rb_resync_ffa`.
   Repairs after frame 440 of `fault_corrupt_300`: 2 of 20 runs before cause 2 was fixed, 0 of 39 after. (Count only `resync from the state`; `by-design differences learned` lines are routine.)
   On 7db59a30 `fault_corrupt_pad_lag` held after its one repair in 24 of 24 runs (desktop; 4 failed `no_memory_growth` only, 31-41 MB/min on one copy): the older "parts long after a repair" item is closed.
 - **A mobile match that could not be repaired (23 Dec, Deck + laptop + RP6 on mobile data).** Split: a CPU fighter that tagged in at 487 s drew assist 7 on the Deck and 9 on the others. The assist was

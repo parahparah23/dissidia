@@ -197,6 +197,7 @@ bool lb_fade_word(uint32_t i) {
     return !old && (i == 0x444u || i == 0x584u);
 }
 uint32_t fnv_plain(uint32_t a, uint32_t n, bool lockblk = false) {   // a block outside the fighter struct (the CPU brain, the lock block): guest pointers left out only
+    static const bool nolock = ENV_HOT("PSPRECOMP_NETSYNC_WIDE_NOLOCK") != nullptr; if (lockblk && nolock) return 0;   // diagnostic: a new fighter's lock block holds leftover words, a false alarm of WIDE
     if (!ok(a) || !ok(a + n)) return 0;
     uint32_t h = 2166136261u;
     for (uint32_t i = 0; i < n; i += 4) { uint32_t w = r32(a + i); if (ok(w) || psp_guest_user_ok(w, 4) || (lockblk && (i == 0x124u || lb_fade_word(i)))) w = 0; for (int k = 0; k < 4; k++) { h ^= (w >> (8 * k)) & 0xFFu; h *= 16777619u; } }   // (lock block +0x125: the local player's own block)

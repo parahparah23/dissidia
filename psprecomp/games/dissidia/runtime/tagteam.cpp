@@ -7037,7 +7037,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
     { static const bool tord = ENV_HOT("PSPRECOMP_TTTICKORDER") != nullptr;   // diagnostic: the order of the brain ticks of each lock-step frame (played / re-simulated)
       if (tord && g_bs) { static uint32_t lf = ~0u; static bool lrs = false; static std::string seq; const uint32_t f = dissidia_netplay_ls_frame(); const bool rs = dissidia_rb_resim_active();
         if (f != lf || rs != lrs) { if (!seq.empty()) std::fprintf(stderr, "[TICKORD] frame %u%s:%s\n", lf, lrs ? " resim" : "", seq.c_str()); seq.clear(); lf = f; lrs = rs; }
-        char b[24]; std::snprintf(b, sizeof b, " %s", ok(owner, 0x12D0) ? role_of(owner) : "?"); seq += b; } }
+        char b[160]; const uint32_t tm = rd(0x089D69E0u); if (ok(owner, 0x12D0)) std::snprintf(b, sizeof b, " %s[%08X brain %.1f upd %.1f step %.2f/%.2f own %.2f/%.2f fl %08X %08X %08X]", role_of(owner), owner, rdf(brain + 0x10u), rdf(owner + 0xD00u), ok(tm, 0x20) ? rdf(tm + 0x18u) : -1.f, rdf(0x089D5EACu), rdf(owner + 0x3C8u), rdf(owner + 0x3CCu), rd(owner + 0x380u), rd(owner + 0x384u), rd(owner + 0x5B0u)); else std::snprintf(b, sizeof b, " ?"); seq += b; } }
     pause_hitstop_test(owner);
     if (g_bs && owner == rd(g_bs + 56u)) { g_tt_age += dissidia_logic_tick_len(); g_age_ticked.clear(); }   // the tag clock: one step per battle frame
     else if (g_bs) age_step_without_slot0(owner);

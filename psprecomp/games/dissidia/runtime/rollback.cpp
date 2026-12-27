@@ -3161,6 +3161,9 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         guest_end(false, "REFUSED (another memory layout on the host)"); return;
     }
     const double t0 = now_ms();
+    const uint32_t rs_timer = r32(0x089D69E0u);
+    const bool rs_timer_ok = rs_timer >= 0x08800000u && rs_timer < 0x0A000000u && !(ENV_HOT("PSPRECOMP_ROLLBACK_RESIM_DT") && ENV_HOT("PSPRECOMP_ROLLBACK_RESIM_DT")[0] == '0');
+    const uint32_t rs_live_dt0 = rs_timer_ok ? r32(rs_timer + 0x18u) : 0u; uint32_t rs_live_dt = rs_live_dt0;   // before the undo, as in rollback(): read after it, it was often a drawn-only frame's 0 and the next frame's timers stood still (PSPRECOMP_ROLLBACK_RS_LIVEDT_OLD=1)
     static LiveKeep keep; keep.capture();   // (as a rollback: the presentation and sound lines stay the live frame's)
     ge_quiesce();
     catch_up_scan();
@@ -3416,9 +3419,8 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     if (zero_lines) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing lines left whole (all zeros on one copy: an object only one copy holds)\n", g.f, zero_lines);
     if (sptr_words) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u pointer words of the checked structures patched\n", g.f, sptr_words);
     if (ptr_lines) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing lines left whole (their pointer words differ: another object on this copy)\n", g.f, ptr_lines);
-    const uint32_t rs_timer = r32(0x089D69E0u);
-    const bool rs_timer_ok = rs_timer >= 0x08800000u && rs_timer < 0x0A000000u && !(ENV_HOT("PSPRECOMP_ROLLBACK_RESIM_DT") && ENV_HOT("PSPRECOMP_ROLLBACK_RESIM_DT")[0] == '0');
-    const uint32_t rs_live_dt = rs_timer_ok ? r32(rs_timer + 0x18u) : 0u;
+    static const bool livedt_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LIVEDT_OLD") != nullptr;
+    if (livedt_old && rs_timer_ok) rs_live_dt = r32(rs_timer + 0x18u);
     g_resim_on = true; g_ge_resim = true; ::g_rb_tex_event = false;
     P_resim_begin();
     bool parted = false; std::vector<std::vector<uint32_t>> was; for (size_t k = j; k < recs.size(); k++) was.push_back(recs[k].vals);   // (as played before the repair)
@@ -3457,6 +3459,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     }
     P_resim_end();
     if (rs_timer_ok) w32(rs_timer + 0x18u, rs_live_dt);
+    if (rs_live_dt != rs_live_dt0) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: the frame timer's step put back as %08X, it was %08X\n", g.f, rs_live_dt, rs_live_dt0);
     { const hhw::W hr = hhw::read(); keep.restore(); if (!hhw::old()) hhw::write(hr); dissidia_fxlist_check("after the sound lines were put back"); }   // (the re-simulated heap header words stay: hhw)
     g_resim_on = false; g_ge_resim = false;
     dissidia_cam_note_rollback();
