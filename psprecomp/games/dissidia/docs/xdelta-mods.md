@@ -197,6 +197,16 @@ a mismatch in the first 30 frames (on an idle start) is not arithmetic drift (wh
 gets `[RETAILSYNC] failed at net frame N (within the first 30): the other player's game data differs` and the toast reads "The PPSSPP player's game data differs from yours
 (yours: ...): check you both use the same ISO patch."
 
+## The dev-kit R2 button (Emendatus)
+
+Emendatus 12.25.26 reads pad bit 0x0800, the development kit's R2, which retail hardware does not have: on the HP / Bravery ability page it opens the
+"Adjacents" page, and R2 held while an ability is input in a fight uses that page. The port has it as the bindable action "R2" ([controllers.md](controllers.md));
+while a mod named "emendatus" is on it defaults to L3 and the R key.
+
+Online, the game's 16-bit input word has no room for it (its bit 0x0800 is SELECT). Retail 1-on-1 (the game's own exchange) is handled by the mod, which puts
+R2 in a spare byte of the packet. Our own 1-on-1 link sends the whole pad word, and the tag team / free-for-all word carries R2 in bit 29
+(`tagteam_net.cpp`), so rollback repeats it like any button. The mod's own R2 history belongs to the retail exchange and is not rollback state.
+
 ## Saves and cloud sync
 
 Code a mod runs can write a save of its own. Emendatus keeps the entries it adds (which the game's own save cannot
@@ -245,4 +255,7 @@ between the two discs in a few sectors, the other disc's MD5 and those sectors).
 
 ## Open issues
 
+- **R2 in replays and in extra fighters (seen in the code, not tried in a game).** The game's replay record keeps 15 actions per frame and R2 is not one of
+  them, so a replay of a fight that used the Adjacents page would play differently (on a PSP with the mod too). The mod's fight check knows two fighters and
+  reads pad slot 0 or 1 of their side, so the extra fighters of tag team / free-for-all have no Adjacents page.
 - **The recorded pad walk (`fast_start.py --boot replay`) ends in the Story 000 opening** with and without a mod: the recording no longer fits the menus.

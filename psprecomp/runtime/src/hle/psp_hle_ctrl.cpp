@@ -113,7 +113,7 @@ void psp_ctrl_set_chord_gate(bool (*gate)()) { g_chord_gate.store(gate, std::mem
 static void chord_log(uint32_t raw, uint32_t out, bool held_back, bool window_on, int64_t now_us) {
     static const bool lg = ENV_HOT("PSPRECOMP_CHORD_LOG") || ENV_HOT("PSPRECOMP_TAGTEAM_LOG");
     if (!lg) return;
-    static const uint32_t M = 0xF300u;   // face buttons, L, R
+    static const uint32_t M = 0xFB00u;   // face buttons, L, R, R2
     static uint32_t lraw = 0, lout = 0; static int total = 0, in_sec = 0; static int64_t sec0 = 0;
     if ((raw & M) == (lraw & M) && (out & M) == (lout & M)) return;
     lraw = raw; lout = out;
@@ -130,7 +130,7 @@ static uint32_t chord_apply(uint32_t raw, int64_t now_us) {
     static uint32_t prev = 0, pend = 0;
     static int64_t pend_t[4] = {}, tap_until[4] = {};
     static uint32_t tap_mod[4] = {};
-    static const uint32_t FACE[4] = {0x1000u, 0x2000u, 0x4000u, 0x8000u}, MOD = 0x0300u;   // triangle circle cross square, L R
+    static const uint32_t FACE[4] = {0x1000u, 0x2000u, 0x4000u, 0x8000u}, MOD = 0x0B00u;   // triangle circle cross square, L R R2
     std::lock_guard<std::mutex> lk(mu);
     const int64_t win = int64_t(psp_ctrl_chord_ms()) * 1000;
     auto gate = g_chord_gate.load(std::memory_order_relaxed);
