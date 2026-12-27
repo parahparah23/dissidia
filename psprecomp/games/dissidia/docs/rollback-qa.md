@@ -319,6 +319,9 @@ Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every f
   single frame. A fighter in hit-stun or a running move ignores that, so the copies never split and there was nothing to detect.
   `PSPRECOMP_ROLLBACK_CORRUPT_PAD_N=<frames>` (default 1) holds it longer and each frame logs `test: CORRUPT_PAD: this copy plays another pad`
   (counted as `corrupt_applied`). Both scenarios use 10 frames.
+- **RSS that rises over an 8-minute online run (26 Dec, `net_100` and `net_replay_flip`, 500 s, two or three battles): no leak.** RSS rose ~10-60 MB a battle (406-501 MB at the end in one pair of runs, up to ~640 MB in
+  the profiled frame replay run). Memory in use did not (glibc `mallinfo2`, four copies, minute 2 -> 8: 59 -> 59, 57 -> 67, 86 -> 86, 105 -> 93 MB); a sampling heap profiler found no call stack that keeps growing. What rises is the
+  freed memory glibc keeps for reuse (28 -> 56, 28 -> 34, 75 -> 159, 129 -> 175 MB); it is level from minute ~5. The rollback store stays at 22-27 MB. Before suspecting a leak, look at `uordblks` (in use), not at RSS.
 - **`no_memory_growth` on a single late allocation: the test was wrong.** The check fitted one slope over the whole window after `rss_from`, so one step
   (`net_jit`: +16 MB at 40-48 s, then 459 -> 463 MB) failed a 90 s run (30 MB/min). A leak keeps growing, so the check now takes the slope of the window's
   second half (8.3 MB/min there; a steady 30 MB/min leak still reads 30); the whole-window slope stays in result.json as `rss_mb_per_min_all`.

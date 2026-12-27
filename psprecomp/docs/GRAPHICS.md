@@ -433,6 +433,7 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   ray-tracing structures too (`RtAccel::make_buffer`): in main memory the vertex blend wrote them over PCIe, 9.8 ms a picture instead of 0.5 with 260,000
   triangles (RX 7900 GRE; `PSPRECOMP_VK_RT_PLAINMEM_OLD=1`). The CPU must never read them back: a buffer that is too small is followed by a second one, not
   copied (`Take::vsrc_full`, `PSPRECOMP_TAKE_VSRC_COPY_OLD=1`).
+- **Frees**: what is freed while a recording may still use it waits for that recording. One that was played and dropped holds nothing any more (since 26 Dec): it was only retired after a whole frame without a free, and with ray tracing on a slow graphics chip every frame has some, so graphics memory filled up once the replay stopped (Deck: 8 GB in a minute). `[VKMEM]` prints `held by recordings`; check `sp_replay_rt_free`.
 - **Measuring**: `PSPRECOMP_TEST_REPLAY_FLIP=<ms>` turns replay off and on within one fight; compare only that way, with `PSPRECOMP_DYNAMIC_RES=0`. Two runs of
   a fight do not show the same view. `PSPRECOMP_VK_PASSPROF=1`: `take blend` and `take` are the two parts of a play, `take: ...` the passes inside it.
 - Grass, leaves, marks, water and what floats in the air have programs of their own. Theirs are blended too: the matrices with `take_prev`, their clocks
