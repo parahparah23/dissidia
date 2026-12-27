@@ -15,6 +15,14 @@ import shlex
 import subprocess
 import time
 
+
+def port_slots(lo, hi):
+    """The port slots this machine may use. With --remote each side gets its own half (TT_SLOT_HALF 0 = this host, 1 = the remote): the locks and free-port tests see one
+    machine only, and the LAN beacons of the same slot on the other machine joined its copies to our rooms (27 Dec: mp_rb_age_resim, mp_oppinfo_pages)."""
+    mid = (lo + hi) // 2
+    return {'0': range(lo, mid), '1': range(mid, hi)}.get(os.environ.get('TT_SLOT_HALF'), range(lo, hi))
+
+
 BASE = os.environ.get('TT_REMOTE_BASE', 'dissidia/reg_remote')   # relative to the remote's home
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4']
 PROBE = r'''
@@ -125,7 +133,7 @@ rm -rf cloud cloud.ini ms0/cloud.ini; test ! -e cloud.ini && test ! -e cloud && 
     def command(self, name, args):
         """The remote shell command running one check (a child of the parallel run: result in the exit status, report on stdout)."""
         # nice: the desktop is the user's; SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT: the test games must not open the user's real pad (its input would steer them)
-        env = 'nice -n 10 env -u DISPLAY PSPRECOMP_NO_PADS=1 PSPRECOMP_SPECTATE_DEBUG=1 SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x0001/0x0001 BT_GPU=1 BT_EGL_VENDOR=/usr/share/glvnd/egl_vendor.d/50_mesa.json SDL_AUDIODRIVER=dummy PSPRECOMP_CLOUD=0 TT_CHILD=1 ' + os.environ.get('TT_REMOTE_ENV', '')   # TT_REMOTE_ENV='K=V ..': extra variables for the remote checks (e.g. PSPRECOMP_NETSYNC_DUMP=D00)
+        env = 'nice -n 10 env -u DISPLAY PSPRECOMP_NO_PADS=1 PSPRECOMP_SPECTATE_DEBUG=1 SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x0001/0x0001 BT_GPU=1 BT_EGL_VENDOR=/usr/share/glvnd/egl_vendor.d/50_mesa.json SDL_AUDIODRIVER=dummy PSPRECOMP_CLOUD=0 TT_CHILD=1 TT_SLOT_HALF=1 ' + os.environ.get('TT_REMOTE_ENV', '')   # TT_REMOTE_ENV='K=V ..': extra variables for the remote checks (e.g. PSPRECOMP_NETSYNC_DUMP=D00)
         # the desktop's second EGL device is its RX 7900; SDL's offscreen driver takes the first, the processor's graphics (3 frames a second with three checks). TT_REMOTE_EGL=N: another one
         env = 'SDL_HINT_EGL_DEVICE=%s ' % os.environ.get('TT_REMOTE_EGL', '1') + env
         # no Vulkan without a window, and the game's OpenGL sends every small batch to the GPU on its own (issue #131's workaround): eight games wait for each other at 5-12 fps instead of 30/120

@@ -440,6 +440,8 @@ On an AMD card add `PSPRECOMP_GE_SYNC=off` (24 Dec). Without a window there is n
 (`glFlush` per batch, the workaround of #131). Each of those submissions waits behind the other games' ones: four pairs on the desktop's RX 7900 ran at 5-12 fps with the
 processor and the GPU mostly idle, and at their full 30 / 120 fps with it off. `tagteam_test.py --remote` sets it. The dips of #226 above may have the same cause (not checked).
 
+With `--remote`, this machine and the remote take their port slots from separate halves (`TT_SLOT_HALF`, `port_slots()` in `tools/tt_remote.py`). Before 27 Dec both could take the same slot, and the LAN beacons then put copies of two different tests in one room: "timeout: the setup screen (A)", "the lobby closed", "entry request (B)". A log line `[ADHOC] peer ... at 192.168.2.x` in a test on one machine shows it.
+
 - `battle_test.py` (and every tool built on its `Game` / `start_xvfb`: `combo_timing.py`, `fps_parity.py`, ...): `BT_GPU=1` skips Xvfb
   and sets those two variables; `BT_GPU=auto` does so when the NVIDIA EGL vendor file exists; `BT_EGL_VENDOR=<json>` picks another
   vendor. `fps_parity.py --gpu auto|on|off` (default auto).

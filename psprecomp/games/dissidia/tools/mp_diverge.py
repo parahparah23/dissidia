@@ -35,6 +35,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mp_test as m  # noqa: E402
+import tt_remote  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DECK_SAVE = os.path.expanduser(os.environ.get('PSPRECOMP_TEST_SAVE_B', '~/dissidia/tt/s2/saves/deck/ms0'))
@@ -71,7 +72,7 @@ def log(msg):
 
 def claim_slot(want, quiet=False):
     """A free slot number: the debug ports, the UDP span and the relay port are derived from it. Held by a flock on /tmp/mp_diverge_slot_N.lock."""
-    for n in ([want] if want is not None else range(0, 60)):
+    for n in ([want] if want is not None else tt_remote.port_slots(0, 60)):
         f = open('/tmp/mp_diverge_slot_%d.lock' % n, 'w')
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -2152,7 +2152,7 @@ def check_mp_ffa_group_picks(a, out):
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     lock = None
-    for n in range(20, 44):
+    for n in tt_remote.port_slots(20, 44):
         f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
@@ -3167,7 +3167,7 @@ def check_mp_ffa_concurrent_picks(a, out):
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     lock = None
-    for n in range(20, 44):
+    for n in tt_remote.port_slots(20, 44):
         f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
@@ -3222,7 +3222,7 @@ def check_mp_ffa_own_tagin(a, out):
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     lock = None
-    for n in range(20, 44):
+    for n in tt_remote.port_slots(20, 44):
         f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
@@ -3265,7 +3265,7 @@ def check_mp_own_start(a, out):
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     lock = None
-    for n in range(20, 44):
+    for n in tt_remote.port_slots(20, 44):
         f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
@@ -5427,7 +5427,7 @@ def check_mp_ffa_cpu_damage(a, out):
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     lock = None
-    for n in range(20, 44):   # a port slot of tools/mp_menus.py / mp_fast.py (debug ports 9760 + 8N), claimed by a flock so parallel checks do not share one
+    for n in tt_remote.port_slots(20, 44):   # a port slot of tools/mp_menus.py / mp_fast.py (debug ports 9760 + 8N), claimed by a flock so parallel checks do not share one
         f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
@@ -5485,7 +5485,7 @@ def check_mp_room_stuck(a, out):
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     lock = None
-    for n in range(44, 60):
+    for n in tt_remote.port_slots(44, 60):
         f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
@@ -5673,7 +5673,7 @@ def check_build_fresh(a, out):
 def mp_slot():
     """A free port slot (tools/mp_menus.py / mp_fast.py: debug ports 9760 + 8N), claimed by a flock so parallel checks do not share one; (n, lockfile) or None."""
     import fcntl
-    for n in range(20, 44):
+    for n in tt_remote.port_slots(20, 44):
         f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -9377,7 +9377,7 @@ def main():
         os.makedirs(d, exist_ok=True)
         cmd = [sys.executable, os.path.abspath(__file__), '--work', a.work, '--out', out, '--only', n] + child_args + (['--save-b', a.save_b] if a.save_b else [])
         lf = open(os.path.join(d, 'check.log'), 'w')
-        running[n] = (subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, env=dict(os.environ, TT_CHILD='1'), start_new_session=True), time.time(), lf, 'local', False)
+        running[n] = (subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, env=dict(os.environ, TT_CHILD='1', **({'TT_SLOT_HALF': '0'} if a.remote else {})), start_new_session=True), time.time(), lf, 'local', False)
         where[n] = 'local (after a desktop failure)' if n in retried else 'local'
         print('START %s on local (%d running)' % (n, len(running)), flush=True)
 

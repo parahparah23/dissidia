@@ -510,6 +510,7 @@ g_orig_gauge_tick	framerate.cpp:2634	CONST	original-function pointer looked up a
 g_orig_gauge_sm	framerate.cpp:2661	CONST	original-function pointer looked up at install
 g_gauge30	framerate.cpp:2662	CONST	env switch PSPRECOMP_GAUGE30 (read once); gate also needs g_ticks<2
 g_orig_fxemit	framerate.cpp:2686	CONST	original-function pointer looked up at install
+g_orig_fxactor	framerate.cpp:3097	CONST	original-function pointers looked up at install
 g_orig_floorq	framerate.cpp:2707	CONST	original-function pointer looked up at install
 g_fx_orig	framerate.cpp:2796	CONST	original-function pointer looked up at install
 g_orig_locus_hist	framerate.cpp:2797	CONST	original-function pointer looked up at install
