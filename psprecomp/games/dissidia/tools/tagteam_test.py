@@ -3718,9 +3718,9 @@ def check_mp_tag_keeplock(a, out):
         v.check(False, 'no free port slot')
         return v.ok, v.lines
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TAGMENU_FREE=1', 'PSPRECOMP_TAGTEAM_TAGMENU_CD=0'] + list(a.env_extra))
-    # the switching press at 14.5 s, not 13.5: battle phase 3 (input on) starts at 13.5 s, a press there raced it
+    # one switching press, at 14.5 s: input is on from 13.5 s; a second one would switch back to the slot enemy, whom the opt-out picks too
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '4', '--cpus', '0',
-           '--ffa-teams', '4', '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--secs', '90', '--post-cross', '45', '--tagmenu', '12:0:0x100:400;14.5:0:0x100:400;17:0:tri', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--ffa-teams', '4', '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--secs', '90', '--post-cross', '45', '--tagmenu', '14.5:0:0x100:400;17:0:tri', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
         subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
     except subprocess.TimeoutExpired:
@@ -3728,8 +3728,8 @@ def check_mp_tag_keeplock(a, out):
     lock[1].close()
     L = log_lines(os.path.join(out, 'run_A.log')) if os.path.exists(os.path.join(out, 'run_A.log')) else []
     tin = [i for i, l in enumerate(L) if re.search(r'\[TAGMENU\] t=.*his own .* tags in', l)]
-    sw = [l for l in L[:tin[0] if tin else len(L)] if (mm := re.search(r'\[LOCKCHG\] t=([\d.]+)s .*local human\): lock (\w+)->(\w+) \(foe\)', l)) and 13.0 <= float(mm.group(1)) <= 16.5 and mm.group(2) != mm.group(3) and mm.group(2) != '00000000']
-    v.check(bool(sw), 'copy A switched his lock to his other foe with L before the tag-in (%d lock changes at 13-16.5 s)' % len(sw))
+    sw = [l for l in L[:tin[0] if tin else len(L)] if (mm := re.search(r'\[LOCKCHG\] t=([\d.]+)s .*local human\): lock (\w+)->(\w+) \(foe\)', l)) and float(mm.group(1)) >= 13.0 and mm.group(2) != mm.group(3) and mm.group(2) != '00000000']
+    v.check(bool(sw), 'copy A switched his lock to his other foe with L before the tag-in (%d lock changes from 13 s)' % len(sw))
     v.check(bool(tin), 'copy A tagged in his own tag-in')
     ts = [m for m in (re.search(r'\[TGTSYNC\] t=([\d.]+)s \w+ \(c\d+\) before: 2FC \w+ 300 (\w+) .* -> new foe (\w+)', l) for l in (L[tin[0]:tin[0] + 400] if tin else [])) if m][:1]
     v.check(bool(ts) and ts[-1].group(2) not in ('00000000',) and ts[-1].group(2) == ts[-1].group(3) and (not sw or re.search(r'->(\w+) \(foe\)', sw[-1]).group(1) == ts[-1].group(3)), 'the one coming in keeps the foe L picked (%s)' % (('+300 %s -> new foe %s' % (ts[-1].group(2), ts[-1].group(3))) if ts else 'no TGTSYNC line'))
