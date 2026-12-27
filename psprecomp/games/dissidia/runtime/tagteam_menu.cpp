@@ -3902,7 +3902,8 @@ void ps_frame(const PsHost& H) {   // one frame of the players screen: input, ev
         if (own >= 0 && ffao_row_team(rows, n, own) > 1) dissidia_tagteam_set_my_team(ffao_row_team(rows, n, own) & 1);
         if (host) {
             int hum[2] = {}; for (int i = 0; i < n; i++) if (rows[i].kind == 0) hum[ffao_row_team(rows, n, i) & 1]++;
-            const int want = dissidia_tagteam_presets_full_old() ? std::max(0, 2 * pr - humans) : std::max(0, pr - hum[0]) + std::max(0, pr - hum[1]); int have = 0;   // (a team with more players than places does not take the other team's CPUs) for (int i = 0; i < n; i++) if (rows[i].kind == 1) have++;
+            const int want = dissidia_tagteam_presets_full_old() ? std::max(0, 2 * pr - humans) : std::max(0, pr - hum[0]) + std::max(0, pr - hum[1]); int have = 0;   // (a team with more players than places does not take the other team's CPUs)
+            for (int i = 0; i < n; i++) if (rows[i].kind == 1) have++;
             static int logged = -1;   // log the fill once per count (also when the rows were already right)
             if (have != want) { ffao_set_cpus(L, humans, want); std::fprintf(stderr, "[ONLINEMS] Team %d vs %d: %d CPU row(s) for %d player(s)\n", pr, pr, want, humans); logged = pr * 100 + want * 10 + humans; }
             else { if (logged != pr * 100 + want * 10 + humans) { logged = pr * 100 + want * 10 + humans; std::fprintf(stderr, "[ONLINEMS] Team %d vs %d: %d CPU row(s) for %d player(s)\n", pr, pr, want, humans); } int cnt[2] = {}; for (int i = 0; i < n; i++) if (rows[i].kind == 0) cnt[ffao_row_team(rows, n, i) & 1]++;

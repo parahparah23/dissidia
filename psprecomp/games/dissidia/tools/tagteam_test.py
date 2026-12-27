@@ -4709,6 +4709,8 @@ def check_mp_team2_bench(a, out):
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the battle started (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
+    fills = sum('CPU row(s) for' in l for l in log_lines(os.path.join(out, 'run_A.log')))
+    v.check(fills < 12, 'copy A: the CPU fill settles (%d changes; it was set again every frame)' % fills)
     v.check(any(re.search(r"Teams panel: the seats' teams \d,\d,\d,\d,\d$", l.rstrip()) for l in log_lines(os.path.join(out, 'run_A.log'))), 'copy A: the Battle Lobby lists all five players')
     first = None
     for side in 'ABCDE':
