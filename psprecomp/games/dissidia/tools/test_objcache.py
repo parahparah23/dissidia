@@ -239,6 +239,22 @@ def main():
         assert not oc.object_complete(sp, op), "a missing function is found"
     finally:
         shutil.rmtree(t, ignore_errors=True)
+    # an object from another work folder (a copied install): its header list names this folder's headers, and leaves the others alone
+    t = tempfile.mkdtemp()
+    try:
+        fwd = lambda p: p.replace("\\", "/")
+        w = os.path.join(t, "new one", "work")
+        src = os.path.join(w, "output", "generated", "b.cpp")
+        esc = fwd(w).replace(" ", "\\ ")
+        body = (b" \\\n  /old\\ pc/work/output/generated/b.cpp \\\n  /old\\ pc/work\\output/include/recomp.h \\\n  /old\\ pc/zig/vector \\\n  /old\\ pc/work2/x.h\n")
+        want = " \\\n  %s/output/generated/b.cpp \\\n  %s/output/include/recomp.h \\\n  /old\\ pc/zig/vector \\\n  /old\\ pc/work2/x.h\n" % (esc, esc)
+        got = oc._dep_here(body, src, w)
+        assert got.decode().replace("work/output\\", "work/output/") == want, got
+        assert oc._dep_here(got, src, w) == got, "the same folder: nothing to change"
+        other = b"/old/elsewhere/c.cpp /old/x.h\n"
+        assert oc._dep_here(other, src, w) == other, "a list of another source is left alone"
+    finally:
+        shutil.rmtree(t, ignore_errors=True)
     print("ok")
 
 

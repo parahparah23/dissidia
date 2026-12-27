@@ -1,5 +1,11 @@
 # psprecomp-fg-lsfg and psprecomp-fg-mako (main.cpp): separate programs, so that neither LSFG4-VK (GPL-3.0-only) nor the MAKO
 # runtime is ever linked into the game. Added by runtime/CMakeLists.txt where frame generation is built.
+# Not at the game's x86-64-v3 level on Windows: DXVK's shader translator refuses AVX there (stack alignment), and the work is the graphics card's.
+if(WIN32 AND PSPRECOMP_X86_LEVEL STREQUAL "v3")
+    get_directory_property(opts COMPILE_OPTIONS)
+    list(REMOVE_ITEM opts -march=x86-64-v3 -mtune=znver2 -mno-sse4a)
+    set_directory_properties(PROPERTIES COMPILE_OPTIONS "${opts}")
+endif()
 set(third ${CMAKE_CURRENT_SOURCE_DIR}/../third_party)
 set(vk_includes ${PSP_VKGL_INCLUDES})
 if(PSPRECOMP_BUNDLED_DEPS)

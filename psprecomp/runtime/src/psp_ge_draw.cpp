@@ -11490,13 +11490,14 @@ unsigned ge_draw_takes_unseen() {
 #endif
 }
 #if defined(PSPRECOMP_HAVE_VKGL)
-// PSPRECOMP_REPLAY_GATE=0: frame replay also where the machine shows more pictures without it. PSPRECOMP_REPLAY_GATE_OLD=1: unless it is 15 % more.
 static std::atomic<int> g_tk_test{-1};
 void ge_draw_test_replay(int on) { g_tk_test = on; }
+// PSPRECOMP_REPLAY_GATE=0: frame replay also where the machine shows more pictures without it. PSPRECOMP_REPLAY_GATE_OLD=1: unless it is 15 % more.
+// PSPRECOMP_REPLAY_GATE_ONCE_OLD=1: one look decides, and for the whole hold.
 static bool tk_gate() {
     if (const int t = g_tk_test.load(std::memory_order_relaxed); t >= 0) return t;
     static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_REPLAY_GATE"); return e && e[0] == '0'; }();
-    static const ReplayGate fresh = [] { ReplayGate g; if (ENV_HOT("PSPRECOMP_REPLAY_GATE_OLD")) { g.margin = 1.15; g.enough = 0.75; } return g; }();
+    static const ReplayGate fresh = [] { ReplayGate g; if (ENV_HOT("PSPRECOMP_REPLAY_GATE_OLD")) { g.margin = 1.15; g.enough = 0.75; } if (ENV_HOT("PSPRECOMP_REPLAY_GATE_ONCE_OLD")) { g.looks = 1; g.stale = 0; g.hold = ReplayGate::kHold0; } return g; }();
     static ReplayGate gate = fresh;
     // While the generator can take over the choice is replay or it (psp_fg.cpp): a measurement here would count generated pictures as drawing.
     if (fg_gate_stands_still(gate, fresh, psp_fg_can_generate())) return true;

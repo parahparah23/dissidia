@@ -400,10 +400,12 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   every vertex once. With NT models and ray tracing on a recorded list takes 4.4 ms in a 1v1 and 6.8 in a 3v3 (drawn the usual way: 2.4 and 4.4; desktop).
   `PSPRECOMP_TAKE_FLATTEN_OLD=1` takes the parts apart into separate triangles first (7.2 and 15.5 ms).
 - **Is it worth it?** A recorded list still costs more than a drawn one, and no picture can be shown while it is made. Where the replay misses nine
-  tenths of its goal, `ReplayGate` (`psp_replay_gate.h`) measures both ways in turn. The replay stays only if drawing shows less than 0.87 of its pictures: it
+  tenths of its goal, `ReplayGate` (`psp_replay_gate.h`) measures both ways in turn, once two looks in a row missed it (the first seconds of a
+  fight are slow while things are still being made: one look then took a 144 pictures/s replay for 45 and left it off, with 48 drawn). The replay stays only if drawing shows less than 0.87 of its pictures: it
   steps the game at 30 and shows it 40-80 ms later, and one look is off by 10 % and more (58 with and 56 without kept it on for a minute at 60, where drawing
   showed 70-80). Not used in Battery Saver. `PSPRECOMP_REPLAY_GATE_OLD=1` compares only below three quarters and accepts
-  up to 15 % fewer pictures (RP6, limited by the graphics chip: 80 with, 91 without, stayed on). It looks again after 30 s, then after twice as long each time (`[REPLAY] ... with it, ... without`). Not while a frame generation mode
+  up to 15 % fewer pictures (RP6, limited by the graphics chip: 80 with, 91 without, stayed on). It looks again after 30 s (a first off: 5 s), then after twice as long
+  each time, and once per hold sooner where the drawing falls under 0.8 of the rate it won with (`PSPRECOMP_REPLAY_GATE_ONCE_OLD=1`: one look, 30 s at once, no sooner) (`[REPLAY] ... with it, ... without`). Not while a frame generation mode
   runs or can take over (there the choice is replay or the generator, games/dissidia/docs/frame-rate.md); while the generator is stepped back or cannot run it
   compares as without it. `PSPRECOMP_REPLAY_GATE=0`: always replay. Measure with that.
 - With many big character models recording is too much, so a scene over `PSPRECOMP_TAKE_HEAVY_TRIS` stops the recording until none came for a minute (`tk_note_scene`): each switch
@@ -757,6 +759,9 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
 - **In a headset** (`psp_quality_headset`): ray tracing and anti-aliasing know one eye only and are off in every preset; on a standalone headset ambient
   occlusion, contact shadows and reflections too, for its speed. With Automatic the stage effects stay on Low and texture filtering at 1 (everything is drawn twice), with menus at 3x and the fight's render scale by the
   refresh rate: 72 Hz 3x, 80 Hz 2.5x, 90 Hz 2x, 120 Hz 1.5x; it follows a change of the rate. A preset picked by hand keeps its own scale. Numbers: [VR.md](VR.md).
+- **In split screen** (`psp_quality_split`) Automatic goes a step lower, at most Medium, for two views and to Low for three or four, without ray tracing: every view is
+  a picture of its own. From the first split picture until the fight is left; a preset picked by hand or a row the player set stays. Nothing is learned from these fights. Four players, RTX 4060 Laptop, 144 Hz, 28 Dec:
+  High 46 pictures/s, High without ray tracing 103, Medium 134, Low 143. `PSPRECOMP_QUALITY_SPLIT=0`: as for one picture.
 - Battery Saver has its own frame caps, saved as `battery_fps` and `battery_menu_fps` when the player changes a cap while it is on; without them 30
   (`psp_battery_fps`). On the RP6 a fight at 30 took 2.7 W, at 60 3.3 W (whole device, 25 Dec). `fps` and `menu_fps` stay as they were and apply again when it is left. Automatic never picks it.
 - **Calibration, 27 Dec** (the presets and Automatic follow from it). 3v3, all six fighters moving, dynamic resolution off, the presets taking turns inside one fight

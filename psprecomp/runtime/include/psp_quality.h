@@ -36,6 +36,12 @@ inline int psp_quality_auto(const PspHardware& h) {
     const int ram = h.ram_gb <= 0 ? PSP_Q_HIGH : h.ram_gb < 6 ? PSP_Q_LOW : h.ram_gb < 11 ? PSP_Q_MEDIUM : PSP_Q_HIGH;
     return gpu < cpu ? (gpu < ram ? gpu : ram) : (cpu < ram ? cpu : ram);
 }
+/// Automatic in split screen: every view is a picture of its own, so a step lower and at most Medium for two, Low for three or four, and no ray tracing
+/// (RTX 4060 Laptop, four players: High 46 pictures/s, High without ray tracing 103, Medium 134, Low 143 of 144). Not from what was learned: those fights had one picture.
+inline int psp_quality_split(int q, int views) {
+    if (views < 2 || q <= PSP_Q_LOW) return q;
+    return views == 2 && q >= PSP_Q_HIGH ? PSP_Q_MEDIUM : PSP_Q_LOW;
+}
 /// A headset, whatever the preset: null: the preset's value. Ray tracing and smooth edges know one eye only and stay off; `standalone` (the game runs on the headset itself) has no
 /// time for the other effects of the finished picture either (shading in corners, reflections). With Automatic there (`automatic`): a sharper picture the lower the refresh rate hz is (0: not known yet), so that a fight of six stays under
 /// the time of one picture; Dynamic Resolution takes care of the rest.

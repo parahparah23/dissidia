@@ -54,6 +54,7 @@
 #include "psp_android.h"
 #include "psp_game_module.h"
 #include "psp_quality.h"
+#include "psp_render_queue.h"
 #include "psp_frame_hint.h"
 
 #include <SDL.h>
@@ -502,12 +503,13 @@ PspHardware quality_hardware() {
     return h;
 }
 PspLearn g_learn; bool g_learn_known = false;                     // what Automatic learned on this device and display (auto_load)
+int g_quality_views = 0;                                          // split screen: how many views this fight has (quality_split_tick), 0: one picture
 int quality_level() {   // the preset in use
     if (g_quality != PSP_Q_AUTO) return g_quality;
     const PspHardware h = quality_hardware();
     static const bool said = [&] { std::fprintf(stderr, "[SETTINGS] hardware: %s, %.1f GB video memory, %d processor threads, %.1f GB memory\n", h.discrete ? "graphics card" : h.ray_query ? "shared graphics with ray query" : "shared graphics", h.vram_gb, h.threads, h.ram_gb); return true; }();
     (void)said;
-    return g_learn_known ? g_learn.level : psp_quality_auto(h);
+    return psp_quality_split(g_learn_known ? g_learn.level : psp_quality_auto(h), g_quality_views);
 }
 int quality_hz() { const int hz = psp_vr::shown_rate(); return hz ? hz : psp_vr::rate(); }   // a headset's
 bool g_quality_cycling = false;
@@ -531,6 +533,7 @@ std::string quality_value(const PspQualityRow& r) {   // what the preset gives a
     constexpr bool standalone = false;
 #endif
     if (psp_vr::headset_wanted()) if (const char* v = psp_quality_headset(r.key, standalone, g_quality == PSP_Q_AUTO, quality_hz())) return v;
+    if (g_quality == PSP_Q_AUTO && g_quality_views > 1 && !std::strncmp(r.key, "rt_", 3)) return "0";   // once per view
     if (g_quality == PSP_Q_AUTO && quality_level() == psp_quality_auto(quality_hardware()) && !std::strncmp(r.key, "rt_", 3)) return std::to_string(psp_rt_available() && g_psp_rt.default_level ? g_psp_rt.default_level() : 0);
     const char* const v = r.value[quality_level()];
     if (g_scale_cap > 0 && std::strstr(r.key, "render_scale") && std::atof(v) > g_scale_cap) return rs_text(g_scale_cap);
@@ -614,7 +617,7 @@ void auto_load() {
 void auto_tick() {   // one sample a second while a fight is played, the verdict once it is over
     static const bool test = std::getenv("PSPRECOMP_SETTINGS") && !std::getenv("PSPRECOMP_TEST_AUTO_LEARN");   // a test's own settings file: the preset stays put
     static std::vector<double> fps; static double gpu = 0, sharp = 0, gpu0 = 0; static uint32_t pics = 0, n0 = 0; static int64_t t0 = 0, left = 0; static bool online = false;
-    if (g_quality != PSP_Q_AUTO || test || g_bench_boot || g_quality_cycling || psp_vr::headset_wanted() || psp_fg_can_generate()) { fps.clear(); t0 = 0; return; }
+    if (g_quality != PSP_Q_AUTO || test || g_bench_boot || g_quality_cycling || psp_vr::headset_wanted() || psp_fg_can_generate() || g_quality_views > 1) { fps.clear(); gpu = sharp = 0; pics = 0; t0 = left = 0; online = false; return; }   // (split screen: every view counts as a picture, and it has its own preset)
     const int64_t now = now_ms();
     if (g_in_game.load()) {
         left = 0;
@@ -767,6 +770,16 @@ std::string bench_text() {
     }
     std::snprintf(l, sizeof l, "Best for this device: %s with a battle frame cap of %d fps.", quality_name(g_bench.pick), g_bench.pick_fps);
     return t + l;
+}
+// Automatic follows the number of split-screen views, from the first one drawn until the fight is left (between two rounds nothing changes).
+// PSPRECOMP_QUALITY_SPLIT=0: the same preset as for one picture.
+void quality_split_tick() {
+    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_QUALITY_SPLIT"); return !(e && e[0] == '0'); }();
+    int n = 0, v = 0; psp_split_get(&n, &v);
+    const int views = !on || !g_in_game.load() ? 0 : n > 1 ? n : g_quality_views;
+    if (views == g_quality_views) return;
+    g_quality_views = views;
+    if (g_quality == PSP_Q_AUTO) quality_apply();
 }
 int g_pending_wide = -1;               // widescreen (0 / 1) waiting for the game to park, -1 = none
 
@@ -6440,6 +6453,7 @@ int psp_settings_due_ms() { return int(std::clamp<int64_t>(g_draw_at - now_ms(),
 void psp_settings_tick() {
     if (static int hz = -1; hz < 0 || (g_quality == PSP_Q_AUTO && psp_vr::headset_wanted() && hz != quality_hz())) { hz = quality_hz(); quality_apply(); }   // Automatic needs the graphics device, which is up now; in a headset it goes by the refresh rate
     quality_display_tick();
+    quality_split_tick();
     quality_cycle_tick();
     auto_tick();
     if (g_auto_once) { g_auto_once = false; ge_draw_toast_deferred("Graphics quality is now Automatic: it adapts to this device. Change it in Settings > Graphics.", 8000); }
