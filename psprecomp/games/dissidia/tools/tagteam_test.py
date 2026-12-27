@@ -4476,7 +4476,7 @@ def check_mp_fighters_pp(a, out):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_PARTYPANEL_OLD=1', 'PSPRECOMP_TAGTEAM_TEST_FPP=3', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1'] + list(a.env_extra))
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_PARTYPANEL_OLD=1', 'PSPRECOMP_TAGTEAM_TEST_FPP=3', 'PSPRECOMP_TAGTEAM_XRACE_OLD=1', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--battle', '--n', '4',
            '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--extra', '1', '--job', '--secs', '240', '--fight', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
@@ -4503,6 +4503,8 @@ def check_mp_fighters_pp(a, out):
         main = [m for m in (re.search(r'\[FIGHTERS\] my 3RD pick: char \d+ \(picks (\d+) ', l) for l in L[c]) if m]
         job = [m for m in (re.search(r"\[FIGHTERS\] my pick 3's job: (\d+) \(char (\d+)\)", l) for l in L[c]) if m]
         if main and job and int(main[-1].group(1)) in seat: want[(seat[int(main[-1].group(1))], int(job[-1].group(2)))] = int(job[-1].group(1))
+    # (XRACE_OLD above: C's 3RD pick stays the same character as D's tag-in, so the rule for two players with one character is really used)
+    v.check(any('own job' in l and "another player's with this character" in l for l in L['A']) or any('DUPJOB_OLD' in e for e in a.env_extra), 'a character of two players was asked for by its player')
     v.check(len(want) == 4, "every copy's 3rd pick has a job of its own (player, char -> job: %s)" % want)
     for c in 'ABCD':
         got, order = [], None   # an extra's order entry comes before its init line, a slot fighter's after it
@@ -4703,10 +4705,11 @@ def check_mp_team2_bench(a, out):
         return v.ok, v.lines
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1', 'MP_INI=tagteam_fpp=3'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--battle', '--n', '5',
-           '--my-team', 'A:0,B:0,C:0,D:1,E:1', '--secs', '60', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--my-team', 'A:0,B:0,C:0,D:1,E:1', '--fight', '--secs', '60', '--slot', str(lock[0]), '--out', out, '--env', env]
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the battle started (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
+    v.check(any(re.search(r"Teams panel: the seats' teams \d,\d,\d,\d,\d$", l.rstrip()) for l in log_lines(os.path.join(out, 'run_A.log'))), 'copy A: the Battle Lobby lists all five players')
     first = None
     for side in 'ABCDE':
         lines = log_lines(os.path.join(out, 'run_%s.log' % side))

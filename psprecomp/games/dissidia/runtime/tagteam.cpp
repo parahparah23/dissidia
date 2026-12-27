@@ -9984,13 +9984,16 @@ void job_book_loss(const KoRec& k) {
 int made_seat(uint32_t A) { return g_look_driver >= 0 ? g_look_driver : ffa_seat_of(A); }   // while a fighter is being made its body still counts as the fallen one's, or as nobody's
 int job_for_char(int ch, uint32_t A) {
     if (const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CHARJOB")) { for (const char* q = e; *q;) { char* en = nullptr; const long c = std::strtol(q, &en, 10); if (en == q || *en != ':') break; const long jb = std::strtol(en + 1, &en, 10); if (c == ch) return static_cast<int>(jb); q = *en == ',' ? en + 1 : en; if (*en != ',' && *en) break; } }   // (test aid: "char:job,char:job", e.g. 15:12 = a Berserker Squall)
-    // Two players may bring the same character: then his own player's pick says the job, not the first row with that character.
+    // Two players may bring the same character: then his own player's pick says the job, not the first row with that character. Only from what every
+    // copy has alike: the shared picks without a retail row, and the team records (the beacons' job values are the host's alone: read here, the match split).
     static const bool dup_old = ENV_HOT("PSPRECOMP_TAGTEAM_DUPJOB_OLD") != nullptr;
     if (!dup_old && comms_battle() && ffa_now() && g_snap_valid) {
-        const auto pick_job = [&](const NetPlayer& p) -> int { if (p.pick_main == ch) return p.job; if (p.pick_tag == ch) return p.job_tag; for (int x = 0; x < 3; x++) if (p.xp[x] == ch) return p.xj[x]; return -1; };
-        const std::vector<const NetPlayer*> ps = players_sorted(g_snap); int have = 0; for (const NetPlayer* p : ps) have += pick_job(*p) >= 0;
-        const int seat = have > 1 ? made_seat(A) : -1;
-        if (seat >= 0 && seat < static_cast<int>(ps.size())) if (const int j = pick_job(*ps[static_cast<size_t>(seat)]); j >= 0 && j < 16) { if (g_log) std::fprintf(stderr, "[JOBFX] char %d is in %d players' line-ups: player %d's own job %d\n", ch, have, seat, j); return j; }
+        const std::vector<const NetPlayer*> ps = players_sorted(g_snap); const int seat = made_seat(A); int own = 255;
+        if (seat >= 0 && seat < static_cast<int>(ps.size())) {
+            for (int i = 0; i < dissidia_ownrec_picks() && own > 15; i++) { uint8_t m[6]; int jb = 255; if (dissidia_ownrec_pick(i, m, &jb)[0] == ch && std::memcmp(m, ps[static_cast<size_t>(seat)]->mac, 6) == 0) own = jb; }
+            for (int b = 0; b < 10 && own > 15; b++) if (g_oblk[b].ch == ch && g_oblk[b].owner == seat) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * static_cast<uint32_t>(b / 5) + static_cast<uint32_t>(b % 5); if (g_ram[psp_off(at)] == ch) own = g_ram[psp_off(at + 5u)]; }
+        }
+        if (own < 16) { if (g_log) if (const int first = job_of_char(ch); first != own) std::fprintf(stderr, "[JOBFX] char %d: player %d's own job %d (another player's with this character: %d)\n", ch, seat, own, first); return own; }
     }
     const uint8_t j = job_of_char(ch); if (j < 16) return j;
     if (A && ffa_now() && comms_battle()) { const int seat = ffa_seat_of(A); std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size());
@@ -22140,7 +22143,7 @@ int lobby_cpu_rows_live(int humans, bool* ok) {
     LobbyCfg lc; bool okc = lobby_current(lc); if (!okc) for (const NetPlayer& q : group_players()) if (q.host) okc = lobby_decode(q.lobby, lc);
     if (ok) *ok = okc; return okc && lc.cpu_fill ? std::clamp(static_cast<int>(lc.size) - humans, 0, 12) : 0;
 }
-int lobby_rows_now(int dflt) { LobbyCfg lc; return lobby_current(lc) ? (lc.cpu_fill ? lc.size : dissidia_tagteam_humans_now()) : dflt; }
+int lobby_rows_now(int dflt) { LobbyCfg lc; return lobby_current(lc) ? (lc.cpu_fill ? std::max<int>(lc.size, dissidia_tagteam_presets_full_old() ? 0 : dissidia_tagteam_humans_now()) : dissidia_tagteam_humans_now()) : dflt; }   // (Team 2 vs 2 has size 4 also with five players)
 namespace { uint8_t lobby_teams_ffa() { LobbyCfg c; return lobby_current(c) && c.mode == 3 ? c.teams : 0; } }
 namespace { std::string lobby_teams_wide() { LobbyCfg c; return lobby_current(c) && c.mode == 3 ? g_lobby_teamsw : std::string(); } }   // (the host's own; members get it in the roster)
 // settings.ini: the lobby is remembered between runs (key tagteam_lobby = mode,size,fill,strength,stage,rules,judgement,exb,assist).
@@ -22452,7 +22455,7 @@ int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t
     const std::vector<NetPlayer> v0 = group_players(); int k = 0;
     // the lobby lists the players in the order the battle uses (players_sorted: party, first own character, MAC; the same on every machine), the ones without a party after them:
     // the tag-in order of a side is the order its members are shown here (it used to be "this player first, then the others as they joined", different on every machine)
-    std::vector<const NetPlayer*> vp = players_sorted(v0); for (const NetPlayer& p : v0) if (!(p.party >= 0 && p.n > 0)) vp.push_back(&p);
+    std::vector<const NetPlayer*> vp = players_sorted(v0); for (const NetPlayer& p : v0) if (std::find(vp.begin(), vp.end(), &p) == vp.end()) vp.push_back(&p);
     for (const NetPlayer* pp : vp) {
         const NetPlayer& p = *pp;
         if (k >= 16) break;
