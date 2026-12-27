@@ -2592,7 +2592,7 @@ bool leave_old() { static const bool v = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LEAVE_OL
 
 std::vector<uint8_t> rs_msg(uint8_t kind, uint32_t id) { std::vector<uint8_t> o{kind}; p32(o, id); return o; }
 
-void host_end(const char* why) { if (g_host.on) std::fprintf(stderr, "[ROLLBACK] resync (serving frame %u to %zu player(s)): %s (%u hash packets, %u NEED entries in, %u line packets out; %u root passes in %.0f ms)\n", g_host.id & ~NOISE_FLAG, g_host.peers.size(), why, g_host.hashes_out, g_host.needs_in, g_host.data_out, g_host.pumps, now_ms() - g_host.t_start); g_host = HostSess{}; }
+void host_end(const char* why) { if (g_host.on) std::fprintf(stderr, "[ROLLBACK] %s (serving frame %u to %zu player(s)): %s (%u hash packets, %u NEED entries in, %u line packets out; %u root passes in %.0f ms)\n", g_host.id & NOISE_FLAG ? "learning the by-design differences, no split" : "resync", g_host.id & ~NOISE_FLAG, g_host.peers.size(), why, g_host.hashes_out, g_host.needs_in, g_host.data_out, g_host.pumps, now_ms() - g_host.t_start); g_host = HostSess{}; }
 // A page this copy has not written, asked for by a player that has: as it was after frame f (the undo records hold it if it was written since).
 void snap_add(Snap& s, uint32_t f, uint32_t pg) {
     const size_t at = s.data.size(), j = rec_after(f) == recs.size() ? 0 : rec_after(f);
