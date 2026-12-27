@@ -23,6 +23,7 @@
 #include "package_mods.h"
 #include "psp_tex_pack.h"
 #include <array>
+#include "psp_vr.h"
 #include <chrono>
 #include <functional>
 #include <set>
@@ -768,7 +769,10 @@ void draw_title_row(float nx, float ny, float srcx, float srcy) {
     g_layer.begin(std::max(2, psp_sddialog::output_scale()));
     if (appear >= 1.f) g_layer.copy(srcx - 57.f, srcy + 5.5f, 479.f, srcy + 8.f, nx - 57.f, ny + 5.5f, 479.f, ny + 8.f);
     else g_layer.band(nx - 58.f, ny + 6.f, 480.f, ny + 7.f, [&](float, float) { return LayerColor{148, 145, 183, appear}; });
-    g_layer.serif_caps(kLabel, 11.5f * g_title_scale, 0.8f, 0.45f * g_title_scale, nx - 44.f, ny + 3.f + g_title_dy, LayerColor{g_title_ink[0], g_title_ink[1], g_title_ink[2], appear});
+    const auto label = [&](float dx, float dy, LayerColor c) { g_layer.serif_caps(kLabel, 11.5f * g_title_scale, 0.8f, 0.45f * g_title_scale, nx - 44.f + dx, ny + 3.f + g_title_dy + dy, c); };
+    if (psp_vr::headset())   // the white glow the sheet's labels have: over the water it shows (the flat title is white)
+        for (const float r : {1.6f, 0.8f}) for (int i = 0; i < 8; i++) label(r * std::cos(0.785398f * float(i)), r * std::sin(0.785398f * float(i)), LayerColor{255, 255, 255, 0.22f * appear});
+    label(0, 0, LayerColor{g_title_ink[0], g_title_ink[1], g_title_ink[2], appear});
     g_layer.publish();
 }
 

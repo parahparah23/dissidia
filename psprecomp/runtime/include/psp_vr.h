@@ -41,6 +41,9 @@ bool headset_wanted();           // PSPRECOMP_XR=1 (Settings > Display > VR > VR
 void no_headset(const char* why);
 const char* headset_missing();
 bool headset();
+/// Is a headset connected that a start with VR on would use? Asks the active headset software, never starts it. May take a moment: not on the
+/// game's or the drawing thread. PC builds with the headset output only (vk/psp_xr.cpp).
+bool headset_present();
 void set_view(Mode m);           // any thread
 void toggle_view();
 /// The headset's picture rates (Hz, rounded); none when it does not say. psp_xr.cpp reports them once and asks for the wanted one.
@@ -78,13 +81,24 @@ void orbit(float degrees, float distance);
 bool arena_stick(float x, float y);
 /// Arena view: how far the viewer looks to the right of the game's camera (radians), for the left stick of every pad.
 float stick_turn();
-/// Headset, view 2, locked on: how far the viewer looks to the right of the opponent (radians), for what the stick says at an attack.
-bool attack_turn(float held, float* radians);   // held: seconds the stick has pointed where it does
-/// The stick (x right, y down) for an attack: in (x, y), already turned for walking, unless up or down would then differ from what the player means.
+/// Headset, view 2: the fight is seen from outside, not from the game's camera.
+bool arena();
+/// View 2: the heading the player looks along (radians; 0 = -z, to the left is more).
+float view_heading();
+/// Setting: in view 2 attacks and dodges take their direction from what the player sees. Off: the stick is only turned with the view.
+void set_own_directions(bool on);
+bool own_directions();
+/// The world direction (length 1) a stick push (x right, y down) means to somebody looking along heading. attack: to the side counts as slightly backwards.
+void meant_direction(float heading, float rx, float ry, bool attack, float* x, float* z);
+/// View 2, locked on: how far the opponent stands to the right of where the game's camera looks (radians, as stick_turn; from the player's fighter).
+bool attack_turn(float* radians);
+/// The stick (x right, y down) for an attack: the player's up is towards the opponent and their down away from him, wherever he stands. (x, y) is already
+/// turned for walking; it stays if it says the same.
 void attack_stick(float radians, float raw_x, float raw_y, float* x, float* y);
 /// The game module, every step of a fight: the player's fighter and its lock-on target (null: none; target: any number that tells targets apart).
 /// busy: the fighter is in a move of its own (attack, dodge): some take a direction on the way, so the view does not turn until it is over.
-void set_duel(const float me[3], const float* foe, unsigned target, bool busy = false);
+/// choosing: the player is still tapping through the targets: the view waits for the one they end on.
+void set_duel(const float me[3], const float* foe, unsigned target, bool busy = false, bool choosing = false);
 bool in_move();                   // the last set_duel said busy
 void end_duel();   // the game module: the camera runs without a player's fighter to follow. Silence alone does not end it: a summon or the pause menu holds the game's camera for seconds
 bool lock_target(float pos[3]);   // the middle of the lock-on target
@@ -103,15 +117,27 @@ bool burst();
 /// The game module, every step of such a scene outside a burst: where the fighters stand (their feet) and how high the floor is there.
 /// The player's eyes are never less than kEyes above it. None: a burst, the places are taken from what is drawn.
 struct Man { float pos[3], floor; };
+constexpr int kMen = 14;                                      // two fighters and ten more of a tag team, and some to spare
 void set_men(const Man* m, int n);
+/// Who speaks in such a scene: the player sits in front of him. fwd: his facing (x, z). id 0: nobody known, the shot decides.
+/// clear: how much of the way from his chest to each seat (seat_before) the stage leaves free, 1 = all of it.
+constexpr int kSeats = 9;
+struct Speaker { unsigned id = 0; float pos[3] = {}, fwd[2] = {}, height = 0, clear[kSeats] = {1, 1, 1, 1, 1, 1, 1, 1, 1}; };
+void seat_before(const Speaker& s, int i, float eye[3]);   // the i-th place to try, best first
+void set_speaker(const Speaker& s);
 constexpr float kEyes = 1.2f;
 bool floor_at(float x, float z, float* y);   // the floor under the fighter within 3 m of there, in such a scene
 float fade();                     // how bright the scene is shown (1 = normal): it goes dark for a moment while the viewer changes place
 /// Headset: a sphere in the game camera's space is seen by at least one eye.
 bool sphere_visible(const float centre[3], float radius);
 /// Recording for replay: the pictures made from it are seen a little later. rebase_camera: the viewer stays where the last picture had them, the scene is given
-/// with this camera from now on. slack: what sphere_visible lets the head turn meanwhile (tangent of the angle; 0: nothing). false: the game's camera went elsewhere.
+/// with this camera from now on. slack: what sphere_visible lets the head turn meanwhile (tangent of the angle; 0: nothing). false: the game's camera went elsewhere, now or in the last 0.3 s.
 bool rebase_camera(const float view43[12]);
+/// What a recording was made for (the viewer's place, who speaks): asked at its camera, given back with every picture made from it. A new speaker's seat waits for
+/// the first recording that has its view; after any other change of place the scene stays dark until then.
+struct Made { unsigned seat = 0, speaker = 0; bool all = true; };
+Made made();
+void show_made(const Made&);
 void set_cull_slack(float slack);
 // Views 1 (at rest) and 2 stand where the game's camera does not: where the player's eyes are in the world and the chests of his fighter and of
 // the target (without one: his fighter's again), for the fade of walls between them. view: the game camera's 4x3 view matrix (GE layout). false: the picture is the game camera's, or nobody to look at.

@@ -147,6 +147,13 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     if (lg || (ENV_HOT("PSPRECOMP_TAGTEAM_LOG") != nullptr)) std::fprintf(stderr, "[LOCKHOLD] t=%.2f owner %08X L held %.0f (%d steps): %s\n", dissidia_battle_age() / 60.0f, owner, h.age, h.calls, core ? "lock on the EX core" : "no EX core out, nothing changes");
 }
 
+// camera.cpp, for the headset's view (read only): L was just tapped and the next press may still move the lock on.
+bool dissidia_lock_choosing(uint32_t owner) {
+    static const bool old = ENV_HOT("PSPRECOMP_VR_LOCKTAP_OLD") != nullptr;
+    const auto it = g_hold.find(owner);
+    return !old && it != g_hold.end() && it->second.taps > 0 && !it->second.fired && dissidia_battle_age() - it->second.last < 30.f;   // (0.5 s without a step: nobody counts the taps any more)
+}
+
 // Rollback (rollback.cpp P_host_save / P_host_load): the hold state (counter, once-per-hold, swallowed release) is
 // per-frame state of the synced input and is restored to the re-simulated frame's start; otherwise re-simulated ticks
 // count the hold again and the copies' locks part.

@@ -27,6 +27,8 @@ inline std::string manifest_library(const std::string& json, const std::string& 
     const size_t dir = path.find_last_of("/\\");
     return dir == std::string::npos ? lib : path.substr(0, dir + 1) + lib;
 }
+/// SteamVR starts by itself when a program opens it: it is only asked for a headset while it runs.
+inline bool manifest_steamvr(const std::string& json) { return json.find("\"VALVE_runtime_is_steamvr\"") != std::string::npos; }
 /// Linux: where the active runtime's manifest may be, best first. Any argument may be null (the variables XR_RUNTIME_JSON, XDG_CONFIG_HOME, HOME, XDG_CONFIG_DIRS).
 inline std::vector<std::string> manifest_places(const char* own, const char* config, const char* home, const char* dirs) {
     if (own && own[0]) return {own};

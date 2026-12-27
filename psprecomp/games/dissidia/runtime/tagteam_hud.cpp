@@ -1705,7 +1705,8 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     // centred the old 480 canvas), so the lock-on pulse can reach the real screen corners
     static const bool vig_wide_old = ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_WIDE_OLD") != nullptr;
     // A headset in a fight: the markers stand in the world (tagteam_vr_marks). With the HUD in parts the layer has the sides beside the middle (tagteam_vr_pieces).
-    const bool vr = in_battle && psp_vr::headset() && psp_vr::scene_drawn(), vr_parts = vr && !pm && psp_vr::hud_split();
+    // (hud_split too: after a stall of half a second no scene counts as drawn, and the panels jumped to the flat layout for a moment)
+    const bool vr = in_battle && psp_vr::headset() && (psp_vr::scene_drawn() || psp_vr::hud_split()), vr_parts = vr && !pm && psp_vr::hud_split();
     const float canvas_w = vr_parts ? static_cast<float>(psp_vr::kLayerWide) : (!vig_wide_old && ge_draw_widescreen()) ? static_cast<float>(std::max(480, ge_draw_widescreen_width())) : 480.f;
     g_layer.design_w = static_cast<int>(canvas_w); g_pic_shift = vr_parts ? 0.f : (canvas_w - 480.f) * 0.5f; g_pic_w = canvas_w;
     if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOG")) { static float l0 = -1e9f, l1 = -1e9f; const float d0 = spread_dx(0), d1 = spread_dx(1); if (d0 != l0 || d1 != l1) { l0 = d0; l1 = d1; std::fprintf(stderr, "[TTSPREAD] side panels / reserves moved by %.1f (left) %.1f (right), canvas %.0f wide\n", d0, d1, canvas_w); } }

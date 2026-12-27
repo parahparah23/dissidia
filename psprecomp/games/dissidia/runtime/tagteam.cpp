@@ -5,6 +5,7 @@
 //   PSPRECOMP_TAGTEAM=1        turn the spike on
 //   PSPRECOMP_TAGTEAM_EXTRAS=n 1 = the enemy's second fighter, 2 = the human's partner, 3 = both (default)
 //   PSPRECOMP_TAGTEAM_LOG=1    log what the hook does
+#include "hle/psp_audio_sink.h"
 #include "psp_vr.h"
 #include "psp_env_gen.h"
 #include <utility>
@@ -11608,6 +11609,13 @@ void ko_oneround() {
         if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs battle phase 4 (finish) put back to 3 after the KO swap\n", age / 60.0f);
     }
     spawn_busy_tick();
+    {   // A tag-in loads and builds its fighter in one step (about 115 ms on a Quest 3): the sound queue is filled up before it, else the sound cuts out. PSPRECOMP_AUDIO_LEAD_OLD=1: off.
+        static const bool lead_old = ENV_HOT("PSPRECOMP_AUDIO_LEAD_OLD") != nullptr;
+        bool soon = !g_late_q.empty() || !g_late_load.empty();
+        for (const SlotCallin& c : g_slot_callin) soon |= c.due - age < 360.f;   // (6 s: its files load up to 5 s ahead)
+        for (const DownRec& d : g_downrec) soon |= std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age < 360.f;
+        if (soon && !lead_old) psp_audio_lead();
+    }
     for (size_t i = 0; i < g_slot_callin.size();) {
         SlotCallin& c = g_slot_callin[i];
         int k = -1; for (uint32_t q = 0; q < 2; q++) if (srd(g_bs + 56u + 4u * q) == c.S) k = static_cast<int>(q);

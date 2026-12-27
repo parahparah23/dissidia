@@ -2698,12 +2698,7 @@ letter:all	tagteam_hud.cpp:1552	VIEW	Cache of letter shapes for the headset mark
 lines_step:body	tagteam_hud.cpp:1255	VIEW	A static member function (no variable): width along the target line.
 lines_step:light	tagteam_hud.cpp:1256	VIEW	A static member function (no variable): light along the target line.
 tagteam_vr_marks:last	tagteam_hud.cpp:1609	VIEW	Last headset marks, reused while the layer is drawn.
-turn_own_stick:dx	input.cpp:124	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
-turn_own_stick:dy	input.cpp:124	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
-turn_own_stick:known	input.cpp:121	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
 turn_own_stick:pressed	input.cpp:121	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
-turn_own_stick:pushed	input.cpp:124	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
-turn_own_stick:turn	input.cpp:121	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
 turn_own_stick:was	input.cpp:121	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
 fx_jump_log:last	tagteam.cpp:878	DIAG	[FXJUMP] log bookkeeping (log on only, not in a re-simulated pass); never read back into game behaviour
 fx_jump_log:said	tagteam.cpp:878	DIAG	[FXJUMP] log bookkeeping (log on only, not in a re-simulated pass); never read back into game behaviour
@@ -2711,3 +2706,13 @@ fx_jump_log:was	tagteam.cpp:878	DIAG	[FXJUMP] log bookkeeping (log on only, not 
 fx_jump_log:told	tagteam.cpp:894	DIAG	[FXJUMP] log bookkeeping (log on only, not in a re-simulated pass); never read back into game behaviour
 stage_brv_sync:off	tagteam.cpp:13775	VIEW	frames the stage Bravery number on the HUD differs from the pool; runs in the HUD update (as hudref_hook:lastP), which no re-simulated pass runs; writes the HUD number only
 fx_jump_log:steps	tagteam.cpp:879	DIAG	[FXJUMP] log bookkeeping (log on only, not in a re-simulated pass); never read back into game behaviour
+frame_end_hook:alone	framerate.cpp:1732	VIEW	Read only with a headset: the seat before the speaker of a banter; the simulation never reads it.
+frame_end_hook:own	framerate.cpp:1732	VIEW	Read only with a headset: the seat before the speaker of a banter; the simulation never reads it.
+frame_end_hook:was	framerate.cpp:1744	VIEW	Read only with a headset: the seat before the speaker of a banter; the simulation never reads it.
+g_dissidia_entr_shown	camera.cpp:81	VIEW	Read only with a headset: the seat before the speaker of a banter; the simulation never reads it.
+g_orig_dodge	input.cpp:413	CONST	Original function pointer looked up once at install.
+g_orig_down	input.cpp:413	CONST	Original function pointer looked up once at install.
+g_orig_pick	input.cpp:413	CONST	Original function pointer looked up once at install.
+g_orig_up	input.cpp:413	CONST	Original function pointer looked up once at install.
+g_chase_pick	input.cpp:450	TRANSIENT	true only inside CHASE_ATTACK; cleared when it returns, and read only offline with a headset (own_stick_counts).
+g_own_pad	input.cpp:107	VIEW	Read only by own_stick_counts, which is false in every online session: no replayed step sees it.

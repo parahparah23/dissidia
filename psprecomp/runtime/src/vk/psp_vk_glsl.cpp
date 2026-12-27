@@ -62,7 +62,7 @@ const std::regex& re_uniform() {
     return r;
 }
 const std::regex& re_io() {
-    static const std::regex r(R"(^\s*(in|out)\s+((?:flat\s+|smooth\s+|noperspective\s+)?\w+)\s+(\w+)\s*(?:\[\s*\d+\s*\])?\s*;)");
+    static const std::regex r(R"(^\s*(?:(?:flat|smooth|noperspective)\s+)?(in|out)\s+((?:flat\s+|smooth\s+|noperspective\s+)?\w+)\s+(\w+)\s*(?:\[\s*\d+\s*\])?\s*;)");
     return r;
 }
 
@@ -113,7 +113,7 @@ bool convert_stage(Stage st, const std::string& src, Shared& sh, std::string* bo
             out += "\n";   // keep line numbers; the declaration moves into the block
             continue;
         }
-        if ((word == "in" || word == "out") && std::regex_search(line, m, re_io())) {
+        if ((word == "in" || word == "out" || word == "flat" || word == "smooth" || word == "noperspective") && std::regex_search(line, m, re_io())) {
             const bool is_in = m[1] == "in";
             const std::string name = m[3];
             int loc;

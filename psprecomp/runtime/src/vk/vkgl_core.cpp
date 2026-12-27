@@ -31,6 +31,7 @@
 #include <atomic>
 #include <unordered_set>
 #include <unordered_map>
+#include <sstream>
 #include <string>
 #include <cmath>
 #include <cstddef>
@@ -1873,8 +1874,9 @@ bool link_program(Program& p) {
     ConvertedProgram conv;
     if (!convert_glsl_to_vulkan("", vs, fs, &conv, &err)) { p.log = err; return false; }
     std::vector<uint32_t> vspv, fspv;
-    if (!compile_cached(Stage::Vertex, conv.vertex, &vspv, &err)) { p.log = "vertex: " + err; return false; }
-    if (!compile_cached(Stage::Fragment, conv.fragment, &fspv, &err)) { p.log = "fragment: " + err; return false; }
+    const auto errors = [&] { std::string e; std::istringstream in(err); for (std::string l; std::getline(in, l);) if (l.rfind("WARNING", 0) != 0) e += l + "\n"; return e; };   // callers log the first 500 characters
+    if (!compile_cached(Stage::Vertex, conv.vertex, &vspv, &err)) { p.log = "vertex: " + errors(); return false; }
+    if (!compile_cached(Stage::Fragment, conv.fragment, &fspv, &err)) { p.log = "fragment: " + errors(); return false; }
     if (conv.ubo_size > kUboRange) { p.log = "uniform block too large"; return false; }
     if (conv.samplers.size() > (size_t)kMaxSamplerBindings) { p.log = "too many samplers"; return false; }
     VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};

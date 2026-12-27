@@ -86,13 +86,15 @@ static double g_view[16];   // the game's camera g_stage goes with
 float g_lo[3], g_hi[3]; bool g_box = false;                   // the fighters seen in the last frame
 double g_anchor[3], g_dist = 12.0, g_yaw = 0.0; bool g_anchor_ok = false;
 double g_cam_yaw = 0.0, g_near = 1.0;
-std::atomic<float> g_stick_turn{0.f};
+std::atomic<float> g_stick_turn{0.f}, g_view_heading{0.f};
+std::atomic<double> g_cam_now{0.0};                            // g_cam_yaw for the game's thread
 float g_men[24][3]; int g_nmen = 0;                                          // every fighter drawn in the last frame
-struct Duel { float me[3], foe[3]; double bearing = 0; unsigned target = 0;   // bearing: heading from me to foe, the last one that was sure
-    std::chrono::steady_clock::time_point t{}; bool busy = false, on = false;   // on: until end_duel. A summon holds the game's camera, and with it these words, for seconds
+struct Duel { float me[3], foe[3]; double bearing = 0; unsigned target = 0;   // bearing: heading from me to foe
+    std::chrono::steady_clock::time_point t{}; bool busy = false, choosing = false, on = false;   // on: until end_duel. A summon holds the game's camera, and with it these words, for seconds
     bool known() const { return on || clock_now() - t < std::chrono::milliseconds(500); } };
 std::mutex g_duel_mu; Duel g_duel;                            // the player's fighter and its lock-on target, from the game module
-Man g_cast[4]; int g_ncast = 0;                               // set_men (g_duel_mu)
+Speaker g_speaker;                                             // set_speaker (g_duel_mu)
+Man g_cast[kMen]; int g_ncast = 0;                               // set_men (g_duel_mu)
 std::chrono::steady_clock::time_point g_t, g_scene_t;
 bool g_headset = false;
 Eyes g_eyes, g_shown;
@@ -287,14 +289,29 @@ void set_burst(bool on, bool window) { g_burst_window = window; g_burst = on; }
 bool burst() { return g_burst; }
 
 bool in_move() { std::lock_guard<std::mutex> lk(g_duel_mu); return g_duel.busy && g_duel.known(); }
-void set_duel(const float me[3], const float* foe, unsigned target, bool busy) {
+void set_duel(const float me[3], const float* foe, unsigned target, bool busy, bool choosing) {
     std::lock_guard<std::mutex> lk(g_duel_mu);
     std::copy(me, me + 3, g_duel.me); if (foe) std::copy(foe, foe + 3, g_duel.foe);
-    if (const double fx = g_duel.foe[0] - me[0], fz = g_duel.foe[2] - me[2]; foe && (target != g_duel.target || std::hypot(fx, fz) > 1.0)) g_duel.bearing = std::atan2(-fx, -fz);   // on top of each other it jumps about
-    g_duel.target = foe ? target : 0; g_duel.t = clock_now(); g_duel.on = true; g_duel.busy = busy;
+    if (const double fx = g_duel.foe[0] - me[0], fz = g_duel.foe[2] - me[2]; foe && std::hypot(fx, fz) > 0.05) g_duel.bearing = std::atan2(-fx, -fz);
+    g_duel.target = foe ? target : 0; g_duel.t = clock_now(); g_duel.on = true; g_duel.busy = busy; g_duel.choosing = choosing;
 }
 void end_duel() { std::lock_guard<std::mutex> lk(g_duel_mu); g_duel.on = false; }
-void set_men(const Man* m, int n) { std::lock_guard<std::mutex> lk(g_duel_mu); g_ncast = std::min(n, 4); std::copy(m, m + g_ncast, g_cast); }
+void set_men(const Man* m, int n) { std::lock_guard<std::mutex> lk(g_duel_mu); g_ncast = std::min(n, kMen); std::copy(m, m + g_ncast, g_cast); }
+void seat_before(const Speaker& s, int i, float eye[3]) {   // degrees round him from straight ahead
+    static constexpr double kAt[kSeats] = {20, -20, 40, -40, 0, 60, -60, 90, -90};
+    const double y = std::atan2(s.fwd[0], s.fwd[1]) + kAt[i] * kRad, d = std::clamp(1.8 * s.height, 2.8, 5.5);
+    eye[0] = float(s.pos[0] + d * std::sin(y)); eye[1] = s.pos[1] + std::max(1.4f, 0.75f * s.height); eye[2] = float(s.pos[2] + d * std::cos(y));
+}
+static std::atomic<bool> g_reseat{false};   // rebase_camera: the viewer is about to sit somewhere else
+static Speaker g_heard; static unsigned g_speakers = 0; static bool g_stale = false;   // g_heard: the speaker of the recording shown
+static unsigned g_seats = 0, g_shows = 0, g_heard_n = 0;   // g_shows: pictures shown from recordings
+void set_speaker(const Speaker& s) {
+    std::lock_guard<std::mutex> lk(g_duel_mu);
+    if (s.id != g_speaker.id || std::hypot(s.pos[0] - g_speaker.pos[0], s.pos[2] - g_speaker.pos[2]) > 3.f) g_reseat = true, g_speakers++;
+    g_speaker = s;
+}
+Made made() { std::lock_guard<std::mutex> lk(g_duel_mu); return {g_seats, g_speakers, g_reseat}; }
+void show_made(const Made& m) { std::lock_guard<std::mutex> lk(g_duel_mu); g_shows++; if (m.speaker == g_speakers) g_heard = g_speaker, g_heard_n = m.speaker; g_stale = !m.all && m.seat != g_seats; }
 bool floor_at(float x, float z, float* y) {
     std::lock_guard<std::mutex> lk(g_duel_mu);
     for (int i = 0; i < g_ncast; i++) if (std::hypot(g_cast[i].pos[0] - x, g_cast[i].pos[2] - z) < 3.f) { *y = g_cast[i].floor; return true; }
@@ -315,16 +332,30 @@ bool g_place_ok = false, g_moving = false;
 clk::time_point g_move_t, g_moved_t;
 double since(clk::time_point t) { return std::chrono::duration<double>(clock_now() - t).count(); }
 bool g_cut = true;                                            // the player's place just jumped: that is no movement (note_motion)
-void leave() { if (!g_moving) { g_moving = true; g_move_t = clock_now(); } }
+void leave(const char* why, double off, unsigned target) {   // why, off (degrees from the wanted heading), target: for the log
+    if (g_moving) return;
+    g_moving = true; g_move_t = clock_now();
+    static const bool say = env_f("PSPRECOMP_VR_LOG", 0.f) > 0; if (say) std::fprintf(stderr, "[VRSTEP] dark for a step: %s, %.0f degrees off, target %08X, %.2f s after the last\n", why, off, target, since(g_moved_t));
+}
 bool dark() { return g_moving && since(g_move_t) >= kOut; }
-void arrive() { g_place_ok = true; g_moving = false; g_moved_t = clock_now(); g_cut = true; }
+void arrive() { g_seats++; g_place_ok = true; g_moving = false; g_moved_t = clock_now(); g_cut = true; }
 
-// The view turns by itself only while the player's fighter is not in a move, and a moment after it, or the turn would fall into the next blow of a
+// View 2 turns by itself only while the player's fighter is not in a move, and a moment after it, or the turn would fall into the next blow of a
 // combo. A turn that has only begun to darken is called off.
 bool may_turn(const Duel& d) {
     static clk::time_point last{};
     if (d.busy) { last = clock_now(); g_moving = false; }
     return since(last) > 0.25;
+}
+
+// Whoever runs past turns the wanted heading all the way, and a step on the way would be followed by the next: the view waits until he is there
+// (10 degrees in 0.2 s), but no longer than a second. off: he is far enough from the middle to turn at all.
+struct Rest { double yaw = 0; clk::time_point t{}, off_t{}; };
+bool time_to_turn(Rest& r, double want, bool off) {
+    static const bool old = std::getenv("PSPRECOMP_VR_TURN_OLD") != nullptr;
+    if (std::fabs(std::remainder(want - r.yaw, 360.0 * kRad)) > 10.0 * kRad) r.yaw = want, r.t = clock_now();
+    if (!off) r.off_t = clock_now();
+    return off && (old || since(r.t) > 0.2 || since(r.off_t) > 1.0);
 }
 
 // View 2's heading: from behind the player's fighter towards the lock-on target, a little from the right so that he does not hide
@@ -337,9 +368,14 @@ bool face_target(const Duel& d) {
     static const double aside = kAside + env_f("PSPRECOMP_VR_ASIDE", 0.f);   // test aid: look at the fight from further round
     const double want = known ? std::atan2(-fx, -fz) + aside * kRad : g_heading;
     if (!g_place_ok) { g_heading = known ? want : g_cam_yaw; g_yaw = g_heading; g_target = d.target; arrive(); return true; }
-    const bool home = g_home, other = home || (d.target && d.target != g_target);
-    if (home) leave();                                         // (asked for: at once)
-    else if (may_turn(d) && (other || (since(g_moved_t) > kStepPause && std::fabs(std::remainder(want - g_heading, 360.0 * kRad)) > kStepAngle * kRad))) leave();
+    const bool home = g_home;
+    const auto off = [&](double from) { return std::fabs(std::remainder(want - from, 360.0 * kRad)) > kStepAngle * kRad; };
+    if (!home && !g_moving && d.target && d.target != g_target && known && !off(g_yaw)) { g_heading = g_yaw; g_target = d.target; }   // already in view: no step
+    const bool other = home || (d.target && d.target != g_target);
+    static Rest rest; const bool turn = time_to_turn(rest, want, off(g_heading));
+    const double deg = std::remainder(want - g_heading, 360.0 * kRad) / kRad;
+    if (home) leave("asked for", deg, d.target);                                         // (asked for: at once)
+    else if (may_turn(d) && !d.choosing && since(g_moved_t) > kStepPause && (other || turn)) leave(other ? "new target" : "target moved", deg, d.target);   // (several targets in a row, as at the start of a fight: one step)
     if (!dark()) return false;
     g_yaw = other ? want : g_yaw + want - g_heading;           // the player's own turn stays until the target changes
     if (home) { g_near = 1; g_home = false; }
@@ -360,7 +396,8 @@ bool rest_seat(const double inv[16], const Duel& d, double dt) {
     if (g_comfort != Comfort::Full || !d.known()) { if (g_ok1) { g_place_ok = g_moving = false; g_cut = true; } return g_ok1 = false; }
     const double away = std::hypot(inv[12] - d.me[0], inv[14] - d.me[2]);
     const double off = std::fabs(std::remainder(g_cam_yaw - g_yaw1, 360.0 * kRad));
-    if (const bool may = may_turn(d); g_ok1 && may && !g_moving && since(g_moved_t) > kStepPause && off > kStepAngle * kRad) leave();
+    static Rest rest; const bool turn = time_to_turn(rest, g_cam_yaw, off > kStepAngle * kRad);
+    if (g_ok1 && !g_moving && !d.choosing && since(g_moved_t) > kStepPause && turn) leave("camera turned", off / kRad, d.target);
     const bool step = !g_ok1 || dark();
     if (step) { g_yaw1 = g_cam_yaw; arrive(); }
     static double dist, high, side;   // side: the game keeps the fighter a little off the middle, so that he does not hide his target
@@ -390,12 +427,31 @@ void note_motion(const double at[3], double yaw, double dt) {
     g_edges += (want - g_edges) * (1.0 - std::exp(-dt / (want > g_edges ? 0.12 : 0.35)));
 }
 
+// The seat before a speaking fighter: the first of the places where neither the stage nor anybody stands between him and the player, or right beside
+// the player; else the best of them, as near to him as the stage makes it.
+int speaker_seat(const Speaker& s, const Man* m, int n) {
+    double best = -1; int at = 0;
+    for (int k = 0; k < kSeats; k++) {
+        float eye[3]; seat_before(s, k, eye);
+        const double ex = eye[0] - s.pos[0], ez = eye[2] - s.pos[2];
+        double room = s.clear[k] < 0.95f ? 0.7 * s.clear[k] : 1.0;   // 1: enough
+        for (int i = 0; i < n; i++) {
+            const double x = m[i].pos[0] - s.pos[0], z = m[i].pos[2] - s.pos[2];
+            if (std::hypot(x, z) < 0.3 || std::fabs(m[i].pos[1] - s.pos[1]) > 3) continue;   // himself; on another level
+            const double u = std::clamp((x * ex + z * ez) / (ex * ex + ez * ez), 0.0, 1.0);
+            room = std::min({room, std::hypot(x - u * ex, z - u * ez) / 0.9, std::hypot(x - ex, z - ez) / 1.2});
+        }
+        if (room > best + 1e-6) { best = room; at = k; }
+    }
+    return at;
+}
+
 void burst_seat(const double inv[16], double dt) {   // inv: the game's camera in the world
     const double *cam = inv + 12, f[3] = {-inv[8], -inv[9], -inv[10]};
     double q[3] = {cam[0] + 5 * f[0], cam[1] + 5 * f[1], cam[2] + 5 * f[2]}, best = 1e9;   // nobody in the shot: what it looks at
     constexpr double chest = 1.0;   // the places are at the feet
     int who = -1;
-    Man cast[4]; int ncast; { std::lock_guard<std::mutex> lk(g_duel_mu); ncast = g_ncast; std::copy(g_cast, g_cast + 4, cast); }
+    Man cast[kMen]; int ncast; Speaker sp; { std::lock_guard<std::mutex> lk(g_duel_mu); sp = g_heard; ncast = g_ncast; std::copy(g_cast, g_cast + g_ncast, cast); }
     if (!ncast) return;
     g_nmen = ncast; for (int i = 0; i < ncast; i++) std::copy(cast[i].pos, cast[i].pos + 3, g_men[i]);
     static const bool dbg = std::getenv("PSPRECOMP_VR_LOG") != nullptr;
@@ -423,6 +479,31 @@ void burst_seat(const double inv[16], double dt) {   // inv: the game's camera i
         for (int k = 0; k < 3; k++) g_seat[k] = held[k] + base[k];
         g_seat[1] = std::max(g_seat[1], floor + kEyes);
     };
+    const auto follow = [&] {
+        const double e[3] = {man[0] - held[0], man[1] - held[1], man[2] - held[2]}, far = std::hypot(e[0], e[1], e[2]);
+        const double step = std::max(std::max(0.0, far - 0.3) * (1.0 - std::exp(-dt / 0.15)), far - 0.6);
+        if (step > 0) for (int k = 0; k < 3; k++) held[k] += e[k] / far * step;
+        floor_seat();
+    };
+    // The game module knows who speaks: the player sits before him for all his lines, whatever the game's camera does meanwhile.
+    static unsigned speaks = 0; static double faced = 0; static clk::time_point ahead_t{};
+    if (sp.id) {
+        const double facing = std::atan2(sp.fwd[0], sp.fwd[1]);
+        if (std::fabs(std::remainder(facing - faced, 360 * kRad)) < 70 * kRad) ahead_t = clock_now();
+        for (int k = 0; k < 3; k++) man[k] = sp.pos[k];
+        have = true; g_sight_t = clock_now();
+        const bool there = std::hypot(man[0] - held[0], man[2] - held[2]) < 3.0;   // not just put at his mark
+        if (sp.id == speaks && there && g_place_ok && since(ahead_t) < 1.0) { follow(); return; }
+        speaks = sp.id; faced = facing; ahead_t = clock_now();
+        const int k = speaker_seat(sp, cast, ncast); float eye[3]; seat_before(sp, k, eye);
+        const double x = eye[0] - sp.pos[0], z = eye[2] - sp.pos[2], near = sp.clear[k] < 0.95f ? std::max<double>(sp.clear[k], 0.4) : 1.0;
+        g_seat_yaw = std::atan2(x, z);
+        std::copy(man, man + 3, held);
+        base[0] = near * x; base[1] = eye[1] - sp.pos[1]; base[2] = near * z;
+        floor_seat(); arrive();
+        return;
+    }
+    if (speaks) { speaks = 0; g_place_ok = false; }
     static int fresh = 0;   // the fighters' places are those of the picture before: after a cut the seat is found again as soon as the new shot's are known
     if (cut || !g_place_ok) fresh = 3;
     if (fresh-- <= 0) {
@@ -434,10 +515,7 @@ void burst_seat(const double inv[16], double dt) {   // inv: the game's camera i
             for (int k = 0; k < 3; k++) man[k] = g_men[he][k];
             if (leapt) std::copy(man, man + 3, held);   // the game put him elsewhere (or shows the other one): there at once
             if (he == who || who < 0) g_sight_t = clock_now();   // still the nearest one in the shot (or the shot is of nobody)
-            const double e[3] = {man[0] - held[0], man[1] - held[1], man[2] - held[2]}, far = std::hypot(e[0], e[1], e[2]);
-            const double step = std::max(std::max(0.0, far - 0.3) * (1.0 - std::exp(-dt / 0.15)), far - 0.6);
-            if (step > 0) for (int k = 0; k < 3; k++) held[k] += e[k] / far * step;
-            floor_seat();
+            follow();
         }
         if (since(g_moved_t) < 1.0 || since(g_sight_t) < 0.3) return;   // he is gone, or the game shows somebody else: a new seat
     }
@@ -502,34 +580,39 @@ void dim_flash(uint8_t c[4]) {
     const int white = std::min({c[0], c[1], c[2]});
     if (g_comfort != Comfort::Off && white > kGrey) for (int i = 0; i < 3; i++) c[i] = uint8_t(c[i] * kGrey / white);
 }
-float stick_turn() { return (mode() == Mode::Arena || g_ok1) && g_stage_ok && scene_drawn() && !burst() ? g_stick_turn.load() : 0.f; }
-// Where the opponent was in the last pictures, against straight ahead: what the player's thumb answers to is what they saw a moment ago.
-static struct Seen { clk::time_point t{}; float turn = 0; } g_seen[128]; static int g_nseen = 0;   // (g_duel_mu)
-static void note_turn(double yaw) {   // once per picture
-    std::lock_guard<std::mutex> lk(g_duel_mu);
-    if (g_duel.target && g_duel.known()) g_seen[g_nseen++ % 128] = {clock_now(), float(std::remainder(g_duel.bearing - yaw, 360.0 * kRad))};
+static bool in_stage() { return g_stage_ok && scene_drawn() && !burst(); }
+bool arena() { return g_headset && mode() == Mode::Arena && in_stage(); }
+float stick_turn() { return (mode() == Mode::Arena || g_ok1) && in_stage() ? g_stick_turn.load() : 0.f; }
+float view_heading() { return g_view_heading; }
+static std::atomic<bool> g_own_dirs{true};
+void set_own_directions(bool on) { g_own_dirs = on; }
+bool own_directions() { return g_own_dirs; }
+void meant_direction(float heading, float rx, float ry, bool attack, float* x, float* z) {
+    const float len = std::hypot(rx, ry), s = std::sin(heading), c = std::cos(heading);
+    if (len < 1e-3f) { *x = *z = 0.f; return; }
+    rx /= len; ry /= len;
+    if (attack && std::fabs(ry) < 0.383f) ry = 0.1f;   // straight to the side the game would toss a coin between towards and away: always away
+    const float n = std::hypot(rx, ry);
+    *x = (rx * c + ry * s) / n; *z = (ry * c - rx * s) / n;
 }
-bool attack_turn(float held, float* radians) {
-    if (!g_headset || !(mode() == Mode::Arena || g_ok1) || !g_stage_ok || !scene_drawn() || burst()) return false;
+bool attack_turn(float* radians) {
+    if (!arena()) return false;
     std::lock_guard<std::mutex> lk(g_duel_mu);
     if (!g_duel.target || !g_duel.known()) return false;
-    // The view may have turned since the stick was pushed, or the fighters passed each other. A stick held longer than kLate answers to the newer picture.
-    constexpr double kSee = 0.2, kLate = 0.45;
-    const double ago = std::min(double(held) + kSee, kLate);
-    const Seen* best = nullptr;
-    for (const Seen& s : g_seen) if (s.t != clk::time_point{} && since(s.t) < 1.0 && (!best || std::fabs(since(s.t) - ago) < std::fabs(since(best->t) - ago))) best = &s;
-    if (!best) return false;
-    *radians = best->turn;
+    *radians = float(std::remainder(g_cam_now - g_duel.bearing, 360.0 * kRad));
     return true;
 }
-static int up_down(float x, float y) { const float k = std::sqrt(x * x + y * y); return k < 1.f || std::fabs(y) < 0.383f * k ? 0 : y < 0.f ? 1 : -1; }   // (0.383: the game's eight even sectors)
 void attack_stick(float a, float rx, float ry, float* x, float* y) {
-    float ax = rx * std::cos(a) - ry * std::sin(a), ay = rx * std::sin(a) + ry * std::cos(a);
-    if (!up_down(ax, ay) && up_down(rx, ry)) { ax = rx; ay = ry; }   // the opponent is off to the side: up and down as the player sees them
-    if (up_down(ax, ay) != up_down(*x, *y)) { *x = ax; *y = ay; }
+    const float raw = std::hypot(rx, ry), len = std::hypot(*x, *y), s = std::sin(a), c = std::cos(a);
+    if (raw < 1.f || len < 1.f || std::fabs(ry) < 0.383f * raw) return;   // to the side (0.383: the eight even sectors)
+    const float to = (*x * s - *y * c) / len;                       // how far the turned stick points at the opponent: 1 to him, -1 away
+    if ((ry < 0.f ? to : -to) >= 0.5f) return;                      // (the game parts the two at 90 degrees; 60 leaves room for its eight directions)
+    *x = rx * c - ry * s; *y = rx * s + ry * c;
 }
 float fade() {
-    if (burst() || g_shown.window) return 1.f;
+    if (g_shown.window) return 1.f;
+    if (g_stale && g_place_ok && since(g_moved_t) < 0.5) return 0.f;   // the picture lacks what only the new place sees
+    if (burst()) return 1.f;
     if (g_moving) return float(std::clamp(1.0 - since(g_move_t) / kOut, 0.0, 1.0));
     return g_place_ok ? float(std::clamp((since(g_moved_t) - kDark) / kIn, 0.0, 1.0)) : 1.f;
 }
@@ -693,7 +776,9 @@ bool rebase_camera(const float view43[12]) {
     if (!g_stage_ok || !invert(v, inv)) return false;
     double m[16]; mul(g_view, inv, m);   // this camera's space -> the last one's
     mul(g_stage, m, g_stage); std::copy(v, v + 16, g_view); g_planes_ok = false;
-    return m[12] * m[12] + m[13] * m[13] + m[14] * m[14] < 2.0 * 2.0 && m[0] + m[5] + m[10] > 2.8;   // 26 degrees
+    static clk::time_point cut{}; static unsigned shown = 0;   // the viewer's place is found again a few pictures after a cut (burst_seat): what is recorded until then must hold all of the new shot
+    if (m[12] * m[12] + m[13] * m[13] + m[14] * m[14] >= 2.0 * 2.0 || m[0] + m[5] + m[10] <= 2.8 || g_reseat.exchange(false)) cut = clock_now(), shown = g_shows;   // 2 m, 26 degrees
+    return since(cut) > 0.3 && g_shows - shown > 8 && g_heard_n == g_speakers;   // (a loading hitch can outlast the time: pictures shown count too)
 }
 bool sphere_visible(const float c[3], float radius) {
     if (!g_headset || !g_stage_ok || !g_eyes.valid) return true;
@@ -965,7 +1050,6 @@ void set_camera(const float view43[12]) {
         const bool rests = rest_seat(inv, duel, dt);
         stand(rests ? g_seat1 : inv + 12, rests ? g_yaw1 : g_cam_yaw); focus(rests ? g_seat1 : inv + 12, rests ? g_yaw1 : g_cam_yaw);
         g_stick_turn = rests ? float(std::remainder(g_cam_yaw - g_yaw1, 360.0 * kRad)) : 0.f;
-        if (rests) note_turn(g_yaw1);
         if (!rests) g_place_ok = g_moving = false;
         if (say) std::fprintf(stderr, "[VRP] view 1 %s: game's camera %.2f,%.2f,%.2f heading %.0f, seat %.2f,%.2f,%.2f heading %.0f, fighter %.1f,%.1f,%.1f, edges %.2f\n", rests ? "rests" : "follows", inv[12], inv[13], inv[14], g_cam_yaw / kRad, g_seat1[0], g_seat1[1], g_seat1[2], g_yaw1 / kRad, duel.me[0], duel.me[1], duel.me[2], g_edges);
         return;
@@ -1013,7 +1097,7 @@ void set_camera(const float view43[12]) {
     double seen[16], at[3]; mul(g_stage, v, seen);
     for (int i = 0; i < 3; i++) at[i] = -(seen[i * 4] * seen[12] + seen[i * 4 + 1] * seen[13] + seen[i * 4 + 2] * seen[14]);
     note_motion(at, g_yaw, dt); focus(at, g_yaw);
-    g_stick_turn = float(std::remainder(g_cam_yaw - g_yaw, 360.0 * kRad)); note_turn(g_yaw);
+    g_stick_turn = float(std::remainder(g_cam_yaw - g_yaw, 360.0 * kRad)); g_cam_now = g_cam_yaw; g_view_heading = float(g_yaw);
 }
 
 void edge_mesh(float s, std::vector<MarkVertex>& out) {

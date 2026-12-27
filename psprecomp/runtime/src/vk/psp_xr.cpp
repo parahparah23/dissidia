@@ -28,6 +28,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <tlhelp32.h>
+#else
+#include <filesystem>
 #endif
 #endif
 #include <algorithm>
@@ -298,8 +301,21 @@ template <class F> bool load(const char* name, F& f, XrInstance inst) {
     return true;
 }
 #ifndef __ANDROID__
-// No loader library: ask the active headset software directly, as the loader would (without API layers).
-bool open_runtime(std::string* err) {
+bool steamvr_running() {
+#ifdef _WIN32
+    const HANDLE h = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (h == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W e; e.dwSize = sizeof e; bool found = false;
+    for (BOOL more = Process32FirstW(h, &e); more && !found; more = Process32NextW(h, &e)) found = !_wcsicmp(e.szExeFile, L"vrserver.exe");
+    CloseHandle(h);
+    return found;
+#else
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it("/proc", ec), end; !ec && it != end; it.increment(ec)) { std::ifstream f(it->path() / "comm"); std::string s; if (std::getline(f, s) && s == "vrserver") return true; }
+    return false;
+#endif
+}
+// No loader library: ask the active headset software directly, as the loader would (without API layers). quiet: only software that this does not start, no log.
+bool open_runtime(std::string* err, PFN_xrGetInstanceProcAddr* out, bool quiet = false) {
     std::vector<std::string> places;
 #ifdef _WIN32
     if (const char* own = std::getenv("XR_RUNTIME_JSON"); own && own[0]) places.push_back(own);
@@ -320,7 +336,8 @@ bool open_runtime(std::string* err) {
         std::ifstream f(path);
 #endif
         if (!f) continue;
-        const std::string lib = manifest_library(std::string(std::istreambuf_iterator<char>(f), {}), path);
+        const std::string json(std::istreambuf_iterator<char>(f), {}), lib = manifest_library(json, path);
+        if (quiet && manifest_steamvr(json) && !steamvr_running()) { *err = "SteamVR is not running"; continue; }
         if (lib.empty()) { *err = "the headset software's file " + path + " names no library"; continue; }
 #ifdef _WIN32
         const std::wstring wl = wide(lib);
@@ -334,8 +351,8 @@ bool open_runtime(std::string* err) {
         XrNegotiateLoaderInfo li{XR_LOADER_INTERFACE_STRUCT_LOADER_INFO, XR_LOADER_INFO_STRUCT_VERSION, sizeof(XrNegotiateLoaderInfo), 1, XR_CURRENT_LOADER_RUNTIME_VERSION, XR_MAKE_VERSION(1, 0, 0), XR_MAKE_VERSION(1, 0x3ff, 0xfff)};
         XrNegotiateRuntimeRequest rq{}; rq.structType = XR_LOADER_INTERFACE_STRUCT_RUNTIME_REQUEST; rq.structVersion = XR_RUNTIME_INFO_STRUCT_VERSION; rq.structSize = sizeof rq;
         if (!negotiate || XR_FAILED(negotiate(&li, &rq)) || !rq.getInstanceProcAddr) { *err = "the headset software " + lib + " could not be opened"; continue; }
-        xrGetInstanceProcAddr = rq.getInstanceProcAddr;
-        std::fprintf(stderr, "[XR] headset software %s\n", lib.c_str());
+        *out = rq.getInstanceProcAddr;
+        if (!quiet) std::fprintf(stderr, "[XR] headset software %s\n", lib.c_str());
         return true;
     }
     return false;
@@ -355,7 +372,7 @@ bool start(std::string* err) {
 #ifdef __ANDROID__
     if (!xrGetInstanceProcAddr) return fail("the OpenXR loader was not found");
 #else
-    if (std::string why; !xrGetInstanceProcAddr && !open_runtime(&why)) return fail(why);
+    if (std::string why; !xrGetInstanceProcAddr && !open_runtime(&why, &xrGetInstanceProcAddr)) return fail(why);
 #endif
     std::vector<const char*>& ext = g_exts; ext = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME};
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
@@ -409,6 +426,28 @@ bool start(std::string* err) {
     std::fprintf(stderr, "[XR] runtime %s, headset %s, wants %ux%u per eye%s\n", ip.runtimeName, sp.systemName, v[0].recommendedImageRectWidth, v[0].recommendedImageRectHeight, perf ? ", performance levels" : "");
     return true;
 }
+
+#ifndef __ANDROID__
+}  // namespace psp_xr
+// Everything of its own: the functions above belong to the session of this run.
+bool psp_vr::headset_present() {
+    if (psp_xr::g_inst != XR_NULL_HANDLE) return true;
+    std::string err; PFN_xrGetInstanceProcAddr get = nullptr;
+    if (!psp_xr::open_runtime(&err, &get, true)) return false;
+    const auto fn = [&](const char* name, XrInstance inst, auto& f) { PFN_xrVoidFunction p = nullptr; if (XR_FAILED(get(inst, name, &p)) || !p) return false; f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(p); return true; };
+    PFN_xrCreateInstance create; PFN_xrGetSystem system; PFN_xrDestroyInstance destroy; XrInstance inst = XR_NULL_HANDLE;
+    XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
+    std::snprintf(ci.applicationInfo.applicationName, sizeof ci.applicationInfo.applicationName, "%s", psp_window_title());
+    ci.applicationInfo.apiVersion = XR_API_VERSION_1_0;
+    if (!fn("xrCreateInstance", XR_NULL_HANDLE, create) || XR_FAILED(create(&ci, &inst))) return false;
+    if (!fn("xrDestroyInstance", inst, destroy)) return false;
+    XrSystemGetInfo si{XR_TYPE_SYSTEM_GET_INFO}; si.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY; XrSystemId id;
+    const bool seen = fn("xrGetSystem", inst, system) && XR_SUCCEEDED(system(inst, &si, &id));
+    destroy(inst);
+    return seen;
+}
+namespace psp_xr {
+#endif
 
 VkResult create_instance(const VkInstanceCreateInfo* info, VkInstance* out) {
     XrVulkanInstanceCreateInfoKHR ci{XR_TYPE_VULKAN_INSTANCE_CREATE_INFO_KHR};

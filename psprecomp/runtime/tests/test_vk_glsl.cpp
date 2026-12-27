@@ -33,6 +33,14 @@ static void one(const char* tag, const std::string& defines) {
     CHECK(p.ubo_size % 16 == 0);
 }
 
+// The two orders GLSL allows, as the headset's shaders write them: both stages get the same location.
+static void interpolation_first() {
+    ConvertedProgram p; std::string err; std::vector<uint32_t> spv;
+    CHECK(convert_glsl_to_vulkan("", "flat out vec3 v_a;\nout flat vec3 v_b;\nvoid main() { v_a = v_b = vec3(1.0); gl_Position = vec4(0.0); }\n",
+                                 "flat in vec3 v_a;\nin flat vec3 v_b;\nout vec4 c;\nvoid main() { c = vec4(v_a + v_b, 1.0); }\n", &p, &err));
+    CHECK(compile_to_spirv(Stage::Vertex, p.vertex, &spv, &err)); CHECK(compile_to_spirv(Stage::Fragment, p.fragment, &spv, &err));
+}
+
 // Every source of the shipped pack (android/shaders/) compiles: one that does not is retried by players' devices and shows the compile screen.
 static void pack_compiles() {
     int n = 0;
@@ -90,6 +98,7 @@ static void gi_compiles() {
 }
 
 int main() {
+    interpolation_first();
     gi_compiles();
     pack_compiles();
     cache_checks();

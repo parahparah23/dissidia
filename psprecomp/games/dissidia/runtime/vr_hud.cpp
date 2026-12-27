@@ -24,6 +24,7 @@ extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 extern std::atomic<bool> g_ge_resim;
 uint32_t dissidia_player_actor();   // framerate.cpp
 float dissidia_battle_age();
+uint32_t dissidia_rb_battle_phase();   // rollback.cpp: 3 = the fight itself
 GeInterpTag dissidia_list_tag();
 void dissidia_vr_title(bool figures, bool rows);   // vr_title.cpp
 void dissidia_vr_place();
@@ -102,7 +103,8 @@ uint32_t summon_fx(uint32_t side) {
 uint32_t part_at(uint32_t o, uint32_t layout, float x) {
     const int half = x < 240.f ? 0 : 1;
     static uint32_t summoned = ~0u - 99u;   // the last list with a summon's sheet
-    if (o == 0xFFFFu && layout >> 8 == 0x72u) { summoned = g_frame; return psp_vr::kShot; }
+    // only in the fight itself: the white loading page after it is such a sheet too, and covers all the player sees
+    if (o == 0xFFFFu && layout >> 8 == 0x72u && dissidia_rb_battle_phase() == 3u) { summoned = g_frame; return psp_vr::kShot; }
     // its flash and the band behind its name are ordinary sheets, which an EX Burst has too (its darkening, 208, stays with the picture: it covers all the player sees)
     if (o == 0xFFFFu && (layout == 0x23Eu || layout == 0x20Eu) && (summon_fx(0) || summon_fx(1) || g_frame - summoned < 8u)) return psp_vr::kShot;
     if (o < 0x1DCu) return o < 0x18u ? REST : psp_vr::kHudSpot + (o - 0x18u) / 0xD8u;                // damage taken by that side's fighter
@@ -355,6 +357,8 @@ void tagteam_vr_pieces(unsigned drawn) {
     psp_vr::set_layer_pieces(p, n);
 }
 
+extern const int kVrTitleRows, kVrTitleFade;   // vr_title.cpp
+const int kVrTitleRows = T_ROWS, kVrTitleFade = T_FADE;
 void dissidia_vr_hud_install(uint8_t* rdram) {
     if (!psp_vr::headset_wanted()) return;
     g_ram = rdram;

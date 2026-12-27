@@ -1883,7 +1883,7 @@ static bool rect_covers_screen(const std::vector<PackedVertex>& v) {
 // previews) goes on the flat panel. packed: the CPU-transformed vertices (null for a GPU-transformed draw).
 // Where the fighters are in the game's own picture this frame (from their draws, before the 2D comes): place and depth.
 static VrMark g_vr_marks[8], g_vr_tag;
-static bool g_vr_played = false;   // the last picture came from a recording
+static psp_vr::Made g_vr_made; static bool g_vr_played = false;   // the last picture came from a recording
 static bool g_vr_recording = false; static std::vector<std::array<float, 3>> g_vr_men;   // one is being made: where the fighters are in it
 static int g_vr_nmarks = 0;
 static uint32_t g_vr_marks_at = ~0u;
@@ -2006,8 +2006,9 @@ static void vr_note_draw(const GeState& st) {
     const float* c = st.view_matrix; const float len = c[0] * c[0] + c[3] * c[3] + c[6] * c[6];
     if (g_vr_cam_frame != g_present_count && len > 0.98f && len < 1.02f) {
         g_vr_cam_frame = g_present_count;
-        if (g_vr_recording && g_vr_played && !psp_vr::eyes_now().window) psp_vr::set_cull_slack(psp_vr::rebase_camera(st.view_matrix) ? 0.27f : 1e6f);   // the viewer moves only with the pictures shown; a cut: nothing is left out
-        else { if (g_vr_recording) for (const auto& q : g_vr_men) psp_vr::note_fighter(q.data()); psp_vr::set_camera(st.view_matrix); if (g_vr_recording) psp_vr::set_cull_slack(0.27f); else g_vr_played = false; }
+        const psp_vr::Made made = psp_vr::made(); g_vr_made = made;
+        if (g_vr_recording && g_vr_played && !psp_vr::eyes_now().window) { g_vr_made.all = !psp_vr::rebase_camera(st.view_matrix); psp_vr::set_cull_slack(g_vr_made.all ? 1e6f : 0.27f); }   // the viewer moves only with the pictures shown; a cut: nothing is left out
+        else { psp_vr::show_made({made.seat, made.speaker, true}); if (g_vr_recording) for (const auto& q : g_vr_men) psp_vr::note_fighter(q.data()); psp_vr::set_camera(st.view_matrix); if (g_vr_recording) psp_vr::set_cull_slack(0.27f); else g_vr_played = false; }
         std::copy(st.view_matrix, st.view_matrix + 12, g_vr_view); std::copy(st.proj_matrix, st.proj_matrix + 16, g_vr_viewproj);
         const GeViewportDepth vp = compute_state_viewport_depth(st); g_vr_depth = {vp.near_z, vp.far_z, map_depth_func(st.depth_func, depth_range_reversed(vp))};
     }
@@ -2347,9 +2348,10 @@ static void vr_place_matrix(int eye, const VrPlace& p, const psp_vr::WorldMark* 
 }
 // Frame replay (psp_ge_draw.h) in a headset: what the eyes' matrices of every picture made from a recording are computed from.
 struct VrTake {
-    unsigned long long id = 0; bool full = false, cam = false;
+    unsigned long long id = 0; bool full = false, cam = false; psp_vr::Made made;
     float v0[12], p0[16], v1[12], p1[16];
     std::vector<VrPlace> places; std::vector<psp_vr::WorldMark> marks; std::vector<std::array<float, 3>> was, men;   // was: where each mark was on the game frame before
+    bool scene = false, hud = false; uint32_t frame = 0, parts = 0, gen = 0;   // its target and its HUD as recorded: the next recording may be in the same ones before this is shown
 };
 static std::deque<VrTake> g_vr_takes;   // the one being recorded last
 static VrTake* g_vr_rec = nullptr;
@@ -3922,7 +3924,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
     // ---- CPU-transformed path ----
     static thread_local std::vector<DecodedVertex> decoded, decoded_was;
     static thread_local std::vector<PackedVertex> packed, packed_was;
-    static thread_local std::vector<float> rect_w;   // VR: how far away each 3D sprite is (clip w), which the divide takes away
+    static thread_local std::vector<float> rect_w, rect_w_was;   // VR: how far away each 3D sprite is (clip w), which the divide takes away; and was on the gameplay frame before
     {
         psp_prof::Scope ps(psp_prof::S_DECODE);
         ge_decode_vertices(rdram, state, prim_type, count, decoded);
@@ -3940,20 +3942,24 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         if (through && g_ge_tex_halves) read_tex_halves(decoded, state, prim_type);
     }
     bool was = false;   // recorded for replay: the same vertices with the matrices of the gameplay frame before
+    static GeState ws;
     if (g_tk_rec && g_tk_pv && !through) {
-        static GeState ws;
         ws = state;
         tk_prev_state(ws);
         ge_decode_vertices(rdram, ws, prim_type, count, decoded_was);
         if (mesh_was && decoded_was.size() == (size_t)count) ip_mesh_put(decoded_was.data(), count, mesh_was);
         tall_extend_strips(decoded_was, prim_type);
         ge_transform_vertices(decoded_was, ws);
+        rect_w_was.clear();
+        if (!rect_w.empty()) for (size_t i = 0; i + 1 < decoded_was.size(); i += 2) rect_w_was.push_back(decoded_was[i + 1].w);
         rect_clip_to_ndc(decoded_was, ws, prim_type);
         was = decoded_was.size() == decoded.size();
+        size_t kept = 0;   // (rect_w has the sprites in front of the eye only: so has rect_w_was after this)
         if (was && prim_type == GE_PRIM_RECTANGLES)
             for (size_t i = 0; i + 1 < decoded.size(); i += 2) {   // (a sprite behind the eye at either end does not move)
                 const bool now_ok = decoded[i].w > 0.0f && decoded[i + 1].w > 0.0f, was_ok = decoded_was[i].w > 0.0f && decoded_was[i + 1].w > 0.0f;
                 if (!now_ok || !was_ok) { decoded_was[i] = decoded[i]; decoded_was[i + 1] = decoded[i + 1]; }
+                if (now_ok && kept < rect_w.size() && kept < rect_w_was.size()) { rect_w_was[kept] = was_ok ? rect_w_was[i / 2] : rect_w[kept]; kept++; }
             }
     }
     auto pack = [&](const std::vector<DecodedVertex>& decoded, std::vector<PackedVertex>& packed) {
@@ -4021,12 +4027,16 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
     if (vr) vr_log_draw(state, vkind, fbo_tex, &packed);
     if (vkind == psp_vr::Kind::Skip) return;
     if (vkind == psp_vr::Kind::Scene && rect_w.size() * 6 == packed.size()) {   // particles: at their own depth, or they all stand 1 m before the game's camera
-        float proj[16]; std::copy(state.proj_matrix, state.proj_matrix + 16, proj);
-        for (int c = 0; c < 4; c++) proj[c * 4] *= draw_wide_x(state);
-        for (size_t r = 0; r < rect_w.size(); r++) {
-            PackedVertex* q = &packed[r * 6]; float* const corner[4] = {q[0].pos, q[1].pos, q[2].pos, q[5].pos};
-            psp_vr::stand_sprite(proj, rect_w[r], corner); q[3] = q[0]; q[4] = q[2];
-        }
+        const auto stand = [&](std::vector<PackedVertex>& v, const std::vector<float>& w, const float* p) {
+            float proj[16]; std::copy(p, p + 16, proj);
+            const float wx = draw_wide_x(state, p); for (int c = 0; c < 4; c++) proj[c * 4] *= wx;
+            for (size_t r = 0; r * 6 < v.size(); r++) {
+                PackedVertex* q = &v[r * 6]; float* const corner[4] = {q[0].pos, q[1].pos, q[2].pos, q[5].pos};
+                psp_vr::stand_sprite(proj, w[r], corner); q[3] = q[0]; q[4] = q[2];
+            }
+        };
+        stand(packed, rect_w, state.proj_matrix);
+        if (was) stand(packed_was, rect_w_was, ws.proj_matrix);   // (both ends of the way, or the replay's pictures bring each sprite in from 1 m before the camera)
     }
     if (vr && psp_vr::headset()) {
         const int part = g_vr_part; const VrMark tag = g_vr_tag;   // this draw's, said by vr_kind
@@ -4034,7 +4044,10 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         g_vr_part = part; g_vr_tag = tag;
         // the game's white flashes (start of a fight, of a burst) cover all the player sees
         if (vkind == psp_vr::Kind::Screen && !fbo_tex && !state.texture_enable && vr_fight() && g_current_target >= 0 && is_main_key(g_targets[g_current_target].key))
+        {   // both ends of a recorded fade, or its replays jump back to full white 30 times a second
             for (PackedVertex& p : packed) psp_vr::dim_flash(p.color);
+            if (was) for (PackedVertex& p : packed_was) psp_vr::dim_flash(p.color);
+        }
     }
     if (vr && g_batch.active && (g_batch.vr_kind != vkind || g_batch.vr_part != g_vr_part || (vkind == psp_vr::Kind::Tag && g_batch.vr_tag.x != g_vr_tag.x))) flush_batch();
     const Xf3D& still = xf_still();
@@ -9171,15 +9184,17 @@ static GLuint game_layer_texture(int& w, int& h, bool& premul, const LsShown** s
 }
 // Headset: the game module's layer taken apart, each piece over the HUD part it belongs to (psp_vr::LayerPiece). Once for each picture of the HUD.
 static GLuint g_vr_room_tex = 0;   // the place around a menu, as shown last
+static bool g_vr_replayed = false;     // the picture being shown was just drawn from its recording
 static void vr_layer_pieces(GLuint fbo) {
     const std::vector<psp_vr::LayerPiece> pieces = psp_vr::headset() ? psp_vr::layer_pieces() : std::vector<psp_vr::LayerPiece>();
     static uint32_t done[GE_MAX_TARGETS] = {};
+    if (g_front_take && !g_vr_replayed) return;   // a recording: once each time it was drawn again, which begins with an empty HUD
     for (int i = 0; i < GE_MAX_TARGETS && !pieces.empty(); i++) {
         VrHud& L = g_vr_hud[i]; const GeTarget& t = g_targets[i];
-        if (t.fbo != fbo || !L.fbo || L.frame != t.vr_frame || !t.vr_scene || !t.vr_eyes.split || done[i] == L.frame + 1) continue;
-        done[i] = L.frame + 1;
+        if (t.fbo != fbo || !L.fbo || L.frame != t.vr_frame || !t.vr_scene || !t.vr_eyes.split || (!g_front_take && done[i] == L.frame + 1)) continue;
         int w = 0, h = 0; bool premul = false; const GLuint tex = game_layer_texture(w, h, premul);
         if (!tex || int64_t(w) * 272 != int64_t(h) * psp_vr::kLayerWide) return;   // still the flat one
+        if (!g_front_take) done[i] = L.frame + 1;
         const float k = kVrHudScale;
         g_overlay_quad_into = {L.fbo, rs_px(480, k), rs_px(L.rows, k)}; g_overlay_quad_premul = premul;
         for (const psp_vr::LayerPiece& p : pieces) {
@@ -10998,10 +11013,12 @@ static void present_blit(GLuint fbo, const char* why = "flip", const PresentImag
         if (vr_ti < 0) glBlitFramebuffer(0, 0, rs_px(spw, srs), tgt_py(h272_of_fbo(fbo), srs), pr.x0, pr.y0, pr.x1, pr.y1, GL_COLOR_BUFFER_BIT, GL_LINEAR);
         else {   // the game's 2D goes to the headset as it is; the panel holds only our own messages
 #if defined(PSPRECOMP_HAVE_VKGL)
-            static unsigned long long hud_of = 0; const bool same = g_front_take && g_front_take == hud_of; hud_of = g_front_take;
-            if (same) vkgl::keep_xr_hud();   // the same recording again
+            static unsigned long long hud_of = 0; static bool had = false; const bool same = g_front_take && g_front_take == hud_of; hud_of = g_front_take;
+            const bool kept = same ? had : !hud && g_vr_hud_kept == g_targets[vr_ti].vr_frame;   // the same recording again (it may have none: the lines before a fight)
+            had = same ? had : hud || kept;
+            if (same) { if (kept) vkgl::keep_xr_hud(); }
             else if (hud) { vkgl::set_xr_hud(hud->color, hud->parts); g_vr_hud_gen = g_targets[vr_ti].vr_scene ? hud->gen : 0; }
-            else if (g_vr_hud_kept == g_targets[vr_ti].vr_frame) vkgl::keep_xr_hud();
+            else if (kept) vkgl::keep_xr_hud();
 #endif
             const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
             if (sc) glDisable(GL_SCISSOR_TEST);
@@ -11538,7 +11555,11 @@ bool ge_draw_take_end(GeTakeFrame* out) {
     g_tk_cur.glow = g_tk_cur.slot >= 0 && g_glow[g_tk_cur.slot].used;
     if (VrTake* t = g_vr_rec) {
         g_vr_rec = nullptr;
-        psp_vr::set_cull_slack(0); g_vr_recording = false; t->men = g_vr_men;
+        psp_vr::set_cull_slack(0); g_vr_recording = false; t->men = g_vr_men; t->made = g_vr_made;
+        if (const int i = g_tk_cur.slot; i >= 0) {
+            const VrHud& L = g_vr_hud[i];
+            t->scene = g_targets[i].vr_scene; t->frame = g_targets[i].vr_frame; t->hud = L.fbo && L.frame == t->frame; t->parts = L.parts; t->gen = L.gen;
+        }
         if (g_vr_cam_frame == g_present_count) {   // the camera to blend from: known when it is the scene's
             t->cam = true;
             std::memcpy(t->v1, g_vr_view, sizeof t->v1); std::memcpy(t->p1, g_vr_viewproj, sizeof t->p1); std::memcpy(t->v0, t->v1, sizeof t->v0); std::memcpy(t->p0, t->p1, sizeof t->p0);
@@ -11644,6 +11665,7 @@ static bool vr_take_eyes(const GeTakeFrame& f, float t, vkgl::TakeEyes& out) {
     if (k.cam) {
         float v[12], p[16]; ip_lerp(v, k.v0, k.v1, t, 12); ip_lerp(p, k.p0, k.p1, t, 16);
         for (const auto& m : k.men) psp_vr::note_fighter(m.data());
+        psp_vr::show_made(k.made);
         psp_vr::set_camera(v);
         std::memcpy(g_vr_view, v, sizeof v); std::memcpy(g_vr_viewproj, p, sizeof p);
     }
@@ -11710,7 +11732,22 @@ static void take_show(const GeTakeFrame& f) {
     // test aid PSPRECOMP_TEST_TAKE_SLOW=<ms>: each replayed picture that late, so that drawing is the faster way (fg_check.py gates)
     static const int slow = [] { const char* e = std::getenv("PSPRECOMP_TEST_TAKE_SLOW"); return e ? std::atoi(e) : 0; }();
     if (slow > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slow));
-    present_blit(g_targets[f.slot].fbo);
+    const auto k = std::find_if(g_vr_takes.begin(), g_vr_takes.end(), [&](const VrTake& v) { return v.id == f.id; });
+    if (!psp_vr::headset() || k == g_vr_takes.end()) { present_blit(g_targets[f.slot].fbo); return; }
+    // The target and its HUD say what this recording has, not what a newer one drew into the same two since.
+    GeTarget& T = g_targets[f.slot]; VrHud& L = g_vr_hud[f.slot];
+    const bool scene = T.vr_scene; const uint32_t frame = T.vr_frame, hud[3] = {L.frame, L.parts, L.gen};
+    T.vr_scene = k->scene; T.vr_frame = k->frame; L.frame = k->hud ? k->frame : k->frame - 1; L.parts = k->parts; L.gen = k->gen;
+    static unsigned long long last = 0;
+#ifdef __ANDROID__
+    g_vr_replayed = f.id != last;   // the headset keeps the HUD's picture from the first time; only a window beside it shows the target again
+#else
+    g_vr_replayed = true;
+#endif
+    last = f.id;
+    present_blit(T.fbo);
+    g_vr_replayed = false;
+    T.vr_scene = scene; T.vr_frame = frame; L.frame = hud[0]; L.parts = hud[1]; L.gen = hud[2];
 }
 bool ge_draw_take_present(const GeTakeFrame& f, float t) {
 #if defined(PSPRECOMP_HAVE_VKGL)

@@ -35,6 +35,7 @@
 // calls completed (games/dissidia/runtime/direct_battle.cpp keys its menu-walk replay on them).
 std::atomic<uint32_t> g_savedata_list_opened{0}, g_savedata_completed{0};
 #include <deque>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <thread>

@@ -53,7 +53,10 @@
 #include "hle/psp_hle_adhoc.h"
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
 uint32_t dissidia_rb_battle_phase();   // rollback.cpp: 3 = the fight itself
-extern uint32_t g_dissidia_entr_actor; extern float g_dissidia_entr_until;   // camera.cpp: the close-up of a tag-in
+extern uint32_t g_dissidia_entr_actor, g_dissidia_entr_shown; extern float g_dissidia_entr_until; extern bool g_dissidia_entr_tight;   // camera.cpp: the close-up of a tag-in / a banter
+bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax);   // tagteam.cpp
+float dissidia_stage_clear(const float* from, const float* to, float radius); extern float g_dissidia_shown_eye[3];   // camera.cpp: the battle camera's eye
+int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max);   // tagteam.cpp
 bool dissidia_tagteam_killcam();   // tagteam.cpp
 bool dissidia_tagteam_mid_finish();   // tagteam.cpp: phase 4 is a tag battle's mid-battle KO, the fight goes on
 bool dissidia_comm_link_active();   // comm_battle.cpp
@@ -1716,9 +1719,36 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         psp_vr::set_flat(in_battle && g_hud_pause_hold);
         if (psp_vr::headset()) {   // (in a burst the fighters' own places are 100 m up, not where they are drawn)
             const auto f = [&](uint32_t at) { return psp_mem_read<float>(rdram, at); };
-            psp_vr::Man men[4]; int n = 0;
-            if (film && !burst) for (uint32_t a : g_fighters) if (ok(a)) men[n++] = {{f(a + 0x80u), f(a + 0x84u), f(a + 0x88u)}, f(a + 0x3C0u)};
+            psp_vr::Man men[4 + 10]; uint32_t who[4 + 10]; int n = 0;
+            if (film && !burst) {   // g_fighters has room for four, a tag team or free-for-all has more: its extras too
+                uint32_t all[4 + 10], flags[10]; std::copy(g_fighters, g_fighters + 4, all);
+                const int have = 4 + dissidia_tagteam_extra_actors(all + 4, flags, 10);
+                for (int i = 0; i < have; i++) if (ok(all[i]) && std::find(all, all + i, all[i]) == all + i && (i < 4 || (flags[i - 4] & 1u)))
+                    who[n] = all[i], men[n++] = {{f(all[i] + 0x80u), f(all[i] + 0x84u), f(all[i] + 0x88u)}, f(all[i] + 0x3C0u)};
+            }
             psp_vr::set_men(men, n);
+            psp_vr::Speaker s; float lo = 0, hi = 0;
+            // the game's own two lines before a fight: he whose face its camera is at, until it is at another's or at nobody's for a second
+            static uint32_t own = 0; static int alone = 0;
+            uint32_t at = 0; float best = 3.2f;
+            for (int i = 0; i < n && r32(bo + 72u) < 3u; i++) {
+                const float dx = g_dissidia_shown_eye[0] - f(who[i] + 0x80u), dz = g_dissidia_shown_eye[2] - f(who[i] + 0x88u), d = std::hypot(dx, dz);
+                if (d < best && dx * f(who[i] + 0x350u) + dz * f(who[i] + 0x358u) > 0.3f * d) best = d, at = who[i];
+            }
+            if (at) own = at, alone = 0; else if (!n || r32(bo + 72u) >= 3u || ++alone > g_rate) own = 0;
+            const bool filmed = g_dissidia_entr_actor && g_dissidia_entr_tight && dissidia_tagteam_age() < g_dissidia_entr_until;
+            const uint32_t next = g_dissidia_entr_actor; const bool placed = filmed && std::hypot(f(next + 0x80u), f(next + 0x88u)) > 0.1f;   // (new fighters stand at 0, 0 until they are put at their marks)
+            if (const uint32_t a = !filmed ? own : g_dissidia_entr_shown ? g_dissidia_entr_shown : placed ? next : own; n && ok(a))
+                s = {a, {f(a + 0x80u), f(a + 0x84u), f(a + 0x88u)}, {f(a + 0x350u), f(a + 0x358u)}, dissidia_tagteam_body(a, &lo, &hi) ? hi - lo : 1.5f};
+            if (!n || !filmed) g_dissidia_entr_shown = 0;
+            static psp_vr::Speaker was;   // the stage is asked once for every place he speaks from
+            if (s.id && (s.id != was.id || std::hypot(s.pos[0] - was.pos[0], s.pos[2] - was.pos[2]) > 0.5f || s.fwd[0] * was.fwd[0] + s.fwd[1] * was.fwd[1] < 0.98f)) {
+                was = s; const float chest[3] = {s.pos[0], s.pos[1] + 0.75f * s.height, s.pos[2]}, knees[3] = {s.pos[0], s.pos[1] + std::max(0.4f, 0.25f * s.height), s.pos[2]};
+                for (int i = 0; i < psp_vr::kSeats; i++) { float eye[3]; psp_vr::seat_before(s, i, eye); was.clear[i] = std::min(dissidia_stage_clear(chest, eye, 0.3f), dissidia_stage_clear(knees, eye, 0.2f)); }
+                if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) { std::fprintf(stderr, "[VRSEAT] speaker %08X at %.1f %.1f %.1f, free:", s.id, s.pos[0], s.pos[1], s.pos[2]); for (const float c : was.clear) std::fprintf(stderr, " %.2f", c); std::fprintf(stderr, "\n"); }
+            }
+            std::copy(was.clear, was.clear + psp_vr::kSeats, s.clear);
+            psp_vr::set_speaker(s);
         }
         // a tag-in in the middle of the fight: the game's camera goes to the newcomer (camera.cpp entr_frame), which views 1 and 2 only show in the window
         const bool entrance = in_fight() && !film && g_dissidia_entr_actor && dissidia_tagteam_age() < g_dissidia_entr_until;

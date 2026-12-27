@@ -8,6 +8,7 @@
 #include <cmath>
 #include <vector>
 
+extern const int kVrTitleRows, kVrTitleFade;   // vr_hud.cpp: their numbers among its parts
 namespace {
 using clk = std::chrono::steady_clock;
 std::atomic<clk::time_point> g_place{clk::time_point{}}, g_place_last{clk::time_point{}}, g_start{clk::time_point{}}, g_last{clk::time_point{}}, g_figures{clk::time_point{}}, g_rows{clk::time_point{}};   // written by the game's thread
@@ -129,7 +130,7 @@ void plain(psp_vr::Room& r) { place(r, 1000.f); }   // long ago: no flash, no ri
 void room(psp_vr::Room& r) {
     const float t = float(std::max(0.0, age(g_start))), f = float(age(g_figures)), w = float(age(g_rows));
     g_last = clk::now();   // still shown (behind the load dialog the game may draw nothing): the intro does not start again
-    place(r, f); r.fade = 18; r.panel = 17;   // T_FADE; T_ROWS, our "Settings" is one of them
+    place(r, f); r.fade = kVrTitleFade; r.panel = kVrTitleRows;   // our "Settings" is one of the rows
     // Chaos and Cosmos over the water, turned to the player; the game fades them in while they come out of the distance
     struct { float x, z, scale, yaw, foot, phase, mid; } const who[2] = {{-2.35f, -7.f, 0.0200f, 15.f, 244.f, 0.f, 152.f}, {3.05f, -8.4f, 0.0235f, -17.f, 233.f, 2.2f, 326.f}};
     for (int i = 0; i < 2; i++) {
