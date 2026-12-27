@@ -77,7 +77,7 @@ const psp_vr::HudPart kParts[PARTS] = {
     { 170,   0, 140,  40,   0,   14, 2.2f, 240,  12, kPx,         0.f},
     {   0,  84, 140,  94,  20,  -19, 1.6f, 104, 208, kPx,         0.f},     // tag team: the partners' panels, over the status panel
     { 340,  84, 140,  94, -20,  -19, 1.6f, 376, 208, kPx,         0.f},
-    { 196,  86,  88,  90, -21,   14, 1.9f, 240, 131, kPx,         0.f},     // the mini map, over the messages
+    { 196,  86,  88,  90, -21,   14, 1.9f, 240, 131, kPx,         0.f, 0, 0, false, 0, false, -82},   // the mini map, over the messages; the 3D window: above it and the time limit
     {  60,  28, 184, 120,   0,    0, 0,      0,   0, 0,         0.f,    2, 0},
     { 228,  28, 196, 120,   0,    0, 0,      0,   0, 0,         0.f,    2, 1},
     {  60,   0, 184, 272,   0,    0, 0,      0,   0, 0,         0.f,    2, 2, true, T_CHAOS_M},

@@ -254,8 +254,8 @@ void hud_part_place(const HudPart& part, float pos[3], float quat[4], float size
     if (g_shown.window) {   // around the 3D window, flat: what is low in the game's picture hangs under it, the rest stands above it; nothing else moves
         float w, h, pw, ph; window_metres(&w, &h); panel_metres(&pw, &ph);
         constexpr float kLow = 176.f, kHigh = 48.f;   // the rows at the window's edges
-        const bool low = p.cy > 136.f; const float k = std::min(w, pw * 1.2f) / 480.f * g_hud_size / 100.f, near = part.lift > 0 ? 0.03f : 0.f;   // near: the numbers, a share of the distance
-        const float x = (p.x + 0.5f * p.w - 240.f) * k, y = low ? -0.5f * h + (kLow - p.y - 0.5f * p.h) * k : 0.5f * h + (kHigh - p.y - 0.5f * p.h) * k;
+        const bool low = p.cy > 136.f; const float row = p.window_y ? p.window_y : p.y, k = std::min(w, pw * 1.2f) / 480.f * g_hud_size / 100.f, near = part.lift > 0 ? 0.03f : 0.f;   // near: the numbers, a share of the distance
+        const float x = (p.x + 0.5f * p.w - 240.f) * k, y = low ? -0.5f * h + (kLow - row - 0.5f * p.h) * k : 0.5f * h + (kHigh - row - 0.5f * p.h) * k;
         size[0] = p.w * k * (1 - near); size[1] = p.h * k * (1 - near);
         pos[0] = x * (1 - near); pos[1] = y * (1 - near); pos[2] = -config().panel_dist * (1 - near);
         quat[0] = quat[1] = quat[2] = 0.f; quat[3] = 1.f;
