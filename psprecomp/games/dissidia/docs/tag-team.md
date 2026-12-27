@@ -1466,6 +1466,12 @@ the small side panels are not drawn (user: "if the overhead hud is toggled on, n
   for the slow drift back to base. `PSPRECOMP_TAGTEAM_PANEL_SHAKE_OLD=1` = before.
 - **Reserve rows** (25 Dec, user): in free-for-all a row starts with its player's badge (friend card icon, else number), in Teams with the team's letter ("A", not "TEAM A"), not a name.
   `PSPRECOMP_TAGTEAM_RESERVE_NAME_OLD=1` = the names. Check `mp_ffa3_cards`.
+  More than three rows a side (free-for-all of six) go into a second column further in, with fewer faces a row, so none covers the fighter panels (`PSPRECOMP_TAGTEAM_RESERVE_COL_OLD=1` = one column).
+- **Mini map place** (26 Dec, user: "Move mini map"): right, between the reserve rows and the fighter panels. If it does not fit there (free-for-all of four or more) it goes to the left side, below your own row, and
+  stays there for that fight. Log `[MINIMAP] on the left|right, down to Y, the panels start at Y`; `PSPRECOMP_TAGTEAM_MINIMAP_SIDE_OLD=1` = always right. Checked in `sp_ffa_solo` / `sp_3v3_solo`. A headset keeps its own place for it.
+- **Stage Bravery number** (26 Dec, user: "stuck at 9999", a break did not pay it): the HUD number is a running total of reports; a break kept off the big panel (`partner_break_report`) never took the pool out of it, so
+  each refill came on top. What a break pays is the battle's own word (`*0x08AE7CA0 + 8`); `stage_brv_sync` sets the number back to it when they differ for 30 HUD updates. Check `sp_ffa_stagebrv`.
+- **`[FXJUMP]`** (with `PSPRECOMP_TAGTEAM_LOG`): an effect went more than 5 m in one game frame and came down at another fighter. A wrong picture without this line is the drawing, not the game.
 - **Overhead Mini Panels** (2): a 64 x 19 panel over each enemy (name, Bravery, HP bar and number); the target's at 150 / 256, the other enemy at 70 / 256.
 - **Overhead PPSSPP HUD** (3): the PPSSPP plugin's HUD (v0.52-v0.61), ported as it was: extra copies of the GAME'S OWN status panel, made and updated
   with the retail panel functions (`npanel` in tagteam.cpp), at half size. One over each enemy (the lock target at 150 / 256, the other at 70 / 256 on
