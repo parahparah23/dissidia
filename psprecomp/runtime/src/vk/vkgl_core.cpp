@@ -41,6 +41,7 @@
 #include <chrono>
 #include <deque>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <utility>
 
@@ -119,6 +120,10 @@ struct Take : Frame {
     std::vector<Buffer> vsrc_full;       // the ones before it, which were too small
     VkDescriptorPool vpool = VK_NULL_HANDLE;
     RtAccel rt; VkDescriptorSet rt_set = VK_NULL_HANDLE; uint32_t rt_gen = 0;   // the ray-traced scene of this take, blended with the vertices and built before a play
+    struct Mover { VkPipeline pipe; VkBuffer vb[3], ib; uint32_t block, first, n; int32_t base; VkIndexType type; int slot; const Program* prog; uint32_t of; float cam[3]; };
+    float depth_at[2] = {0, 1};          // ... what the scene's nearest and farthest point have in its depth buffer (the game's is the other way round)
+    std::vector<Mover> movers;           // space warp: what moved since the previous game frame (note_mover) ...
+    Buffer moves; VkDescriptorSet moves_set = VK_NULL_HANDLE; size_t moves_used = 0;   // ... and its matrices then and now
     bool rt_used = false, rt_moves = false; float rt_t = -1.f;                  // ... it has one / something in it moves / the blend it is built for
     TakeInfo info;
 };
@@ -215,8 +220,16 @@ struct Globals : PassState {
     float ts_period = 1.0f;
     bool no_present = false;
     VkRenderPass xr_pass = VK_NULL_HANDLE; VkPipeline xr_pipe = VK_NULL_HANDLE;   // headset: draws a picture the right way up into the OpenXR image
-    std::unordered_map<VkImage, std::pair<VkImageView, VkFramebuffer>> xr_targets[3];   // by psp_xr::Layer: its OpenXR images
+    std::unordered_map<VkImage, std::pair<VkImageView, VkFramebuffer>> xr_targets[5];   // by psp_xr::Layer: its OpenXR images
     unsigned xr_hud_parts = 0;
+    // Space warp (xr_motion): how the world was seen in the picture about to be shown and in the one shown before
+    struct Seen { bool ok = false; uint64_t take = 0; float t = 0; double world[2][16]; float view[16]; std::vector<uint8_t> scene; };
+    struct Warp {
+        Seen now, was; GLuint depth_rb = 0;
+        VkRenderPass pass = VK_NULL_HANDLE; VkPipelineLayout lay = VK_NULL_HANDLE; VkPipeline stage = VK_NULL_HANDLE; VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE;
+        std::unordered_map<PipeKey, VkPipeline, PipeKeyHash> pipes; std::map<std::pair<VkImage, VkImage>, VkFramebuffer> fbs; std::unordered_map<VkImage, VkImageView> views;
+        int state = 0; Img test[2];
+    } warp;
     bool xr_panel = false;            // something was drawn on the panel (framebuffer 0) since the last present
     GLuint xr_scene = 0, xr_hud = 0;  // set_xr_scene, set_xr_hud
     bool xr_hud_keep = false;            // keep_xr_hud
@@ -284,7 +297,7 @@ struct Globals : PassState {
     bool rt_reused_now = false;         // that frame reads the structure of an earlier one
 };
 static constexpr int kTsPairs = 64;
-static constexpr int kMaxChunks = 96;    // uniform memory pieces of all recordings together
+static constexpr int kMaxChunks = 128;   // uniform memory pieces of all recordings together (and one per take for space warp)
 static constexpr int kIdleFrames = 600;  // the memory of the takes and of the feedback copy goes back when nothing used it for so long
 static bool g_narrow_sync = false;   // PSPRECOMP_VK_SYNC=narrow: barriers/dependencies limited to the stages the renderer really uses
 #ifdef __ANDROID__
@@ -1229,6 +1242,7 @@ static void end_pass() {
 }
 
 struct ClearReq { unsigned flags; float color[4]; float depth; uint32_t stencil; };
+static std::unordered_map<uint64_t, ClearReq> g_late_clears;   // clear_late: by Img::gen of the depth buffer, for the next pass that uses it
 
 // A pass on this target that can take draws needing (want_depth) / not needing depth: a pass that has the depth attachment serves both.
 static bool pass_matches(GLuint fbo_id, const Target& t, bool want_depth) {
@@ -1280,6 +1294,14 @@ static bool begin_pass(GLuint fbo_id, const Target& t, const ClearReq* clr = nul
     if (gl.pass_active) g_end_reason = gl.pass_fbo != fbo_id ? "fbo-switch" : "needs-depth/attach";
     end_pass();
     const bool use_depth = want_depth && t.depth;
+    ClearReq with;
+    if (use_depth && !g_late_clears.empty()) if (const auto it = g_late_clears.find(t.depth->gen); it != g_late_clears.end()) {
+        with = clr ? *clr : ClearReq{};
+        if (it->second.flags & ~with.flags & 2) with.depth = it->second.depth;
+        if (it->second.flags & ~with.flags & 4) with.stencil = it->second.stencil;
+        with.flags |= it->second.flags; clr = &with;
+        g_late_clears.erase(it);
+    }
     const Img* rate = rate_image(t);
     const uint64_t rg = rate ? rate->gen : 0;
     normal_use(*t.color);
@@ -1480,7 +1502,7 @@ static void canonical_key(PipeKey& k) {
     if (!(k.flags & 8)) k.bsrc_rgb = k.bdst_rgb = k.bsrc_a = k.bdst_a = k.beq_rgb = k.beq_a = 0;
 }
 
-static VkPipeline create_pipeline(const PipeKey& k, VkShaderModule vsm, VkShaderModule fsm) {
+static VkPipeline create_pipeline(const PipeKey& k, VkShaderModule vsm, VkShaderModule fsm, VkPipelineLayout lay = VK_NULL_HANDLE) {
     VkPipelineShaderStageCreateInfo ss[2]{};
     ss[0].sType = ss[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     ss[0].stage = VK_SHADER_STAGE_VERTEX_BIT; ss[0].module = vsm; ss[0].pName = "main";
@@ -1529,7 +1551,7 @@ static VkPipeline create_pipeline(const PipeKey& k, VkShaderModule vsm, VkShader
     VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     pi.stageCount = 2; pi.pStages = ss; pi.pVertexInputState = &vi; pi.pInputAssemblyState = &ia; pi.pViewportState = &vp;
     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms; pi.pDepthStencilState = has_depth ? &ds : nullptr;
-    pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = g().pipe_layout;
+    pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = lay ? lay : g().pipe_layout;
     pi.renderPass = (VkRenderPass)(uintptr_t)k.rp; pi.subpass = 0;
     VkPipelineFragmentShadingRateStateCreateInfoKHR sr{VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR, nullptr, {1, 1},
         {VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR, k.flags & 64 ? VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR}};   // KEEP: 1x1, REPLACE: the rate image decides
@@ -2191,6 +2213,9 @@ void draw_elements(GLenum mode, GLsizei count, GLenum type, size_t offset, size_
     const GLint first = 0; const IndexSrc ix{type, offset, lo, hi};
     if (count > 0 && (type == GL_UNSIGNED_INT || type == GL_UNSIGNED_SHORT)) draw_any(mode, &first, &count, 1, &ix);
 }
+#ifdef PSPRECOMP_OPENXR
+static void note_mover(const Program& p, const PipeKey& k, const VkBuffer* vbufs, VkBuffer ib, VkIndexType type, uint32_t first, uint32_t n, int32_t base);
+#endif
 // index: one draw of counts[0] vertex numbers from the vertex array's element buffer.
 static void draw_any(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws, const IndexSrc* index) {
     Tmr tdraw(&G->t_draw);
@@ -2455,6 +2480,11 @@ static void draw_any(GLenum mode, const GLint* firsts, const GLsizei* counts, GL
     }
     psp_spike::count_draws((unsigned)ndraws);
     const uint32_t inst = g_instances;
+#ifdef PSPRECOMP_OPENXR
+    const bool mover = g().take && inst == 2 && p->prev_on && p->eye_slot >= 0 && !p->eye_which && s.depth_test && s.depth_mask && has_depth && s.color_mask;
+    const size_t idx_was = f.idx_off;
+    if (mover) g().take->depth_at[0] = (float)s.depth_range[0], g().take->depth_at[1] = (float)s.depth_range[1];
+#endif
     const auto one = [&](GLint c, GLint at) { cmd([cb, inst, c, at](const void*) { vkCmdDraw(cb, (uint32_t)c, inst, (uint32_t)at, 0); }); };
     if (index) {
         const size_t isz = index->type == GL_UNSIGNED_INT ? 4 : 2;
@@ -2463,6 +2493,9 @@ static void draw_any(GLenum mode, const GLint* firsts, const GLsizei* counts, GL
         note_read(*ib, index->offset, index->offset + (size_t)counts[0] * isz);
         cmd([cb, inst, b = ib->buf, at = (VkDeviceSize)index->offset, n = (uint32_t)counts[0], type = isz == 4 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16](const void*) { vkCmdBindIndexBuffer(cb, b, at, type); vkCmdDrawIndexed(cb, n, inst, 0, 0, 0); });
         g().idx_bound = false;   // join_segments binds its own buffer again
+#ifdef PSPRECOMP_OPENXR
+        if (mover) note_mover(*p, k, vbufs, ib->buf, isz == 4 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16, (uint32_t)(index->offset / isz), (uint32_t)counts[0], 0);
+#endif
     } else if (ndraws == 1) {
         if (counts[0] > 0) one(counts[0], firsts[0]);
     } else if (join_segments(cb, topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN, firsts, counts, ndraws, lo, hi)) {
@@ -2476,6 +2509,12 @@ static void draw_any(GLenum mode, const GLint* firsts, const GLsizei* counts, GL
     } else {
         for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) one(counts[i], firsts[i]);
     }
+#ifdef PSPRECOMP_OPENXR
+    if (mover && !index) {
+        if (f.idx_off != idx_was) note_mover(*p, k, vbufs, f.idx.buf, VK_INDEX_TYPE_UINT16, (uint32_t)idx_was, (uint32_t)(f.idx_off - idx_was), lo);
+        else for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) note_mover(*p, k, vbufs, VK_NULL_HANDLE, VK_INDEX_TYPE_UINT16, (uint32_t)firsts[i], (uint32_t)counts[i], 0);
+    }
+#endif
     g().draws += (uint64_t)ndraws;
     for (Mirror& m : g_mirrors) if (m.on && !p->conv.uses_rt && (&m == &g_mirrors[1] ? !g().take && !(index && index->type != GL_UNSIGNED_INT) : !index)) {   // note the draw for the highlight layer (indexed draws add no light: the caller sees to it) or the HUD layer
         const Target mt = resolve(m.fbo);
@@ -2580,6 +2619,17 @@ void clear(GLbitfield mask) {
     }
     if (!n) return;
     vkCmdClearAttachments(main_now(), n, ca, 1, &cr);
+}
+
+void clear_late(GLbitfield mask) {
+    const GLState& s = st();
+    const Target t = resolve(s.draw_fbo, true);
+    if (!t.color || !t.depth || s.scissor || (mask & GL_COLOR_BUFFER_BIT)) { clear(mask); return; }
+    if (g().pass_active && g().pass_fbo == s.draw_fbo) { g_end_reason = "clear-late"; end_pass(); }
+    if (g_late_clears.size() > 32) g_late_clears.clear();   // (buffers that are gone)
+    ClearReq& c = g_late_clears[t.depth->gen];
+    if (mask & GL_DEPTH_BUFFER_BIT) c.flags |= 2, c.depth = (float)s.clear_depth;
+    if (mask & GL_STENCIL_BUFFER_BIT) c.flags |= 4, c.stencil = (uint32_t)s.clear_stencil & 0xFF;
 }
 
 void blit(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1, GLbitfield mask, GLenum filter) {
@@ -3116,6 +3166,8 @@ static void take_free_memory(Take& k) {
     }
     k.ubos.clear();
     destroy_buffer_now(k.stage); destroy_buffer_now(k.vsrc);
+    if (k.moves_set) vkFreeDescriptorSets(gl.dev, gl.set0_pool, 1, &k.moves_set);
+    k.moves_set = VK_NULL_HANDLE; destroy_buffer_now(k.moves);
     for (Buffer& b : k.vsrc_full) destroy_buffer_now(b);
     k.vsrc_full.clear();
     if (k.rt.ready()) k.rt.destroy();
@@ -3173,6 +3225,7 @@ unsigned long long take_begin() {
     k->closed = k->played = k->dead = k->grouped = false;
     k->blend_t = 1.f; k->turned = false; k->last_serial = 0;
     k->vtx.clear(); k->vsrc_used = 0;
+    k->movers.clear(); k->moves_used = 0;
     if (!k->vsrc_full.empty()) {   // one that holds all of it from now on
         size_t all = k->vsrc.size;
         for (Buffer& b : k->vsrc_full) { all += b.size; destroy_buffer_now(b); }
@@ -3225,6 +3278,10 @@ bool take_play(unsigned long long id, float t, const TakeTurn* turn, const TakeE
     if (!k || (k->dead && k->played)) return false;
     take_catch_up(id - 1);
     take_play_one(*k, std::clamp(t, 0.f, 1.f), turn, eyes);
+    if (Globals::Seen& w = gl.warp.now; eyes && eyes->world) {
+        w.ok = true; w.take = id; w.t = std::clamp(t, 0.f, 1.f);
+        std::memcpy(w.world, eyes->world, sizeof w.world); std::memcpy(w.view, eyes->view, sizeof w.view); w.scene.assign(eyes->scene, eyes->scene + eyes->n);
+    } else w.ok = false;
     return true;
 }
 
@@ -3375,7 +3432,7 @@ static void takes_destroy() {   // (the device is idle)
         for (auto p : k->pools) vkDestroyDescriptorPool(gl.dev, p, nullptr);
         for (auto& u : k->ubos) { destroy_buffer_now(u.b); destroy_buffer_now(u.jobs); }
         destroy_buffer_now(k->stage);
-        destroy_buffer_now(k->vsrc);
+        destroy_buffer_now(k->vsrc); destroy_buffer_now(k->moves);
         for (Buffer& b : k->vsrc_full) destroy_buffer_now(b);
         k->rt.destroy();
         destroy_buffer_now(k->idx);
@@ -3715,6 +3772,18 @@ const char* rt_unavailable_reason() {
 }
 
 #ifdef PSPRECOMP_OPENXR
+static void warp_destroy() {   // the device must be idle
+    Globals::Warp& w = g().warp;
+    for (auto& f : w.fbs) vkDestroyFramebuffer(g().dev, f.second, nullptr);
+    for (auto& v : w.views) vkDestroyImageView(g().dev, v.second, nullptr);
+    for (auto& p : w.pipes) vkDestroyPipeline(g().dev, p.second, nullptr);
+    if (w.stage) vkDestroyPipeline(g().dev, w.stage, nullptr);
+    for (VkShaderModule m : {w.vs, w.fs}) if (m) vkDestroyShaderModule(g().dev, m, nullptr);
+    if (w.pass) vkDestroyRenderPass(g().dev, w.pass, nullptr);
+    if (w.lay) vkDestroyPipelineLayout(g().dev, w.lay, nullptr);
+    for (Img& i : w.test) if (i.valid()) destroy_img_now(i);
+    w = Globals::Warp{};
+}
 static void drop_xr_targets(int l) {   // the device must be idle
     for (auto& t : g().xr_targets[l]) { vkDestroyFramebuffer(g().dev, t.second.second, nullptr); vkDestroyImageView(g().dev, t.second.first, nullptr); }
     g().xr_targets[l].clear();
@@ -3732,6 +3801,7 @@ void core_shutdown() {
 #ifdef PSPRECOMP_OPENXR
     for (int l = 0; l < psp_xr::LAYERS; l++) drop_xr_targets(l);
     if (gl.xr_pipe) vkDestroyPipeline(gl.dev, gl.xr_pipe, nullptr);
+    warp_destroy();
     if (gl.xr_pass) vkDestroyRenderPass(gl.dev, gl.xr_pass, nullptr);
     psp_xr::end_session();   // (before the device it draws with)
 #endif
@@ -4147,7 +4217,7 @@ void set_foveation(int level) {
     G->fov_at[0] = at[level][0]; G->fov_at[1] = at[level][1]; G->rate_w = 0;   // (a new image)
 }
 void set_full_rate(bool on) { if (G) G->full_rate = on; }
-void set_xr_scene(unsigned tex) { if (G) { G->xr_scene = tex; if (Tex* t = get_tex(tex)) t->eyes = true; } }
+void set_xr_scene(unsigned tex, unsigned depth_rb) { if (G) { G->xr_scene = tex; G->warp.depth_rb = depth_rb; if (Tex* t = get_tex(tex)) t->eyes = true; } }
 void set_xr_hud(unsigned tex, unsigned parts) { if (G) { G->xr_hud = tex; G->xr_hud_parts = parts; } }
 // The blit turns the picture the right way up; the copy keeps the sRGB values as they are.
 static_assert(std::extent_v<decltype(Globals::xr_targets)> == psp_xr::LAYERS);
@@ -4233,6 +4303,234 @@ static void xr_copy(Img& src, psp_xr::Layer l) {
     if (gl.passprof) pp_mark(cb, "other");
     if (was != VK_IMAGE_LAYOUT_UNDEFINED) barrier(cb, src, was);
 }
+// ---- Space warp (XR_FB_space_warp, docs/VR.md) ----
+// The game draws every second picture and the headset makes the ones between. For that it wants to know, for a small picture of both eyes, how far each point
+// has moved since the picture before (in clip space) and how deep it is. Two steps: the whole picture as if nothing but the two cameras had moved, from the
+// scene's own depth; then what did move (Take::movers) once more, with its matrices then and now. See-through things leave no depth: they go with what is behind them.
+struct MoverBlock { float world[2][16], bones[2][8][16]; int skin[4]; };
+struct WarpBlock { float cur[2][16], prev[2][16], back[2][16], k[4], range[4]; };   // world -> clip now / then, clip now -> clip then; k: the two times, a small step towards each eye; range: Take::depth_at
+static constexpr size_t kMoves = 1u << 20;
+bool can_space_warp() { return psp_xr::can_warp(); }
+static const char* warp_test() { static const char* const d = std::getenv("PSPRECOMP_XR_WARP_TEST"); return d; }   // <folder>,<first picture>,<pictures>: works without the extension, writes each picture and its motion there
+static bool warp_wanted() { const psp_vr::Eyes& e = psp_vr::eyes_shown(); return (warp_test() || (psp_xr::can_warp() && psp_vr::space_warp())) && e.valid && !e.window && !e.layers; }
+static bool warp_ready() {
+    Globals& gl = g(); Globals::Warp& w = gl.warp;
+    if (w.state) return w.state > 0;
+    w.state = -1;
+    static const char* const block = "#version 450\nlayout(std140, set = 2, binding = 0) uniform P { mat4 cur[2]; mat4 prev[2]; mat4 back[2]; vec4 k; vec4 range; } p;\n";
+    static const char* const src[4] = {
+        "layout(std140, set = 0, binding = 0) uniform D { mat4 w[2]; mat4 b[16]; ivec4 skin; } d;\n"
+        "layout(location = 0) in vec4 a;\nlayout(location = 4) in vec4 w0;\nlayout(location = 5) in vec4 w1;\nlayout(location = 0) out vec4 now;\nlayout(location = 1) out vec4 was;\n"
+        "vec4 at(float t) {\n    vec3 s = a.xyz;\n    if (d.skin.x > 0) {\n        s = vec3(0.0);\n        for (int i = 0; i < d.skin.x; i++) { float w = i < 4 ? w0[i] : w1[i - 4]; if (w != 0.0) s += w * ((d.b[i] + (d.b[i + 8] - d.b[i]) * t) * vec4(a.xyz, 1.0)).xyz; }\n    }\n"
+        "    return vec4(((d.w[0] + (d.w[1] - d.w[0]) * t) * vec4(s, 1.0)).xyz, 1.0);\n}\n"
+        "void main() {\n    int e = gl_InstanceIndex; float side = e == 0 ? -1.0 : 1.0;\n    now = p.cur[e] * at(p.k.x); was = p.prev[e] * at(p.k.y);\n    float z = now.z + p.k[2 + e];\n"
+        "    gl_ClipDistance[0] = now.w + side * now.x;\n    gl_Position = vec4(0.5 * (now.x + side * now.w), -now.y, 0.5 * (z + now.w), now.w);\n}\n",
+        "layout(location = 0) in vec4 now;\nlayout(location = 1) in vec4 was;\nlayout(location = 0) out vec4 o;\n"
+        "void main() { vec3 m = was.w > 0.01 ? now.xyz / now.w - was.xyz / was.w : vec3(0.0); o = vec4(m.x, -m.y, 0.5 * m.z, 0.0); }\n",
+        "layout(location = 0) out vec2 at;\nvoid main() { at = vec2(gl_VertexIndex == 1 ? 2.0 : 0.0, gl_VertexIndex == 2 ? 2.0 : 0.0); gl_Position = vec4(at * 2.0 - 1.0, 0.0, 1.0); }\n",
+        "layout(set = 1, binding = 0) uniform sampler2D depth;\nlayout(location = 0) in vec2 at;\nlayout(location = 0) out vec4 o;\n"   // (the scene has its bottom row first, the headset's pictures the top one)
+        "void main() {\n    ivec2 n = textureSize(depth, 0); float z = texelFetch(depth, clamp(ivec2(vec2(at.x, 1.0 - at.y) * vec2(n)), ivec2(0), n - 1), 0).r;\n    z = clamp((z - p.range.x) / (p.range.y - p.range.x), 0.0, 1.0);\n"
+        "    int e = at.x < 0.5 ? 0 : 1; vec3 now = vec3(fract(at.x * 2.0) * 2.0 - 1.0, 1.0 - 2.0 * at.y, 2.0 * z - 1.0); vec4 q = p.back[e] * vec4(now, 1.0);\n"
+        "    vec3 m = q.w > 0.0 ? now - q.xyz / q.w : vec3(0.0); o = vec4(m.x, -m.y, 0.5 * m.z, 0.0); gl_FragDepth = z;\n}\n"};
+    VkShaderModule m[4]{}; std::string err;
+    for (int i = 0; i < 4; i++) {
+        std::vector<uint32_t> code;
+        if (!compile_cached(i & 1 ? Stage::Fragment : Stage::Vertex, std::string(block) + src[i], &code, &err)) { std::fprintf(stderr, "[XR] space warp is off, shader: %s\n", err.c_str()); return false; }
+        VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; mi.codeSize = code.size() * 4; mi.pCode = code.data();
+        vkcheck(vkCreateShaderModule(gl.dev, &mi, nullptr, &m[i]), "space warp shader");
+    }
+    w.vs = m[0]; w.fs = m[1];
+    const VkDescriptorSetLayout sl[3] = {gl.set0_layout, gl.set1_layout, gl.set0_layout};
+    VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; pl.setLayoutCount = 3; pl.pSetLayouts = sl;
+    vkcheck(vkCreatePipelineLayout(gl.dev, &pl, nullptr, &w.lay), "space warp layout");
+    VkAttachmentDescription at[2]{};
+    for (int i = 0; i < 2; i++) {
+        at[i].format = i ? psp_xr::warp_depth_format(gl.depth_fmt) : VK_FORMAT_R16G16B16A16_SFLOAT; at[i].samples = VK_SAMPLE_COUNT_1_BIT; at[i].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; at[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        at[i].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; at[i].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; at[i].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        at[i].finalLayout = i ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+    const VkAttachmentReference cr{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}, dr{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription sp{}; sp.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS; sp.colorAttachmentCount = 1; sp.pColorAttachments = &cr; sp.pDepthStencilAttachment = &dr;
+    constexpr VkPipelineStageFlags st = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    VkSubpassDependency dep{VK_SUBPASS_EXTERNAL, 0, st, st, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, 0};
+    VkRenderPassCreateInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO}; ri.attachmentCount = 2; ri.pAttachments = at; ri.subpassCount = 1; ri.pSubpasses = &sp; ri.dependencyCount = 1; ri.pDependencies = &dep;
+    vkcheck(vkCreateRenderPass(gl.dev, &ri, nullptr, &w.pass), "space warp pass");
+    PipeKey k; k.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; k.rp = uint64_t(uintptr_t(w.pass)); k.flags = 1 | 2 | 32; k.depth_func = VK_COMPARE_OP_ALWAYS;
+    w.stage = create_pipeline(k, m[2], m[3], w.lay);
+    for (int i = 2; i < 4; i++) vkDestroyShaderModule(gl.dev, m[i], nullptr);
+    w.state = 1;
+    return true;
+}
+static void note_mover(const Program& p, const PipeKey& k, const VkBuffer* vbufs, VkBuffer ib, VkIndexType type, uint32_t first, uint32_t n, int32_t base) {
+    Globals& gl = g(); Take& tk = *gl.take;
+    if (p.boff[0] < 0 || k.topology < VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST || !warp_wanted()) return;
+    const auto whole = [&](const char* name) { const UniformMember* u = p.conv.find(name); int v = 0; if (u) std::memcpy(&v, &p.shadow[u->offset], 4); return v; };
+    if (!whole("u_xform")) return;
+    const int skin = p.boff[4] < 0 ? 0 : std::clamp(whole("u_skin"), 0, 8);
+    const float* const was = p.prev.data(); const uint8_t* const w = &p.shadow[(size_t)p.boff[0]]; const uint8_t* const b = skin ? &p.shadow[(size_t)p.boff[4]] : nullptr;
+    const bool bones = skin && p.prev_bones >= skin;
+    if (!std::memcmp(was, w, 64) && !(bones && std::memcmp(was + kPrevOff[4], b, (size_t)skin * 64))) return;
+    if (!warp_ready()) return;
+    if (!tk.moves.buf) {
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; ai.descriptorPool = gl.set0_pool; ai.descriptorSetCount = 1; ai.pSetLayouts = &gl.set0_layout;
+        if (!alloc_buffer(tk.moves, kMoves, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)) return;
+        if (vkAllocateDescriptorSets(gl.dev, &ai, &tk.moves_set) != VK_SUCCESS) { destroy_buffer_now(tk.moves); tk.moves_set = VK_NULL_HANDLE; return; }
+        const VkDescriptorBufferInfo bi{tk.moves.buf, 0, sizeof(MoverBlock)};
+        VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; wr.dstSet = tk.moves_set; wr.descriptorCount = 1; wr.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC; wr.pBufferInfo = &bi;
+        vkUpdateDescriptorSets(gl.dev, 1, &wr, 0, nullptr);
+    }
+    Take::Mover d{};
+    if (!tk.movers.empty() && tk.movers.back().prog == &p && tk.movers.back().of == p.last_offset) d.block = tk.movers.back().block;   // the same uniforms as the draw before
+    else {
+        const size_t sz = (sizeof(MoverBlock) + gl.ubo_align - 1) & ~size_t(gl.ubo_align - 1);
+        if (tk.moves_used + sz > kMoves) return;   // (800 moving pieces: the rest goes with what is behind it)
+        MoverBlock m{};
+        std::memcpy(m.world[0], was, 64); std::memcpy(m.world[1], w, 64);
+        if (skin) { std::memcpy(m.bones[1], b, (size_t)skin * 64); std::memcpy(m.bones[0], bones ? (const void*)(was + kPrevOff[4]) : (const void*)b, (size_t)skin * 64); }
+        m.skin[0] = skin;
+        std::memcpy((char*)tk.moves.map + tk.moves_used, &m, sizeof m);
+        d.block = (uint32_t)tk.moves_used; tk.moves_used += sz;
+    }
+    PipeKey mk; mk.rp = uint64_t(uintptr_t(gl.warp.pass)); mk.topology = k.topology; mk.flags = 1 | 2 | 32; mk.depth_func = VK_COMPARE_OP_LESS_OR_EQUAL;
+    mk.nattr = mk.nbind = 3;
+    for (uint32_t i = 0; i < 3; i++) {   // place, weights
+        const uint32_t loc = i ? 3 + i : 0;
+        d.vb[i] = gl.dummy_vb.buf; mk.attr[i][0] = loc; mk.attr[i][1] = i; mk.attr[i][2] = VK_FORMAT_R32G32B32A32_SFLOAT; mk.attr[i][3] = 0;
+        for (int a = 0; a < k.nattr; a++) if (k.attr[a][0] == loc) { d.vb[i] = vbufs[k.attr[a][1]]; mk.strides[i] = k.strides[k.attr[a][1]]; mk.attr[i][2] = k.attr[a][2]; mk.attr[i][3] = k.attr[a][3]; }
+    }
+    auto it = gl.warp.pipes.find(mk);
+    if (it == gl.warp.pipes.end()) it = gl.warp.pipes.emplace(mk, create_pipeline(mk, gl.warp.vs, gl.warp.fs, gl.warp.lay)).first;
+    d.pipe = it->second; d.ib = ib; d.type = type; d.first = first; d.n = n; d.base = base; d.slot = p.eye_slot; d.prog = &p; d.of = p.last_offset;
+    if (p.boff[1] < 0) return;
+    std::memcpy(d.cam, &p.shadow[(size_t)p.boff[1] + 48], 12);   // where its camera is: xr_motion leaves out what another camera sees
+    tk.movers.push_back(d);
+}
+static void warp_dump(Img& scene, const char* spec, int w, int h);
+// The motion since the picture shown before, for the scene just copied; nothing is given to the headset after a cut, a step of the view or a picture drawn some other way.
+static void xr_motion(Img& scene) {
+    Globals& gl = *G; Globals::Warp& W = gl.warp;
+    if (!warp_wanted() || !W.now.ok) { W.was.ok = false; return; }
+    Rbo* rb = get_rbo(W.depth_rb);
+    Take* tk = nullptr; for (Take* q : gl.take_q) if (q->id == W.now.take) tk = q;
+    const auto done = [&] { std::swap(W.was, W.now); };
+    if (!rb || !rb->img.valid() || rb->img.w != scene.w || rb->img.h != scene.h || !tk || !warp_ready()) { W.was.ok = false; return; }
+    WarpBlock b{}; bool good = W.was.ok && W.now.take - W.was.take <= 3 && W.now.take >= W.was.take && psp_vr::fade() >= 1.f;
+    double clip_near = 0, clip_far = 0;
+    for (int e = 0; e < 2 && good; e++) {
+        const double* const F = W.now.world[e]; const double* const P = W.was.world[e]; double inv[16], was[16], back[16];
+        if (!psp_vr::invert(F, inv) || !psp_vr::invert(P, was)) { good = false; break; }
+        psp_vr::mul(P, inv, back);
+        for (int i = 0; i < 16; i++) { b.cur[e][i] = float(F[i]); b.prev[e][i] = float(P[i]); b.back[e][i] = float(back[i]); }
+        // Clip z is a * w + z0; the eye itself is where x, y and w are 0
+        const double z0 = 1 / inv[11], f[3] = {F[3], F[7], F[11]}, ff = f[0] * f[0] + f[1] * f[1] + f[2] * f[2], a = (F[2] * f[0] + F[6] * f[1] + F[10] * f[2]) / ff;
+        b.k[2 + e] = float(z0 * 0.015);
+        clip_near = -z0 / (a + 1); clip_far = a > 1 ? -z0 / (a - 1) : 1e6;
+        double gone = 0, turn = 0, pp = 0;
+        for (int i = 0; i < 3; i++) { const double d = inv[8 + i] / inv[11] - was[8 + i] / was[11]; gone += d * d; turn += f[i] * P[4 * i + 3]; pp += P[4 * i + 3] * P[4 * i + 3]; }
+        if (gone > 1.5 * 1.5 || turn < 0.94 * std::sqrt(ff * pp)) good = false;   // 1.5 m or 20 degrees within one picture: a cut
+    }
+    if (!good) { done(); return; }
+    b.range[0] = tk->depth_at[0]; b.range[1] = tk->depth_at[1];
+    b.k[0] = W.now.t; b.k[1] = W.was.t - float(W.now.take - W.was.take);   // the picture before in this recording's time: before its start when it came from an older one
+    int w = 0, h = 0; VkImage im[2] = {};
+    if (warp_test()) {
+        w = 800; h = 400;
+        for (int i = 0; i < 2; i++) if (!W.test[i].valid()) create_img(W.test[i], i ? gl.depth_fmt : VK_FORMAT_R16G16B16A16_SFLOAT, w, h, 1, i ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, i ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_COLOR_BIT);
+        im[0] = W.test[0].image; im[1] = W.test[1].image;
+    } else {
+        psp_xr::warp_size(&w, &h); int iw, ih;
+        im[0] = psp_xr::acquire(psp_xr::MOTION, w, h, &iw, &ih); im[1] = psp_xr::acquire(psp_xr::DEPTH, w, h, &iw, &ih);
+        psp_xr::set_warp_range(float(clip_near), float(clip_far));
+    }
+    if (!im[0] || !im[1]) { done(); return; }
+    VkFramebuffer& fb = W.fbs[{im[0], im[1]}];
+    if (!fb) {
+        VkImageView v[2];
+        for (int i = 0; i < 2; i++) {
+            VkImageView& x = W.views[im[i]];
+            const VkFormat fmt = i ? psp_xr::warp_depth_format(gl.depth_fmt) : VK_FORMAT_R16G16B16A16_SFLOAT;
+            if (!x) {
+                VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; vi.image = im[i]; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
+                const bool st = fmt == VK_FORMAT_D24_UNORM_S8_UINT || fmt == VK_FORMAT_D32_SFLOAT_S8_UINT;
+                vi.subresourceRange = {VkImageAspectFlags(i ? VK_IMAGE_ASPECT_DEPTH_BIT | (st ? VK_IMAGE_ASPECT_STENCIL_BIT : 0) : VK_IMAGE_ASPECT_COLOR_BIT), 0, 1, 0, 1};
+                vkcheck(vkCreateImageView(gl.dev, &vi, nullptr, &x), "space warp view");
+            }
+            v[i] = x;
+        }
+        VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO}; fi.renderPass = W.pass; fi.attachmentCount = 2; fi.pAttachments = v; fi.width = uint32_t(w); fi.height = uint32_t(h); fi.layers = 1;
+        vkcheck(vkCreateFramebuffer(gl.dev, &fi, nullptr, &fb), "space warp framebuffer");
+    }
+    Frame& f = fr();
+    const size_t sz = (sizeof b + gl.ubo_align - 1) & ~size_t(gl.ubo_align - 1);
+    UboChunk* uc = ubo_room(f, sz);
+    if (!uc) { done(); return; }
+    std::memcpy((char*)uc->b.map + f.ubo_off, &b, sizeof b);
+    const uint32_t at = (uint32_t)f.ubo_off; f.ubo_off += sz;
+    VkCommandBuffer cb = main_cb();
+    const VkImageLayout was = rb->img.cell->layout;
+    barrier(cb, rb->img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); mark_used(rb->img);
+    SamplerParams sp; sp.min = sp.mag = GL_NEAREST;
+    const VkDescriptorImageInfo ii{vk_sampler(sp, 1), rb->img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    const VkDescriptorSet set = alloc_set1(gl.set1_layout);
+    VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; wr.dstSet = set; wr.descriptorCount = 1; wr.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; wr.pImageInfo = &ii;
+    vkUpdateDescriptorSets(gl.dev, 1, &wr, 0, nullptr);
+    if (gl.passprof) pp_mark(cb, "space warp");
+    VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO}; bi.renderPass = W.pass; bi.framebuffer = fb; bi.renderArea.extent = {uint32_t(w), uint32_t(h)};
+    vkCmdBeginRenderPass(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+    const VkViewport vp{0, 0, float(w), float(h), 0, 1}; const VkRect2D sc{{0, 0}, bi.renderArea.extent};
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, W.stage);
+    vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &sc);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, W.lay, 1, 1, &set, 0, nullptr);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, W.lay, 2, 1, &uc->set0, 1, &at);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    VkPipeline pipe = W.stage; uint32_t block = ~0u; int drawn = 0;
+    for (const Take::Mover& d : tk->movers) {
+        if (size_t(d.slot) >= W.now.scene.size() || !W.now.scene[size_t(d.slot)]) continue;
+        if (std::memcmp(d.cam, W.now.view + 12, 12)) continue;
+        if (d.pipe != pipe) { vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, d.pipe); pipe = d.pipe; }
+        if (d.block != block) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, W.lay, 0, 1, &tk->moves_set, 1, &d.block); block = d.block; }
+        const VkDeviceSize zero[3] = {}; vkCmdBindVertexBuffers(cb, 0, 3, d.vb, zero);
+        if (d.ib) { vkCmdBindIndexBuffer(cb, d.ib, 0, d.type); vkCmdDrawIndexed(cb, d.n, 2, d.first, d.base, 0); } else vkCmdDraw(cb, d.n, 2, d.first, 0);
+        drawn++;
+    }
+    vkCmdEndRenderPass(cb);
+    static_cast<PassState&>(gl) = PassState{};
+    tk->last_serial = std::max(tk->last_serial, gl.serial);
+    if (gl.passprof) pp_mark(cb, "other");
+    if (was != VK_IMAGE_LAYOUT_UNDEFINED) barrier(cb, rb->img, was);
+    static int said = 0; if (said < 3 || (warp_test() && said % 100 == 0)) std::fprintf(stderr, "[XR] space warp: %d of %zu moving pieces, times %.2f and %.2f, range %.2f to %.0f in %.3f to %.3f\n", drawn, tk->movers.size(), b.k[0], b.k[1], clip_near, clip_far, b.range[0], b.range[1]);
+    said++;
+    if (warp_test()) warp_dump(scene, warp_test(), w, h);
+    done();
+}
+// Test aid: the scene (RGBA, bottom row first) and its motion (4 half floats, top row first) of some pictures in a row, for tools/warp_check.py
+static void warp_dump(Img& scene, const char* spec, int w, int h) {
+    static int n = 0; int from = 0, many = 0; char dir[512] = {};
+    if (std::sscanf(spec, "%511[^,],%d,%d", dir, &from, &many) != 3) return;
+    const int i = n++ - from; if (i < 0 || i >= many) return;
+    static std::vector<Buffer> kept; kept.resize(size_t(many) * 2);   // written after the last one: writing in between would slow the pictures down and stretch their motion
+    Globals& gl = *G; Buffer* const b = &kept[size_t(i) * 2]; Img* const im[2] = {&scene, &gl.warp.test[0]};
+    gl.warp.test[0].cell->layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    for (int k = 0; k < 2; k++) {
+        const VkImageLayout l = im[k]->cell->layout; VkCommandBuffer cb = main_cb();
+        if (!alloc_buffer(b[k], size_t(im[k]->w) * im[k]->h * (k ? 8 : 4), VK_BUFFER_USAGE_TRANSFER_DST_BIT, true)) return;
+        barrier(cb, *im[k], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        VkBufferImageCopy rg{}; rg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; rg.imageExtent = {uint32_t(im[k]->w), uint32_t(im[k]->h), 1};
+        vkCmdCopyImageToBuffer(cb, im[k]->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b[k].buf, 1, &rg);
+        barrier(cb, *im[k], l);
+    }
+    std::fprintf(stderr, "[XR] space warp picture %d: times %.2f and %.2f\n", i, gl.warp.now.t, gl.warp.was.t - float(gl.warp.now.take - gl.warp.was.take));
+    if (i + 1 < many) return;
+    flush(); vkDeviceWaitIdle(gl.dev);
+    for (int j = 0; j < many * 2; j++) {
+        Buffer& q = kept[size_t(j)]; const int k = j % 2; if (!q.map) continue;
+        vmaInvalidateAllocation(gl.vma, q.alloc, 0, VK_WHOLE_SIZE);
+        char name[640]; std::snprintf(name, sizeof name, "%s/%c%04d_%dx%d.raw", dir, k ? 'm' : 'c', j / 2, im[k]->w, im[k]->h);
+        if (FILE* fp = std::fopen(name, "wb")) { std::fwrite(q.map, 1, q.size, fp); std::fclose(fp); }
+        destroy_buffer_now(q);
+    }
+    (void)w; (void)h;
+}
 #else
 void xr_async(bool) {}
 bool xr_frame_ready(double) { return true; }
@@ -4245,7 +4543,8 @@ void set_xr_mirror(unsigned) {}
 bool can_foveate() { return false; }
 void set_foveation(int) {}
 void set_full_rate(bool) {}
-void set_xr_scene(unsigned) {}
+void set_xr_scene(unsigned, unsigned) {}
+bool can_space_warp() { return false; }
 void set_xr_hud(unsigned, unsigned) {}
 #endif
 
@@ -4315,7 +4614,9 @@ void core_swap() {
     if (psp_xr::active()) {
         psp_xr::frame_ready(-1);
         Tex* st = gl.xr_scene ? get_tex(gl.xr_scene) : nullptr;
-        if (st && st->img.valid()) xr_copy(st->img, psp_xr::SCENE);
+        if (st && st->img.valid()) { xr_copy(st->img, psp_xr::SCENE); xr_motion(st->img); }
+        else gl.warp.was.ok = false;
+        gl.warp.now.ok = false;
         Tex* ht = (st || psp_vr::eyes_shown().layers) && gl.xr_hud ? get_tex(gl.xr_hud) : nullptr;   // (a menu in layers has no scene)
         if (ht && ht->img.valid()) xr_copy(ht->img, psp_xr::HUD);
         else if (st && gl.xr_hud_keep) { psp_xr::keep_hud(); ht = st; }   // (ht: the panel stays away)

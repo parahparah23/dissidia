@@ -14,12 +14,18 @@ VkResult create_instance(const VkInstanceCreateInfo* info, VkInstance* out);
 VkPhysicalDevice physical_device(VkInstance inst);
 VkResult create_device(VkPhysicalDevice phys, const VkDeviceCreateInfo* info, VkDevice* out);
 bool create_session(VkInstance inst, VkPhysicalDevice phys, VkDevice dev, uint32_t queue_family, std::string* err);
-enum Layer { SCENE, HUD, PANEL, LAYERS };   // the 3D picture (both eyes side by side), the game's 2D over it, the panel (menus, our own messages)
+enum Layer { SCENE, HUD, PANEL, MOTION, DEPTH, LAYERS };   // the 3D picture (both eyes side by side), the game's 2D over it, the panel (menus, our own messages)
 /// The w x h image to fill for the frame being ended; VK_NULL_HANDLE when there is nothing to show.
 /// It comes and goes in COLOR_ATTACHMENT_OPTIMAL. A new size makes new images: the device must be idle then (size_changes). The scene
 /// keeps the largest size it had (dynamic resolution, psp_dynres.h) and fills the first w x h of it; iw x ih = the whole image.
 VkImage acquire(Layer l, int w, int h, int* iw, int* ih);
 bool size_changes(Layer l, int w, int h);
+/// Space warp (XR_FB_space_warp): the headset makes every second picture itself, from the last one and how things move in it. MOTION and DEPTH above are the two
+/// pictures it needs for that, both eyes side by side; a picture without them is shown as it is. Range: the distances depth 0 and 1 stand for, in the game's metres.
+bool can_warp();
+void warp_size(int* w, int* h);
+VkFormat warp_depth_format(VkFormat otherwise);
+void set_warp_range(float near, float far);
 void keep_hud();                       // the HUD shown last once more
 float last_work_ms();
 void set_hud_parts(unsigned parts);   // the parts of the HUD layer to show, a bit each; the rest of its picture holds nothing useful

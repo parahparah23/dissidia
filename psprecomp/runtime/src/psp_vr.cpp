@@ -214,6 +214,13 @@ int window_height() { return g_window_h; }
 static std::atomic<int> g_foveation{0};
 void set_foveation(int level) { g_foveation = std::clamp(level, 0, 2); }
 int foveation() { return g_foveation; }
+static std::atomic<bool> g_space_warp{false};
+void set_space_warp(bool on) { g_space_warp = on; }
+bool space_warp() { return g_space_warp; }
+static std::atomic<int64_t> g_warp_at{INT64_MIN / 2};
+static int64_t steady_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+void note_warp() { g_warp_at = steady_ms(); }
+bool warping() { return steady_ms() - g_warp_at < 1000; }
 void set_hud_around(bool on) { g_hud_around = on; }
 bool hud_around() { return g_hud_around; }
 void window_metres(float* w, float* h) { panel_metres(w, h); *w *= g_window_w / 100.f; *h *= g_window_h / 100.f; }

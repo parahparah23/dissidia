@@ -12,7 +12,7 @@
 #include "vk/vkgl.h"
 // which renderer the run "uses", and whether Vulkan can be chosen: never asked of this machine (its probe can fail under load,
 // and the Graphics API row then does nothing)
-namespace testvk { inline bool can_foveate() { return false; } bool active(); bool available(std::string* why); using vkgl::DeviceInfo; bool device_info(DeviceInfo* out); }
+namespace testvk { inline bool can_foveate() { return false; } inline bool can_space_warp() { return false; } bool active(); bool available(std::string* why); using vkgl::DeviceInfo; bool device_info(DeviceInfo* out); }
 #include "psp_gl_window.h"   // inline users of the real vkgl: before the rename
 #define vkgl testvk
 #endif

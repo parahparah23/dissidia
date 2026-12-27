@@ -68,7 +68,11 @@ double xr_frame_due_ms();        // how long until then, going by the last ones
 std::chrono::steady_clock::time_point xr_shown_at();
 void keep_xr_hud();               // headset: the HUD of the last swap once more, nothing new in it
 bool ab_on(const char* what);     // PSPRECOMP_VK_AB=<pictures>,<what>: false / true by turns, every so many pictures of a fight, for comparing two ways in one run ([AB] lines); always true for anything else
-void set_xr_scene(unsigned tex);  // headset: the picture for both eyes behind the window's (0 = none: the window's picture is opaque), for the next swap
+/// glClear of the bound framebuffer's depth / stencil, once something draws with them again: until then they stay as they are, and a tile-based chip is spared
+/// a pass for it. For a buffer that nothing copies or samples in between.
+void clear_late(unsigned mask);
+bool can_space_warp();            // headset: its software can make every second picture itself (psp_vr::space_warp)
+void set_xr_scene(unsigned tex, unsigned depth_rb = 0);  // headset: the picture for both eyes behind the window's (0 = none: the window's picture is opaque), for the next swap
 bool xr_mirror_wanted(int* w, int* h);   // headset on a PC: the window can take a picture of what it shows now; its size
 struct XrShown { unsigned scene, hud, parts; int hud_w, hud_h; bool panel; };
 XrShown xr_shown();               // what the next swap gives the headset (the panel is framebuffer 0)
@@ -152,7 +156,9 @@ void take_late(int kind, int proj);
 /// table given to take_play() the next draws of the bound program take theirs. which: 0 = both, 1 / 2 = the left / right eye's in u_eye; slot < 0: as recorded.
 /// The table: `n` entries of 32 floats, the two matrices of a slot each. pos: where the two eyes are in the world (u_eyepos0, u_eyepos1), 4 floats each.
 constexpr int kTakeEyes = 800;
-struct TakeEyes { const float* table = nullptr; int n = 0; float pos[8] = {}; };
+/// world, view, scene: for space warp, which has to know how things moved over the picture. From the world to each eye's clip space (column-major), the
+/// game's camera as uniforms have it (at the recorded end), and for each slot whether it is seen just so. Without `world` the picture says nothing about it.
+struct TakeEyes { const float* table = nullptr; int n = 0; float pos[8] = {}; const double* world = nullptr; const float* view = nullptr; const unsigned char* scene = nullptr; };
 void take_eyes(int slot, int which);
 /// The same for a uniform of the bound program that is made from one eye's camera (screen effects). M is the matrix of `eye` (0 / 1) in entry `slot`.
 /// op: 1 M itself, 2 directions and 3 points in the world, `n` floats (3 or whole vec4s; a fourth number stays as recorded): M times the blend of was and now.

@@ -85,6 +85,8 @@ std::vector<float> g_rates;
 int g_asked_rate = 0;       // 0 = to ask (again)
 clk::time_point g_rate_look{};
 bool g_focus = false;       // the game is in front: only then does the headset follow its wish for a rate
+uint32_t g_warp_w = 0, g_warp_h = 0;   // space warp: the size it wants for one eye, 0 = it has none
+VkFormat g_warp_depth = VK_FORMAT_UNDEFINED; float g_warp_range[2] = {0.1f, 100.f};
 bool g_can_dim = false;   // the headset can show the scene darker (psp_vr::fade)
 bool ok(XrResult r, const char* what) {
     if (XR_FAILED(r)) std::fprintf(stderr, "[XR] %s failed (%d)\n", what, int(r));
@@ -401,6 +403,7 @@ bool start(std::string* err) {
     const bool perf = want(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
     g_can_dim = want(XR_KHR_COMPOSITION_LAYER_COLOR_SCALE_BIAS_EXTENSION_NAME);
     want(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+    const bool warp = want(XR_FB_SPACE_WARP_EXTENSION_NAME);
 #ifdef __ANDROID__
     want(XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME);
 #endif
@@ -422,7 +425,10 @@ bool start(std::string* err) {
     XrGraphicsRequirementsVulkan2KHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN2_KHR};
     if (XR_FAILED(xrGetVulkanGraphicsRequirements2KHR(g_inst, g_sys, &req))) return fail("xrGetVulkanGraphicsRequirements2KHR failed");
     XrInstanceProperties ip{XR_TYPE_INSTANCE_PROPERTIES}; xrGetInstanceProperties(g_inst, &ip);
-    XrSystemProperties sp{XR_TYPE_SYSTEM_PROPERTIES}; xrGetSystemProperties(g_inst, g_sys, &sp);
+    XrSystemProperties sp{XR_TYPE_SYSTEM_PROPERTIES}; XrSystemSpaceWarpPropertiesFB wp{XR_TYPE_SYSTEM_SPACE_WARP_PROPERTIES_FB};
+    if (warp) sp.next = &wp;
+    if (XR_SUCCEEDED(xrGetSystemProperties(g_inst, g_sys, &sp))) { g_warp_w = wp.recommendedMotionVectorImageRectWidth; g_warp_h = wp.recommendedMotionVectorImageRectHeight; }
+    if (g_warp_w) std::fprintf(stderr, "[XR] space warp, motion pictures of %ux%u per eye\n", g_warp_w, g_warp_h);
     std::fprintf(stderr, "[XR] runtime %s, headset %s, wants %ux%u per eye%s\n", ip.runtimeName, sp.systemName, v[0].recommendedImageRectWidth, v[0].recommendedImageRectHeight, perf ? ", performance levels" : "");
     return true;
 }
@@ -477,6 +483,9 @@ bool create_session(VkInstance inst, VkPhysicalDevice phys, VkDevice dev, uint32
     // The picture holds sRGB-encoded values, so the image is an sRGB one, drawn with the values decoded (xr_copy in vkgl_core.cpp).
     uint32_t n = 0; xrEnumerateSwapchainFormats(g_ses, 0, &n, nullptr);
     std::vector<int64_t> f(n); xrEnumerateSwapchainFormats(g_ses, n, &n, f.data());
+    const auto has = [&](VkFormat x) { return std::find(f.begin(), f.end(), int64_t(x)) != f.end(); };
+    for (const VkFormat d : {VK_FORMAT_D16_UNORM, VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT}) if (has(d)) g_warp_depth = d;   // (the last one it has)
+    if (!has(VK_FORMAT_R16G16B16A16_SFLOAT) || g_warp_depth == VK_FORMAT_UNDEFINED) g_warp_w = 0;
     const bool has_fmt = std::find(f.begin(), f.end(), int64_t(VK_FORMAT_R8G8B8A8_SRGB)) != f.end();
     if (!has_fmt || !ok(xrCreateReferenceSpace(g_ses, &ri, &g_room), "xrCreateReferenceSpace") || !place_space(ri.poseInReferenceSpace) || !make_actions()) {
         *err = has_fmt ? "could not set up the headset session" : "the headset has no RGBA8 sRGB images"; return false;
@@ -531,13 +540,14 @@ VkImage acquire(Layer l, int w, int h, int* iw, int* ih) {
     if (!c.h) {
         XrSwapchainCreateInfo sc{XR_TYPE_SWAPCHAIN_CREATE_INFO};
         sc.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
-        sc.format = VK_FORMAT_R8G8B8A8_SRGB; sc.sampleCount = 1; sc.width = uint32_t(w); sc.height = uint32_t(h); sc.faceCount = sc.arraySize = sc.mipCount = 1;
+        if (l == DEPTH) sc.usageFlags = XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+        sc.format = l == MOTION ? VK_FORMAT_R16G16B16A16_SFLOAT : l == DEPTH ? g_warp_depth : VK_FORMAT_R8G8B8A8_SRGB; sc.sampleCount = 1; sc.width = uint32_t(w); sc.height = uint32_t(h); sc.faceCount = sc.arraySize = sc.mipCount = 1;
         if (!ok(xrCreateSwapchain(g_ses, &sc, &c.h), "xrCreateSwapchain")) { c = Chain{}; return VK_NULL_HANDLE; }
         c.w = w; c.h_px = h;
         uint32_t n = 0; xrEnumerateSwapchainImages(c.h, 0, &n, nullptr);
         c.imgs.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN2_KHR});
         xrEnumerateSwapchainImages(c.h, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(c.imgs.data()));
-        std::fprintf(stderr, "[XR] %s pictures %dx%d\n", l == SCENE ? "scene" : l == HUD ? "HUD" : "panel", w, h);
+        std::fprintf(stderr, "[XR] %s pictures %dx%d\n", l == SCENE ? "scene" : l == HUD ? "HUD" : l == MOTION ? "motion" : l == DEPTH ? "depth" : "panel", w, h);
     }
     Timed tm{g_ms_image};
     uint32_t i = 0;
@@ -549,6 +559,10 @@ VkImage acquire(Layer l, int w, int h, int* iw, int* ih) {
     return c.imgs[i].image;
 }
 
+bool can_warp() { return g_ses && g_warp_w; }
+void warp_size(int* w, int* h) { *w = int(g_warp_w) * 2; *h = int(g_warp_h); }
+VkFormat warp_depth_format(VkFormat otherwise) { return can_warp() ? g_warp_depth : otherwise; }
+void set_warp_range(float near, float far) { const float k = psp_vr::mode() == psp_vr::Mode::Arena ? psp_vr::config().world_scale : 1.f; g_warp_range[0] = near * k; g_warp_range[1] = far * k; }
 void keep_hud() { Chain& c = g_chain[HUD]; c.keep = c.h && c.used_w; }   // the image released last is shown once more
 static unsigned g_hud_parts = 0;
 void set_hud_parts(unsigned parts) { g_hud_parts = parts; }
@@ -568,6 +582,18 @@ void end_frame() {
         pv[e].fov = {y.fov[0], y.fov[1], y.fov[2], y.fov[3]};
         pv[e].subImage.swapchain = sc.h;
         pv[e].subImage.imageRect = {{e * sc.used_w / 2, 0}, {sc.used_w / 2, sc.used_h}};
+    }
+    const Chain &mc = g_chain[MOTION], &dc = g_chain[DEPTH];
+    XrCompositionLayerSpaceWarpInfoFB sw[2];
+    if (mc.filled && dc.filled) psp_vr::note_warp();
+    if (mc.filled && dc.filled) for (int e = 0; e < 2; e++) {
+        sw[e] = {XR_TYPE_COMPOSITION_LAYER_SPACE_WARP_INFO_FB};
+        const XrRect2Di r{{e * mc.w / 2, 0}, {mc.w / 2, mc.h_px}};
+        sw[e].motionVectorSubImage.swapchain = mc.h; sw[e].motionVectorSubImage.imageRect = r;
+        sw[e].depthSubImage.swapchain = dc.h; sw[e].depthSubImage.imageRect = r;
+        sw[e].appSpaceDeltaPose.orientation.w = 1.f;
+        sw[e].minDepth = 0.f; sw[e].maxDepth = 1.f; sw[e].nearZ = g_warp_range[0]; sw[e].farZ = g_warp_range[1];
+        pv[e].next = &sw[e];
     }
     XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION}; layer.space = g_local; layer.viewCount = 2; layer.views = pv;
     // The panel stands in the room, so it does not follow the head; over a fight it is see-through (premultiplied alpha).
