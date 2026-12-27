@@ -29,6 +29,7 @@ INSTALL = """## Download ONE file
 | Windows PC | `DissidiaRecomp-Setup-windows-x86_64.exe` |
 | Linux PC | `DissidiaRecomp-Setup-linux-x86_64` (`chmod +x` it, then run it; also for the Steam Deck) |
 | Android phone / handheld | `DissidiaRecomp-Setup-android.apk` |
+| Meta Quest 3 / 3S (VR, experimental) | the Android file, installed on the headset |
 
 Run it and follow the wizard. You need your own copy of the game (ISO or CSO); the wizard writes `setup.log` into the install folder, so attach that to bug reports.
 
