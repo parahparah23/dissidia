@@ -28,11 +28,18 @@ Linux and Windows builds with Vulkan have the headset output (`runtime/third_par
 - **Ray-traced shadows and reflections**: as in the window, with one pass of rays per eye through the one scene. The device OpenXR makes gets the ray query extensions; when the headset's software refuses such a device, the game asks again without them (`g_xr_no_rays` in `vk/vkgl_core.cpp`). Off until chosen in the settings (`rt_default_level` is 0 in a headset). The bounce light trial (`PSPRECOMP_RT_GI`) stays off: it averages one camera's pictures over time. RTX 3070 Laptop, both at Medium, 1440 x 1632 per eye, one fight on stage 10: 72 of 72 pictures a second, the graphics card's time about the same as without (3.5 to 3.7 against 3.3 to 3.4 ms). A 3v3 there: 42 to 50 of 72 with ray tracing, a steady 72 with the other effects only.
 - **Trying it without a headset**: on Windows Meta's XR Simulator works without being installed (`XR_RUNTIME_JSON` = its `meta_openxr_simulator.json`); its own `xrEndFrame` takes about 5 ms of a picture, and making the Vulkan device about 30 s. SteamVR's null headset picks the graphics card of the main screen and fails on a laptop whose screen hangs on the other one.
 
-## Quest 3 test app (standalone)
+## The app on a Quest 3 (standalone)
 
-A first native build, made only to choose between the two views. It is its own app (`org.psprecomp.vr`, "Dissidia 012 VR"), so the normal Android game stays as it is.
+Its own app (`org.psprecomp.vr`, "Dissidia 012 VR"), beside the normal Android game. Made for Quest 3 and 3S.
 
-Install, with the headset in developer mode and connected by USB (`<work folder>` holds `disc0/` and `ms0/`):
+**For players: the Android setup app.** `DissidiaRecomp-Setup-android.apk` installed on the headset builds this app there, from the player's own disc image, as it builds the phone's app on a phone (docs/android.md). It knows a Meta headset by its maker (`Engine.HEADSET`) and asks nothing.
+
+- **One core for both apps** (`libpsprecomp_core.a`, OpenXR compiled in). The headset's defaults are set only when the package is `org.psprecomp.vr` (`early_env` in `psp_android.cpp`); in the phone's app no headset code runs.
+- **What only this app carries**: `apk/skeleton_vr.apk` (manifest `android/vr/AndroidManifest.xml`), `vr/libopenxr_loader.so` (Khronos' loader, pinned in `android/versions.json`) and `vr/gpu_driver.zip` (the Turnip driver, `android/vr/gpu_driver.zip` in the repository; how it is built: "Custom graphics driver on the Quest"). `release/build_android_sdk.py` puts them into the game part.
+- **Which app is packed**: `PSPRECOMP_ANDROID_PACKAGE` (`org.psprecomp.game` or `org.psprecomp.vr`), read by `tools/android_build.py` and `setup/install.cpp`. On a PC with the release's Android part: `PSPRECOMP_ANDROID_PACKAGE=org.psprecomp.vr psp_build.py <work folder> --android ...`.
+- The game's files are in `Android/media/org.psprecomp.vr/game`. A copy in `Android/data/org.psprecomp.vr/files/game` (the cable way below) wins over it.
+
+**By cable**, with the headset in developer mode (`<work folder>` holds `disc0/` and `ms0/`):
 
 ```
 python3 games/dissidia/tools/android_install.py <work folder> --apk dissidia-vr-quest3.apk --package org.psprecomp.vr --only disc0,ms0

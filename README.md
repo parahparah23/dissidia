@@ -16,6 +16,7 @@ Download **one** file for your device (newest release):
 | **Windows** PC | [DissidiaRecomp-Setup-windows-x86_64.exe](https://github.com/schindlershadow/dissidia/releases/download/v0.1.39/DissidiaRecomp-Setup-windows-x86_64.exe) |
 | **Linux** PC / **Steam Deck** | [DissidiaRecomp-Setup-linux-x86_64](https://github.com/schindlershadow/dissidia/releases/download/v0.1.39/DissidiaRecomp-Setup-linux-x86_64) |
 | **Android** phone / handheld | [DissidiaRecomp-Setup-android.apk](https://github.com/schindlershadow/dissidia/releases/download/v0.1.39/DissidiaRecomp-Setup-android.apk) |
+| **Meta Quest 3 / 3S** (VR, experimental) | the Android app above, from the release after v0.1.39 on |
 
 1. **Run the setup.**
    - **Windows:** double-click the `.exe`. If SmartScreen warns you, click **More info > Run anyway**.

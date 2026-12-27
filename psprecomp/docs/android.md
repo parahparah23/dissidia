@@ -27,6 +27,8 @@ The launcher icon is original artwork (a crystal); the setup app and the PC wiza
 
 ## Building on the phone (the setup app)
 
+On a Quest 3 or 3S the same app builds and installs the VR version (experimental): docs/VR.md, "The app on a Quest 3".
+
 `DissidiaRecomp-Setup-android.apk` (a release asset) is an Android app that builds the game **on the phone** from your own disc image and installs it.
 No PC or terminal is involved. The app downloads its build tools (the game part of the release, below) itself.
 
