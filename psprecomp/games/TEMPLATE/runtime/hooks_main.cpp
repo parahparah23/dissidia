@@ -12,6 +12,7 @@
 //       void (*register_hooks)(uint8_t* rdram);           // after psp_hle_init(), before data sections
 //       void (*on_boot_context)(uint8_t* rdram, recomp_context* ctx);  // just before entry()
 //       void (*on_thread_start)(uint8_t* rdram, uint32_t k0_addr);     // per PSP thread
+//       const char* const* benchmark_env;                 // variables that start its heaviest scene; nullptr = none
 //   };
 //   const PspGameModule* psp_game_module();               // EXACTLY ONE strong def per build
 //
@@ -50,6 +51,7 @@ const PspGameModule g_template_module = {
     /* register_hooks  */ template_register_hooks,
     /* on_boot_context */ template_on_boot_context,
     /* on_thread_start */ template_on_thread_start,
+    /* benchmark_env   */ nullptr,
 };
 
 }  // namespace

@@ -52,6 +52,7 @@
 #include "psp_file_dialog.h"
 #include "psp_dynres.h"
 #include "psp_android.h"
+#include "psp_game_module.h"
 #include "psp_quality.h"
 #include "psp_frame_hint.h"
 
@@ -347,7 +348,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row : int { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_LOCK_RING, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_MARKS, ROW_WATER, ROW_AIR, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_LOCK_RING, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_MARKS, ROW_WATER, ROW_AIR, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -584,34 +585,102 @@ void quality_choose(int q) {   // the row: the preset's values replace the playe
     if (!caps || g_fps.count < 1) return;
     fps_apply();
 }
+// One preset (or test step) measured in the running fight: `apply` it, two seconds for the new targets and programs, then `secs` of numbers. A pause or the end of the fight starts the step again.
+struct QualityMeter { int phase = 0; int64_t t0 = 0, sec = 0; uint32_t n0 = 0, nsec = 0; double gpu0 = 0, low = 0, fps = 0, gpu = 0; };
+template <class F> bool quality_measure(QualityMeter& m, double secs, F apply) {   // true once: fps, low (the slowest second) and gpu (ms per picture) are there
+    const int64_t now = now_ms(); double gpu = 0; const uint32_t n = ge_draw_pictures(&gpu);
+    if (!g_in_game.load() || !ge_draw_perf_gameplay() || g_open.load()) { m.phase = 0; return false; }
+    if (m.phase == 0) { apply(); m.t0 = now; m.phase = 1; return false; }
+    if (m.phase == 1) {
+        if (now - m.t0 >= 2000) { m.t0 = m.sec = now; m.n0 = m.nsec = n; m.low = 1e9; m.gpu0 = gpu; m.phase = 2; }
+        return false;
+    }
+    if (now - m.sec >= 1000) { m.low = std::min(m.low, 1000.0 * (n - m.nsec) / double(now - m.sec)); m.sec = now; m.nsec = n; }
+    if (now - m.t0 < int64_t(secs * 1000)) return false;
+    m.fps = 1000.0 * (n - m.n0) / double(now - m.t0); m.gpu = (gpu - m.gpu0) / std::max(1u, n - m.n0); m.low = std::min(m.low, m.fps); m.phase = 0;
+    return true;
+}
 // PSPRECOMP_TEST_QUALITY_CYCLE=<seconds>:<step>;<step>..., a step = <preset>[,<row>=<value>][,replay=0|1]: the presets in turn, that long each, over and over, in one
 // fight, so that they are compared on the same fight. Nothing is saved. [QCYCLE] lines: pictures per second, the slowest second, GPU time per picture.
 void quality_cycle_tick() {
     static const char* const env = std::getenv("PSPRECOMP_TEST_QUALITY_CYCLE");
     if (!env) return;
-    static std::vector<std::string> steps; static double secs = 0; static size_t at = 0; static int64_t t0 = 0, sec = 0; static uint32_t n0 = 0, nsec = 0; static double gpu0 = 0, low = 0; static int phase = 0;
+    static std::vector<std::string> steps; static double secs = 0; static size_t at = 0; static QualityMeter m;
     if (steps.empty()) {
         char* e = nullptr; secs = std::max(1.0, std::strtod(env, &e));
         std::stringstream ss(*e ? e + 1 : e); for (std::string x; std::getline(ss, x, ';');) steps.push_back(x);
         if (steps.empty()) steps = {"auto"};
     }
-    const int64_t now = now_ms(); double gpu = 0; const uint32_t n = ge_draw_pictures(&gpu);
-    if (!g_in_game.load() || !ge_draw_perf_gameplay() || g_open.load()) { phase = 0; return; }
-    if (phase == 0) {   // next step
+    const std::string& step = steps[at % steps.size()];
+    if (!quality_measure(m, secs, [&] {
         g_quality_cycling = true; g_quality_test.clear();
-        std::stringstream ss(steps[at % steps.size()]); std::string x; std::getline(ss, x, ','); g_quality = psp_quality_parse(x.c_str());
+        std::stringstream ss(step); std::string x; std::getline(ss, x, ','); g_quality = psp_quality_parse(x.c_str());
         int replay = -1;
         while (std::getline(ss, x, ',')) if (const size_t q = x.find('='); q != std::string::npos) { if (x.compare(0, q, "replay")) g_quality_test[x.substr(0, q)] = x.substr(q + 1); else replay = std::atoi(x.c_str() + q + 1); }
         ge_draw_test_replay(replay);
-        quality_apply(); t0 = now; phase = 1;
-    } else if (phase == 1) {   // new targets, programs
-        if (now - t0 >= 2000) { t0 = sec = now; n0 = nsec = n; low = 1e9; phase = 2; gpu0 = gpu; }
-    } else {
-        if (now - sec >= 1000) { low = std::min(low, 1000.0 * (n - nsec) / double(now - sec)); sec = now; nsec = n; }
-        if (now - t0 < int64_t(secs * 1000)) return;
-        std::fprintf(stderr, "[QCYCLE] %s | %.1f fps | slowest second %.1f | GPU %.2f ms\n", steps[at % steps.size()].c_str(), 1000.0 * (n - n0) / double(now - t0), low, (gpu - gpu0) / std::max(1u, n - n0));
-        ++at; phase = 0;
+        quality_apply();
+    })) return;
+    std::fprintf(stderr, "[QCYCLE] %s | %.1f fps | slowest second %.1f | GPU %.2f ms\n", step.c_str(), m.fps, m.low, m.gpu);
+    ++at;
+}
+// ---- Graphics > Benchmark (docs/GRAPHICS.md "Benchmark"): the game starts again, straight into its heaviest scene (PspGameModule::benchmark_env), with saving off. Low to Ultra,
+// twice round, then the results (dialog 10), the question whether to send them (11), and another start for the normal game. Windows and Android cannot start themselves: the player is
+// asked to (13 before, 12 after) ----
+struct Bench { bool on = false, over = false, sending = false; int cap = 0, step = 0, pick = PSP_Q_LOW, pick_fps = 60; int64_t left_at = 0, leave_at = 0; QualityMeter m; int n[PSP_Q_COUNT] = {}; double fps_sum[PSP_Q_COUNT] = {}, gpu_sum[PSP_Q_COUNT] = {}, low[PSP_Q_COUNT] = {}; } g_bench;
+bool g_bench_boot = false;             // this start is the benchmark's
+std::atomic<int> g_bench_sent{0};      // 1 sent, -1 not sent (the sending thread)
+void bench_boot_env() {                // at the end of the early load: over the player's launch options and saved settings
+    if (!g_bench_boot) return;
+    for (const char* const* e = psp_game_module()->benchmark_env; *e; ++e) { const std::string kv = *e; const size_t q = kv.find('='); psp_plat::setenv_(kv.substr(0, q).c_str(), kv.c_str() + q + 1); }
+    psp_plat::setenv_("PSPRECOMP_NO_SAVE", "1");
+    std::fprintf(stderr, "[BENCH] this start is the benchmark\n");
+}
+void bench_start() {
+    g_bench.on = true; g_bench.cap = fps_default(false);
+    if (g_fps.set) g_fps.set(g_bench.cap);   // what the screen can show
+    std::fprintf(stderr, "[BENCH] started, at most %d fps\n", g_bench.cap);
+}
+bool bench_measured(int q) { return g_bench.n[q] > 0; }
+bool bench_tick() {   // true: it is over
+    Bench& b = g_bench;
+    if (!b.on) return false;
+    const int64_t now = now_ms();
+    if (g_in_game.load()) b.left_at = 0; else if (!b.left_at) b.left_at = now;
+    const bool stop = g_open.load() || (b.left_at && now - b.left_at > 5000);   // by the player (this menu), or the battle is over for good
+    constexpr int kFirst = PSP_Q_LOW, kSteps = PSP_Q_COUNT - PSP_Q_LOW;
+    if (!stop) {
+        // a preset far too heavy for the device is not made worse by the ones above it
+        while (b.step < 2 * kSteps) { const int q = kFirst + b.step % kSteps; if (q > kFirst && ((bench_measured(q - 1) && b.low[q - 1] < 25) || (b.step >= kSteps && !bench_measured(q)) || (!bench_measured(q - 1)))) ++b.step; else break; }
+        if (b.step < 2 * kSteps) {
+            const int q = kFirst + b.step % kSteps;
+            if (!quality_measure(b.m, 4, [&] {
+                g_quality_cycling = true; g_quality = q; g_psp_battery_saver = false; quality_apply();
+                ge_draw_toast((std::string("Benchmark ") + std::to_string(b.step + 1) + " of " + std::to_string(2 * kSteps) + ": " + quality_name(q)).c_str(), 5000);
+            })) return false;
+            b.low[q] = b.n[q] ? std::min(b.low[q], b.m.low) : b.m.low; ++b.n[q]; b.fps_sum[q] += b.m.fps; b.gpu_sum[q] += b.m.gpu;
+            std::fprintf(stderr, "[BENCH] %s | %.1f fps | slowest second %.1f | GPU %.2f ms\n", quality_name(q), b.m.fps, b.m.low, b.m.gpu);
+            ++b.step;
+            return false;
+        }
     }
+    b.on = false; b.over = true;
+    if (b.step < kSteps) { std::fprintf(stderr, "[BENCH] stopped\n"); return true; }
+    PspBench r[PSP_Q_COUNT];
+    for (int q = kFirst; q < PSP_Q_COUNT; ++q) if (b.n[q]) r[q] = {b.fps_sum[q] / b.n[q], b.low[q]};
+    b.pick = psp_bench_pick(r, b.cap); b.pick_fps = psp_bench_fps(r[b.pick].fps, b.cap);
+    g_quality = b.pick; quality_apply();   // the questions at a speed the device can do; saved only by "Use these"
+    std::fprintf(stderr, "[BENCH] done: %s at %d fps\n", quality_name(b.pick), b.pick_fps);
+    return true;
+}
+std::string bench_text() {
+    std::string t; char l[120];
+    for (int q = PSP_Q_LOW; q < PSP_Q_COUNT; ++q) {
+        if (g_bench.n[q]) std::snprintf(l, sizeof l, "%s: %.0f fps, slowest second %.0f\n", quality_name(q), g_bench.fps_sum[q] / g_bench.n[q], g_bench.low[q]);
+        else std::snprintf(l, sizeof l, "%s: skipped, too heavy\n", quality_name(q));
+        t += l;
+    }
+    std::snprintf(l, sizeof l, "Best for this device: %s with a battle frame cap of %d fps.", quality_name(g_bench.pick), g_bench.pick_fps);
+    return t + l;
 }
 int g_pending_wide = -1;               // widescreen (0 / 1) waiting for the game to park, -1 = none
 
@@ -2437,6 +2506,13 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Quality\nSets render scale, anti-aliasing, texture filtering, shadows, reflections and the stage effects together. Automatic picks by your graphics chip, processor and memory. Battery Saver turns effects off and caps the game at 30 fps. Every row can still be changed by itself (\"custom\"); choosing a quality again takes those changes back.";
             break;
         }
+        case ROW_BENCH: {
+            m.label = "Benchmark";
+            m.value = psp_vr::headset_wanted() ? "Not in a headset" : "Start";
+            m.help = "Benchmark\nStarts the game again in a test battle, 3 against 3, and tries Low to Ultra there: about a minute, nothing to do. Then shows how fast each one was and which suits this device. "
+                     "Nothing changes unless you say so.";
+            break;
+        }
         case ROW_SUB_RT: {
             static const char* const k_rq[4] = {"Off", "Low", "Medium", "High"};
             const bool avail = psp_rt_available();
@@ -2979,7 +3055,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r >= ROW_DBG0 && r <= ROW_DBG_END) return K::Toggle;
     if (r >= ROW_CHEAT0 && r <= ROW_CHEAT_END) return K::Action;
     if (r >= ROW_GRP0 && r <= ROW_GRP_END) return K::Submenu;
-    if (r == ROW_RESET_ALL || r == ROW_RESET_DEFAULTS || r == ROW_REP_SEND) return K::Action;
+    if (r == ROW_RESET_ALL || r == ROW_RESET_DEFAULTS || r == ROW_REP_SEND || r == ROW_BENCH) return K::Action;
     if (r == ROW_REPORT) return K::Submenu;
     if (r == ROW_REP_TITLE || r == ROW_REP_DESC) return K::Text;
     if (r == ROW_REP_FILES || r == ROW_REP_STATUS) return K::Info;
@@ -4209,7 +4285,7 @@ void build_rows() {
         if (psp_vr::headset()) { add(ROW_VR_VIEW); add(ROW_VR_DIRS); add(ROW_VR_COMFORT); add(ROW_VR_HUD_SIZE); add(ROW_VR_HUD_DIST); add(ROW_VR_WIN_W); add(ROW_VR_WIN_H); add(ROW_VR_HUD_AROUND); add(ROW_VR_MENUS); if (psp_vr::next_rate(0, 1)) add(ROW_VR_RATE); add(ROW_DYNRES); if (can_foveate()) add(ROW_VR_FOVEA); }
         break;
     case PAGE_GRAPHICS:
-        add(ROW_QUALITY);
+        add(ROW_QUALITY); if (psp_game_module()->benchmark_env) add(ROW_BENCH);
         add(ROW_SEC_QUALITY); add(ROW_SCALE_MENU); add(ROW_SCALE); add(ROW_DYNRES); add(ROW_ANISO); add(ROW_SOFT); add(ROW_BLOOM);
         add(ROW_SEC_AA); add(ROW_AA); add(ROW_SHARP);
         texpacks_refresh();
@@ -4606,6 +4682,28 @@ void reset_all_settings() {   // System > Reset to Default Settings: settings.in
     g_restart_pending = true;   // most of the rest is read at the start
     ge_draw_toast("Settings reset to default", 2500);
 }
+void bench_send() {   // the results and what the device is; no logs, no names (psp_report.cpp leaves the files out for this kind)
+    psp_report::Params p; p.kind = "benchmark"; p.title = "Benchmark"; p.include_dump = false;
+    const PspHardware h = quality_hardware();
+    char v[120];
+    std::snprintf(v, sizeof v, "%s, %.1f GB video memory, %d threads, %.1f GB memory", h.discrete ? "card" : h.ray_query ? "shared, ray query" : "shared", h.vram_gb, h.threads, h.ram_gb);
+    p.extra.push_back({"hardware", v});
+    int dw = 0, dh = 0; if (SDL_Window* w = win()) psp_gl_drawable_size(w, &dw, &dh);
+    p.extra.push_back({"resolution", std::to_string(dw) + "x" + std::to_string(dh)});
+    p.extra.push_back({"renderer", renderer_vulkan_at_start() ? "Vulkan" : "OpenGL"});
+    p.extra.push_back({"stage", std::to_string(psp_stage_id())});
+    p.extra.push_back({"most_fps", std::to_string(g_bench.cap)});
+    p.extra.push_back({"frame_generation", std::to_string(int(frame_gen_choice()))});
+    for (int q = PSP_Q_LOW; q < PSP_Q_COUNT; ++q) if (g_bench.n[q]) {
+        std::snprintf(v, sizeof v, "%.1f fps, slowest second %.1f, GPU %.2f ms", g_bench.fps_sum[q] / g_bench.n[q], g_bench.low[q], g_bench.gpu_sum[q] / g_bench.n[q]);
+        p.extra.push_back({k_quality_keys[q], v});
+    }
+    p.extra.push_back({"advice", std::string(k_quality_keys[g_bench.pick]) + " " + std::to_string(g_bench.pick_fps)});
+    p.retry = false;   // the game is about to close
+    g_bench.sending = true;
+    ge_draw_toast("Sending the benchmark results...", 60000);
+    psp_report::send_background(p, [](bool ok) { g_bench_sent = ok ? 1 : -1; });
+}
 // ---- the crash question (g_dlg_kind 2): shown once at start when the run before ended abnormally (psp_crashreport.cpp) ----
 void crash_send() {
     const psp_crash::Previous& pv = psp_crash::previous();
@@ -4748,8 +4846,22 @@ std::vector<std::string> dialog_buttons() {
     if (g_dlg_kind == 7) return {"Delete", "Keep"};
     if (g_dlg_kind == 8) return {"Apply", "Cancel"};
     if (g_dlg_kind == 9) return {"Quit", "Stay"};
+    if (g_dlg_kind == 10) return {"Use these", "Keep mine"};
+    if (g_dlg_kind == 11) return {"Send", "Don't send"};
+    if (g_dlg_kind == 12) return {"Close the game"};
+    if (g_dlg_kind == 13) return {restart_supported() ? "Start" : "Close the game", "Cancel"};
     if (restart_supported()) return {"Restart now", "Later"};
     return {"OK"};
+}
+void quit_now(const char* why) {
+    std::fprintf(stderr, "[SETTINGS] quit %s\n", why);
+    psp_crash::mark_clean_exit();
+    g_should_exit.store(true);
+    set_open(false);
+}
+void bench_leave() {   // back to the normal game
+    if (restart_supported()) { set_open(false); g_bench.leave_at = now_ms() + (g_bench.sending ? 70000 : 0); return; }
+    g_dlg_kind = 12; g_dlg_open = true; g_dlg_sel = 0; g_dirty = true;
 }
 void dialog_choose(int i) {
     const std::vector<std::string> b = dialog_buttons();
@@ -4772,10 +4884,35 @@ void dialog_choose(int i) {
     if (g_dlg_kind == 9) {
         g_dlg_kind = 0; g_dirty = true;
         if (i != 0) return;
-        std::fprintf(stderr, "[SETTINGS] quit from the settings menu\n");
-        psp_crash::mark_clean_exit();
-        g_should_exit.store(true);
+        quit_now("from the settings menu");
+        return;
+    }
+    if (g_dlg_kind == 10) {
+        if (i == 0) {
+            quality_choose(g_bench.pick);
+            if (g_fps.set) { g_fps.set(g_bench.pick_fps); save(fps_key(false), std::to_string(g_bench.pick_fps)); }
+        }
+        g_dlg_kind = 11; g_dlg_open = true; g_dlg_sel = 0; g_dirty = true;   // Send is pre-selected, Back means Don't send
+        return;
+    }
+    if (g_dlg_kind == 11) {
+        g_dlg_kind = 0; g_dirty = true;
+        if (i == 0) bench_send();
+        bench_leave();
+        return;
+    }
+    if (g_dlg_kind == 12) {
+        g_dlg_kind = 0; g_dirty = true;
         set_open(false);
+        g_bench.leave_at = now_ms() + (g_bench.sending ? 70000 : 0);   // (the upload gives up after 60 s)
+        return;
+    }
+    if (g_dlg_kind == 13) {
+        g_dlg_kind = 0; g_dirty = true;
+        if (i != 0) return;
+        save("benchmark_start", "1");
+        if (restart_supported()) { restart_now(); return; }   // only returns when it failed
+        quit_now("for the benchmark");
         return;
     }
     if (restart_supported() && i == 0) { restart_now(); return; }   // only returns when it failed
@@ -5003,6 +5140,35 @@ void set_open(bool open) {
     }
 }
 void open_unasked() { g_device = psp_input_device(); set_open(true); }   // not by a button of its own (which tells the device): the hints name what the player uses
+void bench_boot_tick() {
+    if (!g_bench_boot) return;
+    static const int64_t t0 = now_ms(); static int64_t ready = 0;
+    const int64_t now = now_ms();
+    if (!g_bench.on && !g_bench.over) {   // three seconds into the battle; a device that never gets there (no save to load) goes back
+        if (g_open.load() || !g_in_game.load() || !ge_draw_perf_gameplay()) ready = 0; else if (!ready) ready = now; else if (now - ready > 3000) bench_start();
+        if (now - t0 > 180000) { g_bench.over = true; std::fprintf(stderr, "[BENCH] the battle did not start\n"); }
+    }
+    static bool shown = false;
+    if ((bench_tick() || g_bench.over) && !shown) {
+        shown = true;
+        if (!g_open.load()) open_unasked();
+        g_dlg_hover = -1; g_gate_dirty.store(true);
+        if (g_bench.step >= PSP_Q_COUNT - PSP_Q_LOW) { g_dlg_kind = 10; g_dlg_open = true; g_dlg_sel = 0; g_dirty = true; }
+        else { ge_draw_toast("Benchmark stopped", 3000); bench_leave(); }
+    }
+    if (const int sent = g_bench_sent.exchange(0)) {
+        ge_draw_toast(sent > 0 ? "Benchmark results sent. Thank you!" : "The benchmark results could not be sent", 4000);
+        g_bench.sending = false;
+        if (g_bench.leave_at) g_bench.leave_at = now + 2500;
+    }
+    if (g_bench.leave_at && now >= g_bench.leave_at) { g_bench.leave_at = 0; if (restart_supported()) restart_now(); quit_now("after the benchmark"); }
+    // test rigs: PSPRECOMP_TEST_BENCH=<a><b>: answers the two questions 3 s after they came (0 = first button), then "Close the game"
+    static const char* const t = std::getenv("PSPRECOMP_TEST_BENCH");
+    static int64_t since = 0; static int kind = 0;
+    if (!t || !t[0] || !t[1] || !g_dlg_open || g_dlg_kind < 10 || g_dlg_kind > 12) return;
+    if (kind != g_dlg_kind) { kind = g_dlg_kind; since = now; }
+    else if (now - since > 3000) { kind = 0; dialog_choose(g_dlg_kind == 12 ? 0 : t[g_dlg_kind - 10] - '0'); }
+}
 void finish_close() {   // the close animation has ended: give the game back
     g_closing = false;
     g_open = false;
@@ -5270,6 +5436,7 @@ void confirm_row() {
     case ROW_SUB_ADV_CTRL: enter_sub(PAGE_ADV_CTRL); return;
     case ROW_SUB_ADV_GFX: enter_sub(PAGE_ADV_GFX); return;
     case ROW_SUB_ADV_FX: enter_sub(PAGE_ADV_FX); return;
+    case ROW_BENCH: if (!psp_vr::headset_wanted()) { g_dlg_kind = 13; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; } return;
     case ROW_QUALITY: change(g_quality >= PSP_Q_ULTRA ? PSP_Q_AUTO - PSP_Q_ULTRA : 1); return;
     case ROW_KEYS_INFO: enter_sub(PAGE_KEYS); return;
     case ROW_REPORT: enter_sub(PAGE_REPORT); return;
@@ -5731,6 +5898,11 @@ void psp_settings_load_early() {
     e = ENV_HOT("PSPRECOMP_SWAP_AB");
     g_confirm_cross = !(e && e[0] && e[0] != '0');
     read_file();
+    if (auto b = g_saved.find("benchmark_start"); b != g_saved.end()) {   // once
+        g_bench_boot = psp_game_module()->benchmark_env != nullptr;
+        g_saved.erase(b); write_file("benchmark_start", "");
+    }
+    struct AtEnd { ~AtEnd() { bench_boot_env(); } } at_end;
     for (int i = 0; i < 4; i++) { const char* e = std::getenv(k_hdr_env[i]); g_hdr_launch[i] = e ? e : ""; }
     if (keep_logs_on()) psp_keeplogs_archive_async();   // gzip the run before (prev_run.log) into logs/, off the startup path
     { auto co = g_saved.find("cloud_offer"); g_cloud_offer_on = co == g_saved.end() || co->second != "0"; }
@@ -6174,7 +6346,8 @@ int psp_settings_due_ms() { return int(std::clamp<int64_t>(g_draw_at - now_ms(),
 void psp_settings_tick() {
     if (static int hz = -1; hz < 0 || (g_quality == PSP_Q_AUTO && psp_vr::headset_wanted() && hz != quality_hz())) { hz = quality_hz(); quality_apply(); }   // Automatic needs the graphics device, which is up now; in a headset it goes by the refresh rate
     quality_cycle_tick();
-    default_frame_rate_tick();
+    bench_boot_tick();
+    if (!g_bench_boot) default_frame_rate_tick();
     frame_gen_tick();
     vr_seen_tick();
     hdr_display_tick();
@@ -6300,7 +6473,7 @@ void psp_settings_tick() {
             g_pending_rs = 0;
         }
     }
-    const bool dyn = g_dynres && g_in_game.load() && renderer_vulkan_at_start();
+    const bool dyn = g_dynres && !g_bench_boot && g_in_game.load() && renderer_vulkan_at_start();
     const int cap = g_fps.get ? g_fps.get() : psp_vr::headset() ? 1000 : 30;
     int goal = psp_vr::headset() ? psp_dynres_goal(cap, 1, psp_vr::shown_rate(), 0) : psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps());
     if (goal > 0) goal = psp_fg_goal(goal);   // Frame Generation 2x / 3x / 4x: only the real frames have to reach their share
@@ -6473,6 +6646,11 @@ void psp_settings_tick() {
                     : g_dlg_kind == 1 ? "Set every setting on the Debug page back to its default?\nThe Tag Team switches and the developer options too."
                     : restart_supported() ? "Some of the changes only apply the next time the game starts.\nRestart now? Anything not saved in the game is lost."
                                           : "Some of the changes only apply the next time the game starts.\nStart the game again to use them.";
+        if (g_dlg_kind == 10) { sc.dlg.title = "Benchmark results"; sc.dlg.text = bench_text(); }
+        if (g_dlg_kind == 11) { sc.dlg.title = "Send the results to the developers?"; sc.dlg.text = "They help to choose better default settings.\nSent: the results, this device's model, processor, graphics chip and driver, and the game's version and mods.\nNo name, no logs, no saves."; }
+        if (g_dlg_kind == 12) { sc.dlg.title = "Benchmark finished"; sc.dlg.text = "Close the game and open it again to play."; }
+        if (g_dlg_kind == 13) { sc.dlg.title = "Benchmark"; sc.dlg.text = restart_supported() ? "The game starts again in a test battle of about a minute, then shows the results.\nAnything not saved in the game is lost."
+                : "The test battle runs the next time the game starts, about a minute, then shows the results.\nClose the game now and open it again.\nAnything not saved in the game is lost."; }
         sc.dlg.buttons = dialog_buttons();
         sc.dlg.sel = g_dlg_sel; sc.dlg.hover = g_dlg_hover;
     } else if (signin_qr_dlg(&sc.dlg)) {

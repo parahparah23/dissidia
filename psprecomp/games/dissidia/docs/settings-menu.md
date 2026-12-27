@@ -105,6 +105,7 @@ Rarely used options sit in an **Advanced** row at the bottom of their category (
 - **Network > Advanced**: Send Sync Problem Logs, the PPSSPP compatible options (Port Offset, Minimum Timeout, Forced First Connect, UPnP, UPnP Use Original Port, Nickname, MAC Address, WLAN Channel, Extras, Packet Relay; PRO Adhoc Server mode only) and the spectator site's Spectator Server, Show Recovery Code, Reconnect With Recovery Code and Delete My Shared Matches. The category keeps the connection (mode, server, room, delay, rollback, status, UPnP in direct mode, ping), the PPSSPP compatible server rows, Share My Online Matches / Name / Rank / background notifications, Manage My Matches On The Web, Link My Discord and Discord status.
 - **Controls > Advanced**: Player 1 Controller, L / R Buttons, Two-Button Timing (the chord window), Test Controls.
 - **Effects > Advanced**: one row per stage effect (Raised Surfaces, Grass, Trees, Crystals, Hit Marks, Water, Air: `k_stage_fx`), each with Off / Low / Medium / High. They follow **Graphics > Quality** until changed (`docs/GRAPHICS.md` "Quality presets").
+- **Graphics > Benchmark** (under Quality): a question, then the game starts again in a test battle and shows which quality and frame cap suit the device (`docs/GRAPHICS.md` "Benchmark"). Dialog kinds 13 (before), 10 (results), 11 (send?), 12 (close the game: Windows, Android).
 - **Graphics > Advanced**: Graphics API (Android / Vulkan builds that offer it) and Install / Delete a Texture Pack.
 
 ## Categories, restart and mods

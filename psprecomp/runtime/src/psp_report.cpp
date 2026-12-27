@@ -638,7 +638,7 @@ bool build_zip(const Params& p, const Pairs& system, const std::vector<uint8_t>&
     Zip z;
     std::string note, files_json;
     const size_t reserve = 96 * 1024;   // report.json
-    for (const Src& s : sources(p.crash_since, !p.log_mark.empty())) {
+    if (p.kind != "benchmark") for (const Src& s : sources(p.crash_since, !p.log_mark.empty())) {   // (a benchmark: its numbers only)
         std::string t;
         if (!p.log_mark.empty() && s.tail == kLogTail ? !read_match_log(s.path, p.log_mark, &t) : !read_tail(s.path, s.tail, &t)) continue;
         t = scrub(t);
@@ -738,7 +738,7 @@ void send_background(const Params& p, void (*done)(bool ok)) {
         std::string notes;
         bool ok = false;
         if (build_zip(pc, sys, {}, &zip, &notes)) {
-            for (int attempt = 0; attempt < 2 && !ok; attempt++) {
+            for (int attempt = 0; attempt < (pc.retry ? 2 : 1) && !ok; attempt++) {
                 if (attempt) std::this_thread::sleep_for(std::chrono::seconds(120));   // the one retry (network or service was down)
                 for (int i = 0; pc.hold && pc.hold() && i < 1800; i++) std::this_thread::sleep_for(std::chrono::seconds(1));
                 Status res;

@@ -474,9 +474,16 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
 }
 
 void testdrive_load(const char* path) {
-    std::ifstream in(path);
-    if (!in) { std::fprintf(stderr, "[TEST] cannot read script %s\n", path); return; }
-    parse_script(in, g_test_events);
+    std::ifstream in;
+    std::stringstream own;   // "benchmark": the player's fighter runs about and attacks for four minutes (Settings > Graphics > Benchmark)
+    const bool bench = !std::strcmp(path, "benchmark");
+    if (bench) for (int t = 1500, k = 0; t < 240000; t += 1500, ++k) {
+        static const char* const dir[4] = {"255 128", "30 30", "0 128", "230 30"};
+        own << t << " analog " << dir[k % 4] << '\n';
+        for (int i = 0; i < 3; ++i) own << t + 300 + 350 * i << " tap " << ((k + i) % 3 ? "CROSS" : k % 2 ? "SQUARE" : "CIRCLE") << " 80\n";
+    } else in.open(path);
+    if (!bench && !in) { std::fprintf(stderr, "[TEST] cannot read script %s\n", path); return; }
+    parse_script(bench ? static_cast<std::istream&>(own) : in, g_test_events);
     // a script with relative events keeps its file order (the times only mean something after the sync before them)
     if (!g_test_has_rel) std::stable_sort(g_test_events.begin(), g_test_events.end(), [](const TestEvent& x, const TestEvent& y) { return x.t < y.t; });
     std::fprintf(stderr, "[TEST] script %s: %zu events\n", path, g_test_events.size());

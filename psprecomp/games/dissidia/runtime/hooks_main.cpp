@@ -503,11 +503,18 @@ void dissidia_on_boot_context(uint8_t* rdram, recomp_context* /*ctx*/) {
 }
 void dissidia_on_thread_start(uint8_t* /*rdram*/, uint32_t /*k0_addr*/) {}
 
+// A 3v3 with everybody fighting on the Phantom Train (stage list index 17), the slowest of the stages (docs/GRAPHICS.md "Quality presets").
+const char* const k_benchmark[] = {
+    "PSPRECOMP_TEST_FAST_BOOT=1", "PSPRECOMP_TAGTEAM_SPLOBBY_OFF=1", "PSPRECOMP_TEST_FB_CPU=22", "PSPRECOMP_TEST_FB_STAGE=17", "PSPRECOMP_TEST_PLAYER_CHAR=15",
+    "PSPRECOMP_TAGTEAM=1", "PSPRECOMP_TAGTEAM_3V3=1", "PSPRECOMP_TAGTEAM_CLONES=1", "PSPRECOMP_TAGTEAM_PARTNER_CHAR=31", "PSPRECOMP_TAGTEAM_ENEMY2_CHAR=27",
+    "PSPRECOMP_TAGTEAM_NOBANTER=1", "PSPRECOMP_TEST_SCRIPT=benchmark", "PSPRECOMP_L30_PACE=clock", nullptr};
+
 const PspGameModule g_module = {
     /* id              */ "dissidia",
     /* register_hooks  */ dissidia_register_hooks,
     /* on_boot_context */ dissidia_on_boot_context,
     /* on_thread_start */ dissidia_on_thread_start,
+    /* benchmark_env   */ k_benchmark,
 };
 
 }  // namespace

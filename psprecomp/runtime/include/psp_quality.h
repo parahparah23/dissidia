@@ -60,5 +60,15 @@ inline int psp_default_fps(int hz, int threads, bool shared) {
     const int f = hz <= 0 ? 60 : (hz < 240 ? hz + 27 : 240) / 30 * 30, most = threads > 0 && threads < 4 ? 60 : shared ? 120 : 240;
     return f < 30 ? 30 : f < most ? f : most;
 }
+/// Settings > Graphics > Benchmark: what one preset did, average and slowest second in frames per second (fps 0: not measured).
+struct PspBench { double fps = 0, low = 0; };
+/// The highest preset that keeps 60 in its slowest second (57: a screen's 60 with a frame lost), or nearly the cap where that is lower; else Low.
+inline int psp_bench_pick(const PspBench (&b)[PSP_Q_COUNT], int cap) {
+    int best = PSP_Q_LOW;
+    for (int q = PSP_Q_MEDIUM; q < PSP_Q_COUNT; ++q) if (b[q].fps > 0 && b[q].low >= (cap < 60 ? 0.95 * cap : 57)) best = q;
+    return best;
+}
+/// The cap that goes with it: the next multiple of 30 above its average, between 30 and the most the screen shows (cap).
+inline int psp_bench_fps(double fps, int cap) { const int f = (int(fps) + 27) / 30 * 30; return f < 30 ? 30 : f < cap ? f : cap; }
 /// The frame cap while Battery Saver is on: the one set since then, else 30.
 inline int psp_battery_fps(int saved) { return saved > 0 ? saved : 30; }

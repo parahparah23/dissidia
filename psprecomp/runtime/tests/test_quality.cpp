@@ -40,6 +40,11 @@ int main() {
     for (const auto& [hz, fps] : {std::pair{0, 60}, {30, 30}, {48, 60}, {59, 60}, {60, 60}, {75, 90}, {90, 90}, {119, 120}, {120, 120}, {144, 150}, {165, 180}, {240, 240}, {360, 240}})   // the display's rate, never under it
         CHECK(psp_default_fps(hz, 16, false) == fps);
     CHECK(psp_default_fps(165, 8, true) == 120 && psp_default_fps(90, 8, true) == 90 && psp_default_fps(144, 2, false) == 60 && psp_default_fps(144, 0, false) == 150);
+    {   // the benchmark's advice, with the numbers of 27 Dec (docs/GRAPHICS.md): battery, Low, Medium, High, Ultra
+        const PspBench deck[] = {{}, {87, 77}, {85, 69}, {33, 16}, {}}, pixel[] = {{}, {76, 62}, {54, 49}, {17, 13}, {}}, gre[] = {{}, {240, 240}, {240, 240}, {229, 173}, {184, 158}}, slow[] = {{}, {28, 21}, {}, {}, {}}, tv[] = {{}, {60, 58}, {60, 58}, {59, 57.5}, {41, 30}};
+        CHECK(psp_bench_pick(deck, 90) == PSP_Q_MEDIUM && psp_bench_pick(pixel, 120) == PSP_Q_LOW && psp_bench_pick(gre, 240) == PSP_Q_ULTRA && psp_bench_pick(slow, 60) == PSP_Q_LOW && psp_bench_pick(tv, 60) == PSP_Q_HIGH);
+        CHECK(psp_bench_fps(85, 90) == 90 && psp_bench_fps(76, 120) == 90 && psp_bench_fps(184, 240) == 210 && psp_bench_fps(28, 60) == 30 && psp_bench_fps(59, 60) == 60 && psp_bench_fps(117, 120) == 120 && psp_bench_fps(60, 120) == 60);
+    }
     CHECK(psp_battery_fps(0) == 30 && psp_battery_fps(60) == 60);   // Battery Saver's frame cap, and one the player set while it is on
     {   // a headset: never the one-eyed effects; a standalone one is sharper the lower its rate is, and a preset picked by hand keeps its own scale (psp_settings.cpp quality_value)
         const auto scale = [](int hz) { const char* v = psp_quality_headset("render_scale", true, true, hz); return v ? std::atof(v) : 0.0; };

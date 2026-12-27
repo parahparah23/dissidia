@@ -25,6 +25,9 @@ after a lock-step match that went out of sync. Stored as <store_dir>/desync/<id>
   "gotify_url": "http://127.0.0.1:8080", "gotify_token": "<application token>"
 Own rate limits (DESYNC_PER_IP_HOUR/DAY, DESYNC_ALL_DAY), apart from the normal ones.
 Same build + same first field from the same IP within 10 minutes: stored, one Gotify. List: report_service.py desyncs [--since N]  (N = hours, default 48)
+Kind "benchmark" (Settings > Graphics > Benchmark, sent only when the player agrees): one line in <store_dir>/benchmark/index.jsonl with the "system"
+pairs of report.json (device, graphics chip, driver, version, mods, the numbers). No zip, no IP address, no GitHub issue; it shares the desync
+reports' limits. List: report_service.py benchmarks
 Runs on 127.0.0.1 behind Apache (ProxyPass), stdlib only.
 """
 import hashlib, hmac, http.server, io, json, os, re, secrets, socketserver, sys, threading, time, urllib.request, zipfile
@@ -230,6 +233,34 @@ def list_desyncs(hours):
                   e.get("build"), e.get("mode"), e.get("first_frame"), e.get("first_field") or e.get("fields"), e.get("count")))
 
 
+def benchmark_index():
+    d = os.path.join(CFG["store_dir"], "benchmark")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, "index.jsonl")
+
+
+def handle_benchmark(r):
+    s = r.get("system") if isinstance(r.get("system"), dict) else {}
+    line = json.dumps({"time": int(time.time()), "system": {clean(k, 40): clean(v, 200).replace("\n", " ") for k, v in list(s.items())[:40]}})
+    with LOCK, open(benchmark_index(), "a") as f:
+        f.write(line + "\n")
+
+
+def list_benchmarks():
+    if not os.path.isfile(benchmark_index()):
+        return
+    for line in open(benchmark_index()):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        s = e["system"]
+        print("%s  %s  %s  %s  stage %s  at most %s fps" % (time.strftime("%Y-%m-%d %H:%M", time.localtime(e["time"])), s.get("version"), s.get("device_model"), s.get("gpu"), s.get("stage"), s.get("most_fps")))
+        for q in ("low", "medium", "high", "ultra"):
+            print("    %-7s %s" % (q, s.get(q, "skipped")))
+        print("    advice  %s" % s.get("advice"))
+
+
 def clean(s, n):
     s = "".join(ch for ch in str(s) if ch == "\n" or ch == "\t" or ord(ch) >= 32)[:n]
     return s.replace("@", "@​")   # no mentions / pings from player text
@@ -314,8 +345,16 @@ class H(http.server.BaseHTTPRequestHandler):
             r = read_report(body)
         except Exception as e:
             return self.reply(400, {"ok": False, "error": "not a valid report zip (%s)" % e.__class__.__name__})
-        if not rate_ok(self.ip(), r.get("kind") == "auto-desync"):
+        if not rate_ok(self.ip(), r.get("kind") in ("auto-desync", "benchmark")):
             return self.reply(429, {"ok": False, "error": "too many reports from here, please try again later"})
+        if r.get("kind") == "benchmark":
+            try:
+                handle_benchmark(r)
+            except OSError as e:
+                log("benchmark: %s" % e)
+                return self.reply(500, {"ok": False, "error": "could not store the results"})
+            log("benchmark stored (%d bytes)" % n)
+            return self.reply(200, {"ok": True, "stored": True})
         rid = secrets.token_hex(16)
         ct = clean_contact(r.get("contact"))
         try:
@@ -369,6 +408,9 @@ if __name__ == "__main__":
     if len(sys.argv) >= 2 and sys.argv[1] == "desyncs":
         h = float(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[2] == "--since" else 48
         list_desyncs(h)
+        raise SystemExit(0)
+    if len(sys.argv) >= 2 and sys.argv[1] == "benchmarks":
+        list_benchmarks()
         raise SystemExit(0)
     log("listening on 127.0.0.1:%d, repo %s" % (CFG["port"], CFG["repo"]))
     S(("127.0.0.1", CFG["port"]), H).serve_forever()

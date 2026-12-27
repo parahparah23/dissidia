@@ -758,7 +758,7 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   | Retroid Pocket 6 | 107 / 87 to 111 / 95 | 90 / 65 to 98 / 84 | 54 / 47 | 24 / 20 | 10 / 8 |
   | Steam Deck | 87 / 77 | 85 / 69 | 70 / 50 | 33 / 16 | 17 / 13 |
   | Pixel 10 Pro Fold, cool | 117 / 115 | 79 / 77 | none | 39 / 38 | 13 / 12 |
-  | the same, warm | 59 to 88 | 51 to 59 | none | 13 to 34 | 8 to 16 |
+  | the same, warm (Medium: 25 times in a row, five minutes) | 59 to 88 | 48 to 80, mostly 50 to 62 | none | 13 to 34 | 8 to 16 |
   | Ryzen 9600X's own graphics (2 cores) | 231 / 188 | 70 / 60 | 65 / 64 | 21 / 21 | 9 |
   | GTX 1660 Super (no ray tracing) | 177 | 139 | none | 124 / 119 | 86 / 83 |
   | RTX 3070 Laptop | 140 / 103 | 114 / 113 | 94 / 78 | 97 / 77 | 91 / 75 |
@@ -768,6 +768,13 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   What each step costs the graphics chip on top of Low (6.4 ms on the RP6, 2.2 on the Deck): filtering 4x, anti-aliasing and all stage effects under 0.6 ms, which is why Low has the first and the last;
   3x 0.7 and 1.9; ambient occlusion with contact shadows on Low about 0.3 and 1.1 (at 3x 2.6 and 2.0); reflections (SSR) 0.8 and 3.8; ray-traced shadows on Low 5.1 and 4.7, reflections 3.5 and 2.1, both 5.7 and 6.4, both on Medium 16 and 7.4.
   So ray tracing is what a shared chip cannot carry in a 3v3. On the RTX 3070 the processor is the limit: Low 160, with ambient occlusion, contact shadows and SMAA 106, with ray tracing on Medium 98, with stage effects on High 128.
+- **Benchmark** (Settings > Graphics > Benchmark, not in a headset). The game starts again, straight into its heaviest scene (`PspGameModule::benchmark_env`; Dissidia: a 3v3 on the Phantom Train with all
+  six moving), with saving off (`PSPRECOMP_NO_SAVE`), dynamic resolution off and the cap at the most the screen shows. Low to Ultra, twice round, two seconds to settle and four measured each: about 50 seconds. A preset
+  under 25 fps in its slowest second ends the round. Opening Settings stops it. Then: the results with the advice (`psp_bench_pick`: the highest preset whose slowest second is 57 or more; `psp_bench_fps`: the next multiple
+  of 30 above its average), "Use these" / "Keep mine", then whether to send them (Back = no), then the normal game again. Linux restarts itself; on Windows and Android the player is asked to close the game and open it.
+  The start is the saved key `benchmark_start=1`, removed as soon as it is read, so a crash in the benchmark is not repeated. Sent: report kind `benchmark` (device, graphics chip, driver, version, mods, the numbers; no logs, no name),
+  kept as one line each by `tools/report_service/report_service.py`, without address and without a GitHub issue; read them with `report_service.py benchmarks`.
+  27 Dec, Low / Medium / High / Ultra average fps and advice: RP6 106 / 88 / 19 / - Medium at 90; Deck 99 / 97 / 39 / 13 Medium at 120 (hidden screen of 120 Hz); RTX 3070 Laptop 148 / 141 / 132 / 113 Ultra at 120; RX 7900 GRE 239 / 239 / 239 / 214 Ultra at 240.
 - **The frame caps, until the player sets them** (`psp_default_fps`, `default_frame_rate_tick`): fights and menus follow the refresh rate of the screen the window is on, as the next multiple of 30 (144 Hz: 150, vertical sync
   does the rest), at most 240. 120 at most with shared graphics; 60 where the rate is unknown or the processor has under four threads. Android: the highest rate the screen offers at its size, since it only goes up when a game asks.
   Another screen (a dock) changes them within two seconds. In a headset fights are uncapped, menus 60. Until 27 Dec: fights unlocked, menus 60.

@@ -22,6 +22,7 @@ const PspGameModule g_default_module = {
     /* register_hooks */ noop_register_hooks,
     /* on_boot_context*/ noop_on_boot_context,
     /* on_thread_start*/ noop_on_thread_start,
+    /* benchmark_env  */ nullptr,
 };
 
 }  // namespace

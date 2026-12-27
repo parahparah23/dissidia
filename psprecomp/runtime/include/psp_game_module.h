@@ -28,6 +28,9 @@ struct PspGameModule {
     /// After each PSP thread's k0 block is built
     /// (psp_hle_kernel_thread.cpp); k0_addr is the thread's k0 base.
     void (*on_thread_start)(uint8_t* rdram, uint32_t k0_addr);
+    /// Settings > Graphics > Benchmark: the "NAME=value" variables that make the next start go straight into the
+    /// game's heaviest scene, ended by a nullptr. nullptr = the game has no benchmark (no such row).
+    const char* const* benchmark_env;
 };
 
 /// The compiled-in game module (exactly one strong definition per build).
