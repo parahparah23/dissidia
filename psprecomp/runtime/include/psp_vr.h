@@ -156,7 +156,7 @@ struct MarkVertex { float x, y, z; uint32_t rgba; };
 /// room 2: a piece of a menu that is taken apart, with a place of its own (Room::piece[piece]).
 /// ink: a drawing on white paper: the white becomes see-through. twin: the part that holds its mirror image in the water, fading out downwards (0: none).
 /// follow: subtitles and names: as far away as the nearest fighter ahead (text_distance), so that the eyes need not refocus between the two. As large to the eye as at `dist`.
-struct HudPart { short x, y, w, h; float yaw, pitch, dist, cx, cy, size, lift; unsigned char room = 0; signed char piece = 0; bool ink = false; unsigned char twin = 0; bool follow = false; };
+struct HudPart { short x, y, w, h; float yaw, pitch, dist, cx, cy, size, lift; unsigned char room = 0; signed char piece = 0; bool ink = false; unsigned char twin = 0; bool follow = false; short window_y = 0; };   // window_y: the row it stands at around the 3D window instead of y (0: y)
 /// A rectangle of the game module's own wide layer (kLayerWide x 272) that belongs to a HUD part: from (from, y) of the layer to x, y of the game's picture.
 struct LayerPiece { short from, x, y, w, h, part; };
 constexpr int kLayerWide = 960;

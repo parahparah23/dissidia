@@ -342,6 +342,8 @@ int main() {
         hud_part_place(p[0], a, q, sa); hud_part_place(p[1], b, q, sb); hud_part_place(p[2], c, q, sc);
         assert(q[3] == 1 && a[1] + sa[1] / 2 < -h / 2 && b[1] + sb[1] / 2 > h / 2 + 0.1f && a[0] < 0 && std::fabs(sa[0] - w * 232 / 480) < 1e-5);
         assert(c[2] > a[2] && std::fabs(c[0] / c[2] - a[0] / a[2]) < 1e-5 && std::fabs(c[1] / c[2] - a[1] / a[2]) < 1e-5);
+        const HudPart mid{196, 86, 88, 90, -21, 14, 1.9f, 240, 131, 0.0036f, 0, 0, 0, false, 0, false, -82}; hud_part_place(mid, a, q, sa);   // from the middle of the picture: a row of its own, clear of it
+        assert(a[1] - sa[1] / 2 > h / 2 && std::fabs(a[0]) < 1e-5);
         e.window = false; show(e);
     }
     {   // HUD size and distance: a bigger part grows and stays as far from the middle, both of a surface keep their places; further away it looks the same
