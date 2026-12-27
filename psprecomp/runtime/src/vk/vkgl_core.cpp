@@ -315,7 +315,7 @@ static void vkcheck(VkResult r, const char* what) {
 
 bool PipeKey::operator==(const PipeKey& o) const { return std::memcmp(this, &o, sizeof(PipeKey)) == 0; }
 size_t PipeKeyHash::operator()(const PipeKey& k) const {
-    static_assert(sizeof(PipeKey) % 8 == 0, "PipeKey is hashed in 8-byte words");
+    static_assert(sizeof(PipeKey) % 8 == 0 && std::has_unique_object_representations_v<PipeKey>, "PipeKey is hashed in 8-byte words, with no unnamed bytes in it");
     const uint64_t* p = (const uint64_t*)&k;
     uint64_t h = 0x9E3779B97F4A7C15ull;
     for (size_t i = 0; i < sizeof(PipeKey) / 8; i++) { h ^= p[i] + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2); h *= 0xFF51AFD7ED558CCDull; }
@@ -4318,6 +4318,7 @@ static bool warp_ready() {
     if (w.state) return w.state > 0;
     w.state = -1;
     static const char* const block = "#version 450\nlayout(std140, set = 2, binding = 0) uniform P { mat4 cur[2]; mat4 prev[2]; mat4 back[2]; vec4 k; vec4 range; } p;\n";
+    // The motion's y counts upwards, in Vulkan too (Quest 3, filmed: the other way round the ground shakes up and down)
     static const char* const src[4] = {
         "layout(std140, set = 0, binding = 0) uniform D { mat4 w[2]; mat4 b[16]; ivec4 skin; } d;\n"
         "layout(location = 0) in vec4 a;\nlayout(location = 4) in vec4 w0;\nlayout(location = 5) in vec4 w1;\nlayout(location = 0) out vec4 now;\nlayout(location = 1) out vec4 was;\n"
@@ -4326,12 +4327,12 @@ static bool warp_ready() {
         "void main() {\n    int e = gl_InstanceIndex; float side = e == 0 ? -1.0 : 1.0;\n    now = p.cur[e] * at(p.k.x); was = p.prev[e] * at(p.k.y);\n    float z = now.z + p.k[2 + e];\n"
         "    gl_ClipDistance[0] = now.w + side * now.x;\n    gl_Position = vec4(0.5 * (now.x + side * now.w), -now.y, 0.5 * (z + now.w), now.w);\n}\n",
         "layout(location = 0) in vec4 now;\nlayout(location = 1) in vec4 was;\nlayout(location = 0) out vec4 o;\n"
-        "void main() { vec3 m = was.w > 0.01 ? now.xyz / now.w - was.xyz / was.w : vec3(0.0); o = vec4(m.x, -m.y, 0.5 * m.z, 0.0); }\n",
+        "void main() { vec3 m = was.w > 0.01 ? now.xyz / now.w - was.xyz / was.w : vec3(0.0); o = vec4(m.xy * p.range.zw, 0.5 * m.z, 0.0); }\n",
         "layout(location = 0) out vec2 at;\nvoid main() { at = vec2(gl_VertexIndex == 1 ? 2.0 : 0.0, gl_VertexIndex == 2 ? 2.0 : 0.0); gl_Position = vec4(at * 2.0 - 1.0, 0.0, 1.0); }\n",
         "layout(set = 1, binding = 0) uniform sampler2D depth;\nlayout(location = 0) in vec2 at;\nlayout(location = 0) out vec4 o;\n"   // (the scene has its bottom row first, the headset's pictures the top one)
         "void main() {\n    ivec2 n = textureSize(depth, 0); float z = texelFetch(depth, clamp(ivec2(vec2(at.x, 1.0 - at.y) * vec2(n)), ivec2(0), n - 1), 0).r;\n    z = clamp((z - p.range.x) / (p.range.y - p.range.x), 0.0, 1.0);\n"
         "    int e = at.x < 0.5 ? 0 : 1; vec3 now = vec3(fract(at.x * 2.0) * 2.0 - 1.0, 1.0 - 2.0 * at.y, 2.0 * z - 1.0); vec4 q = p.back[e] * vec4(now, 1.0);\n"
-        "    vec3 m = q.w > 0.0 ? now - q.xyz / q.w : vec3(0.0); o = vec4(m.x, -m.y, 0.5 * m.z, 0.0); gl_FragDepth = z;\n}\n"};
+        "    vec3 m = q.w > 0.0 ? now - q.xyz / q.w : vec3(0.0); o = vec4(m.xy * p.range.zw, 0.5 * m.z, 0.0); gl_FragDepth = z;\n}\n"};
     VkShaderModule m[4]{}; std::string err;
     for (int i = 0; i < 4; i++) {
         std::vector<uint32_t> code;
@@ -4431,6 +4432,9 @@ static void xr_motion(Img& scene) {
     }
     if (!good) { done(); return; }
     b.range[0] = tk->depth_at[0]; b.range[1] = tk->depth_at[1];
+    // PSPRECOMP_XR_WARP_SCALE=<x>,<y>: test aid, the motion given is multiplied by these (1,-1: upside down; 0,0: none)
+    static const std::array<float, 2> scale = [] { std::array<float, 2> v{1, 1}; if (const char* e = std::getenv("PSPRECOMP_XR_WARP_SCALE")) std::sscanf(e, "%f,%f", &v[0], &v[1]); return v; }();
+    b.range[2] = scale[0]; b.range[3] = scale[1];
     b.k[0] = W.now.t; b.k[1] = W.was.t - float(W.now.take - W.was.take);   // the picture before in this recording's time: before its start when it came from an older one
     int w = 0, h = 0; VkImage im[2] = {};
     if (warp_test()) {

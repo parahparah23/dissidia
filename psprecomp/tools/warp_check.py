@@ -32,7 +32,7 @@ def main():
         for e in range(2):
             N, W, M = now[:, e * w:(e + 1) * w], was[:, e * w:(e + 1) * w], mv[:, e * mw:(e + 1) * mw]
             m = M[(yy * mv.shape[0] / h).astype(int), (xx * mw / w).astype(int)]
-            dx, dy = m[..., 0] * w / 2, m[..., 1] * h / 2
+            dx, dy = m[..., 0] * w / 2, -m[..., 1] * h / 2   # (given with y upwards)
             for k, (sx, sy) in enumerate([(0, 0), (1, 1), (1, -1), (-1, -1)]):
                 d = np.abs(sample(W, xx - sx * dx, yy - sy * dy) - N).mean(-1); err[k] += d.mean() / 2
                 if k < 2 and e == 0: shown.append(np.repeat(np.clip(d * 3, 0, 255)[..., None], 3, -1))
