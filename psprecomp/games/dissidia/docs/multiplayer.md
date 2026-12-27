@@ -510,10 +510,12 @@ on that extra's word (slows the game: the desync did not show with it armed, 0 o
 float, 5.0 on A vs 4.0 on B from frame 813 on, every other word equal; +0xD00 block = counter +0, queue +8..+0x37 (count at +0x38), +0xD3C float get/set pair `0x08A61BB0`/`0x08B30890`,
 +0xD40 owner pointer; the ctor sets it to 0, it never changed in the 8 runs logged, so a rare setter call whose value differs) and, in another run, on extra1 +0x3C4 for 2 frames (the known uninitialised-FPU word).
 
-Still open: under jitter and loss a mismatch in `fighter1.blockD00` (one field, ~24-40 frames, positions and the game's
-own checksum unaffected) was seen with and without the fix (1 of 2 runs each, frames 960 / 1274); the word is not identified
-(`PSPRECOMP_NETSYNC_DUMP=D00` names it). Some jitter / loss runs stall at the start of the fight (both copies at under
-1 fps, no lock-step frames) with and without the fix; not looked into.
+Fixed 27 Dec, the `blockD00` split: +0xD3C is an effect timer. FUN_08851974 (fighter update) counts it down and at 0 reloads it with `effect LCG % 5 + 2` and spawns an effect; only some
+characters use it (Tidus, charId 19: all six splits of one `mp_teams12` match). Camera-dependent code draws from the same LCG (0x09AFB89C), so the reload differed per copy. The three
+effect functions of the fighter update now draw from a value made of the shared random word, the lock-step frame and the actor (`own_fx_rng`, framerate.cpp).
+`PSPRECOMP_FXTIMER_RNG_OLD=1` = old, check `mp_fx_timer`.
+
+Still open: some jitter / loss runs stall at the start of the fight (both copies at under 1 fps, no lock-step frames); not looked into.
 ## Mods that change a character (verified packs)
 
 A player who uses a known pack (today: Bartz's Dissidia 1 moves, `mods/bartz-dff`) can play online with players who

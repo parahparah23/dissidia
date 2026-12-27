@@ -3088,20 +3088,34 @@ void gauge_sm_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // ovl_battle FUN_08AC8318 (an effect component at actor +0xBA4) draws from the effect LCG (0x09AFB89C), which
-// view-dependent cosmetic code also draws from. In a lock-step battle each call starts the LCG from (gameplay LCG,
+// view-dependent cosmetic code also draws from. In a lock-step battle each call starts the LCG from (shared random word,
 // lock-step frame, component address) and restores it afterwards. PSPRECOMP_FXEMIT_RNG_OFF=1: off.
-constexpr uint32_t FXEMIT_FN = 0x08AC8318u;
-FuncPtr g_orig_fxemit = nullptr;
-void fxemit_hook(uint8_t* rdram, recomp_context* ctx) {
-    static const bool off = ENV_HOT("PSPRECOMP_FXEMIT_RNG_OFF") != nullptr;
+// So do the fighter update's three effect functions: FUN_0885436C (ground effects), FUN_08859844 and FUN_08851974, which
+// reloads the timer at actor +0xD3C with a random 2..6 and spawns an effect when it runs out: on copies with another
+// camera it ran out on another frame (`fighter1.blockD00`, mp_teams12). PSPRECOMP_FXTIMER_RNG_OLD=1: those three as before.
+constexpr uint32_t FXEMIT_FN = 0x08AC8318u, FXACTOR_FN[3] = {0x0885436Cu, 0x08851974u, 0x08859844u};
+FuncPtr g_orig_fxemit = nullptr, g_orig_fxactor[3] = {};
+void own_fx_rng(FuncPtr orig, bool off, uint8_t* rdram, recomp_context* ctx) {
     const uint32_t f = off ? 0u : dissidia_netplay_ls_frame();
-    if (!f || overlay_id() != 1) { g_orig_fxemit(rdram, ctx); return; }
+    if (!f || overlay_id() != 1) { orig(rdram, ctx); return; }
     constexpr uint32_t EFF = 0x09AFB89Cu, SIM = 0x09AF84D0u;
     const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]), saved = r32(EFF);
     uint32_t h = (r32(SIM) ^ 0x7F4A7C15u) + f * 2654435761u + a0 * 0x85EBCA6Bu; h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
     w32(EFF, h);
-    g_orig_fxemit(rdram, ctx);
+    orig(rdram, ctx);
     w32(EFF, saved);
+}
+void fxemit_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool off = ENV_HOT("PSPRECOMP_FXEMIT_RNG_OFF") != nullptr;
+    own_fx_rng(g_orig_fxemit, off, rdram, ctx);
+}
+template <int K> void fxactor_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool old = ENV_HOT("PSPRECOMP_FXTIMER_RNG_OLD") != nullptr, draw = ENV_HOT("PSPRECOMP_TEST_FXLCG_DRAW") != nullptr;
+    if (draw && dissidia_netplay_ls_frame()) w32(0x09AFB89Cu, r32(0x09AFB89Cu) * 0x343FDu + 0x269EC3u);   // test: this copy's camera made one more draw
+    static const bool log = ENV_HOT("PSPRECOMP_FXTIMER_LOG") != nullptr;
+    const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]); const float was = K == 1 && log ? rdf(a0 + 0xD3Cu) : 0.f;
+    own_fx_rng(g_orig_fxactor[K], old, rdram, ctx);
+    if (K == 1 && log && dissidia_netplay_ls_frame() && rdf(a0 + 0xD3Cu) > was) std::fprintf(stderr, "[FXTIMER] frame %u %08X reload %.0f\n", dissidia_netplay_ls_frame(), a0, rdf(a0 + 0xD3Cu));
 }
 
 // The ground step FUN_0883B470(actor) passes the floor query FUN_088976E4 a 0x30-byte struct on its stack and copies
@@ -3656,6 +3670,8 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if ((g_orig_exb_pressed = dissidia_ovl_battle_lookup(EXB_PRESSED))) psp_dispatch_register(EXB_PRESSED, exb_pressed_hook);
     if ((g_orig_exb_pressed2 = dissidia_ovl_battle_lookup(EXB_PRESSED2))) psp_dispatch_register(EXB_PRESSED2, exb_pressed2_hook);
     if ((g_orig_fxemit = dissidia_ovl_battle_lookup(FXEMIT_FN))) psp_dispatch_register(FXEMIT_FN, fxemit_hook);
+    { const FuncPtr h[3] = {fxactor_hook<0>, fxactor_hook<1>, fxactor_hook<2>};
+      for (int k = 0; k < 3; k++) if ((g_orig_fxactor[k] = psp_dispatch_probe_lookup(FXACTOR_FN[k]))) psp_dispatch_register(FXACTOR_FN[k], h[k]); }
     if ((!ENV_HOT("PSPRECOMP_FLOORQ_CLEAR_OLD") || ENV_HOT("PSPRECOMP_TEST_FLOORQ_JUNK") || ENV_HOT("PSPRECOMP_FLOORQ_LOG") || ENV_HOT("PSPRECOMP_TEST_FLOORQ_MISS")) && (g_orig_floorq = psp_dispatch_probe_lookup(FLOORQ_FN))) psp_dispatch_register(FLOORQ_FN, floorq_hook);
     VtReg<kNV - 1>::go();   // sticky presses for every virtual-button test the gated burst code calls (+ counts with PSPRECOMP_EXB_LOG)
     if (ENV_HOT("PSPRECOMP_EXB_LOG")) {
