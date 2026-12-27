@@ -90,7 +90,7 @@ std::atomic<float> g_stick_turn{0.f}, g_view_heading{0.f};
 std::atomic<double> g_cam_now{0.0};                            // g_cam_yaw for the game's thread
 float g_men[24][3]; int g_nmen = 0;                                          // every fighter drawn in the last frame
 struct Duel { float me[3], foe[3]; double bearing = 0; unsigned target = 0;   // bearing: heading from me to foe
-    std::chrono::steady_clock::time_point t{}; bool busy = false, on = false;   // on: until end_duel. A summon holds the game's camera, and with it these words, for seconds
+    std::chrono::steady_clock::time_point t{}; bool busy = false, choosing = false, on = false;   // on: until end_duel. A summon holds the game's camera, and with it these words, for seconds
     bool known() const { return on || clock_now() - t < std::chrono::milliseconds(500); } };
 std::mutex g_duel_mu; Duel g_duel;                            // the player's fighter and its lock-on target, from the game module
 Speaker g_speaker;                                             // set_speaker (g_duel_mu)
@@ -289,11 +289,11 @@ void set_burst(bool on, bool window) { g_burst_window = window; g_burst = on; }
 bool burst() { return g_burst; }
 
 bool in_move() { std::lock_guard<std::mutex> lk(g_duel_mu); return g_duel.busy && g_duel.known(); }
-void set_duel(const float me[3], const float* foe, unsigned target, bool busy) {
+void set_duel(const float me[3], const float* foe, unsigned target, bool busy, bool choosing) {
     std::lock_guard<std::mutex> lk(g_duel_mu);
     std::copy(me, me + 3, g_duel.me); if (foe) std::copy(foe, foe + 3, g_duel.foe);
     if (const double fx = g_duel.foe[0] - me[0], fz = g_duel.foe[2] - me[2]; foe && std::hypot(fx, fz) > 0.05) g_duel.bearing = std::atan2(-fx, -fz);
-    g_duel.target = foe ? target : 0; g_duel.t = clock_now(); g_duel.on = true; g_duel.busy = busy;
+    g_duel.target = foe ? target : 0; g_duel.t = clock_now(); g_duel.on = true; g_duel.busy = busy; g_duel.choosing = choosing;
 }
 void end_duel() { std::lock_guard<std::mutex> lk(g_duel_mu); g_duel.on = false; }
 void set_men(const Man* m, int n) { std::lock_guard<std::mutex> lk(g_duel_mu); g_ncast = std::min(n, kMen); std::copy(m, m + g_ncast, g_cast); }
@@ -332,7 +332,11 @@ bool g_place_ok = false, g_moving = false;
 clk::time_point g_move_t, g_moved_t;
 double since(clk::time_point t) { return std::chrono::duration<double>(clock_now() - t).count(); }
 bool g_cut = true;                                            // the player's place just jumped: that is no movement (note_motion)
-void leave() { if (!g_moving) { g_moving = true; g_move_t = clock_now(); } }
+void leave(const char* why, double off, unsigned target) {   // why, off (degrees from the wanted heading), target: for the log
+    if (g_moving) return;
+    g_moving = true; g_move_t = clock_now();
+    static const bool say = env_f("PSPRECOMP_VR_LOG", 0.f) > 0; if (say) std::fprintf(stderr, "[VRSTEP] dark for a step: %s, %.0f degrees off, target %08X, %.2f s after the last\n", why, off, target, since(g_moved_t));
+}
 bool dark() { return g_moving && since(g_move_t) >= kOut; }
 void arrive() { g_seats++; g_place_ok = true; g_moving = false; g_moved_t = clock_now(); g_cut = true; }
 
@@ -342,6 +346,16 @@ bool may_turn(const Duel& d) {
     static clk::time_point last{};
     if (d.busy) { last = clock_now(); g_moving = false; }
     return since(last) > 0.25;
+}
+
+// Whoever runs past turns the wanted heading all the way, and a step on the way would be followed by the next: the view waits until he is there
+// (10 degrees in 0.2 s), but no longer than a second. off: he is far enough from the middle to turn at all.
+struct Rest { double yaw = 0; clk::time_point t{}, off_t{}; };
+bool time_to_turn(Rest& r, double want, bool off) {
+    static const bool old = std::getenv("PSPRECOMP_VR_TURN_OLD") != nullptr;
+    if (std::fabs(std::remainder(want - r.yaw, 360.0 * kRad)) > 10.0 * kRad) r.yaw = want, r.t = clock_now();
+    if (!off) r.off_t = clock_now();
+    return off && (old || since(r.t) > 0.2 || since(r.off_t) > 1.0);
 }
 
 // View 2's heading: from behind the player's fighter towards the lock-on target, a little from the right so that he does not hide
@@ -358,8 +372,10 @@ bool face_target(const Duel& d) {
     const auto off = [&](double from) { return std::fabs(std::remainder(want - from, 360.0 * kRad)) > kStepAngle * kRad; };
     if (!home && !g_moving && d.target && d.target != g_target && known && !off(g_yaw)) { g_heading = g_yaw; g_target = d.target; }   // already in view: no step
     const bool other = home || (d.target && d.target != g_target);
-    if (home) leave();                                         // (asked for: at once)
-    else if (may_turn(d) && since(g_moved_t) > kStepPause && (other || off(g_heading))) leave();   // (several targets in a row, as at the start of a fight: one step)
+    static Rest rest; const bool turn = time_to_turn(rest, want, off(g_heading));
+    const double deg = std::remainder(want - g_heading, 360.0 * kRad) / kRad;
+    if (home) leave("asked for", deg, d.target);                                         // (asked for: at once)
+    else if (may_turn(d) && !d.choosing && since(g_moved_t) > kStepPause && (other || turn)) leave(other ? "new target" : "target moved", deg, d.target);   // (several targets in a row, as at the start of a fight: one step)
     if (!dark()) return false;
     g_yaw = other ? want : g_yaw + want - g_heading;           // the player's own turn stays until the target changes
     if (home) { g_near = 1; g_home = false; }
@@ -380,7 +396,8 @@ bool rest_seat(const double inv[16], const Duel& d, double dt) {
     if (g_comfort != Comfort::Full || !d.known()) { if (g_ok1) { g_place_ok = g_moving = false; g_cut = true; } return g_ok1 = false; }
     const double away = std::hypot(inv[12] - d.me[0], inv[14] - d.me[2]);
     const double off = std::fabs(std::remainder(g_cam_yaw - g_yaw1, 360.0 * kRad));
-    if (g_ok1 && !g_moving && since(g_moved_t) > kStepPause && off > kStepAngle * kRad) leave();
+    static Rest rest; const bool turn = time_to_turn(rest, g_cam_yaw, off > kStepAngle * kRad);
+    if (g_ok1 && !g_moving && !d.choosing && since(g_moved_t) > kStepPause && turn) leave("camera turned", off / kRad, d.target);
     const bool step = !g_ok1 || dark();
     if (step) { g_yaw1 = g_cam_yaw; arrive(); }
     static double dist, high, side;   // side: the game keeps the fighter a little off the middle, so that he does not hide his target

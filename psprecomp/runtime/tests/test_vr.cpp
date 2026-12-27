@@ -172,6 +172,14 @@ int main() {
         test_clock(800); run(a1, 11, 200); run(a2, 12, 160); run(a1, 13, 160); run(north, 2, 1500); assert(dark == 2 && ahead(0, 1, -30, 28.5, 26.5));   // the first at once, then one for the rest
         dark = 0; run(a3, 14, 1000); assert(dark == 0 && ahead(0, 1, -30, 29.5, 25.5));
         run(north, 2, 1000); assert(dark == 0);
+        // two taps for the closest enemy: the lock passes over two others first. Not dark until the player is done, then once
+        const auto pick = [&](const float* foe, unsigned id, int ms) { for (int i = 0; i < ms / 20; i++) { set_duel(me, foe, id, false, true); set_camera(still); test_clock(20); const bool now = fade() < 1.f; dark += now && !was; was = now; } };
+        pick(a1, 21, 240); pick(a2, 22, 260); assert(dark == 0); run(a1, 23, 1500); assert(dark == 1);
+        dark = 0; float by[3] = {6, 0, 0};                         // he runs past the player, from one side to the other and beyond, in 0.6 s: one turn, when he is there
+        run(north, 2, 1500); dark = 0; for (int i = 0; i <= 30; i++) { const double a = i * 6 * 3.14159265 / 180; by[0] = float(6 * std::sin(a)); by[2] = float(-6 * std::cos(a)); run(by, 2, 20); }
+        run(by, 2, 1500); assert(dark == 1);
+        run(a1, 23, 1500); dark = 1;
+        pick(a2, 24, 500); run(north, 2, 1500); assert(dark == 2 && ahead(0, 1, -30, 28.5, 26.5));
     }
     {   // a summon holds the fight: the game's camera stands still and says nothing for seconds, and the others stand far apart. The view stays at the player's fighter
         const float a1[3] = {60, 0, 40}, a2[3] = {-20, 12, 60};
@@ -260,7 +268,7 @@ int main() {
         cam(15, 1.8); assert(std::fabs(turned() - 15) < 0.1 && fade() < 1.f);
         test_clock(750);
         cam(40, 1.5); assert(std::fabs(turned() - 40) < 0.1);
-        test_clock(100); cam(40, 1.5); assert(turned() < 0.1 && fade() < 0.1f);
+        test_clock(220); cam(40, 1.5); test_clock(100); cam(40, 1.5); assert(turned() < 0.1 && fade() < 0.1f);   // (once the camera rests)
         set_comfort(Comfort::Edges); cam(80, 1.5); assert(stick_turn() == 0.f && fade() == 1.f); set_comfort(Comfort::Off); cam(80, 1.5); assert(stick_turn() == 0.f); set_comfort(Comfort::Full);
     }
     {   // comfort: the edges darken while the player is moved, more when it is faster, and only then

@@ -97,7 +97,8 @@ bool attack_turn(float* radians);
 void attack_stick(float radians, float raw_x, float raw_y, float* x, float* y);
 /// The game module, every step of a fight: the player's fighter and its lock-on target (null: none; target: any number that tells targets apart).
 /// busy: the fighter is in a move of its own (attack, dodge): some take a direction on the way, so the view does not turn until it is over.
-void set_duel(const float me[3], const float* foe, unsigned target, bool busy = false);
+/// choosing: the player is still tapping through the targets: the view waits for the one they end on.
+void set_duel(const float me[3], const float* foe, unsigned target, bool busy = false, bool choosing = false);
 bool in_move();                   // the last set_duel said busy
 void end_duel();   // the game module: the camera runs without a player's fighter to follow. Silence alone does not end it: a summon or the pause menu holds the game's camera for seconds
 bool lock_target(float pos[3]);   // the middle of the lock-on target

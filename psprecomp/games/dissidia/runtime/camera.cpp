@@ -59,6 +59,7 @@ uint32_t dissidia_nearest_actor();   // framerate.cpp
 extern uint32_t g_dissidia_cine_actor, g_dissidia_cine_seq;   // roster.cpp (hitcam=)
 extern int g_dissidia_cine_ticks;
 float dissidia_battle_age();
+bool dissidia_lock_choosing(uint32_t owner);   // lockhold.cpp
 bool dissidia_tagteam_killcam();   // tagteam.cpp
 bool dissidia_tagteam_exb_running();   // tagteam.cpp: an EX Burst is on (anyone's)
 float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (moves with the simulation)
@@ -767,7 +768,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
                 locked = tgt != 0; known = true;
                 if (psp_vr::headset()) {
                     float me[3], foe[3];
-                    if ((told = rdvec(pl + ACT_POS, me))) psp_vr::set_duel(me, tgt && ram_ok(tgt, 0x100) && rdvec(tgt + ACT_POS, foe) ? foe : nullptr, tgt, in_own_move(pl));
+                    if ((told = rdvec(pl + ACT_POS, me))) psp_vr::set_duel(me, tgt && ram_ok(tgt, 0x100) && rdvec(tgt + ACT_POS, foe) ? foe : nullptr, tgt, in_own_move(pl), dissidia_lock_choosing(pl));
                 }
                 if (locked && !g_ever_locked) { g_ever_locked = true; g_first_lock_t = t; }
                 if (g_force_unlock_s >= 0 && g_ever_locked && t - g_first_lock_t > g_force_unlock_s) locked = false;
