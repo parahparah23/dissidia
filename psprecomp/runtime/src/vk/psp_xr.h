@@ -25,7 +25,7 @@ bool size_changes(Layer l, int w, int h);
 bool can_warp();
 void warp_size(int* w, int* h);
 VkFormat warp_depth_format(VkFormat otherwise);
-void set_warp_range(float near, float far);
+void set_warp_range(float z_near, float z_far);
 void keep_hud();                       // the HUD shown last once more
 float last_work_ms();
 void set_hud_parts(unsigned parts);   // the parts of the HUD layer to show, a bit each; the rest of its picture holds nothing useful

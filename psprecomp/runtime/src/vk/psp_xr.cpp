@@ -562,7 +562,7 @@ VkImage acquire(Layer l, int w, int h, int* iw, int* ih) {
 bool can_warp() { return g_ses && g_warp_w; }
 void warp_size(int* w, int* h) { *w = int(g_warp_w) * 2; *h = int(g_warp_h); }
 VkFormat warp_depth_format(VkFormat otherwise) { return can_warp() ? g_warp_depth : otherwise; }
-void set_warp_range(float near, float far) { const float k = psp_vr::mode() == psp_vr::Mode::Arena ? psp_vr::config().world_scale : 1.f; g_warp_range[0] = near * k; g_warp_range[1] = far * k; }
+void set_warp_range(float z_near, float z_far) { const float k = psp_vr::mode() == psp_vr::Mode::Arena ? psp_vr::config().world_scale : 1.f; g_warp_range[0] = z_near * k; g_warp_range[1] = z_far * k; }
 void keep_hud() { Chain& c = g_chain[HUD]; c.keep = c.h && c.used_w; }   // the image released last is shown once more
 static unsigned g_hud_parts = 0;
 void set_hud_parts(unsigned parts) { g_hud_parts = parts; }
