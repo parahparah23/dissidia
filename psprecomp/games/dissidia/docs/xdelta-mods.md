@@ -16,7 +16,7 @@ has it (a rebuild with the same patch: the code stamps match).
 `games/dissidia/runtime/xdelta_import.cpp` is the C++ twin of the tool below and writes the same folder (same entries,
 `package_tail.bin`, `code/`, `eboot.patch`, `code_stamp`): the patch is decoded by `runtime/src/psp_vcdiff.cpp`
 (xdelta3's LZMA sections by `runtime/third_party/xz-embedded`), the base disc is rebuilt from `disc0/` (+
-`EBOOT.enc.bin` when the folder has it; a phone's does not, and a patched EBOOT needs none) with
+`EBOOT.enc.bin` when the folder has it; a patched EBOOT needs none) with
 `runtime/disc_layouts.inc` (generated from `tools/disc_layouts.json`: `xdelta_mod.py layout-table`), PACKAGE.BIN entries
 go to `install/by_crc/`, and `eboot.patch` is computed against the retail EBOOT image compiled into the game. A big
 patched file is not copied: only the 64 KB pieces that differ from your own file are kept while the patch runs (Emendatus:

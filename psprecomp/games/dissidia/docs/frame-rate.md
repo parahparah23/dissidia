@@ -597,7 +597,9 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   - **Effect meshes** whose vertices the CPU writes each update (trails, bolts, debris) are blended vertex by vertex, or piece by piece where
     pieces come and go (`PSPRECOMP_INTERP_MESH=0`, `PSPRECOMP_INTERP_SPLINE=0`: they move at 30 Hz).
   - **2D draws** of the same kind and count that moved a little (HUD bars sliding in, gauges, captions, fades) are blended too in a frame replay
-    (`PSPRECOMP_INTERP_2D=0`: they move at 30 Hz).
+    (`PSPRECOMP_INTERP_2D=0`: they move at 30 Hz). Two of them can lie in just the same place: a Bravery number that would KO is a solid digit with a
+    pulsing glow on it. The partner is then the one of the nearest colour; the first one found made a digit see-through for two pictures at 90 fps
+    whenever the sparks around it changed (`PSPRECOMP_INTERP_2DPICK_OLD=1`; `test_blend.cpp`, `tools/test_lethal_digits.py`).
   - `PSPRECOMP_INTERP_LOG=<n>`: statistics every n gameplay frames, with a check of the partners by their vertices. `PSPRECOMP_INTERP_TRACE=1..4`:
     `[SETFB]` / `[PRESENTED]`, tags, `[IPFLAT]` (each 2D draw). `PSPRECOMP_INTERP_DUMP=<file>[,<first gen>,<frames>]` writes the draws of a
     fight for offline comparison.

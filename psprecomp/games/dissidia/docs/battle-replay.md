@@ -46,8 +46,8 @@ Setup block: two side records of 0x1060 bytes (+0 the 0x778-byte character recor
 id, +0xF3E assist model id, +0x1058 character, costume, assist character, assist costume), then at +8384 a tail with the random seed, the stage value, the rule header, the 21
 rule scalers (tail + 46) and the team lists (tail + 399).
 
-The stage value is the menu's map number, not the loaded stage id: the s16 table `0x08AB23A0` indexed by the round dialog's row. Rows 1-18 load stage ids
-0 1 3 4 5 6 7 8 9 10 12 15 16 17 21 20 18 19, row 31 loads 11 (Order's Sanctuary, id 12, is map 37).
+The stage value is the menu's map number, not the loaded stage id: the s16 table `0x08AB23A0` indexed by the round dialog's row.
+Stage ids 0-12 are maps 21 22 23 24 26 27 28 29 30 31 32 36 37, ids 15-21 are maps 33 34 35 137 138 139 140 (13 and 14 have none; checked by loading all 20, `tools/test_watch_stages.py`).
 
 `FUN_088FA2AC(side, character, tier, level, type, base level, assist, assist costume, [sp] items, [sp+4] costume)` builds one side's complete record for a CPU fighter; Watch mode
 makes its records with it.

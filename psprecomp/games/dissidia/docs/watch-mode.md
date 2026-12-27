@@ -14,7 +14,7 @@ Related: [battle-replay.md](battle-replay.md) (the replay battle it runs on), [s
 | Up / Down | speed: 0.25x, 0.5x, 1x, 2x, 4x |
 | Triangle | the camera and the big HUD panel go to the next fighter on the stage |
 | Square | the free camera (Select + R3, or F5, leaves it) |
-| Circle or Start | leave, back to the start menu |
+| Circle or Start | leave, back to the Watch list with the same match under the cursor |
 
 A live match starts about a second behind the newest tick, follows the stream, and can be rewound; it stays on its last picture when the match is over. A match that
 ends in a KO shows the game's VICTORY, then returns to the menu by itself. With more than two fighters the last picture stays for 6 s with the winner's name instead, for a live match too. The list needs a spectator server (Settings > Network); it uses the same address as sharing.
@@ -35,7 +35,10 @@ lock-step or rollback, is not published (`dissidia_watch_active()` in `spectate.
 1. **Download.** `GET /api/live` and `/api/matches`; then `replay.bin` of the match. A live match is asked for new records every 500 ms
    (`GET /api/live/KEY/replay.bin?from=N`, header `X-Next`). HTTP runs on its own thread.
 2. **Battle record.** `make_record` builds the 48568-byte record of a replay save from the match's INFO: both sides with `FUN_088FA2AC` (the game's own maker of a CPU
-   fighter's setup), character, costume, assist, level, and the stage as the menu's map row (table `0x08AB23A0`).
+   fighter's setup), character, costume, assist, level, and the stage as the menu's map number.
+   The stream has the loaded stage id; `battle_stage()` (`watch.cpp`) turns it into the map number with a table of all 20 stages. The numbers are not in stage order and
+   Edge of Madness has a row of its own, so a list that leaves it out loads the wrong stage for ids 15-21: the fighters then stand outside the map. A stage the player has not
+   unlocked loads like any other. The log says `[WATCH] FAILED: the match was fought on stage A, stage B is loaded` if they ever differ.
 3. **Puppets.** The two fighters and their assists get their state from the stream on every frame:
    - *Scripts.* Every script start goes through **`FUN_0882F0D4`** (`FUN_0882FA10`, the state logic and follow-up moves all end there). The hook lets only the stream's script
      start, so the move runs its own events: effects, weapon trails, sounds, camera. Hooking `FUN_0882FA10` alone is not enough: the state logic restarts scripts such as the fall (101).
@@ -44,7 +47,7 @@ lock-step or rollback, is not published (`dissidia_watch_active()` in `spectate.
    - *Numbers.* HP, Bravery, EX and assist gauges are written to the status block, the stage Bravery to its own object; the retail HUD shows them.
    - *EX Mode* is entered and left with the game's own functions (`0x08ACAFAC` / `0x08ACA77C` on the fighter's EX controller, actor + 0x784).
 4. **Events.** The match's sound events are compared with the sounds the puppets' scripts asked for; what is still missing after 3 ticks is played from the stream. Music
-   follows the stream's track. Names of HP attacks are shown at the side of the fighter that uses them.
+   follows the stream's track, from the first note: while the battle loads, the stage's own track is replaced by the match's (`dissidia_watch_note_bgm`). Names of HP attacks are shown at the side of the fighter that uses them.
 5. **More than two fighters.** `make_record` takes two fighters of different teams who stand on the stage at the first tick; `Match::slot` says which. The rest are extras of the tag code
    (`dissidia_tagteam_watch_*`, `watch_tag.h`), made the way a call-in is:
    - *Who.* A fighter is added 5 s before the stream first shows it (the first ones while the two stand and wait) and is a puppet from then on. Its costume is the INFO's
@@ -55,7 +58,7 @@ lock-step or rollback, is not published (`dissidia_watch_active()` in `spectate.
    - *HUD and camera.* The watched fighter is `g_spec_view`, as for a knocked-out player who spectates: big panel left, whom it is locked on right (the stream's `target`), the others on the small panels.
    The player's own tag settings are put back when the battle is left (`dissidia_tagteam_watch_end`).
 6. **Leaving.** `FUN_0888A8EC` (the replay editor's "Return to Creation") ends the battle; its callback `FUN_0888A8C8` would open the replay editor, so a hook opens the start
-   menu there instead, with the Communications list open (`0x09B6D830` = 2, `0x09B6D83C` = 1).
+   menu there instead, with the Communications list open (`0x09B6D830` = 2, `0x09B6D83C` = 1). The Watch list then opens again by itself (`dissidia_watch_reopen`).
 7. **The save is not touched.** A replay battle with a KO pays out AP, gil and PP like a normal one. The match is left before the reward pages, and the save image in memory
    (`0x08BAED38 + 0xF08`, `0x3ECC8` bytes) is copied at the start and put back before the menu and its autosave come up.
 
@@ -79,6 +82,7 @@ do not run in a watched match: they took the stream's Bravery for a hit.
     tools/watch_test.py --work W RECORDING.dspcrec --compare    # watched to its end, recorded again and compared with its source, tick by tick
     tools/watch_test.py --work W RECORDING.dspcrec --compare --no-draw    # the same without drawing or pictures: does not wait for a busy graphics card
     tools/watch_test.py --work W RECORDING.dspcrec --live --seconds 45    # published to the local server while it is watched
+    tools/test_watch_stages.py --work W replay.bin         # the match moved to each of the 20 stages, all of them locked: the right stage loads, with the match's track; ~1 min
     tests/run_watch_stream_test.sh [replay.bin]           # the decoders, with sanitizers and damaged data
     psprecomp/tools/test_spectate.py TResume.test_live_replay_bin
 
@@ -95,6 +99,8 @@ most two at a time: the hidden game draws in software.
 | `PSPRECOMP_TEST_FAST_WATCH=<live \| stored \| id \| fight>[,...]` | with the fast boot: the start menu opens on its Communications list, Watch opens and picks a match by itself; after leaving, the next one. `fight` = a normal Quick Battle fight |
 | `PSPRECOMP_WATCH_LOG=1` | accuracy, sounds made from the stream |
 | `PSPRECOMP_WATCH_OFF=1` | no Watch row |
+| `PSPRECOMP_WATCH_OLD=1` | the stage list, first track and way out as before 27 Dec 2026: `watch_test.py` and `test_watch_stages.py` must fail |
+| `PSPRECOMP_TEST_WATCH_LOCKED=1` | tests: the match starts with every stage locked in the profile (in memory only) |
 
 The debug socket's `S` picture has no menu layer: use `V` (the window) for the Watch list. The server hides fights against CPUs; a test server needs
 `store_cpu_matches` for them. Automated runs stay off the live site: set `PSPRECOMP_SPECTATE_HTTP` to a local server.

@@ -2,7 +2,7 @@
 //
 // The game places its 2D things in screen pixels once per game frame, always in the same drawing order. A draw is looked for among those of its
 // kind (texture, vertex format, count) from the last one found on: the first that is where it should be by now, else the nearest, each one passed
-// over counting against it. One with other texture coordinates may be it as well when it has the same shape: a digit that changed in a number.
+// over counting against it. Of several in just that place (a digit and the glow on it) it is the one of the nearest colour. One with other texture coordinates may be it as well when it has the same shape: a digit that changed in a number.
 //
 // It is shown on its way when it moved a little (kNear), or further but the way it moved before; anything else jumps as the game has it, such as a
 // cursor that goes to the next line. A gauge that fills moves one of its edges. Fades go along, blinking does not.
@@ -22,6 +22,7 @@ class PspFlatDraws {
 public:
     static constexpr float kNear = 10.0f, kFar = 90.0f;   // PSP pixels per game frame
     int moving = 0, jumps = 0, fresh = 0;                 // of the list being drawn, for the log
+    bool first_there = false;                             // as before 27 Dec 2026: the first one in just that place, whatever its colour
 
     // A new game frame begins. known: it directly follows the one that was recorded last.
     void next_frame(bool known) { std::swap(was_, now_); now_.clear(); known_ = known && !was_.rec.empty(); }
@@ -96,12 +97,16 @@ private:
     }
     uint32_t pick(Grp& g, uint64_t look, const PspFlatVtx* v, uint32_t n) {
         const uint32_t last = g.list == list_ ? g.at : 0;
-        uint32_t best = 0; float cost = kFar;
+        uint32_t best = 0, there = 0; float cost = kFar; int off = 256;   // there: the one in just that place, off: how far its colour is
         const auto see = [&](uint32_t j, float skip) {   // true: this is it
             const Rec& c = was_.rec[j - 1]; const PspFlatVtx* const o = &was_.v[c.v];
             const float d = px(v[0].x - o[0].x - c.go[0], v[0].y - o[0].y - c.go[1]);
             const bool alike = c.look == look;
-            if (alike && d < 0.02f) { best = j; return true; }
+            if (alike && d < 0.02f) {
+                int t = 0; if (!first_there) for (int k = 0; k < 4; k++) t = std::max(t, std::abs(int(v[0].c[k]) - int(o[0].c[k])));
+                if (t < off) { off = t; there = j; }
+                return t == 0;
+            }
             const float all = d + skip + (alike ? 0.f : 12.0f);
             if (all < cost && (alike || same_shape(o, v, n))) { cost = all; best = j; }
             return false;
@@ -110,6 +115,7 @@ private:
         for (uint32_t j = last ? was_.rec[last - 1].next : g.first; j && left; j = was_.rec[j - 1].next) if (was_.rec[j - 1].used != list_) { left--; if ((found = see(j, skip))) break; skip += 16.0f; }
         left = 8;
         if (!found) for (uint32_t j = last; j && left; j = was_.rec[j - 1].prev) if (left--; was_.rec[j - 1].used != list_ && see(j, 16.0f)) break;
+        if (there) best = there;
         if (best) { was_.rec[best - 1].used = list_; g.at = best; g.list = list_; }
         return best;
     }

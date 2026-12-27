@@ -1,5 +1,8 @@
 # Split screen (2 to 4 players on one PC)
 
+**Not offered to players at the moment** (27 Dec 2026): the lobby hides its two rows until the feature is polished ([#264](https://github.com/schindlershadow/dissidia/issues/264)). `PSPRECOMP_SPLIT_LOBBY=1` shows them
+for development; `PSPRECOMP_TAGTEAM_SPLIT` works as before.
+
 One game, one battle, one window cut into views: two side by side, three or four in a 2 x 2 grid. Every view has that player's camera,
 HUD, lock-on ring and messages. PC only (Windows and Linux); phones and online battles have no split screen.
 
@@ -79,6 +82,7 @@ at the display's rate too, but blended, not ahead.
 
 | Variable | Effect |
 |---|---|
+| `PSPRECOMP_SPLIT_LOBBY=1` | the lobby shows LOCAL PLAYERS and LOCAL TEAMS |
 | `PSPRECOMP_TAGTEAM_SPLIT=<2..4>` | so many local players in every offline tag battle, without the lobby |
 | `PSPRECOMP_TAGTEAM_SPLIT_TEAMS=<letters>` | one letter per player, `A` = player 1's side (default `ABAB`; `AABB` = 1 + 2 against 3 + 4; `AA` = two players against CPUs) |
 | `PSPRECOMP_SPLIT_VJOY=1` | a vJoy device counts like any controller |

@@ -126,6 +126,8 @@ def main():
         for k in ('REPLAY_PLAY', 'REPLAY_QUIT', 'REPLAY_FF', 'SPECTATE_RECORD', 'NO_RASTER'): env.pop('PSPRECOMP_' + k)
         env.update(PSPRECOMP_SPECTATE_HTTP=base, PSPRECOMP_SPECTATE_DEBUG='1', PSPRECOMP_TEST_FAST_WATCH='live,fight' if a.live else 'stored,fight', PSPRECOMP_WATCH_LOG='1', PSPRECOMP_DEBUG_PORT=str(port))
         if a.start: env['PSPRECOMP_WATCH_FROM'] = str(a.start)
+        old = os.environ.get('PSPRECOMP_WATCH_OLD')                        # game_env drops the caller's variables; with this one the test must fail
+        if old: env['PSPRECOMP_WATCH_OLD'] = old
         if a.compare: env['PSPRECOMP_SPECTATE_RECORD'] = again
         if a.no_draw: env['PSPRECOMP_NO_RASTER'] = '2'
         with open(log, 'wb') as lf:
@@ -157,6 +159,7 @@ def main():
         if a.compare: wait(r'\[WATCH\] leaving at tick (\d+)', 120, b'[WATCH] tick ')   # at its end it leaves by itself; a busy machine may be slow, a match that stands still is a failure
         else: cmd('B 2000 600'); wait(r'\[WATCH\] leaving at tick (\d+)', 15)
         wait(r'\[WATCH\] save data in memory put back', 15); wait(r'\[WATCH\] back to the start menu', 5)
+        wait(r'\[WATCH\] back on the list, row (\d+) of \d+', 20)           # not the main menu
         end = time.time() + 120                                            # the normal fight: Cross passes its VS page; the scene manager's phase says when it runs
         while time.time() < end:
             m = r32(0x089D6A10)

@@ -54,6 +54,7 @@ void dissidia_menu_style_list(const std::string& title, const std::string& sub, 
 void dissidia_menu_style_clear();
 void dissidia_menu_play_se(uint8_t* rdram, recomp_context* ctx, int id);
 void dissidia_camera_set_view_slot(int slot);
+int psp_stage_id();
 
 namespace {
 
@@ -69,6 +70,7 @@ enum : uint8_t { E_HP_MOVE = 23, E_SE = 24, E_VOICE = 25, E_BGM = 26 };
 
 uint8_t* g_ram = nullptr;
 bool env_log() { static const bool v = ENV_HOT("PSPRECOMP_WATCH_LOG") != nullptr; return v; }
+bool watch_old() { static const bool v = std::getenv("PSPRECOMP_WATCH_OLD") != nullptr; return v; }   // the stage list, first track and way out as they were before 27 Dec 2026
 uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 uint32_t r16(uint32_t a) { uint16_t v; std::memcpy(&v, g_ram + psp_off(a), 2); return v; }
 float rdf(uint32_t a) { float v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
@@ -169,12 +171,15 @@ bool load_records(Match& m, const std::vector<uint8_t>& b) { return m.s.load(b.d
 // ================= the battle's record =================
 constexpr size_t REC = 48568, REC_SETUP = 4, REC_TAIL = REC_SETUP + 2 * 0x1060, REC_RUNS = 8936, REC_COUNT = 41336, REC_FRAMES = 48556;
 
-uint32_t battle_stage(int id) {   // the stream's stage id (what the battle loaded) -> the setup block's stage value, by the round dialog's own list (docs/spectator.md "Stage ids", menu-quickbattle.md 3.2)
-    static const int8_t kIds[19] = {-1, 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 16, 17, 21, 20, 18, 19};
-    int row = 11;                 // Order's Sanctuary
-    for (int i = 1; i < 19; i++) if (kIds[i] == id) row = i;
-    if (id == 11) row = 31;       // Edge of Madness (Omega)
-    return r16(STAGE_MAP + 2u * static_cast<uint32_t>(row));
+// The stream's stage id (what the battle loaded) -> the setup block's stage value, the menu's map number (docs/battle-replay.md)
+uint32_t battle_stage(int id) {
+    if (watch_old()) {
+        static const int8_t kIds[19] = {-1, 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 16, 17, 21, 20, 18, 19};
+        int row = 11; for (int i = 1; i < 19; i++) if (kIds[i] == id) row = i;
+        return r16(STAGE_MAP + 2u * static_cast<uint32_t>(id == 11 ? 31 : row));
+    }
+    static const uint8_t kMap[22] = {21, 22, 23, 24, 26, 27, 28, 29, 30, 31, 32, 36, 37, 0, 0, 33, 34, 35, 137, 138, 139, 140};
+    return id >= 0 && id < 22 && kMap[id] ? kMap[id] : 37u;   // (13 and 14 have no map: Order's Sanctuary)
 }
 // One fighter's 0x1060 byte setup record, by the game's own CPU record builder (it writes the live setup block, which is put back)
 bool fighter_record(uint8_t* rdram, recomp_context* ctx, const Match& m, uint32_t side, uint8_t* out) {
@@ -455,6 +460,10 @@ std::atomic<uint32_t> g_pressed{0};
 constexpr float kSpeeds[] = {0.25f, 0.5f, 1.f, 2.f, 4.f};
 uint32_t first_tick() { return g_m->s.ticks.empty() ? 0 : g_m->s.ticks.front().tick; }
 uint32_t last_tick() { return g_m->s.ticks.empty() ? 0 : g_m->s.ticks.back().tick; }
+double start_tick() {   // where the match is joined
+    static const char* from = std::getenv("PSPRECOMP_WATCH_FROM");   // test aid: a stored match starts at this tick
+    return std::clamp(g_m->live ? double(last_tick()) - 30 : from ? std::atof(from) : 0, double(first_tick()), double(last_tick()));
+}
 void seek(double to) {
     g_pos = std::clamp(to, double(first_tick()), double(last_tick())); g_base = g_pos;
     const auto& ev = g_m->s.events;
@@ -544,6 +553,7 @@ const char* file() { static const char* e = [] { const char* v = std::getenv("PS
 struct Item { std::string id, left, right, why; bool live = false; };
 struct Screen { bool open = false; int step = 0, sel = 0, wait = 0; uint32_t prev = 0xFFFFFFFFu; std::vector<Item> items; std::string note; } g_scr;   // step: 0 live list, 1 stored list, 2 list shown, 3 the match loads
 constexpr int kRows = 11;
+bool g_reopen = false; std::string g_back;   // a match was left: the list opens again, with that match under the cursor
 
 std::string row_name(const Json& f) { const int c = f["char"].i(); return c > 33 && dissidia_roster_name(c).empty() ? "?" : dissidia_tagteam_char_name(c); }
 void add_items(const std::vector<uint8_t>& body, bool live) {
@@ -587,7 +597,16 @@ bool dissidia_watch_file_on() { return file() != nullptr; }
 bool dissidia_watch_active() { return g_on || g_starting; }
 bool dissidia_watch_frozen() { return g_on && g_paused; }
 void dissidia_watch_note_sound(uint32_t kind, uint32_t cue) { if (g_on && g_heard.size() < 256) g_heard.push_back({uint8_t(kind), cue, g_pos}); }
-void dissidia_watch_note_bgm(uint32_t a0, uint32_t id, uint32_t a2, uint32_t a3) { g_bgm[0] = a0; g_bgm[1] = id; g_bgm[2] = a2; g_bgm[3] = a3; }
+uint32_t dissidia_watch_note_bgm(uint32_t a0, uint32_t id, uint32_t a2, uint32_t a3) {
+    if (g_starting && !g_on && g_m && !watch_old()) {   // the battle loads: the match's own track instead of the stage's
+        const double at = start_tick(); int own = -1;
+        for (const watch::Event& e : g_m->s.events) { if (own >= 0 && e.tick > at) break; if (e.type == E_BGM && e.b == 1) own = int(uint32_t(e.value) & 1023u); }
+        std::fprintf(stderr, "[WATCH] first track: %u, the match has %d\n", id, own);
+        if (own >= 0) id = uint32_t(own);
+    }
+    g_bgm[0] = a0; g_bgm[1] = id; g_bgm[2] = a2; g_bgm[3] = a3;
+    return id;
+}
 
 uint32_t dissidia_watch_pad(uint32_t raw) {
     static uint32_t prev = 0;
@@ -600,7 +619,8 @@ uint32_t dissidia_watch_pad(uint32_t raw) {
     return 0u;   // (Start would open the replay editor's menu: camera data, "Save data")
 }
 
-void dissidia_watch_open() { g_scr = Screen{}; g_scr.open = true; g_dl.reset(); if (!http_get("/api/live")) { g_scr.step = 2; g_scr.note = "No spectator server is set (Settings > Network)."; } }
+bool dissidia_watch_reopen() { const bool v = g_reopen; g_reopen = false; return v; }
+void dissidia_watch_open(bool back) { if (!back) g_back.clear(); g_scr = Screen{}; g_scr.open = true; g_dl.reset(); if (!http_get("/api/live")) { g_scr.step = 2; g_scr.note = "No spectator server is set (Settings > Network)."; } }
 bool dissidia_watch_screen_active() { return g_scr.open; }
 
 int dissidia_watch_screen_frame(uint8_t* rdram, recomp_context* ctx) {
@@ -617,10 +637,15 @@ int dissidia_watch_screen_frame(uint8_t* rdram, recomp_context* ctx) {
             std::string why = st == 200 && load_records(*m, b) ? read_info(*m) : "The match could not be loaded.";
             if (why.empty() && m->s.ticks.empty()) why = "The match has not started yet.";
             if (!why.empty()) { s.note = why; s.step = 2; }
-            else { m->live = it.live; m->ended = !it.live; g_live_id = it.id; g_live_from = next; g_live_fail = 0; g_m = std::move(m); s.open = false; dissidia_menu_style_clear(); return 1; }
+            else { m->live = it.live; m->ended = !it.live; g_live_id = g_back = it.id; g_live_from = next; g_live_fail = 0; g_m = std::move(m); s.open = false; dissidia_menu_style_clear(); return 1; }
         }
     }
     const int n = int(s.items.size());
+    if (s.step == 2 && !g_back.empty()) {
+        for (int i = 0; i < n; i++) if (s.items[size_t(i)].id == g_back) s.sel = i;
+        std::fprintf(stderr, "[WATCH] back on the list, row %d of %d\n", s.sel + 1, n); g_back.clear();
+        if (test().at < test().want.size()) { s.open = false; dissidia_menu_style_clear(); return 2; }   // (the test goes on from the menu)
+    }
     if (s.step == 2 || s.step == 1) {
         if (n && (pressed & (B_UP | B_DOWN | B_L | B_R))) { s.sel = (pressed & B_UP) ? (s.sel + n - 1) % n : (pressed & B_DOWN) ? (s.sel + 1) % n : std::clamp(s.sel + ((pressed & B_R) ? kRows : -kRows), 0, n - 1); s.note.clear(); dissidia_menu_play_se(rdram, ctx, 1); }
         if (s.step == 2 && n && ((pressed & B_CROSS) || test_choose())) {
@@ -658,7 +683,7 @@ static void save_restore() {
 static void leave_hook(uint8_t* rdram, recomp_context* ctx) {
     FuncPtr f = g_watched ? psp_dispatch_probe_lookup(0x089E0BDCu) : nullptr;
     if (!f) { g_o_leave(rdram, ctx); return; }
-    g_watched = false; g_ram = rdram; save_restore();
+    g_watched = false; g_ram = rdram; save_restore(); g_reopen = !file() && !watch_old();
     w32(0x09B6D830u, 2u); w32(0x09B6D834u, 0u); w32(0x09B6D838u, 0xFFFFFFFFu); w32(0x09B6D83Cu, 1u);
     const recomp_context save = *ctx; ctx->r[4] = static_cast<int32_t>(r32(0x089E75C4u)); ctx->r[5] = 0;
     f(rdram, ctx); *ctx = save;
@@ -673,6 +698,11 @@ bool dissidia_watch_launch(uint8_t* rdram, recomp_context* ctx) {
         std::string why = load_records(*m, b) && !m->s.ticks.empty() ? read_info(*m) : "damaged or no recording";
         if (!why.empty()) { std::fprintf(stderr, "[WATCH] FAILED: %s: %s\n", file(), why.c_str()); return false; }
         m->ended = true; g_m = std::move(m);
+    }
+    if (std::getenv("PSPRECOMP_TEST_WATCH_LOCKED")) {   // test aid: a player who has unlocked no stage (the profile flags behind FUN_088AD574's stage mask)
+        const uint32_t at = r32(0x089D726Cu); for (uint32_t f = 0x37Cu; f <= 0x393u; f++) w32(at + f / 32u * 4u, r32(at + f / 32u * 4u) & ~(1u << (f & 31u)));
+        const recomp_context in = *ctx; if (FuncPtr m = psp_dispatch_probe_lookup(0x088AD574u)) m(rdram, ctx);
+        std::fprintf(stderr, "[WATCH] test: open stages now %08X %08X\n", static_cast<uint32_t>(ctx->r[3]), static_cast<uint32_t>(ctx->r[2])); *ctx = in;
     }
     std::vector<uint8_t> rec;
     if (g_m && g_m->multi()) dissidia_tagteam_watch_begin(fighters(), g_m->ffa);
@@ -697,11 +727,11 @@ void dissidia_watch_frame(uint8_t* rdram, recomp_context* ctx) {
     uint32_t counter = 0; bool pads = false; dissidia_replay_progress(&counter, &pads);
     if (!g_on) {
         if (!fight) return;
-        static const char* from = std::getenv("PSPRECOMP_WATCH_FROM");   // test aid: a stored match starts at this tick
-        const double start = std::clamp(g_m->live ? double(last_tick()) - 30 : from ? std::atof(from) : 0, double(first_tick()), double(last_tick()));
+        const double start = start_tick();
         static int64_t since = 0;
         if (!g_ready) {
             g_ready = true; since = now_ms(); g_pos = start;
+            if (const int st = psp_stage_id(); st != g_m->stage) std::fprintf(stderr, "[WATCH] FAILED: the match was fought on stage %d, stage %d is loaded\n", g_m->stage, st);
             for (Puppet& p : g_p) p = Puppet{}; for (Puppet& p : g_a) p = Puppet{};
             for (uint32_t i = 0; i < 2; i++) {
                 const int f = g_m->slot[i]; Puppet& p = g_p[f]; p.actor = r32(bs + 56u + 4u * i); p.ch = g_m->f[size_t(f)].bodies[0].ch;

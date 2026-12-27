@@ -553,6 +553,7 @@ bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from
     const bool c1 = confirm_pressed_at(rdram, ctx, SUB_CONFIRM_ARGS) && (ENV_HOT("PSPRECOMP_TAGTEAM_MENUBACK_OLD") || !(dissidia_tagteam_raw_pad() & 0x2000u)), c2 = confirm_pressed(rdram, ctx);
     if (ENV_HOT("PSPRECOMP_MENU_SUBLOG") && (c1 || c2)) std::fprintf(stderr, "[SUBTICK] confirm seen (sub args %d, main args %d) idx %u\n", c1, c2, r32(cur + 4));
     if (g_ms_go) { if (++g_ms_go_age > 200) g_ms_go = false; if (c1 || c2) { g_ms_go = false; dissidia_tagteam_menu_mode(true); dissidia_tagteam_lobby_pending(true); std::fprintf(stderr, "[MENUSET] Tag Team Battle chosen (group %u)\n", tg->group); } return false; }
+    if (!from_main && tg->group == 2 && watch_row_on() && dissidia_watch_reopen()) { w32(cur + 4, tg->rows + 1); dissidia_watch_open(true); return true; }
     const bool test = !from_main && tg->group == 2 && watch_row_on() && dissidia_watch_test_open();   // PSPRECOMP_TEST_FAST_WATCH: the row is chosen by itself
     if (test && dissidia_watch_test_fight()) { dissidia_test_fastboot_again(); list_confirm_direct(rdram, ctx, static_cast<uint32_t>(ctx->r[4])); w32(0x09B6D838u, 3u); return true; }
     if (test) w32(cur + 4, tg->rows + 1);

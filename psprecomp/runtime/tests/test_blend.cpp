@@ -173,6 +173,12 @@ static void test_flat() {
         r = s.frame({{0, 0, 480, 272, 0, 0}}); CHECK(r[0].alpha == 0);
         r = s.frame({{4, 0, 480, 272, 0, 255}}); CHECK(r[0].way && r[0].alpha == 255 && near(r[0].x, 0.f));
     }
+    {   // a digit with a pulsing glow on it, two draws in one place: neither is taken for the other when a spark is drawn earlier than before
+        FlatScreen s;
+        s.frame({{82, 216, 26, 36, 3, 252}, {82, 216, 26, 36, 3, 124}, {120, 220, 5, 5, 9, 190}});
+        const auto r = s.frame({{120, 220, 5, 5, 9, 190}, {82, 216, 26, 36, 3, 252}, {82, 216, 26, 36, 3, 133}});
+        CHECK(!r[0].way && !r[1].way && r[2].way && r[2].alpha == 124);
+    }
     {   // the frame before is not the one before this (a pause, a cut): everything as it is
         FlatScreen s;
         s.frame({{20, 40}}); CHECK(!s.frame({{22, 40}}, false)[0].way); CHECK(s.frame({{24, 40}})[0].way);

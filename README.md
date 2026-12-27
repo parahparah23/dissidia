@@ -62,7 +62,6 @@ https://github.com/user-attachments/assets/7d6b4027-0d1e-4408-b9d3-4469f7246c71
 
 Full video: [![Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50)
 
-- **Split screen**: 2 to 4 players on one PC in Tag Team and Free-for-all ([split screen](psprecomp/games/dissidia/docs/split-screen.md))
 - Tag Team HUD in the style of Dissidia NT: HP bars over the fighters, target lines and a mini map
 - **Watch**: live and stored matches from the spectator site, played inside the game ([watch mode](psprecomp/games/dissidia/docs/watch-mode.md))
 - **Training**: CPU behaviour options (stand, guard, dodge, recovery), frame data, hitboxes, cancel windows, input history and position

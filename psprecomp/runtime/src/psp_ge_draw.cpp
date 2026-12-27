@@ -5116,6 +5116,7 @@ static const PspFlatVtx* ip_flat(const GeState& st, int prim_type, const std::ve
         if (st.texture_enable) look = PspFlatDraws::mix(look, u);
     }
     uint64_t kind = PspFlatDraws::mix(st.texture_enable ? st.tex_addr[0] : 0u, (uint64_t(st.vertex_type) << 32) | uint64_t(now.size()) << 4 | uint32_t(prim_type));
+    static const bool pick_old = ENV_HOT("PSPRECOMP_INTERP_2DPICK_OLD") != nullptr; g_ip_flats.first_there = pick_old;
     const PspFlatVtx* const o = g_ip_flats.add(kind, look, v.data(), uint32_t(v.size()), g_ip_seq, g_ip_rec);
     if (ip_trace_level() >= 4 && g_ip_rec) {   // what the 2D draws do: at (PSP pixels), moved
         static const float mid = 240.0f;

@@ -122,8 +122,9 @@ class Game:
         if os.environ.get('BT_NO_AI_ONLY'):        # the CPU brains do not think but the CPU fighters are not frozen (they react to hits, fly when launched)
             env['PSPRECOMP_TEST_NO_AI'] = '1'
             env['PSPRECOMP_TEST_FREEZE_CPU'] = '0'
-        if os.path.exists(self.go_file):
-            os.remove(self.go_file)
+        for old in (self.go_file, self.log):       # (an earlier run's log in the same folder says the game is up already)
+            if os.path.exists(old):
+                os.remove(old)
         env['PSPRECOMP_TEST_GO'] = self.go_file
         if self.script:
             env['PSPRECOMP_TEST_SCRIPT'] = self.script
