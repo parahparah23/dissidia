@@ -182,6 +182,15 @@ def ck(name, ok, value, limit='', note=''):
     return {'name': name, 'ok': bool(ok), 'value': value, 'limit': limit, 'note': note}
 
 
+def without_step(pts):
+    """[(t, MB)] with its largest single rise replaced by the median one: each fight has one ~30 MB step at a random time (docs/rollback-qa.md, "Memory steps"), and one near
+    the end of a short run fitted as 57-93 MB/min (27 Dec). A leak keeps rising, or steps again, and still shows."""
+    rises = [b[1] - a[1] for a, b in zip(pts, pts[1:])]
+    i = rises.index(max(rises))
+    up = rises[i] - statistics.median(rises)
+    return pts[:i + 1] + [(t, mb - up) for t, mb in pts[i + 1:]]
+
+
 def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True, timing=None):
     """Per-run metrics + checks. tails: side -> Tail; rss: side -> [(t, MB)]; windows: [(t0, t1)] fault intervals excluded from stall / fps checks."""
     lim = dict(DEFAULT_LIM, **sc.get('limits', {}))
@@ -318,7 +327,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             if len(pts) >= 6:
                 slope_all[side] = fit(pts)
                 half = pts[len(pts) // 2:]
-                slope[side] = slope_all[side] if full_old or len(half) < 4 else fit(half)
+                slope[side] = slope_all[side] if full_old or len(half) < 4 else fit(without_step(half))
         M['rss_mb_per_min'] = slope
         M['rss_mb_per_min_all'] = slope_all
         M['rss_series'] = {s: [(round(t - fight_t0), round(mb)) for t, mb in v if t >= fight_t0][::2] for s, v in rss.items()}   # (every 8 s: the plateau check reads it)

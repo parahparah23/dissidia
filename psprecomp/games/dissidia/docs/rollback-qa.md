@@ -2312,3 +2312,13 @@ another moment of the battle, or after the run.
   fighter 1. `dissidia_ttnet_drop_extra_pads` (tagteam_net.cpp) lets the extras' pads go when the battle ends and when the next one is set up. `PSPRECOMP_TTLOCK_STALEPAD_OLD=1`:
   old, with a `[TTLOCK] STALE PAD` line. Check `sp_battle_reset`. The online mismatch itself was not staged again.
 - **Not covered by a check:** an online rollback across a `[FINSCRUB]`.
+
+### 27 Dec: regression, five checks that failed by the test
+
+- `mp_rb_firstwait` split now and then (NETSYNC from frame 602, "cannot re-simulate from frame 598: no undo record"): the test aid `PSPRECOMP_ROLLBACK_TEST_RESTART` stopped
+  tracking while a guess was still open. A real KO cannot (no guesses near HP 0, `dissidia_tagteam_rb_finish_near`); the aid now stops guessing 20 frames before.
+- `mp_rb_loadresim_tt` had nothing to correct when A guessed B's pad right: `PSPRECOMP_TTRB_MISPREDICT=601` on A, as `mp_rb_loadresim_l30`.
+- `no_memory_growth`: the one ~30 MB step of a fight near the end of a short run read as 57-93 MB/min. The largest rise is replaced by the median one (`without_step`); a made-up
+  40 MB/min leak still reads 40, with a step on top too.
+- `mp_rb_ts_lead` ran eight copies at once, too many for a 6 GB card next to other checks: two matches at a time.
+- `tagteam_test.py --remote` called a desync on the desktop "without a real difference (timing)" and its rerun wrote over the logs: desyncs count now, the first run is kept in `<check>.desktop`.

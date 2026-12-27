@@ -6746,17 +6746,18 @@ def check_mp_rb_ts_lead(a, out):
     Passes when the suite run passes, A starts slowing down within 90 frames of the hitch and is even again within 400, and B adds no input delay for the lead
     (the delay pick leaves out the part of the lateness that is B running behind on a short link: the time sync takes it off). PSPRECOMP_ROLLBACK_TS_PEAK_OLD=1 (--env)
     makes it fail (the intro lead of the RP6 case, TS_PINTRIP_OLD / DELAY_LEAD_OLD: mp_rb_ts_start). 24 Dec: the slow-down was given up at the end of its budget
-    while the lead was still coming down (a few ms short, by the run); PSPRECOMP_ROLLBACK_TS_RENEW_OLD=1: as before (fails by the run: four runs at once, every one has to pass)."""
+    while the lead was still coming down (a few ms short, by the run); PSPRECOMP_ROLLBACK_TS_RENEW_OLD=1: as before (fails by the run: four runs, every one has to pass)."""
     v = Verdict()
     locks = [l for l in (mp_slot() for _ in range(4)) if l]
     if not v.check(len(locks) == 4, 'four free port slots (%d)' % len(locks)):
         return v.ok, v.lines
-    ps = []
+    ps, txts = [], []
     for k, lock in enumerate(locks):
         env = dict(os.environ, RBQA_WORK=os.path.abspath(a.work), RBQA_SLOT0=str(lock[0]), RBQA_ENV=';'.join(list(a.env_extra)))
         cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rollback_suite.py'), 'run', '--only', 'net_ts_lead', '--repeats', '1', '--jobs', '1', '--out', os.path.join(out, 'run%d' % k)]
         ps.append(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env))
-    txts = [p.communicate()[0] for p in ps]
+        if len(ps) == 2:   # two matches at a time: eight game copies next to other checks overfill a 6 GB card (DrawSync timeouts)
+            txts += [p.communicate()[0] for p in ps]; ps = []
     for lock in locks: lock[1].close()
     for k, txt in enumerate(txts):
         m = re.search(r'\[suite\] (PASS|FAIL|ERROR)\s+net_ts_lead r0 (\[.*?\])', txt)
@@ -7188,14 +7189,14 @@ def check_mp_rb_loadresim_tt(a, out):
     """13 Dec (ffa17 r3: battle_clock split at frame 11167, one copy 5 clock steps behind): a rollback taken in the game's loading loop (a mask-2 pass after a
     'not delivered' answer) re-simulated with the loop's pause filter and 'frames flow' byte still in place, so the re-simulated passes stepped nothing. The 1v1
     pad link had the fix (rollback.cpp net_go_flag / scene_filter_play); the tag / FFA provider was left out. Two copies (mp_diverge.py ffa lan, rollback on,
-    no KO list, 70 s), copy B stalls 4 s at lock-step frame 600 (test aid PSPRECOMP_TTRB_TEST_STALL, B only): A runs out of guesses, waits in its loading loop
+    no KO list, 70 s), copy B stalls 4 s at lock-step frame 600 (test aid PSPRECOMP_TTRB_TEST_STALL, B only) and A's guess for frame 601 is wrong (PSPRECOMP_TTRB_MISPREDICT=601): A runs out of guesses, waits in its loading loop
     and takes the correction there. Passes when A logged a delivery outside a root pass and the fix's restore line, no re-simulation stepped nothing, mp_diverge
     passes and NETSYNC has 0 mismatches on both copies. PSPRECOMP_ROLLBACK_LOADRESIM_TT_OLD=1 (--env) makes it fail (A's re-simulation steps nothing:
     RESIM STEPPED NOTHING, battle_clock apart)."""
     v = Verdict()
     env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'ffa', '--net', 'lan',
-           '--slow', 'none', '--kolist', 'none', '--secs', '70', '--walk', a.walk, '--env', ' '.join(env), '--env-b', 'PSPRECOMP_TTRB_TEST_STALL=600:4000']
+           '--slow', 'none', '--kolist', 'none', '--secs', '70', '--walk', a.walk, '--env', ' '.join(env), '--env-a', 'PSPRECOMP_TTRB_MISPREDICT=601', '--env-b', 'PSPRECOMP_TTRB_TEST_STALL=600:4000']
     r = subprocess.run(cmd, capture_output=True, text=True)
     v.check(r.returncode == 0, 'mp_diverge rc %d (NETSYNC clean)' % r.returncode)
     la, lb = log_lines(os.path.join(out, 'run_A.log')), log_lines(os.path.join(out, 'run_B.log'))
@@ -9399,7 +9400,7 @@ def main():
         except OSError:
             return False
         for l in ls:
-            if l.startswith(HARD) or (l.startswith('NETSYNC') and 'mismatch' in l and 'too short' not in l):
+            if l.startswith(HARD) or (l.startswith('NETSYNC') and 'mismatch' in l and 'too short' not in l) or (l.startswith('FAIL') and re.search(r'(desyncs|mismatched) [1-9]', l)):
                 return True
         return False
 
@@ -9450,7 +9451,8 @@ def main():
                     continue
                 if rc != 0 and not real_difference(n) and not (a.jobs == 0 and n in retried):   # (--jobs 0: one retry on the remote, then its verdict stands)
                     print('FAIL  %s on desktop (%.0f s) without a real difference (timing): rerunning it locally' % (n, time.time() - t), flush=True)
-                    os.replace(os.path.join(out, n, 'check.log'), os.path.join(out, n, 'check.desktop.log'))
+                    shutil.rmtree(os.path.join(out, n + '.desktop'), ignore_errors=True)
+                    os.replace(os.path.join(out, n), os.path.join(out, n + '.desktop'))   # (kept: the rerun writes the same file names)
                     pending.insert(0, n)
                     retried.add(n)
                     continue

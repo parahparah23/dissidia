@@ -3707,6 +3707,8 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     {   // test aid PSPRECOMP_ROLLBACK_TEST_RESTART=<frame>: tracking stops and starts again at that frame once per run,
         // as at the end of a mid-battle KO finish.
         static const long rf = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_RESTART") ? std::atol(ENV_HOT("PSPRECOMP_ROLLBACK_TEST_RESTART")) : -1; static bool rdone = false;
+        // No guess in the 20 frames before it, as near a real KO (dissidia_tagteam_rb_finish_near): a wrong guess still open at the stop could never be corrected.
+        if (rf >= 20 && !rdone && tracking && P_tt() && P_frame() != 0xFFFFFFFFu && P_frame() + 20 >= static_cast<uint32_t>(rf) && P_frame() < static_cast<uint32_t>(rf) && barrier < static_cast<uint32_t>(rf)) barrier = static_cast<uint32_t>(rf);
         if (rf >= 0 && !rdone && tracking && P_tt() && P_frame() == static_cast<uint32_t>(rf)) { rdone = true; std::fprintf(stderr, "[ROLLBACK] test: tracking restarts at frame %ld\n", rf); stop(); g_test_restart_bar = true; }
     }
     if (no_memory) { g_orig_pump(rdram, ctx); return; }
