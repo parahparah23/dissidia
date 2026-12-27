@@ -872,6 +872,8 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
                 if (getter) getter(rdram, &c);
                 const uint32_t foe = getter ? static_cast<uint32_t>(c.r[2]) : 0u;
                 // on the game's own context, as in play: hooks on this path keep the pointer (chase_end_hook), one to a local would dangle
+                // FUN_08ACB208 stops the voice lines and frees their buffers first (FUN_08B0DDC8): without it the burst's background overruns the stage collision and the game hangs
+                if (FuncPtr quiet = dissidia_ovl_battle_lookup(0x08B0DDC8u)) { ctx->r[4] = static_cast<int32_t>(r32(0x08B11E28u)); ctx->r[5] = 0; quiet(rdram, ctx); }
                 ctx->r[4] = static_cast<int32_t>(ctl); ctx->r[5] = static_cast<int32_t>(a); ctx->r[6] = static_cast<int32_t>(foe);
                 start(rdram, ctx);
                 *ctx = after;
