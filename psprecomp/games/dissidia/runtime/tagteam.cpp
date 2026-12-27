@@ -875,7 +875,7 @@ bool ok(uint32_t a, uint32_t n) { return psp_guest_user_ok(a, n); }
 // [FXJUMP]: an effect went more than 5 m in one game frame and came down at another fighter (an Ultima seen at its caster instead of at its target). With the picture wrong
 // and no line here, it is the drawing and not the game. docs/battle-engine/runtime-findings-assets.md: the effect engine's objects. Reads only.
 void fx_jump_log(float age, const uint32_t* men, int n) {
-    struct Was { uint32_t kind; float at[3]; float t; }; static std::unordered_map<uint32_t, Was> was; static float last = 0.f; static int said = 0;
+    struct Was { uint32_t kind; float runs; float at[3]; float t; }; static uint32_t steps = 0; static std::unordered_map<uint32_t, Was> was; static float last = 0.f; static int said = 0;
     if (age == last) return;
     if (age < last) was.clear(), said = 0;
     last = age;
@@ -883,16 +883,17 @@ void fx_jump_log(float age, const uint32_t* men, int n) {
     if (!ok(e, 0x70)) return;
     const auto near = [&](const float* q) { for (int i = 0; i < n; i++) if (ok(men[i], 0x90) && std::hypot(rdf(men[i] + 0x80u) - q[0], rdf(men[i] + 0x84u) + 1.f - q[1], rdf(men[i] + 0x88u) - q[2]) < 2.5f) return men[i]; return 0u; };
     int k = 0;
-    for (uint32_t o = rd(e + 0x68u); ok(o, 0x190) && k < 256; o = rd(o + 0x154u), k++) {
+    for (uint32_t o = rd(e + 0x68u); ok(o, 0x1CC) && k < 256; o = rd(o + 0x154u), k++) {
         const float a[3] = {rdf(o + 0x90u), rdf(o + 0x94u), rdf(o + 0x98u)}; float q[3] = {a[0], a[1], a[2]};
         if (const uint32_t m = rd(o + 0x17Cu); ok(m, 64)) for (int c = 0; c < 3; c++) q[c] = rdf(m + 4u * c) * a[0] + rdf(m + 16u + 4u * c) * a[1] + rdf(m + 32u + 4u * c) * a[2] + rdf(m + 48u + 4u * c);
-        Was& w = was[o]; const uint32_t kind = rd(o + 0x158u);
-        if (w.kind == kind && age - w.t <= 4.f && said < 60 && (w.at[0] != 0.f || w.at[2] != 0.f) && std::hypot(q[0] - w.at[0], q[1] - w.at[1], q[2] - w.at[2]) > 5.f)
+        Was& w = was[o]; const uint32_t kind = rd(o + 0x1C8u); const float runs = rdf(o + 0x15Cu);   // its emitter; its own time (a freed object's place is soon another's: that one starts again)
+        const bool same = w.kind == kind && runs > 0.f && runs >= w.runs && age - w.t <= 4.f; steps += same;
+        if (same && said < 60 && (w.at[0] != 0.f || w.at[2] != 0.f) && std::hypot(q[0] - w.at[0], q[1] - w.at[1], q[2] - w.at[2]) > 5.f)
             if (const uint32_t from = near(w.at), to = near(q); to && to != from) { said++; std::fprintf(stderr, "[FXJUMP] t=%.2fs effect %08X went from %08X (%.1f %.1f %.1f) to %08X (%.1f %.1f %.1f), follows %08X\n", age / 60.f, o, from, w.at[0], w.at[1], w.at[2], to, q[0], q[1], q[2], rd(o + 0x17Cu)); }
-        w = {kind, {q[0], q[1], q[2]}, age};
+        w = {kind, runs, {q[0], q[1], q[2]}, age};
     }
     static const bool all = ENV_HOT("PSPRECOMP_FXPOOL_LOG") != nullptr; static float told = 0.f;
-    if (all && std::fabs(age - told) > 600.f) { told = age; std::fprintf(stderr, "[FXJUMP] t=%.1fs watching %d effects\n", age / 60.f, k); }
+    if (all && std::fabs(age - told) > 600.f) { told = age; std::fprintf(stderr, "[FXJUMP] t=%.1fs watching %d effects, %u steps compared\n", age / 60.f, k, steps); }
 }
 
 FuncPtr fn(uint32_t addr) { return addr >= 0x089DD4C0u ? ovl_battle_lookup(addr) : psp_dispatch_probe_lookup(addr); }

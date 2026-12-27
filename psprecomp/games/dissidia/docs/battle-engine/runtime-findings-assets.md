@@ -628,3 +628,13 @@ Per-op write-ups with addresses: docs/archive/event-ops/A.md .. N.md. Confidence
   Start-DLC-scan function 0x08862444 (the title state machine waits on it). Ctor 0x0885C6CC is the heap allocator (a0 = heap).
 * Dissidia 1 save transfer (New Game > "Transfer save data"): `sceUtilitySavedata` LISTLOAD of game `ULUS10437` (always), `GameData00..19`, file `DISSIDIA.BIN`, buffer 0x57800, US save 286344 bytes encrypted / 286328 plain (header words 7 and 0x45E78),
   paramSize 1536, secureVersion 0, D1's own key in the request. D1 region IDs: ULUS10437, ULES01270, ULJM05262. It reads accessory slots, player icons, part of the PP catalog inventory and an import bonus; the D1 save is not written.
+
+## Effect handles and the effect engine's objects
+
+* Handle pool `*(0x09B4D434)`: 64 x 0x280, free stack +0xA000, count +0xA100; `FUN_088A7DBC` takes one, `FUN_088A7E48` gives it back. A handle: +0 position, +0xC0 record, +0xCC instance, +0xD0 followed node
+  (actor +0x4C8), +0xD4 state (0 waiting, 1 playing, 2 ended, 3 paused), +0xDC flags (1 attached, 2 finished, 4 / 8 / 0x20 placed), +0xF0 attach type, +0xF4 bone, +0x27C next. `FUN_088A6A38` attaches,
+  `FUN_088A7284` sets the position, `FUN_088A7770` follows, `FUN_088A9C18` steps a list.
+* Instance pool `*(0x089D6D58)`: 64 x 0x50, list `*(0x089D6D80)`; instance +0x10 = the engine's object: `e` (one emitter: +0x90 position, +0x17C the matrix it follows, +0x184 bone, +0x1B8 particles, +0x1C8 emitter, +0x15C its time (float), +0x154 next)
+  or `l` (several: count +4, children +0x30). All `e` objects: list head at `*(*(*(0x089D6D80) + 8) + 0x1C) + 0x68`.
+* Terra's Ultima (action 1085, script 10094): six handles at the start, all following Terra; the two spheres are held at the target by their position only. The blast comes at about 94 ticks.
+* Tag team log: `[FXJUMP]` when an effect goes more than 5 m in one game frame and comes down at another fighter.
