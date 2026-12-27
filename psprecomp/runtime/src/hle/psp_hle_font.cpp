@@ -847,8 +847,7 @@ int psp_font_hd_scale() { return hd_scale_cfg(); }
 
 bool psp_font_hd_strip(const uint8_t* mem, size_t avail, int width, int height, int bufw,
                        std::vector<uint8_t>& cov, int& hw, int& hh) {
-    const int S = hd_scale_cfg();
-    if (S <= 1 || width < 8 || height < 4 || bufw < 8) return false;
+    if (hd_scale_cfg() <= 1 || width < 8 || height < 4 || bufw < 8) return false;
     std::lock_guard<std::mutex> lk(g_mtx);
     static const bool tlog0 = ENV_HOT("PSPRECOMP_TEXT_LOG") != nullptr;
     static int n_calls = 0;
@@ -876,7 +875,8 @@ bool psp_font_hd_strip(const uint8_t* mem, size_t avail, int width, int height, 
         return false;
     }
     if (tlog && (n_hit++ < 20 || n_hit % 200 == 0)) fprintf(stderr, "[TEXHD] hit %dx%d bufw=%d canvas %dx%d (hits %d, misses %d)\n", width, height, bufw, cv->bw, cv->bh, n_hit, n_miss);
-    const int bw = cv->bw, bh = cv->bh;
+    static const bool scale_old = ENV_HOT("PSPRECOMP_TEXT_SCALE_OLD") != nullptr;   // read outside the canvas after the render scale went up
+    const int bw = cv->bw, bh = cv->bh, S = scale_old ? hd_scale_cfg() : cv->S;     // the scale it was drawn at, not today's: the render scale can change while the text stays
     hw = width * S; hh = height * S;
     cov.assign((size_t)hw * hh, 0);
     // LR pixels the font drew (any HD ink in their block), dilated by one LR pixel.

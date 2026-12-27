@@ -4,8 +4,8 @@
 
 - **Settings menu** (all pages and rows: [settings-menu.md](settings-menu.md)): Esc or F1 on a keyboard, Guide or L3 + R3
   (both stick buttons) on a pad, or the Settings row in the title screen, start menu and battle pause menu. The game
-  pauses while it is open. **Frame Rate** is any multiple of 30 up to 240; the default is Unlocked with Vertical
-  Sync on (so it follows the display's refresh rate). Menus stay at 30, battles run at the
+  pauses while it is open. **Frame Rate** is any multiple of 30 up to 240; until the player sets one it follows the
+  display's refresh rate (docs/GRAPHICS.md "Quality presets"), with Vertical Sync on. Menus have their own cap, battles run at the
   chosen rate. A rate the device cannot reach does not slow a fight while it draws at least 30 (30 Hz logic paces
   gameplay by the clock); with `PSPRECOMP_LOGIC30=0` the fight slows down. **FPS Counter** shows a small frames-per-second number in the top-right corner (saved as `fps_counter`,
   `PSPRECOMP_FPS_COUNTER=1` turns it on without the menu). With Frame Generation picked (Fill, 2x, 3x, 4x) it shows two numbers,
@@ -658,7 +658,7 @@ that picture is on the screen. A picture between costs one small submit: no game
 
 ## Menus at 60
 
-Since 10 Dec the menu overlay (2) has its own cap: Display > **Menu Frame Cap** (same choices as **Battle Frame Cap**, default 60, saved as `menu_fps`, exported as `PSPRECOMP_MENU_FPS`; 30 = as on the PSP; online menus stay at 30). Checked at 60 and 120. `PSPRECOMP_FPS_SCOPE=all` still applies the chosen rate in every overlay. What counts updates instead of time in them is the UI animation stepper:
+Since 10 Dec the menu overlay (2) has its own cap: Display > **Menu Frame Cap** (same choices as **Battle Frame Cap**, default: the display's refresh rate, 60 until 27 Dec, saved as `menu_fps`, exported as `PSPRECOMP_MENU_FPS`; 30 = as on the PSP; online menus stay at 30). Checked at 60 and 120. `PSPRECOMP_FPS_SCOPE=all` still applies the chosen rate in every overlay. What counts updates instead of time in them is the UI animation stepper:
 
 | Code | Problem at dt 1 | Fix |
 |---|---|---|

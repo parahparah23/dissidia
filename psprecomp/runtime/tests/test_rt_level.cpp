@@ -11,8 +11,8 @@ int main() {
     want("NVIDIA GeForce RTX 4070", PspGpuKind::discrete, 12.0, 3);
     want("AMD Radeon RX 6600 (RADV NAVI23)", PspGpuKind::discrete, 8.0, 2);
     want("NVIDIA GeForce RTX 3050 Laptop GPU", PspGpuKind::discrete, 4.0, 2);
-    want("AMD Custom GPU 0405 (RADV VANGOGH)", PspGpuKind::integrated, 10.0, 1);   // Steam Deck: shared memory says nothing
-    want("Turnip Adreno (TM) 740", PspGpuKind::integrated, 11.5, 1);
+    want("AMD Custom GPU 0405 (RADV VANGOGH)", PspGpuKind::integrated, 10.0, 0);   // Steam Deck: only when chosen
+    want("Turnip Adreno (TM) 740", PspGpuKind::integrated, 11.5, 0);
     want("NVIDIA GeForce GTX 1080 Ti", PspGpuKind::discrete, 11.0, 0);   // its driver lists ray query and computes it in shaders
     want("NVIDIA GeForce GTX 1660 SUPER", PspGpuKind::discrete, 6.0, 0);
     want("llvmpipe (LLVM 19.1.7, 256 bits)", PspGpuKind::other, 31.0, 0);   // a CPU

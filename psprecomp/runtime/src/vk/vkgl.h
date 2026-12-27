@@ -86,6 +86,7 @@ struct DeviceInfo {
     unsigned vendor = 0;
     bool discrete = false;       // a graphics card, not a GPU sharing the memory with the CPU
     double vram_total_gb = -1;   // largest device-local heap
+    bool ray_query = false;      // the graphics chip has it and it is on (never a CPU)
 };
 bool device_info(DeviceInfo* out);
 /// The device samples ASTC LDR blocks of this GL_COMPRESSED_RGBA_ASTC_*_KHR format (glCompressedTexImage2D works; issue #145).

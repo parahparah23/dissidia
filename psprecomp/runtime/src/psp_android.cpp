@@ -121,6 +121,38 @@ __attribute__((constructor(101))) static void early_env() {
     hide_from_gallery(game);
 }
 
+// The rate now can be a lower one: Android goes up when the game asks for it (psp_present_set_target_fps).
+int psp_android_display_max_hz() {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !act || env->PushLocalFrame(32)) { if (env) env->ExceptionClear(); return 0; }
+    // Each step only after the one before it worked: a JNI call with an exception pending aborts.
+    auto call = [&](jobject o, const char* name, const char* sig) -> jobject {
+        if (!o) return nullptr;
+        const jmethodID m = env->GetMethodID(env->GetObjectClass(o), name, sig);
+        jobject r = m ? env->CallObjectMethod(o, m) : nullptr;
+        if (env->ExceptionCheck()) { env->ExceptionClear(); return nullptr; }
+        return r;
+    };
+    jobject disp = call(call(act, "getWindowManager", "()Landroid/view/WindowManager;"), "getDefaultDisplay", "()Landroid/view/Display;");
+    jobject now = call(disp, "getMode", "()Landroid/view/Display$Mode;");
+    jobjectArray modes = static_cast<jobjectArray>(call(disp, "getSupportedModes", "()[Landroid/view/Display$Mode;"));
+    float best = 0;
+    if (now && modes) {
+        jclass mc = env->GetObjectClass(now);
+        const jmethodID w = env->GetMethodID(mc, "getPhysicalWidth", "()I"), h = env->GetMethodID(mc, "getPhysicalHeight", "()I"), hz = env->GetMethodID(mc, "getRefreshRate", "()F");
+        const int nw = env->CallIntMethod(now, w), nh = env->CallIntMethod(now, h);
+        for (jsize i = 0, n = env->GetArrayLength(modes); i < n; ++i) {
+            jobject m = env->GetObjectArrayElement(modes, i);
+            if (env->CallIntMethod(m, w) == nw && env->CallIntMethod(m, h) == nh) best = std::max(best, float(env->CallFloatMethod(m, hz)));
+            env->DeleteLocalRef(m);
+        }
+    }
+    env->PopLocalFrame(nullptr);
+    env->DeleteLocalRef(act);
+    return int(best + 0.5f);
+}
+
 // Android Dynamic Performance Framework (API 33, loaded at run time so API 29 still works): a performance hint session
 // reports target and actual frame time so CPU / GPU clocks rise in time, instead of only after a frame is late. Called
 // once per presented frame by the presenting thread (psp_gl_swap). PSPRECOMP_ADPF=0 turns it off.

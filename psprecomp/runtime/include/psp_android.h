@@ -4,6 +4,7 @@
 #ifdef __ANDROID__
 std::string psp_android_workdir();   // <external storage>/Android/data/<package>/files/game
 void psp_android_init();
+int psp_android_display_max_hz();         // the highest refresh rate the display has at its present size (Display.getSupportedModes), 0 = unknown
 int psp_android_display_hdr_peak_nits();   // Display.getHdrCapabilities().getDesiredMaxLuminance(), or -1 when the display has no HDR / it cannot be read
 float psp_android_system_brightness();     // the screen brightness the user has set, 0..1 (read once a second); -1 = unknown, or an APK without org.psprecomp.game.Backlight
 void psp_android_window_brightness(float v);   // the game window's own brightness, 0..1; negative = follow the system

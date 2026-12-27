@@ -2,8 +2,9 @@
 // buffers and asks psp_font_hd_strip() for them, as the texture binder does. Build/run: runtime/tests/run_hle_font_hd.sh
 #include "../src/hle/psp_hle_font.cpp"
 
-float ge_draw_render_scale() { return 4.0f; }
-float ge_draw_chosen_scale() { return 4.0f; }
+static float g_scale = 4.0f;
+float ge_draw_render_scale() { return g_scale; }
+float ge_draw_chosen_scale() { return g_scale; }
 void psp_hle_register(const char*, HleFunc) {}
 
 static int g_fail = 0;
@@ -64,6 +65,11 @@ int main() {
     text(font, C1, '6');
     std::vector<uint8_t> cov; int w, h;
     CHECK(!psp_font_hd_strip(copy.data(), copy.size(), W, H, W, cov, w, h));
+    // The render scale goes up, then down, while a text stays: it keeps the scale it was drawn at (read outside the canvas before).
+    text(font, C1, '8');
+    for (float s : {6.0f, 3.0f}) { g_scale = s; CHECK(hd(C1)); }
+    text(font, C1, '8');
+    CHECK(!hd(C1));   // drawn again: 3x now
     printf(g_fail ? "%d FAILED\n" : "test_hle_font_hd: all passed\n", g_fail);
     return g_fail != 0;
 }

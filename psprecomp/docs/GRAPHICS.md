@@ -735,21 +735,42 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
 | Row | Battery Saver | Low | Medium | High | Ultra |
 |---|---|---|---|---|---|
 | Render scale (game and menus) | 2x | 2x | 3x | 4x | 6x |
-| Anisotropic filtering | 1 | 1 | 4 | 8 | 16 |
+| Anisotropic filtering | 1 | 4 | 4 | 8 | 16 |
 | Anti-aliasing | Off | Off | FXAA | SMAA | SMAA |
 | Ambient Occlusion, Contact Shadows | Off | Off | Low | Medium | High |
 | Reflections (SSR) | Off | Off | Off | Low | High |
-| Ray-traced shadows and reflections | Off | Off | Low | Medium | High |
-| Raised Surfaces, Grass, Trees, Crystals, Hit Marks, Water, Air | Off | Low | Medium | High | High |
-| Battle and menu frame cap | 30 | own | own | own | own |
+| Ray-traced shadows and reflections | Off | Off | Off | Medium | High |
+| Raised Surfaces, Grass, Trees, Crystals, Hit Marks, Water, Air | Off | Medium | Medium | High | High |
+| Battle and menu frame cap | 30 | own, else the screen's rate | same | same | same |
 
 - A row the player set (its key is in settings.ini) or the launch environment sets keeps its value: the Quality row then says "custom".
   Choosing a quality takes the player's values for these rows back. Bloom, soft focus, colours, sharpness, upscaling and HDR are taste and in no preset.
 - **In a headset** (`psp_quality_headset`): ray tracing and anti-aliasing know one eye only and are off in every preset; on a standalone headset ambient
-  occlusion, contact shadows and reflections too, for its speed. There Automatic picks Low, with menus at 3x and the fight's render scale by the
+  occlusion, contact shadows and reflections too, for its speed. With Automatic the stage effects stay on Low and texture filtering at 1 (everything is drawn twice), with menus at 3x and the fight's render scale by the
   refresh rate: 72 Hz 3x, 80 Hz 2.5x, 90 Hz 2x, 120 Hz 1.5x; it follows a change of the rate. A preset picked by hand keeps its own scale. Numbers: [VR.md](VR.md).
 - Battery Saver has its own frame caps, saved as `battery_fps` and `battery_menu_fps` when the player changes a cap while it is on; without them 30
   (`psp_battery_fps`). On the RP6 a fight at 30 took 2.7 W, at 60 3.3 W (whole device, 25 Dec). `fps` and `menu_fps` stay as they were and apply again when it is left. Automatic never picks it.
+- **Calibration, 27 Dec** (the presets and Automatic follow from it). 3v3, all six fighters moving, dynamic resolution off, the presets taking turns inside one fight
+  (`PSPRECOMP_TEST_QUALITY_CYCLE`), so they are compared on the same fight. Average fps / slowest second; caps RP6 and Pixel 120, Deck 90, others 240. "Old Medium" had ray tracing on Low.
+
+  | Phantom Train | Low | Medium | Old Medium | High | Ultra |
+  |---|---|---|---|---|---|
+  | Retroid Pocket 6 | 107 / 87 to 111 / 95 | 90 / 65 to 98 / 84 | 54 / 47 | 24 / 20 | 10 / 8 |
+  | Steam Deck | 87 / 77 | 85 / 69 | 70 / 50 | 33 / 16 | 17 / 13 |
+  | Pixel 10 Pro Fold, cool | 117 / 115 | 79 / 77 | none | 39 / 38 | 13 / 12 |
+  | the same, warm | 59 to 88 | 51 to 59 | none | 13 to 34 | 8 to 16 |
+  | Ryzen 9600X's own graphics (2 cores) | 231 / 188 | 70 / 60 | 65 / 64 | 21 / 21 | 9 |
+  | GTX 1660 Super (no ray tracing) | 177 | 139 | none | 124 / 119 | 86 / 83 |
+  | RTX 3070 Laptop | 140 / 103 | 114 / 113 | 94 / 78 | 97 / 77 | 91 / 75 |
+  | RX 7900 GRE | 240 | 240 | 233 | 229 / 173 | 184 / 158 |
+
+  Order's Sanctuary, Low / Medium: RP6 106 / 107 (slowest 81 / 85), Deck 90 / 90. Fights differ by 10 to 20 fps from run to run; heat adds to it on a phone.
+  What each step costs the graphics chip on top of Low (6.4 ms on the RP6, 2.2 on the Deck): filtering 4x, anti-aliasing and all stage effects under 0.6 ms, which is why Low has the first and the last;
+  3x 0.7 and 1.9; ambient occlusion with contact shadows on Low about 0.3 and 1.1 (at 3x 2.6 and 2.0); reflections (SSR) 0.8 and 3.8; ray-traced shadows on Low 5.1 and 4.7, reflections 3.5 and 2.1, both 5.7 and 6.4, both on Medium 16 and 7.4.
+  So ray tracing is what a shared chip cannot carry in a 3v3. On the RTX 3070 the processor is the limit: Low 160, with ambient occlusion, contact shadows and SMAA 106, with ray tracing on Medium 98, with stage effects on High 128.
+- **The frame caps, until the player sets them** (`psp_default_fps`, `default_frame_rate_tick`): fights and menus follow the refresh rate of the screen the window is on, as the next multiple of 30 (144 Hz: 150, vertical sync
+  does the rest), at most 240. 120 at most with shared graphics; 60 where the rate is unknown or the processor has under four threads. Android: the highest rate the screen offers at its size, since it only goes up when a game asks.
+  Another screen (a dock) changes them within two seconds. In a headset fights are uncapped, menus 60. Until 27 Dec: fights unlocked, menus 60.
 - Steam Deck, 25 Dec, hidden 1280x800 window, a 1v1 on Crystal Tower whose CPU fighter stood still (`BT_NO_FREEZE` unset: a real fight costs more), with a cap of 90 (Battery Saver: its own 30); the chip's power, not the whole Deck's.
 
   | Quality | fps | GPU ms at clock | Chip |
@@ -760,10 +781,10 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   | High | 79 | 11.52 at 1534 MHz | 14.1 W |
 
   All stage effects together at 2x scale, as if at 1600 MHz: Low / Medium / High +0.02 / +0.13 / +0.26 ms on Crystal Tower, nothing measurable on Order's Sanctuary.
-- **Steam Deck: Medium with ray-traced shadows and reflections on Low** (Automatic). 26 Dec, 1v1 in motion, that setup, cap 90, all 18 stages, 15 s each (three stages twice):
+- Steam Deck, Medium with ray-traced shadows and reflections on Low (Automatic until 27 Dec). 26 Dec, 1v1 in motion, that setup, cap 90, all 18 stages, 15 s each (three stages twice):
   82 fps on average. Under 75: Ultimecia's Castle 68, Phantom Train 61 and 68 (lowest 5 s: 55). Low with the same ray tracing, six stages: 80 on average there, Phantom Train 85.
   3v3 is the worst case and slower: Phantom Train 50 on Medium, 54 on Low; Order's Sanctuary 69 and 67.
-- `battle_test.py` turns ray tracing off unless a test asks for it (`PSPRECOMP_VK_RT=1`, `PSPRECOMP_VK_RT_REFL=1`), a player on Automatic has it on: ask for it when a table should show what players get.
+- `battle_test.py` turns ray tracing off unless a test asks for it (`PSPRECOMP_VK_RT=1`, `PSPRECOMP_VK_RT_REFL=1`); a player with an RTX or RX 6000 card or newer has it on with Automatic: ask for it when a table should show what players get.
 - Steam Deck, 3v3 in motion (five fighters played by the computer, the player's stands), all 18 stages, cap 90, 15 s each, **without ray tracing**:
 
   | Quality | Average fps | Slowest 5 s | Stages at 80+ | Stages at 60+ | GPU ms | Render list, CPU ms | Chip |
@@ -797,9 +818,9 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   Not while the frame replay shows the pictures: one slow moment at the start of a fight had the thread wait awake to its end. Steam Deck, 3v3, 90 pictures/s, stage effects at the preset, screen effects off,
   same fight: 8.4 -> 5.3 W, no late frames; a game frame is on the screen about 9 ms later (delay 16 -> 25 ms), the clock is lower.
   Only where graphics and processor share a chip, with 4 threads or more, and not in Battery Saver. Android has its own version (`PSPRECOMP_ADPF`).
-- Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Medium on the Steam Deck (known by its driver's name, `psp_is_deck`), Low on phones and other chips that share the memory with the processor, and
-  under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,
-  under 6 Medium. Memory: under 6 GB Low, under 11 GB Medium. Never Ultra. Ray tracing keeps its own rule (`psp_rt_level_for`).
+- Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics that share the memory with the processor, phones too: Medium with ray query, which stands for a recent chip (Steam Deck, RP6 with the Turnip driver,
+  Ryzen with RDNA 2 or newer), Low without it (Pixel 10, Vega, a phone maker's driver that leaves it out) and under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,
+  under 6 Medium. Memory: under 6 GB Low, under 11 GB Medium. Never Ultra. Ray tracing keeps its own rule (`psp_rt_level_for`): off on shared graphics, Medium on a card, High from 9.5 GB.
   The log says what it saw: `[SETTINGS] hardware: ...` and `[SETTINGS] quality Automatic -> High: ...`.
 - RP6, Crystal Tower, 120 fps cap, whole device on battery (25 Dec): Low 119 fps at 5.2 W, Automatic (Low + ray tracing Low) 117 at 6.8, Medium 93 at 7.3,
   High 46 at 6.5, Ultra 19 at 5.9. Low capped at 60: 3.4 W.

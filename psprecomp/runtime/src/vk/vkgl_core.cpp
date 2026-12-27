@@ -3900,6 +3900,7 @@ bool core_device_info(DeviceInfo* out) {
     else std::snprintf(b, sizeof b, "%u.%u.%u", VK_VERSION_MAJOR(v), VK_VERSION_MINOR(v), VK_VERSION_PATCH(v));
     out->driver = b;
     out->vendor = p.vendorID; out->discrete = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    out->ray_query = G->rt_on && (out->discrete || p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
     VkPhysicalDeviceMemoryProperties mp;
     vkGetPhysicalDeviceMemoryProperties(G->ctx.physical(), &mp);
     uint64_t best = 0;

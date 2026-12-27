@@ -51,6 +51,7 @@
 #include "../fg_helper/lossless_find.h"
 #include "psp_file_dialog.h"
 #include "psp_dynres.h"
+#include "psp_android.h"
 #include "psp_quality.h"
 #include "psp_frame_hint.h"
 
@@ -487,20 +488,28 @@ const StageFx* stage_fx(int row) { for (const StageFx& f : k_stage_fx) if (f.row
 int g_quality = PSP_Q_AUTO;                                       // what was chosen
 bool g_quality_env[std::size(k_quality_rows)] = {};               // set by the launch environment: no preset touches it
 const char* quality_name(int q) { static const char* const k[] = {"Automatic", "Battery Saver", "Low", "Medium", "High", "Ultra"}; return k[q + 1]; }
-int quality_level() {   // the preset in use
-    if (g_quality != PSP_Q_AUTO) return g_quality;
+PspHardware quality_hardware() {
     PspHardware h{false, false, -1, SDL_GetCPUCount(), SDL_GetSystemRAM() / 1024.0};
 #ifdef __ANDROID__
     h.phone = true;
-#elif defined(PSPRECOMP_HAVE_VKGL)
-    if (vkgl::DeviceInfo d; vkgl::device_info(&d)) { h.discrete = d.discrete; h.vram_gb = d.vram_total_gb; h.deck = psp_is_deck(d.name.c_str()); }
 #endif
-    static const bool said = [&] { std::fprintf(stderr, "[SETTINGS] hardware: %s, %.1f GB video memory, %d processor threads, %.1f GB memory\n", h.deck ? "Steam Deck" : h.discrete ? "graphics card" : "shared graphics", h.vram_gb, h.threads, h.ram_gb); return true; }();
+#ifdef PSPRECOMP_HAVE_VKGL
+    if (vkgl::DeviceInfo d; vkgl::device_info(&d)) { h.discrete = d.discrete; h.vram_gb = d.vram_total_gb; h.ray_query = d.ray_query; }
+#endif
+    return h;
+}
+int quality_level() {   // the preset in use
+    if (g_quality != PSP_Q_AUTO) return g_quality;
+    const PspHardware h = quality_hardware();
+    static const bool said = [&] { std::fprintf(stderr, "[SETTINGS] hardware: %s, %.1f GB video memory, %d processor threads, %.1f GB memory\n", h.discrete ? "graphics card" : h.ray_query ? "shared graphics with ray query" : "shared graphics", h.vram_gb, h.threads, h.ram_gb); return true; }();
     (void)said;
     return psp_quality_auto(h);
 }
 int quality_hz() { const int hz = psp_vr::shown_rate(); return hz ? hz : psp_vr::rate(); }   // a headset's
+bool g_quality_cycling = false;
+std::map<std::string, std::string> g_quality_test;                // quality_cycle_tick: rows of the running step that differ from the preset
 std::string quality_value(const PspQualityRow& r) {   // what the preset gives a row
+    if (auto it = g_quality_test.find(r.key); it != g_quality_test.end()) return it->second;
 #ifdef __ANDROID__
     constexpr bool standalone = true;
 #else
@@ -523,6 +532,22 @@ int fps_wanted(bool menu) {   // 0: not set
     const int f = saved(fps_key(menu));
     return g_quality == PSP_Q_BATTERY ? psp_battery_fps(f) : f > 0 ? f : g_fps_env[menu];
 }
+// Not set by the player: the display's refresh rate (psp_default_fps). A headset has its own rates (psp_xr.cpp): fights are not capped there.
+int fps_default(bool menu) {
+    if (psp_vr::headset_wanted()) return menu ? 60 : 1000;
+#ifdef __ANDROID__
+    const int hz = psp_android_display_max_hz();
+#else
+    SDL_DisplayMode dm{};
+    SDL_Window* const w = psp_get_sdl_window();
+    const int hz = w && SDL_GetCurrentDisplayMode(std::max(0, SDL_GetWindowDisplayIndex(w)), &dm) == 0 ? dm.refresh_rate : 0;
+#endif
+    const PspHardware h = quality_hardware();
+    return psp_default_fps(hz, h.threads, h.phone || !h.discrete);
+}
+void fps_apply() {
+    for (const bool menu : {false, true}) if (auto set = menu ? g_fps.menu_set : g_fps.set) { const int f = fps_wanted(menu); set(f ? f : fps_default(menu)); }
+}
 bool quality_changed() {
     if (g_quality == PSP_Q_BATTERY && (g_saved.count("battery_fps") || g_saved.count("battery_menu_fps"))) return true;
     for (const auto& r : k_quality_rows) if (auto it = g_saved.find(r.key); it != g_saved.end() && std::atof(it->second.c_str()) != std::atof(quality_value(r).c_str())) return true;
@@ -532,7 +557,7 @@ void quality_apply() {   // main thread, the renderer is up
     std::string log;
     for (size_t i = 0; i < std::size(k_quality_rows); ++i) {
         const PspQualityRow& r = k_quality_rows[i];
-        if (g_quality_env[i] || quality_own(r)) continue;
+        if ((g_quality_env[i] || quality_own(r)) && !g_quality_cycling) continue;
         const std::string v = quality_value(r); const int n = std::atoi(v.c_str()); const std::string_view k = r.key;
         if (k == "render_scale") { if (g_rs_split) g_rs_game = float(std::atof(v.c_str())); }   // the tick switches to it (desired_rs)
         else if (k == "menu_render_scale") { if (g_rs_split) g_rs_menu = float(std::atof(v.c_str())); }
@@ -557,8 +582,36 @@ void quality_choose(int q) {   // the row: the preset's values replace the playe
     save("quality", q == PSP_Q_AUTO ? "auto" : k_quality_keys[q]);
     quality_apply();
     if (!caps || g_fps.count < 1) return;
-    if (const int f = fps_wanted(false); g_fps.set) g_fps.set(f ? f : g_fps.rates[g_fps.count - 1]);   // not set: unlocked (apply_default_frame_rate)
-    if (const int f = fps_wanted(true); g_fps.menu_set) g_fps.menu_set(f ? f : 60);
+    fps_apply();
+}
+// PSPRECOMP_TEST_QUALITY_CYCLE=<seconds>:<step>;<step>..., a step = <preset>[,<row>=<value>][,replay=0|1]: the presets in turn, that long each, over and over, in one
+// fight, so that they are compared on the same fight. Nothing is saved. [QCYCLE] lines: pictures per second, the slowest second, GPU time per picture.
+void quality_cycle_tick() {
+    static const char* const env = std::getenv("PSPRECOMP_TEST_QUALITY_CYCLE");
+    if (!env) return;
+    static std::vector<std::string> steps; static double secs = 0; static size_t at = 0; static int64_t t0 = 0, sec = 0; static uint32_t n0 = 0, nsec = 0; static double gpu0 = 0, low = 0; static int phase = 0;
+    if (steps.empty()) {
+        char* e = nullptr; secs = std::max(1.0, std::strtod(env, &e));
+        std::stringstream ss(*e ? e + 1 : e); for (std::string x; std::getline(ss, x, ';');) steps.push_back(x);
+        if (steps.empty()) steps = {"auto"};
+    }
+    const int64_t now = now_ms(); double gpu = 0; const uint32_t n = ge_draw_pictures(&gpu);
+    if (!g_in_game.load() || !ge_draw_perf_gameplay() || g_open.load()) { phase = 0; return; }
+    if (phase == 0) {   // next step
+        g_quality_cycling = true; g_quality_test.clear();
+        std::stringstream ss(steps[at % steps.size()]); std::string x; std::getline(ss, x, ','); g_quality = psp_quality_parse(x.c_str());
+        int replay = -1;
+        while (std::getline(ss, x, ',')) if (const size_t q = x.find('='); q != std::string::npos) { if (x.compare(0, q, "replay")) g_quality_test[x.substr(0, q)] = x.substr(q + 1); else replay = std::atoi(x.c_str() + q + 1); }
+        ge_draw_test_replay(replay);
+        quality_apply(); t0 = now; phase = 1;
+    } else if (phase == 1) {   // new targets, programs
+        if (now - t0 >= 2000) { t0 = sec = now; n0 = nsec = n; low = 1e9; phase = 2; gpu0 = gpu; }
+    } else {
+        if (now - sec >= 1000) { low = std::min(low, 1000.0 * (n - nsec) / double(now - sec)); sec = now; nsec = n; }
+        if (now - t0 < int64_t(secs * 1000)) return;
+        std::fprintf(stderr, "[QCYCLE] %s | %.1f fps | slowest second %.1f | GPU %.2f ms\n", steps[at % steps.size()].c_str(), 1000.0 * (n - n0) / double(now - t0), low, (gpu - gpu0) / std::max(1u, n - n0));
+        ++at; phase = 0;
+    }
 }
 int g_pending_wide = -1;               // widescreen (0 / 1) waiting for the game to park, -1 = none
 
@@ -1564,7 +1617,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
 #ifdef PSPRECOMP_HAVE_FG
                      " Frame Generation can fill up to this number."
 #endif
-                     " Menus have their own cap. Unlocked has no limit: turn Vertical Sync on to cap it at the screen's refresh rate.";
+                     " Menus have their own cap. Until you change it, it follows your screen's refresh rate. Unlocked has no limit.";
             break;
         }
         case ROW_FRAME_GEN: {
@@ -2524,7 +2577,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = buf;
             m.can_dec = i > 0;
             m.can_inc = i + 1 < g_fps.count;
-            m.help = "Menu frame cap\nThe highest frame rate of the game's menus. Animations keep their normal speed. Online menus stay at 30.";
+            m.help = "Menu frame cap\nThe highest frame rate of the game's menus. Animations keep their normal speed. Until you change it, it follows your screen's refresh rate. Online menus stay at 30.";
             break;
         }
         case ROW_FPSCOUNT: {
@@ -4544,7 +4597,8 @@ void reset_all_settings() {   // System > Reset to Default Settings: settings.in
         if (it->first.rfind("texture_pack", 0) == 0 || it->first.rfind("mod", 0) == 0) ++it; else it = g_saved.erase(it);
     }
     write_file("*", "defaults");
-    if (g_fps.set && g_fps.count > 0) g_fps.set(g_fps.rates[g_fps.count - 1]);   // the default frame rate: the last entry, Unlocked
+    for (int m = 0; m < 2; ++m) { g_fps_env[m] = 0; psp_plat::unsetenv_(m ? "PSPRECOMP_MENU_FPS" : "PSPRECOMP_FPS"); }   // (a saved cap was exported at the start)
+    fps_apply();
     psp_vsync_set_auto();
     psp_audio_set_speakers(0);
     psp_audio_set_reverb(true);
@@ -6061,16 +6115,18 @@ bool psp_settings_handle_event(const SDL_Event& ev) {
     }
 }
 
-// First run (no saved or PSPRECOMP_FPS value): the frame rate starts Unlocked (the last entry of the game's rate list;
-// VSync is on by default, see psp_settings_load_early).
-static void apply_default_frame_rate() {
-    static bool done = false;
-    if (done || !g_fps.set || g_fps.count < 1) return;
-    if (!win()) return;
-    done = true;
-    if (const char* e = ENV_HOT("PSPRECOMP_FPS"); e && e[0]) return;   // chosen by the user (saved menu value or environment)
-    std::fprintf(stderr, "[SETTINGS] default frame rate %d fps (unlocked)\n", g_fps.rates[g_fps.count - 1]);
-    g_fps.set(g_fps.rates[g_fps.count - 1]);
+static void default_frame_rate_tick() {   // the caps the player has not set follow the display: another one, another rate
+    static int64_t next = 0; static int told[2] = {};
+    if (g_fps.count < 1 || !win() || now_ms() < next) return;
+    next = now_ms() + 2000;
+    for (const bool menu : {false, true}) {
+        auto set = menu ? g_fps.menu_set : g_fps.set;
+        if (!set || fps_wanted(menu)) continue;
+        const int f = fps_default(menu);
+        if (f == told[menu]) continue;
+        std::fprintf(stderr, "[SETTINGS] default %s frame cap %d fps (the display's rate)\n", menu ? "menu" : "battle", told[menu] = f);
+        set(f);
+    }
 }
 
 // HDR settings per display (psp_hdr_store.h): when the game is on another display than before, that display's values apply.
@@ -6117,7 +6173,8 @@ int psp_settings_due_ms() { return int(std::clamp<int64_t>(g_draw_at - now_ms(),
 
 void psp_settings_tick() {
     if (static int hz = -1; hz < 0 || (g_quality == PSP_Q_AUTO && psp_vr::headset_wanted() && hz != quality_hz())) { hz = quality_hz(); quality_apply(); }   // Automatic needs the graphics device, which is up now; in a headset it goes by the refresh rate
-    apply_default_frame_rate();
+    quality_cycle_tick();
+    default_frame_rate_tick();
     frame_gen_tick();
     vr_seen_tick();
     hdr_display_tick();

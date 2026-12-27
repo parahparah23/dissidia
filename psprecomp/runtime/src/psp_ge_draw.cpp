@@ -9607,7 +9607,15 @@ static std::string perf_detail_text(double frame_ms) {
 }
 
 static FpsCount g_fps_count;   // the counter with Frame Generation; apart from g_perf, which is reset whole
-static uint32_t g_pictures = 0;   // shown, however they were made (ReplayGate)
+static std::atomic<uint32_t> g_pictures{0};   // shown, however they were made (ReplayGate)
+uint32_t ge_draw_pictures(double* gpu_ms) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (gpu_ms) *gpu_ms = vkgl::gpu_total_ms();
+#else
+    if (gpu_ms) *gpu_ms = 0;
+#endif
+    return g_pictures.load(std::memory_order_relaxed);
+}
 static void perf_note_present() {
     g_pictures++;
     if (perf_stats_wanted()) g_perf.presents++;
@@ -11483,7 +11491,10 @@ unsigned ge_draw_takes_unseen() {
 }
 #if defined(PSPRECOMP_HAVE_VKGL)
 // PSPRECOMP_REPLAY_GATE=0: frame replay also where the machine shows more pictures without it. PSPRECOMP_REPLAY_GATE_OLD=1: unless it is 15 % more.
+static std::atomic<int> g_tk_test{-1};
+void ge_draw_test_replay(int on) { g_tk_test = on; }
 static bool tk_gate() {
+    if (const int t = g_tk_test.load(std::memory_order_relaxed); t >= 0) return t;
     static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_REPLAY_GATE"); return e && e[0] == '0'; }();
     static const ReplayGate fresh = [] { ReplayGate g; if (ENV_HOT("PSPRECOMP_REPLAY_GATE_OLD")) { g.margin = 1.15; g.enough = 0.75; } return g; }();
     static ReplayGate gate = fresh;

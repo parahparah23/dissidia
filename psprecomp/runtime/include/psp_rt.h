@@ -31,7 +31,7 @@ enum class PspGpuKind { discrete, integrated, other };
 /// The level (0 off .. 3 high) a GPU with ray query starts with while the player has not chosen one.
 inline int psp_rt_level_for(PspGpuKind kind, const char* name, double vram_gb) {
     if (kind == PspGpuKind::other || std::strstr(name, "GTX")) return 0;   // a CPU (llvmpipe), a GeForce GTX: ray query without hardware for it
-    if (kind == PspGpuKind::integrated) return 1;                          // Steam Deck, phones
+    if (kind == PspGpuKind::integrated) return 0;                          // Steam Deck, phones: Low takes a third to half of their frame rate in a 3v3 (docs/GRAPHICS.md)
     return vram_gb >= 9.5 ? 3 : 2;                                         // memory as the measure of the card's class
 }
 /// Graphics built into the processor, by its GL_RENDERER: "Vulkan: integrated" (our own layer), the Deck ("AMD Custom GPU 0932"), "AMD Radeon
