@@ -482,11 +482,10 @@ std::string lobby_summary(const uint8_t* L) {
 const LayerColor kTeamCol[6] = {{40, 110, 230, 1.f}, {220, 60, 70, 1.f}, {50, 170, 90, 1.f}, {230, 160, 30, 1.f}, {150, 60, 190, 1.f}, {30, 160, 170, 1.f}};
 const char kTeamLetter[6] = {'A', 'B', 'C', 'D', 'E', 'F'};
 int ffao_fpp_floor();   // below
-// The host's FIGHTERS row: from 3 up the limit is a team total, never below the biggest team's members (humans + CPU rows), Left stops there with the reason. false = refused.
+// The host's FIGHTERS row: 1 and 2 are per player and fit any team; from 3 up it is a team total, never below the biggest team's members (humans + CPU rows): those numbers are skipped.
 bool fpp_step_floor(int dir) {
-    const bool partyp = !partypanel_old_menu(); const int fl = partyp ? ffao_fpp_floor() : 0, cur = dissidia_tagteam_lobby_fpp();
-    if (fl >= 3 && dir < 0 && cur <= fl) { const std::string m = "A team has " + std::to_string(fl) + " members: FIGHTERS cannot go below " + std::to_string(fl); ge_draw_toast(m.c_str(), 3000); std::fprintf(stderr, "[PARTYPANEL] FIGHTERS floor: %s\n", m.c_str()); return false; }
-    for (int g = 0; g < 6; g++) { dissidia_tagteam_lobby_fpp_step(dir); if (fl < 3 || dissidia_tagteam_lobby_fpp() >= fl) break; }
+    const int fl = partypanel_old_menu() ? 0 : ffao_fpp_floor();
+    for (int g = 0; g < 6; g++) { dissidia_tagteam_lobby_fpp_step(dir); if (const int f = dissidia_tagteam_lobby_fpp(); f < 3 || f >= fl) break; }
     return true;
 }
 constexpr int kLobbyRows = 21;   //    //   //   //   // MODE, STAGE, RULES, JUDGMENT, EX BURST, ASSIST, CPU FILL, CPU STRENGTH, PLAYERS (single player free-for-all), ALL CPUs
@@ -538,7 +537,7 @@ std::string lobby_value(int r, const uint8_t* L) {
     case 14: { const int c = dissidia_tagteam_tagrule_cd_secs(dissidia_tagteam_lobby_tagrule()); return c ? std::to_string(c) + " s" : "Off"; }
     case 15: return (dissidia_tagteam_lobby_tagrule() & 16) ? "Free" : "1 assist bar";
     case 16: return (dissidia_tagteam_lobby_tagrule() & 32) ? "Any time" : "Neutral only";
-    case 17: { const int f = dissidia_tagteam_lobby_fpp(); if (dissidia_tagteam_budget_on()) { const int fl = ffao_fpp_floor(); return std::to_string(f) + " per team" + (fl >= 3 ? "  (" + std::to_string(fl) + " players in a team)" : std::string()); } return f == 1 ? "1 per player" : std::to_string(f) + " per player"; }
+    case 17: { const int f = dissidia_tagteam_lobby_fpp(); if (dissidia_tagteam_budget_on()) { return std::to_string(f) + " per team"; } return std::to_string(f) + " per player"; }
     case 19: { const int n = dissidia_split_local_players(); return n > 1 ? std::to_string(n) + " (split screen)" : "1"; }
     case 20: return dissidia_split_ui_team_label();
     case 12: { const int c = dissidia_tagteam_lobby_stagecap(); return c ? std::to_string(c) + " fighters" : "Everyone (up to 6)"; }
@@ -715,7 +714,8 @@ void la_row(float x0, float x1, float y, float h, bool sel, const std::string& n
     put(name, bx + 11.f);
     if (!val.empty()) {
         // right-aligned as Settings has it: the right arrow never moves, so values line up down the list
-        const float vx1 = x1 - 26.f, vw = g_layer.text(val, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true);
+        const float vx1 = x1 - 26.f, room = vx1 - 16.f - (bx + 11.f + g_layer.text(name, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true)); float vw = g_layer.text(val, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true);
+        if (vw > room && room > 20.f) { em *= room / vw; vw = room; }   // (a long value never runs into the row's name)
         put(val, vx1 - vw);
         if (arrows) {
             const LayerColor tcol = sel ? LayerColor{255, 255, 255, 1.f} : LayerColor{70, 74, 200, 1.f};
@@ -3901,7 +3901,8 @@ void ps_frame(const PsHost& H) {   // one frame of the players screen: input, ev
         int own = -1; for (int i = 0; i < n; i++) if (rows[i].kind == 0 && rows[i].local) own = i;
         if (own >= 0 && ffao_row_team(rows, n, own) > 1) dissidia_tagteam_set_my_team(ffao_row_team(rows, n, own) & 1);
         if (host) {
-            const int want = std::max(0, 2 * pr - humans); int have = 0; for (int i = 0; i < n; i++) if (rows[i].kind == 1) have++;
+            int hum[2] = {}; for (int i = 0; i < n; i++) if (rows[i].kind == 0) hum[ffao_row_team(rows, n, i) & 1]++;
+            const int want = dissidia_tagteam_presets_full_old() ? std::max(0, 2 * pr - humans) : std::max(0, pr - hum[0]) + std::max(0, pr - hum[1]); int have = 0;   // (a team with more players than places does not take the other team's CPUs) for (int i = 0; i < n; i++) if (rows[i].kind == 1) have++;
             static int logged = -1;   // log the fill once per count (also when the rows were already right)
             if (have != want) { ffao_set_cpus(L, humans, want); std::fprintf(stderr, "[ONLINEMS] Team %d vs %d: %d CPU row(s) for %d player(s)\n", pr, pr, want, humans); logged = pr * 100 + want * 10 + humans; }
             else { if (logged != pr * 100 + want * 10 + humans) { logged = pr * 100 + want * 10 + humans; std::fprintf(stderr, "[ONLINEMS] Team %d vs %d: %d CPU row(s) for %d player(s)\n", pr, pr, want, humans); } int cnt[2] = {}; for (int i = 0; i < n; i++) if (rows[i].kind == 0) cnt[ffao_row_team(rows, n, i) & 1]++;
@@ -3921,12 +3922,13 @@ void ps_frame(const PsHost& H) {   // one frame of the players screen: input, ev
     // A team never has more members than FIGHTERS. A member whose team was never picked and is over the limit moves to
     // the team with the most room; if every team stays full, the host raises FIGHTERS to the biggest team's size (5 at
     // most), with a toast.
-    if (!g_ffao_started && partypanel_on() && list && !dissidia_tagteam_lobby_preset()) {
+    if (!g_ffao_started && partypanel_on() && list) {
+        const bool preset = dissidia_tagteam_lobby_preset() != 0;   // (two teams, no other team to move to)
         int mem[8] = {}; for (int i = 0; i < n; i++) mem[std::clamp(ffao_row_team(rows, n, i), 0, 7)]++;
         const int m = dissidia_tagteam_lobby_fpp(); const int own = ce_own(rows, n); static int64_t over_t = 0, move_t = 0;
         int mx = 0; for (int t = 0; t < 8; t++) mx = std::max(mx, mem[t]);
         if (mx <= m) over_t = 0; else if (!over_t) over_t = now;
-        if (own >= 0 && dissidia_tagteam_my_team() >= 4 && mem[std::clamp(ffao_row_team(rows, n, own), 0, 7)] > m && now - move_t > 1000) {
+        if (!preset && own >= 0 && dissidia_tagteam_my_team() >= 4 && mem[std::clamp(ffao_row_team(rows, n, own), 0, 7)] > m && now - move_t > 1000) {
             int bt = -1; for (int t = 0; t < 4; t++) if (mem[t] < m && (bt < 0 || mem[t] < mem[bt])) bt = t;
             if (bt >= 0) { move_t = now; dissidia_tagteam_set_my_team(bt); char b[96]; std::snprintf(b, sizeof b, "Your team was full: you play on TEAM %c", kTeamLetter[bt]); ge_draw_toast(b, 3000); std::fprintf(stderr, "[PARTYPANEL] floor: %s\n", b); } }
         if (host && over_t && now - over_t > 1500 && m < 5) { over_t = now; const int want = std::min(5, mx); while (dissidia_tagteam_lobby_fpp() < want) { const int was = dissidia_tagteam_lobby_fpp(); dissidia_tagteam_lobby_fpp_step(1); if (dissidia_tagteam_lobby_fpp() == was) break; }
@@ -4039,13 +4041,23 @@ void ps_frame(const PsHost& H) {   // one frame of the players screen: input, ev
             else if (id == 103) { ce_do(CE_ADD, 0, 0, 0, -1, rows, n, host); play_se(nullptr, nullptr, 2); }
             else if (id == 102) { bool me = false, has = false; for (int i = 0; i < n; i++) if (rows[i].kind == 0 && rows[i].local) { me = rows[i].ready; has = rows[i].main > 0; } if (has) { dissidia_tagteam_set_my_ready(!me); g_ffao_rsig = ffao_my_sig(rows, n); std::fprintf(stderr, "[ONLINEMS] free-for-all: READY %s\n", !me ? "on" : "off"); } }
             else if (id == 101) {
-                bool all = (humans >= 2 || (!H.online && n >= 2)) && list; for (int i = 0; i < n; i++) if (rows[i].kind == 0 && (!rows[i].main || (!rows[i].host && !rows[i].local && !rows[i].ready))) all = false;
-                if (!all) { std::string why = humans < 2 ? "fewer than 2 humans" : !list ? "list not ready" : ""; for (int i = 0; i < n; i++) if (rows[i].kind == 0 && (!rows[i].main || (!rows[i].host && !rows[i].local && !rows[i].ready))) why += " row " + std::to_string(i) + (!rows[i].main ? " no main" : " not ready"); std::fprintf(stderr, "[ONLINEMS] DONE refused: %s\n", why.c_str()); }
-                if (all && dissidia_tagteam_lobby_teamplay()) { bool seen[6] = {}; int k = 0; for (int i = 0; i < n; i++) { const int t = std::clamp(ffao_row_team(rows, n, i), 0, 5); if (!seen[t]) { seen[t] = true; k++; } }
-                    if (k < 2) { all = false; std::fprintf(stderr, "[ONLINEMS] Teams: DONE refused, everybody is on one team\n"); }
-                    if (const int pr = dissidia_tagteam_lobby_preset()) { int c2[6] = {}; for (int i = 0; i < n; i++) c2[std::clamp(ffao_row_team(rows, n, i), 0, 5)]++; if (c2[0] != pr || c2[1] != pr || n != 2 * pr) { all = false; std::fprintf(stderr, "[ONLINEMS] Team %d vs %d: DONE refused, the teams are %d and %d\n", pr, pr, c2[0], c2[1]); } } }
+                // Why Done does nothing, on the host's screen too: it was only in the log.
+                std::string why; const auto name = [&](int i) { return rows[i].local ? std::string("You") : rows[i].name[0] ? std::string(rows[i].name) : "P" + std::to_string(i + 1); };
+                if (H.online && humans < 2) why = "Another player has to join first"; else if (n < 2) why = "Add a CPU first"; else if (!list) why = "The players list is not ready yet, try again";
+                for (int i = 0; i < n && why.empty(); i++) if (rows[i].kind == 0 && !rows[i].main) why = rows[i].local ? "Pick your main fighter first" : name(i) + " has not picked a fighter yet";
+                for (int i = 0; i < n && why.empty(); i++) if (rows[i].kind == 0 && !rows[i].host && !rows[i].local && !rows[i].ready) why = name(i) + " is not ready yet";
+                if (why.empty() && dissidia_tagteam_lobby_teamplay()) {
+                    int c2[8] = {}, k = 0; for (int i = 0; i < n; i++) if (!c2[std::clamp(ffao_row_team(rows, n, i), 0, 7)]++) k++;
+                    const int pr = dissidia_tagteam_lobby_preset();
+                    if (k < 2) why = "Everybody is on one team: somebody has to change teams";
+                    else if (pr) { const int less = c2[0] < c2[1] ? 0 : 1; char b[96];
+                        if (c2[less] < pr) { std::snprintf(b, sizeof b, "TEAM %c needs %d more", kTeamLetter[less], pr - c2[less]); why = b; }
+                        else if (n != 2 * pr && (pr == 1 || dissidia_tagteam_presets_full_old())) { std::snprintf(b, sizeof b, "Team %d vs %d takes %d players, you are %d: choose another mode", pr, pr, 2 * pr, n); why = b; }   // (more than the stage holds: the rest wait)
+                        else if (n > 2 * pr) std::fprintf(stderr, "[ONLINEMS] Team %d vs %d: the teams are %d and %d, %d wait for a place\n", pr, pr, c2[0], c2[1], n - 2 * pr); } }
+                const bool all = why.empty();
+                if (!all) { ge_draw_toast(why.c_str(), 3500); play_se(nullptr, nullptr, 3); std::fprintf(stderr, "[ONLINEMS] DONE refused: %s\n", why.c_str()); }
                 // the Teams mode's Battle Lobby came first already (LOBBYFIRST): DONE goes straight to the battle.
-                if (!H.online) { if (all) { sps_done(rows, n, humans, L); return; } ge_draw_toast(n < 2 ? "Add a CPU first" : ce_own(rows, n) >= 0 && !rows[ce_own(rows, n)].main ? "Pick your main fighter first" : "The teams are not even", 2500); }
+                if (!H.online) { if (all) { sps_done(rows, n, humans, L); return; } }
                 static const bool once_old = ENV_HOT("PSPRECOMP_TAGTEAM_LOBBYONCE_OLD") != nullptr;
                 if (all && g_ffao_pre_done && !once_old) { g_ffao_lobby = true; dissidia_tagteam_lobby_flags_set(false, true); std::fprintf(stderr, "[ONLINEMS] free-for-all: DONE, the Battle Lobby was set first: straight to the battle\n"); }
                 else if (all) { g_dlg_mode = 2; g_lob_sp = false; g_dlg_bp = false; g_dlg_sp = false; g_dlg_open = true; g_lob_row = 0; g_ffao_lobby = true; dissidia_tagteam_lobby_flags_set(false, true); std::fprintf(stderr, "[ONLINEMS] free-for-all: DONE, the host's Battle Lobby\n"); }

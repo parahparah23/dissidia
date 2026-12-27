@@ -258,7 +258,7 @@ bool dissidia_tagteam_sp_mode();
 int dissidia_tagteam_split_passes(); int dissidia_l30_pass_bits();   // below; framerate.cpp
 namespace {
 bool hudlock_on() { static const bool on = ENV_HOT("PSPRECOMP_TAGTEAM_NOHUDLOCK") == nullptr; return on; }   // the big panels follow the human's lock-on (NOHUDLOCK=1: always the slot fighters)
-uint32_t hud_panel_fighter(uint32_t side); uint32_t hud_side(); int hud_extra_side(uint32_t* me_out = nullptr);
+bool panel_word_up(uint32_t side); bool fighter_broken(uint32_t a); uint32_t shown_panel_side(uint32_t f); uint32_t hud_panel_fighter(uint32_t side); uint32_t hud_side(); int hud_extra_side(uint32_t* me_out = nullptr);
 uint32_t g_chase_ctl_now = 0;   // the chase controller of the running chase (FUN_08AB6348 a0), 0 before the first
 // Several chases at once (issue #227): retail's controller is k = 0; k = 1, 2 are ours, with the same layout, in our own guest block. Below at "Several chases at once".
 constexpr int CHASE_N = 3; uint32_t g_chase_b = 0;   // six fighters on stage = three pairs
@@ -3897,15 +3897,23 @@ int g_ffaown_take = -1;   // queue_member: take the row of this player (a human 
 // order-list entry after the on-stage one, skipping rows of players already on stage. Online Free-for-all: each
 // non-slot fighter is the next player in the agreed order not on stage, with his first own row, driven by him. 0 = no
 // player left. Same on every machine (host's roster).
-int ffa_player_char(int* driver) {
+// Teams with more seats than places on the stage: a team starts with no more than its share of the places (2 vs 2 with
+// three players against two: two each, the third waits). `used` = the seats that have a place.
+bool team_has_place(uint32_t used, int seat) {
+    const TeamModel& m = team_model(); if (seat < 0 || seat >= m.n) return true;
+    int on = 0; for (int s = 0; s < m.n && s < 32; s++) if (((used >> s) & 1u) && m.team[s] == m.team[seat]) on++;
+    return on < (ffa_now() + m.nteams - 1) / std::max(1, m.nteams);
+}
+uint32_t g_stage_seats = 0;   // the seats that got a place at the start of this battle (ffa_player_char, ffa_fill_or_player)
+int ffa_player_char(int* driver, bool share = false) {   // share: only a player whose team has a place left (team_has_place)
     *driver = -1;
-    static uint32_t gen = 0xFFFFFFFFu; static uint32_t used = 0;
+    static uint32_t gen = 0xFFFFFFFFu; uint32_t& used = g_stage_seats;
     if (gen != g_battle_gen) { gen = g_battle_gen; used = 0; }
     std::vector<NetPlayer> tmp; const std::vector<NetPlayer>& pl = snap_or_live(tmp);
     const std::vector<const NetPlayer*> ps = players_sorted(pl);
     for (int side = 0; side < 2; side++) { TagEntry l[kOrderMax]; const int n = party_order(side, l, kOrderMax); const int st = stage_index(side, l, n); if (st >= 0 && l[st].owner >= 0 && l[st].owner < 32) used |= 1u << l[st].owner; }
     for (size_t k = 0; k < ps.size() && k < 32; k++) {
-        if ((used >> k) & 1u) continue;
+        if (((used >> k) & 1u) || (share && !team_has_place(used, static_cast<int>(k)))) continue;
         const NetPlayer& p = *ps[k]; int c = rowless_rec(p, p.pick_main) ? p.pick_main : 0;   // (his main has no row)
         for (int r = 0; r < p.n && !c; r++) if (((p.own_mask >> r) & 1) && !((p.cpu_mask >> r) & 1)) c = p.regs[r];
         for (int r = 0; r < p.n && !c; r++) if ((p.own_mask >> r) & 1) c = p.regs[r];
@@ -3921,7 +3929,7 @@ int ffa_player_char(int* driver) {
         std::fprintf(stderr, "[FFA] fighter for player %d: %s, driven by %s\n", static_cast<int>(k), char_label(c, true).c_str(), *driver >= 0 ? "that player" : "the AI");
         return c;
     }
-    std::fprintf(stderr, "[FFA] no player left for another fighter\n");
+    if (!share) std::fprintf(stderr, "[FFA] no player left for another fighter\n");
     return 0;
 }
 // ---- the CPU line-up: the host draws a seed with the game's own rand() (the LCG word 0x09AF84D0, x*0x343FD+0x269EC3)
@@ -4113,7 +4121,15 @@ int fill_pick(int side) {
     std::fprintf(stderr, "[CPUFILL] side %d: an empty place, CPU %s (strength %d)\n", side, char_label(c, true).c_str(), cpu_fill_now());
     return c;
 }
-int ffa_fill_or_player(int side, int* driver) { const int c = ffa_player_char(driver); return c ? c : cpu_fill_now() ? fill_pick(side) : 0; }   // CPU fill: CPUs after the players
+bool rotate_on(); int dissidia_tagteam_humans_now();   // below
+int ffa_fill_or_player(int side, int* driver) {
+    static const bool share_old = ENV_HOT("PSPRECOMP_TAGTEAM_STAGESHARE_OLD") != nullptr;   // =1: the first seats start, whatever their teams
+    if (!share_old && rotate_on() && team_model().custom) {   // each team's share of the stage first: its players, then its CPU row
+        if (const int c = ffa_player_char(driver, true)) return c;
+        const int seat = dissidia_tagteam_humans_now() + static_cast<int>(g_fill_keys.size());
+        if (cpu_fill_now() && seat < team_model().n && team_has_place(g_stage_seats, seat)) if (const int c = fill_pick(side)) { if (seat < 32) g_stage_seats |= 1u << seat; return c; }
+    }
+    const int c = ffa_player_char(driver); return c ? c : cpu_fill_now() ? fill_pick(side) : 0; }   // CPU fill: CPUs after the players
 int comms_partner_char(int side, int* driver) {
     *driver = -1;
     log_order(side);
@@ -4227,14 +4243,16 @@ void overhead_who(uint32_t a, TagHudOverhead& o) {
 }
 void overhead_update() {
     std::vector<TagHudOverhead> bars;
+    static const bool foes_only = ENV_HOT("PSPRECOMP_TAGTEAM_OHALLY_OLD") != nullptr;   // =1: no bars over the player's own side
     if (g_overhead && g_bs && !exb_running() && intro_done()) {
         const uint32_t me = hud_panel_fighter(hud_side());
         uint32_t tgt = ok(me, 0x12D0) ? rd(me + 0x2FCu) : 0u; if (const uint32_t b = ao8_body_of(tgt)) tgt = b;
         uint32_t f[8] = {}; const int n = all_fighters(f);
         for (int i = 0; i < n; i++) {
             const uint32_t a = f[i];
-            if (!ok(a, 0x12D0) || a == me || !alive(a) || is_down(a) || (ok(me, 0x12D0) && !foes(a, me))) continue;
-            TagHudOverhead o; o.actor = a; o.hp = std::max(0, hp_eff(a)); o.hp_max = std::max(static_cast<int>(rd(a + 0x10B0u)), std::max(o.hp, 1));
+            if (!ok(a, 0x12D0) || a == me || !alive(a) || is_down(a)) continue;
+            const bool ally = ok(me, 0x12D0) && !foes(a, me); if (ally && foes_only) continue;
+            TagHudOverhead o; o.actor = a; o.ally = ally; o.hp = std::max(0, hp_eff(a)); o.hp_max = std::max(static_cast<int>(rd(a + 0x10B0u)), std::max(o.hp, 1));
             const uint32_t st = rd(a + 0x52Cu); o.brv = ok(st, 0x40) ? static_cast<int>(rdh(st + 0x14u)) : -1; o.target = a == tgt;
             o.name = char_label(g_label_char.count(a) ? g_label_char[a] : actor_char(a), true);
             o.code = face_code(g_label_char.count(a) ? g_label_char[a] : actor_char(a), a);
@@ -4243,9 +4261,9 @@ void overhead_update() {
             bars.push_back(o);
         }
     }
-    { static uint32_t logged[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}; int t = 0; for (const TagHudOverhead& b : bars) t += b.target ? 1 : 0;   // (once when the bars come, once when a target's bar does)
+    { static uint32_t logged[2] = {0xFFFFFFFFu, 0xFFFFFFFFu}; int t = 0, al = 0; for (const TagHudOverhead& b : bars) { t += b.target ? 1 : 0; al += b.ally ? 1 : 0; }   // (once when the bars come, once when a target's bar does)
       const int k = t ? 1 : 0; if (g_log && !bars.empty() && logged[k] != g_battle_gen) { logged[k] = g_battle_gen;
-        std::fprintf(stderr, "[OVERHEAD] t=%.2fs style %d: %d bar(s) over the foes, %d of them the lock target's\n", dissidia_battle_age() / 60.0f, g_overhead, static_cast<int>(bars.size()), t); } }
+        std::fprintf(stderr, "[OVERHEAD] t=%.2fs style %d: %d bar(s) over the foes, %d of them the lock target's, %d over team mates\n", dissidia_battle_age() / 60.0f, g_overhead, static_cast<int>(bars.size()) - al, t, al); } }
     tagteam_hud_overhead(bars, g_overhead, g_hide_ui);
 }
 // The top of a fighter (metres above its feet) for everything drawn above it (overhead bars, the eye, the chevron,
@@ -4262,6 +4280,9 @@ float fighter_top(uint32_t a) {
     if (!(sc == 1 || sc == 2) || nb < 3 || nb > 300 || !ok(base, 0x100)) return 2.05f;
     float top = 0.f;
     for (uint32_t b = 0; b < nb && ok(base + 256u * b, 0x100); b++) { const float y = rdf(base + 256u * b + 0x80u + 0x34u); if (std::isfinite(y) && y < 12.f) top = std::max(top, y); }
+    // A raised gun or a sword on the back is no part of the head: not more than 0.55 m over the head's bone, the game's own number for it (FUN_08806A34 reads it for a look).
+    static const bool any_bone = ENV_HOT("PSPRECOMP_TAGTEAM_TOPWEAPON_OLD") != nullptr;
+    if (const uint32_t hb = ok(mc, 0xC0) ? rd(mc + 0xBCu) : ~0u; !any_bone && hb < nb && ok(base + 256u * hb, 0x100)) if (const float h = rdf(base + 256u * hb + 0x80u + 0x34u); std::isfinite(h) && h > 0.3f) top = std::min(top, h + 0.35f);
     if (top < 0.3f) return 2.05f;
     top = std::min(9.f, std::max(1.0f, top + 0.2f));
     cache[a] = {gm, top};
@@ -15264,6 +15285,10 @@ uint32_t panel_word_sub(uint32_t ps) {
     for (uint32_t k = 0; k < 2; k++) { const uint32_t S = srd(g_bs + 56u + 4u * k); if (ok(S, 0x12D0) && side_of(S) == ps) if (auto it = g_slot_hdl.find(S); it != g_slot_hdl.end() && ok(it->second, 0x310) && rd(it->second + 4u) == 0x08AE7B50u && rd(it->second + 16u) == S) return it->second + 680u; }
     return 0;
 }
+bool panel_word_up(uint32_t side) {   // the big panel's BREAK element is showing (animation +0xC: -1 none yet, 9 / 10 its hide animation)
+    const uint32_t ps = panel_word_sub(side), el = ps && ok(ps, 0x60) ? rd(ps + 0x48u) : 0u; const int32_t an = ok(el, 0x10) ? static_cast<int16_t>(rd(el + 0xCu) & 0xFFFFu) : -1;
+    return an != -1 && an != 9 && an != 10;
+}
 uint32_t brkword_foreign_extra(uint32_t sub) {   // the extra owning handler copy sub-680 if it is not its side's panel fighter, else 0
     static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; g_brkshow_x.clear(); }
     if (!g_bs || !g_nextra || sub < 680u) return 0;
@@ -15328,6 +15353,20 @@ void break_word_reconcile(uint32_t side, uint32_t P) {
         cross = true; wsub = 0;
         wsub = panel_word_sub(side);
     }
+    // The burst (brkst_hook) raises the same element before state 4 does, and only its owner's break end lowers it. When the panel moves to another fighter in
+    // between (the broken one is KO'd: a KO'd extra's end is kept off the panel), nobody does: "BREAK" stood on the panel for the rest of the battle (user, 27 Dec).
+    // So the element itself is asked: its running animation (+0xC) is neither none (-1) nor the hide one (9 / 10) while the panel's fighter is not broken.
+    static const bool stuck_old = ENV_HOT("PSPRECOMP_TAGTEAM_PANELBREAK_STUCK_OLD") != nullptr; static int stuck[2] = {};
+    const uint32_t ps = panel_word_sub(side), el = ps && ok(ps, 0x60) ? rd(ps + 0x48u) : 0u; const int32_t an = ok(el, 0x10) ? static_cast<int16_t>(rd(el + 0xCu) & 0xFFFFu) : -1;
+    { static int32_t la[2] = {-1, -1}; static uint32_t lp[2] = {}; if (g_log && (an != la[side] || (P != lp[side] && an != -1))) std::fprintf(stderr, "[BRKWORD] t=%.2fs side %u: element %08X animation %d -> %d, the panel shows %s %08X (%sbroken)\n", dissidia_battle_age() / 60.0f, side, el, la[side], an, role_of(P), P, fighter_broken(P) ? "" : "not "); la[side] = an; lp[side] = P; }
+    if (an != -1 && an != 9 && an != 10 && !fighter_broken(P)) {
+        if (++stuck[side] >= 6 && !stuck_old) {
+            stuck[side] = 0; const recomp_context saved = *g_ctx; g_ctx->r[4] = static_cast<int32_t>(ps);
+            g_word_sub[side] = 0; g_orig_brkhide(g_ram, g_ctx); *g_ctx = saved;
+            if (g_log) std::fprintf(stderr, "[HUDBREAK] t=%.2fs side %u: break word left up (animation %d) taken down, the panel shows %s (not broken) {%s}\n", dissidia_battle_age() / 60.0f, side, an, role_of(P), brv_line());
+            return;
+        }
+    } else stuck[side] = 0;
     const uint32_t up = g_word_sub[side];
     if (up && !want) {
         const recomp_context saved = *g_ctx; g_ctx->r[4] = static_cast<int32_t>(up);
@@ -16304,10 +16343,14 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_log && mode == 8 && ENV_HOT("PSPRECOMP_TAGTEAM_TEST_BRKKO")) {   // test aid (check_brkstop_dead): from 8 s the extras' BRV is held at 1 (the next hit breaks them); the first extra caught in its break hit stop (records busy, camera manager off) is KO'd there (HP 0), like the RP6 Jump hit; 2 s later the manager's on byte is logged
             static uint32_t done_gen = ~0u; static float rep_at = -1.f; const uint32_t mgr = rd(0x08B3D6B8u);
             if (done_gen != g_battle_gen && e.started && e.slot_actor == slot && ok(e.actor, 0x12D0) && alive(e.actor) && dissidia_battle_age() >= 480.f) { const uint32_t sb = rd(e.actor + 0x52Cu); if (ok(sb, 0x40) && (rd(sb + 0x14u) & 0xFFFFu) > 1u) wr(sb + 0x14u, (rd(sb + 0x14u) & 0xFFFF0000u) | 1u); }   // from 8 s: BRV 1, the next hit breaks it
-            if (done_gen != g_battle_gen && e.started && e.slot_actor == slot && ok(e.actor, 0x12D0) && alive(e.actor) && afd_h_of[i] && afd_h_sz[i] >= 0x300u && afd_mod_src[i] == m && ok(mgr, 0x900) && g_ram[psp_off((mgr + 0x8BCu))] == 0) {
+            if (done_gen != g_battle_gen && e.started && e.slot_actor == slot && ok(e.actor, 0x12D0) && alive(e.actor) && ENV_HOT("PSPRECOMP_TAGTEAM_TEST_BRKKO")[0] != '2' &&  afd_h_of[i] && afd_h_sz[i] >= 0x300u && afd_mod_src[i] == m && ok(mgr, 0x900) && g_ram[psp_off((mgr + 0x8BCu))] == 0) {
                 const uint32_t sp1 = static_cast<uint32_t>(ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp1 - 0x100u); const bool busy = call(0x08ADFDDCu, afd_h_of[i] + 680u) == 1u; g_ctx->r[29] = static_cast<int32_t>(sp1);
                 const uint32_t st = rd(e.actor + 0x52Cu);
                 if (busy && ok(st, 0x40)) { done_gen = g_battle_gen; wr(st + 0xCu, rd(st + 0x8u)); rep_at = dissidia_battle_age() + 120.f; std::fprintf(stderr, "[BRKKO] t=%.2fs test: extra %s %08X KO'd inside its break hit stop (camera manager off)\n", dissidia_battle_age() / 60.0f, role_of(e.actor), e.actor); }
+            }
+            if (ENV_HOT("PSPRECOMP_TAGTEAM_TEST_BRKKO")[0] == '2' && done_gen != g_battle_gen) {   // =2 (check_sp_brkword_ko): the broken extra a big panel shows is KO'd while that panel's BREAK word is up
+                const uint32_t ps = ok(e.actor, 0x12D0) && e.started && alive(e.actor) && fighter_broken(e.actor) ? shown_panel_side(e.actor) : 2u, st = ps < 2u ? rd(e.actor + 0x52Cu) : 0u;
+                if (ps < 2u && panel_word_up(ps) && ok(st, 0x40)) { done_gen = g_battle_gen; wr(st + 0xCu, rd(st + 0x8u)); std::fprintf(stderr, "[BRKKO] t=%.2fs test: extra %s %08X KO'd with the BREAK word up on panel %u\n", dissidia_battle_age() / 60.0f, role_of(e.actor), e.actor, ps); }
             }
             if (rep_at >= 0.f && dissidia_battle_age() >= rep_at && ok(mgr, 0x900)) { rep_at = -1.f; std::fprintf(stderr, "[BRKKO] t=%.2fs 2 s after the KO: camera manager on %u\n", dissidia_battle_age() / 60.0f, static_cast<unsigned>(g_ram[psp_off((mgr + 0x8BCu))])); }
         }
@@ -21579,7 +21622,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     psp_settings_add_debug_toggle({"KO Kill Camera", "Tag team: KO kill camera\nOn: a knockout that does not end the fight still plays the slow-motion finish camera, then the fight goes on. Off: the fight goes on at once.",
                                    +[]() { return g_kocam; }, +[](bool on) { g_kocam = on; }, false, false, "Tag Team"});
     if (const char* e = ENV_HOT("PSPRECOMP_TEST_OVERHEAD_CHOICE")) overhead_choose(std::atoi(e));   // test aid: the player's choice in Settings
-    psp_settings_add_debug_toggle({"Overhead HP Bars", "Tag team: HP bars over the enemies' heads\nOn: an HP bar with the Bravery over each enemy. The one you are locked on to is larger. Only on your screen. This session only.",
+    psp_settings_add_debug_toggle({"Overhead HP Bars", "Tag team: HP bars over the fighters' heads\nOn: an HP bar with the Bravery over each enemy (red) and team mate (blue). The one you are locked on to is larger. Only on your screen. This session only.",
                                    +[]() { return g_overhead == 1; }, +[](bool on) { overhead_choose(on ? 1 : 0); }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"Overhead Mini Panels", "Tag team: mini status panels over the enemies' heads\nOn: a small see-through panel (name, Bravery, HP) over each enemy. Replaces the other overhead styles. Only on your screen. This session only.",
                                    +[]() { return g_overhead == 2; }, +[](bool on) { overhead_choose(on ? 2 : 0); }, false, false, "Tag Team"});
@@ -22135,6 +22178,15 @@ void lobby_apply() {   // the host: the lobby's settings into the switches the b
     std::fprintf(stderr, "[LOBBY] host: mode %d size %d, stage %d rules %d judgement %d, EX Burst %s, assist %s, CPU fill %s (strength %d)\n", c.mode, c.size, c.stage, c.rules, c.judge,
                  c.exb ? "keep fighting" : "freeze", (c.assist || g_sp_assist_on) ? "on" : "off", c.cpu_fill ? "on" : "off", c.cpu_str);
 }
+// FIGHTERS is kept per mode (Custom, 1 vs 1, 2 vs 2, 3 vs 3): one number for all of them carried a Custom game's team total into a 3 vs 3. settings.ini tagteam_fpp =
+// four numbers in that order, 0 = never set (2 per player); a single number (older builds) could be any mode's and is Custom's. PSPRECOMP_TAGTEAM_FPPMODE_OLD=1: one for all.
+uint8_t g_fpp_mode[4] = {};
+bool fppmode_old() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_FPPMODE_OLD") != nullptr; return v; }
+void fpp_from_ini(const std::string& v) {
+    int a[4] = {}; const int n = std::sscanf(v.c_str(), "%d,%d,%d,%d", a, a + 1, a + 2, a + 3);
+    for (int i = 0; i < 4; i++) g_fpp_mode[i] = static_cast<uint8_t>(i < n || fppmode_old() ? std::clamp(a[fppmode_old() ? 0 : i], 0, 5) : 0);
+    g_lobby.fpp = g_fpp_mode[0];
+}
 void lobby_init_host() {   // first use: the saved lobby (settings.ini), else start from the current switches
     if (g_lobby_init) return;
     g_lobby_init = true;
@@ -22143,8 +22195,8 @@ void lobby_init_host() {   // first use: the saved lobby (settings.ini), else st
     else if (g_three) { g_lobby.mode = 1; g_lobby.size = 3; }
     else { g_lobby.mode = 1; g_lobby.size = 2; }
     g_lobby.assist = g_sp_assist_on ? 1 : 0; g_lobby.exb = exb_rule_fight_env() ? 1 : 0;
-    if (!ENV_HOT("PSPRECOMP_TAGTEAM_LOBBY_NOSAVE")) { const std::string fp = psp_settings_saved_value("tagteam_fpp"); if (!fp.empty()) g_lobby.fpp = static_cast<uint8_t>(std::clamp(std::atoi(fp.c_str()), 0, 5)); }
-    if (const char* tf = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_FPP")) g_lobby.fpp = static_cast<uint8_t>(std::clamp(std::atoi(tf), 1, 5));   // (test aid: the host's FIGHTERS)
+    if (!ENV_HOT("PSPRECOMP_TAGTEAM_LOBBY_NOSAVE")) { const std::string fp = psp_settings_saved_value("tagteam_fpp"); fpp_from_ini(fp); }
+    if (const char* tf = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_FPP")) { for (uint8_t& f : g_fpp_mode) f = static_cast<uint8_t>(std::clamp(std::atoi(tf), 1, 5)); g_lobby.fpp = g_fpp_mode[0]; }   // (test aid: the host's FIGHTERS)
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_LOBBY_NOSAVE")) { const std::string tr = psp_settings_saved_value("tagteam_tagrule"); if (!tr.empty()) g_lobby.tagrule = static_cast<uint8_t>(std::atoi(tr.c_str()) & 63); }
     if (const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_TAGRULE_LOBBY")) { g_lobby.tagrule = static_cast<uint8_t>(std::atoi(e) & 63); std::fprintf(stderr, "[LOBBY] host: tag-in rules %d (test aid)\n", g_lobby.tagrule); }   // (test aid: the host's rows set without the menu; the beacon carries them)
     LobbyCfg sv; if (!ENV_HOT("PSPRECOMP_TAGTEAM_LOBBY_NOSAVE") && lobby_from_ini(psp_settings_saved_value("tagteam_lobby"), sv)) {
@@ -22320,10 +22372,12 @@ int dissidia_tagteam_lobby_size() { LobbyCfg c; return lobby_current(c) ? c.size
 int dissidia_tagteam_tagrule_cd_secs(int rule) { static const int k[7] = {10, 5, 8, 12, 15, 20, 0}; return k[std::clamp((rule >> 1) & 7, 0, 6)]; }
 // Online, Team 2 vs 2 / 3 vs 3 are the Teams mode with a preset: two teams of P (2 or 3), the players pick A or B, the
 // host's CPU rows fill the free places of each team, everybody on the stage. Lobby byte 5 bits 4-5.
+bool dissidia_tagteam_presets_full_old() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_PRESETBENCH_OLD") != nullptr; return v; }   // =1: Team 2 vs 2 / 3 vs 3 only with exactly that many a side
 bool presets_old() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD") != nullptr; return v; }
 int dissidia_tagteam_lobby_preset() { LobbyCfg c; if (presets_old() || !lobby_current(c) || !c.teamplay || c.mode != 3) return 0; return (c.preset == 1 && !ENV_HOT("PSPRECOMP_TAGTEAM_ONEVONE_OLD")) || c.preset == 2 || c.preset == 3 ? c.preset : 0; }
 void dissidia_tagteam_lobby_preset_set(int p) { if (!g_me.host && !g_room_host && !lobby_sp()) return; lobby_init_host(); const uint8_t v = static_cast<uint8_t>(p >= 1 && p <= 3 ? p : 0); if (v) g_cpuedit = CpuEdits{};   // (a preset's CPU rows cannot be edited: none from the mode before)
-    if (g_lobby.preset != v) { g_lobby.preset = v; std::fprintf(stderr, "[LOBBY] Teams preset: %s\n", v == 1 ? "Team 1 vs 1" : v == 2 ? "Team 2 vs 2" : v == 3 ? "Team 3 vs 3" : "off"); } }
+    if (g_lobby.preset != v) { g_lobby.preset = v; std::fprintf(stderr, "[LOBBY] Teams preset: %s\n", v == 1 ? "Team 1 vs 1" : v == 2 ? "Team 2 vs 2" : v == 3 ? "Team 3 vs 3" : "off"); }
+    if (g_lobby.fpp != g_fpp_mode[v]) { g_lobby.fpp = g_fpp_mode[v]; std::fprintf(stderr, "[LOBBY] FIGHTERS of this mode: %d\n", g_lobby.fpp ? g_lobby.fpp : 2); mp_sync_mode(); } }
 bool dissidia_tagteam_presets_old() { return presets_old(); }
 int dissidia_tagteam_lobby_tagrule() { LobbyCfg c; if (!lobby_current(c) || (!c.teamplay && ffatag_old())) return 0; return c.tagrule & 63; }
 void dissidia_tagteam_lobby_tagrule_step(int which, int dir) {
@@ -22342,9 +22396,10 @@ bool fighters_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_FIGHTERS_
 int fighters_battle_fpp() { if (fighters_old()) return 2; if (g_ffa_solo || (!g_bs && ffa_solo_mode())) return dissidia_tagteam_lobby_fpp(); if (!g_bs) return ffaroster_on() ? dissidia_tagteam_lobby_fpp() : 2; if (g_me.host || g_room_host) return ffa_now() ? dissidia_tagteam_lobby_fpp() : 2; return g_shared_fpp ? g_shared_fpp : 2; }
 int dissidia_tagteam_lobby_fpp() { if (fighters_old()) return 2; LobbyCfg c; if (!lobby_current(c) || c.mode != 3 || !c.teamplay) return 2; return c.fpp ? std::clamp<int>(c.fpp, 1, 5) : 2; }
 void dissidia_tagteam_lobby_fpp_step(int dir) { if ((!g_me.host && !g_room_host && !lobby_sp()) || fighters_old()) return; lobby_init_host(); const int cur = g_lobby.fpp ? std::clamp<int>(g_lobby.fpp, 1, 5) : 2;
-    const int nx = (cur - 1 + (dir > 0 ? 1 : 4)) % 5 + 1; g_lobby.fpp = static_cast<uint8_t>(nx); psp_settings_save_value("tagteam_fpp", std::to_string(nx)); mp_sync_mode();
+    const int nx = (cur - 1 + (dir > 0 ? 1 : 4)) % 5 + 1; g_lobby.fpp = static_cast<uint8_t>(nx); if (fppmode_old()) std::fill(g_fpp_mode, g_fpp_mode + 4, g_lobby.fpp); else g_fpp_mode[g_lobby.preset & 3] = g_lobby.fpp;
+    { char b[24]; std::snprintf(b, sizeof b, "%d,%d,%d,%d", g_fpp_mode[0], g_fpp_mode[1], g_fpp_mode[2], g_fpp_mode[3]); psp_settings_save_value("tagteam_fpp", b); } mp_sync_mode();
     std::fprintf(stderr, "[LOBBY] host: FIGHTERS %d per player\n", nx); }
-int dissidia_tagteam_lobby_stagecap() { LobbyCfg c; if (!lobby_current(c) || !c.teamplay) return 0; return c.stagecap == 1 ? 4 : c.stagecap == 2 ? 3 : 0; }
+int dissidia_tagteam_lobby_stagecap() { LobbyCfg c; if (!lobby_current(c) || !c.teamplay) return 0; if (dissidia_tagteam_lobby_preset() && !dissidia_tagteam_presets_full_old()) return dissidia_tagteam_lobby_preset() == 2 ? 4 : 0;   /* (2 vs 2: four, the others wait; 3 vs 3: six, all the stage holds) */ return c.stagecap == 1 ? 4 : c.stagecap == 2 ? 3 : 0; }
 // the host's BANTER INTRO decides the intro length on every machine (On = long with the banters, Off = short), whatever
 // each player's own Movie at Battle Start says. -1 = no lobby (offline: the player's own option). saveguard.cpp, before
 // a save is written: the own Movie at Battle Start goes into the save, not the held one (the next frame holds it again)
