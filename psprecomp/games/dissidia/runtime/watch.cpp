@@ -471,7 +471,9 @@ void seek(double to) {
     if (g_event) for (size_t i = g_event; i-- > 0;) if (ev[i].type == E_BGM) { g_event = i; break; }   // the track playing there (events() runs over the rest quietly)
     g_wait.clear(); g_heard.clear(); g_banner_until = 0; for (Puppet& p : g_p) p.script = p.mtime = 0; for (Puppet& p : g_a) p.script = p.mtime = 0;
 }
+bool free_camera() { static const bool v = std::getenv("PSPRECOMP_WATCH_FREECAM") != nullptr; return v; }   // not offered: it does not work in a watched match yet (#265)
 void controls() {
+    if (!free_camera() && psp_debug_cam_active()) psp_debug_cam_set(false);   // F5, Select + R3, the settings' debug row
     const uint32_t b = g_pressed.exchange(0); if (!b) return;
     g_bar_until = now_ms() + 4000;
     if (b & B_LEFT) seek(g_pos - 150);
@@ -479,7 +481,7 @@ void controls() {
     if (b & B_CROSS) g_paused = !g_paused;
     if (b & (B_UP | B_DOWN)) { int i = 0; while (i < 4 && kSpeeds[i] < g_speed) i++; g_speed = kSpeeds[std::clamp(i + ((b & B_UP) ? 1 : -1), 0, 4)]; }
     if (b & B_TRI) { g_view = (g_view + 1) % fighters(); if (!g_m->multi()) dissidia_camera_set_view_slot(g_view); }   // (more than two: follow() skips those who are not on the stage)
-    if (b & B_SQUARE) { psp_debug_cam_set(true); if (psp_debug_cam_frozen()) psp_debug_cam_toggle_freeze(); }
+    if ((b & B_SQUARE) && free_camera()) { psp_debug_cam_set(true); if (psp_debug_cam_frozen()) psp_debug_cam_toggle_freeze(); }
 }
 std::string clock_text(double ticks) { char b[24]; const int s = int(std::max(0.0, ticks) / 30); std::snprintf(b, sizeof b, "%d:%02d", s / 60, s % 60); return b; }
 bool g_bar_shown = false;
@@ -506,7 +508,7 @@ void overlay() {
             l.text(head, true, 7.f, 240.f - l.text(head, true, 7.f, 0, 0, w, true) / 2, 33.f, w);
             l.text(state, true, 6.f, 240.f - l.text(state, true, 6.f, 0, 0, w, true) / 2, 42.f, C{190, 205, 255, 0.95f});
             l.band(112.f, 46.f, 368.f, 48.f, [&](float x, float) { return x < 112.f + 256.f * part ? C{120, 170, 255, 0.95f} : C{255, 255, 255, 0.25f}; });
-            const char* const h[2] = {"Cross: pause    Left / Right: 5 s    Up / Down: speed", "Triangle: next fighter    Square: free camera    Circle: leave"};
+            const char* const h[2] = {"Cross: pause    Left / Right: 5 s    Up / Down: speed", free_camera() ? "Triangle: next fighter    Square: free camera    Circle: leave" : "Triangle: next fighter    Circle: leave"};
             for (int i = 0; i < 2; i++) l.text(h[i], false, 6.f, 240.f - l.text(h[i], false, 6.f, 0, 0, w, true) / 2, 57.f + 8.f * float(i), C{220, 224, 240, 0.9f});
         }
         if (!banner.empty()) {

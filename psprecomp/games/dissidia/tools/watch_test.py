@@ -128,6 +128,7 @@ def main():
         if a.start: env['PSPRECOMP_WATCH_FROM'] = str(a.start)
         old = os.environ.get('PSPRECOMP_WATCH_OLD')                        # game_env drops the caller's variables; with this one the test must fail
         if old: env['PSPRECOMP_WATCH_OLD'] = old
+        if os.environ.get('PSPRECOMP_WATCH_FREECAM'): env['PSPRECOMP_WATCH_FREECAM'] = '1'   # must fail too
         if a.compare: env['PSPRECOMP_SPECTATE_RECORD'] = again
         if a.no_draw: env['PSPRECOMP_NO_RASTER'] = '2'
         with open(log, 'wb') as lf:
@@ -155,6 +156,10 @@ def main():
         t0 = time.time(); time.sleep(min(a.seconds, 6)); a.no_draw or cmd('S ' + os.path.join(out, 'watch.tga'))
         for k in range(fighters if fighters > 2 and not a.no_draw else 0): cmd('B 1000 250'); time.sleep(1.5); cmd('V ' + os.path.join(out, 'watch_%d.tga' % (k + 1)))
         for k in filter(None, a.keys.split(',')): cmd('B %s 250' % k); time.sleep(2)
+        cmd('B 8000 250'); time.sleep(0.7); cmd('DCAM 1'); time.sleep(0.7)   # Square, then F5: no free camera while a match is watched
+        with open(log, 'rb') as f: cam = re.findall(rb'Debug camera (on|off)', f.read())
+        if cam != [b'on', b'off']: raise SystemExit('FAILED: the free camera is on in a watched match (%s), log %s' % (b' '.join(cam).decode() or 'the request was not seen', log))
+        print('ok: no free camera')
         time.sleep(max(0, t0 + a.seconds - time.time()))
         if a.compare: wait(r'\[WATCH\] leaving at tick (\d+)', 120, b'[WATCH] tick ')   # at its end it leaves by itself; a busy machine may be slow, a match that stands still is a failure
         else: cmd('B 2000 600'); wait(r'\[WATCH\] leaving at tick (\d+)', 15)

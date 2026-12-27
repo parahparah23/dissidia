@@ -13,7 +13,6 @@ Related: [battle-replay.md](battle-replay.md) (the replay battle it runs on), [s
 | Left / Right | 5 s back / forward |
 | Up / Down | speed: 0.25x, 0.5x, 1x, 2x, 4x |
 | Triangle | the camera and the big HUD panel go to the next fighter on the stage |
-| Square | the free camera (Select + R3, or F5, leaves it) |
 | Circle or Start | leave, back to the Watch list with the same match under the cursor |
 
 A live match starts about a second behind the newest tick, follows the stream, and can be rewound; it stays on its last picture when the match is over. A match that
@@ -99,6 +98,7 @@ most two at a time: the hidden game draws in software.
 | `PSPRECOMP_TEST_FAST_WATCH=<live \| stored \| id \| fight>[,...]` | with the fast boot: the start menu opens on its Communications list, Watch opens and picks a match by itself; after leaving, the next one. `fight` = a normal Quick Battle fight |
 | `PSPRECOMP_WATCH_LOG=1` | accuracy, sounds made from the stream |
 | `PSPRECOMP_WATCH_OFF=1` | no Watch row |
+| `PSPRECOMP_WATCH_FREECAM=1` | the free camera (Square, F5, Select + R3). Without it Watch turns that camera off at once: it does not work in a watched match yet (#265) |
 | `PSPRECOMP_WATCH_OLD=1` | the stage list, first track and way out as before 27 Dec 2026: `watch_test.py` and `test_watch_stages.py` must fail |
 | `PSPRECOMP_TEST_WATCH_LOCKED=1` | tests: the match starts with every stage locked in the profile (in memory only) |
 
