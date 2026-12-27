@@ -228,11 +228,11 @@ int main() {
     key_export(&fresh); CHECK(!fresh);                                    // came from the cloud: nothing to send
     shutdown();
 
-    // an unknown disc
+    // a disc file that is not there says so (not "unknown disc")
     c.sfo_path = (dir / "missing").string();
     init(c);
     login("player", "hunter2");
-    CHECK(wait_for([] { return has(status(), "not recognised"); }));
+    CHECK(wait_for([] { return has(status(), "EBOOT.enc.bin is missing"); }));
     shutdown();
 
     fs::remove_all(dir);

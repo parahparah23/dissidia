@@ -2625,6 +2625,7 @@ void clear_late(GLbitfield mask) {
     const GLState& s = st();
     const Target t = resolve(s.draw_fbo, true);
     if (!t.color || !t.depth || s.scissor || (mask & GL_COLOR_BUFFER_BIT)) { clear(mask); return; }
+    if (mask & GL_DEPTH_BUFFER_BIT) for (Mirror& m : g_mirrors) if (!m.draws.empty() && resolve(m.fbo).depth == t.depth) run_one(m);   // they are tested against this depth
     if (g().pass_active && g().pass_fbo == s.draw_fbo) { g_end_reason = "clear-late"; end_pass(); }
     if (g_late_clears.size() > 32) g_late_clears.clear();   // (buffers that are gone)
     ClearReq& c = g_late_clears[t.depth->gen];

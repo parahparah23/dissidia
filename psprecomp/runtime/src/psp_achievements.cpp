@@ -193,7 +193,12 @@ void RC_CCONV on_login(int result, const char* error, rc_client_t* c, void* type
         g_state = State::Loading;
     }
     const std::string hash = game_hash(sfo, eboot);
-    if (hash.empty()) { on_loaded(RC_NO_GAME_LOADED, nullptr, c, nullptr); return; }
+    if (hash.empty()) {
+        std::lock_guard<std::mutex> l(g_mu);
+        g_state = State::Failed; g_error = "EBOOT.enc.bin is missing in the game's folder: run the setup again";
+        std::fprintf(stderr, "[ACH] cannot read %s or %s\n", sfo.c_str(), eboot.c_str());
+        return;
+    }
     rc_client_begin_load_game(c, hash.c_str(), on_loaded, nullptr);
 }
 

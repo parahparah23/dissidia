@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import discdir  # noqa: E402
 
 DEFAULT_DEST = "/sdcard/Android/media/org.psprecomp.game/game"
-PARTS = ["disc0", "ms0", "voice_jp", "movie_jp", "mods"]
+PARTS = ["disc0", "EBOOT.enc.bin", "ms0", "voice_jp", "movie_jp", "mods"]   # EBOOT.enc.bin: RetroAchievements knows the disc by it
 MOVED = ("disc0", "voice_jp", "movie_jp")   # one copy only: the work folder's is deleted file by file
 MB = 1 << 20
 
@@ -82,6 +82,8 @@ def main():
     packs = [d for d in (os.listdir(packs_src) if os.path.isdir(packs_src) else []) if not d.startswith(".")]
     for name in parts:
         src = os.path.join(work, name)
+        if os.path.isfile(src):
+            files.append((name, src))
         for dp, dns, fns in os.walk(src):
             if os.path.abspath(dp) == os.path.abspath(packs_src):
                 dns[:] = [d for d in dns if not d.startswith(".")]   # an unfinished install (.new-*, .unpack-*)

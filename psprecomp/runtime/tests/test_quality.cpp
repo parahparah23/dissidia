@@ -60,6 +60,9 @@ int main() {
         CHECK(after(after(high, slow, 2), {60, 119, 1, 1}, 9).level == PSP_Q_MEDIUM && after(after(high, slow, 2), {60, 119, 1, 1}, 10).level == PSP_Q_HIGH);   // it was too much before: ten good fights first
         CHECK(after(med, {60, 59, 2, 1}, 2, 60).level == PSP_Q_HIGH && after(high, {60, 29, 9, 1}, 9, 30).level == PSP_Q_ULTRA && after(high, slow, 9, 0).level == PSP_Q_HIGH);
     }
+    CHECK(psp_quality_rt(2, true, 1, 0) == 2 && psp_quality_rt(2, false, 1, 3) == 3);   // ray tracing under Automatic: the GPU's own level, then the preset's
+    CHECK(psp_quality_rt(0, false, 1, 3) == 0 && psp_quality_rt(0, true, 1, 2) == 0);   // no hardware for it: never
+    CHECK(psp_quality_rt(3, true, 4, 3) == 0);   // split screen: none
     CHECK(psp_quality_split(PSP_Q_HIGH, 0) == PSP_Q_HIGH && psp_quality_split(PSP_Q_ULTRA, 1) == PSP_Q_ULTRA);   // split screen: at most Medium for two views, Low for more, whatever was learned
     for (int q = PSP_Q_LOW; q <= PSP_Q_ULTRA; ++q) CHECK(psp_quality_split(q, 2) == (q >= PSP_Q_HIGH ? PSP_Q_MEDIUM : PSP_Q_LOW) && psp_quality_split(q, 3) == PSP_Q_LOW && psp_quality_split(q, 4) == PSP_Q_LOW);
     { PspSplitViews w; CHECK(!w.step(false, 0, 1000) && w.step(true, 4, 2000) && w.views == 4);   // from the loading of the battle on

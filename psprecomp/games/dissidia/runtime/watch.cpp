@@ -108,6 +108,10 @@ bool http_get(const std::string& path) {             // one request at a time; t
     std::thread([d, url] {
         psp_http::Request q; q.url = url; q.timeout_ms = 10000; q.max_redirects = 3;
         psp_http::Response r = psp_http::perform(q);
+        if (!r.status && url.find("from=") == std::string::npos) {   // a reply lost on weak Wi-Fi: once more (a live match asks again by itself)
+            std::fprintf(stderr, "[WATCH] %s: %s, asking again\n", url.c_str(), r.error.c_str());
+            r = psp_http::perform(q);
+        }
         { std::lock_guard<std::mutex> l(g_mu); d->status = r.status; d->err = r.error; d->next = std::atoi(r.header("X-Next").c_str()); d->body = std::move(r.body); d->ready = true; }
         d->busy = false;
     }).detach();

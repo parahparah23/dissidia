@@ -547,8 +547,8 @@ std::string quality_value(const PspQualityRow& r) {   // what the preset gives a
     constexpr bool standalone = false;
 #endif
     if (psp_vr::headset_wanted()) if (const char* v = psp_quality_headset(r.key, standalone, g_quality == PSP_Q_AUTO, quality_hz(), quality_warp())) return v;
-    if (g_quality == PSP_Q_AUTO && g_quality_views > 1 && !std::strncmp(r.key, "rt_", 3)) return "0";   // once per view
-    if (g_quality == PSP_Q_AUTO && quality_level() == psp_quality_auto(quality_hardware()) && !std::strncmp(r.key, "rt_", 3)) return std::to_string(psp_rt_available() && g_psp_rt.default_level ? g_psp_rt.default_level() : 0);
+    if (g_quality == PSP_Q_AUTO && !std::strncmp(r.key, "rt_", 3))
+        return std::to_string(psp_quality_rt(psp_rt_available() && g_psp_rt.default_level ? g_psp_rt.default_level() : 0, quality_level() == psp_quality_auto(quality_hardware()), g_quality_views, std::atoi(r.value[quality_level()])));
     const char* const v = r.value[quality_level()];
     if (g_scale_cap > 0 && std::strstr(r.key, "render_scale") && std::atof(v) > g_scale_cap) return rs_text(g_scale_cap);
     return v;
@@ -676,8 +676,7 @@ void auto_once() {
     if (!g_saved.empty()) {
         for (const auto& r : k_quality_rows) g_auto_once |= g_saved.erase(r.key) > 0;
         for (const char* k : {"rt_shadows", "rt_reflections"}) g_auto_once |= g_saved.erase(k) > 0;
-        if (auto q = g_saved.find("quality"); q != g_saved.end()) { g_auto_once |= q->second != "auto"; g_saved.erase(q); }
-        g_saved["quality"] = "auto";
+        if (auto q = g_saved.find("quality"); q != g_saved.end()) { g_auto_once |= q->second != "auto"; g_saved.erase(q); }   // (nothing saved = Automatic, or the launch option)
     }
     save("auto_once", "1");
     std::fprintf(stderr, "[SETTINGS] Quality is Automatic from here on (once%s)\n", g_auto_once ? ", replaced the player's values" : "");
@@ -740,6 +739,7 @@ void bench_boot_env() {                // at the end of the early load: over the
     if (!g_bench_boot) return;
     for (const char* const* e = psp_game_module()->benchmark_env; *e; ++e) { const std::string kv = *e; const size_t q = kv.find('='); psp_plat::setenv_(kv.substr(0, q).c_str(), kv.c_str() + q + 1); }
     psp_plat::setenv_("PSPRECOMP_NO_SAVE", "1");
+    psp_plat::setenv_("PSPRECOMP_FRAME_GEN", "off");   // generated pictures are not what is measured
     std::fprintf(stderr, "[BENCH] this start is the benchmark\n");
 }
 void bench_start() {
@@ -776,8 +776,6 @@ bool bench_tick() {   // true: it is over
     for (int q = kFirst; q < PSP_Q_COUNT; ++q) if (b.n[q]) r[q] = {b.fps_sum[q] / b.n[q], b.low[q]};
     b.pick = psp_bench_pick(r, b.cap); b.pick_fps = psp_bench_fps(r[b.pick].fps, b.cap);
     g_quality = b.pick; quality_apply();   // the questions at a speed the device can do; saved only by "Use these"
-    g_learned[0] = {}; g_learned[0].l.level = b.pick; g_learned[0].known = true; if (b.pick < PSP_Q_ULTRA) g_learned[0].l.limit = b.pick + 1;   // Automatic knows it from here on
-    auto_save(0);
     std::fprintf(stderr, "[BENCH] done: %s at %d fps\n", quality_name(b.pick), b.pick_fps);
     return true;
 }
@@ -2635,7 +2633,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_BENCH: {
             m.label = "Benchmark";
             m.value = psp_vr::headset_wanted() ? "Not in a headset" : "Start";
-            m.help = "Benchmark\nStarts the game again in a test battle, 3 against 3, and tries Low to Ultra there: about a minute, nothing to do. Then shows how fast each one was and which suits this device. "
+            m.help = "Benchmark\nStarts the game again in a heavy test scene and tries Low to Ultra there: about a minute, nothing to do. Then shows how fast each one was and which suits this device. "
                      "Nothing changes unless you say so.";
             break;
         }
@@ -4799,6 +4797,7 @@ void reset_all_settings() {   // System > Reset to Default Settings: settings.in
     for (auto it = g_saved.begin(); it != g_saved.end();) {
         if (it->first.rfind("texture_pack", 0) == 0 || it->first.rfind("mod", 0) == 0) ++it; else it = g_saved.erase(it);
     }
+    g_saved["auto_once"] = "1";   // (Quality is Automatic now anyway: what is picked from here on stays)
     write_file("*", "defaults");
     for (int m = 0; m < 2; ++m) { g_fps_env[m] = 0; psp_plat::unsetenv_(m ? "PSPRECOMP_MENU_FPS" : "PSPRECOMP_FPS"); }   // (a saved cap was exported at the start)
     fps_apply();
@@ -5016,6 +5015,8 @@ void dialog_choose(int i) {
     }
     if (g_dlg_kind == 10) {
         if (i == 0) {
+            g_learned[0] = {}; g_learned[0].l.level = g_bench.pick; g_learned[0].known = true; if (g_bench.pick < PSP_Q_ULTRA) g_learned[0].l.limit = g_bench.pick + 1;   // Automatic knows it from here on
+            auto_save(0);
             quality_choose(g_bench.pick);
             if (g_fps.set) { g_fps.set(g_bench.pick_fps); save(fps_key(false), std::to_string(g_bench.pick_fps)); }
         }
@@ -5038,7 +5039,7 @@ void dialog_choose(int i) {
         g_dlg_kind = 0; g_dirty = true;
         if (i != 0) return;
         save("benchmark_start", "1");
-        if (restart_supported()) { restart_now(); return; }   // only returns when it failed
+        if (restart_supported()) { restart_now(); g_saved.erase("benchmark_start"); write_file("benchmark_start", ""); return; }   // only returns when it failed
         quit_now("for the benchmark");
         return;
     }

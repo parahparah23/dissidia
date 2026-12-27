@@ -11495,9 +11495,9 @@ unsigned ge_draw_takes_unseen() {
     return 0;
 #endif
 }
-#if defined(PSPRECOMP_HAVE_VKGL)
 static std::atomic<int> g_tk_test{-1};
 void ge_draw_test_replay(int on) { g_tk_test = on; }
+#if defined(PSPRECOMP_HAVE_VKGL)
 // PSPRECOMP_REPLAY_GATE=0: frame replay also where the machine shows more pictures without it. PSPRECOMP_REPLAY_GATE_OLD=1: unless it is 15 % more.
 // PSPRECOMP_REPLAY_GATE_ONCE_OLD=1: one look decides, and for the whole hold.
 static bool tk_gate() {

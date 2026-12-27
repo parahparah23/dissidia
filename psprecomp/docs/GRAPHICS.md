@@ -752,7 +752,7 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
 - **Automatic learns** (`psp_quality_learn`, `auto_tick`). It starts from the hardware (`psp_quality_auto`) and measures every fight of 20 seconds or more: pictures per second, graphics time, how far Dynamic Resolution
   went down. After the fight, never during it, it may move by one preset, and a message says so and why. Down after two fights in a row (one if far off: under 42, or half the render scale) whose slowest tenth is under 60 or the cap, or which ran at under 70 % of the
   render scale; online only if the graphics chip was busy, as a slow opponent holds the game up too. Up after two fights if the next preset would hold the cap (at most 120 counted) with a third to spare; a preset that was too much before needs ten.
-  Saved as `auto_level` with the graphics chip and the display's limit; another chip or display starts again. The benchmark's result counts as learned. Off with Frame Generation, in a headset and with a settings file of its own
+  Saved as `auto_level` with the graphics chip and the display's limit; another chip or display starts again. The benchmark's result counts as learned once "Use these" is chosen. No ray tracing on a GPU whose own level is 0. Off with Frame Generation, in a headset and with a settings file of its own
   (`PSPRECOMP_SETTINGS`, tests) unless `PSPRECOMP_TEST_AUTO_LEARN=1`. `[AUTO]` lines.
 - **Once after the update** (`auto_once`): the first start with this version sets Quality to Automatic and drops the player's own values for the rows of the table (not the frame caps), with a message if that changed anything.
   The mark is `auto_once=1` in settings.ini. Not with `PSPRECOMP_SETTINGS`, unless `PSPRECOMP_TEST_AUTO_ONCE=1`.

@@ -70,6 +70,7 @@ def main():
     r = run_install(w2, g2, "--clean")
     assert r.returncode == 0, r.stdout
     assert open(g2 + "/disc0/" + PKG, "rb").read() == b"pkgbig" and open(g2 + "/voice_jp/v.at3", "rb").read() == b"voice"
+    assert open(g2 + "/EBOOT.enc.bin", "rb").read() == b"x" and os.path.exists(w2 + "/EBOOT.enc.bin"), "RetroAchievements: copied, the work folder keeps its own"
     assert not os.path.exists(w2 + "/disc0") and not os.path.exists(w2 + "/voice_jp"), "moved, not copied"
     assert open(g2 + "/mods/m.txt", "rb").read() == b"x" and os.path.exists(w2 + "/mods/m.txt"), "mods are copied and stay"
     for gone in ("output", "overlays", "analysis.json", "analysis_menu.json.grafted.json", "EBOOT.dec.elf", "eboot_image.bin", "OVL_BATTLE_APP.bin",

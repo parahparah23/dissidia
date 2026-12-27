@@ -70,6 +70,8 @@ inline int psp_quality_parse(const char* s) {
     for (int q = 0; q < PSP_Q_COUNT; ++q) if (s && !std::strcmp(s, k_quality_keys[q])) return q;
     return PSP_Q_AUTO;
 }
+/// Automatic's ray tracing level: the GPU's own (0: no hardware for it, which no learned level changes) at the preset the hardware starts with, else the preset's; none in split screen (once per view).
+inline int psp_quality_rt(int gpu, bool start, int views, int preset) { return views > 1 || gpu == 0 ? 0 : start ? gpu : preset; }
 /// The frame cap (fights and menus) until the player sets one: the display's refresh rate hz, as a multiple of 30 (144 Hz: 150, vertical sync does
 /// the rest), at most 240. 60 where the rate is not known and with a processor of under four threads; 120 for graphics that share its memory.
 inline int psp_default_fps(int hz, int threads, bool shared) {
