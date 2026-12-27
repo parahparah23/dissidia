@@ -2280,7 +2280,11 @@ trace in that run either; `desk_emit4.sh` repeats the test with `TTRB_SNAP=1` an
   no list now (that CALL is skipped), and a list that still gets into empty memory is dropped after 16 KB (`[GE] a list ran into empty memory` + the last CALLs / JUMPs;
   still fails `no_drawsync_timeout`). `PSPRECOMP_GE_ZEROS_OLD=1` = old, check `ge_garbage`. The caller itself was not logged in those two runs.
 - 27 Dec, 3v3 across four devices (host, Deck, RP6, laptop): one `emitters` split at frame 5205 (host and RP6 against Deck and laptop), repaired by a resync; three traced repeats were
-  clean. On 1bf4f5c8 (with the repair fixes of the same day) four more 3v3, one FFA and one 2v2 across the same devices: ~56 000 + 18 000 frames each, 0 mismatched. Open. Probably not the effect timer fixed the same day (`mp_fx_timer`): with every reload of it different on two copies `emitters` stayed equal for a 1571-frame 2v2.
+  clean. On 1bf4f5c8 (with the repair fixes of the same day) four more 3v3, one FFA and one 2v2 across the same devices: ~56 000 + 18 000 frames each, 0 mismatched. Not the effect timer fixed the same day (`mp_fx_timer`).
+  **Cause:** the effect engine's heap (FUN_08941388, 256 KB, every playing effect's instance and elements) was full within a minute of a 3v3. FUN_08971134 then answers 0 and
+  the effect is dropped without a word; each copy has its own local effects, so it happened on other frames there, and a projectile that lives on its effect ended on that copy
+  only. With 160 KB less on one copy a lock-step 3v3 splits in `emitters` alone. Not seen in the log of that match itself (it had no `[FXHEAP]` line yet). Offline the same
+  effects were simply missing. **Fix:** 1 MB in GE window B, tracked by the rollback; a refusal is always logged (`[FXHEAP] full`). `PSPRECOMP_FXHEAP_OLD=1` = old, check `mp_fx_heap`.
 - The host here shares one graphics card: with more than ~3 online pairs some copies starve (render list 400-1800 ms a frame) and a fight never leaves lock step. A check
   that needs rollbacks must count them.
 

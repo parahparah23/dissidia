@@ -334,13 +334,13 @@ uint32_t psp_kmem_bump_alloc_hi(uint32_t size, const char* name) {
 // ---- Extra high region (psp_memory.h): region 4 = GE window A, 5 = the CPU-only part, 6 = GE window B ----
 static uint32_t g_heap4_pos = PSP_XHI_GE_BASE, g_heap5_pos = PSP_XHI_GE_END, g_heap6_pos = PSP_XHI_GE2_BASE;
 
-uint32_t psp_kmem_bump_alloc_xhi(uint32_t size, const char* name, bool ge) {
+uint32_t psp_kmem_bump_alloc_xhi(uint32_t size, const char* name, bool ge, bool keep_a) {
     const uint32_t aligned = (size + 0xFFFu) & ~0xFFFu;
     if (size == 0) return 0;
     struct R { uint32_t* pos; uint32_t end; const char* tag; };
     const R ge_r[2] = {{&g_heap4_pos, PSP_XHI_GE_END, " [xhi A]"}, {&g_heap6_pos, PSP_XHI_GE2_END, " [xhi B]"}};
     const R cpu_r[1] = {{&g_heap5_pos, PSP_XHI_GE2_BASE, " [xhi cpu]"}};
-    for (const R& r : ge ? std::vector<R>(ge_r, ge_r + 2) : std::vector<R>(cpu_r, cpu_r + 1)) {
+    for (const R& r : ge ? std::vector<R>(ge_r + (keep_a ? 1 : 0), ge_r + 2) : std::vector<R>(cpu_r, cpu_r + 1)) {
         if (aligned > r.end - *r.pos) continue;   // (first window with room: a block never straddles two)
         const uint32_t addr = *r.pos;
         *r.pos += aligned;

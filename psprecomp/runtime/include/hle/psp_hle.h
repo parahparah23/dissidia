@@ -179,7 +179,7 @@ uint32_t psp_kmem_bump_alloc_hi(uint32_t size, const char* name);
 /// then window B, region 6, 0x20800000-0x27FFFFFF), for blocks the GE reads (textures, vertices, display lists); false: the CPU
 /// part (region 5, 0x20000000-0x207FFFFF).
 /// Every CPU access to these blocks must go through psp_off(). Page-aligned; 0 when it does not fit.
-uint32_t psp_kmem_bump_alloc_xhi(uint32_t size, const char* name, bool ge);
+uint32_t psp_kmem_bump_alloc_xhi(uint32_t size, const char* name, bool ge, bool keep_a = false);   // keep_a: window B only (A stays whole for psp_kmem_bump_alloc_hi_span)
 
 /// One block over the rest of high RAM and GE window A (contiguous up to guest 0x1FFFFFFF): up to 312 MB, only while window A is untouched.
 /// Room for it: psp_kmem_free_region(3) + psp_kmem_free_region(4).

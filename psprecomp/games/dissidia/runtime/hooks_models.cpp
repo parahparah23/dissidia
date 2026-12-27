@@ -978,6 +978,37 @@ void fx_heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_orig_fx_heap_init(rdram, ctx);
 }
+// ---- Effect engine heap ----
+// FUN_08941388 at boot: FUN_08970F2C(heap, base, 0x40000, 0x1000 entries), the heap every playing effect's instance and
+// elements come from (FUN_08971134, 0 = full: the effect or the element is dropped without a word). 256 KB are full within
+// a minute of a 3v3, at other times on each copy (every player has their own local effects), and shots live on their
+// effect. A block of 1 MB in GE window B (the rollback netcode tracks it) with more entries (< 0x8000: a short) replaces it.
+// PSPRECOMP_FXHEAP_OLD=1: retail. PSPRECOMP_TEST_FXHEAP_FILL=<bytes>: a block of that size stays in use (test).
+constexpr uint32_t kFxEngineHeap = 0x40000u, kFxEngineEntries = 0x1000u, kFxEngineHeapNew = 0x100000u;
+FuncPtr g_orig_fxe_init = nullptr, g_orig_fxe_alloc = nullptr;
+void fxe_init_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t heap = static_cast<uint32_t>(ctx->r[4]);
+    const bool engine = static_cast<uint32_t>(ctx->r[6]) == kFxEngineHeap && static_cast<uint32_t>(ctx->r[7]) == kFxEngineEntries;
+    if (engine && !ENV_HOT("PSPRECOMP_FXHEAP_OLD")) {
+        static const uint32_t block = track(psp_kmem_bump_alloc_xhi(kFxEngineHeapNew, "EFFECT_ENGINE_HEAP", true, true), kFxEngineHeapNew);   // (once: a later init uses it again)
+        if (block) { ctx->r[5] = static_cast<int32_t>(block); ctx->r[6] = static_cast<int32_t>(kFxEngineHeapNew); ctx->r[7] = 0x4000; }
+        else std::fprintf(stderr, "[FXHEAP] no room for the bigger effect engine heap: retail size\n");
+    }
+    g_orig_fxe_init(rdram, ctx);
+    if (!engine) return;
+    std::fprintf(stderr, "[FXHEAP] effect engine heap 0x%08X: %u B at 0x%08X\n", heap, MEM_W(rdram, heap + 20u), MEM_W(rdram, heap + 24u));
+    if (const char* e = ENV_HOT("PSPRECOMP_TEST_FXHEAP_FILL")) {
+        recomp_context c = *ctx; c.r[4] = static_cast<int32_t>(heap); c.r[5] = static_cast<int32_t>(std::strtoul(e, nullptr, 0)); c.r[6] = 0; c.r[7] = 1;
+        g_orig_fxe_alloc(rdram, &c);
+        std::fprintf(stderr, "[FXHEAP] test: %u B filled\n", MEM_W(rdram, heap + 16u));
+    }
+}
+void fxe_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t heap = static_cast<uint32_t>(ctx->r[4]), size = static_cast<uint32_t>(ctx->r[5]);
+    g_orig_fxe_alloc(rdram, ctx);
+    static uint32_t fails = 0;
+    if (!ctx->r[2] && ++fails <= 20) std::fprintf(stderr, "[FXHEAP] full: %u B refused, %u of %u B used (an effect is dropped)\n", size, MEM_W(rdram, heap + 16u), MEM_W(rdram, heap + 20u));
+}
 // walk the block list (heap+12: first block {id(0 = free), size, ?, prev, next}) for the free total
 void fx_pool_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest, uint32_t heap = kFxHeap) {
     uint32_t n = 0; *total = *free_b = *largest = 0;
@@ -1340,6 +1371,8 @@ void dissidia_models_install() {
     if ((g_orig_guest_memcpy = psp_dispatch_probe_lookup(0x08935524u)) && !ENV_HOT("PSPRECOMP_GUEST_MEMCPY_OLD")) psp_dispatch_register(0x08935524u, guest_memcpy_hook);
     psp_kmem_set_partition_alloc_observer(partition_alloc_observer);
     if (const char* e = ENV_HOT("PSPRECOMP_EFFECT_POOL_EXTRA")) { g_fx_extra = static_cast<uint32_t>(std::strtoul(e, nullptr, 0)); g_fx_extra_forced = true; }
+    if ((g_orig_fxe_alloc = psp_dispatch_probe_lookup(0x08971134u))) psp_dispatch_register(0x08971134u, fxe_alloc_hook);
+    if (g_orig_fxe_alloc && (g_orig_fxe_init = psp_dispatch_probe_lookup(0x08970F2Cu))) psp_dispatch_register(0x08970F2Cu, fxe_init_hook);
     g_orig_fx_heap_init = psp_dispatch_probe_lookup(0x08867310u);
     g_orig_fx_alloc = psp_dispatch_probe_lookup(0x088673CCu);
     if (g_orig_fx_heap_init && g_orig_fx_alloc) {

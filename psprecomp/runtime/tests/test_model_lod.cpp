@@ -23,7 +23,7 @@ uint32_t g_ge_state_gen = 0;
 const GeState& ge_get_state() { return g_st; }
 GeState& ge_get_state_mut() { return g_st; }
 static int xhi = 0, host = 0;
-uint32_t psp_kmem_bump_alloc_xhi(uint32_t size, const char*, bool) { static uint32_t at = 0x09000000u; const uint32_t a = at; at += (size + 0xFFFu) & ~0xFFFu; xhi++; return a; }
+uint32_t psp_kmem_bump_alloc_xhi(uint32_t size, const char*, bool, bool) { static uint32_t at = 0x09000000u; const uint32_t a = at; at += (size + 0xFFFu) & ~0xFFFu; xhi++; return a; }
 uint32_t psp_kmem_bump_alloc_named(uint32_t, const char*) { host++; return 0; }   // the host heap is full
 
 static int emitted = 0;

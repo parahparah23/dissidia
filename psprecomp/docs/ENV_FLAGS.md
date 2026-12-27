@@ -376,6 +376,8 @@ flags toggle individual experimental fixes/band-aids in a game module.
 | `PSPRECOMP_ROLLBACK_RS_LIVEDT_OLD` | `games/dissidia/runtime/rollback.cpp` | `=1` | A repair puts the frame timer's step back as read after the undo, as before 27 Dec (above 30 fps the next frame's timers can stand still) |
 | `PSPRECOMP_NETSYNC_WIDE_NOLOCK` | `games/dissidia/runtime/netplay.cpp` | `=1` | `PSPRECOMP_NETSYNC_WIDE` without the lock blocks (a new fighter's holds leftover words: a false alarm at its first frames) |
 | `PSPRECOMP_FXTIMER_RNG_OLD` | `games/dissidia/runtime/framerate.cpp` | `=1` | Lock-step battles: the fighter update's effect functions (0885436C, 08851974, 08859844) draw from the running effect sequence as before, so a fighter's effect timer (+0xD3C) can differ between copies with other cameras |
+| `PSPRECOMP_FXHEAP_OLD` | `games/dissidia/runtime/hooks_models.cpp` | `=1` | The effect engine's heap (all playing effects) keeps the retail 256 KB instead of 1 MB: full within a minute of a 3v3, an effect is then dropped (`[FXHEAP] full`) and its projectile can end on one copy only |
+| `PSPRECOMP_TEST_FXHEAP_FILL` | `games/dissidia/runtime/hooks_models.cpp` | bytes | Test: this much of the effect engine's heap stays in use from the start (`mp_fx_heap`) |
 | `PSPRECOMP_FXTIMER_LOG` | `games/dissidia/runtime/framerate.cpp` | `=1` | `[FXTIMER] frame F ACTOR reload N`: each reload of that timer |
 | `PSPRECOMP_TEST_FXLCG_DRAW` | `games/dissidia/runtime/framerate.cpp` | `=1` | Test: this copy makes one extra effect draw before each of those calls (what another camera does) |
 | `PSPRECOMP_FXPOOL_LOG` | `games/dissidia/runtime/tagteam.cpp` | `=1` | With `PSPRECOMP_TAGTEAM_LOG`: how many effects the `[FXJUMP]` watch sees, every 10 s |
