@@ -54,6 +54,8 @@
 #include "psp_android.h"
 #include "psp_game_module.h"
 #include "psp_quality.h"
+#include "psp_render_queue.h"
+#include "psp_replay.h"
 #include "psp_frame_hint.h"
 
 #include <SDL.h>
@@ -455,6 +457,7 @@ std::atomic<float> g_pending_rs{0};      // render scale waiting for the game to
 // the vblank wait.
 std::atomic<float> g_rs_game{2}, g_rs_menu{2};   // the chosen values; atomic: the frame generation on the render thread reads them
 std::atomic<bool> g_in_game{false};
+std::atomic<int> g_split_planned{0};                               // the split-screen views this battle has or will have (0: one picture)
 bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto (one engine-chosen scale)
 float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
 bool g_dynres = true;                  // Dynamic Resolution
@@ -509,13 +512,17 @@ PspHardware quality_hardware() {
     h.scale_cap = g_scale_cap;
     return h;
 }
-PspLearn g_learn; bool g_learn_known = false;                     // what Automatic learned on this device and display (auto_load)
+struct AutoLearned { PspLearn l; bool known = false; };
+AutoLearned g_learned[4];                                         // what Automatic learned on this device and display (auto_load): one picture, then split screen with 2, 3 and 4 players, each on its own
+int g_quality_views = 0;                                          // split screen: how many views this fight has (quality_split_tick), 0: one picture
+int auto_slot() { return g_quality_views > 1 ? std::min(g_quality_views, 4) - 1 : 0; }
+int auto_level(int slot) { return g_learned[slot].known ? g_learned[slot].l.level : psp_quality_split(psp_quality_auto(quality_hardware()), slot + 1); }
 int quality_level() {   // the preset in use
     if (g_quality != PSP_Q_AUTO) return g_quality;
     const PspHardware h = quality_hardware();
     static const bool said = [&] { std::fprintf(stderr, "[SETTINGS] hardware: %s, %.1f GB video memory, %d processor threads, %.1f GB memory\n", h.discrete ? "graphics card" : h.ray_query ? "shared graphics with ray query" : "shared graphics", h.vram_gb, h.threads, h.ram_gb); return true; }();
     (void)said;
-    return g_learn_known ? g_learn.level : psp_quality_auto(h);
+    return auto_level(auto_slot());
 }
 bool quality_warp() { return psp_vr::space_warp() && psp_vr::mode() != psp_vr::Mode::Window && can_space_warp(); }   // Space Warp in its fights
 int quality_hz() { const int hz = psp_vr::shown_rate(); return hz ? hz : psp_vr::rate(); }   // a headset's
@@ -540,6 +547,7 @@ std::string quality_value(const PspQualityRow& r) {   // what the preset gives a
     constexpr bool standalone = false;
 #endif
     if (psp_vr::headset_wanted()) if (const char* v = psp_quality_headset(r.key, standalone, g_quality == PSP_Q_AUTO, quality_hz(), quality_warp())) return v;
+    if (g_quality == PSP_Q_AUTO && g_quality_views > 1 && !std::strncmp(r.key, "rt_", 3)) return "0";   // once per view
     if (g_quality == PSP_Q_AUTO && quality_level() == psp_quality_auto(quality_hardware()) && !std::strncmp(r.key, "rt_", 3)) return std::to_string(psp_rt_available() && g_psp_rt.default_level ? g_psp_rt.default_level() : 0);
     const char* const v = r.value[quality_level()];
     if (g_scale_cap > 0 && std::strstr(r.key, "render_scale") && std::atof(v) > g_scale_cap) return rs_text(g_scale_cap);
@@ -609,25 +617,31 @@ std::string auto_where() {
 #endif
     return name + " " + rs_text(g_scale_cap) + "x";
 }
-void auto_save() {
-    char t[48]; std::snprintf(t, sizeof t, "%d,%d,%d,%d,", g_learn.level, g_learn.limit, g_learn.bad, g_learn.good);
-    save("auto_level", t + auto_where());
+// Split screen has its own: auto_level_2p, _3p, _4p.
+std::string auto_key(int slot) { return slot ? "auto_level_" + std::to_string(slot + 1) + "p" : "auto_level"; }
+void auto_save(int slot) {
+    const PspLearn& l = g_learned[slot].l;
+    char t[48]; std::snprintf(t, sizeof t, "%d,%d,%d,%d,", l.level, l.limit, l.bad, l.good);
+    save(auto_key(slot).c_str(), t + auto_where());
 }
 void auto_load() {
-    g_learn_known = false;
-    auto it = g_saved.find("auto_level"); if (it == g_saved.end()) return;
-    PspLearn l; int at = 0;
-    if (std::sscanf(it->second.c_str(), "%d,%d,%d,%d,%n", &l.level, &l.limit, &l.bad, &l.good, &at) != 4 || !at || l.level < PSP_Q_LOW || l.level > PSP_Q_ULTRA || it->second.substr(at) != auto_where()) return;
-    g_learn = l; g_learn_known = true;
+    for (int slot = 0; slot < 4; ++slot) {
+        g_learned[slot].known = false;
+        auto it = g_saved.find(auto_key(slot)); if (it == g_saved.end()) continue;
+        PspLearn l; int at = 0;
+        if (std::sscanf(it->second.c_str(), "%d,%d,%d,%d,%n", &l.level, &l.limit, &l.bad, &l.good, &at) != 4 || !at || l.level < PSP_Q_LOW || l.level > PSP_Q_ULTRA || it->second.substr(at) != auto_where()) continue;
+        g_learned[slot] = {l, true};
+    }
 }
 void auto_tick() {   // one sample a second while a fight is played, the verdict once it is over
     static const bool test = std::getenv("PSPRECOMP_SETTINGS") && !std::getenv("PSPRECOMP_TEST_AUTO_LEARN");   // a test's own settings file: the preset stays put
-    static std::vector<double> fps; static double gpu = 0, sharp = 0, gpu0 = 0; static uint32_t pics = 0, n0 = 0; static int64_t t0 = 0, left = 0; static bool online = false;
-    if (g_quality != PSP_Q_AUTO || test || g_bench_boot || g_quality_cycling || psp_vr::headset_wanted() || psp_fg_can_generate()) { fps.clear(); t0 = 0; return; }
+    static std::vector<double> fps; static double gpu = 0, sharp = 0, gpu0 = 0; static uint32_t pics = 0, n0 = 0; static int64_t t0 = 0, left = 0; static bool online = false; static int slot = 0;   // slot: whose fight it is (one picture, or so many players)
+    if (g_quality != PSP_Q_AUTO || test || g_bench_boot || g_quality_cycling || psp_vr::headset_wanted() || psp_fg_can_generate()) { fps.clear(); gpu = sharp = 0; pics = 0; t0 = left = 0; online = false; return; }   // (split screen: every view counts as a picture, and it has its own preset)
     const int64_t now = now_ms();
     if (g_in_game.load()) {
         left = 0;
-        if (!ge_draw_perf_gameplay() || g_open.load()) { t0 = 0; return; }
+        if (const int sl = auto_slot(); sl != slot) { slot = sl; fps.clear(); gpu = sharp = 0; pics = 0; t0 = 0; online = false; }
+        if (!ge_draw_perf_gameplay() || g_open.load() || (slot && !psp_replay_showing())) { t0 = 0; return; }   // (split screen without the replay: the views take turns, a picture is one of them)
         double g = 0; const uint32_t n = ge_draw_pictures(&g);
         if (!t0) { t0 = now + 2000; n0 = 0; return; }   // two seconds for the start of a round or the way back from a menu
         if (now < t0) return;
@@ -643,17 +657,17 @@ void auto_tick() {   // one sample a second while a fight is played, the verdict
     if (now - left < 1500) return;   // over for good, not a cut between rounds
     std::sort(fps.begin(), fps.end());
     PspFight f{int(fps.size()), fps[fps.size() / 10], pics ? gpu / pics : 0, sharp / double(fps.size()), online};
-    const int hz = psp_present_refresh_hz(), cap = g_fps.get ? g_fps.get() : 60, goal = hz > 0 && hz < cap ? hz : cap, before = quality_level();
-    if (!g_learn_known) { g_learn = {}; g_learn.level = before; }
-    const PspLearn l = psp_quality_learn(g_learn, f, goal);
-    std::fprintf(stderr, "[AUTO] fight: %d s, slowest tenth %.0f fps of %d, GPU %.2f ms, scale %.0f %%%s: %s -> %s\n", f.secs, f.low, goal, f.gpu_ms, 100 * f.sharp, online ? ", online" : "", quality_name(before), quality_name(l.level));
+    const int hz = psp_present_refresh_hz(), cap = g_fps.get ? g_fps.get() : 60, goal = hz > 0 && hz < cap ? hz : cap, before = auto_level(slot);
+    PspLearn& was = g_learned[slot].l; if (!g_learned[slot].known) { was = {}; was.level = before; }
+    const PspLearn l = psp_quality_learn(was, f, goal);
+    std::fprintf(stderr, "[AUTO] fight%s: %d s, slowest tenth %.0f fps of %d, GPU %.2f ms, scale %.0f %%%s: %s -> %s\n", slot ? (" of " + std::to_string(slot + 1) + " players").c_str() : "", f.secs, f.low, goal, f.gpu_ms, 100 * f.sharp, online ? ", online" : "", quality_name(before), quality_name(l.level));
     fps.clear(); gpu = sharp = 0; pics = 0; t0 = left = 0; online = false;
-    if (!std::memcmp(&l, &g_learn, sizeof l)) return;
-    g_learn = l; g_learn_known = true;
-    auto_save();
+    if (!std::memcmp(&l, &was, sizeof l)) return;
+    g_learned[slot] = {l, true};
+    auto_save(slot);
     if (l.level == before) return;
-    quality_apply();
-    ge_draw_toast((std::string("Automatic graphics: ") + quality_name(before) + " to " + quality_name(l.level) + (l.level > before ? ". This device has room for more." : f.sharp < 0.7 ? ". The last fights had to lower the resolution." : ". The last fights ran too slowly.")).c_str(), 8000);
+    if (slot == auto_slot()) quality_apply();
+    ge_draw_toast((std::string("Automatic graphics") + (slot ? " for " + std::to_string(slot + 1) + " players: " : ": ") + quality_name(before) + " to " + quality_name(l.level) + (l.level > before ? ". This device has room for more." : f.sharp < 0.7 ? ". The last fights had to lower the resolution." : ". The last fights ran too slowly.")).c_str(), 8000);
 }
 // The first start with the version that brought this: Automatic takes over from whatever was set, once (the player's word). A settings file of its own is a test's.
 bool g_auto_once = false;
@@ -762,8 +776,8 @@ bool bench_tick() {   // true: it is over
     for (int q = kFirst; q < PSP_Q_COUNT; ++q) if (b.n[q]) r[q] = {b.fps_sum[q] / b.n[q], b.low[q]};
     b.pick = psp_bench_pick(r, b.cap); b.pick_fps = psp_bench_fps(r[b.pick].fps, b.cap);
     g_quality = b.pick; quality_apply();   // the questions at a speed the device can do; saved only by "Use these"
-    g_learn = {}; g_learn.level = b.pick; g_learn_known = true; if (b.pick < PSP_Q_ULTRA) g_learn.limit = b.pick + 1;   // Automatic knows it from here on
-    auto_save();
+    g_learned[0] = {}; g_learned[0].l.level = b.pick; g_learned[0].known = true; if (b.pick < PSP_Q_ULTRA) g_learned[0].l.limit = b.pick + 1;   // Automatic knows it from here on
+    auto_save(0);
     std::fprintf(stderr, "[BENCH] done: %s at %d fps\n", quality_name(b.pick), b.pick_fps);
     return true;
 }
@@ -776,6 +790,15 @@ std::string bench_text() {
     }
     std::snprintf(l, sizeof l, "Best for this device: %s with a battle frame cap of %d fps.", quality_name(g_bench.pick), g_bench.pick_fps);
     return t + l;
+}
+// Automatic follows the number of split-screen views from the loading of the battle on (the game's module says how many it will have) until the fight is left;
+// PSPRECOMP_QUALITY_SPLIT=0: the same preset as for one picture.
+void quality_split_tick() {
+    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_QUALITY_SPLIT"); return !(e && e[0] == '0'); }();
+    static PspSplitViews w;
+    if (!on || !w.step(g_in_game.load(), g_split_planned.load(), now_ms())) return;
+    g_quality_views = w.views;
+    if (g_quality == PSP_Q_AUTO) quality_apply();
 }
 int g_pending_wide = -1;               // widescreen (0 / 1) waiting for the game to park, -1 = none
 
@@ -6460,6 +6483,7 @@ int psp_settings_due_ms() { return int(std::clamp<int64_t>(g_draw_at - now_ms(),
 void psp_settings_tick() {
     if (static int hz = -1, warp = 0; hz < 0 || (g_quality == PSP_Q_AUTO && psp_vr::headset_wanted() && (hz != quality_hz() || warp != quality_warp()))) { hz = quality_hz(); warp = quality_warp(); quality_apply(); }   // Automatic needs the graphics device, which is up now; in a headset it goes by the refresh rate
     quality_display_tick();
+    quality_split_tick();
     quality_cycle_tick();
     auto_tick();
     if (g_auto_once) { g_auto_once = false; ge_draw_toast_deferred("Graphics quality is now Automatic: it adapts to this device. Change it in Settings > Graphics.", 8000); }
@@ -6883,7 +6907,7 @@ bool psp_settings_block_input(uint32_t raw_buttons) {
     return false;
 }
 
-void psp_settings_set_in_game(bool in_game) { g_in_game.store(in_game); }
+void psp_settings_set_in_game(bool in_game, int split_views) { g_split_planned.store(split_views); g_in_game.store(in_game); }
 
 static std::atomic<void (*)(uint8_t*, recomp_context*)> g_pause_tick{nullptr};
 void psp_settings_set_pause_tick(void (*fn)(uint8_t*, recomp_context*)) { g_pause_tick.store(fn); }

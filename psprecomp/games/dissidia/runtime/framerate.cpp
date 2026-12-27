@@ -1435,6 +1435,7 @@ int dissidia_ex_cores(float (*P)[3], int max);   // below
 void dissidia_camera_split_drawn(uint8_t* rdram, recomp_context* ctx);   // camera.cpp: split screen: the view of a drawn-only frame
 void dissidia_split_ev(const char* what, uint32_t x);
 int dissidia_tagteam_split_views();   // tagteam.cpp: views of split screen in one game (0 = none)
+int dissidia_split_planned();         // tagteam.cpp: the views this battle will have, known while it loads
 namespace {
 // PSPRECOMP_EXCORE_LIGHT_LOG=1 (test aid): every 5 s, the frames an EX core's pickup light was on and its gaps (off for under 10 frames, then on again: a flicker)
 void excore_light_log() {
@@ -1770,7 +1771,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t ph = overlay_id() == 1 ? dissidia_rb_battle_phase() : 0;
         psp_display_set_clock_fight((ph == 3 || (ph == 4 && dissidia_tagteam_mid_finish())) && l30_active() && l30_clock_paced() && !g_hud_pause_hold && !on_world_map());
     }
-    psp_settings_set_in_game(overlay_id() == 1);   // the battle overlay is loaded: Settings > Render Scale (In Game), else (Menus)
+    psp_settings_set_in_game(overlay_id() == 1, overlay_id() == 1 ? dissidia_split_planned() : 0);   // the battle overlay is loaded: Settings > Render Scale (In Game), else (Menus)
     fighter_log_frame();
     task_dump_frame();
     {   // PSPRECOMP_L30_PRIMLOG=<n> (diagnostic): GE prims per frame for n frames once 30 Hz logic runs ("G" gameplay frame, "d" drawn-only)

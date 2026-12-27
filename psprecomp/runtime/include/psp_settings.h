@@ -201,7 +201,7 @@ bool psp_settings_block_input(uint32_t raw_buttons);
 
 /// A game module reports true while a battle (the in-game scene) runs, false elsewhere. This picks which render scale
 /// (Menus or In Game) is live; the switch happens while the game thread waits at the vblank. Any thread.
-void psp_settings_set_in_game(bool in_game);
+void psp_settings_set_in_game(bool in_game, int split_views = 0);   // split_views: how many split-screen views the battle has, known when it loads (0: one picture)
 
 /// Guest threads (vblank wait): blocks while the menu is open (and briefly while a render scale switch is applied).
 void psp_settings_guest_wait(uint8_t* rdram, recomp_context* ctx);

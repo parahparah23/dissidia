@@ -2,6 +2,7 @@
 // Quality presets (Settings > Graphics > Quality, saved as `quality`, env PSPRECOMP_QUALITY). A preset gives a value to every row below that the
 // player has not set (settings.ini) and the environment does not set. docs/GRAPHICS.md "Quality presets".
 #include <cstring>
+#include <cstdint>
 #include <initializer_list>
 
 enum PspQuality { PSP_Q_AUTO = -1, PSP_Q_BATTERY, PSP_Q_LOW, PSP_Q_MEDIUM, PSP_Q_HIGH, PSP_Q_ULTRA, PSP_Q_COUNT };
@@ -35,6 +36,12 @@ inline int psp_quality_auto(const PspHardware& h) {
     const int cpu = h.threads <= 0 ? PSP_Q_HIGH : h.threads < 4 ? PSP_Q_LOW : h.threads < 6 ? PSP_Q_MEDIUM : PSP_Q_HIGH;
     const int ram = h.ram_gb <= 0 ? PSP_Q_HIGH : h.ram_gb < 6 ? PSP_Q_LOW : h.ram_gb < 11 ? PSP_Q_MEDIUM : PSP_Q_HIGH;
     return gpu < cpu ? (gpu < ram ? gpu : ram) : (cpu < ram ? cpu : ram);
+}
+/// Automatic in split screen: every view is a picture of its own, so a step lower and at most Medium for two, Low for three or four, and no ray tracing
+/// (RTX 4060 Laptop, four players: High 46 pictures/s, High without ray tracing 103, Medium 134, Low 143 of 144). Where it starts: split screen learns on its own from there.
+inline int psp_quality_split(int q, int views) {
+    if (views < 2 || q <= PSP_Q_LOW) return q;
+    return views == 2 && q >= PSP_Q_HIGH ? PSP_Q_MEDIUM : PSP_Q_LOW;
 }
 /// A headset, whatever the preset: null: the preset's value. Ray tracing and smooth edges know one eye only and stay off; `standalone` (the game runs on the headset itself) has no
 /// time for the other effects of the finished picture either (shading in corners, reflections). With Automatic there (`automatic`): a sharper picture the lower the refresh rate hz is (0: not known yet; `warp`: Space Warp runs, the game draws half of it), so that a fight of six stays under
@@ -93,6 +100,16 @@ inline PspLearn psp_quality_learn(PspLearn l, const PspFight& f, int fps) {
     ++l.level; l.good = 0;
     return l;
 }
+/// The number of views Automatic goes by. A cut between two rounds is not the end of the fight: one picture again 1.5 s after it was left. True: it changed.
+struct PspSplitViews {
+    int views = 0; int64_t left = 0;
+    bool step(bool in_fight, int planned, int64_t now) {
+        if (in_fight) left = 0; else if (!left) left = now;
+        const int v = in_fight ? (planned > 1 ? planned : 0) : now - left < 1500 ? views : 0;
+        if (v == views) return false;
+        views = v; return true;
+    }
+};
 /// Settings > Graphics > Benchmark: what one preset did, average and slowest second in frames per second (fps 0: not measured).
 struct PspBench { double fps = 0, low = 0; };
 /// The highest preset that keeps 60 in its slowest second (57: a screen's 60 with a frame lost), or nearly the cap where that is lower; else Low.

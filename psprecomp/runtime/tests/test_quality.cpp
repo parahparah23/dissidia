@@ -60,6 +60,12 @@ int main() {
         CHECK(after(after(high, slow, 2), {60, 119, 1, 1}, 9).level == PSP_Q_MEDIUM && after(after(high, slow, 2), {60, 119, 1, 1}, 10).level == PSP_Q_HIGH);   // it was too much before: ten good fights first
         CHECK(after(med, {60, 59, 2, 1}, 2, 60).level == PSP_Q_HIGH && after(high, {60, 29, 9, 1}, 9, 30).level == PSP_Q_ULTRA && after(high, slow, 9, 0).level == PSP_Q_HIGH);
     }
+    CHECK(psp_quality_split(PSP_Q_HIGH, 0) == PSP_Q_HIGH && psp_quality_split(PSP_Q_ULTRA, 1) == PSP_Q_ULTRA);   // split screen: at most Medium for two views, Low for more, whatever was learned
+    for (int q = PSP_Q_LOW; q <= PSP_Q_ULTRA; ++q) CHECK(psp_quality_split(q, 2) == (q >= PSP_Q_HIGH ? PSP_Q_MEDIUM : PSP_Q_LOW) && psp_quality_split(q, 3) == PSP_Q_LOW && psp_quality_split(q, 4) == PSP_Q_LOW);
+    { PspSplitViews w; CHECK(!w.step(false, 0, 1000) && w.step(true, 4, 2000) && w.views == 4);   // from the loading of the battle on
+      CHECK(!w.step(false, 0, 3000) && !w.step(false, 0, 4400) && !w.step(true, 4, 4450) && w.views == 4);   // a cut between rounds changes nothing
+      CHECK(!w.step(false, 0, 5000) && w.step(false, 0, 6500) && w.views == 0);   // left
+      CHECK(w.step(true, 2, 7000) && w.step(true, 0, 7100) && w.views == 0); }   // another fight without split screen
     CHECK(psp_battery_fps(0) == 30 && psp_battery_fps(60) == 60);   // Battery Saver's frame cap, and one the player set while it is on
     {   // a headset: never the one-eyed effects; a standalone one is sharper the lower its rate is, and a preset picked by hand keeps its own scale (psp_settings.cpp quality_value)
         const auto scale = [](int hz) { const char* v = psp_quality_headset("render_scale", true, true, hz); return v ? std::atof(v) : 0.0; };

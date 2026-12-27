@@ -718,7 +718,25 @@ def _dep_escape(path):
     return path.replace(" ", "\\ ").replace("#", "\\#").replace("$", "$$")
 
 
-def _serve_hit(cache_dir, k, argv, src, obj, dep):
+def _dep_here(body, src, work):
+    """The header list of an object that was compiled in another work folder (a copied install), with this folder's headers in it. With the
+    old paths ninja watches the headers of the other folder, and a header changed here compiles nothing: the link then fails."""
+    slashes = lambda p: p.replace("\\", "/")
+    work = slashes(os.path.abspath(work)).rstrip("/") + "/"
+    src = slashes(os.path.abspath(src))
+    first = re.match(rb"\s*(?:\\\r?\n\s*)?((?:\\[ #]|\S)+)", body)   # the source is the first one of the list
+    if not first or not src.startswith(work):
+        return body
+    old = slashes(re.sub(r"\\([ #])", r"\1", os.fsdecode(first.group(1))).replace("$$", "$"))
+    rel = src[len(work):]
+    if not old.endswith("/" + rel) or old == src:
+        return body
+    was = [re.escape(os.fsencode(_dep_escape(x))) for x in old[:-len(rel)].rstrip("/").split("/")]
+    here = os.fsencode(_dep_escape(work))
+    return re.sub(rb"(^|(?<=\s))" + rb"[\\/]+".join(was) + rb"[\\/]+(?![ #])", lambda m: here, body)
+
+
+def _serve_hit(cache_dir, k, argv, src, obj, dep, work=None):
     hit = lookup(cache_dir, k)
     if not hit:
         return False
@@ -728,6 +746,8 @@ def _serve_hit(cache_dir, k, argv, src, obj, dep):
         data = _read_dep(cache_dir, k)   # bytes: the compiler writes paths in UTF-8, whatever the code page of the PC is
         colon = data.find(b": ")
         body = data[colon + 2:] if colon >= 0 else os.fsencode(_dep_escape(src)) + b"\n"
+        if work:
+            body = _dep_here(body, src, work)
         with open(dep, "wb") as f:
             f.write(os.fsencode(_dep_escape(_arg_after(argv, "-MT") or obj)) + b": " + body)
     return True
@@ -744,7 +764,7 @@ def launch(argv):
         if cache_dir and work and src and obj and not env.get("PSPRECOMP_NO_OBJCACHE"):
             parts = key_parts(work, src, argv[1:], compiler_id([argv[0]], cache_dir, env.get("PSPRECOMP_OBJCACHE_ID", "")))
             k = key_of(parts) if parts else None
-        if k and _serve_hit(cache_dir, k, argv, src, obj, dep):
+        if k and _serve_hit(cache_dir, k, argv, src, obj, dep, work):
             if object_complete(src, obj):
                 note_object(obj, k, "hit")
                 if log:

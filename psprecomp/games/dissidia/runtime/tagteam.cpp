@@ -19496,6 +19496,7 @@ void split_takeover(uint32_t S, uint32_t T) {
     g_split_down_of[b] = T; g_split_down_at[b] = -1e9f;   // his fall has been shown (the slot waits for it): on to the mate's view
     std::fprintf(stderr, "[SPLIT1] t=%.2fs player %d's fighter fell; player %d's fighter goes on in its slot %08X, player %d waits for the next member at %08X\n", dissidia_battle_age() / 60.f, pa + 1, pb + 1, S, pa + 1, T);
 }
+int dissidia_split_planned() { return psp_vr::headset() || comms_battle() ? 0 : split_cfg(); }   // also in the intro, a burst and the finish, when the window shows one picture
 int dissidia_tagteam_split_views() {
     const int n = split_cfg();
     if (psp_vr::headset()) return 0;   // (one player wears it: one picture)
