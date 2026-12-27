@@ -3982,6 +3982,8 @@ def check_sp_ffa_solo(a, out, mode):
     jobs = [[l.split('row): ')[1] for l in L if '[CPUJOB] ' + k in l][-1:] for k in ('players screen', 'battle')]
     v.check(jobs[0] and jobs[1] and jobs[1][0].startswith(jobs[0][0]), 'the CPUs fight with the jobs the players screen showed (%s)' % jobs)
     v.check(any(re.search(r'\[TAGMENU\] t=[\d.]+s stream 0 .*his own .* tags in', l) for l in L), 'SELECT + Triangle tags your reserve in')
+    maps = [m for l in L for m in [re.search(r'\[MINIMAP\] on the (\w+), down to (-?\d+), the panels start at (-?\d+)', l)] if m]   # 26 Dec (user: "Move mini map"): it lay on two panels (PSPRECOMP_TAGTEAM_MINIMAP_SIDE_OLD=1)
+    v.check(bool(maps) and int(maps[-1][2]) <= int(maps[-1][3]), 'the mini map ends above the fighter panels (%s)' % (maps[-1][0] if maps else 'no line'))
     v.check('NEW SOCKETS 0 (debug socket seen: True' in so, 'no network socket was opened (%s)' % ''.join(x for x in so.splitlines() if 'SOCKETS' in x)[:160])
     bad = [l for l in L if re.search(r'\[ROSTERWAIT\]|\[ONLINEMS\] room|\[LEAVEDLG\] open|\[TTLOCK\] stream \d+ driven by', l)]
     v.check(not bad, 'no lock-step, roster wait or room (%s)' % (bad[0].strip()[:120] if bad else 'none'))

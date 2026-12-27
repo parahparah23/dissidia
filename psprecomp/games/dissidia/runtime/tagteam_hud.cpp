@@ -1337,13 +1337,21 @@ void lines_draw(double tnow) {
 bool minimap_draw(double tnow, bool vr_parts) {   // drawn? A headset: in the free middle of the sides' half of the layer (tagteam_vr_pieces)
     const TagHudLockInd& li = g_lockind;
     float V[12], P[16], me[3];
+    static int side = 1; static float cy_s = 0.f; if (li.map.empty() || g_intro_running) side = 1, cy_s = 0.f;   // (a new fight chooses again)
     if (li.map.empty() || !li.me || g_intro_running || g_hide_panels || !world_pos(li.me, me) || !ge_draw_last_view_proj(V, P)) return false;
     static const bool lg = ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") != nullptr; static double said = 0.0; constexpr float R = 35.f, kMetres = 26.f, k = R / kMetres;   // units, metres to the rim
-    int rows = 0; for (const TagHudReserve& r : g_reserves) rows += r.side != 0 && (!r.names.empty() || r.cd > 0.f) ? 1 : 0;
-    static float cy_s = 0.f; const float want = 63.f + (rows ? 1.f + 22.f * static_cast<float>(std::min(rows, 2)) : 0.f); if (cy_s == 0.f || std::fabs(cy_s - want) > 60.f) cy_s = want;
+    // On the right between the reserve rows and the fighter panels; with no room there (a free-for-all of four or more) on the left. It stays there for the fight: KOs change the rows.
+    static const bool side_old = ENV_ONCE("PSPRECOMP_TAGTEAM_MINIMAP_SIDE_OLD") != nullptr;
+    int rows[2] = {0, 0}, panels[2] = {0, 0}; for (const TagHudReserve& r : g_reserves) rows[r.side != 0] += !r.names.empty() || r.cd > 0.f ? 1 : 0; for (const TagHudFighter& f : g_fighters) panels[f.side != 0]++;
+    const auto at_y = [&](int s) { return rows[s] ? 64.f + 22.f * static_cast<float>(std::min(rows[s], side_old ? 2 : kResRows)) + (s ? 0.f : 10.f) : 63.f; };   // (left: room for the countdown under your row)
+    const auto free_y = [&](int s) { return panels[s] ? 152.f - 20.4f * static_cast<float>(std::min(panels[s], 5) - 1) : 173.f; };   // where the panels start (tagteam_layer_frame)
+    const auto room = [&](int s) { return free_y(s) - at_y(s) - R; };
+    if (side && !side_old && room(1) < 0.f && room(0) > room(1)) side = 0, cy_s = 0.f;
+    const float want = at_y(side); if (cy_s == 0.f || std::fabs(cy_s - want) > 60.f) cy_s = want;
     cy_s = std::fabs(cy_s - want) < 0.5f ? want : cy_s + std::clamp(want - cy_s, -1.5f, 1.5f);   // (under the reserve rows)
-    g_layer.set_shift(vr_parts ? 480.f : g_pic_shift + spread_dx(1)); struct Back { ~Back() { g_layer.set_shift(g_pic_shift); } } back_;
-    const float cx = vr_parts ? 240.f : 480.f - 9.f - R, cy = vr_parts ? 131.f : cy_s;
+    if (lg && !vr_parts) { static float w0 = 0.f, f0 = 0.f; static int s0 = -1; const float f = free_y(side); if (w0 != want || f0 != f || s0 != side) { w0 = want; f0 = f; s0 = side; std::fprintf(stderr, "[MINIMAP] on the %s, down to %.0f, the panels start at %.0f\n", side ? "right" : "left", want + R, f); } }
+    g_layer.set_shift(vr_parts ? 480.f : g_pic_shift + spread_dx(side)); struct Back { ~Back() { g_layer.set_shift(g_pic_shift); } } back_;
+    const float cx = vr_parts ? 240.f : side ? 480.f - 9.f - R : 9.f + R, cy = vr_parts ? 131.f : cy_s;
     static float rx = 1.f, rz = 0.f; { const float l = std::hypot(V[0], V[6]); if (l > 0.2f) { rx = V[0] / l; rz = V[6] / l; } }   // the camera's right, flat on the ground
     if (const float a = psp_vr::headset() ? psp_vr::stick_turn() : 0.f; a != 0.f) { const float c = std::cos(a), n = std::sin(a), x = rx; rx = x * c - rz * n; rz = rz * c + x * n; }   // where the player looks
     const auto map = [&](float x, float z) { const float dx = x - me[0], dz = z - me[2]; return std::array<float, 2>{(dx * rx + dz * rz) * k, (dx * -rz + dz * rx) * k}; };   // right, down (the camera looks along (rz, -rx))
