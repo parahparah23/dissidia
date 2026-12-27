@@ -101,10 +101,11 @@ std::string mods_dir_path() {
 std::map<std::string, std::string> g_saved;   // what settings.ini holds (keys the user changed in the menu)
 int g_fg_choice = -1;                         // frame_gen_choice()'s answer; -1: look again
 int g_fg_engine_choice = -1;                  // the same for frame_gen_engine_choice()
+int g_fg_quality_choice = -1;                 // the same for frame_gen_quality()
 
 void read_file() {
     g_saved.clear();
-    g_fg_choice = g_fg_engine_choice = -1;
+    g_fg_choice = g_fg_engine_choice = g_fg_quality_choice = -1;
     std::ifstream f(settings_path());
     std::string line;
     while (std::getline(f, line)) {
@@ -145,7 +146,7 @@ void set_vr_own_directions(bool on) { psp_vr::set_own_directions(on); save("vr_o
 void set_vr_menus_3d(bool on) { psp_vr::set_menus_3d(on); save("vr_menus_3d", on ? "1" : "0"); }
 void unsave(const char* key) { g_saved.erase(key); }   // dropped at the next save()
 void write_file(const char* key, const std::string& value) {
-    g_fg_choice = g_fg_engine_choice = -1;
+    g_fg_choice = g_fg_engine_choice = g_fg_quality_choice = -1;
     const std::string path = settings_path();
     std::ofstream f(path, std::ios::trunc);
     if (!f) {   // e.g. a file that `adb push` made read-only for the app (owner shell, mode 644): replace it with one the app owns
@@ -3165,8 +3166,11 @@ FgEngine frame_gen_engine_choice() {
 }
 bool lsfg_chosen() { return frame_gen_engine_choice() == FgEngine::Lsfg; }
 FgQuality frame_gen_quality() {
-    auto it = g_saved.find("frame_gen_quality");
-    return fg_quality_from(it != g_saved.end() ? it->second.c_str() : std::getenv("PSPRECOMP_FRAME_GEN_QUALITY"));
+    if (g_fg_quality_choice < 0) {
+        auto it = g_saved.find("frame_gen_quality");
+        g_fg_quality_choice = int(fg_quality_from(it != g_saved.end() ? it->second.c_str() : std::getenv("PSPRECOMP_FRAME_GEN_QUALITY")));
+    }
+    return FgQuality(g_fg_quality_choice);
 }
 void frame_gen_quality_pick(int i) {
     if (psp_fg_available(nullptr)) save("frame_gen_quality", kFgQualityKeys[i]);

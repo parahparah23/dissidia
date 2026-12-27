@@ -2322,3 +2322,6 @@ another moment of the battle, or after the run.
   40 MB/min leak still reads 40, with a step on top too.
 - `mp_rb_ts_lead` ran eight copies at once, too many for a 6 GB card next to other checks: two matches at a time.
 - `tagteam_test.py --remote` called a desync on the desktop "without a real difference (timing)" and its rerun wrote over the logs: desyncs count now, the first run is kept in `<check>.desktop`.
+- Single-player checks of the same run: `sp_parked_draw` counts vertex uploads (the draw total moves with the stage), `sp_brkstop_dead` plays three fights at once, `sp_vk_join` runs without
+  the dust that moves on in the pause, `sp_ring_wrap` / `sp_ffa_finpose` / `sp_mgrheap_room` / `sp_chase_noslow` read today's log lines. `getenv_hot` found a real one:
+  the frame generation quality was read from the environment every frame; it is kept now, as the engine choice next to it.
