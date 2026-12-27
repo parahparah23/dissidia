@@ -109,6 +109,8 @@ struct UninstallResult {
 };
 std::vector<std::string> uninstall_targets(const std::string& workdir);
 UninstallResult uninstall(const Layout& l, const std::string& workdir, const UninstallOptions& o);
+std::string android_package();   // the app this device gets: org.psprecomp.game, on a headset org.psprecomp.vr (Engine.java sets PSPRECOMP_ANDROID_PACKAGE)
+std::string android_game_dir();
 #ifdef __ANDROID__
 // The setup app (docs/installer.md "Separate installer and game releases", Android): root is the unpacked game part (files/game-<v>,
 // "" when none is installed yet), shell_dir the APK's own files (files/shell-<hash>: python/, updater/); the executables are the
@@ -117,8 +119,6 @@ Layout find_layout_android(const std::string& root, const std::string& lib_dir, 
 // Read the disc image, translate + compile the game ON this device with the bundled zig (psp_build.py --android), copy the game's
 // files to Android/media/<package>/game. The built APK is installed by the wizard afterwards (Java PackageInstaller).
 std::vector<Step> plan_install_android(const Layout& l, const std::string& iso, const std::string& workdir, const Options& o);
-constexpr const char* kGamePackage = "org.psprecomp.game";
-std::string android_game_dir();
 EnvList android_env(const Layout& l, const std::string& workdir);   // PYTHONHOME etc. for the bundled Python
 // the APK's update checker: update_check.py check / verify (android/setup/updater/update_check.py); current = the game part's version
 std::vector<std::string> android_check_argv(const Layout& l, const std::string& manifest, const std::string& sig, const std::string& current);

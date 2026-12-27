@@ -5,7 +5,7 @@ Release layout (<release>/android, built by release/build_android_sdk.py):
   versions.json   pinned NDK / API / package         android.json  what the prebuilt parts were built with (checked)
   sdk/            the Android runtime core + link project (CMakeLists.txt, lib/libpsprecomp_core.a, include/, src/main.cpp)
   deps/           deps.cmake + deps/{include,lib}: SDL2 (shared), FreeType, FFmpeg (ATRAC3/3+ and H.264 decoders)
-  apk/            skeleton.apk (manifest + classes.dex), apk_pack.py, debug_key.json
+  apk/            skeleton.apk (manifest + classes.dex), skeleton_vr.apk (the headset's), apk_pack.py, debug_key.json
   libc++_shared.so
   ndk/            downloaded on first use (about 0.7 GB download, 2 GB on disk): Google's Android NDK, Apache-2.0 + component licenses
 """
@@ -140,8 +140,18 @@ def write_toolchain(adir, work):
     return bd, tc
 
 
+def app_package():
+    """The app to build: org.psprecomp.game, or the headset's (the setup app sets it on a Quest; by hand on a PC, docs/VR.md)."""
+    p = os.environ.get("PSPRECOMP_ANDROID_PACKAGE") or "org.psprecomp.game"
+    if p not in ("org.psprecomp.game", "org.psprecomp.vr"):
+        raise SystemExit("PSPRECOMP_ANDROID_PACKAGE: org.psprecomp.game or org.psprecomp.vr, not " + p)
+    return p
+
+
 def pack_apk(adir, work, libmain, run, say, env):
     v = load_versions(adir)
+    vr = app_package() == "org.psprecomp.vr"
+    skeleton = os.path.join(adir, "apk", "skeleton_vr.apk" if vr else "skeleton.apk")
     out_dir = os.path.join(work, "android")
     os.makedirs(out_dir, exist_ok=True)
     apk = os.path.join(out_dir, "dissidia.apk")
@@ -155,10 +165,12 @@ def pack_apk(adir, work, libmain, run, say, env):
     abi = v["abi"]
     fg = [("lib/%s/%s" % (abi, n), os.path.join(adir, "fg", "bin", n)) for n in ("libpsprecomp-fg-lsfg.so", "libpsprecomp-fg-mako.so")]
     fg += [("assets/licenses/" + n, os.path.join(adir, "fg", n)) for n in ("THIRD-PARTY-NOTICES.txt", "lsfg4-vk-NOTICE.md")]
-    missing = [p for _, p in fg if not os.path.isfile(p)]
-    if missing:   # the game would offer frame generation and have nothing to run
+    if vr:   # the OpenXR loader and the headset's graphics driver (psp_gpu::install_bundled)
+        fg += [("lib/%s/libopenxr_loader.so" % abi, os.path.join(adir, "vr", "libopenxr_loader.so")), ("assets/gpu_driver.zip", os.path.join(adir, "vr", "gpu_driver.zip"))]
+    missing = [p for p in [skeleton] + [p for _, p in fg] if not os.path.isfile(p)]
+    if missing:   # the game would offer frame generation (or the headset) and have nothing to run
         raise SystemExit("this release's Android part is incomplete, missing: " + ", ".join(missing))
-    run(([os.environ["PSPRECOMP_PY_LOADER"]] if os.environ.get("PSPRECOMP_PY_LOADER") else []) + [sys.executable, os.path.join(adir, "apk", "apk_pack.py"), "--skeleton", os.path.join(adir, "apk", "skeleton.apk"),
+    run(([os.environ["PSPRECOMP_PY_LOADER"]] if os.environ.get("PSPRECOMP_PY_LOADER") else []) + [sys.executable, os.path.join(adir, "apk", "apk_pack.py"), "--skeleton", skeleton,
          "--key", os.path.join(adir, "apk", "debug_key.json"),
          "--lib", "lib/%s/libmain.so=%s" % (abi, stripped),
          "--lib", "lib/%s/libSDL2.so=%s" % (abi, os.path.join(adir, "deps", "deps", "lib", "libSDL2.so")),
@@ -167,7 +179,7 @@ def pack_apk(adir, work, libmain, run, say, env):
         + sum((["--lib", "lib/%s/%s=%s" % (abi, n, os.path.join(adir, "deps", "deps", "lib", n))]
                for n in ("libhook_impl.so", "libmain_hook.so", "libfile_redirect_hook.so", "libgsl_alloc_hook.so")
                if os.path.isfile(os.path.join(adir, "deps", "deps", "lib", n))), [])
-        # frame generation's helper programs (started from nativeLibraryDir) and their licence texts
+        # frame generation's helper programs (started from nativeLibraryDir), their licence texts, the headset's files
         + sum((["--lib", "%s=%s" % (n, p)] for n, p in fg), [])
         + (["--lib", "assets/shaders.pack=" + os.path.join(adir, "shaders.pack")] if os.path.isfile(os.path.join(adir, "shaders.pack")) else [])   # shaders compiled at start ("Preparing graphics")
         # what the game was built from: the game compares it with the latest release and says when it is out of date (UpdateNotice.java)

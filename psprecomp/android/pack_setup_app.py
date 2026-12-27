@@ -106,12 +106,15 @@ def cmd_game(a):
             fp_inputs.append(("deps/" + fn, q))
     # frame generation's helpers and licence texts (release/build_android_sdk.py): a helper-only change builds the game again
     fp_inputs += [("fg/bin/" + fn, os.path.join(ap_, "fg", "bin", fn)) for fn in ("libpsprecomp-fg-lsfg.so", "libpsprecomp-fg-mako.so")]
+    # what only the headset app carries
+    fp_inputs += [("vr/" + fn, os.path.join(ap_, "vr", fn)) for fn in ("libopenxr_loader.so", "gpu_driver.zip")]
     tmp = a.output + ".partial"
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         add_tree(z, os.path.join(ap_, "sdk"), "android/sdk")
         add_tree(z, os.path.join(ap_, "deps"), "android/deps")
         add_tree(z, os.path.join(ap_, "apk"), "android/apk")
         add_tree(z, os.path.join(ap_, "fg"), "android/fg")
+        add_tree(z, os.path.join(ap_, "vr"), "android/vr")
         for f in ("versions.json", "android.json", "libc++_shared.so", "shaders.pack"):
             if os.path.isfile(os.path.join(ap_, f)):
                 z.write(os.path.join(ap_, f), "android/" + f)

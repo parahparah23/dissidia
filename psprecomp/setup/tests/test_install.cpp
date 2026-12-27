@@ -561,6 +561,17 @@ int main() {
         CHECK(explain_failure(c).todo.find("except the game itself") == std::string::npos);
     }
 
+#ifndef _WIN32
+    {   // the app this device gets (Engine.java sets it on a headset); anything else is the phone's
+        CHECK(android_game_dir() == "/sdcard/Android/media/org.psprecomp.game/game");
+        setenv("PSPRECOMP_ANDROID_PACKAGE", "org.psprecomp.vr", 1);
+        CHECK(android_game_dir() == "/sdcard/Android/media/org.psprecomp.vr/game");
+        setenv("PSPRECOMP_ANDROID_PACKAGE", "../x", 1);
+        CHECK(android_package() == "org.psprecomp.game");
+        unsetenv("PSPRECOMP_ANDROID_PACKAGE");
+    }
+#endif
+
     // state round trip
     State s;
     s.workdir = "/a b/c"; s.iso = "/i.iso"; s.version = "1"; s.options.android = true; s.options.set("undub_iso", "/u.iso"); s.options.check_updates = false; s.options.set("d1_moves", "1");

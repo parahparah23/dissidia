@@ -893,7 +893,7 @@ public class SetupActivity extends Activity {
             boolean upd = needRebuild();
             em.setMode(ProgressEmblem.DONE);
             em.setFraction(1);
-            p.head(upd ? "Update ready" : "Ready", "Dissidia 012", upd
+            p.head(upd ? "Update ready" : "Ready", Engine.GAME_NAME, upd
                     ? "The app or its build tools were updated. Update the game to rebuild it: no disc needed, about 5 minutes."
                     : "The game is built. Install it, change extras or build it again.");
             if (upd)
@@ -929,7 +929,8 @@ public class SetupActivity extends Activity {
             p.card(new Card(this, Card.ACTION, Icons.QUIT, "Uninstall", "Remove the game, its files and this app. You choose what happens to your saves.").style(Card.STYLE_QUIET)).onClick(v -> confirmUninstall());
         } else {
             em.setMode(ProgressEmblem.SPIN);
-            p.head("Welcome", "Dissidia 012", "Builds the game on this device from your own Dissidia 012 disc image (EU or US). Nothing of the game is downloaded.");
+            p.head("Welcome", Engine.GAME_NAME, "Builds the game on this device from your own Dissidia 012 disc image (EU or US). Nothing of the game is downloaded."
+                    + (Engine.HEADSET ? " This is the VR version. It is experimental and made for Quest 3 and 3S." : ""));
             p.card(new Card(this, Card.ACTION, Icons.BUILD, "Build the game", "Takes 10 to 20 minutes. It keeps going in the background.").style(Card.STYLE_PRIMARY).pulse())
                     .onClick(v -> beginPick(PICK_ISO, this::backHome));
             p.card(new Card(this, Card.ACTION, Icons.DOWNLOAD, "Check for updates", "Looks for a newer version on GitHub.")).onClick(v -> beginCheck(true));
@@ -1002,7 +1003,7 @@ public class SetupActivity extends Activity {
     }
 
     private void runUninstall(final int mode) {
-        final File media = new File(Environment.getExternalStorageDirectory(), "Android/media/org.psprecomp.game");
+        final File media = new File(Environment.getExternalStorageDirectory(), "Android/media/" + Engine.GAME_PACKAGE);
         final File game = new File(Engine.gameDir());
         final File saves = new File(game, "ms0");
         new Thread(() -> {
@@ -1036,10 +1037,10 @@ public class SetupActivity extends Activity {
 
     private void uninstallPackages() {
         boolean game = false;
-        try { getPackageManager().getPackageInfo("org.psprecomp.game", 0); game = true; } catch (Exception ignored) { }
+        try { getPackageManager().getPackageInfo(Engine.GAME_PACKAGE, 0); game = true; } catch (Exception ignored) { }
         if (game) {
             try {
-                startActivityForResult(new Intent(Intent.ACTION_DELETE, Uri.parse("package:org.psprecomp.game")), REQ_UNINSTALL_GAME);
+                startActivityForResult(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + Engine.GAME_PACKAGE)), REQ_UNINSTALL_GAME);
                 return;   // this app's own uninstall follows in onActivityResult
             } catch (Exception ignored) { }
         }
@@ -1728,7 +1729,7 @@ public class SetupActivity extends Activity {
         p.hero = em;
         p.heroHeightDp = 200;
         p.head("Finished", "All done", "The game is built. Install it as an app: Android asks you to confirm." + (autoDiscNote.isEmpty() ? "" : " " + autoDiscNote));
-        p.card(new Card(this, Card.ACTION, Icons.INSTALL, "Install the game", "Then open \"Dissidia 012\" from your app list.").style(Card.STYLE_PRIMARY).pulse())
+        p.card(new Card(this, Card.ACTION, Icons.INSTALL, "Install the game", "Then open \"" + Engine.GAME_NAME + "\" from your app list.").style(Card.STYLE_PRIMARY).pulse())
                 .onClick(v -> installGame(new File(stWorkdir(), "android/dissidia.apk").getPath(), false));
         saveApkCard(p);
         p.card(new Card(this, Card.ACTION, Icons.BACK, "Skip for now", "Install it later from the start page.").style(Card.STYLE_QUIET)).onClick(v -> skipInstall());
@@ -1914,7 +1915,7 @@ public class SetupActivity extends Activity {
      */
     private void hideGameFromGallery(boolean create, boolean rescan) {
         if (!hasAllFilesAccess()) return;
-        final File root = new File(Environment.getExternalStorageDirectory(), "Android/media/org.psprecomp.game");
+        final File root = new File(Environment.getExternalStorageDirectory(), "Android/media/" + Engine.GAME_PACKAGE);
         if (!root.isDirectory() && !(create && root.mkdirs())) return;
         File nm = new File(root, ".nomedia");
         boolean made = false;
@@ -2051,10 +2052,10 @@ public class SetupActivity extends Activity {
         String what = installUpdate ? "the update" : "the game";
         if (ok) {
             p.head("Installed", installUpdate ? "Updated" : "Ready to play", installUpdate ? "The new version is installed. It opens again by itself."
-                    : "Open \"Dissidia 012\" from your app list. The first start takes a moment.");
-            Intent launch = getPackageManager().getLaunchIntentForPackage("org.psprecomp.game");
+                    : "Open \"" + Engine.GAME_NAME + "\" from your app list. The first start takes a moment.");
+            Intent launch = getPackageManager().getLaunchIntentForPackage(Engine.GAME_PACKAGE);
             if (!installUpdate && launch != null)
-                p.card(new Card(this, Card.ACTION, Icons.PLAY, "Play now", "Starts Dissidia 012.").style(Card.STYLE_PRIMARY).pulse()).onClick(v -> {
+                p.card(new Card(this, Card.ACTION, Icons.PLAY, "Play now", "Starts " + Engine.GAME_NAME + ".").style(Card.STYLE_PRIMARY).pulse()).onClick(v -> {
                     try { startActivity(launch); } catch (Exception e) { snack("Could not start the game: " + e.getMessage()); }
                 });
             p.card(new Card(this, Card.ACTION, Icons.BACK, "Back to the start", null).style(Card.STYLE_QUIET)).onClick(v -> backHome());

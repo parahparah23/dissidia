@@ -6,7 +6,22 @@ package org.psprecomp.setup;
  * "key=value" lines (the install.ini format); plans, progress and update answers as JSON.
  */
 final class Engine {
+    /** A standalone headset gets the VR app. Meta's are the only ones it was made for (Quest 3 and 3S). */
+    static final boolean HEADSET = isHeadset(android.os.Build.MANUFACTURER);
+    /** The app that is built and installed here. */
+    static final String GAME_PACKAGE = HEADSET ? "org.psprecomp.vr" : "org.psprecomp.game";
+    static final String GAME_NAME = HEADSET ? "Dissidia 012 VR" : "Dissidia 012";
+
+    static boolean isHeadset(String maker) {
+        return "Oculus".equalsIgnoreCase(maker) || "Meta".equalsIgnoreCase(maker);
+    }
+
     static {
+        try {   // before the library: the engine and the build tools it starts read it (setup/install.cpp android_package)
+            android.system.Os.setenv("PSPRECOMP_ANDROID_PACKAGE", GAME_PACKAGE, true);
+        } catch (android.system.ErrnoException e) {
+            throw new RuntimeException(e);
+        }
         System.loadLibrary("setupcore");
     }
 

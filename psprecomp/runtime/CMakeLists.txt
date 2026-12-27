@@ -105,7 +105,7 @@ if(PSPRECOMP_VULKAN AND NOT APPLE)
         if(ANDROID)
             list(APPEND PSP_VKGL_SOURCES src/psp_gl_table.cpp)
         endif()
-        if(ANDROID OR APPLE)   # Android: only the VR app has it; macOS has no headset software
+        if(APPLE)   # no headset software there. Android: the phone app has the code too, only the VR app's package turns it on (psp_android.cpp)
             set(psp_openxr_default "")
         else()
             set(psp_openxr_default ${CMAKE_CURRENT_SOURCE_DIR}/third_party/openxr)

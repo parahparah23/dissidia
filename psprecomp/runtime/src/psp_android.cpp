@@ -110,8 +110,8 @@ static void hide_from_gallery(const std::string& game) {
 __attribute__((constructor(101))) static void early_env() {
     char pkg[128] = "org.psprecomp.game";   // the process is named after the package (the VR build has its own)
     if (FILE* f = std::fopen("/proc/self/cmdline", "r")) { if (!std::fgets(pkg, sizeof pkg, f)) std::strcpy(pkg, "org.psprecomp.game"); std::fclose(f); }
-#ifdef PSPRECOMP_OPENXR   // the VR app's defaults; env.txt and saved settings still win
-    for (const auto& kv : {std::pair<const char*, const char*>{"PSPRECOMP_XR", "1"}, {"PSPRECOMP_RENDERER", "vulkan"}, {"PSPRECOMP_VR_NOCULL", "1"},
+#ifdef PSPRECOMP_OPENXR   // the VR app's defaults; env.txt and saved settings still win. One core serves both apps: a phone keeps its own.
+    if (!std::strcmp(pkg, "org.psprecomp.vr")) for (const auto& kv : {std::pair<const char*, const char*>{"PSPRECOMP_XR", "1"}, {"PSPRECOMP_RENDERER", "vulkan"}, {"PSPRECOMP_VR_NOCULL", "1"},
                            {"PSPRECOMP_TOUCH", "0"}, {"PSPRECOMP_PAD_BACKGROUND", "1"}, {"PSPRECOMP_VK_NO_RT", "1"},
                            {"SDL_GAMECONTROLLER_IGNORE_DEVICES", "0x2833/0x0160"}})   // Quest also shows the Touch controllers as a gamepad: psp_xr.cpp reads them
         setenv(kv.first, kv.second, 0);

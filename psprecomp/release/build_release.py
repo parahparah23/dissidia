@@ -257,7 +257,8 @@ def build_android(a, work, cross, bundle, stub, env):
         # also the manifest, launch theme and skeleton tool: a new permission (VIBRATE) must not keep an old skeleton
         skel_src = glob.glob(os.path.join(REPO, "android", "game_java", "**", "*.java"), recursive=True) + \
             glob.glob(os.path.join(REPO, "android", "game_res", "**", "*"), recursive=True) + \
-            [os.path.join(REPO, "android", "hello", "AndroidManifest.xml"), os.path.join(REPO, "android", "make_skeleton.py")]
+            [os.path.join(REPO, "android", "hello", "AndroidManifest.xml"), os.path.join(REPO, "android", "vr", "AndroidManifest.xml"),
+             os.path.join(REPO, "android", "vr", "gpu_driver.zip"), os.path.join(REPO, "android", "versions.json"), os.path.join(REPO, "android", "make_skeleton.py")]
         for f in sorted(x for x in skel_src if os.path.isfile(x)):
             h.update(os.path.relpath(f, REPO).encode()); h.update(open(f, "rb").read())
         if os.path.isfile(os.path.join(android_part, "android.json")) and (open(stamp).read().strip() if os.path.isfile(stamp) else "") != h.hexdigest():

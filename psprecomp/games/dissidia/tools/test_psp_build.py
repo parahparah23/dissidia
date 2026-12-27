@@ -64,6 +64,43 @@ def android_on_a_pc(base):
         ab.fetch_ndk, ab.pack_apk, ab.is_device, pb.run = saved
 
 
+def the_app_packed(base):
+    """The phone's app or the headset's: which skeleton and files go in, and nothing is packed when the headset's are missing."""
+    import android_build as ab
+    adir, work = os.path.join(base, "part"), os.path.join(base, "packwork")
+    write(os.path.join(adir, "versions.json"), json.dumps({"abi": "arm64-v8a", "api": 29, "ndk": {"version": "27.1"}}))
+    for f in ("fg/bin/libpsprecomp-fg-lsfg.so", "fg/bin/libpsprecomp-fg-mako.so", "fg/THIRD-PARTY-NOTICES.txt", "fg/lsfg4-vk-NOTICE.md", "apk/skeleton.apk"):
+        write(os.path.join(adir, *f.split("/")))
+    lib = os.path.join(base, "libmain.so")
+    write(lib)
+    saved, cmds = ab.is_device, []
+    ab.is_device = lambda: True
+
+    def pack(pkg):
+        os.environ["PSPRECOMP_ANDROID_PACKAGE"] = pkg
+        cmds.clear()
+        ab.pack_apk(adir, work, lib, lambda c, env=None: cmds.append(" ".join(c).replace("\\", "/")), print, dict(os.environ))
+        return cmds[0]
+    try:
+        c = pack("org.psprecomp.game")
+        assert "/skeleton.apk" in c and "openxr" not in c and "gpu_driver" not in c, c
+        for bad in ("org.psprecomp.vr", "org.example"):   # no headset files in this part; no such app
+            try:
+                pack(bad)
+            except SystemExit:
+                assert not cmds
+            else:
+                raise AssertionError(bad)
+        for f in ("apk/skeleton_vr.apk", "vr/libopenxr_loader.so", "vr/gpu_driver.zip"):
+            write(os.path.join(adir, *f.split("/")))
+        c = pack("org.psprecomp.vr")
+        assert "/skeleton_vr.apk" in c and "lib/arm64-v8a/libopenxr_loader.so=" in c and "assets/gpu_driver.zip=" in c, c
+        assert "/skeleton.apk" in pack("") and "openxr" not in cmds[0]
+    finally:
+        ab.is_device = saved
+        os.environ.pop("PSPRECOMP_ANDROID_PACKAGE", None)
+
+
 # ------------------------------------------------------------------------------------------------------ the desktop build
 EXE = ".exe" if os.name == "nt" else ""
 CC = """import os, sys, time
@@ -451,7 +488,7 @@ def main():
     pb.safe_output()
     if sys.argv[1:2] == ["--child"]:
         return child(*sys.argv[2:])
-    tests = [android_on_a_pc, update_keeps_the_game, first_update_of_an_old_install, stopped_in_the_first_steps, v3_build_and_fallback, developer_build,
+    tests = [android_on_a_pc, the_app_packed, update_keeps_the_game, first_update_of_an_old_install, stopped_in_the_first_steps, v3_build_and_fallback, developer_build,
              killed_in_the_middle, files_that_resist, links_are_not_followed]
     for t in tests:
         base = tempfile.mkdtemp(prefix="psp build \u00e9\u4e2d ")   # a space and letters outside every single-byte code page

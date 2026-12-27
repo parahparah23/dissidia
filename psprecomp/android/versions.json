@@ -21,6 +21,7 @@
   "api": 29,
   "abi": "arm64-v8a",
   "package": "org.psprecomp.game",
+  "vr_package": "org.psprecomp.vr",
   "tools": {
     "_comment": "Prebuilt inputs of the Android setup app (release/build_android_app.py): the zig that compiles the game ON the phone (static aarch64 Linux, runs on Android as is), the Python that runs the build tools there (python-build-standalone, musl) and Alpine's musl loader it needs. sha256 values are the publishers' (ziglang.org index.json, python-build-standalone SHA256SUMS, alpine latest-releases.yaml).",
     "zig_aarch64": {
@@ -38,6 +39,13 @@
       "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/alpine-minirootfs-3.24.4-aarch64.tar.gz",
       "sha256": "4b14c18f7e90a063b61462ea1462a5732c154bf6adad594974fe6487cd98a8de",
       "member": "./lib/ld-musl-aarch64.so.1"
+    },
+    "openxr_loader": {
+      "_comment": "Khronos' OpenXR loader for Android (Apache-2.0), part of the headset's app only (release/build_android_sdk.py). sha256 computed from Maven Central's file.",
+      "version": "1.1.65",
+      "url": "https://repo1.maven.org/maven2/org/khronos/openxr/openxr_loader_for_android/1.1.65/openxr_loader_for_android-1.1.65.aar",
+      "sha256": "a298c326085b09181c85235fb04d37510939bd30938ed4322c093c09780e8643",
+      "member": "jni/arm64-v8a/libopenxr_loader.so"
     }
   }
 }

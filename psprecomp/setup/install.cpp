@@ -575,6 +575,13 @@ std::vector<Step> plan_android_install(const Layout& l, const std::string& workd
 
 bool android_build_exists(const std::string& workdir) { return is_file(join(workdir, "android/dissidia.apk")); }
 
+std::string android_package() {
+    const char* e = std::getenv("PSPRECOMP_ANDROID_PACKAGE");
+    return e && !std::strcmp(e, "org.psprecomp.vr") ? e : "org.psprecomp.game";
+}
+
+std::string android_game_dir() { return "/sdcard/Android/media/" + android_package() + "/game"; }
+
 #ifdef __ANDROID__
 Layout find_layout_android(const std::string& root, const std::string& lib_dir, const std::string& shell_dir) {
     Layout l;
@@ -602,8 +609,6 @@ std::vector<std::string> android_verify_argv(const Layout& l, const std::string&
     return {l.python, join(l.shell_dir, "updater/update_check.py"), "verify", "--file", file, "--sha256", sha256, "--size", std::to_string(size)};
 }
 
-std::string android_game_dir() { return std::string("/sdcard/Android/media/") + kGamePackage + "/game"; }
-
 EnvList android_env(const Layout& l, const std::string& workdir) {
     // PSPRECOMP_EXE_LOADER: the tools start the recompiler (a file of the game part, so not executable on Android) through musl's loader
     EnvList e = {{"PYTHONUNBUFFERED", "1"}, {"PYTHONDONTWRITEBYTECODE", "1"}, {"PYTHONHOME", join(l.shell_dir, "python")},
@@ -613,6 +618,7 @@ EnvList android_env(const Layout& l, const std::string& workdir) {
     // environment: the old layout (disc0 in the work folder, copied at the end); PSPRECOMP_KEEP_BUILD=1: no clean-up after the build.
     for (const char* k : {"PSPRECOMP_DISC_HOME_OLD", "PSPRECOMP_KEEP_BUILD"})
         if (const char* v = std::getenv(k)) e.push_back({k, v});
+    e.push_back({"PSPRECOMP_ANDROID_PACKAGE", android_package()});   // which app the build packs (tools/android_build.py)
     e.push_back({"PSPRECOMP_DISC_HOME", android_game_dir() + "/disc0"});
     return e;
 }
@@ -1120,7 +1126,7 @@ long long needed_bytes(bool android, const std::string& workdir, const Options& 
         // a retry / resume already has these (measured: the extracted disc 1.7 GB, the compiled objects 0.4 GB)
         if (!workdir.empty()) {
             long long disc = tree_has(join(workdir, "disc0/PSP_GAME"), 1700LL << 20);
-            if (android) disc = std::max(disc, tree_has(std::string("/sdcard/Android/media/org.psprecomp.game/game/disc0/PSP_GAME"), 1700LL << 20));
+            if (android) disc = std::max(disc, tree_has(android_game_dir() + "/disc0/PSP_GAME", 1700LL << 20));
             n -= disc;
             n -= tree_has(join(workdir, "android/obj"), 400LL << 20);
         }

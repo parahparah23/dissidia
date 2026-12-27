@@ -5,7 +5,8 @@
 
 ANDROID_SDK has `ndk/<version of android/versions.json>`, `build-tools/*` and `platforms/android-*` (sdkmanager installs them; a JDK is needed for
 javac/d8). Nothing here is game-derived. Result (see games/dissidia/tools/android_build.py for the layout the player's machine expects):
-  OUT/versions.json android.json sdk/ deps/ apk/{skeleton.apk,apk_pack.py,debug_key.json} libc++_shared.so
+  OUT/versions.json android.json sdk/ deps/ apk/{skeleton.apk,skeleton_vr.apk,apk_pack.py,debug_key.json} libc++_shared.so
+  vr/{libopenxr_loader.so,gpu_driver.zip} (what only the headset app carries)
 """
 import argparse
 import glob
@@ -14,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
@@ -72,6 +74,18 @@ def main():
     run([sys.executable, "-I", os.path.join(REPO, "android", "make_skeleton.py"), "--sdk", sdk, "--sdl-src", sdl_src,
          "--package", ver["package"], "--api", str(ver["api"]), "--extra-java", os.path.join(REPO, "android", "game_java"),   # the save manager's document picker
          "-o", os.path.join(out, "apk", "skeleton.apk")], env=env)
+    # the headset's app (docs/VR.md "The app on a Quest"): the same core under its own package, with the OpenXR loader and a graphics driver
+    run([sys.executable, "-I", os.path.join(REPO, "android", "make_skeleton.py"), "--sdk", sdk, "--sdl-src", sdl_src,
+         "--package", ver["vr_package"], "--label", "Dissidia 012 VR", "--api", str(ver["api"]), "--extra-java", os.path.join(REPO, "android", "game_java"),
+         "--extra-res", os.path.join(REPO, "android", "game_res"), "--manifest", os.path.join(REPO, "android", "vr", "AndroidManifest.xml"),
+         "-o", os.path.join(out, "apk", "skeleton_vr.apk")], env=env)
+    os.makedirs(os.path.join(out, "vr"))
+    sys.path.insert(0, os.path.join(REPO, "toolchain"))
+    from build_bundle import fetch
+    loader = ver["tools"]["openxr_loader"]
+    with zipfile.ZipFile(fetch(loader, a.cache)) as z, open(os.path.join(out, "vr", "libopenxr_loader.so"), "wb") as f:
+        f.write(z.read(loader["member"]))
+    shutil.copy2(os.path.join(REPO, "android", "vr", "gpu_driver.zip"), os.path.join(out, "vr", "gpu_driver.zip"))
     for f in ("apk_pack.py", "debug_key.json"):
         shutil.copy2(os.path.join(REPO, "android", f), os.path.join(out, "apk", f))
     # the shader list (android/shaders/: what phones recorded) as the pack the game compiles at start; the player's APK carries it as assets/shaders.pack
