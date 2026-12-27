@@ -6,6 +6,7 @@
 // round trip, wrong-key/no-key behaviour, plain legacy saves (fallback), the
 // MAKEDATA/READDATA non-secure path, WRITEDATA, headless LIST selection, and a dialog while a cloud sync is busy.
 #include "../src/hle/psp_hle_utility.cpp"
+static std::string g_toast; void ge_draw_toast(const char* t, int, int) { g_toast = t; }   // the notice on the screen
 static bool g_sync_busy = false;
 static int g_begun = 0, g_ended = 0;
 static std::vector<std::string> g_used;
@@ -385,6 +386,35 @@ int main() {
         setup(8, "GameData05", "DATA.BIN", 0, key, 0);     // SIZES reads no save data
         run(0);
         CHECK(g_used.empty());
+    }
+
+    // --- a save that cannot be written says so, and leaves the old one whole ---
+    if (geteuid() != 0) {
+        const auto old = payload(300, 41);
+        const std::string d = dirpath("ULES01505GameData07");
+        put(old);
+        setup(3, "GameData07", "DATA.BIN", 0, key, 300);
+        CHECK(savedata_dispatch(R, P, 3) == 0);
+        std::vector<uint8_t> sfo0, sfo1;
+        CHECK(sd_read_file(d + "/PARAM.SFO", sfo0));
+        chmod((d + "/DATA.BIN").c_str(), 0400);
+        chmod((d + "/PARAM.SFO").c_str(), 0400);
+        chmod(d.c_str(), 0500);
+        put(payload(300, 42));
+        setup(3, "GameData07", "DATA.BIN", 0, key, 300);
+        CHECK(uint32_t(savedata_dispatch(R, P, 3)) == 0x80110385u);
+        CHECK(g_toast == "Not saved: the game cannot write to its save folder");
+        chmod(d.c_str(), 0700);
+        CHECK(sd_read_file(d + "/PARAM.SFO", sfo1) && sfo0 == sfo1);
+        setup(2, "GameData07", "DATA.BIN", 0, key, 0);
+        CHECK(savedata_dispatch(R, P, 2) == 0 && get(300) == old);
+        put(payload(300, 42));                              // read-only files in a writable folder: replaced
+        setup(3, "GameData07", "DATA.BIN", 0, key, 300);
+        CHECK(savedata_dispatch(R, P, 3) == 0);
+        clear_buf();
+        setup(2, "GameData07", "DATA.BIN", 0, key, 0);
+        CHECK(savedata_dispatch(R, P, 2) == 0 && get(300) == payload(300, 42));
+        for (auto& n : sd_list_dir(d)) CHECK(n.find(".tmp") == std::string::npos);
     }
 
     if (getenv("KEEP")) { printf("kept %s\n", g_root.c_str()); return g_fail ? 1 : 0; }

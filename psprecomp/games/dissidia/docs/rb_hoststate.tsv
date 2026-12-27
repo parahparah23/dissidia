@@ -2563,6 +2563,8 @@ minimap_draw:cut_y	tagteam_hud.cpp:1317	VIEW	Mini map drawing (place on the scre
 minimap_draw:cy_s	tagteam_hud.cpp:1287	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
 minimap_draw:rx	tagteam_hud.cpp:1291	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
 minimap_draw:rz	tagteam_hud.cpp:1291	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:s0	tagteam_hud.cpp:1352	DIAG	Log only: what was printed last.
+minimap_draw:side	tagteam_hud.cpp:1340	VIEW	Mini map drawing (which side of the screen); HUD only.
 minimap_draw:said	tagteam_hud.cpp:1285	DIAG	Log only: what was printed last.
 dissidia_cam_update:roomy	camera.cpp:719	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
 dissidia_split_ev:left	tagteam.cpp:19514	DIAG	log counter / throttle or test aid; never read by game logic
@@ -2703,3 +2705,9 @@ turn_own_stick:pressed	input.cpp:121	VIEW	This player's own pad, turned before i
 turn_own_stick:pushed	input.cpp:124	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
 turn_own_stick:turn	input.cpp:121	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
 turn_own_stick:was	input.cpp:121	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
+fx_jump_log:last	tagteam.cpp:878	DIAG	[FXJUMP] log bookkeeping (log on only, not in a re-simulated pass); never read back into game behaviour
+fx_jump_log:said	tagteam.cpp:878	DIAG	[FXJUMP] log bookkeeping (log on only, not in a re-simulated pass); never read back into game behaviour
+fx_jump_log:was	tagteam.cpp:878	DIAG	[FXJUMP] log bookkeeping (log on only, not in a re-simulated pass); never read back into game behaviour
+fx_jump_log:told	tagteam.cpp:894	DIAG	[FXJUMP] log bookkeeping (log on only, not in a re-simulated pass); never read back into game behaviour
+stage_brv_sync:off	tagteam.cpp:13775	VIEW	frames the stage Bravery number on the HUD differs from the pool; runs in the HUD update (as hudref_hook:lastP), which no re-simulated pass runs; writes the HUD number only
+fx_jump_log:steps	tagteam.cpp:879	DIAG	[FXJUMP] log bookkeeping (log on only, not in a re-simulated pass); never read back into game behaviour

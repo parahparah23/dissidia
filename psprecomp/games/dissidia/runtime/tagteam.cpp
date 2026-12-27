@@ -217,6 +217,7 @@ uint32_t dissidia_split_view_fighter();       // below: the fighter of the view 
 bool battle_pause_open(); void dissidia_split_burst_code(bool in); extern uint32_t g_split_burst; void split_burst_mark(uint32_t burster, uint32_t foe); void split_burst_step(); void split_view_next(); int split_cfg(); int split_claim(uint32_t side); void split_started(int player, uint32_t actor); int split_person(int seat); int split_player_of(uint32_t actor); uint32_t split_view_actor(int k); std::string split_watch_label(); void split_takeover(uint32_t S, uint32_t T); bool split_human_extra(uint32_t a); void split_frame_step();   // below (split screen)
 extern int g_split_view;
 extern uint32_t g_dissidia_vic_actor;   // camera.cpp: the winner of a finished tag battle (the victory view is checked)
+extern std::atomic<bool> g_ge_resim;   // psp_render_queue.cpp: a rollback re-simulation is running
 extern bool g_dissidia_entr_tight, g_dissidia_entr_more; extern uint32_t g_dissidia_entr_actor; extern float g_dissidia_entr_scale, g_dissidia_entr_t0, g_dissidia_entr_pose_at, g_dissidia_entr_until;   // camera.cpp: the call-in close-up
 void psp_mem_watch_set(uint32_t addr);   // runtime/src/psp_dispatch.cpp
 void psp_nan_watch_add(uint32_t addr);   // runtime/src/psp_dispatch.cpp (NaN watch list, debug)
@@ -871,6 +872,29 @@ void wr(uint32_t a, uint32_t v) {
 }
 void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + psp_off(a), &f, 4); }
 bool ok(uint32_t a, uint32_t n) { return psp_guest_user_ok(a, n); }
+// [FXJUMP]: an effect went more than 5 m in one game frame and came down at another fighter (an Ultima seen at its caster instead of at its target). With the picture wrong
+// and no line here, it is the drawing and not the game. docs/battle-engine/runtime-findings-assets.md: the effect engine's objects. Reads only.
+void fx_jump_log(float age, const uint32_t* men, int n) {
+    struct Was { uint32_t kind; float runs; float at[3]; float t; }; static uint32_t steps = 0; static std::unordered_map<uint32_t, Was> was; static float last = 0.f; static int said = 0;
+    if (age == last) return;
+    if (age < last) was.clear(), said = 0;
+    last = age;
+    uint32_t e = 0x089D6D80u; for (const uint32_t o : {0u, 8u, 0x1Cu}) { if (!ok(e + o, 4)) return; e = rd(e + o); }
+    if (!ok(e, 0x70)) return;
+    const auto near = [&](const float* q) { for (int i = 0; i < n; i++) if (ok(men[i], 0x90) && std::hypot(rdf(men[i] + 0x80u) - q[0], rdf(men[i] + 0x84u) + 1.f - q[1], rdf(men[i] + 0x88u) - q[2]) < 2.5f) return men[i]; return 0u; };
+    int k = 0;
+    for (uint32_t o = rd(e + 0x68u); ok(o, 0x1CC) && k < 256; o = rd(o + 0x154u), k++) {
+        const float a[3] = {rdf(o + 0x90u), rdf(o + 0x94u), rdf(o + 0x98u)}; float q[3] = {a[0], a[1], a[2]};
+        if (const uint32_t m = rd(o + 0x17Cu); ok(m, 64)) for (int c = 0; c < 3; c++) q[c] = rdf(m + 4u * c) * a[0] + rdf(m + 16u + 4u * c) * a[1] + rdf(m + 32u + 4u * c) * a[2] + rdf(m + 48u + 4u * c);
+        Was& w = was[o]; const uint32_t kind = rd(o + 0x1C8u); const float runs = rdf(o + 0x15Cu);   // its emitter; its own time (a freed object's place is soon another's: that one starts again)
+        const bool same = w.kind == kind && runs > 0.f && runs >= w.runs && age - w.t <= 4.f; steps += same;
+        if (same && said < 60 && (w.at[0] != 0.f || w.at[2] != 0.f) && std::hypot(q[0] - w.at[0], q[1] - w.at[1], q[2] - w.at[2]) > 5.f)
+            if (const uint32_t from = near(w.at), to = near(q); to && to != from) { said++; std::fprintf(stderr, "[FXJUMP] t=%.2fs effect %08X went from %08X (%.1f %.1f %.1f) to %08X (%.1f %.1f %.1f), follows %08X\n", age / 60.f, o, from, w.at[0], w.at[1], w.at[2], to, q[0], q[1], q[2], rd(o + 0x17Cu)); }
+        w = {kind, runs, {q[0], q[1], q[2]}, age};
+    }
+    static const bool all = ENV_HOT("PSPRECOMP_FXPOOL_LOG") != nullptr; static float told = 0.f;
+    if (all && std::fabs(age - told) > 600.f) { told = age; std::fprintf(stderr, "[FXJUMP] t=%.1fs watching %d effects, %u steps compared\n", age / 60.f, k, steps); }
+}
 
 FuncPtr fn(uint32_t addr) { return addr >= 0x089DD4C0u ? ovl_battle_lookup(addr) : psp_dispatch_probe_lookup(addr); }
 // Debug (PSPRECOMP_TAGTEAM_SUMGATE=1): log the return values of the summon manager's gates (FUN_08A235C0 / 08A23454 / 08A07504 / 08889B10 / 08ADFE20 / 088912D0 / 08A23DA8) whenever one changes.
@@ -6777,6 +6801,8 @@ void exb_test_react() {   // PSPRECOMP_TAGTEAM_TEST_EXBREACT=1: while a burst on
         std::fprintf(stderr, "[TESTEXBREACT] t=%.2fs reaction delivered to %s's handler %08X during the burst %s -> %s\n", dissidia_battle_age() / 60.0f, role_of(o), it->second, role_of(p0), role_of(p1));
         recomp_context cc = *g_ctx; cc.r[4] = static_cast<int32_t>(it->second); cc.r[5] = static_cast<int32_t>(g_tp_react_args[0]); cc.r[6] = static_cast<int32_t>(g_tp_react_args[1]); cc.r[7] = static_cast<int32_t>(g_tp_react_args[2]); cc.r[29] = static_cast<int32_t>(static_cast<uint32_t>(cc.r[29]) - 0x200u); hitreact2_hook(g_ram, &cc); } }
 }
+// A burst without the EX manager (FUN_08ACB208). The manager stops the voice lines and frees their two buffers first (FUN_08B0DDC8); without it the burst's background can overrun the stage collision.
+void exb_debug_call(uint32_t c, uint32_t a, uint32_t foe) { call(0x08B0DDC8u, rd(0x08B11E28u), 0u); call(EXB_START, c, a, foe); }
 void exb_debug_start() {
     exb_test_react();
     if (const char* w = ENV_HOT("PSPRECOMP_TAGTEAM_WATCHAT")) {   // debug: "<s>:<who>:<hex offset>": memory watch on that fighter's word from tag-clock time s
@@ -6831,7 +6857,7 @@ void exb_debug_start() {
         const bool through_rule = ENV_HOT("PSPRECOMP_TAGTEAM_EXBRULE") != nullptr;
         if (through_rule) if (const char* sd = ENV_HOT("PSPRECOMP_TAGTEAM_EXBHITSEED")) { char w[8] = {}, v[8] = {}; if (std::sscanf(sd, "%7[^=]=%7s", w, v) == 2 && exb_fighter(w) == a && ok(exb_fighter(v), 0x12D0)) g_exb_lasthit[a] = {exb_fighter(v), dissidia_battle_age()}; }
         if (through_rule) { const recomp_context sv = *g_ctx; g_ctx->r[4] = static_cast<int32_t>(c); g_ctx->r[5] = static_cast<int32_t>(a); g_ctx->r[6] = static_cast<int32_t>(foe); exbstart_hook(g_ram, g_ctx); *g_ctx = sv; }   // (as retail's caller reaches the hook)
-        else { g_exb_debug_call = true; split_burst_mark(a, foe); dissidia_split_burst_code(true); call(EXB_START, c, a, foe); dissidia_split_burst_code(false); split_burst_step(); g_exb_debug_call = false; }
+        else { g_exb_debug_call = true; split_burst_mark(a, foe); dissidia_split_burst_code(true); exb_debug_call(c, a, foe); dissidia_split_burst_code(false); split_burst_step(); g_exb_debug_call = false; }
         std::fprintf(stderr, "[EXBAT] t=%.2fs burst %s %08X (foe asked %08X): running=%u, in it %08X / %08X\n", dissidia_battle_age() / 60.0f, sp.who, a, foe, rd(c + 0x278u), exb_p0(c), exb_p1(c));
         { const uint32_t ad = rd(a + 1444u); if (ok(ad, 8)) std::fprintf(stderr, "[EXBAT]   burster record +1444 %08X: %08X %08X\n", ad, rd(ad), rd(ad + 4u)); }
         break;
@@ -7589,6 +7615,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (g_log && ok(owner, 0x12D0)) {
         const float age = dissidia_battle_age(); const int sc = static_cast<int16_t>(rd(owner + 0x180u) & 0xFFFFu);
+        if (!::g_ge_resim.load(std::memory_order_relaxed)) { uint32_t men[12] = {srd(g_bs + 56u), srd(g_bs + 60u)}; int n = 2; for (int i = 0; i < g_nextra && n < 12; i++) men[n++] = g_extra[i].actor; fx_jump_log(age, men, n); }
         // [HOMING]: an attack script starts (script id >= 100, not the intro / pose range 1000..1999): the foe / target / lock target, the distance and whether the foe stands on the stage
         static std::map<uint32_t, int> hs; static std::map<uint32_t, float> ht;
         auto hi = hs.find(owner);
@@ -9855,7 +9882,7 @@ void ffa_job_power(const KoRec& k) {
         std::fprintf(stderr, "[JOBPOW] t=%.1fs seat %d (%s) member %d job %u scored the fall of seat %d: block %s -> %s\n", k.age / 60.0f, k.by_seat, k.by_seat < hum ? "human" : "CPU team", si, job, k.vseat, b.c_str(), a.c_str()); }
     bool gained = false; for (int o = 0; o < 15; o++) if (o != 10 && before[static_cast<size_t>(o)] != blk[static_cast<size_t>(o)]) gained = true;
     const uint32_t me = g_bs ? ffa_human() : 0u; const int my_seat = comms_battle() ? (ok(me, 0x12D0) ? ffa_seat_of(me) : -1) : 0;
-    const std::string who = k.by_seat == my_seat ? std::string("Party") : (k.by_seat < hum || !comms_battle() ? "P" + std::to_string(k.by_seat + 1) + "'s party" : std::string("CPU party"));
+    const std::string who = k.by_seat == my_seat ? std::string("Party") : "P" + std::to_string(k.by_seat + 1) + "'s party";   // (the number his panel has)
     if (gained && job > 0 && job < 16) tagteam_hud_notice(who + " received |strong powers of the " + kJobName[job] + "|.", 1, 5.0f);
     for (int o = std::min<int>(before[14], 3); o < std::min<int>(blk[14], 3); o++) { const uint8_t v = blk[static_cast<size_t>(11 + o)];
         if (v >= 10 && v < 16) tagteam_hud_notice(who + " unlocked the advanced job |" + kJobName[v] + "|.", 2, 6.0f); else tagteam_hud_notice(who + " unlocked an |advanced job|.", 2, 6.0f); }
@@ -13470,7 +13497,7 @@ void chase2_event(const char* spec) {
     } else if (w == "hit") g_ch[k].hit = {side_of(oa) == side_of(po) ? oo : oa, po, g_hframe};
     else if (w == "perturb") wrf(c + 0x14u, rdf(c + 0x14u) + 1.0f);
     else if (w == "break") { brk = po; since = dissidia_battle_age(); }
-    else if (w == "exburst") { wr(pa + 0x2FCu, po); wr(pa + 0x300u, po); g_exb_debug_call = true; call(EXB_START, rd(0x08A405E0u), pa, po); g_exb_debug_call = false; }
+    else if (w == "exburst") { wr(pa + 0x2FCu, po); wr(pa + 0x300u, po); g_exb_debug_call = true; exb_debug_call(rd(0x08A405E0u), pa, po); g_exb_debug_call = false; }
     else if (w == "assist" && ok(g_amgr, 0x80)) { const uint32_t side = side_of(pa) == side_of(srd(g_bs + 56u)) ? 0u : 1u; wr(g_amgr + 8u + 24u * side, 0u); gw_b(g_ram, psp_off((g_amgr + 12u + 24u * side))) = 1; }
     else if (w == "pull") { const uint32_t foe = foes(oo, pa) ? oo : oa; const int ck = chase_begin(pa, foe);
         if (ck >= 0) { chase_pair_start(ck, pa, foe); chase_camera(pa, foe); call(0x08AB6348u, chase_ctl(ck), pa, foe, 0); } call(0x08B35018u, pa); call(0x08B35018u, foe); call(0x08B333F0u, pa); }
@@ -13742,6 +13769,20 @@ void split_panels() {
         if ((g_ram[psp_off(fb)] != 0) != (broken != 0)) gw_b(g_ram, psp_off(fb)) = broken;
     }
 }
+// The stage Bravery on the HUD (group hud+204) is a running total of reports, and a break kept off the big panel
+// (partner_break_report) never takes the pool away from it: each refill then adds to the old number, up to 9999. The pool
+// that a break pays is the battle's own word (*0x08AE7CA0 + 8); the number goes back to it once a difference has lasted
+// longer than retail's own hand-over. Writes the HUD number only.
+void stage_brv_sync() {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_STAGEBRV_OLD") != nullptr;
+    static int off = 0;
+    const uint32_t rec = rd(0x08AE7CA0u), g = g_hud + 204u; if (!g_nextra || !ok(rec, 12) || !ok(g, 84) || (rd(g) & 0xFFu) != 1u) { off = 0; return; }
+    const int32_t pool = static_cast<int32_t>(rd(rec + 8u)), shown = static_cast<int32_t>(rd(g + 4u));
+    if (g_log) { static float t0 = -1.f; const float t = dissidia_battle_age(); if (t < t0 || t - t0 >= 60.f) { t0 = t; std::fprintf(stderr, "[STAGEBRV] t=%.2fs shown %d pool %d\n", t / 60.0f, shown, pool); } }
+    off = shown == pool ? 0 : off + 1;
+    if (off < 30 || old || pool < 0 || pool > 9999) return;
+    off = 0; wr(g + 4u, static_cast<uint32_t>(pool));
+}
 void hudref_hook(uint8_t* rdram, recomp_context* ctx) {
     TtStep tt_step_("hudref_hook");
     g_ram = rdram; g_ctx = ctx; g_hud = static_cast<uint32_t>(ctx->r[4]);
@@ -13884,6 +13925,7 @@ void hudref_hook(uint8_t* rdram, recomp_context* ctx) {
         lastP[sd] = P;
         if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_HUDLOCKLOG")) { static int n[2] = {}; if ((n[sd]++ % 15) == 0) std::fprintf(stderr, "[HUDPANEL] t=%.2fs side %u %s shown %d real %d\n", dissidia_battle_age() / 60.0f, side, role_of(P), static_cast<int32_t>(rd(pg + 4u)), real); }
     }
+    stage_brv_sync();
     g_orig_hudref(rdram, ctx);
 }
 // ---- Overhead style 3 (Settings > Debug > Overhead PPSSPP HUD): the game's OWN status panel, extra copies at half size (port of the PPSSPP plugin v0.61) ----
