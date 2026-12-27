@@ -63,7 +63,9 @@ float edges();                   // how dark the edges of the view are now (0 = 
 void dim_flash(uint8_t rgba[4]); // a full-screen colour over a fight: white becomes a dim grey unless comfort is off; dark and strong colours stay
 void set_foveation(int level);    // away from the middle of the view the world is coloured more coarsely: 0 off (default), 1 low, 2 high (vkgl::set_foveation)
 int foveation();
-/// Space warp: the game draws half of the headset's pictures, the headset makes the others from how things move (vk/vkgl_core.cpp). Default off.
+/// Space warp: the game draws half of the headset's pictures, the headset makes the others from how things move (vk/vkgl_core.cpp).
+/// Without a choice of the player's: on a standalone headset from 90 Hz, where a fight of six has no time for every picture.
+constexpr bool space_warp_default(bool standalone, int hz) { return standalone && hz >= 90; }
 void set_space_warp(bool on);
 bool space_warp();
 void note_warp();                // a picture went to the headset with its motion

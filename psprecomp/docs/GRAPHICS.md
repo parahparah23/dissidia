@@ -747,7 +747,7 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   Choosing a quality takes the player's values for these rows back. Bloom, soft focus, colours, sharpness, upscaling and HDR are taste and in no preset.
 - **In a headset** (`psp_quality_headset`): ray tracing and anti-aliasing know one eye only and are off in every preset; on a standalone headset ambient
   occlusion, contact shadows and reflections too, for its speed. There Automatic picks Low, with menus at 3x and the fight's render scale by the
-  refresh rate: 72 Hz 3x, 80 Hz 2.5x, 90 Hz 2x, 120 Hz 1.5x; it follows a change of the rate. A preset picked by hand keeps its own scale. Numbers: [VR.md](VR.md).
+  refresh rate: 72 Hz 3x, 80 Hz 2.5x, 90 Hz 2x, 120 Hz 1.5x, and while Space Warp is on (by itself from 90 Hz) 3x up to 90 Hz and 2x above; it follows a change of the rate, of Space Warp and of the view (view 3 has none). A preset picked by hand keeps its own scale. Numbers: [VR.md](VR.md).
 - Battery Saver has its own frame caps, saved as `battery_fps` and `battery_menu_fps` when the player changes a cap while it is on; without them 30
   (`psp_battery_fps`). On the RP6 a fight at 30 took 2.7 W, at 60 3.3 W (whole device, 25 Dec). `fps` and `menu_fps` stay as they were and apply again when it is left. Automatic never picks it.
 - Steam Deck, 25 Dec, hidden 1280x800 window, a 1v1 on Crystal Tower whose CPU fighter stood still (`BT_NO_FREEZE` unset: a real fight costs more), with a cap of 90 (Battery Saver: its own 30); the chip's power, not the whole Deck's.

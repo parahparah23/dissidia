@@ -37,6 +37,8 @@ int main() {
     {   // a headset: never the one-eyed effects; a standalone one is sharper the lower its rate is, and a preset picked by hand keeps its own scale (psp_settings.cpp quality_value)
         const auto scale = [](int hz) { const char* v = psp_quality_headset("render_scale", true, true, hz); return v ? std::atof(v) : 0.0; };
         CHECK(scale(0) == scale(72) && scale(72) >= scale(80) && scale(80) >= scale(90) && scale(90) >= scale(120) && scale(120) >= 1.5);
+        for (int hz : {72, 80, 90, 120}) CHECK(std::atof(psp_quality_headset("render_scale", true, true, hz, true)) >= scale(hz));   // Space Warp leaves time for a sharper picture, never a coarser one
+        CHECK(!psp_quality_headset("render_scale", true, false, 90, true) && !std::strcmp(psp_quality_headset("menu_render_scale", true, true, 90, true), "3"));
         CHECK(!psp_quality_headset("render_scale", false, true, 90) && !psp_quality_headset("render_scale", true, false, 90) && !psp_quality_headset("ssao", false, true, 90) && !std::strcmp(psp_quality_headset("ssao", true, false, 90), "0") && !std::strcmp(psp_quality_headset("rt_shadow_level", false, false, 72), "0"));
         CHECK(!psp_quality_headset("grass", true, true, 72));
     }

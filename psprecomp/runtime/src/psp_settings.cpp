@@ -507,6 +507,7 @@ int quality_level() {   // the preset in use
     (void)said;
     return psp_quality_auto(h);
 }
+bool quality_warp() { return psp_vr::space_warp() && psp_vr::mode() != psp_vr::Mode::Window && can_space_warp(); }   // Space Warp in its fights
 int quality_hz() { const int hz = psp_vr::shown_rate(); return hz ? hz : psp_vr::rate(); }   // a headset's
 std::string quality_value(const PspQualityRow& r) {   // what the preset gives a row
 #ifdef __ANDROID__
@@ -514,7 +515,7 @@ std::string quality_value(const PspQualityRow& r) {   // what the preset gives a
 #else
     constexpr bool standalone = false;
 #endif
-    if (psp_vr::headset_wanted()) if (const char* v = psp_quality_headset(r.key, standalone, g_quality == PSP_Q_AUTO, quality_hz())) return v;
+    if (psp_vr::headset_wanted()) if (const char* v = psp_quality_headset(r.key, standalone, g_quality == PSP_Q_AUTO, quality_hz(), quality_warp())) return v;
     if (g_quality == PSP_Q_AUTO && !std::strncmp(r.key, "rt_", 3)) return std::to_string(psp_rt_available() && g_psp_rt.default_level ? g_psp_rt.default_level() : 0);
     return r.value[quality_level()];
 }
@@ -1732,7 +1733,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Space Warp";
             m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
-            m.help = "Space Warp\nThe game draws half of the pictures and the headset works out the others from how things move. Leaves time for a sharper picture or a higher refresh rate. Effects and thin edges can shimmer, and controls answer a little later. Only in fights, not in view 3.";
+            m.help = "Space Warp\nThe game draws half of the pictures and the headset works out the others from how things move. Leaves time for a sharper picture. Effects and thin edges can shimmer, and controls answer a little later. On by itself from 90 Hz until you choose. Only in fights, not in view 3.";
             break;
         }
         case ROW_VR_DIRS: {
@@ -6135,7 +6136,7 @@ void psp_settings_redraw() { g_redraw = true; }
 int psp_settings_due_ms() { return int(std::clamp<int64_t>(g_draw_at - now_ms(), 0, 100)); }
 
 void psp_settings_tick() {
-    if (static int hz = -1; hz < 0 || (g_quality == PSP_Q_AUTO && psp_vr::headset_wanted() && hz != quality_hz())) { hz = quality_hz(); quality_apply(); }   // Automatic needs the graphics device, which is up now; in a headset it goes by the refresh rate
+    if (static int hz = -1, warp = 0; hz < 0 || (g_quality == PSP_Q_AUTO && psp_vr::headset_wanted() && (hz != quality_hz() || warp != quality_warp()))) { hz = quality_hz(); warp = quality_warp(); quality_apply(); }   // Automatic needs the graphics device, which is up now; in a headset it goes by the refresh rate
     apply_default_frame_rate();
     frame_gen_tick();
     vr_seen_tick();
