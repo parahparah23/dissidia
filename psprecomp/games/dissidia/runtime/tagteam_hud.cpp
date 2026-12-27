@@ -613,16 +613,19 @@ LayerColor team_colour(int team, bool right) {   // the lobby's team colours (A 
 // others after it, the tag-in cooldown ring at the outer end. Your rows on the left, other teams' on the right.
 bool res_name_old() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_RESERVE_NAME_OLD") != nullptr; return old; }   // =1: the player's name / "TEAM A" in the chip
 bool res_badge(const TagHudReserve& r) { return r.num > 0 && !res_name_old(); }
-void reserve(const TagHudReserve& r, int row, double tnow) {
-    if (ENV_ONCE("PSPRECOMP_TAGTEAM_RESERVE_LOOK_OLD")) { if (row == 0) { reserve_old(r); if (r.side == 0) { /* (geometry for the menu: the old strip's faces) */ } } return; }
-    const int n = static_cast<int>(std::min(r.names.size(), static_cast<size_t>(5)));
-    if (n <= 0 && r.cd <= 0.f) return;
+// Three rows fit above the fighter panels (and in the headset's piece, tagteam_vr_pieces); more go into a second column
+// further in (dx), with fewer faces a row. Returns the row's width.
+const int kResRows = ENV_ONCE("PSPRECOMP_TAGTEAM_RESERVE_COL_OLD") ? 99 : 3;   // =1: one column, over the fighter panels
+float reserve(const TagHudReserve& r, int row, int rows, float dx, double tnow) {
+    if (ENV_ONCE("PSPRECOMP_TAGTEAM_RESERVE_LOOK_OLD")) { if (row == 0) { reserve_old(r); if (r.side == 0) { /* (geometry for the menu: the old strip's faces) */ } } return 0.f; }
+    const int n = std::min(static_cast<int>(r.names.size()), rows <= kResRows ? 5 : r.cd > 0.f ? 1 : 2);
+    if (n <= 0 && r.cd <= 0.f) return 0.f;
     const bool right = r.side != 0; const LayerColor tc = team_colour(r.team, right);
-    const float h = 19.f, y = 21.f + row * (h + 3.f), pad = 4.f, gap = 3.f, nfw = 36.f, nfh = 15.f, fw = 28.f, fh = 12.f, em = 5.6f;   // (the portrait end of the strip: about 2.3 : 1)
+    const float h = 19.f, y = 21.f + (row % kResRows) * (h + 3.f), pad = 4.f, gap = 3.f, nfw = 36.f, nfh = 15.f, fw = 28.f, fh = 12.f, em = 5.6f;   // (the portrait end of the strip: about 2.3 : 1)
     const bool badge = res_badge(r); const std::string letter = !badge && !res_name_old() && r.label.size() == 6 && r.label.compare(0, 5, "TEAM ") == 0 ? r.label.substr(5) : "";   // "TEAM A": just A, round as the badges
     const float chip_w = badge || !letter.empty() ? 14.f : text_w(r.label, true, em) + 9.f, ring_w = r.cd > 0.f ? 15.f : 0.f;
     float W = pad + chip_w + 5.f; for (int i = 0; i < n; i++) W += (i == 0 ? nfw : fw) + gap; W += ring_w + pad - (n ? gap : 0.f);
-    const float x0 = right ? 480.f - 5.f - W : 5.f, x1 = x0 + W;
+    const float x0 = right ? 480.f - 5.f - W - dx : 5.f + dx, x1 = x0 + W;
     rrect(x0, y, x1, y + h, 6.f, LayerColor{16, 22, 52, 0.55f}, LayerColor{6, 8, 22, 0.45f});
     rframe(x0, y, x1, y + h, 6.f, 0.7f, LayerColor{tc.r, tc.g, tc.b, 0.5f});
     g_layer.band(x0 + 6.f, y + 0.6f, x1 - 6.f, y + 1.2f, [&](float xx, float) { const float d = std::fabs(xx - (x0 + x1) / 2.f) / (W / 2.f); return LayerColor{255, 255, 255, 0.28f * (1.f - d * d)}; });
@@ -648,6 +651,7 @@ void reserve(const TagHudReserve& r, int row, double tnow) {
         const float tx = right ? x1 - tw - 8.f : x0 + 2.f; rrect(tx, y + h + 2.f, tx + tw + 8.f, y + h + 11.f, 4.f, LayerColor{16, 22, 52, 0.6f}, LayerColor{6, 8, 22, 0.5f});
         shadow_text(t, true, 6.f, tx + 4.f, y + h + 9.f, r.countdown < 5.f ? LayerColor{255, 214, 120, 1.f} : LayerColor{235, 240, 255, 1.f});
     }
+    return W;
 }
 
 // The online pause menu (Start in a Communications tag battle; the battle goes on): a card in the game's menu look with Resume / Forfeit, then the YES / NO confirm.
@@ -1723,7 +1727,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             g_layer.set_zoom(1.f, 0.f, 0.f); g_layer.opacity = 1.f; g_layer.set_shift(g_pic_shift);
         }
         L.lap("panels"); if (!vr) { g_layer.set_shift(0.f); vig_draw(tnow); g_layer.set_shift(g_pic_shift); } L.lap("vig"); if (!vr && lines_old()) { lockind_draw(tnow); L.lap("lockind"); } map_drawn = minimap_draw(tnow, vr_parts); L.lap("map");
-        L.lap("panels"); g_res_geo.clear(); { int row[2] = {0, 0}; for (const TagHudReserve& r : g_reserves) { const float op = g_layer.opacity; if (g_tagmenu.on && r.side == 0 && !ENV_ONCE("PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD")) g_layer.opacity = 0.3f; g_layer.set_shift(side_shift(r.side)); reserve(r, row[r.side != 0]++, tnow); g_layer.set_shift(g_pic_shift); g_layer.opacity = op; } } if (vr_parts) g_res_geo.clear(); L.lap("reserves");
+        L.lap("panels"); g_res_geo.clear(); { int row[2] = {0, 0}, rows[2] = {0, 0}; float dx[2] = {0.f, 0.f}, wide[2] = {0.f, 0.f}; for (const TagHudReserve& r : g_reserves) rows[r.side != 0]++; for (const TagHudReserve& r : g_reserves) { const float op = g_layer.opacity; if (g_tagmenu.on && r.side == 0 && !ENV_ONCE("PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD")) g_layer.opacity = 0.3f; g_layer.set_shift(side_shift(r.side)); const int s = r.side != 0; if (row[s] && row[s] % kResRows == 0) { dx[s] += wide[s] + 3.f; wide[s] = 0.f; } wide[s] = std::max(wide[s], reserve(r, row[s]++, rows[s], dx[s], tnow)); g_layer.set_shift(g_pic_shift); g_layer.opacity = op; } } if (vr_parts) g_res_geo.clear(); L.lap("reserves");
         if (hpdmg_mode() > 0 && !g_hits.empty()) {   // fighters on the retail big panels (bottom corners, number beside the BRV): ours sits next to the retail pulse
             g_layer.set_shift(side_shift(0));
             for (int s = 0; s < 2; s++) {
