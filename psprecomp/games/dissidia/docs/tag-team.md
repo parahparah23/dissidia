@@ -1331,6 +1331,8 @@ healthy beyond the 2 s timeout run above (simulated by the short timeout only).
   break: the copy stayed in state 3 for 5 s instead of 1.2 s), so `brkst_hook<0..3>` run them with a thread-local mute (`g_brkst_mute` = the extra, `brkword_foreign_extra`
   rule) and `elanim_hook` (088D9F5C), `sidef28_hook` (08889F28), `shards_hook` (08AEB044) drop their calls while muted. Break timing unchanged (3 -> 4 at +1.2 s, 4 -> 0
   at +5.5 s as before). Log `[HUDBREAK] ... break word animation (anim 1, ra 08ADFF18) of extraP's break kept off the big panel` (rate limited).
+- **The word "BREAK" stayed on the panel after a broken slot fighter was KO'd** (27 Dec, user): the next member takes the slot with normal Bravery, so retail never plays the
+  word's closing animation. `break_word_reconcile` closes it when the slot's fighter is not broken. `PSPRECOMP_TAGTEAM_PANELBREAK_STUCK_OLD=1` = old, check `sp_brkword_ko`.
 - **Stage Bravery number:** the pool is `*0x08AE7CA0 + 8`, the number between the HP bars is the HUD's own copy (`g_hud + 204`, value at `+4`), which only breaks on the big panels reset. With extra fighters `stage_brv_sync`
   sets it to the pool after 30 updates of difference (log `[STAGEBRV]`, `PSPRECOMP_TAGTEAM_STAGEBRV_OLD=1`: not). Test: `sp_ffa_stagebrv`.
 - **Six fighters, NEXT cards:** more than three cards on a side go into a second column, with two faces each (`reserve` in `tagteam_hud.cpp`).
@@ -1452,6 +1454,9 @@ the small side panels are not drawn (user: "if the overhead hud is toggled on, n
   tagteam_hud.cpp; `overhead_who`, tagteam.cpp, reads the seats without filling them). The bar hung DOWN from a point 0.2 m over the head, so it covered a far fighter's head and cut into the lock ring. Now its bottom edge is 4 units
   over the head, and over the ring for the target (`overhead_place`); a close fighter whose head is above the picture keeps it at the top edge.
   `PSPRECOMP_TAGTEAM_OHBAR_LOW_OLD=1` = old place. Check `sp_overhead_choice`; the look must keep `mp_hud_sprites` (1.0 to 1.2 new sprites a frame).
+  - 27 Dec: team mates have the bar too, in blue (`TagHudOverhead::ally`; `PSPRECOMP_TAGTEAM_OHALLY_OLD=1` = foes only). The top of a fighter is his highest bone, but a raised
+    weapon counted (Laguna's gun: bar at 4.71 m); it now ends 0.35 m over the head bone (index at `[[actor + 0x394] + 0xBC]`, as FUN_08806A34 reads it): 2.23 m.
+    `PSPRECOMP_TAGTEAM_TOPWEAPON_OLD=1` = old. Both are in `sp_overhead_choice`.
 - **Target lines and mini map** (25 Dec, user: as in Dissidia NT; Settings > Debug > Tag Team > Target Lines / Mini Map, both on by default; settings.ini `tagteam_minimap`).
   An arc runs to you from each enemy who is locked on to YOU: blue, red from the moment he starts an attack (`in_own_attack`: script 10000-19999 of his moveset running), blue again when it ends.
   Red means an attack is coming, not that it will hit. No line for your own lock or for the others (user, from NT footage), no arrow head. The mini map (top right, below the retail icons; the camera

@@ -5978,6 +5978,7 @@ void apply_drive(uint32_t A, int drive) {
 struct RebuildJob {
     uint32_t A = 0, L = 0, B = 0, ctrl = 0, assist = 0, foe = 0, rev = 0; uint8_t flags = 0; uint32_t stock = 0;
     int hp = 0, brv = 0, charId = 0; float x = 0, y = 0, z = 0; uint32_t lockmode = 0; float since = 0; int waited = 0;
+    int driver = -1;          // the player it is made for (RebuildAs), -1 = as the body says
     bool own_stats = false;   // a member called in: his own max HP / base BRV once built (not the KO'd one's)
     float ex = -1.f, ag = -1.f;   // a member back from the bench: his EX / assist gauges (status +0x18 / +0x1C) once built, -1 = the constructor's
     std::vector<uint32_t> cam;   // the old lock block's camera words (+0x00..+0xCF), held on the camera's block while the rebuild waits (REBUILD_HOLDPOS)
@@ -6181,7 +6182,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     uint32_t info; { struct LS { int o; LS(int v) : o(g_look_side_val) { g_look_side_val = v; } ~LS() { g_look_side_val = o; } } ls_(static_cast<int>(side_of(A))); g_look_self = A; info = info_for_char(charId); g_look_self = 0; }
     if (!info) { std::fprintf(stderr, "[TAGTEAM] rebuild: no info record for charId %d\n", charId); return false; }
     look_reg_set(A, g_last_look);
-    RebuildJob j; j.A = A; j.charId = charId; j.hp = hp; j.brv = brv; j.was_pad = pad_driven(A);
+    RebuildJob j; j.A = A; j.charId = charId; j.driver = g_look_driver; j.hp = hp; j.brv = brv; j.was_pad = pad_driven(A);
     j.L = rd(A + ACT_LOCKBLK); j.B = rd(A + ACT_BRAIN); j.ctrl = rd(A + 0x5A0u); j.assist = rd(A + 0x1108u); j.foe = rd(A + 0x300u);
     j.flags = g_ram[psp_off((A + 0x5B0u))]; j.stock = rd(A + 0x10CCu); j.rev = rd(A + 0x10D0u);
     const uint32_t stock_w = rdh(A + 0x10CEu);
@@ -6381,7 +6382,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
         if (g_log) std::fprintf(stderr, "[MATCHUP] rebuild %08X: brain %08X params %u %u (type %u)\n", A, br, rdh(G + 3894u), rdh(G + 3896u), t);
     }
     if (acc_test("init") && G == g_rec_scratch) acc_wipe(G);
-    job_rec_init(buf, side, A, charId);
+    { RebuildAs as_(j.driver); job_rec_init(buf, side, A, charId); }
     const uint32_t vt = rd(A + 1348) + 256u;
     const uint32_t voff = static_cast<uint32_t>(static_cast<int16_t>(rd(vt) & 0xFFFFu)), vfn = rd(vt + 4);
     if (FuncPtr f = fn(vfn)) { const recomp_context sv = *g_ctx; g_ctx->r[4] = static_cast<int32_t>(A + voff); g_ctx->r[5] = static_cast<int32_t>(G); g_ctx->r[6] = static_cast<int32_t>(buf); f(g_ram, g_ctx); *g_ctx = sv; }
@@ -9980,8 +9981,17 @@ void job_book_loss(const KoRec& k) {
         std::fprintf(stderr, "[JOBPOW] t=%.1fs record %d member %d fell: block %s -> %s (advanced jobs lost)\n", k.age / 60.0f, vr, si, b.c_str(), a.c_str()); }
 }
 // the job a fighter fights with: the battle's team records (read_party), else the host's job for a CPU team's main (online Free-for-all), else none (-1)
+int made_seat(uint32_t A) { return g_look_driver >= 0 ? g_look_driver : ffa_seat_of(A); }   // while a fighter is being made its body still counts as the fallen one's, or as nobody's
 int job_for_char(int ch, uint32_t A) {
     if (const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CHARJOB")) { for (const char* q = e; *q;) { char* en = nullptr; const long c = std::strtol(q, &en, 10); if (en == q || *en != ':') break; const long jb = std::strtol(en + 1, &en, 10); if (c == ch) return static_cast<int>(jb); q = *en == ',' ? en + 1 : en; if (*en != ',' && *en) break; } }   // (test aid: "char:job,char:job", e.g. 15:12 = a Berserker Squall)
+    // Two players may bring the same character: then his own player's pick says the job, not the first row with that character.
+    static const bool dup_old = ENV_HOT("PSPRECOMP_TAGTEAM_DUPJOB_OLD") != nullptr;
+    if (!dup_old && comms_battle() && ffa_now() && g_snap_valid) {
+        const auto pick_job = [&](const NetPlayer& p) -> int { if (p.pick_main == ch) return p.job; if (p.pick_tag == ch) return p.job_tag; for (int x = 0; x < 3; x++) if (p.xp[x] == ch) return p.xj[x]; return -1; };
+        const std::vector<const NetPlayer*> ps = players_sorted(g_snap); int have = 0; for (const NetPlayer* p : ps) have += pick_job(*p) >= 0;
+        const int seat = have > 1 ? made_seat(A) : -1;
+        if (seat >= 0 && seat < static_cast<int>(ps.size())) if (const int j = pick_job(*ps[static_cast<size_t>(seat)]); j >= 0 && j < 16) { if (g_log) std::fprintf(stderr, "[JOBFX] char %d is in %d players' line-ups: player %d's own job %d\n", ch, have, seat, j); return j; }
+    }
     const uint8_t j = job_of_char(ch); if (j < 16) return j;
     if (A && ffa_now() && comms_battle()) { const int seat = ffa_seat_of(A); std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size());
         if (seat >= hq) { if (const int pj = cpu_job_battle(ch); pj >= 0) return pj; uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); return cj[std::max(0, std::min(3, seat - hq))] & 15; } }
@@ -10008,7 +10018,7 @@ void job_rec_init(uint32_t buf, uint32_t side, uint32_t A, int ch) {
     gw_b(g_ram, psp_off(R)) = static_cast<uint8_t>(idx);
     if (job >= 0) gw_b(g_ram, psp_off((R + 0xCu + static_cast<uint32_t>(idx)))) = static_cast<uint8_t>(job); else if (!found) gw_b(g_ram, psp_off((R + 0xCu + static_cast<uint32_t>(idx)))) = 0xFF;
     const bool ffa = ffa_now() && comms_battle() && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAPOWERS_OLD");
-    uint8_t adv[3] = {0xFF, 0xFF, 0xFF}; const int na = job_adv_list(ffa, ffa ? ffa_seat_of(A) : static_cast<int>(side), adv);
+    uint8_t adv[3] = {0xFF, 0xFF, 0xFF}; const int na = job_adv_list(ffa, ffa ? made_seat(A) : static_cast<int>(side), adv);
     for (int sd = 0; sd < 2; sd++) {   // (Mime adds the foe's advanced jobs: the other record's list too)
         uint8_t a2[3] = {0xFF, 0xFF, 0xFF}; int n2 = 0;
         if (static_cast<uint32_t>(sd) == side) { n2 = na; std::memcpy(a2, adv, 3); } else if (!ffa) n2 = job_adv_list(false, sd, a2);

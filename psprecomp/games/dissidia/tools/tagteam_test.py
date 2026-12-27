@@ -4496,12 +4496,23 @@ def check_mp_fighters_pp(a, out):
     v.check(bool(ent['A']) and all(ent[c] == ent['A'] for c in 'BCD'), 'every copy brings in the same order entries (%d on A)' % len(ent['A']))
     came = [int(m.group(1)) for m in (re.search(r'order entry \d+ \(char (\d+)', l) for l in ent['A']) if m]
     v.check(any(ch in came for ch in third.values() if ch), 'a 3rd pick came in on a KO (entries %s, 3rd picks %s)' % (came, sorted(third.values())))
-    xj = {}
+    # every 3rd pick fights with the job ITS OWN player gave it (two players may bring the same character). A copy's player number = the seat of its main pick.
+    seat = {int(m.group(1)): int(m.group(2)) for m in (re.search(r'\[TEAMS\] fighter \w+ \(fid \d+, char (\d+)\) sits on seat (\d+)', l) for l in reversed(L['A'])) if m}
+    want = {}
     for c in 'ABCD':
-        for m in (re.search(r'\[FIGHTERS\] my pick 3\'s job: (\d+) \(char (\d+)\)', l) for l in L[c]):
-            if m: xj[int(m.group(2))] = int(m.group(1))
-    fj = [(int(m.group(1)), int(m.group(2))) for m in (re.search(r'\[FIGHTERS\] char (\d+) \(pick 3\) fights with job (\d+)', l) for c in 'ABCD' for l in L[c]) if m]
-    v.check(bool(fj) and all(xj.get(ch) == j for ch, j in fj) and len({ch for ch, _ in fj} & set(came)) > 0, '3rd picks fight with their owner\'s job (set %s, fought %s; PSPRECOMP_TAGTEAM_XJOB_OLD=1 = default job)' % (xj, sorted(set(fj))))
+        main = [m for m in (re.search(r'\[FIGHTERS\] my 3RD pick: char \d+ \(picks (\d+) ', l) for l in L[c]) if m]
+        job = [m for m in (re.search(r"\[FIGHTERS\] my pick 3's job: (\d+) \(char (\d+)\)", l) for l in L[c]) if m]
+        if main and job and int(main[-1].group(1)) in seat: want[(seat[int(main[-1].group(1))], int(job[-1].group(2)))] = int(job[-1].group(1))
+    v.check(len(want) == 4, "every copy's 3rd pick has a job of its own (player, char -> job: %s)" % want)
+    for c in 'ABCD':
+        got, order = [], None   # an extra's order entry comes before its init line, a slot fighter's after it
+        inits = [(n, int(m.group(1)), int(m.group(2))) for n, m in ((n, re.search(r'\[JOBFX\] init actor \w+ char (\d+) .* job (-?\d+) advanced', l)) for n, l in enumerate(L[c])) if m]
+        for n, l in enumerate(L[c]):
+            m = re.search(r'order entry \d+ \(char (\d+), player (\d+)\) comes in; fielded', l)
+            if not m or (int(m.group(2)), int(m.group(1))) not in want: continue
+            near = [i for i in inits if i[1] == int(m.group(1))]
+            if near: got.append((int(m.group(2)), int(m.group(1)), min(near, key=lambda i: abs(i[0] - n))[2]))
+        v.check(bool(got) and all(want[(p, ch)] == jb for p, ch, jb in got), "copy %s: the 3rd picks fight with their own player's job (player, char, job: %s; PSPRECOMP_TAGTEAM_DUPJOB_OLD=1 = the first player's with that character)" % (c, got))
     for c in 'ABCD':
         nm = [re.search(r'NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l) for l in L[c]]; nm = [m for m in nm if m]
         v.check(bool(nm) and int(nm[-1].group(2)) == 0 and int(nm[-1].group(1)) > 300, 'copy %s: NETSYNC mismatched %s' % (c, nm[-1].group(2) if nm else 'no count'))
@@ -4845,7 +4856,7 @@ def check_mp_teams12(a, out):
         return v.ok, v.lines
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '3', '--cpus', '9',
-           '--ffa-teams', '12', '--my-team', 'A:0,B:1,C:0', '--cpu-teams', '1,0,1,0,1,0,1,0,1', '--secs', '600', '--rematch', '1', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--ffa-teams', '12', '--my-team', 'A:0,B:1,C:0', '--cpu-teams', '1,0,1,0,1,0,1,0,1', '--secs', '30', '--rematch', '1', '--slot', str(lock[0]), '--out', out, '--env', env]
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the match ran to its result and the next one started (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
