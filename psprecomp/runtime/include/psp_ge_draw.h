@@ -271,7 +271,7 @@ void ge_draw_set_perf_overlay(bool on);
 /// when gameplay begins again. Call it every frame; a game that never calls it has every frame counted.
 void ge_draw_perf_set_gameplay(bool on);
 bool ge_draw_perf_gameplay();
-uint32_t ge_draw_pictures(double* gpu_ms = nullptr);   // pictures shown so far, however they were made, and the graphics card's time so far
+uint32_t ge_draw_pictures(double* gpu_ms = nullptr);   // pictures shown so far, however they were made (split screen: all views together are one), and the graphics card's time so far
 void ge_draw_test_replay(int on);   // tests: frame replay always (1), never (0), as the player gets it (-1)
 
 /// A short message over the picture, top centre, for `ms` milliseconds (a new call replaces the old

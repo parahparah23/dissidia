@@ -65,6 +65,20 @@ int main() {
     CHECK(psp_quality_rt(3, true, 4, 3) == 0);   // split screen: none
     CHECK(psp_quality_split(PSP_Q_HIGH, 0) == PSP_Q_HIGH && psp_quality_split(PSP_Q_ULTRA, 1) == PSP_Q_ULTRA);   // split screen: at most Medium for two views, Low for more, whatever was learned
     for (int q = PSP_Q_LOW; q <= PSP_Q_ULTRA; ++q) CHECK(psp_quality_split(q, 2) == (q >= PSP_Q_HIGH ? PSP_Q_MEDIUM : PSP_Q_LOW) && psp_quality_split(q, 3) == PSP_Q_LOW && psp_quality_split(q, 4) == PSP_Q_LOW);
+    {   // split screen learns too, but a raise over its start has to hold what the preset under it held
+        const auto fight = [](PspLearn l, double low, double gpu, int start, int n = 1, int fps = 144) { PspFight f; f.secs = 60; f.low = low; f.gpu_ms = gpu; while (n--) l = psp_quality_learn(l, f, fps, start); return l; };
+        PspLearn l; l.level = PSP_Q_LOW;
+        CHECK(fight(l, 36, 1.8, PSP_Q_LOW, 5).level == PSP_Q_LOW);            // four players at 36: never up (counted by view it read as 143)
+        l = fight(l, 141, 1.8, PSP_Q_LOW, 2); CHECK(l.level == PSP_Q_MEDIUM);   // room in two fights: tried
+        CHECK(fight(l, 130, 3.4, PSP_Q_LOW, 20).level == PSP_Q_MEDIUM);       // it holds: kept
+        CHECK(fight(l, 82, 3.4, -1, 3).level == PSP_Q_MEDIUM);                // (one picture: 82 is no reason to go down)
+        l = fight(l, 82, 3.4, PSP_Q_LOW); CHECK(l.level == PSP_Q_LOW && l.limit == PSP_Q_MEDIUM);   // it does not: back after one fight
+        CHECK(fight(l, 143, 1.8, PSP_Q_LOW, 50).level == PSP_Q_LOW);          // and not tried again
+        PspLearn h; h.level = PSP_Q_HIGH;                                       // learned by view before: finds its way down
+        CHECK(fight(h, 40, 5, PSP_Q_LOW, 2).level == PSP_Q_LOW);
+        PspLearn m; m.level = PSP_Q_MEDIUM;                                     // two players start with Medium: the usual rule down from there
+        CHECK(fight(m, 90, 2, PSP_Q_MEDIUM, 5).level == PSP_Q_MEDIUM && fight(m, 40, 2, PSP_Q_MEDIUM, 2).level == PSP_Q_LOW);
+    }
     { PspSplitViews w; CHECK(!w.step(false, 0, 1000) && w.step(true, 4, 2000) && w.views == 4);   // from the loading of the battle on
       CHECK(!w.step(false, 0, 3000) && !w.step(false, 0, 4400) && !w.step(true, 4, 4450) && w.views == 4);   // a cut between rounds changes nothing
       CHECK(!w.step(false, 0, 5000) && w.step(false, 0, 6500) && w.views == 0);   // left

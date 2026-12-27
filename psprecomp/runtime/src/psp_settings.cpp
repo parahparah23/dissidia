@@ -636,7 +636,7 @@ void auto_load() {
 void auto_tick() {   // one sample a second while a fight is played, the verdict once it is over
     static const bool test = std::getenv("PSPRECOMP_SETTINGS") && !std::getenv("PSPRECOMP_TEST_AUTO_LEARN");   // a test's own settings file: the preset stays put
     static std::vector<double> fps; static double gpu = 0, sharp = 0, gpu0 = 0; static uint32_t pics = 0, n0 = 0; static int64_t t0 = 0, left = 0; static bool online = false; static int slot = 0;   // slot: whose fight it is (one picture, or so many players)
-    if (g_quality != PSP_Q_AUTO || test || g_bench_boot || g_quality_cycling || psp_vr::headset_wanted() || psp_fg_can_generate()) { fps.clear(); gpu = sharp = 0; pics = 0; t0 = left = 0; online = false; return; }   // (split screen: every view counts as a picture, and it has its own preset)
+    if (g_quality != PSP_Q_AUTO || test || g_bench_boot || g_quality_cycling || psp_vr::headset_wanted() || psp_fg_can_generate()) { fps.clear(); gpu = sharp = 0; pics = 0; t0 = left = 0; online = false; return; }
     const int64_t now = now_ms();
     if (g_in_game.load()) {
         left = 0;
@@ -659,7 +659,7 @@ void auto_tick() {   // one sample a second while a fight is played, the verdict
     PspFight f{int(fps.size()), fps[fps.size() / 10], pics ? gpu / pics : 0, sharp / double(fps.size()), online};
     const int hz = psp_present_refresh_hz(), cap = g_fps.get ? g_fps.get() : 60, goal = hz > 0 && hz < cap ? hz : cap, before = auto_level(slot);
     PspLearn& was = g_learned[slot].l; if (!g_learned[slot].known) { was = {}; was.level = before; }
-    const PspLearn l = psp_quality_learn(was, f, goal);
+    const PspLearn l = psp_quality_learn(was, f, goal, slot ? psp_quality_split(psp_quality_auto(quality_hardware()), slot + 1) : -1);
     std::fprintf(stderr, "[AUTO] fight%s: %d s, slowest tenth %.0f fps of %d, GPU %.2f ms, scale %.0f %%%s: %s -> %s\n", slot ? (" of " + std::to_string(slot + 1) + " players").c_str() : "", f.secs, f.low, goal, f.gpu_ms, 100 * f.sharp, online ? ", online" : "", quality_name(before), quality_name(l.level));
     fps.clear(); gpu = sharp = 0; pics = 0; t0 = left = 0; online = false;
     if (!std::memcmp(&l, &was, sizeof l)) return;
