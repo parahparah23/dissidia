@@ -725,11 +725,11 @@ def _dep_here(body, src, work):
     work = slashes(os.path.abspath(work)).rstrip("/") + "/"
     src = slashes(os.path.abspath(src))
     first = re.match(rb"\s*(?:\\\r?\n\s*)?((?:\\[ #]|\S)+)", body)   # the source is the first one of the list
-    if not first or not src.startswith(work):
+    if not first or not os.path.normcase(src).startswith(os.path.normcase(work)):   # (Windows: c:\\ and C:\\ are one folder)
         return body
     old = slashes(re.sub(r"\\([ #])", r"\1", os.fsdecode(first.group(1))).replace("$$", "$"))
     rel = src[len(work):]
-    if not old.endswith("/" + rel) or old == src:
+    if not os.path.normcase(old).endswith(os.path.normcase("/" + rel)) or os.path.normcase(old) == os.path.normcase(src):
         return body
     was = [re.escape(os.fsencode(_dep_escape(x))) for x in old[:-len(rel)].rstrip("/").split("/")]
     here = os.fsencode(_dep_escape(work))

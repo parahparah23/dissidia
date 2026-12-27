@@ -24,7 +24,7 @@ struct ReplayGate {
         said = Say::None;
         const bool gap = last >= 0 && now - last > 500; last = now;
         if (!use && now >= next) { use = true; early = true; low = slow = 0; restart(now); }
-        if (!fight || gap || t0 < 0 || (use && !trial && !replaying)) { if (trial) trial = false; low = slow = 0; restart(now); return use; }   // nothing to compare: start over
+        if (!fight || gap || t0 < 0 || (use && !trial && !replaying)) { trial = false; if (!fight) low = slow = 0; restart(now); return use; }   // nothing to compare: this look starts over (a hitch does not forget the last one)
         if (trial && replaying) { restart(now); return false; }   // (the last recordings are still being shown)
         if (!counting) { if (now - t0 >= kSettle) { counting = true; t0 = now; n0 = pictures; } return use && !trial; }
         if (now - t0 < kLook) return use && !trial;
@@ -36,6 +36,7 @@ struct ReplayGate {
                 if (slow >= looks) { use = true; early = false; next = now; low = slow = 0; }
                 return use;
             }
+            if (rate >= goal * enough) early = true;   // the replay is worth it again: the next off may be cut short too
             if (now < next || rate >= goal * enough) { low = 0; return use; }
             low_rate = low ? std::max(low_rate, rate) : rate;
             if (++low < looks) return use;

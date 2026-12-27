@@ -20,5 +20,7 @@ int main() {
     { Run r; r.play(5000, 45, 112, 144); check(!r.on, "slow for longer: tried without"); r.play(10000, 144, 48, 144); check(r.on, "and on again within 10 s, not after 30"); }
     { Run r; r.play(8000, 36, 100, 120); r.play(22000, 30, 70, 120); check(!r.on && r.offs <= 2, "heavier for both: looked at once more, off again"); r.play(20000, 25, 40, 120); check(r.offs <= 3, "and not over and over"); }
     { Run r; r.play(20000, 36, 100, 120); r.play(6000, 144, 100, 120); r.play(8000, 144, 40, 120); check(r.on, "in a long hold the drawing falls far under what it won with: on again"); }
+    { Run r; r.play(20000, 36, 100, 120); r.play(8000, 144, 40, 120); r.play(120000, 120, 60, 120); check(r.on, "an early second look brought it back"); r.play(12000, 36, 100, 120); check(!r.on, "slow again: off"); r.play(10000, 120, 40, 120); check(r.on, "and that hold can be cut short too"); }
+    { Run r; for (int i = 0; i < 6; ++i) { r.play(3000, 36, 100, 120); r.t += 600; } check(!r.on, "a hitch every 3 s: off all the same"); }
     return bad != 0;
 }
