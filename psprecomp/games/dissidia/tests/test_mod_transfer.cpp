@@ -256,7 +256,7 @@ int main(int, char** argv) {
     std::string said;
     for (const std::string& l : {"F ../x\n" + h + "mod.json\n", "F .x\n" + h + "mod.json\n", mj + h + "install/../../../evil\n", mj + h + "/etc/evil\n", mj + h + "install/a.sh\n", mj + h + "C:\\evil\n",
                                  "F x\n" + h + "install/a.bin\n", "S fx_shaders\n" + h + "x.frag\n", "S other\n" + h + "lit/a\n", "F texpacks\n" + h + "mod.json\n", std::string("F x\n99999999999 0000000000000000 mod.json\n"),
-                                 mj + h + "mod.json\n", std::string("F x\nrubbish\n"), mj + h + "install/a"})
+                                 mj + h + "mod.json\n", mj + "S fx_shaders\n" + h + "lit/y/0.frag\n", mj + "S fx_shaders\n" + h + "lit/other.frag\n", std::string("F x\nrubbish\n"), mj + h + "install/a"})
         check(("refused: " + l.substr(0, l.size() - 1)).c_str(), !list_ok(l, &said) && !said.empty());
     check("allowed: a mod, a texture pack and the shaders", list_ok(mj + h + "install/a b.bin\nT hd\n" + h + ".source.json\nS fx_shaders\n" + h + "lit/x/a.png\n" + h + "manifest.json\n", &said));
     check("a full fx path is safe, a parent folder is not", safe_path("lit/bartz-nt/a b.png") && !safe_path("a/..") && !safe_path("a//b") && !safe_path("c:\\x") && !safe_path(""));

@@ -763,7 +763,7 @@ std::string g_crash_note;         // the optional note typed in the crash questi
 int g_crash_stage = -1;           // -1 no crash question; 0 asking, 1 sending, 2 sent, 3 not sent
 bool g_crash_shown = false;       // the question was shown (or skipped) this run
 std::string g_crash_result;       // stage 2 / 3: what to tell the player
-std::string g_spec_recover_edit;   // field 12 (Restore With Recovery Code)
+std::string g_spec_recover_edit;   // field 14 (Restore With Recovery Code)
 std::string g_spec_notice;          // the recovery code shown once after registering (dialog kind 3)
 std::string g_spec_link_url;        // the web sign-in link shown in that dialog (kept for its Open On This Device button)
 int g_spec_dlg = 0;                 // 1 recovery code, 2 web sign-in link + QR (dialog slot, one Close button)
@@ -774,7 +774,7 @@ static void setenv_bg(bool on) {   // the saved choice also lives in the environ
     setenv("PSPRECOMP_SPECTATE_BG", on ? "1" : "0", 1);
 #endif
 }
-std::string g_spec_server_edit;   // field 11 (Network > Spectator Server)
+std::string g_spec_server_edit;   // field 13 (Network > Spectator Server)
 std::string g_ach_user, g_ach_pass;   // fields 15, 16 (System > RetroAchievements)
 std::string& edit_target() {
     switch (g_edit.field) {

@@ -3637,6 +3637,10 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
     if (gl.rt_reused_now) return false;   // another scene in a frame that already read the old structure: a build now would reach that one again while this frame is in flight
     // The next structure in turn: every frame that read it is finished by then, as builds are at most one a frame (a second scene in one frame
     // takes the same one again).
+    if (gl.rt_built_now) {   // split screen: a later view with a bigger scene. Growing would free what the first view's draws in this command buffer read: it reads the first view's scene.
+        uint32_t nt = tri_count, nv = tri_count * 3; for (size_t k = 0; k < nparts; k++) { nt += parts[k].nt; nv += parts[k].nv; }
+        if (!gl.rt[gl.rt_at].fits(nt, nv, fx_tri_count, st_count)) return gl.rt_ready[gl.cur] = gl.rt_sig != 0;
+    }
     const int i = gl.rt_built_now ? gl.rt_at : (gl.rt_at + 1) % kFrames;
     gl.rt_at = i; gl.rt_age = 0; gl.rt_sig = 0; gl.rt_built_now = true;
     static const bool dbg = ENV_HOT("PSPRECOMP_RT_DEBUG") != nullptr;

@@ -60,6 +60,8 @@ public:
     void reserve(const uint32_t caps[4]);
     /// The largest scene so far, in the same order.
     const uint32_t* need() const { return need_; }
+    /// Whether a scene fits what is allocated. A bigger one frees the structures first: never while a command buffer being recorded reads them.
+    bool fits(uint32_t tris, uint32_t verts, uint32_t fx_tris, uint32_t static_tris) const { return cap_ && tris <= cap_ && verts <= capv_ && fx_tris <= cap2_ && static_tris <= cap3_; }
     /// Record vertex upload, BLAS and TLAS builds and the barrier to shader reads into cb (outside a render pass).
     /// `tri_cols` (optional): one RGBA8 per triangle, read as rt_tri_col[]; grey when null. `st_*`: static stage
     /// geometry, rebuilt only when `st_version` changes; its colours come first and instance custom index = colour

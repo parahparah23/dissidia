@@ -6499,7 +6499,7 @@ struct CapJob {
     CapTris rt_out;
     bool fm = false; float wx = 1.f; TriMats tm; CapTris rml_out;
     CapTris ref_rt, ref_rml;   // MT_VERIFY: the inline capture of the same draw
-    bool was = false, fix_was = false; GeState wst; float fix_was_vm[12] = {}; CapTris rt_was, rml_was;   // recorded for replay: the frame before (g_rml_tris_was)
+    bool was = false, fix_was = false; float wx_was = 1.f; GeState wst; float fix_was_vm[12] = {}; CapTris rt_was, rml_was;   // recorded for replay: the frame before (g_rml_tris_was)
 };
 // Jobs start on the workers as they are queued, handed out once the next draw starts its own (both captures of a draw
 // fill one job). Slots form a ring with ever-growing job indices. PSPRECOMP_CAPTURE_LAG=1 (test): a scene uses the
@@ -6534,7 +6534,7 @@ static void cap_run_job(CapJob& j) {
         rt_emit(j.wst, tl_was, j.prim, false, j.tex, j.rt_was);
         if (j.fix) rt_fix_view(j.rt_was.v, 0, j.wst.view_matrix, j.fix_was_vm);
     }
-    if (j.fm) fighter_emit(j.wst, tl_was, j.prim, draw_wide_x(j.wst), j.tm, j.rml_was);
+    if (j.fm) fighter_emit(j.wst, tl_was, j.prim, j.wx_was, j.tm, j.rml_was);
 }
 struct CapPool {
     std::vector<std::thread> th;
@@ -6672,7 +6672,7 @@ static void cap_defer(const GeState& st, uint8_t* rdram, int prim_type, int coun
 }
 static void cap_defer_fighter(const GeState& st, uint8_t* rdram, int prim_type, int count, int target, float wx, const TriMats& tm) {
     CapJob& j = cap_job_for(st, rdram, prim_type, count, target);
-    j.fm = true; j.wx = wx;
+    j.fm = true; j.wx = wx; if (j.was) j.wx_was = draw_wide_x(j.wst);   // here, not in the job: it reads the target being drawn
     j.tm = tm;
     g_cap_pend_rml[target] += cap_ntri(prim_type, count);
     if (g_capmt_verify) {

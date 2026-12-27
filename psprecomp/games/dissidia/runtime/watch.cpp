@@ -141,7 +141,7 @@ std::string read_info(Match& m) {
         w.team = f[i]["team"].i(int(i)); w.ch = f[i]["char"].i(); w.costume = std::clamp(f[i]["costume"].i(1), 0, 63); w.hp_max = std::clamp(f[i]["hp_max"].i(), 0, 99999);
         const Json& b = f[i]["build"];
         w.level = std::clamp(b["level"].i(100), 1, 100); w.assist = b["assist"].i(-1); w.assist_costume = std::clamp(b["assist_costume"].i(1), 0, 63);
-        if (w.assist <= 0 || w.assist > 127) w.assist = -1;
+        if (w.assist > 127 || !known_char(w.assist)) w.assist = -1;
         for (const Json& p : j["players"].arr) if (p["pid"].i(-1) == f[i]["owner"].i(-2)) w.name = p["name"].s();
         if (w.name.empty()) w.name = "CPU";
         m.set_bodies(i);

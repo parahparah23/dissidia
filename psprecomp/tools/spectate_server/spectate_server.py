@@ -1331,6 +1331,7 @@ class Server:
                 await R(403 if not revoked else 403, {"error": "bad_recovery"}); return True
             tok, ncode = self.new_token(pub), self.newcode(5)
             await loop.run_in_executor(None, self.store.rekey, pub, tok, ncode)
+            await loop.run_in_executor(None, self.store.drop_other_sessions, pub, "")   # whoever had the old code is signed out
             m["recovered"] += 1
             self.apply_ident(pub, data)
             await R(200, {"proto": 2, "publisher_id": pub, "token": tok.hex(), "recovery_code": ncode, "udp_port": c["udp_port"]}); return True

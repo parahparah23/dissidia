@@ -25,9 +25,9 @@
 #include <vector>
 
 extern void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode, bool after, int32_t result);
-void dissidia_net_records_put_back(uint8_t* rdram, bool release);
+void dissidia_net_records_put_back(uint8_t* rdram, bool release);   // roster.cpp: a received pack's characters as before the pack
 std::vector<std::string> dissidia_xmod_active_dirs();   // xdelta_mods.cpp
-void dissidia_tagteam_intro_unhold(uint8_t* ram);   // tagteam.cpp: the held BANTER INTRO out of the save   // roster.cpp: a received pack's characters as before the pack
+void dissidia_tagteam_intro_unhold(uint8_t* ram);   // tagteam.cpp: the held BANTER INTRO out of the save
 
 namespace {
 constexpr uint32_t kTab = 0x08BAFC90u, kStride = 0x778u, kChars = 31u, kAbil = 0x3C0u, kAbilEnd = 0x600u;

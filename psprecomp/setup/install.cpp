@@ -91,6 +91,8 @@ std::string Layout::problem() const {
     for (auto& n : need_g)
         if (!is_file(*n.first)) return std::string("the game part is incomplete: ") + n.second + " is missing";
     if (!is_file(join(sdk, "lib/libpsprecomp_core.a"))) return "the game part is incomplete: the game core (android/sdk) is missing";
+    if (android_package() == "org.psprecomp.vr" && !is_file(join(android_dir, "apk/skeleton_vr.apk")))   // an older game part would build the phone's app here
+        return "these build tools cannot make the VR version yet: check for updates";
     return "";
 #endif
     if (python.empty()) return "Python 3 was not found (install python3; Windows releases include it)";

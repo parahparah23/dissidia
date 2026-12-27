@@ -397,13 +397,13 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   screenshots, between `take_view(id)` and `take_view(0)` (`FrontView`): what that recording drew is used as it is.
 - The fighters' triangles for the rays and the fighter mask are indexed parts that stay with the capture workers (`g_rt_parts`, `g_rml_parts`). While a
   list is recorded each part also names its vertices on the frame before (`PspTriPart::was`, `cap_collect`), and `take_parts` hands both to the vertex blend,
-  every vertex once. Until 26 Dec the parts were taken apart into separate triangles first (`PSPRECOMP_TAKE_FLATTEN_OLD=1`): with NT models, ray tracing on,
-  a recorded list took 7.2 ms in a 1v1 and 15.5 ms in a 3v3 instead of 4.4 and 6.8 (drawn the usual way: 2.4 and 4.4; desktop).
+  every vertex once. With NT models and ray tracing on a recorded list takes 4.4 ms in a 1v1 and 6.8 in a 3v3 (drawn the usual way: 2.4 and 4.4; desktop).
+  `PSPRECOMP_TAKE_FLATTEN_OLD=1` takes the parts apart into separate triangles first (7.2 and 15.5 ms).
 - **Is it worth it?** A recorded list still costs more than a drawn one, and no picture can be shown while it is made. Where the replay misses nine
   tenths of its goal, `ReplayGate` (`psp_replay_gate.h`) measures both ways in turn. The replay stays only if drawing shows less than 0.87 of its pictures: it
   steps the game at 30 and shows it 40-80 ms later, and one look is off by 10 % and more (58 with and 56 without kept it on for a minute at 60, where drawing
-  showed 70-80). Not used in Battery Saver. Until 26 Dec: compared below three quarters, and up to 15 % fewer pictures were accepted
-  (`PSPRECOMP_REPLAY_GATE_OLD=1`; RP6, limited by the graphics chip: 80 with, 91 without, stayed on). It looks again after 30 s, then after twice as long each time (`[REPLAY] ... with it, ... without`). Not while a frame generation mode
+  showed 70-80). Not used in Battery Saver. `PSPRECOMP_REPLAY_GATE_OLD=1` compares only below three quarters and accepts
+  up to 15 % fewer pictures (RP6, limited by the graphics chip: 80 with, 91 without, stayed on). It looks again after 30 s, then after twice as long each time (`[REPLAY] ... with it, ... without`). Not while a frame generation mode
   runs or can take over (there the choice is replay or the generator, games/dissidia/docs/frame-rate.md); while the generator is stepped back or cannot run it
   compares as without it. `PSPRECOMP_REPLAY_GATE=0`: always replay. Measure with that.
 - With many big character models recording is too much, so a scene over `PSPRECOMP_TAKE_HEAVY_TRIS` stops the recording until none came for a minute (`tk_note_scene`): each switch
@@ -435,7 +435,7 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   ray-tracing structures too (`RtAccel::make_buffer`): in main memory the vertex blend wrote them over PCIe, 9.8 ms a picture instead of 0.5 with 260,000
   triangles (RX 7900 GRE; `PSPRECOMP_VK_RT_PLAINMEM_OLD=1`). The CPU must never read them back: a buffer that is too small is followed by a second one, not
   copied (`Take::vsrc_full`, `PSPRECOMP_TAKE_VSRC_COPY_OLD=1`).
-- **Frees**: what is freed while a recording may still use it waits for that recording. One that was played and dropped holds nothing any more (since 26 Dec): it was only retired after a whole frame without a free, and with ray tracing on a slow graphics chip every frame has some, so graphics memory filled up once the replay stopped (Deck: 8 GB in a minute). `[VKMEM]` prints `held by recordings`; check `sp_replay_rt_free`.
+- **Frees**: what is freed while a recording may still use it waits for that recording. One that was played and dropped holds nothing any more. Waiting for a whole frame without a free is not enough: with ray tracing on a slow graphics chip every frame has some, and graphics memory fills up once the replay stops (Deck: 8 GB in a minute). `[VKMEM]` prints `held by recordings`; check `sp_replay_rt_free`.
 - **Measuring**: `PSPRECOMP_TEST_REPLAY_FLIP=<ms>` turns replay off and on within one fight; compare only that way, with `PSPRECOMP_DYNAMIC_RES=0`. Two runs of
   a fight do not show the same view. `PSPRECOMP_VK_PASSPROF=1`: `take blend` and `take` are the two parts of a play, `take: ...` the passes inside it.
 - Grass, leaves, marks, water and what floats in the air have programs of their own. Theirs are blended too: the matrices with `take_prev`, their clocks

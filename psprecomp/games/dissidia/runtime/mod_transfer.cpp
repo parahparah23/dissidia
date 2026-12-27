@@ -494,6 +494,11 @@ bool parse_list(const std::string& t, std::vector<Folder>* out, std::string* err
         out->back().files.push_back(std::move(f));
     }
     if (!whole()) { *err = "a mod has no mod.json"; return false; }
+    for (const Folder& s : *out) if (s.kind == 'S') for (const File& f : s.files) {   // lighting: the shared files, else only that of a mod in this list
+        const size_t e = f.path.find('/', 4);
+        if (f.path == "manifest.json" || f.path == "lit/character.frag") continue;
+        if (e == std::string::npos || std::none_of(out->begin(), out->end(), [&](const Folder& m) { return m.kind == 'F' && f.path.compare(4, e - 4, m.name) == 0; })) { *err = "a file name is not allowed"; return false; }
+    }
     return true;
 }
 

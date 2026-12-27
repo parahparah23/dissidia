@@ -753,7 +753,7 @@ void stage_models(std::vector<StageModelDraw>& draws, bool coarse) {
             whole[i] = std::move(D.tris); D.tris = std::move(D.out); D.out.clear();
         }
     stage_model_refine(draws, styles, n, model);
-    for (size_t i = 0; i < draws.size(); i++) if (!built[i].empty()) {
+    for (size_t i = 0; i < draws.size(); i++) if (!whole[i].empty()) {   // also a draw that only lost triangles: without its `out` the old ones would show
         auto& D = draws[i]; if (D.out.empty()) D.out = D.tris;
         D.out.insert(D.out.end(), built[i].begin(), built[i].end()); D.tris = std::move(whole[i]);
     }

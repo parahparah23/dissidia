@@ -536,7 +536,10 @@ class T(unittest.TestCase):
             try:
                 b2 = "http://127.0.0.1:%d" % s2.http
                 c2 = FP.register(b2); p2, t2 = int(c2["publisher_id"], 16), bytes.fromhex(c2["token"])
+                ck = {"Cookie": self._post(s2, "/api/session", {"recovery_code": c2["recovery_code"]})[2]["Set-Cookie"].split(";")[0]}
+                self.assertEqual(s2.j("/api/me", headers=ck)[0], 200)
                 c, d, _ = self._post(s2, "/api/recover", {"publisher_id": c2["publisher_id"], "recovery_code": c2["recovery_code"].lower()}); self.assertEqual(c, 200)
+                self.assertEqual(s2.j("/api/me", headers=ck)[0], 401)   # a web session opened with the old code is over
                 nt = bytes.fromhex(d["token"]); self.assertNotEqual(nt, t2); self.assertNotEqual(d["recovery_code"], c2["recovery_code"])
                 self.assertIsNone(self._hello(s2, p2, t2), "old token must be dead")
                 self.assertEqual(self._hello(s2, p2, nt)["type"], S.T_WELCOME)

@@ -56,7 +56,7 @@ std::mutex g_mtx;
 std::condition_variable g_cv;  // signalled by the SDL callback after consuming
 Source g_src[PSP_AUDIO_SRC_COUNT];
 std::once_flag g_init_once;
-SDL_AudioDeviceID g_dev = 0;
+std::atomic<SDL_AudioDeviceID> g_dev{0};
 std::atomic<bool> g_opened{false};   // init_sink got a device; g_dev can still be 0 later, when a change of the speakers failed
 bool g_enabled = true;
 FILE* g_dump = nullptr;
@@ -287,7 +287,7 @@ void psp_audio_set_speakers(int mode) {
 void psp_audio_push(int source, const int16_t* pcm, int frames, int channels, int volL, int volR) {
     if (!pcm || frames <= 0 || source < 0 || source >= PSP_AUDIO_SRC_COUNT) return;
     std::call_once(g_init_once, init_sink);
-    if (!g_enabled) return;
+    if (!g_enabled || !g_dev) return;   // no device after a failed change of the speakers: nothing would take it out again
     volL = std::max(0, std::min(volL, 0x8000));
     volR = std::max(0, std::min(volR, 0x8000));
     const auto now = Clock::now();
@@ -336,7 +336,7 @@ void psp_audio_pace(int source, int frames, bool queued) {
     std::call_once(g_init_once, init_sink);
     const auto period = std::chrono::microseconds(int64_t(frames) * 1000000 / SINK_RATE);
     Source& s = g_src[source];
-    if (g_enabled && queued) {
+    if (g_enabled && g_dev && queued) {
         const bool linked = g_adapt && psp_adhoc_connected();
         const auto t0 = Clock::now();
         std::unique_lock<std::mutex> lk(g_mtx);

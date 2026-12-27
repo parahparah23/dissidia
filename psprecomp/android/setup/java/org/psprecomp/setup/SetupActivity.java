@@ -2366,6 +2366,7 @@ public class SetupActivity extends Activity {
                     }
                     needPart = false;
                     problem = Engine.layoutProblem();
+                    loadExtras();   // which extras there are comes with the game part: on the first start every one said "Not yet"
                     backHome();
                     snack(needRebuild() ? "Build tools updated. Update the game to use them." : "Build tools updated.");
                 });
