@@ -155,7 +155,7 @@ A weapon that is not in the hand stands sunk in the floor in these scenes; the g
 
 **How it works.** `runtime/src/vk/psp_xr.cpp` makes the Vulkan device through OpenXR, waits in `xrWaitFrame` where the window would wait for vertical sync, and gives `psp_vr` each eye's pose and field of view. Every render target remembers the pose it was drawn with, and the picture is submitted with that one, so the headset can correct a late frame. Touch controllers act as a virtual SDL gamepad. Both views keep the horizon level: the game camera gives place and heading, the head gives the rest.
 
-**Build.** `-DPSPRECOMP_OPENXR_INCLUDE=<folder with openxr/openxr.h>`; empty (default) leaves all of it out. The app also needs `android/vr/AndroidManifest.xml` (`make_skeleton.py --manifest`) and `lib/arm64-v8a/libopenxr_loader.so`; both header and loader are in Khronos' `openxr_loader_for_android` package (used: 1.1.65). The loader is opened at run time.
+**Build.** `-DPSPRECOMP_OPENXR_INCLUDE=<folder with openxr/openxr.h>` (default: the headers in `runtime/third_party/openxr`); empty leaves all of it out. The app also needs `android/vr/AndroidManifest.xml` (`make_skeleton.py --manifest`) and `lib/arm64-v8a/libopenxr_loader.so`; both header and loader are in Khronos' `openxr_loader_for_android` package (used: 1.1.65). The loader is opened at run time.
 
 **Measured on a Quest 3** (72 Hz, so 13.9 ms per frame; one repeatable CPU fight, about 3,900 draws; GPU times include the headset's own compositor):
 

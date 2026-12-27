@@ -1123,9 +1123,9 @@ template <class Q, class M> static bool side_q_push(Q& q, M m) {
     if (old) { if (q.size() >= 4096) return false; q.push_back(std::move(m)); return true; }
     if (q.size() >= 512) {
         size_t n = 0; for (const auto& e : q) n += e.chan == m.chan;
-        if (n == 0 && q.size() >= 4096) return false;   // many channels full that nobody reads: a flood
         if (n >= 512 || q.size() >= 4096) {
-            for (auto it = q.begin(); it != q.end(); ++it) if (it->chan == m.chan) { q.erase(it); break; }
+            auto it = q.begin(); if (n >= 512) while (it->chan != m.chan) ++it;   // (all channels together full: the oldest of any, never the new message)
+            q.erase(it);
             static int nd = 0; if (++nd <= 10 || nd % 500 == 0) std::fprintf(stderr, "[NET] side channel %u: too many messages unread, the oldest dropped (%d so far; this one from %02x:%02x:%02x:%02x:%02x:%02x, %zu bytes, first %02X%02X)\n", (unsigned)m.chan, nd,
                 m.src[0], m.src[1], m.src[2], m.src[3], m.src[4], m.src[5], m.data.size(), m.data.size() > 0 ? m.data[0] : 0, m.data.size() > 1 ? m.data[1] : 0);
         }
