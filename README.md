@@ -40,12 +40,16 @@ Change notes for every version are on the [Releases page](https://github.com/sch
 ## Features
 
 **Graphics and performance**
+- Graphics presets from Battery Saver to Ultra; Automatic picks one for your hardware and adjusts it after your fights, and a built-in benchmark
+  recommends one ([presets](psprecomp/docs/GRAPHICS.md#quality-presets))
 - High frame rates: any multiple of 30 up to 240, or Unlocked (the default, with VRR on screens that support it, else VSync), with game logic, menus and EX Burst timing kept correct ([frame rate](psprecomp/games/dissidia/docs/frame-rate.md))
 - Any resolution and screen shape: render scale, widescreen, ultrawide (HUD spread to the edges) and tall / folding-phone screens
 - HD textures: the Dissidia Recomp HD pack from the setup, plus your own packs; install several and switch in Settings
   ([texture packs](psprecomp/games/dissidia/docs/texture-packs.md))
 - Frame generation in battles (Vulkan, Linux, Windows and Android; off by default): [MAKO FG](https://huggingface.co/eugeniosegala/MAKO-FG), downloaded on your
   click, or LSFG with your own Lossless Scaling ([frame generation](psprecomp/games/dissidia/docs/frame-rate.md#frame-generation))
+- Dynamic resolution keeps heavy fights smooth (Vulkan)
+- Living stages: grass, trees, water, crystals, wind and hit marks, each with its own setting
 - Vulkan or OpenGL; ray-traced shadows and reflections (Vulkan; on by default on GPUs with ray tracing, at a level that fits the GPU), ambient occlusion, raised stage surfaces, HDR output and anti-aliasing
   <img width="924" height="1024" alt="image" src="https://github.com/user-attachments/assets/a3859890-f597-47ec-9072-84580993f20e" />
   <img width="2048" height="859" alt="image" src="https://github.com/user-attachments/assets/04351488-ff8a-45a2-8992-cacc45365728" />
@@ -58,12 +62,16 @@ https://github.com/user-attachments/assets/7d6b4027-0d1e-4408-b9d3-4469f7246c71
 
 Full video: [![Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50)
 
+- **Split screen**: 2 to 4 players on one PC in Tag Team and Free-for-all ([split screen](psprecomp/games/dissidia/docs/split-screen.md))
+- Tag Team HUD in the style of Dissidia NT: HP bars over the fighters, target lines and a mini map
+- **Watch**: live and stored matches from the spectator site, played inside the game ([watch mode](psprecomp/games/dissidia/docs/watch-mode.md))
 - **Training**: CPU behaviour options (stand, guard, dodge, recovery), frame data, hitboxes, cancel windows, input history and position
   reset ([training](psprecomp/games/dissidia/docs/training.md))
 - In Tag Team modes: Opponent Info for every fighter, and job bonuses for every fighter
 - The Bartz D1 moves as an optional mod (needs a Dissidia Final Fantasy disc image)
 
 **Play anywhere**
+- **VR (experimental)**: Meta Quest 3 / 3S as its own app, or a PC headset through OpenXR, with three views ([VR](psprecomp/docs/VR.md))
 - Controllers work out of the box, with remapping, vibration and Steam Input; keyboard and optional mouse camera; touch controls on
   Android ([controllers](psprecomp/games/dissidia/docs/controllers.md), [Steam Deck](psprecomp/games/dissidia/docs/steamdeck.md))
 - Cloud save sync between devices through a folder, WebDAV or Google Drive ([cloud sync](psprecomp/games/dissidia/docs/cloud-sync.md))
@@ -77,6 +85,8 @@ Full video: [![Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50)
 
 **Mods**
 - New characters and new moves with the Move Studio and the Blender add-on (below)
+- Dissidia NT fighters as an optional extra on PC, built from your own Dissidia NT install ([NT models](psprecomp/games/dissidia/docs/nt-models.md))
+- Share Mods sends mods from one of your devices to another over your network
 - Community `.xdelta` ISO patches install as mods you can switch on and off ([xdelta mods](psprecomp/games/dissidia/docs/xdelta-mods.md))
 
 ## Controls
