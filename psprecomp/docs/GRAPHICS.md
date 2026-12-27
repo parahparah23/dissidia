@@ -734,17 +734,26 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
 
 | Row | Battery Saver | Low | Medium | High | Ultra |
 |---|---|---|---|---|---|
-| Render scale (game and menus) | 2x | 2x | 3x | 4x | 6x |
-| Anisotropic filtering | 1 | 4 | 4 | 8 | 16 |
+| Render scale (game and menus), at most what the screen can show | 2x | 2x | 3x | 4x | 6x |
+| Anisotropic filtering | 1 | 4 | 4 | 16 | 16 |
 | Anti-aliasing | Off | Off | FXAA | SMAA | SMAA |
-| Ambient Occlusion, Contact Shadows | Off | Off | Low | Medium | High |
-| Reflections (SSR) | Off | Off | Off | Low | High |
+| Ambient Occlusion, Contact Shadows | Off | Off | Low | High | High |
+| Reflections (SSR) | Off | Off | Off | Medium | High |
 | Ray-traced shadows and reflections | Off | Off | Off | Medium | High |
 | Raised Surfaces, Grass, Trees, Crystals, Hit Marks, Water, Air | Off | Medium | Medium | High | High |
 | Battle and menu frame cap | 30 | own, else the screen's rate | same | same | same |
 
 - A row the player set (its key is in settings.ini) or the launch environment sets keeps its value: the Quality row then says "custom".
   Choosing a quality takes the player's values for these rows back. Bloom, soft focus, colours, sharpness, upscaling and HDR are taste and in no preset.
+- **The render scale stops at the display** (`psp_quality_scale_cap`): the first step whose picture is at least as large as the screen, so 3x on the Deck, 4x at 1080p, 6x at 1440p, 8x at 4K.
+  It follows a change of display within two seconds. A scale the player sets is not limited. Not in a headset.
+- **Automatic learns** (`psp_quality_learn`, `auto_tick`). It starts from the hardware (`psp_quality_auto`) and measures every fight of 20 seconds or more: pictures per second, graphics time, how far Dynamic Resolution
+  went down. After the fight, never during it, it may move by one preset, and a message says so and why. Down after two fights in a row (one if far off) whose slowest tenth is under 60 or the cap, or which ran at under 70 % of the
+  render scale; online only if the graphics chip was busy, as a slow opponent holds the game up too. Up after two fights if the next preset would hold the cap (at most 120 counted) with a third to spare; a preset that was too much before needs ten.
+  Saved as `auto_level` with the graphics chip and the display's limit; another chip or display starts again. The benchmark's result counts as learned. Off with Frame Generation, in a headset and with a settings file of its own
+  (`PSPRECOMP_SETTINGS`, tests) unless `PSPRECOMP_TEST_AUTO_LEARN=1`. `[AUTO]` lines.
+- **Once after the update** (`auto_once`): the first start with this version sets Quality to Automatic and drops the player's own values for the rows of the table (not the frame caps), with a message if that changed anything.
+  The mark is `auto_once=1` in settings.ini. Not with `PSPRECOMP_SETTINGS`, unless `PSPRECOMP_TEST_AUTO_ONCE=1`.
 - **In a headset** (`psp_quality_headset`): ray tracing and anti-aliasing know one eye only and are off in every preset; on a standalone headset ambient
   occlusion, contact shadows and reflections too, for its speed. With Automatic the stage effects stay on Low and texture filtering at 1 (everything is drawn twice), with menus at 3x and the fight's render scale by the
   refresh rate: 72 Hz 3x, 80 Hz 2.5x, 90 Hz 2x, 120 Hz 1.5x; it follows a change of the rate. A preset picked by hand keeps its own scale. Numbers: [VR.md](VR.md).
@@ -768,13 +777,18 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   What each step costs the graphics chip on top of Low (6.4 ms on the RP6, 2.2 on the Deck): filtering 4x, anti-aliasing and all stage effects under 0.6 ms, which is why Low has the first and the last;
   3x 0.7 and 1.9; ambient occlusion with contact shadows on Low about 0.3 and 1.1 (at 3x 2.6 and 2.0); reflections (SSR) 0.8 and 3.8; ray-traced shadows on Low 5.1 and 4.7, reflections 3.5 and 2.1, both 5.7 and 6.4, both on Medium 16 and 7.4.
   So ray tracing is what a shared chip cannot carry in a 3v3. On the RTX 3070 the processor is the limit: Low 160, with ambient occlusion, contact shadows and SMAA 106, with ray tracing on Medium 98, with stage effects on High 128.
+- **High and Ultra, one setting at a time** (27 Dec; before "High" had filtering 8, ambient occlusion and contact shadows on Medium, SSR on Low). 3v3 with fighters that stand still, RX 7900 GRE at 8x (four times the pixels
+  of 1080p, so that the chip is busy), stage id 0, High = 4.5 ms: ray-traced shadows off -0.9, Low -0.8, **High +1.3**; ray-traced reflections off or Low 0 to +0.3, **High +1.0**; ambient occlusion Low -0.3, High +0.2; contact shadows, SSR
+  (with ray-traced reflections on), stage effects on Medium: 0. RTX 3070 Laptop at 10x without ray tracing: SSR off to High about +1.0 ms, but its clock changes make single numbers there unreliable. At 1080p a quarter of all that. In the
+  pictures only ray-traced shadows on or off is plain to see; Low and High look nearly alike in that scene. So High has the best of what is nearly free and Ultra adds the ray tracing's last step and SSR High. In a moving 3v3 the fight changes the numbers
+  more than any one setting. A graphics card is held back by the processor here (RTX 3070: 3 to 5 ms of graphics time at 80 to 120 fps).
 - **Benchmark** (Settings > Graphics > Benchmark, not in a headset). The game starts again, straight into its heaviest scene (`PspGameModule::benchmark_env`; Dissidia: a 3v3 on the Phantom Train with all
   six moving), with saving off (`PSPRECOMP_NO_SAVE`), dynamic resolution off and the cap at the most the screen shows. Low to Ultra, twice round, two seconds to settle and four measured each: about 50 seconds. A preset
   under 25 fps in its slowest second ends the round. Opening Settings stops it. Then: the results with the advice (`psp_bench_pick`: the highest preset whose slowest second is 57 or more; `psp_bench_fps`: the next multiple
   of 30 above its average), "Use these" / "Keep mine", then whether to send them (Back = no), then the normal game again. Linux restarts itself; on Windows and Android the player is asked to close the game and open it.
   The start is the saved key `benchmark_start=1`, removed as soon as it is read, so a crash in the benchmark is not repeated. Sent: report kind `benchmark` (device, graphics chip, driver, version, mods, the numbers; no logs, no name),
   kept as one line each by `tools/report_service/report_service.py`, without address and without a GitHub issue; read them with `report_service.py benchmarks`.
-  27 Dec, Low / Medium / High / Ultra average fps and advice: RP6 106 / 88 / 19 / - Medium at 90; Deck 99 / 97 / 39 / 13 Medium at 120 (hidden screen of 120 Hz); RTX 3070 Laptop 148 / 141 / 132 / 113 Ultra at 120; RX 7900 GRE 239 / 239 / 239 / 214 Ultra at 240.
+  27 Dec, Low / Medium / High / Ultra average fps and advice: RP6 106 / 88 / 19 / - Medium at 90; Deck 99 / 97 / 39 / 13 Medium at 120 (hidden screen of 120 Hz); RTX 3070 Laptop 148 / 141 / 132 / 113 Ultra at 120; that laptop's own Radeon 105 / 59 / 26 / - Low at 120; RX 7900 GRE 239 / 239 / 239 / 214 Ultra at 240.
 - **The frame caps, until the player sets them** (`psp_default_fps`, `default_frame_rate_tick`): fights and menus follow the refresh rate of the screen the window is on, as the next multiple of 30 (144 Hz: 150, vertical sync
   does the rest), at most 240. 120 at most with shared graphics; 60 where the rate is unknown or the processor has under four threads. Android: the highest rate the screen offers at its size, since it only goes up when a game asks.
   Another screen (a dock) changes them within two seconds. In a headset fights are uncapped, menus 60. Until 27 Dec: fights unlocked, menus 60.

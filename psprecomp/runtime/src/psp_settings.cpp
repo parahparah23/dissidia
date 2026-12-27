@@ -489,6 +489,7 @@ const StageFx* stage_fx(int row) { for (const StageFx& f : k_stage_fx) if (f.row
 int g_quality = PSP_Q_AUTO;                                       // what was chosen
 bool g_quality_env[std::size(k_quality_rows)] = {};               // set by the launch environment: no preset touches it
 const char* quality_name(int q) { static const char* const k[] = {"Automatic", "Battery Saver", "Low", "Medium", "High", "Ultra"}; return k[q + 1]; }
+extern float g_scale_cap;
 PspHardware quality_hardware() {
     PspHardware h{false, false, -1, SDL_GetCPUCount(), SDL_GetSystemRAM() / 1024.0};
 #ifdef __ANDROID__
@@ -497,18 +498,31 @@ PspHardware quality_hardware() {
 #ifdef PSPRECOMP_HAVE_VKGL
     if (vkgl::DeviceInfo d; vkgl::device_info(&d)) { h.discrete = d.discrete; h.vram_gb = d.vram_total_gb; h.ray_query = d.ray_query; }
 #endif
+    h.scale_cap = g_scale_cap;
     return h;
 }
+PspLearn g_learn; bool g_learn_known = false;                     // what Automatic learned on this device and display (auto_load)
 int quality_level() {   // the preset in use
     if (g_quality != PSP_Q_AUTO) return g_quality;
     const PspHardware h = quality_hardware();
     static const bool said = [&] { std::fprintf(stderr, "[SETTINGS] hardware: %s, %.1f GB video memory, %d processor threads, %.1f GB memory\n", h.discrete ? "graphics card" : h.ray_query ? "shared graphics with ray query" : "shared graphics", h.vram_gb, h.threads, h.ram_gb); return true; }();
     (void)said;
-    return psp_quality_auto(h);
+    return g_learn_known ? g_learn.level : psp_quality_auto(h);
 }
 int quality_hz() { const int hz = psp_vr::shown_rate(); return hz ? hz : psp_vr::rate(); }   // a headset's
 bool g_quality_cycling = false;
 std::map<std::string, std::string> g_quality_test;                // quality_cycle_tick: rows of the running step that differ from the preset
+std::string rs_text(float v);
+void auto_load();
+bool g_bench_boot = false;                                         // this start is the benchmark's
+float g_scale_cap = 0;                                            // psp_quality_scale_cap of the display the game is on, 0: none
+float scale_cap_now() {
+    SDL_Window* const w = psp_get_sdl_window(); SDL_DisplayMode dm{};
+    if (!w || psp_vr::headset_wanted() || SDL_GetCurrentDisplayMode(std::max(0, SDL_GetWindowDisplayIndex(w)), &dm) != 0) return 0;
+    int ww = 0, wh = 0, pw = 0, ph = 0; SDL_GetWindowSize(w, &ww, &wh); SDL_GetWindowSizeInPixels(w, &pw, &ph);
+    const double dense = ww > 0 && pw > ww ? double(pw) / ww : 1;   // a scaled desktop gives the display's size in points
+    return psp_quality_scale_cap(int(dm.w * dense + .5), int(dm.h * dense + .5));
+}
 std::string quality_value(const PspQualityRow& r) {   // what the preset gives a row
     if (auto it = g_quality_test.find(r.key); it != g_quality_test.end()) return it->second;
 #ifdef __ANDROID__
@@ -517,8 +531,10 @@ std::string quality_value(const PspQualityRow& r) {   // what the preset gives a
     constexpr bool standalone = false;
 #endif
     if (psp_vr::headset_wanted()) if (const char* v = psp_quality_headset(r.key, standalone, g_quality == PSP_Q_AUTO, quality_hz())) return v;
-    if (g_quality == PSP_Q_AUTO && !std::strncmp(r.key, "rt_", 3)) return std::to_string(psp_rt_available() && g_psp_rt.default_level ? g_psp_rt.default_level() : 0);
-    return r.value[quality_level()];
+    if (g_quality == PSP_Q_AUTO && quality_level() == psp_quality_auto(quality_hardware()) && !std::strncmp(r.key, "rt_", 3)) return std::to_string(psp_rt_available() && g_psp_rt.default_level ? g_psp_rt.default_level() : 0);
+    const char* const v = r.value[quality_level()];
+    if (g_scale_cap > 0 && std::strstr(r.key, "render_scale") && std::atof(v) > g_scale_cap) return rs_text(g_scale_cap);
+    return v;
 }
 bool quality_own(const PspQualityRow& r) {   // the player's own value: saved under this key, or an older one that still counts for it
     if (g_saved.count(r.key)) return true;
@@ -556,6 +572,7 @@ bool quality_changed() {
 }
 void quality_apply() {   // main thread, the renderer is up
     std::string log;
+    g_scale_cap = scale_cap_now(); auto_load();
     for (size_t i = 0; i < std::size(k_quality_rows); ++i) {
         const PspQualityRow& r = k_quality_rows[i];
         if ((g_quality_env[i] || quality_own(r)) && !g_quality_cycling) continue;
@@ -573,6 +590,74 @@ void quality_apply() {   // main thread, the renderer is up
         log += " " + std::string(k) + "=" + v;
     }
     std::fprintf(stderr, "[SETTINGS] quality %s -> %s:%s\n", quality_name(g_quality), quality_name(quality_level()), log.c_str());
+}
+// ---- Automatic, learned from the player's fights (psp_quality_learn) ----
+// Saved as auto_level=<preset>,<limit>,<bad>,<good>,<graphics chip and display>: with another chip or display it starts from the hardware's guess again.
+std::string auto_where() {
+    std::string name = "?";
+#ifdef PSPRECOMP_HAVE_VKGL
+    if (vkgl::DeviceInfo d; vkgl::device_info(&d)) name = d.name;
+#endif
+    return name + " " + rs_text(g_scale_cap) + "x";
+}
+void auto_save() {
+    char t[48]; std::snprintf(t, sizeof t, "%d,%d,%d,%d,", g_learn.level, g_learn.limit, g_learn.bad, g_learn.good);
+    save("auto_level", t + auto_where());
+}
+void auto_load() {
+    g_learn_known = false;
+    auto it = g_saved.find("auto_level"); if (it == g_saved.end()) return;
+    PspLearn l; int at = 0;
+    if (std::sscanf(it->second.c_str(), "%d,%d,%d,%d,%n", &l.level, &l.limit, &l.bad, &l.good, &at) != 4 || !at || l.level < PSP_Q_LOW || l.level > PSP_Q_ULTRA || it->second.substr(at) != auto_where()) return;
+    g_learn = l; g_learn_known = true;
+}
+void auto_tick() {   // one sample a second while a fight is played, the verdict once it is over
+    static const bool test = std::getenv("PSPRECOMP_SETTINGS") && !std::getenv("PSPRECOMP_TEST_AUTO_LEARN");   // a test's own settings file: the preset stays put
+    static std::vector<double> fps; static double gpu = 0, sharp = 0, gpu0 = 0; static uint32_t pics = 0, n0 = 0; static int64_t t0 = 0, left = 0; static bool online = false;
+    if (g_quality != PSP_Q_AUTO || test || g_bench_boot || g_quality_cycling || psp_vr::headset_wanted() || psp_fg_can_generate()) { fps.clear(); t0 = 0; return; }
+    const int64_t now = now_ms();
+    if (g_in_game.load()) {
+        left = 0;
+        if (!ge_draw_perf_gameplay() || g_open.load()) { t0 = 0; return; }
+        double g = 0; const uint32_t n = ge_draw_pictures(&g);
+        if (!t0) { t0 = now + 2000; n0 = 0; return; }   // two seconds for the start of a round or the way back from a menu
+        if (now < t0) return;
+        if (!n0) { t0 = now; n0 = n; gpu0 = g; return; }
+        if (now - t0 < 1000) return;
+        fps.push_back(1000.0 * (n - n0) / double(now - t0)); pics += n - n0; gpu += g - gpu0;
+        sharp += ge_draw_chosen_scale() > 0 ? ge_draw_render_scale() / ge_draw_chosen_scale() : 1; online |= psp_adhoc_in_session() || psp_adhoc_connected();
+        t0 = now; n0 = n; gpu0 = g;
+        return;
+    }
+    if (fps.empty()) return;
+    if (!left) left = now;
+    if (now - left < 1500) return;   // over for good, not a cut between rounds
+    std::sort(fps.begin(), fps.end());
+    PspFight f{int(fps.size()), fps[fps.size() / 10], pics ? gpu / pics : 0, sharp / double(fps.size()), online};
+    const int hz = psp_present_refresh_hz(), cap = g_fps.get ? g_fps.get() : 60, goal = hz > 0 && hz < cap ? hz : cap, before = quality_level();
+    if (!g_learn_known) { g_learn = {}; g_learn.level = before; }
+    const PspLearn l = psp_quality_learn(g_learn, f, goal);
+    std::fprintf(stderr, "[AUTO] fight: %d s, slowest tenth %.0f fps of %d, GPU %.2f ms, scale %.0f %%%s: %s -> %s\n", f.secs, f.low, goal, f.gpu_ms, 100 * f.sharp, online ? ", online" : "", quality_name(before), quality_name(l.level));
+    fps.clear(); gpu = sharp = 0; pics = 0; t0 = left = 0; online = false;
+    if (!std::memcmp(&l, &g_learn, sizeof l)) return;
+    g_learn = l; g_learn_known = true;
+    auto_save();
+    if (l.level == before) return;
+    quality_apply();
+    ge_draw_toast((std::string("Automatic graphics: ") + quality_name(before) + " to " + quality_name(l.level) + (l.level > before ? ". This device has room for more." : f.sharp < 0.7 ? ". The last fights had to lower the resolution." : ". The last fights ran too slowly.")).c_str(), 8000);
+}
+// The first start with the version that brought this: Automatic takes over from whatever was set, once (the player's word). A settings file of its own is a test's.
+bool g_auto_once = false;
+void auto_once() {
+    if (g_bench_boot || g_saved.count("auto_once") || (std::getenv("PSPRECOMP_SETTINGS") && !std::getenv("PSPRECOMP_TEST_AUTO_ONCE"))) return;
+    if (!g_saved.empty()) {
+        for (const auto& r : k_quality_rows) g_auto_once |= g_saved.erase(r.key) > 0;
+        for (const char* k : {"rt_shadows", "rt_reflections"}) g_auto_once |= g_saved.erase(k) > 0;
+        if (auto q = g_saved.find("quality"); q != g_saved.end()) { g_auto_once |= q->second != "auto"; g_saved.erase(q); }
+        g_saved["quality"] = "auto";
+    }
+    save("auto_once", "1");
+    std::fprintf(stderr, "[SETTINGS] Quality is Automatic from here on (once%s)\n", g_auto_once ? ", replaced the player's values" : "");
 }
 void quality_choose(int q) {   // the row: the preset's values replace the player's own
     for (const auto& r : k_quality_rows) unsave(r.key);
@@ -627,7 +712,6 @@ void quality_cycle_tick() {
 // twice round, then the results (dialog 10), the question whether to send them (11), and another start for the normal game. Windows and Android cannot start themselves: the player is
 // asked to (13 before, 12 after) ----
 struct Bench { bool on = false, over = false, sending = false; int cap = 0, step = 0, pick = PSP_Q_LOW, pick_fps = 60; int64_t left_at = 0, leave_at = 0; QualityMeter m; int n[PSP_Q_COUNT] = {}; double fps_sum[PSP_Q_COUNT] = {}, gpu_sum[PSP_Q_COUNT] = {}, low[PSP_Q_COUNT] = {}; } g_bench;
-bool g_bench_boot = false;             // this start is the benchmark's
 std::atomic<int> g_bench_sent{0};      // 1 sent, -1 not sent (the sending thread)
 void bench_boot_env() {                // at the end of the early load: over the player's launch options and saved settings
     if (!g_bench_boot) return;
@@ -669,6 +753,8 @@ bool bench_tick() {   // true: it is over
     for (int q = kFirst; q < PSP_Q_COUNT; ++q) if (b.n[q]) r[q] = {b.fps_sum[q] / b.n[q], b.low[q]};
     b.pick = psp_bench_pick(r, b.cap); b.pick_fps = psp_bench_fps(r[b.pick].fps, b.cap);
     g_quality = b.pick; quality_apply();   // the questions at a speed the device can do; saved only by "Use these"
+    g_learn = {}; g_learn.level = b.pick; g_learn_known = true; if (b.pick < PSP_Q_ULTRA) g_learn.limit = b.pick + 1;   // Automatic knows it from here on
+    auto_save();
     std::fprintf(stderr, "[BENCH] done: %s at %d fps\n", quality_name(b.pick), b.pick_fps);
     return true;
 }
@@ -795,7 +881,7 @@ constexpr int k_max_rs = 16;
 constexpr float k_rs_steps[] = {1, 1.5f, 2, 2.5f, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
 constexpr int k_rs_nsteps = int(sizeof k_rs_steps / sizeof k_rs_steps[0]);
 static int rs_step_of(float v) { int b = 0; for (int i = 0; i < k_rs_nsteps; i++) if (std::fabs(k_rs_steps[i] - v) < std::fabs(k_rs_steps[b] - v)) b = i; return b; }
-static std::string rs_text(float v) { char t[16]; std::snprintf(t, sizeof t, "%g", v); return t; }
+std::string rs_text(float v) { char t[16]; std::snprintf(t, sizeof t, "%g", v); return t; }
 static float rs_parse(const std::string& v) { const float f = (float)std::atof(v.c_str()); return f > 0 ? k_rs_steps[rs_step_of(f)] : 0.f; }   // 16x = 7680x4352 (8K); the draw layer clamps to the GPU's max texture size
 
 // ---- Network page --------------------------------------------------------------------------------------
@@ -2503,7 +2589,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             if (g_quality == PSP_Q_AUTO) m.value += std::string(" (") + quality_name(quality_level()) + ")";
             if (quality_changed()) m.value += ", custom";
             m.can_dec = g_quality > PSP_Q_AUTO; m.can_inc = g_quality < PSP_Q_ULTRA;
-            m.help = "Quality\nSets render scale, anti-aliasing, texture filtering, shadows, reflections and the stage effects together. Automatic picks by your graphics chip, processor and memory. Battery Saver turns effects off and caps the game at 30 fps. Every row can still be changed by itself (\"custom\"); choosing a quality again takes those changes back.";
+            m.help = "Quality\nSets render scale, anti-aliasing, texture filtering, shadows, reflections and the stage effects together. Automatic picks by your graphics chip, processor, memory and screen, then learns from your fights and changes between them, never during one. Battery Saver turns effects off and caps the game at 30 fps. Every row can still be changed by itself (\"custom\"); choosing a quality again takes those changes back.";
             break;
         }
         case ROW_BENCH: {
@@ -5902,6 +5988,8 @@ void psp_settings_load_early() {
         g_bench_boot = psp_game_module()->benchmark_env != nullptr;
         g_saved.erase(b); write_file("benchmark_start", "");
     }
+    const bool fresh = g_saved.empty();
+    auto_once();
     struct AtEnd { ~AtEnd() { bench_boot_env(); } } at_end;
     for (int i = 0; i < 4; i++) { const char* e = std::getenv(k_hdr_env[i]); g_hdr_launch[i] = e ? e : ""; }
     if (keep_logs_on()) psp_keeplogs_archive_async();   // gzip the run before (prev_run.log) into logs/, off the startup path
@@ -5947,7 +6035,7 @@ void psp_settings_load_early() {
     { const char* q = std::getenv("PSPRECOMP_QUALITY"); auto it = g_saved.find("quality"); g_quality = psp_quality_parse(it != g_saved.end() ? it->second.c_str() : q); g_psp_battery_saver = g_quality == PSP_Q_BATTERY; }
     for (size_t i = 0; i < std::size(k_quality_rows); ++i) { const char* v = std::getenv(k_quality_rows[i].env); g_quality_env[i] = v && v[0]; }
     for (int m = 0; m < 2; ++m) if (const char* v = std::getenv(m ? "PSPRECOMP_MENU_FPS" : "PSPRECOMP_FPS")) g_fps_env[m] = std::atoi(v);
-    if (g_saved.empty() && g_quality != PSP_Q_BATTERY && env_menu <= 0) return;
+    if ((fresh || g_saved.empty()) && g_quality != PSP_Q_BATTERY && env_menu <= 0) return;
     std::string applied;
     auto put = [&](const char* var, const std::string& v) {
         psp_plat::setenv_(var, v.c_str());
@@ -6287,6 +6375,12 @@ bool psp_settings_handle_event(const SDL_Event& ev) {
     }
 }
 
+static void quality_display_tick() {   // the presets' render scale follows the display too
+    static int64_t next = 0;
+    if (!win() || now_ms() < next) return;
+    next = now_ms() + 2000;
+    if (g_scale_cap != scale_cap_now()) quality_apply();
+}
 static void default_frame_rate_tick() {   // the caps the player has not set follow the display: another one, another rate
     static int64_t next = 0; static int told[2] = {};
     if (g_fps.count < 1 || !win() || now_ms() < next) return;
@@ -6345,7 +6439,10 @@ int psp_settings_due_ms() { return int(std::clamp<int64_t>(g_draw_at - now_ms(),
 
 void psp_settings_tick() {
     if (static int hz = -1; hz < 0 || (g_quality == PSP_Q_AUTO && psp_vr::headset_wanted() && hz != quality_hz())) { hz = quality_hz(); quality_apply(); }   // Automatic needs the graphics device, which is up now; in a headset it goes by the refresh rate
+    quality_display_tick();
     quality_cycle_tick();
+    auto_tick();
+    if (g_auto_once) { g_auto_once = false; ge_draw_toast_deferred("Graphics quality is now Automatic: it adapts to this device. Change it in Settings > Graphics.", 8000); }
     bench_boot_tick();
     if (!g_bench_boot) default_frame_rate_tick();
     frame_gen_tick();

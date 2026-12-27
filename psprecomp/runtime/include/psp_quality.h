@@ -10,11 +10,11 @@ struct PspQualityRow { const char* key; const char* env; const char* value[PSP_Q
 inline constexpr PspQualityRow k_quality_rows[] = {
     {"render_scale", "PSPRECOMP_RENDER_SCALE", {"2", "2", "3", "4", "6"}},
     {"menu_render_scale", "PSPRECOMP_RENDER_SCALE", {"2", "2", "3", "4", "6"}},
-    {"aniso", "PSPRECOMP_ANISO", {"1", "4", "4", "8", "16"}},
+    {"aniso", "PSPRECOMP_ANISO", {"1", "4", "4", "16", "16"}},
     {"post_aa", "PSPRECOMP_POST_AA", {"0", "0", "1", "2", "2"}},
-    {"ssao", "PSPRECOMP_SSAO", {"0", "0", "1", "2", "3"}},
-    {"contact_shadows", "PSPRECOMP_CONTACT_SHADOWS", {"0", "0", "1", "2", "3"}},
-    {"ssr", "PSPRECOMP_SSR", {"0", "0", "0", "1", "3"}},
+    {"ssao", "PSPRECOMP_SSAO", {"0", "0", "1", "3", "3"}},
+    {"contact_shadows", "PSPRECOMP_CONTACT_SHADOWS", {"0", "0", "1", "3", "3"}},
+    {"ssr", "PSPRECOMP_SSR", {"0", "0", "0", "2", "3"}},
     {"rt_shadow_level", "PSPRECOMP_VK_RT", {"0", "0", "0", "2", "3"}},         // Automatic: the GPU's own level (psp_rt_level_for)
     {"rt_refl_level", "PSPRECOMP_VK_RT_REFL", {"0", "0", "0", "2", "3"}},      // the same
     {"relief", "PSPRECOMP_RELIEF", {"0", "2", "2", "3", "3"}},
@@ -25,13 +25,13 @@ inline constexpr PspQualityRow k_quality_rows[] = {
     {"water", "PSPRECOMP_WATER", {"0", "2", "2", "3", "3"}},
     {"air", "PSPRECOMP_AIR", {"0", "2", "2", "3", "3"}},
 };
-struct PspHardware { bool phone, discrete; double vram_gb; int threads; double ram_gb; bool ray_query = false; };   // 0 or less: unknown
-/// What Automatic picks: the lowest of what the graphics chip, the processor and the memory can take. Ultra is only chosen by hand.
+struct PspHardware { bool phone, discrete; double vram_gb; int threads; double ram_gb; bool ray_query = false; float scale_cap = 0; };   // 0 or less: unknown
+/// What Automatic picks: the lowest of what the graphics chip, the processor and the memory can take. Ultra only after fights that had room for it (psp_quality_learn).
 /// Graphics that share the processor's memory: Medium with ray query, which stands for a recent chip (Steam Deck, RP6 and a Ryzen's two-core
 /// graphics hold 60 in the slowest second of a 3v3; docs/GRAPHICS.md "Quality presets"), else Low.
 /// shortcut: threads stand for the processor's speed, a short speed test at the start if that puts someone in the wrong class.
 inline int psp_quality_auto(const PspHardware& h) {
-    const int gpu = h.phone || !h.discrete ? (h.ray_query ? PSP_Q_MEDIUM : PSP_Q_LOW) : h.vram_gb <= 0 ? PSP_Q_MEDIUM : h.vram_gb < 2.5 ? PSP_Q_LOW : h.vram_gb < 5.5 ? PSP_Q_MEDIUM : PSP_Q_HIGH;   // its memory as the measure of the card's class
+    const int gpu = h.phone || !h.discrete ? (h.ray_query ? PSP_Q_MEDIUM : PSP_Q_LOW) : h.vram_gb <= 0 ? PSP_Q_MEDIUM : h.vram_gb < 2.5 ? PSP_Q_LOW : h.vram_gb < 5.5 && !(h.scale_cap > 0 && h.scale_cap <= 3) ? PSP_Q_MEDIUM : PSP_Q_HIGH;   // its memory as the measure of the card's class; on a screen that needs 3x at most High costs a smaller card about 0.6 of what it does at 4x
     const int cpu = h.threads <= 0 ? PSP_Q_HIGH : h.threads < 4 ? PSP_Q_LOW : h.threads < 6 ? PSP_Q_MEDIUM : PSP_Q_HIGH;
     const int ram = h.ram_gb <= 0 ? PSP_Q_HIGH : h.ram_gb < 6 ? PSP_Q_LOW : h.ram_gb < 11 ? PSP_Q_MEDIUM : PSP_Q_HIGH;
     return gpu < cpu ? (gpu < ram ? gpu : ram) : (cpu < ram ? cpu : ram);
@@ -49,6 +49,14 @@ inline const char* psp_quality_headset(const char* key, bool standalone, bool au
     if (!std::strcmp(key, "render_scale")) return hz <= 72 ? "3" : hz <= 80 ? "2.5" : hz <= 90 ? "2" : "1.5";
     return nullptr;
 }
+/// The most a preset asks for of the render scales on a display of w x h pixels: the first step with a picture (480x272 at 1x) at least that large. More
+/// would only be shrunk again. 0: display not known, no limit. The player's own scale is not limited.
+inline float psp_quality_scale_cap(int w, int h) {
+    if (w <= 0 || h <= 0) return 0;
+    const float need = w / 480.f < h / 272.f ? w / 480.f : h / 272.f;
+    for (const float s : {1.f, 1.5f, 2.f, 2.5f, 3.f}) if (s >= need) return s;   // whole steps above that (k_rs_steps)
+    return float(int(need) + (float(int(need)) < need));
+}
 inline constexpr const char* k_quality_keys[PSP_Q_COUNT] = {"battery", "low", "medium", "high", "ultra"};
 inline int psp_quality_parse(const char* s) {
     for (int q = 0; q < PSP_Q_COUNT; ++q) if (s && !std::strcmp(s, k_quality_keys[q])) return q;
@@ -59,6 +67,30 @@ inline int psp_quality_parse(const char* s) {
 inline int psp_default_fps(int hz, int threads, bool shared) {
     const int f = hz <= 0 ? 60 : (hz < 240 ? hz + 27 : 240) / 30 * 30, most = threads > 0 && threads < 4 ? 60 : shared ? 120 : 240;
     return f < 30 ? 30 : f < most ? f : most;
+}
+/// Automatic learns from the player's own fights: after each one it may move by one preset, never during one (psp_settings.cpp auto_*).
+struct PspFight { int secs = 0; double low = 0, gpu_ms = 0, sharp = 1; bool online = false; };   // measured seconds, frames per second in the slowest tenth of them, graphics time per picture, Dynamic Resolution's mean share of the full scale
+struct PspLearn { int level = 0, limit = PSP_Q_COUNT, bad = 0, good = 0; };                       // the preset in use, the lowest one that was too much, fights in a row that were too slow / had room
+/// What a picture costs the graphics chip against Low, as a guess for a preset not tried yet (docs/GRAPHICS.md "Quality presets", measured 27 Dec).
+inline constexpr double k_quality_cost[PSP_Q_COUNT] = {1, 1, 1.5, 4, 6};
+/// `fps`: what the fights should hold (the cap and the display's rate, whichever is lower). Down: under 60 (or fps) in the slowest tenth, or Dynamic Resolution had to blur
+/// the picture, twice in a row, at once when it is far off. Online a slow opponent holds the game up too, so there the graphics chip must be busy. Up: the next preset would hold up to 120 with a third to
+/// spare; one that was too much is tried again only after ten good fights.
+inline PspLearn psp_quality_learn(PspLearn l, const PspFight& f, int fps) {
+    if (f.secs < 20 || fps <= 0) return l;
+    const double floor = 0.95 * (fps < 60 ? fps : 60), goal = fps < 120 ? fps : 120, load = f.gpu_ms * goal / 1000;   // share of a picture's time at goal
+    const bool slow = f.low < floor && (!f.online || load > 0.5), blurred = f.sharp < 0.7;
+    if (slow || blurred) {
+        l.good = 0;
+        if (l.level <= PSP_Q_LOW || (++l.bad < 2 && f.low >= 0.7 * floor)) return l;
+        l.limit = l.level--; l.bad = 0;
+        return l;
+    }
+    l.bad = 0;
+    if (l.level >= PSP_Q_ULTRA || f.gpu_ms <= 0 || f.sharp < 0.95 || f.low < 0.9 * goal || load * k_quality_cost[l.level + 1] / k_quality_cost[l.level] > 0.67) { l.good = 0; return l; }
+    if (++l.good < (l.level + 1 >= l.limit ? 10 : 2)) return l;
+    ++l.level; l.good = 0;
+    return l;
 }
 /// Settings > Graphics > Benchmark: what one preset did, average and slowest second in frames per second (fps 0: not measured).
 struct PspBench { double fps = 0, low = 0; };

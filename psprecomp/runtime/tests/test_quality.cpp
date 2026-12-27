@@ -1,6 +1,7 @@
 // Quality presets (psp_quality.h): which one a GPU gets, and that a step up never lowers a row.
 #include "psp_quality.h"
 #include <cstdio>
+#include <tuple>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
@@ -28,6 +29,7 @@ int main() {
     CHECK(psp_quality_auto({false, true, 8, 12, 7.8}) == PSP_Q_MEDIUM);     // 8 GB of memory, less what the firmware takes
     CHECK(psp_quality_auto({false, true, 8, 12, 3.9}) == PSP_Q_LOW);
     CHECK(psp_quality_auto({false, true, 8, 0, 0}) == PSP_Q_HIGH);          // the system does not say: only the card counts
+    CHECK(psp_quality_auto({false, true, 4, 12, 16, false, 4}) == PSP_Q_MEDIUM && psp_quality_auto({false, true, 4, 12, 16, false, 3}) == PSP_Q_HIGH && psp_quality_auto({true, false, 8, 8, 12, true, 3}) == PSP_Q_MEDIUM);   // the screen counts for a small card
     for (const auto& r : k_quality_rows)
         for (int q = PSP_Q_LOW; q <= PSP_Q_ULTRA; ++q) CHECK(std::atof(r.value[q]) >= std::atof(r.value[q - 1]));
     for (const char* off : {"ssao", "contact_shadows", "ssr", "rt_shadow_level", "rt_refl_level", "post_aa"}) { CHECK(row(off)); if (row(off)) CHECK(!std::strcmp(row(off)->value[PSP_Q_LOW], "0")); }
@@ -44,6 +46,19 @@ int main() {
         const PspBench deck[] = {{}, {87, 77}, {85, 69}, {33, 16}, {}}, pixel[] = {{}, {76, 62}, {54, 49}, {17, 13}, {}}, gre[] = {{}, {240, 240}, {240, 240}, {229, 173}, {184, 158}}, slow[] = {{}, {28, 21}, {}, {}, {}}, tv[] = {{}, {60, 58}, {60, 58}, {59, 57.5}, {41, 30}};
         CHECK(psp_bench_pick(deck, 90) == PSP_Q_MEDIUM && psp_bench_pick(pixel, 120) == PSP_Q_LOW && psp_bench_pick(gre, 240) == PSP_Q_ULTRA && psp_bench_pick(slow, 60) == PSP_Q_LOW && psp_bench_pick(tv, 60) == PSP_Q_HIGH);
         CHECK(psp_bench_fps(85, 90) == 90 && psp_bench_fps(76, 120) == 90 && psp_bench_fps(184, 240) == 210 && psp_bench_fps(28, 60) == 30 && psp_bench_fps(59, 60) == 60 && psp_bench_fps(117, 120) == 120 && psp_bench_fps(60, 120) == 60);
+    }
+    // the presets' render scale stops at the display: Deck, 720p, 1080p, 1200p, ultrawide, 1440p, 4K, a portrait monitor, not known
+    for (const auto& [w, h, most] : {std::tuple{1280, 800, 3.f}, {1280, 720, 3.f}, {1920, 1080, 4.f}, {1920, 1200, 4.f}, {3440, 1440, 6.f}, {2560, 1440, 6.f}, {3840, 2160, 8.f}, {1080, 1920, 2.5f}, {480, 272, 1.f}, {0, 0, 0.f}})
+        CHECK(psp_quality_scale_cap(w, h) == most);
+    {   // Automatic learns: seconds, slowest tenth, GPU ms, share of the scale, online
+        const PspFight fine{60, 118, 2, 1}, slow{60, 50, 15, 1}, awful{60, 20, 40, 1}, blurred{60, 119, 8, 0.5}, stalled{60, 40, 2, 1, true}, busy{60, 119, 6, 1}, brief{10, 20, 40, 1};
+        const auto after = [](PspLearn l, const PspFight& f, int n, int fps = 120) { while (n--) l = psp_quality_learn(l, f, fps); return l; };
+        const PspLearn med{PSP_Q_MEDIUM}, high{PSP_Q_HIGH};
+        CHECK(after(high, slow, 1).level == PSP_Q_HIGH && after(high, slow, 2).level == PSP_Q_MEDIUM && after(high, awful, 1).level == PSP_Q_MEDIUM && after(high, awful, 9).level == PSP_Q_LOW);
+        CHECK(after(high, blurred, 2).level == PSP_Q_MEDIUM && after(high, stalled, 9).level == PSP_Q_HIGH && after(high, brief, 9).level == PSP_Q_HIGH && after(high, busy, 9).level == PSP_Q_HIGH);
+        CHECK(after(high, fine, 1).level == PSP_Q_HIGH && after(high, fine, 2).level == PSP_Q_ULTRA && after(high, fine, 99).level == PSP_Q_ULTRA);
+        CHECK(after(after(high, slow, 2), {60, 119, 1, 1}, 9).level == PSP_Q_MEDIUM && after(after(high, slow, 2), {60, 119, 1, 1}, 10).level == PSP_Q_HIGH);   // it was too much before: ten good fights first
+        CHECK(after(med, {60, 59, 2, 1}, 2, 60).level == PSP_Q_HIGH && after(high, {60, 29, 9, 1}, 9, 30).level == PSP_Q_ULTRA && after(high, slow, 9, 0).level == PSP_Q_HIGH);
     }
     CHECK(psp_battery_fps(0) == 30 && psp_battery_fps(60) == 60);   // Battery Saver's frame cap, and one the player set while it is on
     {   // a headset: never the one-eyed effects; a standalone one is sharper the lower its rate is, and a preset picked by hand keeps its own scale (psp_settings.cpp quality_value)
