@@ -4694,6 +4694,19 @@ def check_mp_team_preset(a, out):
     return v.ok, v.lines
 
 
+def own_team_result(v, side, lines):
+    """27 Dec: a copy whose player won or lost against his game side's slot fighter went on to a "Round 2" screen alone while the others waited (PSPRECOMP_TAGTEAM_FINFLIP_OLD=1); and with two
+    extras on one side a row had the other's seat, team and knock-outs (PSPRECOMP_TAGTEAM_FFARES_FID_OLD=1)."""
+    more = [l.strip().rsplit(' ', 1)[-1] for l in lines if '[FINWIN] another round after the decided match:' in l]
+    v.check(bool(more) and 'yes' not in more, 'copy %s: the decided match ends, no other round (%s)' % (side, more or 'the finish was not reached'))
+    me = next((int(m.group(1)) for l in lines if '[TTVS] line-up' in l for m in [re.search(r'/You#(\d+)/', l)] if m), None)
+    row = next((int(m.group(1)) for l in lines if '[FFARES] result of the battle' in l for m in [re.search(r'\. P(\d+) [^|]*? You ', l)] if m), None)
+    if me is not None and row is not None: v.check(row == me + 1, "copy %s: its player's result row is its own seat's (P%d, seat %d)" % (side, row, me))
+    flips = sum('[FFA] the retail verdict follows the FFA outcome' in l for l in lines)
+    v.note('copy %s: %d result(s) against the slot fighter\'s' % (side, flips))
+    return flips
+
+
 def check_mp_team2_bench(a, out):
     """27 Dec (user: "Team 2 vs 2: DONE refused, the teams are 3 and 2 ... it should put the overflow players into bench"): Team 2 vs 2 with five players, A A A | B B. DONE starts the battle, four
     fighters are on the stage, two of each team, and team A's third player waits until one of his team falls (PSPRECOMP_TAGTEAM_PRESETBENCH_OLD=1 fails it: DONE does nothing;
@@ -4703,16 +4716,16 @@ def check_mp_team2_bench(a, out):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1', 'MP_INI=tagteam_fpp=3'] + list(a.env_extra))
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1', 'PSPRECOMP_TAGTEAM_KOLIST=slot0:15,extra0:17,extra1:19,slot0:41,extra0:43,extra1:45', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'MP_INI=tagteam_fpp=3'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--battle', '--n', '5',
-           '--my-team', 'A:0,B:0,C:0,D:1,E:1', '--fight', '--secs', '60', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--my-team', 'A:0,B:0,C:0,D:1,E:1', '--secs', '90', '--slot', str(lock[0]), '--out', out, '--env', env]
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the battle started (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
     fills = sum('CPU row(s) for' in l for l in log_lines(os.path.join(out, 'run_A.log')))
     v.check(fills < 12, 'copy A: the CPU fill settles (%d changes; it was set again every frame)' % fills)
     v.check(any(re.search(r"Teams panel: the seats' teams \d,\d,\d,\d,\d$", l.rstrip()) for l in log_lines(os.path.join(out, 'run_A.log'))), 'copy A: the Battle Lobby lists all five players')
-    first = None
+    first = None; flips = 0
     for side in 'ABCDE':
         lines = log_lines(os.path.join(out, 'run_%s.log' % side))
         lay = [m.group(1).split(',') for l in lines for m in [re.search(r'\[TEAMS\] 5 players, 2 teams: ([\d,]+)', l)] if m]
@@ -4727,6 +4740,8 @@ def check_mp_team2_bench(a, out):
         v.check(fp == {'2'}, 'copy %s: FIGHTERS is this mode\'s own, 2 (%s)' % (side, sorted(fp)))
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
         v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
+        flips += own_team_result(v, side, lines)
+    v.check(flips > 0, 'the case was reached: a player whose result is not his slot fighter\'s (%d)' % flips)
     return v.ok, v.lines
 
 
@@ -4846,6 +4861,7 @@ def check_mp_cpu_lineup(a, out):
     for side in 'ABC':
         mm = [int(m.group(1)) for l in logs[side] for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
         v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
+        own_team_result(v, side, logs[side])
     return v.ok, v.lines
 
 
@@ -4890,6 +4906,7 @@ def check_mp_teams12(a, out):
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
         ds = sum(1 for l in lines if l.startswith('[NETSYNC] DESYNC'))
         v.check(bool(mm) and mm[-1] == 0 and ds == 0, 'copy %s: NETSYNC desyncs %d in every battle (mismatched %s)' % (side, ds, mm[-1] if mm else 'no count'))
+        own_team_result(v, side, lines)
     return v.ok, v.lines
 
 

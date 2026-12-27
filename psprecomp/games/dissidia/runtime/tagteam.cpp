@@ -4577,7 +4577,7 @@ const TeamModel& team_model() {
 }
 // the player number of a fighter in the model (single player custom set-up: the owner map; online / other: game side + position id, the same on every machine)
 int ffa_compact_player(int p);   // below: P1..P4 -> 0.. over the players that are IN (a 3 player FFA with P3 off: P4 is the third)
-int ffa_seat_of(uint32_t a); int ffa_seat_of_fid(int fid);
+int ffa_seat_of(uint32_t a); int ffa_seat_of_fid(int fid); int ffa_start_seat_of_fid(int fid);
 // The result screen of a team battle: seats 5-6 count in their team (one shared place), the banner names the team.
 bool teamres_on() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_TEAMRES_OLD") != nullptr; return !old && ownteams_on(); }
 int ffa_team_player(uint32_t a) { return ffa_sp_tags() ? ffa_compact_player(ffa_player_of(a)) : (ok(a, 0x12D0) ? (comms_battle() ? ffa_seat_of(a) : ffa_fid_of(a)) : -1); }
@@ -9725,10 +9725,23 @@ void ffa_result_build() {
         for (const VsCard& c : L.ffa_list) { const int pl = c.seat >= 0 && c.seat < 4 ? c.seat : (c.cpu ? 1 : 0); fl.push_back({c.ch, c.level, c.cpu, c.who.empty() ? std::string(c.cpu ? "CPU" : "Player") : c.who, ffa_pkey(pl)}); }
     }
     else if (have && byf) {
+        // Online a side's extras are numbered in the order they were first seen, not in the line-up's: with two on one
+        // side a row took the other's knock-outs, seat and team (a beaten player read "you won"). The row's fighter is
+        // the one on its seat (player: his index, CPU: its line-up row). PSPRECOMP_TAGTEAM_FFARES_FID_OLD=1: by position.
+        const bool by_seat = comms_battle() && !ENV_HOT("PSPRECOMP_TAGTEAM_FFARES_FID_OLD"); const int hum = by_seat ? dissidia_tagteam_humans_now() : 0;
+        std::set<int> used;
+        auto fid_of_card = [&](const VsCard& c, int pos) {
+            if (by_seat) for (int f = 2; f < kMaxPlayers; f++) {
+                const int seat = used.count(f) ? -1 : ffa_start_seat_of_fid(f); int pc = 0;
+                if (seat >= 0 && (c.cpu ? seat >= hum && cpu_plan_battle(seat - hum, false, &pc) && pc == c.ch : seat == c.owner)) return f; }
+            return pos;
+        };
         for (int t = 0; t < 2; t++) {
             int sd = 0; for (int q = 0; q < 2; q++) if (team_of(static_cast<uint32_t>(q)) == t) sd = q;
             int nx = 0;
-            for (const VsCard& c : L.team[t]) { if (c.role > 1) continue; const int fid = c.role == 0 ? sd : 2 + sd + 2 * nx++; fl.push_back({c.ch, c.level, c.cpu, c.who.empty() ? std::string(c.cpu ? "CPU" : "Player") : c.who, 100 + fid}); }
+            for (const VsCard& c : L.team[t]) { if (c.role > 1) continue; const int pos = c.role == 0 ? sd : 2 + sd + 2 * nx++, fid = c.role == 0 ? sd : fid_of_card(c, pos); used.insert(fid);
+                if (fid != pos && g_log) std::fprintf(stderr, "[FFARES] %s is fighter %d (by the line-up's order: %d)\n", char_label(c.ch, true).c_str(), fid, pos);
+                fl.push_back({c.ch, c.level, c.cpu, c.who.empty() ? std::string(c.cpu ? "CPU" : "Player") : c.who, 100 + fid}); }
         }
     }
     else if (have) for (const VsCard& c : L.ffa_list) fl.push_back({c.ch, c.level, c.cpu, c.who.empty() ? std::string(c.cpu ? "CPU" : "Player") : c.who, c.ch});
@@ -9810,7 +9823,7 @@ void ffa_result_build() {
         if (!ENV_HOT("PSPRECOMP_TAGTEAM_RESLEVEL_OLD")) { r.level = il != g_ffa_lvl.end() ? il->second : f.level; if (r.level < 1) r.level = std::max<int>(shared_level_of(f.ch), 0); }   // the level the battle used (the stage's own, Lv1 when adjusted); never the table's raw 100 over it
         else { r.level = f.level > 1 ? f.level : (il != g_ffa_lvl.end() ? il->second : 0); if (r.level <= 1) r.level = std::max<int>(shared_level_of(f.ch), 0); }
         const int seat0 = byf && rotres_on() && f.key >= 100 && f.key < 110 && g_rot_gen == g_battle_gen && g_rot_fid_seat0.count(f.key - 100) ? g_rot_fid_seat0[f.key - 100] : -1;
-        r.slot = seat0 >= 0 ? seat0 : byf && f.key >= 120 && f.key < 120 + kMaxPlayers && rotres_on() ? f.key - 120 : byf && f.key >= 100 && f.key < 104 ? (comms_battle() && ffa_seat_order() ? ffa_seat_of_fid(f.key - 100) : f.key - 100) : idx;   // (online: P1 / P2 = the slot fighters of game side 0 / 1, P3 / P4 their extras: the same on every machine)
+        r.slot = seat0 >= 0 ? seat0 : byf && f.key >= 120 && f.key < 120 + kMaxPlayers && rotres_on() ? f.key - 120 : byf && f.key >= 100 && f.key < (comms_battle() && !ENV_HOT("PSPRECOMP_TAGTEAM_FFARES_FID_OLD") ? 100 + kMaxPlayers : 104) ? (comms_battle() && ffa_seat_order() ? ffa_seat_of_fid(f.key - 100) : f.key - 100) : idx;   // (online: P1 / P2 = the slot fighters of game side 0 / 1, P3 / P4 their extras: the same on every machine)
         idx++;
         r.team = 100 + idx;   // (online / unknown: every fighter his own team)
         if (byf && f.key >= 100 && f.key < (teamres_on() ? 100 + kMaxPlayers : 104) && comms_battle() && team_model().custom && !ENV_HOT("PSPRECOMP_TAGTEAM_TEAMS_OLD")) r.team = team_model().team_of(ffa_seat_of_fid(f.key - 100));   // online, the host's synced layout (by room player)
@@ -12393,6 +12406,14 @@ void finstart_hook(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "[FINWIN] this machine's player %s (retail said %s)\n", won ? "won" : "lost", (ctx->r[5] & 0xFF) == 1 ? "won" : "lost");
         ctx->r[5] = won ? 1 : 0;
     }
+    // This machine's player won or lost against his game side's slot fighter (he drives an extra): group_decided settled
+    // the match for the other record, so the finish's bookings must follow it too, else the loser's record still had
+    // members and this machine alone went on to "round 2". PSPRECOMP_TAGTEAM_FINFLIP_OLD=1: off.
+    else if (!mid && ffa_now() && g_ffa_res_on && ((ctx->r[5] & 0xFF) == 1) == g_ffa_human_lost && !ENV_HOT("PSPRECOMP_TAGTEAM_FINFLIP_OLD") && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_VERDICT_OLD")) {
+        g_finwin_gen = g_battle_gen; g_finwin_won = !g_ffa_human_lost;
+        std::fprintf(stderr, "[FINWIN] this machine's player %s with his team (retail said %s)\n", g_finwin_won ? "won" : "lost", g_finwin_won ? "lost" : "won");
+        ctx->r[5] = g_finwin_won ? 1 : 0;
+    }
     g_orig_finstart(rdram, ctx);
     if (finwin) { const uint32_t mw = rd(0x08B0CF20u); if (ok(mw, 0x40)) { wr(mw + 0x24u, finlose); std::fprintf(stderr, "[FINWIN] finish machine: winner %08X loser %08X\n", rd(mw + 0x20u), rd(mw + 0x24u)); } }
     ret_dump(mid ? "finish start (mid-battle KO): right after" : "finish start (match end / forfeit): right after");
@@ -12586,7 +12607,8 @@ void grp_winner_rec(recomp_context* ctx, const char* what) {
     if (rec != ctx->r[5]) std::fprintf(stderr, "[FINWIN] %s: winner record %d -> %d (the match is decided for it)\n", what, ctx->r[5], rec);
     ctx->r[5] = rec;
 }
-void grpmore_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; grp_winner_rec(ctx, "another round?"); g_orig_grpmore(rdram, ctx); }
+void grpmore_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; grp_winner_rec(ctx, "another round?"); g_orig_grpmore(rdram, ctx);
+    if (g_win_team >= 0) std::fprintf(stderr, "[FINWIN] another round after the decided match: %s\n", ctx->r[2] ? "yes" : "no"); }
 void grpbook_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; grp_winner_rec(ctx, "round booking"); g_orig_grpbook(rdram, ctx); }
 void finish_hooks_install() {
     if (!g_orig_grpmore) { g_orig_grpmore = fn(0x0891BDFCu); if (g_orig_grpmore) psp_dispatch_register(0x0891BDFCu, grpmore_hook); }
@@ -21953,6 +21975,11 @@ bool slot_driver_mac(int side, uint8_t mac[6]) {
 }
 void rot_seat_set(uint32_t a, int seat) { const int was = ffa_seat_of(a); rot_reset_gen(); if (was >= 0 && !g_rot_back.count(was)) g_rot_called.insert(was); if (was >= 0 && !g_rot_fid_seat0.count(ffa_fid_of(a))) g_rot_fid_seat0[ffa_fid_of(a)] = was;   /* (the seat that fell there has played: it never comes back) */ g_ffa_seat[a] = seat; g_ffa_fid_seat[ffa_fid_of(a)] = seat; }
 int ffa_seat_of_fid(int fid) { const auto it = g_ffa_fid_seat.find(fid); return it != g_ffa_fid_seat.end() && g_ffa_seat_gen == g_battle_gen ? it->second : fid; }
+int ffa_start_seat_of_fid(int fid) {   // the seat a fighter started the battle on (before the waiting line's changes), -1 = no such fighter
+    const auto it = g_ffa_fid_seat.find(fid); if (it == g_ffa_fid_seat.end() || g_ffa_seat_gen != g_battle_gen) return -1;
+    if (g_rot_gen == g_battle_gen) if (const auto s0 = g_rot_fid_seat0.find(fid); s0 != g_rot_fid_seat0.end()) return s0->second;
+    return it->second;
+}
 int ffa_key_of(uint32_t a) {
     if (!ok(a, 0x12D0)) return 0;
     if (!ffa_by_fighter() || ffa_sp_tags()) {

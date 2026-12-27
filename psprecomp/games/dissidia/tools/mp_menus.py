@@ -743,7 +743,7 @@ def ffa_flow(a, cs, S, out):
                 if f.has(A, done): break
         time.sleep(2.0)
         for c in cs: m.shot(c, out, 'cpupick_%s_rows' % c.side)
-    if a.floor_test:   # the host's FIGHTERS never goes below the biggest team's members
+    if a.floor_test:   # the host's FIGHTERS with a team of three: 4 -> 3 per team -> 2 per player, then back up
         import socket
         def evh(c, cmd):
             with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
@@ -752,7 +752,10 @@ def ffa_flow(a, cs, S, out):
         hc = cs[0]; f.log('floor: cpu_team 0 0 -> %s' % (evh(hc, 'cpu_team 0 0'),)); time.sleep(1.0)
         f.log('floor: fpp -1 -> %s' % (evh(hc, 'fpp -1'),)); time.sleep(0.5); f.log('floor: fpp -1 again -> %s' % (evh(hc, 'fpp -1'),)); time.sleep(0.5)
         m.shot(hc, out, 'floor_%s_refused' % hc.side)
-        f.log('floor: fpp +1 -> %s' % (evh(hc, 'fpp 1'),)); time.sleep(0.5); f.log('floor: cpu_team 0 1 -> %s' % (evh(hc, 'cpu_team 0 1'),)); time.sleep(1.0)
+        f.log('floor: fpp +1 -> %s' % (evh(hc, 'fpp 1'),)); time.sleep(0.5); f.log('floor: cpu_team 0 1 -> %s' % (evh(hc, 'cpu_team 0 1'),)); time.sleep(1.0); f.log('floor: fpp +1, as it was -> %s' % (evh(hc, 'fpp 1'),)); time.sleep(1.0)
+        xs = {x.strip() for x in a.extra_copies.split(',') if x.strip()} if a.extra_copies else set()
+        for i, c in enumerate(cs):   # a lower FIGHTERS gave the picks past the budget back: made again
+            if str(i) in xs and a.extra: f.log('floor: %s xpick 3 again -> %s' % (c.side, evh(c, 'xpick 3 %d' % (7 + i - 1)))); time.sleep(1.0)
     if a.party_test:   # a pick past the team's budget is refused; the party panel of every copy's own row, and the host's CPU rows
         import socket
         def evp(c, cmd):
