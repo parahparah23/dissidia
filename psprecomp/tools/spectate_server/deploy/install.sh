@@ -2,6 +2,7 @@
 # Install the Dissidia spectator server at https://dissidia.schindlershadow.com/watch  (idempotent).
 #   ./install.sh user      build the web app + install the server as a systemd USER service (no sudo)
 #   sudo ./install.sh root Apache vhost, homepage, certbot SAN expansion (each step is printed and confirmed)
+#   sudo ./install.sh homepage   only copy the homepage (for an update of it; no questions, Apache is not touched)
 #   ./install.sh           = user, then prints what to run next (and the manual checklist)
 # Env: INSTALL_PREFIX (default $HOME; use a scratch dir to test), HTTP_PORT (8800), UDP_PORT (27610), SKIP_SYSTEMD=1 (write files only),
 #      SKIP_BUILD=1 (reuse spectator/web/dist), NO_RESTART=1 (web-only update: files are served from disk, the server keeps running), ASSUME_YES=1 (root part: no confirmations), CERT_NAME (schindlershadow.duckdns.org),
@@ -88,6 +89,8 @@ confirm() {   # confirm "description" ; prints the description, asks y/N
   read -r -p "   run this step? [y/N] " a; [[ "$a" =~ ^[yY] ]]
 }
 
+copy_homepage() { mkdir -p "$WEBROOT"; cp -rT --no-preserve=all "$HERE/homepage" "$WEBROOT"; rm -f "$WEBROOT/placeholder.html"; echo "homepage copied to $WEBROOT"; }
+
 root_part() {
   say "ROOT PART (sudo): Apache vhost $SITE, homepage, certificate"
   [ "$(id -u)" = 0 ] || { echo "run: sudo $0 root"; exit 1; }
@@ -98,7 +101,7 @@ root_part() {
     echo "wrote $conf"
   fi
   if confirm "2. install the homepage (deploy/homepage: index.html + fonts/) into $WEBROOT"; then
-    mkdir -p "$WEBROOT"; cp -rT --no-preserve=all "$HERE/homepage" "$WEBROOT"; rm -f "$WEBROOT/placeholder.html"
+    copy_homepage
   fi
   if confirm "3. enable Apache modules (proxy proxy_http proxy_wstunnel rewrite headers ssl) and the site: a2enmod ...; a2ensite $SITE"; then
     a2enmod proxy proxy_http proxy_wstunnel rewrite headers ssl >/dev/null; a2ensite "$SITE"
@@ -134,6 +137,7 @@ TXT
 case "${1:-}" in
   user) user_part ;;
   root) root_part ;;
+  homepage) copy_homepage ;;
   "")   user_part; checklist; echo; echo "NEXT (needs sudo):  sudo $HERE/install.sh root" ;;
-  *)    echo "usage: $0 [user|root]"; exit 2 ;;
+  *)    echo "usage: $0 [user|root|homepage]"; exit 2 ;;
 esac

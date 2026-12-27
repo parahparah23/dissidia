@@ -46,7 +46,7 @@ h2{margin:0 0 8px;font:700 1.15rem/1.3 var(--disp);letter-spacing:.03em;color:va
 .about p{margin:0 0 10px;color:var(--mist);text-wrap:pretty}.about a{text-decoration:underline;text-decoration-color:rgba(217,180,90,.5);text-underline-offset:4px}
 footer{position:relative;z-index:1;background:#04061a;padding:22px 20px 30px;text-align:center;color:#9aa2d0;font-size:.9rem}
 footer a{color:inherit;text-decoration:underline;text-underline-offset:3px}
-/* background: a tilted wall of the series logos, and two fighters picked at random (one per side, never on top of each other). The pictures load from GitHub; none is stored here. */
+/* background: a tilted wall of the series logos, and two fighters picked at random (one per side, never on top of each other). */
 .bg{position:absolute;inset:0 0 auto;height:100svh;z-index:0;overflow:hidden;pointer-events:none}
 .wall{--tw:max(170px,11.8vmax);--tg:calc(var(--tw)*.1);position:absolute;left:-20vmax;right:-20vmax;top:-24vmax;display:flex;flex-direction:column;gap:var(--tg);transform:rotate(-8deg);transform-origin:50% calc(24vmax + 50vh);opacity:.11}
 /* each row holds the same run of logos twice and slides by exactly one run, so the loop has no seam; every second row goes the other way */
@@ -60,15 +60,15 @@ footer a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 -webkit-mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%);-webkit-mask-composite:source-in;
 mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%);mask-composite:intersect}
 .fighter.r{right:0}.fighter.l{left:0;transform:scaleX(-1)}
-/* the entrance, once: the title, then a fighter from each side (when its picture is there), then the top pair's score. After it the two fighters drift a little, slowly. Without scripts the page is simply there. */
-@keyframes rise{from{opacity:0;translate:0 14px}}@keyframes fromside{from{opacity:0;translate:var(--from) 0}}@keyframes drift{to{translate:0 -8px}}@keyframes fade{from{opacity:0}}
+/* the entrance, once: the title, then a fighter from each side (when its picture is there), then the top pair's score. After it the fighters stand still. Without scripts the page is simply there. */
+@keyframes rise{from{opacity:0;translate:0 14px}}@keyframes fromside{from{opacity:0;translate:var(--from) 0}}@keyframes fade{from{opacity:0}}
 h1{animation:rise .7s cubic-bezier(.16,1,.3,1) backwards}.intro,.go{animation:rise .6s .12s cubic-bezier(.16,1,.3,1) backwards}.duel.in{animation:rise .6s .45s cubic-bezier(.16,1,.3,1) backwards}
-.fighter:not(.in){visibility:hidden}.fighter.in{--from:40px;animation:fromside .8s cubic-bezier(.16,1,.3,1) backwards,drift 9s 1s ease-in-out infinite alternate}.fighter.l.in{--from:-40px;animation-duration:.8s,11s}
+.fighter:not(.in){visibility:hidden}.fighter.in{--from:40px;animation:fromside .8s cubic-bezier(.16,1,.3,1) backwards}.fighter.l.in{--from:-40px}
 .bg.off *{animation-play-state:paused}
 @media (prefers-reduced-motion:reduce){h1,.intro,.go,.duel.in{animation:none}.fighter.in{animation:fade .3s backwards}}
 .tile img.sh{width:100%;height:100%;left:0;top:0}
-/* the disc's logo plates are 128x64 with the logo in the left 90 px: crop the tile to it so the wall has no gaps */
-.wall.logos .tile{aspect-ratio:90/64}.tile img.lg{width:142.2%;height:100%;left:0;top:0}
+/* the disc's logos, already cut out (cutLogos): each one whole in its tile */
+.wall.logos{opacity:.2}.wall.logos .tile{aspect-ratio:90/50}.tile img.lg{width:100%;height:100%;left:0;top:0;object-fit:contain}
 .nodisc .wall{opacity:.1}.nodisc .fighter{opacity:1;max-width:30%;height:min(74vh,700px);bottom:3vh;-webkit-mask-image:none;mask-image:none}.fighter.port{opacity:.85}
 .nodisc .fighter.l{left:max(1vw,calc(50vw - 720px))}.nodisc .fighter.r{right:max(1vw,calc(50vw - 720px))}
 .fighter.port{height:min(64vh,600px)}
@@ -81,7 +81,7 @@ border-bottom:1px solid rgba(217,180,90,.35);background:linear-gradient(90deg,rg
 .disc .err{color:#ff9b9b}.disc .short{display:none}
 footer button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted}
 @media (max-width:760px){.disc button{min-height:44px;font-size:.75rem}.disc{font-size:.8rem;gap:8px;padding:6px 10px}.disc .long,.disc b{display:none}.disc .short{display:inline}}
-@media (max-width:1000px){.bg{-webkit-mask-image:linear-gradient(#000 72%,transparent);mask-image:linear-gradient(#000 72%,transparent)}.shade{background:radial-gradient(46% 75% at 50% 45%,rgba(5,7,34,.9),rgba(5,7,34,.3) 80%,transparent)}.fighter,.fighter.port,.nodisc .fighter{max-width:46%;height:34vh;opacity:.9;bottom:auto;top:58px}.first{justify-content:flex-start;padding-top:calc(34vh + 70px);min-height:0}.nodisc .fighter.l{left:2vw}.nodisc .fighter.r{right:2vw}.wall{--tw:max(116px,13vmax)}.about>div{grid-template-columns:1fr}}
+@media (max-width:1000px){.bg{-webkit-mask-image:linear-gradient(#000 72%,transparent);mask-image:linear-gradient(#000 72%,transparent)}.shade{background:radial-gradient(46% 75% at 50% 45%,rgba(5,7,34,.9),rgba(5,7,34,.3) 80%,transparent)}.fighter,.fighter.port,.nodisc .fighter{max-width:46%;height:34vh;opacity:.9;bottom:auto;top:58px}.first{justify-content:flex-start;padding-top:calc(34vh + 70px);min-height:0}.fighter.l,.nodisc .fighter.l{left:max(2vw,50% - 38vh)}.fighter.r,.nodisc .fighter.r{right:max(2vw,50% - 38vh)}.fighter.port{-webkit-mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%,#000 70%,transparent);mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%,#000 70%,transparent)}.wall{--tw:max(116px,13vmax)}.about>div{grid-template-columns:1fr}}
 @media (max-width:560px){.go .btn{flex:1 1 100%}.duel{gap:6px 14px;min-height:116px}.duel span{font-size:1rem}.duel b{font-size:2.5rem}}
 </style></head>
 <body><div class="bg" id="bg" aria-hidden="true"><div class="wall" id="wall"></div><div class="shade"></div></div>
@@ -110,11 +110,20 @@ footer button{font:inherit;color:inherit;background:none;border:0;padding:0;curs
 var IDS={'ULUS-10566':1,'ULES-01505':1,'NPJH-50377':1};
 function ss(k){try{return sessionStorage.getItem(k)}catch(e){return null}}
 function img(src,cls){var i=document.createElement('img');i.alt='';i.className=cls||'';i.decoding='async';i.onerror=function(){i.remove()};i.onload=function(){i.classList.add('in')};i.src=src;return i}
+// the disc's logos stand on a solid plate (black, or white when there is no black one) in a part of their texture: only the logo itself goes on the wall, one per series, without the plate and trimmed
+function cutLogos(art){var all=Object.keys(art).filter(function(k){return k.indexOf('logo/')===0});return Promise.all(all.map(function(k){var w=/\/w$/.test(k),url=art[k];delete art[k];
+if(w&&all.indexOf(k.slice(0,-1)+'d')>=0)return URL.revokeObjectURL(url);
+return new Promise(function(res){var i=new Image();i.onerror=res;i.onload=function(){try{var W=i.width,H=i.height,c=document.createElement('canvas'),x=c.getContext('2d');c.width=W;c.height=H;x.drawImage(i,0,0);
+var im=x.getImageData(0,0,W,H),d=im.data,l=W,t=H,r=0,b=0;
+for(var n=0;n<d.length;n+=4){var R=d[n],G=d[n+1],B=d[n+2],hi=Math.max(R,G,B);if(w){var f=255-hi-Math.min(R,G,B);R+=f;G+=f;B+=f;hi=Math.max(R,G,B)}   // white plate: light and dark swapped, the hue stays. (Below the plate the texture has a stray grey square: left out)
+var a=d[n+3]<128||n/4/W>=H*.82?0:Math.max(0,(hi-40)/215);d[n]=R*255/(hi||1);d[n+1]=G*255/(hi||1);d[n+2]=B*255/(hi||1);d[n+3]=a*255;
+if(a>.15){var X=n/4%W,Y=n/4/W|0;l=Math.min(l,X);r=Math.max(r,X+1);t=Math.min(t,Y);b=Math.max(b,Y+1)}}
+if(r>l){c.width=r-l;c.height=b-t;x.putImageData(im,-l,-t);art[k]=c.toDataURL()}}catch(e){}URL.revokeObjectURL(url);res()};i.src=url})})).then(function(){return art})}
 // the disc's pictures saved in this browser: key -> blob URL ('portrait/<id>', 'logo/<series>/<w|d>')
 function loadArt(){return new Promise(function(res){var art={};try{var r=indexedDB.open('dissidia-art',1);
 r.onupgradeneeded=function(){r.result.createObjectStore('img')};
 r.onsuccess=function(){var db=r.result,t=db.transaction('img','readonly'),st=t.objectStore('img'),ks=st.getAllKeys(),vs=st.getAll();
-t.oncomplete=function(){(ks.result||[]).forEach(function(k,i){art[k]=URL.createObjectURL(vs.result[i])});db.close();res(art)};t.onerror=function(){res(art)}};
+t.oncomplete=function(){(ks.result||[]).forEach(function(k,i){art[k]=URL.createObjectURL(vs.result[i])});db.close();cutLogos(art).then(res)};t.onerror=function(){res(art)}};
 r.onerror=function(){res(art)}}catch(e){res(art)}})}
 function clearArt(){return new Promise(function(res){try{var r=indexedDB.open('dissidia-art',1);r.onupgradeneeded=function(){r.result.createObjectStore('img')};
 r.onsuccess=function(){var t=r.result.transaction('img','readwrite');t.objectStore('img').clear();t.oncomplete=function(){r.result.close();res()};t.onerror=function(){res()}};r.onerror=function(){res()}}catch(e){res()}})}

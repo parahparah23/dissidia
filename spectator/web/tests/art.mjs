@@ -74,6 +74,7 @@ try {
   const sm = (await api('/api/matches?limit=1')).matches[0];
   p = await open('#/match/' + encodeURIComponent(sm.id)); await p.waitForSelector('.wtag img.picon', { state: 'attached', timeout: 60000 }); ok(true, 'name tags over the fighters have the player icon');
   await p.waitForSelector('.rp .fp-names small img.picon', { state: 'attached' }); ok(true, 'and so does the HUD');
+  await p.waitForFunction(() => window.__spectator.view.fx);   // (the effects load after the HUD)
   await p.evaluate(() => window.__spectator.view.fx.showResult({ winner: 0, reason: 'ko', duration: 60, stats: [] }, {})); await p.waitForSelector('.result h2 .lt-win img'); ok(await p.$eval('.result h2', (e) => e.textContent) === 'VICTORY', 'result screen: WIN lettering, still read as VICTORY');
   ok(await p.$eval('.result h2', (e) => getComputedStyle(e).backgroundImage === 'none' && getComputedStyle(e).color === 'rgba(0, 0, 0, 0)'), 'the word VICTORY is not painted under the WIN picture');
   ok(p.errs.length === 0, 'no page errors ' + p.errs.join(';')); await p.context().close();

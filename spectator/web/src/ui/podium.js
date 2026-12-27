@@ -39,16 +39,18 @@ function blender(bones, dur = 0.3) {
 }
 
 const gv = new THREE.Vector3();
-/** the vertices that tell where a figure stands: real model = its body (weapons left out: a blade resting below the soles must not lift the fighter), stand-in = the vertices of its feet */
+const FOOT = /^[lr]_(foot|toe)$/, BODY = /^(hip|waist|chest|neck|head|[lr]_(femur|tibia|foot|toe|uparm|foarm|hand))$/;   // bone names, the same in every fighter's model
+/** the points that tell where a figure stands: the vertices of its feet, and for a real model also its joints (it can land on its hands). Never cloth, hair or weapons: a cape that swings below the soles must not lift the fighter */
 function soles(f) {
   const out = [];
   if (f.iso) {
-    const skip = new Set(f.rig.rest.parts.map((p) => f.rig.view.partMeshes[p.pi] && f.rig.view.partMeshes[p.pi].mesh));
-    f.object.traverse((o) => {
-      if (!o.isMesh || skip.has(o)) return;
-      const ix = o.geometry.index, n = ix ? ix.count : o.geometry.attributes.position.count, step = Math.max(1, Math.floor(n / 500));
-      const v = []; for (let k = 0; k < n; k += step) v.push(ix ? ix.getX(k) : k);
-      out.push([o, v]);
+    const r = f.rig.active(), names = r.c.bones.map((b) => b.name);
+    f.joints = r.view.bones.filter((b) => BODY.test(b.name));
+    r.view.root.traverse((o) => {
+      if (!o.isMesh) return;
+      const si = o.geometry.attributes.skinIndex, v = [];
+      for (let i = 0; i < si.count; i++) if (FOOT.test(names[si.getX(i)])) v.push(i);
+      if (v.length) out.push([o, v]);
     });
   } else {
     const m = f.rig.mesh, feet = new Set(['footR', 'footL'].map((n) => m.skeleton.bones.indexOf(f.rig.Bn[n]))), si = m.geometry.attributes.skinIndex, v = [];
@@ -62,9 +64,9 @@ function floorOf(f) {
   let min = Infinity;
   f.root.updateMatrixWorld(true);
   for (const [o, v] of f.soles) { if (!o.visible) continue; for (const i of v) { o.getVertexPosition(i, gv); gv.applyMatrix4(o.matrixWorld); if (gv.y < min) min = gv.y; } }
+  for (const b of f.joints || []) min = Math.min(min, b.matrixWorld.elements[13]);
   return min;
 }
-/** keep a figure's feet on its pedestal in whatever pose it is in (the animations move the body, so bounds taken once would leave it floating) */
 const TURN = 0.12, FACE = 0.55, VIEW = Math.tan(7 * Math.PI / 180) * 13.4;   // duel plate: the two stand turned towards each other (FACE) and turn slowly a little each way (TURN), radians; VIEW = half the visible height, world units
 /** duel plate: the figure's points around its place, at full size and not turned (x, y, z triples), taken at `poses` moments of its idle pose (it sways: Garland's cape by a few px), each with the soles put back on the pedestal as frame() does.
  *  fitPair() works on these, so a resize needs no new pose. */
@@ -88,11 +90,13 @@ function span(pts, yaw, x) {
     for (let k = 0; k < pts.length; k += 3) { const u = (x + pts[k] * c + pts[k + 2] * sn) * 13.4 / (13.4 + pts[k] * sn - pts[k + 2] * c) - x; if (u > hi) hi = u; else if (-u > lo) lo = -u; } }   // (13.4 = the camera's distance)
   return { lo, hi };
 }
-function ground(f) {
+/** stand the figure on its pedestal. A real model at rest needs nothing: the disc's idle motions already have the floor at 0 (and some fighters hover). Its attacks travel up and down, so there the lowest point goes to the floor, blended in and out over 0.2 s */
+export function ground(f, dt = 0) {
   if (!f.rig || !f.root) return;
   f.soles = f.soles || soles(f);
+  if (f.iso) { f.held = Math.min(1, Math.max(0, (f.held || 0) + (f.acting ? dt : -dt) * 5)); f.object.position.y = 0; if (!f.held) return; }
   const y = floorOf(f); if (!isFinite(y)) return;
-  f.object.position.y -= (y - f.root.position.y) / f.root.scale.y;
+  f.object.position.y -= (y - f.root.position.y) / f.root.scale.y * (f.iso ? f.held : 1);
 }
 /** idle for a moment, then one of `moves` once, and so on; never the same move twice in a row, and none that `taken(move)` says another figure is on. at(t) -> {move (null = idle), age (s)} */
 function showreel(moves, seconds, taken) {
@@ -191,7 +195,7 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
       if (isoState.ready && rigAvailable(tc.char, tc.costume)) {
         const rig = await createIsoRig(tc.char, tc.costume), reel = still || duel ? null : showreel(rig.attackMotions(), (mi) => rig.c.motions[mi].end / 30, taken(i, tc.char));
         const bl = blender(() => rig.view.bones), ex = i === 0 && !solo && !duel;   // first place stands in its EX Mode form (the EX weapon set)
-        f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { const r = reel && reel(t); bl.before(r && r.move != null ? r.move : 'idle', t); if (r && r.move != null) rig.playMotion(r.move, Math.floor(r.age * 30), ex); else { const c = f.calm, n = Math.floor(t * 30); rig.pose({ script: 1, motion: -1, mt: c ? c[0] + Math.abs((n + c[1] - c[0]) % (2 * (c[1] - c[0])) - (c[1] - c[0])) : n, air: false, exMode: ex }); } bl.after(t); note(i, r && r.move); } };
+        f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { const r = reel && reel(t); f.acting = !!(r && r.move != null); bl.before(r && r.move != null ? r.move : 'idle', t); if (r && r.move != null) rig.playMotion(r.move, Math.floor(r.age * 30), ex); else { const c = f.calm, n = Math.floor(t * 30); rig.pose({ script: 1, motion: -1, mt: c ? c[0] + Math.abs((n + c[1] - c[0]) % (2 * (c[1] - c[0])) - (c[1] - c[0])) : n, air: false, exMode: ex }); } bl.after(t); note(i, r && r.move); } };
         f.reel = reel; f.char = tc.char;
       }
       else {
@@ -222,7 +226,7 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
     const ease = (k) => 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3);
     figs.forEach((f, i) => { if (f && f.root) { const k = f.rise >= 0 ? (t - f.rise) / 0.9 : 1; if (k < 1) { f.root.position.y = ped[i].top - (1 - ease(k)) * (FIG_H + 0.4); f.root.scale.setScalar((0.85 + 0.15 * ease(k)) * (f.fit || 1)); } else if (f.rise >= 0) { f.rise = -1; f.root.position.y = ped[i].top; f.root.scale.setScalar(f.fit || 1); } } });
     leaving = leaving.filter((l) => { const k = (t - l.t0) / 0.45; if (k >= 1) { scene.remove(l.f.root); if (l.f.rig && l.f.rig.dispose) l.f.rig.dispose(); return false; } l.f.root.position.y = ped[l.i].top - ease(k) * (FIG_H + 0.4); return true; });
-    figs.forEach((f, i) => { if (f && f.pose) { f.pose(t, dt); ground(f); } if (f && f.crystal && !still) f.crystal.rotation.y = t; if (duel && f && !still) f.root.rotation.y = (f.yaw ?? (i ? -FACE : FACE)) + Math.sin(t * 0.8 + i * 2) * TURN; });   // (duel plate: no attacks, the two only stand and turn a little towards each other, so they stay on their pedestals)
+    figs.forEach((f, i) => { if (f && f.pose) { f.pose(t, dt); ground(f, dt); } if (f && f.crystal && !still) f.crystal.rotation.y = t; if (duel && f && !still) f.root.rotation.y = (f.yaw ?? (i ? -FACE : FACE)) + Math.sin(t * 0.8 + i * 2) * TURN; });   // (duel plate: no attacks, the two only stand and turn a little towards each other, so they stay on their pedestals)
     host.dataset.floor = figs.slice(0, places.length).map((f, i) => (f && f.soles && f.rise < 0 ? (floorOf(f) - ped[i].top).toFixed(2) : '-')).join(' ');   // soles above the pedestal (tests)
     renderer.render(scene, cam);
     if (!duel || pairDone()) figs.forEach((f, i) => { if (f && !f.told) { f.told = true; if (onReady) onReady(i, !!f.iso, !f.crystal); } });   // told only now: the figure is on screen (real = not the crystal that stands in for a figure that failed)
