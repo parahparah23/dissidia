@@ -52,10 +52,11 @@ bool g_float = false;             // floating stick: touching an empty part of t
 
 // short names of the buttons a combination can hold (picker order)
 struct BtnName { Btn b; const char* name; };
-const BtnName k_names[12] = {
+const BtnName k_names[13] = {
     {SDL_CONTROLLER_BUTTON_DPAD_UP, "UP"}, {SDL_CONTROLLER_BUTTON_DPAD_DOWN, "DN"}, {SDL_CONTROLLER_BUTTON_DPAD_LEFT, "LF"}, {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, "RT"},
     {SDL_CONTROLLER_BUTTON_Y, "TRI"}, {SDL_CONTROLLER_BUTTON_B, "CIR"}, {SDL_CONTROLLER_BUTTON_A, "CRS"}, {SDL_CONTROLLER_BUTTON_X, "SQR"},
-    {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, "L"}, {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, "R"}, {SDL_CONTROLLER_BUTTON_START, "STA"}, {SDL_CONTROLLER_BUTTON_BACK, "SEL"}};
+    {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, "L"}, {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, "R"}, {SDL_CONTROLLER_BUTTON_START, "STA"}, {SDL_CONTROLLER_BUTTON_BACK, "SEL"},
+    {SDL_CONTROLLER_BUTTON_MISC1, "R2"}};   // MISC1: R2 on the touch pad only (psp_event_loop.cpp)
 const char* btn_name(Btn b) {
     for (auto& n : k_names) if (n.b == b) return n.name;
     return "?";
@@ -491,11 +492,11 @@ void build_ui() {
     if (g_pick) {
         const float cw = 0.17f * u, ch = 0.1f * u, cg = 0.012f * u;
         const float x0 = w / 2 - (4 * cw + 3 * cg) / 2, y0 = h * 0.36f;
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < 13; i++) {
             const bool lit = std::find(g_pick_set.begin(), g_pick_set.end(), k_names[i].b) != g_pick_set.end();
             g_ui.push_back({{x0 + (i % 4) * (cw + cg), y0 + (i / 4) * (ch + cg), cw, ch}, k_names[i].name, (Act)(A_PICK_BASE + i), lit, i});
         }
-        const float by = y0 + 3 * (ch + cg) + 0.02f * u;
+        const float by = y0 + 4 * (ch + cg) + 0.02f * u;
         g_ui.push_back({{w / 2 - bw - gap / 2, by, bw, bh}, "OK", A_PICK_OK, false});
         g_ui.push_back({{w / 2 + gap / 2, by, bw, bh}, "CANCEL", A_PICK_CANCEL, false});
         return;
@@ -912,6 +913,7 @@ void draw_btn_icon(Btn b, float cx, float cy, float s, float alpha) {
     case SDL_CONTROLLER_BUTTON_X: frame_rect({cx - s, cy - s, 2 * s, 2 * s}, t, col(tint[3][0], tint[3][1], tint[3][2])); break;
     case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: text_center("L", cx, cy, s * 4, s * 2 / 7.0f * 1.1f, col(1, 1, 1)); break;
     case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: text_center("R", cx, cy, s * 4, s * 2 / 7.0f * 1.1f, col(1, 1, 1)); break;
+    case SDL_CONTROLLER_BUTTON_MISC1: text_center("R2", cx, cy, s * 4, s * 2 / 7.0f * 0.9f, col(1, 1, 1)); break;
     case SDL_CONTROLLER_BUTTON_START:   // a play triangle inside a ring: unmistakable next to the d-pad's Right arrow
         ring(cx, cy, s * 1.15f, t, col(1, 1, 1));
         tri(cx - s * 0.35f, cy - s * 0.6f, cx + s * 0.6f, cy, cx - s * 0.35f, cy + s * 0.6f, col(1, 1, 1));

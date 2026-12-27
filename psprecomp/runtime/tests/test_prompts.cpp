@@ -183,6 +183,20 @@ static void test_halves() {
     CHECK(psp_tex_half_piece(left, quarter, 4, false) == 0);
 }
 
+// R2 (pad bit 0x0800): unbound until a game module says a mod reads it.
+static void test_r2() {
+    const int r2 = action_of_mask(K_R2);
+    CHECK(K_R2 == 0x0800 && r2 >= 0 && r2 < kNumBasic && std::string(kActions[r2].id) == "r2");
+    CHECK(input_for(default_layout(), K_R2) == -1 && first_key(K_R2) == SDLK_UNKNOWN);
+    set_r2_default(true);
+    CHECK(input_for(default_layout(), K_R2) == SDL_CONTROLLER_BUTTON_LEFTSTICK && key_mask(SDLK_r) == K_R2);
+    CHECK(layout_is_default("r2pad") && keys_are_default());
+    set_r2_default(false);
+    CHECK(input_for(default_layout(), K_R2) == -1 && key_mask(SDLK_r) == 0);
+    bind("r2pad", r2, I_LT);
+    CHECK(layout("r2pad").in[I_LT] == K_R2 && mask_name(K_R2) == "R2");
+}
+
 int main(int, char**) {
     SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);   // (the names of the keys need the keyboard, not a screen)
     if (SDL_Init(SDL_INIT_VIDEO) != 0) { std::printf("SDL: %s\n", SDL_GetError()); return 1; }
@@ -191,6 +205,7 @@ int main(int, char**) {
     test_keys();
     test_dialogs();
     test_halves();
+    test_r2();
     SDL_Quit();
     std::printf(failures ? "test_prompts: %d failure(s)\n" : "test_prompts: all passed\n", failures);
     return failures != 0;

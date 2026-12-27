@@ -268,16 +268,17 @@ bool dissidia_xmod_interpret(uint32_t pc, uint32_t lo, uint32_t hi, uint8_t* m, 
         if (call && !reg && target == pc + 8) { pc = target; continue; }   // `bal 1f; nop; 1:` reads the PC: no call
         if (call) {
             c->pc = target;
+            c->link_return = 0;
             RECOMP_LOOKUP(target)(m, c);
             // A link branch (`bal`) that jumps over a table to code reading it through $ra never comes back: its target
             // leaves with the caller's return address. Resume only when the callee came back to the link address (as
             // the recompiled code does, psp-emitter emit_link_branch).
-            if (o == 0x01 && (uint32_t)c->r[31] != pc + 8) return true;
+            if (o == 0x01 && !recomp_bal_came_back(c, pc + 8)) return true;
             pc += 8;
             continue;
         }
         if (reg && rs == 31) return true;                                                         // jr $ra: return
-        if (reg && target == entry_ra) return true;          // jr to the return address kept in another register: return
+        if (reg && target == entry_ra) { c->link_return = target; return true; }   // jr to the return address kept in another register: return
         if (!reg && target >= lo && target < hi) {
             if (target <= pc && --c->preempt_budget <= 0) sched_preempt(c);
             pc = target;

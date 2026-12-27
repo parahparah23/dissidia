@@ -13,6 +13,7 @@
 // its EBOOT byte changes are written at boot and its overlay files replace the disc's. A folder whose code is not in
 // this build is kept off entirely.
 
+#include "psp_padmap.h"
 #include "hle/psp_hle.h"
 #include "psp_env_hot.h"
 #include "psp_memory.h"
@@ -219,6 +220,7 @@ void dissidia_xmods_install() {
             for (char& ch : lname) ch = char(std::tolower((unsigned char)ch));
             if (lname.find("emendatus") != std::string::npos || !read_text(dir + "/separate_saves").empty())
                 psp_savedata_set_namespace("EMDT");
+            if (lname.find("emendatus") != std::string::npos) padmap::set_r2_default(true);   // its "Adjacents" page is R2
         }
         std::fprintf(stderr, "[XMOD] %s: on (%d function(s) in %d module(s))\n", name.c_str(), fns, mods);
         g_net_tag_src += name + "@" + stamp + ";";

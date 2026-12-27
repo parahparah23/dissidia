@@ -171,7 +171,9 @@ using Mac = std::array<uint8_t, 6>;
 // A stream's word per frame: the game's own 16-bit input word (8-way stick bits + buttons) in the low half, and from an
 // analog heading in the high half (bit 28 valid, bits 16-21 / 22-27 = the stick direction x / y as round(31 * unit) +
 // 32), quantised on the sender so every machine gets the same numbers. input.cpp turns it into the walk direction of
-// the slot fighters (smooth analog walking online).
+// the slot fighters (smooth analog walking online). Bit 29: R2 (pad bit 0x0800), which the game's 16-bit word has no room
+// for (it packs SELECT there) and a mod's battle code reads.
+constexpr uint32_t WORD_R2 = 1u << 29, PAD_R2 = 0x0800u;
 using Word = uint32_t;
 bool g_heading_old = false;
 uint8_t* g_ram = nullptr;
@@ -1078,6 +1080,7 @@ Word sample_local(recomp_context* ctx) {
         }
         prev = hd;
     }
+    if (!g_heading_old && (rd(buf + 4) & PAD_R2)) hd |= WORD_R2;   // (after the heading's hysteresis: R2 is this frame's)
     return (guest_call(ctx, g_pack, g_obj, buf) & 0xFFFFu) | hd;
 }
 
@@ -1089,6 +1092,7 @@ void write_pad(recomp_context* ctx, uint32_t slot, Word w, int stream = -1) {
     static const bool padbuf_old = ENV_HOT("PSPRECOMP_TTRB_PADBUF_OLD") != nullptr;
     if (!padbuf_old) for (uint32_t o = 0; o < 16; o += 4) wr(buf + o, 0);
     guest_call(ctx, g_unpack, g_obj, buf, w & 0xFFFFu);
+    if (w & WORD_R2) wr(buf + 4, rd(buf + 4) | PAD_R2);
     dissidia_input_sync_heading(slot, g_heading_old ? 0u : w);
     for (uint32_t o = 0; o < 16; o += 4) wr(slot + 64u + o, rd(buf + o));
     if (stream >= 0) { const uint32_t b = rd(slot + 68u), nb = dissidia_tagteam_tagmenu_buttons(stream, b); if (nb != b) wr(slot + 68u, nb); }

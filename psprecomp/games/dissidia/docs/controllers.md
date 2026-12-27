@@ -8,7 +8,7 @@ Code: `runtime/src/psp_padmap.cpp` (layouts, identification, database, Steam han
 ## Remapping (Settings > Controls)
 
 **Controller Layout** (Controls > Controller Layout) and **Keyboard Controls** (Controls > Keyboard Controls). One row per action: the 12 PSP
-buttons (Cross, Circle, Square, Triangle, L, R, Start, Select, D-pad), the camera re-center and the six two-button moves (Dodge = R + Cross, Dash =
+buttons (Cross, Circle, Square, Triangle, L, R, Start, Select, D-pad), R2 (below), the camera re-center and the six two-button moves (Dodge = R + Cross, Dash =
 R + Triangle, EX Mode = R + Square, Summon = R + Circle, Brave assist = L + Circle, HP assist = L + Square). The value is the button / key that does
 it now. Press Cross (confirm, or click / touch the row): a dialog asks for the button, trigger or key. Whatever is pressed next is the new binding.
 
@@ -20,6 +20,10 @@ it now. Press Cross (confirm, or click / touch the row): a dialog asks for the b
   `PSPRECOMP_PAD_L2=R+CROSS` / `_R2=R+TRIANGLE`), LB / RB = L / R, R3 = camera re-center. The chord actions can sit on any button, so "L2 / R2 / R3
   extras" and the chord moves are all rows of the same list. Controls > L / R Buttons and `PSPRECOMP_SWAP_AB` / `PSPRECOMP_PAD_L2` / `_R2` only change the
   defaults the layout starts from; Reset to Default goes back to them.
+- **R2** is the development kit's second right shoulder button (PSP pad bit 0x0800). Only mods read it (Emendatus, [xdelta-mods.md](xdelta-mods.md)),
+  so it is unbound by default; while such a mod is on its default is the left stick click (L3) and the R key. A keyboard map the player already changed is
+  saved whole and gets no R: bind it on the Keyboard Controls page. It can be bound like any action, `R2` is a name `PSPRECOMP_PAD_L2` / `_R2` take, and
+  the touch controls offer it as a button of a combination (Edit Touch Controls > Add Combo). It counts like L / R for the chord window.
 - **Reset to Default** (last row of each page) clears the saved layout of that controller / of the keyboard.
 - **Saved per controller.** `settings.ini`: `pad.<SDL GUID>=<input>:<hex mask>,...` (only the inputs that differ from the default; input names are SDL's:
   `a`, `leftshoulder`, `lefttrigger`, `misc1`, `paddle1` ...) and, for the keyboard, `keymap=<hex keycode>:<hex mask>,...` (the whole map once it was

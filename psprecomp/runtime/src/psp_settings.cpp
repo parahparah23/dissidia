@@ -1344,6 +1344,7 @@ std::string pad_short_name(const std::string& n) { return n.size() > 30 ? n.subs
 const char* action_help(int a) {
     const uint32_t m = padmap::kActions[a].mask;
     if (m == padmap::CAM) return "Turns the camera back behind you in battle.";
+    if (m == padmap::K_R2) return "The development kit's second right shoulder button: only mods use it.";
     if (a >= padmap::kNumBasic) return "Presses both buttons at the same moment.";
     return "";
 }

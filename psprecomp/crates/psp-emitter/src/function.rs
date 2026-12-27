@@ -667,7 +667,9 @@ fn func_has_jr_reg(func: &DecodedFunction) -> bool {
 /// so `_entry_ra` holds that address and the jump is a return; anything else is a tail call through the dispatch table.
 fn emit_jr_reg(gen: &mut dyn Generator, value: &str) {
     if ENTRY_RA.with(|c| c.get()) {
-        gen.emit_raw(&format!("if ((uint32_t)({value}) == _entry_ra) return;"));
+        gen.emit_raw(&format!(
+            "if ((uint32_t)({value}) == _entry_ra) {{ ctx->link_return = _entry_ra; return; }}"
+        ));
     }
     gen.emit_call_lookup_reg(value);
     gen.emit_return();
@@ -968,12 +970,13 @@ pub(crate) fn emit_link_branch(
     };
     // `bal` is also how code reads an address and jumps over what follows (`bal 1f; nop; <table>; 1: ... uses $ra`):
     // that target never comes back here, it leaves with its caller's return address. A callee that returns comes back
-    // with $ra still holding the link value; anything else means this function is done too (its code after the delay
-    // slot may be data: Emendatus' block + 0x54F0 jumps over an id table).
+    // with $ra still holding the link value, or through another register (recomp_bal_came_back); anything else means
+    // this function is done too (its code after the delay slot may be data: Emendatus' block + 0x54F0 jumps over an
+    // id table).
     let ret = LINK_RET.with(|c| c.replace(0));
     if ret != 0 {
         gen.emit_raw(&format!(
-            "if ({cond}) {{ {ds}RECOMP_LOOKUP(0x{target:08X}u)(rdram, ctx); if ((uint32_t)ctx->r[31] != 0x{ret:08X}u) return; }}"
+            "if ({cond}) {{ {ds}ctx->link_return = 0; RECOMP_LOOKUP(0x{target:08X}u)(rdram, ctx); if (!recomp_bal_came_back(ctx, 0x{ret:08X}u)) return; }}"
         ));
     } else {
         gen.emit_raw(&format!("if ({cond}) {{ {ds}RECOMP_LOOKUP(0x{target:08X}u)(rdram, ctx); }}"));
@@ -2342,7 +2345,7 @@ mod tests {
         let mut gen = TestGenerator::new();
         emit_function(&func, &mut gen, &ImportMap::new());
         let out = gen.output.join("\n");
-        assert!(out.contains("RECOMP_LOOKUP(0x08804010u)(rdram, ctx); if ((uint32_t)ctx->r[31] != 0x08804004u) return; }"),
+        assert!(out.contains("RECOMP_LOOKUP(0x08804010u)(rdram, ctx); if (!recomp_bal_came_back(ctx, 0x08804004u)) return; }"),
                 "bal to a mid-entry is a call that resumes when the callee returns to the link address:\n{out}");
         assert!(!out.contains(">= 0) goto L_08804010"), "not a branch into the sibling:\n{out}");
     }

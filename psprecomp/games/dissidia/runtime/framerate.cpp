@@ -567,7 +567,7 @@ void test_describe_fighters() {
 // t=<play ms> down=CROSS+L stick=x,y" on every button change, plus "up" when released).
 std::string button_names(uint32_t b) {
     static const struct { uint32_t m; const char* n; } k[] = {{0x4000, "CROSS"}, {0x2000, "CIRCLE"}, {0x8000, "SQUARE"}, {0x1000, "TRIANGLE"},
-        {0x100, "L"}, {0x200, "R"}, {0x10, "UP"}, {0x40, "DOWN"}, {0x80, "LEFT"}, {0x20, "RIGHT"}, {0x8, "START"}, {0x1, "SELECT"}};
+        {0x100, "L"}, {0x200, "R"}, {0x800, "R2"}, {0x10, "UP"}, {0x40, "DOWN"}, {0x80, "LEFT"}, {0x20, "RIGHT"}, {0x8, "START"}, {0x1, "SELECT"}};
     std::string out;
     for (const auto& e : k) if (b & e.m) { if (!out.empty()) out += "+"; out += e.n; }
     return out;
@@ -576,7 +576,7 @@ void input_debug_frame() {
     if (!g_input_dbg) return;
     uint32_t b = 0, a = 0x8080;
     psp_ctrl_last_sample(&b, &a);
-    const uint32_t face = b & 0xF3F9u;   // buttons only: the stick has its own fields
+    const uint32_t face = b & 0xFBF9u;   // buttons only: the stick has its own fields
     static uint32_t last = 0xFFFFFFFFu;
     static uint64_t presses = 0;
     static std::string shown;
@@ -2848,7 +2848,7 @@ void exb_log(const char* what, uint32_t ctl, bool ran) {
         // one line per burst update at the burst's own 30 Hz rate (identical rows at any frame rate): bt = ms since the burst began,
         // pt = ms since the gauge phase began, gauge = the bar (0..100), vel = its speed, used/edges = presses seen so far
         std::fprintf(stderr, "[EXBG] bt=%.0f pt=%.0f phase=%u gauge=%.2f vel=%.2f used=%d edges=%d btn=%s\n", g_play_ms - t0, ph == 4 ? g_play_ms - p0 : 0.0, ph,
-                     rdf(ctl + 596u), rdf(ctl + 604u), g_exb_used - used0, g_exb_edges - edges0, button_names(b & 0xF3F9u).c_str());
+                     rdf(ctl + 596u), rdf(ctl + 604u), g_exb_used - used0, g_exb_edges - edges0, button_names(b & 0xFBF9u).c_str());
     }
     if (!verbose) return;
     if (n++ > 4000) return;

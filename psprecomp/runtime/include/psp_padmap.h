@@ -15,7 +15,8 @@ namespace padmap {
 
 // The PSP button bits (as sceCtrl) and the camera pseudo-button (not a PSP button: Camera re-center).
 constexpr uint32_t K_SELECT = 0x0001, K_START = 0x0008, K_UP = 0x0010, K_RIGHT = 0x0020, K_DOWN = 0x0040, K_LEFT = 0x0080, K_L = 0x0100,
-                   K_R = 0x0200, K_TRI = 0x1000, K_CIRCLE = 0x2000, K_CROSS = 0x4000, K_SQUARE = 0x8000;
+                   K_R = 0x0200, K_R2 = 0x0800,   // R2: the development kit's second shoulder button, read by mods only
+                   K_TRI = 0x1000, K_CIRCLE = 0x2000, K_CROSS = 0x4000, K_SQUARE = 0x8000;
 constexpr uint32_t CAM = 0x80000000u;
 
 // What a row of the remap screens stands for. The first NUM_BASIC are single PSP buttons; the others are the extras (camera, chords).
@@ -30,6 +31,7 @@ struct Layout { uint32_t in[N_INPUTS]; };   // what each input does: a PSP butto
 // The defaults depend on Controls > L / R Buttons and on PSPRECOMP_SWAP_AB / PSPRECOMP_PAD_L2 / _R2 (set once by the event loop).
 void set_defaults(bool swap_ab, bool lr_triggers, uint32_t l2_mask, uint32_t r2_mask);
 Layout default_layout();
+void set_r2_default(bool on);                       // a game module has a mod on that reads R2: give it a default (left stick click, the R key)
 void set_vr_pad(const std::string& guid);           // the headset's own controllers: the grips are the analog triggers (dodge, dash) and the left stick's click is Select
 Layout layout(const std::string& guid);             // default + this controller's saved changes (settings.ini "pad.<guid>")
 bool layout_is_default(const std::string& guid);
