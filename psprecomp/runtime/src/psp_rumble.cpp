@@ -1,6 +1,7 @@
 // Controller vibration: see include/psp_rumble.h.
 #include "psp_rumble.h"
 #include "psp_env_hot.h"
+#include "psp_settings.h"
 
 #include <SDL.h>
 #ifdef __ANDROID__
@@ -17,10 +18,13 @@
 #include <string>
 #include <vector>
 
-SDL_GameController* psp_rumble_p1_pad();   // psp_event_loop.cpp: the controller player 1 reads (nullptr: keyboard / none)
+// psp_event_loop.cpp: the controller to vibrate (nullptr: none), and whether the device's own vibrator may stand in.
+SDL_GameController* psp_rumble_p1_pad(bool* device);
 
 namespace {
 std::atomic<int> g_level{2};
+std::atomic<bool> g_stop{false}, g_focus{true};
+SDL_JoystickID g_on_pad = -1;                           // the controller that got the last step
 std::mutex g_m;
 struct Req { std::vector<PspRumbleStep> steps; float prio = 0; bool fresh = false; } g_req;
 // the pattern playing (event loop thread only)
@@ -162,14 +166,25 @@ void psp_rumble_event_pattern(int id, const PspRumbleStep* steps, int n, float p
 void psp_rumble(float low, float high, int ms) { const PspRumbleStep st{low, high, ms}; psp_rumble_pattern(&st, 1, std::max(low, high)); }
 
 namespace {
+// The motors off: the pad that got the last step (also after another pad took over) and the device.
+void silence() {
+    if (g_on_pad >= 0) if (SDL_GameController* gc = SDL_GameControllerFromInstanceID(g_on_pad)) SDL_GameControllerRumble(gc, 0, 0, 1);
+    g_on_pad = -1;
+    if (g_device_ran) { device_stop(); g_device_ran = false; g_still_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(150); }
+}
 void play_step(const PspRumbleStep& r) {
     const float k = scale();
     if (k <= 0) return;
-    bool done = false;
-    if (SDL_GameController* gc = psp_rumble_p1_pad())
+    bool done = false, device = true;
+    SDL_GameController* gc = psp_rumble_p1_pad(&device);
+    const SDL_JoystickID id = gc ? SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(gc)) : -1;
+    if (g_on_pad >= 0 && g_on_pad != id) silence();
+    if (gc) {
         done = SDL_GameControllerRumble(gc, static_cast<Uint16>(std::min(1.f, r.low * k) * 65535.f), static_cast<Uint16>(std::min(1.f, r.high * k) * 65535.f),
                                         static_cast<Uint32>(r.ms + 20)) == 0;   // (+20 ms: no gap before the next step starts)
-    if (!done) {
+        if (done) g_on_pad = id;
+    }
+    if (!done && device) {
         if (r.low <= 0.f && r.high <= 0.f) { device_stop(); done = true; }
         else g_device_ran |= done = device_vibrate(std::max(r.low, r.high) * k, r.ms + 20);
     }
@@ -177,8 +192,28 @@ void play_step(const PspRumbleStep& r) {
 }
 }  // namespace
 
+void psp_rumble_stop() {
+    static const bool old = [] { const char* e = ENV_HOT("PSPRECOMP_RUMBLE_STOP_OLD"); return e && *e && *e != '0'; }();   // =1: a pattern plays on
+    if (old) return;
+    std::lock_guard<std::mutex> lk(g_m);
+    g_req.fresh = false; g_busy_until = {};
+    g_stop = true;
+}
+void psp_rumble_focus(bool on) {
+    static const bool old = ENV_HOT("PSPRECOMP_RUMBLE_STOP_OLD") != nullptr;
+    g_focus = on || old;
+    if (!on) psp_rumble_stop();
+}
+
 void psp_rumble_pump() {
     const auto now = std::chrono::steady_clock::now();
+    // The settings menu opening ends what plays (its own taste of a strength comes later and plays).
+    static bool menu = false;
+    const bool menu_now = psp_settings_menu_open();
+    if (menu_now && !menu) psp_rumble_stop();
+    menu = menu_now;
+    if (g_stop.exchange(false)) { g_play.clear(); silence(); }
+    if (!g_focus) { std::lock_guard<std::mutex> lk(g_m); g_req.fresh = false; }
     // Test aid: PSPRECOMP_TEST_RUMBLE=1 plays a pattern with a pause step every 2 s (exercises play + stop on the device vibrator).
     static const bool test = [] { const char* e = ENV_HOT("PSPRECOMP_TEST_RUMBLE"); return e && *e && *e != '0'; }();
     static std::chrono::steady_clock::time_point test_next = now + std::chrono::seconds(5);
@@ -197,8 +232,7 @@ void psp_rumble_pump() {
     if (g_play.empty() || now < g_step_end) return;
     if (++g_step >= g_play.size()) {   // the pattern is over: make sure the motors stop
         g_play.clear();
-        if (SDL_GameController* gc = psp_rumble_p1_pad()) SDL_GameControllerRumble(gc, 0, 0, 1);
-        if (g_device_ran) { device_stop(); g_device_ran = false; g_still_at = now + std::chrono::milliseconds(150); }
+        silence();
         return;
     }
     play_step(g_play[g_step]);

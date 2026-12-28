@@ -20,6 +20,7 @@ Everything about the game itself, the native build and the modding tools, in one
 - [retroachievements.md](retroachievements.md): RetroAchievements (login, when achievements pause, how it works).
 - [discord.md](discord.md): Discord Rich Presence (mode, fighters, stage, the other players on your Discord profile).
 - [controllers.md](controllers.md): controllers, keyboard and mouse.
+- [vibration.md](vibration.md): controller vibration: every event, its strength and length, when nothing vibrates.
 - [split-screen.md](split-screen.md): 2 to 4 players on one PC: setting it up, how it works, switches.
 - [training.md](training.md): Training mode options.
 - [startup.md](startup.md): where the start-up time goes, splash, cloud prompts.

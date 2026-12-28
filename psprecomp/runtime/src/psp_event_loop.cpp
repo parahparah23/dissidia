@@ -595,7 +595,15 @@ void test_fill_pad(SDL_GameController* gc, PspInputSample* out) {
     out->pad_rstick_map = "Right analog";
 }
 }  // namespace
-SDL_GameController* psp_rumble_p1_pad() { return test_p1_pad(); }   // psp_rumble.cpp (event loop thread)
+// psp_rumble.cpp (event loop thread): player 1's controller, or none when he plays on the keyboard or the screen (the pad
+// lying there stays still; on a phone the screen's player gets the phone). PSPRECOMP_RUMBLE_DEVICE_OLD=1: the last pad.
+SDL_GameController* psp_rumble_p1_pad(bool* device) {
+    static const bool old = env_flag("PSPRECOMP_RUMBLE_DEVICE_OLD");
+    *device = true;
+    if (!old && g_last_device == 1 && keyboard_player() == 0 && !psp_settings_menu_open()) { *device = false; return nullptr; }
+    if (!old && g_last_device == 2 && g_last_pad == PSP_TOUCH_PAD_ID) return nullptr;
+    return test_p1_pad();
+}
 
 // ---- Test Controls (Settings > Controls): the input a player would give the game, readable while the menu hides it ----
 void psp_input_set_local_players(int n) { g_local_n.store(n >= 2 && n <= 4 ? n : 0, std::memory_order_relaxed); }   // the event loop hands the pads over
@@ -1054,6 +1062,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
                          ev.window.data1, ev.window.data2, dw, dh);
         }
         if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+            if (!env_flag("PSPRECOMP_PAD_BACKGROUND")) psp_rumble_focus(false);
             psp_audio_set_window_focused(false);
             // KEYUP is not delivered after focus loss; release keyboard
             // state so no key sticks. Pads are muted by publish_input() while unfocused.
@@ -1062,7 +1071,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
             g_kb_arrows = 0;
             publish_input();
         }
-        if (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) { psp_audio_set_window_focused(true); publish_input(); }  // pads listen again
+        if (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) { psp_rumble_focus(true); psp_audio_set_window_focused(true); publish_input(); }  // pads listen again
         return;
     default:
         return;

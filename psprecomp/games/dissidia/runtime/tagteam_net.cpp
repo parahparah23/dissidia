@@ -1878,6 +1878,7 @@ int dissidia_ttnet_pause_menu(int* sel) { if (!g_running || g_pm_off) return 0; 
 bool dissidia_ttrb_coming() { return rb_battle() && !g_standdown; }   // (also while the battle's intro runs)
 bool dissidia_ttrb_mode() { return dissidia_ttrb_coming() && dissidia_tagteam_rb_gate(); }
 uint32_t dissidia_ttrb_frame() { return g_running ? g_F : 0xFFFFFFFFu; }
+uint32_t dissidia_ttrb_settled() { return std::min(g_rb_floor, g_rb_from); }   // (rb_from: a correction not run yet)
 bool dissidia_ttrb_take(uint32_t* from) {   // a late real word differed from the guess: the frame to re-simulate from (once)
     hold_promote();
     if (g_rb_from == 0xFFFFFFFFu) return false;

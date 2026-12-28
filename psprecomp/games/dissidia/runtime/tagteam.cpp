@@ -19909,6 +19909,16 @@ void dissidia_split_fx_culled(uint32_t h) {   // netplay.cpp: the cull test has 
     uint32_t f[8] = {}; const int n = all_fighters(f); for (int i = 0; i < n; i++) if (f[i] != g_split_tind_of && ok(f[i], 0x12D0) && rd(f[i] + ACT_TIND) == h) { tind_show(f[i], false); return; }
 }
 uint32_t dissidia_split_view_fighter() { const uint32_t a = dissidia_tagteam_split_views() ? split_view_actor(g_split_view) : 0u; return ok(a, 0x12D0) ? a : 0u; }
+// rumble.cpp: the fighter of the person on player 1's controller (not always the slot fighter: a KO flow swaps seats), and
+// every fighter of the battle (a 12-player one has more than dissidia_tagteam_fighters lists). Read only.
+uint32_t dissidia_split_person1() { const uint32_t a = dissidia_tagteam_split_views() ? split_view_actor(0) : 0u; return ok(a, 0x12D0) ? a : 0u; }
+int dissidia_tagteam_all_fighters(uint32_t* out, int max) {
+    int n = 0;
+    if (!g_bs || !g_ram) return 0;
+    for (int k = 0; k < 2 && n < max; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0)) out[n++] = a; }
+    for (int i = 0; i < g_nextra && n < max; i++) if (g_extra[i].started && ok(g_extra[i].actor, 0x12D0)) out[n++] = g_extra[i].actor;
+    return n;
+}
 uint32_t dissidia_split_player1() { const uint32_t a = dissidia_tagteam_split_views() ? split_main_actor() : 0u; return ok(a, 0x12D0) ? a : 0u; }
 bool battle_pause_open() { return g_bs && g_ram && g_pause_bs == g_bs && ok(g_pause_ctl, 16) && rd(g_pause_ctl + 4u) != 0 && rd(g_pause_ctl + 12u) != 0; }   // the battle's pause list is up (its control: +4 open, +12 the owner; as training.cpp)
 int dissidia_tagteam_split_passes() { const int n = dissidia_tagteam_split_views(); return n > 1 && !battle_pause_open() ? n : 0; }   // framerate.cpp: the frames that draw one gameplay frame (the pause menu fills the window)

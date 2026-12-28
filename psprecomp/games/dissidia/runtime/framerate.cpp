@@ -977,7 +977,7 @@ uint32_t dissidia_tagteam_menu_pad(uint32_t raw);   // tagteam_menu.cpp: the CPU
 uint32_t dissidia_training_pad(uint32_t raw);   // training.cpp: Training mode's options panel takes the pad while it is open
 bool dissidia_training_ai_skip(uint32_t brain);
 void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint32_t f[4], int idle, float age);
-void dissidia_rumble_frame(uint8_t* rdram, bool running);   // rumble.cpp
+void dissidia_rumble_frame(uint8_t* rdram, bool running, bool paused);   // rumble.cpp
 void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool running);   // touch_moves.cpp
 void dissidia_cheats_frame(uint8_t* rdram);   // cheats.cpp
 void dissidia_achievements_frame(float ticks);   // achievements.cpp
@@ -1695,7 +1695,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_cheats_frame(rdram);   // cheats.cpp: Settings > Cheats
     dissidia_achievements_frame(overlay_id() == 1 ? g_logic_step : g_ticks);   // achievements.cpp: RetroAchievements
     dissidia_saveguard_frame(rdram);   // saveguard.cpp: a battle never changes a loadout in the save
-    dissidia_rumble_frame(rdram, battle_running() && g_battle_age > 0.f);   // rumble.cpp: controller vibration on hits / breaks / KOs (view only)
+    dissidia_rumble_frame(rdram, battle_running() && g_battle_age > 0.f, g_hud_pause_hold);   // rumble.cpp: controller vibration on hits / breaks / KOs (view only)
     if (!battle_running() || g_logic_step > 0.f) {   // touch_moves.cpp: which on-screen move buttons to offer (view only)
         const uint32_t mgr = r32(UI_MGR_PTR);
         dissidia_touch_moves_frame(rdram, ctx, battle_running() && g_battle_age > 0.f && !(ok(mgr) && g_ram[psp_off((mgr + 34u))] != 0));

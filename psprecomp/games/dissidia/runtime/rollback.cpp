@@ -77,6 +77,8 @@ void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, st
 bool dissidia_rbj_live_task(uint32_t fn);
 uint32_t dissidia_camera_manager();   // camera.cpp
 int dissidia_tagteam_fighters(uint32_t* out, int max);   // tagteam.cpp: every fighter of a tag battle (0 otherwise)
+void dissidia_rumble_resim(uint32_t frame);              // rumble.cpp: a re-simulated frame's vibration events
+uint32_t dissidia_comm_rb_settled(); uint32_t dissidia_ttrb_settled();   // frames below this are never re-simulated
 bool dissidia_step_pending_run(uint8_t* rdram, bool drop);   // framerate.cpp: the step call deferred out of a drawn-only pass (true = it ran now)
 uint64_t dissidia_ui_live_calls();                        // framerate.cpp: live UI updates so far
 void dissidia_ui_run_between(uint8_t* rdram, recomp_context* ctx);   // framerate.cpp
@@ -475,7 +477,7 @@ void P_resim_end() {
     dissidia_battle_age_set(g_age_live);
 }
 void P_resim_pre(recomp_context* ctx, uint32_t f) { if (P_tt()) dissidia_ttrb_resim_pre(ctx, f); else dissidia_comm_rb_resim_pre(f); }
-void P_resim_post(uint32_t f) { if (P_tt()) dissidia_ttrb_resim_post(f); else { dissidia_comm_rb_resim_post(f); if (!age_old()) dissidia_battle_age_set(dissidia_battle_age() + 2.0f); } }
+void P_resim_post(uint32_t f) { if (P_tt()) dissidia_ttrb_resim_post(f); else { dissidia_comm_rb_resim_post(f); if (!age_old()) dissidia_battle_age_set(dissidia_battle_age() + 2.0f); } dissidia_rumble_resim(f); }
 void P_stats(uint64_t* a, uint64_t* b, uint64_t* c) { if (P_tt()) dissidia_ttrb_stats(a, b, c); else dissidia_comm_rb_stats(a, b, c); }
 bool P_rs_take(uint32_t* f) { return P_tt() ? dissidia_ttrb_rs_take(f) : dissidia_comm_rs_take(f); }
 bool P_rs_host() { return P_tt() ? dissidia_ttrb_rs_host() : dissidia_comm_rs_host(); }
@@ -4217,6 +4219,13 @@ namespace { namespace rb { bool force_here() { static const bool ho = ENV_HOT("P
 void dissidia_rb_fw_dump(uint32_t frame) { rb::fw_dump(frame); }
 bool dissidia_rb_battle_live() { return rb::fight_phase(); }
 uint32_t dissidia_rb_battle_phase() { return rb::battle_phase(); }
+// rumble.cpp: the gameplay frame that just ran (the number its undo record has) and the first frame that can still be
+// simulated again; false = no rollback runs.
+bool dissidia_rb_event_clock(uint32_t* frame, uint32_t* settled) {
+    if (!rb::tracking || !P_mode()) return false;
+    *frame = P_frame() - 1u; *settled = P_tt() ? dissidia_ttrb_settled() : dissidia_comm_rb_settled();
+    return true;
+}
 bool dissidia_rb_fight_on() { return rb::rb_fight_on(); }   // rb_journal.cpp   // bs+72: 3 the fight, 4+ its finish (0xFFFF: no battle)
 bool dissidia_rb_ready() { return rb::tracking && !rb::learning; }
 bool dissidia_rb_repaired() { return rb::st.rs_applied != 0; }   // (a resync was applied in this fight)
