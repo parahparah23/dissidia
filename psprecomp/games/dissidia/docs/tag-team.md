@@ -60,7 +60,7 @@ in Dec 2026; the text may still name them ("Batch forty-two", "round 7"). To rea
 - **Dark view during a second partner EX Burst** (reported by the PR #117 author, not seen on a device).
 - **Accessories: forced negative test** that a call-in never gets the original fighter's conditional boosts (code read + logs say per fighter).
 - **TODO (user 30 Nov, LOW PRIORITY): scene / HUD split, then FSR 2/3.** Foundation: render the 3D scene into its own image and draw the 2D HUD / menus afterwards at native resolution, so temporal upscaling and frame generation never touch (smear) the HUD or menus (the user's rule). Our runtime tells 2D (through-mode) from 3D draws; risk: retail effects that mix them (screen copies, 2D sprites over the scene). On top of it: FSR 2/3 temporal upscaling (MIT; needs depth, per-pixel motion vectors from the per-draw previous/current matrices we already record for the 30 Hz interpolation, camera jitter) and FSR 3 frame generation (has a HUD-less input; compare with the Frame Generation row, [frame-rate.md](frame-rate.md#frame-generation)). FSR 1 (spatial) was done separately (branch fsr1). DLSS: not planned (NVIDIA only).
-  The scene / HUD split now exists for battles (`psp_ge_draw.h`, used by frame generation: [frame-rate.md](frame-rate.md#frame-generation)); it copies the scene before the UI draw task, it does not draw the HUD at native resolution.
+  The scene / HUD split now exists for battles (`psp_ge_draw.h`, used by frame generation: [frame-rate.md](frame-rate.md#frame-generation)); it copies the scene before the UI draw task. Since 28 Dec the fight HUD has its own picture at the HUD Resolution setting (`hud_scale`), drawn over the scaled scene.
 
 ### Done, still cited from the code
 

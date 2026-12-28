@@ -248,6 +248,9 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Frame replay with HDR highlights: picture and highlight layer drawn both ways, and a fight played with the replay whose shown layer has light above white | `tagteam_test.py --only sp_replay_hdr` (`--env PSPRECOMP_TAKE_HDR_OLD=1` fails it) |
 | Frame replay in a tag battle with tag rollback: two copies at 120 fps, 60 ms link | `tagteam_test.py --only mp_rb_tag_replay` (`--env PSPRECOMP_NET_MIXED30_TAG=0` fails it; needs `xvfb-run` and Vulkan) |
 | The target ring is round and on the target in a tall window (a phone upright) | `tagteam_test.py --only sp_lock_ring` (in `--baseline`; `PSPRECOMP_LOCK_RING_TALL_OLD=1` fails it) |
+| The target ring, not the game's own marker, also with more textures than the name table holds | the same check (`PSPRECOMP_TEXIDS_OLD=1` fails it). A `[LOCKRING] the game's own marker is shown` line in a player's log says why it came back |
+| The fight HUD stays sharp at a low resolution scale | `tagteam_test.py --only sp_sharp_hud` (`PSPRECOMP_HUD_SCALE=0` fails it) |
+| Marks over the heads, lines and ring follow the fighters on generated pictures | `fg_check.py run --cases layer` (`PSPRECOMP_FG_LAYER_POSE_OLD=1` fails it) |
 | Online team battle: both copies decide the match at the same frame, 300 ticks into the last finish | `tagteam_test.py --only mp_match_end` (in `--baseline`; `PSPRECOMP_TAGTEAM_KODECIDE_OLD=1` fails it) |
 | The display server goes away in a fight (the desktop session ends): the game ends at once, no crash, no stuck process | `tools/x11_gone_test.py --work W` (`--env PSPRECOMP_X11EXIT_OLD=1` fails it) |
 | Online with 30 Hz logic turned off on both copies / on one: the fight still runs at 30 Hz logic and stays in step | `rollback_suite.py run --only det_logic30_off,det_logic30_off_one` (`RBQA_ENV=PSPRECOMP_NET_LOGIC30_OLD=1` fails both; the speed checks need a quiet computer) |

@@ -148,6 +148,15 @@ the first two.
 | `PSPRECOMP_FRAME_GEN_QUALITY` | `quality`, `balanced` (default), `performance` | Frame Gen Mode |
 | `PSPRECOMP_MAKO_FG_DIR` | folder | MAKO FG's files there instead of the data folder; nothing already in it is replaced |
 | `PSPRECOMP_LSFG_DLL` | path | This `Lossless.dll` instead of the search through Steam's libraries |
+| `PSPRECOMP_FG_LAYER_POSE_OLD` | `=1` | Opt-out: overhead marks, target lines and the target ring stay where the real frame had them on a generated picture (fg_check `layer` fails) |
+| `PSPRECOMP_FG_FILL_SHORT_OLD` | `=1` | Opt-out: Fill that misses more pictures than it can generate keeps the full-rate schedule (nearly every generated picture comes too late) |
+| `PSPRECOMP_FG_POLL_OLD` | `=1` | Opt-out: the generator's answer is looked for at every 8th draw instead of once a millisecond (slow on Android) |
+| `PSPRECOMP_FG_PRIORITY` | `0` | Android: the generator's Vulkan queue at normal instead of high priority |
+| `PSPRECOMP_FG_SIZE` / `PSPRECOMP_FG_MAX` | 10..100 / 1..3 | Test: the generator's picture size in percent / the most pictures made per real frame |
+| `PSPRECOMP_FG_TEST_CYCLE` | `<secs>:<size>/<most>;…` | Test: steps through such settings in one fight (`[FGCYCLE]` lines; most 0 = real frames only). With `PSPRECOMP_FG_TEST_GATE=1` |
+| `PSPRECOMP_HUD_SCALE` | percent, `0` | Overrides HUD Resolution (`hud_scale`): the fight HUD's own picture; `0` = drawn into the scene's as before (`sp_sharp_hud` fails) |
+| `PSPRECOMP_TEXIDS_OLD` | `=1` | Opt-out: only the 512-place table of texture names; two textures in one place lose a name, and the game's lock marker returns in place of the target ring |
+| `PSPRECOMP_TEST_TEXIDS_ONE` | `=1` | Test (`sp_lock_ring`): all textures share one place of that table |
 | `PSPRECOMP_FG_TIMING` | any | Our helpers (`psprecomp-fg-*`) log their GPU time, 128 batches at a time (the last ones only if the context is closed) |
 | `PSPRECOMP_FG_SPLIT` | `1` | Test: split scene and HUD from the start, without frame generation |
 | `PSPRECOMP_TEST_QUEUE_IMAGE_FAIL` | `N` | Test: the first `N` present queue images fail to be made (frame generation must go off and say so) |
