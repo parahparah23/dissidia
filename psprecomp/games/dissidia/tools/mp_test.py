@@ -25,6 +25,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -91,6 +92,8 @@ class Copy:
         if FAST:
             env.update(self.fast_env)
         env.update(self.env)
+        if os.environ.get('MP_NODRAW'):   # no GL draw calls (the game's own drawing code still runs): with several copies on one card the pictures were most of a frame
+            env.setdefault('PSPRECOMP_NO_RASTER', '2')
         peers = env.get('PSPRECOMP_ADHOC_PEERS', '')
         if netmode == 'lan' and peers and all(q.startswith('127.') for q in peers.split(',')):
             env.setdefault('PSPRECOMP_ADHOC_TEST_LOCAL', '1')   # every copy runs here: the desktop and the server, testing at the same time on the same ports, joined each other's rooms (28 Dec)
@@ -121,6 +124,9 @@ class Copy:
             return ''
 
     def cmd(self, line):
+        p = line.split()
+        if XF > 1 and p[0] in ('A', 'A2', 'B') and len(p) > 2 and not getattr(self, 'real', False):   # a press lasts as long in the match's time as before
+            line = ' '.join(p[:-1] + [str(max(34, int(p[-1]) // XF))])
         with socket.create_connection(('127.0.0.1', PORT[self.side]), timeout=15) as s:
             s.sendall(line.encode() + b'\n')
             return s.makefile('rb').readline().decode(errors='replace').strip()
@@ -174,9 +180,34 @@ def battle_until(c, at, t0, over=lambda: False):
         time.sleep(min(0.2, max(0.02, at - now)) if now is not None else 0.2)
 
 
+REAL_TIME = re.compile(r'LAG|GE_SLOW|TV_DELAY|SLOWMO|NET_LOSS')   # switches that count real milliseconds: such a match keeps the normal speed
+XF = 1   # how many times real time the match runs (fight_speed)
+
+
+def fight_speed(cs):
+    """The whole match (loading, intro, fight, result) at MP_BATTLE_FF x real time (28 Dec: the fights ran at 1x and were most of the regression's time); 1 with simulated lag."""
+    global XF
+    XF = 1 if any(REAL_TIME.search(k) for c in cs for k in c.env) else max(1, int(os.environ.get('MP_BATTLE_FF', '10')))
+    def send():
+        for c in cs:
+            try: c.cmd('FF 120000 %d' % XF if XF > 1 else 'FF 0')
+            except OSError: pass
+    send()
+    if XF > 1 and not getattr(cs[0], 'keeper', None):   # one FF lasts at most 120 s
+        def keep():
+            while any(c.proc and c.proc.poll() is None for c in cs):
+                time.sleep(50); send()
+        cs[0].keeper = threading.Thread(target=keep, daemon=True); cs[0].keeper.start()
+
+
+def nap(secs):
+    """secs of the match's time."""
+    time.sleep(secs / XF)
+
+
 def battle_nap(c, secs):
     """At least `secs` of wall time, and `secs` of copy c's battle: a slow PC gets more wall time, until the battle is over (its clock stands still for 5 s)."""
-    end = time.time() + secs; run = 0.0; last = c.clock(); moved = time.time()
+    end = time.time() + secs / XF; run = 0.0; last = c.clock(); moved = time.time()
     while time.time() < end or (last is not None and run < secs and time.time() - moved < 5):
         yield
         now = c.clock()
@@ -285,13 +316,13 @@ def walk(a, b, slack=0.0, menu_mode=None, shots=None):   # slack: extra seconds 
 
 
 def exercise(a, b, secs, moves=MOVES):
-    end, i = time.time() + secs, 0
-    while time.time() < end:
+    i = 0
+    for _ in battle_nap(a, secs):
         for c, off in ((a, 0), (b, 3)):
             kind, arg = moves[(i + off) % len(moves)]
             c.cmd(('A ' if kind == 'A' else 'A2 ' if kind == 'R' else 'B ') + arg)
         i += 1
-        time.sleep(0.7)
+        nap(0.7)
 
 
 # log lines that say the lock-step battle runs: plain battles link the two copies' pads, a tag battle prints its network delay

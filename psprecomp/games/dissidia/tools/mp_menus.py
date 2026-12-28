@@ -97,6 +97,7 @@ def main(argv):
     ap = parser()
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True)
+    f.LOGF[0] = os.path.join(out, 'harness.log')
     work = os.path.abspath(os.path.expanduser(a.work))
     kv = lambda s: dict(x.split('=', 1) for x in s.split() if '=' in x)
     m.configure_fast('plain')   # no preset lobby: the host chooses in the menu
@@ -279,9 +280,7 @@ def main(argv):
                 x.lobby_enter(list(both), out)
             finally:
                 done.set()
-            if a.ff:
-                for c in both:
-                    c.cmd('FF 0')
+            m.fight_speed(both)
             f.log('in the lock-step battle')
             time.sleep(a.secs); m.shot(A, out, 'd_A_battle'); m.shot(B, out, 'd_B_battle')
             if a.post_cross:   # team flow too: the fight ends by itself (PSPRECOMP_TAGTEAM_DEBUG_LOWHP=<s>), Cross on every copy through the result / end-of-battle screens, shots every ~12 s
@@ -996,8 +995,7 @@ def ffa_flow(a, cs, S, out):
                 raise RuntimeError('the battle never started')
         finally:
             done.set()
-        if a.ff:
-            for c in cs: c.cmd('FF 0')
+        m.fight_speed(cs)
         f.log('in the lock-step battle')
     to_battle(0)
     if a.newroom:
@@ -1011,19 +1009,19 @@ def ffa_flow(a, cs, S, out):
         while time.time() < t_end and not all(back(c) for c in cs):
             for c in cs:
                 if c.side not in res_shot and f.count(c, r'\[FFARES\] the result screen is up') > n_res[c.side]:
-                    res_shot.add(c.side); time.sleep(0 if a.one_cross else 4.0); m.shot(c, out, 'r%d_result_%s' % (rnd, c.side))
+                    res_shot.add(c.side); m.nap(0 if a.one_cross else 4.0); m.shot(c, out, 'r%d_result_%s' % (rnd, c.side))
                 if not back(c) and c.side not in res_shot and f.count(c, r'\[FFARES\] result of the battle') > 0 and f.count(c, r'\[FFARES\] the result screen is up') <= n_res[c.side]:
                     continue   # (the result is decided, its screen not up yet: no Cross that would skip it)
                 if a.one_cross and f.count(c, r'\[FFARES\] Cross: the result screen is left') >= rnd: continue
                 if not back(c) and time.time() >= TAG_HOLD.get(c.side, 0):   # (a Cross inside its --tagmenu SELECT hold would pick bench place 3)
                     try: c.cmd('B %X %d' % (m.BTN['cross'], 30 if a.one_cross else 120))   # (--one-cross: a quick tap)
                     except OSError: pass
-            time.sleep(0.4 if a.one_cross else 3.0)   # (--one-cross: an eager player, pressing while the retail scene still counts)
+            m.nap(0.4 if a.one_cross else 3.0)   # (--one-cross: an eager player, pressing while the retail scene still counts)
         if not all(back(c) for c in cs):
             for c in cs: m.shot(c, out, 'r%d_notback_%s' % (rnd, c.side))
             raise RuntimeError('round %d: not every copy came back to the players screen' % rnd)
         f.log('round %d: every copy is back on the players screen' % rnd)
-        time.sleep(2.0)
+        m.nap(2.0)
         to_battle(rnd)
     if a.post_cross:
         k = 0
@@ -1032,7 +1030,7 @@ def ffa_flow(a, cs, S, out):
                 if time.time() < TAG_HOLD.get(c.side, 0): continue   # (its --tagmenu hold is running)
                 try: c.cmd('B %X 120' % m.BTN['cross'])
                 except OSError: pass
-            time.sleep(3.0); k += 1
+            m.nap(3.0); k += 1
             if k % 4 == 0:
                 for c in cs: m.shot(c, out, 'pc%02d_%s' % (k, c.side))
         for c in cs: m.shot(c, out, 'post_%s' % c.side)
@@ -1044,12 +1042,12 @@ def ffa_flow(a, cs, S, out):
                     c.cmd('A 128 0 1000')   # (the stick: the D-pad does not walk in a fight)
                     if k % 3 == 2: c.cmd('B %X 120' % 0x8000)   # (Square; not at every step, or he never gets near)
                 except OSError: pass
-            time.sleep(0.8)
+            m.nap(0.8)
     else:
         if a.exit_menus and a.kill:   # (--secs counts from the kill)
             t_end = time.time() + 300
-            while time.time() < t_end and all(c.proc and c.proc.poll() is None for c in cs): time.sleep(0.5)
-        for _ in m.battle_nap(next((c for c in cs if c.proc and c.proc.poll() is None), cs[0]), a.secs): time.sleep(0.5)
+            while time.time() < t_end and all(c.proc and c.proc.poll() is None for c in cs): m.nap(0.5)
+        for _ in m.battle_nap(next((c for c in cs if c.proc and c.proc.poll() is None), cs[0]), a.secs): m.nap(0.5)
     if a.exit_menus:
         live = [c for c in cs if c.proc and c.proc.poll() is None]
         for c in live: m.shot(c, out, 'x0_%s' % c.side)
@@ -1057,7 +1055,7 @@ def ffa_flow(a, cs, S, out):
             for c in live:
                 try: c.cmd('B %X 120' % m.BTN['circle'])
                 except OSError: pass
-            time.sleep(3.0)
+            m.nap(3.0)
             for c in live: m.shot(c, out, 'x%d_%s' % (k, c.side))
         return 0
     for c in cs: m.shot(c, out, 'i_%s_battle' % c.side)

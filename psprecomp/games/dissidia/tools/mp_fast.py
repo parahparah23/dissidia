@@ -29,6 +29,7 @@ sys.path.insert(0, HERE)
 # mode -> (host lobby record mode, size, tag modes on)
 LOBBY = {'plain': None, 'team2': (1, 2), 'team3': (1, 3), 'tagduel': (2, 1), 'ffa': (3, 4), 'duel': (0, 1)}
 TS = [0.0]
+LOGF = [None]   # OUT/harness.log: the steps with their times
 
 
 def t0():
@@ -37,6 +38,8 @@ def t0():
 
 def log(msg):
     print('[mp_fast] +%5.1fs %s' % (time.time() - TS[0], msg), file=sys.stderr, flush=True)
+    if LOGF[0]:
+        with open(LOGF[0], 'a') as fh: fh.write('+%5.1fs %s\n' % (time.time() - TS[0], msg))
 
 
 def fast_env(side, mode, fill=False):
@@ -336,9 +339,7 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
     while time.time() < end:                                                                                              # "Next" on the opponent pages until the lock-step runs
         busy = [c for c in both if not any(x in c.text() for x in m.IN_BATTLE)]
         if not busy:
-            if ff:
-                for c in both:
-                    c.cmd('FF 0')
+            m.fight_speed(both)
             log('in the lock-step battle')
             return
         time.sleep(1.5)
@@ -513,9 +514,7 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None, rights=None):
             x.lobby_enter(cs, shots)
     finally:
         done.set()
-    if ff:
-        for c in cs:
-            c.cmd('FF 0')
+    m.fight_speed(cs)
     log('in the lock-step battle')
 
 
@@ -565,6 +564,7 @@ def main(argv):
     work = os.path.abspath(os.path.expanduser(a.work))
     workb = os.path.abspath(os.path.expanduser(a.work_b or a.work))
     kv = lambda s: dict(x.split('=', 1) for x in s.split() if '=' in x)
+    LOGF[0] = os.path.join(out, 'harness.log')
     m.configure_fast(a.mode)
     udp = 49600 + 64 * a.slot
     names = 'ABCDEFGH'[:a.n]

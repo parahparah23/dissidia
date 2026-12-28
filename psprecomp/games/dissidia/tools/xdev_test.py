@@ -769,8 +769,8 @@ def lobby_enter(cs, shots):
 
 
 def exercise_all(cs, secs):
-    end, i = time.time() + secs, 0
-    while time.time() < end:
+    i = 0
+    for _ in m.battle_nap(cs[0], secs):
         for k, c in enumerate(cs):
             kind, arg = m.MOVES[(i + 3 * k) % len(m.MOVES)]
             try:
@@ -782,7 +782,7 @@ def exercise_all(cs, secs):
             except OSError:
                 pass
         i += 1
-        time.sleep(0.7)
+        m.nap(0.7)
 
 
 # --mode plain: the plain Group Battle (comm pad link, comm_battle.cpp): 2 humans fight, the others watch (role 1);
