@@ -206,6 +206,20 @@ calls GL directly, so introducing Vulkan means first isolating the GL calls.
 
 **Custom GPU drivers and ray query on Android (2026-11-12, RP6 Adreno 740):** `psp_gpu_driver.cpp` + libadrenotools load a Turnip driver (Settings > GPU Driver, live download list). Mesa Turnip v26.0.0 R8 comes up as "Turnip Adreno (TM) 740, Vulkan 1.4.335" and the game renders the title screen on it. The phone's own driver (Vulkan 1.3.128) already exposes `VK_KHR_ray_query` + `VK_KHR_acceleration_structure` on this device, so the earlier "no ray query on Adreno 740" note was wrong; `psp_vk_rt.cpp` and the `RtAccel` path are now compiled and enabled on Android (the compute test shader there is optional: Android has only the SPIR-V cache). Ray query initialises (`[VKGL] ray query: available`); shadows in a real fight on the phone are not verified yet, and the ray-query fragment variant needs its SPIR-V in `vk_cache/` like every other shader (a desktop run with ray-traced shadows fills it).
 
+**Drivers compared** (Settings > Drivers > Compare Drivers, 28 Dec; 3v3 benchmark, no ray tracing; average fps, slowest second on Medium):
+
+| Device | Driver | Medium | High | Slowest second |
+|---|---|---|---|---|
+| RP6 (Adreno 740) | Turnip v27.0.0 R4 (StevenMXZ), 2 runs | 77 | 49 | 64 |
+| | the phone's own (1.3.128) | 68 | 40 | 63 |
+| | stable-turnip-sync V2 (whitebelyash) | 68 | 42 | 45 |
+| | Turnip v26.0.0 R8 (K11MCH1), 2 runs | 67 | 42 | 45 |
+| | Purple Turnip T31v2 (MrPurple666) | 53 | - | 40 |
+| Pixel 10 Pro Fold (PowerVR DXT-48-1536) | the phone's own (1.4.344) | 65 | 17 | 61 |
+| | FreePVR 079c657e | 28 | 13 | 11 |
+
+FreePVR draws the fight correctly and passes the test pictures. A second run with its shaders already compiled was no faster (Medium 18).
+
 **Turnip draws straight to memory on the Adreno 730-799.** Turnip guesses per render pass between tiles and direct drawing, and guesses tiles for ours. `open_vulkan` sets
 `TU_DEBUG=sysmem` unless it is set already. RP6 (Adreno 740, Turnip 26.0.0 R8), GPU ms a frame, own guess -> direct, the same picture: Low, Order's Sanctuary 3.85 -> 2.60, Crystal Tower
 4.24 -> 3.42; Automatic with ray tracing 6.77 -> 6.09; Medium 9.40 -> 8.94, Crystal World 10.81 -> 9.58 (86 -> 95 fps); High 22.3 -> 21.8. Forced tiles are slower still (5.16 on the Crystal
