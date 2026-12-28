@@ -68,6 +68,12 @@ bool g_available = false;
 std::string g_why = "Frame generation is not ready yet.";
 
 constexpr int kOut = 3;   // generated frames between two real ones, at most (4x)
+// Test aids PSPRECOMP_FG_SIZE=<10..100> (percent of the generator's picture size) and PSPRECOMP_FG_MAX=<1..3> (Fill: generated frames per real one)
+void small(int* w, int* h) {
+    static const int k = [] { const char* e = std::getenv("PSPRECOMP_FG_SIZE"); return e ? std::clamp(std::atoi(e), 10, 100) : 100; }();
+    if (k < 100) { *w = std::max(1, *w * k / 100) & ~1; *h = std::max(1, *h * k / 100) & ~1; }
+}
+int fill_most() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_FG_MAX"); return e ? std::clamp(std::atoi(e), 1, kOut) : kOut; }(); return v; }
 using vkgl::present_now_ms;
 
 // The host process and the worker thread's answer. A thread still busy with an abandoned one keeps it alive and ends it.
@@ -85,6 +91,7 @@ struct Images {
     vkgl::SharedImage src[2], out[kOut];
     GLuint src_fbo[2] = {}, read_fbo = 0;       // the shared images are only ever blitted into: they are no colour attachments
     GLuint comp_tex = 0, comp_fbo = 0;          // the scene with the HUD over it, the picture presented
+    int cw = 0, ch = 0, hw = 0, hh = 0;         // its size, and that of held[0] and [1]: w x h, or the sharp HUD's
     // Copies for a later collect, the game draws over its own: [0] the HUD, [1] the HUD over white; with a test aid also
     // [2] the previous real scene and [3] this one
     GLuint held[4] = {}, held_fbo[4] = {};
@@ -129,6 +136,7 @@ struct State {
     int refused_w = 0, refused_h = 0;
     FgPending pend;
     GLuint pend_fbo = 0;                  // the real frame the pending pictures lead up to
+    float pend_t[kOut] = {};
     GeSceneFrame pend_prev, pend_cur;     // with the held copies in place of the game's layers
     GeSceneFrame prev;       // the real frame before, if it was usable
     double last = 0, real_ms = 0, period = 0;
@@ -197,6 +205,18 @@ bool make_picture(int w, int h, GLuint* tex, GLuint* fbo) {
     return make_fbo(*tex, fbo);
 }
 
+// The size the scene and the HUD are put together at: the HUD's when it is sharper than the scene (psp_ge_draw.h).
+void comp_size(const GeSceneFrame& f, int* w, int* h) {
+    const bool big = f.hud_w > f.w && f.hud_w > S.im.w;
+    *w = big ? f.hud_w : S.im.w; *h = big ? f.hud_h : S.im.h;
+}
+bool fit_picture(int w, int h, int* cw, int* ch, GLuint* tex, GLuint* fbo) {
+    if (*cw == w && *ch == h) return true;
+    glDeleteFramebuffers(1, fbo); glDeleteTextures(1, tex); *fbo = *tex = 0;
+    *cw = w; *ch = h;
+    return make_picture(w, h, tex, fbo);
+}
+
 // Images of w x h and the timeline, then the context on a worker thread.
 bool open_context(int w, int h) {
     Images& im = S.im;
@@ -207,6 +227,7 @@ bool open_context(int w, int h) {
     for (auto& o : im.out) ok = ok && vkgl::create_shared_image(w, h, &o);
     if (ok) {
         ok = make_picture(w, h, &im.comp_tex, &im.comp_fbo);
+        im.cw = im.hw = w; im.ch = im.hh = h;
         for (int i = 0; ok && i < (std::getenv("PSPRECOMP_FG_DUMP_GEN") || std::getenv("PSPRECOMP_FG_TEST_COPY") ? 4 : 2); i++) ok = make_picture(w, h, &im.held[i], &im.held_fbo[i]);
         glGenFramebuffers(1, &im.read_fbo);
     }
@@ -474,7 +495,7 @@ void summary(double now) {
 // Test aid PSPRECOMP_FG_DUMP_GEN=<dir>: once <dir>/go exists, every 16th generated frame (24 in all, spread over a few
 // seconds) is written with what it was made of: <dir>/gNN_{raw (the host's output), hud (the newest HUD layer), prev,
 // white (the HUD over white), next (the real scenes, without HUD), gen (the picture presented, written by show())}.tga. The path prefix for show(), "" when not wanted.
-void write_picture(const std::string& path) { ge_draw_write_tga(S.im.comp_fbo, S.im.w, S.im.h, path.c_str()); }
+void write_picture(const std::string& path) { ge_draw_write_tga(S.im.comp_fbo, S.im.cw, S.im.ch, path.c_str()); }
 std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSceneFrame& cur) {
     static const char* dir = std::getenv("PSPRECOMP_FG_DUMP_GEN");
     static int k = 0, seen = 0;
@@ -484,7 +505,7 @@ std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSce
     const struct { const char* name; unsigned scene, hud, white; } pics[] = {
         {"raw", out_tex, 0, 0}, {"hud", cur.hud_tex, 0, 0}, {"white", cur.white_tex, 0, 0}, {"prev", prev.scene_tex, 0, 0}, {"next", cur.scene_tex, 0, 0}};
     for (const auto& p : pics) {
-        ge_draw_composite(S.im.comp_fbo, S.im.w, S.im.h, p.scene, p.hud, p.white);
+        ge_draw_composite(S.im.comp_fbo, S.im.cw, S.im.ch, p.scene, p.hud, p.white);
         write_picture(std::string(prefix) + p.name + ".tga");
     }
     return prefix;
@@ -519,11 +540,11 @@ int apart(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
     return n;
 }
 void log_hud_picture(unsigned scene, const GeSceneFrame& f, bool real) {
-    const auto hud = read_tex_px(f.hud_tex, f.w, f.h), white = read_tex_px(f.white_tex, f.w, f.h);
+    const auto hud = read_tex_px(f.hud_tex, f.hud_w, f.hud_h), white = read_tex_px(f.white_tex, f.hud_w, f.hud_h);
     uint64_t h = 1469598103934665603ull;
     for (const auto* px : {&hud, &white}) for (uint8_t b : *px) h = (h ^ b) * 1099511628211ull;
     std::fprintf(stderr, "[FGHUD] real=%d %016llx\n", int(real), (unsigned long long)h);
-    if (real || f.w != S.im.w || f.h != S.im.h) return;   // shortcut: compared only where layers and output are one size
+    if (real || f.w != S.im.cw || f.h != S.im.ch || f.hud_w != f.w) return;   // shortcut: compared only where layers and output are one size
     auto want = read_tex_px(scene, f.w, f.h);
     for (size_t i = 0; i + 3 < want.size(); i += 4)
         for (int c = 0; c < 3; c++)
@@ -536,23 +557,47 @@ void log_hud_input(const GeSceneFrame& f, GLuint src_fbo) {
     std::fprintf(stderr, "[FGHUD] input %d\n", apart(got, read_fbo_px(S.im.comp_fbo, S.im.w, S.im.h)));
 }
 
+// The camera and the moment of the generated picture at t (0: a, 1: b). gen 0: not known, or two shots.
+GeLayerPose pose_between(const GeLayerPose& a, const GeLayerPose& b, float t) {
+    static const bool old = [] { const char* e = std::getenv("PSPRECOMP_FG_LAYER_POSE_OLD"); return e && e[0] == '1'; }();
+    GeLayerPose p;
+    const int32_t d = int32_t(b.gen - a.gen);
+    if (old || !a.gen || !b.gen || d < 0 || d > 8) return p;
+    for (int i = 0; i < 12; i++) p.view[i] = a.view[i] + (b.view[i] - a.view[i]) * t;
+    for (int i = 0; i < 16; i++) p.proj[i] = a.proj[i] + (b.proj[i] - a.proj[i]) * t;
+    p.gen = b.gen;
+    p.at = b.at + (a.at - float(d) - b.at) * (1 - t);
+    p.ring = b.ring;
+    float far = 0;
+    for (int i = 0; i < 3; i++) far += (b.ring_at[i] - a.ring_at[i]) * (b.ring_at[i] - a.ring_at[i]);
+    const float k = a.ring && far < 9 ? t : 1;   // (3 m: another target, or a jump)
+    for (int i = 0; i < 3; i++) p.ring_at[i] = a.ring_at[i] + (b.ring_at[i] - a.ring_at[i]) * k;
+    return p;
+}
+
 // Queues one picture for `due`; a full queue is waited for only until `deadline` (vkgl gives it at least 10 ms).
-void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, double deadline, GLuint glow_fbo, bool real, const std::string& dump = "") {
-    const Images& im = S.im;
-    ge_draw_composite(im.comp_fbo, im.w, im.h, scene, hud.hud_tex, hud.white_tex);
+void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, double deadline, GLuint glow_fbo, bool real, const std::string& dump = "", const GeLayerPose* pose = nullptr) {
+    Images& im = S.im;
+    int cw = 0, ch = 0;
+    comp_size(hud, &cw, &ch);
+    fit_picture(cw, ch, &im.cw, &im.ch, &im.comp_tex, &im.comp_fbo);
+    const bool posted = ge_draw_composite(im.comp_fbo, cw, ch, scene, hud.hud_tex, hud.white_tex, hud.w, hud.h);
     if (!dump.empty()) write_picture(dump + "gen.tga");
     if (g_hud_test) log_hud_picture(scene, hud, real);
     vkgl::present_due(due, deadline, real);
     if (real) S.due = due;
     ge_draw_game_layer_drawn_reset();   // a picture that skips the layer must not repeat the last one's counts
-    ge_draw_present_image(fbo, im.comp_fbo, im.comp_tex, im.w, im.h, glow_fbo, real);
+    ge_draw_set_layer_pose(pose);
+    ge_draw_present_image(fbo, im.comp_fbo, im.comp_tex, cw, ch, glow_fbo, real, posted);
+    ge_draw_set_layer_pose(nullptr);
     // Test aid PSPRECOMP_FG_TEST_LAYER=1 (fg_check layer): the game module's layer (team HUD bars) each picture went out with
     static const bool layer = std::getenv("PSPRECOMP_FG_TEST_LAYER") != nullptr;
     if (layer) {
         int mesh = 0;
         uint64_t serial = 0;
-        const int quads = ge_draw_game_layer_drawn(&mesh, &serial);
-        std::fprintf(stderr, "[FGLAYER] real=%d quads=%d mesh=%d serial=%llu\n", int(real), quads, mesh, (unsigned long long)serial);
+        double when = 0;
+        const int quads = ge_draw_game_layer_drawn(&mesh, &serial, &when);
+        std::fprintf(stderr, "[FGLAYER] real=%d quads=%d mesh=%d serial=%llu due=%.2f when=%.3f\n", int(real), quads, mesh, (unsigned long long)serial, due, when);
     }
 }
 
@@ -592,7 +637,8 @@ void collect(double queue_until) {
         static const bool copy = std::getenv("PSPRECOMP_FG_TEST_COPY") != nullptr;
         const unsigned out = copy ? S.pend_cur.scene_tex : S.im.out[k].tex;
         const std::string dump = dump_sources(out, S.pend_prev, S.pend_cur);
-        show(S.pend_fbo, out, S.pend_cur, S.pend.due[k], queue_until, S.pend_fbo, false, dump);
+        const GeLayerPose pose = pose_between(S.pend_prev.pose, S.pend_cur.pose, S.pend_t[k]);
+        show(S.pend_fbo, out, S.pend_cur, S.pend.due[k], queue_until, S.pend_fbo, false, dump, &pose);
         vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
         S.generated++;
         S.made = true;
@@ -706,7 +752,7 @@ bool present(GLuint fbo) {
     ge_draw_picture_size(fbo, &pw, &ph);
     if (usable) {
         // at the chosen render scale: a Dynamic Resolution step must not reopen the generator
-        fg_scene_size(cur.full_w, cur.full_h, pw, ph, &w, &h);
+        fg_scene_size(cur.full_w, cur.full_h, pw, ph, &w, &h); small(&w, &h);
     }
     host_step(now, w, h);
     g_stepped = generator_out() || S.backoff.until > 0;
@@ -807,7 +853,7 @@ bool present(GLuint fbo) {
     S.period = period;
 
     FgShow shows[kOut + 1];
-    const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead(), S.host_time.floor(), S.host_time.extra()), gens = count - 1;
+    const int count = S.pace.push(now, period, fixed, shows, (fixed > 0 ? kOut : fill_most()) + 1, S.host_time.lead(), S.host_time.floor(), S.host_time.extra()), gens = count - 1;
 
     FgTimeline::Batch b{};
     bool sent = false;
@@ -858,14 +904,23 @@ bool present(GLuint fbo) {
         S.work = {b.release, now};
         for (int k = 0; k < gens; k++) {
             S.pend.due[k] = shows[k].due_ms;
+            S.pend_t[k] = shows[k].t;
             S.pend.slack[k] = (shows[k + 1].due_ms - shows[k].due_ms) / 2;
         }
         S.pend_fbo = fbo;
         S.pend_prev = prev;
         S.pend_cur = cur;
-        const unsigned from[4] = {cur.hud_tex, cur.white_tex, prev.scene_tex, cur.scene_tex};   // all of cur's size
+        int hw = 0, hh = 0;
+        comp_size(cur, &hw, &hh);
+        if (S.im.hw != hw || S.im.hh != hh) {
+            fit_picture(hw, hh, &S.im.hw, &S.im.hh, &S.im.held[0], &S.im.held_fbo[0]);
+            S.im.hw = 0;   // the second one too
+            fit_picture(hw, hh, &S.im.hw, &S.im.hh, &S.im.held[1], &S.im.held_fbo[1]);
+        }
+        const unsigned from[4] = {cur.hud_tex, cur.white_tex, prev.scene_tex, cur.scene_tex};
         for (int i = 0; i < 4 && S.im.held_fbo[i]; i++)
-            if (from[i]) ge_draw_copy_texture(from[i], cur.w, cur.h, S.im.read_fbo, S.im.held_fbo[i], S.im.w, S.im.h);
+            if (from[i]) ge_draw_copy_texture(from[i], i < 2 ? cur.hud_w : cur.w, i < 2 ? cur.hud_h : cur.h, S.im.read_fbo, S.im.held_fbo[i], i < 2 ? hw : S.im.w, i < 2 ? hh : S.im.h);
+        S.pend_cur.hud_w = hw; S.pend_cur.hud_h = hh;
         S.pend_cur.hud_tex = S.im.held[0];
         S.pend_cur.white_tex = cur.white_tex ? S.im.held[1] : 0;
         if (S.im.held[2]) { S.pend_prev.scene_tex = S.im.held[2]; S.pend_cur.scene_tex = S.im.held[3]; }
@@ -879,7 +934,7 @@ bool present(GLuint fbo) {
         // during this frame's interval.
         const int n = (S.taken - S.seen_taken) - (S.skips - S.seen_skips);
         S.seen_taken = S.taken; S.seen_skips = S.skips;
-        S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
+        S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(fill_most()), dt / period - 1);
         double pause = 0;
         if (!S.gate.settling(now) && !S.backoff.catching_up(S.pace.behind(), dt) && backoff_allowed() && S.backoff.add(now, dt, n, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation (%s); trying again in %.0f s\n",
@@ -1084,7 +1139,7 @@ void psp_fg_replayed(GLuint fbo) {
         int fw = 0, fh = 0, w = 0, h = 0;
         ge_draw_picture_size(fbo, &pw, &ph);
         ge_draw_scene_size(fbo, &fw, &fh);
-        if (pw > 0) fg_scene_size(fw, fh, pw, ph, &w, &h);
+        if (pw > 0) { fg_scene_size(fw, fh, pw, ph, &w, &h); small(&w, &h); }
         S.on = true;
         host_step(now, w, h);
     }

@@ -360,7 +360,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_LOCK_RING, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_MARKS, ROW_WATER, ROW_AIR, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_DPAD, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_HUD_SCALE, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_LOCK_RING, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_MARKS, ROW_WATER, ROW_AIR, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_DPAD, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -3096,6 +3096,14 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Anisotropic filtering (PSPRECOMP_ANISO)\nKeeps textures sharp at a slant, such as stage floors. Costs a little load time and video memory.";
             break;
         }
+        case ROW_HUD_SCALE: {
+            const int v = ge_draw_hud_scale();
+            m.label = "HUD Resolution";
+            m.value = v <= 0 ? std::string("Same as 3D") : v >= 100 ? std::string("Full") : std::to_string(v) + "%";
+            m.can_dec = v > 0; m.can_inc = v < 100;
+            m.help = "HUD resolution (PSPRECOMP_HUD_SCALE)\nHow sharp the text, numbers and gauges of a fight are when the 3D is drawn smaller than the window. Full matches the window. 50% and 75% cost less. Same as 3D is the fastest, and blurry at a low Render Scale.";
+            break;
+        }
         case ROW_UPSCALE: {
             static const char* const names[4] = {"Bilinear", "Sharp Bilinear", "Bicubic", "FSR 1"};
             const int v = psp_post_upscale();
@@ -3308,6 +3316,7 @@ bool cost_of(Row r, std::string& out) {
     case ROW_KEEPLOGS: return lv(0);
     case ROW_AA: { const int a = psp_post_aa(); return lv(a <= 0 ? 0 : a == 1 ? 1 : 2); }
     case ROW_SHARP: return lv(psp_post_sharpen() > 0 && psp_post_upscale() != POST_UP_FSR ? 1 : 0);   // the CAS pass; with FSR on, the FSR sharpness row replaces this slider (and carries its cost)
+    case ROW_HUD_SCALE: { const int v = ge_draw_hud_scale(); return lv(v <= 0 ? 0 : v < 100 ? 1 : 2); }   // only while the 3D is smaller than that
     case ROW_UPSCALE: { const int u = psp_post_upscale(); return lv(u == POST_UP_BICUBIC || u == POST_UP_FSR ? 3 : 0); }
     case ROW_FSR_SHARP: return lv(psp_post_upscale() == POST_UP_FSR && psp_post_fsr_sharpness() >= 0 ? 1 : 0);   // FSR's sharpening pass (RCAS), only while FSR is on: +0.035 ms desktop, within noise (<= +0.17) on the RP6; levels 1-4 cost the same
     case ROW_BRIGHT: return lv(psp_post_brightness() != 100 ? 1 : 0);
@@ -4404,6 +4413,14 @@ void change(int d) {   // left / right on the selected row
         if (lv[i] != ge_texture_aniso()) { ge_texture_set_aniso(lv[i]); save("aniso", std::to_string(lv[i])); }
         break;
     }
+    case ROW_HUD_SCALE: {
+        static const int k_pct[4] = {0, 50, 75, 100};
+        int i = 0;
+        while (i < 3 && k_pct[i] < ge_draw_hud_scale()) i++;
+        i = std::clamp(i + d, 0, 3);
+        if (k_pct[i] != ge_draw_hud_scale()) { ge_draw_set_hud_scale(k_pct[i]); save("hud_scale", std::to_string(k_pct[i])); }
+        break;
+    }
     case ROW_UPSCALE: {
         static const char* const keys[4] = {"bilinear", "sharp", "bicubic", "fsr"};
         const int v = std::min(3, std::max(0, psp_post_upscale() + d));
@@ -4475,7 +4492,7 @@ void build_rows() {
         break;
     case PAGE_GRAPHICS:
         add(ROW_QUALITY); if (psp_game_module()->benchmark_env) add(ROW_BENCH);
-        add(ROW_SEC_QUALITY); add(ROW_SCALE_MENU); add(ROW_SCALE); add(ROW_DYNRES); add(ROW_ANISO); add(ROW_SOFT); add(ROW_BLOOM);
+        add(ROW_SEC_QUALITY); add(ROW_SCALE_MENU); add(ROW_SCALE); add(ROW_HUD_SCALE); add(ROW_DYNRES); add(ROW_ANISO); add(ROW_SOFT); add(ROW_BLOOM);
         add(ROW_SEC_AA); add(ROW_AA); add(ROW_SHARP);
         texpacks_refresh();
         add(ROW_SEC_TEX);   // packs: switch, install one from a file, delete
@@ -5953,6 +5970,7 @@ void confirm_row() {
     case ROW_RT_REFL: if (psp_rt_available()) change(psp_rt_refl_quality() >= 3 ? -3 : 1); return;
     case ROW_SSR: change(psp_fx_ssr() >= 3 ? -3 : 1); return;
     case ROW_ANISO: change(ge_texture_aniso() >= 16 ? -4 : 1); return;
+    case ROW_HUD_SCALE: change(ge_draw_hud_scale() >= 100 ? -3 : 1); return;
     case ROW_UPSCALE: change(psp_post_upscale() >= 3 ? -3 : 1); return;
     case ROW_FSR_SHARP: change(fsr_level() >= 4 ? -4 : 1); return;
     case ROW_GLOWSOFT: change(ge_draw_fb_prefilter() ? -1 : 1); return;
@@ -6354,6 +6372,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("ssr")) != g_saved.end()) put("PSPRECOMP_SSR", it->second);
     if ((it = g_saved.find("upscale")) != g_saved.end() && (it->second == "bilinear" || it->second == "sharp" || it->second == "bicubic" || it->second == "fsr"))
         put("PSPRECOMP_UPSCALE", it->second);
+    if ((it = g_saved.find("hud_scale")) != g_saved.end()) put("PSPRECOMP_HUD_SCALE", it->second);
     if ((it = g_saved.find("fsr_sharp")) != g_saved.end()) put("PSPRECOMP_FSR_SHARPNESS", it->second == "-1" ? std::string("off") : std::to_string(std::atoi(it->second.c_str()) / 100.0));
     if (const int f = fps_wanted(false)) put("PSPRECOMP_FPS", std::to_string(f));
     if ((it = g_saved.find("voice")) != g_saved.end() && (it->second == "jp" || it->second == "en"))

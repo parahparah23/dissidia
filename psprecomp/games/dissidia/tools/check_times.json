@@ -312,6 +312,7 @@
 "sp_refl_mask": 17,
 "sp_regnum_dei": 22,
 "sp_replay_hdr": 32,
+"sp_sharp_hud": 40,
 "sp_replay_heavy": 62,
 "sp_replay_rt_free": 26,
 "sp_ring_wrap": 40,
