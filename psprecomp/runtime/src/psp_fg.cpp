@@ -1105,6 +1105,11 @@ void psp_fg_dll_found() { g_dll_found++; }
 void psp_fg_poll() {
 #ifdef PSPRECOMP_HAVE_FG
     if (!vkgl::active()) return;
+    // Asked every 8th draw, 300 times a list. On Android each look is up to three calls into the driver: a list took 25 ms instead of 9 on the RP6, and the
+    // game half its frames with it (user, 28 Dec: "30 real frames with fill on, 80 off").
+    static const bool old = std::getenv("PSPRECOMP_FG_POLL_OLD") != nullptr;
+    static double last = 0;
+    if (const double now = present_now_ms(); !old) { if (now - last < 1) return; last = now; }
     engine_file_poll();
     see_backlog();   // also with no picture pending any more
     if (S.pend.empty()) return;
