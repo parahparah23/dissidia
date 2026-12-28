@@ -15,6 +15,7 @@ It runs the game hidden, muted, at low priority and as fast as it goes (a 3-minu
 
 - A replay holds pad presses, not positions, so it is right only if the game plays it exactly as it was recorded. If the fight ends before the recorded pads are used up, or
   goes on after them, the tool warns and does **not** upload it. A replay recorded on a PSP plays exactly.
+- The lock-on buttons (L2 / R2, nearest, core; [tag-team.md](tag-team.md)) are not in the game's 16 recorded pad bits. A fight in which they moved the lock plays back differently from there on.
 - A replay saved before its fight was over is refused as well: the game plays on without pads until the CPU or the clock ends the fight, so the converter stops 3 s past the last recorded frame.
 - `--sandbox` shuts the game in (Linux, bwrap). The site always does.
 - A replay recorded by this build plays exactly when its `WALK.BIN` (the angles the fighters walked at, [replay-fidelity.md](replay-fidelity.md)) is in the folder: pass the

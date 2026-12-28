@@ -7,12 +7,13 @@
 //   - the "NAME JOINS THE BATTLE" banner.
 // The data is handed in by tagteam.cpp (tagteam_hud_draw, once per tick) and drawn by tagteam_layer_frame (once per frame, with the
 // effects of tagteam_fx.cpp on the same layer).
+#include "psp_touch.h"
 #include "tagteam_hud.h"
 #include "psp_env_hot.h"
 #include "psp_memory.h"
 #include <algorithm>
-#include <atomic>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <chrono>
@@ -758,6 +759,7 @@ void notice(const Notice& n, float y, double t) {
 // card says so; after SELECT is released a toast reports the result. Wall clock only: the simulation reads none of it.
 struct TmAnim { double open_t = -10.0, close_t = -10.0, sel_t = -10.0; TagHudMenu last; int prev_sel = -1; int res_kind = -1; std::string res_text; double res_t = -10.0; };
 TmAnim g_tm;
+std::vector<TagHudMenu> g_locklists; std::array<TmAnim, 4> g_lm;   // the lock-on lists (a closed one stays for its closing animation)
 float ease_out(float k) { k = std::clamp(k, 0.f, 1.f); return 1.f - (1.f - k) * (1.f - k) * (1.f - k); }
 float ease_back(float k) { k = std::clamp(k, 0.f, 1.f); const float c = 1.7f; return 1.f + (c + 1.f) * std::pow(k - 1.f, 3.f) + c * std::pow(k - 1.f, 2.f); }
 // rounded rectangle, vertical gradient top -> bottom (design units), anti-aliased corners
@@ -790,7 +792,7 @@ float select_glyph(float x, float cy, float h) {
     dissidia::prompt_glyph(g_layer, PSP_BTN_SELECT, x + w / 2, cy, h / 2);
     return w;
 }
-bool tagmenu_active(double tnow) { return g_tagmenu.on || tnow - g_tm.close_t < 0.2 || (g_tm.res_kind >= 0 && (g_tm.res_kind == 0 || tnow - g_tm.res_t < 2.2)); }
+bool tagmenu_active(double tnow) { for (size_t i = 0; i < g_locklists.size() && i < g_lm.size(); i++) if (g_locklists[i].on || tnow - g_lm[i].close_t < 0.2) return true; return g_tagmenu.on || tnow - g_tm.close_t < 0.2 || (g_tm.res_kind >= 0 && (g_tm.res_kind == 0 || tnow - g_tm.res_t < 2.2)); }
 void tagmenu_draw_old() {
     const TagHudMenu& m = g_tagmenu; if (!m.on) return;
     const float y0 = 176.f, h = 40.f, bw = 104.f, gap = 6.f; const int n = std::max(1, std::min(4, static_cast<int>(m.names.size())));
@@ -825,21 +827,21 @@ void tagmenu_toast(double tnow) {
     shadow_text(g_tm.res_text, false, em2, cx - text_w(g_tm.res_text, false, em2) / 2, cy + 10.f, LayerColor{235, 235, 245, 1.f});
     g_layer.opacity = prev;
 }
-void tagmenu_draw(double tnow) {
-    static const bool old = ENV_ONCE("PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD") != nullptr;
-    if (old) { tagmenu_draw_old(); return; }
-    tagmenu_toast(tnow);
-    const bool open = g_tagmenu.on; const float closing = open ? 0.f : static_cast<float>(tnow - g_tm.close_t) / 0.16f;
+// One card window: the tag-in menu (kind 0) or a lock-on enemy list (lock = true), its bottom edge at `bottom`.
+// rows: each card's place, for a tap on a touch screen.
+void card_window(double tnow, const TagHudMenu& menu, TmAnim& g_tm, bool lock, float bottom, std::vector<float>* rows, std::vector<int>* row_ids) {
+    const bool open = menu.on; const float closing = open ? 0.f : static_cast<float>(tnow - g_tm.close_t) / 0.16f;
     if (!open && closing >= 1.f) return;
-    const TagHudMenu& m = open ? g_tagmenu : g_tm.last;
+    const TagHudMenu& m = open ? menu : g_tm.last;
     const float oa = static_cast<float>(tnow - g_tm.open_t), vis = open ? ease_out(oa / 0.2f) : 1.f - ease_out(closing);
     const bool blocked = !m.block.empty();
-    const int n = std::min(4, static_cast<int>(m.names.size()));
-    const float bw = 100.f, ch = 54.f, gap = 6.f, pad = 8.f, headh = 16.f;
-    const std::string hint = blocked ? "CAN'T TAG IN: " + m.block : m.sel >= 0 ? "let go to tag in" : "pick who comes in";
+    const int n = std::min(lock ? 5 : 4, static_cast<int>(m.names.size()));
+    const float bw = n > 4 ? 88.f : 100.f, ch = 54.f, gap = 6.f, pad = 8.f, headh = 16.f;
+    const std::string hint = lock ? std::string("left / right, then let go") : blocked ? "CAN'T TAG IN: " + m.block : m.sel >= 0 ? "let go to tag in" : "pick who comes in";
+    const std::string title = lock ? m.title : std::string("TAG-IN");
     const float hint_w = blocked ? text_w(hint, true, 8.5f) + 10.f : text_w(hint, false, 7.5f);
-    const float tw = n > 0 ? n * bw + (n - 1) * gap : 170.f, pw = std::max(tw, select_w(11.f) + 5.f + text_w("TAG-IN", true, 9.f) + 12.f + hint_w + 4.f);
-    const float x0 = 240.f - tw / 2.f, px0 = 240.f - pw / 2.f, px1 = 240.f + pw / 2.f, y1 = 236.f - (1.f - vis) * 14.f, cy0 = y1 - pad - ch, y0 = cy0 - headh - 4.f;
+    const float tw = n > 0 ? n * bw + (n - 1) * gap : 170.f, pw = std::max(tw, select_w(11.f) + 5.f + text_w(title, true, 9.f) + 12.f + hint_w + 4.f);
+    const float x0 = 240.f - tw / 2.f, px0 = 240.f - pw / 2.f, px1 = 240.f + pw / 2.f, y1 = bottom - (1.f - vis) * 14.f, cy0 = y1 - pad - ch, y0 = cy0 - headh - 4.f;
     const float prev = g_layer.opacity; g_layer.opacity = prev * vis;
     const float t = static_cast<float>(tnow), pulse = 0.5f + 0.5f * std::sin(t * 5.5f);
     // the glass: translucent, a light top edge, red when no tag is allowed
@@ -848,8 +850,9 @@ void tagmenu_draw(double tnow) {
     g_layer.band(px0 - pad + 8.f, y0 - pad + 2.6f, px1 + pad - 8.f, y0 - pad + 3.3f, [&](float x, float) { const float d = std::fabs(x - 240.f) / (pw / 2.f + pad); return LayerColor{255, 255, 255, 0.35f * (1.f - d * d)}; });
     // header: [SELECT] TAG-IN   ...   hint / CAN'T TAG IN: reason
     float hx = px0; const float hy = y0 + headh / 2.f - 2.f;
-    hx += select_glyph(hx, hy, 11.f) + 5.f;
-    shadow_text("TAG-IN", true, 9.f, hx, hy + 3.4f, LayerColor{255, 255, 255, 1.f}); hx += text_w("TAG-IN", true, 9.f) + 8.f;
+    if (lock) { dissidia::prompt_glyph(g_layer, PSP_BTN_L, hx + 5.f, hy, 6.f, false, 16.f); hx += 16.f; }
+    else hx += select_glyph(hx, hy, 11.f) + 5.f;
+    shadow_text(title, true, 9.f, hx, hy + 3.4f, LayerColor{255, 255, 255, 1.f}); hx += text_w(title, true, 9.f) + 8.f;
     if (blocked) {
         const std::string& r = hint; const float em = 8.5f;
         const float rw = text_w(r, true, em), rx = px1 - rw - 4.f;
@@ -866,8 +869,8 @@ void tagmenu_draw(double tnow) {
         const size_t ks = static_cast<size_t>(k);
         const std::string code = ks < m.codes.size() ? m.codes[ks] : std::string();
         // the card grows out of its face strip in the reserve list (IF KO'D) and shrinks back into it when the menu closes
-        const ResGeo* o = nullptr; for (const ResGeo& r : g_res_geo) if (!code.empty() && r.code == code) { o = &r; break; }
-        if (!o && !g_res_geo.empty()) o = &g_res_geo.front();
+        const ResGeo* o = nullptr; if (!lock) for (const ResGeo& r : g_res_geo) if (!code.empty() && r.code == code) { o = &r; break; }
+        if (!o && !lock && !g_res_geo.empty()) o = &g_res_geo.front();
         const float e = open ? ease_out((oa - 0.035f * k) / 0.3f) : 1.f - ease_out(closing);
         const float x = x0 + k * (bw + gap), lit = selpos >= 0.f ? std::max(0.f, 1.f - std::fabs(selpos - k)) : 0.f;
         const bool kb = blocked || (ks < m.blocked.size() && !m.blocked[ks].empty());
@@ -885,7 +888,8 @@ void tagmenu_draw(double tnow) {
         draw_face(code, fx0, fy0, fw, fh, kb ? 0.45f : 1.f, false);
         g_layer.opacity = prev * std::clamp((e - 0.55f) / 0.45f, 0.f, 1.f);   // the card's words come in at the end of the morph
         g_layer.band(rx0 + 6.f, ry0 + 1.2f, rx1 - 6.f, ry0 + 1.8f, [&](float, float) { return LayerColor{255, 255, 255, 0.18f + 0.2f * lit}; });
-        dissidia::prompt_glyph(g_layer, kPickButton[k], rx0 + 12.f, ry0 + 12.f, 8.f, kb, 21.f);
+        if (!lock) dissidia::prompt_glyph(g_layer, kPickButton[k], rx0 + 12.f, ry0 + 12.f, 8.f, kb, 21.f);
+        if (rows && open) { rows->insert(rows->end(), {x, cy0 - 3.f, x + bw, cy0 + ch}); row_ids->push_back(lock ? 16 + m.ids[ks] : k); }
         if (kb) segs({rx0 + 5.f, ry0 + 5.f, rx0 + 19.f, ry0 + 19.f, rx0 + 5.f, ry0 + 19.f, rx0 + 19.f, ry0 + 5.f}, 1.6f, LayerColor{255, 70, 60, 0.95f});
         const std::string& nm = m.names[ks]; float em = 9.5f; while (em > 6.5f && text_w(nm, true, em) > bw - 10.f) em -= 0.5f;
         shadow_text(nm, true, em, rx0 + 5.f, ry0 + 30.f, kb ? LayerColor{170, 165, 170, 1.f} : LayerColor{255, 255, 255, 1.f});
@@ -906,6 +910,20 @@ void tagmenu_draw(double tnow) {
     g_layer.opacity = prev;
 }
 
+void tagmenu_draw(double tnow) {
+    static const bool old = ENV_ONCE("PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD") != nullptr;
+    std::vector<float> rows; std::vector<int> ids;
+    // Above the on-screen buttons when they are up (a touch screen), else at the bottom.
+    float bottom = psp_touch_enabled() ? 176.f : 236.f;
+    if (old) tagmenu_draw_old();
+    else {
+        tagmenu_toast(tnow);
+        card_window(tnow, g_tagmenu, g_tm, false, bottom, &rows, &ids);
+        if (g_tagmenu.on) bottom -= 90.f;
+    }
+    for (size_t i = 0; i < g_locklists.size() && i < g_lm.size(); i++, bottom -= 90.f) card_window(tnow, g_locklists[i], g_lm[i], true, bottom, &rows, &ids);
+    psp_touch_set_rows(rows.data(), ids.data(), static_cast<int>(ids.size()));
+}
 }  // namespace
 // The face strips for the online menus (tagteam_menu.cpp draws them on its own layer); mirrored = the strip facing the
 // other way
@@ -924,6 +942,18 @@ void tagteam_hud_tagmenu(const TagHudMenu& m) { std::lock_guard<std::recursive_m
     g_tagmenu = m;
     psp_ctrl_set_select_faces_used(!m.on ? 0u : (m.names.empty() ? 0u : 0x1000u) | (m.names.size() > 3 ? 0x8000u : 0u)); }   // SELECT + Triangle / Square pick bench place 1 / 4
 void tagteam_hud_team_cd(float l, int ls, float r, int rs) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_bigcd[0] = l; g_bigcd_s[0] = ls; g_bigcd[1] = r; g_bigcd_s[1] = rs; }
+void tagteam_hud_locklists(const std::vector<TagHudMenu>& lists) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
+    const double t = now_s();
+    std::vector<TagHudMenu> next = lists;
+    for (size_t i = 0; i < g_lm.size(); i++) {
+        const bool was = i < g_locklists.size() && g_locklists[i].on, is = i < lists.size() && lists[i].on;
+        TmAnim& a = g_lm[i];
+        if (is && !was) { a.open_t = t; a.prev_sel = -1; a.sel_t = t; }
+        if (!is && was) { a.close_t = t; a.last = g_locklists[i]; if (i >= next.size()) next.resize(i + 1); }
+        if (is && was && lists[i].sel != g_locklists[i].sel) { a.prev_sel = g_locklists[i].sel; a.sel_t = t; }
+    }
+    g_locklists = std::move(next);
+}
 void tagteam_hud_tagmenu_result(int kind, const std::string& text) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     if (kind == 0 && g_tm.res_kind == 0 && g_tm.res_text == text) return;
     g_tm.res_kind = kind; g_tm.res_text = text; g_tm.res_t = now_s(); }

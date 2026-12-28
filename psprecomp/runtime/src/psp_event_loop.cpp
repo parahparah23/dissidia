@@ -185,7 +185,11 @@ uint32_t g_trig_l_mask = P_L, g_trig_r_mask = P_R;  // PSPRECOMP_PAD_L2 / _R2
 bool g_lr_triggers = false;   // Controls > L / R Buttons = Triggers: LT/RT press L/R, the shoulders nothing (prompts say LT/RT)
 // What each pad (by SDL instance id; the on-screen touch controls are a pad too) holds right now, from the events: the layout (psp_padmap.h) turns it into
 // PSP buttons in recompute_pad(). Held state is kept for every pad, also one that currently does not count (Player 1 Controller, Steam duplicates).
-struct PadState { uint32_t btn = 0; int16_t lt = 0, rt = 0; };
+struct PadState {
+    uint32_t btn = 0; int16_t lt = 0, rt = 0;
+    uint64_t extra = 0, raw_mapped = 0;   // held joystick buttons the mapping leaves unused (bit I_X0 + raw), and the raw buttons it does use
+    uint64_t held(int16_t thr) const { return uint64_t(btn) | extra | (lt > thr ? 1ull << padmap::I_LT : 0) | (rt > thr ? 1ull << padmap::I_RT : 0); }
+};
 std::map<SDL_JoystickID, PadState> g_pstate;
 std::set<SDL_JoystickID> g_hidden;   // pads that are a duplicate of a Steam Input virtual pad (padmap::duplicate_ids): ignored
 bool g_l3_raw = false;               // the left stick is clicked (a camera re-center needs R3 alone: L3 + R3 opens the menu)
@@ -410,10 +414,7 @@ uint8_t axis_to_psp_raw(int16_t v) {
 
 int16_t trigger_threshold();   // below
 uint32_t pad_mask(const PadState& st, const padmap::Layout& lay, int16_t thr) {   // the PSP buttons a pad holds
-    uint32_t m = 0; for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; ++i) if ((st.btn >> i) & 1u) m |= lay.in[i];
-    if (st.lt > thr) m |= lay.in[padmap::I_LT];
-    if (st.rt > thr) m |= lay.in[padmap::I_RT];
-    return m;
+    return padmap::apply(lay, st.held(thr));
 }
 uint8_t kb_axis(int neg, int pos) { const bool a = g_kb_arrows & neg, b = g_kb_arrows & pos; return a == b ? 128 : a ? 0 : 255; }
 uint32_t kb_buttons_now() {   // in a fight the direction keys steer only (the D-pad is the camera there)
@@ -712,6 +713,9 @@ void pad_open(int device_index) {
     PadState& st = g_pstate[id];
     st = PadState{};
     for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; ++i) if (SDL_GameControllerGetButton(gc, SDL_GameControllerButton(i))) st.btn |= 1u << i;
+    const auto used = [&](SDL_GameControllerButtonBind bd) { if (bd.bindType == SDL_CONTROLLER_BINDTYPE_BUTTON && bd.value.button >= 0 && bd.value.button < 64) st.raw_mapped |= 1ull << bd.value.button; };
+    for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; ++i) used(SDL_GameControllerGetBindForButton(gc, SDL_GameControllerButton(i)));
+    for (int i = 0; i < SDL_CONTROLLER_AXIS_MAX; ++i) used(SDL_GameControllerGetBindForAxis(gc, SDL_GameControllerAxis(i)));
     st.lt = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
     st.rt = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
     // Everything there is to know about the pad, for a report from a machine nobody can look at (an Ally, a Deck ...)
@@ -766,10 +770,12 @@ void recompute_pad() {
         if (!pad_allowed(pr.first)) continue;
         auto git = g_pads.find(pr.first);
         padmap::Layout lay = git != g_pads.end() ? padmap::layout(pad_guid(git->second)) : padmap::default_layout();   // not a game controller = the touch controls
-        if (git == g_pads.end()) lay.in[SDL_CONTROLLER_BUTTON_MISC1] = P_R2;   // a combination button's "R2" (psp_touch.cpp)
-        for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; ++i) if ((pr.second.btn >> i) & 1u) m |= lay.in[i];
-        if (pr.second.lt > thr) m |= lay.in[padmap::I_LT];
-        if (pr.second.rt > thr) m |= lay.in[padmap::I_RT];
+        if (git == g_pads.end()) {   // psp_touch.cpp's buttons: L and R also with L / R on the triggers, a combination button's "R2", the lock buttons
+            lay.in[SDL_CONTROLLER_BUTTON_LEFTSHOULDER] = P_L; lay.in[SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] = P_R; lay.in[SDL_CONTROLLER_BUTTON_MISC1] = P_R2;
+            lay.in[SDL_CONTROLLER_BUTTON_PADDLE1] = padmap::K_LOCK_LNOW; lay.in[SDL_CONTROLLER_BUTTON_PADDLE2] = padmap::K_LOCK_RNOW;
+            lay.in[SDL_CONTROLLER_BUTTON_PADDLE3] = padmap::K_LOCK_NEAR; lay.in[SDL_CONTROLLER_BUTTON_PADDLE4] = padmap::K_LOCK_CORE;
+        }
+        m |= padmap::apply(lay, pr.second.held(thr));
     }
     static bool cam_prev = false;
     const bool cam = (m & padmap::CAM) != 0;
@@ -1036,6 +1042,20 @@ static void handle_sdl_event(const SDL_Event& ev) {
                          down ? "down" : "up", ev.cbutton.button < SDL_CONTROLLER_BUTTON_MAX ? lay.in[ev.cbutton.button] & ~padmap::CAM : 0u,
                          ev.cbutton.button < SDL_CONTROLLER_BUTTON_MAX && (lay.in[ev.cbutton.button] & padmap::CAM) ? " + camera re-center" : "");
         }
+        recompute_pad();
+        publish_input();
+        return;
+    }
+    case SDL_JOYBUTTONDOWN:
+    case SDL_JOYBUTTONUP: {   // a button the controller mapping has no name for (a handheld's back button): an input of its own
+        const auto it = g_pstate.find(ev.jbutton.which);
+        const int raw = ev.jbutton.button;
+        if (it == g_pstate.end() || !g_pads.count(ev.jbutton.which) || raw >= padmap::N_EXTRA || ((it->second.raw_mapped >> raw) & 1u)) return;
+        const uint64_t bit = 1ull << (padmap::I_X0 + raw);
+        if (ev.type == SDL_JOYBUTTONDOWN) it->second.extra |= bit; else it->second.extra &= ~bit;
+        static const bool pad_log = env_flag("PSPRECOMP_PAD_LOG");
+        if (pad_log) std::fprintf(stderr, "[PAD] extra button %d %s\n", raw + 1, ev.type == SDL_JOYBUTTONDOWN ? "down" : "up");
+        if (!pad_allowed(ev.jbutton.which)) { publish_local_pads(); return; }
         recompute_pad();
         publish_input();
         return;
@@ -1713,6 +1733,10 @@ static void test_events_pump() {
                 const int x = std::atoi(a), y = std::atoi(b);
                 if (!std::strcmp(c, "move")) { ev.e.type = SDL_MOUSEMOTION; ev.e.motion.x = x; ev.e.motion.y = y; ev.e.motion.xrel = 5; ev.e.motion.yrel = 5; }
                 else { ev.e.type = !std::strcmp(c, "up") ? SDL_MOUSEBUTTONUP : SDL_MOUSEBUTTONDOWN; ev.e.button.x = x; ev.e.button.y = y; ev.e.button.button = SDL_BUTTON_LEFT; ev.e.button.state = ev.e.type == SDL_MOUSEBUTTONDOWN ? SDL_PRESSED : SDL_RELEASED; }
+            } else if (!std::strncmp(kind, "finger", 6)) {   // "<ms> finger[N] <x> <y> down|up|move": a touch, x y as fractions of the window
+                ev.e.type = !std::strcmp(c, "up") ? SDL_FINGERUP : !std::strcmp(c, "move") ? SDL_FINGERMOTION : SDL_FINGERDOWN;
+                ev.e.tfinger.fingerId = 1 + std::atoi(kind + 6);
+                ev.e.tfinger.x = static_cast<float>(std::atof(a)); ev.e.tfinger.y = static_cast<float>(std::atof(b));
             } else continue;
             evs.push_back(ev);
         }
@@ -1970,6 +1994,10 @@ void psp_input_set_p1_controller(const std::string& choice) {
 }
 std::string psp_input_p1_controller() { return g_p1_pad; }
 std::string psp_input_pad_guid(int id) { auto it = g_pads.find(SDL_JoystickID(id)); return it == g_pads.end() ? std::string() : pad_guid(it->second); }
+int psp_input_extra_input(int id, int raw) {
+    const auto it = g_pstate.find(SDL_JoystickID(id));
+    return it == g_pstate.end() || raw < 0 || raw >= padmap::N_EXTRA || ((it->second.raw_mapped >> raw) & 1u) ? -1 : padmap::I_X0 + raw;
+}
 PspPadSubject psp_input_layout_pad() {
     PspPadSubject r;
     SDL_GameController* gc = test_p1_pad();

@@ -1,11 +1,14 @@
-// games/dissidia/runtime/lockhold.cpp - HOLD Lock On (L, ~0.4 s) puts the lock on the EX Core when one is out; with
-// none nothing changes; a tap keeps cycling. Exactly TWO quick taps lock on to the closest enemy when more than one stands
-// (PSPRECOMP_LOCKHOLD_TAP2_OFF=1: off). Works in every battle mode (1v1 / tag team / FFA, offline and online).
+// games/dissidia/runtime/lockhold.cpp - the lock-on controls of a battle (docs/tag-team.md "Lock-on").
 //
-// Lock-step safe (online): the decision reads only the fighter's own controller object (actor +0x5A0, filled from the
-// synced pad, see tagteam_net.cpp) and counts the hold in gameplay steps (battle age changes), never the local pad or
-// wall clock. It writes only the fighter's lock selector. PSPRECOMP_TAGTEAM_LOCKHOLD_OFF=1 turns it off,
-// PSPRECOMP_LOCKHOLD_LOG=1 logs.
+// The trigger gestures are resolved on the player's own machine (lock_input.h) into a command in his pad word; here the
+// simulation acts on it: switch to the enemy on the left / right, lock the nearest enemy, lock the EX / summon core,
+// pick an enemy of the list. Holding L (~0.4 s, no other button) opens the list: left / right (up / down) moves, letting
+// go locks. PSPRECOMP_LOCKON_OLD=1: the earlier controls (hold L = EX core, two L taps = nearest, Dodge / Dash on the
+// triggers).
+//
+// Lock-step safe (online): everything is read from the fighter's controller object and its pad slot (both fed from the
+// synced input) and counted in gameplay steps (battle age changes), never from the local pad or the wall clock.
+// PSPRECOMP_TAGTEAM_LOCKHOLD_OFF=1 turns it off, PSPRECOMP_LOCKHOLD_LOG=1 logs.
 #include "psp_memory.h"
 #include "psp_env_hot.h"
 #include "psp_game_module.h"
@@ -13,11 +16,17 @@
 #include "recomp.h"
 #include "gw.h"
 #include "hle/psp_hle.h"
+#include "lock_input.h"
+#include "psp_touch.h"
+#include <chrono>
 #include <cstdint>
+#include <cmath>
 #include <cstdio>
+#include <string>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <vector>
 
 extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
@@ -28,8 +37,13 @@ void dissidia_tagteam_lockhold_core(uint32_t owner);   // tagteam.cpp: keeps the
 bool dissidia_tagteam_lock_closest(uint32_t owner);   // tagteam.cpp: the lock goes to the closest standing enemy; false = fewer than two of them (or not locked), nothing changed
 bool dissidia_tagteam_human_extra(uint32_t actor);   // tagteam.cpp: a started extra driven by a human (online)
 bool dissidia_tagteam_extra_lpress(uint32_t actor);   // tagteam.cpp: the press of a human-driven extra's L (clears its stale lock override)
+uint32_t dissidia_tagteam_lock_current(uint32_t owner);   // tagteam.cpp: the enemy his lock cycle is on (0: not a tag battle)
+uint32_t dissidia_tagteam_lock_nearest(uint32_t owner);
+int dissidia_tagteam_lock_enemies(uint32_t owner, uint32_t* out, int* ids);   // standing enemies (max 6); ids: their place among the fighters
+void dissidia_tagteam_lock_state(uint32_t owner, uint32_t target);   // keeps the tag team's lock cycle state with the selector (target 0: the EX core)
 namespace {
-constexpr uint32_t ACT_BRAIN = 0x5C4u, ACT_LOCKBLK = 0x5ACu, ACT_CTRL = 0x5A0u, LOCK_NEAREST_CORE = 0x08B40A50u;
+constexpr uint32_t ACT_BRAIN = 0x5C4u, ACT_LOCKBLK = 0x5ACu, ACT_CTRL = 0x5A0u, LOCK_NEAREST_CORE = 0x08B40A50u, LOCK_MODE = 0x08B3B3ECu;
+bool lockon_old() { static const bool o = ENV_HOT("PSPRECOMP_LOCKON_OLD") != nullptr; return o; }
 constexpr uint32_t BTN_L = 0x10000u;   // the controller's own held word (+0, a 64-bit mask in the game's bit order: L 0x10000, R 0x20000, Square 0x8000 ..., not the PSP SceCtrl mask)
 // L held as a MODIFIER (an assist call or any other L + button input) is no hold: another button (R, Triangle / Circle
 // / Cross / Square in the game's order) pressed while L is down cancels this hold.
@@ -48,14 +62,15 @@ uint32_t call2(recomp_context* ctx, uint32_t addr, uint32_t a0, uint32_t a1) {
     FuncPtr f = ovl_battle_lookup(addr);
     if (!f) return 0;
     const recomp_context saved = *ctx;
-    ctx->r[4] = static_cast<int32_t>(a0); ctx->r[5] = static_cast<int32_t>(a1);
+    ctx->r[4] = static_cast<int32_t>(a0); ctx->r[5] = static_cast<int32_t>(a1); ctx->r[6] = 0;
     f(g_r, ctx);
     const uint32_t v = static_cast<uint32_t>(ctx->r[2]);
     *ctx = saved;
     return v;
 }
 
-struct Hold { int calls = 0; float last = -1.f, age = 0.f; bool fired = false, swallow = false; uint32_t gen = ~0u; bool ldown = false; float tap_at = 0.f; int taps = 0; };   // ldown: EXTRAL below; taps: quick clean taps in a row, tap_at: age of the last release
+struct Hold { int calls = 0; float last = -1.f, age = 0.f; bool fired = false, swallow = false; uint32_t gen = ~0u; bool ldown = false; float tap_at = 0.f; int taps = 0;
+    uint32_t cmd = 0, dpad = 0, cursor = 0; bool list = false, moved = false; };   // cmd / dpad: the last step's, to see changes; cursor: the list's lit enemy   // ldown: EXTRAL below; taps: quick clean taps in a row, tap_at: age of the last release
 std::map<uint32_t, Hold> g_hold;   // by fighter
 FuncPtr g_orig_lhandler = nullptr;
 constexpr uint32_t LOCK_L_HANDLER = 0x08B3AFD4u;   // the lock block's L toggle, called by the character handler when L is released (a0 = lock block, +248 = its fighter)
@@ -73,6 +88,102 @@ void lhandler_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_lhandler(rdram, ctx);
     if (lg && mine && ok(h1, 0x40)) std::fprintf(stderr, "[LOCKHOLD] t=%.2f   -> mode %u selector %u\n", dissidia_battle_age() / 60.0f, rd(L + 264u), rd(h1 + 28u));
 }
+
+bool lock_log() { static const bool o = ENV_HOT("PSPRECOMP_LOCKHOLD_LOG") || ENV_HOT("PSPRECOMP_TAGTEAM_LOG"); return o; }
+
+// Lock commands. e: an enemy fighter (0 = the retail foe, a plain 1 v 1).
+void lock_to(recomp_context* ctx, uint32_t owner, uint32_t e, bool core) {
+    const uint32_t L = rd(owner + ACT_LOCKBLK), h1 = ok(L, 0x200) ? rd(L + 304u) : 0u;
+    if (!ok(h1, 0x40) || rd(L + 264u) > 1u) return;
+    if (core && !call2(ctx, LOCK_NEAREST_CORE, h1, L)) {   // no core out: the lock stays as it is
+        if (lock_log()) std::fprintf(stderr, "[LOCKON] no EX core out, nothing changes\n");
+        return;
+    }
+    if (dissidia_tagteam_human_extra(owner)) dissidia_tagteam_extra_lpress(owner);
+    if (rd(L + 264u) == 0u) call2(ctx, LOCK_MODE, L, 1u);
+    const uint32_t foe = dissidia_tagteam_lock_current(owner);
+    dissidia_tagteam_lock_state(owner, core ? 0u : (e ? e : foe));
+    if (core) wr(h1 + 28u, 2);
+    else if (!foe) wr(h1 + 28u, 0);   // (no tag battle: the foe is the only one)
+    if (lock_log()) std::fprintf(stderr, "[LOCKON] %08X locks %s%08X (mode %u selector %u)\n", owner, core ? "the EX core " : "on ", core ? 0u : (e ? e : foe), rd(L + 264u), rd(h1 + 28u));
+}
+
+// The next standing enemy clockwise (right) / anticlockwise from the one locked, seen from the fighter (the lock-on
+// camera looks from him at it). Positions only, so every copy picks the same one.
+uint32_t lock_side(uint32_t owner, bool right) {
+    uint32_t f[6]; int ids[6]; const int n = dissidia_tagteam_lock_enemies(owner, f, ids);
+    const uint32_t cur = dissidia_tagteam_lock_current(owner);
+    if (!n || !cur) { if (lock_log()) std::fprintf(stderr, "[LOCKON] %s: no tag battle enemies, nothing to switch to\n", right ? "right" : "left"); return 0; }
+    const uint32_t L = rd(owner + ACT_LOCKBLK), h1 = ok(L, 0x200) ? rd(L + 304u) : 0u;
+    const bool on_cur = ok(h1, 0x40) && rd(L + 264u) == 1u && rd(h1 + 28u) != 2u;
+    const auto pos = [](uint32_t a, uint32_t o) { const uint32_t v = rd(a + o); float x; std::memcpy(&x, &v, 4); return x; };
+    const float mx = pos(owner, 0x80u), mz = pos(owner, 0x88u), fx = pos(cur, 0x80u) - mx, fz = pos(cur, 0x88u) - mz;
+    uint32_t best = 0; float bp = 0.f;
+    for (int i = 0; i < n; i++) {
+        if (f[i] == cur) continue;
+        const float dx = pos(f[i], 0x80u) - mx, dz = pos(f[i], 0x88u) - mz;
+        const float x = dx * fx + dz * fz, y = dz * fx - dx * fz;   // ahead, to the right
+        const float s = (x < 0 ? -x : x) + (y < 0 ? -y : y); if (s == 0.f) continue;
+        const float p = y >= 0 ? (x >= 0 ? y / s : 1.f - x / s) : (x < 0 ? 2.f - y / s : 3.f + x / s);   // 0..4 clockwise from the lock
+        if (!best || (right ? p < bp : p > bp)) { best = f[i]; bp = p; }
+    }
+    if (!best && !on_cur) best = cur;   // one enemy only, the lock elsewhere (off, the core): back to him
+    if (lock_log()) std::fprintf(stderr, "[LOCKON] %s of %08X: %08X -> %08X (%d standing)\n", right ? "right" : "left", owner, cur, best, n);
+    return best;
+}
+
+void lock_command(recomp_context* ctx, uint32_t owner, uint32_t cmd, Hold& h) {
+    if (lock_log()) std::fprintf(stderr, "[LOCKON] t=%.2f owner %08X command %u\n", dissidia_battle_age() / 60.0f, owner, cmd);
+    if (cmd == lockin::LEFT || cmd == lockin::RIGHT) { if (const uint32_t e = lock_side(owner, cmd == lockin::RIGHT)) lock_to(ctx, owner, e, false); }
+    else if (cmd == lockin::NEAREST) {
+        if (lock_log()) {   // distances, for the check
+            uint32_t f[6]; int ids[6]; const int n = dissidia_tagteam_lock_enemies(owner, f, ids); std::string d;
+            const auto pos = [](uint32_t a) { float x; const uint32_t v = rd(a); std::memcpy(&x, &v, 4); return x; };
+            for (int i = 0; i < n; i++) { const float x = pos(f[i] + 0x80u) - pos(owner + 0x80u), z = pos(f[i] + 0x88u) - pos(owner + 0x88u); char b[40]; std::snprintf(b, sizeof b, " %08X=%.1f", f[i], std::sqrt(x * x + z * z)); d += b; }
+            std::fprintf(stderr, "[LOCKON] nearest of %08X: %08X of%s\n", owner, dissidia_tagteam_lock_nearest(owner), d.c_str());
+        }
+        lock_to(ctx, owner, dissidia_tagteam_lock_nearest(owner), false);
+    }
+    else if (cmd == lockin::CORE) lock_to(ctx, owner, 0, true);
+    else if (cmd >= lockin::PICK) {
+        uint32_t f[6]; int ids[6]; const int n = dissidia_tagteam_lock_enemies(owner, f, ids);
+        for (int i = 0; i < n; i++) if (ids[i] == static_cast<int>(cmd - lockin::PICK)) { lock_to(ctx, owner, f[i], false); h.list = false; }
+    }
+}
+
+// The list while it is open: D-pad moves; closed by letting go (locks the lit one if it was moved to).
+void list_step(recomp_context* ctx, uint32_t owner, Hold& h, uint32_t pad, bool held) {
+    uint32_t f[6]; int ids[6]; const int n = dissidia_tagteam_lock_enemies(owner, f, ids);
+    if (!n) { h.list = false; return; }
+    int at = -1; for (int i = 0; i < n; i++) if (f[i] == h.cursor) at = i;
+    if (at < 0) { const uint32_t cur = dissidia_tagteam_lock_current(owner); at = 0; for (int i = 0; i < n; i++) if (f[i] == cur) at = i; h.moved = false; }   // (the lit one fell)
+    const uint32_t edge = pad & ~h.dpad & (padmap::K_UP | padmap::K_DOWN | padmap::K_LEFT | padmap::K_RIGHT);
+    if (edge) { at = (at + (edge & (padmap::K_RIGHT | padmap::K_DOWN) ? 1 : n - 1)) % n; h.moved = true; }
+    h.cursor = f[at];
+    if (!held) { h.list = false; if (lock_log()) std::fprintf(stderr, "[LOCKON] list closed, %s %08X\n", h.moved ? "lock on" : "nothing chosen, lit", h.cursor); if (h.moved) lock_to(ctx, owner, h.cursor, false); }
+}
+}
+
+// The host side: this machine's pad before the game reads it (player 0: the button filter; 1..3: split screen).
+uint32_t dissidia_lock_pad(int player, uint32_t raw) {
+    // a tap on a TAG-IN card (SELECT held) is that card's face button (Triangle, Circle, Cross, Square: PSP bits 12..15)
+    if (player == 0) { const int k = psp_touch_row_held(0, 4); if (k >= 0 && (raw & padmap::K_SELECT)) raw |= 0x1000u << k; }
+    if (lockon_old() || player < 0 || player > 3) return raw;
+    static lockin::State st[4];
+    static std::mutex mu;
+    std::lock_guard<std::mutex> lk(mu);
+    const int row = player == 0 ? psp_touch_take_tap(16, 24) : -1;
+    // test aid: a scripted pad runs in game time, faster than the clock the thumb is timed with
+    static const bool game_time = ENV_HOT("PSPRECOMP_LOCKON_GAMETIME") != nullptr;
+    const int64_t now = game_time ? static_cast<int64_t>(dissidia_battle_age() * (1000.0 / 60.0))
+                                  : std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    return lockin::step(st[player], raw, now, row < 0 ? -1 : row - 16);
+}
+// The list the HUD shows for this fighter (view only). false = closed.
+bool dissidia_lockhold_list(uint32_t owner, uint32_t* cursor) {
+    const auto it = g_hold.find(owner);
+    if (it == g_hold.end() || !it->second.list || it->second.gen != dissidia_tagteam_battle_gen()) return false;
+    *cursor = it->second.cursor; return true;
 }
 
 // Called from the brain tick hook for every brain (owner = its fighter). Only a pad-driven fighter is looked at.
@@ -128,16 +239,35 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
       h.ldown = down; }
     // Exactly two clean taps (no hold, no other button) with at most TAP2_AGE between them, then no third press for as
     // long: the closest enemy. A tapped-through cycle (three or more) never jumps; each tap cycles as always meanwhile.
-    if (static const bool t2off = ENV_HOT("PSPRECOMP_LOCKHOLD_TAP2_OFF") != nullptr; !t2off) {
+    if (static const bool t2off = ENV_HOT("PSPRECOMP_LOCKHOLD_TAP2_OFF") != nullptr; lockon_old() && !t2off) {
         const bool late = now - h.tap_at > TAP2_AGE;
         if (!down && was_down) { h.taps = !h.fired && h.age < HOLD_AGE ? h.taps + 1 : 0; h.tap_at = now; }
         else if (h.taps && late && !was_down) { const bool two = h.taps == 2 && !down; h.taps = 0; if (two) dissidia_tagteam_lock_closest(owner); }
+    }
+    // the raw pad word of this fighter (PSP button bits + the lock command)
+    const uint32_t slot = rd(ctrl + 0x40u), pad = ok(slot, 0x10) ? rd(slot) : 0u;
+    if (!lockon_old()) {
+        const uint32_t cmd = (pad & lockin::CMD_MASK) >> lockin::CMD_SHIFT;
+        const bool fresh = cmd != h.cmd; h.cmd = cmd;
+        if (fresh && cmd == lockin::LIST && !h.list) { h.list = true; h.moved = false; h.cursor = dissidia_tagteam_lock_current(owner); }
+        else if (fresh && cmd && cmd != lockin::LIST) lock_command(ctx, owner, cmd, h);
     }
     h.calls++;
     // (a gap longer than 4 age units, e.g. a load, counts as one step at most)
     if (down) { if (h.age == 0.f && !h.fired) h.swallow = false; if (!h.fired) h.age += dt < 4.f ? dt : 4.f; } else { h.age = 0.f; h.fired = false; h.calls = 0; }
     { static const bool combo_old = (ENV_HOT("PSPRECOMP_LOCKHOLD_COMBO_OLD") != nullptr);
+      if (!combo_old && down && h.list && (rd(ctrl) & BTN_OTHER)) { h.list = false; h.swallow = false; }   // L + a button: the game's combo, the list goes
       if (!combo_old && down && !h.fired && (rd(ctrl) & BTN_OTHER)) { h.fired = true; h.swallow = false; if (lg) std::fprintf(stderr, "[LOCKHOLD] t=%.2f L + another button (%08X): a combo, not a hold\n", now / 60.0f, rd(ctrl) & BTN_OTHER); } }
+    if (!lockon_old()) {
+        uint32_t f[6]; int ids[6];
+        if (!h.fired && h.age >= HOLD_AGE && dissidia_tagteam_lock_enemies(owner, f, ids) > 0) {
+            h.fired = true; h.swallow = true;   // (the release is no lock toggle)
+            if (!h.list) { h.list = true; h.moved = false; h.cursor = dissidia_tagteam_lock_current(owner); }
+        }
+        if (h.list) list_step(ctx, owner, h, pad, down || h.cmd == lockin::LIST);
+        h.dpad = pad;
+        return;
+    }
     if (h.fired || h.age < HOLD_AGE) return;
     const uint32_t L = rd(owner + ACT_LOCKBLK), h1 = ok(L, 0x200) ? rd(L + 304u) : 0u;
     if (!ok(h1, 0x40) || rd(L + 264u) != 1) return;   // wait for a lock (mode 1) to hold on
@@ -151,7 +281,7 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
 bool dissidia_lock_choosing(uint32_t owner) {
     static const bool old = ENV_HOT("PSPRECOMP_VR_LOCKTAP_OLD") != nullptr;
     const auto it = g_hold.find(owner);
-    return !old && it != g_hold.end() && it->second.taps > 0 && !it->second.fired && dissidia_battle_age() - it->second.last < 30.f;   // (0.5 s without a step: nobody counts the taps any more)
+    return !old && it != g_hold.end() && (it->second.list || (it->second.taps > 0 && !it->second.fired)) && dissidia_battle_age() - it->second.last < 30.f;   // (0.5 s without a step: nobody counts the taps any more)
 }
 
 // Rollback (rollback.cpp P_host_save / P_host_load): the hold state (counter, once-per-hold, swallowed release) is

@@ -181,10 +181,10 @@ def scen_flow(a):
             p.close()
     i = lines.index('--- generic') if '--- generic' in lines else len(lines)
     ally = [m for m in keys_after(lines[:i], r'battle started') if m]
-    exp = [0x4000, 0x2000, 0x8000, 0x1000, 0x0100, 0x0200, 0x0008, 0x0001, 0x4200, 0x1200]   # the launcher's defaults: LT = Dodge (R+Cross), RT = Dash (R+Triangle)
-    check('flow (Ally, xpad layout): A B X Y LB RB Start Select LT RT -> Cross Circle Square Triangle L R Start Select Dodge Dash', ally[:10] == exp, '%s' % [hex(x) for x in ally[:12]])
+    exp = [0x4000, 0x2000, 0x8000, 0x1000, 0x0100, 0x0200, 0x0008, 0x0001, 0x1000000, 0x2000000]   # LT / RT are the lock-on: the game reads the lock-left / lock-right command
+    check('flow (Ally, xpad layout): A B X Y LB RB Start Select LT RT -> Cross Circle Square Triangle L R Start Select lock-left lock-right', ally[:10] == exp, '%s' % [hex(x) for x in ally[:12]])
     check('flow (Ally): D-pad up (hat) -> Up', 0x0010 in ally, '%s' % [hex(x) for x in ally])
-    check('flow (Ally): R3 acts as camera re-center, not a PSP button', ally.count(0) == 0 and not any(x & 0x0f0f0000 for x in ally))
+    check('flow (Ally): R3 acts as camera re-center, not a PSP button', ally.count(0) == 0 and not any(x & 0xf0ff0000 for x in ally))
     gen = [m for m in keys_after(lines[i:], r'--- generic') if m]
     check('flow (unknown pad, generic mapping): buttons 0-5 -> Cross Circle Square Triangle L R', gen[:6] == [0x4000, 0x2000, 0x8000, 0x1000, 0x0100, 0x0200], '%s' % [hex(x) for x in gen])
     check('flow (unknown pad): hat right -> Right', 0x0020 in gen)

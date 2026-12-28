@@ -80,7 +80,7 @@ placeholder for split screen that reads the second connected controller (the fir
 The **Controller** panel shows the same player's physical controller (SDL game controller) raw, before the game's mapping: left and right
 stick (live nub, raw -32768..32767 values, L3 / R3 click lights the ring), L2 / R2 as analogue bars (0..100 %, "DOWN" past the press
 threshold) and the other buttons by SDL name (A B X Y, LB RB, Back / Guide / Start, D-pad), lit while down. Each control states what the game
-does with it, read from the runtime's own mapping: L2 / R2 follow `PSPRECOMP_PAD_L2` / `_R2` (the game's run.sh sets L2 = R + Cross) or become
+does with it, read from the runtime's own mapping: L2 / R2 are the lock-on buttons (or follow `PSPRECOMP_PAD_L2` / `_R2`) or become
 the PSP L / R when Controls > L / R Buttons = Triggers (LB / RB then do nothing); the A / B swap shows in A / B; R3 is the camera re-center; the
 right stick is the PSP right analog the game reads. A line lists what is down as "button > game action". Keyboard-only / touch players show
 "No controller for this player". On a tall canvas (design height >= 380) the PSP and the panel are stacked; on 16:9 two tabs (PSP /

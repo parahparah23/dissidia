@@ -934,8 +934,6 @@ EnvList game_env(const std::string& workdir) {
     e.push_back({"PSPRECOMP_DISC0", join(workdir, "disc0")});
     e.push_back({"PSPRECOMP_MS0", join(workdir, "ms0")});
     e.push_back({"PSPRECOMP_CROSS_MID", "1"});
-    if (!std::getenv("PSPRECOMP_PAD_L2")) e.push_back({"PSPRECOMP_PAD_L2", "R+CROSS"});
-    if (!std::getenv("PSPRECOMP_PAD_R2")) e.push_back({"PSPRECOMP_PAD_R2", "R+TRIANGLE"});
     std::string db = join(workdir, "gamecontrollerdb.txt");
     if (is_file(db) && !std::getenv("PSPRECOMP_GAMECONTROLLERDB")) e.push_back({"PSPRECOMP_GAMECONTROLLERDB", db});
     return e;

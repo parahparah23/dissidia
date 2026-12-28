@@ -43,6 +43,9 @@ struct TagHudMenu {
     std::vector<int> hp, hp_max, brv; // per entry: bench HP / max HP / BRV (hp < 0: never played, comes in fresh)
     std::vector<std::string> blocked; // per entry: why this one cannot come in now ("" = he can)
     std::string block;                // why no tag at all is allowed now ("" = allowed)
+    // The lock-on enemy list (lockhold.cpp) uses the same window: a card per standing enemy.
+    std::vector<int> ids;             // per entry: its place among the battle's fighters (a tapped card sends it)
+    std::string title;                // "LOCK ON", or with a player number in split screen
 };
 struct TagHudReserve {
     std::vector<std::string> names;   // waiting fighters, in the order they come in; names[0] is next
@@ -117,6 +120,7 @@ std::recursive_mutex& tagteam_hud_mutex();   // guards every piece of HUD / fx s
 // 2 = advanced job. Shown for `secs` seconds of wall clock, newest last; tagteam_hud_clear() removes them all.
 void tagteam_hud_notice(const std::string& text, int kind, float secs = 4.0f);
 void tagteam_hud_tagmenu(const TagHudMenu& m);   // the tag-in menu's strip (on = false: hidden)
+void tagteam_hud_locklists(const std::vector<TagHudMenu>& lists);   // the lock-on enemy lists of this machine's players (empty: none)
 /// What became of this machine's tag-in request: 0 it waits (another entrance runs), 1 it went through (text: who comes
 /// in), 2 refused (text: why), 3 you were chosen (a waiting player of this machine tags in; text: the one he replaces).
 /// View only.
