@@ -661,7 +661,7 @@ def check_touch_dpad(a, out):
             f.write('%d finger 0.1417 0.38 down\n%d finger 0.1417 0.38 up\n' % (t, t + 100))
             if t % 4000 == 3000:   # the Start button: opens the pause menu, closes it (the pad script's clock stands still in the menu)
                 f.write('%d finger 0.5907 0.9125 down\n%d finger 0.5907 0.9125 up\n' % (t + 200, t + 300))
-    open(sc, 'w').write('10000 quit\n')
+    open(sc, 'w').write('20000 quit\n')
     env = ['PSPRECOMP_TOUCH=on', 'PSPRECOMP_TOUCH_LOG=1', 'PSPRECOMP_TEST_NO_AI=1', 'PSPRECOMP_L30_PACE=clock', 'PSPRECOMP_TEST_SDL_EVENTS=' + os.path.abspath(fingers)]
     logs = fast_wait([fast_run(a, os.path.join(out, n), 'ffa4', env + e, 25, script=sc) for n, e in (('off', list(a.env_extra)), ('on', ['PSPRECOMP_TOUCH_DPAD_BATTLE=1']))])
     for name, log in zip(('off', 'on'), logs):

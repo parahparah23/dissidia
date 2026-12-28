@@ -19,7 +19,7 @@ constexpr uint32_t K_SELECT = 0x0001, K_START = 0x0008, K_UP = 0x0010, K_RIGHT =
                    K_TRI = 0x1000, K_CIRCLE = 0x2000, K_CROSS = 0x4000, K_SQUARE = 0x8000;
 constexpr uint32_t CAM = 0x80000000u;
 // Lock-on commands (not PSP buttons): the game module that sets set_lock_defaults takes them out of the pad in its button filter.
-// _L / _R are gesture inputs (tap = switch, hold = EX core, both = nearest); the rest act at once (_LIST while held).
+// _L / _R / _NEAR are gesture inputs (tap = switch, hold = EX core; _L and _R together = nearest); the rest act at once (_LIST while held).
 constexpr uint32_t K_LOCK_L = 0x10000u, K_LOCK_R = 0x20000u, K_LOCK_LNOW = 0x40000u, K_LOCK_RNOW = 0x80000u,
                    K_LOCK_NEAR = 0x100000u, K_LOCK_CORE = 0x200000u, K_LOCK_LIST = 0x400000u, K_LOCK_ALL = 0x7F0000u;
 

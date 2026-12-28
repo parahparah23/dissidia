@@ -34,9 +34,10 @@ int main() {
     CHECK(play({{K_LOCK_L | K_LOCK_R, 600}}) == V{lockin::NEAREST});         // held together: nearest only
     CHECK((play({{K_LOCK_L, 200}, {K_LOCK_L | K_LOCK_R, 30}, {K_LOCK_R, 30}}) == V{lockin::LEFT, lockin::RIGHT}));   // a roll: two taps
     CHECK((play({{K_LOCK_L, 40}, {0, 24}, {K_LOCK_L, 40}}) == V{lockin::LEFT, lockin::LEFT}));   // two quick taps: two commands, a 0 between
-    CHECK(play({{K_LOCK_LNOW, 16}}) == V{lockin::LEFT});                     // the touch buttons act on the press
+    CHECK(play({{K_LOCK_LNOW, 16}}) == V{lockin::LEFT});                     // the direct ones act on the press
     CHECK(play({{K_LOCK_CORE, 900}}) == V{lockin::CORE});
     CHECK(play({{K_LOCK_NEAR, 40}}) == V{lockin::NEAREST});
+    CHECK(play({{K_LOCK_NEAR, 900}}) == V{lockin::CORE});                    // held: the core, as with the triggers
     CHECK(play({{K_LOCK_LIST, 500}}) == V{lockin::LIST});                    // a level: as long as it is held
     {   // a tapped row of the list, the game bits untouched, the lock bits gone
         State s; int64_t t = 0; V got; run(s, t, K_L, 200, got, 2); CHECK(got == V{lockin::PICK + 2});

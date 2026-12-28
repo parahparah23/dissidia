@@ -1721,10 +1721,11 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_achievements_frame(overlay_id() == 1 ? g_logic_step : g_ticks);   // achievements.cpp: RetroAchievements
     dissidia_saveguard_frame(rdram);   // saveguard.cpp: a battle never changes a loadout in the save
     dissidia_rumble_frame(rdram, battle_running() && g_battle_age > 0.f, g_hud_pause_hold);   // rumble.cpp: controller vibration on hits / breaks / KOs (view only)
-    if (!battle_running() || g_logic_step > 0.f) {   // touch_moves.cpp: which on-screen move buttons to offer (view only)
+    {   // touch_moves.cpp: which on-screen move buttons to offer (view only); at once when a pause menu opens, else with each logic step
         const uint32_t mgr = r32(UI_MGR_PTR);
         const bool menu = (ok(mgr) && g_ram[psp_off((mgr + 34u))] != 0) || dissidia_ttnet_pause_menu(nullptr) != 0;
-        dissidia_touch_moves_frame(rdram, ctx, battle_running() && g_battle_age > 0.f && !menu, overlay_id() == 1 && !menu && !g_hud_pause_hold);
+        if (menu || !battle_running() || g_logic_step > 0.f)
+            dissidia_touch_moves_frame(rdram, ctx, battle_running() && g_battle_age > 0.f && !menu, overlay_id() == 1 && !menu && !g_hud_pause_hold);
     }
     dissidia_spectate_frame(battle_running(), g_battle_age, ctx);   // spectate.cpp: copy-only state collection for the spectator site (online matches only)
     {   // Training mode (training.cpp; inert unless Battle Mode > Training was chosen): the fighters, the frames since one stepped (the pause menu) and the fight's age

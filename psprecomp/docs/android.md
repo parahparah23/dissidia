@@ -116,7 +116,7 @@ Not yet run: the GitHub workflow, and an update against a real release.
 - **Touch controls**: shown after the first touch (Auto), hidden when a controller button is pressed; Settings > Controls > Touch Controls
   (Auto / On / Off). The menu button at the top opens the Settings menu; a built-in or Bluetooth pad works as usual.
 - **Battle buttons**: Dodge (R + Cross), Dash (R + Triangle), BRV and HP assist (L + Circle / L + Square), EX (R + Square: EX Mode, then the EX move, labelled EX ATK)
-  and, at the bottom of the screen (beside Select and Start; on a tall screen a row left of Dodge), Lock left / right and Lock nearest / core ([tag-team.md](../games/dissidia/docs/tag-team.md)). Shown only in a battle, always at their place, grey while unusable
+  and, at the bottom of the screen (beside Select and Start; on a tall screen left of Dodge), Lock left, nearest and right (a tap switches when the finger lifts, held 0.3 s they lock the EX / summon core; [tag-team.md](../games/dissidia/docs/tag-team.md)). Shown only in a battle, always at their place, grey while unusable
   (a touch on a grey one does nothing, all are grey in a cut-in), pressable the moment they light; hidden in the pause menu, the online one too. Someone who only watches an online fight gets none. Icons; the assist and EX buttons keep their words.
   A tap on a card of the TAG-IN window (with Select held) or of the enemy list picks it. The game decides what is usable:
   `games/dissidia/runtime/touch_moves.cpp` asks its own tests each logic step ([ex-assist.md](../games/dissidia/docs/battle-engine/ex-assist.md) 4.3).
@@ -138,11 +138,11 @@ Not yet run: the GitHub workflow, and an update against a real release.
   `PSPRECOMP_TALL_SCREEN`; Off gives the 16:9 picture in the middle and the normal touch layout), the picture **fills the whole screen**, like Ultrawide does for wide screens but vertically. In battle (from the
   moment the fight runs until it is over: summons and the pause menu included) the game's own 480x272 picture is in the middle of the
   screen, full width, and the 3D scene goes on above and below it; the HUD is moved to the edges: the portraits, HP / Bravery bars and
-  gauges to the bottom edge, the buff / EX / assist icons, multipliers and move names to the top (under L / R); the lock-on ring stays
+  gauges to the bottom edge, the buff / EX / assist icons, multipliers and move names to the top corners (below a control an edited layout puts there); the lock-on ring stays
   on the opponent. The game's glow is carried into the extra rows (mirrored from the picture's edge) so they are not darker, and
   full-screen darkening (summons, EX moves) covers the whole screen. Menus and other 2D screens are at the top of the screen (black
-  below); the Settings screen itself fills the whole screen (its lists grow taller). The controls get their own layout, like a controller: L, Select, menu, Start and R along the top edge; the d-pad and the stick
-  side by side on the left and the face buttons on the right, just above the HUD strip at the bottom. This layout is edited and saved
+  below); the Settings screen itself fills the whole screen (its lists grow taller). The controls get their own layout round the two thumbs, just above the HUD strip at the bottom: on the right the face
+  buttons with the battle buttons in an arc and R above them, on the left the d-pad and the stick with L above them; Select, menu and Start along the top edge. This layout is edited and saved
   separately (`touch_layout_tall.txt`; Reset in the editor brings back the defaults): folding or unfolding the phone switches between the
   two layouts. With Touch Controls set to Off the picture stays 16:9 in the middle; `PSPRECOMP_TALL_FILL=0` keeps the tall layout but
   shows only the 480x272 picture; `PSPRECOMP_TALL_HUD=0` leaves the HUD on the centred picture (needed by `battle_test.py`, which finds

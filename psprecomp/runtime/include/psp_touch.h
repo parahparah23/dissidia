@@ -34,7 +34,7 @@ void psp_touch_set_tall_enabled(bool on);
 // Settings > Controls > D-Pad in Battle (default off: the d-pad is hidden while a fight runs).
 bool psp_touch_dpad_battle();
 void psp_touch_set_dpad_battle(bool on);
-// On a tall window: the height (pixels) of the controls' top row (L, Select, menu, Start, R). 0 on other windows.
+// On a tall window: how far (pixels) the HUD's icons in the top corners keep from the edge: more with a control there. 0 on other windows.
 int psp_touch_tall_top(int w, int h);
 // Normal window with the controls shown: the lowest pixel row (from the window top) of the controls over the top-centre; 0 = none.
 int psp_touch_top_clear(int w, int h);
@@ -42,7 +42,7 @@ int psp_touch_top_clear(int w, int h);
 // Battle buttons: built-in controls (two-button moves and the lock-on), drawn only in a battle, greyed while the game
 // says they cannot be used. No fade: a touch presses as soon as the button is usable.
 enum PspTouchMove { PSP_TOUCH_DODGE, PSP_TOUCH_DASH, PSP_TOUCH_ASSIST_BRV, PSP_TOUCH_ASSIST_HP, PSP_TOUCH_EX,
-                    PSP_TOUCH_LOCK_LEFT, PSP_TOUCH_LOCK_RIGHT, PSP_TOUCH_LOCK_NEAREST, PSP_TOUCH_LOCK_CORE, PSP_TOUCH_MOVES };
+                    PSP_TOUCH_LOCK_LEFT, PSP_TOUCH_LOCK_RIGHT, PSP_TOUCH_LOCK_NEAREST, PSP_TOUCH_MOVES };
 // Set by the game module each frame (any thread). battle: the player is in a fight he controls; usable: bit n = button n
 // can be used now; ex_move: the EX button does the EX Mode attack. Never called: the buttons stay hidden.
 void psp_touch_set_moves(bool battle, uint32_t usable, bool ex_move);

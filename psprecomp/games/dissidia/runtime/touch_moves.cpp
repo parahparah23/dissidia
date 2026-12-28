@@ -75,10 +75,10 @@ void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool runnin
             uint32_t f[6]; int ids[6];
             const int n = dissidia_tagteam_lock_enemies(a, f, ids);
             const bool on = rd(L + 264u) == 1u && rd(h1 + 28u) != 2u;
-            set(PSP_TOUCH_LOCK_LEFT, n >= 2 || (n == 1 && !on));
-            set(PSP_TOUCH_LOCK_RIGHT, n >= 2 || (n == 1 && !on));
-            set(PSP_TOUCH_LOCK_NEAREST, n >= 2 || !on);
-            set(PSP_TOUCH_LOCK_CORE, call(ctx, 0x08B40A50u, h1, L) != 0);
+            const bool core = call(ctx, 0x08B40A50u, h1, L) != 0;   // an EX or summon core is out: holding any of them locks it
+            set(PSP_TOUCH_LOCK_LEFT, core || n >= 2 || (n == 1 && !on));
+            set(PSP_TOUCH_LOCK_RIGHT, core || n >= 2 || (n == 1 && !on));
+            set(PSP_TOUCH_LOCK_NEAREST, core || n >= 2 || !on);
         }
     }
     static bool show = false;
@@ -90,8 +90,8 @@ void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool runnin
     const uint32_t now = mask | (show ? 0x200u : 0u) | (ex_mode ? 0x400u : 0u) | script << 16;
     if (lg && now != prev) {
         prev = now;
-        std::fprintf(stderr, "[TOUCHMOVES] t=%u fight %d:%s%s%s%s%s%s%s%s%s%s script %d\n", static_cast<unsigned>(SDL_GetTicks()), show, mask & 1u ? " dodge" : "",
+        std::fprintf(stderr, "[TOUCHMOVES] t=%u fight %d:%s%s%s%s%s%s%s%s%s script %d\n", static_cast<unsigned>(SDL_GetTicks()), show, mask & 1u ? " dodge" : "",
                      mask & 2u ? " dash" : "", mask & 4u ? " brv" : "", mask & 8u ? " hp" : "", mask & 16u ? " ex" : "", mask & 32u ? " left" : "", mask & 64u ? " right" : "",
-                     mask & 128u ? " nearest" : "", mask & 256u ? " core" : "", ex_mode ? " (ex mode)" : "", static_cast<int>(script));
+                     mask & 128u ? " nearest" : "", ex_mode ? " (ex mode)" : "", static_cast<int>(script));
     }
 }

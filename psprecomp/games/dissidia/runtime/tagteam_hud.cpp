@@ -619,12 +619,15 @@ bool res_badge(const TagHudReserve& r) { return r.num > 0 && !res_name_old(); }
 // Three rows fit above the fighter panels (and in the headset's piece, tagteam_vr_pieces); more go into a second column
 // further in (dx), with fewer faces a row. Returns the row's width.
 const int kResRows = ENV_ONCE("PSPRECOMP_TAGTEAM_RESERVE_COL_OLD") ? 99 : 3;   // =1: one column, over the fighter panels
+// A tall window: the rows at the picture's top are free (the game's icons go to the window's edge) and the touch controls come up high: the reserves,
+// the mini map and the panels move up by this much.
+float tall_lift() { return ge_draw_tall_rows() > 312 ? 19.f : 0.f; }
 float reserve(const TagHudReserve& r, int row, int rows, float dx, double tnow) {
     if (ENV_ONCE("PSPRECOMP_TAGTEAM_RESERVE_LOOK_OLD")) { if (row == 0) { reserve_old(r); if (r.side == 0) { /* (geometry for the menu: the old strip's faces) */ } } return 0.f; }
     const int n = std::min(static_cast<int>(r.names.size()), rows <= kResRows ? 5 : r.cd > 0.f ? 1 : 2);
     if (n <= 0 && r.cd <= 0.f) return 0.f;
     const bool right = r.side != 0; const LayerColor tc = team_colour(r.team, right);
-    const float h = 19.f, y = 21.f + (row % kResRows) * (h + 3.f), pad = 4.f, gap = 3.f, nfw = 36.f, nfh = 15.f, fw = 28.f, fh = 12.f, em = 5.6f;   // (the portrait end of the strip: about 2.3 : 1)
+    const float h = 19.f, y = 21.f - tall_lift() + (row % kResRows) * (h + 3.f), pad = 4.f, gap = 3.f, nfw = 36.f, nfh = 15.f, fw = 28.f, fh = 12.f, em = 5.6f;   // (the portrait end of the strip: about 2.3 : 1)
     const bool badge = res_badge(r); const std::string letter = !badge && !res_name_old() && r.label.size() == 6 && r.label.compare(0, 5, "TEAM ") == 0 ? r.label.substr(5) : "";   // "TEAM A": just A, round as the badges
     const float chip_w = badge || !letter.empty() ? 14.f : text_w(r.label, true, em) + 9.f, ring_w = r.cd > 0.f ? 15.f : 0.f;
     float W = pad + chip_w + 5.f; for (int i = 0; i < n; i++) W += (i == 0 ? nfw : fw) + gap; W += ring_w + pad - (n ? gap : 0.f);
@@ -1381,8 +1384,8 @@ bool minimap_draw(double tnow, bool vr_parts) {   // drawn? A headset: in the fr
     // On the right between the reserve rows and the fighter panels; with no room there (a free-for-all of four or more) on the left. It stays there for the fight: KOs change the rows.
     static const bool side_old = ENV_ONCE("PSPRECOMP_TAGTEAM_MINIMAP_SIDE_OLD") != nullptr;
     int rows[2] = {0, 0}, panels[2] = {0, 0}; for (const TagHudReserve& r : g_reserves) rows[r.side != 0] += !r.names.empty() || r.cd > 0.f ? 1 : 0; for (const TagHudFighter& f : g_fighters) panels[f.side != 0]++;
-    const auto at_y = [&](int s) { return rows[s] ? 64.f + 22.f * static_cast<float>(std::min(rows[s], side_old ? 2 : kResRows)) + (s ? 0.f : 10.f) : 63.f; };   // (left: room for the countdown under your row)
-    const auto free_y = [&](int s) { return panels[s] ? 152.f - 20.4f * static_cast<float>(std::min(panels[s], 5) - 1) : 173.f; };   // where the panels start (tagteam_layer_frame)
+    const auto at_y = [&](int s) { return rows[s] ? 64.f + 22.f * static_cast<float>(std::min(rows[s], side_old ? 2 : kResRows)) + (s ? 0.f : 10.f) - tall_lift() : 63.f - tall_lift(); };   // (left: room for the countdown under your row)
+    const auto free_y = [&](int s) { return panels[s] ? 152.f - 20.4f * static_cast<float>(std::min(panels[s], 5) - 1) - tall_lift() : 173.f; };   // where the panels start (tagteam_layer_frame)
     const auto room = [&](int s) { return free_y(s) - at_y(s) - R; };
     if (side && !side_old && room(1) < 0.f && room(0) > room(1)) side = 0, cy_s = 0.f;
     const float want = at_y(side); if (cy_s == 0.f || std::fabs(cy_s - want) > 60.f) cy_s = want;
@@ -1787,8 +1790,8 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             // (above the retail big panel), so it keeps its place at the screen edge.
             static const bool pold = ENV_HOT("PSPRECOMP_TAGTEAM_PANEL_OLD") != nullptr;
             const float kSideZoom = vr_parts && rows[s] <= (pold && g ? 2 : 3) ? 1.f : 0.68f;   // a headset: full size while they fit their part
-            g_layer.set_zoom(kSideZoom, s == 0 ? 0.f : 480.f, 173.f); g_layer.opacity = vr_parts ? 1.f : 0.85f; g_layer.set_shift(side_shift(s));
-            if (!pold) { if (!vr_parts) g_layer.opacity = 0.95f; const float m = 12.f + 5.f * static_cast<float>(std::min(rows[s], 5) - 1 - std::min(row[s], 4)); panel(f, s == 0 ? m : 480.f - m - 112.f, 146.f - 30.f * static_cast<float>(row[s]), tnow); row[s]++; }   // (each row a little further in than the one above)
+            g_layer.set_zoom(kSideZoom, s == 0 ? 0.f : 480.f, 173.f - tall_lift()); g_layer.opacity = vr_parts ? 1.f : 0.85f; g_layer.set_shift(side_shift(s));
+            if (!pold) { if (!vr_parts) g_layer.opacity = 0.95f; const float m = 12.f + 5.f * static_cast<float>(std::min(rows[s], 5) - 1 - std::min(row[s], 4)); panel(f, s == 0 ? m : 480.f - m - 112.f, 146.f - tall_lift() - 30.f * static_cast<float>(row[s]), tnow); row[s]++; }   // (each row a little further in than the one above)
             else panel_old(f, s == 0 ? (g ? 9.f : 4.f) : 480.f - (g ? 9.f : 4.f) - 112.f, 142.f - (g ? 34.f : 27.f) * row[s]++, tnow);
             g_layer.set_zoom(1.f, 0.f, 0.f); g_layer.opacity = 1.f; g_layer.set_shift(g_pic_shift);
         }
@@ -1796,7 +1799,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
         L.lap("panels"); g_res_geo.clear(); { float taken = 0.f; int row[2] = {0, 0}, rows[2] = {0, 0}; float dx[2] = {0.f, 0.f}, wide[2] = {0.f, 0.f}; for (const TagHudReserve& r : g_reserves) rows[r.side != 0]++; for (const TagHudReserve& r : g_reserves) { const float op = g_layer.opacity; if (g_tagmenu.on && r.side == 0 && !ENV_ONCE("PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD")) g_layer.opacity = 0.3f; g_layer.set_shift(side_shift(r.side)); const int s = r.side != 0; if (row[s] && row[s] % kResRows == 0) { dx[s] += wide[s] + 3.f; wide[s] = 0.f; } wide[s] = std::max(wide[s], reserve(r, row[s]++, rows[s], dx[s], tnow)); if (s && wide[s] > 0.f) taken = std::max(taken, 5.f + dx[s] + wide[s]); g_layer.set_shift(g_pic_shift); g_layer.opacity = op; }
             static const bool corner_old = ENV_HOT("PSPRECOMP_TAGTEAM_CORNER_OLD") != nullptr;   // =1: the frame rate and the LAG / DELAY / SLOW icons over the other teams' rows
             if (static float told = -1.f; ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") && taken != told) { told = taken; std::fprintf(stderr, "[TTCORNER] the other teams' rows start %.1f of %.0f from the right\n", taken + g_pic_shift - spread_dx(1), g_pic_w); }
-            if (!vr_parts && !corner_old) ge_draw_set_corner_taken(taken > 0.f ? (taken + g_pic_shift - spread_dx(1)) / g_pic_w : 0.f, 21.f); } if (vr_parts) g_res_geo.clear(); L.lap("reserves");
+            if (!vr_parts && !corner_old) ge_draw_set_corner_taken(taken > 0.f ? (taken + g_pic_shift - spread_dx(1)) / g_pic_w : 0.f, std::max(4.f, 21.f - tall_lift())); } if (vr_parts) g_res_geo.clear(); L.lap("reserves");
         if (hpdmg_mode() > 0 && !g_hits.empty()) {   // fighters on the retail big panels (bottom corners, number beside the BRV): ours sits next to the retail pulse
             g_layer.set_shift(side_shift(0));
             for (int s = 0; s < 2; s++) {

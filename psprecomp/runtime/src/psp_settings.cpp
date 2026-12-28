@@ -1360,7 +1360,7 @@ const char* action_help(int a) {
     if (m == padmap::CAM) return "Turns the camera back behind you in battle.";
     if (m == padmap::K_R2) return "The development kit's second right shoulder button: only mods use it.";
     if (m == padmap::K_LOCK_L || m == padmap::K_LOCK_R) return "Battle: tap switches the lock that way, holding locks the EX / summon core. Left and right together: nearest enemy.";
-    if (m == padmap::K_LOCK_NEAR) return "Battle: locks onto the nearest enemy.";
+    if (m == padmap::K_LOCK_NEAR) return "Battle: tap: locks onto the nearest enemy. Hold: the EX core or summon core that is out.";
     if (m == padmap::K_LOCK_CORE) return "Battle: locks onto the EX core or summon core that is out.";
     if (m == padmap::K_LOCK_LIST) return "Battle: hold for the enemy list (holding L does the same). Up / down picks, let go to lock.";
     if (a >= padmap::kNumBasic) return "Presses both buttons at the same moment.";

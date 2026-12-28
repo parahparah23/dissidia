@@ -772,8 +772,8 @@ void recompute_pad() {
         padmap::Layout lay = git != g_pads.end() ? padmap::layout(pad_guid(git->second)) : padmap::default_layout();   // not a game controller = the touch controls
         if (git == g_pads.end()) {   // psp_touch.cpp's buttons: L and R also with L / R on the triggers, a combination button's "R2", the lock buttons
             lay.in[SDL_CONTROLLER_BUTTON_LEFTSHOULDER] = P_L; lay.in[SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] = P_R; lay.in[SDL_CONTROLLER_BUTTON_MISC1] = P_R2;
-            lay.in[SDL_CONTROLLER_BUTTON_PADDLE1] = padmap::K_LOCK_LNOW; lay.in[SDL_CONTROLLER_BUTTON_PADDLE2] = padmap::K_LOCK_RNOW;
-            lay.in[SDL_CONTROLLER_BUTTON_PADDLE3] = padmap::K_LOCK_NEAR; lay.in[SDL_CONTROLLER_BUTTON_PADDLE4] = padmap::K_LOCK_CORE;
+            lay.in[SDL_CONTROLLER_BUTTON_PADDLE1] = padmap::K_LOCK_L; lay.in[SDL_CONTROLLER_BUTTON_PADDLE2] = padmap::K_LOCK_R;
+            lay.in[SDL_CONTROLLER_BUTTON_PADDLE3] = padmap::K_LOCK_NEAR;
         }
         m |= padmap::apply(lay, pr.second.held(thr));
     }
