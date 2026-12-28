@@ -172,6 +172,7 @@ struct Link {
     Mac peer{};                         // fighter: the other fighter's copy; watcher: the leader's
     bool peer_known = false;
     bool ko_done = false;               // test aid PSPRECOMP_NETLINK_TEST_KO applied in this battle
+    bool ko_skip = false;
     uint32_t ko_frame = 0; int ko_slot = 1;   // (its frame and fighter: a rollback across that frame re-applies it in the re-simulation)
     bool leader_left = false;           // watcher: the leader's LEAVE came (sticky; the frames of its stream that are still here are played first, issue #194)
     uint32_t tag = 0;
@@ -784,15 +785,39 @@ Pad rb_predict(uint32_t frame) {   // the newest real pad before this frame, rep
     auto it = g_link.theirs.lower_bound(frame);
     return it == g_link.theirs.begin() ? Pad{} : std::prev(it)->second;
 }
+// The other copy's fight ended while this copy still plays its finish (the copies' fights end a few frames apart), lock
+// step and rollback. Quitting would set the game's quit flag on a decided fight ("the other player left"). true: the
+// finish has started, this frame is played here alone. Else `alive` is set again while the other's real pads for this
+// frame are in (`have_pads`): it left at its finish, so they cover every frame up to the KO; a leave in mid-fight runs
+// out of pads within the input delay and quits. PSPRECOMP_ROLLBACK_FINISH_QUIT=1: quit.
+bool peer_left_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool have_pads, uint32_t pads_to, bool& alive) {
+    static const bool fin_quit = ENV_HOT("PSPRECOMP_ROLLBACK_FINISH_QUIT") && ENV_HOT("PSPRECOMP_ROLLBACK_FINISH_QUIT")[0] == '1';
+    static const bool ls_old = ENV_HOT("PSPRECOMP_NETLINK_LSLEFT_OLD") && ENV_HOT("PSPRECOMP_NETLINK_LSLEFT_OLD")[0] == '1';   // lock step quit at once
+    if (alive || !g_link.peer_left || fin_quit || (ls_old && !g_link.rb)) return false;
+    const uint32_t ph = dissidia_rb_battle_phase();
+    if (g_link.finish_seen || (ph > 3 && ph != 0xFFFFu)) {
+        static uint32_t told_tag = 0;
+        if (told_tag != g_link.tag) { told_tag = g_link.tag; std::fprintf(stderr, "[NETLINK] frame %u: the other copy's fight is over; this copy plays its finish (phase %u%s) alone\n", frame, ph, g_link.finish_seen ? ", finish started" : ""); }
+        inject(g_link.local, rb_own_pad(frame));
+        inject(1 - g_link.local, rb_predict(frame));
+        if (g_link.rb) dissidia_netplay_frame_delivered_rb(frame + 1);
+        else { w32(net + N_SAMPLED, frame + 1); w32(net + N_PEER_CONFIRMED, frame); }
+        w32(net + N_FRAME, frame + 1);
+        ctx->r[2] = 0;
+        return true;
+    }
+    static const bool pl_old = ENV_HOT("PSPRECOMP_ROLLBACK_PEERLEFT_PLAY_OLD") != nullptr;
+    if (!pl_old && have_pads) {
+        static uint32_t told = 0;
+        if (told != g_link.tag) { told = g_link.tag; std::fprintf(stderr, "[NETLINK] frame %u: the other copy left (its pads are in up to frame %u); this copy plays them up to its own finish\n", frame, pads_to); }
+        alive = true;
+    }
+    return false;
+}
+
 // A frame of a rollback battle: never wait for the other copy's pad unless it is more than g_rb_max frames behind.
 void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = false, int64_t max_wait_us = 25000) {
     g_link.net = net;
-    // Test aid, PSPRECOMP_NETLINK_TEST_FIGHTER_LAG=<player>:<ms>: that fighter's copy takes <ms> more per frame (a
-    // slower device), so the other copy runs ahead on guesses and reaches the match-ending KO first (desksoak2;
-    // tagteam_test mp_rb_peer_left_ko).
-    static const int lag_pl = [] { const char* e = ENV_HOT("PSPRECOMP_NETLINK_TEST_FIGHTER_LAG"); return e ? std::atoi(e) : -1; }();
-    static const int lag_fms = [] { const char* e = ENV_HOT("PSPRECOMP_NETLINK_TEST_FIGHTER_LAG"); const char* c = e ? std::strchr(e, ':') : nullptr; return c ? std::atoi(c + 1) : 0; }();
-    if (lag_pl >= 0 && lag_fms > 0 && static_cast<int>(g_link.local) == lag_pl) std::this_thread::sleep_for(std::chrono::milliseconds(lag_fms));
     bool predict_ok = false;   // (re-evaluated as the floor moves)
     const int64_t t0 = now_us();
     bool alive = true;
@@ -818,32 +843,7 @@ void rb_frame(recomp_context* ctx, uint32_t net, uint32_t frame, bool strict = f
             g_wait_n[why]++; g_wait_us[why] += w;
         }
     }
-    // The other copy's fight ended while this copy still plays its finish (the copies' fights end a few frames apart).
-    // Quitting would set the game's quit flag on a decided fight ("the other player left"), so the finish plays out
-    // here with the other's last pad. PSPRECOMP_ROLLBACK_FINISH_QUIT=1: quit.
-    static const bool fin_quit = ENV_HOT("PSPRECOMP_ROLLBACK_FINISH_QUIT") && ENV_HOT("PSPRECOMP_ROLLBACK_FINISH_QUIT")[0] == '1';
-    if (!alive && g_link.peer_left && !fin_quit) {
-        const uint32_t ph = dissidia_rb_battle_phase();
-        if (g_link.finish_seen || (ph > 3 && ph != 0xFFFFu)) {
-            static uint32_t told_tag = 0;
-            if (told_tag != g_link.tag) { told_tag = g_link.tag; std::fprintf(stderr, "[NETLINK] frame %u: the other copy's fight is over; this copy plays its finish (phase %u%s) alone\n", frame, ph, g_link.finish_seen ? ", finish started" : ""); }
-            inject(g_link.local, rb_own_pad(frame));
-            inject(1 - g_link.local, rb_predict(frame));
-            dissidia_netplay_frame_delivered_rb(frame + 1);
-            w32(net + N_FRAME, frame + 1);
-            ctx->r[2] = 0;
-            return;
-        }
-        // The other copy leaves at its finish, so its real pads cover every frame up to the KO: play on them (confirmed
-        // frames, the same fight) until this copy's own finish starts (the branch above), and quit only when they run
-        // out first.
-        static const bool pl_old = ENV_HOT("PSPRECOMP_ROLLBACK_PEERLEFT_PLAY_OLD") != nullptr;
-        if (!pl_old && g_link.theirs.count(frame) && g_link.rb_floor > frame) {
-            static uint32_t told = 0;
-            if (told != g_link.tag) { told = g_link.tag; std::fprintf(stderr, "[NETLINK] frame %u: the other copy left (its pads are in up to frame %u); this copy plays them up to its own finish\n", frame, g_link.rb_floor - 1); }
-            alive = true;
-        }
-    }
+    if (peer_left_frame(ctx, net, frame, g_link.theirs.count(frame) && g_link.rb_floor > frame, g_link.rb_floor - 1, alive)) return;
     if (!alive) return quit(ctx, net, "the other player left the battle");
     if (!compare_checks(ctx, net, g_link.my_checks, g_link.their_checks)) return;
     // A loading-pass frame (strict) must not be delivered while a late pad has just shown that an earlier guess was
@@ -1053,7 +1053,7 @@ void test_ko(uint32_t frame, bool resim = false) {
     if (!bs) return;
     if (g_link.ko_done) {   // re-simulated KO frame
         const uint32_t a = r32(bs + 56 + 4 * g_link.ko_slot), st = a ? r32(a + 0x52Cu) : 0;
-        if (st) w32(st + 0xCu, 0u);
+        if (st && !g_link.ko_skip) w32(st + 0xCu, 0u);
         std::fprintf(stderr, "[NETLINK] test KO: slot %d live HP -> 0 again in the re-simulation of frame %u\n", g_link.ko_slot, frame);
         return;
     }
@@ -1064,8 +1064,13 @@ void test_ko(uint32_t frame, bool resim = false) {
         g_link.ko_slot = sl;
         n_kos++;
         const uint32_t a = r32(bs + 56 + 4 * sl), st = a ? r32(a + 0x52Cu) : 0;
-        if (st) w32(st + 0xCu, 0u);
-        std::fprintf(stderr, "[NETLINK] test KO: slot %d fighter %08X live HP -> 0 at frame %u\n", sl, a, frame);
+        // PSPRECOMP_NETLINK_TEST_KO_SKIP=<n>: the n-th fight's KO is logged but not applied (tools/mp_group5v5.py: proof that a fight that does not end fails)
+        static const long skip = ENV_HOT("PSPRECOMP_NETLINK_TEST_KO_SKIP") ? std::atol(ENV_HOT("PSPRECOMP_NETLINK_TEST_KO_SKIP")) : 0;
+        g_link.ko_skip = static_cast<long>(n_kos) == skip;
+        if (st && !g_link.ko_skip) w32(st + 0xCu, 0u);
+        int ch[2] = {-1, -1};   // the two fighters' characters (actor +0x2F8 -> +6): watchers name the pair too
+        for (int k = 0; k < 2; k++) { const uint32_t f = r32(bs + 56 + 4 * k), info = f ? r32(f + 0x2F8u) : 0; if (info >= 0x08800000u && info < 0x0A000000u) ch[k] = static_cast<int8_t>(g_ram[psp_off((info + 6u))]); }
+        std::fprintf(stderr, "[NETLINK] test KO: slot %d fighter %08X live HP -> 0 at frame %u (chars %d %d, %u checks agreed%s)\n", sl, a, frame, ch[0], ch[1], g_link.watcher && g_link.stream_rb ? g_link.w_agreed : g_link.agreed, g_link.ko_skip ? "; SKIPPED" : "");
     }
 }
 
@@ -1256,6 +1261,16 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     send(K_PADS);
+    // Test aid, PSPRECOMP_NETLINK_TEST_FIGHTER_LAG=<player>:<ms>: that fighter's copy takes <ms> more per frame (a
+    // slower device), so the other copy runs ahead on guesses and reaches the match-ending KO first (desksoak2;
+    // tagteam_test mp_rb_peer_left_ko, mp_ls_peer_left_ko).
+    static const int lag_pl = [] { const char* e = ENV_HOT("PSPRECOMP_NETLINK_TEST_FIGHTER_LAG"); return e ? std::atoi(e) : -1; }();
+    static const int lag_fms = [] { const char* e = ENV_HOT("PSPRECOMP_NETLINK_TEST_FIGHTER_LAG"); const char* c = e ? std::strchr(e, ':') : nullptr; return c ? std::atoi(c + 1) : 0; }();
+    if (lag_pl >= 0 && lag_fms > 0 && static_cast<int>(g_link.local) == lag_pl) std::this_thread::sleep_for(std::chrono::milliseconds(lag_fms));
+    // Test aid, PSPRECOMP_NETLINK_TEST_LEAVE=<player>:<frame>: that fighter leaves the battle in mid-fight.
+    static const int lv_pl = [] { const char* e = ENV_HOT("PSPRECOMP_NETLINK_TEST_LEAVE"); return e ? std::atoi(e) : -1; }();
+    static const long lv_at = [] { const char* e = ENV_HOT("PSPRECOMP_NETLINK_TEST_LEAVE"); const char* c = e ? std::strchr(e, ':') : nullptr; return c ? std::atol(c + 1) : -1; }();
+    if (static_cast<int>(g_link.local) == lv_pl && static_cast<long>(frame) == lv_at) return quit(ctx, net, "test: this copy leaves (PSPRECOMP_NETLINK_TEST_LEAVE)");
     if (g_link.rb) {
         // One frame = one pass of the root task list (mask 1). While loading, the game also runs mask-2 passes that
         // step the simulation but are not recorded, so a rollback cannot undo or redo them. They are played in lock
@@ -1291,6 +1306,9 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         if (now_us() - g_link.sent_us > 8000) send(K_PADS);             // resend while waiting
         std::this_thread::sleep_for(std::chrono::microseconds(500));
     }
+    static uint32_t left_tag = 0;   // (logged once: the finish played alone comes through here every frame)
+    if (!alive && left_tag != g_link.tag) left_tag = g_link.tag, std::fprintf(stderr, "[NETLINK] frame %u: the other copy's LEAVE is in; its pads for this frame %s (newest %u)\n", frame, g_link.theirs.count(frame) ? "are here" : "are missing", g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first);
+    if (peer_left_frame(ctx, net, frame, g_link.theirs.count(frame) != 0, g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first, alive)) return;
     if (!alive) return quit(ctx, net, "the other player left the battle");
     if (!compare_checks(ctx, net, g_link.my_checks, g_link.their_checks)) return;
     if (!g_link.theirs.count(frame)) {

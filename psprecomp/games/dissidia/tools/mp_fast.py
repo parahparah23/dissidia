@@ -347,10 +347,11 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
     raise RuntimeError('the battle never started')
 
 
-def walk_fast_n(m, cs, mode, shots=None, ff=None):
+def walk_fast_n(m, cs, mode, shots=None, ff=None, rights=None):
     """The fast start for N >= 2 copies (tag modes team2 / team3 / ffa: 3-4 humans = Group Battle / free-for-all): cs[0] creates the room, the others join one
     after the other, each takes a party (xdev_test.PARTY_B join Party B), everybody picks a fighter, the parties are filled with CPU rows and Enter Battle is pressed
-    (xdev_test.fill_parties / lobby_enter, the rig the real-device test uses, driven by each copy's log). Returns once every copy is in the lock-step battle."""
+    (xdev_test.fill_parties / lobby_enter, the rig the real-device test uses, driven by each copy's log). Returns once every copy is in the lock-step battle.
+    rights (plain only): {side: Rights in Player Select}; every copy then picks at once (pick_plain) instead of one after the other with fixed gaps."""
     import xdev_test as x
     m.SCALE = m.load_scale()
     if ff is None:
@@ -445,7 +446,9 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
         else:
             raise RuntimeError('copy %s never registered its character pick' % c.side)
         time.sleep(1.0)
-    if plain:
+    if plain and rights:
+        pick_plain(S, cs, timeout=120, rights=rights)
+    elif plain:
         for i, c in enumerate(cs):   # one copy after the other: Cross (first free slot of the copy's party), the picker, Right x its row, Cross, Cross
             S.press(c, 'cross', gap=1.6 * m.SCALE)
             time.sleep(2.5 * m.SCALE)

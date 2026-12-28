@@ -14481,6 +14481,12 @@ void verdict_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t ra = static_cast<uint32_t>(ctx->r[31]), obj = static_cast<uint32_t>(ctx->r[17]);
     g_ram = rdram; g_orig_verdict(rdram, ctx);
     static int32_t s_mine = -1;   // the scene's "my record" seen at the known call sites
+    // test aid PSPRECOMP_TEST_TALLYLOG: what the retail result scene's Group Battle tally shows (tools/mp_group5v5.py), when it changes
+    if (ENV_HOT("PSPRECOMP_TEST_TALLYLOG") && (ra == 0x08B54534u || ra == 0x08B545A0u)) if (const uint32_t base = rd(0x089D8508u); ok(base, 0x3000)) {
+        std::string t; char b[32];
+        for (int r = 0; r < 2; r++) { const uint32_t n = rd(base + 10208u + 8u + 104u * r + 100u); std::snprintf(b, sizeof b, " | party %d:", r); t += b;
+            for (uint32_t i = 0; i < n && i < 5; i++) { const uint32_t row = tally_row(base, r, static_cast<int>(i)); std::snprintf(b, sizeof b, " %u/%u/%02X", g_ram[psp_off(row)], g_ram[psp_off((row + 2u))], g_ram[psp_off((row + 3u))]); t += b; } }
+        static std::string last; if (t != last) { last = t; std::fprintf(stderr, "[TALLYSCREEN] char/wins/flags%s\n", t.c_str()); } }
     if (g_ffa_res_on && g_ffa_result.valid && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_VERDICT_OLD") && ra != 0x08B54534u && ra != 0x08B545A0u && ra >= 0x08B00000u && ra < 0x08C00000u && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_VERDICT2_OLD") && s_mine >= 0) {
         const int32_t want = g_ffa_human_lost ? 1 - s_mine : s_mine; static int lg2 = 0; if (lg2++ < 8) std::fprintf(stderr, "[FFA] retail result scene verdict asked from %08X: %d -> %d (you %s)\n", ra, static_cast<int32_t>(ctx->r[2]), want, g_ffa_human_lost ? "lost" : "won");
         ctx->r[2] = want; return; }
