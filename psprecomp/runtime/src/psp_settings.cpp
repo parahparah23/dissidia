@@ -391,7 +391,7 @@ enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SC
            ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // Cheats tab: rows a game module adds (psp_settings_add_cheat)
            ROW_SUB_PICKS, ROW_PICK_INSTALL, ROW_PICK_GROUP, ROW_PICK_DEL, ROW_PICK_CLEAN, ROW_PICK0, ROW_PICK_END = ROW_PICK0 + 255,   // Mods > a game module's picks
            ROW_CREDITS_PAGE, ROW_CREDIT0, ROW_CREDIT_END = ROW_CREDIT0 + 23,   // System > Credits: rows a game module adds (psp_settings_add_credit)
-           ROW_SEC_WINDOW, ROW_SEC_VR, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
+           ROW_SEC_WINDOW, ROW_SEC_HUD, ROW_SEC_VR, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
            ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_ACH, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
            ROW_COUNT,
            ROW_MOD0 };   // Mods page: one toggle per mod, ROW_MOD0 + index in g_mods. Last, with no end: any number of mods
@@ -2648,6 +2648,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             break;
         }
         case ROW_SEC_WINDOW: m.label = "Window"; break;
+        case ROW_SEC_HUD: m.label = "HUD"; break;
         case ROW_SEC_VR: m.label = "VR (Experimental)"; break;
         case ROW_SEC_PERF: m.label = "Performance"; break;
         case ROW_SEC_QUALITY: m.label = "Image quality"; break;
@@ -4406,6 +4407,8 @@ void build_rows() {
         if (g_fps.menu_get && g_fps.count > 1) add(ROW_FPS_MENUS);
         add(ROW_VSYNC);
         add(ROW_FPSCOUNT);
+        if (std::any_of(g_dbg_toggles.begin(), g_dbg_toggles.end(), [](const PspDebugToggle& t) { return t.hud; })) add(ROW_SEC_HUD);
+        for (size_t i = 0; i < g_dbg_toggles.size(); i++) if (g_dbg_toggles[i].hud) g_rows.push_back(Row(ROW_DBG0 + int(i)));
         if (vr_row_wanted() || psp_vr::headset()) add(ROW_SEC_VR);
         if (vr_row_wanted()) add(ROW_VR_ON);
         if (psp_vr::headset()) { add(ROW_VR_VIEW); add(ROW_VR_DIRS); add(ROW_VR_COMFORT); add(ROW_VR_HUD_SIZE); add(ROW_VR_HUD_DIST); add(ROW_VR_WIN_W); add(ROW_VR_WIN_H); add(ROW_VR_HUD_AROUND); add(ROW_VR_MENUS); if (psp_vr::next_rate(0, 1)) add(ROW_VR_RATE); add(ROW_DYNRES); if (can_foveate()) add(ROW_VR_FOVEA); if (can_space_warp()) add(ROW_VR_WARP); }
@@ -4550,7 +4553,7 @@ void build_rows() {
         for (size_t i = 0; i < g_dbg_toggles.size(); i++) if (g_dbg_toggles[i].under_fx) g_rows.push_back(Row(ROW_DBG0 + int(i)));   // (the Jecht combo helper)
         add(ROW_SYNC); add(ROW_RING); add(ROW_GLOWSOFT); add(ROW_GLOWPASS); add(ROW_FXL_INT); add(ROW_FXL_RAD);
         add(ROW_DBG_CHORD);
-        for (size_t i = 0; i < g_dbg_toggles.size(); i++) if (!g_dbg_toggles[i].under_fx && !g_dbg_toggles[i].group) g_rows.push_back(Row(ROW_DBG0 + int(i)));
+        for (size_t i = 0; i < g_dbg_toggles.size(); i++) if (!g_dbg_toggles[i].under_fx && !g_dbg_toggles[i].group && !g_dbg_toggles[i].hud) g_rows.push_back(Row(ROW_DBG0 + int(i)));
         for (size_t k = 0; k < g_dbg_groups.size(); k++) g_rows.push_back(Row(ROW_GRP0 + int(k)));
         add(ROW_SEC_DEV);
         for (int c = 0; c < EC_COUNT; c++) g_rows.push_back(Row(ROW_SUB_ENV0 + c));

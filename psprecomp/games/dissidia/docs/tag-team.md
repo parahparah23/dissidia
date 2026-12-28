@@ -1465,7 +1465,7 @@ the small side panels are not drawn (user: "if the overhead hud is toggled on, n
   - 27 Dec: team mates have the bar too, in blue (`TagHudOverhead::ally`; `PSPRECOMP_TAGTEAM_OHALLY_OLD=1` = foes only). The top of a fighter is his highest bone, but a raised
     weapon counted (Laguna's gun: bar at 4.71 m); it now ends 0.35 m over the head bone (index at `[[actor + 0x394] + 0xBC]`, as FUN_08806A34 reads it): 2.23 m.
     `PSPRECOMP_TAGTEAM_TOPWEAPON_OLD=1` = old. Both are in `sp_overhead_choice`.
-- **Target lines and mini map** (25 Dec, user: as in Dissidia NT; Settings > Debug > Tag Team > Target Lines / Mini Map, both on by default; settings.ini `tagteam_minimap`).
+- **Target lines and mini map** (25 Dec, user: as in Dissidia NT; Settings > Display > HUD > Target Lines / Mini Map, both on by default; settings.ini `tagteam_minimap`).
   An arc runs to you from each enemy who is locked on to YOU: blue, red from the moment he starts an attack (`in_own_attack`: script 10000-19999 of his moveset running), blue again when it ends.
   Red means an attack is coming, not that it will hit. No line for your own lock or for the others (user, from NT footage), no arrow head. The mini map (top right, below the retail icons; the camera
   looks up; 26 m to the rim) has everybody's number / friend card icon, everybody's lock as a line (blue / red), your target's ring, the EX cores that are out (a pulsing blue diamond), and the stage's walls at your height

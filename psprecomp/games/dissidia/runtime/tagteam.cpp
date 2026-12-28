@@ -4305,7 +4305,7 @@ bool intro_done() {
     if (pre_intro_over()) done = true;
     return done;
 }
-// Target lines / lock-on indicator: view only (reads the enemies' targets, +0x2FC). Settings > Debug > Tag Team > Target Lines
+// Target lines / lock-on indicator: view only (reads the enemies' targets, +0x2FC). Settings > Display > HUD > Target Lines
 // (settings.ini tagteam_lockind, default on), PSPRECOMP_TAGTEAM_LOCKIND_OFF=1 = off. PSPRECOMP_TAGTEAM_LOCKIND_SND=1: a
 // cue when an enemy newly locks on. Test aid: PSPRECOMP_TAGTEAM_LOCKIND_FORCE=<mask> shows enemy k (fighter order) as
 // locked on when bit k is set (-1 = real targets).
@@ -4319,7 +4319,7 @@ void lockind_cue() {   // the menu's cursor sound, once (view / audio only: the 
 bool lockind_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_LOCKIND_OLD") != nullptr; return o; }   // =1: only +0x2FC counts
 uint32_t hit_victim_of(uint32_t att);
 std::map<uint32_t, uint32_t> g_lockind_seen;   // enemy actor -> the HUD tick it last had us as its target
-bool g_minimap_on = !ENV_HOT("PSPRECOMP_TAGTEAM_MINIMAP_OFF");   // Settings > Debug > Tag Team > Mini Map (settings.ini tagteam_minimap, default on)
+bool g_minimap_on = !ENV_HOT("PSPRECOMP_TAGTEAM_MINIMAP_OFF");   // Settings > Display > HUD > Mini Map (settings.ini tagteam_minimap, default on)
 // In one of his own attacks: a move of his moveset runs (plya record +0x101C, motion 10000 and up; dodges, blocks, falls and hit reactions have low script ids, EX Mode's start 20000 and up)
 // and he cannot act again yet. Read only.
 bool in_own_attack(uint32_t a) {
@@ -21875,10 +21875,10 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (psp_settings_saved_value("tagteam_lockind") == "0") g_lockind_on = false;
     tagteam_hud_set_top_fn(fighter_top);
     psp_settings_add_debug_toggle({"Target Lines", "Tag team: lines from the enemies who are locked on to you\nOn (default): a line runs to you from each enemy who has you as his target. Blue: he only targets you. Red: he is attacking. Only on your screen.",
-                                   +[]() { return g_lockind_on; }, +[](bool on) { g_lockind_on = on; psp_settings_save_value("tagteam_lockind", on ? "1" : "0"); }, false, true, "Tag Team"});
+                                   +[]() { return g_lockind_on; }, +[](bool on) { g_lockind_on = on; psp_settings_save_value("tagteam_lockind", on ? "1" : "0"); }, false, true, nullptr, true});
     if (psp_settings_saved_value("tagteam_minimap") == "0") g_minimap_on = false;
     psp_settings_add_debug_toggle({"Mini Map", "Tag team: a small map at the top right\nOn (default): all fighters around you with their numbers, the walls, and a line from each one to the one he targets. Up is where you look. Only on your screen.",
-                                   +[]() { return g_minimap_on; }, +[](bool on) { g_minimap_on = on; psp_settings_save_value("tagteam_minimap", on ? "1" : "0"); }, false, true, "Tag Team"});
+                                   +[]() { return g_minimap_on; }, +[](bool on) { g_minimap_on = on; psp_settings_save_value("tagteam_minimap", on ? "1" : "0"); }, false, true, nullptr, true});
     psp_settings_add_debug_toggle({"Hide Tag Team UI", "Tag team: hide the side panels\nOn: the small status panels at the screen edges are not drawn. This session only.",
                                    +[]() { return g_hide_ui; }, +[](bool on) { g_hide_ui = on; }, false, false, "Tag Team"});
     if (!ENV_HOT("PSPRECOMP_SOUNDHEAP_RETAIL")) { g_orig_soundheap = psp_dispatch_probe_lookup(0x088A0C10u); psp_dispatch_register(0x088A0C10u, soundheap_hook); }
