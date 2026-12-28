@@ -1794,8 +1794,9 @@ reserve_vheap:done	hooks_models.cpp:239	CONST	one-shot setup / selftest
 hc_selftest:done	hooks_models.cpp:622	CONST	selftest env one-shot
 sample_mine:rng	comm_battle.cpp:546	CONST	test aid PSPRECOMP_TEST_STICK_NOISE LCG (env gated, tests only)
 rb_own_pad:last	comm_battle.cpp:753	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
-rb_frame:told_tag	comm_battle.cpp:802	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
-rb_frame:told	comm_battle.cpp:817	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
+peer_left_frame:told_tag	comm_battle.cpp:799	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
+handler_hook:left_tag	comm_battle.cpp:1309	DIAG	logs the other copy's LEAVE once per battle; never read by game logic
+peer_left_frame:told	comm_battle.cpp:811	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 test_exfull:lo	comm_battle.cpp:932	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 test_exfull:last	comm_battle.cpp:933	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 test_crystal_stop:only	comm_battle.cpp:980	CONST	env test aid (NETLINK_TEST_CRYSTAL_STOP) selector
@@ -2174,6 +2175,7 @@ root_hook:pg2	tagteam.cpp:12936	DIAG	GHOSTSTART log tracker (g_log only) guard
 root_hook:logged	tagteam.cpp:12947	DIAG	KOHUD log once-per-lethal latch
 root_hook:pgen	tagteam.cpp:12947	SESSION	per-battle guard that resets ptm (HUD ghost timer tracker)
 root_hook:phv	tagteam.cpp:12947	VIEW	previous HP-bar ghost value of a native panel; scales the ghost on HUD memory under the kill-cam slow motion (comment: view only), never read by battle logic
+verdict_hook:last	tagteam.cpp:14489	DIAG	change-detect for the [TALLYSCREEN] log line; never read by game logic
 verdict_hook:lg2	tagteam.cpp:13030	DIAG	FFA verdict log cap
 accui_hook:gen	tagteam.cpp:13100	SESSION	per-battle guard that clears the accessory-icon rebuild keys (HUD module)
 sndreq_hook:c	tagteam.cpp:13170	DIAG	SNDLOG debug cap
