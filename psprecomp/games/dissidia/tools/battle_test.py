@@ -205,12 +205,12 @@ class Game:
         raise RuntimeError('timeout waiting for /%s/' % pattern)
 
     def settle(self, timeout=12, quiet=0.5):
-        """wait until the picture stops changing (two shots `quiet` s apart are the same)"""
+        """wait until the picture stops changing (two shots `quiet` s apart are the same); one flat colour is a fade between two screens, not a settled one"""
         end = time.time() + timeout
         prev = None
         while time.time() < end:
             cur = self.shot().resize((60, 34)).tobytes()
-            if prev is not None and sum(abs(a - b) for a, b in zip(cur, prev)) < 600:
+            if prev is not None and max(cur) - min(cur) > 8 and sum(abs(a - b) for a, b in zip(cur, prev)) < 600:
                 return
             prev = cur
             time.sleep(quiet)
