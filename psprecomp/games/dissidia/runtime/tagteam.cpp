@@ -14997,7 +14997,8 @@ void slowset_hook(uint8_t* rdram, recomp_context* ctx) {
         // The call itself must still run: the chase code (attack input during the chase) depends on the channel being set. Only the speed factor becomes 1.0.
         ctx->f[12] = 1.0f;
     }
-    if (ctx->r[5] == 1 && g_chase_upd >= 0) { chase_rate_set(g_chase_upd, ctx->f[12]); ctx->f[12] = std::min(chase_rate(0), chase_rate(1)); }   // two chases: the channel holds the slower one
+    if (ctx->r[5] == 1 && g_chase_upd >= 0) { chase_rate_set(g_chase_upd, ctx->f[12]); static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_CHASE3RATE_OLD") != nullptr;
+        ctx->f[12] = old ? std::min(chase_rate(0), chase_rate(1)) : chase_slowest(-1, false); }   // several chases: the channel holds the slowest one (28 Dec: the third pair's was not counted, it lost its slow motion when the others ended)
     g_orig_slowset(rdram, ctx);
 }
 // debug (round 6): PSPRECOMP_TTCAM_EXTESTLOG=1: the actor input tests FUN_08B320A4 (brain bit 0x16) / FUN_08B3214C (0x14) / FUN_08B321F4 (0x1B): brain pad (brain +0x53C:
