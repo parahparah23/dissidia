@@ -292,6 +292,10 @@ void ge_draw_flash(uint32_t rgb, int ms);
 void ge_draw_net_icon(int which, int ms, bool event = false);
 void ge_draw_net_icon_blame(int which, const char* who);   // the name under icon `which` (who causes it; "YOU" = this machine), nullptr = none
 
+/// The top-right corner is taken by the game module's own HUD: the frame rate / ping number and the status icons go left of it. `share` = how much of the picture's width it
+/// takes, `top` = where they start, in PSP pixels. Holds for half a second (refresh it while the HUD is drawn). Any thread.
+void ge_draw_set_corner_taken(float share, float top);
+
 /// View blocker fade: while `active`, static (not skinned) scenery between the camera and `target` (world space, the
 /// player's chest) fades to see-through, like the game's own wall fade, which follows only the game's eye and so misses
 /// a camera we move. Call once per camera update (game thread).

@@ -2732,6 +2732,8 @@ gu_finish_hook:peak	hooks_models.cpp:1402	DIAG	longest drawing list so far, for 
 gu_start_hook:from	hooks_models.cpp:1396	CONST	test aid PSPRECOMP_TEST_GELIST_PAD, read once
 gu_start_hook:n	hooks_models.cpp:1396	DIAG	test aid PSPRECOMP_TEST_GELIST_PAD: lists so far
 gu_start_hook:pad	hooks_models.cpp:1396	CONST	test aid PSPRECOMP_TEST_GELIST_PAD, read once
+g_fxengine_block	hooks_models.cpp:995	SESSION	address of the effect engine heap, taken once when the engine is set up; constant during the fight
+g_orig_anm_draw	hooks_models.cpp:1424	CONST	Original function pointer, set at install.
 link_check_hook:told	tagteam_net.cpp:1145	DIAG	log only when the state changes
 rules_hook:held	tagteam.cpp:7888	DIAG	[SUMGATE] log: steps a summon request waits
 stream_word:g0	tagteam_net.cpp:613	DIAG	test aid PSPRECOMP_TTRB_TEST_GUESS: first frame

@@ -1420,6 +1420,8 @@ void dissidia_step_run_between(uint8_t* rdram, recomp_context* ctx) {
     if (!f) return;
     recomp_context c = *ctx;
     if (!old && l30_active()) g_step_forced = g_l30_logic_now ? 2.0f : 0.0f;
+    static const bool drawn = ENV_HOT("PSPRECOMP_TTRB_TEST_STEPDRAWN") != nullptr;   // test aid (mp_rb_loadstep90): the clock just decided that the coming pass is a drawn-only one
+    if (drawn && l30_active()) { g_l30_next_logic = false; g_l30_dec_frame = g_l30_frame; }
     f(rdram, &c);
     g_step_forced = -1.0f;
 }

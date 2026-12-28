@@ -268,6 +268,9 @@ int g_relay_version = 0;
 bool g_direct_off = false;             // PSPRECOMP_ADHOC_DIRECT=0
 uint32_t g_lan_ip = 0;                 // this machine's address toward the relay (network order), for two players behind one router
 void lan_ip_find();                    // fills g_lan_ip (below)
+// A path can come up before our own INTRO is out (a fast LAN): the other side then never learnt our LAN address and stayed on the
+// router's. It is sent all the same, and an address that comes after the path is up is taken. PSPRECOMP_ADHOC_LANTELL_OLD=1: neither.
+bool lantell_old() { static const bool o = ENV_HOT("PSPRECOMP_ADHOC_LANTELL_OLD") != nullptr; return o; }
 int64_t g_ctl_init_at = 0;                // when the game started using the network (adhocctl init)
 std::map<Mac, PingStat> g_ping;
 int64_t g_next_net_check = 0;
@@ -1130,7 +1133,7 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
                 }
                 if (dp.state != 2) ANOTE("direct: path to %s is up (%s:%u)", mac_str(src).c_str(), inet_ntoa(from.sin_addr), ntohs(from.sin_port));
                 if (dp.state != 2) {   // tell the other side before the first packet that goes straight there (an older build ignores those until a punch came)
-                    dp.up_at = now_us(); dp.next_punch = dp.up_at + 40000; dp.asks = dp.fails = 0; dp.tell = false;
+                    dp.up_at = now_us(); dp.next_punch = dp.up_at + 40000; dp.asks = dp.fails = 0; if (lantell_old()) dp.tell = false;
                     send_raw(from, T_PUNCH, std::vector<uint8_t>(src.begin(), src.end()));
                 }
                 // The ping so far went through the relay (the lobby toast showed 825 / 477 ms for a 7 ms LAN peer): start the smoothing over on the direct path.
@@ -1166,7 +1169,6 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
             } else if (body[0] == RO_PEER && blen >= 19 && !g_direct_off) {   // introduced: punch to both of its addresses
                 Mac m; std::memcpy(m.data(), body + 1, 6);
                 Direct& dp = g_direct[m];
-                if (dp.state == 2) return;
                 auto addr = [](const uint8_t* p) {
                     sockaddr_in a{}; a.sin_family = AF_INET;
                     std::memcpy(&a.sin_addr.s_addr, p, 4);
@@ -1174,6 +1176,14 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
                     return a;
                 };
                 const sockaddr_in to = addr(body + 7);
+                if (dp.state == 2) {
+                    const sockaddr_in la = addr(body + 13);
+                    if (!lantell_old() && !dp.lan.sin_addr.s_addr && la.sin_addr.s_addr && to.sin_addr.s_addr == dp.pub.sin_addr.s_addr && to.sin_port == dp.pub.sin_port) {
+                        dp.lan = la; dp.next_punch = 0;
+                        ANOTE("direct: LAN address of %s after its path came up (%s:%u)", mac_str(m).c_str(), inet_ntoa(la.sin_addr), ntohs(la.sin_port));
+                    }
+                    return;
+                }
                 if (to.sin_addr.s_addr != dp.pub.sin_addr.s_addr || to.sin_port != dp.pub.sin_port) dp.fails = 0;   // a new address: a new chance
                 else if (dp.state == 0 && dp.fails && psp_netplay_in_battle()) return;   // no path at this address before: not during a fight
                 dp.pub = to;
@@ -1453,13 +1463,15 @@ void ask_introductions(int64_t t) {
     for (auto& [mac, p] : g_peers) {
         if (!same_group(mac)) continue;
         Direct& dp = g_direct[mac];
-        if (dp.state == 2 || !(dp.tell || (dp.state == 0 && t >= dp.retry && !(battle && dp.fails)))) continue;
+        static const bool tell_late = ENV_HOT("PSPRECOMP_ADHOC_TEST_TELL_LATE") != nullptr;   // test aid: this copy never asks, and tells its LAN address only once the path is up
+        if (tell_late && dp.state != 2) continue;
+        if (dp.state == 2 ? !dp.tell : !(dp.tell || (dp.state == 0 && t >= dp.retry && !(battle && dp.fails)))) continue;
         if (!best || dp.asked < best->asked) { best = &dp; who = &mac; }
     }
     if (!best) return;
     lan_ip_find();
     g_intro_next = t + 300000;
-    best->asked = t; best->tell = false; best->asks++;
+    best->asked = t; best->tell = false; if (best->state != 2) best->asks++;
     best->retry = t + (best->asks < 4 ? 1500000 : 15000000);
     std::vector<uint8_t> b{RO_INTRO};
     b.insert(b.end(), who->begin(), who->end());

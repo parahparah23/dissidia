@@ -989,7 +989,10 @@ void test_summon(uint32_t frame) {
             if (a && nf++ < 8) { std::fprintf(stderr, "[NETLINK] test: summon request of slot %d, frame %u: bit %d, uses left %d, entry:", w.slot, frame, (gw_b(g_ram, psp_off((a + 0x5B3u))) >> 4) & 1, (int)static_cast<int16_t>(r32(a + 0x10CCu) >> 16));
                                  for (uint32_t o = 0; o < 40; o += 4) std::fprintf(stderr, " %08X", r32(e + o)); std::fprintf(stderr, "\n"); }
         }
-        if (frame < w.at || frame > w.at + 600u || w.slot < 0 || w.slot > 1) continue;
+        if (w.slot < 0 || w.slot > 1) continue;
+        if (static const bool free_old = ENV_HOT("PSPRECOMP_TEST_SUMMON_FREE_OLD") != nullptr; !free_old && frame <= w.at)   // his one use waits for the test's frame (a CPU spent it at frame 5xx in some runs); =1: as it comes
+            if (const uint32_t f = r32(bs + 56 + 4 * w.slot)) w32(f + 0x10CCu, (r32(f + 0x10CCu) & 0xFFFFu) | (frame == w.at ? 0x10000u : 0u));
+        if (frame < w.at || frame > w.at + 600u) continue;
         const uint32_t a = r32(bs + 56 + 4 * w.slot);
         if (a && frame && g_test_summon_asked == frame - 1 && g_test_summon_taken != frame - 1 && static_cast<int16_t>(r32(a + 0x10CCu) >> 16) == 0) {
             g_test_summon_taken = frame - 1; std::fprintf(stderr, "[NETLINK] test: summon of slot %d taken in frame %u\n", w.slot, frame - 1); }

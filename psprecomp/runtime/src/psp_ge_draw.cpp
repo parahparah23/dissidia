@@ -10232,6 +10232,11 @@ void ge_draw_splash_tick() {
 // no GL program.
 //
 // PSPRECOMP_TEST_NETICONS=1: both on all the time, flashing every 2 s.
+static std::atomic<float> g_corner_share{0.f}, g_corner_top{0.f};
+static std::atomic<int64_t> g_corner_until{0};
+static int64_t corner_now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+void ge_draw_set_corner_taken(float share, float top) { g_corner_share = share; g_corner_top = top; g_corner_until = share > 0.f ? corner_now() + 500 : 0; }
+static bool corner_taken() { return corner_now() < g_corner_until.load(std::memory_order_relaxed); }
 static std::atomic<int64_t> g_neticon_until[3] = {0, 0, 0}, g_neticon_flash[3] = {0, 0, 0};
 static constexpr int64_t kNetIconFlashMs = 450;   // the red flash: three 75 ms red / 75 ms normal blinks
 // a short name under an icon, the player it waits on / the machine that is slow ("YOU" = this one).
@@ -10354,8 +10359,9 @@ static void present_net_icons(const PresentRect& pr) {
     const int cell = std::max(2, int(std::lround(1.4f * sy)));   // a glyph pixel, in window pixels (~15 PSP pixels a badge)
     const int pad = cell, badge = 11 * cell + 2 * pad, gap = std::max(2, int(std::lround(3.f * sx)));
     const bool below_counter = g_fps_counter.load(std::memory_order_relaxed) || g_ping_overlay.load(std::memory_order_relaxed);
-    const int y_top = top - int(std::lround((below_counter ? 22.f : 4.f) * sy));
-    int x_right = right - int(std::lround(4.f * sx));
+    const bool taken = corner_taken();   // (the game's own HUD is in the corner: left of it)
+    const int y_top = top - int(std::lround(((below_counter ? 22.f : 4.f) + (taken ? g_corner_top.load() - 4.f : 0.f)) * sy));
+    int x_right = right - int(std::lround(4.f * sx)) - (taken ? int(std::lround(g_corner_share.load() * float(right - left))) : 0);
     GLint box[4]; GLfloat clear[4];
     const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
     glGetIntegerv(GL_SCISSOR_BOX, box);
@@ -10529,8 +10535,9 @@ static void present_blend_hud(HudBlend& st, const std::string& text, bool& text_
     if (dw <= 0 || dh <= 0) { glBindTexture(GL_TEXTURE_2D, GLuint(prev_tex)); glActiveTexture(GLenum(prev_active)); return; }
     const float sx = float(pr.x1 - pr.x0) / 480.f, sy = float(std::abs(pr.y1 - pr.y0)) / float(g_present_h272);   // a tall picture: the PSP band is its top 272 rows
     const float qw = canvas ? float(std::abs(pr.x1 - pr.x0)) : float(tw) / float(tscale) * sx;
-    const float right = toast_top_px ? float(std::min(pr.x0, pr.x1)) + (480.f * sx + qw) * 0.5f : canvas ? float(std::max(pr.x0, pr.x1)) : box ? float(std::min(pr.x0, pr.x1)) + 4.f * sx + qw : float(std::max(pr.x0, pr.x1)) - 4.f * sx;
-    const float top = toast_top_px ? float(std::max(pr.y0, pr.y1)) - *toast_top_px * sy : canvas ? float(std::max(pr.y0, pr.y1)) : float(std::max(pr.y0, pr.y1)) - 4.f * sy;   // GL origin is bottom-left
+    float right = toast_top_px ? float(std::min(pr.x0, pr.x1)) + (480.f * sx + qw) * 0.5f : canvas ? float(std::max(pr.x0, pr.x1)) : box ? float(std::min(pr.x0, pr.x1)) + 4.f * sx + qw : float(std::max(pr.x0, pr.x1)) - 4.f * sx;
+    float top = toast_top_px ? float(std::max(pr.y0, pr.y1)) - *toast_top_px * sy : canvas ? float(std::max(pr.y0, pr.y1)) : float(std::max(pr.y0, pr.y1)) - 4.f * sy;   // GL origin is bottom-left
+    if (!toast_top_px && !canvas && !box && corner_taken()) { right -= g_corner_share.load() * float(std::abs(pr.x1 - pr.x0)); top -= (g_corner_top.load() - 4.f) * sy; }   // the frame rate / ping number
     const float qh = canvas ? float(std::abs(pr.y1 - pr.y0)) * 272.f / float(g_present_h272) : float(th) / float(tscale) * sy;
     auto cx = [&](float x) { return x / float(dw) * 2.f - 1.f; };
     auto cy = [&](float y) { return y / float(dh) * 2.f - 1.f; };

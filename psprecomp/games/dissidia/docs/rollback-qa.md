@@ -1085,6 +1085,12 @@ the picture stands still, the HUD is not drawn, and the next frames are delivere
 the frame needs, not only the next one. The hold itself stays: it is the link's. Opt-out `PSPRECOMP_TTLOCK_OWNWAIT_OLD=1`. Check `mp_rb_slow_link` (`PSPRECOMP_NET_SIMLAG=250,150,5`): 0 frames held and 0 delivered in the
 loading loop; the opt-out holds 271 and delivers 20 there.
 
+**The window itself was the speed limit at a high ping (28 Dec, Pixel: "slow" almost all the time).** 16 unconfirmed frames in flight = 16 frames per ping: 21 a second at 700 ms, on both players' machines and with a phone that had time to spare (`[TTWAIT]` own-input over 1 s of every 5). `WINDOW_MAX` is 32 now (a second); the receive buffer grew with it, so builds from before cannot read the longer packets. Opt-out `PSPRECOMP_TTLOCK_WINDOW16_OLD=1`, check `mp_net_farping`.
+The wider window alone was slower (17 a second), because two more limits showed. (1) At the guess limit a copy waited for the word of the frame it was *at*, a whole trip away, while the other copy waited for
+ours just as long; it now goes on as soon as one more frame may be guessed (`PSPRECOMP_TTRB_DEPTHWAIT_OLD=1` = as before, 19 a second). (2) The input delay follows how late the other player says our words come,
+but a copy that stops at the guess limit never sees them later than that limit, so the delay stayed at 0 to 2 where 5 or 6 were needed; it now counts at least the one-way trip by the ping, half the ping in
+frames (`PSPRECOMP_TTRB_DELAY_PING_OLD=1` = the reports only, 20 a second). Under a ping of about 400 ms the delay stays 0. On the Pixel at 700 ms: 26-28 a second, the SLOW icon up for 853 of 2963 frames (2489 of 2678 before).
+
 **The texture overflow heap wiped by an undo** (28 Dec, `mp_rb_gewalk`: "a list ran into data" on some runs only). The tag team texture overflow heap (0x20800000) was made with the first request that did not fit in
 VRAM. In an online battle that request can come in a guessed frame. The undo then took the heap's header back while the host's "heap exists" word stayed set. All later requests failed (36-45 per copy) for the rest of the
 session: missing textures and drawing lists into empty memory. The header is now written with the game's first request for the texture heap, while the battle loads. Opt-out `PSPRECOMP_TEXHEAP_LAZY_OLD=1`; check

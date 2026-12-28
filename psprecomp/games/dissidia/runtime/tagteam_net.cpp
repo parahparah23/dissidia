@@ -166,7 +166,10 @@ constexpr int MAX_STREAMS = 12, RING = 512, WINDOW = 8, MAX_LEAD = 4;
 // A packet carries the words from the first one its receiver lacks (its 'want', below), at most WINDOW_MAX; without a
 // want the newest WINDOW. There is no resend: a word that left every packet before the receiver had it would be lost
 // for good and everyone would wait for ever.
-constexpr int WINDOW_MAX = 16;
+// The frames of ours still on their way to a player and back must fit: 16 was half a second, so at a ping over ~500 ms every player's fight ran at 16 frames per ping (700 ms: 21
+// frames a second, the SLOW icon on for good, whatever the device). 32 = a second. PSPRECOMP_TTLOCK_WINDOW16_OLD=1 = 16 as before.
+constexpr int WINDOW_MAX = 32;
+static int window_max() { static const int n = std::getenv("PSPRECOMP_TTLOCK_WINDOW16_OLD") ? 16 : WINDOW_MAX; return n; }
 using Mac = std::array<uint8_t, 6>;
 
 // A stream's word per frame: the game's own 16-bit input word (8-way stick bits + buttons) in the low half, and from an
@@ -532,8 +535,8 @@ uint32_t want_cap() {
         Mac m; std::memcpy(m.data(), macs[i], 6);
         if (g_forfeit_at.count(m)) continue;
         auto it = g_ts.find(m);
-        if (it != g_ts.end() && it->second.has_want) { if (t - it->second.heard_ms < 5000) c = std::min(c, it->second.want + static_cast<uint32_t>(WINDOW_MAX)); }
-        else if (early) c = std::min(c, static_cast<uint32_t>(WINDOW_MAX));
+        if (it != g_ts.end() && it->second.has_want) { if (t - it->second.heard_ms < 5000) c = std::min(c, it->second.want + static_cast<uint32_t>(window_max())); }
+        else if (early) c = std::min(c, static_cast<uint32_t>(window_max()));
     }
     return c;
 }
@@ -697,7 +700,7 @@ void ts_late_note(TsPeer& p, int late) {
 }
 int ts_late_here(const TsPeer& p) { return std::min(p.late_cur, p.late_prev); }
 
-// Why frames are held: every 5 s of a battle with held frames, a [TTWAIT] line gives, per reason, the frames held a
+// Why frames are held: every 5 s of a battle a [TTWAIT] line gives, per reason, the frames held a
 // whole game frame ("held"), the frames a short wait saved ("short") and the ms waited in the short-wait loop.
 enum { WR_OWN, WR_ROSTER, WR_PENDING, WR_LOCKSTEP, WR_OUTSIDE, WR_EVENT, WR_INTRO, WR_STRICT, WR_BARRIER, WR_DEPTH, WR_UNHEARD, WR_OTHER, WR_SLIP, WR_N };
 const char* const g_ww_name[WR_N] = {"own-input", "roster", "pending", "lockstep", "outside", "tag-event", "intro-lead", "strict", "barrier", "depth", "unheard", "other", "slip"};
@@ -711,8 +714,22 @@ void tt_wait_report() {
     std::string o; uint64_t any = 0;
     for (int i = 0; i < WR_N; i++) { if (!g_ww_held[i] && !g_ww_short[i]) continue; any++; char b[96]; std::snprintf(b, sizeof b, " %s %llu/%llu/%.0fms", g_ww_name[i], (unsigned long long)g_ww_held[i], (unsigned long long)g_ww_short[i], g_ww_ms[i]); o += b; }
     if (!g_ww_event.empty()) { o += " | tag-event by cause:"; for (const auto& [w, c] : g_ww_event) { char b[96]; std::snprintf(b, sizeof b, " %s %d/%.0fms", w.empty() ? "?" : w.c_str(), c.first, c.second); o += b; } g_ww_event.clear(); }
-    if (any) std::fprintf(stderr, "[TTWAIT] frame %u (held/short/ms, 5 s):%s\n", g_F, o.c_str());
+    std::fprintf(stderr, "[TTWAIT] frame %u (held/short/ms, 5 s):%s\n", g_F, any ? o.c_str() : " none");
     std::memset(g_ww_held, 0, sizeof g_ww_held); std::memset(g_ww_short, 0, sizeof g_ww_short); for (double& d : g_ww_ms) d = 0;
+}
+
+// The latest player's lateness (frames) and who: what he reports, and at least the one-way trip by the ping. A copy stopped at the guess limit gets no further than that many frames before our
+// word is there, so he never reports more, and the input delay stayed at 0 to 2 at a ping of 700 ms. PSPRECOMP_TTRB_DELAY_PING_OLD=1 = the reports only.
+int worst_late(Mac* who = nullptr) {
+    static const bool old = ENV_HOT("PSPRECOMP_TTRB_DELAY_PING_OLD") != nullptr;
+    const int64_t t = now_ms(); int worst = -1;
+    for (auto& [m, p] : g_ts) {
+        if (t - p.heard_ms >= 3000) continue;
+        int late = p.peer_late;
+        if (!old && late >= 0) { const int ping = psp_adhoc_ping_stats(reinterpret_cast<const uint8_t (*)[6]>(m.data()), 1, nullptr, nullptr); if (ping > 0) late = std::max(late, (ping * 30 + 1999) / 2000); }
+        if (late > worst) { worst = late; if (who) *who = m; }
+    }
+    return worst;
 }
 
 // The input delay of a rollback tag battle (as comm_battle.cpp rb_auto_delay): none while every other player gets this
@@ -722,8 +739,7 @@ void tt_wait_report() {
 void rbt_delay_step() {
     static const bool off = (ENV_HOT("PSPRECOMP_ROLLBACK_DELAY_AUTO") && ENV_HOT("PSPRECOMP_ROLLBACK_DELAY_AUTO")[0] == '0') || (ENV_HOT("PSPRECOMP_TTRB_DELAY_AUTO") && ENV_HOT("PSPRECOMP_TTRB_DELAY_AUTO")[0] == '0');
     const int64_t t = now_ms();
-    int worst = -1; Mac wm{};
-    for (auto& [m, p] : g_ts) if (t - p.heard_ms < 3000 && p.peer_late > worst) { worst = p.peer_late; wm = m; }
+    Mac wm{}; const int worst = worst_late(&wm);
     const uint32_t need = off || worst < 0 ? g_rb_delay : static_cast<uint32_t>(std::clamp(worst - (static_cast<int>(g_rb_max) - 2), static_cast<int>(g_rb_delay), 8));
     auto tell = [&]() {
         const std::string who = psp_adhoc_peer_nick(wm.data());
@@ -757,9 +773,7 @@ void rbt_event_delay_step() {
     if (old || !g_rbt_proper) { g_ev_delay = 0; return; }
     const bool win = (!event_predict && dissidia_tagteam_rb_unsettled()) || dissidia_tagteam_rb_finish_near() || dissidia_tagteam_rb_intro_window();
     if (win) {
-        const int64_t t = now_ms();
-        int worst = -1;
-        for (auto& [m, p] : g_ts) if (t - p.heard_ms < 3000 && p.peer_late > worst) worst = p.peer_late;
+        const int worst = worst_late();
         const uint32_t want = static_cast<uint32_t>(std::clamp(worst, 0, 8));
         if (want > g_ev_delay) { static int nlog = 0; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: tag event window: input delay %u -> %u for it (this copy's words arrive %d frames late)\n", g_F, std::max(g_rbt_delay, g_ev_delay), std::max(g_rbt_delay, want), worst); g_ev_delay = want; }
         g_ev_delay_F = g_F;
@@ -790,7 +804,7 @@ void rbt_time_sync() {
 }
 
 void receive() {
-    uint8_t src[6], buf[128]; int n;
+    uint8_t src[6], buf[8 + 4 * WINDOW_MAX + 64]; int n;
     while ((n = psp_adhoc_side_recv(CH_INPUT, src, buf, sizeof buf)) >= 0) {
         if (n < 10 || buf[0] != 'T' || buf[1] != 'L' || (buf[2] != 1 && buf[2] != 2)) continue;
         const int cnt = buf[3], st = buf[2] == 2 ? 4 : 2; uint32_t first; std::memcpy(&first, buf + 4, 4);
@@ -963,7 +977,7 @@ void send_window() {
     if (g_seq == 0) return;
     static const bool want_old = ENV_HOT("PSPRECOMP_TTLOCK_WANT_OLD") != nullptr;
     const int st = g_heading_old ? 2 : 4;
-    const uint32_t newest_first = g_seq > WINDOW ? g_seq - WINDOW : 0, oldest_first = g_seq > WINDOW_MAX ? g_seq - WINDOW_MAX : 0;
+    const uint32_t newest_first = g_seq > WINDOW ? g_seq - WINDOW : 0, oldest_first = g_seq > static_cast<uint32_t>(window_max()) ? g_seq - static_cast<uint32_t>(window_max()) : 0;
     const uint32_t base = g_rbt_cfg ? std::min(g_rb_floor, g_F) : g_F;   // our own want: the frames from here on still need every driver's real word
     uint8_t macs[16][6]; const int n = psp_adhoc_group_macs(macs, nullptr, 16);
     for (int i = 0; i < n && i < 16; i++) {
@@ -1415,6 +1429,10 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             std::this_thread::sleep_for(std::chrono::microseconds(500));
             receive();
             if (all_here()) { ready = true; g_shortwaits++; break; }
+            // At the guess limit: until one more frame may be guessed, not until this frame's own word is here. That word is a whole trip away, and the other player, at the limit too,
+            // waits for ours just as long: 8 frames, half a second of nothing, 8 frames. PSPRECOMP_TTRB_DEPTHWAIT_OLD=1 = as before.
+            static const bool depth_old = ENV_HOT("PSPRECOMP_TTRB_DEPTHWAIT_OLD") != nullptr;
+            if (wreason == WR_DEPTH && !depth_old) { rb_floor_update(); if (dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor < g_rb_max && predictable(g_F)) { ready = predicted = true; g_shortwaits++; break; } }
             if (strict && g_rb_from != 0xFFFFFFFFu) break;   // (taken by the next (loading) pass first)
             const auto now = std::chrono::steady_clock::now();
             if (std::chrono::duration_cast<std::chrono::microseconds>(now - t0).count() >= wait_us) break;
