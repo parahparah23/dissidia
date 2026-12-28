@@ -38,7 +38,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--lstick', default='', help='20 Dec (an extra\'s analog walk): "<copy>:<s>:<x>:<y>:<ms>;..." like --rstick, the LEFT stick (walking)')
     ap.add_argument('--rstick', default='', help='19 Dec (#232 desync with the view turned): "<copy>:<s>:<x>:<y>:<ms>;..." - <s> seconds after that copy\'s battle started it holds the RIGHT stick at x,y (0-255, 128 = centre) for <ms> (debug socket A2: the same input as the mouse camera)')
     ap.add_argument('--leave-room', action='store_true', help='20 Dec (two HOSTs): A makes the room and picks the mode, then closes the room (Circle until its matching stops), then searches for a room; the run ends 6 s later')
-    ap.add_argument('--cpu-pick', action='store_true', help='the host picks the first CPU row\'s MAIN and TAG-IN on the players screen with the pad (Triangle = the fighter grid, Triangle in it = the tag-in)')
+    ap.add_argument('--cpu-pick', action='store_true', help='the host gives the first CPU row\'s MAIN and TAG-IN a fighter and a job each with the pad (Triangle = its panel)')
     ap.add_argument('--leave-dlg', default='', metavar='SIDE', help='online players screen: this copy presses Circle (our leave dialog), Circle (stay), Right, Circle, Right + Cross (leave); the run ends 12 s later. With --kill: it only opens the dialog and waits 15 s')
     ap.add_argument('--kill', default='', help='20 Dec (a member drops in the Battle Lobby): "<copy>:<regex>" - once the regex shows in copy A\'s log, that copy is killed (SIGKILL, its process group); the run goes on for the other copies')
     ap.add_argument('--press', default='', help='19 Dec (#232, extras feature-complete): "<copy>:<s>:<hex mask>:<ms>[:<shot>];..." - <s> seconds after that copy\'s battle started it holds the buttons <mask> (battle_test BTN bits, e.g. 2200 = R+Circle; a comma list = one after the other, 200,2200 = R then R+Circle) for <ms> each; a screenshot <shot>_<copy> 0.6 s later')
@@ -730,18 +730,24 @@ def ffa_flow(a, cs, S, out):
             got = re.findall(r'Teams: CPU team %d -> team ([A-D])' % (k + 1), A.text())
             f.log('CPU team %d: team %s' % (k + 1, got[-1] if got else '?'))
     if a.strength: ev(A, 'strength %d' % a.strength)
-    if a.cpu_pick:
+    if a.cpu_pick:   # the CPU's panel: MAIN and TAG-IN, a fighter and a job each
         h = int((re.findall(r'ffao cursor row id -?\d+ \(\d+ rows, (\d+) humans', A.text()) or ['0'])[-1])
+        if not goto(A, h): raise RuntimeError('no CPU row %d' % h)
+        m.shot(A, out, 'cpupick_A_row'); S.press(A, 'triangle', gap=0.8)
         for q in (0, 1):
-            if not goto(A, h): raise RuntimeError('no CPU row %d' % h)
-            S.press(A, 'triangle', gap=0.8)
-            if not f.has(A, r'\[CPUEDIT\] fighter grid open: CPU row 0 slot 0'): f.log('no fighter grid on the CPU row'); break
-            if q: S.press(A, 'triangle', gap=0.8)
-            m.shot(A, out, 'cpupick_A_grid%d' % q); done = r'\[CPUEDIT\] CPU row 0 slot %d: ' % q
+            if not f.has(A, r'\[PARTYPANEL\] opened: row %d ' % h): f.log('no panel on the CPU row'); break
+            if q: S.press(A, 'down', gap=0.5)
+            m.shot(A, out, 'cpupick_A_panel%d' % q)
+            S.press(A, 'cross', gap=0.8); m.shot(A, out, 'cpupick_A_grid%d' % q)
             for _ in range(8):   # (a taken fighter stays on the grid: the next one)
                 S.press(A, 'right', gap=0.4); S.press(A, 'cross', gap=0.8)
-                if f.has(A, done): break
-        time.sleep(2.0)
+                if f.has(A, r'\[CPUEDIT\] CPU row 0 slot %d: ' % q): break
+            S.press(A, 'triangle', gap=0.8)
+            for keys in (('down',), ('up', 'up')):   # (the job under the one it has; the last basic one has only a refused one there: the job above)
+                for k in keys: S.press(A, k, gap=0.4)
+                S.press(A, 'cross', gap=0.8)
+                if f.has(A, r"\[CPUEDIT\] CPU row 0 slot %d: line-up's, job (?!kept)" % q): break
+        S.press(A, 'circle', gap=0.8); time.sleep(2.0)
         for c in cs: m.shot(c, out, 'cpupick_%s_rows' % c.side)
     if a.floor_test:   # the host's FIGHTERS with a team of three: 4 -> 3 per team -> 2 per player, then back up
         import socket

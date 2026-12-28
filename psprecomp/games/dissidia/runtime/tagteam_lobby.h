@@ -28,6 +28,7 @@ bool dissidia_tagteam_ffaroster_on();   // #231 FFAROSTER: online FFA picks are 
 void dissidia_tagteam_ffa_pick(bool tag, int ch);
 bool dissidia_tagteam_ffao_picking();   // FFAROSTER: this machine's Player Select is open for an FFA pick (tagteam_menu.cpp)   // FFAROSTER: this player's Player Select result for his main / tag-in (ch <= 0: taken back)   // this player's jobs (main row, tag-in row), sent in his beacon
 void dissidia_tagteam_set_my_ready(bool on);
+void dissidia_tagteam_ready_used(bool start);   // the battle starts: the members' READY of now counts for it alone; false: forget (a new room)
 void dissidia_tagteam_set_cpu_jobs(const uint8_t j[4]);   // the host's random jobs of the CPU teams
 void dissidia_tagteam_get_cpu_jobs(uint8_t out[4]);
 // the host's CPU party (the party opposite a CPU-only side): its characters; returns the count (0 = none), `party` = which party it is (-1 none)
