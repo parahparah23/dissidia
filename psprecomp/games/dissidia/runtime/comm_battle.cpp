@@ -172,6 +172,7 @@ struct Link {
     Mac peer{};                         // fighter: the other fighter's copy; watcher: the leader's
     bool peer_known = false;
     bool ko_done = false;               // test aid PSPRECOMP_NETLINK_TEST_KO applied in this battle
+    bool ko_skip = false;
     uint32_t ko_frame = 0; int ko_slot = 1;   // (its frame and fighter: a rollback across that frame re-applies it in the re-simulation)
     bool leader_left = false;           // watcher: the leader's LEAVE came (sticky; the frames of its stream that are still here are played first, issue #194)
     uint32_t tag = 0;
@@ -1050,7 +1051,7 @@ void test_ko(uint32_t frame, bool resim = false) {
     if (!bs) return;
     if (g_link.ko_done) {   // re-simulated KO frame
         const uint32_t a = r32(bs + 56 + 4 * g_link.ko_slot), st = a ? r32(a + 0x52Cu) : 0;
-        if (st) w32(st + 0xCu, 0u);
+        if (st && !g_link.ko_skip) w32(st + 0xCu, 0u);
         std::fprintf(stderr, "[NETLINK] test KO: slot %d live HP -> 0 again in the re-simulation of frame %u\n", g_link.ko_slot, frame);
         return;
     }
@@ -1061,8 +1062,13 @@ void test_ko(uint32_t frame, bool resim = false) {
         g_link.ko_slot = sl;
         n_kos++;
         const uint32_t a = r32(bs + 56 + 4 * sl), st = a ? r32(a + 0x52Cu) : 0;
-        if (st) w32(st + 0xCu, 0u);
-        std::fprintf(stderr, "[NETLINK] test KO: slot %d fighter %08X live HP -> 0 at frame %u\n", sl, a, frame);
+        // PSPRECOMP_NETLINK_TEST_KO_SKIP=<n>: the n-th fight's KO is logged but not applied (tools/mp_group5v5.py: proof that a fight that does not end fails)
+        static const long skip = ENV_HOT("PSPRECOMP_NETLINK_TEST_KO_SKIP") ? std::atol(ENV_HOT("PSPRECOMP_NETLINK_TEST_KO_SKIP")) : 0;
+        g_link.ko_skip = static_cast<long>(n_kos) == skip;
+        if (st && !g_link.ko_skip) w32(st + 0xCu, 0u);
+        int ch[2] = {-1, -1};   // the two fighters' characters (actor +0x2F8 -> +6): watchers name the pair too
+        for (int k = 0; k < 2; k++) { const uint32_t f = r32(bs + 56 + 4 * k), info = f ? r32(f + 0x2F8u) : 0; if (info >= 0x08800000u && info < 0x0A000000u) ch[k] = static_cast<int8_t>(g_ram[psp_off((info + 6u))]); }
+        std::fprintf(stderr, "[NETLINK] test KO: slot %d fighter %08X live HP -> 0 at frame %u (chars %d %d, %u checks agreed%s)\n", sl, a, frame, ch[0], ch[1], g_link.watcher && g_link.stream_rb ? g_link.w_agreed : g_link.agreed, g_link.ko_skip ? "; SKIPPED" : "");
     }
 }
 
