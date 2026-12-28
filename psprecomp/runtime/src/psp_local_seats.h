@@ -1,6 +1,8 @@
 // Which local player (0..3) each controller belongs to when several people play on one PC (psp_event_loop.cpp). A controller keeps its player
 // for as long as the number of players stays the same, over any number of battles: one that disconnects leaves its player without a controller
 // and moves nobody else, and it gets the same player back when it returns.
+// Or the players chose their places themselves (assign, the join screen): then nothing is dealt. A controller that went away gets its place back
+// when it returns; where two of the same make are away nobody can tell them apart, so each waits for a button of it, the lowest place first.
 #pragma once
 #include <algorithm>
 #include <array>
@@ -15,13 +17,28 @@ struct PspLocalSeats {
     std::array<int, 4> id{-1, -1, -1, -1};
     std::array<std::string, 4> guid, serial;                          // whose seat it is, kept while the controller is away
     std::set<int> spare;                                              // controllers beyond the number of players
+    static constexpr int kKeyboard = -2;                              // id of a place that plays on the keyboard (joined only)
+    bool joined = false;                                              // the players took their places on the join screen
+
+    void assign(const std::vector<Pad>& who) {                        // places 0, 1, ..; none = dealt automatically again
+        joined = !who.empty(); n = joined ? static_cast<int>(std::min<size_t>(who.size(), 4)) : 0; id.fill(-1); guid.fill({}); serial.fill({}); spare.clear();
+        for (int s = 0; s < n; s++) take(s, who[size_t(s)]);
+    }
+    unsigned missing() const { unsigned m = 0; for (int s = 0; s < n; s++) if (id[size_t(s)] == -1) m |= 1u << s; return m; }   // places without a controller
 
     int seat_of(int pad) const { for (int s = 0; s < 4; s++) if (id[size_t(s)] == pad) return s; return -1; }
 
     // `pads`: the controllers that count, in the order they were connected. True when a seat changed.
     bool update(int players, const std::string& p1_choice, const std::vector<Pad>& pads) {
         const std::array<int, 4> before = id;
-        if (players != n || p1_choice != p1) deal(players, p1_choice, pads);
+        if (joined) {
+            for (int& s : id) if (s >= 0 && std::none_of(pads.begin(), pads.end(), [&](const Pad& p) { return p.id == s; })) s = -1;
+            for (const Pad& p : pads) {
+                if (seat_of(p.id) >= 0) continue;
+                const int s = claim(p);
+                if (s >= 0) { take(s, p); spare.erase(p.id); } else spare.insert(p.id);
+            }
+        } else if (players != n || p1_choice != p1) deal(players, p1_choice, pads);
         else {
             for (int& s : id) if (s >= 0 && std::none_of(pads.begin(), pads.end(), [&](const Pad& p) { return p.id == s; })) s = -1;
             for (const Pad& p : pads) {
@@ -36,6 +53,16 @@ struct PspLocalSeats {
 private:
     bool open(int s, const Pad& p) const { return s < n && id[size_t(s)] < 0 && (s > 0 || p1.empty() || p1 == p.guid); }
     void take(int s, const Pad& p) { id[size_t(s)] = p.id; guid[size_t(s)] = p.guid; serial[size_t(s)] = p.serial; }
+    int claim(const Pad& p) const {   // joined: the free place this controller gets now, -1 = none (yet)
+        int same = -1, count = 0, any = -1;
+        for (int s = n - 1; s >= 0; s--) if (id[size_t(s)] == -1) {
+            any = s; if (guid[size_t(s)] != p.guid) continue;
+            if (p.serial.size() && serial[size_t(s)] == p.serial) return s;
+            same = s; count++;
+        }
+        if (p.pressed) return same >= 0 ? same : any;
+        return count == 1 && !spare.count(p.id) ? same : -1;   // it just came back, and nobody else can be meant
+    }
     int seat_for(const Pad& p) const {
         if (p1.size() && p1 == p.guid && open(0, p)) return 0;
         for (int s = 0; s < n; s++) if (open(s, p) && p.serial.size() && guid[size_t(s)] == p.guid && serial[size_t(s)] == p.serial) return s;

@@ -1700,6 +1700,23 @@ std::recursive_mutex& tagteam_hud_mutex() { static std::recursive_mutex* m = new
 void tagteam_hud_lap_report(int frames) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());   // PSPRECOMP_TTPROF: layer frame laps, ms per frame
     std::fprintf(stderr, "[TTPROF] layer laps ms/frame:"); for (auto& kv : g_lap_acc) std::fprintf(stderr, " %s=%.3f", kv.first.c_str(), kv.second / std::max(1, frames)); std::fprintf(stderr, "\n"); g_lap_acc.clear();
 }
+uint32_t psp_input_local_missing();   // psp_event_loop.cpp
+// Split screen: this view's player has no controller. For half a second first: a cable that only slipped shows nothing.
+bool split_no_pad(double tnow, bool show) {
+    int n = 0, v = 0; psp_split_get(&n, &v); if (n < 2) return false;
+    static double since[4] = {}; const uint32_t m = psp_input_local_missing(); double& t = since[v & 3];
+    if (!(m >> (v & 3) & 1u)) { t = 0.0; return false; }
+    if (t == 0.0) t = tnow;
+    if (tnow - t < 0.5) return false;
+    if (!show) return true;
+    int first = 0; while (!(m >> first & 1u)) first++;
+    const std::string a = "PLAYER " + std::to_string((v & 3) + 1) + ": NO CONTROLLER";
+    const std::string b = !(m & 0x100u) ? "Connect it and go on playing" : first == (v & 3) ? "Press a button on your controller" : "Player " + std::to_string(first + 1) + " presses a button first";
+    const float w = std::max(text_w(a, true, 9.f), text_w(b, true, 7.f)) * 0.5f + 14.f;
+    rrect(240.f - w, 98.f, 240.f + w, 134.f, 6.f, LayerColor{30, 32, 70, 0.86f}, LayerColor{16, 16, 44, 0.86f});
+    centred_text(a, true, 9.f, 240.f, 113.f, LayerColor{255, 210, 110, 1.f}); centred_text(b, true, 7.f, 240.f, 127.f, LayerColor{255, 255, 255, 1.f});
+    return true;
+}
 void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     Lap L;
     if (!in_battle) { tagteam_hud_hide(); }
@@ -1709,7 +1726,8 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     g_notices.erase(std::remove_if(g_notices.begin(), g_notices.end(), [&](const Notice& n) { return n.until <= tnow; }), g_notices.end());
     g_hits.erase(std::remove_if(g_hits.begin(), g_hits.end(), [&](const HitRec& r) { return tnow - r.t0 >= kFeedLife + 0.1; }), g_hits.end());
     int pm_sel = 0; const int pm = dissidia_ttnet_pause_menu(&pm_sel);
-    const bool any = pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || !g_lockind.links.empty() || !g_lockind.map.empty() || !g_lines.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || g_netbadge.mode != 0 || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty();
+    const bool no_pad = in_battle && pm == 0 && split_no_pad(tnow, false);
+    const bool any = no_pad || pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || !g_lockind.links.empty() || !g_lockind.map.empty() || !g_lines.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || g_netbadge.mode != 0 || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty();
     // Widescreen: the canvas spans the whole picture and the 480 wide layout is shifted to its middle (as the runtime
     // centred the old 480 canvas), so the lock-on pulse can reach the real screen corners
     static const bool vig_wide_old = ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_WIDE_OLD") != nullptr;
@@ -1760,6 +1778,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
           for (const Notice& n : g_notices) { if (n.kind == 0) { notice(n, yd, tnow); yd += 13.f; } else { notice(n, yj, tnow); yj += 19.f; } } }
     }
     if (pm) pause_menu(pm, pm_sel);
+    if (no_pad) split_no_pad(tnow, true);
     L.lap("notices"); const bool fx = !vr && tagteam_fx_draw(g_layer, g_marks_over); L.lap("fx");
     unsigned drawn = 0;
     if (vr_parts && any) {

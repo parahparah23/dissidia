@@ -9,6 +9,7 @@
 //
 //   ovl_menu FUN_08AA8F9C(screen): the setup screen's per-frame update (runs only while it is up, not under Player Select).
 //   screen + 0x7CC4: the cursor's column (0 = the left column), screen + 0x5A4: its row there (0 = the player's own).
+#include "psp_event_loop.h"
 #include "psp_runtime.h"
 #include "psp_env_hot.h"
 #include "psp_memory.h"
@@ -85,7 +86,7 @@ void dissidia_tagteam_sp_write_round_online1(uint32_t screen);
 void dissidia_tagteam_sp_write_round(uint32_t screen);   // single player: round 1's stage / rules / judgement from the lobby   // single player: the player is the host, no beacon; Assist stays on Square
 uint8_t dissidia_tagteam_mode_byte();
 bool dissidia_tagteam_lobby_get(uint8_t out[10]);
-int dissidia_split_local_players(); void dissidia_split_ui_step(int row, int dir); const char* dissidia_split_ui_team_label(); int dissidia_split_row_player(int row); int dissidia_split_enemy_row_player(int row);   // tagteam.cpp: split screen (LOCAL PLAYERS)
+int dissidia_split_local_players(); void dissidia_split_ui_set(int n, const char* teams); std::string dissidia_split_ui_label(); int dissidia_split_ui_max(); int dissidia_split_ui_side(); int dissidia_split_row_player(int row); int dissidia_split_cpu_player(int side, int k); int dissidia_split_enemy_row_player(int row);   // tagteam.cpp: split screen (LOCAL PLAYERS)
 int dissidia_tagteam_stage_visible(uint8_t out[35]);   // the stages this save lists in the round dialog (0 = not seen yet)
 void dissidia_tagteam_lobby_set(const uint8_t in[10]);
 int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t parties[16], bool hosts[16]);
@@ -488,7 +489,7 @@ bool fpp_step_floor(int dir) {
     for (int g = 0; g < 6; g++) { dissidia_tagteam_lobby_fpp_step(dir); if (const int f = dissidia_tagteam_lobby_fpp(); f < 3 || f >= fl) break; }
     return true;
 }
-constexpr int kLobbyRows = 21;   //    //   //   //   // MODE, STAGE, RULES, JUDGMENT, EX BURST, ASSIST, CPU FILL, CPU STRENGTH, PLAYERS (single player free-for-all), ALL CPUs
+constexpr int kLobbyRows = 20;   //    //   //   //   // MODE, STAGE, RULES, JUDGMENT, EX BURST, ASSIST, CPU FILL, CPU STRENGTH, PLAYERS (single player free-for-all), ALL CPUs
 int g_all_str = 5;   // the ALL CPUs row's strength (1..9)
 uint32_t g_sp_screen_last = 0;
 uint32_t g_sp_screen_last_fwd() { return g_sp_screen_last; }   // the single player setup screen the lobby opened over (sp_draw)
@@ -497,7 +498,7 @@ bool g_no_allcpu = ENV_HOT("PSPRECOMP_TAGTEAM_NOALLCPU") != nullptr;
 int lobby_visible(const uint8_t* L, int out[kLobbyRows]) {
     int n = 0; const bool sp = dissidia_tagteam_lobby_sp();
     static const bool split_rows = std::getenv("PSPRECOMP_SPLIT_LOBBY") != nullptr;   // split screen is not offered to players yet (docs/split-screen.md)
-    if (split_rows && sp && !(L[0] == 3 && dissidia_tagteam_lobby_teamplay() && !dissidia_tagteam_lobby_preset())) { out[n++] = 19; if (L[0] != 3 && dissidia_split_local_players() > 1) out[n++] = 20; }   // split screen on this PC: first, single player only
+    if (split_rows && sp && !(L[0] == 3 && dissidia_tagteam_lobby_teamplay() && !dissidia_tagteam_lobby_preset())) out[n++] = 19;   // split screen on this PC: first, single player only
     const bool spr = sp && !(spshared_on() && dissidia_tagteam_ffasolo_on() && L[0] == 3 && !dissidia_tagteam_sp_plan_rules());   // offline without the online Free-for-all's rows
     for (int r = 1; r < 19; r++) { if (r == 4) continue; /* EX BURST rule: not offered (freeze always; keep fighting is a debug setting, docs Batch sixty-six) */ if (r == 5 && (sp || (L[0] == 3 && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAASSISTROW_OLD")))) continue; /* FFA: assist is always on, no row */ if (r == 7 && !L[2]) continue; if ((r == 6 || r == 7) && L[0] == 3 && ffa_fill_hidden()) continue; /* no CPU fill in the Free-for-all (the
                                                                                                                                                                                                                                                                                                                                                                                                                       players screen sets every CPU) */ if ((r == 6 || r == 7 || r == 9) && (!sp || spshared_on()) && L[0] == 3 && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAMENU_OLD")) continue; /* the online Free-for-all's CPU teams and
@@ -512,13 +513,14 @@ int lobby_visible(const uint8_t* L, int out[kLobbyRows]) {
                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         plain online Free-for-all */ if (r == 17 && ((sp && !spshared_on()) || L[0] != 3 || !dissidia_tagteam_lobby_teamplay() || ENV_HOT("PSPRECOMP_TAGTEAM_FIGHTERS_OLD"))) continue; /* FIGHTERS per player: the Teams mode */ if (r == 18 && (spr || ENV_HOT("PSPRECOMP_TAGTEAM_BANTERROW_OLD"))) continue; /* BANTER INTRO: online only */ out[n++] = r; }
     return n;
 }
-const char* kLobbyRowName[kLobbyRows] = {"MODE", "STAGE", "RULES", "JUDGMENT", "EX BURST", "ASSIST", "CPU FILL", "CPU STRENGTH", "PLAYERS", "ALL CPUs", "CHASE SLOW", "TEAMS", "ON STAGE", "TAG-IN", "TAG COOLDOWN", "TAG COST", "TAG TIMING", "FIGHTERS", "BANTER INTRO", "LOCAL PLAYERS", "LOCAL TEAMS"};
+const char* kLobbyRowName[kLobbyRows] = {"MODE", "STAGE", "RULES", "JUDGMENT", "EX BURST", "ASSIST", "CPU FILL", "CPU STRENGTH", "PLAYERS", "ALL CPUs", "CHASE SLOW", "TEAMS", "ON STAGE", "TAG-IN", "TAG COOLDOWN", "TAG COST", "TAG TIMING", "FIGHTERS", "BANTER INTRO", "LOCAL PLAYERS"};
 // test aid PSPRECOMP_TEST_LOBBYROWS=1 (tools/tagteam_test.py checks): the rows the battle lobby shows, logged (when they change, with `dedupe`)
 void lobby_rows_log(const uint8_t* L, bool host, bool sp, const int* vis, int rows, bool dedupe) {
     static std::string last; std::string cur; for (int i = 0; i < rows; i++) { if (i) cur += ","; cur += kLobbyRowName[vis[i]]; }
     char hd[64]; std::snprintf(hd, sizeof hd, "sp %d host %d mode %d assist %d: ", (int)sp, (int)host, (int)L[0], (int)L[5]);
     if (!dedupe || cur != last) { last = cur; std::fprintf(stderr, "[TTLOBBYROWS] %s%s\n", hd, cur.c_str()); }
 }
+int join_lost() { const uint32_t m = dissidia_split_local_players() > 1 ? psp_input_local_missing() : 0u; for (int p = 0; p < 4; p++) if (m >> p & 1u) return p + 1; return 0; }   // the first local player without a controller, 0 = everybody has one
 std::string lobby_value(int r, const uint8_t* L) {
     switch (r) {
     case 0: return kLobbyModes[lobby_mode_index(L)].label;
@@ -538,8 +540,7 @@ std::string lobby_value(int r, const uint8_t* L) {
     case 15: return (dissidia_tagteam_lobby_tagrule() & 16) ? "Free" : "1 assist bar";
     case 16: return (dissidia_tagteam_lobby_tagrule() & 32) ? "Any time" : "Neutral only";
     case 17: { const int f = dissidia_tagteam_lobby_fpp(); if (dissidia_tagteam_budget_on()) { return std::to_string(f) + " per team"; } return std::to_string(f) + " per player"; }
-    case 19: { const int n = dissidia_split_local_players(); return n > 1 ? std::to_string(n) + " (split screen)" : "1"; }
-    case 20: return dissidia_split_ui_team_label();
+    case 19: { const std::string v = dissidia_split_ui_label(); return (v.empty() ? "1" : v) + (join_lost() ? "  !  >" : "  >"); }
     case 12: { const int c = dissidia_tagteam_lobby_stagecap(); return c ? std::to_string(c) + " fighters" : "Everyone (up to 6)"; }
     case 18: return dissidia_tagteam_lobby_banter() == 0 ? "Off (short intro)" : "On (long intro)";
     default: return kStrName[std::clamp<int>(L[3], 1, 9) - 1];
@@ -561,7 +562,6 @@ void lobby_change(int r, int dir, uint8_t* L) {
     case 6: L[2] ^= 1; break;
     case 10: L[9] ^= 1; break;
     case 8: case 11: break;
-    case 19: case 20: dissidia_split_ui_step(r - 19, dir); break;
     case 12: dissidia_tagteam_lobby_stagecap_step(dir); break;
     case 18: dissidia_tagteam_lobby_banter_step(); break;
     case 17: fpp_step_floor(dir); break;
@@ -1501,8 +1501,98 @@ void tv_draw(const uint8_t* L, float x0, float y0, float x1, float y1, bool dark
     }
 }
 bool g_lob_team_edit = false; int g_lob_team_seat = 0;   // the host edits the online Free-for-all's team layout (the TEAMS row, Cross)
+// ---- LOCAL PLAYERS: the join screen of split screen (docs/split-screen.md). One card per player, placed like the parts of the window. Everybody
+// uses their own controller: every device is read by itself here (psp_input_join_poll), whoever it belongs to otherwise.
+struct JoinSeat { PspJoinDevice d; int team = 0; bool gone = false; int64_t lit = 0; };
+struct JoinUi { bool open = false; std::vector<JoinSeat> s; std::string warn; int64_t warn_t = 0, closed = 0; } g_join;   // (s stays: opened again, the players are still in)
+void join_open() { g_join.open = true; g_join.warn.clear(); psp_input_join_watch(true); std::fprintf(stderr, "[JOIN] opened, %zu players in\n", g_join.s.size()); }
+void join_close(bool take) {
+    g_join.open = false; g_join.closed = steady_ms(); psp_input_join_watch(false);
+    if (!take) g_join.s.clear();
+    std::vector<PspJoinDevice> who; std::string t;
+    for (const JoinSeat& j : g_join.s) { who.push_back(j.d); t += j.team == g_join.s[0].team ? 'A' : 'B'; }   // (the game's own side is player 1's)
+    psp_input_local_assign(who); dissidia_split_ui_set(static_cast<int>(std::max<size_t>(1, who.size())), t.c_str());
+}
+void join_screen(uint8_t* rdram, recomp_context* ctx) {
+    std::vector<PspJoinDevice> dev = psp_input_join_poll(); std::vector<JoinSeat>& s = g_join.s; const int64_t now = steady_ms();
+    const int mx = std::clamp(dissidia_split_ui_max(), 2, 4), side = dissidia_split_ui_side();
+    const auto seat_of = [&](int id) { for (size_t i = 0; i < s.size(); i++) if (!s[i].gone && s[i].d.id == id) return static_cast<int>(i); return -1; };
+    const auto say = [&](const std::string& t) { g_join.warn = t; g_join.warn_t = now; };
+    if (dev.empty()) dev.resize(0); else {
+        for (JoinSeat& j : s) {   // who is still connected; one that came back is known by its serial number, or by its make where that is the only one missing
+            const auto here = std::find_if(dev.begin(), dev.end(), [&](const PspJoinDevice& d) { return d.id == j.d.id; });
+            if (here != dev.end()) { j.gone = false; continue; }
+            j.gone = true;
+        }
+        for (JoinSeat& j : s) if (j.gone) {
+            int alike = 0; for (const JoinSeat& o : s) alike += o.gone && o.d.guid == j.d.guid;
+            for (const PspJoinDevice& d : dev) if (seat_of(d.id) < 0 && d.guid == j.d.guid && (d.serial.empty() ? alike == 1 : d.serial == j.d.serial)) { j.d = d; j.gone = false; j.lit = now; break; }
+        }
+    }
+    while (static_cast<int>(s.size()) > mx) s.pop_back();   // (the mode was changed: fewer fit)
+    if (!s.empty() && s[0].team) for (JoinSeat& j : s) j.team ^= 1;   // player 1's team is A, as in the lobby (another one may be first now)
+    bool done = false, back = false;
+    for (const PspJoinDevice& d : dev) {
+        if (!d.pressed) continue;
+        const int k = seat_of(d.id);
+        if (k < 0) {
+            if (d.pressed & (BTN_CROSS | 8u)) {   // Cross or START: in, on a lost player's place first
+                size_t p = 0; while (p < s.size() && !s[p].gone) p++;
+                if (p == s.size() && static_cast<int>(s.size()) >= mx) { say(std::to_string(mx) + " players at most in this mode"); play_se(rdram, ctx, 2); continue; }
+                if (p == s.size()) { int a = 0; for (const JoinSeat& j : s) a += j.team == 0; JoinSeat n; n.team = a > static_cast<int>(s.size()) - a ? 1 : 0; if (s.size() == 1) n.team = 1 - s[0].team; s.push_back(n); }
+                s[p].d = d; s[p].gone = false; s[p].lit = now; g_join.warn.clear(); play_se(rdram, ctx, 1);
+                std::fprintf(stderr, "[JOIN] player %zu: %s (id %d), team %d\n", p + 1, d.name.c_str(), d.id, s[p].team + 1);
+            } else if ((d.pressed & BTN_CIRCLE) && s.empty()) back = true;
+            continue;
+        }
+        JoinSeat& j = s[static_cast<size_t>(k)]; j.lit = now;
+        if (d.pressed & BTN_CIRCLE) { std::fprintf(stderr, "[JOIN] player %d left\n", k + 1); s.erase(s.begin() + k); g_join.warn.clear(); play_se(rdram, ctx, 2); break; }   // (the places move up: the rest next time)
+        if (side && k == 0 && (d.pressed & (BTN_LEFTK | BTN_RIGHT))) say("Player 1's team is always team A: the others change sides");
+        else if (side && (d.pressed & (BTN_LEFTK | BTN_RIGHT))) { j.team ^= 1; g_join.warn.clear(); play_se(rdram, ctx, 1); }
+        if (d.pressed & 8u) done = true;
+    }
+    int cnt[2] = {0, 0}, lost = 0; for (size_t i = 0; i < s.size(); i++) { cnt[s[i].team & 1]++; if (s[i].gone && !lost) lost = static_cast<int>(i) + 1; }
+    std::string bad;
+    if (s.size() < 2) bad = "Two players at least: the next one presses {cross}";
+    else if (side && std::max(cnt[0], cnt[1]) > side) bad = std::string("Team ") + (cnt[0] > cnt[1] ? "A" : "B") + " has " + std::to_string(std::max(cnt[0], cnt[1])) + " players, " + std::to_string(side) + (side == 1 ? " fits" : " fit") + ": somebody changes with Left / Right";
+    else if (lost) bad = "Player " + std::to_string(lost) + " has no controller: connect it, or press {cross} on another one";
+    if (back) { play_se(rdram, ctx, 2); join_close(false); }
+    else if (done) { if (bad.empty()) { play_se(rdram, ctx, 1); join_close(true); } else { say(bad); play_se(rdram, ctx, 2); } }
+    // ---- the picture
+    gs_background(); gs_title("LOCAL PLAYERS", side ? std::to_string(side) + " vs " + std::to_string(side) : "Free-for-all");
+    const LayerColor ink{40, 42, 65, 1.f}, dim{120, 122, 150, 1.f}, white{255, 255, 255, 1.f}, red{190, 50, 40, 1.f};
+    const auto wide = [&](const std::string& t, float em) { return g_layer.text(t, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); };
+    for (int p = 0; p < 4; p++) {
+        const float x0 = p % 2 ? 244.f : 24.f, x1 = x0 + 212.f, y0 = p < 2 ? 40.f : 130.f, y1 = y0 + 84.f; const bool in = p < static_cast<int>(s.size()), fits = p < mx;
+        gs_card(x0, y0, x1, y1);
+        const LayerColor col = !in ? LayerColor{160, 162, 184, 1.f} : side ? kTeamCol[s[static_cast<size_t>(p)].team & 1] : kSlotCol[p];
+        g_layer.band(x0, y0, x0 + 34.f, y1, [&](float, float) { return col; });
+        g_layer.text(kSlotName[p], true, 12.f, x0 + 17.f - wide(kSlotName[p], 12.f) / 2.f, y0 + 47.f, white);
+        const float tx = x0 + 44.f, tw = x1 - tx - 8.f;
+        if (!in) {
+            const std::string t = dissidia::prompt_text(!fits ? "No place in this mode" : "Press {cross} to join");
+            g_layer.text(t, true, fit_em(t, fits ? 8.f : 6.6f, tw), tx, y0 + 40.f, fits && p == static_cast<int>(s.size()) ? ink : dim);
+            if (fits) { const std::string u = "Free: a CPU fighter"; g_layer.text(u, true, 5.6f, tx, y0 + 54.f, dim); }
+            continue;
+        }
+        const JoinSeat& j = s[static_cast<size_t>(p)]; int same = 0, nth = 0; for (int q = 0; q < static_cast<int>(s.size()); q++) if (s[static_cast<size_t>(q)].d.name == j.d.name) { same++; if (q <= p) nth++; }
+        const std::string nm = j.d.name + (same > 1 ? " (" + std::to_string(nth) + ")" : "");   // (two of a kind)
+        if (now - j.lit < 350) g_layer.band(x0 + 34.f, y0 + 1.5f, x1 - 1.5f, y1 - 1.5f, [&](float, float) { return LayerColor{255, 226, 120, 0.45f}; });   // whose controller this is: the card answers a press
+        g_layer.text(nm, true, fit_em(nm, 7.4f, tw), tx, y0 + 24.f, j.gone ? dim : ink);
+        if (j.gone) { const std::string t = dissidia::prompt_text("Not connected: connect it, or press {cross} on another one"); g_layer.text("NO CONTROLLER", true, 7.4f, tx, y0 + 44.f, red); g_layer.text(t, true, fit_em(t, 5.6f, tw), tx, y0 + 58.f, red); continue; }
+        if (side) {
+            const std::string t = j.team ? "TEAM B" : "TEAM A"; const float w = wide(t, 8.f), bx0 = tx + 14.f, bx1 = bx0 + w + 20.f;
+            dissidia::layer_round_box(g_layer, bx0, y0 + 38.f, bx1, y0 + 56.f, 5.f, col, col); g_layer.text(t, true, 8.f, bx0 + 10.f, y0 + 50.f, white);
+            if (p) { gs_tri(tx + 5.f, y0 + 47.f, 4.f, false, ink); gs_tri(bx1 + 9.f, y0 + 47.f, 4.f, true, ink); }   // (player 1's stays)
+        } else g_layer.text("Ready", true, 8.f, tx, y0 + 48.f, LayerColor{30, 130, 60, 1.f});
+    }
+    const std::string help = !g_join.warn.empty() && now - g_join.warn_t < 5000 ? g_join.warn : !bad.empty() ? bad : "Press {start} when everybody is in. Free places are CPU fighters.";
+    gs_footer(s.empty() ? "Cross: join   Circle: back, one player" : side ? "{cross}: join   Left/Right: team   {circle}: leave   {start}: done" : "{cross}: join   {circle}: leave   {start}: done", help);
+}
 void lobby_dialog(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float a) {
     (void)a;
+    if (g_join.open) { if (dissidia_tagteam_lobby_sp()) { join_screen(rdram, ctx); return; } join_close(true); }
+    if (pressed && steady_ms() - g_join.closed < 300) pressed = 0;   // the press that closed the join screen is not the lobby's (it reads the devices ahead of the pad)
     uint8_t L[10] = {1, 2, 0, 5, 0, 0, 0, 0, 0, 1};
     const bool have = dissidia_tagteam_lobby_get(L);
     const bool host = dissidia_tagteam_lobby_editable(), sp = dissidia_tagteam_lobby_sp();
@@ -1531,6 +1621,7 @@ void lobby_dialog(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float a
         g_dlg_open = false; g_dlg_mode = 0; g_lob_flow = false; g_rearm = true; play_se(rdram, ctx, 1); if (dissidia_tagteam_inject_old()) g_inject_circle.store(6, std::memory_order_relaxed); else sp_back_direct(rdram, ctx);
         return;
     }
+    if ((pressed & (BTN_CROSS | BTN_RIGHT)) && vis[g_lob_row] == 19) { join_open(); play_se(rdram, ctx, 1); return; }   // LOCAL PLAYERS: the join screen
     if (pressed & (BTN_CIRCLE | BTN_CROSS | BTN_OPEN)) {
         if ((pressed & BTN_CROSS) && vis[g_lob_row] == 11 && host) { g_lob_team_edit = true; g_lob_team_seat = 0; play_se(rdram, ctx, 1); return; }   // TEAMS: the seats' team letters
         if ((pressed & BTN_CROSS) && vis[g_lob_row] == 8) { g_dlg_mode = 3; g_ffa_then_lobby = true; g_ffa_slot = ffa_first_slot(); g_ffa_field = 1; play_se(rdram, ctx, 1); return; }   // PLAYERS: the Free-for-all setup
@@ -1552,12 +1643,12 @@ void lobby_dialog(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float a
     for (int i = 0; i < rows; i++) {
         const int r = vis[i]; const float y = y0 + hh * float(i) + (i >= split && split > 0 ? gap : 0.f);
         if (gap > 0.f && i == split) g_layer.line(x0 + 10.f, x1 - 10.f, y - gap / 2.f - 0.2f, 0.7f, LayerColor{120, 124, 188, 0.7f});
-        gs_row(x0, x1, y, hh - 1.f, i == g_lob_row, kLobbyRowName[r], lobby_value(r, L), host && r != 8 && r != 11, 7.2f);
+        gs_row(x0, x1, y, hh - 1.f, i == g_lob_row, kLobbyRowName[r], lobby_value(r, L), host && r != 8 && r != 11 && r != 19, 7.2f);
     }
     const int cur = vis[g_lob_row];
     const std::string help = [&]() -> std::string {
         static const char* const kRowHelp[] = {"", "The stage of the battle. Random picks one when it starts.", "The rules of the match (None, Official, or a centred rule set).", "The judgment setting of the match (None, Cosmos, Chaos, Double, Random).", "How the EX Burst behaves in this battle.", "How the Assist gauge behaves in this battle.", "On: empty places are filled with CPU fighters.", "Strength of the CPU fill fighters.", "", "", ""};
-        std::string h = cur == 19 ? std::string("Friends on this PC. Everybody needs a controller; player 1 can use the keyboard.") : cur == 20 ? std::string("Who fights together. Empty places are CPU fighters.") : cur == 0 ? kLobbyModes[lobby_mode_index(L)].help : cur == 12 ? std::string("Fighters on the stage at once; the other seats wait and come in when a teammate falls") : cur == 18 ? std::string("On: every player sees the full intro with the banters. Off: the short intro for everyone") : cur == 8 ? "{cross}: choose the players of the free-for-all" : cur == 11 ? (host ? "{cross}: group the fighters into teams (A-D); everybody in the room sees it" : "The host groups the fighters into teams") : cur == 9 ? "Left/Right: every CPU (fill, partners, enemies, free-for-all) gets this strength" : cur == 10 ? "Chasers only: the slow motion of a Chase affects only the two fighters in it. Everyone: retail, the whole battle slows (the host decides online)" 
+        std::string h = cur == 19 ? (join_lost() ? "Player " + std::to_string(join_lost()) + " has no controller: connect it, or press {cross} here to choose again" : std::string("Friends on this PC, in a split window. {cross}: everybody joins with their own controller or the keyboard")) : cur == 0 ? kLobbyModes[lobby_mode_index(L)].help : cur == 12 ? std::string("Fighters on the stage at once; the other seats wait and come in when a teammate falls") : cur == 18 ? std::string("On: every player sees the full intro with the banters. Off: the short intro for everyone") : cur == 8 ? "{cross}: choose the players of the free-for-all" : cur == 11 ? (host ? "{cross}: group the fighters into teams (A-D); everybody in the room sees it" : "The host groups the fighters into teams") : cur == 9 ? "Left/Right: every CPU (fill, partners, enemies, free-for-all) gets this strength" : cur == 10 ? "Chasers only: the slow motion of a Chase affects only the two fighters in it. Everyone: retail, the whole battle slows (the host decides online)" 
                       : cur == 13 ? "Menu + KO: hold Select in the fight and pick who comes in. KO only: the next one comes in when a fighter falls" : cur == 14 ? "How long a team waits between two tag-ins" : cur == 15 ? "What a tag-in from the menu costs" : cur == 16 ? "Neutral only: no tag-in while attacking or being hit" : cur == 17 ? "How many fighters are brought into the battle. From 3 up a team shares that number"
                       : (cur >= 6 ? "Empty places are filled with CPU fighters of this strength" : "");
         if (h.empty() && cur >= 1 && cur <= 7) h = kRowHelp[cur];
@@ -2898,7 +2989,7 @@ void room_list_draw() {   // the room search's rows (retail: y 74 + 18 n, 14 hig
 // members (docs/own-session.md "Own room design") are listed on our own page over those slots: R shows it, L or any
 // other button goes back. Every copy in the room draws it.
 int g_room_page = 0;
-void rb_icon(uint16_t icon, bool cpu, float x, float y, float s);   // below (the players screen's friend card icon)
+void rb_icon(uint16_t icon, bool cpu, float x, float y, float s, const char* tag = nullptr);   // below (the players screen's friend card icon)
 void room_slot(int idx, float a, const std::string* name, uint16_t icon) {   // one slot in retail's place: idx 0-9 (two columns of five), number disc + bar
     const int col = idx / 5, row = idx % 5;
     const float nx = col ? 275.f : 42.f, bx0 = col ? 294.f : 62.f, bx1 = col ? 455.f : 226.f, cy = 74.f + 23.1f * float(row), y0 = cy - 8.f, y1 = cy + 8.f;
@@ -3014,6 +3105,13 @@ int ffao_row_team(const FfaoRow* rows, int n, int p) {
     if (p < 0 || p >= n) return 0;
     if (rows[p].kind == 0) return rows[p].team < 4 ? rows[p].team : (p & 1);
     return dissidia_tagteam_cpu_row_team(p - h);
+}
+int row_local(const FfaoRow* rows, int n, int p) {   // split screen: the local player (1..3) who gets the fighter of CPU row p, -1 = the CPU keeps it
+    if (!g_sps_on || rows[p].kind != 1 || dissidia_split_local_players() < 2) return -1;
+    const bool tp = dissidia_tagteam_lobby_teamplay(); int own = 0; while (own < n && !(rows[own].kind == 0 && rows[own].local)) own++;
+    const int mt = tp && own < n ? ffao_row_team(rows, n, own) : 0, t = tp ? ffao_row_team(rows, n, p) : 0; int k = 0;
+    for (int i = 0; i < p; i++) if (rows[i].kind == 1 && (!tp || ffao_row_team(rows, n, i) == t)) k++;
+    return dissidia_split_cpu_player(tp ? (t == mt ? 0 : 1) : -1, k);
 }
 // The team budget of the players screen's rows (tagteam.cpp team_budget: humans keep their main, CPU rows take what is
 // left of their team).
@@ -3149,12 +3247,12 @@ void rb_face(int ch, float x, float y, float w, float h, float a = 1.f) {   // a
     g_layer.band(x, y, x + w, y + h, [&](float xx, float yy) { const float t = (yy - y) / h; return LayerColor{150 - 30 * t, 152 - 30 * t, 200 - 20 * t, 0.55f * a}; });
     g_layer.text("?", true, h * 0.55f, x + w / 2.f - h * 0.15f, y + h * 0.78f, LayerColor{255, 255, 255, 0.9f * a});
 }
-void rb_icon(uint16_t icon, bool cpu, float x, float y, float s) {   // the friend card icon (a CPU: a badge)
+void rb_icon(uint16_t icon, bool cpu, float x, float y, float s, const char* tag) {   // the friend card icon (a CPU: a badge)
     g_layer.band(x - 1.f, y - 1.f, x + s + 1.f, y + s + 1.f, [&](float, float) { return LayerColor{40, 36, 120, 1.f}; });
     const dissidia::GimImage* im = (!cpu && icon) ? dissidia_user_icon(icon) : nullptr;
     if (im) { g_layer.image(im->rgba.data(), im->w, im->h, 0, 0, im->w, im->h, x, y, s, s, 1.f); return; }
     g_layer.band(x, y, x + s, y + s, [&](float, float yy) { const float t = (yy - y) / s; return cpu ? LayerColor{90 - 30 * t, 96 - 30 * t, 120 - 30 * t, 1.f} : LayerColor{210 - 40 * t, 214 - 40 * t, 245 - 30 * t, 1.f}; });
-    const char* t = cpu ? "CPU" : "?"; const float em = cpu ? s * 0.3f : s * 0.55f, w = g_layer.text(t, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true);
+    const char* t = tag ? tag : cpu ? "CPU" : "?"; const float em = tag ? s * 0.42f : cpu ? s * 0.3f : s * 0.55f, w = g_layer.text(t, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true);
     g_layer.text(t, true, em, x + (s - w) / 2.f, y + s * 0.5f + em * 0.36f, LayerColor{255, 255, 255, 1.f});
 }
 void rb_pill(float x0, float x1, float y, float h, const std::string& t, bool sel, bool live, bool grey, const LayerColor* tint = nullptr) {   // a small value pill (a job, a team)
@@ -3602,13 +3700,15 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
         // The chip starts after the plate's pointed end, so it stays inside the plate.
         static const bool chip_old = ENV_HOT("PSPRECOMP_TAGTEAM_SEATCHIP_OLD") != nullptr; const float cx0 = chip_old ? xa + 3.f : xa + 5.5f, cx1 = chip_old ? xa + 17.f : xa + 18.5f, ccx = (cx0 + cx1) / 2.f;
         g_layer.band(cx0, y + 2.f, cx1, y + h - 2.f, [&](float, float yv) { const float t = (yv - y) / h; return LayerColor{chip.r * (1.1f - 0.3f * t), chip.g * (1.1f - 0.3f * t), chip.b * (1.1f - 0.3f * t), 1.f}; });
-        { const std::string pn = "P" + std::to_string(p + 1); const float em = 5.f, w = g_layer.text(pn, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(pn, true, em, (chip_old ? xa + 10.f : ccx) - w / 2.f, y + h / 2.f + 1.8f, LayerColor{255, 255, 255, 1.f}); }
-        const float is = h - 6.f; rb_icon(r.icon, !human, xa + 21.f, y + 3.f, is);
+        const int lp = row_local(rows, n, p); const bool lps = g_sps_on && dissidia_split_local_players() > 1;   // split screen: the local players have their own numbers
+        { const std::string pn = lps && !human && lp < 0 ? std::string() : "P" + std::to_string(lp > 0 ? lp + 1 : p + 1); const float em = 5.f, w = g_layer.text(pn, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(pn, true, em, (chip_old ? xa + 10.f : ccx) - w / 2.f, y + h / 2.f + 1.8f, LayerColor{255, 255, 255, 1.f}); }
+        const float is = h - 6.f; rb_icon(r.icon, !human, xa + 21.f, y + 3.f, is, lp > 0 ? kSlotName[lp & 3] : nullptr);
         const float nx = xa + 21.f + is + 4.f;
-        std::string who = human ? (r.local ? std::string("You") : std::string(r.name)) : std::string("CPU");
+        std::string who = lp > 0 ? "Player " + std::to_string(lp + 1) : human ? (r.local ? std::string(lps ? "Player 1" : "You") : std::string(r.name)) : std::string("CPU");
         { float em = 6.f; const float mw = xm - nx - 4.f; const float w = g_layer.text(who, true, em, 0, 0, LayerColor{0, 0, 0, 0}, true); if (w > mw) em *= mw / w; g_layer.text(who, true, em, nx, y + h * 0.45f, LayerColor{30, 32, 70, 1.f}); }
         { std::string st; LayerColor sc{110, 114, 160, 1.f};
           if (human) { if (r.host) { st = "HOST"; sc = LayerColor{70, 80, 200, 1.f}; } else if (r.ready) { st = "READY"; sc = LayerColor{40, 150, 80, 1.f}; } else if (!g_sps_on) { st = "not ready"; sc = LayerColor{170, 120, 80, 1.f}; } }
+          else if (lp > 0) st = "Local player";
           else { st = kStrName[std::clamp<int>(L[3], 1, 9) - 1]; if (cur && host && g_ffao_fld == 5) { point(nx - 4.f, y + h * 0.8f - 1.5f); const float w = g_layer.text(st, true, 4.6f, 0, 0, LayerColor{0, 0, 0, 0}, true); gs_tri(nx - 3.f, y + h * 0.8f - 1.5f, 2.2f, false, LayerColor{70, 74, 200, 1.f}); gs_tri(nx + w + 3.f, y + h * 0.8f - 1.5f, 2.2f, true, LayerColor{70, 74, 200, 1.f}); sc = LayerColor{60, 60, 220, 1.f}; } }
           g_layer.text(st, true, 4.6f, nx, y + h * 0.8f, sc); }
         // the two fighters: face strip, name (level), job pill
@@ -4237,7 +4337,7 @@ void sps_card(float x0, float x1) {   // the Battle Lobby's card: the rows of th
     for (int p = 0; p < n && p < 6; p++) {
         const float ry = 92.f + 18.f * float(p); const int t = std::clamp(ffao_row_team(rows, n, p), 0, 5);
         g_layer.text(tp ? std::string("TEAM ") + kTeamLetter[t] : std::string(kSlotName[p]), true, 6.4f, x0 + 10.f, ry, tp ? kTeamCol[t] : kSlotCol[p]);
-        std::string c = rows[p].kind == 0 ? "You" : "CPU"; if (rows[p].main) c += "  " + dissidia_tagteam_char_name(static_cast<uint8_t>(rows[p].main)); if (const int more = pp_filled(rows[p]) - 1; more > 0) c += " +" + std::to_string(more);
+        const int lp = row_local(rows, n, p); std::string c = lp > 0 ? "PLAYER " + std::to_string(lp + 1) : rows[p].kind == 0 ? (dissidia_split_local_players() > 1 ? "PLAYER 1" : "You") : "CPU"; if (rows[p].main) c += "  " + dissidia_tagteam_char_name(static_cast<uint8_t>(rows[p].main)); if (const int more = pp_filled(rows[p]) - 1; more > 0) c += " +" + std::to_string(more);
         const float w = g_layer.text(c, true, 5.6f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(c, true, 5.6f, x1 - 10.f - w, ry, LayerColor{40, 42, 65, 1.f});
     }
 }

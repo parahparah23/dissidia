@@ -554,6 +554,11 @@ PspDebugReply psp_debug_handle_line(const char* line,
     if (line[0] == 'J' && line[1] == ' ') {
         return handle_test_vpad(line + 2);
     }
+    if (line[0] == 'K' && line[1] == ' ') {   // K <down|up> <SDL key name>: a key of the keyboard
+        extern bool psp_input_test_key(const char* name, bool down);
+        const bool down = !std::strncmp(line + 2, "down ", 5);
+        return (down || !std::strncmp(line + 2, "up ", 3)) && psp_input_test_key(line + (down ? 7 : 5), down) ? make_ok_empty() : make_err("bad-args");
+    }
     if (line[0] == 'A' && line[1] == ' ') {
         return handle_analog(line + 2);
     }

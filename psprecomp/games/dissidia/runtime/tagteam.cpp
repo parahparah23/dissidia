@@ -441,6 +441,7 @@ uint8_t lobby_fill_strength();   // below, outside the unnamed namespace (the ho
 bool dissidia_tagteam_overflow_member(); void dissidia_tagteam_overflow_member_clear();   // (end of file)
 int overflow_index();   // below
 int dissidia_split_row_player(int row);   // below: split screen: the local player of a row of player 1's party (0 = player 1), -1 = nobody
+int dissidia_split_num(uint32_t a, int* players);   // below: split screen: the number of the local player whose fighter this is (0 = a CPU's), and how many play
 int dissidia_split_side_size();   // below: split screen: fighters per side on the stage at the start (0 = no split screen, or no teams)
 namespace {
 uint8_t host_mode_byte();   // below (the host's fighters-per-side byte)
@@ -4206,12 +4207,13 @@ bool intro_done();   // below
 int stage_num(uint32_t a) {
     struct Num { int n, side; }; static std::map<uint32_t, Num> nums; static uint32_t gen = ~0u;
     if (gen != g_battle_gen) { gen = g_battle_gen; nums.clear(); }
+    int locals = 0; if (const int p = dissidia_split_num(a, &locals)) return intro_done() ? p : 0;   // split screen: the number of the join screen; the CPU fighters come after the players
     if (const auto it = nums.find(a); it != nums.end()) return it->second.n;
     if (!intro_done()) return 0;
     uint32_t all[8] = {}; const int n = all_fighters(all); const uint32_t me = hud_panel_fighter(hud_side());
     auto side = [&](uint32_t f) { return f == me ? 0 : ok(me, 0x12D0) && !foes(me, f) ? 1 : 2; };
-    for (int sd = 0; sd < 3; sd++) for (int i = 0; i < n; i++) if (ok(all[i], 0x12D0) && side(all[i]) == sd && !nums.count(all[i])) {
-        int top = 0, left = 0;   // left: the number of a fallen one of his side (not on the stage any more, nor given on)
+    for (int sd = 0; sd < 3; sd++) for (int i = 0; i < n; i++) if (ok(all[i], 0x12D0) && side(all[i]) == sd && !nums.count(all[i]) && !(locals && dissidia_split_num(all[i], nullptr))) {
+        int top = locals, left = 0;   // left: the number of a fallen one of his side (not on the stage any more, nor given on)
         for (const auto& [f, k] : nums) {
             top = std::max(top, k.n); if ((k.side == 2) != (sd == 2)) continue;
             bool held = false; for (const auto& [f2, k2] : nums) held = held || (k2.n == k.n && std::find(all, all + n, f2) != all + n);
@@ -4233,7 +4235,7 @@ void overhead_who(uint32_t a, TagHudOverhead& o) {
     if (ffa_now()) { if (g_ffa_seat_gen == g_battle_gen) if (const auto it = g_ffa_seat.find(a); it != g_ffa_seat.end()) seat = it->second; }
     else if (const Extra* e = extra_of(a)) seat = e->driver;
     else if (comms_battle()) for (int k = 0; k < 2; k++) { uint8_t m[6]; if (srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)) == a && dissidia_ttnet_driver_mac(k, dissidia_ttnet_frame(), false, m)) seat = player_of_mac(m); }
-    o.num = ffa_now() && seat >= 0 ? seat + 1 : stage_num(a);
+    int locals = 0; dissidia_split_num(a, &locals); o.num = ffa_now() && seat >= 0 && !locals ? seat + 1 : stage_num(a);
     if (comms_battle() && seat >= 0) { const std::string n = teamtag_seat_nick(seat); if (n != "CPU") {
         if (n != "YOU") o.who = n;
         o.icon = seat_icon(seat); } }
@@ -13792,6 +13794,7 @@ uint32_t hud_side() {
     static uint32_t lg = ~0u, lv = ~0u, lme = 0; if (v != hs && (lg != g_battle_gen || lv != v || lme != me)) { lg = g_battle_gen; lv = v; lme = me; std::fprintf(stderr, "[HUDSIDE] battle %u: the HUD's own side is %u (its %s %08X's), bs+84 stays %u\n", g_battle_gen, v, me && extra_of(me) ? "extra" : me ? "slot fighter" : "planned extra", me, hs); }
     return v;
 }
+bool panel_moves() { return g_nextra || dissidia_tagteam_split_views() > 0; }   // a big panel may show somebody else than its side's slot fighter (split screen: in 1 vs 1 too, the second view has them the other way round)
 uint32_t hud_panel_fighter(uint32_t side) {
     if (!g_bs || side > 1) return 0;
     const uint32_t hs = hud_side(), H = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u)), slot = srd(g_bs + 56u + 4u * side);
@@ -14432,7 +14435,7 @@ void hudget_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t side = static_cast<uint32_t>(ctx->r[4]);
     if (npanel::g_fighter) { ctx->r[2] = static_cast<int32_t>(npanel::g_opp && side != npanel::g_side ? npanel::g_opp : npanel::g_fighter); return; }   // one of the overhead PPSSPP panels
     g_orig_hudget(rdram, ctx);
-    if (g_nextra && side < 2) { const uint32_t p = hud_panel_fighter(side); if (p) ctx->r[2] = static_cast<int32_t>(p);
+    if (side < 2 && panel_moves()) { const uint32_t p = hud_panel_fighter(side); if (p) ctx->r[2] = static_cast<int32_t>(p);
         static uint32_t last[2] = {}; if (g_log && p != last[side]) { std::fprintf(stderr, "[HUDLOCK] t=%.2fs side %u panel -> %s %08X (human target %08X)\n", dissidia_battle_age() / 60.0f, side, ok(p, 0x12D0) ? role_of(p) : "?", p, rd(srd(g_bs + 56u + 4u * rd(g_bs + 84u)) + 0x2FCu)); last[side] = p; } }
 }
 // The HUD puts on the left the panel whose FUN_089E968C(side) says its slot fighter (bs+56) is the local player
@@ -14612,7 +14615,7 @@ void accui_hook(uint8_t* rdram, recomp_context* ctx) {
     if (gen != g_battle_gen) { gen = g_battle_gen; key[0] = key[1] = 0; }
     if (g_bs && ok(obj, 0x200) && (rd(obj) & 0xFFu) == 1u) for (uint32_t sd = 0; sd < 2; sd++) {
         uint32_t P = call(0x089E95B0u, sd);
-        if (g_nextra) if (const uint32_t p = hud_panel_fighter(sd)) P = p;
+        if (panel_moves()) if (const uint32_t p = hud_panel_fighter(sd)) P = p;
         if (!ok(P, 0x12D0)) continue;
         const uint32_t rec = rd(P + 0x30Cu);
         if (!rec) continue;   // not initialised yet
@@ -14636,7 +14639,7 @@ void accui_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     if (g_log && lg && g_bs && ok(obj, 0x200)) { static uint32_t n = 0; if ((n++ % 90) == 0) for (uint32_t sd = 0; sd < 2; sd++) {
-        uint32_t P = call(0x089E95B0u, sd); if (g_nextra) if (const uint32_t p = hud_panel_fighter(sd)) P = p;
+        uint32_t P = call(0x089E95B0u, sd); if (panel_moves()) if (const uint32_t p = hud_panel_fighter(sd)) P = p;
         const uint32_t ab = ok(P, 0x12D0) ? call(0x08835778u, P) : 0; const uint32_t blk = obj + 68u + 104u * sd;
         std::fprintf(stderr, "[ACCUI] t=%.2fs side %u %s %08X abil %08X lit mask %08X (+1508 %d +1516 %08X) tbl:", dissidia_battle_age() / 60.0f, sd, ok(P, 0x12D0) ? role_of(P) : "?", P, ab, ok(ab, 0x700) ? rd(ab + 1512u) : 0u, ok(ab, 0x700) ? static_cast<int32_t>(rd(ab + 1508u)) : 0, ok(ab, 0x700) ? rd(ab + 1516u) : 0u);
         for (uint32_t i = 0; i < 10 && ok(ab, 0x700); i++) std::fprintf(stderr, " %d", static_cast<int32_t>(rd(ab + 812u + 68u * i)));
@@ -19522,7 +19525,7 @@ int g_split_seat[4] = {0, 1, 2, 3};
 int split_person(int seat) { for (int p = 0; p < 4; p++) if (g_split_seat[p] == seat) return p; return seat; }
 bool split_pad(int seat, uint32_t* b, uint32_t* an) { const int p = split_person(seat); return p == 0 ? true : psp_input_local_pad(p, b, an); }   // has the person in this seat a controller? (person 0 always: the main one)
 float g_split_down_at[4] = {}; uint32_t g_split_down_of[4] = {}; void split_watch_reset();
-int dissidia_split_local_players(); const char* split_ui_teams();   // below, after the lobby
+int dissidia_split_local_players(); const char* split_ui_teams(); std::string dissidia_split_ui_label();   // below, after the lobby
 void dissidia_tagteam_ffa_get(int i, uint8_t out[4]);
 int split_cfg() {
     static const int n = [] { const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_SPLIT"); const int v = e ? std::atoi(e) : 0; const int r = (v >= 2 && v <= 4) ? v : 0;
@@ -19562,6 +19565,11 @@ int split_player_of(uint32_t actor) {
     for (int p = 1; p < 4; p++) if (g_split_act[p] == actor) return p;
     if (g_split_slot1 && actor == srd(g_bs + 56u + 4u * (1u - (rd(g_bs + 84u) & 1u)))) return split_slot1_player();
     return -1;
+}
+int dissidia_split_num(uint32_t a, int* players) {
+    const int n = g_bs && g_ram && !comms_battle() ? split_cfg() : 0; if (players) *players = n;
+    if (!n || !a || g_split_agen != g_battle_gen) return 0;
+    const int s = a == srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u)) ? 0 : split_player_of(a); return s < 0 ? 0 : split_person(s) + 1;
 }
 bool dissidia_split_fight();   // below
 bool dissidia_split_paused();   // below
@@ -21840,30 +21848,39 @@ bool dissidia_tagteam_group_on() { return g_group_mode || ((g_enabled || g_menu_
 struct LobbyCfg { uint8_t mode = 1, size = 2, cpu_fill = 0, cpu_str = 5, stage = 0, rules = 0, judge = 0, exb = 0, assist = 0, noslow = 1, teams = 0, go = 0, busy = 0, teamplay = 0, stagecap = 0, tagrule = 0, preset = 0, fpp = 0, banter = 1; };   // banter: the host's BANTER INTRO, 1 = the long intro with banters for everyone, 0 = short   /* fpp: fighters per player, 0 = the default 2 */   // tagrule: the host's tag-in rules, see dissidia_tagteam_lobby_tagrule (lobby byte 4 bits 3-7, byte 5 bit 3)   // stagecap: the Teams mode's fighters on the stage: 0 = every seat (up to 6), 1 = 4, 2 = 3 (lobby byte 6 bits 6-7)   // teamplay: the Teams mode (a Free-for-all whose players pick teams; lobby byte 6 bit 5; teams = the CPU rows' teams then, 2 bits each)   // noslow: "No chase slow-down" (default on; the host's value decides online, roster flag 0x80)
 std::string g_lobby_teamsw;   // the host's wide team layout (more than four seats), one id per seat
 LobbyCfg g_lobby; bool g_lobby_init = false; std::string g_lobby_applied;   // g_lobby_applied: what lobby_apply last ran for on the setup screen (online host)
-// ---- Split screen from the menus: the single player lobby's LOCAL PLAYERS and LOCAL TEAMS rows. For this run of the program only (the
-// next start is one player again). Teams: one letter per player, A = player 1's side; the choices depend on the number of players.
+// ---- Split screen from the menus: the single player lobby's LOCAL PLAYERS row and its join screen (tagteam_menu.cpp). For this run of the
+// program only (the next start is one player again). Teams: one letter per player, A = player 1's side.
 bool dissidia_tagteam_sp_mode(); int dissidia_tagteam_ffa_players();
-int g_split_ui_n = 1, g_split_ui_t = 0;
-struct SplitTeams { const char* teams; const char* label; };
-const SplitTeams kSplitTeams[3][3] = {{{"ABAB", "P1 vs P2"}, {"AABB", "P1 + P2 vs CPU"}, {nullptr, nullptr}},
-                                     {{"ABAB", "P1 + P3 vs P2"}, {"AABB", "P1 + P2 vs P3"}, {"ABBA", "P1 vs P2 + P3"}},
-                                     {{"ABAB", "P1 + P3 vs P2 + P4"}, {"AABB", "P1 + P2 vs P3 + P4"}, {"ABBA", "P1 + P4 vs P2 + P3"}}};
-int split_ui_max() { if (g_lobby.mode == 3 && g_lobby.teamplay && !dissidia_tagteam_lobby_preset()) return 1;   /* Custom: the seat rules, one local player */ return g_lobby.mode == 3 ? dissidia_tagteam_ffa_players() : g_lobby.mode == 1 && g_lobby.size >= 2 ? 4 : 2; }   // as many as fighters start on the stage
-const SplitTeams& split_ui_team() { const int n = std::clamp(std::min(g_split_ui_n, split_ui_max()), 2, 4); const SplitTeams& t = kSplitTeams[n - 2][std::clamp(g_split_ui_t, 0, 2)]; return t.teams ? t : kSplitTeams[n - 2][0]; }
-const char* split_ui_teams() { return split_ui_team().teams; }
-int dissidia_split_local_players() { if (g_split_ui_n < 2 || !g_lobby_init || !dissidia_tagteam_sp_mode()) return 0; const int n = std::min(g_split_ui_n, split_ui_max()); return n >= 2 ? n : 0; }
-void dissidia_split_ui_step(int row, int dir) {   // row 0 = the number of players, 1 = the teams
-    const int d = dir > 0 ? 1 : -1;
-    if (row == 0) { const int mx = split_ui_max(), c = std::min(g_split_ui_n, mx); g_split_ui_n = (c - 1 + d + mx) % mx + 1; g_split_ui_t = 0;
-        if (g_lobby.mode == 3 && !g_lobby.teamplay && !dissidia_tagteam_ffasolo_on()) g_lobby.size = std::min<uint8_t>(g_lobby.size, 4); }   // (the split Free-for-all has four)
-    else { const int n = std::max(2, dissidia_split_local_players()); int k = 0; while (k < 3 && kSplitTeams[n - 2][k].teams) k++; g_split_ui_t = (std::min(g_split_ui_t, k - 1) + d + k) % k; }
-    std::fprintf(stderr, "[SPLIT1] lobby: %d local players%s%s\n", std::max(1, dissidia_split_local_players()), dissidia_split_local_players() && g_lobby.mode != 3 ? ", " : "", dissidia_split_local_players() && g_lobby.mode != 3 ? split_ui_team().label : "");
+int g_split_ui_n = 1; std::string g_split_ui_t = "ABAB";
+int split_ui_preset() { return g_lobby.mode == 3 ? dissidia_tagteam_lobby_preset() : 0; }   // the Mode Select's Team 1 / 2 / 3 vs 3 (mode 3 inside, two teams all the same)
+int split_ui_max() { if (g_lobby.mode == 3 && g_lobby.teamplay && !dissidia_tagteam_lobby_preset()) return 1;   /* Custom: the seat rules, one local player */ if (const int pr = split_ui_preset()) return pr == 1 ? 2 : 4; return g_lobby.mode == 3 ? dissidia_tagteam_ffa_players() : g_lobby.mode == 1 && g_lobby.size >= 2 ? 4 : 2; }   // as many as fighters start on the stage
+int dissidia_split_ui_max() { return split_ui_max(); }
+int dissidia_split_ui_side() { return g_lobby.mode == 3 ? split_ui_preset() : g_lobby.mode == 1 ? std::max<int>(1, g_lobby.size) : 1; }   // fighters of a side on the stage, 0 = no teams
+const char* split_ui_teams() {   // the teams of the join screen, or the usual ones where they do not fit (the mode was changed since)
+    const int n = std::min(g_split_ui_n, split_ui_max()), side = dissidia_split_ui_side(); int a = 0; for (int p = 0; p < n; p++) a += g_split_ui_t[static_cast<size_t>(p)] == 'A';
+    return g_split_ui_t[0] == 'A' && (!side || (a <= side && n - a <= side)) ? g_split_ui_t.c_str() : "ABAB";
 }
-const char* dissidia_split_ui_team_label() { return split_ui_team().label; }
+int dissidia_split_local_players() { if (g_split_ui_n < 2 || !g_lobby_init || !dissidia_tagteam_sp_mode()) return 0; const int n = std::min(g_split_ui_n, split_ui_max()); return n >= 2 ? n : 0; }
+void dissidia_split_ui_set(int n, const char* teams) {   // the join screen is done: n players (1 = no split screen), a letter for each, 'A' = player 1's side
+    g_split_ui_n = std::clamp(n, 1, 4); g_split_ui_t = "ABAB"; for (size_t i = 0; i < 4 && teams && teams[i]; i++) g_split_ui_t[i] = teams[i];
+    if (g_split_ui_n > 1 && g_lobby.mode == 3 && !g_lobby.teamplay && !dissidia_tagteam_ffasolo_on()) g_lobby.size = std::min<uint8_t>(g_lobby.size, 4);   // (the split Free-for-all has four)
+    std::fprintf(stderr, "[SPLIT1] lobby: %d local players%s%s\n", std::max(1, dissidia_split_local_players()), dissidia_split_local_players() ? ", " : "", dissidia_split_ui_label().c_str());
+}
+std::string dissidia_split_ui_label() {   // "P1 + P3 vs P2", "" = one player
+    const int n = dissidia_split_local_players(); if (n < 2) return {};
+    const char* t = split_ui_teams(); std::string s[2]; const bool ffa = !dissidia_split_ui_side();
+    for (int p = 0; p < n; p++) { std::string& x = s[!ffa && t[p] != 'A']; if (!x.empty()) x += ffa ? " " : " + "; x += "P" + std::to_string(p + 1); }
+    return ffa ? s[0] : s[0] + " vs " + (s[1].empty() ? "CPU" : s[1]);
+}
 int dissidia_split_row_player(int row) {
     if (row <= 0) return row == 0 ? 0 : -1;
     const int n = g_lobby.mode == 3 ? 0 : dissidia_split_local_players(); const char* t = split_ui_teams();
     for (int p = 1, k = 0; p < n; p++) if (t[p] == 'A' && ++k == row) return p;
+    return -1;
+}
+int dissidia_split_cpu_player(int side, int k) {   // the players screen's k-th CPU row (side 0 = player 1's team, 1 = the other, -1 = no teams): the local player who gets its fighter (split_claim's order), -1 = the CPU
+    const int n = dissidia_split_local_players(); const char* t = split_ui_teams();
+    for (int p = 1; p < n; p++) if ((side < 0 || (t[p] != 'A') == (side == 1)) && k-- == 0) return p;
     return -1;
 }
 int dissidia_split_side_size() { return dissidia_split_local_players() > 1 && g_lobby.mode == 1 ? static_cast<int>(g_lobby.size) : 0; }
