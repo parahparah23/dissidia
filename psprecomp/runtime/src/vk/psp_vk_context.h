@@ -62,6 +62,7 @@ public:
     bool has_ray_query() const { return ray_query_; }
     VkExtent2D rate_texel() const { return rate_texel_; }
     bool has_multi_draw() const { return multi_draw_; }
+    bool plain_screen() const { return plain_screen_; }   // the screen's own picture is made without the GPU's lossless compression (PowerVR)
     bool has_clip_distance() const { return clip_distance_; }
     bool has_fg() const { return fg_; }   // external memory + timeline semaphores, for frame generation (vkgl_share.cpp)
     bool has_astc_ldr() const { return astc_ldr_; }   // textureCompressionASTC_LDR, enabled on the device
@@ -113,6 +114,7 @@ private:
     bool fg_ = false;
     bool multi_draw_ = false;           // VK_EXT_multi_draw enabled (one command for a batch of strip segments)
     bool clip_distance_ = false;
+    bool plain_screen_ = false;        // VK_EXT_image_compression_control enabled, for a driver that needs it
     VkExtent2D rate_texel_{};           // headset: VK_KHR_fragment_shading_rate enabled (foveation), pixels per texel of its rate image; 0 = no
     Swapchain sc_;
     bool hdr_wanted_ = false, hdr_auto_ = false, hdr_supported_ = false, colorspace_ext_ = false;

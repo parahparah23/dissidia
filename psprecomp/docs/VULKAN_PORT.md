@@ -276,3 +276,10 @@ rewritten after every acceleration-structure re-allocation (a reused handle valu
 Retroid Pocket 6, Mesa's Turnip driver (26.0.0 R8 and a newer build): in about one 20-second run in four to eight, one wall shows red or yellow-green squares of 16x16 pixels in a checkerboard for a single frame. One draw, tiles of the
 chip's own size, the draw before and after is right. Qualcomm's system driver, same build and same camera path, 27 Dec: none in 22 runs. So it is the driver and not our drawing. Remedy: the GPU Driver row in Settings back to the system driver. The detector: a
 screen recording compared frame by frame for single-frame squares; look at every hit, embers and floating stones give false ones.
+
+## Known driver fault: TV static on the HUD with PowerVR (Pixel 10)
+
+Pixel 10 Pro Fold, driver 1.4.344 (6967606): in a fight some single frames had black and coloured 8x8 blocks where the HUD is drawn last (mini map, notices). The screen's own picture is stored with the GPU's
+lossless compression, and the copy to the window now and then read it with compression data that did not fit. Missing waits, shared memory and texture uploads were ruled out first. Remedy: that one picture is made
+without compression (`VK_EXT_image_compression_control`, `create_fb0`; PowerVR only). Online fights filmed for 70 s each, `tools/android_static_scan.py`: 0 bad frames in 7 films with it, 0 / 12 / 22 / 3 / 9 in 5
+films with `PSPRECOMP_VK_SCREEN_COMP=1`. Film at least three fights before calling it fixed or back: one bad build's film had none.

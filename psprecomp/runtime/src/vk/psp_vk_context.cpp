@@ -348,6 +348,16 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
         if (tsf.timelineSemaphore) { dext.insert(dext.end(), std::begin(fg_exts), std::end(fg_exts)); fg_ = true; }
     }
 #endif
+    // PowerVR (Pixel 10, driver 26.1): the screen's own picture (vkgl_core.cpp create_fb0) is now and then copied to the window with compression
+    // data that does not fit it: black and coloured 8x8 blocks where the HUD was drawn last. PSPRECOMP_VK_SCREEN_COMP=1: compressed as before,
+    // =0: never compressed, on any GPU that lets us choose.
+    VkPhysicalDeviceImageCompressionControlFeaturesEXT icf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT};
+    const char* upc = std::getenv("PSPRECOMP_VK_SCREEN_COMP");
+    if ((upc && *upc ? *upc == '0' : props_.vendorID == 0x1010) && has_ext(dep, VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME) && vkGetPhysicalDeviceFeatures2) {
+        VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2}; f2.pNext = &icf;
+        vkGetPhysicalDeviceFeatures2(phys_, &f2);
+        if (icf.imageCompressionControl) { dext.push_back(VK_EXT_IMAGE_COMPRESSION_CONTROL_EXTENSION_NAME); plain_screen_ = true; }
+    }
     const bool meta = surface_ && has_ext(dep, VK_EXT_HDR_METADATA_EXTENSION_NAME);
     if (meta) dext.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     float prio = 1.0f;
@@ -366,9 +376,10 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi;
     di.enabledExtensionCount = (uint32_t)dext.size(); di.ppEnabledExtensionNames = dext.data();
     di.pEnabledFeatures = &feat;
-    // Feature chain: [multi draw] -> [shading rate] -> [Vulkan 1.2 BDA] -> [acceleration structure] -> [ray query], or -> [timeline semaphore] without
+    // Feature chain: [compression control] -> [multi draw] -> [shading rate] -> [Vulkan 1.2 BDA] -> [acceleration structure] -> [ray query], or -> [timeline semaphore] without
     // ray query (the 1.2 struct carries that bit, and the two structs must not both be chained)
     const void** tail = &di.pNext;
+    if (plain_screen_) { icf.pNext = nullptr; *tail = &icf; tail = (const void**)&icf.pNext; }
     if (multi_draw_) { mdf.pNext = nullptr; *tail = &mdf; tail = (const void**)&mdf.pNext; }
     if (rate_texel_.width) { srf.pNext = nullptr; *tail = &srf; tail = (const void**)&srf.pNext; }
     if (ray_query_) {
