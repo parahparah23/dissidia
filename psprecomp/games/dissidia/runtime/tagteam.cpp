@@ -7334,6 +7334,13 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
             // extra0 / extra1 = the living extra on that slot's side
             if (who == "slot0" || who == "slot1") a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(who[4] - '0'));
             else if (who == "extra0" || who == "extra1") { const uint32_t S = srd(g_bs + 56u + 4u * static_cast<uint32_t>(who[5] - '0')); for (int i = 0; i < g_nextra; i++) if (ok(S, 0x12D0) && g_extra[i].started && !is_down(g_extra[i].actor) && alive(g_extra[i].actor) && side_of(g_extra[i].actor) == side_of(S)) a = g_extra[i].actor; }
+            // team-based names, for a seating that differs from run to run: xany = any living extra,
+            // paired / lone = the living slot fighter who has a team mate on the stage / has none
+            else if (who == "xany" || who == "paired" || who == "lone") {
+                auto mate = [&](uint32_t S) { for (int i = 0; i < g_nextra; i++) { const uint32_t x = g_extra[i].actor; if (g_extra[i].started && !is_down(x) && alive(x) && (!S || fighter_team(x) == fighter_team(S))) return x; } return 0u; };
+                if (who == "xany") a = mate(0);
+                else for (uint32_t k = 0; k < 2 && !a; k++) { const uint32_t S = srd(g_bs + 56u + 4u * k); if (ok(S, 0x12D0) && alive(S) && (mate(S) != 0) == (who == "paired")) a = S; }
+            }
             else if (who == "human") a = H; else if (who == "cpu") a = C;
             else for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && !is_down(g_extra[i].actor) && alive(g_extra[i].actor) && ((who == "enemy2" && side_of(g_extra[i].actor) == side_of(C)) || (who == "partner" && side_of(g_extra[i].actor) == side_of(H)))) a = g_extra[i].actor;
             static const bool nat = ENV_HOT("PSPRECOMP_TAGTEAM_KOLIST_NAT") != nullptr;   // slot fighters with somebody to come in: like a natural lethal hit (dmg_hook: damage HP-1, g_ko_mark), not HP 0 (that reaches the retail KO chain: bs+72 -> 4, and the finish presentation 5.8 s later runs the LOCAL fighter's win / lose script per machine, a split)
@@ -7965,6 +7972,7 @@ std::vector<KoRec> g_kolog;
 std::map<uint32_t, std::pair<int, bool>> g_ffa_roster;   // Free-for-all: every fighter of the battle (actor -> charId, is the human), for the result screen's rows
 std::map<int, int> g_ffa_lvl; std::vector<int> g_ffa_fell;   // char -> level seen on the stage; the falls (chars) as they stood when the battle was decided
 int g_ffa_win_team = -1;   // ffa-nteams: the team model's winner of the decided battle (-1: not known)
+uint32_t g_finwin_gen = ~0u; bool g_finwin_won = false;   // the battle whose winner was put in by finwin_fix or group_decided, and whether this machine's player won it (grp_winner_rec, resbook_hook)
 bool g_ffa_res_on = false, g_ffa_human_lost = false;   // a Free-for-all battle was decided: the result screen's tally rows are written from the ledger (ffa_result_tick)
 std::map<std::pair<int, int>, MemberStat> g_mstat;
 std::map<std::pair<int, int>, int> g_last_hp_akey;   // the same keys -> the attacker's FFA stats key
@@ -8537,7 +8545,11 @@ void rot_row_tag(int seat, int cid) {
 }
 void rot_touch() { uint32_t f[12]; const int nf = all_fighters(f); for (int i = 0; i < nf; i++) ffa_seat_of(f[i]); }   // (every body on the stage has its seat registered before a seat counts as waiting)
 bool rot_waiting(int seat) { rot_reset_gen(); return g_rot_back.count(seat) || (!ffa_seat_taken(seat) && !g_rot_called.count(seat)); }
-void rot_waiting_teams(std::vector<int>& teams) { if (!rotate_on()) return; rot_touch(); const TeamModel& m = team_model(); for (int s = 0; s < m.n; s++) if (rot_waiting(s)) teams.push_back(m.team[s]); }
+void rot_callin_teams(std::vector<int>& teams);   // below
+void rot_waiting_teams(std::vector<int>& teams) { if (!rotate_on()) return; rot_touch(); const TeamModel& m = team_model(); for (int s = 0; s < m.n; s++) if (rot_waiting(s)) teams.push_back(m.team[s]);
+    // A seat on its way into a slot is off the line and not on the stage yet: its team is still in. Without it the match
+    // was decided against a team whose last fighter was due in 3 s. Battle state.
+    if (!ENV_HOT("PSPRECOMP_TAGTEAM_ROTPEND_OLD")) rot_callin_teams(teams); }
 int rot_seat_char(int seat) {   // the character a waiting seat brings: a player's first own row (as ffa_player_char), a CPU seat's pick (as a CPU fill, by the seat)
     rot_reset_gen();
     if (g_rot_back.count(seat)) { if (seat < dissidia_tagteam_humans_now()) { for (int sd = 0; sd < 2; sd++) { TagEntry l[kOrderMax]; const int n = party_order(sd, l, kOrderMax); const int i = comms_next_entry(sd, l, n, seat); if (i >= 0) return l[i].charId; } return 0; }
@@ -8629,6 +8641,7 @@ std::map<uint32_t, int> g_rot_slot;   // slot fighter -> the waiting seat its ca
 void rot_seat_set(uint32_t a, int seat);   // below   // FFA with own tag-ins: slot fighter -> the tag-in (charId) its slot call-in brings
 float g_kof_t0 = 0.f;   // battle age of the last mid-battle finish start (KOFREEZE log)
 std::vector<SlotCallin> g_slot_callin;   // a slot whose whole stage team is down: the next reserve member is rebuilt into it after the fall
+void rot_callin_teams(std::vector<int>& teams) { const TeamModel& m = team_model(); for (const SlotCallin& c : g_slot_callin) { const auto r = g_rot_slot.find(c.S); if (r != g_rot_slot.end() && r->second >= 0 && r->second < m.n) teams.push_back(m.team[r->second]); } }
 constexpr float kSlotCallinDelay = 3.2f;   // a slot fighter with no partner: the fall plays this long before the next member is rebuilt into the slot
 float slot_fall_delay() { static const float d = ENV_HOT("PSPRECOMP_TAGTEAM_SLOTCALLIN_DELAY") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_TAGTEAM_SLOTCALLIN_DELAY"))) : kSlotCallinDelay; return d; }
 std::map<uint32_t, float> g_ko_first;   // battle-flow: age a KO'd slot fighter was first seen in its KO state
@@ -10228,7 +10241,9 @@ void group_decided(int loser_team) {
     // loser, won -> winner. PSPRECOMP_TAGTEAM_FFA_VERDICT_OLD=1: off.
     if (ffa_now() && g_bs && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_TALLY_OLD") && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_VERDICT_OLD") && ok(ffa_human(), 0x12D0)) {
         const int ht = team_of(side_of(ffa_human())); const int want = g_ffa_human_lost ? ht : 1 - ht;
-        if (want != loser_team) { if (g_log) std::fprintf(stderr, "[FFA] the retail verdict follows the FFA outcome: you %s, retail's loser team %d -> %d\n", g_ffa_human_lost ? "lost" : "won", loser_team, want); loser_team = want; }
+        if (want != loser_team) { if (g_log) std::fprintf(stderr, "[FFA] the retail verdict follows the FFA outcome: you %s, retail's loser team %d -> %d\n", g_ffa_human_lost ? "lost" : "won", loser_team, want); loser_team = want;
+            // The bookings of the finish follow it. Also here: a last KO through the retail chain starts the finish before the match is decided (finstart_hook is too early then).
+            if (!ENV_HOT("PSPRECOMP_TAGTEAM_FINFLIP_OLD")) { g_finwin_gen = g_battle_gen; g_finwin_won = !g_ffa_human_lost; } }
     }
     if (ENV_HOT("PSPRECOMP_TAGTEAM_NOGROUPEND") || !g_bs) return;
     g_dissidia_entr_actor = 0;   // the entrance close-up camera must not reach the finish / victory pose
@@ -12302,7 +12317,6 @@ void phasenotify_hook(uint8_t* rdram, recomp_context* ctx) {
 // long ago and lies at the park spot (an extra made the last KO). The finish then framed that spot and put the dead
 // fighter up for the victory pose. The winner is a fighter who still stands (the killer first), the loser the last victim.
 // Returns the winner put in, 0 = retail's stands. PSPRECOMP_TAGTEAM_FINWINNER_OLD=1: off.
-uint32_t g_finwin_gen = ~0u; bool g_finwin_won = false;   // the battle whose winner was put in by finwin_fix, and whether this machine's player won it (for the booking, resbook_hook)
 uint32_t finwin_fix(uint32_t* loser) {
     static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FINWINNER_OLD") != nullptr;
     const uint32_t po = rd(0x089D69F8u); if (old || !g_bs || !g_nextra || !ok(po, 0x200)) return 0;
