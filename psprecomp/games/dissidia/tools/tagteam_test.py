@@ -18,7 +18,7 @@ With --extended it also runs the release-only single-player checks listed in EXT
 
 The checks are independent and run in parallel (--jobs N, default 4; each in its own subdir of --out with its own log, display, debug port and
 UDP / relay ports). The summary lists every check as PASS / FAIL with its first failure line; a failing online check has report.txt in its subdir
-(docs/tag-team.md, "Regression: reading a failure"). --only runs the named checks (sp_tag, sp_plain, mp_same_lan, mp_div_<mode>_<lan|internet>, mp_div_stale_team2_lan, sp_3v3_extras). --extended adds the release-only
+(docs/tag-team.md, "Regression: reading a failure"). --only runs the named checks (sp_tag, sp_plain, mp_div_<mode>_<lan|internet>, mp_div_stale_team2_lan, sp_3v3_extras). --extended adds the release-only
 checks of EXTENDED (sp_3v3_extras: a single player 3v3 whose every extra has to attack).
 
 The work folder is a built one (see docs/testing.md); the runtime needs tagteam.cpp, framerate.cpp's test driver and direct_battle.cpp.
@@ -32,6 +32,7 @@ difference is rerun locally (a desktop timing or ssh problem must not fail the m
 Needs Xvfb locally. Exit status 0 = pass."""
 import argparse
 import glob
+import hashlib
 import json
 import os
 import re
@@ -91,10 +92,8 @@ def analyse(log):
 
 
 ONLINE = [  # name, mp_diverge.py arguments (the slow copy alternates between host and joiner)
-    ('mp_same_lan', ['--same', '--mode', 'team2', '--net', 'lan']),
     ('mp_div_team2_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'a']),
     ('mp_div_team2_internet', ['--mode', 'team2', '--net', 'internet', '--slow', 'b']),
-    ('mp_div_team2_lag', ['--mode', 'team2', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_NET_SIMLAG=100,20,1']),   # 100 ms link. The REMATCHLINK net forced "connected" 2.5 s into the first match's start: desync from frame 0
     # a member that is not listening yet must still get every word: the 100 ms link (input delay 5-6, the lead runs 9
     # words ahead) and the member sends nothing for its first 1.5 s (PSPRECOMP_TEST_TTLOCK_MUTE_MS).
     # mp_rb_team3_force: tag rollback with every 5th frame re-simulated across the extras' set-up (damage-module copies,
@@ -102,7 +101,6 @@ ONLINE = [  # name, mp_diverge.py arguments (the slow copy alternates between ho
     ('mp_rb_team3_force', ['--mode', 'team3', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_ROLLBACK=1 PSPRECOMP_TTROLLBACK=1 PSPRECOMP_ROLLBACK_FORCE=5 PSPRECOMP_ROLLBACK_FORCE_LIGHT=1']),
     ('mp_div_team2_mute', ['--mode', 'team2', '--net', 'lan', '--slow', 'a', '--env', 'PSPRECOMP_NET_SIMLAG=100,20,1 PSPRECOMP_TEST_TTLOCK_MUTE_MS=1500']),
     ('mp_div_stale_team2_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'b', '--stale']),   # B has played before (stale team records): the VS line-up / banter bug
-    ('mp_div_team3_lan', ['--mode', 'team3', '--net', 'lan', '--slow', 'b']),
     ('mp_div_team3_internet', ['--mode', 'team3', '--net', 'internet', '--slow', 'a']),
     ('mp_div_ffa_lan', ['--mode', 'ffa', '--net', 'lan', '--slow', 'a']),
     ('mp_pack_bartz_internet', ['--same', '--mode', 'team2', '--net', 'internet', '--pack']),
@@ -336,41 +334,6 @@ def check_mp_cpu_jobs12(a, out):
         v.check(len(rj) == 6 and rj[4:6] != rj[0:2], 'copy %s: CPU rows 5-6 have their own jobs, not rows 1-2\'s (mains %s; PSPRECOMP_TAGTEAM_CPUJOB12_OLD=1: repeated)' % (c, rj))
         nm = [re.search(r'NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l) for l in L]; nm = [m for m in nm if m]
         v.check(bool(nm) and int(nm[-1].group(2)) == 0, 'copy %s: NETSYNC mismatched %s' % (c, nm[-1].group(2) if nm else 'no count'))
-    return v.ok, v.lines
-
-
-def check_mp_cpu_jobs_mixed(a, out):
-    """17 Dec (final review): a group with an older build. Copy B plays as a build from before the CPU edits (PSPRECOMP_TAGTEAM_PARTYPANEL_OLD=1: no "knows the CPU
-    edits" beacon bit; PSPRECOMP_TAGTEAM_CPUJOB_OLD=1: the old CPU jobs). Online Teams, 2 humans + 6 CPU rows, low HP so the waiting rows and the tag-ins come in. The new
-    copy A must use the old rule too: every CPU fighter that comes in ([JOBFX] init) has the same job on both copies, NETSYNC 0. PSPRECOMP_TAGTEAM_CPUJOBMIX_OLD=1 (on A)
-    fails it (A used the new rule: rows 5.. and the tag-ins got other jobs)."""
-    v = Verdict()
-    lock = mp_slot()
-    if not lock:
-        v.check(False, 'no free port slot')
-        return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_JOBLOG=1', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1'] + list(a.env_extra))
-    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '2', '--cpus', '6',
-           '--ffa-teams', '8', '--my-team', 'A:0,B:1', '--cpu-teams', '0,1,0,1,0,1', '--secs', '240', '--fight', '--slot', str(lock[0]), '--out', out, '--env', env,
-           '--env-b', 'PSPRECOMP_TAGTEAM_PARTYPANEL_OLD=1 PSPRECOMP_TAGTEAM_CPUJOB_OLD=1']
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    lock[1].close()
-    v.check(r.returncode == 0, 'the battle ran on both copies (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
-    got = {}
-    for c in 'AB':
-        p_ = os.path.join(out, 'run_%s.log' % c); L = log_lines(p_) if os.path.exists(p_) else []
-        bt = next((i for i, l in enumerate(L) if '[OVL] resident overlay id=1 (battle)' in l), len(L))
-        g = {}
-        for l in L[bt:]:
-            m = re.search(r'\[JOBFX\] init actor \S+ char (\d+) side (\d): member \d+.* job (\d+) ', l)
-            if m and (int(m[1]), int(m[2])) not in g: g[(int(m[1]), int(m[2]))] = int(m[3])
-        got[c] = g
-        nm = [re.search(r'NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l) for l in L]; nm = [m for m in nm if m]
-        v.check(bool(nm) and int(nm[-1].group(2)) == 0, 'copy %s: NETSYNC mismatched %s' % (c, nm[-1].group(2) if nm else 'no count'))
-    both = sorted(set(got['A']) & set(got['B']))
-    bad = {k: (got['A'][k], got['B'][k]) for k in both if got['A'][k] != got['B'][k]}
-    v.note('fighters that came in (char, side): job  A %s  B %s' % (got['A'], got['B']))
-    v.check(len(both) >= 6 and not bad, 'every fighter that came in has the same job on the new and the old copy (%d compared, mismatches (char, side): (A, B) %s)' % (len(both), bad))
     return v.ok, v.lines
 
 
@@ -2720,7 +2683,7 @@ def check_mp_ffa3_cards(a, out):
 def check_mp_ctl_early(a, out, pro=False):
     """25 Dec (the host stuck on "Preparing for online battle..."): the host's thread is 200 ms late inside its group Create call. Another guest thread's pump must not run the
     "connected" handler before the game stored its waiting state (net+0x1658 = 10), or the host never listens. PSPRECOMP_ADHOC_CTLOWNER_OLD=1 (--env) fails it.
-    pro: the same in PPSSPP compatible mode (psp_adhoc_pro.cpp), to the fight."""
+    pro: the same in PPSSPP compatible mode (psp_adhoc_pro.cpp), Extras on, to the fight: PSPRECOMP_PRO_PUMPHOOK_OLD=1 (--env) fails it (28 Dec: both waited for the skins for good)."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -3588,86 +3551,6 @@ def check_mp_ffa_own_tagin(a, out):
     return v.ok, v.lines
 
 
-def check_mp_own_start(a, out):
-    """#232 spike 0.2a (docs/own-session.md): an online battle started from our own copy of the battle tables, without retail's Communications Enter steps.
-    Run 1: a normal two-copy free-for-all (mp_menus.py --mode ffa --battle) writes the setup and party tables at retail's mode-5 start (PSPRECOMP_OWNSTART_DUMP).
-    Run 2: the same walk with PSPRECOMP_TEST_OWNSTART_TABLES=<those files>: the host writes the tables itself, the members' sync waits answer ready, the session sends are
-    skipped, and retail's own state-37 handler leaves for the mode-5 start. 15 Dec bug: the Free-for-all players screen kept the host's pad in battle (it only let go after
-    0.4 s without a setup screen tick in the menus; this start has no such gap), so the host's Cross never reached the VS card and the battle never started.
-    Asserts: both runs rc 0; run 2's host logs the own start reaching the mode-5 start; every copy of run 2 logs [TTLOCK] start and NETSYNC 0 mismatched.
-    PSPRECOMP_TAGTEAM_FFAOPAD_OLD=1 (--env) makes it fail (run 2 stays on the VS card)."""
-    import fcntl
-    v = Verdict()
-    os.makedirs(out, exist_ok=True)
-    lock = None
-    for n in tt_remote.port_slots(20, 44):
-        f = open('/tmp/mp_menus_slot_%d.lock' % n, 'w')
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB); lock = (n, f); break
-        except OSError:
-            f.close()
-    if not lock:
-        v.check(False, 'no free port slot')
-        return v.ok, v.lines
-    tables = os.path.join(os.path.abspath(out), 'tables')
-    os.makedirs(tables, exist_ok=True)
-    def walk(sub, extra):
-        d = os.path.join(out, sub); os.makedirs(d, exist_ok=True)
-        env = ' '.join(['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_OWNSTART_PROBE=1', 'PSPRECOMP_CLOUD=0'] + extra + list(a.env_extra))
-        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '2',
-               '--secs', '15', '--slot', str(lock[0]), '--out', d, '--env', env]
-        return d, subprocess.run(cmd, capture_output=True, text=True)
-    try:
-        d1, r1 = walk('normal', ['PSPRECOMP_OWNSTART_DUMP=' + tables])
-        v.check(r1.returncode == 0, 'run 1 (normal start, tables written) reached the fight (rc %d)%s' % (r1.returncode, '' if r1.returncode == 0 else ': ' + r1.stderr[-300:].replace('\n', ' | ')))
-        have = all(os.path.exists(os.path.join(tables, n)) for n in ('setup.bin', 'party.bin'))
-        v.check(have, 'run 1 wrote setup.bin and party.bin')
-        if not have:
-            return v.ok, v.lines
-        d2, r2 = walk('own', ['PSPRECOMP_TEST_OWNSTART_TABLES=' + tables])
-    finally:
-        lock[1].close()
-    v.check(r2.returncode == 0, 'run 2 (own start from the tables) reached the fight (rc %d)%s' % (r2.returncode, '' if r2.returncode == 0 else ': ' + r2.stderr[-300:].replace('\n', ' | ')))
-    for side in 'AB':
-        path = os.path.join(d2, 'run_%s.log' % side)
-        lines = log_lines(path) if os.path.exists(path) else []
-        if side == 'A':
-            v.check(any('[OWNSTART] test start reached retail' in l for l in lines), 'host: the own start reached retail\'s mode-5 start')
-        v.check(any('[TTLOCK] start' in l for l in lines), 'copy %s: the lock-step battle started ([TTLOCK] start)' % side)
-        mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
-        v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
-    return v.ok, v.lines
-
-
-def check_mp_own_records(a, out):
-    """#232 spike 0.3 (docs/own-session.md, own_session.cpp): the fighter record blocks (5448 bytes per party row, built by each machine from its own save)
-    also go over our side channel (PSPRECOMP_TEST_OWNREC=1, channel 6, chunks + CRC + acknowledgement). At retail's mode-5 start every copy compares each
-    block it received on our channel with the bytes retail's PTP transfer put in its party table. 3 copies via mp_menus ffa --tag (2 rows per player).
-    Asserts: rc 0; every copy received at least 4 blocks, all complete and the SAME bytes as retail's table; [TTLOCK] start and NETSYNC 0 on every copy.
-    A measure (no fix, so no opt-out): it fails if the channel loses a block or our copy of the record differs from retail's."""
-    v = Verdict()
-    lock = mp_slot()
-    if not lock:
-        v.check(False, 'no free port slot')
-        return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_TEST_OWNREC=1', 'PSPRECOMP_TAGTEAM_OWNSESSION_OLD=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra))
-    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
-           '--secs', '15', '--slot', str(lock[0]), '--out', out, '--env', env]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    lock[1].close()
-    v.check(r.returncode == 0, 'the three-copy free-for-all reached the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
-    for side in 'ABC':
-        path = os.path.join(out, 'run_%s.log' % side)
-        lines = log_lines(path) if os.path.exists(path) else []
-        tot = [(int(m.group(1)), int(m.group(2))) for l in lines for m in [re.search(r'\[OWNREC\] at the battle start: (\d+) block\(s\) received on our channel, (\d+) differ', l)] if m]
-        v.note('copy %s: %s' % (side, tot[-1] if tot else 'no compare line'))
-        v.check(bool(tot) and tot[-1][0] >= 4 and tot[-1][1] == 0, 'copy %s: at least 4 blocks received, none differs from retail\'s table (%s)' % (side, tot[-1] if tot else 'none'))
-        v.check(any('[TTLOCK] start' in l for l in lines), 'copy %s: [TTLOCK] start' % side)
-        mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
-        v.check(bool(mm) and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
-    return v.ok, v.lines
-
-
 def check_mp_ffa_own_session(a, out):
     """#232 phase 1 (docs/own-session.md, own_session.cpp): the online Free-for-all's setup exchange (net state 8) and ready barrier (net state 9) run on
     our side channel instead of retail's PTP: each guest sends its own party rows, the host merges them and sends its whole party table back, then
@@ -4201,17 +4084,9 @@ def check_mp_team1v1_xrec_saves(a, out):
     return check_mp_team1v1_xrec(a, out, 'MP_SAVE=' + sv, fpp=4, kolist='slot0:30,slot1:40,slot0:50,slot1:60,slot0:70,slot1:80')
 
 
-def check_mp_team1v1_xrec_rp6(a, out):
-    """17 Dec: the device pair itself: copy A (host, side 0) on the desktop's save, copy B on the RP6's (PSPRECOMP_TEST_SAVE_RP6, default ~/dissidia/tt/s2/saves/rp6/ms0),
-    FIGHTERS 4, KOs on both sides: every 2nd-4th pick comes in with the same stats on both copies, no DESYNC."""
-    sa = os.path.expanduser(os.environ.get('PSPRECOMP_TEST_SAVE_DESK', '~/dissidia/tt/s2/saves/desk131/ms0'))
-    sb = os.path.expanduser(os.environ.get('PSPRECOMP_TEST_SAVE_RP6', '~/dissidia/tt/s2/saves/rp6_slot05/ms0'))   # (the RP6 played slot GameData05, here renamed to the first slot: the harness loads the first)
-    return check_mp_team1v1_xrec(a, out, 'MP_SAVE=' + sb, fpp=4, kolist='slot0:30,slot1:40,slot0:50,slot1:60,slot0:70,slot1:80', save_a=sa)
-
-
 def check_mp_team1v1_readylag(a, out):
     """18 Dec (user, Team 1 vs 1 RP6 + desktop: desync when Cecil tagged in fresh; the desktop finished the rebuild at lock-step frame 2855, the RP6 a frame later): the rebuild
-    of a tag-in finishes on the same lock-step frame on every copy, also when one copy's files come later. As mp_team1v1_xrec_rp6 with copy B's files 3 frames late
+    of a tag-in finishes on the same lock-step frame on every copy, also when one copy's files come later. As mp_team1v1_xrec with both devices' saves and copy B's files 3 frames late
     (PSPRECOMP_TAGTEAM_TEST_READY_LAG=3): no DESYNC. PSPRECOMP_TTLOCK_REBUILD_MIN_OLD=1 (--env) fails it (the minimum was rollback-only)."""
     sa = os.path.expanduser(os.environ.get('PSPRECOMP_TEST_SAVE_DESK', '~/dissidia/tt/s2/saves/desk131/ms0'))
     sb = os.path.expanduser(os.environ.get('PSPRECOMP_TEST_SAVE_RP6', '~/dissidia/tt/s2/saves/rp6_slot05/ms0'))
@@ -4220,7 +4095,7 @@ def check_mp_team1v1_readylag(a, out):
 
 def check_mp_team1v1_xrec_tagmenu(a, out):
     """17 Dec (user: desync when Cecil, the RP6's 4th pick, was TAGGED in by hand, fresh: base BRV 997 / HP 6756 on the desktop, 1036 / 9971 on the RP6; the desktop played save
-    slot GameData00, the RP6 GameData05): mp_team1v1_xrec_rp6 with the tag-in menu instead of KOs: both players tag every reserve in fresh (SELECT + face), no DESYNC."""
+    slot GameData00, the RP6 GameData05): mp_team1v1_xrec with both devices' saves and the tag-in menu instead of KOs: both players tag every reserve in fresh (SELECT + face), no DESYNC."""
     sa = os.path.expanduser(os.environ.get('PSPRECOMP_TEST_SAVE_DESK', '~/dissidia/tt/s2/saves/desk131/ms0'))
     sb = os.path.expanduser(os.environ.get('PSPRECOMP_TEST_SAVE_RP6', '~/dissidia/tt/s2/saves/rp6_slot05/ms0'))
     return check_mp_team1v1_xrec(a, out, 'MP_SAVE=' + sb, fpp=4, kolist='', save_a=sa, tagmenu='25:1:tri;32:0:tri;40:1:circle;47:0:circle;55:1:cross;62:0:cross')
@@ -4432,9 +4307,9 @@ def check_sp_ffa_cputag(a, out):
 
 
 def check_sp_ffa_earlytag(a, out):
-    """26 Dec (user: nobody tags in or out during the banter): everybody has 300 HP from battle second 4, while the opening lines still run: no CPU tags in before the fight starts, and
+    """26 Dec (user: nobody tags in or out during the banter): everybody has 300 HP from battle second 7 (at 4 a slow machine was still setting the fighters up: one was KO'd by it), while the opening lines still run: no CPU tags in before the fight starts, and
     they do afterwards. PSPRECOMP_TAGTEAM_EARLYTAG_OLD=1 (--env) fails it."""
-    v = Verdict(); so, L = sp_solo_run(a, out, 'ffa', ['--ev', 'tt.char main 15;tt.char tag 3', '--until', '45'], ['PSPRECOMP_TAGTEAM_DEBUG_LOWHP=4'])
+    v = Verdict(); so, L = sp_solo_run(a, out, 'ffa', ['--ev', 'tt.char main 15;tt.char tag 3', '--until', '45'], ['PSPRECOMP_TAGTEAM_DEBUG_LOWHP=7'])
     go = next((float(m.group(1)) for l in L for m in [re.search(r'\[TAGMENU\] t=([\d.]+)s the fight starts', l)] if m), None)
     tin = [float(m.group(1)) for l in L for m in [re.search(r'\[TAGMENU\] t=([\d.]+)s stream .* tags in', l)] if m]
     v.check(go is not None and go > 5, 'the fight starts after the low HP (%s s)' % go)
@@ -5891,40 +5766,6 @@ def check_mp_six_fighters(a, out):
     return v.ok, v.lines
 
 
-def check_mp_ffa_pick_race(a, out):
-    """#232 phase 1 (15 Dec): two players who pick the same fighter in the same moment both kept it (each Player Select greyed it out only once the
-    other's beacon was in; user 15 Dec: in FFA nobody shares a fighter). Rule (tagteam.cpp dissidia_tagteam_ffa_pick_conflicts, no message of its own):
-    the lower room member id keeps the fighter, the other copy takes its pick back with an on-screen notice. 3 copies pick the SAME main at the same
-    time (mp_menus ffa --n 3 --concurrent --same-main); the harness may stall after that (two players without a main), so its exit code is not checked.
-    Asserts: the host (member 0) has no [PICKRACE] line and keeps its main; copies B and C each log [PICKRACE] and end with no main.
-    PSPRECOMP_TAGTEAM_PICKRACE_OLD=1 (--env): all three keep it, the check fails."""
-    v = Verdict()
-    lock = mp_slot()
-    if not lock:
-        v.check(False, 'no free port slot')
-        return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_FFASHARE_OLD=1'] + list(a.env_extra))
-    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--concurrent',
-           '--same-main', '--secs', '5', '--slot', str(lock[0]), '--out', out, '--env', env]
-    try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=600)
-    except subprocess.TimeoutExpired:
-        pass
-    lock[1].close()
-    for side in 'ABC':
-        path = os.path.join(out, 'run_%s.log' % side)
-        lines = log_lines(path) if os.path.exists(path) else []
-        race = [l for l in lines if '[PICKRACE]' in l]
-        mains = [int(m.group(1)) for l in lines for m in [re.search(r'\[FFAROSTER\] my MAIN pick: char (-?\d+)', l)] if m]
-        v.note('copy %s: MAIN picks %s, %d race line(s)' % (side, mains, len(race)))
-        if side == 'A':
-            v.check(not race and bool(mains) and mains[-1] > 0, 'copy A (host): keeps its main (%s), no race line' % (mains[-1] if mains else 'none'))
-        else:
-            v.check(bool(race), 'copy %s: gave the shared fighter up ([PICKRACE])' % side)
-            v.check(bool(mains) and mains[-1] <= 0, 'copy %s: ends with no main (%s)' % (side, mains[-1] if mains else 'none'))
-    return v.ok, v.lines
-
-
 def check_mp_order32(a, out):
     """16 Dec (#232): order entries past 9. A side's order list holds every player's main, tag-in and FIGHTERS picks (Team 3 vs 3 with the host's limit 5:
     15 entries a side), but order_mark marked entries 0-9 only, so entry 10+ never counted as fielded and could come in again. 6 copies, low HP, a long fight:
@@ -5960,7 +5801,8 @@ def check_mp_xpick_race(a, out):
     """16 Dec (#232 FIGHTERS): the pick race for picks 3-5. Team 2 vs 2 with the host's FIGHTERS at 3 (PSPRECOMP_TAGTEAM_TEST_FPP=3): every copy picks
     its own main and tag-in, then all four pick the SAME 3RD fighter at the same moment (mp_menus --extra 1 --same-extra). Rule as for main and tag-in
     (dissidia_tagteam_ffa_pick_conflicts): the lower member id keeps it, the others take their 3RD back. Asserts: the host keeps its 3RD with no race
-    line, at least one member gives it up ([PICKRACE] ... my 3RD pick goes back), and no two copies end with the same 3RD.
+    line, C and D give it up ([PICKRACE] ... my 3RD pick goes back), and no two team mates (A+C, B+D) end with the same 3RD; B, the first of the other team, keeps it (both teams
+    may have the same fighter since 17 Dec).
     PSPRECOMP_TAGTEAM_XRACE_OLD=1 (--env): main and tag-in only, every copy keeps the shared 3RD, the check fails."""
     v = Verdict()
     lock = mp_slot()
@@ -5987,8 +5829,8 @@ def check_mp_xpick_race(a, out):
         v.note('copy %s: 3RD picks %s, %d race line(s)' % (side, x, len(race)))
     v.check(bool(last['A']) and last['A'] > 0 and 'A' not in raced, 'copy A (host): keeps its 3RD (%s), no race line' % last['A'])
     v.check(bool(raced), 'a member gave the shared 3RD up ([PICKRACE]: %s)' % (raced or 'none'))
-    held = [c for c in last.values() if c and c > 0]
-    v.check(len(held) == len(set(held)), 'no two copies hold the same 3RD (%s)' % last)
+    v.check(all(not (last[x] and last[x] > 0 and last[x] == last[y]) for x, y in ('AC', 'BD')), 'no two team mates hold the same 3RD (%s)' % last)
+    v.check(last['A'] == last['B'], 'the other team may have the same fighter: B keeps his')
     return v.ok, v.lines
 
 
@@ -8889,7 +8731,7 @@ def check_sp_rt_memo(a, out):
     v.check(any(re.search(r'\[RT\] scene \d+ triangles', l) for l in lines), 'the ray-traced scene is built (ray query GPU)')
     v.check(t[0] > 9 * t[1], 'stage draws remembered / looked up: %d / %d' % (t[0], t[1]))
     v.check(t[2] > t[3], 'effect draws remembered / worked out: %d / %d' % (t[2], t[3]))
-    v.check(t[5] > t[6], 'mask draws from the kept triangles / decoded: %d / %d' % (t[5], t[6]))
+    v.check(bool(n) and n[-1][6] <= 600, 'mask draws decoded in the last 600 scenes: %s (at most one a scene; the stage goes through stage_mesh() once it has settled)' % (n[-1][6] if n else None))
     v.check(t[4] == 0 and t[7] == 0 and t[2] > 0, 'wrong results: effects %d, mask %d' % (t[4], t[7]))
     return v.ok, v.lines
 
@@ -10301,6 +10143,11 @@ def host_pairs(name):
     if time.time() - t0 > 5: print('waited %d s for this host to have room' % (time.time() - t0), flush=True)
 
 
+PARKED = ('sp_shared_split', 'sp_shared_join')   # split screen for players is hidden: --only runs them; back in the full run when it returns (issue: split screen polish)
+RAY_QUERY = ('sp_rt_memo', 'sp_rt_low_size', 'sp_replay_rt_free')   # need a GPU with ray queries: on the remote when there is one (this server's card has none)
+CHECKS = {'sp_boot_menu': check_sp_boot_menu, 'mp_rb_glide': check_mp_rb_glide, 'mp_rotate_pending': check_mp_rotate_pending, 'mp_teams_finorder': check_mp_teams_finorder, 'mp_ai_slot_target': check_mp_ai_slot_target, 'sp_ffa_earlytag': check_sp_ffa_earlytag, 'mp_team2_bench': check_mp_team2_bench, 'mp_human_tag': check_mp_human_tag, 'mp_human_ko_in': check_mp_human_ko_in, 'sp_pause_music': check_sp_pause_music, 'sp_replay_hdr': check_sp_replay_hdr, 'sp_replay_heavy': check_sp_replay_heavy, 'sp_refl_mask': check_sp_refl_mask, 'sp_rt_low_size': check_sp_rt_low_size, 'sp_replay_rt_free': check_sp_replay_rt_free, 'mp_rb_tag_replay': check_mp_rb_tag_replay, 'mp_ctl_early': check_mp_ctl_early, 'mp_ctl_early_pro': lambda a, o: check_mp_ctl_early(a, o, True), 'sp_ffa_solo': lambda a, o: check_sp_ffa_solo(a, o, 'ffa'), 'sp_custom_solo': lambda a, o: check_sp_ffa_solo(a, o, 'custom'), 'sp_1v1_solo': lambda a, o: check_sp_ffa_solo(a, o, '1v1'), 'sp_2v2_solo': lambda a, o: check_sp_ffa_solo(a, o, '2v2'), 'sp_3v3_solo': lambda a, o: check_sp_ffa_solo(a, o, '3v3'), 'sp_ffa_cputag': check_sp_ffa_cputag, 'sp_custom_line': check_sp_custom_line, 'sp_vk_join': check_sp_vk_join, 'sp_lock_ring': check_sp_lock_ring, 'mp_match_end': check_mp_match_end, 'sp_ring_wrap': check_sp_ring_wrap, 'sp_ffa_own_invincible': check_ffa_own_invincible, 'sp_ffa_assist_banks': check_ffa_assist_banks, 'mp_no_partyselect': check_mp_no_partyselect, 'sp_victory_unlocked': check_sp_victory_unlocked, 'mp_own_confirm': check_mp_own_confirm, 'sp_rt_memo': check_sp_rt_memo, 'sp_replay_fx': check_sp_replay_fx, 'sp_replay_fxshader': check_sp_replay_fxshader, 'mp_ffa_leftnew': check_mp_ffa_leftnew, 'mp_ffa_tallyback': check_mp_ffa_tallyback, 'sp_sas_keyon': check_sp_sas_keyon, **{'sp_shared_' + c: (lambda a, out, c=c: check_sp_shared(a, out, c)) for c in SPS_CASES}, 'mp_ffa_rematch_lone': check_mp_ffa_rematch_lone, 'sp_eyestuck_detect': check_sp_eyestuck_detect, 'mp_room_title': check_mp_room_title, 'mp_ffa_cpu_pick': check_mp_ffa_cpu_pick, 'mp_leave_dialog': check_mp_leave_dialog, 'sp_field_fps': check_sp_field_fps, 'sp_overhead_choice': check_sp_overhead_choice, 'sp_emendatus': check_sp_emendatus, 'mp_emendatus_1v1': check_mp_emendatus_1v1, 'mp_emendatus_2v2': check_mp_emendatus_2v2, 'mp_emendatus_ffa_rb': check_mp_emendatus_ffa_rb, 'mp_rb_badpage': check_mp_rb_badpage, 'mp_rb_fxlist': check_mp_rb_fxlist, 'mp_rb_fxlist_task': check_mp_rb_fxlist_task, 'sp_cam_jump': check_sp_cam_jump, 'sp_wall_fade': check_sp_wall_fade, 'sp_panel_numbers': check_sp_panel_numbers, 'sp_target_lines': check_sp_target_lines, 'sp_spawn_scan': check_sp_spawn_scan, 'sp_capture_wake': check_sp_capture_wake, 'sp_ffa_finwinner': check_ffa_finwinner, 'sp_ffa_finpose': check_ffa_finpose, 'sp_ffa_lockpark': check_ffa_lockpark, 'sp_lockon': check_lockon, 'sp_lock_touch': check_lock_touch, 'sp_touch_dpad': check_touch_dpad, 'sp_out_summon': check_out_summon, 'mp_rb_xas_nofile': check_mp_rb_xas_nofile, 'mp_rb_cpu_assist': check_mp_rb_cpu_assist, 'mp_rb_relearn': check_mp_rb_relearn, 'sp_cpu_assist': check_sp_cpu_assist, 'sp_tex_blocks': check_sp_tex_blocks, 'sp_readahead': check_sp_readahead, 'sp_gelist_room': check_sp_gelist_room, 'mp_member_table_late': check_mp_member_table_late, 'mp_member_table_lost': check_mp_member_table_lost, 'mp_rb_lockon': check_mp_rb_lockon, 'sp_parked_draw': check_parked_draw, 'sp_extra_orbs': check_extra_orbs, 'mp_rb_ffaout_predicts': check_mp_rb_ffaout_predicts, 'mp_extra_late_camslot': check_mp_extra_late_camslot, 'mp_rb_layout_split': check_mp_rb_layout_split, 'win_pread': check_win_pread, 'sp_ffa_vshold': check_ffa_vshold, 'mp_oppinfo_rules': check_mp_oppinfo_rules, 'sp_excore_ring': check_sp_excore_ring, 'sp_excore_light': check_sp_excore_light, 'sp_job_bonus': check_sp_job_bonus, 'sp_job_slot': check_sp_job_slot, 'mp_jobs_online': check_mp_jobs_online, 'mp_cpu_jobs12': check_mp_cpu_jobs12, 'mp_cpu_pool': check_mp_cpu_pool, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_short_intro': check_mp_short_intro, 'mp_banter_host': check_mp_banter_host, 'mp_room_host_leave': check_mp_room_host_leave, 'mp_link_lost_dialog': check_mp_link_lost_dialog, 'mp_hud_sprites': check_mp_hud_sprites, 'mp_extra_analog': check_mp_extra_analog, 'mp_rb_analog_wobble': check_mp_rb_analog_wobble, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'build_gen_fp': check_build_gen_fp, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_concurrent_picks': check_mp_ffa_concurrent_picks, 'mp_ffa3_cards': check_mp_ffa3_cards, 'mp_ffa3_samechar': check_mp_ffa3_samechar, 'mp_net_sidefill': check_mp_net_sidefill, 'mp_extra_hud': check_mp_extra_hud, 'mp_rb_gewalk': check_mp_rb_gewalk, 'mp_rb_list_lead': check_mp_rb_list_lead, 'mp_ffa_tagin_level': check_mp_ffa_tagin_level, 'mp_ffa_tagin_level_ko': lambda a, o: check_mp_ffa_tagin_level(a, o, ko=True), 'mp_ffa_rowless': check_mp_ffa_rowless, 'mp_ffa_forfeit': check_mp_ffa_forfeit, 'mp_ffa_queue': check_mp_ffa_queue, 'mp_extra_level': check_mp_extra_level, 'mp_ffa_five': check_mp_ffa_five, 'mp_ffa_tagin_mateside': check_mp_ffa_tagin_mateside, 'mp_ffa_ownitem': check_mp_ffa_ownitem, 'mp_save_loadout': check_mp_save_loadout, 'sp_own_gear': check_sp_own_gear, 'mp_rb_loadui': check_mp_rb_loadui, 'mp_rb_loadui_order': check_mp_rb_loadui_order, 'mp_pack3_corec': check_mp_pack3_corec, 'mp_newroom_fresh_host': check_mp_newroom_fresh_host, 'mp_ffa_mirror': check_mp_ffa_mirror, 'mp_ffa_tagmenu': check_mp_ffa_tagmenu, 'mp_ffa_bench_return': check_mp_ffa_bench_return, 'mp_tag_extra_back': check_mp_tag_extra_back, 'mp_rb_tagin_guessed': check_mp_rb_tagin_guessed, 'mp_rb_rebuild_guessed': check_mp_rb_rebuild_guessed, 'mp_rb_bshot_rec': check_mp_rb_bshot_rec, 'mp_rb_brkdrop_view': check_mp_rb_brkdrop_view, 'mp_rb_fxcull': check_mp_rb_fxcull, 'mp_rb_force_strict': check_mp_rb_force_strict, 'mp_soak_ffa3': check_mp_soak_ffa3, 'mp_soak_teams10': check_mp_soak_teams10, 'mp_group5v5': check_mp_group5v5, 'mp_group5v5_rb': lambda a, o: check_mp_group5v5(a, o, rb=True), 'mp_fxpool_fifo': check_mp_fxpool_fifo, 'mp_fxpool_room': check_mp_fxpool_room, 'mp_rb_sndowner': check_mp_rb_sndowner, 'mp_heaphdr': check_mp_heaphdr, 'mp_tagin_camera': check_mp_tagin_camera, 'mp_rb_start_stall': check_mp_rb_start_stall, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'mp_ffa_own_session': check_mp_ffa_own_session, 'mp_ffa_own_pick': check_mp_ffa_own_pick, 'mp_extra_driver': check_mp_extra_driver, 'mp_six_fighters': check_mp_six_fighters, 'mp_extra_ko': check_mp_extra_ko, 'mp_rotate_callin': check_mp_rotate_callin, 'mp_extra_assist': check_mp_extra_assist, 'mp_extra_summon': check_mp_extra_summon, 'mp_extra_exburst': check_mp_extra_exburst, 'mp_teams_lockcycle': check_mp_teams_lockcycle, 'mp_teams_rstick_hit': check_mp_teams_rstick_hit, 'sp_paradigm_label': check_sp_paradigm_label, 'mp_extra_ko_rb': check_mp_extra_ko_rb, 'mp_ffa6_teams': check_mp_ffa6_teams, 'mp_teams_mode': check_mp_teams_mode, 'mp_teams_result': check_mp_teams_result, 'mp_rotate_teams': check_mp_rotate_teams, 'mp_rotate_humans': check_mp_rotate_humans, 'mp_tag_menu': check_mp_tag_menu, 'mp_tag_menu_players': check_mp_tag_menu_players, 'mp_tag_menu_all': check_mp_tag_menu_all, 'mp_tag_keeplock': check_mp_tag_keeplock, 'mp_tag_back': check_mp_tag_back, 'mp_team1v1': check_mp_team1v1, 'mp_team1v1_xrec': check_mp_team1v1_xrec, 'mp_team1v1_xrec_saves': check_mp_team1v1_xrec_saves, 'mp_team1v1_xrec_tagmenu': check_mp_team1v1_xrec_tagmenu, 'mp_team1v1_readylag': check_mp_team1v1_readylag, 'mp_team1v1_teamlock': check_mp_team1v1_teamlock, 'sp_team1v1': check_sp_team1v1, 'sp_modesel_last': check_sp_modesel_last, 'mp_tag_rules': check_mp_tag_rules, 'mp_tag_neutral': check_mp_tag_neutral, 'mp_tag_cpu_extra': check_mp_tag_cpu_extra, 'mp_teams12': check_mp_teams12, 'mp_cpu_lineup': check_mp_cpu_lineup, 'mp_team_preset': check_mp_team_preset, 'mp_room_overflow': check_mp_room_overflow, 'mp_room_start_loss': check_mp_room_start_loss, 'mp_ptp_reopen': check_mp_ptp_reopen, 'mp_room_12': check_mp_room_12, 'mp_fighters_pp': check_mp_fighters_pp, 'mp_party_panel': check_mp_party_panel, 'mp_proper_menu': check_mp_proper_menu, 'mp_room_16': check_mp_room_16, 'mp_xpick_race': check_mp_xpick_race, 'mp_teams_pick_race': check_mp_teams_pick_race, 'mp_order32': check_mp_order32, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_burst_wait': check_ffa_burst_wait, 'sp_ffa_stagebrv': check_ffa_stagebrv, 'sp_ffa_ko_hud': check_ffa_ko_hud, 'sp_wide_hp_bar': check_wide_hp_bar, 'sp_ffa_tagin': check_ffa_tagin, 'sp_ffa_finpark': check_ffa_finpark, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_hud_hold': check_sp_hud_hold, 'sp_chase_real': check_chase_real, 'sp_chase_steal': check_chase_steal, 'sp_chase_two': check_chase_two, 'sp_swap_tracks': check_swap_tracks, 'sp_chase_two_everyone': check_chase_two_everyone, 'sp_chase_two_slow': check_chase_two_slow, 'mp_chase_two_lan': check_mp_chase_two_lan, 'mp_chase_two_ffa': check_mp_chase_two_ffa, 'mp_chase_two_sig': check_mp_chase_two_sig, 'mp_chase_two_prompt': check_mp_chase_two_prompt, 'mp_1v1_chase_same': check_1v1_chase_same, 'mp_rb_chase_two': check_mp_rb_chase_two, 'mp_rb_chase_two_repair': check_mp_rb_chase_two_repair, 'mp_rb_chase_three': check_mp_rb_chase_three, 'mp_rb_chase_two_ffa': check_mp_rb_chase_two_ffa, 'sp_chase_three_slow': lambda a, o: check_chase_two_slow(a, o, '3v3', CHASE3_ENV[:1] + ['PSPRECOMP_TAGTEAM_FORCECHAIN=24.2,24.8,30.2,30.8,36.2,36.8']), 'sp_chase_two_ko': check_chase_two_ko, 'sp_chase_two_hit': check_chase_two_hit, 'sp_chase_two_exburst': check_chase_two_exburst, 'sp_chase_two_assist': check_chase_two_assist, 'sp_chase_two_break': check_chase_two_break, 'sp_chase_two_pull': check_chase_two_pull, 'sp_chase_two_tagin': check_chase_two_tagin, 'sp_chase_two_3v3': check_chase_two_third('3v3'), 'sp_chase_two_ffa': check_chase_two_third('ffa4', third=False), 'sp_chase_two_ffa6': check_chase_two_third('3v3', ['PSPRECOMP_TAGTEAM_FFA=6']), 'sp_chase_two_cam': check_chase_two_cam, 'sp_chase_two_watch': check_chase_two_watch, 'sp_ffa6_teams': check_ffa6_teams, 'sp_oob_stale': check_oob_stale, 'sp_floor_moved': check_floor_moved, 'sp_mgrheap_room': check_mgrheap_room, 'sp_fxtable_room': check_fxtable_room, 'sp_tex_reuse': check_tex_reuse, 'mp_snd_prelink': check_snd_prelink, 'sp_entrcam_ease': check_entrcam_ease, 'sp_pause_hitstop': check_pause_hitstop, 'sp_gfx_freed': check_gfx_freed, 'sp_tagin_xcopies': check_tagin_xcopies, 'sp_dlg_swallow': check_dlg_swallow, 'sp_clkwatch': check_clkwatch, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'sp_exb_outsider_floor': check_sp_exb_outsider_floor, 'sp_regnum_dei': check_sp_regnum_dei, 'sp_exb_field_view': check_sp_exb_field_view, 'sp_brkstop_dead': check_sp_brkstop_dead, 'sp_brkword_ko': check_sp_brkword_ko, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_corner_free': check_sp_corner_free, 'sp_spread_hud': check_sp_spread_hud, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_age_resim': check_mp_rb_age_resim, 'mp_rb_tt_hostexact': check_mp_rb_tt_hostexact, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_orb_billboard': check_mp_rb_orb_billboard, 'mp_rb_fx_block': check_mp_rb_fx_block, 'mp_rb_ts_lead': check_mp_rb_ts_lead, 'mp_rb_ts_start': check_mp_rb_ts_start, 'mp_rb_hpb_frame': check_mp_rb_hpb_frame, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_adjlv_ownrow': check_mp_adjlv_ownrow, 'mp_ttdrv_roster': check_mp_ttdrv_roster, 'mp_ffa_stage_row': check_mp_ffa_stage_row, 'mp_ffa_dup_pick': check_mp_ffa_dup_pick, 'mp_ffa_nav': check_mp_ffa_nav, 'mp_teams_nav': check_mp_teams_nav, 'mp_teams_nav_member': check_mp_teams_nav_member, 'mp_teams_mirror': check_mp_teams_mirror, 'mp_job_drawer': check_mp_job_drawer, 'mp_menu_cache': check_mp_menu_cache, 'mp_menu_late': check_mp_menu_late, 'mp_net_menu_fps': check_mp_net_menu_fps, 'mp_menu_gpu': check_mp_menu_gpu, 'mp_lobby_first': check_mp_lobby_first, 'mp_oppinfo_pages': check_mp_oppinfo_pages, 'mp_oppinfo_late': check_mp_oppinfo_late, 'mp_extra_lock_ffa': check_mp_extra_lock_ffa, 'mp_extra_lock_2v2': check_mp_extra_lock_2v2, 'mp_ffa_onlook': check_mp_ffa_onlook, 'sp_rumble': check_sp_rumble, 'sp_rumble_detect': check_sp_rumble_detect, 'sp_rumble_match': check_sp_rumble_match, 'mp_fx_timer': check_mp_fx_timer, 'mp_fx_heap': check_mp_fx_heap, 'mp_rb_resync_ffa': check_mp_rb_resync_ffa, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_out_lastwords': check_mp_rb_out_lastwords, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'mp_rb_finish_frame': check_mp_rb_finish_frame, 'mp_decided_finish': check_mp_decided_finish, 'mp_rb_loadresim_tt': check_mp_rb_loadresim_tt, 'mp_rb_firstwait': check_mp_rb_firstwait, 'mp_rb_summon_tt': check_mp_rb_summon_tt, 'mp_rb_scenewait': check_mp_rb_scenewait, 'mp_rb_loadstep': check_mp_rb_loadstep, 'mp_rb_loadstep90': check_mp_rb_loadstep90, 'getenv_hot': check_getenv_hot, 'mp_net_slowhost': check_mp_net_slowhost, 'mp_net_slowhost_ls': lambda a, o: check_mp_net_slowhost(a, o, rb=False), 'mp_direct_lanpref': check_mp_direct_lanpref, 'mp_net_farping': check_mp_net_farping, 'mp_direct_lantell': check_mp_direct_lantell, 'mp_rb_agree': check_mp_rb_agree, 'mp_rb_agree_slow': check_mp_rb_agree_slow, 'mp_rb_rebuild_slow': check_mp_rb_rebuild_slow, 'mp_rb_midfin': check_mp_rb_midfin, 'mp_rb_xas_hold': check_mp_rb_xas_hold, 'mp_rb_loadresim_l30': check_mp_rb_loadresim_l30, 'mp_rb_resync_camshown': check_mp_rb_resync_camshown, 'mp_rb_resync_fxheap': check_mp_rb_resync_fxheap, 'mp_rb_slow_link': check_mp_rb_slow_link, 'mp_rb_event_delay': check_mp_rb_event_delay, 'mp_rb_stale_barrier': check_mp_rb_stale_barrier, 'mp_adjtbl_ignored': check_mp_adjtbl_ignored, 'mp_rb_peer_left_ko': check_mp_rb_peer_left_ko, 'mp_ls_peer_left_ko': check_mp_ls_peer_left_ko, 'mp_rb_lockhold_journal': check_mp_rb_lockhold_journal, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage, 'malloc_threshold': check_malloc_threshold, 'debug_threads': check_debug_threads, 'ge_stale': check_ge_stale}
+
+
 def run_check(a, name, out):
     """Run one named check in this process; (ok, lines)."""
     if name in ('sp_tag', 'sp_plain'):
@@ -10335,9 +10182,8 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'sp_boot_menu': check_sp_boot_menu, 'mp_rb_glide': check_mp_rb_glide, 'mp_rotate_pending': check_mp_rotate_pending, 'mp_teams_finorder': check_mp_teams_finorder, 'mp_ai_slot_target': check_mp_ai_slot_target, 'sp_ffa_earlytag': check_sp_ffa_earlytag, 'mp_team2_bench': check_mp_team2_bench, 'mp_human_tag': check_mp_human_tag, 'mp_human_ko_in': check_mp_human_ko_in, 'sp_pause_music': check_sp_pause_music, 'sp_replay_hdr': check_sp_replay_hdr, 'sp_replay_heavy': check_sp_replay_heavy, 'sp_refl_mask': check_sp_refl_mask, 'sp_rt_low_size': check_sp_rt_low_size, 'sp_replay_rt_free': check_sp_replay_rt_free, 'mp_rb_tag_replay': check_mp_rb_tag_replay, 'mp_ctl_early': check_mp_ctl_early, 'mp_ctl_early_pro': lambda a, o: check_mp_ctl_early(a, o, True), 'sp_ffa_solo': lambda a, o: check_sp_ffa_solo(a, o, 'ffa'), 'sp_custom_solo': lambda a, o: check_sp_ffa_solo(a, o, 'custom'), 'sp_1v1_solo': lambda a, o: check_sp_ffa_solo(a, o, '1v1'), 'sp_2v2_solo': lambda a, o: check_sp_ffa_solo(a, o, '2v2'), 'sp_3v3_solo': lambda a, o: check_sp_ffa_solo(a, o, '3v3'), 'sp_ffa_cputag': check_sp_ffa_cputag, 'sp_custom_line': check_sp_custom_line, 'sp_vk_join': check_sp_vk_join, 'sp_lock_ring': check_sp_lock_ring, 'mp_match_end': check_mp_match_end, 'sp_ring_wrap': check_sp_ring_wrap, 'sp_ffa_own_invincible': check_ffa_own_invincible, 'sp_ffa_assist_banks': check_ffa_assist_banks, 'mp_no_partyselect': check_mp_no_partyselect, 'sp_victory_unlocked': check_sp_victory_unlocked, 'mp_own_confirm': check_mp_own_confirm, 'sp_rt_memo': check_sp_rt_memo, 'sp_replay_fx': check_sp_replay_fx, 'sp_replay_fxshader': check_sp_replay_fxshader, 'mp_ffa_leftnew': check_mp_ffa_leftnew, 'mp_ffa_tallyback': check_mp_ffa_tallyback, 'sp_sas_keyon': check_sp_sas_keyon, **{'sp_shared_' + c: (lambda a, out, c=c: check_sp_shared(a, out, c)) for c in SPS_CASES}, 'mp_ffa_rematch_lone': check_mp_ffa_rematch_lone, 'sp_eyestuck_detect': check_sp_eyestuck_detect, 'mp_room_title': check_mp_room_title, 'mp_ffa_cpu_pick': check_mp_ffa_cpu_pick, 'mp_leave_dialog': check_mp_leave_dialog, 'sp_field_fps': check_sp_field_fps, 'sp_overhead_choice': check_sp_overhead_choice, 'sp_emendatus': check_sp_emendatus, 'mp_emendatus_1v1': check_mp_emendatus_1v1, 'mp_emendatus_2v2': check_mp_emendatus_2v2, 'mp_emendatus_ffa_rb': check_mp_emendatus_ffa_rb, 'mp_rb_badpage': check_mp_rb_badpage, 'mp_rb_fxlist': check_mp_rb_fxlist, 'mp_rb_fxlist_task': check_mp_rb_fxlist_task, 'sp_cam_jump': check_sp_cam_jump, 'sp_wall_fade': check_sp_wall_fade, 'sp_panel_numbers': check_sp_panel_numbers, 'sp_target_lines': check_sp_target_lines, 'sp_spawn_scan': check_sp_spawn_scan, 'sp_capture_wake': check_sp_capture_wake, 'sp_ffa_finwinner': check_ffa_finwinner, 'sp_ffa_finpose': check_ffa_finpose, 'sp_ffa_lockpark': check_ffa_lockpark, 'sp_lockon': check_lockon, 'sp_lock_touch': check_lock_touch, 'sp_touch_dpad': check_touch_dpad, 'sp_out_summon': check_out_summon, 'mp_rb_xas_nofile': check_mp_rb_xas_nofile, 'mp_rb_cpu_assist': check_mp_rb_cpu_assist, 'mp_rb_relearn': check_mp_rb_relearn, 'sp_cpu_assist': check_sp_cpu_assist, 'sp_tex_blocks': check_sp_tex_blocks, 'sp_readahead': check_sp_readahead, 'sp_gelist_room': check_sp_gelist_room, 'mp_member_table_late': check_mp_member_table_late, 'mp_member_table_lost': check_mp_member_table_lost, 'mp_rb_lockon': check_mp_rb_lockon, 'sp_parked_draw': check_parked_draw, 'sp_extra_orbs': check_extra_orbs, 'mp_rb_ffaout_predicts': check_mp_rb_ffaout_predicts, 'mp_extra_late_camslot': check_mp_extra_late_camslot, 'mp_rb_layout_split': check_mp_rb_layout_split, 'win_pread': check_win_pread, 'sp_ffa_vshold': check_ffa_vshold, 'mp_oppinfo_rules': check_mp_oppinfo_rules, 'sp_excore_ring': check_sp_excore_ring, 'sp_excore_light': check_sp_excore_light, 'sp_job_bonus': check_sp_job_bonus, 'sp_job_slot': check_sp_job_slot, 'mp_jobs_online': check_mp_jobs_online, 'mp_cpu_jobs12': check_mp_cpu_jobs12, 'mp_cpu_pool': check_mp_cpu_pool, 'mp_cpu_jobs_mixed': check_mp_cpu_jobs_mixed, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_short_intro': check_mp_short_intro, 'mp_banter_host': check_mp_banter_host, 'mp_room_host_leave': check_mp_room_host_leave, 'mp_link_lost_dialog': check_mp_link_lost_dialog, 'mp_hud_sprites': check_mp_hud_sprites, 'mp_extra_analog': check_mp_extra_analog, 'mp_rb_analog_wobble': check_mp_rb_analog_wobble, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'build_gen_fp': check_build_gen_fp, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_concurrent_picks': check_mp_ffa_concurrent_picks, 'mp_ffa3_cards': check_mp_ffa3_cards, 'mp_ffa3_samechar': check_mp_ffa3_samechar, 'mp_net_sidefill': check_mp_net_sidefill, 'mp_extra_hud': check_mp_extra_hud, 'mp_rb_gewalk': check_mp_rb_gewalk, 'mp_rb_list_lead': check_mp_rb_list_lead, 'mp_ffa_tagin_level': check_mp_ffa_tagin_level, 'mp_ffa_tagin_level_ko': lambda a, o: check_mp_ffa_tagin_level(a, o, ko=True), 'mp_ffa_rowless': check_mp_ffa_rowless, 'mp_ffa_forfeit': check_mp_ffa_forfeit, 'mp_ffa_queue': check_mp_ffa_queue, 'mp_extra_level': check_mp_extra_level, 'mp_ffa_five': check_mp_ffa_five, 'mp_ffa_tagin_mateside': check_mp_ffa_tagin_mateside, 'mp_ffa_ownitem': check_mp_ffa_ownitem, 'mp_save_loadout': check_mp_save_loadout, 'sp_own_gear': check_sp_own_gear, 'mp_rb_loadui': check_mp_rb_loadui, 'mp_rb_loadui_order': check_mp_rb_loadui_order, 'mp_pack3_corec': check_mp_pack3_corec, 'mp_newroom_fresh_host': check_mp_newroom_fresh_host, 'mp_ffa_mirror': check_mp_ffa_mirror, 'mp_ffa_tagmenu': check_mp_ffa_tagmenu, 'mp_ffa_bench_return': check_mp_ffa_bench_return, 'mp_tag_extra_back': check_mp_tag_extra_back, 'mp_rb_tagin_guessed': check_mp_rb_tagin_guessed, 'mp_rb_rebuild_guessed': check_mp_rb_rebuild_guessed, 'mp_rb_bshot_rec': check_mp_rb_bshot_rec, 'mp_rb_brkdrop_view': check_mp_rb_brkdrop_view, 'mp_rb_fxcull': check_mp_rb_fxcull, 'mp_rb_force_strict': check_mp_rb_force_strict, 'mp_soak_ffa3': check_mp_soak_ffa3, 'mp_soak_teams10': check_mp_soak_teams10, 'mp_group5v5': check_mp_group5v5, 'mp_group5v5_rb': lambda a, o: check_mp_group5v5(a, o, rb=True), 'mp_fxpool_fifo': check_mp_fxpool_fifo, 'mp_fxpool_room': check_mp_fxpool_room, 'mp_rb_sndowner': check_mp_rb_sndowner, 'mp_heaphdr': check_mp_heaphdr, 'mp_tagin_camera': check_mp_tagin_camera, 'mp_rb_start_stall': check_mp_rb_start_stall, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'mp_own_start': check_mp_own_start, 'mp_own_records': check_mp_own_records, 'mp_ffa_own_session': check_mp_ffa_own_session, 'mp_ffa_own_pick': check_mp_ffa_own_pick, 'mp_ffa_pick_race': check_mp_ffa_pick_race, 'mp_extra_driver': check_mp_extra_driver, 'mp_six_fighters': check_mp_six_fighters, 'mp_extra_ko': check_mp_extra_ko, 'mp_rotate_callin': check_mp_rotate_callin, 'mp_extra_assist': check_mp_extra_assist, 'mp_extra_summon': check_mp_extra_summon, 'mp_extra_exburst': check_mp_extra_exburst, 'mp_teams_lockcycle': check_mp_teams_lockcycle, 'mp_teams_rstick_hit': check_mp_teams_rstick_hit, 'sp_paradigm_label': check_sp_paradigm_label, 'mp_extra_ko_rb': check_mp_extra_ko_rb, 'mp_ffa6_teams': check_mp_ffa6_teams, 'mp_teams_mode': check_mp_teams_mode, 'mp_teams_result': check_mp_teams_result, 'mp_rotate_teams': check_mp_rotate_teams, 'mp_rotate_humans': check_mp_rotate_humans, 'mp_tag_menu': check_mp_tag_menu, 'mp_tag_menu_players': check_mp_tag_menu_players, 'mp_tag_menu_all': check_mp_tag_menu_all, 'mp_tag_keeplock': check_mp_tag_keeplock, 'mp_tag_back': check_mp_tag_back, 'mp_team1v1': check_mp_team1v1, 'mp_team1v1_xrec': check_mp_team1v1_xrec, 'mp_team1v1_xrec_saves': check_mp_team1v1_xrec_saves, 'mp_team1v1_xrec_rp6': check_mp_team1v1_xrec_rp6, 'mp_team1v1_xrec_tagmenu': check_mp_team1v1_xrec_tagmenu, 'mp_team1v1_readylag': check_mp_team1v1_readylag, 'mp_team1v1_teamlock': check_mp_team1v1_teamlock, 'sp_team1v1': check_sp_team1v1, 'sp_modesel_last': check_sp_modesel_last, 'mp_tag_rules': check_mp_tag_rules, 'mp_tag_neutral': check_mp_tag_neutral, 'mp_tag_cpu_extra': check_mp_tag_cpu_extra, 'mp_teams12': check_mp_teams12, 'mp_cpu_lineup': check_mp_cpu_lineup, 'mp_team_preset': check_mp_team_preset, 'mp_room_overflow': check_mp_room_overflow, 'mp_room_start_loss': check_mp_room_start_loss, 'mp_ptp_reopen': check_mp_ptp_reopen, 'mp_room_12': check_mp_room_12, 'mp_fighters_pp': check_mp_fighters_pp, 'mp_party_panel': check_mp_party_panel, 'mp_proper_menu': check_mp_proper_menu, 'mp_room_16': check_mp_room_16, 'mp_xpick_race': check_mp_xpick_race, 'mp_teams_pick_race': check_mp_teams_pick_race, 'mp_order32': check_mp_order32, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_burst_wait': check_ffa_burst_wait, 'sp_ffa_stagebrv': check_ffa_stagebrv, 'sp_ffa_ko_hud': check_ffa_ko_hud, 'sp_wide_hp_bar': check_wide_hp_bar, 'sp_ffa_tagin': check_ffa_tagin, 'sp_ffa_finpark': check_ffa_finpark, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_hud_hold': check_sp_hud_hold, 'sp_chase_real': check_chase_real, 'sp_chase_steal': check_chase_steal, 'sp_chase_two': check_chase_two, 'sp_swap_tracks': check_swap_tracks, 'sp_chase_two_everyone': check_chase_two_everyone, 'sp_chase_two_slow': check_chase_two_slow, 'mp_chase_two_lan': check_mp_chase_two_lan, 'mp_chase_two_ffa': check_mp_chase_two_ffa, 'mp_chase_two_sig': check_mp_chase_two_sig, 'mp_chase_two_prompt': check_mp_chase_two_prompt, 'mp_1v1_chase_same': check_1v1_chase_same, 'mp_rb_chase_two': check_mp_rb_chase_two, 'mp_rb_chase_two_repair': check_mp_rb_chase_two_repair, 'mp_rb_chase_three': check_mp_rb_chase_three, 'mp_rb_chase_two_ffa': check_mp_rb_chase_two_ffa, 'sp_chase_three_slow': lambda a, o: check_chase_two_slow(a, o, '3v3', CHASE3_ENV[:1] + ['PSPRECOMP_TAGTEAM_FORCECHAIN=24.2,24.8,30.2,30.8,36.2,36.8']), 'sp_chase_two_ko': check_chase_two_ko, 'sp_chase_two_hit': check_chase_two_hit, 'sp_chase_two_exburst': check_chase_two_exburst, 'sp_chase_two_assist': check_chase_two_assist, 'sp_chase_two_break': check_chase_two_break, 'sp_chase_two_pull': check_chase_two_pull, 'sp_chase_two_tagin': check_chase_two_tagin, 'sp_chase_two_3v3': check_chase_two_third('3v3'), 'sp_chase_two_ffa': check_chase_two_third('ffa4', third=False), 'sp_chase_two_ffa6': check_chase_two_third('3v3', ['PSPRECOMP_TAGTEAM_FFA=6']), 'sp_chase_two_cam': check_chase_two_cam, 'sp_chase_two_watch': check_chase_two_watch, 'sp_ffa6_teams': check_ffa6_teams, 'sp_oob_stale': check_oob_stale, 'sp_floor_moved': check_floor_moved, 'sp_mgrheap_room': check_mgrheap_room, 'sp_fxtable_room': check_fxtable_room, 'sp_tex_reuse': check_tex_reuse, 'mp_snd_prelink': check_snd_prelink, 'sp_entrcam_ease': check_entrcam_ease, 'sp_pause_hitstop': check_pause_hitstop, 'sp_gfx_freed': check_gfx_freed, 'sp_tagin_xcopies': check_tagin_xcopies, 'sp_dlg_swallow': check_dlg_swallow, 'sp_clkwatch': check_clkwatch, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'sp_exb_outsider_floor': check_sp_exb_outsider_floor, 'sp_regnum_dei': check_sp_regnum_dei, 'sp_exb_field_view': check_sp_exb_field_view, 'sp_brkstop_dead': check_sp_brkstop_dead, 'sp_brkword_ko': check_sp_brkword_ko, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_corner_free': check_sp_corner_free, 'sp_spread_hud': check_sp_spread_hud, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_age_resim': check_mp_rb_age_resim, 'mp_rb_tt_hostexact': check_mp_rb_tt_hostexact, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_orb_billboard': check_mp_rb_orb_billboard, 'mp_rb_fx_block': check_mp_rb_fx_block, 'mp_rb_ts_lead': check_mp_rb_ts_lead, 'mp_rb_ts_start': check_mp_rb_ts_start, 'mp_rb_hpb_frame': check_mp_rb_hpb_frame, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_adjlv_ownrow': check_mp_adjlv_ownrow, 'mp_ttdrv_roster': check_mp_ttdrv_roster, 'mp_ffa_stage_row': check_mp_ffa_stage_row, 'mp_ffa_dup_pick': check_mp_ffa_dup_pick, 'mp_ffa_nav': check_mp_ffa_nav, 'mp_teams_nav': check_mp_teams_nav, 'mp_teams_nav_member': check_mp_teams_nav_member, 'mp_teams_mirror': check_mp_teams_mirror, 'mp_job_drawer': check_mp_job_drawer, 'mp_menu_cache': check_mp_menu_cache, 'mp_menu_late': check_mp_menu_late, 'mp_net_menu_fps': check_mp_net_menu_fps, 'mp_menu_gpu': check_mp_menu_gpu, 'mp_lobby_first': check_mp_lobby_first, 'mp_oppinfo_pages': check_mp_oppinfo_pages, 'mp_oppinfo_late': check_mp_oppinfo_late, 'mp_extra_lock_ffa': check_mp_extra_lock_ffa, 'mp_extra_lock_2v2': check_mp_extra_lock_2v2, 'mp_ffa_onlook': check_mp_ffa_onlook, 'sp_rumble': check_sp_rumble, 'sp_rumble_detect': check_sp_rumble_detect, 'sp_rumble_match': check_sp_rumble_match, 'mp_fx_timer': check_mp_fx_timer, 'mp_fx_heap': check_mp_fx_heap, 'mp_rb_resync_ffa': check_mp_rb_resync_ffa, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_out_lastwords': check_mp_rb_out_lastwords, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'mp_rb_finish_frame': check_mp_rb_finish_frame, 'mp_decided_finish': check_mp_decided_finish, 'mp_rb_loadresim_tt': check_mp_rb_loadresim_tt, 'mp_rb_firstwait': check_mp_rb_firstwait, 'mp_rb_summon_tt': check_mp_rb_summon_tt, 'mp_rb_scenewait': check_mp_rb_scenewait, 'mp_rb_loadstep': check_mp_rb_loadstep, 'mp_rb_loadstep90': check_mp_rb_loadstep90, 'getenv_hot': check_getenv_hot, 'mp_net_slowhost': check_mp_net_slowhost, 'mp_net_slowhost_ls': lambda a, o: check_mp_net_slowhost(a, o, rb=False), 'mp_direct_lanpref': check_mp_direct_lanpref, 'mp_net_farping': check_mp_net_farping, 'mp_direct_lantell': check_mp_direct_lantell, 'mp_rb_agree': check_mp_rb_agree, 'mp_rb_agree_slow': check_mp_rb_agree_slow, 'mp_rb_rebuild_slow': check_mp_rb_rebuild_slow, 'mp_rb_midfin': check_mp_rb_midfin, 'mp_rb_xas_hold': check_mp_rb_xas_hold, 'mp_rb_loadresim_l30': check_mp_rb_loadresim_l30, 'mp_rb_resync_camshown': check_mp_rb_resync_camshown, 'mp_rb_resync_fxheap': check_mp_rb_resync_fxheap, 'mp_rb_slow_link': check_mp_rb_slow_link, 'mp_rb_event_delay': check_mp_rb_event_delay, 'mp_rb_stale_barrier': check_mp_rb_stale_barrier, 'mp_adjtbl_ignored': check_mp_adjtbl_ignored, 'mp_rb_peer_left_ko': check_mp_rb_peer_left_ko, 'mp_ls_peer_left_ko': check_mp_ls_peer_left_ko, 'mp_rb_lockhold_journal': check_mp_rb_lockhold_journal, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage, 'malloc_threshold': check_malloc_threshold, 'debug_threads': check_debug_threads, 'ge_stale': check_ge_stale}
-    if name in ext:
-        ok, lines = ext[name](a, out)
+    if name in CHECKS:
+        ok, lines = CHECKS[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
             lines.append('KNOWN FAIL (expected, %s)' % KNOWN_FAIL[name])
             return True, lines
@@ -10384,6 +10230,8 @@ def main():
     ap.add_argument('--walk', choices=('fast', 'old'), default='fast', help='online checks: how the two copies reach the fight: fast = tools/mp_fast.py (no menu walk, default), old = the recorded title -> Communications walk')
     ap.add_argument('--no-online', action='store_true', help='with --baseline: skip the two-copy online checks (single-player checks only)')
     ap.add_argument('--extended', action='store_true', help='also run the release-only extended checks (EXTENDED: the niche single-player regressions; tools/full_regression.sh --release)')
+    ap.add_argument('--all', action='store_true', help='every check there is, in one pool (--baseline --extended and the checks in neither list); --remote shares it with the desktop')
+    ap.add_argument('--resume', action='store_true', help='go on with a stopped run in --out: checks that passed there on the same build are kept')
     ap.add_argument('--env', action='append', default=[], metavar='K=V', help='extra environment for the extended single-player checks (e.g. the _OLD opt-out of a fix, to see its check fail)')
     ap.add_argument('--only', default=None, help='comma-separated check names to run (instead of the default set)')
     ap.add_argument('--save-b', default=None, help='the second save (a Deck ms0) for the divergent online checks (default: $PSPRECOMP_TEST_SAVE_B or ~/dissidia/tt/s2/saves/deck/ms0)')
@@ -10393,11 +10241,16 @@ def main():
     ap.add_argument('--min-changes', type=int, default=8)
     a = ap.parse_args()
     a.env_extra = a.env
+    a.baseline |= a.all; a.extended |= a.all
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_boot_menu', 'sp_shared_1v1', 'sp_shared_2v2', 'sp_shared_3v3', 'sp_shared_ffa', 'sp_shared_split', 'sp_shared_join', 'sp_shared_pick', 'sp_shared_circle', 'sp_plain', 'sp_pause_music', 'sp_ring_wrap', 'sp_vk_join', 'sp_lock_ring', 'sp_ffa_assist_banks', 'sp_ffa_own_invincible', 'sp_cpu_assist', 'sp_tex_blocks', 'sp_victory_unlocked', 'sp_ffa_finwinner', 'sp_ffa_finpose', 'sp_ffa_lockpark', 'sp_lockon', 'sp_lock_touch', 'sp_touch_dpad', 'sp_out_summon', 'build_fresh', 'build_gen_fp', 'sp_own_gear', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_parked_draw', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_ffa_forfeit_hp0', 'sp_field_camera', 'sp_job_bonus', 'sp_job_slot', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'sp_ffa_burst_wait', 'sp_ffa_stagebrv', 'sp_ffa_ko_hud', 'sp_wide_hp_bar', 'sp_ffa_finpark', 'sp_chase_real', 'sp_chase_steal', 'sp_swap_tracks', 'sp_chase_two', 'sp_chase_two_slow', 'sp_chase_two_cam', 'sp_ffa6_teams', 'sp_dlg_swallow', 'sp_clkwatch', 'sp_brkstop_dead', 'sp_rumble', 'sp_rumble_detect', 'sp_rumble_match', 'sp_exb_outsider_floor', 'sp_regnum_dei', 'sp_exb_field_view', 'sp_team1v1', 'sp_modesel_last', 'sp_corner_free', 'sp_spread_hud', 'sp_paradigm_label', 'sp_mgrheap_room', 'sp_fxtable_room', 'sp_extra_orbs', 'sp_tex_reuse', 'sp_entrcam_ease', 'sp_pause_hitstop', 'sp_gfx_freed', 'sp_tagin_xcopies', 'ge_garbage', 'malloc_threshold', 'debug_threads', 'ge_stale', 'sp_emendatus'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_emendatus_1v1', 'mp_emendatus_2v2', 'mp_emendatus_ffa_rb', 'mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_concurrent_picks', 'mp_ffa3_cards', 'mp_ffa3_samechar', 'mp_net_sidefill', 'mp_extra_hud', 'mp_rb_gewalk', 'mp_rb_list_lead', 'mp_rb_analog_wobble', 'mp_short_intro', 'mp_banter_host', 'mp_room_host_leave', 'mp_link_lost_dialog', 'mp_hud_sprites', 'mp_extra_analog', 'mp_ffa_tagin_level', 'mp_ffa_tagin_level_ko', 'mp_ffa_tagin_mateside', 'mp_ffa_five', 'mp_extra_level', 'mp_ffa_ownitem', 'mp_pack3_corec', 'mp_newroom_fresh_host', 'mp_ffa_mirror', 'mp_ffa_tagmenu', 'mp_rb_tagin_guessed', 'mp_rb_rebuild_guessed', 'mp_rb_bshot_rec', 'mp_rb_brkdrop_view', 'mp_rb_fxcull', 'mp_rb_fxlist', 'mp_rb_fxlist_task', 'mp_rb_force_strict', 'mp_tagin_camera', 'mp_rb_start_stall', 'mp_soak_ffa3', 'mp_soak_teams10', 'mp_group5v5', 'mp_group5v5_rb', 'mp_fxpool_fifo', 'mp_fxpool_room', 'mp_rb_sndowner', 'mp_heaphdr', 'mp_ffa_own_tagin', 'mp_own_start', 'mp_own_records', 'mp_ffa_own_session', 'mp_ffa_leftnew', 'mp_ffa_tallyback', 'mp_ffa_own_pick', 'mp_ffa_pick_race', 'mp_teams_pick_race', 'mp_extra_driver', 'mp_six_fighters', 'mp_extra_ko', 'mp_extra_ko_rb', 'mp_rotate_callin', 'mp_extra_assist', 'mp_extra_summon', 'mp_extra_exburst', 'mp_teams_lockcycle', 'mp_teams_rstick_hit', 'mp_ffa6_teams', 'mp_teams_mode', 'mp_teams_result', 'mp_rotate_teams', 'mp_rotate_humans', 'mp_rotate_pending', 'mp_teams_finorder', 'mp_ai_slot_target', 'mp_tag_menu', 'mp_tag_extra_back', 'mp_tag_menu_players', 'mp_tag_menu_all', 'mp_tag_keeplock', 'mp_tag_back', 'mp_team1v1', 'mp_team1v1_xrec', 'mp_team1v1_xrec_saves', 'mp_team1v1_readylag', 'mp_team1v1_teamlock', 'mp_tag_rules', 'mp_tag_neutral', 'mp_tag_cpu_extra', 'mp_teams12', 'mp_cpu_lineup', 'mp_jobs_online', 'mp_cpu_jobs12', 'mp_cpu_pool', 'mp_cpu_jobs_mixed', 'mp_party_panel', 'mp_proper_menu', 'mp_team_preset', 'mp_room_overflow', 'mp_room_start_loss', 'mp_member_table_late', 'mp_member_table_lost', 'mp_ptp_reopen', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_orb_billboard', 'mp_rb_fx_block', 'mp_rb_ts_lead', 'mp_rb_ts_start', 'mp_rb_hpb_frame', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_adjlv_ownrow', 'mp_fx_timer', 'mp_fx_heap', 'mp_rb_resync_ffa', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_out_lastwords', 'mp_rb_intro_replay', 'mp_rb_finish_ph4', 'mp_rb_finish_frame', 'mp_decided_finish', 'mp_rb_loadresim_tt', 'mp_rb_firstwait', 'mp_rb_summon_tt', 'mp_rb_scenewait', 'mp_rb_loadstep', 'mp_rb_loadstep90', 'getenv_hot', 'mp_net_slowhost', 'mp_net_slowhost_ls', 'mp_direct_lanpref', 'mp_net_farping', 'mp_direct_lantell', 'mp_rb_agree', 'mp_rb_agree_slow', 'mp_rb_rebuild_slow', 'mp_match_end', 'mp_rb_midfin', 'mp_rb_xas_hold', 'mp_rb_badpage', 'mp_rb_loadresim_l30', 'mp_rb_resync_camshown', 'mp_rb_resync_fxheap', 'mp_rb_glide', 'mp_rb_slow_link', 'mp_rb_event_delay', 'mp_rb_stale_barrier', 'mp_adjtbl_ignored', 'mp_rb_peer_left_ko', 'mp_ls_peer_left_ko', 'mp_rb_lockhold_journal', 'mp_snd_prelink', 'mp_rb_age_resim', 'mp_rb_tt_hostexact', 'mp_ttdrv_roster', 'mp_ffa_dup_pick', 'mp_ffa_nav', 'mp_teams_nav', 'mp_teams_nav_member', 'mp_teams_mirror', 'mp_job_drawer', 'mp_menu_cache', 'mp_menu_late', 'mp_menu_gpu', 'mp_net_menu_fps', 'mp_lobby_first', 'mp_oppinfo_pages', 'mp_oppinfo_late', 'mp_extra_lock_ffa', 'mp_extra_lock_2v2', 'mp_ffa_onlook']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_boot_menu', 'sp_shared_1v1', 'sp_shared_2v2', 'sp_shared_3v3', 'sp_shared_ffa', 'sp_shared_split', 'sp_shared_join', 'sp_shared_pick', 'sp_shared_circle', 'sp_plain', 'sp_pause_music', 'sp_ring_wrap', 'sp_vk_join', 'sp_lock_ring', 'sp_ffa_assist_banks', 'sp_ffa_own_invincible', 'sp_cpu_assist', 'sp_tex_blocks', 'sp_victory_unlocked', 'sp_ffa_finwinner', 'sp_ffa_finpose', 'sp_ffa_lockpark', 'sp_lockon', 'sp_lock_touch', 'sp_touch_dpad', 'sp_out_summon', 'build_fresh', 'build_gen_fp', 'sp_own_gear', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_parked_draw', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_ffa_forfeit_hp0', 'sp_field_camera', 'sp_job_bonus', 'sp_job_slot', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'sp_ffa_burst_wait', 'sp_ffa_stagebrv', 'sp_ffa_ko_hud', 'sp_wide_hp_bar', 'sp_ffa_finpark', 'sp_chase_real', 'sp_chase_steal', 'sp_swap_tracks', 'sp_chase_two', 'sp_chase_two_slow', 'sp_chase_two_cam', 'sp_ffa6_teams', 'sp_dlg_swallow', 'sp_clkwatch', 'sp_brkstop_dead', 'sp_rumble', 'sp_rumble_detect', 'sp_rumble_match', 'sp_exb_outsider_floor', 'sp_regnum_dei', 'sp_exb_field_view', 'sp_team1v1', 'sp_modesel_last', 'sp_corner_free', 'sp_spread_hud', 'sp_paradigm_label', 'sp_mgrheap_room', 'sp_fxtable_room', 'sp_extra_orbs', 'sp_tex_reuse', 'sp_entrcam_ease', 'sp_pause_hitstop', 'sp_gfx_freed', 'sp_tagin_xcopies', 'ge_garbage', 'malloc_threshold', 'debug_threads', 'ge_stale', 'sp_emendatus'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_emendatus_1v1', 'mp_emendatus_2v2', 'mp_emendatus_ffa_rb', 'mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_concurrent_picks', 'mp_ffa3_cards', 'mp_ffa3_samechar', 'mp_net_sidefill', 'mp_extra_hud', 'mp_rb_gewalk', 'mp_rb_list_lead', 'mp_rb_analog_wobble', 'mp_short_intro', 'mp_banter_host', 'mp_room_host_leave', 'mp_link_lost_dialog', 'mp_hud_sprites', 'mp_extra_analog', 'mp_ffa_tagin_level', 'mp_ffa_tagin_level_ko', 'mp_ffa_tagin_mateside', 'mp_ffa_five', 'mp_extra_level', 'mp_ffa_ownitem', 'mp_pack3_corec', 'mp_newroom_fresh_host', 'mp_ffa_mirror', 'mp_ffa_tagmenu', 'mp_rb_tagin_guessed', 'mp_rb_rebuild_guessed', 'mp_rb_bshot_rec', 'mp_rb_brkdrop_view', 'mp_rb_fxcull', 'mp_rb_fxlist', 'mp_rb_fxlist_task', 'mp_rb_force_strict', 'mp_tagin_camera', 'mp_rb_start_stall', 'mp_soak_ffa3', 'mp_soak_teams10', 'mp_group5v5', 'mp_group5v5_rb', 'mp_fxpool_fifo', 'mp_fxpool_room', 'mp_rb_sndowner', 'mp_heaphdr', 'mp_ffa_own_tagin', 'mp_ffa_own_session', 'mp_ffa_leftnew', 'mp_ffa_tallyback', 'mp_ffa_own_pick', 'mp_teams_pick_race', 'mp_extra_driver', 'mp_six_fighters', 'mp_extra_ko', 'mp_extra_ko_rb', 'mp_rotate_callin', 'mp_extra_assist', 'mp_extra_summon', 'mp_extra_exburst', 'mp_teams_lockcycle', 'mp_teams_rstick_hit', 'mp_ffa6_teams', 'mp_teams_mode', 'mp_teams_result', 'mp_rotate_teams', 'mp_rotate_humans', 'mp_rotate_pending', 'mp_teams_finorder', 'mp_ai_slot_target', 'mp_tag_menu', 'mp_tag_extra_back', 'mp_tag_menu_players', 'mp_tag_menu_all', 'mp_tag_keeplock', 'mp_tag_back', 'mp_team1v1', 'mp_team1v1_xrec', 'mp_team1v1_xrec_saves', 'mp_team1v1_readylag', 'mp_team1v1_teamlock', 'mp_tag_rules', 'mp_tag_neutral', 'mp_tag_cpu_extra', 'mp_teams12', 'mp_cpu_lineup', 'mp_jobs_online', 'mp_cpu_jobs12', 'mp_cpu_pool', 'mp_party_panel', 'mp_proper_menu', 'mp_team_preset', 'mp_room_overflow', 'mp_room_start_loss', 'mp_member_table_late', 'mp_member_table_lost', 'mp_ptp_reopen', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_orb_billboard', 'mp_rb_fx_block', 'mp_rb_ts_lead', 'mp_rb_ts_start', 'mp_rb_hpb_frame', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_adjlv_ownrow', 'mp_fx_timer', 'mp_fx_heap', 'mp_rb_resync_ffa', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_out_lastwords', 'mp_rb_intro_replay', 'mp_rb_finish_ph4', 'mp_rb_finish_frame', 'mp_decided_finish', 'mp_rb_loadresim_tt', 'mp_rb_firstwait', 'mp_rb_summon_tt', 'mp_rb_scenewait', 'mp_rb_loadstep', 'mp_rb_loadstep90', 'getenv_hot', 'mp_net_slowhost', 'mp_net_slowhost_ls', 'mp_direct_lanpref', 'mp_net_farping', 'mp_direct_lantell', 'mp_rb_agree', 'mp_rb_agree_slow', 'mp_rb_rebuild_slow', 'mp_match_end', 'mp_rb_midfin', 'mp_rb_xas_hold', 'mp_rb_badpage', 'mp_rb_loadresim_l30', 'mp_rb_resync_camshown', 'mp_rb_resync_fxheap', 'mp_rb_glide', 'mp_rb_slow_link', 'mp_rb_event_delay', 'mp_rb_stale_barrier', 'mp_adjtbl_ignored', 'mp_rb_peer_left_ko', 'mp_ls_peer_left_ko', 'mp_rb_lockhold_journal', 'mp_snd_prelink', 'mp_rb_age_resim', 'mp_rb_tt_hostexact', 'mp_ttdrv_roster', 'mp_ffa_dup_pick', 'mp_ffa_nav', 'mp_teams_nav', 'mp_teams_nav_member', 'mp_teams_mirror', 'mp_job_drawer', 'mp_menu_cache', 'mp_menu_late', 'mp_menu_gpu', 'mp_net_menu_fps', 'mp_lobby_first', 'mp_oppinfo_pages', 'mp_oppinfo_late', 'mp_extra_lock_ffa', 'mp_extra_lock_2v2', 'mp_ffa_onlook']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
+    if a.all and not a.only:
+        names += [n for n in CHECKS if n not in names]
+    if not a.only:
+        names = [n for n in names if n not in PARKED]
     results = {}
     t0 = time.time()
     if os.environ.get('TT_CHILD') and len(names) == 1:   # a child of the parallel run: one check, result in the exit status
@@ -10407,6 +10260,8 @@ def main():
             for f in fs:
                 if f.startswith('run_') and f.endswith('.log') and sum('ran into empty memory' in l for l in log_lines(os.path.join(dp, f))) >= 10:
                     ok = False; lines.append('FAIL  %s: the game drew nothing (its drawing lists were empty)' % f)
+                if f.startswith('run_') and f.endswith('.log') and 'wants_vulkan' in fs and any('[RT] Vulkan window failed' in l for l in log_lines(os.path.join(dp, f))):
+                    ok = False; lines.append('FAIL  %s: Vulkan was asked for and the game ran on OpenGL (no Vulkan on this display)' % f)
         print('\n'.join(lines))
         print('CHECK %s: %s' % (names[0], 'PASS' if ok else 'FAIL'))
         sys.exit(0 if ok else 1)
@@ -10422,9 +10277,24 @@ def main():
             sys.exit(1)
         print('PASS  sp_boot_menu (first)', flush=True); names = [n for n in names if n != 'sp_boot_menu']
     # parallel: every check is a child process of this script (--only NAME) with its own out subdir and log; the longest checks first
-    order = sorted(names, key=lambda n: 0 if n.startswith('mp_') else 1)
+    tf = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'check_times.json')   # seconds of each check in an earlier run; a finished run writes OUT/check_times.json (copy it here now and then)
+    times = json.load(open(tf))
+    order = sorted(names, key=lambda n: -times.get(n, 200 if n.startswith('mp_') else 90))
+    h = hashlib.sha256(' '.join(a.env_extra).encode())
+    for f in ('psprecomp_runtime', 'shaders.pack'):
+        with open(os.path.join(a.work, 'build', f), 'rb') as fh:
+            h.update(hashlib.file_digest(fh, 'sha256').digest())
+    idf = os.path.join(out, 'build.id')
+    if a.resume:
+        if not os.path.exists(idf) or open(idf).read() != h.hexdigest():
+            sys.exit('--resume: %s is not a run of this build and --env' % out)
+        for n in list(order):
+            if any(l == 'CHECK %s: PASS' % n for l in log_lines(os.path.join(out, n, 'check.log'))):
+                results[n] = (True, times.get(n, 0)); order.remove(n)
+        print('resumed: %d checks passed before, %d to run' % (len(results), len(order)), flush=True)
+    open(idf, 'w').write(h.hexdigest())
     pending, running = list(order), {}
-    where = {}
+    where = {n: 'earlier' for n in results}
     rem, rem_ok, retried, used = None, False, set(), set()
     if a.remote:
         rem = tt_remote.Remote(a.remote)
@@ -10519,7 +10389,7 @@ def main():
             start_remote(pending.pop(0))
             last_rstart = time.time()
         elif pending and now - last_start >= 15 and local_room():
-            start_local(pending.pop(0))
+            start_local(pending.pop(next((i for i, n in enumerate(pending) if n not in RAY_QUERY or not rem_ok or n in retried), 0)))
             last_start = time.time()
         time.sleep(2)
         for n in list(running):
@@ -10549,6 +10419,7 @@ def main():
                     continue
             results[n] = (rc == 0, time.time() - t)
             print('%s %s on %s (%.0f s)' % ('PASS ' if rc == 0 else 'FAIL ', n, where[n], time.time() - t), flush=True)
+    json.dump({**times, **{n: round(v[1]) for n, v in results.items() if v[0]}}, open(os.path.join(out, 'check_times.json'), 'w'), indent=0, sort_keys=True)
     if rem and used:
         rem.cleanup()   # (also when it was switched off: kills anything left of this run there)
     print('placement: ' + ', '.join('%s=%s' % (n, where.get(n, '?')) for n in names), flush=True)

@@ -137,8 +137,14 @@ class Game:
             # the default recorded walk (Squall vs Lightning, stage 12) is replaced by the menu-free start with the same match-up (BT_BOOT=replay: the walk)
             for k, v in fast_boot_env().items():
                 env.setdefault(k, v)
+        hidden = []
+        if env.get('PSPRECOMP_RENDERER') == 'vulkan':
+            open(os.path.join(self.out, 'wants_vulkan'), 'w').close()   # tagteam_test.py: OpenGL in this run's log is a failure
+            if gpu_headless() and shutil.which('gamescope'):   # SDL's offscreen driver has no Vulkan (the game fell back to OpenGL)
+                env['SDL_VIDEODRIVER'] = 'x11'
+                hidden = ['gamescope', '--backend', 'headless', '-r', '1000', '--']
         # (the watcher ends the game's process group when this runner dies, also by SIGTERM / SIGKILL, where no finally runs: games left over slowed every later check)
-        self.proc = subprocess.Popen(['bash', '-c', '(tail --pid="$0" -f /dev/null; kill -TERM -- -$$) & exec "$@"', str(os.getpid()),
+        self.proc = subprocess.Popen(['bash', '-c', '(tail --pid="$0" -f /dev/null; kill -TERM -- -$$) & exec "$@"', str(os.getpid())] + hidden + [
                                       os.path.join(HERE, 'run.sh'), self.work, '--window', self.window, '--log', self.log], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
