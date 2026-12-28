@@ -1959,7 +1959,6 @@ update_party_reserve:prev_gen	tagteam.cpp:3022	SESSION	per-battle reset latch fo
 make_sp_enemy_record:ln	tagteam.cpp:3169	DIAG	log counter, reset per battle.
 ffa_now:latch_val	tagteam.cpp:3185	SESSION	latched from synced g_shared_flags (roster message) per battle; not changed by sim frames.
 orec_test_item:w	tagteam.cpp:3460	DIAG	log throttle of a test aid.
-ffa_player_char:used	tagteam.cpp:3603	SESSION	bitmask of players already fielded, per battle; ffa_player_char runs from the FFA extras spawn flow at battle setup (17666), not per frame. UNSURE only if it is called mid-fight for late spawns.
 overhead_update:logged	tagteam.cpp:3902	DIAG	log-once latch per battle.
 fighter_top:gen	tagteam.cpp:3912	VIEW	cache of a fighter's model height, used only for overhead-bar head position (12757, HUD draw); only reads guest.
 g_idone	tagteam.cpp:3928	SAVED	ttser::all.
@@ -2340,9 +2339,6 @@ start_barrier_ok:held	tagteam_net.cpp:920	SESSION	start barrier log flag, same r
 start_barrier_ok:t0	tagteam_net.cpp:920	SESSION	wall-clock start of the start barrier, per battle gen
 dispatch_hook:late_t0	tagteam_net.cpp:1004	DIAG	PSPRECOMP_TEST_TTLOCK_LATE_MS test aid (late_gen/late_t0): only delays delivery of frame 0, env only
 dispatch_hook:oc_left	tagteam_net.cpp:1012	DIAG	outside-call diagnostic (oc_clock/oc_left) printed only
-dispatch_hook:parsed	tagteam_net.cpp:1022	DIAG	TTRB_TEST_STALL parse flag (env only)
-dispatch_hook:sf	tagteam_net.cpp:1022	DIAG	TTRB_TEST_STALL test-aid frame (env only)
-dispatch_hook:sms	tagteam_net.cpp:1022	DIAG	TTRB_TEST_STALL test-aid sleep ms (env only)
 dispatch_hook:n	tagteam_net.cpp:1030	DIAG	[TTLOCK] outside-call log cap
 dispatch_hook:d0	tagteam_net.cpp:1056	DIAG	5 s pace-log baseline (g_log only)
 dispatch_hook:t0	tagteam_net.cpp:1056	DIAG	5 s pace-log baseline (g_log only)
@@ -2717,3 +2713,33 @@ g_orig_pick	input.cpp:413	CONST	Original function pointer looked up once at inst
 g_orig_up	input.cpp:413	CONST	Original function pointer looked up once at install.
 g_chase_pick	input.cpp:450	TRANSIENT	true only inside CHASE_ATTACK; cleared when it returns, and read only offline with a headset (own_stick_counts).
 g_own_pad	input.cpp:107	VIEW	Read only by own_stick_counts, which is false in every online session: no replayed step sees it.
+break_word_reconcile:la	tagteam.cpp:15486	DIAG	[BRKWORD] log: last animation
+break_word_reconcile:lp	tagteam.cpp:15486	DIAG	[BRKWORD] log: last fighter on the panel
+break_word_reconcile:stuck	tagteam.cpp:15484	VIEW	HUD steps a BREAK word stood without a broken fighter; break_word_reconcile runs in live passes only and writes HUD elements only
+fxe_alloc_hook:fails	hooks_models.cpp:1015	DIAG	count of failed allocations for the log
+g_fpp_mode	tagteam.cpp:22321	SESSION	lobby setting (fighters per player, per mode); not written in a battle frame
+g_gu_getmem	hooks_models.cpp:1381	CONST	trampoline to the original function, set at hook install
+g_gulist_block	hooks_models.cpp:1380	CONST	the longer drawing lists, allocated once at start
+g_gulist_own	hooks_models.cpp:1380	CONST	addresses of the two retail buffers the longer lists replace
+g_h	netplay.cpp:1008	CONST	description of the effect handle pool (addresses, sizes)
+g_hp0_start	tagteam_net.cpp:493	TRANSIENT	worked out again at the start of every frame, live and re-simulated
+g_kogate	tagteam.cpp:7846	CONST	hook table: addresses and trampolines, set at install
+g_orig_fxe_alloc	hooks_models.cpp:994	CONST	trampoline to the original function, set at hook install
+g_orig_fxe_init	hooks_models.cpp:994	CONST	trampoline to the original function, set at hook install
+g_orig_gu_finish	hooks_models.cpp:1381	CONST	trampoline to the original function, set at hook install
+g_orig_gu_start	hooks_models.cpp:1381	CONST	trampoline to the original function, set at hook install
+g_orig_link_check	tagteam_net.cpp:1134	CONST	trampoline to the original function, set at hook install
+g_orig_rend_free	hooks_models.cpp:1381	CONST	trampoline to the original function, set at hook install
+g_stage_seats	tagteam.cpp:3911	SESSION	the seats placed at the battle start; not written in a battle frame
+g_test_summon_asked	comm_battle.cpp:977	DIAG	test aid counter
+g_test_summon_taken	comm_battle.cpp:977	DIAG	test aid counter
+gu_finish_hook:over	hooks_models.cpp:1402	DIAG	log of drawing lists that ran over
+gu_finish_hook:peak	hooks_models.cpp:1402	DIAG	longest drawing list so far, for the log
+gu_start_hook:from	hooks_models.cpp:1396	CONST	test aid PSPRECOMP_TEST_GELIST_PAD, read once
+gu_start_hook:n	hooks_models.cpp:1396	DIAG	test aid PSPRECOMP_TEST_GELIST_PAD: lists so far
+gu_start_hook:pad	hooks_models.cpp:1396	CONST	test aid PSPRECOMP_TEST_GELIST_PAD, read once
+link_check_hook:told	tagteam_net.cpp:1145	DIAG	log only when the state changes
+rules_hook:held	tagteam.cpp:7888	DIAG	[SUMGATE] log: steps a summon request waits
+stream_word:g0	tagteam_net.cpp:613	DIAG	test aid PSPRECOMP_TTRB_TEST_GUESS: first frame
+tick_hook:held	tagteam.cpp:7341	DIAG	test aid (KO list): the entry that waits for the tag-in
+tick_hook:until	tagteam.cpp:7341	DIAG	test aid (KO list): how long it waits
