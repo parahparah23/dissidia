@@ -126,7 +126,8 @@ class Copy:
     def cmd(self, line):
         p = line.split()
         if XF > 1 and p[0] in ('A', 'A2', 'B') and len(p) > 2 and not getattr(self, 'real', False):   # a press lasts as long in the match's time as before
-            line = ' '.join(p[:-1] + [str(max(34, int(p[-1]) // XF))])
+            chord = p[0] == 'B' and int(p[1], 16) & 1 and int(p[1], 16) != 1   # SELECT + another: the game waits up to 70 real ms for a chord
+            line = ' '.join(p[:-1] + [str(max(150 if chord else 34, int(p[-1]) // XF))])
         with socket.create_connection(('127.0.0.1', PORT[self.side]), timeout=15) as s:
             s.sendall(line.encode() + b'\n')
             return s.makefile('rb').readline().decode(errors='replace').strip()

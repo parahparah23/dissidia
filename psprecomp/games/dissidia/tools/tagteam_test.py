@@ -9526,12 +9526,12 @@ def _mp_extra_lock(a, out, mode):
     extra = ['--main-rights', '0,3,1', '--tag-rights', '4,2,1', '--pick-order', '2,0,1'] if mode == 'ffa' else []
     if mode == 'ffa':
         cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', mode, '--battle', '--n', '3', '--tag',
-               '--secs', '40', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)] + extra
+               '--secs', '55', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)] + extra
     else:   # (mp_menus' team2 seats 2 copies only)
         cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', mode, '--n', '3',
-               '--secs', '40', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)]
+               '--secs', '55', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(a.env_extra)]
     os.makedirs(out, exist_ok=True)
-    p = subprocess.Popen(cmd, stdout=open(os.path.join(out, 'mp_menus.out'), 'w'), stderr=subprocess.STDOUT)
+    p = subprocess.Popen(cmd, stdout=open(os.path.join(out, 'mp_menus.out'), 'w'), stderr=subprocess.STDOUT, env=dict(os.environ, MP_BATTLE_FF='3'))   # (the presses below are in real time)
     logs = {c: os.path.join(out, 'run_%s.log' % c) for c in 'ABC'}
     def text(c):
         try: return open(logs[c], errors='replace').read()
@@ -9545,12 +9545,12 @@ def _mp_extra_lock(a, out, mode):
         time.sleep(1)
     v.check(drv is not None, 'a copy drives an extra (%s, %s)' % ('ABC'[drv] if drv is not None else None, actor))
     if drv is not None:
-        time.sleep(12)   # the intro
+        time.sleep(6)   # the intro
         for i in range(5):
             try:
                 sk = socket.create_connection(('127.0.0.1', 9760 + 8 * lock[0] + drv), 3); sk.sendall(b'B 100 120\n'); sk.recv(64); sk.close()
             except OSError as e: v.check(False, 'L press %d: %s' % (i, e))
-            time.sleep(2.5)
+            time.sleep(1.25)
     p.wait(); lock[1].close()
     if actor:
         own = [l for l in log_lines(logs['ABC'[drv]]) if re.search(r'\[TAGTEAM\] camera foe [0-9A-F]{8} -> %s' % actor, l)]
