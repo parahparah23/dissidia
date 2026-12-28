@@ -2685,6 +2685,10 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
             if (!pace_old() && !learning && !recs.empty() && (recs.back().frame < next || (recs.back().frame == next && !recs.back().done))) return;
             g_host = HostSess{};
             std::vector<uint32_t> pages = hot;
+            if (static const bool fxs = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_FXSERVE") != nullptr; fxs) {   // (that aid changes a count of the hit sparks below: its page is served even when no spark flew yet)
+                const uint32_t c = r32(SPARK_PTR) + 0x2598u + 6u * 0x14u, pg = (c - 0x08000000u) >> PAGE_SHIFT;
+                if (c >= 0x08800000u && c < 0x0A000000u && std::find(pages.begin(), pages.end(), pg) == pages.end()) pages.push_back(pg);
+            }
             std::sort(pages.begin(), pages.end());
             if (learning || !build_snap(id & ~NOISE_FLAG, pages, g_host.snap)) {
                 std::fprintf(stderr, "[ROLLBACK] resync from frame %u asked for: no undo record that far back (oldest %u): answering ABORT\n", id & ~NOISE_FLAG, recs.empty() ? 0 : recs.front().frame);
