@@ -190,6 +190,10 @@ The same list is in the game under Settings > System > Credits, and each setting
 - [pspdecrypt](https://github.com/John-K/pspdecrypt) (John-K, GPL-3.0): the setup runs it to decrypt the EBOOT.BIN of your own disc image.
 - [AdrenoToolsDrivers](https://github.com/K11MCH1/AdrenoToolsDrivers) (K11MCH1): the Turnip driver list of Settings > Drivers on Android,
   loaded with [libadrenotools](https://github.com/bylaws/libadrenotools) and liblinkernsbypass (bylaws, BSD-2-Clause).
+- More driver builds in that list, all made from Mesa: Turnip by [StevenMXZ](https://github.com/StevenMXZ/freedreno_turnip-CI),
+  [MrPurple666](https://github.com/MrPurple666/purple-turnip) and [whitebelyash](https://github.com/whitebelyash/freedreno_turnip-CI);
+  [FreePVR](https://github.com/freesilicon/mesa) (FreeSilicon) for the Pixel 10 and 11;
+  [PanVK](https://github.com/adesyaefull/panvk-kbase-android-g925-release) (adesyaefull) for the Mali-G925.
 - [atracdenc](https://github.com/dcherednik/atracdenc): ATRAC3 encoding for new BGM.
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR): the EASU / RCAS upscale filter (MIT; `psprecomp/runtime/third_party/fsr1`, ported to GLSL in `psp_post.cpp`).
 - [ARM astc-encoder](https://github.com/ARM-software/astc-encoder): ASTC decoding for the phone texture format (Apache-2.0; `psprecomp/runtime/third_party/astcenc`).

@@ -1513,7 +1513,7 @@ int psp_runtime_init_sdl() {
                 vk_ok = false;
                 g_driver_failed_notice = true;
                 g_driver_failed_custom = !cdrv.empty();
-                if (!cdrv.empty()) {   // a custom driver: forget the choice so the next start uses the system driver
+                if (!cdrv.empty() && psp_settings_saved_value("gpu_driver") == cdrv) {   // the player's driver (not one Compare Drivers tries): forget the choice so the next start uses the system driver
                     psp_settings_save_value("gpu_driver", "");
                     std::fprintf(stderr, "[GPU-DRIVER] %s drew a wrong picture: the choice is cleared (system driver next start)\n", cdrv.c_str());
                 }

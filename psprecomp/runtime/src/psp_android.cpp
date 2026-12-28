@@ -187,19 +187,16 @@ int psp_android_display_hdr_peak_nits() {
     return nits;
 }
 
-// org.psprecomp.game.Backlight (android/game_java), through the activity's class loader; null in an older APK.
-static jclass backlight_class(JNIEnv* env) {
-    static jclass cls = nullptr;
-    static bool tried = false;
-    if (tried) return cls;
+// A class of android/game_java through the activity's class loader (a global reference); null in an older APK.
+static jclass game_class(JNIEnv* env, const char* name) {
+    jclass cls = nullptr;
     jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
     if (!act) return nullptr;
-    tried = true;
     jclass ac = env->GetObjectClass(act), lc = env->FindClass("java/lang/ClassLoader");
     jmethodID gcl = env->GetMethodID(ac, "getClassLoader", "()Ljava/lang/ClassLoader;");
     jmethodID load = env->GetMethodID(lc, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
     jobject loader = env->CallObjectMethod(act, gcl);
-    jstring n = env->NewStringUTF("org.psprecomp.game.Backlight");
+    jstring n = env->NewStringUTF(name);
     jobject c = loader ? env->CallObjectMethod(loader, load, n) : nullptr;
     if (env->ExceptionCheck()) { env->ExceptionClear(); c = nullptr; }
     if (c) { cls = static_cast<jclass>(env->NewGlobalRef(c)); env->DeleteLocalRef(c); }
@@ -207,6 +204,18 @@ static jclass backlight_class(JNIEnv* env) {
     if (loader) env->DeleteLocalRef(loader);
     env->DeleteLocalRef(lc); env->DeleteLocalRef(ac); env->DeleteLocalRef(act);
     return cls;
+}
+static jclass backlight_class(JNIEnv* env) { static const jclass cls = game_class(env, "org.psprecomp.game.Backlight"); return cls; }
+std::string psp_android_restart() {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jclass c = env ? game_class(env, "org.psprecomp.game.Restart") : nullptr;
+    if (!c) return "this APK cannot restart itself";
+    jmethodID m = env->GetStaticMethodID(c, "now", "()Ljava/lang/String;");
+    jstring r = m ? static_cast<jstring>(env->CallStaticObjectMethod(c, m)) : nullptr;
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return "the restart failed"; }
+    std::string out;
+    if (r) { if (const char* s = env->GetStringUTFChars(r, nullptr)) { out = s; env->ReleaseStringUTFChars(r, s); } env->DeleteLocalRef(r); }
+    return out;
 }
 float psp_android_system_brightness() {   // render thread only
     static float v = -1.f;

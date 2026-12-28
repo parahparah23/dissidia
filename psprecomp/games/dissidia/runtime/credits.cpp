@@ -39,6 +39,9 @@ void dissidia_credits_register() {
     psp_settings_add_credit({"AdrenoToolsDrivers", "K11MCH1",
         "K11MCH1 - AdrenoToolsDrivers\ngithub.com/K11MCH1/AdrenoToolsDrivers: the list of Turnip (Mesa) driver builds that "
         "Settings > Drivers downloads from on Android."});
+    psp_settings_add_credit({"Android GPU drivers", "Mesa builds",
+        "StevenMXZ, MrPurple666 and whitebelyash (Turnip, Adreno), FreeSilicon (FreePVR, PowerVR of the Pixel 10 and 11) and "
+        "adesyaefull (PanVK, Mali-G925)\nMakers of the other driver builds in Settings > Drivers on Android. All are built from Mesa (mesa3d.org)."});
     psp_settings_add_credit({"libadrenotools", "bylaws",
         "bylaws - libadrenotools and liblinkernsbypass\ngithub.com/bylaws/libadrenotools (BSD-2-Clause): load a downloaded GPU "
         "driver in place of the phone's own (Android)."});

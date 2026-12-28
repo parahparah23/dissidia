@@ -25,6 +25,7 @@
 
 #if defined(__ANDROID__)
 #include <android/api-level.h>
+#include <sys/system_properties.h>
 #include <dlfcn.h>
 #if defined(PSPRECOMP_HAVE_ADRENOTOOLS)
 #include <adrenotools/driver.h>
@@ -264,10 +265,11 @@ bool g_loaded = false;
 Status g_status;
 bool g_busy = false;
 
-void set_status(Status::State st, const std::string& text) {
+void set_status(Status::State st, const std::string& text, const std::string& installed_id = "") {
     std::lock_guard<std::mutex> lk(g_mu);
     g_status.state = st;
     g_status.text = text;
+    g_status.installed_id = installed_id;
     g_status.revision++;
 }
 
@@ -278,7 +280,7 @@ std::string size_text(uint64_t b) {
 }
 
 std::vector<std::string> feeds() {
-    std::string f = "K11MCH1/AdrenoToolsDrivers";
+    std::string f = feeds_for(this_gpu());
     if (const char* e = ENV_HOT("PSPRECOMP_GPU_DRIVER_FEEDS")) if (e[0]) f = e;
     std::vector<std::string> out;
     size_t p = 0;
@@ -292,6 +294,32 @@ std::vector<std::string> feeds() {
         p = q + 1;
     }
     return out;
+}
+
+// Unpacks a package beside its final folder and moves it there; an installed driver of that id is replaced only by a whole new one.
+// An empty id = named after its meta.json (a picked file: Android does not tell its name).
+bool place_package(const std::vector<uint8_t>& zip, std::string id, std::string* placed, Installed* in, std::string* err) {
+    const std::string root = root_dir(), tmp = root + "/.tmp-install";
+    remove_tree(tmp);
+    if (!unpack_package(zip, tmp, in, err)) { remove_tree(tmp); return false; }
+#if defined(__ANDROID__)
+    if (in->min_api > android_get_device_api_level()) {
+        remove_tree(tmp);
+        *err = in->name + " needs Android API " + std::to_string(in->min_api) + " or newer";
+        return false;
+    }
+#endif
+    if (id.empty()) id = file_id(*in);
+    const std::string fin = root + "/" + id;
+    remove_tree(fin);
+    if (rename(tmp.c_str(), fin.c_str()) != 0) { remove_tree(tmp); *err = "cannot move the driver into place"; return false; }
+    *placed = id;
+    return true;
+}
+
+void end_install(Status::State st, const std::string& text, const std::string& id = "") {
+    { std::lock_guard<std::mutex> lk(g_mu); g_busy = false; }
+    set_status(st, text, id);
 }
 
 }  // namespace
@@ -310,43 +338,148 @@ std::string root_dir() {
 
 bool supported(std::string* why) {
 #if defined(__ANDROID__) && defined(PSPRECOMP_HAVE_ADRENOTOOLS)
-    if (access("/dev/kgsl-3d0", F_OK) != 0) {
-        if (why) *why = "This phone does not have an Adreno GPU (custom drivers only exist for Adreno).";
-        return false;
-    }
+    (void)why;
     return true;
 #else
-    if (why) *why = "Custom GPU drivers are an Android feature (Adreno phones).";
+    if (why) *why = "Custom GPU drivers are an Android feature.";
     return false;
 #endif
 }
 
 static std::string lower(std::string s) { for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c))); return s; }
 
+Gpu this_gpu() {
+    Gpu g;
+#if defined(__ANDROID__)
+    char v[PROP_VALUE_MAX] = "";
+    g.adreno = access("/dev/kgsl-3d0", F_OK) == 0;
+    if (__system_property_get("ro.hardware.vulkan", v) > 0) g.vulkan = v;
+    if (__system_property_get("ro.soc.model", v) > 0) g.soc = v;
+    read_text("/sys/class/misc/mali0/device/gpuinfo", &g.mali);
+#endif
+    return g;
+}
+
+// Only drivers made for this very GPU are offered; any other package can still be added from a file.
+std::string feeds_for(const Gpu& g) {
+    if (g.adreno) return "K11MCH1/AdrenoToolsDrivers,StevenMXZ/freedreno_turnip-CI,MrPurple666/purple-turnip,whitebelyash/freedreno_turnip-CI";
+    if (lower(g.vulkan) == "powervr" && (g.soc == "Tensor G5" || g.soc == "Tensor G6")) return "freesilicon/mesa";   // FreePVR: Pixel 10 and 11
+    if (g.mali.find("G925") != std::string::npos) return "adesyaefull/panvk-kbase-android-g925-release";                // PanVK, this one chip
+    return "";
+}
+bool has_feed() { return !feeds().empty(); }
+
+std::string short_name(std::string id) {
+    for (const char* noise : {".adpkg", "-volcanic", "-android-arm64", "-Kbase-Android-csf"})
+        if (const size_t k = id.find(noise); k != std::string::npos) id.erase(k, std::strlen(noise));
+    for (auto& c : id) if (c == '_') c = ' ';
+    return id;
+}
+
+std::string file_id(const Installed& in) {
+    std::string o;
+    for (char c : sanitize_id(in.name + (in.version.empty() ? "" : "-" + in.version))) if (c != '_' || o.empty() || o.back() != '_') o += c;
+    return o.empty() ? "driver" : o;
+}
+
+static int group(const Remote& r) {   // the order of the list
+    const std::string l = lower(r.id);
+    if (l.find("turnip") != std::string::npos || l.find("mesa") != std::string::npos) return 0;
+    return l.find("qualcomm") != std::string::npos ? 2 : 1;
+}
+
 void curate(std::vector<Remote>* list, int gpu_gen) {
     std::vector<Remote> out;
     for (Remote& r : *list) {
         const std::string l = lower(r.id);
         if (l.find("gmem") != std::string::npos || l.find("sysmem") != std::string::npos) continue;
-        if (gpu_gen > 0 && gpu_gen < 8 && l.find("a8xx") != std::string::npos) continue;
+        if (gpu_gen > 0 && gpu_gen < 8 && (l.find("a8xx") != std::string::npos || l.find("gen8") != std::string::npos)) continue;
         bool dup = false;
         for (auto& o : out) if (o.id == r.id) dup = true;
         if (dup) continue;
-        r.name = r.id;
-        for (auto& c : r.name) if (c == '_') c = ' ';
+        r.name = short_name(r.id);
         out.push_back(std::move(r));
     }
-    auto group = [](const Remote& r) {
-        const std::string l = lower(r.id);
-        if (l.find("turnip") != std::string::npos || l.find("mesa") != std::string::npos) return 0;
-        if (l.find("qualcomm") != std::string::npos) return 2;
-        return 1;
-    };
     std::stable_sort(out.begin(), out.end(), [&](const Remote& a, const Remote& b) {
         const int ga = group(a), gb = group(b);
         return ga != gb ? ga < gb : a.published > b.published;
     });
-    *list = std::move(out);
+    list->clear();
+    for (Remote& r : out) {   // the newest dozen of each maker and kind: one busy maker does not push the others off the list
+        int n = 0;
+        for (auto& o : *list) if (o.repo == r.repo && group(o) == group(r)) n++;
+        if (n < 12) list->push_back(std::move(r));
+    }
+}
+
+std::vector<Remote> compare_picks(const std::vector<Remote>& catalog) {
+    std::vector<Remote> out;
+    for (const Remote& r : catalog)
+        if (group(r) < 2 && std::none_of(out.begin(), out.end(), [&](const Remote& o) { return o.repo == r.repo; })) out.push_back(r);
+    return out;
+}
+
+// <level>,<at>,<started>|<id>,<runs>,<failed>,<fps>,<fps one level up>,<slowest second>|...   (ids are sanitize_id's: no comma, no bar)
+std::string compare_save(const Compare& c) {
+    std::string s = std::to_string(c.level) + "," + std::to_string(c.at) + "," + (c.started ? "1" : "0");
+    char b[96];
+    for (const Compared& e : c.list) {
+        std::snprintf(b, sizeof b, ",%d,%d,%.2f,%.2f,%.2f", e.runs, e.failed ? 1 : 0, e.fps[0], e.fps[1], e.low);
+        s += "|" + e.id + b;
+    }
+    return s;
+}
+
+bool compare_load(const std::string& s, Compare* c) {
+    Compare r;
+    int st = 0;
+    size_t p = s.find('|');
+    if (p == std::string::npos || std::sscanf(s.c_str(), "%d,%d,%d", &r.level, &r.at, &st) != 3) return false;
+    r.started = st != 0;
+    while (p != std::string::npos) {
+        const size_t q = s.find('|', p + 1);
+        const std::string one = s.substr(p + 1, q == std::string::npos ? std::string::npos : q - p - 1);
+        const size_t k = one.find(',');
+        Compared e;
+        int bad = 0;
+        if (k == std::string::npos || std::sscanf(one.c_str() + k, ",%d,%d,%lf,%lf,%lf", &e.runs, &bad, &e.fps[0], &e.fps[1], &e.low) != 5) return false;
+        e.id = one.substr(0, k);
+        e.failed = bad != 0;
+        if (e.id != sanitize_id(e.id)) return false;
+        r.list.push_back(e);
+        p = q;
+    }
+    if (r.at < -1 || r.at >= int(r.list.size())) return false;
+    *c = r;
+    return true;
+}
+
+int compare_next(const Compare& c) {
+    double best = 0;
+    int close = 0, again = -1;
+    for (size_t i = 0; i < c.list.size(); i++) {
+        if (!c.list[i].runs && !c.list[i].failed) return int(i);
+        if (!c.list[i].failed) best = std::max(best, c.list[i].avg(0));
+    }
+    for (size_t i = 0; i < c.list.size(); i++) {
+        const Compared& e = c.list[i];
+        if (e.failed || e.avg(0) < 0.9 * best) continue;
+        close++;
+        if (e.runs == 1) again = int(i);
+    }
+    return close > 1 ? again : -1;
+}
+
+int compare_best(const Compare& c) {
+    int best = -1;
+    for (size_t i = 0; i < c.list.size(); i++) {
+        const Compared& e = c.list[i];
+        if (e.failed || !e.runs) continue;
+        if (best < 0) { best = int(i); continue; }
+        const Compared& b = c.list[size_t(best)];
+        if (e.avg(0) > 1.03 * b.avg(0) || (e.avg(0) >= 0.97 * b.avg(0) && e.avg(1) > 1.03 * b.avg(1))) best = int(i);   // both at the screen's limit: the heavier level tells
+    }
+    return best;
 }
 
 int gpu_generation() {
@@ -433,7 +566,7 @@ bool parse_releases(const std::string& json, std::vector<Remote>* out, std::stri
         const J* assets = rel.get("assets");
         if (!assets || assets->t != J::Arr) continue;
         const std::string title = rel.str("name").empty() ? rel.str("tag_name") : rel.str("name");
-        const std::string date = rel.str("published_at").substr(0, 10);
+        const std::string date = rel.str("published_at");
         for (const J& a : assets->a) {
             const std::string file = a.str("name"), url = a.str("browser_download_url");
             const uint64_t size = uint64_t(a.num("size", 0));
@@ -525,11 +658,12 @@ void refresh() {
             psp_http::Response rs = psp_http::perform(rq);
             if (!rs.ok()) { last_err = rs.status ? "the list server answered " + std::to_string(rs.status) : rs.error; continue; }
             std::string e;
+            const size_t had = all.size();
             if (!parse_releases(rs.text(), &all, &e)) { last_err = e; continue; }
+            for (size_t i = had; i < all.size(); i++) all[i].repo = repo;
             ok_feeds++;
         }
         curate(&all, gpu_generation());
-        if (all.size() > 40) all.resize(40);
         {
             std::lock_guard<std::mutex> lk(g_mu);
             if (ok_feeds) { g_catalog = all; g_loaded = true; }
@@ -552,10 +686,6 @@ void install(const Remote& r) {
     }
     set_status(Status::Busy, "Downloading " + r.name + " (" + size_text(r.size) + ")...");
     std::thread([r] {
-        auto finish = [&](Status::State st, const std::string& text) {
-            { std::lock_guard<std::mutex> lk(g_mu); g_busy = false; }
-            set_status(st, text);
-        };
         psp_http::Request rq;
         rq.url = r.url;
         rq.headers = {{"User-Agent", "psprecomp-dissidia"}};
@@ -563,23 +693,33 @@ void install(const Remote& r) {
         rq.timeout_ms = 30000;
         rq.max_body = size_t(112) << 20;
         psp_http::Response rs = psp_http::perform(rq);
-        if (!rs.ok()) { finish(Status::Error, "Download failed: " + (rs.status ? "server answered " + std::to_string(rs.status) : rs.error)); return; }
+        if (!rs.ok()) { end_install(Status::Error, "Download failed: " + (rs.status ? "server answered " + std::to_string(rs.status) : rs.error)); return; }
         set_status(Status::Busy, "Installing " + r.name + "...");
-        const std::string root = root_dir(), tmp = root + "/.tmp-" + r.id, fin = root + "/" + r.id;
-        remove_tree(tmp);
         Installed in;
-        std::string err;
-        if (!unpack_package(rs.body, tmp, &in, &err)) { remove_tree(tmp); finish(Status::Error, "Install failed: " + err); return; }
-#if defined(__ANDROID__)
-        if (in.min_api > android_get_device_api_level()) {
-            remove_tree(tmp);
-            finish(Status::Error, r.name + " needs Android API " + std::to_string(in.min_api) + " or newer");
-            return;
-        }
-#endif
-        remove_tree(fin);
-        if (rename(tmp.c_str(), fin.c_str()) != 0) { remove_tree(tmp); finish(Status::Error, "Install failed: cannot move the driver into place"); return; }
-        finish(Status::Done, "Installed " + (in.name.empty() ? r.name : in.name));
+        std::string err, id;
+        if (!place_package(rs.body, r.id, &id, &in, &err)) end_install(Status::Error, "Install failed: " + err);
+        else end_install(Status::Done, "Installed " + in.name, id);
+    }).detach();
+}
+
+void install_file(const std::string& path, bool delete_after) {
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (g_busy) return;
+        g_busy = true;
+    }
+    set_status(Status::Busy, "Installing the driver from the file...");
+    std::thread([path, delete_after] {
+        std::string data, err, id;
+        Installed in;
+        struct stat st;
+        bool ok = false;
+        if (stat(path.c_str(), &st) != 0 || st.st_size > (off_t(112) << 20)) err = "the file is missing or too big for a driver";
+        else if (!read_text(path, &data)) err = "the file cannot be read";
+        else ok = place_package(std::vector<uint8_t>(data.begin(), data.end()), "", &id, &in, &err);
+        if (delete_after) unlink(path.c_str());
+        if (ok) end_install(Status::Done, "Installed " + in.name, id);
+        else end_install(Status::Error, "Not installed: " + err);
     }).detach();
 }
 

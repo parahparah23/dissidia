@@ -545,9 +545,9 @@ Default values and semantics live next to the definitions; prefer those sources 
 
 | Variable | Where | Values | What |
 |---|---|---|---|
-| `PSPRECOMP_GPU_DRIVER` | `psp_gpu_driver.cpp`, `vk/psp_vk_loader.cpp` | package id (folder under the driver directory), empty = the phone's own | Vulkan driver to load through libadrenotools. Normally set from the saved `gpu_driver` setting (Settings > Drivers > GPU Driver); needs `PSPRECOMP_RENDERER=vulkan` and an Adreno GPU. A driver that crashed during start-up is skipped until it is picked again. |
+| `PSPRECOMP_GPU_DRIVER` | `psp_gpu_driver.cpp`, `vk/psp_vk_loader.cpp` | package id (folder under the driver directory), empty = the phone's own | Vulkan driver to load through libadrenotools. Normally set from the saved `gpu_driver` setting (Settings > Drivers > GPU Driver); needs `PSPRECOMP_RENDERER=vulkan`. A driver that crashed during start-up is skipped until it is picked again. |
 | `PSPRECOMP_GPU_DRIVER_DIR` | `psp_gpu_driver.cpp`, `psp_android.cpp` | path | Where drivers are installed (default `<app internal storage>/gpu_drivers`; it must not be on the sd card). |
-| `PSPRECOMP_GPU_DRIVER_FEEDS` | `psp_gpu_driver.cpp` | `owner/repo[,owner/repo...]` | GitHub repositories whose releases hold adrenotools driver zips (default `K11MCH1/AdrenoToolsDrivers`). |
+| `PSPRECOMP_GPU_DRIVER_FEEDS` | `psp_gpu_driver.cpp` | `owner/repo[,owner/repo...]` | GitHub repositories whose releases hold adrenotools driver zips (default by chip: the table in [android.md](android.md), "GPU drivers"). |
 | `TU_DEBUG` | the Turnip driver itself | `sysmem`, `gmem`, empty | Draw straight to memory / in tiles / the driver's own guess. Unset on an Adreno 730-799: the game sets `sysmem` (`direct_drawing`). [VULKAN_PORT.md](VULKAN_PORT.md) has the numbers. |
 | `PSPRECOMP_VK_RECORD` | `vk/psp_vk_glsl.cpp` | `1` / `0` | Write every shader source handed to the SPIR-V cache to `<cache>/src/<hash>.<stage>.glsl` (default on for Android, off elsewhere): how `android/shaders/` is kept complete. |
 | `PSPRECOMP_VK_HELPER` | `0`, `1` | A second thread records the Vulkan draws (`vk/vkgl_record.h`; default on for Android, off elsewhere). |

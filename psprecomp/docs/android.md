@@ -147,11 +147,19 @@ Not yet run: the GitHub workflow, and an update against a real release.
   unchanged).
 - **Frame rate / render scale**: Settings > Display (frame rate) and Settings > Graphics (render scale). 30 fps is the PSP's own rate; the 120 fps mode needs a fast device. Rooted devices can set the
   CPU governor to `performance` for steadier clocks.
-- **GPU drivers (Adreno phones)**: the Settings > Drivers tab (shown only on devices that can use it: an Adreno GPU). **GPU Driver** picks the Vulkan driver (System default, or a downloaded
-  one); **Download Driver** loads a live list of community Mesa Turnip builds (GitHub releases of `K11MCH1/AdrenoToolsDrivers`), Cross downloads and
-  installs the one shown and selects it; **Delete Driver** removes the selected one. Takes effect at the next start and needs Graphics API: Vulkan.
-  A driver that crashes while Vulkan starts is skipped on the next start. Drivers are stored in the app's private storage (not the game folder).
-  Ray-Traced Shadows needs a driver with `VK_KHR_ray_query` (the Adreno 740's own driver has it).
+- **GPU drivers**: the Settings > Drivers tab. **GPU Driver** picks the Vulkan driver (System default, or an installed one). **Download Driver** loads a
+  live list of community builds for the phone's chip from GitHub releases; Cross downloads, installs and selects the one shown.
+  **Add From File** installs an adrenotools package (.zip) from the phone's storage, for any chip. **Compare Drivers** measures the drivers one after
+  the other ([GRAPHICS.md](GRAPHICS.md), "Compare Drivers"). **Delete Driver** removes the selected one. Takes effect at the next start and needs
+  Graphics API: Vulkan. A driver that crashes while Vulkan starts is skipped on the next start. Drivers are stored in the app's private storage
+  (not the game folder). Ray-Traced Shadows needs a driver with `VK_KHR_ray_query` (the Adreno 740's own driver has it).
+
+  | Chip | Download list (`feeds_for`, `psp_gpu_driver.cpp`) |
+  |---|---|
+  | Adreno | Mesa Turnip and Qualcomm builds: `K11MCH1/AdrenoToolsDrivers`, `StevenMXZ/freedreno_turnip-CI`, `MrPurple666/purple-turnip`, `whitebelyash/freedreno_turnip-CI` |
+  | PowerVR in the Tensor G5 / G6 (Pixel 10, 11) | FreePVR: `freesilicon/mesa` (experimental, Android 15 or newer) |
+  | Mali-G925 | PanVK: `adesyaefull/panvk-kbase-android-g925-release` (experimental; never tried here, no such phone) |
+  | others, Samsung Xclipse too | none known: Add From File only |
 - **Preparing graphics**: with Graphics API: Vulkan the game compiles its shaders for the phone once. After a first start or an update a progress
   screen ("Preparing graphics", a bar and a count) runs before the game; later starts skip it. The shaders are the pack in the APK
   (`assets/shaders.pack`, built from `android/shaders/`); the compiled results are the SPIR-V cache in `<game folder>/vk_cache`. Anything the pack
