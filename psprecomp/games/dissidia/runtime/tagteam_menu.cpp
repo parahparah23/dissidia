@@ -1824,9 +1824,19 @@ void ps_screen_hook(uint8_t* rdram, recomp_context* ctx) {
         static const bool ownparty_old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNPARTY_OLD") != nullptr;
         const uint32_t app = static_cast<uint32_t>(ctx->r[5]), lob = okp(app) ? r32(app + 0x238u) : 0u;
         if (FuncPtr go = ovl_menu_lookup(0x08A79E68u); !ownparty_old && go && okp(lob) && r32(sc + 0x228u) == 1u && r32(0x09B6EEF0u) == 6u) {
+            static int64_t since = 0, seen = 0; if (nw - seen > 1000) since = nw; seen = nw;   // (the table's first frame on this screen)
+            static const int part_env = ENV_HOT("PSPRECOMP_TEST_OWNPARTY_PARTIAL") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_OWNPARTY_PARTIAL")) : 0;   // test aid: on a guest the members from this id on come 2.5 s late
+            const uint32_t nroot = r32(0x089D8364u); const int part = okp(nroot) && r32(nroot + 0x1644u) != 0u ? part_env : 0;
             const uint32_t rt = 0x09B6DF08u; int16_t list[2][6]; int n = 0; for (auto& l : list) { std::fill(l, l + 5, int16_t(-1)); l[5] = 0; }
-            for (uint32_t i = 0; i < 10; i++) { int16_t id; std::memcpy(&id, g_ram + psp_off((rt + i * 0x1Cu + 0x1Au)), 2); if (id < 0 || id >= 10) continue; int16_t* l = list[id & 1]; l[l[5]++] = id; n++; }
-            if (n >= 2) {
+            for (uint32_t i = 0; i < 10; i++) { int16_t id; std::memcpy(&id, g_ram + psp_off((rt + i * 0x1Cu + 0x1Au)), 2); if (id < 0 || id >= 10 || (part && nw - since < 2500 && id >= part)) continue; int16_t* l = list[id & 1]; l[l[5]++] = id; n++; }
+            // The host sends the table again for each member it takes in, and result code 6 comes with the first of them: on a slow link a guest had 5 of 10
+            // members, placed those and left, and the five without a party held everybody's start on a black screen. So it waits until everybody in the group who is
+            // not an overflow member is in the table, 8 s at most (somebody may have left the room and still be in the group).
+            static const bool partial_old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNPARTY_PARTIAL_OLD") != nullptr;
+            const int want = std::min(10, psp_adhoc_group_size() - dissidia_tagteam_room_overflow(nullptr, nullptr, 0) - (dissidia_tagteam_overflow_member() ? 1 : 0));
+            const bool wait = !partial_old && n < want && nw - since < 8000;
+            static int told_n = -1; if (n < want && n != told_n) { told_n = n; std::fprintf(stderr, "[OWNPARTY] the member table has %d of %d members%s\n", n, want, wait ? ": waiting for the rest" : ""); }
+            if (n >= 2 && !wait) { told_n = -1;
                 gw_memcpy(g_ram, g_ram + psp_off((rt + 0x118u)), list, sizeof list);
                 int16_t lv; std::memcpy(&lv, g_ram + psp_off((lob + 0x228u + 0x962u)), 2);
                 const uint8_t head[6] = {0, 0, static_cast<uint8_t>(lv >= 0 ? 1 : 0), 7, 0, static_cast<uint8_t>(lv)};
