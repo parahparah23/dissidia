@@ -4758,7 +4758,7 @@ def check_mp_room_16(a, out):
 
 def check_mp_fighters_pp(a, out):
     """16 Dec (#232, user: "in preset game modes other than FFA, each player can have more then 2 fighters. the host should be able to set the limit"): Team 2 vs 2 with
-    the host's FIGHTERS at 3 (test aid PSPRECOMP_TAGTEAM_TEST_FPP=3), low HP: every copy picks a main, a tag-in and a 3RD (event pick 3), the members get the host's
+    the host's FIGHTERS at 3 (test aid PSPRECOMP_TAGTEAM_TEST_FPP=3), players 3 and 4 fall twice (28 Dec: a fight at low HP brought the shared character in by chance only): every copy picks a main, a tag-in and a 3RD (event pick 3), the members get the host's
     limit and every player's picks in the roster, a 3rd pick comes in on a KO (an order entry past the record's rows), the same entries on every copy, NETSYNC 0.
     PSPRECOMP_TAGTEAM_FIGHTERS_OLD=1 fails it (no 3RD field: the pick is refused)."""
     v = Verdict()
@@ -4766,9 +4766,9 @@ def check_mp_fighters_pp(a, out):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_PARTYPANEL_OLD=1', 'PSPRECOMP_TAGTEAM_TEST_FPP=3', 'PSPRECOMP_TAGTEAM_XRACE_OLD=1', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1'] + list(a.env_extra))
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_PARTYPANEL_OLD=1', 'PSPRECOMP_TAGTEAM_TEST_FPP=3', 'PSPRECOMP_TAGTEAM_XRACE_OLD=1', 'PSPRECOMP_TAGTEAM_KOLIST=extra0:18,extra1:24,extra0:46,extra1:52', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--battle', '--n', '4',
-           '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--extra', '1', '--job', '--secs', '240', '--fight', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--extra', '1', '--job', '--secs', '85', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
         subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
     except subprocess.TimeoutExpired:
