@@ -366,7 +366,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     # with the spine they sat high over his arms, which go with retail's shoulders)
     cw = F.canonical_weights(src.weights, parent_of, {**canon, **(recipe.get('carry') or {})})
     rh = recipe.get('retail_hands', True)                     # False: the hands as fitted before (Lightning's, approved)
-    maps = F.build_maps(P, G, _hand_points(sk, ren, canon, T) if rh else None, log=log)
+    maps = F.build_maps(P, G, _hand_points(sk, ren, canon, T) if rh else None, log=log, girth=recipe.get('girth'))
     grip = recipe.get('grip')
     held = _held_hands(rig_bytes, grip) if grip else set()
     fit_grip = bool(grip) and rh and grip.get('fit', True) and not os.environ.get('NTMOD_NO_GRIP_FIT')
@@ -389,6 +389,9 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     src.co = to_world(gco)
     used = set().union(*gw)
     F.joints(gco, src.weights, lambda n: gmo_pos[n], lambda *b: all(x in used for x in b), hard=recipe.get('hard_wrist', False))
+    if recipe.get('shoulders'):
+        rco, rw = _retail_body(rig_bytes)
+        log('shoulders: %d vertices as retail skins them' % sum(F.shoulders(gco, src.weights, lambda n: gmo_pos[n], q, rco, rw) for q in 'lr'))
     _hand_check(gco, src.weights, rig_bytes, gmo_pos, log)
     if recipe.get('loose', True):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face, cloth=cloth,
@@ -1119,19 +1122,22 @@ def _attach(co, W, part, parts, log, top=0.15):
         log('attach: part %d, %d top vertices blended into what they touch' % (q, n))
 
 
+def _retail_body(rig_bytes):
+    """retail's body vertices without its weapons -> (positions, weights)"""
+    from .weapons import rig_parts
+    rp = rig_parts(rig_bytes, lambda nm: not re.match(r'^wep\d+$', nm or ''))[0]
+    return np.concatenate([p[1] for p in rp.values()]), sum((p[2] for p in rp.values()), [])
+
+
 def _retail_skin(co, W, part, parts, rig_bytes, log, k=4):
     """the recipe's `retail_skin` parts weighted as retail skins the place they lie: the blend of the k nearest retail
     vertices' weights, any bones (Tidus's right-thigh flap, NT cloth on his hips, took retail's chain, 22 vertices
     hanging off that thigh, and swung away from the leg). (part, y0, y1): only its top, fading in from y0 to y1 (Garland's
     collar; his wide cape on the nearest of retail's four rows broke into steps)"""
-    import re
     from scipy.spatial import cKDTree
     fade = {p[0]: p[1:] for p in parts if isinstance(p, tuple)}
     parts = [p[0] if isinstance(p, tuple) else p for p in parts]
-    from .weapons import rig_parts
-    rp = rig_parts(rig_bytes, lambda nm: not re.match(r'^wep\d+$', nm or ''))[0]
-    R = np.concatenate([p[1] for p in rp.values()])
-    RW = sum((p[2] for p in rp.values()), [])
+    R, RW = _retail_body(rig_bytes)
     sel = np.flatnonzero(np.isin(part, list(parts)))
     d, j = cKDTree(R).query(co[sel], k=k)
     for i, dd, jj in zip(sel, d, j):

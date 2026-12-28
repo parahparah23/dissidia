@@ -772,6 +772,7 @@ CAST['gst120'] = {'cape': None,
   'drop': [9, 13, 203, 205, 207, 209, 211, 213, 215],
   'face': {'keep': [], 'part': 5, 'texture': 16},
   'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
+  'girth': {'Arm': 1.25, 'Shoulder': 1.25},   # bare arms, 14% longer on this skeleton: thicker to match (the sleeved costumes: not)
   'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
   'hair': {'texture': 20, 'tint': [0.72, 0.65, 0.5]},
   'lashes': [],
@@ -785,6 +786,7 @@ CAST['gst120'] = {'cape': None,
   'package': 'character/p_twe100_1p1c/p_twe100_1p1c.gmpk',
   'rebind': {},
   'rig': 'models/p_gst120_1p.gmo',
+  'shoulders': True,
   'skin': 'nt',
   'tags': {},
   'tex': 4096,
@@ -824,7 +826,7 @@ for _r in CAST.values():
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
-_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight', 'skirt')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'girth', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight', 'skirt')   # tuned on the main package's texture / part / bone numbers
 _FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
 
 

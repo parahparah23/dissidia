@@ -407,6 +407,13 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   retail's chest; his own sank under his arms). An affine of the whole chest onto those points threw the long cape
   panels far out.
   Neither is used now: on Golbez they opened a gap between his shoulders and pads.
+- Recipe `'girth'` (`{'Arm': 1.25, 'Shoulder': 1.25}`): the fit stretches each limb segment to the game skeleton's
+  length and leaves its thickness; a segment stretched much (Vaan's upper arm 14%, the most of the cast) looks drawn out
+  without it. Per package: his sleeved costumes do without (thicker sleeves pulled the cuffs open at the elbow).
+- Recipe `'shoulders'`: skin and clothes within 10-18 cm of the shoulder joint weighted as retail skins that place
+  (collarbone, `*_arm_help`). NT's shoulder bones all count as the upper arm, so a raised arm took the whole
+  shoulder with it and looked long and thin at its root (Vaan's opening line, hands behind his head).
+- Vaan's gauntlets (main costume) are half tubes, open along the inner arm, in NT and in 012 alike: nothing is missing.
 - Recipe `'cutout'` (textures): drawn cut out by their alpha (CoD's body markings: opaque, their grey ground lay in
   blocks on her skin). `NTMOD_PARTS_DEBUG=1` logs each part's shader, texture and see-through share.
 - `NTMOD_FIT_DUMP=X.npz` writes one file per fit (X.npz, X.1.npz ...), each with its package path (`pkg`).
