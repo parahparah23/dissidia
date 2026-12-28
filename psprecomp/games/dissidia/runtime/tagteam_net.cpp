@@ -1309,7 +1309,22 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         else if (g_delivered < 150 && after_wait && !lengthen && g_seq > g_F + chosen) keep = true;
     }
     // sample the local pad for frame g_seq (the input runs at most MAX_LEAD - 1 frames ahead beyond the input delay, as retail)
-    const uint32_t wcap = want_cap();
+    uint32_t wcap = want_cap();
+    // A slow link: our words already run WINDOW_MAX ahead of what a member has, so no new one may be sampled. Answering 'wait' here dropped the game into its loading loop at
+    // once (picture frozen, HUD gone, and more frames held there); as for a late word below, wait in this pass until the member catches up.
+    static const bool ownwait_old = ENV_HOT("PSPRECOMP_TTLOCK_OWNWAIT_OLD") != nullptr;
+    const uint32_t need = g_F + static_cast<uint32_t>(delay) + 1;   // the words this frame needs of us
+    if (rbt && !ownwait_old && !enough && need > wcap) {
+        const auto t0 = std::chrono::steady_clock::now(); auto sent = t0, now = t0;
+        while (need > wcap && now - t0 < std::chrono::milliseconds(outside ? 1500 : 2000)) {
+            std::this_thread::sleep_for(std::chrono::microseconds(500));
+            receive(); rb_floor_update(); wcap = want_cap();
+            now = std::chrono::steady_clock::now();
+            if (now - sent >= std::chrono::milliseconds(8)) { send_window(); sent = now; }
+        }
+        const double ms = std::chrono::duration<double, std::milli>(now - t0).count();
+        g_ww_ms[WR_OWN] += ms; g_ls_wait_us += ms * 1000.0; g_ls_waits++; if (need <= wcap) g_ww_short[WR_OWN]++;
+    }
     if (!shorten && !keep && g_seq < (rbt ? g_F + static_cast<uint32_t>(delay) + 1 : scap) && g_seq < wcap) {
         const Word w = sample_local(ctx);
         if (g_lat && g_seq > 0 && w != g_local.w[(g_seq - 1) % RING]) std::fprintf(stderr, "[TTLAT] sampled %04X for frame %u while the battle is at frame %u (latency %u frames)\n", w, g_seq, g_F, g_seq - g_F);
