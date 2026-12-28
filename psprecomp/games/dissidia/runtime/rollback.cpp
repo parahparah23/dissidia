@@ -152,6 +152,7 @@ bool dissidia_list_handed();   // framerate.cpp: the finished list went out at t
 // At 30 fps the lists have no number (0): only marked when the interrupted frame's own list is already drawn, else a picture would be lost with every rollback.
 static uint32_t stale_list_seq() { const uint32_t q = ge_interp_current_tag().seq; return q || dissidia_list_handed() ? q + 1u : 0u; }
 int render_queue_wait_caught_up(int timeout_ms);
+double render_queue_idle_ms();
 int dissidia_comm_rb_confirm(uint32_t frame, int timeout_ms);   // comm_battle.cpp: 0 = already confirmed, 1 = waited, 2 = confirmed but a guess was wrong, -1 = timed out
 void psp_hle_gamelog_take(std::vector<std::pair<const char*, uint32_t>>* out);   // hle/psp_hle_dispatch.cpp (PSPRECOMP_ROLLBACK_HLELOG)
 void psp_hle_set_call_hook(void (*fn)(const char*, uint8_t*, recomp_context*));
@@ -816,7 +817,7 @@ struct Stats {
     uint64_t frames = 0, undo_n = 0, undo_bytes = 0, undo_lines = 0, late = 0, scan_us = 0, scan_n = 0, t_hot = 0, t_act = 0, t_far = 0, t_hash = 0, n_hot = 0, n_act = 0, n_far = 0;   // (t_*: microseconds spent per part, n_*: pages looked at)
     uint64_t rollbacks = 0, resim_frames = 0, resim_us = 0, restore_us = 0, max_depth = 0, no_rec = 0, resim_nostep = 0, nostep_tt_held = 0;
     uint64_t far_barriers = 0, new_hot_active = 0, new_hot_cold = 0, gap_io = 0;   // pages that became hot: in a 64 KB block that already had a hot page / in a block that had none
-    uint64_t ge_wait_us = 0, ge_waits = 0, ge_resim_wait_us = 0, ge_resim_waits = 0;
+    uint64_t ge_wait_us = 0, ge_waits = 0, ge_wait_real = 0, ge_wait_over_us = 0, ge_resim_wait_us = 0, ge_resim_waits = 0;
     uint64_t hist[10] = {}, barriers = 0, crossed = 0, resyncs = 0, rs_lines = 0, rs_diff_lines = 0, rs_applied = 0, load_passes = 0, full_resyncs = 0, refused = 0, verify_full_n = 0, verify_full_bad = 0, force_strict_skips = 0;
 } st;
 
@@ -1436,6 +1437,7 @@ void ge_quiesce() {
     const int r = render_queue_wait_caught_up(1000);
     const double ms = now_ms() - t0;
     st.ge_wait_us += static_cast<uint64_t>(ms * 1000); st.ge_waits++;
+    if (ms > 0.05) { st.ge_wait_real++; if (r >= 0) st.ge_wait_over_us += static_cast<uint64_t>(std::clamp(t0 + ms - render_queue_idle_ms(), 0.0, ms) * 1000); }
     if (r < 0) std::fprintf(stderr, "[ROLLBACK] the GE did not catch up in 1 s before a restore\n");
     else if (ms > 15) { static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] waited %.1f ms for the GE before a restore\n", ms); }
 }
@@ -1609,7 +1611,7 @@ void log_stats(const char* why) {
         std::fprintf(stderr, "\n");
         if (!T.diff_pages.empty()) { std::fprintf(stderr, "[ROLLBACK] REDO different-with-unchanged-pads by page:"); int k = 0; for (auto& [pg, c] : T.diff_pages) if (k++ < 40) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (pg << 12), c); std::fprintf(stderr, "\n"); }
     }
-    std::fprintf(stderr, "[ROLLBACK] GE waits: %llu before restores (%.1f ms), %llu after re-simulated passes (%.1f ms)\n", (unsigned long long)st.ge_waits, st.ge_wait_us / 1000.0, (unsigned long long)st.ge_resim_waits, st.ge_resim_wait_us / 1000.0);
+    std::fprintf(stderr, "[ROLLBACK] GE waits: %llu before restores (%.1f ms), %llu after re-simulated passes (%.1f ms); the GE was still drawing at %llu of the restores, noticed its end %.1f ms late in all\n", (unsigned long long)st.ge_waits, st.ge_wait_us / 1000.0, (unsigned long long)st.ge_resim_waits, st.ge_resim_wait_us / 1000.0, (unsigned long long)st.ge_wait_real, st.ge_wait_over_us / 1000.0);
     std::fprintf(stderr, "[ROLLBACK] stale GE-list lines%s: %llu marked after an undo, %llu written again, %llu CALL/JUMPs from one checked (%u marked now)\n", gestale_old() ? " (off: GESTALE_OLD)" : "", (unsigned long long)g_gstale_marked, (unsigned long long)g_gstale_cleared, (unsigned long long)g_gstale_ended.load(), g_gstale_n.load());
     std::fprintf(stderr, "[ROLLBACK] GEUNDO: %llu GE-only line changes recorded for undo this battle; COLD_PASS: %llu cold-page changes found between passes filed with the pass; CATCHUP: %llu lines found by the scans before an undo\n", (unsigned long long)g_geundo_lines, (unsigned long long)g_cold_lines, (unsigned long long)g_catchup_lines); g_geundo_lines = 0; g_cold_lines = 0; g_catchup_lines = 0;
     std::fprintf(stderr, "[ROLLBACK] steady gate (%u frames): restarted by %llu loading passes, %llu barriers, %llu hard calls, %llu other\n", steady_n(), (unsigned long long)g_unsteady_by[0], (unsigned long long)g_unsteady_by[1], (unsigned long long)g_unsteady_by[2], (unsigned long long)g_unsteady_by[3]);

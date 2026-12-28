@@ -852,6 +852,7 @@ def run_1v1(sc, out, slot):
     m.PORT['A'], m.PORT['B'] = 9500 + 2 * slot, 9501 + 2 * slot
     udp = 49000 + 32 * slot
     lagA, lagB = os.path.join(out, 'lag_A'), os.path.join(out, 'lag_B')
+    lagfile(lagA, None); lagfile(lagB, None)   # (a retry in the same folder: the lag of the run before broke the menu walk)
     ea = dict(env_common, **sc['env'], **sc['env_a'], PSPRECOMP_ADHOC_PORT=str(udp), PSPRECOMP_ADHOC_PEERS='127.0.0.1:%d' % (udp + 8), MP_FPS=str(sc['fps_a']), PSPRECOMP_NET_SIMLAG_FILE=lagA,
               MP_SAVE=SAVE)
     eb = dict(env_common, **sc['env'], **sc['env_b'], PSPRECOMP_ADHOC_PORT=str(udp + 8), PSPRECOMP_ADHOC_PEERS='127.0.0.1:%d' % udp, MP_FPS=str(sc['fps_b']), PSPRECOMP_NET_SIMLAG_FILE=lagB,
