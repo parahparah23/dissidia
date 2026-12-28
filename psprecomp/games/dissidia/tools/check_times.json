@@ -293,6 +293,8 @@
 "sp_lock_touch": 108,
 "sp_lockhold_combo": 12,
 "sp_lockon": 38,
+"sp_lock_aim": 15,
+"sp_touch_onelock": 30,
 "sp_mgrheap_room": 30,
 "sp_modesel_last": 164,
 "sp_no_human_fill": 16,

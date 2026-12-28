@@ -116,14 +116,14 @@ Not yet run: the GitHub workflow, and an update against a real release.
 - **Touch controls**: shown after the first touch (Auto), hidden when a controller button is pressed; Settings > Controls > Touch Controls
   (Auto / On / Off). The menu button at the top opens the Settings menu; a built-in or Bluetooth pad works as usual.
 - **Battle buttons**: Dodge (R + Cross), Dash (R + Triangle), BRV and HP assist (L + Circle / L + Square), EX (R + Square: EX Mode, then the EX move, labelled EX ATK)
-  and, at the bottom of the screen (beside Select and Start; on a tall screen left of Dodge), Lock left, nearest and right (a tap switches when the finger lifts, held 0.3 s they lock the EX / summon core; [tag-team.md](../games/dissidia/docs/tag-team.md)). Shown only in a battle, always at their place, grey while unusable
+  and, at the bottom of the screen (beside Select and Start; on a tall screen left of Dodge), Lock left, nearest and right (a tap switches when the finger lifts, held 0.3 s they lock the EX / summon core; [tag-team.md](../games/dissidia/docs/tag-team.md)). With one opponent there is one lock button and it is L (lock off / on); the three come with a second enemy (`PSPRECOMP_TOUCH_ONELOCK_OLD=1`: always three; check `sp_touch_onelock`). Shown only in a battle, always at their place, grey while unusable
   (a touch on a grey one does nothing, all are grey in a cut-in), pressable the moment they light; hidden in the pause menu, the online one too. Someone who only watches an online fight gets none. Icons; the assist and EX buttons keep their words.
   A tap on a card of the TAG-IN window (with Select held) or of the enemy list picks it. The game decides what is usable:
   `games/dissidia/runtime/touch_moves.cpp` asks its own tests each logic step ([ex-assist.md](../games/dissidia/docs/battle-engine/ex-assist.md) 4.3).
   They are ordinary controls in the editor (move, size, opacity, hide); a layout saved before they existed gets them at their default places.
 - **D-pad**: hidden while a fight runs (it only turns the camera there, which a drag on the right half does) and back in menus and the pause menu; its place then takes the
   floating stick. Settings > Controls > **D-Pad in Battle** (default Off, saved as `touch_dpad_battle`, `PSPRECOMP_TOUCH_DPAD_BATTLE=1`) keeps it on the screen. Someone who only
-  watches a fight keeps it. Check: `sp_touch_dpad`.
+  watches a fight keeps it. Check: `sp_touch_dpad`. It sits in the lower left corner, level with the face buttons.
 - **Customising the touch controls**: Settings > Controls > Edit Touch Controls opens a layout editor drawn over the game. Drag any control (stick, d-pad,
   Triangle / Circle / Cross / Square, L, R, Start, Select, menu) to move it; tap one to select it, then change its **size** and **opacity**, or
   **hide** it (a hidden control ignores touches). **Add combo** creates a round button that presses several PSP buttons at once (pick any of Up, Down,

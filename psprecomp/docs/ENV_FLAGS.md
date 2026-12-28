@@ -597,6 +597,8 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_PROMPTS_LOG=1` | log every redrawn texture with its time, and the keys of other textures of the same sizes |
 | `PSPRECOMP_TAGTEAM_CHASE3RATE_OLD=1` | As before 28 Dec: with three chases at once the third pair's slow motion was not counted and ended with the others' (check `sp_chase_three_slow`) |
 | `PSPRECOMP_TOUCH_DPAD_BATTLE=0\|1` | Settings > Controls > D-Pad in Battle: 1 = the on-screen D-pad stays while a fight runs, as before 28 Dec (default 0; check `sp_touch_dpad`) |
+| `PSPRECOMP_TOUCH_ONELOCK_OLD=1` | As before 28 Dec: three lock buttons on the touch screen with one opponent too, instead of one that is L (check `sp_touch_onelock`) |
+| `PSPRECOMP_LOCKHOLD_AIM_OLD=1` | As before 28 Dec: a lock command (L2 / R2, touch, list) moves the lock but leaves the fighter without his aim target if the lock was off, so towards / away attacks come out neutral (check `sp_lock_aim`) |
 | `PSPRECOMP_TEST_PRESS_OLD=1` | Test: the debug socket's `B` presses count from the command as before 28 Dec, not from the game's first read; a machine that draws 3 frames a second then misses a 120 ms press (`test_debug_socket`) |
 | `PSPRECOMP_TOUCH_MOVES=<mask>`, `PSPRECOMP_TOUCH_MOVES_LOG=1` | touch move buttons: show these (1 Dodge, 2 Dash, 4 BRV, 8 HP, 16 EX) whatever the game says; log each change of what the fighter can do and of its script |
 | `PSPRECOMP_TEST_OPEN_PAGE=padmap\|keys\|gfx\|gfxvr\|gpu[:<s>]`, `PSPRECOMP_TEST_SDL_EVENTS=<file>` | test rigs: open a remap page by itself; push scripted keyboard / mouse events |
