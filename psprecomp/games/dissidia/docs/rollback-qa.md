@@ -1401,6 +1401,13 @@ Test aids: `PSPRECOMP_RUMBLE_EVENTS=key=pct,...` and `PSPRECOMP_TEST_OPEN_PAGE=v
 **Check.** `sp_rumble`: a 1v1 where the player taps Circle next to the CPU. It passes when every landed Bravery hit plays 0.3+ on a motor, no "assist call" fires,
 and a second run with brv_landed=0 logs strength 0 % and plays nothing. It fails with BRV_OLD (12 of 12 weak, 0.16) and with ASSIST_OLD (62 assist calls).
 
+### 28 Dec: vibration going off when it should not (desktop)
+
+**Causes, from [RTRACE] logs of 1v1, 3v3 and four-way FFA fights and from the code.** The Bravery refill after an HP attack or break read as "hit landed" (or
+"break bonus"); the game empties several assist gauges at once, read as "assist call"; a fighter rebuilt into the same actor read as a gain; every EX Burst
+vibrated ("own" while in EX Mode); replays, CPU fights and watchers felt the camera's fighter; rollback played unconfirmed frames; pause, settings and lost
+focus did not stop a pattern; the pad vibrated while the keyboard was used. **Fix and switches:** [vibration.md](vibration.md).
+
 ## 19 Dec: rollback-solid (HANDOFF: read this first)
 
 Branch `rollback-solid` from main d0d57bd9, worktree `~/code/dissidia-rbsolid/psprecomp`, plan `docs/superpowers/plans/2026-12-19-rollback-solid.md`.
