@@ -178,10 +178,14 @@ def pick_fighters(S, cs, rights=None, timeout=60.0):
     sc = S.m.SCALE
     rights = rights or {}
     own0 = {c.side: count(c, r"is this player's own") for c in cs}
-    st = {c.side: {'last': 0.0, 'right': False, 'done': False, 'reopen': 0.0} for c in cs}
+    st = {c.side: {'last': 0.0, 'right': False, 'done': False, 'reopen': 0.0, 'tries': 0} for c in cs}
     end = time.time() + timeout * sc
+    hard, seen = time.time() + 4 * timeout * sc, None
     while time.time() < end:
         busy = False
+        s = [(x.gb_state(c), count(c, r"is this player's own")) for c in cs]
+        if s != seen:   # (a busy machine: the time runs only while no copy's menu moves on)
+            seen, end = s, min(hard, time.time() + timeout * sc)
         for c in cs:
             k = st[c.side]
             g = x.gb_state(c)
@@ -198,6 +202,8 @@ def pick_fighters(S, cs, rights=None, timeout=60.0):
             busy = True
             if not g:
                 continue
+            if g[2] == 7:
+                k['tries'] = 0
             if g[2] == 7 and now - k['last'] > 2.0 * sc:
                 S.press(c, 'cross', gap=0.05)
                 k['last'] = now
@@ -206,6 +212,10 @@ def pick_fighters(S, cs, rights=None, timeout=60.0):
                     k['right'] = True
                     time.sleep(0.4 * sc)   # (the picker's first frames drop presses)
                     S.press(c, *(['right'] * rights[c.side]), gap=0.3)
+                elif k['tries'] >= 4:   # Player Select opened again on the fighter just taken: greyed out, it takes no Cross (as pick_plain)
+                    k['tries'] = 0
+                    S.press(c, 'right', gap=0.3)
+                k['tries'] += 1
                 S.press(c, 'cross', gap=0.05)
                 k['last'] = time.time()
         if not busy:
@@ -318,8 +328,12 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
     log('both copies picked their fighter')
     time.sleep(1.5 if pick_old() or not tag else 0.5)
     S.shot('before_enter')
-    for c in both:
-        S.press(c, 'down', 'down', 'down', 'down', 'down', gap=0.3)
+    import xdev_test as x
+    if all(x.gb_state(c) for c in both):   # (five blind Downs: one lost in a slow frame opened the picker of another row, and the battle never started)
+        x.lobby_cursor(both, S.shots, time.time() + 60 * m.SCALE)
+    else:                                  # an older build logs no state line
+        for c in both:
+            S.press(c, 'down', 'down', 'down', 'down', 'down', gap=0.3)
     for c in both:
         S.press(c, 'cross')                                                                                              # Enter Battle
     end = time.time() + 90 * m.SCALE

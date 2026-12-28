@@ -58,6 +58,7 @@ impl CppGenerator {
     pub fn emit_recomp_h() -> String {
         r#"#pragma once
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <cmath>
 #include <unordered_map>
@@ -95,7 +96,18 @@ struct recomp_context {
     // FS (bit 24). Condition bit 23 lives in fpu_cc. Appended last so layouts
     // of the earlier fields never move. Zero-initialised = round-to-nearest.
     uint32_t fcr31;
+    // The return address of the last `jr <reg>` that returned through a register other than $ra (0 = none since the
+    // link branch that is waiting for it): recomp_bal_came_back.
+    uint32_t link_return;
 };
+
+// After a link branch's callee: did it come back to the link address? Yes when $ra still holds it, or when the callee
+// returned there through another register and left something else in $ra (Emendatus: it runs its caller's
+// `lw ra` for it, then `jr t9`). PSPRECOMP_XMOD_BAL_OLD=1: $ra alone decides.
+inline bool recomp_bal_came_back(const recomp_context* ctx, uint32_t ret) {
+    static const bool old = std::getenv("PSPRECOMP_XMOD_BAL_OLD") != nullptr;
+    return (uint32_t)ctx->r[31] == ret || (!old && ctx->link_return == ret);
+}
 
 // PSP float->int semantics (PPSSPP SaturatedFloatToInt/round_ieee_754): NaN and
 // overflow give 0x7FFFFFFF, negative overflow gives 0x80000000. The plain C cast

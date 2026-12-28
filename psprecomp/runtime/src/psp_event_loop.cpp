@@ -162,7 +162,7 @@ bool psp_ctrl_take_camera_recenter() { const bool r = g_recenter_request.exchang
 namespace {
 constexpr uint32_t P_SELECT = 0x0001, P_START = 0x0008, P_UP = 0x0010,
     P_RIGHT = 0x0020, P_DOWN = 0x0040, P_LEFT = 0x0080, P_L = 0x0100,
-    P_R = 0x0200, P_TRI = 0x1000, P_CIRCLE = 0x2000, P_CROSS = 0x4000,
+    P_R = 0x0200, P_R2 = 0x0800, P_TRI = 0x1000, P_CIRCLE = 0x2000, P_CROSS = 0x4000,
     P_SQUARE = 0x8000;
 
 bool env_flag(const char* name) {
@@ -195,7 +195,7 @@ uint32_t parse_button_set(const char* env, uint32_t fallback) {
     const char* v = std::getenv(env);
     if (!v || !v[0]) return fallback;
     static const struct { const char* name; uint32_t bit; } names[] = {
-        {"L", P_L}, {"R", P_R}, {"CROSS", P_CROSS}, {"X", P_CROSS}, {"CIRCLE", P_CIRCLE},
+        {"L", P_L}, {"R", P_R}, {"R2", P_R2}, {"CROSS", P_CROSS}, {"X", P_CROSS}, {"CIRCLE", P_CIRCLE},
         {"SQUARE", P_SQUARE}, {"TRIANGLE", P_TRI}, {"UP", P_UP}, {"DOWN", P_DOWN},
         {"LEFT", P_LEFT}, {"RIGHT", P_RIGHT}, {"START", P_START}, {"SELECT", P_SELECT},
         {"NONE", 0}};
@@ -505,7 +505,7 @@ void test_vpad_attach() {
 
 namespace {
 std::string psp_bits_name(uint32_t m) {
-    static const struct { uint32_t bit; const char* n; } nm[] = {{P_L, "L"}, {P_R, "R"}, {P_UP, "Up"}, {P_DOWN, "Down"}, {P_LEFT, "Left"}, {P_RIGHT, "Right"},
+    static const struct { uint32_t bit; const char* n; } nm[] = {{P_L, "L"}, {P_R, "R"}, {P_R2, "R2"}, {P_UP, "Up"}, {P_DOWN, "Down"}, {P_LEFT, "Left"}, {P_RIGHT, "Right"},
         {P_CROSS, "Cross"}, {P_CIRCLE, "Circle"}, {P_SQUARE, "Square"}, {P_TRI, "Triangle"}, {P_START, "Start"}, {P_SELECT, "Select"}};
     std::string r;
     for (auto& e : nm) if (m & e.bit) { if (!r.empty()) r += " + "; r += e.n; }
@@ -686,7 +686,8 @@ void recompute_pad() {
     for (const auto& pr : g_pstate) {
         if (!pad_allowed(pr.first)) continue;
         auto git = g_pads.find(pr.first);
-        const padmap::Layout lay = git != g_pads.end() ? padmap::layout(pad_guid(git->second)) : padmap::default_layout();   // not a game controller = the touch controls
+        padmap::Layout lay = git != g_pads.end() ? padmap::layout(pad_guid(git->second)) : padmap::default_layout();   // not a game controller = the touch controls
+        if (git == g_pads.end()) lay.in[SDL_CONTROLLER_BUTTON_MISC1] = P_R2;   // a combination button's "R2" (psp_touch.cpp)
         for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; ++i) if ((pr.second.btn >> i) & 1u) m |= lay.in[i];
         if (pr.second.lt > thr) m |= lay.in[padmap::I_LT];
         if (pr.second.rt > thr) m |= lay.in[padmap::I_RT];

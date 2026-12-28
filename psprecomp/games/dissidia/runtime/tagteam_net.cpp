@@ -171,7 +171,9 @@ using Mac = std::array<uint8_t, 6>;
 // A stream's word per frame: the game's own 16-bit input word (8-way stick bits + buttons) in the low half, and from an
 // analog heading in the high half (bit 28 valid, bits 16-21 / 22-27 = the stick direction x / y as round(31 * unit) +
 // 32), quantised on the sender so every machine gets the same numbers. input.cpp turns it into the walk direction of
-// the slot fighters (smooth analog walking online).
+// the slot fighters (smooth analog walking online). Bit 29: R2 (pad bit 0x0800), which the game's 16-bit word has no room
+// for (it packs SELECT there) and a mod's battle code reads.
+constexpr uint32_t WORD_R2 = 1u << 29, PAD_R2 = 0x0800u;
 using Word = uint32_t;
 bool g_heading_old = false;
 uint8_t* g_ram = nullptr;
@@ -1078,6 +1080,7 @@ Word sample_local(recomp_context* ctx) {
         }
         prev = hd;
     }
+    if (!g_heading_old && (rd(buf + 4) & PAD_R2)) hd |= WORD_R2;   // (after the heading's hysteresis: R2 is this frame's)
     return (guest_call(ctx, g_pack, g_obj, buf) & 0xFFFFu) | hd;
 }
 
@@ -1089,6 +1092,7 @@ void write_pad(recomp_context* ctx, uint32_t slot, Word w, int stream = -1) {
     static const bool padbuf_old = ENV_HOT("PSPRECOMP_TTRB_PADBUF_OLD") != nullptr;
     if (!padbuf_old) for (uint32_t o = 0; o < 16; o += 4) wr(buf + o, 0);
     guest_call(ctx, g_unpack, g_obj, buf, w & 0xFFFFu);
+    if (w & WORD_R2) wr(buf + 4, rd(buf + 4) | PAD_R2);
     dissidia_input_sync_heading(slot, g_heading_old ? 0u : w);
     for (uint32_t o = 0; o < 16; o += 4) wr(slot + 64u + o, rd(buf + o));
     if (stream >= 0) { const uint32_t b = rd(slot + 68u), nb = dissidia_tagteam_tagmenu_buttons(stream, b); if (nb != b) wr(slot + 68u, nb); }
@@ -1109,6 +1113,30 @@ void reseed_fx(uint32_t f) {
     if (f % 300 == 0) std::fprintf(stderr, "[TTRNG] frame %u starts with the random word %08X\n", f, rd(0x09AF84D0u));
     if (f == extra) wr(0x09AF84D0u, rd(0x09AF84D0u) * 0x343FDu + 0x269EC3u);
     uint32_t h = (rd(0x09AF84D0u) ^ 0x9E3779B9u) + f * 2654435761u; h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15; wr(0x09AFB89Cu, h);
+}
+
+// Retail's link check (FUN_08907C0C, every frame): the host asks for every member (+4, 0x80 apart, count +0x804), a member only for the host (+0x1644 != 0), and one who left the
+// group ends the match on that copy: its link closes and the fight goes on offline, where this player drives the first slot fighter. A player who forfeited has left on purpose and
+// the others play on, so he is taken out of the list for the check; a lost link of anybody else is still seen.
+FuncPtr g_orig_link_check = nullptr;
+void link_check_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool old = ENV_HOT("PSPRECOMP_TTPAUSE_LINKCHECK_OLD") != nullptr;
+    const uint32_t root = static_cast<uint32_t>(ctx->r[4]);
+    if (old || g_forfeit_done.empty() || g_gen != dissidia_tagteam_battle_gen() || !ok(root, 0x1700)) { g_orig_link_check(rdram, ctx); return; }
+    g_ram = rdram;
+    const uint32_t n = rd(root + 0x804u);
+    if (n == 0 || n > 16) { g_orig_link_check(rdram, ctx); return; }
+    std::vector<uint8_t> all(n * 0x80u); for (uint32_t i = 0; i < n * 0x80u; i++) all[i] = rdram[psp_off(root + 4u + i)];
+    std::vector<uint32_t> keep;
+    for (uint32_t i = 0; i < n; i++) { Mac m; std::memcpy(m.data(), &all[i * 0x80u], 6); if (std::find(g_forfeit_done.begin(), g_forfeit_done.end(), m) == g_forfeit_done.end()) keep.push_back(i); else if (i == 0 && rd(root + 0x1644u) != 0) { keep.clear(); break; } }   // (a member asks for the host alone: when that one forfeited there is nobody to ask for)
+    static uint32_t told = 0; if (told != g_gen * 32u + static_cast<uint32_t>(keep.size()) + 1u) { told = g_gen * 32u + static_cast<uint32_t>(keep.size()) + 1u; std::fprintf(stderr, "[TTPAUSE] a player forfeited: the game's link check goes on for %zu of %u member(s)\n", keep.size(), n); }
+    if (keep.empty()) return;
+    auto put = [&](uint32_t at, uint32_t from) { for (uint32_t k = 0; k < 0x80u; k += 4) { uint32_t w; std::memcpy(&w, &all[from * 0x80u + k], 4); wr(root + 4u + at * 0x80u + k, w); } };
+    for (uint32_t i = 0; i < keep.size(); i++) if (keep[i] != i) put(i, keep[i]);
+    wr(root + 0x804u, static_cast<uint32_t>(keep.size()));
+    g_orig_link_check(rdram, ctx);
+    for (uint32_t i = 0; i < keep.size(); i++) if (keep[i] != i) put(i, i);
+    wr(root + 0x804u, n);
 }
 
 void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -1281,7 +1309,22 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         else if (g_delivered < 150 && after_wait && !lengthen && g_seq > g_F + chosen) keep = true;
     }
     // sample the local pad for frame g_seq (the input runs at most MAX_LEAD - 1 frames ahead beyond the input delay, as retail)
-    const uint32_t wcap = want_cap();
+    uint32_t wcap = want_cap();
+    // A slow link: our words already run WINDOW_MAX ahead of what a member has, so no new one may be sampled. Answering 'wait' here dropped the game into its loading loop at
+    // once (picture frozen, HUD gone, and more frames held there); as for a late word below, wait in this pass until the member catches up.
+    static const bool ownwait_old = ENV_HOT("PSPRECOMP_TTLOCK_OWNWAIT_OLD") != nullptr;
+    const uint32_t need = g_F + static_cast<uint32_t>(delay) + 1;   // the words this frame needs of us
+    if (rbt && !ownwait_old && !enough && need > wcap) {
+        const auto t0 = std::chrono::steady_clock::now(); auto sent = t0, now = t0;
+        while (need > wcap && now - t0 < std::chrono::milliseconds(outside ? 1500 : 2000)) {
+            std::this_thread::sleep_for(std::chrono::microseconds(500));
+            receive(); rb_floor_update(); wcap = want_cap();
+            now = std::chrono::steady_clock::now();
+            if (now - sent >= std::chrono::milliseconds(8)) { send_window(); sent = now; }
+        }
+        const double ms = std::chrono::duration<double, std::milli>(now - t0).count();
+        g_ww_ms[WR_OWN] += ms; g_ls_wait_us += ms * 1000.0; g_ls_waits++; if (need <= wcap) g_ww_short[WR_OWN]++;
+    }
     if (!shorten && !keep && g_seq < (rbt ? g_F + static_cast<uint32_t>(delay) + 1 : scap) && g_seq < wcap) {
         const Word w = sample_local(ctx);
         if (g_lat && g_seq > 0 && w != g_local.w[(g_seq - 1) % RING]) std::fprintf(stderr, "[TTLAT] sampled %04X for frame %u while the battle is at frame %u (latency %u frames)\n", w, g_seq, g_F, g_seq - g_F);
@@ -1946,6 +1989,7 @@ void dissidia_ttnet_install(uint8_t* rdram) {
     g_pack = psp_dispatch_probe_lookup(NET_PACK); g_unpack = psp_dispatch_probe_lookup(NET_UNPACK); g_ctrl_read = psp_dispatch_probe_lookup(CTRL_READ);
     if (!g_orig_dispatch || !g_orig_pad_update || !g_pack || !g_unpack || !g_ctrl_read || !g_orig_ctrl_all || !g_ctrl_update) { std::fprintf(stderr, "[TTLOCK] lock-step functions not found: the game's own lock-step stays\n"); return; }
     psp_dispatch_register(NET_DISPATCH, dispatch_hook);
+    if ((g_orig_link_check = psp_dispatch_probe_lookup(0x08907C0Cu))) psp_dispatch_register(0x08907C0Cu, link_check_hook);
     psp_dispatch_register(PAD_UPDATE, pad_update_hook);
     psp_dispatch_register(CTRL_UPDATE_ALL, ctrl_all_hook);
 }

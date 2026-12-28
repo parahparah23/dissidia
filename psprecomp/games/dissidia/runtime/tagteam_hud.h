@@ -62,6 +62,7 @@ struct TagHudOverhead {
     int hp = 0, hp_max = 1;
     int brv = -1;           // bravery (-1: not shown)
     bool target = false;    // the lock target: brighter, wider, with its bravery
+    bool ally = false;      // on the player's side: blue
     std::string name;       // short label (mini panel styles)
     std::string code;       // file code of the character: its face strip (style 3)
     int num = 0;            // the player's number in the badge (style 1)

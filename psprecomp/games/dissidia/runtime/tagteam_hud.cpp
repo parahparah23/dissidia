@@ -40,6 +40,7 @@ int dissidia_ttnet_pause_menu(int* sel);   // tagteam_net.cpp: the online pause 
 void dissidia_menu_draw_hand(dissidia::MenuLayer& L, float x, float y, float a);   // menu_settings.cpp
 
 void psp_split_get(int* n, int* view);   // psp_render_queue.cpp: split screen, the view being made
+bool dissidia_rb_glide(uint32_t actor, float out[3]);   // rollback.cpp
 namespace {
 
 using dissidia::LayerColor;
@@ -978,6 +979,7 @@ int smooth_mode() { static const int m = [] { const char* e = ENV_ONCE("PSPRECOM
 bool raw_pos(uint32_t actor, float p[3]) {
     if (!g_hud_ram || !actor) return false;
     std::memcpy(p, g_hud_ram + psp_off((actor + 0x80u)), 12);
+    if (float o[3]; dissidia_rb_glide(actor, o)) for (int i = 0; i < 3; i++) p[i] += o[i];   // (where it is shown after a corrected guess)
     return true;
 }
 void track_pos(uint32_t actor) {   // once per frame for every actor the HUD follows: records its position under this gameplay frame
@@ -1075,7 +1077,7 @@ bool overhead_place(uint32_t actor, const float pos[3], bool target, float* hx, 
         *bottom = std::max(kOhTopMin, target ? std::min(hy - 4.f, by - 18.f) : hy - 4.f);
     }
     static const bool lg = ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") != nullptr;
-    if (lg) { static std::map<uint32_t, double> last; const double t = now_s(); double& l = last[actor]; if (t - l > 1.0) { l = t; std::fprintf(stderr, "[OHBAR] %08X %s: head %.1f body %.1f bar bottom %.1f\n", actor, target ? "target" : "foe", hy, by, *bottom); } }
+    if (lg) { static std::map<uint32_t, double> last; const double t = now_s(); double& l = last[actor]; if (t - l > 1.0) { l = t; std::fprintf(stderr, "[OHBAR] %08X %s: head %.1f body %.1f bar bottom %.1f\n", actor, target ? "target" : "other", hy, by, *bottom); } }
     return true;
 }
 // The HP just lost stays pale for 0.5 s, then runs out in 1/24 steps (every step is a new GPU sprite, so no smooth run).
@@ -1091,7 +1093,9 @@ float overhead_trail(uint32_t actor, float frac) {
 }
 // The look (after Dissidia NT): a thin red HP line that thins out where the HP is gone, a round badge with the player's number at its left end, the
 // Bravery in slanted, staggered serif numerals above it and the name below it. The lock target's is larger, its badge has a white rim.
+LayerColor side_color(bool ally, LayerColor c) { return ally ? LayerColor{c.g, (c.r + c.g) * 0.5f, c.r, c.a} : c; }   // the foes' reds as the blues of the player's side
 void overhead_hp(const TagHudOverhead& o, float cx, float bottom) {
+    const auto own = [&](LayerColor c) { return side_color(o.ally, c); };
     const float k = o.target ? 1.25f : 1.f, a = o.target ? 1.f : 0.92f, w = 50.f * k, r = 6.2f * k, x0 = cx - w * 0.5f, x1 = x0 + w, y = bottom - 8.4f * k, th = 1.f * k;
     const float bx = x0 + r, lx = bx + r, lw = x1 - lx;   // the line starts at the badge's edge (drawn from its middle, so no gap shows)
     const float frac = std::clamp(static_cast<float>(o.hp) / static_cast<float>(std::max(1, o.hp_max)), 0.f, 1.f), trail = overhead_trail(o.actor, frac);
@@ -1103,16 +1107,16 @@ void overhead_hp(const TagHudOverhead& o, float cx, float bottom) {
         return LayerColor{10, 6, 18, 0.5f * a * std::max(0.f, ex) * std::max(0.f, ey)}; });
     // the line: what is gone is a hair line with a tick at its end; what was just lost is pale; what is left glows
     flat(bx, y - 0.75f * k, x1 + 0.4f, y + 0.75f * k, LayerColor{10, 4, 12, 0.7f * a});
-    flat(lx, y - 0.32f * k, x1, y + 0.32f * k, LayerColor{170, 48, 62, a});
-    flat(x1 - 0.7f, y - th, x1, y + th, LayerColor{226, 70, 84, a});
-    if (trail > frac) flat(lx, y - th, lx + lw * trail, y + th, LayerColor{255, 232, 222, a});
+    flat(lx, y - 0.32f * k, x1, y + 0.32f * k, own(LayerColor{170, 48, 62, a}));
+    flat(x1 - 0.7f, y - th, x1, y + th, own(LayerColor{226, 70, 84, a}));
+    if (trail > frac) flat(lx, y - th, lx + lw * trail, y + th, own(LayerColor{255, 232, 222, a}));
     if (frac > 0.f) {
         const float fx = lx + lw * std::max(frac, 0.03f), gh = 2.8f * k;
-        g_layer.band(bx, y - gh, fx, y + gh, [&](float, float yy) { const float d = 1.f - std::min(1.f, std::fabs(yy - y) / gh); return LayerColor{255, 40, 64, 0.38f * a * d * d}; });
-        g_layer.band(bx, y - th, fx, y + th, [&](float, float yy) { const float d = std::clamp((yy - y + th) / (2.f * th), 0.f, 1.f); return LayerColor{255.f - 36.f * d, 104.f - 74.f * d, 116.f - 66.f * d, a}; });
-        flat(fx - 0.8f, y - th, fx, y + th, LayerColor{255, 214, 210, a});   // its bright end
+        g_layer.band(bx, y - gh, fx, y + gh, [&](float, float yy) { const float d = 1.f - std::min(1.f, std::fabs(yy - y) / gh); return own(LayerColor{255, 40, 64, 0.38f * a * d * d}); });
+        g_layer.band(bx, y - th, fx, y + th, [&](float, float yy) { const float d = std::clamp((yy - y + th) / (2.f * th), 0.f, 1.f); return own(LayerColor{255.f - 36.f * d, 104.f - 74.f * d, 116.f - 66.f * d, a}); });
+        flat(fx - 0.8f, y - th, fx, y + th, own(LayerColor{255, 214, 210, a}));   // its bright end
     }
-    hud_badge(bx, y, r, o.num, o.icon, a, false, o.target ? LayerColor{255, 246, 242, a} : LayerColor{255, 150, 156, a}, o.target ? 0.6f : 0.3f);
+    hud_badge(bx, y, r, o.num, o.icon, a, o.ally, o.target ? LayerColor{255, 246, 242, a} : own(LayerColor{255, 150, 156, a}), o.target ? 0.6f : 0.3f);
     if (!o.who.empty()) {
         const float nx = bx + r + 1.6f, room = x1 - nx + 1.f; std::string nm = o.who; float em = o.target ? 7.2f : 6.4f;
         if (const float tw = text_w(nm, false, em); tw > room) em *= std::max(0.78f, room / tw * 0.99f);   // (a long nickname: smaller first)
@@ -1122,7 +1126,7 @@ void overhead_hp(const TagHudOverhead& o, float cx, float bottom) {
             nm += "...";
         }
         const float by = y + th + em * 0.94f;
-        g_layer.text(nm, false, em, nx + 0.45f, by + 0.45f, LayerColor{16, 4, 12, 0.9f * a}); g_layer.text(nm, false, em, nx, by, LayerColor{255, 138, 144, a});
+        g_layer.text(nm, false, em, nx + 0.45f, by + 0.45f, LayerColor{16, 4, 12, 0.9f * a}); g_layer.text(nm, false, em, nx, by, own(LayerColor{255, 138, 144, a}));
     }
     if (o.brv < 0) return;
     const std::string b = std::to_string(o.brv); const float em = o.target ? 16.f : 12.5f;
@@ -1584,23 +1588,24 @@ void name_mark(Mesh& m, const std::string& name, float x, float y, float em, flo
 }
 void bar_mark(const TagHudOverhead& o, std::vector<psp_vr::WorldMark>& out) {   // overhead_hp's look, whichever style is chosen: the others are panels of the flat picture
     float pos[3]; if (!world_pos(o.actor, pos)) return;
+    const auto own = [&](LayerColor c) { return side_color(o.ally, c); };
     const float k = o.target ? 1.15f : 0.95f, a = o.target ? 1.f : 0.85f, w = 44.f * k, r = 5.4f * k, x0 = -w * 0.5f, x1 = w * 0.5f, y = 8.f * k, th = 0.95f * k, bx = x0 + r, lx = bx + r, lw = x1 - lx;
     const float frac = std::clamp(static_cast<float>(o.hp) / static_cast<float>(std::max(1, o.hp_max)), 0.f, 1.f), trail = overhead_trail(o.actor, frac);
     Mesh m; const auto flat = [&](float u0, float u1, float h, LayerColor c) { if (u1 > u0) box(m, u0, y - h, u1, y + h, c, c); };
     box(m, bx, y - 8.f * k, x1 + 1.f, y, LayerColor{10, 6, 18, 0.f}, LayerColor{10, 6, 18, 0.55f * a});   // a shade under the name
-    flat(bx, x1 + 0.4f, 0.8f * k, LayerColor{10, 4, 12, 0.7f * a}); flat(lx, x1, 0.35f * k, LayerColor{170, 48, 62, a}); flat(x1 - 0.7f, x1, th, LayerColor{226, 70, 84, a});
-    if (trail > frac) flat(lx, lx + lw * trail, th, LayerColor{255, 232, 222, a});
+    flat(bx, x1 + 0.4f, 0.8f * k, LayerColor{10, 4, 12, 0.7f * a}); flat(lx, x1, 0.35f * k, own(LayerColor{170, 48, 62, a})); flat(x1 - 0.7f, x1, th, own(LayerColor{226, 70, 84, a}));
+    if (trail > frac) flat(lx, lx + lw * trail, th, own(LayerColor{255, 232, 222, a}));
     if (frac > 0.f) {
-        const float fx = lx + lw * std::max(frac, 0.03f), gh = 2.6f * k; const LayerColor g0{255, 40, 64, 0.f}, g1{255, 40, 64, 0.35f * a};
+        const float fx = lx + lw * std::max(frac, 0.03f), gh = 2.6f * k; const LayerColor g0 = own(LayerColor{255, 40, 64, 0.f}), g1 = own(LayerColor{255, 40, 64, 0.35f * a});
         box(m, lx, y, fx, y + gh, g1, g0); box(m, lx, y - gh, fx, y, g0, g1);
-        box(m, lx, y - th, fx, y + th, LayerColor{219, 30, 50, a}, LayerColor{255, 104, 116, a}); flat(fx - 0.8f, fx, th, LayerColor{255, 214, 210, a});
+        box(m, lx, y - th, fx, y + th, own(LayerColor{219, 30, 50, a}), own(LayerColor{255, 104, 116, a})); flat(fx - 0.8f, fx, th, own(LayerColor{255, 214, 210, a}));
     }
     // shortcut: always the number, not the friend card icon (a picture, these are shapes); a small textured mark if players miss it
     static const float white[3] = {1.f, 1.f, 1.f}, zero[3] = {1.f, 0.45f, 0.43f};
-    const LayerColor rim = o.target ? LayerColor{255, 246, 242, a} : LayerColor{255, 150, 156, a}, dark{10, 4, 12, 0.6f * a}, red{205, 30, 50, a};
+    const LayerColor rim = o.target ? LayerColor{255, 246, 242, a} : own(LayerColor{255, 150, 156, a}), dark{10, 4, 12, 0.6f * a}, red = own(LayerColor{205, 30, 50, a});
     disc(m, bx, y, r * 1.2f, dark, dark); disc(m, bx, y, r + (o.target ? 0.6f : 0.3f), rim, rim); disc(m, bx, y, r - 0.1f, red, red);
     if (o.num > 0) psp_vr::mark_number(o.num, bx, y - r * 0.5f, r, white, white, a, m);
-    if (!o.who.empty()) { const float em = (o.target ? 6.8f : 6.4f) * k; name_mark(m, o.who, lx + 1.2f, y - th - em * 0.95f, em, x1 - lx - 0.2f, LayerColor{255, 168, 172, a}); }
+    if (!o.who.empty()) { const float em = (o.target ? 6.8f : 6.4f) * k; name_mark(m, o.who, lx + 1.2f, y - th - em * 0.95f, em, x1 - lx - 0.2f, own(LayerColor{255, 168, 172, a})); }
     if (o.brv >= 0) psp_vr::mark_number(o.brv, (lx + x1) * 0.5f, y + th + 2.4f * k, o.target ? 7.6f : 6.f, o.brv ? white : zero, o.brv ? white : zero, a, m);
     mark_at(out, pos, top_of(o.actor), std::move(m));
 }

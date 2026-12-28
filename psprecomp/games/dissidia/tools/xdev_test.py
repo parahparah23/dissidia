@@ -75,12 +75,17 @@ def binary_of(work):
 
 
 ANDROID_PKG = 'org.psprecomp.game'
-ANDROID_DEV = '/sdcard/Android/media/%s/game' % ANDROID_PKG
+ANDROID_DEV = os.environ.get('XDEV_ANDROID_DIR', '/sdcard/Android/media/%s/game' % ANDROID_PKG)   # (a device whose game lies in the older Android/data/.../files/game: set it)
 
 
 def find_rp6():
     """adb serial of the RP6 (mdns name adb-c2aba36c..., or 192.168.2.53 / .55 (since 10 Dec) :port, or $XDEV_RP6 = its address); NEVER the Shield (192.168.2.37)."""
     out = subprocess.run(['adb', 'devices'], capture_output=True, text=True, timeout=20).stdout
+    want = os.environ.get('XDEV_ANDROID_SERIAL')   # another Android device by its exact serial (on another PC's USB: ssh -N -L 15037:127.0.0.1:5037 PC, ANDROID_ADB_SERVER_PORT=15037, XDEV_ANDROID_SSH=PC)
+    if want:
+        if any(l.split('\t') == [want, 'device'] for l in out.splitlines()):
+            return want
+        raise RuntimeError('no Android device %s' % want)
     ips = tuple(x + ':' for x in os.environ.get('XDEV_RP6', '192.168.2.53,192.168.2.55').split(','))
     found = [l.split('\t')[0] for l in out.splitlines() if ('c2aba36c' in l or l.startswith(ips)) and l.rstrip().endswith('device')]
     if found:
@@ -246,9 +251,10 @@ class XCopy(m.Copy):
     def start_android(self, ms0, ini, fwd):
         self.serial = find_rp6()
         dev = ANDROID_DEV
+        x = '%s/xdev/%s' % (dev, self.run_id)   # (a folder per run: in Android/data adb cannot delete what the game made there, and a push into a leftover ms0 lands one level too deep)
         if not getattr(XCopy, '_installed', False):   # the APK of the tag-slot build (same commit as the other legs); installed over, nothing cleared
             apk = os.environ.get('XDEV_APK', os.path.expanduser('~/dissidia/tt/dissidia_tt.apk'))
-            r = self.adb('install', '-r', apk)
+            r = self.adb('install', '-r', '--user', 'current', apk)   # (only the profile in use: a plain install adds the app to every profile of the device)
             if 'Success' not in r.stdout:
                 raise RuntimeError('adb install failed: %s' % (r.stdout + r.stderr)[-200:])
             XCopy._installed = True
@@ -264,18 +270,20 @@ class XCopy(m.Copy):
                 log('rp6: the env.txt on the device is a leftover test file, not the user\'s: it will be removed after the run')
                 os.replace(self.env_old, self.env_old + '.leftover'); open(self.env_old + '.none', 'w').close()
         self.adb('shell', 'am force-stop ' + ANDROID_PKG)
-        self.adb('shell', 'rm -rf %s/xdev; mkdir -p %s/xdev; rm -f %s/last_run.log' % (dev, dev, dev))
-        for src, dst in ((ms0, dev + '/xdev/ms0'), (ini, dev + '/xdev/settings.ini')):
+        self.adb('shell', 'rm -rf %s/xdev; mkdir -p %s; rm -f %s/last_run.log' % (dev, x, dev))
+        for src, dst in ((ms0, x + '/ms0'), (ini, x + '/settings.ini')):
             if self.adb('push', src, dst).returncode:
                 raise RuntimeError('adb push failed')
         self.adb('shell', 'chmod -R 777 %s/xdev' % dev)
-        e = self.game_env({}, {'ini': dev + '/xdev/settings.ini', 'ms0': dev + '/xdev/ms0', 'disc0': ''})
+        e = self.game_env({}, {'ini': x + '/settings.ini', 'ms0': x + '/ms0', 'disc0': ''})
         e.pop('PSPRECOMP_DISC0'); e.pop('PSPRECOMP_NO_PADS'); e.pop('SDL_AUDIODRIVER')
         envf = os.path.join(self.out, 'env.txt.xdev')
         open(envf, 'w').write(''.join('%s=%s\n' % kv for kv in e.items()))
         self.adb('push', envf, dev + '/env.txt')
         self.adb('shell', 'chmod 666 ' + dev + '/env.txt')
         self.adb('forward', 'tcp:%d' % m.PORT[self.side], 'tcp:%d' % self.rport)
+        if os.environ.get('XDEV_ANDROID_SSH'):   # the device hangs on another PC's USB: adb's forward listens there, so bring it here (opened now, a port in use before would move the slot)
+            self.procs.append(subprocess.Popen(SSH + ['-N'] + ['-L', '127.0.0.1:%d:127.0.0.1:%d' % (m.PORT[self.side], m.PORT[self.side]), os.environ['XDEV_ANDROID_SSH']], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
         self.adb('shell', 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard')
         self.adb('shell', 'monkey -p %s -c android.intent.category.LAUNCHER 1' % ANDROID_PKG)
         self.procs.append(subprocess.Popen(['adb', '-s', self.serial, 'exec-out', 'tail -F -n +1 %s/last_run.log' % dev], stdout=open(self.log, 'ab'), stderr=subprocess.DEVNULL, start_new_session=True))
@@ -345,7 +353,7 @@ class XCopy(m.Copy):
                 time.sleep(1)
                 subprocess.run(['scp', '-q', '-o', 'BatchMode=yes', '%s:%s' % (host, rp), tga], capture_output=True, timeout=60)
             else:
-                rp = ANDROID_DEV + '/xdev/shot.tga'
+                rp = '%s/xdev/%s/shot.tga' % (ANDROID_DEV, self.run_id)
                 self.cmd('V ' + rp)
                 time.sleep(1)
                 self.adb('pull', rp, tga)
@@ -696,6 +704,25 @@ def in_battle(c):
     return any(x in c.text() for x in m.IN_BATTLE)
 
 
+def lobby_cursor(cs, shots, end):
+    """Every copy's cursor onto Enter Battle (row 5, list state 7): one Down at a time, the next one when the copy's own [TTGB] line shows another row, or after 3 s (a press lost in a slow frame)."""
+    log('lobby: walking every cursor onto Enter Battle')
+    last_down = {}   # side -> (time of the last Down, the row it was pressed on)
+    while time.time() < end:
+        st = [gb_state(c) for c in cs]
+        if all(s and s[1] == 5 and s[2] == 7 for s in st) or any(in_battle(c) for c in cs):
+            return
+        for c, s in zip(cs, st):
+            t, row = last_down.get(c.side, (0, -1))
+            if s and s[2] == 7 and s[1] != 5 and (s[1] != row or time.time() - t > 3.0):
+                c.press('down', gap=0.3)
+                last_down[c.side] = (time.time(), s[1])
+        time.sleep(0.2)
+    for c in cs:
+        (c.shot(shots, 'lobby_stuck') if isinstance(c, XCopy) else m.shot(c, shots, 'lobby_stuck'))
+    raise RuntimeError('lobby: cursor never reached Enter Battle: %s' % ', '.join('%s=%s' % (c.side, gb_state(c)) for c in cs))
+
+
 def lobby_enter(cs, shots):
     """The Battle Lobby -> battle step for N copies, driven by each copy's own log (never blind): 1. every copy walks its cursor onto Enter Battle (row 5, list state 7:
     a Down only when the last [TTGB] line says the cursor is on another row and the previous Down was seen); 2. the MEMBERS press Enter Battle first (Cross only while the
@@ -703,21 +730,7 @@ def lobby_enter(cs, shots):
     another Cross (log-confirmed). A slow copy is waited for by its state, not a timer."""
     t0 = time.time()
     end = t0 + 240 * m.SCALE
-    log('lobby: walking every cursor onto Enter Battle')
-    last_down = {}
-    while time.time() < end:
-        st = [gb_state(c) for c in cs]
-        if all(s and s[1] == 5 and s[2] == 7 for s in st) or any(in_battle(c) for c in cs):
-            break
-        for c, s in zip(cs, st):
-            if s and s[2] == 7 and s[1] != 5 and time.time() - last_down.get(c.side, 0) > 3.0:
-                c.press('down', gap=0.3)
-                last_down[c.side] = time.time()
-        m.nap(1.5)
-    else:
-        for c in cs:
-            (c.shot(shots, 'lobby_stuck') if isinstance(c, XCopy) else m.shot(c, shots, 'lobby_stuck'))
-        raise RuntimeError('lobby: cursor never reached Enter Battle: %s' % ', '.join('%s=%s' % (c.side, gb_state(c)) for c in cs))
+    lobby_cursor(cs, shots, end)
     log('lobby: all cursors on Enter Battle after %.0f s (%s)' % (time.time() - t0, ', '.join('%s=%s' % (c.side, gb_state(c)) for c in cs)))
     for c in cs:
         (c.shot(shots, 'before_enter') if isinstance(c, XCopy) else m.shot(c, shots, 'before_enter'))

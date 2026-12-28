@@ -358,8 +358,8 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     feat.samplerAnisotropy = avail.samplerAnisotropy;
     feat.dualSrcBlend = avail.dualSrcBlend;      // GE blend modes that GL expresses with dual-source
     feat.independentBlend = avail.independentBlend;
-    if (opt.xr) feat.shaderClipDistance = avail.shaderClipDistance;   // headset: both eyes in one draw (psp_ge_shader.cpp)
-    clip_distance_ = feat.shaderClipDistance == VK_TRUE;
+    feat.shaderClipDistance = avail.shaderClipDistance;   // (some shaders write gl_ClipDistance without a headset too: undefined with the feature off)
+    clip_distance_ = opt.xr && feat.shaderClipDistance == VK_TRUE;   // headset: both eyes in one draw (psp_ge_shader.cpp)
     feat.textureCompressionASTC_LDR = avail.textureCompressionASTC_LDR;   // texture packs as ASTC blocks (issue #145; phones have it, desktop GPUs mostly not)
     astc_ldr_ = avail.textureCompressionASTC_LDR == VK_TRUE;
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};

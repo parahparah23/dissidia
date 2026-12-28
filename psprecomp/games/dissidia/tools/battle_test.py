@@ -137,7 +137,9 @@ class Game:
             # the default recorded walk (Squall vs Lightning, stage 12) is replaced by the menu-free start with the same match-up (BT_BOOT=replay: the walk)
             for k, v in fast_boot_env().items():
                 env.setdefault(k, v)
-        self.proc = subprocess.Popen([os.path.join(HERE, 'run.sh'), self.work, '--window', self.window, '--log', self.log], env=env,
+        # (the watcher ends the game's process group when this runner dies, also by SIGTERM / SIGKILL, where no finally runs: games left over slowed every later check)
+        self.proc = subprocess.Popen(['bash', '-c', '(tail --pid="$0" -f /dev/null; kill -TERM -- -$$) & exec "$@"', str(os.getpid()),
+                                      os.path.join(HERE, 'run.sh'), self.work, '--window', self.window, '--log', self.log], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
     def touch_go(self):

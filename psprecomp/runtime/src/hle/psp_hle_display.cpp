@@ -245,6 +245,9 @@ static void hle_sceDisplayWaitVblankStart(
         next = g_vb_anchor + ((now + skew - g_vb_anchor) / g_vb_period + 1) * g_vb_period;
     }
     const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+    // The start's black frames (some 40) do not wait; without a picture after 300 waits the game keeps the normal pace (27 Dec: a game that drew nothing ran at 2,000+ fps under the splash).
+    static std::atomic<int> boot_waits{0};
+    if (g_boot_hurry.load(std::memory_order_relaxed) && boot_waits.fetch_add(1, std::memory_order_relaxed) >= 300) g_boot_hurry.store(false, std::memory_order_relaxed);
     const bool hurry = g_boot_hurry.load(std::memory_order_relaxed) || t_load_hurry > 0;
     if (t_load_hurry > 0) t_load_hurry--;
     if (t_defer && !g_vclock_on && !hurry && now_ms >= g_fast_forward_until_ms.load(std::memory_order_relaxed)) {

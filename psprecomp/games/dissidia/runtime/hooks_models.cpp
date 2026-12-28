@@ -762,6 +762,19 @@ void pool_leak_report(const uint8_t* rdram, const char* tag) {
 struct PoolOwn { uint32_t hdr, hsize, align; int kind, chr, gen; };
 std::map<uint32_t, PoolOwn> g_pown; int g_pown_gen = 0;
 int pown_kind(const char* st) { if (!st || !*st) return 0; if (!std::strcmp(st, "LOAD_FILE_GROUP")) return 1; if (!std::strcmp(st, "spawn_fighter")) return 2; if (!std::strcmp(st, "portrait_for")) return 3; return 0; }
+// Its header is written with the game's first request for the texture heap, not with the first one that does not fit: in an online battle that one can come in a guessed
+// frame (a tag-in, a form change), whose undo wiped the header while g_ov_heap stayed set. Every later request then failed (missing textures, display lists into empty
+// memory) for the rest of the session. PSPRECOMP_TEXHEAP_LAZY_OLD=1 = with the first request that does not fit.
+void make_tex_overflow(uint8_t* rdram, const recomp_context& at, uint32_t size) {
+    if (g_ov_heap) return;
+    reserve_tex_overflow();
+    if (!g_ov_block) return;
+    recomp_context c2 = at;
+    c2.r[4] = static_cast<int32_t>(g_ov_block); c2.r[5] = static_cast<int32_t>(kOverflowSize); c2.r[6] = static_cast<int32_t>(kVramHeapName); c2.r[7] = 0x40;
+    g_orig_heap_init(rdram, &c2);
+    g_ov_heap = g_ov_block;
+    std::fprintf(stderr, "[MODELS] tag team texture overflow heap %u B at 0x%08X (first request: %u B)\n", kOverflowSize, g_ov_heap, size);
+}
 void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_smallobj_block && static_cast<uint32_t>(ctx->r[4]) == battle_heap() && static_cast<uint32_t>(ctx->r[5]) == kFieldTmpSize) ctx->r[5] = static_cast<int32_t>(kFieldTmpSize + field_tmp_extra());   // (see kFieldTmpSize)
     const uint32_t heap = static_cast<uint32_t>(ctx->r[4]), size = static_cast<uint32_t>(ctx->r[5]);
@@ -778,6 +791,8 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (hc_on(heap)) hc_verify(rdram, heap, "before an allocation");
     const recomp_context saved = *ctx;
+    static const bool ov_lazy = ENV_HOT("PSPRECOMP_TEXHEAP_LAZY_OLD") != nullptr;
+    if (heap == kVramHeap && g_tt_pool_extra && !ov_lazy) make_tex_overflow(rdram, saved, size);
     if (fileheap_watch() && heap == fileheap_watch() && size >= 0x70000u) {   // debug: the block chain before the loading step's 544 KB file read
         const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(heap)); const uint32_t end = h[1];
         std::fprintf(stderr, "[HEAPDUMP] heap %08X end %08X hint %08X chain:", heap, end, h[4]);
@@ -807,16 +822,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (heap == kVramHeap && dissidia_rb_resim_active()) g_rb_tex_event = true;   // (rollback.cpp diagnostic PSPRECOMP_ROLLBACK_TEXSWAP_DUMP)
     if (heap == kVramHeap && texheap_log()) std::fprintf(stderr, "[TEXHEAP] alloc %u -> vram %08X ra %08X frame %llu%s bt%s\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, static_cast<unsigned long long>(g_hc_frame), dissidia_rb_resim_active() ? " RESIM" : "", vheap_bt(rdram, static_cast<uint32_t>(saved.r[29])).c_str());
     if (ctx->r[2] == 0 && size != 0 && g_tt_pool_extra && heap == kVramHeap) {   // the texture heap is full: overflow into RAM
-        if (!g_ov_heap) {
-            reserve_tex_overflow();
-            if (g_ov_block) {
-                recomp_context c2 = saved;
-                c2.r[4] = static_cast<int32_t>(g_ov_block); c2.r[5] = static_cast<int32_t>(kOverflowSize); c2.r[6] = static_cast<int32_t>(kVramHeapName); c2.r[7] = 0x40;
-                g_orig_heap_init(rdram, &c2);
-                g_ov_heap = g_ov_block;
-                std::fprintf(stderr, "[MODELS] tag team texture overflow heap %u B at 0x%08X (first request: %u B)\n", kOverflowSize, g_ov_heap, size);
-            }
-        }
+        make_tex_overflow(rdram, saved, size);
         if (g_ov_heap) {
             recomp_context c3 = saved;
             c3.r[4] = static_cast<int32_t>(g_ov_heap);
@@ -1363,7 +1369,58 @@ static void chunk_find_hook(uint8_t* rdram, recomp_context* ctx) {
     if (n >= g.at.size()) { g.parent = 0; g_orig_chunk_find(rdram, ctx); return; }
     ctx->r[2] = ctx->r[4] = static_cast<int32_t>(g.at[n]); ctx->r[6] = ctx->r[8] = -1; ctx->r[7] = static_cast<int32_t>(g.end);
 }
+// ---- The drawing lists' room ----
+// The renderer (FUN_088665F0) takes two buffers of 0x58400 B at boot and builds each picture's display list in them in turn (FUN_0886598C ->
+// FUN_0899F5A4, the start of a list). Nothing checks the end: sized for two fighters, a 10-player match runs past it. The first buffer's end is the
+// second's head (the GE then reads vertices as commands, [GE_GARBAGE_END]); behind the second lies the data archive's file object, and with its vtable
+// overwritten the next character load reads nothing and works through stale bytes (27 Dec: 23 s frozen at a tag-in). The lists are built in a host
+// block 4x the size instead; the game's own two buffers stay allocated, unused. Taken at boot on every copy, the opt-out included: the later blocks'
+// addresses must be the same everywhere. PSPRECOMP_GELIST_OLD=1 = retail buffers.
+constexpr uint32_t kGuListSize = 0x58400u, kGuListRoom = kGuListSize * 4u, kGuCtxPtr = 0x09AF6830u, kGuRenderer = 0x089D5EC0u;
+uint32_t g_gulist_block = 0, g_gulist_own[2] = {};   // g_gulist_own: the two retail buffers
+FuncPtr g_orig_gu_start = nullptr, g_orig_gu_finish = nullptr, g_gu_getmem = nullptr, g_orig_rend_free = nullptr;
+void gu_start_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_0899F5A4(context, buffer, size)
+    static const bool old = ENV_HOT("PSPRECOMP_GELIST_OLD") != nullptr, nodraw = ENV_HOT("PSPRECOMP_TEST_NODRAW_LISTS") != nullptr;
+    const bool ours = static_cast<uint32_t>(ctx->r[6]) == kGuListSize;
+    if (ours && g_gulist_block && !old) {
+        const uint32_t rend = static_cast<uint32_t>(MEM_W(rdram, kGuRenderer)), which = static_cast<uint32_t>(MEM_W(rdram, rend + 0x8C0u)) & 1u;
+        ctx->r[5] = static_cast<int32_t>(g_gulist_block + which * kGuListRoom); ctx->r[6] = static_cast<int32_t>(kGuListRoom);
+        // The renderer sends the list by its own pointer (FUN_08865918: buffer[which]), so that one moves too; left alone (TEST_NODRAW_LISTS) nothing is drawn (27 Dec: splash for ever).
+        if (!nodraw) {
+            const uint32_t was = static_cast<uint32_t>(MEM_W(rdram, rend + which * 4u));
+            if (was != static_cast<uint32_t>(ctx->r[5])) { g_gulist_own[which] = was; MEM_W_WRITE(rdram, rend + which * 4u, ctx->r[5]); }
+        }
+    }
+    g_orig_gu_start(rdram, ctx);
+    // PSPRECOMP_TEST_GELIST_PAD=<bytes>:<from list>: test aid, every list is that much longer (sceGuGetMemory: the GE jumps over it)
+    static const char* e = ENV_HOT("PSPRECOMP_TEST_GELIST_PAD"); static unsigned pad = 0, from = 0, n = 0;
+    if (static const bool on = e && std::sscanf(e, "%u:%u", &pad, &from) == 2; on && ours && g_gu_getmem && n++ >= from) { recomp_context c = *ctx; c.r[4] = static_cast<int32_t>(pad); g_gu_getmem(rdram, &c); }
+}
+void gu_finish_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_089A00D8: the list is complete (context: +4 start, +8 next free byte, +12 size)
+    if (const uint32_t c = static_cast<uint32_t>(MEM_W(rdram, kGuCtxPtr))) {
+        const uint32_t room = static_cast<uint32_t>(MEM_W(rdram, c + 12u)), used = static_cast<uint32_t>(MEM_W(rdram, c + 8u)) - static_cast<uint32_t>(MEM_W(rdram, c + 4u));
+        static uint32_t peak = 0; static int over = 0;
+        if (room >= kGuListSize) {
+            if (used > room && over++ < 20) std::fprintf(stderr, "[GELIST] OVERRUN: a picture's drawing list took %u B, its buffer has %u B: what lies behind it is overwritten\n", used, room);
+            if (used > peak + 0x8000u) { peak = used; std::fprintf(stderr, "[GELIST] longest drawing list so far: %u B of %u B (retail room %u B)\n", used, room, kGuListSize); }
+        }
+    }
+    g_orig_gu_finish(rdram, ctx);
+}
+void rend_free_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_0886676C(renderer), the game's end: it frees buffer[0] and [1], so they are its own again
+    const uint32_t rend = static_cast<uint32_t>(ctx->r[4]);
+    for (uint32_t i = 0; i < 2; i++) if (g_gulist_own[i] && static_cast<uint32_t>(MEM_W(rdram, rend + i * 4u)) == g_gulist_block + i * kGuListRoom) MEM_W_WRITE(rdram, rend + i * 4u, static_cast<int32_t>(g_gulist_own[i]));
+    g_orig_rend_free(rdram, ctx);
+}
+void gulist_install() {
+    g_orig_gu_start = psp_dispatch_probe_lookup(0x0899F5A4u); g_orig_gu_finish = psp_dispatch_probe_lookup(0x089A00D8u); g_gu_getmem = psp_dispatch_probe_lookup(0x089A00F4u);
+    if (!g_orig_gu_start || !g_orig_gu_finish) { std::fprintf(stderr, "[GELIST] hooks NOT installed (a target function is missing)\n"); return; }
+    if (!(g_gulist_block = psp_kmem_bump_alloc_hi(2u * kGuListRoom, "DRAWING_LISTS"))) std::fprintf(stderr, "[GELIST] no room for the bigger drawing lists: retail buffers\n");
+    if ((g_orig_rend_free = psp_dispatch_probe_lookup(0x0886676Cu))) psp_dispatch_register(0x0886676Cu, rend_free_hook);
+    psp_dispatch_register(0x0899F5A4u, gu_start_hook); psp_dispatch_register(0x089A00D8u, gu_finish_hook);
+}
 void dissidia_models_install() {
+    gulist_install();
     g_orig_chunk_find = psp_dispatch_probe_lookup(0x089B49F4u); g_orig_build[0] = psp_dispatch_probe_lookup(0x089B54E4u); g_orig_build[1] = psp_dispatch_probe_lookup(0x089B72F4u);
     if (g_orig_chunk_find && g_orig_build[0] && g_orig_build[1] && !ENV_HOT("PSPRECOMP_GUEST_MEMCPY_OLD")) {
         psp_dispatch_register(0x089B54E4u, build_hook<0>); psp_dispatch_register(0x089B72F4u, build_hook<1>); psp_dispatch_register(0x089B49F4u, chunk_find_hook);

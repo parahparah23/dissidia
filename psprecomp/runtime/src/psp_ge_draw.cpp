@@ -1739,9 +1739,28 @@ static void read_tex_halves(std::vector<DecodedVertex>& d, const GeState& st, in
     }
 }
 
+static std::mutex g_shift_mu; static std::vector<GeDrawShift> g_shifts; static std::atomic<int> g_shift_n{0}; static std::atomic<uint64_t> g_shifted{0};
+void ge_draw_set_shifts(const GeDrawShift* s, int n) {
+    if (n <= 0 && !g_shift_n.load(std::memory_order_relaxed)) return;
+    std::lock_guard<std::mutex> lk(g_shift_mu);
+    g_shifts.assign(s, s + std::max(n, 0)); g_shift_n.store(std::max(n, 0), std::memory_order_relaxed);
+}
+uint64_t ge_draw_shifted() { return g_shifted.load(std::memory_order_relaxed); }
+static void shift_world(float* w) {
+    std::lock_guard<std::mutex> lk(g_shift_mu);
+    for (const GeDrawShift& s : g_shifts) {
+        bool here = true;
+        for (int i = 0; i < 3 && here; i++) here = std::fabs(w[9 + i] - s.at[i]) <= 1e-3f + 2e-4f * std::fabs(s.at[i]);   // (a matrix word has 24 of a float's 32 bits)
+        if (!here) continue;
+        for (int i = 0; i < 3; i++) w[9 + i] += s.by[i];
+        g_shifted.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+}
 static void build_xf(const GeState& st, Xf3D& x) {
     const uint32_t vt = st.vertex_type;
     std::memcpy(x.world, st.world_matrix, sizeof x.world);
+    if (g_shift_n.load(std::memory_order_relaxed)) shift_world(x.world);
     std::memcpy(x.view, st.view_matrix, sizeof x.view);
     std::memcpy(x.proj, st.proj_matrix, sizeof x.proj);
     if (const float wx = draw_wide_x(st); wx != 1.0f) {   // clip.x = row 0 of the projection

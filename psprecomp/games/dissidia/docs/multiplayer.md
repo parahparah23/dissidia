@@ -769,6 +769,12 @@ copies must run it. Only differences in memory are stored or sent.
   `PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS` (default 70; 0 = off): the stage glides, only the enemy snaps. View only (the final eye / target on the stack,
   like the stick turn; never in a re-simulated pass); a jump over 2.5 m (a cut) goes through. `[CAMRB]` counts the smoothed corrections. 90 fps,
   80 ms one way +-25, 2 % loss: camera jerk of the 5 drawn frames after a rollback 0.36 -> 0.19 (p95 1.5 -> 1.0; no rollback: 0.03), 0 differing checks.
+- **Fighter smoothing after a rollback** (28 Dec, user: "going back and forth every few frames of movement"): a correction put the other fighters where they
+  really are in one frame, against the direction they moved. rollback.cpp `glide` takes each fighter's place before and after the re-simulation and hands the
+  renderer the difference (`ge_draw_set_shifts`: added to the draws whose world matrix stands at that fighter), fading out with
+  `PSPRECOMP_ROLLBACK_GLIDE_MS` (default 70, as the camera; 0 = off). The overhead bars, target lines and mini map follow (`dissidia_rb_glide`). View only, the
+  game's memory is not touched; a correction over 3.5 m (a teleport) and a resync go through. `PSPRECOMP_ROLLBACK_GLIDE_LOG=1`: `[RBGLIDE]`. Check
+  `mp_rb_glide` (`PSPRECOMP_NET_SIMLAG=40,15,0`): largest jolt 0.905 -> 0.410 m, 0 differing checks; fails with `PSPRECOMP_ROLLBACK_GLIDE_MS=0`.
 - **The interrupted frame draws nothing** (drawn-only frames; with the frame replay the list is sent at the end of its own frame, frame-rate.md "Input",
   and no rollback comes between): a frame's display list is enqueued in the next pass, and a rollback runs at that pass's start, so
   the list of the frame it interrupted was built before it and run after it. The undo and the re-simulated passes had changed what that list

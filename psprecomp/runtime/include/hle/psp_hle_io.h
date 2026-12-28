@@ -1,4 +1,5 @@
 #pragma once
+#include "hle/psp_file_seek.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -46,6 +47,7 @@ struct PspFileDesc {
     // Opened with PSP_O_NPDRM (0x40000000): downloadable content. Its completion callback is not run inside sceIoSetAsyncCallback
     // (see hle_sceIoSetAsyncCallback) but at the game's next callback check, as on the PSP.
     bool npdrm_open = false;
+    PspSeekOwners seeks{};   // whose seek the next read belongs to (not for slices)
 };
 
 // Initialize I/O subsystem

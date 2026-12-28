@@ -115,3 +115,26 @@ who drives the slot fighters (F23 / F24), the old Group Battle menu flashing thr
   - Picks: decompile retail's Player Select and call it properly (no spare-row / muted-sender tricks).
   - Order: design doc first (repo docs/own-session.md + a live Claude Doc), FFA first, then N-of-M teams, then rotation / 10+.
 - 15 Dec: #232 design written: docs/own-session.md (+ Claude Doc https://claude.ai/artifact/XvttYMB9SEK2VZmDy4pZwR). Next: its spikes 0.1-0.3.
+- 27 Dec, picks without a retail row (user, five players online: "P5 cannot add its tag-in. it just shows up as none"):
+  - Cause: retail's party table is two columns of five rows. Seats 1, 3 and 5 share a column: three mains and three tag-ins need six rows, `ffa_inject_layout`
+    keeps five. The pick was in P5's beacon all the time, but the players screen read the tag-in from the row only, the battle's order list took a rowless
+    pick only with FIGHTERS above 2, and the owner's record travels in the table's rows, so such a fighter would have come from each machine's own save.
+    The 12-player check picks mains only and the six-player one did not look at the tag-ins, so neither saw it.
+  - Now: the players screen falls back to the beacon's tag-in. At Enter Battle each player builds the record of every pick of his that has no row (mains past
+    the tenth fighter too) with the game's own function (`dissidia_tagteam_rowless_rows`), sends it with his rows, and the host puts all of them behind the
+    party table it sends to everyone (`own_session.cpp`, `[ROWLESS]` lines). The battle takes a rowless main or tag-in only from that shared set, so no two machines can
+    differ. No such pick = the same packets as before. No limit of its own: a full room's 16 x 5 picks fit.
+  - Opt-out `PSPRECOMP_TAGTEAM_ROWLESS_OLD=1`; check `mp_ffa_rowless`.
+- 27 Dec, how many play (user: "I started a FFA with 5 devices, why is there only 4 fighters", "there needs to be no limit", "6 fighters at once should be the max for FFA, no limit in the menus"):
+  - At most six fighters are on the stage at once (what is tested). Five players now get six places too (it took six players before): `PSPRECOMP_TAGTEAM_STAGE5_OLD=1`.
+  - The players screen has a row for every player in the room (it stopped at six, so players 7 and up could not pick at all, `ffa_seats_max`), and the Battle
+    Lobby lists all of them ("On stage 6 of 8").
+  - With more players than places the host sends all seats with the roster ('W'), every seat its own team, and the Teams modes' rotation runs
+    (`ffa_queue`): a fallen fighter's own tag-in comes first; a player with none left makes room for the next waiting seat, whoever that is.
+    Opt-out for these: `PSPRECOMP_TAGTEAM_FFAQUEUE_OLD=1`. Check `mp_ffa_queue` (8 copies).
+  - A main the save has not unlocked (Lv 0) empties its whole column in retail's record. The menus do not offer one; tests that pick by event must avoid it (char 23 in the test save).
+- 27 Dec, a forfeit with others still in (user: "I forfit the match on rp6 and everyone is still in, and for some reason they all control terra on their screen only"):
+  - Cause: retail's link check `FUN_08907C0C` runs every frame. The host asks for every member of the match, a member for the host, and one who has left the group
+    is a lost connection: the copy closes its link. The fight then went on offline on every screen, and offline this player drives the first slot fighter.
+  - Now a player who forfeited is left out of that check (`link_check_hook`, tagteam_net.cpp); a connection really lost is still seen. A forfeit by a player who waits for a place takes him out of the line.
+    Opt-out `PSPRECOMP_TTPAUSE_LINKCHECK_OLD=1`; check `mp_ffa_forfeit` (one player and then the room's host forfeit, the other two play on in sync).

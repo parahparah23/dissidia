@@ -958,6 +958,13 @@ target_compile_options(test_callbacks PRIVATE -O2 -Wall -Wextra)
 target_link_libraries(test_callbacks PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
 add_test(NAME callback_tests COMMAND test_callbacks)
 
+# Two threads that read one open file, each with a seek of its own.
+add_executable(test_file_seek tests/test_file_seek.cpp)
+target_include_directories(test_file_seek PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_options(test_file_seek PRIVATE -O2 -Wall -Wextra)
+target_link_libraries(test_file_seek PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
+add_test(NAME file_seek_tests COMMAND test_file_seek)
+
 # The read ahead: what is read, the wait for the game's own reads, the limit, missing files, the end of the thread.
 add_executable(test_readahead tests/test_readahead.cpp src/psp_readahead.cpp)
 target_include_directories(test_readahead PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)

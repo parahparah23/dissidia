@@ -20,17 +20,18 @@ const Action kActions[] = {
     {"cross", "Cross", K_CROSS},          {"circle", "Circle", K_CIRCLE},    {"square", "Square", K_SQUARE},     {"triangle", "Triangle", K_TRI},
     {"l", "L", K_L},                      {"r", "R", K_R},                   {"start", "Start", K_START},        {"select", "Select", K_SELECT},
     {"up", "D-pad Up", K_UP},             {"down", "D-pad Down", K_DOWN},    {"left", "D-pad Left", K_LEFT},     {"right", "D-pad Right", K_RIGHT},
+    {"r2", "R2", K_R2},
     {"camera", "Camera re-center", CAM},
     {"dodge", "Dodge (R + Cross)", K_R | K_CROSS},          {"dash", "Dash (R + Triangle)", K_R | K_TRI},
     {"exmode", "EX Mode (R + Square)", K_R | K_SQUARE},     {"summon", "Summon (R + Circle)", K_R | K_CIRCLE},
     {"brave", "Brave assist (L + Circle)", K_L | K_CIRCLE}, {"hpassist", "HP assist (L + Square)", K_L | K_SQUARE},
 };
 const int kNumActions = int(sizeof kActions / sizeof *kActions);
-const int kNumBasic = 12;
+const int kNumBasic = 13;
 
 namespace {
 std::mutex g_mu;
-bool g_swap_ab = false, g_lr = false;
+bool g_swap_ab = false, g_lr = false, g_r2_on = false;
 uint32_t g_l2 = K_L, g_r2 = K_R;
 std::map<std::string, Layout> g_layouts;
 std::string g_vr_guid;
@@ -66,6 +67,7 @@ Layout make_default(const std::string& guid = "") {
     l.in[SDL_CONTROLLER_BUTTON_RIGHTSTICK] = CAM;
     l.in[I_LT] = g_lr ? K_L : g_l2;
     l.in[I_RT] = g_lr ? K_R : g_r2;
+    if (g_r2_on) l.in[SDL_CONTROLLER_BUTTON_LEFTSTICK] = K_R2;
     if (!guid.empty() && guid == g_vr_guid) {
         l.in[SDL_CONTROLLER_BUTTON_LEFTSHOULDER] = K_L; l.in[SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] = K_R;
         l.in[I_LT] = K_R | K_TRI; l.in[I_RT] = K_R | K_CROSS; l.in[SDL_CONTROLLER_BUTTON_LEFTSTICK] = K_SELECT;
@@ -102,12 +104,14 @@ Layout string_to_layout(const std::string& s, const std::string& guid) {
 
 // ---- keyboard ----
 std::vector<KeyBind> default_keys() {
-    return {{SDLK_UP, K_UP}, {SDLK_RIGHT, K_RIGHT}, {SDLK_DOWN, K_DOWN}, {SDLK_LEFT, K_LEFT},
+    std::vector<KeyBind> keys = {{SDLK_UP, K_UP}, {SDLK_RIGHT, K_RIGHT}, {SDLK_DOWN, K_DOWN}, {SDLK_LEFT, K_LEFT},
             {SDLK_x, K_CROSS}, {SDLK_RETURN, K_CROSS}, {SDLK_z, K_CIRCLE}, {SDLK_a, K_SQUARE}, {SDLK_s, K_TRI},
             {SDLK_q, K_L}, {SDLK_w, K_R}, {SDLK_SPACE, K_START}, {SDLK_TAB, K_SELECT},
             // One key for a move that takes two buttons at once (both go down in the same pad read, which the game needs: R held first blocks instead).
             {SDLK_d, K_R | K_CROSS}, {SDLK_f, K_R | K_TRI}, {SDLK_e, K_R | K_SQUARE}, {SDLK_v, K_R | K_CIRCLE},
             {SDLK_1, K_L | K_CIRCLE}, {SDLK_2, K_L | K_SQUARE}, {SDLK_c, CAM}};
+    if (g_r2_on) keys.push_back({SDLK_r, K_R2});
+    return keys;
 }
 void load_keys_locked() {
     if (g_keys_loaded) return;
@@ -157,6 +161,11 @@ void set_defaults(bool swap_ab, bool lr_triggers, uint32_t l2, uint32_t r2) {
     g_layouts.clear();
 }
 void set_vr_pad(const std::string& guid) { std::lock_guard<std::mutex> lk(g_mu); g_vr_guid = guid; g_layouts.erase(guid); }   // (called from the render thread)
+void set_r2_default(bool on) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_r2_on = on;
+    g_layouts.clear(); g_keys_loaded = false;
+}
 Layout default_layout() { std::lock_guard<std::mutex> lk(g_mu); return make_default(); }
 Layout layout(const std::string& guid) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -231,7 +240,7 @@ int action_of_mask(uint32_t mask) {
 std::string mask_name(uint32_t mask) {
     const int a = action_of_mask(mask);
     if (a >= 0) return kActions[a].label;
-    static const struct { uint32_t bit; const char* n; } nm[] = {{K_L, "L"}, {K_R, "R"}, {K_UP, "Up"}, {K_DOWN, "Down"}, {K_LEFT, "Left"}, {K_RIGHT, "Right"},
+    static const struct { uint32_t bit; const char* n; } nm[] = {{K_L, "L"}, {K_R, "R"}, {K_R2, "R2"}, {K_UP, "Up"}, {K_DOWN, "Down"}, {K_LEFT, "Left"}, {K_RIGHT, "Right"},
         {K_CROSS, "Cross"}, {K_CIRCLE, "Circle"}, {K_SQUARE, "Square"}, {K_TRI, "Triangle"}, {K_START, "Start"}, {K_SELECT, "Select"}};
     std::string r;
     for (auto& e : nm) if (mask & e.bit) { if (!r.empty()) r += " + "; r += e.n; }

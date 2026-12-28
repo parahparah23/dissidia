@@ -536,7 +536,7 @@ static bool alloc_buffer(Buffer& b, size_t size, VkBufferUsageFlags usage, bool 
     bi.size = size ? size : 16; bi.usage = usage; bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VmaAllocationCreateInfo ai{};
     ai.usage = cpu_read ? VMA_MEMORY_USAGE_GPU_TO_CPU : VMA_MEMORY_USAGE_CPU_TO_GPU;
-    if (!cpu_read) ai.memoryTypeBits = write_types();
+    if (!cpu_read) { ai.memoryTypeBits = write_types(); ai.requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT; }   // (writes are never flushed; phones also have a type that needs it)
     ai.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
     VmaAllocationInfo info{};
     if (vmaCreateBuffer(g().vma, &bi, &ai, &b.buf, &b.alloc, &info) != VK_SUCCESS) { b = Buffer{}; return false; }

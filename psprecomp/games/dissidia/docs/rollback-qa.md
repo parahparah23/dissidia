@@ -951,7 +951,8 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
   46,900 after it in one run of six. Check `mp_rb_relearn`. On the RP6 over mobile data (round trip 115 ms, jitter 77 ms, 23 Dec): a repair
   after the tag-ins took 1.2 s with 54 line groups, and a 10,900 frame free-for-all ended with 0 mismatches. A real split made on the RP6 (`PSPRECOMP_ROLLBACK_CORRUPT=1650`, 40 frames)
   was repaired in 1.8 s with 82 line groups, and the rest of the fault in 1.2 s. The opt-out was not measured on the device (that run stopped in the lobby). `xdev_test.py` with `XDEV_SERVER=<relay host:port>` runs such a test
-  with a device outside this network.
+  with a device outside this network. A phone on another PC's USB: `ssh -N -L 15037:127.0.0.1:5037 PC`, `ANDROID_ADB_SERVER_PORT=15037 XDEV_ANDROID_SERIAL=<serial> XDEV_ANDROID_SSH=PC`,
+  and `XDEV_ANDROID_DIR` when its game lies in the older `Android/data/org.psprecomp.game/files/game`.
 - A checked structure's first and last line hold other words too (the next heap block's header with its size). They were patched word by word like the structure; now they follow
   the ordinary line rule (kept when a pointer among them differs or the line is not patchable by itself). Found by reading, no failure was traced to it.
   `PSPRECOMP_ROLLBACK_RS_SIDE_OLD=1` = old.
@@ -1068,6 +1069,17 @@ on-screen byte as it was ("patched [1 1 0] final [0 1 0]"); NETSYNC 2855 frames,
 - NETSYNC: 0 mismatches.
 
 Opt-out: `PSPRECOMP_TTRB_EVDELAY_OLD=1`. Check: `tagteam_test.py` `mp_rb_event_delay` (fix PASS; opt-out FAIL with 12.4 s held for tag events).
+
+**A slow link and this copy's own words** (28 Dec, a phone and the RP6 on one mobile connection, ping 400-800 ms in bursts: "the game freezes every few seconds and the HUD disappears"). A copy samples no new
+word once its words run `WINDOW_MAX` (16) ahead of what a member has. `dispatch_hook` answered 'wait' at once for such a frame, 18-60 times per 5 s in the bursts. That answer drops the game into its loading loop:
+the picture stands still, the HUD is not drawn, and the next frames are delivered one by one outside a root pass. It now waits in the pass until the member catches up, up to 2 s, as for a late word. The wait covers every word
+the frame needs, not only the next one. The hold itself stays: it is the link's. Opt-out `PSPRECOMP_TTLOCK_OWNWAIT_OLD=1`. Check `mp_rb_slow_link` (`PSPRECOMP_NET_SIMLAG=250,150,5`): 0 frames held and 0 delivered in the
+loading loop; the opt-out holds 271 and delivers 20 there.
+
+**The texture overflow heap wiped by an undo** (28 Dec, `mp_rb_gewalk`: "a list ran into data" on some runs only). The tag team texture overflow heap (0x20800000) was made with the first request that did not fit in
+VRAM. In an online battle that request can come in a guessed frame. The undo then took the heap's header back while the host's "heap exists" word stayed set. All later requests failed (36-45 per copy) for the rest of the
+session: missing textures and drawing lists into empty memory. The header is now written with the game's first request for the texture heap, while the battle loads. Opt-out `PSPRECOMP_TEXHEAP_LAZY_OLD=1`; check
+`mp_rb_gewalk` (heap made before the battle, no failed request).
 
 **Worst case** (the user's bar: 600 ms ping spikes and 50 % loss). The new test aid `PSPRECOMP_NET_SIMSPIKE=<extra one-way ms>,<length ms>,<every ms>` holds every received game packet that much longer, in order, during each spike; on both copies, 300 ms each gives a 600 ms ping. The lag is applied from the battle start through `PSPRECOMP_NET_SIMLAG_FILE`, written by `~/dissidia/rbqa1211/scripts/lag_at_battle.sh`. Results:
 
@@ -1702,6 +1714,7 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     at 4322 on B (kept through B's re-simulation of 4321..4322) and at 4337 on A, its 312 / 313 between them; the emitter slots differ from then on. The
     fighter blocks agreed at the check (1 of 70 fields), so this is not a wrong pad word on the fighter. Open. Next: TTRB_SNAP on all 10 copies (SNAP_HI
     0BE00000) around such a split and diff slotC's motion / timeline state at 4321-4322 (ttsnap_diff.py --copies A,B).
+    Seen again 27 Dec (`mp_soak_teams10`, frames 4607-4609, copies E and F against the other 8, 8 of ~40,000 frames; equal again without a resync). Still open.
   - **A guest's FFA players screen kept the room before's state (fixed 20 Dec, `PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD`, plan Task 13).** `ffao_tick` runs only
     inside the online flow, so a guest that left a room for the menus and joined a new one never passed its "screen gone" resets: in round 2 of
     `mp_menus --newroom` its cursor sat on READY (its own READY flag from the room before was still set: a ready row locks the cursor there), and the tool
