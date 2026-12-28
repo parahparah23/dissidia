@@ -762,6 +762,19 @@ void pool_leak_report(const uint8_t* rdram, const char* tag) {
 struct PoolOwn { uint32_t hdr, hsize, align; int kind, chr, gen; };
 std::map<uint32_t, PoolOwn> g_pown; int g_pown_gen = 0;
 int pown_kind(const char* st) { if (!st || !*st) return 0; if (!std::strcmp(st, "LOAD_FILE_GROUP")) return 1; if (!std::strcmp(st, "spawn_fighter")) return 2; if (!std::strcmp(st, "portrait_for")) return 3; return 0; }
+// Its header is written with the game's first request for the texture heap, not with the first one that does not fit: in an online battle that one can come in a guessed
+// frame (a tag-in, a form change), whose undo wiped the header while g_ov_heap stayed set. Every later request then failed (missing textures, display lists into empty
+// memory) for the rest of the session. PSPRECOMP_TEXHEAP_LAZY_OLD=1 = with the first request that does not fit.
+void make_tex_overflow(uint8_t* rdram, const recomp_context& at, uint32_t size) {
+    if (g_ov_heap) return;
+    reserve_tex_overflow();
+    if (!g_ov_block) return;
+    recomp_context c2 = at;
+    c2.r[4] = static_cast<int32_t>(g_ov_block); c2.r[5] = static_cast<int32_t>(kOverflowSize); c2.r[6] = static_cast<int32_t>(kVramHeapName); c2.r[7] = 0x40;
+    g_orig_heap_init(rdram, &c2);
+    g_ov_heap = g_ov_block;
+    std::fprintf(stderr, "[MODELS] tag team texture overflow heap %u B at 0x%08X (first request: %u B)\n", kOverflowSize, g_ov_heap, size);
+}
 void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_smallobj_block && static_cast<uint32_t>(ctx->r[4]) == battle_heap() && static_cast<uint32_t>(ctx->r[5]) == kFieldTmpSize) ctx->r[5] = static_cast<int32_t>(kFieldTmpSize + field_tmp_extra());   // (see kFieldTmpSize)
     const uint32_t heap = static_cast<uint32_t>(ctx->r[4]), size = static_cast<uint32_t>(ctx->r[5]);
@@ -778,6 +791,8 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (hc_on(heap)) hc_verify(rdram, heap, "before an allocation");
     const recomp_context saved = *ctx;
+    static const bool ov_lazy = ENV_HOT("PSPRECOMP_TEXHEAP_LAZY_OLD") != nullptr;
+    if (heap == kVramHeap && g_tt_pool_extra && !ov_lazy) make_tex_overflow(rdram, saved, size);
     if (fileheap_watch() && heap == fileheap_watch() && size >= 0x70000u) {   // debug: the block chain before the loading step's 544 KB file read
         const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(heap)); const uint32_t end = h[1];
         std::fprintf(stderr, "[HEAPDUMP] heap %08X end %08X hint %08X chain:", heap, end, h[4]);
@@ -807,16 +822,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (heap == kVramHeap && dissidia_rb_resim_active()) g_rb_tex_event = true;   // (rollback.cpp diagnostic PSPRECOMP_ROLLBACK_TEXSWAP_DUMP)
     if (heap == kVramHeap && texheap_log()) std::fprintf(stderr, "[TEXHEAP] alloc %u -> vram %08X ra %08X frame %llu%s bt%s\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, static_cast<unsigned long long>(g_hc_frame), dissidia_rb_resim_active() ? " RESIM" : "", vheap_bt(rdram, static_cast<uint32_t>(saved.r[29])).c_str());
     if (ctx->r[2] == 0 && size != 0 && g_tt_pool_extra && heap == kVramHeap) {   // the texture heap is full: overflow into RAM
-        if (!g_ov_heap) {
-            reserve_tex_overflow();
-            if (g_ov_block) {
-                recomp_context c2 = saved;
-                c2.r[4] = static_cast<int32_t>(g_ov_block); c2.r[5] = static_cast<int32_t>(kOverflowSize); c2.r[6] = static_cast<int32_t>(kVramHeapName); c2.r[7] = 0x40;
-                g_orig_heap_init(rdram, &c2);
-                g_ov_heap = g_ov_block;
-                std::fprintf(stderr, "[MODELS] tag team texture overflow heap %u B at 0x%08X (first request: %u B)\n", kOverflowSize, g_ov_heap, size);
-            }
-        }
+        make_tex_overflow(rdram, saved, size);
         if (g_ov_heap) {
             recomp_context c3 = saved;
             c3.r[4] = static_cast<int32_t>(g_ov_heap);

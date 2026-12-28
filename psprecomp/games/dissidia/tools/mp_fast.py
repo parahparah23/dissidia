@@ -328,8 +328,12 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
     log('both copies picked their fighter')
     time.sleep(1.5 if pick_old() or not tag else 0.5)
     S.shot('before_enter')
-    for c in both:
-        S.press(c, 'down', 'down', 'down', 'down', 'down', gap=0.3)
+    import xdev_test as x
+    if all(x.gb_state(c) for c in both):   # (five blind Downs: one lost in a slow frame opened the picker of another row, and the battle never started)
+        x.lobby_cursor(both, S.shots, time.time() + 60 * m.SCALE)
+    else:                                  # an older build logs no state line
+        for c in both:
+            S.press(c, 'down', 'down', 'down', 'down', 'down', gap=0.3)
     for c in both:
         S.press(c, 'cross')                                                                                              # Enter Battle
     end = time.time() + 90 * m.SCALE

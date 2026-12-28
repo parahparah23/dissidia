@@ -588,7 +588,7 @@ def check_lock_tap2(a, out):
     sc = os.path.join(out, 'script.txt')
     open(sc, 'w').write(_ltap2_script())
     lines = scripted_fight(a, out, 'ffa4', ['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_FFAP1=15,11', 'PSPRECOMP_TAGTEAM_TEST_FFACFG=31,255;3,255;26,255',
-                                            'PSPRECOMP_TAGTEAM_KOLIST=cpu:39.5,extra0:40'] + a.env_extra, 36, sc)   # (the KO times are battle age: the script starts ~15 s into it)
+                                            'PSPRECOMP_TAGTEAM_KOLIST=cpu:39.5,extra0:40', 'PSPRECOMP_TEST_NO_AI=1'] + a.env_extra, 36, sc)   # (the KO times are battle age: the script starts ~15 s into it; the enemies stand still: one that starts a chase on the player takes his L presses)
     lock, taps, after = None, [], []
     for l in lines:
         m = re.search(r'\[LOCKTAP2\] t=([\d.]+)s \S+ \S+: two L taps, lock on the closest enemy (\w+) of (\d+):(.*)', l)
@@ -2541,6 +2541,11 @@ def check_mp_rb_gewalk(a, out):
     v.check(bool(walk) and all(w * 10 <= w + n for w, n in walk.values()), 'at most 1 live-list target in 10 walked after a restore')
     gar = sum('[GE] a list ran into data' in l for ls in logs.values() for l in ls)
     v.check(gar == 0, 'no list ran into data (%d)' % gar)
+    # the texture overflow heap's header: written before the battle, never by its first request (28 Dec: that one came in a guessed frame, the undo wiped the header, every later request failed). PSPRECOMP_TEXHEAP_LAZY_OLD=1 fails it.
+    at = lambda ls, pat: next((i for i, l in enumerate(ls) if pat in l), 1 << 30)
+    v.check(bool(logs) and all(at(ls, 'tag team texture overflow heap') < at(ls, 'battle setup done') for ls in logs.values()), 'the texture overflow heap is made before the battle')
+    bad = sum('[MODELS] heap 0x04110000 alloc(' in l and 'FAILED' in l for ls in logs.values() for l in ls)
+    v.check(bad == 0, 'no texture heap request failed (%d)' % bad)
     return v.ok, v.lines
 
 def check_mp_ffa3_cards(a, out):
@@ -3752,13 +3757,13 @@ def check_mp_rotate_pending(a, out):
 
 def check_mp_teams_finorder(a, out):
     """27 Dec: 1 vs 3, four players (so one winner always sits on the loser's game side). The first slot fighter falls to a real hit (HP 1, AI-driven: PSPRECOMP_TAGTEAM_TEST_HUMANAI): retail starts the finish before the match
-    is decided, and the other slot fighter still stands. A copy whose player's result is not his slot fighter's must not go on to a round 2. PSPRECOMP_TAGTEAM_FINFLIP_OLD=1 (--env) fails it."""
+    is decided, and the other slot fighter still stands. (Only when an extra lands the hit; the other slot fighter's own hit decides the match first. So he stands still: TEST_HUMANAI=2.) A copy whose player's result is not his slot fighter's must not go on to a round 2. PSPRECOMP_TAGTEAM_FINFLIP_OLD=1 (--env) fails it."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_HUMANAI=1', 'PSPRECOMP_TAGTEAM_KOLIST=slot0:18', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_KOLIST_HP1=1'] + list(a.env_extra))
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_HUMANAI=2', 'PSPRECOMP_TAGTEAM_KOLIST=slot0:18', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_KOLIST_HP1=1'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '4', '--cpus', '0',
            '--ffa-teams', '4', '--my-team', 'A:0,B:1,C:1,D:1', '--secs', '90', '--slot', str(lock[0]), '--out', out, '--env', env]
     r = subprocess.run(cmd, capture_output=True, text=True)

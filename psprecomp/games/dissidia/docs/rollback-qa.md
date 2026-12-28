@@ -1076,6 +1076,11 @@ the picture stands still, the HUD is not drawn, and the next frames are delivere
 the frame needs, not only the next one. The hold itself stays: it is the link's. Opt-out `PSPRECOMP_TTLOCK_OWNWAIT_OLD=1`. Check `mp_rb_slow_link` (`PSPRECOMP_NET_SIMLAG=250,150,5`): 0 frames held and 0 delivered in the
 loading loop; the opt-out holds 271 and delivers 20 there.
 
+**The texture overflow heap wiped by an undo** (28 Dec, `mp_rb_gewalk`: "a list ran into data" on some runs only). The tag team texture overflow heap (0x20800000) was made with the first request that did not fit in
+VRAM. In an online battle that request can come in a guessed frame. The undo then took the heap's header back while the host's "heap exists" word stayed set. All later requests failed (36-45 per copy) for the rest of the
+session: missing textures and drawing lists into empty memory. The header is now written with the game's first request for the texture heap, while the battle loads. Opt-out `PSPRECOMP_TEXHEAP_LAZY_OLD=1`; check
+`mp_rb_gewalk` (heap made before the battle, no failed request).
+
 **Worst case** (the user's bar: 600 ms ping spikes and 50 % loss). The new test aid `PSPRECOMP_NET_SIMSPIKE=<extra one-way ms>,<length ms>,<every ms>` holds every received game packet that much longer, in order, during each spike; on both copies, 300 ms each gives a 600 ms ping. The lag is applied from the battle start through `PSPRECOMP_NET_SIMLAG_FILE`, written by `~/dissidia/rbqa1211/scripts/lag_at_battle.sh`. Results:
 
 | run | profile | NETSYNC | battle fps |

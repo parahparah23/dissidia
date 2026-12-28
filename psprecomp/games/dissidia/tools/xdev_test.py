@@ -704,6 +704,25 @@ def in_battle(c):
     return any(x in c.text() for x in m.IN_BATTLE)
 
 
+def lobby_cursor(cs, shots, end):
+    """Every copy's cursor onto Enter Battle (row 5, list state 7): one Down at a time, the next one when the copy's own [TTGB] line shows another row, or after 3 s (a press lost in a slow frame)."""
+    log('lobby: walking every cursor onto Enter Battle')
+    last_down = {}   # side -> (time of the last Down, the row it was pressed on)
+    while time.time() < end:
+        st = [gb_state(c) for c in cs]
+        if all(s and s[1] == 5 and s[2] == 7 for s in st) or any(in_battle(c) for c in cs):
+            return
+        for c, s in zip(cs, st):
+            t, row = last_down.get(c.side, (0, -1))
+            if s and s[2] == 7 and s[1] != 5 and (s[1] != row or time.time() - t > 3.0):
+                c.press('down', gap=0.3)
+                last_down[c.side] = (time.time(), s[1])
+        time.sleep(0.2)
+    for c in cs:
+        (c.shot(shots, 'lobby_stuck') if isinstance(c, XCopy) else m.shot(c, shots, 'lobby_stuck'))
+    raise RuntimeError('lobby: cursor never reached Enter Battle: %s' % ', '.join('%s=%s' % (c.side, gb_state(c)) for c in cs))
+
+
 def lobby_enter(cs, shots):
     """The Battle Lobby -> battle step for N copies, driven by each copy's own log (never blind): 1. every copy walks its cursor onto Enter Battle (row 5, list state 7:
     a Down only when the last [TTGB] line says the cursor is on another row and the previous Down was seen); 2. the MEMBERS press Enter Battle first (Cross only while the
@@ -711,21 +730,7 @@ def lobby_enter(cs, shots):
     another Cross (log-confirmed). A slow copy is waited for by its state, not a timer."""
     t0 = time.time()
     end = t0 + 240 * m.SCALE
-    log('lobby: walking every cursor onto Enter Battle')
-    last_down = {}
-    while time.time() < end:
-        st = [gb_state(c) for c in cs]
-        if all(s and s[1] == 5 and s[2] == 7 for s in st) or any(in_battle(c) for c in cs):
-            break
-        for c, s in zip(cs, st):
-            if s and s[2] == 7 and s[1] != 5 and time.time() - last_down.get(c.side, 0) > 3.0:
-                c.press('down', gap=0.3)
-                last_down[c.side] = time.time()
-        m.nap(1.5)
-    else:
-        for c in cs:
-            (c.shot(shots, 'lobby_stuck') if isinstance(c, XCopy) else m.shot(c, shots, 'lobby_stuck'))
-        raise RuntimeError('lobby: cursor never reached Enter Battle: %s' % ', '.join('%s=%s' % (c.side, gb_state(c)) for c in cs))
+    lobby_cursor(cs, shots, end)
     log('lobby: all cursors on Enter Battle after %.0f s (%s)' % (time.time() - t0, ', '.join('%s=%s' % (c.side, gb_state(c)) for c in cs)))
     for c in cs:
         (c.shot(shots, 'before_enter') if isinstance(c, XCopy) else m.shot(c, shots, 'before_enter'))

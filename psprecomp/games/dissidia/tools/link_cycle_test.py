@@ -139,8 +139,8 @@ def start_battle_from_setup(cs, S, shots, plain=False):
         wait_until(lambda c=c: len(re.findall(r"is this player's own", c.text())) > nrow[c.side], 40, 'the player row (%s)' % c.side, lambda c=c: S.press(c, 'cross', 'cross', 'right', 'cross', 'cross', gap=1.0 * m.SCALE), 8)   # (retry: if the pick was refused or dropped, take the next character)
     PICKED[0] = True
     time.sleep(1.5)
-    for c in both:
-        S.press(c, 'down', 'down', 'down', 'down', 'down', gap=0.3)
+    import xdev_test as x
+    x.lobby_cursor(both, None, time.time() + 60 * m.SCALE)   # (checked: a Down lost in a slow frame left the cursor on another row)
     for c in both:
         S.press(c, 'cross')
     for c in both:

@@ -470,7 +470,7 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
     `PSPRECOMP_TAGTEAM_ROTSELF_OLD=1`, check `mp_rotate_humans`.)
   - Result rows: a seat coming back keeps ONE row (the row it started on, else 120 + seat); its second fighter is that row's tag. Before,
     Golbez landed on Yuna's row (the fid's seat had changed) and the first rotated fighter's row was overwritten.
-  - Test aid `PSPRECOMP_TAGTEAM_TEST_HUMANAI=1`: every human fighter is AI-driven (the copies have no pads), so human-only battles end.
+  - Test aid `PSPRECOMP_TAGTEAM_TEST_HUMANAI=1`: every human fighter is AI-driven (the copies have no pads), so human-only battles end. `=2`: only slot 0's player; slot 1's stands still.
     `mp_menus.py --tag` now works in the Teams mode (the TEAM field is left of MAIN); `--fight` presses forward + Square (no hits: kept
     for debugging only).
   - New check `mp_rotate_humans` (baseline).

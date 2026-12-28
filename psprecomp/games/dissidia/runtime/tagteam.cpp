@@ -11351,7 +11351,7 @@ void ko_oneround() {
     // (before the return below: a battle of one fighter per side has no extras but takes the test aid too)
     if (static const bool humanai = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_HUMANAI") != nullptr; humanai && comms_handover() && g_bs) {   // test aid: the slots' players hand them to the AI when the fight starts, the same frame on every machine (earlier, retail's intro end makes them pad-driven again: they stood still)
         static uint32_t ai_gen = ~0u;
-        if (ai_gen != g_battle_gen && rd(g_bs + 72u) == 3u) { ai_gen = g_battle_gen; for (uint32_t k = 0; k < 2; k++) { const uint32_t S = srd(g_bs + 56u + 4u * k); if (ok(S, 0x12D0)) slot_handover(S, -1); } std::fprintf(stderr, "[TAGTEAM] test: the human fighters fight as the AI (TEST_HUMANAI)\n"); }
+        if (ai_gen != g_battle_gen && rd(g_bs + 72u) == 3u) { ai_gen = g_battle_gen; for (uint32_t k = 0; k < (ENV_HOT("PSPRECOMP_TAGTEAM_TEST_HUMANAI")[0] == '2' ? 1u : 2u); k++) {   /* =2: slot 1's player stands still (mp_teams_finorder) */ const uint32_t S = srd(g_bs + 56u + 4u * k); if (ok(S, 0x12D0)) slot_handover(S, -1); } std::fprintf(stderr, "[TAGTEAM] test: the human fighters fight as the AI (TEST_HUMANAI)\n"); }
     }
     if (static const char* lowhp = ENV_HOT("PSPRECOMP_TAGTEAM_DEBUG_LOWHP"); lowhp) {   // test aid: every fighter at 300 HP at this battle second (the same frame on every machine), so a battle ends fast
         static uint32_t done_gen = ~0u;
