@@ -1271,9 +1271,10 @@ Test copies started by `mp_test.py` run with `PSPRECOMP_AUTO_DESYNC=0`: their de
 
 `tagteam_test.py --all --work W --out OUT --jobs 2 --remote HOST --remote-jobs 3` runs every check in one pool: the longest first (`tools/check_times.json`), each to the first free place on
 this host or the remote, `sp_boot_menu` once at the start. A stopped run goes on with the same command and `--resume` (same build and `--env` only). A finished run writes `OUT/check_times.json`:
-copy it over the one in `tools/` now and then. New checks need no list: `--all` takes everything in `CHECKS`; `PARKED` names the checks of hidden features.
+copy it over the one in `tools/` now and then. Do not build on a machine while it runs checks. New checks need no list: `--all` takes everything in `CHECKS`; `PARKED` names the checks of hidden features.
 Checks that need ray queries (`RAY_QUERY`) go to the remote. A check that sets `PSPRECOMP_RENDERER=vulkan` fails when the game fell back to OpenGL.
 
 Removed 28 Dec, each covered by another check: `mp_cpu_jobs_mixed` (builds that old have another netcode version and are refused), `mp_own_start` and `mp_own_records` (trials of what is now the
 default: `mp_ffa_own_session`), `mp_ffa_pick_race` (a rule the Free-for-all no longer has; team mates: `mp_xpick_race`), `mp_same_lan` (`mp_tag_forfeit_host` is the same fight and a forfeit),
-`mp_div_team2_lag` (`mp_div_team2_mute` is the same and a late member), `mp_div_team3_lan` (`mp_div_team3_internet`, `mp_team_preset`), `mp_team1v1_xrec_rp6` (`mp_team1v1_xrec_saves`, `_tagmenu`).
+`mp_div_team2_lag` (`mp_div_team2_mute` is the same and a late member), `mp_div_team3_lan` (`mp_div_team3_internet`, `mp_team_preset`), `mp_team1v1_xrec_rp6` (`mp_team1v1_xrec_saves`, `_tagmenu`), `mp_ffa_stage_row` (it failed since 24 Dec: no player can get
+that layout any more).
