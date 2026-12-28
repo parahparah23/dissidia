@@ -1220,7 +1220,7 @@ So the desktop sent "levels 1" for both rows. `adj_level_of` took that as the ad
 
 **Fix.** spectate.cpp does not register when tag team's wrapper is in place (`dissidia_tagteam_chase_hooked()`); that wrapper already passes every start on (`dissidia_spectate_chase_note`). Opt-out: `PSPRECOMP_SPECTATE_CHASEHOOK_OLD=1`.
 
-**Check.** `sp_chase_real` (baseline single-player list): ffa4 at 120 fps, the CPUs' own chases. Fix: 4 chases, 8 `[CHASE] start` lines, 178 of 7444 out-of-chase rows slowed (all at the chase's hit states 4/5/7, where another slow channel, the blow's hit stop, is down). Opt-out: 0 `[CHASE] start` lines for 3 chases, no compensation. The check allows up to 5 % slowed rows.
+**Check.** `sp_chase_real` (baseline single-player list): ffa4 at 120 fps, the CPUs' own chases (since 28 Dec: three chases at 8, 18 and 28 s, started through whichever hook is registered, `PSPRECOMP_TAGTEAM_FORCECHASE_HOOKED=1`, because the CPUs sometimes never chase). Fix: 4 chases, 8 `[CHASE] start` lines, 178 of 7444 out-of-chase rows slowed (all at the chase's hit states 4/5/7, where another slow channel, the blow's hit stop, is down). Opt-out: 0 `[CHASE] start` lines for 3 chases, no compensation. The check allows up to 5 % slowed rows.
 
 ### 13 Dec: FFA menu requests (user)
 
