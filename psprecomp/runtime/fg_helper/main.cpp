@@ -119,6 +119,20 @@ struct Gpu {
         ci.queueCreateInfoCount = 1; ci.pQueueCreateInfos = &q;
         ci.enabledExtensionCount = std::size(kDeviceExtensions); ci.ppEnabledExtensionNames = kDeviceExtensions;
         VkDevice dev = VK_NULL_HANDLE;
+#ifdef __ANDROID__
+        // Before the game's next frame, or each batch waits for all of it: 20 to 30 ms on the RP6 for 3 ms of work.
+        const char* prio = std::getenv("PSPRECOMP_FG_PRIORITY");   // 0: as the game
+        VkDeviceQueueGlobalPriorityCreateInfoEXT high{VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_EXT};
+        high.globalPriority = VK_QUEUE_GLOBAL_PRIORITY_HIGH_EXT;
+        std::vector<const char*> with(std::begin(kDeviceExtensions), std::end(kDeviceExtensions));
+        with.push_back(VK_EXT_GLOBAL_PRIORITY_EXTENSION_NAME);
+        q.pNext = &high; ci.enabledExtensionCount = uint32_t(with.size()); ci.ppEnabledExtensionNames = with.data();
+        const VkResult hr = prio && prio[0] == '0' ? VK_ERROR_EXTENSION_NOT_PRESENT : vkCreateDevice(p, &ci, nullptr, &dev);
+        std::printf("[FG] generator queue priority: %s (%d)\n", hr == VK_SUCCESS ? "high" : "normal", int(hr)); std::fflush(stdout);
+        if (hr != VK_SUCCESS) dev = VK_NULL_HANDLE;
+        q.pNext = nullptr; ci.enabledExtensionCount = std::size(kDeviceExtensions); ci.ppEnabledExtensionNames = kDeviceExtensions;
+        if (!dev)
+#endif
         check(vkCreateDevice(p, &ci, nullptr, &dev), "vkCreateDevice");
         volkLoadDevice(dev);
         gpu = {p, dev, VK_NULL_HANDLE, family, f12.shaderFloat16 == VK_TRUE};
