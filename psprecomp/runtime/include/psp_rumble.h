@@ -13,6 +13,8 @@ void psp_rumble_pattern(const PspRumbleStep* steps, int n, float priority);
 int psp_rumble_level();            // 0 Off, 1 Low, 2 Medium, 3 High
 void psp_rumble_set_level(int v);
 void psp_rumble_pump();            // event loop: plays what was asked for
+void psp_rumble_stop();            // any thread: ends what is playing (pause)
+void psp_rumble_focus(bool on);    // event loop: the window lost / got the focus; without it nothing plays
 
 // Per-event strength. A game module names its events once (any thread, idempotent by key); Settings > Controls >
 // Vibration Strength shows a slider per event (0..200 %, saved as "vibration.<key>") and psp_rumble_event_pattern
