@@ -1419,6 +1419,7 @@ void dissidia_comm_on_side(const uint8_t mac[6], const uint8_t* data, size_t len
 bool dissidia_comm_rb_pads_changed(bool clear) { const bool c = g_rb_pads_changed; if (clear) g_rb_pads_changed = false; return c; }
 bool dissidia_comm_rb_mode() { return g_link.rb && g_link.state == Link::LINKED; }
 uint32_t dissidia_comm_rb_floor() { return g_link.rb_floor; }
+uint32_t dissidia_comm_rb_settled() { return std::min(g_link.rb_floor, g_link.rb_from); }   // (rb_from: a correction not run yet)
 uint32_t dissidia_comm_rb_net_addr() { return g_link.net; }   // (diagnostic, rollback.cpp RESIM_TRACE)
 uint32_t dissidia_comm_rb_frame() { return g_link.net ? r32(g_link.net + N_FRAME) : 0xFFFFFFFFu; }
 // A late real pad differed from the prediction: the frame to re-simulate from (once).
