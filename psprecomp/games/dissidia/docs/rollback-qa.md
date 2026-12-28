@@ -1032,6 +1032,14 @@ Checks on the host (a869b6d9 + the fps fix): `mp_rb_loadresim_l30` PASS, with `P
 only), so with A at 30 the first version never had 30 Hz logic on. `mp_rb_resync_camshown` PASS, with `PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD=1` FAIL (B's own byte
 patched 1 -> 0).
 
+**28 Dec, bad calls and a freeze seconds after a resync (`mp_rb_resync_camshown`, once in the regression).** The effect engine heap (every playing effect's instance and particles)
+has had a 1 MB host block of its own since be457167, outside the setup blocks a resync leaves alone, so a resync wrote the host's words into this copy's other effects (64 to 80 % of
+all the words it patched). A particle then drew step 49698 of an animation with 16 (`FUN_08958DB4` -> `FUN_089425DC`), the part count read there was garbage, and the draw's list ran
+over 474 MB of memory, the program's own constants included. Fix: `rs_apply` leaves that block whole, like the effect system heap's (`dissidia_model_fxengine_block`). Opt-out
+`PSPRECOMP_ROLLBACK_RS_FXBLOCK_OLD=1`. Check `mp_rb_resync_fxheap`: a resync every 100 frames (test aid `PSPRECOMP_ROLLBACK_TEST_RS_EVERY=<n>`) and `PSPRECOMP_TEST_ANMTRAP=1`, which
+stops the game at such a draw with its registers and data in the log. `PSPRECOMP_STRICT=2` stops at any bad call but the harmless one at start-up.
+A heap that gets a host block of its own needs a line in `rs_apply`'s list.
+
 **F4 in ffa22 (12 forced runs with the allocation log):** one 'extras' split (r8, frames 13337-13339, repaired by B's resync, 0 mismatched at the end). Not an
 address split: the allocation sequences of both copies are identical through the fight. The [KOFIX] safety net booked a KO'd extra (HP 0, still acting) 14 ticks
 earlier on B (426.73 s) than on A (426.97 s). Its timer starts when `exb_busy()` turns false; an extra's burst chance (414.80 s) kept `exb_busy()` true until its

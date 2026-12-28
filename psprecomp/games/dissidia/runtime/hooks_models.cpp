@@ -992,12 +992,13 @@ void fx_heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
 // PSPRECOMP_FXHEAP_OLD=1: retail. PSPRECOMP_TEST_FXHEAP_FILL=<bytes>: a block of that size stays in use (test).
 constexpr uint32_t kFxEngineHeap = 0x40000u, kFxEngineEntries = 0x1000u, kFxEngineHeapNew = 0x100000u;
 FuncPtr g_orig_fxe_init = nullptr, g_orig_fxe_alloc = nullptr;
+uint32_t g_fxengine_block = 0;
 void fxe_init_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t heap = static_cast<uint32_t>(ctx->r[4]);
     const bool engine = static_cast<uint32_t>(ctx->r[6]) == kFxEngineHeap && static_cast<uint32_t>(ctx->r[7]) == kFxEngineEntries;
     if (engine && !ENV_HOT("PSPRECOMP_FXHEAP_OLD")) {
         static const uint32_t block = track(psp_kmem_bump_alloc_xhi(kFxEngineHeapNew, "EFFECT_ENGINE_HEAP", true, true), kFxEngineHeapNew);   // (once: a later init uses it again)
-        if (block) { ctx->r[5] = static_cast<int32_t>(block); ctx->r[6] = static_cast<int32_t>(kFxEngineHeapNew); ctx->r[7] = 0x4000; }
+        if ((g_fxengine_block = block)) { ctx->r[5] = static_cast<int32_t>(block); ctx->r[6] = static_cast<int32_t>(kFxEngineHeapNew); ctx->r[7] = 0x4000; }
         else std::fprintf(stderr, "[FXHEAP] no room for the bigger effect engine heap: retail size\n");
     }
     g_orig_fxe_init(rdram, ctx);
@@ -1419,8 +1420,22 @@ void gulist_install() {
     if ((g_orig_rend_free = psp_dispatch_probe_lookup(0x0886676Cu))) psp_dispatch_register(0x0886676Cu, rend_free_hook);
     psp_dispatch_register(0x0899F5A4u, gu_start_hook); psp_dispatch_register(0x089A00D8u, gu_finish_hook);
 }
+// PSPRECOMP_TEST_ANMTRAP=1 (test aid): stops at a flipbook draw (FUN_089425DC) whose step is not one of its animation's
+FuncPtr g_orig_anm_draw = nullptr;
+void anm_trap_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t obj = static_cast<uint32_t>(ctx->r[4]), anm = psp_guest_ok(obj, 4) ? static_cast<uint32_t>(MEM_W(rdram, obj)) : 0, clip = static_cast<uint32_t>(ctx->r[6]);
+    const bool ok = psp_guest_ok(anm, 0x50); const uint32_t nseq = ok ? static_cast<uint32_t>(MEM_W(rdram, anm + 0x28u)) : 0;
+    if (!ok || clip >= nseq || static_cast<uint32_t>(MEM_W(rdram, anm + static_cast<uint32_t>(MEM_W(rdram, anm + 0x38u)) + 12u * clip + 4u)) > 64u) {
+        std::fprintf(stderr, "[ANMTRAP] obj %08X anm %08X step %u of %u ra %08X resim %d\n", obj, anm, clip, nseq, static_cast<uint32_t>(ctx->r[31]), dissidia_rb_resim_active() ? 1 : 0);
+        auto dump = [&](const char* w, uint32_t a, uint32_t n) { for (uint32_t o = 0; o < n; o += 32u) { std::fprintf(stderr, "[ANMTRAP] %s %08X:", w, a + o); for (uint32_t i = 0; i < 32u; i += 4u) std::fprintf(stderr, " %08X", psp_guest_ok(a + o + i, 4) ? static_cast<uint32_t>(MEM_W(rdram, a + o + i)) : 0xEEEEEEEEu); std::fprintf(stderr, "\n"); } };
+        dump("anm", anm, 0x60); for (int r = 16; r < 24; r++) { char n[8]; std::snprintf(n, sizeof n, "r%d", r); dump(n, static_cast<uint32_t>(ctx->r[r]), 0x100); }
+        dump("stack", static_cast<uint32_t>(ctx->r[29]), 0x400); std::fflush(stderr); std::abort();
+    }
+    g_orig_anm_draw(rdram, ctx);
+}
 void dissidia_models_install() {
     gulist_install();
+    if (std::getenv("PSPRECOMP_TEST_ANMTRAP") && (g_orig_anm_draw = psp_dispatch_probe_lookup(0x089425DCu))) psp_dispatch_register(0x089425DCu, anm_trap_hook);
     g_orig_chunk_find = psp_dispatch_probe_lookup(0x089B49F4u); g_orig_build[0] = psp_dispatch_probe_lookup(0x089B54E4u); g_orig_build[1] = psp_dispatch_probe_lookup(0x089B72F4u);
     if (g_orig_chunk_find && g_orig_build[0] && g_orig_build[1] && !ENV_HOT("PSPRECOMP_GUEST_MEMCPY_OLD")) {
         psp_dispatch_register(0x089B54E4u, build_hook<0>); psp_dispatch_register(0x089B72F4u, build_hook<1>); psp_dispatch_register(0x089B49F4u, chunk_find_hook);
@@ -1472,6 +1487,7 @@ void dissidia_models_install() {
 
 // rollback.cpp: the blocks outside user RAM to track (guest address, size)
 const std::vector<std::pair<uint32_t, uint32_t>>& dissidia_model_rb_blocks() { return g_rb_track; }
+uint32_t dissidia_model_fxengine_block(uint32_t* size) { *size = kFxEngineHeapNew; return g_fxengine_block; }   // the effect engine heap's host block, 0 = none
 uint32_t dissidia_model_fxsys_block(uint32_t* size) { *size = kFxSysSize + kFxSysExtra; return g_fxsys_block; }   // the effect system heap's host block, 0 = none
 bool dissidia_model_layout_fixed() { return layout_fixed(); }
 void dissidia_model_rb_track(uint32_t a, uint32_t n) { track(a, n); }

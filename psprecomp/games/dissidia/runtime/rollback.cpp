@@ -55,6 +55,7 @@
 #include "psp_scheduler.h"
 const std::vector<std::pair<uint32_t, uint32_t>>& dissidia_model_rb_blocks();   // hooks_models.cpp
 uint32_t dissidia_model_fxsys_block(uint32_t* size);
+uint32_t dissidia_model_fxengine_block(uint32_t* size);   // hooks_models.cpp
 uint32_t dissidia_fxpool_handles(uint32_t* size);   // netplay.cpp
 uint32_t dissidia_fx_handles(uint32_t* n);   // netplay.cpp: the effect handles, 0x280 bytes each
 void ge_draw_record_frames(int n, const char* dir);   // psp_ge_draw.cpp (the HOLDREC diagnostic)
@@ -3264,6 +3265,9 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     // (*(0x09B4D434): netplay.cpp fxpool, 0x280 each, then the free stack and its count) name those objects. Mixed, an effect never ended, and a projectile that lives while its
     // effect plays never did either.
     if (uint32_t n = 0, b = ::dissidia_model_fxsys_block(&n); b) hb.push_back({b, b + n, 1, 4, 0});
+    // The effect engine heap (every playing effect's instance and particles) has a host block of its own as well: with the host's words in it a particle drew a step its
+    // animation does not have, and that draw's list ran over all memory (28 Dec: bad calls and a freeze seconds after a resync). Check mp_rb_resync_fxheap.
+    if (uint32_t n = 0, b = ::dissidia_model_fxengine_block(&n); b) hb.push_back({b, b + n, 1, 4, 0});
     if (uint32_t n = 0, b = ::dissidia_fxpool_handles(&n); b >= 0x08800000u) hb.push_back({b & ~63u, b + n, 1, 4, 0});
     std::sort(hb.begin(), hb.end(), [](const HBlk& x, const HBlk& y) { return x.hdr < y.hdr; });
     std::unordered_map<uint32_t, const uint8_t*> tl;   // line -> the host's bytes
@@ -4018,6 +4022,9 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
     {   static const uint32_t rf = ENV_HOT("PSPRECOMP_ROLLBACK_RESYNC_AT") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_RESYNC_AT"))) : 0xFFFFFFFFu;   // test: a resync with nothing wrong (how much memory differs by design)
         static bool rf_due = false; if (frame == rf) rf_due = true;
         if (rf_due && !g_guest.on) { rf_due = false; P_rs_request(frame - 6); } }   // (a learning pass in progress would swallow it)
+    {   // test: PSPRECOMP_ROLLBACK_TEST_RS_EVERY=<n>: a member asks for a resync every n frames, from 6 frames before (what a rewind and a patch can leave behind)
+        static const uint32_t every = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_RS_EVERY") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_TEST_RS_EVERY"))) : 0u; static uint32_t next = 200;
+        if (every && !P_rs_host() && !g_guest.on && frame >= next && frame < next + 100000u) { next = frame + every; P_rs_request(frame - 6); } }
     {   // test: PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD=<frame>: a member marks a loading barrier at that frame and asks for
         // a resync from 6 frames before it. The answer must be dropped, not applied.
         static const uint32_t lf = ENV_HOT("PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_TEST_RB_RESYNC_OVER_LOAD"))) : 0xFFFFFFFFu;
