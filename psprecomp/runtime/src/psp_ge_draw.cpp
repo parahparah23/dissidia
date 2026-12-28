@@ -9633,17 +9633,19 @@ static std::string perf_detail_text(double frame_ms) {
 }
 
 static FpsCount g_fps_count;   // the counter with Frame Generation; apart from g_perf, which is reset whole
-static std::atomic<uint32_t> g_pictures{0};   // shown, however they were made (ReplayGate)
+static std::atomic<uint32_t> g_pictures{0};   // shown, however they were made (ReplayGate); split screen: every view
+static std::atomic<uint32_t> g_pictures_whole{0};   // the whole window: split screen's views together are one
 uint32_t ge_draw_pictures(double* gpu_ms) {
 #if defined(PSPRECOMP_HAVE_VKGL)
     if (gpu_ms) *gpu_ms = vkgl::gpu_total_ms();
 #else
     if (gpu_ms) *gpu_ms = 0;
 #endif
-    return g_pictures.load(std::memory_order_relaxed);
+    return g_pictures_whole.load(std::memory_order_relaxed);
 }
-static void perf_note_present() {
+static void perf_note_present(bool whole) {
     g_pictures++;
+    if (whole) g_pictures_whole++;
     if (perf_stats_wanted()) g_perf.presents++;
 }
 
@@ -11080,7 +11082,7 @@ static void present_blit(GLuint fbo, const char* why = "flip", const PresentImag
     }
     if (!post_done)
     glBlitFramebuffer(0, 0, src_w, src_h, pr.x0, pr.y0, pr.x1, pr.y1, GL_COLOR_BUFFER_BIT, pf);
-    perf_note_present();
+    perf_note_present(split_last);
     if (real) {
         vb_frame_end();
         if (!std::strcmp(why, "flip")) perf_note_flip();
