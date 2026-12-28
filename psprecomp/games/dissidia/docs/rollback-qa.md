@@ -1106,6 +1106,8 @@ three copies, 0 with the fix). Check: every soak (`no drawn list ran into data`)
 The guard (`dissidia_tagteam_rb_finish_near`) waits for real words from the frame after a slot fighter's HP reached 0. But a KO by a fighter whose turn comes before the game's battle-over test (FUN_0888696C) started
 the finish in the KO's own frame: 86 of 165 real last hits in one regression. If that frame was guessed, a wrong guess stayed, and the last hit itself could differ. Now that test answers "not over" in the KO's frame, on
 every copy and when re-simulated (`dissidia_ttrb_ko_this_frame`), so the finish starts one frame later, with real words. Opt-out `PSPRECOMP_TTRB_KOFRAME_OLD=1`; check `mp_rb_finish_frame`.
+"The KO's frame" means "no slot fighter was at HP 0 when this frame was delivered". The stood-down lock-step of a decided match delivers frames too and has to refresh that value: when the match was decided in the
+KO's own tick, it stayed at the KO frame's and the finish never started (`mp_rotate_teams`, `mp_rotate_humans`). Opt-out `PSPRECOMP_TAGTEAM_DECIDEDHP0_OLD=1`; check `mp_decided_finish`.
 
 **64 effect handles are not enough for six fighters** (28 Dec, `mp_soak_teams10`: NETSYNC `emitters`, at another frame in each run). Retail has 64 effect handles (0x280 bytes, FUN_088A7DBC) and 64 play records (0x50 bytes,
 FUN_088A4F48). An effect that gets none is dropped without a word. A crowded fight used all of them (three ten-player fights: 1 free, 15 free, empty 20+ times on every copy), and how many are in use depends on the viewer. A
