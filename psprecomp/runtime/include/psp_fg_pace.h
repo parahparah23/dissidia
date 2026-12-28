@@ -34,6 +34,7 @@ private:
     bool clocked_ = false;
     double shift_ = 0;     // added to the schedule, for the first generated slot's lead; < 0: brought forward
     double extra_ = 0;     // the last push's extra_ms
+    bool short_ = false;   // Fill: more frames are missing than may be generated
     double low_[2] = {1e9, 1e9};   // the smallest lead of this and the last window
     double window_ = 0;    // when this window began
     bool behind_ = false;
