@@ -1850,10 +1850,12 @@ Seen 7 Dec (v0.1.36, Deck host, RP6 joiner): the host's start never completed, m
   the first BYEs came before the last member was told, the app took them for members who quit and deleted the room for everyone (10 copies on a busy machine; any lossy Wi-Fi can do it, more players make it
   likelier). The matching layer now tells the game of a leave only when no data message was sent or acknowledged for 1 s (log `leave, held: data messages under way`), and a member that left counts as having
   acknowledged its message (its ACK may be the packet that was lost). Opt-out `PSPRECOMP_ADHOC_LEAVEHOLD_OLD=1`; check `mp_room_start_loss` (test aids `PSPRECOMP_ADHOC_TEST_DATADROP=<n>`, `_TEST_ACKDROP=1`).
-* **27 Dec, a black screen for everybody after Enter Battle.** The host sends the room's member table (type 0x14, 3,744 B) again for each member it takes in, and the app's result code 6 comes with the
-  first one that arrives. `ps_screen_hook` placed whoever was in it and left Party Select at once: with a gap between the tables (10 copies on a busy machine) nine guests placed 5 of 10 members, the other
-  five had no party, so no row and no confirm, and `[OWNSTART]` never came. Now each copy waits until everybody in the group (overflow members aside, 10 at most) is in the table, 8 s at most; log
-  `[OWNPARTY] the member table has N of M members: waiting for the rest`. Opt-out `PSPRECOMP_TAGTEAM_OWNPARTY_PARTIAL_OLD=1`; check `mp_member_table_late` (test aid `PSPRECOMP_TEST_OWNPARTY_PARTIAL=<id>`).
+* **27 Dec, a black screen for everybody after Enter Battle.** Nine guests of a 10-player room placed 5 of 10 members; the other five had no party, so no row and no confirm, and `[OWNSTART]` never came.
+  Two causes. *Late:* the host sends the member table (type 0x13, 322 B) for each member it takes in, result code 6 (type 0x15) comes with the first ones, and `ps_screen_hook` placed whoever was in it and left
+  Party Select at once. *Lost:* retail's send queue to a guest is 16 KB (`FUN_08904C6C`, 0x4000); when many join at once four party records (type 0x14, 3,756 B each) fill it, and the member tables behind them
+  are dropped and never sent again. Now each copy waits until everybody in the group (overflow members aside, 10 at most) is in the table, 8 s at most (`[OWNPARTY] the member table has N of M members:
+  waiting for the rest`; opt-out `PSPRECOMP_TAGTEAM_OWNPARTY_PARTIAL_OLD=1`), and the host repeats its table on side channel 10, which a guest with fewer members takes (`own_session.cpp`, log `[OWNTABLE]`;
+  opt-out `PSPRECOMP_TAGTEAM_OWNTABLE_OLD=1`). Checks `mp_member_table_late`, `mp_member_table_lost` (test aids `PSPRECOMP_TEST_OWNPARTY_PARTIAL=<id>`, `_LOST=<id>`).
 * The Deck / RP6 logs of 7 Dec in `~/dissidia/desync_v0136` hold no matching trace of that room (the old build logged no accept / data lines), so the cause above is established by reproduction with the lost accept, not from the device log.
 
 ### Online link layer after a match: the net owner pointer (9 Dec, branch link-queue)

@@ -144,6 +144,9 @@ turn (`FUN_0886598C` -> `FUN_0899F5A4`, the start of a list). Nothing checks the
 
 Measured in two 10-player matches: lists of 391,832 and 362,896 B on two of ten copies in one, up to 257 KB (no overrun) in the other. Four fighters: about 140 KB.
 
+**Off by default since 27 Dec (`PSPRECOMP_GELIST=1` turns it on): with it the game drew nothing at all.** The renderer sends the list by its own pointer (`FUN_08865918` -> `FUN_0899FA64`, the word at
+renderer + which * 4), so the GE got the empty retail buffer; the start-up splash stayed for ever over a running game. The overrun itself is open again until that pointer is moved too.
+
 `gu_start_hook` (`runtime/hooks_models.cpp`) starts the lists in a host block (`DRAWING_LISTS`, high RAM) with 4x the room. The game's own buffers stay allocated,
 unused. The block is taken at boot on every copy, the opt-out included: the addresses of the later blocks must be the same everywhere.
 

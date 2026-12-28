@@ -1374,7 +1374,8 @@ constexpr uint32_t kGuListSize = 0x58400u, kGuListRoom = kGuListSize * 4u, kGuCt
 uint32_t g_gulist_block = 0;
 FuncPtr g_orig_gu_start = nullptr, g_orig_gu_finish = nullptr, g_gu_getmem = nullptr;
 void gu_start_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_0899F5A4(context, buffer, size)
-    static const bool old = ENV_HOT("PSPRECOMP_GELIST_OLD") != nullptr;
+    // Off unless PSPRECOMP_GELIST=1: the renderer sends buffer[which] by its own pointer (FUN_08865918), so a list started elsewhere was never drawn (27 Dec: splash for ever).
+    static const bool old = (ENV_HOT("PSPRECOMP_GELIST") == nullptr && ENV_HOT("PSPRECOMP_TEST_NODRAW_LISTS") == nullptr) || ENV_HOT("PSPRECOMP_GELIST_OLD") != nullptr;
     const bool ours = static_cast<uint32_t>(ctx->r[6]) == kGuListSize;
     if (ours && g_gulist_block && !old) {
         const uint32_t which = static_cast<uint32_t>(MEM_W(rdram, static_cast<uint32_t>(MEM_W(rdram, kGuRenderer)) + 0x8C0u)) & 1u;
@@ -1399,7 +1400,7 @@ void gu_finish_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_089A00D8: th
 void gulist_install() {
     g_orig_gu_start = psp_dispatch_probe_lookup(0x0899F5A4u); g_orig_gu_finish = psp_dispatch_probe_lookup(0x089A00D8u); g_gu_getmem = psp_dispatch_probe_lookup(0x089A00F4u);
     if (!g_orig_gu_start || !g_orig_gu_finish) { std::fprintf(stderr, "[GELIST] hooks NOT installed (a target function is missing)\n"); return; }
-    if (!(g_gulist_block = psp_kmem_bump_alloc_hi(2u * kGuListRoom, "DRAWING_LISTS"))) std::fprintf(stderr, "[GELIST] no room for the bigger drawing lists: retail buffers\n");
+    if ((ENV_HOT("PSPRECOMP_GELIST") || ENV_HOT("PSPRECOMP_TEST_NODRAW_LISTS")) && !(g_gulist_block = psp_kmem_bump_alloc_hi(2u * kGuListRoom, "DRAWING_LISTS"))) std::fprintf(stderr, "[GELIST] no room for the bigger drawing lists: retail buffers\n");
     psp_dispatch_register(0x0899F5A4u, gu_start_hook); psp_dispatch_register(0x089A00D8u, gu_finish_hook);
 }
 void dissidia_models_install() {

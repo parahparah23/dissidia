@@ -28,7 +28,7 @@
 bool dissidia_tagteam_overflow_member(); int overflow_index();   // tagteam.cpp
 bool dissidia_tagteam_own_picks(DissidiaSkinPick out[2]);   // tagteam.cpp: of a tag battle or Free-for-all
 namespace {
-constexpr uint16_t CH_OWNREC = 6, CH_OWNBAR = 7, CH_OWNSTAT = 9;   // (8: tagteam_menu.cpp kChCpuEdit)
+constexpr uint16_t CH_OWNREC = 6, CH_OWNBAR = 7, CH_OWNSTAT = 9, CH_OWNTAB = 10;   // (8: tagteam_menu.cpp kChCpuEdit)
 constexpr uint32_t kPartyTablePtr = 0x089D7F38u, kRowOff = 0x70Cu, kPartySz = 0x6A68u, kRowSz = 0x1548u, kChunk = 960u;
 constexpr uint32_t kChunks = (kRowSz + kChunk - 1) / kChunk;
 using Mac = std::array<uint8_t, 6>;
@@ -343,6 +343,37 @@ void stat_tick() {
     for (const auto& e : g_st_peer) if (e.first != g_st_mine.id) stat_apply(view, e.second);
 }
 }
+// ---- the room's member table on our channel ----
+// Retail's send queue to a guest is 16 KB (FUN_08904C6C). When many join at once the host fills it with party records (type 0x14,
+// 3,756 B each) and the member tables behind them (type 0x13) are dropped and not sent again: guests stayed at 5 of 10 members,
+// and the five without a party held everybody's start on a black screen. Ours: the host keeps sending its table while the menu is up.
+namespace {
+constexpr int kTabBytes = 10 * 0x1C;
+uint8_t g_mt[kTabBytes]; int64_t g_mt_t = 0; uint32_t g_mt_n = 0;
+bool room_guest() { const uint32_t r = r32(0x089D8364u); return okp(r) && r32(r + 0x1644u) != 0u; }
+int tab_count(const uint8_t* t) { int n = 0; for (int i = 0; i < 10; i++) { int16_t id; std::memcpy(&id, t + i * 0x1C + 0x1A, 2); n += id >= 0 && id < 10; } return n; }
+bool tab_old() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNTABLE_OLD") != nullptr; return old; }
+void tab_tick() {
+    if (tab_old()) return;
+    uint8_t src[6], b[kTabBytes + 8]; int n;
+    while ((n = psp_adhoc_side_recv(CH_OWNTAB, src, b, sizeof b)) >= 0) if (n == kTabBytes + 2 && b[0] == 'M' && b[1] == 'T') { std::memcpy(g_mt, b + 2, kTabBytes); g_mt_t = now_ms(); }
+    if (!menu_up() || !dissidia_tagteam_ffao_on() || room_guest() || dissidia_tagteam_overflow_member() || (g_mt_n++ % 10) != 0) return;
+    uint8_t m[kTabBytes + 2] = {'M', 'T'}; std::memcpy(m + 2, g_ram + psp_off(kMemberTab), kTabBytes);
+    if (tab_count(m + 2) < 2) return;
+    uint8_t macs[16][6]; const int k = std::min(16, psp_adhoc_group_macs(macs, nullptr, 16));
+    for (int i = 0; i < k; i++) psp_adhoc_side_send(macs[i], CH_OWNTAB, m, sizeof m);
+}
+}
+// Party Select on a guest: take the host's table when it has more members than the one retail delivered.
+void dissidia_own_member_table(uint8_t* rd) {
+    g_ram = rd; if (!room_guest()) return;
+    uint8_t* t = g_ram + psp_off(kMemberTab);
+    static const int lost = ENV_HOT("PSPRECOMP_TEST_OWNPARTY_LOST") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_OWNPARTY_LOST")) : 0;   // test aid: retail never delivers the members from this id on
+    if (lost) for (int i = 0; i < 10; i++) { int16_t id; std::memcpy(&id, t + i * 0x1C + 0x1A, 2); if (id >= lost) { id = -1; std::memcpy(t + i * 0x1C + 0x1A, &id, 2); } }
+    if (tab_old() || now_ms() - g_mt_t > 1500) return;
+    const int have = tab_count(t), all = tab_count(g_mt);
+    if (all > have) { std::memcpy(t, g_mt, kTabBytes); std::fprintf(stderr, "[OWNTABLE] member table from the host on our channel: %d members, retail delivered %d\n", all, have); }
+}
 // The setup app's post of my status record (type 0x12: 18 bytes + my member id). True = taken, retail sends nothing.
 bool dissidia_own_status_post(uint8_t* rd, uint32_t view, uint32_t rec) {
     static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSTART_OLD") != nullptr;
@@ -482,7 +513,7 @@ void dissidia_own_session_install(uint8_t* rdram) {
                     std::fprintf(stderr, "[OWNSESSION] ready barrier %u still waiting (frame %u): %d of %d peer(s) ready:%s\n", g_b.n, g_b.frames, have, k, w.c_str()); }
             });
             psp_dispatch_register(0x08907F14u, [](uint8_t* rd, recomp_context* ctx) {   // the net tick: answer late 'RY's after our barrier
-                otk(rd, ctx); g_ram = rd; stat_tick();
+                otk(rd, ctx); g_ram = rd; stat_tick(); tab_tick();
                 if (!g_b.on && g_b.linger_until && now_ms() < g_b.linger_until) barrier_packets();
             });
         }

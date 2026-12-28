@@ -3,6 +3,12 @@
 `tools/battle_test.py` boots the game headless (its own Xvfb display, real GPU if the box has one), gets to a
 Quick Battle (Squall vs a CPU fighter), plays a scripted pad input or starts moves directly, and quits.
 
+## First check of every run: does the game show itself?
+
+`sp_boot_menu` (`tagteam_test.py --only sp_boot_menu`, ~40 s) runs before all others in every `tagteam_test.py` run; when it fails nothing else starts. It walks title, save load, main menu, Battle Mode, Mode Select
+and Battle Lobby, plays a short fight, and looks at the pictures: none black or flat, each menu screen different, no drawing list out of empty memory. `--env PSPRECOMP_TEST_NODRAW_LISTS=1` fails it. Reason: on 27 Dec
+a build that drew nothing passed every check that reads only the log and went to the devices. Any other check also fails when its run logs `[GE] a list ran into empty memory` ten times. `TT_NO_GATE=1` skips the first check.
+
 ## Pick the fastest harness first (rule for every session and agent)
 
 Always use the fastest harness that can test the thing at hand; never walk menus unless the menus themselves are under test.
@@ -100,6 +106,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Free-for-all rematch where a player alone in his retail party loses last: every copy comes back to the players screen and plays again | `tagteam_test.py --only mp_ffa_rematch_lone` (`--env PSPRECOMP_TAGTEAM_FINBOOK_OLD=1` fails it; with `mp_ffa_leftnew`, `mp_ffa_own_session`'s intermittent round-2 failure: tag-team.md "The round's booking") |
 | Online Free-for-all without retail's Party Select (22 Dec, #231): three copies; every copy places the same members from the member table, posts no join message, battle in sync | `tagteam_test.py --only mp_no_partyselect` (~75 s; `--env PSPRECOMP_TAGTEAM_OWNPARTY_OLD=1` fails it) |
 | The room's member table reaches the guests in parts (27 Dec, 10-player soak: everybody on a black screen after Enter Battle): three copies, B and C get the third member 2.5 s late; both wait for him, the fight runs in sync | `tagteam_test.py --only mp_member_table_late` (in `--baseline`; ~80 s; `--env PSPRECOMP_TAGTEAM_OWNPARTY_PARTIAL_OLD=1` fails it) |
+| Member tables dropped by retail's full send queue (27 Dec, same black screen): copies B and C never get the third member from retail and take the host's table from our channel | `tagteam_test.py --only mp_member_table_lost` (in `--baseline`; ~80 s; `--env PSPRECOMP_TAGTEAM_OWNTABLE_OLD=1` fails it) |
 | The start's confirm steps on our channel (22 Dec, #232): copy B's status leaves 4 s late, the others wait for it, all start; nothing of type 18 on retail's session | `tagteam_test.py --only mp_own_confirm` (~85 s; `--env PSPRECOMP_TAGTEAM_OWNSTART_OLD=1` fails it) |
 | Intermittent (18 Dec, reg1218 with `--jobs 2`, 6 copies): `mp_tag_menu` "a fighter back from the bench got his gauges back (none)" on every copy, and `mp_ffa_own_session` "round 1: not every copy came back to the players screen"; both passed alone, new code and with `PSPRECOMP_TAGTEAM_FFATAG_OLD=1` (tm_new / tm_base, os_new / os_base) | rerun alone | 18 Dec (fighter-role-232): 4 of 7 runs failed the same way with and without `PSPRECOMP_TAGTEAM_LOCALPL_OLD=1` (copy B never gets the result screen; the failing matches had 2+ mid-battle slot KOs).
 | Intermittent (16 Dec): `mp_tag_menu` copy B's SELECT + Circle sometimes reaches the game with no face bit (`SELECT released with nothing chosen`), so "bench place 2 is refused" and B's refusal toast fail (reg232g); tm3 alone passed. Cause (17 Dec): mp_menus' post-cross Cross presses replaced the --tagmenu SELECT + face injection mid-hold; fixed in the harness (TAG_HOLD), the post-cross presses skip a copy while its hold runs. Also busy hosts: `mp_tag_*`, `mp_extra_lock_ffa`, `mp_room_overflow` (a copy compared under 300 frames) failed in reg232f and passed alone (reg232g). Another session's copies on the same port slot join our rooms: `mp_slot()` skips a slot whose ports are bound | rerun alone before blaming a change |

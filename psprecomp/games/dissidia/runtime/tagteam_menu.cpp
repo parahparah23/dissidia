@@ -135,7 +135,7 @@ void dissidia_tagteam_sp_set_cfg(int row, const uint8_t in[3]);
 int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max); int dissidia_tagteam_room_count();   // tagteam.cpp: the room's overflow members
 bool dissidia_tagteam_overflow_member();   // tagteam.cpp: this copy joined as an overflow member
 void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);
-bool dissidia_own_status_post(uint8_t* rd, uint32_t view, uint32_t rec); void dissidia_own_status_reset(uint8_t* rd);   // own_session.cpp
+void dissidia_own_member_table(uint8_t* rd); bool dissidia_own_status_post(uint8_t* rd, uint32_t view, uint32_t rec); void dissidia_own_status_reset(uint8_t* rd);   // own_session.cpp
 uint64_t dissidia_tagteam_ffa_taken(bool tag); int dissidia_tagteam_ffa_pick_conflicts();   // tagteam.cpp
 void dissidia_tagteam_ffa_pick(bool tag, int ch);   // tagteam.cpp: the own Player Select result (tt.char)
 uint64_t dissidia_tagteam_ffa_taken_slot(int slot); void dissidia_tagteam_ffa_pick_x(int k, int ch); void dissidia_tagteam_ffa_xjob(int k, int j);   // tagteam.cpp
@@ -1827,11 +1827,12 @@ void ps_screen_hook(uint8_t* rdram, recomp_context* ctx) {
             static int64_t since = 0, seen = 0; if (nw - seen > 1000) since = nw; seen = nw;   // (the table's first frame on this screen)
             static const int part_env = ENV_HOT("PSPRECOMP_TEST_OWNPARTY_PARTIAL") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_OWNPARTY_PARTIAL")) : 0;   // test aid: on a guest the members from this id on come 2.5 s late
             const uint32_t nroot = r32(0x089D8364u); const int part = okp(nroot) && r32(nroot + 0x1644u) != 0u ? part_env : 0;
+            dissidia_own_member_table(rdram);
             const uint32_t rt = 0x09B6DF08u; int16_t list[2][6]; int n = 0; for (auto& l : list) { std::fill(l, l + 5, int16_t(-1)); l[5] = 0; }
             for (uint32_t i = 0; i < 10; i++) { int16_t id; std::memcpy(&id, g_ram + psp_off((rt + i * 0x1Cu + 0x1Au)), 2); if (id < 0 || id >= 10 || (part && nw - since < 2500 && id >= part)) continue; int16_t* l = list[id & 1]; l[l[5]++] = id; n++; }
-            // The host sends the table again for each member it takes in, and result code 6 comes with the first of them: on a slow link a guest had 5 of 10
-            // members, placed those and left, and the five without a party held everybody's start on a black screen. So it waits until everybody in the group who is
-            // not an overflow member is in the table, 8 s at most (somebody may have left the room and still be in the group).
+            // The host sends the table for each member it takes in, and result code 6 comes with the first of them: later ones may still be on their way, or
+            // were dropped (then dissidia_own_member_table brings them). So it waits until everybody in the group who is not an overflow member is in the
+            // table, 8 s at most (somebody may have left the room and still be in the group).
             static const bool partial_old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNPARTY_PARTIAL_OLD") != nullptr;
             const int want = std::min(10, psp_adhoc_group_size() - dissidia_tagteam_room_overflow(nullptr, nullptr, 0) - (dissidia_tagteam_overflow_member() ? 1 : 0));
             const bool wait = !partial_old && n < want && nw - since < 8000;
