@@ -35,6 +35,10 @@ void psp_replay_stop();                  // the pictures come from the game's pa
 // itself and makes the wait up (deferred_wait: nothing to do if there was none).
 void psp_display_defer(bool on);
 void psp_display_deferred_wait();
+// The smaller step of the same kind: between lead(ms) and lead(0) a vblank wait returns that much before the vblank, so the page flip and the list
+// come at an even pace and the list is drawn when the frame begins; deferred_wait then waits for the vblank itself.
+void psp_display_lead(double ms);
+double psp_display_wait_end_ms();    // when the game thread's last vblank wait returned (steady clock)
 std::chrono::steady_clock::time_point psp_display_tick();   // when the frame now running was due to begin
 double psp_display_tick_ms();        // how long it lasts: 1/30 s, and what psp_display_slip added
 void psp_display_slip(double ms);    // the next frame begins this much later (a linked player's copy that runs ahead of the others slows down)

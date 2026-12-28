@@ -196,8 +196,18 @@ std::chrono::steady_clock::time_point psp_display_tick() { return g_tick_due.loa
 double psp_display_tick_ms() { return 1000.0 / 30.0 + g_tick_slip; }
 void psp_display_slip(double ms) { g_tick_slip = std::clamp(g_tick_slip + ms, 0.0, 33.0); }
 void psp_display_defer(bool on) { t_defer = on; }
+static thread_local std::chrono::nanoseconds t_lead{0};                      // psp_display_lead
+static thread_local std::chrono::steady_clock::time_point t_lead_due{};      // the vblank the last early wait returned before (host clock)
+static thread_local std::chrono::steady_clock::time_point t_last_host, t_last_game;   // when this thread's last wait returned, on the host clock and on the game's (FF's speed cap)
+void psp_display_lead(double ms) { t_lead = std::chrono::nanoseconds(static_cast<int64_t>(ms * 1e6)); }
+double psp_display_wait_end_ms() { return std::chrono::duration<double, std::milli>(t_last_host.time_since_epoch()).count(); }
 void psp_display_deferred_wait() {
-    if (!t_owed) return;
+    if (!t_owed) {
+        if (std::chrono::steady_clock::now() >= t_lead_due) return;
+        psp_perfline::GtScope pf_vblank(psp_perfline::GW_VBLANK);
+        psp_sleep_until(t_lead_due);
+        return;
+    }
     t_owed = false;
     psp_perfline::GtScope pf_vblank(psp_perfline::GW_VBLANK);
     // A frame every 1/30 s. After one that took longer the next ones follow at once until the time is made up for;
@@ -223,9 +233,6 @@ static void hle_sceDisplayWaitVblankStart(
     uint8_t* rdram, recomp_context* ctx
 ) {
     (void)rdram;
-    // When this thread's last wait returned, on the host clock and on the game's (FF's speed cap)
-    static thread_local std::chrono::steady_clock::time_point t_last_host, t_last_game;
-
     sched_yield_point();
     psp_adhoc_pump(rdram, ctx);   // ad-hoc handler/callback events
     psp_settings_guest_wait(rdram, ctx);   // the settings menu pauses the game here
@@ -242,8 +249,10 @@ static void hle_sceDisplayWaitVblankStart(
     std::chrono::steady_clock::time_point next;
     {
         std::lock_guard<std::mutex> lk(g_vb_mutex);
-        next = g_vb_anchor + ((now + skew - g_vb_anchor) / g_vb_period + 1) * g_vb_period;
+        const auto from = t_lead.count() > 0 ? std::max(now, t_lead_due) : now;   // (an early wait has used up its vblank already)
+        next = g_vb_anchor + ((from + skew - g_vb_anchor) / g_vb_period + 1) * g_vb_period;
     }
+    bool early = false;
     const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
     // The start's black frames (some 40) do not wait; without a picture after 300 waits the game keeps the normal pace (27 Dec: a game that drew nothing ran at 2,000+ fps under the splash).
     static std::atomic<int> boot_waits{0};
@@ -312,16 +321,18 @@ static void hle_sceDisplayWaitVblankStart(
             if (cur <= last) g_clock_skew_us.fetch_add(std::chrono::ceil<std::chrono::microseconds>(g_vb_anchor + (cur + 1) * g_vb_period - game).count());
         } else if (!late_ok) {
             psp_next_input_at(next - skew);
-            psp_sleep_until(next - skew);
+            early = t_lead.count() > 0;
+            if (early) t_lead_due = next - skew;
+            psp_sleep_until(next - skew - t_lead);
         }
     }
     }
     psp_prof::seq("vblank-end");
     if (g_vclock_on) g_vclock_us.fetch_add(16667);
-    g_vcount = vblank_count_now();
+    g_vcount = vblank_count_now(early ? 1 : 0);
     t_last_host = std::chrono::steady_clock::now();
     if (t_defer) g_tick_due.store(t_last_host, std::memory_order_relaxed);   // fast-forward: not deferred, but the frame begins now all the same
-    t_last_game = t_last_host + std::chrono::microseconds(g_clock_skew_us.load());
+    t_last_game = (early ? std::max(t_last_host, t_lead_due) : t_last_host) + std::chrono::microseconds(g_clock_skew_us.load());
     psp_perfline::game_frame_end();
 
     ctx->r[2] = SCE_OK;

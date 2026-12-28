@@ -1088,6 +1088,13 @@ its state only; with the frame replay it is already sent at the frame end. At 30
 (`hand_over_list`), so it is drawn before the rollback and no picture is lost; only the last re-simulated frame's own list, sent after it, runs for its state. Opt-out `PSPRECOMP_ROLLBACK_LISTLATE_OLD=1` (2 bad lists on two of
 three copies, 0 with the fix). Check: every soak (`no drawn list ran into data`). This is the "stale CALL" of 12 Dec.
 
+**Every rollback at 30 fps waited for a whole drawing list** (28 Dec, Pixel 10 Pro Fold: 6.5 ms of an 8-10 ms restore). Since the fix above the list went out at the frame end, but after the game's wait for the vblank,
+right before the check for late pads. `ge_quiesce` then waited for all of it. Now the frame end's wait ends early (`psp_display_lead`) by what the page flip and the list took lately, the list goes out, and the rest of
+the wait follows (`psp_display_deferred_wait`). The order (flip, list, late pads) and the time pads are read stay the same; pictures come a constant bit earlier. The lead follows slowly, at most 14 ms, and never
+into the time the frame's own work takes. `ge_quiesce` still waits when the list is not done: mostly a rollback right after a frame that was itself late, which has no wait to use. That wait now
+ends when the GE does, not at the next look a millisecond later. The `[ROLLBACK] GE waits` line says how many restores found the GE still drawing. Opt-out `PSPRECOMP_ROLLBACK_LISTLEAD_OLD=1`; check
+`mp_rb_list_lead`.
+
 **The last hit could split the copies** (28 Dec, `mp_rb_finish_ph4`; seen on 15 Dec too and put down to a busy host). The match-ending finish ends the rollback engine, so nothing before it can be corrected afterwards.
 The guard (`dissidia_tagteam_rb_finish_near`) waits for real words from the frame after a slot fighter's HP reached 0. But a KO by a fighter whose turn comes before the game's battle-over test (FUN_0888696C) started
 the finish in the KO's own frame: 86 of 165 real last hits in one regression. If that frame was guessed, a wrong guess stayed, and the last hit itself could differ. Now that test answers "not over" in the KO's frame, on

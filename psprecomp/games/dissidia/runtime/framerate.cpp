@@ -69,6 +69,7 @@ float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per b
 #include "psp_ge_draw.h"
 #include "psp_screenfx.h"
 #include "psp_present_sync.h"
+#include "psp_render_queue.h"
 #include "psp_replay.h"
 void ge_texture_want_ids(bool on);   // psp_ge_texture.h (needs GL types)
 void ge_texture_trim(uint32_t unused, size_t keep_bytes);
@@ -1659,6 +1660,20 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const int vrr_cap = psp_present_cap_fps();   // VRR: a cap above what the display can show runs like Unlocked, just under its rate
         psp_display_set_unlocked(((unlocked_cfg && rate == 240) || (vrr_cap > 0 && rate > vrr_cap)) && g_unlock_ok && l30_active() && l30_clock_paced() && !g_scope_all);
     }
+    // At 30 fps in a fight with rollback too: a list still waiting at the rollback calls into model blocks the re-simulation may have rebuilt (a tag-in's body), and ran into data.
+    static const bool rblist_old = ENV_HOT("PSPRECOMP_ROLLBACK_LISTLATE_OLD") != nullptr;
+    const bool rb_list = !g_replay && g_rate <= 30 && !rblist_old && dissidia_rb_tracking();
+    // There the wait ends early by what the page flip and the list take, so the list is drawn when the next frame begins and may roll back: a rollback
+    // waited for the whole list, handed over just before it. Never so early that the frame's own work does not fit any more.
+    static const bool lead_old = ENV_HOT("PSPRECOMP_ROLLBACK_LISTLEAD_OLD") != nullptr;
+    static double lead = 0, work = 0, tick = 0, flip = 0;   // ms: how early, a frame's work, when the frame began, the page flip
+    if (rb_list && !lead_old) {
+        const double need = flip + render_queue_list_ms() + 1.0;
+        work += (std::clamp(l30_now_ms() - tick, 0.0, 33.0) - work) * 0.1;
+        lead += (need - lead) * (need > lead ? 0.1 : 0.02);   // (slowly: the pictures come at an even pace)
+        lead = std::clamp(std::min(lead, 1000.0 / 30.0 - work - 3.0), 0.0, 14.0);
+        psp_display_lead(lead);
+    } else lead = 0;
     psp_display_defer(g_replay);   // frame replay: the wait comes at the end of this hook, after the list of the frame that just ran
     {   // generated frames only while the fight runs: not paused, on the world map, in an EX Burst or while the game holds the
         // fight (a summon cut-in): parts of their HUD are drawn with the scene (docs/battle-engine/camera-hud.md)
@@ -1676,7 +1691,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         psp_display_set_clock_fight(fg_fight_phase() && g_rate > 30 && l30_active() && l30_clock_paced() && !g_hud_pause_hold && !on_world_map());
     }
     g_orig_frame_end(rdram, ctx);
-    psp_display_defer(false);
+    psp_display_defer(false); psp_display_lead(0);
     psp_netplay_frame_end(net_fight());
     g_play_ms += 1000.0 / static_cast<double>(std::max(30, g_rate));
     input_debug_frame();
@@ -1901,10 +1916,10 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
             fx_log_window();
         }
     }
-    // At 30 fps in a fight with rollback too: a list still waiting at the rollback calls into model blocks the re-simulation may have rebuilt (a tag-in's body), and ran into data.
-    static const bool rblist_old = ENV_HOT("PSPRECOMP_ROLLBACK_LISTLATE_OLD") != nullptr;
-    if (g_replay || (g_rate <= 30 && !rblist_old && dissidia_rb_tracking())) hand_over_list(rdram, ctx);
+    if (g_replay || rb_list) hand_over_list(rdram, ctx);
+    flip = l30_now_ms() - psp_display_wait_end_ms();
     if (g_rv_pass == 0) psp_display_deferred_wait();   // (the other views of a gameplay frame follow it at once)
+    tick = l30_now_ms();
 }
 
 // The 2D layer's root task (FUN_088D15BC -> FUN_088CED50 -> FUN_088D16F4: the battle HUD and the other UI): the GU

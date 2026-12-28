@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <functional>
 #include <string>
+#include <thread>
 
 std::atomic<bool> g_should_exit{false};
 void sched_yield_point() {}
@@ -155,12 +156,38 @@ static void test_recording_of_a_stalled_list() {
     cur_tag.take = replay = false;
 }
 
+// The wait before a rollback: over when the lists are done or stalled; and the time a drawn list took, which a re-simulated frame's list (state only) must not change.
+extern std::atomic<bool> g_ge_resim;
+static void test_wait_caught_up() {
+    CHECK(render_queue_wait_caught_up(1000) == 0, "nothing queued: no wait");
+    render_queue_enqueue_ge_list(nullptr, 0x100, 0);
+    during = [] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); };
+    int waited = -1;
+    std::thread game([&] { waited = render_queue_wait_caught_up(1000); });
+    render_queue_process();
+    game.join();
+    CHECK(waited >= 0 && render_queue_all_ge_done(), "the wait ends with the list done");
+    const double ms = render_queue_list_ms();
+    CHECK(ms >= 20, "the list's time holds its run");
+    g_ge_resim = true;
+    render_queue_enqueue_ge_list(nullptr, 0x100, 0);
+    g_ge_resim = false;
+    render_queue_process();
+    CHECK(render_queue_list_ms() == ms, "a state-only list is not measured");
+    const int uid = render_queue_enqueue_ge_list(nullptr, 0x100, 0x200);
+    render_queue_process();
+    CHECK(render_queue_wait_caught_up(1000) >= 0, "a stalled list is not waited for");
+    render_queue_update_stall(uid, 0x300);
+    render_queue_process();
+}
+
 int main() {
     test_stall_then_resume();
     test_stall_moved_while_running();
     test_no_stall();
     test_recording();
     test_recording_of_a_stalled_list();
+    test_wait_caught_up();
 
     if (failures == 0) {
         std::printf("test_render_queue: %d/%d PASS\n", tests_run, tests_run);
