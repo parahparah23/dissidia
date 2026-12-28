@@ -114,7 +114,8 @@ def main(argv):
             c.start()
             time.sleep(0.4)
         try:
-            mp_fast.walk_fast_n(m, cs, 'plain', out, rights={c.side: i for i, c in enumerate(cs)})
+            # one character per row of a party (the parties alternate A, B, A, B): with rights i the 7th copy on wrapped onto its own party's picks, the host refused them
+            mp_fast.walk_fast_n(m, cs, 'plain', out, rights={c.side: i // 2 for i, c in enumerate(cs)})
         except RuntimeError as ex:
             for c in cs:
                 m.shot(c, out, 'stuck')
