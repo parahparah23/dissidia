@@ -266,7 +266,7 @@ def check_sp_job_slot(a, out):
 
 def check_mp_jobs_online(a, out):
     """16 Dec (#232, user: "jobs other than thief dont actually work ... I dont think thief works correctly" / "so you can confirm that for example monk give 1.5x physical atk?" /
-    "Also check if a tag in has their job effects"): online Teams (A B A, no CPUs, low HP so tag-ins come in), every copy sets a main job and a tag-in job
+    "Also check if a tag in has their job effects"): online Teams (A B A, no CPUs; copy B's main falls at 20 s and copy C's at 35 s, so both tag-ins come in: with the pads fighting it out, a run without a KO in time failed), every copy sets a main job and a tag-in job
     (copy k: main job k+1 = Warrior, Monk, Thief; tag-in job k+3 = Thief, Dark Knight, Dragoon). On EVERY copy:
     - the Monk's fighter has +50 in the BRV attack offence %% (effect 135 = 0x87, docs/battle-engine/damage-model.md: damage x (1 + offence/100), so x1.5 with no other bonus);
       [JOBHIT] prints the ability block's 135 / 136 entries (s16 param at +4; ~5-15 from gear);
@@ -279,9 +279,9 @@ def check_mp_jobs_online(a, out):
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_JOBLOG=1', 'PSPRECOMP_TAGTEAM_JOBPROBE=1', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1'] + list(a.env_extra))
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_JOBLOG=1', 'PSPRECOMP_TAGTEAM_JOBPROBE=1', 'PSPRECOMP_TAGTEAM_KOLIST=slot1:20,extra0:35', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '3', '--cpus', '0',
-           '--ffa-teams', '3', '--my-team', 'A:0,B:1,C:0', '--tag', '--job', '--secs', '200', '--fight', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--ffa-teams', '3', '--my-team', 'A:0,B:1,C:0', '--tag', '--job', '--secs', '70', '--slot', str(lock[0]), '--out', out, '--env', env]
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the battle ran on every copy (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
@@ -657,13 +657,15 @@ def check_touch_dpad(a, out):
     os.makedirs(out, exist_ok=True)
     fingers, sc = os.path.join(out, 'fingers.txt'), os.path.join(out, 'script.txt')
     with open(fingers, 'w') as f:
-        for t in range(3000, 120000, 400):
+        for t in range(3000, 30000, 400):
             f.write('%d finger 0.1417 0.38 down\n%d finger 0.1417 0.38 up\n' % (t, t + 100))
             if t % 4000 == 3000:   # the Start button: opens the pause menu, closes it (the pad script's clock stands still in the menu)
                 f.write('%d finger 0.5907 0.9125 down\n%d finger 0.5907 0.9125 up\n' % (t + 200, t + 300))
-    open(sc, 'w').write('20000 quit\n')
+        f.write('30000 quit x\n')   # (in real time: the script's clock stands still in the pause menu)
+    open(sc, 'w').write('0 padlive\n')   # (padlive: else the script's pad replaces the fingers' Start)
     env = ['PSPRECOMP_TOUCH=on', 'PSPRECOMP_TOUCH_LOG=1', 'PSPRECOMP_TEST_NO_AI=1', 'PSPRECOMP_L30_PACE=clock', 'PSPRECOMP_TEST_SDL_EVENTS=' + os.path.abspath(fingers)]
-    logs = fast_wait([fast_run(a, os.path.join(out, n), 'ffa4', env + e, 25, script=sc) for n, e in (('off', list(a.env_extra)), ('on', ['PSPRECOMP_TOUCH_DPAD_BATTLE=1']))])
+    # (BT_FF=0: the fight at real speed; the fingers tap in real time, and at 6x one tap lasts many game frames)
+    logs = fast_wait([fast_run(a, os.path.join(out, n), 'ffa4', env + e, 25, script=sc, penv={'BT_FF': '0'}) for n, e in (('off', list(a.env_extra)), ('on', ['PSPRECOMP_TOUCH_DPAD_BATTLE=1']))])
     for name, log in zip(('off', 'on'), logs):
         parts = []   # [fight, fingers on the D-pad, fingers that started the stick] from one change of the fight to the next
         for l in log_lines(log):
