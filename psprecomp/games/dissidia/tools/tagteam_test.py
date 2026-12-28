@@ -10135,6 +10135,7 @@ CHECKS = {'sp_boot_menu': check_sp_boot_menu, 'mp_rb_glide': check_mp_rb_glide, 
 def run_check(a, name, out):
     """Run one named check in this process; (ok, lines)."""
     if name not in PICTURES: os.environ.setdefault('MP_NODRAW', '1')   # its online copies draw nothing
+    if 'Popen(' in inspect.getsource(CHECKS.get(name, run_check)): os.environ.setdefault('MP_BATTLE_FF', '1')   # it presses buttons itself while the harness runs: real time
     if name in ('sp_tag', 'sp_plain'):
         sc = mp_test.load_scale()   # a loaded host runs fewer frames in the same wall seconds
         if sc > 1.0:

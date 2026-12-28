@@ -782,7 +782,7 @@ def exercise_all(cs, secs):
             except OSError:
                 pass
         i += 1
-        m.nap(0.7)
+        m.fnap(0.7)
 
 
 # --mode plain: the plain Group Battle (comm pad link, comm_battle.cpp): 2 humans fight, the others watch (role 1);

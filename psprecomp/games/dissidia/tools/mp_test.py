@@ -162,6 +162,22 @@ def load_scale():
 SCALE = 1.0   # set by walk()
 
 
+SPEED = 4   # how many times real time the copies run now; the menu waits were tuned at 4
+
+
+def menu_speed(cs, ff):
+    """The menus at ff x real time (4 with simulated lag: it counts real milliseconds)."""
+    global SPEED
+    if ff > 4 and any(REAL_TIME.search(k) for c in cs for k in c.env): ff = 4
+    SPEED = max(4, ff)
+    for c in cs: c.cmd('FF 120000 %d' % ff if ff else 'FF 0')
+
+
+def mnap(secs):
+    """A menu wait (tuned at 4x real time)."""
+    time.sleep(secs * 4 / SPEED)
+
+
 def nap(secs):
     time.sleep(secs * SCALE)
 
@@ -169,7 +185,8 @@ def nap(secs):
 def battle_until(c, at, t0, over=lambda: False):
     """Sleep until copy c's battle is `at` seconds old: a slow PC runs the battle slower, so wall time put presses at another moment of it. t0 = when the battle
     was seen to start, for a build without the clock. Ends early when over() or the clock has stood still for 60 s."""
-    last = None; moved = time.time()
+    last = None; moved = time.time(); poll = 0.03 if over.__name__ != '<lambda>' else 0.2
+    if poll == 0.2: WINDOWS.append((at - 4, at + 8))
     while not over():
         now = c.clock()
         if now is None:
@@ -177,41 +194,48 @@ def battle_until(c, at, t0, over=lambda: False):
         elif now >= at: return
         if now != last: last = now; moved = time.time()
         elif now is not None and time.time() - moved > 60: return
-        time.sleep(min(0.2, max(0.02, at - now)) if now is not None else 0.2)
+        time.sleep(min(poll, max(0.02, at - now)) if now is not None else poll)
 
 
 REAL_TIME = re.compile(r'LAG|GE_SLOW|TV_DELAY|SLOWMO|NET_LOSS')   # switches that count real milliseconds: such a match keeps the normal speed
-XF = 1   # how many times real time the match runs (fight_speed)
+XF = 1   # how many times real time the match runs now
+WINDOWS = []   # (from, to) in seconds of battle: a script presses something there, so the match runs at 1x (battle_until)
 
 
 def fight_speed(cs):
-    """The whole match (loading, intro, fight, result) at MP_BATTLE_FF x real time (28 Dec: the fights ran at 1x and were most of the regression's time); 1 with simulated lag."""
-    global XF
-    XF = 1 if any(REAL_TIME.search(k) for c in cs for k in c.env) else max(1, int(os.environ.get('MP_BATTLE_FF', '10')))
-    def send():
+    """The whole match (loading, intro, fight, result) at up to MP_BATTLE_FF x real time (28 Dec: the fights ran at 1x and were most of the regression's time); 1x with simulated lag and in WINDOWS."""
+    fast = 1 if any(REAL_TIME.search(k) for c in cs for k in c.env) else max(1, int(os.environ.get('MP_BATTLE_FF', '10')))
+    def send(x):
+        global XF, SPEED
+        if x == 1: XF = 1   # (presses keep their length from now on)
         for c in cs:
-            try: c.cmd('FF 120000 %d' % XF if XF > 1 else 'FF 0')
+            try: c.cmd('FF 120000 %d' % x if x > 1 else 'FF 0')
             except OSError: pass
-    send()
-    if XF > 1 and not getattr(cs[0], 'keeper', None):   # one FF lasts at most 120 s
-        def keep():
-            while any(c.proc and c.proc.poll() is None for c in cs):
-                time.sleep(50); send()
-        cs[0].keeper = threading.Thread(target=keep, daemon=True); cs[0].keeper.start()
+        XF = x; SPEED = max(4, x)
+    send(fast)
+    if fast == 1 or getattr(cs[0], 'keeper', None): return
+    def keep():
+        sent = time.time()   # (one FF lasts at most 120 s)
+        while any(c.proc and c.proc.poll() is None for c in cs):
+            t = cs[0].clock() if WINDOWS else None
+            x = 1 if t is not None and any(w[0] <= t <= w[1] for w in WINDOWS) else fast
+            if x != XF or time.time() - sent > 50: send(x); sent = time.time()
+            time.sleep(0.1 if WINDOWS else 1.0)
+    cs[0].keeper = threading.Thread(target=keep, daemon=True); cs[0].keeper.start()
 
 
-def nap(secs):
+def fnap(secs):
     """secs of the match's time."""
     time.sleep(secs / XF)
 
 
 def battle_nap(c, secs):
-    """At least `secs` of wall time, and `secs` of copy c's battle: a slow PC gets more wall time, until the battle is over (its clock stands still for 5 s)."""
-    end = time.time() + secs / XF; run = 0.0; last = c.clock(); moved = time.time()
-    while time.time() < end or (last is not None and run < secs and time.time() - moved < 5):
+    """At least `secs` of match time, and `secs` of copy c's battle: a slow PC gets more time, until the battle is over (its clock stands still for 5 s). At least 8 s of wall time (the logs' statistics lines)."""
+    t0 = t = time.time(); v = run = 0.0; last = c.clock(); moved = t
+    while v < secs or time.time() - t0 < min(secs, 8) or (last is not None and run < secs and time.time() - moved < 5):
         yield
-        now = c.clock()
-        if now is not None and last is not None and now > last: run += now - last; moved = time.time()
+        now = c.clock(); v += (time.time() - t) * XF; t = time.time()
+        if now is not None and last is not None and now > last: run += now - last; moved = t
         last = now
 
 
@@ -322,7 +346,7 @@ def exercise(a, b, secs, moves=MOVES):
             kind, arg = moves[(i + off) % len(moves)]
             c.cmd(('A ' if kind == 'A' else 'A2 ' if kind == 'R' else 'B ') + arg)
         i += 1
-        nap(0.7)
+        fnap(0.7)
 
 
 # log lines that say the lock-step battle runs: plain battles link the two copies' pads, a tag battle prints its network delay

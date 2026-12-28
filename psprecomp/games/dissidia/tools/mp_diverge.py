@@ -59,7 +59,7 @@ def exercise(a, b, secs, lpress):
             if (i + off) % LEVERY == LEVERY - 1 and lpress in ('both', c.side.lower()):
                 c.cmd('B %s %d' % (LMASK, LHOLD_MS))
         i += 1
-        m.nap(0.7)
+        m.fnap(0.7)
 
 
 # lines that say the battle was decided / its result (both copies must show the same ones)
@@ -396,10 +396,10 @@ def main(argv):
             fc = {'A': A, 'B': B}[a.forfeit]
             n_pre = {nm: c.text().count('[OVL] resident overlay id=2 (menu)') for nm, c in (('A', A), ('B', B))}
             for k in ('start', 'down', 'cross', 'right', 'cross'):   # (a held press of 400 ms: one lock-step sample at least, whatever the frame rate)
-                fc.cmd('B %X 400' % m.BTN[k]); m.nap(1.5)
+                fc.cmd('B %X 400' % m.BTN[k]); m.fnap(1.5)
             if '[TTPAUSE] frame' not in fc.text() or 'FORFEIT confirmed' not in fc.text():
-                fc.cmd('B %X 400' % m.BTN['cross']); m.nap(1.5)
-            m.nap(20 * sc)
+                fc.cmd('B %X 400' % m.BTN['cross']); m.fnap(1.5)
+            m.fnap(20 * sc)
             ta, tb = A.text(), B.text()
             ends = lambda t: len(re.findall(r'the battle is left|TTFORFEIT\] .*match ends|TTFORFEIT\] battle ends', t))
             for nm, t in (('A', ta), ('B', tb)):
@@ -415,7 +415,7 @@ def main(argv):
                         time.sleep(1.0)
                     back = c.text().count('[OVL] resident overlay id=2 (menu)') > n_pre[nm]
                     log('%s: back at the menu %s (menu overlay loads %d, %d before the forfeit)' % (nm, back, c.text().count('[OVL] resident overlay id=2 (menu)'), n_pre[nm]))
-                m.nap(8 * sc)
+                m.fnap(8 * sc)
                 for c in (A, B):
                     m.shot(c, out, 'menu')
             raise StopIteration
@@ -442,7 +442,7 @@ def main(argv):
                 t_w = time.time() + 30 * max(sc, 1.0)
                 while not all(has()) and time.time() < t_w:
                     time.sleep(1)
-        m.nap(6)   # the last NETSYNC summary
+        m.fnap(6)   # the last NETSYNC summary
         ea, eb = extract(A.text(), 'A'), extract(B.text(), 'B')
         bad = compare(ea, eb, a.min_frames, nores)
         if forced_never_ran(base, (A.text(), B.text())):
