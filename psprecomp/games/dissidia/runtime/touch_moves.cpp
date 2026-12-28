@@ -42,15 +42,15 @@ uint32_t call(recomp_context* ctx, uint32_t fn, uint32_t a0, uint32_t a1 = 0) { 
 }
 }  // namespace
 
-// framerate.cpp, at the end of a logic frame; running = a fight is running and not paused.
+// framerate.cpp, at the end of a logic frame; running = a fight is running and not paused; scene = in the battle program without a pause menu.
 // The buttons show in the fight itself (the battle manager's phase 3: not the intro or the finish); an EX Burst or a
-// cinematic greys them.
-void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool running) {
+// cinematic greys them, and so does a cut-in that stops the fighters (running turns false there).
+void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool running, bool scene) {
     if (!psp_touch_enabled()) return;
     g_ram = rdram;
     const bool watching = psp_adhoc_in_session() && !dissidia_tagteam_local_fighter() && dissidia_comm_watching();   // a watcher has no fighter to move
     uint32_t a = running && !watching ? dissidia_player_actor() : 0u, mask = 0;
-    const uint32_t bm = running ? rd(0x089D6A10u) : 0u;
+    const uint32_t bm = scene ? rd(0x089D6A10u) : 0u;
     const bool fight = a && ok(bm, 0x100) && rd(bm + 72u) == 3u && ok(a, 0x12D0) && ok(rd(a + 0x52Cu), 0x40) && ok(rd(a + 0x2F8u), 0x10) && ok(rd(a + 0x310u), 4);
     bool blocked = false;
     if (fight) {
@@ -81,14 +81,16 @@ void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool runnin
             set(PSP_TOUCH_LOCK_CORE, call(ctx, 0x08B40A50u, h1, L) != 0);
         }
     }
-    psp_touch_set_moves(fight, mask, ex_mode);
+    static bool show = false;
+    show = fight || (show && scene && !watching && ok(bm, 0x100) && rd(bm + 72u) == 3u);
+    psp_touch_set_moves(show, mask, ex_mode);
     static const bool lg = ENV_HOT("PSPRECOMP_TOUCH_MOVES_LOG") != nullptr;
     static uint32_t prev = ~0u;
     const uint32_t script = fight ? rd(a + 0x180u) & 0xFFFFu : 0u;
-    const uint32_t now = mask | (fight ? 0x200u : 0u) | (ex_mode ? 0x400u : 0u) | script << 16;
+    const uint32_t now = mask | (show ? 0x200u : 0u) | (ex_mode ? 0x400u : 0u) | script << 16;
     if (lg && now != prev) {
         prev = now;
-        std::fprintf(stderr, "[TOUCHMOVES] t=%u fight %d:%s%s%s%s%s%s%s%s%s%s script %d\n", static_cast<unsigned>(SDL_GetTicks()), fight, mask & 1u ? " dodge" : "",
+        std::fprintf(stderr, "[TOUCHMOVES] t=%u fight %d:%s%s%s%s%s%s%s%s%s%s script %d\n", static_cast<unsigned>(SDL_GetTicks()), show, mask & 1u ? " dodge" : "",
                      mask & 2u ? " dash" : "", mask & 4u ? " brv" : "", mask & 8u ? " hp" : "", mask & 16u ? " ex" : "", mask & 32u ? " left" : "", mask & 64u ? " right" : "",
                      mask & 128u ? " nearest" : "", mask & 256u ? " core" : "", ex_mode ? " (ex mode)" : "", static_cast<int>(script));
     }

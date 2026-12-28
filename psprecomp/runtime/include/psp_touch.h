@@ -31,6 +31,9 @@ int psp_touch_tall_bottom(int w, int h);
 bool psp_touch_tall_window(int w, int h);
 bool psp_touch_tall_enabled();
 void psp_touch_set_tall_enabled(bool on);
+// Settings > Controls > D-Pad in Battle (default off: the d-pad is hidden while a fight runs).
+bool psp_touch_dpad_battle();
+void psp_touch_set_dpad_battle(bool on);
 // On a tall window: the height (pixels) of the controls' top row (L, Select, menu, Start, R). 0 on other windows.
 int psp_touch_tall_top(int w, int h);
 // Normal window with the controls shown: the lowest pixel row (from the window top) of the controls over the top-centre; 0 = none.

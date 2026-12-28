@@ -981,7 +981,8 @@ uint32_t dissidia_training_pad(uint32_t raw);   // training.cpp: Training mode's
 bool dissidia_training_ai_skip(uint32_t brain);
 void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint32_t f[4], int idle, float age);
 void dissidia_rumble_frame(uint8_t* rdram, bool running, bool paused);   // rumble.cpp
-void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool running);   // touch_moves.cpp
+void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool running, bool scene);   // touch_moves.cpp
+int dissidia_ttnet_pause_menu(int* sel);   // tagteam_net.cpp: the online pause menu (0 closed)
 void dissidia_cheats_frame(uint8_t* rdram);   // cheats.cpp
 void dissidia_achievements_frame(float ticks);   // achievements.cpp
 void dissidia_saveguard_frame(uint8_t* rdram);   // saveguard.cpp
@@ -1722,7 +1723,8 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_rumble_frame(rdram, battle_running() && g_battle_age > 0.f, g_hud_pause_hold);   // rumble.cpp: controller vibration on hits / breaks / KOs (view only)
     if (!battle_running() || g_logic_step > 0.f) {   // touch_moves.cpp: which on-screen move buttons to offer (view only)
         const uint32_t mgr = r32(UI_MGR_PTR);
-        dissidia_touch_moves_frame(rdram, ctx, battle_running() && g_battle_age > 0.f && !(ok(mgr) && g_ram[psp_off((mgr + 34u))] != 0));
+        const bool menu = (ok(mgr) && g_ram[psp_off((mgr + 34u))] != 0) || dissidia_ttnet_pause_menu(nullptr) != 0;
+        dissidia_touch_moves_frame(rdram, ctx, battle_running() && g_battle_age > 0.f && !menu, overlay_id() == 1 && !menu && !g_hud_pause_hold);
     }
     dissidia_spectate_frame(battle_running(), g_battle_age, ctx);   // spectate.cpp: copy-only state collection for the spectator site (online matches only)
     {   // Training mode (training.cpp; inert unless Battle Mode > Training was chosen): the fighters, the frames since one stepped (the pause menu) and the fight's age

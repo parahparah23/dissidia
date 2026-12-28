@@ -81,7 +81,18 @@ uint32_t moves_now() {
     static const char* const force = ENV_HOT("PSPRECOMP_TOUCH_MOVES");
     return force ? (uint32_t)std::strtoul(force, nullptr, 0) | k_moves_fight : g_moves.load(std::memory_order_relaxed);
 }
-bool Ctl::visible() const { return on && (type != T_MOVE || held || (moves_now() & k_moves_fight)); }
+// Settings > Controls > D-Pad in Battle (settings.ini touch_dpad_battle, PSPRECOMP_TOUCH_DPAD_BATTLE=0|1, default off): the d-pad is gone while a fight
+// runs (it only turns the camera there, which the right half of the screen does), and back in menus and the pause menu.
+std::atomic<int> g_dpad_battle{-1};
+bool dpad_battle() {
+    int v = g_dpad_battle.load(std::memory_order_relaxed);
+    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_TOUCH_DPAD_BATTLE"); v = e && e[0] == '1'; g_dpad_battle.store(v); }
+    return v != 0;
+}
+bool Ctl::visible() const {
+    const bool fight = (moves_now() & k_moves_fight) != 0;
+    return on && (type == T_MOVE ? held || fight : type != T_DPAD || !fight || dpad_battle());
+}
 bool Ctl::usable() const { return type != T_MOVE || ((moves_now() & k_moves_fight) && (moves_now() >> move & 1u)); }
 
 Ctl make_move(int move, float x, float y) {
@@ -124,13 +135,10 @@ std::recursive_mutex g_lock;   // the controls are read by the GL thread (drawin
 bool g_tall = false;   // the layout loaded is the tall one
 float g_u = 1.0f;      // size unit (pixels), unit_for the current window
 
-// The lock-on buttons, in the top row beside L and R (where the thumbs are): left and core by L, nearest and right by R.
-void lock_controls(std::vector<Ctl>& v, float w, float y, float m) {
-    const float u = g_u;
-    v.push_back(make_move(PSP_TOUCH_LOCK_LEFT, (m + 0.335f * u) / w, y));
-    v.push_back(make_move(PSP_TOUCH_LOCK_CORE, (m + 0.465f * u) / w, y));
-    v.push_back(make_move(PSP_TOUCH_LOCK_NEAREST, (w - m - 0.465f * u) / w, y));
-    v.push_back(make_move(PSP_TOUCH_LOCK_RIGHT, (w - m - 0.335f * u) / w, y));
+// The lock-on buttons, at the bottom of the screen: left, core, nearest, right (pixels).
+void lock_controls(std::vector<Ctl>& v, float w, float h, const float (&x)[4], const float (&y)[4]) {
+    static const int moves[4] = {PSP_TOUCH_LOCK_LEFT, PSP_TOUCH_LOCK_CORE, PSP_TOUCH_LOCK_NEAREST, PSP_TOUCH_LOCK_RIGHT};
+    for (int i = 0; i < 4; i++) v.push_back(make_move(moves[i], x[i] / w, y[i] / h));
 }
 
 void default_controls_tall(std::vector<Ctl>& v, float w, float h) {
@@ -153,7 +161,6 @@ void default_controls_tall(std::vector<Ctl>& v, float w, float h) {
     v.push_back(make("select", T_RECT, (w * 0.5f - 0.16f * u) / w, ty / h, {SDL_CONTROLLER_BUTTON_BACK}, -1, 'E'));
     v.push_back(make("start", T_RECT, (w * 0.5f + 0.16f * u) / w, ty / h, {SDL_CONTROLLER_BUTTON_START}, -1, 'S'));
     v.push_back(make("menu", T_MENU, 0.5f, ty / h, {SDL_CONTROLLER_BUTTON_GUIDE}));
-    lock_controls(v, w, ty / h, m);
     // the move buttons: two columns between the sticks' side and the face buttons, inside the bottom row
     const float c1 = fx - 0.28f * u, c2 = fx - 0.42f * u, dy = 0.14f * u;
     v.push_back(make_move(PSP_TOUCH_DODGE, c1 / w, (fy + dy) / h));
@@ -161,6 +168,9 @@ void default_controls_tall(std::vector<Ctl>& v, float w, float h) {
     v.push_back(make_move(PSP_TOUCH_ASSIST_BRV, c2 / w, fy / h));
     v.push_back(make_move(PSP_TOUCH_ASSIST_HP, c2 / w, (fy - dy) / h));
     v.push_back(make_move(PSP_TOUCH_EX, c1 / w, fy / h));
+    // the lock-on buttons: a row left of Dodge, under the own fighter's feet
+    const float lx = c1 - 0.135f * u, g = 0.13f * u, y = h - strip - m - 0.055f * u;
+    lock_controls(v, w, h, {lx - 3 * g, lx - 2 * g, lx - g, lx}, {y, y, y, y});
 }
 
 void default_controls(std::vector<Ctl>& v, float w, float h) {
@@ -181,7 +191,14 @@ void default_controls(std::vector<Ctl>& v, float w, float h) {
     v.push_back(make("select", T_RECT, (w * 0.5f - 0.16f * u) / w, (h - m - 0.0375f * u) / h, {SDL_CONTROLLER_BUTTON_BACK}, -1, 'E'));
     v.push_back(make("start", T_RECT, (w * 0.5f + 0.16f * u) / w, (h - m - 0.0375f * u) / h, {SDL_CONTROLLER_BUTTON_START}, -1, 'S'));
     v.push_back(make("menu", T_MENU, 0.5f, (m + 0.04f * u) / h, {SDL_CONTROLLER_BUTTON_GUIDE}));
-    lock_controls(v, w, (m + 0.055f * u) / h, m);
+    // the lock-on buttons: on both sides of Select and Start; a narrow (4:3) window has no room there: a row above them, between the stick and the move buttons
+    if (w >= 1.75f * u) {
+        const float a = 0.335f * u, b = 0.465f * u, c = w * 0.5f, y = h - m - 0.055f * u;
+        lock_controls(v, w, h, {c - b, c - a, c + a, c + b}, {y, y, y, y});
+    } else {
+        const float c = (sx + 0.17f * u + fx - 0.345f * u) / 2, g = 0.065f * u, y = h - m - 0.15f * u;
+        lock_controls(v, w, h, {c - 3 * g, c - g, c + g, c + 3 * g}, {y, y, y, y});
+    }
     for (auto& c : v) if (c.id == "start" || c.id == "select") c.s = 1.0f;
     static const float deg[] = {195, 165, 75, 105, 135};   // the move buttons: an arc round the face buttons
     for (int i = 0; i <= PSP_TOUCH_EX; i++) {
@@ -414,7 +431,7 @@ void recompute() {
             }
             for (size_t ci = 0; ci < g_ctl.size(); ci++) {
                 Ctl& c = g_ctl[ci];
-                if (!(c.type == T_MOVE ? c.active() : c.on) || c.type == T_STICK || c.latch) continue;
+                if (!c.active() || c.type == T_STICK || c.latch) continue;
                 if (c.type == T_DPAD) {
                     const Rect r = rect_of(c);
                     const bool captured = f.dpad == (int)ci;   // a finger that went down on the d-pad keeps steering it, even outside the box
@@ -648,6 +665,9 @@ int psp_touch_row_held(int lo, int hi) {
 void psp_touch_set_moves(bool fight, uint32_t usable, bool ex_move) {
     static const char* const force = ENV_HOT("PSPRECOMP_TOUCH_MOVES");
     if (force) return;
+    static const bool tlog = ENV_HOT("PSPRECOMP_TOUCH_LOG") != nullptr;
+    static int was = -1;
+    if (tlog && was != (int)fight) { was = fight; std::fprintf(stderr, "[TOUCH] t=%u fight %d: d-pad %s\n", (unsigned)SDL_GetTicks(), (int)fight, fight && !dpad_battle() ? "hidden" : "shown"); }
     g_moves.store((usable & ((1u << PSP_TOUCH_MOVES) - 1)) | (fight ? k_moves_fight : 0u) | (ex_move ? k_moves_ex : 0u), std::memory_order_relaxed);
 }
 
@@ -675,6 +695,8 @@ int psp_touch_top_clear(int w, int h) {
 bool psp_touch_tall_window(int w, int h) { return tall_shape(w, h); }
 bool psp_touch_tall_enabled() { return tall_on(); }
 void psp_touch_set_tall_enabled(bool on) { g_tall_on.store(on ? 1 : 0); }
+bool psp_touch_dpad_battle() { return dpad_battle(); }
+void psp_touch_set_dpad_battle(bool on) { g_dpad_battle.store(on ? 1 : 0); }
 int psp_touch_mode() { return resolve_mode(); }
 void psp_touch_set_mode(int m) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -754,7 +776,7 @@ void psp_touch_event(const SDL_Event& ev) {
             if (g_float) {   // floating stick: a touch that is on no control, on the LEFT half, starts the left stick there (one at a time)
                 is_stick = !on_ctl && !have_l && !right_half;
             } else {
-                for (auto& c : g_ctl) if (c.type == T_STICK && c.on && hit(c, x, y)) is_stick = true;
+                for (auto& c : g_ctl) if (c.type == T_STICK && c.on && !on_ctl && hit(c, x, y)) is_stick = true;
             }
             // The right (camera) stick: always floating, on the right half: a touch on no control starts it right there
             is_rstick = !is_stick && !on_ctl && !have_r && right_half;
@@ -762,7 +784,7 @@ void psp_touch_event(const SDL_Event& ev) {
             g_fingers[id].rstick = is_rstick;
             if (!is_stick && !is_rstick)
                 for (size_t ci = 0; ci < g_ctl.size(); ci++)
-                    if (g_ctl[ci].on && g_ctl[ci].type == T_DPAD && hit(g_ctl[ci], x, y)) g_fingers[id].dpad = (int)ci;
+                    if (g_ctl[ci].visible() && g_ctl[ci].type == T_DPAD && hit(g_ctl[ci], x, y)) g_fingers[id].dpad = (int)ci;
             static const bool tlog = ENV_HOT("PSPRECOMP_TOUCH_LOG") != nullptr;
             if (tlog) std::fprintf(stderr, "[TOUCH] finger down %.0f,%.0f stick=%d rstick=%d float=%d\n", x, y, (int)is_stick, (int)is_rstick, (int)g_float);
             for (auto& c : g_ctl)   // a tap on a toggle-hold button flips it
