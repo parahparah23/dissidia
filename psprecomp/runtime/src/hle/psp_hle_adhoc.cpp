@@ -328,6 +328,8 @@ bool peers_held() { const int64_t u = g_hold_until.load(std::memory_order_relaxe
 // How long a player may be silent before the layers above drop it: the lobby's peer list ("peer left") and the matching
 // layer (a host in HELLO, an established peer). 10 s rides out the multi-second gaps of lossy mobile links; a player
 // who really leaves sends RO_BYE / leaves the group and is gone at once.
+// test aid: LAN mode stays on this machine (nothing broadcast, packets from other machines ignored), so that two machines running the same checks don't join each other's rooms
+bool test_local() { static const bool v = ENV_HOT("PSPRECOMP_ADHOC_TEST_LOCAL") != nullptr; return v; }
 bool peer_expiry_old() { static const bool v = ENV_HOT("PSPRECOMP_ADHOC_PEER_EXPIRY_OLD") != nullptr; return v; }
 int64_t peer_expiry_us() { return peer_expiry_old() ? 4000000 : 10000000; }
 int64_t match_silence_us() { return peer_expiry_old() ? 6000000 : 10000000; }
@@ -1088,6 +1090,7 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
     if (HDR + blen > n) return;
     Mac src; std::memcpy(src.data(), d + 5, 6);
     if (src == g_mac) return;
+    if (test_local() && !g_relay_mode && (ntohl(from.sin_addr.s_addr) >> 24) != 127u) return;
     const uint8_t* body = d + HDR;
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_relay_mode) {   // Internet: only the relay server may talk to us
@@ -1278,6 +1281,7 @@ void send_beacons() {
             uint16_t port = (uint16_t)(g_base_port + i);
             sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(port);
             if (port != g_my_port) { a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); targets.push_back(a); }
+            if (test_local()) continue;
             a.sin_addr.s_addr = htonl(INADDR_BROADCAST); targets.push_back(a);   // (our own port too: another machine has the same one)
             for (uint32_t bc : lan_broadcasts()) { a.sin_addr.s_addr = bc; targets.push_back(a); }
         }

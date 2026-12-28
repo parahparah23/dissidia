@@ -865,6 +865,7 @@ void install() { if (ENV_HOT("PSPRECOMP_TREEFREE_LOG_OFF")) return; if ((g_orig 
 // Diagnostic (PSPRECOMP_FXREC_LOG=1): the effect play records (FUN_088A4D7C start: record +48 end callback, +52 owner
 // handle; FUN_088A4FC4 frees a record to its 64-entry stack at *(0x089D6D58)+5120; FUN_088A4EE8(id, record) is the
 // effect engine's end call; FUN_088A43EC(record, flags) stops one).
+uint32_t fxpool_n();   // (below)
 namespace fxrec {
 std::set<uint32_t> g_live;   // (live engine instances: start .. free)
 FuncPtr g_start = nullptr, g_free = nullptr, g_end = nullptr, g_stop = nullptr;
@@ -881,7 +882,7 @@ void start(uint8_t* rdram, recomp_context* ctx) {
                      in, r32(in + 4), r32(in + 8), r32(in + 12), r32(in + 16), r32(in + 20), r32(in + 24), r32(in + 0x150), r32(in + 0x158), r32(own + 192), r32(own + 200),
                      dissidia_rb_line_class(in), dissidia_rb_line_class(in + 64), dissidia_rb_line_class(in + 0x150), dissidia_rb_line_class(in + 0x190), dissidia_rb_line_class(rec), dissidia_rb_line_class(own + 192)); }
     const uint32_t p = r32(0x09B4D434u);   // (the handle pool: another handle still linked to the reused record = a link its end never cleared)
-    if (rec && okr(p)) for (uint32_t i = 0; i < 64; i++) { const uint32_t h = p + i * 0x280u; if (h != own && r32(h + 204) == rec) line("DANGLE: still linked by handle", rec, h, r32(h + 212)); }
+    if (rec && p) for (uint32_t i = 0; i < fxpool_n(); i++) { const uint32_t h = p + i * 0x280u; if (h != own && r32(h + 204) == rec) line("DANGLE: still linked by handle", rec, h, r32(h + 212)); }
 }
 void fr(uint8_t* rdram, recomp_context* ctx) { const uint32_t rec = static_cast<uint32_t>(ctx->r[4]); if (okr(rec)) g_live.erase(r32(rec + 16)); line("free", rec, okr(rec) ? r32(rec + 52) : 0, static_cast<uint32_t>(ctx->r[31])); g_free(rdram, ctx); }
 void end(uint8_t* rdram, recomp_context* ctx) { const uint32_t rec = static_cast<uint32_t>(ctx->r[5]);   // (a0 the engine id, a1 the record)
@@ -998,25 +999,69 @@ void install() {
 }
 }  // namespace fxcull
 namespace fxpool {
-constexpr uint32_t FREE_FN = 0x088A7E48u, POOL_PTR = 0x09B4D434u, STACK = 0xA000u, COUNT = 0xA100u, N = 64;
-FuncPtr g_orig = nullptr;
-void hook(uint8_t* rdram, recomp_context* ctx) {
+// Retail has 64 effect handles and 64 play records. A 1v1 stays below that; six fighters used them up, and an effect that gets no handle is dropped without a word
+// (FUN_088AA4E0). How many are in use depends on the viewer, so a projectile lost its effect on one copy only and lived on there (NETSYNC: emitters). Team battles make
+// both pools over a host block with room for 256 (retail layout: the objects, the free stack, its count). PSPRECOMP_FXPOOL_64_OLD=1 = retail's.
+constexpr uint32_t BIG = 256;
+struct Pool { const char* what; uint32_t init, fini, alloc, free_, ptr, elem, ctor, dtor; uint32_t block; bool on; FuncPtr o_init, o_fini, o_alloc, o_free; uint32_t low; int drops;
+    uint32_t n() const { return on ? BIG : 64u; } uint32_t stack() const { return n() * elem; } uint32_t count() const { return stack() + 4u * n(); } };
+Pool g_h{"handles", 0x088A7EE8u, 0x088A7FB8u, 0x088A7DBCu, 0x088A7E48u, 0x09B4D434u, 0x280u, 0x088A6690u, 0x088A68B8u};
+Pool g_r{"play records", 0x088A4C4Cu, 0x088A4D04u, 0x088A4F48u, 0x088A4FC4u, 0x089D6D58u, 0x50u, 0x088A43B0u, 0x088A43ECu};
+constexpr uint32_t bytes(uint32_t elem) { return BIG * (elem + 4u) + 128u; }
+void w32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + psp_off(a), &v, 4); }
+// the constructor / destructor loop over an array of objects (FUN_08993560 / FUN_0899372C)
+void array_call(uint8_t* rdram, recomp_context* ctx, uint32_t fn, const Pool& p, uint32_t each) {
+    const recomp_context saved = *ctx; const FuncPtr f = psp_dispatch_probe_lookup(fn);
+    ctx->r[4] = static_cast<int32_t>(p.block); ctx->r[5] = BIG; ctx->r[6] = static_cast<int32_t>(p.elem); ctx->r[7] = static_cast<int32_t>(each); ctx->r[8] = ctx->r[9] = 0;
+    if (f) f(rdram, ctx);
+    *ctx = saved;
+}
+template <Pool& P> void init_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; P.on = false; P.low = BIG;
+    // test (PSPRECOMP_FXPOOL_TEST_TAKE=<n>): n of each kind are never handed out on this copy, as if its viewer's own effects held them
+    static const uint32_t take = ENV_HOT("PSPRECOMP_FXPOOL_TEST_TAKE") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_FXPOOL_TEST_TAKE"))) : 0u;
+    if (ctx->r[4] || !P.block) { P.o_init(rdram, ctx); if (const uint32_t p = r32(P.ptr); p && take) w32(p + P.count(), 64u - take); return; }   // (a heap of the caller's own, or no team battles)
+    P.on = true; array_call(rdram, ctx, 0x08993560u, P, P.ctor);
+    for (uint32_t i = 0; i < BIG; i++) w32(P.block + P.stack() + 4u * i, P.block + (BIG - 1u - i) * P.elem);
+    w32(P.block + P.count(), BIG - take); w32(P.ptr, P.block);
+}
+template <Pool& P> void fini_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (P.on && r32(P.ptr) == P.block) { array_call(rdram, ctx, 0x0899372Cu, P, P.dtor); w32(P.ptr, 0); }
+    P.on = false; P.o_fini(rdram, ctx);   // (the pointer is 0 now: retail's part frees nothing)
+}
+template <Pool& P> void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const bool log = ENV_HOT("PSPRECOMP_FXPOOL_LOG") != nullptr;
+    const uint32_t p = r32(P.ptr);
+    if (P.on) { const uint32_t n = r32(p + P.count()); ctx->r[2] = 0; if (n) { w32(p + P.count(), n - 1u); ctx->r[2] = static_cast<int32_t>(r32(p + P.stack() + 4u * (n - 1u))); } }
+    else P.o_alloc(rdram, ctx);
+    if (!ctx->r[2] && P.drops++ < 20) std::fprintf(stderr, "[FXPOOL] f%u%s empty: all %u %s in use, an effect is dropped\n", dissidia_netplay_ls_frame(), dissidia_rb_resim_active() ? " RESIM" : "", P.n(), P.what);
+    const uint32_t n = p ? r32(p + P.count()) : 0;
+    if (log && p && n < P.low) { P.low = n; std::fprintf(stderr, "[FXPOOL] f%u%s fewest free %s so far: %u of %u\n", dissidia_netplay_ls_frame(), dissidia_rb_resim_active() ? " RESIM" : "", P.what, n, P.n()); }
+}
+template <Pool& P> void free_hook(uint8_t* rdram, recomp_context* ctx) {
     static const bool old = ENV_HOT("PSPRECOMP_FXPOOL_FIFO_OLD") != nullptr, log = ENV_HOT("PSPRECOMP_FXPOOL_LOG") != nullptr;
-    const uint32_t h = static_cast<uint32_t>(ctx->r[4]), p = r32(POOL_PTR), n0 = ok(p) ? r32(p + COUNT) : 0;
-    g_orig(rdram, ctx);
-    if (!ok(p) || !(dissidia_ttnet_running() || dissidia_comm_link_active())) return;
-    const uint32_t n = r32(p + COUNT);
-    if (n != n0 + 1 || n > N || r32(p + STACK + 4 * (n - 1)) != h) return;   // (not pushed: the other allocator, or a handle outside the pool)
+    const uint32_t h = static_cast<uint32_t>(ctx->r[4]), p = r32(P.ptr), n0 = p ? r32(p + P.count()) : 0;
+    if (!P.on) P.o_free(rdram, ctx);
+    else if (h >= p && h < p + P.stack() && n0 < BIG) { w32(p + P.stack() + 4u * n0, h); w32(p + P.count(), n0 + 1u); }
+    if (&P != &g_h || !p || !(dissidia_ttnet_running() || dissidia_comm_link_active())) return;
+    const uint32_t n = r32(p + P.count());
+    if (n != n0 + 1 || n > P.n() || r32(p + P.stack() + 4 * (n - 1)) != h) return;   // (not pushed: the other allocator, or a handle outside the pool)
     if (!old && n > 1) {
         std::vector<uint32_t> s(n);
-        std::memcpy(s.data(), g_ram + psp_off(p + STACK), 4 * n);
+        std::memcpy(s.data(), g_ram + psp_off(p + P.stack()), 4 * n);
         std::rotate(s.begin(), s.end() - 1, s.end());   // the pushed handle to index 0 (popped last)
-        gw_memcpy(g_ram, g_ram + psp_off(p + STACK), s.data(), 4 * n);
+        gw_memcpy(g_ram, g_ram + psp_off(p + P.stack()), s.data(), 4 * n);
     }
-    if (log) std::fprintf(stderr, "[FXPOOL] f%u free %08X count %u next %08X%s\n", dissidia_netplay_ls_frame(), h, n, r32(p + STACK + 4 * (n - 1)), old ? " (LIFO, old)" : "");
+    if (log) std::fprintf(stderr, "[FXPOOL] f%u free %08X count %u next %08X%s\n", dissidia_netplay_ls_frame(), h, n, r32(p + P.stack() + 4 * (n - 1)), old ? " (LIFO, old)" : "");
 }
-void install() { if ((g_orig = psp_dispatch_probe_lookup(FREE_FN))) psp_dispatch_register(FREE_FN, hook); else std::fprintf(stderr, "[FXPOOL] free function not found\n"); }
+template <Pool& P> void install_one() {
+    const uint32_t a[4] = {P.init, P.fini, P.alloc, P.free_}; FuncPtr* o[4] = {&P.o_init, &P.o_fini, &P.o_alloc, &P.o_free}; const FuncPtr h[4] = {init_hook<P>, fini_hook<P>, alloc_hook<P>, free_hook<P>};
+    for (int i = 0; i < 4; i++) if (!(*o[i] = psp_dispatch_probe_lookup(a[i]))) { std::fprintf(stderr, "[FXPOOL] %s: function %08X not found\n", P.what, a[i]); P.block = 0; return; }
+    for (int i = 0; i < 4; i++) psp_dispatch_register(a[i], h[i]);
+}
+void install() { install_one<g_h>(); install_one<g_r>(); }
 }  // namespace fxpool
+uint32_t fxpool_n() { return fxpool::g_h.n(); }
 
 // Diagnostic PSPRECOMP_FXLIST_CHECK=1: every effect holder's list (holders *(0x089D6DC8), next +0x34; head +0x1C, tail
 // +0x20; handle next +0x27C) is walked at each step that can change it; the first breaks are logged with the last good
@@ -1139,3 +1184,12 @@ void dissidia_netplay_install(uint8_t* rdram) {
 // The bits of an actor word at `off` the check compares (viewer_mask: 0 = a by-design per-copy word; rollback.cpp's resync keeps such words as they are).
 uint32_t dissidia_netsync_viewer_mask(uint32_t off) { return viewer_mask(off); }
 bool dissidia_netsync_camctl_on() { return ENV_HOT("PSPRECOMP_NETSYNC_CAMCTL_OLD") == nullptr && !dissidia_ttnet_running(); }   // rollback.cpp: the camera controllers are checked state (1v1)
+
+// tagteam.cpp, at start-up: one block for both effect pools of team battles (fxpool above)
+void dissidia_fxpool_reserve() {
+    if (ENV_HOT("PSPRECOMP_FXPOOL_64_OLD") || fxpool::g_h.block) return;
+    const uint32_t b = psp_kmem_bump_alloc_named_r2(fxpool::bytes(fxpool::g_h.elem) + fxpool::bytes(fxpool::g_r.elem), "TAGTEAM_FXPOOLS"); if (!b) return;
+    fxpool::g_h.block = (b + 63u) & ~63u; fxpool::g_r.block = (fxpool::g_h.block + fxpool::BIG * (fxpool::g_h.elem + 4u) + 4u + 63u) & ~63u;
+}
+// rollback.cpp: the effect handles in use now and their bytes with the free stack, 0 = none
+uint32_t dissidia_fxpool_handles(uint32_t* size) { const uint32_t p = g_ram ? r32(fxpool::g_h.ptr) : 0; *size = fxpool::g_h.count() + 4u; return p; }

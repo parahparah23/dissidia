@@ -982,6 +982,7 @@ Not yet run: real devices (Deck / RP6 were claimed by other sessions; `rollback_
 - The "finish starts in a pass with guessed words" warning in that run was a false alarm: it fired after the stand-down, when empty words flow. `dissidia_ttrb_pass_confirmed()` now returns true once `g_standdown` is set (c32b8bc2).
 - Fix (65266307): `load_resim_fix` and the RESIM STEPPED NOTHING detector cover tag runs too. Opt-out: `PSPRECOMP_ROLLBACK_LOADRESIM_TT_OLD=1`.
 - Test aid: `PSPRECOMP_TTRB_TEST_STALL=<frame>:<ms>` stalls a copy once per battle in a root pass, which makes the peer take a mask-2 rollback.
+- Test aid: `PSPRECOMP_TTRB_TEST_GUESS=<frame>:<count>` makes the first `<count>` frames guessed from `<frame>` on wrong, so their late words cause rollbacks. `<frame>` may be `summon+<n>` here, in `TEST_STALL` and in `MISPREDICT`: n frames after the game took `PSPRECOMP_NETLINK_TEST_SUMMON`'s request. Use it with a stall and count 2 (the real word of the stall frame itself may still arrive before the stall and use up the first wrong guess): the frame at which the peer enters its loading loop differs from run to run (602 to 614 for a stall at 600), so a fixed `MISPREDICT` frame misses it, and many wrong guesses can keep the loop from delivering a frame.
 - Check: `mp_rb_loadresim_tt` (mp_diverge FFA LAN, B stalls 4 s at frame 600). It passes with the fix and fails with the opt-out ("a loading-loop re-simulation ran with the playing filter (none)").
 - ffa18 (NETSYNC_WIDE) was invalid: WIDE compares each machine's own `fighter0.lockblk`, so every FFA run reports a split at frame 0. Use `PSPRECOMP_NETSYNC_RING` for FFA.
 - deskffa5 failed in the lobby: UDP 48960 was taken on the desktop at the time.
@@ -1080,6 +1081,22 @@ loading loop; the opt-out holds 271 and delivers 20 there.
 VRAM. In an online battle that request can come in a guessed frame. The undo then took the heap's header back while the host's "heap exists" word stayed set. All later requests failed (36-45 per copy) for the rest of the
 session: missing textures and drawing lists into empty memory. The header is now written with the game's first request for the texture heap, while the battle loads. Opt-out `PSPRECOMP_TEXHEAP_LAZY_OLD=1`; check
 `mp_rb_gewalk` (heap made before the battle, no failed request).
+
+**A waiting drawing list ran into data after a rollback, at 30 fps** (28 Dec, `mp_soak_ffa3` and `mp_soak_teams10`: one garbage picture right after a tag-in). The game builds a frame's list and sends it at the start of
+its next frame. A rollback between the two that rebuilt a body also rebuilt its model block, and the waiting list then called into the new model's vertex data. Above 30 fps the waiting list is known by its number and runs for
+its state only; with the frame replay it is already sent at the frame end. At 30 fps the number is always 0, so neither applied. Now a fight with rollback at 30 fps also sends the list at the frame end
+(`hand_over_list`), so it is drawn before the rollback and no picture is lost; only the last re-simulated frame's own list, sent after it, runs for its state. Opt-out `PSPRECOMP_ROLLBACK_LISTLATE_OLD=1` (2 bad lists on two of
+three copies, 0 with the fix). Check: every soak (`no drawn list ran into data`). This is the "stale CALL" of 12 Dec.
+
+**The last hit could split the copies** (28 Dec, `mp_rb_finish_ph4`; seen on 15 Dec too and put down to a busy host). The match-ending finish ends the rollback engine, so nothing before it can be corrected afterwards.
+The guard (`dissidia_tagteam_rb_finish_near`) waits for real words from the frame after a slot fighter's HP reached 0. But a KO by a fighter whose turn comes before the game's battle-over test (FUN_0888696C) started
+the finish in the KO's own frame: 86 of 165 real last hits in one regression. If that frame was guessed, a wrong guess stayed, and the last hit itself could differ. Now that test answers "not over" in the KO's frame, on
+every copy and when re-simulated (`dissidia_ttrb_ko_this_frame`), so the finish starts one frame later, with real words. Opt-out `PSPRECOMP_TTRB_KOFRAME_OLD=1`; check `mp_rb_finish_frame`.
+
+**64 effect handles are not enough for six fighters** (28 Dec, `mp_soak_teams10`: NETSYNC `emitters`, at another frame in each run). Retail has 64 effect handles (0x280 bytes, FUN_088A7DBC) and 64 play records (0x50 bytes,
+FUN_088A4F48). An effect that gets none is dropped without a word. A crowded fight used all of them (three ten-player fights: 1 free, 15 free, empty 20+ times on every copy), and how many are in use depends on the viewer. A
+projectile that lost its effect on one copy only lived on there. Team battles now make both pools with room for 256 in one host block (netplay.cpp `fxpool`). It is reserved at start-up, so it has the same address on
+every copy. Opt-out `PSPRECOMP_FXPOOL_64_OLD=1`; `PSPRECOMP_FXPOOL_LOG=1` logs the fewest free; test aid `PSPRECOMP_FXPOOL_TEST_TAKE=<n>`; check `mp_fxpool_room`.
 
 **Worst case** (the user's bar: 600 ms ping spikes and 50 % loss). The new test aid `PSPRECOMP_NET_SIMSPIKE=<extra one-way ms>,<length ms>,<every ms>` holds every received game packet that much longer, in order, during each spike; on both copies, 300 ms each gives a 600 ms ping. The lag is applied from the battle start through `PSPRECOMP_NET_SIMLAG_FILE`, written by `~/dissidia/rbqa1211/scripts/lag_at_battle.sh`. Results:
 
@@ -1435,7 +1452,7 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   than 1 / 1; only the loop's 0x10 / 0x10 is the live network task's. A held fight (summon / EX cut-in) runs the scene with the game's own pause filter 2 / 2,
   which is simulation state: the re-simulated passes stepped the fighters and that copy left the cut-in early. Only 0x10 / 0x10 is replaced now
   (`PSPRECOMP_ROLLBACK_LOADRESIM_HOLD_OLD=1` = old). Check `mp_rb_summon_tt` (ffa lan; side 1 gets stone 18 by TESTSTONE, `PSPRECOMP_NETLINK_TEST_SUMMON=1:560`
-  now works in tag battles too, keyed on the lock-step frame; B stalls 4 s at 600): PASS; with the opt-out DESYNC at frame 601, battle_clock, and A logs
+  now works in tag battles too, keyed on the lock-step frame; B stalls 4 s 40 frames after the summon was taken): PASS; with the opt-out DESYNC at frame 601, battle_clock, and A logs
   exactly the device line. Rebuilt: host work_rbdev, Deck, APK `~/dissidia/rbsolid/dissidia_rbsolid.apk` (installed on the RP6). xdev team3 shared save
   rerun: `~/dissidia/rbsolid/xdev6`.
 - xdev team3 shared save on f09da8d6 (`~/dissidia/rbsolid/xdev6`): FAIL again, DESYNC at frame 3479 (battle_clock one step apart, host behind). The host took a
@@ -1548,7 +1565,15 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   on both copies, so they cannot disagree; a copy started with rollback off may not have the engine installed, so the rule cannot be "follow player 0".
   `PSPRECOMP_NETLINK_AGREE_OLD=1`: warning only. Suite `fault_rb_off_one` checks it (`mixed_runs_lock_step`; lock step's "N checks agreed" totals now count):
   PASS, FAIL with the opt-out.
-- **Open: a copy's game thread spins after rollbacks in big fights (20 Dec, 10-copy Custom Teams soaks t10 seed 202 copy E, t207 host A).** The others run on
+- **A sound outlives its undone owner and hangs the game (28 Dec): FIXED.** One copy froze for good in a free-for-all, the others waited for it (about 1 run in 40 of `mp_fxpool_room`, always
+  around frame 2144 with seed 118). FUN_08850D30, the destructor of a thrown object, walks the objects' list (world `*(0x089D4958)` +0x24 head, +0x28 tail, link +0x5F0) for ever when the object is
+  not on it. The writer was the sound task: a playing sound (list `*(0x09B4CF98)`, link +0x58) points to its owner's volume record (+0x54 -> actor +0x510: volume, target, step, 0x089C8838, the
+  actor) and the task steps the volume through it. Sounds are never undone. One started by a frame a rollback undid kept the record of an object that was then made at another address
+  (09D62F70, re-simulated at 09D62E90), so the record was the new object's link: the task wrote FFFFFFFF there whenever the word 8 bytes on was a number. Each copy meets such dead owners
+  1 to 3 times in a 90 s fight; mostly nothing changes. Now, after a rollback, a sound whose owner is gone (no record there, or no live block of the battle heap) lets go of it, as in the owner's
+  destructor (FUN_088A26F8). rollback.cpp `drop_dead_owners`, log `[SNDOWNER]`, opt-out `PSPRECOMP_ROLLBACK_SNDOWNER_OLD=1`, check `mp_rb_sndowner` (test aid
+  `PSPRECOMP_ROLLBACK_TEST_SNDOWNER=1`).
+- **Not seen again since: a copy's game thread spins after rollbacks in big fights (20 Dec, the same destructor, but the loop was in the model free below; the stray sound writes above can break that list too, not proven; 10-copy Custom Teams soaks t10 seed 202 copy E, t207 host A).** The others run on
   until they need its word and then wait for ever (`[TTWAIT] ... outside 4/0/6001ms`; mp_soak3 now says STUCK). t207 A watchdog: guest stack FUN_088417F8 (a
   task, rb_journal native_runner) -> 08850D30 -> 088310BC -> 0886EB84 -> 0886A8B4 -> 089B09F0 -> 089AC3DC <-> 089AC384 -> 089ABF70 / 089ABEAC (free into the pools
   at 0x089DAEE8). 089AC384(node) walks node+4's child list with 089AC3DC and frees node +8 / +20 / +16; the loop is a child list that has become a cycle (a

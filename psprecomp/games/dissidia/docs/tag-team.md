@@ -111,6 +111,14 @@ the SDK) from the game's own output + overlays (sdk `-DPSPRECOMP_GEN_FP_SDK_OLD=
 `strings` on the binary does not find it: read it from the build's `build.ninja` / `flags.make` (`PSPRECOMP_GEN_FP=`) or the configure line "generated code fingerprint".
 Regression: `tagteam_test.py --only build_gen_fp` (in `--baseline`, 4 s).
 
+**Summons after a fighter is out (28 Dec, `kogate_hook`).** `mp_rb_summon_tt` failed about one run in four: a summon was refused for 20 s. Retail's summon gate `FUN_08A235C0` starts no summon while any
+fighter of the actor list carries the KO bits (`+0x388` / `+0x38C`, masks in the literal words at 08A24BB8 / 08A24BBC): in a 1v1 the fight is decided by then. A fighter who is out for good stands parked at
+(5000, 5000) and keeps the bits a lethal hit left (`+388 00007062`), so after the first one nobody could summon for the rest of the match. Three more rules use the same test: the HUD's pop-up notices
+(ovl `FUN_089E9B18`, `FUN_089E9C64`) and a short slow motion (`FUN_08ACF084`). For the length of these four calls the bits of a fighter who is knocked out, parked, and has nobody on the way in (`ko_gone`) are
+taken off and put back. During the KO itself, and while a next member is coming in, a summon still waits, as before. The fighters come from the two slots and `g_extra`, not from `all_fighters()`: that one leaves
+out the extras who are down. Opt-out `PSPRECOMP_TAGTEAM_KOGATE_OLD=1`. With `PSPRECOMP_TAGTEAM_LOG=1`, `[SUMGATE] ... the summon request of X waits (n steps): <reason>` names the gate that holds a slot
+fighter's request. Regression `sp_out_summon` (baseline). Battle state only, so all online copies must have it: don't mix builds.
+
 **Forfeit while a fallen slot fighter is parked (`[FFAFORFEIT]`).** Found by the 9 Dec baseline on a loaded host: the fight KO'd the CPU slot fighter before the scripted pause > Forfeit and
 the first Free-for-all never ended (battle clock frozen, `[KOLOOP] ... skipped` every frame). Pause > Forfeit puts retail's forfeit bit on the human's slot fighter (`+0x388 & DAT_089CA0B0` /
 `+0x38C & DAT_089CA0B4`, the pair `FUN_0888C048` reads for the result, battle-engine/menu-other.md; measured `+388 00007002`, mask 2) and the finish step (ra `0888C2C4`) asks for the finish;
@@ -424,7 +432,7 @@ All host-tested with three headless copies on one PC (LAN mode, ~/dissidia/mp_tt
   (`PSPRECOMP_ROLLBACK_LOAD_NOCROSS_RB=1` refuses rollbacks too). Check `mp_rb_team3_force` (ONLINE list).
 - **Host-side trackers are rollback state too (11 Dec).** Any host variable that a frame's simulation writes and a later guest write depends on must be in `ttser::all`. The ground tracker (`g_lastg` / `g_gsamp` / `g_side_start` ...) was not: a sample from a guessed frame stayed after the rollback and moved the call-in spot on that copy only. The serializer now holds it (about 12 KB per record after a minute of battle, growing with the stage cells visited; the rollback stats line logs `host-side state: N B in the newest record`).
 - **Resync sessions (11 Dec).** A member asks the host only when its check differs with the host (the roster's sender), not with another member. A member that drops a session (over a load) or gives up sends LEAVE (kind 6); the host ends a session when its last player has left or is done. A request for a frame a load followed is dropped before anything is fetched.
-- **No guess into the finish (11 Dec).** Retail's finish begins on the pass after a fighter's HP reaches 0 and ends the rollback engine (the net object goes off). From then until the KO is through, the lock step delivers a frame only when every earlier word is real and no re-simulation is pending (`dissidia_tagteam_rb_finish_near`).
+- **No guess into the finish (11 Dec, 28 Dec).** Online the finish begins on the pass after a fighter's HP reaches 0 (retail's could begin in the same pass) and ends the rollback engine (the net object goes off). From then until the KO is through, the lock step delivers a frame only when every earlier word is real and no re-simulation is pending (`dissidia_tagteam_rb_finish_near`).
 - **Input words never fall out of the packets before a member has them (11 Dec).** There is no resend: each packet carries a window of this copy's words. It used to be
   the newest 8, while the lead runs up to delay + 3 words past the frame (9-11 at Network Delay 6-8). A member that was not listening yet (a slow loader, or a copy
   still held by the start barrier while the other sampled ahead) never got the oldest word, and both copies waited for ever (`mp_div_team2_lag` failed in about every

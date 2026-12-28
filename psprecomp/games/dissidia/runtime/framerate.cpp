@@ -1359,6 +1359,7 @@ bool dissidia_rb_resim_active();   // rollback.cpp
 bool dissidia_rb_scene_filter(uint32_t* m, uint32_t* v);   // rollback.cpp: the filter a re-simulated pass's original pass ran the battle scene list with
 void dissidia_rb_load_ui(uint8_t* rdram, recomp_context* ctx);   // rollback.cpp: the UI update of a frame a loading pass delivered
 bool dissidia_rb_in_root_pass();   // rollback.cpp
+bool dissidia_rb_tracking();   // rollback.cpp: a fight runs with rollback
 extern std::atomic<uint32_t> g_ge_stale_seq;   // psp_render_queue.cpp: not 0 from a rollback until the next list
 bool dissidia_rb_gap_pass();       // rollback.cpp: a drawn-only pass between two recorded gameplay passes of a rollback fight
 uint32_t dissidia_tt_chase_words(); void dissidia_tt_chase_latch();   // tagteam.cpp: the chases' slow-motion rates, latched with the step
@@ -1900,7 +1901,9 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
             fx_log_window();
         }
     }
-    if (g_replay) hand_over_list(rdram, ctx);
+    // At 30 fps in a fight with rollback too: a list still waiting at the rollback calls into model blocks the re-simulation may have rebuilt (a tag-in's body), and ran into data.
+    static const bool rblist_old = ENV_HOT("PSPRECOMP_ROLLBACK_LISTLATE_OLD") != nullptr;
+    if (g_replay || (g_rate <= 30 && !rblist_old && dissidia_rb_tracking())) hand_over_list(rdram, ctx);
     if (g_rv_pass == 0) psp_display_deferred_wait();   // (the other views of a gameplay frame follow it at once)
 }
 
@@ -2469,6 +2472,7 @@ bool battle_scene_list(uint32_t list) {   // the battle scene's task list: the o
 // 900. PSPRECOMP_L30_NET_EVERY_FRAME=1: every frame (tests).
 FuncPtr g_orig_net_task = nullptr;
 }  // namespace
+bool dissidia_list_handed() { return g_list_handed; }   // rollback.cpp
 void dissidia_comm_note_pad();   // comm_battle.cpp: presses between two logic frames reach the next pad sent
 namespace {
 void net_task_hook(uint8_t* rdram, recomp_context* ctx) {

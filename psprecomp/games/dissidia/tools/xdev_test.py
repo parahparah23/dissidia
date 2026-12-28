@@ -723,6 +723,14 @@ def lobby_cursor(cs, shots, end):
     raise RuntimeError('lobby: cursor never reached Enter Battle: %s' % ', '.join('%s=%s' % (c.side, gb_state(c)) for c in cs))
 
 
+def lobby_down(cs, shots, secs=60.0):
+    """lobby_cursor for the older walks (mp_fast, mp_test, mp_party5): an older build logs no state line and gets five blind Downs (one lost in a slow frame opens another row's picker)."""
+    if all(gb_state(c) for c in cs):
+        return lobby_cursor(cs, shots, time.time() + secs)
+    for c in cs:
+        c.press('down', 'down', 'down', 'down', 'down', gap=0.5)
+
+
 def lobby_enter(cs, shots):
     """The Battle Lobby -> battle step for N copies, driven by each copy's own log (never blind): 1. every copy walks its cursor onto Enter Battle (row 5, list state 7:
     a Down only when the last [TTGB] line says the cursor is on another row and the previous Down was seen); 2. the MEMBERS press Enter Battle first (Cross only while the

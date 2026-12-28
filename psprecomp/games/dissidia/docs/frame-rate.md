@@ -630,7 +630,7 @@ that picture is on the screen. A picture between costs one small submit: no game
   two, so on a PSP a finished list lies ready for most of a frame. With the replay the list is sent at the end of the frame that built it (the game's
   own two functions for that, `SEND_LIST` and `BEGIN_LIST`, run there; the next frame's calls then find it done), and the wait comes after it. Key press
   to the first moving picture, 60 presses each: 72 ms with drawn-only frames, 63 ms with the replay. A rollback at the start of the next frame finds the
-  list already drawn, so it costs no picture.
+  list already drawn, so it costs no picture. (A rollback fight at 30 fps without the replay sends the list at the frame end too: rollback-qa.md.)
 - **Camera at the display's rate** (`late_view`, camera.cpp; `PSPRECOMP_LATE_CAMERA=0` turns it off): the right stick and the mouse turn the view of
   every picture, not only of every game frame. The turn is worked out when the picture is drawn, for the moment it is on the screen, so the camera
   follows the hand after about one picture instead of about 50 ms.

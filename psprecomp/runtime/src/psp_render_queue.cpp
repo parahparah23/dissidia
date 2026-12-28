@@ -131,7 +131,7 @@ void render_queue_post(RenderRequest& req) {
 // ---------------------------------------------------------------------------
 static uint32_t g_enq_hist[16][4]; static uint32_t g_enq_n = 0;
 std::atomic<bool> g_ge_resim{false};   // set by rollback.cpp while it re-simulates
-// The list tag (seq) of the frame a rollback interrupted (0 = none). Its list was built before the rollback but runs
+// The list tag (seq) + 1 of the frame a rollback interrupted (0 = none). Its list was built before the rollback but runs
 // after the undo and re-simulation changed the matrices and sublists it uses, so drawing it would jump fighters and
 // camera back for a frame. It runs for its state only and draws nothing. PSPRECOMP_ROLLBACK_DRAW_STALE=1: draw it.
 std::atomic<uint32_t> g_ge_stale_seq{0};
@@ -171,9 +171,9 @@ int render_queue_enqueue_ge_list(
     if (!g_ge_resim.load() && g_ge_stale_seq.load() != 0) {
         static const bool draw_stale = ENV_HOT("PSPRECOMP_ROLLBACK_DRAW_STALE") && ENV_HOT("PSPRECOMP_ROLLBACK_DRAW_STALE")[0] == '1';
         const uint32_t sseq = g_ge_stale_seq.exchange(0);
-        if (sseq == entry.ip_tag.seq && !draw_stale && !draw_resim) {
+        if (sseq == entry.ip_tag.seq + 1u && !draw_stale && !draw_resim) {
             entry.resim = true;
-            if (const uint64_t d = ++g_ge_stale_dropped; (d & (d - 1)) == 0) std::fprintf(stderr, "[ROLLBACK] %llu lists built before a rollback ran for their state only (list tag %u)\n", (unsigned long long)d, sseq);
+            if (const uint64_t d = ++g_ge_stale_dropped; (d & (d - 1)) == 0) std::fprintf(stderr, "[ROLLBACK] %llu lists built before a rollback ran for their state only (list tag %u)\n", (unsigned long long)d, sseq - 1u);
         }
     }
     if (!g_ge_resim.load()) { const uint32_t m = ge_draw_take_hud_mark(); if (!entry.resim) entry.hud_mark = m; }

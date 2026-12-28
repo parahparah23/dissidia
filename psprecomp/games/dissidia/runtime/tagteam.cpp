@@ -241,6 +241,8 @@ void tagteam_breakshot_frame(float age_s);
 void dissidia_ttnet_roster_pump();   // tagteam_net.cpp (the roster / gear exchange)
 uint32_t dissidia_ttrb_frame(); bool dissidia_ttrb_frame_wrong();   // tagteam_net.cpp (test aid: the live frame was played with a MISPREDICT test guess)
 bool dissidia_rb_ready();   // rollback.cpp: tracking, warm-up over
+void dissidia_fxpool_reserve();        // netplay.cpp: the effect pools' block
+bool dissidia_ttrb_ko_this_frame();    // tagteam_net.cpp: a slot fighter fell in the frame running now
 bool dissidia_ttrb_pass_confirmed();   // tagteam_net.cpp: the pass running now and every frame before it have only real words
 void dissidia_ttnet_tagin_hold(uint32_t f);   // tagteam_net.cpp: a due tag-in held in the pass delivering frame f (re-simulated once it is real)
 bool dissidia_tagteam_roster_host();
@@ -960,6 +962,7 @@ void fix_assist();
 void assist_aim_follow(); void aim_fix(); void ai_target(); void tgt_audit(); void aim_debug_force(); void lock_govern(); void lock_poll(); bool ao8_parked_partner(uint32_t t);
 int hit_attackers(uint32_t out[8]); bool ao9_wall_pass(uint32_t c, uint32_t v); void ao9_wall_done(); void alock_note_hit(uint32_t att, uint32_t vic); uint32_t ao8_x_of_slot(uint32_t slot); uint32_t ao8_stand_in(uint32_t a); uint32_t ao8_body_of(uint32_t x); uint32_t ao8_hit_switch(uint32_t x, uint32_t att); int ao8_hit_test(uint8_t* rdram, recomp_context* ctx, uint32_t v);   // Assist Off round 8: a parked partner -> its assist actor during the call, and back
 void stock_hook(uint8_t* rdram, recomp_context* ctx);
+void kogate_install(); bool parked_out(uint32_t a);
 void rules_hook(uint8_t* rdram, recomp_context* ctx);
 void slotactor_hook(uint8_t* rdram, recomp_context* ctx);
 FuncPtr g_orig_sumflag = nullptr; void sumflag_hook(uint8_t* rdram, recomp_context* ctx);   // extras' "may summon" flag (below member_stone)
@@ -2588,6 +2591,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_orig_addrow && !ENV_HOT("PSPRECOMP_TAGTEAM_KEEPPROCEED")) { g_orig_addrow = fn(0x088D72E8u); if (g_orig_addrow) psp_dispatch_register(0x088D72E8u, addrow_hook); }
     if (!g_orig_dtor && !ENV_HOT("PSPRECOMP_TAGTEAM_NOTEARDOWN")) { g_orig_dtor = fn(FIGHTER_DTOR); if (g_orig_dtor) psp_dispatch_register(FIGHTER_DTOR, dtor_hook); }
     if (!g_orig_dmg && ENV_HOT("PSPRECOMP_TAGTEAM_LETHALCLAMP")) { g_orig_dmg = fn(0x08AE6D2Cu); if (g_orig_dmg) psp_dispatch_register(0x08AE6D2Cu, dmg_hook); }   // opt-in experiment: HP attacks do not go through FUN_08AE6D2C (never fired)
+    kogate_install();
     if (!g_orig_rules && !ENV_HOT("PSPRECOMP_TAGTEAM_NOROUNDGUARD")) { g_orig_rules = fn(0x08A23DA8u); g_orig_slotactor = fn(0x08A22C78u); if (g_orig_rules && g_orig_slotactor) { psp_dispatch_register(0x08A23DA8u, rules_hook); psp_dispatch_register(0x08A22C78u, slotactor_hook); } }
     if (!g_orig_sumflag && !ENV_HOT("PSPRECOMP_TAGTEAM_XSUMFLAG_OLD") && (g_orig_sumflag = fn(0x08A233ACu))) psp_dispatch_register(0x08A233ACu, sumflag_hook);
     if (!g_orig_gfxclaim && !ENV_HOT("PSPRECOMP_TAGTEAM_GFXCLAIM_OLD")) { g_orig_gfxclaim = fn(0x0886D0D8u); if (g_orig_gfxclaim) psp_dispatch_register(0x0886D0D8u, gfxclaim_hook); }
@@ -7368,6 +7372,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
                 if (mark) { const uint32_t hp = rd(st + 0xCu), keep = hp > 1 ? hp - 1 : 0; wr(st + 0x8u, keep); wr(st + 0x20u, keep); wr(st + 0x0u, (rd(st + 0x0u) & 0xFFFFu) | (keep << 16)); g_ko_mark.insert(a); }
                 else if (ENV_HOT("PSPRECOMP_TAGTEAM_KOLIST_HP1") && hp_eff(a) > 1) { wr(st + 0xCu, rd(st + 0x8u) + 1u); }   // test aid (mp_rb_finish_ph4): HP 1, the next real hit is the KO (the retail chain: HP 0 and the finish phase in one pass)
                 else { wr(st + 0xCu, rd(st + 0x8u)); if (ENV_HOT("PSPRECOMP_TAGTEAM_KOLIST_LATE")) g_kolist_late = dissidia_battle_age() + 30.f; }
+                if (ENV_HOT("PSPRECOMP_TAGTEAM_KOLIST_MARK")) { wr(a + 0x388u, rd(a + 0x388u) | 0x7062u); wr(a + 0x38Cu, rd(a + 0x38Cu) | 1u); }   // test aid (sp_out_summon): the state bits a real lethal hit leaves on him
                 kodiff_dump("ko"); g_kodiff_kolate = dissidia_battle_age() + 660.f;
                 if (ENV_HOT("PSPRECOMP_TAGTEAM_KOBRV0")) {   // debug: the human has just spent its BRV on an HP attack: BRV 0 and its damage handler in state 1 (what retail does for the attacker), like the RP6 report
                     extern std::map<uint32_t, uint32_t> g_slot_hdl; const uint32_t st2 = rd(H + 0x52Cu); const auto it = g_slot_hdl.find(H);
@@ -7832,11 +7837,58 @@ bool stone_settling(uint32_t side) { static const int w = ENV_HOT("PSPRECOMP_TAG
 extern std::set<uint32_t> g_sum_req; uint32_t sum_uses(uint32_t a);
 uint32_t g_sum_mgr = 0;   // the summon manager (FUN_08A23DA8's this): a heap object, so its address is taken from the call, not fixed
 std::set<std::pair<int, int>> g_sum_spent_real;   // (side, character id) whose summon use the game's summon step really spent (stock_hook); cleared per battle in sum_track
+// Three retail rules ask whether ANY fighter of the actor list carries the KO bit (+0x388 & 2) and then hold everything back, as a 1v1 is decided by then: the summon manager's gate
+// (FUN_08A235C0: no summon starts), the HUD's (ovl FUN_089E9B18 / 089E9C64: no pop-up notices) and a short slow motion (FUN_08ACF084). A fighter who is out for good keeps the bit
+// while he stands parked, so after the first one nobody could summon for the rest of the match. For these rules he does not count. One whose next member is still to come does, as before.
+// PSPRECOMP_TAGTEAM_KOGATE_OLD=1 = old.
+bool ko_gone(uint32_t a);   // below parked_out
+struct KoGate { uint32_t addr, mask0, mask1; FuncPtr orig; };   // (the rule's two literal words: the masks of +0x388 and +0x38C)
+KoGate g_kogate[4] = {{0x08A235C0u, 0x08A24BB8u, 0x08A24BBCu, nullptr}, {0x08ACF084u, 0x08ACF108u, 0x08ACF10Cu, nullptr}, {0x089E9B18u, 0x089E9E08u, 0x089E9E0Cu, nullptr}, {0x089E9C64u, 0x089E9E08u, 0x089E9E0Cu, nullptr}};
+template <int I> void kogate_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; uint32_t f[12], was[12][2]; int n = 0;   // (2 slot fighters + g_extra's 10)
+    if (g_bs && g_nextra) {   // (not all_fighters: it leaves out the extras who are down)
+        for (uint32_t k = 0; k < 2; k++) if (const uint32_t a = srd(g_bs + 56u + 4u * k); ko_gone(a)) f[n++] = a;
+        for (int i = 0; i < g_nextra; i++) if (ko_gone(g_extra[i].actor)) f[n++] = g_extra[i].actor;
+    }
+    for (int i = 0; i < n; i++) for (uint32_t k = 0; k < 2; k++) { was[i][k] = rd(f[i] + 0x388u + 4u * k); wr(f[i] + 0x388u + 4u * k, was[i][k] & ~rd(k ? g_kogate[I].mask1 : g_kogate[I].mask0)); }
+    g_kogate[I].orig(rdram, ctx);
+    for (int i = 0; i < n; i++) for (uint32_t k = 0; k < 2; k++) wr(f[i] + 0x388u + 4u * k, was[i][k]);
+}
+void kogate_install() {
+    if (g_kogate[0].orig || ENV_HOT("PSPRECOMP_TAGTEAM_KOGATE_OLD")) return;
+    const FuncPtr h[4] = {kogate_hook<0>, kogate_hook<1>, kogate_hook<2>, kogate_hook<3>};
+    for (int i = 0; i < 4; i++) if ((g_kogate[i].orig = fn(g_kogate[i].addr))) psp_dispatch_register(g_kogate[i].addr, h[i]);
+}
+// Why the manager's step left a slot fighter's summon request standing: the gates of FUN_08A235C0 in its order, then the slot's own. Read only.
+std::string sum_gate(uint32_t side) {
+    const uint32_t m = g_sum_mgr, p = rd(m + 0xF4u); char b[160];
+    const auto say = [&](const char* w, uint32_t a, uint32_t v) { std::snprintf(b, sizeof b, "%s (%08X: %08X)", w, a, v); return std::string(b); };
+    if (g_ram[psp_off(m)] != 1 || g_ram[psp_off((m + 0x10u))] != 1 || g_ram[psp_off((m + 0x80u))] != 1) return "the manager is not ready";
+    if (g_ram[psp_off((m + 0xCu))] == 1) return "the manager's stop byte";
+    if (rd(p + 4u) != 0xFFFFFFFFu) return say("a summon plays", p + 4u, rd(p + 4u));
+    if (!g_ram[psp_off((p + 0x28u))] || rd(p + 0x2Cu) != 0) return say("the summon player is busy", p + 0x28u, rd(p + 0x2Cu));
+    if (rd(g_bs + 0x48u) != 3u) return say("battle phase", g_bs + 0x48u, rd(g_bs + 0x48u));
+    for (uint32_t i = 0; i < 2; i++) if (const uint32_t c = rd(0x089D69F8u + 4u * i + 0x18u); ok(c, 0x300)) for (uint32_t k = 0; k < 3; k++) if (const uint32_t v = rd(c + 0x2A8u + 0x18u * k + 8u); v == 2 || v == 3) return say("a chase object", c, v);
+    for (uint32_t i = 0; i < 2; i++) if (const uint32_t a = srd(g_bs + 56u + 4u * i); ok(a, 0x12D0)) { if (const uint32_t v = rd(a + 0x788u); v == 5 || v == 6) return say("a slot fighter's +0x788", a, v); }
+    if (const uint32_t v = rd(0x09AEF060u + 0x278u)) return say("+0x278 of 09AEF060", 0x09AEF060u, v);
+    if (rdf(m + 4u) > 0.f) return say("the manager's timer", m + 4u, rd(m + 4u));
+    int n = 0; for (uint32_t a = rd(rd(0x089D4958u) + 0x14u); ok(a, 0x12D0) && n++ < 32; a = rd(a + 0x1114u))
+        if (!g_ram[psp_off((a + 0x542u))] && !(g_kogate[0].orig && ko_gone(a)) && ((rd(a + 0x38Cu) & rd(0x08A24BBCu)) || (rd(a + 0x388u) & rd(0x08A24BB8u)))) {
+            std::snprintf(b, sizeof b, "%s %08X (char %d, script %d) has a state bit: +388 %08X +38C %08X", role_of(a), a, actor_char(a), static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu), rd(a + 0x388u), rd(a + 0x38Cu)); return b; }
+    if (rd(0x089D69F8u + 0x80u) == 2u) return "the chase state is 2";
+    for (uint32_t i = 0; i < 2; i++) if (const uint32_t a = srd(g_bs + 56u + 4u * i); ok(a, 0x12D0) && (g_ram[psp_off((a + 0x5B5u))] & 1u)) return say("a slot fighter's +0x5B5 bit 1", a, g_ram[psp_off((a + 0x5B5u))]);
+    const uint32_t e = rd(m + 0xF0u) + 0x28u * side; return say("the side's own entry", e, rd(e + 8u));
+}
 void rules_hook(uint8_t* rdram, recomp_context* ctx) {
     if (static_cast<uint32_t>(ctx->r[4]) != g_sum_mgr) { g_sum_mgr = static_cast<uint32_t>(ctx->r[4]); if (g_log) std::fprintf(stderr, "[SUMUSED] summon manager at %08X\n", g_sum_mgr); }
     g_in_rules = true; g_sum_pres[0] = g_sum_pres[1] = 0; g_sum_req.clear();
     g_orig_rules(rdram, ctx);
     g_in_rules = false;
+    if (g_log && g_bs) for (uint32_t sd = 0; sd < 2; sd++) {   // a request the step left standing
+        static uint32_t held[2] = {0, 0}; const uint32_t f = srd(g_bs + 56u + 4u * sd);
+        if (!ok(f, 0x12D0) || !g_sum_req.count(f) || !(g_ram[psp_off((f + 0x5B3u))] & 0x10u)) { held[sd] = 0; continue; }
+        if (held[sd]++ % 30u == 0) std::fprintf(stderr, "[SUMGATE] t=%.2fs side %u: the summon request of %08X waits (%u steps): %s\n", dissidia_battle_age() / 60.0f, sd, f, held[sd], sum_gate(sd).c_str());
+    }
     g_sum_pres[0] = g_sum_pres[1] = 0;
  if (g_natko_vic && g_natko_frames > 0 && ctx->r[2]) std::fprintf(stderr, "[NATTRACE] rules step returned %d\n", static_cast<int>(ctx->r[2])); }
 void slotactor_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -12090,6 +12142,8 @@ void fadekey2_hook(uint8_t* rdram, recomp_context* ctx) {
 FuncPtr g_orig_finstart = nullptr;
 // parked off the stage (a fighter that is out for good: ffa_out_park). PSPRECOMP_TAGTEAM_VOIDCAM_OLD=1: never said, as before.
 bool parked_out(uint32_t a) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_VOIDCAM_OLD") != nullptr; return !old && ok(a, 0x12D0) && std::fabs(rdf(a + 0x80u) - 5000.f) < 500.f; }
+// knocked out, off the stage, and nobody is on the way in: out for good
+bool ko_gone(uint32_t a) { return ok(a, 0x12D0) && !alive(a) && parked_out(a) && g_rebuild.empty() && g_slot_callin.empty(); }
 // The last fighter standing, for the camera of a Free-for-all's finish: retail frames its winner, a slot fighter, who may have fallen earlier and stand parked. (The machine's own winner word +0x20
 // stays retail's: the victory scene puts that fighter back on the stage.)
 uint32_t last_one_up() { uint32_t f[8], w = 0; const int n = all_fighters(f); for (int i = 0; i < n; i++) if (ok(f[i], 0x12D0) && alive(f[i]) && !parked_out(f[i])) { if (w) return 0; w = f[i]; } return w; }
@@ -12303,6 +12357,14 @@ void overchk_hook(uint8_t* rdram, recomp_context* ctx) {
         static uint32_t gen = ~0u; static int n = 0; if (gen != g_battle_gen) { gen = g_battle_gen; n = 0; }
         const float age = dissidia_battle_age(); n++;
         if (g_log && (n <= 2 || n % 300 == 0)) std::fprintf(stderr, "[KOSRC] t=%.2fs battle-over test (FUN_0888696C, ra %08X) answered 'not over' x%d: a held-out slot fighter's tag-in is pending (no finish request, phase stays 3)\n", age / 60.0f, static_cast<uint32_t>(ctx->r[31]), n);
+        ctx->r[2] = 0; return;
+    }
+    // Online the match-ending finish starts in the frame after the KO, on every copy. A KO by a fighter whose turn comes before this test let it start in the KO's own
+    // frame, which can still be a guessed one: the finish ends the rollback engine, so the guess was never corrected (rb_finish_near waits from the next frame on).
+    // (The winner word +180 stays: the hit sets it once.)
+    static const bool same_old = ENV_HOT("PSPRECOMP_TTRB_KOFRAME_OLD") != nullptr;
+    if (!same_old && g_bs && rd(g_bs + 72u) == 3u && static_cast<uint32_t>(ctx->r[4]) == rd(0x089D69F8u) && dissidia_ttrb_ko_this_frame() && !mid_ko_now()) {
+        static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; std::fprintf(stderr, "[KOSRC] lock-step frame %u: the match-ending KO is in this frame, the finish starts in the next\n", dissidia_netplay_ls_frame()); }
         ctx->r[2] = 0; return;
     }
     g_orig_overchk(rdram, ctx);
@@ -21583,6 +21645,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     // PSPRECOMP_TAGTEAM_POOL_EXTRA=<bytes> overrides; PSPRECOMP_TAGTEAM_NOPOOL=1 keeps retail sizes.
     if (!g_chase_b) if (const uint32_t b = psp_kmem_bump_alloc_named_r2(0x100u, "TAGTEAM_CHASE2")) g_chase_b = (b + 63u) & ~63u;   // first: the later blocks' sizes depend on settings, and every copy must hold it at the same address
     if (!g_sndx) g_sndx = psp_kmem_bump_alloc_named_r2(16u * (SND_ALL - SND_LIB), "TAGTEAM_SNDBANKS");   // the same: taken at the first need, it moved the later blocks only on the copy whose session had needed it
+    dissidia_fxpool_reserve();   // the same
     if (!g_load_heap_block) {
         g_load_heap_size = load_heap_size();
         // the fixed model layout (hooks_models.cpp): high RAM, main RAM keeps its room for the model file heap; tracked by the rollback netcode there

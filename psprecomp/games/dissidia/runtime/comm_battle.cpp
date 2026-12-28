@@ -971,7 +971,10 @@ void test_exfull(uint32_t frame) {
 // Test aid PSPRECOMP_NETLINK_TEST_SUMMON=<slot>:<frame>[:<stone id>][,...]: at that frame the slot fighter asks for a
 // summon (request bit 0x10 of actor +0x5B3; summon manager FUN_08A23DA8 takes it). With a stone id, that side's summon
 // entry (bs + 0x754 + 40 * slot, +20 and +24) gets the stone first (28 = Asura). Set in every simulation of the frame,
-// so both copies see the same request.
+// so both copies see the same request. A fighter with one use left asks until it is taken, for up to 600 frames: the game
+// takes none during a KO camera, an EX Burst or a hit, and the CPUs fight differently in every run. The frame it was taken
+// in is what "summon+<n>" counts from in the stall and guess aids (tagteam_net.cpp test_frame).
+uint32_t g_test_summon_asked = 0, g_test_summon_taken = 0;
 void test_summon(uint32_t frame) {
     struct W { int slot; uint32_t at; int stone; };
     static const std::vector<W> ws = [] { std::vector<W> v; if (const char* e = ENV_HOT("PSPRECOMP_NETLINK_TEST_SUMMON")) for (const char* q = e; *q;) {
@@ -986,11 +989,14 @@ void test_summon(uint32_t frame) {
             if (a && nf++ < 8) { std::fprintf(stderr, "[NETLINK] test: summon request of slot %d, frame %u: bit %d, uses left %d, entry:", w.slot, frame, (gw_b(g_ram, psp_off((a + 0x5B3u))) >> 4) & 1, (int)static_cast<int16_t>(r32(a + 0x10CCu) >> 16));
                                  for (uint32_t o = 0; o < 40; o += 4) std::fprintf(stderr, " %08X", r32(e + o)); std::fprintf(stderr, "\n"); }
         }
-        if (frame != w.at || w.slot < 0 || w.slot > 1) continue;
+        if (frame < w.at || frame > w.at + 600u || w.slot < 0 || w.slot > 1) continue;
         const uint32_t a = r32(bs + 56 + 4 * w.slot);
-        if (!a) continue;
+        if (a && frame && g_test_summon_asked == frame - 1 && g_test_summon_taken != frame - 1 && static_cast<int16_t>(r32(a + 0x10CCu) >> 16) == 0) {
+            g_test_summon_taken = frame - 1; std::fprintf(stderr, "[NETLINK] test: summon of slot %d taken in frame %u\n", w.slot, frame - 1); }
+        if (!a || (frame != w.at && static_cast<int16_t>(r32(a + 0x10CCu) >> 16) != 1)) continue;   // (asked again while his one use is left: a fighter being hit is refused)
         if (w.stone >= 0) { w32(bs + 0x754u + 40u * w.slot + 20u, static_cast<uint32_t>(w.stone)); w32(bs + 0x754u + 40u * w.slot + 24u, static_cast<uint32_t>(w.stone)); }
         gw_b(g_ram, psp_off((a + 0x5B3u))) |= 0x10u;
+        g_test_summon_asked = frame; if (g_test_summon_taken >= frame) g_test_summon_taken = 0;   // (a re-simulation asks again)
         static int nl = 0; if (nl++ < 8) std::fprintf(stderr, "[NETLINK] test: slot %d asks for a summon at frame %u (stone %d, uses left %d)\n", w.slot, frame, w.stone, (int)static_cast<int16_t>(r32(a + 0x10CCu) >> 16));
     }
 }
@@ -1394,6 +1400,7 @@ void watch_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 }  // namespace
+uint32_t dissidia_comm_test_summon_taken() { return g_test_summon_taken; }   // 0 = not yet
 void dissidia_comm_test_summon(uint32_t frame) { test_summon(frame); }   // tagteam.cpp: the same aid in tag battles, by lock-step frame
 
 void dissidia_comm_finish_started() { g_link.finish_seen = true; }

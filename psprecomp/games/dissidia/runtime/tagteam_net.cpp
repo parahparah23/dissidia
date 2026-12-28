@@ -112,6 +112,7 @@ bool dissidia_tagteam_rb_intro_due();
 bool dissidia_tagteam_rb_intro_window();
 bool dissidia_tagteam_rb_intro_fire();                       // tagteam.cpp: an intro timer runs in this frame (no lead)
 bool dissidia_tagteam_rb_intro_fire_old();
+uint32_t dissidia_comm_test_summon_taken();   // comm_battle.cpp: the frame the TEST_SUMMON request was taken in, 0 = not yet
 bool dissidia_tagteam_slot_hp0();         // tagteam.cpp: the same test without the opt-out (MISPREDICT_KO test aid)   // tagteam.cpp: a slot fighter at HP 0 in the battle phase (the next pass may end the rollback engine)
 void dissidia_rb_fw_dump(uint32_t frame);
 void dissidia_rb_full_scan_next();                         // rollback.cpp: the next gameplay pass scans every page (tag events)
@@ -482,7 +483,14 @@ void trw_flush(uint32_t below) {   // frames < below are final
 }
 void snap_drop_from(uint32_t f) { for (int i = 0; i < SNAP_RING; i++) if (g_snap_f[i] != 0xFFFFFFFFu && g_snap_f[i] >= f) g_snap_f[i] = 0xFFFFFFFFu; }
 uint32_t g_mp_pend = 0xFFFFFFFFu;          // test (MISPREDICT): the oldest deliberately mispredicted frame whose rollback is not due yet
+// A test aid's "<frame>[:<n>]", or "summon+<frames>[:<n>]": that long after TEST_SUMMON's request was taken (-1 until then).
+struct TestFrame { bool rel = false; long f = -1, n = 0;
+    long at() const { if (!rel) return f; const uint32_t t = dissidia_comm_test_summon_taken(); return t ? static_cast<long>(t) + f : -1; } };
+TestFrame test_frame(const char* name) {
+    TestFrame t; const char* e = std::getenv(name); if (!e) return t;
+    t.rel = !std::strncmp(e, "summon+", 7); std::sscanf(e + (t.rel ? 7 : 0), "%ld:%ld", &t.f, &t.n); return t; }
 uint32_t mp_depth() { static const uint32_t d = ENV_HOT("PSPRECOMP_TTRB_MISPREDICT_DEPTH") ? static_cast<uint32_t>(std::max(1, std::atoi(ENV_HOT("PSPRECOMP_TTRB_MISPREDICT_DEPTH")))) : 1u; return d; }
+bool g_hp0_start = false;             // a slot fighter was at HP 0 when the frame running now was delivered (dissidia_ttrb_ko_this_frame)
 bool g_frame_wrong = false;           // the live frame was played with a MISPREDICT test guess (a known wrong word; the re-simulation has the real one)
 bool g_frame_guessed = false;         // the frame being simulated (live or re-simulated) has a guessed word (test aids: dissidia_ttrb_frame_guessed)
 uint32_t g_rb_from = 0xFFFFFFFFu;      // a late real word differed from the prediction: re-simulate from this frame
@@ -599,7 +607,12 @@ Word stream_word(int s, uint32_t f, bool* predicted) {
     Mac m; if (!driver_at(s, f, &m)) return 0;
     const Ring* r = ring_of(m);
     if (r && r->has(f)) return r->w[f % RING];
-    const Word w = pred_word(m, f); g_pred[f][m] = w; if (predicted) *predicted = true; return w;
+    Word w = pred_word(m, f);
+    // test (PSPRECOMP_TTRB_TEST_GUESS=<frame>:<count>): the first <count> frames guessed from <frame> on get a wrong guess (triangle flipped), so their late words make
+    // rollbacks at any timing
+    static long g0 = -1; static const TestFrame tg = test_frame("PSPRECOMP_TTRB_TEST_GUESS"); const long gn = tg.n;
+    if (const long gf = tg.at(); gn && gf >= 0 && static_cast<long>(f) >= gf) { if (g0 < 0) g0 = f; if (static_cast<long>(f) >= g0 && static_cast<long>(f) < g0 + gn) w ^= 0x4000u; }
+    g_pred[f][m] = w; if (predicted) *predicted = true; return w;
 }
 
 // guest calls on a scratch area below the caller's stack
@@ -1181,7 +1194,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     // Outside a root pass (the game's loading loop: the root list with mask 2, after a pass answered 'wait'): the game
     // steps the simulation there whether or not a frame is delivered (as the pad link found, comm_battle.cpp). Give it
     // to one copy only (mp_diverge --env-b).
-    { static long sf = -1, sms = 0; static bool parsed = false; if (!parsed) { parsed = true; if (const char* e = ENV_HOT("PSPRECOMP_TTRB_TEST_STALL")) std::sscanf(e, "%ld:%ld", &sf, &sms); }
+    { static const TestFrame ts = test_frame("PSPRECOMP_TTRB_TEST_STALL"); const long sf = ts.at(), sms = ts.n;
       static uint32_t done_gen = 0xFFFFFFFFu;
       if (sf >= 0 && g_rbt_cfg && done_gen != g_gen && g_F == static_cast<uint32_t>(sf) && dissidia_rb_in_root_pass()) {
           done_gen = g_gen; std::fprintf(stderr, "[TTRB] test: stall of %ld ms at frame %u\n", sms, g_F); std::this_thread::sleep_for(std::chrono::milliseconds(sms)); } }
@@ -1470,14 +1483,14 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         dissidia_tagteam_forfeit_apply(fm.data(), g_F);   // (reads his drivers at this frame first)
         for (int s = 0; s < MAX_STREAMS; s++) { Mac m; if (driver_at(s, g_F, &m) && m == fm) { std::vector<Sched>& v = g_streams[s].s; while (!v.empty() && v.back().from >= g_F) v.pop_back(); v.push_back({g_F, false, {}}); g_sched_forfeit.push_back({s, v.back()}); } }
     }
-    g_frame_guessed = false; g_frame_wrong = false;
+    g_hp0_start = dissidia_tagteam_slot_hp0(); g_frame_guessed = false; g_frame_wrong = false;
     for (int s = 0; s < MAX_STREAMS; s++) {
         Stream& st = g_streams[s]; if (!st.pad) continue;
         bool pr = false;
         Word w = stream_word(s, g_F, &pr);
         {   // test (PSPRECOMP_TTRB_MISPREDICT=<n>): on every n-th frame a remote player's REAL word is replaced by a wrong guess and the frame is re-simulated with the real one at
             // the next pass: rollbacks with corrected pads on fixed frames at no lag (a re-simulation that is not exact then splits the copies, NETSYNC / [FWDUMP] name the word)
-            static const uint32_t mp = ENV_HOT("PSPRECOMP_TTRB_MISPREDICT") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_TTRB_MISPREDICT"))) : 0u;
+            static const TestFrame tmp = test_frame("PSPRECOMP_TTRB_MISPREDICT"); const uint32_t mp = static_cast<uint32_t>(std::max(0l, tmp.at()));
             Mac m{};
             // (PSPRECOMP_TTRB_MISPREDICT_ONE=1: only on the roster host, an asymmetric rollback as real lag makes; PSPRECOMP_TTRB_MISPREDICT_DEPTH=<d>: the rollback is taken d frames later)
             static const bool one = ENV_HOT("PSPRECOMP_TTRB_MISPREDICT_ONE") != nullptr;
@@ -1487,7 +1500,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
                              dissidia_tagteam_rb_unsettled(), dissidia_rb_predict_ok(g_rb_floor), g_rb_floor, g_F - g_rb_floor + mp_depth() < g_rb_max); } }
             // (PSPRECOMP_TTRB_MISPREDICT_INTRO=1: only in the frames around a call-in's intro line timers, and never in a frame delivered strictly for one: mp_rb_intro_replay)
             static const bool mp_intro = ENV_HOT("PSPRECOMP_TTRB_MISPREDICT_INTRO") != nullptr;
-            if (mp && rbt && !outside && g_F % mp == 0 && (!mp_ko || dissidia_tagteam_slot_hp0()) && (!mp_intro || (dissidia_tagteam_rb_intro_window() && !dissidia_tagteam_rb_intro_due())) && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
+            if (mp && rbt && !outside && (tmp.rel ? g_F == mp : g_F % mp == 0) && (!mp_ko || dissidia_tagteam_slot_hp0()) && (!mp_intro || (dissidia_tagteam_rb_intro_window() && !dissidia_tagteam_rb_intro_due())) && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
                 const Word guess = w ^ 0x4000u;   // (triangle: a guard / dodge press that was not there, or one that was missed)
                 // (a frame that is already played on a guess - the word is late for real - gets the wrong guess too: the real word's arrival makes the rollback, at the real
                 // depth; before, the test went quiet as soon as the copy ran on guesses: ttone4 same_lan, nothing after frame 497)
@@ -1851,6 +1864,8 @@ bool dissidia_ttrb_take(uint32_t* from) {   // a late real word differed from th
     if (g_F >= *from + 6) ge_draw_net_icon(0, 1500, true);   // a correction of 6+ frames shows: the lag spike icon
     return true;
 }
+// A slot fighter fell in the frame running now, live or re-simulated (tagteam.cpp overchk_hook)
+bool dissidia_ttrb_ko_this_frame() { return g_running && !g_hp0_start && dissidia_tagteam_slot_hp0(); }
 bool dissidia_ttrb_frame_guessed() { return g_frame_guessed; }
 bool dissidia_ttrb_frame_wrong() { return g_frame_wrong; }
 // The pass running now has only real words, and every frame before it too (rollback tag battles; true when rollback is
@@ -1886,7 +1901,7 @@ void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
     dissidia_netplay_ls_set(f);   // (the frame being simulated: what the delivery set; the KOLIST aid keys on it)
     for (const LowHp& l : g_lowhp) if (l.done && l.frame == f) lowhp_apply(l, true);   // (test aid: a rollback across its frame undid the HP write and never redid it: the copy lost the scripted KO)
     dissidia_battle_age_set(f ? static_cast<float>(f - 1) * 2.0f : 0.f);
-    g_frame_guessed = false; g_frame_wrong = false;
+    g_hp0_start = dissidia_tagteam_slot_hp0(); g_frame_guessed = false; g_frame_wrong = false;
     for (int s = 0; s < MAX_STREAMS; s++) {
         Stream& st = g_streams[s]; if (!st.pad) continue;
         bool pr = false;

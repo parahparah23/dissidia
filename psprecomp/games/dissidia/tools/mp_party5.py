@@ -6,6 +6,7 @@ Copy i picks the character i-th from the right of the default one (MP_RIGHT_n), 
 import argparse, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mp_test as m
+import xdev_test as x
 
 SIDES = 'ABCDEFGH'
 
@@ -70,13 +71,13 @@ def main(argv):
             if rights[i]: c.press(*(['right'] * rights[i]), gap=0.5)
             c.press('cross', gap=1.5)
         for c in copies: c.press('cross', gap=3.0)
-        for c in copies: c.press('down', 'down', 'down', 'down', 'down', gap=0.5)
+        x.lobby_down(copies, out)
         for c in copies: m.shot(c, out, 'before_enter')
         A.press('up', 'up', 'up', 'up', 'up', gap=0.5); m.shot(A, out, 'a_row1')
         A.press('l', gap=2.0); m.shot(A, out, 'a_cpu1')
         A.press('cross', gap=2.0); m.shot(A, out, 'a_cpu2')
         m.nap(3)
-        A.press('down', 'down', 'down', 'down', 'down', gap=0.5); m.shot(A, out, 'a_ready')
+        x.lobby_down([A], out); m.shot(A, out, 'a_ready')
         for c in copies: c.press('cross', gap=0.2)
         end = time.time() + 150
         while time.time() < end:
@@ -84,7 +85,7 @@ def main(argv):
             if not busy: break
             m.nap(3)
             for c in busy:
-                if c is not A: c.press('down', 'down', 'down', 'down', 'down', gap=0.3)
+                if c is not A and x.gb_state(c) and x.gb_state(c)[1:] != (5, 7): x.lobby_down([c], out, 10)
                 c.press('cross', gap=0.1)
         else:
             for c in copies: m.shot(c, out, 'fail')

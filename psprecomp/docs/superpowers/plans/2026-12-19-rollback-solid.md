@@ -147,11 +147,19 @@ After the open fixes. Root cause for each, in the game or in the check; done whe
 
 - [x] `sp_ffa_finpose`: "the pose is the human's own fighter" (char 29 seen)
 - [x] `mp_rb_event_delay`: 4798 ms held for tag events (< 4000)
-- [ ] `mp_rb_tt_hostexact`: the pick opened again on the fighter just taken (greyed out, takes no Cross); mp_fast moves on now, confirm
+- [x] `mp_rb_tt_hostexact`: the pick opened again on the fighter just taken (greyed out, takes no Cross); mp_fast moves on now, passed in the full run
 - [x] `mp_rb_loadstep90`: no run-now STEP line
 - [x] `mp_rb_agree`: failed without a reason in the summary
 - [x] `sp_chase_two_cam`: passes on 2aa646f8
-- [ ] `mp_soak_teams10`: still to judge (desktop only)
-- [x] `mp_rb_slow_link` (game) and `sp_vk_join` (check): fixed in 2e5f6cc0, confirm in the full run
+- [x] `mp_soak_teams10`: ran out of effect slots at different times per copy (pools 256 now, `mp_fxpool_room`), and the check counted waits twice
+- [x] `mp_rb_slow_link` (game) and `sp_vk_join` (check): fixed in 2e5f6cc0, passed in the full run
+
+Full run on e0c3639e (28 Dec): 255 pass, 9 fail, 5 more only on a rerun. Each has a cause and a fix (details: testing.md "A check that fails once has a cause"):
+
+- [x] Game: `mp_rb_finish_ph4` (finish in a guessed frame), `mp_soak_teams10` (effect slots), `mp_rb_gewalk` (drawing list), `mp_rb_summon_tt` (nobody could summon once a hit had put a fighter out for good; `sp_out_summon`)
+- [x] Check: `mp_rb_loadstep90` and its neighbours, `mp_emendatus_ffa_rb`, `mp_emendatus_2v2`, `sp_lock_tap2`, `mp_teams_finorder`; overloaded host: `mp_fx_heap`, `mp_ffa_out_predicts`, `mp_rb_ts_lead`
+- [x] Game, found by the repeats: one copy froze for good in a rollback free-for-all (open since 20 Dec): a sound wrote through its undone owner into a thrown object's list link (`mp_rb_sndowner`)
+- [x] Test tool: machines testing at once joined each other's rooms (`PSPRECOMP_ADHOC_TEST_LOCAL`)
+- [ ] The whole regression again on the commit with all of this: every check must pass on its first run
 
 TV static on the Pixel (28 Dec), ruled out on the train stage, GTX 1660: missing waits (sync validation 0, control 40), two images in one memory (0 of 12,000), memory freed before the GPU was done (0 of 16,900, control 1,509). Left: the PowerVR driver, or something only its setup does.

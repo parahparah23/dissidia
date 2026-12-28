@@ -90,6 +90,9 @@ class Copy:
         if FAST:
             env.update(self.fast_env)
         env.update(self.env)
+        peers = env.get('PSPRECOMP_ADHOC_PEERS', '')
+        if netmode == 'lan' and peers and all(q.startswith('127.') for q in peers.split(',')):
+            env.setdefault('PSPRECOMP_ADHOC_TEST_LOCAL', '1')   # every copy runs here: the desktop and the server, testing at the same time on the same ports, joined each other's rooms (28 Dec)
         env.setdefault('PSPRECOMP_AUTO_DESYNC', '0')   # a test copy's desync log never goes to the report service (each one was a Gotify on the user's phone)
         if os.path.exists(self.log):
             os.remove(self.log)
@@ -264,8 +267,8 @@ def walk(a, b, slack=0.0, menu_mode=None, shots=None):   # slack: extra seconds 
         c.press('cross', gap=1.5)                          # Lightning
     for c in both:
         c.press('cross', gap=3.0)                          # YES
-    for c in both:
-        c.press('down', 'down', 'down', 'down', 'down', gap=0.5)
+    import xdev_test as x   # (it imports this file)
+    x.lobby_down(both, shots, 60 * SCALE)
     shot(a, shots, 'before_enter'); shot(b, shots, 'before_enter')
     for c in both:
         c.press('cross', gap=0.2)                          # Enter Battle

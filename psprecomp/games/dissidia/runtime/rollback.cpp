@@ -55,6 +55,7 @@
 #include "psp_scheduler.h"
 const std::vector<std::pair<uint32_t, uint32_t>>& dissidia_model_rb_blocks();   // hooks_models.cpp
 uint32_t dissidia_model_fxsys_block(uint32_t* size);
+uint32_t dissidia_fxpool_handles(uint32_t* size);   // netplay.cpp
 void ge_draw_record_frames(int n, const char* dir);   // psp_ge_draw.cpp (the HOLDREC diagnostic)
 void dissidia_orb_digest(uint32_t frame, char kind);
 void dissidia_orb_pass_end(uint32_t frame, char kind);   // tagteam_net.cpp (PSPRECOMP_ORBDIG=2)
@@ -143,6 +144,9 @@ extern std::atomic<uint32_t> g_ge_restore_epoch;   // psp_render_queue.cpp
 void dissidia_cam_note_rollback();   // camera.cpp
 extern std::atomic<bool> g_ge_resim;
 extern std::atomic<uint32_t> g_ge_stale_seq;   // psp_render_queue.cpp: the interrupted frame's list (built before the rollback) runs for its state only
+bool dissidia_list_handed();   // framerate.cpp: the finished list went out at the frame end (the one the game sends next is the last re-simulated frame's)
+// At 30 fps the lists have no number (0): only marked when the interrupted frame's own list is already drawn, else a picture would be lost with every rollback.
+static uint32_t stale_list_seq() { const uint32_t q = ge_interp_current_tag().seq; return q || dissidia_list_handed() ? q + 1u : 0u; }
 int render_queue_wait_caught_up(int timeout_ms);
 int dissidia_comm_rb_confirm(uint32_t frame, int timeout_ms);   // comm_battle.cpp: 0 = already confirmed, 1 = waited, 2 = confirmed but a guess was wrong, -1 = timed out
 void psp_hle_gamelog_take(std::vector<std::pair<const char*, uint32_t>>* out);   // hle/psp_hle_dispatch.cpp (PSPRECOMP_ROLLBACK_HLELOG)
@@ -2376,7 +2380,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     st.hist[std::min<size_t>(n, 9)]++;
     glide::after();
     dissidia_cam_note_rollback();   // camera.cpp: the camera glides to the corrected view instead of jumping with the enemy
-    g_ge_stale_seq = ge_interp_current_tag().seq;   // psp_render_queue.cpp: the interrupted frame's list draws nothing (it would show the frame rolled back to)
+    g_ge_stale_seq = stale_list_seq();   // psp_render_queue.cpp: the interrupted frame's list draws nothing (it would show the frame rolled back to)
     ge_draw_note_rollback();   // the next presents are checked: a drawn-only frame that lost most of its draws right after a re-simulation is not shown (psp_ge_draw.cpp)
     if (log_on()) std::fprintf(stderr, "[ROLLBACK] rolled back to frame %u, re-simulated %zu frame(s) in %.2f ms (restore %.2f ms), now at frame %u\n", from, n, t2 - t1, t1 - t0, P_frame());
 }
@@ -3256,10 +3260,10 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     // The effect system heap (the effect objects) was such a setup block until it got its own host block (292a652e), out of the walk above; the effect handles
-    // (*(0x09B4D434): 64 x 0x280, free stack +0xA000, count +0xA100) name those objects. Mixed, an effect never ended, and a projectile that lives while its
+    // (*(0x09B4D434): netplay.cpp fxpool, 0x280 each, then the free stack and its count) name those objects. Mixed, an effect never ended, and a projectile that lives while its
     // effect plays never did either.
     if (uint32_t n = 0, b = ::dissidia_model_fxsys_block(&n); b) hb.push_back({b, b + n, 1, 4, 0});
-    if (const uint32_t b = r32(0x09B4D434u); b >= 0x08800000u && b < 0x0A000000u) hb.push_back({b & ~63u, b + 0xA104u, 1, 4, 0});
+    if (uint32_t n = 0, b = ::dissidia_fxpool_handles(&n); b >= 0x08800000u) hb.push_back({b & ~63u, b + n, 1, 4, 0});
     std::sort(hb.begin(), hb.end(), [](const HBlk& x, const HBlk& y) { return x.hdr < y.hdr; });
     std::unordered_map<uint32_t, const uint8_t*> tl;   // line -> the host's bytes
     for (auto& [k, bytes] : g.need) { size_t at = 0; for (uint32_t l = 0; l < 64; l++) if (k.second >> l & 1) { if (at + LINE <= bytes.size() && !g.peek.count(k.first * 64 + l)) tl[k.first * 64 + l] = &bytes[at]; at += LINE; } }
@@ -3513,7 +3517,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     { const hhw::W hr = hhw::read(); keep.restore(); if (!hhw::old()) hhw::write(hr); dissidia_fxlist_check("after the sound lines were put back"); }   // (the re-simulated heap header words stay: hhw)
     g_resim_on = false; g_ge_resim = false;
     dissidia_cam_note_rollback();
-    g_ge_stale_seq = ge_interp_current_tag().seq;
+    g_ge_stale_seq = stale_list_seq();
     ge_draw_note_rollback();
     st.resyncs++;
     char why[96]; std::snprintf(why, sizeof why, "done (%u lines patched, %zu frames re-simulated, %.1f ms)", applied, recs.size() - j, now_ms() - t0);
@@ -4582,7 +4586,39 @@ void mark(uint32_t a) {
     const uint32_t pg = a & ~(PG - 1u);
     if (page_set.insert(pg).second) pages.push_back(pg);
 }
+// A playing sound (list *(0x09B4CF98), link +0x58) holds a pointer to its owner's volume record (+0x54 -> actor +0x510: volume, target, step, 0x089C8838,
+// the actor), and the task steps the volume through it. Sounds are never undone, so one started by a frame that a rollback undid kept the record of an
+// object that was never made, or was made at another address: the task wrote into whatever lies there now. In a thrown object's list link (+0x5F0) that
+// was FFFFFFFF (when the word at +0x5F8 was a number), and the game walked the list for ever when the object was destroyed. After a rollback such a sound lets go of its owner, as in the
+// owner's destructor (FUN_088A26F8). PSPRECOMP_ROLLBACK_SNDOWNER_OLD=1: old.
+bool in_live_block(uint32_t a) {   // of the battle heap (world +8: chunks from +20 to *(+4), next +0, size +8)
+    const uint32_t w = r32(0x089D4958u), h = is_ptr_word(w) ? r32(w + 8u) : 0u; if (!is_ptr_word(h)) return true;
+    const uint32_t end = r32(h + 4u); if (a < h || a >= end) return true;   // (not in that heap: not judged)
+    for (uint32_t p = h + 20u, n = 0; p != end && n < 100000u; n++) { if (a >= p && a < p + r32(p + 8u)) return true; const uint32_t nx = r32(p); if (nx <= p || nx > end) break; p = nx; }
+    return false;
+}
+uint32_t g_test_link = 0, g_test_was[2];   // (the test's object: its link and the word after it, put back after the task)
+void drop_dead_owners(uint8_t* rdram) {
+    static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_SNDOWNER_OLD") != nullptr, test = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_SNDOWNER") != nullptr;
+    static uint64_t seen = 0, told = 0; if (seen == rb::st.rollbacks) return;
+    seen = rb::st.rollbacks;
+    if (test) {   // test: as if the owners of the playing sounds had been undone and a thrown object now lay there, its link where their record was
+        const uint32_t w = r32(0x089D4958u), o = is_ptr_word(w) ? r32(w + 0x24u) : 0u; int k = 0;
+        if (is_ptr_word(o)) for (uint32_t s = r32(0x09B4CF98u); is_ptr_word(s) && k < 64; s = r32(s + 0x58u), k++) psp_mem_write<uint32_t>(rdram, s + 0x54u, o + 0x5F0u);
+        if (k) { g_test_link = o + 0x5F0u; g_test_was[0] = r32(g_test_link); g_test_was[1] = r32(g_test_link + 8u); w32(g_test_link + 8u, 0x3F800000u); }   // (the volume step: mostly FFFFFFFF there, a number now and then, and only then the task writes)
+        static int n = 0; if (k && n++ < 20) std::fprintf(stderr, "[SNDOWNER] test: frame %u: %d sounds given the link of object %08X as their owner\n", P_frame(), k, o);
+    }
+    if (old) return;
+    int n = 0;
+    for (uint32_t s = r32(0x09B4CF98u); is_ptr_word(s) && n < 64; s = r32(s + 0x58u), n++) {
+        const uint32_t v = r32(s + 0x54u); if (!is_ptr_word(v)) continue;
+        if (r32(v + 0xCu) == 0x089C8838u && r32(v + 0x10u) == v - 0x510u && in_live_block(v)) continue;
+        psp_mem_write<uint32_t>(rdram, s + 0x54u, 0u);
+        if (told++ < 40) std::fprintf(stderr, "[SNDOWNER] frame %u: sound %08X let go of %08X: its owner was undone\n", P_frame(), s, v);
+    }
+}
 void hook(uint8_t* rdram, recomp_context* ctx) {
+    if (rb::tracking && !rb::g_resim_on) drop_dead_owners(rdram);
     if (!rb::tracking || rb::g_resim_on || !rb::shadow) { orig(rdram, ctx); return; }
     if (fight != rb::g_fight_no) { fight = rb::g_fight_no; calls = 0; pages.clear(); page_set.clear(); for (auto& w : WIN) for (uint32_t a = w[0]; a < w[1]; a += PG) if (page_set.insert(a).second) pages.push_back(a); }   // (a new fight)
     const bool full = calls < 160;
@@ -4591,6 +4627,11 @@ void hook(uint8_t* rdram, recomp_context* ctx) {
     if (full) before.assign(g_ram + psp_off(slo), g_ram + psp_off((slo + SL)));
     else { before.resize(pages.size() * PG); for (size_t k = 0; k < pages.size(); k++) std::memcpy(before.data() + k * PG, g_ram + psp_off(pages[k]), PG); }
     orig(rdram, ctx);
+    if (g_test_link) {
+        w32(g_test_link + 8u, g_test_was[1]);
+        if (r32(g_test_link) != g_test_was[0]) std::fprintf(stderr, "[SNDOWNER] test: frame %u: the sound task wrote %08X over the object's link %08X\n", P_frame(), r32(g_test_link), g_test_was[0]);
+        g_test_link = 0;
+    }
     static const bool test = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_SNDTASK") != nullptr;   // test: as if the task ended a voice in the last sound slot of every effect handle
     if (test) for (uint32_t h = 0; h < 64; h++) mark(0x09A92400u + h * 0x280u + 0x240u);
     if (full) { for (uint32_t o = 0; o < SL; o += rb::LINE) if (std::memcmp(before.data() + o, g_ram + psp_off((slo + o)), rb::LINE)) mark(slo + o);
