@@ -39,6 +39,7 @@ const dissidia::GimImage* dissidia_user_icon(int n);   // tagteam_result.cpp
 int dissidia_ttnet_pause_menu(int* sel);   // tagteam_net.cpp: the online pause menu (0 closed, 1 menu, 2 forfeit confirm, 3 forfeit sent)
 void dissidia_menu_draw_hand(dissidia::MenuLayer& L, float x, float y, float a);   // menu_settings.cpp
 
+void psp_split_get(int* n, int* view);   // psp_render_queue.cpp: split screen, the view being made
 namespace {
 
 using dissidia::LayerColor;
@@ -1211,7 +1212,9 @@ namespace {
 bool world_pos(uint32_t actor, float p[3]);   // below
 bool lines_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_LOCKLINES_OLD") != nullptr; return o; }
 struct LineState { double born = 0, seen = 0, last = 0; float red = 0.f; };
-std::map<std::pair<uint32_t, uint32_t>, LineState> g_lines;   // (from, to)
+std::map<std::pair<uint32_t, uint32_t>, LineState> g_lines_of[4];   // (from, to), for every view of a split screen: with one list each view showed the lines to the other players too
+int hud_view() { int n = 0, v = 0; psp_split_get(&n, &v); static const bool old = ENV_HOT("PSPRECOMP_SPLIT_LINES_OLD") != nullptr; return n > 1 && !old ? v & 3 : 0; }   // the view being made (psp_render_queue.cpp)
+#define g_lines (g_lines_of[hud_view()])
 constexpr double kLineFade = 0.18;
 using Pt = dissidia::MenuLayer::Point;
 void quad(std::vector<Pt>& v, const Pt& a, const Pt& b, const Pt& c, const Pt& d) { for (const Pt* p : {&a, &b, &c, &b, &d, &c}) v.push_back(*p); }   // a b / c d
@@ -1337,7 +1340,8 @@ void lines_draw(double tnow) {
 bool minimap_draw(double tnow, bool vr_parts) {   // drawn? A headset: in the free middle of the sides' half of the layer (tagteam_vr_pieces)
     const TagHudLockInd& li = g_lockind;
     float V[12], P[16], me[3];
-    static int side = 1; static float cy_s = 0.f; if (li.map.empty() || g_intro_running) side = 1, cy_s = 0.f;   // (a new fight chooses again)
+    struct Kept { int side = 1; float cy_s = 0.f, rx = 1.f, rz = 0.f, cut_y = 1e9f; }; static Kept kept[4]; Kept& own = kept[hud_view()];   // (split screen: every view has its own map)
+    int& side = own.side; float& cy_s = own.cy_s; if (li.map.empty() || g_intro_running) side = 1, cy_s = 0.f;   // (a new fight chooses again)
     if (li.map.empty() || !li.me || g_intro_running || g_hide_panels || !world_pos(li.me, me) || !ge_draw_last_view_proj(V, P)) return false;
     static const bool lg = ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") != nullptr; static double said = 0.0; constexpr float R = 35.f, kMetres = 26.f, k = R / kMetres;   // units, metres to the rim
     // On the right between the reserve rows and the fighter panels; with no room there (a free-for-all of four or more) on the left. It stays there for the fight: KOs change the rows.
@@ -1352,7 +1356,7 @@ bool minimap_draw(double tnow, bool vr_parts) {   // drawn? A headset: in the fr
     if (lg && !vr_parts) { static float w0 = 0.f, f0 = 0.f; static int s0 = -1; const float f = free_y(side); if (w0 != want || f0 != f || s0 != side) { w0 = want; f0 = f; s0 = side; std::fprintf(stderr, "[MINIMAP] on the %s, down to %.0f, the panels start at %.0f\n", side ? "right" : "left", want + R, f); } }
     g_layer.set_shift(vr_parts ? 480.f : g_pic_shift + spread_dx(side)); struct Back { ~Back() { g_layer.set_shift(g_pic_shift); } } back_;
     const float cx = vr_parts ? 240.f : side ? 480.f - 9.f - R : 9.f + R, cy = vr_parts ? 131.f : cy_s;
-    static float rx = 1.f, rz = 0.f; { const float l = std::hypot(V[0], V[6]); if (l > 0.2f) { rx = V[0] / l; rz = V[6] / l; } }   // the camera's right, flat on the ground
+    float &rx = own.rx, &rz = own.rz; { const float l = std::hypot(V[0], V[6]); if (l > 0.2f) { rx = V[0] / l; rz = V[6] / l; } }   // the camera's right, flat on the ground
     if (const float a = psp_vr::headset() ? psp_vr::stick_turn() : 0.f; a != 0.f) { const float c = std::cos(a), n = std::sin(a), x = rx; rx = x * c - rz * n; rz = rz * c + x * n; }   // where the player looks
     const auto map = [&](float x, float z) { const float dx = x - me[0], dz = z - me[2]; return std::array<float, 2>{(dx * rx + dz * rz) * k, (dx * -rz + dz * rx) * k}; };   // right, down (the camera looks along (rz, -rx))
     // the disc, rings and the view cone never change: one sprite
@@ -1379,8 +1383,8 @@ bool minimap_draw(double tnow, bool vr_parts) {   // drawn? A headset: in the fr
         const float l = std::hypot(x1 - x0, y1 - y0); if (l < 0.05f) return; const float nx = -(y1 - y0) / l, ny = (x1 - x0) / l; const LayerColor a0{a.r, a.g, a.b, 0.f}, b0{b.r, b.g, b.b, 0.f}; const float o = w + 0.35f;
         quad(v, {x0 - nx * o, y0 - ny * o, a0}, {x0, y0, a}, {x1 - nx * o, y1 - ny * o, b0}, {x1, y1, b}); quad(v, {x0, y0, a}, {x0 + nx * o, y0 + ny * o, a0}, {x1, y1, b}, {x1 + nx * o, y1 + ny * o, b0}); };
     // the walls, cut at the height of your chest; the height follows in steps, so a jump does not redraw them
-    static float cut_y = 1e9f; if (std::fabs(me[1] + 1.2f - cut_y) > 1.6f) cut_y = std::round((me[1] + 1.2f) * 2.f) * 0.5f;
-    if (const auto walls = ge_draw_stage_outline(cut_y, nullptr)) {
+    float& cut_y = own.cut_y; if (std::fabs(me[1] + 1.2f - cut_y) > 1.6f) cut_y = std::round((me[1] + 1.2f) * 2.f) * 0.5f;
+    if (const auto walls = ge_draw_stage_outline(cut_y, nullptr, hud_view())) {
         const LayerColor wc{172, 162, 246, 0.85f}; int n = 0;
         for (size_t i = 0; i + 3 < walls->size() && n < 700; i += 4) {
             const auto a = map((*walls)[i], (*walls)[i + 1]), b = map((*walls)[i + 2], (*walls)[i + 3]);

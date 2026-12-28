@@ -981,14 +981,17 @@ void dissidia_fxrec_flags(const char* when) {
 //   (FUN_088A483C: +12 bit 0, the engine walk FUN_08949C94 steps it with dt 0). Fix (online battles): the frustum test
 //   inside the cull test reports "in view", so every copy steps every effect alike (off-screen effects are still
 //   clipped when drawn).
+int dissidia_tagteam_split_views(); void dissidia_split_fx_culled(uint32_t handle);   // tagteam.cpp
 namespace fxcull {
 FuncPtr g_cull = nullptr, g_frustum = nullptr; int g_in = 0; uint64_t g_kept = 0;
 bool online() { return dissidia_ttnet_running() || dissidia_comm_link_active(); }
-void cull(uint8_t* rdram, recomp_context* ctx) { g_in++; g_cull(rdram, ctx); g_in--; }
+// Split screen: the same, or an effect outside player 1's camera was missing in the other views too (PSPRECOMP_SPLIT_FXCULL_OLD=1: as before).
+bool split() { static const bool old = ENV_HOT("PSPRECOMP_SPLIT_FXCULL_OLD") != nullptr; return !old && dissidia_tagteam_split_views() > 1; }
+void cull(uint8_t* rdram, recomp_context* ctx) { const uint32_t h = static_cast<uint32_t>(ctx->r[4]); g_in++; g_cull(rdram, ctx); g_in--; dissidia_split_fx_culled(h); }
 void frustum(uint8_t* rdram, recomp_context* ctx) {
     static const bool old = ENV_HOT("PSPRECOMP_FXCULL_OLD") != nullptr;
-    if (old || !g_in || !online()) { g_frustum(rdram, ctx); return; }
-    if (g_kept++ == 0) std::fprintf(stderr, "[FXCULL] online battle: effects count as in view of the camera on every copy (not hidden or paused by the local camera)\n");
+    if (old || !g_in || !(online() || split())) { g_frustum(rdram, ctx); return; }
+    if (g_kept++ == 0) std::fprintf(stderr, "[FXCULL] online battle or split screen: effects count as in view of the camera on every copy (not hidden or paused by the local camera)\n");
     ctx->r[2] = 1;   // the cull test compares the result with 1 (in view)
 }
 void install() {

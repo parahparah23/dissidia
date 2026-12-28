@@ -56,12 +56,22 @@ Two of its functions need another answer: the scene set-up `FUN_08A3F448` gives 
 1's only, or the bursts after an extra's have the wrong camera), and the guard meter `FUN_08A3DFD0` is faint when the *attacker* is local.
 
 **Cameras.** Each view shows the camera slot of its own fighter, an extra's too. The walk is turned by that camera and the player's lock-on
-and camera buttons move it. Right after a fighter has come in, until that slot's camera is behind them, the view has a chase camera.
+and camera buttons move it. The battle start (`FUN_08B0E200`) sets only the two slot fighters' cameras going; `split_extra_cameras` does the same for the
+extras with a player: manual input on (`+0x126`), the player's own controller (`+0x120`), and a place behind the fighter. Right after a fighter has come in, until that slot's camera is behind them, the view has a chase camera.
 `camera.cpp` keeps the eye of every view on this side of the stage's walls (the game does that only for the one camera it shows itself).
 
 **HUD.** What the game makes once per hit or per side is made per view: damage numbers and hit words keep their place in the world and are
 projected with each view's camera, a number is red on the view's own fighter, and messages and "HIT!" amounts appear only in the view they
 belong to. The tag HUD layer is painted for each view at that view's size in the window, at least 2x.
+
+**Targets.** Each view has its own ring, lines and crystal:
+- The ring (`lock_ring.cpp`) is told a place per view: point 15 of the body of whoever that view's fighter has locked (`dissidia_split_ring_place`). The game
+  works out player 1's only.
+- The target lines and the mini map keep their values per view (`tagteam_hud.cpp`).
+- The crystal beside a fighter (the game's Target Indicator, handle at actor `+0x760`) exists for the local fighter only. Every player's fighter gets one, and
+  each view shows only its own (`split_tind_view`). The pieces of an effect are queued once per gameplay frame, hidden effects left out (`FUN_08951330`,
+  `FUN_089517DC`): the crystals of players 2 to 4 are queued as visible (`fx_queue_hook`) and the flag decides when each view is drawn.
+- Effects outside player 1's camera are kept, another view may see them (`netplay.cpp`, `fxcull`).
 
 **Pictures.** With the frame rate set above 30, a gameplay frame is followed by one drawn-only pass per further view. Every view is recorded
 once with its camera of the frame before and of this one, and the graphics card draws all views, blended for the same moment, for every
@@ -89,6 +99,9 @@ at the display's rate too, but blended, not ahead.
 | `PSPRECOMP_SPLIT_CHASECAM=1` | always the chase camera for players 2 to 4 |
 | `PSPRECOMP_SPLIT_NOWALL=1` | the eye may go through walls |
 | `PSPRECOMP_SPLIT_POPUPS_OLD=1` | damage numbers, hit words and messages placed for player 1's camera only |
+| `PSPRECOMP_SPLIT_RING_OLD=1`, `PSPRECOMP_SPLIT_LINES_OLD=1`, `PSPRECOMP_SPLIT_TIND_OLD=1` | the lock-on ring, the target lines, the crystal of player 1 in every view |
+| `PSPRECOMP_SPLIT_XCAM_OLD=1` | players 3 and 4: camera beside the fighter, not turned by their controller |
+| `PSPRECOMP_SPLIT_FXCULL_OLD=1` | effects outside player 1's camera are missing in the other views |
 | `PSPRECOMP_SPLIT_PARTNERS_OLD=1` | free places on player 1's side stay in reserve instead of becoming CPU partners |
 | `PSPRECOMP_SPLIT_PAUSE_OLD=1` | the pause menu in the last view's cell |
 | `PSPRECOMP_SPLIT_BURST_OLD=1` | an EX Burst's commands bright for player 1 only |
