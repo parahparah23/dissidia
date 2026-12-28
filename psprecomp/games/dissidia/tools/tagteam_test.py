@@ -4504,7 +4504,7 @@ def check_mp_fighters_pp(a, out):
         job = [m for m in (re.search(r"\[FIGHTERS\] my pick 3's job: (\d+) \(char (\d+)\)", l) for l in L[c]) if m]
         if main and job and int(main[-1].group(1)) in seat: want[(seat[int(main[-1].group(1))], int(job[-1].group(2)))] = int(job[-1].group(1))
     # (XRACE_OLD above: C's 3RD pick stays the same character as D's tag-in, so the rule for two players with one character is really used)
-    v.check(any('own job' in l and "another player's with this character" in l for l in L['A']) or any('DUPJOB_OLD' in e for e in a.env_extra), 'a character of two players was asked for by its player')
+    v.check(any('own job' in l and "another player's with this character" in l for l in L['A']) or (any('DUPJOB_OLD' in e for e in a.env_extra) and third.get('C') in came), 'a character of two players came in and was asked for by its player (else the match never reached the case)')
     v.check(len(want) == 4, "every copy's 3rd pick has a job of its own (player, char -> job: %s)" % want)
     for c in 'ABCD':
         got, order = [], None   # an extra's order entry comes before its init line, a slot fighter's after it
