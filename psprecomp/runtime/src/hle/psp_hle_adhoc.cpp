@@ -2999,11 +2999,12 @@ void psp_adhoc_test_create_stall(char first) {
 
 void (*g_pump_hook)(uint8_t* rdram) = nullptr;
 void psp_adhoc_set_pump_hook(void (*hook)(uint8_t* rdram)) { g_pump_hook = hook; }
+void psp_adhoc_run_pump_hook(uint8_t* rdram) { if (g_pump_hook) g_pump_hook(rdram); }
 void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx) {
     if (psp_adhoc_pro::active()) { psp_adhoc_pro::pump(rdram, ctx); return; }
     if (!g_mac_known) return;   // from the first save load on: the game module gets its files ready before the lobby
     if (g_pumping.exchange(true)) return;
-    if (g_pump_hook) g_pump_hook(rdram);   // the game module's game-thread work, before the queued callbacks run
+    psp_adhoc_run_pump_hook(rdram);   // the game module's game-thread work, before the queued callbacks run
     for (;;) {
         Ev e;
         {

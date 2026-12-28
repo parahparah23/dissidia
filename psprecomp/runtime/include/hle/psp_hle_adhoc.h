@@ -115,6 +115,7 @@ void psp_adhoc_set_modinfo(size_t (*local)(uint8_t* buf, size_t max), void (*on_
 /// Called on a guest thread at the start of every psp_adhoc_pump (while the network is up), before the queued
 /// callbacks run: where a game module may change guest memory in reaction to the network (side channel).
 void psp_adhoc_set_pump_hook(void (*hook)(uint8_t* rdram));
+void psp_adhoc_run_pump_hook(uint8_t* rdram);   // game thread, once per pump, in both network modes
 
 /// A one-line description of the network state for the settings menu.
 void psp_adhoc_status(char* out, size_t n);

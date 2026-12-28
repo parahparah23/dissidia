@@ -2037,6 +2037,9 @@ void status(char* out, size_t n) {
 void pump(uint8_t* rdram, recomp_context* ctx) {
     if (!g_adhoc_init && !g_ctl_init) return;
     if (g_pumping.exchange(true)) return;
+    // Extras on: the game module's own exchanges (packs, skins) need their pump here too, else a fight waits for the skins for good.
+    static const bool hook_old = ENV_HOT("PSPRECOMP_PRO_PUMPHOOK_OLD") != nullptr;
+    if (!retail_mode() && !hook_old) psp_adhoc_run_pump_hook(rdram);
     for (;;) {
         Ev e;
         {
