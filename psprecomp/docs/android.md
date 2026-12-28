@@ -115,9 +115,10 @@ Not yet run: the GitHub workflow, and an update against a real release.
 
 - **Touch controls**: shown after the first touch (Auto), hidden when a controller button is pressed; Settings > Controls > Touch Controls
   (Auto / On / Off). The menu button at the top opens the Settings menu; a built-in or Bluetooth pad works as usual.
-- **Move buttons**: Dodge (R + Cross), Dash (R + Triangle), BRV and HP assist (L + Circle / L + Square) and EX (R + Square: EX Mode, then the EX move, labelled EX ATK).
-  Each shows only while the fighter can use the move and takes no touches while hidden (a touch there turns the camera). Someone who only watches an online fight gets none. Dodge, Dash and the EX move go away only after
-  0.25 s without it, so they do not flicker during a combo; a button under a finger stays until the finger lifts. The game decides what is usable:
+- **Battle buttons**: Dodge (R + Cross), Dash (R + Triangle), BRV and HP assist (L + Circle / L + Square), EX (R + Square: EX Mode, then the EX move, labelled EX ATK)
+  and, in the top row, Lock left / right and Lock nearest / core ([tag-team.md](../games/dissidia/docs/tag-team.md)). Shown only in a battle, always at their place, grey while unusable
+  (a touch on a grey one does nothing), pressable the moment they light. Someone who only watches an online fight gets none. Icons; the assist and EX buttons keep their words.
+  A tap on a card of the TAG-IN window (with Select held) or of the enemy list picks it. The game decides what is usable:
   `games/dissidia/runtime/touch_moves.cpp` asks its own tests each logic step ([ex-assist.md](../games/dissidia/docs/battle-engine/ex-assist.md) 4.3).
   They are ordinary controls in the editor (move, size, opacity, hide); a layout saved before they existed gets them at their default places.
 - **Customising the touch controls**: Settings > Controls > Edit Touch Controls opens a layout editor drawn over the game. Drag any control (stick, d-pad,

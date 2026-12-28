@@ -409,10 +409,11 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 |---|---|---|
 | `sp_ffa_ko` | FFA 4, the human is KO'd by a real lethal hit: KO booked within 9 s (no 12 s stall at 0 HP), one kill cam, no acting at HP < 0, he falls, spectating starts while he waits for his tag-in | 50 s |
 | `sp_ffa_tagin` | FFA 4, the human's own tag-in: fast (3.2 s) when the others are out for good, the normal 20 s while others fight; spectating in both | 50 s |
-| `sp_lockhold_combo` | plain 1v1, scripted pad: a plain L hold counts as a hold, L + Square (assist call) does not | 20 s |
-| `sp_lock_tap2` | FFA, scripted pad: exactly two quick L taps lock on to the closest standing enemy (`[LOCKTAP2]` lists the distances); three or five quick taps, one tap, two slow taps, L + Circle twice and one enemy left do not. `--env PSPRECOMP_LOCKHOLD_TAP2_OFF=1` = FAIL | 60 s |
+| `sp_lockhold_combo` | FFA, scripted pad: a plain L hold opens the enemy list, L + Square (assist call) does not. `--env PSPRECOMP_LOCKHOLD_COMBO_OLD=1` = FAIL | 30 s |
+| `sp_lock_touch` | scripted fingers tap the cards: the enemy list (FFA, L held) locks the tapped enemy, TAG-IN (online, two copies, SELECT held) chooses the bench place. `--env PSPRECOMP_TOUCH_ROWS_OLD=1` = FAIL | 3 min |
+| `sp_lockon` | FFA, scripted pad: R2 / L2 taps go round the enemies, L2+R2 takes the nearest, held R2 asks for the EX core, held L opens the list (pick, no pick, one enemy left; none with L + Square); plus a 3 vs 3 where held R2 locks a core that is out. `PSPRECOMP_LOCKON_GAMETIME=1` times the triggers in game time (a scripted pad runs faster than real time). `--env PSPRECOMP_LOCKON_OLD=1` = FAIL | 40 s |
 | `sp_out_summon` | FFA: extra 0 falls for good at 6 s with the state bits a real lethal hit leaves (`KOLIST_MARK=1`; `KOLIST` alone only sets HP 0), side 1's slot fighter asks for a summon at 22 s: his use must be spent. `--env PSPRECOMP_TAGTEAM_KOGATE_OLD=1` = FAIL, `[SUMGATE]` names the parked fighter | 20 s |
-| `mp_rb_lock_tap2` | the same online: two copies, FFA, rollback, 100 ms lag, both tap L by themselves (`PSPRECOMP_TTLOCK_TEST_LTAP=1`): same choices, 0 NETSYNC mismatches | 4 min |
+| `mp_rb_lockon` | the lock commands online: two copies, FFA, rollback, 100 ms lag, both send right / left / nearest by themselves (`PSPRECOMP_TTLOCK_TEST_LOCKCMD=1`): same switches, 0 NETSYNC mismatches | 7 min |
 | `sp_chase_noslow` | 2v2, forced CPU-vs-CPU chase at 1000 and 30 fps: nobody outside the chase (the human) is slowed while the chase slow motion runs | 3-4 min (1000 fps is slow) |
 | `sp_dlc_look` | the human's DLC outfit (look 4) is LOADED as in a real 1v1 (the `_4P` model entry + the DLC .edat files opened) in 2v2, 3v3, FFA 4 and 3; needs the DLC files (`~/dissidia/ULES01505.zip`) | 50 s |
 

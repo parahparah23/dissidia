@@ -1726,8 +1726,8 @@ testdrive_frame:hx	framerate.cpp:719	CONST	test-harness / env test aid (testdriv
 testdrive_frame:first	framerate.cpp:734	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 testdrive_frame:have_stats	framerate.cpp:735	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 testdrive_frame:turn	framerate.cpp:752	CONST	test-harness / env test aid (testdrive, PSPRECOMP_TEST_*)
-jecht_grid_filter:held	framerate.cpp:932	SESSION	Jecht chain-grid pad filter: only when g_ticks<2.0 (never in a lock-step battle, which uses 2.0); poll-level input filter
-jecht_grid_filter:decided	framerate.cpp:933	SESSION	Jecht chain-grid pad filter: only when g_ticks<2.0 (never in a lock-step battle, which uses 2.0); poll-level input filter
+pad_chain:held	framerate.cpp:932	SESSION	Jecht chain-grid pad filter: only when g_ticks<2.0 (never in a lock-step battle, which uses 2.0); poll-level input filter
+pad_chain:decided	framerate.cpp:933	SESSION	Jecht chain-grid pad filter: only when g_ticks<2.0 (never in a lock-step battle, which uses 2.0); poll-level input filter
 chain_check_hook:dumped	framerate.cpp:968	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 combo_frame:last	framerate.cpp:1029	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 note_negotiated_rate:shown_own	framerate.cpp:1153	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
@@ -1855,9 +1855,9 @@ testdrive_frame:keep_hp	framerate.cpp:584	SESSION	offline test harness (PSPRECOM
 testdrive_frame:hi	framerate.cpp:617	DIAG	TESTDUMP range from env, dump only
 testdrive_frame:prev32	framerate.cpp:665	DIAG	scan test command's memory snapshot, offline test only
 testdrive_frame:hz	framerate.cpp:719	SESSION	offline test-script 'place' command home position (set by the script, not by sim); not used online
-jecht_grid_filter:latched	framerate.cpp:927	SESSION	live local-pad filter (psp_ctrl_set_filter): its output is the sampled pad that the netcode records/sends; a re-simulation replays recorded pads and never calls it
-jecht_grid_filter:shown	framerate.cpp:927	SESSION	same: live local-pad filter, not run in re-simulated passes
-jecht_grid_filter:pend	framerate.cpp:932	SESSION	same: live local-pad filter (Jecht grid), not run in re-simulated passes
+pad_chain:latched	framerate.cpp:927	SESSION	live local-pad filter (psp_ctrl_set_filter): its output is the sampled pad that the netcode records/sends; a re-simulation replays recorded pads and never calls it
+pad_chain:shown	framerate.cpp:927	SESSION	same: live local-pad filter, not run in re-simulated passes
+pad_chain:pend	framerate.cpp:932	SESSION	same: live local-pad filter (Jecht grid), not run in re-simulated passes
 note_negotiated_rate:shown	framerate.cpp:1152	DIAG	remembers the last rate shown in a toast
 l30_decide_next:cnt	framerate.cpp:1211	DIAG	L30_TEST_SLOW test aid: busy-wait counter, timing only
 l30_decide_next:every	framerate.cpp:1211	CONST	env L30_TEST_SLOW, const
@@ -2747,3 +2747,9 @@ g_split_tind_of	tagteam.cpp:19794	VIEW	split screen (offline only, no rollback r
 g_views	lock_ring.cpp:31	VIEW	split screen (offline only, no rollback runs with it): the lock-on ring of views 2 to 4
 minimap_draw:kept	tagteam_hud.cpp:1347	VIEW	Mini map drawing (side, height, last camera right, wall cut), one set per split screen view; HUD only.
 split_no_pad:since	tagteam_hud.cpp:1707	VIEW	split screen (offline only, no rollback runs with it): since when a player has no controller, for the message
+dissidia_lock_pad:st	lockhold.cpp:172	SESSION	this machine's trigger timing (tap / hold / both); its output is in the sampled pad word the netcode records and sends; a re-simulation replays words and never calls it
+dissidia_lock_pad:mu	lockhold.cpp:173	SESSION	mutex of the above
+g_locklists	tagteam_hud.cpp:763	VIEW	the enemy lists as drawn; filled from sim reads, no guest writes
+g_lm	tagteam_hud.cpp:763	VIEW	their open / close animation
+lock_list_view:shown	tagteam.cpp:11037	DIAG	what the [LOCKON] list log line last said
+lock_list_view:last	tagteam.cpp:11061	DIAG	what the [LOCKON] list log line last said
