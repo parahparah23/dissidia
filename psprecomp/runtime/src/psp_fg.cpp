@@ -69,11 +69,9 @@ std::string g_why = "Frame generation is not ready yet.";
 
 constexpr int kOut = 3;   // generated frames between two real ones, at most (4x)
 // Test aids PSPRECOMP_FG_SIZE=<10..100> (percent of the generator's picture size) and PSPRECOMP_FG_MAX=<1..3> (Fill: generated frames per real one)
-void small(int* w, int* h) {
-    static const int k = [] { const char* e = std::getenv("PSPRECOMP_FG_SIZE"); return e ? std::clamp(std::atoi(e), 10, 100) : 100; }();
-    if (k < 100) { *w = std::max(1, *w * k / 100) & ~1; *h = std::max(1, *h * k / 100) & ~1; }
-}
-int fill_most() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_FG_MAX"); return e ? std::clamp(std::atoi(e), 1, kOut) : kOut; }(); return v; }
+int env_int(const char* name, int lo, int hi, int def) { const char* e = std::getenv(name); return e ? std::clamp(std::atoi(e), lo, hi) : def; }
+int g_size_pct = env_int("PSPRECOMP_FG_SIZE", 10, 100, 100), g_most = env_int("PSPRECOMP_FG_MAX", 1, kOut, kOut);
+void small(int* w, int* h) { if (g_size_pct < 100) { *w = std::max(1, *w * g_size_pct / 100) & ~1; *h = std::max(1, *h * g_size_pct / 100) & ~1; } }
 using vkgl::present_now_ms;
 
 // The host process and the worker thread's answer. A thread still busy with an abandoned one keeps it alive and ends it.
@@ -716,6 +714,29 @@ void gate_news(double now) {
     g_plain.give(S.backoff);
 }
 
+// Test aid PSPRECOMP_FG_TEST_CYCLE=<seconds>:<size>/<most>;..: the steps in turn over one fight, so that they are compared on the same one (most 0 = real frames
+// only; with PSPRECOMP_FG_TEST_GATE=1 nothing else decides). [FGCYCLE]: rates without a step's first 3 s.
+void test_cycle(double now) {
+    static const char* const env = std::getenv("PSPRECOMP_FG_TEST_CYCLE");
+    if (!env || !g_allow) return;
+    static const double secs = std::max(4.0, std::atof(env)) * 1000;
+    static std::vector<std::pair<int, int>> steps = [] {
+        std::vector<std::pair<int, int>> v;
+        for (const char* p = std::strchr(env, ':'); p; p = std::strchr(p + 1, ';')) { int a = 100, b = kOut; if (std::sscanf(p + 1, "%d/%d", &a, &b) == 2) v.push_back({std::clamp(a, 10, 100), std::clamp(b, 0, kOut)}); }
+        return v; }();
+    if (steps.empty()) return;
+    static size_t at = 0; static double from = 0, counted = 0; static int real = 0, taken = 0, skips = 0;
+    if (from <= 0 || now - from >= secs) {
+        if (from > 0) {
+            const double s = (now - counted) / 1000; const auto& q = steps[at++ % steps.size()];
+            std::fprintf(stderr, "[FGCYCLE] size %d most %d | real %.1f | shown %.1f | host %.1f ms\n", q.first, q.second, real / s, (real + (S.taken - taken) - (S.skips - skips)) / s, S.host_time.lead());
+        }
+        g_size_pct = steps[at % steps.size()].first; g_most = steps[at % steps.size()].second; from = now; counted = 0;
+    }
+    if (counted <= 0) { if (now - from < 3000) return; counted = now; real = 0; taken = S.taken; skips = S.skips; }
+    real++;
+}
+
 bool present(GLuint fbo) {
     const double now = present_now_ms();
     const double queue_until = now + 100;   // one limit for this frame's waits for a free slot of the present queue
@@ -731,6 +752,7 @@ bool present(GLuint fbo) {
     S.prev = usable ? cur : GeSceneFrame{};
     summary(now);
     S.real++;
+    test_cycle(now);
     auto direct = [&](const char* why) { stop_output(why); S.shown++; return false; };
 
     // vkgl shows frames directly by itself then: stop generating and lift the frame rate cap
@@ -764,6 +786,7 @@ bool present(GLuint fbo) {
     if (!allow) return direct("not in a running fight");
     S.allowed++;
     if (menu) return direct("settings menu");
+    if (!g_most) { ge_draw_want_scene(false); return direct("test: real frames only"); }
     if (S.step != Step::Ready || (w && (w != S.im.w || h != S.im.h))) return direct("the host is not ready");
     const FgMode mode = g_mode;
     const double hz = refresh_hz();
@@ -853,7 +876,7 @@ bool present(GLuint fbo) {
     S.period = period;
 
     FgShow shows[kOut + 1];
-    const int count = S.pace.push(now, period, fixed, shows, (fixed > 0 ? kOut : fill_most()) + 1, S.host_time.lead(), S.host_time.floor(), S.host_time.extra()), gens = count - 1;
+    const int count = S.pace.push(now, period, fixed, shows, (fixed > 0 ? kOut : g_most) + 1, S.host_time.lead(), S.host_time.floor(), S.host_time.extra()), gens = count - 1;
 
     FgTimeline::Batch b{};
     bool sent = false;
@@ -934,7 +957,7 @@ bool present(GLuint fbo) {
         // during this frame's interval.
         const int n = (S.taken - S.seen_taken) - (S.skips - S.seen_skips);
         S.seen_taken = S.taken; S.seen_skips = S.skips;
-        S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(fill_most()), dt / period - 1);
+        S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(g_most), dt / period - 1);
         double pause = 0;
         if (!S.gate.settling(now) && !S.backoff.catching_up(S.pace.behind(), dt) && backoff_allowed() && S.backoff.add(now, dt, n, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation (%s); trying again in %.0f s\n",
