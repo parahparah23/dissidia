@@ -49,6 +49,9 @@ void psp_ctrl_set_chord_gate(bool (*gate)());
 /// the mask in only while now < deadline (one-shot timed overlay).
 extern std::atomic<uint32_t> g_injected_buttons;
 extern std::atomic<int64_t>  g_injected_buttons_deadline_ms;
+/// The injected buttons for the game's own pad read. A press counts from the first read that sees it (a slow machine
+/// draws 3 frames a second, and a 120 ms press fell between two reads); PSPRECOMP_TEST_PRESS_OLD=1: from the command.
+uint32_t psp_injected_buttons_read(int64_t now_ms);
 /// `A <x> <y> <ms>` injected analogue stick (packed lx | ly<<8) + expiry.
 extern std::atomic<uint32_t> g_injected_analog;
 extern std::atomic<int64_t>  g_injected_analog_deadline_ms;

@@ -59,6 +59,16 @@ static bool g_start_time_set = false;
 // Set by the B command below; consumed by the sceCtrl HLE.
 std::atomic<uint32_t> g_injected_buttons{0};
 std::atomic<int64_t>  g_injected_buttons_deadline_ms{0};
+static std::atomic<int64_t> g_injected_unread_ms{0};   // the hold of a press no read has seen yet
+uint32_t psp_injected_buttons_read(int64_t now_ms) {
+    int64_t end = g_injected_buttons_deadline_ms.load(std::memory_order_relaxed);
+    const int64_t hold = g_injected_unread_ms.exchange(0, std::memory_order_acquire);
+    if (hold > 0 && now_ms < end + 1000) {   // (older: a screen that reads no pad, the press is not for what comes after it)
+        end = now_ms + hold;
+        g_injected_buttons_deadline_ms.store(end, std::memory_order_relaxed);
+    }
+    return now_ms < end ? g_injected_buttons.load(std::memory_order_relaxed) : 0;
+}
 // Injected analogue stick overlay (packed lx | ly<<8) + expiry.
 std::atomic<uint32_t> g_injected_analog{0x8080};
 std::atomic<int64_t>  g_injected_analog_deadline_ms{0};
@@ -313,6 +323,8 @@ static PspDebugReply handle_buttons(const char* args) {
         g_injected_buttons_deadline_ms.store(
             now_ms + static_cast<int64_t>(hold_ms),
             std::memory_order_relaxed);
+        static const bool old = std::getenv("PSPRECOMP_TEST_PRESS_OLD") != nullptr;
+        if (!old) g_injected_unread_ms.store(static_cast<int64_t>(hold_ms), std::memory_order_release);
     }
     return make_ok_empty();
 }

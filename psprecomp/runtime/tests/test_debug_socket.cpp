@@ -7,6 +7,7 @@
 //
 // Mirrors the test_vfpu harness conventions (counters + exit code).
 
+#include "psp_runtime.h"
 #include "psp_debug_socket.h"
 
 #include <cstdio>
@@ -220,6 +221,13 @@ static void test_buttons(uint8_t* rdram) {
     PspDebugReply r = psp_debug_handle_line("B 4000 250",
                                             rdram, TEST_RDRAM_SIZE);
     ASSERT_STR_EQ(r.header, "OK 0\n", "B replies OK 0");
+    // a slow machine: the game reads its pad only after the hold is over (PSPRECOMP_TEST_PRESS_OLD=1 loses the press)
+    const int64_t t = g_injected_buttons_deadline_ms.load();   // the hold's end
+    ASSERT_TRUE(psp_injected_buttons_read(t + 200) == 0x4000, "a press the game has not read yet is still there after its hold");
+    ASSERT_TRUE(psp_injected_buttons_read(t + 449) == 0x4000, "it is held for its time from the first read");
+    ASSERT_TRUE(psp_injected_buttons_read(t + 451) == 0, "then it is let go");
+    psp_debug_handle_line("B 4000 250", rdram, TEST_RDRAM_SIZE);
+    ASSERT_TRUE(psp_injected_buttons_read(g_injected_buttons_deadline_ms.load() + 1001) == 0, "a press nothing read for a second is dropped");
 }
 
 static void test_keys(uint8_t* rdram) {   // K <down|up> <key name>
