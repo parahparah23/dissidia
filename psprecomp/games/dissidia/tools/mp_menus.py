@@ -43,7 +43,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--kill', default='', help='20 Dec (a member drops in the Battle Lobby): "<copy>:<regex>" - once the regex shows in copy A\'s log, that copy is killed (SIGKILL, its process group); the run goes on for the other copies')
     ap.add_argument('--press', default='', help='19 Dec (#232, extras feature-complete): "<copy>:<s>:<hex mask>:<ms>[:<shot>];..." - <s> seconds after that copy\'s battle started it holds the buttons <mask> (battle_test BTN bits, e.g. 2200 = R+Circle; a comma list = one after the other, 200,2200 = R then R+Circle) for <ms> each; a screenshot <shot>_<copy> 0.6 s later')
     ap.add_argument('--drive-test', default='', help='18 Dec (#232 fighter role): comma list of copies (A,C): 12 s after its battle started each holds the left stick up 1.5 s (screenshot drive_<copy>_walk), then presses L twice 2 s apart (shots drive_<copy>_lock / _unlock); with PSPRECOMP_TAGTEAM_XVIEWLOG=1 the [XVIEW] lines show the walk and the camera')
-    ap.add_argument('--fight', action='store_true', help='in battle every copy attacks (forward + Square) until its result is in')
+    ap.add_argument('--fight', action='store_true', help='in battle every copy walks at its enemy and attacks (left stick forward, Square) until its result is in')
     ap.add_argument('--round-secs', type=int, default=420, help='--rematch: how long a round may take to come back to the players screen')
     ap.add_argument('--n', type=int, default=2, help='copies (the free-for-all flow: 2-16; past 10 the extra members join the room as overflow members, #232)')
     ap.add_argument('--remote', type=int, default=0, help='16 Dec (#232, 10+ humans): the LAST N copies run on the desktop (xdev_test.XCopy, ssh); every copy then goes through a local relay (internet mode)')
@@ -958,7 +958,10 @@ def ffa_flow(a, cs, S, out):
                     k += 1
                     for c in cs:
                         if not started(c) or f.count(c, r'\[FFARES\] result of the battle') > n_res0[c.side]: continue
-                        try: c.cmd('B %X 450' % (0x10 | 0x8000) if k % 3 else 'B %X 200' % 0x8000)
+                        # the left stick walks at the enemy (the D-pad only turns the camera in a fight: fighters who start 40 m apart never met)
+                        try:
+                            c.cmd('A 128 0 900')
+                            if k % 3 == 0: c.cmd('B %X 200' % 0x8000)
                         except OSError: pass
             threading.Thread(target=fighter, daemon=True).start()
         if getattr(a, 'oppinfo', 0):   # --oppinfo N: the Opponent Info page, stepped through with Square on every copy
@@ -1035,9 +1038,11 @@ def ffa_flow(a, cs, S, out):
         for c in cs: m.shot(c, out, 'post_%s' % c.side)
         return 0
     if a.fight:   # every copy runs forward and attacks, so HP drops and the waiting seats rotate in
-        for _ in m.battle_nap(cs[0], a.secs):
+        for k, _ in enumerate(m.battle_nap(cs[0], a.secs)):
             for c in cs:
-                try: c.cmd('B %X 600' % m.BTN['up']); c.cmd('B %X 120' % 0x8000)   # (Square)
+                try:
+                    c.cmd('A 128 0 1000')   # (the stick: the D-pad does not walk in a fight)
+                    if k % 3 == 2: c.cmd('B %X 120' % 0x8000)   # (Square; not at every step, or he never gets near)
                 except OSError: pass
             time.sleep(0.8)
     else:
