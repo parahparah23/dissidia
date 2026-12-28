@@ -10115,6 +10115,12 @@ def host_pairs(name):
             if len(HOST_LOCKS) == want: break
         else:
             time.sleep(2)
+    if shutil.which('nvidia-smi'):   # a copy started while the graphics memory is full keeps its data outside it and draws at 2 fps for its whole life, also when the memory is free again (28 Dec)
+        need = min(4600, 1000 * host_pairs_wanted(name))   # MB: 300 to 500 a copy
+        while time.time() - t0 < 1800:
+            r = subprocess.run(['nvidia-smi', '--query-gpu=memory.free', '--format=csv,noheader,nounits'], capture_output=True, text=True)
+            if r.returncode != 0 or int(r.stdout.split()[0]) >= need: break
+            time.sleep(3)
     first.close()
     if time.time() - t0 > 5: print('waited %d s for this host to have room' % (time.time() - t0), flush=True)
 
