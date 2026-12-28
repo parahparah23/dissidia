@@ -11119,6 +11119,8 @@ static void present_blit(GLuint fbo, const char* why = "flip", const PresentImag
     if (split_last && psp_touch_enabled() && (!psp_settings_menu_open() || psp_touch_editing() || psp_settings_test_open())) {   // on-screen controls over the whole window (hidden while the settings menu is open: it takes touches itself) (own program/VAO: the GE's cached GL state is reset after)
         int tw = 0, th = 0;
         psp_gl_drawable_size(window, &tw, &th);
+        const PresentRect tpr = band_rect(wpr);   // where the 480x272 picture is: taps on a game window's rows
+        psp_touch_set_picture(float(tpr.x0), float(th - tpr.y1), float(tpr.x1 - tpr.x0), float(tpr.y1 - tpr.y0));
         psp_touch_draw(tw, th);
         glc::invalidate();
         ge_shader_note_external_program();
