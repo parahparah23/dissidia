@@ -18,6 +18,10 @@ constexpr uint32_t K_SELECT = 0x0001, K_START = 0x0008, K_UP = 0x0010, K_RIGHT =
                    K_R = 0x0200, K_R2 = 0x0800,   // R2: the development kit's second shoulder button, read by mods only
                    K_TRI = 0x1000, K_CIRCLE = 0x2000, K_CROSS = 0x4000, K_SQUARE = 0x8000;
 constexpr uint32_t CAM = 0x80000000u;
+// Lock-on commands (not PSP buttons): the game module that sets set_lock_defaults takes them out of the pad in its button filter.
+// _L / _R are gesture inputs (tap = switch, hold = EX core, both = nearest); the rest act at once (_LIST while held).
+constexpr uint32_t K_LOCK_L = 0x10000u, K_LOCK_R = 0x20000u, K_LOCK_LNOW = 0x40000u, K_LOCK_RNOW = 0x80000u,
+                   K_LOCK_NEAR = 0x100000u, K_LOCK_CORE = 0x200000u, K_LOCK_LIST = 0x400000u, K_LOCK_ALL = 0x7F0000u;
 
 // What a row of the remap screens stands for. The first NUM_BASIC are single PSP buttons; the others are the extras (camera, chords).
 struct Action { const char* id; const char* label; uint32_t mask; };
@@ -25,13 +29,25 @@ extern const Action kActions[];
 extern const int kNumActions, kNumBasic;
 
 // A controller's inputs: the SDL game-controller buttons (0 .. SDL_CONTROLLER_BUTTON_MAX-1), then the two analog triggers.
-constexpr int I_LT = SDL_CONTROLLER_BUTTON_MAX, I_RT = I_LT + 1, N_INPUTS = I_RT + 1;
-struct Layout { uint32_t in[N_INPUTS]; };   // what each input does: a PSP button mask (| CAM), 0 = nothing
+// Then the joystick's raw buttons that its controller mapping leaves unused (back buttons of handhelds): I_X0 + raw index.
+constexpr int I_LT = SDL_CONTROLLER_BUTTON_MAX, I_RT = I_LT + 1, I_X0 = I_RT + 1, N_EXTRA = 64 - I_X0, N_INPUTS = 64;
+struct Chord { uint8_t a, b; uint32_t mask; };   // two inputs held together; mask 0 = an unused place
+constexpr int N_CHORDS = 8;
+struct Layout { uint32_t in[N_INPUTS]; Chord chord[N_CHORDS]; };   // what each input does: a PSP button mask (| CAM), 0 = nothing
+// What the held inputs (bit i = input i) press: every held chord's mask, and the single mask of each held input that is in no held chord.
+inline uint32_t apply(const Layout& l, uint64_t held) {
+    uint32_t m = 0; uint64_t used = 0;
+    for (const Chord& c : l.chord) if (c.mask && ((held >> c.a) & 1u) && ((held >> c.b) & 1u)) { m |= c.mask; used |= (1ull << c.a) | (1ull << c.b); }
+    held &= ~used;
+    for (int i = 0; held; ++i, held >>= 1) if (held & 1u) m |= l.in[i];
+    return m;
+}
 
 // The defaults depend on Controls > L / R Buttons and on PSPRECOMP_SWAP_AB / PSPRECOMP_PAD_L2 / _R2 (set once by the event loop).
 void set_defaults(bool swap_ab, bool lr_triggers, uint32_t l2_mask, uint32_t r2_mask);
 Layout default_layout();
 void set_r2_default(bool on);                       // a game module has a mod on that reads R2: give it a default (left stick click, the R key)
+void set_lock_defaults(bool on);                    // a game module reads the lock commands: triggers = lock left / right, keys G H T Y
 void set_vr_pad(const std::string& guid);           // the headset's own controllers: the grips are the analog triggers (dodge, dash) and the left stick's click is Select
 Layout layout(const std::string& guid);             // default + this controller's saved changes (settings.ini "pad.<guid>")
 bool layout_is_default(const std::string& guid);
@@ -39,6 +55,7 @@ bool layout_is_default(const std::string& guid);
 // over what `input` did before: a swap). Saved. Returns a note ("Square is now unbound") when something was left
 // without an input, else "".
 std::string bind(const std::string& guid, int action, int input);
+std::string bind_chord(const std::string& guid, int action, int a, int b);   // `action` also answers to a and b held together
 void reset(const std::string& guid);                // back to the defaults (the saved entry is cleared)
 std::string input_name(int input, int style /*PspPromptStyle*/, bool deck, int type, const std::string& guid = "");   // type: SDL_GameControllerType, for the PlayStation pads' Share and Options
 std::string describe(const Layout& l, int action, int style, bool deck, int type, const std::string& guid = "");   // "A + LT" or "Unbound"

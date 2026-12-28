@@ -384,7 +384,8 @@ void dissidia_input_sync_heading(uint32_t pad, uint32_t word) {   // tagteam_net
     h.valid = false;
     static const bool walk_off = ENV_HOT("PSPRECOMP_TTLOCK_HEADING_WALK_OFF") != nullptr;   // test: the heading travels but is not used
     if (!(word & (1u << 28)) || g_online_old || walk_off) return;
-    const int qx = static_cast<int>((word >> 16) & 63u) - 32, qy = static_cast<int>((word >> 22) & 63u) - 32;
+    const int d = static_cast<int>((word >> 16) & 255u), q = d >> 6, t = d & 63;   // 8 bits round a diamond (tagteam_net.cpp)
+    const int qx = q == 0 ? 64 - t : q == 1 ? -t : q == 2 ? t - 64 : t, qy = q == 0 ? t : q == 1 ? 64 - t : q == 2 ? -t : t - 64;
     const float len = std::sqrt(static_cast<float>(qx * qx + qy * qy));
     if (len < 1.f) return;
     h.nx = static_cast<float>(qx) / len; h.ny = static_cast<float>(qy) / len; h.valid = true;

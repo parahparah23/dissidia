@@ -1335,7 +1335,7 @@ bool mod_set_enabled(size_t i, bool on) {
 // Press Cross on a row, then the button / key that should do it: a dialog (g_dlg_kind 3) waits for it. The settings menu itself never uses the layouts
 // (it reads the raw SDL buttons and keys), the wait ends by itself after k_cap_ms and Esc / Guide / a click on Cancel end it at once: a bad layout cannot
 // lock anybody out of the menu.
-struct Capture { bool active = false, pad = false; int action = -1; int64_t t0 = 0; std::string guid; } g_cap;
+struct Capture { bool active = false, pad = false; int action = -1; int64_t t0 = 0; std::string guid; int first = -1; } g_cap;   // first: the pad input held, waiting for a second (a pair) or its release
 constexpr int64_t k_cap_ms = 8000;
 std::string g_pm_note; int64_t g_pm_note_at = 0;   // the last thing the remap did ("Square is now unbound"), shown on the info row for a while
 PspPadSubject g_pm_pad;                            // the controller the layout page edits (refreshed while the page is shown)
@@ -1345,6 +1345,10 @@ const char* action_help(int a) {
     const uint32_t m = padmap::kActions[a].mask;
     if (m == padmap::CAM) return "Turns the camera back behind you in battle.";
     if (m == padmap::K_R2) return "The development kit's second right shoulder button: only mods use it.";
+    if (m == padmap::K_LOCK_L || m == padmap::K_LOCK_R) return "Battle: tap switches the lock that way, holding locks the EX / summon core. Left and right together: nearest enemy.";
+    if (m == padmap::K_LOCK_NEAR) return "Battle: locks onto the nearest enemy.";
+    if (m == padmap::K_LOCK_CORE) return "Battle: locks onto the EX core or summon core that is out.";
+    if (m == padmap::K_LOCK_LIST) return "Battle: hold for the enemy list (holding L does the same). Up / down picks, let go to lock.";
     if (a >= padmap::kNumBasic) return "Presses both buttons at the same moment.";
     return "";
 }
@@ -5460,7 +5464,7 @@ void cap_begin(bool pad, int action) {
         if (!g_pm_pad.present) return;
         g_cap.guid = g_pm_pad.guid;
     }
-    g_cap.active = true; g_cap.pad = pad; g_cap.action = action; g_cap.t0 = now_ms();
+    g_cap.active = true; g_cap.pad = pad; g_cap.action = action; g_cap.t0 = now_ms(); g_cap.first = -1;
     g_dlg_kind = 3; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true;
     std::fprintf(stderr, "[SETTINGS] remap: waiting for a %s for %s\n", pad ? "controller button" : "key", padmap::kActions[action].label);
 }
@@ -5472,6 +5476,19 @@ void cap_done(const std::string& note, const char* what) {
 // While the dialog waits: the next button / key is the new binding. Returns true when the event was used.
 bool cap_event(const SDL_Event& ev) {
     const auto name_of = [&](int input) { return padmap::input_name(input, g_pm_pad.style, g_pm_pad.deck, g_pm_pad.sdl_type, g_pm_pad.guid); };
+    // A pad binding is made when the button is let go, or when a second one goes down while it is held (a pair).
+    const auto press = [&](int in) {
+        if (g_cap.first < 0) { g_cap.first = in; g_cap.t0 = now_ms(); g_dirty = true; return; }
+        if (in == g_cap.first) return;
+        const std::string what = std::string(padmap::kActions[g_cap.action].label) + ": " + name_of(g_cap.first) + " + " + name_of(in);
+        const std::string note = padmap::bind_chord(g_cap.guid, g_cap.action, g_cap.first, in);
+        cap_done(note, what.c_str());
+    };
+    const auto release = [&](int in) {
+        const std::string what = std::string(padmap::kActions[g_cap.action].label) + ": " + name_of(in);
+        const std::string note = padmap::bind(g_cap.guid, g_cap.action, in);
+        cap_done(note, what.c_str());
+    };
     switch (ev.type) {
     case SDL_KEYDOWN: {
         if (ev.key.repeat) return true;
@@ -5495,17 +5512,25 @@ bool cap_event(const SDL_Event& ev) {
             return true;
         }
         if (psp_input_pad_guid(ev.cbutton.which) != g_cap.guid || b >= SDL_CONTROLLER_BUTTON_MAX) return true;
-        const std::string note = padmap::bind(g_cap.guid, g_cap.action, b);
-        cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + name_of(b)).c_str());
+        press(b);
         return true;
     }
+    // (releases still reach the event loop's held state)
+    case SDL_CONTROLLERBUTTONUP:
+        if (g_cap.pad && ev.cbutton.button == g_cap.first && psp_input_pad_guid(ev.cbutton.which) == g_cap.guid) release(g_cap.first);
+        return false;
+    case SDL_JOYBUTTONDOWN:
+    case SDL_JOYBUTTONUP: {
+        const int in = g_cap.pad && psp_input_pad_guid(ev.jbutton.which) == g_cap.guid ? psp_input_extra_input(ev.jbutton.which, ev.jbutton.button) : -1;
+        if (in >= 0) { if (ev.type == SDL_JOYBUTTONDOWN) press(in); else if (in == g_cap.first) release(in); }
+        return false;
+    }
     case SDL_CONTROLLERAXISMOTION:
-        if (g_cap.pad && (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) && ev.caxis.value > 16000 &&
+        if (g_cap.pad && (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) &&
             psp_input_pad_guid(ev.caxis.which) == g_cap.guid) {
             const int in = ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? padmap::I_LT : padmap::I_RT;
-            const std::string note = padmap::bind(g_cap.guid, g_cap.action, in);
-            cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + name_of(in)).c_str());
-            return true;
+            if (ev.caxis.value > 16000) press(in);
+            else if (in == g_cap.first && ev.caxis.value < 8000) release(in);
         }
         return false;
     default: return false;
@@ -6779,7 +6804,7 @@ void psp_settings_tick() {
     sc.dlg.active = g_dlg_open && !(g_dlg_kind == 2 && g_edit.active);
     if (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) {
         sc.dlg.title = g_dlg_kind == 3 ? std::string(g_cap.pad ? "Press a button for " : "Press a key for ") + (g_cap.action >= 0 ? padmap::kActions[g_cap.action].label : "") : g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 5 ? "Sync your saves with the cloud?" : g_dlg_kind == 6 ? g_conflict_cmp.title : g_dlg_kind == 4 ? "Reset to default settings" : g_dlg_kind == 7 ? "Delete my shared matches" : g_dlg_kind == 8 ? (size_t(g_cheat_armed) < g_cheats.size() ? g_cheats[size_t(g_cheat_armed)].label : "Cheat") : g_dlg_kind == 9 ? "Quit the game" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
-        sc.dlg.text = g_dlg_kind == 3 ? (g_cap.pad ? "Press the button or trigger to use.\nOther controllers are ignored.\n" : "Press the key to use.\n") +
+        sc.dlg.text = g_dlg_kind == 3 ? (g_cap.pad ? "Press the button or trigger to use, or two together for a pair.\nOther controllers are ignored.\n" : "Press the key to use.\n") +
                                            std::string("Nothing pressed in ") + std::to_string(std::max<int64_t>(0, (k_cap_ms - (now_ms() - g_cap.t0) + 999) / 1000)) + " s: nothing changes. Esc" + (g_cap.pad ? ", Guide" : ", a controller's back button") + " or Cancel stops now."
                     : g_dlg_kind == 5 || g_dlg_kind == 6 ? cloud_prompt_text()
                     : g_dlg_kind == 2 ? crash_text() : g_dlg_kind == 4 ? "Put every setting back to its default?\nSaves, mods and texture packs are not touched."

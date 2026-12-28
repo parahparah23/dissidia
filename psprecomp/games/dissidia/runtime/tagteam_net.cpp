@@ -41,6 +41,7 @@
 //   PSPRECOMP_TTLOCK_LAT=1          log every delivered frame in which a stream's buttons change ([TTLAT], for the latency measurement)
 //   PSPRECOMP_TTNET_LOWHP=<slot>:<frame>   test aid: that slot fighter's live HP -> 1 at that lock-step frame
 //   PSPRECOMP_TTPAUSE_OFF=1         no pause menu / forfeit in an online tag battle (Start does nothing, as before)
+#include "lock_input.h"
 #include "psp_ge_draw.h"
 #include "psp_env_hot.h"
 #include "psp_memory.h"
@@ -149,6 +150,7 @@ void dissidia_input_heading_restore();
 std::string psp_adhoc_peer_nick(const uint8_t* mac);   // psp_hle_adhoc.cpp
 void dissidia_netspeed_held(const std::string& who);   // framerate.cpp: a pass held for this player (the SLOW icon's blame)
 void dissidia_l30_slip_ms(double ms);                   // framerate.cpp: push this copy's frame schedule back
+uint32_t dissidia_lock_pad(int player, uint32_t raw);   // lockhold.cpp
 namespace {
 constexpr uint32_t NET_DISPATCH = 0x0890C5BCu;   // EBOOT: per-frame lock-step update (a0 = net object; +64: 0 = FUN_0890D664, 1 = FUN_0890DF58)
 constexpr uint32_t NET_PACK = 0x0890CE58u;       // EBOOT: (net object, SceCtrlData*) -> 16-bit input word
@@ -1057,8 +1059,6 @@ Word sample_local(recomp_context* ctx) {
         if (neutral) { wr(buf + 4, 0); wr(buf + 8, 0x8080u); }   // buttons up, both stick axes centred
         else if (g_pm_mask) wr(buf + 4, btn & ~g_pm_mask);
     }
-    // test aid PSPRECOMP_TTLOCK_TEST_LTAP=1: this copy taps L twice every 90 frames (every fourth time three times)
-    if (static const bool lt = ENV_HOT("PSPRECOMP_TTLOCK_TEST_LTAP") != nullptr; lt) { const uint32_t k = g_F % 90u; if (k % 6u < 3u && k < (g_F / 90u % 4u == 3u ? 18u : 12u)) wr(buf + 4, rd(buf + 4) | 0x100u); }
     // the analog heading of the stick this word is made from (after the pause menu's neutral, turned by this copy's view as NET_PACK does)
     Word hd = 0;
     // test aid PSPRECOMP_TTLOCK_TEST_WOBBLE=<deg>: a held stick (outside the dead zone) is turned by a different angle in [-deg, +deg] every frame, as a real thumb does
@@ -1087,13 +1087,18 @@ Word sample_local(recomp_context* ctx) {
             const float ux = dx / len, uy = dy / len;
             if (prev && !hyst_old && ux * pux + uy * puy >= hyst_cos) hd = prev;
             else {
-                const int qx = static_cast<int>(std::lround(ux * 31.f)), qy = static_cast<int>(std::lround(uy * 31.f));
-                hd = (1u << 28) | (static_cast<uint32_t>(qy + 32) << 22) | (static_cast<uint32_t>(qx + 32) << 16); pux = ux; puy = uy;
+                // 8 bits round a diamond (input.cpp decodes it with exact arithmetic): bits 24..27 are the lock command's
+                const float s = std::fabs(ux) + std::fabs(uy);
+                const float pa = uy >= 0 ? (ux >= 0 ? uy / s : 1.f - ux / s) : (ux < 0 ? 2.f - uy / s : 3.f + ux / s);
+                hd = (1u << 28) | ((static_cast<uint32_t>(std::lround(pa * 64.f)) & 255u) << 16); pux = ux; puy = uy;
             }
         }
         prev = hd;
     }
-    if (!g_heading_old && (rd(buf + 4) & PAD_R2)) hd |= WORD_R2;   // (after the heading's hysteresis: R2 is this frame's)
+    // test aid PSPRECOMP_TTLOCK_TEST_LOCKCMD=1: this copy sends a lock command (left, right, nearest in turn) for 8 frames of every 90
+    if (static const bool lc = ENV_HOT("PSPRECOMP_TTLOCK_TEST_LOCKCMD") != nullptr; lc && g_F % 90u < 8u) wr(buf + 4, (rd(buf + 4) & ~lockin::CMD_MASK) | ((1u + g_F / 90u % 3u) << lockin::CMD_SHIFT));
+    if (!g_heading_old) hd |= rd(buf + 4) & lockin::CMD_MASK;   // (after the heading's hysteresis: the command and R2 are this frame's)
+    if (!g_heading_old && (rd(buf + 4) & PAD_R2)) hd |= WORD_R2;
     return (guest_call(ctx, g_pack, g_obj, buf) & 0xFFFFu) | hd;
 }
 
@@ -1106,6 +1111,7 @@ void write_pad(recomp_context* ctx, uint32_t slot, Word w, int stream = -1) {
     if (!padbuf_old) for (uint32_t o = 0; o < 16; o += 4) wr(buf + o, 0);
     guest_call(ctx, g_unpack, g_obj, buf, w & 0xFFFFu);
     if (w & WORD_R2) wr(buf + 4, rd(buf + 4) | PAD_R2);
+    if (!g_heading_old) wr(buf + 4, rd(buf + 4) | (w & lockin::CMD_MASK));
     dissidia_input_sync_heading(slot, g_heading_old ? 0u : w);
     for (uint32_t o = 0; o < 16; o += 4) wr(slot + 64u + o, rd(buf + o));
     if (stream >= 0) { const uint32_t b = rd(slot + 68u), nb = dissidia_tagteam_tagmenu_buttons(stream, b); if (nb != b) wr(slot + 68u, nb); }
@@ -1689,7 +1695,7 @@ void stale_pad(int s) {
 // Split screen (offline): a local player's controller into a pad slot; +80 = 1 makes the slot's update read the SceCtrlData at +64 instead of the hardware.
 void split_feed(uint32_t slot, int player) {
     uint32_t b = 0, a = 0x8080;
-    if (player > 0) psp_input_local_pad(player, &b, &a); else psp_ctrl_sample_now(&b, &a);   // player 1 on an extra: the main controller
+    if (player > 0) { psp_input_local_pad(player, &b, &a); b = dissidia_lock_pad(player, b); } else psp_ctrl_sample_now(&b, &a);   // player 1 on an extra: the main controller
     if (dissidia_tagteam_decided()) { b = 0; a = 0x8080; }   // a mate went on attacking behind the winner, his move's name over the result screen
     wr(slot + 80u, 1u); wr(slot + 68u, b); wr(slot + 72u, a & 0xFFFFu);
 }
@@ -1708,8 +1714,8 @@ void pad_update_hook(uint8_t* rdram, recomp_context* ctx) {
         static bool fed0 = false; static int keep = 0, last = 0; const bool fight = dissidia_split_fight(); if (fight) { keep = 20; last = std::max(0, dissidia_split_stream_player(0)); } else if (keep > 0) keep--;
         const bool on = fight || (keep > 0 && !dissidia_tagteam_decided() && dissidia_split_stream_player(1) != -1); const int p = on ? last : 0;
         const bool paused = on && dissidia_split_paused(); uint32_t others = 0;
-        for (int q = 0; on && q < 4; q++) if (q != p) { uint32_t b = 0, a = 0x8080; if (q > 0) psp_input_local_pad(q, &b, &a); else psp_ctrl_sample_now(&b, &a); others |= paused ? b : b & 8u; }
-        if (p > 0 || others) { fed0 = true; uint32_t b = 0, a = 0x8080; if (p > 0) psp_input_local_pad(p, &b, &a); else psp_ctrl_sample_now(&b, &a);
+        for (int q = 0; on && q < 4; q++) if (q != p) { uint32_t b = 0, a = 0x8080; if (q > 0) psp_input_local_pad(q, &b, &a); else psp_ctrl_sample_now(&b, &a); others |= paused ? b & 0xFFFFu : b & 8u; }
+        if (p > 0 || others) { fed0 = true; uint32_t b = 0, a = 0x8080; if (p > 0) { psp_input_local_pad(p, &b, &a); b = dissidia_lock_pad(p, b); } else psp_ctrl_sample_now(&b, &a);
             uint8_t lx = static_cast<uint8_t>(a & 255u), ly = static_cast<uint8_t>((a >> 8) & 255u); dissidia_input_turn_stick(&lx, &ly); a = lx | (static_cast<uint32_t>(ly) << 8);
             if (paused && p > 0) { uint32_t mb = 0, ma = 0x8080; psp_ctrl_sample_now(&mb, &ma); if (a == 0x8080u) a = ma & 0xFFFFu; }
             wr(slot + 80u, 1u); wr(slot + 68u, b | others); wr(slot + 72u, a & 0xFFFFu); }

@@ -56,10 +56,8 @@
 #
 # Optional variables you can set before calling this script:
 #   PSPRECOMP_GAMECONTROLLERDB, PSPRECOMP_SWAP_AB   (same as the flags above)
-#   PSPRECOMP_PAD_L2=R+CROSS      left trigger (L2) = R+X, the dodge (default set here; L1 stays L)
-#   PSPRECOMP_PAD_R2=R+TRIANGLE   right trigger (R2) = R+Triangle, the dash, held while the trigger is (R1 stays R)
-#                                 Set either to L / R for the plain PSP shoulder, or none. Names: L R CROSS CIRCLE
-#                                 SQUARE TRIANGLE UP DOWN LEFT RIGHT START SELECT, joined by '+'.
+#   PSPRECOMP_PAD_L2 / _R2        what the triggers press instead of the lock-on (docs/controllers.md): L R CROSS CIRCLE
+#                                 SQUARE TRIANGLE UP DOWN LEFT RIGHT START SELECT, joined by '+', or none.
 #   PSPRECOMP_CAM_FREE=0          right stick is a plain D-pad (default: free camera in battle, D-pad in menus)
 #   PSPRECOMP_CAM_SENS=1.0, PSPRECOMP_CAM_INVERT_Y=1, PSPRECOMP_CAM_RECENTER=<s>, PSPRECOMP_RSTICK_DEADZONE=0.2
 #   PSPRECOMP_RSTICK_DPAD=0       right stick never acts as the D-pad
@@ -184,8 +182,6 @@ if [ "$QUICK" = 1 ]; then                       # on a title without a save, its
 fi
 [ "$SOFT" = 0 ] || export LIBGL_ALWAYS_SOFTWARE=1
 [ "$SWAP" = 0 ] || export PSPRECOMP_SWAP_AB=1
-export PSPRECOMP_PAD_L2="${PSPRECOMP_PAD_L2:-R+CROSS}"      # L2 = dodge
-export PSPRECOMP_PAD_R2="${PSPRECOMP_PAD_R2:-R+TRIANGLE}"   # R2 = dash
 [ "$LEGACY_GE" = 0 ] || export PSPRECOMP_GE_FAST=0
 # GPU sync: with desktop OpenGL the runtime itself defaults to glFlush per batch (the Deck's driver runs GL work asynchronously and
 # battles flicker without it; #131); with Vulkan there is no sync. An explicit --ge-sync or PSPRECOMP_GE_SYNC wins; "off" = no sync.

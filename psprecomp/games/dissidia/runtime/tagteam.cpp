@@ -79,6 +79,8 @@ bool dissidia_ttrb_mode();
 bool dissidia_fight_logic_frame();
 void dissidia_comm_test_summon(uint32_t frame);   // comm_battle.cpp: the summon test aid
 bool dissidia_rb_resim_active();   // (tagteam_net.cpp / framerate.cpp / rollback.cpp)
+int dissidia_tagteam_lock_enemies(uint32_t owner, uint32_t* out, int* ids);   // below: the lock-on commands' enemies
+bool dissidia_lockhold_list(uint32_t owner, uint32_t* cursor);   // lockhold.cpp: the enemy list is open
 #include <deque>
 #include <unordered_set>
 #include <cmath>
@@ -356,7 +358,7 @@ bool g_pair_defer = false; float g_pair_defer_t0 = 0.f;   // KOFREEZE: the pair 
 float g_kolist_late = -1.f;   // test aid KOLIST_LATE: the KO flow waits 30 ticks (the finish is up by then)
 uint8_t g_pair_on = 0, g_pair_on2 = 0; bool g_pair_have = false;
 float g_kodiff_late = -1.f, g_kodiff_kolate = -1.f, g_kobrv0_until = -1.f; uint32_t g_kobrv0_h = 0; float g_kobrv0_dump = -1.f;
-constexpr uint8_t kTagNetVersion = 10;   // 10: + online FFA's own picks (bytes 18-20, #231 FFAROSTER); 9: + the host's battle lobby (bytes 40-47, docs "Battle lobby"); 8: + 3 v 3 (roster flags bit 3); 7: the host's rules carry free-for-all (roster flags bit 2; a version-6 build would ignore it and split); 6: + the host's CPU party (bytes 24-39, docs "Proper PvE"); 5: + the CPU rows' STRENGTH / LEVEL / TYPE (bytes 16-23); 4: the battle runs on the N-player lock-step of tagteam_net.cpp (a version-3/4 build keeps the plain 1v1)
+constexpr uint8_t kTagNetVersion = 11;   // 11: lock-on commands in the pad word, the stick heading in 8 bits; 10: + online FFA's own picks (bytes 18-20, #231 FFAROSTER); 9: + the host's battle lobby (bytes 40-47, docs "Battle lobby"); 8: + 3 v 3 (roster flags bit 3); 7: the host's rules carry free-for-all (roster flags bit 2; a version-6 build would ignore it and split); 6: + the host's CPU party (bytes 24-39, docs "Proper PvE"); 5: + the CPU rows' STRENGTH / LEVEL / TYPE (bytes 16-23); 4: the battle runs on the N-player lock-step of tagteam_net.cpp (a version-3/4 build keeps the plain 1v1)
 constexpr int kTagNetLen = 48;
 constexpr int kTagNetLenLv = 53;   // + bytes 48..52, the real (save) level of each registered row
 bool lvbeacon_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_LVBEACON_OLD") != nullptr; return o; }
@@ -4385,6 +4387,7 @@ void lockind_update(bool overhead_on) {
     tagteam_hud_lockind(li);
 }
 std::string vs_owner_name(int owner);   // (below)
+void lock_list_view();   // below
 bool teamtag_on(); int teamtag_ko_chars(int* out, int max); float teamtag_cd_of(uint32_t a, int* secs); float teamtag_cd_team(int team, int* secs); int teamtag_my_team(); const std::vector<int>* teamtag_team_line(int team);
 void hud_update() {
     // The reserve lists are battle state (reserve_left / next_member_char decide KOs and call-ins), so they are kept up to date with the HUD off too:
@@ -4395,6 +4398,7 @@ void hud_update() {
     if (!g_watch.on) update_party_reserve();
     if (!g_hud_on) return;
     g_hud_last = g_frame_ctr; g_hud_fe = g_fe_ctr; g_hud_up = true; g_hud_wall = std::chrono::steady_clock::now();
+    lock_list_view();
     if (g_bs) { static uint32_t lg = ~0u; if (lg != g_battle_gen) { lg = g_battle_gen; std::fprintf(stderr, "[TAGHUD] t=%.1fs the tag team HUD runs (%d extra(s))\n", dissidia_battle_age() / 60.0f, g_nextra); } }
     tagteam_hud_set_intro(!intro_done()); overhead_update(); lockind_update(g_overhead != 0 && g_bs != 0);
     std::vector<TagHudFighter> fs;
@@ -11026,6 +11030,41 @@ void teamtag_view(float cd, bool free_tag) {
     if (v.on && !shown) teamtag_se(0); else if (v.on && v.sel != last_sel && v.sel >= 0) teamtag_se(0);   // (open / a pick: the cursor sound)
     last_sel = v.on ? v.sel : -2;
     if (v.on || shown) { if (key != last) { tagteam_hud_tagmenu(v); last = key; if (v.on && g_log) std::fprintf(stderr, "[TAGMENU] strip: %d on the bench, place %d lit%s%s\n", static_cast<int>(v.names.size()), v.sel + 1, v.block.empty() ? "" : ", ", v.block.c_str()); } shown = v.on; }
+}
+// The lock-on enemy lists of the fighters this machine's players drive (lockhold.cpp holds their state). View only.
+void lock_list_view() {
+    if (dissidia_rb_resim_active()) return;
+    static bool shown = false;
+    std::vector<TagHudMenu> out;
+    uint32_t f[6]; const int nf = g_bs && g_nextra && !g_watch.on ? all_fighters(f) : 0;
+    const bool online = dissidia_ttnet_running(); const uint32_t frame = online ? dissidia_ttnet_frame() : 0u;
+    const uint32_t seat = nf ? srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u)) : 0u;
+    for (int i = 0; i < nf; i++) {
+        const uint32_t A = f[i]; bool local = false;
+        if (online) for (int s = 0; s < 16 && !local; s++) local = local_drives(s, frame) && A == (s < 2 ? srd(g_bs + 56u + 4u * static_cast<uint32_t>(s)) : s - 2 < g_nextra ? g_extra[s - 2].actor : 0u);
+        else local = A == seat || split_player_of(A) > 0;
+        uint32_t cursor = 0;
+        if (!local || !dissidia_lockhold_list(A, &cursor)) continue;
+        uint32_t e[6]; int ids[6]; const int n = dissidia_tagteam_lock_enemies(A, e, ids);
+        TagHudMenu v; v.on = true;
+        int players = 0; const int num = online ? 0 : dissidia_split_num(A, &players);
+        v.title = players > 1 && num ? "P" + std::to_string(num) + " LOCK ON" : "LOCK ON";
+        for (int k = 0; k < n; k++) {
+            const uint32_t a = e[k], st = rd(a + 0x52Cu);
+            if (a == cursor) v.sel = k;
+            v.ids.push_back(ids[k]); v.names.push_back(char_label(actor_char(a), true)); v.codes.push_back(face_code(actor_char(a)));
+            v.hp.push_back(std::max(0, hp_eff(a))); v.hp_max.push_back(std::max(static_cast<int>(rd(a + 0x10B0u)), std::max(hp_eff(a), 1)));
+            v.brv.push_back(ok(st, 0x40) ? static_cast<int>(rdh(st + 0x14u)) : -1);
+        }
+        out.push_back(std::move(v));
+    }
+    static std::string last; std::string key;
+    for (const TagHudMenu& v : out) { key += v.title + std::to_string(v.sel); for (size_t k = 0; k < v.names.size(); k++) key += "|" + v.names[k] + " " + std::to_string(v.hp[k]) + " " + std::to_string(v.brv[k]); }
+    if (out.empty() && !shown) return;
+    if (!shown && !out.empty()) teamtag_se(0);
+    shown = !out.empty();
+    tagteam_hud_locklists(out);
+    if (key != last) { last = key; if (g_log) for (const TagHudMenu& v : out) { std::string s; for (size_t k = 0; k < v.names.size(); k++) s += " " + v.names[k] + (static_cast<int>(k) == v.sel ? "*" : ""); std::fprintf(stderr, "[LOCKON] list \"%s\":%s\n", v.title.c_str(), s.c_str()); } }
 }
 // ---- Out of the map: teleport back ---- Every frame each fighter on the stage is checked against the ground samples
 // of ground_track(): NaN position, > 25 m below the lowest known floor, or > 45 m from any usable sample. After 30
@@ -21503,6 +21542,29 @@ bool dissidia_tagteam_lock_closest(uint32_t owner) {
     return true;
 }
 void dissidia_tagteam_lockhold_core(uint32_t owner) { if (g_bs && g_nextra) { cyc_of(owner).cyc = 2; cyc_of(owner).target = 0; } }   // lockhold.cpp: the tag team lock cycle state follows the selector now on the EX core
+// lockhold.cpp, the lock-on commands. Without extras (a plain 1 v 1) there is only the retail foe: 0 / none.
+uint32_t dissidia_tagteam_lock_current(uint32_t owner) {
+    if (!g_bs || !g_nextra || !ok(owner, 0x12D0)) return 0;
+    const uint32_t foe = slot_enemy(owner); const CycState& c = cyc_of(owner);
+    return c.cyc == 1 && ok(c.target, 0x12D0) && standing(c.target) ? c.target : foe;
+}
+uint32_t dissidia_tagteam_lock_nearest(uint32_t owner) { return g_bs && g_nextra && ok(owner, 0x12D0) ? nearest_standing_enemy(owner) : 0u; }
+int dissidia_tagteam_lock_enemies(uint32_t owner, uint32_t* out, int* ids) {
+    if (!g_bs || !g_nextra || !ok(owner, 0x12D0)) return 0;
+    const int n = ffa_others(owner, 0u, out);
+    uint32_t f[6]; const int nf = all_fighters(f);
+    for (int k = 0; k < n; k++) for (int i = 0; i < nf; i++) if (f[i] == out[k]) ids[k] = i;
+    return n;
+}
+void dissidia_tagteam_lock_state(uint32_t owner, uint32_t target) {
+    if (!g_bs || !g_nextra || !ok(owner, 0x12D0)) return;
+    const uint32_t L = rd(owner + 0x5ACu), h1 = ok(L, 0x200) ? rd(L + 304u) : 0u; if (!ok(h1, 0x40)) return;
+    g_lock_press_t = dissidia_battle_age(); lock_why("lock-command");
+    if (!target) { cyc_of(owner).cyc = 2; cyc_of(owner).target = 0; return; }   // (the EX core)
+    const bool foe = target == slot_enemy(owner);
+    cyc_of(owner).cyc = foe ? 0 : 1; cyc_of(owner).target = foe ? 0u : target; wr(h1 + 28u, foe ? 0u : 1u);
+    if (foe) wr(owner + 0x300u, target);   // (what the lock follows at selector 0)
+}
 // Debug (PSPRECOMP_TAGTEAM_EXBFXLOG=1): every effect the game starts (FUN_088A9DE8(manager, id, node, a3, a4) -> handle) while an EX Burst runs, with the
 // result: a 0 handle = the effect did not start (its pack is not bound / the id is unknown to the pack).
 FuncPtr g_orig_fxspawn_dbg = nullptr;

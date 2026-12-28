@@ -157,6 +157,7 @@ struct PspPadSubject {
 PspPadSubject psp_input_layout_pad();
 /// GUID of the controller with this SDL instance id ("" for the on-screen touch controls and unknown ids).
 std::string psp_input_pad_guid(int instance_id);
+int psp_input_extra_input(int instance_id, int raw_button);   // the padmap input of a joystick button the mapping leaves unused, -1 = the mapping uses it
 /// Connected controllers (GUID, name) and Controls > Player 1 Controller: "" (or "any") every controller, "keyboard" keyboard only,
 /// else one controller's GUID; the others are ignored.
 std::vector<std::pair<std::string, std::string>> psp_input_pads();

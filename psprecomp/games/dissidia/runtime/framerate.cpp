@@ -40,6 +40,7 @@
 #include "menu_layer.h"
 #include "psp_debug_cam.h"
 #include "psp_env_hot.h"
+#include "psp_padmap.h"
 #include "psp_mem_report.h"
 #include "psp_perfline.h"
 #include "psp_memory.h"
@@ -970,6 +971,7 @@ bool human_jecht(uint32_t a) {
 // Only while the human player is Jecht; the other buttons and the stick pass through.
 constexpr uint32_t GRID_MASK = 0x2000u | 0x8000u;
 }  // namespace
+uint32_t dissidia_lock_pad(int player, uint32_t raw);   // lockhold.cpp
 uint32_t dissidia_walk_filter(uint32_t buttons);   // direct_battle.cpp
 uint32_t dissidia_tagteam_solo_buttons(uint32_t buttons);   // tagteam.cpp: the offline Free-for-all's tag-in menu
 uint32_t dissidia_tagteam_pad(uint32_t raw);        // tagteam.cpp: the tag swap button
@@ -986,7 +988,14 @@ void dissidia_split_burst_code(bool in);   // tagteam.cpp
 void dissidia_training_overlay(bool paused_hint); bool dissidia_training_paused();
 uint32_t dissidia_roster_pad(uint32_t raw); void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx);
 namespace {
+uint32_t pad_chain(uint32_t raw);
+// The registered button filter: the lock-on buttons become their command first (lockhold.cpp); it passes the chain untouched.
 uint32_t jecht_grid_filter(uint32_t raw) {
+    raw = dissidia_lock_pad(0, raw);
+    const uint32_t cmd = raw & 0x0F000000u;
+    return pad_chain(raw & ~cmd) | cmd;
+}
+uint32_t pad_chain(uint32_t raw) {
     static const bool chain_log = ENV_HOT("PSPRECOMP_PADCHAIN_LOG") != nullptr;   // debug: each filter's output while a button is down
     const uint32_t r0 = raw;
     raw = dissidia_walk_filter(raw);   // direct_battle.cpp: test-only pad record / replay of the menu walk (a no-op unless asked for)
@@ -3708,6 +3717,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if (g_orig_pressed) psp_dispatch_register(PRESSED, pressed_hook);
     if (const char* g = ENV_HOT("PSPRECOMP_JECHT_GRID"); g && g[0] == '0') g_jecht_grid = false;
     psp_ctrl_set_filter(jecht_grid_filter);
+    if (!ENV_HOT("PSPRECOMP_LOCKON_OLD")) padmap::set_lock_defaults(true);   // the triggers switch the lock-on
     // Button chord window: ordinary combat only. Not in menus, the pause menu, outside the fight, or during an EX
     // Burst, where a press held back, merged or lost in the window matters.
     psp_ctrl_set_chord_gate([]() -> bool {
