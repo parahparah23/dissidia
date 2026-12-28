@@ -1,3 +1,4 @@
+#include "psp_android.h"
 #include "psp_fg.h"
 #include "psp_vblank_late.h"
 #include "psp_present_sync.h"
@@ -211,6 +212,9 @@ void psp_display_deferred_wait() {
     psp_sleep_until(due);
     g_tick_due.store(due, std::memory_order_relaxed);
     psp_perfline::game_frame_end();
+#ifdef __ANDROID__
+    psp_android_game_hint();
+#endif
 }
 // Split screen draws one view per vblank, and a view is a whole frame of the game: a view that came late lost its vblank for
 // good, so the fight ran slower than real time (112 of 120 views per second = 93 % speed). With a budget set, a frame is due
@@ -323,6 +327,9 @@ static void hle_sceDisplayWaitVblankStart(
     if (t_defer) g_tick_due.store(t_last_host, std::memory_order_relaxed);   // fast-forward: not deferred, but the frame begins now all the same
     t_last_game = t_last_host + std::chrono::microseconds(g_clock_skew_us.load());
     psp_perfline::game_frame_end();
+#ifdef __ANDROID__
+    psp_android_game_hint();
+#endif
 
     ctx->r[2] = SCE_OK;
 }

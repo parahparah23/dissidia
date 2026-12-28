@@ -12,6 +12,7 @@ void psp_android_window_brightness(float v);   // the game window's own brightne
 void psp_android_wifi_multicast_lock(bool on);     // WifiManager.MulticastLock taken / released: the Wi-Fi driver passes LAN broadcasts (ad-hoc LAN beacons) to us
 void psp_android_wifi_low_latency_lock(bool on);   // WifiManager.WifiLock (low latency) taken / released: Wi-Fi power save does not hold online packets back
 bool psp_android_metered_network();                // ConnectivityManager.isActiveNetworkMetered(): mobile data or a hotspot; false without a connection
+void psp_android_game_hint();        // once per game frame, on the game's thread: the fastest core and a high clock while its work does not fit (online rollback)
 void psp_android_frame_hint();       // once per presented frame: Android performance hint (clocks up in time for the frame rate in use)             // log redirect, chdir, default PSPRECOMP_* paths (call first in main)
 #endif
 #ifdef __ANDROID__

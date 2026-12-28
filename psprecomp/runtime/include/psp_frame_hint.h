@@ -39,6 +39,17 @@ struct PspFrameBehind {
         return on;
     }
 };
+// The game's own thread on the fastest core (Android), the render thread on the next fastest meanwhile: online rollback simulates several frames again in
+// one, all on this thread, and a phone spread that over slow cores at a low clock (Pixel 10 Pro Fold: 9 ms for each of those frames, 5.5 there), so the fight
+// ran in slow motion. From one frame whose work took most of its time (a repeat too: the peaks count, not the average) until ten seconds without another.
+struct PspGameBehind {
+    int hold = 0;
+    bool next(int64_t busy, int64_t frame, bool allowed) {   // busy: this thread's CPU time in the game frame; frame: the time a game frame has (ns)
+        if (!allowed || busy > 8 * frame) { hold = 0; return false; }   // a load
+        if (busy > frame * 7 / 10) hold = 300; else if (hold > 0) hold--;
+        return hold > 0;
+    }
+};
 // Steam Deck and the like (chips that share power and memory with the graphics): the render thread sleeps for moments between two pieces of work, the
 // processor takes that for little to do and stays at a low clock for the whole fight. In a fight that misses its frame rate for two seconds the thread waits awake, until the fight is over.
 // Not while the frame replay (psp_replay.h) shows the pictures: the thread then has a third of the work or less, and waiting awake took 3 W of the Deck's 8 for nothing.

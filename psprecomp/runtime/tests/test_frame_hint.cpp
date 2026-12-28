@@ -27,6 +27,13 @@ int main() {
     check("but stays on the fastest core until its work is small", b.fast_core && (stay(120, T, 5 * ms), !b.fast_core));
     b = {}; check("late, but not because of this thread: it sleeps", stay(300, 25 * ms, 6 * ms) == 0);
     b = {}; check("a menu or a load: it sleeps", stay(100, 12 * T, 150 * ms) == 0);
+    PspGameBehind g; const auto game = [&](int n, int64_t busy, bool ok = true) { bool h = false; while (n--) h = g.next(busy, 2 * T, ok); return h; };
+    check("a game frame with little work: the game's thread stays on any core", !game(600, 9 * ms));
+    check("one frame with a rollback's repeats: the fastest core", game(1, 45 * ms));
+    check("kept between two rollbacks", game(250, 9 * ms) && game(1, 45 * ms) && game(250, 9 * ms));
+    check("let go ten seconds after the last", !game(100, 9 * ms));
+    check("a load is no reason, and ends it", !game(1, 900 * ms) && game(1, 45 * ms) && !game(1, 900 * ms));
+    check("never in Battery Saver", !game(5, 45 * ms, false));
     // the render thread stays awake in a fight that does not reach its frame rate (PspStayAwake)
     PspStayAwake a; int64_t t = 0; const auto go = [&](int n, int64_t interval, bool fight) { bool on = false; while (n--) on = a.frame(t += interval, fight, T); return on; };
     check("a fight in time: asleep between frames as before", !go(600, T, true));
