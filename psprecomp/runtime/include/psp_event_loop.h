@@ -63,6 +63,15 @@ struct PspInputSample {
 void psp_input_set_local_players(int n);
 // Player p (1..3): PSP buttons and left stick (x | y << 8, 128 = centre) as of now. false = no controller for that player.
 bool psp_input_local_pad(int p, uint32_t* buttons, uint32_t* analog);
+// Joining (the lobby's LOCAL PLAYERS screen): while the watch is on, every controller and the keyboard are listed by themselves, whoever they
+// belong to. `pressed` = PSP buttons that went down since the last poll (the left stick counts as the D-pad). Any thread.
+struct PspJoinDevice { int id = -1; std::string name, guid, serial; uint32_t down = 0, pressed = 0; };   // id PSP_JOIN_KEYBOARD: the keyboard
+constexpr int PSP_JOIN_KEYBOARD = -2;
+void psp_input_join_watch(bool on);
+std::vector<PspJoinDevice> psp_input_join_poll();
+void psp_input_local_assign(const std::vector<PspJoinDevice>& players);   // player 1, 2, .. have these from now on; none = automatic (see above)
+// Bit p: local player p (0..3) has no controller at the moment. Bit 8: a controller is connected that belongs to nobody.
+uint32_t psp_input_local_missing();
 void psp_input_local_inject(int p, uint32_t buttons, uint32_t analog, int ms);   // test aid (debug socket P)
 int psp_input_sample_players();
 bool psp_input_sample(int player, PspInputSample* out);

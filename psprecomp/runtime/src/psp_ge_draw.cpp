@@ -9997,19 +9997,20 @@ static float cc_trace(const float o[3], const float d[3]) {
     return best;
 }
 // ---- The stage's walls from above (ge_draw_stage_outline) ----
-static std::shared_ptr<const std::vector<float>> g_so_segs; static uint32_t g_so_serial = 0; static float g_so_y = 0.f; static bool g_so_want = false;   // under g_cc_mu
-std::shared_ptr<const std::vector<float>> ge_draw_stage_outline(float y, uint32_t* serial) {
+struct SoView { std::shared_ptr<const std::vector<float>> segs; float y = 0.f; bool want = false; double last = 0; float at = 1e9f; uint32_t settled = 0; };
+static SoView g_so[4]; static uint32_t g_so_serial = 0;   // one for every view of a split screen, under g_cc_mu (last, at, settled: the render thread's)
+std::shared_ptr<const std::vector<float>> ge_draw_stage_outline(float y, uint32_t* serial, int view) {
     std::lock_guard<std::mutex> lk(g_cc_mu);
-    g_so_y = y; g_so_want = true; g_cc_collect.store(true, std::memory_order_relaxed); g_cc_last_on = vb_now();
+    SoView& s = g_so[view & 3]; s.y = y; s.want = true; g_cc_collect.store(true, std::memory_order_relaxed); g_cc_last_on = vb_now();
     if (serial) *serial = g_so_serial;
-    return g_so_segs;
+    return s.segs;
 }
-static void so_frame_end(double now) {   // cut again when the height or the geometry changed, at most twice a second
-    static double last = 0; static float at = 1e9f; static uint32_t settled = 0; float y;
-    { std::lock_guard<std::mutex> lk(g_cc_mu); if (!g_so_want) return; g_so_want = false; y = g_so_y; }
+static bool so_view_end(SoView& s, double now) {   // cut again when the height or the geometry changed, at most twice a second
+    float y;
+    { std::lock_guard<std::mutex> lk(g_cc_mu); if (!s.want) return false; s.want = false; y = s.y; }
     const uint32_t have = cc_keep_old() ? (uint32_t)g_cc.size() : g_cc_settled;
-    if (now - last < 0.5 || (y == at && have == settled)) return;
-    last = now; at = y; settled = have;
+    if (now - s.last < 0.5 || (y == s.at && have == s.settled)) return false;
+    s.last = now; s.at = y; s.settled = have;
     std::vector<std::array<int, 4>> cut;   // ends on a 0.25 m grid: small detail falls away, and the two sides of a thin wall become one line
     for (const auto& kv : g_cc) {
         const CcMesh& cm = kv.second;
@@ -10040,8 +10041,9 @@ static void so_frame_end(double now) {   // cut again when the height or the geo
         int b[4] = {1 << 30, 1 << 30, -(1 << 30), -(1 << 30)}; for (const auto& g : cut) for (int a = 0; a < 4; a++) { b[a & 1] = std::min(b[a & 1], g[size_t(a)]); b[2 + (a & 1)] = std::max(b[2 + (a & 1)], g[size_t(a)]); }
         std::fprintf(stderr, "[OUTLINE] y %.1f: %zu pieces from %zu meshes, x %d..%d z %d..%d m, %.2f ms\n", y, cut.size(), g_cc.size(), b[0] / 4, b[2] / 4, b[1] / 4, b[3] / 4, (vb_now() - now) * 1000.0);
     }
-    std::lock_guard<std::mutex> lk(g_cc_mu); g_so_segs = std::move(out); g_so_serial++;
+    std::lock_guard<std::mutex> lk(g_cc_mu); s.segs = std::move(out); g_so_serial++; return true;
 }
+static void so_frame_end(double now) { for (SoView& s : g_so) if (so_view_end(s, now)) return; }   // (at most one a picture)
 static void cc_frame_end() {
     const double now = vb_now();
     so_frame_end(now);
@@ -10053,7 +10055,7 @@ static void cc_frame_end() {
     if (g_cc_collect.load(std::memory_order_relaxed) && now - g_cc_last_on > 2.0) {   // no battle camera any more (menus): drop it all
         g_cc_collect.store(false, std::memory_order_relaxed);
         g_cc.clear(); g_cc_tris = 0;
-        std::lock_guard<std::mutex> lk(g_cc_mu); g_so_segs.reset(); g_so_serial++;
+        std::lock_guard<std::mutex> lk(g_cc_mu); for (SoView& s : g_so) s.segs.reset(); g_so_serial++;
         return;
     }
     static double last_sweep = 0;

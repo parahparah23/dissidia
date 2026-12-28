@@ -30,6 +30,21 @@ int main() {
       s.update(4, "b", {pad(0), pad(1), pad(5), pad(6, "b")}); CHECK((s.id == A{6, 0, 1, 5})); }
     { S s; s.update(4, "", {pad(0), pad(1), pad(2), pad(3)}); s.update(4, "", {pad(0), pad(2), pad(3)}); s.update(4, "", {pad(0), pad(2), pad(3), pad(4)});
       s.update(2, "", {pad(0), pad(2), pad(3), pad(4)}); CHECK((s.id == A{0, 4, -1, -1})); }        // fewer players: 1 and 2 stay 1 and 2
+    const auto kb = S::Pad{S::kKeyboard, "keyboard", "", false};   // ---- places taken on the join screen
+    { S s; s.assign({pad(7, "b"), kb, pad(3, "a")}); CHECK(s.n == 3 && s.joined); CHECK((s.id == A{7, -2, 3, -1}));
+      CHECK(!s.update(2, "", {pad(1, "c"), pad(3, "a"), pad(7, "b")})); CHECK((s.id == A{7, -2, 3, -1}));   // nothing is dealt, whatever is connected
+      s.update(3, "keyboard", {pad(1, "c"), pad(7, "b")}); CHECK((s.id == A{7, -2, -1, -1})); CHECK(s.missing() == 4u);
+      s.update(3, "", {pad(1, "c"), pad(7, "b")}); CHECK(s.missing() == 4u);                         // the spare one lies there
+      s.update(3, "", {pad(1, "c"), pad(7, "b"), pad(9, "d")}); CHECK(s.missing() == 4u);            // another make: not without a press
+      s.update(3, "", {pad(1, "c"), pad(7, "b"), pad(9, "d"), pad(10, "a")}); CHECK((s.id == A{7, -2, 10, -1})); CHECK(s.missing() == 0u); }   // the same make: at once
+    { S s; s.assign({pad(0, "a"), pad(1, "b")}); s.update(2, "", {pad(0, "a"), pad(2, "c")}); s.update(2, "", {pad(0, "a"), pad(2, "c", "", true)}); CHECK((s.id == A{0, 2, -1, -1})); }   // a free one, pressed
+    { S s; s.assign({pad(0), pad(1), pad(2)}); s.update(3, "", {pad(1)}); CHECK(s.missing() == 5u);   // two of one make are away
+      s.update(3, "", {pad(1), pad(5), pad(6)}); CHECK(s.missing() == 5u);                           // nobody can tell which is whose
+      s.update(3, "", {pad(1), pad(5), pad(6, "x", "", true)}); CHECK((s.id == A{6, 1, -1, -1}));    // the first to press is the first who waits
+      s.update(3, "", {pad(1), pad(5), pad(6)}); CHECK((s.id == A{6, 1, -1, -1}));
+      s.update(3, "", {pad(1), pad(5, "x", "", true), pad(6)}); CHECK((s.id == A{6, 1, 5, -1})); }
+    { S s; s.assign({pad(0, "a", "1"), pad(1, "a", "2")}); s.update(2, "", {}); s.update(2, "", {pad(8, "a", "2"), pad(9, "a", "1")}); CHECK((s.id == A{9, 8, -1, -1})); }   // serial numbers tell
+    { S s; s.assign({kb, pad(1)}); s.assign({}); CHECK(!s.joined); s.update(2, "", {pad(1), pad(2)}); CHECK((s.id == A{1, 2, -1, -1})); }   // automatic again
     std::printf(g_bad ? "%d failed\n" : "local seats: all passed\n", g_bad);
     return g_bad != 0;
 }

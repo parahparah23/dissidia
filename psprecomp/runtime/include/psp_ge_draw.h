@@ -308,7 +308,7 @@ void ge_draw_camera_probe_request(const float from[3], const float to[3], uint32
 float ge_draw_camera_probe_result(uint32_t* id);
 /// The stage's walls cut at height y, seen from above (a mini map): x0, z0, x1, z1 per piece, from the geometry the main view has drawn. Ask again every frame; the answer is
 /// a little later, and `serial` changes with it. Null: nothing yet.
-std::shared_ptr<const std::vector<float>> ge_draw_stage_outline(float y, uint32_t* serial);
+std::shared_ptr<const std::vector<float>> ge_draw_stage_outline(float y, uint32_t* serial, int view = 0);   // (view: of a split screen, each with its own height)
 
 /// Game layer: a translucent RGBA image (straight alpha, row 0 = top) a game module draws over the PSP's 480x272 area
 /// (w x h = 480*s x 272*s), under dialogs, menus and touch controls. The image is copied and shown until cleared, or
