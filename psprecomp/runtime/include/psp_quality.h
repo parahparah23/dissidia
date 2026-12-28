@@ -87,7 +87,7 @@ inline constexpr double k_quality_cost[PSP_Q_COUNT] = {1, 1, 1.5, 4, 6};
 /// the picture, twice in a row, at once when it is far off. Online a slow opponent holds the game up too, so there the graphics chip must be busy. Up: the next preset would hold up to 120 with a third to
 /// spare; one that was too much is tried again only after ten good fights.
 /// Split screen (`split_start`: the preset it starts with, -1: one picture): the views cost the processor and the replay too, which gpu_ms does not show. So a raise over the start
-/// has to hold what the preset under it held, or it is taken back after one fight and not tried again (RTX 4060 Laptop, four players: Low 141 pictures/s, Medium 54-126).
+/// has to hold 90 % of the goal, or it is taken back after one fight and not tried again (RTX 4060 Laptop, four players: Low 141 pictures/s, Medium 54-126).
 inline PspLearn psp_quality_learn(PspLearn l, const PspFight& f, int fps, int split_start = -1) {
     if (f.secs < 20 || fps <= 0) return l;
     const double floor = 0.95 * (fps < 60 ? fps : 60), goal = fps < 120 ? fps : 120, load = f.gpu_ms * goal / 1000;   // share of a picture's time at goal

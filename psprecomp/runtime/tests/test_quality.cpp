@@ -65,7 +65,7 @@ int main() {
     CHECK(psp_quality_rt(3, true, 4, 3) == 0);   // split screen: none
     CHECK(psp_quality_split(PSP_Q_HIGH, 0) == PSP_Q_HIGH && psp_quality_split(PSP_Q_ULTRA, 1) == PSP_Q_ULTRA);   // split screen: at most Medium for two views, Low for more, whatever was learned
     for (int q = PSP_Q_LOW; q <= PSP_Q_ULTRA; ++q) CHECK(psp_quality_split(q, 2) == (q >= PSP_Q_HIGH ? PSP_Q_MEDIUM : PSP_Q_LOW) && psp_quality_split(q, 3) == PSP_Q_LOW && psp_quality_split(q, 4) == PSP_Q_LOW);
-    {   // split screen learns too, but a raise over its start has to hold what the preset under it held
+    {   // split screen learns too, but a raise over its start has to hold 90 % of the goal
         const auto fight = [](PspLearn l, double low, double gpu, int start, int n = 1, int fps = 144) { PspFight f; f.secs = 60; f.low = low; f.gpu_ms = gpu; while (n--) l = psp_quality_learn(l, f, fps, start); return l; };
         PspLearn l; l.level = PSP_Q_LOW;
         CHECK(fight(l, 36, 1.8, PSP_Q_LOW, 5).level == PSP_Q_LOW);            // four players at 36: never up (counted by view it read as 143)

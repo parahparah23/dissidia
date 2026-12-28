@@ -2551,17 +2551,11 @@ g_orig_texts	framerate.cpp:1699	CONST	Original function pointer, set at install.
 online_play:seen	framerate.cpp:180	SESSION	An online fight stays one while the group cap reads 0; reset outside the battle overlay, the same on live and re-simulated passes.
 test_go:looked	framerate.cpp:483	DIAG	Test aid (go file): whether it was looked for.
 testdrive_frame:c	framerate.cpp:838	TRANSIENT	Test drive: register copy for an injected call.
-g_lines	tagteam_hud.cpp:1210	VIEW	The target lines being drawn (age, colour); HUD only.
 g_minimap_on	tagteam.cpp:4209	SESSION	Mini Map option, env / saved setting / menu.
 lines_draw:said	tagteam_hud.cpp:1277	DIAG	Log only: what was printed last.
 lockind_update:gen	tagteam.cpp:4232	DIAG	Log only: what was printed last.
 lockind_update:said	tagteam.cpp:4232	DIAG	Log only: what was printed last.
-minimap_draw:cut_y	tagteam_hud.cpp:1317	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
-minimap_draw:cy_s	tagteam_hud.cpp:1287	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
-minimap_draw:rx	tagteam_hud.cpp:1291	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
-minimap_draw:rz	tagteam_hud.cpp:1291	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
 minimap_draw:s0	tagteam_hud.cpp:1352	DIAG	Log only: what was printed last.
-minimap_draw:side	tagteam_hud.cpp:1340	VIEW	Mini map drawing (which side of the screen); HUD only.
 minimap_draw:said	tagteam_hud.cpp:1285	DIAG	Log only: what was printed last.
 dissidia_cam_update:roomy	camera.cpp:719	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
 dissidia_split_ev:left	tagteam.cpp:19514	DIAG	log counter / throttle or test aid; never read by game logic
@@ -2743,3 +2737,13 @@ rules_hook:held	tagteam.cpp:7888	DIAG	[SUMGATE] log: steps a summon request wait
 stream_word:g0	tagteam_net.cpp:613	DIAG	test aid PSPRECOMP_TTRB_TEST_GUESS: first frame
 tick_hook:held	tagteam.cpp:7341	DIAG	test aid (KO list): the entry that waits for the tag-in
 tick_hook:until	tagteam.cpp:7341	DIAG	test aid (KO list): how long it waits
+g_lines_of	tagteam_hud.cpp:1219	VIEW	The target lines being drawn (age, colour), a list per split screen view; HUD only.
+g_orig_fx_queue	tagteam.cpp:19803	CONST	trampoline to the original function, set at hook install
+g_orig_tind_owner	tagteam.cpp:19792	CONST	trampoline to the original function, set at hook install
+g_shown	lock_ring.cpp:32	VIEW	whether the game has its crosshair up; drawing only
+g_split_cam_done	tagteam.cpp:19821	SESSION	split screen (offline only, no rollback runs with it): extras whose camera was started
+g_split_cam_gen	tagteam.cpp:19821	SESSION	split screen (offline only, no rollback runs with it): battle stamp of g_split_cam_done
+g_split_tind_of	tagteam.cpp:19794	VIEW	split screen (offline only, no rollback runs with it): whose target indicator this view shows
+g_views	lock_ring.cpp:31	VIEW	split screen (offline only, no rollback runs with it): the lock-on ring of views 2 to 4
+minimap_draw:kept	tagteam_hud.cpp:1347	VIEW	Mini map drawing (side, height, last camera right, wall cut), one set per split screen view; HUD only.
+split_no_pad:since	tagteam_hud.cpp:1707	VIEW	split screen (offline only, no rollback runs with it): since when a player has no controller, for the message

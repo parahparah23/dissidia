@@ -1518,7 +1518,7 @@ void join_screen(uint8_t* rdram, recomp_context* ctx) {
     const int mx = std::clamp(dissidia_split_ui_max(), 2, 4), side = dissidia_split_ui_side();
     const auto seat_of = [&](int id) { for (size_t i = 0; i < s.size(); i++) if (!s[i].gone && s[i].d.id == id) return static_cast<int>(i); return -1; };
     const auto say = [&](const std::string& t) { g_join.warn = t; g_join.warn_t = now; };
-    if (dev.empty()) dev.resize(0); else {
+    if (!dev.empty()) {
         for (JoinSeat& j : s) {   // who is still connected; one that came back is known by its serial number, or by its make where that is the only one missing
             const auto here = std::find_if(dev.begin(), dev.end(), [&](const PspJoinDevice& d) { return d.id == j.d.id; });
             if (here != dev.end()) { j.gone = false; continue; }
