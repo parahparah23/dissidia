@@ -2912,7 +2912,7 @@ void guest_message(const std::vector<uint8_t>& m) {
     GuestSess& g = g_guest;
     if (g32(&m[1]) != g.id) return;
     g.last_rx = now_ms();
-    if (m[0] == 5) { g_guest.nak = true; guest_end(false, "the other copy has no record that far back"); return; }
+    if (m[0] == 5) { g_guest.nak = true; guest_end(false, "refused: the other copy has no record that far back, or is repairing another player right now"); return; }
     if (m[0] == 1 && m.size() >= 10) {
         const uint16_t seq = g16(&m[5]); const uint32_t n = m[9];
         if (!g.total && g.last_req) g.rtt = now_ms() - g.last_req;

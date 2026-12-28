@@ -239,7 +239,7 @@ extern "C" __attribute__((noinline)) void tagteam_hpm_marker(uint32_t att, uint3
 void tagteam_breakshot_event(float age_s, unsigned battle_no, const char* role, int chr, const char* kind, const char* brv);   // tagteam_breakshot.cpp
 void tagteam_breakshot_frame(float age_s);
 void dissidia_ttnet_roster_pump();   // tagteam_net.cpp (the roster / gear exchange)
-bool dissidia_ttrb_frame_wrong();   // tagteam_net.cpp (test aid: the live frame was played with a MISPREDICT test guess)
+uint32_t dissidia_ttrb_frame(); bool dissidia_ttrb_frame_wrong();   // tagteam_net.cpp (test aid: the live frame was played with a MISPREDICT test guess)
 bool dissidia_rb_ready();   // rollback.cpp: tracking, warm-up over
 bool dissidia_ttrb_pass_confirmed();   // tagteam_net.cpp: the pass running now and every frame before it have only real words
 void dissidia_ttnet_tagin_hold(uint32_t f);   // tagteam_net.cpp: a due tag-in held in the pass delivering frame f (re-simulated once it is real)
@@ -7334,6 +7334,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
             // extra0 / extra1 = the living extra on that slot's side
             if (who == "slot0" || who == "slot1") a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(who[4] - '0'));
             else if (who == "extra0" || who == "extra1") { const uint32_t S = srd(g_bs + 56u + 4u * static_cast<uint32_t>(who[5] - '0')); for (int i = 0; i < g_nextra; i++) if (ok(S, 0x12D0) && g_extra[i].started && !is_down(g_extra[i].actor) && alive(g_extra[i].actor) && side_of(g_extra[i].actor) == side_of(S)) a = g_extra[i].actor; }
+            else if (who == "foe0" || who == "foe1") { const uint32_t S = srd(g_bs + 56u + 4u * static_cast<uint32_t>(who[3] - '0')); if (ok(S, 0x12D0)) a = rd(S + 0x300u); }   // whoever that slot's fighter is after
             // team-based names, for a seating that differs from run to run: xany = any living extra,
             // paired / lone = the living slot fighter who has a team mate on the stage / has none
             else if (who == "xany" || who == "paired" || who == "lone") {
@@ -11335,9 +11336,9 @@ void ko_oneround() {
         }
     }
     // (before the return below: a battle of one fighter per side has no extras but takes the test aid too)
-    if (static const bool humanai = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_HUMANAI") != nullptr; humanai && comms_handover() && g_bs) {   // test aid: the slots' players hand them to the AI at second 1, the same frame on every machine
+    if (static const bool humanai = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_HUMANAI") != nullptr; humanai && comms_handover() && g_bs) {   // test aid: the slots' players hand them to the AI when the fight starts, the same frame on every machine (earlier, retail's intro end makes them pad-driven again: they stood still)
         static uint32_t ai_gen = ~0u;
-        if (ai_gen != g_battle_gen && dissidia_battle_age() >= 60.f) { ai_gen = g_battle_gen; for (uint32_t k = 0; k < 2; k++) { const uint32_t S = srd(g_bs + 56u + 4u * k); if (ok(S, 0x12D0)) slot_handover(S, -1); } std::fprintf(stderr, "[TAGTEAM] test: the human fighters fight as the AI (TEST_HUMANAI)\n"); }
+        if (ai_gen != g_battle_gen && rd(g_bs + 72u) == 3u) { ai_gen = g_battle_gen; for (uint32_t k = 0; k < 2; k++) { const uint32_t S = srd(g_bs + 56u + 4u * k); if (ok(S, 0x12D0)) slot_handover(S, -1); } std::fprintf(stderr, "[TAGTEAM] test: the human fighters fight as the AI (TEST_HUMANAI)\n"); }
     }
     if (static const char* lowhp = ENV_HOT("PSPRECOMP_TAGTEAM_DEBUG_LOWHP"); lowhp) {   // test aid: every fighter at 300 HP at this battle second (the same frame on every machine), so a battle ends fast
         static uint32_t done_gen = ~0u;
@@ -16664,11 +16665,18 @@ void aim_debug_force() {
 bool slot_driver_mac(int side, uint8_t mac[6]);
 // Online, a player-driven slot fighter counts as a player even before its brain's pad mode is set at battle start, so
 // no LOCK_SET: that would set the lock block override +252, and retail's L handler does nothing while it is set.
+// Handed to the AI (the lock-step's driver schedule, the same on every machine), it is a CPU fighter whoever owns its
+// stage row: its dead target must be replaced here, nothing else does. PSPRECOMP_TAGTEAM_AIMHAND_OLD=1: old.
 bool aim_player(uint32_t a) {
     if (pad_driven(a)) return true;
     static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_AIMSLOT_OLD") != nullptr;
     if (old || !comms_battle() || !g_bs) return false;
-    for (int k = 0; k < 2; k++) if (srd(g_bs + 56u + 4u * k) == a) { uint8_t m[6]; return slot_driver_mac(k, m); }
+    for (int k = 0; k < 2; k++) if (srd(g_bs + 56u + 4u * k) == a) {
+        static const bool hand_old = ENV_HOT("PSPRECOMP_TAGTEAM_AIMHAND_OLD") != nullptr;
+        uint8_t m[6]; if (!slot_driver_mac(k, m)) return false;
+        const uint32_t fr = dissidia_ttrb_frame();   // (~0 = the lock-step does not run yet: nobody was handed over)
+        return hand_old || fr == 0xFFFFFFFFu || dissidia_ttnet_driver_mac(k, fr, false, m);
+    }
     return false;
 }
 void aim_fix() {
