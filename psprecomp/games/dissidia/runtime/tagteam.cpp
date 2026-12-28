@@ -444,6 +444,7 @@ bool dissidia_tagteam_overflow_member(); void dissidia_tagteam_overflow_member_c
 int overflow_index();   // below
 int dissidia_split_row_player(int row);   // below: split screen: the local player of a row of player 1's party (0 = player 1), -1 = nobody
 int dissidia_split_num(uint32_t a, int* players);   // below: split screen: the number of the local player whose fighter this is (0 = a CPU's), and how many play
+uint32_t dissidia_fx_handles(uint32_t* n);   // netplay.cpp: the effect handles, 0x280 bytes each
 int dissidia_split_side_size();   // below: split screen: fighters per side on the stage at the start (0 = no split screen, or no teams)
 namespace {
 uint8_t host_mode_byte();   // below (the host's fighters-per-side byte)
@@ -6224,7 +6225,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
         const uint32_t h = rd(A + 0x760u); call(0x08ACF964u, A + 0x760u, 0, 0);
         if (g_log) std::fprintf(stderr, "[PTRFX] rebuild %08X: the old body's Target Indicator effect %08X stopped\n", A, h);
     }
-    if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_PTRFXSCAN")) { std::string o; for (uint32_t k = 0; k < 0x12D0u; k += 4) { const uint32_t v = rd(A + k); if (v >= 0x09A90000u && v < 0x09AA0000u) { char b[32]; std::snprintf(b, sizeof b, " +%X=%08X", k, v); o += b; } } std::fprintf(stderr, "[PTRFX] scan %08X before the destructor:%s\n", A, o.c_str()); }   // debug: effect handles held by the actor
+    if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_PTRFXSCAN")) { std::string o; for (uint32_t k = 0; k < 0x12D0u; k += 4) { const uint32_t v = rd(A + k); if (uint32_t nh = 0, p = dissidia_fx_handles(&nh); v >= p && v < p + nh * 0x280u) { char b[32]; std::snprintf(b, sizeof b, " +%X=%08X", k, v); o += b; } } std::fprintf(stderr, "[PTRFX] scan %08X before the destructor:%s\n", A, o.c_str()); }   // debug: effect handles held by the actor
     if (!fresh_brain) wr(A + ACT_BRAIN, 0);
     wr(A + ACT_LOCKBLK, 0);
     g_in_ctor = true;                                   // resource releases are skipped (the old character's data may be needed again)
@@ -20190,7 +20191,12 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
                 if (const char* ff = tt_getenv_("PSPRECOMP_TAGTEAM_FORCECHASE_FOE")) { if (!std::strncmp(ff, "slot", 4) && ff[4]) { const uint32_t f2 = srd(g_bs + 56u + 4u * static_cast<uint32_t>(ff[4] == '1')); if (ok(f2, 0x12D0)) foe = f2; }
                     else if (!std::strncmp(ff, "extra", 5) && ff[5]) { const int xi = ff[5] - '0'; if (xi >= 0 && xi < g_nextra && g_extra[xi].started && ok(g_extra[xi].actor, 0x12D0) && alive(g_extra[xi].actor)) foe = g_extra[xi].actor; }
                     else if (!std::strcmp(ff, "own2")) for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && ok(g_extra[i].actor, 0x12D0) && alive(g_extra[i].actor) && foes(g_extra[i].actor, a)) foe = g_extra[i].actor; }   // debug: extra<i> = that extra (spawn order, the same on every machine); the foe by absolute slot
-                if (ok(foe, 0x12D0) && alive(a) && alive(foe)) {
+                if (tt_getenv_("PSPRECOMP_TAGTEAM_FORCECHASE_HOOKED") && ok(foe, 0x12D0) && alive(a) && alive(foe)) {   // through the registered start, whoever's hook that is, as the game's own press
+                    const recomp_context saved = *g_ctx; g_ctx->r[4] = static_cast<int32_t>(ctl); g_ctx->r[5] = static_cast<int32_t>(a); g_ctx->r[6] = static_cast<int32_t>(foe); g_ctx->r[7] = 0;
+                    if (const FuncPtr f = psp_dispatch_probe_lookup(0x08AB6348u)) f(g_ram, g_ctx);
+                    *g_ctx = saved; call(0x08B35018u, a); call(0x08B35018u, foe); call(0x08B333F0u, a);
+                    std::fprintf(stderr, "[FORCECHASE] t=%.2fs %s %08X chases %s %08X (hooked)\n", dissidia_battle_age() / 60.0f, role_of(a), a, role_of(foe), foe);
+                } else if (ok(foe, 0x12D0) && alive(a) && alive(foe)) {
                     { std::fprintf(stderr, "[G63310] t=%.2fs:", dissidia_battle_age() / 60.0f); for (uint32_t o = 0; o < 0x100u; o += 4) std::fprintf(stderr, " %08X", rd(0x08B63310u + o)); std::fprintf(stderr, "\n");
                       uint32_t f[6]; const int nf = all_fighters(f); for (int i = 0; i < nf; i++) std::fprintf(stderr, "[G63310]   %s %08X\n", role_of(f[i]), f[i]); }
                     if (tt_getenv_("PSPRECOMP_TAGTEAM_OPPLB")) { for (int pass = 0; pass < 2; pass++) { const uint32_t lb = rd((pass ? a : foe) + 0x5ACu); std::fprintf(stderr, "[OPPLB] %s lb %08X:", pass ? "att" : "opp", lb); for (uint32_t o = 0; o < 0x600u && ok(lb, 0x600); o += 4) std::fprintf(stderr, " %08X", rd(lb + o)); std::fprintf(stderr, "\n"); } }

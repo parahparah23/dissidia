@@ -1068,19 +1068,20 @@ uint32_t fxpool_n() { return fxpool::g_h.n(); }
 
 // Diagnostic PSPRECOMP_FXLIST_CHECK=1: every effect holder's list (holders *(0x089D6DC8), next +0x34; head +0x1C, tail
 // +0x20; handle next +0x27C) is walked at each step that can change it; the first breaks are logged with the last good
-// chain. A holder with head 0 and a tail keeps every later effect for ever: the 64 handles run out.
+// chain. A holder with head 0 and a tail keeps every later effect for ever: the handles run out.
 namespace fxlist {
 bool on() { static const bool v = ENV_HOT("PSPRECOMP_FXLIST_CHECK") != nullptr; return v; }
 struct Good { std::vector<uint32_t> c; const char* where = ""; uint32_t f = 0; bool rs = false, bad = false; }; std::map<uint32_t, Good> g_good;
 std::string chain(const std::vector<uint32_t>& c) { std::string o; char b[40]; for (uint32_t h : c) { std::snprintf(b, sizeof b, " %08X%c", h, dissidia_rb_line_class(h + 0x27Cu)); o += b; } return o; }
 void check(const char* where) {
     if (!on()) return;
+    const auto ok = [](uint32_t a) { return psp_guest_user_ok(a); };   // (the bigger pool is in high RAM)
     const uint32_t g = r32(0x089D6DC8u); static int nl = 0; if (!ok(g)) return;
     int n = 0;
     for (uint32_t H = r32(g); ok(H) && n < 64; H = r32(H + 0x34u), n++) {
         Good now; now.where = where; now.f = dissidia_ttrb_frame(); now.rs = dissidia_rb_resim_active();
         const uint32_t tail = r32(H + 0x20u); uint32_t last = 0;
-        for (uint32_t h = r32(H + 0x1Cu); ok(h) && now.c.size() < 80; h = r32(h + 0x27Cu)) { now.c.push_back(h); last = h; }
+        for (uint32_t h = r32(H + 0x1Cu); ok(h) && now.c.size() <= fxpool_n(); h = r32(h + 0x27Cu)) { now.c.push_back(h); last = h; }
         now.bad = last != tail;
         Good& was = g_good[H];
         if (now.bad && !was.bad && nl++ < 30)
@@ -1196,3 +1197,4 @@ void dissidia_fxpool_reserve() {
 }
 // rollback.cpp: the effect handles in use now and their bytes with the free stack, 0 = none
 uint32_t dissidia_fxpool_handles(uint32_t* size) { const uint32_t p = g_ram ? r32(fxpool::g_h.ptr) : 0; *size = fxpool::g_h.count() + 4u; return p; }
+uint32_t dissidia_fx_handles(uint32_t* n) { *n = fxpool_n(); return g_ram ? r32(fxpool::g_h.ptr) : 0; }   // the effect handles (0x280 bytes each)

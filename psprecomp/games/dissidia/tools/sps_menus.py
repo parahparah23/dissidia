@@ -4,7 +4,7 @@
 --ev: players screen actions over the debug socket (tagteam_menu.cpp ffao_events), in order. --pick: that field's real Player Select, Cross on the fighter under the
 cursor, YES; --squares N: first Square N times (the next costume), a shot of each. --fight: Done, then S seconds of battle. --forfeit: then the pause menu's forfeit and back to the players screen. --circle: Circle on the players screen.
 --tag: from battle second 11 SELECT + Triangle (the tag-in menu's first bench place) until the tag-in is through; the network sockets opened since the Mode Select are
-listed (the debug socket left out; the game itself opens its ad-hoc socket after the save load). --lobby 'down,left': presses in the Battle Lobby before it is closed.
+listed (the debug socket left out; the game itself opens its ad-hoc socket after the save load). --lobby 'down,left': presses in the Battle Lobby before it is closed; 'J 1 1 0 0 200' = a debug socket command, 'shot NAME' = a picture.
 --until S: the fight runs to battle second S or its end (game time, so a slow host changes nothing).
 Prints one line per step; the log is OUT/run_30.log (tagteam_test.py sp_shared_* read it)."""
 import argparse, os, re, socket, sys, time
@@ -92,7 +92,9 @@ def main():
 
     def lobby():
         for b in filter(None, a.lobby.split(',')):
-            g.press(b); time.sleep(0.5)
+            if b.startswith('shot '): shot(b[5:])
+            elif ' ' in b: say('%s -> %s' % (b, g.cmd(b)[:60])); time.sleep(0.8)   # a debug socket command, such as J 1 1 0 0 200 (a virtual controller)
+            else: g.press(b); time.sleep(0.5)
         if a.lobby:
             shot('lobby_set')
     try:

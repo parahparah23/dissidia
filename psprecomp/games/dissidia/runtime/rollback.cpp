@@ -56,6 +56,7 @@
 const std::vector<std::pair<uint32_t, uint32_t>>& dissidia_model_rb_blocks();   // hooks_models.cpp
 uint32_t dissidia_model_fxsys_block(uint32_t* size);
 uint32_t dissidia_fxpool_handles(uint32_t* size);   // netplay.cpp
+uint32_t dissidia_fx_handles(uint32_t* n);   // netplay.cpp: the effect handles, 0x280 bytes each
 void ge_draw_record_frames(int n, const char* dir);   // psp_ge_draw.cpp (the HOLDREC diagnostic)
 void dissidia_orb_digest(uint32_t frame, char kind);
 void dissidia_orb_pass_end(uint32_t frame, char kind);   // tagteam_net.cpp (PSPRECOMP_ORBDIG=2)
@@ -1196,7 +1197,7 @@ std::map<uint32_t, uint32_t> g_both_pages;   // (PSPRECOMP_ROLLBACK_BOTHLOG)
 void journal_scan(Undo* u) {
     static std::vector<uint32_t> game, task, live, draw, other;
     static const bool test_share = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_SNDSHARE") != nullptr;   // test: as if the sound thread ended a voice in the last sound slot of every effect handle, in every window
-    if (test_share) for (uint32_t h = 0; h < 64; h++) psp_wmap_mark_line(psp_wmap_other, (0x01A92400u + h * 0x280u + 0x240u) / LINE);
+    if (test_share) if (uint32_t nh = 0, p = dissidia_fx_handles(&nh); p) for (uint32_t h = 0; h < nh; h++) psp_wmap_mark_line(psp_wmap_other, psp_off(p + h * 0x280u + 0x240u) / LINE);
     dissidia_rbj_take(0x00800000u, OFF_SPAN, &game, &task, &live, &draw, &other);
     {   // A line of a game object that the sound thread wrote too is undone like one the sound task wrote. When a voice ends,
         // the sound thread clears the sound slot in its owner, and an effect handle's last slot shares its line with the
@@ -1234,10 +1235,10 @@ void journal_scan(Undo* u) {
     if (bl) for (uint32_t l : other) if (std::binary_search(game.begin(), game.end(), l) && eligible(l * LINE >> PAGE_SHIFT)) {
         g_both_pages[l * LINE >> PAGE_SHIFT]++;
         static int nl = 0;
-        if (l * LINE - 0x01A92400u >= 0xA000u || nl++ >= 400) continue;   // (the effect handles)
+        uint32_t nh = 0; const uint32_t p = psp_off(dissidia_fx_handles(&nh)); if (l * LINE - p >= nh * 0x280u || nl++ >= 400) continue;   // (the effect handles)
         std::string o; char b[48];
         for (uint32_t k = 0; k < LINE; k += 4) { uint32_t x, y; std::memcpy(&x, shadow + l * LINE + k, 4); std::memcpy(&y, g_ram + l * LINE + k, 4); if (x != y) { std::snprintf(b, sizeof b, " +%02X %08X>%08X", k, x, y); o += b; } }
-        std::fprintf(stderr, "[BOTH] frame %u%s line %08X (handle +%03X)%s\n", P_frame(), g_resim_on ? " RESIM" : "", 0x08000000u + l * LINE, (l * LINE - 0x01A92400u) % 0x280u, o.c_str());
+        std::fprintf(stderr, "[BOTH] frame %u%s line %08X (handle +%03X)%s\n", P_frame(), g_resim_on ? " RESIM" : "", 0x08000000u + l * LINE, (l * LINE - p) % 0x280u, o.c_str());
     }
     for (uint32_t l : live) snd_learn(l);
     for (uint32_t l : task) snd_learn(l);
@@ -4633,7 +4634,7 @@ void hook(uint8_t* rdram, recomp_context* ctx) {
         g_test_link = 0;
     }
     static const bool test = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_SNDTASK") != nullptr;   // test: as if the task ended a voice in the last sound slot of every effect handle
-    if (test) for (uint32_t h = 0; h < 64; h++) mark(0x09A92400u + h * 0x280u + 0x240u);
+    if (test) if (uint32_t nh = 0, p = dissidia_fx_handles(&nh); p) for (uint32_t h = 0; h < nh; h++) mark(p + h * 0x280u + 0x240u);
     if (full) { for (uint32_t o = 0; o < SL; o += rb::LINE) if (std::memcmp(before.data() + o, g_ram + psp_off((slo + o)), rb::LINE)) mark(slo + o);
         if (calls == 160) { std::vector<uint8_t>().swap(before); if (ENV_HOT("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task: %zu pages watched after learning\n", pages.size()); } }
     else for (size_t k = 0; k < pages.size(); k++) for (uint32_t o = 0; o < PG; o += rb::LINE) if (std::memcmp(before.data() + k * PG + o, g_ram + psp_off((pages[k] + o)), rb::LINE)) mark(pages[k] + o);

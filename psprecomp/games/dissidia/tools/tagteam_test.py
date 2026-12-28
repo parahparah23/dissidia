@@ -1606,20 +1606,16 @@ def check_chase_steal(a, out):
 
 
 def check_chase_real(a, out):
-    """(13 Dec, user: "the Chase slow: Chasers only option does not work. everyone is still slowed. this used to work awhile ago") FFA single player at 120 fps (the desktop), the CPUs' own chases
-    (no FORCECHASE): spectate.cpp's chase-start hook (4 Dec) was registered after tagteam.cpp's and replaced it, so tag team never saw a real chase start and nobody outside a chase kept the normal step.
+    """(13 Dec, user: "the Chase slow: Chasers only option does not work. everyone is still slowed. this used to work awhile ago") FFA single player at 120 fps (the desktop):
+    spectate.cpp's chase-start hook (4 Dec) was registered after tagteam.cpp's and replaced it, so tag team never saw a real chase start and nobody outside a chase kept the normal step.
     Every chase start ([CHASEDBG] START) must reach tag team ([CHASE] start), and fighters outside the chase keep a normal step while the slow motion runs ([CHSTEP] out rows with ch1 < 1, step >= 1).
+    The chases start at fixed times through the game's own start function, so through both hooks (28 Dec: waiting for one the CPUs chose had none in 300 s; before, 2 in 120 s).
     PSPRECOMP_SPECTATE_CHASEHOOK_OLD=1 (--env) fails it."""
     v = Verdict()
-    secs = 120
-    for attempt in (1, 2):
-        lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run%d' % attempt), 'ffa4', ['PSPRECOMP_TAGTEAM_CHASESTEPLOG=1', 'PSPRECOMP_TAGTEAM_LOG=1'] + a.env_extra, secs, fps=120)])[0])
-        starts = [l for l in lines if re.search(r'\[CHASEDBG\] t=[\d.]+s START', l)]
-        if starts:
-            break
-        v.note('attempt %d: no chase in %d s (CPU behaviour varies); %s' % (attempt, secs, 'retrying with more time' if attempt == 1 else 'giving up'))
-        secs = int(secs * 1.5)
-    if not v.check(bool(starts), 'the CPUs started a chase of their own ([CHASEDBG] START, %d)' % len(starts)):
+    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', ['PSPRECOMP_TAGTEAM_CHASESTEPLOG=1', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_FORCECHASE=slot1',
+                      'PSPRECOMP_TAGTEAM_FORCECHASE_FOE=slot0', 'PSPRECOMP_TAGTEAM_FORCECHASE_HOOKED=1', 'PSPRECOMP_TAGTEAM_FORCECHASE_AT=8,18,28'] + a.env_extra, 40, fps=120, penv={'BT_NO_FREEZE': '1'})])[0])
+    starts = [l for l in lines if re.search(r'\[CHASEDBG\] t=[\d.]+s START', l)]
+    if not v.check(bool(starts), 'chases were started ([CHASEDBG] START, %d)' % len(starts)):
         return v.ok, v.lines
     tt = [l for l in lines if re.search(r'^\[CHASE\] t=[\d.]+s start:', l)]
     v.check(len(tt) >= len(starts), 'every chase start reaches tag team\'s hook (%d [CHASE] start lines for %d chases)' % (len(tt), len(starts)))
@@ -4185,6 +4181,9 @@ SPS_CASES = {   # sp_shared_<case>: sps_menus.py arguments; fighters 15 / 3 are 
     '2v2': (['--mode', '2v2', '--fight', '10', '--forfeit', '--env', 'PSPRECOMP_TAGTEAM_SPLIT=2', 'PSPRECOMP_TEST_VPADS=2'], 4, 4),
     '3v3': (['--mode', '3v3', '--fight', '10', '--env', 'PSPRECOMP_TAGTEAM_SPLIT=2', 'PSPRECOMP_TEST_VPADS=2'], 5, 5),
     'split': (['--mode', 'ffa', '--fight', '10', '--env', 'PSPRECOMP_TAGTEAM_SPLIT=2', 'PSPRECOMP_TEST_VPADS=2'], 0, 0),
+    # the join screen (LOCAL PLAYERS): three controllers press Cross, the third changes to team B, the first presses START
+    'join': (['--mode', '2v2', '--fight', '10', '--shots', '--lobby', 'cross,J 1 1 0 0 200,J 2 1 0 0 200,J 3 1 0 0 200,J 3 2000 0 0 200,shot join,J 1 40 0 0 200,down',
+              '--env', 'PSPRECOMP_SPLIT_LOBBY=1', 'PSPRECOMP_TEST_VPADS=3', 'PSPRECOMP_PAD_BACKGROUND=1'], 4, 4),
     'ffa': (['--mode', 'ffa', '--fight', '10', '--forfeit'], 2, 2),
     'pick': (['--mode', '2v2', '--pick', 'tag'], 0, 0),
     'circle': (['--mode', '2v2', '--circle'], 0, 0)}
@@ -4218,6 +4217,11 @@ def check_sp_shared(a, out, case):
         v.check(len(cf) == 3 and bool(got) and cf[0][0] == got[-1] and all(m and 0 < t < 64 for m, t in cf), 'the CPU you picked fights and every CPU has a fighter and a tag-in (picked %s: %s)' % (got[-1:], cf))
     if case in ('2v2', '3v3', 'split'):   # 26 Dec: the seat rules had switched the split screen of the Free-for-all off
         v.check(any('[SPLIT1] views on: 2' in l for l in L) and any('[SPLIT1] view 2: fighter' in l for l in L), 'two local players: two views')
+    if case == 'join':
+        j = [re.search(r'\[JOIN\] player (\d): .* team (\d)', l) for l in L]; j = [m[1] for m in j if m]
+        v.check(j == ['1', '2', '3'], 'three controllers join as players 1, 2, 3 (%s)' % j)
+        v.check(any('[SPLIT1] lobby: 3 local players' in l for l in L) and any('[LOCALPAD] 3 players (joined)' in l for l in L), 'the lobby takes them, each with the own controller (%s)' % ([l.split('lobby: ')[1].strip() for l in L if '[SPLIT1] lobby:' in l][-1:]))
+        v.check(any('[SPLIT1] views on: 3' in l for l in L), 'three views')
     if case == '1v1':
         v.check(any('slot call-in:' in l for l in L), 'the KO brings the tag-in into the slot')
     if '--forfeit' in args:
