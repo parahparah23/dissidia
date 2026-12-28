@@ -8308,15 +8308,18 @@ def check_sp_boot_menu(a, out):
 def check_sp_gelist_room(a, out):
     """27 Dec (10-player soak: seven copies froze 23 s at a tag-in): a picture's drawing list ran past its buffer, over the head of the next list and over the data archive's file object behind that.
     A free-for-all whose every list is made 320 KB longer from list 300 on (PSPRECOMP_TEST_GELIST_PAD). Passes when a list was longer than the retail buffer, none was longer than its own
-    ([GELIST]), the GE met no data in a list and the fight ran to the end. PSPRECOMP_GELIST_OLD=1 (--env) fails it."""
-    v = Verdict()
-    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', ['PSPRECOMP_TEST_GELIST_PAD=327680:300'] + list(a.env_extra), 20)])[0])
+    ([GELIST]), the GE met no data in a list, the pictures show the fight and it ran to the end. PSPRECOMP_GELIST_OLD=1 (--env) fails it."""
+    from PIL import Image, ImageStat
+    v = Verdict(); shots = os.path.join(out, 'shots'); os.makedirs(shots, exist_ok=True)
+    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', ['PSPRECOMP_TEST_GELIST_PAD=327680:300', 'PSPRECOMP_TAGTEAM_AGESHOTS=%s:6:16:2' % shots] + list(a.env_extra), 20)])[0])
     n = [int(m.group(1)) for l in lines for m in [re.search(r'\[GELIST\] longest drawing list so far: (\d+) B', l)] if m]
     v.check(bool(n) and max(n) > 0x58400, 'longest drawing list %s B (the retail buffer has %d)' % (max(n) if n else 'not logged', 0x58400))
     bad = [l.strip() for l in lines if '[GELIST] OVERRUN' in l or '[GE_GARBAGE_END]' in l]
     v.check(not bad, 'no list ran past its buffer or into data (%d lines%s)' % (len(bad), ': ' + bad[0][:150] if bad else ''))
     t = [int(m.group(1)) for l in lines for m in [re.search(r'^\[FIGHTER\] gt=\d+ t=(\d+)', l)] if m]
     v.check(bool(t) and max(t) >= 500, 'the fight ran on to frame %s (500 or more)' % (max(t) if t else 'none'))
+    dev = [round(ImageStat.Stat(Image.open(os.path.join(shots, n)).convert('L')).stddev[0], 1) for n in sorted(os.listdir(shots))]
+    v.check(len(dev) >= 4 and min(dev) > 5.0, 'the fight is on the screen (detail of %d pictures: %s)' % (len(dev), dev))
     return v.ok, v.lines
 
 

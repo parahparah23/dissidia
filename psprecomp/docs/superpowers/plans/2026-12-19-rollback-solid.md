@@ -145,10 +145,13 @@ Each has a root cause, an `_OLD` opt-out and a check that fails with it.
 
 After the open fixes. Root cause for each, in the game or in the check; done when the whole list passes on the server and the desktop.
 
-- [ ] `sp_ffa_finpose`: "the pose is the human's own fighter" (char 29 seen)
-- [ ] `mp_rb_event_delay`: 4798 ms held for tag events (< 4000)
-- [ ] `mp_rb_tt_hostexact`: mp_fast `pick_fight` ran out of time
-- [ ] `mp_rb_loadstep90`: no run-now STEP line
-- [ ] `mp_rb_agree`: failed without a reason in the summary
-- [ ] `sp_chase_two_cam`, `mp_soak_teams10`: still to judge
+- [x] `sp_ffa_finpose`: "the pose is the human's own fighter" (char 29 seen)
+- [x] `mp_rb_event_delay`: 4798 ms held for tag events (< 4000)
+- [ ] `mp_rb_tt_hostexact`: the pick opened again on the fighter just taken (greyed out, takes no Cross); mp_fast moves on now, confirm
+- [x] `mp_rb_loadstep90`: no run-now STEP line
+- [x] `mp_rb_agree`: failed without a reason in the summary
+- [x] `sp_chase_two_cam`: passes on 2aa646f8
+- [ ] `mp_soak_teams10`: still to judge (desktop only)
 - [x] `mp_rb_slow_link` (game) and `sp_vk_join` (check): fixed in 2e5f6cc0, confirm in the full run
+
+TV static on the Pixel (28 Dec), ruled out on the train stage, GTX 1660: missing waits (sync validation 0, control 40), two images in one memory (0 of 12,000), memory freed before the GPU was done (0 of 16,900, control 1,509). Left: the PowerVR driver, or something only its setup does.

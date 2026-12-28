@@ -1371,15 +1371,19 @@ static void chunk_find_hook(uint8_t* rdram, recomp_context* ctx) {
 // block 4x the size instead; the game's own two buffers stay allocated, unused. Taken at boot on every copy, the opt-out included: the later blocks'
 // addresses must be the same everywhere. PSPRECOMP_GELIST_OLD=1 = retail buffers.
 constexpr uint32_t kGuListSize = 0x58400u, kGuListRoom = kGuListSize * 4u, kGuCtxPtr = 0x09AF6830u, kGuRenderer = 0x089D5EC0u;
-uint32_t g_gulist_block = 0;
-FuncPtr g_orig_gu_start = nullptr, g_orig_gu_finish = nullptr, g_gu_getmem = nullptr;
+uint32_t g_gulist_block = 0, g_gulist_own[2] = {};   // g_gulist_own: the two retail buffers
+FuncPtr g_orig_gu_start = nullptr, g_orig_gu_finish = nullptr, g_gu_getmem = nullptr, g_orig_rend_free = nullptr;
 void gu_start_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_0899F5A4(context, buffer, size)
-    // Off unless PSPRECOMP_GELIST=1: the renderer sends buffer[which] by its own pointer (FUN_08865918), so a list started elsewhere was never drawn (27 Dec: splash for ever).
-    static const bool old = (ENV_HOT("PSPRECOMP_GELIST") == nullptr && ENV_HOT("PSPRECOMP_TEST_NODRAW_LISTS") == nullptr) || ENV_HOT("PSPRECOMP_GELIST_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_GELIST_OLD") != nullptr, nodraw = ENV_HOT("PSPRECOMP_TEST_NODRAW_LISTS") != nullptr;
     const bool ours = static_cast<uint32_t>(ctx->r[6]) == kGuListSize;
     if (ours && g_gulist_block && !old) {
-        const uint32_t which = static_cast<uint32_t>(MEM_W(rdram, static_cast<uint32_t>(MEM_W(rdram, kGuRenderer)) + 0x8C0u)) & 1u;
+        const uint32_t rend = static_cast<uint32_t>(MEM_W(rdram, kGuRenderer)), which = static_cast<uint32_t>(MEM_W(rdram, rend + 0x8C0u)) & 1u;
         ctx->r[5] = static_cast<int32_t>(g_gulist_block + which * kGuListRoom); ctx->r[6] = static_cast<int32_t>(kGuListRoom);
+        // The renderer sends the list by its own pointer (FUN_08865918: buffer[which]), so that one moves too; left alone (TEST_NODRAW_LISTS) nothing is drawn (27 Dec: splash for ever).
+        if (!nodraw) {
+            const uint32_t was = static_cast<uint32_t>(MEM_W(rdram, rend + which * 4u));
+            if (was != static_cast<uint32_t>(ctx->r[5])) { g_gulist_own[which] = was; MEM_W_WRITE(rdram, rend + which * 4u, ctx->r[5]); }
+        }
     }
     g_orig_gu_start(rdram, ctx);
     // PSPRECOMP_TEST_GELIST_PAD=<bytes>:<from list>: test aid, every list is that much longer (sceGuGetMemory: the GE jumps over it)
@@ -1397,10 +1401,16 @@ void gu_finish_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_089A00D8: th
     }
     g_orig_gu_finish(rdram, ctx);
 }
+void rend_free_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_0886676C(renderer), the game's end: it frees buffer[0] and [1], so they are its own again
+    const uint32_t rend = static_cast<uint32_t>(ctx->r[4]);
+    for (uint32_t i = 0; i < 2; i++) if (g_gulist_own[i] && static_cast<uint32_t>(MEM_W(rdram, rend + i * 4u)) == g_gulist_block + i * kGuListRoom) MEM_W_WRITE(rdram, rend + i * 4u, static_cast<int32_t>(g_gulist_own[i]));
+    g_orig_rend_free(rdram, ctx);
+}
 void gulist_install() {
     g_orig_gu_start = psp_dispatch_probe_lookup(0x0899F5A4u); g_orig_gu_finish = psp_dispatch_probe_lookup(0x089A00D8u); g_gu_getmem = psp_dispatch_probe_lookup(0x089A00F4u);
     if (!g_orig_gu_start || !g_orig_gu_finish) { std::fprintf(stderr, "[GELIST] hooks NOT installed (a target function is missing)\n"); return; }
-    if ((ENV_HOT("PSPRECOMP_GELIST") || ENV_HOT("PSPRECOMP_TEST_NODRAW_LISTS")) && !(g_gulist_block = psp_kmem_bump_alloc_hi(2u * kGuListRoom, "DRAWING_LISTS"))) std::fprintf(stderr, "[GELIST] no room for the bigger drawing lists: retail buffers\n");
+    if (!(g_gulist_block = psp_kmem_bump_alloc_hi(2u * kGuListRoom, "DRAWING_LISTS"))) std::fprintf(stderr, "[GELIST] no room for the bigger drawing lists: retail buffers\n");
+    if ((g_orig_rend_free = psp_dispatch_probe_lookup(0x0886676Cu))) psp_dispatch_register(0x0886676Cu, rend_free_hook);
     psp_dispatch_register(0x0899F5A4u, gu_start_hook); psp_dispatch_register(0x089A00D8u, gu_finish_hook);
 }
 void dissidia_models_install() {
