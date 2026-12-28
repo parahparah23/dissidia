@@ -133,6 +133,24 @@ renderer).
 `_CB_OLD`, `_DELAY_OLD`, `_LOAD_TURBO`, `_READAHEAD` and `_NATIVE_FNS_OLD` are also rows of Debug > Developer options (Timing, Game data);
 a change there counts from the next start of the game.
 
+## The drawing lists' room (a tag-in that froze for 23 s)
+
+The renderer (`FUN_088665F0`) takes two buffers of 0x58400 B (361,472) at boot, 0x09844B80 and 0x0989D000, and builds each picture's display list in them in
+turn (`FUN_0886598C` -> `FUN_0899F5A4`, the start of a list). Nothing checks the end. The size is for two fighters; a crowded match runs past it:
+
+- the first buffer's end is the second's head: the GE reads vertices as commands (`[GE_GARBAGE_END] list 0x0989D000 ...`, data 0x808080 = a vertex colour);
+- behind the second lies the data archive's file object (0x098F5400). With its vtable overwritten the next character load reads nothing (`[LOOKUP_MISS]` with
+  a0 = 0x098F5411, `[HITCH]` "file reads 0 B") and the model loader works through stale bytes: 27 Dec, 10-player soak, seven copies froze 23 s at a tag-in.
+
+Measured in two 10-player matches: lists of 391,832 and 362,896 B on two of ten copies in one, up to 257 KB (no overrun) in the other. Four fighters: about 140 KB.
+
+`gu_start_hook` (`runtime/hooks_models.cpp`) starts the lists in a host block (`DRAWING_LISTS`, high RAM) with 4x the room. The game's own buffers stay allocated,
+unused. The block is taken at boot on every copy, the opt-out included: the addresses of the later blocks must be the same everywhere.
+
+- `PSPRECOMP_GELIST_OLD=1`: the retail buffers.
+- `[GELIST] longest drawing list so far: N B of M B` (each 32 KB more); `[GELIST] OVERRUN` = a list ran past its buffer.
+- `PSPRECOMP_TEST_GELIST_PAD=<bytes>:<from list>`: test aid, every list that much longer. Check: `tagteam_test.py --only sp_gelist_room`.
+
 ## Measuring and tests
 
 - `PSPRECOMP_TEST_SCENELOG=1` (`[SCENE]`) and `PSPRECOMP_TEST_APPTRACE=1` (`[APPST]`) print the steps from the menu to the fight with their times.
@@ -142,6 +160,6 @@ a change there counts from the next start of the game.
 - `[HITCH]` lines name the tag team steps of a frame longer than 45 ms (`PSPRECOMP_TAGTEAM_HITCH=<ms>`), with the time and the bytes of its file reads.
 - `[IO] fd N: another thread moved the file between a seek and its read` (the first 50): two guest threads used the data archive at the same moment. The
   read is right all the same (`runtime/include/hle/psp_file_seek.h`: a read starts where its own thread's seek, or the asynchronous operation's seek, went).
-  Before 27 Dec 2026 such a read returned another file's bytes, and the model loader worked on garbage for 23 s when a fighter was tagged in.
+  Before 27 Dec 2026 such a read could return another file's bytes. Found by reading the code, never seen in a log. (The 23 s freeze at a tag-in was something else: the drawing lists, below.)
 - Unit tests (ctest): `callback_tests`, `readahead_tests`, `file_seek_tests` (fails with `PSPRECOMP_IO_SHAREDPOS_OLD=1`). `tests/run_native_fns_test.sh` compares the native functions with the loops they replace,
   `tests/run_guest_copy_test.sh` the copy of guest memory and the pointer search with a look at every word.

@@ -1702,6 +1702,7 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     at 4322 on B (kept through B's re-simulation of 4321..4322) and at 4337 on A, its 312 / 313 between them; the emitter slots differ from then on. The
     fighter blocks agreed at the check (1 of 70 fields), so this is not a wrong pad word on the fighter. Open. Next: TTRB_SNAP on all 10 copies (SNAP_HI
     0BE00000) around such a split and diff slotC's motion / timeline state at 4321-4322 (ttsnap_diff.py --copies A,B).
+    Seen again 27 Dec (`mp_soak_teams10`, frames 4607-4609, copies E and F against the other 8, 8 of ~40,000 frames; equal again without a resync). Still open.
   - **A guest's FFA players screen kept the room before's state (fixed 20 Dec, `PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD`, plan Task 13).** `ffao_tick` runs only
     inside the online flow, so a guest that left a room for the menus and joined a new one never passed its "screen gone" resets: in round 2 of
     `mp_menus --newroom` its cursor sat on READY (its own READY flag from the room before was still set: a ready row locks the cursor there), and the tool

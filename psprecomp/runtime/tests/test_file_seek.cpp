@@ -32,7 +32,7 @@ int main() {
     std::fflush(f);
     g_fd = fileno(f);
 
-    {   // the freeze of 27 Dec: a whole read of another thread between a thread's seek and its read
+    {   // a whole read of another thread between a thread's seek and its read
         PspSeekOwners o;
         o.seek(g_fd, 400, SEEK_SET, false);
         on_other_thread([&] { o.seek(g_fd, 2000, SEEK_SET, false); check(rd(o, false), 500, "the other thread's read"); });

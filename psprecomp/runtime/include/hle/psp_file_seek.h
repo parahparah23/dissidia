@@ -3,7 +3,8 @@
 //
 // A game keeps one descriptor of its data archive open and reads it from several threads: "seek, read" on one thread, "seek asynchronously, read in the
 // completion callback" on another. On the PSP the pair is safe because only one thread runs at a time. Here two guest threads can run at once (the scheduler lets
-// a thread go on after 50 ms of waiting), and then one thread's seek landed between the other's seek and its read: the read returned another file's bytes.
+// a thread go on after 50 ms of waiting), and then one thread's seek can land between the other's seek and its read: the read would return another file's bytes.
+// (Found by reading the code; not seen in a log so far.)
 // So a seek also remembers its position for the thread that made it (sync), or for the descriptor's one asynchronous operation (async), and the next read of
 // that kind starts there. The host position still moves as before; it serves a read that has no seek of its own (a file read piece by piece, or passed on).
 //

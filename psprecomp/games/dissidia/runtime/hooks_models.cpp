@@ -1363,7 +1363,47 @@ static void chunk_find_hook(uint8_t* rdram, recomp_context* ctx) {
     if (n >= g.at.size()) { g.parent = 0; g_orig_chunk_find(rdram, ctx); return; }
     ctx->r[2] = ctx->r[4] = static_cast<int32_t>(g.at[n]); ctx->r[6] = ctx->r[8] = -1; ctx->r[7] = static_cast<int32_t>(g.end);
 }
+// ---- The drawing lists' room ----
+// The renderer (FUN_088665F0) takes two buffers of 0x58400 B at boot and builds each picture's display list in them in turn (FUN_0886598C ->
+// FUN_0899F5A4, the start of a list). Nothing checks the end: sized for two fighters, a 10-player match runs past it. The first buffer's end is the
+// second's head (the GE then reads vertices as commands, [GE_GARBAGE_END]); behind the second lies the data archive's file object, and with its vtable
+// overwritten the next character load reads nothing and works through stale bytes (27 Dec: 23 s frozen at a tag-in). The lists are built in a host
+// block 4x the size instead; the game's own two buffers stay allocated, unused. Taken at boot on every copy, the opt-out included: the later blocks'
+// addresses must be the same everywhere. PSPRECOMP_GELIST_OLD=1 = retail buffers.
+constexpr uint32_t kGuListSize = 0x58400u, kGuListRoom = kGuListSize * 4u, kGuCtxPtr = 0x09AF6830u, kGuRenderer = 0x089D5EC0u;
+uint32_t g_gulist_block = 0;
+FuncPtr g_orig_gu_start = nullptr, g_orig_gu_finish = nullptr, g_gu_getmem = nullptr;
+void gu_start_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_0899F5A4(context, buffer, size)
+    static const bool old = ENV_HOT("PSPRECOMP_GELIST_OLD") != nullptr;
+    const bool ours = static_cast<uint32_t>(ctx->r[6]) == kGuListSize;
+    if (ours && g_gulist_block && !old) {
+        const uint32_t which = static_cast<uint32_t>(MEM_W(rdram, static_cast<uint32_t>(MEM_W(rdram, kGuRenderer)) + 0x8C0u)) & 1u;
+        ctx->r[5] = static_cast<int32_t>(g_gulist_block + which * kGuListRoom); ctx->r[6] = static_cast<int32_t>(kGuListRoom);
+    }
+    g_orig_gu_start(rdram, ctx);
+    // PSPRECOMP_TEST_GELIST_PAD=<bytes>:<from list>: test aid, every list is that much longer (sceGuGetMemory: the GE jumps over it)
+    static const char* e = ENV_HOT("PSPRECOMP_TEST_GELIST_PAD"); static unsigned pad = 0, from = 0, n = 0;
+    if (static const bool on = e && std::sscanf(e, "%u:%u", &pad, &from) == 2; on && ours && g_gu_getmem && n++ >= from) { recomp_context c = *ctx; c.r[4] = static_cast<int32_t>(pad); g_gu_getmem(rdram, &c); }
+}
+void gu_finish_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_089A00D8: the list is complete (context: +4 start, +8 next free byte, +12 size)
+    if (const uint32_t c = static_cast<uint32_t>(MEM_W(rdram, kGuCtxPtr))) {
+        const uint32_t room = static_cast<uint32_t>(MEM_W(rdram, c + 12u)), used = static_cast<uint32_t>(MEM_W(rdram, c + 8u)) - static_cast<uint32_t>(MEM_W(rdram, c + 4u));
+        static uint32_t peak = 0; static int over = 0;
+        if (room >= kGuListSize) {
+            if (used > room && over++ < 20) std::fprintf(stderr, "[GELIST] OVERRUN: a picture's drawing list took %u B, its buffer has %u B: what lies behind it is overwritten\n", used, room);
+            if (used > peak + 0x8000u) { peak = used; std::fprintf(stderr, "[GELIST] longest drawing list so far: %u B of %u B (retail room %u B)\n", used, room, kGuListSize); }
+        }
+    }
+    g_orig_gu_finish(rdram, ctx);
+}
+void gulist_install() {
+    g_orig_gu_start = psp_dispatch_probe_lookup(0x0899F5A4u); g_orig_gu_finish = psp_dispatch_probe_lookup(0x089A00D8u); g_gu_getmem = psp_dispatch_probe_lookup(0x089A00F4u);
+    if (!g_orig_gu_start || !g_orig_gu_finish) { std::fprintf(stderr, "[GELIST] hooks NOT installed (a target function is missing)\n"); return; }
+    if (!(g_gulist_block = psp_kmem_bump_alloc_hi(2u * kGuListRoom, "DRAWING_LISTS"))) std::fprintf(stderr, "[GELIST] no room for the bigger drawing lists: retail buffers\n");
+    psp_dispatch_register(0x0899F5A4u, gu_start_hook); psp_dispatch_register(0x089A00D8u, gu_finish_hook);
+}
 void dissidia_models_install() {
+    gulist_install();
     g_orig_chunk_find = psp_dispatch_probe_lookup(0x089B49F4u); g_orig_build[0] = psp_dispatch_probe_lookup(0x089B54E4u); g_orig_build[1] = psp_dispatch_probe_lookup(0x089B72F4u);
     if (g_orig_chunk_find && g_orig_build[0] && g_orig_build[1] && !ENV_HOT("PSPRECOMP_GUEST_MEMCPY_OLD")) {
         psp_dispatch_register(0x089B54E4u, build_hook<0>); psp_dispatch_register(0x089B72F4u, build_hook<1>); psp_dispatch_register(0x089B49F4u, chunk_find_hook);
