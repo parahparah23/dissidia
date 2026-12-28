@@ -1303,7 +1303,8 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         if (now_us() - g_link.sent_us > 8000) send(K_PADS);             // resend while waiting
         std::this_thread::sleep_for(std::chrono::microseconds(500));
     }
-    if (!alive) std::fprintf(stderr, "[NETLINK] frame %u: the other copy's LEAVE is in; its pads for this frame %s (newest %u)\n", frame, g_link.theirs.count(frame) ? "are here" : "are missing", g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first);
+    static uint32_t left_tag = 0;   // (logged once: the finish played alone comes through here every frame)
+    if (!alive && left_tag != g_link.tag) left_tag = g_link.tag, std::fprintf(stderr, "[NETLINK] frame %u: the other copy's LEAVE is in; its pads for this frame %s (newest %u)\n", frame, g_link.theirs.count(frame) ? "are here" : "are missing", g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first);
     if (peer_left_frame(ctx, net, frame, g_link.theirs.count(frame) != 0, g_link.theirs.empty() ? 0 : g_link.theirs.rbegin()->first, alive)) return;
     if (!alive) return quit(ctx, net, "the other player left the battle");
     if (!compare_checks(ctx, net, g_link.my_checks, g_link.their_checks)) return;
