@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 
 extern FuncPtr psp_dispatch_probe_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
@@ -34,7 +35,12 @@ bool g_shown = false;       // the game has its crosshair up (not in a scene)
 void lock_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08B41BDC(crosshair, fighter): works out where the crosshair goes (+0x2C, a place in the world)
     const uint32_t c = static_cast<uint32_t>(ctx->r[4]), actor = static_cast<uint32_t>(ctx->r[5]);
     g_orig_lock(rdram, ctx);
-    if (g_ge_resim || actor != dissidia_player_actor()) return;
+    if (g_ge_resim) return;
+    if (const uint32_t me = dissidia_player_actor(); actor != me) {
+        static uint32_t pa = 0, pm = 0; static int n = 0;
+        if ((actor != pa || me != pm) && n < 40) { n++; std::fprintf(stderr, "[LOCKRING] crosshair %08X (up %u %u, target %08X) is for %08X, the player is %08X: no ring\n", c, psp_mem_read<uint8_t>(rdram, c), psp_mem_read<uint8_t>(rdram, c + 1u), psp_mem_read<uint32_t>(rdram, c + 0x3Cu), actor, me); }
+        pa = actor; pm = me; return;
+    }
     g_shown = psp_mem_read<uint8_t>(rdram, c) && psp_mem_read<uint8_t>(rdram, c + 1u);
     g_lock.on = g_shown && psp_mem_read<uint32_t>(rdram, c + 0x3Cu);
     g_lock.t = std::chrono::steady_clock::now();

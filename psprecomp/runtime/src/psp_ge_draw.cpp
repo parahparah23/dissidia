@@ -3585,18 +3585,19 @@ static void ring_note_camera(const GeState& st) {   // the first solid 3D draw o
     g_ring_tall = tall_old ? TallY{} : draw_tall_y(st);
 }
 static const Xf3D& xf_still() { static const Xf3D still = [] { Xf3D x{}; for (int i = 0; i < 3; i++) x.world[i * 4] = x.view[i * 4] = 1.0f; for (int i = 0; i < 4; i++) x.proj[i * 5] = 1.0f; x.uvxf[0] = x.uvxf[1] = 1.0f; return x; }(); return still; }   // vertices that are in clip space already
+static float g_ring_at[3]; static bool g_ring_on = false;   // this picture's: where it would be (-1..1 across and up, how far away), told or not
 static void ring_missing(const char* why) {   // the game's own marker is on the screen: a line for the first 2 s of it and then every 10 s
     static uint32_t last = 0, n = 0; if (last != g_present_count && last + 1 != g_present_count) n = 0;
     if (last == g_present_count) return;
     last = g_present_count;
-    if (++n == 120 || n % 600 == 0) std::fprintf(stderr, "[LOCKRING] the game's own marker is shown (%s), %u pictures\n", why, n);
+    if (++n == 120 || n % 600 == 0) std::fprintf(stderr, "[LOCKRING] the game's own marker is shown (%s; told %d at %.2f %.2f, %.1f m), %u pictures\n", why, int(g_ring_on), g_ring_at[0], g_ring_at[1], g_ring_at[2], n);
 }
 // Before the first 2D of a picture, or before the HUD split (it moves with the scene, so a generated frame must have it
 // there): the marker. True: this draw is a piece of the game's own, which the marker replaces.
 static bool ring_draw(uint8_t* rdram, const GeState& hud, GLuint fbo_tex, bool at_split = false) {
     if (fbo_tex || (!at_split && !ge_vtype_through(hud.vertex_type)) || g_current_target < 0 || !is_main_key(g_targets[g_current_target].key)) return false;
     if (g_ring_cam != g_present_count) {
-        if (const uint64_t id = hud.texture_enable ? ge_texture_id_of(hud) : 0; id && std::find(g_ring_look.replaces.begin(), g_ring_look.replaces.end(), id) != g_ring_look.replaces.end()) ring_missing("no camera");
+        if (const uint64_t id = hud.texture_enable && g_ring_cam != ~0u && g_present_count - g_ring_cam < 600u ? ge_texture_id_of(hud) : 0; id &&   /* (menus use the same sheet: only soon after a picture with a scene) */ std::find(g_ring_look.replaces.begin(), g_ring_look.replaces.end(), id) != g_ring_look.replaces.end()) ring_missing("no camera");
         return false;
     }
     if (g_ring_seen != g_present_count) {
@@ -3606,6 +3607,7 @@ static bool ring_draw(uint8_t* rdram, const GeState& hud, GLuint fbo_tex, bool a
         float v[3]; for (int j = 0; j < 3; j++) v[j] = p[0] * g_ring_view[j] + p[1] * g_ring_view[3 + j] + p[2] * g_ring_view[6 + j] + g_ring_view[9 + j];
         const float w = -v[2] * g_ring_pw;
         const float cx = g_ring_px * v[0] / w, cy0 = g_ring_py * v[1] / w, cy = cy0 * g_ring_tall.s + g_ring_tall.t;
+        g_ring_on = on; g_ring_at[0] = cx; g_ring_at[1] = cy; g_ring_at[2] = w;
         if (on && w > 0.3f && std::fabs(cx) < 1.f && std::fabs(cy0) < 1.f) {   // (else the game's pointer to a target off the screen is shown: same textures)
             g_ring_up = true; std::copy(p, p + 3, g_ring_place);
             if (!g_ring_hold) {
