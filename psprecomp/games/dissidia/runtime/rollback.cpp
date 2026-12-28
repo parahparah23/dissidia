@@ -2126,6 +2126,54 @@ void report(const char* why) {
 }   // namespace sdiff
 
 // Rewind to the start of the pass of `from` and run the passes up to the one about to start again with the pads known now.
+// A corrected guess moves a fighter to where it really is in one frame: other players' fighters jumped back and forth. The drawn fighter glides there instead:
+// it starts from where it was shown and the difference fades with the time constant PSPRECOMP_ROLLBACK_GLIDE_MS (default 70, as the camera's; 0 = off). View only:
+// the renderer moves the draws at that fighter's place. A correction over 3.5 m (a respawn, a teleport) is not smoothed. PSPRECOMP_ROLLBACK_GLIDE_LOG=1: [RBGLIDE] lines.
+namespace glide {
+struct Body { uint32_t a = 0; float was[3] = {}, off[3] = {}; bool seen = false; };
+std::vector<Body> g_bodies; std::deque<GeDrawShift> g_given;
+float tau_ms() { static const float t = [] { const char* e = ENV_HOT("PSPRECOMP_ROLLBACK_GLIDE_MS"); return e && e[0] ? static_cast<float>(std::atof(e)) : 70.f; }(); return t; }
+bool at(uint32_t a, float* p) { for (int i = 0; i < 3; i++) { const uint32_t w = r32(a + 0x80u + 4u * i); std::memcpy(&p[i], &w, 4); if (!std::isfinite(p[i])) return false; } return true; }
+void bodies() {   // the fighters now; one that stays keeps its offset
+    uint32_t f[8] = {}; int n = dissidia_tagteam_fighters(f, 8);
+    const auto ptr = [](uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u && !(a & 3u); };
+    if (!n) if (const uint32_t bs = r32(0x089D6A10u); ptr(bs)) for (uint32_t o : {56u, 60u}) if (const uint32_t a = r32(bs + o); ptr(a)) f[n++] = a;
+    for (Body& b : g_bodies) b.seen = false;
+    for (int i = 0; i < n; i++) {
+        const auto it = std::find_if(g_bodies.begin(), g_bodies.end(), [&](const Body& b) { return b.a == f[i]; });
+        if (it != g_bodies.end()) it->seen = true; else { Body b; b.a = f[i]; b.seen = true; g_bodies.push_back(b); }
+    }
+    g_bodies.erase(std::remove_if(g_bodies.begin(), g_bodies.end(), [](const Body& b) { return !b.seen; }), g_bodies.end());
+}
+void before() { if (tau_ms() <= 0.f) return; bodies(); for (Body& b : g_bodies) b.seen = at(b.a, b.was); }
+void after() {
+    if (tau_ms() <= 0.f) return;
+    for (Body& b : g_bodies) {
+        float p[3], d = 0.f; if (!b.seen || !at(b.a, p)) { std::memset(b.off, 0, sizeof b.off); continue; }
+        for (int i = 0; i < 3; i++) { b.off[i] += b.was[i] - p[i]; d += b.off[i] * b.off[i]; }
+        if (d > 3.5f * 3.5f) std::memset(b.off, 0, sizeof b.off);
+    }
+}
+void pass_end(uint32_t frame) {   // after every gameplay frame played live
+    if (tau_ms() <= 0.f) return;
+    static const bool log = ENV_HOT("PSPRECOMP_ROLLBACK_GLIDE_LOG") != nullptr; static const float k = std::exp(-1000.f / 30.f / tau_ms());
+    bodies(); bool any = false;
+    for (Body& b : g_bodies) {
+        float p[3], d = 0.f; if (!at(b.a, p)) continue;
+        for (float& o : b.off) { o *= k; d += o * o; }
+        if (d < 1e-6f) std::memset(b.off, 0, sizeof b.off); else any = true;
+        if (log) std::fprintf(stderr, "[RBGLIDE] %u %08X %llu %.3f %.3f %.3f %.3f %.3f %.3f %llu\n", frame, b.a, static_cast<unsigned long long>(st.rollbacks), p[0], p[1], p[2], b.off[0], b.off[1], b.off[2], static_cast<unsigned long long>(ge_draw_shifted()));
+        GeDrawShift s; std::memcpy(s.at, p, sizeof p); std::memcpy(s.by, b.off, sizeof b.off); g_given.push_front(s);
+    }
+    while (g_given.size() > g_bodies.size() * 3) g_given.pop_back();   // (a list runs up to two frames after its pass)
+    static int quiet = 0; quiet = any ? 0 : quiet + 1;
+    if (quiet > 3) { ge_draw_set_shifts(nullptr, 0); return; }
+    const std::vector<GeDrawShift> v(g_given.begin(), g_given.end()); ge_draw_set_shifts(v.data(), static_cast<int>(v.size()));
+}
+// What the HUD of the pass being played adds to a fighter's place (its offset fades at the end of this pass).
+bool offset(uint32_t a, float out[3]) { for (const Body& b : g_bodies) if (b.a == a) { static const float k = tau_ms() > 0.f ? std::exp(-1000.f / 30.f / tau_ms()) : 0.f; for (int i = 0; i < 3; i++) out[i] = b.off[i] * k; return true; } return false; }
+}  // namespace glide
+
 void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     size_t j = recs.size();
     for (size_t i = 0; i < recs.size(); i++) if (recs[i].frame == from && recs[i].done) { j = i; break; }
@@ -2148,6 +2196,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
         if (!cross_ok) { static int nl = 0; if (nl++ < 40) std::fprintf(stderr, "[ROLLBACK] late word for frame %u not re-simulated: a barrier at frame %u lies between (left to the next check / resync)\n", from, barrier); st.refused++; return; }
         if (log_on()) { dump_recs("crossing"); std::fprintf(stderr, "[ROLLBACK] re-simulating from frame %u across a loading barrier at frame %u\n", from, barrier); }
     }
+    glide::before();
     const double t0 = now_ms();
     std::vector<uint32_t> old_hash, old_fh; for (size_t i = j; i < recs.size(); i++) { old_hash.push_back(recs[i].hash); old_fh.push_back(g_jm ? recs[i].fh_nf : recs[i].fh_all); }   // (journal: the hash of the state it restores, live lines left out)
     std::vector<uint32_t> old_clk; for (size_t i = j; i < recs.size(); i++) old_clk.push_back(recs[i].vals.empty() ? 0u : recs[i].vals[0]);   // battle_clock (state value 0) of each pass as first played: the tag-run no-step check
@@ -2325,6 +2374,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     st.rollbacks++; st.resim_frames += n; st.resim_us += static_cast<uint64_t>((t2 - t1) * 1000); st.restore_us += static_cast<uint64_t>((t1 - t0) * 1000);
     st.max_depth = std::max<uint64_t>(st.max_depth, n);
     st.hist[std::min<size_t>(n, 9)]++;
+    glide::after();
     dissidia_cam_note_rollback();   // camera.cpp: the camera glides to the corrected view instead of jumping with the enemy
     g_ge_stale_seq = ge_interp_current_tag().seq;   // psp_render_queue.cpp: the interrupted frame's list draws nothing (it would show the frame rolled back to)
     ge_draw_note_rollback();   // the next presents are checked: a drawn-only frame that lost most of its draws right after a re-simulation is not shown (psp_ge_draw.cpp)
@@ -4074,7 +4124,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
                 std::fprintf(stderr, "[POSLOG] %u %.1f %llu %.3f %.3f %.3f %.3f\n", frame, now_ms(), (unsigned long long)st.rollbacks, v[0], v[1], v[2], v[3]);
             }
         }
-        pd_snapshot(frame);
+        pd_snapshot(frame); glide::pass_end(frame);
         st.t_hash += static_cast<uint64_t>((now_ms() - th0) * 1000);
         recs.back().done = true;
         recs.back().host = std::move(host_pre);
@@ -4089,6 +4139,7 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
 }  // namespace rb
 
 }  // namespace
+bool dissidia_rb_glide(uint32_t actor, float out[3]) { return rb::glide::offset(actor, out); }   // tagteam_hud.cpp: how far from its place a corrected fighter is shown
 // Diagnostic (netplay.cpp fxrec): how rollback treats a guest address's 64-byte line: 'F' foreign (not undone), 'S' sound-owned, 'N' not tracked, '-' undone normally.
 char dissidia_rb_line_class(uint32_t guest) {
     const uint32_t off = psp_off(guest); if (off >= rb::OFF_SPAN) return 'N';

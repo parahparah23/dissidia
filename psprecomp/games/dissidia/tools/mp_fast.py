@@ -180,8 +180,12 @@ def pick_fighters(S, cs, rights=None, timeout=60.0):
     own0 = {c.side: count(c, r"is this player's own") for c in cs}
     st = {c.side: {'last': 0.0, 'right': False, 'done': False, 'reopen': 0.0} for c in cs}
     end = time.time() + timeout * sc
+    hard, seen = time.time() + 4 * timeout * sc, None
     while time.time() < end:
         busy = False
+        s = [(x.gb_state(c), count(c, r"is this player's own")) for c in cs]
+        if s != seen:   # (a busy machine: the time runs only while no copy's menu moves on)
+            seen, end = s, min(hard, time.time() + timeout * sc)
         for c in cs:
             k = st[c.side]
             g = x.gb_state(c)

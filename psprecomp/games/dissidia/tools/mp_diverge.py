@@ -432,7 +432,7 @@ def main(argv):
             frames = tuple((e['netsync'] or (0, 0))[0] for e in ex)   # (a pinned slow copy on a loaded host may run at a few frames a second: it still counts as progress)
             if frames != last_frames:
                 last_frames, last_prog = frames, now
-            if now >= hard or (now >= end and (nores or now - last_prog > 60)):   # (past the nominal budget only while the frames keep coming)
+            if now >= hard or (now >= end and ((nores and min(frames) >= a.min_frames) or now - last_prog > 60)):   # (past the nominal budget only while the frames keep coming; never before the frames the verdict needs)
                 break
         if not nores and not os.environ.get('MPD_RESULT_WAIT_OLD'):
             has = lambda: [any(RESULT_RE.match(l) for l in c.text().splitlines()) for c in (A, B)]

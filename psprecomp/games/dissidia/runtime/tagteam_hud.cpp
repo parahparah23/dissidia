@@ -39,6 +39,7 @@ const dissidia::GimImage* dissidia_user_icon(int n);   // tagteam_result.cpp
 int dissidia_ttnet_pause_menu(int* sel);   // tagteam_net.cpp: the online pause menu (0 closed, 1 menu, 2 forfeit confirm, 3 forfeit sent)
 void dissidia_menu_draw_hand(dissidia::MenuLayer& L, float x, float y, float a);   // menu_settings.cpp
 
+bool dissidia_rb_glide(uint32_t actor, float out[3]);   // rollback.cpp
 namespace {
 
 using dissidia::LayerColor;
@@ -977,6 +978,7 @@ int smooth_mode() { static const int m = [] { const char* e = ENV_ONCE("PSPRECOM
 bool raw_pos(uint32_t actor, float p[3]) {
     if (!g_hud_ram || !actor) return false;
     std::memcpy(p, g_hud_ram + psp_off((actor + 0x80u)), 12);
+    if (float o[3]; dissidia_rb_glide(actor, o)) for (int i = 0; i < 3; i++) p[i] += o[i];   // (where it is shown after a corrected guess)
     return true;
 }
 void track_pos(uint32_t actor) {   // once per frame for every actor the HUD follows: records its position under this gameplay frame

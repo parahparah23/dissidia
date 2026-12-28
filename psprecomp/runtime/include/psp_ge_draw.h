@@ -131,6 +131,11 @@ void ge_draw_request_no_raster(int mode);
 /// take: record the list instead (Frame replay, below).
 struct GeInterpTag { uint32_t gen = 0, seq = 0; float phase = -1.0f; bool record = false, take = false; double t_ms = 0; };
 void ge_interp_set_frame(const GeInterpTag& tag);
+// View only: draws whose world matrix sits at `at` are shown `by` further (newest entry first; a list may run a frame after its positions were given,
+// so the caller keeps those of the last frames in it). n 0: none.
+struct GeDrawShift { float at[3], by[3]; };
+void ge_draw_set_shifts(const GeDrawShift* s, int n);
+uint64_t ge_draw_shifted();   // draws moved so far
 void ge_draw_note_rollback();   // rollback netcode: a re-simulation just ran; the next few presents are checked (a frame that lost most of its 3D draws is not shown, the previous one stays)
 /// A marker of the game's in the world at pos (null: none), facing the camera, drawn over the scene in place of the 2D pieces with the textures `replaces` names. seq: GeInterpTag::seq of the list it belongs to.
 void ge_draw_set_lock_ring(const float* pos, uint32_t seq);

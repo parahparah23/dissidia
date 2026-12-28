@@ -140,3 +140,15 @@ Each has a root cause, an `_OLD` opt-out and a check that fails with it.
    - Re-run `mp_pack3_corec` and the `mp_rb_agree` opt-out: done 22 Dec (PASS; the opt-out fails).
    - Device confirmations pending: analog hysteresis, MGRHEAP, floor moved, HUD sprites, bench max HP.
    - Task 10 step 5 / docs.
+
+## Failing regression checks (user, 28 Dec: fix them, don't explain them away)
+
+After the open fixes. Root cause for each, in the game or in the check; done when the whole list passes on the server and the desktop.
+
+- [ ] `sp_ffa_finpose`: "the pose is the human's own fighter" (char 29 seen)
+- [ ] `mp_rb_event_delay`: 4798 ms held for tag events (< 4000)
+- [ ] `mp_rb_tt_hostexact`: mp_fast `pick_fight` ran out of time
+- [ ] `mp_rb_loadstep90`: no run-now STEP line
+- [ ] `mp_rb_agree`: failed without a reason in the summary
+- [ ] `sp_chase_two_cam`, `mp_soak_teams10`: still to judge
+- [x] `mp_rb_slow_link` (game) and `sp_vk_join` (check): fixed in 2e5f6cc0, confirm in the full run

@@ -7331,7 +7331,15 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
             if (f < last_f || (rs && (!last_rs || f <= last_f))) for (auto it = fired.begin(); it != fired.end();) it = it->second >= f ? fired.erase(it) : std::next(it);
             last_f = f; last_rs = rs;
             for (size_t k = 0; k < list.size() && f; k++) { const float t30 = list[k].second * 30.0f; if (t30 > static_cast<float>(f - 1) && t30 <= static_cast<float>(f) && !fired.count({k, f})) { fired.insert({k, f}); next = k; due = true; break; } }
-        } else if (!ls_mode) due = next < list.size() && kolist_now() >= list[next].second;
+        } else if (!ls_mode) {
+            due = next < list.size() && kolist_now() >= list[next].second;
+            // "human" with his tag-in still on its way (the call-in can be held a few seconds): the KO would hit the parked body and be lost, so it comes 0.5 s after he stands, waiting 15 s at most
+            static size_t held = ~size_t(0); static float until = 0.f;
+            if (due && list[next].first == "human" && !alive(srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u)))) {
+                if (held != next || until < kolist_now() - 60.f) { held = next; until = kolist_now() + 15.f; }
+                if (kolist_now() < until) { list[next].second = kolist_now() + 0.5f; due = false; }
+            }
+        }
         if (due) {
             const std::string who = list[next].first; const int by_ch = next < list_by.size() ? list_by[next] : 0; next++;   // ("who:seconds:killer char": the killer for the KO ledger, a test aid)
             const uint32_t hs = rd(g_bs + 84u), H = srd(g_bs + 56u + 4u * hs), C = srd(g_bs + 56u + 4u * (1u - hs)); uint32_t a = 0;
