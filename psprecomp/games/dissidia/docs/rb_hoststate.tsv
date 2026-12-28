@@ -1733,6 +1733,10 @@ combo_frame:last	framerate.cpp:1029	DIAG	log throttle / change-detect for a log 
 note_negotiated_rate:shown_own	framerate.cpp:1153	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 l30_decide_next:dlog	framerate.cpp:1243	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 excore_light_log:frames_on	framerate.cpp:1325	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
+frame_end_hook:lead	framerate.cpp:1671	VIEW	ms of host time: how early the list goes out; pacing only, no game state
+frame_end_hook:work	framerate.cpp:1671	VIEW	ms of host time: how early the list goes out; pacing only, no game state
+frame_end_hook:tick	framerate.cpp:1671	VIEW	ms of host time: how early the list goes out; pacing only, no game state
+frame_end_hook:flip	framerate.cpp:1671	VIEW	ms of host time: how early the list goes out; pacing only, no game state
 frame_end_hook:in_battle	framerate.cpp:1437	VIEW	in_battle latch only feeds ge_draw_note_scene_view (render)
 frame_end_hook:left	framerate.cpp:1459	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 frame_end_hook:last	framerate.cpp:1460	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
