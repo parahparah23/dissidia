@@ -77,6 +77,11 @@ def fast_boot_env(cpu=31, stage=None, rules=None, judge=None, strength=None, sta
     return env
 
 
+def watched():
+    """Command prefix for a game copy (with start_new_session): ends its process group when this runner dies, also by SIGTERM / SIGKILL, where no finally runs: games left over slowed every later check."""
+    return ['bash', '-c', '(tail --pid="$0" -f /dev/null; kill -TERM -- -$$) & exec "$@"', str(os.getpid())]
+
+
 class Game:
     def __init__(self, work, fps, out, display, port, script=None, extra_env=None, record=None):
         self.work, self.fps, self.out, self.display, self.port = work, fps, out, display, port
@@ -143,8 +148,7 @@ class Game:
             if gpu_headless() and shutil.which('gamescope'):   # SDL's offscreen driver has no Vulkan (the game fell back to OpenGL)
                 env['SDL_VIDEODRIVER'] = 'x11'
                 hidden = ['gamescope', '--backend', 'headless', '-r', '1000', '--']
-        # (the watcher ends the game's process group when this runner dies, also by SIGTERM / SIGKILL, where no finally runs: games left over slowed every later check)
-        self.proc = subprocess.Popen(['bash', '-c', '(tail --pid="$0" -f /dev/null; kill -TERM -- -$$) & exec "$@"', str(os.getpid())] + hidden + [
+        self.proc = subprocess.Popen(watched() + hidden + [
                                       os.path.join(HERE, 'run.sh'), self.work, '--window', self.window, '--log', self.log], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
