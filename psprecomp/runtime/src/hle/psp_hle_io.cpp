@@ -154,15 +154,26 @@ void psp_io_read_stats_take(double* ms, uint64_t* bytes, uint64_t* n) {
     *ms = static_cast<double>(g_io_ns.exchange(0)) / 1e6; *bytes = g_io_bytes.exchange(0); *n = g_io_n.exchange(0);
 }
 
-static bool try_overlay_read(PspFileDesc& d, uint8_t* dest, uint32_t size, ssize_t* out) {
+static bool try_overlay_read(PspFileDesc& d, off_t cur, uint8_t* dest, uint32_t size, ssize_t* out) {
     if (d.overlay_tag == 0 || d.host_fd < 0 || d.is_slice || g_io_policy.overlay_read == nullptr) return false;
-    off_t cur = ::lseek(d.host_fd, 0, SEEK_CUR);
+    if (cur < 0) cur = ::lseek(d.host_fd, 0, SEEK_CUR);
     if (cur < 0) return false;
     uint32_t n = 0;
     if (!g_io_policy.overlay_read(d.overlay_tag, d.host_fd, static_cast<int64_t>(cur), size, dest, &n)) return false;
     ::lseek(d.host_fd, cur + static_cast<off_t>(n), SEEK_SET);
     *out = static_cast<ssize_t>(n);
     return true;
+}
+
+// One read of the guest: from where its own seek went (hle/psp_file_seek.h), or from the host position.
+static ssize_t fd_read(PspFileDesc& d, uint8_t* dest, uint32_t size, bool async) {
+    const off_t own = d.is_slice || d.host_fd < 0 ? off_t(-1) : static_cast<off_t>(d.seeks.take(d.host_fd, async));
+    ssize_t n;
+    if (try_overlay_read(d, own, dest, size, &n)) return n;
+    if (own < 0) return ::read(d.host_fd, dest, size);
+    n = psp_plat::pread_(d.host_fd, dest, size, own);
+    if (n >= 0) ::lseek(d.host_fd, own + static_cast<off_t>(n), SEEK_SET);
+    return n;
 }
 
 // ---- Path Mapping ----
@@ -493,9 +504,9 @@ static void hle_sceIoClose(
 // Unified rule: SEEK_SET/CUR offsets below slice_base are slice-relative (rebased to slice_base); offsets >= slice_base
 // are already absolute. slice_base is hundreds of MB and intra-asset offsets are below slice_len (a few MB), so the
 // ranges never overlap. SEEK_END returns the asset size (slice_len), which the game uses to allocate its read buffer.
-static off_t slice_aware_lseek(PspFileDesc& d, int64_t offset, int posix_whence) {
+static off_t slice_aware_lseek(PspFileDesc& d, int64_t offset, int posix_whence, bool async) {
     if (!d.is_slice) {
-        return ::lseek(d.host_fd, static_cast<off_t>(offset), posix_whence);
+        return static_cast<off_t>(d.seeks.seek(d.host_fd, offset, posix_whence, async));
     }
     const int64_t base = d.slice_base;
     const int64_t len = d.slice_len;
@@ -573,8 +584,7 @@ static void hle_sceIoRead(
     const auto io_t0 = std::chrono::steady_clock::now();
     {
         const PspGuestRead reading;
-        if (!try_overlay_read(it->second, dest, size, &bytes_read))
-            bytes_read = ::read(it->second.host_fd, dest, size);
+        bytes_read = fd_read(it->second, dest, size, false);
     }
     io_stat_note(io_t0, bytes_read);
     note_io_range(buf_ptr, bytes_read);
@@ -617,6 +627,7 @@ static void hle_sceIoWrite(
     }
 
     const uint8_t* src = rdram + psp_off(buf_ptr);
+    it->second.seeks.forget();
     ssize_t written = ::write(it->second.host_fd, src, size);
     ctx->r[2] = static_cast<int32_t>(written);
     sched_yield_point();
@@ -683,7 +694,7 @@ static void hle_sceIoLseek(
 
     // Slice-relative seek for archive-rerouted fds: the logical file is [slice_base, slice_base+len). SEEK_END returns
     // exactly the asset size — the size the game uses to allocate its read buffer — with NO arbitrary cap.
-    off_t pos = slice_aware_lseek(it->second, offset, posix_whence);
+    off_t pos = slice_aware_lseek(it->second, offset, posix_whence, false);
 
     if (io_chat()) std::fprintf(stderr,
         "[IO_DIAG] sceIoLseek(fd=%d, whence=%d) -> pos=%lld (0x%llX)\n",
@@ -717,7 +728,7 @@ static void hle_sceIoLseek32(
     if (whence == PSP_SEEK_CUR) posix_whence = SEEK_CUR;
     if (whence == PSP_SEEK_END) posix_whence = SEEK_END;
 
-    off_t pos = ::lseek(it->second.host_fd, offset, posix_whence);
+    off_t pos = static_cast<off_t>(it->second.seeks.seek(it->second.host_fd, offset, posix_whence, false));
     ctx->r[2] = static_cast<int32_t>(pos);
     (void)rdram;
     sched_yield_point();
@@ -1103,8 +1114,7 @@ static void hle_sceIoReadAsync(
     const auto io_t0 = std::chrono::steady_clock::now();
     {
         const PspGuestRead reading;
-        if (!try_overlay_read(it->second, dest, size, &bytes_read))
-            bytes_read = ::read(it->second.host_fd, dest, size);
+        bytes_read = fd_read(it->second, dest, size, true);
     }
     io_stat_note(io_t0, bytes_read);
     note_io_range(buf_ptr, bytes_read);
@@ -1177,7 +1187,7 @@ static void hle_sceIoLseekAsync(
     if (whence == PSP_SEEK_CUR) posix_whence = SEEK_CUR;
     if (whence == PSP_SEEK_END) posix_whence = SEEK_END;
 
-    off_t pos = slice_aware_lseek(it->second, offset, posix_whence);
+    off_t pos = slice_aware_lseek(it->second, offset, posix_whence, true);
     if (io_chat()) std::fprintf(stderr,
         "[HLE] sceIoLseekAsync: fd=%d host_fd=%d offset=%lld whence=%d -> pos=%lld asyncPending_before=%d\n",
         fd, it->second.host_fd, (long long)offset, posix_whence,
@@ -1218,7 +1228,7 @@ static void hle_sceIoLseek32Async(
     if (whence == PSP_SEEK_CUR) posix_whence = SEEK_CUR;
     if (whence == PSP_SEEK_END) posix_whence = SEEK_END;
 
-    off_t pos = ::lseek(it->second.host_fd, offset, posix_whence);
+    off_t pos = static_cast<off_t>(it->second.seeks.seek(it->second.host_fd, offset, posix_whence, true));
     it->second.asyncResult = static_cast<int64_t>(pos);
     async_op_completed(fd);
 

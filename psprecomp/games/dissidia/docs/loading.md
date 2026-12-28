@@ -123,6 +123,7 @@ renderer).
 | `PSPRECOMP_LOAD_TURBO=1` | off | loading turbo |
 | `PSPRECOMP_READAHEAD=0` | on | no read ahead |
 | `PSPRECOMP_TAGTEAM_LOADSPREAD_OLD=1` | off | all newcomers of a tag battle in one frame |
+| `PSPRECOMP_IO_SHAREDPOS_OLD=1` | off | one file position for all threads: a seek of another thread can redirect a read |
 | `PSPRECOMP_NATIVE_FNS_OLD=1` | off | the recompiled copy, fill and chunk search |
 | `PSPRECOMP_NATIVE_FNS_CHECK=1` | off | every call of them both ways; `[NATIVE] DIFFERENT` on a difference, a count every 20000 calls (slow) |
 | `PSPRECOMP_TAGTEAM_SNAP_OLD=1` | off | a new copy of guest memory for each constructor, plain loops |
@@ -139,5 +140,8 @@ a change there counts from the next start of the game.
 - `[HLE] CheckCallback: DISPATCHING ... thread="..."` names the thread a callback ran on (the first 60; all with `PSPRECOMP_IO_LOG=1`, which also
   prints `[IO] read ahead: X MB in Y ms`).
 - `[HITCH]` lines name the tag team steps of a frame longer than 45 ms (`PSPRECOMP_TAGTEAM_HITCH=<ms>`), with the time and the bytes of its file reads.
-- Unit tests (ctest): `callback_tests`, `readahead_tests`. `tests/run_native_fns_test.sh` compares the native functions with the loops they replace,
+- `[IO] fd N: another thread moved the file between a seek and its read` (the first 50): two guest threads used the data archive at the same moment. The
+  read is right all the same (`runtime/include/hle/psp_file_seek.h`: a read starts where its own thread's seek, or the asynchronous operation's seek, went).
+  Before 27 Dec 2026 such a read returned another file's bytes, and the model loader worked on garbage for 23 s when a fighter was tagged in.
+- Unit tests (ctest): `callback_tests`, `readahead_tests`, `file_seek_tests` (fails with `PSPRECOMP_IO_SHAREDPOS_OLD=1`). `tests/run_native_fns_test.sh` compares the native functions with the loops they replace,
   `tests/run_guest_copy_test.sh` the copy of guest memory and the pointer search with a look at every word.
