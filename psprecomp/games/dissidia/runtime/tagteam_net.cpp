@@ -1226,6 +1226,9 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         if (!g_decided_logged) { g_decided_logged = true; std::fprintf(stderr, "[TTLOCK] frame %u: the battle is decided, the lock-step stands down (no more waiting for input)\n", g_F); }
         for (int s = 0; s < MAX_STREAMS; s++) if (g_streams[s].pad) { g_streams[s].last = 0; write_pad(ctx, g_streams[s].pad, 0); }
+        // A delivered frame like any other: left at the KO frame's value, "the KO is in this frame" stayed true and the finish never started.
+        static const bool hp0_old = ENV_HOT("PSPRECOMP_TAGTEAM_DECIDEDHP0_OLD") != nullptr;
+        if (!hp0_old) g_hp0_start = dissidia_tagteam_slot_hp0();
         g_wait_since = 0; g_wait_logged = false; g_F++; g_delivered++; g_seq = g_F;
         wr(obj + OFF_FRAME, g_F);
         ctx->r[2] = 0; return;
