@@ -296,4 +296,5 @@ reason is shown on the Result row, written to the log (`[FG] LSFG is off: ...`) 
 - System > **Speakers**: Auto / Stereo / 5.1 Surround (`speakers=auto|2|6`), and **Reverb** On / Off (`reverb=1|0`, default on; closed stages only): [audio.md](audio.md). Both apply at once.
 - Display > **Vertical Sync**: Off / On / VRR (`vsync=0|1|2`). With no saved value: VRR in fullscreen on a screen that supports it, else On. VRR is described in [frame-rate.md](frame-rate.md).
 - Graphics > **Dynamic Resolution**: Off / On (`dynamic_res=0|1`, on by default, needs Vulkan): holds the Battle Frame Cap by lowering the live scale in a battle, never above Render Scale (In Game); see [frame-rate.md](frame-rate.md) "Dynamic resolution".
+- Graphics > **HUD Resolution**: Same as 3D / 50 % / 75 % / Full (`hud_scale=0|50|75|100`, Full by default): the size of the fight HUD's own picture, in percent of the screen. Only does something while the 3D is drawn smaller than that.
 - System > **RetroAchievements**: On / Off (`achievements=0|1`), user name, password, log out, status: [retroachievements.md](retroachievements.md).

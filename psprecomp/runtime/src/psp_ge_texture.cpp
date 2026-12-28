@@ -825,21 +825,33 @@ uint64_t ge_texture_bound_pack_id() { return g_bound_pack_id; }
 unsigned ge_texture_bound_name() { return g_bound_tex; }
 // Content ids for other users (ge_texture_want_ids): the id last bound at each texture address, so a draw can be
 // matched by what its texture holds before it is bound (a game texture's address can change between scenes).
-// Direct-mapped, by the whole address (its high part comes with TEXBUFWIDTH). Render thread.
+// By the whole address (its high part comes with TEXBUFWIDTH). Render thread. The array answers nearly always; the map has the addresses that share a slot of
+// it: without it a fighter who came in later could push out the crosshair's for good, and the game's own was drawn over the ring (user, 28 Dec).
 static std::atomic<bool> g_want_ids{false};
 void ge_texture_want_ids(bool on) { g_want_ids.store(on); }
 struct AddrId { uint32_t addr; uint64_t id; };
 static AddrId g_addr_ids[512];
+static std::unordered_map<uint32_t, uint64_t> g_addr_all;
+static uint32_t addr_slot(uint32_t addr) {   // test aid PSPRECOMP_TEST_TEXIDS_ONE=1: all in one slot
+    static const bool one = ENV_HOT("PSPRECOMP_TEST_TEXIDS_ONE") != nullptr;
+    return one ? 0u : ((addr >> 4) ^ (addr >> 13)) & 511u;
+}
 static inline void note_addr_id(uint32_t addr, uint64_t id) {
     if (!g_want_ids.load(std::memory_order_relaxed)) return;
-    AddrId& e = g_addr_ids[((addr >> 4) ^ (addr >> 13)) & 511u];
+    AddrId& e = g_addr_ids[addr_slot(addr)];
+    if (e.addr == addr && e.id == id) return;
     e.addr = addr; e.id = id;
+    if (g_addr_all.size() > 16384) g_addr_all.clear();   // (a fight has a few thousand)
+    g_addr_all[addr] = id;
 }
 uint64_t ge_texture_id_of(const GeState& st) {
     if (!st.texture_enable) return 0;
     const uint32_t addr = psp_off(psp_ge_addr((st.tex_addr[0] & 0xFFFFFFu) | (((st.tex_bufw[0] >> 16) & 0xFFu) << 24)));
-    const AddrId& e = g_addr_ids[((addr >> 4) ^ (addr >> 13)) & 511u];
-    return e.addr == addr ? e.id : 0;
+    const AddrId& e = g_addr_ids[addr_slot(addr)];
+    if (e.addr == addr) return e.id;
+    static const bool old = ENV_HOT("PSPRECOMP_TEXIDS_OLD") != nullptr;
+    const auto it = old ? g_addr_all.end() : g_addr_all.find(addr);
+    return it != g_addr_all.end() ? it->second : 0;
 }
 // Halves of redrawn pictures (GeTexHalves), by the editor's key: that the game's pieces were met holds for the session. A draw finds them by the
 // texture's address, as the vertices are made before the texture is bound: the first draw after a load still shows the picture the game's way.

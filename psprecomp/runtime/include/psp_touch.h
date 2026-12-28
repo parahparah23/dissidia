@@ -45,7 +45,8 @@ enum PspTouchMove { PSP_TOUCH_DODGE, PSP_TOUCH_DASH, PSP_TOUCH_ASSIST_BRV, PSP_T
                     PSP_TOUCH_LOCK_LEFT, PSP_TOUCH_LOCK_RIGHT, PSP_TOUCH_LOCK_NEAREST, PSP_TOUCH_MOVES };
 // Set by the game module each frame (any thread). battle: the player is in a fight he controls; usable: bit n = button n
 // can be used now; ex_move: the EX button does the EX Mode attack. Never called: the buttons stay hidden.
-void psp_touch_set_moves(bool battle, uint32_t usable, bool ex_move);
+// one_target: there is only one opponent, so one lock-on button is shown and it presses L.
+void psp_touch_set_moves(bool battle, uint32_t usable, bool ex_move, bool one_target);
 
 // Game windows that take taps (their rows). The game gives the rows it draws each frame, x0 y0 x1 y1 in the PSP's
 // 480x272 picture (they lapse when it stops); the presenter gives that picture's place in the window (pixels, top left).

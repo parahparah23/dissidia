@@ -22,6 +22,9 @@ host plays (`host_mix` in `runtime/src/hle/psp_hle_sas.cpp`); the buffer the gam
 - **Directions** (`runtime/sound3d.cpp`): `FUN_088A3554(sound)` updates one sound per tick and reduces its place to left / right.
   Sound: position +0, flags +0x34 (0x20 = panned), source object +0x50 (vtable `0x089CAC90` = a mixer voice, its number at +8).
   Listener, at `*(0x089D6C88)`: position +0x14, velocity +0x20, right +0x2C, back +0x38, up +0x44 (the camera's axes).
+- **Voice volumes** (`__sceSasSetVolume`): outside -0x1000..0x1000 the call is refused (0x80420018, `[SASVOL]`) and the voice keeps its
+  volume, as on the console. The game asks for INT_MAX when a sound's direction is NaN (the camera is NaN for a few frames of a tag-in's
+  rebuild, `[CAMNAN]`); accepted, the mix overflowed into full-scale static. `PSPRECOMP_SAS_VOL_OLD=1`: accepted.
 - **Test:** `PSPRECOMP_AUDIO_DUMP=file` records what is played (six channels wide in 5.1, order FL FR FC LFE BL BR) with `mute_unfocused=0`;
   `PSPRECOMP_SOUND3D_LOG=1` logs each sound's direction.
 

@@ -457,34 +457,50 @@ def case_layer(a, bad):
     presented picture, generated ones too, never an older one than the picture before, and a new one for at least every fourth
     real picture (a layer that is no longer recomposed carries one serial; a normal run has one for 8 of 10 or more). (The
     generator cannot get it: it is drawn at present time, after the engine's inputs are made.)
+    And in the order they are shown the marks and lines are placed for a later moment each time (PSPRECOMP_FG_LAYER_POSE_OLD=1 fails: a generated
+    picture had those of the next real frame).
     Not caught: a layer drawn twice, and a single missing sprite (hudsame and the hud check cover what the engine is fed)."""
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:   # two fights at a time
+        list(pool.map(lambda c: layer_fight(a, bad, *c), (('3v3', '1', '2'), ('ffa4', '1', 'fill'), ('2v2', '0', '2'), ('3v3', '0', 'fill'))))
+
+
+def layer_fight(a, bad, mode, over, fg):
     import fast_start
-    for mode, over, fg in (('3v3', '1', '2'), ('ffa4', '1', 'fill'), ('2v2', '0', '2'), ('3v3', '0', 'fill')):
-        env = fast_start.build_env(argparse.Namespace(mode=mode, player='squall', cpu=None, partner=None, enemy2=None, stage=None,
-                                                      stage_index=None, rules=None, judge=None, strength=None, party_save=False, boot='direct', env=[]))
-        env.update(PSPRECOMP_TAGTEAM_OVERHEAD=over, PSPRECOMP_FG_TEST_LAYER='1', PSPRECOMP_FRAME_GEN=fg, PSPRECOMP_FG_TEST_GATE='1')
-        name = 'layer_%s_%s_%s' % (mode, 'bars' if over == '1' else 'panels', fg)
-        r = Run(a, name, 60, env=env, fps=120 if fg == 'fill' else 60)
-        try:
-            first = r.wait(r'\[FG\] generating at')
-            r.wait(r'\[FGLAYER\] real=0', count=600, after=first, timeout=200)
-            seen = [tuple(map(int, m)) for m in re.findall(r'\[FGLAYER\] real=(\d) quads=(\d+) mesh=(\d+) serial=(\d+)', r.log()[first:])]
-            stalls = re.findall(r'\[TEST\] layer stall (\d+) ms', r.log()[first:])
-            seen = seen[next((i for i, s in enumerate(seen) if s[1] and s[2]), len(seen)):]   # from the first picture with the whole HUD on
-        finally:
-            r.close()
-        gens, reals = ([q for real, q, _, _ in seen if real == k] for k in (0, 1))
-        back = sum(b[3] < a_[3] for a_, b in zip(seen, seen[1:]))
-        meshes = [m for _, _, m, _ in seen]
-        layers = len({s for _, _, _, s in seen})
-        print('%s: %d generated and %d real pictures, without the layer %d and %d, fewest sprites %d and %d, without a mesh %d (fewest %d vertices), older layer than before %d, different layers %d'
-              % (name, len(gens), len(reals), gens.count(0), reals.count(0), min(gens), min(reals), meshes.count(0), min(meshes), back, layers))
-        if stalls:
-            print('%s: stalls during them: %s' % (name, ', '.join('%d of %s ms' % (stalls.count(v), v) for v in sorted(set(stalls), key=int))))
-        if gens.count(0) or reals.count(0) or meshes.count(0) or back:
-            bad.append('%s: the team HUD is missing from, or goes back in, some pictures' % name)
-        if layers < len(reals) / 4:
-            bad.append('%s: the team HUD stands still: %d different layers in %d real pictures' % (name, layers, len(reals)))
+    env = fast_start.build_env(argparse.Namespace(mode=mode, player='squall', cpu=None, partner=None, enemy2=None, stage=None,
+                                                  stage_index=None, rules=None, judge=None, strength=None, party_save=False, boot='direct', env=[]))
+    env.update(PSPRECOMP_TAGTEAM_OVERHEAD=over, PSPRECOMP_FG_TEST_LAYER='1', PSPRECOMP_FRAME_GEN=fg, PSPRECOMP_FG_TEST_GATE='1')
+    name = 'layer_%s_%s_%s' % (mode, 'bars' if over == '1' else 'panels', fg)
+    r = Run(a, name, 60, env=env, fps=120 if fg == 'fill' else 60)
+    try:
+        first = r.wait(r'\[FG\] generating at')
+        r.wait(r'\[FGLAYER\] real=0', count=600, after=first, timeout=200)
+        rows = re.findall(r'\[FGLAYER\] real=(\d) quads=(\d+) mesh=(\d+) serial=(\d+) due=([\d.]+)', r.log()[first:])
+        seen = [tuple(map(int, m[:4])) for m in rows]
+        shown = [tuple(map(int, m[:4])) for m in sorted(rows, key=lambda m: float(m[4]))]   # as they are shown: a generated picture can be queued after the real one that follows it
+        placed = sorted((float(d), float(w)) for d, w in re.findall(r'\[FGLAYER\] .* due=([\d.]+) when=([\d.]+)', r.log()[first:]) if float(w) > 0)
+        stalls = re.findall(r'\[TEST\] layer stall (\d+) ms', r.log()[first:])
+        seen = seen[next((i for i, s in enumerate(seen) if s[1] and s[2]), len(seen)):]   # from the first picture with the whole HUD on
+    finally:
+        r.close()
+    gens, reals = ([q for real, q, _, _ in seen if real == k] for k in (0, 1))
+    back = sum(b[3] < a_[3] for a_, b in zip(seen, seen[1:]))
+    meshes = [s[2] for s in shown[next((i for i, s in enumerate(shown) if s[1] and s[2]), len(shown)):]]
+    layers = len({s for _, _, _, s in seen})
+    print('%s: %d generated and %d real pictures, without the layer %d and %d, fewest sprites %d and %d, without a mesh %d (fewest %d vertices), older layer than before %d, different layers %d'
+          % (name, len(gens), len(reals), gens.count(0), reals.count(0), min(gens), min(reals), meshes.count(0), min(meshes), back, layers))
+    # the moment (in game frames) the bars and lines of each picture were placed for, in the order the pictures are shown
+    steps = [y[1] - x[1] for x, y in zip(placed, placed[1:])]
+    wrong = sum(q < -0.02 for q in steps)
+    print('%s: marks placed for %d pictures, %d times for an earlier moment than the picture before' % (name, len(placed), wrong))
+    if len(placed) < 300 or wrong > len(steps) / 100:
+        bad.append('%s: the bars and lines jump back and forth: %d of %d pictures' % (name, wrong, len(placed)))
+    if stalls:
+        print('%s: stalls during them: %s' % (name, ', '.join('%d of %s ms' % (stalls.count(v), v) for v in sorted(set(stalls), key=int))))
+    if gens.count(0) or reals.count(0) or meshes.count(0) or back:
+        bad.append('%s: the team HUD is missing from, or goes back in, some pictures' % name)
+    if layers < len(reals) / 4:
+        bad.append('%s: the team HUD stands still: %d different layers in %d real pictures' % (name, layers, len(reals)))
 
 
 def case_nx(n, a, bad):

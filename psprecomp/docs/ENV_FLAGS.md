@@ -148,6 +148,15 @@ the first two.
 | `PSPRECOMP_FRAME_GEN_QUALITY` | `quality`, `balanced` (default), `performance` | Frame Gen Mode |
 | `PSPRECOMP_MAKO_FG_DIR` | folder | MAKO FG's files there instead of the data folder; nothing already in it is replaced |
 | `PSPRECOMP_LSFG_DLL` | path | This `Lossless.dll` instead of the search through Steam's libraries |
+| `PSPRECOMP_FG_LAYER_POSE_OLD` | `=1` | Opt-out: overhead marks, target lines and the target ring stay where the real frame had them on a generated picture (fg_check `layer` fails) |
+| `PSPRECOMP_FG_FILL_SHORT_OLD` | `=1` | Opt-out: Fill that misses more pictures than it can generate keeps the full-rate schedule (nearly every generated picture comes too late) |
+| `PSPRECOMP_FG_POLL_OLD` | `=1` | Opt-out: the generator's answer is looked for at every 8th draw instead of once a millisecond (slow on Android) |
+| `PSPRECOMP_FG_PRIORITY` | `0` | Android: the generator's Vulkan queue at normal instead of high priority |
+| `PSPRECOMP_FG_SIZE` / `PSPRECOMP_FG_MAX` | 10..100 / 1..3 | Test: the generator's picture size in percent / the most pictures made per real frame |
+| `PSPRECOMP_FG_TEST_CYCLE` | `<secs>:<size>/<most>;…` | Test: steps through such settings in one fight (`[FGCYCLE]` lines; most 0 = real frames only). With `PSPRECOMP_FG_TEST_GATE=1` |
+| `PSPRECOMP_HUD_SCALE` | percent, `0` | Overrides HUD Resolution (`hud_scale`): the fight HUD's own picture; `0` = drawn into the scene's as before (`sp_sharp_hud` fails) |
+| `PSPRECOMP_TEXIDS_OLD` | `=1` | Opt-out: only the 512-place table of texture names; two textures in one place lose a name, and the game's lock marker returns in place of the target ring |
+| `PSPRECOMP_TEST_TEXIDS_ONE` | `=1` | Test (`sp_lock_ring`): all textures share one place of that table |
 | `PSPRECOMP_FG_TIMING` | any | Our helpers (`psprecomp-fg-*`) log their GPU time, 128 batches at a time (the last ones only if the context is closed) |
 | `PSPRECOMP_FG_SPLIT` | `1` | Test: split scene and HUD from the start, without frame generation |
 | `PSPRECOMP_TEST_QUEUE_IMAGE_FAIL` | `N` | Test: the first `N` present queue images fail to be made (frame generation must go off and say so) |
@@ -366,6 +375,11 @@ flags toggle individual experimental fixes/band-aids in a game module.
 | `PSPRECOMP_TEST_REPLAY_FLIP` | `games/dissidia/runtime/framerate.cpp` | ms | Test aid: frame replay is off every other so many ms of a fight, to compare speed on the same picture (two runs of a fight do not show the same view, and the ray-traced pass took 9 or 16 ms depending on it). |
 | `PSPRECOMP_VK_RT_PLAINMEM_OLD` | `runtime/src/vk/psp_vk_rt.cpp` | `=1` | The ray-tracing triangles stay in the first memory the CPU reaches, as before, also where the CPU reaches all of the card's memory. |
 | `PSPRECOMP_CAPTURE_RING_OLD` | `runtime/src/psp_ge_draw.cpp` | `=1` | Every fighter-capture job slot keeps its decoded vertices, and a scene does not start at the first slot again but goes round all 1024 slots, as before (several GB with big character models). |
+| `PSPRECOMP_TAGTEAM_READYUSED_OLD` | `games/dissidia/runtime/tagteam.cpp` | `=1` | After a match the members' old READY still counts until they are back on the players screen, as until 28 Dec (check `mp_ready_used`) |
+| `PSPRECOMP_TAGTEAM_TEST_READYKEEP` | `games/dissidia/runtime/tagteam_menu.cpp` | `=1` | Test aid: this copy keeps its READY after a match (check `mp_ready_used`) |
+| `PSPRECOMP_TAGTEAM_CPUPANEL_OLD` | `games/dissidia/runtime/tagteam_menu.cpp` | `=1` | The host cannot edit the CPUs of Team 1 / 2 / 3 vs 3, nor any CPU's job below 3 FIGHTERS, as until 28 Dec (check `mp_ffa_cpu_pick`) |
+| `PSPRECOMP_TAGTEAM_READYLOOK_OLD` | `games/dissidia/runtime/tagteam_menu.cpp` | `=1` | A pressed READY is green text on the plain button, as until 28 Dec |
+| `PSPRECOMP_PRO_PUMPHOOK_OLD` | `runtime/src/hle/psp_adhoc_pro.cpp` | `=1` | PPSSPP-compatible play with Extras on: the game module's own exchanges (packs, skins) get no pump, so a fight waits for the skins for good, as until 28 Dec |
 | `PSPRECOMP_TAGTEAM_EARLYTAG_OLD` | `games/dissidia/runtime/tagteam.cpp` | `=1` | Players and CPUs can tag in and out while the opening lines still run, as until 26 Dec (a CPU whose gear starts it at a tenth of its HP did). |
 | `PSPRECOMP_TAGTEAM_PORTSWEEP_OLD` | `games/dissidia/runtime/tagteam.cpp` | `=1` | From the 2nd battle of a session on, the big panel stays on the first opponent, as before 26 Dec (check `sp_battle_reset`) |
 | `PSPRECOMP_TAGTEAM_BURSTWAIT_OLD` | `games/dissidia/runtime/tagteam.cpp` | `=1` | A player who waits for a tag-in sees the spectating camera during an EX Burst of two others, as before 26 Dec (check `sp_ffa_burst_wait`) |
@@ -592,6 +606,8 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_PROMPTS_LOG=1` | log every redrawn texture with its time, and the keys of other textures of the same sizes |
 | `PSPRECOMP_TAGTEAM_CHASE3RATE_OLD=1` | As before 28 Dec: with three chases at once the third pair's slow motion was not counted and ended with the others' (check `sp_chase_three_slow`) |
 | `PSPRECOMP_TOUCH_DPAD_BATTLE=0\|1` | Settings > Controls > D-Pad in Battle: 1 = the on-screen D-pad stays while a fight runs, as before 28 Dec (default 0; check `sp_touch_dpad`) |
+| `PSPRECOMP_TOUCH_ONELOCK_OLD=1` | As before 28 Dec: three lock buttons on the touch screen with one opponent too, instead of one that is L (check `sp_touch_onelock`) |
+| `PSPRECOMP_LOCKHOLD_AIM_OLD=1` | As before 28 Dec: a lock command (L2 / R2, touch, list) moves the lock but leaves the fighter without his aim target if the lock was off, so towards / away attacks come out neutral (check `sp_lock_aim`) |
 | `PSPRECOMP_TEST_PRESS_OLD=1` | Test: the debug socket's `B` presses count from the command as before 28 Dec, not from the game's first read; a machine that draws 3 frames a second then misses a 120 ms press (`test_debug_socket`) |
 | `PSPRECOMP_TOUCH_MOVES=<mask>`, `PSPRECOMP_TOUCH_MOVES_LOG=1` | touch move buttons: show these (1 Dodge, 2 Dash, 4 BRV, 8 HP, 16 EX) whatever the game says; log each change of what the fighter can do and of its script |
 | `PSPRECOMP_TEST_OPEN_PAGE=padmap\|keys\|gfx\|gfxvr\|gpu[:<s>]`, `PSPRECOMP_TEST_SDL_EVENTS=<file>` | test rigs: open a remap page by itself; push scripted keyboard / mouse events |

@@ -575,6 +575,16 @@ void hle_sceSasSetVolume(uint8_t* rdram, recomp_context* ctx) {
     // (core=a0, voice=a1, l=a2, r=a3, effectL=t0, effectR=t1)
     std::lock_guard<std::mutex> lock(g_sas_mtx);
     SasVoice* v = voice_arg(ctx);
+    // The console refuses a volume outside -0x1000..0x1000 and the voice keeps the one it had. A game's NaN direction
+    // becomes INT_MAX, which overflowed the mix into full-scale static.
+    static const bool vol_old = ENV_HOT("PSPRECOMP_SAS_VOL_OLD") != nullptr;
+    for (int i = 6; i <= 9 && v != nullptr && !vol_old; i++) {
+        if (ctx->r[i] >= -0x1000 && ctx->r[i] <= 0x1000) continue;
+        static int left = 20;
+        if (left-- > 0) std::fprintf(stderr, "[SASVOL] voice %d: volume %d/%d, effect %d/%d out of range: refused\n", ctx->r[5], ctx->r[6], ctx->r[7], ctx->r[8], ctx->r[9]);
+        ctx->r[2] = static_cast<int32_t>(0x80420018U);   // SCE_SAS_ERROR_INVALID_VOLUME
+        return;
+    }
     if (v != nullptr) {
         v->vol_l = ctx->r[6];
         v->vol_r = ctx->r[7];

@@ -43,6 +43,7 @@ int dissidia_tagteam_lock_enemies(uint32_t owner, uint32_t* out, int* ids);   //
 void dissidia_tagteam_lock_state(uint32_t owner, uint32_t target);   // keeps the tag team's lock cycle state with the selector (target 0: the EX core)
 namespace {
 constexpr uint32_t ACT_BRAIN = 0x5C4u, ACT_LOCKBLK = 0x5ACu, ACT_CTRL = 0x5A0u, LOCK_NEAREST_CORE = 0x08B40A50u, LOCK_MODE = 0x08B3B3ECu;
+constexpr uint32_t LOCK_REFRESH = 0x08B306D8u, ACT_AIM = 0x2FCu;   // (fighter, 0): takes or drops his aim target (+0x2FC) by the lock block's mode
 bool lockon_old() { static const bool o = ENV_HOT("PSPRECOMP_LOCKON_OLD") != nullptr; return o; }
 constexpr uint32_t BTN_L = 0x10000u;   // the controller's own held word (+0, a 64-bit mask in the game's bit order: L 0x10000, R 0x20000, Square 0x8000 ..., not the PSP SceCtrl mask)
 // L held as a MODIFIER (an assist call or any other L + button input) is no hold: another button (R, Triangle / Circle
@@ -105,7 +106,11 @@ void lock_to(recomp_context* ctx, uint32_t owner, uint32_t e, bool core) {
     dissidia_tagteam_lock_state(owner, core ? 0u : (e ? e : foe));
     if (core) wr(h1 + 28u, 2);
     else if (!foe) wr(h1 + 28u, 0);   // (no tag battle: the foe is the only one)
-    if (lock_log()) std::fprintf(stderr, "[LOCKON] %08X locks %s%08X (mode %u selector %u)\n", owner, core ? "the EX core " : "on ", core ? 0u : (e ? e : foe), rd(L + 264u), rd(h1 + 28u));
+    // Retail's L release does this right after the toggle. Without it a lock taken from "off" moves the camera only: the
+    // fighter keeps no aim target, and the towards / away moves come out as the neutral one.
+    static const bool aim_old = ENV_HOT("PSPRECOMP_LOCKHOLD_AIM_OLD") != nullptr;
+    if (!aim_old) call2(ctx, LOCK_REFRESH, owner, 0u);
+    if (lock_log()) std::fprintf(stderr, "[LOCKON] %08X locks %s%08X (mode %u selector %u) aim %08X\n", owner, core ? "the EX core " : "on ", core ? 0u : (e ? e : foe), rd(L + 264u), rd(h1 + 28u), rd(owner + ACT_AIM));
 }
 
 // The next standing enemy clockwise (right) / anticlockwise from the one locked, seen from the fighter (the lock-on
@@ -213,6 +218,7 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
             if (!sv.count(pp) || sv[pp] != (st << 8 | (f & 0xFF))) { sv[pp] = st << 8 | (f & 0xFF); std::fprintf(stderr, "[LOCKHOLD] t=%.2f core %08X +1364 %u +1360 %08X\n", dissidia_battle_age() / 60.0f, pp, st, f); }
         }
     }
+    if (lg) { static std::map<uint32_t, int> sl; const int sc = static_cast<int16_t>(rd(owner + 0x180u)); if (!sl.count(owner) || sl[owner] != sc) { sl[owner] = sc; std::fprintf(stderr, "[LOCKHOLD] t=%.2f script %d aim %08X\n", dissidia_battle_age() / 60.0f, sc, rd(owner + ACT_AIM)); } }
     if (!g_orig_lhandler) { g_orig_lhandler = ovl_battle_lookup(LOCK_L_HANDLER); if (g_orig_lhandler) psp_dispatch_register(LOCK_L_HANDLER, lhandler_hook); }
     // The hook runs more than once for a fighter within one gameplay step, so the hold advances by the change of the
     // battle age (one per logic step) and each step is looked at once; counting calls would turn a short tap into a

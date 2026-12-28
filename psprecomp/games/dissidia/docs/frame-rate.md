@@ -132,9 +132,9 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - A fixed multiple lowers the game's frame rate for the whole fight, pause menu and EX Bursts included.
 - Only the 3D scene is generated. The HUD, damage numbers and floating texts are drawn over every frame from the newest real one.
 - The team HUD the game module draws itself (overhead HP bars, side panels, lock-on eye, target lines, mini map; `menu_layer.cpp`) is laid over each
-  picture as it is presented, so the generator never gets it (`fg_check.py run --cases layer`). The overhead bars are where a real
-  frame put them: over a 2x generated frame bar and head are apart by up to half a real frame's movement (the target lines' ends the same). Measured 25 Dec in 3 vs 3
-  at 1080p: 9 px or less in 9 frames of 10 at 30 real fps and 4 px at 60; 26 and 13 px in the fastest 1 % (3x and 4x: more).
+  picture as it is presented, so the generator never gets it. What hangs on a fighter (bars, target lines, target ring) is moved to the moment
+  that picture shows, between the two real frames (`GeLayerPose`, `ge_draw_set_layer_pose`; `fg_check.py run --cases layer`, opt-out
+  `PSPRECOMP_FG_LAYER_POSE_OLD=1`). In about 2 % of Fill's pictures a bar's content (not its place) is one real frame old.
 - Generated frames appear only in a running fight: not in the pause menu, the settings menu, an EX Burst, a summon cut-in, the intro,
   the victory and result screens, movies, the world map or any menu.
 - A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw
@@ -385,16 +385,18 @@ SELinux: shared pictures are dma-bufs, which Turnip takes from `/dev/dma_heap/sy
 that is refused the row says Frame Generation is not available and the game runs as with Off (`PSPRECOMP_TEST_FG_NO_SHARE=1` forces
 it). Tested on a Retroid Pocket 6, whose SELinux is permissive: **no enforcing device has been tried**.
 
-**On a slow graphics chip it gains little.** Retroid Pocket 6, a 1-on-1 at cap 120, MAKO 2x Performance, frame replay on (one run
-each, so differences under 10 % are not reliable):
+**Retroid Pocket 6, 28 Dec**, 3 vs 3, MAKO, Fill at cap 120. Without generation: 68-74 real frames.
 
-- Render scale 4, the light part of the fight: 64-65 pictures a second against 56-60 without frame generation, from about half as
-  many real frames (32-33) and with about 40 ms more delay.
-- Render scale 3: no gain (87-89 against 90-92).
-- The heavy part of the fight: no gain; the game draws under 30 real frames a second with it and the generator steps back.
+| | Real | Shown | Added delay |
+|---|---|---|---|
+| Before | 29-33 | 64-119, uneven | |
+| Now | 49-58 | 79-92 | 41-46 ms |
 
-The generator needs 16 ms a picture there at scale 3 and 24-29 ms at scale 4, so Android waits up to 28 ms for it (Linux and Windows:
-12 ms) before a picture is dropped. The delay follows the time it really takes; 28 ms is only the limit.
+Three causes: the game asked the driver for the generator's answer about 300 times a list (25 ms instead of 9; now at most once a millisecond);
+with more pictures missing than it can make, Fill kept a schedule it could not hold and dropped nearly all of them (now spaced evenly, `FgPace::push`);
+the generator's work queued behind the game's (now a high-priority queue). A generated picture costs the chip about 2.9 ms at 1440x816, so a
+smaller picture gains nothing. What limits it now: one batch at a time, about 25 ms from request to answer, so every other real frame gets one.
+Android waits up to 28 ms for a picture (Linux and Windows: 12 ms) before it is dropped.
 
 ### How it is built
 

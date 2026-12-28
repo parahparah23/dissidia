@@ -595,6 +595,12 @@ bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
 }
 // Every player of the group (this one first, then the others as the network layer lists them), from the beacon bytes.
 bool roompage_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_ROOMPAGE_OLD") != nullptr; return o; }
+// A member takes his READY back when he is on the players screen again, the slowest last: until then the host still had the last match's READY and DONE started the next one without him.
+// The READY a match started with does not count until his beacon has said "not ready" once (his serial also moves with the CPU line-up). PSPRECOMP_TAGTEAM_READYUSED_OLD=1 = as before.
+std::mutex g_ready_used_mu; std::set<std::array<uint8_t, 6>> g_ready_used;
+std::array<uint8_t, 6> mac_key(const uint8_t* mac) { std::array<uint8_t, 6> m; std::memcpy(m.data(), mac, 6); return m; }
+bool ready_is_used(const uint8_t* mac) { std::lock_guard<std::mutex> lk(g_ready_used_mu); return g_ready_used.count(mac_key(mac)) != 0; }
+void ready_seen_off(const uint8_t* mac) { std::lock_guard<std::mutex> lk(g_ready_used_mu); g_ready_used.erase(mac_key(mac)); }
 std::vector<NetPlayer> group_players() {
     std::vector<NetPlayer> v; NetPlayer me = g_me; me.local = true; psp_adhoc_local_mac(me.mac); me.overflow = !roompage_old() && dissidia_tagteam_overflow_member(); v.push_back(me);
     uint8_t d[16][kAdhocGameDataMax]; int lens[16] = {}; uint8_t macs[16][6] = {};
@@ -671,8 +677,9 @@ void mp_sync_mode() {
     const bool local = g_enabled || g_menu_mode;
     gb_read_local();
     uint8_t d[kTagNetLenLv];
-    uint8_t d0[16][kAdhocGameDataMax]; int lens[16] = {};
-    const int n = psp_adhoc_group_game_data(d0, lens, 16);
+    uint8_t d0[16][kAdhocGameDataMax]; int lens[16] = {}; uint8_t macs0[16][6] = {};
+    const int n = psp_adhoc_group_game_data(d0, lens, 16, macs0);
+    for (int i = 0; i < n && i < 16; i++) { NetPlayer p; if (parse_player(d0[i], lens[i], p) && !p.ready) ready_seen_off(macs0[i]); }
     if (n == 0 && !psp_adhoc_in_session()) { g_me.n = 0; std::memset(g_me.regs, 0, sizeof g_me.regs); g_me.cpu_mask = 0; g_me.own_mask = 0; g_me.bp_n = 0; g_mode_pick = 0; g_me.party = -1; g_me.host = false; if (!dissidia_tagteam_sps_on()) { g_me.pick_main = g_me.pick_tag = 0; std::memset(g_me.xp, 0, 3); std::memset(g_me.xj, 0, 3); g_me.team = 0xFF; dissidia_tagteam_cpuedit() = CpuEdits{}; } }   // out of the group: nothing carries over to the next room
     static uint8_t last_key[76] = {}; static uint8_t serial = 0;
     uint8_t key[76] = {static_cast<uint8_t>(g_me.party & 0xFF), static_cast<uint8_t>(g_me.host), g_me.host ? g_mode_pick : static_cast<uint8_t>(0), static_cast<uint8_t>(g_me.n)};
@@ -22878,6 +22885,11 @@ void dissidia_tagteam_set_my_job(int job, int tag_job) { if (const char* e = ENV
 void dissidia_tagteam_set_cpu_jobs(const uint8_t jin[4]) { uint8_t j[4]; std::memcpy(j, jin, 4); if (const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUJOBS")) { unsigned v[4] = {0, 0, 0, 0}; if (std::sscanf(e, "%x,%x,%x,%x", &v[0], &v[1], &v[2], &v[3]) >= 1) for (int k = 0; k < 4; k++) j[k] = static_cast<uint8_t>(v[k]); }   /* (test aid: the CPU teams' jobs, hex bytes: main low nibble, tag-in high) */
     bool ch = false; for (int k = 0; k < 4; k++) if (g_me.cpu_job[k] != j[k]) { g_me.cpu_job[k] = j[k]; ch = true; } if (ch) mp_sync_mode(); }   // the host's random jobs of the CPU teams (synced in his beacon)
 void dissidia_tagteam_get_cpu_jobs(uint8_t out[4]) { std::vector<NetPlayer> v = group_players(); std::memset(out, 0, 4); for (const NetPlayer& p : v) if ((p.local ? (g_me.host || g_room_host || g_ffa_solo || ffa_solo_mode()) : p.host)) std::memcpy(out, p.local ? g_me.cpu_job : p.cpu_job, 4); }
+void dissidia_tagteam_ready_used(bool start) {
+    const bool on = start && !ENV_HOT("PSPRECOMP_TAGTEAM_READYUSED_OLD"); const std::vector<NetPlayer> v = group_players();
+    std::lock_guard<std::mutex> lk(g_ready_used_mu); g_ready_used.clear();
+    if (on) for (const NetPlayer& p : v) if (!p.local && p.ready) g_ready_used.insert(mac_key(p.mac));
+}
 int dissidia_tagteam_lobby_roster(LobbyRow out[16]) {
     uint8_t macs[16][6] = {}; char nicks[16][32] = {}; const int nm = psp_adhoc_group_macs(macs, nicks, 16);
     const std::vector<NetPlayer> v = group_players(); int k = 0;
@@ -22892,6 +22904,7 @@ int dissidia_tagteam_lobby_roster(LobbyRow out[16]) {
         std::snprintf(r.name, 32, "%s", nick.c_str()); std::memcpy(r.mac, p.mac, 6); r.n = static_cast<uint8_t>(std::min(p.n, 5)); std::memcpy(r.regs, p.regs, 5); r.cpu_mask = p.cpu_mask; r.own_mask = p.own_mask;
         r.pick_main = p.local ? g_me.pick_main : p.pick_main; r.pick_tag = p.local ? g_me.pick_tag : p.pick_tag; std::memcpy(r.xp, p.local ? g_me.xp : p.xp, 3); std::memcpy(r.xj, p.local ? g_me.xj : p.xj, 3);
         r.icon = p.local ? own_card_icon() : p.icon; r.party = static_cast<int8_t>(p.party); r.host = p.host || (p.local && (g_me.host || g_room_host)); r.local = p.local; r.job = p.local ? g_me.job : p.job; r.job_tag = p.local ? g_me.job_tag : p.job_tag; r.ready = p.local ? g_me.ready != 0 : p.ready != 0; r.team = p.local ? g_me.team : p.team; k++;
+        if (r.ready && !r.local && ready_is_used(p.mac)) r.ready = false;
     }
     return k;
 }
