@@ -33,6 +33,7 @@ Needs Xvfb locally. Exit status 0 = pass."""
 import argparse
 import glob
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -10087,13 +10088,20 @@ def skip_reason(lines):
 HOST_LOCKS = []
 
 
+def host_pairs_wanted(name):
+    """Half the game copies the check starts (its '--n'); until 28 Dec this was guessed from the name: the eight copies of mp_ffa_queue counted as two and four more ran beside them."""
+    f = CHECKS.get(name)
+    n = [int(x) for x in re.findall(r"(?:'--n', '|human_swap\(a, out, )(\d+)", inspect.getsource(f))] if f else []
+    return max([(x + 1) // 2 for x in n] + [5 if '5v5' in name else 3 if '12' in name or name == 'mp_rb_ts_lead' else 2 if 'soak' in name else 1])
+
+
 def host_pairs(name):
     """28 Dec: --jobs limits one run only. Three runs side by side put eight game pairs on one graphics card (2 to 12 fps), and four checks failed for it. Every check of every
     run on this host waits here for its share of TT_HOST_PAIRS (default 4) game pairs, held until this process ends; one waits at a time, so a big check gets its turn."""
     import fcntl
     if not name.startswith(('mp_', 'sp_', 'ge_')): return
     cap = max(1, int(os.environ.get('TT_HOST_PAIRS', '4')))
-    want = min(cap, 3 if 'teams10' in name or '12' in name or name == 'mp_rb_ts_lead' else 2 if 'soak' in name else 1)
+    want = min(cap, host_pairs_wanted(name))
     first, t0 = open('/tmp/tt_host_first.lock', 'w'), time.time()
     fcntl.flock(first, fcntl.LOCK_EX)
     while len(HOST_LOCKS) < want:
