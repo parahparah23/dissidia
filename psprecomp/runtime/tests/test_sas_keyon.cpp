@@ -1,5 +1,6 @@
 // #18: a voice plays the bytes its sample had at the key-on, also when a load overwrites them while it plays (one-shot and loop).
 // PSPRECOMP_SAS_LIVE_OLD=1 fails it.
+// A volume outside -0x1000..0x1000 (a NaN direction gives INT_MAX) is refused and the voice keeps its own: PSPRECOMP_SAS_VOL_OLD=1 fails it.
 #include "../src/hle/psp_hle_sas.cpp"
 
 void psp_hle_register(const char*, void (*)(unsigned char*, recomp_context*)) {}
@@ -21,5 +22,12 @@ int main() {
         const int32_t p = peak_after_overwrite(mem, loop, blocks); bad += p != 0;
         std::printf("%s %s, %u blocks: peak %d after the overwrite\n", p == 0 ? "ok  " : "FAIL", loop ? "loop" : "one-shot", blocks, p);
     }
+    g_voices[0] = SasVoice{};
+    recomp_context c{}; c.r[6] = -0x1000; c.r[7] = 0x1000; hle_sceSasSetVolume(mem, &c);
+    const bool full = c.r[2] == 0 && g_voices[0].vol_l == -0x1000 && g_voices[0].vol_r == 0x1000;
+    c = {}; c.r[6] = c.r[7] = INT32_MAX; hle_sceSasSetVolume(mem, &c);
+    const bool refused = uint32_t(c.r[2]) == 0x80420018U && g_voices[0].vol_l == -0x1000 && g_voices[0].vol_r == 0x1000;
+    bad += !full || !refused;
+    std::printf("%s the full range is taken\n%s an INT_MAX volume is refused (voice at %d / %d)\n", full ? "ok  " : "FAIL", refused ? "ok  " : "FAIL", g_voices[0].vol_l, g_voices[0].vol_r);
     return bad ? 1 : 0;
 }

@@ -319,6 +319,7 @@
 "sp_rumble_detect": 2,
 "sp_rumble_match": 16,
 "sp_sas_keyon": 9,
+"sas_volume": 3,
 "sp_shared_1v1": 177,
 "sp_shared_2v2": 202,
 "sp_shared_3v3": 196,
