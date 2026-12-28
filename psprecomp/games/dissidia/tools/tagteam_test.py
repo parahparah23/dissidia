@@ -3809,13 +3809,14 @@ def check_mp_rotate_pending(a, out):
 
 def check_mp_teams_finorder(a, out):
     """27 Dec: 1 vs 3, four players (so one winner always sits on the loser's game side). The first slot fighter falls to a real hit (HP 1, AI-driven: PSPRECOMP_TAGTEAM_TEST_HUMANAI): retail starts the finish before the match
-    is decided, and the other slot fighter still stands. (Only when an extra lands the hit; the other slot fighter's own hit decides the match first. So he stands still: TEST_HUMANAI=2.) A copy whose player's result is not his slot fighter's must not go on to a round 2. PSPRECOMP_TAGTEAM_FINFLIP_OLD=1 (--env) fails it."""
+    is decided, and the other slot fighter still stands. (Only when an extra lands the hit; the other slot fighter's own hit decides the match first. So he stands still: TEST_HUMANAI=2.) A copy whose player's result is not his slot fighter's must not go on to a round 2. PSPRECOMP_TAGTEAM_FINFLIP_OLD=1 (--env) fails it.
+    PSPRECOMP_TTRB_KOFRAME_OLD=1: the finish starts in the KO's own frame. Online it now waits a frame (mp_rb_finish_frame), so the match is decided first and this order no longer comes up."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_HUMANAI=2', 'PSPRECOMP_TAGTEAM_KOLIST=slot0:18', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_KOLIST_HP1=1'] + list(a.env_extra))
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_HUMANAI=2', 'PSPRECOMP_TAGTEAM_KOLIST=slot0:18', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_KOLIST_HP1=1', 'PSPRECOMP_TTRB_KOFRAME_OLD=1'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '4', '--cpus', '0',
            '--ffa-teams', '4', '--my-team', 'A:0,B:1,C:1,D:1', '--secs', '90', '--slot', str(lock[0]), '--out', out, '--env', env]
     r = subprocess.run(cmd, capture_output=True, text=True)
