@@ -478,7 +478,8 @@ Memory over 10 minutes on the GTX 1660 SUPER stayed flat; the MAKO FG host used 
 - `tools/fg_check.py hud` checks that scene plus HUD equals the presented picture at every pixel; its `run` case `hudsame` that a
   generated frame carries its real frame's HUD byte for byte, and `2x` that no HUD is in the engine's output; `tools/fg_check.py run --work <dir> --mako <dir>
   --cases ...` plays fights and checks each rule above (its header lists the cases). Rate cases need a GPU that holds the rate: on a
-  GTX 1660 SUPER with a virtual X display 2x at 960 x 544 does not reach 60 real fps.
+  GTX 1660 SUPER with a virtual X display 2x at 960 x 544 does not reach 60 real fps. (28 Dec: 42-51, the same in builds before and after the sharp HUD.) On a machine without Xvfb run it in a hidden gamescope:
+  `gamescope --backend headless -W 1280 -H 720 -r 240 --immediate-flips -- sh -c 'BT_DISPLAY=$DISPLAY SDL_VIDEODRIVER=x11 python3 fg_check.py run --cases 2x ...'` (RX 7900 GRE, 28 Dec: 60 / 120 / 60, PASS).
 
 ## In multiplayer
 
