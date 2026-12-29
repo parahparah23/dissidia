@@ -229,6 +229,7 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 | `p_<code>_<n>p.gmo` | NT's motions after 012's own, named `NT_<012 motion>`; the runtime swaps each pair while the game reads the file |
 | `p_<code>.scenes` | 012's camera rig with NT's victory and defeat shots (2220, 2230), swapped in the same way |
 | `p_<code>.shots` | the intro's camera (1100, 1110): eye, look-at, up vector, field of view, 30 a second |
+| `p_<code>.sounds` | NT's voices, effects and subtitles for the four scenes (`sound.table`), 1 to 4 MB each |
 | `p_<code>.share` | what the other players of an online match get (`scenes.share`, multiplayer.md "NT scenes") |
 
 - **The intro must not change the fight.** The first version put NT's shots in the camera rig and lengthened the stage's intro script. Both broke Battle Replays: a replay's pads
@@ -268,6 +269,24 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **`item`** (recipe: NT package, script, frame it is gone from): something NT's scene has beside the fighter, Tidus's and Jecht's blitzball. `add_item` puts it in the model as a part of its own (`nt_item`) on a new bone with rest size 0, so only the scene's motion shows it; `item_track` reads its way from NT's scene (clips with the item's bones). 012 has the ball as an effect (`P_TEN100_BLITZBALL_BODY`): starting that would change the game's state.
 - **Effects during the hold**: the game's effect tasks run on for the shown fighter (`kEffectTasks`, framerate.cpp), else Kuja's glows stood still beside his moving orbs. Recipe `paint` colours
   weapon pictures (his orbs are ice blue, their colour in NT comes from the effect).
+- **Joints NT doesn't drive** (version 25). 012's helper bones round elbows, shoulders and hips stand still unless a motion turns them, so bent arms pinched. `Retarget._helpers` fits, from
+  012's own motions, how each one follows its limb (1 to 6 degrees off) and writes them into NT's.
+- **Hands**: 012 has one bone for the four fingers and one for the thumb, so fingers always close as one piece. `_finger` turns them so that their mean curve lies on NT's. The mesh
+  rests in 012's grip, so the rest curves are needed: `hands.REST`, from each built model's `grip_rig.json`; make it anew when the grip fit changes. The turn of a wrist is shared with the
+  forearm, but a small ring or bolt at the cuff goes whole with one of them (`fit.hard_pieces`).
+- **Held weapons** (`_grip`): placed by the palms, by the hand NT has on them; two-handed ones are laid through both palms. Before, they kept NT's place over 012's shorter arms, so Kain's
+  spear missed his hand. Jecht's sword is `bare` in his victory and "vs" pose on purpose.
+- **Cuts inside a clip** (`jumps`): some NT camera clips hold two shots. Unmarked, the picture between them was blended.
+- **The trembling was the zoom.** The render thread is up to a frame behind, and the zoom of NT's changing lens was read when a list was drawn, not when it was made. Each list now carries
+  its own (`GePendingList::fov_k`, `ge_fov_list_scale`). `PSPRECOMP_VP_LOG=1` prints every camera drawn.
+- **Sounds and words** (`ntmod/sound.py`, format in its head; runtime `nt_sounds_step` in camera.cpp, `psp_audio_play`): played on the drawn scene's clock, beside the game's own mix, so nothing
+  in the game's memory changes. While they are on, 012's line starts silent (`nt_line`), its caption shows NT's words, and its pose sounds are left out (`dissidia_nt_quiet`). Both NT languages are
+  in the file; System > Voice Language picks one, the words are always English. Steps always sound like stone. **Offline only**: online 012's line stays for everybody.
+  - The quick intro's motion has no line in NT: it borrows the long intro's last one. In the "vs" shot after a long intro it is left out, else he says it twice.
+  - The enemy's pose already runs unseen during the player's shot and starts anew for his own: his sounds count from there.
+  - NT's sounds are mastered to full scale: played at 0.8, and the mix is rounded off above 22000 while one plays (`mix`), else the victory music clipped.
+  - `PSPRECOMP_NT_SOUNDS=0` = off, `PSPRECOMP_NT_SCENES_LOG=1` prints each one, `PSPRECOMP_AUDIO_DUMP=<file>` records the mix (it appends: delete the file first). A test's voice language comes
+    from its settings file (`BT_VOICE=jp`), not from `PSPRECOMP_VOICE`.
 - Check after a change: a Battle Replay with an NT fighter must end with `[REPLAY] over at frame N of N` with the scenes on (`PSPRECOMP_REPLAY_PLAY`, [battle-replay.md](battle-replay.md)).
   `PSPRECOMP_NT_SCENES_LOG=1` prints the drawn camera, `PSPRECOMP_NT_SCENES=0/1` overrides the setting.
 
