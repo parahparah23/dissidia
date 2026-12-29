@@ -3192,7 +3192,7 @@ def check_sp_tagin_camera(a, out):
     block had no "on screen" mark; your partner's: his new block sat in your camera slot). And you arrive on the floor and do not drop through your pose with the camera after
     you (PSPRECOMP_TAGTEAM_ENTRFLOOR_OLD=1 fails it)."""
     v = Verdict()
-    so, L = sp_solo_run(a, out, '2v2', ['--ev', 'tt.char main 15;tt.char tag 3', '--tag', '--fight', '30'],
+    so, L = sp_solo_run(a, out, '2v2', ['--ev', 'tt.char main 15;tt.char tag 3', '--tag', '--fight', '30', '--tag-after', 'camera slot 0 holds another fighter'],   # (your own tag-in first starts the team's cooldown: no partner's then)
                         ['PSPRECOMP_TAGTEAM_TEST_TAGAIR=12', 'PSPRECOMP_TAGTEAM_TEST_CPUASK=15', 'PSPRECOMP_TAGTEAM_TEST_STAGE_RULES=11,0'])
     num = r'\(([-\d.]+),([-\d.]+),([-\d.]+)\)'
     rows = [(m.group(1), m.group(2), [float(x) for x in m.group(3, 4, 5)], [float(x) for x in m.group(6, 7, 8)]) for l in L
@@ -8166,7 +8166,8 @@ def check_mp_rb_loadui_order(a, out):
     delivers the 11th frame (8 frames ahead at most) in its loading loop: the banner's frame. Up to 4 runs until A did so inside the cut-in. Passes when the UI update ran before the
     scene and NETSYNC has 0 mismatches. PSPRECOMP_TTRB_LOADUI_LATE_OLD=1 (--env) makes it fail."""
     v = Verdict()
-    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0', 'PSPRECOMP_NETLINK_TEST_SUMMON=1:560', 'PSPRECOMP_TAGTEAM_TESTSTONE=18,18'] + list(a.env_extra)
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0', 'PSPRECOMP_NETLINK_TEST_SUMMON=1:560', 'PSPRECOMP_TAGTEAM_TESTSTONE=18,18',
+           'PSPRECOMP_ROLLBACK_DELAY_AUTO=0'] + list(a.env_extra)   # (a busy PC's input delay of 3 frames sends B's words 3 frames further: A got to the 14th frame, not the 11th)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'ffa', '--net', 'lan',
            '--slow', 'none', '--kolist', 'none', '--secs', '35', '--walk', a.walk, '--env', ' '.join(env), '--env-a', 'PSPRECOMP_TTRB_MISPREDICT=summon+6', '--env-b', 'PSPRECOMP_TTRB_TEST_STALL=summon+3:4000']
     for attempt in range(4):
@@ -8238,7 +8239,7 @@ def check_mp_net_slowhost(a, out, rb=True):
     v = Verdict()
     env = (['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1'] if rb else ['PSPRECOMP_ROLLBACK=0', 'PSPRECOMP_TTROLLBACK=0', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=0']) + [ 'PSPRECOMP_CLOUD=0', 'PSPRECOMP_FPS_LOG=1'] + list(a.env_extra)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'ffa', '--net', 'lan',
-           '--slow', 'none', '--secs', '60', '--walk', a.walk, '--env', ' '.join(env), '--env-a', 'PSPRECOMP_TEST_FRAME_FPS=%d' % (20 if rb else 24)] + ([] if rb else ['--env-b', 'PSPRECOMP_TEST_FRAME_FPS=30'])
+           '--slow', 'none', '--kolist', 'none', '--secs', '60', '--walk', a.walk, '--env', ' '.join(env), '--env-a', 'PSPRECOMP_TEST_FRAME_FPS=%d' % (20 if rb else 24)] + ([] if rb else ['--env-b', 'PSPRECOMP_TEST_FRAME_FPS=30'])
     r = subprocess.run(cmd, capture_output=True, text=True)
     la, lb = log_lines(os.path.join(out, 'run_A.log')), log_lines(os.path.join(out, 'run_B.log'))
     if rb: v.check(r.returncode == 0, 'mp_diverge rc %d (NETSYNC clean)' % r.returncode)

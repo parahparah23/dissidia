@@ -19,7 +19,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('out'); ap.add_argument('--work', required=True); ap.add_argument('--mode', choices=ROWS, default='2v2')
     ap.add_argument('--ev', default=''); ap.add_argument('--pick', default=''); ap.add_argument('--squares', type=int, default=0); ap.add_argument('--fight', type=float, default=0)
-    ap.add_argument('--tag', action='store_true'); ap.add_argument('--lobby', default=''); ap.add_argument('--until', type=float, default=0); ap.add_argument('--forfeit', action='store_true'); ap.add_argument('--pauses', type=int, default=0); ap.add_argument('--circle', action='store_true'); ap.add_argument('--shots', action='store_true')
+    ap.add_argument('--tag', action='store_true'); ap.add_argument('--tag-after', default='', help='--tag: only once this line (regular expression) is in the log'); ap.add_argument('--lobby', default=''); ap.add_argument('--until', type=float, default=0); ap.add_argument('--forfeit', action='store_true'); ap.add_argument('--pauses', type=int, default=0); ap.add_argument('--circle', action='store_true'); ap.add_argument('--shots', action='store_true')
     ap.add_argument('--env', nargs='*', default=[])
     a = ap.parse_args()
     menu_shots.WORK = os.path.abspath(a.work); out = os.path.abspath(a.out)
@@ -169,6 +169,8 @@ def main():
                 g.press('start'); time.sleep(3.0); g.press('start'); time.sleep(6.0)
             if a.tag:
                 until(11, 180)
+                if a.tag_after:
+                    say('%s %s' % ('seen:' if wait(a.tag_after, 60) else 'NOT SEEN:', a.tag_after))
                 for k in range(8):   # (hit or attacking the whole time: the tag-in is refused after 4 s, ask again)
                     g.cmd('B %X 2500' % bt.BTN['select']); time.sleep(0.8)
                     if k == 0:

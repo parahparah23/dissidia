@@ -386,6 +386,9 @@ def main(argv):
         # battle still progresses (compared frames rising) up to 3x. A real mismatch / DESYNC ends the fight at once (never waited out).
         sc = m.load_scale()
         end = time.time() + a.secs * sc / m.XF
+        # A sped-up fight on a busy PC got a third of its seconds played when the time was up (28 Dec, mp_rb_resync_fxheap: 20 of 60 s): it goes on until --secs of battle
+        # are compared, for at most the time it takes at normal speed.
+        full, full_by = 0 if m.XF <= 1 or not nores else int(a.secs * 30 * 0.9), time.time() + a.secs * sc
         hard = time.time() + a.secs * max(sc, 1.0) * (5 if a.mode == 'ffa' and not os.environ.get('MPD_FFA_HARD_OLD') else 3)
         if sc > 1.0:
             log('host load %.1f on %d cores: fight budget %.0f s (x%.1f), up to %.0f s while progressing' % (os.getloadavg()[0], os.cpu_count() or 0, a.secs * sc, sc, hard - time.time()))
@@ -432,7 +435,7 @@ def main(argv):
             frames = tuple((e['netsync'] or (0, 0))[0] for e in ex)   # (a pinned slow copy on a loaded host may run at a few frames a second: it still counts as progress)
             if frames != last_frames:
                 last_frames, last_prog = frames, now
-            if now >= hard or (now >= end and ((nores and min(frames) >= a.min_frames) or now - last_prog > 60)):   # (past the nominal budget only while the frames keep coming; never before the frames the verdict needs)
+            if now >= hard or (now >= end and ((nores and min(frames) >= max(a.min_frames, full if now < full_by else 0)) or now - last_prog > 60)):   # (past the nominal budget only while the frames keep coming; never before the frames the verdict needs)
                 break
         if not nores and not os.environ.get('MPD_RESULT_WAIT_OLD'):
             has = lambda: [any(RESULT_RE.match(l) for l in c.text().splitlines()) for c in (A, B)]
