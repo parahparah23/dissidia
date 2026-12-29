@@ -10602,10 +10602,11 @@ def main():
         if not os.path.exists(idf) or open(idf).read() != h.hexdigest():
             sys.exit('--resume: %s is not a run of this build and --env' % out)
         for n in list(order):
-            if any(l == 'CHECK %s: PASS' % n for l in log_lines(os.path.join(out, n, 'check.log'))):
+            if not os.path.isdir(os.path.join(out, n + '.desktop')) and any(l == 'CHECK %s: PASS' % n for l in log_lines(os.path.join(out, n, 'check.log'))):   # (a pass on the rerun after a desktop failure is no pass yet)
                 results[n] = (True, times.get(n, 0)); order.remove(n)
         print('resumed: %d checks passed before, %d to run' % (len(results), len(order)), flush=True)
     open(idf, 'w').write(h.hexdigest())
+    for n in order: shutil.rmtree(os.path.join(out, n + '.desktop'), ignore_errors=True)   # an earlier run's failure says nothing about this one
     pending, running, trouble = list(order), {}, 0
     where = {n: 'earlier' for n in results}
     rem, rem_ok, retried, used = None, False, set(), set()
