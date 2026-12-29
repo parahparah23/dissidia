@@ -27,6 +27,8 @@ called out per entry.
 | `PSPRECOMP_OUTPUT_DIR` | cmake | Points the runtime build at a recompiler output directory other than `../output`. |
 | `PSPRECOMP_DISC0` | env | Path to the extracted disc image the runtime reads game data from (default `./disc0`). |
 | `PSPRECOMP_STRICT` | env | Abort the runtime on the first dispatch lookup miss instead of returning a noop stub. |
+| `PSPRECOMP_MENUGLOW_OLD` | env | Dissidia: the players screen's breathing glows are CPU bands again (new sprites every frame, over the screen's windows). |
+| `PSPRECOMP_TEST_GLOW_PHASE` | env | Test aid: holds those glows at this phase (0..1) for pictures. |
 
 Everything below "Debug and trace flags (advanced)" is for investigation only;
 none of it is needed for a normal recompile-build-run cycle.

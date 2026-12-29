@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline Tag Team through the real menus (title > save > Battle Mode > Tag Team Battle > Mode Select > players screen), one copy, no GPU.
   sps_menus.py OUT --mode 1v1|2v2|3v3|ffa|custom [--ev 'tt.char main 15;tt.done;...'] [--pick main|tag|3] [--fight S] [--forfeit] [--pauses N] [--circle] [--env K=V ...] [--shots]
---ev: players screen actions over the debug socket (tagteam_menu.cpp ffao_events), in order. --pick: that field's real Player Select, Cross on the fighter under the
+--ev: players screen actions over the debug socket (tagteam_menu.cpp ffao_events), in order; also 'shot NAME' and 'sleep S'. --pick: that field's real Player Select, Cross on the fighter under the
 cursor, YES; --squares N: first Square N times (the next costume), a shot of each. --fight: Done, then S seconds of battle. --forfeit: then the pause menu's forfeit and back to the players screen. --circle: Circle on the players screen.
 --tag: from battle second 11 SELECT + Triangle (the tag-in menu's first bench place) until the tag-in is through; the network sockets opened since the Mode Select are
 listed (the debug socket left out; the game itself opens its ad-hoc socket after the save load). --lobby 'down,left': presses in the Battle Lobby before it is closed; 'J 1 1 0 0 200' = a debug socket command, 'shot NAME' = a picture.
@@ -140,7 +140,9 @@ def main():
             shot('lobby_first'); time.sleep(0.5); lobby(); g.press('cross'); wait(r'\[SPSHARED\] the first Battle Lobby is closed', 10)
         time.sleep(1.0); shot('players')
         for c in filter(None, (x.strip() for x in a.ev.split(';'))):
-            ev(c); time.sleep(0.4)
+            if c.startswith('shot '): shot(c[5:])
+            elif c.startswith('sleep '): time.sleep(float(c[6:]))
+            else: ev(c); time.sleep(0.4)
         if a.pick:
             ev('tt.pick ' + a.pick); time.sleep(6.0); g.settle(10); shot('select')
             for k in range(a.squares):   # the next costume
