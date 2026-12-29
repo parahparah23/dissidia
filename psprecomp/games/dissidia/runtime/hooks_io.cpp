@@ -68,7 +68,7 @@ std::string dissidia_xmod_package_tail();
 std::string dissidia_xmod_usrdir_file(const std::string& rel_upper);
 void dissidia_xmod_tail_read(uint64_t tail_off, uint32_t size, uint32_t addr);
 uint8_t* dissidia_xmod_rdram();
-std::set<std::string> dissidia_side_models(uint8_t* rd, uint32_t side);   // player_models.cpp
+std::set<std::string> dissidia_side_models(uint8_t* rd, uint32_t side, bool fighter_only = false);   // player_models.cpp
 bool dissidia_model_served_retail(uint8_t* rd, const std::string& name);
 uint64_t g_tail_start = 0;   // PACKAGE.BIN offset where an xdelta mod's appended data starts (0 = none)
 extern uint32_t dissidia_model_budget_request(uint32_t bytes);
@@ -183,17 +183,7 @@ void scene_file_read(const dissidia::Override& o, int64_t off, uint32_t n, uint8
     if (a < b) std::memcpy(dest + (a - off), it->second.bytes.data() + (a - s0), size_t(b - a));
 }
 
-constexpr const char* kSceneStages[] = {"one00", "two00", "two05", "thr00", "for00", "fiv00", "six00", "sev00", "eht00", "nin00", "ten00", "org00", "org50",
-                                        "ele00", "twe00", "thn00", "vsi00", "vni00", "vth00", "vtw00"};
-bool scene_player() {   // offline, the player's fighter has NT scenes (online every copy's intro lasts the same)
-    uint8_t* rd = dissidia_xmod_rdram();
-    if (!rd || psp_adhoc_in_session()) return false;
-    for (const std::string& n : dissidia_side_models(rd, 0)) {
-        const std::string code = scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo"));
-        if (g_scene_rigs.count(code) && scene_fits(code)) return true;
-    }
-    return false;
-}
+std::map<std::string, dissidia::NtShots> g_scene_shots;      // fighter code -> NT's intro camera
 void scene_patches() {
     auto add = [](const std::string& asset, std::function<bool(std::vector<uint8_t>&)> edit, std::function<bool()> when) {
         AssetPatch p; p.asset = asset; p.edit = std::move(edit); p.when = std::move(when);
@@ -208,9 +198,20 @@ void scene_patches() {
             std::copy(nt.begin(), nt.end(), d.begin() + at);
             return true;
         }, [code = code] { return scene_fits(code); });
-    for (const char* st : kSceneStages)
-        add(std::string("map/maparc_") + st + "_1.mpk", [](std::vector<uint8_t>& d) { return dissidia::nt_scene_intro_steps(d) > 0; }, scene_player);
 }
+
+}  // namespace
+/// NT's intro camera of a side's fighter (0 the player's); null: none, or 012's scenes are on.
+const dissidia::NtShots* dissidia_nt_shots(uint32_t side) {
+    uint8_t* rd = dissidia_xmod_rdram();
+    if (!rd || g_scene_shots.empty()) return nullptr;
+    for (const std::string& n : dissidia_side_models(rd, side, true)) {
+        const std::string code = scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo"));
+        if (const auto it = g_scene_shots.find(code); it != g_scene_shots.end() && scene_fits(code)) return &it->second;
+    }
+    return nullptr;
+}
+namespace {
 
 // ---- Load trace -------------------------------------------------------------
 // Always on and cheap: the last 32 PACKAGE.BIN reads (time, offset, size, index entry crc, mod asset if a loose file)
@@ -1039,6 +1040,8 @@ void ensure_built(const std::string& host_info_path) {
             const char* e = ENV_HOT("PSPRECOMP_NT_SCENES");
             if (e && e[0] ? e[0] != '0' : psp_mod_option_on(kScenes)) {
                 g_scene_rigs = rigs;
+                for (const auto& [code, f] : rigs)
+                    if (auto shots = dissidia::nt_scene_shots(std::filesystem::path(f).replace_extension(".shots").string()); !shots.scripts.empty()) g_scene_shots.emplace(code, std::move(shots));
                 scene_patches();
             }
             std::fprintf(stderr, "[NTSCENES] %zu fighter(s) with NT scenes: %s\n", rigs.size(), g_scene_rigs.empty() ? "off" : "on");

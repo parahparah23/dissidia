@@ -1,9 +1,10 @@
 #include "nt_scenes.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
-#include <map>
+#include <iterator>
 
 namespace dissidia {
 namespace {
@@ -73,24 +74,42 @@ bool nt_scene_rig_at(const std::vector<uint8_t>& d, uint32_t* at, uint32_t* size
     return false;
 }
 
-int nt_scene_intro_steps(std::vector<uint8_t>& d) {
-    const uint8_t magic[4] = {'E', 'N', 'C', 'O'};
-    const auto it = std::search(d.begin(), d.end(), magic, magic + 4);
-    const size_t e = (size_t)(it - d.begin());
-    if (d.size() - e < 0x20) return 0;
-    uint64_t n[5];
-    for (int i = 0; i < 5; i++) n[i] = u32(&d[e + 8 + 4 * (size_t)i]);   // spots, places, A, cameras, steps
-    const uint64_t at = e + 0x20 + n[0] * 0x14 + n[1] * 8 + n[2] * 0x24 + n[3] * 0x14;
-    if (at + n[4] * 0x24 > d.size()) return 0;
-    int done = 0;
-    for (uint64_t k = 0; k < n[4]; k++) {                   // step 1, ends after a time, 60 ticks: the player's shot (camera 2000)
-        uint8_t* s = &d[(size_t)(at + k * 0x24)];
-        if (u16(s + 2) != 1 || u16(s + 4) != 6 || u16(s + 8) != 60) continue;
-        const uint16_t t = kIntroTicks;
-        std::memcpy(s + 8, &t, 2);
-        done++;
+NtShots nt_scene_shots(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    const std::vector<uint8_t> d(std::istreambuf_iterator<char>(f), {});
+    NtShots s;
+    if (d.size() < 8 || std::memcmp(d.data(), "NTSH", 4) != 0) return s;
+    size_t at = 8;
+    for (uint32_t i = 0; i < u32(&d[4]); i++) {
+        if (d.size() - at < 8) return {};
+        const uint32_t script = u32(&d[at]), n = u32(&d[at + 4]);
+        at += 8;
+        if (n == 0 || n > (d.size() - at) / sizeof(NtShots::Frame)) return {};
+        auto& v = s.scripts[script];
+        v.resize(n);
+        std::memcpy(v.data(), &d[at], n * sizeof(NtShots::Frame));
+        at += n * sizeof(NtShots::Frame);
+        for (const auto& r : v) {
+            float x[11]; std::memcpy(x, &r, sizeof x);
+            for (float y : x) if (!std::isfinite(y)) return {};
+            if (!(r.fov > 1.f && r.fov < 170.f)) return {};
+        }
     }
-    return done;
+    return s;
+}
+
+bool NtShots::at(uint32_t script, float ticks, Frame* out) const {
+    const auto it = scripts.find(script);
+    if (it == scripts.end() || !(ticks >= 0.f)) return false;
+    const auto& v = it->second;
+    const float t = std::min(ticks * 0.5f, float(v.size() - 1));
+    const size_t i = size_t(t), j = std::min(i + 1, v.size() - 1);
+    const float k = v[j].cut != 0.f ? 0.f : t - float(i);
+    float a[11], b[11];
+    std::memcpy(a, &v[i], sizeof a); std::memcpy(b, &v[j], sizeof b);
+    for (int c = 0; c < 11; c++) a[c] += (b[c] - a[c]) * k;
+    std::memcpy(out, a, sizeof a);
+    return true;
 }
 
 }  // namespace dissidia

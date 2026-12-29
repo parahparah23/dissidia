@@ -8,10 +8,13 @@ frames), 20000 .. 30100 its closing one (110), 40000 victory, 50000 defeat. Bone
 its place, looks along -Z, Z scale = vertical field of view in degrees; docs/battle-engine/intro-camera.md, finish.md).
 
 The NT body motions go after 012's own in every costume's GMO, named NT_<012 motion>, so a runtime that does not know them plays 012's.
-p_<code>.scenes next to the models is the camera rig with NT's shots; the runtime swaps both in (runtime/nt_scenes.cpp).
+p_<code>.scenes next to the models is the camera rig with NT's victory and defeat shots; the runtime swaps both in (runtime/nt_scenes.cpp).
+p_<code>.shots is the intro's camera, which the runtime only draws over 012's own (runtime/camera.cpp): fighters are steered by the game's
+camera, so replays and online fights need 012's.
 """
 import re
 import struct
+from dataclasses import replace
 
 import numpy as np
 
@@ -19,12 +22,10 @@ from . import fit as F, g1m, g2a, motion
 from .mesh import to_world
 
 PREFIX = 'NT_'
-VICTORY, DEFEAT, INTRO = 1200, 1210, 1100
-EVENTS = {INTRO: (('10100', '10000'), ('30100', '20100', '30000', '20000')), VICTORY: (('40000',),), DEFEAT: (('50000',),)}   # each part's versions
+VICTORY, DEFEAT, INTRO, VERSUS = 1200, 1210, 1100, 1110
+EVENTS = {INTRO: (('10100', '10000'), ('30100', '20100', '30000', '20000')), VICTORY: (('40000',),), DEFEAT: (('50000',),),
+          VERSUS: (('decide',),)}   # each part's versions
 CAMERAS = {VICTORY: '_010A', DEFEAT: '_020A'}
-# the intro's shots (name, first, last frame): the player's own (2000, kIntroTicks in runtime/nt_scenes.cpp); the enemy's wide one lasts
-# 63 frames, the close one follows it
-INTRO_SHOTS = (('_200A', 0, 185), ('_201A', 0, 70), ('_202A', 63, 115))
 WEAPONS = {'r_wep': ('bone_22', 'RightHand'), 'l_wep': ('bone_21', 'LeftHand')}
 
 
@@ -192,10 +193,12 @@ class Retarget:
             out[b] = F._rot3(up @ along, nt(sp['nt'][-1]) - nt(sp['mid'])) @ up, sp['nt'][cut:]
         return out
 
-    def body(self, name, clips, lengths, loop, like, at):
+    def body(self, name, clips, lengths, loop, like, at, end=None):
         """the clips one after the other, each for its shot's length, as one motion; bones NT has no match for stand as in 012's motion `like` at frame `at` (the
-        springs then swing the cloth)"""
+        springs then swing the cloth). The step the game itself takes (`trans_include`) stays `like`'s, key by key: replays and
+        online fights go on from there. `end`: the last frame, `like`'s own where it makes such a step (the game leaves out the step to a motion's end)"""
         from dfx.motion_encode import build_motion
+        from dfx.gmo import Binding
         w = np.concatenate([nt_worlds(self.sk, c, k) for c, k in zip(clips, lengths)])
         n, bones, N = len(w), self.ch.bones, self.names
         still = motion.poses(self.ch, like, np.array([float(at)]))[0]
@@ -248,21 +251,51 @@ class Retarget:
             out[:, i] = M
             loc[:, i] = _undo(par) @ M
         keep = ({b.bone for b in like.bindings} | set(self.map) | {N['root']} | {N[x] for x in WEAPONS if x in N}) - {N.get('camera_include'), N.get('trans_include')}
+        src, times = cuts(lengths, n)
+        if end is None:
+            end = float(n - 1)
+        src, times = np.append(src[times < end], min(n - 1, int(end))), np.append(times[times < end], end)
+        loc = loc[src]
+        step = N['trans_include'] if N.get('trans_include') in {b.bone for b in like.bindings} else None
+        if step is not None:                                     # the game walks the fighter along it, the body stays where NT has it
+            away = self.away(like, times)
+            for i, b in enumerate(bones):
+                if b.parent < 0:
+                    loc[:, i] = away @ loc[:, i]
         size = np.linalg.norm(loc[:, :, :3, :3], axis=2)
         tracks = {}
-        src, times = cuts(lengths, n)
         for i in sorted(b for b in keep if b < len(bones)):      # (Kuja binds a bone number no model has)
             R = loc[:, i, :3, :3] / np.maximum(size[:, i, None, :], 1e-6)
             R[np.any(size[:, i] < 1e-6, axis=1)] = np.eye(3)
-            tracks[i] = tuple(v[src] for v in (loc[:, i, :3, 3], quats(R), size[:, i]))
+            tracks[i] = loc[:, i, :3, 3], quats(R), size[:, i]
         header = _header(name)
-        return build_motion(name, times, tracks, 30.0, like.extra, header, float(loop), float(n - 1), tol_t=3e-4, tol_r=8e-4, tol_s=1e-3)
+        m = build_motion(name, times, tracks, 30.0, like.extra, header, float(loop), end, tol_t=3e-4, tol_r=8e-4, tol_s=1e-3)
+        for b in like.bindings:
+            if b.bone == step:
+                m.bindings.append(Binding(step, b.command, b.index, len(m.fcurves)))
+                m.fcurves.append(replace(like.fcurves[b.fcurve], name='fcurve-%d' % len(m.fcurves)))
+        m.bindings.sort(key=lambda b: b.bone)
+        return m
+
+    def away(self, like, times):
+        """what takes the step the game has made in `like` back: (n, 4, 4) for the times, in frames"""
+        walk = motion.poses(self.ch, like, np.minimum(times, like.frame_end))[:, self.names['trans_include']]
+        return np.linalg.inv(walk) @ walk[:1]
 
 
 def _header(name):
     raw = name.encode('latin1') + b'\0'
     raw += b'\0' * (-len(raw) % 4)
     return struct.pack('<II', 16 + len(raw), 16 + len(raw)) + raw
+
+
+def shot_table(shots):
+    """{script: (eye, rotation, field of view, look-at, cuts)} -> p_<code>.shots (NtShots::Frame in runtime/nt_scenes.h)"""
+    out = [b'NTSH', struct.pack('<I', len(shots))]
+    for script, (eye, R, fov, look, at) in sorted(shots.items()):
+        cut = np.isin(np.arange(len(eye)), at)
+        out += [struct.pack('<II', script, len(eye)), np.c_[eye, look, R[:, :, 1], fov, cut].astype('<f4').tobytes()]
+    return b''.join(out)
 
 
 def script_motions(objx):
@@ -274,7 +307,7 @@ def script_motions(objx):
 
 
 def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, log=print):
-    """-> (NT motions for a body built from `recipe` on `code`'s 012 skeleton, the camera rig with NT's shots or None)"""
+    """-> (NT motions for a body built from `recipe` on `code`'s 012 skeleton, the camera rig with NT's shots or None, the intro's camera)"""
     from .body import Character
     from dfx.motion_encode import build_motion
     from dfx.retarget import with_motions
@@ -282,7 +315,7 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
     r = Retarget(sk, recipe, ch, hand_points, weapons)
     m = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
     alias = {'for101': ('for101', 'for100')}.get(m, (m,))    # (Cecil: the Paladin's events, the Dark Knight's where he has none)
-    pick, done, shot = script_motions(objx), [], {}
+    pick, done, shot, drawn = script_motions(objx), [], {}, {}
     eye_bone = next(i for i, b in enumerate(cam.bones) if b.name == 'camera_include')
 
     def view(name, clips, start, end, loop):
@@ -301,7 +334,8 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         best = None
         for a in alias:
             for e in events:
-                path = 'rtm/p_%s_%s/Event_p_%s_%s_Motion.motpack' % (a, e, a, e)
+                n = '%sp_%s_%s' % ('' if e.isdigit() else 'charaselect_', a, e)
+                path = 'rtm/%s/Event_%s_Motion.motpack' % (n, n)
                 c, b = shots(pack(nt.read(path))) if path in nt.by_path else ([], [])
                 if c and (len(events) == 1 or 70 <= sum(x.frames for x in c) <= 115):
                     s = round(in_view(sk, r.idx['Head'], c, b), 1)
@@ -320,19 +354,24 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         cams, bodies = (sum((g[k] for g in got), []) for k in (0, 1))
         log('scenes: %d = %s, %d frames' % (script, '+'.join(g[2] for g in got), sum(c.frames for c in cams)))
         like = ch.motions[pick[script]]
-        loop = 0 if script == INTRO else sum(c.frames for c in cams[:-1])
-        done.append(r.body(PREFIX + like.name, bodies, [c.frames for c in cams], loop, like, like.frame_end if script == INTRO else like.frame_start))
-        if script == INTRO:
-            for name, start, end in INTRO_SHOTS:
-                view(name, cams, start, end, 0)
+        opening = script in (INTRO, VERSUS)
+        loop = 0 if opening else sum(c.frames for c in cams[:-1])
+        done.append(r.body(PREFIX + like.name, bodies, [c.frames for c in cams], loop, like, like.frame_end if opening else like.frame_start,
+                           like.frame_end if script == VERSUS else None))
+        if opening:
+            eye, R, fov = camera(cams, r.k)
+            look = np.concatenate([_values(c, next(iter(c.bones)), 'pos', range(c.frames)) for c in cams]) * r.k
+            M = r.away(like, np.arange(len(eye))) if 'trans_include' in r.names else np.tile(np.eye(4), (len(eye), 1, 1))
+            move = lambda v: np.einsum('nij,nj->ni', M[:, :3, :3], v) + M[:, :3, 3]
+            drawn[script] = move(eye), M[:, :3, :3] @ R, fov, move(look), np.cumsum([c.frames for c in cams])[:-1]
         else:
             view(CAMERAS[script], cams, 0, None, loop)
     new = with_motions(cam, [shot.get(x.name, x) for x in cam.motions]) if shot else None
     if new is not None and len(new) > len(rig):               # the runtime puts it in the place of 012's
         log('scenes: the camera rig is too big (%d > %d bytes): 012 keeps its scenes' % (len(new), len(rig)))
-        return [], None
+        return [], None, b''
     log('scenes: %d motions, camera rig %d of %d bytes' % (len(done), len(new or b''), len(rig)))
-    return done, new
+    return done, new, shot_table(drawn)
 
 
 def add_to(body, motions):

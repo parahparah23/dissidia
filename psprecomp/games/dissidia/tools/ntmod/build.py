@@ -2962,7 +2962,7 @@ def held_weapons(nt, rig, recipe):
 
 
 def write_scenes(nt_dir, recipe, disc, obj):
-    """NT's intro, victory and defeat (ntmod.scenes): the motions in every costume's model, the camera in p_<code>.scenes"""
+    """NT's intro, victory and defeat (ntmod.scenes): the motions in every costume's model, the camera in p_<code>.scenes and .shots"""
     import re
     import charmod
     from . import scenes
@@ -2978,7 +2978,7 @@ def write_scenes(nt_dir, recipe, disc, obj):
     for name in sorted(os.listdir(obj)):
         if re.fullmatch(r'p_%s_\dp\.gmo' % code, name):
             body = open(os.path.join(obj, name), 'rb').read()
-            motions, new = scenes.convert(nt, code, recipe, sk, body, bytes(objx), bytes(rig), _hand_points,
+            motions, new, shots = scenes.convert(nt, code, recipe, sk, body, bytes(objx), bytes(rig), _hand_points,
                                           weapons, lambda s: log('%s: %s' % (name, s)))
             if new is None:                              # all or none: the camera is the fighter's, not the costume's
                 return
@@ -2989,6 +2989,8 @@ def write_scenes(nt_dir, recipe, disc, obj):
     if built:
         with open(os.path.join(obj, 'p_%s.scenes' % code), 'wb') as f:
             f.write(new)
+        with open(os.path.join(obj, 'p_%s.shots' % code), 'wb') as f:
+            f.write(shots)
 
 
 def dlc_looks(recipe, disc, obj, out):

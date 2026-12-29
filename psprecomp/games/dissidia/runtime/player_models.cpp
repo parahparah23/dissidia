@@ -70,12 +70,13 @@ std::string obj_name(uint8_t* rd, uint32_t id) {   // the object table entry's n
     return {};
 }
 
-std::set<std::string> side_names(uint8_t* rd, uint32_t side) {
+std::set<std::string> side_names(uint8_t* rd, uint32_t side, bool fighter_only = false) {
     const uint32_t b = 0x09AFB8A0u + 0x1060u * side;
     std::set<std::string> out;
     for (uint32_t off : {0xF3Au, 0xF3Eu}) {
+        if (fighter_only && off != 0xF3Au) break;
         const uint16_t id = r16(rd, b + off);
-        if (id == 0 || id == 0xFFFF) continue;
+        if (id == 0xFFFF || (id == 0 && off != 0xF3Au)) continue;   // 0 is Cloud's first costume.  shortcut: as an assist he reads as none, tell them apart when an option needs it
         std::string n = obj_name(rd, id);
         if (!n.empty()) out.insert(n);
     }
@@ -110,8 +111,8 @@ void dissidia_player_models_register() {
     if (g_on) std::fprintf(stderr, "[PMODELS] HD models for the player only: on\n");
 }
 
-/// The names of the models a side of the battle setup uses, fighter and assist ("P_GST130_2P"), and whether one gets its retail version.
-std::set<std::string> dissidia_side_models(uint8_t* rd, uint32_t side) { return side_names(rd, side); }
+/// The names of the models a side of the battle setup uses, fighter and assist ("P_GST130_2P") or only the fighter, and whether one gets its retail version.
+std::set<std::string> dissidia_side_models(uint8_t* rd, uint32_t side, bool fighter_only) { return side_names(rd, side, fighter_only); }
 bool dissidia_model_served_retail(uint8_t* rd, const std::string& name) { return served_retail(rd, name); }
 
 bool dissidia_player_models_on() { return g_on; }

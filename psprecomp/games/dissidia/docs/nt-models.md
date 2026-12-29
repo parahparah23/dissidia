@@ -219,6 +219,31 @@ once per shape; the region's edge does not move, so each copy meets the face exa
   game. View options > **Mouth** shows one shape all along instead.
 - Cost: the Emperor's face: 2932 triangles x 5 (one drawn).
 
+## NT's intro, victory and defeat scenes (28 Dec)
+
+Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, needs a restart). Converter: `tools/ntmod/scenes.py`; runtime: `runtime/nt_scenes.cpp` (files),
+`runtime/hooks_io.cpp` (what is served), `runtime/camera.cpp` "NT's intro". Test: `tests/run_nt_scenes_test.sh`.
+
+| File next to the model | What |
+|---|---|
+| `p_<code>_<n>p.gmo` | NT's motions after 012's own, named `NT_<012 motion>`; the runtime swaps each pair while the game reads the file |
+| `p_<code>.scenes` | 012's camera rig with NT's victory and defeat shots (2220, 2230), swapped in the same way |
+| `p_<code>.shots` | the intro's camera (1100, 1110): eye, look-at, up vector, field of view, 30 a second |
+
+- **The intro must not change the fight.** The first version put NT's shots in the camera rig and lengthened the stage's intro script. Both broke Battle Replays: a replay's pads
+  count from the start of the battle, and the fighters are steered relative to the game's camera, whose state after the intro was another one. An online match with the scenes
+  on in only one copy would have split the same way. Now 012's script, times and camera run untouched.
+- **NT's camera is only drawn** (`nt_frame`, in the SetEye hook): from the shown fighter's motion time, with NT's lean (`nt_lookat` changes the up vector for one BuildLookAt; not in
+  a headset). The shown fighter is the one whose own camera controller has the picture's eye.
+- **The rest of NT's longer scene is a hold** (`nt_hold_step`): 012 leaves pose 1100 after 158 ticks, NT's lasts 368. At tick 140 everything but the shown fighter stands still, as for
+  the tag partners' banters, until the scene has as much left as 012's pose. Offline only: online the scene is cut at 012's length. `PSPRECOMP_NT_INTRO_LENGTH=0`: offline too.
+- **The step a motion makes the game take** (`trans_include`) is copied from 012's motion key by key, and that motion keeps 012's last frame: the game leaves out the step to a motion's
+  end, so one frame more moved Ultimecia 2 mm. Of 22 fighters only her 1110 has such a step.
+- The player's line, which 012 loads but plays only in the quick intro, is started with his name plate in the long one (`nt_names`, offline).
+- The quick intro and the "vs" picture are NT's character select clip `decide`.
+- Check after a change: a Battle Replay with an NT fighter must end with `[REPLAY] over at frame N of N` with the scenes on (`PSPRECOMP_REPLAY_PLAY`, [battle-replay.md](battle-replay.md)).
+  `PSPRECOMP_NT_SCENES_LOG=1` prints the drawn camera, `PSPRECOMP_NT_SCENES=0/1` overrides the setting.
+
 ## Outfit sets: G1M 2 or 3, not both
 
 Most NT packages hold two variants of the outer pieces (G1M 2 and G1M 3: helmet, torso, hips, arms with nearly the

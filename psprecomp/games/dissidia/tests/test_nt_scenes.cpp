@@ -1,6 +1,8 @@
-// nt_scenes.cpp on made-up files: the motions change places, damaged files give nothing, only the player's shot is longer.
+// nt_scenes.cpp on made-up files: the motions change places, damaged files give nothing, the intro's camera is blended but not across cuts.
 #include "../runtime/nt_scenes.h"
+#include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -34,11 +36,23 @@ int main() {
     uint32_t at = 0, size = 0;
     assert(dissidia::nt_scene_rig_at(arc, &at, &size) && at == 32 && size == 20);
     arc.resize(40); assert(!dissidia::nt_scene_rig_at(arc, &at, &size));
-    Bytes e(5, 7); add(e, Bytes{'E', 'N', 'C', 'O'}); put32(e, 0); for (uint32_t c : {1u, 0u, 0u, 1u, 2u, 0u}) put32(e, c);
-    e.resize(5 + 0x20 + 0x14 + 0x14); const size_t st = e.size(); e.resize(st + 2 * 0x24);
-    auto step = [&](size_t k, uint8_t id, uint8_t ticks) { e[st + k * 0x24 + 2] = id; e[st + k * 0x24 + 4] = 6; e[st + k * 0x24 + 8] = ticks; };
-    step(0, 1, 60); step(1, 2, 60);
-    assert(dissidia::nt_scene_intro_steps(e) == 1 && e[st + 8] + 256 * e[st + 9] == dissidia::kIntroTicks && e[st + 0x24 + 8] == 60);
-    e.resize(st + 10); assert(dissidia::nt_scene_intro_steps(e) == 0);
+    // the intro's camera: two shots of a script, cut at the third place; between places it is blended, never across the cut
+    auto shots = [](std::initializer_list<std::array<float, 11>> rows) {
+        Bytes b{'N', 'T', 'S', 'H'}; put32(b, 1); put32(b, 1100); put32(b, uint32_t(rows.size()));
+        for (const auto& r : rows) for (float v : r) { uint32_t u; std::memcpy(&u, &v, 4); put32(b, u); }
+        return b;
+    };
+    const Bytes t = shots({{0, 0, 0, 0, 0, 1, 0, 1, 0, 20, 0}, {2, 0, 0, 0, 0, 1, 0, 1, 0, 30, 0}, {9, 0, 0, 0, 0, 1, 0, 1, 0, 40, 1}});
+    save("nt_scenes_test.shots", t);
+    const auto n3 = dissidia::nt_scene_shots("nt_scenes_test.shots"); dissidia::NtShots::Frame f;
+    assert(n3.at(1100, 1.f, &f) && f.eye[0] == 1.f && f.fov == 25.f && f.up[1] == 1.f);
+    assert(n3.at(1100, 3.f, &f) && f.eye[0] == 2.f && n3.at(1100, 4.f, &f) && f.eye[0] == 9.f && n3.at(1100, 500.f, &f) && f.eye[0] == 9.f);
+    assert(!n3.at(1110, 0.f, &f) && !n3.at(1100, -1.f, &f));
+    save("nt_scenes_test.shots", Bytes(t.begin(), t.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
+    save("nt_scenes_test.shots", shots({{NAN, 0, 0, 0, 0, 1, 0, 1, 0, 20, 0}})); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
+    std::remove("nt_scenes_test.shots");
+    assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
+    // the hold: 012 leaves the pose at tick 158, NT's 185 frames last to 368; a scene that fits needs none
+    assert(dissidia::nt_hold_until(185) - dissidia::kHoldFrom == 368.f - dissidia::kIntroEnd && dissidia::nt_hold_until(60) == 0.f && dissidia::nt_hold_until(0) == 0.f);
     std::puts("nt_scenes ok");
 }
