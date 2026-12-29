@@ -35,6 +35,7 @@ std::atomic<bool> g_should_exit{false};
 std::atomic<uint32_t> g_host_buttons{0};
 std::atomic<uint32_t> g_injected_buttons{0};
 std::atomic<int64_t> g_injected_buttons_deadline_ms{0};
+uint32_t psp_injected_buttons_read(int64_t now_ms) { return now_ms < g_injected_buttons_deadline_ms.load() ? g_injected_buttons.load() : 0; }
 // The audio sink (SDL) is not linked into this test; the HLE only paces with it.
 void psp_audio_pace(int, int, bool) {}
 size_t psp_audio_queued_frames(int) { return 0; }

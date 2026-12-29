@@ -15,6 +15,7 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -59,15 +60,26 @@ static bool g_start_time_set = false;
 // Set by the B command below; consumed by the sceCtrl HLE.
 std::atomic<uint32_t> g_injected_buttons{0};
 std::atomic<int64_t>  g_injected_buttons_deadline_ms{0};
-static std::atomic<int64_t> g_injected_unread_ms{0};   // the hold of a press no read has seen yet
+// Presses no read has seen yet, in order. A press sent while the one before it is still unread waits for its turn: a menu walk sends
+// Down, Down, Cross 40 ms apart, and a 160 ms stall (GPU busy) took all but the last. PSPRECOMP_TEST_PRESS_QUEUE_OLD=1: it replaces it.
+struct InjectedPress { uint32_t mask; int64_t hold, sent_end; };
+static std::mutex g_injected_mu;
+static std::deque<InjectedPress> g_injected_unread;
 uint32_t psp_injected_buttons_read(int64_t now_ms) {
-    int64_t end = g_injected_buttons_deadline_ms.load(std::memory_order_relaxed);
-    const int64_t hold = g_injected_unread_ms.exchange(0, std::memory_order_acquire);
-    if (hold > 0 && now_ms < end + 1000) {   // (older: a screen that reads no pad, the press is not for what comes after it)
-        end = now_ms + hold;
-        g_injected_buttons_deadline_ms.store(end, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lk(g_injected_mu);
+    static int64_t read_end = 0;   // the end of the last press a read has seen
+    static bool queued = false;    // the next press waited behind that one: a frame without buttons comes between them
+    while (!g_injected_unread.empty() && (!queued || now_ms >= read_end + 34)) {
+        const InjectedPress n = g_injected_unread.front(); g_injected_unread.pop_front();
+        const bool stale = now_ms >= n.sent_end + 1000 && !queued;   // (a screen that reads no pad, the press is not for what comes after it)
+        if (stale) continue;
+        queued = !g_injected_unread.empty();
+        read_end = now_ms + n.hold;
+        g_injected_buttons.store(n.mask, std::memory_order_relaxed);
+        g_injected_buttons_deadline_ms.store(read_end, std::memory_order_relaxed);
+        break;
     }
-    return now_ms < end ? g_injected_buttons.load(std::memory_order_relaxed) : 0;
+    return now_ms < g_injected_buttons_deadline_ms.load(std::memory_order_relaxed) ? g_injected_buttons.load(std::memory_order_relaxed) : 0;
 }
 // Injected analogue stick overlay (packed lx | ly<<8) + expiry.
 std::atomic<uint32_t> g_injected_analog{0x8080};
@@ -318,13 +330,14 @@ static PspDebugReply handle_buttons(const char* args) {
     if (hold_ms > 0) {
         auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
-        g_injected_buttons.store(
-            static_cast<uint32_t>(mask), std::memory_order_relaxed);
-        g_injected_buttons_deadline_ms.store(
-            now_ms + static_cast<int64_t>(hold_ms),
-            std::memory_order_relaxed);
-        static const bool old = std::getenv("PSPRECOMP_TEST_PRESS_OLD") != nullptr;
-        if (!old) g_injected_unread_ms.store(static_cast<int64_t>(hold_ms), std::memory_order_release);
+        static const bool old = std::getenv("PSPRECOMP_TEST_PRESS_OLD") != nullptr, queue_old = std::getenv("PSPRECOMP_TEST_PRESS_QUEUE_OLD") != nullptr;
+        std::lock_guard<std::mutex> lk(g_injected_mu);
+        if (old || queue_old) g_injected_unread.clear();
+        if (g_injected_unread.empty()) {
+            g_injected_buttons.store(static_cast<uint32_t>(mask), std::memory_order_relaxed);
+            g_injected_buttons_deadline_ms.store(now_ms + static_cast<int64_t>(hold_ms), std::memory_order_relaxed);
+        }
+        if (!old) g_injected_unread.push_back({static_cast<uint32_t>(mask), static_cast<int64_t>(hold_ms), now_ms + static_cast<int64_t>(hold_ms)});
     }
     return make_ok_empty();
 }

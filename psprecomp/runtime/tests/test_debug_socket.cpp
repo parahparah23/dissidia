@@ -228,6 +228,19 @@ static void test_buttons(uint8_t* rdram) {
     ASSERT_TRUE(psp_injected_buttons_read(t + 451) == 0, "then it is let go");
     psp_debug_handle_line("B 4000 250", rdram, TEST_RDRAM_SIZE);
     ASSERT_TRUE(psp_injected_buttons_read(g_injected_buttons_deadline_ms.load() + 1001) == 0, "a press nothing read for a second is dropped");
+    // a menu walk's Down, Down, Cross sent during a stall: each arrives, with a frame without buttons between them (PSPRECOMP_TEST_PRESS_QUEUE_OLD=1: only the Cross)
+    psp_debug_handle_line("B 40 50", rdram, TEST_RDRAM_SIZE);
+    const int64_t q = g_injected_buttons_deadline_ms.load();
+    psp_debug_handle_line("B 40 50", rdram, TEST_RDRAM_SIZE);
+    psp_debug_handle_line("B 4000 50", rdram, TEST_RDRAM_SIZE);
+    std::string seen; uint32_t was = 0;
+    for (int64_t t2 = q + 150; t2 < q + 500; t2 += 16) { const uint32_t b = psp_injected_buttons_read(t2); if (b != was) seen += b == 0x40 ? 'D' : b == 0x4000 ? 'X' : '.'; was = b; }
+    ASSERT_TRUE(seen == "D.D.X.", "presses sent while the game stood still all arrive, one after the other");
+    psp_debug_handle_line("B 40 250", rdram, TEST_RDRAM_SIZE);
+    const int64_t q2 = g_injected_buttons_deadline_ms.load() - 200;
+    psp_injected_buttons_read(q2);
+    psp_debug_handle_line("B 4000 50", rdram, TEST_RDRAM_SIZE);
+    ASSERT_TRUE(psp_injected_buttons_read(q2 + 10) == 0x4000, "a press the game is already reading is replaced at once");
 }
 
 static void test_keys(uint8_t* rdram) {   // K <down|up> <key name>

@@ -2292,8 +2292,7 @@ static uint32_t sd_pad_buttons() {
     uint32_t b = g_host_buttons.load(std::memory_order_relaxed);
     auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (now_ms < g_injected_buttons_deadline_ms.load(std::memory_order_relaxed))
-        b |= g_injected_buttons.load(std::memory_order_relaxed);
+    b |= psp_injected_buttons_read(now_ms);
     return b;
 }
 
