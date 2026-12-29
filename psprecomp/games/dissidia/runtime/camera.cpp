@@ -1179,6 +1179,20 @@ void nt_effect(uint8_t* rdram, recomp_context* ctx) {
     g_orig_fx(rdram, ctx);
 }
 
+/// A timeline's `summon_object` event in an NT scene: none, NT's scene has its own objects (012's aeon stood behind Yuna and filled the victory picture).
+/// Offline only, as nt_effect.
+FuncPtr g_orig_summon = nullptr;
+void nt_summon(uint8_t* rdram, recomp_context* ctx) {
+    if (static_cast<uint32_t>(ctx->r[31]) == 0x0882C720u && !psp_adhoc_in_session() && !dissidia_ttnet_running()) {
+        g_ram = rdram;
+        for (uint32_t side = 0; side < 2; side++) {
+            const uint32_t a = nt_actor(side), script = a ? nt_script(a) : 0u;
+            if (a && static_cast<uint32_t>(ctx->r[4]) == a + 0xD64u && nt_scene_on(script) && dissidia_nt_shots(side)) { ctx->r[2] = 0; return; }   // (the event takes "none out")
+        }
+    }
+    g_orig_summon(rdram, ctx);
+}
+
 bool nt_frame(const float* ev, float* E, float* F, float* fov) {
     const uint32_t ph = battle_flow_phase();
     if (g_ntf.actor && (ph == 0xFFFFu || ph >= 3u)) g_ntf.actor = 0;
@@ -1697,6 +1711,7 @@ void dissidia_camera_install(uint8_t* rdram) {
     if ((g_orig_springs = psp_dispatch_probe_lookup(0x0880EA20u))) psp_dispatch_register(0x0880EA20u, nt_springs);
     if ((g_orig_parts = psp_dispatch_probe_lookup(0x0886A180u))) psp_dispatch_register(0x0886A180u, nt_parts);
     if ((g_orig_fx = psp_dispatch_probe_lookup(0x088A9DE8u))) psp_dispatch_register(0x088A9DE8u, nt_effect);
+    if ((g_orig_summon = psp_dispatch_probe_lookup(0x08850574u))) psp_dispatch_register(0x08850574u, nt_summon);
     g_orig_feathers = psp_dispatch_probe_lookup(0x08854FACu); g_orig_feathers_draw = psp_dispatch_probe_lookup(0x08855438u); g_orig_ripple = psp_dispatch_probe_lookup(0x0885AD38u);
     if (g_orig_feathers && g_orig_feathers_draw && g_orig_ripple) {
         psp_dispatch_register(0x08854FACu, nt_feathers); psp_dispatch_register(0x08855438u, nt_feathers_draw); psp_dispatch_register(0x0885AD38u, nt_ripple);

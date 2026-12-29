@@ -266,6 +266,7 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **Weapons shown** (`named`, `bare_frames`): NT's `rtm/<scene>/*.bin` and `.gepk` name the items of a scene (`w_xxx_NN`) and it shows no other. In a part of a scene that names none of the fighter's own, 012's weapons are hidden (`PART`) and put 10 m under the ground (012's table of shown parts doesn't have Jecht's sword).
   Bartz has none in any scene; Vaan none in the vs pose and defeat; Exdeath, Jecht, Zidane none in the intro's first part. Where NT has one, 012's others are hidden (Bartz's copied axe). `joined` and `left` go before that.
   While all are hidden, the timeline's `effect` events start nothing (`nt_effect`, camera.cpp; offline only, effects draw from a shared random sequence): Bartz's fire of a copied weapon.
+  A timeline's `summon_object` event brings nothing out in any NT scene (`nt_summon`, offline only): only Yuna's 1200 has one, 012's aeon behind her.
 - **`summon`** also carries props with several bones: Bartz's eight chocobo feathers in the intro's second part (`light`: drawn with 012's models too).
   `PSPRECOMP_NT_SCENES_LOG=1` prints which parts 012 itself shows.
   A weapon is placed by the part that sits on the hand alone (`Slots.rigid`): its tassel hangs as retail's does, and counting it turned Zidane's blades 20 degrees.
