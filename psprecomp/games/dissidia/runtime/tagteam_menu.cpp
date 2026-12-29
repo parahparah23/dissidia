@@ -3623,10 +3623,46 @@ const char* pp_footer(bool host, const FfaoRow* rows, int n) {
 bool ffao_me_ready(const FfaoRow* rows, int n, bool host) { if (host || ENV_HOT("PSPRECOMP_TAGTEAM_READYLOOK_OLD")) return false; for (int i = 0; i < n; i++) if (rows[i].kind == 0 && rows[i].local) return rows[i].ready; return false; }
 // A member's READY once pressed: retail's confirmed command bar (Group Battle's Enter Battle: deep blue, light rim, white text), a tick, one sweep at the press
 // and a glow that breathes, so it can't be taken for the plain button under the cursor. PSPRECOMP_TAGTEAM_READYLOOK_OLD=1 = green text on the plain plate.
+// A breathing glow is GPU triangles (MenuLayer::mesh), never a band: a band with a new alpha is a new sprite every frame (25 a frame on the Free-for-all
+// screen, under 120 fps on a RP6), and as a late() band it lay over the windows opened on the screen. PSPRECOMP_MENUGLOW_OLD=1 = the bands.
+bool glow_mesh() { static const bool old = ENV_HOT("PSPRECOMP_MENUGLOW_OLD") != nullptr; return !old && g_layer.has_marks(); }
+using GlowTris = std::vector<dissidia::MenuLayer::Point>;
+// round a rectangle: alpha c.a at its edge, 0 at `reach` outside it, cut `ex` left / right and `ey` above / below
+void glow_ring(GlowTris& v, float x0, float y0, float x1, float y1, float reach, float ex, float ey, LayerColor c) {
+    ex = std::min(ex, reach); ey = std::min(ey, reach);
+    auto pt = [&](float x, float y, float d) { return dissidia::MenuLayer::Point{x, y, LayerColor{c.r, c.g, c.b, c.a * std::max(0.f, 1.f - d / reach)}}; };
+    auto quad = [&](float ax, float ay, float bx, float by, float ox, float oy, float d) {   // the edge a-b, moved out by (ox, oy)
+        for (const auto& p : {pt(ax, ay, 0.f), pt(bx, by, 0.f), pt(bx + ox, by + oy, d), pt(ax, ay, 0.f), pt(bx + ox, by + oy, d), pt(ax + ox, ay + oy, d)}) v.push_back(p); };
+    quad(x0, y0, x1, y0, 0.f, -ey, ey); quad(x0, y1, x1, y1, 0.f, ey, ey); quad(x0, y0, x0, y1, -ex, 0.f, ex); quad(x1, y0, x1, y1, ex, 0.f, ex);
+    for (int k = 0; k < 4; k++) {   // the corners: quarter circles of 8 slices
+        const float sx = k & 1 ? 1.f : -1.f, sy = k & 2 ? 1.f : -1.f, cx = k & 1 ? x1 : x0, cy = k & 2 ? y1 : y0;
+        dissidia::MenuLayer::Point last = pt(cx + sx * ex, cy, ex);
+        for (int i = 1; i <= 8; i++) {
+            const float an = float(i) * 0.19635f, px = reach * std::max(0.f, std::cos(an)), py = reach * std::sin(an), f = std::min({1.f, px > ex ? ex / px : 1.f, py > ey ? ey / py : 1.f});
+            const auto p = pt(cx + sx * px * f, cy + sy * py * f, reach * f);
+            v.push_back(pt(cx, cy, 0.f)); v.push_back(last); v.push_back(p); last = p;
+        }
+    }
+}
+// round la_plate's pointed button (ends at 45 degrees, c = h / 2): alpha c.a at its edge, 0 at 5 outside it, cut 6 above / below
+void glow_plate(GlowTris& v, float x0, float x1, float y, float h, LayerColor c) {
+    const float h2 = h * 0.5f, cy = y + h2, far = 7.07f, top = h2 + 6.f;
+    auto pt = [&](float x, float yy, float a) { return dissidia::MenuLayer::Point{x, yy, LayerColor{c.r, c.g, c.b, c.a * a}}; };
+    for (const float sy : {-1.f, 1.f}) {
+        const float in = cy + sy * h2, out = cy + sy * (h2 + 5.f);
+        for (const auto& p : {pt(x0 + h2, in, 1.f), pt(x1 - h2, in, 1.f), pt(x1 - h2, out, 0.f), pt(x0 + h2, in, 1.f), pt(x1 - h2, out, 0.f), pt(x0 + h2, out, 0.f)}) v.push_back(p);
+        for (const float sx : {1.f, -1.f}) {   // the two pointed ends, mirrored
+            const float tip = sx > 0.f ? x0 : x1;
+            const dissidia::MenuLayer::Point q[5] = {pt(tip, cy, 1.f), pt(tip + sx * h2, in, 1.f), pt(tip + sx * h2, cy + sy * top, 1.f - 6.f * 0.707f / 5.f), pt(tip + sx * (top - far), cy + sy * top, 0.f), pt(tip - sx * far, cy, 0.f)};
+            for (int i = 1; i < 4; i++) { v.push_back(q[0]); v.push_back(q[i]); v.push_back(q[i + 1]); }
+        }
+    }
+}
 void ready_bar(float x0, float x1, float y, float h, int64_t since, float ga) {
+    const bool gm = glow_mesh(); if (gm) { GlowTris v; glow_ring(v, x0, y, x1, y + h, 6.f, 7.f, 7.f, LayerColor{120, 190, 255, ga}); g_layer.mesh(v); }
     g_layer.band(x0 - 7.f, y - 7.f, x1 + 7.f, y + h + 7.f, [&](float x, float yy) {
         const float dx = std::max({x0 - x, x - x1, 0.f}), dy = std::max({y - yy, yy - (y + h), 0.f}), d = std::sqrt(dx * dx + dy * dy);
-        if (d > 0.f) return LayerColor{120, 190, 255, ga * std::clamp(1.f - d / 6.f, 0.f, 1.f)};
+        if (d > 0.f) return gm ? LayerColor{0, 0, 0, 0} : LayerColor{120, 190, 255, ga * std::clamp(1.f - d / 6.f, 0.f, 1.f)};
         const float e = std::min({x - x0, x1 - x, yy - y, y + h - yy}), t = (yy - y) / h;
         if (e < 1.2f) return LayerColor{226, 234, 255, 1.f};
         if (e < 2.2f) return LayerColor{90, 110, 230, 1.f};
@@ -3692,7 +3728,9 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
         g_layer.opacity = keep;
     }
     // rows
-    static const bool mc_old = ENV_HOT("PSPRECOMP_MENUCACHE_OLD") != nullptr; const float glow_p = mc_old ? float((now / 100) % 16) / 16.f : dissidia::MenuLayer::late_old() ? float((now / 125) % 8) / 8.f : float(now % 1000) / 1000.f, glow = 0.5f + 0.5f * std::sin(glow_p * 6.2832f);
+    static const char* const test_p = ENV_HOT("PSPRECOMP_TEST_GLOW_PHASE");   // test aid: the breathing held at this phase (0..1)
+    static const bool mc_old = ENV_HOT("PSPRECOMP_MENUCACHE_OLD") != nullptr; const float glow_p = mc_old ? float((now / 100) % 16) / 16.f : dissidia::MenuLayer::late_old() ? float((now / 125) % 8) / 8.f : float(now % 1000) / 1000.f, glow = 0.5f + 0.5f * std::sin((test_p ? float(std::atof(test_p)) : glow_p) * 6.2832f);
+    GlowTris glows;   // the rows' halos (and Done's), one mesh under whatever is opened on the screen
     float hand_x = -1.f, hand_y = -1.f;
     // The hand points at the field under the cursor (MAIN / JOB / TAG-IN / its JOB / picks 3.. / TEAM / a CPU row's
     // strength), not at the row's left end.
@@ -3711,7 +3749,9 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
             auto halo = [=](float bx0, float by0, float bx1, float by1) { g_layer.band(bx0, by0, bx1, by1, [&](float x, float yv) {
                 const float dx = std::max({xa - x, x - xb, 0.f}), dy = std::max({y - yv, yv - (y + h), 0.f}), d = std::sqrt(dx * dx + dy * dy);
                 if (d <= 0.f) return LayerColor{0, 0, 0, 0}; return LayerColor{gc.r, gc.g, gc.b, ga * std::clamp(1.f - d / 4.5f, 0.f, 1.f)}; }); };
-            if (dissidia::MenuLayer::late_old()) halo(xa - 5.f, y - 4.f, xb + 5.f, y + h + 4.f);
+            const float gs = bi < 1.f ? 24.f * (1.f - bi) : 0.f;
+            if (glow_mesh()) glow_ring(glows, xa + gs, y, xb + gs, y + h, 4.5f, 5.f, 4.f, LayerColor{gc.r, gc.g, gc.b, ga * a * bi});
+            else if (dissidia::MenuLayer::late_old()) halo(xa - 5.f, y - 4.f, xb + 5.f, y + h + 4.f);
             else g_layer.late([=] { halo(xa - 5.f, y - 4.f, xb + 5.f, y); halo(xa - 5.f, y + h, xb + 5.f, y + h + 4.f); halo(xa - 5.f, y, xa, y + h); halo(xb, y, xb + 5.f, y + h); });
         }
         la_plate(xa, xb, y, h, 0, 5.f);
@@ -3799,7 +3839,8 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
                 static const int se = ENV_HOT("PSPRECOMP_TAGTEAM_READYSE_OLD") ? 2 : ENV_HOT("PSPRECOMP_TAGTEAM_READY_SE") ? std::atoi(ENV_HOT("PSPRECOMP_TAGTEAM_READY_SE")) : 8;
                 play_se(nullptr, nullptr, se); std::fprintf(stderr, "[TTREADY] everybody is ready: the host's chime (sound %d)\n", se); } } last_wait = others > 0 ? wait_n : -1;
         if (wait_n == 0) { const float gx0 = b2_, gx1 = b2_ + bw, ga = 0.45f + 0.4f * glow;
-            g_layer.late([=] { g_layer.band(gx0 - 7.f, by - 6.f, gx1 + 7.f, by + bh + 6.f, [&](float x, float yv) {
+            if (glow_mesh()) { if (!g_pp.open && !ce_modal_up() && !jobmenu_up()) glow_plate(glows, gx0, gx1, by, bh, LayerColor{255, 214, 110, ga}); }
+            else g_layer.late([=] { g_layer.band(gx0 - 7.f, by - 6.f, gx1 + 7.f, by + bh + 6.f, [&](float x, float yv) {
                 // (the button's own shape: la_plate's pointed ends, c = min(9, h / 2); d = how far outside it)
                 const float c = std::min(9.f, bh * 0.5f), ex = std::min(x - gx0, gx1 - x), dyc = std::fabs(yv - (by + bh * 0.5f));
                 const float half = bh * 0.5f * std::min(1.f, ex / c), d = (dyc - half) * (ex < c ? 0.707f : 1.f);
@@ -3808,6 +3849,7 @@ void ffao_draw_b(bool host, const FfaoRow* rows, int n, const uint8_t L[10], con
     std::string st = host ? (wait_n ? ("Waiting for " + std::to_string(wait_n) + (wait_n == 1 ? " player" : " players") + " to be ready") : std::string(!g_sps_on ? "Everybody is ready: Done opens the Battle Lobby" : dissidia_tagteam_lobby_preset() ? "Pick your fighters, then Done starts the battle" : "Pick your fighters, then Done opens the Battle Lobby"))
                           : (lobby_busy ? std::string("The host is setting up the match...") : me_ready ? std::string("You are ready: waiting for the host") : std::string("Pick your fighters, then Ready"));
     { const float w = g_layer.text(st, true, 5.2f, 0, 0, LayerColor{0, 0, 0, 0}, true); g_layer.text(st, true, 5.2f, 240.f - w / 2.f, by + bh + 9.f, LayerColor{70, 72, 130, 1.f}); }
+    g_layer.mesh(glows);   // (here, not late(): the hand, the panels and the dialogs come over it)
     if (hand_x >= 0.f && cur_id < 100 && !jobmenu_up() && !g_pp.open && !ce_modal_up()) { la_hand(hand_x, hand_y);
         static const bool hl = ENV_HOT("PSPRECOMP_TAGTEAM_HANDLOG") != nullptr; static int lx = -1, lf = -1; if (hl && (int(hand_x) != lx || g_ffao_fld != lf)) { lx = int(hand_x); lf = g_ffao_fld; std::fprintf(stderr, "[HAND] row id %d field %d: hand at %.0f,%.0f\n", cur_id, g_ffao_fld, hand_x, hand_y); } }
     if (pm) pp_strip(rows, n, bud);
