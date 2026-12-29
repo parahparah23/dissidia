@@ -215,9 +215,10 @@ def pick_fighters(S, cs, rights=None, timeout=60.0):
             seen, end = s, min(hard, time.time() + timeout * sc)
         for c in cs:
             k = st[c.side]
+            own = count(c, r"is this player's own")   # before the state: the list's line comes first in the log, so a taken fighter never goes with an old "picker open" (Circle on the list asks to leave)
             g = x.gb_state(c)
             now = time.time()
-            if count(c, r"is this player's own") > own0[c.side]:
+            if own > own0[c.side]:
                 if not k['done']:
                     k['done'] = True
                     log('%s: fighter picked' % c.side)

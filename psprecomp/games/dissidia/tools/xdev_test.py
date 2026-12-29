@@ -651,9 +651,10 @@ def fill_parties_fast(cs, shots, team_size=5):
             end = time.time() + 60 * max(1.0, m.SCALE)
             last, rights, done_at, tries = 0.0, False, None, 0
             while time.time() < end:
+                more = added(c) > n0   # before the state (mp_fast.pick_fighters: a Circle on the list asks to leave)
                 st = gb_state(c)
                 now = time.time()
-                if added(c) > n0:
+                if more:
                     if done_at is None:
                         done_at = now
                     if st and st[2] == 5 and now - last > 1.5:   # reopened by a late Cross: back to the list
