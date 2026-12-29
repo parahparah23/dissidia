@@ -20,6 +20,7 @@ What is skipped / what is real (docs/testing.md "Fast start" and "Kept on the me
 import argparse
 import os
 import re
+import socket
 import sys
 import time
 
@@ -53,6 +54,20 @@ def fast_env(side, mode, fill=False):
             env['PSPRECOMP_TAGTEAM_FFAMENU_OLD'] = '1'
         ini.append('tagteam_lobby=%d,%d,%d,%s,%s,%s,0,0,0,1' % (lb[0], lb[1], 1 if fill else 0, os.environ.get('MP_LOBBY_STRENGTH', '5'), os.environ.get('MP_LOBBY_STAGE', '0'), os.environ.get('MP_LOBBY_RULES', '0')))   # (MP_LOBBY_STAGE / MP_LOBBY_RULES: debug, the host's stage / rules)
     return env, ini
+
+
+PARTYSEL = 0x09B6DF08   # the Party Select object (PSPRECOMP_TTMENUS_PSDUMP prints it)
+
+
+def guest_word(m, c, addr):
+    """One 32-bit word of the copy's guest memory (the debug socket's R); None when it cannot be read."""
+    try:
+        with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=5) as so:
+            so.sendall(b'R %x 4\n' % addr)
+            f = so.makefile('rb')
+            return int.from_bytes(f.read(4), 'little') if f.readline().startswith(b'OK') else None
+    except OSError:
+        return None
 
 
 class Steps:
@@ -274,6 +289,12 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
         ms = re.findall(r'\[PARTYSEL\] (?:up:|now) party A (\d+), party B (\d+)', c.text())
         return (int(ms[-1][0]), int(ms[-1][1])) if ms else (-1, -1)
     S.wait(lambda: counts(a)[0] >= 0 and counts(b)[0] >= 0, 60, 'Party Select up')
+    # "up" comes before the screen takes the pad: on a slow link it waits for the host's records first, and the Right of "Right, Cross" was lost (28 Dec, mp_rb_slow_link: B in
+    # Party A, 2 : 0, for good). Its state word (+344) is 3 from then on.
+    try:
+        S.wait(lambda: all(guest_word(m, c, PARTYSEL + 0x344) == 3 for c in both), 15, 'Party Select takes the pad')
+    except RuntimeError as e:
+        log('%s: pressing all the same' % e)
     log('Party Select up')
     m.mnap(0.5)
 

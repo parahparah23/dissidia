@@ -7474,12 +7474,24 @@ def check_mp_rb_ts_lead(a, out):
     if not v.check(len(locks) == 4, 'four free port slots (%d)' % len(locks)):
         return v.ok, v.lines
     ps, txts = [], []
-    for k, lock in enumerate(locks):
-        env = dict(os.environ, RBQA_WORK=os.path.abspath(a.work), RBQA_SLOT0=str(lock[0]), RBQA_ENV=';'.join(list(a.env_extra)))
+    def start(k):
+        env = dict(os.environ, RBQA_WORK=os.path.abspath(a.work), RBQA_SLOT0=str(locks[k][0]), RBQA_ENV=';'.join(list(a.env_extra)))
         cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rollback_suite.py'), 'run', '--only', 'net_ts_lead', '--repeats', '1', '--jobs', '1', '--out', os.path.join(out, 'run%d' % k)]
-        ps.append(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env))
+        return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    def too_slow(k):   # the copy ahead gives 3 ms a frame: a PC that draws under 85 % of the 30 fps cannot be caught up with (28 Dec: 18 fps next to two other runs)
+        try:
+            j = json.load(open(os.path.join(out, 'run%d' % k, 'net_ts_lead_r0', 'result.json')))
+            return min((j.get('metrics') or j.get('M') or j)['fps_median'].values()) < 25.5
+        except (OSError, ValueError, KeyError, AttributeError):
+            return False
+    for k in range(4):
+        ps.append(start(k))
         if len(ps) == 2:   # two matches at a time: eight game copies next to other checks overfill a 6 GB card (DrawSync timeouts)
             txts += [p.communicate()[0] for p in ps]; ps = []
+    for k in range(4):
+        if too_slow(k):
+            v.note('run %d: the PC was too slow for this match (under 25.5 of 30 fps): played again, alone' % k)
+            txts[k] = start(k).communicate()[0]
     for lock in locks: lock[1].close()
     for k, txt in enumerate(txts):
         m = re.search(r'\[suite\] (PASS|FAIL|ERROR)\s+net_ts_lead r0 (\[.*?\])', txt)
