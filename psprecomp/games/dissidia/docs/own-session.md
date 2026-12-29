@@ -731,6 +731,13 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
 - 16 Dec, order entries past 9 (`PSPRECOMP_TAGTEAM_ORDER32_OLD`):
   - `order_mark` marked entries 0-9 only (a party's rows). With 12 players a side lists 12+ entries, and FIGHTERS adds up to 3 a player, so entry 10+ never counted as fielded and could come in again. It now marks up to 31 (the bits of `g_order_used`), and `kOrderMax` is 32 (6 players a side x 5 = 30).
   - The late-spawn loop now stops at the extras table's size (`g_extra[10]`, no bound before).
+    Since 29 Dec a tag-in that finds the table full takes the body of a fallen extra (`full_reuse` in `tagteam.cpp`: same actor block, stream pad and camera
+    slot, the new fighter's own driver; log `[TTLOCK] ... the extras table is full: ... takes the body ...`). Before, that fighter never came in ("no loadable
+    reserve member") and the match end waited for it. Opt-out `PSPRECOMP_TAGTEAM_FULLREUSE_OLD=1`.
+  - A slot fighter that is already knocked out no longer counts as a forfeit (`slot_forfeits`): retail sets the forfeit bit on some knock-outs, and the
+    false forfeit made later KOs run the match-ending finish. Opt-out `PSPRECOMP_TAGTEAM_FORFEITKO_OLD=1`.
+  - Players screen: a player without a tag-in had its 3RD pick shown as the tag-in while its party had a free row, so a team mate's later pick changed "its" row
+    and cleared its READY. Only a picked tag-in counts now. Opt-out `PSPRECOMP_TAGTEAM_XASTAG_OLD=1`.
   - New check `mp_order32` (Team 3 vs 3, FIGHTERS 5, 6 copies).
   - o32 (first run) never reached the battle: with 6 players x 5 fighters nearly every fighter is taken and the picker walk stopped on greyed-out ones. New test-aid event `xpick 3|4|5 <char>` (claims a free fighter by id, refused when taken) and harness `--extra-ev` (tries the next free char). The order check uses it.
   - o32c with ORDER32_OLD FAIL, the bug itself: entries 10 and 11 came in twice.

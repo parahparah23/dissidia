@@ -3139,6 +3139,8 @@ int ffao_rows(FfaoRow* out, uint8_t L[10], int* humans) {
         // A party column holds five rows: the third player's tag-in of a column gets none and lives in his beacon only.
         if (static const bool rl_old = ENV_HOT("PSPRECOMP_TAGTEAM_ROWLESS_OLD") != nullptr; !rl_old && r.tag == 0 && r.main && r.main == lr[i].pick_main && lr[i].pick_tag) {
             r.tag = lr[i].pick_tag; static std::map<std::string, int> said; if (int& q = said[r.name]; q != r.tag) { q = r.tag; std::fprintf(stderr, "[ROWLESS] players screen: %s's tag-in char %d has no row, taken from the beacon\n", r.name, r.tag); } }
+        // No tag-in picked: the second own row is a 3RD+ pick. It comes and goes with the team mates' picks (five rows a party) and is no tag-in: taken for one it cleared this player's READY.
+        if (static const bool xt_old = ENV_HOT("PSPRECOMP_TAGTEAM_XASTAG_OLD") != nullptr; !xt_old && r.tag && !lr[i].pick_tag && (r.tag == lr[i].xp[0] || r.tag == lr[i].xp[1] || r.tag == lr[i].xp[2])) { r.tag = 0; r.tag_row = -1; }
         for (int q = 0; q < 3; q++) { r.x[q] = lr[i].xp[q]; r.xj[q] = lr[i].xj[q] & 15; }
         r.ready = lr[i].ready; r.job = lr[i].job; r.job_tag = lr[i].job_tag; r.team = lr[i].team; r.icon = lr[i].icon;   // the others' jobs come in their beacons (live); his own are read from his row table entries (byte 2: the game carries them into the battle's team record)
         if (r.local && (r.party == 0 || r.party == 1)) {

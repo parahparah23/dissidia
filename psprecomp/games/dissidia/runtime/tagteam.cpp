@@ -10601,6 +10601,39 @@ bool slot_take(const Late& l, uint32_t S, uint32_t foe, uint32_t cpu_side) {
                  dissidia_battle_age() / 60.0f, char_label(l.charId, true).c_str(), l.driver, slot, char_label(mate, true).c_str(), now, hp);
     return true;
 }
+// Online every tag-in of an extra makes a new body and the extras table holds ten (g_extra): with six players of three or more fighters the later ones
+// never came in ("no loadable reserve member"), and while such a tag-in was pending the match was not decided. With the table full the newcomer takes the
+// fallen one's own body, like the tag-in menu does with a standing one. PSPRECOMP_TAGTEAM_FULLREUSE_OLD=1: nobody comes in.
+bool extras_full() { return g_nextra >= static_cast<int>(sizeof g_extra / sizeof g_extra[0]); }
+bool full_reuse_on() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FULLREUSE_OLD") != nullptr; return !old && comms_handover(); }
+bool full_reuse_ready(uint32_t a) {   // its fall is over and it is parked
+    const Extra* e = extra_of(a);
+    if (!e || !e->started || !ok(a, 0x12D0) || !is_down(a) || is_slot_fighter(a) || is_rebuilding(a) || a == g_entrant) return false;
+    for (const auto& pk : g_park) if (pk.first == a) return false;
+    return true;
+}
+bool full_reuse(DownRec& d, int charId, uint32_t anchor, uint32_t foe) {
+    Extra& e = *extra_of(d.actor);
+    int drv = -1, c2 = 0;
+    if (!g_cputag_call && g_ffaown_take >= 0) for (int sd = 0; sd < 2 && !c2; sd++) c2 = comms_next_char(sd, &drv, true, g_ffaown_take);
+    else if (!g_cputag_call) c2 = comms_next_char(static_cast<int>(d.side), &drv, true);
+    const bool was_human = e.driver >= 0;
+    const int idx = static_cast<int>(&e - g_extra);
+    e.driver = drv;
+    const uint32_t mgr = dissidia_camera_manager(), lb = rd(e.actor + ACT_LOCKBLK);
+    if (drv >= 0 && mgr && ok(lb, 0x200)) for (uint32_t k = 4; k < 8 && e.camslot < 0; k++) if (!rd(mgr + 0x6D0u + 4u * k)) { wr(mgr + 0x6D0u + 4u * k, lb); e.camslot = static_cast<int>(k); gw_b(g_ram, psp_off((lb + 0x125u))) = 0; }   // (the rebuild carries the slot over to the new lock block)
+    RebuildAs as_(drv);
+    if (!reuse_parked(e, charId, anchor, foe)) { std::fprintf(stderr, "[TAGTEAM] t=%.1fs %s can't take the body of %08X: nobody comes in\n", dissidia_battle_age() / 60.0f, char_label(charId, true).c_str(), e.actor); return false; }
+    RebuildJob& j = g_rebuild.back();
+    if (const uint32_t ct = rd(e.actor + 0x5A0u); drv >= 0 && e.pad && ok(ct, 0x50)) {
+        std::vector<const NetPlayer*> ps = players_sorted(g_snap);
+        wr(ct + 0x40u, e.pad); dissidia_ttnet_set_stream_pad(2 + idx, e.pad, ct); j.drive = 1;
+        if (drv < static_cast<int>(ps.size())) dissidia_ttnet_set_driver(2 + idx, ps[static_cast<size_t>(drv)]->mac, dissidia_ttnet_frame());
+    } else if (was_human) j.drive = 2;
+    j.flags = static_cast<uint8_t>(drv >= 0 && drv == my_player_index() ? (j.flags | 4u) : (j.flags & ~4u));
+    std::fprintf(stderr, "[TTLOCK] t=%.1fs the extras table is full: %s (order char %d, player %d) takes the body %08X of extra %d\n", dissidia_battle_age() / 60.0f, char_label(charId, true).c_str(), c2, drv, e.actor, idx);
+    return true;
+}
 void queue_member(DownRec& d, int charId) {
     side_entry_mark(d.side, dissidia_battle_age());
     uint32_t anchor = 0, foe = 0;
@@ -10612,6 +10645,7 @@ void queue_member(DownRec& d, int charId) {
         for (int i = 0; i < g_nextra && !p; i++) if (reusable(g_extra[i], d.side)) p = &g_extra[i];
         if (p && reuse_parked(*p, charId, anchor, foe)) { note_called(team_of(d.side), fsb_player(d.actor)); if (team_of(d.side) == 0) sp_mark(charId, true); return; }
     }
+    if (extras_full() && full_reuse_on()) { if (full_reuse(d, charId, anchor, foe) && !g_cputag_call) { note_called(team_of(d.side), fsb_player(d.actor)); if (team_of(d.side) == 0) sp_mark(charId, true); } return; }
     // the side whose record holds the CPU brain settings: the one with a CPU control type (not "the side that is not the local player": in a lock-step
     // battle that differs per machine), else side 1 (both players: spawn_fighter falls back to the default CPU settings either way)
     uint32_t cpu_side = 1u; for (uint32_t sd = 0; sd < 2; sd++) if (rdh(REC_BASE + 4192u * sd + 3892u) != 0) { cpu_side = sd; break; }
@@ -12146,9 +12180,9 @@ void ko_oneround() {
         const int otc = (!ftg && !ctc && !rtc) ? ffaown_peek(d.actor) : 0;   // online FFA: a human extra's own tag-in (his next row)
         const int oto = otc ? extra_of(d.actor)->driver : -1;
         const bool has_res = (ctc || otc || rtc) ? true : ftg ? fcid != 0 : (reserve_left(team_of(d.side)) > 0 && !ffares_on());
-        if (g_nextra < 10 && has_res && age - d.since >= 90.f) preload_member(rtc ? rtc : ctc ? ctc : otc ? otc : ftg ? fcid : next_member_char(team_of(d.side), false), age, std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age);
-        if (!exb_busy() && age - std::max(d.since, g_side_entry[d.side & 1u]) >= call_in_delay() && has_res && !entrance_busy()) {   // somebody came in meanwhile: the wait started again; never during another entrance
-            const int cid = g_nextra < 10 ? (rtc ? rtc : ctc ? ctc : otc ? otc : ftg ? fcid : next_member_char(team_of(d.side), false)) : 0;
+        if ((!extras_full() || full_reuse_on()) && has_res && age - d.since >= 90.f) preload_member(rtc ? rtc : ctc ? ctc : otc ? otc : ftg ? fcid : next_member_char(team_of(d.side), false), age, std::max(d.since, g_side_entry[d.side & 1u]) + call_in_delay() - age);
+        if (!exb_busy() && age - std::max(d.since, g_side_entry[d.side & 1u]) >= call_in_delay() && has_res && !entrance_busy() && (!extras_full() || !full_reuse_on() || full_reuse_ready(d.actor))) {   // somebody came in meanwhile: the wait started again; never during another entrance
+            const int cid = !extras_full() || full_reuse_on() ? (rtc ? rtc : ctc ? ctc : otc ? otc : ftg ? fcid : next_member_char(team_of(d.side), false)) : 0;
             if (cid && rtc) {   // rotation: a player's seat comes in as his own (his first row, he drives it); a CPU seat as a CPU of the host's strength, with that seat
                 rot_reset_gen(); rot_back_push(d.actor, age); g_rot_back.erase(rseat); g_rot_next.erase(rseat); g_rot_called.insert(rseat); const int hum = dissidia_tagteam_humans_now();
                 if (!rotback_on() || (!g_rot_in.count(rseat) && !g_rot_seat_key0.count(rseat))) g_rot_in[rseat] = cid; rot_row_tag(rseat, cid); std::fprintf(stderr, "[ROTATE] t=%.1fs %08X (team %d) fell: waiting seat %d (%s, %s) comes in\n", age / 60.0f, d.actor, fighter_team(d.actor), rseat, rseat < hum ? "player" : "CPU", char_label(cid, true).c_str());
@@ -12284,8 +12318,11 @@ bool ko_gone(uint32_t a) { return ok(a, 0x12D0) && !alive(a) && parked_out(a) &&
 uint32_t last_one_up() { uint32_t f[8], w = 0; const int n = all_fighters(f); for (int i = 0; i < n; i++) if (ok(f[i], 0x12D0) && alive(f[i]) && !parked_out(f[i])) { if (w) return 0; w = f[i]; } return w; }
 // Is the lethal HP a slot fighter has just taken a mid-battle KO (the match goes on)? Used by the finish start and by the sound stops of the phase change (0888B21C), which run before it.
 uint32_t slot_forfeits(uint32_t* k_out = nullptr) {   // a pad-driven slot fighter with live HP and retail's forfeit bit ([FFAFORFEIT], ffa_held_ko_only), 0 = none
+    static const bool ko_old = ENV_HOT("PSPRECOMP_TAGTEAM_FORFEITKO_OLD") != nullptr;
     const uint32_t m0 = rd(0x089CA0B0u), m1 = rd(0x089CA0B4u);
     for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k);
+        // (one already knocked out keeps HP 1 after a KO of the flow and may carry that bit for good: every later finish was then taken for the match's)
+        if (!ko_old && ok(a, 0x12D0) && (g_ko_mark.count(a) || is_down(a) || std::find(g_ffa_down.begin(), g_ffa_down.end(), a) != g_ffa_down.end())) continue;
         if (ok(a, 0x12D0) && hp_eff(a) > 0 && pad_driven(a) && ((rd(a + 0x388u) & m0) || (rd(a + 0x38Cu) & m1))) { if (k_out) *k_out = k; return a; } }
     return 0;
 }

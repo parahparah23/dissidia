@@ -54,6 +54,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--ffa-teams', type=int, default=4, help='free-for-all: the most teams the players screen holds (6 with our own teams, 15 Dec; four -> six is one press)')
     ap.add_argument('--old-party', action='store_true', help='free-for-all: the old Party Select presses (PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD runs)')
     ap.add_argument('--tag', action='store_true', help='free-for-all: every human also picks a tag-in')
+    ap.add_argument('--late-pick', type=int, default=-1, help='with --pick-order / --extra-copies leaving this copy index out: it picks its fighters only after the copies before it pressed READY')
     ap.add_argument('--teams-first', action='store_true', help='the --my-team teams are set before the --extra picks, and each copy waits up to 15 s for its first wish: a fighter of the other team is free then, whoever picks first')
     ap.add_argument('--extra', type=int, default=0, help='Teams mode with the host\'s FIGHTERS above 2 (16 Dec, #232; env PSPRECOMP_TAGTEAM_TEST_FPP): every human picks this many more fighters (3rd..) after the tag-in (event pick 3.., then Down 2+k and the copy index in Rights in the picker)')
     ap.add_argument('--extra-copies', default='', help='with --extra: comma list of the copy indexes that pick fighters 3.. (default: every copy; 16 Dec, party panel: unequal shares of the team budget)')
@@ -836,7 +837,12 @@ def ffa_flow(a, cs, S, out):
             if not goto(A, 101): raise RuntimeError('no DONE row')
             S.press(A, 'cross', gap=1.0)   # (round 5: before anybody is ready DONE must do nothing)
         m.mnap(1.5); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'g2_A_done_not_ready'); m.shot(cs[-1], out, ('r%d_' % rnd if rnd else '') + 'g2_%s_not_ready' % cs[-1].side)
-        for c in cs[1:]:   # the setup list re-opened under the cursor (back to row 1) and ate the Cross: each READY is confirmed by its log line, retried
+        for i, c in enumerate(cs[1:], 1):   # the setup list re-opened under the cursor (back to row 1) and ate the Cross: each READY is confirmed by its log line, retried
+            if i == a.late_pick and rnd == 0:
+                pick_main(i, c)
+                if a.tag and tag_on(i): pick_tag(i, c)
+                if a.extra: extras(i, c)
+                f.log('%s: picked after the others were READY' % c.side)
             for attempt in range(6):
                 n0 = f.count(c, r'free-for-all: READY on')
                 if EV:

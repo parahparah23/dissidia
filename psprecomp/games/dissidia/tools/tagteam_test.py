@@ -1363,7 +1363,7 @@ CHASE2_OLD = 'PSPRECOMP_TAGTEAM_CHASE2_OLD=1'
 CHASE2_ENV = ['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_HEAL=1', 'PSPRECOMP_TAGTEAM_FORCECHASE=slot1', 'PSPRECOMP_TAGTEAM_FORCECHASE_FOE=slot0', 'PSPRECOMP_TAGTEAM_FORCECHASE_NOGATE=1',
               'PSPRECOMP_TAGTEAM_FORCECHASE_AT=16,22,28,34', 'PSPRECOMP_TAGTEAM_FORCECHAIN=16.2,22.2,28.2,34.2']
 
-
+CHASE7_ENV = ['PSPRECOMP_TAGTEAM_FORCECHASE_AT=16,20,24,28,32,36,40', 'PSPRECOMP_TAGTEAM_FORCECHAIN=16.2,20.2,24.2,28.2,32.2,36.2,40.2']   # online: a pair runs side by side and in full only 6-8 times in 10 (29 Dec: all four pairs missed), so seven in the same time
 CHASE3_ENV = ['PSPRECOMP_TAGTEAM_FORCECHASE_AT=24,30,36', 'PSPRECOMP_TAGTEAM_FORCECHAIN=24.2,24.4,30.2,30.4,36.2,36.4']   # three pairs (3v3; its entrance scenes end near 19 s)
 
 
@@ -1531,7 +1531,7 @@ def mp_chase(mode='team2', env=(), env_a=(), env_b=(), want=None, secs=45):
         cmd = [sys.executable, os.path.join(here, 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--mode', mode, '--net', 'lan', '--slow', 'none', '--kolist', 'none', '--lpress', 'none', '--secs', str(secs), '--min-frames', '300',
                '--hands-off', '17']   # (28 Dec: a pad's hit KO'd a 935 HP team mate at 15.5 s, before the chases at 16 s: no second pair)
         if env_b: cmd += ['--env-b', ' '.join(env_b)]
-        cmd += ['--slot', str(lock[0]), '--out', out, '--env', ' '.join(CHASE2_ENV + ['PSPRECOMP_TAGTEAM_TEST_HEAL=3'] + list(env) + list(a.env_extra))]   # (=3: a 935 HP fighter fell to one hit before the pairs, 29 Dec)
+        cmd += ['--slot', str(lock[0]), '--out', out, '--env', ' '.join(CHASE2_ENV + CHASE7_ENV + ['PSPRECOMP_TAGTEAM_TEST_HEAL=3'] + list(env) + list(a.env_extra))]   # (=3: a 935 HP fighter fell to one hit before the pairs, 29 Dec)
         if env_a: cmd += ['--env-a', ' '.join(env_a)]
         r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MPD_ALLOW_RESYNC='1') if want else None)
         lock[1].close()
@@ -6023,7 +6023,9 @@ def check_mp_order32(a, out):
     """16 Dec (#232): order entries past 9. A side's order list holds every player's main, tag-in and FIGHTERS picks (Team 3 vs 3 with the host's limit 5:
     15 entries a side), but order_mark marked entries 0-9 only, so entry 10+ never counted as fielded and could come in again. 6 copies, low HP, a long fight:
     asserts an entry past 9 was marked ([ORDER32]), no entry of a side comes in twice, the same entries on every copy, NETSYNC 0.
-    PSPRECOMP_TAGTEAM_ORDER32_OLD=1 (--env) fails it (no [ORDER32] line; entries past 9 repeat)."""
+    PSPRECOMP_TAGTEAM_ORDER32_OLD=1 (--env) fails it (no [ORDER32] line; entries past 9 repeat). 29 Dec: more than ten extras in one battle, the later tag-ins take a fallen body
+    (PSPRECOMP_TAGTEAM_FULLREUSE_OLD=1 fails it), and a knocked-out slot fighter is no forfeit (PSPRECOMP_TAGTEAM_FORFEITKO_OLD=1). Copy D has no tag-in and F picks only after the others
+    are READY: D stays READY (PSPRECOMP_TAGTEAM_XASTAG_OLD=1 clears it, its 3RD pick was shown as its tag-in while the party had a free row)."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -6032,7 +6034,7 @@ def check_mp_order32(a, out):
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_PARTYPANEL_OLD=1', 'PSPRECOMP_TAGTEAM_TEST_FPP=5', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1'] + list(a.env_extra))
     sides = 'ABCDEF'
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team3', '--battle', '--n', '6',
-           '--my-team', ','.join('%s:%d' % (c, i & 1) for i, c in enumerate(sides)), '--tag', '--extra', '3', '--extra-ev', '--secs', '420', '--fight', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--my-team', ','.join('%s:%d' % (c, i & 1) for i, c in enumerate(sides)), '--teams-first', '--tag', '--tag-copies', '0,1,2,4,5', '--extra', '3', '--extra-ev', '--pick-order', '0,1,2,3,4', '--extra-copies', '0,1,2,3,4', '--late-pick', '5', '--secs', '420', '--fight', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=2400)
         if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
@@ -6045,6 +6047,12 @@ def check_mp_order32(a, out):
     v.check(any('[ORDER32]' in l for l in L['A']), 'copy A: an order entry past 9 was marked fielded ([ORDER32])')
     v.check(len(ent['A']) == len(set(ent['A'])), 'copy A: no order entry comes in twice (%s)' % ent['A'])
     v.check(bool(ent['A']) and all(ent[c] == ent['A'] for c in sides), 'every copy brings in the same order entries (%d on A)' % len(ent['A']))
+    lost = [l.strip()[:120] for l in L['A'] if 'no loadable reserve member' in l]   # (29 Dec: the table of ten extras was full, the tag-in never came)
+    v.check(not lost, 'copy A: every tag-in came in (%s; %d took a fallen body)' % (lost[:2], sum('the extras table is full' in l for l in L['A'])))
+    late = [c for c in sides if any('my row changed: READY cleared' in l for l in L[c])]
+    v.check(not late, "nobody lost READY to a team mate's late pick (%s)" % late)
+    forf = [l.strip()[:120] for l in L['A'] if '[FFAFORFEIT]' in l]
+    v.check(not forf, 'copy A: nobody knocked out was taken for a forfeit (%s)' % forf[:1])
     for c in sides:
         nm = [re.search(r'NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l) for l in L[c]]; nm = [m for m in nm if m]
         v.check(bool(nm) and int(nm[-1].group(2)) == 0 and int(nm[-1].group(1)) > 300, 'copy %s: NETSYNC mismatched %s' % (c, nm[-1].group(2) if nm else 'no count'))
