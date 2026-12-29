@@ -200,6 +200,14 @@ class Slots:
         P = self.old(s)
         return (np.c_[P, np.ones(len(P))] @ np.linalg.inv(M).T)[:, :3]
 
+    def placed(self, s):
+        """how the NT model in slot s lies on its bone -> (turn, shift): a point p of the model (NT's axes) is at turn @ p * scale + shift"""
+        M = np.linalg.inv(self.M(hand_bone(self.new[s].weights)))
+        co = self.model[s].co
+        X = np.linalg.lstsq(np.c_[co, np.ones(len(co))], (np.c_[self.new[s].co, np.ones(len(co))] @ M.T)[:, :3], rcond=None)[0]
+        u, _, v = np.linalg.svd(X[:3].T)
+        return u @ np.diag([1, 1, np.sign(np.linalg.det(u @ v))]) @ v @ to_world(np.eye(3)).T, X[3]
+
     def _held(self, s, bone):
         """the longest piece in s onto `bone` (the shaft in the hand; the plume stays on the bone 012 dangles it from)"""
         m = self.new[s]
@@ -274,6 +282,8 @@ class Slots:
             h = self.hand(slot)
             Q = (np.c_[m.co, np.ones(len(m.co))] @ np.linalg.inv(self.M(h)).T)[:, :3]
             self.put(slot, m, Q, h)
+            self.model[slot] = item.copy()
+            self.model[slot].co = item.co[used]
         if hilt is None:
             return part(s, np.ones(len(item.tri), bool))
         lab = _pieces(item)

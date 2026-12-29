@@ -89,6 +89,18 @@ std::string stem_of(const std::string& path) {   // "obj/P_GST130_2P.gmo" -> "P_
     return u.substr(4, u.size() - 8);
 }
 
+int g_side = 0;   // the player's side at the last served_retail
+
+bool served_retail(uint8_t* rd, const std::string& s) {   // model s gets its retail version: only the other side's fighter uses it
+    if (!g_on || !g_retail.count(s)) return false;
+    g_side = 0;
+    if (psp_adhoc_in_session()) {   // online: this copy's own fighter (the game's net object); a watcher keeps every model
+        g_side = dissidia_comm_local_side();
+        if (g_side < 0) return false;
+    }
+    return !side_names(rd, static_cast<uint32_t>(g_side)).count(s) && side_names(rd, static_cast<uint32_t>(1 - g_side)).count(s);
+}
+
 }  // namespace
 
 void dissidia_player_models_register() {
@@ -97,6 +109,10 @@ void dissidia_player_models_register() {
     g_on = e && e[0] ? e[0] != '0' : psp_mod_option_on(kOpt);
     if (g_on) std::fprintf(stderr, "[PMODELS] HD models for the player only: on\n");
 }
+
+/// The names of the models a side of the battle setup uses, fighter and assist ("P_GST130_2P"), and whether one gets its retail version.
+std::set<std::string> dissidia_side_models(uint8_t* rd, uint32_t side) { return side_names(rd, side); }
+bool dissidia_model_served_retail(uint8_t* rd, const std::string& name) { return served_retail(rd, name); }
 
 bool dissidia_player_models_on() { return g_on; }
 
@@ -115,17 +131,7 @@ void dissidia_player_models_set_retail(const std::vector<dissidia::Override>& ov
 uint32_t dissidia_player_models_redirect(uint8_t* rd, const std::string& path) {
     if (!g_on || g_retail.empty()) return 0;
     const std::string s = stem_of(path);
-    if (s.empty()) return 0;
-    auto it = g_retail.find(s);
-    if (it == g_retail.end()) return 0;
-    int me = 0;
-    if (psp_adhoc_in_session()) {   // online: this copy's own fighter (the game's net object); a watcher keeps every model
-        me = dissidia_comm_local_side();
-        if (me < 0) return 0;
-    }
-    const std::set<std::string> mine = side_names(rd, static_cast<uint32_t>(me));
-    if (mine.count(s)) return 0;
-    if (!side_names(rd, static_cast<uint32_t>(1 - me)).count(s)) return 0;
+    if (s.empty() || !served_retail(rd, s)) return 0;
     if (!g_block) {
         g_block = psp_kmem_bump_alloc_named(static_cast<uint32_t>(g_retail.size() * 12u + 64u), "PLAYER_MODELS_RETAIL");
         if (!g_block) { std::fprintf(stderr, "[PMODELS] no guest memory for the retail entries: off\n"); g_on = false; return 0; }
@@ -136,6 +142,6 @@ uint32_t dissidia_player_models_redirect(uint8_t* rd, const std::string& path) {
             g_guest[kv.first] = a; a += 12;
         }
     }
-    std::fprintf(stderr, "[PMODELS] %s: the other side's fighter, retail model (this copy plays side %d%s)\n", path.c_str(), me, psp_adhoc_in_session() ? ", online" : "");
+    std::fprintf(stderr, "[PMODELS] %s: the other side's fighter, retail model (this copy plays side %d%s)\n", path.c_str(), g_side, psp_adhoc_in_session() ? ", online" : "");
     return g_guest[s];
 }

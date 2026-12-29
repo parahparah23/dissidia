@@ -1,0 +1,343 @@
+"""NT's intro, victory and defeat scenes (body and camera) as 012 motions, read from the player's own NT install.
+
+NT: rtm/p_<code>_<event>/Event_..._Motion.motpack = u32 count, (u32 offset, u32 size) per clip, G2A clips (ntmod.g2a), 30 fps:
+one-bone clips are the camera, one per shot in order (pos = the point it looks at, rot = the eye, in cm; scale = roll and vertical
+field of view, radians); then the body clips, one per shot for each line of speech. Events: 10000 / 10100 the intro's first part (75
+frames), 20000 .. 30100 its closing one (110), 40000 victory, 50000 defeat. Bones 21 / 22 carry the weapons.
+012: scripts 1100 / 1200 / 1210 pick the body motions (objx section 7); bone camera_include of obj/d_<code>.gmo is the camera (eye =
+its place, looks along -Z, Z scale = vertical field of view in degrees; docs/battle-engine/intro-camera.md, finish.md).
+
+The NT body motions go after 012's own in every costume's GMO, named NT_<012 motion>, so a runtime that does not know them plays 012's.
+p_<code>.scenes next to the models is the camera rig with NT's shots; the runtime swaps both in (runtime/nt_scenes.cpp).
+"""
+import re
+import struct
+
+import numpy as np
+
+from . import fit as F, g1m, g2a, motion
+from .mesh import to_world
+
+PREFIX = 'NT_'
+VICTORY, DEFEAT, INTRO = 1200, 1210, 1100
+EVENTS = {INTRO: (('10100', '10000'), ('30100', '20100', '30000', '20000')), VICTORY: (('40000',),), DEFEAT: (('50000',),)}   # each part's versions
+CAMERAS = {VICTORY: '_010A', DEFEAT: '_020A'}
+# the intro's shots (name, first, last frame): the player's own (2000, kIntroTicks in runtime/nt_scenes.cpp); the enemy's wide one lasts
+# 63 frames, the close one follows it
+INTRO_SHOTS = (('_200A', 0, 185), ('_201A', 0, 70), ('_202A', 63, 115))
+WEAPONS = {'r_wep': ('bone_22', 'RightHand'), 'l_wep': ('bone_21', 'LeftHand')}
+
+
+def pack(data):
+    """a motpack -> its clips"""
+    n, = struct.unpack_from('<I', data)
+    at = struct.unpack_from('<%dI' % (2 * n), data, 4)
+    return [g2a.Anim(data[at[2 * i]:]) for i in range(n)]
+
+
+def shots(clips):
+    """-> (camera clips, the first body clip of each: as long as its shot or a little longer)"""
+    cams = [c for c in clips if len(c.bones) == 1]
+    left, bodies = [c for c in clips if len(c.bones) > 30], []
+    for c in cams:
+        b = next((x for x in left if -1 <= x.frames - c.frames <= 12), None)
+        if b is None:
+            return [], []
+        left = left[left.index(b) + 1:]
+        bodies.append(b)
+    return cams, bodies
+
+
+def quats(R):
+    """(n, 3, 3) rotations -> xyzw"""
+    from scipy.spatial.transform import Rotation
+    return Rotation.from_matrix(R).as_quat()
+
+
+def _undo(M):
+    """inverse of a bone's matrix; one that 012 hides by a scale of 0 counts as unscaled"""
+    M = np.array(M, float)
+    s = np.linalg.norm(M[..., :3, :3], axis=-2)
+    flat = np.any(s < 1e-6, axis=-1)
+    M[flat, :3, :3] = np.eye(3)
+    return np.linalg.inv(M)
+
+
+def _turn(M):
+    u, _, v = np.linalg.svd(M)
+    return u @ np.diag([1, 1, np.sign(np.linalg.det(u @ v))]) @ v
+
+
+def _values(clip, bone, kind, frames):
+    return np.array([clip._value(*clip.bones[bone][kind], float(f)) for f in frames])
+
+
+def nt_worlds(sk, clip, n):
+    """the skeleton's world matrices in frames 0 .. n-1: (n, bones, 4, 4)"""
+    out = np.zeros((n, len(sk.bones), 4, 4))
+    for i, b in enumerate(sk.bones):
+        bid = int(b.name[5:])
+        ch = clip.bones.get(bid, {})
+        M = np.zeros((n, 4, 4))
+        M[:, 3, 3] = 1
+        M[:, :3, :3] = [g1m.qmat(g2a._axis_angle_quat(v)) for v in _values(clip, bid, 'rot', range(n))] if 'rot' in ch else g1m.qmat(b.rot)
+        M[:, :3, 3] = _values(clip, bid, 'pos', range(n)) if 'pos' in ch else b.pos
+        out[:, i] = M if b.parent < 0 else out[:, b.parent] @ M
+    return out
+
+
+def camera(clips, k):
+    """-> eye (n, 3), rotation (n, 3, 3) looking along -Z, vertical field of view in degrees"""
+    v = {q: np.concatenate([_values(c, next(iter(c.bones)), q, range(c.frames)) for c in clips]) for q in ('pos', 'rot', 'scale')}
+    eye = v['rot'] * k
+    z = eye - v['pos'] * k
+    z /= np.linalg.norm(z, axis=1, keepdims=True)
+    x = np.cross([0, 1.0, 0], z)
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+    y = np.cross(z, x)
+    c, s = np.cos(v['scale'][:, :1]), np.sin(v['scale'][:, :1])
+    return eye, np.stack([x * c + y * s, y * c - x * s, z], -1), np.degrees(v['scale'][:, 1])
+
+
+def in_view(sk, head, cams, bodies):
+    """how much of the time the head is in the picture, its end counting double"""
+    eye, R, fov = camera(cams, 1.0)
+    n = len(eye)
+    h = np.concatenate([nt_worlds(sk, b, c.frames)[:, head, :3, 3] for b, c in zip(bodies, cams)]) + [0, 10, 0]
+    v = np.einsum('nji,nj->ni', R[:n], h - eye[:n])
+    reach = -v[:, 2] * np.tan(np.radians(fov[:n]) / 2)
+    ok = (v[:, 2] < 0) & (abs(v[:, 1]) < 0.95 * reach) & (abs(v[:, 0]) < 0.95 * reach * 16 / 9)
+    return (ok.mean() + 2 * ok[-n // 3:].mean()) / 3
+
+
+def cuts(lengths, n):
+    """the frames to write for shots of these lengths, n frames in all -> (source frames, their times): a shot's last picture stays until
+    just before the next one's first, so nothing is blended across a cut"""
+    at = [int(c) for c in np.cumsum(lengths)[:-1] if 0 < c < n]
+    src = sorted(list(range(n)) + [c - 1 for c in at])
+    return np.array(src), np.array([k + 0.98 if i and src[i - 1] == k else float(k) for i, k in enumerate(src)])
+
+
+def lag(want, stiff=60.0, damp=9.0, dt=1 / 30, steps=4):
+    """unit directions (n, 3) followed by a damped spring, so a wing or a strand trails the body"""
+    out, d, v = [], want[0].copy(), np.zeros(3)
+    for w in want:
+        for _ in range(steps):
+            v += (stiff * (w - d) - damp * v) * dt / steps
+            d = d + v * dt / steps
+            d /= np.linalg.norm(d)
+        out.append(d)
+    return np.array(out)
+
+
+class Retarget:
+    """a recipe's NT skeleton on the 012 skeleton of a built body"""
+
+    def __init__(self, sk, recipe, ch, hand_points, weapons=None):
+        self.sk, self.ch, self.recipe = sk, ch, recipe
+        self.weapons = weapons or {}                         # {'r_wep': Slots.placed of the weapon on it}
+        ren, canon = recipe['renames'], recipe['canonical']
+        idx = {ren.get(b.name, b.name): i for i, b in enumerate(sk.bones)}
+        inv = {v: k for k, v in canon.items()}
+        self.idx, self.names = idx, {b.name: i for i, b in enumerate(ch.bones)}
+        self.bind = np.linalg.inv(motion.bind_rest(ch))
+        src = {n: to_world(sk.bones[i].abs_pos) for n, i in idx.items()}
+        G = lambda n: to_world(self.bind[self.names[n]][:3, 3])
+        T = F.facing_and_size(lambda n: src[inv[n]], G)
+        maps = F.build_maps(lambda n: T[:3, :3] @ src[inv[n]] + T[:3, 3], G, hand_points(sk, ren, canon, T))
+        C = np.array([to_world(e) for e in np.eye(3)]).T
+        # 012 bone -> (NT bone, the turn that laid NT's rest limb on 012's when the body was fitted)
+        self.map = {self.names[g]: (idx[inv[n]], C.T @ _turn(maps[n][:3, :3] @ T[:3, :3]) @ C)
+                    for n, g in F.WEIGHT_MAP.items() if g in self.names}
+        for side, q, o in (('Left', 'l_', -1), ('Right', 'r_', 0)):
+            hand = self.map[self.names[q + 'hand']][1]
+            for g, b in ((q + 'fing3b', 34 + o), (q + 'fing1a', 54 + o)):
+                if g in self.names and 'bone_%d' % b in idx:
+                    self.map[self.names[g]] = (idx['bone_%d' % b], hand)
+            if q + 'toe' in self.names and side + 'ToeBase' in idx:
+                self.map[self.names[q + 'toe']] = (idx[side + 'ToeBase'], np.eye(3))
+        self.rest = np.stack([b.matrix() for b in sk.bones])
+        self.hips = idx['Hips']
+        self.k = self.bind[self.names['hip']][1, 3] / self.rest[self.hips][1, 3]
+        self.C = C
+
+    def _chain(self, w, chain):
+        """an animated NT bone chain as one stiff piece: its turn from rest in each frame (n, 3, 3), None if the clips leave it still"""
+        a, m, b = (self.idx[x] for x in (chain[0], chain[len(chain) // 2], chain[-1]))
+        if np.ptp((np.linalg.inv(w[:, self.sk.bones[a].parent]) @ w[:, b])[:, :3, 3], axis=0).max() < 0.5:
+            return None
+        D = w[:, m, :3, :3] @ self.rest[m][:3, :3].T
+        way = self.rest[b][:3, 3] - self.rest[a][:3, 3]
+        return np.stack([F._rot3(d @ way, q) @ d for d, q in zip(D, w[:, b, :3, 3] - w[:, a, :3, 3])])
+
+    def _strand(self, nt):
+        """the NT bones hanging from a side strand's first one"""
+        out, i = [nt], self.idx[nt]
+        while (i := next((k for k, b in enumerate(self.sk.bones) if b.parent == i), None)) is not None:
+            out.append(self.sk.bones[i].name)
+        return out[:-1] if len(out) > 2 else out
+
+    def _wings(self):
+        """012 wing bone -> (the turn from 012's spread rest back to NT's folded one, its NT bones), from the recipe's `repose`"""
+        out = {}
+        for sp in self.recipe.get('repose') or []:
+            if not all(b in self.idx for b in sp['nt']) or not all(g in self.names for g in sp['game']):
+                continue
+            nt = lambda b: self.rest[self.idx[b]][:3, 3]
+            a, b = (self.names[g] for g in sp['game'])
+            along = self.bind[b][:3, 3] - self.bind[a][:3, 3]
+            up = F._rot3(along, nt(sp['mid']) - nt(sp['nt'][0]))
+            cut = sp['nt'].index(sp['mid'])
+            out[a] = up, sp['nt'][:cut + 1]
+            out[b] = F._rot3(up @ along, nt(sp['nt'][-1]) - nt(sp['mid'])) @ up, sp['nt'][cut:]
+        return out
+
+    def body(self, name, clips, lengths, loop, like, at):
+        """the clips one after the other, each for its shot's length, as one motion; bones NT has no match for stand as in 012's motion `like` at frame `at` (the
+        springs then swing the cloth)"""
+        from dfx.motion_encode import build_motion
+        w = np.concatenate([nt_worlds(self.sk, c, k) for c, k in zip(clips, lengths)])
+        n, bones, N = len(w), self.ch.bones, self.names
+        still = motion.poses(self.ch, like, np.array([float(at)]))[0]
+        wings = self._wings()
+        idle = motion.poses(self.ch, self.ch.motions[0], np.array([float(self.ch.motions[0].frame_start)]))[0]   # (weapons in the hand)
+        strands = {N[s['game']]: s['nt'] for s in self.recipe.get('bone_map') or [] if s['game'].endswith('_hair') and s['game'] in N}
+        out, loc = np.zeros((n, len(bones), 4, 4)), np.zeros((n, len(bones), 4, 4))
+        order = [i for i in range(len(bones)) if i not in strands] + list(strands)
+        for i in order:
+            par = out[:, bones[i].parent] if bones[i].parent >= 0 else np.broadcast_to(np.eye(4), (n, 4, 4))
+            pb = self.bind[bones[i].parent] if bones[i].parent >= 0 else np.eye(4)
+            if i == N['root']:
+                M = np.tile(self.bind[i], (n, 1, 1))
+                M[:, :3, 3] = w[:, self.hips, :3, 3] * self.k
+            elif i in self.map:
+                j, Q = self.map[i]
+                M = par @ np.linalg.inv(pb) @ self.bind[i]
+                M[:, :3, :3] = w[:, j, :3, :3] @ self.rest[j][:3, :3].T @ Q.T @ self.bind[i][:3, :3]
+            elif i in wings:
+                M = par @ np.linalg.inv(pb) @ self.bind[i]
+                chest = out[:, N['chest'], :3, :3] @ self.bind[N['chest']][:3, :3].T
+                rest, chain = wings[i]
+                D = self._chain(w, chain)
+                R = (chest if D is None else D) @ rest
+                tip = next((c for c, b in enumerate(bones) if b.parent == i), None)
+                d0 = self.bind[tip][:3, 3] - self.bind[i][:3, 3] if tip is not None else self.bind[i][:3, 0]
+                want = R @ (d0 / np.linalg.norm(d0))
+                M[:, :3, :3] = (R if D is not None else np.stack([F._rot3(a, b) @ r for a, b, r in zip(want, lag(want), R)])) @ self.bind[i][:3, :3]
+            elif i in strands:                             # long side strands: from the head, hanging down
+                h = N['head']
+                D = self._chain(w, self._strand(strands[i]))
+                M = out[:, h] @ np.linalg.inv(self.bind[h]) @ self.bind[i]
+                chest = out[:, N['chest'], :3, :3] @ self.bind[N['chest']][:3, :3].T
+                hang = lag(np.tile([0, -1.0, 0], (n, 1)) + 0.25 * chest[:, :, 2])
+                turn = chest @ self.bind[i][:3, :3]
+                M[:, :3, :3] = np.stack([F._rot3(t[:, 0], d) @ t for t, d in zip(turn, hang)]) if D is None else D @ self.bind[i][:3, :3]
+            elif bones[i].name in self.weapons:
+                nt, hand = (self.idx[x] for x in WEAPONS[bones[i].name])
+                turn, shift = self.weapons[bones[i].name]
+                off = (w[:, nt, :3, 3] - w[:, hand, :3, 3]) * self.k
+                own = np.clip((np.linalg.norm(off, axis=1) / self.k - 20) / 40, 0, 1)[:, None]   # let go of: where NT has it, not by the hand
+                M = np.zeros((n, 4, 4))
+                M[:, 3, 3] = 1
+                M[:, :3, :3] = w[:, nt, :3, :3] @ turn.T
+                M[:, :3, 3] = (par[:, :3, 3] + off) * (1 - own) + w[:, nt, :3, 3] * self.k * own - M[:, :3, :3] @ shift
+            elif bones[i].name in WEAPONS:
+                M = par @ _undo(idle[bones[i].parent]) @ idle[i]
+            else:
+                M = par @ (_undo(still[bones[i].parent]) @ still[i] if bones[i].parent >= 0 else still[i])
+            out[:, i] = M
+            loc[:, i] = _undo(par) @ M
+        keep = ({b.bone for b in like.bindings} | set(self.map) | {N['root']} | {N[x] for x in WEAPONS if x in N}) - {N.get('camera_include'), N.get('trans_include')}
+        size = np.linalg.norm(loc[:, :, :3, :3], axis=2)
+        tracks = {}
+        src, times = cuts(lengths, n)
+        for i in sorted(b for b in keep if b < len(bones)):      # (Kuja binds a bone number no model has)
+            R = loc[:, i, :3, :3] / np.maximum(size[:, i, None, :], 1e-6)
+            R[np.any(size[:, i] < 1e-6, axis=1)] = np.eye(3)
+            tracks[i] = tuple(v[src] for v in (loc[:, i, :3, 3], quats(R), size[:, i]))
+        header = _header(name)
+        return build_motion(name, times, tracks, 30.0, like.extra, header, float(loop), float(n - 1), tol_t=3e-4, tol_r=8e-4, tol_s=1e-3)
+
+
+def _header(name):
+    raw = name.encode('latin1') + b'\0'
+    raw += b'\0' * (-len(raw) % 4)
+    return struct.pack('<II', 16 + len(raw), 16 + len(raw)) + raw
+
+
+def script_motions(objx):
+    """objx section 7: {script: motion index}"""
+    from dfx.objx import Arc
+    d = Arc.from_bytes(objx).get(type=7).data
+    n, = struct.unpack_from('<I', d, 4)
+    return {s: m for s, m, _ in (struct.unpack_from('<HHI', d, 8 + 8 * i) for i in range(n))}
+
+
+def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, log=print):
+    """-> (NT motions for a body built from `recipe` on `code`'s 012 skeleton, the camera rig with NT's shots or None)"""
+    from .body import Character
+    from dfx.motion_encode import build_motion
+    from dfx.retarget import with_motions
+    ch, cam = Character.load(body), Character.load(rig)
+    r = Retarget(sk, recipe, ch, hand_points, weapons)
+    m = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
+    alias = {'for101': ('for101', 'for100')}.get(m, (m,))    # (Cecil: the Paladin's events, the Dark Knight's where he has none)
+    pick, done, shot = script_motions(objx), [], {}
+    eye_bone = next(i for i, b in enumerate(cam.bones) if b.name == 'camera_include')
+
+    def view(name, clips, start, end, loop):
+        like = next(x for x in cam.motions if x.name == name)
+        src, times = cuts([c.frames for c in clips], sum(c.frames for c in clips))
+        on = (times >= start) & (times < (end or np.inf))
+        eye, R, fov = (v[src[on]] for v in camera(clips, r.k))
+        times = times[on] - start
+        S = np.ones((len(eye), 3))
+        S[:, 2] = fov
+        shot[name] = build_motion(name, times, {eye_bone: (eye, quats(R), S)}, 30.0, like.extra, like.header,
+                                  float(loop), float(times[-1]), tol_t=1e-3, tol_r=2e-4, tol_s=1e-2)
+
+    def part(events):
+        """the version of a scene's part that shows the fighter best (the first of equals) -> its camera and body clips"""
+        best = None
+        for a in alias:
+            for e in events:
+                path = 'rtm/p_%s_%s/Event_p_%s_%s_Motion.motpack' % (a, e, a, e)
+                c, b = shots(pack(nt.read(path))) if path in nt.by_path else ([], [])
+                if c and (len(events) == 1 or 70 <= sum(x.frames for x in c) <= 115):
+                    s = round(in_view(sk, r.idx['Head'], c, b), 1)
+                    if best is None or s > best[0]:
+                        best = (s, c, b, e)
+            if best:
+                return best[1:]
+        return None
+    for script, parts in EVENTS.items():
+        if script not in pick or pick[script] >= len(ch.motions):
+            continue
+        got = [part(p) for p in parts]
+        if None in got:
+            log('scenes: no NT event %s' % (parts,))
+            continue
+        cams, bodies = (sum((g[k] for g in got), []) for k in (0, 1))
+        log('scenes: %d = %s, %d frames' % (script, '+'.join(g[2] for g in got), sum(c.frames for c in cams)))
+        like = ch.motions[pick[script]]
+        loop = 0 if script == INTRO else sum(c.frames for c in cams[:-1])
+        done.append(r.body(PREFIX + like.name, bodies, [c.frames for c in cams], loop, like, like.frame_end if script == INTRO else like.frame_start))
+        if script == INTRO:
+            for name, start, end in INTRO_SHOTS:
+                view(name, cams, start, end, 0)
+        else:
+            view(CAMERAS[script], cams, 0, None, loop)
+    new = with_motions(cam, [shot.get(x.name, x) for x in cam.motions]) if shot else None
+    if new is not None and len(new) > len(rig):               # the runtime puts it in the place of 012's
+        log('scenes: the camera rig is too big (%d > %d bytes): 012 keeps its scenes' % (len(new), len(rig)))
+        return [], None
+    log('scenes: %d motions, camera rig %d of %d bytes' % (len(done), len(new or b''), len(rig)))
+    return done, new
+
+
+def add_to(body, motions):
+    """a GMO with the motions after its own (those of an earlier run taken out)"""
+    from .body import Character
+    from dfx.retarget import with_motions
+    ch = Character.load(body)
+    return with_motions(ch, [x for x in ch.motions if not x.name.startswith(PREFIX)] + motions)

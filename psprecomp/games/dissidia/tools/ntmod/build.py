@@ -2941,10 +2941,54 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
     if recipe.get('new_looks'):
         dlc_looks(recipe, disc, obj, dest + '-looks')
     write_lods(obj, disc, same)
+    write_scenes(nt_dir, recipe, disc, obj)
     for f in sorted(os.listdir(obj)):                    # hooks_models.cpp kMaxStaging: a bigger file is not loaded, the original model shows
         if f.endswith('.gmo') and os.path.getsize(os.path.join(obj, f)) > 19 << 20:
             log('WARNING: %s is %.1f MiB, over the game\'s 19 MiB' % (f, os.path.getsize(os.path.join(obj, f)) / 2 ** 20))
     log('package: %s' % dest)
+
+
+def held_weapons(nt, rig, recipe):
+    """{'r_wep': Slots.placed} of the first NT weapon on each hand's bone"""
+    from . import weapons as W
+    if not recipe.get('weapons'):
+        return {}
+    S, out = W.Slots(rig), {}
+    _fill_slots(S, {k: W.nt_weapon(m, p) for k, (m, p, _) in weapon_pictures(nt, recipe).items()}, recipe['weapons'], lambda *a: None)
+    for s in sorted(S.new, key=lambda x: int(x[3:])):
+        if s in S.model and len(S.new[s].co) > 3 and len(S.new[s].co) == len(S.model[s].co):
+            out.setdefault(W.hand_bone(S.new[s].weights), S.placed(s))
+    return {k: v for k, v in out.items() if k in ('r_wep', 'l_wep')}
+
+
+def write_scenes(nt_dir, recipe, disc, obj):
+    """NT's intro, victory and defeat (ntmod.scenes): the motions in every costume's model, the camera in p_<code>.scenes"""
+    import re
+    import charmod
+    from . import scenes
+    nt, d, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
+    objx, rig = (d.try_read('obj/%s_%s%s' % (k, code, e)) for k, e in (('p', '.objx'), ('d', '.gmo')))
+    if objx is None or rig is None:
+        log('scenes: %s has no moveset or camera file on the disc' % code)
+        return
+    g1ms = [b for k, b in gmpk_split(nt.read(recipe['package'])) if k == 'g1m']
+    sk = g1m.Skeleton.from_g1m(g1ms[recipe['g1m']['skeleton']])
+    weapons = held_weapons(nt, bytes(d.read('obj/p_%s_1p.gmo' % code)), recipe)
+    built = {}
+    for name in sorted(os.listdir(obj)):
+        if re.fullmatch(r'p_%s_\dp\.gmo' % code, name):
+            body = open(os.path.join(obj, name), 'rb').read()
+            motions, new = scenes.convert(nt, code, recipe, sk, body, bytes(objx), bytes(rig), _hand_points,
+                                          weapons, lambda s: log('%s: %s' % (name, s)))
+            if new is None:                              # all or none: the camera is the fighter's, not the costume's
+                return
+            built[name] = scenes.add_to(body, motions)
+    for name, data in built.items():
+        with open(os.path.join(obj, name), 'wb') as f:
+            f.write(data)
+    if built:
+        with open(os.path.join(obj, 'p_%s.scenes' % code), 'wb') as f:
+            f.write(new)
 
 
 def dlc_looks(recipe, disc, obj, out):
