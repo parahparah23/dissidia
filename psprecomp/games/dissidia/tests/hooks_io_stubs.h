@@ -7,6 +7,7 @@
 
 bool dissidia_in_battle_overlay() { return false; }
 void psp_startup_mark(const char*) {}
+void psp_io_readahead(std::vector<std::string>) {}
 bool psp_adhoc_retail_configured() { return false; }
 void psp_adhoc_set_retail_veto(const char* (*)()) {}
 void psp_net_notice_set_y_fn(int (*)()) {}

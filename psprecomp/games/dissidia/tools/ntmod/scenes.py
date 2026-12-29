@@ -572,3 +572,14 @@ def add_to(body, motions):
     from dfx.retarget import with_motions
     ch = Character.load(body)
     return with_motions(ch, [x for x in ch.motions if not x.name.startswith(PREFIX)] + motions)
+
+
+def original(body, built, item=None, k=None):
+    """012's own model `body` with the NT motions of the `built` one (same bones in the same order), and the recipe's item"""
+    from .body import Character
+    if item is not None:
+        body = add_item(body, item, k)
+    ours, nt = Character.load(body), Character.load(built)
+    if [b.name for b in ours.bones] != [b.name for b in nt.bones]:
+        raise ValueError('the original model has other bones than the converted one')
+    return add_to(body, [x for x in nt.motions if x.name.startswith(PREFIX)])

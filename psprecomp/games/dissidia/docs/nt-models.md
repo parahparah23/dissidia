@@ -249,7 +249,11 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **Feathers** (event 0x072C, only Ultimecia and Sephiroth in the intro): NT's event files list none. 012's are timed to 012's motion and stood still during the hold. `.shots`
   ends with a list `FEAT` (tick, bone), one for each metre a wing sweeps; `nt_feathers*` in camera.cpp plays it as a set of its own that takes the place of the game's
   in memory only for the length of a call, random numbers included. The game's own go on unseen: replays and online stay in step.
-- **NT's motions also play on 012's own models** (same skeleton): the motions go after the model's own as on ours (tried with Ultimecia: 104 KB the intro, 35 KB the "vs" pose).
+- **NT's motions also play on 012's own models** (all 27 have the same bones in the same order). `<mod>/scenes/obj/p_<code>_<n>p.gmo` is the disc's model with NT's motions after its own and the
+  recipe's `item` (`scenes.original`, 2 MB each); the camera files stay in `install/obj/`. The runtime uses it in two cases: the mod is switched off (`scene_roots_off`: the folder is
+  scanned after every other mod, so another mod's model of the fighter wins and then has 012's scenes), and "HD Models: Player Only" for the other side's fighter (served from room left right
+  behind the real package, `PackageMods::add_region`, and its address given out as the "retail entry"). A mod that was removed, or one built before version 23, has none: 012's scenes.
+  Nothing of it is on in PPSSPP-compatible mode.
 - **Near plane** (`nt_near_plane`): 012's camera cuts off everything nearer than 1 m (camera object +0xC4; +0xC0 = {fov, near, far, aspect}). NT films faces from 0.64 m, so Bartz's and Kuja's
   heads were open when they bowed. 0.25 m while an NT scene is shown (intro shots; scripts 1200 / 1210 from phase 4 on), then the game's own value again.
 - **Parts shown** (`.shots` chunk `PART`: script, tick, bone, shown): NT parks weapons it doesn't use 10 m under the ground. Two recipe keys turn that into 012's parts: `joined`
@@ -483,6 +487,8 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   one piece, nearer her chest than retail's `l_hair` / `r_hair`). Log `bone map: bone_420 -> l_hair, N vertices`.
   `'fade': 0` maps the whole share, with no pivot fade (Golbez's cape comes round his shoulders to the front on NT's
   upper-arm twist bones bone_300/301; on retail's pad bone his arms slid out from under it).
+  `'front': 0.01` (`_over_front`): the strand is laid that far (m) in front of the chest and hangs from there. NT rests Ultimecia's strands 2 cm in front of her spine line, inside the body, whose
+  surface is at 9 to 18 cm, and its cloth simulation over ten bones brings them out; 012 has one stiff bone each and its own strands lie at 14 to 19 cm. They went through collar and dress in every pose.
 - Recipe `'cards'` (texture -> tint): other hair-shaded textures drawn as hair cards, cut out by their alpha.
   Jecht's beard (texture 0: fine strands) was drawn opaque, a black block. `cards`, `bone_map`, `tex_gain` and `pin`
   are per package: an outfit (`cast.OUTFIT`) gives its own (Jecht's 2p beard) or none.

@@ -433,6 +433,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
         _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
+        src.co = to_world(gco)
     if recipe.get('bind'):
         _bind(gco, src.weights, sw0, recipe['bind'], src_pos, T, parent_of, canon, maps, src.tri, log)
         src.co = to_world(gco)
@@ -1369,6 +1370,33 @@ def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, fade=0.08):
             W[i] = {b: y / t for b, y in top4 if y > 1e-4}
             n += 1
         log('bone map: %s -> %s, %d vertices' % (root, game, n))
+        if sp.get('front'):
+            _over_front(co, W, np.array([sum(x for b, x in w.items() if b in under) for w in sw0]), gmo_pos['head'][1], sp['front'], log)
+
+
+def _over_front(co, W, share, top, gap, log):
+    """A side strand laid over the chest, `gap` in front of it (Ultimecia's: NT rests it inside the body and its cloth simulation brings it out; 012
+    has one stiff bone for it). From the head bone's height `top` down it swings forward, and hangs from the foremost place it lies on. co: GMO space, changed"""
+    s = share > 0.5
+    if not s.any():
+        return
+    aside = ('head', 'neck', 'hair', 'wing', 'arm', 'hand', 'fing')
+    body = np.array([not any(a in max(w, key=w.get) for a in aside) for w in W]) & (share < 0.01)
+    ys = np.arange(top, co[s, 1].min() - 0.02, -0.02)
+    want, far = np.zeros(len(ys)), -np.inf
+    for i, y in enumerate(ys):
+        here = s & (abs(co[:, 1] - y) < 0.04)
+        if not here.any():
+            continue
+        x, back = co[here, 0], co[here, 2].min()
+        under = body & (abs(co[:, 1] - y) < 0.03) & (co[:, 0] > x.min() - 0.01) & (co[:, 0] < x.max() + 0.01)
+        far = max(far - 0.003, co[under, 2].max() + gap if under.any() else -np.inf)     # (below the chest it falls back a little: 15 cm a metre)
+        want[i] = max(far - back, 0.0)
+    full = int(np.argmax(want > 0.8 * want.max()))
+    want[:full + 1] = want[full] * (lambda t: t * t * (3 - 2 * t))(np.linspace(0, 1, full + 1))
+    want = np.convolve(np.pad(want, 3, mode='edge'), np.ones(7) / 7, 'valid')
+    co[:, 2] += np.interp(-co[:, 1], -ys, want, left=0.0) * share
+    log('strand: laid over the chest, up to %.0f cm forward' % (100 * want.max()))
 
 
 def _under(b, root, parent_of):
@@ -2971,7 +2999,8 @@ def held_weapons(nt, rig, recipe):
 
 
 def write_scenes(nt_dir, recipe, disc, obj):
-    """NT's intro, victory and defeat (ntmod.scenes): the motions in every costume's model, the camera in p_<code>.scenes and .shots"""
+    """NT's intro, victory and defeat (ntmod.scenes): the motions in every costume's model, the camera in p_<code>.scenes and .shots.
+    <mod>/scenes/obj/ gets 012's own models with the same motions: what the game shows while the mod is off (or HD Models: Player Only)"""
     import re
     import charmod
     from . import scenes
@@ -2983,7 +3012,7 @@ def write_scenes(nt_dir, recipe, disc, obj):
     g1ms = [b for k, b in gmpk_split(nt.read(recipe['package'])) if k == 'g1m']
     sk = g1m.Skeleton.from_g1m(g1ms[recipe['g1m']['skeleton']])
     weapons = held_weapons(nt, bytes(d.read('obj/p_%s_1p.gmo' % code)), recipe)
-    built, item = {}, None
+    built, item, k = {}, None, None
     if recipe.get('item'):
         from .body import Character
         from .weapons import nt_weapon
@@ -2992,15 +3021,21 @@ def write_scenes(nt_dir, recipe, disc, obj):
         if re.fullmatch(r'p_%s_\dp\.gmo' % code, name):
             body = open(os.path.join(obj, name), 'rb').read()
             if item is not None:
-                body = scenes.add_item(body, item, scenes.Retarget(sk, recipe, Character.load(body), _hand_points).k)
+                k = scenes.Retarget(sk, recipe, Character.load(body), _hand_points).k
+                body = scenes.add_item(body, item, k)
             motions, new, shots = scenes.convert(nt, code, recipe, sk, body, bytes(objx), bytes(rig), _hand_points,
                                           weapons, lambda s: log('%s: %s' % (name, s)))
             if new is None:                              # all or none: the camera is the fighter's, not the costume's
                 return
             built[name] = scenes.add_to(body, motions)
+    own = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(obj))), 'scenes', 'obj')
+    os.makedirs(own, exist_ok=True)
     for name, data in built.items():
         with open(os.path.join(obj, name), 'wb') as f:
             f.write(data)
+        if (body := d.try_read('obj/' + name)) is not None:
+            with open(os.path.join(own, name), 'wb') as f:
+                f.write(scenes.original(bytes(body), data, item, k))
     if built:
         with open(os.path.join(obj, 'p_%s.scenes' % code), 'wb') as f:
             f.write(new)

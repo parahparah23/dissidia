@@ -46,7 +46,7 @@ CAST['eht200'] = {'name': 'Ultimecia',
  'rebind': {},
  'repose': [{'nt': ['bone_400', 'bone_402', 'bone_404', 'bone_406', 'bone_408', 'bone_410'], 'mid': 'bone_404', 'game': ('l_wing1b', 'l_wing1a')},
             {'nt': ['bone_401', 'bone_403', 'bone_405', 'bone_407', 'bone_409', 'bone_411'], 'mid': 'bone_405', 'game': ('r_wing1b', 'r_wing1a')}],   # NT's wings hang folded: spread like retail's
- 'bone_map': [{'nt': 'bone_420', 'game': 'l_hair'}, {'nt': 'bone_421', 'game': 'r_hair'}],   # her long side strands (in the hair's one piece)
+ 'bone_map': [{'nt': 'bone_420', 'game': 'l_hair', 'front': 0.01}, {'nt': 'bone_421', 'game': 'r_hair', 'front': 0.01}],   # her long side strands (in the hair's one piece)
  'skirt': [{'parts': [3], 'bones': 'cuffs'}],
  'ride': {2: 3, 12: 3},   # the train's lining and its fur hem with the skirt (a tuft floated off it, the lining came through the red)
  'cape': None,

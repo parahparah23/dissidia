@@ -127,7 +127,7 @@ public:
     /// Serve the bytes [start, start+size) of PACKAGE.BIN from `file` without an index entry (data an xdelta mod
     /// appended past the last entry, which its code reads by offset). Call after build() with a package_size that
     /// already included the region, so relocated entries were placed past it. False if it overlaps an override.
-    bool add_region(uint64_t start, const std::string& file, uint32_t size);
+    bool add_region(uint64_t start, const std::string& file, uint32_t size, const std::string& asset = "<appended data>");
 
     /// Files of one scanned directory to leave out (normalised asset paths relative to it, as normalize_asset_path
     /// gives them): the files of a mod that is switched off but lies loose in the mods folder. Set before build().

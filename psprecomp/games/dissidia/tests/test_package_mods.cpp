@@ -287,6 +287,17 @@ int main(int argc, char** argv) {
             CHECK(o.relocated && o.has_retail && o.retail.sector == g0.sector && o.retail.size_flags == g0.size_flags);
             CHECK(o.start >= package_size);                              // the retail bytes are not served from the loose file
         }
+        {   // room left in front of the overrides for a file with no index entry (NT scenes on the other side's original model)
+            const uint64_t at = (package_size + kSectorSize - 1) / kSectorSize * kSectorSize;
+            PackageMods m8; std::string l8;
+            m8.set_keep_retail(is_fighter_model_asset);
+            CHECK(m8.build(orig, at + (small.size() / kSectorSize + 1) * kSectorSize, d4, &l8, &err));
+            CHECK(m8.add_region(at, d4 + "/obj/p_fiv100_1p.gmo", (uint32_t)small.size(), "obj/p_fiv100_1p.gmo"));
+            CHECK(!m8.add_region(at, d4 + "/obj/p_fiv100_1p.gmo", (uint32_t)small.size()));   // taken
+            std::vector<uint8_t> got(small.size()); uint32_t n = 0;
+            CHECK(m8.read_package((int64_t)at, (uint32_t)got.size(), got.data(), &n, [](uint8_t*, uint32_t, int64_t) -> int64_t { return 0; }));
+            CHECK(n == small.size() && !std::memcmp(got.data(), small.data(), n));
+        }
         (void)!std::system(("rm -rf " + d4).c_str());
     }
     // model files that do not all fit below 2 GiB are placed when the game looks them up (bind): 30 fighter models of 100 MB
