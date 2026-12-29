@@ -123,9 +123,9 @@ int main(int argc, char** argv) {
     {   // both have them: nothing is sent. Two versions, one whose model of the fighter is another mod's: nobody uses them
         Room r(2); r.p[0]->self.picks = r.p[1]->self.picks = {14, 0}; r.p[0]->self.has = r.p[1]->self.has = F14; r.start(); r.run(40); CHECK(r.all("14+185/6 ") && r.pieces == 0);
         r.p[1]->self.version = 25; r.start(); r.run(40); CHECK(r.all("") && r.pieces == 0);
-        r.p[1]->self.version = 24; r.p[1]->self.on = false; r.start(); r.run(40); CHECK(r.all("14+185/6 "));   // one who has them on is enough
+        r.p[1]->self.version = 24; r.p[1]->self.on = false; r.start(); r.run(40); CHECK(r.all("14+185/6 "));   // one owner with the setting on is enough
         r.p[0]->self.on = false; r.start(); r.run(40); CHECK(r.all(""));
-        for (size_t off : {0, 1}) for (size_t owner : {0, 1}) { Room o(2); o.p[0]->self.picks = {14, 0}; o.p[owner]->self.has = F14; o.p[off]->self.on = false; o.start(); o.run(120); CHECK(o.all("14+185/6 ")); }
+        for (size_t off : {0, 1}) for (size_t owner : {0, 1}) { Room o(2); o.p[0]->self.picks = {14, 0}; o.p[owner]->self.has = F14; o.p[off]->self.on = false; o.start(); o.run(120); CHECK(o.all(off == owner ? "" : "14+185/6 ") && (off != owner || o.pieces == 0)); }   // an owner with it off brings nothing
         Room b(3); b.p[0]->self.picks = {14, 0}; b.p[0]->self.has = F14; b.p[2]->self.blocked = F14; b.start(); b.run(40); CHECK(b.all("") && b.pieces == 0);
     }
     {   // one of three can't take it (its checks fail); one gets no piece in time; a file that is gone
