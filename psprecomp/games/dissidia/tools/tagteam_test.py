@@ -3193,7 +3193,7 @@ def check_sp_tagin_camera(a, out):
     you (PSPRECOMP_TAGTEAM_ENTRFLOOR_OLD=1 fails it)."""
     v = Verdict()
     so, L = sp_solo_run(a, out, '2v2', ['--ev', 'tt.char main 15;tt.char tag 3', '--tag', '--fight', '30', '--tag-after', 'camera slot 0 holds another fighter'],   # (your own tag-in first starts the team's cooldown: no partner's then)
-                        ['PSPRECOMP_TAGTEAM_TEST_TAGAIR=12', 'PSPRECOMP_TAGTEAM_TEST_CPUASK=15', 'PSPRECOMP_TAGTEAM_TEST_STAGE_RULES=11,0'])
+                        ['PSPRECOMP_TAGTEAM_TEST_TAGAIR=12', 'PSPRECOMP_TAGTEAM_TEST_CPUASK=15', 'PSPRECOMP_TAGTEAM_TEST_STAGE_RULES=11,0', 'PSPRECOMP_TEST_NO_AI=1'])   # (NO_AI: a foe hit the newcomer into the air)
     num = r'\(([-\d.]+),([-\d.]+),([-\d.]+)\)'
     rows = [(m.group(1), m.group(2), [float(x) for x in m.group(3, 4, 5)], [float(x) for x in m.group(6, 7, 8)]) for l in L
             for m in [re.search(r'\[REBCAM\] rebuild (\w+) (wait|after) \d+: fighter %s spot \S+ camera eye %s' % (num, num), l)] if m]

@@ -184,11 +184,16 @@ def ck(name, ok, value, limit='', note=''):
 
 def without_step(pts):
     """[(t, MB)] with its largest single rise replaced by the median one: each fight has one ~30 MB step at a random time (docs/rollback-qa.md, "Memory steps"), and one near
-    the end of a short run fitted as 57-93 MB/min (27 Dec). A leak keeps rising, or steps again, and still shows."""
+    the end of a short run fitted as 57-93 MB/min (27 Dec). A sample can fall inside the step (28 Dec, 31 MB/min): two rises in a row count as one. A leak keeps rising, or
+    steps again, and still shows."""
     rises = [b[1] - a[1] for a, b in zip(pts, pts[1:])]
-    i = rises.index(max(rises))
-    up = rises[i] - statistics.median(rises)
-    return pts[:i + 1] + [(t, mb - up) for t, mb in pts[i + 1:]]
+    med = statistics.median(rises)
+    i = max(range(len(rises) - 1), key=lambda k: rises[k] + rises[k + 1])
+    for k in (i, i + 1):
+        if rises[k] > med: rises[k] = med
+    out = [pts[0]]
+    for (t, _), up in zip(pts[1:], rises): out.append((t, out[-1][1] + up))
+    return out
 
 
 def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True, timing=None):
