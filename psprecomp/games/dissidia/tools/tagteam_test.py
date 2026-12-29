@@ -675,7 +675,7 @@ def check_banter_frame(a, out):
 
 def check_summon_card(a, out):
     """28 Dec (user: "there is no way of knowing who is doing it to who"): a summon shows whom it is used on (large, opposite the summon) and whose it is, with both
-    pictures, from either side. PSPRECOMP_TAGTEAM_SUMCARD_OLD=1 (--env) fails it."""
+    pictures, from either side. PSPRECOMP_TAGTEAM_SUMCARD_OLD=1 or PSPRECOMP_TAGTEAM_SUMSIDE_OLD=1 (--env) fails it."""
     v = Verdict()
     base = ['PSPRECOMP_L30_PACE=clock', 'PSPRECOMP_TEST_NO_AI=1', 'PSPRECOMP_TAGTEAM_LOG=1'] + a.env_extra
     runs = [fast_run(a, os.path.join(out, 'side%d' % i), '2v2', e + base, 18) for i, e in enumerate((
@@ -685,6 +685,7 @@ def check_summon_card(a, out):
         who = re.search(r'\[SUMCARD\] (\S+) \d+ \((ally|foe)\) summons on (\S+) \d+ \((ally|foe)\), side %d' % side, text)
         v.check(who and (who.group(2), who.group(4)) == (('foe', 'ally') if side else ('ally', 'foe')), 'side %d: %s' % (side, who.group(0) if who else 'no summon card'))
         v.check(re.search(r'\[HUDCARD\] summon by the %s side: on \S+ \(picture\), by \S+ \(picture\)' % ('right' if side else 'left'), text), 'side %d: both pictures are on the cards' % side)
+        v.check('[SUMSIDE] the picture stands on the %s' % ('right' if side else 'left') in text, 'side %d: the summon stands on the side of its user' % side)
     return v.ok, v.lines
 
 

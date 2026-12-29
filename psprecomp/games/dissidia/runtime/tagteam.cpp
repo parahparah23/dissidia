@@ -7863,7 +7863,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
 // FUN_08A22C78 answers "no fighter" for a slot whose fighter is alive and not falling.
 //
 // PSPRECOMP_TAGTEAM_NOROUNDGUARD=1 turns it off.
-bool g_in_rules = false;
+bool g_in_rules = false; int g_sum_left = -1;   // g_sum_left: the last answer of the panel-place test in the rules step (1: the summon that starts there stands on the left)
 bool alive(uint32_t a);
 uint32_t side_of(uint32_t a);
 int team_of(uint32_t side);
@@ -7932,7 +7932,7 @@ uint32_t g_sumcard[2] = {0, 0}; bool g_sumcard_on = false;   // caster, target
 TagHudWho hud_who(uint32_t a);
 void summon_cards_step(uint32_t mgr) {
     static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_SUMCARD_OLD") != nullptr;
-    const uint32_t p = rd(mgr + 0xF4u); if (off || !g_bs || !g_nextra || !ok(p, 0x400)) return;
+    const uint32_t p = rd(mgr + 0xF4u); if (!g_bs || !g_nextra || !ok(p, 0x400)) return;
     const uint32_t st = rd(p + 4u), side = rd(p + 0xCu); static uint32_t was = 0xFFFFFFFFu;
     if (g_log && st != was) std::fprintf(stderr, "[SUMCARD] t=%.2fs summon player state %d -> %d (side %u)\n", dissidia_battle_age() / 60.0f, static_cast<int>(was), static_cast<int>(st), side);
     was = st;
@@ -7945,8 +7945,9 @@ void summon_cards_step(uint32_t mgr) {
         g_sumcard_on = true; g_sumcard[0] = who; g_sumcard[1] = hits_foe ? foe : own;
         const TagHudWho a = hud_who(g_sumcard[1]), b = hud_who(who);
         if (g_log) std::fprintf(stderr, "[SUMCARD] %s %d (%s) summons on %s %d (%s), side %u\n", b.name.c_str(), b.num, b.ally ? "ally" : "foe", a.name.c_str(), a.num, a.ally ? "ally" : "foe", side);
+        if (g_log) std::fprintf(stderr, "[SUMSIDE] the picture stands on the %s\n", g_sum_left == 1 ? "left" : "right");
     }
-    tagteam_hud_summon(hud_who(g_sumcard[1]), hud_who(g_sumcard[0]), g_sumcard[0] == g_sumcard[1], side == hud_side());
+    if (!off) tagteam_hud_summon(hud_who(g_sumcard[1]), hud_who(g_sumcard[0]), g_sumcard[0] == g_sumcard[1], side == hud_side());
 }
 void rules_hook(uint8_t* rdram, recomp_context* ctx) {
     if (static_cast<uint32_t>(ctx->r[4]) != g_sum_mgr) { g_sum_mgr = static_cast<uint32_t>(ctx->r[4]); if (g_log) std::fprintf(stderr, "[SUMUSED] summon manager at %08X\n", g_sum_mgr); }
@@ -14691,8 +14692,11 @@ void hudwidget_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_orig_hudwidget(rdram, ctx);
     static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_HUDWIDGET_OLD") != nullptr;
-    if (side <= 1 && !old && hud_extra_side() >= 0) ctx->r[2] = side == hud_side() ? 1 : 0;
-    if (side <= 1) g_hud_ans[1][side] = static_cast<int32_t>(ctx->r[2]);
+    // the rules step sees no slot fighter (slotactor_hook), so this test said "not the viewer's" for both sides just when a
+    // summon starts: every summon's picture stood on the right. Retail: the viewer's side on the left, the foe's on the right.
+    static const bool sum_old = ENV_HOT("PSPRECOMP_TAGTEAM_SUMSIDE_OLD") != nullptr;
+    if (side <= 1 && !old && ((g_in_rules && !sum_old && g_bs && g_nextra) || hud_extra_side() >= 0)) ctx->r[2] = side == hud_side() ? 1 : 0;
+    if (side <= 1) { g_hud_ans[1][side] = static_cast<int32_t>(ctx->r[2]); if (g_in_rules) g_sum_left = g_hud_ans[1][side]; }
     static int nlog = 0; if (ENV_HOT("PSPRECOMP_TAGTEAM_HUDWIDGET_LOG") && nlog++ < 40) std::fprintf(stderr, "[HUDWIDGET] t=%.2fs side %u -> %d (bs %08X spec %08X comms %d plan %d/%u gen %u xs %d)\n", dissidia_battle_age() / 60.0f, side, static_cast<int32_t>(ctx->r[2]), g_bs, g_spec_view, comms_battle() ? 1 : 0, g_hudside_plan, g_hudside_gen, g_battle_gen, hud_extra_side());
 }
 // [HUDAGREE] once per battle, 15 s in (the HUD's per-frame widget calls start when it shows, ~11 s), on a machine whose

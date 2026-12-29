@@ -614,6 +614,7 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_LOCKLIST_OLD=1` | The lock-on list as before 28 Dec: battle order, D-pad only, a face button closes it (set it on every copy online; check `sp_lock_list`) |
 | `PSPRECOMP_TAGTEAM_EXBCAMBANK_OLD=1` | An extra fighter's EX Burst runs on the slot fighter's camera file (check `sp_exb_extra_camera`) |
 | `PSPRECOMP_BANTER_FOLLOW_OLD=1` | The banter shots stand still in front of the fighter's spot (check `sp_banter_frame`) |
+| `PSPRECOMP_TAGTEAM_SUMSIDE_OLD=1` | Every summon's picture stands on the right in a tag battle, whoever summons (check `sp_summon_card`) |
 | `PSPRECOMP_TAGTEAM_SUMCARD_OLD=1` | No cards that say whom a summon is used on and whose it is (check `sp_summon_card`) |
 | `PSPRECOMP_TAGTEAM_KOBAND_OLD=1` | The text "NAME IS DOWN" instead of the KO band (check `sp_ko_band`) |
 | `PSPRECOMP_TEST_LOCKLIST_AIMS=<bits>` | Test aid: which of the standing enemies (bit 0 = the first) count as having you as target in the lock-on list |

@@ -431,7 +431,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | `sp_lock_list` | The enemy list (L held) in a free-for-all of 4: who has you as target comes first, the right stick moves, Triangle / Cross lock card 1 / 3 at once. `PSPRECOMP_LOCKLIST_OLD=1` fails it | 35 s |
 | `sp_exb_extra_camera` | The partner's EX Burst runs on his own camera file. `PSPRECOMP_TAGTEAM_EXBCAMBANK_OLD=1` fails it | 25 s |
 | `sp_banter_frame` | The banter shots of Gilgamesh, Garland and Feral Chaos have body and head in the picture. `PSPRECOMP_BANTER_FOLLOW_OLD=1` fails it | 40 s |
-| `sp_summon_card` | 2 v 2, a summon from each side: the cards name the right target and summoner, both pictures loaded. `PSPRECOMP_TAGTEAM_SUMCARD_OLD=1` fails it | 35 s |
+| `sp_summon_card` | 2 v 2, a summon from each side: the cards name the right target and summoner, both pictures loaded, the summon stands on its user's side. `PSPRECOMP_TAGTEAM_SUMCARD_OLD=1` or `PSPRECOMP_TAGTEAM_SUMSIDE_OLD=1` fails it | 35 s |
 | `sp_ko_band` | Free-for-all of 4, one knock-out: the band has both names, numbers and pictures. `PSPRECOMP_TAGTEAM_KOBAND_OLD=1` fails it | 40 s |
 | `sp_touch_onelock` | 1 v 1 with fingers on the touch screen's lock button: it presses L (lock off, on, off ...). `PSPRECOMP_TOUCH_ONELOCK_OLD=1` fails it | 30 s |
 | `sp_lockon` | FFA, scripted pad: R2 / L2 taps go round the enemies, L2+R2 takes the nearest, held R2 asks for the EX core, held L opens the list (pick, no pick, one enemy left; none with L + Square); plus a 3 vs 3 where held R2 locks a core that is out. `PSPRECOMP_LOCKON_GAMETIME=1` times the triggers in game time (a scripted pad runs faster than real time). `--env PSPRECOMP_LOCKON_OLD=1` = FAIL | 40 s |
