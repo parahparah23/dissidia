@@ -8689,7 +8689,7 @@ def check_mp_rb_relearn(a, out):
 
 def check_sp_readahead(a, out):
     """22 Dec (Deck, SD card: a tag-in's character load froze up to 504 ms in file reads): the data archive is read once in the background. Drops PACKAGE.BIN from the page cache, runs a 60 s fight.
-    Passes when 95 % or more of it is in memory at the end (fincore). PSPRECOMP_READAHEAD_OFF=1 (--env) fails it."""
+    Passes when 95 % or more of it was read. PSPRECOMP_READAHEAD_OFF=1 (--env) fails it."""
     v = Verdict()
     pk = os.path.join(os.path.abspath(a.work), 'disc0/PSP_GAME/USRDIR/DATA/PACKAGE.BIN')
     fd = os.open(pk, os.O_RDONLY); size = os.fstat(fd).st_size
@@ -8698,8 +8698,9 @@ def check_sp_readahead(a, out):
     os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED); os.close(fd)
     v.check(cached() < 50, 'before: %.0f %% in memory (another running copy keeps it there)' % cached())
     lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', list(a.env_extra), 60)])[0])
-    v.note(next((l.strip() for l in lines if '[IO] read ahead' in l), 'no read-ahead line'))
-    v.check(cached() >= 95, 'after: %.0f %% in memory' % cached())
+    m = next((m for l in lines for m in [re.search(r'\[IO\] read ahead: (\d+) MB of .*PACKAGE\.BIN', l)] if m), None)
+    v.check(bool(m) and int(m.group(1)) >= size * 0.95 / (1 << 20), 'the whole archive was read in the background (%s of %d MB)' % (m.group(1) if m else 'none', size >> 20))
+    v.note('after: %.0f %% in memory' % cached())   # (not judged since 28 Dec: this server drops file pages early, a plain read of the file by hand left 73 % too)
     return v.ok, v.lines
 
 
@@ -8772,7 +8773,7 @@ def check_sp_wall_fade(a, out):
     An FFA on stage 8 with the view held turned and the camera collision off: passes when walls reach their see-through level ([VBFADE]). PSPRECOMP_CAM_BLOCKER_FADE_OLD=1 (--env) fails it."""
     v = Verdict()
     env = ['PSPRECOMP_TEST_FB_STAGE=8', 'PSPRECOMP_CAM_FORCE_YAW=1.57', 'PSPRECOMP_CAM_COLLIDE=0', 'PSPRECOMP_CAM_BLOCKER_LOG=1'] + list(a.env_extra)
-    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', env, 15)])[0])
+    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', env, 90)])[0])   # (15 s until 28 Dec: once no wall came between)
     n = sum('[VBFADE]' in l for l in lines)
     v.check(any('[TAGHUD] t=' in l for l in lines), 'the battle ran')
     v.check(n > 0, 'walls that block the turned view fade to see-through (%d times)' % n)
