@@ -265,4 +265,9 @@ A, C = bytes(48), bytes(20) + b'\1' + bytes(27)
 o = probe_offset([A * 3, A + C + A, A * 3])          # (the third: a second body section's)
 assert o is not None and (A * 3)[o:o + PROBE_BYTES] != (A + C + A)[o:o + PROBE_BYTES]
 assert probe_offset([A, A]) == 0 and probe_offset([A[:8], C[:4]]) is None
+# prep.turn_hue: only the given colour turns, as bright as before
+from ntmod import prep as _P
+_p = np.array([[[200, 120, 20, 255], [90, 90, 90, 255], [20, 60, 200, 255]]], np.uint8)
+_q = _P.turn_hue(_p, (12, 60), 268)
+assert (_q[0, 1:] == _p[0, 1:]).all() and _q[0, 0, 2] == 200 and _q[0, 0, 1] == 20, _q
 print('ok')

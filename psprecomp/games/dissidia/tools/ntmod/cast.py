@@ -197,6 +197,17 @@ CAST['for110'] = {'name': 'Kain',
 
 GOLBEZ_CAPE = {'bones': [['b_mant3c', 'b_mant3b', 'b_mant3a'], ['l_mant2c', 'l_mant2b', 'l_mant2a'], ['l_mant1c', 'l_mant1b', 'l_mant1a']],
                'neck': ((0.18, 0.32), (1.75, 2.0)), 'y': (2.1, 1.6)}   # round his shoulders to the front, as 012's (user, 18 Dec)
+def _shadow_dragon(item, *cape):
+    """EX Mode: NT's Shadow Dragon wound round him as 012's is: its head on his left shoulder, over his back, across the chest and
+    round the waist, his gold lines purple. Its front legs (part 0) are left out: they came through the cape"""
+    return {'coil': {'item': item, 'drop': (0,), 'scale': 0.75, 'skip': cape, 'wide': 62,
+                     'on': ('Hips', 'Spine', 'Spine1', 'LeftShoulder', 'RightShoulder'),
+                     'path': [(52, 266, 40, 0, 1, .1), (50, 265, 10, 0, 1, 0), (48, 259, -18, 0, 1, -.5), (36, 236, -36, 0, .5, -1),
+                              (205, 180, -.2), (190, -90, .9), (180, -30, 1.0), (172, 30, 1.0), (165, 90, .9), (158, 180, 0),
+                              (152, -90, .9), (146, -20, 1.0), (138, 50, 1.0), (130, 100, 1.0)]},
+            'hue': ((12, 60), 268)}
+
+
 CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
  'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'bone_map': [{'nt': 'bone_300', 'game': 'l_shoulder', 'fade': 0}, {'nt': 'bone_301', 'game': 'r_shoulder', 'fade': 0}],   # the
@@ -204,6 +215,7 @@ CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
      # did not, a stretched sheet between (user, 18 Dec)
  'pin': {107: {'l_shoulder': 1.0}, 108: {'l_shoulder': 1.0},   # the pads rigid, as Jecht's pauldron (user: part way with the
          109: {'r_shoulder': 1.0}, 110: {'r_shoulder': 1.0}},     # arms they stretched)
+ 'ex': {1: _shadow_dragon('item/w_for200_00.gmpk', 3)},
  'name': 'Golbez',
  'package': 'character/p_for200_1p1c/p_for200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
@@ -827,7 +839,7 @@ for _r in CAST.values():
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
-_PACKAGE_KEYS = ('tex_gain', 'girth', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight', 'skirt')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'girth', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight', 'skirt', 'coil', 'hue')   # tuned on the main package's texture / part / bone numbers
 _FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
 
 
@@ -1506,7 +1518,7 @@ COSTUMES = {
     'one100': {'2p': {0: 'one100_3p'}, '3p': {0: 'one100_2p'}},          # 3p: the red armour, no helmet; 2p: (user) the ornate one
     'two100': {'3p': {0: 'two100_2p'}},
     'one200': {'2p': {0: 'one200_2p'}},                                   # (user) the silver armour
-    'for200': {'2p': {0: 'for200_2p'}},                                   # the black armour
+    'for200': {'2p': {0: 'for200_2p', 1: ('for200_2p', _shadow_dragon('item/w_for200_00_2p1c.gmpk', 1))}},                                   # the black armour
     'two200': {'3p': {0: ('two200_2p', {'tint': [0.75, 0.74, 0.78]})}},   # the black horned robe, silver hair
     'thr100': {'2p': {0: ('thr100_2p', {'tint': [0.72, 0.73, 0.78]}),    # blue / silver hair, and its Ninja and Sage
                       1: 'thr101_2p', 2: ('thr102_2p', {'tint': [0.72, 0.73, 0.78]})}},

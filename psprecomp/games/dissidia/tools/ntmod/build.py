@@ -186,6 +186,7 @@ def _rig_frame(rig_bytes):
 
 
 WEAR = 1000     # a worn item's part and texture numbers: 1000 x its place in the list (from 1) + its own
+COIL = 90       # ... and the wound item's place (coil.py)
 
 
 def _wear(nt, paths, sk, ren):
@@ -258,9 +259,17 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         worn, wtex = _wear(nt, recipe['wear'], sk, ren)
         meshes += worn
         decode = lambda i: g1t.decode(wtex[i // WEAR], i % WEAR) if i >= WEAR else g1t.decode(tex, i)
+    if recipe.get('coil'):
+        from . import coil
+        wound, ctex = coil.add(nt, recipe['coil'], sk, meshes, gmpk_split, WEAR * COIL, log)
+        meshes += wound
+        body_tex = decode
+        decode = lambda i: g1t.decode(ctex, i % WEAR) if i // WEAR == COIL else body_tex(i)
     log('%d parts, %d triangles (%.1f s)' % (len(meshes), sum(len(m.tri) for m in meshes), time.time() - t0))
     ids = prep.tex_ids(meshes)
     pics = {i: decode(i) for i in ids}
+    if recipe.get('hue'):                                      # ((from, to) degrees, new hue): one colour of his turned into another
+        pics = {i: p if i // WEAR == COIL else prep.turn_hue(p, *recipe['hue']) for i, p in pics.items()}
     if os.environ.get('NTMOD_PARTS_DEBUG'):                    # debug: each part's shader, texture, and how much of it is see-through
         for m in meshes:
             t = m.images[0]

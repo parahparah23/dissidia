@@ -455,6 +455,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   When he splits it in two (wep6 right, wep7 left), NT's `w_one200_01` is the sword without the piece `w_one200_02` (version 20;
   before, the right hand kept the whole sword). Hilt slot False = the item's own hilt is left out (wep0 is drawn already).
   `metal` 0.8: NT's albedo is a pale silver that NT's metal shading darkens to gunmetal.
+- Golbez's EX Mode: `coil` winds an NT item along a path round the body (`tools/ntmod/coil.py`): NT's Shadow Dragon `w_for200_00`, head on his left
+  shoulder, as in 012; NT itself has no wound pose. `hue` turns one colour range of the outfit into another (his gold lines purple). Both are recipe
+  fields for an `ex` section. To film a burst: EX Mode for the player, then `exburst cpu` (`exburst player` shows the foe's burst).
 
 - 23 Dec, version 9 (all recipe keys):
   - Weapon pictures: 012 has fewer weapon textures than NT, and slots that share one all show the last picture written.
