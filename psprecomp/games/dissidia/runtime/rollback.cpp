@@ -3453,6 +3453,10 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     {   uint32_t cs_fixed = 0;   // (the per-viewer on-screen camera bytes, see cs_addr)
+        // test aid PSPRECOMP_ROLLBACK_TEST_CAMPATCH=1: this copy's on-screen byte arrives as the host has it (0). Whether the
+        // host's line gets here at all depends on what the heap was used for before.
+        static const bool test_patch = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_CAMPATCH") != nullptr;
+        if (test_patch) for (int q = 0; q < cs_n; q++) if (cs_val[q]) { const size_t o = psp_off(cs_addr[q]); g_ram[o] = shadow[o] = 0; }
         std::string bef, aft, fin;
         for (int q = 0; q < cs_n; q++) { char t[8]; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(cs_val[q])); bef += t; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(g_ram[psp_off(cs_addr[q])])); aft += t; }
         if (!camshown_old) for (int q = 0; q < cs_n; q++) { const size_t o = psp_off(cs_addr[q]); if (g_ram[o] != cs_val[q]) { g_ram[o] = cs_val[q]; shadow[o] = cs_val[q]; h_set(static_cast<uint32_t>(o / LINE), shadow + (o / LINE) * LINE); cs_fixed++; } }
