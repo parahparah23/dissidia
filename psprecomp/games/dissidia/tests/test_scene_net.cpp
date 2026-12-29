@@ -61,7 +61,7 @@ struct Room {   // player 0 is the host
             x->self.mac = mac(i); x->self.member = int(i); x->self.on = true; x->self.version = 24;
             x->net.sha256 = fake_sha;
             x->net.check = [](int f, const SkinFiles& s, std::string* why) { SceneFiles o; return f == 14 && scene_share_open(s.model, "sev200", disc, &o, why); };
-            x->net.own_already = [x](int f) { return x->self.on && f < 32 && (x->self.has >> f & 1u); };
+            x->net.own_already = [x](int f) { return f < 32 && (x->self.has >> f & 1u); };
             x->net.send = [this, i](const Mac& to, Bytes b) { pieces += b[0] == 'd'; q.emplace_back(i, to, std::move(b)); };
             x->match.load = [x](int f, Bytes* s) { x->loads++; if (f != 14) return false; *s = share(); return true; };
             for (size_t k = 0; k < n; k++) if (k != i) x->group.push_back(mac(k));
@@ -120,10 +120,12 @@ int main(int argc, char** argv) {
             s.p[size_t(pick)]->self.picks = {3, 0}; s.start(); s.run(40); CHECK(s.all(""));                                      // the next fight has another fighter
         }
     }
-    {   // both have them: nothing is sent. Two versions, a player who turned it off, one whose model of the fighter is another mod's: nobody uses them
+    {   // both have them: nothing is sent. Two versions, one whose model of the fighter is another mod's: nobody uses them
         Room r(2); r.p[0]->self.picks = r.p[1]->self.picks = {14, 0}; r.p[0]->self.has = r.p[1]->self.has = F14; r.start(); r.run(40); CHECK(r.all("14+185/6 ") && r.pieces == 0);
         r.p[1]->self.version = 25; r.start(); r.run(40); CHECK(r.all("") && r.pieces == 0);
-        r.p[1]->self.version = 24; r.p[1]->self.on = false; r.start(); r.run(40); CHECK(r.all(""));
+        r.p[1]->self.version = 24; r.p[1]->self.on = false; r.start(); r.run(40); CHECK(r.all("14+185/6 "));   // one who has them on is enough
+        r.p[0]->self.on = false; r.start(); r.run(40); CHECK(r.all(""));
+        for (size_t off : {0, 1}) for (size_t owner : {0, 1}) { Room o(2); o.p[0]->self.picks = {14, 0}; o.p[owner]->self.has = F14; o.p[off]->self.on = false; o.start(); o.run(120); CHECK(o.all("14+185/6 ")); }
         Room b(3); b.p[0]->self.picks = {14, 0}; b.p[0]->self.has = F14; b.p[2]->self.blocked = F14; b.start(); b.run(40); CHECK(b.all("") && b.pieces == 0);
     }
     {   // one of three can't take it (its checks fail); one gets no piece in time; a file that is gone

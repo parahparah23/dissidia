@@ -146,6 +146,7 @@ void apply_asset_patches(int64_t off, uint32_t n, uint8_t* dest) {
 
 // ---- NT intro and victory scenes (nt_scenes.h) ------------------------------
 std::map<std::string, std::string> g_scene_rigs;            // fighter code -> its .scenes file; empty = off or no such model
+std::map<std::string, std::string> g_scene_own;             // ... of all this copy has, also while the setting is off
 std::map<std::string, dissidia::SceneSpan> g_scene_spans;   // a mod's file -> what is served in place of its own bytes
 std::string scene_code(const std::string& asset) {          // "obj/p_eht200_1p.gmo", "obj/p_eht200.objx" -> "eht200"; "" = no fighter file
     if (asset.compare(0, 6, "obj/p_") != 0) return {};
@@ -980,7 +981,7 @@ void ensure_built(const std::string& host_info_path) {
     }
     static const PspModOption kScenes{"NT Intro and Victory Scenes",
         "On: Dissidia NT's animations and camera in the intro, victory and defeat scenes of the fighters you have an NT mod of, also while its model "
-        "is turned off, and online of those another player of the match has one of. Off: the original scenes.",
+        "is turned off, and online of those another player of the match has one of. Off: the original scenes, except online with a player who has this on.",
         "nt_scenes", true};
     const char* scenes_env = ENV_HOT("PSPRECOMP_NT_SCENES");
     const bool scenes_on = g_scenes_on = !retail_gate() && (scenes_env && scenes_env[0] ? scenes_env[0] != '0' : psp_mod_option_on(kScenes));
@@ -996,7 +997,7 @@ void ensure_built(const std::string& host_info_path) {
     std::vector<Own> owns;
     const uint64_t pkg_end = ((uint64_t)pst.st_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize + (tail_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize;
     uint64_t owns_end = pkg_end;
-    if (scenes_on && dissidia_player_models_on())
+    if (!retail_gate() && dissidia_player_models_on())   // (also with the scenes off: an online match can ask for them)
         for (const std::string& r : extra) {
             if (!nt_root(r) || mod_json_animations_only(r.substr(0, r.size() - 7) + "mod.json")) continue;
             std::error_code ec;
@@ -1108,6 +1109,7 @@ void ensure_built(const std::string& host_info_path) {
         if (!retail_gate()) {   // (always there: another player's scenes come in online matches)
             static bool reg = false;
             if (!reg) { reg = true; psp_settings_add_mod_option(kScenes); }
+            g_scene_own = rigs;
             if (scenes_on) {
                 g_scene_rigs = rigs;
                 for (const auto& [code, f] : rigs)
@@ -1398,8 +1400,9 @@ std::string dissidia_package_dir() { return g_data_dir; }
 DissidiaSceneOwn dissidia_nt_scenes_own() {
     std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
     DissidiaSceneOwn out;
+    out.can = g_built;
     out.on = g_scenes_on && g_built;
-    if (!out.on) return out;
+    if (!out.can) return out;
     for (const auto& o : g_mods.overrides()) {
         const std::string code = scene_code(o.asset);
         if (code.empty() || o.asset.back() != 'o' || !o.crc) continue;
@@ -1407,7 +1410,7 @@ DissidiaSceneOwn dissidia_nt_scenes_own() {
         if (g_scene_models.count(o.asset) && (original || !o.has_retail || g_scene_retail.count(o.asset))) out.models.insert(o.asset);
         else out.blocked.insert(code);
     }
-    for (const auto& [code, rig] : g_scene_rigs) {
+    for (const auto& [code, rig] : g_scene_own) {
         const std::string f = std::filesystem::path(rig).replace_extension(".share").string();
         std::error_code ec;
         if (out.blocked.count(code)) continue;
@@ -1430,7 +1433,15 @@ void dissidia_nt_match_serve(uint8_t* rdram, const std::vector<DissidiaSceneUse>
     g_scene_match = true;
     for (const DissidiaSceneUse& u : uses) {
         for (int n = 1; n <= 9; n++) if (u.costumes >> n & 1u) g_scene_agreed["obj/p_" + u.code + "_" + std::to_string(n) + "p.gmo"] = dissidia::nt_hold_until(size_t(u.frames));
-        if (u.rig.empty()) continue;
+        if (u.rig.empty()) {
+            if (const auto own = g_scene_own.find(u.code); !g_scenes_on && own != g_scene_own.end()) {   // off here, on for another player: its own files, for the match
+                g_match_codes.push_back(u.code);
+                g_scene_rigs[u.code] = own->second;
+                g_scene_shots[u.code] = dissidia::nt_scene_shots(std::filesystem::path(own->second).replace_extension(".shots").string());
+                scene_patch(u.code, own->second, true);
+            }
+            continue;
+        }
         for (const auto& [asset, file] : u.models) {
             std::error_code ec;
             const auto size = std::filesystem::file_size(std::filesystem::u8path(file), ec);

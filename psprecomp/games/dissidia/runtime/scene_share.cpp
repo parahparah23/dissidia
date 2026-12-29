@@ -194,7 +194,7 @@ void dissidia_scene_worker(const std::vector<Mac>& group) {
             DissidiaSceneOwn own; int member; DissidiaSkinPick picks[2];
             { std::lock_guard<std::mutex> lk(g_in_mu); own = g_sh.own; member = g_sh.member; picks[0] = g_sh.picks[0]; picks[1] = g_sh.picks[1]; }
             const SceneMatch::Self s = self_of(own, member, wanted, picks);
-            g_net.can_show(s.on);
+            g_net.can_show(own.can);
             g_match.begin(s, t);
         }
     } else if (!wanted && group.empty() && !alone) { g_net.clear(); alone = true; }   // out of the group: what was received goes

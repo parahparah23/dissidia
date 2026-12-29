@@ -52,6 +52,12 @@ static void test_scene_match() {   // online, NT's scenes only for what the matc
     CHECK(!scene_fits("gst130") && !scene_fits("gst120"));               // nothing agreed
     dissidia_nt_match_unserve(nullptr);
     CHECK(scene_fits("gst120") && scene_fits("gst130"));
+    g_scene_own["gst130"] = "/none/p_gst130.scenes";                     // the setting is off here, another player has it on
+    dissidia_nt_match_serve(nullptr, {u});
+    CHECK(g_scene_rigs.count("gst130") && g_scene_shots.count("gst130"));
+    dissidia_nt_match_unserve(nullptr);
+    CHECK(g_scene_rigs.empty() && g_scene_shots.empty());
+    g_scene_own.clear();
 }
 
 int main() {

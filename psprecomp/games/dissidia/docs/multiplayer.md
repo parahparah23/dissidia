@@ -609,7 +609,8 @@ models. Nothing is installed: files go to `mods/.net_scenes/`, are served for th
   with the disc's travel; `skin_rig_only_scenes`: the shots `_010A _020A`), so no move of the fight and no camera that steers one can come in this way. The intro is at most 20 s.
 - **Transport**: a `SkinNet` of its own with 12 places; every message has an `'N'` in front, which older builds ignore. Who has a fighter provides it; of several the one with the lowest address.
 - **One decision for all** (`SceneMatch`): NT's intro is longer than 012's, so its length is part of the fight's clock. The setup exchange waits (`skins_wait`) until the host has decided. A fighter
-  has NT's scenes when every player holds them; not when a player turned "NT Intro and Victory Scenes" off, has an older build (3 s without a word), has another mod's model of that fighter, or has
+  has NT's scenes when every player holds them and at least one player has "NT Intro and Victory Scenes" on (then also those who turned it off see them, their own files included: all must
+  play the same fight); not when a player has an older build (3 s without a word), has another mod's model of that fighter, or has
   scenes from another version of the converter. Then every copy plays 012's
   scenes for that fighter, also one that has NT's (`scene_fits`, hooks_io.cpp): the pose moves the body's position (actor `+0x110`), which the desync check compares. The same goes for a teammate
   whose fighter is nobody's own pick (picks are what is agreed on).
