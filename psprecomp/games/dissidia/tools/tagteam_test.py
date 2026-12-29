@@ -10628,6 +10628,8 @@ def main():
         used.add('desktop')
         print('START %s on desktop (%d running)' % (n, len(running)), flush=True)
 
+    TWO_HOSTS = ('mp_room_12', 'mp_room_16')   # they put a part of their copies on the desktop themselves
+
     HARD = ('TTVS', 'BANTER', 'ROSTER', 'RESULT', 'CLOUD', 'DESYNC')
 
     def real_difference(n):
@@ -10661,8 +10663,9 @@ def main():
                     os.replace(os.path.join(out, n, 'check.log'), os.path.join(out, n, 'check.desktop_stopped.log'))
                     pending.insert(0, n)
                     retried.add(n)
-        if rem_ok and pending and (pending[0] not in retried or a.jobs == 0) and len([1 for v in running.values() if v[4]]) < max(1, a.remote_jobs) and now - last_rstart >= 10:
-            start_remote(pending.pop(0))
+        far = next((i for i, n in enumerate(pending) if a.jobs == 0 or n not in retried and n not in TWO_HOSTS), None)   # (not only the first in line: a check that has to run here kept the desktop idle)
+        if rem_ok and far is not None and len([1 for v in running.values() if v[4]]) < max(1, a.remote_jobs) and now - last_rstart >= 10:
+            start_remote(pending.pop(far))
             last_rstart = time.time()
         elif pending and now - last_start >= 15 and local_room():
             start_local(pending.pop(next((i for i, n in enumerate(pending) if n not in RAY_QUERY or not rem_ok or n in retried), 0)))

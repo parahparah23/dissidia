@@ -1017,7 +1017,7 @@ def ffa_flow(a, cs, S, out):
                     res_shot.add(c.side); m.fnap(0 if a.one_cross else 4.0); m.shot(c, out, 'r%d_result_%s' % (rnd, c.side))
                 if not back(c) and c.side not in res_shot and f.count(c, r'\[FFARES\] result of the battle') > 0 and f.count(c, r'\[FFARES\] the result screen is up') <= n_res[c.side]:
                     continue   # (the result is decided, its screen not up yet: no Cross that would skip it)
-                if a.one_cross and f.count(c, r'\[FFARES\] Cross: the result screen is left') >= rnd: continue
+                if f.count(c, r'\[FFARES\] Cross: the result screen is left') >= rnd: continue   # (one more came in on the players screen just as it was back and opened its Player Select: no READY there; 28 Dec, mp_ffa_rematch_lone)
                 if not back(c) and time.time() >= TAG_HOLD.get(c.side, 0):   # (a Cross inside its --tagmenu SELECT hold would pick bench place 3)
                     try: c.cmd('B %X %d' % (m.BTN['cross'], 30 if a.one_cross else 120))   # (--one-cross: a quick tap)
                     except OSError: pass
