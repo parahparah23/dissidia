@@ -228,6 +228,15 @@ arm.bind[1][:3, 3] = 0.6, 0, 0.8
 bent, deg = turn([0, 1, 0], 50), np.linspace(0, 230, 24)
 got = SC.Retarget._forearms(arm, {0: np.tile(bent, (24, 1, 1)), 1: bent @ turn([0.6, 0, 0.8], deg)}, [24])[0]
 assert np.allclose(got, bent @ turn([0.6, 0, 0.8], np.minimum(deg / 2, 45)))
+# cloth hung from the chest goes with the hips the lower it hangs; what hangs from the head or the hips does not
+cape = SC.Retarget.__new__(SC.Retarget)
+cape.names, cape.map = {'chest': 1}, {0: 0, 1: 0, 2: 0}
+cape.ch = types.SimpleNamespace(bones=[types.SimpleNamespace(name=x, parent=q) for x, q in
+                                       (('pelvis', -1), ('chest', 0), ('head', 1), ('mant1', 1), ('mant2', 3), ('hair', 2), ('skirt', 0))])
+stand = np.tile(np.eye(4), (7, 1, 1))
+stand[:, 1, 3] = 1, 1.2, 1.6, 1.4, 1.2, 1, .5
+assert {k: round(v, 6) for k, v in cape._hang(stand, 0).items()} == {3: .25, 4: .75}
+assert np.allclose(SC._between(turn([1, 0, 0], [90, 0]), turn([1, 0, 0], [0, 20]), .75), turn([1, 0, 0], [22.5, 15]))
 rt = SC.Retarget.__new__(SC.Retarget)
 rt.idx, rt.names, rt.k = {'LeftHand': 0, 'RightHand': 1, 'bone_21': 2, 'bone_22': 3}, {'l_hand': 0, 'r_hand': 1}, 0.01
 rt.sk = types.SimpleNamespace(bones=[types.SimpleNamespace(parent=q) for q in (-1, -1, 0, 1)])

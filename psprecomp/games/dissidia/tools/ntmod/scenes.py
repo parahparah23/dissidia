@@ -537,6 +537,21 @@ class Retarget:
             out[fa] = turns[fa] @ (np.eye(3) + d * K + (1 - c) * (K @ K))
         return out
 
+    def _hang(self, idle, hips):
+        """{cloth bone hung from the chest: 0 where it hangs at the height it is fixed to 1 at the hips'}: how far it goes with the hips. All on
+        the chest, Bartz's cape stood out level behind him when he folded forward in his defeat"""
+        bones, chest, out = self.ch.bones, self.names['chest'], {}
+        y, low = idle[:, 1, 3], idle[hips][1, 3]
+        for i, b in enumerate(bones):
+            q, top = b.parent, i
+            while q >= 0 and q not in self.map and bones[q].name not in WEAPONS:
+                q, top = bones[q].parent, q
+            if q == chest and i not in self.map:
+                under = [y[c] for c, x in enumerate(bones) if x.parent == i]
+                mid = (y[i] + min(under)) / 2 if under else y[i] + (y[i] - y[b.parent]) / 2 if top != i else y[i]   # its piece of cloth: down to the next bone
+                out[i] = float(np.clip((y[top] - mid) / max(y[top] - low, 1e-3), 0, 1))
+        return {i: x for i, x in out.items() if x > 0}
+
     def body(self, name, clips, lengths, loop, like, end=None):
         """the clips one after the other, each for its shot's length, as one motion; bones NT has no match for stand as in 012's idle
         (in the scenes' own motions the cloth is blown or splayed to another pose: Kefka's cape went through him, Exdeath's skirt through his cape); the springs then swing the cloth. The step the game itself takes (`trans_include`) stays `like`'s, key by key: replays and
@@ -547,6 +562,8 @@ class Retarget:
         n, bones, N = len(w), self.ch.bones, self.names
         idle = motion.poses(self.ch, self.ch.motions[0], np.array([float(self.ch.motions[0].frame_start)]))[0]   # (weapons in the hand)
         wings = self._wings()
+        hips = next(i for i, (j, _) in self.map.items() if j == self.hips)
+        hang = self._hang(idle, hips)
         items = {N[a]: self.idx[b] for a, b in (self.recipe.get('scene_items') or {}).items() if a in N and b in self.idx}
         turns = {i: w[:, j, :3, :3] @ self.rest[j][:3, :3].T @ Q.T for i, (j, Q) in self.map.items()}     # each mapped bone's turn since rest
         turn_of = turns.get
@@ -652,6 +669,8 @@ class Retarget:
                     M = par @ _undo(idle[bones[i].parent]) @ idle[i]
                 else:
                     M = par @ (_undo(idle[bones[i].parent]) @ idle[i] if bones[i].parent >= 0 else idle[i])
+                    if i in hang:
+                        M[:, :3, :3] = _between(*(out[:, b, :3, :3] @ idle[b][:3, :3].T for b in (N['chest'], hips)), hang[i]) @ idle[i][:3, :3]
                 out[:, i] = M
                 loc[:, i] = _undo(par) @ M
         self.seen = [np.stack([m[:, b] @ p for b, p in x], 1)[..., :3] * k for m, x, k in (
@@ -690,6 +709,12 @@ class Retarget:
         """what takes the step the game has made in `like` back: (n, 4, 4) for the times, in frames"""
         walk = motion.poses(self.ch, like, np.minimum(times, like.frame_end))[:, self.names['trans_include']]
         return np.linalg.inv(walk) @ walk[:1]
+
+
+def _between(A, B, x):
+    """turns (n, 3, 3) a part x of the way from A to B"""
+    from scipy.spatial.transform import Rotation
+    return A @ Rotation.from_rotvec(x * Rotation.from_matrix(np.swapaxes(A, 1, 2) @ B).as_rotvec()).as_matrix()
 
 
 def _calm(v):
