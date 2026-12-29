@@ -217,6 +217,7 @@ def main(argv):
                 ms = re.findall(r'\[PARTYSEL\] (?:up:|now) party A (\d+), party B (\d+)', c.text())
                 return (int(ms[-1][0]), int(ms[-1][1])) if ms else (-1, -1)
             S.wait(lambda: counts(A)[0] >= 0 and counts(B)[0] >= 0, 60, 'Party Select up')
+            f.partysel_ready(S, m, both)
             time.sleep(0.5)
             m.shot(A, out, '9_A_partyselect'); m.shot(B, out, '9_B_partyselect')
             if a.probe_ps:

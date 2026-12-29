@@ -70,6 +70,15 @@ def guest_word(m, c, addr):
         return None
 
 
+def partysel_ready(S, m, copies):
+    """Wait until Party Select takes the pad. "[PARTYSEL] up" comes before that: on a slow link or a busy computer the screen waits for the host's records first, and the Right of
+    "Right, Cross" was lost (28 Dec, mp_rb_slow_link and mp_adjlv_owner: everybody in Party A, for good). Its state word (+344) is 3 from then on."""
+    try:
+        S.wait(lambda: all(guest_word(m, c, PARTYSEL + 0x344) == 3 for c in copies), 15, 'Party Select takes the pad')
+    except RuntimeError as e:
+        log('%s: pressing all the same' % e)
+
+
 class Steps:
     """Event-driven press steps over a list of mp_test.Copy objects."""
 
@@ -289,12 +298,7 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
         ms = re.findall(r'\[PARTYSEL\] (?:up:|now) party A (\d+), party B (\d+)', c.text())
         return (int(ms[-1][0]), int(ms[-1][1])) if ms else (-1, -1)
     S.wait(lambda: counts(a)[0] >= 0 and counts(b)[0] >= 0, 60, 'Party Select up')
-    # "up" comes before the screen takes the pad: on a slow link it waits for the host's records first, and the Right of "Right, Cross" was lost (28 Dec, mp_rb_slow_link: B in
-    # Party A, 2 : 0, for good). Its state word (+344) is 3 from then on.
-    try:
-        S.wait(lambda: all(guest_word(m, c, PARTYSEL + 0x344) == 3 for c in both), 15, 'Party Select takes the pad')
-    except RuntimeError as e:
-        log('%s: pressing all the same' % e)
+    partysel_ready(S, m, both)
     log('Party Select up')
     m.mnap(0.5)
 
@@ -417,6 +421,7 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None, rights=None):
         ms = re.findall(r'\[PARTYSEL\] (?:up:|now) party A (\d+), party B (\d+)', c.text())
         return (int(ms[-1][0]), int(ms[-1][1])) if ms else (-1, -1)
     S.wait(lambda: all(counts(c)[0] >= 0 for c in cs), 60, 'Party Select up')
+    partysel_ready(S, m, cs)
     m.mnap(0.5)
 
     for i, c in enumerate(cs):   # one copy after the other: the group counts show it (a copy sees the others' choices, so its own is the (i+1)th)
@@ -424,6 +429,9 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None, rights=None):
         press()
         S.wait(lambda c=c, i=i: sum(counts(c)) >= i + 1, 30, 'Party choice (%s)' % c.side, press, 3.0)
     S.wait(lambda: all(sum(counts(c)) >= len(cs) for c in cs), 40, 'every copy in a party')
+    want_b = sum(i in x.PARTY_B for i in range(len(cs)))
+    if counts(a)[1] != want_b:   # an empty Party B is the CPU party: the Battle Lobby does not open by itself then, and the walk stood there for minutes
+        raise RuntimeError('Party B has %d player(s), wanted %d: a Right press was lost' % (counts(a)[1], want_b))
     log('parties chosen')
     plain = mode == 'plain'   # the plain (non-tag) Group Battle with 3-4 humans (retail watchers, issue #194): it logs no setup-screen / player-row line, so the old walk's gaps are used
     if plain:
