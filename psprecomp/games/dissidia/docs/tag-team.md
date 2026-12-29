@@ -685,6 +685,15 @@ places him right after `FIGHTER_CTOR` where he stood before (`pre_pos`; a parked
 +0x00..+0xCF) back on his current lock block (never the old one: the constructor freed it). Without it the camera ended below the floor.
 Opt-out `PSPRECOMP_TAGTEAM_REBUILD_HOLDPOS_OLD=1`, log `[REBCAM]`, check `tagteam_test.py --only mp_tagin_camera`.
 
+The camera manager shows the lock block whose +0x125 is set, and the constructor's new block has 0: `rebuild_begin` marks it at once. Marked only at the finish, a player
+tagging in his own fighter had no camera for the whole wait (eye (0,0,0): a picture from inside the floor). An extra shares its side's camera slot with the slot fighter: the
+constructor registers the newcomer's block there, and that slot word goes back at once, not with the other registrations at the finish (a partner's tag-in left the player
+with eye (0,0,0) and NaN, `[CAMNAN]`). Opt-out for both `PSPRECOMP_TAGTEAM_REBUILD_VIEW_OLD=1`.
+
+A tag-in's spot is where the outgoing fighter was, which can be high in the air. A member who makes an entrance is placed on the floor under it at the finish (the game's floor
+query; over a pit, where that floor is far under every spot a fighter stood on, the nearest such spot), so the close-up does not frame him hovering and then plunge with him. Opt-out `PSPRECOMP_TAGTEAM_ENTRFLOOR_OLD=1`,
+test aid `PSPRECOMP_TAGTEAM_TEST_TAGAIR=<m>` (the one going out counts as that much higher), check `sp_tagin_camera`.
+
 ## Unloading characters that have left the battle; voice banks, portraits (18 Nov, worktree ttlock, later)
 Goal (user): all ten party members (5 per side) and their assists loaded in one tag match with models, moves, effects, voices and effect sounds.
 Device reports: Ultimecia as the 6th load had no moves / no voice; Bartz came in with badly broken audio; HUD portraits white squares; forfeit ->

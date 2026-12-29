@@ -6338,6 +6338,11 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (g_log) { world_dump("after the constructor"); world_state("after the constructor", A); }
     const uint32_t new_lb = rd(A + ACT_LOCKBLK);
     if (!lbcam.empty() && ok(new_lb, 0x310) && new_lb != j.L) for (uint32_t i = 0; i < lbcam.size(); i++) wr(new_lb + 4u * i, lbcam[i]);
+    // The camera manager shows the block whose +0x125 is set and the new one has 0 until someone writes it. Set only at the finish, a player tagging in his own fighter
+    // had no camera for the whole wait: eye (0,0,0), inside the floor.
+    static const bool view_old = ENV_HOT("PSPRECOMP_TAGTEAM_REBUILD_VIEW_OLD") != nullptr;
+    if (g_log && j.newlb && ok(new_lb, 0x310)) std::fprintf(stderr, "[REBCAM] rebuild %08X: on-screen mark: old block %u, the constructor's new block %u\n", A, j.view125, g_ram[psp_off((new_lb + 0x125u))]);
+    if (!view_old && j.newlb && ok(new_lb, 0x310)) gw_b(g_ram, psp_off((new_lb + 0x125u))) = j.view125;
     if (unpark_cam) for (uint32_t o = 0; o < 0xB0u; o += 4) { const uint32_t a = mgr + 0x110u + 0xB0u * camslot + o, w = rd(a), u = unpark(o, w); if (u != w) wr(a, u); }   // (and the manager's copy of it)
     j.cam = lbcam;
     if (comms_handover() && ok(j.B, 0x300)) {   // diagnostic: who references the slot's old brain (a pad brain vs one that has been through CPU_MODE: AI -> pad stays frozen, a1-a5)
@@ -6358,7 +6363,9 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     int undone = 0;
     const std::set<uint32_t> links = objlist_links();
     int kept = 0;
-    auto put = [&](uint32_t a, uint32_t ov) { if (links.count(a) || a == 0x089D4770u || a == 0x089D4774u) { kept++; return; } if (defer) j.undo.push_back({a, ov}); else wr(a, ov); undone++; };
+    // An extra shares its side's camera slot with the slot fighter, maybe the player: the constructor registers the newcomer's block there. That word goes back now,
+    // not with the rest at the finish, or the player has no on-screen camera for the whole wait (eye (0,0,0) / NaN, [CAMNAN]).
+    auto put = [&](uint32_t a, uint32_t ov) { if (links.count(a) || a == 0x089D4770u || a == 0x089D4774u) { kept++; return; } if (defer && (view_old || a < mgr + 0x6D0u || a >= mgr + 0x6F0u)) j.undo.push_back({a, ov}); else wr(a, ov); undone++; };
     if (!j.newlb && new_lb) GuestCopy::each_word(g_ram, new_lb, [&](uint32_t a) {   // the camera slot (and any other word) that now holds the new lock block goes back
         if (a >= A && a < A + 0x12D0u) return;
         if (const uint32_t was = snap.at(a); was != new_lb) put(a, was);
@@ -6660,8 +6667,9 @@ void rebuild_frame() {
             // The new fighter's camera aims at where the not-yet-ready fighter is drawn, the origin, and slid toward it every waiting frame (look-at -20 % a frame, mp_tagin_camera's
             // [REBCAM] dump): its camera words stay as the tag-in found them until the fighter stands (the same values on every copy: the lock block is lock-stepped state).
             if (!hold_old && !j.cam.empty()) { const uint32_t nb = rd(j.A + ACT_LOCKBLK); if (ok(nb, 0x310)) for (uint32_t i = 0; i < j.cam.size(); i++) wr(nb + 4u * i, j.cam[i]); }
-            if (g_log && j.waited < 40) { const uint32_t mgr = dissidia_camera_manager(); if (ok(mgr, 0x700)) std::fprintf(stderr, "[REBCAM] rebuild %08X wait %d: fighter (%.1f,%.1f,%.1f) spot (%.1f,%.1f,%.1f) camera eye (%.1f,%.1f,%.1f) at (%.1f,%.1f,%.1f)\n", j.A, j.waited,
-                rdf(j.A + 0x80u), rdf(j.A + 0x84u), rdf(j.A + 0x88u), j.x, j.y, j.z, rdf(mgr + 0x40u), rdf(mgr + 0x44u), rdf(mgr + 0x48u), rdf(mgr + 0x50u), rdf(mgr + 0x54u), rdf(mgr + 0x58u));
+            if (g_log && j.waited < 40) { const uint32_t mgr = dissidia_camera_manager(); int marked = 0; if (ok(mgr, 0x700)) for (uint32_t k = 0; k < 8; k++) { const uint32_t b = rd(mgr + 0x6D0u + 4u * k); marked += ok(b, 0x310) && g_ram[psp_off((b + 0x125u))]; }
+                if (ok(mgr, 0x700)) std::fprintf(stderr, "[REBCAM] rebuild %08X wait %d: fighter (%.1f,%.1f,%.1f) spot (%.1f,%.1f,%.1f) camera eye (%.1f,%.1f,%.1f) at (%.1f,%.1f,%.1f), %d on-screen cameras\n", j.A, j.waited,
+                rdf(j.A + 0x80u), rdf(j.A + 0x84u), rdf(j.A + 0x88u), j.x, j.y, j.z, rdf(mgr + 0x40u), rdf(mgr + 0x44u), rdf(mgr + 0x48u), rdf(mgr + 0x50u), rdf(mgr + 0x54u), rdf(mgr + 0x58u), marked);
                 if (ENV_HOT("PSPRECOMP_TAGTEAM_REBCAM_DUMP") && j.waited < 3) for (const uint32_t b : {j.L, rd(j.A + ACT_LOCKBLK), mgr}) { if (!ok(b, 0x600)) continue; std::string s; for (uint32_t o = 0; o < 0x600u; o += 4) { const float v = rdf(b + o); if (std::isfinite(v) && std::fabs(v) > 0.05f && std::fabs(v) < 200.f) { char t[32]; std::snprintf(t, sizeof t, " %X:%.2f", o, v); s += t; } }
                     std::fprintf(stderr, "[REBCAM] wait %d block %08X:%s\n", j.waited, b, s.c_str()); } }
             if (g_log && (j.waited % 30) == 0) { const uint32_t st = rd(j.A + 0x52Cu); std::fprintf(stderr, "[TAGTEAM] rebuild %08X: waiting %d frames, +1456 %02X %02X script %d hp %d\n", j.A, j.waited, g_ram[psp_off((j.A + 1456u))], g_ram[psp_off((j.A + 1463u))], static_cast<int16_t>(rd(j.A + 0x180u) & 0xFFFFu), ok(st, 0x40) ? static_cast<int>(rd(st + 0xCu)) : -1); }
@@ -6683,6 +6691,16 @@ void rebuild_frame() {
         const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]);
         g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
         const uint32_t vec = sp0 - 0xC0u;
+        // A member who makes an entrance arrives on the floor. A tag-in's spot is where the outgoing fighter was, often high in the air: the close-up framed him
+        // hovering, then he fell through his pose and the camera plunged to the floor with him. Battle state only (the game's floor query, the learned spots).
+        static const bool air_old = ENV_HOT("PSPRECOMP_TAGTEAM_ENTRFLOOR_OLD") != nullptr;
+        if (!air_old && !j.entr.empty()) {
+            const float f = stage_floor_y(j.x, j.y + 0.5f, j.z); const float was = j.y; GPos g;
+            float low = INFINITY; for (const auto& kv : g_gsamp) if (sample_ok(kv.first, kv.second, true)) low = std::min(low, kv.second.y);
+            if (std::isfinite(f) && f >= low - 2.f) j.y = std::min(j.y, f);
+            else if (std::isfinite(f) && nearest_sample(j.x, j.z, &g) >= 0.f) { j.x = g.x; j.y = g.y; j.z = g.z; }   // over a pit (a bottom plane far under every floor fighters stood on): the nearest such spot
+            if (g_log) std::fprintf(stderr, "[REBCAM] rebuild %08X: entrance floor (%.1f,%.1f,%.1f), the spot was at y %.1f, floor query %.1f\n", j.A, j.x, j.y, j.z, was, f);
+        }
         wrf(vec, j.x); wrf(vec + 4, j.y); wrf(vec + 8, j.z); wrf(vec + 12, 1.0f);
         tp_vec("rebuild finish", j.A, vec); call(PLACE, j.A, vec, 1);
         rbc_after.A = j.A; rbc_after.x = j.x; rbc_after.y = j.y; rbc_after.z = j.z; rbc_after.n = 90;
@@ -10891,7 +10909,8 @@ void solo_cpu_think(float age, float cd, bool free_tag) {   // a hurt CPU (under
         if (!alive(A) || is_down(A) || g_ko_mark.count(A) || is_rebuilding(A) || exb_in(A) || entrance_busy() || exb_busy() || !teamtag_neutral(A)) continue;
         const uint32_t st = rd(A + 0x52Cu); if (!ok(st, 0x40) || (!free_tag && !(g_tmrule & 16u) && rdf(st + 0x1Cu) < 5000.f)) continue;
         const int hp = hp_eff(A), mx = static_cast<int>(rd(A + 0x10B0u)); const auto b = g_bench.find(static_cast<int>(side_of(A) & 1u) * 64 + v.bn[0].ch);
-        if (hp * 5 >= mx * 2 || (b != g_bench.end() && b->second.hp <= hp)) continue;
+        static const float ask = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUASK") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUASK"))) : 0.f;   // test aid: in the 5 s from this battle second a CPU asks whatever its health
+        if ((ask <= 0.f || age < ask * 60.f || age >= (ask + 5.f) * 60.f) && (hp * 5 >= mx * 2 || (b != g_bench.end() && b->second.hp <= hp))) continue;
         g_tmenu_req[s] = 0; std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d: CPU seat %d (hp %d of %d) asks for its tag-in\n", age / 60.f, s, v.bn[0].seat, hp, mx); }
 }
 void teamtag_tick() {
@@ -10963,7 +10982,8 @@ void teamtag_tick() {
         BenchRec in; const bool known = bench_take(sd, e.ch, &in);
         const int b0 = static_cast<int>(rd(A + 0x10ACu) & 0xFFFFu);
         const bool cpu_in = e.seat >= hum && !ENV_HOT("PSPRECOMP_TAGTEAM_TAGMENU_LVL_OLD"); if (cpu_in) g_fill_keys.push_back(sd * 64 + e.ch);   // (a CPU seat: a CPU fill record of the host's strength and level, made by the rebuild; after it: Lv1)
-        const float opos[3] = { rdf(A + 0x80u), rdf(A + 0x84u), rdf(A + 0x88u) }; static const bool pos_old = ENV_HOT("PSPRECOMP_TAGTEAM_TAGPOS_OLD") != nullptr;
+        static const float tagair = [] { const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_TAGAIR"); return e ? static_cast<float>(std::atof(e)) : 0.f; }();   // test aid (every copy the same): the one going out counts as that many m up
+        const float opos[3] = { rdf(A + 0x80u), rdf(A + 0x84u) + tagair, rdf(A + 0x88u) }; static const bool pos_old = ENV_HOT("PSPRECOMP_TAGTEAM_TAGPOS_OLD") != nullptr;
         if (g_log) std::fprintf(stderr, "[TAGMENU] t=%.1fs %08X going out stands at %.1f,%.1f,%.1f (actor +0x30)\n", age / 60.f, A, rdf(A + 0x30u), rdf(A + 0x34u), rdf(A + 0x38u));
         // the bar's max for the member going out was read after rebuild_begin, which has already written the incoming
         // character's max HP there. Read before it.
