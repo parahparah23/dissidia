@@ -4722,6 +4722,7 @@ bool ip_cut(const IpMats& a, const IpMats& b) {
     float dd = 0.f, ee = 0.f, ss = 0.f;
     for (int i = 0; i < 3; i++) { const float d = eb[i] - ea[i], e = d - a.de[i], s = b.v[i * 3 + 2] - a.v[i * 3 + 2]; dd += d * d; ee += e * e; ss += s * s; }
     if ((z > 1.2f || z < 1.0f / 1.2f) && (fw < 0.9903f || dd > 1.0f)) return true;
+    if ((z > 1.05f || z < 1.0f / 1.05f) && dd > 0.04f && ee > 0.5f * dd) return true;   // a small cut (NT's quick intro of Tidus): the eye jumps too, not on its way before
     if (dd <= 9.0f || (a.moved && ee < 0.0625f * dd)) return false;
     if (ss > 0.0025f) {   // both eyes look at the point r in front of them (-z)
         const float r = std::sqrt(dd / ss);

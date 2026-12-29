@@ -80,6 +80,7 @@ CAST['fiv100'] = {'name': 'Bartz',
  'tags': {},
  'rebind': {},
  'cape': {'parts': [9], 'chain': [], 'top': 0.15},
+ 'loose_from': ('wep16', 'wep17'),   # retail's Bartz has a cape only in EX, as weapon parts: NT's found no swing bones and was stiff on his chest
  'mod': {'folder': 'bartz-nt',
          'code': 'fiv100',
          'display': 'Bartz: Dissidia NT model',

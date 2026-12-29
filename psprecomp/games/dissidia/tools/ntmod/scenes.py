@@ -167,6 +167,7 @@ class Retarget:
         self.flesh = flesh or {}                             # {NT hand or finger bone: its skin} (flesh())
         self.reach = {}                                      # {NT hand: how far it has to go to its place on the weapon (n, 3)}
         self.lay, self.held = {}, {}                         # {NT hand: (A, t) that laid it on 012's}; the weapon in it (_grip)
+        self.springs = ()                                    # the bones the game's springs move
         self.bare = ()                                       # weapon bones put away 10 m under the ground, as NT does with those it doesn't use
         self.track = None                                    # {bone: its way through the scene} of the item (item_track) or the summon
         self.weapons = weapons or {}                         # {'r_wep': (turn, shift, its two ends) of the weapon on it}
@@ -552,6 +553,18 @@ class Retarget:
                 out[i] = float(np.clip((y[top] - mid) / max(y[top] - low, 1e-3), 0, 1))
         return {i: x for i, x in out.items() if x > 0}
 
+    def _anchors(self):
+        """the bones that only hold a chain of the springs' cloth on the chest (docs/spring-bones.md). The chain swings at most 30 degrees from its
+        anchor toward the body: one that goes with the chest holds the cape of a fighter who folds forward out in the air"""
+        out = set()
+        for i in self.springs:
+            a = q = self.ch.bones[i].parent
+            while q >= 0 and q not in self.map:
+                q = self.ch.bones[q].parent
+            if a != q >= 0 and a not in self.springs and self.ch.bones[q].name in ('chest', 'l_clavicle', 'r_clavicle'):
+                out.add(a)
+        return out
+
     def body(self, name, clips, lengths, loop, like, end=None):
         """the clips one after the other, each for its shot's length, as one motion; bones NT has no match for stand as in 012's idle
         (in the scenes' own motions the cloth is blown or splayed to another pose: Kefka's cape went through him, Exdeath's skirt through his cape); the springs then swing the cloth. The step the game itself takes (`trans_include`) stays `like`'s, key by key: replays and
@@ -563,7 +576,7 @@ class Retarget:
         idle = motion.poses(self.ch, self.ch.motions[0], np.array([float(self.ch.motions[0].frame_start)]))[0]   # (weapons in the hand)
         wings = self._wings()
         hips = next(i for i, (j, _) in self.map.items() if j == self.hips)
-        hang = self._hang(idle, hips)
+        hang, anchors = self._hang(idle, hips), self._anchors()
         items = {N[a]: self.idx[b] for a, b in (self.recipe.get('scene_items') or {}).items() if a in N and b in self.idx}
         turns = {i: w[:, j, :3, :3] @ self.rest[j][:3, :3].T @ Q.T for i, (j, Q) in self.map.items()}     # each mapped bone's turn since rest
         turn_of = turns.get
@@ -669,7 +682,9 @@ class Retarget:
                     M = par @ _undo(idle[bones[i].parent]) @ idle[i]
                 else:
                     M = par @ (_undo(idle[bones[i].parent]) @ idle[i] if bones[i].parent >= 0 else idle[i])
-                    if i in hang:
+                    if i in anchors:
+                        M[:, :3, :3] = _facing(out[:, N['chest'], :3, :3] @ idle[N['chest']][:3, :3].T) @ idle[i][:3, :3]
+                    elif i in hang:                            # (012 pins the capes of some in their scenes: those follow these keys)
                         M[:, :3, :3] = _between(*(out[:, b, :3, :3] @ idle[b][:3, :3].T for b in (N['chest'], hips)), hang[i]) @ idle[i][:3, :3]
                 out[:, i] = M
                 loc[:, i] = _undo(par) @ M
@@ -709,6 +724,12 @@ class Retarget:
         """what takes the step the game has made in `like` back: (n, 4, 4) for the times, in frames"""
         walk = motion.poses(self.ch, like, np.minimum(times, like.frame_end))[:, self.names['trans_include']]
         return np.linalg.inv(walk) @ walk[:1]
+
+
+def _facing(D):
+    """only the way the turns (n, 3, 3) face, upright"""
+    from scipy.spatial.transform import Rotation
+    return Rotation.from_rotvec(twist(D, np.array([0, 1.0, 0]))[:, None] * [0, 1.0, 0]).as_matrix()
 
 
 def _between(A, B, x):
@@ -901,10 +922,12 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
     """-> (NT motions for a body built from `recipe` on `code`'s 012 skeleton, the camera rig with NT's shots or None, the intro's camera,
     {script: [(NT event, its frames)]})"""
     from .body import Character
+    from dfx import spring
     from dfx.motion_encode import build_motion
     from dfx.retarget import with_motions
     ch, cam = Character.load(body), Character.load(rig)
     r = Retarget(sk, recipe, ch, hand_points, weapons, rest, skin)
+    r.springs = [struct.unpack_from('<h', x)[0] for x in spring.parse(spring.arc_entry(objx))['records']]
     m = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
     alias = {'for101': ('for101', 'for100')}.get(m, (m,))    # (Cecil: the Paladin's events, the Dark Knight's where he has none)
     pick, done, shot, drawn, views, shed, parts, heard = script_motions(objx), [], {}, {}, [], [], [], {}

@@ -58,12 +58,16 @@ Runtime object at actor+0x398: +0x18 sphere count, +0x1C spheres, +0x20 bone cou
 | 0x08 / 0x0C | f32 | angle limit 1, min / max (radians) | confirmed read in `FUN_0880C838`; axis = guess (swing out/back from the body) |
 | 0x10 / 0x14 | f32 | angle limit 2, min / max (radians; sideways = guess) | same |
 | 0x18 | u8 | floor clamp on: tip kept above actor+0x84 + [0x1C] (only in some modes, a global flag gates it) | read confirmed, meaning guess |
-| 0x19 | u8 | gravity taken through the entry's frame matrix (entry+0xD0) instead of the plain world vector; set on almost all cloth/hair, 0 on weapon chains | read confirmed, meaning guess |
+| 0x19 | u8 | gravity pulls along entry+0xD0, a direction in the fighter's space saved when the entry is built: where the bone points then (+X). Only the fighter's own matrix (actor+0x330) turns it, no bone does. 0: straight down. Set on almost all cloth/hair, 0 on weapon chains | confirmed (`FUN_0880D82C`, `FUN_0880EA20`; read in the running game) |
 | 0x1A | u8 | alternative gravity frame (`FUN_08868128`); never set in retail | read confirmed |
 | 0x1B | u8 | ignore the group force/wind (obj+0x00 vector x group strength); set only twice in retail | confirmed read, "wind" = guess |
 | 0x1C | f32 | floor offset for 0x18 | guess |
 | 0x20 | 4 x {s16 bone, u8 at_tip, u8 link_param} | distance links to other bones (cloth width). `bone` -1 = empty. at_tip 1 = the linked bone's tip, 0 = its joint. `link_param` indexes the 8-byte table | confirmed (`FUN_0880D82C` loop of 4, `FUN_0880C5A4`) |
 | 0x30 | 4 x {-1, 0} | never read (the loop stops at 4); keep `ffff0000` x4 | confirmed |
+
+The limits count from the **parent** bone's current orientation x a local rotation saved in the entry (+0x50), not from the bone's own keys (measured:
+Bartz's cape rested at -31.8 and -32.8 degrees from there). A top bone's -30 is toward the body: when a fighter folds forward, an anchor (`*_c`) that
+goes with the chest holds the cape out level in the air. Keys of a swinging bone itself show only while an event pins it (section 2, last part).
 
 The limits are active only if any of the four values is inside (-pi, pi) (entry+0x152 flag, set in `FUN_0880D82C`).
 Retail uses +-180 deg (or +-360) to mean "no limit".

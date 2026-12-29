@@ -237,6 +237,9 @@ stand = np.tile(np.eye(4), (7, 1, 1))
 stand[:, 1, 3] = 1, 1.2, 1.6, 1.4, 1.2, 1, .5
 assert {k: round(v, 6) for k, v in cape._hang(stand, 0).items()} == {3: .25, 4: .75}
 assert np.allclose(SC._between(turn([1, 0, 0], [90, 0]), turn([1, 0, 0], [0, 20]), .75), turn([1, 0, 0], [22.5, 15]))
+cape.springs = [4, 5, 6]                                          # (the hair hangs from the head, the skirt from the hips)
+assert cape._anchors() == {3}
+assert np.allclose(SC._facing(turn([0, 1, 0], [30, 30, 30]) @ turn([1, 0, 0], [40, 85, 120])), turn([0, 1, 0], [30, 30, 30]))
 rt = SC.Retarget.__new__(SC.Retarget)
 rt.idx, rt.names, rt.k = {'LeftHand': 0, 'RightHand': 1, 'bone_21': 2, 'bone_22': 3}, {'l_hand': 0, 'r_hand': 1}, 0.01
 rt.sk = types.SimpleNamespace(bones=[types.SimpleNamespace(parent=q) for q in (-1, -1, 0, 1)])

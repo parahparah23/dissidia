@@ -283,6 +283,11 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   which drew NT's up to 30 % too long and then let it snap back.
 - **Cloth NT doesn't drive** (version 26) stands as in 012's idle in every scene, then the springs swing it. Taken from the first frame of 012's own victory or defeat it was splayed for another
   pose: Exdeath's back skirt stuck through his cape.
+- **Capes in the scenes** (version 27, `Retarget._anchors` / `_hang`): two groups. Where the springs run (Bartz, Garland, the Emperor), only the
+  **anchor** bone's key counts: it stays upright and faces as the chest does, or a fighter who folds forward has his cape held out level (limits:
+  `spring-bones.md`). Where an event pins the cape (Lightning, Kain), the cape's own keys are seen: they go from the chest's turn to the hips' the lower
+  the cloth hangs, so it lies over the back. Turning the pinned ones upright too put Lightning's through her body.
+- Bartz's cape needs `loose_from: wep16, wep17` in his recipe: retail draws his only in EX, as weapon parts, so NT's had been stiff on his chest.
 - **Finger joints** (`joints.py`, version 27): 012 has one bone for four fingers and one for the thumb. The models get three per finger under those, which only the scenes' motions
   move; a fight draws the same as before. 012's own models get the bones without skin, so a motion's bytes are the same for both (online). Up to 113 bones (Bartz), the game's limit is 128.
   `hands.py` holds where each model's finger joints and tips lie at rest; after a change to the grip fit make it anew from fresh builds:
