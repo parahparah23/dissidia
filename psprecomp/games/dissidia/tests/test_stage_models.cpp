@@ -199,7 +199,8 @@ int main() {
         for (int k = 0; k < 4; k++) { tri(d, sq(k, 0), sq(k + 1, 6), sq(k + 1, 0)); tri(d, sq(k, 0), sq(k, 6), sq(k + 1, 6)); }
         const auto box = [&](P3 lo, float s) {   // something that is no pole and no crescent: left alone
             const auto q = [&](int i) { return P3{lo.x + s * float(i & 1), lo.y + s * float(i >> 1 & 1), lo.z + s * float(i >> 2 & 1)}; };
-            for (const int* f : {(const int[]){0, 2, 3, 1}, (const int[]){4, 5, 7, 6}, (const int[]){0, 1, 5, 4}, (const int[]){2, 6, 7, 3}, (const int[]){0, 4, 6, 2}, (const int[]){1, 3, 7, 5}}) { tri(d, q(f[0]), q(f[1]), q(f[2])); tri(d, q(f[0]), q(f[2]), q(f[3])); }
+            static const int kFaces[][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
+            for (const int* f : kFaces) { tri(d, q(f[0]), q(f[1]), q(f[2])); tri(d, q(f[0]), q(f[2]), q(f[3])); }
         };
         box({5, 0, 5}, 1);
         for (size_t i = 0; i < 24; i++) d.tris[i].color[0] = uint8_t(100 + 40 * (i / 6));   // each face its own baked light
