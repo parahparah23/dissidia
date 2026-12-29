@@ -600,6 +600,7 @@ float g_late_test[2] = {0.f, 0.f}, g_late_lead_fix = -1.f;
 int g_late_log = 0;
 float g_nt_up[3]; bool g_nt_up_on = false, g_nt_close = false; void nt_near_plane(); void nt_sounds_step();   // the drawn camera's up vector in this update (NT's cameras lean)
 bool g_framed = false;         // this update's camera was placed by entr_frame / vic_frame / cine_frame
+float g_nt_fov = 0.f;          // the fov (degrees) nt_frame wants of this update, 0 = none
 bool g_tilt_known = false; float g_tilt_lo = 0.f, g_tilt_hi = 0.f;   // the tilt the limits allow in this update
 
 float turn_in(float h, float v, float w) { return g_stick_tc > 0.f ? w * h + (v - w) * g_stick_tc * (1.f - std::exp(-h / g_stick_tc)) : w * h; }   // of a speed v that eases to w
@@ -884,7 +885,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
         g_cine_actor = g_dissidia_cine_actor; g_cine_t0 = g_cam_clock; g_cine_len = g_dissidia_cine_ticks / 60.0; g_cine_side = 0.f;
     }
     apply_fov(rdram);   // the update (lock-on ring placement) sees the wider view too
-    g_in_update = true; g_eye_calls = 0; g_cc_done = false; g_framed = g_tilt_known = g_nt_up_on = g_nt_close = false;
+    g_in_update = true; g_eye_calls = 0; g_cc_done = false; g_framed = g_tilt_known = g_nt_up_on = g_nt_close = false; g_nt_fov = 0.f;
     g_orig_update(rdram, ctx);
     g_in_update = false;
     if (g_late_on && g_free && dt > 0) {   // what this frame's camera has of the turn, for the pictures shown of it
@@ -920,6 +921,10 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     // the intro is held the last retail fov stands in (a write here, unlike one inside SetEye, reaches the projection).
     if (dissidia_tagteam_intro_hold() && g_pre_fov > 1.f && !(rdf(g_mgr + 0xC0u) >= 1.f) && !ENV_HOT("PSPRECOMP_BANTER_NOFOVFIX")) wrf(g_mgr + 0xC0u, g_pre_fov);
     apply_fov(rdram);   // the render camera copy, culling and the GE projection use it
+    if (g_nt_fov > 0.f) {   // only here: 012's script still moves its own fov after SetEye, and the projection takes the moved one
+        const float fv = rdf(g_mgr + 0xC0u), r = fv > 3.2f ? 3.14159265f / 180.f : 1.f;
+        if (fv > 1e-3f) { ge_set_fov_scale(std::tan(fv * r * 0.5f) / std::tan(g_nt_fov * 3.14159265f / 360.f)); g_fov_scaled = true; }
+    }
     nt_near_plane();
     nt_sounds_step();
     // The pictures shown of this frame may be turned a little further than its camera (late_view), and the game leaves out what its
@@ -1400,8 +1405,7 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
             g_eye_calls++; g_framed = true;
         } else if (float nf = 0.f; nt_hold_step(ev), nt_frame(ev, E, F, &nf)) {
             for (int i = 0; i < 3; i++) { wrf(eye + 4 * i, E[i]); wrf(eye + 0x10 + 4 * i, F[i]); }
-            const float fv = rdf(g_mgr + 0xC0u), r = fv > 3.2f ? 3.14159265f / 180.f : 1.f;
-            if (fv > 1e-3f) { ge_set_fov_scale(std::tan(fv * r * 0.5f) / std::tan(nf * 3.14159265f / 360.f)); g_fov_scaled = true; }
+            g_nt_fov = nf;
             g_eye_calls++; g_framed = true;
         } else if (g_fov_scaled) { ge_set_fov_scale(1.f); g_fov_scaled = false; }
     }
