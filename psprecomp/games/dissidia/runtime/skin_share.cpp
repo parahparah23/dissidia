@@ -67,7 +67,7 @@ void setup() {   // g_mu held
     if (g_net.send) return;
     g_net.send = [](const Mac& m, Bytes b) { g_out.emplace_back(m, std::move(b)); };
     g_net.retail = disc_model;
-    g_net.sha256 = [](const Bytes& b) { Sha s{}; const std::string h = psp_cloud::sha256_hex(b); for (size_t i = 0; i < 32 && 2 * i + 1 < h.size(); i++) s[i] = uint8_t(std::stoi(h.substr(2 * i, 2), nullptr, 16)); return s; };
+    g_net.sha256 = dissidia_skin_sha256;
 }
 
 Bytes read_file(const std::filesystem::path& p, size_t max) {
@@ -154,8 +154,10 @@ uint8_t* net_row(uint8_t* rdram, int k) {   // the kept row of place k, by its o
 }
 std::array<std::array<uint8_t, 0x44>, kNetRows> g_empty_row;
 bool g_filled = false, g_fought = false;
-int64_t g_filled_at = 0;
 }  // namespace
+
+std::string dissidia_skin_fighter_code(int fighter) { std::lock_guard<std::mutex> lk(g_mu); const auto r = disc_rows().find(fighter); return r == disc_rows().end() ? "" : row_code(r->second); }
+Sha dissidia_skin_sha256(const Bytes& b) { Sha s{}; const std::string h = psp_cloud::sha256_hex(b); for (size_t i = 0; i < 32 && 2 * i + 1 < h.size(); i++) s[i] = uint8_t(std::stoi(h.substr(2 * i, 2), nullptr, 16)); return s; }
 
 void dissidia_skin_match_reset(uint8_t* rdram) {
     if (g_filled) {
@@ -193,7 +195,6 @@ bool dissidia_skin_match_wait(uint8_t* rdram, int member, const DissidiaSkinPick
             for (const Place& p : g_sh.places) if (p.k >= 0) if (uint8_t* r = net_row(rdram, p.k)) std::memcpy(r, p.row.data(), 0x44);
             g_filled = true;
             g_fought = false;
-            g_filled_at = now_us();
             return false;
         }
     }
@@ -214,10 +215,16 @@ int dissidia_skin_match_member_look(int member, int fighter, int* object_id) {
     return 1;
 }
 
+bool dissidia_match_left() {
+    static MatchGone gone;
+    return gone.left(now_us(), psp_adhoc_in_session());
+}
+
 void dissidia_skin_match_pump(uint8_t* rdram) {
+    const bool left = dissidia_match_left();
     if (!g_filled) return;
     if (dissidia_in_battle_overlay()) { g_fought = true; return; }
-    if (g_fought || now_us() - g_filled_at > 90000000) dissidia_skin_match_reset(rdram);   // after the match; or it never began
+    if (g_fought || left) dissidia_skin_match_reset(rdram);   // after the match; or it never began
 }
 
 bool dissidia_skin_side(const uint8_t mac[6], const uint8_t* data, size_t len) {

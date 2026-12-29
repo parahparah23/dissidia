@@ -112,6 +112,7 @@ CLOUD = {
     'tags': {},
     'rebind': {},
     'cape': None,
+    'scene_rides': {'shldarmor': 'chest'},      # NT's pauldron stays on the chest; on 012's collarbone it swung into his face
     'mod': {'folder': 'cloud-nt', 'code': 'sev100', 'display': 'Cloud: Dissidia NT model',
             'models': ['obj/p_sev100_1p.gmo', 'obj/p_sev100_1p_a.gmo', 'obj/p_sev100_1p_w.gmo', 'obj/p_sev100_2p.gmo',
                        'obj/p_sev100_2p_a.gmo', 'obj/p_sev100_3p.gmo', 'obj/p_sev100_3p_a.gmo']},
@@ -167,7 +168,8 @@ for _r in RECIPES.values():
 LID_TEX = (512, 256)
 RECT = {1: (0, 0, 256, face.LID), 2: (256, 0, 256, face.LID)}   # face-animation target: eyelid rows per eye
 LASH = {2 * k + e: (256 * (e - 1), y, 256, h) for k, (y, h) in enumerate(face.LASHES) for e in (1, 2)}   # lashes: 1, 2 open; 3, 4 half shut; 5, 6 shut
-LID_SLOT = 2                                                   # their draws' place in the body (_eyelid_material)
+LID_SLOT = 2                                                   # the face animation's marker draw, before the copies it picks
+# (the lids themselves: _eyelid_material)                                                 # their draws' place in the body (_eyelid_material)
 
 
 def log(msg):
@@ -185,6 +187,7 @@ def _rig_frame(rig_bytes):
 
 
 WEAR = 1000     # a worn item's part and texture numbers: 1000 x its place in the list (from 1) + its own
+COIL = 90       # ... and the wound item's place (coil.py)
 
 
 def _wear(nt, paths, sk, ren):
@@ -216,6 +219,23 @@ def _wear(nt, paths, sk, ren):
             out.append(m)
         log('worn: %s, %d vertices' % (path, sum(len(m) for m in out)))
     return out, tex
+
+
+def _colours(nt, variant, package, g1ms, sk):
+    """another colour set of an outfit (variant '1p2c'): its pictures under the outfit's own numbers. NT gives both the same
+    parts, but often numbers the pictures anew -> decode"""
+    name = '_'.join(package.split('/')[-1][:-5].split('_')[:-1] + [variant])
+    pkg = gmpk_split(nt.read('character/%s/%s.gmpk' % (name, name)))
+    tex = next(b for k, b in pkg if k == 'g1t')
+    sk2 = g1m.Skeleton.from_g1m([b for k, b in pkg if k == 'g1m'][0])
+    to = {}
+    for a, b in list(zip(g1ms, [b for k, b in pkg if k == 'g1m']))[1:]:
+        A, Bp = (prep.part_meshes(g1m.Model(x, s), None) for x, s in ((a, sk), (b, sk2)))
+        assert [m.attrs['part'][0] for m in A] == [m.attrs['part'][0] for m in Bp], '%s: not the parts of %s' % (name, package)
+        for x, y in zip(A, Bp):
+            to[x.images[0]] = y.images[0]
+            to.update({t: y.maps[k] for k, t in x.maps.items() if k in y.maps})
+    return lambda i: g1t.decode(tex, to[i])
 
 
 def fit_body(nt, recipe, rig_bytes, tex_size=None):
@@ -252,14 +272,27 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         log('parts left out: %s' % sorted(hide))
     # pictures
     tex = g1ts[0]
-    decode = lambda i: g1t.decode(tex, i)
+    own = lambda i: g1t.decode(tex, i)
+    if recipe.get('colours'):
+        own = _colours(nt, recipe['colours'], recipe['package'], g1ms, sk)
+    decode = own
     if recipe.get('wear'):
         worn, wtex = _wear(nt, recipe['wear'], sk, ren)
         meshes += worn
-        decode = lambda i: g1t.decode(wtex[i // WEAR], i % WEAR) if i >= WEAR else g1t.decode(tex, i)
+        decode = lambda i: g1t.decode(wtex[i // WEAR], i % WEAR) if i >= WEAR else own(i)
+    if recipe.get('coil'):
+        from . import coil
+        wound, ctex = coil.add(nt, recipe['coil'], sk, meshes, gmpk_split, WEAR * COIL, log)
+        meshes += wound
+        body_tex = decode
+        decode = lambda i: g1t.decode(ctex, i % WEAR) if i // WEAR == COIL else body_tex(i)
     log('%d parts, %d triangles (%.1f s)' % (len(meshes), sum(len(m.tri) for m in meshes), time.time() - t0))
     ids = prep.tex_ids(meshes)
     pics = {i: decode(i) for i in ids}
+    if recipe.get('hue'):                                      # ((from, to) degrees, new hue, picture numbers or None): one colour turned into another
+        span, to, only = recipe['hue']
+        base = {m.images[0] for m in meshes} if only is None else set(only)
+        pics = {i: prep.turn_hue(p, span, to) if i in base and i // WEAR != COIL else p for i, p in pics.items()}
     if os.environ.get('NTMOD_PARTS_DEBUG'):                    # debug: each part's shader, texture, and how much of it is see-through
         for m in meshes:
             t = m.images[0]
@@ -342,7 +375,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     contacts, still = None, np.zeros(len(src), bool)
     if not os.environ.get('NTMOD_NO_LAYERS'):
         still = np.isin(src.attrs['part'], list(faces))
-        for a in ('lash', 'lid', 'hair', 'mouth'):
+        for a in ('lash', 'lid', 'hair', 'mouth', 'brow'):
             if a in src.attrs:
                 still |= np.asarray(src.attrs[a]).reshape(len(still), -1).any(1)
         contacts = layers.cover(src, still)
@@ -400,6 +433,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
         _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
+        src.co = to_world(gco)
     if recipe.get('bind'):
         _bind(gco, src.weights, sw0, recipe['bind'], src_pos, T, parent_of, canon, maps, src.tri, log)
         src.co = to_world(gco)
@@ -615,13 +649,13 @@ def _find_lashes(meshes, recipe, pics):
     return out
 
 
-def _mouth_skins(nt, recipe, sk, quiet=False):
+def _mouth_skins(nt, recipe, sk, quiet=False, brow=False):
     """ntmod.mouth.shape_skins for the recipe's NT face pack, or (None, None) (no pack, or mouth shapes off)"""
     from . import g2a, mouth
     path = mouth.face_pack(recipe['package'])
     if not recipe.get('mouth', True) or os.environ.get('NTMOD_NO_MOUTH') or not path or not nt.has(path):
         return None, None
-    return mouth.shape_skins(sk, g2a.gapk(nt.read(path)), log=(lambda *a: None) if quiet else log)
+    return mouth.shape_skins(sk, g2a.gapk(nt.read(path)), log=(lambda *a: None) if quiet else log, brow=brow)
 
 
 def _mouth_inside(nt, recipe, sk, ren, body):
@@ -665,6 +699,8 @@ def _mouth_copies(nt, recipe, sk, ren, meshes):
     if skins:
         n = mouth.add_copies(meshes, sk, ren, skins, log=log)
         log('mouth: %s' % ('%d triangles in %d shapes' % (n, len(mouth.SHAPES)) if n else 'nothing moves'))
+        n = mouth.add_copies(meshes, sk, ren, _mouth_skins(nt, recipe, sk, brow=True)[0], mouth.BROWS, 'brow', log=log)
+        log('brows: %s' % ('%d triangles in %d shapes' % (n, len(mouth.BROWS)) if n else 'nothing moves'))
 
 
 def _shoulder_lift(co, cw, maps, P, G, log):
@@ -1315,16 +1351,16 @@ def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, fade=0.08):
     """NT chains onto a retail loose bone the vertex match missed (Ultimecia's side strands: one piece with all her
     hair, so it never went whole; nearer her chest than the hair bones): a vertex's NT share on the chain `nt` (that
     bone and every bone under it) goes to `game`, faded in over `fade` x height below that bone's head (it pivots
-    there). co: GMO space (y up)."""
+    there), or over 'span': (from, to), heights in m. co: GMO space (y up)."""
     height = float(np.ptp(co[:, 1])) or 1.0
     for sp in specs:
         root, game = sp['nt'], sp['game']
         under = {b for b in parent_of if _under(b, root, parent_of)}
-        top = gmo_pos[game][1]
+        fd = sp.get('fade', fade) * height   # 0: no pivot fade (Golbez's cape over his shoulders: on NT's upper-arm twist bones)
+        top, low = sp.get('span') or (gmo_pos[game][1], gmo_pos[game][1] - fd)
         n = 0
         for i, w in enumerate(sw0):
-            fd = sp.get('fade', fade)   # 0: no pivot fade (Golbez's cape over his shoulders: on NT's upper-arm twist bones)
-            f = sum(x for b, x in w.items() if b in under) * (float(np.clip((top - co[i, 1]) / (fd * height), 0, 1)) if fd else 1.0)
+            f = sum(x for b, x in w.items() if b in under) * (float(np.clip((top - co[i, 1]) / (top - low), 0, 1)) if top > low else 1.0)
             if f <= 0.01:
                 continue
             nw = {b: (1 - f) * y for b, y in W[i].items()}
@@ -1334,6 +1370,33 @@ def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, fade=0.08):
             W[i] = {b: y / t for b, y in top4 if y > 1e-4}
             n += 1
         log('bone map: %s -> %s, %d vertices' % (root, game, n))
+        if sp.get('front'):
+            _over_front(co, W, np.array([sum(x for b, x in w.items() if b in under) for w in sw0]), gmo_pos['head'][1], sp['front'], log)
+
+
+def _over_front(co, W, share, top, gap, log):
+    """A side strand laid over the chest, `gap` in front of it (Ultimecia's: NT rests it inside the body and its cloth simulation brings it out; 012
+    has one stiff bone for it). From the head bone's height `top` down it swings forward, and hangs from the foremost place it lies on. co: GMO space, changed"""
+    s = share > 0.5
+    if not s.any():
+        return
+    aside = ('head', 'neck', 'hair', 'wing', 'arm', 'hand', 'fing')
+    body = np.array([not any(a in max(w, key=w.get) for a in aside) for w in W]) & (share < 0.01)
+    ys = np.arange(top, co[s, 1].min() - 0.02, -0.02)
+    want, far = np.zeros(len(ys)), -np.inf
+    for i, y in enumerate(ys):
+        here = s & (abs(co[:, 1] - y) < 0.04)
+        if not here.any():
+            continue
+        x, back = co[here, 0], co[here, 2].min()
+        under = body & (abs(co[:, 1] - y) < 0.03) & (co[:, 0] > x.min() - 0.01) & (co[:, 0] < x.max() + 0.01)
+        far = max(far - 0.003, co[under, 2].max() + gap if under.any() else -np.inf)     # (below the chest it falls back a little: 15 cm a metre)
+        want[i] = max(far - back, 0.0)
+    full = int(np.argmax(want > 0.8 * want.max()))
+    want[:full + 1] = want[full] * (lambda t: t * t * (3 - 2 * t))(np.linspace(0, 1, full + 1))
+    want = np.convolve(np.pad(want, 3, mode='edge'), np.ones(7) / 7, 'valid')
+    co[:, 2] += np.interp(-co[:, 1], -ys, want, left=0.0) * share
+    log('strand: laid over the chest, up to %.0f cm forward' % (100 * want.max()))
 
 
 def _under(b, root, parent_of):
@@ -2311,14 +2374,22 @@ def _eyelid_material(m):
     # hair cards in the copies (Jecht's beard) after the copies' skin: in one draw with it the sky showed through the beard
     card = (mouth > 0) & (hair | back)
     nc = nm if card.any() else 0
-    # the opaque body (slot 1), then the lids and lashes (2: the lashes' soft edges blended with the sky and hid the skin when
-    # they came first; before the mouth copies, the runtime reads the mouth's shape at this draw), the copies, the cards
-    last = 2 + nm + nc
-    m.mat = np.where(sel, LID_SLOT, np.where(card, 2 + nm + mouth, np.where(mouth > 0, 2 + mouth, np.where(back, last + 2, np.where(hair, last + 1, 1)))))
+    brow = np.where(sel, 0, m.attrs.get('brow', np.zeros(len(m), int))[m.tri].max(1))
+    nb = int(brow.max()) if len(brow) else 0
+    # the opaque body (slot 1), one triangle of the lids (2: the runtime reads the face animation's markers at it), the mouth and
+    # brow copies, then the lids and lashes (before the copies the lashes' soft edges blended with the sky and hid the skin), the cards
+    lids = 3 + nm + nb
+    last = lids + nc
+    m.mat = np.where(sel, lids, np.where(card, lids + mouth, np.where(mouth > 0, 2 + mouth, np.where(back, last + 2, np.where(hair, last + 1,
+                     np.where(brow > 0, 2 + nm + brow, 1))))))
+    if sel.any():
+        m.mat[np.flatnonzero(is_lid if is_lid.any() else sel)[0]] = LID_SLOT
     lid_pic, atlas = np.zeros((TH, TW, 4), np.uint8), m.images[0]
-    m.images = [lid_pic, atlas, lid_pic] + [atlas] * last      # (slot 0 draws nothing: it keeps the lid picture's material first)
-    m.cutout = [False, m.cutout[0], False] + [m.cutout[0]] * last
-    m.slot_names = {2 + q + k: 'mouth%d' % (k - 1) for q in {0, nc} for k in range(1, nm + 1)}   # their meshes' names (mouth.write_face finds them)
+    m.images = [lid_pic if s in (0, LID_SLOT, lids) else atlas for s in range(last + 3)]   # (slot 0 draws nothing: it keeps the lid picture's material first)
+    m.cutout = [False if s in (0, LID_SLOT, lids) else m.cutout[0] for s in range(last + 3)]
+    # their meshes' names (mouth.write_face finds them); soft: see-through edges, which the runtime draws after the solid part
+    m.slot_names = {**{2 + k: 'mouth%d' % (k - 1) for k in range(1, nm + 1)}, **{2 + nm + k: 'brow%d' % (k - 1) for k in range(1, nb + 1)},
+                    lids: 'softlid', **{lids + k: 'softmouth%d' % (k - 1) for k in range(1, nc + 1)}, last + 1: 'soft', last + 2: 'soft'}
     log('eyelids: %d lid and %d lash triangles on the face-animation texture' % (int(is_lid.sum()), int(is_lash.sum())))
 
 
@@ -2517,6 +2588,11 @@ def weapon_pictures(nt, recipe):
     items on one sheet: 012 has fewer weapon textures than NT has pictures, and of the slots on one texture the last one
     written won (most of Firion's and Bartz's weapons wore another's picture; build_weapons warns of it)"""
     raw = {k: _weapon_pics(nt, path, recipe) for k, path in recipe['weapons']['items'].items()}
+    for k, (path, i) in recipe['weapons'].get('paint', {}).items():     # a blank model that NT colours by an effect (Kuja's orbs): picture i of its effect package
+        pack = nt.read(path)
+        pic = g1t.decode(pack[pack.index(b'GT1G'):], i).copy()
+        pic[..., 3] = 255
+        raw[k][1][:] = [pic] * len(raw[k][1])
     out = {}
     for group in ([list(raw)] if recipe['weapons'].get('one_sheet') else [[k] for k in raw]):
         pics, mats, at = [], [], {}                            # at: (item, its picture) -> place in the sheet
@@ -2794,10 +2870,10 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
 
 
 def _lidless(mesh):
-    """the body without the eyelids, and with only the first mouth copy (no face animation picks one there)"""
+    """the body without the eyelids, and with only the first mouth and brow copy (no face animation picks one there)"""
     m = mesh.copy()
     names = getattr(mesh, 'slot_names', {})
-    drop = {LID_SLOT} | {s for s, n in names.items() if n != 'mouth0'}
+    drop = {LID_SLOT} | {s for s, n in names.items() if n not in ('mouth0', 'brow0', 'softmouth0', 'soft')}
     keep = ~np.isin(m.mat, sorted(drop))
     m.tri, m.uv, m.mat = m.tri[keep], m.uv[keep], m.mat[keep]
     return m
@@ -2899,10 +2975,81 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
     if recipe.get('new_looks'):
         dlc_looks(recipe, disc, obj, dest + '-looks')
     write_lods(obj, disc, same)
+    write_scenes(nt_dir, recipe, disc, dest)
     for f in sorted(os.listdir(obj)):                    # hooks_models.cpp kMaxStaging: a bigger file is not loaded, the original model shows
         if f.endswith('.gmo') and os.path.getsize(os.path.join(obj, f)) > 19 << 20:
             log('WARNING: %s is %.1f MiB, over the game\'s 19 MiB' % (f, os.path.getsize(os.path.join(obj, f)) / 2 ** 20))
     log('package: %s' % dest)
+
+
+def held_weapons(nt, rig, recipe):
+    """{'r_wep': Slots.placed} of the first NT weapon on each hand's bone"""
+    from . import weapons as W
+    if not recipe.get('weapons'):
+        return {}
+    S, out = W.Slots(rig), {}
+    _fill_slots(S, {k: W.nt_weapon(m, p) for k, (m, p, _) in weapon_pictures(nt, recipe).items()}, recipe['weapons'], lambda *a: None)
+    for s in sorted(S.new, key=lambda x: int(x[3:])):
+        if s in S.model and len(S.new[s].co) > 3 and len(S.new[s].co) == len(S.model[s].co):
+            out.setdefault(W.hand_bone(S.new[s].weights), S.placed(s))
+    out = {k: v for k, v in out.items() if k in ('r_wep', 'l_wep')}
+    if recipe.get('joined') and recipe['joined'][1] in S.new:
+        out['joined'] = S.placed(recipe['joined'][1])
+    return out
+
+
+def write_scenes(nt_dir, recipe, disc, dest, models=True):
+    """NT's intro, victory and defeat (ntmod.scenes): the motions in every costume's model, the camera in p_<code>.scenes and .shots.
+    <dest>/scenes/obj/ gets 012's own models with the same motions: what the game shows while the mod is off (or HD Models: Player Only).
+    models=False: only those, no NT model was built. False: this fighter has no scenes"""
+    import re
+    import charmod
+    from . import scenes
+    nt, d, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
+    obj, own = os.path.join(dest, 'install', 'obj'), os.path.join(dest, 'scenes', 'obj')
+    objx, rig = (d.try_read('obj/%s_%s%s' % (k, code, e)) for k, e in (('p', '.objx'), ('d', '.gmo')))
+    if objx is None or rig is None:
+        log('scenes: %s has no moveset or camera file on the disc' % code)
+        return False
+    g1ms = [b for k, b in gmpk_split(nt.read(recipe['package'])) if k == 'g1m']
+    sk = g1m.Skeleton.from_g1m(g1ms[recipe['g1m']['skeleton']])
+    weapons = held_weapons(nt, bytes(d.read('obj/p_%s_1p.gmo' % code)), recipe)
+    built, item, k = {}, None, None
+    if recipe.get('item'):
+        from .body import Character
+        from .weapons import nt_weapon
+        item = nt_weapon(*weapon_pictures(nt, {**recipe, 'weapons': {'items': {'item': recipe['item']['path']}}})['item'][:2])
+    if models:
+        bodies = {n: open(os.path.join(obj, n), 'rb').read() for n in sorted(os.listdir(obj)) if re.fullmatch(r'p_%s_\dp\.gmo' % code, n)}
+    else:
+        bodies = {n: bytes(b) for n in ('p_%s_%dp.gmo' % (code, i) for i in range(1, 10)) if (b := d.try_read('obj/' + n)) is not None}
+    for name, body in bodies.items():
+        if item is not None:
+            k = scenes.Retarget(sk, recipe, Character.load(body), _hand_points).k
+            body = scenes.add_item(body, item, k)
+        motions, new, shots = scenes.convert(nt, code, recipe, sk, body, bytes(objx), bytes(rig), _hand_points,
+                                             weapons, lambda s: log('%s: %s' % (name, s)))
+        if new is None:                                  # all or none: the camera is the fighter's, not the costume's
+            return False
+        built[name] = scenes.add_to(body, motions)
+    if not built:
+        return False
+    os.makedirs(own, exist_ok=True)
+    os.makedirs(obj, exist_ok=True)
+    for name, data in built.items():
+        if models:
+            with open(os.path.join(obj, name), 'wb') as f:
+                f.write(data)
+            if (body := d.try_read('obj/' + name)) is None:
+                continue
+            data = scenes.original(bytes(body), data, item, k)
+        with open(os.path.join(own, name), 'wb') as f:
+            f.write(data)
+    with open(os.path.join(obj, 'p_%s.scenes' % code), 'wb') as f:
+        f.write(new)
+    with open(os.path.join(obj, 'p_%s.shots' % code), 'wb') as f:
+        f.write(shots)
+    return True
 
 
 def dlc_looks(recipe, disc, obj, out):

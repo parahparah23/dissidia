@@ -44,7 +44,13 @@ EYE_SLOTS = [(0, 0), (0, 128), (0, 256), (0, 384), (256, 0), (256, 128), (256, 2
 BOTH_SLOTS = [(0, 0), (0, 128), (0, 256), (0, 384)]
 SHEET = re.compile(r'_\d1a(?=\.|$)')                        # a face sheet: _01a, the EX Modes' own _11a, _21a
 SHEET2 = re.compile(r'_\d1b(?=\.|$)')
-MARKERS = [(256 + 32 * k, 384) for k in range(8)]        # in the second sheet: free in both layouts (an eye uses <= 5 cells)
+MARKERS = [(256 + 32 * k, 384) for k in range(8)]        # in the second sheet: free in both layouts (an eye uses <= 7 cells)
+# the brows' shape (mouth.BROWS), by the first eye's pattern: a see-through colour of its own in the bottom left texel of its cell
+BROW_NAMES = (('ANGRY', 1), ('PAIN', 2))
+BROW_RGBA = [(0, 0, 0, 0), (1, 0, 0, 0), (2, 0, 0, 0)]
+BROW_MARKERS = [(256 + 32 * k, 416) for k in range(3)]   # (the same colours where mouth.write_face finds their palette index)
+BROW_SPOT = (0, CH - 1)
+CELL_ORDER = [('open', 0), ('closed', 0), ('pain', 2), ('open', 1), ('half', 0), ('pain', 0)]   # (lid, brow) of the cells; what does not fit falls off the end
 LASH_RGB, LASH_STEP = (30, 20, 18), 51                    # one dark lash colour, its alpha in steps of this
 MARK_RGB = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255), (0, 255, 255), (255, 128, 0), (128, 0, 255)]
 
@@ -247,18 +253,20 @@ def rewrite_rig(rig_bytes, cells):
     if not both:
         _both_eyes(eyes, sts)
     for k, (g, st) in enumerate(zip(eyes, sts)):
-        order = [s for s in COVER if s in set(st.values())] or ['open']
+        brow = lambda name: 0 if k else next((b for n, b in BROW_NAMES if n in name.upper()), 0)
+        want = {(st.get(c, 'open'), brow(name)) for _, name, words in g['pats'] for c in map(_cells_of, words) if c is not None}
+        order = sorted(want | {('open', 0)}, key=lambda s: (CELL_ORDER.index(s) if s in CELL_ORDER else 9, s))
         slots = BOTH_SLOTS if both else EYE_SLOTS
-        if len(order) > len(slots):
-            order = order[:len(slots)]
+        order = order[:min(len(slots), 7)]
         pos = {s: slots[i] for i, s in enumerate(order)}
         sh = sheets[k]
-        for s, (u, v) in pos.items():
+        for (s, b), (u, v) in pos.items():
             if both:
                 sh[v:v + CH, u:u + CW] = cells[(0, s)]
                 sh[v:v + CH, u + CW:u + 2 * CW] = cells[(1, s)]
             else:
                 sh[v:v + CH, u:u + CW] = cells[(k, s)]
+            sh[v + BROW_SPOT[1], u + BROW_SPOT[0]] = BROW_RGBA[b]
         rect = (0, 0, 2 * CW, CH) if both else (CW * k, 0, CW, CH)
         g['target'].payload = _str_leaf('target:' + g['tex'], struct.pack('<4I', *rect) + g['target_rest'])
         g['source'].payload = _str_leaf('source:' + names[k].replace('.tga', '.tm2'), g['source_rest'])
@@ -270,15 +278,17 @@ def rewrite_rig(rig_bytes, cells):
                     out.append(w)                                   # a jump: unchanged
                     continue
                 s = st.get(c, 'open')
-                u, v = pos.get(s, pos.get('open', slots[0]))
+                u, v = pos.get((s, brow(name)), pos.get((s, 0), pos[('open', 0)]))
                 out.append(cell(u, v, (w >> 12) & 0x3FF, w >> 22))
             st_s, at = leaf_str(leaf.payload)
             leaf.payload = leaf.payload[:at] + struct.pack('<%dI' % len(out), *out)
-        report.append('%s %s' % (g['chunk'].name, '/'.join(order)))
+        report.append('%s %s' % (g['chunk'].name, '/'.join(s + ['', ' angry', ' pain'][b] for s, b in order)))
     from .mouth import SHAPES, LIP_NAMES
     for k, (u, v) in enumerate(MARKERS[:len(SHAPES)]):
         sheets[1][v:v + 32, u:u + 32, :3] = MARK_RGB[k]
         sheets[1][v:v + 32, u:u + 32, 3] = 255
+    for c, (u, v) in zip(BROW_RGBA, BROW_MARKERS):
+        sheets[1][v:v + 32, u:u + 32] = c
     for g in lips:                                              # the mouth: marker cells into the target's unused corner
         st = _states(g, retail, LIP_NAMES, 'default')
         g['target'].payload = _str_leaf('target:' + g['tex'], struct.pack('<4I', *SPARE) + g['target_rest'])
@@ -314,7 +324,7 @@ def retarget(mm, name):
 def sheet_palette(img):
     """the cell sheets' picture on 256 colours -> (indices, palette): clear, the lashes' see-through steps and the mouth markers
     exact, the rest for the lids (a quantizer over all of it matched faint lash pixels to grey and cyan)"""
-    fixed = [(0, 0, 0, 0)] + [(*LASH_RGB, a) for a in range(LASH_STEP, 255, LASH_STEP)] + [(*c, 255) for c in MARK_RGB]
+    fixed = [(0, 0, 0, 0)] + [(*LASH_RGB, a) for a in range(LASH_STEP, 255, LASH_STEP)] + [(*c, 255) for c in MARK_RGB] + BROW_RGBA[1:]
     a = img[..., 3].astype(int)
     idx = np.where(a < 255, np.minimum((a + LASH_STEP // 2) // LASH_STEP, 4), -1)   # (clear and the lash steps: entries 0-4)
     for k, c in enumerate(fixed[5:], 5):

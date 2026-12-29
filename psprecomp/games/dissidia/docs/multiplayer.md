@@ -594,10 +594,32 @@ Added skins (loose-file-mods.md "Skins") work online without the other players h
 - **A copy that cannot store skins** (full disk, unwritable folder; asked with `skins_net_room` as the match starts) refuses every skin, also those it holds from the last match, so nobody wears one and its player is told why.
 - **Places.** Six object table rows are kept for this (250..255, ids 953..958, costumes 13..18); every copy has them from the start, with or without skins of its own, as rows without a fighter. A match fills them in the same order everywhere: each player's first fighter by address, then the second ones. More than six skins: the rest wear the first outfit. The files are in `mods/.net_skins` during the match (emptied after it and at every start).
 - **Who wears what**: the game builds a side's record from the party table with `FUN_088FABA4`; there, and in `dissidia_tagteam_ffa_char_look` for fighters made in the battle, an owner's costume number from 5 up is replaced by the agreed place or 1.
-- After the match, or 90 s after the setup when no fight began, the rows are empty again. The rounds of a Group Battle share one setup, so its skins stay until the last round is over. What was received stays in memory while the player is in the group and for 30 s after, so neither a rematch nor a short network drop sends anything twice. That a player *holds* a skin is forgotten after 2.5 s without them: they may come back as a new start.
+- After the match, or 10 s after the other players are gone, the rows are empty again. The rounds of a Group Battle share one setup, so its skins stay until the last round is over. What was received stays in memory while the player is in the group and for 30 s after, so neither a rematch nor a short network drop sends anything twice. That a player *holds* a skin is forgotten after 2.5 s without them: they may come back as a new start.
 - Not in PPSSPP-compatible play.
 
 Log: `[SKINS]` lines (`this match: member 0 ... used`, `side 0 fighter 31: look 5 -> 13`). Messages: the top of `skin_net.cpp`. Test aid: `PSPRECOMP_TAGTEAM_TEST_SAVELOOK=<costume>` dresses every fighter of that copy. Host tests: `tests/run_skin_net_test.sh`.
+
+## NT scenes (29 Dec)
+
+A player with a Dissidia NT mod (nt-models.md "NT's intro, victory and defeat scenes") shares its animations and cameras with the other players of the match, who see them on their own (original)
+models. Nothing is installed: files go to `mods/.net_scenes/`, are served for the match and deleted after it (and at the next start, should the game be closed in between). NT's models are never sent.
+
+- **What travels**: `p_<code>.share` (`tools/ntmod/scenes.py` `share`), 0.3 to 0.7 MB per fighter: deltas (`netpack.py`'s format) of the models with NT's motions and of the camera rig against the disc's
+  files, and the intro's camera. `runtime/scene_net.cpp` `scene_share_open` checks it like a skin (model checks, the disc's travel and hit bones). Only the scenes may differ from the disc's files (`skin_model_only_scenes`: the five motions `_900A _902A _910A _910B _911A`
+  with the disc's travel; `skin_rig_only_scenes`: the shots `_010A _020A`), so no move of the fight and no camera that steers one can come in this way. The intro is at most 20 s.
+- **Transport**: a `SkinNet` of its own with 12 places; every message has an `'N'` in front, which older builds ignore. Who has a fighter provides it; of several the one with the lowest address.
+- **One decision for all** (`SceneMatch`): NT's intro is longer than 012's, so its length is part of the fight's clock. The setup exchange waits (`skins_wait`) until the host has decided. A fighter
+  has NT's scenes when every player holds them; not when a player turned "NT Intro and Victory Scenes" off, has an older build (3 s without a word), has another mod's model of that fighter, or has
+  scenes from another version of the converter. Then every copy plays 012's
+  scenes for that fighter, also one that has NT's (`scene_fits`, hooks_io.cpp): the pose moves the body's position (actor `+0x110`), which the desync check compares. The same goes for a teammate
+  whose fighter is nobody's own pick (picks are what is agreed on).
+- **The hold** (`nt_online_hold`, framerate.cpp): from motion time 140 on both fighters play on, each to the end of its scene, and everything else stands still. It starts and ends by the fight's own state
+  in the battle's task pass, so every copy does so on the same frame. Both fighters must have agreed scenes (each player sees his own fighter first): a fighter without NT scenes keeps the match at 012's length.
+- What was received stays in memory while the player is in the group: a rematch sends nothing again.
+- Not in PPSSPP-compatible mode.
+
+Log: `[NTSCENES] this match: fighter 7 (for100): received | own files | not used`, `online: the intro is held | let go at frame N` (the same N on every copy). Test: `tests/run_scene_net_test.sh`
+(`KEEP=<file>` keeps the program: `<program> <folder with the disc's obj/> <code> <share file>` checks a real one).
 
 ## Build id (26 Nov)
 

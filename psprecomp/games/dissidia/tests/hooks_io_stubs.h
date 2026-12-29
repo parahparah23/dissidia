@@ -2,11 +2,13 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
 bool dissidia_in_battle_overlay() { return false; }
 void psp_startup_mark(const char*) {}
+void psp_io_readahead(std::vector<std::string>) {}
 bool psp_adhoc_retail_configured() { return false; }
 void psp_adhoc_set_retail_veto(const char* (*)()) {}
 void psp_net_notice_set_y_fn(int (*)()) {}
@@ -32,6 +34,8 @@ void dissidia_transfer_register() {}
 std::string dissidia_dlc_remap_ms(const std::string&) { return ""; }
 void dissidia_player_models_register() {}
 bool dissidia_player_models_on() { return false; }
+std::set<std::string> dissidia_side_models(uint8_t*, uint32_t, bool) { return {}; }
+bool dissidia_model_served_retail(uint8_t*, const std::string&) { return false; }
 void dissidia_player_models_set_retail(const std::vector<dissidia::Override>&) {}
 uint32_t dissidia_net_packs_biggest_obj() { return 0; }
 bool dissidia_index_set_entry(uint8_t*, uint32_t, uint32_t, uint32_t) { return false; }

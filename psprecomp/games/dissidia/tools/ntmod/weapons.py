@@ -200,6 +200,14 @@ class Slots:
         P = self.old(s)
         return (np.c_[P, np.ones(len(P))] @ np.linalg.inv(M).T)[:, :3]
 
+    def placed(self, s):
+        """how the NT model in slot s lies on its bone -> (turn, shift): a point p of the model (NT's axes) is at turn @ p * scale + shift"""
+        M = np.linalg.inv(self.M(hand_bone(self.new[s].weights)))
+        co = self.model[s].co
+        X = np.linalg.lstsq(np.c_[co, np.ones(len(co))], (np.c_[self.new[s].co, np.ones(len(co))] @ M.T)[:, :3], rcond=None)[0]
+        u, _, v = np.linalg.svd(X[:3].T)
+        return u @ np.diag([1, 1, np.sign(np.linalg.det(u @ v))]) @ v @ to_world(np.eye(3)).T, X[3]
+
     def _held(self, s, bone):
         """the longest piece in s onto `bone` (the shaft in the hand; the plume stays on the bone 012 dangles it from)"""
         m = self.new[s]
@@ -249,7 +257,8 @@ class Slots:
         """an NT weapon put whole in the hand: its grip (its origin) on `bone`, its long side along the old weapon in s,
         its tip where the old one's is, the roll nearest the old weapon. `hilt`: a second slot that takes the pieces on
         the other side of the grip (Garland's shaft and plume: 012 has them on a bone of their own; the shaft has no
-        vertices between its ends, so fitted by shape and cut at its gaps it was lost, and his hand sat on the guard)"""
+        vertices between its ends, so fitted by shape and cut at its gaps it was lost, and his hand sat on the guard).
+        False: they go (another form of the blade on the same hilt)"""
         g, T = self.M(bone)[:3, 3], self.old(s) - self.M(bone)[:3, 3]
         def along(P):
             a = _pca(P)[1][:, 0]
@@ -273,15 +282,19 @@ class Slots:
             h = self.hand(slot)
             Q = (np.c_[m.co, np.ones(len(m.co))] @ np.linalg.inv(self.M(h)).T)[:, :3]
             self.put(slot, m, Q, h)
+            self.model[slot] = item.copy()
+            self.model[slot].co = item.co[used]
         if hilt is None:
             return part(s, np.ones(len(item.tri), bool))
         lab = _pieces(item)
         n_ = np.bincount(lab)
         on = (np.bincount(lab, P @ u - g @ u) / n_ < 0)[lab[item.tri[:, 0]]]   # each piece whole, by its middle (the guard's horns reach past the hand)
         assert on.any() and not on.all(), 'hold: the hilt is not a piece of its own'
-        log('%s: %d triangles past the grip, %d of the blade in %s' % (hilt, on.sum(), (~on).sum(), s))
-        part(s, ~on); part(hilt, on)
-        self._held(hilt, bone)
+        log('%s: %d triangles past the grip, %d of the blade in %s' % (hilt or 'left out', on.sum(), (~on).sum(), s))
+        part(s, ~on)
+        if hilt:
+            part(hilt, on)
+            self._held(hilt, bone)
 
     def rod(self, s, hilt, log=print):
         """the hilt's shaft (its longest piece) stretched over the old rod in s, end to end (Garland's chain links)"""

@@ -46,7 +46,8 @@ bool decode_level(const PspAstcLevels& L, int i, int w, int h, std::vector<uint8
 
 // psp_astc_encode: what a phone makes of a mod's PNGs. Every level close to a box-filtered picture, sharp ones in smaller blocks.
 static void test_encode() {
-    for (const int* s : {(const int[]){160, 96, 0}, (const int[]){37, 21, 0}, (const int[]){64, 64, 1}}) {
+    static const int kSizes[][3] = {{160, 96, 0}, {37, 21, 0}, {64, 64, 1}};   // width, height, noise
+    for (const int* s : kSizes) {
         const int w = s[0], h = s[1];
         std::vector<uint8_t> px(size_t(w) * h * 4), f, back;
         uint32_t r = 7;

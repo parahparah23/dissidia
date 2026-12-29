@@ -1,0 +1,41 @@
+// games/dissidia/runtime/nt_scenes.h: Dissidia NT's intro, victory and defeat scenes (tools/ntmod/scenes.py).
+//
+// An NT body model carries NT's motions after 012's own (NT_<012 motion's name>), and p_<code>.scenes next to it is the fighter's camera
+// rig (obj/d_<code>.gmo) with NT's victory and defeat shots. With Settings > Mods > "NT Intro and Victory Scenes" on, hooks_io.cpp serves both in place of
+// 012's while the game reads the files. Nothing on disk changes.
+#pragma once
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace dissidia {
+
+/// The part of a GMO that differs when each NT_<x> motion changes places with <x> (the motions are found by number, so <x>'s number then
+/// plays NT's). Empty bytes: the model has none, or is damaged.
+struct SceneSpan { uint64_t at = 0; std::vector<uint8_t> bytes; };
+SceneSpan nt_scene_motions(const std::string& gmo_path);
+
+/// Where a moveset file (.objx: 'ARC\x01') holds the camera rig (entry type 2). False: none.
+bool nt_scene_rig_at(const std::vector<uint8_t>& objx, uint32_t* at, uint32_t* size);
+
+/// NT's camera in the intro (p_<code>.shots next to the model, scenes.py): one place a frame, 30 a second, in the fighter's own space.
+/// It is only drawn: 012's camera goes on underneath, since fighters are steered by it (replays, online).
+struct NtShots {
+    struct Frame { float eye[3], look[3], up[3], fov, cut; };   // vertical field of view in degrees; cut: a new shot starts here
+    std::map<uint32_t, std::vector<Frame>> scripts;             // 1100 the intro, 1110 the "vs" picture
+    struct Feather { float tick; uint32_t bone; };
+    std::vector<Feather> feathers;                              // in the intro, by time: a feather falls from the bone (Ultimecia, Sephiroth)
+    struct Part { uint32_t script; float tick; uint32_t bone, shown; };
+    std::vector<Part> parts;                                    // parts NT draws other than 012 (Gabranth's joined swords), by script and time
+    /// The place at a motion time in ticks (1/60 s). False: none for this script.
+    bool at(uint32_t script, float ticks, Frame* out) const;
+};
+NtShots nt_scene_shots(const std::string& path);   // empty: no such file, or a damaged one
+NtShots nt_scene_shots(const std::vector<uint8_t>& bytes);
+
+/// How long the game's flow is held for the rest of NT's intro: 012 leaves the pose after 158 ticks. 0: not.
+constexpr float kHoldFrom = 140.f, kIntroEnd = 158.f;
+inline float nt_hold_until(size_t frames) { const float over = 2.f * float(frames) - 2.f - kIntroEnd; return over > 0.f ? kHoldFrom + over : 0.f; }
+
+}  // namespace dissidia

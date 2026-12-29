@@ -329,6 +329,21 @@ assert abs(relief_shade(np.array([0.5]), np.array([0.5]), 1.0)[0] - 1.0) < 0.01 
 assert relief_shade(np.array([0.5]), np.array([0.9]), 1.0)[0] < 1.0               # tilted: darker, never lighter
 
 
+def turn_hue(pic, span, to, least=0.35):
+    """the picture with its colours of hue span (from, to; degrees) and at least that saturation at hue `to`, as bright as before"""
+    rgb = pic[..., :3].astype(np.float32)
+    hi, lo = rgb.max(-1), rgb.min(-1)
+    c = np.maximum(hi - lo, 1e-6)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    h = np.where(hi == r, (g - b) / c % 6, np.where(hi == g, (b - r) / c + 2, (r - g) / c + 4)) * 60
+    on = (h >= span[0]) & (h <= span[1]) & (hi - lo >= least * hi) & (hi > 40)
+    k = (np.array([5, 3, 1]) + to / 60) % 6
+    new = hi[..., None] - (hi - lo)[..., None] * np.clip(np.minimum(k, 4 - k), 0, 1)
+    out = pic.copy()
+    out[..., :3][on] = new[on].round().astype(np.uint8)
+    return out
+
+
 def brighten(pic, g):
     """the picture brightened by g, per texel no more than its brightest channel takes (no clip, no hue shift)"""
     p = pic.astype(np.float64)

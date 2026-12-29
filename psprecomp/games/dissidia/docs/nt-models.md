@@ -171,7 +171,9 @@ are posed: the jaw (the bone `attack` turns most: `bone_104` in every NT fighter
 2 cm above the lower lip, so the eyes and brows stay as built. Triangles that a shape moves leave the face and come back
 once per shape; the region's edge does not move, so each copy meets the face exactly.
 
-- Build: copy k is material slot 2 + k (after the body, before the hair cards), its meshes named `...-mouth<k>`.
+- Build: `build._eyelid_material` numbers the material slots (= the draw order): 1 the body, 2 one lid triangle (the draw the
+  markers are read at), then the mouth copies (`...-mouth<k>`), the brow copies (`-brow<k>`), the lids and lashes (`-softlid`),
+  see-through cards of a copy (`-softmouth<k>`), hair and card backs (`-soft`).
   `face.rewrite_rig` points the LIP group's cells at marker cells in the second sheet (`_01b`, also made for fighters
   with one eye group): one solid colour per shape, copied by the game into the eyelid texture's spare corner
   (480, 224). The retail LIP cells get shapes by pattern name (DEFAULT, HALF, OPEN / SHOUT / WIN, ANGRY, PAIN; SMILE =
@@ -182,6 +184,15 @@ once per shape; the region's edge does not move, so each copy meets the face exa
   marker texel, then draws only the copy of that shape. `PSPRECOMP_DRAW_VARIANT=0` draws all copies (off),
   `PSPRECOMP_DRAW_VARIANT_SHAPE=k` always copy k (pictures: `tools/part_shots.py --env ...`),
   `PSPRECOMP_DRAW_VARIANT_LOG=1` logs each shape change.
+- Brows (28 Dec, version 20): the same way, three copies of the brow region (`mouth.BROWS`: default, angry = NT `guard`, pain = NT
+  `damage`; bones 187-190 and 195-201 in every NT face pack), picked by the EYE group's pattern (ANGRY, PAIN) through a
+  see-through marker texel at `face.BROW_SPOT` of the first eye's cell. NT has no smile: SMILE keeps the default brows. They switch at
+  once, as the lids do. `PSPRECOMP_DRAW_VARIANT_BROW=k` always copy k. None for Cecil, Garland, Exdeath and Golbez (no brow bones).
+- Soft edges (28 Dec, version 20): hair cards and lashes have half clear texels. Drawn once, they blended with the sky and wrote depth,
+  so hair and skin drawn later behind them stayed hidden: sky-coloured lashes, holes in the hair. The runtime draws rows with the
+  soft flag twice (`ge_draw_prim_one`, `g_soft_pass`): alpha >= 128 solid with depth, then the rest blended without depth.
+  A fighter that is fading (material alpha below 255) blends in both. `PSPRECOMP_SOFT_EDGES=0` turns it off. It needs game build and model
+  of 28 Dec or later: `.face` holds the old rows for older builds and, after `BROW`, the rows with brows and soft edges.
 - No mouth shapes: Cecil and Garland (no face pack), Exdeath and Golbez (helmets: no face bones), or recipe
   `'mouth': False` / `NTMOD_NO_MOUTH=1`. The lidless body (one body material) keeps the default copy only.
 - The inside of the mouth (teeth, tongue: a closed part the recipes' `'drop'` lists, from before the mouth opened) comes
@@ -207,6 +218,58 @@ once per shape; the region's edge does not move, so each copy meets the face exa
 - Move Studio: draws the copy the move's face events pick (`facetex.js` `ftMouth`, from the LIP marker cell), as in
   game. View options > **Mouth** shows one shape all along instead.
 - Cost: the Emperor's face: 2932 triangles x 5 (one drawn).
+
+## NT's intro, victory and defeat scenes (28 Dec)
+
+Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, needs a restart). Converter: `tools/ntmod/scenes.py`; runtime: `runtime/nt_scenes.cpp` (files),
+`runtime/hooks_io.cpp` (what is served), `runtime/camera.cpp` "NT's intro". Test: `tests/run_nt_scenes_test.sh`.
+
+| File next to the model | What |
+|---|---|
+| `p_<code>_<n>p.gmo` | NT's motions after 012's own, named `NT_<012 motion>`; the runtime swaps each pair while the game reads the file |
+| `p_<code>.scenes` | 012's camera rig with NT's victory and defeat shots (2220, 2230), swapped in the same way |
+| `p_<code>.shots` | the intro's camera (1100, 1110): eye, look-at, up vector, field of view, 30 a second |
+| `p_<code>.share` | what the other players of an online match get (`scenes.share`, multiplayer.md "NT scenes") |
+
+- **The intro must not change the fight.** The first version put NT's shots in the camera rig and lengthened the stage's intro script. Both broke Battle Replays: a replay's pads
+  count from the start of the battle, and the fighters are steered relative to the game's camera, whose state after the intro was another one. An online match with the scenes
+  on in only one copy would have split the same way. Now 012's script, times and camera run untouched.
+- **NT's camera is only drawn** (`nt_frame`, in the SetEye hook): from the shown fighter's motion time, with NT's lean (`nt_lookat` changes the up vector for one BuildLookAt; not in
+  a headset). The shown fighter is the one whose own camera controller has the picture's eye.
+- **The rest of NT's longer scene is a hold** (`nt_hold_step`): 012 leaves pose 1100 after 158 ticks, NT's lasts 368. At tick 140 everything but the shown fighter stands still, as for
+  the tag partners' banters, until the scene has as much left as 012's pose. Online every player must have the scene (multiplayer.md "NT scenes"), else 012's
+  plays on every copy. `PSPRECOMP_NT_INTRO_LENGTH=0`: offline too.
+- **The step a motion makes the game take** (`trans_include`) is copied from 012's motion key by key, and that motion keeps 012's last frame: the game leaves out the step to a motion's
+  end, so one frame more moved Ultimecia 2 mm. Of 22 fighters only her 1110 has such a step.
+- The player's line, which 012 loads but plays only in the quick intro, is started with his name plate in the long one (`nt_names`, offline).
+- The quick intro and the "vs" picture are NT's character select clip `decide`.
+- **NT's camera goes along with the body it films** (`Retarget.camera`). It is scaled by hip height, but 012's bodies have other proportions: over the same hips a face is
+  9 to 44 cm lower than NT's, so every fighter hung at the bottom of the picture (Vaan's "vs" pose: face in the picture 37 % of the time). Eye and look-at now move by how far the
+  points in the picture are from NT's (nearest to the middle counts most, the face ten times), smoothed within each shot. Mean miss of the face: 0.45 -> 0.05 half pictures.
+- **Keys are 32-bit floats** (`scenes.fine`), 012's own are 16-bit: their rounding (1 mm, 0.06 degrees) shook Ultimecia's head by 0.5 mm a frame, up to 2.2, which NT's
+  17 degree lens shows. Now 0.035 mm, measured in the running game (`[NTSCENES] mt .. head ..` lines). The camera rig takes the place of 012's, so its keys are as fine as fit there.
+- **Feathers** (event 0x072C, only Ultimecia and Sephiroth in the intro): NT's event files list none. 012's are timed to 012's motion and stood still during the hold. `.shots`
+  ends with a list `FEAT` (tick, bone), one for each metre a wing sweeps; `nt_feathers*` in camera.cpp plays it as a set of its own that takes the place of the game's
+  in memory only for the length of a call, random numbers included. The game's own go on unseen: replays and online stay in step.
+- **NT's motions also play on 012's own models** (all 27 have the same bones in the same order). `<mod>/scenes/obj/p_<code>_<n>p.gmo` is the disc's model with NT's motions after its own and the
+  recipe's `item` (`scenes.original`, 2 MB each); the camera files stay in `install/obj/`. The runtime uses it in three cases: the mod has only the animations
+  (mod.json `animations_only`, `nt_mod.py --animations`), the NT model's mod is switched off (`scene_roots_off`: the folder is
+  scanned after every other mod, so another mod's model of the fighter wins and then has 012's scenes), and "HD Models: Player Only" for the other side's fighter (served from room left right
+  behind the real package, `PackageMods::add_region`, and its address given out as the "retail entry"). A mod that was removed, or one built before version 23, has none: 012's scenes.
+  Nothing of it is on in PPSSPP-compatible mode.
+- **Near plane** (`nt_near_plane`): 012's camera cuts off everything nearer than 1 m (camera object +0xC4; +0xC0 = {fov, near, far, aspect}). NT films faces from 0.64 m, so Bartz's and Kuja's
+  heads were open when they bowed. 0.25 m while an NT scene is shown (intro shots; scripts 1200 / 1210 from phase 4 on), then the game's own value again.
+- **Parts shown** (`.shots` chunk `PART`: script, tick, bone, shown): NT parks weapons it doesn't use 10 m under the ground. Two recipe keys turn that into 012's parts: `joined`
+  (Gabranth's joined swords, victory frames 0-38) and `left` (Shantotto's defeat: she is taken away, a small figure of her stays). The model reads the table of shown parts (model entry +0x10C, 3 bytes
+  each: bone, shown, alpha; +0x8E of them) in `FUN_0886A180`; `nt_parts` changes it only for that call, so the game's own state stays.
+- **`bare`** (recipe, script: weapon bones): put 10 m under the ground in that scene. NT's Jecht has no sword in his victory and vs pose, though its bone stays in his hand (012's table of shown parts doesn't have his sword, `PART` can't hide it).
+- **`scene_rides`** (recipe): a 012 bone that follows another one in the scenes. Cloud's pauldron hangs on 012's `l_clavicle`, NT's on the chest: with the arm up it covered his face.
+- **`camera_stays`** (recipe, script: first frame, end, field of view, place): in these frames the camera stands where it is in frame `place` and turns with the body (`Retarget.stay`). In Golbez's victory NT's follows his dragon, which 012 has not: the picture was empty.
+- **`item`** (recipe: NT package, script, frame it is gone from): something NT's scene has beside the fighter, Tidus's and Jecht's blitzball. `add_item` puts it in the model as a part of its own (`nt_item`) on a new bone with rest size 0, so only the scene's motion shows it; `item_track` reads its way from NT's scene (clips with the item's bones). 012 has the ball as an effect (`P_TEN100_BLITZBALL_BODY`): starting that would change the game's state.
+- **Effects during the hold**: the game's effect tasks run on for the shown fighter (`kEffectTasks`, framerate.cpp), else Kuja's glows stood still beside his moving orbs. Recipe `paint` colours
+  weapon pictures (his orbs are ice blue, their colour in NT comes from the effect).
+- Check after a change: a Battle Replay with an NT fighter must end with `[REPLAY] over at frame N of N` with the scenes on (`PSPRECOMP_REPLAY_PLAY`, [battle-replay.md](battle-replay.md)).
+  `PSPRECOMP_NT_SCENES_LOG=1` prints the drawn camera, `PSPRECOMP_NT_SCENES=0/1` overrides the setting.
 
 ## Outfit sets: G1M 2 or 3, not both
 
@@ -427,6 +490,8 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   one piece, nearer her chest than retail's `l_hair` / `r_hair`). Log `bone map: bone_420 -> l_hair, N vertices`.
   `'fade': 0` maps the whole share, with no pivot fade (Golbez's cape comes round his shoulders to the front on NT's
   upper-arm twist bones bone_300/301; on retail's pad bone his arms slid out from under it).
+  `'front': 0.01` (`_over_front`): the strand is laid that far (m) in front of the chest and hangs from there. NT rests Ultimecia's strands 2 cm in front of her spine line, inside the body, whose
+  surface is at 9 to 18 cm, and its cloth simulation over ten bones brings them out; 012 has one stiff bone each and its own strands lie at 14 to 19 cm. They went through collar and dress in every pose.
 - Recipe `'cards'` (texture -> tint): other hair-shaded textures drawn as hair cards, cut out by their alpha.
   Jecht's beard (texture 0: fine strands) was drawn opaque, a black block. `cards`, `bone_map`, `tex_gain` and `pin`
   are per package: an outfit (`cast.OUTFIT`) gives its own (Jecht's 2p beard) or none.
@@ -441,7 +506,16 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   slot)` (`Slots.hold`) places the whole weapon by its grip point on the hand bone, blade in `slot`, the rest in the hilt
   slot; the shaft stays on the hand (`_held`), the plume on the chain bone. `('rod', slot, hilt slot)` stretches the
   shaft over retail's chain rods. `('like', a, b)` puts a where retail's a lies against b.
+  When he splits it in two (wep6 right, wep7 left), NT's `w_one200_01` is the sword without the piece `w_one200_02` (version 20;
+  before, the right hand kept the whole sword). Hilt slot False = the item's own hilt is left out (wep0 is drawn already).
   `metal` 0.8: NT's albedo is a pale silver that NT's metal shading darkens to gunmetal.
+- Golbez's EX Mode: `coil` winds an NT item along a path round the body (`tools/ntmod/coil.py`): NT's Shadow Dragon `w_for200_00`, head on his left
+  shoulder, as in 012; NT itself has no wound pose. `hue` turns one colour range of the outfit into another (his gold lines purple). Both are recipe
+  fields for an `ex` section (`hue`: span, new hue, picture numbers or None for all). `colours: '1p2c'` puts another NT colour set's pictures on an
+  outfit; NT often numbers the pictures of a colour set anew, so they are matched part by part (`build._colours`). To film a burst: EX Mode for the player, then `exburst cpu` (`exburst player` shows the foe's burst).
+- EX Mode forms that NT has as an ordinary outfit or item (012's sections rendered beside NT's outfits, 28 Dec): Warrior of Light `3p1c` (012's
+  second costume: `3p2c`), Garland `2p1c` (white cape), Exdeath `2p1c` (second costume `2p2c`), Firion `1p2c` / `2p2c`, Shantotto `1p3c`, Gabranth's
+  helmet `w_dlc120_03` (`_04` is it broken). NT has nothing for Ultimecia's (mask, red horns, white wings) and Jecht's (Final Aeon).
 
 - 23 Dec, version 9 (all recipe keys):
   - Weapon pictures: 012 has fewer weapon textures than NT, and slots that share one all show the last picture written.

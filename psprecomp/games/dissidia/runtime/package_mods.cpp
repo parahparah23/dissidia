@@ -368,10 +368,10 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
                  std::to_string(old_size) + " B" + (ov.relocated ? ", relocated" : "") + ")");
         } else {
             // read from disk by the runtime, never asked for by the game: the live-lighting pictures
-            // (psp_fx_shader.cpp), the mouth shapes (.face) and far stand-ins (.lod) next to a model (hooks_io.cpp). As
+            // (psp_fx_shader.cpp), the mouth shapes (.face), NT scenes' camera (.scenes, .shots, .share) and far stand-ins (.lod) next to a model (hooks_io.cpp). As
             // NEW entries they would waste index slots and virtual sectors.
             auto ends = [&](const char* x) { const size_t n = std::strlen(x); return norm.size() > n && norm.compare(norm.size() - n, n, x) == 0; };
-            if (!lazy_old() && (norm.compare(0, 11, "fx_shaders/") == 0 || ends(".face") || ends(".lod"))) continue;
+            if (!lazy_old() && (norm.compare(0, 11, "fx_shaders/") == 0 || ends(".face") || ends(".lod") || ends(".scenes") || ends(".shots") || ends(".share"))) continue;
             if ((next_virtual + need) * kSectorSize > 0xFFFFF800ull) {
                 note("[MODS] skip (virtual PACKAGE.BIN past 4 GiB, the game cannot address it): " + rel);
                 continue;
@@ -586,13 +586,13 @@ bool PackageMods::bind(uint32_t crc, IndexEntry* out, bool* moved) {
     return true;
 }
 
-bool PackageMods::add_region(uint64_t start, const std::string& file, uint32_t size) {
+bool PackageMods::add_region(uint64_t start, const std::string& file, uint32_t size, const std::string& asset) {
     if (size == 0 || start % kSectorSize) return false;
     const uint64_t span = (uint64_t)((size + kSectorSize - 1) / kSectorSize) * kSectorSize;
     for (const auto& o : overrides_)
         if (o.start < start + span && start < o.start + o.span) return false;
     Override ov;
-    ov.asset = "<appended data>"; ov.file = file; ov.size = size; ov.start = start; ov.span = span;
+    ov.asset = asset; ov.file = file; ov.size = size; ov.start = start; ov.span = span;
     overrides_.push_back(ov);
     std::sort(overrides_.begin(), overrides_.end(), [](const Override& a, const Override& b) { return a.start < b.start; });
     return true;

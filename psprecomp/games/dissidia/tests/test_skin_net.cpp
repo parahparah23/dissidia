@@ -202,6 +202,14 @@ int main() {
         std::vector<Bytes> seen; r.drop = [&](size_t, const Bytes& b) { if (b[0] == 'q' || b[0] == 'k') seen.push_back(b); return false; }; r.begin(0); r.run(100); CHECK(r.all("1+")); r.drop = nullptr;
         for (int i = 0; i < 20000; i++) { Bytes b = seen[r.rnd() % seen.size()]; b[r.rnd() % b.size()] = uint8_t(r.rnd()); if (r.rnd() % 2) b.resize(r.rnd() % b.size()); if (b.empty()) continue; const size_t to = r.rnd() % 2; if (i % 100 == 0) r.begin(to); const Bytes c(b); r.p[to]->match.on_message(Room::mac(1 - to), c.data(), c.size(), r.t); }
     }
+    {   // a match's files go 10 s after the other players, not in a slow setup or a short drop
+        const int64_t s = 1000000; MatchGone g; int64_t t = 500 * s;
+        CHECK(!g.left(t, false));                                                                  // the program just started
+        for (int i = 0; i < 200; i++) CHECK(!g.left(t += s, true));                                // a setup of 200 s
+        for (int i = 0; i < 10; i++) CHECK(!g.left(t += s, false));                                // gone for 10 s
+        CHECK(!g.left(t += s, true)); CHECK(!g.left(t + 10 * s, false)); CHECK(g.left(t + 10 * s + 1, false));   // back: the clock starts again
+        CHECK(g.left(t += 100 * s, false)); CHECK(!g.left(t += s, true));                           // the next match
+    }
     std::printf(g_bad ? "skin_net: %d FAILED\n" : "skin_net: ok\n", g_bad);
     return g_bad != 0;
 }

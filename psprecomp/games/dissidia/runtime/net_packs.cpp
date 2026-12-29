@@ -19,6 +19,7 @@
 //   'D' sha256[32] u32 total u32 offset bytes     a piece of a delta (total = the delta's size)
 //   'B' ...                                        the battle pad link, handed to comm_battle.cpp
 //   'S' 's' 'd' 'K' ...                            costume skins, handed to skin_share.cpp (skin_net.cpp)
+//   'N' ...                                        NT intro and victory scenes, handed to scene_share.cpp (scene_net.cpp)
 // The manifest ends with the build id: 'V' u16 netcode-protocol u8 len commit-string. Older builds stop after the pack
 // list and ignore it (shown as "unknown build"). A different protocol = no match (refusal()). A sender serves only
 // deltas tools/netpack.py wrote for packs installed byte for byte (<mods>/.net/<sha256 of the result>.dlt).
@@ -29,6 +30,7 @@
 void dissidia_comm_on_side(const uint8_t mac[6], const uint8_t* data, size_t len);   // comm_battle.cpp
 #include "package_mods.h"
 #include "net_delta.h"
+#include "scene_share.h"
 #include "skin_share.h"
 #include "voice_merge.h"
 #include "recomp.h"
@@ -364,6 +366,7 @@ void note_build(const Mac& from, uint16_t pr, std::string c) {   // g_mu held
 void on_side(const uint8_t mac[6], const uint8_t* data, size_t len) {
     if (!len || len > PSP_ADHOC_SIDE_MAX) return;
     if (dissidia_skin_side(mac, data, len)) return;   // costume skins (skin_share.cpp)
+    if (dissidia_scene_side(mac, data, len)) return;  // NT scenes (scene_share.cpp)
     if (data[0] == 'B') { dissidia_comm_on_side(mac, data, len); return; }   // the battle pad link (comm_battle.cpp)
     Mac m;
     std::memcpy(m.data(), mac, 6);
@@ -646,7 +649,7 @@ void worker() {
             }
         }
         for (auto& [m, b] : out) psp_adhoc_side_send(m.data(), b.data(), b.size());
-        { std::vector<Mac> group(std::min<size_t>(npeers, 32)); for (size_t i = 0; i < group.size(); i++) std::memcpy(group[i].data(), peers[i], 6); dissidia_skin_worker(group); }
+        { std::vector<Mac> group(std::min<size_t>(npeers, 32)); for (size_t i = 0; i < group.size(); i++) std::memcpy(group[i].data(), peers[i], 6); dissidia_skin_worker(group); dissidia_scene_worker(group); }
         for (const std::string& w : buildwarn) { std::fprintf(stderr, "[BUILD] %s\n", w.c_str()); psp_net_notice("netbuild", 15, "%s", w.c_str()); }
         for (const std::string& w : toast) psp_net_notice("netpack_refuse", 20, "Online: no match with a player in the lobby: %s.", w.c_str());
         for (Download& d : done) {
@@ -734,6 +737,7 @@ void on_pump(uint8_t* rdram) {
     if (!g_started.exchange(true)) std::thread(worker).detach();
     drop_packs(rdram);
     dissidia_skin_match_pump(rdram);
+    dissidia_scene_match_pump(rdram);
     if (!g_activate_pending.exchange(false)) return;
     std::vector<int> todo;
     {

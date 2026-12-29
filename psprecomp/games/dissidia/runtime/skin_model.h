@@ -19,6 +19,12 @@ bool skin_model_travel(std::vector<uint8_t>* gmo, const std::vector<uint8_t>& re
 /// True when every retail motion is there with the same length, rate and `trans_include` curves, to the byte.
 bool skin_model_same_travel(const std::vector<uint8_t>& gmo, const std::vector<uint8_t>& retail);
 
+/// NT's scenes in a model (nt_scenes.h) or camera file another player sent. True when nothing but them differs from the disc's: every motion past the
+/// retail ones is NT's version of an intro, "vs", victory or defeat motion with that motion's own travel, which leaves the moves of the fight alone ...
+bool skin_model_only_scenes(const std::vector<uint8_t>& gmo, const std::vector<uint8_t>& retail);
+/// ... and in the camera file everything but the victory and defeat shots is the disc's to the byte: the fighters are steered by the others.
+bool skin_rig_only_scenes(const std::vector<uint8_t>& rig, const std::vector<uint8_t>& retail);
+
 /// Hits follow the disc's skeleton, never the skin's: when one of `bones` (or a parent) is another one or moves in another way than on the
 /// disc, all of them get a hidden copy of the disc's bone with all its curves, at the end of the bones of every model in the file
 /// (docs/formats.md "Hit bones"). skin_hits.cpp makes the game read those. Curves that nothing uses go, to make room.

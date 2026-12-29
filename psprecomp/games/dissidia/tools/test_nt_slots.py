@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The draw order of an NT body's slots (ntmod/build.py _eyelid_material): skin, lids and lashes, mouth copies, hair, backs;
+"""The draw order of an NT body's slots (ntmod/build.py _eyelid_material): skin, a marker lid, mouth and brow copies, lids and lashes, hair, backs;
 and the eyelid sheets' palette (ntmod/face.py sheet_palette): clear, lash steps and mouth markers exact."""
 import os
 import sys
@@ -10,18 +10,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ntmod import build as B, face as FA  # noqa: E402
 from ntmod.mesh import Mesh  # noqa: E402
 
-m = Mesh(np.zeros((21, 3)), np.arange(21).reshape(7, 3), np.zeros((7, 3, 2)))
+m = Mesh(np.zeros((27, 3)), np.arange(27).reshape(9, 3), np.zeros((9, 3, 2)))
 m.images, m.cutout = [np.full((4, 4, 4), 9, np.uint8)], [True]
-on = lambda *t: np.isin(np.repeat(np.arange(7), 3), t).astype(int)
-# triangles: skin, lash, mouth copy 1, copy 2, a beard card in copy 2, hair, a card's back
-m.attrs.update(lash=on(1), mouth=on(2) + 2 * on(3, 4), hair=on(4, 5), back=on(6))
+on = lambda *t: np.isin(np.repeat(np.arange(9), 3), t).astype(int)
+# triangles: skin, lash (the marker draw), mouth copy 1, copy 2, a brow copy, lash, a beard card in copy 2, hair, a card's back
+m.attrs.update(lash=on(1, 5), mouth=on(2) + 2 * on(3, 6), brow=on(4), hair=on(6, 7), back=on(8))
 B._eyelid_material(m)
 order = np.argsort(m.mat, kind='stable').tolist()
-assert order == [0, 1, 2, 3, 4, 5, 6], (order, m.mat)
-assert len(set(m.mat.tolist())) == 7 and m.mat.max() < len(m.images) == len(m.cutout)
-assert m.images[0] is m.images[m.mat[1]] and m.images[1] is not m.images[0]   # the lids' picture is the first material
-assert [m.slot_names.get(s) for s in m.mat] == [None, None, 'mouth0', 'mouth1', 'mouth1', None, None], m.slot_names
-assert 1 not in np.unique(B._lidless(m).tri // 3)                             # a body without face animation: no lashes
+assert order == list(range(9)), (order, m.mat)
+assert len(set(m.mat.tolist())) == 9 and m.mat.max() < len(m.images) == len(m.cutout)
+assert m.images[0] is m.images[m.mat[1]] is m.images[m.mat[5]] and m.images[1] is not m.images[0]   # the lids' picture is the first material
+assert [m.slot_names.get(s) for s in m.mat] == [None, None, 'mouth0', 'mouth1', 'brow0', 'softlid', 'softmouth1', 'soft', 'soft'], m.slot_names
+assert not np.isin([1, 5], np.unique(B._lidless(m).tri // 3)).any()           # a body without face animation: no lashes
 
 # back faces: a triangle NT already has the back of (0, 1) gets none, the next one does
 co = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], float)
@@ -40,8 +40,10 @@ for k in range(1, 6):
     sheet[k] = (*FA.LASH_RGB, k * FA.LASH_STEP)
 for k, c in enumerate(FA.MARK_RGB):
     sheet[10 + k] = (*c, 255)
+sheet[0, 1], sheet[0, 2] = FA.BROW_RGBA[1:]                                      # the brow markers: see-through, exact
 idx, pal = FA.sheet_palette(sheet)
 got = pal[idx]
+assert (got[0, :3] == np.array(FA.BROW_RGBA)).all(); got[0], sheet[0] = 0, 0
 assert (got[1:5] == sheet[1:5]).all() and (got[10:18] == sheet[10:18]).all() and (got[0] == 0).all() and (got[5:, :, 3] == 255).all()
 assert np.abs(got[20:].astype(int) - sheet[20:]).mean() < 12
 
@@ -263,4 +265,9 @@ A, C = bytes(48), bytes(20) + b'\1' + bytes(27)
 o = probe_offset([A * 3, A + C + A, A * 3])          # (the third: a second body section's)
 assert o is not None and (A * 3)[o:o + PROBE_BYTES] != (A + C + A)[o:o + PROBE_BYTES]
 assert probe_offset([A, A]) == 0 and probe_offset([A[:8], C[:4]]) is None
+# prep.turn_hue: only the given colour turns, as bright as before
+from ntmod import prep as _P
+_p = np.array([[[200, 120, 20, 255], [90, 90, 90, 255], [20, 60, 200, 255]]], np.uint8)
+_q = _P.turn_hue(_p, (12, 60), 268)
+assert (_q[0, 1:] == _p[0, 1:]).all() and _q[0, 0, 2] == 200 and _q[0, 0, 1] == 20, _q
 print('ok')

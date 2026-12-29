@@ -38,6 +38,7 @@
 #include "psp_livefx.h"
 #include "watch.h"
 #include "menu_layer.h"
+#include "nt_scenes.h"
 #include "psp_debug_cam.h"
 #include "psp_env_hot.h"
 #include "psp_padmap.h"
@@ -2516,6 +2517,11 @@ void net_task_hook(uint8_t* rdram, recomp_context* ctx) {
 // fighters does not hold it. While partners' banters play in it (g_pre_hold) the list runs with the (4, 4) pause filter
 // plus the object manager family (0x0884 1xxx) and the camera manager's tasks. PSPRECOMP_TAGTEAM_BANTERHOLD=0: no hold.
 bool g_hold_flow = false; float g_hold_dt = 0.f;
+}
+bool dissidia_nt_intro_held();
+float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side);   // hooks_io.cpp
+void dissidia_nt_feathers_held(uint8_t* rdram, recomp_context* ctx);   // camera.cpp: NT's intro is held, its feathers fall on
+namespace {
 // The battle-scene tasks left out of drawn-only frames although they run while paused (flags & 4): they change gameplay (see task_run_hook).
 // rb_journal.cpp uses the same list: a pause-filter task not in it only draws, and the lines it writes are presentation (never patched by a resync).
 const std::vector<uint32_t>& l30_skip_list() {
@@ -2541,6 +2547,46 @@ void hold_runlog(const recomp_context* ctx) {
     seen.push_back(h); lines++;
     std::fprintf(stderr, "[HOLDRUN] tick %llu %s\n", (unsigned long long)g_tick, line.c_str());
 }
+// EFFECT_MANAGER::ExecBefore, ExecAfter, MainTask. While NT's intro is held they run too, at the frame's own step: effects sit on the shown fighter's
+// bones (the glow of Kuja's orbs stayed behind them). The random numbers they draw are put back: a replay's fight must not see any of it.
+constexpr uint32_t kEffectTasks[3] = {0x088A5C34u, 0x088A5C54u, 0x088A5D18u};
+FuncPtr g_orig_effect_task[3] = {};
+bool g_effects_held = false;
+template <int N> void effect_task_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (!g_effects_held) { g_orig_effect_task[N](rdram, ctx); return; }
+    const uint32_t rnd[2] = {r32(0x09AF84D0u), r32(0x09AFB89Cu)};
+    const float step = rdf(FRAME_STEP);
+    wrf(FRAME_STEP, g_hold_dt);
+    g_orig_effect_task[N](rdram, ctx);
+    wrf(FRAME_STEP, step);
+    w32(0x09AF84D0u, rnd[0]); w32(0x09AFB89Cu, rnd[1]);
+}
+// NT's full-length intro online (scene_share.cpp): every machine starts and ends the hold on the same frame, from the fight's own state and what the
+// players agreed on before it. Both fighters play on, each to the end of its own scene. Both must have one: each player sees his own fighter.
+constexpr uint32_t kNtBoth = 1;   // g_pause_keep: no actor's address
+uint32_t nt_side_actor(uint32_t side) { const uint32_t bs = r32(0x089D6A10u), a = ok(bs) ? r32(bs + 56u + 4u * side) : 0u; return ok(a) ? a : 0u; }
+bool nt_plays_on(uint32_t actor) {
+    for (uint32_t s : {0u, 1u}) if (nt_side_actor(s) == actor) return rdf(actor + 0x1A8u) < dissidia_nt_agreed_until(g_ram, s);
+    return false;
+}
+void nt_online_hold() {
+    const bool held = g_hold_flow && g_pause_keep == kNtBoth;
+    if (!held && (g_hold_flow || match_paused_impl())) return;
+    const uint32_t bs = r32(0x089D6A10u);
+    bool on = ok(bs) && r32(bs + 72u) < 3u, more = false;
+    for (uint32_t s = 0; s < 2 && on; s++) {
+        const uint32_t a = nt_side_actor(s);
+        const float until = a && (r32(a + 0x180u) & 0xFFFFu) == 1100u ? dissidia_nt_agreed_until(g_ram, s) : 0.f, mt = a ? rdf(a + 0x1A8u) : 0.f;
+        on = until > 0.f && mt >= dissidia::kHoldFrom;
+        more = more || mt < until;
+    }
+    on = on && more;
+    if (on == held) return;
+    pause_match_impl(on ? kNtBoth : 0u, on ? 60.f : 0.f);
+    g_hold_flow = on;
+    std::fprintf(stderr, "[NTSCENES] online: the intro is %s at frame %u\n", on ? "held" : "let go", dissidia_netplay_ls_frame());
+}
+bool pause_keeps(uint32_t actor) { return actor == g_pause_keep || (g_pause_keep == kNtBoth && nt_plays_on(actor)); }
 void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ctx->r[5] == 2 && ctx->r[6] == 2 && overlay_id() == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) g_fight_held_tick = g_tick;   // pause, summon cut-in
     if (overlay_id() == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
@@ -2559,14 +2605,19 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
     static const bool hrl = ENV_HOT("PSPRECOMP_L30_HOLDRUNLOG") != nullptr;
     static bool hrl_fought = false;   // (only holds after the fighters have stepped: not the intro)
     if (hrl && overlay_id() == 1) { if (battle_running()) hrl_fought = true; else if (hrl_fought && l30_active()) hold_runlog(ctx); }
-    if (g_hold_flow && ctx->r[5] == 1 && ctx->r[6] == 1 && (!l30_active() || g_l30_logic_now || (dissidia_rb_resim_active() && !ENV_HOT("PSPRECOMP_L30_RESIM_DRAWN_OLD"))) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
+    const bool logic_pass = ctx->r[5] == 1 && ctx->r[6] == 1 && (!l30_active() || g_l30_logic_now || (dissidia_rb_resim_active() && !ENV_HOT("PSPRECOMP_L30_RESIM_DRAWN_OLD"))) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]));
+    if (logic_pass && overlay_id() == 1) nt_online_hold();
+    if (g_hold_flow && logic_pass) {
         std::vector<std::pair<uint32_t, uint32_t>> saved;
+        g_effects_held = g_orig_effect_task[2] && (dissidia_nt_intro_held() || g_pause_keep == kNtBoth);
         uint32_t t = r32(static_cast<uint32_t>(ctx->r[4]) + 4u);
-        for (int i = 0; i < 200 && ok(t); i++, t = r32(t + 52u)) { const uint32_t f = r32(t); if ((f >= 0x08841000u && f < 0x08842000u) || f == 0x08B3C41Cu || f == 0x08B3C43Cu) { saved.push_back({t, r32(t + 40u)}); w32(t + 40u, r32(t + 40u) | 4u); } }
+        for (int i = 0; i < 200 && ok(t); i++, t = r32(t + 52u)) { const uint32_t f = r32(t); if ((f >= 0x08841000u && f < 0x08842000u) || f == 0x08B3C41Cu || f == 0x08B3C43Cu || (g_effects_held && std::find(std::begin(kEffectTasks), std::end(kEffectTasks), f) != std::end(kEffectTasks))) { saved.push_back({t, r32(t + 40u)}); w32(t + 40u, r32(t + 40u) | 4u); } }
         ctx->r[5] = 4; ctx->r[6] = 4;
         g_hold_dt = rdf(FRAME_STEP); wrf(FRAME_STEP, 0.0f);   // (the camera manager's own shot track advances by the global step: held too; the banter's fighter is given it back in actor_dt_hook)
         g_orig_task_run(rdram, ctx);
+        g_effects_held = false;
         wrf(FRAME_STEP, g_hold_dt);
+        dissidia_nt_feathers_held(rdram, ctx);   // (with the frame's step again)
         for (auto& sv : saved) w32(sv.first + 40u, sv.second);
         return;
     }
@@ -2673,8 +2724,8 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
     struct NoteDt { recomp_context* c; ~NoteDt() { g_face_dt = c->f[0]; g_face_dt_set = true; } } note_dt{ctx};   // for face_step_hook
     if (ENV_HOT("PSPRECOMP_PAUSELOG") && match_paused_impl() && ok(actor) && actor != g_pause_keep) { static std::unordered_map<uint32_t, float> lgd; auto& lv = lgd[actor]; if (lv != g_pause_from + 1.f && (lv = g_pause_from + 1.f, true)) std::fprintf(stderr, "[PAUSELOG] t=%.2f actor %08X kind %u dt %.3f during the pause\n", dissidia_tagteam_age() / 60.f, actor, static_cast<unsigned>(g_ram[psp_off((actor + 0x542u))]), ctx->f[0]); }
     if ((psp_debug_cam_frozen() || dissidia_watch_frozen()) && ok(actor)) { ctx->f[0] = 0.f; return; }   // debug camera: every actor stands still (an EX Burst's too: they keep their own step)
-    if (match_paused_impl() && ok(actor) && g_ram[psp_off((actor + 0x542u))] == 0 && actor != g_pause_keep) { ctx->f[0] = 0.f; return; }
-    if (ok(actor) && actor != g_pause_keep && g_ram[psp_off((actor + 0x542u))] != 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_PAUSEALL_OLD")) {
+    if (match_paused_impl() && ok(actor) && g_ram[psp_off((actor + 0x542u))] == 0 && !pause_keeps(actor)) { ctx->f[0] = 0.f; return; }
+    if (ok(actor) && !pause_keeps(actor) && g_ram[psp_off((actor + 0x542u))] != 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_PAUSEALL_OLD")) {
         // Everything but the banter pauses: non-fighter objects (assists, projectiles, summons, cores ...) that existed
         // before the pause stand still and resume exactly (dt 0 changes no state). Objects born during the pause keep
         // running. A clock per actor address holds the first and last update seen.
@@ -2684,7 +2735,7 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
         else it->second.second = now;
         if (match_paused_impl() && ctx->f[0] != 0.f && it->second.first < g_pause_from) { static int lg = 0; if (g_face_log || lg++ < 12) std::fprintf(stderr, "[PAUSEALL] t=%.2f actor %08X kind %u held during the pause\n", now / 60.f, actor, static_cast<unsigned>(g_ram[psp_off((actor + 0x542u))])); ctx->f[0] = 0.f; return; }
     }
-    if (g_hold_flow && actor == g_pause_keep && ctx->f[0] == 0.f && g_hold_dt > 0.f && match_paused_impl()) ctx->f[0] = g_hold_dt;   // the held intro: the banter's fighter plays at the step the task pass was given
+    if (g_hold_flow && ctx->f[0] == 0.f && g_hold_dt > 0.f && match_paused_impl() && pause_keeps(actor)) ctx->f[0] = g_hold_dt;   // the held intro: the banter's fighter plays at the step the task pass was given
     if (g_test_freeze_cpu && g_gt_started && ok(actor) && g_ram[psp_off((actor + 0x542u))] == 0 && actor != test_player()) { ctx->f[0] = 0.f; return; }
     if (g_ticks != 2.0f && ok(actor) && own) ctx->f[0] *= g_ticks * 0.5f;   // own clock: a fixed 2.0 per frame
     if (!own && ok(actor) && ctx->f[0] != 0.f) { const float b4 = ctx->f[0]; ctx->f[0] *= dissidia_tt_chase_actor_scale(actor, g_ticks); dissidia_tt_chase_step_log(actor, b4, ctx->f[0]); }   // tag team "chase slow: chasers only": actors outside a running chase do not take its slow motion
@@ -3764,6 +3815,8 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if (const char* rl = ENV_HOT("PSPRECOMP_TASK_RUNLOG"))
         for (const char* q = rl; *q;) { g_runlog_ticks.push_back(std::strtoull(q, nullptr, 10)); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; }
     if ((g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
+    for (int i = 0; i < 3; i++) if ((g_orig_effect_task[i] = psp_dispatch_probe_lookup(kEffectTasks[i])))
+        psp_dispatch_register(kEffectTasks[i], i == 0 ? effect_task_hook<0> : i == 1 ? effect_task_hook<1> : effect_task_hook<2>);
     if ((g_orig_hud_2d = psp_dispatch_probe_lookup(0x088D15BCu))) psp_dispatch_register(0x088D15BCu, hud_2d_hook);
     if ((g_orig_popups = psp_dispatch_probe_lookup(0x0885883Cu))) psp_dispatch_register(0x0885883Cu, popup_hook);
     if ((g_orig_texts = psp_dispatch_probe_lookup(0x08859194u))) psp_dispatch_register(0x08859194u, texts_hook);

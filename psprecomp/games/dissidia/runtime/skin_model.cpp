@@ -58,7 +58,8 @@ bool check_motion(const Chunk& m, size_t bones, size_t materials, std::string* w
         else if (c.type == FRAME_RATE) { if (c.data.size() < 4 || !(f32(c.data, 0) > 0.f && f32(c.data, 0) <= 240.f)) return fail(why, "a motion has a bad rate"); }
         else if (c.type == ANIMATE) {
             if (c.data.size() < 16) return fail(why, "a motion is cut");
-            if (u32(c.data, 0) >> 16 == BONE && !ref_ok(u32(c.data, 0), BONE, bones)) return fail(why, "a motion moves a missing bone");
+            if (u32(c.data, 0) >> 16 == BONE && (u32(c.data, 0) & 0xFFFu) != 0xFFFu && !ref_ok(u32(c.data, 0), BONE, bones))   // (0xFFF: no bone, in the disc's Kuja, Jecht and Shantotto)
+                return fail(why, "a motion moves a missing bone");
             if (u32(c.data, 0) >> 16 == MATERIAL && !ref_ok(u32(c.data, 0), MATERIAL, materials)) return fail(why, "a motion changes a missing material");
             if (!ref_ok(u32(c.data, 12), FCURVE, curves)) return fail(why, "a motion uses a missing curve");
             if (u32(c.data, 4) == kShow) {   // the game writes the value where a hidden hit bone has its mark
@@ -206,6 +207,37 @@ bool skin_model_same_travel(const Bytes& gmo, const Bytes& retail) {
         if (own[i]->name() != want[i]->name() || !travel_of(*own[i], ba, &ta) || !travel_of(*want[i], bb, &tb) || !same(ta, tb)) return false;
     }
     return true;
+}
+
+// The names tools/ntmod/scenes.py uses, for all fighters.
+static bool scene_motion(const std::string& n) { for (const char* x : {"_900A", "_902A", "_910A", "_910B", "_911A"}) if (n == x) return true; return false; }
+bool skin_model_only_scenes(const Bytes& gmo, const Bytes& retail) {
+    Chunk a, b;
+    if (!parse_file(gmo, &a, nullptr) || !parse_file(retail, &b, nullptr)) return false;
+    const Chunk *ma = motion_model(&a), *mb = motion_model(&b);
+    if (!ma || !mb || travel_bone(*ma) < 0) return false;
+    const auto own = ma->all(MOTION), want = mb->all(MOTION);
+    std::vector<std::string> seen;
+    for (size_t i = want.size(); i < own.size(); i++) {
+        const std::string n = own[i]->name();
+        if (n.compare(0, 3, "NT_") != 0 || !scene_motion(n.substr(3)) || std::find(seen.begin(), seen.end(), n) != seen.end()) return false;
+        seen.push_back(n);
+        const auto of = std::find_if(want.begin(), want.end(), [&](const Chunk* m) { return m->name() == n.substr(3); });
+        Travel ta, tb;
+        if (of == want.end() || !travel_of(*own[i], travel_bone(*ma), &ta) || !travel_of(**of, travel_bone(*mb), &tb) || !same_curves(ta, tb)) return false;
+    }
+    return own.size() >= want.size();
+}
+
+static bool same_chunk(const Chunk& a, const Chunk& b) {
+    if (a.type == MOTION && b.type == MOTION && a.name() == b.name() && (a.name() == "_010A" || a.name() == "_020A")) return true;
+    if (a.type != b.type || a.head != b.head || a.data != b.data || a.kids.size() != b.kids.size()) return false;
+    for (size_t i = 0; i < a.kids.size(); i++) if (!same_chunk(a.kids[i], b.kids[i])) return false;
+    return true;
+}
+bool skin_rig_only_scenes(const Bytes& rig, const Bytes& retail) {
+    Chunk a, b;
+    return parse_file(rig, &a, nullptr) && parse_file(retail, &b, nullptr) && same_chunk(a, b);
 }
 
 bool skin_model_travel(Bytes* gmo, const Bytes& retail, std::string* why) {

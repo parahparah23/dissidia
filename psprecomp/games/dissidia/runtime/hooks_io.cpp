@@ -12,6 +12,8 @@
 
 #include "model_anims.h"
 #include "package_mods.h"
+#include "nt_scenes.h"
+#include "scene_share.h"
 #include "ability_merge.h"
 #include "extras_merge.h"
 #include "roster_max.h"
@@ -67,6 +69,8 @@ std::string dissidia_xmod_package_tail();
 std::string dissidia_xmod_usrdir_file(const std::string& rel_upper);
 void dissidia_xmod_tail_read(uint64_t tail_off, uint32_t size, uint32_t addr);
 uint8_t* dissidia_xmod_rdram();
+std::set<std::string> dissidia_side_models(uint8_t* rd, uint32_t side, bool fighter_only = false);   // player_models.cpp
+bool dissidia_model_served_retail(uint8_t* rd, const std::string& name);
 uint64_t g_tail_start = 0;   // PACKAGE.BIN offset where an xdelta mod's appended data starts (0 = none)
 extern uint32_t dissidia_model_budget_request(uint32_t bytes);
 extern uint32_t dissidia_model_budget();
@@ -105,34 +109,122 @@ uint32_t g_index_capacity = dissidia::kIndexBufferBytes;   // raised by hooks_in
 struct AssetPatch {
     std::string asset;
     std::function<bool(std::vector<uint8_t>&)> edit;
-    int state = 0;            // 0 not prepared, 1 ready, -1 unavailable
+    std::function<bool()> when;   // asked at every read (empty = always)
+    bool match = false;       // of an online match (dissidia_nt_match_serve), taken out after it
+    int state = 0;            // 0 not prepared, 2 found, 1 ready, -1 unavailable
     uint64_t off = 0;
+    uint32_t size = 0;
     std::vector<uint8_t> bytes;
 };
 std::vector<AssetPatch>& asset_patches() { static std::vector<AssetPatch> v; return v; }
 std::string g_data_dir;       // host folder of PACKAGE.BIN (set when the game first opens it)
 
-void prepare_patch(AssetPatch& p) {
-    if (p.state != 0) return;
+void find_patch(AssetPatch& p) {
     p.state = -1;
     if (g_data_dir.empty()) return;
     for (const auto& o : g_mods.overrides())
         if (o.asset == dissidia::normalize_asset_path(p.asset)) { std::fprintf(stderr, "[MODS] %s is replaced by a mod: built-in edit skipped\n", p.asset.c_str()); return; }
-    uint32_t size = 0;
-    if (!dissidia::asset_location(g_data_dir, p.asset, &p.off, &size)) return;
-    if (!dissidia::read_asset(g_data_dir, "", p.asset, &p.bytes) || p.bytes.size() != size) return;
+    if (dissidia::asset_location(g_data_dir, p.asset, &p.off, &p.size)) p.state = 2;
+}
+void prepare_patch(AssetPatch& p) {   // the entry is read and edited when the game first reads some of it
+    p.state = -1;
+    if (!dissidia::read_asset(g_data_dir, "", p.asset, &p.bytes) || p.bytes.size() != p.size) return;
     if (!p.edit(p.bytes)) { std::fprintf(stderr, "[MODS] built-in edit of %s did not apply\n", p.asset.c_str()); return; }
     p.state = 1;
 }
 
 void apply_asset_patches(int64_t off, uint32_t n, uint8_t* dest) {
     for (AssetPatch& p : asset_patches()) {
-        prepare_patch(p);
-        if (p.state != 1) continue;
-        const int64_t a = std::max<int64_t>(off, (int64_t)p.off), b = std::min<int64_t>(off + n, (int64_t)(p.off + p.bytes.size()));
-        if (a < b) std::memcpy(dest + (a - off), p.bytes.data() + (a - (int64_t)p.off), size_t(b - a));
+        if (p.state == 0) find_patch(p);
+        if (p.state <= 0) continue;
+        const int64_t a = std::max<int64_t>(off, (int64_t)p.off), b = std::min<int64_t>(off + n, (int64_t)(p.off + p.size));
+        if (a >= b || (p.when && !p.when())) continue;
+        if (p.state == 2) prepare_patch(p);
+        if (p.state == 1) std::memcpy(dest + (a - off), p.bytes.data() + (a - (int64_t)p.off), size_t(b - a));
     }
 }
+
+// ---- NT intro and victory scenes (nt_scenes.h) ------------------------------
+std::map<std::string, std::string> g_scene_rigs;            // fighter code -> its .scenes file; empty = off or no such model
+std::map<std::string, dissidia::SceneSpan> g_scene_spans;   // a mod's file -> what is served in place of its own bytes
+std::string scene_code(const std::string& asset) {          // "obj/p_eht200_1p.gmo", "obj/p_eht200.objx" -> "eht200"; "" = no fighter file
+    if (asset.compare(0, 6, "obj/p_") != 0) return {};
+    const size_t e = asset.find_first_of("_.", 6);
+    const std::string end = e == std::string::npos ? "" : asset.substr(e);
+    return end == ".objx" || (end.size() == 7 && end.compare(2, 5, "p.gmo") == 0) ? asset.substr(6, e - 6) : std::string();
+}
+std::set<std::string> g_scene_models;                       // the models that carry NT's motions ("obj/p_eht200_1p.gmo")
+std::set<std::string> g_scene_retail;                       // ... whose retail version (HD Models: Player Only) carries them too
+// The camera belongs to the fighter, the motions to each costume's model: NT's are used when every fighter of that code in the battle
+// has them, so none is filmed with the other game's camera (a DLC costume).
+// Online only what the match agreed on: a pose of one copy's own moves the body's position (actor +0x110), and the copies differ.
+bool g_scene_match = false;                                 // from an online match's decision to its end
+std::map<std::string, float> g_scene_agreed;                // a model whose scenes every player has -> how long its intro goes on
+bool scene_agreed(const std::string& code) {
+    for (const auto& [asset, until] : g_scene_agreed) if (scene_code(asset) == code) return true;
+    return false;
+}
+bool scene_fits(const std::string& code) {
+    if (g_scene_match && !scene_agreed(code)) return false;
+    uint8_t* rd = dissidia_xmod_rdram();
+    if (!rd) return true;
+    for (uint32_t side : {0u, 1u})
+        for (const std::string& n : dissidia_side_models(rd, side)) {
+            const std::string a = dissidia::normalize_asset_path("obj/" + n + ".gmo");
+            if (scene_code(a) == code && (!(dissidia_model_served_retail(rd, n) ? g_scene_retail : g_scene_models).count(a) || (g_scene_match && !g_scene_agreed.count(a)))) return false;
+        }
+    return true;
+}
+void scene_file_read(const dissidia::Override& o, int64_t off, uint32_t n, uint8_t* dest) {
+    const std::string code = scene_code(o.asset);
+    const auto rig = g_scene_rigs.find(code);
+    if (rig == g_scene_rigs.end() || !scene_fits(code)) return;
+    auto [it, fresh] = g_scene_spans.try_emplace(o.file);
+    if (fresh) {
+        if (o.asset.back() == 'o') it->second = dissidia::nt_scene_motions(o.file);
+        else {                                              // another mod's moveset: the camera rig in it
+            auto all = [](const std::string& f) { std::ifstream s(f, std::ios::binary); return std::vector<uint8_t>(std::istreambuf_iterator<char>(s), {}); };
+            const std::vector<uint8_t> nt = all(rig->second);
+            uint32_t at = 0, size = 0;
+            if (dissidia::nt_scene_rig_at(all(o.file), &at, &size) && nt.size() <= size) it->second = {at, nt};
+        }
+        std::fprintf(stderr, "[NTSCENES] %s: %s\n", o.asset.c_str(), it->second.bytes.empty() ? "no NT scenes in it" : "NT scenes");
+    }
+    const int64_t s0 = (int64_t)(o.start + it->second.at), a = std::max(off, s0), b = std::min(off + (int64_t)n, s0 + (int64_t)it->second.bytes.size());
+    if (a < b) std::memcpy(dest + (a - off), it->second.bytes.data() + (a - s0), size_t(b - a));
+}
+
+std::map<std::string, dissidia::NtShots> g_scene_shots;      // fighter code -> NT's intro camera
+void scene_patch(const std::string& code, const std::string& file, bool match) {   // 012's own moveset: the camera rig in it
+    AssetPatch p;
+    p.asset = "obj/p_" + code + ".objx"; p.match = match;
+    p.edit = [file](std::vector<uint8_t>& d) {
+        std::ifstream s(file, std::ios::binary);
+        const std::vector<uint8_t> nt(std::istreambuf_iterator<char>(s), {});
+        uint32_t at = 0, size = 0;
+        if (nt.empty() || !dissidia::nt_scene_rig_at(d, &at, &size) || nt.size() > size) return false;
+        std::copy(nt.begin(), nt.end(), d.begin() + at);
+        return true;
+    };
+    p.when = [code] { return scene_fits(code); };
+    asset_patches().push_back(std::move(p));
+}
+bool g_scenes_on = false;
+// ---- of an online match (scene_share.cpp) ----
+std::vector<std::string> g_match_models, g_match_codes;     // served from another player's data now
+
+}  // namespace
+/// NT's intro camera of a side's fighter (0 the player's); null: none, or 012's scenes are on.
+const dissidia::NtShots* dissidia_nt_shots(uint32_t side) {
+    uint8_t* rd = dissidia_xmod_rdram();
+    if (!rd || g_scene_shots.empty()) return nullptr;
+    for (const std::string& n : dissidia_side_models(rd, side, true)) {
+        const std::string code = scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo"));
+        if (const auto it = g_scene_shots.find(code); it != g_scene_shots.end() && scene_fits(code)) return &it->second;
+    }
+    return nullptr;
+}
+namespace {
 
 // ---- Load trace -------------------------------------------------------------
 // Always on and cheap: the last 32 PACKAGE.BIN reads (time, offset, size, index entry crc, mod asset if a loose file)
@@ -323,6 +415,28 @@ std::vector<std::string> mod_roots_scan() {
         out.push_back(root + "/install");
     }
     std::stable_partition(out.begin(), out.end(), nt_root);
+    return out;
+}
+bool is_dir(const std::string& d);
+// A mod with NT's animations and no NT models (nt_mod.py --animations).
+bool mod_json_animations_only(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    const std::string js((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return js.find("\"animations_only\"") != std::string::npos;
+}
+// <mod>/scenes/obj/ of an NT mod: 012's own models with NT's motions (tools/ntmod/build.py write_scenes), for NT's scenes while an NT model's mod is
+// off, or of a mod that has only these.
+std::vector<std::string> scene_roots_off() {
+    std::vector<std::string> out;
+    std::error_code ec;
+    if (retail_gate()) return out;
+    for (auto it = std::filesystem::directory_iterator(mods_dir(), ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+        const std::string n = it->path().filename().u8string(), root = mods_dir() + "/" + n;
+        if (n.empty() || n[0] == '.' || n[0] == '_' || !is_dir(root + "/scenes/obj")) continue;
+        const std::string mj = root + "/mod.json";
+        if (mod_json_is_nt(mj) && mod_json_off(mj) != mod_json_animations_only(mj)) out.push_back(root + "/scenes");
+    }
+    std::sort(out.begin(), out.end());
     return out;
 }
 std::vector<std::string> mod_roots() {
@@ -864,16 +978,42 @@ void ensure_built(const std::string& host_info_path) {
         first = order.front();
         rest.assign(order.begin() + 1, order.end());
     }
+    static const PspModOption kScenes{"NT Intro and Victory Scenes",
+        "On: Dissidia NT's animations and camera in the intro, victory and defeat scenes of the fighters you have an NT mod of, also while its model "
+        "is turned off, and online of those another player of the match has one of. Off: the original scenes.",
+        "nt_scenes", true};
+    const char* scenes_env = ENV_HOT("PSPRECOMP_NT_SCENES");
+    const bool scenes_on = g_scenes_on = !retail_gate() && (scenes_env && scenes_env[0] ? scenes_env[0] != '0' : psp_mod_option_on(kScenes));
+    const std::vector<std::string> scenes_off = scene_roots_off();
+    if (scenes_on) rest.insert(rest.end(), scenes_off.begin(), scenes_off.end());   // last: any mod's model of the fighter goes first
     {
         static bool reg = false;
         if (!reg) { reg = true; dissidia_player_models_register(); }
         if (dissidia_player_models_on()) g_mods.set_keep_retail(dissidia::is_fighter_model_asset);
     }
+    // HD Models: Player Only: what the other side's fighter gets in place of the retail entry, served right behind the real package
+    struct Own { std::string asset, file; uint64_t start; uint32_t size; };
+    std::vector<Own> owns;
+    const uint64_t pkg_end = ((uint64_t)pst.st_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize + (tail_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize;
+    uint64_t owns_end = pkg_end;
+    if (scenes_on && dissidia_player_models_on())
+        for (const std::string& r : extra) {
+            if (!nt_root(r) || mod_json_animations_only(r.substr(0, r.size() - 7) + "mod.json")) continue;
+            std::error_code ec;
+            const std::string from = r.substr(0, r.size() - 7) + "scenes/obj";
+            for (auto it = std::filesystem::directory_iterator(from, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+                const std::string n = it->path().filename().u8string();
+                struct stat st{};
+                if (::stat((from + "/" + n).c_str(), &st) != 0 || st.st_size <= 0 || st.st_size > (64 << 20)) continue;
+                owns.push_back({dissidia::normalize_asset_path("obj/" + n), from + "/" + n, owns_end, (uint32_t)st.st_size});
+                owns_end += ((uint64_t)st.st_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize;
+            }
+        }
     psp_startup_mark("mods: NT models checked");
     // A model over the staging budget would be read past its heap into the effect pool behind it (19.5 MB Gabranth: no effects for the rest of
     // the session). The request raises the budget where the layout still can.
     g_mods.set_size_limit([](const std::string& a, uint32_t size) { return a.compare(0, 4, "obj/") == 0 ? dissidia_model_budget_request(size) : 0u; });
-    if (!g_mods.build(orig, (uint64_t)pst.st_size + (tail_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize, first, &log, &err,
+    if (!g_mods.build(orig, owns_end, first, &log, &err,
                       g_index_capacity, rest)) {
         std::fprintf(stderr, "[MODS] cannot parse %s: %s (overrides off)\n", host_info_path.c_str(), err.c_str());
         return;
@@ -890,7 +1030,18 @@ void ensure_built(const std::string& host_info_path) {
     psp_startup_mark("mods: override index built");
     std::fputs(log.c_str(), stderr);
     std::fprintf(stderr, "[MODS] %s: %zu override(s) active\n", dir.c_str(), g_mods.overrides().size());
-    dissidia_player_models_set_retail(g_mods.overrides());
+    {
+        std::vector<dissidia::Override> ovs = g_mods.overrides();
+        for (auto& o : ovs) if (o.file.find("/scenes/obj/") != std::string::npos) o.has_retail = false;   // the mod is off: this is the original look already
+        for (const Own& w : owns)
+            for (auto& o : ovs)
+                if (o.has_retail && o.asset == w.asset && nt_root(o.file.substr(0, o.file.size() - w.asset.size() - 1)) && g_mods.add_region(w.start, w.file, w.size, w.asset)) {
+                    o.retail.sector = (uint32_t)(w.start / dissidia::kSectorSize);
+                    o.retail.size_flags = (o.retail.flags() << 28) | w.size;
+                    g_scene_retail.insert(w.asset);
+                }
+        dissidia_player_models_set_retail(ovs);
+    }
     {   // the models of a partner are read as the fight begins: 28 MB, 200 ms from the Deck's SD card
         std::vector<std::string> models;
         for (const auto& o : g_mods.overrides()) if (o.file.size() > 4 && o.file.compare(o.file.size() - 4, 4, ".gmo") == 0) models.push_back(o.file);
@@ -943,9 +1094,33 @@ void ensure_built(const std::string& host_info_path) {
         }
     }
     psp_startup_mark("mods: mouth files found");
+    {   // NT's intro, victory and defeat scenes: the fighters whose replaced model has a camera rig (.scenes) next to it
+        std::map<std::string, std::string> rigs;
+        for (const auto& o : g_mods.overrides()) {
+            const std::string code = scene_code(o.asset);
+            if (code.empty() || o.asset.back() != 'o') continue;
+            std::filesystem::path dir = std::filesystem::path(o.file).parent_path();
+            if (const auto up = dir.parent_path(); up.filename() == "scenes") dir = up.parent_path() / "install" / "obj";   // <mod>/scenes/obj: the camera is the mod's
+            const std::string f = (dir / ("p_" + code + ".scenes")).string();
+            std::error_code ec;
+            if (o.crc && std::filesystem::exists(f, ec)) { rigs.emplace(code, f); g_scene_models.insert(o.asset); }   // (no crc: in g_scene_retail)
+        }
+        if (!retail_gate()) {   // (always there: another player's scenes come in online matches)
+            static bool reg = false;
+            if (!reg) { reg = true; psp_settings_add_mod_option(kScenes); }
+            if (scenes_on) {
+                g_scene_rigs = rigs;
+                for (const auto& [code, f] : rigs)
+                    if (auto shots = dissidia::nt_scene_shots(std::filesystem::path(f).replace_extension(".shots").string()); !shots.scripts.empty()) g_scene_shots.emplace(code, std::move(shots));
+                for (const auto& [code, f] : g_scene_rigs) scene_patch(code, f, false);
+            }
+            if (!rigs.empty() || !scenes_off.empty()) std::fprintf(stderr, "[NTSCENES] %zu fighter(s) with NT scenes: %s\n", rigs.size(), g_scene_rigs.empty() ? "off" : "on");
+        }
+    }
     {   // Order-independent fingerprint of what the mods replace (asset + size): two online players whose fights drift from the first frames can compare it in their logs
         uint64_t sum = 0; uint32_t named = 0, namedsum = 0;
         for (const auto& o : g_mods.overrides()) {
+            if (!o.crc && !o.asset.compare(0, 4, "obj/")) continue;   // Player Only's: this copy's screen only
             uint32_t h = 2166136261u;
             for (char c : o.asset) h = (h ^ static_cast<uint8_t>(c)) * 16777619u;
             h = (h ^ o.size) * 16777619u;
@@ -959,7 +1134,7 @@ void ensure_built(const std::string& host_info_path) {
         // (<mods>/.conflicts.txt: "<row key>\t<note>", written at every start; settings reads it).
         auto who = [&](const std::string& file, std::string* key) -> std::string {   // "" = not a mod (voice pack copies)
             key->clear();
-            if (file.find("/.voice_jp_merged/") != std::string::npos || file.find("/voice_jp/") != std::string::npos || file.find("/.merged/") != std::string::npos || file.find("/.merged_models/") != std::string::npos) return "";
+            if (file.find("/.voice_jp_merged/") != std::string::npos || file.find("/voice_jp/") != std::string::npos || file.find("/.merged/") != std::string::npos || file.find("/.merged_models/") != std::string::npos || file.find("/scenes/obj/") != std::string::npos) return "";
             if (file.compare(0, dir.size() + 1, dir + "/") != 0) return "";
             const std::string rel = file.substr(dir.size() + 1);
             const size_t inst = rel.find("/install/");
@@ -1141,6 +1316,7 @@ bool overlay_read(int tag, int host_fd, int64_t off, uint32_t size, uint8_t* des
         if (!hit) { const int64_t got = base(dest, size, off); *nread = (uint32_t)std::max<int64_t>(got, 0); hit = true; }
         apply_asset_patches(off, *nread, dest);
     }
+    if (hit && !g_scene_rigs.empty()) if (const dissidia::Override* o = override_at(off, size)) scene_file_read(*o, off, *nread, dest);
     load_trace_note(off, size, hit ? *nread : size, hit);
     if (hit && g_trace_left > 0) {
         g_trace_left--;
@@ -1217,6 +1393,66 @@ bool dissidia_mods_remove_override(uint8_t* rdram, const std::string& asset) {
     return ok;
 }
 std::string dissidia_package_dir() { return g_data_dir; }
+
+// ---- NT's scenes of an online match (scene_share.h) ----
+DissidiaSceneOwn dissidia_nt_scenes_own() {
+    std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
+    DissidiaSceneOwn out;
+    out.on = g_scenes_on && g_built;
+    if (!out.on) return out;
+    for (const auto& o : g_mods.overrides()) {
+        const std::string code = scene_code(o.asset);
+        if (code.empty() || o.asset.back() != 'o' || !o.crc) continue;
+        const bool original = o.file.find("/scenes/obj/") != std::string::npos;    // (Player Only then has no other version)
+        if (g_scene_models.count(o.asset) && (original || !o.has_retail || g_scene_retail.count(o.asset))) out.models.insert(o.asset);
+        else out.blocked.insert(code);
+    }
+    for (const auto& [code, rig] : g_scene_rigs) {
+        const std::string f = std::filesystem::path(rig).replace_extension(".share").string();
+        std::error_code ec;
+        if (out.blocked.count(code)) continue;
+        if (std::filesystem::exists(f, ec)) out.shares[code] = f; else out.blocked.insert(code);   // (none: made by an older converter)
+    }
+    return out;
+}
+void dissidia_nt_match_unserve(uint8_t* rdram) {
+    std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
+    for (const std::string& a : g_match_models) { dissidia_mods_remove_override(rdram, a); g_scene_models.erase(a); }
+    for (const std::string& c : g_match_codes) { g_scene_rigs.erase(c); g_scene_shots.erase(c); }
+    auto& ps = asset_patches();
+    ps.erase(std::remove_if(ps.begin(), ps.end(), [](const AssetPatch& p) { return p.match; }), ps.end());
+    if (!g_match_codes.empty()) { g_scene_spans.clear(); std::fprintf(stderr, "[NTSCENES] the match's scenes are out again\n"); }
+    g_match_models.clear(); g_match_codes.clear(); g_scene_agreed.clear(); g_scene_match = false;
+}
+void dissidia_nt_match_serve(uint8_t* rdram, const std::vector<DissidiaSceneUse>& uses) {
+    std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
+    dissidia_nt_match_unserve(rdram);
+    g_scene_match = true;
+    for (const DissidiaSceneUse& u : uses) {
+        for (int n = 1; n <= 9; n++) if (u.costumes >> n & 1u) g_scene_agreed["obj/p_" + u.code + "_" + std::to_string(n) + "p.gmo"] = dissidia::nt_hold_until(size_t(u.frames));
+        if (u.rig.empty()) continue;
+        for (const auto& [asset, file] : u.models) {
+            std::error_code ec;
+            const auto size = std::filesystem::file_size(std::filesystem::u8path(file), ec);
+            if (ec || !dissidia_mods_add_override(rdram, asset, file, uint32_t(size))) { std::fprintf(stderr, "[NTSCENES] %s could not be served\n", asset.c_str()); continue; }
+            g_match_models.push_back(asset); g_scene_models.insert(asset);
+        }
+        g_match_codes.push_back(u.code);
+        g_scene_rigs[u.code] = u.rig; g_scene_shots[u.code] = u.shots;
+        scene_patch(u.code, u.rig, true);
+    }
+    g_scene_spans.clear();
+}
+float dissidia_nt_agreed_until(uint8_t* rdram, uint32_t side) {
+    if (g_scene_agreed.empty()) return 0.f;
+    const auto asset = [](const std::string& n) { return dissidia::normalize_asset_path("obj/" + n + ".gmo"); };
+    float until = 0.f;
+    std::string code;
+    for (const std::string& n : dissidia_side_models(rdram, side, true)) if (const auto it = g_scene_agreed.find(asset(n)); it != g_scene_agreed.end()) { until = it->second; code = scene_code(it->first); }
+    for (uint32_t s : {0u, 1u})      // as scene_fits, from what all machines know
+        for (const std::string& n : dissidia_side_models(rdram, s)) if (scene_code(asset(n)) == code && !g_scene_agreed.count(asset(n))) return 0.f;
+    return until;
+}
 // The package files `assets` (asset paths) will be loaded soon: they are brought into the system's file cache in the
 // background, in this order (psp_readahead.h). Where a mod supplies a file, that one; what the package does not have is
 // left out. Game thread; only reads the game's index.

@@ -33,6 +33,9 @@ SHAPES = ('default', 'half', 'open', 'angry', 'pain')
 NT_EXPR = {'half': 'dead', 'open': 'attack', 'angry': 'guard', 'pain': 'damage'}
 LIP_NAMES = (('DEFAULT', 'default'), ('HALF', 'half'), ('SHOUT', 'open'), ('OPEN', 'open'), ('WIN', 'open'),
              ('ANGRY', 'angry'), ('PAIN', 'pain'), ('SMILE', 'default'))
+BROWS = ('default', 'angry', 'pain')                      # the brow copies, picked by the EYE group's pattern (face.BROW_NAMES)
+NT_BROW = {'angry': 'guard', 'pain': 'damage'}
+BROW_BONES = {*range(187, 191), *range(195, 202)}         # the same in every NT face pack: over the lids, the brows, between them
 MARGIN = 2.0                  # NT units (cm) above the lower lip's highest bone that still count as the mouth
 EPS = 0.005                   # a vertex moved less than this (cm) by every shape is not part of the mouth region
 
@@ -79,8 +82,8 @@ def mouth_bones(sk, animated, opened):
     return sub | {i for i in animated if sk.bones[i].abs_pos[1] <= top}, jaw
 
 
-def shape_skins(sk, anims, log=print):
-    """-> ({shape: (n bones, 4, 4) skinning matrices posed - bind}, moved bone set) or (None, None)"""
+def shape_skins(sk, anims, log=print, brow=False):
+    """brow: the brow shapes (BROWS) instead of the mouth's -> ({shape: (n bones, 4, 4) skinning matrices posed - bind}, moved bone set) or (None, None)"""
     byname = dict(anims)
     if not all(v in byname for v in NT_EXPR.values()):
         log('mouth: the face pack has no %s: no mouth shapes' % ', '.join(v for v in NT_EXPR.values() if v not in byname))
@@ -91,23 +94,26 @@ def shape_skins(sk, anims, log=print):
         return None, None
     opened = {ids[b]: v['rot'] for b, v in byname[NT_EXPR['open']].sample(0).items() if b in ids and 'rot' in v}
     mb, jaw = mouth_bones(sk, animated, opened)
+    shapes, expr = (BROWS, NT_BROW) if brow else (SHAPES, NT_EXPR)
+    if brow:
+        mb = {ids[b] for b in BROW_BONES if b in ids} & animated - mb
     bind = _worlds(sk.bones, {})
     inv = np.linalg.inv(bind)
     out = {}
-    for shape in SHAPES:
-        if shape not in NT_EXPR:
+    for shape in shapes:
+        if shape not in expr:
             continue
-        a = byname[NT_EXPR[shape]]
+        a = byname[expr[shape]]
         s = a.sample(0 if a.frames <= 1 else a.frames - 1)
         local = {ids[b]: (v.get('rot'), v.get('pos')) for b, v in s.items() if b in ids and ids[b] in mb}
         out[shape] = np.einsum('nij,njk->nik', _worlds(sk.bones, local), inv)
-    log('mouth: jaw %s, %d mouth bones' % (sk.bones[jaw].name, len(mb)))
+    log('brows: %d bones' % len(mb) if brow else 'mouth: jaw %s, %d mouth bones' % (sk.bones[jaw].name, len(mb)))
     return out, mb
 
 
-def add_copies(meshes, sk, renames, skins, log=print):
-    """the mouth region of `meshes` (in place) taken out and added back once per shape (attrs 'mouth' = shape + 1) ->
-    number of region triangles (0: nothing moves)"""
+def add_copies(meshes, sk, renames, skins, shapes=SHAPES, attr='mouth', log=print):
+    """the mouth (or brow) region of `meshes` (in place) taken out and added back once per shape (attrs[attr] = shape + 1) ->
+    number of region triangles (0: nothing moves). The brows' leaves the lids, the lashes and the mouth's copies alone"""
     names = {renames.get(b.name, b.name): i for i, b in enumerate(sk.bones)}
     moving = set()
     for M in skins.values():
@@ -132,6 +138,15 @@ def add_copies(meshes, sk, renames, skins, log=print):
                     tw += x
                 Q[v] = acc / tw if tw > 0 else P[v]
             posed[shape] = Q
+        own = np.zeros(len(P), bool)
+        if attr == 'brow':
+            for a in ('mouth', 'lid', 'lash'):
+                own |= np.asarray(m.attrs[a]) > 0 if a in m.attrs else False
+            if own.any():                                    # (its edge too: the vertices at the same places)
+                at = {tuple(p) for p in np.round(P[own], 4)}
+                own |= np.array([tuple(p) in at for p in np.round(P, 4)])
+            for Q in posed.values():
+                Q[own] = P[own]
         moved = np.zeros(len(P), bool)
         for Q in posed.values():
             moved |= np.linalg.norm(Q - P, axis=1) > EPS
@@ -142,9 +157,9 @@ def add_copies(meshes, sk, renames, skins, log=print):
         keep = ~sel
         rtri, ruv, rmat = m.tri[sel], m.uv[sel], m.mat[sel]
         m.tri, m.uv, m.mat = m.tri[keep], m.uv[keep], m.mat[keep]
-        m.attr('mouth')
+        m.attr(attr)
         n0 = len(m.co)
-        for k, shape in enumerate(SHAPES):
+        for k, shape in enumerate(shapes):
             remap = np.full(n0, -1, np.int64)
             remap[used] = len(m.co) + np.arange(len(used))
             co = to_world(posed[shape][used]) if shape in posed else m.co[used]
@@ -152,12 +167,12 @@ def add_copies(meshes, sk, renames, skins, log=print):
             m.weights = m.weights + [dict(m.weights[i]) for i in used]
             for key, v in list(m.attrs.items()):
                 m.attrs[key] = np.concatenate([v, v[used]])
-            m.attrs['mouth'][-len(used):] = k + 1
+            m.attrs[attr][-len(used):] = k + 1
             m.tri = np.concatenate([m.tri, remap[rtri]])
             m.uv = np.concatenate([m.uv, ruv])
             m.mat = np.concatenate([m.mat, rmat])
         total += int(sel.sum())
-        log('mouth: part %d: %d triangles x %d shapes (%d vertices each)' % (int(m.attrs['part'][0]), int(sel.sum()), len(SHAPES), len(used)))
+        log('%s: part %d: %d triangles x %d shapes (%d vertices each)' % (attr, int(m.attrs['part'][0]), int(sel.sum()), len(shapes), len(used)))
     return total
 
 
@@ -189,13 +204,13 @@ def part_twins(raw, log=print):
         alike = {}                                   # draws the runtime sees alike at their start -> [(shape, name, vertex array, indices, draw bytes)]
         for part in Character.load(G.swap_section(raw, sec)).parts:
             for msh in part.meshes:
-                name = re.search(r'mouth(\d+)$', msh.name or '')
+                name = re.search(r'(mouth|brow)\d+$', msh.name or '')
                 if not name or not msh.draws:
                     continue
                 arr = part.arrays[msh.draws[0].array_ref & 0xFFF]
                 st, idx = arr.fmt.stride, model_lod.expanded_indices(msh, False)
                 data = b''.join(arr.raw[i * st:(i + 1) * st] for i in idx)
-                alike.setdefault((arr.fmt.word, len(idx), data[:2 * st][:KEY_BYTES]), []).append((int(name.group(1)), msh.name, arr, idx, data))
+                alike.setdefault((arr.fmt.word, len(idx), data[:2 * st][:KEY_BYTES]), []).append((name.group(0), msh.name, arr, idx, data))
         for (word, n, _), copies in alike.items():
             st, wide = copies[0][2].fmt.stride, 2 if word >> 7 & 3 == 2 else 4
             first = {}                               # draw bytes -> the first copy with them
@@ -218,7 +233,11 @@ def write_face(gmo_path, log=print):
     """the .face file for a finished fighter GMO with mouth copies (bytes), or None. Layout (little endian):
       'DFAC' u32 version, u16 marker x, u16 marker y, u8 marker index -> shape [256] (0xFF unknown),
       u32 rows; per row: u8 kind (0 eyelid, 1 copy), u8 shape, u16 key bytes, u32 vertex type, u32 count,
-      u32 probe offset, u16 probe bytes, u16 0, key [KEY_BYTES], probe [PROBE_BYTES]"""
+      u32 probe offset, u16 probe bytes, u16 flags, key [KEY_BYTES], probe [PROBE_BYTES]
+    then, for game builds that know it (the others stop reading there and show the default brows), 'BROW' u16 marker x,
+      u16 marker y, u8 marker index -> brow shape [256], u32 rows, rows that replace the ones above: kind 2 a draw with soft
+      edges, 3 a brow copy; flags 1 soft edges (drawn twice: the solid part, then the see-through part without depth),
+      2 a section without markers (always shape 0)"""
     import sys
     tools = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if tools not in sys.path:
@@ -229,9 +248,12 @@ def write_face(gmo_path, log=print):
     import charmod_gim as gim
     from . import face
     raw = open(gmo_path, 'rb').read()
-    shape_of = lambda msh: int(re.search(r'mouth(\d+)$', msh.name or '').group(1)) if re.search(r'mouth(\d+)$', msh.name or '') else None
+    def tag_of(msh):                                 # (kind, shape, soft) by the mesh's name (build._eyelid_material slot_names)
+        t = re.search(r'-(soft)?(?:(mouth|brow)(\d+)|lid)?$', msh.name or '')
+        return ({'mouth': 1, 'brow': 3}.get(t.group(2), 2), int(t.group(3) or 0), bool(t.group(1))) if t and (t.group(1) or t.group(2)) else (None, 0, False)
+    shape_of = lambda msh: tag_of(msh)[1] if tag_of(msh)[0] == 1 else None
     x, y = face.SPARE[:2]
-    table = bytearray(b'\xff' * 256)
+    table, brows = bytearray(b'\xff' * 256), bytearray(b'\xff' * 256)
     rows = []
     groups = {}
     any_fixed = False
@@ -239,7 +261,7 @@ def write_face(gmo_path, log=print):
         data_s = G.swap_section(raw, sec)
         gm = G.Model(data_s)
         c = Character.load(data_s)
-        if not any(shape_of(msh) is not None for p in c.parts for msh in p.meshes):
+        if not any(tag_of(msh)[0] for p in c.parts for msh in p.meshes):
             continue
         gs = face._groups(gm.mm)
         eyes, face_tex, lips = face._eye_groups(gs)
@@ -249,7 +271,7 @@ def write_face(gmo_path, log=print):
         # no markers to read, so the default copy all along (copy 0's own draw stands in for the eyelid: it reads an
         # unknown marker, shape 0)
         fixed = lip is None or not face.SHEET2.search(face._base(lip['source_name']))
-        any_fixed |= fixed
+        any_fixed |= fixed and any(shape_of(msh) is not None for p in c.parts for msh in p.meshes)
         if not fixed:                                # marker cell -> shape (face.MARKERS layout), its palette index in the sheet
             sheet_i = next(i for i, t in enumerate(gm.texs) if face._base(t.children[0].payload.split(b'\0')[0].decode('latin-1')) == face._base(lip['source_name']))
             g = gm.texture_image(sheet_i)
@@ -265,6 +287,8 @@ def write_face(gmo_path, log=print):
                     log('face: %s: marker colours %d and %d share palette index %d' % (os.path.basename(gmo_path), table[i], k, i))
                 else:
                     table[i] = k
+            for k, (u, v) in enumerate(face.BROW_MARKERS):
+                brows[int(px[v + 8, u + 8])] = k
         # draws: the eyelid texture's meshes and the copies
         tex_names = [face._base(t.children[0].payload.split(b'\0')[0].decode('latin-1')) for t in gm.texs]
         sec_rows = []
@@ -277,46 +301,54 @@ def write_face(gmo_path, log=print):
                     continue
                 mat = msh.material
                 tex = [t for t in gm.mat_textures(mat)] if mat is not None and mat < len(gm.mats) else []
-                shape = shape_of(msh)
-                kind = 1 if shape is not None else (0 if not fixed and any(tex_names[t] == target for t in tex if t < len(tex_names)) else -1)
-                if kind < 0:
+                kind, shape, soft = tag_of(msh)
+                if kind in (None, 2) and not fixed and any(tex_names[t] == target for t in tex if t < len(tex_names)):
+                    kind = 0
+                if kind is None:
                     continue
                 idx = model_lod.expanded_indices(msh, False)
                 st = arr.fmt.stride
                 data = b''.join(arr.raw[i * st:(i + 1) * st] for i in idx)
                 vt = model_lod.vtype_of(arr.fmt.word)
                 key = data[:2 * st][:KEY_BYTES]
-                r = {'kind': kind, 'shape': shape or 0, 'vt': vt, 'count': len(idx), 'key': key, 'data': data, 'stride': st, 'fixed': fixed}
+                r = {'kind': kind, 'shape': shape, 'soft': soft, 'vt': vt, 'count': len(idx), 'key': key, 'data': data, 'stride': st, 'fixed': fixed}
                 sec_rows.append(r)
-                if kind == 1:
+                if kind in (1, 3):
                     groups.setdefault((vt, len(idx), key), []).append(r)
         if {r['shape'] for r in sec_rows if r['kind'] == 1} <= {0}:   # the default copy alone (a lidless body): nothing to pick
             for r in sec_rows:
-                if r['kind'] == 1:
+                if r['kind'] in (1, 3):
                     groups[(r['vt'], r['count'], r['key'])].remove(r)
+            rows += [{**r, 'kind': 2} for r in sec_rows if r['soft']]
             continue
         if fixed:                                    # copy 0 reads the shape (0) before the others draw: it comes first
-            first = next((i for i, r in enumerate(sec_rows) if r['shape'] == 0), None)
-            if first is None or any(r['kind'] == 1 for r in sec_rows[:first]):
+            first = next((i for i, r in enumerate(sec_rows) if r['kind'] == 1 and r['shape'] == 0), None)
+            if first is None or any(r['kind'] in (1, 3) for r in sec_rows[:first]):
                 log('face: %s: section %d: no face sheet and the default copy is not drawn first: all shapes would show' % (os.path.basename(gmo_path), sec))
                 return None
         rows += sec_rows
-    if not any(r['kind'] == 1 for r in rows):
+    if not rows:
         return None
-    for same in groups.values():                     # copies that look alike at their start: a place where they differ
+    for same in filter(None, groups.values()):       # copies that look alike at their start: a place where they differ
         off = probe_offset([r['data'] for r in same]) if len(same) > 1 else 0
         for r in same:
             r['probe'] = (off, r['data'][off:off + PROBE_BYTES]) if len(same) > 1 and off is not None else (0, b'')
         if off is None:
             log('face: %s: %d copies with nothing to tell them apart' % (os.path.basename(gmo_path), len(same)))
     for r in rows:                                   # (after the probes: copy 0 keeps the one that tells it from the others)
-        if r['fixed'] and r['shape'] == 0:
+        if r['fixed'] and r['kind'] == 1 and r['shape'] == 0:
             r['kind'] = 0
-    out = bytearray(MAGIC + struct.pack('<IHH', VERSION, x, y) + bytes(table) + struct.pack('<I', len(rows)))
-    for r in rows:
-        po, pb = r.get('probe', (0, b''))
-        out += struct.pack('<BBHIIIHH', r['kind'], r['shape'], len(r['key']), r['vt'], r['count'], po, len(pb), 0)
-        out += r['key'].ljust(KEY_BYTES, b'\0') + pb.ljust(PROBE_BYTES, b'\0')
-    log('face: %s: %d eyelid draws, %d mouth copy draws%s' % (os.path.basename(gmo_path), sum(r['kind'] == 0 for r in rows), sum(r['kind'] == 1 for r in rows),
+    def table_of(rows):
+        out = struct.pack('<I', len(rows))
+        for r in rows:
+            po, pb = r.get('probe', (0, b''))
+            out += struct.pack('<BBHIIIHH', r['kind'], r['shape'], len(r['key']), r['vt'], r['count'], po, len(pb), r['soft'] | 2 * r['fixed'])
+            out += r['key'].ljust(KEY_BYTES, b'\0') + pb.ljust(PROBE_BYTES, b'\0')
+        return out
+    old = [r if r['kind'] < 2 else {**r, 'kind': 1, 'shape': 0xFE} for r in rows if r['kind'] < 2 or r['kind'] == 3 and r['shape']]   # (0xFE: never drawn)
+    bx, by = face.BROW_SPOT
+    out = MAGIC + struct.pack('<IHH', VERSION, x, y) + bytes(table) + table_of(old) + b'BROW' + struct.pack('<HH', bx, by) + bytes(brows) + table_of(rows)
+    n = [sum(r['kind'] == k for r in rows) for k in range(4)]
+    log('face: %s: %d eyelid draws, %d mouth and %d brow copy draws, %d with soft edges%s' % (os.path.basename(gmo_path), n[0], n[1], n[3], sum(r['soft'] for r in rows),
                                                             ' (a section without a face sheet: its default mouth only)' if any_fixed else ''))
     return bytes(out)
