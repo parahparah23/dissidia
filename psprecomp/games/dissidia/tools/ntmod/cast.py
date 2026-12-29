@@ -308,7 +308,8 @@ CAST['nin200'] = {'name': 'Kuja',
  'rig': 'models/p_nin200_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'items': {'w_nin200_00': 'item/w_nin200_00.gmpk', 'w_nin200_01': 'item/w_nin200_01.gmpk'},
+ 'weapons': {'items': {'w_nin200_00': 'item/w_nin200_00.gmpk'},
+             'paint': {'w_nin200_00': ('effect/e_nin200.gepk', 101)},
              'slots': [('best', 'wep0'), ('best', 'wep1'), ('best', 'wep2'), ('best', 'wep3'), ('best', 'wep4')]}}
 
 CAST['one100'] = {'name': 'Warrior of Light',
@@ -755,6 +756,7 @@ CAST['sev110'] = {'hang': [{'part': [3, 22], 'nt': TIFA_HAIR, 'chain': ['b_hair3
   'wear': ['item/w_dlc110_00.gmpk']}
 
 CAST['gst100'] = {'cape': None,
+  'left': ('m_wep', 'wep2', 'wep0'),   # what NT leaves in her place when she is beaten: its bone, its part; her staff's part
   'double_sided': [20, 21, 22],
   'drop': [200],
   'face': {'keep': [], 'part': 14, 'texture': 16},
@@ -820,6 +822,7 @@ CAST['gst200'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
           'models': ['obj/p_gst200_1p.gmo', 'obj/p_gst200_1p_a.gmo', 'obj/p_gst200_1p_w.gmo', 'obj/p_gst200_2p.gmo',
                      'obj/p_gst200_2p_a.gmo', 'obj/p_gst200_3p.gmo', 'obj/p_gst200_3p_a.gmo']},
   'name': 'Gabranth',
+  'joined': ('bone_57', 'wep2', ('wep0', 'wep1')),   # NT's bone of the joined swords, 012's part for them, those for the single ones
   'hard_wrist': True,   # (his lower hand on the joined blades is turned half round)
   'package': 'character/p_dlc120_1p1c/p_dlc120_1p1c.gmpk',
   'rebind': {},

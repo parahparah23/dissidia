@@ -102,6 +102,15 @@ NtShots nt_scene_shots(const std::string& path) {
         s.feathers.resize(n);
         if (n) std::memcpy(s.feathers.data(), &d[at], n * sizeof(NtShots::Feather));
         for (const auto& r : s.feathers) if (!std::isfinite(r.tick) || r.bone >= 128u) return {};
+        at += n * sizeof(NtShots::Feather);
+    }
+    if (d.size() - at >= 8 && std::memcmp(&d[at], "PART", 4) == 0) {
+        const uint32_t n = u32(&d[at + 4]);
+        at += 8;
+        if (n > (d.size() - at) / sizeof(NtShots::Part)) return {};
+        s.parts.resize(n);
+        if (n) std::memcpy(s.parts.data(), &d[at], n * sizeof(NtShots::Part));
+        for (const auto& r : s.parts) if (!std::isfinite(r.tick) || r.bone >= 128u) return {};
     }
     return s;
 }

@@ -26,6 +26,8 @@ struct NtShots {
     std::map<uint32_t, std::vector<Frame>> scripts;             // 1100 the intro, 1110 the "vs" picture
     struct Feather { float tick; uint32_t bone; };
     std::vector<Feather> feathers;                              // in the intro, by time: a feather falls from the bone (Ultimecia, Sephiroth)
+    struct Part { uint32_t script; float tick; uint32_t bone, shown; };
+    std::vector<Part> parts;                                    // parts NT draws other than 012 (Gabranth's joined swords), by script and time
     /// The place at a motion time in ticks (1/60 s). False: none for this script.
     bool at(uint32_t script, float ticks, Frame* out) const;
 };

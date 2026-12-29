@@ -2515,6 +2515,7 @@ void net_task_hook(uint8_t* rdram, recomp_context* ctx) {
 // plus the object manager family (0x0884 1xxx) and the camera manager's tasks. PSPRECOMP_TAGTEAM_BANTERHOLD=0: no hold.
 bool g_hold_flow = false; float g_hold_dt = 0.f;
 }
+bool dissidia_nt_intro_held();
 void dissidia_nt_feathers_held(uint8_t* rdram, recomp_context* ctx);   // camera.cpp: NT's intro is held, its feathers fall on
 namespace {
 // The battle-scene tasks left out of drawn-only frames although they run while paused (flags & 4): they change gameplay (see task_run_hook).
@@ -2542,6 +2543,20 @@ void hold_runlog(const recomp_context* ctx) {
     seen.push_back(h); lines++;
     std::fprintf(stderr, "[HOLDRUN] tick %llu %s\n", (unsigned long long)g_tick, line.c_str());
 }
+// EFFECT_MANAGER::ExecBefore, ExecAfter, MainTask. While NT's intro is held they run too, at the frame's own step: effects sit on the shown fighter's
+// bones (the glow of Kuja's orbs stayed behind them). The random numbers they draw are put back: a replay's fight must not see any of it.
+constexpr uint32_t kEffectTasks[3] = {0x088A5C34u, 0x088A5C54u, 0x088A5D18u};
+FuncPtr g_orig_effect_task[3] = {};
+bool g_effects_held = false;
+template <int N> void effect_task_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (!g_effects_held) { g_orig_effect_task[N](rdram, ctx); return; }
+    const uint32_t rnd[2] = {r32(0x09AF84D0u), r32(0x09AFB89Cu)};
+    const float step = rdf(FRAME_STEP);
+    wrf(FRAME_STEP, g_hold_dt);
+    g_orig_effect_task[N](rdram, ctx);
+    wrf(FRAME_STEP, step);
+    w32(0x09AF84D0u, rnd[0]); w32(0x09AFB89Cu, rnd[1]);
+}
 void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ctx->r[5] == 2 && ctx->r[6] == 2 && overlay_id() == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) g_fight_held_tick = g_tick;   // pause, summon cut-in
     if (overlay_id() == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
@@ -2562,11 +2577,13 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
     if (hrl && overlay_id() == 1) { if (battle_running()) hrl_fought = true; else if (hrl_fought && l30_active()) hold_runlog(ctx); }
     if (g_hold_flow && ctx->r[5] == 1 && ctx->r[6] == 1 && (!l30_active() || g_l30_logic_now || (dissidia_rb_resim_active() && !ENV_HOT("PSPRECOMP_L30_RESIM_DRAWN_OLD"))) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
         std::vector<std::pair<uint32_t, uint32_t>> saved;
+        g_effects_held = g_orig_effect_task[2] && dissidia_nt_intro_held();
         uint32_t t = r32(static_cast<uint32_t>(ctx->r[4]) + 4u);
-        for (int i = 0; i < 200 && ok(t); i++, t = r32(t + 52u)) { const uint32_t f = r32(t); if ((f >= 0x08841000u && f < 0x08842000u) || f == 0x08B3C41Cu || f == 0x08B3C43Cu) { saved.push_back({t, r32(t + 40u)}); w32(t + 40u, r32(t + 40u) | 4u); } }
+        for (int i = 0; i < 200 && ok(t); i++, t = r32(t + 52u)) { const uint32_t f = r32(t); if ((f >= 0x08841000u && f < 0x08842000u) || f == 0x08B3C41Cu || f == 0x08B3C43Cu || (g_effects_held && std::find(std::begin(kEffectTasks), std::end(kEffectTasks), f) != std::end(kEffectTasks))) { saved.push_back({t, r32(t + 40u)}); w32(t + 40u, r32(t + 40u) | 4u); } }
         ctx->r[5] = 4; ctx->r[6] = 4;
         g_hold_dt = rdf(FRAME_STEP); wrf(FRAME_STEP, 0.0f);   // (the camera manager's own shot track advances by the global step: held too; the banter's fighter is given it back in actor_dt_hook)
         g_orig_task_run(rdram, ctx);
+        g_effects_held = false;
         wrf(FRAME_STEP, g_hold_dt);
         dissidia_nt_feathers_held(rdram, ctx);   // (with the frame's step again)
         for (auto& sv : saved) w32(sv.first + 40u, sv.second);
@@ -3766,6 +3783,8 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if (const char* rl = ENV_HOT("PSPRECOMP_TASK_RUNLOG"))
         for (const char* q = rl; *q;) { g_runlog_ticks.push_back(std::strtoull(q, nullptr, 10)); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; }
     if ((g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
+    for (int i = 0; i < 3; i++) if ((g_orig_effect_task[i] = psp_dispatch_probe_lookup(kEffectTasks[i])))
+        psp_dispatch_register(kEffectTasks[i], i == 0 ? effect_task_hook<0> : i == 1 ? effect_task_hook<1> : effect_task_hook<2>);
     if ((g_orig_hud_2d = psp_dispatch_probe_lookup(0x088D15BCu))) psp_dispatch_register(0x088D15BCu, hud_2d_hook);
     if ((g_orig_popups = psp_dispatch_probe_lookup(0x0885883Cu))) psp_dispatch_register(0x0885883Cu, popup_hook);
     if ((g_orig_texts = psp_dispatch_probe_lookup(0x08859194u))) psp_dispatch_register(0x08859194u, texts_hook);

@@ -241,12 +241,23 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   end, so one frame more moved Ultimecia 2 mm. Of 22 fighters only her 1110 has such a step.
 - The player's line, which 012 loads but plays only in the quick intro, is started with his name plate in the long one (`nt_names`, offline).
 - The quick intro and the "vs" picture are NT's character select clip `decide`.
+- **NT's camera goes along with the body it films** (`Retarget.camera`). It is scaled by hip height, but 012's bodies have other proportions: over the same hips a face is
+  9 to 44 cm lower than NT's, so every fighter hung at the bottom of the picture (Vaan's "vs" pose: face in the picture 37 % of the time). Eye and look-at now move by how far the
+  points in the picture are from NT's (nearest to the middle counts most, the face ten times), smoothed within each shot. Mean miss of the face: 0.45 -> 0.05 half pictures.
 - **Keys are 32-bit floats** (`scenes.fine`), 012's own are 16-bit: their rounding (1 mm, 0.06 degrees) shook Ultimecia's head by 0.5 mm a frame, up to 2.2, which NT's
   17 degree lens shows. Now 0.035 mm, measured in the running game (`[NTSCENES] mt .. head ..` lines). The camera rig takes the place of 012's, so its keys are as fine as fit there.
 - **Feathers** (event 0x072C, only Ultimecia and Sephiroth in the intro): NT's event files list none. 012's are timed to 012's motion and stood still during the hold. `.shots`
   ends with a list `FEAT` (tick, bone), one for each metre a wing sweeps; `nt_feathers*` in camera.cpp plays it as a set of its own that takes the place of the game's
   in memory only for the length of a call, random numbers included. The game's own go on unseen: replays and online stay in step.
 - **NT's motions also play on 012's own models** (same skeleton): the motions go after the model's own as on ours (tried with Ultimecia: 104 KB the intro, 35 KB the "vs" pose).
+- **Near plane** (`nt_near_plane`): 012's camera cuts off everything nearer than 1 m (camera object +0xC4; +0xC0 = {fov, near, far, aspect}). NT films faces from 0.64 m, so Bartz's and Kuja's
+  heads were open when they bowed. 0.25 m while an NT scene is shown (intro shots; scripts 1200 / 1210 from phase 4 on), then the game's own value again.
+- **Parts shown** (`.shots` chunk `PART`: script, tick, bone, shown): NT parks weapons it doesn't use 10 m under the ground. Two recipe keys turn that into 012's parts: `joined`
+  (Gabranth's joined swords, victory frames 0-38) and `left` (Shantotto's defeat: she is taken away, her staff stays). The model reads the table of shown parts (model entry +0x10C, 3 bytes
+  each: bone, shown, alpha; +0x8E of them) in `FUN_0886A180`; `nt_parts` changes it only for that call, so the game's own state stays.
+- **`scene_rides`** (recipe): a 012 bone that follows another one in the scenes. Cloud's pauldron hangs on 012's `l_clavicle`, NT's on the chest: with the arm up it covered his face.
+- **Effects during the hold**: the game's effect tasks run on for the shown fighter (`kEffectTasks`, framerate.cpp), else Kuja's glows stood still beside his moving orbs. Recipe `paint` colours
+  weapon pictures (his orbs are ice blue, their colour in NT comes from the effect).
 - Check after a change: a Battle Replay with an NT fighter must end with `[REPLAY] over at frame N of N` with the scenes on (`PSPRECOMP_REPLAY_PLAY`, [battle-replay.md](battle-replay.md)).
   `PSPRECOMP_NT_SCENES_LOG=1` prints the drawn camera, `PSPRECOMP_NT_SCENES=0/1` overrides the setting.
 

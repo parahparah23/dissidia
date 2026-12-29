@@ -112,6 +112,7 @@ CLOUD = {
     'tags': {},
     'rebind': {},
     'cape': None,
+    'scene_rides': {'shldarmor': 'chest'},      # NT's pauldron stays on the chest; on 012's collarbone it swung into his face
     'mod': {'folder': 'cloud-nt', 'code': 'sev100', 'display': 'Cloud: Dissidia NT model',
             'models': ['obj/p_sev100_1p.gmo', 'obj/p_sev100_1p_a.gmo', 'obj/p_sev100_1p_w.gmo', 'obj/p_sev100_2p.gmo',
                        'obj/p_sev100_2p_a.gmo', 'obj/p_sev100_3p.gmo', 'obj/p_sev100_3p_a.gmo']},
@@ -2559,6 +2560,11 @@ def weapon_pictures(nt, recipe):
     items on one sheet: 012 has fewer weapon textures than NT has pictures, and of the slots on one texture the last one
     written won (most of Firion's and Bartz's weapons wore another's picture; build_weapons warns of it)"""
     raw = {k: _weapon_pics(nt, path, recipe) for k, path in recipe['weapons']['items'].items()}
+    for k, (path, i) in recipe['weapons'].get('paint', {}).items():     # a blank model that NT colours by an effect (Kuja's orbs): picture i of its effect package
+        pack = nt.read(path)
+        pic = g1t.decode(pack[pack.index(b'GT1G'):], i).copy()
+        pic[..., 3] = 255
+        raw[k][1][:] = [pic] * len(raw[k][1])
     out = {}
     for group in ([list(raw)] if recipe['weapons'].get('one_sheet') else [[k] for k in raw]):
         pics, mats, at = [], [], {}                            # at: (item, its picture) -> place in the sheet
@@ -2958,7 +2964,10 @@ def held_weapons(nt, rig, recipe):
     for s in sorted(S.new, key=lambda x: int(x[3:])):
         if s in S.model and len(S.new[s].co) > 3 and len(S.new[s].co) == len(S.model[s].co):
             out.setdefault(W.hand_bone(S.new[s].weights), S.placed(s))
-    return {k: v for k, v in out.items() if k in ('r_wep', 'l_wep')}
+    out = {k: v for k, v in out.items() if k in ('r_wep', 'l_wep')}
+    if recipe.get('joined') and recipe['joined'][1] in S.new:
+        out['joined'] = S.placed(recipe['joined'][1])
+    return out
 
 
 def write_scenes(nt_dir, recipe, disc, obj):

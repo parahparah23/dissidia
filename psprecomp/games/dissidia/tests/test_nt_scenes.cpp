@@ -54,6 +54,15 @@ int main() {
     save("nt_scenes_test.shots", fe);
     const auto nf = dissidia::nt_scene_shots("nt_scenes_test.shots");
     assert(nf.scripts.size() == 1 && nf.feathers.size() == 1 && nf.feathers[0].tick == 60.f && nf.feathers[0].bone == 47);
+    for (const Bytes& before : {t, fe}) {   // and the parts drawn, with and without feathers
+        Bytes pa = before;
+        const float tick = 78.f; uint32_t w[6] = {0x54524150u, 1u, 1200u, 0u, 54u, 1u}; std::memcpy(&w[3], &tick, 4);
+        for (uint32_t x : w) for (int i = 0; i < 4; i++) pa.push_back(uint8_t(x >> 8 * i));
+        save("nt_scenes_test.shots", pa);
+        const auto np = dissidia::nt_scene_shots("nt_scenes_test.shots");
+        assert(np.parts.size() == 1 && np.parts[0].script == 1200 && np.parts[0].tick == 78.f && np.parts[0].bone == 54 && np.parts[0].shown == 1);
+        save("nt_scenes_test.shots", Bytes(pa.begin(), pa.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
+    }
     save("nt_scenes_test.shots", Bytes(fe.begin(), fe.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
     save("nt_scenes_test.shots", Bytes(t.begin(), t.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
     save("nt_scenes_test.shots", shots({{NAN, 0, 0, 0, 0, 1, 0, 1, 0, 20, 0}})); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
