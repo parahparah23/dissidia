@@ -237,8 +237,8 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **NT's camera is only drawn** (`nt_frame`, in the SetEye hook): from the shown fighter's motion time, with NT's lean (`nt_lookat` changes the up vector for one BuildLookAt; not in
   a headset). The shown fighter is the one whose own camera controller has the picture's eye.
 - **The rest of NT's longer scene is a hold** (`nt_hold_step`): 012 leaves pose 1100 after 158 ticks, NT's lasts 368. At tick 140 everything but the shown fighter stands still, as for
-  the tag partners' banters, until the scene has as much left as 012's pose. Online every player must have the scene (multiplayer.md "NT scenes"), else it is cut
-  at 012's length. `PSPRECOMP_NT_INTRO_LENGTH=0`: offline too.
+  the tag partners' banters, until the scene has as much left as 012's pose. Online every player must have the scene (multiplayer.md "NT scenes"), else 012's
+  plays on every copy. `PSPRECOMP_NT_INTRO_LENGTH=0`: offline too.
 - **The step a motion makes the game take** (`trans_include`) is copied from 012's motion key by key, and that motion keeps 012's last frame: the game leaves out the step to a motion's
   end, so one frame more moved Ultimecia 2 mm. Of 22 fighters only her 1110 has such a step.
 - The player's line, which 012 loads but plays only in the quick intro, is started with his name plate in the long one (`nt_names`, offline).

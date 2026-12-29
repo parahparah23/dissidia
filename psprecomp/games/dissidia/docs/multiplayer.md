@@ -610,7 +610,9 @@ models. Nothing is installed: files go to `mods/.net_scenes/`, are served for th
 - **Transport**: a `SkinNet` of its own with 12 places; every message has an `'N'` in front, which older builds ignore. Who has a fighter provides it; of several the one with the lowest address.
 - **One decision for all** (`SceneMatch`): NT's intro is longer than 012's, so its length is part of the fight's clock. The setup exchange waits (`skins_wait`) until the host has decided. A fighter
   has NT's scenes when every player holds them; not when a player turned "NT Intro and Victory Scenes" off, has an older build (3 s without a word), has another mod's model of that fighter, or has
-  scenes from another version of the converter. Then each copy shows what it has, cut at 012's length.
+  scenes from another version of the converter. Then every copy plays 012's
+  scenes for that fighter, also one that has NT's (`scene_fits`, hooks_io.cpp): the pose moves the body's position (actor `+0x110`), which the desync check compares. The same goes for a teammate
+  whose fighter is nobody's own pick (picks are what is agreed on).
 - **The hold** (`nt_online_hold`, framerate.cpp): from motion time 140 on both fighters play on, each to the end of its scene, and everything else stands still. It starts and ends by the fight's own state
   in the battle's task pass, so every copy does so on the same frame. Both fighters must have agreed scenes (each player sees his own fighter first): a fighter without NT scenes keeps the match at 012's length.
 - What was received stays in memory while the player is in the group: a rematch sends nothing again.

@@ -157,13 +157,21 @@ std::set<std::string> g_scene_models;                       // the models that c
 std::set<std::string> g_scene_retail;                       // ... whose retail version (HD Models: Player Only) carries them too
 // The camera belongs to the fighter, the motions to each costume's model: NT's are used when every fighter of that code in the battle
 // has them, so none is filmed with the other game's camera (a DLC costume).
+// Online only what the match agreed on: a pose of one copy's own moves the body's position (actor +0x110), and the copies differ.
+bool g_scene_match = false;                                 // from an online match's decision to its end
+std::map<std::string, float> g_scene_agreed;                // a model whose scenes every player has -> how long its intro goes on
+bool scene_agreed(const std::string& code) {
+    for (const auto& [asset, until] : g_scene_agreed) if (scene_code(asset) == code) return true;
+    return false;
+}
 bool scene_fits(const std::string& code) {
+    if (g_scene_match && !scene_agreed(code)) return false;
     uint8_t* rd = dissidia_xmod_rdram();
     if (!rd) return true;
     for (uint32_t side : {0u, 1u})
         for (const std::string& n : dissidia_side_models(rd, side)) {
             const std::string a = dissidia::normalize_asset_path("obj/" + n + ".gmo");
-            if (scene_code(a) == code && !(dissidia_model_served_retail(rd, n) ? g_scene_retail : g_scene_models).count(a)) return false;
+            if (scene_code(a) == code && (!(dissidia_model_served_retail(rd, n) ? g_scene_retail : g_scene_models).count(a) || (g_scene_match && !g_scene_agreed.count(a)))) return false;
         }
     return true;
 }
@@ -203,7 +211,6 @@ void scene_patch(const std::string& code, const std::string& file, bool match) {
 }
 bool g_scenes_on = false;
 // ---- of an online match (scene_share.cpp) ----
-std::map<std::string, float> g_scene_agreed;                // a model whose scenes every player has -> how long its intro goes on
 std::vector<std::string> g_match_models, g_match_codes;     // served from another player's data now
 
 }  // namespace
@@ -1415,11 +1422,12 @@ void dissidia_nt_match_unserve(uint8_t* rdram) {
     auto& ps = asset_patches();
     ps.erase(std::remove_if(ps.begin(), ps.end(), [](const AssetPatch& p) { return p.match; }), ps.end());
     if (!g_match_codes.empty()) { g_scene_spans.clear(); std::fprintf(stderr, "[NTSCENES] the match's scenes are out again\n"); }
-    g_match_models.clear(); g_match_codes.clear(); g_scene_agreed.clear();
+    g_match_models.clear(); g_match_codes.clear(); g_scene_agreed.clear(); g_scene_match = false;
 }
 void dissidia_nt_match_serve(uint8_t* rdram, const std::vector<DissidiaSceneUse>& uses) {
     std::lock_guard<std::recursive_mutex> lk(g_mods_mu);
     dissidia_nt_match_unserve(rdram);
+    g_scene_match = true;
     for (const DissidiaSceneUse& u : uses) {
         for (int n = 1; n <= 9; n++) if (u.costumes >> n & 1u) g_scene_agreed["obj/p_" + u.code + "_" + std::to_string(n) + "p.gmo"] = dissidia::nt_hold_until(size_t(u.frames));
         if (u.rig.empty()) continue;

@@ -43,12 +43,24 @@ bool psp_readahead(const std::string&, uint64_t, uint64_t) { return false; }
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
 
+static void test_scene_match() {   // online, NT's scenes only for what the match agreed on
+    CHECK(scene_fits("gst120") && scene_fits("gst130"));                 // offline
+    DissidiaSceneUse u; u.code = "gst130"; u.frames = 185; u.costumes = 1u << 1;   // (own files: nothing is served)
+    dissidia_nt_match_serve(nullptr, {u});
+    CHECK(scene_fits("gst130") && !scene_fits("gst120"));
+    dissidia_nt_match_serve(nullptr, {});
+    CHECK(!scene_fits("gst130") && !scene_fits("gst120"));               // nothing agreed
+    dissidia_nt_match_unserve(nullptr);
+    CHECK(scene_fits("gst120") && scene_fits("gst130"));
+}
+
 int main() {
+    test_scene_match();
     const char* d0 = std::getenv("PSPRECOMP_DISC0");
     g_disc0 = d0 ? d0 : "/home/claude/recomp/psprecomp_work/disc0";
     std::string data = g_disc0 + "/PSP_GAME/USRDIR/DATA/";
     int pfd = ::open((data + "PACKAGE.BIN").c_str(), O_RDONLY);
-    if (pfd < 0) { std::printf("SKIP: no PACKAGE.BIN\n"); return 0; }
+    if (pfd < 0) { std::printf("SKIP: no PACKAGE.BIN\n"); return fails != 0; }
 
     char tmpl[] = "/tmp/hooksio_XXXXXX";
     std::string root = mkdtemp(tmpl);
