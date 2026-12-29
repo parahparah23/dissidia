@@ -402,7 +402,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
         for (const std::string& id : psp_savemgr::dissidia1_ids()) d1.push_back(id.c_str());
         psp_savedata_add_shared_group(d1.data(), (int)d1.size());
     }
-    psp_set_window_title("Dissidia 012 Duodecim Final Fantasy");
+    psp_set_window_title("Dissidia 012 Recompiled");
     psp_set_window_icon(k_app_icon_rgba, k_app_icon_w, k_app_icon_h);
     psp_set_splash_art(k_splash_icon_rgba, k_splash_icon_w, k_splash_icon_h, k_splash_text_a, k_splash_text_w, k_splash_text_h);
     dissidia_transfer_apply_pending();   // mods received in the last run (Share Mods), before anything reads the mods folder

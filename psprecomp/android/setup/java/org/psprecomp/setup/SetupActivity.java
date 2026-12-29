@@ -1257,7 +1257,7 @@ public class SetupActivity extends Activity {
             try {
                 startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
             } catch (Exception e2) {
-                snack("Open Settings > Apps > Dissidia Recomp Setup > Permissions and allow access to all files.");
+                snack("Open Settings > Apps > Dissidia 012 Recompiled Setup > Permissions and allow access to all files.");
             }
         }
     }
@@ -1793,7 +1793,7 @@ public class SetupActivity extends Activity {
                 });
         p.card(new Card(this, Card.ACTION, Icons.BUG, "Report an issue", "Tell the developer what went wrong. You see what is sent first.").style(Card.STYLE_PRIMARY))
                 .onClick(v -> beginReport(() -> goBackTo(this::showFailed), failMsg, failStage, failTail));
-        p.card(new Card(this, Card.ACTION, Icons.SHARE, "Share the log", "Send it to another app: messages, e-mail, a cloud drive...")).onClick(v -> shareFile(log, "dissidia-setup-log.txt", "Dissidia Recomp setup log"));
+        p.card(new Card(this, Card.ACTION, Icons.SHARE, "Share the log", "Send it to another app: messages, e-mail, a cloud drive...")).onClick(v -> shareFile(log, "dissidia-setup-log.txt", "Dissidia 012 Recompiled setup log"));
         p.card(new Card(this, Card.ACTION, Icons.SAVE, "Save the log", "Save it as a file where you choose.")).onClick(v -> saveFile(log, "dissidia-setup-log.txt"));
         p.card(new Card(this, Card.ACTION, Icons.EYE, "View the full log", null).style(Card.STYLE_QUIET)).onClick(v -> viewLog(log, "Build log"));
         show(p, dirOf(p));
@@ -2567,7 +2567,7 @@ public class SetupActivity extends Activity {
             send.setType("text/plain");
             send.putExtra(Intent.EXTRA_STREAM, u);
             send.putExtra(Intent.EXTRA_SUBJECT, subject);
-            send.putExtra(Intent.EXTRA_TEXT, subject + " (Dissidia Recomp setup " + appVersion() + ", " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ")");
+            send.putExtra(Intent.EXTRA_TEXT, subject + " (Dissidia 012 Recompiled setup " + appVersion() + ", " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + ")");
             send.setClipData(ClipData.newRawUri(name, u));
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(send, "Share " + subject.toLowerCase(Locale.US)));
@@ -2619,7 +2619,7 @@ public class SetupActivity extends Activity {
         CrashReports.markSeen(f);
         dialog("The setup app closed unexpectedly", "A crash report was saved under Logs and reports. Sharing it helps.", Icons.BUG,
                 new Btn("Report an issue", Icons.BUG, Card.STYLE_PRIMARY, () -> beginReport(this::backHome, "The setup app closed unexpectedly (crash report " + f.getName() + ").", "", "")),
-                new Btn("Share the report", Icons.SHARE, Card.STYLE_NORMAL, () -> shareFile(f, f.getName(), "Dissidia Recomp setup crash report")),
+                new Btn("Share the report", Icons.SHARE, Card.STYLE_NORMAL, () -> shareFile(f, f.getName(), "Dissidia 012 Recompiled setup crash report")),
                 new Btn("Save the report", Icons.SAVE, Card.STYLE_NORMAL, () -> saveFile(f, f.getName())),
                 new Btn("Not now", Icons.CLOSE, Card.STYLE_NORMAL, null));
     }
@@ -2746,7 +2746,7 @@ public class SetupActivity extends Activity {
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("application/zip");
             send.putExtra(Intent.EXTRA_STREAM, u);
-            send.putExtra(Intent.EXTRA_SUBJECT, "Dissidia Recomp setup report");
+            send.putExtra(Intent.EXTRA_SUBJECT, "Dissidia 012 Recompiled setup report");
             send.setClipData(ClipData.newRawUri(z.getName(), u));
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(send, "Share the report"));

@@ -100,7 +100,7 @@ public class UpdateNotice extends ContentProvider {
         final Intent open = a.getPackageManager().getLaunchIntentForPackage(SETUP);
         AlertDialog.Builder b = new AlertDialog.Builder(a, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Game update available")
-                .setMessage("Open Dissidia Recomp Setup, update it if it asks, then choose Update the game (no disc needed).")
+                .setMessage("Open Dissidia 012 Recompiled Setup, update it if it asks, then choose Update the game (no disc needed).")
                 .setNegativeButton("Later", null);
         if (open != null)
             b.setPositiveButton("Open setup", (d, w) -> {

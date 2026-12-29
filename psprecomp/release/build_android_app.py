@@ -213,7 +213,7 @@ def build_shell(a, work, sdk, ndk, cache, zig, zig_a64, py_tree, musl, zenv, tv,
     run([sys.executable, "-I", os.path.join(HERE, "third_party_notices.py"), "--versions", os.path.join(REPO, "toolchain", "versions.json"),
          "--source-cache", cache, "-o", os.path.join(assets, "THIRD-PARTY-NOTICES.txt")])
     run([sys.executable, "-I", os.path.join(REPO, "android", "make_skeleton.py"), "--sdk", sdk, "--no-sdl",
-         "--package", "org.psprecomp.setup", "--label", "Dissidia Recomp Setup", "--manifest", os.path.join(REPO, "android", "setup", "AndroidManifest.xml"),
+         "--package", "org.psprecomp.setup", "--label", "Dissidia 012 Recompiled Setup", "--manifest", os.path.join(REPO, "android", "setup", "AndroidManifest.xml"),
          "--extra-java", os.path.join(REPO, "android", "setup", "java"), "--icon-res", os.path.join(REPO, "android", "icon", "setup_res"),
          "--extra-res", os.path.join(REPO, "android", "setup", "res"), "--assets", assets, "--api", str(av["api"]), "--version", version, "-o", skeleton])
 

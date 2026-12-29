@@ -52,7 +52,7 @@ final class CrashReports {
         } catch (Exception x) {
             // unknown
         }
-        w.println("Dissidia Recomp setup crash report");
+        w.println("Dissidia 012 Recompiled setup crash report");
         w.println("time:    " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(new Date()));
         w.println("app:     " + c.getPackageName() + " " + ver);
         w.println("device:  " + Build.MANUFACTURER + " " + Build.MODEL + " (" + Build.DEVICE + "), Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");

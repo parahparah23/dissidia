@@ -314,6 +314,7 @@ int main() {
         auto sp = plan_steam(l, "/w");
         CHECK(sp.size() == 1 && sp[0].optional && !sp[0].is_build);
         CHECK(sp[0].argv.size() > 3 && sp[0].argv[1].find("steam_shortcut.py") != std::string::npos);
+        CHECK(sp[0].argv[4] == "Dissidia 012 Recompiled");
     }
     o.set("hd_textures", "1");   // available in this release: one more step
     o.android = true;       // not available: no step

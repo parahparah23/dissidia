@@ -7,7 +7,7 @@ Playing Dissidia 012 Duodecim
 Quick Battle (1-on-1) · Order's Sanctuary
 Squall vs. Kefka                (2 of 2)
 03:12 elapsed
-[ Dissidia Recomp on GitHub ]
+[ Dissidia 012 Recompiled on GitHub ]
 ```
 
 | Where you are | First line | Second line | Timer |
@@ -19,7 +19,7 @@ Squall vs. Kefka                (2 of 2)
 | In a Communications Mode group (lobby, room) | Communications Mode | With Zack (or "With Zack, Cloud and 2 others") plus "(n of n)" | as above |
 | One-on-one against another player | Communications Mode · the stage | Ender (Lightning) vs. Zack (Laguna) | since the fight started |
 
-The large picture is the game's icon; hovering it shows the Dissidia Recomp version, or in a group every player's name ("Players: Ender
+The large picture is the game's icon; hovering it shows the Dissidia 012 Recompiled version, or in a group every player's name ("Players: Ender
 and Zack"). Players are named by the player name of their save (Data Config > Player Name): each copy of the game sends it to the
 others as its ad-hoc nickname (it was "Player" before), so the game's own lists of nearby players show it too. Everyone in one room gets
 the same Discord party, so Discord shows them together. Your Discord name is never sent to other players. Characters added with `roster.txt` show their

@@ -1,11 +1,17 @@
-# Dissidia 012 Duodecim Recompiled
+# Dissidia 012 Recompiled
 
 Dissidia 012 Duodecim (PSP), recompiled into a native game for PC, Steam Deck and Android. No emulator. https://dissidia.schindlershadow.com
 
 You need **your own copy of the game** (`.iso` or `.cso`). No game data is included here or in the downloads: the installer
 builds the game on your device from your copy.
 
-<img width="3411" height="1233" alt="Dissidia 012 Duodecim Recompiled screenshots" src="https://github.com/user-attachments/assets/ef26636b-42f1-4121-8e01-2cc1fe99d479" />
+<img alt="Cloud and Sephiroth" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/01-cloud-sephiroth.jpg" />
+
+| <img alt="Lightning against Jecht" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/02-lightning-jecht.jpg" /> | <img alt="Warrior of Light against Garland" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/03-warrior-garland.jpg" /> |
+|---|---|
+| Lightning against Jecht | Warrior of Light against Garland |
+
+The pictures show Ultra quality with the HD textures and the optional Dissidia NT fighters, which are built from your own copy of Dissidia NT.
 
 ## Install
 
@@ -17,10 +23,13 @@ Download **one** file for your device (newest release):
 | **Linux** PC / **Steam Deck** | [DissidiaRecomp-Setup-linux-x86_64](https://github.com/schindlershadow/dissidia/releases/download/v0.1.39/DissidiaRecomp-Setup-linux-x86_64) |
 | **Android** phone / handheld | [DissidiaRecomp-Setup-android.apk](https://github.com/schindlershadow/dissidia/releases/download/v0.1.39/DissidiaRecomp-Setup-android.apk) |
 | **Meta Quest 3 / 3S** (VR, experimental) | the Android app above, from the release after v0.1.39 on |
+| **Mac**, Apple silicon or Intel (alpha, never tried on a real Mac) | on the [Releases page](https://github.com/schindlershadow/dissidia/releases), from the release after v0.1.39 on |
 
 1. **Run the setup.**
    - **Windows:** double-click the `.exe`. If SmartScreen warns you, click **More info > Run anyway**.
    - **Linux / Steam Deck** (Desktop Mode): right-click the file > Properties > Permissions > tick **Is executable**, then double-click it.
+   - **Mac:** run `xcode-select --install` once in Terminal, unpack the file, run `xattr -dr com.apple.quarantine <the unpacked folder>`, then
+     start `DissidiaRecomp` in that folder.
    - **Android:** open the `.apk` and allow your browser or file manager to install apps.
 2. **Pick your game file** when asked.
 3. **Choose extras** (all optional): HD textures, Japanese voices (needs an undub disc image), save import, **Add to Steam** (PC).
@@ -41,9 +50,10 @@ Change notes for every version are on the [Releases page](https://github.com/sch
 
 **Graphics and performance**
 - Graphics presets from Battery Saver to Ultra; Automatic picks one for your hardware and adjusts it after your fights, and a built-in benchmark
-  recommends one ([presets](psprecomp/docs/GRAPHICS.md#quality-presets))
+  shows the frame rate and recommends one ([presets](psprecomp/docs/GRAPHICS.md#quality-presets))
 - High frame rates: any multiple of 30 up to 240, or Unlocked (the default, with VRR on screens that support it, else VSync), with game logic, menus and EX Burst timing kept correct ([frame rate](psprecomp/games/dissidia/docs/frame-rate.md))
-- Any resolution and screen shape: render scale, widescreen, ultrawide (HUD spread to the edges) and tall / folding-phone screens
+- Any resolution and screen shape: render scale, widescreen, ultrawide (HUD spread to the edges) and tall / folding-phone screens. The fight HUD stays
+  sharp at a low render scale (HUD Resolution)
 - HD textures: the Dissidia Recomp HD pack from the setup, plus your own packs; install several and switch in Settings
   ([texture packs](psprecomp/games/dissidia/docs/texture-packs.md))
 - Frame generation in battles (Vulkan, Linux, Windows and Android; off by default): [MAKO FG](https://huggingface.co/eugeniosegala/MAKO-FG), downloaded on your
@@ -51,18 +61,37 @@ Change notes for every version are on the [Releases page](https://github.com/sch
 - Dynamic resolution keeps heavy fights smooth (Vulkan)
 - Living stages: grass, trees, water, crystals, wind and hit marks, each with its own setting
 - Vulkan or OpenGL; ray-traced shadows and reflections (Vulkan; on by default on GPUs with ray tracing, at a level that fits the GPU), ambient occlusion, raised stage surfaces, HDR output and anti-aliasing
-  <img width="924" height="1024" alt="image" src="https://github.com/user-attachments/assets/a3859890-f597-47ec-9072-84580993f20e" />
-  <img width="2048" height="859" alt="image" src="https://github.com/user-attachments/assets/04351488-ff8a-45a2-8992-cacc45365728" />
 
+<img alt="Left: original look. Right: Ultra with HD textures and NT fighters" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/05-before-after.jpg" />
+
+Left: the original look. Right: Ultra with HD textures and NT fighters.
+
+<img alt="A 2 vs 2 on an ultrawide screen" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/10-ultrawide.jpg" />
 
 **Game modes**
-- **Tag Team Battle**: 2 vs 2, 3 vs 3 and Free-for-all, offline and online
+- **Tag Team Battle**: 2 vs 2, 3 vs 3 and Free-for-all, offline and online, with tag-ins and up to six fighters on the stage
 
 https://github.com/user-attachments/assets/7d6b4027-0d1e-4408-b9d3-4469f7246c71
 
-Full video: [![Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50)
+Full video: [Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50)
 
-- Tag Team HUD in the style of Dissidia NT: HP bars over the fighters, target lines and a mini map
+- Tag Team HUD in the style of Dissidia NT: HP bars over the fighters, target lines and a mini map. Cards show who summons on whom and who
+  knocked out whom
+- Lock-on for team fights: tap L2 / R2 for the enemy on the left / right, both for the nearest, hold one for the EX or summon core. Hold L for
+  a list of all enemies, with those targeting you first ([tag team](psprecomp/games/dissidia/docs/tag-team.md))
+
+| <img alt="Tag Team 3 vs 3" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/06-tag-team-3v3.jpg" /> | <img alt="Who summons on whom" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/07-summon-card.jpg" /> |
+|---|---|
+| Tag Team 3 vs 3 | Who summons on whom |
+
+| <img alt="A knock-out in Free-for-all" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/08-ko-band.jpg" /> | <img alt="The lock-on list" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/09-lock-on-list.jpg" /> |
+|---|---|
+| A knock-out in Free-for-all | The lock-on list |
+
+| <img alt="The Battle Lobby" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/12-battle-lobby.jpg" /> | <img alt="Training with frame data and inputs" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/11-training.jpg" /> |
+|---|---|
+| The Battle Lobby | Training with frame data and inputs |
+
 - **Watch**: live and stored matches from the spectator site, played inside the game ([watch mode](psprecomp/games/dissidia/docs/watch-mode.md))
 - **Training**: CPU behaviour options (stand, guard, dodge, recovery), frame data, hitboxes, cancel windows, input history and position
   reset ([training](psprecomp/games/dissidia/docs/training.md))
@@ -71,20 +100,27 @@ Full video: [![Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50)
 
 **Play anywhere**
 - **VR (experimental)**: Meta Quest 3 / 3S as its own app, or a PC headset through OpenXR, with three views ([VR](psprecomp/docs/VR.md))
-- Controllers work out of the box, with remapping, vibration and Steam Input; keyboard and optional mouse camera; touch controls on
-  Android ([controllers](psprecomp/games/dissidia/docs/controllers.md), [Steam Deck](psprecomp/games/dissidia/docs/steamdeck.md))
+- Controllers work out of the box, with remapping, vibration and Steam Input; keyboard and optional mouse camera; touch controls with
+  icons on Android; back buttons can be mapped ([controllers](psprecomp/games/dissidia/docs/controllers.md), [Steam Deck](psprecomp/games/dissidia/docs/steamdeck.md))
 - Cloud save sync between devices through a folder, WebDAV or Google Drive ([cloud sync](psprecomp/games/dissidia/docs/cloud-sync.md))
 - Saves from any region (US, EU or JP) work with any disc ([savedata](psprecomp/games/dissidia/docs/savedata.md))
 - 5.1 surround sound: battle sounds come from where they happen ([audio](psprecomp/games/dissidia/docs/audio.md))
 - Japanese voices, in the movies too, from an undub disc ([audio](psprecomp/games/dissidia/docs/audio.md))
 - [RetroAchievements](psprecomp/games/dissidia/docs/retroachievements.md) in casual mode, with your own account
 - Discord Rich Presence ([discord](psprecomp/games/dissidia/docs/discord.md))
+- Android: install and compare GPU drivers in Settings > Drivers ([android](psprecomp/docs/android.md))
 - An in-game settings menu, from the title screen, the start menu or the battle pause menu
   ([settings](psprecomp/games/dissidia/docs/settings-menu.md))
+- For pictures and videos: **Settings > Debug > Free Camera** and **Hide HUD**
+
+<img alt="The settings menu" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/13-settings.jpg" />
 
 **Mods**
 - New characters and new moves with the Move Studio and the Blender add-on (below)
-- Dissidia NT fighters as an optional extra on PC, built from your own Dissidia NT install ([NT models](psprecomp/games/dissidia/docs/nt-models.md))
+- Dissidia NT fighters as an optional extra on PC, built from your own Dissidia NT install, with NT's intro and victory scenes ([NT models](psprecomp/games/dissidia/docs/nt-models.md))
+
+  <img alt="Yuna's intro from Dissidia NT, with Valefor" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/04-yuna-nt-intro.jpg" />
+
 - Share Mods sends mods from one of your devices to another over your network
 - Community `.xdelta` ISO patches install as mods you can switch on and off ([xdelta mods](psprecomp/games/dissidia/docs/xdelta-mods.md))
 
