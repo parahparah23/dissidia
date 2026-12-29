@@ -2435,7 +2435,7 @@ def check_mp_newroom_fresh_host(a, out):
     "[OWNSESSION] ready barrier 2 still waiting" while the fresh host stayed at "preparing for online battle". The exchange now records the group (psp_adhoc_group_key).
     Three copies, mp_menus ffa --newroom: after the battle started the host is stopped and started fresh, the guests rejoin its new room, picks, Enter Battle again.
     Passes when mp_menus finishes (round 2 reached the battle on every copy), every copy logs a [TTLOCK] start in round 2, the guests' round 2 shows their own
-    setup exchange and ready barrier "done" and no copy logs "ready barrier .* still waiting" (it logs every 300 frames = 10 s). PSPRECOMP_TAGTEAM_OWNSESSION_GROUP_OLD=1
+    setup exchange and ready barrier "done" and no ready barrier waits for ever. PSPRECOMP_TAGTEAM_OWNSESSION_GROUP_OLD=1
     (--env) fails it (the barrier waits, the battle never starts). 20 Dec: each guest's FFA players screen state from the room before is cleared on the new
     group, so its round 2 cursor starts on a player row, not on READY; PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD=1 fails that. 24 Dec: the guests stayed on Party Select in
     the new room (the lobby was read from the dead host's entry); PSPRECOMP_TAGTEAM_SNAPDROP_OLD=1 fails that."""
@@ -2461,8 +2461,9 @@ def check_mp_newroom_fresh_host(a, out):
         raw = open(os.path.join(out, 'run_%s.log' % s_), 'rb').read()[offs[s_]:].decode(errors='replace')
         lines = raw.split('\n')
         v.check(any('[TTLOCK] start' in l for l in lines), 'copy %s: round 2 started the battle ([TTLOCK] start)' % s_)
-        wait = [l for l in lines if re.search(r'ready barrier \d+ still waiting', l)]
-        v.check(not wait, 'copy %s: no "ready barrier still waiting" (%d lines%s)' % (s_, len(wait), (': ' + wait[0][:100]) if wait else ''))
+        end = max([k for k, l in enumerate(lines) if re.search(r'ready barrier \d+ done', l)], default=-1)   # (the line comes every 300 frames, 0.6 s at the menus' test speed: only a wait that never ended counts)
+        wait = [l for l in lines[end + 1:] if re.search(r'ready barrier \d+ still waiting', l)]
+        v.check(not wait, 'copy %s: no ready barrier waits for ever (%d lines%s)' % (s_, len(wait), (': ' + wait[0][:100]) if wait else ''))
         if s_ != 'A':   # a guest's players screen starts fresh in the new room
             v.check(any('free-for-all: a new battle group' in l for l in lines), 'copy %s: round 2 cleared the players screen state of the room before' % s_)
             r1 = open(os.path.join(out, 'run_%s.log' % s_), 'rb').read()[:offs[s_]].decode(errors='replace')
