@@ -210,7 +210,7 @@ def main(argv):
         if a.accept_delay: time.sleep(a.accept_delay)
         S.press(A, 'up', 'cross'); time.sleep(0.8)
         bg = r'joined group "\d+"'
-        S.wait(lambda: f.has(A, bg) and f.has(B, bg), 20, 'battle group', lambda: S.press(A, 'cross'), 2.0)
+        S.wait(lambda: f.has(A, bg) and f.has(B, bg), 20, 'battle group', lambda: f.has(A, bg) or S.press(A, 'cross'), 2.0)
         f.log('battle group formed')
         time.sleep(2); m.shot(A, out, '7_A_after_start'); m.shot(B, out, '7_B_after_start')
         if a.battle:
@@ -404,7 +404,7 @@ def ffa_flow(a, cs, S, out):
         f.log('room page 2: %s' % ('shown' if f.has(A, r'\[ROOMPAGE\] page 2') else 'NOT shown'))
     S.press(A, 'up', 'cross'); m.mnap(0.8)
     bg = r'joined group "\d+"'
-    S.wait(lambda: all(f.has(c, bg) for c in cs), 30, 'the battle group', lambda: S.press(A, 'cross'), 2.0)
+    S.wait(lambda: all(f.has(c, bg) for c in cs), 30, 'the battle group', lambda: f.has(A, bg) or S.press(A, 'cross'), 2.0)   # (not once the host is in: his players screen is up then, 29 Dec: a Cross closed the lobby and opened the picker)
     f.log('battle group formed')
     # (--newroom round 2: a guest's process logs neither "players screen up" nor "setup screen ready" again, its flags stay set from the room before)
     r2 = getattr(a, 'round2', False)

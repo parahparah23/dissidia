@@ -291,7 +291,7 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
     S.press(a, 'up', 'cross')                                                                                           # A: Start Group Battle
     m.mnap(0.8)
     battle_group = r'joined group "\d+"'
-    S.wait(lambda: has(a, battle_group) and has(b, battle_group), 20, 'the battle group (A start + YES)', lambda: S.press(a, 'cross'), 2.0)   # YES
+    S.wait(lambda: has(a, battle_group) and has(b, battle_group), 20, 'the battle group (A start + YES)', lambda: has(a, battle_group) or S.press(a, 'cross'), 2.0)   # YES
     log('battle group formed')
     # Party Select: A takes Party A, B Party B (a lost press repeats until the party shows in the group line)
     # Party Select ("[PARTYSEL] up" / "party A n, party B m" from tagteam_menu.cpp's ready test): A takes Party A, B Party B (a lost press repeats until the counts show it)
@@ -415,7 +415,7 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None, rights=None):
     S.press(a, 'up', 'cross')
     m.mnap(0.8)
     battle_group = r'joined group "\d+"'
-    S.wait(lambda: all(has(c, battle_group) for c in cs), 30, 'the battle group', lambda: S.press(a, 'cross'), 2.0)
+    S.wait(lambda: all(has(c, battle_group) for c in cs), 30, 'the battle group', lambda: has(a, battle_group) or S.press(a, 'cross'), 2.0)   # (not once the host is in: his players screen is up then, 29 Dec: a Cross closed the lobby and opened the picker)
     log('battle group formed')
 
     def counts(c):
