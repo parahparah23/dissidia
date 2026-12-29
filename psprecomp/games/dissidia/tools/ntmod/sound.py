@@ -18,8 +18,8 @@ ANY, ENGLISH, JAPANESE = 0, 1, 2
 # the number of a text table in the subtitle events -> string/mes_<name>_voice_eng.bin (NT counts them by name)
 TEXTS = {29: 'ace', 30: 'butz', 31: 'cain', 32: 'cecil', 33: 'cefca', 34: 'cloud', 35: 'emperor', 36: 'frioniel', 37: 'garland', 38: 'kuja', 39: 'lightning',
          41: 'onion', 42: 'ramza', 43: 'sephiroth', 44: 'shantotto', 45: 'squall', 46: 'tidus', 47: 'tina', 48: 'vaan', 49: 'wol', 50: 'yshtola', 51: 'zidane',
-         55: 'darkness', 56: 'exdeath', 57: 'golbeza', 58: 'jecht', 59: 'kamlanaut', 60: 'noctis', 61: 'snow', 62: 'ultimecia', 63: 'gabranth', 79: 'locke',
-         85: 'rinoa', 87: 'yuna', 88: 'vayne', 89: 'tifa', 90: 'ardyn', 91: 'zenos'}
+         55: 'darkness', 56: 'exdeath', 57: 'golbeza', 58: 'jecht', 59: 'kamlanaut', 60: 'noctis', 61: 'snow', 62: 'ultimecia', 63: 'vayne', 79: 'locke',
+         85: 'rinoa', 87: 'yuna', 88: 'ardyn', 89: 'tifa', 90: 'gabranth', 91: 'zenos'}
 
 
 def _u(b, at, n=1, kind='I'):
