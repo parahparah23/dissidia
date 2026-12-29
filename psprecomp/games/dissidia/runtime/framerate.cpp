@@ -55,7 +55,7 @@
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
 uint32_t dissidia_rb_battle_phase();   // rollback.cpp: 3 = the fight itself
 extern uint32_t g_dissidia_entr_actor, g_dissidia_entr_shown; extern float g_dissidia_entr_until; extern bool g_dissidia_entr_tight;   // camera.cpp: the close-up of a tag-in / a banter
-bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax);   // tagteam.cpp
+bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax, float* at = nullptr);   // tagteam.cpp
 float dissidia_stage_clear(const float* from, const float* to, float radius); extern float g_dissidia_shown_eye[3];   // camera.cpp: the battle camera's eye
 int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max);   // tagteam.cpp
 bool dissidia_tagteam_killcam();   // tagteam.cpp

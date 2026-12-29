@@ -607,6 +607,10 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_TAGTEAM_CHASE3RATE_OLD=1` | As before 28 Dec: with three chases at once the third pair's slow motion was not counted and ended with the others' (check `sp_chase_three_slow`) |
 | `PSPRECOMP_TOUCH_DPAD_BATTLE=0\|1` | Settings > Controls > D-Pad in Battle: 1 = the on-screen D-pad stays while a fight runs, as before 28 Dec (default 0; check `sp_touch_dpad`) |
 | `PSPRECOMP_TOUCH_ONELOCK_OLD=1` | As before 28 Dec: three lock buttons on the touch screen with one opponent too, instead of one that is L (check `sp_touch_onelock`) |
+| `PSPRECOMP_LOCKLIST_OLD=1` | The lock-on list as before 28 Dec: battle order, D-pad only, a face button closes it (set it on every copy online; check `sp_lock_list`) |
+| `PSPRECOMP_TAGTEAM_EXBCAMBANK_OLD=1` | An extra fighter's EX Burst runs on the slot fighter's camera file (check `sp_exb_extra_camera`) |
+| `PSPRECOMP_BANTER_FOLLOW_OLD=1` | The banter shots stand still in front of the fighter's spot (check `sp_banter_frame`) |
+| `PSPRECOMP_TEST_LOCKLIST_AIMS=<bits>` | Test aid: which of the standing enemies (bit 0 = the first) count as having you as target in the lock-on list |
 | `PSPRECOMP_LOCKHOLD_AIM_OLD=1` | As before 28 Dec: a lock command (L2 / R2, touch, list) moves the lock but leaves the fighter without his aim target if the lock was off, so towards / away attacks come out neutral (check `sp_lock_aim`) |
 | `PSPRECOMP_TEST_PRESS_OLD=1` | Test: the debug socket's `B` presses count from the command as before 28 Dec, not from the game's first read; a machine that draws 3 frames a second then misses a 120 ms press (`test_debug_socket`) |
 | `PSPRECOMP_TOUCH_MOVES=<mask>`, `PSPRECOMP_TOUCH_MOVES_LOG=1` | touch move buttons: show these (1 Dodge, 2 Dash, 4 BRV, 8 HP, 16 EX) whatever the game says; log each change of what the fighter can do and of its script |

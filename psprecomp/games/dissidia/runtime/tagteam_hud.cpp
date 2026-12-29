@@ -840,7 +840,7 @@ void card_window(double tnow, const TagHudMenu& menu, TmAnim& g_tm, bool lock, f
     const bool blocked = !m.block.empty();
     const int n = std::min(lock ? 5 : 4, static_cast<int>(m.names.size()));
     const float bw = n > 4 ? 88.f : 100.f, ch = 54.f, gap = 6.f, pad = 8.f, headh = 16.f;
-    const std::string hint = lock ? std::string("left / right, then let go") : blocked ? "CAN'T TAG IN: " + m.block : m.sel >= 0 ? "let go to tag in" : "pick who comes in";
+    const std::string hint = lock ? std::string("choose, then let go") : blocked ? "CAN'T TAG IN: " + m.block : m.sel >= 0 ? "let go to tag in" : "pick who comes in";
     const std::string title = lock ? m.title : std::string("TAG-IN");
     const float hint_w = blocked ? text_w(hint, true, 8.5f) + 10.f : text_w(hint, false, 7.5f);
     const float tw = n > 0 ? n * bw + (n - 1) * gap : 170.f, pw = std::max(tw, select_w(11.f) + 5.f + text_w(title, true, 9.f) + 12.f + hint_w + 4.f);
@@ -883,17 +883,27 @@ void card_window(double tnow, const TagHudMenu& menu, TmAnim& g_tm, bool lock, f
         const float cp = g_layer.opacity; g_layer.opacity = prev * std::clamp(0.4f + e, 0.f, 1.f);
         LayerColor top = kb ? LayerColor{60, 54, 62, 0.5f} : LayerColor{40.f + 40.f * lit, 60.f + 70.f * lit, 120.f + 110.f * lit, 0.5f + 0.3f * lit};
         LayerColor bot = kb ? LayerColor{26, 22, 28, 0.5f} : LayerColor{14.f + 20.f * lit, 20.f + 40.f * lit, 50.f + 80.f * lit, 0.48f + 0.3f * lit};
-        if (lit > 0.01f && !kb && e > 0.95f) for (int g = 3; g >= 1; g--) rframe(rx0 - g * 1.2f, ry0 - g * 1.2f, rx1 + g * 1.2f, ry1 + g * 1.2f, 7.f + g, 1.2f, LayerColor{120, 200, 255, (0.12f + 0.1f * pulse) * lit});
+        const bool aim = lock && ks < m.aims.size() && m.aims[ks];
+        if (aim) {   // he has you as his target: the whole card burns orange
+            const float q = 0.65f + 0.35f * pulse;
+            top = LayerColor{255.f, 150.f + 40.f * lit, 40.f, 0.92f * q}; bot = LayerColor{205.f, 70.f + 30.f * lit, 0.f, 0.9f * q};
+            for (int g = 6; g >= 1; g--) rframe(rx0 - g * 1.1f, ry0 - g * 1.1f, rx1 + g * 1.1f, ry1 + g * 1.1f, 7.f + g, 1.4f, LayerColor{255, 140, 20, (0.10f + 0.075f * (6 - g)) * (0.35f + 0.65f * pulse)});
+        }
+        if (!aim && lit > 0.01f && !kb && e > 0.95f) for (int g = 3; g >= 1; g--) rframe(rx0 - g * 1.2f, ry0 - g * 1.2f, rx1 + g * 1.2f, ry1 + g * 1.2f, 7.f + g, 1.2f, LayerColor{120, 200, 255, (0.12f + 0.1f * pulse) * lit});
         rrect(rx0, ry0, rx1, ry1, 2.f + 5.f * e, top, bot);
-        rframe(rx0, ry0, rx1, ry1, 2.f + 5.f * e, 0.8f, kb ? LayerColor{255, 90, 80, 0.5f} : LayerColor{255.f, 255.f, 255.f, 0.25f + 0.65f * lit});
+        rframe(rx0, ry0, rx1, ry1, 2.f + 5.f * e, aim ? 1.4f : 0.8f, kb ? LayerColor{255, 90, 80, 0.5f} : aim && lit < 0.5f ? LayerColor{255, 215, 120, 0.95f} : LayerColor{255.f, 255.f, 255.f, 0.25f + 0.65f * lit});
         // the face strip: from the reserve's size to its place on the card
         const float fx0 = rx0 + (24.f * e), fy0 = ry0 + 4.f * e, fw = ow + (bw - 28.f - ow) * e, fh = oh + (14.f - oh) * e;
         draw_face(code, fx0, fy0, fw, fh, kb ? 0.45f : 1.f, false);
         g_layer.opacity = prev * std::clamp((e - 0.55f) / 0.45f, 0.f, 1.f);   // the card's words come in at the end of the morph
         g_layer.band(rx0 + 6.f, ry0 + 1.2f, rx1 - 6.f, ry0 + 1.8f, [&](float, float) { return LayerColor{255, 255, 255, 0.18f + 0.2f * lit}; });
-        if (!lock) dissidia::prompt_glyph(g_layer, kPickButton[k], rx0 + 12.f, ry0 + 12.f, 8.f, kb, 21.f);
+        static const bool list_old = ENV_ONCE("PSPRECOMP_LOCKLIST_OLD") != nullptr;
+        if (k < 4 && !(lock && list_old)) dissidia::prompt_glyph(g_layer, kPickButton[k], rx0 + 12.f, ry0 + 12.f, 8.f, kb, 21.f);
         if (rows && open) { rows->insert(rows->end(), {x, cy0 - 3.f, x + bw, cy0 + ch}); row_ids->push_back(lock ? 16 + m.ids[ks] : k); }
         if (kb) segs({rx0 + 5.f, ry0 + 5.f, rx0 + 19.f, ry0 + 19.f, rx0 + 5.f, ry0 + 19.f, rx0 + 19.f, ry0 + 5.f}, 1.6f, LayerColor{255, 70, 60, 0.95f});
+        if (aim) { const std::string w = "TARGETING YOU"; const float hw = text_w(w, true, 6.6f) / 2.f + 4.f, cx = (rx0 + rx1) / 2.f;
+            rrect(cx - hw, ry0 - 5.5f, cx + hw, ry0 + 3.f, 4.f, LayerColor{255, 225, 130, 1.f}, LayerColor{255, 165, 40, 1.f});
+            centred_text(w, true, 6.6f, cx, ry0 + 1.1f, LayerColor{70, 20, 0, 1.f}); }
         const std::string& nm = m.names[ks]; float em = 9.5f; while (em > 6.5f && text_w(nm, true, em) > bw - 10.f) em -= 0.5f;
         shadow_text(nm, true, em, rx0 + 5.f, ry0 + 30.f, kb ? LayerColor{170, 165, 170, 1.f} : LayerColor{255, 255, 255, 1.f});
         // compact stats: the retail HP bar, then HP / BRV numbers (a fighter who never played comes in fresh: a full bar, "FRESH")

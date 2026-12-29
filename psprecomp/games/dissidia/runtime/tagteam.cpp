@@ -80,7 +80,8 @@ bool dissidia_fight_logic_frame();
 void dissidia_comm_test_summon(uint32_t frame);   // comm_battle.cpp: the summon test aid
 bool dissidia_rb_resim_active();   // (tagteam_net.cpp / framerate.cpp / rollback.cpp)
 int dissidia_tagteam_lock_enemies(uint32_t owner, uint32_t* out, int* ids);   // below: the lock-on commands' enemies
-bool dissidia_lockhold_list(uint32_t owner, uint32_t* cursor);   // lockhold.cpp: the enemy list is open
+int dissidia_lockhold_list(uint32_t owner, uint32_t* cursor, uint32_t* f, int* ids);   // lockhold.cpp: the enemy list is open: how many cards, in the order shown (0: closed)
+void dissidia_lockhold_shown(int player, const int* ids, int n);   // lockhold.cpp: the cards this machine's player sees (n = 0: none), for his face buttons and right stick
 #include <deque>
 #include <unordered_set>
 #include <cmath>
@@ -358,7 +359,7 @@ bool g_pair_defer = false; float g_pair_defer_t0 = 0.f;   // KOFREEZE: the pair 
 float g_kolist_late = -1.f;   // test aid KOLIST_LATE: the KO flow waits 30 ticks (the finish is up by then)
 uint8_t g_pair_on = 0, g_pair_on2 = 0; bool g_pair_have = false;
 float g_kodiff_late = -1.f, g_kodiff_kolate = -1.f, g_kobrv0_until = -1.f; uint32_t g_kobrv0_h = 0; float g_kobrv0_dump = -1.f;
-constexpr uint8_t kTagNetVersion = 11;   // 11: lock-on commands in the pad word, the stick heading in 8 bits; 10: + online FFA's own picks (bytes 18-20, #231 FFAROSTER); 9: + the host's battle lobby (bytes 40-47, docs "Battle lobby"); 8: + 3 v 3 (roster flags bit 3); 7: the host's rules carry free-for-all (roster flags bit 2; a version-6 build would ignore it and split); 6: + the host's CPU party (bytes 24-39, docs "Proper PvE"); 5: + the CPU rows' STRENGTH / LEVEL / TYPE (bytes 16-23); 4: the battle runs on the N-player lock-step of tagteam_net.cpp (a version-3/4 build keeps the plain 1v1)
+constexpr uint8_t kTagNetVersion = 12;   // 12: the lock-on list sorted by who has you as target; 11: lock-on commands in the pad word, the stick heading in 8 bits; 10: + online FFA's own picks (bytes 18-20, #231 FFAROSTER); 9: + the host's battle lobby (bytes 40-47, docs "Battle lobby"); 8: + 3 v 3 (roster flags bit 3); 7: the host's rules carry free-for-all (roster flags bit 2; a version-6 build would ignore it and split); 6: + the host's CPU party (bytes 24-39, docs "Proper PvE"); 5: + the CPU rows' STRENGTH / LEVEL / TYPE (bytes 16-23); 4: the battle runs on the N-player lock-step of tagteam_net.cpp (a version-3/4 build keeps the plain 1v1)
 constexpr int kTagNetLen = 48;
 constexpr int kTagNetLenLv = 53;   // + bytes 48..52, the real (save) level of each registered row
 bool lvbeacon_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_LVBEACON_OLD") != nullptr; return o; }
@@ -825,7 +826,7 @@ float g_hold_t0 = 0.f, g_hold_total = 0.f;   // battle ticks the retail intro wa
 }  // namespace
 bool dissidia_tagteam_intro_hold() { return g_pre_hold; }
 bool dissidia_tagteam_exb_running();   // (camera.cpp: the right stick does not turn the camera in an EX Burst)
-bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax);   // (below) camera.cpp: the banter fighter's bone cloud height now
+bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax, float* at = nullptr);   // (below) camera.cpp: the banter fighter's bone cloud height now
 float dissidia_tagteam_intro_delay() { return g_hold_total + (g_pre_hold ? dissidia_battle_age() - g_hold_t0 : 0.f); }
 uint32_t dissidia_net_packs_biggest_obj();   // net_packs.cpp (largest obj/ file of the compiled-in online packs)
 uint32_t dissidia_model_budget();            // hooks_models.cpp (the model staging budget)
@@ -9517,7 +9518,11 @@ float model_height(uint32_t A) {
     return hmax;
 }
 }  // namespace
-bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax) { float cx, cz; return model_body(A, ymin, ymax, &cx, &cz); }
+bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax, float* at) { float cx, cz; const bool r = model_body(A, ymin, ymax, &cx, &cz); if (!r || !at) return r;
+    at[0] = cx; at[1] = cz; at[2] = NAN; at[5] = static_cast<float>(actor_char(A));   // (at[2..4]: his head, at[5]: which character; the number of its bone is what FUN_08806A34 reads, below 0: he has none)
+    const uint32_t mc = rd(A + 0x394u), gm = rd(mc + 0x0Cu), h = rd(mc + 0xBCu);
+    if (h < (rd(gm + 0x20u) & 0xFFFFu)) for (uint32_t i = 0; i < 3; i++) at[2 + i] = rdf(rd(gm + 0x0Cu) + 256u * h + 0xB0u + 4u * i);
+    return true; }
 namespace {
 void entrance_effect(uint32_t A, const std::string& name, bool banter) {
     static const int appear = ENV_HOT("PSPRECOMP_TAGTEAM_ENTRANCE_ACTION") ? std::atoi(ENV_HOT("PSPRECOMP_TAGTEAM_ENTRANCE_ACTION")) : 240;
@@ -11039,6 +11044,12 @@ void teamtag_view(float cd, bool free_tag) {
     if (v.on || shown) { if (key != last) { tagteam_hud_tagmenu(v); last = key; if (v.on && g_log) std::fprintf(stderr, "[TAGMENU] strip: %d on the bench, place %d lit%s%s\n", static_cast<int>(v.names.size()), v.sel + 1, v.block.empty() ? "" : ", ", v.block.c_str()); } shown = v.on; }
 }
 // The lock-on enemy lists of the fighters this machine's players drive (lockhold.cpp holds their state). View only.
+bool lock_aims(uint32_t e, uint32_t owner) {   // e's target or foe word names owner (as the lines over the enemies' heads tell it)
+    if (static const char* const te = ENV_HOT("PSPRECOMP_TEST_LOCKLIST_AIMS"); te) {   // test aid: a bit per standing enemy
+        uint32_t f[6]; const int n = ffa_others(owner, 0u, f); for (int i = 0; i < n; i++) if (f[i] == e) return (std::atoi(te) >> i) & 1; return false; }
+    for (const uint32_t w : {0x2FCu, 0x300u}) { uint32_t t = rd(e + w); if (const uint32_t b = ao8_body_of(t)) t = b; if (t == owner) return true; }
+    return false;
+}
 void lock_list_view() {
     if (dissidia_rb_resim_active()) return;
     static bool shown = false;
@@ -11051,8 +11062,9 @@ void lock_list_view() {
         if (online) for (int s = 0; s < 16 && !local; s++) local = local_drives(s, frame) && A == (s < 2 ? srd(g_bs + 56u + 4u * static_cast<uint32_t>(s)) : s - 2 < g_nextra ? g_extra[s - 2].actor : 0u);
         else local = A == seat || split_player_of(A) > 0;
         uint32_t cursor = 0;
-        if (!local || !dissidia_lockhold_list(A, &cursor)) continue;
-        uint32_t e[6]; int ids[6]; const int n = dissidia_tagteam_lock_enemies(A, e, ids);
+        uint32_t e[6]; int ids[6]; const int n = local ? dissidia_lockhold_list(A, &cursor, e, ids) : 0;
+        if (!n) continue;
+        dissidia_lockhold_shown(std::max(0, online ? 0 : split_player_of(A)), ids, n);
         TagHudMenu v; v.on = true;
         int players = 0; const int num = online ? 0 : dissidia_split_num(A, &players);
         v.title = players > 1 && num ? "P" + std::to_string(num) + " LOCK ON" : "LOCK ON";
@@ -11062,16 +11074,17 @@ void lock_list_view() {
             v.ids.push_back(ids[k]); v.names.push_back(char_label(actor_char(a), true)); v.codes.push_back(face_code(actor_char(a)));
             v.hp.push_back(std::max(0, hp_eff(a))); v.hp_max.push_back(std::max(static_cast<int>(rd(a + 0x10B0u)), std::max(hp_eff(a), 1)));
             v.brv.push_back(ok(st, 0x40) ? static_cast<int>(rdh(st + 0x14u)) : -1);
+            v.aims.push_back(lock_aims(a, A));
         }
         out.push_back(std::move(v));
     }
     static std::string last; std::string key;
-    for (const TagHudMenu& v : out) { key += v.title + std::to_string(v.sel); for (size_t k = 0; k < v.names.size(); k++) key += "|" + v.names[k] + " " + std::to_string(v.hp[k]) + " " + std::to_string(v.brv[k]); }
+    for (const TagHudMenu& v : out) { key += v.title + std::to_string(v.sel); for (size_t k = 0; k < v.names.size(); k++) key += "|" + v.names[k] + (v.aims[k] ? "!" : " ") + std::to_string(v.hp[k]) + " " + std::to_string(v.brv[k]); }
     if (out.empty() && !shown) return;
     if (!shown && !out.empty()) teamtag_se(0);
     shown = !out.empty();
     tagteam_hud_locklists(out);
-    if (key != last) { last = key; if (g_log) for (const TagHudMenu& v : out) { std::string s; for (size_t k = 0; k < v.names.size(); k++) s += " " + v.names[k] + (static_cast<int>(k) == v.sel ? "*" : ""); std::fprintf(stderr, "[LOCKON] list \"%s\":%s\n", v.title.c_str(), s.c_str()); } }
+    if (key != last) { last = key; if (g_log) for (const TagHudMenu& v : out) { std::string s; for (size_t k = 0; k < v.names.size(); k++) s += " " + v.names[k] + (v.aims[k] ? "!" : "") + (static_cast<int>(k) == v.sel ? "*" : ""); std::fprintf(stderr, "[LOCKON] list \"%s\":%s\n", v.title.c_str(), s.c_str()); } }
 }
 // ---- Out of the map: teleport back ---- Every frame each fighter on the stage is checked against the ground samples
 // of ground_track(): NaN position, > 25 m below the lowest known floor, or > 45 m from any usable sample. After 30
@@ -20468,11 +20481,14 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
                 if (xi >= 0 && mgr && ok(lb, 0x400) && !g_exb_slot_lb) { int k = 0; for (; k < 8; k++) if (rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(k)) == lb) break;
                     if (k == 8) { for (k = 4; k < 8; k++) if (rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(k)) == 0u) break;
                         if (k < 8) { const uint32_t lbS = rd(g_extra[xi].slot_actor + ACT_LOCKBLK); int copied = 0;
-                            if (ok(lbS, 0x400) && lbS != lb) for (uint32_t o = 0x180u; o < 0x2C0u; o += 4) { const uint32_t v = rd(lbS + o); wr(lb + o, (v >= lbS && v < lbS + 0x600u) ? v - lbS + lb : v); copied++; }
+                            // The burst's camera track (10000) comes from the burster's own file: +0x274 / +0x278 / +0x2A0 (the player's file, its info, the
+                            // character's file id) stay his. Copied as well, Tifa's burst ran on the slot fighter's track, a view of the empty sky.
+                            static const bool bank_old = ENV_HOT("PSPRECOMP_TAGTEAM_EXBCAMBANK_OLD") != nullptr;
+                            if (ok(lbS, 0x400) && lbS != lb) for (uint32_t o = 0x180u; o < 0x2C0u; o += 4) { if (!bank_old && (o == 0x274u || o == 0x278u || o == 0x2A0u)) continue; const uint32_t v = rd(lbS + o); wr(lb + o, (v >= lbS && v < lbS + 0x600u) ? v - lbS + lb : v); copied++; }
                             g_exb_slot_addr = mgr + 0x6D0u + 4u * static_cast<uint32_t>(k); g_exb_slot_lb = lb; wr(g_exb_slot_addr, lb);
                             for (int q = 0; q < 8; q++) { const uint32_t ob = rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(q)); if (ok(ob, 0x200) && ob != lb && g_ram[psp_off((ob + 0x125u))]) { g_exb_shown[ob] = g_ram[psp_off((ob + 0x125u))]; gw_b(g_ram, psp_off((ob + 0x125u))) = 0; } }
                             gw_b(g_ram, psp_off((lb + 0x125u))) = 1;
-                            if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst by the extra %s %08X: its lock block %08X put into camera slot %d (%d camera words from %08X), shown byte moved to it\n", dissidia_battle_age() / 60.0f, role_of(p0), p0, lb, k, copied, lbS); } } } }
+                            if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst by the extra %s %08X: its lock block %08X put into camera slot %d (%d camera words from %08X; camera file %08X, the slot fighter's %08X), shown byte moved to it\n", dissidia_battle_age() / 60.0f, role_of(p0), p0, lb, k, copied, lbS, rd(lb + 0x274u), ok(lbS, 0x400) ? rd(lbS + 0x274u) : 0u); } } } }
         };
         auto exb_note_in = [&](uint32_t p0, uint32_t p1, bool known) {
             // An extra in the burst stays where the burst scene put it: it goes back to its spot from before the burst
@@ -21580,6 +21596,7 @@ int dissidia_tagteam_lock_enemies(uint32_t owner, uint32_t* out, int* ids) {
     for (int k = 0; k < n; k++) for (int i = 0; i < nf; i++) if (f[i] == out[k]) ids[k] = i;
     return n;
 }
+bool dissidia_tagteam_lock_aims(uint32_t e, uint32_t owner) { return g_bs && ok(e, 0x12D0) && lock_aims(e, owner); }   // battle state only: the same on every copy
 void dissidia_tagteam_lock_state(uint32_t owner, uint32_t target) {
     if (!g_bs || !g_nextra || !ok(owner, 0x12D0)) return;
     const uint32_t L = rd(owner + 0x5ACu), h1 = ok(L, 0x200) ? rd(L + 304u) : 0u; if (!ok(h1, 0x40)) return;

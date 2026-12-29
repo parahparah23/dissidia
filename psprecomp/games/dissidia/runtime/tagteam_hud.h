@@ -45,6 +45,7 @@ struct TagHudMenu {
     std::string block;                // why no tag at all is allowed now ("" = allowed)
     // The lock-on enemy list (lockhold.cpp) uses the same window: a card per standing enemy.
     std::vector<int> ids;             // per entry: its place among the battle's fighters (a tapped card sends it)
+    std::vector<bool> aims;           // per entry: he has you as his target (orange)
     std::string title;                // "LOCK ON", or with a player number in split screen
 };
 struct TagHudReserve {
