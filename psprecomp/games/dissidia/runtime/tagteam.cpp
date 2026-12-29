@@ -6712,7 +6712,10 @@ void rebuild_frame() {
         if (!air_old && !j.entr.empty()) {
             const float f = stage_floor_y(j.x, j.y + 0.5f, j.z); const float was = j.y; GPos g;
             float low = INFINITY; for (const auto& kv : g_gsamp) if (sample_ok(kv.first, kv.second, true)) low = std::min(low, kv.second.y);
-            if (std::isfinite(f) && f >= low - 2.f) j.y = std::min(j.y, f);
+            // A pit is the "no floor" level of the rest of the code (-50, oob_floor). "Under every spot stood on so far" also took a lower part of the stage nobody had been on
+            // yet for one: the newcomer stood 49 m away (29 Dec). PSPRECOMP_TAGTEAM_ENTRPIT_OLD=1: that rule.
+            static const bool pit_old = ENV_HOT("PSPRECOMP_TAGTEAM_ENTRPIT_OLD") != nullptr;
+            if (std::isfinite(f) && (pit_old ? f >= low - 2.f : f > -50.f)) j.y = std::min(j.y, f);
             else if (std::isfinite(f) && nearest_sample(j.x, j.z, &g) >= 0.f) { j.x = g.x; j.y = g.y; j.z = g.z; }   // over a pit (a bottom plane far under every floor fighters stood on): the nearest such spot
             if (g_log) std::fprintf(stderr, "[REBCAM] rebuild %08X: entrance floor (%.1f,%.1f,%.1f), the spot was at y %.1f, floor query %.1f\n", j.A, j.x, j.y, j.z, was, f);
         }
@@ -11035,7 +11038,8 @@ void teamtag_tick() {
         const int b0 = static_cast<int>(rd(A + 0x10ACu) & 0xFFFFu);
         const bool cpu_in = e.seat >= hum && !ENV_HOT("PSPRECOMP_TAGTEAM_TAGMENU_LVL_OLD"); if (cpu_in) g_fill_keys.push_back(sd * 64 + e.ch);   // (a CPU seat: a CPU fill record of the host's strength and level, made by the rebuild; after it: Lv1)
         static const float tagair = [] { const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_TAGAIR"); return e ? static_cast<float>(std::atof(e)) : 0.f; }();   // test aid (every copy the same): the one going out counts as that many m up
-        const float opos[3] = { rdf(A + 0x80u), rdf(A + 0x84u) + tagair, rdf(A + 0x88u) }; static const bool pos_old = ENV_HOT("PSPRECOMP_TAGTEAM_TAGPOS_OLD") != nullptr;
+        static const char* tagat = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_TAGAT");   // test aid <x>,<y>,<z> (every copy the same): the one going out counts as standing there
+        float opos[3] = { rdf(A + 0x80u), rdf(A + 0x84u) + tagair, rdf(A + 0x88u) }; if (tagat) std::sscanf(tagat, "%f,%f,%f", &opos[0], &opos[1], &opos[2]); static const bool pos_old = ENV_HOT("PSPRECOMP_TAGTEAM_TAGPOS_OLD") != nullptr;
         if (g_log) std::fprintf(stderr, "[TAGMENU] t=%.1fs %08X going out stands at %.1f,%.1f,%.1f (actor +0x30)\n", age / 60.f, A, rdf(A + 0x30u), rdf(A + 0x34u), rdf(A + 0x38u));
         // the bar's max for the member going out was read after rebuild_begin, which has already written the incoming
         // character's max HP there. Read before it.

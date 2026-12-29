@@ -691,8 +691,10 @@ constructor registers the newcomer's block there, and that slot word goes back a
 with eye (0,0,0) and NaN, `[CAMNAN]`). Opt-out for both `PSPRECOMP_TAGTEAM_REBUILD_VIEW_OLD=1`.
 
 A tag-in's spot is where the outgoing fighter was, which can be high in the air. A member who makes an entrance is placed on the floor under it at the finish (the game's floor
-query; over a pit, where that floor is far under every spot a fighter stood on, the nearest such spot), so the close-up does not frame him hovering and then plunge with him. Opt-out `PSPRECOMP_TAGTEAM_ENTRFLOOR_OLD=1`,
+query; over a pit, the "no floor" level of -50 or lower, the nearest spot a fighter stood on), so the close-up does not frame him hovering and then plunge with him. Opt-out `PSPRECOMP_TAGTEAM_ENTRFLOOR_OLD=1`,
 test aid `PSPRECOMP_TAGTEAM_TEST_TAGAIR=<m>` (the one going out counts as that much higher), check `sp_tagin_camera`.
+Until 29 Dec a floor more than 2 m under every spot stood on so far counted as a pit, so a tag-in over a lower part of the stage nobody had been on put the newcomer up to
+59 m away (same on every copy). `PSPRECOMP_TAGTEAM_ENTRPIT_OLD=1`: that rule; test aid `PSPRECOMP_TAGTEAM_TEST_TAGAT=<x>,<y>,<z>`, check `sp_tagin_lowfloor`.
 
 ## Unloading characters that have left the battle; voice banks, portraits (18 Nov, worktree ttlock, later)
 Goal (user): all ten party members (5 per side) and their assists loaded in one tag match with models, moves, effects, voices and effect sounds.

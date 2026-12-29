@@ -860,6 +860,7 @@ def ffa_flow(a, cs, S, out):
             while not done.wait(12.0 / m.SPEED):
                 if oi_hold.is_set(): continue
                 for c in cs:
+                    if time.time() < TAG_HOLD.get(c.side, 0): continue   # (its Cross came out inside the --tagmenu SELECT hold and picked bench place 3)
                     if f.count(c, r'\[POOLGEN\] match') > 0 and not started(c):
                         if c is cs[0] and getattr(a, 'host_late', 0) and len(cs) > 1:   # --host-late: the host's Cross only that long after the members' first
                             if not first_x: continue
