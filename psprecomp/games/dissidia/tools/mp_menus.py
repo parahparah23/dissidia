@@ -114,6 +114,10 @@ def main(argv):
         xl = open('/tmp/xdev_run.lock', 'w')   # (the desktop's xdev dirs: one run at a time)
         fcntl.flock(xl, fcntl.LOCK_EX | fcntl.LOCK_NB)
         okd, why = x.probe('desktop')   # (wakes it)
+        t0 = time.time()
+        while not okd and why.startswith('load ') and time.time() - t0 < 600:   # (28 Dec: other checks' load there; it passes)
+            time.sleep(10)
+            okd, why = x.probe('desktop')
         if not okd:
             raise RuntimeError('the desktop cannot run copies: %s' % why)
         rport = 47900 + a.slot

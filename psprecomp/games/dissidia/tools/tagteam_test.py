@@ -5218,7 +5218,7 @@ def check_mp_team2_bench(a, out):
         lay = [m.group(1).split(',') for l in lines for m in [re.search(r'\[TEAMS\] 5 players, 2 teams: ([\d,]+)', l)] if m]
         rot = [m.group(1) for l in lines for m in [re.search(r'\[ROTATE\] t=[\d.]+s .*waiting seat (\d+) ', l)] if m]
         cut = next((i for i, l in enumerate(lines) if '[ROTATE] t=' in l), len(lines))
-        sat = list(dict.fromkeys(int(m.group(1)) for l in lines[:cut] for m in [re.search(r'sits on seat (\d+)', l)] if m))
+        sat = [q for _, q in sorted({int(m.group(1)): int(m.group(2)) for l in lines[:cut] for m in [re.search(r'\(fid (\d+), char \d+\) sits on seat (\d+)', l)] if m}.items())]   # by fighter: the copies load them in any order
         teams = sorted(lay[0][k] for k in sat if k < len(lay[0])) if lay else []
         v.check(teams == ['0', '0', '1', '1'], 'copy %s: two fighters of each team start (seats %s, teams %s)' % (side, sat, teams))
         v.check(bool(rot) and int(rot[0]) not in sat, 'copy %s: the waiting player comes in when a team mate falls (seat %s)' % (side, rot[0] if rot else 'none'))
@@ -7767,13 +7767,14 @@ def check_mp_ffa_pending_tagin(a, out):
     stage only, so a fallen extra waiting for its CPU / own tag-in did not keep the match going ("decided: 3 team(s) still in"); (2) once that tag-in was queued
     ([TAGTEAM] CALLIN queued: NAME) it was neither a down record nor an extra while its files loaded, so 0.1 s later "one fighter is left standing" ended the match and
     the tag-in never stood. Two copies (tools/mp_diverge.py ffa lan, 2 players + 2 CPUs with tag-ins, rollback on, 110 s), KOLIST extra0:22,extra1:34,slot1:40,extra0:46:
-    both CPUs fall, B's slot fighter falls, the first CPU's tag-in falls, while the second CPU's tag-in is still due.
+    both CPUs fall, B's slot fighter falls, the first CPU's tag-in falls, while the second CPU's tag-in is still due. That one (in at 54 s) falls at 75 s: one team is left (28 Dec: left to the
+    pads the match was only decided when one of them happened to land an HP attack).
     Passes when mp_diverge exits 0 and on both copies every CALLIN queued line is followed by its spawn ([TAGTEAM] spawn side) before [TEAMS] decided, NETSYNC 0 mismatched.
     PSPRECOMP_TAGTEAM_FFA_LATEPEND_OLD=1 (--env) makes it fail (bug 2); PSPRECOMP_TAGTEAM_FFAKEEP_PEND_OLD=1 too (bug 1)."""
     v = Verdict()
     env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'ffa', '--net', 'lan',
-           '--kolist', 'extra0:22,extra1:34,slot1:40,extra0:46', '--secs', '110', '--walk', a.walk, '--env', ' '.join(env)]
+           '--kolist', 'extra0:22,extra1:34,slot1:40,extra0:46,extra1:75', '--secs', '110', '--walk', a.walk, '--env', ' '.join(env)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     v.check(r.returncode == 0, 'mp_diverge: no desync (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
     for side in 'AB':
@@ -10646,6 +10647,12 @@ def main():
 
     TWO_HOSTS = ('mp_room_12', 'mp_room_16')   # they put a part of their copies on the desktop themselves
 
+    if rem_ok:   # first, one at a time, with the desktop to themselves: later its load from our own checks refuses their copies
+        pending.sort(key=lambda n: n not in TWO_HOSTS)
+
+    def two_hosts_now():
+        return any(n in running for n in TWO_HOSTS)
+
     HARD = ('TTVS', 'BANTER', 'ROSTER', 'RESULT', 'CLOUD', 'DESYNC')
 
     def real_difference(n):
@@ -10680,12 +10687,14 @@ def main():
                     pending.insert(0, n)
                     retried.add(n)
         far = next((i for i, n in enumerate(pending) if a.jobs == 0 or n not in retried and n not in TWO_HOSTS), None)   # (not only the first in line: a check that has to run here kept the desktop idle)
-        if rem_ok and far is not None and len([1 for v in running.values() if v[4]]) < max(1, a.remote_jobs) and now - last_rstart >= 10:
+        if rem_ok and far is not None and not two_hosts_now() and not any(n in TWO_HOSTS for n in pending) and len([1 for v in running.values() if v[4]]) < max(1, a.remote_jobs) and now - last_rstart >= 10:
             start_remote(pending.pop(far))
             last_rstart = time.time()
         elif pending and now - last_start >= 15 and local_room():
-            start_local(pending.pop(next((i for i, n in enumerate(pending) if n not in RAY_QUERY or not rem_ok or n in retried), 0)))
-            last_start = time.time()
+            near = next((i for i, n in enumerate(pending) if (n not in RAY_QUERY or not rem_ok or n in retried) and not (n in TWO_HOSTS and two_hosts_now())), None if two_hosts_now() else 0)
+            if near is not None:
+                start_local(pending.pop(near))
+                last_start = time.time()
         time.sleep(2)
         for n in list(running):
             p, t, lf, wh, is_rem = running[n]
