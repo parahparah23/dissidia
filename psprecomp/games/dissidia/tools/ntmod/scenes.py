@@ -143,6 +143,7 @@ class Retarget:
 
     def __init__(self, sk, recipe, ch, hand_points, weapons=None):
         self.sk, self.ch, self.recipe = sk, ch, recipe
+        self.bare = ()                                       # weapon bones put away 10 m under the ground, as NT does with those it doesn't use
         self.weapons = weapons or {}                         # {'r_wep': Slots.placed of the weapon on it}
         ren, canon = recipe['renames'], recipe['canonical']
         idx = {ren.get(b.name, b.name): i for i, b in enumerate(sk.bones)}
@@ -197,6 +198,18 @@ class Retarget:
         eye, look = eye + d, look + d
         eye[:, 1] = np.maximum(eye[:, 1], low)
         return eye, R, fov, look
+
+    def stay(self, shown, a, b, wide, at):
+        """the camera in frames a to b, where NT's leaves for something 012 has not: it stands where it is in frame `at`, turns with the body, `wide` degrees high"""
+        from scipy.ndimage import gaussian_filter1d
+        eye, R, fov = (v.copy() for v in shown)
+        eye[a:b], fov[a:b] = eye[at], wide
+        z = eye[at] - gaussian_filter1d(self.seen[1].mean(1), 4.0, axis=0)[a:b]
+        z /= np.linalg.norm(z, axis=1, keepdims=True)
+        x = np.cross([0, 1.0, 0], z)
+        x /= np.linalg.norm(x, axis=1, keepdims=True)
+        R[a:b] = np.stack([x, np.cross(z, x), z], -1)
+        return eye, R, fov
 
     def _chain(self, w, chain):
         """an animated NT bone chain as one stiff piece: its turn from rest in each frame (n, 3, 3), None if the clips leave it still"""
@@ -313,6 +326,8 @@ class Retarget:
                     J = w[:, j, :3, :3] @ turn.T
                     M[joined, :3, :3] = J[joined]
                     M[joined, :3, 3] = (par[:, :3, 3] + (w[:, j, :3, 3] - w[:, hand, :3, 3]) * self.k - J @ shift)[joined]
+                if bones[i].name in self.bare:
+                    M[:, 1, 3] -= 10.0
             elif bones[i].name in WEAPONS:
                 M = par @ _undo(idle[bones[i].parent]) @ idle[i]
             else:
@@ -425,9 +440,9 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
     pick, done, shot, drawn, views, shed, parts = script_motions(objx), [], {}, {}, [], [], []
     eye_bone = next(i for i, b in enumerate(cam.bones) if b.name == 'camera_include')
 
-    def view(name, clips, shown, loop, tol):
+    def view(name, sizes, shown, loop, tol):
         like = next(x for x in cam.motions if x.name == name)
-        src, times = cuts([c.frames for c in clips], sum(c.frames for c in clips))
+        src, times = cuts(sizes, sum(sizes))
         eye, R, fov = (v[src] for v in shown)
         S = np.ones((len(eye), 3))
         S[:, 2] = fov
@@ -461,6 +476,7 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         like = ch.motions[pick[script]]
         opening = script in (INTRO, VERSUS)
         loop = 0 if opening else sum(c.frames for c in cams[:-1])
+        r.bare = recipe.get('bare', {}).get(script, ())
         done.append(r.body(PREFIX + like.name, bodies, [c.frames for c in cams], loop, like, like.frame_end if opening else like.frame_start,
                            like.frame_end if script == VERSUS else None))
         parts += [(script, 2.0 * f, r.names[p], shown) for f, p, shown in r.parts if p in r.names]
@@ -472,7 +488,11 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
             if script == INTRO:
                 shed = feathers(ch, done[-1], feather_bones(objx, pick[script]), drawn[script][-1])
         else:
-            views.append((CAMERAS[script], cams, r.camera(cams)[:3], loop))
+            shown, sizes = r.camera(cams)[:3], [c.frames for c in cams]
+            if stay := recipe.get('camera_stays', {}).get(script):
+                shown = r.stay(shown, *stay)
+                sizes = np.diff(sorted({0, *np.cumsum(sizes), stay[0], stay[1]})).tolist()     # (cuts there)
+            views.append((CAMERAS[script], sizes, shown, loop))
     new = None
     for tol in (1e-4, 2e-4, 4e-4, 8e-4, 1e-3):                 # as fine as fits: the runtime puts it in the place of 012's
         for v in views:

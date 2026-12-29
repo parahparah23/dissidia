@@ -216,6 +216,7 @@ CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
  'pin': {107: {'l_shoulder': 1.0}, 108: {'l_shoulder': 1.0},   # the pads rigid, as Jecht's pauldron (user: part way with the
          109: {'r_shoulder': 1.0}, 110: {'r_shoulder': 1.0}},     # arms they stretched)
  'ex': {1: _shadow_dragon('item/w_for200_00.gmpk', 3)},
+ 'camera_stays': {1200: (54, 88, 30, 54)},   # NT's camera then follows his dragon, which isn't in 012's victory
  'name': 'Golbez',
  'package': 'character/p_for200_1p1c/p_for200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
@@ -485,6 +486,7 @@ CAST['six200'] = {'name': 'Kefka',
 _plume(CAST['six200'], 'item/w_six200_00.gmpk', 3, cards=True)
 
 CAST['ten100'] = {'name': 'Tidus',
+ 'camera_stays': {1200: (34, 135, 26, 400)},   # NT's follows the ball he throws up, 012's model has none
  'rigid': [37],   # (and stiff: between hip and thigh it stretched when he ran)
  'retail_skin': [37],   # the right-thigh flap (NT cloth on his hips): on the thigh as retail's, not on the chain hanging off it
  'package': 'character/p_ten100_1p1c/p_ten100_1p1c.gmpk',
@@ -545,6 +547,7 @@ CAST['ten110'] = {'name': 'Yuna',
  'weapons': {'items': {'w_ten110_00': 'item/w_ten110_00.gmpk', 'w_ten110_02': 'item/w_ten110_02.gmpk'}, 'slots': [('best', 'wep0')]}}
 
 CAST['ten200'] = {'name': 'Jecht',
+ 'bare': {1110: ('r_wep',), 1200: ('r_wep',)},   # NT shows him without his sword there: it lay across his crossed arms
  'rigid': [{'part': 100, 'bone': 'shoulder'}],   # the pauldron: metal, it bent with his arm in his idle
  'package': 'character/p_ten200_1p1c/p_ten200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [3]},   # G1M 3: the set with the shoulder armour of the NT reference (G1M 2 has none)

@@ -253,9 +253,11 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **Near plane** (`nt_near_plane`): 012's camera cuts off everything nearer than 1 m (camera object +0xC4; +0xC0 = {fov, near, far, aspect}). NT films faces from 0.64 m, so Bartz's and Kuja's
   heads were open when they bowed. 0.25 m while an NT scene is shown (intro shots; scripts 1200 / 1210 from phase 4 on), then the game's own value again.
 - **Parts shown** (`.shots` chunk `PART`: script, tick, bone, shown): NT parks weapons it doesn't use 10 m under the ground. Two recipe keys turn that into 012's parts: `joined`
-  (Gabranth's joined swords, victory frames 0-38) and `left` (Shantotto's defeat: she is taken away, her staff stays). The model reads the table of shown parts (model entry +0x10C, 3 bytes
+  (Gabranth's joined swords, victory frames 0-38) and `left` (Shantotto's defeat: she is taken away, a small figure of her stays). The model reads the table of shown parts (model entry +0x10C, 3 bytes
   each: bone, shown, alpha; +0x8E of them) in `FUN_0886A180`; `nt_parts` changes it only for that call, so the game's own state stays.
+- **`bare`** (recipe, script: weapon bones): put 10 m under the ground in that scene. NT's Jecht has no sword in his victory and vs pose, though its bone stays in his hand (012's table of shown parts doesn't have his sword, `PART` can't hide it).
 - **`scene_rides`** (recipe): a 012 bone that follows another one in the scenes. Cloud's pauldron hangs on 012's `l_clavicle`, NT's on the chest: with the arm up it covered his face.
+- **`camera_stays`** (recipe, script: first frame, end, field of view, place): in these frames the camera stands where it is in frame `place` and turns with the body (`Retarget.stay`). In Golbez's victory NT's follows his dragon, in Tidus's the ball he throws up: 012 has neither there, the picture was empty.
 - **Effects during the hold**: the game's effect tasks run on for the shown fighter (`kEffectTasks`, framerate.cpp), else Kuja's glows stood still beside his moving orbs. Recipe `paint` colours
   weapon pictures (his orbs are ice blue, their colour in NT comes from the effect).
 - Check after a change: a Battle Replay with an NT fighter must end with `[REPLAY] over at frame N of N` with the scenes on (`PSPRECOMP_REPLAY_PLAY`, [battle-replay.md](battle-replay.md)).
