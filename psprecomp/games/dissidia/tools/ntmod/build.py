@@ -1351,16 +1351,16 @@ def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, fade=0.08):
     """NT chains onto a retail loose bone the vertex match missed (Ultimecia's side strands: one piece with all her
     hair, so it never went whole; nearer her chest than the hair bones): a vertex's NT share on the chain `nt` (that
     bone and every bone under it) goes to `game`, faded in over `fade` x height below that bone's head (it pivots
-    there). co: GMO space (y up)."""
+    there), or over 'span': (from, to), heights in m. co: GMO space (y up)."""
     height = float(np.ptp(co[:, 1])) or 1.0
     for sp in specs:
         root, game = sp['nt'], sp['game']
         under = {b for b in parent_of if _under(b, root, parent_of)}
-        top = gmo_pos[game][1]
+        fd = sp.get('fade', fade) * height   # 0: no pivot fade (Golbez's cape over his shoulders: on NT's upper-arm twist bones)
+        top, low = sp.get('span') or (gmo_pos[game][1], gmo_pos[game][1] - fd)
         n = 0
         for i, w in enumerate(sw0):
-            fd = sp.get('fade', fade)   # 0: no pivot fade (Golbez's cape over his shoulders: on NT's upper-arm twist bones)
-            f = sum(x for b, x in w.items() if b in under) * (float(np.clip((top - co[i, 1]) / (fd * height), 0, 1)) if fd else 1.0)
+            f = sum(x for b, x in w.items() if b in under) * (float(np.clip((top - co[i, 1]) / (top - low), 0, 1)) if top > low else 1.0)
             if f <= 0.01:
                 continue
             nw = {b: (1 - f) * y for b, y in W[i].items()}
