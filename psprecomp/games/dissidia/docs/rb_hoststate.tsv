@@ -2761,3 +2761,41 @@ g_locklists	tagteam_hud.cpp:763	VIEW	the enemy lists as drawn; filled from sim r
 g_lm	tagteam_hud.cpp:763	VIEW	their open / close animation
 lock_list_view:shown	tagteam.cpp:11037	DIAG	what the [LOCKON] list log line last said
 lock_list_view:last	tagteam.cpp:11061	DIAG	what the [LOCKON] list log line last said
+dispatch_hook:lf	tagteam_net.cpp:1386	DIAG	test aid PSPRECOMP_TTRB_MISPREDICT_INTRO: when the late words of a frame began
+dispatch_hook:lt	tagteam_net.cpp:1386	DIAG	test aid PSPRECOMP_TTRB_MISPREDICT_INTRO: when the late words of a frame began
+entr_frame:in_close	camera.cpp:332	VIEW	banter close-up: smoothed head offset / inside the close-up; written to the camera pose only
+entr_frame:sm_h	camera.cpp:332	VIEW	banter close-up: smoothed head offset / inside the close-up; written to the camera pose only
+g_effects_held	framerate.cpp:2554	TRANSIENT	true only inside the held intro's task pass (task_run_hook)
+g_ko	tagteam_hud.cpp:814	VIEW	HUD cards on screen (KO band / summon cards), drawing only
+g_sum	tagteam_hud.cpp:812	VIEW	HUD cards on screen (KO band / summon cards), drawing only
+g_nt_close	camera.cpp:598	VIEW	NT intro camera drawn over 012's; worked out anew each camera update
+g_nt_up	camera.cpp:598	VIEW	NT intro camera drawn over 012's; worked out anew each camera update
+g_nt_up_on	camera.cpp:598	VIEW	NT intro camera drawn over 012's; worked out anew each camera update
+g_nt_held	camera.cpp:1005	VIEW	NT intro hold, offline only (online: framerate.cpp nt_online_hold, from guest state); the intro is over before the fight
+g_nt_until	camera.cpp:1005	VIEW	NT intro hold, offline only (online: framerate.cpp nt_online_hold, from guest state); the intro is over before the fight
+g_ntf	camera.cpp:1039	VIEW	NT's own feathers and their random numbers; in guest memory only for the length of a call
+g_ntf_in	camera.cpp:1057	TRANSIENT	true only inside nt_feathers_step
+g_orig_effect_task	framerate.cpp:2553	CONST	original function pointer(s), set at install
+g_orig_feathers	camera.cpp:1057	CONST	original function pointer(s), set at install
+g_orig_feathers_draw	camera.cpp:1057	CONST	original function pointer(s), set at install
+g_orig_lookat	camera.cpp:1187	CONST	original function pointer(s), set at install
+g_orig_names	camera.cpp:1203	CONST	original function pointer(s), set at install
+g_orig_parts	camera.cpp:1098	CONST	original function pointer(s), set at install
+g_orig_ripple	camera.cpp:1057	CONST	original function pointer(s), set at install
+g_ready_used	tagteam.cpp:603	SESSION	lobby READY flags already used for a match; menus only
+g_ready_used_mu	tagteam.cpp:603	CONST	mutex
+g_shown_mu	lockhold.cpp:193	CONST	mutex
+g_stick_dir	lockhold.cpp:193	SESSION	this machine's right stick for the lock list, read before the pad word is sent; the fight sees the word only
+g_stick_taken	lockhold.cpp:193	SESSION	this machine's right stick for the lock list, read before the pad word is sent; the fight sees the word only
+list_pad:held	lockhold.cpp:207	SESSION	this machine's right stick for the lock list, read before the pad word is sent; the fight sees the word only
+g_sum_left	tagteam.cpp:7867	DIAG	panel side of a starting summon, read only by the [SUMSIDE] log line
+g_sumcard	tagteam.cpp:7932	VIEW	caster and target shown on the summon cards; HUD only
+g_sumcard_on	tagteam.cpp:7932	VIEW	caster and target shown on the summon cards; HUD only
+hud_update:gen	tagteam.cpp:4423	VIEW	battle whose portrait pictures are loaded; HUD only
+hud_who:last	tagteam.cpp:4268	VIEW	last player number of a fighter for the HUD (a fallen one has none)
+lock_hook:n	lock_ring.cpp:40	DIAG	[LOCKRING] log limiter
+lock_hook:pa	lock_ring.cpp:40	DIAG	[LOCKRING] log limiter
+lock_hook:pm	lock_ring.cpp:40	DIAG	[LOCKRING] log limiter
+nt_feathers_do:game	camera.cpp:1044	TRANSIENT	buffer for the game's feathers during one call
+nt_near_plane:game	camera.cpp:1011	VIEW	012's own near plane while NT's nearer one is in (camera manager +0xC4, picture only)
+summon_cards_step:was	tagteam.cpp:7937	DIAG	last summon player state, for the [SUMCARD] log line
