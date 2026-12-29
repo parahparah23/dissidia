@@ -7167,13 +7167,15 @@ def check_mp_rb_age_resim(a, out):
     no frame end, so it stayed at the newest live value through a re-simulation: after the record put lockhold's g_hold back, the hold saw one big step and then none.
     Now the rollback's host record carries the age and every re-simulated 1v1 pass advances it. 2 copies via tools/mp_fast.py --mode plain, forced rollbacks with
     unchanged pads (PSPRECOMP_ROLLBACK_FORCE=7) and PSPRECOMP_ROLLBACK_STARTDIFF=1 (compares every re-simulated frame's host record with the first pass's): passes
-    when mp_fast exits 0, rollbacks ran and no host record differed on either copy. PSPRECOMP_ROLLBACK_AGE_OLD=1 (--env) makes it fail."""
+    when mp_fast exits 0, rollbacks ran and no host record differed on either copy. PSPRECOMP_ROLLBACK_AGE_OLD=1 (--env) makes it fail.
+    28 Dec: the clock also restarted at 0 in a cut-in, on another frame on each copy, while re-simulated frames counted on (it failed only when a CPU happened to
+    cause a cut-in). PSPRECOMP_TEST_STALL=12:4 makes one in every run; PSPRECOMP_ROLLBACK_AGEHOLD_OLD=1 fails it."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_ROLLBACK_FORCE=7', 'PSPRECOMP_ROLLBACK_STARTDIFF=1'] + list(a.env_extra)
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_ROLLBACK_FORCE=7', 'PSPRECOMP_ROLLBACK_STARTDIFF=1', 'PSPRECOMP_TEST_STALL=12:4'] + list(a.env_extra)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'plain', '--secs', '60',
            '--slot', str(lock[0]), '--out', out, '--env', ' '.join(env)]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -7184,6 +7186,7 @@ def check_mp_rb_age_resim(a, out):
         ls = log_lines(os.path.join(out, 'run_%s.log' % side))
         rb = [int(m.group(1)) for l in ls for m in [re.search(r'(\d+) rollbacks, \d+ frames re-simulated', l)] if m]
         v.check(bool(rb) and max(rb) >= 20, 'copy %s: forced rollbacks ran (%s)' % (side, max(rb) if rb else 'none'))
+        v.check(any('no fighter stepped for a while (a cut-in?)' in l for l in ls), 'copy %s: the cut-in was reached' % side)
         bad = [l for l in ls if 'host-side bytes at the start of re-simulated frame' in l]
         v.check(not bad, 'copy %s: every re-simulated frame started with the host record of its first pass%s' % (side, ' (%d differ: %s)' % (len(bad), bad[0][:160]) if bad else ''))
     return v.ok, v.lines

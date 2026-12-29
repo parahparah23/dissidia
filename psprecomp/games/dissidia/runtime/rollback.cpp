@@ -4766,3 +4766,11 @@ void dissidia_rollback_install(uint8_t* rdram) {
     psp_dispatch_register(RUNNER, g_probe == 3 ? probe3 : pump_probe);
     std::fprintf(stderr, "[ROLLBACK] probe %d on\n", g_probe);
 }
+
+// framerate.cpp: the battle age of a 1v1 with rollback goes on through a cut-in. battle_running() ends 60 display ticks
+// after the last fighter step, on another frame on each machine, and the age restarted there, while a re-simulated frame
+// of the cut-in counted on: lockhold's L hold saw two different clocks for one frame.
+bool dissidia_rb_age_runs() {
+    static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_AGEHOLD_OLD") != nullptr;
+    return !old && !dissidia_ttrb_mode() && dissidia_comm_rb_mode() && rb::fight_phase();
+}

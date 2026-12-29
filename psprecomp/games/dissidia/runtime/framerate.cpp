@@ -61,6 +61,7 @@ int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max);   //
 bool dissidia_tagteam_killcam();   // tagteam.cpp
 bool dissidia_tagteam_mid_finish();   // tagteam.cpp: phase 4 is a tag battle's mid-battle KO, the fight goes on
 bool dissidia_comm_link_active();   // comm_battle.cpp
+bool dissidia_rb_age_runs();        // rollback.cpp
 bool dissidia_ttnet_rollback_cfg();   // tagteam_net.cpp
 bool dissidia_tagteam_comms_battle();   // tagteam.cpp: a tag battle of linked machines
 int dissidia_tagteam_split_passes(); void dissidia_tagteam_split_first();   // tagteam.cpp: split screen, frame replay: how many views a gameplay frame is drawn for (0: one picture); the coming frame draws the first
@@ -1716,7 +1717,8 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // call-in 50 frames after a KO, slot call-ins, countdowns) then lands on different lock-step frames.
         static const bool lsage_old = ENV_HOT("PSPRECOMP_TAGTEAM_LSAGE_OLD") != nullptr;
         if (!lsage_old && dissidia_ttnet_running()) { const uint32_t lf = dissidia_netplay_ls_frame(); if (lf) { g_battle_age = static_cast<float>(lf) * 2.0f; static uint32_t once = 0; if (once++ == 0) std::fprintf(stderr, "[LSAGE] the battle age follows the lock-step frame (frame %u -> age %.0f)\n", lf, g_battle_age); } }
-    } else g_battle_age = 0.f;
+    } else if (g_battle_age > 0.f && overlay_id() == 1 && dissidia_rb_age_runs()) g_battle_age += g_logic_step;   // a cut-in of a 1v1 with rollback
+    else g_battle_age = 0.f;
     dissidia_cheats_frame(rdram);   // cheats.cpp: Settings > Cheats
     dissidia_achievements_frame(overlay_id() == 1 ? g_logic_step : g_ticks);   // achievements.cpp: RetroAchievements
     dissidia_saveguard_frame(rdram);   // saveguard.cpp: a battle never changes a loadout in the save

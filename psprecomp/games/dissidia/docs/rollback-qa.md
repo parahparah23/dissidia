@@ -1446,7 +1446,7 @@ Root cause of the "replay with unchanged pads is not exact" family (#224, #228, 
 lists (ttser::all, tt_ffa_tag_io, pause / lockhold records, the schedule journal), and they grew one variable at a time. 19 Dec audit of every global and
 function static (`~/dissidia/rbsolid/audit/*.tsv`, classes SIM / VIEW / SESSION / DIAG / CONST / TRANSIENT) and the fixes:
 - 980663e0: stream pad slot journalled with the driver schedule (defence: the tag signature barrier keeps rollbacks off spawn frames, 0 "taken back" lines in
-  forced FFA runs); the 1v1 battle age is rollback state (`mp_rb_age_resim`, `PSPRECOMP_ROLLBACK_AGE_OLD=1` fails it); the first AUDIT19 block.
+  forced FFA runs); the 1v1 battle age is rollback state (`mp_rb_age_resim`, `PSPRECOMP_ROLLBACK_AGE_OLD=1` fails it) and, since 28 Dec, goes on through a cut-in (it restarted at 0 there, on another frame on each copy; `PSPRECOMP_ROLLBACK_AGEHOLD_OLD=1` fails it); the first AUDIT19 block.
 - 639f8b97: the saves c531d38d commented out by mistake; the remaining SIM globals and 12 function statics (`PSPRECOMP_TTRB_AUDIT19_OLD=1`); brk_poll after
   every re-simulated pass (`_RESIM_BRKPOLL_OLD`); the tag age in the record; pause table in key order; HUD-only state (g_word_sub, g_sidebrk_by,
   g_brkshow_x) not restored. STARTDIFF names the field (`[STARTDIFF]   field: tagteam.cpp:L call N on the line`).
