@@ -179,6 +179,8 @@ struct GeListResult {
 extern bool g_ge_skip_draws;
 /// Render thread: the list address (masked) where the HUD begins in the list being processed (ge_draw_set_hud_mark), 0 = none.
 extern uint32_t g_ge_hud_mark;
+/// Render thread: the list is past its HUD mark and the HUD is hidden (ge_draw_hide_hud): its draws are left out.
+extern bool g_ge_hud_hidden;
 GeListResult ge_process_display_list(
     uint8_t* rdram,
     uint32_t list_addr,
