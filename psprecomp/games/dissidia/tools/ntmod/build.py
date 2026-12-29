@@ -220,6 +220,23 @@ def _wear(nt, paths, sk, ren):
     return out, tex
 
 
+def _colours(nt, variant, package, g1ms, sk):
+    """another colour set of an outfit (variant '1p2c'): its pictures under the outfit's own numbers. NT gives both the same
+    parts, but often numbers the pictures anew -> decode"""
+    name = '_'.join(package.split('/')[-1][:-5].split('_')[:-1] + [variant])
+    pkg = gmpk_split(nt.read('character/%s/%s.gmpk' % (name, name)))
+    tex = next(b for k, b in pkg if k == 'g1t')
+    sk2 = g1m.Skeleton.from_g1m([b for k, b in pkg if k == 'g1m'][0])
+    to = {}
+    for a, b in list(zip(g1ms, [b for k, b in pkg if k == 'g1m']))[1:]:
+        A, Bp = (prep.part_meshes(g1m.Model(x, s), None) for x, s in ((a, sk), (b, sk2)))
+        assert [m.attrs['part'][0] for m in A] == [m.attrs['part'][0] for m in Bp], '%s: not the parts of %s' % (name, package)
+        for x, y in zip(A, Bp):
+            to[x.images[0]] = y.images[0]
+            to.update({t: y.maps[k] for k, t in x.maps.items() if k in y.maps})
+    return lambda i: g1t.decode(tex, to[i])
+
+
 def fit_body(nt, recipe, rig_bytes, tex_size=None):
     """-> (Mesh in world on the rig's bones with [eyelid picture, atlas], lid pictures, lash strip, report)"""
     t0 = time.time()
@@ -254,11 +271,14 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         log('parts left out: %s' % sorted(hide))
     # pictures
     tex = g1ts[0]
-    decode = lambda i: g1t.decode(tex, i)
+    own = lambda i: g1t.decode(tex, i)
+    if recipe.get('colours'):
+        own = _colours(nt, recipe['colours'], recipe['package'], g1ms, sk)
+    decode = own
     if recipe.get('wear'):
         worn, wtex = _wear(nt, recipe['wear'], sk, ren)
         meshes += worn
-        decode = lambda i: g1t.decode(wtex[i // WEAR], i % WEAR) if i >= WEAR else g1t.decode(tex, i)
+        decode = lambda i: g1t.decode(wtex[i // WEAR], i % WEAR) if i >= WEAR else own(i)
     if recipe.get('coil'):
         from . import coil
         wound, ctex = coil.add(nt, recipe['coil'], sk, meshes, gmpk_split, WEAR * COIL, log)
@@ -268,8 +288,10 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     log('%d parts, %d triangles (%.1f s)' % (len(meshes), sum(len(m.tri) for m in meshes), time.time() - t0))
     ids = prep.tex_ids(meshes)
     pics = {i: decode(i) for i in ids}
-    if recipe.get('hue'):                                      # ((from, to) degrees, new hue): one colour of his turned into another
-        pics = {i: p if i // WEAR == COIL else prep.turn_hue(p, *recipe['hue']) for i, p in pics.items()}
+    if recipe.get('hue'):                                      # ((from, to) degrees, new hue, picture numbers or None): one colour turned into another
+        span, to, only = recipe['hue']
+        base = {m.images[0] for m in meshes} if only is None else set(only)
+        pics = {i: prep.turn_hue(p, span, to) if i in base and i // WEAR != COIL else p for i, p in pics.items()}
     if os.environ.get('NTMOD_PARTS_DEBUG'):                    # debug: each part's shader, texture, and how much of it is see-through
         for m in meshes:
             t = m.images[0]

@@ -457,7 +457,11 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   `metal` 0.8: NT's albedo is a pale silver that NT's metal shading darkens to gunmetal.
 - Golbez's EX Mode: `coil` winds an NT item along a path round the body (`tools/ntmod/coil.py`): NT's Shadow Dragon `w_for200_00`, head on his left
   shoulder, as in 012; NT itself has no wound pose. `hue` turns one colour range of the outfit into another (his gold lines purple). Both are recipe
-  fields for an `ex` section. To film a burst: EX Mode for the player, then `exburst cpu` (`exburst player` shows the foe's burst).
+  fields for an `ex` section (`hue`: span, new hue, picture numbers or None for all). `colours: '1p2c'` puts another NT colour set's pictures on an
+  outfit; NT often numbers the pictures of a colour set anew, so they are matched part by part (`build._colours`). To film a burst: EX Mode for the player, then `exburst cpu` (`exburst player` shows the foe's burst).
+- EX Mode forms that NT has as an ordinary outfit or item (012's sections rendered beside NT's outfits, 28 Dec): Warrior of Light `3p1c` (012's
+  second costume: `3p2c`), Garland `2p1c` (white cape), Exdeath `2p1c` (second costume `2p2c`), Firion `1p2c` / `2p2c`, Shantotto `1p3c`, Gabranth's
+  helmet `w_dlc120_03` (`_04` is it broken). NT has nothing for Ultimecia's (mask, red horns, white wings) and Jecht's (Final Aeon).
 
 - 23 Dec, version 9 (all recipe keys):
   - Weapon pictures: 012 has fewer weapon textures than NT, and slots that share one all show the last picture written.

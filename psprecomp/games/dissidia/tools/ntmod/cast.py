@@ -205,7 +205,7 @@ def _shadow_dragon(item, *cape):
                      'path': [(52, 266, 40, 0, 1, .1), (50, 265, 10, 0, 1, 0), (48, 259, -18, 0, 1, -.5), (36, 236, -36, 0, .5, -1),
                               (205, 180, -.2), (190, -90, .9), (180, -30, 1.0), (172, 30, 1.0), (165, 90, .9), (158, 180, 0),
                               (152, -90, .9), (146, -20, 1.0), (138, 50, 1.0), (130, 100, 1.0)]},
-            'hue': ((12, 60), 268)}
+            'hue': ((12, 60), 268, None)}
 
 
 CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
@@ -839,7 +839,7 @@ for _r in CAST.values():
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
-_PACKAGE_KEYS = ('tex_gain', 'girth', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight', 'skirt', 'coil', 'hue')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'girth', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight', 'skirt', 'coil', 'hue', 'colours')   # tuned on the main package's texture / part / bone numbers
 _FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
 
 
@@ -890,6 +890,13 @@ CAST['thr100']['ex'] = {1: ONION_NINJA, 2: ONION_SAGE}    # 012 section 1 = Ninj
 # 012 Cecil: section 0 Dark Knight, section 1 Paladin; NT for100 is the Paladin, for101 the Dark Knight
 CAST['for100']['ex'] = {1: {k: CAST['for100'][k] for k in _FORM_KEYS}}
 CAST['for100'].update({k: v for k, v in CECIL_DARK_KNIGHT.items()})
+
+# 012 Firion's EX Mode: yellow and red on his armour, a bluer cape (picture 4) = NT's second colours, that cape turned blue
+CAST['two100']['ex'] = {1: {'colours': '1p2c', 'hue': ((38, 70), 225, (4,))}}
+# 012 Shantotto's: the black coat with purple trims
+CAST['gst100']['ex'] = {1: {'colours': '1p3c', 'hue': ((0, 70), 272, (0, 4))}}
+# 012 Gabranth's: the judge's helmet (NT's item 03; 04 is it broken), over his hair (parts 5, 7, 9)
+CAST['gst200']['ex'] = {1: {'wear': [('item/w_dlc120_03_1p1c.gmpk', 'bone_12')], 'drop': CAST['gst200']['drop'] + [5, 7]}}
 
 # eht110 is not Laguna: NT has no Laguna (one of the three veterans it left out); its eht110 package is a winged woman in a long
 # skirt (Rinoa's look), so 012's Laguna keeps his retail model
@@ -1515,18 +1522,19 @@ OUTFIT['two200_3p'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
 # keeps the costume's main NT body (or the recipe's 'ex' form). (outfit, {fields}): fields over the outfit's (hair tint:
 # NT colours the hair in its shader, so a costume whose 012 hair has another colour gets its own).
 COSTUMES = {
-    'one100': {'2p': {0: 'one100_3p'}, '3p': {0: 'one100_2p'}},          # 3p: the red armour, no helmet; 2p: (user) the ornate one
-    'two100': {'3p': {0: 'two100_2p'}},
+    'one100': {'2p': {0: 'one100_3p', 1: ('one100_3p', {'colours': '3p2c'})}, '3p': {0: 'one100_2p', 1: 'one100_2p'}},          # 3p: the red armour, no helmet; 2p: (user) the ornate one
+    'two100': {'3p': {0: 'two100_2p', 1: ('two100_2p', {'colours': '2p2c'})}},     # EX: the blue one
     'one200': {'2p': {0: 'one200_2p'}},                                   # (user) the silver armour
     'for200': {'2p': {0: 'for200_2p', 1: ('for200_2p', _shadow_dragon('item/w_for200_00_2p1c.gmpk', 1))}},                                   # the black armour
-    'two200': {'3p': {0: ('two200_2p', {'tint': [0.75, 0.74, 0.78]})}},   # the black horned robe, silver hair
+    'two200': {'3p': {k: ('two200_2p', {'tint': [0.75, 0.74, 0.78]}) for k in (0, 1)}},   # the black horned robe, silver hair (kept in EX)
     'thr100': {'2p': {0: ('thr100_2p', {'tint': [0.72, 0.73, 0.78]}),    # blue / silver hair, and its Ninja and Sage
                       1: 'thr101_2p', 2: ('thr102_2p', {'tint': [0.72, 0.73, 0.78]})}},
     'thr200': {'3p': {0: ('thr200_2p', {'tint': [0.85, 0.84, 0.86]})}},   # white
     'for100': {'3p': {0: 'for101_2p', 1: 'for100_2p'}},                  # black Dark Knight, white Paladin
-    'for110': {'3p': {0: ('for110_3p', {'tint': [0.74, 0.62, 0.40]})}},  # the hooded traveller (blond)
+    'for110': {'3p': {0: ('for110_3p', {'tint': [0.74, 0.62, 0.40]}), 1: ('for110_2p', {'colours': '2p2c', 'tint': [0.74, 0.62, 0.40]})}},  # the hooded traveller (blond)
     'fiv100': {'2p': {0: 'fiv100_3p'}, '3p': {0: 'fiv100_2p'}},          # 3p: the red cape; 2p: (user) the red armour
-    'fiv200': {'3p': {0: 'fiv200_2p'}},
+    'fiv200': {'2p': {1: ('fiv200_2p', {'colours': '2p2c'})},             # EX: the pale tree
+               '3p': {0: ('fiv200_2p', {'colours': '2p3c'}), 1: ('fiv200_2p', {'hue': ((200, 262), 275, None)})}},   # black with the pale cape; EX: the purple cape
     'six100': {'2p': {0: ('six100_2p', {'tint': [0.30, 0.55, 0.36]}), 1: ('six101_3p', {'tint': [0.55, 0.78, 0.45], 'glow': {'glow': 0.8, 'glow_colour': '#70ff60'}})},   # green hair
                '3p': {0: 'six100_3p', 1: ('six101_2p', {'tint': [0.55, 0.80, 0.80], 'glow': {'glow': 0.8, 'glow_colour': '#40d8ff'}})}},   # Amano's dress, teal Trance
     # (user) 2p EX: the green Trance
@@ -1545,9 +1553,9 @@ COSTUMES = {
                                                                           # as a new look (NEW_LOOKS)
     'ten200': {'2p': {0: 'ten200_2p'}},
     'sev110': {'2p': {0: 'dlc110_2p'}},                                   # Advent Children
-    'gst100': {'2p': {0: 'ele100_3p'}, '3p': {0: 'ele100_2p'}},          # (user) white; brown
+    'gst100': {'2p': {0: 'ele100_3p', 1: ('ele100_3p', {'colours': '3p3c'})}, '3p': {0: 'ele100_2p', 1: 'ele100_2p'}},          # (user) white; brown
     'gst120': {'2p': {0: 'twe100_3p'}, '3p': {0: 'twe100_2p'}},          # (user); the white shirt
-    'gst200': {'3p': {0: 'dlc120_2p'}},                                   # unmasked, in the judge's coat
+    'gst200': {'3p': {0: 'dlc120_2p', 1: 'dlc120_2p'}},                                   # unmasked, in the judge's coat
 }
 # NT outfits left over once the 012 costumes are taken (user, 16 Dec: "add it as a new skin"): a new look of the fighter, built
 # as DLC (build.dlc_looks: the game reads DLC costume N as look N + 3, P_<CODE>_<N+3>P). {code: {look: (player DLC slot,
@@ -1555,7 +1563,7 @@ COSTUMES = {
 # 26-34 and 37-38.
 NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
-EX_OUTFITS = {'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': 'for110_2p', 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
+EX_OUTFITS = {'one100': 'one100_3p', 'one200': 'one200_2p', 'fiv200': 'fiv200_2p', 'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': ('for110_2p', {'tint': [0.74, 0.62, 0.40]}), 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
 
 
 def outfit(name, base, **kw):
@@ -1578,7 +1586,8 @@ def resolve_costumes(r):
     """the recipe's 'costumes' ({'2p': {section: recipe fields}}) and EX forms from COSTUMES / EX_OUTFITS by its 012 code"""
     code = r['mod']['code']
     if code in EX_OUTFITS:
-        r.setdefault('ex', {})[1] = outfit(EX_OUTFITS[code], r)
+        name, kw = v if isinstance(v := EX_OUTFITS[code], tuple) else (v, {})
+        r.setdefault('ex', {})[1] = outfit(name, r, **kw)
     out = {}
     for c, secs in (COSTUMES.get(code) or {}).items():
         out[c] = {}
