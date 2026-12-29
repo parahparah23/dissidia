@@ -26,6 +26,7 @@ VICTORY, DEFEAT, INTRO, VERSUS = 1200, 1210, 1100, 1110
 EVENTS = {INTRO: (('10100', '10000'), ('30100', '20100', '30000', '20000')), VICTORY: (('40000',),), DEFEAT: (('50000',),),
           VERSUS: (('decide',),)}   # each part's versions
 CAMERAS = {VICTORY: '_010A', DEFEAT: '_020A'}
+ITEM = 'nt_item'      # the bone and part of the recipe's `item`
 WEAPONS = {'r_wep': ('bone_22', 'RightHand'), 'l_wep': ('bone_21', 'LeftHand')}
 
 
@@ -144,6 +145,7 @@ class Retarget:
     def __init__(self, sk, recipe, ch, hand_points, weapons=None):
         self.sk, self.ch, self.recipe = sk, ch, recipe
         self.bare = ()                                       # weapon bones put away 10 m under the ground, as NT does with those it doesn't use
+        self.track = None                                    # the item's way through the scene (item_track)
         self.weapons = weapons or {}                         # {'r_wep': Slots.placed of the weapon on it}
         ren, canon = recipe['renames'], recipe['canonical']
         idx = {ren.get(b.name, b.name): i for i, b in enumerate(sk.bones)}
@@ -328,6 +330,8 @@ class Retarget:
                     M[joined, :3, 3] = (par[:, :3, 3] + (w[:, j, :3, 3] - w[:, hand, :3, 3]) * self.k - J @ shift)[joined]
                 if bones[i].name in self.bare:
                     M[:, 1, 3] -= 10.0
+            elif bones[i].name == ITEM and self.track is not None:
+                M = self.track[:n]
             elif bones[i].name in WEAPONS:
                 M = par @ _undo(idle[bones[i].parent]) @ idle[i]
             else:
@@ -337,6 +341,8 @@ class Retarget:
         self.seen = [np.stack([m[:, b] @ p for b, p in x], 1)[..., :3] * k for m, x, k in (
             (w, [x[:2] for x in self.points], self.k), (out, [x[2:] for x in self.points], 1.0))]
         keep = ({b.bone for b in like.bindings} | set(self.map) | set(rides) | {N['root']} | {N[x] for x in (*WEAPONS, *(self.recipe.get('left') or [])[:1]) if x in N}) - {N.get('camera_include'), N.get('trans_include')}
+        if self.track is not None:
+            keep.add(N[ITEM])
         src, times = cuts(lengths, n)
         if end is None:
             end = float(n - 1)
@@ -428,6 +434,58 @@ def script_motions(objx):
     return {s: m for s, m, _ in (struct.unpack_from('<HHI', d, 8 + 8 * i) for i in range(n))}
 
 
+def item_track(nt, recipe, k, code, script, got, cams):
+    """NT's way of the recipe's `item` (Tidus's ball) through a scene: (n, 4, 4), its size 0 from frame `until` on; None where it isn't in the scene"""
+    from .build import gmpk_split
+    it = recipe['item']
+    if script != it['script']:
+        return None
+    sk = g1m.Skeleton.from_g1m(next(b for t, b in gmpk_split(nt.read(it['path'])) if t == 'g1m'))
+    ids, out = {int(b.name[5:]) for b in sk.bones} - {0}, []
+    left = [c for g in got for c in pack(nt.read('rtm/p_%s_%s/Event_p_%s_%s_Motion.motpack' % (code, g[2], code, g[2]))) if set(c.bones) == ids]
+    for c in cams:
+        x = next(x for x in left if x.frames == c.frames)
+        left = left[left.index(x) + 1:]
+        out.append(nt_worlds(sk, x, c.frames)[:, -2] @ np.linalg.inv(sk.bones[-2].matrix()))      # (the last one is its tip, bone_100)
+    M = np.concatenate(out)
+    M[:, :3, 3] *= k
+    M[it.get('until', len(M)):, :3, :3] = 0
+    return M
+
+
+def add_item(body, mesh, k):
+    """the recipe's `item` as a part of its own in every section of the model, on a new bone whose size at rest is 0: only a motion that has
+    the bone shows it. (012 has the ball as an effect, which would have to be started in the game's own state)"""
+    import copy
+    import charmod_gmo as Gm
+    from dfx.chunks import BONE, PART, Chunk
+    from dfx.gmo import make_ref
+    from .body import Character, write_parts
+    from .mesh import to_world
+    for sec in range(Gm.mesh_sections(body)):
+        ch = Character.load(Gm.swap_section(body, sec))
+        if any(b.name == ITEM for b in ch.bones):
+            return body
+        model, n, p = ch.mesh_model, len(ch.bones), len(ch.parts)
+        like = next(i for i, b in enumerate(ch.bones) if b.name == 'wep0')
+        at = np.linalg.inv(motion.bind_rest(ch))[next(i for i, b in enumerate(ch.bones) if b.name == 'hip')][:3, 3]     # (in the model's range)
+        bone, part = copy.deepcopy(model.find(BONE)[like]), copy.deepcopy(model.find(PART)[ch.bones[like].draw_part])
+        bone.name = part.name = ITEM
+        off = np.eye(4)
+        off[3, :3] = -at
+        new = {0x8048: struct.pack('<3f', 0, 0, 0), 0x804D: struct.pack('<3f', 0, 0, 0), 0x804E: struct.pack('<I', make_ref(PART, p)),
+               0x8044: struct.pack('<2I', 1, make_ref(BONE, n)), 0x8045: struct.pack('<I16f', 1, *off.ravel())}
+        rest = [c for c in bone.children if c.type not in (*new, 0x804B)]
+        bone.children = rest + [Chunk(t, payload=v) for t, v in new.items()]
+        kids = model.children
+        for kind, c in ((BONE, bone), (PART, part)):
+            kids.insert(max(i for i, x in enumerate(kids) if x.type == kind) + 1, c)
+        one = copy.copy(mesh)
+        one.co, one.weights = mesh.co * k + to_world(at), [{ITEM: 1.0}] * len(mesh.co)
+        body = Gm.swap_section(write_parts(ch.gmo.to_bytes(), {p: one}, ITEM, world=True), sec)
+    return body
+
+
 def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, log=print):
     """-> (NT motions for a body built from `recipe` on `code`'s 012 skeleton, the camera rig with NT's shots or None, the intro's camera)"""
     from .body import Character
@@ -476,6 +534,7 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         like = ch.motions[pick[script]]
         opening = script in (INTRO, VERSUS)
         loop = 0 if opening else sum(c.frames for c in cams[:-1])
+        r.track = item_track(nt, recipe, r.k, m, script, got, cams) if ITEM in r.names else None
         r.bare = recipe.get('bare', {}).get(script, ())
         done.append(r.body(PREFIX + like.name, bodies, [c.frames for c in cams], loop, like, like.frame_end if opening else like.frame_start,
                            like.frame_end if script == VERSUS else None))

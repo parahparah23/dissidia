@@ -486,7 +486,7 @@ CAST['six200'] = {'name': 'Kefka',
 _plume(CAST['six200'], 'item/w_six200_00.gmpk', 3, cards=True)
 
 CAST['ten100'] = {'name': 'Tidus',
- 'camera_stays': {1200: (34, 135, 26, 400)},   # NT's follows the ball he throws up, 012's model has none
+ 'item': {'path': 'item/w_ten100_01.gmpk', 'script': 1200},   # his blitzball: he throws it up, the camera follows it
  'rigid': [37],   # (and stiff: between hip and thigh it stretched when he ran)
  'retail_skin': [37],   # the right-thigh flap (NT cloth on his hips): on the thigh as retail's, not on the chain hanging off it
  'package': 'character/p_ten100_1p1c/p_ten100_1p1c.gmpk',
@@ -547,6 +547,7 @@ CAST['ten110'] = {'name': 'Yuna',
  'weapons': {'items': {'w_ten110_00': 'item/w_ten110_00.gmpk', 'w_ten110_02': 'item/w_ten110_02.gmpk'}, 'slots': [('best', 'wep0')]}}
 
 CAST['ten200'] = {'name': 'Jecht',
+ 'item': {'path': 'item/w_ten200_01.gmpk', 'script': 1200, 'until': 108},   # the ball he kicks away (it then stays in the air where it burst)
  'bare': {1110: ('r_wep',), 1200: ('r_wep',)},   # NT shows him without his sword there: it lay across his crossed arms
  'rigid': [{'part': 100, 'bone': 'shoulder'}],   # the pauldron: metal, it bent with his arm in his idle
  'package': 'character/p_ten200_1p1c/p_ten200_1p1c.gmpk',

@@ -2983,10 +2983,16 @@ def write_scenes(nt_dir, recipe, disc, obj):
     g1ms = [b for k, b in gmpk_split(nt.read(recipe['package'])) if k == 'g1m']
     sk = g1m.Skeleton.from_g1m(g1ms[recipe['g1m']['skeleton']])
     weapons = held_weapons(nt, bytes(d.read('obj/p_%s_1p.gmo' % code)), recipe)
-    built = {}
+    built, item = {}, None
+    if recipe.get('item'):
+        from .body import Character
+        from .weapons import nt_weapon
+        item = nt_weapon(*weapon_pictures(nt, {**recipe, 'weapons': {'items': {'item': recipe['item']['path']}}})['item'][:2])
     for name in sorted(os.listdir(obj)):
         if re.fullmatch(r'p_%s_\dp\.gmo' % code, name):
             body = open(os.path.join(obj, name), 'rb').read()
+            if item is not None:
+                body = scenes.add_item(body, item, scenes.Retarget(sk, recipe, Character.load(body), _hand_points).k)
             motions, new, shots = scenes.convert(nt, code, recipe, sk, body, bytes(objx), bytes(rig), _hand_points,
                                           weapons, lambda s: log('%s: %s' % (name, s)))
             if new is None:                              # all or none: the camera is the fighter's, not the costume's
