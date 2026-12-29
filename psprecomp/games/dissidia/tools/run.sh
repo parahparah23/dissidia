@@ -223,11 +223,15 @@ LOGSZ="$(stat -c %s "$LOG" 2>/dev/null || echo 0)"; MINSZ=65536; [ ! -f "$WORK/r
 if [ -f "$LOG" ] && [ "$LOGSZ" -ge "$MINSZ" ]; then mv -f "$LOG" "$(dirname "$LOG")/prev_run.log" 2>/dev/null || true; fi
 echo "Dissidia 012 (native)  saves: $PSPRECOMP_MS0/PSP/SAVEDATA   log: $LOG" >&2
 cd "$WORK"
-"$BIN" 2> >(tee "$LOG" >&2) &
+# tee outlives a stop signal to the whole group (test tools, Ctrl-C): it writes what the game said until the end (29 Dec, mp_ffa_cpu_pick: 35 s of fight missing from a log)
+exec {TOLOG}> >(trap '' TERM INT; exec tee "$LOG" >&2); teepid=$!
+"$BIN" 2>&"$TOLOG" {TOLOG}>&- &
 pid=$!
+exec {TOLOG}>&-
 [ "$QUICK" = 0 ] || python3 "$CHARMOD_DIR/quick_battle.py" --log "$LOG" --pid "$pid" &
 trap 'kill -TERM "$pid" 2>/dev/null || true' INT TERM
 rc=0; wait "$pid" || rc=$?
 wait 2>/dev/null || true
+for _ in {1..50}; do kill -0 "$teepid" 2>/dev/null || break; sleep 0.1; done   # (5 s at most: a restarted game keeps the pipe)
 [ -z "$LOG" ] || echo "[RUN] game process exited, code $rc" >> "$LOG"   # (harnesses tell a crash or kill from a hang: no line = still running when stopped)
 exit "$rc"
