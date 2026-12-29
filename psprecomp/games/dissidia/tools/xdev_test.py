@@ -1083,7 +1083,7 @@ def main(argv):
     slot, lock = d.claim_slots(1 + len(ready)) if a.all else d.claim_slot(None)   # (--all: every copy's debug port is another slot's: hold those slots too)
     relay_port = 47900 + slot
     os.makedirs(out0, exist_ok=True)
-    relay = subprocess.Popen([d.build_relay(), '--port', str(relay_port), '--bind', '0.0.0.0'], stdout=open(os.path.join(out0, 'relay.log'), 'w'), stderr=subprocess.STDOUT, start_new_session=True)
+    relay = subprocess.Popen([d.build_relay(), '--port', str(relay_port), '--bind', '0.0.0.0'], stdout=open(os.path.join(out0, 'relay.log'), 'w'), stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=d.end_with_parent)
     time.sleep(0.5)
     results = []
     try:

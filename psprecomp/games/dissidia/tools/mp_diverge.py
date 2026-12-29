@@ -153,6 +153,13 @@ def pick_core(slot):
     return str(2 + (slot * 3) % max(1, (os.cpu_count() or 18) - 2))
 
 
+def end_with_parent():
+    """preexec_fn: this child ends when its starter does, killed ones too (29 Dec: a relay a stopped run left behind held a slot's port for five hours)."""
+    if sys.platform == 'linux':
+        import ctypes
+        ctypes.CDLL(None).prctl(1, 15)   # PR_SET_PDEATHSIG, SIGTERM
+
+
 def build_relay():
     """tools/adhoc_relay built once into a cache dir (own copy: another session's rebuild cannot change it under us)."""
     src = os.path.join(HERE, '..', '..', '..', 'tools', 'adhoc_relay', 'adhoc_relay.cpp')
@@ -373,7 +380,7 @@ def main(argv):
     try:
         if a.net == 'internet':
             relay = subprocess.Popen([build_relay(), '--port', str(relay_port), '--bind', '127.0.0.1'], stdout=open(os.path.join(out, 'relay.log'), 'w'),
-                                     stderr=subprocess.STDOUT, start_new_session=True)
+                                     stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=end_with_parent)
             time.sleep(0.5)
         log('slot %d: ports debug %d/%d udp %d%s, A %d fps rs %s%s, B %d fps rs %s%s, save B %s' % (slot, m.PORT['A'], m.PORT['B'], udp,
             ' relay %d' % relay_port if relay else '', a.fps_a, a.rs_a, ' (1 core: %s)' % cpus if a.slow == 'a' else '', a.fps_b, a.rs_b,

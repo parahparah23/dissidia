@@ -57,7 +57,7 @@ def main(argv):
         if a.net == 'internet':
             import subprocess, mp_diverge
             relay = subprocess.Popen([mp_diverge.build_relay(), '--port', str(47900 + a.slot), '--bind', '127.0.0.1'], stdout=open(os.path.join(out, 'relay.log'), 'w'),
-                                     stderr=subprocess.STDOUT, start_new_session=True)
+                                     stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=mp_diverge.end_with_parent)
             time.sleep(0.5)
         for c in cs:
             c.start(); time.sleep(0.4)

@@ -1535,6 +1535,7 @@ def mp_chase(mode='team2', env=(), env_a=(), env_b=(), want=None, secs=45):
         r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MPD_ALLOW_RESYNC='1') if want else None)
         lock[1].close()
         logs = {c: log_lines(os.path.join(out, 'run_%s.log' % c)) for c in 'AB'}
+        if not logs['A']: v.note('mp_diverge: ' + r.stderr.strip()[-300:])
         for c in 'AB':
             ns = [re.match(r'\[NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l) for l in logs[c]]
             ns = [(int(m[1]), int(m[2])) for m in ns if m]
@@ -6377,10 +6378,18 @@ def mp_slot():
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             f.close(); continue
-        if slot_ports_free(n): return n, f
+        if slot_ports_free(n) and diverge_slot_free(n): return n, f
         print('slot %d: its ports are in use by copies outside this run (another session?): skipped' % n, flush=True)
         f.close()
     return None
+
+
+def diverge_slot_free(n):
+    """29 Dec: tools/mp_diverge.py has ports and a lock of its own for the slot it is given (a relay left on 47924 ended every such check on slot 24 after 2 s)."""
+    import mp_diverge
+    try: mp_diverge.claim_slot(n, quiet=True)[1].close()
+    except SystemExit: return False
+    return True
 
 
 def slot_ports_free(n):

@@ -121,7 +121,7 @@ def main(argv):
         if not okd:
             raise RuntimeError('the desktop cannot run copies: %s' % why)
         rport = 47900 + a.slot
-        relay = subprocess.Popen([d.build_relay(), '--port', str(rport), '--bind', '0.0.0.0'], stdout=open(os.path.join(out, 'relay.log'), 'w'), stderr=subprocess.STDOUT, start_new_session=True)
+        relay = subprocess.Popen([d.build_relay(), '--port', str(rport), '--bind', '0.0.0.0'], stdout=open(os.path.join(out, 'relay.log'), 'w'), stderr=subprocess.STDOUT, start_new_session=True, preexec_fn=d.end_with_parent)
         time.sleep(0.5)
         net = {'MP_NETMODE': 'internet', 'PSPRECOMP_ADHOC_SERVER': '%s:%d' % (x.HOST_IP, rport), 'PSPRECOMP_ADHOC_ROOM': 'mpm%d_%d' % (a.slot, os.getpid())}
     cs = []
