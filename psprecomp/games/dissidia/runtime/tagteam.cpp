@@ -7367,8 +7367,8 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_kodiff_kolate > 0.f && age_now >= g_kodiff_kolate) { g_kodiff_kolate = -1.f; kodiff_dump("kolate"); }
         if (g_kobrv0_until > 0.f && age_now < g_kobrv0_until) { static float lastp = -1e9f; if (age_now - lastp >= 30.f) { lastp = age_now; const uint32_t hk = g_kobrv0_h; if (ok(hk, 0x310) && age_now >= g_kobrv0_dump && g_kobrv0_dump > 0.f) { g_kobrv0_dump = -1.f; std::fprintf(stderr, "[KOBRV0W] t=%.1fs words:", age_now / 60.f); for (uint32_t o = 0; o < 0x300u; o += 4) std::fprintf(stderr, " %X=%X", o, rd(hk + o)); std::fprintf(stderr, "\n"); }
         const uint32_t h = g_kobrv0_h; if (ok(h, 0x310)) std::fprintf(stderr, "[KOBRV0] t=%.1fs handler %08X state %u timer %.3f b665 %u dt(089D5EAC) %.4f phase %u slow ch0 %.3f pair %08X list +24 %08X +28 %08X b+88 %u\n", age_now / 60.f, h, rd(h + 8u), static_cast<double>(rdf(h + 568u)), g_ram[psp_off((h + 665u))], static_cast<double>(rdf(0x089D5EACu)), g_bs ? rd(g_bs + 72u) : 99u, ok(rd(0x08A62280u), 0x40) ? static_cast<double>(rdf(rd(0x08A62280u) + 4u)) : -1.0, rd(0x089D69F8u), rd(rd(0x089D69F8u) + 24u), rd(rd(0x089D69F8u) + 28u), g_ram[psp_off((rd(0x089D69F8u) + 88u))]); } }
-        // By lock-step frame (LSFRAME, the online checks): an entry fires on the one frame its time falls in, (f - 1, f] / 30 s, so a rollback's re-simulation of that frame fires it
-        // again exactly there (the old 'next' index restarted at every rollback - the battle age goes back - and fired the first entry again; and the frame was the live one).
+        // By lock-step frame (LSFRAME, the online checks): an entry fires once, on the first frame from its time on in which slot 0's brain ticks (29 Dec, mp_rb_finish_ph4: its one
+        // frame fell into an assist's freeze and the KO never came); a rollback's re-simulation of that frame fires it again exactly there (the old 'next' index restarted at every rollback - the battle age goes back - and fired the first entry again; and the frame was the live one).
         bool due = false;
         // The list is only looked at in slot 0's brain tick (one per pass, the same place on every machine): which
         // brain ticks first differs between played and re-simulated passes, so an HP write elsewhere in the pass splits
@@ -7376,12 +7376,13 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         static const bool anytick = ENV_HOT("PSPRECOMP_TAGTEAM_KOLIST_ANYTICK") != nullptr;
         const bool kl_here = !ls_mode || anytick || owner == srd(g_bs + 56u);
         if (ls_mode && kl_here) {
-            static uint32_t last_f = 0; static bool last_rs = false; static std::set<std::pair<size_t, uint32_t>> fired;
+            static uint32_t last_f = 0; static bool last_rs = false; static std::set<std::pair<size_t, uint32_t>> fired; static uint32_t fgen = ~0u;
+            if (fgen != g_battle_gen) { fgen = g_battle_gen; fired.clear(); }
             const uint32_t f = dissidia_netplay_ls_frame(); const bool rs = dissidia_rb_resim_active();
             // (a re-simulation's first frame - also one that starts at the frame that fired, ttqa9 same_lan 660: the KO was undone and never fired again - forgets what fired from there on)
             if (f < last_f || (rs && (!last_rs || f <= last_f))) for (auto it = fired.begin(); it != fired.end();) it = it->second >= f ? fired.erase(it) : std::next(it);
             last_f = f; last_rs = rs;
-            for (size_t k = 0; k < list.size() && f; k++) { const float t30 = list[k].second * 30.0f; if (t30 > static_cast<float>(f - 1) && t30 <= static_cast<float>(f) && !fired.count({k, f})) { fired.insert({k, f}); next = k; due = true; break; } }
+            for (size_t k = 0; k < list.size() && f; k++) if (list[k].second * 30.0f <= static_cast<float>(f) && std::none_of(fired.begin(), fired.end(), [&](const auto& e) { return e.first == k; })) { fired.insert({k, f}); next = k; due = true; break; }
         } else if (!ls_mode) {
             due = next < list.size() && kolist_now() >= list[next].second;
             // "human" with his tag-in still on its way (the call-in can be held a few seconds): the KO would hit the parked body and be lost, so it comes 0.5 s after he stands, waiting 15 s at most

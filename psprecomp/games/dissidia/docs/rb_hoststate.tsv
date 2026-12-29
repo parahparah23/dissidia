@@ -2799,3 +2799,4 @@ lock_hook:pm	lock_ring.cpp:40	DIAG	[LOCKRING] log limiter
 nt_feathers_do:game	camera.cpp:1044	TRANSIENT	buffer for the game's feathers during one call
 nt_near_plane:game	camera.cpp:1011	VIEW	012's own near plane while NT's nearer one is in (camera manager +0xC4, picture only)
 summon_cards_step:was	tagteam.cpp:7937	DIAG	last summon player state, for the [SUMCARD] log line
+tick_hook:fgen	tagteam.cpp:7379	DIAG	KOLIST test aid: battle the fired list belongs to; compared as a generation stamp only
