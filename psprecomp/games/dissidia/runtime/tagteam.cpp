@@ -4101,6 +4101,7 @@ uint8_t cpu_row_job_menu_impl(int k, const uint8_t cj[4]) {
     return cpu_row_job_from(k, cj, cpu_plan_seed(hp), dissidia_tagteam_cpuedit_all());
 }
 void set_cpu_seed_impl(uint8_t s) { if (g_me.cpu_seed != s) { g_me.cpu_seed = s; mp_sync_mode(); } }
+void sp_used_later(bool used[64]);   // below
 // A character for an empty place: the same on every machine (seeded by the host's roster), not one already on the stage or filled before.
 int fill_pick(int side) {
     if (!cpu_fill_now() || side < 0 || side > 1) return 0;
@@ -4113,6 +4114,7 @@ int fill_pick(int side) {
     else for (int i = 0; i < nf; i++) { const int c = actor_char(f[i]); if (c > 0 && c < 64) used[c] = true; }
     for (int k : g_fill_keys) used[k & 63] = true;
     if (!comms_battle()) for (int i = 0; i < 5; i++) if (g_sp.chars[i] > 0 && g_sp.chars[i] < 64) used[g_sp.chars[i]] = true;   // single player: the human's party members come in later
+    if (!comms_battle()) sp_used_later(used);
     for (int sd = 0; sd < 2; sd++) { TagEntry l[kOrderMax]; const int n = party_order(sd, l, kOrderMax); const int st = stage_index(sd, l, n); if (st >= 0 && l[st].charId > 0 && l[st].charId < 64) used[l[st].charId] = true; }
     std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);
     if (cand.empty()) { std::fprintf(stderr, "[CPUFILL] side %d: no character left for a CPU\n", side); return 0; }
@@ -22394,6 +22396,13 @@ bool ffa_actor_char_owner_ok(int p, int ch) {   // a body that was player p's an
     if (g_ffa_tag_used[p] && g_ffa_tag[p] == ch) return true;
     return g_ffa_main[p] == ch;
 }
+// Offline: the fighters who come in later (both parties' members, the Free-for-all's chosen CPU mains and tag-ins) are taken for a Random CPU too. A Random P3 took the
+// player's own tag-in, his reserve was gone and his first KO was his last (29 Dec). PSPRECOMP_TAGTEAM_FILLRES_OLD=1: only who is on the stage.
+void sp_used_later(bool used[64]) {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FILLRES_OLD") != nullptr; if (old) return;
+    for (int sd = 0; sd < 2; sd++) { const PartyList pl = read_party(sd); for (int i = 0; i < pl.n; i++) if (pl.ids[i] > 0 && pl.ids[i] < 64) used[pl.ids[i]] = true; }
+    if (sp_ffa_custom()) for (int i = 0; i < 3; i++) if (g_ffa_cfg[i].on) { if (g_ffa_cfg[i].main < 64) used[g_ffa_cfg[i].main] = true; if (g_ffa_cfg[i].tag < 64) used[g_ffa_cfg[i].tag] = true; }
+}
 // the tag-in of player p (1..3: P2..P4; 0 = you: his party's next member), 0 = none / already in. Random (0) is resolved once: a loadable character on no pick and not on the stage, seeded by the battle.
 int ffa_tag_peek(int p) {
     if (p < 0 || p > 3) return 0;   // (the players screen has P1 + three CPU rows: g_ffa_cfg; a further player needs a further row)
@@ -22409,6 +22418,7 @@ int ffa_tag_peek(int p) {
             uint32_t fl[8]; const int nf = all_fighters(fl); for (int i = 0; i < nf; i++) { const int c = actor_char(fl[i]); if (c > 0 && c < 64) used[c] = true; }
             for (int i = 0; i < 3; i++) { if (g_ffa_cfg[i].main < 64) used[g_ffa_cfg[i].main] = true; if (g_ffa_cfg[i].tag < 64) used[g_ffa_cfg[i].tag] = true; }
             for (int i = 0; i < 2; i++) if (g_ffa_p1[i] < 64) used[g_ffa_p1[i]] = true;
+            sp_used_later(used);
             for (int i = 0; i < kMaxPlayers; i++) if (g_ffa_tag[i] < 64) used[g_ffa_tag[i]] = true;
             for (int i = 0; i < 5; i++) if (g_sp.chars[i] > 0 && g_sp.chars[i] < 64) used[g_sp.chars[i]] = true;
             std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);

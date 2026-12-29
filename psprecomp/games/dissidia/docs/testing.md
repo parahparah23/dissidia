@@ -426,7 +426,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 
 | Check | Asserts | ~Time |
 |---|---|---|
-| `sp_ffa_ko` | FFA 4, the human is KO'd by a real lethal hit: KO booked within 9 s (no 12 s stall at 0 HP), one kill cam, no acting at HP < 0, he falls, spectating starts while he waits for his tag-in | 50 s |
+| `sp_ffa_ko` | (29 Dec: a Random CPU never takes your tag-in, `PSPRECOMP_TAGTEAM_FILLRES_OLD=1` fails it) FFA 4, the human is KO'd by a real lethal hit: KO booked within 9 s (no 12 s stall at 0 HP), one kill cam, no acting at HP < 0, he falls, spectating starts while he waits for his tag-in | 50 s |
 | `sp_ffa_tagin` | FFA 4, the human's own tag-in: fast (3.2 s) when the others are out for good, the normal 20 s while others fight; spectating in both | 50 s |
 | `sp_lockhold_combo` | FFA, scripted pad: a plain L hold opens the enemy list, L + Square (assist call) does not. `--env PSPRECOMP_LOCKHOLD_COMBO_OLD=1` = FAIL | 30 s |
 | `sp_touch_dpad` | scripted fingers: the on-screen D-pad is gone in the fight (the touch starts the stick) and back in the pause menu; with D-Pad in Battle on it stays. `--env PSPRECOMP_TOUCH_DPAD_BATTLE=1` = FAIL | 1 min |

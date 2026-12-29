@@ -241,7 +241,7 @@ def check_sp_job_slot(a, out):
     in his ability block), a Ninja (assist gauge full) and a Thief (EX and assist gauge +50%), one fight each (test aid TEST_FFAJOBS, JOBPROBE logs [JOBHIT] / [JOBPROBE] a second after the
     body is seen). PSPRECOMP_TAGTEAM_JOBSLOT_OLD=1 (--env) makes it fail."""
     v = Verdict()
-    ev = ['PSPRECOMP_TAGTEAM_JOBLOG=1', 'PSPRECOMP_TAGTEAM_JOBPROBE=1', 'PSPRECOMP_TAGTEAM_TEST_FFACFG=31,0;24,0;9,0'] + a.env_extra
+    ev = ['PSPRECOMP_TAGTEAM_JOBLOG=1', 'PSPRECOMP_TAGTEAM_JOBPROBE=1', 'PSPRECOMP_TAGTEAM_TEST_FFACFG=31,0;24,0;9,0', 'PSPRECOMP_TAGTEAM_TEST_FFAP1=28,29'] + a.env_extra   # (P1 else Random: now and then P2's 31, and this path keeps a job per character)
     def run(name, jobs):
         return fast_run(a, os.path.join(out, name), 'ffa4', ev + ['PSPRECOMP_TAGTEAM_TEST_FFAJOBS=' + jobs], 14, player='kain')
     pm, pn = run('monk', '2,0;0,0;0,0;0,0'), run('ninja', '14,0;0,0;0,0;0,0')
@@ -369,12 +369,13 @@ def check_mp_cpu_pool(a, out):
 
 def check_ffa_ko(a, out):
     """FFA single player, the human is KO'd by a real lethal hit (TEST_KILLHUMAN: 50 HP, the foes at 9000 BRV): he dies at once (no 12 s stall with the booking held), the kill cam plays once,
-    spectating starts while he waits for his tag-in. Fixes: KCR_NOPHASE / KCHOLD / KCONCE / SPEC_WAIT (docs/tag-team.md \"regression: extended checks\")."""
+    spectating starts while he waits for his tag-in. Fixes: KCR_NOPHASE / KCHOLD / KCONCE / SPEC_WAIT (docs/tag-team.md \"regression: extended checks\").
+    29 Dec: the Random P3 is told to take the human's tag-in (TEST_FFAP1 + FILLCHAR): he must not, or his reserve is gone and he is out at once. PSPRECOMP_TAGTEAM_FILLRES_OLD=1 fails it."""
     v = Verdict()
     secs = 44
     for attempt in (1, 2):
         d = os.path.join(out, 'run%d' % attempt)
-        lines = log_lines(fast_wait([fast_run(a, d, 'ffa4', ['PSPRECOMP_TAGTEAM_TEST_KILLHUMAN=3'] + a.env_extra, secs)])[0])
+        lines = log_lines(fast_wait([fast_run(a, d, 'ffa4', ['PSPRECOMP_TAGTEAM_TEST_KILLHUMAN=3', 'PSPRECOMP_TAGTEAM_TEST_FFAP1=31,29', 'PSPRECOMP_TAGTEAM_FILLCHAR=29,0'] + a.env_extra, secs)])[0])
         ko, _ = first_t(lines, r'\[KOCAM\] t=([\d.]+)s mid-battle KO of slotH')
         if ko is not None:
             break
@@ -10208,7 +10209,7 @@ def check_ffa_jobs(a, out):
     for P2's main, 16 = Random): the team records carry the jobs ([FFAJOB] team record ...), the Thief's start bonus ([JOBFX] job 3 EX 0 -> 5000) and the Ninja's (assist filled) are applied, and
     a random CPU job is resolved. PSPRECOMP_TAGTEAM_FFAJOB_OFFLINE_OLD=1 (--env) = the old offline FFA: no job lines, the check fails."""
     v = Verdict()
-    env = ['PSPRECOMP_TAGTEAM_TEST_FFAJOBS=3,0;14,0;16,16;16,16', 'PSPRECOMP_TAGTEAM_TEST_FFACFG=31,0;24,0;9,0'] + a.env_extra
+    env = ['PSPRECOMP_TAGTEAM_TEST_FFAJOBS=3,0;14,0;16,16;16,16', 'PSPRECOMP_TAGTEAM_TEST_FFACFG=31,0;24,0;9,0', 'PSPRECOMP_TAGTEAM_TEST_FFAP1=28,29'] + a.env_extra   # (P1 else Random: now and then P2's 31, and this path keeps a job per character)
     lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', env, 14, player='kain')])[0])
     rec = [l for l in lines if l.startswith('[FFAJOB] team record')]
     v.note(' | '.join(rec[:4]) if rec else 'no [FFAJOB] team record line')
