@@ -7083,11 +7083,12 @@ def check_debug_threads(a, out):
         time.sleep(1)
         m = re.search(r'\[DEBUG\] Debug socket listening on port (\d+)', '\n'.join(log_lines(log)))
         if not m or not any('[MEMSUM]' in l or '[TAGTEAM]' in l for l in log_lines(log)): continue
-        port = int(m.group(1))
+        port = int(m.group(1)); mine = {}
         for d in os.listdir('/proc'):
             try:
-                if d.isdigit() and os.readlink('/proc/%s/exe' % d).endswith('psprecomp_runtime') and ('PSPRECOMP_DEBUG_PORT=%d\0' % port) in open('/proc/%s/environ' % d).read(): pid = d
-            except OSError: pass
+                if d.isdigit() and ('PSPRECOMP_DEBUG_PORT=%d\0' % port) in open('/proc/%s/environ' % d, errors='replace').read(): mine[int(re.search(r'VmRSS:\s+(\d+)', open('/proc/%s/status' % d).read()).group(1))] = d
+            except (OSError, AttributeError): pass
+        if mine and max(mine) > 100000: pid = mine[max(mine)]   # (the biggest: the game, not the scripts that started it; on the other machine its program is the dynamic loader, not psprecomp_runtime)
     if v.check(pid, 'the game runs and its debug socket listens (port %s)' % port):
         vm = lambda: int(re.search(r'VmSize:\s+(\d+)', open('/proc/%s/status' % pid).read()).group(1)) // 1024
         a0, n = vm(), 0
