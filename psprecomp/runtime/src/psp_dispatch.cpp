@@ -18,6 +18,7 @@
 
 /// Cached STRICT mode flag — checked once on first call.
 static bool g_strict_mode = false;
+static bool g_strict_boot_ok = false;
 static bool g_strict_checked = false;
 
 /// Per-address invocation counter for LOOKUP_MISS diagnostics.
@@ -204,7 +205,8 @@ FuncPtr psp_on_lookup_miss(uint32_t vaddr) {
     // One-time check for STRICT mode environment variable
     if (!g_strict_checked) {
         const char* env = ENV_HOT("PSPRECOMP_STRICT");
-        g_strict_mode = (env && env[0] == '1');
+        g_strict_mode = env && (env[0] == '1' || env[0] == '2');
+        g_strict_boot_ok = env && env[0] == '2';   // 2: not for the start-up probe
         g_strict_checked = true;
     }
 
@@ -228,7 +230,7 @@ FuncPtr psp_on_lookup_miss(uint32_t vaddr) {
     g_last_miss_addr = vaddr;
 
     // STRICT mode: abort on any lookup miss (RUNTIME-11)
-    if (g_strict_mode) {
+    if (g_strict_mode && !(g_strict_boot_ok && vaddr == 0xDEADBEEFu)) {
         std::fprintf(stderr,
             "STRICT: aborting on LOOKUP_MISS 0x%08X\n", vaddr);
         std::abort();

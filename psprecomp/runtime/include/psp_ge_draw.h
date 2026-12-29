@@ -154,26 +154,39 @@ uint32_t ge_draw_take_hud_mark();                    // render queue: at enqueue
 /// Render thread. Off (default; PSPRECOMP_FG_SPLIT=1 starts on): no extra image and no extra GPU work.
 void ge_draw_want_scene(bool on, bool keep = false);   // keep (with on false): the layers stay allocated
 void ge_draw_hud_split(uint8_t* rdram, const GeState& state);   // render thread: the list reached the mark
+// The game's pointer to the target (a blue 3D arrow and its trail) is drawn among the scene's effects: held back while a mark is to come, then drawn with the
+// HUD, so that frame generation leaves it alone. hold: true = this draw is a piece of it, not to be drawn now. release: draws what is held.
+bool ge_draw_pointer_hold(uint8_t* rdram, int prim_type, int count);
+void ge_draw_pointer_release(uint8_t* rdram);
 /// scene_tex: the picture before the HUD. hud_tex: the HUD drawn again on its own (premultiplied, alpha = coverage), so
-/// scene_tex * (1 - hud.a) + hud.rgb = the presented picture. w x h: both, in pixels. cut: the camera jumped since the split
+/// scene_tex * (1 - hud.a) + hud.rgb = the presented picture. w x h: the scene, hud_w x hud_h: the HUD, in pixels (the sharp HUD is bigger). cut: the camera jumped since the split
 /// before. The images belong to the presented buffer: they are overwritten when the game draws that buffer again.
-struct GeSceneFrame { unsigned scene_tex = 0, hud_tex = 0; int w = 0, h = 0; double t_ms = 0; bool cut = false; unsigned white_tex = 0; int full_w = 0, full_h = 0; };   // full: w x h at the chosen render scale
+/// The camera of a picture and its moment, in game frames: gen + at (at 0: gen's own state). gen 0: not known.
+struct GeLayerPose { float view[12] = {}, proj[16] = {}; uint32_t gen = 0; float at = 0.f; bool ring = false; float ring_at[3] = {}; };   // ring: the lock-on marker, where it stands in the world
+/// Render thread: the pictures presented from now on are of this moment, not of the list drawn last: the game layer's marks and lines go where
+/// they are there (generated frames, which are queued while the next list is being drawn). nullptr: the list's again.
+void ge_draw_set_layer_pose(const GeLayerPose* pose);
+struct GeSceneFrame { unsigned scene_tex = 0, hud_tex = 0; int w = 0, h = 0; double t_ms = 0; bool cut = false; unsigned white_tex = 0; int full_w = 0, full_h = 0; int hud_w = 0, hud_h = 0; GeLayerPose pose; };   // full: w x h at the chosen render scale
 bool ge_draw_scene_frame(GeSceneFrame* out);         // the last presented frame; false = no usable split
 // What psp_fg.cpp presents with (render thread). The picture's size in the window for the target `fbo`; a scene over the
 // whole of dst_fbo (w x h) with a HUD layer over it (0 = none); and that picture presented in the target's place, with
 // everything drawn over the game's picture drawn fresh and highlights from glow_fbo's layer. real: it stands for a game
 // frame (dumps, screenshots, recording, the frame counters).
 void ge_draw_picture_size(unsigned fbo, int* w, int* h);
+/// The size the fight's HUD is drawn at, in percent of the picture in the window (0 = with the scene, at the render scale). Any thread.
+int ge_draw_hud_scale();
+void ge_draw_set_hud_scale(int percent);
 void ge_draw_scene_size(unsigned fbo, int* w, int* h);   // the scene layers' size for that buffer (GeSceneFrame full_w, full_h)
 // Sprites (and *mesh: triangle vertices) of the game layer really drawn over the last presented picture, and *serial: the
 // publish they were composed from (all 0 = no layer drawn since the reset, or an image layer).
 void ge_draw_game_layer_drawn_reset();
-int ge_draw_game_layer_drawn(int* mesh, uint64_t* serial);
-void ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex = 0);
+int ge_draw_game_layer_drawn(int* mesh, uint64_t* serial, double* when = nullptr);   // when: the moment its marks were placed for, in game frames (0: not known)
+// scene_w x scene_h given and below w x h: the player's post effects go over the scene here; true = the present must leave them out (posted).
+bool ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex = 0, int scene_w = 0, int scene_h = 0);
 // tex (sw x sh) scaled into dst_fbo (w x h) with a blit; read_fbo is the caller's, for tex.
 void ge_draw_copy_texture(unsigned tex, int sw, int sh, unsigned read_fbo, unsigned dst_fbo, int w, int h);
 void ge_draw_state_clobbered();   // the GL state was changed behind the draw code's caches
-void ge_draw_present_image(unsigned fbo, unsigned img_fbo, unsigned img_tex, int w, int h, unsigned glow_fbo, bool real);
+void ge_draw_present_image(unsigned fbo, unsigned img_fbo, unsigned img_tex, int w, int h, unsigned glow_fbo, bool real, bool posted = false);
 void ge_draw_write_tga(unsigned fbo, int w, int h, const char* path);   // test aid
 
 /// Frame replay: a gameplay frame's list is processed once, with its own matrices, into a recording the graphics card draws again for every
@@ -184,6 +197,7 @@ struct GeTakeFrame {
     uint32_t gen = 0, seq = 0, key = 0;    // gameplay frame and list tag; the displayed buffer it drew
     uint32_t epoch = 0;                    // the picture sizes it was recorded with
     int slot = -1;                         // that buffer's render target
+    unsigned fbo = 0;                      // and the framebuffer that holds the finished picture (sharp HUD: the target has two)
     bool glow = false;                     // it lit that target's HDR highlight layer
     bool cam = false;                      // the scene's camera, previous (0) and own (1) view / projection, as ge_draw_last_view_proj gives it
     float v0[12], p0[16], v1[12], p1[16];
@@ -276,7 +290,7 @@ void ge_draw_set_perf_overlay(bool on);
 /// when gameplay begins again. Call it every frame; a game that never calls it has every frame counted.
 void ge_draw_perf_set_gameplay(bool on);
 bool ge_draw_perf_gameplay();
-uint32_t ge_draw_pictures(double* gpu_ms = nullptr);   // pictures shown so far, however they were made, and the graphics card's time so far
+uint32_t ge_draw_pictures(double* gpu_ms = nullptr);   // pictures shown so far, however they were made (split screen: all views together are one), and the graphics card's time so far
 void ge_draw_test_replay(int on);   // tests: frame replay always (1), never (0), as the player gets it (-1)
 
 /// A short message over the picture, top centre, for `ms` milliseconds (a new call replaces the old
@@ -291,6 +305,10 @@ void ge_draw_flash(uint32_t rgb, int ms);
 // to keep one on). Both can show at once. event = it happened just now: the icon flashes red.
 void ge_draw_net_icon(int which, int ms, bool event = false);
 void ge_draw_net_icon_blame(int which, const char* who);   // the name under icon `which` (who causes it; "YOU" = this machine), nullptr = none
+
+/// The top-right corner is taken by the game module's own HUD: the frame rate / ping number and the status icons go left of it. `share` = how much of the picture's width it
+/// takes, `top` = where they start, in PSP pixels. Holds for half a second (refresh it while the HUD is drawn). Any thread.
+void ge_draw_set_corner_taken(float share, float top);
 
 /// View blocker fade: while `active`, static (not skinned) scenery between the camera and `target` (world space, the
 /// player's chest) fades to see-through, like the game's own wall fade, which follows only the game's eye and so misses
@@ -308,7 +326,7 @@ void ge_draw_camera_probe_request(const float from[3], const float to[3], uint32
 float ge_draw_camera_probe_result(uint32_t* id);
 /// The stage's walls cut at height y, seen from above (a mini map): x0, z0, x1, z1 per piece, from the geometry the main view has drawn. Ask again every frame; the answer is
 /// a little later, and `serial` changes with it. Null: nothing yet.
-std::shared_ptr<const std::vector<float>> ge_draw_stage_outline(float y, uint32_t* serial);
+std::shared_ptr<const std::vector<float>> ge_draw_stage_outline(float y, uint32_t* serial, int view = 0);   // (view: of a split screen, each with its own height)
 
 /// Game layer: a translucent RGBA image (straight alpha, row 0 = top) a game module draws over the PSP's 480x272 area
 /// (w x h = 480*s x 272*s), under dialogs, menus and touch controls. The image is copied and shown until cleared, or

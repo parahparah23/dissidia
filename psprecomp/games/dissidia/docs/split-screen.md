@@ -1,6 +1,6 @@
 # Split screen (2 to 4 players on one PC)
 
-**Not offered to players at the moment** (27 Dec 2026): the lobby hides its two rows until the feature is polished ([#264](https://github.com/schindlershadow/dissidia/issues/264)). `PSPRECOMP_SPLIT_LOBBY=1` shows them
+**Not offered to players at the moment** (27 Dec 2026): the lobby hides its LOCAL PLAYERS row until the feature is polished ([#264](https://github.com/schindlershadow/dissidia/issues/264)). `PSPRECOMP_SPLIT_LOBBY=1` shows it
 for development; `PSPRECOMP_TAGTEAM_SPLIT` works as before.
 
 One game, one battle, one window cut into views: two side by side, three or four in a 2 x 2 grid. Every view has that player's camera,
@@ -8,28 +8,37 @@ HUD, lock-on ring and messages. PC only (Windows and Linux); phones and online b
 
 ## Playing
 
-1. Connect the controllers. With a controller for everybody the first one is player 1's. With one fewer, player 1 plays on the keyboard
-   and the controllers go to players 2, 3, 4 in the order they were connected. *Settings > Controls > Player 1 Controller* names player 1's
-   controller (or the keyboard) instead.
-2. Start a single-player tag battle. The lobby has two rows:
+1. Start a single-player tag battle. The Battle Lobby's first row is **LOCAL PLAYERS**: Cross (or Right) on it opens the join screen.
+2. Everybody presses Cross on their own controller, or on the keyboard, to join. The first one in is player 1, and each card shows the part of
+   the window that player gets. A card lights up when its controller is used.
+3. In a team mode Left / Right on the own controller changes the team. Player 1's team is always team A; the others go anywhere, all four on
+   one side in 3 vs 3 excepted (as many players fit on a side as fighters start there). A Free-for-all has no teams.
+4. START when everybody is in. Circle leaves again; Circle with nobody in goes back to one player.
 
-| Row | Choices |
+| Mode | Local players |
 |---|---|
-| **LOCAL PLAYERS** | 1 to 4 where that many fighters start on the stage: team battles from 2 vs 2 up, and a Free-for-all with as many players. Else 1 or 2 |
-| **LOCAL TEAMS** (not in a Free-for-all) | 2 players: `P1 vs P2`, `P1 + P2 vs CPU`. 3 players: `P1 + P3 vs P2`, `P1 + P2 vs P3`, `P1 vs P2 + P3`. 4 players: `P1 + P3 vs P2 + P4`, `P1 + P2 vs P3 + P4`, `P1 + P4 vs P2 + P3` |
+| Team 1 vs 1 | 2 |
+| Team 2 vs 2, Team 3 vs 3 | 2 to 4, any teams that fit |
+| Free-for-all | 2 to 4, no more than there are fighters |
+
+The lobby then shows who plays with whom (`P1 + P3 vs P2 + P4`), and the lobby's card, the players screen and the VS page name the players. In the fight each
+player's fighter carries that player's number, on the badges and the mini map; the CPU fighters' numbers follow. Nobody has to join for a
+battle against CPUs alone: with one player the lobby works as before.
 
 Custom has no LOCAL PLAYERS row. With two or more local players there is no tag-in by choice (SELECT) and its lobby rows are hidden: a member comes in on a KO.
 
-Both rows count for this run of the program only: the next start is one player again.
+The players stay in from battle to battle, for this run of the program only: the next start is one player again.
 
 - A place that no local player takes is a CPU, on both sides. L on the setup screen makes such a row on player 1's side a member of the
   player's own party again.
-- A player without a controller has no fighter of their own: the AI plays that one until a controller is connected.
+- A fighter whose player has no controller when it comes in is played by the AI.
 - The intro, an EX Burst, the finish and the results are one picture in the whole window, for everybody. So is the pause menu.
 - Everybody can open and close the pause menu with START and use it with their own controller.
 - In an EX Burst the commands and the guard meter are bright for the players who attack and guard, and only their own controllers count.
-- A controller that drops out keeps its player: the same controller, connected again, goes back to the same place. (Two controllers of the
-  same make that drop out together can come back swapped.) Button names on the screen are those of player 1's controller.
+- **A lost controller** is said where it matters: a red card on the join screen, `!` on the lobby's LOCAL PLAYERS row, and in the fight
+  `PLAYER 3: NO CONTROLLER` in that player's part of the window. The same controller, connected again, goes on at once. When it can't be told
+  apart (two alike dropped out), or another controller is to take over, the message asks for a button press; the lowest player number goes first.
+- Button names on the screen are those of player 1's controller.
 - A player whose fighters have all fallen watches the others: their own side in a team battle, anybody in a Free-for-all. Lock On (L) goes
   on to the next fighter. Only that player's part of the window changes.
 
@@ -46,7 +55,9 @@ person, the two people trade seats (`split_takeover`): each keeps their own figh
 `pad_player`). `tagteam_net.cpp` feeds the pad slot of the second slot fighter and the private pad slots of the extras. A vJoy device
 (a virtual joystick, 1234:BEAD) always reports as connected, so it gets no place until a button of it is pressed.
 
-Which controller has which place is decided in `psp_local_seats.h` (unit test `local_seats_tests`). While the pause menu is open, player 1's
+Which controller has which place is decided in `psp_local_seats.h` (unit test `local_seats_tests`). The join screen (`join_screen`, `tagteam_menu.cpp`) reads every
+device by itself (`psp_input_join_poll`) and hands over its list (`psp_input_local_assign`); the keyboard may be anybody's. Without a list (`PSPRECOMP_TAGTEAM_SPLIT`) the first controller is player 1's, or,
+with one controller fewer than players, the keyboard is. Outside a split battle every device works the menus, as always. While the pause menu is open, player 1's
 pad slot carries everybody's buttons, before that only everybody's START (`pad_update_hook`). The game looks for START every second controller
 update: a press between two looks is kept for the next one, and after the menu START counts again once everybody has let go (`startchk_hook`).
 
@@ -56,12 +67,22 @@ Two of its functions need another answer: the scene set-up `FUN_08A3F448` gives 
 1's only, or the bursts after an extra's have the wrong camera), and the guard meter `FUN_08A3DFD0` is faint when the *attacker* is local.
 
 **Cameras.** Each view shows the camera slot of its own fighter, an extra's too. The walk is turned by that camera and the player's lock-on
-and camera buttons move it. Right after a fighter has come in, until that slot's camera is behind them, the view has a chase camera.
+and camera buttons move it. The battle start (`FUN_08B0E200`) sets only the two slot fighters' cameras going; `split_extra_cameras` does the same for the
+extras with a player: manual input on (`+0x126`), the player's own controller (`+0x120`), and a place behind the fighter. Right after a fighter has come in, until that slot's camera is behind them, the view has a chase camera.
 `camera.cpp` keeps the eye of every view on this side of the stage's walls (the game does that only for the one camera it shows itself).
 
 **HUD.** What the game makes once per hit or per side is made per view: damage numbers and hit words keep their place in the world and are
 projected with each view's camera, a number is red on the view's own fighter, and messages and "HIT!" amounts appear only in the view they
 belong to. The tag HUD layer is painted for each view at that view's size in the window, at least 2x.
+
+**Targets.** Each view has its own ring, lines and crystal:
+- The ring (`lock_ring.cpp`) is told a place per view: point 15 of the body of whoever that view's fighter has locked (`dissidia_split_ring_place`). The game
+  works out player 1's only.
+- The target lines and the mini map keep their values per view (`tagteam_hud.cpp`).
+- The crystal beside a fighter (the game's Target Indicator, handle at actor `+0x760`) exists for the local fighter only. Every player's fighter gets one, and
+  each view shows only its own (`split_tind_view`). The pieces of an effect are queued once per gameplay frame, hidden effects left out (`FUN_08951330`,
+  `FUN_089517DC`): the crystals of players 2 to 4 are queued as visible (`fx_queue_hook`) and the flag decides when each view is drawn.
+- Effects outside player 1's camera are kept, another view may see them (`netplay.cpp`, `fxcull`).
 
 **Pictures.** With the frame rate set above 30, a gameplay frame is followed by one drawn-only pass per further view. Every view is recorded
 once with its camera of the frame before and of this one, and the graphics card draws all views, blended for the same moment, for every
@@ -82,13 +103,16 @@ at the display's rate too, but blended, not ahead.
 
 | Variable | Effect |
 |---|---|
-| `PSPRECOMP_SPLIT_LOBBY=1` | the lobby shows LOCAL PLAYERS and LOCAL TEAMS |
+| `PSPRECOMP_SPLIT_LOBBY=1` | the lobby shows LOCAL PLAYERS (the join screen) |
 | `PSPRECOMP_TAGTEAM_SPLIT=<2..4>` | so many local players in every offline tag battle, without the lobby |
 | `PSPRECOMP_TAGTEAM_SPLIT_TEAMS=<letters>` | one letter per player, `A` = player 1's side (default `ABAB`; `AABB` = 1 + 2 against 3 + 4; `AA` = two players against CPUs) |
 | `PSPRECOMP_SPLIT_VJOY=1` | a vJoy device counts like any controller |
 | `PSPRECOMP_SPLIT_CHASECAM=1` | always the chase camera for players 2 to 4 |
 | `PSPRECOMP_SPLIT_NOWALL=1` | the eye may go through walls |
 | `PSPRECOMP_SPLIT_POPUPS_OLD=1` | damage numbers, hit words and messages placed for player 1's camera only |
+| `PSPRECOMP_SPLIT_RING_OLD=1`, `PSPRECOMP_SPLIT_LINES_OLD=1`, `PSPRECOMP_SPLIT_TIND_OLD=1` | the lock-on ring, the target lines, the crystal of player 1 in every view |
+| `PSPRECOMP_SPLIT_XCAM_OLD=1` | players 3 and 4: camera beside the fighter, not turned by their controller |
+| `PSPRECOMP_SPLIT_FXCULL_OLD=1` | effects outside player 1's camera are missing in the other views |
 | `PSPRECOMP_SPLIT_PARTNERS_OLD=1` | free places on player 1's side stay in reserve instead of becoming CPU partners |
 | `PSPRECOMP_SPLIT_PAUSE_OLD=1` | the pause menu in the last view's cell |
 | `PSPRECOMP_SPLIT_BURST_OLD=1` | an EX Burst's commands bright for player 1 only |
@@ -102,4 +126,4 @@ are traded. `PSPRECOMP_REPLAY_LOG=1` adds pictures and game frames a second.
 
 Testing without controllers: the debug socket's `P <player 2..4> <buttons hex> <x> <y> <ms>` holds a local player's buttons and left stick.
 `PSPRECOMP_TEST_VPADS=<1..4>` connects that many virtual controllers, driven by `J <1..4> <buttons hex> <x> <y> <ms>`, so that the real
-controller path is used too. `J <1..4> off` and `on` unplug and connect one.
+controller path is used too. `J <1..4> off` and `on` unplug and connect one. `K <down|up> <key>` is a key of the keyboard (SDL's key names).

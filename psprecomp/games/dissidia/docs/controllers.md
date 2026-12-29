@@ -9,24 +9,28 @@ Code: `runtime/src/psp_padmap.cpp` (layouts, identification, database, Steam han
 
 **Controller Layout** (Controls > Controller Layout) and **Keyboard Controls** (Controls > Keyboard Controls). One row per action: the 12 PSP
 buttons (Cross, Circle, Square, Triangle, L, R, Start, Select, D-pad), R2 (below), the camera re-center and the six two-button moves (Dodge = R + Cross, Dash =
-R + Triangle, EX Mode = R + Square, Summon = R + Circle, Brave assist = L + Circle, HP assist = L + Square). The value is the button / key that does
-it now. Press Cross (confirm, or click / touch the row): a dialog asks for the button, trigger or key. Whatever is pressed next is the new binding.
+R + Triangle, EX Mode = R + Square, Summon = R + Circle, Brave assist = L + Circle, HP assist = L + Square) and the lock-on actions (Lock left, Lock
+right, both with hold = EX core; Lock nearest; Lock EX / summon core; Enemy list, held; [tag-team.md](tag-team.md)). The value is the button / key that does
+it now. Press Cross (confirm, or click / touch the row): a dialog asks for the button, trigger or key. A controller binding is made when the button is let go; a second button pressed while the first is held makes a **pair** (both must be down).
 
 - **Conflicts swap.** A button that already did something else takes the old button of the action being edited (Cross <- X: X was Square, so A, which
   was Cross, becomes Square). When the action had no button of its own (Dodge on a pad without a trigger binding) the other action is left unbound
   and the info row says so ("Square is now unbound"). An action with several buttons (L = LB and LT by default) gives all of them up; the first takes
   over the other action.
-- **Triggers** are inputs like any other (LT, RT; L2 / R2 / ZL / ZR by pad type): by default LT = Dodge and RT = Dash (the launcher's
-  `PSPRECOMP_PAD_L2=R+CROSS` / `_R2=R+TRIANGLE`), LB / RB = L / R, R3 = camera re-center. The chord actions can sit on any button, so "L2 / R2 / R3
-  extras" and the chord moves are all rows of the same list. Controls > L / R Buttons and `PSPRECOMP_SWAP_AB` / `PSPRECOMP_PAD_L2` / `_R2` only change the
-  defaults the layout starts from; Reset to Default goes back to them.
+- **Triggers** are inputs like any other (LT, RT; L2 / R2 / ZL / ZR by pad type): by default they are Lock left / Lock right (both: nearest; held: EX core),
+  LB / RB = L / R, R3 = camera re-center. Dodge and Dash have no button of their own by default: R + Cross / R + Triangle (keys D / F), or bind them. The
+  chord actions can sit on any button. Controls > L / R Buttons and `PSPRECOMP_SWAP_AB` / `PSPRECOMP_PAD_L2` / `_R2` only change the defaults the layout
+  starts from (a trigger set to anything but Dodge / Dash there keeps it); Reset to Default goes back to them. With L / R Buttons = Triggers the shoulders
+  take the lock. Keys: G / H = lock left / right, T = nearest, Y = core; a saved keyboard map gets them where the key is free.
+- **Extra buttons** (back buttons, paddles): SDL's paddles and Misc button, and raw joystick buttons the controller mapping does not name (`extra1`...),
+  can be bound like any other, alone or as a pair. An Android key code SDL has no button for does not reach the game at all.
 - **R2** is the development kit's second right shoulder button (PSP pad bit 0x0800). Only mods read it (Emendatus, [xdelta-mods.md](xdelta-mods.md)),
   so it is unbound by default; while such a mod is on its default is the left stick click (L3) and the R key. A keyboard map the player already changed is
   saved whole and gets no R: bind it on the Keyboard Controls page. It can be bound like any action, `R2` is a name `PSPRECOMP_PAD_L2` / `_R2` take, and
   the touch controls offer it as a button of a combination (Edit Touch Controls > Add Combo). It counts like L / R for the chord window.
 - **Reset to Default** (last row of each page) clears the saved layout of that controller / of the keyboard.
 - **Saved per controller.** `settings.ini`: `pad.<SDL GUID>=<input>:<hex mask>,...` (only the inputs that differ from the default; input names are SDL's:
-  `a`, `leftshoulder`, `lefttrigger`, `misc1`, `paddle1` ...) and, for the keyboard, `keymap=<hex keycode>:<hex mask>,...` (the whole map once it was
+  `a`, `leftshoulder`, `lefttrigger`, `misc1`, `paddle1` ..., `extraN`; a pair is `a+b:<mask>`) and, for the keyboard, `keymap=<hex keycode>:<hex mask>,...` (the whole map once it was
   changed). The GUID identifies the model (bus, VID / PID, version, name), so two identical pads share a layout and an unknown pad gets its own the first
   time it is edited. The page edits the controller Player 1 uses (the one used last, else the first allowed; Player 1 Controller picks one).
 - **Keyboards of other languages.** A key is known by the character it types, so the default keys are where these letters are. A key that types nothing

@@ -115,11 +115,15 @@ Not yet run: the GitHub workflow, and an update against a real release.
 
 - **Touch controls**: shown after the first touch (Auto), hidden when a controller button is pressed; Settings > Controls > Touch Controls
   (Auto / On / Off). The menu button at the top opens the Settings menu; a built-in or Bluetooth pad works as usual.
-- **Move buttons**: Dodge (R + Cross), Dash (R + Triangle), BRV and HP assist (L + Circle / L + Square) and EX (R + Square: EX Mode, then the EX move, labelled EX ATK).
-  Each shows only while the fighter can use the move and takes no touches while hidden (a touch there turns the camera). Someone who only watches an online fight gets none. Dodge, Dash and the EX move go away only after
-  0.25 s without it, so they do not flicker during a combo; a button under a finger stays until the finger lifts. The game decides what is usable:
+- **Battle buttons**: Dodge (R + Cross), Dash (R + Triangle), BRV and HP assist (L + Circle / L + Square), EX (R + Square: EX Mode, then the EX move, labelled EX ATK)
+  and, at the bottom of the screen (beside Select and Start; on a tall screen left of Dodge), Lock left, nearest and right (a tap switches when the finger lifts, held 0.3 s they lock the EX / summon core; [tag-team.md](../games/dissidia/docs/tag-team.md)). With one opponent there is one lock button and it is L (lock off / on); the three come with a second enemy (`PSPRECOMP_TOUCH_ONELOCK_OLD=1`: always three; check `sp_touch_onelock`). Shown only in a battle, always at their place, grey while unusable
+  (a touch on a grey one does nothing, all are grey in a cut-in), pressable the moment they light; hidden in the pause menu, the online one too. Someone who only watches an online fight gets none. Icons; the assist and EX buttons keep their words.
+  A tap on a card of the TAG-IN window (with Select held) or of the enemy list picks it. The game decides what is usable:
   `games/dissidia/runtime/touch_moves.cpp` asks its own tests each logic step ([ex-assist.md](../games/dissidia/docs/battle-engine/ex-assist.md) 4.3).
   They are ordinary controls in the editor (move, size, opacity, hide); a layout saved before they existed gets them at their default places.
+- **D-pad**: hidden while a fight runs (it only turns the camera there, which a drag on the right half does) and back in menus and the pause menu; its place then takes the
+  floating stick. Settings > Controls > **D-Pad in Battle** (default Off, saved as `touch_dpad_battle`, `PSPRECOMP_TOUCH_DPAD_BATTLE=1`) keeps it on the screen. Someone who only
+  watches a fight keeps it. Check: `sp_touch_dpad`. It sits in the lower left corner, level with the face buttons.
 - **Customising the touch controls**: Settings > Controls > Edit Touch Controls opens a layout editor drawn over the game. Drag any control (stick, d-pad,
   Triangle / Circle / Cross / Square, L, R, Start, Select, menu) to move it; tap one to select it, then change its **size** and **opacity**, or
   **hide** it (a hidden control ignores touches). **Add combo** creates a round button that presses several PSP buttons at once (pick any of Up, Down,
@@ -134,11 +138,11 @@ Not yet run: the GitHub workflow, and an update against a real release.
   `PSPRECOMP_TALL_SCREEN`; Off gives the 16:9 picture in the middle and the normal touch layout), the picture **fills the whole screen**, like Ultrawide does for wide screens but vertically. In battle (from the
   moment the fight runs until it is over: summons and the pause menu included) the game's own 480x272 picture is in the middle of the
   screen, full width, and the 3D scene goes on above and below it; the HUD is moved to the edges: the portraits, HP / Bravery bars and
-  gauges to the bottom edge, the buff / EX / assist icons, multipliers and move names to the top (under L / R); the lock-on ring stays
+  gauges to the bottom edge, the buff / EX / assist icons, multipliers and move names to the top corners (below a control an edited layout puts there); the lock-on ring stays
   on the opponent. The game's glow is carried into the extra rows (mirrored from the picture's edge) so they are not darker, and
   full-screen darkening (summons, EX moves) covers the whole screen. Menus and other 2D screens are at the top of the screen (black
-  below); the Settings screen itself fills the whole screen (its lists grow taller). The controls get their own layout, like a controller: L, Select, menu, Start and R along the top edge; the d-pad and the stick
-  side by side on the left and the face buttons on the right, just above the HUD strip at the bottom. This layout is edited and saved
+  below); the Settings screen itself fills the whole screen (its lists grow taller). The controls get their own layout round the two thumbs, just above the HUD strip at the bottom: on the right the face
+  buttons with the battle buttons in an arc and R above them, on the left the d-pad and the stick with L above them; Select, menu and Start along the top edge. This layout is edited and saved
   separately (`touch_layout_tall.txt`; Reset in the editor brings back the defaults): folding or unfolding the phone switches between the
   two layouts. With Touch Controls set to Off the picture stays 16:9 in the middle; `PSPRECOMP_TALL_FILL=0` keeps the tall layout but
   shows only the 480x272 picture; `PSPRECOMP_TALL_HUD=0` leaves the HUD on the centred picture (needed by `battle_test.py`, which finds
@@ -147,11 +151,19 @@ Not yet run: the GitHub workflow, and an update against a real release.
   unchanged).
 - **Frame rate / render scale**: Settings > Display (frame rate) and Settings > Graphics (render scale). 30 fps is the PSP's own rate; the 120 fps mode needs a fast device. Rooted devices can set the
   CPU governor to `performance` for steadier clocks.
-- **GPU drivers (Adreno phones)**: the Settings > Drivers tab (shown only on devices that can use it: an Adreno GPU). **GPU Driver** picks the Vulkan driver (System default, or a downloaded
-  one); **Download Driver** loads a live list of community Mesa Turnip builds (GitHub releases of `K11MCH1/AdrenoToolsDrivers`), Cross downloads and
-  installs the one shown and selects it; **Delete Driver** removes the selected one. Takes effect at the next start and needs Graphics API: Vulkan.
-  A driver that crashes while Vulkan starts is skipped on the next start. Drivers are stored in the app's private storage (not the game folder).
-  Ray-Traced Shadows needs a driver with `VK_KHR_ray_query` (the Adreno 740's own driver has it).
+- **GPU drivers**: the Settings > Drivers tab. **GPU Driver** picks the Vulkan driver (System default, or an installed one). **Download Driver** loads a
+  live list of community builds for the phone's chip from GitHub releases; Cross downloads, installs and selects the one shown.
+  **Add From File** installs an adrenotools package (.zip) from the phone's storage, for any chip. **Compare Drivers** measures the drivers one after
+  the other ([GRAPHICS.md](GRAPHICS.md), "Compare Drivers"). **Delete Driver** removes the selected one. Takes effect at the next start and needs
+  Graphics API: Vulkan. A driver that crashes while Vulkan starts is skipped on the next start. Drivers are stored in the app's private storage
+  (not the game folder). Ray-Traced Shadows needs a driver with `VK_KHR_ray_query` (the Adreno 740's own driver has it).
+
+  | Chip | Download list (`feeds_for`, `psp_gpu_driver.cpp`) |
+  |---|---|
+  | Adreno | Mesa Turnip and Qualcomm builds: `K11MCH1/AdrenoToolsDrivers`, `StevenMXZ/freedreno_turnip-CI`, `MrPurple666/purple-turnip`, `whitebelyash/freedreno_turnip-CI` |
+  | PowerVR in the Tensor G5 / G6 (Pixel 10, 11) | FreePVR: `freesilicon/mesa` (experimental, Android 15 or newer) |
+  | Mali-G925 | PanVK: `adesyaefull/panvk-kbase-android-g925-release` (experimental; never tried here, no such phone) |
+  | others, Samsung Xclipse too | none known: Add From File only |
 - **Preparing graphics**: with Graphics API: Vulkan the game compiles its shaders for the phone once. After a first start or an update a progress
   screen ("Preparing graphics", a bar and a count) runs before the game; later starts skip it. The shaders are the pack in the APK
   (`assets/shaders.pack`, built from `android/shaders/`); the compiled results are the SPIR-V cache in `<game folder>/vk_cache`. Anything the pack

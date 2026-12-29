@@ -40,6 +40,7 @@
 #include "menu_layer.h"
 #include "psp_debug_cam.h"
 #include "psp_env_hot.h"
+#include "psp_padmap.h"
 #include "psp_mem_report.h"
 #include "psp_perfline.h"
 #include "psp_memory.h"
@@ -54,7 +55,7 @@
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
 uint32_t dissidia_rb_battle_phase();   // rollback.cpp: 3 = the fight itself
 extern uint32_t g_dissidia_entr_actor, g_dissidia_entr_shown; extern float g_dissidia_entr_until; extern bool g_dissidia_entr_tight;   // camera.cpp: the close-up of a tag-in / a banter
-bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax);   // tagteam.cpp
+bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax, float* at = nullptr);   // tagteam.cpp
 float dissidia_stage_clear(const float* from, const float* to, float radius); extern float g_dissidia_shown_eye[3];   // camera.cpp: the battle camera's eye
 int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max);   // tagteam.cpp
 bool dissidia_tagteam_killcam();   // tagteam.cpp
@@ -69,6 +70,7 @@ float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per b
 #include "psp_ge_draw.h"
 #include "psp_screenfx.h"
 #include "psp_present_sync.h"
+#include "psp_render_queue.h"
 #include "psp_replay.h"
 void ge_texture_want_ids(bool on);   // psp_ge_texture.h (needs GL types)
 void ge_texture_trim(uint32_t unused, size_t keep_bytes);
@@ -970,6 +972,7 @@ bool human_jecht(uint32_t a) {
 // Only while the human player is Jecht; the other buttons and the stick pass through.
 constexpr uint32_t GRID_MASK = 0x2000u | 0x8000u;
 }  // namespace
+uint32_t dissidia_lock_pad(int player, uint32_t raw);   // lockhold.cpp
 uint32_t dissidia_walk_filter(uint32_t buttons);   // direct_battle.cpp
 uint32_t dissidia_tagteam_solo_buttons(uint32_t buttons);   // tagteam.cpp: the offline Free-for-all's tag-in menu
 uint32_t dissidia_tagteam_pad(uint32_t raw);        // tagteam.cpp: the tag swap button
@@ -977,8 +980,9 @@ uint32_t dissidia_tagteam_menu_pad(uint32_t raw);   // tagteam_menu.cpp: the CPU
 uint32_t dissidia_training_pad(uint32_t raw);   // training.cpp: Training mode's options panel takes the pad while it is open
 bool dissidia_training_ai_skip(uint32_t brain);
 void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint32_t f[4], int idle, float age);
-void dissidia_rumble_frame(uint8_t* rdram, bool running);   // rumble.cpp
-void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool running);   // touch_moves.cpp
+void dissidia_rumble_frame(uint8_t* rdram, bool running, bool paused);   // rumble.cpp
+void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool running, bool scene);   // touch_moves.cpp
+int dissidia_ttnet_pause_menu(int* sel);   // tagteam_net.cpp: the online pause menu (0 closed)
 void dissidia_cheats_frame(uint8_t* rdram);   // cheats.cpp
 void dissidia_achievements_frame(float ticks);   // achievements.cpp
 void dissidia_saveguard_frame(uint8_t* rdram);   // saveguard.cpp
@@ -986,7 +990,14 @@ void dissidia_split_burst_code(bool in);   // tagteam.cpp
 void dissidia_training_overlay(bool paused_hint); bool dissidia_training_paused();
 uint32_t dissidia_roster_pad(uint32_t raw); void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx);
 namespace {
+uint32_t pad_chain(uint32_t raw);
+// The registered button filter: the lock-on buttons become their command first (lockhold.cpp); it passes the chain untouched.
 uint32_t jecht_grid_filter(uint32_t raw) {
+    raw = dissidia_lock_pad(0, raw);
+    const uint32_t cmd = raw & 0x0F000000u;
+    return pad_chain(raw & ~cmd) | cmd;
+}
+uint32_t pad_chain(uint32_t raw) {
     static const bool chain_log = ENV_HOT("PSPRECOMP_PADCHAIN_LOG") != nullptr;   // debug: each filter's output while a button is down
     const uint32_t r0 = raw;
     raw = dissidia_walk_filter(raw);   // direct_battle.cpp: test-only pad record / replay of the menu walk (a no-op unless asked for)
@@ -1420,6 +1431,8 @@ void dissidia_step_run_between(uint8_t* rdram, recomp_context* ctx) {
     if (!f) return;
     recomp_context c = *ctx;
     if (!old && l30_active()) g_step_forced = g_l30_logic_now ? 2.0f : 0.0f;
+    static const bool drawn = ENV_HOT("PSPRECOMP_TTRB_TEST_STEPDRAWN") != nullptr;   // test aid (mp_rb_loadstep90): the clock just decided that the coming pass is a drawn-only one
+    if (drawn && l30_active()) { g_l30_next_logic = false; g_l30_dec_frame = g_l30_frame; }
     f(rdram, &c);
     g_step_forced = -1.0f;
 }
@@ -1659,6 +1672,20 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const int vrr_cap = psp_present_cap_fps();   // VRR: a cap above what the display can show runs like Unlocked, just under its rate
         psp_display_set_unlocked(((unlocked_cfg && rate == 240) || (vrr_cap > 0 && rate > vrr_cap)) && g_unlock_ok && l30_active() && l30_clock_paced() && !g_scope_all);
     }
+    // At 30 fps in a fight with rollback too: a list still waiting at the rollback calls into model blocks the re-simulation may have rebuilt (a tag-in's body), and ran into data.
+    static const bool rblist_old = ENV_HOT("PSPRECOMP_ROLLBACK_LISTLATE_OLD") != nullptr;
+    const bool rb_list = !g_replay && g_rate <= 30 && !rblist_old && dissidia_rb_tracking();
+    // There the wait ends early by what the page flip and the list take, so the list is drawn when the next frame begins and may roll back: a rollback
+    // waited for the whole list, handed over just before it. Never so early that the frame's own work does not fit any more.
+    static const bool lead_old = ENV_HOT("PSPRECOMP_ROLLBACK_LISTLEAD_OLD") != nullptr;
+    static double lead = 0, work = 0, tick = 0, flip = 0;   // ms: how early, a frame's work, when the frame began, the page flip
+    if (rb_list && !lead_old) {
+        const double need = flip + render_queue_list_ms() + 1.0;
+        work += (std::clamp(l30_now_ms() - tick, 0.0, 33.0) - work) * 0.1;
+        lead += (need - lead) * (need > lead ? 0.1 : 0.02);   // (slowly: the pictures come at an even pace)
+        lead = std::clamp(std::min(lead, 1000.0 / 30.0 - work - 3.0), 0.0, 14.0);
+        psp_display_lead(lead);
+    } else lead = 0;
     psp_display_defer(g_replay);   // frame replay: the wait comes at the end of this hook, after the list of the frame that just ran
     {   // generated frames only while the fight runs: not paused, on the world map, in an EX Burst or while the game holds the
         // fight (a summon cut-in): parts of their HUD are drawn with the scene (docs/battle-engine/camera-hud.md)
@@ -1676,7 +1703,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         psp_display_set_clock_fight(fg_fight_phase() && g_rate > 30 && l30_active() && l30_clock_paced() && !g_hud_pause_hold && !on_world_map());
     }
     g_orig_frame_end(rdram, ctx);
-    psp_display_defer(false);
+    psp_display_defer(false); psp_display_lead(0);
     psp_netplay_frame_end(net_fight());
     g_play_ms += 1000.0 / static_cast<double>(std::max(30, g_rate));
     input_debug_frame();
@@ -1693,10 +1720,12 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_cheats_frame(rdram);   // cheats.cpp: Settings > Cheats
     dissidia_achievements_frame(overlay_id() == 1 ? g_logic_step : g_ticks);   // achievements.cpp: RetroAchievements
     dissidia_saveguard_frame(rdram);   // saveguard.cpp: a battle never changes a loadout in the save
-    dissidia_rumble_frame(rdram, battle_running() && g_battle_age > 0.f);   // rumble.cpp: controller vibration on hits / breaks / KOs (view only)
-    if (!battle_running() || g_logic_step > 0.f) {   // touch_moves.cpp: which on-screen move buttons to offer (view only)
+    dissidia_rumble_frame(rdram, battle_running() && g_battle_age > 0.f, g_hud_pause_hold);   // rumble.cpp: controller vibration on hits / breaks / KOs (view only)
+    {   // touch_moves.cpp: which on-screen move buttons to offer (view only); at once when a pause menu opens, else with each logic step
         const uint32_t mgr = r32(UI_MGR_PTR);
-        dissidia_touch_moves_frame(rdram, ctx, battle_running() && g_battle_age > 0.f && !(ok(mgr) && g_ram[psp_off((mgr + 34u))] != 0));
+        const bool menu = (ok(mgr) && g_ram[psp_off((mgr + 34u))] != 0) || dissidia_ttnet_pause_menu(nullptr) != 0;
+        if (menu || !battle_running() || g_logic_step > 0.f)
+            dissidia_touch_moves_frame(rdram, ctx, battle_running() && g_battle_age > 0.f && !menu, overlay_id() == 1 && !menu && !g_hud_pause_hold);
     }
     dissidia_spectate_frame(battle_running(), g_battle_age, ctx);   // spectate.cpp: copy-only state collection for the spectator site (online matches only)
     {   // Training mode (training.cpp; inert unless Battle Mode > Training was chosen): the fighters, the frames since one stepped (the pause menu) and the fight's age
@@ -1901,10 +1930,10 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
             fx_log_window();
         }
     }
-    // At 30 fps in a fight with rollback too: a list still waiting at the rollback calls into model blocks the re-simulation may have rebuilt (a tag-in's body), and ran into data.
-    static const bool rblist_old = ENV_HOT("PSPRECOMP_ROLLBACK_LISTLATE_OLD") != nullptr;
-    if (g_replay || (g_rate <= 30 && !rblist_old && dissidia_rb_tracking())) hand_over_list(rdram, ctx);
+    if (g_replay || rb_list) hand_over_list(rdram, ctx);
+    flip = l30_now_ms() - psp_display_wait_end_ms();
     if (g_rv_pass == 0) psp_display_deferred_wait();   // (the other views of a gameplay frame follow it at once)
+    tick = l30_now_ms();
 }
 
 // The 2D layer's root task (FUN_088D15BC -> FUN_088CED50 -> FUN_088D16F4: the battle HUD and the other UI): the GU
@@ -3708,6 +3737,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if (g_orig_pressed) psp_dispatch_register(PRESSED, pressed_hook);
     if (const char* g = ENV_HOT("PSPRECOMP_JECHT_GRID"); g && g[0] == '0') g_jecht_grid = false;
     psp_ctrl_set_filter(jecht_grid_filter);
+    if (!ENV_HOT("PSPRECOMP_LOCKON_OLD")) padmap::set_lock_defaults(true);   // the triggers switch the lock-on
     // Button chord window: ordinary combat only. Not in menus, the pause menu, outside the fight, or during an EX
     // Burst, where a press held back, merged or lost in the window matters.
     psp_ctrl_set_chord_gate([]() -> bool {

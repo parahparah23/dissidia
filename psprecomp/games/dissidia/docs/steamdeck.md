@@ -278,13 +278,14 @@ through Steam Input. SDL ships a mapping for that device, so the mapping below a
 | Circle | B (right) | Z |
 | Square | X (left) | A |
 | Triangle | Y (top) | S |
-| L / R | L1 / R1 (bumpers), or L2 / R2 (triggers) past 50% | Q / W |
+| L / R | L1 / R1 (bumpers) | Q / W |
+| Lock left / right (both: nearest; held: EX core) | L2 / R2 (triggers) | G / H |
 | Start / Select | Menu (Start) / View (Back) | Space / Tab |
 
 This is the same layout the Mac build uses (confirmed there with a physical controller: everything mapped
 correctly). On the Deck the physical buttons are labelled the same way (A bottom, B right, X left, Y top). Back
-paddles (L4/R4/L5/R5), trackpads, gyro and the Steam/QAM buttons are not read by the game; bind them in Steam
-Input to any of the buttons above if you want them.
+paddles (L4/R4/L5/R5), trackpads, gyro and the Steam/QAM buttons do nothing by default; bind them in Steam
+Input to any of the buttons above (paddles that reach the game as such can also be bound in Settings > Controls).
 
 * `run.sh --swap-ab` (`PSPRECOMP_SWAP_AB=1`) swaps Cross/Circle on the pad (A becomes Circle, B Cross): for
   Nintendo-style layouts or if you want confirm on the right-hand button. In `play.sh` add it as a Launch Option.

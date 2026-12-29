@@ -6,6 +6,7 @@
 #include "psp_settings.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -25,13 +26,16 @@ const Action kActions[] = {
     {"dodge", "Dodge (R + Cross)", K_R | K_CROSS},          {"dash", "Dash (R + Triangle)", K_R | K_TRI},
     {"exmode", "EX Mode (R + Square)", K_R | K_SQUARE},     {"summon", "Summon (R + Circle)", K_R | K_CIRCLE},
     {"brave", "Brave assist (L + Circle)", K_L | K_CIRCLE}, {"hpassist", "HP assist (L + Square)", K_L | K_SQUARE},
+    {"lockl", "Lock left (hold: core)", K_LOCK_L},          {"lockr", "Lock right (hold: core)", K_LOCK_R},
+    {"locknear", "Lock nearest enemy", K_LOCK_NEAR},        {"lockcore", "Lock EX / summon core", K_LOCK_CORE},
+    {"locklist", "Enemy list (hold)", K_LOCK_LIST},
 };
 const int kNumActions = int(sizeof kActions / sizeof *kActions);
 const int kNumBasic = 13;
 
 namespace {
 std::mutex g_mu;
-bool g_swap_ab = false, g_lr = false, g_r2_on = false;
+bool g_swap_ab = false, g_lr = false, g_r2_on = false, g_lock_on = false;
 uint32_t g_l2 = K_L, g_r2 = K_R;
 std::map<std::string, Layout> g_layouts;
 std::string g_vr_guid;
@@ -42,11 +46,13 @@ std::string saved(const std::string& key) { return psp_settings_saved_value(key.
 const char* input_id(int i) {   // the name used in settings.ini
     if (i == I_LT) return "lefttrigger";
     if (i == I_RT) return "righttrigger";
+    if (i >= I_X0) { static const auto names = [] { std::array<std::string, N_EXTRA> a; for (int k = 0; k < N_EXTRA; ++k) a[size_t(k)] = "extra" + std::to_string(k); return a; }(); return names[size_t(i - I_X0)].c_str(); }
     return SDL_GameControllerGetStringForButton(SDL_GameControllerButton(i));
 }
 int input_from_id(const std::string& s) {
     if (s == "lefttrigger") return I_LT;
     if (s == "righttrigger") return I_RT;
+    if (s.rfind("extra", 0) == 0) { const int k = std::atoi(s.c_str() + 5); return k >= 0 && k < N_EXTRA ? I_X0 + k : -1; }
     const SDL_GameControllerButton b = SDL_GameControllerGetButtonFromString(s.c_str());
     return b == SDL_CONTROLLER_BUTTON_INVALID ? -1 : int(b);
 }
@@ -67,6 +73,12 @@ Layout make_default(const std::string& guid = "") {
     l.in[SDL_CONTROLLER_BUTTON_RIGHTSTICK] = CAM;
     l.in[I_LT] = g_lr ? K_L : g_l2;
     l.in[I_RT] = g_lr ? K_R : g_r2;
+    // Lock-on: the triggers (or, with L / R there, the shoulders) switch the lock. The old launchers' Dodge / Dash on the triggers is not kept.
+    if (g_lock_on && g_lr) { l.in[SDL_CONTROLLER_BUTTON_LEFTSHOULDER] = K_LOCK_L; l.in[SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] = K_LOCK_R; }
+    else if (g_lock_on) {
+        if (g_l2 == K_L || g_l2 == (K_R | K_CROSS)) l.in[I_LT] = K_LOCK_L;
+        if (g_r2 == K_R || g_r2 == (K_R | K_TRI)) l.in[I_RT] = K_LOCK_R;
+    }
     if (g_r2_on) l.in[SDL_CONTROLLER_BUTTON_LEFTSTICK] = K_R2;
     if (!guid.empty() && guid == g_vr_guid) {
         l.in[SDL_CONTROLLER_BUTTON_LEFTSHOULDER] = K_L; l.in[SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] = K_R;
@@ -83,10 +95,13 @@ std::string layout_to_string(const Layout& l, const std::string& guid) {   // on
             std::snprintf(b, sizeof b, "%s%s:%x", s.empty() ? "" : ",", input_id(i), unsigned(l.in[i]));
             s += b;
         }
+    for (const Chord& c : l.chord)
+        if (c.mask) { char b[80]; std::snprintf(b, sizeof b, "%s%s+%s:%x", s.empty() ? "" : ",", input_id(c.a), input_id(c.b), unsigned(c.mask)); s += b; }
     return s;
 }
 Layout string_to_layout(const std::string& s, const std::string& guid) {
     Layout l = make_default(guid);
+    int nc = 0;
     size_t p = 0;
     while (p < s.size()) {
         size_t e = s.find(',', p);
@@ -94,8 +109,12 @@ Layout string_to_layout(const std::string& s, const std::string& guid) {
         const std::string item = s.substr(p, e - p);
         const size_t c = item.find(':');
         if (c != std::string::npos) {
-            const int in = input_from_id(item.substr(0, c));
-            if (in >= 0) l.in[in] = uint32_t(std::strtoul(item.c_str() + c + 1, nullptr, 16));
+            const std::string what = item.substr(0, c);
+            const uint32_t m = uint32_t(std::strtoul(item.c_str() + c + 1, nullptr, 16));
+            if (const size_t plus = what.find('+'); plus != std::string::npos) {
+                const int a = input_from_id(what.substr(0, plus)), b = input_from_id(what.substr(plus + 1));
+                if (a >= 0 && b >= 0 && a != b && nc < N_CHORDS) l.chord[nc++] = {uint8_t(a), uint8_t(b), m};
+            } else if (const int in = input_from_id(what); in >= 0) l.in[in] = m;
         }
         p = e + 1;
     }
@@ -110,6 +129,7 @@ std::vector<KeyBind> default_keys() {
             // One key for a move that takes two buttons at once (both go down in the same pad read, which the game needs: R held first blocks instead).
             {SDLK_d, K_R | K_CROSS}, {SDLK_f, K_R | K_TRI}, {SDLK_e, K_R | K_SQUARE}, {SDLK_v, K_R | K_CIRCLE},
             {SDLK_1, K_L | K_CIRCLE}, {SDLK_2, K_L | K_SQUARE}, {SDLK_c, CAM}};
+    if (g_lock_on) keys.insert(keys.end(), {{SDLK_g, K_LOCK_L}, {SDLK_h, K_LOCK_R}, {SDLK_t, K_LOCK_NEAR}, {SDLK_y, K_LOCK_CORE}});
     if (g_r2_on) keys.push_back({SDLK_r, K_R2});
     return keys;
 }
@@ -133,7 +153,11 @@ void load_keys_locked() {
         }
         p = e + 1;
     }
-    if (!v.empty()) g_keys = v;
+    if (!v.empty()) {
+        for (const KeyBind& d : g_keys)
+            if ((d.mask & K_LOCK_ALL) && std::none_of(v.begin(), v.end(), [&](const KeyBind& b) { return b.key == d.key || b.mask == d.mask; })) v.push_back(d);
+        g_keys = v;
+    }
 }
 void save_keys_locked() {
     const std::vector<KeyBind> d = default_keys();
@@ -161,6 +185,12 @@ void set_defaults(bool swap_ab, bool lr_triggers, uint32_t l2, uint32_t r2) {
     g_layouts.clear();
 }
 void set_vr_pad(const std::string& guid) { std::lock_guard<std::mutex> lk(g_mu); g_vr_guid = guid; g_layouts.erase(guid); }   // (called from the render thread)
+void set_lock_defaults(bool on) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_lock_on == on) return;
+    g_lock_on = on;
+    g_layouts.clear(); g_keys_loaded = false;
+}
 void set_r2_default(bool on) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_r2_on = on;
@@ -190,6 +220,7 @@ std::string bind(const std::string& guid, int action, int input) {
     l.in[input] = m;
     bool first = true;
     for (int o : old) { if (o == input) continue; l.in[o] = first ? displaced : 0; first = false; }
+    for (Chord& c : l.chord) if (c.mask == m) c = {};
     std::string note;
     if (displaced && displaced != m) {
         bool still = false;
@@ -200,6 +231,22 @@ std::string bind(const std::string& guid, int action, int input) {
     psp_settings_save_value(("pad." + guid).c_str(), layout_to_string(l, guid));
     std::fprintf(stderr, "[PAD] layout %s: %s <- %s%s%s\n", guid.c_str(), kActions[action].label, input_id(input), note.empty() ? "" : " (", note.empty() ? "" : (note + ")").c_str());
     return note;
+}
+std::string bind_chord(const std::string& guid, int action, int a, int b) {
+    if (action < 0 || action >= kNumActions || a < 0 || b < 0 || a >= N_INPUTS || b >= N_INPUTS || a == b) return "";
+    Layout l = layout(guid);
+    std::lock_guard<std::mutex> lk(g_mu);
+    const uint32_t m = kActions[action].mask;
+    for (Chord& c : l.chord) if (c.mask == m || (c.a == a && c.b == b) || (c.a == b && c.b == a)) c = {};
+    Chord* place = nullptr;
+    for (Chord& c : l.chord) if (!c.mask) { place = &c; break; }
+    if (!place) return "No room for another button pair";
+    *place = {uint8_t(a), uint8_t(b), m};
+    for (int i = 0; i < N_INPUTS; ++i) if (l.in[i] == m) l.in[i] = 0;   // the pair replaces the action's single button
+    g_layouts[guid] = l;
+    psp_settings_save_value(("pad." + guid).c_str(), layout_to_string(l, guid));
+    std::fprintf(stderr, "[PAD] layout %s: %s <- %s + %s\n", guid.c_str(), kActions[action].label, input_id(a), input_id(b));
+    return "";
 }
 void reset(const std::string& guid) {
     std::lock_guard<std::mutex> lk(g_mu);
@@ -224,6 +271,7 @@ std::string input_name(int input, int style, bool deck, int type, const std::str
     static const char* const dk[] = {"A", "B", "X", "Y", "View", "Steam", "Menu", "L3", "R3", "L1", "R1", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "QAM", "R4", "L4", "R5", "L5", "Touchpad"};
     if (input == I_LT) return style == PSP_PROMPT_PLAYSTATION || deck ? "L2" : style == PSP_PROMPT_NINTENDO ? "ZL" : "LT";
     if (input == I_RT) return style == PSP_PROMPT_PLAYSTATION || deck ? "R2" : style == PSP_PROMPT_NINTENDO ? "ZR" : "RT";
+    if (input >= I_X0 && input < N_INPUTS) return "Extra " + std::to_string(input - I_X0 + 1);
     if (input < 0 || input >= SDL_CONTROLLER_BUTTON_MAX) return "?";
     if (style == PSP_PROMPT_PLAYSTATION && !deck) {   // what Share and Options are called on the other PlayStation pads
         if (input == SDL_CONTROLLER_BUTTON_BACK && type == SDL_CONTROLLER_TYPE_PS5) return "Create";
@@ -241,7 +289,8 @@ std::string mask_name(uint32_t mask) {
     const int a = action_of_mask(mask);
     if (a >= 0) return kActions[a].label;
     static const struct { uint32_t bit; const char* n; } nm[] = {{K_L, "L"}, {K_R, "R"}, {K_R2, "R2"}, {K_UP, "Up"}, {K_DOWN, "Down"}, {K_LEFT, "Left"}, {K_RIGHT, "Right"},
-        {K_CROSS, "Cross"}, {K_CIRCLE, "Circle"}, {K_SQUARE, "Square"}, {K_TRI, "Triangle"}, {K_START, "Start"}, {K_SELECT, "Select"}};
+        {K_CROSS, "Cross"}, {K_CIRCLE, "Circle"}, {K_SQUARE, "Square"}, {K_TRI, "Triangle"}, {K_START, "Start"}, {K_SELECT, "Select"},
+        {K_LOCK_L, "Lock left"}, {K_LOCK_R, "Lock right"}, {K_LOCK_LNOW, "Lock left"}, {K_LOCK_RNOW, "Lock right"}, {K_LOCK_NEAR, "Lock nearest"}, {K_LOCK_CORE, "Lock core"}, {K_LOCK_LIST, "Enemy list"}};
     std::string r;
     for (auto& e : nm) if (mask & e.bit) { if (!r.empty()) r += " + "; r += e.n; }
     if (mask & CAM) r += r.empty() ? "Camera re-center" : " + Camera";
@@ -258,7 +307,9 @@ int input_for(const Layout& l, uint32_t mask) {
 std::string describe(const Layout& l, int action, int style, bool deck, int type, const std::string& guid) {
     std::string s;
     for (int i = 0; i < N_INPUTS; ++i)
-        if (l.in[i] == kActions[action].mask) { if (!s.empty()) s += " + "; s += input_name(i, style, deck, type, guid); }
+        if (l.in[i] == kActions[action].mask) { if (!s.empty()) s += " / "; s += input_name(i, style, deck, type, guid); }
+    for (const Chord& c : l.chord)
+        if (c.mask == kActions[action].mask) { if (!s.empty()) s += " / "; s += input_name(c.a, style, deck, type, guid) + " + " + input_name(c.b, style, deck, type, guid); }
     return s.empty() ? "Unbound" : s;
 }
 

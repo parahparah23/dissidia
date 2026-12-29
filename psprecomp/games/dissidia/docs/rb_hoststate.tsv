@@ -1726,13 +1726,17 @@ testdrive_frame:hx	framerate.cpp:719	CONST	test-harness / env test aid (testdriv
 testdrive_frame:first	framerate.cpp:734	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 testdrive_frame:have_stats	framerate.cpp:735	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 testdrive_frame:turn	framerate.cpp:752	CONST	test-harness / env test aid (testdrive, PSPRECOMP_TEST_*)
-jecht_grid_filter:held	framerate.cpp:932	SESSION	Jecht chain-grid pad filter: only when g_ticks<2.0 (never in a lock-step battle, which uses 2.0); poll-level input filter
-jecht_grid_filter:decided	framerate.cpp:933	SESSION	Jecht chain-grid pad filter: only when g_ticks<2.0 (never in a lock-step battle, which uses 2.0); poll-level input filter
+pad_chain:held	framerate.cpp:932	SESSION	Jecht chain-grid pad filter: only when g_ticks<2.0 (never in a lock-step battle, which uses 2.0); poll-level input filter
+pad_chain:decided	framerate.cpp:933	SESSION	Jecht chain-grid pad filter: only when g_ticks<2.0 (never in a lock-step battle, which uses 2.0); poll-level input filter
 chain_check_hook:dumped	framerate.cpp:968	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 combo_frame:last	framerate.cpp:1029	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 note_negotiated_rate:shown_own	framerate.cpp:1153	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 l30_decide_next:dlog	framerate.cpp:1243	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 excore_light_log:frames_on	framerate.cpp:1325	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
+frame_end_hook:lead	framerate.cpp:1671	VIEW	ms of host time: how early the list goes out; pacing only, no game state
+frame_end_hook:work	framerate.cpp:1671	VIEW	ms of host time: how early the list goes out; pacing only, no game state
+frame_end_hook:tick	framerate.cpp:1671	VIEW	ms of host time: how early the list goes out; pacing only, no game state
+frame_end_hook:flip	framerate.cpp:1671	VIEW	ms of host time: how early the list goes out; pacing only, no game state
 frame_end_hook:in_battle	framerate.cpp:1437	VIEW	in_battle latch only feeds ge_draw_note_scene_view (render)
 frame_end_hook:left	framerate.cpp:1459	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 frame_end_hook:last	framerate.cpp:1460	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
@@ -1794,8 +1798,9 @@ reserve_vheap:done	hooks_models.cpp:239	CONST	one-shot setup / selftest
 hc_selftest:done	hooks_models.cpp:622	CONST	selftest env one-shot
 sample_mine:rng	comm_battle.cpp:546	CONST	test aid PSPRECOMP_TEST_STICK_NOISE LCG (env gated, tests only)
 rb_own_pad:last	comm_battle.cpp:753	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
-rb_frame:told_tag	comm_battle.cpp:802	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
-rb_frame:told	comm_battle.cpp:817	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
+peer_left_frame:told_tag	comm_battle.cpp:799	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
+handler_hook:left_tag	comm_battle.cpp:1309	DIAG	logs the other copy's LEAVE once per battle; never read by game logic
+peer_left_frame:told	comm_battle.cpp:811	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 test_exfull:lo	comm_battle.cpp:932	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 test_exfull:last	comm_battle.cpp:933	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 test_crystal_stop:only	comm_battle.cpp:980	CONST	env test aid (NETLINK_TEST_CRYSTAL_STOP) selector
@@ -1855,9 +1860,9 @@ testdrive_frame:keep_hp	framerate.cpp:584	SESSION	offline test harness (PSPRECOM
 testdrive_frame:hi	framerate.cpp:617	DIAG	TESTDUMP range from env, dump only
 testdrive_frame:prev32	framerate.cpp:665	DIAG	scan test command's memory snapshot, offline test only
 testdrive_frame:hz	framerate.cpp:719	SESSION	offline test-script 'place' command home position (set by the script, not by sim); not used online
-jecht_grid_filter:latched	framerate.cpp:927	SESSION	live local-pad filter (psp_ctrl_set_filter): its output is the sampled pad that the netcode records/sends; a re-simulation replays recorded pads and never calls it
-jecht_grid_filter:shown	framerate.cpp:927	SESSION	same: live local-pad filter, not run in re-simulated passes
-jecht_grid_filter:pend	framerate.cpp:932	SESSION	same: live local-pad filter (Jecht grid), not run in re-simulated passes
+pad_chain:latched	framerate.cpp:927	SESSION	live local-pad filter (psp_ctrl_set_filter): its output is the sampled pad that the netcode records/sends; a re-simulation replays recorded pads and never calls it
+pad_chain:shown	framerate.cpp:927	SESSION	same: live local-pad filter, not run in re-simulated passes
+pad_chain:pend	framerate.cpp:932	SESSION	same: live local-pad filter (Jecht grid), not run in re-simulated passes
 note_negotiated_rate:shown	framerate.cpp:1152	DIAG	remembers the last rate shown in a toast
 l30_decide_next:cnt	framerate.cpp:1211	DIAG	L30_TEST_SLOW test aid: busy-wait counter, timing only
 l30_decide_next:every	framerate.cpp:1211	CONST	env L30_TEST_SLOW, const
@@ -2174,6 +2179,7 @@ root_hook:pg2	tagteam.cpp:12936	DIAG	GHOSTSTART log tracker (g_log only) guard
 root_hook:logged	tagteam.cpp:12947	DIAG	KOHUD log once-per-lethal latch
 root_hook:pgen	tagteam.cpp:12947	SESSION	per-battle guard that resets ptm (HUD ghost timer tracker)
 root_hook:phv	tagteam.cpp:12947	VIEW	previous HP-bar ghost value of a native panel; scales the ghost on HUD memory under the kill-cam slow motion (comment: view only), never read by battle logic
+verdict_hook:last	tagteam.cpp:14489	DIAG	change-detect for the [TALLYSCREEN] log line; never read by game logic
 verdict_hook:lg2	tagteam.cpp:13030	DIAG	FFA verdict log cap
 accui_hook:gen	tagteam.cpp:13100	SESSION	per-battle guard that clears the accessory-icon rebuild keys (HUD module)
 sndreq_hook:c	tagteam.cpp:13170	DIAG	SNDLOG debug cap
@@ -2551,17 +2557,11 @@ g_orig_texts	framerate.cpp:1699	CONST	Original function pointer, set at install.
 online_play:seen	framerate.cpp:180	SESSION	An online fight stays one while the group cap reads 0; reset outside the battle overlay, the same on live and re-simulated passes.
 test_go:looked	framerate.cpp:483	DIAG	Test aid (go file): whether it was looked for.
 testdrive_frame:c	framerate.cpp:838	TRANSIENT	Test drive: register copy for an injected call.
-g_lines	tagteam_hud.cpp:1210	VIEW	The target lines being drawn (age, colour); HUD only.
 g_minimap_on	tagteam.cpp:4209	SESSION	Mini Map option, env / saved setting / menu.
 lines_draw:said	tagteam_hud.cpp:1277	DIAG	Log only: what was printed last.
 lockind_update:gen	tagteam.cpp:4232	DIAG	Log only: what was printed last.
 lockind_update:said	tagteam.cpp:4232	DIAG	Log only: what was printed last.
-minimap_draw:cut_y	tagteam_hud.cpp:1317	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
-minimap_draw:cy_s	tagteam_hud.cpp:1287	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
-minimap_draw:rx	tagteam_hud.cpp:1291	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
-minimap_draw:rz	tagteam_hud.cpp:1291	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
 minimap_draw:s0	tagteam_hud.cpp:1352	DIAG	Log only: what was printed last.
-minimap_draw:side	tagteam_hud.cpp:1340	VIEW	Mini map drawing (which side of the screen); HUD only.
 minimap_draw:said	tagteam_hud.cpp:1285	DIAG	Log only: what was printed last.
 dissidia_cam_update:roomy	camera.cpp:719	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
 dissidia_split_ev:left	tagteam.cpp:19514	DIAG	log counter / throttle or test aid; never read by game logic
@@ -2738,8 +2738,26 @@ gu_finish_hook:peak	hooks_models.cpp:1402	DIAG	longest drawing list so far, for 
 gu_start_hook:from	hooks_models.cpp:1396	CONST	test aid PSPRECOMP_TEST_GELIST_PAD, read once
 gu_start_hook:n	hooks_models.cpp:1396	DIAG	test aid PSPRECOMP_TEST_GELIST_PAD: lists so far
 gu_start_hook:pad	hooks_models.cpp:1396	CONST	test aid PSPRECOMP_TEST_GELIST_PAD, read once
+g_fxengine_block	hooks_models.cpp:995	SESSION	address of the effect engine heap, taken once when the engine is set up; constant during the fight
+g_orig_anm_draw	hooks_models.cpp:1424	CONST	Original function pointer, set at install.
 link_check_hook:told	tagteam_net.cpp:1145	DIAG	log only when the state changes
 rules_hook:held	tagteam.cpp:7888	DIAG	[SUMGATE] log: steps a summon request waits
 stream_word:g0	tagteam_net.cpp:613	DIAG	test aid PSPRECOMP_TTRB_TEST_GUESS: first frame
 tick_hook:held	tagteam.cpp:7341	DIAG	test aid (KO list): the entry that waits for the tag-in
 tick_hook:until	tagteam.cpp:7341	DIAG	test aid (KO list): how long it waits
+g_lines_of	tagteam_hud.cpp:1219	VIEW	The target lines being drawn (age, colour), a list per split screen view; HUD only.
+g_orig_fx_queue	tagteam.cpp:19803	CONST	trampoline to the original function, set at hook install
+g_orig_tind_owner	tagteam.cpp:19792	CONST	trampoline to the original function, set at hook install
+g_shown	lock_ring.cpp:32	VIEW	whether the game has its crosshair up; drawing only
+g_split_cam_done	tagteam.cpp:19821	SESSION	split screen (offline only, no rollback runs with it): extras whose camera was started
+g_split_cam_gen	tagteam.cpp:19821	SESSION	split screen (offline only, no rollback runs with it): battle stamp of g_split_cam_done
+g_split_tind_of	tagteam.cpp:19794	VIEW	split screen (offline only, no rollback runs with it): whose target indicator this view shows
+g_views	lock_ring.cpp:31	VIEW	split screen (offline only, no rollback runs with it): the lock-on ring of views 2 to 4
+minimap_draw:kept	tagteam_hud.cpp:1347	VIEW	Mini map drawing (side, height, last camera right, wall cut), one set per split screen view; HUD only.
+split_no_pad:since	tagteam_hud.cpp:1707	VIEW	split screen (offline only, no rollback runs with it): since when a player has no controller, for the message
+dissidia_lock_pad:st	lockhold.cpp:172	SESSION	this machine's trigger timing (tap / hold / both); its output is in the sampled pad word the netcode records and sends; a re-simulation replays words and never calls it
+dissidia_lock_pad:mu	lockhold.cpp:173	SESSION	mutex of the above
+g_locklists	tagteam_hud.cpp:763	VIEW	the enemy lists as drawn; filled from sim reads, no guest writes
+g_lm	tagteam_hud.cpp:763	VIEW	their open / close animation
+lock_list_view:shown	tagteam.cpp:11037	DIAG	what the [LOCKON] list log line last said
+lock_list_view:last	tagteam.cpp:11061	DIAG	what the [LOCKON] list log line last said

@@ -187,19 +187,16 @@ int psp_android_display_hdr_peak_nits() {
     return nits;
 }
 
-// org.psprecomp.game.Backlight (android/game_java), through the activity's class loader; null in an older APK.
-static jclass backlight_class(JNIEnv* env) {
-    static jclass cls = nullptr;
-    static bool tried = false;
-    if (tried) return cls;
+// A class of android/game_java through the activity's class loader (a global reference); null in an older APK.
+static jclass game_class(JNIEnv* env, const char* name) {
+    jclass cls = nullptr;
     jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
     if (!act) return nullptr;
-    tried = true;
     jclass ac = env->GetObjectClass(act), lc = env->FindClass("java/lang/ClassLoader");
     jmethodID gcl = env->GetMethodID(ac, "getClassLoader", "()Ljava/lang/ClassLoader;");
     jmethodID load = env->GetMethodID(lc, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
     jobject loader = env->CallObjectMethod(act, gcl);
-    jstring n = env->NewStringUTF("org.psprecomp.game.Backlight");
+    jstring n = env->NewStringUTF(name);
     jobject c = loader ? env->CallObjectMethod(loader, load, n) : nullptr;
     if (env->ExceptionCheck()) { env->ExceptionClear(); c = nullptr; }
     if (c) { cls = static_cast<jclass>(env->NewGlobalRef(c)); env->DeleteLocalRef(c); }
@@ -207,6 +204,18 @@ static jclass backlight_class(JNIEnv* env) {
     if (loader) env->DeleteLocalRef(loader);
     env->DeleteLocalRef(lc); env->DeleteLocalRef(ac); env->DeleteLocalRef(act);
     return cls;
+}
+static jclass backlight_class(JNIEnv* env) { static const jclass cls = game_class(env, "org.psprecomp.game.Backlight"); return cls; }
+std::string psp_android_restart() {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jclass c = env ? game_class(env, "org.psprecomp.game.Restart") : nullptr;
+    if (!c) return "this APK cannot restart itself";
+    jmethodID m = env->GetStaticMethodID(c, "now", "()Ljava/lang/String;");
+    jstring r = m ? static_cast<jstring>(env->CallStaticObjectMethod(c, m)) : nullptr;
+    if (env->ExceptionCheck()) { env->ExceptionClear(); return "the restart failed"; }
+    std::string out;
+    if (r) { if (const char* s = env->GetStringUTFChars(r, nullptr)) { out = s; env->ReleaseStringUTFChars(r, s); } env->DeleteLocalRef(r); }
+    return out;
 }
 float psp_android_system_brightness() {   // render thread only
     static float v = -1.f;
@@ -329,45 +338,54 @@ void psp_android_wifi_low_latency_lock(bool on) {
     env->DeleteLocalRef(act);
 }
 
-// The calling thread on the fastest core(s) only, or on any. Called once a frame.
-static void run_on_fastest_core(bool on) {
-    static bool is_on = false, known = false;
-    static cpu_set_t any, fast;
-    static int frames = 0;
-    if (!known) {   // every core there is: sched_getaffinity leaves out those Android has parked, which is often the fastest
-        known = true;
-        CPU_ZERO(&fast); CPU_ZERO(&any);
-        long best = 0;
-        for (int c = 0, n = std::min<int>(int(sysconf(_SC_NPROCESSORS_CONF)), CPU_SETSIZE); c < n; c++) {
-            CPU_SET(c, &any);
-            long khz = 0; char p[80]; std::snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c);
-            if (FILE* f = std::fopen(p, "r")) { if (std::fscanf(f, "%ld", &khz) != 1) khz = 0; std::fclose(f); }
-            if (khz > best) { best = khz; CPU_ZERO(&fast); }
-            if (khz && khz == best) CPU_SET(c, &fast);
+static std::atomic<int> g_pinned_tid[2];   // render thread, game thread: the two that choose their own cores
+static std::atomic<bool> g_game_has_fast{false};   // the game's thread holds the fastest core: the render thread takes the next fastest
+
+struct CoreSets { cpu_set_t any, fast, next; };
+static const CoreSets& core_sets() {   // every core there is: sched_getaffinity leaves out those Android has parked, which is often the fastest
+    static const CoreSets sets = [] {
+        CoreSets s; CPU_ZERO(&s.any); CPU_ZERO(&s.fast); CPU_ZERO(&s.next);
+        const int n = std::min<int>(int(sysconf(_SC_NPROCESSORS_CONF)), CPU_SETSIZE);
+        std::vector<long> khz(size_t(std::max(n, 0)), 0);
+        long best = 0, second = 0;
+        for (int c = 0; c < n; c++) {
+            CPU_SET(c, &s.any);
+            char p[80]; std::snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c);
+            if (FILE* f = std::fopen(p, "r")) { if (std::fscanf(f, "%ld", &khz[size_t(c)]) != 1) khz[size_t(c)] = 0; std::fclose(f); }
+            best = std::max(best, khz[size_t(c)]);
         }
-    }
-    if (CPU_COUNT(&fast) == 0) return;
-    static bool passed_on = false;
-    if ((on && is_on && ++frames % 120 == 0) || (!on && !is_on && passed_on)) {   // a thread started by this one takes over its choice of cores: give it all of them back
-        passed_on = on;
+        for (long k : khz) if (k < best) second = std::max(second, k);
+        for (int c = 0; c < n; c++) { const long k = khz[size_t(c)]; if (k && k == best) CPU_SET(c, &s.fast); else if (k && k == second) CPU_SET(c, &s.next); }
+        return s;
+    }();
+    return sets;
+}
+
+// The calling thread on the cores of `want` only. Called once a frame, by the render thread and by the game's; `st` is the caller's own.
+struct CorePin { const cpu_set_t* is_on = nullptr; int frames = 0, wait = 0, logged = 0; bool passed_on = false; };
+static void run_on_cores(CorePin& st, const cpu_set_t* want, const char* who) {   // null = any core
+    const CoreSets& s = core_sets();
+    if (CPU_COUNT(&s.fast) == 0) return;
+    if (want && CPU_COUNT(want) == 0) want = nullptr;
+    if ((want && st.is_on && ++st.frames % 120 == 0) || (!want && !st.is_on && st.passed_on)) {   // a thread started by this one takes over its choice of cores: give it all of them back
+        st.passed_on = want != nullptr;
         if (DIR* d = opendir("/proc/self/task")) {
             while (dirent* e = readdir(d)) {
                 const pid_t t = pid_t(std::atoi(e->d_name)); cpu_set_t c;
-                if (t > 0 && t != gettid() && sched_getaffinity(t, sizeof c, &c) == 0 && CPU_EQUAL(&c, &fast)) sched_setaffinity(t, sizeof any, &any);
+                if (t <= 0 || t == g_pinned_tid[0].load() || t == g_pinned_tid[1].load() || t == gettid()) continue;
+                if (sched_getaffinity(t, sizeof c, &c) == 0 && (CPU_EQUAL(&c, &s.fast) || CPU_EQUAL(&c, &s.next))) sched_setaffinity(t, sizeof s.any, &s.any);
             }
             closedir(d);
         }
     }
-    if (on && is_on && frames % 30 == 0) {   // the kernel gives a thread all cores back when Android parks the one it is on
+    if (want && st.is_on && st.frames % 30 == 0) {   // the kernel gives a thread all cores back when Android parks the one it is on
         cpu_set_t c;
-        if (sched_getaffinity(0, sizeof c, &c) == 0 && !CPU_EQUAL(&c, &fast)) is_on = false;
+        if (sched_getaffinity(0, sizeof c, &c) == 0 && !CPU_EQUAL(&c, st.is_on)) st.is_on = nullptr;
     }
-    static int wait = 0;
-    if (on == is_on || (wait > 0 && wait--)) return;
-    if (sched_setaffinity(0, sizeof any, on ? &fast : &any) != 0) { wait = 30; return; }   // refused while the core is parked: again soon
-    is_on = on; if (on) passed_on = true;
-    static int logged = 0;
-    if (logged++ < 6) std::fprintf(stderr, "[ANDROID] render thread on %s\n", on ? "the fastest core" : "any core");
+    if (want == st.is_on || (st.wait > 0 && st.wait--)) return;
+    if (sched_setaffinity(0, sizeof s.any, want ? want : &s.any) != 0) { st.wait = 30; return; }   // refused while the core is parked: again soon
+    st.is_on = want; if (want) st.passed_on = true;
+    if (st.logged++ < 6) std::fprintf(stderr, "[ANDROID] %s thread on %s\n", who, !want ? "any core" : want == &s.fast ? "the fastest core" : "the next fastest cores");
 }
 
 // The connection in use costs by the megabyte, as Android sees it: mobile data, a phone's hotspot. Needs
@@ -394,6 +412,39 @@ bool psp_android_metered_network() {
     if (ac) env->DeleteLocalRef(ac);
     env->DeleteLocalRef(act);
     return metered;
+}
+
+// The game's thread, once per game frame (PspGameBehind): the fastest core and, through a performance hint session of its own, a high clock while its work
+// does not fit. PSPRECOMP_GAME_CORE_OLD=1 = as before (any core, no hint); not in Battery Saver.
+void psp_android_game_hint() {
+    typedef void* (*PFN_mgr)();
+    typedef void* (*PFN_create)(void*, const int32_t*, size_t, int64_t);
+    typedef int (*PFN_report)(void*, int64_t);
+    static const bool on = [] { const char* o = std::getenv("PSPRECOMP_GAME_CORE_OLD"); const char* a = std::getenv("PSPRECOMP_ADPF"); return !(o && o[0] == '1') && !(a && a[0] == '0'); }();
+    if (!on) return;
+    static const int owner = int(gettid());   // the game's main thread waits for the picture first; another PSP thread doing so is not it
+    if (int(gettid()) != owner) return;
+    constexpr int64_t frame = 1000000000ll / 30, target = 4000000;   // target: far below a repeat's cost, so that Android goes for a high clock
+    static PspGameBehind behind; static CorePin pin; static int64_t last_cpu = 0;
+    static PFN_report report = nullptr; static void* session = nullptr; static bool tried = false;
+    timespec ts; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    const int64_t cpu = int64_t(ts.tv_sec) * 1000000000ll + ts.tv_nsec, busy = last_cpu ? cpu - last_cpu : 0;
+    last_cpu = cpu;
+    const bool held = behind.next(busy, frame, !g_psp_battery_saver);
+    g_pinned_tid[1] = owner; g_game_has_fast.store(held, std::memory_order_relaxed);
+    run_on_cores(pin, held ? &core_sets().fast : nullptr, "game");
+    if (!held) return;
+    if (!tried) {
+        tried = true;
+        void* lib = dlopen("libandroid.so", RTLD_NOW);
+        auto get = lib ? reinterpret_cast<PFN_mgr>(dlsym(lib, "APerformanceHint_getManager")) : nullptr;
+        auto create = lib ? reinterpret_cast<PFN_create>(dlsym(lib, "APerformanceHint_createSession")) : nullptr;
+        report = lib ? reinterpret_cast<PFN_report>(dlsym(lib, "APerformanceHint_reportActualWorkDuration")) : nullptr;
+        void* mgr = get ? get() : nullptr; const int32_t tid = owner;
+        if (mgr && create && report) session = create(mgr, &tid, 1, target);
+        std::fprintf(stderr, "[ANDROID] game thread: performance hint session %s\n", session ? "on" : "unavailable");
+    }
+    if (session && busy > 0) report(session, busy);
 }
 
 void psp_android_frame_hint() {
@@ -428,7 +479,8 @@ void psp_android_frame_hint() {
     static PspFrameBehind behind;
     const bool awake = on && last && behind.next(now - last, cpu - last_cpu - spun, target);
     g_render_awake_until = awake ? std::chrono::steady_clock::now() + std::chrono::milliseconds(100) : std::chrono::steady_clock::time_point{};   // (no frames for longer: loading, paused)
-    run_on_fastest_core(behind.fast_core);
+    static CorePin pin; g_pinned_tid[0] = int(gettid());
+    run_on_cores(pin, !behind.fast_core ? nullptr : g_game_has_fast.load(std::memory_order_relaxed) ? &core_sets().next : &core_sets().fast, "render");
     if (const int64_t told = session && last ? psp_frame_hint_ns(now - last, cpu - last_cpu, target) : 0) report(session, told);
     static PspFrameKick kick;
     const int64_t busy_for = on && last ? kick.next(now - last, cpu - last_cpu - spun, target) : 0; spun = 0;

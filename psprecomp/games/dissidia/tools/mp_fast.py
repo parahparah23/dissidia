@@ -29,6 +29,7 @@ sys.path.insert(0, HERE)
 # mode -> (host lobby record mode, size, tag modes on)
 LOBBY = {'plain': None, 'team2': (1, 2), 'team3': (1, 3), 'tagduel': (2, 1), 'ffa': (3, 4), 'duel': (0, 1)}
 TS = [0.0]
+LOGF = [None]   # OUT/harness.log: the steps with their times
 
 
 def t0():
@@ -37,6 +38,8 @@ def t0():
 
 def log(msg):
     print('[mp_fast] +%5.1fs %s' % (time.time() - TS[0], msg), file=sys.stderr, flush=True)
+    if LOGF[0]:
+        with open(LOGF[0], 'a') as fh: fh.write('+%5.1fs %s\n' % (time.time() - TS[0], msg))
 
 
 def fast_env(side, mode, fill=False):
@@ -76,8 +79,8 @@ class Steps:
 
     def press(self, c, *names, gap=0.35):
         for n in names:
-            c.cmd('B %X 120' % self.m.BTN[n])
-            time.sleep(gap)
+            c.cmd('B %X %d' % (self.m.BTN[n], 120 if self.m.XF > 1 else max(40, 480 // self.m.SPEED)))   # (after fight_speed cmd() itself shortens it)
+            self.m.mnap(gap)
 
     def shot(self, name):
         if os.environ.get('MP_KILL_B_AT') == name:   # test: the peer dies at this step (a lost peer in the lobby / setup screens); copy A is watched for 45 s
@@ -228,7 +231,7 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
     """The fast start of two copies into the lock-step battle (mp_test.walk's contract: returns once both copies are in the battle, else RuntimeError)."""
     m.SCALE = m.load_scale()
     if ff is None:
-        ff = int(os.environ.get('MP_FF', '4'))
+        ff = int(os.environ.get('MP_FF', '10'))
     S = Steps(m, (a, b), ff, shots)
     both = (a, b)
     t0()
@@ -239,15 +242,14 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
             S.wait(lambda c=c: 'Communications launch' in c.text(), 60, 'the Communications launch ' + c.side)
     log('Group Battle screen up')
     if ff:
-        for c in both:
-            c.cmd('FF 120000 %d' % ff)
-    time.sleep(0.8)
+        m.menu_speed(both, ff)
+    m.mnap(0.8)
     S.wait(lambda: has(a, r'matching \d+ started'), 20, 'room creation (A)', lambda: S.press(a, 'cross'), 2.5)   # A: Create Room (Custom)
     log('A: room created')
     S.press(b, 'down', 'down', 'cross')                                                                                 # B: Search for a Room
     S.wait(lambda: has(b, r'match \d+ event 1 '), 25, 'B: the room is listed', None)
     log('B: room listed')
-    time.sleep(0.25)
+    m.mnap(0.25)
     # B: request entry. The request counts only while it stands: a repeat Cross that lands after the request went out
     # cancels it ("matching 1 cancel", event 5 on A), and A then started the group alone (tag2_rb_100 r1: "the battle
     # group (A start + YES)" timed out).
@@ -262,7 +264,7 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
         log('B: the entry request was cancelled (a repeat press): requesting again')
     log('A: entry request in')
     S.press(a, 'up', 'cross')                                                                                           # A: Start Group Battle
-    time.sleep(0.8)
+    m.mnap(0.8)
     battle_group = r'joined group "\d+"'
     S.wait(lambda: has(a, battle_group) and has(b, battle_group), 20, 'the battle group (A start + YES)', lambda: S.press(a, 'cross'), 2.0)   # YES
     log('battle group formed')
@@ -273,7 +275,7 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
         return (int(ms[-1][0]), int(ms[-1][1])) if ms else (-1, -1)
     S.wait(lambda: counts(a)[0] >= 0 and counts(b)[0] >= 0, 60, 'Party Select up')
     log('Party Select up')
-    time.sleep(0.5)
+    m.mnap(0.5)
 
     def pick():
         if counts(a)[0] < 1:
@@ -301,9 +303,9 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
         if no_inline_lobby('plain' if not tag else (menu_mode or 'team2')):   # plain / free-for-all have no inline lobby: no 25 s wait for it
             raise RuntimeError('no inline lobby in this mode (MP_INLINE_WAIT_OLD=1 waits)')
         S.wait(lambda: has(a, r'team lobby: the host.s Battle Lobby opens by itself'), 25, 'the inline lobby (A)')
-        time.sleep(1.0)
+        m.mnap(1.0)
         for pr in filter(None, os.environ.get('MP_LOBBY_EDIT', '').split(',')): S.press(a, pr, gap=0.5)   # the host edits the lobby live (e.g. 'down,right,right,right' = the STAGE row, 3 stages on) before closing it
-        time.sleep(1.5)
+        m.mnap(1.5)
         n0 = count(a, r'setup screen dialog closed'); (a.cmd('B %X %s' % (m.BTN['circle'], os.environ['MP_LOBBY_CLOSE_MS'])) if os.environ.get('MP_LOBBY_CLOSE_MS') else S.press(a, 'circle'))   # (MP_LOBBY_CLOSE_MS: a long Circle, as a thumb holds it; regression mp_team_lobby)
         S.wait(lambda: count(a, r'setup screen dialog closed') > n0, 8, 'the inline lobby closed (A)')
         log('inline lobby closed')
@@ -336,25 +338,24 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
     while time.time() < end:                                                                                              # "Next" on the opponent pages until the lock-step runs
         busy = [c for c in both if not any(x in c.text() for x in m.IN_BATTLE)]
         if not busy:
-            if ff:
-                for c in both:
-                    c.cmd('FF 0')
+            m.fight_speed(both)
             log('in the lock-step battle')
             return
-        time.sleep(1.5)
+        m.mnap(1.5)
         for c in busy:
             c.press('cross', gap=0.1)
     raise RuntimeError('the battle never started')
 
 
-def walk_fast_n(m, cs, mode, shots=None, ff=None):
+def walk_fast_n(m, cs, mode, shots=None, ff=None, rights=None):
     """The fast start for N >= 2 copies (tag modes team2 / team3 / ffa: 3-4 humans = Group Battle / free-for-all): cs[0] creates the room, the others join one
     after the other, each takes a party (xdev_test.PARTY_B join Party B), everybody picks a fighter, the parties are filled with CPU rows and Enter Battle is pressed
-    (xdev_test.fill_parties / lobby_enter, the rig the real-device test uses, driven by each copy's log). Returns once every copy is in the lock-step battle."""
+    (xdev_test.fill_parties / lobby_enter, the rig the real-device test uses, driven by each copy's log). Returns once every copy is in the lock-step battle.
+    rights (plain only): {side: Rights in Player Select}; every copy then picks at once (pick_plain) instead of one after the other with fixed gaps."""
     import xdev_test as x
     m.SCALE = m.load_scale()
     if ff is None:
-        ff = int(os.environ.get('MP_FF', '4'))
+        ff = int(os.environ.get('MP_FF', '10'))
     a = cs[0]
     S = Steps(m, cs, ff, shots)
     t0()
@@ -364,9 +365,8 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
         S.wait(lambda c=c: 'Communications launch' in c.text(), 60, 'the Communications launch ' + c.side)
     log('Group Battle screen up (%d copies)' % len(cs))
     if ff:
-        for c in cs:
-            c.cmd('FF 120000 %d' % ff)
-    time.sleep(0.8)
+        m.menu_speed(cs, ff)
+    m.mnap(0.8)
     S.wait(lambda: has(a, r'matching \d+ started'), 20, 'room creation (A)', lambda: S.press(a, 'cross'), 2.5)
     if mode == 'ffa' and os.environ.get('MP_FFA_MENU'):   # the free-for-all's own online players screen: mp_menus walks it
         import mp_menus, argparse   # (joins, battle group, players screen, picks, one CPU team, DONE / READY, the Battle Lobby, until every copy is in the battle)
@@ -381,13 +381,13 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
     for i, c in enumerate(cs[1:], 1):
         S.press(c, 'down', 'down', 'cross')
         S.wait(lambda c=c: has(c, r'match \d+ event 1 '), 25, 'the room is listed (%s)' % c.side)
-        time.sleep(0.25)
+        m.mnap(0.25)
         S.wait(lambda i=i: count(a, r'match \d+ event 2 ') >= i, 20, 'entry request (%s)' % c.side, lambda c=c: S.press(c, 'cross'), 2.5)
         log('%s joined the room' % c.side)
     m.shot(a, shots, 'room')
-    time.sleep(1.0)
+    m.mnap(1.0)
     S.press(a, 'up', 'cross')
-    time.sleep(0.8)
+    m.mnap(0.8)
     battle_group = r'joined group "\d+"'
     S.wait(lambda: all(has(c, battle_group) for c in cs), 30, 'the battle group', lambda: S.press(a, 'cross'), 2.0)
     log('battle group formed')
@@ -396,7 +396,7 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
         ms = re.findall(r'\[PARTYSEL\] (?:up:|now) party A (\d+), party B (\d+)', c.text())
         return (int(ms[-1][0]), int(ms[-1][1])) if ms else (-1, -1)
     S.wait(lambda: all(counts(c)[0] >= 0 for c in cs), 60, 'Party Select up')
-    time.sleep(0.5)
+    m.mnap(0.5)
 
     for i, c in enumerate(cs):   # one copy after the other: the group counts show it (a copy sees the others' choices, so its own is the (i+1)th)
         press = lambda c=c, i=i: S.press(c, *(['right'] if i in x.PARTY_B else []), 'cross')
@@ -416,9 +416,9 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
         if no_inline_lobby(mode):   # plain / free-for-all have no inline lobby: no 25 s wait for it
             raise RuntimeError('no inline lobby in this mode (MP_INLINE_WAIT_OLD=1 waits)')
         S.wait(lambda: has(a, r'team lobby: the host.s Battle Lobby opens by itself'), 25, 'the inline lobby (A)')
-        time.sleep(1.0)
+        m.mnap(1.0)
         for pr in filter(None, os.environ.get('MP_LOBBY_EDIT', '').split(',')): S.press(a, pr, gap=0.5)   # the host edits the lobby live (e.g. 'down,right,right,right' = the STAGE row, 3 stages on) before closing it
-        time.sleep(1.5)
+        m.mnap(1.5)
         n0 = count(a, r'setup screen dialog closed'); (a.cmd('B %X %s' % (m.BTN['circle'], os.environ['MP_LOBBY_CLOSE_MS'])) if os.environ.get('MP_LOBBY_CLOSE_MS') else S.press(a, 'circle'))   # (MP_LOBBY_CLOSE_MS: a long Circle, as a thumb holds it; regression mp_team_lobby)
         S.wait(lambda: count(a, r'setup screen dialog closed') > n0, 8, 'the inline lobby closed (A)')
         log('inline lobby closed')
@@ -435,7 +435,7 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
             if i:
                 S.press(c, *(['right'] * i), gap=0.4)
             S.press(c, 'cross', gap=1.5)
-            time.sleep(1.5)
+            m.mnap(1.5)
             S.press(c, 'cross', gap=0.5)
             try:
                 m.wait(lambda: own(c) > n0, 10 + 8 * attempt, 'pick registered ' + c.side)
@@ -444,21 +444,23 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
                 m.shot(c, shots, 'pickfail')
         else:
             raise RuntimeError('copy %s never registered its character pick' % c.side)
-        time.sleep(1.0)
-    if plain:
+        m.mnap(1.0)
+    if plain and rights:
+        pick_plain(S, cs, timeout=120, rights=rights)
+    elif plain:
         for i, c in enumerate(cs):   # one copy after the other: Cross (first free slot of the copy's party), the picker, Right x its row, Cross, Cross
             S.press(c, 'cross', gap=1.6 * m.SCALE)
             time.sleep(2.5 * m.SCALE)
             if i // 2:
                 S.press(c, *(['right'] * (i // 2)), gap=0.4)
             S.press(c, 'cross', gap=1.5 * m.SCALE)
-            time.sleep(1.5)
+            m.mnap(1.5)
             S.press(c, 'cross', gap=0.5)
             time.sleep(2.0 * m.SCALE)
     log('fighters picked')
     if os.environ.get('MP_LOBBY_TEAMS_UI'):   # the host sets the team layout through the Battle Lobby's TEAMS row: MP_LOBBY_TEAMS_UI = the presses made while editing the seats,
         # e.g. "down,left,down,left,left" (Select opens the lobby, Up = the TEAMS row (last), Cross edits, Select twice closes); screenshots 'lobby', 'lobby_edit' and 'lobby_teams' on the host
-        time.sleep(1.0)
+        m.mnap(1.0)
         S.press(a, 'select'); time.sleep(1.5 * m.SCALE); m.shot(a, shots, 'lobby')
         S.press(a, 'up', gap=0.4); S.press(a, 'cross', gap=0.4); time.sleep(0.8 * m.SCALE); m.shot(a, shots, 'lobby_edit')
         for pr in os.environ['MP_LOBBY_TEAMS_UI'].split(','):
@@ -498,21 +500,19 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None):
                 S.press(c, *(['down'] * (5 - i // 2)), gap=0.3)
             for c in cs[1:] + cs[:1]:
                 S.press(c, 'cross')
-                time.sleep(1.0)
+                m.mnap(1.0)
             end = time.time() + 120 * m.SCALE
             while not all(x.in_battle(c) for c in cs):
                 if time.time() > end:
                     for c in cs:
                         m.shot(c, shots, 'plain_stuck')
                     raise RuntimeError('the battle never started (plain)')
-                time.sleep(1.5)
+                m.mnap(1.5)
         else:
             x.lobby_enter(cs, shots)
     finally:
         done.set()
-    if ff:
-        for c in cs:
-            c.cmd('FF 0')
+    m.fight_speed(cs)
     log('in the lock-step battle')
 
 
@@ -527,7 +527,7 @@ def forfeit_stall(m, cs, stall, out):
     n0 = len(re.findall(r'battle ends at frame', w.text()))
     log('the fighters play on for %.1f s (the watcher %s is slowed with PSPRECOMP_NETLINK_TEST_WATCH_LAG_MS in --env)' % (stall, w.side))
     x.exercise_all(cs[:2] + cs[2:-1], stall)
-    time.sleep(15)
+    m.mnap(15)
     quit_ = re.findall(r'\[NETLINK\] battle ends at frame \d+: [^\n]*', w.text())[n0:]
     ended = [re.findall(r'\[NETLINK\] battle ends at frame \d+: [^\n]*', c.text()) for c in cs]
     m.shot(w, out, 'watcher_after'); m.shot(cs[0], out, 'A_after')
@@ -544,7 +544,7 @@ def main(argv):
     ap.add_argument('--n', type=int, default=2, help='copies (3-4: Group Battle / free-for-all with more humans; tag modes only)')
     ap.add_argument('--mode', choices=sorted(LOBBY), default='plain')
     ap.add_argument('--secs', type=float, default=40)
-    ap.add_argument('--ff', type=int, default=4, help='menus at N x real time until the battle (0 = real time)')
+    ap.add_argument('--ff', type=int, default=10, help='menus at N x real time until the battle (0 = real time)')
     ap.add_argument('--out', default=os.path.join(os.getcwd(), 'mp_fast_out'))
     ap.add_argument('--env', default='')
     ap.add_argument('--env-a', default='', help='extra env for copy A only (K=V ...)')
@@ -562,6 +562,7 @@ def main(argv):
     work = os.path.abspath(os.path.expanduser(a.work))
     workb = os.path.abspath(os.path.expanduser(a.work_b or a.work))
     kv = lambda s: dict(x.split('=', 1) for x in s.split() if '=' in x)
+    LOGF[0] = os.path.join(out, 'harness.log')
     m.configure_fast(a.mode)
     udp = 49600 + 64 * a.slot
     names = 'ABCDEFGH'[:a.n]
@@ -579,14 +580,14 @@ def main(argv):
     try:
         for c in cs:
             c.start()
-            time.sleep(0.4)
+            m.mnap(0.4)
         if a.n == 2:
             walk_fast(m, cs[0], cs[1], 0.0, a.mode if a.mode != 'plain' else None, out if a.shots else None, a.ff)
             m.exercise(cs[0], cs[1], a.kill_b or a.secs, m.ANGLE_MOVES + m.MOVES if os.environ.get('MP_ANGLE_MOVES') else m.MOVES)
             if a.kill_b:
                 import signal
                 os.killpg(cs[1].proc.pid, signal.SIGKILL)
-                time.sleep(45)
+                m.mnap(45)
                 m.shot(cs[0], out, 'after_loss')
         else:
             walk_fast_n(m, cs, a.mode, out if a.shots else None, a.ff)
@@ -602,12 +603,12 @@ def main(argv):
                 for c in cs:
                     S_press = getattr(m, 'press_c', None)
                     c.press('cross', gap=0.1)
-                time.sleep(3)
+                m.mnap(3)
                 if os.environ.get('MP_POST_SHOTS'):
                     for c in cs: m.shot(c, out, 'pc%03d_%s' % (int(time.time() - t_end + a.post_cross), c.side))
             for c in cs:
                 m.shot(c, out, 'post_' + c.side)
-        time.sleep(11)
+        m.mnap(11)
         for c in cs:
             print(m.stats(c))
         return 1 if any(m.desynced(c) for c in cs) else 0

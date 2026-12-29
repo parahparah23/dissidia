@@ -9,35 +9,54 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 
 extern FuncPtr psp_dispatch_probe_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 extern std::atomic<bool> g_ge_resim;
 uint32_t dissidia_player_actor();   // framerate.cpp
+int dissidia_split_ring_place(float p[3]);   // tagteam.cpp: split screen: the view being drawn (1..3) and its own lock point
 GeInterpTag dissidia_list_tag();    // framerate.cpp: the tag that the list being built will get
 
 namespace {
 FuncPtr g_orig_lock, g_orig_draw;
 // The place in the last two gameplay frames: blended like the scene (GeInterpTag), or the ring would run ahead of the fighter it is on.
-struct { float cur[3], prev[3]; uint32_t gen = 0; bool both = false, on = false; std::chrono::steady_clock::time_point t; } g_lock;
+struct Place {
+    float cur[3], prev[3]; uint32_t gen = 0; bool both = false, on = false; std::chrono::steady_clock::time_point t;
+    void at(const float p[3], uint32_t g) {
+        float d = 0; for (int i = 0; i < 3; i++) d += (p[i] - cur[i]) * (p[i] - cur[i]);
+        if (g != gen) { both = g == gen + 1u && d < 9.f; std::copy(cur, cur + 3, prev); gen = g; }   // (3 m: another target, or a jump)
+        std::copy(p, p + 3, cur);
+    }
+};
+Place g_lock, g_views[3];   // player 1's; the other views' of a split screen
+bool g_shown = false;       // the game has its crosshair up (not in a scene)
 
 void lock_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08B41BDC(crosshair, fighter): works out where the crosshair goes (+0x2C, a place in the world)
     const uint32_t c = static_cast<uint32_t>(ctx->r[4]), actor = static_cast<uint32_t>(ctx->r[5]);
     g_orig_lock(rdram, ctx);
-    if (g_ge_resim || actor != dissidia_player_actor()) return;
-    g_lock.on = psp_mem_read<uint8_t>(rdram, c) && psp_mem_read<uint8_t>(rdram, c + 1u) && psp_mem_read<uint32_t>(rdram, c + 0x3Cu);
+    if (g_ge_resim) return;
+    if (const uint32_t me = dissidia_player_actor(); actor != me) {
+        static uint32_t pa = 0, pm = 0; static int n = 0;
+        if ((actor != pa || me != pm) && n < 40) { n++; std::fprintf(stderr, "[LOCKRING] crosshair %08X (up %u %u, target %08X) is for %08X, the player is %08X: no ring\n", c, psp_mem_read<uint8_t>(rdram, c), psp_mem_read<uint8_t>(rdram, c + 1u), psp_mem_read<uint32_t>(rdram, c + 0x3Cu), actor, me); }
+        pa = actor; pm = me; return;
+    }
+    g_shown = psp_mem_read<uint8_t>(rdram, c) && psp_mem_read<uint8_t>(rdram, c + 1u);
+    g_lock.on = g_shown && psp_mem_read<uint32_t>(rdram, c + 0x3Cu);
     g_lock.t = std::chrono::steady_clock::now();
-    const uint32_t gen = dissidia_list_tag().gen;
-    float p[3], d = 0; for (uint32_t i = 0; i < 3u; i++) { p[i] = psp_mem_read<float>(rdram, c + 0x2Cu + 4u * i); d += (p[i] - g_lock.cur[i]) * (p[i] - g_lock.cur[i]); }
-    if (gen != g_lock.gen) { g_lock.both = gen == g_lock.gen + 1u && d < 9.f; std::copy(g_lock.cur, g_lock.cur + 3, g_lock.prev); g_lock.gen = gen; }   // (3 m: another target, or a jump)
-    std::copy(p, p + 3, g_lock.cur);
+    float p[3]; for (uint32_t i = 0; i < 3u; i++) p[i] = psp_mem_read<float>(rdram, c + 0x2Cu + 4u * i);
+    g_lock.at(p, dissidia_list_tag().gen);
 }
 void draw_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_088D16F4(manager, list of sheets): the HUD of the list being built
     if (!g_ge_resim && ge_draw_lock_ring()) {
         const GeInterpTag tag = dissidia_list_tag();
-        const bool on = g_lock.on && std::chrono::steady_clock::now() - g_lock.t < std::chrono::milliseconds(300);
-        const float k = g_lock.both && tag.phase > -1.f && tag.gen == g_lock.gen ? tag.phase : 1.f;
-        float p[3]; for (int i = 0; i < 3; i++) p[i] = g_lock.prev[i] + (g_lock.cur[i] - g_lock.prev[i]) * k;
+        const bool fresh = std::chrono::steady_clock::now() - g_lock.t < std::chrono::milliseconds(300);
+        float p[3]; const int view = dissidia_split_ring_place(p);   // the game works out player 1's only: with it, every view of a split screen had the ring on his target
+        Place& L = view ? g_views[(std::abs(view) - 1) % 3] : g_lock;
+        if (view) { L.on = view > 0 && g_shown; if (L.on) L.at(p, tag.gen); }
+        const bool on = L.on && fresh;
+        const float k = L.both && tag.phase > -1.f && tag.gen == L.gen ? tag.phase : 1.f;
+        for (int i = 0; i < 3; i++) p[i] = L.prev[i] + (L.cur[i] - L.prev[i]) * k;
         ge_draw_set_lock_ring(on ? p : nullptr, tag.seq);
     }
     g_orig_draw(rdram, ctx);

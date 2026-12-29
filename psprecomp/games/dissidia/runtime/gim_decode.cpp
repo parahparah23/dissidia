@@ -68,6 +68,25 @@ uint32_t color(int fmt, uint32_t v) {
     }
 }
 
+// The picture's rows, `pitch` bytes each, with the PSP swizzle undone.
+std::vector<uint8_t> linear_rows(const uint8_t* d, const Plane& im, size_t pitch) {
+    std::vector<uint8_t> lin(pitch * size_t(im.h));
+    if (im.order) {
+        const uint8_t* src = d + im.data;
+        const size_t bw = pitch / 16;
+        size_t i = 0;
+        for (int by = 0; by < im.h; by += 8)
+            for (size_t bx = 0; bx < bw; ++bx)
+                for (int r = 0; r < 8; ++r, i += 16) {
+                    const int y = by + r;
+                    if (y < im.h) std::memcpy(&lin[size_t(y) * pitch + bx * 16], src + i, 16);
+                }
+    } else {
+        std::memcpy(lin.data(), d + im.data, lin.size());
+    }
+    return lin;
+}
+
 }  // namespace
 
 int gim_image_count(const uint8_t* d, size_t n) {
@@ -88,21 +107,7 @@ bool gim_decode(const uint8_t* d, size_t n, int index, GimImage* out, std::strin
     const size_t pitch = im.order ? (rowb + 15) / 16 * 16 : rowb;
     const size_t need = pitch * (im.order ? (size_t(im.h) + 7) / 8 * 8 : size_t(im.h));   // a swizzled picture is stored in whole 8-row blocks
     if (im.data + need > n) return fail("image data truncated");
-    // Linear rows (undo the PSP swizzle when set).
-    std::vector<uint8_t> lin(pitch * size_t(im.h));
-    if (im.order) {
-        const uint8_t* src = d + im.data;
-        const size_t bw = pitch / 16;
-        size_t i = 0;
-        for (int by = 0; by < im.h; by += 8)
-            for (size_t bx = 0; bx < bw; ++bx)
-                for (int r = 0; r < 8; ++r, i += 16) {
-                    const int y = by + r;
-                    if (y < im.h) std::memcpy(&lin[size_t(y) * pitch + bx * 16], src + i, 16);
-                }
-    } else {
-        std::memcpy(lin.data(), d + im.data, lin.size());
-    }
+    const std::vector<uint8_t> lin = linear_rows(d, im, pitch);
     std::vector<uint32_t> pal;
     if (im.fmt >= 4) {
         if (g.palettes.empty() || !g.palettes[0].ok) return fail("indexed image without palette");
@@ -136,6 +141,20 @@ bool gim_decode(const uint8_t* d, size_t n, int index, GimImage* out, std::strin
             dst[x] = v < pal.size() ? pal[v] : 0;
         }
     }
+    return true;
+}
+
+bool gim_plane8(const uint8_t* d, size_t n, GimPlane8* out) {
+    Gim g;
+    if (!parse(d, n, &g) || g.images.empty() || g.palettes.empty()) return false;
+    const Plane &im = g.images[0], &pal = g.palettes[0];
+    if (!im.ok || !pal.ok || im.fmt != 5 || pal.fmt != 3) return false;
+    const size_t pitch = im.order ? (size_t(im.w) + 15) / 16 * 16 : size_t(im.w), colours = size_t(pal.w < 256 ? pal.w : 256);
+    if (im.data + pitch * (im.order ? (size_t(im.h) + 7) / 8 * 8 : size_t(im.h)) > n || pal.data + colours * 4 > n) return false;
+    const std::vector<uint8_t> lin = linear_rows(d, im, pitch);
+    out->w = im.w; out->h = im.h; out->texels.resize(size_t(im.w) * size_t(im.h));
+    for (int y = 0; y < im.h; y++) std::memcpy(&out->texels[size_t(y) * size_t(im.w)], &lin[size_t(y) * pitch], size_t(im.w));
+    std::memset(out->clut, 0, sizeof out->clut); std::memcpy(out->clut, d + pal.data, colours * 4);
     return true;
 }
 

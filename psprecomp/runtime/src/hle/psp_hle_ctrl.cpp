@@ -175,11 +175,7 @@ static void current_pad(uint32_t* out_buttons, uint32_t* out_analog) {
     auto now_ms = std::chrono::duration_cast<
         std::chrono::milliseconds>(
             now.time_since_epoch()).count();
-    if (now_ms < g_injected_buttons_deadline_ms.load(
-            std::memory_order_relaxed)) {
-        buttons |= g_injected_buttons.load(
-            std::memory_order_relaxed);
-    }
+    buttons |= psp_injected_buttons_read(now_ms);
     buttons |= right_stick_dpad_bits();
     const bool scripted = g_script_on.load(std::memory_order_relaxed);
     if (scripted) buttons = g_script_buttons.load(std::memory_order_relaxed);

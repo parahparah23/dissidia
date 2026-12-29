@@ -77,6 +77,11 @@ def fast_boot_env(cpu=31, stage=None, rules=None, judge=None, strength=None, sta
     return env
 
 
+def watched():
+    """Command prefix for a game copy (with start_new_session): ends its process group when this runner dies, also by SIGTERM / SIGKILL, where no finally runs: games left over slowed every later check."""
+    return ['bash', '-c', '(tail --pid="$0" -f /dev/null; kill -TERM -- -$$) & exec "$@"', str(os.getpid())]
+
+
 class Game:
     def __init__(self, work, fps, out, display, port, script=None, extra_env=None, record=None):
         self.work, self.fps, self.out, self.display, self.port = work, fps, out, display, port
@@ -137,8 +142,13 @@ class Game:
             # the default recorded walk (Squall vs Lightning, stage 12) is replaced by the menu-free start with the same match-up (BT_BOOT=replay: the walk)
             for k, v in fast_boot_env().items():
                 env.setdefault(k, v)
-        # (the watcher ends the game's process group when this runner dies, also by SIGTERM / SIGKILL, where no finally runs: games left over slowed every later check)
-        self.proc = subprocess.Popen(['bash', '-c', '(tail --pid="$0" -f /dev/null; kill -TERM -- -$$) & exec "$@"', str(os.getpid()),
+        hidden = []
+        if env.get('PSPRECOMP_RENDERER') == 'vulkan':
+            open(os.path.join(self.out, 'wants_vulkan'), 'w').close()   # tagteam_test.py: OpenGL in this run's log is a failure
+            if gpu_headless() and shutil.which('gamescope'):   # SDL's offscreen driver has no Vulkan (the game fell back to OpenGL)
+                env['SDL_VIDEODRIVER'] = 'x11'
+                hidden = ['gamescope', '--backend', 'headless', '-r', '1000', '--']
+        self.proc = subprocess.Popen(watched() + hidden + [
                                       os.path.join(HERE, 'run.sh'), self.work, '--window', self.window, '--log', self.log], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
@@ -205,12 +215,12 @@ class Game:
         raise RuntimeError('timeout waiting for /%s/' % pattern)
 
     def settle(self, timeout=12, quiet=0.5):
-        """wait until the picture stops changing (two shots `quiet` s apart are the same)"""
+        """wait until the picture stops changing (two shots `quiet` s apart are the same); one flat colour is a fade between two screens, not a settled one"""
         end = time.time() + timeout
         prev = None
         while time.time() < end:
             cur = self.shot().resize((60, 34)).tobytes()
-            if prev is not None and sum(abs(a - b) for a, b in zip(cur, prev)) < 600:
+            if prev is not None and max(cur) - min(cur) > 8 and sum(abs(a - b) for a, b in zip(cur, prev)) < 600:
                 return
             prev = cur
             time.sleep(quiet)

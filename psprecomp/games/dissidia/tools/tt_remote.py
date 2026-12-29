@@ -143,7 +143,10 @@ rm -rf cloud cloud.ini ms0/cloud.ini; test ! -e cloud.ini && test ! -e cloud && 
             BASE, out, env, out, name, ' '.join(shlex.quote(x) for x in args))
 
     def start(self, name, args, logfile):
-        return subprocess.Popen(SSH + [self.host, self.command(name, args)], stdout=logfile, stderr=subprocess.STDOUT, start_new_session=True)
+        # The check watches its stdin: it ends when this process is gone, killed or not, and the check's games are stopped (28 Dec: a stopped run left seven games on
+        # the desktop for 50 minutes, every other check there drew 3-8 pictures a second). The watcher is in the pattern itself, so it ignores the first signal.
+        cmd = 'exec 3<&0; (trap "" TERM; cat <&3; %s) >/dev/null 2>&1 & w=$!; %s; rc=$?; kill -9 $w; exit $rc' % (self.kill_cmd(), self.command(name, args))
+        return subprocess.Popen(SSH + [self.host, cmd], stdin=subprocess.PIPE, stdout=logfile, stderr=subprocess.STDOUT, start_new_session=True)
 
     def fetch(self, out, name):
         """Copy one finished check's dirs (<name>, <name>_retry) into the local out dir (not the running checks': their files come and go under the copy)."""
@@ -153,10 +156,13 @@ rm -rf cloud cloud.ini ms0/cloud.ini; test ! -e cloud.ini && test ! -e cloud && 
             self.log('remote %s: rsync of %s: rc %d %s' % (self.host, name, r.returncode, r.stderr.strip()[-200:]))
         return r.returncode in (0, 24)
 
-    def kill(self):
-        """Stop everything of this run on the remote (games, python, relay): the run id is in every command line / log path."""
+    def kill_cmd(self):
+        """Stops everything of this run on the remote (games, python, relay): the run id is in every command line / log path."""
         pat = '%s/out/%s' % (BASE.split('/')[-1], self.run_id)
-        self.ssh("pkill -f '[%s]%s'; sleep 2; pkill -9 -f '[%s]%s'; true" % (pat[0], pat[1:], pat[0], pat[1:]), timeout=30)
+        return "pkill -f '[%s]%s'; sleep 2; pkill -9 -f '[%s]%s'; true" % (pat[0], pat[1:], pat[0], pat[1:])
+
+    def kill(self):
+        self.ssh(self.kill_cmd(), timeout=30)
 
     def cleanup(self):
         self.kill()

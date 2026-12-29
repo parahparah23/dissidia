@@ -60,10 +60,11 @@ extern uint32_t g_dissidia_cine_actor, g_dissidia_cine_seq;   // roster.cpp (hit
 extern int g_dissidia_cine_ticks;
 float dissidia_battle_age();
 bool dissidia_lock_choosing(uint32_t owner);   // lockhold.cpp
+bool dissidia_lock_list_stick();   // lockhold.cpp: the right stick moves in the lock-on list
 bool dissidia_tagteam_killcam();   // tagteam.cpp
 bool dissidia_tagteam_exb_running();   // tagteam.cpp: an EX Burst is on (anyone's)
 float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (moves with the simulation)
-bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax);   // tagteam.cpp: lowest / highest bone of the fighter's model now (model space, metres)
+bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax, float* at = nullptr);   // tagteam.cpp: lowest / highest bone of the fighter's model now and in at[5] the middle of its bones, x and z, and his head (model space, metres; at[2] NaN: no head bone)
 bool dissidia_tagteam_intro_hold();   // tagteam.cpp: the partners' banters hold the retail intro now
 float dissidia_tagteam_intro_delay();   // tagteam.cpp: ticks the retail intro was held for the partners' banters
 uint32_t dissidia_player_actor();   // framerate.cpp: the human-controlled fighter
@@ -304,8 +305,8 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
         // scale with the speaking fighter's current bone span and heights count from the lowest bone (a model need not
         // be at its actor's origin). Smoothed over a few updates.
         static float sm_s = 1.f, sm_lo = 0.f; static float sm_t0 = -1.f;
-        float lo = 0.f, hi = 0.f; float sc = 1.f, base = P[1];
-        if (!ENV_HOT("PSPRECOMP_BANTER_NOSCALE") && dissidia_tagteam_body(g_dissidia_entr_actor, &lo, &hi) && hi - lo > 0.3f) {
+        float lo = 0.f, hi = 0.f, at[6] = {0.f, 0.f, NAN}; float sc = 1.f, base = P[1];
+        if (!ENV_HOT("PSPRECOMP_BANTER_NOSCALE") && dissidia_tagteam_body(g_dissidia_entr_actor, &lo, &hi, at) && hi - lo > 0.3f) {
             const float s_now = std::fmin(3.f, std::fmax(0.3f, (hi - lo) / 1.42f));
             if (sm_t0 != g_dissidia_entr_t0) { sm_t0 = g_dissidia_entr_t0; sm_s = s_now; sm_lo = lo; } else { sm_s += (s_now - sm_s) * 0.25f; sm_lo += (lo - sm_lo) * 0.25f; }
             sc = sm_s; base = P[1] + sm_lo;
@@ -315,7 +316,31 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
         // narrows / widens by the same factor (tan(fov / 2) * scale), so the framing is the same proportion of the body.
         E[0] = P[0] + (d[0] * c.ef + rx * c.es); E[1] = base + c.eu * sc; E[2] = P[2] + (d[2] * c.ef + rz * c.es);
         F[0] = P[0] + (d[0] * c.lf + rx * c.ls); F[1] = base + c.lu * sc; F[2] = P[2] + (d[2] * c.lf + rz * c.ls);
+        // A pose that leaves its place takes the shot with it: Gilgamesh strides 1.9 m forward, past the camera 1.7 m in front of him. Up to 0.3 m (a lean) the shot stands still.
+        static const bool follow_old = ENV_HOT("PSPRECOMP_BANTER_FOLLOW_OLD") != nullptr;
+        const float off = std::hypot(at[0], at[1]), kf = follow_old || !std::isfinite(off) ? 0.f : smooth01((off - 0.3f) / 0.4f);
+        float ox = kf * (at[1] * d[0] + at[0] * rx), oz = kf * (at[1] * d[2] + at[0] * rz), oy = 0.f;
+        static float sm_h[3] = {}; static bool in_close = false; const bool close = since >= 122.f;
+        if (close && !follow_old && std::isfinite(at[2] + at[3] + at[4])) {
+            // The close-up is on the face: it moves by what his head is away from where Lightning's is in retail's shot (1.52 body heights up, 0.27 m in front).
+            const float now[3] = {at[2], at[3] - sm_lo - 1.52f * sc, at[4] - 0.27f};
+            for (int i = 0; i < 3; i++) sm_h[i] = in_close ? sm_h[i] + (now[i] - sm_h[i]) * 0.15f : now[i];
+            const float kh = smooth01((std::sqrt(sm_h[0] * sm_h[0] + sm_h[1] * sm_h[1] + sm_h[2] * sm_h[2]) - 0.15f) / 0.25f);
+            ox = kh * (sm_h[2] * d[0] + sm_h[0] * rx); oz = kh * (sm_h[2] * d[2] + sm_h[0] * rz); oy = kh * sm_h[1];
+            if (sm_h[2] < 0.f) { E[0] -= kh * sm_h[2] * d[0]; E[2] -= kh * sm_h[2] * d[2]; }   // (a head held back: the camera does not follow it into the body)
+        }
+        in_close = close;
+        E[0] += ox; F[0] += ox; E[2] += oz; F[2] += oz; E[1] = std::fmax(E[1] + oy, std::fmin(E[1], base + 0.15f)); F[1] += oy;
+        if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) { static int nb = 0; if (nb++ % 10 == 0) std::fprintf(stderr, "[ENTRCAM] body of %08X: middle x %.2f z %.2f, height %.2f, head %.2f %.2f %.2f, scale %.2f since %.0f, shot moved %.2f\n", g_dissidia_entr_actor, at[0], at[1], hi - lo, at[2], at[3], at[4], sc, since, std::hypot(ox, oz)); }
         c.fov = 2.f * std::atan(std::tan(c.fov * 0.5f * 3.14159265f / 180.f) * sc) * 180.f / 3.14159265f;
+        if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) { static int nf = 0; if (nf++ % 10 == 0) {   // where body middle and head are in the picture (-1..1; check sp_banter_frame)
+            float v[3] = {F[0] - E[0], F[1] - E[1], F[2] - E[2]}, s[4]; const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), h = std::hypot(v[0], v[2]), t = std::tan(c.fov * 0.5f * 3.14159265f / 180.f);
+            for (int k = 0; k < 2; k++) {
+                const float px = k ? at[2] : at[0], pz = k ? at[4] : at[1], q[3] = {P[0] + pz * d[0] + px * rx - E[0], P[1] + (k ? at[3] : (lo + hi) * 0.5f) - E[1], P[2] + pz * d[2] + px * rz - E[2]};
+                const float z = (q[0] * v[0] + q[1] * v[1] + q[2] * v[2]) / l, x = (q[2] * v[0] - q[0] * v[2]) / h, y = (q[1] * h - (q[0] * v[0] + q[2] * v[2]) / h * v[1]) / l;
+                s[2 * k] = z > 0.01f ? x / (z * t * 480.f / 272.f) : 99.f; s[2 * k + 1] = z > 0.01f ? y / (z * t) : 99.f;
+            }
+            std::fprintf(stderr, "[ENTRCAM] frame char %d since %.0f body %.2f %.2f head %.2f %.2f\n", static_cast<int>(at[5]), since, s[0], s[1], s[2], s[3]); } }
         g_entr_fov = ENV_HOT("PSPRECOMP_BANTER_FOVTEST") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_BANTER_FOVTEST"))) : c.fov; *w = 1.f;
         for (int k2 = 0; k2 < 3; k2++) { last_bE[k2] = E[k2]; last_bF[k2] = F[k2]; } last_bfov = g_entr_fov; have_b = true; grace_done = false; last_b_age = age;
         if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) { static int nl = 0; if (nl++ % 10 == 0) std::fprintf(stderr, "[ENTRCAM] banter shot age %.0f since %.0f eye %.2f %.2f %.2f look-at %.2f %.2f %.2f fov %.1f fighter %.2f %.2f %.2f yaw9C %.3f yaw320 %.3f row2 %.3f %.3f fwd90 %.3f %.3f\n", age, since, E[0], E[1], E[2], F[0], F[1], F[2], c.fov, P[0], P[1], P[2], rdf(g_dissidia_entr_actor + 0x9Cu), rdf(g_dissidia_entr_actor + 0x320u), rdf(g_dissidia_entr_actor + 0x350u), rdf(g_dissidia_entr_actor + 0x358u), rdf(g_dissidia_entr_actor + 0x90u), rdf(g_dissidia_entr_actor + 0x98u)); }
@@ -571,7 +596,7 @@ void live_step(double now) {   // (locked)
     if (!(h > 0.f)) return;
     L.at = now;
     float sx = 0, sy = 0;
-    bool active = L.gate && psp_ctrl_right_stick(&sx, &sy);
+    bool active = L.gate && !dissidia_lock_list_stick() && psp_ctrl_right_stick(&sx, &sy);
     stick_rates(sx, sy, active, &L.wy, &L.wp);
     L.y += turn_in(h, L.vy, L.wy); L.p += turn_in(h, L.vp, L.wp);
     const float e = g_stick_tc > 0.f ? std::exp(-h / g_stick_tc) : 0.f;
@@ -732,7 +757,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     roomy = false;
     float sx = 0, sy = 0;
     bool active = psp_ctrl_right_stick(&sx, &sy);
-    if (!g_free) { active = false; sx = sy = 0.f; }
+    if (!g_free || dissidia_lock_list_stick()) { active = false; sx = sy = 0.f; }
     const bool moved = dissidia_split_main_moved();   // split screen: this camera is another player's now, not the one with the right stick
     if (!stick_phase_ok() || moved) {   // the right stick turns the camera only in the fight (not the VS page, the intro / banters, the kill cam, the victory / defeat scenes); an offset left over snaps back at once
         active = false; sx = sy = 0.f;

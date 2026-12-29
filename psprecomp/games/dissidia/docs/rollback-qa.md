@@ -639,6 +639,11 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   rematch never came (desksoak1 had 4 fights). The leaver's real pads cover every frame up to its KO, so the slower copy now plays them (confirmed frames)
   until its own finish starts, and quits only when they run out. Opt-out `PSPRECOMP_ROLLBACK_PEERLEFT_PLAY_OLD=1`. Check `mp_rb_peer_left_ko` (mp_fast
   plain 1v1, rollback, `NETLINK_TEST_KO=300`, new test aid `PSPRECOMP_NETLINK_TEST_FIGHTER_LAG=0:40` slows A): passes; with the opt-out A quits at 293.
+- **Lock step (rollback Off): the slower copy quit at the other's KO (fixed 28 Dec).** `mp_group5v5` 2v2: the leader, still on the KO frame with the
+  other's pads already here, took its LEAVE and quit; its watchers after it. The lock-step path had none of the handling above. Both paths now use
+  `peer_left_frame` (comm_battle.cpp): play on the other's real pads, then the finish alone; a leave in mid-fight still ends the battle within the input
+  delay. Opt-out `PSPRECOMP_NETLINK_LSLEFT_OLD=1`. Check `mp_ls_peer_left_ko`; `PSPRECOMP_NETLINK_TEST_LEAVE=<player>:<frame>` is the mid-fight leave,
+  and `FIGHTER_LAG` now slows lock-step copies too.
 - **Memory, item 12 (continued).** With the malloc fix the in-fight growth is the rollback shadow's first touch (128 MB calloc, freed at the KO; soak5),
   but the 30-minute soaks still rise ~3 MB/min outside malloc (rematch3: anon 332 -> 375 MB in 12 min with malloc in use / held free flat).
   rematch4 (`smaps_sampler.py`): ~30 MB in 10.7 min per copy, most of it in anonymous mappings that grow by gigabytes of address space (2.5 -> 8.2 GB in
@@ -1032,6 +1037,14 @@ Checks on the host (a869b6d9 + the fps fix): `mp_rb_loadresim_l30` PASS, with `P
 only), so with A at 30 the first version never had 30 Hz logic on. `mp_rb_resync_camshown` PASS, with `PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD=1` FAIL (B's own byte
 patched 1 -> 0).
 
+**28 Dec, bad calls and a freeze seconds after a resync (`mp_rb_resync_camshown`, once in the regression).** The effect engine heap (every playing effect's instance and particles)
+has had a 1 MB host block of its own since be457167, outside the setup blocks a resync leaves alone, so a resync wrote the host's words into this copy's other effects (64 to 80 % of
+all the words it patched). A particle then drew step 49698 of an animation with 16 (`FUN_08958DB4` -> `FUN_089425DC`), the part count read there was garbage, and the draw's list ran
+over 474 MB of memory, the program's own constants included. Fix: `rs_apply` leaves that block whole, like the effect system heap's (`dissidia_model_fxengine_block`). Opt-out
+`PSPRECOMP_ROLLBACK_RS_FXBLOCK_OLD=1`. Check `mp_rb_resync_fxheap`: a resync every 100 frames (test aid `PSPRECOMP_ROLLBACK_TEST_RS_EVERY=<n>`) and `PSPRECOMP_TEST_ANMTRAP=1`, which
+stops the game at such a draw with its registers and data in the log. `PSPRECOMP_STRICT=2` stops at any bad call but the harmless one at start-up.
+A heap that gets a host block of its own needs a line in `rs_apply`'s list.
+
 **F4 in ffa22 (12 forced runs with the allocation log):** one 'extras' split (r8, frames 13337-13339, repaired by B's resync, 0 mismatched at the end). Not an
 address split: the allocation sequences of both copies are identical through the fight. The [KOFIX] safety net booked a KO'd extra (HP 0, still acting) 14 ticks
 earlier on B (426.73 s) than on A (426.97 s). Its timer starts when `exb_busy()` turns false; an extra's burst chance (414.80 s) kept `exb_busy()` true until its
@@ -1077,6 +1090,12 @@ the picture stands still, the HUD is not drawn, and the next frames are delivere
 the frame needs, not only the next one. The hold itself stays: it is the link's. Opt-out `PSPRECOMP_TTLOCK_OWNWAIT_OLD=1`. Check `mp_rb_slow_link` (`PSPRECOMP_NET_SIMLAG=250,150,5`): 0 frames held and 0 delivered in the
 loading loop; the opt-out holds 271 and delivers 20 there.
 
+**The window itself was the speed limit at a high ping (28 Dec, Pixel: "slow" almost all the time).** 16 unconfirmed frames in flight = 16 frames per ping: 21 a second at 700 ms, on both players' machines and with a phone that had time to spare (`[TTWAIT]` own-input over 1 s of every 5). `WINDOW_MAX` is 32 now (a second); the receive buffer grew with it, so builds from before cannot read the longer packets. Opt-out `PSPRECOMP_TTLOCK_WINDOW16_OLD=1`, check `mp_net_farping`.
+The wider window alone was slower (17 a second), because two more limits showed. (1) At the guess limit a copy waited for the word of the frame it was *at*, a whole trip away, while the other copy waited for
+ours just as long; it now goes on as soon as one more frame may be guessed (`PSPRECOMP_TTRB_DEPTHWAIT_OLD=1` = as before, 19 a second). (2) The input delay follows how late the other player says our words come,
+but a copy that stops at the guess limit never sees them later than that limit, so the delay stayed at 0 to 2 where 5 or 6 were needed; it now counts at least the one-way trip by the ping, half the ping in
+frames (`PSPRECOMP_TTRB_DELAY_PING_OLD=1` = the reports only, 20 a second). Under a ping of about 400 ms the delay stays 0. On the Pixel at 700 ms: 26-28 a second, the SLOW icon up for 853 of 2963 frames (2489 of 2678 before).
+
 **The texture overflow heap wiped by an undo** (28 Dec, `mp_rb_gewalk`: "a list ran into data" on some runs only). The tag team texture overflow heap (0x20800000) was made with the first request that did not fit in
 VRAM. In an online battle that request can come in a guessed frame. The undo then took the heap's header back while the host's "heap exists" word stayed set. All later requests failed (36-45 per copy) for the rest of the
 session: missing textures and drawing lists into empty memory. The header is now written with the game's first request for the texture heap, while the battle loads. Opt-out `PSPRECOMP_TEXHEAP_LAZY_OLD=1`; check
@@ -1088,10 +1107,19 @@ its state only; with the frame replay it is already sent at the frame end. At 30
 (`hand_over_list`), so it is drawn before the rollback and no picture is lost; only the last re-simulated frame's own list, sent after it, runs for its state. Opt-out `PSPRECOMP_ROLLBACK_LISTLATE_OLD=1` (2 bad lists on two of
 three copies, 0 with the fix). Check: every soak (`no drawn list ran into data`). This is the "stale CALL" of 12 Dec.
 
+**Every rollback at 30 fps waited for a whole drawing list** (28 Dec, Pixel 10 Pro Fold: 6.5 ms of an 8-10 ms restore). Since the fix above the list went out at the frame end, but after the game's wait for the vblank,
+right before the check for late pads. `ge_quiesce` then waited for all of it. Now the frame end's wait ends early (`psp_display_lead`) by what the page flip and the list took lately, the list goes out, and the rest of
+the wait follows (`psp_display_deferred_wait`). The order (flip, list, late pads) and the time pads are read stay the same; pictures come a constant bit earlier. The lead follows slowly, at most 14 ms, and never
+into the time the frame's own work takes. `ge_quiesce` still waits when the list is not done: mostly a rollback right after a frame that was itself late, which has no wait to use. That wait now
+ends when the GE does, not at the next look a millisecond later. The `[ROLLBACK] GE waits` line says how many restores found the GE still drawing. Opt-out `PSPRECOMP_ROLLBACK_LISTLEAD_OLD=1`; check
+`mp_rb_list_lead`.
+
 **The last hit could split the copies** (28 Dec, `mp_rb_finish_ph4`; seen on 15 Dec too and put down to a busy host). The match-ending finish ends the rollback engine, so nothing before it can be corrected afterwards.
 The guard (`dissidia_tagteam_rb_finish_near`) waits for real words from the frame after a slot fighter's HP reached 0. But a KO by a fighter whose turn comes before the game's battle-over test (FUN_0888696C) started
 the finish in the KO's own frame: 86 of 165 real last hits in one regression. If that frame was guessed, a wrong guess stayed, and the last hit itself could differ. Now that test answers "not over" in the KO's frame, on
 every copy and when re-simulated (`dissidia_ttrb_ko_this_frame`), so the finish starts one frame later, with real words. Opt-out `PSPRECOMP_TTRB_KOFRAME_OLD=1`; check `mp_rb_finish_frame`.
+"The KO's frame" means "no slot fighter was at HP 0 when this frame was delivered". The stood-down lock-step of a decided match delivers frames too and has to refresh that value: when the match was decided in the
+KO's own tick, it stayed at the KO frame's and the finish never started (`mp_rotate_teams`, `mp_rotate_humans`). Opt-out `PSPRECOMP_TAGTEAM_DECIDEDHP0_OLD=1`; check `mp_decided_finish`.
 
 **64 effect handles are not enough for six fighters** (28 Dec, `mp_soak_teams10`: NETSYNC `emitters`, at another frame in each run). Retail has 64 effect handles (0x280 bytes, FUN_088A7DBC) and 64 play records (0x50 bytes,
 FUN_088A4F48). An effect that gets none is dropped without a word. A crowded fight used all of them (three ten-player fights: 1 free, 15 free, empty 20+ times on every copy), and how many are in use depends on the viewer. A
@@ -1220,7 +1248,7 @@ So the desktop sent "levels 1" for both rows. `adj_level_of` took that as the ad
 
 **Fix.** spectate.cpp does not register when tag team's wrapper is in place (`dissidia_tagteam_chase_hooked()`); that wrapper already passes every start on (`dissidia_spectate_chase_note`). Opt-out: `PSPRECOMP_SPECTATE_CHASEHOOK_OLD=1`.
 
-**Check.** `sp_chase_real` (baseline single-player list): ffa4 at 120 fps, the CPUs' own chases. Fix: 4 chases, 8 `[CHASE] start` lines, 178 of 7444 out-of-chase rows slowed (all at the chase's hit states 4/5/7, where another slow channel, the blow's hit stop, is down). Opt-out: 0 `[CHASE] start` lines for 3 chases, no compensation. The check allows up to 5 % slowed rows.
+**Check.** `sp_chase_real` (baseline single-player list): ffa4 at 120 fps, the CPUs' own chases (since 28 Dec: three chases at 8, 18 and 28 s, started through whichever hook is registered, `PSPRECOMP_TAGTEAM_FORCECHASE_HOOKED=1`, because the CPUs sometimes never chase). Fix: 4 chases, 8 `[CHASE] start` lines, 178 of 7444 out-of-chase rows slowed (all at the chase's hit states 4/5/7, where another slow channel, the blow's hit stop, is down). Opt-out: 0 `[CHASE] start` lines for 3 chases, no compensation. The check allows up to 5 % slowed rows.
 
 ### 13 Dec: FFA menu requests (user)
 
@@ -1400,6 +1428,13 @@ Test aids: `PSPRECOMP_RUMBLE_EVENTS=key=pct,...` and `PSPRECOMP_TEST_OPEN_PAGE=v
 
 **Check.** `sp_rumble`: a 1v1 where the player taps Circle next to the CPU. It passes when every landed Bravery hit plays 0.3+ on a motor, no "assist call" fires,
 and a second run with brv_landed=0 logs strength 0 % and plays nothing. It fails with BRV_OLD (12 of 12 weak, 0.16) and with ASSIST_OLD (62 assist calls).
+
+### 28 Dec: vibration going off when it should not (desktop)
+
+**Causes, from [RTRACE] logs of 1v1, 3v3 and four-way FFA fights and from the code.** The Bravery refill after an HP attack or break read as "hit landed" (or
+"break bonus"); the game empties several assist gauges at once, read as "assist call"; a fighter rebuilt into the same actor read as a gain; every EX Burst
+vibrated ("own" while in EX Mode); replays, CPU fights and watchers felt the camera's fighter; rollback played unconfirmed frames; pause, settings and lost
+focus did not stop a pattern; the pad vibrated while the keyboard was used. **Fix and switches:** [vibration.md](vibration.md).
 
 ## 19 Dec: rollback-solid (HANDOFF: read this first)
 

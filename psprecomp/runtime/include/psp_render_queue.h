@@ -51,6 +51,7 @@ struct GePendingList {
     GeInterpTag ip_tag;        // frame interpolation tag captured at enqueue (ge_interp_set_frame, psp_ge_draw.h)
     bool resim = false;        // enqueued while a rollback re-simulated frames (g_ge_resim): run for its state, draw nothing
     uint32_t hud_mark = 0;     // where the HUD begins in this list (ge_draw_set_hud_mark), 0 = none
+    std::chrono::steady_clock::time_point enq_at;   // when it was enqueued (render_queue_list_ms)
     uint32_t enq_epoch = 0;    // g_ge_restore_epoch at enqueue (diagnostic: a list run after a later restore)
     bool flip = false;         // frame replay: the page flip before this list (render_queue_flip)
     uint32_t flip_fb = 0, flip_stride = 0, flip_format = 0;
@@ -95,6 +96,8 @@ bool render_queue_all_ge_done();
 /// stall address. Unlike DrawSync it does not need the open list to end. Returns the milliseconds waited, or -1 on
 /// timeout.
 int render_queue_wait_caught_up(int timeout_ms);
+double render_queue_list_ms();   // the last drawn list: from its enqueue until it was done
+double render_queue_idle_ms();   // when the GE last had nothing left to run (steady clock)
 
 /// Returns true if there are pending GE lists waiting to be processed.
 bool render_queue_has_pending_ge();

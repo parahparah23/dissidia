@@ -100,6 +100,13 @@ int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int ma
     }
     smooth_ += (dt - smooth_) * std::max(0.1, 1.0 / ++n_);   // the mean at first, then a moving average
 
+    // Fill with more missing than `max` can show: evenly spaced like a fixed multiple. On the clock's steps the schedule would fall behind the real frames
+    // a little more each time until every generated frame was past due (RP6, 28 Dec: 55 real, 1 wanted for each, none shown).
+    if (fixed_n <= 0 && max > 1) {
+        static const bool old = std::getenv("PSPRECOMP_FG_FILL_SHORT_OLD") != nullptr;
+        short_ = !old && smooth_ > period_ms * max * (short_ ? 0.93 : 0.99);
+        if (short_) fixed_n = max;
+    }
     int n;
     if (fixed_n > 0) {
         n = std::min(fixed_n, max);

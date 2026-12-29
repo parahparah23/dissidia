@@ -80,7 +80,7 @@ placeholder for split screen that reads the second connected controller (the fir
 The **Controller** panel shows the same player's physical controller (SDL game controller) raw, before the game's mapping: left and right
 stick (live nub, raw -32768..32767 values, L3 / R3 click lights the ring), L2 / R2 as analogue bars (0..100 %, "DOWN" past the press
 threshold) and the other buttons by SDL name (A B X Y, LB RB, Back / Guide / Start, D-pad), lit while down. Each control states what the game
-does with it, read from the runtime's own mapping: L2 / R2 follow `PSPRECOMP_PAD_L2` / `_R2` (the game's run.sh sets L2 = R + Cross) or become
+does with it, read from the runtime's own mapping: L2 / R2 are the lock-on buttons (or follow `PSPRECOMP_PAD_L2` / `_R2`) or become
 the PSP L / R when Controls > L / R Buttons = Triggers (LB / RB then do nothing); the A / B swap shows in A / B; R3 is the camera re-center; the
 right stick is the PSP right analog the game reads. A line lists what is down as "button > game action". Keyboard-only / touch players show
 "No controller for this player". On a tall canvas (design height >= 380) the PSP and the panel are stacked; on 16:9 two tabs (PSP /
@@ -296,4 +296,5 @@ reason is shown on the Result row, written to the log (`[FG] LSFG is off: ...`) 
 - System > **Speakers**: Auto / Stereo / 5.1 Surround (`speakers=auto|2|6`), and **Reverb** On / Off (`reverb=1|0`, default on; closed stages only): [audio.md](audio.md). Both apply at once.
 - Display > **Vertical Sync**: Off / On / VRR (`vsync=0|1|2`). With no saved value: VRR in fullscreen on a screen that supports it, else On. VRR is described in [frame-rate.md](frame-rate.md).
 - Graphics > **Dynamic Resolution**: Off / On (`dynamic_res=0|1`, on by default, needs Vulkan): holds the Battle Frame Cap by lowering the live scale in a battle, never above Render Scale (In Game); see [frame-rate.md](frame-rate.md) "Dynamic resolution".
+- Graphics > **HUD Resolution**: Same as 3D / 50 % / 75 % / Full (`hud_scale=0|50|75|100`, Full by default): the size of the fight HUD's own picture, in percent of the screen. Only does something while the 3D is drawn smaller than that.
 - System > **RetroAchievements**: On / Off (`achievements=0|1`), user name, password, log out, status: [retroachievements.md](retroachievements.md).

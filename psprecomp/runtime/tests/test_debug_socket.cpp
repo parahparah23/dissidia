@@ -7,6 +7,7 @@
 //
 // Mirrors the test_vfpu harness conventions (counters + exit code).
 
+#include "psp_runtime.h"
 #include "psp_debug_socket.h"
 
 #include <cstdio>
@@ -36,6 +37,8 @@ void ge_draw_set_fb_prefilter(bool) {}
 void psp_input_local_inject(int, uint32_t, uint32_t, int) {}
 void psp_input_test_vpad(int, uint32_t, int, int, int) {}
 void psp_input_test_vpad_plug(int, bool) {}
+static std::string g_test_key;   // what K last asked for
+bool psp_input_test_key(const char* name, bool down) { g_test_key = std::string(down ? "+" : "-") + name; return std::strcmp(name, "Nokey") != 0; }
 // debug camera (psp_debug_cam.cpp needs SDL): the DCAM commands only
 void psp_debug_cam_set(bool) {}
 void psp_debug_cam_toggle() {}
@@ -218,6 +221,22 @@ static void test_buttons(uint8_t* rdram) {
     PspDebugReply r = psp_debug_handle_line("B 4000 250",
                                             rdram, TEST_RDRAM_SIZE);
     ASSERT_STR_EQ(r.header, "OK 0\n", "B replies OK 0");
+    // a slow machine: the game reads its pad only after the hold is over (PSPRECOMP_TEST_PRESS_OLD=1 loses the press)
+    const int64_t t = g_injected_buttons_deadline_ms.load();   // the hold's end
+    ASSERT_TRUE(psp_injected_buttons_read(t + 200) == 0x4000, "a press the game has not read yet is still there after its hold");
+    ASSERT_TRUE(psp_injected_buttons_read(t + 449) == 0x4000, "it is held for its time from the first read");
+    ASSERT_TRUE(psp_injected_buttons_read(t + 451) == 0, "then it is let go");
+    psp_debug_handle_line("B 4000 250", rdram, TEST_RDRAM_SIZE);
+    ASSERT_TRUE(psp_injected_buttons_read(g_injected_buttons_deadline_ms.load() + 1001) == 0, "a press nothing read for a second is dropped");
+}
+
+static void test_keys(uint8_t* rdram) {   // K <down|up> <key name>
+    ASSERT_STR_EQ(psp_debug_handle_line("K down Return", rdram, TEST_RDRAM_SIZE).header, "OK 0\n", "K down is accepted");
+    ASSERT_STR_EQ(g_test_key, "+Return", "K down presses the named key");
+    ASSERT_STR_EQ(psp_debug_handle_line("K up Left Shift", rdram, TEST_RDRAM_SIZE).header, "OK 0\n", "K up is accepted");
+    ASSERT_STR_EQ(g_test_key, "-Left Shift", "K up releases a key with a space in its name");
+    ASSERT_STR_EQ(psp_debug_handle_line("K down Nokey", rdram, TEST_RDRAM_SIZE).header, "ERR bad-args\n", "K with an unknown key");
+    ASSERT_STR_EQ(psp_debug_handle_line("K Return", rdram, TEST_RDRAM_SIZE).header, "ERR bad-args\n", "K without down or up");
 }
 
 static void test_fast_forward(uint8_t* rdram) {
@@ -470,6 +489,7 @@ int main() {
     test_err_framing(rdram.data());
     test_write_read_roundtrip(rdram.data());
     test_buttons(rdram.data());
+    test_keys(rdram.data());
     test_fast_forward(rdram.data());
     test_game_events(rdram.data());
     test_screenshot_hooks(rdram.data());

@@ -31,16 +31,29 @@ int psp_touch_tall_bottom(int w, int h);
 bool psp_touch_tall_window(int w, int h);
 bool psp_touch_tall_enabled();
 void psp_touch_set_tall_enabled(bool on);
-// On a tall window: the height (pixels) of the controls' top row (L, Select, menu, Start, R). 0 on other windows.
+// Settings > Controls > D-Pad in Battle (default off: the d-pad is hidden while a fight runs).
+bool psp_touch_dpad_battle();
+void psp_touch_set_dpad_battle(bool on);
+// On a tall window: how far (pixels) the HUD's icons in the top corners keep from the edge: more with a control there. 0 on other windows.
 int psp_touch_tall_top(int w, int h);
 // Normal window with the controls shown: the lowest pixel row (from the window top) of the controls over the top-centre; 0 = none.
 int psp_touch_top_clear(int w, int h);
 
-// Move buttons: built-in controls that press a two-button move and show only while the game says it can be used.
-enum PspTouchMove { PSP_TOUCH_DODGE, PSP_TOUCH_DASH, PSP_TOUCH_ASSIST_BRV, PSP_TOUCH_ASSIST_HP, PSP_TOUCH_EX, PSP_TOUCH_MOVES };
-// Set by the game module each frame (any thread). fight: the player is in a fight he controls; usable: bit n = move n can
-// be used now; ex_move: the EX button does the EX Mode attack. Never called: the buttons stay hidden.
-void psp_touch_set_moves(bool fight, uint32_t usable, bool ex_move);
+// Battle buttons: built-in controls (two-button moves and the lock-on), drawn only in a battle, greyed while the game
+// says they cannot be used. No fade: a touch presses as soon as the button is usable.
+enum PspTouchMove { PSP_TOUCH_DODGE, PSP_TOUCH_DASH, PSP_TOUCH_ASSIST_BRV, PSP_TOUCH_ASSIST_HP, PSP_TOUCH_EX,
+                    PSP_TOUCH_LOCK_LEFT, PSP_TOUCH_LOCK_RIGHT, PSP_TOUCH_LOCK_NEAREST, PSP_TOUCH_MOVES };
+// Set by the game module each frame (any thread). battle: the player is in a fight he controls; usable: bit n = button n
+// can be used now; ex_move: the EX button does the EX Mode attack. Never called: the buttons stay hidden.
+// one_target: there is only one opponent, so one lock-on button is shown and it presses L.
+void psp_touch_set_moves(bool battle, uint32_t usable, bool ex_move, bool one_target);
+
+// Game windows that take taps (their rows). The game gives the rows it draws each frame, x0 y0 x1 y1 in the PSP's
+// 480x272 picture (they lapse when it stops); the presenter gives that picture's place in the window (pixels, top left).
+void psp_touch_set_rows(const float* rects, const int* ids, int n);
+void psp_touch_set_picture(float x, float y, float w, float h);
+int psp_touch_take_tap(int lo, int hi);   // a row id in [lo, hi) tapped since it was last taken, else -1
+int psp_touch_row_held(int lo, int hi);   // the row id in [lo, hi) under a finger (or tapped within 150 ms), else -1
 
 // Layout editor: every control can be dragged, resized, faded and hidden; "Add combo" creates a button that presses
 // several PSP buttons at once (e.g. L+R), optionally toggle-hold. Saved next to settings.ini in touch_layout.txt (one

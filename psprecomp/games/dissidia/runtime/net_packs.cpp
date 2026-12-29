@@ -130,7 +130,7 @@ bool unhex(const char* h, uint8_t out[32]) {
 
 // ---- build id: the netcode protocol (bump when lock-step / simulation-visible behaviour changes in a way old builds cannot follow) and the
 // git commit this build was made from. Exchanged in the manifest (lobby) and the tag roster (tagteam_net.cpp). ----
-constexpr uint16_t kNetProtocolReal = 2;
+constexpr uint16_t kNetProtocolReal = 3;
 // PSPRECOMP_NETBUILD_FAKE=<id>[:<protocol>]: test aid, announces another build id (and netcode version) than this build's
 const char* fake_build() { static const char* e = ENV_HOT("PSPRECOMP_NETBUILD_FAKE"); return e && *e ? e : nullptr; }
 // A fingerprint of this machine's C math library: a hash of libm results (sinf, powf, sqrtf, ...) for fixed inputs,

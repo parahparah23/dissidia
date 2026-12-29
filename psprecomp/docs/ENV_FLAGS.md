@@ -27,6 +27,8 @@ called out per entry.
 | `PSPRECOMP_OUTPUT_DIR` | cmake | Points the runtime build at a recompiler output directory other than `../output`. |
 | `PSPRECOMP_DISC0` | env | Path to the extracted disc image the runtime reads game data from (default `./disc0`). |
 | `PSPRECOMP_STRICT` | env | Abort the runtime on the first dispatch lookup miss instead of returning a noop stub. |
+| `PSPRECOMP_MENUGLOW_OLD` | env | Dissidia: the players screen's breathing glows are CPU bands again (new sprites every frame, over the screen's windows). |
+| `PSPRECOMP_TEST_GLOW_PHASE` | env | Test aid: holds those glows at this phase (0..1) for pictures. |
 
 Everything below "Debug and trace flags (advanced)" is for investigation only;
 none of it is needed for a normal recompile-build-run cycle.
@@ -148,6 +150,16 @@ the first two.
 | `PSPRECOMP_FRAME_GEN_QUALITY` | `quality`, `balanced` (default), `performance` | Frame Gen Mode |
 | `PSPRECOMP_MAKO_FG_DIR` | folder | MAKO FG's files there instead of the data folder; nothing already in it is replaced |
 | `PSPRECOMP_LSFG_DLL` | path | This `Lossless.dll` instead of the search through Steam's libraries |
+| `PSPRECOMP_FG_LAYER_POSE_OLD` | `=1` | Opt-out: overhead marks, target lines and the target ring stay where the real frame had them on a generated picture (fg_check `layer` fails) |
+| `PSPRECOMP_FG_POINTER_OLD` | `=1` | Opt-out: the blue pointer to a target off the screen is drawn with the scene and goes through the frame generator (fg_check `pointer` fails). `PSPRECOMP_FG_POINTER_LOG=1` prints the fingerprints of meshes like it |
+| `PSPRECOMP_FG_FILL_SHORT_OLD` | `=1` | Opt-out: Fill that misses more pictures than it can generate keeps the full-rate schedule (nearly every generated picture comes too late) |
+| `PSPRECOMP_FG_POLL_OLD` | `=1` | Opt-out: the generator's answer is looked for at every 8th draw instead of once a millisecond (slow on Android) |
+| `PSPRECOMP_FG_PRIORITY` | `0` | Android: the generator's Vulkan queue at normal instead of high priority |
+| `PSPRECOMP_FG_SIZE` / `PSPRECOMP_FG_MAX` | 10..100 / 1..3 | Test: the generator's picture size in percent / the most pictures made per real frame |
+| `PSPRECOMP_FG_TEST_CYCLE` | `<secs>:<size>/<most>;…` | Test: steps through such settings in one fight (`[FGCYCLE]` lines; most 0 = real frames only). With `PSPRECOMP_FG_TEST_GATE=1` |
+| `PSPRECOMP_HUD_SCALE` | percent, `0` | Overrides HUD Resolution (`hud_scale`): the fight HUD's own picture; `0` = drawn into the scene's as before (`sp_sharp_hud` fails) |
+| `PSPRECOMP_TEXIDS_OLD` | `=1` | Opt-out: only the 512-place table of texture names; two textures in one place lose a name, and the game's lock marker returns in place of the target ring |
+| `PSPRECOMP_TEST_TEXIDS_ONE` | `=1` | Test (`sp_lock_ring`): all textures share one place of that table |
 | `PSPRECOMP_FG_TIMING` | any | Our helpers (`psprecomp-fg-*`) log their GPU time, 128 batches at a time (the last ones only if the context is closed) |
 | `PSPRECOMP_FG_SPLIT` | `1` | Test: split scene and HUD from the start, without frame generation |
 | `PSPRECOMP_TEST_QUEUE_IMAGE_FAIL` | `N` | Test: the first `N` present queue images fail to be made (frame generation must go off and say so) |
@@ -366,6 +378,11 @@ flags toggle individual experimental fixes/band-aids in a game module.
 | `PSPRECOMP_TEST_REPLAY_FLIP` | `games/dissidia/runtime/framerate.cpp` | ms | Test aid: frame replay is off every other so many ms of a fight, to compare speed on the same picture (two runs of a fight do not show the same view, and the ray-traced pass took 9 or 16 ms depending on it). |
 | `PSPRECOMP_VK_RT_PLAINMEM_OLD` | `runtime/src/vk/psp_vk_rt.cpp` | `=1` | The ray-tracing triangles stay in the first memory the CPU reaches, as before, also where the CPU reaches all of the card's memory. |
 | `PSPRECOMP_CAPTURE_RING_OLD` | `runtime/src/psp_ge_draw.cpp` | `=1` | Every fighter-capture job slot keeps its decoded vertices, and a scene does not start at the first slot again but goes round all 1024 slots, as before (several GB with big character models). |
+| `PSPRECOMP_TAGTEAM_READYUSED_OLD` | `games/dissidia/runtime/tagteam.cpp` | `=1` | After a match the members' old READY still counts until they are back on the players screen, as until 28 Dec (check `mp_ready_used`) |
+| `PSPRECOMP_TAGTEAM_TEST_READYKEEP` | `games/dissidia/runtime/tagteam_menu.cpp` | `=1` | Test aid: this copy keeps its READY after a match (check `mp_ready_used`) |
+| `PSPRECOMP_TAGTEAM_CPUPANEL_OLD` | `games/dissidia/runtime/tagteam_menu.cpp` | `=1` | The host cannot edit the CPUs of Team 1 / 2 / 3 vs 3, nor any CPU's job below 3 FIGHTERS, as until 28 Dec (check `mp_ffa_cpu_pick`) |
+| `PSPRECOMP_TAGTEAM_READYLOOK_OLD` | `games/dissidia/runtime/tagteam_menu.cpp` | `=1` | A pressed READY is green text on the plain button, as until 28 Dec |
+| `PSPRECOMP_PRO_PUMPHOOK_OLD` | `runtime/src/hle/psp_adhoc_pro.cpp` | `=1` | PPSSPP-compatible play with Extras on: the game module's own exchanges (packs, skins) get no pump, so a fight waits for the skins for good, as until 28 Dec |
 | `PSPRECOMP_TAGTEAM_EARLYTAG_OLD` | `games/dissidia/runtime/tagteam.cpp` | `=1` | Players and CPUs can tag in and out while the opening lines still run, as until 26 Dec (a CPU whose gear starts it at a tenth of its HP did). |
 | `PSPRECOMP_TAGTEAM_PORTSWEEP_OLD` | `games/dissidia/runtime/tagteam.cpp` | `=1` | From the 2nd battle of a session on, the big panel stays on the first opponent, as before 26 Dec (check `sp_battle_reset`) |
 | `PSPRECOMP_TAGTEAM_BURSTWAIT_OLD` | `games/dissidia/runtime/tagteam.cpp` | `=1` | A player who waits for a tag-in sees the spectating camera during an EX Burst of two others, as before 26 Dec (check `sp_ffa_burst_wait`) |
@@ -409,7 +426,7 @@ flags toggle individual experimental fixes/band-aids in a game module.
 | `PSPRECOMP_VK_PRELOAD_OLD` | `runtime/src/vk/vkgl_api.cpp` | presence | The window does not wait for that thread's Vulkan instance: a crash at the start (check `tools/start_test.py`). |
 | `PSPRECOMP_SETTINGS_CHECK` | `runtime/src/hle/psp_settings_render.inc` | presence | Paint every picture of the settings menu a second time from nothing and compare (`[SETTINGS]` lines). |
 | `PSPRECOMP_CAM_EVEN_OLD` | `games/dissidia/runtime/camera.cpp` | presence | The camera's uneven steps above 30 fps, from before the fix (A/B test). |
-| `PSPRECOMP_GAME_SLOW`, `PSPRECOMP_GE_SLOW` | `games/dissidia/runtime/framerate.cpp`, `runtime/src/psp_render_queue.cpp` | `<ms>:<every>` | Test aids: the game thread in a fight, or the render thread, stands still for `<ms>` after every `<every>`-th frame or display list. With `PSPRECOMP_GE_SLOW_FILE=<path>` the second only while that file exists. |
+| `PSPRECOMP_GAME_SLOW`, `PSPRECOMP_GE_SLOW` | `games/dissidia/runtime/framerate.cpp`, `runtime/src/psp_render_queue.cpp` | `<ms>:<every>` | Test aids: the game thread in a fight, or the render thread, stands still for `<ms>` after every `<every>`-th frame or display list (`PSPRECOMP_GE_SLOW=<ms>:<every>:busy`: keeps its core busy instead). With `PSPRECOMP_GE_SLOW_FILE=<path>` the second only while that file exists. |
 | `PSPRECOMP_LATE_CAMERA`, `_ROOM`, `_LEAD`, `_TEST`, `_LOG` | `games/dissidia/runtime/camera.cpp` | `=0` / number | Camera at the display's rate (games/dissidia/docs/frame-rate.md "Frame replay"): `0` turns it off. `_ROOM=<percent>`: how much wider the game draws (default 12). `_LEAD=<ms>`: fixed look-ahead of the game's frames instead of the measured one. `_TEST=<yaw>[,<pitch>]`: every picture turned by that much more (radians). `_LOG=<n>`: a line for each of the first n pictures. |
 | `PSPRECOMP_TEX_HASH_MEMO` | `runtime/src/psp_ge_texture.cpp` | `=0` disables | Texture content-hash memo (see VULKAN_PORT.md). Default on. |
 | `PSPRECOMP_MODEL_LOD` | `runtime/src/psp_model_lod.cpp` | `0` / `2` | `0`: no stand-ins at all (rays too); `2`: draw every high-detail replacement fighter as its stand-in. Not set: far fighters only, when the Mods page's "Simple When Far" (`model_lod`) is on. |
@@ -545,9 +562,9 @@ Default values and semantics live next to the definitions; prefer those sources 
 
 | Variable | Where | Values | What |
 |---|---|---|---|
-| `PSPRECOMP_GPU_DRIVER` | `psp_gpu_driver.cpp`, `vk/psp_vk_loader.cpp` | package id (folder under the driver directory), empty = the phone's own | Vulkan driver to load through libadrenotools. Normally set from the saved `gpu_driver` setting (Settings > Drivers > GPU Driver); needs `PSPRECOMP_RENDERER=vulkan` and an Adreno GPU. A driver that crashed during start-up is skipped until it is picked again. |
+| `PSPRECOMP_GPU_DRIVER` | `psp_gpu_driver.cpp`, `vk/psp_vk_loader.cpp` | package id (folder under the driver directory), empty = the phone's own | Vulkan driver to load through libadrenotools. Normally set from the saved `gpu_driver` setting (Settings > Drivers > GPU Driver); needs `PSPRECOMP_RENDERER=vulkan`. A driver that crashed during start-up is skipped until it is picked again. |
 | `PSPRECOMP_GPU_DRIVER_DIR` | `psp_gpu_driver.cpp`, `psp_android.cpp` | path | Where drivers are installed (default `<app internal storage>/gpu_drivers`; it must not be on the sd card). |
-| `PSPRECOMP_GPU_DRIVER_FEEDS` | `psp_gpu_driver.cpp` | `owner/repo[,owner/repo...]` | GitHub repositories whose releases hold adrenotools driver zips (default `K11MCH1/AdrenoToolsDrivers`). |
+| `PSPRECOMP_GPU_DRIVER_FEEDS` | `psp_gpu_driver.cpp` | `owner/repo[,owner/repo...]` | GitHub repositories whose releases hold adrenotools driver zips (default by chip: the table in [android.md](android.md), "GPU drivers"). |
 | `TU_DEBUG` | the Turnip driver itself | `sysmem`, `gmem`, empty | Draw straight to memory / in tiles / the driver's own guess. Unset on an Adreno 730-799: the game sets `sysmem` (`direct_drawing`). [VULKAN_PORT.md](VULKAN_PORT.md) has the numbers. |
 | `PSPRECOMP_VK_RECORD` | `vk/psp_vk_glsl.cpp` | `1` / `0` | Write every shader source handed to the SPIR-V cache to `<cache>/src/<hash>.<stage>.glsl` (default on for Android, off elsewhere): how `android/shaders/` is kept complete. |
 | `PSPRECOMP_VK_HELPER` | `0`, `1` | A second thread records the Vulkan draws (`vk/vkgl_record.h`; default on for Android, off elsewhere). |
@@ -571,6 +588,8 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_CRASHEXIT_OLD` | `psp_crashreport.cpp` | `1` | Android: an exit record from before the last run started is ignored (a power loss leaves no record, so the newest one is an earlier run's crash). `1`: it counts. |
 | `PSPRECOMP_VK_JOIN` | `vk/vkgl_core.cpp` | `0` / `alt` | `0`: draw every strip of a GE draw by itself; `alt`: test, on and off in turn. By default the strips of one draw go as one indexed draw (`join_segments`). |
 | `PSPRECOMP_ADPF` | `psp_android.cpp` | `0` = off | Android performance hint session (API 33) reporting the frame time (`psp_frame_hint.h`), also while a busy fight takes up to four times the target; not in menus and loads. A fight stuck at half the rate also keeps the presenting thread busy for some frames (`PspFrameKick`). |
+| `PSPRECOMP_GAME_CORE_OLD` | `psp_android.cpp` | `1` = off | Android: once a game frame's work takes most of its 33 ms (online rollback simulates frames again), the game's thread runs on the fastest core with a performance hint of its own until ten seconds after the last such frame; the render thread takes the next fastest cores meanwhile (`psp_frame_hint.h` `PspGameBehind`). Not in Battery Saver; `PSPRECOMP_ADPF=0` turns it off too. Log: `[ANDROID] game thread on ...`. |
+| `PSPRECOMP_VK_SCREEN_COMP` | `vk/psp_vk_context.cpp` | `1` = compressed as before; `0` = never compressed, on any GPU | The screen's own picture is made without the GPU's lossless compression (`VK_EXT_image_compression_control`) on PowerVR. The Pixel 10's driver now and then copied it to the window with compression data that did not fit: TV static on the mini map and notices (docs/VULKAN_PORT.md). Log: `[VKGL] the screen's picture is kept without ...`. |
 | `PSPRECOMP_STAY_AWAKE` | `psp_present_sync.cpp` | `0` / `1` | Linux, Windows and Mac with a graphics chip that shares the processor's power: the render thread stays awake during a slow fight (`docs/GRAPHICS.md` "Quality presets"). `0` = never, `1` = always, also with a graphics card. |
 | `PSPRECOMP_STAY_AWAKE_OLD` | `psp_present_sync.cpp` | `1` | The render thread stays awake also while the frame replay shows the pictures, as before 26 Dec (test aid: 8.4 instead of 5.3 W on the Deck). |
 | `PSPRECOMP_SKIP_OFFSCREEN` | `psp_ge_draw.cpp` | `0` / `2` | `0` = also draw the stage pieces the camera does not show; `2` = skip them only every other second of the clock (two pictures of one frozen scene). |
@@ -588,6 +607,19 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_BUTTON_PROMPTS=auto\|psp\|xbox\|playstation\|nintendo\|keyboard` | what the button symbols look like (Controls > Button Prompts; default `auto`, the device player 1 used last) |
 | `PSPRECOMP_NO_TEXTURE_EDITS=1` | the game's textures keep the PSP's button symbols, whatever the style |
 | `PSPRECOMP_PROMPTS_LOG=1` | log every redrawn texture with its time, and the keys of other textures of the same sizes |
+| `PSPRECOMP_TAGTEAM_CHASE3RATE_OLD=1` | As before 28 Dec: with three chases at once the third pair's slow motion was not counted and ended with the others' (check `sp_chase_three_slow`) |
+| `PSPRECOMP_TOUCH_DPAD_BATTLE=0\|1` | Settings > Controls > D-Pad in Battle: 1 = the on-screen D-pad stays while a fight runs, as before 28 Dec (default 0; check `sp_touch_dpad`) |
+| `PSPRECOMP_TOUCH_ONELOCK_OLD=1` | As before 28 Dec: three lock buttons on the touch screen with one opponent too, instead of one that is L (check `sp_touch_onelock`) |
+| `PSPRECOMP_TAGTEAM_FFAOBACK15_OLD=1` | Online Free-for-all / Teams: a match over within 15 s of its start does not make the players screen editable again (checks `mp_decided_finish`, `mp_ffa_leftnew` at the fast menu speed) |
+| `PSPRECOMP_LOCKLIST_OLD=1` | The lock-on list as before 28 Dec: battle order, D-pad only, a face button closes it (set it on every copy online; check `sp_lock_list`) |
+| `PSPRECOMP_TAGTEAM_EXBCAMBANK_OLD=1` | An extra fighter's EX Burst runs on the slot fighter's camera file (check `sp_exb_extra_camera`) |
+| `PSPRECOMP_BANTER_FOLLOW_OLD=1` | The banter shots stand still in front of the fighter's spot (check `sp_banter_frame`) |
+| `PSPRECOMP_TAGTEAM_SUMSIDE_OLD=1` | Every summon's picture stands on the right in a tag battle, whoever summons (check `sp_summon_card`) |
+| `PSPRECOMP_TAGTEAM_SUMCARD_OLD=1` | No cards that say whom a summon is used on and whose it is (check `sp_summon_card`) |
+| `PSPRECOMP_TAGTEAM_KOBAND_OLD=1` | The text "NAME IS DOWN" instead of the KO band (check `sp_ko_band`) |
+| `PSPRECOMP_TEST_LOCKLIST_AIMS=<bits>` | Test aid: which of the standing enemies (bit 0 = the first) count as having you as target in the lock-on list |
+| `PSPRECOMP_LOCKHOLD_AIM_OLD=1` | As before 28 Dec: a lock command (L2 / R2, touch, list) moves the lock but leaves the fighter without his aim target if the lock was off, so towards / away attacks come out neutral (check `sp_lock_aim`) |
+| `PSPRECOMP_TEST_PRESS_OLD=1` | Test: the debug socket's `B` presses count from the command as before 28 Dec, not from the game's first read; a machine that draws 3 frames a second then misses a 120 ms press (`test_debug_socket`) |
 | `PSPRECOMP_TOUCH_MOVES=<mask>`, `PSPRECOMP_TOUCH_MOVES_LOG=1` | touch move buttons: show these (1 Dodge, 2 Dash, 4 BRV, 8 HP, 16 EX) whatever the game says; log each change of what the fighter can do and of its script |
 | `PSPRECOMP_TEST_OPEN_PAGE=padmap\|keys\|gfx\|gfxvr\|gpu[:<s>]`, `PSPRECOMP_TEST_SDL_EVENTS=<file>` | test rigs: open a remap page by itself; push scripted keyboard / mouse events |
 | `PSPRECOMP_TTRB_LOADUI_LATE_OLD` | `games/dissidia/runtime/rollback.cpp` | presence | A frame delivered in the loading loop gets its UI update after the battle scene, as before 26 Dec, instead of before it: a summon cut-in can end a frame later on that copy (check `mp_rb_loadui_order`). |

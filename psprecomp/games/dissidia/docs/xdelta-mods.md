@@ -206,7 +206,8 @@ gets `[RETAILSYNC] failed at net frame N (within the first 30): the other player
 
 Emendatus 12.25.26 reads pad bit 0x0800, the development kit's R2, which retail hardware does not have: on the HP / Bravery ability page it opens the
 "Adjacents" page, and R2 held while an ability is input in a fight uses that page. The port has it as the bindable action "R2" ([controllers.md](controllers.md));
-while a mod named "emendatus" is on it defaults to L3 and the R key.
+while a mod named "emendatus" is on it defaults to L3 and the R key. The R2 trigger stays Lock right with the mod on (PSP R2 is
+not the pad's R2 here); bind the trigger to "R2" to have it the other way round.
 
 Online, the game's 16-bit input word has no room for it (its bit 0x0800 is SELECT). Retail 1-on-1 (the game's own exchange) is handled by the mod, which puts
 R2 in a spare byte of the packet. Our own 1-on-1 link sends the whole pad word, and the tag team / free-for-all word carries R2 in bit 29

@@ -267,7 +267,7 @@ std::string gpu_choice() {
     return it != g_saved.end() ? it->second : psp_gpu::selected();
 }
 int g_gpu_get_idx = 0;                 // the entry of the downloadable list shown by the Download row
-std::string g_gpu_installing;          // id being downloaded: selected for the user when it lands
+bool g_gpu_picking = false;            // Add From File: the file picker is open
 unsigned g_gpu_rev = 0;
 bool g_gpu_list_asked = false;
 // The choices of the GPU Driver row: the system driver, each installed one, and the saved one when it is no longer installed.
@@ -303,6 +303,8 @@ bool texpack_download_wanted();
 void texpack_download_start();
 void texpack_install_tick();
 void frame_gen_dll_choose();
+void gpu_file_choose();
+void gpu_file_tick();
 void frame_gen_dll_tick();
 void frame_gen_pick(int i);
 void frame_gen_engine_pick(int i);
@@ -358,7 +360,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_LOCK_RING, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_MARKS, ROW_WATER, ROW_AIR, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_HUD_SCALE, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_LOCK_RING, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_MARKS, ROW_WATER, ROW_AIR, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_DPAD, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -367,7 +369,7 @@ enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SC
            ROW_PERF, ROW_KEEPLOGS, ROW_FX, ROW_SYNC, ROW_RING, ROW_GLOWSOFT, ROW_GLOWPASS, ROW_FXL_INT, ROW_FXL_RAD,   // Debug page
            ROW_DBG_CHORD, ROW_RESET_ALL, ROW_GRP0, ROW_GRP_END = ROW_GRP0 + 15,   // Debug page: chord window in ms, Reset All, one submenu row per game toggle group
            ROW_DBG0, ROW_DBG_END = ROW_DBG0 + 255,   // Debug page rows a game module adds (psp_settings_add_debug_toggle)
-           ROW_GPU, ROW_GPU_GET, ROW_GPU_DEL,   // custom GPU drivers (Android, Adreno): Drivers page
+           ROW_GPU, ROW_GPU_GET, ROW_GPU_FILE, ROW_GPU_CMP, ROW_GPU_DEL,   // custom GPU drivers (Android): Drivers page
            ROW_SUB_HDR, ROW_SUB_RT,             // rows that open a sub-menu
            ROW_SUB_MODINST, ROW_SUB_ADV_NET, ROW_SUB_ADV_CTRL, ROW_SUB_ADV_GFX, ROW_SUB_ADV_FX,   // Mods > Install / Remove Mods, and the Advanced sub-menus of Network, Controls, Graphics and Effects
            ROW_SUB_ENV0, ROW_SUB_ENV_END = ROW_SUB_ENV0 + 15,   // Debug page: one row per developer-options category (psp_env_options.inc)
@@ -391,7 +393,7 @@ enum Row : int { ROW_QUALITY, ROW_BENCH, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SC
            ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // Cheats tab: rows a game module adds (psp_settings_add_cheat)
            ROW_SUB_PICKS, ROW_PICK_INSTALL, ROW_PICK_GROUP, ROW_PICK_DEL, ROW_PICK_CLEAN, ROW_PICK0, ROW_PICK_END = ROW_PICK0 + 255,   // Mods > a game module's picks
            ROW_CREDITS_PAGE, ROW_CREDIT0, ROW_CREDIT_END = ROW_CREDIT0 + 23,   // System > Credits: rows a game module adds (psp_settings_add_credit)
-           ROW_SEC_WINDOW, ROW_SEC_VR, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
+           ROW_SEC_WINDOW, ROW_SEC_HUD, ROW_SEC_VR, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
            ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_ACH, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
            ROW_COUNT,
            ROW_MOD0 };   // Mods page: one toggle per mod, ROW_MOD0 + index in g_mods. Last, with no end: any number of mods
@@ -531,6 +533,9 @@ std::map<std::string, std::string> g_quality_test;                // quality_cyc
 std::string rs_text(float v);
 void auto_load();
 bool g_bench_boot = false;                                         // this start is the benchmark's
+psp_gpu::Compare g_cmp;                                            // Drivers > Compare Drivers (psp_gpu_driver.h)
+bool g_cmp_on = false, g_cmp_show = false;                         // this start is one driver's turn; the results wait to be shown
+struct CmpDownloads { std::vector<psp_gpu::Remote> list; size_t at = 0; bool on = false; } g_cmp_dl;   // fetched one after another before it starts
 float g_scale_cap = 0;                                            // psp_quality_scale_cap of the display the game is on, 0: none
 float scale_cap_now() {
     SDL_Window* const w = psp_get_sdl_window(); SDL_DisplayMode dm{};
@@ -636,7 +641,7 @@ void auto_load() {
 void auto_tick() {   // one sample a second while a fight is played, the verdict once it is over
     static const bool test = std::getenv("PSPRECOMP_SETTINGS") && !std::getenv("PSPRECOMP_TEST_AUTO_LEARN");   // a test's own settings file: the preset stays put
     static std::vector<double> fps; static double gpu = 0, sharp = 0, gpu0 = 0; static uint32_t pics = 0, n0 = 0; static int64_t t0 = 0, left = 0; static bool online = false; static int slot = 0;   // slot: whose fight it is (one picture, or so many players)
-    if (g_quality != PSP_Q_AUTO || test || g_bench_boot || g_quality_cycling || psp_vr::headset_wanted() || psp_fg_can_generate()) { fps.clear(); gpu = sharp = 0; pics = 0; t0 = left = 0; online = false; return; }   // (split screen: every view counts as a picture, and it has its own preset)
+    if (g_quality != PSP_Q_AUTO || test || g_bench_boot || g_quality_cycling || psp_vr::headset_wanted() || psp_fg_can_generate()) { fps.clear(); gpu = sharp = 0; pics = 0; t0 = left = 0; online = false; return; }
     const int64_t now = now_ms();
     if (g_in_game.load()) {
         left = 0;
@@ -659,7 +664,7 @@ void auto_tick() {   // one sample a second while a fight is played, the verdict
     PspFight f{int(fps.size()), fps[fps.size() / 10], pics ? gpu / pics : 0, sharp / double(fps.size()), online};
     const int hz = psp_present_refresh_hz(), cap = g_fps.get ? g_fps.get() : 60, goal = hz > 0 && hz < cap ? hz : cap, before = auto_level(slot);
     PspLearn& was = g_learned[slot].l; if (!g_learned[slot].known) { was = {}; was.level = before; }
-    const PspLearn l = psp_quality_learn(was, f, goal);
+    const PspLearn l = psp_quality_learn(was, f, goal, slot ? psp_quality_split(psp_quality_auto(quality_hardware()), slot + 1) : -1);
     std::fprintf(stderr, "[AUTO] fight%s: %d s, slowest tenth %.0f fps of %d, GPU %.2f ms, scale %.0f %%%s: %s -> %s\n", slot ? (" of " + std::to_string(slot + 1) + " players").c_str() : "", f.secs, f.low, goal, f.gpu_ms, 100 * f.sharp, online ? ", online" : "", quality_name(before), quality_name(l.level));
     fps.clear(); gpu = sharp = 0; pics = 0; t0 = left = 0; online = false;
     if (!std::memcmp(&l, &was, sizeof l)) return;
@@ -733,17 +738,26 @@ void quality_cycle_tick() {
 // ---- Graphics > Benchmark (docs/GRAPHICS.md "Benchmark"): the game starts again, straight into its heaviest scene (PspGameModule::benchmark_env), with saving off. Low to Ultra,
 // twice round, then the results (dialog 10), the question whether to send them (11), and another start for the normal game. Windows and Android cannot start themselves: the player is
 // asked to (13 before, 12 after) ----
-struct Bench { bool on = false, over = false, sending = false; int cap = 0, step = 0, pick = PSP_Q_LOW, pick_fps = 60; int64_t left_at = 0, leave_at = 0; QualityMeter m; int n[PSP_Q_COUNT] = {}; double fps_sum[PSP_Q_COUNT] = {}, gpu_sum[PSP_Q_COUNT] = {}, low[PSP_Q_COUNT] = {}; } g_bench;
+struct Bench { bool on = false, over = false, sending = false; int first = PSP_Q_LOW, levels = PSP_Q_COUNT - PSP_Q_LOW, cap = 0, step = 0, pick = PSP_Q_LOW, pick_fps = 60; int64_t left_at = 0, leave_at = 0; QualityMeter m; int n[PSP_Q_COUNT] = {}; double fps_sum[PSP_Q_COUNT] = {}, gpu_sum[PSP_Q_COUNT] = {}, low[PSP_Q_COUNT] = {}; } g_bench;
 std::atomic<int> g_bench_sent{0};      // 1 sent, -1 not sent (the sending thread)
 void bench_boot_env() {                // at the end of the early load: over the player's launch options and saved settings
     if (!g_bench_boot) return;
     for (const char* const* e = psp_game_module()->benchmark_env; *e; ++e) { const std::string kv = *e; const size_t q = kv.find('='); psp_plat::setenv_(kv.substr(0, q).c_str(), kv.c_str() + q + 1); }
     psp_plat::setenv_("PSPRECOMP_NO_SAVE", "1");
     psp_plat::setenv_("PSPRECOMP_FRAME_GEN", "off");   // generated pictures are not what is measured
+    psp_plat::setenv_("PSPRECOMP_FPS_COUNTER", "1");   // the player sees what is measured; their own choice stays saved
+    if (g_cmp_on) {
+        const std::string& id = g_cmp.list[size_t(g_cmp.at)].id;
+        if (id.empty()) psp_plat::unsetenv_("PSPRECOMP_GPU_DRIVER"); else psp_plat::setenv_("PSPRECOMP_GPU_DRIVER", id.c_str());
+        psp_gpu::clear_crash(id);
+        psp_plat::setenv_("PSPRECOMP_RENDERER", "vulkan");
+        std::fprintf(stderr, "[DRIVERS] turn of %s\n", id.empty() ? "the system driver" : id.c_str());
+    }
     std::fprintf(stderr, "[BENCH] this start is the benchmark\n");
 }
 void bench_start() {
     g_bench.on = true; g_bench.cap = fps_default(false);
+    if (g_cmp_on) { g_bench.first = g_cmp.level; g_bench.levels = 2; g_quality_test["rt_shadow_level"] = g_quality_test["rt_refl_level"] = "0"; }   // ray tracing off: not every driver has it, and all must draw the same
     if (g_fps.set) g_fps.set(g_bench.cap);   // what the screen can show
     std::fprintf(stderr, "[BENCH] started, at most %d fps\n", g_bench.cap);
 }
@@ -754,7 +768,7 @@ bool bench_tick() {   // true: it is over
     const int64_t now = now_ms();
     if (g_in_game.load()) b.left_at = 0; else if (!b.left_at) b.left_at = now;
     const bool stop = g_open.load() || (b.left_at && now - b.left_at > 5000);   // by the player (this menu), or the battle is over for good
-    constexpr int kFirst = PSP_Q_LOW, kSteps = PSP_Q_COUNT - PSP_Q_LOW;
+    const int kFirst = b.first, kSteps = b.levels;
     if (!stop) {
         // a preset far too heavy for the device is not made worse by the ones above it
         while (b.step < 2 * kSteps) { const int q = kFirst + b.step % kSteps; if (q > kFirst && ((bench_measured(q - 1) && b.low[q - 1] < 25) || (b.step >= kSteps && !bench_measured(q)) || (!bench_measured(q - 1)))) ++b.step; else break; }
@@ -773,7 +787,7 @@ bool bench_tick() {   // true: it is over
     b.on = false; b.over = true;
     if (b.step < kSteps) { std::fprintf(stderr, "[BENCH] stopped\n"); return true; }
     PspBench r[PSP_Q_COUNT];
-    for (int q = kFirst; q < PSP_Q_COUNT; ++q) if (b.n[q]) r[q] = {b.fps_sum[q] / b.n[q], b.low[q]};
+    for (int q = PSP_Q_LOW; q < PSP_Q_COUNT; ++q) if (b.n[q]) r[q] = {b.fps_sum[q] / b.n[q], b.low[q]};
     b.pick = psp_bench_pick(r, b.cap); b.pick_fps = psp_bench_fps(r[b.pick].fps, b.cap);
     g_quality = b.pick; quality_apply();   // the questions at a speed the device can do; saved only by "Use these"
     std::fprintf(stderr, "[BENCH] done: %s at %d fps\n", quality_name(b.pick), b.pick_fps);
@@ -1335,7 +1349,7 @@ bool mod_set_enabled(size_t i, bool on) {
 // Press Cross on a row, then the button / key that should do it: a dialog (g_dlg_kind 3) waits for it. The settings menu itself never uses the layouts
 // (it reads the raw SDL buttons and keys), the wait ends by itself after k_cap_ms and Esc / Guide / a click on Cancel end it at once: a bad layout cannot
 // lock anybody out of the menu.
-struct Capture { bool active = false, pad = false; int action = -1; int64_t t0 = 0; std::string guid; } g_cap;
+struct Capture { bool active = false, pad = false; int action = -1; int64_t t0 = 0; std::string guid; int first = -1; } g_cap;   // first: the pad input held, waiting for a second (a pair) or its release
 constexpr int64_t k_cap_ms = 8000;
 std::string g_pm_note; int64_t g_pm_note_at = 0;   // the last thing the remap did ("Square is now unbound"), shown on the info row for a while
 PspPadSubject g_pm_pad;                            // the controller the layout page edits (refreshed while the page is shown)
@@ -1345,6 +1359,10 @@ const char* action_help(int a) {
     const uint32_t m = padmap::kActions[a].mask;
     if (m == padmap::CAM) return "Turns the camera back behind you in battle.";
     if (m == padmap::K_R2) return "The development kit's second right shoulder button: only mods use it.";
+    if (m == padmap::K_LOCK_L || m == padmap::K_LOCK_R) return "Battle: tap switches the lock that way, holding locks the EX / summon core. Left and right together: nearest enemy.";
+    if (m == padmap::K_LOCK_NEAR) return "Battle: tap: locks onto the nearest enemy. Hold: the EX core or summon core that is out.";
+    if (m == padmap::K_LOCK_CORE) return "Battle: locks onto the EX core or summon core that is out.";
+    if (m == padmap::K_LOCK_LIST) return "Battle: hold for the enemy list (holding L does the same). Up / down picks, let go to lock.";
     if (a >= padmap::kNumBasic) return "Presses both buttons at the same moment.";
     return "";
 }
@@ -2164,6 +2182,12 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Test Controls";
             m.help = "Check every button\nShows a PSP that lights each button and the stick as the game reads them, for each player. Leave with Esc, Back, or by holding Start and Select for 2 seconds.";
             break;
+        case ROW_TOUCH_DPAD:
+            m.label = "D-Pad in Battle";
+            m.value = psp_touch_dpad_battle() ? "On" : "Off"; m.toggle = true;
+            m.can_dec = psp_touch_dpad_battle(); m.can_inc = !m.can_dec;
+            m.help = "On-screen D-pad during a fight\nOff: the D-pad is hidden while you fight and comes back in menus and the pause menu. On: it always stays on the screen.";
+            break;
         case ROW_TOUCH_EDIT:
             m.label = "Edit Touch Controls";
             m.help = "Touch layout editor\nMove, resize or hide each on-screen control, and add combination buttons such as L+R.";
@@ -2547,11 +2571,11 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             std::string nm = "System default";
             int idx = 0;
             for (size_t i = 0; i < ids.size(); i++) if (ids[i] == cur) idx = int(i);
-            if (idx > 0) {   // the package id with spaces: the same short name the download list shows
-                nm = cur;
-                for (auto& c : nm) if (c == '_') c = ' ';
+            std::string full;
+            if (idx > 0) {   // the same short name the download list shows
+                nm = psp_gpu::short_name(cur);
                 bool have = false;
-                for (auto& in : g_gpu_inst) if (in.id == cur) have = true;
+                for (auto& in : g_gpu_inst) if (in.id == cur) { have = true; full = "\nChosen: " + in.name + (in.version.empty() ? "" : ", " + in.version); }
                 if (!have) nm += " (missing)";
             }
             m.label = "GPU Driver";
@@ -2559,8 +2583,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_dec = idx > 0;
             m.can_inc = idx + 1 < int(ids.size());
             m.help = (psp_gpu::bundled() ? std::string("GPU Driver\nSystem default is the headset's own graphics driver. Turnip is a free one that comes with this app and does the same work faster. If it crashes, the game goes back to the headset's own. Takes effect the next time the game starts.")
-                : std::string() + "GPU driver (PSPRECOMP_GPU_DRIVER)\nThe Vulkan driver the game uses. System default is the phone's own. The others are newer community builds (Mesa Turnip) that can add features such as ray tracing. Needs Graphics API: Vulkan. If a driver crashes, the game goes back to the system one. Takes effect the next time the game starts.")
-                + (psp_gpu::crashed(cur) ? std::string("\nThis driver crashed or drew a wrong picture last time. Choose it again to retry.") : std::string());
+                : std::string() + "GPU driver (PSPRECOMP_GPU_DRIVER)\nThe Vulkan driver the game uses. System default is the phone's own. The others are community builds that can be faster or add features such as ray tracing, and can also draw wrongly. Needs Graphics API: Vulkan. If a driver crashes, the game goes back to the system one. Takes effect the next time the game starts.")
+                + full + (psp_gpu::crashed(cur) ? std::string("\nThis driver crashed or drew a wrong picture last time. Choose it again to retry.") : std::string());
             break;
         }
         case ROW_GPU_GET: {
@@ -2580,11 +2604,28 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                 m.can_dec = i > 0;
                 m.can_inc = i + 1 < int(cat.size());
             }
-            m.help = "Download a GPU driver\nLeft / right browse the driver list. Cross downloads the one shown and selects it for the next start. Turnip builds are the usual choice for Adreno 6xx / 7xx: try the newest first."
-                     "\nCredit: K11MCH1 (driver list), bylaws (libadrenotools), Mesa (Turnip)."
+            m.help = "Download a GPU driver\nLeft / right browse the drivers made for this phone's graphics chip. Cross downloads the one shown and selects it for the next start. Try the newest first."
+                + (cat.empty() ? std::string() : "\nFrom github.com/" + cat[size_t(std::min(std::max(g_gpu_get_idx, 0), int(cat.size()) - 1))].repo)
+                + "\nCredit: Mesa (Turnip, FreePVR and PanVK are built from it), bylaws (libadrenotools)."
                 + (st.text.empty() ? std::string() : "\n" + st.text);
             break;
         }
+        case ROW_GPU_FILE: {
+            const psp_gpu::Status st = psp_gpu::status();
+            m.label = "Add From File";
+            m.value = g_gpu_picking ? "choosing..." : "Choose file";
+            m.disabled = st.state == psp_gpu::Status::Busy;
+            m.help = "Add a GPU driver from a file\nChoose a driver package (.zip or .adpkg.zip, the kind Dolphin, Winlator and other emulators use) on this device. It is selected for the next start. It must be made for this phone's graphics chip; only use files from people you trust."
+                + (st.text.empty() ? std::string() : "\n" + st.text);
+            break;
+        }
+        case ROW_GPU_CMP:
+            m.label = "Compare Drivers";
+            m.value = g_cmp_dl.on ? "Downloading " + std::to_string(g_cmp_dl.at) + " of " + std::to_string(g_cmp_dl.list.size()) : "Start";
+            m.disabled = !g_cmp_dl.on && (psp_gpu::status().state == psp_gpu::Status::Busy || (g_gpu_inst.empty() && psp_gpu::catalog().empty()));
+            m.help = "Compare drivers\nPlays the same test battle with the phone's own driver and every installed one, and can download the newest ones first. Then shows how fast each was and offers the best. "
+                     "Measured at your graphics quality, without ray tracing. Keep the phone plugged in.";
+            break;
         case ROW_GPU_DEL: {
             const std::string cur = gpu_choice();
             m.label = "Delete Driver";
@@ -2648,6 +2689,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             break;
         }
         case ROW_SEC_WINDOW: m.label = "Window"; break;
+        case ROW_SEC_HUD: m.label = "HUD"; break;
         case ROW_SEC_VR: m.label = "VR (Experimental)"; break;
         case ROW_SEC_PERF: m.label = "Performance"; break;
         case ROW_SEC_QUALITY: m.label = "Image quality"; break;
@@ -3054,6 +3096,14 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Anisotropic filtering (PSPRECOMP_ANISO)\nKeeps textures sharp at a slant, such as stage floors. Costs a little load time and video memory.";
             break;
         }
+        case ROW_HUD_SCALE: {
+            const int v = ge_draw_hud_scale();
+            m.label = "HUD Resolution";
+            m.value = v <= 0 ? std::string("Same as 3D") : v >= 100 ? std::string("Full") : std::to_string(v) + "%";
+            m.can_dec = v > 0; m.can_inc = v < 100;
+            m.help = "HUD resolution (PSPRECOMP_HUD_SCALE)\nHow sharp the text, numbers and gauges of a fight are when the 3D is drawn smaller than the window. Full matches the window. 50% and 75% cost less. Same as 3D is the fastest, and blurry at a low Render Scale.";
+            break;
+        }
         case ROW_UPSCALE: {
             static const char* const names[4] = {"Bilinear", "Sharp Bilinear", "Bicubic", "FSR 1"};
             const int v = psp_post_upscale();
@@ -3189,10 +3239,10 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r >= ROW_MOD_INSTALL && r <= ROW_MOD_INSTALL_END && size_t(r - ROW_MOD_INSTALL) < g_installers.size() && g_installers[size_t(r - ROW_MOD_INSTALL)].group) return K::Choice;   // (left / right picks the source, Confirm installs)
     switch (r) {
     case ROW_RT_REFL_FX:
-    case ROW_DYNRES: case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_LOCK_RING: case ROW_SOFT: case ROW_BLOOM: case ROW_REVERB: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_ACH_ON: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
+    case ROW_DYNRES: case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_TOUCH_DPAD: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_LOCK_RING: case ROW_SOFT: case ROW_BLOOM: case ROW_REVERB: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_ACH_ON: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
     case ROW_ASTC_GPU: case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_KEEPLOGS: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
-    case ROW_ACH_LOGOUT: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: case ROW_FRAME_GEN_DLL: return K::Action;
+    case ROW_ACH_LOGOUT: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_FILE: case ROW_GPU_CMP: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: case ROW_FRAME_GEN_DLL: return K::Action;
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
     case ROW_QUIT: return K::Danger;
     case ROW_SUB_HDR: case ROW_SUB_RT: case ROW_SUB_MODINST: case ROW_SUB_ADV_NET: case ROW_SUB_ADV_CTRL: case ROW_SUB_ADV_GFX: case ROW_SUB_ADV_FX: return K::Submenu;
@@ -3266,6 +3316,7 @@ bool cost_of(Row r, std::string& out) {
     case ROW_KEEPLOGS: return lv(0);
     case ROW_AA: { const int a = psp_post_aa(); return lv(a <= 0 ? 0 : a == 1 ? 1 : 2); }
     case ROW_SHARP: return lv(psp_post_sharpen() > 0 && psp_post_upscale() != POST_UP_FSR ? 1 : 0);   // the CAS pass; with FSR on, the FSR sharpness row replaces this slider (and carries its cost)
+    case ROW_HUD_SCALE: { const int v = ge_draw_hud_scale(); return lv(v <= 0 ? 0 : v < 100 ? 1 : 2); }   // only while the 3D is smaller than that
     case ROW_UPSCALE: { const int u = psp_post_upscale(); return lv(u == POST_UP_BICUBIC || u == POST_UP_FSR ? 3 : 0); }
     case ROW_FSR_SHARP: return lv(psp_post_upscale() == POST_UP_FSR && psp_post_fsr_sharpness() >= 0 ? 1 : 0);   // FSR's sharpening pass (RCAS), only while FSR is on: +0.035 ms desktop, within noise (<= +0.17) on the RP6; levels 1-4 cost the same
     case ROW_BRIGHT: return lv(psp_post_brightness() != 100 ? 1 : 0);
@@ -3504,6 +3555,22 @@ void frame_gen_engine_pick(int i) {
     lossless_look();
     if (frame_gen_choice()) frame_gen_fetch();   // MAKO FG's files, when it is the one now
     frame_gen_rebuild();
+}
+void gpu_file_choose() {
+    if (g_gpu_picking || psp_gpu::status().state == psp_gpu::Status::Busy) return;
+    psp_filedlg::set_scratch_dir(psp_gpu::root_dir() + "/.picked");
+    if (psp_filedlg::start(psp_filedlg::Kind::ImportArchive, "Choose a GPU driver", "")) g_gpu_picking = true;
+    else ge_draw_toast_deferred("This device has no file picker.", 5000);
+    g_dirty = true;
+}
+void gpu_file_tick() {
+    std::string path, err;
+    const psp_filedlg::State state = psp_filedlg::poll(&path, &err);
+    if (state != psp_filedlg::State::Done && state != psp_filedlg::State::Cancelled && state != psp_filedlg::State::Failed) return;
+    g_gpu_picking = false;
+    if (state == psp_filedlg::State::Done) psp_gpu::install_file(path, true);   // Android: the picker's copy in .picked
+    if (!err.empty()) ge_draw_toast_deferred(("GPU driver: " + err).c_str(), 5000);
+    g_dirty = true;
 }
 void frame_gen_dll_choose() {
     if (g_ls_picking || g_tpi_picking || !psp_fg_available(nullptr)) return;
@@ -3996,7 +4063,7 @@ void change(int d) {   // left / right on the selected row
         g_gpu_get_idx = std::min(std::max(g_gpu_get_idx + d, 0), std::max(n - 1, 0));
         break;
     }
-    case ROW_GPU_DEL: break;
+    case ROW_GPU_FILE: case ROW_GPU_CMP: case ROW_GPU_DEL: break;
     case ROW_VOLUME: {
         const int cur = psp_audio_master_volume();
         const int v = std::clamp((cur + 4) / 5 * 5 + d * 5, 0, 100);   // snap to the 5% grid first (a hand-edited 53 goes to 55 / 50)
@@ -4073,6 +4140,9 @@ void change(int d) {   // left / right on the selected row
         save("touch", t == 0 ? "auto" : t == 1 ? "on" : "off");
         break;
     }
+    case ROW_TOUCH_DPAD:
+        if ((d > 0) != psp_touch_dpad_battle()) { psp_touch_set_dpad_battle(d > 0); save("touch_dpad_battle", d > 0 ? "1" : "0"); }
+        break;
     case ROW_QUIT: case ROW_RESET_DEFAULTS: break;
     case ROW_NET_MODE: {   // left: Internet, middle: LAN, right: PPSSPP compatible
         const int cur = g_net_pro ? 2 : g_net_internet ? 0 : 1;
@@ -4343,6 +4413,14 @@ void change(int d) {   // left / right on the selected row
         if (lv[i] != ge_texture_aniso()) { ge_texture_set_aniso(lv[i]); save("aniso", std::to_string(lv[i])); }
         break;
     }
+    case ROW_HUD_SCALE: {
+        static const int k_pct[4] = {0, 50, 75, 100};
+        int i = 0;
+        while (i < 3 && k_pct[i] < ge_draw_hud_scale()) i++;
+        i = std::clamp(i + d, 0, 3);
+        if (k_pct[i] != ge_draw_hud_scale()) { ge_draw_set_hud_scale(k_pct[i]); save("hud_scale", std::to_string(k_pct[i])); }
+        break;
+    }
     case ROW_UPSCALE: {
         static const char* const keys[4] = {"bilinear", "sharp", "bicubic", "fsr"};
         const int v = std::min(3, std::max(0, psp_post_upscale() + d));
@@ -4406,13 +4484,15 @@ void build_rows() {
         if (g_fps.menu_get && g_fps.count > 1) add(ROW_FPS_MENUS);
         add(ROW_VSYNC);
         add(ROW_FPSCOUNT);
+        if (std::any_of(g_dbg_toggles.begin(), g_dbg_toggles.end(), [](const PspDebugToggle& t) { return t.hud; })) add(ROW_SEC_HUD);
+        for (size_t i = 0; i < g_dbg_toggles.size(); i++) if (g_dbg_toggles[i].hud) g_rows.push_back(Row(ROW_DBG0 + int(i)));
         if (vr_row_wanted() || psp_vr::headset()) add(ROW_SEC_VR);
         if (vr_row_wanted()) add(ROW_VR_ON);
         if (psp_vr::headset()) { add(ROW_VR_VIEW); add(ROW_VR_DIRS); add(ROW_VR_COMFORT); add(ROW_VR_HUD_SIZE); add(ROW_VR_HUD_DIST); add(ROW_VR_WIN_W); add(ROW_VR_WIN_H); add(ROW_VR_HUD_AROUND); add(ROW_VR_MENUS); if (psp_vr::next_rate(0, 1)) add(ROW_VR_RATE); add(ROW_DYNRES); if (can_foveate()) add(ROW_VR_FOVEA); if (can_space_warp()) add(ROW_VR_WARP); }
         break;
     case PAGE_GRAPHICS:
         add(ROW_QUALITY); if (psp_game_module()->benchmark_env) add(ROW_BENCH);
-        add(ROW_SEC_QUALITY); add(ROW_SCALE_MENU); add(ROW_SCALE); add(ROW_DYNRES); add(ROW_ANISO); add(ROW_SOFT); add(ROW_BLOOM);
+        add(ROW_SEC_QUALITY); add(ROW_SCALE_MENU); add(ROW_SCALE); add(ROW_HUD_SCALE); add(ROW_DYNRES); add(ROW_ANISO); add(ROW_SOFT); add(ROW_BLOOM);
         add(ROW_SEC_AA); add(ROW_AA); add(ROW_SHARP);
         texpacks_refresh();
         add(ROW_SEC_TEX);   // packs: switch, install one from a file, delete
@@ -4469,14 +4549,14 @@ void build_rows() {
     case PAGE_CONTROLS:
         add(ROW_SEC_PAD); add(ROW_PROMPTS); add(ROW_VIBRATION); if (psp_rumble_event_count() > 0) add(ROW_VIB_PAGE); add(ROW_PADMAP_PAGE);
         add(ROW_SEC_KEYBOARD); add(ROW_KEYS_INFO); if (!g_touch_ui) add(ROW_MOUSE_CAM);
-        if (g_touch_ui) { add(ROW_SEC_TOUCH); add(ROW_TOUCH); add(ROW_TOUCH_EDIT); }
+        if (g_touch_ui) { add(ROW_SEC_TOUCH); add(ROW_TOUCH); add(ROW_TOUCH_DPAD); add(ROW_TOUCH_EDIT); }
         add(ROW_SUB_ADV_CTRL);
         break;
     case PAGE_ADV_CTRL:
         add(ROW_SEC_PAD); add(ROW_P1_PAD); add(ROW_LR_BUTTONS); add(ROW_CHORD); add(ROW_TEST_CTRL);
         break;
     case PAGE_GPU:
-        add(ROW_SEC_DRIVER); add(ROW_GPU); if (!psp_gpu::bundled()) { add(ROW_GPU_GET); add(ROW_GPU_DEL); }   // the headset's app brings its own: the others do not run there
+        add(ROW_SEC_DRIVER); add(ROW_GPU); if (!psp_gpu::bundled()) { if (psp_gpu::has_feed()) add(ROW_GPU_GET); add(ROW_GPU_FILE); if (psp_game_module()->benchmark_env) add(ROW_GPU_CMP); add(ROW_GPU_DEL); }   // the headset's app brings its own: the others do not run there
         break;
     case PAGE_NETWORK:
         net_load();
@@ -4550,7 +4630,7 @@ void build_rows() {
         for (size_t i = 0; i < g_dbg_toggles.size(); i++) if (g_dbg_toggles[i].under_fx) g_rows.push_back(Row(ROW_DBG0 + int(i)));   // (the Jecht combo helper)
         add(ROW_SYNC); add(ROW_RING); add(ROW_GLOWSOFT); add(ROW_GLOWPASS); add(ROW_FXL_INT); add(ROW_FXL_RAD);
         add(ROW_DBG_CHORD);
-        for (size_t i = 0; i < g_dbg_toggles.size(); i++) if (!g_dbg_toggles[i].under_fx && !g_dbg_toggles[i].group) g_rows.push_back(Row(ROW_DBG0 + int(i)));
+        for (size_t i = 0; i < g_dbg_toggles.size(); i++) if (!g_dbg_toggles[i].under_fx && !g_dbg_toggles[i].group && !g_dbg_toggles[i].hud) g_rows.push_back(Row(ROW_DBG0 + int(i)));
         for (size_t k = 0; k < g_dbg_groups.size(); k++) g_rows.push_back(Row(ROW_GRP0 + int(k)));
         add(ROW_SEC_DEV);
         for (int c = 0; c < EC_COUNT; c++) g_rows.push_back(Row(ROW_SUB_ENV0 + c));
@@ -4965,6 +5045,12 @@ void cloud_prompt_choose(int i) {
     set_open(false);
 }
 void cap_end(const char* note);
+void cmp_begin(); void cmp_restart(); std::string cmp_text(); bool cmp_new_best();
+std::vector<psp_gpu::Remote> cmp_missing() {   // the downloadable drivers that are not installed; a maker whose newest is there has none
+    std::vector<psp_gpu::Remote> v = psp_gpu::compare_picks(psp_gpu::catalog());
+    for (const auto& in : psp_gpu::installed()) v.erase(std::remove_if(v.begin(), v.end(), [&](const psp_gpu::Remote& r) { return r.id == in.id; }), v.end());
+    return v;
+}
 std::vector<std::string> dialog_buttons() {
     if (g_dlg_kind == 3) return {"Cancel"};
     if (g_dlg_kind == 2) return crash_buttons();
@@ -4977,6 +5063,8 @@ std::vector<std::string> dialog_buttons() {
     if (g_dlg_kind == 11) return {"Send", "Don't send"};
     if (g_dlg_kind == 12) return {"Close the game"};
     if (g_dlg_kind == 13) return {restart_supported() ? "Start" : "Close the game", "Cancel"};
+    if (g_dlg_kind == 14) return psp_gpu::compare_picks(cmp_missing()).empty() ? std::vector<std::string>{"Start", "Cancel"} : std::vector<std::string>{"Download and compare", "Installed only", "Cancel"};
+    if (g_dlg_kind == 15) return cmp_new_best() ? std::vector<std::string>{"Use the best", "Keep mine"} : std::vector<std::string>{"OK"};
     if (restart_supported()) return {"Restart now", "Later"};
     return {"OK"};
 }
@@ -5042,6 +5130,22 @@ void dialog_choose(int i) {
         save("benchmark_start", "1");
         if (restart_supported()) { restart_now(); g_saved.erase("benchmark_start"); write_file("benchmark_start", ""); return; }   // only returns when it failed
         quit_now("for the benchmark");
+        return;
+    }
+    if (g_dlg_kind == 14) {
+        g_dlg_kind = 0; g_dirty = true;
+        if (i + 1 >= int(b.size())) return;
+        if (b.size() == 3 && i == 0) { g_cmp_dl = {psp_gpu::compare_picks(cmp_missing()), 0, true}; return; }   // gpu_compare_tick
+        cmp_begin();
+        return;
+    }
+    if (g_dlg_kind == 15) {
+        g_dlg_kind = 0; g_dirty = true;
+        set_open(false);
+        if (b.size() != 2 || i != 0) return;
+        gpu_choose(g_cmp.list[size_t(psp_gpu::compare_best(g_cmp))].id);
+        save("renderer", "vulkan");   // a driver counts there only
+        cmp_restart();
         return;
     }
     if (restart_supported() && i == 0) { restart_now(); return; }   // only returns when it failed
@@ -5269,17 +5373,108 @@ void set_open(bool open) {
     }
 }
 void open_unasked() { g_device = psp_input_device(); set_open(true); }   // not by a button of its own (which tells the device): the hints name what the player uses
+// ---- Drivers > Compare Drivers: the state goes from start to start in the saved key driver_compare ----
+bool cmp_store() {   // false: it did not reach the file, and the next start would do this turn again and again
+    const std::string v = psp_gpu::compare_save(g_cmp);
+    save("driver_compare", v);
+    std::ifstream f(settings_path());
+    for (std::string l; std::getline(f, l);) if (l == "driver_compare=" + v) return true;
+    return false;
+}
+void cmp_clear() { g_saved.erase("driver_compare"); write_file("driver_compare", ""); }
+void cmp_restart() {
+#ifdef __ANDROID__
+    psp_crash::mark_clean_exit();
+    const std::string r = psp_android_restart();
+    std::fprintf(stderr, "[DRIVERS] restart: %s\n", r.c_str());
+    if (r == "ok") return;   // the process ends in a moment
+#else
+    restart_now();
+#endif
+    quit_now("to go on with another driver");   // the player opens the game again and it goes on
+}
+void cmp_begin() {
+    g_cmp = {};
+    g_cmp.level = std::clamp(quality_level(), int(PSP_Q_LOW), int(PSP_Q_HIGH));
+    g_cmp.list.push_back({});
+    for (const auto& in : psp_gpu::installed()) { psp_gpu::Compared e; e.id = in.id; g_cmp.list.push_back(e); }
+    g_cmp.at = 0;
+    if (cmp_store()) { cmp_restart(); return; }
+    cmp_clear(); g_cmp_dl = {};
+    ge_draw_toast("The settings cannot be saved", 4000);
+}
+bool cmp_driver_runs() {   // Vulkan is up, through the driver whose turn it is
+    if (!g_in_game.load() && !ge_draw_pictures(nullptr)) return true;   // too early to tell
+#ifdef PSPRECOMP_HAVE_VKGL
+    if (!vkgl::active()) return false;
+#endif
+#ifdef __ANDROID__
+    return psp_gpu::custom_driver_active() == !g_cmp.list[size_t(g_cmp.at)].id.empty();
+#else
+    return true;
+#endif
+}
+void cmp_turn_over(bool ok) {
+    psp_gpu::Compared& e = g_cmp.list[size_t(g_cmp.at)];
+    const int q = g_bench.first;
+    if (ok) {
+        const double low = g_bench.low[q];
+        e.low = e.runs ? std::min(e.low, low) : low;
+        for (int k = 0; k < 2; ++k) if (g_bench.n[q + k]) e.fps[k] += g_bench.fps_sum[q + k] / g_bench.n[q + k];
+        ++e.runs;
+    } else e.failed = true;
+    std::fprintf(stderr, "[DRIVERS] %s: %s, run %d, %.1f / %.1f fps, slowest second %.1f\n", e.id.empty() ? "system" : e.id.c_str(), ok ? "measured" : "did not work", e.runs, e.avg(0), e.avg(1), e.low);
+    const bool give_up = !ok && e.id.empty();   // the phone's own driver does not get into the fight either: the others cannot be compared
+    g_cmp.at = psp_gpu::compare_next(g_cmp); g_cmp.started = false;
+    if (give_up || !cmp_store()) { cmp_clear(); std::fprintf(stderr, "[DRIVERS] given up\n"); }
+    cmp_restart();
+}
+std::string cmp_name(const std::string& id) { return id.empty() ? "System default" : gpu_trim(psp_gpu::short_name(id), 30); }
+std::string cmp_text() {   // the results, best first
+    std::vector<psp_gpu::Compared> v = g_cmp.list;
+    std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.failed != b.failed ? b.failed : a.avg(0) > b.avg(0); });
+    std::string t; char l[160];
+    for (size_t i = 0; i < v.size() && i < 7; ++i) {
+        if (v[i].failed) std::snprintf(l, sizeof l, "%s: did not work\n", cmp_name(v[i].id).c_str());
+        else std::snprintf(l, sizeof l, "%s: %.0f fps, slowest second %.0f\n", cmp_name(v[i].id).c_str(), v[i].avg(0), v[i].low);
+        t += l;
+    }
+    if (v.size() > 7) t += "and " + std::to_string(v.size() - 7) + " slower ones\n";
+    const int b = psp_gpu::compare_best(g_cmp);
+    return t + (b < 0 ? "None of them could be measured." : "Best for this device: " + cmp_name(g_cmp.list[size_t(b)].id) + ".");
+}
+bool cmp_new_best() { const int b = psp_gpu::compare_best(g_cmp); return b >= 0 && g_cmp.list[size_t(b)].id != gpu_choice(); }
+void cmp_boot(const std::string& saved) {   // early load: whose turn is it
+    g_crash_shown = true;                   // a driver that took the game down is part of the comparison: no bug report question
+    if (!psp_game_module()->benchmark_env || !psp_gpu::compare_load(saved, &g_cmp)) { cmp_clear(); return; }
+    if (g_cmp.at >= 0) {
+        if (g_cmp.started) {   // the start before this one did not get to its end
+            std::fprintf(stderr, "[DRIVERS] %s ended the game\n", g_cmp.list[size_t(g_cmp.at)].id.c_str());
+            g_cmp.list[size_t(g_cmp.at)].failed = true;
+            g_cmp.at = psp_gpu::compare_next(g_cmp);
+        }
+        g_cmp.started = g_cmp.at >= 0;
+        if (!cmp_store()) { cmp_clear(); return; }
+    }
+    if (g_cmp.at >= 0) g_cmp_on = g_bench_boot = true; else g_cmp_show = true;
+}
 void bench_boot_tick() {
     if (!g_bench_boot) return;
     static const int64_t t0 = now_ms(); static int64_t ready = 0;
+    static bool no_battle = false, shown = false;
     const int64_t now = now_ms();
+    if (g_cmp_on && !shown && !cmp_driver_runs()) { shown = true; cmp_turn_over(false); return; }
     if (!g_bench.on && !g_bench.over) {   // three seconds into the battle; a device that never gets there (no save to load) goes back
         if (g_open.load() || !g_in_game.load() || !ge_draw_perf_gameplay()) ready = 0; else if (!ready) ready = now; else if (now - ready > 3000) bench_start();
-        if (now - t0 > 180000) { g_bench.over = true; std::fprintf(stderr, "[BENCH] the battle did not start\n"); }
+        if (now - t0 > 180000) { g_bench.over = no_battle = true; std::fprintf(stderr, "[BENCH] the battle did not start\n"); }
     }
-    static bool shown = false;
     if ((bench_tick() || g_bench.over) && !shown) {
         shown = true;
+        if (g_cmp_on) {
+            if (!no_battle && g_bench.step < g_bench.levels) { cmp_clear(); std::fprintf(stderr, "[DRIVERS] stopped\n"); cmp_restart(); }   // by the player
+            else cmp_turn_over(!no_battle);
+            return;
+        }
         if (!g_open.load()) open_unasked();
         g_dlg_hover = -1; g_gate_dirty.store(true);
         if (g_bench.step >= PSP_Q_COUNT - PSP_Q_LOW) { g_dlg_kind = 10; g_dlg_open = true; g_dlg_sel = 0; g_dirty = true; }
@@ -5460,7 +5655,7 @@ void cap_begin(bool pad, int action) {
         if (!g_pm_pad.present) return;
         g_cap.guid = g_pm_pad.guid;
     }
-    g_cap.active = true; g_cap.pad = pad; g_cap.action = action; g_cap.t0 = now_ms();
+    g_cap.active = true; g_cap.pad = pad; g_cap.action = action; g_cap.t0 = now_ms(); g_cap.first = -1;
     g_dlg_kind = 3; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true;
     std::fprintf(stderr, "[SETTINGS] remap: waiting for a %s for %s\n", pad ? "controller button" : "key", padmap::kActions[action].label);
 }
@@ -5472,6 +5667,19 @@ void cap_done(const std::string& note, const char* what) {
 // While the dialog waits: the next button / key is the new binding. Returns true when the event was used.
 bool cap_event(const SDL_Event& ev) {
     const auto name_of = [&](int input) { return padmap::input_name(input, g_pm_pad.style, g_pm_pad.deck, g_pm_pad.sdl_type, g_pm_pad.guid); };
+    // A pad binding is made when the button is let go, or when a second one goes down while it is held (a pair).
+    const auto press = [&](int in) {
+        if (g_cap.first < 0) { g_cap.first = in; g_cap.t0 = now_ms(); g_dirty = true; return; }
+        if (in == g_cap.first) return;
+        const std::string what = std::string(padmap::kActions[g_cap.action].label) + ": " + name_of(g_cap.first) + " + " + name_of(in);
+        const std::string note = padmap::bind_chord(g_cap.guid, g_cap.action, g_cap.first, in);
+        cap_done(note, what.c_str());
+    };
+    const auto release = [&](int in) {
+        const std::string what = std::string(padmap::kActions[g_cap.action].label) + ": " + name_of(in);
+        const std::string note = padmap::bind(g_cap.guid, g_cap.action, in);
+        cap_done(note, what.c_str());
+    };
     switch (ev.type) {
     case SDL_KEYDOWN: {
         if (ev.key.repeat) return true;
@@ -5495,17 +5703,25 @@ bool cap_event(const SDL_Event& ev) {
             return true;
         }
         if (psp_input_pad_guid(ev.cbutton.which) != g_cap.guid || b >= SDL_CONTROLLER_BUTTON_MAX) return true;
-        const std::string note = padmap::bind(g_cap.guid, g_cap.action, b);
-        cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + name_of(b)).c_str());
+        press(b);
         return true;
     }
+    // (releases still reach the event loop's held state)
+    case SDL_CONTROLLERBUTTONUP:
+        if (g_cap.pad && ev.cbutton.button == g_cap.first && psp_input_pad_guid(ev.cbutton.which) == g_cap.guid) release(g_cap.first);
+        return false;
+    case SDL_JOYBUTTONDOWN:
+    case SDL_JOYBUTTONUP: {
+        const int in = g_cap.pad && psp_input_pad_guid(ev.jbutton.which) == g_cap.guid ? psp_input_extra_input(ev.jbutton.which, ev.jbutton.button) : -1;
+        if (in >= 0) { if (ev.type == SDL_JOYBUTTONDOWN) press(in); else if (in == g_cap.first) release(in); }
+        return false;
+    }
     case SDL_CONTROLLERAXISMOTION:
-        if (g_cap.pad && (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) && ev.caxis.value > 16000 &&
+        if (g_cap.pad && (ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) &&
             psp_input_pad_guid(ev.caxis.which) == g_cap.guid) {
             const int in = ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? padmap::I_LT : padmap::I_RT;
-            const std::string note = padmap::bind(g_cap.guid, g_cap.action, in);
-            cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + name_of(in)).c_str());
-            return true;
+            if (ev.caxis.value > 16000) press(in);
+            else if (in == g_cap.first && ev.caxis.value < 8000) release(in);
         }
         return false;
     default: return false;
@@ -5631,10 +5847,14 @@ void confirm_row() {
         if (!psp_gpu::catalog_loaded()) { psp_gpu::refresh(); break; }
         if (cat.empty()) break;
         const psp_gpu::Remote& r = cat[size_t(std::min(std::max(g_gpu_get_idx, 0), int(cat.size()) - 1))];
-        g_gpu_installing = r.id;
         psp_gpu::install(r);
         break;
     }
+    case ROW_GPU_FILE: gpu_file_choose(); break;
+    case ROW_GPU_CMP:
+        if (g_cmp_dl.on) { g_cmp_dl = {}; break; }
+        if (psp_gpu::status().state != psp_gpu::Status::Busy) { g_dlg_kind = 14; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; }
+        break;
     case ROW_GPU_DEL: {
         const std::string cur = gpu_choice();
         if (cur.empty()) break;
@@ -5670,6 +5890,7 @@ void confirm_row() {
     case ROW_VIBRATION: change(psp_rumble_level() >= 3 ? -3 : 1); return;
     case ROW_P1_PAD: { const auto v = p1_choices(); change(p1_index(v) + 1 >= int(v.size()) ? -p1_index(v) : 1); return; }
     case ROW_TEST_CTRL: test_begin(); return;
+    case ROW_TOUCH_DPAD: change(psp_touch_dpad_battle() ? -1 : 1); return;
     case ROW_TOUCH_EDIT: psp_touch_edit_begin(); return;
     case ROW_NET_MODE: change(g_net_pro ? -2 : 1); return;   // cycles round
     case ROW_PRO_SERVER: change(pro_preset_index() >= k_pro_presets_n ? -k_pro_presets_n : 1); return;
@@ -5749,6 +5970,7 @@ void confirm_row() {
     case ROW_RT_REFL: if (psp_rt_available()) change(psp_rt_refl_quality() >= 3 ? -3 : 1); return;
     case ROW_SSR: change(psp_fx_ssr() >= 3 ? -3 : 1); return;
     case ROW_ANISO: change(ge_texture_aniso() >= 16 ? -4 : 1); return;
+    case ROW_HUD_SCALE: change(ge_draw_hud_scale() >= 100 ? -3 : 1); return;
     case ROW_UPSCALE: change(psp_post_upscale() >= 3 ? -3 : 1); return;
     case ROW_FSR_SHARP: change(fsr_level() >= 4 ? -4 : 1); return;
     case ROW_GLOWSOFT: change(ge_draw_fb_prefilter() ? -1 : 1); return;
@@ -6032,6 +6254,7 @@ void psp_settings_load_early() {
         g_bench_boot = psp_game_module()->benchmark_env != nullptr;
         g_saved.erase(b); write_file("benchmark_start", "");
     }
+    if (auto c = g_saved.find("driver_compare"); c != g_saved.end()) cmp_boot(std::string(c->second));
     const bool fresh = g_saved.empty();
     auto_once();
     struct AtEnd { ~AtEnd() { bench_boot_env(); } } at_end;
@@ -6149,6 +6372,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("ssr")) != g_saved.end()) put("PSPRECOMP_SSR", it->second);
     if ((it = g_saved.find("upscale")) != g_saved.end() && (it->second == "bilinear" || it->second == "sharp" || it->second == "bicubic" || it->second == "fsr"))
         put("PSPRECOMP_UPSCALE", it->second);
+    if ((it = g_saved.find("hud_scale")) != g_saved.end()) put("PSPRECOMP_HUD_SCALE", it->second);
     if ((it = g_saved.find("fsr_sharp")) != g_saved.end()) put("PSPRECOMP_FSR_SHARPNESS", it->second == "-1" ? std::string("off") : std::to_string(std::atoi(it->second.c_str()) / 100.0));
     if (const int f = fps_wanted(false)) put("PSPRECOMP_FPS", std::to_string(f));
     if ((it = g_saved.find("voice")) != g_saved.end() && (it->second == "jp" || it->second == "en"))
@@ -6197,6 +6421,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("lr_buttons")) != g_saved.end()) put("PSPRECOMP_LR_TRIGGERS", it->second == "triggers" ? "1" : "0");
     if ((it = g_saved.find("chord_ms")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_CHORD_MS", it->second);
     if ((it = g_saved.find("p1_controller")) != g_saved.end()) put("PSPRECOMP_P1_CONTROLLER", it->second);
+    if ((it = g_saved.find("touch_dpad_battle")) != g_saved.end()) put("PSPRECOMP_TOUCH_DPAD_BATTLE", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("touch")) != g_saved.end() && (it->second == "auto" || it->second == "on" || it->second == "off"))
         put("PSPRECOMP_TOUCH", it->second);
     if ((it = g_saved.find("window_size")) != g_saved.end() && g_saved.count("display") && g_saved["display"] == "window"
@@ -6515,6 +6740,10 @@ void psp_settings_tick() {
                 }
             }
         }
+        if (g_cmp_show && now_ms() - t_first > 4000 && !g_open.load() && !g_dlg_open && !psp_adhoc_connected() && !psp_adhoc_in_session()) {   // Compare Drivers has finished: its results, once
+            open_unasked();
+            if (g_open.load()) { g_cmp_show = false; cmp_clear(); g_dlg_kind = 15; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true); std::fprintf(stderr, "[DRIVERS] results:\n%s\n", cmp_text().c_str()); }
+        }
         // test rigs: PSPRECOMP_TEST_CRASHPOPUP_ANSWER=send|notnow|never answers the question 3 s after it appeared (screenshots in between)
         static const char* ans = ENV_HOT("PSPRECOMP_TEST_CRASHPOPUP_ANSWER");
         if (ans && ans[0] && shown_at && g_crash_stage == 0 && now_ms() - shown_at > 3000)
@@ -6688,20 +6917,23 @@ void psp_settings_tick() {
         if (st != shown) { shown = st; g_dirty = true; }
     }
     if (page_id() == PAGE_GPU && !g_edit.active) {   // the list / download run on a worker thread
-        if (!g_gpu_list_asked) { g_gpu_list_asked = true; psp_gpu::refresh(); }   // load the live list the first time the page is seen
+        if (!g_gpu_list_asked && psp_gpu::has_feed()) { g_gpu_list_asked = true; psp_gpu::refresh(); }   // load the live list the first time the page is seen
         const psp_gpu::Status st = psp_gpu::status();
         if (st.revision != g_gpu_rev) {
             g_gpu_rev = st.revision;
-            if (!g_gpu_installing.empty() && st.state != psp_gpu::Status::Busy) {
-                if (st.state == psp_gpu::Status::Done) gpu_choose(g_gpu_installing);   // a driver that was just installed is the one the user wants
-                g_gpu_installing.clear();
-            }
+            if (!st.installed_id.empty() && !g_cmp_dl.on) gpu_choose(st.installed_id);   // a driver that was just installed is the one the user wants
+            g_dirty = true;
+        }
+        if (g_cmp_dl.on && st.state != psp_gpu::Status::Busy) {   // one that cannot be had is left out
+            if (g_cmp_dl.at < g_cmp_dl.list.size()) psp_gpu::install(g_cmp_dl.list[g_cmp_dl.at++]);
+            else { cmp_begin(); if (!g_open.load()) return; }
             g_dirty = true;
         }
     }
     if (on_mods() && !g_installers.empty()) mod_install_tick();
     if (g_tpi_picking || g_tpi_busy || g_tpi_finished) texpack_install_tick();
     if (g_ls_picking) frame_gen_dll_tick();
+    if (g_gpu_picking) gpu_file_tick();
     if (on_gfx() && g_texpack.download_check) {   // the download's source check answered: the Download row appears (or stays away)
         static int shown = 0;
         const int now = g_texpack.download_check();
@@ -6779,7 +7011,7 @@ void psp_settings_tick() {
     sc.dlg.active = g_dlg_open && !(g_dlg_kind == 2 && g_edit.active);
     if (g_dlg_open && !(g_dlg_kind == 2 && g_edit.active)) {
         sc.dlg.title = g_dlg_kind == 3 ? std::string(g_cap.pad ? "Press a button for " : "Press a key for ") + (g_cap.action >= 0 ? padmap::kActions[g_cap.action].label : "") : g_dlg_kind == 2 ? "The game closed unexpectedly" : g_dlg_kind == 5 ? "Sync your saves with the cloud?" : g_dlg_kind == 6 ? g_conflict_cmp.title : g_dlg_kind == 4 ? "Reset to default settings" : g_dlg_kind == 7 ? "Delete my shared matches" : g_dlg_kind == 8 ? (size_t(g_cheat_armed) < g_cheats.size() ? g_cheats[size_t(g_cheat_armed)].label : "Cheat") : g_dlg_kind == 9 ? "Quit the game" : g_dlg_kind == 1 ? "Reset all Debug settings" : "Restart required";
-        sc.dlg.text = g_dlg_kind == 3 ? (g_cap.pad ? "Press the button or trigger to use.\nOther controllers are ignored.\n" : "Press the key to use.\n") +
+        sc.dlg.text = g_dlg_kind == 3 ? (g_cap.pad ? "Press the button or trigger to use, or two together for a pair.\nOther controllers are ignored.\n" : "Press the key to use.\n") +
                                            std::string("Nothing pressed in ") + std::to_string(std::max<int64_t>(0, (k_cap_ms - (now_ms() - g_cap.t0) + 999) / 1000)) + " s: nothing changes. Esc" + (g_cap.pad ? ", Guide" : ", a controller's back button") + " or Cancel stops now."
                     : g_dlg_kind == 5 || g_dlg_kind == 6 ? cloud_prompt_text()
                     : g_dlg_kind == 2 ? crash_text() : g_dlg_kind == 4 ? "Put every setting back to its default?\nSaves, mods and texture packs are not touched."
@@ -6794,6 +7026,13 @@ void psp_settings_tick() {
         if (g_dlg_kind == 12) { sc.dlg.title = "Benchmark finished"; sc.dlg.text = "Close the game and open it again to play."; }
         if (g_dlg_kind == 13) { sc.dlg.title = "Benchmark"; sc.dlg.text = restart_supported() ? "The game starts again in a test battle of about a minute, then shows the results.\nAnything not saved in the game is lost."
                 : "The test battle runs the next time the game starts, about a minute, then shows the results.\nClose the game now and open it again.\nAnything not saved in the game is lost."; }
+        if (g_dlg_kind == 14) {
+            const size_t have = psp_gpu::installed().size() + 1, more = cmp_missing().size();
+            sc.dlg.title = "Compare drivers";
+            sc.dlg.text = "Each driver plays the same test battle, about two minutes each. The game starts again for every one.\nIf it closes, open it again: it goes on with the next driver.\n"
+                + std::to_string(have) + (have == 1 ? " driver is here" : " drivers are here") + " (with the phone's own)" + (more ? ", " + std::to_string(more) + " more can be downloaded." : ".") + "\nAnything not saved in the game is lost.";
+        }
+        if (g_dlg_kind == 15) { sc.dlg.title = "Driver comparison"; sc.dlg.text = cmp_text(); }
         sc.dlg.buttons = dialog_buttons();
         sc.dlg.sel = g_dlg_sel; sc.dlg.hover = g_dlg_hover;
     } else if (signin_qr_dlg(&sc.dlg)) {

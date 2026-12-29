@@ -108,6 +108,21 @@ static void fill_only_missing() {
         }
 }
 
+// More is missing than may be generated (28 Dec, RP6: 55 real, one generated for each, 120 wanted): evenly spaced, and never due before the real frame it follows.
+// PSPRECOMP_FG_FILL_SHORT_OLD=1 fails: the schedule fell behind until every picture was past due.
+static void fill_short_of_the_target() {
+    for (const auto& [real, max] : {std::pair{18.2, 2}, {18.2, 3}, {40.0, 4}}) {
+        FgPace p; FgShow out[4]; double t = 1000, last = 0, worst = 1e9; int gens = 0, frames = 0;
+        for (int i = 0; i < 1200; i++, t += real) {
+            const int n = p.push(t, 1000.0 / 120, 0, out, max);
+            if (i < 60) { last = out[n - 1].due_ms; continue; }
+            frames++; gens += n - 1;
+            for (int k = 0; k < n; k++) { CHECK(out[k].due_ms > last); last = out[k].due_ms; worst = std::min(worst, out[k].due_ms - t); }
+        }
+        CHECK(worst > 4);
+        CHECK(gens == frames * (max - 1) || (real < 20 && max == 3));
+    }
+}
 static void faster_than_target() {
     for (const double jitter : {0.0, 1.0}) {
         Pace p;
@@ -738,6 +753,7 @@ int main(int argc, char**) {
     on_target_generates_nothing();
     half_rate();
     fill_only_missing();
+    fill_short_of_the_target();
     faster_than_target();
     fixed_multiples();
     steps_4x();

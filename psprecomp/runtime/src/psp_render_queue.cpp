@@ -158,6 +158,7 @@ int render_queue_enqueue_ge_list(
     entry.begun = false;
     entry.ip_tag = ge_interp_current_tag();
     entry.enq_epoch = g_ge_restore_epoch.load();
+    entry.enq_at = std::chrono::steady_clock::now();
     if (g_flip_set) { entry.flip = psp_replay_on(); entry.flip_fb = g_flip.fb_addr; entry.flip_stride = g_flip.fb_stride; entry.flip_format = g_flip.fb_format; g_flip_set = false; }
     entry.tick = psp_display_tick();
     entry.tick_ms = psp_display_tick_ms();
@@ -303,6 +304,11 @@ bool render_queue_all_ge_done() {
     return g_ge_queue.empty();
 }
 
+static bool ge_caught_up() { return std::all_of(g_ge_queue.begin(), g_ge_queue.end(), [](const GePendingList& e) { return e.stalled; }); }   // (under g_render_mutex)
+static std::atomic<double> g_list_ms{0}, g_ge_idle_ms{0};
+double render_queue_list_ms() { return g_list_ms.load(std::memory_order_relaxed); }
+double render_queue_idle_ms() { return g_ge_idle_ms.load(std::memory_order_relaxed); }
+
 int render_queue_wait_caught_up(int timeout_ms) {
     psp_perfline::GtScope pf_wait(psp_perfline::GW_DRAWSYNC);
     const auto t0 = std::chrono::steady_clock::now();
@@ -310,9 +316,7 @@ int render_queue_wait_caught_up(int timeout_ms) {
     for (;;) {
         {
             std::unique_lock<std::mutex> lock(g_render_mutex);
-            bool caught_up = true;
-            for (const auto& e : g_ge_queue) if (!e.stalled) { caught_up = false; break; }
-            if (caught_up || g_should_exit.load())
+            if (ge_caught_up() || g_should_exit.load())
                 return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
             psp_main_wake();
         }
@@ -326,7 +330,10 @@ int render_queue_wait_caught_up(int timeout_ms) {
             if (old_sync || el >= std::chrono::seconds(30) || !(g_ge_busy.load() || act != seen_act)) return -1;
             seen_act = act;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        static const bool poll_old = ENV_HOT("PSPRECOMP_ROLLBACK_LISTLEAD_OLD") != nullptr;   // =1: looked every millisecond
+        if (poll_old) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); continue; }
+        std::unique_lock<std::mutex> lock(g_render_mutex);
+        g_ge_done_cv.wait_for(lock, std::chrono::milliseconds(1), [] { return ge_caught_up() || g_should_exit.load(); });
     }
 }
 
@@ -456,9 +463,9 @@ void render_queue_process() {
 
         lock.unlock();
 
-        // Test aid PSPRECOMP_GE_SLOW="<ms>:<every>": sleep <ms> after every <every>-th list (a slow GE, to reproduce what a 10-player battle does to DrawSync)
-        static int slow_ms = 0, slow_every = 1; static bool slow_init = false;
-        if (!slow_init) { slow_init = true; if (const char* e = ENV_HOT("PSPRECOMP_GE_SLOW")) { std::sscanf(e, "%d:%d", &slow_ms, &slow_every); if (slow_every < 1) slow_every = 1; } }
+        // Test aid PSPRECOMP_GE_SLOW="<ms>:<every>[:busy]": sleep (busy: work) <ms> after every <every>-th list (a slow GE, to reproduce what a 10-player battle does to DrawSync)
+        static int slow_ms = 0, slow_every = 1; static bool slow_busy = false; static bool slow_init = false;
+        if (!slow_init) { slow_init = true; if (const char* e = ENV_HOT("PSPRECOMP_GE_SLOW")) { std::sscanf(e, "%d:%d", &slow_ms, &slow_every); if (slow_every < 1) slow_every = 1; slow_busy = std::strstr(e, ":busy") != nullptr; } }
         static int slow_n = 0;
         g_ge_busy.store(true);
         for (auto& entry : to_process) {
@@ -485,6 +492,7 @@ void render_queue_process() {
                     entry.rdram,
                     entry.current_pc,
                     entry.stall_addr);
+                if (g_ge_hud_mark) ge_draw_pointer_release(entry.rdram);   // (a list that ended before its mark)
                 g_ge_skip_draws = false;
                 g_ge_hud_mark = 0;
             }
@@ -507,7 +515,9 @@ void render_queue_process() {
             g_ge_activity.fetch_add(1);
             if (slow_ms > 0 && ++slow_n % slow_every == 0) {   // (PSPRECOMP_GE_SLOW_FILE=<path>: only while that file exists, so the loading is not slowed)
                 static const char* gate = ENV_HOT("PSPRECOMP_GE_SLOW_FILE");
-                if (!gate || std::filesystem::exists(gate)) std::this_thread::sleep_for(std::chrono::milliseconds(slow_ms));
+                if (gate && !std::filesystem::exists(gate)) continue;
+                if (!slow_busy) std::this_thread::sleep_for(std::chrono::milliseconds(slow_ms));
+                else for (const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(slow_ms); std::chrono::steady_clock::now() < until;) {}
             }
         }
         g_ge_busy.store(false);
@@ -540,7 +550,10 @@ void render_queue_process() {
         // Notify any thread blocked in render_queue_draw_sync. NOTE: the GE finish callback is NOT fired here: it fires
         // per list at the FINISH command (GE_CMD_FINISH in psp_ge.cpp), as on a real PSP; firing it again here would
         // double-fire it.
-        if (g_ge_queue.empty()) {
+        const auto done_at = std::chrono::steady_clock::now();
+        for (const auto& e : to_process) if (e.processed && !e.resim) g_list_ms.store(std::chrono::duration<double, std::milli>(done_at - e.enq_at).count(), std::memory_order_relaxed);
+        if (ge_caught_up()) {
+            g_ge_idle_ms.store(std::chrono::duration<double, std::milli>(done_at.time_since_epoch()).count(), std::memory_order_relaxed);
             g_ge_done_cv.notify_all();
         }
     } else if (g_should_exit.load() && !g_ge_queue.empty()) {

@@ -427,6 +427,7 @@ bool ensure_smaa(int w, int h) {
     return true;
 }
 
+GLuint g_dst = 0;   // the framebuffer psp_post_draw draws into (0 = the window)
 // Runs the three passes on `tex` (w x h); returns the anti-aliased texture, or 0 on failure (the caller then uses FXAA / none).
 GLuint smaa_run(GLuint tex, int w, int h) {
     if (!ensure_smaa(w, h)) return 0;
@@ -455,7 +456,7 @@ GLuint smaa_run(GLuint tex, int w, int h) {
     glDrawArrays(GL_TRIANGLES, 0, 3);
     for (int u = 2; u >= 0; --u) { glActiveTexture(GL_TEXTURE0 + u); glBindSampler(u, 0); glBindTexture(GL_TEXTURE_2D, 0); }
     glBindVertexArray(0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_dst);
     glUseProgram(0);
     return g_sm_out;
 }
@@ -820,7 +821,7 @@ bool fsr_ensure(int ow, int oh, bool mid) {
         glBindFramebuffer(GL_FRAMEBUFFER, g_fsr_fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_fsr_tex, 0);
         const GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, g_dst);
         if (st != GL_FRAMEBUFFER_COMPLETE) {
             std::fprintf(stderr, "[POST] FSR 1 intermediate target incomplete (0x%x, %dx%d), using the normal upscale\n", unsigned(st), ow, oh);
             g_fsr_failed = true; return false;
@@ -851,7 +852,7 @@ bool fsr_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, GLuint
 #endif
     GLuint src = tex; int srcw = sw, srch = sh;
     if (!same) {
-        glBindFramebuffer(GL_FRAMEBUFFER, sharp < 0 ? 0 : g_fsr_fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, sharp < 0 ? g_dst : g_fsr_fbo);
         const GLuint p = g_fsr_prog[0];
         glUseProgram(p);
         if (sharp < 0) glViewport(x0, y0, ow, oh); else glViewport(0, 0, ow, oh);
@@ -864,7 +865,7 @@ bool fsr_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, GLuint
         src = g_fsr_tex; srcw = ow; srch = oh;
     }
     if (sharp >= 0) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, g_dst);
         const GLuint p = g_fsr_prog[1];
         glUseProgram(p);
         glViewport(x0, y0, ow, oh);
@@ -875,7 +876,7 @@ bool fsr_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, GLuint
         glUniform1f(glGetUniformLocation(p, "u_rcas"), std::exp2(-float(sharp) / 100.f));
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_dst);
     glBindVertexArray(0);
     glBindSampler(0, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -952,9 +953,10 @@ bool psp_post_active() {
     return psp_post_aa() != POST_AA_OFF || psp_post_sharpen() > 0 || psp_post_upscale() != POST_UP_BILINEAR;
 }
 
-bool psp_post_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, bool nearest) {
+bool psp_post_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, bool nearest, GLuint dst) {
     psp_perf::Scope perf_scope_(psp_perf::POST);
     if (!ensure_program() || x1 <= x0 || y1 <= y0) return false;
+    struct Dst { Dst(GLuint f) { g_dst = f; if (f) glBindFramebuffer(GL_FRAMEBUFFER, f); } ~Dst() { g_dst = 0; } } to(dst);
     int aa = psp_post_aa();
     if (aa == POST_AA_SMAA) {
         const GLuint sm = smaa_run(tex, sw, sh);   // restores the default framebuffer; a failed build falls back to FXAA

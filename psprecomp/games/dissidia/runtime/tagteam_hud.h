@@ -43,7 +43,22 @@ struct TagHudMenu {
     std::vector<int> hp, hp_max, brv; // per entry: bench HP / max HP / BRV (hp < 0: never played, comes in fresh)
     std::vector<std::string> blocked; // per entry: why this one cannot come in now ("" = he can)
     std::string block;                // why no tag at all is allowed now ("" = allowed)
+    // The lock-on enemy list (lockhold.cpp) uses the same window: a card per standing enemy.
+    std::vector<int> ids;             // per entry: its place among the battle's fighters (a tapped card sends it)
+    std::vector<bool> aims;           // per entry: he has you as his target (orange)
+    std::string title;                // "LOCK ON", or with a player number in split screen
 };
+// Who a card is about: a fighter's file code (his half-body picture, chara_art.h), name, badge and, online, the player's nickname.
+struct TagHudWho {
+    std::string code, name, player;
+    int num = 0; uint16_t icon = 0;
+    bool ally = false;                // on the player's side (blue)
+};
+// A summon is playing: whose it is and whom it is used on (himself: owner and target are one). left: the summon's picture stands in the left half. Call every step
+// while it plays; the cards go when the calls stop. The other parts of the overlay are hidden meanwhile. View only.
+void tagteam_hud_summon(const TagHudWho& target, const TagHudWho& owner, bool self, bool left);
+// A knock-out: the band above the fight HUD with the fallen fighter and the one who beat him (no code and no name: nobody did). View only.
+void tagteam_hud_ko(const TagHudWho& fallen, const TagHudWho& by);
 struct TagHudReserve {
     std::vector<std::string> names;   // waiting fighters, in the order they come in; names[0] is next
     std::vector<std::string> codes;   // their file codes (face strips), same order
@@ -117,6 +132,7 @@ std::recursive_mutex& tagteam_hud_mutex();   // guards every piece of HUD / fx s
 // 2 = advanced job. Shown for `secs` seconds of wall clock, newest last; tagteam_hud_clear() removes them all.
 void tagteam_hud_notice(const std::string& text, int kind, float secs = 4.0f);
 void tagteam_hud_tagmenu(const TagHudMenu& m);   // the tag-in menu's strip (on = false: hidden)
+void tagteam_hud_locklists(const std::vector<TagHudMenu>& lists);   // the lock-on enemy lists of this machine's players (empty: none)
 /// What became of this machine's tag-in request: 0 it waits (another entrance runs), 1 it went through (text: who comes
 /// in), 2 refused (text: why), 3 you were chosen (a waiting player of this machine tags in; text: the one he replaces).
 /// View only.

@@ -65,7 +65,7 @@ std::string describe(int w, int h) {
     line(&s, "raised surfaces: level %d, grass: level %d, trees: level %d, crystals: level %d", psp_relief_level(), psp_grass_level(), psp_trees_level(), psp_crystals_level());
     s += "saved graphics settings:";
     // only these: settings.ini also holds names and online details
-    for (const char* k : {"renderer", "upscale", "dynamic_res", "hd_textures", "aniso", "post_aa", "bloom", "ssao", "ssr", "contact_shadows", "rt_shadow_level",
+    for (const char* k : {"renderer", "upscale", "hud_scale", "dynamic_res", "hd_textures", "aniso", "post_aa", "bloom", "ssao", "ssr", "contact_shadows", "rt_shadow_level",
                           "rt_refl_level", "rt_refl_fx", "rt_soft", "hdr", "widescreen", "tall_screen", "fov", "fps"}) {
         const std::string val = psp_settings_saved_value(k);
         if (!val.empty()) s += std::string(" ") + k + "=" + val;
