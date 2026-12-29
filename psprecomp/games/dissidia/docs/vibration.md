@@ -16,7 +16,7 @@ wins when two overlap.
 | Bravery broken (`broken`) | your Bravery falls to 0 in a reaction (or through armour) | three falling knocks, 0.8/0.5 to 0.3/0.15 | 405 | 0.8 |
 | Bravery attack taken (`brv_taken`) | you lose Bravery to a hit; a hit while you are already broken | 0.35-0.6/0.45-0.75 | 70-110, at most one per 130 ms | 0.2-0.35 |
 | HP attack landed (`hp_landed`) | you spend your Bravery and another fighter reacts or loses HP | punch and echo, 0.55/0.75 then 0.3/0.4 | 230 | 0.55 |
-| Bravery attack landed (`brv_landed`) | you gain Bravery that a foe lost, or gain above your base while a foe is being hit | 0.3-0.5/0.4-0.65 | 55-80, at most one per 130 ms | 0.15 |
+| Bravery attack landed (`brv_landed`) | the game moves Bravery to you for a hit, you gain Bravery that a foe lost | 0.3-0.5/0.4-0.65 | 55-80, at most one per 130 ms | 0.15 |
 | Break bonus (`break_bonus`) | you gain 900 or more above your base while you are not being hit, and the other fighters show no matching hit | knock, 0.45/0.6 then 0.25/0.35 | 250 | 0.5 |
 | EX Mode (`ex_mode`) | you enter EX Mode | rising swell, 0.15/0.1 to 0.8/0.7 | 440 | 0.7 |
 | Your EX Burst (`burst_own`) | an EX Burst starts and you are the attacker | heartbeat, 0.6/0.35 and 0.75/0.45 | 820 | 0.85 |
@@ -32,7 +32,8 @@ wins when two overlap.
 - Online with rollback an event waits until its frame is settled, so a mispredicted hit is never felt and none is felt twice.
 - Split screen: only player 1's controller vibrates (players 2 to 4 have none).
 
-Known gap: while your Bravery is still refilling (below its base), a hit that takes no Bravery from the foe is not felt: it cannot be told from the refill.
+A Bravery hit is also told by the game's own transfer (`FUN_08AE6D2C`, 28 Dec): a foe whose Bravery refills in the same frame shows no loss, and the hit was not felt.
+It also tells a hit on a broken foe from the rest of the break bonus.
 
 ## Switches
 
@@ -50,6 +51,7 @@ Old behaviour, one each (`PSPRECOMP_RUMBLE_..._OLD=1`):
 | `STOP` | pause, settings and lost focus do not stop a running pattern |
 | `DEVICE` | the pad vibrates also while the keyboard or touch screen is used |
 | `BRV` | the weak Bravery pulses |
+| `PAID` | hits are told only by what the foe loses, not by the game's own transfers |
 
 ## Tests
 

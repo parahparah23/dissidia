@@ -262,6 +262,7 @@ bool dissidia_tagteam_sps_on();   // tagteam_menu.cpp: the offline players scree
 int dissidia_tagteam_lobby_preset(); bool dissidia_tagteam_ffasolo_on(); bool dissidia_tagteam_sp_plan_rules();
 bool dissidia_tagteam_sp_mode();
 int dissidia_tagteam_split_passes(); int dissidia_l30_pass_bits();   // below; framerate.cpp
+void dissidia_rumble_paid(uint32_t actor, int amount);   // rumble.cpp
 namespace {
 bool hudlock_on() { static const bool on = ENV_HOT("PSPRECOMP_TAGTEAM_NOHUDLOCK") == nullptr; return on; }   // the big panels follow the human's lock-on (NOHUDLOCK=1: always the slot fighters)
 bool panel_word_up(uint32_t side); bool fighter_broken(uint32_t a); uint32_t shown_panel_side(uint32_t f); uint32_t hud_panel_fighter(uint32_t side); uint32_t hud_side(); int hud_extra_side(uint32_t* me_out = nullptr);
@@ -12933,7 +12934,7 @@ void hit_hook(uint8_t* rdram, recomp_context* ctx) {
 
 // The combat modules (battle controller FUN_08886C88, once per frame) damage the attacker's foe (+0x300); while the lock is on the other enemy the
 // human's foe is put back to it just before they run (the retail target refresh can rewrite it from the lock block, whose target is 0 then).
-// Debug (PSPRECOMP_TAGTEAM_DMGLOG=1): FUN_08AE6D2C(handler, msg, amount, flags) applies a damage amount to handler+16's foe.
+// FUN_08AE6D2C(handler, msg, amount, flags) applies a damage amount to handler+16's foe: the vibration is told (rumble.cpp). PSPRECOMP_TAGTEAM_DMGLOG=1 logs it.
 FuncPtr g_orig_apply = nullptr;
 void apply_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
@@ -12944,8 +12945,10 @@ void apply_hook(uint8_t* rdram, recomp_context* ctx) {
     const int b0 = brv(foe), a0 = brv(act);
     if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_APPLYRING")) { static int rc = 0; if (rc++ < 6) { std::fprintf(stderr, "[APPLYRING] actor %s %08X ra %08X\n", ok(act, 0x12D0) ? role_of(act) : "?", act, static_cast<uint32_t>(ctx->r[31])); psp_dump_func_ring("APPLYRING"); } }
     g_orig_apply(rdram, ctx);
+    dissidia_rumble_paid(act, static_cast<int32_t>(amt));
+    static const bool dmglog = ENV_HOT("PSPRECOMP_TAGTEAM_DMGLOG") != nullptr;
     static int n = 0;
-    if (g_log && n++ < 300) std::fprintf(stderr, "[APPLY] actor %s %08X foe %s %08X amount %d flags %02X: foe brv %d -> %d, actor brv %d -> %d\n", ok(act, 0x12D0) ? role_of(act) : "?", act, ok(foe, 0x12D0) ? role_of(foe) : "?", foe, static_cast<int32_t>(amt), fl, b0, brv(foe), a0, brv(act));
+    if (dmglog && g_log && n++ < 300) std::fprintf(stderr, "[APPLY] actor %s %08X foe %s %08X amount %d flags %02X: foe brv %d -> %d, actor brv %d -> %d\n", ok(act, 0x12D0) ? role_of(act) : "?", act, ok(foe, 0x12D0) ? role_of(foe) : "?", foe, static_cast<int32_t>(amt), fl, b0, brv(foe), a0, brv(act));
 }
 
 // Result probes (HITGATE=3): log the return value of the predicates FUN_08808EE4 evaluates for an extra attacker.
@@ -21953,7 +21956,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (ENV_HOT("PSPRECOMP_TAGTEAM_HITGATE")) { g_orig_hg = fn(0x08808EE4u); if (g_orig_hg) psp_dispatch_register(0x08808EE4u, hg_hook); }
     else if (!ENV_HOT("PSPRECOMP_TTCAM_NOAPPEARGUARD")) { g_orig_hg = fn(0x08808EE4u); if (g_orig_hg) psp_dispatch_register(0x08808EE4u, hitguard_hook); }
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOATTR")) { g_orig_hitreg = fn(0x08838734u); if (g_orig_hitreg) psp_dispatch_register(0x08838734u, hitreg_hook); }
-    if (ENV_HOT("PSPRECOMP_TAGTEAM_DMGLOG")) { g_orig_apply = fn(0x08AE6D2Cu); if (g_orig_apply) psp_dispatch_register(0x08AE6D2Cu, apply_hook); }
+    { g_orig_apply = fn(0x08AE6D2Cu); if (g_orig_apply) psp_dispatch_register(0x08AE6D2Cu, apply_hook); }
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOAFD")) { g_orig_afd424 = fn(0x08AFD424u); if (g_orig_afd424) psp_dispatch_register(0x08AFD424u, afd424_hook); }
     calllog_install(); sweeplog_install();
     if (!g_orig_campull && !ENV_HOT("PSPRECOMP_TAGTEAM_CAMJUMP_OLD")) { g_orig_campull = fn(0x08B3D8C0u); if (g_orig_campull) psp_dispatch_register(0x08B3D8C0u, campull_hook); }

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Host test for rumble_detect.h (what the controller vibrates for). No runtime build, no game run.
-# Arguments MATCH / GAUGE / ASSIST / BURST turn that opt-out on (the test then fails).
+# Arguments MATCH / GAUGE / ASSIST / BURST / PAID turn that opt-out on (the test then fails).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 out=${TMPDIR:-/tmp}/test_rumble_detect.$$

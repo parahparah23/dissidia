@@ -9796,10 +9796,10 @@ def check_sp_rumble(a, out):
 def check_sp_rumble_detect(a, out):
     """28 Dec (user: "vibration still has issues, its going off when it should not be"): the decision itself (runtime/rumble_detect.h, tests/test_rumble_detect.cpp) on
     made-up fights: refills and resets after an HP attack, fighters rebuilt in place, the assist gauge emptied without a call, EX Bursts between others, watching, and
-    the rollback queue (no repeats, nothing mispredicted). --env PSPRECOMP_RUMBLE_MATCH_OLD=1 / _GAUGE_OLD / _ASSIST_OLD / _BURST_OLD fails it."""
+    the rollback queue (no repeats, nothing mispredicted). --env PSPRECOMP_RUMBLE_MATCH_OLD=1 / _GAUGE_OLD / _ASSIST_OLD / _BURST_OLD / _PAID_OLD fails it."""
     v = Verdict()
     os.makedirs(out, exist_ok=True)
-    olds = [m.group(1) for e in a.env_extra for m in [re.match(r'PSPRECOMP_RUMBLE_(MATCH|GAUGE|ASSIST|BURST)_OLD=1', e)] if m]
+    olds = [m.group(1) for e in a.env_extra for m in [re.match(r'PSPRECOMP_RUMBLE_(MATCH|GAUGE|ASSIST|BURST|PAID)_OLD=1', e)] if m]
     r = subprocess.run(['sh', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tests', 'run_rumble_detect_test.sh')] + olds, capture_output=True, text=True)
     v.check(r.returncode == 0, 'test_rumble_detect %s: %s' % (' '.join(olds), ' | '.join((r.stdout + r.stderr).strip().splitlines()[-6:])))
     return v.ok, v.lines
@@ -9833,6 +9833,12 @@ def rumble_match(v, lines, what):
     """Every [RUMBLE] event has something that happened to the followed fighter behind it, and every hit on him has an event."""
     me, ch, ap, ev = rumble_frames(lines)
     mine = {f: c for f, cs in ch.items() for c in cs if c[1]}
+    reel = {}   # frame of a change: is another fighter in a hit reaction from then on (the trace shows changes only)
+    for f in sorted(ch):
+        for c in ch[f]:
+            if not c[1]: reel.setdefault(c[0], []).append((f, c[6]))
+    def reeling(f):
+        return any(next((r for g, r in reversed(rs) if g <= f), False) for rs in reel.values())
     def applies(f, back, byme):
         return any((x == me.get(k)) == byme for k in range(f - back, f + 1) if me.get(k) for x, _, _ in ap.get(k, []))
     def others(f, back=2):
@@ -9845,11 +9851,12 @@ def rumble_match(v, lines, what):
             ok = applies(f, 1, True)
         elif e in ('Bravery hit taken', 'broken'):
             # hit while broken (nothing to lose): the game adds a bonus to the attacker without an [APPLY]; 900 and up is the break bonus, no hit
-            ok = applies(f, 1, False) or (e != 'broken' and any(8 <= o[5] - o[4] < 900 for o in others(f, 0)) and (not c or c[6]))
+            # (a hit that pays nobody, seen 28 Dec: he reels and loses 66 each time)
+            ok = applies(f, 1, False) or (bool(c) and c[6] and c[4] - c[5] >= 8) or (e != 'broken' and any(8 <= o[5] - o[4] < 900 for o in others(f, 0)) and (not c or c[6]))
         elif e in ('HP hit taken', 'KO'):
             ok = bool(c) and c[3] < c[2]
         elif e == 'HP attack landed':
-            ok = bool(c) and c[4] > 0 and c[5] == 0 and any(o[3] < o[2] or o[5] < o[4] or o[6] for o in others(f))
+            ok = bool(c) and c[4] > 0 and c[5] == 0 and (any(o[3] < o[2] or o[5] < o[4] or o[6] for o in others(f)) or reeling(f))
         elif e == 'big Bravery gain (break bonus)':
             ok = any(o[5] == 0 for o in others(f, 150))
         elif e == 'assist call':
@@ -9894,11 +9901,11 @@ def check_sp_rumble_match(a, out):
     full = struct.unpack('<I', struct.pack('<f', 10000.0))[0]
     with open(sc, 'w') as f:
         for t in range(3000, 26000, 900):
-            f.write('%d place 2\n%d tap %s 100\n%d poke player 52C>8 0\n%d poke player 52C>C 9999\n' % (t, t + 100, 'SQUARE' if t % 1800 == 1200 else 'CIRCLE', t + 500, t + 500))   # healed (pending damage too): the CPU must not end it
+            f.write('%d place 2\n%d tap %s 100\n' % (t, t + 100, 'SQUARE' if t % 1800 == 1200 else 'CIRCLE') + ''.join('%d poke %s 52C>8 0\n%d poke %s 52C>C 9999\n' % (t + 500, w, t + 500, w) for w in ('player', 'cpu')))   # healed (pending damage too): nobody may end it before the assist call
         # the gauge full, then empty with nobody calling; the gauge full and a real call
         f.write('27000 home 20\n27000 poke player 52C>8 0\n27000 poke player 52C>C 9999\n28000 poke player 52C>1C %d\n29000 poke player 52C>1C 0\n' % full)
-        f.write('34000 poke player 52C>1C %d\n35000 tap L+CIRCLE 200\n' % full)
-        f.write('38000 quit\n')   # (no pause here: the script clock stops with the fight)
+        f.write('34000 poke player 52C>1C %d\n' % struct.unpack('<I', struct.pack('<f', 7000.0))[0])   # enough for one call (5000; the gauge drains by itself): pressed until it goes through (the player may be in a hit or an EX Burst)
+        f.write(''.join('%d tap L+CIRCLE 200\n' % t for t in range(35000, 46000, 1200)) + '48000 quit\n')   # (no pause here: the script clock stops with the fight)
     env = ['PSPRECOMP_RUMBLE_LOG=1', 'PSPRECOMP_RUMBLE_TRACE=1', 'PSPRECOMP_RUMBLE=2', 'PSPRECOMP_TAGTEAM_DMGLOG=1'] + a.env_extra
     lines = log_lines(fast_wait([fast_run(a, out, '1v1', env, script=sc, extra=['--strength', '7'])])[0])
     rumble_match(v, lines, '1v1')

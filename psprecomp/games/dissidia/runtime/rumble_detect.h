@@ -23,6 +23,8 @@ struct Sample {
     int phase = 3;          // 3 = the fight
     bool burst = false;
     uint32_t burst_by = 0, burst_on = 0;
+    int paid = 0;           // Bravery the game itself moved to him for his hits since the last look
+    bool moved = false;     // ... or to anybody (an assist's hit pays its owner)
     std::vector<Fighter> f;
     const Fighter* find(uint32_t id) const { for (const Fighter& x : f) if (x.id == id) return &x; return nullptr; }
 };
@@ -33,6 +35,7 @@ struct Old {
     bool match = false;     // MATCH: no check against the other fighters (refills, resets and rebuilt fighters vibrate again)
     bool gauge = false;     // GAUGE: an assist call is a fall of the assist gauge
     bool assist = false;    // ASSIST: ... a fall of as little as 5 (the gauge's own drain)
+    bool paid = false;      // PAID: a hit is told by what the others lose, not by the game's own transfers
     bool burst = false;     // BURST: every EX Burst vibrates, "own" while the player is in EX Mode
 };
 
@@ -83,7 +86,7 @@ inline std::vector<Hit> detect(const Sample& s0, const Sample& s1, const Old& ol
     } else if (c->hp > 0 && d > 8 && !c->react) {
         const bool above = c->brv > c->base;   // the refill after an HP attack or a break stops at base
         if (old.match || (d >= 900 && above)) out.push_back({d >= 900 ? EV_BREAK_BONUS : EV_BRV_LANDED, d});
-        else if (matched || broke || (above && (loss8 || others_react))) out.push_back({EV_BRV_LANDED, d});
+        else if (s1.paid >= 8 || ((old.paid || s1.moved) && (matched || broke)) || (old.paid && above && (loss8 || others_react))) out.push_back({EV_BRV_LANDED, d});
     } else if (!old.match && c->hp > 0 && p->brv == 0 && c->brv == 0 && c->react && paid_above) {
         out.push_back({EV_BRV_TAKEN, 8});   // hit while broken: nothing left to lose
     }

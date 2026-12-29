@@ -43,12 +43,15 @@ bool log_on() { static const bool on = flag("PSPRECOMP_RUMBLE_LOG"); return on; 
 bool trace_on() { static const bool on = flag("PSPRECOMP_RUMBLE_TRACE"); return on; }
 const Old& old() {
     static const Old o = [] { Old x; x.match = flag("PSPRECOMP_RUMBLE_MATCH_OLD"); x.gauge = flag("PSPRECOMP_RUMBLE_GAUGE_OLD");
-        x.assist = flag("PSPRECOMP_RUMBLE_ASSIST_OLD"); x.burst = flag("PSPRECOMP_RUMBLE_BURST_OLD"); return x; }();
+        x.assist = flag("PSPRECOMP_RUMBLE_ASSIST_OLD"); x.burst = flag("PSPRECOMP_RUMBLE_BURST_OLD"); x.paid = flag("PSPRECOMP_RUMBLE_PAID_OLD"); return x; }();
     return o;
 }
 // Both Bravery patterns use both motors at 0.3..0.75; a short, weak pulse on one motor is too little for a pad's motor to
 // spin up. PSPRECOMP_RUMBLE_BRV_OLD=1: that weak pulse.
 bool brv_old() { static const bool o = flag("PSPRECOMP_RUMBLE_BRV_OLD"); return o; }
+
+// The game's own Bravery transfers since the last look: a foe whose Bravery comes back at the same time (after a break) shows no loss.
+struct Paid { uint32_t to; int amount; } g_paid[32]; int g_npaid = 0;
 
 int script_of(uint32_t a) { return static_cast<int16_t>(rd(a + 0x180u) & 0xFFFFu); }
 
@@ -71,6 +74,9 @@ Sample look(uint32_t prev_me) {
     Sample s;
     s.me = me();
     s.phase = static_cast<int>(dissidia_rb_battle_phase());
+    for (int i = 0; i < g_npaid; i++) if (g_paid[i].to == s.me) s.paid += g_paid[i].amount;
+    s.moved = g_npaid > 0;
+    g_npaid = 0;
     uint32_t ids[40]; int n = 0;
     if (s.me) ids[n++] = s.me;
     if (prev_me && prev_me != s.me) ids[n++] = prev_me;   // (a fallen extra leaves the lists)
@@ -190,11 +196,14 @@ void step(uint32_t frame, const Sample& from, Sample&& now, bool redone) {
 }
 }  // namespace
 
+// tagteam.cpp, FUN_08AE6D2C: a hit of `actor` moves this much Bravery to him.
+void dissidia_rumble_paid(uint32_t actor, int amount) { if (amount > 0 && g_npaid < 32 && !old().paid) g_paid[g_npaid++] = {actor, amount}; }
+
 // rollback.cpp, after a re-simulated gameplay pass: what its frame said before is replaced.
 void dissidia_rumble_resim(uint32_t frame) {
-    if (!g_ram || !g_have || (psp_rumble_level() <= 0 && !log_on())) return;
+    if (!g_ram || !g_have || (psp_rumble_level() <= 0 && !log_on())) { g_npaid = 0; return; }
     const Kept& k = g_ring[(frame - 1u) % 32u];
-    if (k.frame != frame - 1u) return;
+    if (k.frame != frame - 1u) { g_npaid = 0; return; }
     const Sample from = k.s;   // (a copy: step writes the ring)
     step(frame, from, look(from.me), true);
 }
@@ -210,7 +219,7 @@ void dissidia_rumble_frame(uint8_t* rdram, bool running, bool paused) {
     const bool rb = dissidia_rb_event_clock(&frame, &settled);
     if (confirm_old()) settled = 0xFFFFFFFFu;
     if (!running || (psp_rumble_level() <= 0 && !log_on() && !trace_on())) {
-        forget();
+        forget(); g_npaid = 0;
         // a short stop of the fighters (a cut-in) keeps what waits for its frame to settle; a finished battle drops it
         if (++idle > 120) g_queue.clear();
         for (const Queue::Item& it : g_queue.take(settled)) play(it, 10000);

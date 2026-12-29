@@ -1,5 +1,5 @@
 // What the controller vibrates for (runtime/rumble_detect.h) on made-up fights; the numbers are from real [RTRACE] logs.
-// An argument MATCH / GAUGE / ASSIST / BURST turns that opt-out on: the test then fails.
+// An argument MATCH / GAUGE / ASSIST / BURST / PAID turns that opt-out on: the test then fails.
 #include "rumble_detect.h"
 #include <cstdio>
 #include <cstring>
@@ -26,15 +26,19 @@ void expect(const char* what, const Sample& a, const Sample& b, std::initializer
 void detection() {
     Sample a = two(), b;
     expect("nothing happens", a, a, {});
-    b = a; foe(b).brv -= 200; foe(b).react = true; me(b).brv += 200; expect("his Bravery hit lands", a, b, {EV_BRV_LANDED});
-    me(a).brv = 3; b = a; foe(b).brv -= 29; me(b).brv = 35; expect("a hit while refilling, the foe regenerating", a, b, {EV_BRV_LANDED}); a = two();
+    b = a; foe(b).brv -= 200; foe(b).react = true; me(b).brv += 200; b.moved = true; expect("his Bravery hit lands", a, b, {EV_BRV_LANDED});
+    me(a).brv = 3; b = a; foe(b).brv -= 29; me(b).brv = 35; b.moved = true; expect("a hit while refilling, the foe regenerating", a, b, {EV_BRV_LANDED}); a = two();
+    me(a).brv = 747; foe(a).brv = 232; b = a; me(b).brv = 824; b.paid = 77; expect("a hit whose loss the foe regains in the same frame", a, b, {EV_BRV_LANDED}); a = two();
     b = a; me(b).brv -= 200; me(b).react = true; foe(b).brv += 200; expect("a Bravery hit on him", a, b, {EV_BRV_TAKEN});
     b = a; me(b).brv -= 200; foe(b).brv += 200; expect("a Bravery hit through armour", a, b, {EV_BRV_TAKEN});
     me(a).react = true; b = a; me(b).brv -= 3; expect("a reaction's drain", a, b, {});
     a = two(); me(a).brv = 23; b = a; me(b).brv = 189; expect("the refill after an HP attack", a, b, {});
     foe(a).react = true; b = a; me(b).brv = 189; expect("the refill while the foe still reels", a, b, {});
+    me(a).brv = 1033; foe(a).brv = 1120; b = a; me(b).brv = 1076; foe(b).brv = 1076; expect("the refill while the foe falls back to his base", a, b, {});
     a = two(); me(a).brv = 0; b = a; me(b).brv = 1076; expect("a refill in one step is no break bonus", a, b, {});
     a = two(); me(a).brv = 1087; b = a; me(b).brv = 3071; expect("the break bonus", a, b, {EV_BREAK_BONUS});
+    a = two(); me(a).brv = 2280; foe(a).brv = 0; foe(a).react = true; b = a; me(b).brv = 2364; expect("the rest of the break bonus, a frame later", a, b, {});
+    b.paid = 84; expect("a hit on a broken foe", a, b, {EV_BRV_LANDED});
     a = two(); me(a).brv = 1111; b = a; me(b).brv = 0; foe(b).hp -= 1111; foe(b).react = true; expect("his HP attack lands", a, b, {EV_HP_LANDED});
     b = a; me(b).brv = 0; expect("his Bravery is reset", a, b, {});
     b = a; me(b).brv = 0; me(b).react = true; foe(b).brv += 290; expect("broken", a, b, {EV_BROKEN});
@@ -74,7 +78,7 @@ void rollback() {
 int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         g_old.match |= !std::strcmp(argv[i], "MATCH"); g_old.gauge |= !std::strcmp(argv[i], "GAUGE");
-        g_old.assist |= !std::strcmp(argv[i], "ASSIST"); g_old.burst |= !std::strcmp(argv[i], "BURST");
+        g_old.assist |= !std::strcmp(argv[i], "ASSIST"); g_old.burst |= !std::strcmp(argv[i], "BURST"); g_old.paid |= !std::strcmp(argv[i], "PAID");
     }
     detection();
     rollback();
