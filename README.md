@@ -9,7 +9,7 @@ builds the game on your device from your copy.
 
 | <img alt="Lightning against Jecht" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/02-lightning-jecht.jpg" /> | <img alt="Warrior of Light against Garland" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/03-warrior-garland.jpg" /> |
 |---|---|
-| Lightning against Jecht | Warrior of Light against Garland |
+
 
 The pictures show Ultra quality with the HD textures and the optional Dissidia NT fighters, which are built from your own copy of Dissidia NT.
 
@@ -82,7 +82,7 @@ Full video: [Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50)
 
 | <img alt="Tag Team 3 vs 3" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/06-tag-team-3v3.jpg" /> | <img alt="Who summons on whom" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/07-summon-card.jpg" /> |
 |---|---|
-| Tag Team 3 vs 3 | Who summons on whom |
+| Tag Team 3 vs 3 | Summons |
 
 | <img alt="A knock-out in Free-for-all" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/08-ko-band.jpg" /> | <img alt="The lock-on list" src="https://raw.githubusercontent.com/schindlershadow/dissidia/readme-pictures/09-lock-on-list.jpg" /> |
 |---|---|
