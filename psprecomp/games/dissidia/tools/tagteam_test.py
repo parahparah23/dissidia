@@ -8985,7 +8985,7 @@ def check_sp_replay_rt_free(a, out):
     the recordings never hold many frees. PSPRECOMP_TAKE_HOLD_OLD=1 (--env) fails it."""
     v = Verdict()
     env = ['PSPRECOMP_RENDERER=vulkan', 'PSPRECOMP_L30_PACE=clock', 'PSPRECOMP_REPLAY_GATE=0', 'PSPRECOMP_TEST_REPLAY_FLIP=8000', 'PSPRECOMP_TEST_FREE_EACH_FRAME=1', 'PSPRECOMP_TEST_FREEZE_CPU=1', 'PSPRECOMP_TEST_NO_AI=1'] + list(a.env_extra)
-    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'plain', env, 60, fps=120)])[0])
+    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'plain', env, 30, fps=120, penv={'BT_FF': '0'})])[0])   # real speed: the replay goes on and off by the real clock
     v.check(any(l.startswith('[REPLAY] on') for l in lines) and any(l.startswith('[REPLAY] off') for l in lines), 'the replay went on and off')
     n = [int(m.group(1)) for l in lines for m in [re.search(r'\[VKMEM\].* \+ (\d+) held by recordings', l)] if m]
     v.check(len(n) >= 2 and max(n) < 200, 'frees held by recordings: %s (< 200)' % n)
