@@ -263,8 +263,10 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **Parts shown** (`.shots` chunk `PART`: script, tick, bone, shown): NT parks weapons it doesn't use 10 m under the ground. Two recipe keys turn that into 012's parts: `joined`
   (Gabranth's joined swords, victory frames 0-38) and `left` (Shantotto's defeat: she is taken away, a small figure of her stays). The model reads the table of shown parts (model entry +0x10C, 3 bytes
   each: bone, shown, alpha; +0x8E of them) in `FUN_0886A180`; `nt_parts` changes it only for that call, so the game's own state stays.
-- **`bare`** (recipe, script: weapon bones): put 10 m under the ground in that scene. NT's Jecht has no sword in his victory and vs pose, though its bone stays in his hand (012's table of shown parts doesn't have his sword, `PART` can't hide it).
-  The weapon NT has in a hand is shown in all its scenes and 012's others are hidden (its script shows Vaan's sword only while he strikes, and Bartz's copied axe beside his sword); `bare`, `joined` and `left` go before that.
+- **Weapons shown** (`named`, `bare_frames`): NT's `rtm/<scene>/*.bin` and `.gepk` name the items of a scene (`w_xxx_NN`) and it shows no other. In a part of a scene that names none of the fighter's own, 012's weapons are hidden (`PART`) and put 10 m under the ground (012's table of shown parts doesn't have Jecht's sword).
+  Bartz has none in any scene; Vaan none in the vs pose and defeat; Exdeath, Jecht, Zidane none in the intro's first part. Where NT has one, 012's others are hidden (Bartz's copied axe). `joined` and `left` go before that.
+  While all are hidden, the timeline's `effect` events start nothing (`nt_effect`, camera.cpp; offline only, effects draw from a shared random sequence): Bartz's fire of a copied weapon.
+- **`summon`** also carries props with several bones: Bartz's eight chocobo feathers in the intro's second part (`light`: drawn with 012's models too).
   `PSPRECOMP_NT_SCENES_LOG=1` prints which parts 012 itself shows.
   A weapon is placed by the part that sits on the hand alone (`Slots.rigid`): its tassel hangs as retail's does, and counting it turned Zidane's blades 20 degrees.
 - **`scene_rides`** (recipe: 012 bone, (012 bone a, 012 bone b, NT bone)): goes half with a, half with b turned as the NT bone is. NT skins Cloud's pauldron half to the chest and half to the
@@ -281,7 +283,7 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   rests in 012's grip, so the rest curves are needed: `hands.REST`, from each built model's `grip_rig.json`; make it anew when the grip fit changes. The turn of a wrist is shared with the
   forearm, but a small ring or bolt at the cuff goes whole with one of them (`fit.hard_pieces`).
 - **Held weapons** (`_grip`): placed by the palms, by the hand NT has on them; two-handed ones are laid through both palms. Before, they kept NT's place over 012's shorter arms, so Kain's
-  spear missed his hand. Jecht's sword is `bare` in his victory and "vs" pose on purpose.
+  spear missed his hand. Jecht has no sword in his victory and "vs" pose on purpose.
 - **Cuts inside a clip** (`jumps`): some NT camera clips hold two shots. Unmarked, the picture between them was blended.
 - **The trembling was the zoom.** The render thread is up to a frame behind, and the zoom of NT's changing lens was read when a list was drawn, not when it was made. Each list now carries
   its own (`GePendingList::fov_k`, `ge_fov_list_scale`). `PSPRECOMP_VP_LOG=1` prints every camera drawn.

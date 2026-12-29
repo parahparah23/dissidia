@@ -239,6 +239,10 @@ knife.model, knife.new = {'wep0': WP.Mesh(pts, lies.tri, lies.uv)}, {'wep0': lie
 straight = knife.placed('wep0')[0]
 lies.co[4:] = lies.co[4:] @ turn([1, 0, 0], 80)[0].T                   # hung as retail's
 assert np.allclose(knife.placed('wep0')[0], straight) and np.allclose(knife.placed('wep0')[1], 0) and np.linalg.norm(np.subtract(*knife.long('wep0'))) < 82
+# a scene shows the weapons its files name: none of his own (a prop is not one) puts them away for that part only
+his = {'weapons': {'items': {'sword': 'item/w_ten200_00.gmpk', 'ball': 'item/w_ten200_01.gmpk'}}, 'item': {'path': 'item/w_ten200_01.gmpk'}}
+assert SC.bare_frames(his, [(set(), 2), ({'w_ten200_00'}, 3)]).tolist() == [True] * 2 + [False] * 3
+assert SC.bare_frames(his, [({'w_ten200_01'}, 2)]).all() and SC.bare_frames(his, [({'w_ten200_00'}, 2)]) is None and SC.bare_frames({}, [(set(), 2)]) is None
 # cloth hung from the chest goes with the hips the lower it hangs; what hangs from the head or the hips does not
 cape = SC.Retarget.__new__(SC.Retarget)
 cape.names, cape.map = {'chest': 1}, {0: 0, 1: 0, 2: 0}
@@ -255,7 +259,7 @@ rt = SC.Retarget.__new__(SC.Retarget)
 rt.idx, rt.names, rt.k = {'LeftHand': 0, 'RightHand': 1, 'bone_21': 2, 'bone_22': 3}, {'l_hand': 0, 'r_hand': 1}, 0.01
 rt.sk = types.SimpleNamespace(bones=[types.SimpleNamespace(parent=q) for q in (-1, -1, 0, 1)])
 rt.palm = {h: ([h], h, np.array([0., 0, 0, 1])) for h in (0, 1)}
-rt.reach, rt.held = {}, {}
+rt.reach, rt.held, rt.bare = {}, {}, None
 rt.weapons = {'l_wep': (None, None, (np.array([-140., 0, 0]), np.array([190., 0, 0])))}
 nt, ours = np.tile(np.eye(4), (4, 4, 1, 1)), np.tile(np.eye(4), (4, 2, 1, 1))
 nt[:, 2, :3, 3] = 0, 100, 0

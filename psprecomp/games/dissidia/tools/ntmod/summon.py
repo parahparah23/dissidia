@@ -14,6 +14,7 @@ class Summon:
     def __init__(self, nt, recipe, code):
         from .build import _weapon_pics
         self.spec = recipe['summon']
+        self.light = bool(self.spec.get('light'))            # small enough to go with 012's own models too
         self.model, self.pics, _, self.col = _weapon_pics(nt, self.spec['path'], recipe)
         for p in self.pics:
             p[..., 3] = np.where(p[..., 3] >= 128, 255, 0)
@@ -22,7 +23,7 @@ class Summon:
         ids = {int(b.name[5:]) for b in self.sk.bones}
         self.moves = {}
         for e in self.spec['events']:
-            clips = [c for c in pack(nt.read('rtm/p_%s_%s/Event_p_%s_%s_Motion.motpack' % (code, e, code, e))) if 60 < len(c.bones) <= len(ids) and set(c.bones) <= ids]
+            clips = [c for c in pack(nt.read('rtm/p_%s_%s/Event_p_%s_%s_Motion.motpack' % (code, e, code, e))) if 0.6 * len(ids) < len(c.bones) and set(c.bones) <= ids]
             self.moves[e] = np.concatenate([nt_worlds(self.sk, c, c.frames) for c in clips]) @ self.inv
         self.subs = [s for s in self.model.submeshes if s.lod == 0 and len(s.triangles)]
         self.kept, self.to, self.error = self._merge(self.spec['bones'])
@@ -52,12 +53,12 @@ class Summon:
         return [used[g] for g in order], {used[m]: i for i, g in enumerate(order) for m in groups[g]}, max(worst[m, g] for g in groups for m in groups[g])
 
     def track(self, script, events, k):
-        """{bone name: its way through the scene (n, 4, 4)}; None where it isn't in it"""
+        """events: [(event, its frames)] -> {bone name: its way through the scene (n, 4, 4)}, of size 0 in the events that aren't the recipe's; None where it isn't in it"""
         if script != self.spec['script']:
             return None
-        if any(e not in self.moves for e in events):
+        if not any(e in self.moves for e, _ in events):
             raise ValueError('the scene is not the one with the summon: %s' % (events,))
-        M = np.concatenate([self.moves[e] for e in events])[:, self.kept]
+        M = np.concatenate([self.moves[e] if e in self.moves else np.tile(np.diag([0., 0, 0, 1]), (n, len(self.sk.bones), 1, 1)) for e, n in events])[:, self.kept]
         M[..., :3, 3] *= k
         return {n: M[:, i] for i, n in enumerate(self.names)}
 

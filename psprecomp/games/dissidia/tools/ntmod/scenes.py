@@ -168,7 +168,7 @@ class Retarget:
         self.reach = {}                                      # {NT hand: how far it has to go to its place on the weapon (n, 3)}
         self.lay, self.held = {}, {}                         # {NT hand: (A, t) that laid it on 012's}; the weapon in it (_grip)
         self.springs = ()                                    # the bones the game's springs move
-        self.bare = ()                                       # weapon bones put away 10 m under the ground, as NT does with those it doesn't use
+        self.bare = None                                     # frames (bool) in which NT has no weapon out: 012's go 10 m under the ground, as NT does with those it doesn't use
         self.track = None                                    # {bone: its way through the scene} of the item (item_track) or the summon
         self.weapons = weapons or {}                         # {'r_wep': (turn, shift, its two ends) of the weapon on it}
         ren, canon = recipe['renames'], recipe['canonical']
@@ -369,6 +369,8 @@ class Retarget:
             if q == hand:
                 own = 1 - np.clip((np.linalg.norm(at - w[:, q, :3, 3], axis=1) - 20) / 40, 0, 1)
                 on, by = np.maximum(on, own), np.maximum(by, own)
+            if self.bare is not None:                        # (no fingers opened round a weapon that isn't there)
+                on = on * ~self.bare
             holds.append(on[:, None])
             near.append(by[:, None])
             j, point = self.palm[q][1:]
@@ -655,8 +657,9 @@ class Retarget:
             elif self.recipe.get('joined'):
                 self.parts = [(0, self.recipe['joined'][1], False)] + [(0, x, True) for x in self.recipe['joined'][2]]
             elif not self.recipe.get('left') and self.weapons.get('slots'):      # what NT has in the hands and no other: 012 shows Vaan's sword only while he strikes, and Bartz's copied axe
-                held = {s for hand, s in self.weapons['slots'].items() if hand not in self.bare}
-                self.parts = [(0, x, x in held) for x in sorted(self.names) if re.fullmatch(r'wep\d+', x)]
+                held, bare = set(self.weapons['slots'].values()), np.zeros(n, bool) if self.bare is None else self.bare
+                self.parts = [(int(f), x, x in held and not bare[f]) for f in np.nonzero(np.diff(bare.astype(int), prepend=-1))[0]
+                              for x in sorted(self.names) if re.fullmatch(r'wep\d+', x)]
             for i in order:
                 par = out[:, bones[i].parent] if bones[i].parent >= 0 else np.broadcast_to(np.eye(4), (n, 4, 4))
                 pb = self.bind[bones[i].parent] if bones[i].parent >= 0 else np.eye(4)
@@ -740,10 +743,17 @@ class Retarget:
                         M[joined, :3, :3] = J[joined]
                         M[joined, :3, 3] = (par[:, :3, 3] + (w[:, j, :3, 3] - w[:, hand, :3, 3]) * self.k - J @ shift)[joined]
                     M[w[:, self.hips, 1, 3] < -300, 1, 3] -= 10.0    # NT took the fighter away under the ground: Exdeath's sword stayed in the air
-                    if bones[i].name in self.bare:
-                        M[:, 1, 3] -= 10.0
+                    if self.bare is not None:
+                        M[self.bare, 1, 3] -= 10.0
                 elif self.track is not None and bones[i].name in self.track:
                     M = self.track[bones[i].name][:n]
+                    if hand := (self.recipe.get('summon') or {}).get('hand'):      # what he holds goes with this body's hand (012's Bartz has it 17 cm lower), less the farther it flies
+                        q = self.idx[WEAPONS[hand][1]]
+                        j, point = self.palm[q][1:]
+                        palm = w[:, self.palm[q][0]][..., :3, 3].mean(1) * self.k
+                        M = M.copy()
+                        by = 1 - np.clip((np.linalg.norm(M[:, :3, 3] - palm, axis=1) - 0.2) / 1.0, 0, 1)
+                        M[:, :3, 3] += by[:, None] * ((out[:, j] @ point)[:, :3] - palm)
                 elif bones[i].name in WEAPONS:
                     M = par @ _undo(idle[bones[i].parent]) @ idle[i]
                 else:
@@ -926,6 +936,22 @@ def script_motions(objx):
     return {s: m for s, m, _ in (struct.unpack_from('<HHI', d, 8 + 8 * i) for i in range(n))}
 
 
+def named(nt, scene):
+    """the items a scene's files name ('w_fiv100_14'): NT shows no other in it"""
+    return {x.decode() for q in nt.by_path if q.startswith('rtm/%s/' % scene) and q.endswith(('.bin', '.gepk'))
+            for x in re.findall(rb'w_[a-z]{3}\d{3}_\d+', nt.read(q))}
+
+
+def bare_frames(recipe, parts):
+    """parts: [(the items named in a part of a scene, its frames)] -> the frames (bool) in which NT has none of the fighter's weapons out;
+    None: he has them all through, or NT has none of his at all"""
+    stem = lambda path: re.match(r'item/(w_[a-z]{3}\d{3}_\d+)', path)[1]
+    own = {stem(p) for p in ((recipe.get('weapons') or {}).get('items') or {}).values()}
+    own -= {stem(recipe[k]['path']) for k in ('item', 'summon') if recipe.get(k)}
+    out = np.concatenate([np.full(n, not own & names) for names, n in parts])
+    return out if own and out.any() else None
+
+
 def item_track(nt, recipe, k, code, script, got, cams):
     """NT's way of the recipe's `item` (Tidus's ball) through a scene: {its bone: (n, 4, 4)}, its size 0 from frame `until` on; None where it isn't in the scene"""
     from .build import gmpk_split
@@ -1038,8 +1064,8 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         opening = script in (INTRO, VERSUS)
         r.shots = lengths_of(cams)
         loop = 0 if opening else sum(r.shots[:-1])
-        r.track = summon.track(script, [g[2] for g in got], r.k) if summon else item_track(nt, recipe, r.k, m, script, got, cams) if ITEM in r.names else None
-        r.bare = recipe.get('bare', {}).get(script, ())
+        r.track = summon.track(script, [(g[2], sum(c.frames for c in g[0])) for g in got], r.k) if summon else item_track(nt, recipe, r.k, m, script, got, cams) if ITEM in r.names else None
+        r.bare = bare_frames(recipe, [(named(nt, g[3]), sum(c.frames for c in g[0])) for g in got])
         done.append(r.body(PREFIX + like.name, bodies, [c.frames for c in cams], loop, like,
                            like.frame_end if script == VERSUS else None))
         parts += [(script, 2.0 * f, r.names[p], shown) for f, p, shown in r.parts if p in r.names]
@@ -1080,14 +1106,14 @@ def add_to(body, motions):
 
 def original(body, built, item=None, k=None, fingers=None, summon=None):
     """012's own model `body` with the NT motions of the `built` one (same bones in the same order), the recipe's item, the finger joints and
-    the summon's bones (it is drawn with NT's models only: it would triple what an online match sends)"""
+    the summon's bones (Valefor is drawn with NT's models only: it would triple what an online match sends)"""
     from . import joints
     from .body import Character
     if item is not None:
         body = add_item(body, item, k)
     body = joints.add(body, fingers, False)
     if summon is not None:
-        body = summon.add(body, k, False)
+        body = summon.add(body, k, summon.light)
     ours, nt = Character.load(body), Character.load(built)
     if [b.name for b in ours.bones] != [b.name for b in nt.bones]:
         raise ValueError('the original model has other bones than the converted one')

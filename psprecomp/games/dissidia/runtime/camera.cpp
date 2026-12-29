@@ -1163,6 +1163,22 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
     g_orig_parts(rdram, ctx);
 }
 
+/// A timeline's `effect` event in an NT scene: none while NT has every weapon of the fighter away (Bartz's fire of a copied weapon came out of empty hands).
+/// Offline only: an effect draws from a random sequence both players of an online match have to share.
+FuncPtr g_orig_fx = nullptr;
+bool nt_scene_on(uint32_t script);
+void nt_effect(uint8_t* rdram, recomp_context* ctx) {
+    if (static_cast<uint32_t>(ctx->r[31]) == 0x0882E008u && !psp_adhoc_in_session() && !dissidia_ttnet_running()) {
+        g_ram = rdram;
+        for (uint32_t side = 0; side < 2; side++) {
+            const uint32_t a = nt_actor(side), script = a ? nt_script(a) : 0u;
+            const dissidia::NtShots* shots = a && static_cast<uint32_t>(ctx->r[6]) == a + 0x4C8u && nt_scene_on(script) ? dissidia_nt_shots(side) : nullptr;
+            if (shots && shots->no_parts(script, rdf(a + 0x1A8u))) { ctx->r[2] = 0; return; }   // (the event takes "none started")
+        }
+    }
+    g_orig_fx(rdram, ctx);
+}
+
 bool nt_frame(const float* ev, float* E, float* F, float* fov) {
     const uint32_t ph = battle_flow_phase();
     if (g_ntf.actor && (ph == 0xFFFFu || ph >= 3u)) g_ntf.actor = 0;
@@ -1680,6 +1696,7 @@ void dissidia_camera_install(uint8_t* rdram) {
     if ((g_orig_lookat = psp_dispatch_probe_lookup(0x0885E860u))) psp_dispatch_register(0x0885E860u, nt_lookat);
     if ((g_orig_springs = psp_dispatch_probe_lookup(0x0880EA20u))) psp_dispatch_register(0x0880EA20u, nt_springs);
     if ((g_orig_parts = psp_dispatch_probe_lookup(0x0886A180u))) psp_dispatch_register(0x0886A180u, nt_parts);
+    if ((g_orig_fx = psp_dispatch_probe_lookup(0x088A9DE8u))) psp_dispatch_register(0x088A9DE8u, nt_effect);
     g_orig_feathers = psp_dispatch_probe_lookup(0x08854FACu); g_orig_feathers_draw = psp_dispatch_probe_lookup(0x08855438u); g_orig_ripple = psp_dispatch_probe_lookup(0x0885AD38u);
     if (g_orig_feathers && g_orig_feathers_draw && g_orig_ripple) {
         psp_dispatch_register(0x08854FACu, nt_feathers); psp_dispatch_register(0x08855438u, nt_feathers_draw); psp_dispatch_register(0x0885AD38u, nt_ripple);

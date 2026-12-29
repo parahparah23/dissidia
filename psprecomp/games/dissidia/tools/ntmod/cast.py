@@ -81,6 +81,7 @@ CAST['fiv100'] = {'name': 'Bartz',
  'rebind': {},
  'cape': {'parts': [9], 'chain': [], 'top': 0.15},
  'swing': [17, 19, 20, 21, 22],
+ 'summon': {'path': 'item/w_fiv100_14.gmpk', 'script': 1100, 'events': ('30100', '20100'), 'bones': 8, 'hand': 'r_wep', 'light': True},   # the chocobo feather he throws up, and seven more that fly with it; NT has no weapon on him in any scene
  'loose_from': ('wep16', 'wep17'),   # retail's Bartz has a cape only in EX, as weapon parts: NT's found no swing bones and was stiff on his chest
  'mod': {'folder': 'bartz-nt',
          'code': 'fiv100',
@@ -540,7 +541,6 @@ CAST['ten100'] = {'name': 'Tidus',
 
 CAST['ten110'] = {'name': 'Yuna',
  'summon': {'path': 'item/w_ten110_02.gmpk', 'script': 1100, 'events': ('10100', '30100'), 'bones': 36},   # Valefor, whose head she strokes
- 'bare': {1100: ('r_wep',)},   # with open hands: NT has no staff there
  'package': 'character/p_ten110_1p1c/p_ten110_1p1c.gmpk',
  'cloth_smooth': 24,   # cloth weight passes: at 4 the sleeve's lining came through its outside at the bent elbow
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
@@ -571,7 +571,6 @@ CAST['ten110'] = {'name': 'Yuna',
 
 CAST['ten200'] = {'name': 'Jecht',
  'item': {'path': 'item/w_ten200_01.gmpk', 'script': 1200, 'until': 108},   # the ball he kicks away (it then stays in the air where it burst)
- 'bare': {1110: ('r_wep',), 1200: ('r_wep',)},   # NT shows him without his sword there: it lay across his crossed arms
  'rigid': [{'part': 100, 'bone': 'shoulder'}],   # the pauldron: metal, it bent with his arm in his idle
  'package': 'character/p_ten200_1p1c/p_ten200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [3]},   # G1M 3: the set with the shoulder armour of the NT reference (G1M 2 has none)

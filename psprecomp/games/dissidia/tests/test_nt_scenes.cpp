@@ -59,8 +59,10 @@ int main() {
         const float tick = 78.f; uint32_t w[6] = {0x54524150u, 1u, 1200u, 0u, 54u, 1u}; std::memcpy(&w[3], &tick, 4);
         for (uint32_t x : w) for (int i = 0; i < 4; i++) pa.push_back(uint8_t(x >> 8 * i));
         save("nt_scenes_test.shots", pa);
-        const auto np = dissidia::nt_scene_shots("nt_scenes_test.shots");
+        auto np = dissidia::nt_scene_shots("nt_scenes_test.shots");
         assert(np.parts.size() == 1 && np.parts[0].script == 1200 && np.parts[0].tick == 78.f && np.parts[0].bone == 54 && np.parts[0].shown == 1);
+        np.parts = {{1200, 0.f, 54, 0}, {1200, 0.f, 55, 0}, {1200, 78.f, 54, 1}};
+        assert(np.no_parts(1200, 77.f) && !np.no_parts(1200, 78.f) && !np.no_parts(1100, 0.f));
         save("nt_scenes_test.shots", Bytes(pa.begin(), pa.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
     }
     save("nt_scenes_test.shots", Bytes(fe.begin(), fe.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());

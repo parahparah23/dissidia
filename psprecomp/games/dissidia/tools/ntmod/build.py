@@ -3125,7 +3125,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         ref = joints.add(ref, fingers, False)
         body = joints.add(body, fingers, models)
         if summon is not None:
-            ref, body = summon.add(ref, k, False), summon.add(body, k, models)
+            ref, body = summon.add(ref, k, False), summon.add(body, k, models or summon.light)
         motions, new, shots, heard = scenes.convert(nt, code, recipe, sk, ref, bytes(objx), bytes(rig), scene_hands(recipe),
                                              held.get(name[-6:-4], held[None]), lambda s: log('%s: %s' % (name, s)), rest, summon, skin)
         if new is None:                                  # all or none: the camera is the fighter's, not the costume's

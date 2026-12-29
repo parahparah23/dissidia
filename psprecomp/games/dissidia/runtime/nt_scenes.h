@@ -31,6 +31,13 @@ struct NtShots {
     std::vector<Part> parts;                                    // parts NT draws other than 012 (Gabranth's joined swords), by script and time
     /// The place at a motion time in ticks (1/60 s). False: none for this script.
     bool at(uint32_t script, float ticks, Frame* out) const;
+    /// NT shows none of the weapons 012 has here. False: one, or 012's own choice is left.
+    bool no_parts(uint32_t script, float ticks) const {
+        std::map<uint32_t, bool> on;
+        for (const Part& p : parts) if (p.script == script && p.tick <= ticks) on[p.bone] = p.shown != 0;
+        for (const auto& p : on) if (p.second) return false;
+        return !on.empty();
+    }
 };
 NtShots nt_scene_shots(const std::string& path);   // empty: no such file, or a damaged one
 NtShots nt_scene_shots(const std::vector<uint8_t>& bytes);
