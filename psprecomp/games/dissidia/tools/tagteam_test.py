@@ -4920,7 +4920,7 @@ def check_mp_fighters_pp(a, out):
         return v.ok, v.lines
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_PARTYPANEL_OLD=1', 'PSPRECOMP_TAGTEAM_TEST_FPP=3', 'PSPRECOMP_TAGTEAM_XRACE_OLD=1', 'PSPRECOMP_TAGTEAM_KOLIST=extra0:18,extra1:24,extra0:46,extra1:52', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--battle', '--n', '4',
-           '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--extra', '1', '--job', '--secs', '85', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--my-team', 'A:0,B:1,C:0,D:1', '--teams-first', '--tag', '--extra', '1', '--job', '--secs', '85', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
         if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))

@@ -54,6 +54,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--ffa-teams', type=int, default=4, help='free-for-all: the most teams the players screen holds (6 with our own teams, 15 Dec; four -> six is one press)')
     ap.add_argument('--old-party', action='store_true', help='free-for-all: the old Party Select presses (PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD runs)')
     ap.add_argument('--tag', action='store_true', help='free-for-all: every human also picks a tag-in')
+    ap.add_argument('--teams-first', action='store_true', help='the --my-team teams are set before the --extra picks, and each copy waits up to 15 s for its first wish: a fighter of the other team is free then, whoever picks first')
     ap.add_argument('--extra', type=int, default=0, help='Teams mode with the host\'s FIGHTERS above 2 (16 Dec, #232; env PSPRECOMP_TAGTEAM_TEST_FPP): every human picks this many more fighters (3rd..) after the tag-in (event pick 3.., then Down 2+k and the copy index in Rights in the picker)')
     ap.add_argument('--extra-copies', default='', help='with --extra: comma list of the copy indexes that pick fighters 3.. (default: every copy; 16 Dec, party panel: unequal shares of the team budget)')
     ap.add_argument('--cpu-edit-test', action='store_true', help='16 Dec (CPU edits, after --party-test): the member B edits the CPU of its team (fighter + job), is refused a CPU of the other team and a CPU past the team budget (TEAM FULL), removes its CPU (confirm), adds a CPU to its team and gives it a job; the host removes the 3rd of the other CPU; a real Circle closes the party panel')
@@ -562,6 +563,8 @@ def ffa_flow(a, cs, S, out):
                         ch = 2 + ((16 + xk if a.same_extra else 5 * i + 3 * xk) + t) % 30   # (--same-extra: every copy the same char: the race)
                         try: r_ = ev1(c, 'xpick %d %d' % (3 + xk, ch))
                         except OSError as e: r_ = (False, str(e))
+                        t1 = time.time() + 15
+                        while a.teams_first and t == 0 and not r_[0] and time.time() < t1: time.sleep(0.3); r_ = ev1(c, 'xpick %d %d' % (3 + xk, ch))   # (the others' teams are not here yet)
                         if r_[0]: ok_ = True; f.log('%s: event xpick %d char %d -> %s' % (c.side, 3 + xk, ch, r_)); break
                     if not ok_: raise RuntimeError('copy %s: no free fighter for pick %d (%s)' % (c.side, 3 + xk, r_))
                     m.mnap(1.5)
@@ -586,6 +589,9 @@ def ffa_flow(a, cs, S, out):
                 else:
                     raise RuntimeError('copy %s never registered its %s pick' % (c.side, names[xk]))
                 m.mnap(1.0)
+        if a.teams_first:
+            for spec in a.my_team.split(','):
+                side, t = spec.split(':'); f.log('%s: event team first %s -> %s' % (side, t, ev1(next(c for c in cs if c.side == side), 'team %s' % t)))
         if a.same_extra:   # all copies at once (threads), the race of one fighter
             import threading
             xerrs = []
