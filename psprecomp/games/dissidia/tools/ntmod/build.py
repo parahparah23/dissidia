@@ -167,7 +167,8 @@ for _r in RECIPES.values():
 LID_TEX = (512, 256)
 RECT = {1: (0, 0, 256, face.LID), 2: (256, 0, 256, face.LID)}   # face-animation target: eyelid rows per eye
 LASH = {2 * k + e: (256 * (e - 1), y, 256, h) for k, (y, h) in enumerate(face.LASHES) for e in (1, 2)}   # lashes: 1, 2 open; 3, 4 half shut; 5, 6 shut
-LID_SLOT = 2                                                   # their draws' place in the body (_eyelid_material)
+LID_SLOT = 2                                                   # the face animation's marker draw, before the copies it picks
+# (the lids themselves: _eyelid_material)                                                 # their draws' place in the body (_eyelid_material)
 
 
 def log(msg):
@@ -342,7 +343,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     contacts, still = None, np.zeros(len(src), bool)
     if not os.environ.get('NTMOD_NO_LAYERS'):
         still = np.isin(src.attrs['part'], list(faces))
-        for a in ('lash', 'lid', 'hair', 'mouth'):
+        for a in ('lash', 'lid', 'hair', 'mouth', 'brow'):
             if a in src.attrs:
                 still |= np.asarray(src.attrs[a]).reshape(len(still), -1).any(1)
         contacts = layers.cover(src, still)
@@ -615,13 +616,13 @@ def _find_lashes(meshes, recipe, pics):
     return out
 
 
-def _mouth_skins(nt, recipe, sk, quiet=False):
+def _mouth_skins(nt, recipe, sk, quiet=False, brow=False):
     """ntmod.mouth.shape_skins for the recipe's NT face pack, or (None, None) (no pack, or mouth shapes off)"""
     from . import g2a, mouth
     path = mouth.face_pack(recipe['package'])
     if not recipe.get('mouth', True) or os.environ.get('NTMOD_NO_MOUTH') or not path or not nt.has(path):
         return None, None
-    return mouth.shape_skins(sk, g2a.gapk(nt.read(path)), log=(lambda *a: None) if quiet else log)
+    return mouth.shape_skins(sk, g2a.gapk(nt.read(path)), log=(lambda *a: None) if quiet else log, brow=brow)
 
 
 def _mouth_inside(nt, recipe, sk, ren, body):
@@ -665,6 +666,8 @@ def _mouth_copies(nt, recipe, sk, ren, meshes):
     if skins:
         n = mouth.add_copies(meshes, sk, ren, skins, log=log)
         log('mouth: %s' % ('%d triangles in %d shapes' % (n, len(mouth.SHAPES)) if n else 'nothing moves'))
+        n = mouth.add_copies(meshes, sk, ren, _mouth_skins(nt, recipe, sk, brow=True)[0], mouth.BROWS, 'brow', log=log)
+        log('brows: %s' % ('%d triangles in %d shapes' % (n, len(mouth.BROWS)) if n else 'nothing moves'))
 
 
 def _shoulder_lift(co, cw, maps, P, G, log):
@@ -2311,14 +2314,22 @@ def _eyelid_material(m):
     # hair cards in the copies (Jecht's beard) after the copies' skin: in one draw with it the sky showed through the beard
     card = (mouth > 0) & (hair | back)
     nc = nm if card.any() else 0
-    # the opaque body (slot 1), then the lids and lashes (2: the lashes' soft edges blended with the sky and hid the skin when
-    # they came first; before the mouth copies, the runtime reads the mouth's shape at this draw), the copies, the cards
-    last = 2 + nm + nc
-    m.mat = np.where(sel, LID_SLOT, np.where(card, 2 + nm + mouth, np.where(mouth > 0, 2 + mouth, np.where(back, last + 2, np.where(hair, last + 1, 1)))))
+    brow = np.where(sel, 0, m.attrs.get('brow', np.zeros(len(m), int))[m.tri].max(1))
+    nb = int(brow.max()) if len(brow) else 0
+    # the opaque body (slot 1), one triangle of the lids (2: the runtime reads the face animation's markers at it), the mouth and
+    # brow copies, then the lids and lashes (before the copies the lashes' soft edges blended with the sky and hid the skin), the cards
+    lids = 3 + nm + nb
+    last = lids + nc
+    m.mat = np.where(sel, lids, np.where(card, lids + mouth, np.where(mouth > 0, 2 + mouth, np.where(back, last + 2, np.where(hair, last + 1,
+                     np.where(brow > 0, 2 + nm + brow, 1))))))
+    if sel.any():
+        m.mat[np.flatnonzero(is_lid if is_lid.any() else sel)[0]] = LID_SLOT
     lid_pic, atlas = np.zeros((TH, TW, 4), np.uint8), m.images[0]
-    m.images = [lid_pic, atlas, lid_pic] + [atlas] * last      # (slot 0 draws nothing: it keeps the lid picture's material first)
-    m.cutout = [False, m.cutout[0], False] + [m.cutout[0]] * last
-    m.slot_names = {2 + q + k: 'mouth%d' % (k - 1) for q in {0, nc} for k in range(1, nm + 1)}   # their meshes' names (mouth.write_face finds them)
+    m.images = [lid_pic if s in (0, LID_SLOT, lids) else atlas for s in range(last + 3)]   # (slot 0 draws nothing: it keeps the lid picture's material first)
+    m.cutout = [False if s in (0, LID_SLOT, lids) else m.cutout[0] for s in range(last + 3)]
+    # their meshes' names (mouth.write_face finds them); soft: see-through edges, which the runtime draws after the solid part
+    m.slot_names = {**{2 + k: 'mouth%d' % (k - 1) for k in range(1, nm + 1)}, **{2 + nm + k: 'brow%d' % (k - 1) for k in range(1, nb + 1)},
+                    lids: 'softlid', **{lids + k: 'softmouth%d' % (k - 1) for k in range(1, nc + 1)}, last + 1: 'soft', last + 2: 'soft'}
     log('eyelids: %d lid and %d lash triangles on the face-animation texture' % (int(is_lid.sum()), int(is_lash.sum())))
 
 
@@ -2794,10 +2805,10 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
 
 
 def _lidless(mesh):
-    """the body without the eyelids, and with only the first mouth copy (no face animation picks one there)"""
+    """the body without the eyelids, and with only the first mouth and brow copy (no face animation picks one there)"""
     m = mesh.copy()
     names = getattr(mesh, 'slot_names', {})
-    drop = {LID_SLOT} | {s for s, n in names.items() if n != 'mouth0'}
+    drop = {LID_SLOT} | {s for s, n in names.items() if n not in ('mouth0', 'brow0', 'softmouth0', 'soft')}
     keep = ~np.isin(m.mat, sorted(drop))
     m.tri, m.uv, m.mat = m.tri[keep], m.uv[keep], m.mat[keep]
     return m

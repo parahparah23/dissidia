@@ -7454,6 +7454,7 @@ static bool stage_off_screen(uint8_t* rdram, int prim_type, int count) {
     }
     return psp_box_off_screen(m->lo, m->hi, tk_prev_mats().w, before);
 }
+static int g_soft_pass = 0;   // 1 / 2: the solid / see-through half of a draw with soft edges (psp_draw_variant.h)
 static void ge_draw_prim_one(
     uint8_t* rdram,
     int prim_type,
@@ -7508,15 +7509,29 @@ static void ge_draw_prim_one(
     }
     {   // far-distance stand-in models (psp_model_lod.h): a far fighter's high-detail draws are replaced by its original model
         const GeState& sl = ge_get_state();
-        // a replacement model's mouth copies (psp_draw_variant.h): only the one its face animation picked is drawn
-        if (count > 0 && ge_vtype_weight(sl.vertex_type) != 0 && !ge_vtype_through(sl.vertex_type) && psp_draw_variant_skip(rdram, count))
-            return;
-        g_rt_skip = false;
-        if (count > 0 && ge_vtype_weight(sl.vertex_type) != 0 && !ge_vtype_through(sl.vertex_type)) {
+        // a replacement model's mouth and brow copies (psp_draw_variant.h): only the one its face animation picked is drawn
+        PspDrawVariant variant = PspDrawVariant::Draw;
+        if (count > 0 && !g_soft_pass && ge_vtype_weight(sl.vertex_type) != 0 && !ge_vtype_through(sl.vertex_type)) variant = psp_draw_variant(rdram, count);
+        if (variant == PspDrawVariant::Skip) return;
+        if (!g_soft_pass) g_rt_skip = false;
+        if (count > 0 && !g_soft_pass && ge_vtype_weight(sl.vertex_type) != 0 && !ge_vtype_through(sl.vertex_type)) {
             bool skip = false;
             if (psp_model_lod_draw(rdram, g_frame_counter, prim_type, count, &ge_draw_prim_one, lod_rays_on() ? &rt_capture_stand_in : nullptr, &skip)) return;
             g_rt_skip = skip;
             ++g_draw_seq;   // (not the stand-in's draw)
+        }
+        // blended by the source's alpha, as the game draws its fighters (one fading out goes on blending in both halves)
+        if (variant == PspDrawVariant::Soft && sl.alpha_blend_enable && (sl.blend_mode & 0x7FF) == 0x32 && sl.depth_test_enable && !sl.depth_write_disable) {
+            GeState& st = ge_get_state_mut();
+            const bool blend = st.alpha_blend_enable, test = st.alpha_test_enable;
+            const uint32_t ref = st.alpha_test;
+            st.alpha_test_enable = true;
+            g_soft_pass = 1; st.alpha_blend_enable = blend && (st.material_alpha & 0xFF) != 0xFF; st.alpha_test = 0xFF8007u; g_ge_state_gen += 2;   // alpha >= 128
+            ge_draw_prim_one(rdram, prim_type, count);
+            g_soft_pass = 2; st.alpha_blend_enable = blend; st.alpha_test = 0xFF8004u; st.depth_write_disable = true; g_ge_state_gen += 2;   // the rest
+            ge_draw_prim_one(rdram, prim_type, count);
+            g_soft_pass = 0; st.alpha_test_enable = test; st.alpha_test = ref; st.depth_write_disable = false; g_ge_state_gen += 2;
+            return;
         }
     }
     // Phase 11.4 / Plan 02 Task 2 — alternate-path GE PRIM investigation.
@@ -7769,7 +7784,7 @@ static void ge_draw_prim_one(
         }
     }
     mark_track(state, rdram, prim_type, count);
-    if (g_list_on.fx) { if (g_tk_rec) main_camera_vote(state); fx_track(state, rdram, prim_type, count); }
+    if (g_list_on.fx && g_soft_pass != 2) { if (g_tk_rec) main_camera_vote(state); fx_track(state, rdram, prim_type, count); }
     else { main_camera_vote(state); if (g_fxl_flag || g_rml_flag) { flush_batch(); g_fxl_flag = g_rml_flag = false; } }
     if (g_list_on.live) live_track(state);
     static const bool draw_trace_mat_env = ENV_HOT("PSPRECOMP_DRAW_TRACE_MAT") != nullptr;

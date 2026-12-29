@@ -171,7 +171,9 @@ are posed: the jaw (the bone `attack` turns most: `bone_104` in every NT fighter
 2 cm above the lower lip, so the eyes and brows stay as built. Triangles that a shape moves leave the face and come back
 once per shape; the region's edge does not move, so each copy meets the face exactly.
 
-- Build: copy k is material slot 2 + k (after the body, before the hair cards), its meshes named `...-mouth<k>`.
+- Build: `build._eyelid_material` numbers the material slots (= the draw order): 1 the body, 2 one lid triangle (the draw the
+  markers are read at), then the mouth copies (`...-mouth<k>`), the brow copies (`-brow<k>`), the lids and lashes (`-softlid`),
+  see-through cards of a copy (`-softmouth<k>`), hair and card backs (`-soft`).
   `face.rewrite_rig` points the LIP group's cells at marker cells in the second sheet (`_01b`, also made for fighters
   with one eye group): one solid colour per shape, copied by the game into the eyelid texture's spare corner
   (480, 224). The retail LIP cells get shapes by pattern name (DEFAULT, HALF, OPEN / SHOUT / WIN, ANGRY, PAIN; SMILE =
@@ -182,6 +184,15 @@ once per shape; the region's edge does not move, so each copy meets the face exa
   marker texel, then draws only the copy of that shape. `PSPRECOMP_DRAW_VARIANT=0` draws all copies (off),
   `PSPRECOMP_DRAW_VARIANT_SHAPE=k` always copy k (pictures: `tools/part_shots.py --env ...`),
   `PSPRECOMP_DRAW_VARIANT_LOG=1` logs each shape change.
+- Brows (28 Dec, version 20): the same way, three copies of the brow region (`mouth.BROWS`: default, angry = NT `guard`, pain = NT
+  `damage`; bones 187-190 and 195-201 in every NT face pack), picked by the EYE group's pattern (ANGRY, PAIN) through a
+  see-through marker texel at `face.BROW_SPOT` of the first eye's cell. NT has no smile: SMILE keeps the default brows. They switch at
+  once, as the lids do. `PSPRECOMP_DRAW_VARIANT_BROW=k` always copy k. None for Cecil, Garland, Exdeath and Golbez (no brow bones).
+- Soft edges (28 Dec, version 20): hair cards and lashes have half clear texels. Drawn once, they blended with the sky and wrote depth,
+  so hair and skin drawn later behind them stayed hidden: sky-coloured lashes, holes in the hair. The runtime draws rows with the
+  soft flag twice (`ge_draw_prim_one`, `g_soft_pass`): alpha >= 128 solid with depth, then the rest blended without depth.
+  A fighter that is fading (material alpha below 255) blends in both. `PSPRECOMP_SOFT_EDGES=0` turns it off. It needs game build and model
+  of 28 Dec or later: `.face` holds the old rows for older builds and, after `BROW`, the rows with brows and soft edges.
 - No mouth shapes: Cecil and Garland (no face pack), Exdeath and Golbez (helmets: no face bones), or recipe
   `'mouth': False` / `NTMOD_NO_MOUTH=1`. The lidless body (one body material) keeps the default copy only.
 - The inside of the mouth (teeth, tongue: a closed part the recipes' `'drop'` lists, from before the mouth opened) comes
@@ -441,6 +452,8 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   slot)` (`Slots.hold`) places the whole weapon by its grip point on the hand bone, blade in `slot`, the rest in the hilt
   slot; the shaft stays on the hand (`_held`), the plume on the chain bone. `('rod', slot, hilt slot)` stretches the
   shaft over retail's chain rods. `('like', a, b)` puts a where retail's a lies against b.
+  When he splits it in two (wep6 right, wep7 left), NT's `w_one200_01` is the sword without the piece `w_one200_02` (version 20;
+  before, the right hand kept the whole sword). Hilt slot False = the item's own hilt is left out (wep0 is drawn already).
   `metal` 0.8: NT's albedo is a pale silver that NT's metal shading darkens to gunmetal.
 
 - 23 Dec, version 9 (all recipe keys):

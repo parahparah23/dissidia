@@ -364,11 +364,12 @@ CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
  # wep4 (the blade at the chain's end, on chn5) lies against it as retail's does
  'weapons': {'one_sheet': True,
              'items': {'w_one200_00': 'item/w_one200_00.gmpk',
+                       'w_one200_01': 'item/w_one200_01.gmpk',
                        'w_one200_02': 'item/w_one200_02.gmpk'},
              'slots': [('hold', 'wep5', 'w_one200_00', 'r_wep', 'wep0'),
                        ('rod', 'wep1', 'wep0'), ('rod', 'wep2', 'wep0'), ('rod', 'wep3', 'wep0'),
                        ('like', 'wep4', 'wep5'),
-                       ('copy', 'wep5', 'wep6', 'r_wep'),
+                       ('hold', 'wep6', 'w_one200_01', 'r_wep', False),   # the sword split in two: without the piece in wep7
                        ('hold', 'wep7', 'w_one200_02', 'l_wep', None)]}}
 
 CAST['sev200'] = {'name': 'Sephiroth',
