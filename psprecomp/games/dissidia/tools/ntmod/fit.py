@@ -252,8 +252,31 @@ def hard_wrist(weights, s):
             weights[i] = {**{b: x for b, x in w.items() if b != gone}, keep: w[fa] + w[hd]}
 
 
-def joints(co, weights, J, has, hard=False):
+def hard_pieces(co, tri, weights, before, s, most=0.08):
+    """a small piece of its own at the wrist (a ring, a bolt, a gem: up to `most` metres across) goes whole with the forearm or the hand, the one it had
+    more of `before` the twist was shared out: blended, a turned hand tore Cloud's cuff to spikes. -> how many"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    fa, hd = s + '_foarm', s + '_hand'
+    co = np.asarray(co)
+    at = np.unique(np.round(co * 2000).astype(int), axis=0, return_inverse=True)[1].ravel()    # (corners in one place are one: seams)
+    t, k = at[np.asarray(tri)], int(at.max()) + 1
+    n, lab = connected_components(coo_matrix((np.ones(2 * len(t)), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), shape=(k, k)), directed=False)
+    lab, done = lab[at], 0
+    for q in {lab[i] for i, w in enumerate(weights) if w.get(fa, 0) > 0 and w.get(hd, 0) > 0}:
+        own = np.flatnonzero(lab == q)
+        if np.ptp(co[own], axis=0).max() > most or any(set(weights[i]) - {fa, hd} for i in own):
+            continue
+        keep = fa if sum(before[i].get(fa, 0) - before[i].get(hd, 0) for i in own) >= 0 else hd
+        for i in own:
+            weights[i] = {keep: 1.0}
+        done += 1
+    return done
+
+
+def joints(co, weights, J, has, hard=False, tri=None):
     """fit_core's joint passes, in the armature's space (hard: hard_wrist in place of the twist's share)"""
+    before = [dict(w) for w in weights]
     for s in ('l', 'r'):
         if has(s + '_tibia', s + '_foot'):
             smooth_joint(co, weights, J, s + '_tibia', s + '_foot')
@@ -261,6 +284,8 @@ def joints(co, weights, J, has, hard=False):
             smooth_joint(co, weights, J, s + '_uparm', s + '_foarm', 0.04, 0.04, 0.09)
         if has(s + '_foarm', s + '_hand'):
             hard_wrist(weights, s) if hard else twist_share(co, weights, J, s)
+            if tri is not None:
+                hard_pieces(co, tri, weights, before, s)
 
 
 # ---------------------------------------------------------------- texture: one atlas for every picture

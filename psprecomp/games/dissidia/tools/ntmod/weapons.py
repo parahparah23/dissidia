@@ -10,7 +10,7 @@ import re
 
 import numpy as np
 
-from .mesh import Mesh, to_world
+from .mesh import Mesh, from_world, to_world
 
 
 # ---------------------------------------------------------------- the rig's slots
@@ -207,6 +207,14 @@ class Slots:
         X = np.linalg.lstsq(np.c_[co, np.ones(len(co))], (np.c_[self.new[s].co, np.ones(len(co))] @ M.T)[:, :3], rcond=None)[0]
         u, _, v = np.linalg.svd(X[:3].T)
         return u @ np.diag([1, 1, np.sign(np.linalg.det(u @ v))]) @ v @ to_world(np.eye(3)).T, X[3]
+
+    def long(self, s):
+        """the two ends of the NT model in slot s, along its longest side (NT's axes)"""
+        co = from_world(self.model[s].co)
+        mid = co.mean(0)
+        u = np.linalg.svd(co - mid, full_matrices=False)[2][0]
+        d = (co - mid) @ u
+        return mid + d.min() * u, mid + d.max() * u
 
     def _held(self, s, bone):
         """the longest piece in s onto `bone` (the shaft in the hand; the plume stays on the bone 012 dangles it from)"""

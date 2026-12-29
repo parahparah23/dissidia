@@ -895,6 +895,7 @@ CAST['two200']['lean'] = ('mant', '^b_hair')                     # his long hair
 CAST['nin200']['repose'] = KUJA_TRANCE['repose'] = [{'nt': ['bone_415', 'bone_416', 'bone_417', 'bone_1000', 'bone_1001', 'bone_1002', 'bone_1003'],
                                                     'mid': 'bone_1001', 'game': ('b_hair2', 'b_hair1')}]
 CAST['nin200']['ex'] = {1: KUJA_TRANCE}
+CAST['nin200']['scene_items'] = {'m_wep%d_c' % i: 'bone_%d' % (59 + i) for i in range(5)}     # his orbs (NT has eight)
 CAST['thr100']['ex'] = {1: ONION_NINJA, 2: ONION_SAGE}    # 012 section 1 = Ninja (red), 2 = Sage (white), checked against retail
 # 012 Cecil: section 0 Dark Knight, section 1 Paladin; NT for100 is the Paladin, for101 the Dark Knight
 CAST['for100']['ex'] = {1: {k: CAST['for100'][k] for k in _FORM_KEYS}}

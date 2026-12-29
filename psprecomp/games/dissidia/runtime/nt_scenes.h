@@ -6,6 +6,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,18 @@ struct NtShots {
 };
 NtShots nt_scene_shots(const std::string& path);   // empty: no such file, or a damaged one
 NtShots nt_scene_shots(const std::vector<uint8_t>& bytes);
+
+/// NT's voices and sound effects of the scenes (p_<code>.sounds next to the model, tools/ntmod/sound.py), and the words of each script's line.
+struct NtSounds {
+    struct Cue { uint32_t script, clip, language, voice; float tick, volume; };   // tick: motion time, 1/60 s
+    std::vector<Cue> cues;
+    std::vector<std::shared_ptr<const std::vector<int16_t>>> clips;               // mono, 44.1 kHz; null: only for the other language
+    std::map<uint32_t, std::u16string> lines;
+    bool has(uint32_t script) const { for (const Cue& c : cues) if (c.script == script) return true; return false; }
+    bool speaks(uint32_t script) const { for (const Cue& c : cues) if (c.script == script && c.voice) return true; return false; }
+};
+/// With the speech of one language (1 English, 2 Japanese). Empty: no such file, or a damaged one.
+NtSounds nt_scene_sounds(const std::vector<uint8_t>& bytes, uint32_t language);
 
 /// How long the game's flow is held for the rest of NT's intro: 012 leaves the pose after 158 ticks. 0: not.
 constexpr float kHoldFrom = 140.f, kIntroEnd = 158.f;

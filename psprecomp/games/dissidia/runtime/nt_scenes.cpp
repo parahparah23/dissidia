@@ -117,6 +117,45 @@ NtShots nt_scene_shots(const std::vector<uint8_t>& d) {
     return s;
 }
 
+NtSounds nt_scene_sounds(const std::vector<uint8_t>& d, uint32_t language) {
+    NtSounds s;
+    if (d.size() < 20 || std::memcmp(d.data(), "NTSN", 4) != 0 || u32(&d[4]) != 1) return s;
+    const uint32_t cues = u32(&d[8]), clips = u32(&d[12]), lines = u32(&d[16]);
+    size_t at = 20;
+    auto left = [&](uint64_t n) { return n <= d.size() - at; };
+    if (!left(4ull * clips)) return {};
+    std::vector<uint32_t> size(clips);
+    if (clips) std::memcpy(size.data(), &d[at], 4u * clips);
+    at += 4u * size_t(clips);
+    if (!left(uint64_t(cues) * sizeof(NtSounds::Cue))) return {};
+    std::vector<bool> used(clips);
+    for (uint32_t i = 0; i < cues; i++, at += sizeof(NtSounds::Cue)) {
+        NtSounds::Cue c; std::memcpy(&c, &d[at], sizeof c);
+        if (c.clip >= clips || !std::isfinite(c.tick) || !(c.volume >= 0.f && c.volume <= 4.f)) return {};
+        if (c.language != 0 && c.language != language) continue;
+        used[c.clip] = true;
+        s.cues.push_back(c);
+    }
+    for (uint32_t i = 0; i < lines; i++) {
+        if (!left(8)) return {};
+        const uint32_t script = u32(&d[at]), n = u32(&d[at + 4]);
+        at += 8;
+        if (n > 380 || !left(2ull * n)) return {};
+        std::u16string t(n, u'\0');
+        if (n) std::memcpy(t.data(), &d[at], 2u * n);
+        s.lines[script] = std::move(t);
+        at += 2u * size_t(n);
+    }
+    for (uint32_t i = 0; i < clips; i++) {
+        if (!left(2ull * size[i])) return {};
+        std::shared_ptr<std::vector<int16_t>> v;
+        if (used[i]) { v = std::make_shared<std::vector<int16_t>>(size[i]); if (size[i]) std::memcpy(v->data(), &d[at], 2u * size_t(size[i])); }
+        s.clips.push_back(std::move(v));
+        at += 2u * size_t(size[i]);
+    }
+    return s;
+}
+
 bool NtShots::at(uint32_t script, float ticks, Frame* out) const {
     const auto it = scripts.find(script);
     if (it == scripts.end() || !(ticks >= 0.f)) return false;

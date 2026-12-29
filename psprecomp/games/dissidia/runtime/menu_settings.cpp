@@ -64,6 +64,7 @@ bool dissidia_tagteam_ffa_ps_return();
 void dissidia_tagteam_main_tick_seen();   // the setup screen opens the lobby (or the Free-for-all players) once
 
 void dissidia_rank_notify_tick(const std::function<void(int)>& se);   // rank_fx.cpp
+std::u16string g_dissidia_caption;   // camera.cpp: the words of the next battle caption instead of the game's; empty: the game's
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -158,6 +159,7 @@ void core_update_hook(uint8_t* rdram, recomp_context* ctx) {
 // (the start menu's retail row, an exact match) is left alone: that row still starts the plain retail Group Battle.
 // PSPRECOMP_TAGTEAM_GBRENAME_OLD=1: off.
 FuncPtr g_orig_text_make = nullptr;
+constexpr uint32_t CAPTION_BANK = 0x09B6C2B0u;   // the words of the battle's lines
 constexpr uint32_t STR_REPL = 0x08702C00u;   // 0x300 bytes of scratch RAM (roster_max.h: free between the Quick Battle table and the trace gate)
 void text_make_hook(uint8_t* rdram, recomp_context* ctx) {
     static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_GBRENAME_OLD") != nullptr;
@@ -195,6 +197,15 @@ void text_get_hook(uint8_t* rdram, recomp_context* ctx) {
         // as FUN_0887AD78 does after decoding the record: FUN_0887D868(text system, kind, string, 0, 0, a3, t0, 0)
         const int32_t kind = ctx->r[5], a3 = ctx->r[7], t0 = ctx->r[8];
         ctx->r[4] = static_cast<int32_t>(r32(TEXT_SYS)); ctx->r[5] = kind; ctx->r[6] = static_cast<int32_t>(buf);
+        ctx->r[7] = 0; ctx->r[8] = 0; ctx->r[9] = a3; ctx->r[10] = t0; ctx->r[11] = 0;
+        g_text_make(rdram, ctx);
+        return;
+    }
+    if (static_cast<uint32_t>(ctx->r[4]) == CAPTION_BANK && !g_dissidia_caption.empty() && g_text_make && g_dissidia_caption.size() < 384) {   // NT's words (camera.cpp)
+        uint8_t* d = rdram + psp_off(STR_REPL);
+        std::memcpy(d, g_dissidia_caption.c_str(), 2 * g_dissidia_caption.size() + 2);
+        const int32_t kind = ctx->r[5], a3 = ctx->r[7], t0 = ctx->r[8];
+        ctx->r[4] = static_cast<int32_t>(r32(TEXT_SYS)); ctx->r[5] = kind; ctx->r[6] = static_cast<int32_t>(STR_REPL);
         ctx->r[7] = 0; ctx->r[8] = 0; ctx->r[9] = a3; ctx->r[10] = t0; ctx->r[11] = 0;
         g_text_make(rdram, ctx);
         return;

@@ -195,6 +195,7 @@ void scene_file_read(const dissidia::Override& o, int64_t off, uint32_t n, uint8
     if (a < b) std::memcpy(dest + (a - off), it->second.bytes.data() + (a - s0), size_t(b - a));
 }
 
+bool voice_jp_on();
 std::map<std::string, dissidia::NtShots> g_scene_shots;      // fighter code -> NT's intro camera
 void scene_patch(const std::string& code, const std::string& file, bool match) {   // 012's own moveset: the camera rig in it
     AssetPatch p;
@@ -222,6 +223,26 @@ const dissidia::NtShots* dissidia_nt_shots(uint32_t side) {
     for (const std::string& n : dissidia_side_models(rd, side, true)) {
         const std::string code = scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo"));
         if (const auto it = g_scene_shots.find(code); it != g_scene_shots.end() && scene_fits(code)) return &it->second;
+    }
+    return nullptr;
+}
+/// NT's sounds of a side's fighter, while NT's scenes are on for him; null: none. Not online: there 012's line stays, the other player may have no NT.
+const dissidia::NtSounds* dissidia_nt_sounds(uint32_t side) {
+    uint8_t* rd = dissidia_xmod_rdram();
+    if (!rd || g_scene_match || !dissidia_nt_shots(side)) return nullptr;
+    static std::map<std::string, dissidia::NtSounds> have;      // read when the fighter's scene is first asked for, a few MB each
+    for (const std::string& n : dissidia_side_models(rd, side, true)) {
+        const std::string code = scene_code(dissidia::normalize_asset_path("obj/" + n + ".gmo"));
+        const auto rig = g_scene_rigs.find(code);
+        if (rig == g_scene_rigs.end()) continue;
+        auto it = have.find(code);
+        if (it == have.end()) {
+            if (have.size() >= 4) have.clear();
+            std::ifstream f(std::filesystem::path(rig->second).replace_extension(".sounds"), std::ios::binary);
+            it = have.emplace(code, dissidia::nt_scene_sounds({std::istreambuf_iterator<char>(f), {}}, voice_jp_on() ? 2u : 1u)).first;
+            if (!it->second.cues.empty()) std::fprintf(stderr, "[NTSCENES] %s: %zu NT sounds\n", code.c_str(), it->second.cues.size());
+        }
+        return it->second.cues.empty() ? nullptr : &it->second;
     }
     return nullptr;
 }

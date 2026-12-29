@@ -421,7 +421,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         _thumbs_to_retail(gco, src.weights, rig_bytes, gmo_pos, log, skip=fitted)
     src.co = to_world(gco)
     used = set().union(*gw)
-    F.joints(gco, src.weights, lambda n: gmo_pos[n], lambda *b: all(x in used for x in b), hard=recipe.get('hard_wrist', False))
+    F.joints(gco, src.weights, lambda n: gmo_pos[n], lambda *b: all(x in used for x in b), hard=recipe.get('hard_wrist', False), tri=src.tri)
     if recipe.get('shoulders'):
         rco, rw = _retail_body(rig_bytes)
         log('shoulders: %d vertices as retail skins them' % sum(F.shoulders(gco, src.weights, lambda n: gmo_pos[n], q, rco, rw) for q in 'lr'))
@@ -2983,7 +2983,7 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
 
 
 def held_weapons(nt, rig, recipe):
-    """{'r_wep': Slots.placed} of the first NT weapon on each hand's bone"""
+    """{'r_wep': (*Slots.placed, Slots.long)} of the first NT weapon on each hand's bone"""
     from . import weapons as W
     if not recipe.get('weapons'):
         return {}
@@ -2991,11 +2991,18 @@ def held_weapons(nt, rig, recipe):
     _fill_slots(S, {k: W.nt_weapon(m, p) for k, (m, p, _) in weapon_pictures(nt, recipe).items()}, recipe['weapons'], lambda *a: None)
     for s in sorted(S.new, key=lambda x: int(x[3:])):
         if s in S.model and len(S.new[s].co) > 3 and len(S.new[s].co) == len(S.model[s].co):
-            out.setdefault(W.hand_bone(S.new[s].weights), S.placed(s))
+            out.setdefault(W.hand_bone(S.new[s].weights), (*S.placed(s), S.long(s)))
     out = {k: v for k, v in out.items() if k in ('r_wep', 'l_wep')}
     if recipe.get('joined') and recipe['joined'][1] in S.new:
-        out['joined'] = S.placed(recipe['joined'][1])
+        out['joined'] = (*S.placed(recipe['joined'][1]), S.long(recipe['joined'][1]))
     return out
+
+
+def scene_hands(recipe):
+    """_hand_points as fit_body has them: without the finger bones the hands of the scenes missed the turn their meshes got"""
+    if not recipe.get('retail_hands', True):
+        return lambda *a: None
+    return lambda sk, ren, canon, T: _hand_points(sk, ren, {**canon, **_finger_bones(sk, ren, recipe.get('fingers', {}))}, T)
 
 
 def write_scenes(nt_dir, recipe, disc, dest, models=True):
@@ -3004,7 +3011,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     models=False: only those, no NT model was built. False: this fighter has no scenes"""
     import re
     import charmod
-    from . import scenes
+    from . import hands, scenes, sound
     nt, d, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
     obj, own = os.path.join(dest, 'install', 'obj'), os.path.join(dest, 'scenes', 'obj')
     objx, rig = (d.try_read('obj/%s_%s%s' % (k, code, e)) for k, e in (('p', '.objx'), ('d', '.gmo')))
@@ -3025,10 +3032,13 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         bodies = {n: bytes(b) for n in ('p_%s_%dp.gmo' % (code, i) for i in range(1, 10)) if (b := d.try_read('obj/' + n)) is not None}
     for name, body in bodies.items():
         if item is not None:
-            k = scenes.Retarget(sk, recipe, Character.load(body), _hand_points).k
+            k = scenes.Retarget(sk, recipe, Character.load(body), scene_hands(recipe)).k
             body = scenes.add_item(body, item, k)
-        motions, new, shots = scenes.convert(nt, code, recipe, sk, body, bytes(objx), bytes(rig), _hand_points,
-                                             weapons, lambda s: log('%s: %s' % (name, s)))
+        # made on the disc's model: the same bytes with and without the NT models, which online play needs (a built one's bones are off in the last bit)
+        ref = d.try_read('obj/' + name)
+        ref = body if ref is None else bytes(ref) if item is None else scenes.add_item(bytes(ref), item, k)
+        motions, new, shots, heard = scenes.convert(nt, code, recipe, sk, ref, bytes(objx), bytes(rig), scene_hands(recipe),
+                                             weapons, lambda s: log('%s: %s' % (name, s)), hands.REST.get(name[2:-4]))
         if new is None:                                  # all or none: the camera is the fighter's, not the costume's
             return False
         built[name] = scenes.add_to(body, motions)
@@ -3049,6 +3059,9 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         f.write(new)
     with open(os.path.join(obj, 'p_%s.shots' % code), 'wb') as f:
         f.write(shots)
+    if (sounds := sound.table(nt, heard, log)):
+        with open(os.path.join(obj, 'p_%s.sounds' % code), 'wb') as f:
+            f.write(sounds)
     return True
 
 

@@ -40,6 +40,7 @@
 #include "recomp.h"
 #include "gw.h"
 #include "hle/psp_hle.h"
+#include "hle/psp_audio_sink.h"
 #include "psp_ge_draw.h"
 #include "psp_ge.h"
 #include "psp_vr.h"
@@ -72,6 +73,8 @@ bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax, float* at = nul
 bool dissidia_rb_battle_live();        // rollback.cpp: battle phase 3 (the intro is over)
 bool dissidia_tagteam_intro_hold();   // tagteam.cpp: the partners' banters hold the retail intro now
 const dissidia::NtShots* dissidia_nt_shots(uint32_t side);   // hooks_io.cpp: NT's intro camera of a side's fighter
+const dissidia::NtSounds* dissidia_nt_sounds(uint32_t side); // ... and his sounds in NT's scenes
+extern std::u16string g_dissidia_caption;                    // menu_settings.cpp: the words of the next battle caption instead of the game's
 bool psp_adhoc_in_session(); bool dissidia_ttnet_running(); bool dissidia_match_paused();
 void dissidia_hold_flow(bool on); void dissidia_pause_match(uint32_t keep, float seconds);   // framerate.cpp
 float dissidia_tagteam_intro_delay();   // tagteam.cpp: ticks the retail intro was held for the partners' banters
@@ -595,7 +598,7 @@ bool g_late_on = true, g_late_testing = false;
 float g_late_room = 0.12f;     // of the picture's width: what the game draws beside it
 float g_late_test[2] = {0.f, 0.f}, g_late_lead_fix = -1.f;
 int g_late_log = 0;
-float g_nt_up[3]; bool g_nt_up_on = false, g_nt_close = false; void nt_near_plane();   // the drawn camera's up vector in this update (NT's cameras lean)
+float g_nt_up[3]; bool g_nt_up_on = false, g_nt_close = false; void nt_near_plane(); void nt_sounds_step();   // the drawn camera's up vector in this update (NT's cameras lean)
 bool g_framed = false;         // this update's camera was placed by entr_frame / vic_frame / cine_frame
 bool g_tilt_known = false; float g_tilt_lo = 0.f, g_tilt_hi = 0.f;   // the tilt the limits allow in this update
 
@@ -918,6 +921,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     if (dissidia_tagteam_intro_hold() && g_pre_fov > 1.f && !(rdf(g_mgr + 0xC0u) >= 1.f) && !ENV_HOT("PSPRECOMP_BANTER_NOFOVFIX")) wrf(g_mgr + 0xC0u, g_pre_fov);
     apply_fov(rdram);   // the render camera copy, culling and the GE projection use it
     nt_near_plane();
+    nt_sounds_step();
     // The pictures shown of this frame may be turned a little further than its camera (late_view), and the game leaves out what its
     // own view does not reach: that view gets some room at the sides.
     // (The GE projection takes its aspect ratio from the same place: the renderer gives the picture its own angle back.)
@@ -1195,6 +1199,87 @@ void nt_lookat(uint8_t* rdram, recomp_context* ctx) {
     for (uint32_t i = 0; i < 3; i++) wrf(cam + 0x60u + 4u * i, up[i]);
 }
 
+// NT's voices and sound effects (NtSounds), played over the game's by the motion time of the shown fighter. 012's own line is started as always but
+// silent, the sounds of its pose are left out, and its caption gets NT's words. Offline only.
+struct { uint32_t actor = 0, script = 0; float last = -1.f; bool played = false, seen = false, long_intro = false; } g_nts[2];
+bool nt_scene_on(uint32_t script) {
+    const uint32_t ph = battle_flow_phase();
+    return ph != 0xFFFFu && (script == 1100u || script == 1110u ? ph < 3u : (script == 1200u || script == 1210u) && ph >= 4u);
+}
+/// NT's sounds for the scene a side's fighter is in now; null: 012's are heard.
+const dissidia::NtSounds* nt_sounds_of(uint32_t side) {
+    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_NT_SOUNDS"); return e && e[0] == '0'; }();
+    const uint32_t a = off || !g_ram ? 0u : nt_actor(side), script = a ? nt_script(a) : 0u;
+    if (!a || !nt_scene_on(script) || psp_adhoc_in_session() || dissidia_ttnet_running()) return nullptr;
+    const dissidia::NtSounds* s = dissidia_nt_sounds(side);
+    return s && s->has(script) ? s : nullptr;
+}
+/// Settings > Sound of the game: 0xD effects, 0xE voices (0 = off).
+bool nt_option(uint32_t id) { const uint32_t p = rd32(0x089D712Cu) + 0x1DE04u + id; return !ram_ok(p, 1) || gw_b(g_ram, psp_off(p)) != 0; }
+void nt_sounds_step() {
+    static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
+    const int shown = nt_shown(g_dissidia_shown_eye);
+    for (uint32_t side = 0; side < 2; side++) {
+        auto& st = g_nts[side];
+        const uint32_t a = nt_actor(side), script = a ? nt_script(a) : 0u;
+        if (a != st.actor || script != st.script) {
+            if (st.played && st.script != 1110u) psp_audio_play_stop();   // left early (skipped); the short intro's line may go on into the fight, as 012's
+            st = {a, script, -1.f, false, false, script == 1110u && a == st.actor && (st.script == 1100u || st.long_intro)};
+        }
+        const dissidia::NtSounds* s = nt_sounds_of(side);
+        if (!s) continue;
+        const float mt = rdf(a + 0x1A8u);
+        const bool seen = script >= 1200u || shown == int(side);
+        if (seen && !st.seen && mt < st.last) st.last = -1.f;             // the enemy's pose ran unseen during the player's shot and starts anew for his own
+        st.seen |= seen;
+        if (!(mt > st.last)) continue;                                    // paused, or the pose's end going round
+        if (seen)
+            for (const auto& c : s->cues)
+                if (c.script == script && c.tick > st.last && c.tick <= mt && nt_option(c.voice ? 0xEu : 0xDu) &&
+                    !(c.voice && st.long_intro)) {                        // the "vs" shot after the long intro: its line was spoken there
+                    psp_audio_play(s->clips[c.clip], 0.8f * c.volume);   // NT's are mastered to full scale: room for the music under them
+                    st.played = true;
+                    if (lg) std::fprintf(stderr, "[NTSCENES] sound: side %u script %u mt %.1f clip %u%s\n", side, script, mt, c.clip, c.voice ? " (voice)" : "");
+                }
+        st.last = mt;
+    }
+}
+/// Calls f with 012's line `record` (volume in percent at +0x12, read once as it starts) silent and NT's words for its caption.
+template <class F> void nt_line(uint32_t side, uint32_t record, F&& f) {
+    const dissidia::NtSounds* s = side < 2u && ram_ok(record, 0x18) ? nt_sounds_of(side) : nullptr;
+    const uint32_t script = s ? nt_script(nt_actor(side)) : 0u;
+    if (!s || !s->speaks(script)) { f(); return; }
+    uint8_t& volume = gw_b(g_ram, psp_off(record + 0x12u));
+    const uint8_t was = volume;
+    if (const auto it = s->lines.find(script); it != s->lines.end()) g_dissidia_caption = it->second;
+    volume = 0;
+    f();
+    volume = was;
+    g_dissidia_caption.clear();
+}
+FuncPtr g_orig_line = nullptr, g_orig_caption = nullptr, g_orig_finish_line = nullptr;
+// FUN_08B11114 / FUN_08B11334(sequence, row): line k is spoken (k = row +4) / its caption (k = row +8); the record of the line is at the banter's
+// +0x78 + 16 k.
+template <uint32_t kFn, uint32_t kRow, FuncPtr* kOrig> void nt_line_op(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    const uint32_t ovl = overlay_id(), k = ovl == 1u ? rd32((uint32_t)ctx->r[5] + kRow) : 2u;
+    const uint32_t ctl = k < 2u ? rd32(rd32((uint32_t)ctx->r[4] + 0x34u) + 0x14u) : 0u;
+    nt_line(k, ctl ? rd32(ctl + 0x78u + 16u * k) : 0u, [&] {
+        if (FuncPtr f = ovl == 1u ? *kOrig : ovl == 2u ? dissidia_ovl_menu_lookup(kFn) : dissidia_ovl_extra_lookup(kFn)) f(rdram, ctx);
+    });
+}
+constexpr FuncPtr nt_line_start = nt_line_op<0x08B11114u, 4u, &g_orig_line>, nt_caption = nt_line_op<0x08B11334u, 8u, &g_orig_caption>;
+// FUN_08B08B6C(finish, 1): the caption and the line of the victory or defeat; the record is at +0xD4.
+void nt_finish_line(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    const uint32_t ovl = overlay_id();
+    uint32_t side = 2u;
+    if (ovl == 1u) for (uint32_t s = 2; s-- > 0;) if (const uint32_t a = nt_actor(s); a && nt_script(a) / 100u == 12u) side = s;
+    nt_line(side, ovl == 1u ? rd32((uint32_t)ctx->r[4] + 0xD4u) : 0u, [&] {
+        if (FuncPtr f = ovl == 1u ? g_orig_finish_line : ovl == 2u ? dissidia_ovl_menu_lookup(0x08B08B6Cu) : dissidia_ovl_extra_lookup(0x08B08B6Cu)) f(rdram, ctx);
+    });
+}
+
 /// The player's fighter has NT's long intro on now (his line belongs to it). Offline.
 bool nt_intro_speaks() {
     const uint32_t a = g_ram ? nt_actor(0) : 0u;
@@ -1213,9 +1298,7 @@ void nt_names(uint8_t* rdram, recomp_context* ctx) {
     if (arg[1] != 0 || !nt_intro_speaks()) return;
     const recomp_context out = *ctx;
     const uint32_t sp = (uint32_t)in.r[29] - 0x40u;
-    auto op = [&](uint32_t fn, uint32_t id, uint32_t v) {
-        FuncPtr f = dissidia_ovl_battle_lookup(fn);
-        if (!f) return;
+    auto op = [&](FuncPtr f, uint32_t id, uint32_t v) {
         const uint32_t row[3] = {id, v, 0};
         std::memcpy(rdram + psp_off(sp + 0x20u), row, sizeof row);
         *ctx = in;
@@ -1223,8 +1306,9 @@ void nt_names(uint8_t* rdram, recomp_context* ctx) {
         ctx->r[29] = (int32_t)sp;
         f(rdram, ctx);
     };
-    op(0x08B11114u, 10, 0);
-    op(0x08B11334u, 13, 90);   // (012 gives the enemy 120; started 60 ticks into the 160 of his shot, it would stand in the next)
+    if (!g_orig_line || !g_orig_caption) return;
+    op(nt_line_start, 10, 0);
+    op(nt_caption, 13, 90);   // (012 gives the enemy 120; started 60 ticks into the 160 of his shot, it would stand in the next)
     *ctx = out;
 }
 
@@ -1476,6 +1560,8 @@ void dissidia_cam_nearfade(uint8_t* rdram, recomp_context* ctx) {
 }
 
 }  // namespace
+/// 012's own sounds of a fighter's pose are left out: NT's are heard for the scene (spectate.cpp's hook of the sound requests).
+bool dissidia_nt_quiet(uint32_t actor) { return g_ram && actor && ((actor == nt_actor(0) && nt_sounds_of(0)) || (actor == nt_actor(1) && nt_sounds_of(1))); }
 bool dissidia_nt_intro_held() { return g_nt_held != 0; }
 void dissidia_nt_feathers_held(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; if (g_ntf.actor && g_orig_feathers) nt_feathers_step(rdram, ctx); }   // framerate.cpp: while the intro is held
 
@@ -1566,6 +1652,9 @@ void dissidia_camera_install(uint8_t* rdram) {
         psp_dispatch_register(0x08854FACu, nt_feathers); psp_dispatch_register(0x08855438u, nt_feathers_draw); psp_dispatch_register(0x0885AD38u, nt_ripple);
     }
     if ((g_orig_names = dissidia_ovl_battle_lookup(0x08B1114Cu))) psp_dispatch_register(0x08B1114Cu, nt_names);
+    if ((g_orig_line = dissidia_ovl_battle_lookup(0x08B11114u))) psp_dispatch_register(0x08B11114u, nt_line_start);
+    if ((g_orig_caption = dissidia_ovl_battle_lookup(0x08B11334u))) psp_dispatch_register(0x08B11334u, nt_caption);
+    if ((g_orig_finish_line = dissidia_ovl_battle_lookup(0x08B08B6Cu))) psp_dispatch_register(0x08B08B6Cu, nt_finish_line);
     if ((e = std::getenv("PSPRECOMP_LATE_CAMERA_ROOM")) && e[0]) g_late_room = std::fmin(std::fmax(static_cast<float>(std::atof(e)) * 0.01f, 0.f), 1.f);
     if (g_free && g_late_on) ge_draw_set_late_view(late_view);
     if (!g_free) { std::fprintf(stderr, "[CAM] analogue camera disabled (PSPRECOMP_CAM_FREE=0): the right stick does not turn the view\n"); return; }

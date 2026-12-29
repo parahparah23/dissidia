@@ -67,7 +67,8 @@ def _undo(M):
 
 def _turn(M):
     u, _, v = np.linalg.svd(M)
-    return u @ np.diag([1, 1, np.sign(np.linalg.det(u @ v))]) @ v
+    u[..., :, 2] *= np.sign(np.linalg.det(u @ v))[..., None]
+    return u @ v
 
 
 def _values(clip, bone, kind, frames):
@@ -127,6 +128,25 @@ def cuts(lengths, n):
     return np.array(src), np.array([k + 0.98 if i and src[i - 1] == k else float(k) for i, k in enumerate(src)])
 
 
+def jumps(clip):
+    """the frames a camera clip cuts in (some hold two shots): a step far over those around it"""
+    eye, R, fov = camera([clip], 1.0)
+    steps = (np.linalg.norm(np.diff(eye, axis=0), axis=1), np.degrees(np.arccos(np.clip((R[1:, :, 2] * R[:-1, :, 2]).sum(1), -1, 1))),
+             100 * abs(np.diff(np.log(np.tan(np.radians(fov) / 2)))))
+    out = []
+    for i in range(len(eye) - 1):
+        near = [k for k in range(max(0, i - 3), min(len(eye) - 1, i + 4)) if k != i]
+        if near and any(v[i] > least and v[i] > 4 * v[near].max() for v, least in zip(steps, (8, 2, 4))):     # (cm, degrees, percent)
+            out.append(i + 1)
+    return out
+
+
+def lengths_of(cams):
+    """each shot's length, the cuts inside a clip counted"""
+    at = np.cumsum([0] + [c.frames for c in cams])
+    return np.diff(sorted({*at.tolist(), *(int(a) + j for a, c in zip(at, cams) for j in jumps(c))})).tolist()
+
+
 def lag(want, stiff=60.0, damp=9.0, dt=1 / 30, steps=4):
     """unit directions (n, 3) followed by a damped spring, so a wing or a strand trails the body"""
     out, d, v = [], want[0].copy(), np.zeros(3)
@@ -142,11 +162,11 @@ def lag(want, stiff=60.0, damp=9.0, dt=1 / 30, steps=4):
 class Retarget:
     """a recipe's NT skeleton on the 012 skeleton of a built body"""
 
-    def __init__(self, sk, recipe, ch, hand_points, weapons=None):
+    def __init__(self, sk, recipe, ch, hand_points, weapons=None, rest=None):
         self.sk, self.ch, self.recipe = sk, ch, recipe
         self.bare = ()                                       # weapon bones put away 10 m under the ground, as NT does with those it doesn't use
         self.track = None                                    # the item's way through the scene (item_track)
-        self.weapons = weapons or {}                         # {'r_wep': Slots.placed of the weapon on it}
+        self.weapons = weapons or {}                         # {'r_wep': (turn, shift, its two ends) of the weapon on it}
         ren, canon = recipe['renames'], recipe['canonical']
         idx = {ren.get(b.name, b.name): i for i, b in enumerate(sk.bones)}
         inv = {v: k for k, v in canon.items()}
@@ -160,17 +180,18 @@ class Retarget:
         # 012 bone -> (NT bone, the turn that laid NT's rest limb on 012's when the body was fitted)
         self.map = {self.names[g]: (idx[inv[n]], C.T @ _turn(maps[n][:3, :3] @ T[:3, :3]) @ C)
                     for n, g in F.WEIGHT_MAP.items() if g in self.names}
-        for side, q, o in (('Left', 'l_', -1), ('Right', 'r_', 0)):
-            hand = self.map[self.names[q + 'hand']][1]
-            for g, b in ((q + 'fing3b', 34 + o), (q + 'fing1a', 54 + o)):
-                if g in self.names and 'bone_%d' % b in idx:
-                    self.map[self.names[g]] = (idx['bone_%d' % b], hand)
+        for side, q in (('Left', 'l_'), ('Right', 'r_')):
             if q + 'toe' in self.names and side + 'ToeBase' in idx:
                 self.map[self.names[q + 'toe']] = (idx[side + 'ToeBase'], np.eye(3))
         self.rest = np.stack([b.matrix() for b in sk.bones])
         self.hips = idx['Hips']
         self.k = self.bind[self.names['hip']][1, 3] / self.rest[self.hips][1, 3]
         self.C = C
+        self.shots = None                                    # the shots' lengths where a camera clip holds more than one (lengths_of)
+        self.fingers, self.palm = {}, {}
+        for side, q in (('Left', 'l_'), ('Right', 'r_')):
+            self._hand(side, q, C.T @ (maps[side + 'Hand'] @ T)[:3, :3] @ C, C.T @ (maps[side + 'Hand'] @ T)[:3, 3], rest)
+        self.helpers = self._helpers()
         # points both bodies have: [(NT bone, its own point, 012 bone, where the fitted body has it)]: each limb's joint, the head's face
         self.points, back = [], lambda v: C.T @ v
         for n, g in F.WEIGHT_MAP.items():
@@ -180,6 +201,77 @@ class Retarget:
                 q = np.r_[back((maps[n] @ T @ np.r_[to_world(p[:3]), 1])[:3]), 1]
                 self.points.append((j, np.linalg.inv(self.rest[j]) @ p, self.names[g], np.linalg.inv(self.bind[self.names[g]]) @ q))
         self.face = next(i for i, x in enumerate(self.points) if x[0] == idx['Head'])
+
+    def _hand(self, side, q, A, t, rest):
+        """the palm on both bodies; 012's finger bones (one for the four fingers, one for the thumb): how the fingers on it
+        rest (hands.py; a model without a fitted grip: as NT's) and NT's chains they stand for"""
+        hand = self.idx[side + 'Hand']
+        kids = [self.idx['bone_%d' % (b - (q == 'l_'))] for b in (26, 28, 34, 52)]    # (all 27 have these; Firion's hands carry thrown weapons too)
+        p = self.rest[kids][:, :3, 3].mean(0)
+        self.palm[hand] = kids, self.names[q + 'hand'], np.linalg.inv(self.bind[self.names[q + 'hand']]) @ np.r_[A @ p + t, 1]
+        spec = (self.recipe.get('fingers') or {}).get('RightHand', {})
+        for g in ('fing3b', 'fing1a'):
+            on = {self.idx.get('bone_%d' % (b - (q == 'l_'))) for b in spec.get('r_' + g, ())}      # (the left hand's are numbered one less)
+            chains, g = [[k] for k in sorted(on - {None}) if self.sk.bones[k].parent not in on], q + g
+            for c in chains:
+                while (nxt := next((i for i in sorted(on - {None}) if self.sk.bones[i].parent == c[-1]), None)) is not None:
+                    c.append(nxt)
+            chains = [c for c in chains if len(c) > 1]
+            if g not in self.names or not chains:
+                continue
+            row = (rest or {}).get(q[0])
+            own = np.reshape(row[g.endswith('1a')], (-1, 3)) / 1000.0 if row else self._curve(self.rest[None], chains)[0] * self.k @ A.T / np.cbrt(np.linalg.det(A))
+            self.fingers[self.names[g]] = own, chains
+
+    @staticmethod
+    def _curve(w, chains):
+        """the mean of some finger chains in each frame: every joint and the tip, from the first joint (n, joints, 3)"""
+        out = []
+        for c in chains:
+            P = w[:, c][..., :3, 3]
+            out.append(np.concatenate([P[:, 1:], P[:, -1:] + 0.8 * (P[:, -1:] - P[:, -2:-1])], 1) - P[:, :1])
+        least = min(x.shape[1] for x in out)
+        return np.mean([x[:, :least] for x in out], 0)
+
+    def _finger(self, i, w, hand):
+        """012's finger bone i as a turn since its rest (n, 3, 3): the one that lays the fingers' curve best on NT's. The mesh rests in 012's own grip, so NT's
+        bend from its flat hand would come on top of that one"""
+        own, chains = self.fingers[i]
+        want = self._curve(w, chains) * self.k
+        m = min(len(own), want.shape[1])
+        H = np.einsum('nji,jk->nik', want[:, :m], own[:m])                   # the turn with the least squares, the hand's own where the curve is straight
+        return _turn(H + 0.1 * (own[:m] ** 2).sum() * hand)
+
+    HELPERS = {'arm_help': ('uparm', (('uparm', 'foarm'), ('foarm', 'hand'), ('clavicle', 'uparm'))),
+               'uparm_c': ('clavicle', (('clavicle', 'uparm'), ('uparm', 'foarm'))), 'femur_c': ('hip', (('hip', 'femur'), ('femur', 'tibia')))}
+
+    def _helpers(self):
+        """012's helper bones round the elbows, shoulders and hips, which its motions turn with the limbs: {bone: (the bone it is seen from, limb pairs, the
+        rule)}, the rule a straight-line fit on its own motions (off by 1 to 6 degrees; standing still they were off by 15 to 60)"""
+        want = {}
+        for q in ('l_', 'r_'):
+            full = lambda n: n if n == 'hip' else q + n
+            for h, (base, pairs) in self.HELPERS.items():
+                if q + h in self.names and all(self.names.get(full(n)) in self.map for n in {base, *sum(pairs, ())}):
+                    want[self.names[q + h]] = self.names[full(base)], [(self.names[full(a)], self.names[full(b)]) for a, b in pairs]
+        own = [m for m in self.ch.motions if not m.name.startswith(PREFIX)]
+        if not want or not own:
+            return {}
+        P = np.concatenate([motion.poses(self.ch, m, np.linspace(m.frame_start, m.frame_end, min(12, max(2, int(m.frame_end - m.frame_start) // 4)))) for m in own])
+        P = P[(np.linalg.norm(P[:, :, :3, :3], axis=2) > 1e-4).all((1, 2))] if len(P) else P
+        if len(P) < 50:
+            return {}
+        D = _turn(P[:, :, :3, :3]) @ np.swapaxes(_turn(self.bind[:, :3, :3]), 1, 2)
+        out = {}
+        for i, (base, pairs) in want.items():
+            X = self._seen(D, pairs)
+            Y = (np.swapaxes(D[:, base], 1, 2) @ D[:, i]).reshape(-1, 9)
+            out[i] = base, pairs, np.round(np.linalg.solve(X.T @ X + 1e-3 * np.eye(X.shape[1]), X.T @ Y), 6)     # (rounded: the same on every computer)
+        return out
+
+    @staticmethod
+    def _seen(D, pairs):
+        return np.concatenate([(np.swapaxes(D[:, a], 1, 2) @ D[:, b]).reshape(-1, 9) for a, b in pairs] + [np.ones((len(D), 1))], 1)
 
     def camera(self, clips):
         """NT's camera for the body made last -> eye, rotation, field of view, look-at. 012's bodies have other proportions (a head sits 10 to 40 cm lower
@@ -193,7 +285,7 @@ class Retarget:
         near = 1 / (0.1 + np.where(v[..., 2] < 0, off, 100.0) ** 4)
         near[:, self.face] *= 10
         d = np.einsum('nb,nbi->ni', near / near.sum(1, keepdims=True), own - nt)
-        at = np.cumsum([0] + [c.frames for c in clips])
+        at = np.cumsum([0] + (self.shots or [c.frames for c in clips]))
         for a, b in zip(at[:-1], at[1:]):
             d[a:b] = gaussian_filter1d(d[a:b], 5.0, axis=0, mode='nearest')
         low = np.minimum(eye[:, 1], 0.1)                         # not through the floor
@@ -229,6 +321,37 @@ class Retarget:
         nt, hand = (self.idx[x] for x in WEAPONS['r_wep'])
         return np.linalg.norm(w[:, nt, :3, 3] - w[:, hand, :3, 3], axis=1) > 300
 
+    def _grip(self, w, out, name):
+        """a held weapon in the hands of the body made -> (n, 3, 3) turn on top of NT's, (n, 3) its origin. It goes with the hand NT has on it: the
+        bone's own, else the other one, wherever along it they hold (Kain's slide 70 cm along the spear); held by both, it is turned to
+        pass through both. In no hand (Firion's hang in the air): the nearer
+        to one, the more it goes along with it"""
+        nt, hand = (self.idx[x] for x in WEAPONS[name])
+        a, b = self.weapons[name][2]
+        at, k = w[:, nt, :3, 3], self.k
+        a, b = (at + w[:, nt, :3, :3] @ p for p in (a, b))
+        holds, near, step, palms = [], [], [], []
+        for q in (hand, self.idx['LeftHand' if name == 'r_wep' else 'RightHand']):
+            palm = w[:, self.palm[q][0]][..., :3, 3].mean(1)
+            t = np.clip(((palm - a) * (b - a)).sum(1) / ((b - a) ** 2).sum(1), 0, 1)[:, None]
+            off = np.linalg.norm(a + (b - a) * t - palm, axis=1)
+            on, by = 1 - np.clip((off - 8) / 8, 0, 1), 1 - np.clip((off - 8) / 50, 0, 1)
+            if q == hand:
+                own = 1 - np.clip((np.linalg.norm(at - w[:, q, :3, 3], axis=1) - 20) / 40, 0, 1)
+                on, by = np.maximum(on, own), np.maximum(by, own)
+            holds.append(on[:, None])
+            near.append(by[:, None])
+            j, point = self.palm[q][1:]
+            step.append((out[:, j] @ point)[:, :3] - palm * k)
+            palms.append(palm * k)
+        own, other = holds
+        pos = at * k + near[0] * step[0] + (1 - near[0]) * near[1] * step[1]
+        way = palms[1] - palms[0]
+        both = own * other * np.clip((np.linalg.norm(way, axis=1) / k - 20) / 20, 0, 1)[:, None]
+        turn = np.stack([F._rot3(p, q) for p, q in zip(way, way + both * (step[1] - step[0]))])
+        pivot = palms[0] + step[0]
+        return turn, np.where(both > 0, pivot + np.einsum('nij,nj->ni', turn, pos - pivot), pos)
+
     def _gone(self, w):
         """the frame NT takes the fighter away under the ground in, leaving the recipe's `left` item (Shantotto's defeat); None: never"""
         f = np.nonzero(w[:, self.hips, 1, 3] < -500)[0]
@@ -256,20 +379,28 @@ class Retarget:
             out[b] = F._rot3(up @ along, nt(sp['nt'][-1]) - nt(sp['mid'])) @ up, sp['nt'][cut:]
         return out
 
-    def body(self, name, clips, lengths, loop, like, at, end=None):
-        """the clips one after the other, each for its shot's length, as one motion; bones NT has no match for stand as in 012's motion `like` at frame `at` (the
-        springs then swing the cloth). The step the game itself takes (`trans_include`) stays `like`'s, key by key: replays and
+    def body(self, name, clips, lengths, loop, like, at, end=None, stands=False):
+        """the clips one after the other, each for its shot's length, as one motion; bones NT has no match for stand as in 012's motion `like` at frame `at`,
+        or as in its idle (`stands`: an intro's own cloth is blown about, Kefka's cape went through him); the springs then swing the cloth. The step the game itself takes (`trans_include`) stays `like`'s, key by key: replays and
         online fights go on from there. `end`: the last frame, `like`'s own where it makes such a step (the game leaves out the step to a motion's end)"""
         from dfx.motion_encode import build_motion
         from dfx.gmo import Binding
         w = np.concatenate([nt_worlds(self.sk, c, k) for c, k in zip(clips, lengths)])
         n, bones, N = len(w), self.ch.bones, self.names
-        still = motion.poses(self.ch, like, np.array([float(at)]))[0]
-        wings = self._wings()
         idle = motion.poses(self.ch, self.ch.motions[0], np.array([float(self.ch.motions[0].frame_start)]))[0]   # (weapons in the hand)
+        still = idle if stands else motion.poses(self.ch, like, np.array([float(at)]))[0]
+        wings = self._wings()
+        items = {N[a]: self.idx[b] for a, b in (self.recipe.get('scene_items') or {}).items() if a in N and b in self.idx}
+        turns = {i: w[:, j, :3, :3] @ self.rest[j][:3, :3].T @ Q.T for i, (j, Q) in self.map.items()}     # each mapped bone's turn since rest
+        turn_of = turns.get
         strands = {N[s['game']]: s['nt'] for s in self.recipe.get('bone_map') or [] if s['game'].endswith('_hair') and s['game'] in N}
         out, loc = np.zeros((n, len(bones), 4, 4)), np.zeros((n, len(bones), 4, 4))
         order = [i for i in range(len(bones)) if i not in strands] + list(strands)
+        late = set()                                             # a held weapon (and what hangs on it) after both hands
+        for i, b in enumerate(bones):
+            if b.name in self.weapons or b.parent in late:
+                late.add(i)
+        order = [i for i in order if i not in late] + [i for i in order if i in late]
         rides = {N[a]: N[b] for a, b in (self.recipe.get('scene_rides') or {}).items() if a in N and b in N}
         joined, gone = self._item(w), self._gone(w)
         self.parts = []                                          # [(frame, 012 part, shown)]
@@ -286,9 +417,21 @@ class Retarget:
                 M = np.tile(self.bind[i], (n, 1, 1))
                 M[:, :3, 3] = w[:, self.hips, :3, 3] * self.k
             elif i in self.map:
-                j, Q = self.map[i]
                 M = par @ np.linalg.inv(pb) @ self.bind[i]
-                M[:, :3, :3] = w[:, j, :3, :3] @ self.rest[j][:3, :3].T @ Q.T @ self.bind[i][:3, :3]
+                M[:, :3, :3] = turn_of(i) @ self.bind[i][:3, :3]
+            elif i in self.helpers:
+                base, pairs, rule = self.helpers[i]
+                D = {j: turn_of(j) for j in {base, *sum(pairs, ())}}
+                X = np.concatenate([(np.swapaxes(D[a], 1, 2) @ D[b]).reshape(-1, 9) for a, b in pairs] + [np.ones((n, 1))], 1)
+                M = par @ np.linalg.inv(pb) @ self.bind[i]
+                M[:, :3, :3] = D[base] @ _turn((X @ rule).reshape(-1, 3, 3)) @ self.bind[i][:3, :3]
+            elif i in self.fingers:
+                M = par @ np.linalg.inv(pb) @ self.bind[i]
+                M[:, :3, :3] = self._finger(i, w, turn_of(N[bones[i].name[:2] + 'hand'])) @ self.bind[i][:3, :3]
+            elif i in items:                                 # what NT moves on a bone of its own (Kuja's orbs)
+                M = np.tile(self.bind[i], (n, 1, 1))
+                M[:, :3, 3] = w[:, items[i], :3, 3] * self.k
+                M[np.linalg.norm(w[:, items[i], :3, 3] - w[:, self.hips, :3, 3], axis=1) * self.k < 0.35, 1, 3] -= 10.0   # (NT hides them in his body)
             elif i in wings:
                 M = par @ np.linalg.inv(pb) @ self.bind[i]
                 chest = out[:, N['chest'], :3, :3] @ self.bind[N['chest']][:3, :3].T
@@ -315,16 +458,15 @@ class Retarget:
                 self.parts += [(0, self.recipe['left'][1], False), (0, self.recipe['left'][2], True), (gone, self.recipe['left'][1], True)]
             elif bones[i].name in self.weapons:
                 nt, hand = (self.idx[x] for x in WEAPONS[bones[i].name])
-                turn, shift = self.weapons[bones[i].name]
-                off = (w[:, nt, :3, 3] - w[:, hand, :3, 3]) * self.k
-                own = np.clip((np.linalg.norm(off, axis=1) / self.k - 20) / 40, 0, 1)[:, None]   # let go of: where NT has it, not by the hand
+                turn, shift = self.weapons[bones[i].name][:2]
                 M = np.zeros((n, 4, 4))
                 M[:, 3, 3] = 1
-                M[:, :3, :3] = w[:, nt, :3, :3] @ turn.T
-                M[:, :3, 3] = (par[:, :3, 3] + off) * (1 - own) + w[:, nt, :3, 3] * self.k * own - M[:, :3, :3] @ shift
+                more, at = self._grip(w, out, bones[i].name)
+                M[:, :3, :3] = more @ w[:, nt, :3, :3] @ turn.T
+                M[:, :3, 3] = at - M[:, :3, :3] @ shift
                 if joined.any() and bones[i].name == 'r_wep':    # the joined one is an item of its own in NT, 012 has it on this bone
                     j = self.idx[self.recipe['joined'][0]]
-                    turn, shift = self.weapons['joined']
+                    turn, shift = self.weapons['joined'][:2]
                     J = w[:, j, :3, :3] @ turn.T
                     M[joined, :3, :3] = J[joined]
                     M[joined, :3, 3] = (par[:, :3, 3] + (w[:, j, :3, 3] - w[:, hand, :3, 3]) * self.k - J @ shift)[joined]
@@ -340,10 +482,10 @@ class Retarget:
             loc[:, i] = _undo(par) @ M
         self.seen = [np.stack([m[:, b] @ p for b, p in x], 1)[..., :3] * k for m, x, k in (
             (w, [x[:2] for x in self.points], self.k), (out, [x[2:] for x in self.points], 1.0))]
-        keep = ({b.bone for b in like.bindings} | set(self.map) | set(rides) | {N['root']} | {N[x] for x in (*WEAPONS, *(self.recipe.get('left') or [])[:1]) if x in N}) - {N.get('camera_include'), N.get('trans_include')}
+        keep = ({b.bone for b in like.bindings} | set(self.map) | set(self.helpers) | set(self.fingers) | set(items) | set(rides) | {N['root']} | {N[x] for x in (*WEAPONS, *(self.recipe.get('left') or [])[:1]) if x in N}) - {N.get('camera_include'), N.get('trans_include')}
         if self.track is not None:
             keep.add(N[ITEM])
-        src, times = cuts(lengths, n)
+        src, times = cuts(self.shots or lengths, n)
         if end is None:
             end = float(n - 1)
         src, times = np.append(src[times < end], min(n - 1, int(end))), np.append(times[times < end], end)
@@ -493,16 +635,17 @@ def add_item(body, mesh, k):
     return body
 
 
-def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, log=print):
-    """-> (NT motions for a body built from `recipe` on `code`'s 012 skeleton, the camera rig with NT's shots or None, the intro's camera)"""
+def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, log=print, rest=None):
+    """-> (NT motions for a body built from `recipe` on `code`'s 012 skeleton, the camera rig with NT's shots or None, the intro's camera,
+    {script: [(NT event, its frames)]})"""
     from .body import Character
     from dfx.motion_encode import build_motion
     from dfx.retarget import with_motions
     ch, cam = Character.load(body), Character.load(rig)
-    r = Retarget(sk, recipe, ch, hand_points, weapons)
+    r = Retarget(sk, recipe, ch, hand_points, weapons, rest)
     m = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
     alias = {'for101': ('for101', 'for100')}.get(m, (m,))    # (Cecil: the Paladin's events, the Dark Knight's where he has none)
-    pick, done, shot, drawn, views, shed, parts = script_motions(objx), [], {}, {}, [], [], []
+    pick, done, shot, drawn, views, shed, parts, heard = script_motions(objx), [], {}, {}, [], [], [], {}
     eye_bone = next(i for i, b in enumerate(cam.bones) if b.name == 'camera_include')
 
     def view(name, sizes, shown, loop, tol):
@@ -525,7 +668,7 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
                 if c and (len(events) == 1 or 70 <= sum(x.frames for x in c) <= 115):
                     s = round(in_view(sk, r.idx['Head'], c, b), 1)
                     if best is None or s > best[0]:
-                        best = (s, c, b, e)
+                        best = (s, c, b, e, n)
             if best:
                 return best[1:]
         return None
@@ -537,24 +680,26 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
             log('scenes: no NT event %s' % (events,))
             continue
         cams, bodies = (sum((g[k] for g in got), []) for k in (0, 1))
+        heard[script] = [(g[3], sum(c.frames for c in g[0])) for g in got]
         log('scenes: %d = %s, %d frames' % (script, '+'.join(g[2] for g in got), sum(c.frames for c in cams)))
         like = ch.motions[pick[script]]
         opening = script in (INTRO, VERSUS)
-        loop = 0 if opening else sum(c.frames for c in cams[:-1])
+        r.shots = lengths_of(cams)
+        loop = 0 if opening else sum(r.shots[:-1])
         r.track = item_track(nt, recipe, r.k, m, script, got, cams) if ITEM in r.names else None
         r.bare = recipe.get('bare', {}).get(script, ())
         done.append(r.body(PREFIX + like.name, bodies, [c.frames for c in cams], loop, like, like.frame_end if opening else like.frame_start,
-                           like.frame_end if script == VERSUS else None))
+                           like.frame_end if script == VERSUS else None, opening))
         parts += [(script, 2.0 * f, r.names[p], shown) for f, p, shown in r.parts if p in r.names]
         if opening:
             eye, R, fov, look = r.camera(cams)
             M = r.away(like, np.arange(len(eye))) if 'trans_include' in r.names else np.tile(np.eye(4), (len(eye), 1, 1))
             move = lambda v: np.einsum('nij,nj->ni', M[:, :3, :3], v) + M[:, :3, 3]
-            drawn[script] = move(eye), M[:, :3, :3] @ R, fov, move(look), np.cumsum([c.frames for c in cams])[:-1]
+            drawn[script] = move(eye), M[:, :3, :3] @ R, fov, move(look), np.cumsum(r.shots)[:-1]
             if script == INTRO:
                 shed = feathers(ch, done[-1], feather_bones(objx, pick[script]), drawn[script][-1])
         else:
-            shown, sizes = r.camera(cams)[:3], [c.frames for c in cams]
+            shown, sizes = r.camera(cams)[:3], r.shots
             if stay := recipe.get('camera_stays', {}).get(script):
                 shown = r.stay(shown, *stay)
                 sizes = np.diff(sorted({0, *np.cumsum(sizes), stay[0], stay[1]})).tolist()     # (cuts there)
@@ -568,9 +713,9 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
             break
     if new is not None and len(new) > len(rig):
         log('scenes: the camera rig is too big (%d > %d bytes): 012 keeps its scenes' % (len(new), len(rig)))
-        return [], None, b''
+        return [], None, b'', {}
     log('scenes: %d motions, camera rig %d of %d bytes (keys within %g)' % (len(done), len(new or b''), len(rig), tol))
-    return done, new, shot_table(drawn, shed, parts)
+    return done, new, shot_table(drawn, shed, parts), heard
 
 
 def add_to(body, motions):

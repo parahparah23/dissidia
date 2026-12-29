@@ -9,6 +9,7 @@
 //                                (six channels wide on 5.1; works with SDL_AUDIODRIVER=dummy too)
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 enum : int {
@@ -22,6 +23,11 @@ enum : int {
 // (0x8000 = unity). Never blocks. Safe from any thread.
 void psp_audio_push(int source, const int16_t* pcm, int frames, int channels,
                     int volL, int volR);
+
+// Play a sound of our own once, over the game's: mono s16 at 44.1 kHz, volume 1 = as it is. Any thread. The game knows nothing of it.
+void psp_audio_play(std::shared_ptr<const std::vector<int16_t>> pcm, float volume);
+// Those still playing fade out within 0.15 s.
+void psp_audio_play_stop();
 
 // Block the caller for one `frames`-frame grain of `source`. If the grain was
 // queued (queued=true) and the sink is live this waits for the sink to drain

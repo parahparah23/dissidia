@@ -211,6 +211,29 @@ with tempfile.TemporaryDirectory() as t:
 cp = 'cp%d%d' % sys.version_info[:2]
 assert not pydeps.wheel_fits('numpy-2.3.4-cp39-cp39-win_amd64.whl') and not pydeps.wheel_fits('numpy-2.3.4-%s-%s-musllinux_1_2_x86_64.whl' % (cp, cp))
 assert pydeps.wheel_fits('pycparser-3.12-py3-none-any.whl') and not pydeps.wheel_fits('wgpu-1-py3-none-sunos_sparc.whl')
+# a held weapon stays in the hands of a body with other arms, wherever NT holds it along the shaft (Kain's spear, 70 cm from its bone)
+import numpy as np  # noqa: E402
+from ntmod import scenes as SC  # noqa: E402
+rt = SC.Retarget.__new__(SC.Retarget)
+rt.idx, rt.names, rt.k = {'LeftHand': 0, 'RightHand': 1, 'bone_21': 2, 'bone_22': 3}, {'l_hand': 0, 'r_hand': 1}, 0.01
+rt.sk = types.SimpleNamespace(bones=[types.SimpleNamespace(parent=q) for q in (-1, -1, 0, 1)])
+rt.palm = {h: ([h], h, np.array([0., 0, 0, 1])) for h in (0, 1)}
+rt.weapons = {'l_wep': (None, None, (np.array([-140., 0, 0]), np.array([190., 0, 0])))}
+nt, ours = np.tile(np.eye(4), (4, 4, 1, 1)), np.tile(np.eye(4), (4, 2, 1, 1))
+nt[:, 2, :3, 3] = 0, 100, 0
+nt[:, 0, :3, 3], nt[:, 1, :3, 3] = [(0, 100, 0), (70, 100, 0), (70, 160, 0), (70, 160, 0)], [(0, 0, 0), (120, 100, 0), (120, 100, 0), (120, 0, 0)]
+ours[:, :, :3, 3] = nt[:, :2, :3, 3] * 0.01 + [[0, -.1, 0], [0, -.2, .05]]
+turn, at = rt._grip(nt, ours, 'l_wep')
+off = lambda f, h: np.linalg.norm(np.cross(ours[f, h, :3, 3] - at[f], turn[f] @ [1., 0, 0]))
+assert np.allclose(at[0], [0, .9, 0]) and max(off(1, 0), off(1, 1), off(2, 1)) < 1e-9 and np.allclose(at[3], [0, 1, 0]), (at, turn)
+# a ring at the wrist stays whole on one bone, the skin of the arm keeps its blend (Cloud's cuff)
+from ntmod import fit as FT  # noqa: E402
+ring = np.array([[.24, y, z] for y, z in ((.03, 0), (0, .03), (-.03, 0), (0, -.03))])
+arm = np.array([[x, y, 0] for x in (0., .1, .24) for y in (.02, -.02)])
+wt = [{'l_foarm': .6, 'l_hand': .4}] * 4 + [{'l_foarm': .7, 'l_hand': .3}] * 6
+got = list(wt)
+assert FT.hard_pieces(np.r_[ring, arm], [[0, 1, 2], [0, 2, 3], [4, 5, 6], [5, 6, 7], [6, 7, 8], [7, 8, 9]], got, [{'l_hand': 1.}] * 10, 'l') == 1
+assert got == [{'l_hand': 1.}] * 4 + wt[4:], got
 import charmod  # noqa: E402
 with tempfile.TemporaryDirectory() as t:                  # Windows calls every file executable: a data file of an unknown type passes, a program does not
     for name in ('lids.npz', 'x.exe'):
