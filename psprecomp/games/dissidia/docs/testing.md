@@ -1294,7 +1294,7 @@ How it saves time, and what a new check has to know:
 - `LOCAL_ONLY`: checks that need something only this computer has. `TWO_HOSTS` (`mp_room_12`, `mp_room_16`) put copies on both computers: they run first, one at a time.
 - A check that ends on the remote without a verdict runs again here; the remote stays in use while it answers, up to five times. On an AMD card a check waits while the card is over 85 % busy.
 - A pass on the rerun after a failure on the remote is still listed as failed there: find out why.
-- Tools: `mp_diverge.py --hands-off SECS` (nobody presses anything for the last part), `sps_menus.py --tag-after REGEX`, `PSPRECOMP_ROLLBACK_TEST_CAMPATCH=1` (a resync that changes the camera byte),
+- Tools: `mp_diverge.py --hands-off SECS` (nobody presses anything before that battle second), `sps_menus.py --tag-after REGEX`, `PSPRECOMP_ROLLBACK_TEST_CAMPATCH=1` (a resync that changes the camera byte),
   `PSPRECOMP_TEST_STALL=<at>:<length>` (a cut-in), `mp_fast.partysel_ready` (Party Select shows before it takes the pad: wait for it before Right).
 
 Removed 28 Dec, each covered by another check: `mp_cpu_jobs_mixed` (builds that old have another netcode version and are refused), `mp_own_start` and `mp_own_records` (trials of what is now the
