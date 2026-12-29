@@ -130,6 +130,8 @@ def main(argv):
         peers = {} if relay else {'PSPRECOMP_ADHOC_PEERS': ','.join('127.0.0.1:%d' % pp for q, pp in enumerate(ports) if q != k)}
         e = {'PSPRECOMP_ADHOC_SPAN': '4', 'PSPRECOMP_ADHOC_PORT': str(ports[k]), **peers, **(net if relay else {}),
              **({} if a.menus else {'PSPRECOMP_TEST_FAST_COMM_TAG': '1'}), 'PSPRECOMP_TTMENUS_TEST': '1', 'PSPRECOMP_ADHOC_LOG': '1', **kv(a.env), **(kv(a.env_b) if k == 1 else {}), **(kv(a.env_c) if k == 2 else {}), **{x: y for ek in a.env_k if int(ek.split(':', 1)[0]) == k for x, y in kv(ek.split(':', 1)[1]).items()}}
+        if 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP' in e and 'PSPRECOMP_TAGTEAM_KOLIST' not in e:   # a fight left to end by itself gets a KO every 8 s from 3 minutes on (29 Dec, mp_ffa_leftnew: the only CPU ran along a wall for 26 minutes, the players stand still)
+            e.update(PSPRECOMP_TAGTEAM_KOLIST=','.join('slot%d:%d' % (i % 2, 180 + 8 * i) for i in range(40)), PSPRECOMP_TAGTEAM_KOLIST_NAT='1', PSPRECOMP_TAGTEAM_KOLIST_LSFRAME='1')
         if k >= nloc:
             e.update(PSPRECOMP_CLOUD='0', PSPRECOMP_TTMENUS_TEST='1', MP_FPS='30', MP_RS='1')
             cs.append(x.XCopy(s, work, out, e, 'desktop', '%d_%s' % (os.getpid(), s), 9800 + k))
