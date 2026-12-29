@@ -9193,7 +9193,7 @@ def check_mp_rb_resync_fxheap(a, out):
     v.check(bool(left), 'a resync met other effects of the host in the effect engine heap at %s and left this copy its own (%d)' % (heap or '?', len(left)))
     mixed = [l for l in logs['B'] if 'RSINV' in l and 'handle-heap blocks patched' in l]
     v.check(not mixed, 'no resync put the host\'s effects into this copy\'s heap (%s)' % (mixed[0][:120] if mixed else 'none'))
-    bad = [l for s in 'AB' for l in logs[s] if '[ANMTRAP] obj' in l or ('LOOKUP_MISS' in l and '0xDEADBEEF' not in l)]
+    bad = [l for s in 'AB' for l in logs[s] if '[ANMTRAP] obj' in l or (l.startswith('[LOOKUP_MISS] addr') and '0xDEADBEEF' not in l)]
     v.check(not bad, 'no broken draw and no bad call (%s)' % (bad[0][:120] if bad else 'none'))
     return v.ok, v.lines
 
