@@ -331,7 +331,7 @@ void psp_netplay_submit_state(uint32_t frame, const uint32_t* values, int count)
         const int64_t t = now_ms();
         static uint64_t said = 0;   // (a fight run faster than real time in a test is over before the clock says it is time)
         if (g_compared < said) said = 0;
-        if (t >= g_next_summary || g_compared >= said + 600) {
+        if (t >= g_next_summary || g_compared >= said + 300) {
             said = g_compared;
             if (g_next_summary) summary("so far");
             g_next_summary = t + 10000;
