@@ -14,7 +14,7 @@ Here the target is the NT eyelid texture (512 x 256):
   cells 256 x 128 at u 0 / 256, v 0 / 128 / 256 / 384; a single eye group's 512 x 128 cells (both eyes) are in 01a
   at u 0. Cell origins are 5-bit multiples of 16 (< 512), so a sheet holds at most 8 eye cells (4 for both eyes).
   The retail patterns are kept (names, timings); each retail cell gets a lid state from the names of the patterns that
-  show it (DEFAULT / OPEN, CLOSE / SHUT, PAIN, ANGRY, DOWN, SMILE; a BLINK's first cell is the closed one), else
+  show it (DEFAULT / OPEN / ANGRY / SMILE, CLOSE / SHUT, PAIN, DOWN; a BLINK's first cell is the closed one), else
   from the named cell of the same group that looks most like it in the retail sheet (the EX patterns). Looking aside
   (LEFT, LEFTUP, ...) is the open lid. The lips get the unused corner (480, 224, 32, 32) of the target, and their cells
   are marker cells in the second sheet (MARKERS, one solid colour per mouth shape of ntmod.mouth: the retail cells mapped
@@ -36,9 +36,10 @@ HD_LID = (2, 8)                                             # the texture-pack l
                                                             # down (a band of lashes is 256 x 14 for 4 x 1 cm: at 4 x 4 the mip its
                                                             # width asks for blurred the lashes to grey bars)
 SPARE = (480, 224, 32, 32)
-COVER = {'open': 0.0, 'angry': 0.42, 'half': 0.5, 'pain': 0.6, 'closed': 1.0}
+COVER = {'open': 0.0, 'half': 0.5, 'pain': 0.6, 'closed': 1.0}
 NAME_STATE = (('DEFAULT', 'open'), ('OPEN', 'open'), ('CLOSE', 'closed'), ('SHUT', 'closed'), ('PAIN', 'pain'),
-              ('ANGRY', 'angry'), ('DOWN', 'half'), ('SMILE', 'half'), ('LEFT', 'open'), ('RIGHT', 'open'), ('UP', 'open'))
+              ('ANGRY', 'open'), ('DOWN', 'half'), ('SMILE', 'open'),   # retail moves only the brow for these two
+              ('LEFT', 'open'), ('RIGHT', 'open'), ('UP', 'open'))
 EYE_SLOTS = [(0, 0), (0, 128), (0, 256), (0, 384), (256, 0), (256, 128), (256, 256), (256, 384)]
 BOTH_SLOTS = [(0, 0), (0, 128), (0, 256), (0, 384)]
 SHEET = re.compile(r'_\d1a(?=\.|$)')                        # a face sheet: _01a, the EX Modes' own _11a, _21a
@@ -139,6 +140,14 @@ def _states(g, retail_sheet, names=NAME_STATE, fallback='open'):
     return st
 
 
+def _both_eyes(eyes, sts):
+    """the two eyes of a pattern get one lid state, the more open one (no retail pattern winks; a guess can differ: Kefka's EX form)"""
+    other = {name: words for _, name, words in eyes[1]['pats']}
+    for _, name, words in eyes[0]['pats']:
+        for a, b in zip(*([c for c in map(_cells_of, w) if c is not None] for w in (words, other.get(name, [])))):
+            sts[0][a] = sts[1][b] = min(sts[0][a], sts[1][b], key=COVER.get)
+
+
 def lid_cells(patches, lash_rgba, q=(1, 1)):
     """patches {1: lids.make_patch, 2: ...} (prep.lids), lash_rgba the lash strip (uint8) ->
     {(eye 0 / 1, state): 256 x 128 RGBA uint8} for every state in COVER: the lid patch's picture, then the lashes of the lid's place.
@@ -234,8 +243,10 @@ def rewrite_rig(rig_bytes, cells):
     t2, n2 = _add_sheet(m, t1)                                    # the second eye's cells and the mouth markers
     sheets.append(np.zeros((512, 512, 4), np.uint8)); names.append(n2); texs.append(t2)
     report = []
-    for k, g in enumerate(eyes):
-        st = _states(g, retail)
+    sts = [_states(g, retail) for g in eyes]
+    if not both:
+        _both_eyes(eyes, sts)
+    for k, (g, st) in enumerate(zip(eyes, sts)):
         order = [s for s in COVER if s in set(st.values())] or ['open']
         slots = BOTH_SLOTS if both else EYE_SLOTS
         if len(order) > len(slots):
