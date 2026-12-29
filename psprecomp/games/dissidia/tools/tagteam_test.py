@@ -8041,7 +8041,8 @@ def check_mp_rb_firstwait(a, out):
     first pass after the restart delivers nothing. Passes when A logged the restart and the fix's "no record" line, and NETSYNC has 0 mismatches on both copies.
     PSPRECOMP_ROLLBACK_FIRSTWAIT_OLD=1 (--env) makes it fail ("a pass moved the frame counter from 600 to 600", DESYNC at frame 601)."""
     v = Verdict()
-    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0'] + list(a.env_extra)
+    env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1', 'PSPRECOMP_CLOUD=0',
+           'PSPRECOMP_ROLLBACK_DELAY_AUTO=0'] + list(a.env_extra)   # (28 Dec: on a busy PC the automatic delay had sent B's words for frame 600 before its stall: nothing to wait for)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'ffa', '--net', 'lan',
            '--slow', 'none', '--kolist', 'none', '--secs', '50', '--walk', a.walk, '--env', ' '.join(env), '--env-a', 'PSPRECOMP_ROLLBACK_TEST_RESTART=600', '--env-b', 'PSPRECOMP_TTRB_TEST_STALL=600:3500']
     r = subprocess.run(cmd, capture_output=True, text=True)
