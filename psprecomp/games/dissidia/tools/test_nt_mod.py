@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import struct
 import sys
 import tempfile
 import types
@@ -239,10 +240,15 @@ knife.model, knife.new = {'wep0': WP.Mesh(pts, lies.tri, lies.uv)}, {'wep0': lie
 straight = knife.placed('wep0')[0]
 lies.co[4:] = lies.co[4:] @ turn([1, 0, 0], 80)[0].T                   # hung as retail's
 assert np.allclose(knife.placed('wep0')[0], straight) and np.allclose(knife.placed('wep0')[1], 0) and np.linalg.norm(np.subtract(*knife.long('wep0'))) < 82
-# a scene shows the weapons its files name: none of his own (a prop is not one) puts them away for that part only
-his = {'weapons': {'items': {'sword': 'item/w_ten200_00.gmpk', 'ball': 'item/w_ten200_01.gmpk'}}, 'item': {'path': 'item/w_ten200_01.gmpk'}}
-assert SC.bare_frames(his, [(set(), 2), ({'w_ten200_00'}, 3)]).tolist() == [True] * 2 + [False] * 3
-assert SC.bare_frames(his, [({'w_ten200_01'}, 2)]).all() and SC.bare_frames(his, [({'w_ten200_00'}, 2)]) is None and SC.bare_frames({}, [(set(), 2)]) is None
+# a scene shows the weapons its file names and no other, each on NT's bone for it (a prop is not one)
+rec = lambda name, bone: name.encode().ljust(32, b'\0') + name.encode().ljust(32, b'\0') + struct.pack('<4i', 0, 0, bone, 0)
+assert SC.hangs(b'\0' * 16 + rec('p_two100_1p1c', 0xFFFF) + rec('w_two100_01', 64) + rec('w_two100_03_3p1c', 0xFFFF)) == {'w_two100_01': 64, 'w_two100_03': None}
+his = {'weapons': {'items': {'sword': 'item/w_ten200_00.gmpk', 'other': 'item/w_ten200_02_3p1c.gmpk', 'ball': 'item/w_ten200_01.gmpk'}}, 'item': {'path': 'item/w_ten200_01.gmpk'}}
+bones = {n: 100 + n for n in (21, 22, 64)}
+hang = lambda parts, items: {b: v.tolist() for b, v in SC.hung(his, items, parts, bones).items()}
+assert hang([({}, 1), ({'w_ten200_00': 22}, 2), ({'w_ten200_01': 22}, 1)], {'r_wep': 'w_ten200_00', 'l_wep': 'w_ten200_03'}) == {'r_wep': [-1, 122, 122, -1], 'l_wep': [-1] * 4}
+assert hang([({'w_ten200_00': 64}, 1), ({'w_ten200_00': None}, 1)], {'r_wep': 'w_ten200_00'}) == {'r_wep': [164, 122]}     # worn; on a clip of its own, which is the hand's
+assert hang([({'w_ten200_02': 22}, 1)], {'r_wep': 'w_ten200_00'}) == {'r_wep': [122]}                 # the scene of his other form (Cecil): what he has here
 # cloth hung from the chest goes with the hips the lower it hangs; what hangs from the head or the hips does not
 cape = SC.Retarget.__new__(SC.Retarget)
 cape.names, cape.map = {'chest': 1}, {0: 0, 1: 0, 2: 0}
@@ -259,7 +265,7 @@ rt = SC.Retarget.__new__(SC.Retarget)
 rt.idx, rt.names, rt.k = {'LeftHand': 0, 'RightHand': 1, 'bone_21': 2, 'bone_22': 3}, {'l_hand': 0, 'r_hand': 1}, 0.01
 rt.sk = types.SimpleNamespace(bones=[types.SimpleNamespace(parent=q) for q in (-1, -1, 0, 1)])
 rt.palm = {h: ([h], h, np.array([0., 0, 0, 1])) for h in (0, 1)}
-rt.reach, rt.held, rt.bare = {}, {}, None
+rt.reach, rt.held, rt.hung, rt.points = {}, {}, {}, []
 rt.weapons = {'l_wep': (None, None, (np.array([-140., 0, 0]), np.array([190., 0, 0])))}
 nt, ours = np.tile(np.eye(4), (4, 4, 1, 1)), np.tile(np.eye(4), (4, 2, 1, 1))
 nt[:, 2, :3, 3] = 0, 100, 0

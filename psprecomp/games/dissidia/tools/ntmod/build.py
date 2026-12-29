@@ -3055,19 +3055,25 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
 
 
 def held_weapons(nt, rig, recipe):
-    """{'r_wep': (*Slots.placed, Slots.long, scenes.thickness)} of the first NT weapon on each hand's bone,
-    'slots': {'r_wep': 012's part for it}"""
+    """{'r_wep': (*Slots.placed, Slots.long, scenes.thickness)} of the first NT weapon on each hand's bone, and of the others on bones of their own
+    (Firion has seven), 'slots': {'r_wep': 012's part for it}, 'items': {'r_wep': NT's name for it}"""
     from . import scenes
     from . import weapons as W
     if not recipe.get('weapons'):
         return {}
-    S, out, slots = W.Slots(rig), {}, {}
-    _fill_slots(S, {k: W.nt_weapon(m, p) for k, (m, p, _) in weapon_pictures(nt, recipe, rig).items()}, recipe['weapons'], lambda *a: None)
+    S, out, slots, items = W.Slots(rig), {}, {}, {}
+    meshes = {k: W.nt_weapon(m, p) for k, (m, p, _) in weapon_pictures(nt, recipe, rig).items()}
+    _fill_slots(S, meshes, recipe['weapons'], lambda *a: None)
+    key = {t[1]: t[2] for t in recipe['weapons']['slots'] if t[0] in ('fit', 'hold', 'double')}
     for s in sorted(S.new, key=lambda x: int(x[3:])):
         hand = W.hand_bone(S.new[s].weights)
-        if hand in ('r_wep', 'l_wep') and hand not in out and s in S.model and len(S.new[s].co) > 3 and len(S.new[s].co) == len(S.model[s].co):
-            out[hand], slots[hand] = (*S.placed(s), S.long(s), scenes.thickness(S.surface(s), *S.long(s))), s
-    out['slots'] = slots
+        if re.fullmatch(r'[lr]_wep\d?', hand) and hand not in out and s in S.model and len(S.new[s].co) > 3 and len(S.new[s].co) == len(S.model[s].co):
+            k = key.get(s) or next(k for k, m in meshes.items() if np.array_equal(m.co, S.model[s].co))
+            item = re.match(r'item/(w_[a-z]{3}\d{3}_\d+)', recipe['weapons']['items'][k])[1]
+            if hand not in scenes.WEAPONS and item in items.values():     # (Cecil's r_wep1: the same sword)
+                continue
+            out[hand], slots[hand], items[hand] = (*S.placed(s), S.long(s), scenes.thickness(S.surface(s), *S.long(s))), s, item
+    out['slots'], out['items'] = slots, items
     if recipe.get('joined') and recipe['joined'][1] in S.new:
         out['joined'] = (*S.placed(recipe['joined'][1]), S.long(recipe['joined'][1]))
     return out

@@ -692,6 +692,7 @@ CAST['two100'] = {'name': 'Firion',
  'tex': 4096,
  'skin': 'nt',
  'weapons': {'one_sheet': True, 'items': {'w_two100_0%d' % n: 'item/w_two100_0%d.gmpk' % n for n in (1, 2, 3, 5, 6, 7, 8)},
+             'scene_as': {'w_two100_00': 'w_two100_01'},    # the sword in its scabbard: NT has only its hilt there
              'slots': [('fit', 'wep0', 'w_two100_01'), ('fit', 'wep1', 'w_two100_02'), ('fit', 'wep2', 'w_two100_08'),
                        ('fit', 'wep3', 'w_two100_05'), ('fit', 'wep4', 'w_two100_07'), ('fit', 'wep5', 'w_two100_03'),
                        ('fit', 'wep6', 'w_two100_06'),
