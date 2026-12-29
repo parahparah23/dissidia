@@ -981,7 +981,7 @@ void ensure_built(const std::string& host_info_path) {
     }
     static const PspModOption kScenes{"NT Intro and Victory Scenes",
         "On: Dissidia NT's animations and camera in the intro, victory and defeat scenes of the fighters you have an NT mod of, also while its model "
-        "is turned off, and online of those another player of the match has one of. Off: the original scenes, except online with a player who has this on.",
+        "is turned off, and online of those another player of the match has one of. Off: the original scenes, except online for the fighters that a player who has this on brings.",
         "nt_scenes", true};
     const char* scenes_env = ENV_HOT("PSPRECOMP_NT_SCENES");
     const bool scenes_on = g_scenes_on = !retail_gate() && (scenes_env && scenes_env[0] ? scenes_env[0] != '0' : psp_mod_option_on(kScenes));

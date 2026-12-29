@@ -95,14 +95,13 @@ std::vector<std::pair<int, Mac>> SceneMatch::plan(const std::vector<Mac>& group)
     for (const Mac& m : group) all.push_back(&asks_.at(m).s);
     std::vector<std::pair<int, Mac>> out;
     uint32_t want = 0, no = 0;
-    bool on = false;                        // one player who wants them is enough: all see the same fight
-    for (const Self* s : all) { on = on || s->on; no |= s->blocked; for (int f : s->picks) if (f > 0 && f < 32) want |= 1u << f; }
-    if (!on) return {};
+    for (const Self* s : all) { no |= s->blocked; for (int f : s->picks) if (f > 0 && f < 32) want |= 1u << f; }
     for (int f = 1; f < 32; f++) {
         if (!((want & ~no) >> f & 1u)) continue;
-        const Self* best = nullptr;
+        const Self* best = nullptr;         // of those with the setting on: who has it off brings nothing, but sees what another one brings
         bool same = true;                   // two versions of the converter can differ in length: then 012's scenes for all
-        for (const Self* s : all) if (s->has >> f & 1u) { if (best) same = same && s->version == best->version; if (!best || s->mac < best->mac) best = s; }
+        for (const Self* s : all) if (s->on && (s->has >> f & 1u) && (!best || s->mac < best->mac)) best = s;
+        for (const Self* s : all) if (best && (s->has >> f & 1u)) same = same && s->version == best->version;
         if (best && same) out.emplace_back(f, best->mac);
     }
     return out;
