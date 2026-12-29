@@ -76,18 +76,19 @@ def hand_roll(R, hand_n, fing_n, thumb_n, hand_g, fing_g, thumb_g):
     return (np.eye(3) + sn * K + (1 - c) * K @ K) @ R1, float(np.degrees(ang))
 
 
-def build_maps(P, G, hands=None, log=None):
+def build_maps(P, G, hands=None, log=None, girth=None):
     """P(canonical source bone) / G(game bone) -> world head position. own_model._maps with girth 1. hands:
-    {'Left' / 'Right': (source knuckles, source thumb root)} (world) to turn each hand to the game's (hand_roll)."""
-    maps = {}
+    {'Left' / 'Right': (source knuckles, source thumb root)} (world) to turn each hand to the game's (hand_roll).
+    girth: {'Arm': 1.15 ...}: that segment (both sides) thicker by this much; one stretched along alone looks drawn out."""
+    maps, wide = {}, girth or {}
     an = np.array([P('Hips')[0], P('Hips')[1], P('LeftUpLeg')[2]])
     ab = np.array([G('hip')[0], G('hip')[1], G('l_femur')[2]])
     maps['Hips'] = seg_map(an, P('Neck'), ab, G('neck'))
     maps['Neck'] = maps['Hips']
     maps['Head'] = rigid_map(P('Neck'), G('neck'), np.eye(3), 1.0)
     for side, s in (('Left', 'l_'), ('Right', 'r_')):
-        maps[side + 'Shoulder'] = seg_map(P(side + 'Shoulder'), P(side + 'Arm'), G(s + 'clavicle'), G(s + 'uparm'))
-        maps[side + 'Arm'] = seg_map(P(side + 'Arm'), P(side + 'ForeArm'), G(s + 'uparm'), G(s + 'foarm'))
+        maps[side + 'Shoulder'] = seg_map(P(side + 'Shoulder'), P(side + 'Arm'), G(s + 'clavicle'), G(s + 'uparm'), wide.get('Shoulder', 1.0))
+        maps[side + 'Arm'] = seg_map(P(side + 'Arm'), P(side + 'ForeArm'), G(s + 'uparm'), G(s + 'foarm'), wide.get('Arm', 1.0))
         maps[side + 'ForeArm'] = seg_map(P(side + 'ForeArm'), P(side + 'Hand'), G(s + 'foarm'), G(s + 'hand'))
         R = _rot3(P(side + 'Hand') - P(side + 'ForeArm'), G(s + 'hand') - G(s + 'foarm'))
         if hands and side in hands:
@@ -206,6 +207,37 @@ def twist_share(co, weights, J, s, share=0.5):
         u = (t - 0.15) / 0.85
         wh = max(ws.get(hd, 0.0), share * u * u * (3 - 2 * u))
         weights[i] = {fa: 1 - wh, hd: wh}
+        n += 1
+    return n
+
+
+def shoulders(co, weights, J, s, rco, rweights, full=0.10, none=0.18, blur=0.03):
+    """the skin and clothes round a shoulder (all of it up to `full` metres from the joint, none past `none`) weighted as
+    retail skins that place: its collarbone lifts the armpit and its helper bone (*_arm_help) turns the shoulder part of
+    the way. NT's own shoulder bones, all counted as the upper arm, swung the whole shoulder up with a raised arm and
+    left the arm long and thin at its root (Vaan, hands behind his head). rco, rweights: retail's vertices. -> how many"""
+    from scipy.spatial import cKDTree
+    fam = {'chest', 'neck', 'waist'} | {q + b for q in ('l_', 'r_') for b in ('clavicle', 'arm_help', 'uparm')}
+    at = J(s + '_uparm')
+    own = [i for i, w in enumerate(rweights) if w and set(w) <= fam and np.linalg.norm(rco[i] - at) < none + 3 * blur]
+    if not own:
+        return 0
+    tree, n = cKDTree(rco[own]), 0
+    for i, w in enumerate(weights):
+        d = np.linalg.norm(co[i] - at)
+        if d >= none or not set(w) <= fam:
+            continue
+        u = max(0.0, (d - full) / (none - full))
+        f = 1.0 - u * u * (3 - 2 * u)
+        dist, k = tree.query(co[i], k=min(12, len(own)))
+        g = np.exp(-(dist ** 2 - dist.min() ** 2) / (2 * blur * blur)); g = f * g / g.sum()
+        mix = {b: (1.0 - f) * x for b, x in w.items()}
+        for x, q in zip(g, k):
+            for b, y in rweights[own[q]].items():
+                mix[b] = mix.get(b, 0.0) + x * y
+        top = sorted(mix.items(), key=lambda kv: -kv[1])[:4]
+        t = sum(x for _, x in top)
+        weights[i] = {b: x / t for b, x in top if x > 1e-4}
         n += 1
     return n
 

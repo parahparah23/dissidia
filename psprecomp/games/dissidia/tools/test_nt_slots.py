@@ -112,6 +112,12 @@ if importlib.util.find_spec('scipy'):                                           
     assert shown(0, 'open') == [True, False, False] and shown(0, 'half') == [False, True, False] and shown(0, 'closed') == [False, False, True]
     y, h = FA.LASHES[1]                                                         # a band's picture lies where the mesh samples it: one texel in
     a = cells[(0, 'half')][y:y + h, :, 3]; assert not a[0].any() and not a[-1].any() and a[1:-1, 1:-1].all() and not a[:, 0].any()
+    word = lambda u, v: (u // 16) << 2 | (v // 16) << 7                           # Zidane's ANGRY: a cell of its own for one eye, the open one for the other
+    pats = lambda ang: [(None, 'EYE_OPEN', [word(0, 0)]), (None, 'EYE_ANGRY', [word(0, ang)]), (None, 'EYE_PAIN', [word(0, 144)])]
+    st = [FA._states({'pats': pats(v), 'rect': (0, 0, 64, 48)}, None) for v in (96, 0)]
+    assert st[0][(0, 96)] == st[1][(0, 0)] == 'open' and st[0][(0, 144)] == 'pain', st
+    two = [{'pats': [(None, 'EX051', [word(0, v)])]} for v in (32, 64)]; st = [{(0, 32): 'pain'}, {(0, 64): 'open'}]   # guesses that differ: no wink
+    FA._both_eyes(two, st); assert st == [{(0, 32): 'open'}, {(0, 64): 'open'}], st
     big = FA.lid_cells({1: p}, np.full((8, 8, 4), 255, np.uint8), FA.HD_LID); U, V = FA.HD_LID     # the texture-pack size: the same picture, larger
     for k, c in cells.items():
         small = big[k][V // 2::V, U // 2::U]
