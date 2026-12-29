@@ -24,6 +24,8 @@ bool nt_scene_rig_at(const std::vector<uint8_t>& objx, uint32_t* at, uint32_t* s
 struct NtShots {
     struct Frame { float eye[3], look[3], up[3], fov, cut; };   // vertical field of view in degrees; cut: a new shot starts here
     std::map<uint32_t, std::vector<Frame>> scripts;             // 1100 the intro, 1110 the "vs" picture
+    struct Feather { float tick; uint32_t bone; };
+    std::vector<Feather> feathers;                              // in the intro, by time: a feather falls from the bone (Ultimecia, Sephiroth)
     /// The place at a motion time in ticks (1/60 s). False: none for this script.
     bool at(uint32_t script, float ticks, Frame* out) const;
 };

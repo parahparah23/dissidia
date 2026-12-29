@@ -166,6 +166,7 @@ double now_s() {
 int64_t now_ms() { return static_cast<int64_t>(now_s() * 1000.0); }
 
 float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + psp_off(a), 4); return f; }
+void wr32(uint32_t a, uint32_t v) { gw_memcpy(g_ram, g_ram + psp_off(a), &v, 4); }
 void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + psp_off(a), &f, 4); }
 
 bool ram_ok(uint32_t a, uint32_t n) { return psp_guest_user_ok(a, n); }
@@ -1011,8 +1012,77 @@ int nt_shown(const float* eye) {
     }
     return best;
 }
+// Feathers in NT's intro. 012 sheds them at the times of its own motion, and its feathers stand still while the scene is held. NT's scene has a set of
+// its own, let go as NT's wings sweep (NtShots::feathers), drawn in place of the game's. It takes the game's place in memory only for the length of a
+// call, random numbers included, so the game's own feathers (replays, online) go on as if it were not there.
+constexpr uint32_t kFeathers = 40u, kFeatherSize = 0x60u, kEffectRandom = 0x09AFB89Cu;
+struct NtFeathers {
+    uint32_t actor = 0;                     // the fighter whose scene is shown; 0: none
+    float last = -1.f;                      // motion time up to which feathers were let go
+    uint32_t first = 0, count = 0, random = 0x4E54u;
+    uint8_t set[kFeathers * kFeatherSize] = {};
+} g_ntf;
+uint32_t nt_pool() { const uint32_t e = rd32(0x089D4DC8u), p = e + 0x4E0u; return ram_ok(e, 0x500) && rd32(p) && ram_ok(rd32(p + 8u), kFeathers * kFeatherSize) ? p : 0u; }
+template <class F> void nt_feathers_do(recomp_context* ctx, F&& f) {
+    const uint32_t p = nt_pool();
+    if (!p) return;
+    static uint8_t game[sizeof g_ntf.set];
+    uint8_t* mem = g_ram + psp_off(rd32(p + 8u));
+    const uint32_t at = rd32(p + 12u), n = rd32(p + 16u), random = rd32(kEffectRandom);
+    std::memcpy(game, mem, sizeof game); gw_memcpy(g_ram, mem, g_ntf.set, sizeof game);
+    wr32(p + 12u, g_ntf.first); wr32(p + 16u, g_ntf.count); wr32(kEffectRandom, g_ntf.random);
+    const recomp_context in = *ctx;
+    ctx->r[29] -= 0x100;
+    f(p);
+    *ctx = in;
+    std::memcpy(g_ntf.set, mem, sizeof game); gw_memcpy(g_ram, mem, game, sizeof game);
+    g_ntf.first = rd32(p + 12u); g_ntf.count = rd32(p + 16u); g_ntf.random = rd32(kEffectRandom);
+    wr32(p + 12u, at); wr32(p + 16u, n); wr32(kEffectRandom, random);
+}
+FuncPtr g_orig_feathers = nullptr, g_orig_feathers_draw = nullptr, g_orig_ripple = nullptr; bool g_ntf_in = false;
+/// The fighter whose NT intro is shown now (0: none).
+void nt_feathers_of(uint32_t a, const dissidia::NtShots* shots) {
+    if (!shots || shots->feathers.empty()) a = 0;
+    if (a != g_ntf.actor) { g_ntf = {}; g_ntf.actor = a; }
+}
+void nt_feathers_step(uint8_t* rdram, recomp_context* ctx) {
+    const int side = !g_ntf.actor ? -1 : g_ntf.actor == nt_actor(0) ? 0 : g_ntf.actor == nt_actor(1) ? 1 : -1;
+    const dissidia::NtShots* shots = side < 0 || nt_script(g_ntf.actor) != 1100u ? nullptr : dissidia_nt_shots(uint32_t(side));
+    if (!shots) { g_ntf.actor = 0; return; }
+    const float mt = rdf(g_ntf.actor + 0x1A8u);
+    g_ntf_in = true;
+    nt_feathers_do(ctx, [&](uint32_t pool) {
+        const recomp_context at = *ctx;
+        if (FuncPtr shed = psp_dispatch_probe_lookup(0x08854B14u))
+            for (const auto& f : shots->feathers) if (f.tick > g_ntf.last && f.tick <= mt) {
+                ctx->r[4] = (int32_t)pool; ctx->r[5] = (int32_t)g_ntf.actor; ctx->r[6] = (int32_t)f.bone;
+                shed(rdram, ctx);
+                *ctx = at;
+            }
+        ctx->r[4] = (int32_t)pool;
+        g_orig_feathers(rdram, ctx);
+    });
+    g_ntf_in = false;
+    g_ntf.last = mt;
+    static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
+    if (lg) std::fprintf(stderr, "[NTSCENES] feathers mt %.0f: %u in the air, first at %.2f %.2f %.2f\n", mt, g_ntf.count, *reinterpret_cast<float*>(g_ntf.set + g_ntf.first * kFeatherSize + 16), *reinterpret_cast<float*>(g_ntf.set + g_ntf.first * kFeatherSize + 20), *reinterpret_cast<float*>(g_ntf.set + g_ntf.first * kFeatherSize + 24));
+}
+// FUN_08854FAC / FUN_08855438 (pool): one step of the feathers / draw them. FUN_0885AD38: a ripple where one lands on water, the game's own state.
+void nt_feathers(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    g_orig_feathers(rdram, ctx);
+    if (g_ntf.actor) nt_feathers_step(rdram, ctx);
+}
+void nt_feathers_draw(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    if (!g_ntf.actor) { g_orig_feathers_draw(rdram, ctx); return; }
+    nt_feathers_do(ctx, [&](uint32_t) { g_orig_feathers_draw(rdram, ctx); });
+}
+void nt_ripple(uint8_t* rdram, recomp_context* ctx) { if (!g_ntf_in) g_orig_ripple(rdram, ctx); }
+
 bool nt_frame(const float* ev, float* E, float* F, float* fov) {
     const uint32_t ph = battle_flow_phase();
+    if (g_ntf.actor && (ph == 0xFFFFu || ph >= 3u)) g_ntf.actor = 0;
     if (ph == 0xFFFFu || ph >= 3u) return false;
     const int side = nt_shown(ev);
     if (side < 0) return false;
@@ -1020,6 +1090,7 @@ bool nt_frame(const float* ev, float* E, float* F, float* fov) {
     if (script != 1100u && script != 1110u) return false;
     const dissidia::NtShots* shots = dissidia_nt_shots(uint32_t(side)); dissidia::NtShots::Frame f;
     const float mt = rdf(a + 0x1A8u);
+    nt_feathers_of(script == 1100u ? a : 0u, shots);
     if (!shots || !shots->at(script, mt, &f)) return false;
     float ax[3][3], p[3];
     if (!rdvec(a + 0x30u, p)) return false;
@@ -1036,8 +1107,10 @@ bool nt_frame(const float* ev, float* E, float* F, float* fov) {
     *fov = f.fov;
     g_nt_up_on = !psp_vr::headset();   // (a leaning world makes the wearer sick)
     static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
-    if (lg) std::fprintf(stderr, "[NTSCENES] age %.0f side %d script %u mt %.1f other %u/%.1f hold %d eye %.2f %.2f %.2f look %.2f %.2f %.2f fov %.1f game eye %.2f %.2f %.2f\n", dissidia_battle_age(), side, script, mt,
-                         nt_actor(1u - uint32_t(side)) ? nt_script(nt_actor(1u - uint32_t(side))) : 0u, nt_actor(1u - uint32_t(side)) ? rdf(nt_actor(1u - uint32_t(side)) + 0x1A8u) : 0.f, g_nt_held != 0, E[0], E[1], E[2], F[0], F[1], F[2], f.fov, ev[0], ev[1], ev[2]);
+    float ylo, yhi, body[5] = {};
+    if (lg && dissidia_tagteam_body(a, &ylo, &yhi, body)) std::fprintf(stderr, "[NTSCENES] mt %.1f head %.5f %.5f %.5f\n", mt, body[2], body[3], body[4]);
+    if (lg) std::fprintf(stderr, "[NTSCENES] age %.0f side %d script %u mt %.1f other %u/%.1f hold %d eye %.2f %.2f %.2f look %.2f %.2f %.2f fov %.1f at %.4f %.4f %.4f game eye %.2f %.2f %.2f\n", dissidia_battle_age(), side, script, mt,
+                         nt_actor(1u - uint32_t(side)) ? nt_script(nt_actor(1u - uint32_t(side))) : 0u, nt_actor(1u - uint32_t(side)) ? rdf(nt_actor(1u - uint32_t(side)) + 0x1A8u) : 0.f, g_nt_held != 0, E[0], E[1], E[2], F[0], F[1], F[2], f.fov, p[0], p[1], p[2], ev[0], ev[1], ev[2]);
     return true;
 }
 void nt_hold_end() { if (g_nt_held) { g_nt_held = 0; dissidia_pause_match(0, 0.f); dissidia_hold_flow(false); } }
@@ -1356,6 +1429,7 @@ void dissidia_cam_nearfade(uint8_t* rdram, recomp_context* ctx) {
 }
 
 }  // namespace
+void dissidia_nt_feathers_held(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; if (g_ntf.actor && g_orig_feathers) nt_feathers_step(rdram, ctx); }   // framerate.cpp: while the intro is held
 
 // Split screen, a drawn-only frame (framerate.cpp, before its tasks): the game updates its camera on gameplay frames only,
 // but this frame shows the next player's view. The last steps of the update (FUN_08B3CA24) are made for it: SetEye,
@@ -1438,6 +1512,10 @@ void dissidia_camera_install(uint8_t* rdram) {
         psp_dispatch_register(0x08894B64u, vr_stage_cull);
     psp_dispatch_register(CAM_SETEYE, dissidia_cam_seteye);
     if ((g_orig_lookat = psp_dispatch_probe_lookup(0x0885E860u))) psp_dispatch_register(0x0885E860u, nt_lookat);
+    g_orig_feathers = psp_dispatch_probe_lookup(0x08854FACu); g_orig_feathers_draw = psp_dispatch_probe_lookup(0x08855438u); g_orig_ripple = psp_dispatch_probe_lookup(0x0885AD38u);
+    if (g_orig_feathers && g_orig_feathers_draw && g_orig_ripple) {
+        psp_dispatch_register(0x08854FACu, nt_feathers); psp_dispatch_register(0x08855438u, nt_feathers_draw); psp_dispatch_register(0x0885AD38u, nt_ripple);
+    }
     if ((g_orig_names = dissidia_ovl_battle_lookup(0x08B1114Cu))) psp_dispatch_register(0x08B1114Cu, nt_names);
     if ((e = std::getenv("PSPRECOMP_LATE_CAMERA_ROOM")) && e[0]) g_late_room = std::fmin(std::fmax(static_cast<float>(std::atof(e)) * 0.01f, 0.f), 1.f);
     if (g_free && g_late_on) ge_draw_set_late_view(late_view);

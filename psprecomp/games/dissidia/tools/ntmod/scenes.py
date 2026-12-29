@@ -111,6 +111,13 @@ def in_view(sk, head, cams, bodies):
     return (ok.mean() + 2 * ok[-n // 3:].mean()) / 3
 
 
+def fine(m):
+    """a motion with its keys as 32-bit floats: 012's 16-bit ones step by up to 1 mm and 0.06 degrees, which shakes in NT's close-ups"""
+    for f in m.fcurves:
+        f.raw_flags &= ~0x80
+    return m
+
+
 def cuts(lengths, n):
     """the frames to write for shots of these lengths, n frames in all -> (source frames, their times): a shot's last picture stays until
     just before the next one's first, so nothing is blended across a cut"""
@@ -269,7 +276,8 @@ class Retarget:
             R[np.any(size[:, i] < 1e-6, axis=1)] = np.eye(3)
             tracks[i] = loc[:, i, :3, 3], quats(R), size[:, i]
         header = _header(name)
-        m = build_motion(name, times, tracks, 30.0, like.extra, header, float(loop), end, tol_t=3e-4, tol_r=8e-4, tol_s=1e-3)
+        m = build_motion(name, times, tracks, 30.0, like.extra, header, float(loop), end, tol_t=5e-5, tol_r=1e-4, tol_s=1e-3)
+        fine(m)
         for b in like.bindings:
             if b.bone == step:
                 m.bindings.append(Binding(step, b.command, b.index, len(m.fcurves)))
@@ -289,12 +297,44 @@ def _header(name):
     return struct.pack('<II', 16 + len(raw), 16 + len(raw)) + raw
 
 
-def shot_table(shots):
-    """{script: (eye, rotation, field of view, look-at, cuts)} -> p_<code>.shots (NtShots::Frame in runtime/nt_scenes.h)"""
+def feather_bones(objx, motion_index):
+    """the bones 012's motion sheds feathers from (event 0x072C: Ultimecia, Sephiroth), the ones only for EX Mode left out"""
+    import json
+    import os
+    import tempfile
+    import charmod_objx
+    with tempfile.TemporaryDirectory() as d:
+        charmod_objx.unpack(objx, d)
+        path = os.path.join(d, 'timelines', '%03d.json' % motion_index)
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            events = json.load(f)['ranged']
+    return sorted({b for e in events if e['op'] == 'feathers' and not e['args'][4] for b in e['args'][:4] if b < 1000})
+
+
+def feathers(ch, m, bones, at, every=1.0, still=0.5):
+    """[(tick, bone)]: NT has no feathers here and 012's are timed to 012's motion, so each bone loses one for `every` metre it sweeps (its tip,
+    0.3 m out; slower than `still` m/s does not count, nor the jump at a cut)"""
+    t = np.arange(int(m.frame_end) + 1)
+    w, out = motion.poses(ch, m, t.astype(float)), []
+    for k, b in enumerate(bones):
+        way = np.linalg.norm(np.diff(w[:, b, :3, 3] + 0.3 * w[:, b, :3, 0], axis=0), axis=1)
+        way[way * 30 < still] = 0
+        way[[c - 1 for c in at if c <= len(way)]] = 0
+        steps = np.floor(np.cumsum(way) / every + k / len(bones))       # (the bones take turns)
+        out += [(2.0 * (i + 1), b) for i in np.nonzero(np.diff(steps, prepend=np.floor(k / len(bones))) > 0)[0]]
+    return sorted(out)
+
+
+def shot_table(shots, shed=()):
+    """{script: (eye, rotation, field of view, look-at, cuts)}, the intro's feathers -> p_<code>.shots (NtShots in runtime/nt_scenes.h)"""
     out = [b'NTSH', struct.pack('<I', len(shots))]
     for script, (eye, R, fov, look, at) in sorted(shots.items()):
         cut = np.isin(np.arange(len(eye)), at)
         out += [struct.pack('<II', script, len(eye)), np.c_[eye, look, R[:, :, 1], fov, cut].astype('<f4').tobytes()]
+    if shed:
+        out += [b'FEAT', struct.pack('<I', len(shed)), *(struct.pack('<fI', t, b) for t, b in shed)]
     return b''.join(out)
 
 
@@ -315,10 +355,10 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
     r = Retarget(sk, recipe, ch, hand_points, weapons)
     m = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
     alias = {'for101': ('for101', 'for100')}.get(m, (m,))    # (Cecil: the Paladin's events, the Dark Knight's where he has none)
-    pick, done, shot, drawn = script_motions(objx), [], {}, {}
+    pick, done, shot, drawn, views, shed = script_motions(objx), [], {}, {}, [], []
     eye_bone = next(i for i, b in enumerate(cam.bones) if b.name == 'camera_include')
 
-    def view(name, clips, start, end, loop):
+    def view(name, clips, start, end, loop, tol):
         like = next(x for x in cam.motions if x.name == name)
         src, times = cuts([c.frames for c in clips], sum(c.frames for c in clips))
         on = (times >= start) & (times < (end or np.inf))
@@ -326,8 +366,8 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         times = times[on] - start
         S = np.ones((len(eye), 3))
         S[:, 2] = fov
-        shot[name] = build_motion(name, times, {eye_bone: (eye, quats(R), S)}, 30.0, like.extra, like.header,
-                                  float(loop), float(times[-1]), tol_t=1e-3, tol_r=2e-4, tol_s=1e-2)
+        shot[name] = fine(build_motion(name, times, {eye_bone: (eye, quats(R), S)}, 30.0, like.extra, like.header,
+                                       float(loop), float(times[-1]), tol_t=2 * tol, tol_r=tol, tol_s=1e-2))
 
     def part(events):
         """the version of a scene's part that shows the fighter best (the first of equals) -> its camera and body clips"""
@@ -364,14 +404,22 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
             M = r.away(like, np.arange(len(eye))) if 'trans_include' in r.names else np.tile(np.eye(4), (len(eye), 1, 1))
             move = lambda v: np.einsum('nij,nj->ni', M[:, :3, :3], v) + M[:, :3, 3]
             drawn[script] = move(eye), M[:, :3, :3] @ R, fov, move(look), np.cumsum([c.frames for c in cams])[:-1]
+            if script == INTRO:
+                shed = feathers(ch, done[-1], feather_bones(objx, pick[script]), drawn[script][-1])
         else:
-            view(CAMERAS[script], cams, 0, None, loop)
-    new = with_motions(cam, [shot.get(x.name, x) for x in cam.motions]) if shot else None
-    if new is not None and len(new) > len(rig):               # the runtime puts it in the place of 012's
+            views.append((CAMERAS[script], cams, 0, None, loop))
+    new = None
+    for tol in (1e-4, 2e-4, 4e-4, 8e-4):                       # as fine as fits: the runtime puts it in the place of 012's
+        for v in views:
+            view(*v, tol)
+        new = with_motions(cam, [shot.get(x.name, x) for x in cam.motions]) if shot else None
+        if new is None or len(new) <= len(rig):
+            break
+    if new is not None and len(new) > len(rig):
         log('scenes: the camera rig is too big (%d > %d bytes): 012 keeps its scenes' % (len(new), len(rig)))
         return [], None, b''
-    log('scenes: %d motions, camera rig %d of %d bytes' % (len(done), len(new or b''), len(rig)))
-    return done, new, shot_table(drawn)
+    log('scenes: %d motions, camera rig %d of %d bytes (keys within %g)' % (len(done), len(new or b''), len(rig), tol))
+    return done, new, shot_table(drawn, shed)
 
 
 def add_to(body, motions):

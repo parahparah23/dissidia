@@ -2514,6 +2514,9 @@ void net_task_hook(uint8_t* rdram, recomp_context* ctx) {
 // fighters does not hold it. While partners' banters play in it (g_pre_hold) the list runs with the (4, 4) pause filter
 // plus the object manager family (0x0884 1xxx) and the camera manager's tasks. PSPRECOMP_TAGTEAM_BANTERHOLD=0: no hold.
 bool g_hold_flow = false; float g_hold_dt = 0.f;
+}
+void dissidia_nt_feathers_held(uint8_t* rdram, recomp_context* ctx);   // camera.cpp: NT's intro is held, its feathers fall on
+namespace {
 // The battle-scene tasks left out of drawn-only frames although they run while paused (flags & 4): they change gameplay (see task_run_hook).
 // rb_journal.cpp uses the same list: a pause-filter task not in it only draws, and the lines it writes are presentation (never patched by a resync).
 const std::vector<uint32_t>& l30_skip_list() {
@@ -2565,6 +2568,7 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
         g_hold_dt = rdf(FRAME_STEP); wrf(FRAME_STEP, 0.0f);   // (the camera manager's own shot track advances by the global step: held too; the banter's fighter is given it back in actor_dt_hook)
         g_orig_task_run(rdram, ctx);
         wrf(FRAME_STEP, g_hold_dt);
+        dissidia_nt_feathers_held(rdram, ctx);   // (with the frame's step again)
         for (auto& sv : saved) w32(sv.first + 40u, sv.second);
         return;
     }

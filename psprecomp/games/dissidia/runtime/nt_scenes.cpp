@@ -95,6 +95,14 @@ NtShots nt_scene_shots(const std::string& path) {
             if (!(r.fov > 1.f && r.fov < 170.f)) return {};
         }
     }
+    if (d.size() - at >= 8 && std::memcmp(&d[at], "FEAT", 4) == 0) {
+        const uint32_t n = u32(&d[at + 4]);
+        at += 8;
+        if (n > (d.size() - at) / sizeof(NtShots::Feather)) return {};
+        s.feathers.resize(n);
+        if (n) std::memcpy(s.feathers.data(), &d[at], n * sizeof(NtShots::Feather));
+        for (const auto& r : s.feathers) if (!std::isfinite(r.tick) || r.bone >= 128u) return {};
+    }
     return s;
 }
 

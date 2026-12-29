@@ -241,6 +241,12 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   end, so one frame more moved Ultimecia 2 mm. Of 22 fighters only her 1110 has such a step.
 - The player's line, which 012 loads but plays only in the quick intro, is started with his name plate in the long one (`nt_names`, offline).
 - The quick intro and the "vs" picture are NT's character select clip `decide`.
+- **Keys are 32-bit floats** (`scenes.fine`), 012's own are 16-bit: their rounding (1 mm, 0.06 degrees) shook Ultimecia's head by 0.5 mm a frame, up to 2.2, which NT's
+  17 degree lens shows. Now 0.035 mm, measured in the running game (`[NTSCENES] mt .. head ..` lines). The camera rig takes the place of 012's, so its keys are as fine as fit there.
+- **Feathers** (event 0x072C, only Ultimecia and Sephiroth in the intro): NT's event files list none. 012's are timed to 012's motion and stood still during the hold. `.shots`
+  ends with a list `FEAT` (tick, bone), one for each metre a wing sweeps; `nt_feathers*` in camera.cpp plays it as a set of its own that takes the place of the game's
+  in memory only for the length of a call, random numbers included. The game's own go on unseen: replays and online stay in step.
+- **NT's motions also play on 012's own models** (same skeleton): the motions go after the model's own as on ours (tried with Ultimecia: 104 KB the intro, 35 KB the "vs" pose).
 - Check after a change: a Battle Replay with an NT fighter must end with `[REPLAY] over at frame N of N` with the scenes on (`PSPRECOMP_REPLAY_PLAY`, [battle-replay.md](battle-replay.md)).
   `PSPRECOMP_NT_SCENES_LOG=1` prints the drawn camera, `PSPRECOMP_NT_SCENES=0/1` overrides the setting.
 

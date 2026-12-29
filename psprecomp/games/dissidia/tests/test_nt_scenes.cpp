@@ -48,6 +48,13 @@ int main() {
     assert(n3.at(1100, 1.f, &f) && f.eye[0] == 1.f && f.fov == 25.f && f.up[1] == 1.f);
     assert(n3.at(1100, 3.f, &f) && f.eye[0] == 2.f && n3.at(1100, 4.f, &f) && f.eye[0] == 9.f && n3.at(1100, 500.f, &f) && f.eye[0] == 9.f);
     assert(!n3.at(1110, 0.f, &f) && !n3.at(1100, -1.f, &f));
+    Bytes fe = t;   // with feathers after the camera
+    for (uint32_t x : {0x54414546u, 1u}) for (int i = 0; i < 4; i++) fe.push_back(uint8_t(x >> 8 * i));
+    { const float tick = 60.f; const uint32_t bone = 47; uint8_t r[8]; std::memcpy(r, &tick, 4); std::memcpy(r + 4, &bone, 4); fe.insert(fe.end(), r, r + 8); }
+    save("nt_scenes_test.shots", fe);
+    const auto nf = dissidia::nt_scene_shots("nt_scenes_test.shots");
+    assert(nf.scripts.size() == 1 && nf.feathers.size() == 1 && nf.feathers[0].tick == 60.f && nf.feathers[0].bone == 47);
+    save("nt_scenes_test.shots", Bytes(fe.begin(), fe.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
     save("nt_scenes_test.shots", Bytes(t.begin(), t.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
     save("nt_scenes_test.shots", shots({{NAN, 0, 0, 0, 0, 1, 0, 1, 0, 20, 0}})); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
     std::remove("nt_scenes_test.shots");
