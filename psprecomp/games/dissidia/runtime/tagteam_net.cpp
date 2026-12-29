@@ -1380,6 +1380,13 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         static uint32_t lg = ~0u; if (lg != dissidia_tagteam_battle_gen()) { lg = dissidia_tagteam_battle_gen(); std::fprintf(stderr, "[TTLOCK] frame %u: waiting for the host's netcode choice\n", g_F); }
         ctx->r[2] = 1; return; }   // the start barrier (above): a plain wait, no net pause countdown
     auto drivers_here = [&]() {   // every driver's word for frame F is here (else: who is missing)
+        // test (MISPREDICT_INTRO): in an intro timer's own frame the other players' words count as late for 50 ms
+        static const bool late_intro = ENV_HOT("PSPRECOMP_TTRB_MISPREDICT_INTRO") != nullptr;
+        if (late_intro && rbt && g_rb_from == 0xFFFFFFFFu && dissidia_tagteam_rb_intro_fire()) {
+            static uint32_t lf = 0xFFFFFFFFu; static std::chrono::steady_clock::time_point lt;
+            if (lf != g_F) { lf = g_F; lt = std::chrono::steady_clock::now(); std::fprintf(stderr, "[TTRB] test: frame %u, an intro timer's own: the other words count as late for 50 ms\n", g_F); }
+            if (std::chrono::steady_clock::now() - lt < std::chrono::milliseconds(50)) return false;
+        }
         for (int s = 0; s < MAX_STREAMS; s++) {
             Mac m; if (!driver_at(s, g_F, &m)) continue;
             const Ring* r = ring_of(m); if (!r || !r->has(g_F)) { missing = m; return false; }
@@ -1394,7 +1401,6 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     // The lead frames of an intro timer are not guessed (see dissidia_tagteam_rb_intro_fire): their words are waited
     // for in the pass
     const bool intro_lead = rbt && !dissidia_tagteam_rb_intro_fire_old() && dissidia_tagteam_rb_intro_due() && !dissidia_tagteam_rb_intro_fire();
-    if (ready && !outside && settled && !intro_lead && !drivers_here() && rbt && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor < g_rb_max && predictable(g_F)) predicted = true;   // rollback: go on with a guess
     // (outside a root pass: every earlier word real too, and no re-simulation pending - a pending one is taken by the
     // next loading pass, so this answers 'wait' at once) the same strict form while a match-ending finish may start
     // (dissidia_tagteam_rb_finish_near): the frames before it are corrected before it runs
@@ -1404,6 +1410,10 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     // real and nothing pending first
     const bool tagin_due = rbt && dissidia_tagteam_tagin_due(g_F);
     const bool strict = outside || fin_near || intro_due || tagin_due;
+    // A strict frame is never guessed itself: the word of an intro line's or a tag-in's own frame, late, was guessed,
+    // and the correction played the line again. PSPRECOMP_TTRB_STRICT_GUESS_OLD=1 = old.
+    static const bool strict_guess_old = ENV_HOT("PSPRECOMP_TTRB_STRICT_GUESS_OLD") != nullptr;
+    if (ready && !outside && (!strict || strict_guess_old) && settled && !intro_lead && !drivers_here() && rbt && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor < g_rb_max && predictable(g_F)) predicted = true;   // rollback: go on with a guess
     // (MISPREDICT test aids) a deliberately wrong guess stands for a late word: a strict frame waits for every earlier word, so that word is "in" now and its rollback is due
     if (strict && g_mp_pend != 0xFFFFFFFFu) { g_rb_from = std::min(g_rb_from, g_mp_pend); g_mp_pend = 0xFFFFFFFFu; }
     if (strict) hold_promote();
@@ -1425,7 +1435,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         // meanwhile. PSPRECOMP_TTLOCK_SHORTWAIT_MS (default 25, 0 = no short wait).
         const auto t0 = std::chrono::steady_clock::now(); auto sent = t0;
         const Mac late_one = missing;   // the player whose word is not here
-        wreason = !rbt ? WR_LOCKSTEP : outside ? WR_OUTSIDE : !settled ? WR_EVENT : intro_lead ? WR_INTRO : (fin_near || intro_due) ? WR_STRICT : !dissidia_rb_predict_ok(g_rb_floor) ? WR_BARRIER
+        wreason = !rbt ? WR_LOCKSTEP : outside ? WR_OUTSIDE : !settled ? WR_EVENT : intro_lead ? WR_INTRO : (fin_near || intro_due || (tagin_due && !strict_guess_old)) ? WR_STRICT : !dissidia_rb_predict_ok(g_rb_floor) ? WR_BARRIER
                 : g_F - g_rb_floor >= g_rb_max ? WR_DEPTH : !predictable(g_F) ? WR_UNHEARD : WR_OTHER;
         struct WaitWhy { int& r; std::chrono::steady_clock::time_point a = std::chrono::steady_clock::now(); ~WaitWhy() { const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); g_ww_ms[r] += ms; if (r == WR_EVENT) { auto& e = g_ww_event[dissidia_tagteam_rb_unsettled_why()]; e.first++; e.second += ms; } } } wait_why_{wreason};
         ready = false;
@@ -1527,7 +1537,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
                              dissidia_tagteam_rb_unsettled(), dissidia_rb_predict_ok(g_rb_floor), g_rb_floor, g_F - g_rb_floor + mp_depth() < g_rb_max); } }
             // (PSPRECOMP_TTRB_MISPREDICT_INTRO=1: only in the frames around a call-in's intro line timers, and never in a frame delivered strictly for one: mp_rb_intro_replay)
             static const bool mp_intro = ENV_HOT("PSPRECOMP_TTRB_MISPREDICT_INTRO") != nullptr;
-            if (mp && rbt && !outside && (tmp.rel ? g_F == mp : g_F % mp == 0) && (!mp_ko || dissidia_tagteam_slot_hp0()) && (!mp_intro || (dissidia_tagteam_rb_intro_window() && !dissidia_tagteam_rb_intro_due())) && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
+            if (mp && rbt && !outside && (!strict || predicted) && (tmp.rel ? g_F == mp : g_F % mp == 0) && (!mp_ko || dissidia_tagteam_slot_hp0()) && (!mp_intro || (dissidia_tagteam_rb_intro_window() && (!dissidia_tagteam_rb_intro_due() || predicted))) && (!one || dissidia_tagteam_roster_host()) && driver_at(s, g_F, &m) && !(m == g_me) && !dissidia_tagteam_rb_unsettled() && dissidia_rb_predict_ok(g_rb_floor) && g_F - g_rb_floor + mp_depth() < g_rb_max) {
                 const Word guess = w ^ 0x4000u;   // (triangle: a guard / dodge press that was not there, or one that was missed)
                 // (a frame that is already played on a guess - the word is late for real - gets the wrong guess too: the real word's arrival makes the rollback, at the real
                 // depth; before, the test went quiet as soon as the copy ran on guesses: ttone4 same_lan, nothing after frame 497)

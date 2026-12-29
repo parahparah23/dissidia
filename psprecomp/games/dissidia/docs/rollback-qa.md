@@ -187,6 +187,9 @@ Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every f
   pending), like the HP-0 finish (`[TTLOCK] frame N: an intro line is due: lock step with every earlier word real`). `PSPRECOMP_TTRB_INTRO_STRICT_OLD=1` = old;
   `PSPRECOMP_TTRB_INTRO_LEAD=<frames>` (2). Check: `mp_rb_intro_replay` (FFA lan, extras KO'd at 22 s, `TTRB_MISPREDICT=1` + new `TTRB_MISPREDICT_INTRO=1`
   (mispredict only in the intro window) + `MISPREDICT_DEPTH=4`: no `intro line playing (in a re-simulated pass)`; the opt-out logs exactly that).
+  29 Dec: the timer's own frame could still be guessed when the other player's word was late (only the lead frames were kept from it), and the correction played the line
+  again; the same held for the frame of a deferred tag-in. No strict frame is guessed now (`tagteam_net.cpp`; `PSPRECOMP_TTRB_STRICT_GUESS_OLD=1` = old). `MISPREDICT_INTRO` holds
+  the other words back for 50 ms in that frame.
 - **`mode_rb0_0` / `mode_rb0_100` `checks_ran` 0: the test was wrong.** Lock step logs no per-check line, only `[NETLINK] frame N: K checks agreed, W frames waited`
   every 900 frames; the suite now takes the largest K for `ROLLBACK=0` runs (`RBQA_LSCHECKS_OLD=1` = old count).
 - **`det_force_barrier` `forced_rollbacks_ran` 0: the test was wrong.** A 1-on-1 fight has no loading barrier since the rollback engine starts at battle phase 3
@@ -199,6 +202,7 @@ Release run: `~/dissidia/fullreg_1211/rollback_ffa`, `.../rollback_1v1`. Every f
   real hit ends the match through the retail chain), `TTRB_MISPREDICT=1` + `MISPREDICT_KO=1` + `DEPTH=4`: results agree, NETSYNC 0, no frame guessed between the
   KO and the end of the rollback engine). Caveat: whether a frame is delivered between phase 4 and the engine's end depends on timing (1 frame in r1, 0 in the
   test runs so far), so the opt-out does not fail this check reliably; it guards the path, not the race.
+  29 Dec: `TEST_HEAL=2` in both finish checks: slot 1's CPU partner lands the last hit; felled early, nobody hit the fighter at HP 1 for 240 s.
 - **`fault_corrupt_300` (and the game error loop / B freeze of the old Known failures 3): four resync defects.** Found with `RS_PATCHLOG` and a lock-step writer
   census (`PSPRECOMP_RB_CENSUS`, decoded per line from `<file>.bin`):
   1. *Learning while split.* The by-design differences are learned twice at planned frames (first + 40, first + 160, ~263 and ~383) assuming the copies agree;

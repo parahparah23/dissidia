@@ -20382,6 +20382,8 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     if (g_bs && g_nextra && tt_getenv_("PSPRECOMP_TAGTEAM_TEST_HEAL")) {   // test aid: the living fighters' damage goes back to 0 every frame, so a forced fight lasts (a KO mark stays)
         uint32_t f[6]; const int nf = all_fighters(f); for (int i = 0; i < nf; i++) if (const uint32_t st = rd(f[i] + 0x52Cu); alive(f[i]) && !g_ko_mark.count(f[i]) && ok(st, 0x40) && rd(st + 0x8u)) { wr(st + 0x8u, 0u); wr(st + 0x20u, 0u); wr(st, rd(st) & 0xFFFFu); } }
+    if (g_bs && g_nextra) if (const char* e = tt_getenv_("PSPRECOMP_TAGTEAM_TEST_HEAL"); e && e[0] == '2' && dissidia_battle_age() < 18.f * 60.f) {   // =2: the starting fighters also have 30000 HP, so no single hit fells one
+        uint32_t f[6]; const int nf = all_fighters(f); for (int i = 0; i < nf; i++) if (const uint32_t st = rd(f[i] + 0x52Cu); alive(f[i]) && ok(st, 0x40)) wr(st + 0xCu, 30000u); }
     if (g_bs && g_nextra) if (const char* ev = tt_getenv_("PSPRECOMP_TAGTEAM_CHASE2_EVENT")) { g_ram = rdram; g_ctx = ctx; chase2_event(ev); }
     if (g_bs && g_log && tt_getenv_("PSPRECOMP_TAGTEAM_CHASECHK")) {   // debug: every 2 s each fighter's chase leftovers (+1457 bit 0x80, speed factor 0 at +0x1250) and script
         static float nx = 0; const float t = dissidia_battle_age(); if (t < nx - 240.f) nx = 0;
