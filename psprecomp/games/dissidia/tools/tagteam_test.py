@@ -1530,7 +1530,7 @@ def mp_chase(mode='team2', env=(), env_a=(), env_b=(), want=None, secs=45):
         cmd = [sys.executable, os.path.join(here, 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--mode', mode, '--net', 'lan', '--slow', 'none', '--kolist', 'none', '--lpress', 'none', '--secs', str(secs), '--min-frames', '300',
                '--hands-off', '17']   # (28 Dec: a pad's hit KO'd a 935 HP team mate at 15.5 s, before the chases at 16 s: no second pair)
         if env_b: cmd += ['--env-b', ' '.join(env_b)]
-        cmd += ['--slot', str(lock[0]), '--out', out, '--env', ' '.join(CHASE2_ENV + list(env) + list(a.env_extra))]
+        cmd += ['--slot', str(lock[0]), '--out', out, '--env', ' '.join(CHASE2_ENV + ['PSPRECOMP_TAGTEAM_TEST_HEAL=3'] + list(env) + list(a.env_extra))]   # (=3: a 935 HP fighter fell to one hit before the pairs, 29 Dec)
         if env_a: cmd += ['--env-a', ' '.join(env_a)]
         r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MPD_ALLOW_RESYNC='1') if want else None)
         lock[1].close()
