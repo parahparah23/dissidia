@@ -198,7 +198,7 @@ def battle_until(c, at, t0, over=lambda: False):
         time.sleep(min(poll, max(0.02, at - now)) if now is not None else poll)
 
 
-REAL_TIME = re.compile(r'LAG|GE_SLOW|TV_DELAY|SLOWMO|NET_LOSS')   # switches that count real milliseconds: such a match keeps the normal speed
+REAL_TIME = re.compile(r'LAG|GE_SLOW|TV_DELAY|SLOWMO|NET_LOSS|MENUFPS')   # switches that count real milliseconds or pictures per second: such a match keeps the normal speed
 XF = 1   # how many times real time the match runs now
 WINDOWS = []   # (from, to) in seconds of battle: a script presses something there, so the match runs at 1x (battle_until)
 
