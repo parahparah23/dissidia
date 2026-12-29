@@ -4046,7 +4046,7 @@ def check_mp_teams_finorder(a, out):
         return v.ok, v.lines
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_HUMANAI=2', 'PSPRECOMP_TAGTEAM_KOLIST=slot0:18', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_KOLIST_HP1=1', 'PSPRECOMP_TAGTEAM_TEST_HEAL=2', 'PSPRECOMP_TTRB_KOFRAME_OLD=1'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '4', '--cpus', '0',
-           '--ffa-teams', '4', '--my-team', 'A:0,B:1,C:1,D:1', '--secs', '90', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--ffa-teams', '4', '--my-team', 'A:0,B:1,C:1,D:1', '--secs', '150', '--slot', str(lock[0]), '--out', out, '--env', env]
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the battle started (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
