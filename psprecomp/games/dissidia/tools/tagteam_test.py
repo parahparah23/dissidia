@@ -7743,7 +7743,8 @@ def check_mp_rb_ground_guess(a, out):
     v = Verdict()
     env = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TTRB_MISPREDICT=1', 'PSPRECOMP_TTRB_MISPREDICT_ONE=1', 'PSPRECOMP_TEST_TTRB_GROUND_GUESSED=450'] + list(a.env_extra)
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--out', out, '--mode', 'team2', '--net', 'lan',
-           '--slow', 'a', '--kolist', 'none', '--secs', '40', '--walk', a.walk, '--env', ' '.join(env)]
+           '--slow', 'a', '--kolist', 'none', '--secs', '40', '--walk', a.walk, '--hands-off', '18',   # (28 Dec: with the pads playing, a fighter was once never still on the ground: no spot on either copy)
+           '--env', ' '.join(env)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     v.check(r.returncode == 0, 'mp_diverge: no desync (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + (r.stdout + r.stderr)[-300:].replace('\n', ' | ')))
     spots = {}
