@@ -214,10 +214,25 @@ assert pydeps.wheel_fits('pycparser-3.12-py3-none-any.whl') and not pydeps.wheel
 # a held weapon stays in the hands of a body with other arms, wherever NT holds it along the shaft (Kain's spear, 70 cm from its bone)
 import numpy as np  # noqa: E402
 from ntmod import scenes as SC  # noqa: E402
+
+# a hand turned 0 to 230 degrees against a bent forearm: the forearm takes half, 45 at most, without a flip past 180, and its axis stays
+
+
+def turn(axis, deg):
+    from scipy.spatial.transform import Rotation
+    return Rotation.from_rotvec(np.outer(np.radians(np.atleast_1d(deg)), axis)).as_matrix()
+
+
+arm = types.SimpleNamespace(names={'l_foarm': 0, 'l_hand': 1}, bind=np.stack([np.eye(4)] * 2))
+arm.bind[1][:3, 3] = 0.6, 0, 0.8
+bent, deg = turn([0, 1, 0], 50), np.linspace(0, 230, 24)
+got = SC.Retarget._forearms(arm, {0: np.tile(bent, (24, 1, 1)), 1: bent @ turn([0.6, 0, 0.8], deg)}, [24])[0]
+assert np.allclose(got, bent @ turn([0.6, 0, 0.8], np.minimum(deg / 2, 45)))
 rt = SC.Retarget.__new__(SC.Retarget)
 rt.idx, rt.names, rt.k = {'LeftHand': 0, 'RightHand': 1, 'bone_21': 2, 'bone_22': 3}, {'l_hand': 0, 'r_hand': 1}, 0.01
 rt.sk = types.SimpleNamespace(bones=[types.SimpleNamespace(parent=q) for q in (-1, -1, 0, 1)])
 rt.palm = {h: ([h], h, np.array([0., 0, 0, 1])) for h in (0, 1)}
+rt.reach, rt.held = {}, {}
 rt.weapons = {'l_wep': (None, None, (np.array([-140., 0, 0]), np.array([190., 0, 0])))}
 nt, ours = np.tile(np.eye(4), (4, 4, 1, 1)), np.tile(np.eye(4), (4, 2, 1, 1))
 nt[:, 2, :3, 3] = 0, 100, 0
@@ -226,6 +241,45 @@ ours[:, :, :3, 3] = nt[:, :2, :3, 3] * 0.01 + [[0, -.1, 0], [0, -.2, .05]]
 turn, at = rt._grip(nt, ours, 'l_wep')
 off = lambda f, h: np.linalg.norm(np.cross(ours[f, h, :3, 3] - at[f], turn[f] @ [1., 0, 0]))
 assert np.allclose(at[0], [0, .9, 0]) and max(off(1, 0), off(1, 1), off(2, 1)) < 1e-9 and np.allclose(at[3], [0, 1, 0]), (at, turn)
+# every model's fingers: 4 and a thumb per hand, joints and tips at a length a finger has
+from ntmod import hands as HD, joints as JT, weapons as WP  # noqa: E402
+for name, row in HD.REST.items():
+    for h in 'lr':
+        C = np.array([*row[h][0], row[h][1]], float).reshape(5, 3, 3)
+        size = np.linalg.norm(np.diff(np.concatenate([np.zeros((5, 1, 3)), C], 1), axis=1), axis=2)
+        assert size.min() > 5 and size.max() < 160, (name, h, size)
+# a finger's skin goes to the segment it lies on, all of it
+chain = np.array([[0., 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]])
+got = JT.share([[.2, .1, 0], [1.5, .1, 0], [2.9, .1, 0], [1.5, 4.9, 0]], [chain, chain + [0, 5, 0]])
+assert np.allclose(got.sum((1, 2)), 1) and np.allclose([got[0, 0, 0], got[1, 0, 1], got[2, 0, 2], got[3, 1, 1]], 1), got
+
+
+# a weapon held whole and cut in two slots: each half's model has its own triangles (Garland's build stopped); a slot kept as retail's on NT's sheet
+class Held(WP.Slots):
+    def __init__(self):
+        box = np.array([[x, y, z] for x in (1., 9) for y in (-.5, .5) for z in (-.2, .2)])
+        self.slots, self.new, self.model = {'wep0': (0, box, [{'r_wep': 1.}] * 8), 'wep1': (1, box, [{'r_wep': 1.}] * 8)}, {}, {}
+        uv = np.linspace(2, 2.9, 16).reshape(8, 2) - [0, 2]
+        self.ch = types.SimpleNamespace(parts=[types.SimpleNamespace(meshes=[0])] * 2, mesh_geometry=lambda p, m: [
+            {'positions': box, 'tris': [[0, 1, 2], [5, 6, 7]], 'uvs': uv}])
+
+    def M(self, bone):
+        return np.eye(4)
+
+
+blade = np.array([[x, y, z] for x in (.5, 9.) for y in (-.5, .5) for z in (-.2, .2)])
+tris = [[0, 1, 2], [1, 2, 3], [4, 5, 6], [5, 6, 7], [0, 4, 5], [2, 6, 7]]
+sheet = np.zeros((4, 2, 4), np.uint8)
+sword = WP.Mesh(np.r_[blade * [-.2, 1, 1], blade], [*tris, *(np.array(tris) + 8)], np.zeros((12, 3, 2)), None, None, None, [sheet], [True])
+S = Held()
+S.hold('wep0', sword, 'r_wep', 'wep1', log=lambda *a: None)
+assert [len(S.model[s].co) for s in ('wep0', 'wep1')] == [8, 8] and all(S.model[s].tri.max() == 7 and S.surface(s, 50).shape == (50, 3) for s in S.model)
+S.retail('wep1')
+uv = S.new['wep1'].uv
+assert S.new['wep1'].images[0] is S.new['wep0'].images[0] and -.01 <= uv.min() and uv[..., 0].max() < 1 and uv[..., 1].max() <= .5, uv
+from ntmod import build as BD  # noqa: E402
+sets = BD.weapon_sets({'mod': {'code': 'x'}, 'rig': 'r', 'weapons': {'items': {'a': 1, 'b': 2}, 'slots': [1], 'costumes': {'2p': {'items': {'b': 3}}}}})
+assert [(c, r['weapons']['items'], r['rig']) for c, r in sets] == [(None, {'a': 1, 'b': 2}, 'r'), ('2p', {'a': 1, 'b': 3}, 'models/p_x_2p.gmo')], sets
 # a ring at the wrist stays whole on one bone, the skin of the arm keeps its blend (Cloud's cuff)
 from ntmod import fit as FT  # noqa: E402
 ring = np.array([[.24, y, z] for y, z in ((.03, 0), (0, .03), (-.03, 0), (0, -.03))])

@@ -102,7 +102,8 @@ CAST['fiv100'] = {'name': 'Bartz',
              'slots': [('fit', 'wep0', 'one100_00'), ('fit', 'wep1', 'two100_02'), ('fit', 'wep2', 'thr100_00'), ('fit', 'wep3', 'for100_00'),
                        ('fit', 'wep4', 'sev100_00'), ('fit', 'wep5', 'nin100_00'), ('fit', 'wep6', 'nin100_02'), ('fit', 'wep7', 'fiv100_00', (False, 0)),
                        ('fit', 'wep10', 'one100_01'), ('fit', 'wep11', 'two100_07'), ('fit', 'wep12', 'for101_01', (False, 180)), ('fit', 'wep13', 'eht100_00'),
-                       ('fit', 'wep14', 'nin100_01'), ('fit', 'wep15', 'ten100_00'), ('empty', 'wep16'), ('empty', 'wep17')]}}
+                       ('fit', 'wep14', 'nin100_01'), ('fit', 'wep15', 'ten100_00'), ('empty', 'wep16'), ('empty', 'wep17')],
+             'costumes': {'2p': {'items': {'fiv100_00': 'item/w_fiv100_00_5p1c.gmpk'}}}}}   # the blue Brave Blade
 
 CAST['fiv200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'name': 'Exdeath',
@@ -164,7 +165,11 @@ CAST['for100'] = {'name': 'Cecil',
  # lance and sword, the Dark Knight's and (form 1) the Paladin's
  'weapons': {'one_sheet': True, 'items': {k: 'item/w_%s.gmpk' % k for k in ('for101_01', 'for101_01_2p1c', 'for100_00', 'for100_00_2p1c')},
              'slots': [('fit', 'wep0', 'for101_01', (False, 180)), ('fit', 'wep1', 'for101_01_2p1c')],
-             'forms': {1: [('fit', 'wep0', 'for100_00'), ('fit', 'wep1', 'for100_00_2p1c')]}}}
+             'forms': {1: [('fit', 'wep0', 'for100_00'), ('fit', 'wep1', 'for100_00_2p1c')]},
+             'costumes': {'3p': {'items': {'for101_01': 'item/w_for101_01_3p1c.gmpk', 'for101_01_2p1c': 'item/w_for101_01_4p1c.gmpk',   # grey; the white Paladin's
+                                           'for100_00': 'item/w_for100_00_3p1c.gmpk', 'for100_00_2p1c': 'item/w_for100_00_4p1c.gmpk'},
+                                 'slots': [('fit', 'wep0', 'for101_01'), ('fit', 'wep1', 'for101_01_2p1c')],
+                                 'forms': {1: [('fit', 'wep0', 'for100_00', (False, 0)), ('fit', 'wep1', 'for100_00_2p1c')]}}}}}   # end for end by shape alone
 
 CAST['for110'] = {'name': 'Kain',
  'package': 'character/p_for110_1p1c/p_for110_1p1c.gmpk',
@@ -195,7 +200,11 @@ CAST['for110'] = {'name': 'Kain',
  'tex': 4096,
  'skin': 'nt',
  # its way round given: the barbed point down in his idle (both ends are blades: the shape fit had it upside down, 0.085 to 0.095)
- 'weapons': {'items': {'w_for110_00': 'item/w_for110_00.gmpk'}, 'slots': [('fit', 'wep0', 'w_for110_00', (False, 0))]}}
+ 'weapons': {'items': {'w_for110_00': 'item/w_for110_00.gmpk'}, 'slots': [('fit', 'wep0', 'w_for110_00', (False, 0))],
+             # retail's other spears: the forked one, the traveller's; both have the double-pointed one in EX Mode
+             'costumes': {c: {'one_sheet': True, 'items': {'w_for110_00': 'item/w_for110_00_%s.gmpk' % v, 'ex': 'item/w_for110_00_3p1c.gmpk'},
+                              'slots': [('fit', 'wep0', 'w_for110_00', way)], 'forms': {1: [('fit', 'wep0', 'ex')]}}
+                          for c, v, way in (('2p', '2p1c', (True, 0)), ('3p', '4p1c', None))}}}
 
 GOLBEZ_CAPE = {'bones': [['b_mant3c', 'b_mant3b', 'b_mant3a'], ['l_mant2c', 'l_mant2b', 'l_mant2a'], ['l_mant1c', 'l_mant1b', 'l_mant1a']],
                'neck': ((0.18, 0.32), (1.75, 2.0)), 'y': (2.1, 1.6)}   # round his shoulders to the front, as 012's (user, 18 Dec)
@@ -344,8 +353,11 @@ CAST['one100'] = {'name': 'Warrior of Light',
  'skin': 'nt',
  'weapons': {'items': {'w_one100_00': 'item/w_one100_00.gmpk',
                        'w_one100_01': 'item/w_one100_01.gmpk',
-                       'w_one100_02': 'item/w_one100_02.gmpk'},
-             'slots': [('best', 'wep0'), ('best', 'wep1')]}}
+                       'w_one100_02': 'item/w_one100_02.gmpk', 'red': 'item/w_one100_01_5p1c.gmpk'},
+             'one_sheet': True,
+             'slots': [('fit', 'wep0', 'w_one100_00'), ('fit', 'wep1', 'w_one100_01')],
+             'forms': {1: [('fit', 'wep0', 'w_one100_00'), ('fit', 'wep1', 'red')]},      # retail's shield is red there, and in the 2nd costume
+             'costumes': {'2p': {'slots': [('fit', 'wep0', 'w_one100_00'), ('fit', 'wep1', 'red')]}, '3p': {'forms': {}}}}}
 
 CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'retail_skin': [(4, 1.75, 1.95)],   # the cape's collar: it went up with his raised arm and bared the hollow chest under it
@@ -386,7 +398,9 @@ CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
                        ('rod', 'wep1', 'wep0'), ('rod', 'wep2', 'wep0'), ('rod', 'wep3', 'wep0'),
                        ('like', 'wep4', 'wep5'),
                        ('hold', 'wep6', 'w_one200_01', 'r_wep', False),   # the sword split in two: without the piece in wep7
-                       ('hold', 'wep7', 'w_one200_02', 'l_wep', None)]}}
+                       ('hold', 'wep7', 'w_one200_02', 'l_wep', None)],
+             'costumes': {c: {'items': {'w_one200_0%d' % n: 'item/w_one200_0%d_%s.gmpk' % (n, v) for n in range(3)}}
+                          for c, v in (('2p', 'ex3p1c'), ('3p', '2p1c'))}}}                 # the plain grey one; the black one with the fire in it
 
 CAST['sev200'] = {'name': 'Sephiroth',
  'hang': [{'part': 35, 'bone': 'r_chain1', 'top': 0.1},   # the beads on his wrist: half on the arm they stood out stiff behind it
@@ -447,7 +461,9 @@ CAST['six100'] = {'name': 'Terra',
  'rig': 'models/p_six100_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'items': {'w_six100_00': 'item/w_six100_00.gmpk'}, 'slots': [('best', 'wep0')]}}
+ 'weapons': {'items': {'w_six100_00': 'item/w_six100_00.gmpk'}, 'slots': [('best', 'wep0')],
+             'costumes': {'3p': {'one_sheet': True, 'items': {'ice': 'item/w_six100_00_3p1c.gmpk'}, 'slots': [('fit', 'wep0', 'w_six100_00')],
+                                 'forms': {1: [('fit', 'wep0', 'ice')]}}}}}     # the teal Trance's
 
 def _plume(r, item, parts, cards=False):   # Kefka's plume: an NT item on his head (012 has it on the body, and his EX wings in the weapon slots)
     ids = [1000 + k for k in range(parts)]
@@ -520,6 +536,8 @@ CAST['ten100'] = {'name': 'Tidus',
  'weapons': {'items': {'w_ten100_00': 'item/w_ten100_00.gmpk'}, 'slots': [('best', 'wep0')]}}
 
 CAST['ten110'] = {'name': 'Yuna',
+ 'summon': {'path': 'item/w_ten110_02.gmpk', 'script': 1100, 'events': ('10100', '30100'), 'bones': 36},   # Valefor, whose head she strokes
+ 'bare': {1100: ('r_wep',)},   # with open hands: NT has no staff there
  'package': 'character/p_ten110_1p1c/p_ten110_1p1c.gmpk',
  'cloth_smooth': 24,   # cloth weight passes: at 4 the sleeve's lining came through its outside at the bent elbow
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
@@ -715,7 +733,8 @@ CAST['two200'] = {'name': 'The Emperor',
  'weapons': {'items': {'w_two200_00': 'item/w_two200_00.gmpk',
                        'w_two200_01_3p2c': 'item/w_two200_01_3p2c.gmpk',
                        'w_two200_01_3p3c': 'item/w_two200_01_3p3c.gmpk'},
-             'slots': [('best', 'wep0')]}}
+             'slots': [('best', 'wep0')],
+             'costumes': {c: {'items': {'w_two200_00': 'item/w_two200_00_%s.gmpk' % v}} for c, v in (('2p', '5p1c'), ('3p', '3p1c'))}}}   # purple; dark red
 
 
 def look_defaults(_r):   # every NT recipe's look (build.py applies it to Lightning, Cloud and Squall too)
@@ -733,7 +752,7 @@ def look_defaults(_r):   # every NT recipe's look (build.py applies it to Lightn
 
 
 # ---- fighters NT has under another code (16 Dec): Tifa = NT's DLC dlc110, Gabranth = dlc120, Shantotto = ele100, Vaan = twe100
-# (survey drafts; Vaan keeps his 012 weapons: 18 weapon parts, NT has one sword for him)
+# (survey drafts; Vaan keeps his other 012 weapons: 18 weapon parts, NT has one sword for him)
 TIFA_HAIR = ['bone_%d' % k for k in [*range(401, 408), *range(1050, 1061)]]   # NT's long hair and its tied end
 CAST['sev110'] = {'hang': [{'part': [3, 22], 'nt': TIFA_HAIR, 'chain': ['b_hair3', 'b_hair2', 'b_hair1']}],
   'pin': {100: {'l_foarm': 1.0}, 200: {'l_foarm': 1.0}},   # the elbow guard: its own model with no bone, it stayed at her hip
@@ -762,7 +781,7 @@ CAST['sev110'] = {'hang': [{'part': [3, 22], 'nt': TIFA_HAIR, 'chain': ['b_hair3
   'wear': ['item/w_dlc110_00.gmpk']}
 
 CAST['gst100'] = {'cape': None,
-  'left': ('m_wep', 'wep2', 'wep0'),   # what NT leaves in her place when she is beaten: its bone, its part; her staff's part
+  'left': ('m_wep', 'wep2', 'wep1'),   # what NT leaves in her place when she is beaten: its bone, its part; her staff's part
   'double_sided': [20, 21, 22],
   'drop': [200],
   'face': {'keep': [], 'part': 14, 'texture': 16},
@@ -786,7 +805,8 @@ CAST['gst100'] = {'cape': None,
   'weapons': {'one_sheet': True, 'items': {'w_ele100_00': 'item/w_ele100_00.gmpk',
                         'w_ele100_01': 'item/w_ele100_01.gmpk',
                         'w_ele100_02': 'item/w_ele100_02.gmpk'},
-              'slots': [('best', 'wep0'), ('best', 'wep1'), ('best', 'wep2')]}}
+              'slots': [('best', 'wep0'), ('best', 'wep1'), ('best', 'wep2')],
+              'costumes': {'3p': {'items': {'w_ele100_00': 'item/w_ele100_00_4p1c.gmpk'}}}}}
 
 CAST['gst120'] = {'cape': None,
   'double_sided': [12, 14, 15, 16],
@@ -811,7 +831,10 @@ CAST['gst120'] = {'cape': None,
   'skin': 'nt',
   'tags': {},
   'tex': 4096,
-  'weapons': None}
+  'weapons': {'items': {'w_twe100_00': 'item/w_twe100_00.gmpk'}, 
+              'slots': [('fit', 'wep0', 'w_twe100_00'),               # the sword NT has of his 18 weapons
+                        *[('retail', s) for s in ('wep14', 'wep15', 'wep16')]],   # retail's, on the sword's texture
+              'costumes': {'2p': {}, '3p': {}}}}                      # (each with its own colours of those three)
 
 CAST['gst200'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
   'double_sided': [5, 6, 7, 10],

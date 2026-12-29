@@ -42,6 +42,21 @@ int main(int argc, char** argv) {
     check("the HD mesh with the other mod's animations", dissidia::model_with_anims(hd, moves, &why) == gmo(walk + lance, "arm", {9, 9, 9, 9, 9, 9, 9, 9}) && why.empty());
     check("the same animations: nothing to do, no complaint", dissidia::model_with_anims(hd, gmo(walk, "arm", {1, 1, 1, 1}), &why).empty() && why.empty());
     check("another skeleton: refused", dissidia::model_with_anims(hd, gmo(walk + lance, "leg", {1, 1, 1, 1}), &why).empty() && !why.empty());
+    const Bytes nt = chunk(11, "NT__100A", {3, 3, 3, 3}), other = chunk(11, "NT__999A", {4, 4, 4, 4}), mesh{9, 9, 9, 9, 9, 9, 9, 9};
+    check("NT's scene motions stay, one for a motion the other mod has not does not",
+          dissidia::model_with_anims(gmo(walk + nt + other, "arm", mesh), moves, &why) == gmo(walk + lance + nt, "arm", mesh) && why.empty());
+    check("NT's scene motions put into the other mod's own model", dissidia::model_with_scenes(moves, gmo(walk + nt, "arm", mesh), &why) == gmo(walk + lance + nt, "arm", {1, 1, 1, 1}) && why.empty());
+    check("... it has them already, or there are none: nothing to do", dissidia::model_with_scenes(gmo(walk + nt, "arm", mesh), gmo(walk + nt, "arm", mesh), &why).empty() && why.empty()
+          && dissidia::model_with_scenes(moves, hd, &why).empty() && why.empty());
+    check("... another skeleton: refused", dissidia::model_with_scenes(moves, gmo(walk + nt, "leg", mesh), &why).empty() && !why.empty());
+    const auto with = [](const Bytes& anims, const Bytes& more, const Bytes& mesh_bytes) {      // a model with bones of its own behind the others
+        const Bytes bones = chunk(4, "root", {}) + chunk(4, "arm", {}) + more;
+        return Bytes(16, 'M') + chunk(2, "", chunk(3, "_000A", bones + anims) + chunk(3, "model-0", bones + chunk(5, "body", mesh_bytes)));
+    };
+    const Bytes fingers = chunk(4, "l_fing3b_00", {7, 7, 7, 7}) + chunk(4, "l_fing3b_01", {8, 8, 8, 8});
+    check("the NT model's own finger bones: added to the other mod's animations", dissidia::model_with_anims(with(walk + nt, fingers, mesh), moves, &why) == with(walk + lance + nt, fingers, mesh) && why.empty());
+    check("... and to the other mod's own model", dissidia::model_with_scenes(moves, with(walk + nt, fingers, mesh), &why) == with(walk + lance + nt, fingers, {1, 1, 1, 1}) && why.empty());
+    check("... the other mod has more bones than the NT model: refused", dissidia::model_with_scenes(with(walk + lance, fingers, mesh), gmo(walk + nt, "arm", mesh), &why).empty() && !why.empty());
     bool quiet = true;
     for (size_t n = 0; n < moves.size(); n++) quiet &= dissidia::model_with_anims(hd, Bytes(moves.begin(), moves.begin() + static_cast<std::ptrdiff_t>(n)), &why).empty() && !why.empty();
     check("a file cut off anywhere: refused", quiet);

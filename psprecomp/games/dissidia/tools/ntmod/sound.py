@@ -7,6 +7,7 @@ Banks: sound/se/<bank>.sed, "KWB2" at 0x5C: u16 count at +6, u32 record offset p
 Microsoft ADPCM), u8 channels, u16 block, at +0x40 u32 samples, start, size. The data begins 12 bytes after the "_DBW" head, whose place is at 0x34.
 <bank>_e.sed is the English version of a bank with speech, <bank>.sed the Japanese one.
 """
+import re
 import struct
 
 import numpy as np
@@ -98,7 +99,7 @@ def words(nt, event):
     end = at
     while b[end:end + 2] not in (b'\0\0', b''):
         end += 2
-    return bytes(b[at:end]).decode('utf-16-le').replace('\r', '')
+    return re.sub(r'\^\d+~\w+~', '', bytes(b[at:end]).decode('utf-16-le').replace('\r', ''))   # (^00~ITALICS~ .. ^00~ITALICS_END~)
 
 
 def table(nt, heard, log=print):

@@ -279,6 +279,18 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **Cuts inside a clip** (`jumps`): some NT camera clips hold two shots. Unmarked, the picture between them was blended.
 - **The trembling was the zoom.** The render thread is up to a frame behind, and the zoom of NT's changing lens was read when a list was drawn, not when it was made. Each list now carries
   its own (`GePendingList::fov_k`, `ge_fov_list_scale`). `PSPRECOMP_VP_LOG=1` prints every camera drawn.
+  The zoom is worked out after the camera update (`g_nt_fov`), not in SetEye: 012's own script changes its field of view between the two (first 24 ticks and last one of the quick intro),
+  which drew NT's up to 30 % too long and then let it snap back.
+- **Cloth NT doesn't drive** (version 26) stands as in 012's idle in every scene, then the springs swing it. Taken from the first frame of 012's own victory or defeat it was splayed for another
+  pose: Exdeath's back skirt stuck through his cape.
+- **Finger joints** (`joints.py`, version 27): 012 has one bone for four fingers and one for the thumb. The models get three per finger under those, which only the scenes' motions
+  move; a fight draws the same as before. 012's own models get the bones without skin, so a motion's bytes are the same for both (online). Up to 113 bones (Bartz), the game's limit is 128.
+  `hands.py` holds where each model's finger joints and tips lie at rest; after a change to the grip fit make it anew from fresh builds:
+  `python3 -m ntmod.hands <mod folder>...` (reads `grip_rig.json`; Lightning has none, her rows stay). Straight tips in that table closed every hand about 40 degrees too far.
+- **Summons** (`summon.py`): Yuna's Valefor is part of her model and shown in her scenes only, with the NT models only.
+- **Forearms** (`_forearms`, version 26): NT spreads a hand's twist over three bones along the forearm, 012 has none, so the skin blended up to 150 degrees at the wrist and went flat.
+  In the scenes the forearm takes half of it, 45 degrees at most; the hand's place and turn stay. 012's own motions (fights) keep the whole twist at the wrist.
+- **A fighter NT takes away** goes under the ground there, the weapon's bone does not (Exdeath's defeat): it is put away with him. Shantotto's held staff is `wep1`; `wep0` is her EX scythe.
 - **Sounds and words** (`ntmod/sound.py`, format in its head; runtime `nt_sounds_step` in camera.cpp, `psp_audio_play`): played on the drawn scene's clock, beside the game's own mix, so nothing
   in the game's memory changes. While they are on, 012's line starts silent (`nt_line`), its caption shows NT's words, and its pose sounds are left out (`dissidia_nt_quiet`). Both NT languages are
   in the file; System > Voice Language picks one, the words are always English. Steps always sound like stone. **Offline only**: online 012's line stays for everybody.
@@ -638,8 +650,12 @@ bones 012 lacks; the skin and the cloth on it were each folded onto 012's bones 
   them: `weapons['forms'] = {section: slot steps}` (Onion Knight's Ninja and Sage, Cecil's Paladin). NT keeps a form's or a set's weapons
   under other names: `w_for101_01`, `w_thr102_04`, `w_for100_00_2p1c` (alternate designs). Compare shapes before saying NT has none.
 - NT has no EX gloves for Tifa, no separate wings for Kefka: Tifa and Kefka have no `weapons` entry, so retail's stay.
-- NT has no Ultima Weapon, Lion Heart or Caladbolg either (Cloud, Squall and Tidus `wep1`, their EX weapons; NT's nearest is a purple
-  sword): no slot for it, so retail's stays, and `weapon_hd` leaves pictures that are still retail's alone.
+- NT has no Lion Heart or Caladbolg either (Squall and Tidus `wep1`, their EX weapons): no slot for it, so retail's stays, and `weapon_hd` leaves
+  pictures that are still retail's alone. Cloud's Ultima Weapon is NT's `w_sev100_00_3p1c`.
+- **Each outfit's own weapon** (version 27): where retail's outfits carry different weapons, `weapons['costumes'] = {'3p': {items, slots, forms}}` (`weapon_sets`) gives
+  the nearest NT design (Kain, Cecil, Garland, the Emperor, Warrior of Light's shields, Terra, Bartz, Cloud, Shantotto). Outfits whose retail weapon has the same shape keep the default.
+- **Slots that stay retail's on a texture an NT weapon needs** (`('retail', slot)`, `_beside`): NT's picture in the upper half of the sheet, retail's in the lower, one sheet per outfit.
+  Vaan: NT has only the first of his 18 weapons, and `wep14`-`16` share its texture.
 - The fit tries both ends and two rolls and takes the nearest shape. On a weapon with a blade at each end, or a guard of two sides,
   the scores nearly tie and the wrong one can win (Kain's spear was upside down, Gabranth's joined swords end for end, Cecil's lance had
   its tassel on top): `('fit', slot, item, (end for end, 0 or 180))` gives the way. Compare each new weapon with retail's in one view.

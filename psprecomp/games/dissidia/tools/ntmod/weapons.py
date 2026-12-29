@@ -216,6 +216,15 @@ class Slots:
         d = (co - mid) @ u
         return mid + d.min() * u, mid + d.max() * u
 
+    def surface(self, s, n=40000):
+        """points all over the NT model in slot s (NT's axes): a shaft has corners at its ends only"""
+        q = from_world(self.model[s].co)[self.model[s].tri]
+        size = np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1)
+        rng = np.random.default_rng(0)
+        k, u = rng.choice(len(q), n, p=size / size.sum()), rng.random((n, 2))
+        u = np.where(u.sum(1, keepdims=True) > 1, 1 - u, u)
+        return q[k, 0] + u[:, :1] * (q[k, 1] - q[k, 0]) + u[:, 1:] * (q[k, 2] - q[k, 0])
+
     def _held(self, s, bone):
         """the longest piece in s onto `bone` (the shaft in the hand; the plume stays on the bone 012 dangles it from)"""
         m = self.new[s]
@@ -290,7 +299,7 @@ class Slots:
             h = self.hand(slot)
             Q = (np.c_[m.co, np.ones(len(m.co))] @ np.linalg.inv(self.M(h)).T)[:, :3]
             self.put(slot, m, Q, h)
-            self.model[slot] = item.copy()
+            self.model[slot] = m.copy()
             self.model[slot].co = item.co[used]
         if hilt is None:
             return part(s, np.ones(len(item.tri), bool))
@@ -352,6 +361,17 @@ class Slots:
             for g in self.ch.mesh_geometry(self.slots[s][0], mi):
                 T.append(np.asarray(g['tris'], int).reshape(-1, 3) + n); n += len(g['positions'])
         return np.concatenate(T)
+
+    def retail(self, s):
+        """retail's own weapon again in slot s, its picture in the lower half of the NT weapon's sheet (build._beside)"""
+        pi, P, w = self.slots[s]
+        uv = np.concatenate([np.asarray(g['uvs'], float)[np.asarray(g['tris'], int).reshape(-1, 3)]
+                             for mi in range(len(self.ch.parts[pi].meshes)) for g in self.ch.mesh_geometry(pi, mi)])
+        uv[..., 0] -= np.floor(uv[..., 0].min() + 0.01)            # (Vaan's lie two whole pictures to the right)
+        assert uv[..., 1].min() > -0.01 and uv[..., 1].max() < 1.01, '%s tiles its picture (V %.2f..%.2f)' % (s, uv[..., 1].min(), uv[..., 1].max())
+        uv = np.stack([uv[..., 0], 0.5 - uv[..., 1] / 2], -1)      # (Mesh: v up)
+        img = next(m.images[0] for m in self.new.values())
+        self.new[s] = Mesh(P, self.tris(s), uv, None, w, None, [img], [True])
 
     def like(self, src, dst, log=print):
         """the mesh put in src into dst, moved as retail's dst piece lies from retail's src piece (the same weapon the same way

@@ -120,9 +120,10 @@ CLOUD = {
     'tex': 4096,
     'skin': 'nt',
     'weapons': {
-        'items': {'sword': 'item/w_sev100_00.gmpk'},
-        'slots': [('fit', 'wep0', 'sword')],   # wep1 is his EX sword (Ultima Weapon): NT has none, retail's stays
-        'keep': {'2p': ('wep0',)},             # Advent Children: retail's own swords (NT has only the Buster Sword)
+        'items': {'sword': 'item/w_sev100_00.gmpk', 'ultima': 'item/w_sev100_00_3p1c.gmpk'},   # wep1: his EX sword
+        'slots': [('fit', 'wep0', 'sword'), ('fit', 'wep1', 'ultima')],
+        'one_sheet': True,
+        'costumes': {'2p': {'items': {'sword': 'item/w_sev100_00_ex2p1c.gmpk', 'ultima': 'item/w_sev100_00_ex2p1c.gmpk'}}},   # Advent Children: the fusion swords
     },
 }
 SQUALL = {
@@ -2300,12 +2301,16 @@ def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, l
         X = fingers_x(pf); X.update(thumb_x(pt))
         gco[:] = _apply_x(gco, sw0, X)
         Jf = moved(J, X, fch + [thumb])
+        ends = {ch[-1]: _tip(J, ch) for ch in fch + [thumb]}
+        carry = lambda: ends.update({b: (X[b] @ np.append(p, 1))[:3] for b, p in ends.items() if b in X})
+        carry()
         wrap = (spec.get('wrap') or {}).get(hand)
         if wrap:
             log('grip %s: closed round the shaft' % hand)
             X = _wrap_hand(gco, sw0, Jf, fch, thumb, N, _hold_poses(rig_bytes, hand, wrap), wrap['radius'], wrap.get('firm', True), log=log)
             gco[:] = _apply_x(gco, sw0, X)
             Jf = moved(Jf, X, fch + [thumb])
+            carry()
         # the grip editor's turns (Studio), about the fitted joints: the same bends the Studio previews on grip_rig's joints
         adj = (spec.get('adjust') or {}).get(hand) or {}
         af, at = list(adj.get('fingers', [0, 0, 0])), list(adj.get('thumb', [0, 0, 0, 0]))
@@ -2313,8 +2318,10 @@ def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, l
             X = fingers_x(af, Jf); X.update(thumb_x(at, Jf))
             gco[:] = _apply_x(gco, sw0, X)
             Jf = moved(Jf, X, fch + [thumb])
+            carry()
         info[hand] = {'palm': N.round(5).tolist(), 'adjust': {'fingers': af, 'thumb': at},
-                      'fingers': [[Jf[b].round(5).tolist() for b in ch] for ch in fch], 'thumb': [Jf[b].round(5).tolist() for b in thumb]}
+                      'fingers': [[Jf[b].round(5).tolist() for b in ch] for ch in fch], 'thumb': [Jf[b].round(5).tolist() for b in thumb],
+                      'tips': [ends[ch[-1]].round(5).tolist() for ch in fch + [thumb]]}
         done.add(s_)
         log('grip %s: retail pose copied: fingers %s deg (%.3f -> %.3f), thumb turn %s bend %d (%.3f -> %.3f)%s'
             % (hand, [round(x) for x in pf], f0, cf, [round(x) for x in pt[:3]], round(pt[3]), t0, ct,
@@ -2582,7 +2589,32 @@ def _weapon_pics(nt, path, recipe):
     return model, pics, mats, col
 
 
-def weapon_pictures(nt, recipe):
+def _beside(rig, recipe, pics):
+    """the picture of the slots kept as retail's (steps ('retail', slot)) under the NT weapon's, on one sheet: they share a texture
+    with it and 012 has no other to spare (three of Vaan's 18 weapons with his sword's).
+    shortcut: those show 012's own picture, not a texture pack's; match the pack's picture when somebody misses it"""
+    import charmod_gim as gim
+    import charmod_gmo as Gm
+    from PIL import Image
+    from . import weapons as W
+    slots = [t[1] for t in recipe['weapons']['slots'] if t[0] == 'retail']
+    if not slots:
+        return pics
+    m, S = Gm.Model(rig), W.Slots(rig)
+    tex = {t for s in slots for mt in m.part_materials(S.slots[s][0]) for t in m.mat_textures(mt)}
+    assert len(tex) == 1 and len(pics) == 1, 'retail weapons beside NT\'s: one NT weapon, one retail texture (%d, %d)' % (len(pics), len(tex))
+    (k, (model, pic, mat)), = pics.items()
+    h, w = pic.shape[:2]
+    old = F._resize_straight(gim.decode(m.texture_image(tex.pop())[4:]), w, h, Image.LANCZOS)
+    for sub in model.submeshes:
+        sub.uvs = np.clip(sub.uvs.astype(np.float64), 0, 1) / [1, 2]
+    if mat is not None:
+        flat = np.empty_like(mat); flat[...] = (128, 128, 0, 255)
+        mat = np.concatenate([mat, flat])
+    return {k: (model, np.concatenate([pic, old]), mat)}
+
+
+def weapon_pictures(nt, recipe, rig=None):
     """{item: (g1m.Model, colour picture, material map or None)} of the recipe's weapons. One on several pictures (Garland's
     sword and its red plume, the Emperor's staff) gets them in one sheet, its UVs moved to match. weapons['one_sheet']: all the
     items on one sheet: 012 has fewer weapon textures than NT has pictures, and of the slots on one texture the last one
@@ -2614,7 +2646,7 @@ def weapon_pictures(nt, recipe):
                         log('WARNING: weapon %s tiles its picture (UVs %.2f..%.2f): wrong on a shared sheet' % (k, lo, hi))
                     sub.uvs = (np.clip(uv, 0, 1) + [n % cols, n // cols]) / [cols, rows]
             out[k] = (model, pic, mat)
-    return out
+    return out if rig is None else _beside(rig, recipe, out)
 
 
 def _sheet(pics, mats):
@@ -2662,6 +2694,8 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.like(step[2], step[1], log=log)
     elif step[0] == 'same':                            # ('same', slot, slot of its original[, item]): retail's second copy (Slots.same)
         S.same(step[1], step[2], items[step[3]] if len(step) > 3 else None, log=log)
+    elif step[0] == 'retail':                          # ('retail', slot): retail's stays, on the NT weapon's sheet (_beside)
+        S.retail(step[1])
     elif step[0] == 'empty':                           # ('empty', slot): nothing to draw there (the body wears it: _wear)
         S.empty(step[1])
     elif step[0] == 'gun':
@@ -2682,8 +2716,28 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.loose_bones(step[1], log=log)                      # chains etc. on the bones the game swings
 
 
+def weapon_sets(recipe):
+    """[(012 costume or None for the others, the recipe with its weapons)]: weapons['costumes'] = {'2p': {field: value}}, a costume's
+    own NT designs (`items` go over the main ones, other fields in their place)"""
+    w = recipe['weapons']
+    main = {k: v for k, v in w.items() if k != 'costumes'}
+    return [(None, {**recipe, 'weapons': main})] + [
+        (c, {**recipe, 'rig': 'models/p_%s_%s.gmo' % (recipe['mod']['code'], c),
+             'weapons': {**main, **x, 'items': {**main['items'], **x.get('items', {})}}}) for c, x in sorted((w.get('costumes') or {}).items())]
+
+
 def build_weapons(nt, mod_dir, recipe, log=log):
-    """the recipe's NT weapons into every model's skin (the body stays); a weapon reaching past a model's position
+    """the recipe's NT weapons into every model's skin (the body stays), costumes with their own designs (weapon_sets) apart"""
+    sets = weapon_sets(recipe)
+    own = set().union(*[costume_stems(recipe, c) for c, _ in sets if c])
+    for c, rc in sets:
+        if c:
+            log('weapons of costume %s' % c)
+        _build_weapons(nt, mod_dir, rc, (lambda stem, on=costume_stems(recipe, c): stem in on) if c else (lambda stem: stem not in own), log)
+
+
+def _build_weapons(nt, mod_dir, recipe, wanted, log):
+    """one set of weapons into the skins of the models `wanted` takes; a weapon reaching past a model's position
     range is made a little smaller about its hand until it fits"""
     import re
     import charmod_gmo as Gm
@@ -2691,10 +2745,10 @@ def build_weapons(nt, mod_dir, recipe, log=log):
     from .body import write_parts
     spec_w = recipe['weapons']
     items = {}
-    for k, (model, pic, _mat) in weapon_pictures(nt, recipe).items():
+    rig_main = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
+    for k, (model, pic, _mat) in weapon_pictures(nt, recipe, rig_main).items():
         items[k] = W.nt_weapon(model, pic)
         log('weapon %s: %d vertices, %d triangles' % (k, len(items[k].co), len(items[k].tri)))
-    rig_main = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
     S = W.Slots(rig_main)
     _fill_slots(S, items, spec_w, log)
     # an EX / second form whose weapons are others: the recipe's 'forms' {section: slot steps}, or the same steps fitted to
@@ -2722,7 +2776,7 @@ def build_weapons(nt, mod_dir, recipe, log=log):
         for gp, rel in character_models(mod_dir):
             stem = os.path.splitext(os.path.basename(gp))[0]
             p = os.path.join(skin_dir, stem + '.skin')
-            if not os.path.isfile(p):
+            if not wanted(stem) or not os.path.isfile(p):
                 continue
             rig = open(os.path.join(mod_dir, rel), 'rb').read()
             kept = {s_ for c, ks in spec_w.get('keep', {}).items() if stem in costume_stems(recipe, c) for s_ in ks}   # retail's there
@@ -2785,7 +2839,7 @@ def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
     from PIL import Image
     from . import weapons as W
     pics = []
-    for _model, p, mat in weapon_pictures(nt, recipe).values():
+    for _model, p, mat in (x for _, rc in weapon_sets(recipe) for x in weapon_pictures(nt, rc, open(os.path.join(mod_dir, rc['rig']), 'rb').read()).values()):
         p[..., 3] = np.where(p[..., 3] >= 128, 255, 0)
         pics.append((p, mat))
     os.makedirs(textures_dir, exist_ok=True)
@@ -2974,8 +3028,8 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
     write_faces(obj)                                     # (before the looks' models move to the DLC folder: theirs stay in obj/)
     if recipe.get('new_looks'):
         dlc_looks(recipe, disc, obj, dest + '-looks')
-    write_lods(obj, disc, same)
     write_scenes(nt_dir, recipe, disc, dest)
+    write_lods(obj, disc, same)                           # (after the scenes: their finger joints change the hands' draws)
     for f in sorted(os.listdir(obj)):                    # hooks_models.cpp kMaxStaging: a bigger file is not loaded, the original model shows
         if f.endswith('.gmo') and os.path.getsize(os.path.join(obj, f)) > 19 << 20:
             log('WARNING: %s is %.1f MiB, over the game\'s 19 MiB' % (f, os.path.getsize(os.path.join(obj, f)) / 2 ** 20))
@@ -2983,15 +3037,16 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
 
 
 def held_weapons(nt, rig, recipe):
-    """{'r_wep': (*Slots.placed, Slots.long)} of the first NT weapon on each hand's bone"""
+    """{'r_wep': (*Slots.placed, Slots.long, scenes.thickness)} of the first NT weapon on each hand's bone"""
+    from . import scenes
     from . import weapons as W
     if not recipe.get('weapons'):
         return {}
     S, out = W.Slots(rig), {}
-    _fill_slots(S, {k: W.nt_weapon(m, p) for k, (m, p, _) in weapon_pictures(nt, recipe).items()}, recipe['weapons'], lambda *a: None)
+    _fill_slots(S, {k: W.nt_weapon(m, p) for k, (m, p, _) in weapon_pictures(nt, recipe, rig).items()}, recipe['weapons'], lambda *a: None)
     for s in sorted(S.new, key=lambda x: int(x[3:])):
         if s in S.model and len(S.new[s].co) > 3 and len(S.new[s].co) == len(S.model[s].co):
-            out.setdefault(W.hand_bone(S.new[s].weights), (*S.placed(s), S.long(s)))
+            out.setdefault(W.hand_bone(S.new[s].weights), (*S.placed(s), S.long(s), scenes.thickness(S.surface(s), *S.long(s))))
     out = {k: v for k, v in out.items() if k in ('r_wep', 'l_wep')}
     if recipe.get('joined') and recipe['joined'][1] in S.new:
         out['joined'] = (*S.placed(recipe['joined'][1]), S.long(recipe['joined'][1]))
@@ -3011,7 +3066,9 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     models=False: only those, no NT model was built. False: this fighter has no scenes"""
     import re
     import charmod
-    from . import hands, scenes, sound
+    from . import hands, joints, scenes, sound
+    from .summon import Summon
+    from .body import Character
     nt, d, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
     obj, own = os.path.join(dest, 'install', 'obj'), os.path.join(dest, 'scenes', 'obj')
     objx, rig = (d.try_read('obj/%s_%s%s' % (k, code, e)) for k, e in (('p', '.objx'), ('d', '.gmo')))
@@ -3020,28 +3077,42 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         return False
     g1ms = [b for k, b in gmpk_split(nt.read(recipe['package'])) if k == 'g1m']
     sk = g1m.Skeleton.from_g1m(g1ms[recipe['g1m']['skeleton']])
-    weapons = held_weapons(nt, bytes(d.read('obj/p_%s_1p.gmo' % code)), recipe)
-    built, item, k = {}, None, None
+    sets = weapon_sets(recipe) if recipe.get('weapons') else [(None, recipe)]
+    held = {c: held_weapons(nt, bytes(d.read('obj/p_%s_%s.gmo' % (code, c or '1p'))), rc) for c, rc in sets}
+    skin = scenes.flesh([g1m.Model(g1ms[i], sk) for i in dict.fromkeys([recipe['g1m']['body'], *recipe['g1m'].get('extra', [])])], sk, recipe)
+    built, fingers_of, item, k = {}, {}, None, None
     if recipe.get('item'):
-        from .body import Character
         from .weapons import nt_weapon
         item = nt_weapon(*weapon_pictures(nt, {**recipe, 'weapons': {'items': {'item': recipe['item']['path']}}})['item'][:2])
     if models:
         bodies = {n: open(os.path.join(obj, n), 'rb').read() for n in sorted(os.listdir(obj)) if re.fullmatch(r'p_%s_\dp\.gmo' % code, n)}
     else:
         bodies = {n: bytes(b) for n in ('p_%s_%dp.gmo' % (code, i) for i in range(1, 10)) if (b := d.try_read('obj/' + n)) is not None}
+    summon = Summon(nt, recipe, re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)) if recipe.get('summon') else None
+    if summon:
+        log('scenes: %s, %d of its %d bones kept (within %.1f cm)' % (recipe['summon']['path'], len(summon.kept), len(summon.sk.bones), summon.error))
     for name, body in bodies.items():
-        if item is not None:
+        if item is not None or summon is not None:
             k = scenes.Retarget(sk, recipe, Character.load(body), scene_hands(recipe)).k
+        if item is not None:
             body = scenes.add_item(body, item, k)
         # made on the disc's model: the same bytes with and without the NT models, which online play needs (a built one's bones are off in the last bit)
         ref = d.try_read('obj/' + name)
         ref = body if ref is None else bytes(ref) if item is None else scenes.add_item(bytes(ref), item, k)
+        rest = hands.REST.get(name[2:-4])
+        fingers = scenes.Retarget(sk, recipe, Character.load(ref), scene_hands(recipe), None, rest).joints
+        fingers_of[name] = fingers
+        ref = joints.add(ref, fingers, False)
+        body = joints.add(body, fingers, models)
+        if summon is not None:
+            ref, body = summon.add(ref, k, False), summon.add(body, k, models)
         motions, new, shots, heard = scenes.convert(nt, code, recipe, sk, ref, bytes(objx), bytes(rig), scene_hands(recipe),
-                                             weapons, lambda s: log('%s: %s' % (name, s)), hands.REST.get(name[2:-4]))
+                                             held.get(name[-6:-4], held[None]), lambda s: log('%s: %s' % (name, s)), rest, summon, skin)
         if new is None:                                  # all or none: the camera is the fighter's, not the costume's
             return False
         built[name] = scenes.add_to(body, motions)
+        if summon is not None and models:
+            summon.pictures(body, os.path.join(dest, 'install', 'textures'))
     if not built:
         return False
     os.makedirs(own, exist_ok=True)
@@ -3052,7 +3123,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
                 f.write(data)
             if (body := d.try_read('obj/' + name)) is None:
                 continue
-            data = scenes.original(bytes(body), data, item, k)
+            data = scenes.original(bytes(body), data, item, k, fingers_of[name], summon)
         with open(os.path.join(own, name), 'wb') as f:
             f.write(data)
     with open(os.path.join(obj, 'p_%s.scenes' % code), 'wb') as f:
