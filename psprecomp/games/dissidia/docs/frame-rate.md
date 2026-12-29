@@ -135,6 +135,9 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   picture as it is presented, so the generator never gets it. What hangs on a fighter (bars, target lines, target ring) is moved to the moment
   that picture shows, between the two real frames (`GeLayerPose`, `ge_draw_set_layer_pose`; `fg_check.py run --cases layer`, opt-out
   `PSPRECOMP_FG_LAYER_POSE_OLD=1`). In about 2 % of Fill's pictures a bar's content (not its place) is one real frame old.
+  The game's blue pointer to a target off the screen is a 3D effect among the scene's (mesh of 84 vertices + its trail). Its draws are held back and
+  drawn right after the HUD split, with the scene's depth (`ge_draw_pointer_hold` / `_release`), so the generator never gets it and it is as sharp as the
+  HUD. Opt-out `PSPRECOMP_FG_POINTER_OLD=1`, check `fg_check.py run --cases pointer`.
 - Generated frames appear only in a running fight: not in the pause menu, the settings menu, an EX Burst, a summon cut-in, the intro,
   the victory and result screens, movies, the world map or any menu.
 - A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw

@@ -48,6 +48,17 @@ struct TagHudMenu {
     std::vector<bool> aims;           // per entry: he has you as his target (orange)
     std::string title;                // "LOCK ON", or with a player number in split screen
 };
+// Who a card is about: a fighter's file code (his half-body picture, chara_art.h), name, badge and, online, the player's nickname.
+struct TagHudWho {
+    std::string code, name, player;
+    int num = 0; uint16_t icon = 0;
+    bool ally = false;                // on the player's side (blue)
+};
+// A summon is playing: whose it is and whom it is used on (himself: owner and target are one). left: the summon's picture stands in the left half. Call every step
+// while it plays; the cards go when the calls stop. The other parts of the overlay are hidden meanwhile. View only.
+void tagteam_hud_summon(const TagHudWho& target, const TagHudWho& owner, bool self, bool left);
+// A knock-out: the band above the fight HUD with the fallen fighter and the one who beat him (no code and no name: nobody did). View only.
+void tagteam_hud_ko(const TagHudWho& fallen, const TagHudWho& by);
 struct TagHudReserve {
     std::vector<std::string> names;   // waiting fighters, in the order they come in; names[0] is next
     std::vector<std::string> codes;   // their file codes (face strips), same order

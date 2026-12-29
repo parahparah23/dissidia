@@ -21,6 +21,7 @@
 #include "guest_copy.h"
 #include "psp_settings.h"
 #include "tagteam_hud.h"
+#include "chara_art.h"
 #include "tagteam_party.h"
 #include "tagteam_vs.h"
 #include "menu_layer.h"
@@ -4258,6 +4259,16 @@ void overhead_who(uint32_t a, TagHudOverhead& o) {
     o.who = char_label(g_label_char.count(a) ? g_label_char[a] : actor_char(a), true);
     bool first = true; for (char& ch : o.who) { if (!first) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch))); first = ch == ' '; }
 }
+// Who a card of the HUD is about (the summon cards, the KO band). View only.
+TagHudWho hud_who(uint32_t a) {
+    TagHudWho w; if (!ok(a, 0x12D0)) return w;
+    const int ch = g_label_char.count(a) ? g_label_char[a] : actor_char(a); const uint32_t me = hud_panel_fighter(hud_side());
+    TagHudOverhead o; overhead_who(a, o); const auto upper = [](std::string t) { for (char& c : t) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c))); return t; };
+    static std::map<uint32_t, std::pair<uint32_t, int>> last; if (o.num > 0) last[a] = {g_battle_gen, o.num}; else if (const auto l = last.find(a); l != last.end() && l->second.first == g_battle_gen) o.num = l->second.second;   // (a fallen one has no number any more)
+    w.code = face_code(ch, a); w.name = upper(char_label(ch, true)); w.num = o.num; w.icon = o.icon; w.ally = a == me || (ok(me, 0x12D0) && !foes(a, me));
+    if (upper(o.who) != w.name) w.player = o.who;
+    return w;
+}
 void overhead_update() {
     std::vector<TagHudOverhead> bars;
     static const bool foes_only = ENV_HOT("PSPRECOMP_TAGTEAM_OHALLY_OLD") != nullptr;   // =1: no bars over the player's own side
@@ -4408,6 +4419,8 @@ void hud_update() {
     g_hud_last = g_frame_ctr; g_hud_fe = g_fe_ctr; g_hud_up = true; g_hud_wall = std::chrono::steady_clock::now();
     lock_list_view();
     if (g_bs) { static uint32_t lg = ~0u; if (lg != g_battle_gen) { lg = g_battle_gen; std::fprintf(stderr, "[TAGHUD] t=%.1fs the tag team HUD runs (%d extra(s))\n", dissidia_battle_age() / 60.0f, g_nextra); } }
+    { static uint32_t gen = ~0u; if (gen != g_battle_gen) { gen = g_battle_gen; dissidia::chara_art_clear(); } uint32_t f[8] = {}; const int n = g_bs ? all_fighters(f) : 0;   // (their pictures are read before one is needed)
+      for (int i = 0; i < n; i++) if (ok(f[i], 0x12D0) && !is_down(f[i])) (void)dissidia::chara_art(hud_who(f[i]).code); }
     tagteam_hud_set_intro(!intro_done()); overhead_update(); lockind_update(g_overhead != 0 && g_bs != 0);
     std::vector<TagHudFighter> fs;
     for (int i = 0; i < g_nextra; i++) {
@@ -7912,11 +7925,35 @@ std::string sum_gate(uint32_t side) {
     for (uint32_t i = 0; i < 2; i++) if (const uint32_t a = srd(g_bs + 56u + 4u * i); ok(a, 0x12D0) && (g_ram[psp_off((a + 0x5B5u))] & 1u)) return say("a slot fighter's +0x5B5 bit 1", a, g_ram[psp_off((a + 0x5B5u))]);
     const uint32_t e = rd(m + 0xF0u) + 0x28u * side; return say("the side's own entry", e, rd(e + 8u));
 }
+// The cards of a summon's cut-in: whose it is and whom it is used on. Retail has one summon entry per side, used on the other side's slot fighter
+// (or on the slot fighter of its own side: no effect of its stone names the foe, effect record +0x3C: 0 own side, 1 the foe, 2 both). Read after the
+// manager's step: the caster is the one the step was shown. View only.
+uint32_t g_sumcard[2] = {0, 0}; bool g_sumcard_on = false;   // caster, target
+TagHudWho hud_who(uint32_t a);
+void summon_cards_step(uint32_t mgr) {
+    static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_SUMCARD_OLD") != nullptr;
+    const uint32_t p = rd(mgr + 0xF4u); if (off || !g_bs || !g_nextra || !ok(p, 0x400)) return;
+    const uint32_t st = rd(p + 4u), side = rd(p + 0xCu); static uint32_t was = 0xFFFFFFFFu;
+    if (g_log && st != was) std::fprintf(stderr, "[SUMCARD] t=%.2fs summon player state %d -> %d (side %u)\n", dissidia_battle_age() / 60.0f, static_cast<int>(was), static_cast<int>(st), side);
+    was = st;
+    if (st == 0xFFFFFFFFu || side > 1u) { g_sumcard_on = false; return; }
+    if (!g_sumcard_on) {
+        const uint32_t own = srd(g_bs + 56u + 4u * side), foe = srd(g_bs + 60u - 4u * side), who = g_sum_pres[side] ? g_sum_pres[side] : own;
+        bool hits_foe = false;
+        if (const uint32_t stone = call(0x088C6CA4u, rd(g_bs + 0x754u + 40u * side + 24u)); ok(stone, 0x40))
+            for (uint32_t i = 0; i < rdh(stone + 0xEu) && i < 16u; i++) if (const uint32_t e = call(0x088C6D0Cu, rdh(stone + 0xCu) + i); ok(e, 0x40)) hits_foe |= static_cast<int8_t>(g_ram[psp_off((e + 0x3Cu))]) > 0;
+        g_sumcard_on = true; g_sumcard[0] = who; g_sumcard[1] = hits_foe ? foe : own;
+        const TagHudWho a = hud_who(g_sumcard[1]), b = hud_who(who);
+        if (g_log) std::fprintf(stderr, "[SUMCARD] %s %d (%s) summons on %s %d (%s), side %u\n", b.name.c_str(), b.num, b.ally ? "ally" : "foe", a.name.c_str(), a.num, a.ally ? "ally" : "foe", side);
+    }
+    tagteam_hud_summon(hud_who(g_sumcard[1]), hud_who(g_sumcard[0]), g_sumcard[0] == g_sumcard[1], side == hud_side());
+}
 void rules_hook(uint8_t* rdram, recomp_context* ctx) {
     if (static_cast<uint32_t>(ctx->r[4]) != g_sum_mgr) { g_sum_mgr = static_cast<uint32_t>(ctx->r[4]); if (g_log) std::fprintf(stderr, "[SUMUSED] summon manager at %08X\n", g_sum_mgr); }
     g_in_rules = true; g_sum_pres[0] = g_sum_pres[1] = 0; g_sum_req.clear();
     g_orig_rules(rdram, ctx);
     g_in_rules = false;
+    g_ram = rdram; g_ctx = ctx; { const recomp_context sv = *ctx; summon_cards_step(g_sum_mgr); *ctx = sv; }
     if (g_log && g_bs) for (uint32_t sd = 0; sd < 2; sd++) {   // a request the step left standing
         static uint32_t held[2] = {0, 0}; const uint32_t f = srd(g_bs + 56u + 4u * sd);
         if (!ok(f, 0x12D0) || !g_sum_req.count(f) || !(g_ram[psp_off((f + 0x5B3u))] & 0x10u)) { held[sd] = 0; continue; }
@@ -8178,7 +8215,14 @@ void ledger_step() {   // every battle frame, before the KO handling (a KO is se
         }
         g_kolog.push_back(r);
         { std::string nm = char_label(r.ch, true); for (char& ch : nm) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-          if (!ENV_HOT("PSPRECOMP_TAGTEAM_NODOWNNOTICE")) tagteam_hud_notice(nm + " IS DOWN", 0, 4.0f); }
+          static const bool band_old = ENV_HOT("PSPRECOMP_TAGTEAM_KOBAND_OLD") != nullptr;   // =1: "NAME IS DOWN" under the join banner
+          if (ENV_HOT("PSPRECOMP_TAGTEAM_NODOWNNOTICE")) {} else if (band_old) tagteam_hud_notice(nm + " IS DOWN", 0, 4.0f);
+          else {
+              uint32_t by = 0; if (const auto kl = g_hp_killer.find(A); kl != g_hp_killer.end() && actor_char(kl->second.att) == r.by_ch) by = kl->second.att;
+              for (uint32_t K : acts) if (!by && r.by_ch > 0 && K != A && actor_char(K) == r.by_ch && team_of(side_of(K)) == r.by_team) by = K;
+              const TagHudWho a = hud_who(A), b = by ? hud_who(by) : TagHudWho(); tagteam_hud_ko(a, b);
+              if (g_log) std::fprintf(stderr, "[KOBAND] %s %d (%s) by %s %d (%s)\n", a.name.c_str(), a.num, a.ally ? "ally" : "foe", b.name.empty() ? "-" : b.name.c_str(), b.num, b.ally ? "ally" : "foe");
+          } }
         job_notice(r);
         if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs ledger: KO of %s (team %d) by %s (team %d, %s)\n", age / 60.0f, char_label(r.ch, true).c_str(), r.team, r.by_ch > 0 ? char_label(r.by_ch, true).c_str() : "?", r.by_team, h != g_last_hp_hit.end() && age - h->second.second < 600.f ? "last HP hit" : "facing slot fighter");
     }
@@ -10914,8 +10958,8 @@ void solo_cpu_think(float age, float cd, bool free_tag) {   // a hurt CPU (under
         if (!alive(A) || is_down(A) || g_ko_mark.count(A) || is_rebuilding(A) || exb_in(A) || entrance_busy() || exb_busy() || !teamtag_neutral(A)) continue;
         const uint32_t st = rd(A + 0x52Cu); if (!ok(st, 0x40) || (!free_tag && !(g_tmrule & 16u) && rdf(st + 0x1Cu) < 5000.f)) continue;
         const int hp = hp_eff(A), mx = static_cast<int>(rd(A + 0x10B0u)); const auto b = g_bench.find(static_cast<int>(side_of(A) & 1u) * 64 + v.bn[0].ch);
-        static const float ask = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUASK") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUASK"))) : 0.f;   // test aid: in the 5 s from this battle second a CPU asks whatever its health
-        if ((ask <= 0.f || age < ask * 60.f || age >= (ask + 5.f) * 60.f) && (hp * 5 >= mx * 2 || (b != g_bench.end() && b->second.hp <= hp))) continue;
+        static const float ask = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUASK") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUASK"))) : 0.f;   // test aid: in the 15 s from this battle second (he must be free to act, and his team off its cooldown) a CPU asks whatever its health
+        if ((ask <= 0.f || age < ask * 60.f || age >= (ask + 15.f) * 60.f) && (hp * 5 >= mx * 2 || (b != g_bench.end() && b->second.hp <= hp))) continue;
         g_tmenu_req[s] = 0; std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d: CPU seat %d (hp %d of %d) asks for its tag-in\n", age / 60.f, s, v.bn[0].seat, hp, mx); }
 }
 void teamtag_tick() {

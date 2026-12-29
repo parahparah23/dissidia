@@ -452,6 +452,26 @@ def case_hudsame(a, bad):
         bad.append('hudsame: the HUD changed only %d times: nothing was shown' % changes)
 
 
+def case_pointer(a, bad):
+    """The blue pointer to a target off the screen belongs to the HUD: not in what the engine is fed (PSPRECOMP_FG_POINTER_OLD=1 fails it), and every picture stays usable."""
+    import fast_start
+    env = fast_start.build_env(argparse.Namespace(mode='2v2', player='squall', cpu=None, partner=None, enemy2=None, stage=None,
+                                                  stage_index=None, rules=None, judge=None, strength=None, party_save=False, boot='direct', env=[]))
+    env.update(PSPRECOMP_TEST_NO_AI='1', PSPRECOMP_FG_TEST_GATE='1')
+    for name, scale in (('pointer', 2), ('pointer_sharp', 1)):   # sharp: the HUD is drawn in the window's size
+        r = Run(a, name, 40, env=env, scale=scale, extra_script='500 rstick 255 128\n200000 quit\n')
+        try:
+            first = generating(r)
+            r.wait(r'\[FG\] real \d+ shown \d+ generated [1-9]', count=8, after=first)
+            log = r.log()
+        finally:
+            r.close()
+        n, unusable = len(re.findall(r'\[FGPTR\] the pointer is drawn with the HUD', log)), re.findall(r'\[FGSPLIT\] frame unusable.*', log)
+        print('%s: pointer with the HUD: %s; unusable pictures: %s' % (name, 'yes' if n else 'no', unusable[:3] or 'none'))
+        if not n or unusable:
+            bad.append('%s: the pointer is %s, %d unusable pictures' % (name, 'with the HUD' if n else 'part of the scene', len(unusable)))
+
+
 def case_layer(a, bad):
     """The team HUD the game module lays over the picture (menu_layer.cpp: overhead bars, side panels, lock eye; and as triangle meshes the target lines and the mini map): on every
     presented picture, generated ones too, never an older one than the picture before, and a new one for at least every fourth
@@ -1178,7 +1198,7 @@ def case_gates(a, bad):
 
 CASES = {'gate': case_gate, 'gates': case_gates, 'pick': case_pick, 'again': case_again, 'plain': case_plain, '2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
          'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize, 'minimize': case_minimize,
-         'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality, 'layer': case_layer, 'dynres': case_dynres}
+         'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality, 'layer': case_layer, 'pointer': case_pointer, 'dynres': case_dynres}
 
 
 def run(a):

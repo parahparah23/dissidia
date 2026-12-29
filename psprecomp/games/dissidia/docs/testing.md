@@ -254,6 +254,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | The target ring, not the game's own marker, also with more textures than the name table holds | the same check (`PSPRECOMP_TEXIDS_OLD=1` fails it). A `[LOCKRING] the game's own marker is shown` line in a player's log says why it came back |
 | The fight HUD stays sharp at a low resolution scale | `tagteam_test.py --only sp_sharp_hud` (`PSPRECOMP_HUD_SCALE=0` fails it) |
 | Marks over the heads, lines and ring follow the fighters on generated pictures | `fg_check.py run --cases layer` (`PSPRECOMP_FG_LAYER_POSE_OLD=1` fails it) |
+| The blue pointer to a target off the screen is not in what the generator gets | `fg_check.py run --cases pointer` (`PSPRECOMP_FG_POINTER_OLD=1` fails it) |
 | Online team battle: both copies decide the match at the same frame, 300 ticks into the last finish | `tagteam_test.py --only mp_match_end` (in `--baseline`; `PSPRECOMP_TAGTEAM_KODECIDE_OLD=1` fails it) |
 | The display server goes away in a fight (the desktop session ends): the game ends at once, no crash, no stuck process | `tools/x11_gone_test.py --work W` (`--env PSPRECOMP_X11EXIT_OLD=1` fails it) |
 | Online with 30 Hz logic turned off on both copies / on one: the fight still runs at 30 Hz logic and stays in step | `rollback_suite.py run --only det_logic30_off,det_logic30_off_one` (`RBQA_ENV=PSPRECOMP_NET_LOGIC30_OLD=1` fails both; the speed checks need a quiet computer) |
@@ -430,6 +431,8 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | `sp_lock_list` | The enemy list (L held) in a free-for-all of 4: who has you as target comes first, the right stick moves, Triangle / Cross lock card 1 / 3 at once. `PSPRECOMP_LOCKLIST_OLD=1` fails it | 35 s |
 | `sp_exb_extra_camera` | The partner's EX Burst runs on his own camera file. `PSPRECOMP_TAGTEAM_EXBCAMBANK_OLD=1` fails it | 25 s |
 | `sp_banter_frame` | The banter shots of Gilgamesh, Garland and Feral Chaos have body and head in the picture. `PSPRECOMP_BANTER_FOLLOW_OLD=1` fails it | 40 s |
+| `sp_summon_card` | 2 v 2, a summon from each side: the cards name the right target and summoner, both pictures loaded. `PSPRECOMP_TAGTEAM_SUMCARD_OLD=1` fails it | 35 s |
+| `sp_ko_band` | Free-for-all of 4, one knock-out: the band has both names, numbers and pictures. `PSPRECOMP_TAGTEAM_KOBAND_OLD=1` fails it | 40 s |
 | `sp_touch_onelock` | 1 v 1 with fingers on the touch screen's lock button: it presses L (lock off, on, off ...). `PSPRECOMP_TOUCH_ONELOCK_OLD=1` fails it | 30 s |
 | `sp_lockon` | FFA, scripted pad: R2 / L2 taps go round the enemies, L2+R2 takes the nearest, held R2 asks for the EX core, held L opens the list (pick, no pick, one enemy left; none with L + Square); plus a 3 vs 3 where held R2 locks a core that is out. `PSPRECOMP_LOCKON_GAMETIME=1` times the triggers in game time (a scripted pad runs faster than real time). `--env PSPRECOMP_LOCKON_OLD=1` = FAIL | 40 s |
 | `sp_out_summon` | FFA: extra 0 falls for good at 6 s with the state bits a real lethal hit leaves (`KOLIST_MARK=1`; `KOLIST` alone only sets HP 0), side 1's slot fighter asks for a summon at 22 s: his use must be spent. `--env PSPRECOMP_TAGTEAM_KOGATE_OLD=1` = FAIL, `[SUMGATE]` names the parked fighter | 20 s |

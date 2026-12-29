@@ -596,7 +596,7 @@ GeListResult ge_process_display_list(
             return GeListResult{pc, false, prim_count};
         }
 
-        if (g_ge_hud_mark && (pc & 0x0FFFFFFFu) == g_ge_hud_mark) ge_draw_hud_split(rdram, g_ge_state);
+        if (g_ge_hud_mark && (pc & 0x0FFFFFFFu) == g_ge_hud_mark) { ge_draw_hud_split(rdram, g_ge_state); ge_draw_pointer_release(rdram); }
         uint32_t word = psp_mem_read<uint32_t>(rdram, pc);
         uint8_t cmd = static_cast<uint8_t>(word >> 24);
         uint32_t data = word & 0x00FFFFFF;
@@ -988,7 +988,7 @@ GeListResult ge_process_display_list(
                         std::fprintf(stderr, "[GE_3D_STATS] 3d prims=%lu null-vertex-ptr=%lu null-tex-addr=%lu\n", n3d, n3d_null, n3d_nulltex);
                 }
             }
-            if (!g_ge_skip_draws) ge_draw_prim(rdram, prim_type, count);
+            if (!g_ge_skip_draws && !(g_ge_hud_mark && ge_draw_pointer_hold(rdram, prim_type, count))) ge_draw_prim(rdram, prim_type, count);
             // The GE advances its vertex (or index) pointer past the vertices
             // a PRIM consumed, so back-to-back PRIMs without a new VADDR walk
             // through the buffer (PPSSPP AdvanceVerts).

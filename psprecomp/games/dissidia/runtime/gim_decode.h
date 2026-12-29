@@ -30,6 +30,10 @@ int gim_image_count(const uint8_t* d, size_t n);
 /// unsupported data.
 bool gim_decode(const uint8_t* d, size_t n, int index, GimImage* out, std::string* err = nullptr);
 
+/// Picture 0 of an 8 bit GIM with RGBA8888 colours as the texture pack ids are made from (psp_texpack_make_id): rows packed to the width, 256 colours.
+struct GimPlane8 { int w = 0, h = 0; std::vector<uint8_t> texels; uint8_t clut[1024] = {}; };
+bool gim_plane8(const uint8_t* d, size_t n, GimPlane8* out);
+
 /// 'menu pak' / 'mess pak' archive: entry `i` as a pointer+length into `d`
 /// (len 0 = empty slot). Returns false if the archive is malformed or i is out of range.
 bool menu_pak_entry(const uint8_t* d, size_t n, int i, const uint8_t** p, size_t* len);

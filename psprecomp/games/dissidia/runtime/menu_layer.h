@@ -122,6 +122,9 @@ public:
     bool nudge(float dx, float dy) {
         if (!gpu_) return false;
         mvx_ += int(std::lround(dx * float(s_))); mvy_ += int(std::lround(dy * float(s_))); mvx_d_ = float(mvx_) / float(s_); mvy_d_ = float(mvy_) / float(s_); return true; }
+    // prime(true): what is drawn is painted into its sprite and not shown, so that a part which slides in from outside the canvas is painted whole (at its
+    // place of rest, moved by a pixel: a moved part has a key of its own) and its cost lies before the moment it is seen.
+    void prime(bool on) { if (gpu_) spr_flush(); prime_ = on; }
     void anchor_end() { mvx_d_ = mvy_d_ = 0.f; mvx_ = mvy_ = 0; }
     float PX(float x) const { return (zx_ + (x - zx_) * zk_ + sx_ + mvx_d_) * float(s_); }   // design unit -> pixel
     float PY(float y) const { return (zy_ + (y - zy_) * zk_ + mvy_d_) * float(s_); }
@@ -151,7 +154,7 @@ private:
     bool canvas_take();
     void canvas_drop();   // the pending primitive is given up: its pixels go
     size_t spr_drop(size_t most);   // drops up to that many sprites; returns how many are left
-    bool gpu_ = false, spr_pend_ = false;
+    bool gpu_ = false, spr_pend_ = false, prime_ = false;
     float mvx_d_ = 0.f, mvy_d_ = 0.f; int mvx_ = 0, mvy_ = 0, spr_mvx_ = 0, spr_mvy_ = 0;   // anchor(): the shift (design units / whole pixels); the pending sprite's
     struct SprCanvas* cv_ = nullptr;   // sprite mode: the shared canvas while a primitive of this layer is in it
     float* pix_ = nullptr;             // where the primitives paint: cv_'s pixels, or px_ in the raster and raw modes

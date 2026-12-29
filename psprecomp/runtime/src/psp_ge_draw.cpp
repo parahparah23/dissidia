@@ -7114,6 +7114,8 @@ static float hi_scale(int ti) {
     const float s = std::min(float(h) / float(t.h272) * float(pct) / 100.f, 16.f);
     return s > t.rs * 1.1f ? s : 0.f;
 }
+struct PointerDraw { GeState st; int prim, count; };
+static std::vector<PointerDraw> g_ptr_held; static bool g_ptr_run = false, g_ptr_depth = false;   // run: its head was just held; depth: the big picture got the scene's
 static void hi_start(int ti, float s) {
     GeTarget& t = g_targets[ti]; HiTarget& H = g_hi[ti];
     if (H.fbo && H.rs != s) hi_free(ti);
@@ -7142,7 +7144,11 @@ static void hi_start(int ti, float s) {
     glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
     glDepthMask(GL_TRUE); glStencilMask(0xFF);
     glClearDepth(g_fx_clearz[ti]); glClearStencil(0);
-    glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    if (!g_ptr_held.empty()) {   // the pointer comes first, and a fighter before it covers it
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, H.fbo);
+        glBlitFramebuffer(0, 0, lw, lh, 0, 0, w, h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+        g_ptr_depth = true;
+    } else glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     g_glow[ti].used = false;
     if (light.used && glow_ensure(ti)) {   // the highlights: the HUD covers them
         glBindFramebuffer(GL_READ_FRAMEBUFFER, light.fbo);
@@ -7203,6 +7209,44 @@ void ge_draw_hud_split(uint8_t* rdram, const GeState& state) {
 #endif
     if (big > 0.f) hi_start(ti, big);
     if (!g_ring_look.replaces.empty() && ge_draw_lock_ring()) ring_draw(rdram, state, 0, true);
+}
+static constexpr uint64_t kPointerHead = 0x909F0F19F0F212E7ull;
+bool ge_draw_pointer_hold(uint8_t* rdram, int prim_type, int count) {
+    static const bool old = ENV_HOT("PSPRECOMP_FG_POINTER_OLD") != nullptr;
+    const GeState& st = ge_get_state();
+    const uint32_t vt = st.vertex_type & 0xFFFFFFu; const int ti = g_current_target;
+    if (g_ptr_run && ((vt == 0x98u && count == 6) || (vt == 0x81u && count == 4))) { g_ptr_held.push_back({st, prim_type, count}); return true; }   // the rest of the head, the trail
+    g_ptr_run = false;
+    if (vt != 0x98u || prim_type != 3 || count != 84 || old || ti < 0 || !is_main_key(g_targets[ti].key) || psp_vr::mode() != psp_vr::Mode::Off || g_ptr_held.size() >= 64) return false;
+    if (!(g_hi[ti].fbo && !g_hi[ti].on) && !g_scene_want.load(std::memory_order_relaxed)) return false;   // no layer of its own for the HUD
+    uint64_t h = 0xcbf29ce484222325ull;   // its places (6 bytes a vertex, the last 3 and a half hold x, y, z), not its colour
+    const uint8_t* v = rdram + psp_off(psp_ge_addr(st.vertex_addr));
+    for (int i = 0; i < count; i++) for (int k = 2; k < 5; k++) h = (h ^ v[i * 6 + k]) * 0x100000001b3ull;
+    if (static const bool log = ENV_HOT("PSPRECOMP_FG_POINTER_LOG") != nullptr; log) { static uint64_t told = 0; if (told != h) told = h, std::fprintf(stderr, "[FGPTR] a head-like mesh %016llX\n", (unsigned long long)h); }
+    if (h != kPointerHead) return false;
+    g_ptr_run = true; g_ptr_held.push_back({st, prim_type, count});
+    return true;
+}
+void ge_draw_pointer_release(uint8_t* rdram) {
+    g_ptr_run = false;
+    if (g_ptr_held.empty()) return;
+    static uint64_t pictures = 0; if (pictures++ % 1800 == 0) std::fprintf(stderr, "[FGPTR] the pointer is drawn with the HUD (%zu draws, picture %llu of it)\n", g_ptr_held.size(), (unsigned long long)pictures);
+    GeState& st = ge_get_state_mut(); const GeState now = st;
+    for (const PointerDraw& d : g_ptr_held) { st = d.st; g_ge_state_gen += 2; g_ge_xf_gen++; ge_draw_prim(rdram, d.prim, d.count); }
+    st = now; g_ge_state_gen += 2; g_ge_xf_gen++;
+    g_ptr_held.clear(); flush_batch();
+    if (!g_ptr_depth) return;
+    g_ptr_depth = false;
+    const int ti = g_current_target; if (ti < 0) return;
+    const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST); if (sc) glDisable(GL_SCISSOR_TEST);   // from here on as after a sharp HUD's start: no depth of the scene
+    glDepthMask(GL_TRUE); glStencilMask(0xFF); glClearDepth(g_fx_clearz[ti]); glClearStencil(0);
+    std::vector<GLuint> to{g_targets[ti].fbo};
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (g_hud[ti].split) to.insert(to.begin(), {g_hud[ti].hud_fbo, g_hud[ti].white_fbo});
+#endif
+    for (GLuint f : to) { glBindFramebuffer(GL_FRAMEBUFFER, f); glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT); }
+    if (sc) glEnable(GL_SCISSOR_TEST);
+    ge_draw_state_clobbered();
 }
 // The buffer of `slot` is presented: what ge_draw_scene_frame returns from now on.
 static void hud_present(int slot) {

@@ -151,6 +151,7 @@ the first two.
 | `PSPRECOMP_MAKO_FG_DIR` | folder | MAKO FG's files there instead of the data folder; nothing already in it is replaced |
 | `PSPRECOMP_LSFG_DLL` | path | This `Lossless.dll` instead of the search through Steam's libraries |
 | `PSPRECOMP_FG_LAYER_POSE_OLD` | `=1` | Opt-out: overhead marks, target lines and the target ring stay where the real frame had them on a generated picture (fg_check `layer` fails) |
+| `PSPRECOMP_FG_POINTER_OLD` | `=1` | Opt-out: the blue pointer to a target off the screen is drawn with the scene and goes through the frame generator (fg_check `pointer` fails). `PSPRECOMP_FG_POINTER_LOG=1` prints the fingerprints of meshes like it |
 | `PSPRECOMP_FG_FILL_SHORT_OLD` | `=1` | Opt-out: Fill that misses more pictures than it can generate keeps the full-rate schedule (nearly every generated picture comes too late) |
 | `PSPRECOMP_FG_POLL_OLD` | `=1` | Opt-out: the generator's answer is looked for at every 8th draw instead of once a millisecond (slow on Android) |
 | `PSPRECOMP_FG_PRIORITY` | `0` | Android: the generator's Vulkan queue at normal instead of high priority |
@@ -613,6 +614,8 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_LOCKLIST_OLD=1` | The lock-on list as before 28 Dec: battle order, D-pad only, a face button closes it (set it on every copy online; check `sp_lock_list`) |
 | `PSPRECOMP_TAGTEAM_EXBCAMBANK_OLD=1` | An extra fighter's EX Burst runs on the slot fighter's camera file (check `sp_exb_extra_camera`) |
 | `PSPRECOMP_BANTER_FOLLOW_OLD=1` | The banter shots stand still in front of the fighter's spot (check `sp_banter_frame`) |
+| `PSPRECOMP_TAGTEAM_SUMCARD_OLD=1` | No cards that say whom a summon is used on and whose it is (check `sp_summon_card`) |
+| `PSPRECOMP_TAGTEAM_KOBAND_OLD=1` | The text "NAME IS DOWN" instead of the KO band (check `sp_ko_band`) |
 | `PSPRECOMP_TEST_LOCKLIST_AIMS=<bits>` | Test aid: which of the standing enemies (bit 0 = the first) count as having you as target in the lock-on list |
 | `PSPRECOMP_LOCKHOLD_AIM_OLD=1` | As before 28 Dec: a lock command (L2 / R2, touch, list) moves the lock but leaves the fighter without his aim target if the lock was off, so towards / away attacks come out neutral (check `sp_lock_aim`) |
 | `PSPRECOMP_TEST_PRESS_OLD=1` | Test: the debug socket's `B` presses count from the command as before 28 Dec, not from the game's first read; a machine that draws 3 frames a second then misses a 120 ms press (`test_debug_socket`) |

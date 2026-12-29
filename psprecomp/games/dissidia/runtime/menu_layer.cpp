@@ -255,7 +255,7 @@ bool MenuLayer::gpu_gate() {
 }
 void MenuLayer::spr_use(uint64_t k, Spr& s) {   // a sprite painted before, in this frame's list
     if (s.used != spr_frame_) { s.used = spr_frame_; s.again = true; }
-    if (s.w > 0) quads_.push_back(GeLayerQuad{k, s.x + mvx_, s.y + mvy_, mark_});
+    if (s.w > 0 && !prime_) quads_.push_back(GeLayerQuad{k, s.x + mvx_, s.y + mvy_, mark_});
 }
 void MenuLayer::begin_group() {
     if (!gpu_ || group_) return;
@@ -288,7 +288,7 @@ void MenuLayer::spr_flush() {   // the canvas holds only the pending primitive: 
         }
         canvas_back(cv_); cv_ = nullptr; pix_ = nullptr;
         ge_draw_layer_sprite_add(spr_k_, sp.w, sp.h, img.data());
-        quads_.push_back(GeLayerQuad{spr_k_, sp.x, sp.y, spr_mark_});
+        if (!prime_) quads_.push_back(GeLayerQuad{spr_k_, sp.x, sp.y, spr_mark_});
         sp.x -= spr_mvx_; sp.y -= spr_mvy_;   // (kept relative to its anchor; 0 for an unanchored part)
         spr_new_++; spr_new_px_ += double(sp.w) * double(sp.h); spr_boxes_[uint64_t(sp.w) | uint64_t(sp.h) << 16 | uint64_t(sp.x) << 32 | uint64_t(sp.y) << 48]++;
         if (static const char* nl = ENV_HOT("PSPRECOMP_MENUFPS_NEWLOG"); nl && (!std::strcmp(nl, "1") || !std::strcmp(nl, name))) { static int left = 600; if (left > 0) { left--; std::fprintf(stderr, "[MENUNEW] %s frame %u: new sprite %dx%d at (%d,%d) prim %zu\n", name, (unsigned)spr_frame_, sp.w, sp.h, sp.x, sp.y, cum_.size()); } }   // test aid: which primitives are new each frame
@@ -297,7 +297,7 @@ void MenuLayer::spr_flush() {   // the canvas holds only the pending primitive: 
     px_bb_[0] = w_; px_bb_[1] = h_; px_bb_[2] = px_bb_[3] = -1;
 }
 void MenuLayer::mesh(const std::vector<Point>& tri) {
-    if (!gpu_ || tri.size() < 3) return;
+    if (!gpu_ || prime_ || tri.size() < 3) return;
     spr_flush();   // (what was drawn before stays below)
     const size_t first = mesh_.size(), n = tri.size() / 3 * 3; uint64_t k = frame_k_ ^ 0x4D455348ull;
     for (size_t i = 0; i < n; i++) {
