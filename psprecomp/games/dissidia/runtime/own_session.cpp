@@ -39,7 +39,7 @@ bool okp(uint32_t a) { return a >= 0x08000000u && a < 0x0C000000u; }
 uint32_t crc32(const uint8_t* d, size_t n) { uint32_t c = 0xFFFFFFFFu; for (size_t i = 0; i < n; i++) { c ^= d[i]; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); } return ~c; }
 std::string mac_str(const uint8_t* m) { char b[24]; std::snprintf(b, sizeof b, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]); return b; }
 
-struct Mine { std::vector<uint8_t> d; uint32_t crc = 0; std::set<Mac> acked; uint32_t sends = 0; };
+struct Mine { std::vector<uint8_t> d; uint32_t crc = 0; std::set<Mac> acked; uint32_t sends = 0; int64_t next = 0; };   // next: now_ms() of the next resend
 struct Rx { std::vector<uint8_t> d = std::vector<uint8_t>(kRowSz); uint32_t got = 0; uint32_t crc = 0; bool done = false; Mac from{}; int nx = 0; };   // nx: how many pick records without a row its sender has
 std::map<int, Mine> g_mine;   // key party * 5 + row; a pick without a row: (2 + room id) * 5 + index
 // Retail's party table has ten rows (two columns of five), our rooms have more fighters. A pick without a row travels
@@ -49,6 +49,11 @@ struct PickRec { Mac mac{}; std::vector<uint8_t> d; uint8_t job = 0; };
 std::vector<PickRec> g_px_mine, g_px_all;
 std::map<int, Rx> g_rx;
 uint32_t g_pump_n = 0;
+int64_t now_ms() { return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
+// Resent by the clock until acknowledged. It was counted in frames and stopped after 400 sends: at 240 fps that was used up in seconds, while a player
+// still held for skins or NT scenes read nothing, and the match never started (29 Dec).
+constexpr int64_t kResendMs = 200;
+bool resend_old() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNREC_RESEND_OLD") != nullptr; return old; }
 
 void send_block(const uint8_t mac[6], int key, const Mine& m) {
     uint8_t pkt[10 + kChunk];
@@ -76,7 +81,7 @@ void dissidia_ownrec_offer(uint8_t* rdram, int p, int r) {
     const uint32_t t = r32(kPartyTablePtr);
     if (!okp(t) || p < 0 || p > 1 || r < 0 || r > 4) return;
     const uint8_t* b = rdram + psp_off((t + kRowOff + kPartySz * static_cast<uint32_t>(p) + kRowSz * static_cast<uint32_t>(r)));
-    Mine& m = g_mine[p * 5 + r]; m.d.assign(b, b + kRowSz); m.crc = crc32(b, kRowSz); m.acked.clear(); m.sends = 0;
+    Mine& m = g_mine[p * 5 + r]; m.d.assign(b, b + kRowSz); m.crc = crc32(b, kRowSz); m.acked.clear(); m.sends = 0; m.next = 0;
     std::fprintf(stderr, "[OWNREC] my block party %d row %d built: crc %08X, sent on the side channel\n", p, r, m.crc);
 }
 
@@ -106,10 +111,13 @@ void dissidia_ownrec_pump(uint8_t* rdram) {
             if (it->second.acked.insert(m).second) std::fprintf(stderr, "[OWNREC] my block party %d row %d: %s has it\n", buf[2], buf[3], mac_str(src).c_str());
         }
     }
-    if ((g_pump_n++ % 10) != 0) return;   // resend what is not acknowledged every 10th call
+    const int64_t now = now_ms();
+    if (resend_old() && (g_pump_n++ % 10) != 0) return;
     uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
-    for (auto& [key, m] : g_mine)
-        for (int i = 0; i < k && i < 16; i++) { Mac mm; std::memcpy(mm.data(), macs[i], 6); if (!m.acked.count(mm) && m.sends < 400) { send_block(macs[i], key, m); m.sends++; } }
+    for (auto& [key, m] : g_mine) {
+        if (!resend_old()) { if (now < m.next) continue; m.next = now + kResendMs; }
+        for (int i = 0; i < k && i < 16; i++) { Mac mm; std::memcpy(mm.data(), macs[i], 6); if (!m.acked.count(mm) && (!resend_old() || m.sends < 400)) { send_block(macs[i], key, m); m.sends++; } }
+    }
 }
 
 // At retail's mode-5 start: every block received on our channel against the same bytes of the party table retail's transfer filled. Returns mismatches.
@@ -142,7 +150,7 @@ constexpr uint32_t kTableSz = 0xDBDCu, kPickRec = 0x1060u, kPickSz = 6u + 1u + k
 constexpr uint32_t kOwnerTablePtr = 0x089D7F40u, kOwnIdAddr = 0x089D7F44u;
 struct Xchg {
     bool on = false, done = false; uint32_t root = 0; uint32_t frames = 0; std::string key;   // key: the group it ran in (psp_adhoc_group_key)
-    std::vector<uint8_t> blk; uint32_t crc = 0; std::set<Mac> acked; uint32_t sends = 0;   // host: the merged table and who has it
+    std::vector<uint8_t> blk; uint32_t crc = 0; std::set<Mac> acked; uint32_t sends = 0; int64_t next = 0;   // host: the merged table and who has it
     std::vector<uint8_t> rx; std::set<uint32_t> got; uint32_t rx_len = 0, rx_crc = 0; bool rx_done = false;   // guest: the host's table
 };
 Xchg g_x;
@@ -237,7 +245,7 @@ static bool ownx_tick(uint8_t* rd, recomp_context* ctx, uint32_t root) {
             if (me != 0 && o == me) { dissidia_ownrec_offer(rd, p, r); mine++; }   // a guest's own rows go out on our channel
             if (me == 0 && o > 0) want++;
         }
-        if (me > 0) for (size_t i = 0; i < g_px_mine.size(); i++) { Mine& m = g_mine[(2 + me) * 5 + static_cast<int>(i)]; m.d = g_px_mine[i].d; m.crc = crc32(m.d.data(), kRowSz); m.acked.clear(); m.sends = 0; }
+        if (me > 0) for (size_t i = 0; i < g_px_mine.size(); i++) { Mine& m = g_mine[(2 + me) * 5 + static_cast<int>(i)]; m.d = g_px_mine[i].d; m.crc = crc32(m.d.data(), kRowSz); m.acked.clear(); m.sends = 0; m.next = 0; }
         std::fprintf(stderr, "[OWNSESSION] setup exchange on our channel (retail's state 8 skipped): member %d, %s %d row(s)\n", me, me == 0 ? "waiting for" : "sending", me == 0 ? want : mine);
     }
     if (g_x.done) return true;
@@ -261,7 +269,9 @@ static bool ownx_tick(uint8_t* rd, recomp_context* ctx, uint32_t root) {
     bool finished = false;
     if (me == 0 && !g_x.blk.empty()) {
         uint8_t macs[16][6]; const int k = std::min(16, psp_adhoc_group_macs(macs, nullptr, 16)); int have = 0;
-        for (int i = 0; i < k; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); if (g_x.acked.count(m)) have++; else if ((g_x.frames % 10) == 1 && g_x.sends < 600) { send_table(macs[i]); g_x.sends++; } }
+        const int64_t now = now_ms(); const bool due = resend_old() ? (g_x.frames % 10) == 1 && g_x.sends < 600 : now >= g_x.next;
+        if (due) g_x.next = now + kResendMs;
+        for (int i = 0; i < k; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); if (g_x.acked.count(m)) have++; else if (due) { send_table(macs[i]); g_x.sends++; } }
         finished = have >= k; if (finished) picks_adopt(g_x.blk, g_x.blk.size());
     } else if (me != 0 && g_x.rx_done) {
         uint8_t* t = table(); std::memcpy(t, g_x.rx.data(), kTableSz); picks_adopt(g_x.rx, g_x.rx_len); finished = true;
@@ -288,7 +298,6 @@ namespace {
 struct Barrier { bool on = false; uint32_t root = 0, frames = 0, n = 0; std::set<Mac> ready; int64_t linger_until = 0; };
 Barrier g_b;
 std::atomic<uint32_t> g_barriers{0};   // barriers started so far (the result screen: the retail scene under it has taken the Cross)
-int64_t now_ms() { return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
 }
 uint32_t dissidia_own_session_barriers() { return g_barriers.load(std::memory_order_relaxed); }
 static bool barrier_own(uint32_t root) { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSESSION_OLD") != nullptr; return !old && g_x.done && g_x.root == root && !stale_x(); }

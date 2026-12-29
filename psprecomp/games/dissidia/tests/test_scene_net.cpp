@@ -136,6 +136,9 @@ int main(int argc, char** argv) {
         Room r(2); r.p[0]->self.picks = {14, 0}; r.p[0]->self.has = F14; r.run(40); r.begin(0); r.run(400); CHECK(r.text(0) == "?"); r.begin(1); r.run(60); CHECK(r.all("14+185/6 "));
         Room h(2); h.p[0]->self.picks = {14, 0}; h.p[0]->self.has = F14; h.run(40); h.begin(1); h.run(60); h.begin(0); h.run(60); CHECK(h.all("14+185/6 "));
     }
+    {   // the host comes 4 s after the guests: they wait for him, and he doesn't wait for one that gave up (PSPRECOMP_NT_SCENES_QUIET_OLD=1 fails here)
+        for (uint32_t has : {0u, F14}) { Room r(3); r.p[1]->self.picks = {14, 0}; r.p[1]->self.has = has; r.run(40); r.begin(1); r.run(133); r.begin(2); r.begin(0); r.run(60); CHECK(r.all(has ? "14+185/6 " : "")); }
+    }
     {   // a fighter who comes back after a match without him: the guest dropped the file and must have it again before the host says yes
         for (double loss : {0., 0.2}) { Room r(2); r.loss = loss; r.p[0]->self.has = F14;
             for (int i = 0; i < 6; i++) { r.p[0]->self.picks = {i % 2 ? 3 : 14, 0}; r.start(); for (int k = 0; k < 300 && !r.p[1]->match.decided(); k++) r.run(1);

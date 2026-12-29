@@ -9,6 +9,7 @@
 #include "skin_model.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <tuple>
 
@@ -145,6 +146,8 @@ void SceneMatch::on_message(const Mac& from, const uint8_t* d, size_t n, int64_t
     decided_ = true;
 }
 
+static bool quiet_old() { static const bool old = std::getenv("PSPRECOMP_NT_SCENES_QUIET_OLD") != nullptr; return old; }   // 3 s for every host
+
 void SceneMatch::tick(const std::vector<Mac>& group, int64_t now) {
     if (!on_ || decided_) return;
     const auto fresh = [&](const Mac& m) { const auto a = asks_.find(m); return a != asks_.end() && now - a->second.when <= kFreshUs ? &a->second : nullptr; };
@@ -176,9 +179,10 @@ void SceneMatch::tick(const std::vector<Mac>& group, int64_t now) {
         }
     }
     if (self_.member != 0) {
-        // Without a word from the host in 3 s: it is an older build. One that was heard decides within 30 s, asks until then, and answers every ask
+        // Without a word from the host in 3 s, and somebody in the group whose build never spoke here: that is the host, an older build. When everyone has
+        // spoken he is only later than this copy (a slow start: giving up left him waiting 30 s for this copy's asks). One that was heard decides within 30 s, asks until then, and answers every ask
         // after it: only a dead connection keeps silent for as long again.
-        if (host ? now - host_at_ > kMatchWaitUs : now - began_ > kMatchQuietUs) decided_ = true;
+        if (host ? now - host_at_ > kMatchWaitUs : now - began_ > (silent || quiet_old() ? kMatchQuietUs : kMatchWaitUs)) decided_ = true;
         return;
     }
     bool wait = !all;

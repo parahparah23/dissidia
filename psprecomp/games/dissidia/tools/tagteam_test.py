@@ -5323,7 +5323,7 @@ def check_mp_member_table_lost(a, out):
 def check_mp_own_confirm(a, out):
     """22 Dec (#232): the start's confirm steps run on our channel. Online free-for-all, three copies; copy B's status records leave 4 s late (PSPRECOMP_TEST_OWNSTART_LAG): the
     others wait for it, then all start. Every copy logs that all 3 members confirmed, nobody posts a status record (type 18) on retail's session, NETSYNC 0.
-    PSPRECOMP_TAGTEAM_OWNSTART_OLD=1 fails it."""
+    PSPRECOMP_TAGTEAM_OWNSTART_OLD=1 fails it, so does PSPRECOMP_NT_SCENES_QUIET_OLD=1 (the host waits 30 s for NT scenes; with PSPRECOMP_TAGTEAM_OWNREC_RESEND_OLD=1 too the match never starts)."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
@@ -5340,6 +5340,8 @@ def check_mp_own_confirm(a, out):
         lines = log_lines(path) if os.path.exists(path) else []
         n = sum('[OWNSTART] all 3 members confirmed the start' in l for l in lines)
         v.check(n == 1, 'copy %s: all three confirmed, once (%d)' % (side, n))
+        n = sum('Waiting for the other players to receive the NT animations' in l for l in lines)   # (29 Dec: the host came 4 s after B, which had given up on him)
+        v.check(n <= 1, 'copy %s: no long wait for NT scenes (%d notices; B, 4 s early, may show one)' % (side, n))
         bad = [l.strip()[:110] for l in lines if re.search(r'\[POST\] owner \w+ code 18 ', l)]
         v.check(not bad, "copy %s: no status record on retail's session (%s)" % (side, bad[:1]))
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
