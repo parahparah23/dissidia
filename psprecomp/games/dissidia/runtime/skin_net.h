@@ -84,6 +84,7 @@ private:
     struct Peer { std::vector<Got> slot; std::vector<Sha> has, refused; int64_t seen = 0; };
     struct Own { int fighter = 0; Sha sha{}; uint32_t raw = 0; Bytes packed; int say = 0; };   // say: how often an empty slot past the first two is still announced
     void finish(Got& g);
+    void forget(const Sha& s);
     const Got* got(const Mac& who, int slot) const;
     std::map<Mac, Peer> peers_;
     std::vector<Own> own_;

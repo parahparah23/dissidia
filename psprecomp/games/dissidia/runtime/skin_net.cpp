@@ -74,6 +74,7 @@ bool SkinNet::pick(int slot, int fighter, const SkinFiles* files) {
         }
     }
     const bool ok = o.fighter == fighter;
+    if (o.fighter) forget(o.sha);
     own_[size_t(slot)] = std::move(o);
     next_say_ = 0;
     return ok;
@@ -96,6 +97,7 @@ void SkinNet::on_message(const Mac& from, const uint8_t* d, size_t n, int64_t no
         g.fighter = d[3]; g.sha = s; g.raw = raw; g.packed = packed;
         if (!g.fighter) { g = Got(); return; }
         g.state = SkinState::Waiting;
+        forget(s);
         if (raw < 12 || raw > kNetMaxRaw || !packed || packed > kNetMaxPacked) { g.state = SkinState::Failed; g.why = "it is too big"; return; }
         if (own_already && own_already(g.fighter)) { g.state = SkinState::Ready; next_say_ = 0; return; }
         for (const Own& o : own_)   // the same skin as an own pick: nothing to fetch
@@ -143,6 +145,9 @@ void SkinNet::on_message(const Mac& from, const uint8_t* d, size_t n, int64_t no
         if (++g.pieces == g.have.size()) finish(g);
     }
 }
+
+// Newly announced: who had it from an earlier match may have dropped it since. Whoever still holds it says so every second.
+void SkinNet::forget(const Sha& s) { for (auto& [m, p] : peers_) { p.has.erase(std::remove(p.has.begin(), p.has.end(), s), p.has.end()); p.refused.erase(std::remove(p.refused.begin(), p.refused.end(), s), p.refused.end()); } }
 
 void SkinNet::finish(Got& g) {
     Bytes raw(g.raw), disc;

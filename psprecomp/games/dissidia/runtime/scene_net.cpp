@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <tuple>
 
 namespace dissidia_skins {
 namespace {
@@ -59,9 +60,16 @@ bool scene_share_open(const Bytes& share, const std::string& code, const std::fu
         if (p.size > (model ? kMaxModel : kMaxShots) || (p.kind == 'r' && p.size > src.size())) { *why = "a file in it is too big"; return false; }
         if (model) src.insert(src.end(), first.begin(), first.end());
         if (!dissidia::apply_delta(Bytes(p.delta, p.delta + p.n), src, p.size, &got)) { *why = "it does not fit the disc's " + asset; return false; }
-        if (!model) { (p.kind == 'r' ? out->rig : out->shots) = std::move(got); continue; }
+        if (p.kind == 's') { out->shots = std::move(got); continue; }
+        if (!model) {
+            if (!skin_model_check(got, why)) return false;
+            if (!skin_rig_only_scenes(got, retail)) { *why = "it changes other cameras than the victory and defeat ones"; return false; }
+            out->rig = std::move(got);
+            continue;
+        }
         if (!skin_model_check(got, why)) return false;
         if (!skin_model_same_travel(got, retail)) { *why = "it moves in another way than the disc's model"; return false; }
+        if (!skin_model_only_scenes(got, retail)) { *why = "it changes other motions than NT's scenes"; return false; }
         if (!skin_model_same_hits(got, retail, skin_hit_bones(objx, retail))) { *why = "it has other hit bones than the disc's model"; return false; }
         if (first.empty()) first = got;
         out->models[asset] = std::move(got);
@@ -69,14 +77,14 @@ bool scene_share_open(const Bytes& share, const std::string& code, const std::fu
     const dissidia::NtShots shots = dissidia::nt_scene_shots(out->shots);
     const auto intro = shots.scripts.find(1100u);
     if (intro == shots.scripts.end() || int(intro->second.size()) != out->frames) { *why = "damaged camera places"; return false; }
-    if (!skin_model_check(out->rig, why)) return false;
+    if (out->rig.empty()) { *why = "it has no camera file"; return false; }
     return true;
 }
 
 void SceneMatch::begin(const Self& s, int64_t now) {
     for (const auto& [m, nonce] : basis_) if (const auto a = asks_.find(m); a != asks_.end() && a->second.s.nonce == nonce) asks_.erase(a);   // of the last match, answered
     end();
-    self_ = s; began_ = now; next_ask_ = 0;
+    self_ = s; began_ = now; next_ask_ = host_at_ = 0;
     if (!s.on) self_.has = self_.blocked = 0;
     on_ = true;
 }
@@ -118,6 +126,7 @@ void SceneMatch::on_message(const Mac& from, const uint8_t* d, size_t n, int64_t
         a.s.mac = from; a.s.member = d[2]; a.s.nonce = get32(d + 3); a.s.picks = {d[7], d[8]};
         a.s.on = d[9] & 1; a.hears = d[9] & 2; a.s.has = get32(d + 10); a.s.blocked = get32(d + 14); a.s.version = int(get16(d + 18));
         a.when = now;
+        if (on_ && a.s.member == 0) host_at_ = now;
         if (!on_ || self_.member != 0 || !decided_) return;
         const auto b = basis_.emplace(from, a.s.nonce).first;     // (as in SkinMatch: one that comes late gets the answer too, his next match does not)
         if (b->second == a.s.nonce) answer(from, a.s.nonce);
@@ -139,11 +148,11 @@ void SceneMatch::on_message(const Mac& from, const uint8_t* d, size_t n, int64_t
 void SceneMatch::tick(const std::vector<Mac>& group, int64_t now) {
     if (!on_ || decided_) return;
     const auto fresh = [&](const Mac& m) { const auto a = asks_.find(m); return a != asks_.end() && now - a->second.when <= kFreshUs ? &a->second : nullptr; };
-    bool host = self_.member == 0, all = true, silent = false;
+    const bool host = self_.member == 0 || host_at_;               // (once heard, for the whole match: this copy has told him so, and he counts on it)
+    bool all = true, silent = false;
     for (const Mac& m : group) {
         const Ask* a = fresh(m);
         all = all && a;
-        host = host || (a && a->s.member == 0);
         silent = silent || (!a && !net_.heard(m));                 // an older build says nothing at all
     }
     if (now >= next_ask_) {
@@ -156,18 +165,20 @@ void SceneMatch::tick(const std::vector<Mac>& group, int64_t now) {
     }
     const std::vector<std::pair<int, Mac>> list = all ? plan(group) : std::vector<std::pair<int, Mac>>();
     if (all) {                                                     // what this copy provides
-        int slot = 0;
-        for (const auto& [f, who] : list) {
-            if (who != self_.mac || slot >= kSceneSlots) continue;
+        const auto mine = [&](int f) { for (const auto& [g, who] : list) if (g == f && who == self_.mac) return true; return false; };
+        const auto slot_of = [&](int f) { int s = 0; while (s < kSceneSlots && net_.own_fighter(s) != f) s++; return s; };
+        for (int s = 0; s < kSceneSlots; s++) if (net_.own_fighter(s) && !mine(net_.own_fighter(s))) net_.pick(s, 0, nullptr);
+        for (const auto& [f, who] : list) {                        // (one that is announced keeps its place: the others would fetch it again)
+            if (who != self_.mac || slot_of(f) < kSceneSlots) continue;
+            const int slot = slot_of(0);
             SkinFiles files;
-            if (net_.own_fighter(slot) != f && !(load(f, &files.model) && net_.pick(slot, f, &files))) { self_.has &= ~(1u << f); continue; }   // (its file is gone)
-            slot++;
+            if (slot < kSceneSlots && !(load(f, &files.model) && net_.pick(slot, f, &files))) self_.has &= ~(1u << f);   // (its file is gone)
         }
-        for (; slot < kSceneSlots; slot++) if (net_.own_fighter(slot)) net_.pick(slot, 0, nullptr);
     }
     if (self_.member != 0) {
-        // Without a word from the host in 3 s: it is an older build. One that hears it says so, and waits for its answer as for the skins'.
-        if (now - began_ > (host ? kMatchWaitUs + 10000000 : kMatchQuietUs)) decided_ = true;
+        // Without a word from the host in 3 s: it is an older build. One that was heard decides within 30 s, asks until then, and answers every ask
+        // after it: only a dead connection keeps silent for as long again.
+        if (host ? now - host_at_ > kMatchWaitUs : now - began_ > kMatchQuietUs) decided_ = true;
         return;
     }
     bool wait = !all;
@@ -186,9 +197,13 @@ void SceneMatch::tick(const std::vector<Mac>& group, int64_t now) {
         for (const Mac& m : group) if (m != who && !net_.peer_has(m, e.sha)) { held = false; refused = refused || net_.peer_refused(m, e.sha); }
         e.use = held;
         wait = wait || (!held && !refused);
-        SkinFiles files; SceneFiles head;
-        if (held && ((self_.has >> f & 1u ? load(f, &files.model) : net_.find(e.sha, f, &files)) && scene_share_head(files.model, &head))) { e.frames = head.frames; e.costumes = head.costumes; }
-        else e.use = false;
+        if (held && !heads_.count(e.sha)) {                       // (asked about 30 times a second: opened once)
+            SkinFiles files; SceneFiles head;
+            const bool ok = (self_.has >> f & 1u ? load(f, &files.model) : net_.find(e.sha, f, &files)) && scene_share_head(files.model, &head);
+            heads_[e.sha] = ok ? std::make_pair(head.frames, head.costumes) : std::make_pair(0, 0u);
+        }
+        if (held) std::tie(e.frames, e.costumes) = heads_[e.sha];
+        e.use = held && e.frames;
         entries_.push_back(e);
     }
     if (wait && now - began_ < (silent ? kMatchQuietUs : kMatchWaitUs)) return;

@@ -28,13 +28,15 @@ static Bytes shots(uint32_t frames) {
     for (uint32_t i = 0; i < frames; i++) b = cat({b, floats({0, 0, 0, 0, 0, 1, 0, 1, 0, 20, 0})});
     return b;
 }
-struct Build { int version = 24; uint32_t frames = 185, said = 185; Opt one, two; std::string kinds = "12rs"; size_t rig_more = 0; };
+static Bytes body(const Opt& o = {}, std::vector<std::string> nt = {"NT__900A"}, float travel = 1.f) { NtOpt x; x.first_name = "_900A"; x.nt = std::move(nt); x.nt_travel = travel; return model(o, x); }
+static Bytes camera(float first = -1.f, const Opt& o = {}) { NtOpt x; x.first_name = "_010A"; x.first_other = first; return model(o, x); }
+struct Build { int version = 24; uint32_t frames = 185, said = 185; Opt one, two; std::string kinds = "12rs"; size_t rig_more = 0; std::vector<std::string> nt{"NT__900A"}; float nt_travel = 1.f; Bytes rig = camera(7.f); };
 static Bytes share(const Build& o = {}) {
-    const Bytes disc = model(), first = model(o.one);
+    const Bytes disc = body({}, {}), first = body(o.one, o.nt, o.nt_travel);
     B b{'N', 'T', 'S', '1'}; put(b, uint16_t(o.version)); put(b, uint16_t(o.said)); b.push_back(uint8_t(o.kinds.size()));
     for (char k : o.kinds) {
-        const Bytes t = k == 'r' ? model() : k == 's' ? shots(o.frames) : k == '1' ? first : model(o.two);
-        const Bytes d = delta(t, k == 's' ? 0 : k == '1' || k == 'r' ? disc.size() : disc.size() + first.size());
+        const Bytes t = k == 'r' ? o.rig : k == 's' ? shots(o.frames) : k == '1' ? first : body(o.two);
+        const Bytes d = delta(t, k == 's' ? 0 : k == 'r' ? camera().size() : k == '1' ? disc.size() : disc.size() + first.size());
         b.push_back(uint8_t(k)); put(b, uint32_t(t.size() + (k == 'r' ? o.rig_more : 0))); put(b, uint32_t(d.size())); b = cat({b, d});
     }
     return b;
@@ -42,7 +44,7 @@ static Bytes share(const Build& o = {}) {
 static bool disc(const std::string& a, Bytes* out) {
     if (a == "obj/p_sev200.objx") { *out = objx(1); return true; }
     if (a != "obj/p_sev200_1p.gmo" && a != "obj/p_sev200_2p.gmo" && a != "obj/d_sev200.gmo") return false;
-    *out = model(); return true;
+    *out = a[4] == 'd' ? camera() : body({}, {}); return true;
 }
 
 struct Room {   // player 0 is the host
@@ -95,10 +97,13 @@ int main(int argc, char** argv) {
     }
     std::string why; SceneFiles o;
     CHECK(scene_share_open(share(), "sev200", disc, &o, &why)); if (!why.empty()) std::printf("%s\n", why.c_str());
-    CHECK(o.models.size() == 2 && o.models["obj/p_sev200_1p.gmo"] == model() && o.costumes == 6 && o.frames == 185 && o.version == 24 && o.rig == model() && o.shots == shots(185));
+    CHECK(o.models.size() == 2 && o.models["obj/p_sev200_1p.gmo"] == body() && o.costumes == 6 && o.frames == 185 && o.version == 24 && o.rig == camera(7.f) && o.shots == shots(185));
     const auto bad = [&](const char* what, const Bytes& b, const char* code = "sev200") { std::string w; SceneFiles f; if (scene_share_open(b, code, disc, &f, &w) || w.empty()) { std::printf("not refused: %s\n", what); g_bad++; } };
     bad("a fighter the disc has not", share(), "sev999");
     { Build b; b.one.travel = 9; bad("other travel", share(b)); }
+    { Build b; b.nt = {"NT__1"}; bad("a move of the fight", share(b)); b.nt = {"_900B"}; bad("another motion", share(b)); b.nt = {"NT__902A"}; bad("a scene the disc has not", share(b)); b.nt = {"NT__900A", "NT__900A"}; bad("a scene twice", share(b)); }
+    { Build b; b.nt_travel = 9; bad("a scene that goes somewhere else", share(b)); }
+    { Build b; Opt all; all.other = 9; b.rig = camera(7.f, all); bad("another camera of the fight", share(b)); all = {}; all.frames = 30; b.rig = camera(-1.f, all); bad("a longer camera of the fight", share(b)); }
     { Build b; b.two.other = 9; bad("other hits", share(b)); }
     { Build b; b.two.index = 200; bad("a broken model", share(b)); }
     { Build b; b.kinds = "rs"; bad("no model", share(b)); b.kinds = "12s"; bad("no camera", share(b)); b.kinds = "12r"; bad("no shots", share(b)); b.kinds = "112rs"; bad("a costume twice", share(b)); b.kinds = "13rs"; bad("a costume the disc has not", share(b)); }
@@ -130,6 +135,15 @@ int main(int argc, char** argv) {
         for (size_t who : {0, 1}) { Room r(3); r.p[2]->self.picks = {14, 0}; r.p[2]->self.has = F14; r.p[who]->old = true; r.start(); r.run(90); CHECK(r.text(2) == "?"); r.run(130); CHECK(r.all("")); }
         Room r(2); r.p[0]->self.picks = {14, 0}; r.p[0]->self.has = F14; r.run(40); r.begin(0); r.run(400); CHECK(r.text(0) == "?"); r.begin(1); r.run(60); CHECK(r.all("14+185/6 "));
         Room h(2); h.p[0]->self.picks = {14, 0}; h.p[0]->self.has = F14; h.run(40); h.begin(1); h.run(60); h.begin(0); h.run(60); CHECK(h.all("14+185/6 "));
+    }
+    {   // a fighter who comes back after a match without him: the guest dropped the file and must have it again before the host says yes
+        for (double loss : {0., 0.2}) { Room r(2); r.loss = loss; r.p[0]->self.has = F14;
+            for (int i = 0; i < 6; i++) { r.p[0]->self.picks = {i % 2 ? 3 : 14, 0}; r.start(); for (int k = 0; k < 300 && !r.p[1]->match.decided(); k++) r.run(1);
+                SkinFiles f; CHECK(r.p[1]->match.decided() && (i % 2 || (r.p[1]->match.entries().size() == 1 && r.p[1]->net.find(r.p[1]->match.entries()[0].sha, 14, &f)))); r.run(50); CHECK(r.all(i % 2 ? "" : "14+185/6 ")); } }
+    }
+    {   // the host's answers are lost for 6 s after the guest has heard him: the guest waits, both do the same
+        Room r(3); r.p[0]->self.picks = {14, 0}; r.p[0]->self.has = F14; r.drop = [&](size_t from, size_t to, const Bytes& b) { return (to == 2 && b[0] == 'd' && r.t < 4000000) || (from == 0 && to == 1 && r.t > 3500000 && r.t < 9500000); };
+        r.start(); r.run(280); CHECK(r.p[0]->match.decided() && r.text(1) == "?"); r.run(80); CHECK(r.all("14+185/6 ") && r.p[0]->loads < 4);
     }
     {   // the guest never hears the host: it gives up, and the host, which hears that, does too
         Room r(2); r.p[0]->self.picks = {14, 0}; r.p[1]->self.has = F14; r.drop = [&](size_t from, size_t, const Bytes&) { return from == 0 && r.t < 4500000; }; r.start(); r.run(1200); CHECK(r.all(""));

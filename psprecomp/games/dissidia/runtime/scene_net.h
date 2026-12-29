@@ -17,7 +17,8 @@ struct SceneFiles {
 };
 /// Version, length and costumes only. False: not such a file.
 bool scene_share_head(const Bytes& share, SceneFiles* out);
-/// Nothing in the file is trusted. `disc` reads a file of the disc's package. The models must pass a skin's checks: same travel and same hit bones as the disc's.
+/// Nothing in the file is trusted. `disc` reads a file of the disc's package. The models must pass a skin's checks (same travel and same hit bones as the
+/// disc's), and only NT's scenes may differ (skin_model_only_scenes, skin_rig_only_scenes).
 bool scene_share_open(const Bytes& share, const std::string& code, const std::function<bool(const std::string& asset, Bytes* out)>& disc, SceneFiles* out, std::string* why);
 
 constexpr int kSceneSlots = 12;             // fighters one player can provide: two of each of six players
@@ -37,7 +38,7 @@ public:
     void tick(const std::vector<Mac>& group, int64_t now_us);
     bool decided() const { return on_ && decided_; }
     const std::vector<Entry>& entries() const { return entries_; }
-    void end() { on_ = decided_ = false; entries_.clear(); basis_.clear(); }
+    void end() { on_ = decided_ = false; entries_.clear(); basis_.clear(); heads_.clear(); }
 
 private:
     struct Ask { Self s; bool hears = false; int64_t when = 0; };
@@ -46,10 +47,11 @@ private:
     SkinNet& net_;
     Self self_;
     bool on_ = false, decided_ = false;
-    int64_t began_ = 0, next_ask_ = 0;
+    int64_t began_ = 0, next_ask_ = 0, host_at_ = 0;   // host_at_: the host was last heard, 0 = not in this match
     std::map<Mac, Ask> asks_;
     std::map<Mac, uint32_t> basis_;
     std::vector<Entry> entries_;
+    std::map<Sha, std::pair<int, uint32_t>> heads_;     // length and costumes of the files looked into
 };
 
 }  // namespace dissidia_skins

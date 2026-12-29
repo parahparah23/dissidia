@@ -594,7 +594,7 @@ def original(body, built, item=None, k=None):
 
 def share(folder, code, disc, version):
     """<folder>/install/obj/p_<code>.share: what the game sends to the players of an online match who have no NT scenes for this fighter
-    (runtime/scene_net.cpp, nt_scenes.cpp nt_share_open). Only NT's part: each file is a delta (netpack.py) against the disc's own, which every player has,
+    (runtime/scene_net.cpp scene_share_open; the names of the motions it takes: skin_model.cpp scene_motion). Only NT's part: each file is a delta (netpack.py) against the disc's own, which every player has,
     and a second costume also against the first. "NTS1", u16 version, u16 intro frames, u8 count, then count times
     u8 kind (a costume's digit, 'r' the camera rig, 's' the shots), u32 size, u32 delta size, the delta"""
     import os

@@ -94,8 +94,8 @@ std::vector<DissidiaSceneUse> install(uint32_t number) {
     for (const SceneMatch::Entry& e : g_match.entries()) {
         const std::string code = dissidia_skin_fighter_code(e.fighter);
         const bool own = g_own.count(e.fighter) != 0;
-        std::fprintf(stderr, "[NTSCENES] this match: fighter %d (%s): %s\n", e.fighter, code.c_str(), !e.use ? "not used" : own ? "own files" : "received");
-        if (!e.use || code.empty()) continue;
+        const auto say = [&](const char* what) { std::fprintf(stderr, "[NTSCENES] this match: fighter %d (%s): %s\n", e.fighter, code.c_str(), what); };
+        if (!e.use || code.empty()) { say("not used"); continue; }
         DissidiaSceneUse u;
         u.code = code; u.frames = e.frames; u.costumes = e.costumes;
         SkinFiles f; SceneFiles s; std::string why;
@@ -111,13 +111,13 @@ std::vector<DissidiaSceneUse> install(uint32_t number) {
                 psp_net_notice("scene_disk", 0, "No room to store the NT animations on this device: the original ones are shown.");
             }
         }
+        say(own ? "own files" : !u.rig.empty() ? "received" : "received, but not stored");
         out.push_back(std::move(u));
     }
     return out;
 }
 
 bool g_served = false, g_fought = false;   // game thread
-int64_t g_served_at = 0;
 }  // namespace
 
 void dissidia_scene_match_reset(uint8_t* rdram) {
@@ -154,7 +154,7 @@ bool dissidia_scene_match_wait(uint8_t* rdram, int member, const DissidiaSkinPic
             const std::vector<DissidiaSceneUse> uses = std::move(g_sh.uses);
             lk.unlock();
             dissidia_nt_match_serve(rdram, uses);
-            g_served = true; g_fought = false; g_served_at = now_us();
+            g_served = true; g_fought = false;
             return false;
         }
     }
@@ -167,7 +167,7 @@ bool dissidia_scene_match_wait(uint8_t* rdram, int member, const DissidiaSkinPic
 void dissidia_scene_match_pump(uint8_t* rdram) {
     if (!g_served) return;
     if (dissidia_in_battle_overlay()) { g_fought = true; return; }
-    if (g_fought || now_us() - g_served_at > 90000000) dissidia_scene_match_reset(rdram);   // after the match; or it never began
+    if (g_fought || dissidia_match_left()) dissidia_scene_match_reset(rdram);   // after the match; or it never began
 }
 
 bool dissidia_scene_side(const uint8_t mac[6], const uint8_t* data, size_t len) {
