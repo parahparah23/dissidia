@@ -16,9 +16,10 @@ void dissidia_scene_match_pump(uint8_t* rdram);
 
 // ---- hooks_io.cpp ----
 /// What this copy has of its own: models with NT's scenes ("obj/p_eht200_1p.gmo"), the .share file per fighter code, and the codes with a model of another mod.
-struct DissidiaSceneOwn { bool on = false; std::set<std::string> models, blocked; std::map<std::string, std::string> shares; };
+/// on: the player's setting; can: files can be served at all.
+struct DissidiaSceneOwn { bool on = false, can = false; std::set<std::string> models, blocked; std::map<std::string, std::string> shares; };
 DissidiaSceneOwn dissidia_nt_scenes_own();
-/// A fighter whose NT scenes every player of the match has. `rig` empty: this copy has them itself (or could not store them), nothing to serve.
+/// A fighter whose NT scenes every player of the match has. `rig` empty: this copy has them itself (or could not store them), nothing to store.
 struct DissidiaSceneUse { std::string code; int frames = 0; uint32_t costumes = 0; std::map<std::string, std::string> models; std::string rig; dissidia::NtShots shots; };
 void dissidia_nt_match_serve(uint8_t* rdram, const std::vector<DissidiaSceneUse>& uses);
 void dissidia_nt_match_unserve(uint8_t* rdram);

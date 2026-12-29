@@ -86,7 +86,6 @@ void SceneMatch::begin(const Self& s, int64_t now) {
     for (const auto& [m, nonce] : basis_) if (const auto a = asks_.find(m); a != asks_.end() && a->second.s.nonce == nonce) asks_.erase(a);   // of the last match, answered
     end();
     self_ = s; began_ = now; next_ask_ = host_at_ = 0;
-    if (!s.on) self_.has = self_.blocked = 0;
     on_ = true;
 }
 
@@ -96,7 +95,9 @@ std::vector<std::pair<int, Mac>> SceneMatch::plan(const std::vector<Mac>& group)
     for (const Mac& m : group) all.push_back(&asks_.at(m).s);
     std::vector<std::pair<int, Mac>> out;
     uint32_t want = 0, no = 0;
-    for (const Self* s : all) { if (!s->on) return {}; no |= s->blocked; for (int f : s->picks) if (f > 0 && f < 32) want |= 1u << f; }
+    bool on = false;                        // one player who wants them is enough: all see the same fight
+    for (const Self* s : all) { on = on || s->on; no |= s->blocked; for (int f : s->picks) if (f > 0 && f < 32) want |= 1u << f; }
+    if (!on) return {};
     for (int f = 1; f < 32; f++) {
         if (!((want & ~no) >> f & 1u)) continue;
         const Self* best = nullptr;

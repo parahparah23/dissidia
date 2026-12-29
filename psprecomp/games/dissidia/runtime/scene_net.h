@@ -25,7 +25,7 @@ constexpr int kSceneSlots = 12;             // fighters one player can provide: 
 
 /// Whose scenes a match uses. The hold for NT's longer intro is part of the fight's clock, so all must do the same: a fighter has NT's scenes when every
 /// player holds them, and the host's word counts. Each player says 5 times a second until answered: his fighters, which he has scenes for, which he can't
-/// have (another mod's model). For each fighter the player with the lowest address who has them provides them, through a SkinNet of its own.
+/// have (another mod's model), whether his setting is on (one player with it on is enough for all). For each fighter the player with the lowest address who has them provides them, through a SkinNet of its own.
 class SceneMatch {
 public:
     struct Self { Mac mac{}; int member = 0; uint32_t nonce = 0; std::array<int, 2> picks{}; bool on = false; uint32_t has = 0, blocked = 0; int version = 0; };   // bit = fighter
