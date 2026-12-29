@@ -92,6 +92,12 @@ private:
     int64_t next_say_ = 0;
 };
 
+/// Whether the other players have been gone for 10 s. One steady clock: a match's setup can take longer than any fixed time after the picks.
+struct MatchGone {
+    int64_t seen = 0;
+    bool left(int64_t now_us, bool in_session) { if (!seen || in_session) seen = now_us; return now_us - seen > 10000000; }
+};
+
 constexpr int kMatchSkins = 6;                      // skins used in one match (the rows kept for them)
 constexpr int64_t kMatchWaitUs = 30000000, kMatchQuietUs = 3000000;   // the host's patience: with a skin somewhere / without
 

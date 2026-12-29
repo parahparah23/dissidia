@@ -216,10 +216,8 @@ int dissidia_skin_match_member_look(int member, int fighter, int* object_id) {
 }
 
 bool dissidia_match_left() {
-    static int64_t seen = 0;
-    const int64_t t = now_us();
-    if (!seen || psp_adhoc_in_session()) seen = t;
-    return t - seen > 10000000;
+    static MatchGone gone;
+    return gone.left(now_us(), psp_adhoc_in_session());
 }
 
 void dissidia_skin_match_pump(uint8_t* rdram) {
