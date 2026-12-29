@@ -41,7 +41,7 @@ noroom burst summon pause end cut kill kill3 resize scale long off switch qualit
           (--env PSPRECOMP_TEST_LAYER_STALL=300,1000: also right after long frames; with --env PSPRECOMP_LAYER_CLOCK_OLD=1 that fails)
   off     PSPRECOMP_FRAME_GEN=off: no host process; with --base, [FPS] and the thread count as in the base build
 The same direct battle at fixed game times with PSPRECOMP_FG_SPLIT=0 and =1:
-  (a) the presented pictures are identical (in one of --tries pairs: the fight is not the same in every boot);
+  (a) the presented pictures are identical (in one pair of up to --tries runs each: the fight is not the same in every boot);
   (b) min(scene * (1 - hud.a) + hud.rgb, white) equals the presented picture within 3 per channel (stacked 8-bit rounding),
       at every pixel; white = the HUD drawn over white (it holds additive draws that saturated under a later blended one);
   (c) the split is usable ([FGSPLIT] usable N / M) on at least 95 % of the presented frames.
@@ -78,9 +78,9 @@ def rgba(path):
     return np.asarray(Image.open(path).convert('RGBA'), np.int32)
 
 
-def play(a, split, names, res):
+def play(a, split, names, res, attempt=0):
     import battle_test as bt
-    out = os.path.join(a.out, 'split%d' % split)
+    out = os.path.join(a.out, 'split%d_%d' % (split, attempt))
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     script = os.path.join(out, 'script.txt')
@@ -95,6 +95,7 @@ def play(a, split, names, res):
            'PSPRECOMP_AUTO_DESYNC': '0', 'PSPRECOMP_ADHOC_SERVER': '127.0.0.1', 'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0',
            'PSPRECOMP_SHOT_FULL': '1', 'PSPRECOMP_FIXED_TIME': '1', 'PSPRECOMP_VCLOCK': '1', 'PSPRECOMP_FG_SPLIT': str(split), 'PSPRECOMP_FG_DUMP': '1',
            'PSPRECOMP_WIND_STEP': '16.667',   # wind, air and water move by the picture, not by the wall clock: two runs draw the same
+           'PSPRECOMP_FG_LAYER_POSE_OLD': '1',   # the lock-on ring in the picture: else it is painted on the window at present time (ring_over), which no shot here has
            'PSPRECOMP_HUD_SCALE': '0',   # the HUD layer in the scene's size, so that the two can be put together here (the sharp HUD: run, case hudsame)
            'PSPRECOMP_TEST_GO': '/dev/null',   # the clock starts with the battle, not when the harness sees the HUD (wall-clock timed)
            'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK), 'PSPRECOMP_TEST_PLAYER_CHAR': str(bt.CHAR_ID['squall'])}
@@ -118,9 +119,9 @@ def play(a, split, names, res):
     res[split] = (out, open(g.log, errors='replace').read())
 
 
-def pair(a, names):
+def pair(a, names, attempt):
     res = {}
-    runs = [threading.Thread(target=play, args=(a, s, names, res)) for s in (0, 1)]
+    runs = [threading.Thread(target=play, args=(a, s, names, res, attempt)) for s in (0, 1)]
     for t in runs:
         t.start()
     for t in runs:
@@ -142,14 +143,20 @@ def hud(a):
     names = re.findall(r'(?m)^\+?\d+ shot (\S+)$', text)
     # The game rolls the CPU fighter's build afresh in some boots (his max HP on the HUD differs), so two runs are not always the
     # same fight: a pair whose pictures differ is played again. A split that changes the picture differs in every pair.
+    # Every run with the split is held against every run without it, so a few pairs are enough.
+    seen = {0: [], 1: []}
     for attempt in range(a.tries):
-        res = pair(a, names)
+        res = pair(a, names, attempt)
         if len(res) != 2:
             print('FAIL: a run did not finish')
             return 1
+        for k in (0, 1):
+            seen[k].append(res[k])
+        new = [(x, y) for x in seen[0] for y in seen[1] if x is res[0] or y is res[1]]
+        res = min(({0: x, 1: y} for x, y in new), key=lambda c: len(differ(c, names)))
         if not differ(res, names):
             break
-        print('pair %d / %d: pictures differ (%s)' % (attempt + 1, a.tries, ' '.join(differ(res, names))))
+        print('%d / %d runs each: no two alike (closest: %s differ)' % (attempt + 1, a.tries, ' '.join(differ(res, names))), flush=True)
     bad = []
     log = res[1][1]
     if 'NVIDIA' in log or 'AMD' in log:
@@ -1235,7 +1242,7 @@ def main():
     p.add_argument('--wide', action='store_true', help='widescreen on, in a 21:9 window')
     p.add_argument('--mode', help='fast_start.py mode (2v2, ffa4, ...); default: the 1v1')
     p.add_argument('--script')
-    p.add_argument('--tries', type=int, default=10, help='pairs of runs to get two runs of the same fight')
+    p.add_argument('--tries', type=int, default=10, help='runs of each kind to get two of the same fight')
     p.add_argument('--fps', type=int, default=60)
     p.add_argument('--timeout', type=int, default=300)
     p.add_argument('--env', action='append', default=[], metavar='K=V')
