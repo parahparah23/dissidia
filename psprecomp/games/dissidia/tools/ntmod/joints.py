@@ -1,7 +1,7 @@
 """Finger joints for the NT scenes. 012 has one bone for a hand's four fingers and one for the thumb, so a hand could neither close round a weapon
 nor point. The models get three bones per finger under those two, which only the scenes' motions move (scenes.Retarget.joints): in a fight they
 stay at rest on 012's bone, which draws the same picture as before. 012's own models get the bones without skin: a motion's bytes are the same
-for both, which online play needs."""
+for both, which online play needs. The recipe's `scene_strand` (Zidane's tail, NT's has 13 bones and 012's 3) gets them the same way."""
 import copy
 import re
 import struct
@@ -12,7 +12,7 @@ SOFT = 0.3                                                       # a joint's ben
 
 
 def ours(name):
-    return re.fullmatch(r'[lr]_fing(3b|1a)_\d\d', name) is not None
+    return re.fullmatch(r'([lr]_fing(3b|1a)|tail\d)_\d\d', name) is not None
 
 
 def share(P, chains):

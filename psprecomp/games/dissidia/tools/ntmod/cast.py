@@ -80,6 +80,7 @@ CAST['fiv100'] = {'name': 'Bartz',
  'tags': {},
  'rebind': {},
  'cape': {'parts': [9], 'chain': [], 'top': 0.15},
+ 'swing': [17, 19, 20, 21, 22],
  'loose_from': ('wep16', 'wep17'),   # retail's Bartz has a cape only in EX, as weapon parts: NT's found no swing bones and was stiff on his chest
  'mod': {'folder': 'bartz-nt',
          'code': 'fiv100',
@@ -258,7 +259,7 @@ CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
  'weapons': None}
 
 def _tail(*parts):   # Zidane's tail, along 012's (each outfit numbers its parts anew)
-    return [{'part': list(parts), 'chain': ['tail3', 'tail2', 'tail1'], 'turn': False, 'host': 'hip', 'top': 0.1}]
+    return [{'part': list(parts), 'chain': ['tail3', 'tail2', 'tail1'], 'turn': False, 'host': 'hip', 'top': 0.1, 'soft': 0.16}]
 
 
 CAST['nin100'] = {'name': 'Zidane',
@@ -274,6 +275,7 @@ CAST['nin100'] = {'name': 'Zidane',
  'tags': {},
  'rebind': {},
  'hang': _tail(6, 40),
+ 'scene_strand': (('tail3', 'tail2', 'tail1'), 'bone_400'),   # in NT's scenes along NT's own 13 bones, from this one
  'pin': {51: {'b_hair': 1.0},   # the hair tail (cloth bones the fit put on the right hand)
          104: {'belt': 1.0}, 105: {'belt': 1.0}},   # the sheath in one piece: its tip had stayed on the hip, bent off
  'cape': None,
@@ -675,6 +677,7 @@ CAST['two100'] = {'name': 'Firion',
  'lids': {'caps': [51, 53], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
  'tags': {48: 'bone_20'},
  'rebind': {},
+ 'scene_cape': 10,
  'cape': {'parts': [45, 46, 47, 48, 49], 'chain': [], 'top': 0.15},
  'mod': {'folder': 'firion-nt',
          'code': 'two100',
@@ -872,7 +875,7 @@ for _r in CAST.values():
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
-_PACKAGE_KEYS = ('tex_gain', 'girth', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight', 'skirt', 'coil', 'hue', 'colours')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'girth', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'swing', 'ride', 'straight', 'skirt', 'coil', 'hue', 'colours')   # tuned on the main package's texture / part / bone numbers
 _FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
 
 
@@ -1020,7 +1023,7 @@ OUTFIT['ele100_3p'] = {'cape': None,
   'package': 'character/p_ele100_3p1c/p_ele100_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
-OUTFIT['fiv100_2p'] = {'cape': {'chain': [], 'parts': [8], 'top': 0.15},
+OUTFIT['fiv100_2p'] = {'cape': {'chain': [], 'parts': [8], 'top': 0.15}, 'cloth': [8], 'loose_from': ('wep16', 'wep17'),
   'double_sided': [13, 14, 15, 16, 17, 18, 19, 20, 21, 24],
   'drop': [22, 23, 25, 202],
   'face': {'keep': [], 'part': 5, 'texture': 27},

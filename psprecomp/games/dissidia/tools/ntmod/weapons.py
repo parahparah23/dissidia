@@ -200,17 +200,22 @@ class Slots:
         P = self.old(s)
         return (np.c_[P, np.ones(len(P))] @ np.linalg.inv(M).T)[:, :3]
 
+    def rigid(self, s):
+        """the vertices of slot s that go with its bone: not the tassel, which hangs as retail's does and so lies turned against NT's"""
+        hand = hand_bone(self.new[s].weights)
+        return np.array([w.get(hand, 0) > 0.5 for w in self.new[s].weights])
+
     def placed(self, s):
         """how the NT model in slot s lies on its bone -> (turn, shift): a point p of the model (NT's axes) is at turn @ p * scale + shift"""
-        M = np.linalg.inv(self.M(hand_bone(self.new[s].weights)))
-        co = self.model[s].co
-        X = np.linalg.lstsq(np.c_[co, np.ones(len(co))], (np.c_[self.new[s].co, np.ones(len(co))] @ M.T)[:, :3], rcond=None)[0]
+        M, on = np.linalg.inv(self.M(hand_bone(self.new[s].weights))), self.rigid(s)
+        co = self.model[s].co[on]
+        X = np.linalg.lstsq(np.c_[co, np.ones(len(co))], (np.c_[self.new[s].co[on], np.ones(len(co))] @ M.T)[:, :3], rcond=None)[0]
         u, _, v = np.linalg.svd(X[:3].T)
         return u @ np.diag([1, 1, np.sign(np.linalg.det(u @ v))]) @ v @ to_world(np.eye(3)).T, X[3]
 
     def long(self, s):
         """the two ends of the NT model in slot s, along its longest side (NT's axes)"""
-        co = from_world(self.model[s].co)
+        co = from_world(self.model[s].co[self.rigid(s)])
         mid = co.mean(0)
         u = np.linalg.svd(co - mid, full_matrices=False)[2][0]
         d = (co - mid) @ u
@@ -218,7 +223,8 @@ class Slots:
 
     def surface(self, s, n=40000):
         """points all over the NT model in slot s (NT's axes): a shaft has corners at its ends only"""
-        q = from_world(self.model[s].co)[self.model[s].tri]
+        tri = np.asarray(self.model[s].tri)
+        q = from_world(self.model[s].co)[tri[self.rigid(s)[tri].all(1)]]
         size = np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1)
         rng = np.random.default_rng(0)
         k, u = rng.choice(len(q), n, p=size / size.sum()), rng.random((n, 2))

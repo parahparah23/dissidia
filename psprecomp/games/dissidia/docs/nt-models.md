@@ -264,7 +264,13 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   (Gabranth's joined swords, victory frames 0-38) and `left` (Shantotto's defeat: she is taken away, a small figure of her stays). The model reads the table of shown parts (model entry +0x10C, 3 bytes
   each: bone, shown, alpha; +0x8E of them) in `FUN_0886A180`; `nt_parts` changes it only for that call, so the game's own state stays.
 - **`bare`** (recipe, script: weapon bones): put 10 m under the ground in that scene. NT's Jecht has no sword in his victory and vs pose, though its bone stays in his hand (012's table of shown parts doesn't have his sword, `PART` can't hide it).
-- **`scene_rides`** (recipe): a 012 bone that follows another one in the scenes. Cloud's pauldron hangs on 012's `l_clavicle`, NT's on the chest: with the arm up it covered his face.
+  The weapon NT has in a hand is shown in all its scenes and 012's others are hidden (its script shows Vaan's sword only while he strikes, and Bartz's copied axe beside his sword); `bare`, `joined` and `left` go before that.
+  `PSPRECOMP_NT_SCENES_LOG=1` prints which parts 012 itself shows.
+  A weapon is placed by the part that sits on the hand alone (`Slots.rigid`): its tassel hangs as retail's does, and counting it turned Zidane's blades 20 degrees.
+- **`scene_rides`** (recipe: 012 bone, (012 bone a, 012 bone b, NT bone)): goes half with a, half with b turned as the NT bone is. NT skins Cloud's pauldron half to the chest and half to the
+  upper arm (`bone_329`, `bone_300`); all on 012's `l_clavicle` it covered his face, all on the chest it slid off the raised shoulder.
+- **`scene_strand`** (recipe: 012's bones, NT's first bone): Zidane's tail. NT's has 13 bones, 012's 3, so in the scenes each gets three joints (`joints.py`, as the fingers) that lie on
+  NT's curve. In a fight they rest on 012's bones, whose bends are spread `soft` metres to both sides (`_strand`). The tail has to lie with its middle on the bones: 5 cm under them every bend was a dent.
 - **`camera_stays`** (recipe, script: first frame, end, field of view, place): in these frames the camera stands where it is in frame `place` and turns with the body (`Retarget.stay`). In Golbez's victory NT's follows his dragon, which 012 has not: the picture was empty.
 - **`item`** (recipe: NT package, script, frame it is gone from): something NT's scene has beside the fighter, Tidus's and Jecht's blitzball. `add_item` puts it in the model as a part of its own (`nt_item`) on a new bone with rest size 0, so only the scene's motion shows it; `item_track` reads its way from NT's scene (clips with the item's bones). 012 has the ball as an effect (`P_TEN100_BLITZBALL_BODY`): starting that would change the game's state.
 - **Effects during the hold**: the game's effect tasks run on for the shown fighter (`kEffectTasks`, framerate.cpp), else Kuja's glows stood still beside his moving orbs. Recipe `paint` colours
@@ -287,7 +293,11 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   **anchor** bone's key counts: it stays upright and faces as the chest does, or a fighter who folds forward has his cape held out level (limits:
   `spring-bones.md`). Where an event pins the cape (Lightning, Kain), the cape's own keys are seen: they go from the chest's turn to the hips' the lower
   the cloth hangs, so it lies over the back. Turning the pinned ones upright too put Lightning's through her body.
-- Bartz's cape needs `loose_from: wep16, wep17` in his recipe: retail draws his only in EX, as weapon parts, so NT's had been stiff on his chest.
+- Firion's idle holds his cape out at 50 degrees and its limits let it swing outwards only; his defeat pins it, too. Recipe `scene_cape` (degrees from straight down) turns the anchors, and
+  the cape's keys go with them, further back the lower he bows.
+- In NT's scenes the cape's pull is straight down (`nt_springs`, camera.cpp): the saved direction only turns with the actor, and NT turns the body itself.
+- Bartz's cape needs `loose_from: wep16, wep17` in his recipe: retail draws his only in EX, as weapon parts, so NT's had been stiff on his chest. `loose_from` is per NT package: his red
+  outfit needs its own. `swing` (parts): NT's cape flares out past the reach of 012's chain, so its hem had stayed on the chest and stood out like a board when he bowed.
 - **Finger joints** (`joints.py`, version 27): 012 has one bone for four fingers and one for the thumb. The models get three per finger under those, which only the scenes' motions
   move; a fight draws the same as before. 012's own models get the bones without skin, so a motion's bytes are the same for both (online). Up to 113 bones (Bartz), the game's limit is 128.
   `hands.py` holds where each model's finger joints and tips lie at rest; after a change to the grip fit make it anew from fresh builds:

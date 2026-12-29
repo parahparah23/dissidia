@@ -112,7 +112,7 @@ CLOUD = {
     'tags': {},
     'rebind': {},
     'cape': None,
-    'scene_rides': {'shldarmor': 'chest'},      # NT's pauldron stays on the chest; on 012's collarbone it swung into his face
+    'scene_rides': {'shldarmor': ('chest', 'l_uparm', 'bone_300')},   # NT's pauldron goes half with the chest, half with the upper arm; on 012's collarbone it swung into his face
     'mod': {'folder': 'cloud-nt', 'code': 'sev100', 'display': 'Cloud: Dissidia NT model',
             'models': ['obj/p_sev100_1p.gmo', 'obj/p_sev100_1p_a.gmo', 'obj/p_sev100_1p_w.gmo', 'obj/p_sev100_2p.gmo',
                        'obj/p_sev100_2p_a.gmo', 'obj/p_sev100_3p.gmo', 'obj/p_sev100_3p_a.gmo']},
@@ -431,6 +431,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face, cloth=cloth,
                        anchor=_anchors(sw0, set(canon), parent_of, canon),
                        anchor_parts=recipe.get('anchor'), loose_from=recipe.get('loose_from', ()), smooth=recipe.get('cloth_smooth') or 4,
+                       swing=np.isin(src.attrs['part'], list(recipe.get('swing') or ())),
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
         _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
@@ -858,7 +859,8 @@ def _strand(co, W, sw0, part, sp, rig_bytes, gmo_pos, log):
     bones by its distance along it, each fading into the next; the first `top` of the length fades from `host`. Firion's
     ponytail stood out behind him with its end past the chain's reach (rigid with the head); Zidane's tail changed bone in
     one step at each joint. `nt`: the NT bones that swing it, when the parts hold more than the strand (Tifa's hair and its band:
-    one part with her scalp, one with her sleeves). co: GMO space, changed in place"""
+    one part with her scalp, one with her sleeves). `soft`: laid with its middle on the chain, each bend spread this far (m) to both
+    sides of its joint: Zidane's tail lay 5 cm under it with bends from bone to bone, a dent at every joint. co: GMO space, changed in place"""
     from .weapons import rig_parts
     ch, top, host = sp['chain'], sp.get('top', 0.2), sp.get('host', 'head')
     sel = np.flatnonzero(np.isin(part, np.atleast_1d(sp['part'])))
@@ -884,17 +886,30 @@ def _strand(co, W, sw0, part, sp, rig_bytes, gmo_pos, log):
         a = (f * ang)[:, None]; v = co[sel] - piv              # (Rodrigues, the angle growing over the top)
         co[sel] = piv + v * np.cos(a) + np.cross(ax, v) * np.sin(a) + ax * (v @ ax)[:, None] * (1 - np.cos(a))
     at = np.r_[0, np.cumsum([np.linalg.norm(b - a) for a, b in zip(J, J[1:])])]   # the joints, along the chain
-    mid = (at[:-1] + at[1:]) / 2
+    if sp.get('soft'):
+        beside = (co[sel] - J[0]) - ((co[sel] - J[0]) @ w_)[:, None] * w_
+        co[sel] -= f[:, None] * np.median(beside[f == 1], axis=0)
+        each = _bends(d, at, sp['soft'])
+    else:
+        mid = (at[:-1] + at[1:]) / 2
+        each = np.stack([np.interp(d, mid, y) for y in np.eye(len(ch))], 1)
     n = 0
-    for i, x, g in zip(sel, d, f):
+    for i, y_, g in zip(sel, each, f):
         if g <= 0:
             continue
-        w = {b: float(y) for b, y in zip(ch, [np.interp(x, mid, np.eye(len(ch))[k]) for k in range(len(ch))])}
+        w = {b: float(y) for b, y in zip(ch, y_)}
         w = {b: y * float(g) for b, y in w.items() if y * g > 1e-4}
         w[host] = w.get(host, 0.0) + 1 - float(g)
         W[i] = {b: y for b, y in w.items() if y > 1e-4}
         n += 1
     log('hang: parts %s, %d of %d vertices along %s, turned %.0f deg, %.2f long (retail %.2f)' % (sp['part'], n, len(sel), '-'.join(ch), np.degrees(ang), L, at[-1]))
+
+
+def _bends(d, at, soft):
+    """weights (n, segments) at the distances d along a chain with its joints at `at` (the last one its end), each bend spread `soft` to both sides"""
+    u = np.clip((np.asarray(d, float)[:, None] - at[1:-1]) / (2 * soft) + 0.5, 0, 1)
+    past = np.c_[np.ones(len(u)), np.cumprod(u * u * (3 - 2 * u), axis=1), np.zeros(len(u))]
+    return past[:, :-1] - past[:, 1:]
 
 
 def _braid(co, W, sw0, part, sp, log):
@@ -1511,7 +1526,7 @@ def _retail_regions(ch):
     return out
 
 
-def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=(), smooth=4):
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=(), smooth=4, swing=None):
     """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
     the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
     hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
@@ -1520,7 +1535,8 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     `near` x the rig's height of retail vertices on extra bones; each vertex then takes the blend of its 4 nearest
     such retail vertices' weights (in proportion to its own NT share on extra bones). Toes: NT's ToeBase share goes
     to l_toe / r_toe. `loose_from`: retail weapon-slot parts that are cloth to match too (Cloud of Darkness's cape is her
-    wep2, on the mant bones: with every wep part left out her NT cape found no swing bones). co: GMO space."""
+    wep2, on the mant bones: with every wep part left out her NT cape found no swing bones). `swing`: the vertices of NT's capes that
+    hang from the body's bones at the top and flare out past the chain's reach below (the hem of Bartz's stayed on his chest). co: GMO space."""
     import re
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -1630,7 +1646,7 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     used_x = {b for w, x_ in zip(RW, xr) if x_ for b, x in w.items() if x > 0.05 and is_x(b)}
     if chain:
         _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, hang & ~take, height, log, keep, share=share, cloth=cloth,
-                       anchor=anchor, reg_of=reg_of, piece=(lab, hang, take))
+                       anchor=anchor, reg_of=reg_of, piece=(lab, hang, take), swing=swing)
     _one_region(W, W0, lab, is_x, reg_of, log)
     if cloth is not None and cloth.any() and not os.environ.get('NTMOD_NO_SMOOTH'):
         _smooth_cloth(W, co, src.tri, cloth & np.array([any(is_x(b) for b in w) for w in W]), keep, log, iters=smooth)
@@ -1699,7 +1715,7 @@ def _one_region(W, W0, lab, is_x, reg_of, log):
         log('loose bones: %d vertices of pieces on both head and torso bones kept to one' % fixed)
 
 
-def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, height, log, keep, near=0.12, share=None, cloth=None, anchor=None, reg_of=None, piece=None):
+def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, height, log, keep, near=0.12, share=None, cloth=None, anchor=None, reg_of=None, piece=None, swing=None):
     """the hanging vertices the vertex match left (NT's cape / coat / ribbon is longer or wider than retail's, so too
     few of its vertices lie on retail's): each goes onto the nearest segment (bone head -> child head) of a retail
     extra bone that retail skins vertices to, within `near` x height, blended with the bone's parent near its head
@@ -1776,6 +1792,8 @@ def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, heig
     # an NT cloth-sim vertex has no reach limit while the chain is nearer than the body: NT's capes flare out behind at
     # rest (its sim drops them), so their lower half lay past the reach and stayed on the chest, torn off the top
     far_ok = cloth[idx] if cloth is not None else np.zeros(len(idx), bool)
+    if swing is not None:
+        far_ok = far_ok | swing[idx]
     if anchor is not None:                                    # (capes hang from the chest: not Tidus's hip chain, torn)
         far_ok = far_ok & (anchor[idx] == 'torso')
     reach = np.full(len(idx), near * height)
@@ -3037,17 +3055,19 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
 
 
 def held_weapons(nt, rig, recipe):
-    """{'r_wep': (*Slots.placed, Slots.long, scenes.thickness)} of the first NT weapon on each hand's bone"""
+    """{'r_wep': (*Slots.placed, Slots.long, scenes.thickness)} of the first NT weapon on each hand's bone,
+    'slots': {'r_wep': 012's part for it}"""
     from . import scenes
     from . import weapons as W
     if not recipe.get('weapons'):
         return {}
-    S, out = W.Slots(rig), {}
+    S, out, slots = W.Slots(rig), {}, {}
     _fill_slots(S, {k: W.nt_weapon(m, p) for k, (m, p, _) in weapon_pictures(nt, recipe, rig).items()}, recipe['weapons'], lambda *a: None)
     for s in sorted(S.new, key=lambda x: int(x[3:])):
-        if s in S.model and len(S.new[s].co) > 3 and len(S.new[s].co) == len(S.model[s].co):
-            out.setdefault(W.hand_bone(S.new[s].weights), (*S.placed(s), S.long(s), scenes.thickness(S.surface(s), *S.long(s))))
-    out = {k: v for k, v in out.items() if k in ('r_wep', 'l_wep')}
+        hand = W.hand_bone(S.new[s].weights)
+        if hand in ('r_wep', 'l_wep') and hand not in out and s in S.model and len(S.new[s].co) > 3 and len(S.new[s].co) == len(S.model[s].co):
+            out[hand], slots[hand] = (*S.placed(s), S.long(s), scenes.thickness(S.surface(s), *S.long(s))), s
+    out['slots'] = slots
     if recipe.get('joined') and recipe['joined'][1] in S.new:
         out['joined'] = (*S.placed(recipe['joined'][1]), S.long(recipe['joined'][1]))
     return out

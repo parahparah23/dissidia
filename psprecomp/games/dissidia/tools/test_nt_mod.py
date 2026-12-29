@@ -228,6 +228,17 @@ arm.bind[1][:3, 3] = 0.6, 0, 0.8
 bent, deg = turn([0, 1, 0], 50), np.linspace(0, 230, 24)
 got = SC.Retarget._forearms(arm, {0: np.tile(bent, (24, 1, 1)), 1: bent @ turn([0.6, 0, 0.8], deg)}, [24])[0]
 assert np.allclose(got, bent @ turn([0.6, 0, 0.8], np.minimum(deg / 2, 45)))
+# a weapon lies as its blade does, however its tassel hangs
+from ntmod import weapons as WP  # noqa: E402
+knife = WP.Slots.__new__(WP.Slots)
+knife.M = lambda bone: np.eye(4)
+pts = np.array([[0., 0, 0], [80, 0, 0], [80, 9, 0], [0, 9, 1], [0, -5, 0], [-9, -30, 0], [9, -30, 2]])
+way = turn([0, 0, 1], 40)[0]
+lies = WP.Mesh(pts @ way.T * .01, [[0, 1, 2], [0, 2, 3], [4, 5, 6]], np.zeros((3, 3, 2)), weights=[{'r_wep': 1.}] * 4 + [{'r_wep2': 1.}] * 3)
+knife.model, knife.new = {'wep0': WP.Mesh(pts, lies.tri, lies.uv)}, {'wep0': lies}
+straight = knife.placed('wep0')[0]
+lies.co[4:] = lies.co[4:] @ turn([1, 0, 0], 80)[0].T                   # hung as retail's
+assert np.allclose(knife.placed('wep0')[0], straight) and np.allclose(knife.placed('wep0')[1], 0) and np.linalg.norm(np.subtract(*knife.long('wep0'))) < 82
 # cloth hung from the chest goes with the hips the lower it hangs; what hangs from the head or the hips does not
 cape = SC.Retarget.__new__(SC.Retarget)
 cape.names, cape.map = {'chest': 1}, {0: 0, 1: 0, 2: 0}
@@ -253,8 +264,23 @@ ours[:, :, :3, 3] = nt[:, :2, :3, 3] * 0.01 + [[0, -.1, 0], [0, -.2, .05]]
 turn, at = rt._grip(nt, ours, 'l_wep')
 off = lambda f, h: np.linalg.norm(np.cross(ours[f, h, :3, 3] - at[f], turn[f] @ [1., 0, 0]))
 assert np.allclose(at[0], [0, .9, 0]) and max(off(1, 0), off(1, 1), off(2, 1)) < 1e-9 and np.allclose(at[3], [0, 1, 0]), (at, turn)
+from ntmod import joints as JT  # noqa: E402
+# Zidane's tail: 012's three bones and their joints lie on NT's curve, however fine its chain is
+tail = SC.Retarget.__new__(SC.Retarget)
+tail.recipe, tail.names, tail.idx, tail.joints = {'scene_strand': (('a', 'b', 'c'), 'n0')}, {'a': 0, 'b': 1, 'c': 2}, {'n0': 0}, {}
+tail.bind = np.tile(np.eye(4), (3, 1, 1)); tail.bind[:, 2, 3] = 0, -.4, -.8
+tail.sk = types.SimpleNamespace(bones=[types.SimpleNamespace(parent=i - 1) for i in range(13)])
+tail.rest = np.tile(np.eye(4), (13, 1, 1)); tail.rest[:, 2, 3] = -10. * np.arange(13)
+tail._strand_joints()
+bow = np.radians(7.5) * np.arange(13)
+w = tail.rest[None].copy(); w[0, :, 1, 3], w[0, :, 2, 3] = 5 + 76.4 * (1 - np.cos(bow)), -76.4 * np.sin(bow)      # a quarter of a circle, 120 cm long
+got = tail._tail(w)
+assert {k: v[0][0][0] for k, v in tail.joints.items()} == {'a': 'a_00', 'b': 'b_00', 'c': 'c_00'} and np.allclose(got[0][2], 0)
+assert all(abs(np.hypot(p[0, 1] - .764, p[0, 2]) - .764) < .005 for _, _, p in got.values()) and np.allclose(got[2][1][0], [0, np.sin(np.radians(75)), -np.cos(np.radians(75))], atol=.02), got
+assert JT.ours('tail3_02') and JT.ours('l_fing3b_31') and not JT.ours('tail3')
+
 # every model's fingers: 4 and a thumb per hand, joints and tips at a length a finger has
-from ntmod import hands as HD, joints as JT, weapons as WP  # noqa: E402
+from ntmod import hands as HD  # noqa: E402
 for name, row in HD.REST.items():
     for h in 'lr':
         C = np.array([*row[h][0], row[h][1]], float).reshape(5, 3, 3)
@@ -292,6 +318,9 @@ assert S.new['wep1'].images[0] is S.new['wep0'].images[0] and -.01 <= uv.min() a
 from ntmod import build as BD  # noqa: E402
 sets = BD.weapon_sets({'mod': {'code': 'x'}, 'rig': 'r', 'weapons': {'items': {'a': 1, 'b': 2}, 'slots': [1], 'costumes': {'2p': {'items': {'b': 3}}}}})
 assert [(c, r['weapons']['items'], r['rig']) for c, r in sets] == [(None, {'a': 1, 'b': 2}, 'r'), ('2p', {'a': 1, 'b': 3}, 'models/p_x_2p.gmo')], sets
+# a strand's weights: all of it, half and half at each joint, one bone alone past the bend
+got = BD._bends([0, .25, .5, 1, 1.45, 2], np.array([0, .5, 1, 1.5]), .1)
+assert np.allclose(got.sum(1), 1) and np.allclose(got[[0, 1, 5]], [[1, 0, 0], [1, 0, 0], [0, 0, 1]]) and np.allclose(got[2], [.5, .5, 0]) and np.allclose(got[3], [0, .5, .5]), got
 # a ring at the wrist stays whole on one bone, the skin of the arm keeps its blend (Cloud's cuff)
 from ntmod import fit as FT  # noqa: E402
 ring = np.array([[.24, y, z] for y, z in ((.03, 0), (0, .03), (-.03, 0), (0, -.03))])

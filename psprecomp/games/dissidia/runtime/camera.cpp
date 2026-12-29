@@ -1104,7 +1104,28 @@ void nt_feathers_draw(uint8_t* rdram, recomp_context* ctx) {
 }
 void nt_ripple(uint8_t* rdram, recomp_context* ctx) { if (!g_ntf_in) g_orig_ripple(rdram, ctx); }
 
-FuncPtr g_orig_parts = nullptr;
+FuncPtr g_orig_parts = nullptr, g_orig_springs = nullptr;
+/// FUN_0880EA20(springs, model, actor): swings the capes and hair. Their pull is a direction saved in 012's idle that only the actor's own matrix turns
+/// (docs/spring-bones.md), but NT turns the body itself: Firion lies with his chest 86 degrees from it, and his cape stood out level. In NT's scenes the
+/// pull is straight down, for the call only.
+void nt_springs(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    const uint32_t a = static_cast<uint32_t>(ctx->r[6]);
+    bool on = false;
+    for (uint32_t side = 0; side < 2 && !on; side++)
+        if (nt_actor(side) == a && a)
+            if (dissidia_nt_shots(side)) { const uint32_t k = nt_script(a); on = k == 1100u || k == 1110u || k == 1200u || k == 1210u; }
+    const uint32_t obj = on ? rd32(a + 0x398u) : 0u;
+    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_NT_CAPES"); return e && e[0] == '0'; }();
+    if (off || !ram_ok(obj, 0x40u)) { g_orig_springs(rdram, ctx); return; }
+    const uint32_t n = rd32(obj + 0x20u), e = rd32(obj + 0x34u);
+    if (n > 64u || !ram_ok(e, n * 0x170u)) { g_orig_springs(rdram, ctx); return; }
+    std::array<std::array<float, 3>, 64> was;
+    for (uint32_t i = 0; i < n; i++) for (uint32_t k = 0; k < 3; k++) { const uint32_t at = e + 0x170u * i + 0xD0u + 4u * k; was[i][k] = rdf(at); wrf(at, k == 1u ? -1.f : 0.f); }
+    g_orig_springs(rdram, ctx);
+    for (uint32_t i = 0; i < n; i++) for (uint32_t k = 0; k < 3; k++) wrf(e + 0x170u * i + 0xD0u + 4u * k, was[i][k]);
+}
+
 /// FUN_0886A180(model): hands the table of shown parts (+0x10C, {bone, shown, alpha} each, +0x8E of them) to the model before it is drawn. In NT's scenes
 /// some parts are on at other times than 012's: the table holds those only for the call, so the game's own (replays, online) stays.
 void nt_parts(uint8_t* rdram, recomp_context* ctx) {
@@ -1114,9 +1135,16 @@ void nt_parts(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t a = nt_actor(side);
         if (!a || rd32(a + 0x394u) != m) continue;
         const dissidia::NtShots* shots = dissidia_nt_shots(side);
-        if (!shots || shots->parts.empty()) break;
+        if (!shots) break;
         const uint32_t script = nt_script(a), table = rd32(m + 0x10Cu), n = gw_b(g_ram, psp_off(m + 0x8Eu));
         if (!ram_ok(table, n * 3u)) break;
+        static const bool lg = ENV_HOT("PSPRECOMP_NT_SCENES_LOG") != nullptr;
+        if (lg) {
+            std::string on;
+            for (uint32_t i = 0; i < n; i++) if (gw_b(g_ram, psp_off(table + 3u * i + 1u))) on += " " + std::to_string(gw_b(g_ram, psp_off(table + 3u * i)));
+            static std::string was[2];
+            if (on += " of script " + std::to_string(script); on != was[side]) std::fprintf(stderr, "[NT_SCENES] side %u tick %.0f: 012 shows the parts of bones%s\n", side, double(rdf(a + 0x1A8u)), (was[side] = on).c_str());
+        }
         const float mt = rdf(a + 0x1A8u);
         std::vector<std::pair<uint32_t, std::array<uint8_t, 2>>> game;
         for (const auto& p : shots->parts) {
@@ -1650,6 +1678,7 @@ void dissidia_camera_install(uint8_t* rdram) {
         psp_dispatch_register(0x08894B64u, vr_stage_cull);
     psp_dispatch_register(CAM_SETEYE, dissidia_cam_seteye);
     if ((g_orig_lookat = psp_dispatch_probe_lookup(0x0885E860u))) psp_dispatch_register(0x0885E860u, nt_lookat);
+    if ((g_orig_springs = psp_dispatch_probe_lookup(0x0880EA20u))) psp_dispatch_register(0x0880EA20u, nt_springs);
     if ((g_orig_parts = psp_dispatch_probe_lookup(0x0886A180u))) psp_dispatch_register(0x0886A180u, nt_parts);
     g_orig_feathers = psp_dispatch_probe_lookup(0x08854FACu); g_orig_feathers_draw = psp_dispatch_probe_lookup(0x08855438u); g_orig_ripple = psp_dispatch_probe_lookup(0x0885AD38u);
     if (g_orig_feathers && g_orig_feathers_draw && g_orig_ripple) {
