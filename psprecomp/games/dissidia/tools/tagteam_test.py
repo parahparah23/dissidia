@@ -7265,7 +7265,7 @@ def check_mp_rb_hold_guess(a, out):
         v.check(not bad, 'copy %s: no frame of the hold played on a guess%s' % (side, ': ' + bad[0][:160] if bad else ''))
         dif = [l for l in ls if re.search(r'\[ROLLBACK\] check at frame \d+ differs', l)]
         v.check(not dif, 'copy %s: no check differed%s' % (side, ': ' + dif[0][:160] if dif else ''))
-        after = [l for l in ls[hold[-1]:]] if hold else []
+        after = ls[hold[0]:] if hold else []   # (the last hold can be a wait for a partner that is slower or gone at the end)
         agr = sum(bool(re.search(r'\[NETLINK\] check at frame \d+ agrees', l)) for l in after)
         v.check(agr >= 10, 'copy %s: checks agreed after the hold (%d)' % (side, agr))
     return v.ok, v.lines
@@ -7304,7 +7304,8 @@ def check_mp_rb_summon_mixed(a, out):
         ends[side] = over[0] if over else None
         dif = [l for l in ls if re.search(r'\[ROLLBACK\] check at frame \d+ differs', l)]
         v.check(not dif, 'copy %s: no check differed%s' % (side, ': ' + dif[0][:160] if dif else ''))
-        after = ls[hold[-1]:] if hold else []
+        use = next((i for i, l in enumerate(ls) if spent and l == spent[0]), 0)
+        after = ls[next((i for i in hold if i > use), len(ls)):]   # (from the cut-in's hold: at the end a copy whose partner is slower or gone holds for a few passes again and again)
         agr = sum(bool(re.search(r'\[NETLINK\] check at frame \d+ agrees', l)) for l in after)
         v.check(agr >= 10, 'copy %s: checks agreed after the cut-in (%d)' % (side, agr))
     v.check(ends['A'] is not None and ends['A'] == ends['B'], 'both copies ended the cut-in at the same frame (A %s, B %s)' % (ends['A'], ends['B']))

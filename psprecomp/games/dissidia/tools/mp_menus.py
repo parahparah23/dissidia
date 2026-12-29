@@ -6,7 +6,7 @@
 Flow under test (docs/tag-team.md "Online menu flow"): A: Create Room, then the Mode Select (the host's choice); B: Search for a Room (room list with the game type column),
 joins, never sees a mode menu. Event-driven presses over the debug socket (no sleeps for the logic). --old: the pre-5-Dec flow (PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1).
 """
-import argparse, os, re, sys, time
+import argparse, json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mp_test as m
 import mp_fast as f
@@ -331,7 +331,7 @@ def host_make_room(a, A, S, out):
 
 def newroom_swap(a, cs, S, out):
     """--newroom: stop the host and start it again fresh (same work dir / env), the guests (same processes) go back to the menus; their logs are read from here on."""
-    import json, shutil
+    import shutil
     A = cs[0]
     # stopped during the intro (lock-step frame ~90), the guests waited 30 s and left by the "peer has left" path, which
     # logs no [POOLGEN] teardown: "battle left (B)" timeouts.
@@ -695,7 +695,6 @@ def ffa_flow(a, cs, S, out):
     for k in range(a.cpus):
         if EV:
             def nrows():
-                import json
                 ok2, st = ev(A, 'state')
                 try: return len(json.loads(st).get('rows', [])) if ok2 else -1   # (-1: {"screen":false}, the players screen is not up yet)
                 except ValueError: return -1
@@ -780,6 +779,12 @@ def ffa_flow(a, cs, S, out):
                 so.sendall(('G tt.%s\n' % cmd).encode()); fh = so.makefile('rb'); h = fh.readline().decode(errors='replace').strip()
                 return (True, fh.read(int(h[3:])).decode(errors='replace')) if h.startswith('OK ') else (False, h[4:])
         xs = {int(x) for x in a.extra_copies.split(',') if x.strip()} if a.extra_copies else set(range(len(cs)))
+        def teams_of(c):   # who is in which team as this copy sees it (humans and CPU rows, in any order)
+            ok_, r_ = evp(c, 'state')
+            try: return sorted((r['kind'], r['main'], r['team']) for r in json.loads(r_)['rows']) if ok_ else None
+            except (ValueError, KeyError): return None
+        try: m.wait(lambda: teams_of(cs[0]) and all(teams_of(c) == teams_of(cs[0]) for c in cs[1:]), 20, "the host's CPU rows on every copy")   # (a copy that did not know its team was full yet got the Player Select and stayed there)
+        except RuntimeError as e: f.log('%s: %s' % (e, [teams_of(c) for c in cs]))
         for i, c in enumerate(cs):
             if i in xs: f.log('%s: over-budget pick 4 -> %s' % (c.side, evp(c, 'pick %d' % (3 + a.extra))))
             m.mnap(1.0)
@@ -789,7 +794,7 @@ def ffa_flow(a, cs, S, out):
         for k in range(a.cpus):
             f.log('host: party cpu %d -> %s' % (k, evp(cs[0], 'party cpu %d' % k))); m.mnap(1.5); m.shot(cs[0], out, 'party_%s_panel_cpu%d' % (cs[0].side, k)); evp(cs[0], 'party close'); m.mnap(0.8)
     if a.cpu_edit_test:   # the CPU edits: a member edits / removes / adds the CPUs of his team over the host
-        import json, socket
+        import socket
         def evc(c, cmd):
             with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
                 so.sendall(('G tt.%s\n' % cmd).encode()); fh = so.makefile('rb'); h = fh.readline().decode(errors='replace').strip()
