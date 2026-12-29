@@ -3092,7 +3092,7 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
     models=False: only those, no NT model was built. False: this fighter has no scenes"""
     import re
     import charmod
-    from . import hands, joints, scenes, sound
+    from . import curl, hands, joints, scenes, sound
     from .summon import Summon
     from .body import Character
     nt, d, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
@@ -3133,9 +3133,11 @@ def write_scenes(nt_dir, recipe, disc, dest, models=True):
         if summon is not None:
             ref, body = summon.add(ref, k, False), summon.add(body, k, models or summon.light)
         motions, new, shots, heard = scenes.convert(nt, code, recipe, sk, ref, bytes(objx), bytes(rig), scene_hands(recipe),
-                                             held.get(name[-6:-4], held[None]), lambda s: log('%s: %s' % (name, s)), rest, summon, skin)
+                                             held.get(name[-6:-4], held[None]), lambda s: log('%s: %s' % (name, s)), rest, summon, skin, name[2:-4])
         if new is None:                                  # all or none: the camera is the fighter's, not the costume's
             return False
+        if models:
+            body = curl.fight(body, fingers, bytes(objx), lambda s: log('%s: %s' % (name, s)))
         built[name] = scenes.add_to(body, motions)
         if summon is not None and models:
             summon.pictures(body, os.path.join(dest, 'install', 'textures'))

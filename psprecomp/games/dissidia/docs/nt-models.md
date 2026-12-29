@@ -292,12 +292,18 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   which drew NT's up to 30 % too long and then let it snap back.
 - **Cloth NT doesn't drive** (version 26) stands as in 012's idle in every scene, then the springs swing it. Taken from the first frame of 012's own victory or defeat it was splayed for another
   pose: Exdeath's back skirt stuck through his cape.
-- **Capes in the scenes** (version 27, `Retarget._anchors` / `_hang`): two groups. Where the springs run (Bartz, Garland, the Emperor), only the
-  **anchor** bone's key counts: it stays upright and faces as the chest does, or a fighter who folds forward has his cape held out level (limits:
-  `spring-bones.md`). Where an event pins the cape (Lightning, Kain), the cape's own keys are seen: they go from the chest's turn to the hips' the lower
-  the cloth hangs, so it lies over the back. Turning the pinned ones upright too put Lightning's through her body.
-- Firion's idle holds his cape out at 50 degrees and its limits let it swing outwards only; his defeat pins it, too. Recipe `scene_cape` (degrees from straight down) turns the anchors, and
-  the cape's keys go with them, further back the lower he bows.
+- **Capes in the scenes** (version 28, `drape.py`): cloth, worked out while the mod is converted. The springs' limits count from the chest, so in NT's bowed and kneeling poses 012's chains held a cape
+  out like a board whatever their settings. Now each cape is a sheet over its chains (`mant` bones), fixed along its top, that falls on NT's own body and on the floor; the bones get its shape as keys and
+  the runtime leaves its springs off them (`.shots` chunk `HELD`: count, bones; `nt_springs`). It is the same with 012's models and on both sides online, and costs the game nothing.
+  - **Rest shape**: a built cape doesn't lie on 012's bones (NT models Bartz's blown back). `capes.py` has each one's measured middle lines; make it anew after a change to a body's fit:
+    `python3 -m ntmod.drape <disc> <mod folder>...`. Without a row there the cape hangs along 012's bones.
+  - **Its top** goes with the nearest bone NT moves, or with the chest where it is below the hips' height and would hang from a collar bone: Golbez's raised arm swung it a metre out before him.
+  - **The body it lies on** (`Retarget._body`) must not hold NT's own cape, what hangs from the chest below the hips, or hair (the Onion Knight's plumes held his up). Down on the knees skirts are left out too.
+  - **After a cut** to another pose (`leaps`) the body comes from standing to it first and the cloth comes to rest on it; none of that is shown.
+  - **Stiffness** (`SHEAR`, `BEND`): 0.3 / 0.12 let a cape stand up by itself like a shell. `WIDE` keeps a soft one from twisting into a rope.
+  - A bone keeps its length where cloth folds up on the floor, so there it is laid flat.
+  - `PSPRECOMP_NT_CAPES=0` gives the springs back. Skirts are still theirs, and can show through a cape.
+- **Cuts between poses** (chunk `CUTS`): there the springs that still run get 60 rounds to settle before the picture is shown.
 - In NT's scenes the cape's pull is straight down (`nt_springs`, camera.cpp): the saved direction only turns with the actor, and NT turns the body itself.
 - Bartz's cape needs `loose_from: wep16, wep17` in his recipe: retail draws his only in EX, as weapon parts, so NT's had been stiff on his chest. `loose_from` is per NT package: his red
   outfit needs its own. `swing` (parts): NT's cape flares out past the reach of 012's chain, so its hem had stayed on the chest and stood out like a board when he bowed.

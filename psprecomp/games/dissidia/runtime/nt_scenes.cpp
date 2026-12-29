@@ -113,6 +113,24 @@ NtShots nt_scene_shots(const std::vector<uint8_t>& d) {
         s.parts.resize(n);
         if (n) std::memcpy(s.parts.data(), &d[at], n * sizeof(NtShots::Part));
         for (const auto& r : s.parts) if (!std::isfinite(r.tick) || r.bone >= 128u) return {};
+        at += n * sizeof(NtShots::Part);
+    }
+    if (d.size() - at >= 8 && std::memcmp(&d[at], "CUTS", 4) == 0) {
+        const uint32_t n = u32(&d[at + 4]);
+        at += 8;
+        if (n > (d.size() - at) / sizeof(NtShots::Cut)) return {};
+        s.cuts.resize(n);
+        if (n) std::memcpy(s.cuts.data(), &d[at], n * sizeof(NtShots::Cut));
+        for (const auto& r : s.cuts) if (!std::isfinite(r.tick)) return {};
+        at += n * sizeof(NtShots::Cut);
+    }
+    if (d.size() - at >= 8 && std::memcmp(&d[at], "HELD", 4) == 0) {
+        const uint32_t n = u32(&d[at + 4]);
+        at += 8;
+        if (n > (d.size() - at) / 4u) return {};
+        s.held.resize(n);
+        if (n) std::memcpy(s.held.data(), &d[at], n * 4u);
+        for (uint32_t b : s.held) if (b >= 128u) return {};
     }
     return s;
 }

@@ -18,7 +18,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from . import fit as F, g1m, g2a, motion
+from . import capes, drape, fit as F, g1m, g2a, motion
 from .mesh import to_world
 
 PREFIX = 'NT_'
@@ -168,6 +168,7 @@ class Retarget:
         self.reach = {}                                      # {NT hand: how far it has to go to its place on the weapon (n, 3)}
         self.lay, self.held = {}, {}                         # {NT hand: (A, t) that laid it on 012's}; the weapon in it (_grip)
         self.springs = ()                                    # the bones the game's springs move
+        self.costume, self.cape, self.sheet = None, [], None  # its key in capes.py; its cape's bones; the cape as cloth (_cape)
         self.hung = {}                                       # {'r_wep': the NT bone its weapon hangs on in each frame; -1: NT has it not, it goes 10 m under the ground as NT's own do} (hung())
         self.track = None                                    # {bone: its way through the scene} of the item (item_track) or the summon
         self.weapons = weapons or {}                         # {'r_wep': (turn, shift, its two ends) of the weapon on it}
@@ -618,17 +619,73 @@ class Retarget:
                 out.add(a)
         return out
 
-    def _upright(self, idle, i, chest):
-        """the turns (n, 3, 3) of anchor i before the chest's facing, so that its cape rests at most the recipe's `scene_cape` degrees from straight down
-        and further back the lower he bows, over his hips: Firion's idle holds his out at 50, and its limits let it swing outwards only"""
-        most = self.recipe.get('scene_cape')
-        top = next((c for c in self.springs if c < len(self.ch.bones) and self.ch.bones[c].parent == i), None)
-        if most is None or top is None:
-            return np.eye(3)
-        d = idle[top][:3, 0] / np.linalg.norm(idle[top][:3, 0])
-        flat = np.array([d[0], 0, d[2]]) / max(np.hypot(d[0], d[2]), 1e-6)
-        bow = np.degrees(np.arccos(np.clip(chest[:, 1, 1], -1, 1)))
-        return np.stack([F._rot3(d, np.sin(a) * flat - np.cos(a) * np.array([0, 1.0, 0])) for a in np.radians(most + 0.6 * bow)])
+    def _body(self, sheet):
+        """NT's body on this skeleton at rest, each point with one bone, for the cape to lie on (drape.body_skin): 012's has no hip armour
+        for Garland's cape to fall over. Without the cape itself, or it would lie on its own copy: what NT's own bones swing from the
+        shoulders or the chest, below the cape's top (no part of its own: Kain's, Gabranth's)"""
+        P, tri, own, part, cloth = self.flesh['body']
+        to, k = {j: i for i, (j, _) in self.map.items()}, {}
+        for j in np.unique(own):
+            q = j
+            while q >= 0 and q not in to:
+                q = self.sk.bones[q].parent
+            k[j] = to.get(q, to[self.hips])
+        i = np.array([k[j] for j in own])
+        nt, Q = np.array([self.map[x][0] for x in i]), np.stack([self.map[x][1] for x in i])
+        co = self.bind[i][:, :3, 3] + np.einsum('nij,nj->ni', Q, P - self.rest[nt][:, :3, 3]) * self.k
+        upper = [b for n, b in self.names.items() if re.search('chest|neck|clavicle|uparm|foarm|hand', n)]
+        cape = (cloth | np.array([j not in to for j in own])) & np.isin(i, upper) & (co[:, 1] < sheet.rest[:, 0, 1].max() + 0.05)
+        cape |= np.isin(i, [b for n, b in self.names.items() if re.search('chest|neck|clavicle', n)]) & (co[:, 1] < self.bind[self.names['hip']][1, 3])      # (Golbez's, in part tied to his chest)
+        cape |= (cloth | np.array([j not in to for j in own])) & (i == self.names['head'])      # nor his hair: the Onion Knight's plumes held it up
+        cape |= (np.bincount(part, cape) / np.bincount(part) > 0.5)[part]
+        tri = tri[~cape[tri].any(1)]
+        return drape.body_skin(co, tri, i[:, None], np.ones((len(co), 1)), np.isin(i, [b for n, b in self.names.items() if re.search('uparm|foarm|hand', n)]),
+                               (cloth | np.array([j not in to for j in own])) & np.isin(i, [b for n, b in self.names.items() if re.search('hip|femur|thigh|tibia|calf', n)]))
+
+    def _cape(self, out, loc, idle, hips, at):
+        """the cape's bones in `out` and `loc` as cloth hanging in the scene (drape.py); at: the frames after a cut"""
+        cape = drape.chains(self.ch, self.springs)
+        self.cape = [b for c in cape for b in c]
+        if not cape:
+            return
+        N, parents, chest = self.names, [b.parent for b in self.ch.bones], self.names['chest']
+        rest = {N[n]: x for n, x in capes.REST.get(self.costume, {}).items()}
+        tops = {c[0]: np.array(rest[c[0]][0][0] if c[0] in rest else self.bind[c[0]][:3, 3]) for c in cape}
+        hold, low = {}, set()
+        for c in cape:                                           # the nearest bone NT moves: 012's own holders of a cape, and shoulder armour, stand as in its idle
+            q = parents[c[0]]
+            while q not in self.map:
+                q = parents[q]
+            if tops[c[0]][1] <= self.bind[hips][1, 3] and q in (N['l_clavicle'], N['r_clavicle']):
+                q = chest                                        # so far below his shoulder, one raised arm swung Golbez's out before him
+                low.add(c[0])
+            hold[c[0]] = q
+        if self.sheet is None:
+            sheet = drape.Sheet(self.bind, cape, chest, hips, hold, rest)
+            self.sheet = sheet, self._body(sheet)
+        for c in cape:                                           # what is drawn between that shoulder and the cape reaches from the one to the other
+            q = parents[c[0]]
+            if c[0] in low and q not in self.map:
+                T = out[:, chest] @ np.linalg.inv(self.bind[chest])
+                way = T[:, :3, :3] @ tops[c[0]] + T[:, :3, 3] - out[:, q, :3, 3]
+                was = T[:, :3, :3] @ (tops[c[0]] - self.bind[q][:3, 3])
+                out[:, q, :3, :3] = np.stack([F._rot3(a / np.linalg.norm(a), b / np.linalg.norm(b)) @ t for a, b, t in zip(was, way, T[:, :3, :3])]) @ self.bind[q][:3, :3]
+                loc[:, q] = _undo(out[:, parents[q]]) @ out[:, q]
+        near = np.stack([_undo(idle[p]) @ idle[i] if p >= 0 else idle[i] for i, p in enumerate(parents)])
+
+        def start(f):
+            a = near.copy()
+            for i, p in enumerate(parents):
+                if p < 0:
+                    a[i, [0, 2], 3] = loc[f, i, [0, 2], 3]
+            a[hips, :3, :3] = _facing((loc[f, hips, :3, :3] @ near[hips, :3, :3].T)[None])[0] @ near[hips, :3, :3]
+            return a
+        for i in self.cape:
+            out[:, i] = out[:, parents[i]] @ near[i]
+        for i, M in drape.hang(*self.sheet, np.linalg.inv(self.bind), self.bind, out, loc, parents, start, at).items():
+            out[:, i] = M
+        for i in self.cape:
+            loc[:, i] = _undo(out[:, parents[i]]) @ out[:, i]
 
     def body(self, name, clips, lengths, loop, like, end=None):
         """the clips one after the other, each for its shot's length, as one motion; bones NT has no match for stand as in 012's idle
@@ -641,7 +698,9 @@ class Retarget:
         idle = motion.poses(self.ch, self.ch.motions[0], np.array([float(self.ch.motions[0].frame_start)]))[0]   # (weapons in the hand)
         wings = self._wings()
         hips = next(i for i, (j, _) in self.map.items() if j == self.hips)
-        hang, anchors = self._hang(idle, hips), self._anchors()
+        cape = {b for c in drape.chains(self.ch, self.springs) for b in c}
+        tops = {bones[b].parent for b in cape} - cape            # (they stay on the shoulders: what holds the cape)
+        hang, anchors = {i: x for i, x in self._hang(idle, hips).items() if i not in cape | tops}, self._anchors() - tops
         items = {N[a]: self.idx[b] for a, b in (self.recipe.get('scene_items') or {}).items() if a in N and b in self.idx}
         turns = {i: w[:, j, :3, :3] @ self.rest[j][:3, :3].T @ Q.T for i, (j, Q) in self.map.items()}     # each mapped bone's turn since rest
         turn_of = turns.get
@@ -774,16 +833,19 @@ class Retarget:
                     M = par @ _undo(idle[bones[i].parent]) @ idle[i]
                 else:
                     M = par @ (_undo(idle[bones[i].parent]) @ idle[i] if bones[i].parent >= 0 else idle[i])
-                    if i in anchors:
+                    if i in tops:
+                        M = par @ np.linalg.inv(pb) @ self.bind[i]
+                    elif i in anchors:
                         D = out[:, N['chest'], :3, :3] @ idle[N['chest']][:3, :3].T
-                        M[:, :3, :3] = _facing(D) @ self._upright(idle, i, D) @ idle[i][:3, :3]
-                    elif i in hang and self.recipe.get('scene_cape') is None:                            # (012 pins the capes of some in their scenes: those follow these keys)
+                        M[:, :3, :3] = _facing(D) @ idle[i][:3, :3]
+                    elif i in hang:                            # (012 pins the capes of some in their scenes: those follow these keys)
                         M[:, :3, :3] = _between(*(out[:, b, :3, :3] @ idle[b][:3, :3].T for b in (N['chest'], hips)), hang[i]) @ idle[i][:3, :3]
                 out[:, i] = M
                 loc[:, i] = _undo(par) @ M
+        self._cape(out, loc, idle, hips, {int(c) for c in np.cumsum(self.shots or lengths)[:-1]} | {int(c) for c in np.cumsum(lengths)[:-1]})
         self.seen = [np.stack([m[:, b] @ p for b, p in x], 1)[..., :3] * k for m, x, k in (
             (w, [x[:2] for x in self.points], self.k), (out, [x[2:] for x in self.points], 1.0))]
-        keep = ({b.bone for b in like.bindings} | set(self.map) | set(self.helpers) | set(self.fingers) | set(self.jointed) | set(items) | set(rides) | set(tail) | {N['root']} | {N[x] for x in (*WEAPONS, *self.weapons, *(self.recipe.get('left') or [])[:1]) if x in N}) - {N.get('camera_include'), N.get('trans_include')}
+        keep = ({b.bone for b in like.bindings} | set(self.map) | set(self.helpers) | set(self.fingers) | set(self.jointed) | set(items) | set(rides) | set(tail) | cape | tops | {N['root']} | {N[x] for x in (*WEAPONS, *self.weapons, *(self.recipe.get('left') or [])[:1]) if x in N}) - {N.get('camera_include'), N.get('trans_include')}
         if self.track is not None:
             keep |= {N[x] for x in self.track}
         src, times = cuts(self.shots or lengths, n)
@@ -838,7 +900,8 @@ def _calm(v):
 
 def flesh(models, sk, recipe):
     """{NT hand: its own skin at rest (n, 3), cm; finger bone: how thick its skin is round it, in 012's metres; ('tip', a finger's
-    last bone): from it to the fingertip, cm (the joints' spacing says nothing of it)}: what a held shaft has to keep clear of"""
+    last bone): from it to the fingertip, cm (the joints' spacing says nothing of it); 'body': all of it, cm: (points, triangles, the bone each point
+    goes with most, its part, is it NT's cloth)}: what a held shaft and the cape have to keep clear of"""
     ren = recipe['renames']
     idx = {ren.get(b.name, b.name): i for i, b in enumerate(sk.bones)}
     fingers = {i for g in ((recipe.get('fingers') or {}).get('RightHand') or {}).values() for b in g for n in (b, b - 1) if (i := idx.get('bone_%d' % n)) is not None}
@@ -849,7 +912,17 @@ def flesh(models, sk, recipe):
                 for i in skin:
                     on = ((s.joints == i) * s.weights).sum(1) > 0.6
                     skin[i].append(s.positions[on])
-    out = {}
+    out, body, n = {}, [], 0
+    for k, m in enumerate(models):
+        for s in m.submeshes:
+            if s.lod == 0 and len(s.triangles) and 100 * k + s.index not in recipe['drop']:
+                on = s.joints[np.arange(len(s.joints)), s.weights.argmax(1)]
+                while (over := on >= len(sk.bones)).any():       # (a cloth's own bones: what they hang from)
+                    on = np.where(over, np.array([m.skeleton.bones[j].parent for j in on]), on)
+                body.append((s.positions, np.asarray(s.triangles) + n, np.maximum(on, 0), np.full(len(on), len(body)), np.full(len(on), s.cloth == 1)))
+                n += len(s.positions)
+    if body:
+        out['body'] = tuple(np.concatenate(x) for x in zip(*body))
     for i, P in skin.items():
         P = np.concatenate(P) if P else np.zeros((0, 3))
         if len(P) < 12:
@@ -930,17 +1003,22 @@ def feathers(ch, m, bones, at, every=1.0, still=0.5):
     return sorted(out)
 
 
-def shot_table(shots, shed=(), parts=()):
-    """{script: (eye, rotation, field of view, look-at, cuts)}, the intro's feathers, the parts drawn [(script, tick, bone, shown)]
+def shot_table(shots, shed=(), parts=(), cut=(), held=()):
+    """{script: (eye, rotation, field of view, look-at, cuts)}, the intro's feathers, the parts drawn [(script, tick, bone, shown)],
+    where the pose jumps [(script, tick)], the bones the springs leave to the motion
     -> p_<code>.shots (NtShots in runtime/nt_scenes.h)"""
     out = [b'NTSH', struct.pack('<I', len(shots))]
     for script, (eye, R, fov, look, at) in sorted(shots.items()):
-        cut = np.isin(np.arange(len(eye)), at)
-        out += [struct.pack('<II', script, len(eye)), np.c_[eye, look, R[:, :, 1], fov, cut].astype('<f4').tobytes()]
+        new = np.isin(np.arange(len(eye)), at)
+        out += [struct.pack('<II', script, len(eye)), np.c_[eye, look, R[:, :, 1], fov, new].astype('<f4').tobytes()]
     if shed:
         out += [b'FEAT', struct.pack('<I', len(shed)), *(struct.pack('<fI', t, b) for t, b in shed)]
     if parts:
         out += [b'PART', struct.pack('<I', len(parts)), *(struct.pack('<IfII', *x) for x in parts)]
+    if cut:
+        out += [b'CUTS', struct.pack('<I', len(cut)), *(struct.pack('<If', *x) for x in cut)]
+    if held:
+        out += [b'HELD', struct.pack('<%dI' % (len(held) + 1), len(held), *held)]
     return b''.join(out)
 
 
@@ -1040,7 +1118,7 @@ def add_item(body, mesh, k):
     return body
 
 
-def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, log=print, rest=None, summon=None, skin=None):
+def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, log=print, rest=None, summon=None, skin=None, costume=None):
     """-> (NT motions for a body built from `recipe` on `code`'s 012 skeleton, the camera rig with NT's shots or None, the intro's camera,
     {script: [(NT event, its frames)]})"""
     from .body import Character
@@ -1049,10 +1127,11 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
     from dfx.retarget import with_motions
     ch, cam = Character.load(body), Character.load(rig)
     r = Retarget(sk, recipe, ch, hand_points, weapons, rest, skin)
+    r.costume = costume
     r.springs = [struct.unpack_from('<h', x)[0] for x in spring.parse(spring.arc_entry(objx))['records']]
     m = re.match(r'character/p_([a-z]+\d+)_', recipe['package']).group(1)
     alias = {'for101': ('for101', 'for100')}.get(m, (m,))    # (Cecil: the Paladin's events, the Dark Knight's where he has none)
-    pick, done, shot, drawn, views, shed, parts, heard = script_motions(objx), [], {}, {}, [], [], [], {}
+    pick, done, shot, drawn, views, shed, parts, heard, jump = script_motions(objx), [], {}, {}, [], [], [], {}, []
     eye_bone = next(i for i, b in enumerate(cam.bones) if b.name == 'camera_include')
 
     def view(name, sizes, shown, loop, tol):
@@ -1098,6 +1177,7 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
                       {int(b.name[5:]): i for i, b in enumerate(sk.bones)})
         done.append(r.body(PREFIX + like.name, bodies, [c.frames for c in cams], loop, like,
                            like.frame_end if script == VERSUS else None))
+        jump += [(script, 2.0 * int(f)) for f in np.cumsum(r.shots)[:-1]]
         parts += [(script, 2.0 * f, r.names[p], shown) for f, p, shown in r.parts if p in r.names]
         if opening:
             eye, R, fov, look = r.camera(cams)
@@ -1123,7 +1203,7 @@ def convert(nt, code, recipe, sk, body, objx, rig, hand_points, weapons=None, lo
         log('scenes: the camera rig is too big (%d > %d bytes): 012 keeps its scenes' % (len(new), len(rig)))
         return [], None, b'', {}
     log('scenes: %d motions, camera rig %d of %d bytes (keys within %g)' % (len(done), len(new or b''), len(rig), tol))
-    return done, new, shot_table(drawn, shed, parts), heard
+    return done, new, shot_table(drawn, shed, parts, jump, r.cape), heard
 
 
 def add_to(body, motions):

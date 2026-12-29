@@ -1111,19 +1111,51 @@ FuncPtr g_orig_parts = nullptr, g_orig_springs = nullptr;
 void nt_springs(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t a = static_cast<uint32_t>(ctx->r[6]);
-    bool on = false;
+    bool on = false, jumped = false;
+    const dissidia::NtShots* shots = nullptr;
+    static struct { uint32_t script; float tick; } last[2] = {};
     for (uint32_t side = 0; side < 2 && !on; side++)
-        if (nt_actor(side) == a && a)
-            if (dissidia_nt_shots(side)) { const uint32_t k = nt_script(a); on = k == 1100u || k == 1110u || k == 1200u || k == 1210u; }
+        if (nt_actor(side) == a && a) {
+            const uint32_t k = nt_script(a);
+            const float t = rdf(a + 0x1A8u);
+            if ((shots = dissidia_nt_shots(side))) { on = k == 1100u || k == 1110u || k == 1200u || k == 1210u; jumped = on && shots->jumped(last[side].script, last[side].tick, k, t); }
+            last[side] = {k, t};
+        }
     const uint32_t obj = on ? rd32(a + 0x398u) : 0u;
     static const bool off = [] { const char* e = std::getenv("PSPRECOMP_NT_CAPES"); return e && e[0] == '0'; }();
     if (off || !ram_ok(obj, 0x40u)) { g_orig_springs(rdram, ctx); return; }
     const uint32_t n = rd32(obj + 0x20u), e = rd32(obj + 0x34u);
     if (n > 64u || !ram_ok(e, n * 0x170u)) { g_orig_springs(rdram, ctx); return; }
     std::array<std::array<float, 3>, 64> was;
-    for (uint32_t i = 0; i < n; i++) for (uint32_t k = 0; k < 3; k++) { const uint32_t at = e + 0x170u * i + 0xD0u + 4u * k; was[i][k] = rdf(at); wrf(at, k == 1u ? -1.f : 0.f); }
+    std::array<int, 64> swung;                                  // entry+0x150 (0: it follows the motion) of the bones the scene holds, -1: not one
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t at = e + 0x170u * i, rec = rd32(at + 0x158u);
+        for (uint32_t k = 0; k < 3; k++) { was[i][k] = rdf(at + 0xD0u + 4u * k); wrf(at + 0xD0u + 4u * k, k == 1u ? -1.f : 0.f); }
+        swung[i] = -1;
+        if (!ram_ok(rec, 0x40u) || std::find(shots->held.begin(), shots->held.end(), rd32(rec) & 0xFFFFu) == shots->held.end()) continue;
+        uint8_t& f = gw_b(g_ram, psp_off(at + 0x150u));
+        swung[i] = f;
+        f = 0;
+    }
+    if (jumped) {
+        // The pose is another from here on, but the cloth still has the place and speed of the old one: Warrior of Light's cape blew about for seconds.
+        // It comes to rest in the new pose first. Each round starts from the bones as the motion has them: the springs write theirs over them.
+        const uint32_t mc = rd32(a + 0x394u), gm = ram_ok(mc, 0x20u) ? rd32(mc + 0x0Cu) : 0u, bones = ram_ok(gm, 0x40u) ? rd32(gm + 0x0Cu) : 0u, size = ram_ok(gm, 0x40u) ? 256u * (rd32(gm + 0x20u) & 0xFFFFu) : 0u;
+        if (size && size <= 256u * 300u && ram_ok(bones, size)) {
+            const std::vector<uint8_t> pose(g_ram + psp_off(bones), g_ram + psp_off(bones) + size);
+            const recomp_context call = *ctx;
+            for (int i = 0; i < 60; i++) {
+                g_orig_springs(rdram, ctx);
+                *ctx = call;
+                gw_memcpy(g_ram, g_ram + psp_off(bones), pose.data(), size);
+            }
+        }
+    }
     g_orig_springs(rdram, ctx);
-    for (uint32_t i = 0; i < n; i++) for (uint32_t k = 0; k < 3; k++) wrf(e + 0x170u * i + 0xD0u + 4u * k, was[i][k]);
+    for (uint32_t i = 0; i < n; i++) {
+        for (uint32_t k = 0; k < 3; k++) wrf(e + 0x170u * i + 0xD0u + 4u * k, was[i][k]);
+        if (swung[i] >= 0) gw_b(g_ram, psp_off(e + 0x170u * i + 0x150u)) = uint8_t(swung[i]);
+    }
 }
 
 /// FUN_0886A180(model): hands the table of shown parts (+0x10C, {bone, shown, alpha} each, +0x8E of them) to the model before it is drawn. In NT's scenes

@@ -165,6 +165,7 @@ Shantotto gst100 (2 bones, no spheres), Squall eht100 (2 cloth + chain), Tidus t
   group), 0x0117 ranged (rest on animated pose). EX Burst / intro motions of caped retail characters use them to keep
   the cape on its keyframes; Vaan's motions have none.
   A pinned bone shows its own keys and no physics (Lightning's, Kain's, and Firion's in his defeat, 1210).
+- In NT's scenes the capes' bones (`HELD` in p_<code>.shots) have entry+0x150 = 0 for the update and follow their keys: the converter has worked out the cloth (`nt-models.md`).
 - The pull of a bone is the direction saved when the actor spawns (runtime entry + 0xD0), turned with the actor, not world-down. In NT's scenes
   `nt_springs` (camera.cpp, hook on `FUN_0880EA20`) makes it straight down for the call; `PSPRECOMP_NT_CAPES=0` turns that off.
 

@@ -63,6 +63,21 @@ int main() {
         assert(np.parts.size() == 1 && np.parts[0].script == 1200 && np.parts[0].tick == 78.f && np.parts[0].bone == 54 && np.parts[0].shown == 1);
         np.parts = {{1200, 0.f, 54, 0}, {1200, 0.f, 55, 0}, {1200, 78.f, 54, 1}};
         assert(np.no_parts(1200, 77.f) && !np.no_parts(1200, 78.f) && !np.no_parts(1100, 0.f));
+        Bytes c = pa;                                 // and where the pose jumps, after them
+        const uint32_t cn = 1, cs = 1210; const float ct = 60.f;
+        c.insert(c.end(), {'C', 'U', 'T', 'S'});
+        for (const void* v : {(const void*)&cn, (const void*)&cs, (const void*)&ct}) c.insert(c.end(), (const uint8_t*)v, (const uint8_t*)v + 4);
+        const dissidia::NtShots nc = dissidia::nt_scene_shots(c);
+        assert(nc.parts.size() == 1 && nc.cuts.size() == 1);
+        assert(nc.jumped(0, 0.f, 1210, 0.f) && !nc.jumped(1210, 56.f, 1210, 58.f) && nc.jumped(1210, 58.f, 1210, 60.f) && !nc.jumped(1210, 60.f, 1210, 62.f));
+        assert(nc.jumped(1210, 300.f, 1210, 60.f) && !nc.jumped(1200, 58.f, 1200, 60.f));      // back to the cut to loop; another scene's
+        c.insert(c.end(), {'H', 'E', 'L', 'D'});      // and the bones the springs leave alone
+        const uint32_t pn[3] = {2, 40, 39};
+        c.insert(c.end(), (const uint8_t*)pn, (const uint8_t*)(pn + 3));
+        const dissidia::NtShots nu = dissidia::nt_scene_shots(c);
+        assert(nu.cuts.size() == 1 && nu.held == std::vector<uint32_t>({40, 39}));
+        c.pop_back();
+        assert(dissidia::nt_scene_shots(c).parts.empty());
         save("nt_scenes_test.shots", Bytes(pa.begin(), pa.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());
     }
     save("nt_scenes_test.shots", Bytes(fe.begin(), fe.end() - 1)); assert(dissidia::nt_scene_shots("nt_scenes_test.shots").scripts.empty());

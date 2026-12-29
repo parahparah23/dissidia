@@ -271,9 +271,31 @@ nt, ours = np.tile(np.eye(4), (4, 4, 1, 1)), np.tile(np.eye(4), (4, 2, 1, 1))
 nt[:, 2, :3, 3] = 0, 100, 0
 nt[:, 0, :3, 3], nt[:, 1, :3, 3] = [(0, 100, 0), (70, 100, 0), (70, 160, 0), (70, 160, 0)], [(0, 0, 0), (120, 100, 0), (120, 100, 0), (120, 0, 0)]
 ours[:, :, :3, 3] = nt[:, :2, :3, 3] * 0.01 + [[0, -.1, 0], [0, -.2, .05]]
-turn, at = rt._grip(nt, ours, 'l_wep')
-off = lambda f, h: np.linalg.norm(np.cross(ours[f, h, :3, 3] - at[f], turn[f] @ [1., 0, 0]))
-assert np.allclose(at[0], [0, .9, 0]) and max(off(1, 0), off(1, 1), off(2, 1)) < 1e-9 and np.allclose(at[3], [0, 1, 0]), (at, turn)
+more, at = rt._grip(nt, ours, 'l_wep')
+off = lambda f, h: np.linalg.norm(np.cross(ours[f, h, :3, 3] - at[f], more[f] @ [1., 0, 0]))
+assert np.allclose(at[0], [0, .9, 0]) and max(off(1, 0), off(1, 1), off(2, 1)) < 1e-9 and np.allclose(at[3], [0, 1, 0]), (at, more)
+# a cape of two chains fixed at his shoulders: it hangs behind him, then falls down his side as he lies down on the floor, and keeps its size
+from ntmod import drape as DR  # noqa: E402
+bn = lambda n, q: types.SimpleNamespace(name=n, parent=q)
+man = types.SimpleNamespace(bones=[bn('hip', -1), bn('chest', 0), bn('l_mant1b', 1), bn('l_mant1a', 2), bn('r_mant1b', 1), bn('r_mant1a', 4), bn('hair', 1)])
+assert DR.chains(man, [2, 3, 4, 5, 6]) == [[2, 3], [4, 5]]
+bd = np.tile(np.eye(4), (7, 1, 1)); bd[:, :3, 3] = [(0, 1, 0), (0, 1.3, 0), (.2, 1.4, -.2), (.2, 1, -.2), (-.2, 1.4, -.2), (-.2, 1, -.2), (0, 1.5, 0)]
+bd[2:6, :3, :3] = np.array([[0, 1, 0], [-1, 0, 0], [0, 0, 1.]])               # (x down)
+corner = np.array([[x, y, z] for x in (-.15, .15) for y in (.1, 1.5) for z in (-.1, .1)])
+from scipy.spatial import ConvexHull  # noqa: E402
+hull = ConvexHull(corner); ft = np.array([t if np.cross(*(corner[t[1:]] - corner[t[0]])) @ e[:3] > 0 else t[::-1] for t, e in zip(hull.simplices, hull.equations)])
+flesh = DR.body_skin(corner, ft, np.zeros((8, 1), int), np.ones((8, 1)), np.zeros(8, bool))
+par = [b.parent for b in man.bones]; near = np.stack([np.linalg.inv(bd[q]) @ m if q >= 0 else m for q, m in zip(par, bd)])
+loc = np.tile(near, (60, 1, 1, 1)); fell = np.eye(4); fell[:3, :3], fell[1, 3] = turn([0, 0, 1], [90])[0], .25
+loc[30:, 0] = fell; W_ = loc.copy()
+for i, q in enumerate(par):
+    if q >= 0: W_[:, i] = W_[:, q] @ loc[:, i]
+sheet = DR.Sheet(bd, [[2, 3], [4, 5]], 1, 0, {2: 1, 4: 1})
+got = DR.hang(sheet, flesh, np.linalg.inv(bd), bd, W_, loc, par, lambda f: near.copy(), {30})
+assert sorted(got) == [2, 3, 4, 5] and np.allclose(got[2][:, :3, 3], W_[:, 2, :3, 3])
+assert np.abs(got[3][29, :3, 3] - bd[3, :3, 3]).max() < .05 and np.degrees(np.arccos(-got[3][29, 1, 0])) < 10, got[3][29]
+tip = got[3][59, :3, 3] + .4 * got[3][59, :3, 0]
+assert .3 < np.linalg.norm(got[3][59, :3, 3] - got[2][59, :3, 3]) < .42 and got[3][59, 1, 3] > 0 and tip[1] > -.02, (got[3][59], tip)
 from ntmod import joints as JT  # noqa: E402
 # Zidane's tail: 012's three bones and their joints lie on NT's curve, however fine its chain is
 tail = SC.Retarget.__new__(SC.Retarget)
@@ -296,6 +318,15 @@ for name, row in HD.REST.items():
         C = np.array([*row[h][0], row[h][1]], float).reshape(5, 3, 3)
         size = np.linalg.norm(np.diff(np.concatenate([np.zeros((5, 1, 3)), C], 1), axis=1), axis=2)
         assert size.min() > 5 and size.max() < 160, (name, h, size)
+# an empty hand's fingers bend at all their joints; a weapon some motion shows is hidden in the others
+from ntmod import curl as CU  # noqa: E402
+assert CU.bend(0)[0] == 15 and 60 < CU.bend(68)[0] < 95 and CU.bend(-40)[0] == 8
+ev = lambda op, part, a, b: {'op': op, 'part': part, 'start': a, 'end': b}
+of = CU.shown({0: [], 1: [ev('show_part', 5, 10, 20), ev('hide_part', 6, 10, 65535)]}, [5, 6])
+assert {p: x.tolist() for p, x in of(0, np.array([0, 15])).items()} == {5: [False, False], 6: [True, True]}
+assert {p: x.tolist() for p, x in of(1, np.array([0, 15, 30])).items()} == {5: [False, True, False], 6: [True, False, False]}
+assert CU.shown({0: [ev('show_part', 5, 0, 9)], 1: [ev('hide_part', 5, 0, 9)]}, [5])(2, np.array([0]))[5][0]
+assert np.allclose(np.sort(CU._edges(np.array([[0., 0, 0], [.06, 0, 0], [.06, .001, 0]]), np.array([[0, 1, 2]]))[1][:3, 0]), [0, .03, .06])
 # a finger's skin goes to the segment it lies on, all of it
 chain = np.array([[0., 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]])
 got = JT.share([[.2, .1, 0], [1.5, .1, 0], [2.9, .1, 0], [1.5, 4.9, 0]], [chain, chain + [0, 5, 0]])
