@@ -607,6 +607,7 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_TAGTEAM_CHASE3RATE_OLD=1` | As before 28 Dec: with three chases at once the third pair's slow motion was not counted and ended with the others' (check `sp_chase_three_slow`) |
 | `PSPRECOMP_TOUCH_DPAD_BATTLE=0\|1` | Settings > Controls > D-Pad in Battle: 1 = the on-screen D-pad stays while a fight runs, as before 28 Dec (default 0; check `sp_touch_dpad`) |
 | `PSPRECOMP_TOUCH_ONELOCK_OLD=1` | As before 28 Dec: three lock buttons on the touch screen with one opponent too, instead of one that is L (check `sp_touch_onelock`) |
+| `PSPRECOMP_TAGTEAM_FFAOBACK15_OLD=1` | Online Free-for-all / Teams: a match over within 15 s of its start does not make the players screen editable again (checks `mp_decided_finish`, `mp_ffa_leftnew` at the fast menu speed) |
 | `PSPRECOMP_LOCKLIST_OLD=1` | The lock-on list as before 28 Dec: battle order, D-pad only, a face button closes it (set it on every copy online; check `sp_lock_list`) |
 | `PSPRECOMP_TAGTEAM_EXBCAMBANK_OLD=1` | An extra fighter's EX Burst runs on the slot fighter's camera file (check `sp_exb_extra_camera`) |
 | `PSPRECOMP_BANTER_FOLLOW_OLD=1` | The banter shots stand still in front of the fighter's spot (check `sp_banter_frame`) |

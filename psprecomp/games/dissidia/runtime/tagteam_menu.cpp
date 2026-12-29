@@ -76,6 +76,7 @@ int dissidia_tagteam_sp_plan_party(uint8_t mine[5], int* foe);
 void dissidia_tagteam_ffa_p1_set(const uint8_t in[2]);
 void dissidia_tagteam_ffa_look_set(int slot, int field, int look);
 void dissidia_tagteam_result_players_back();   // tagteam_result.cpp
+uint32_t dissidia_tagteam_battle_gen();   // tagteam.cpp: +1 at every battle setup
 bool dissidia_tagteam_inject_old();   // below: PSPRECOMP_TAGTEAM_INJECT_OLD / _FFA_PSOLD   // tagteam.cpp: the LOOK picked in Player Select for a Free-for-all fighter (slot 0..3, field 1 main / 2 tag-in)
 int dissidia_tagteam_ffa_players();   // P1 + the CPU slots that are on
 void dissidia_menu_draw_hand(dissidia::MenuLayer& L, float x, float y, float a);
@@ -4395,8 +4396,9 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
         g_ffao_cpu_job_set = false; dissidia_tagteam_set_my_ready(false); dissidia_tagteam_ready_used(false); std::fprintf(stderr, "[ONLINEMS] free-for-all players screen up\n"); }
     if ((ps || (setup && !cpuplan_old_menu())) && !g_ffao_cpu_job_set && dissidia_tagteam_lobby_editable()) {
         g_ffao_cpu_job_set = true; ffao_draw_cpu_jobs(); }   // the host draws each CPU team's random job once; it goes out in his beacon
-    { static bool prev_setup = false; static int64_t entered_ms = 0; if (g_ffao_entered && !entered_ms) entered_ms = now; if (!g_ffao_entered) entered_ms = 0;
-      if (setup && !prev_setup && g_ffao_started && g_ffao_entered && entered_ms && now - entered_ms > 15000 && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAOBACK_OLD")) {   // the setup screen is back after the battle: the players screen is editable again, Ready reset
+    { static bool prev_setup = false; static int64_t entered_ms = 0; static uint32_t entered_gen = 0; if (g_ffao_entered && !entered_ms) { entered_ms = now; entered_gen = dissidia_tagteam_battle_gen(); } if (!g_ffao_entered) entered_ms = 0;
+      static const bool gen_old = ENV_HOT("PSPRECOMP_TAGTEAM_FFAOBACK15_OLD") != nullptr;   // (a battle that ran counts, however short: 15 s alone left the host's screen locked after a match given up at once)
+      if (setup && !prev_setup && g_ffao_started && g_ffao_entered && entered_ms && (now - entered_ms > 15000 || (!gen_old && dissidia_tagteam_battle_gen() != entered_gen)) && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAOBACK_OLD")) {   // the setup screen is back after the battle: the players screen is editable again, Ready reset
             g_ffao_lobby = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_go_armed = false; entered_ms = 0; g_ffao_cur = 0; g_ffao_fld = 1; dissidia_tagteam_lobby_flags_set(false, false);
             g_ffao_cpu_job_set = false; static const char* keep = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_READYKEEP"); if (!keep) dissidia_tagteam_set_my_ready(false); std::fprintf(stderr, "[ONLINEMS] free-for-all: back from the battle: the players screen is editable again, READY reset\n"); dissidia_tagteam_result_players_back(); }
       prev_setup = setup; }

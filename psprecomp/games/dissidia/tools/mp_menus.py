@@ -428,7 +428,7 @@ def ffa_flow(a, cs, S, out):
         c = next(x_ for x_ in cs if x_.side == a.leave_dlg); opened = lambda k: (lambda: f.count(c, r'\[LEAVEDLG\] open') >= k)
         ev(c, 'state'); S.press(c, 'circle', gap=1.0); m.shot(c, out, 'l1_%s_leave' % c.side)
         if not opened(1)(): f.log('no leave dialog of ours'); m.mnap(2); m.shot(c, out, 'l2_%s_retail' % c.side); return 0
-        if a.kill: m.mnap(15); m.shot(c, out, 'l2_%s_after_kill' % c.side); return 0
+        if a.kill: time.sleep(20); m.shot(c, out, 'l2_%s_after_kill' % c.side); return 0
         S.press(c, 'circle', gap=1.0); f.log('STAYED'); n0 = f.count(c, r'ffao field'); S.press(c, 'right', gap=1.0)
         f.log('players screen input after stay: %s' % ('yes' if f.count(c, r'ffao field') > n0 else 'NO'))
         S.press(c, 'circle', gap=1.0); S.press(c, 'right', gap=0.6); m.shot(c, out, 'l3_%s_on_leave' % c.side); S.press(c, 'cross', gap=0.3)
