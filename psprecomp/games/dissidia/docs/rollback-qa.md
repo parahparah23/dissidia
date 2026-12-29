@@ -557,6 +557,17 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   13.8 -> 3.1 on A, `no_memory_growth` passes, render list +0.3 ms. The runtime now fixes the threshold at 4 MB at start-up on glibc
   (`runtime/src/main.cpp`; `PSPRECOMP_MALLOC_THRESHOLD_OLD` = dynamic); check `tagteam_test.py malloc_threshold` (`PSPRECOMP_MALLOC_SELFTEST=1`: two freed
   8.5 MB blocks under a pinned heap top must not be held; the opt-out holds 17 MB). Smaller steps at fight starts remain (+17-36 MB, freed at the KO).
+- **What `no_memory_growth` counts (29 Dec).** Memory in RAM plus swapped out: on a PC that swaps, pages that came back looked like growth. Each run's
+  `memory.txt` has the parts (anonymous, files, shared, swapped) every 4 s. Its judgement: the median slope between all pairs of samples of the window's
+  second half, the largest step taken out, and a rise below 12 MB in that window is noise (a fit read 36 MB/min out of 8 MB up and down in 32 s). A short
+  check therefore sees leaks from ~20 MB/min on, the soaks the slow ones. `tools/test_rss_growth.py`.
+- **A resync into another model (29 Dec, a freeze).** With the fighters' models at other addresses on the host, a resync wrote texture bytes over this
+  copy's model: 257 motions, and the next draw walked motions that do not exist for ever. The model memory (allocator 0x089DAEE8) has a record behind
+  each block. Two gaps let the words in: nobody writes the record of a model loaded before the fight, so its line was never fetched and never compared; and
+  the playing-motion words count as checked words, which skipped every block rule. Now `rs_model_records` asks for the record of each block with lines to
+  patch (its page's hashes, then the line, looked at only), and a block that is not the same on both copies is left whole, checked words included; the
+  motion comes from the fighter. Check `mp_rb_resync_models` (B's model blocks 64 KB bigger: froze at the first resync, 5 of 5);
+  `PSPRECOMP_ROLLBACK_RS_MODELBLK_OLD=1` = as before.
 - **F5: stale display-list lines after an undo (fix).** The containment of 12 Dec stops garbage from writing memory, but the GE still ran into data after
   rollbacks: every forced FFA run, and 3 of 10 unforced `ffa_rb_100` runs (alltag, 20-27 lists each). Cause as traced on 12 Dec: the undo puts the
   list buffers back to the window's start (an older frame's list) and the replay does not rewrite every list line (draw-only tasks are not re-run), so

@@ -11387,7 +11387,12 @@ static void present_blit(GLuint fbo, const char* why = "flip", const PresentImag
     if (g_sync_mode == 3) glFinish();
     {
         psp_perf::Scope swap_scope_(psp_perf::SWAP);
-        psp_gl_swap(window);
+        // Drawing off (PSPRECOMP_NO_RASTER=2, tests): the swap waits for the graphics card like a drawn one, 120 ms a frame next to other games on a full card (29 Dec: menu walks
+        // timed out). Two pictures a second are enough there. PSPRECOMP_NO_RASTER_SWAP_OLD=1: every one.
+        static const bool every = ENV_HOT("PSPRECOMP_NO_RASTER_SWAP_OLD") != nullptr;
+        static auto last_swap = std::chrono::steady_clock::time_point{};
+        const auto now = std::chrono::steady_clock::now();
+        if (g_no_raster != 2 || every || now - last_swap >= std::chrono::milliseconds(500)) { last_swap = now; psp_gl_swap(window); }
     }
 #ifdef PSPRECOMP_HAVE_FG
     // a queued picture is counted by the presenter, when it is on the screen

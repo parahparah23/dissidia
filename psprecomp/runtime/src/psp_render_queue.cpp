@@ -51,6 +51,10 @@ static std::atomic<uint64_t> g_present_dropped{0};
 // lists it has run (or stalled). DrawSync(0) uses them to tell a slow GE from a lost list.
 static std::atomic<bool> g_ge_busy{false};
 static std::atomic<uint64_t> g_ge_activity{0};
+// Passes of the render thread through the queue. A list that waits while no whole pass went by is not lost: the thread is
+// busy elsewhere (the start-up picture took 868 ms on a loaded PC, and the first DrawSync of the game gave up).
+// PSPRECOMP_GE_SYNC_PASS_OLD=1: such a wait gives up as before.
+static std::atomic<uint64_t> g_ge_passes{0};
 
 // ---------------------------------------------------------------------------
 // render_queue_post -- blocking single-slot path for FramePresent
@@ -251,6 +255,13 @@ void psp_ge_take_tex_ranges(std::vector<std::pair<uint32_t, uint32_t>>* out) {
 // ---------------------------------------------------------------------------
 // render_queue_draw_sync -- synchronize with GE processing
 // ---------------------------------------------------------------------------
+static bool ge_caught_up();
+static bool ge_not_reached(uint64_t* seen) {   // (under g_render_mutex) two counts: the first may end a pass that began before the list came
+    static const bool old = ENV_HOT("PSPRECOMP_GE_SYNC_PASS_OLD") != nullptr;
+    const uint64_t now = g_ge_passes.load(), was = *seen;
+    *seen = now;
+    return !old && !ge_caught_up() && now - was < 2;
+}
 int render_queue_draw_sync(int mode) {
     psp_prof::seq("drawsync-begin", mode);
     struct SeqEnd { ~SeqEnd() { psp_prof::seq("drawsync-end"); } } seq_end_;
@@ -267,14 +278,14 @@ int render_queue_draw_sync(int mode) {
         // effect memory a running list still reads (GE faults). PSPRECOMP_GE_SYNC_OLD=1: a fixed 500 ms.
         static const bool old_sync = ENV_HOT("PSPRECOMP_GE_SYNC_OLD") != nullptr;
         const auto t0 = std::chrono::steady_clock::now();
-        uint64_t seen = g_ge_activity.load();
+        uint64_t seen = g_ge_activity.load(), seen_pass = g_ge_passes.load();
         bool drained = false;
         for (;;) {
             drained = g_ge_done_cv.wait_for(lock, std::chrono::milliseconds(500),
                 [] { return g_ge_queue.empty() || g_should_exit.load(); });
             if (drained || old_sync) break;
             const uint64_t now_act = g_ge_activity.load();
-            const bool progress = g_ge_busy.load() || now_act != seen;
+            const bool progress = ge_not_reached(&seen_pass) || g_ge_busy.load() || now_act != seen;
             seen = now_act;
             if (!progress || std::chrono::steady_clock::now() - t0 > std::chrono::seconds(30)) break;
             static int n = 0; if (n++ < 20) std::fprintf(stderr, "[GE] DrawSync: the GE is still working (%lld ms), waiting\n", static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()));
@@ -312,7 +323,8 @@ double render_queue_idle_ms() { return g_ge_idle_ms.load(std::memory_order_relax
 int render_queue_wait_caught_up(int timeout_ms) {
     psp_perfline::GtScope pf_wait(psp_perfline::GW_DRAWSYNC);
     const auto t0 = std::chrono::steady_clock::now();
-    uint64_t seen_act = g_ge_activity.load();
+    uint64_t seen_act = g_ge_activity.load(), seen_pass = g_ge_passes.load();
+    auto next_look = t0 + std::chrono::milliseconds(timeout_ms);
     for (;;) {
         {
             std::unique_lock<std::mutex> lock(g_render_mutex);
@@ -324,11 +336,14 @@ int render_queue_wait_caught_up(int timeout_ms) {
         // timeout_ms (up to 30 s in all): a 3 s limit let a rebuild free model memory under a running list on a slow
         // machine.
         static const bool old_sync = ENV_HOT("PSPRECOMP_GE_SYNC_OLD") != nullptr;
-        const auto el = std::chrono::steady_clock::now() - t0;
-        if (el >= std::chrono::milliseconds(timeout_ms)) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= next_look) {
             const uint64_t act = g_ge_activity.load();
-            if (old_sync || el >= std::chrono::seconds(30) || !(g_ge_busy.load() || act != seen_act)) return -1;
+            bool not_reached;
+            { std::unique_lock<std::mutex> lock(g_render_mutex); not_reached = ge_not_reached(&seen_pass); }
+            if (old_sync || now - t0 >= std::chrono::seconds(30) || !(not_reached || g_ge_busy.load() || act != seen_act)) return -1;
             seen_act = act;
+            next_look = now + std::chrono::milliseconds(500);
         }
         static const bool poll_old = ENV_HOT("PSPRECOMP_ROLLBACK_LISTLEAD_OLD") != nullptr;   // =1: looked every millisecond
         if (poll_old) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); continue; }
@@ -391,6 +406,7 @@ static bool take_check(GePendingList& e, GeListResult* res) {
 // render_queue_process -- main thread: drain both paths
 // ---------------------------------------------------------------------------
 void render_queue_process() {
+    struct PassEnd { ~PassEnd() { g_ge_passes.fetch_add(1); } } pass_end_;   // (after the lock below is released)
     std::unique_lock<std::mutex> lock;
     { psp_spike::Scope pf_spk_(psp_spike::P_RQLOCK); lock = std::unique_lock<std::mutex>(g_render_mutex); }
 

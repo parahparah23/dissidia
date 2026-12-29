@@ -187,13 +187,24 @@ def without_step(pts):
     the end of a short run fitted as 57-93 MB/min (27 Dec). A sample can fall inside the step (28 Dec, 31 MB/min): two rises in a row count as one. A leak keeps rising, or
     steps again, and still shows."""
     rises = [b[1] - a[1] for a, b in zip(pts, pts[1:])]
-    med = statistics.median(rises)
     i = max(range(len(rises) - 1), key=lambda k: rises[k] + rises[k + 1])
+    med = statistics.median(rises[:i] + rises[i + 2:] or rises)
     for k in (i, i + 1):
         if rises[k] > med: rises[k] = med
     out = [pts[0]]
     for (t, _), up in zip(pts[1:], rises): out.append((t, out[-1][1] + up))
     return out
+
+
+RSS_NOISE_MB = 12   # a flat process moves this much between samples
+
+
+def rss_growth(pts):
+    """MB/min of [(t, MB)] without its largest step: the median of the slopes between all pairs of samples. A rise that adds up to less than the noise over the window counts as 0:
+    8 MB up and down in a 30 s window fitted as 36 MB/min (29 Dec); the soaks have the window to see a slow leak."""
+    p = without_step(pts)
+    k = statistics.median((b[1] - a[1]) / (b[0] - a[0]) * 60.0 for i, a in enumerate(p) for b in p[i + 1:] if b[0] > a[0])
+    return round(k, 1) if k * (p[-1][0] - p[0][0]) / 60.0 > RSS_NOISE_MB else min(0.0, round(k, 1))
 
 
 def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True, timing=None):
@@ -332,7 +343,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             if len(pts) >= 6:
                 slope_all[side] = fit(pts)
                 half = pts[len(pts) // 2:]
-                slope[side] = slope_all[side] if full_old or len(half) < 4 else fit(without_step(half))
+                slope[side] = slope_all[side] if full_old or len(half) < 4 else rss_growth(half)
         M['rss_mb_per_min'] = slope
         M['rss_mb_per_min_all'] = slope_all
         M['rss_series'] = {s: [(round(t - fight_t0), round(mb)) for t, mb in v if t >= fight_t0][::2] for s, v in rss.items()}   # (every 8 s: the plateau check reads it)
@@ -671,9 +682,10 @@ def pick(args):
 
 
 # ----------------------------------------------------------------------------------------------------------------- one run
-def group_rss(pgid):
-    """Largest RSS (MB) of a process in the process group pgid (the game child of run.sh)."""
-    best = 0
+def group_rss(pgid, parts=None):
+    """Memory (MB) of the largest process in the process group pgid (the game child of run.sh): in RAM plus swapped out, so that pages that come back from
+    the swap file are no growth. parts (a list): gets (anonymous, files, shared, swapped) of it."""
+    best, split = 0, None
     try:
         for d in os.listdir('/proc'):
             if not d.isdigit():
@@ -684,13 +696,14 @@ def group_rss(pgid):
                 if int(st.rsplit(')', 1)[1].split()[3]) != pgid:
                     continue
                 with open('/proc/%s/status' % d) as f:
-                    for l in f:
-                        if l.startswith('VmRSS:'):
-                            best = max(best, int(l.split()[1]) // 1024)
-            except (OSError, ValueError, IndexError):
+                    kv = dict(l.split(':', 1) for l in f if l.startswith(('Rss', 'VmSwap')))
+                one = [round(int(kv[k].split()[0]) / 1024) for k in ('RssAnon', 'RssFile', 'RssShmem', 'VmSwap')]
+                if sum(one) > best: best, split = sum(one), one
+            except (OSError, ValueError, IndexError, KeyError):
                 continue
     except OSError:
         pass
+    if parts is not None and split: parts.append(split)
     return best
 
 
@@ -983,7 +996,10 @@ def run_1v1(sc, out, slot):
             if now >= next_rss:
                 for c in (A, B):
                     if c.side not in killed:
-                        rss[c.side].append((now, group_rss(c.proc.pid)))
+                        parts = []
+                        rss[c.side].append((now, group_rss(c.proc.pid, parts)))
+                        with open(os.path.join(out, 'memory.txt'), 'a') as f:   # (which kind of memory grew, when no_memory_growth fails)
+                            f.write('%5.1f s copy %s: %s MB (anonymous, files, shared, swapped)\n' % (now - fight_t0, c.side, parts[0] if parts else '?'))
                 next_rss = now + 4
                 if not all(c.proc.poll() is None or c.side in killed for c in (A, B)):
                     notes.append('a copy exited at %.1f s' % (now - fight_t0))

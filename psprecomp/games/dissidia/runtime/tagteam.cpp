@@ -20380,9 +20380,10 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
                 std::fprintf(stderr, "[FORCECHAIN] t=%.2fs chained chase %s %08X -> %s %08X over the running %s %08X / %s %08X\n", dissidia_battle_age() / 60.0f, role_of(a), a, role_of(foe), foe, role_of(pa), pa, role_of(po), po); }
         }
     }
-    if (g_bs && g_nextra && tt_getenv_("PSPRECOMP_TAGTEAM_TEST_HEAL")) {   // test aid: the living fighters' damage goes back to 0 every frame, so a forced fight lasts (a KO mark stays)
+    static const float heal_end = ENV_HOT("PSPRECOMP_TAGTEAM_DEBUG_LOWHP") ? 60.f * static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_TAGTEAM_DEBUG_LOWHP"))) : 1e9f;   // (with DEBUG_LOWHP=<s>: healed until then)
+    if (g_bs && g_nextra && dissidia_battle_age() < heal_end && tt_getenv_("PSPRECOMP_TAGTEAM_TEST_HEAL")) {   // test aid: the living fighters' damage goes back to 0 every frame, so a forced fight lasts (a KO mark stays)
         uint32_t f[6]; const int nf = all_fighters(f); for (int i = 0; i < nf; i++) if (const uint32_t st = rd(f[i] + 0x52Cu); alive(f[i]) && !g_ko_mark.count(f[i]) && ok(st, 0x40) && rd(st + 0x8u)) { wr(st + 0x8u, 0u); wr(st + 0x20u, 0u); wr(st, rd(st) & 0xFFFFu); } }
-    if (g_bs && g_nextra) if (const char* e = tt_getenv_("PSPRECOMP_TAGTEAM_TEST_HEAL"); e && e[0] == '2' && dissidia_battle_age() < 18.f * 60.f) {   // =2: the starting fighters also have 30000 HP, so no single hit fells one
+    if (g_bs && g_nextra) if (const char* e = tt_getenv_("PSPRECOMP_TAGTEAM_TEST_HEAL"); e && (e[0] == '3' || (e[0] == '2' && dissidia_battle_age() < 18.f * 60.f))) {   // =2: the starting fighters also have 30000 HP, so no single hit fells one; =3: all fight long
         uint32_t f[6]; const int nf = all_fighters(f); for (int i = 0; i < nf; i++) if (const uint32_t st = rd(f[i] + 0x52Cu); alive(f[i]) && ok(st, 0x40)) wr(st + 0xCu, 30000u); }
     if (g_bs && g_nextra) if (const char* ev = tt_getenv_("PSPRECOMP_TAGTEAM_CHASE2_EVENT")) { g_ram = rdram; g_ctx = ctx; chase2_event(ev); }
     if (g_bs && g_log && tt_getenv_("PSPRECOMP_TAGTEAM_CHASECHK")) {   // debug: every 2 s each fighter's chase leftovers (+1457 bit 0x80, speed factor 0 at +0x1250) and script

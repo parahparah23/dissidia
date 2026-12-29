@@ -885,6 +885,21 @@ changed while it ran. Regression test `test_stall_moved_while_running` in `runti
 (`test_render_queue`) fails on the old code. It makes the race deterministic: its stand-in GE interpreter moves the
 stall from inside the run, where the lock is released.
 
+**DrawSync gave up on a list nobody had looked at yet (29 Dec).** `[GE] DrawSync timeout: 1 lists still pending` with
+`stalled 0 begun 0` at start-up: the main thread drew the start-up picture for 868 ms on a loaded PC, and the wait's
+500 ms limit counted only lists run, not whether the thread had come by. The wait now goes on (30 s at most) while a
+list is due and no whole pass of `render_queue_process` went by. `PSPRECOMP_GE_SYNC_PASS_OLD=1`: as before. Test
+`test_drawsync_waits_for_a_busy_thread` in `runtime/tests/test_render_queue.cpp` (a list that never ends is still given up).
+
+**Exit code 141: killed by a broken pipe (29 Dec).** `[RUN] game process exited, code 141` with no crash report: the game sent to a connection the
+other side had just closed (the debug socket; the online server and the router's port request sent the same way) and SIGPIPE ended it. The signal is
+now ignored from the start of `main()`, and each send reports its error as it always did on Windows. `PSPRECOMP_SIGPIPE_OLD=1`: as before. Check
+`tagteam_test.py --only debug_threads`.
+
+**Test copies that draw nothing waited for the graphics card (29 Dec).** With `PSPRECOMP_NO_RASTER=2` each present still swapped the window; on a busy
+card a swap took 60-270 ms, so menus ran at 4-17 fps and online checks ran out of time. Such a copy now swaps twice a second.
+`PSPRECOMP_NO_RASTER_SWAP_OLD=1`: every present.
+
 ## GE stencil / texture diagnostics (ge-3d)
 
 | Flag | Effect |

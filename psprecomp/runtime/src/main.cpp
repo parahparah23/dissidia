@@ -1,6 +1,7 @@
 // Windows: keep the plain C main() (SDL would otherwise rename it SDL_main and need SDL2main/WinMain); see SDL_SetMainReady below.
 #define SDL_MAIN_HANDLED
 #include <chrono>
+#include <csignal>
 #include "psp_env_hot.h"
 #include <SDL.h>
 #include "recomp.h"
@@ -221,6 +222,10 @@ int main(int argc, char* argv[]) {
     psp_startup_mark("main() entered");
 #ifdef _WIN32
     psp_keep_timer_resolution();
+#else
+    // Sending to a connection the other side has closed is an error (EPIPE), not the end of the game: the online server, the router and the debug socket each closed it that way
+    // (29 Dec, exit code 141). PSPRECOMP_SIGPIPE_OLD=1: as before. Check debug_threads.
+    if (!ENV_HOT("PSPRECOMP_SIGPIPE_OLD")) std::signal(SIGPIPE, SIG_IGN);
 #endif
 #if defined(__GLIBC__)
     psp_malloc_threshold_init();

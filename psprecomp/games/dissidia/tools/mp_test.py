@@ -231,11 +231,13 @@ def fnap(secs):
 
 
 def battle_nap(c, secs):
-    """At least `secs` of match time, and `secs` of copy c's battle: a slow PC gets more time, until the battle is over (its clock stands still for 5 s). At least 8 s of wall time (the logs' statistics lines)."""
-    t0 = t = time.time(); v = run = 0.0; last = c.clock(); moved = t
+    """At least `secs` of match time, and `secs` of copy c's battle: a slow PC gets more time, until the battle is over (its clock stands still for 5 s). At least 8 s of wall time (the logs' statistics lines).
+    c may be a list: the copy that is furthest counts (one that left the match has a clock that stands still)."""
+    clock = lambda: max([x for x in (y.clock() for y in (c if isinstance(c, list) else [c])) if x is not None], default=None)
+    t0 = t = time.time(); v = run = 0.0; last = clock(); moved = t
     while v < secs or time.time() - t0 < min(secs, 8) or (last is not None and run < secs and time.time() - moved < 5):
         yield
-        now = c.clock(); v += (time.time() - t) * XF; t = time.time()
+        now = clock(); v += (time.time() - t) * XF; t = time.time()
         if now is not None and last is not None and now > last: run += now - last; moved = t
         last = now
 

@@ -12,6 +12,7 @@
 #include "psp_wait.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -60,6 +61,7 @@ static constexpr uint32_t k_list_end = 0x300;
 static std::function<void()> during;
 static int runs = 0;
 
+void ge_draw_pointer_release(uint8_t*) {}
 GeListResult ge_process_display_list(uint8_t*, uint32_t pc, uint32_t stall) {
     runs++;
     if (during) {
@@ -181,6 +183,36 @@ static void test_wait_caught_up() {
     render_queue_process();
 }
 
+// The render thread is busy elsewhere (the start-up picture on a loaded PC: 868 ms) while the first list waits: DrawSync must wait for it, not give
+// up after 500 ms (PSPRECOMP_GE_SYNC_PASS_OLD=1). A list the thread passes by again and again without an end is still given up.
+static void test_drawsync_waits_for_a_busy_thread() {
+    static uint8_t mem[0x1000];   // (the report of a given-up wait reads the list)
+    using namespace std::chrono;
+    render_queue_enqueue_ge_list(mem, 0x100, 0);
+    bool done = false;
+    std::thread game([&] { render_queue_draw_sync(0); done = render_queue_all_ge_done(); });
+    std::this_thread::sleep_for(milliseconds(1200));
+    render_queue_process();
+    game.join();
+    CHECK(done, "DrawSync waited for a render thread that was busy for 1.2 s");
+    render_queue_enqueue_ge_list(mem, 0x100, 0);
+    int waited = 0;
+    std::thread game2([&] { waited = render_queue_wait_caught_up(100); });
+    std::this_thread::sleep_for(milliseconds(800));
+    render_queue_process();
+    game2.join();
+    CHECK(waited >= 700, "so did the wait before a rollback");
+    const int uid = render_queue_enqueue_ge_list(mem, 0x100, 0x200);   // its stall never moves
+    std::atomic<bool> over{false};
+    const auto t0 = steady_clock::now();
+    std::thread game3([&] { render_queue_draw_sync(0); over = true; });
+    while (!over && steady_clock::now() - t0 < seconds(5)) { render_queue_process(); std::this_thread::sleep_for(milliseconds(5)); }
+    CHECK(over && steady_clock::now() - t0 < seconds(3), "a list that never ends is given up");
+    render_queue_update_stall(uid, 0x300);
+    render_queue_process();
+    game3.join();
+}
+
 int main() {
     test_stall_then_resume();
     test_stall_moved_while_running();
@@ -188,6 +220,7 @@ int main() {
     test_recording();
     test_recording_of_a_stalled_list();
     test_wait_caught_up();
+    test_drawsync_waits_for_a_busy_thread();
 
     if (failures == 0) {
         std::printf("test_render_queue: %d/%d PASS\n", tests_run, tests_run);

@@ -1046,7 +1046,7 @@ def ffa_flow(a, cs, S, out):
         for c in cs: m.shot(c, out, 'post_%s' % c.side)
         return 0
     if a.fight:   # every copy runs forward and attacks, so HP drops and the waiting seats rotate in
-        for k, _ in enumerate(m.battle_nap(cs[0], a.secs)):
+        for k, _ in enumerate(m.battle_nap(cs, a.secs)):
             for c in cs:
                 try:
                     c.cmd('A 128 0 1000')   # (the stick: the D-pad does not walk in a fight)

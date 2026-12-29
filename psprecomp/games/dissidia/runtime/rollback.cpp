@@ -2629,6 +2629,7 @@ struct HostSess {
 } g_host;
 struct GuestSess {
     std::vector<uint32_t> learned;   // lines a learning pass found to differ (marked when it completes)
+    std::set<uint32_t> mb_pages;     // rs_model_records: pages asked for because a model block's record lies there
     std::vector<uint32_t> row_line; std::set<uint32_t> peek;   // rs_layout_split: the lines of this copy's fighters' +0x2F8 words; those of them fetched only to be looked at, never patched
     bool on = false, learn = false, ready = false; uint32_t id = 0, f = 0;
     double t0 = 0, last_rx = 0, last_req = 0, last_need = 0, last_data = 0, last_hash = 0;
@@ -2972,6 +2973,48 @@ void guest_compare_page(uint32_t pg, const std::array<uint16_t, 64>& h) {
     for (uint32_t l = 0; l < 64; l++) if (mask >> l & 1) { part |= 1ull << l; st.rs_diff_lines++; if (++c == LINES_PER_DATA) { add(part); part = 0; c = 0; } }
     if (part) add(part);
 }
+// The model memory (allocator at 0x089DAEE8: three chains of records, each right behind its block: +0 the block's start, +8 the next record).
+template <class F> void model_blocks(F&& f) {
+    for (uint32_t k = 0; k < 3; k++) {
+        uint32_t n = 0;
+        for (uint32_t rec = r32(0x089DAEF4u + 24u * k); is_ptr_word(rec) && !(rec & 3u) && n < 4096u; n++, rec = r32(rec + 8u)) {
+            const uint32_t lo = r32(rec); if (!is_ptr_word(lo) || lo >= rec) break;
+            f(rec, lo);
+        }
+    }
+}
+// Is this model block the same one on the host? 1 yes, 0 another block there, -1 not known (yet).
+int model_block_same(uint32_t rec) {
+    GuestSess& g = g_guest;
+    const uint32_t line = psp_off(rec) / LINE, pg = line >> 6, bit = line & 63;
+    for (auto it = g.need.lower_bound({pg, 0}); it != g.need.end() && it->first.first == pg; ++it) if (it->first.second >> bit & 1) {
+        const size_t o = static_cast<size_t>(__builtin_popcountll(it->first.second & ((1ull << bit) - 1))) * LINE + (rec & 63u);
+        if (o + 4 > it->second.size()) return -1;
+        uint32_t t, m; std::memcpy(&t, &it->second[o], 4); std::memcpy(&m, g.snap.line(line) + (rec & 63u), 4);
+        return t == m;
+    }
+    const auto h = g.theirs.find(pg);
+    if (h == g.theirs.end() || !h->second[bit]) return -1;
+    return hash15(g.snap.line(line), line, struct_line(line)) == (h->second[bit] & 0xFFFEu) ? 1 : -1;
+}
+// The records of the model blocks that have lines to patch: what the host holds there is asked for, to be looked at only (rs_apply). Nobody writes the record of a model loaded before
+// the fight, so its line never came by itself. True = something was asked for.
+bool rs_model_records() {
+    GuestSess& g = g_guest;
+    if (g.learn) return false;
+    std::set<uint32_t> lines;
+    for (auto& [k, v] : g.need) for (uint32_t l = 0; l < 64; l++) if ((k.second >> l & 1) && !g.peek.count(k.first * 64 + l)) lines.insert(k.first * 64 + l);
+    bool asked = false;
+    model_blocks([&](uint32_t rec, uint32_t lo) {
+        const uint32_t line = psp_off(rec) / LINE, pg = line >> 6;
+        const auto it = lines.lower_bound(psp_off(lo) / LINE);
+        if (it == lines.end() || *it > line || pg >= g.snap.slot.size() || lines.count(line) || model_block_same(rec) >= 0) return;
+        const auto h = g.theirs.find(pg);
+        if (h == g.theirs.end()) { if (g.mb_pages.insert(pg).second) { g.own.insert(pg); g.own_tries = 0; g.last_own = 0; asked = true; } }
+        else if (h->second[line & 63] && g.peek.insert(line).second) { const uint64_t pm = 1ull << (line & 63); g.need[{pg, pm}]; g.ask_q.push_back({pg, pm}); g.left++; asked = true; }
+    });
+    return asked;
+}
 void guest_message(const std::vector<uint8_t>& m) {
     GuestSess& g = g_guest;
     if (g32(&m[1]) != g.id) return;
@@ -3034,13 +3077,14 @@ void guest_pump() {
         g.own_set = true;
         if (!own_old) for (uint32_t pg : g.snap.pages) if (!g.theirs.count(pg)) for (uint32_t l = 0; l < 64; l++) if (fight_written(pg * 64 + l) && !rs_line_out(pg * 64 + l)) { g.own.insert(pg); break; }
         g.own_n = static_cast<uint32_t>(g.own.size());
+        rs_model_records();
     }
     if (!g.own.empty() && t - g.last_own > 350) {
         if (g.own_tries++ >= 9) { std::fprintf(stderr, "[ROLLBACK] resync from frame %u: %zu pages only this copy has written: no answer, left as they are\n", g.f, g.own.size()); g.own.clear(); }
         for (auto it = g.own.begin(); it != g.own.end();) { auto o = rs_msg(10, g.id); o.push_back(0); for (; it != g.own.end() && o[5] < 99; ++it) { p32(o, *it); o[5]++; } P_rs_send(nullptr, o.data(), o.size()); }
         g.last_own = t;
     }
-    if (all_hashes && g.own.empty() && !g.left && g.ask_q.empty()) {
+    if (all_hashes && g.own.empty() && !g.left && g.ask_q.empty() && !rs_model_records()) {
         if (g.learn) {
             for (uint32_t line : g.learned) set_noise(line);
             uint32_t c = 0; for (uint64_t w : noise) c += __builtin_popcountll(w);
@@ -3277,9 +3321,18 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     // animation does not have, and that draw's list ran over all memory (28 Dec: bad calls and a freeze seconds after a resync). Check mp_rb_resync_fxheap.
     if (uint32_t n = 0, b = ::dissidia_model_fxengine_block(&n); b) hb.push_back({b, b + n, 1, 4, 0});
     if (uint32_t n = 0, b = ::dissidia_fxpool_handles(&n); b >= 0x08800000u) hb.push_back({b & ~63u, b + n, 1, 4, 0});
-    std::sort(hb.begin(), hb.end(), [](const HBlk& x, const HBlk& y) { return x.hdr < y.hdr; });
     std::unordered_map<uint32_t, const uint8_t*> tl;   // line -> the host's bytes
     for (auto& [k, bytes] : g.need) { size_t at = 0; for (uint32_t l = 0; l < 64; l++) if (k.second >> l & 1) { if (at + LINE <= bytes.size() && !g.peek.count(k.first * 64 + l)) tl[k.first * 64 + l] = &bytes[at]; at += LINE; } }
+    // A model block whose record is not the same on the host is another block there: a fighter's model got the host's words of a texture, its motion count became 257 and the next draw
+    // walked motions that do not exist for ever (29 Dec, 1 resync in ~40 with the fighters' models at other addresses). Left whole, also when the host's record could not be had.
+    // PSPRECOMP_ROLLBACK_RS_MODELBLK_OLD=1: patched as before. Check mp_rb_resync_models.
+    static const bool mb_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_MODELBLK_OLD") != nullptr;
+    uint32_t mb_lines = 0, mb_mixed = 0; std::set<uint32_t> mb_hit;
+    std::vector<std::pair<uint32_t, uint32_t>> mb;   // [first line, last line] of those blocks
+    model_blocks([&](uint32_t rec, uint32_t lo) { if (model_block_same(rec) != 1) mb.push_back({psp_off(lo) / LINE, psp_off(rec) / LINE}); });
+    std::sort(mb.begin(), mb.end());
+    auto in_mb = [&](uint32_t line) { auto it = std::upper_bound(mb.begin(), mb.end(), std::pair<uint32_t, uint32_t>(line, ~0u)); if (it == mb.begin() || line > (--it)->second) return false; mb_hit.insert(it->first); return true; };
+    std::sort(hb.begin(), hb.end(), [](const HBlk& x, const HBlk& y) { return x.hdr < y.hdr; });
     auto blk_of = [&](uint32_t a) -> HBlk* {
         auto it = std::upper_bound(hb.begin(), hb.end(), a, [](uint32_t v, const HBlk& b) { return v < b.hdr; });
         if (it == hb.begin()) return nullptr;
@@ -3315,6 +3368,10 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
             bool any = false;
             const uint16_t nw = noise_words(static_cast<uint32_t>(off / LINE));
             const bool sl_line = struct_line(static_cast<uint32_t>(off / LINE));
+            if (!mb.empty() && in_mb(static_cast<uint32_t>(off / LINE))) {   // (also the checked words there, a model's motion: set from its fighter below)
+                if (!mb_old) { mb_lines++; at += LINE; continue; }
+                if (sl_line || !line_whole(&bytes[at], static_cast<uint32_t>(off / LINE))) mb_mixed++;
+            }
             if (!sl_line) {
                 if (HBlk* b = hb.empty() ? nullptr : blk_of(0x08000000u + static_cast<uint32_t>(off))) {
                     const bool hdr_line = 0x08000000u + static_cast<uint32_t>(off) == b->hdr;
@@ -3413,6 +3470,9 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
             const uint32_t w = r32(gm + 0x28u), n = w & 0xFFFFu, rows = r32(gm + 0x1Cu);
             if (want >= n || n > 1024u || (w >> 16) == want) continue;
             if (rs_motion_old()) { mo_left++; at = q.lo; continue; }
+            {   const uint32_t r = rows + want * 0x30u; float f[5]; const uint32_t fw[5] = {r32(r + 0x10u), r32(r + 0x14u), r32(r + 0x18u), r32(r + 0x1Cu), r32(q.lo + 0x1A8u)}; std::memcpy(f, fw, sizeof f);
+                std::fprintf(stderr, "[ROLLBACK]     fighter %08X model %08X: motion %u -> %u of %u (blend %08X), row %08X: tracks %08X keys %08X count / loop %08X, %.1f..%.1f rate %.1f at %.1f, the player's time %.1f\n",
+                             q.lo, gm, w >> 16, want, n, r32(gm + 0x2Cu), r, r32(r + 4u), r32(r + 8u), r32(r + 0xCu), f[0], f[1], f[2], f[3], f[4]); }
             mo += put(gm + 0x28u, n | want << 16); put(gm + 0x2Cu, 0u);
             for (uint32_t i = 0; i < n; i++) if (i != want) put(rows + i * 0x30u + 0x20u, 0u);
             const uint32_t tw = r32(q.lo + 0x1A8u), rw = r32(rows + want * 0x30u + 0x18u); float t, rate; std::memcpy(&t, &tw, 4); std::memcpy(&rate, &rw, 4); t = t * rate / 60.0f; uint32_t tb; std::memcpy(&tb, &t, 4);
@@ -3468,6 +3528,8 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     if (mixed_lines) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines patched beside differing pointer words (mixed records)\n", g.f, mixed_lines);
     if (fx_lines || fx_hdr_lines) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing lines of %zu handle-heap blocks left whole (%u header lines; blocks: %u allocated before the fight, %u another allocation there (header differs), %u header not compared, %u with a line left whole, %u header line only)\n", g.f, fx_lines + fx_hdr_lines, fx_blocks.size(), fx_hdr_lines, fx_why[4], fx_why[1], fx_why[2], fx_why[3], fx_why[0]);
     { int shown = 0; for (const HBlk& b : hb) if (fx_blocks.count(b.hdr) && shown++ < 6) std::fprintf(stderr, "[ROLLBACK]     handle-heap block %08X..%08X id %u flags %08X (%s)\n", b.hdr, b.end, r32(b.hdr), r32(b.hdr + 8u), b.why == 4 ? "allocated before the fight" : b.why == 1 ? "header differs" : b.why == 2 ? "header not compared" : b.why == 3 ? "a line left whole" : "header line"); }
+    if (mb_lines) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing lines of %u model blocks left whole (another block there on the host)\n", g.f, mb_lines, static_cast<uint32_t>(mb_hit.size()));
+    if (mb_mixed) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines of %u model blocks patched with the host's words of another block\n", g.f, mb_mixed, static_cast<uint32_t>(mb_hit.size()));
     if (fx_mixed) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines of handle-heap blocks patched that hold another copy's objects (allocated before the fight, or the header differs)\n", g.f, fx_mixed);
     if (bb_patched) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u EX sphere billboard buffer words patched (index / vertex counts: per copy)\n", g.f, bb_patched);
     if (side_kept) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing words beside a checked structure kept (another object's)\n", g.f, side_kept);
@@ -4544,7 +4606,16 @@ void unref_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_orig_unref(rdram, ctx);
 }
+// Test aid PSPRECOMP_TEST_MODEL_PAD=<bytes>: every block of model memory of 64 KB or more is that much bigger on this copy, so its models lie at other addresses than the other copy's
+// (FUN_089AB4FC(pool, align, size)). Check mp_rb_resync_models.
+FuncPtr g_orig_malloc = nullptr;
+void malloc_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const uint32_t pad = static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_TEST_MODEL_PAD")));
+    if (static_cast<uint32_t>(ctx->r[6]) >= 0x10000u) { static int n = 0; if (n++ < 4) std::fprintf(stderr, "[ROLLBACK] test: a model block of %u B made %u B bigger\n", static_cast<uint32_t>(ctx->r[6]), pad); ctx->r[6] += pad; }
+    g_orig_malloc(rdram, ctx);
+}
 void install_taskfree() {
+    if (ENV_HOT("PSPRECOMP_TEST_MODEL_PAD") && !g_orig_malloc && (g_orig_malloc = psp_dispatch_probe_lookup(0x089AB4FCu))) psp_dispatch_register(0x089AB4FCu, malloc_hook);
     if (!ENV_HOT("PSPRECOMP_TASKPOOL_LOG") || g_orig_taskfree) return;
     g_orig_taskfree = psp_dispatch_probe_lookup(0x0887DA08u);
     if (g_orig_taskfree) psp_dispatch_register(0x0887DA08u, taskfree_hook);
