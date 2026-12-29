@@ -6368,9 +6368,10 @@ def mp_slot():
 
 def slot_ports_free(n):
     """16 Dec: the flock only keeps out runs that share this /tmp; another session's copies on the same slot's ports joined our rooms (reg232d). True when the
-    slot's UDP ports (mp_menus / mp_fast: 49600 + 64n + 8k, span 4) and debug ports (9760 + 8n + k) can all be bound."""
+    slot's UDP ports (mp_menus / mp_fast: 49600 + 64n + 8k, span 4) and debug ports (9760 + 8n + k) can all be bound,
+    and rollback_suite.py's (UDP 49000 + 32n, debug 9500 + 2n and 9501 + 2n). 28 Dec: a service of the server listens on 9543, so every suite run on slot 21 lost its copy B."""
     import socket
-    for kind, ports in ((socket.SOCK_DGRAM, [49600 + 64 * n + q for q in range(64)]), (socket.SOCK_STREAM, [9760 + 8 * n + k for k in range(8)])):
+    for kind, ports in ((socket.SOCK_DGRAM, [49600 + 64 * n + q for q in range(64)] + [49000 + 32 * n + q for q in range(16)]), (socket.SOCK_STREAM, [9760 + 8 * n + k for k in range(8)] + [9500 + 2 * n, 9501 + 2 * n])):
         for p in ports:
             so = socket.socket(socket.AF_INET, kind)
             try: so.bind(('0.0.0.0', p))
@@ -7491,7 +7492,8 @@ def check_mp_rb_ts_lead(a, out):
         v.check('test: a 240 ms hitch at frame 300' in lb, 'run %d: B hitched at frame 300' % k)
         slow = [int(f) for f in re.findall(r'\[NETLINK\] frame (\d+): time sync: this copy runs [\d.]+ frames ahead', la)]
         even = [int(f) for f in re.findall(r'\[NETLINK\] frame (\d+): time sync: even', la)]
-        s0 = next((f for f in slow if f >= 300), None)
+        before = [f for f in slow if f < 300]   # already slowing down when the hitch came: no second line then
+        s0 = 300 if before and not any(before[-1] <= f < 300 for f in even) else next((f for f in slow if f >= 300), None)
         e0 = next((f for f in even if s0 is not None and f >= s0), None)
         v.check(s0 is not None and s0 <= 390, 'run %d: A slows down within 90 frames of the hitch (first at %s)' % (k, s0))
         v.check(e0 is not None and e0 <= 700, 'run %d: A is even again within 400 frames (at %s)' % (k, e0))
