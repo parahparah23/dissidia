@@ -11204,6 +11204,18 @@ static void present_blit(GLuint fbo, const char* why = "flip", const PresentImag
         present_dump_frame(fbo, why);
         present_service_screenshot(fbo);
     }
+    // Drawing off (PSPRECOMP_NO_RASTER=2, tests): the messages, the menus' pictures and the swap still wait for the graphics card, 60 to 120 ms a frame next to a game that draws
+    // (29 Dec: menu walks timed out). Two pictures a second are enough there. PSPRECOMP_NO_RASTER_SWAP_OLD=1: every one.
+    if (g_no_raster == 2) {
+        static const bool every = ENV_HOT("PSPRECOMP_NO_RASTER_SWAP_OLD") != nullptr;
+        static auto last = std::chrono::steady_clock::time_point{};
+        const auto now = std::chrono::steady_clock::now();
+        if (!every && now - last < std::chrono::milliseconds(500)) {
+            if (real) { g_present_dirty = false; g_last_present = now; }
+            return;
+        }
+        last = now;
+    }
     g_present_w480 = w480_of_fbo(fbo);
     g_present_h272 = h272_of_fbo(fbo);
     g_shown_size.store(uint32_t(g_present_w480) | uint32_t(g_present_h272) << 16, std::memory_order_relaxed);
@@ -11402,12 +11414,7 @@ static void present_blit(GLuint fbo, const char* why = "flip", const PresentImag
     if (g_sync_mode == 3) glFinish();
     {
         psp_perf::Scope swap_scope_(psp_perf::SWAP);
-        // Drawing off (PSPRECOMP_NO_RASTER=2, tests): the swap waits for the graphics card like a drawn one, 120 ms a frame next to other games on a full card (29 Dec: menu walks
-        // timed out). Two pictures a second are enough there. PSPRECOMP_NO_RASTER_SWAP_OLD=1: every one.
-        static const bool every = ENV_HOT("PSPRECOMP_NO_RASTER_SWAP_OLD") != nullptr;
-        static auto last_swap = std::chrono::steady_clock::time_point{};
-        const auto now = std::chrono::steady_clock::now();
-        if (g_no_raster != 2 || every || now - last_swap >= std::chrono::milliseconds(500)) { last_swap = now; psp_gl_swap(window); }
+        psp_gl_swap(window);
     }
 #ifdef PSPRECOMP_HAVE_FG
     // a queued picture is counted by the presenter, when it is on the screen

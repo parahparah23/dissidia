@@ -1009,7 +1009,7 @@ void dispatch_packet(uint8_t type, const Mac& src, const sockaddr_in& from, cons
 
 // Test option: artificial network delay on what this instance receives (PSPRECOMP_NET_LAG_MS=<one-way ms>,
 // PSPRECOMP_NET_JITTER_MS=<extra 0..n ms per packet>, PSPRECOMP_NET_LOSS=<percent dropped>). Game traffic only (PDP,
-// matching, PTP and their fragments); beacons and the relay handshake are left alone so peers do not time out. Set it
+// matching, PTP and their fragments); beacons are late but never lost, so peers do not time out, and the relay handshake is left alone. Set it
 // on both copies for a round trip of twice the delay. With jitter, packets may arrive out of order, as on a real path.
 struct Delayed { int64_t due; std::vector<uint8_t> data; sockaddr_in from; };
 int g_lag_us = 0, g_jitter_us = 0, g_loss_pct = 0;
@@ -1060,6 +1060,16 @@ void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
     static std::vector<int> lag_from; static bool lag_from_read = false;
     if (!lag_from_read) { lag_from_read = true; if (const char* e = ENV_HOT("PSPRECOMP_NET_SIMLAG_FROM")) for (const char* p = e; *p;) { char* q; const long v = std::strtol(p, &q, 10); if (q == p) break; lag_from.push_back(static_cast<int>(v)); p = *q ? q + 1 : q; } }
     const bool lag_this = lag_from.empty() || std::find(lag_from.begin(), lag_from.end(), static_cast<int>(ntohs(from.sin_port))) != lag_from.end();
+    // Beacons are never lost here, but they come as late as everything else: one that says "I left the group" overtook the bye sent before it, which was then dropped as a stranger's
+    // (29 Dec; a real path keeps the order). PSPRECOMP_NET_SIM_BEACON_OLD=1: at once.
+    static const bool beacon_old = ENV_HOT("PSPRECOMP_NET_SIM_BEACON_OLD") != nullptr;
+    if (!game && !beacon_old && gate_open && lag_this && (g_lag_us || g_jitter_us) && n > HDR && std::memcmp(d, "DSAH", 4) == 0 && d[4] == T_BEACON) {
+        const int64_t due = now_us() + g_lag_us + g_jitter_us;   // behind the slowest packet sent before it
+        auto at = g_delayed.end();
+        while (at != g_delayed.begin() && std::prev(at)->due > due) --at;
+        g_delayed.insert(at, Delayed{due, std::vector<uint8_t>(d, d + n), from});
+        return;
+    }
     if (game && gate_open && lag_this && (g_lag_us || g_jitter_us || g_loss_pct)) {
         if (g_loss_pct && (int)(lag_rand() % 100) < g_loss_pct) return;
         int64_t due = now_us() + g_lag_us + (g_jitter_us ? (int64_t)(lag_rand() % (uint32_t)g_jitter_us) : 0);
