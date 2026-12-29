@@ -552,7 +552,7 @@ def check_lockon(a, out):
     open(sc, 'w').write(_lockon_script())
     core_sc = os.path.join(out, 'core.txt')
     open(core_sc, 'w').write(''.join('%d set 0x20000 128 128\n%d set 0x0 128 128\n' % (t, t + 900) for t in range(50000, 100000, 4000)) + '101000 quit\n')
-    core = fast_run(a, os.path.join(out, 'core'), '3v3', ['PSPRECOMP_TEST_FB_STAGE=19', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_LOCKON_GAMETIME=1'] + a.env_extra, 110, script=core_sc)
+    core = fast_run(a, os.path.join(out, 'core'), '3v3', ['PSPRECOMP_TEST_FB_STAGE=19', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_LOCKON_GAMETIME=1', 'PSPRECOMP_TEST_NO_AI=1'] + a.env_extra, 110, script=core_sc)   # (nobody moves: a CPU took the only core before the first R2, 28 Dec)
     lines = scripted_fight(a, out, 'ffa4', ['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_FFAP1=15,11', 'PSPRECOMP_TAGTEAM_TEST_FFACFG=31,255;3,255;26,255',
                                             'PSPRECOMP_TAGTEAM_KOLIST=cpu:39.5,extra0:40', 'PSPRECOMP_TEST_NO_AI=1', 'PSPRECOMP_LOCKON_GAMETIME=1'] + a.env_extra, 33, sc)
     cmds = [int(m.group(1)) for l in lines for m in [re.search(r'\[LOCKON\] t=\S+ owner \w+ command (\d+)', l)] if m]
