@@ -229,6 +229,7 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 | `p_<code>_<n>p.gmo` | NT's motions after 012's own, named `NT_<012 motion>`; the runtime swaps each pair while the game reads the file |
 | `p_<code>.scenes` | 012's camera rig with NT's victory and defeat shots (2220, 2230), swapped in the same way |
 | `p_<code>.shots` | the intro's camera (1100, 1110): eye, look-at, up vector, field of view, 30 a second |
+| `p_<code>.share` | what the other players of an online match get (`scenes.share`, multiplayer.md "NT scenes") |
 
 - **The intro must not change the fight.** The first version put NT's shots in the camera rig and lengthened the stage's intro script. Both broke Battle Replays: a replay's pads
   count from the start of the battle, and the fighters are steered relative to the game's camera, whose state after the intro was another one. An online match with the scenes
@@ -236,7 +237,8 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
 - **NT's camera is only drawn** (`nt_frame`, in the SetEye hook): from the shown fighter's motion time, with NT's lean (`nt_lookat` changes the up vector for one BuildLookAt; not in
   a headset). The shown fighter is the one whose own camera controller has the picture's eye.
 - **The rest of NT's longer scene is a hold** (`nt_hold_step`): 012 leaves pose 1100 after 158 ticks, NT's lasts 368. At tick 140 everything but the shown fighter stands still, as for
-  the tag partners' banters, until the scene has as much left as 012's pose. Offline only: online the scene is cut at 012's length. `PSPRECOMP_NT_INTRO_LENGTH=0`: offline too.
+  the tag partners' banters, until the scene has as much left as 012's pose. Online every player must have the scene (multiplayer.md "NT scenes"), else it is cut
+  at 012's length. `PSPRECOMP_NT_INTRO_LENGTH=0`: offline too.
 - **The step a motion makes the game take** (`trans_include`) is copied from 012's motion key by key, and that motion keeps 012's last frame: the game leaves out the step to a motion's
   end, so one frame more moved Ultimecia 2 mm. Of 22 fighters only her 1110 has such a step.
 - The player's line, which 012 loads but plays only in the quick intro, is started with his name plate in the long one (`nt_names`, offline).
@@ -250,7 +252,8 @@ Settings > Mods > "NT Intro and Victory Scenes" (`nt_scenes`, on by default, nee
   ends with a list `FEAT` (tick, bone), one for each metre a wing sweeps; `nt_feathers*` in camera.cpp plays it as a set of its own that takes the place of the game's
   in memory only for the length of a call, random numbers included. The game's own go on unseen: replays and online stay in step.
 - **NT's motions also play on 012's own models** (all 27 have the same bones in the same order). `<mod>/scenes/obj/p_<code>_<n>p.gmo` is the disc's model with NT's motions after its own and the
-  recipe's `item` (`scenes.original`, 2 MB each); the camera files stay in `install/obj/`. The runtime uses it in two cases: the mod is switched off (`scene_roots_off`: the folder is
+  recipe's `item` (`scenes.original`, 2 MB each); the camera files stay in `install/obj/`. The runtime uses it in three cases: the mod has only the animations
+  (mod.json `animations_only`, `nt_mod.py --animations`), the NT model's mod is switched off (`scene_roots_off`: the folder is
   scanned after every other mod, so another mod's model of the fighter wins and then has 012's scenes), and "HD Models: Player Only" for the other side's fighter (served from room left right
   behind the real package, `PackageMods::add_region`, and its address given out as the "retail entry"). A mod that was removed, or one built before version 23, has none: 012's scenes.
   Nothing of it is on in PPSSPP-compatible mode.

@@ -58,8 +58,9 @@ bool skin_net_check(const SkinFiles& f, const Bytes& retail, const std::vector<i
 }
 
 bool SkinNet::pick(int slot, int fighter, const SkinFiles* files) {
-    if (slot < 0 || slot >= kNetSlots) return false;
+    if (slot < 0 || size_t(slot) >= own_.size()) return false;
     Own o;
+    o.say = 5;
     if (fighter > 0 && files) {
         const Bytes raw = skin_net_pack(*files);
         uLongf n = compressBound(uLong(raw.size()));
@@ -69,6 +70,7 @@ bool SkinNet::pick(int slot, int fighter, const SkinFiles* files) {
             o.fighter = fighter; o.raw = uint32_t(raw.size()); o.sha = sha256(raw);
         } else {
             o = Own();
+            o.say = 5;
         }
     }
     const bool ok = o.fighter == fighter;
@@ -81,10 +83,11 @@ void SkinNet::on_message(const Mac& from, const uint8_t* d, size_t n, int64_t no
     if (n < 33) return;
     Sha s;
     if (d[0] == 'S') {
-        if (n != 44 || d[1] != 1 || d[2] >= kNetSlots) return;
+        if (n != 44 || d[1] != 1 || d[2] >= own_.size()) return;
         if (!peers_.count(from) && peers_.size() >= kMaxPeers) return;
         Peer& p = peers_[from];
         p.seen = now;
+        p.slot.resize(own_.size());
         Got& g = p.slot[d[2]];
         std::memcpy(s.data(), d + 4, 32);
         const uint32_t raw = get32(d + 36), packed = get32(d + 40);
@@ -94,6 +97,7 @@ void SkinNet::on_message(const Mac& from, const uint8_t* d, size_t n, int64_t no
         if (!g.fighter) { g = Got(); return; }
         g.state = SkinState::Waiting;
         if (raw < 12 || raw > kNetMaxRaw || !packed || packed > kNetMaxPacked) { g.state = SkinState::Failed; g.why = "it is too big"; return; }
+        if (own_already && own_already(g.fighter)) { g.state = SkinState::Ready; next_say_ = 0; return; }
         for (const Own& o : own_)   // the same skin as an own pick: nothing to fetch
             if (o.fighter == g.fighter && o.sha == s && o.raw == raw && o.packed.size() == packed) { g.data = o.packed; g.state = SkinState::Ready; next_say_ = 0; return; }
         return;
@@ -146,6 +150,7 @@ void SkinNet::finish(Got& g) {
     SkinFiles f;
     std::vector<int> bones;
     if (uncompress(raw.data(), &n, g.data.data(), uLong(g.data.size())) != Z_OK || n != g.raw || sha256(raw) != g.sha || !skin_net_unpack(raw, &f)) g.why = "its bytes are not what was announced";
+    else if (check) { if (check(g.fighter, f, &g.why)) g.why.clear(); else if (g.why.empty()) g.why = "it is damaged"; }
     else if (!retail(g.fighter, &disc, &bones)) g.why = "the disc has no such fighter";
     else if (skin_net_check(f, disc, bones, &g.why)) g.why.clear();
     else if (g.why.empty()) g.why = "it is damaged";
@@ -165,8 +170,9 @@ void SkinNet::tick(const std::vector<Mac>& group, int64_t now) {
     if (group.empty()) return;
     if (now >= next_say_) {
         next_say_ = now + kSayUs;
-        for (int i = 0; i < kNetSlots; i++) {
-            const Own& o = own_[size_t(i)];
+        for (size_t i = 0; i < own_.size(); i++) {
+            Own& o = own_[i];
+            if (i >= size_t(kNetSlots) && !o.fighter && o.say-- <= 0) { o.say = 0; continue; }
             Bytes b{'S', 1, uint8_t(i), uint8_t(o.fighter)};
             b.insert(b.end(), o.sha.begin(), o.sha.end());
             put32(b, o.raw); put32(b, uint32_t(o.packed.size()));
@@ -194,7 +200,7 @@ void SkinNet::tick(const std::vector<Mac>& group, int64_t now) {
 
 const SkinNet::Got* SkinNet::got(const Mac& who, int slot) const {
     const auto it = peers_.find(who);
-    return it == peers_.end() || slot < 0 || slot >= kNetSlots ? nullptr : &it->second.slot[size_t(slot)];
+    return it == peers_.end() || slot < 0 || size_t(slot) >= it->second.slot.size() ? nullptr : &it->second.slot[size_t(slot)];
 }
 SkinState SkinNet::state(const Mac& who, int slot, float* progress) const {
     const Got* g = got(who, slot);
@@ -258,7 +264,7 @@ float SkinNet::progress() const {
     for (const auto& [m, p] : peers_) for (const Got& g : p.slot) if (g.state == SkinState::Waiting) { all += (g.packed + kPiece - 1) / kPiece; got += g.pieces; }
     return all ? float(got) / float(all) : 1.f;
 }
-void SkinNet::clear() { peers_.clear(); own_ = {}; next_say_ = 0; }
+void SkinNet::clear() { peers_.clear(); own_.assign(own_.size(), Own()); next_say_ = 0; }
 
 // ---- which skins a match uses ----
 namespace {

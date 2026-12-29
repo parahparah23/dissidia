@@ -290,12 +290,13 @@ struct App {
     int est_jobs = 1, est_setup = 0;
     bool est_gpu = false;
 
-    std::string est_key(const std::string& dir) const { return dir + (opt.on("nt_gpu") ? "|gpu|" : "|cpu|") + opt.get("nt_fighters"); }
+    std::string est_key(const std::string& dir) const { return dir + (opt.on("nt_animations_only") ? "|animations" : "") + (opt.on("nt_gpu") ? "|gpu|" : "|cpu|") + opt.get("nt_fighters"); }
     void ask_estimate() {   // when the Options page shows the NT row turned on, and again when the folder, the card switch or the fighters changed
         const std::string dir = extras_mode ? cur_workdir() : workdir, want = est_key(dir);
         if (est_for == want || est_proc.busy() || !opt.on("nt_models")) return;
         est_for = want;
         std::vector<std::string> argv = {layout.python, (fs::path(layout.game_dir) / "tools/nt_mod.py").string(), "estimate", "--work", dir, "--only", opt.get("nt_fighters")};
+        if (opt.on("nt_animations_only")) argv.push_back("--animations");
         if (!opt.on("nt_gpu")) argv.push_back("--no-gpu");
         fighters.clear();
         est_proc.start(argv, {{"PYTHONUNBUFFERED", "1"}}, "");
@@ -1542,6 +1543,7 @@ struct App {
             if (!e.desktop || !setup::extra_problem(e).empty()) continue;   // e.g. the ASTC pack on a PC that failed its check
             const bool available = e.feature.empty() || setup::feature_available(layout, e.feature);
             if (!e.parent.empty() && !(opt.on(e.parent) && available)) continue;   // a sub-choice, while its switch is on
+            if (e.key == "nt_gpu" && opt.on("nt_animations_only")) continue;       // (they need no graphics card)
             ui::Card c = card(ui::icon_named(e.icon), e.title, "", [this, &e] { toggle_extra(e, 1); });
             c.adjust = [this, &e](int d) { toggle_extra(e, d); };
             c.enabled = available;
@@ -1564,8 +1566,9 @@ struct App {
             if (e.key == "nt_models" && c.on && !fighters.empty()) {
                 const std::string t = fighters_time();
                 c.note = t.empty() ? "All built already" : "A" + t.substr(1) + " on this PC  \xC2\xB7  " + human_size((uintmax_t)setup::extra_bytes(e, opt)) + " of space";
-                if (!t.empty()) help += " Here " + std::to_string(est_jobs) + (est_jobs == 1 ? " fighter is" : " fighters are") + " built at a time, " + (est_gpu ? "with" : "without") + " the graphics card.";
-                if (!t.empty() && !est_gpu && opt.on("nt_gpu")) help += " (It would save less than a minute.)";
+                const bool models = !opt.on("nt_animations_only");
+                if (!t.empty()) help += " Here " + std::to_string(est_jobs) + (est_jobs == 1 ? " fighter is" : " fighters are") + " built at a time" + (!models ? "" : est_gpu ? ", with the graphics card" : ", without the graphics card") + ".";
+                if (!t.empty() && models && !est_gpu && opt.on("nt_gpu")) help += " (It would save less than a minute.)";
             }
             add(c, help);
         }
@@ -2483,8 +2486,9 @@ static int run_screenshots(App& app, const std::string& out, std::vector<std::pa
         app.opt.set("nt_models", "1"); app.est_for = app.est_key(app.workdir); app.est_jobs = 5; app.est_setup = 60; app.est_gpu = true; app.fighters.clear();   // (no tool runs here)
         for (const char* f : {"Bartz", "Cecil", "Cloud", "Cloud of Darkness", "Emperor", "Exdeath", "Firion", "Gabranth", "Garland", "Golbez", "Jecht", "Kain", "Kefka", "Kuja", "Lightning", "Onion Knight", "Warrior of Light"})
             app.fighters.push_back({f, f, 80, app.fighters.size() % 4 != 1});
-        app.go(Screen::Options, "Dissidia NT models"); shot("06e_options_nt");
+        app.go(Screen::Options, "Dissidia NT models and animations"); shot("06e_options_nt");
         app.go(Screen::Options, "Fighters"); shot("06f_options_fighters");
+        app.opt.set("nt_animations_only", "1"); app.est_for = app.est_key(app.workdir); app.go(Screen::Options, "Animations only"); shot("06h_options_nt_animations"); app.opt.set("nt_animations_only", "0");
         app.go(Screen::Fighters, "Cloud"); shot("06g_fighters");
         app.opt.set("nt_models", "0");
         app.extras_mode = true; app.go(Screen::Options); shot("07_extras"); app.extras_mode = false;

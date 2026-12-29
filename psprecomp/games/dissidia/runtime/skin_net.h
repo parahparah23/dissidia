@@ -35,6 +35,12 @@ public:
     std::function<void(const Mac&, Bytes)> send;                       // ff:ff:ff:ff:ff:ff = everyone in the group
     std::function<bool(int fighter, Bytes* model, std::vector<int>* hit_bones)> retail;   // the disc's first costume
     std::function<Sha(const Bytes&)> sha256;
+    // For other files than skins (scene_net.h): what replaces skin_net_check, and whether this copy has its own for a fighter (then it says that it
+    // holds the announced ones and fetches nothing).
+    std::function<bool(int fighter, const SkinFiles& f, std::string* why)> check;
+    std::function<bool(int fighter)> own_already;
+
+    explicit SkinNet(int slots = kNetSlots) : own_(size_t(slots)) {}
 
     /// This player's pick for a slot. fighter 0 = no skin there. False: the skin is too big to send.
     bool pick(int slot, int fighter, const SkinFiles* files);
@@ -75,12 +81,12 @@ private:
         size_t pieces = 0;
         std::map<uint32_t, int64_t> asked;       // piece -> when
     };
-    struct Peer { std::array<Got, kNetSlots> slot; std::vector<Sha> has, refused; int64_t seen = 0; };
-    struct Own { int fighter = 0; Sha sha{}; uint32_t raw = 0; Bytes packed; };
+    struct Peer { std::vector<Got> slot; std::vector<Sha> has, refused; int64_t seen = 0; };
+    struct Own { int fighter = 0; Sha sha{}; uint32_t raw = 0; Bytes packed; int say = 0; };   // say: how often an empty slot past the first two is still announced
     void finish(Got& g);
     const Got* got(const Mac& who, int slot) const;
     std::map<Mac, Peer> peers_;
-    std::array<Own, kNetSlots> own_;
+    std::vector<Own> own_;
     bool show_ = true;
     int64_t next_say_ = 0;
 };

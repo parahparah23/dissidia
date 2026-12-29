@@ -492,6 +492,9 @@ int main() {
             CHECK(plan1(on, few, "install") && plan1(few, few, "") && plan_extras(l, w, on, few)[0].argv[6] == "cloud,tifa" && plan_extras(l, w, few, on)[0].argv[6] == "all");
             CHECK(plan_extras(l, w, off, slow).size() == 0 || plan_extras(l, w, off, slow)[0].argv.back() == "--no-gpu");
             CHECK(needed_bytes(false, "", on, true) - needed_bytes(false, "", few, true) == 25 * (120LL << 20));
+            Options anim = on; anim.set("nt_animations_only", "1");
+            { const auto q = plan_extras(l, w, on, anim); CHECK(q.size() == 1 && q[0].argv.back() == "--animations" && plan_extras(l, w, anim, on).size() == 1); }
+            { Options f2 = few; f2.set("nt_animations_only", "1"); CHECK(needed_bytes(false, "", anim, true) - needed_bytes(false, "", f2, true) == 25 * (10LL << 20) && needed_bytes(false, "", anim, true) < needed_bytes(false, "", on, true)); }
             UpdateInfo uu; uu.available = true;
             { const auto last = [&](const Options& o) { return plan_update(l, w, o, uu).back().argv.back(); }; CHECK(last(slow) == "--no-gpu" && last(on) == "--if-outdated"); }
             CHECK(plan_update(l, w, on, uu).size() == 2 && !find_extra("nt_models")->update_at_start);

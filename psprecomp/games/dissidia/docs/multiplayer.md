@@ -599,6 +599,25 @@ Added skins (loose-file-mods.md "Skins") work online without the other players h
 
 Log: `[SKINS]` lines (`this match: member 0 ... used`, `side 0 fighter 31: look 5 -> 13`). Messages: the top of `skin_net.cpp`. Test aid: `PSPRECOMP_TAGTEAM_TEST_SAVELOOK=<costume>` dresses every fighter of that copy. Host tests: `tests/run_skin_net_test.sh`.
 
+## NT scenes (29 Dec)
+
+A player with a Dissidia NT mod (nt-models.md "NT's intro, victory and defeat scenes") shares its animations and cameras with the other players of the match, who see them on their own (original)
+models. Nothing is installed: files go to `mods/.net_scenes/`, are served for the match and deleted after it (and at the next start, should the game be closed in between). NT's models are never sent.
+
+- **What travels**: `p_<code>.share` (`tools/ntmod/scenes.py` `share`), 0.3 to 0.7 MB per fighter: deltas (`netpack.py`'s format) of the models with NT's motions and of the camera rig against the disc's
+  files, and the intro's camera. `runtime/scene_net.cpp` `scene_share_open` checks it like a skin (model checks, the disc's travel and hit bones), and the intro is at most 20 s.
+- **Transport**: a `SkinNet` of its own with 12 places; every message has an `'N'` in front, which older builds ignore. Who has a fighter provides it; of several the one with the lowest address.
+- **One decision for all** (`SceneMatch`): NT's intro is longer than 012's, so its length is part of the fight's clock. The setup exchange waits (`skins_wait`) until the host has decided. A fighter
+  has NT's scenes when every player holds them; not when a player turned "NT Intro and Victory Scenes" off, has an older build (3 s without a word), has another mod's model of that fighter, or has
+  scenes from another version of the converter. Then each copy shows what it has, cut at 012's length.
+- **The hold** (`nt_online_hold`, framerate.cpp): from motion time 140 on both fighters play on, each to the end of its scene, and everything else stands still. It starts and ends by the fight's own state
+  in the battle's task pass, so every copy does so on the same frame. Both fighters must have agreed scenes (each player sees his own fighter first): a fighter without NT scenes keeps the match at 012's length.
+- What was received stays in memory while the player is in the group: a rematch sends nothing again.
+- Not in PPSSPP-compatible mode.
+
+Log: `[NTSCENES] this match: fighter 7 (for100): received | own files | not used`, `online: the intro is held | let go at frame N` (the same N on every copy). Test: `tests/run_scene_net_test.sh`
+(`KEEP=<file>` keeps the program: `<program> <folder with the disc's obj/> <code> <share file>` checks a real one).
+
 ## Build id (26 Nov)
 
 Both players should run the same build: a different one can desync (plans, line-ups, banters, lock-step state). Every build sends its git commit and a netcode protocol version to the other players: at the end of the pack manifest (once a second while in a lobby; `'V'` u16 protocol, u8 length, commit string - older builds stop reading before it and show up as "an older build") and, in a tag battle, as a `'TV'` message on the roster channel. The log has `[BUILD]` lines. A different commit with the same protocol only warns on screen ("Online: another player runs build X (netcode 2), this game build Y (netcode 2). Fights may desync."). A different protocol version refuses the match on both sides, like a mod pack mismatch ("no match with a player in the lobby: ..."). Bump `kNetProtocolReal` (`runtime/net_packs.cpp`) when a change makes lock-step play incompatible. `PSPRECOMP_NETBUILD_FAKE=<id>[:<protocol>]` announces another build (tests).

@@ -483,6 +483,13 @@ def add_item(body, mesh, k):
         one = copy.copy(mesh)
         one.co, one.weights = mesh.co * k + to_world(at), [{ITEM: 1.0}] * len(mesh.co)
         body = Gm.swap_section(write_parts(ch.gmo.to_bytes(), {p: one}, ITEM, world=True), sec)
+    ch = Character.load(body)
+    if ch.anim_model is not ch.mesh_model:                   # the motions are in a model of their own, with bones of its own: it gets the bone too
+        kids = ch.anim_model.children
+        bone = copy.deepcopy(next(c for c in ch.mesh_model.find(BONE) if c.name == ITEM))
+        bone.children = [c for c in bone.children if c.type not in (0x8044, 0x8045, 0x804E)]
+        kids.insert(max(i for i, x in enumerate(kids) if x.type == BONE) + 1, bone)
+        body = ch.gmo.to_bytes()
     return body
 
 
@@ -583,3 +590,30 @@ def original(body, built, item=None, k=None):
     if [b.name for b in ours.bones] != [b.name for b in nt.bones]:
         raise ValueError('the original model has other bones than the converted one')
     return add_to(body, [x for x in nt.motions if x.name.startswith(PREFIX)])
+
+
+def share(folder, code, disc, version):
+    """<folder>/install/obj/p_<code>.share: what the game sends to the players of an online match who have no NT scenes for this fighter
+    (runtime/scene_net.cpp, nt_scenes.cpp nt_share_open). Only NT's part: each file is a delta (netpack.py) against the disc's own, which every player has,
+    and a second costume also against the first. "NTS1", u16 version, u16 intro frames, u8 count, then count times
+    u8 kind (a costume's digit, 'r' the camera rig, 's' the shots), u32 size, u32 delta size, the delta"""
+    import os
+    import charmod
+    import netpack
+    d, obj, own = charmod.Disc(disc), os.path.join(folder, 'install', 'obj'), os.path.join(folder, 'scenes', 'obj')
+    read = lambda *p: open(os.path.join(*p), 'rb').read()
+    shots = read(obj, 'p_%s.shots' % code)
+    if struct.unpack_from('<II', shots, 4)[1] != INTRO:
+        raise ValueError('the shots do not begin with the intro')
+    parts, first = [], b''
+    for name in sorted(os.listdir(own)):
+        data = read(own, name)
+        parts.append((re.fullmatch(r'p_%s_(\d)p\.gmo' % code, name).group(1), data, bytes(d.read('obj/' + name)) + first))
+        first = first or data
+    parts += [('r', read(obj, 'p_%s.scenes' % code), bytes(d.read('obj/d_%s.gmo' % code))), ('s', shots, b'')]
+    out = b'NTS1' + struct.pack('<HHB', version, struct.unpack_from('<I', shots, 12)[0], len(parts))
+    for kind, data, src in parts:
+        delta = netpack.encode(src, data)
+        out += struct.pack('<cII', kind.encode(), len(data), len(delta)) + delta
+    with open(os.path.join(obj, 'p_%s.share' % code), 'wb') as f:
+        f.write(out)

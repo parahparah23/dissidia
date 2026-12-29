@@ -21,7 +21,7 @@ N.speed_test, N.card_gain = lambda: N.SPEED * 1000, lambda: 20.0       # a slow 
 N.DISK_BYTES = N.SCRATCH_BYTES = 0
 ALL = sorted(N.RECIPE_FOLDERS)
 assert len(ALL) == 27
-built, broken, cards = [], {}, []
+built, broken, cards, light = [], {}, [], []
 
 
 def put(path, data):
@@ -37,6 +37,11 @@ def fake_build(a, nt, recipe, out, on_progress, gpu=True):
     if recipe in broken and (gpu or broken[recipe] != 'card'):
         return 1, [broken[recipe]]
     n = N.RECIPE_FOLDERS[recipe]
+    if recipe in a.light:
+        light.append(recipe)
+        put(out + '/%s/mod.json' % n, {'installed_version': N.MOD_VERSION, 'source': N.SOURCE + ' (x)', 'animations_only': True})
+        put(out + '/%s/scenes/obj/a.gmo' % n, 'new')
+        return 0, []
     put(out + '/%s/mod.json' % n, {'installed_version': N.MOD_VERSION, 'source': N.SOURCE + ' (x)'})
     put(out + '/%s/install/obj/a.gmo' % n, 'new')
     put(out + '/%s/install/fx_shaders/manifest.json' % n, {'draws': [{'name': 'lit/%s/0' % n, 'frag': N.LIT_FRAG}]})
@@ -57,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
     marker = lambda: open(mods + '/.nt_models').read()
 
     def run(*args):
-        built.clear()
+        built.clear(), light.clear()
         return N.main([args[0], '--work', work] + (['--nt', nt] if args[0] == 'install' else []) + list(args[1:]))
 
     # the player's own things, one of them named like ours
@@ -138,6 +143,23 @@ with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
     out = out.getvalue().splitlines()
     assert out[0].startswith('ESTIMATE jobs=') and out[0].endswith('gpu=0') and len(out) == 28
     assert 'FIGHTER tifa 0 Tifa' in out and any(re.fullmatch(r'FIGHTER cloud-of-darkness [1-9]\d* Cloud of Darkness', x) for x in out)
+    assert run('remove') == 0
+    # only the animations: no lighting, no looks. Another kind of install builds a fighter again, an update keeps each one's kind
+    assert run('install', '--only', 'lightning,tifa') == 0 and not light and has('lightning-nt-looks') and 'lit/tifa-nt/0' in man()
+    put(mods + '/tifa-nt/mod.json', {**json.load(open(mods + '/tifa-nt/mod.json')), 'enabled': False})
+    broken['lightning'] = 'numpy: Unable to allocate 1 GiB'
+    assert run('install', '--only', 'lightning,tifa', '--animations') == 1 and set(light) == {'tifa'} and marker().startswith('part') and has('lightning-nt-looks')
+    broken.clear()
+    assert run('install', '--only', 'lightning,tifa', '--animations') == 0 and light == built == ['lightning'] and marker().startswith('all') and not has('lightning-nt-looks')
+    assert man() == ['mine/0'] and has('tifa-nt/scenes') and not has('tifa-nt/install') and 'enabled' not in json.load(open(mods + '/tifa-nt/mod.json'))
+    assert run('install', '--only', 'lightning,tifa', '--animations') == 0 and not built
+    assert run('install', '--recipe', 'tifa') == 0 and not light and marker().startswith('all')
+    N.MOD_VERSION += 1
+    assert run('install', '--if-outdated') == 0 and light == ['lightning'] and sorted(built) == ['lightning', 'tifa'] and marker().startswith('all')
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert run('estimate', '--animations') == 0
+    assert 'FIGHTER lightning 0 Lightning' in out.getvalue() and 'FIGHTER tifa 0 Tifa' not in out.getvalue() and ' gpu=0' in out.getvalue()
     assert run('remove') == 0
     # a mod of the player's own in the place of a fighter is never replaced
     put(mods + '/cloud-nt/mod.json', {'name': 'mine'})

@@ -1115,8 +1115,10 @@ static long long tree_has(const std::string& p, long long bytes) { return is_dir
 
 long long extra_bytes(const Extra& e, const Options& o) {
     const std::string few = o.get("nt_fighters");
-    if (e.key != "nt_models" || few == "all") return e.need_bytes;
-    return e.need_bytes - std::max(0LL, 26 - (long long)std::count(few.begin(), few.end(), ',')) * (120LL << 20);   // of 27, 0.12 GB each
+    if (e.key != "nt_models") return e.need_bytes;
+    const long long left_out = few == "all" ? 0 : std::max(0LL, 26 - (long long)std::count(few.begin(), few.end(), ','));   // of 27
+    if (o.on("nt_animations_only")) return (512LL << 20) - left_out * (10LL << 20);    // 10 MB a fighter, and the work files
+    return e.need_bytes - left_out * (120LL << 20);
 }
 
 long long needed_bytes(bool android, const std::string& workdir, const Options& o, bool extras_only) {

@@ -2975,7 +2975,7 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
     if recipe.get('new_looks'):
         dlc_looks(recipe, disc, obj, dest + '-looks')
     write_lods(obj, disc, same)
-    write_scenes(nt_dir, recipe, disc, obj)
+    write_scenes(nt_dir, recipe, disc, dest)
     for f in sorted(os.listdir(obj)):                    # hooks_models.cpp kMaxStaging: a bigger file is not loaded, the original model shows
         if f.endswith('.gmo') and os.path.getsize(os.path.join(obj, f)) > 19 << 20:
             log('WARNING: %s is %.1f MiB, over the game\'s 19 MiB' % (f, os.path.getsize(os.path.join(obj, f)) / 2 ** 20))
@@ -2998,17 +2998,19 @@ def held_weapons(nt, rig, recipe):
     return out
 
 
-def write_scenes(nt_dir, recipe, disc, obj):
+def write_scenes(nt_dir, recipe, disc, dest, models=True):
     """NT's intro, victory and defeat (ntmod.scenes): the motions in every costume's model, the camera in p_<code>.scenes and .shots.
-    <mod>/scenes/obj/ gets 012's own models with the same motions: what the game shows while the mod is off (or HD Models: Player Only)"""
+    <dest>/scenes/obj/ gets 012's own models with the same motions: what the game shows while the mod is off (or HD Models: Player Only).
+    models=False: only those, no NT model was built. False: this fighter has no scenes"""
     import re
     import charmod
     from . import scenes
     nt, d, code = NTArchive(nt_dir), charmod.Disc(disc), recipe['mod']['code']
+    obj, own = os.path.join(dest, 'install', 'obj'), os.path.join(dest, 'scenes', 'obj')
     objx, rig = (d.try_read('obj/%s_%s%s' % (k, code, e)) for k, e in (('p', '.objx'), ('d', '.gmo')))
     if objx is None or rig is None:
         log('scenes: %s has no moveset or camera file on the disc' % code)
-        return
+        return False
     g1ms = [b for k, b in gmpk_split(nt.read(recipe['package'])) if k == 'g1m']
     sk = g1m.Skeleton.from_g1m(g1ms[recipe['g1m']['skeleton']])
     weapons = held_weapons(nt, bytes(d.read('obj/p_%s_1p.gmo' % code)), recipe)
@@ -3017,30 +3019,37 @@ def write_scenes(nt_dir, recipe, disc, obj):
         from .body import Character
         from .weapons import nt_weapon
         item = nt_weapon(*weapon_pictures(nt, {**recipe, 'weapons': {'items': {'item': recipe['item']['path']}}})['item'][:2])
-    for name in sorted(os.listdir(obj)):
-        if re.fullmatch(r'p_%s_\dp\.gmo' % code, name):
-            body = open(os.path.join(obj, name), 'rb').read()
-            if item is not None:
-                k = scenes.Retarget(sk, recipe, Character.load(body), _hand_points).k
-                body = scenes.add_item(body, item, k)
-            motions, new, shots = scenes.convert(nt, code, recipe, sk, body, bytes(objx), bytes(rig), _hand_points,
-                                          weapons, lambda s: log('%s: %s' % (name, s)))
-            if new is None:                              # all or none: the camera is the fighter's, not the costume's
-                return
-            built[name] = scenes.add_to(body, motions)
-    own = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(obj))), 'scenes', 'obj')
+    if models:
+        bodies = {n: open(os.path.join(obj, n), 'rb').read() for n in sorted(os.listdir(obj)) if re.fullmatch(r'p_%s_\dp\.gmo' % code, n)}
+    else:
+        bodies = {n: bytes(b) for n in ('p_%s_%dp.gmo' % (code, i) for i in range(1, 10)) if (b := d.try_read('obj/' + n)) is not None}
+    for name, body in bodies.items():
+        if item is not None:
+            k = scenes.Retarget(sk, recipe, Character.load(body), _hand_points).k
+            body = scenes.add_item(body, item, k)
+        motions, new, shots = scenes.convert(nt, code, recipe, sk, body, bytes(objx), bytes(rig), _hand_points,
+                                             weapons, lambda s: log('%s: %s' % (name, s)))
+        if new is None:                                  # all or none: the camera is the fighter's, not the costume's
+            return False
+        built[name] = scenes.add_to(body, motions)
+    if not built:
+        return False
     os.makedirs(own, exist_ok=True)
+    os.makedirs(obj, exist_ok=True)
     for name, data in built.items():
-        with open(os.path.join(obj, name), 'wb') as f:
+        if models:
+            with open(os.path.join(obj, name), 'wb') as f:
+                f.write(data)
+            if (body := d.try_read('obj/' + name)) is None:
+                continue
+            data = scenes.original(bytes(body), data, item, k)
+        with open(os.path.join(own, name), 'wb') as f:
             f.write(data)
-        if (body := d.try_read('obj/' + name)) is not None:
-            with open(os.path.join(own, name), 'wb') as f:
-                f.write(scenes.original(bytes(body), data, item, k))
-    if built:
-        with open(os.path.join(obj, 'p_%s.scenes' % code), 'wb') as f:
-            f.write(new)
-        with open(os.path.join(obj, 'p_%s.shots' % code), 'wb') as f:
-            f.write(shots)
+    with open(os.path.join(obj, 'p_%s.scenes' % code), 'wb') as f:
+        f.write(new)
+    with open(os.path.join(obj, 'p_%s.shots' % code), 'wb') as f:
+        f.write(shots)
+    return True
 
 
 def dlc_looks(recipe, disc, obj, out):

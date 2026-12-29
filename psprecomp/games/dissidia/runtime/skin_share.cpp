@@ -67,7 +67,7 @@ void setup() {   // g_mu held
     if (g_net.send) return;
     g_net.send = [](const Mac& m, Bytes b) { g_out.emplace_back(m, std::move(b)); };
     g_net.retail = disc_model;
-    g_net.sha256 = [](const Bytes& b) { Sha s{}; const std::string h = psp_cloud::sha256_hex(b); for (size_t i = 0; i < 32 && 2 * i + 1 < h.size(); i++) s[i] = uint8_t(std::stoi(h.substr(2 * i, 2), nullptr, 16)); return s; };
+    g_net.sha256 = dissidia_skin_sha256;
 }
 
 Bytes read_file(const std::filesystem::path& p, size_t max) {
@@ -156,6 +156,9 @@ std::array<std::array<uint8_t, 0x44>, kNetRows> g_empty_row;
 bool g_filled = false, g_fought = false;
 int64_t g_filled_at = 0;
 }  // namespace
+
+std::string dissidia_skin_fighter_code(int fighter) { std::lock_guard<std::mutex> lk(g_mu); const auto r = disc_rows().find(fighter); return r == disc_rows().end() ? "" : row_code(r->second); }
+Sha dissidia_skin_sha256(const Bytes& b) { Sha s{}; const std::string h = psp_cloud::sha256_hex(b); for (size_t i = 0; i < 32 && 2 * i + 1 < h.size(); i++) s[i] = uint8_t(std::stoi(h.substr(2 * i, 2), nullptr, 16)); return s; }
 
 void dissidia_skin_match_reset(uint8_t* rdram) {
     if (g_filled) {

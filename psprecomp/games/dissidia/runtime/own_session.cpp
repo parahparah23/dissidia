@@ -10,6 +10,7 @@
 #include "gw.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
+#include "scene_share.h"
 #include "skin_share.h"
 #include "skins.h"
 #include <atomic>
@@ -403,7 +404,7 @@ static int call_object_id(uint8_t* rd, recomp_context* ctx, int ch, int costume,
     return id;
 }
 static FuncPtr g_link_check = nullptr;   // FUN_08907C0C: retail's link check (lost -> event 5)
-// Before the setup exchange (either kind) runs: every machine must load the same models, so it waits here until the group has agreed on the skins.
+// Before the setup exchange (either kind) runs: every machine must load the same models, so it waits here until the group has agreed on the skins and NT scenes.
 static bool skins_wait(uint8_t* rd, recomp_context* ctx, uint32_t root) {
     g_ram = rd;
     if (psp_adhoc_retail_mode() || !table()) return false;   // (a PPSSPP player has no skins: member_look then gives the usual outfit)
@@ -417,7 +418,8 @@ static bool skins_wait(uint8_t* rd, recomp_context* ctx, uint32_t root) {
             if (owner_of(p, r) == own_id() && row[0] && n < 2) picks[n++] = {row[0], row[0x774]};
         }
     }
-    if (!dissidia_skin_match_wait(rd, own_id(), picks)) return false;
+    const bool skins = dissidia_skin_match_wait(rd, own_id(), picks), scenes = dissidia_scene_match_wait(rd, own_id(), picks);   // (both at once)
+    if (!skins && !scenes) return false;
     if (g_link_check) { const recomp_context saved = *ctx; ctx->r[4] = static_cast<int32_t>(root); ctx->r[29] = static_cast<int32_t>(saved.r[29] - 256); g_link_check(rd, ctx); *ctx = saved; }
     return true;
 }
@@ -466,6 +468,7 @@ void dissidia_own_session_install(uint8_t* rdram) {
         if (!done) { done = true; psp_dispatch_register(0x089072DCu, [](uint8_t* rd, recomp_context* ctx) {
             o72(rd, ctx);
             dissidia_skin_match_reset(rd);
+            dissidia_scene_match_reset(rd);
             static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSESSION_RESET_OLD") != nullptr;
             if (!old && g_x.on) { std::fprintf(stderr, "[OWNSESSION] retail starts a new setup exchange: ours starts over\n"); g_x = Xchg{}; }
         }); }

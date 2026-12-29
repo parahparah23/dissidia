@@ -7,6 +7,10 @@ bool dissidia_skin_side(const uint8_t mac[6], const uint8_t* data, size_t len);
 /// The net_packs.cpp worker, about every 30 ms, with the players of this copy's group.
 void dissidia_skin_worker(const std::vector<dissidia_skins::Mac>& group);
 
+/// "eht200" of a fighter on the disc, "" = none; SHA-256. The worker's thread only.
+std::string dissidia_skin_fighter_code(int fighter);
+dissidia_skins::Sha dissidia_skin_sha256(const dissidia_skins::Bytes& b);
+
 // ---- the skins of a match (docs/multiplayer.md "Skins"); game thread ----
 struct DissidiaSkinPick { int fighter = 0, look = 0; };   // look: as in this player's own save; only added skins (from kFirstCostume) matter
 /// A new setup exchange starts: whatever the last match used goes.

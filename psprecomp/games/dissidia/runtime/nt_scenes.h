@@ -32,6 +32,7 @@ struct NtShots {
     bool at(uint32_t script, float ticks, Frame* out) const;
 };
 NtShots nt_scene_shots(const std::string& path);   // empty: no such file, or a damaged one
+NtShots nt_scene_shots(const std::vector<uint8_t>& bytes);
 
 /// How long the game's flow is held for the rest of NT's intro: 012 leaves the pose after 158 ticks. 0: not.
 constexpr float kHoldFrom = 140.f, kIntroEnd = 158.f;

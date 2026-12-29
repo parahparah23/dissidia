@@ -76,7 +76,9 @@ bool nt_scene_rig_at(const std::vector<uint8_t>& d, uint32_t* at, uint32_t* size
 
 NtShots nt_scene_shots(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
-    const std::vector<uint8_t> d(std::istreambuf_iterator<char>(f), {});
+    return nt_scene_shots(std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {}));
+}
+NtShots nt_scene_shots(const std::vector<uint8_t>& d) {
     NtShots s;
     if (d.size() < 8 || std::memcmp(d.data(), "NTSH", 4) != 0) return s;
     size_t at = 8;

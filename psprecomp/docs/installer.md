@@ -288,6 +288,7 @@ mod has to rebuild it on the player's machine. Every included mod follows the sa
   `Extra::update_at_start = false`: updated only as a step of an app update, never before a launch. They need no disc, so no `NEED_DISC`.
 - **Fighters page** (`Screen::Fighters`): `nt_fighters` is an extra with `picks`: its value is `all` or a comma list, ticked on a page of
   its own. Names and times come from `nt_mod.py estimate`, run in the background when the NT row is on; no list is kept in the setup.
+  Under the row: "Animations only" (`nt_animations_only`: `--animations`, small and quick, hides the graphics card row) and the fighters.
 - **Asking for the disc.** A `NEED_DISC` line opens the desktop's **Mod update** page (`Screen::DiscNeeded`: Choose the disc / Not now),
   or shows an **Update <extra>** card on the Android start page. Both run that extra's own install with the picked disc (Change
   extras, no rebuild). The page and card texts come from the extra's entry, so a new included mod needs no UI code.

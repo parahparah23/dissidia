@@ -58,7 +58,8 @@ bool check_motion(const Chunk& m, size_t bones, size_t materials, std::string* w
         else if (c.type == FRAME_RATE) { if (c.data.size() < 4 || !(f32(c.data, 0) > 0.f && f32(c.data, 0) <= 240.f)) return fail(why, "a motion has a bad rate"); }
         else if (c.type == ANIMATE) {
             if (c.data.size() < 16) return fail(why, "a motion is cut");
-            if (u32(c.data, 0) >> 16 == BONE && !ref_ok(u32(c.data, 0), BONE, bones)) return fail(why, "a motion moves a missing bone");
+            if (u32(c.data, 0) >> 16 == BONE && (u32(c.data, 0) & 0xFFFu) != 0xFFFu && !ref_ok(u32(c.data, 0), BONE, bones))   // (0xFFF: no bone, in the disc's Kuja, Jecht and Shantotto)
+                return fail(why, "a motion moves a missing bone");
             if (u32(c.data, 0) >> 16 == MATERIAL && !ref_ok(u32(c.data, 0), MATERIAL, materials)) return fail(why, "a motion changes a missing material");
             if (!ref_ok(u32(c.data, 12), FCURVE, curves)) return fail(why, "a motion uses a missing curve");
             if (u32(c.data, 4) == kShow) {   // the game writes the value where a hidden hit bone has its mark

@@ -538,12 +538,14 @@ built on; the first folder wins.
 
 ## Dissidia NT models (installer extra, `tools/nt_mod.py`)
 
-The desktop installer's extra **Dissidia NT models** (`setup/extras.cpp` `nt_models`, `features.ini` `nt_models`; desktop only) builds
+The desktop installer's extra **Dissidia NT models and animations** (`setup/extras.cpp` `nt_models`, `features.ini` `nt_models`; desktop only) builds
 all 27 fighters, or those the player ticks (**Fighters**), on the player's machine from their own Dissidia NT install. Nothing of NT ships.
+With **Animations only** (`nt_animations_only`, `--animations`) the fighters get only NT's intro, victory and defeat scenes on 012's own models: about 20 s and 10 MB each, no graphics card.
+A fighter built the other way is built again; updates (`--if-outdated`) keep each fighter's kind.
 
     nt_mod.py find                                   # the NT install folder (exit 1: none)
-    nt_mod.py install --work WORK [--nt DIR] [--only cloud,tifa | --recipe cloud | --if-outdated] [--no-gpu]
-    nt_mod.py estimate --work WORK [--no-gpu]        # how long it takes on this computer (the installer shows it)
+    nt_mod.py install --work WORK [--nt DIR] [--only cloud,tifa | --recipe cloud | --if-outdated] [--animations] [--no-gpu]
+    nt_mod.py estimate --work WORK [--animations] [--no-gpu]        # how long it takes on this computer (the installer shows it)
     nt_mod.py remove --work WORK
 
 1. What is built: every fighter that is not there at `MOD_VERSION`, so a cancelled run goes on where it was. `--only`: the
