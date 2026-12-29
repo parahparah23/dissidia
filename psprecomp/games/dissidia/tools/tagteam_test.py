@@ -588,7 +588,7 @@ def check_lock_aim(a, out):
     def moves(name, t):
         for k, y in enumerate((0, 255)):   # towards, away
             marks[name, k] = t
-            ev.extend([(t, 'set 0x0 128 %d' % y), (t + 200, 'set 0x2000 128 %d' % y), (t + 300, 'set 0x0 128 %d' % y), (t + 1000, 'set 0x0 128 128')])
+            ev.extend([(t, 'set 0x0 128 %d' % y), (t + 200, 'set 0x2000 128 %d' % y), (t + 300, 'set 0x0 128 %d' % y), (t + 2000, 'set 0x0 128 128')])   # (sped up, a button works up to 0.7 s late: let go at 1 s, the stick was sometimes back first)
             t += 3000
     def tap(t, mask):
         ev.extend([(t, 'set 0x%X 128 128' % mask), (t + 90, 'set 0x0 128 128')])
