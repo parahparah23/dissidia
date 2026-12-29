@@ -4683,7 +4683,12 @@ bool vr_hud_keep(int ti) {
     return false;
 #endif
 }
-static void ip_note_vp(const float* view, const float* proj) { note_last_vp(view, proj, g_ip_gen, g_ip_phase); }   // ge_draw_last_view_proj: the list being processed
+static void ip_note_vp(const float* view, const float* proj) {   // ge_draw_last_view_proj: the list being processed
+    note_last_vp(view, proj, g_ip_gen, g_ip_phase);
+    static const bool lg = ENV_HOT("PSPRECOMP_VP_LOG") != nullptr;   // debug: every camera drawn: its frame, phase, lens and eye
+    static float was[13];
+    if (lg && (std::memcmp(was, view, 48) || was[12] != proj[5])) { std::memcpy(was, view, 48); was[12] = proj[5]; float e[3]; for (int j = 0; j < 3; j++) e[j] = -(view[9] * view[j * 3] + view[10] * view[j * 3 + 1] + view[11] * view[j * 3 + 2]); std::fprintf(stderr, "[VP] gen %u phase %.3f lens %.5f eye %.4f %.4f %.4f up %.4f %.4f %.4f\n", g_ip_gen, g_ip_phase, proj[5], e[0], e[1], e[2], view[1], view[4], view[7]); }
+}
 void ip_lerp(float* dst, const float* a, const float* b, float t, int n) { psp_simd::lerp(dst, a, b, t, n); }   // SIMD, bit-exact (psp_simd.h; PSPRECOMP_SIMD=0 = the scalar loop)
 void ip_world(float* dst, const float* a, const float* b, float t) {   // an object's placement: it keeps its size through a fast turn (psp_turn.h)
     static const bool turn = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_TURN"); return !(e && e[0] == '0'); }();

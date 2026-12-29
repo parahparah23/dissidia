@@ -161,6 +161,7 @@ int render_queue_enqueue_ge_list(
     entry.stalled = false;
     entry.begun = false;
     entry.ip_tag = ge_interp_current_tag();
+    entry.fov_k = ge_fov_scale();
     entry.enq_epoch = g_ge_restore_epoch.load();
     entry.enq_at = std::chrono::steady_clock::now();
     if (g_flip_set) { entry.flip = psp_replay_on(); entry.flip_fb = g_flip.fb_addr; entry.flip_stride = g_flip.fb_stride; entry.flip_format = g_flip.fb_format; g_flip_set = false; }
@@ -492,6 +493,7 @@ void render_queue_process() {
             psp_replay_run(true);
             psp_prof::seq("list-begin", entry.uid);
             ge_interp_list_tag(entry.ip_tag);
+            ge_fov_list_scale(entry.fov_k);
             ge_draw_split_tag(entry.split_n, entry.split_view);
             GeListResult result;
             const auto t_list = std::chrono::steady_clock::now();

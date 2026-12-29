@@ -22,6 +22,8 @@ std::atomic<bool> g_should_exit{false};
 void sched_yield_point() {}
 static GeInterpTag cur_tag;
 GeInterpTag ge_interp_current_tag() { return cur_tag; }
+float ge_fov_scale() { return 1.f; }
+void ge_fov_list_scale(float) {}
 void ge_interp_list_tag(const GeInterpTag&) {}
 thread_local uint32_t g_last_func_addr = 0;
 void ge_present_frame(uint8_t*, uint32_t, uint32_t, uint32_t, bool) {}
