@@ -1527,7 +1527,8 @@ def mp_chase(mode='team2', env=(), env_a=(), env_b=(), want=None, secs=45):
             v.check(False, 'no free port slot')
             return v.ok, v.lines
         here = os.path.dirname(os.path.abspath(__file__))
-        cmd = [sys.executable, os.path.join(here, 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--mode', mode, '--net', 'lan', '--slow', 'none', '--kolist', 'none', '--lpress', 'none', '--secs', str(secs), '--min-frames', '300']
+        cmd = [sys.executable, os.path.join(here, 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--mode', mode, '--net', 'lan', '--slow', 'none', '--kolist', 'none', '--lpress', 'none', '--secs', str(secs), '--min-frames', '300',
+               '--hands-off', '17']   # (28 Dec: a pad's hit KO'd a 935 HP team mate at 15.5 s, before the chases at 16 s: no second pair)
         if env_b: cmd += ['--env-b', ' '.join(env_b)]
         cmd += ['--slot', str(lock[0]), '--out', out, '--env', ' '.join(CHASE2_ENV + list(env) + list(a.env_extra))]
         if env_a: cmd += ['--env-a', ' '.join(env_a)]
@@ -4194,7 +4195,8 @@ def check_mp_tag_menu_all(a, out):
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '4', '--cpus', '0',
            '--ffa-teams', '4', '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--tag-ev', '--extra', '1', '--secs', '150', '--post-cross', '45', '--tagmenu', '9:0:circle', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -4223,7 +4225,8 @@ def check_mp_tag_keeplock(a, out):
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '4', '--cpus', '0',
            '--ffa-teams', '4', '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--secs', '90', '--post-cross', '45', '--tagmenu', '14.5:0:0x100:200;17:0:tri', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -4250,7 +4253,8 @@ def check_mp_team1v1(a, out):
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team1', '--battle', '--n', '2', '--cpus', '0',
            '--tag', '--secs', '150', '--post-cross', '110', '--tagmenu', '9:0:tri', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -4313,7 +4317,8 @@ def check_mp_team1v1_xrec(a, out, env_b='', fpp=3, kolist='slot0:30,slot0:50', s
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team1', '--battle', '--n', '2', '--cpus', '0',
            '--tag', '--tag-ev', '--extra', str(fpp - 2), '--secs', '150', '--post-cross', '110', '--slot', str(lock[0]), '--out', out, '--env', env] + (['--env-b', env_b] if env_b else []) + (['--tagmenu', tagmenu] if tagmenu else [])
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -4355,7 +4360,8 @@ def check_mp_team1v1_teamlock(a, out):
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team1', '--battle', '--n', '2', '--cpus', '0',
            '--my-team', 'B:0', '--secs', '20', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -4575,7 +4581,8 @@ def check_mp_tag_back(a, out):
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '4', '--cpus', '0',
            '--ffa-teams', '4', '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--secs', '120', '--post-cross', '60', '--tagmenu', '9:0:tri;22:0:tri', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -4739,7 +4746,8 @@ def check_mp_room_start_loss(a, out):
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--secs', '10',
            '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=400)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=400)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -4768,7 +4776,8 @@ def check_mp_room_overflow(a, out):
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team3', '--battle', '--n', '4', '--my-team', 'A:0,B:1,C:0,D:1',
            '--secs', '30', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -4817,7 +4826,8 @@ def check_mp_room_12(a, out):
            '--my-team', ','.join('%s:%d' % (c, i & 1) for i, c in enumerate(sides)), '--main-rights', '0,1,2,3,4,5,d0,d1,d2,d3,d4,d5', '--secs', '150', '--fight',
            '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -4854,7 +4864,8 @@ def check_mp_room_16(a, out):
            '--my-team', ','.join('%s:%d' % (c, i & 1) for i, c in enumerate(sides)), '--main-rights', '0,1,2,3,4,5,d0,d1,d2,d3,d4,d5,dd0,dd1,dd2,dd3', '--secs', '150', '--fight',
            '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=2400)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=2400)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -4887,7 +4898,8 @@ def check_mp_fighters_pp(a, out):
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--battle', '--n', '4',
            '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--extra', '1', '--job', '--secs', '85', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -5050,7 +5062,8 @@ def check_mp_ptp_reopen(a, out):
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '2', '--my-team', 'A:0,B:1',
            '--secs', '20', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=500)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=500)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -5993,7 +6006,8 @@ def check_mp_order32(a, out):
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team3', '--battle', '--n', '6',
            '--my-team', ','.join('%s:%d' % (c, i & 1) for i, c in enumerate(sides)), '--tag', '--extra', '3', '--extra-ev', '--secs', '420', '--fight', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=2400)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=2400)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()
@@ -6025,7 +6039,8 @@ def check_mp_xpick_race(a, out):
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--battle', '--n', '4',
            '--my-team', 'A:0,B:1,C:0,D:1', '--tag', '--extra', '1', '--same-extra', '--secs', '5', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        if r.returncode: v.note('rc %d: %s' % (r.returncode, r.stderr.strip()[-300:].replace('\n', ' | ')))
     except subprocess.TimeoutExpired:
         pass
     lock[1].close()

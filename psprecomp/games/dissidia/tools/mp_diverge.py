@@ -289,6 +289,7 @@ def main(argv):
     ap.add_argument('--pack-disc', default=os.environ.get('PSPRECOMP_TEST_PACK_DISC'), help='the 012 disc folder netpack.py deltas reads the retail files from (default: <work>/disc0)')
     ap.add_argument('--kolist', default=None, help="override the KO list ('none' = no KOs, the battle just runs --secs and no result is required)")
     ap.add_argument('--min-frames', type=int, default=600)
+    ap.add_argument('--hands-off', type=float, default=0, help='no pad presses before this battle second (a stray hit KO\'s a fighter the test needs)')
     ap.add_argument('--lpress', choices=('both', 'a', 'b', 'none'), default='both', help='which copy\'s human also presses L (switches the lock) during the fight')
     ap.add_argument('--env', default='')
     ap.add_argument('--env-a', default='')
@@ -393,6 +394,8 @@ def main(argv):
         if sc > 1.0:
             log('host load %.1f on %d cores: fight budget %.0f s (x%.1f), up to %.0f s while progressing' % (os.getloadavg()[0], os.cpu_count() or 0, a.secs * sc, sc, hard - time.time()))
         last_frames, last_prog = None, time.time()
+        while a.hands_off and time.time() < hard and A.proc.poll() is None and (A.clock() or 0) < a.hands_off:
+            time.sleep(0.1)
         if a.forfeit:
             m.BTN['start'] = 0x8
             exercise(A, B, 12, a.lpress)
