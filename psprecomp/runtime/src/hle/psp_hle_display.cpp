@@ -195,7 +195,7 @@ static std::atomic<std::chrono::steady_clock::time_point> g_tick_due{};
 static double g_tick_slip = 0;   // (game thread)
 std::chrono::steady_clock::time_point psp_display_tick() { return g_tick_due.load(std::memory_order_relaxed); }
 double psp_display_tick_ms() { return 1000.0 / 30.0 + g_tick_slip; }
-void psp_display_slip(double ms) { g_tick_slip = std::clamp(g_tick_slip + ms, 0.0, 33.0); }
+void psp_display_slip(double ms) { g_tick_slip = std::clamp(g_tick_slip + ms, -20.0, 33.0); }
 void psp_display_defer(bool on) { t_defer = on; }
 static thread_local std::chrono::nanoseconds t_lead{0};                      // psp_display_lead
 static thread_local std::chrono::steady_clock::time_point t_lead_due{};      // the vblank the last early wait returned before (host clock)
@@ -244,9 +244,9 @@ static void hle_sceDisplayWaitVblankStart(
     psp_prof::seq("vblank-begin");
     // A slip moves the grid and is slept here: a frame with time to spare waits that much longer (the sleep is part of the wait), one with
     // none still loses it. A sleep alone was absorbed: a late frame goes at once (PspVblankLate), and the next one is on the grid again.
-    if (const std::chrono::nanoseconds slip{g_slip_ns.exchange(0)}; slip.count() > 0) {
-        { std::lock_guard<std::mutex> lk(g_vb_mutex); g_vb_anchor += slip; }
-        std::this_thread::sleep_for(slip);
+    if (const std::chrono::nanoseconds slip{g_slip_ns.exchange(0)}; slip.count() != 0) {
+        { std::lock_guard<std::mutex> lk(g_vb_mutex); g_vb_anchor += slip; }   // (negative: the next boundary comes sooner)
+        if (slip.count() > 0) std::this_thread::sleep_for(slip);
     }
     const auto now = std::chrono::steady_clock::now();
     const auto skew = std::chrono::microseconds(g_clock_skew_us.load());

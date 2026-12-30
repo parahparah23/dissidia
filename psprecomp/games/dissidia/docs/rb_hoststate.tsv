@@ -2810,3 +2810,8 @@ g_orig_summon	camera.cpp:1184	CONST	Original function pointer, set at install.
 g_nt_fov	camera.cpp:603	VIEW	fov an NT scene wants of this camera update; cleared at each update, only scales the projection
 g_nts	camera.cpp:1267	VIEW	how far the sounds of an NT scene have been played, offline only (nt_sounds_of is null online); host sound only
 nt_parts:was	camera.cpp:1145	DIAG	last parts list printed by PSPRECOMP_NT_SCENES_LOG
+catch_up:on	tagteam_net.cpp:815	TRANSIENT	this copy is playing faster to catch up: real time pacing of the delivery, never frame content
+catch_up:gen	tagteam_net.cpp:815	SESSION	battle the catch-up state belongs to
+catch_up:from	tagteam_net.cpp:815	DIAG	frame the catch-up began, log line only
+catch_up:t0	tagteam_net.cpp:815	DIAG	time the catch-up began, log line only
+catch_up:nlog	tagteam_net.cpp:815	DIAG	[TTLOCK] catch-up log cap

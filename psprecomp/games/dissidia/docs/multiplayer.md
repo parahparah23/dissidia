@@ -893,6 +893,7 @@ copies must run it. Only differences in memory are stored or sent.
   down by one after 3 s; notices and the DELAY icon), `rbt_time_sync` slows this copy 3 ms per frame while it runs more than 0.75 frame ahead of any
   player. A rise of the delay repeats the sample over the frames it skips (no stall). Logs `[TTLOCK] frame N: input delay a -> b`, `time sync: ...`.
   `PSPRECOMP_TTRB_DELAY_AUTO=0` / `PSPRECOMP_TTRB_TIMESYNC=0` (or the `PSPRECOMP_ROLLBACK_*` ones): off.
+  A copy more than 12 frames behind (its player is out, nobody waits for it) plays faster until it is level (`catch_up`).
 - **A cut-in ended the engine's fight (10 Dec, user: the Pixel froze in a Group Battle fight, RP6 vs Pixel, Deck watching)**: framerate.cpp's
   `battle_running()` calls the fight over when no fighter was stepped for 60 display ticks; a summon's cut-in (and other sequences that stop the
   fighters' steps) lasts longer, so both fighters' engines logged `battle over` at frame ~1082 in the middle of the fight and started tracking again

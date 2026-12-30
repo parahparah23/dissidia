@@ -3505,7 +3505,7 @@ bool dissidia_hud_gen(uint32_t* gen) { if (!(g_replay || l30_active()) || !(g_l3
 uint32_t dissidia_frame_gen() { return g_l30_list_tag.gen; }
 // Rollback time sync (comm_battle.cpp, tagteam_net.cpp): push this copy back by `ms`, on the clock-paced 30 Hz schedule
 // (the next gameplay frames come that much later; the blend phase follows) or else on the vertical sync grid. A wait
-// inside the frame would not do it: both catch up.
+// inside the frame would not do it: both catch up. Negative: that much sooner (a copy that is behind catches up).
 void dissidia_l30_slip_ms(double ms) {
     if (g_replay) psp_display_slip(ms);   // frame replay: the display clock paces the game frames
     else if (g_rate > 30 && l30_active() && l30_clock_paced() && g_l30_due_ms != 0) g_l30_due_ms += ms;   // the 30 Hz schedule paces the fight

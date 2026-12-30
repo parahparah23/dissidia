@@ -2447,4 +2447,9 @@ another moment of the battle, or after the run.
 - How it was found: a repair of two copies that agree must replay exactly what was played. `PSPRECOMP_ROLLBACK_RS_PARTLOG=1` logs the first replayed frames that differ from the live ones
   (frames that were played with a wrong guess of the other player's input are skipped), and `PSPRECOMP_ROLLBACK_RS_BISECT=1` replays with halves of the patched words until the
   guilty ones are left (here one word, `0B83DA00` FB -> FD). Use them with `PSPRECOMP_ROLLBACK_TEST_RS_EVERY=70`. With the fix: 20 pairs, 5 to 15 repairs each, no difference.
+- **A knocked-out player's copy fell behind for good, and no repair could reach it (30 Dec).** Nobody waits for the input of a player who is out of the match, so every hitch of that copy
+  added to its lag: 60 to 160 frames in four tag battles at real speed. The host keeps 96 undo records, so up to 12 of 20 repairs were refused ("no record that far back"), and
+  `rbt_time_sync` slowed the fight for everyone meanwhile. `catch_up` (tagteam_net.cpp) plays 11 to 17 ms sooner per frame from 12 frames behind until within 2. Four tag battles with it: 47
+  repairs, none refused, 0 mismatched. `PSPRECOMP_TTLOCK_CATCHUP_OLD=1`: off. Check `mp_rb_out_catchup`. **Test repairs in tag battles with `MP_BATTLE_FF=1`:** fast-forward drives only
+  the copy at 30 fps, which then runs 231 frames ahead and refuses everything, so such a run proves nothing about repairs.
 - `[NETDUMPX]` also dumps the damage handler and, at 0x340, the status block (`block=D000`).

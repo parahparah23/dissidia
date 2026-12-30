@@ -806,6 +806,22 @@ void rbt_time_sync() {
     dissidia_l30_slip_ms(ms);
 }
 
+// Nobody waits for the copy of a player who is out of the match, so its hitches added up: it watched the fight seconds late (60 to 160 frames in four tag battles), was past the host's
+// 96 undo records (every repair refused), and the time sync above slowed the fight for everyone meanwhile. A copy more than 12 frames behind the newest frame heard of plays 11 to 17 ms
+// sooner per frame until it is within 2. (A copy the others do wait for is never that far behind.) PSPRECOMP_TTLOCK_CATCHUP_OLD=1: off. Check mp_rb_out_catchup.
+void catch_up() {
+    static const bool old = ENV_HOT("PSPRECOMP_TTLOCK_CATCHUP_OLD") != nullptr;
+    if (old) return;
+    static bool on = false; static uint32_t gen = 0, from = 0; static int64_t t0 = 0; static int nlog = 0;
+    if (gen != g_gen) { gen = g_gen; on = false; }
+    const int64_t t = now_ms(); uint32_t newest = 0;
+    for (auto& [m, p] : g_ts) if (p.have_local && t - p.heard_ms < 2000 && !g_forfeit_at.count(m)) newest = std::max(newest, p.their_frame);
+    const int64_t behind = static_cast<int64_t>(newest) - static_cast<int64_t>(g_F);
+    if (!on && behind > 12) { on = true; from = g_F; t0 = t; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: %lld frames behind the others: catching up\n", g_F, (long long)behind); }
+    else if (on && behind <= 2) { on = false; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: caught up (%u frames in %lld ms)\n", g_F, g_F - from, (long long)(t - t0)); }
+    if (on) dissidia_l30_slip_ms(behind > 60 ? -16.6 : -11.0);
+}
+
 void receive() {
     uint8_t src[6], buf[8 + 4 * WINDOW_MAX + 64]; int n;
     while ((n = psp_adhoc_side_recv(CH_INPUT, src, buf, sizeof buf)) >= 0) {
@@ -1705,6 +1721,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (outside) { dissidia_rb_note_barrier(g_F + 1); static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTLOCK] frame %u delivered in lock step outside a root pass (a barrier)\n", g_F); }
     if (rbt && g_rbt_proper) rbt_time_sync();
+    if (!outside && !dissidia_rb_resim_active()) catch_up();
     { static uint32_t lastF = 0; if (g_F + 20u < lastF && g_F > 20u) std::fprintf(stderr, "[TTLOCK] RSINV delivery of frame %u after frame %u (resim_end put back %u, in a replay %d)\n", g_F, lastF, g_F_real, dissidia_rb_resim_active() ? 1 : 0); lastF = g_F; }
     g_F++; g_delivered++;
     g_mem_watch_tag = g_F - 1;   // ([MEM_WATCH] lines: the frame this pass simulates; re-simulated ones carry bit 31)

@@ -184,6 +184,7 @@
 "mp_rb_resync_models": 90,
 "mp_rb_resync_bones": 70,
 "mp_rb_resync_xas": 200,
+"mp_rb_out_catchup": 140,
 "mp_rb_resync_over_load": 56,
 "mp_rb_scenewait": 78,
 "mp_rb_slow_link": 220,
