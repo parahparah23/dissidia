@@ -1214,4 +1214,5 @@ void dissidia_fxpool_reserve() {
 }
 // rollback.cpp: the effect handles in use now and their bytes with the free stack, 0 = none
 uint32_t dissidia_fxpool_handles(uint32_t* size) { const uint32_t p = g_ram ? r32(fxpool::g_h.ptr) : 0; *size = fxpool::g_h.count() + 4u; return p; }
+uint32_t dissidia_fxpool_records(uint32_t* size) { const uint32_t p = g_ram ? r32(fxpool::g_r.ptr) : 0; *size = fxpool::g_r.count() + 4u; return p; }   // the same for the play records
 uint32_t dissidia_fx_handles(uint32_t* n) { *n = fxpool_n(); return g_ram ? r32(fxpool::g_h.ptr) : 0; }   // the effect handles (0x280 bytes each)

@@ -50,7 +50,7 @@ g_sp	tagteam.cpp:397	SESSION	Single-player lobby rows, edited in the lobby only.
 g_add_cpu	tagteam.cpp:410	SESSION	Menu "Add CPU" request flag with a 900-frame timeout; menu only.
 g_lobby_cputeams2	tagteam.cpp:574	SESSION	Host's lobby CPU team bits, edited in the lobby.
 g_ctx	tagteam.cpp:656	TRANSIENT	recomp_context pointer re-assigned at every hook entry (g_ctx = ctx) before call() uses it.
-g_extra	tagteam.cpp:660	SAVED	extra_save restores actor/camslot/replaced; started/callin/quiet/driver/slot_actor are mixed into rb_sig (barrier: changes only at spawn/call-in/swap events); charId/hp_carry/brv_carry change only at spawn and tag-duel swap events (not saved, behind the barrier).
+g_extra	tagteam.cpp:660	SAVED	extra_save restores actor/camslot/replaced; started/callin/quiet/driver/slot_actor are mixed into rb_sig (barrier: changes only at spawn/call-in/swap events); charId/hp_carry/brv_carry change only at spawn and tag-duel swap events (not saved, behind the barrier). A sync repair rewinds further than a guess: it is dropped when this changed after its frame (dissidia_tagteam_rb_unsaved_sig).
 g_last_undo	tagteam.cpp:661	TRANSIENT	Written by spawn_fighter and copied into the Extra immediately (e.undo = g_last_undo).
 g_glob_snap	tagteam.cpp:662	DIAG	Env PSPRECOMP_TAGTEAM_GLOBDIFF snapshot, debug only.
 g_nextra	tagteam.cpp:663	SAVED	BARRIER: in rb_sig (changes only when an extra is made, which stops prediction); extra_save uses it as the count.
@@ -77,8 +77,8 @@ g_late	tagteam.cpp:723	CONST	Env PSPRECOMP_TAGTEAM_LATE at install.
 g_partner_chars	tagteam.cpp:726	SESSION	Start partners per team, filled at planning (before battle), cleared at setup.
 g_real_partner	tagteam.cpp:727	SESSION	Count of start partners per team, filled at planning before the battle.
 g_label_char	tagteam.cpp:729	VIEW	HUD panel name override per actor (set at a KO rebuild); read only for HUD structs.
-g_late_q	tagteam.cpp:731	SAVED	BARRIER: size mixed into rb_sig; pushed at setup, popped when late/call-in members spawn (spawn events stop prediction).
-g_banter_q	tagteam.cpp:732	SESSION	Start-partner banter queue: pushed only for non-call-in spawns and drained during the pre-battle hold; size in rb_sig.
+g_late_q	tagteam.cpp:731	SAVED	BARRIER: size mixed into rb_sig; pushed at setup, popped when late/call-in members spawn (spawn events stop prediction). A sync repair rewinds further than a guess: it is dropped when this changed after its frame (dissidia_tagteam_rb_unsaved_sig).
+g_banter_q	tagteam.cpp:732	SESSION	Start-partner banter queue: pushed only for non-call-in spawns and drained during the pre-battle hold; size in rb_sig. A sync repair rewinds further than a guess: it is dropped when this changed after its frame (dissidia_tagteam_rb_unsaved_sig).
 g_planned_gen	tagteam.cpp:749	SESSION	Per-battle latch of the pre-battle plan.
 g_late_ready	tagteam.cpp:750	SESSION	Set when the intro is over and before the rollback gate becomes live (gate requires it); in rb_sig; reset at setup.
 g_g	tagteam.cpp:772	DIAG	Summon-gate trace counters (env PSPRECOMP_TAGTEAM_SUMGATE): n/nv1 counted, orig pointers installed; calls the original unchanged.
@@ -102,8 +102,8 @@ g_orig_control	tagteam.cpp:969	CONST	Original function pointer set at install.
 g_lock_whys	tagteam.cpp:971	DIAG	Reason text for the [LOCKCHG] log line; cleared each poll.
 g_lock_bypass	tagteam.cpp:973	TRANSIENT	Set true/false around our own LOCK_MODE calls (lines 6029,6476,12262,15369).
 g_rel_obj	tagteam.cpp:981	TRANSIENT	Reset to 0 at the start of each extra constructor / rebuild and used right after (spawn path, barrier).
-g_swaps	tagteam.cpp:1008	SAVED	BARRIER: size mixed into rb_sig; content swaps are events (tag-duel swap / rebuild) and the list is undone at teardown.
-g_my_allocs	tagteam.cpp:1010	SESSION	Guest blocks the tag code allocated (spawn/rebuild events behind the barrier), freed at teardown; no per-frame decision.
+g_swaps	tagteam.cpp:1008	SAVED	BARRIER: size mixed into rb_sig; content swaps are events (tag-duel swap / rebuild) and the list is undone at teardown. A sync repair rewinds further than a guess: it is dropped when this changed after its frame (dissidia_tagteam_rb_unsaved_sig).
+g_my_allocs	tagteam.cpp:1010	SESSION	Guest blocks the tag code allocated (spawn/rebuild events behind the barrier), freed at teardown; no per-frame decision. A sync repair rewinds further than a guess: it is dropped when this changed after its frame (dissidia_tagteam_rb_unsaved_sig).
 g_sweep	tagteam.cpp:1011	SESSION	Teardown sweep list, built at battle end (after the rollback engine ends).
 g_own_ctx	tagteam.cpp:1013	TRANSIENT	Saved/restored (prev) around the constructor / load calls; always back to its previous value.
 g_orig_alloc	tagteam.cpp:1014	CONST	Original function pointer set at install.
@@ -138,7 +138,7 @@ g_gear_rx_parts	tagteam.cpp:1508	SESSION	Received gear chunks, roster phase.
 g_gear_use_gen	tagteam.cpp:1509	SESSION	Per-battle latch for the gear record build.
 g_fix_time	tagteam.cpp:1534	TRANSIENT	Set for one CPU-record build (line 1548) and zeroed at 1577.
 g_comms_cache	tagteam.cpp:1630	SAVED	BARRIER: per-battle CPU record cache cleared at setup, filled at spawn/call-in events.
-g_xas_files	tagteam.cpp:2152	SAVED	BARRIER: assist file bookkeeping; g_xas and g_xas_dead are in rb_sig and assist loads are events.
+g_xas_files	tagteam.cpp:2152	SAVED	xas_save
 g_char_job	tagteam.cpp:2202	SESSION	Characters jobs of an online Free-for-all, read once per battle generation from the team records at the first job lookup (ffa_rec_jobs), before the first fighter is built; CPU tag-ins add theirs from the host beacon (same on every copy).
 g_forfeit_gen	tagteam.cpp:2906	SAVED	BARRIER: set together with g_decided (in rb_sig) at a forfeit/finish, read only afterwards in the finish.
 g_banner_until	tagteam.cpp:2907	VIEW	Call-in announcement banner timer (HUD).
@@ -175,15 +175,15 @@ g_ld_a	tagteam.cpp:4562	DIAG	LOCKDIFF debug snapshot.
 g_lt_own_res	tagteam.cpp:4647	DIAG	LOCKTRACE debug result of the lock owner test, only logged.
 g_swap_mask	tagteam.cpp:4741	CONST	Env PSPRECOMP_TAGTEAM_SWAP_BUTTON at install.
 g_pairs	tagteam.cpp:4812	TRANSIENT	Rebuilt (clear + push) by each content_swap_raw and read in the same swap (4814/5326).
-g_xas	tagteam.cpp:4928	SAVED	xas_save restores its per-frame fields (ttser::all)
+g_xas	tagteam.cpp:4928	SAVED	xas_save: the whole list (29 Dec: entries were only updated, never put back, and a repair over a release made a second assist)
 g_amgr	tagteam.cpp:4935	SESSION	retail assist manager address, learned from actl_hook once per battle; same heap object every frame
-g_tdx	tagteam.cpp:4937	SAVED	restored by ttser::all (19 Dec audit). Tag Duel assist actors (tdx_frame, per battle frame): spawn tried/built, x.ready/x.born and the undo writes at ready; only g_tdc/g_tdx_a0 are saved, not g_tdx (xas_save covers g_xas only). Decides when the assist actor is built/ready (guest writes and the call). Mode is online-capable (shared flag 0x40)
-g_xas_mgrs	tagteam.cpp:4944	SESSION	addresses of the extras' assist-manager copies, made at xas_spawn (spawns are behind the rb barrier xas-due), only used to skip them in actl_hook
+g_tdx	tagteam.cpp:4937	SAVED	restored by ttser::all (19 Dec audit). Tag Duel assist actors (tdx_frame, per battle frame): spawn tried/built, x.ready/x.born and the undo writes at ready; only g_tdc/g_tdx_a0 are saved, not g_tdx (xas_save covers g_xas only). Decides when the assist actor is built/ready (guest writes and the call). Mode is online-capable (shared flag 0x40) A sync repair rewinds further than a guess: it is dropped when this changed after its frame (dissidia_tagteam_rb_unsaved_sig).
+g_xas_mgrs	tagteam.cpp:4944	SAVED	xas_save
 g_frame_ticks	tagteam.cpp:5412	DIAG	hang-watchdog tick counter
 g_hang_ctx	tagteam.cpp:5413	DIAG	hang-dump context pointer
 g_fnset	tagteam.cpp:5439	DIAG	function-address census for a dump
-g_cpu_undo	tagteam.cpp:5456	SESSION	written only by apply_drive (slot handover + rebuild); rb_unsettled holds while g_rebuild is non-empty and for rebuild-settle, so no rollback crosses it
-g_rebuild	tagteam.cpp:5553	SESSION	rebuild job list; a job starts in a lock-step frame (ko-swap/slot-callin barrier) and rb_unsettled holds while non-empty, so no rollback crosses it
+g_cpu_undo	tagteam.cpp:5456	SESSION	written only by apply_drive (slot handover + rebuild); rb_unsettled holds while g_rebuild is non-empty and for rebuild-settle, so no rollback crosses it A sync repair rewinds further than a guess: it is dropped when this changed after its frame (dissidia_tagteam_rb_unsaved_sig).
+g_rebuild	tagteam.cpp:5553	SESSION	rebuild job list; a job starts in a lock-step frame (ko-swap/slot-callin barrier) and rb_unsettled holds while non-empty, so no rollback crosses it A sync repair rewinds further than a guess: it is dropped when this changed after its frame (dissidia_tagteam_rb_unsaved_sig).
 g_rebuild_done_age	tagteam.cpp:5554	SESSION	set when a rebuild finishes; it is the barrier itself (rb_unsettled "rebuild-settle"), no rollback crosses it
 g_rebuilt	tagteam.cpp:5556	DIAG	write-only set (insert/clear, never read)
 g_dangle	tagteam.cpp:5636	DIAG	debug dangling-pointer records (dangle_check logs)
@@ -202,7 +202,7 @@ g_clear_surv	tagteam.cpp:7421	CONST	debug-menu toggle row, default off
 g_cputag_plan	tagteam.cpp:7774	SESSION	CPU tag-in plan taken from the VS page for this battle gen (20749)
 g_cputag	tagteam.cpp:7775	SAVED	restored by ttser::all (19 Dec audit). cputag_peek (called when a CPU extra falls / calls in, in the fight) memoizes fid -> chosen tag-in character; the pick is a hash over the `used` set (parties, g_fill_keys, earlier g_cputag picks) so it depends on the order of earlier picks. ttser saves g_cputag_used/g_cputag_fid_of_char/g_fill_keys but NOT g_cputag: a pick made in a rolled-back frame stays and is returned in the re-simulation. Decides which character is loaded/spawned
 g_spec_view	tagteam.cpp:7948	VIEW	spectating camera/panel target of this machine
-g_finpark	tagteam.cpp:7981	SESSION	set at match decided (ffa_out_unpark), keyed by battle gen; happens behind the finish-near barrier
+g_finpark	tagteam.cpp:7981	SESSION	set at match decided (ffa_out_unpark), keyed by battle gen; happens behind the finish-near barrier A sync repair rewinds further than a guess: it is dropped when this changed after its frame (dissidia_tagteam_rb_unsaved_sig).
 g_entr_name	tagteam.cpp:8012	VIEW	banner text for "JOINS THE BATTLE"
 g_orig_banter	tagteam.cpp:8041	CONST	trampoline to the original function, set at hook install
 g_orig_lload	tagteam.cpp:8051	CONST	trampoline to the original function, set at hook install
@@ -342,7 +342,7 @@ g_ffa_p1	tagteam.cpp:19646	SESSION	FFA slot setup from the players screen
 g_ffa_look	tagteam.cpp:19648	SESSION	FFA slot setup from the players screen
 g_ffa_owner	tagteam.cpp:19711	SAVED	ffatag_save -> tt_ffa_tag_io saves g_ffa_owner
 g_ffa_actor_pl	tagteam.cpp:19714	SAVED	restored by tt_ffa_tag_io (19 Dec)
-g_ffa_fid	tagteam.cpp:19756	SESSION	first-sight map actor -> fid (body keeps it); extras spawn behind the rb barrier
+g_ffa_fid	tagteam.cpp:19756	SESSION	first-sight map actor -> fid (body keeps it); extras spawn behind the rb barrier A sync repair rewinds further than a guess: it is dropped when this changed after its frame (dissidia_tagteam_rb_unsaved_sig).
 g_ffa_seat	tagteam.cpp:19778	SESSION	first-sight map actor -> seat; extras spawn behind the rb barrier
 g_ffa_tag	tagteam.cpp:19826	SAVED	restored by tt_ffa_tag_io (19 Dec)
 g_ffa_job	tagteam.cpp:19867	SESSION	FFA slot setup from the players screen
@@ -848,7 +848,7 @@ g_td_pending	tagteam.cpp:1011	SESSION	teardown sweep bookkeeping, set when the b
 g_owned	tagteam.cpp:1012	SAVED	ttser::blkmap_save (all, mask 0x400)
 g_orig_ctor	tagteam.cpp:1014	CONST	original-function pointer looked up once at hook install
 g_orig_init	tagteam.cpp:1014	CONST	original-function pointer looked up once at hook install
-g_gfx_claimed	tagteam.cpp:1053	SESSION	graphics-table entries claimed by fighter constructors; changes only at fighter spawn/destroy, which is behind the rollback signature barrier (cf. ttser comment on g_xas); reset per battle 9754
+g_gfx_claimed	tagteam.cpp:1053	SAVED	xas_save
 g_force_look	tagteam.cpp:1193	SESSION	look byte chosen in record_for/info_for_char at fighter spawn (behind the spawn barrier), gen-stamped per battle
 g_look_reg_gen	tagteam.cpp:1199	SESSION	look byte chosen in record_for/info_for_char at fighter spawn (behind the spawn barrier), gen-stamped per battle
 g_enemy2_char	tagteam.cpp:1271	CONST	env PSPRECOMP_TAGTEAM_ENEMY2_CHAR, set at install

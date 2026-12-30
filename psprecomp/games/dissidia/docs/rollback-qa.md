@@ -2430,6 +2430,21 @@ another moment of the battle, or after the run.
   happened in ordinary rollback, with no resync before it (frames 623, 823, 895 of three runs). `floorq_hook` clears the struct for every caller now. Check: `mp_rb_floorq_brain`.
 - With both fixes: two pairs with one late resync (about 2,400 frames each) and `mp_rb_floorq_brain` had 0 mismatches. With the division fix alone, one of the four late-resync
   pairs of the second batch still showed the brain split.
-- **Open, only seen with a resync forced every 100 frames** (`PSPRECOMP_ROLLBACK_TEST_RS_EVERY=100`): the next fighter to come in after a resync differs (`+0x860`: a list of ids that the
-  repaired copy has empty, `+0x324` one update apart, `extraN.part1`), and once the repaired copy's battle clock was 334 ahead after a slow resync (`battle_clock`, 61 fields).
+- **A repair rewound over state it does not put back.** `ttser::all` left lists of the tag code out because "no rollback crosses their barrier". That holds for a guess
+  (`dissidia_tagteam_rb_unsettled`), not for a sync repair: it rewinds 50 to 100 frames and was refused only over a file load. An assist's release reads no file. A repair from
+  frame 999 that was applied after the release at 1050 brought the assist back in memory but not in `g_xas`; a second one was made and the first stayed for good. The copies then
+  parted at 1050 to 1273 on fields that look unrelated (`extra1.brain`, `fighter0.pos.x`, `extra2.part1`): 5 of 8 pairs with a repair every 100 frames. Two changes:
+  - `xas_save` saves the whole assist list, with its files, manager copies and claimed graphics entries (`PSPRECOMP_ROLLBACK_XAS_SET_OLD=1`: as before; check `mp_rb_resync_xas`);
+  - `dissidia_tagteam_rb_unsaved_sig` covers every list that is still not saved, and a repair is dropped (and asked for again) when that value changed after its frame
+    (`PSPRECOMP_ROLLBACK_RS_UNSAVED_OLD=1`). **New host state that `ttser::all` does not save belongs in that function.**
+  Rules that kept the character file heap and the graphics table whole in a repair looked like fixes first. With the cause gone they never acted (0 of 93 repairs) and were not kept.
+- How it was found: not from the word that differed, but from the two logs side by side. The repaired copy had two more sound banks in use and one more held actor.
+- **`emitters` and `battle_clock` splits after a repair (30 Dec): the effect system has two pools and a repair kept only one.** The handles (`*0x09B4D434`) were left as this copy's
+  own, the play records (`*0x089D6D58`: 0x50 bytes each, then the free stack, then its count) were not. The stack's words are pointers, which a repair never patches; the count
+  is a plain word and was taken from the host. A record was then handed out twice or never again, an effect ended at another time, and with it the projectile that lives while it
+  plays: first `emitters`, then another attack choice, other hits, at last the slow motion and the battle clock. `rs_apply` leaves that pool whole now
+  (`dissidia_fxpool_records`; `PSPRECOMP_ROLLBACK_RS_FXREC_OLD=1`: as before; check `mp_rb_resync_fxheap`). **A pool whose free list is made of pointers must be left whole, count included.**
+- How it was found: a repair of two copies that agree must replay exactly what was played. `PSPRECOMP_ROLLBACK_RS_PARTLOG=1` logs the first replayed frames that differ from the live ones
+  (frames that were played with a wrong guess of the other player's input are skipped), and `PSPRECOMP_ROLLBACK_RS_BISECT=1` replays with halves of the patched words until the
+  guilty ones are left (here one word, `0B83DA00` FB -> FD). Use them with `PSPRECOMP_ROLLBACK_TEST_RS_EVERY=70`. With the fix: 20 pairs, 5 to 15 repairs each, no difference.
 - `[NETDUMPX]` also dumps the damage handler and, at 0x340, the status block (`block=D000`).

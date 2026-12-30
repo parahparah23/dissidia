@@ -21317,10 +21317,29 @@ uint32_t dissidia_tagteam_rb_sig() {
     mix(dissidia_pause_sig());
     return h;
 }
+// The part of the tag code's state a restore does NOT put back (made, moved or dropped at discrete events: a fighter's spawn, a rebuild, a content swap, a handover). A guess never spans such a change
+// (dissidia_tagteam_rb_unsettled), but a sync repair rewinds a hundred frames: it is dropped when this value changed after its frame (rollback.cpp rs_over_load). New state that is not saved goes in here.
+void dissidia_ffa_fid_sig(uint32_t& h);   // (below: which free-for-all place each body has)
+uint32_t dissidia_tagteam_rb_unsaved_sig() {
+    uint32_t h = 2166136261u;
+    auto mix = [&](uint32_t v) { for (int k = 0; k < 4; k++) { h ^= (v >> (8 * k)) & 0xFFu; h *= 16777619u; } };
+    auto n = [&](size_t v) { mix(static_cast<uint32_t>(v)); };
+    mix(g_bs); mix(g_battle_gen); n(static_cast<size_t>(g_nextra));
+    for (int i = 0; i < g_nextra; i++) { const Extra& e = g_extra[i]; mix(e.actor); mix(e.slot_actor); mix(e.foe); mix((e.started ? 1u : 0u) | (e.callin ? 4u : 0u) | (e.quiet ? 8u : 0u)); mix(static_cast<uint32_t>(e.driver + 1)); mix(static_cast<uint32_t>(e.charId)); }
+    n(g_swaps.size()); for (const auto& [a, b] : g_swaps) { mix(a); mix(b); }
+    n(g_late_q.size()); for (const Late& l : g_late_q) { mix(static_cast<uint32_t>(l.charId)); mix(l.info_slot); mix(l.from); }
+    n(g_banter_q.size()); for (const uint32_t a : g_banter_q) mix(a);
+    n(g_rebuild.size()); for (const auto& j : g_rebuild) { mix(j.A); mix(j.B); }
+    n(g_rebuilt.size()); for (const uint32_t a : g_rebuilt) mix(a);
+    n(g_cpu_undo.size()); for (const auto& [a, u] : g_cpu_undo) { mix(a); mix(u.gen); n(u.w.size()); }
+    n(g_tdx.size()); for (const TdX& t : g_tdx) mix(t.x.assist);
+    n(g_my_allocs.size()); n(g_finpark.size()); dissidia_ffa_fid_sig(h);
+    return h;
+}
 // Rollback (rollback.cpp P_host_save / P_host_load, per recorded pass): the tag code's host-side state that the
 // simulation depends on: tag clock, timers, KO flow maps and lists, BRV / lock-cycle trackers and KO / tag-duel statics
-// (g_k1_* / g_tds_* / g_kw_* / g_oob_* / g_exs_*). Machinery that allocates guest memory is not saved:
-// dissidia_tagteam_rb_sig stops prediction across it.
+// (g_k1_* / g_tds_* / g_kw_* / g_oob_* / g_exs_*). Fighter-making machinery is not saved:
+// no guess spans it (dissidia_tagteam_rb_sig) and no sync repair rewinds over it (dissidia_tagteam_rb_unsaved_sig).
 void tt_ffa_tag_io(std::vector<int>* v, bool save);   // (end of file: the FFA tag-in marks, defined after this)
 namespace ttser {
 struct W { std::vector<uint8_t>* o; std::vector<std::pair<const char*, size_t>>* nm = nullptr;
@@ -21346,9 +21365,7 @@ struct R { const uint8_t* p; size_t n, at = 0; bool ok = true;
     template <class K> void set(std::set<K>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { K e{}; pod(e); v.insert(e); } }
     template <class K, class V> void map(std::map<K, V>& v) { const uint32_t c = cnt(); v.clear(); for (uint32_t i = 0; i < c && ok; i++) { K k{}; V x{}; pod(k); pod(x); v[k] = x; } }
 };
-// The assists (g_xas): their per-frame fields only (flags, born / down_since timers, the manager / controller words).
-// The undo / own_ids vectors are allocation bookkeeping (spawns are behind the signature barrier). A load updates the
-// entries that exist; none is added or removed.
+// The assists (g_xas): all of them, with what they own (their files, manager copies, claimed graphics entries).
 struct XasPod { uint32_t assist, mgr, ctl; int ach, acost, master_char; uint32_t fid, row; bool ready, fallback, loaded_here, forced; float born, down_since; };
 // The fighters' owned / watched heap blocks (map of vectors of Blk): what an undone frame allocated or freed is not left in them after a rollback.
 inline void blkmap_save(W& z, const std::map<uint32_t, std::vector<Blk>>& m) { z.pod(static_cast<uint32_t>(m.size())); for (const auto& [k, v] : m) { z.pod(k); z.vec(v); } }
@@ -21363,9 +21380,21 @@ inline void tdx_save(R& z) { const uint32_t c = z.cnt(); for (uint32_t i = 0; i 
 // The finish snapshot (g_finsnap): its fixed fields plus the extras' map.
 inline void finsnap_save(W& z) { const FinSnap& f = g_finsnap; z.pod(f.have); z.pod(f.actor); z.pod(f.lock); z.pod(f.dec); z.pod(f.lk126); z.pod(f.gen); z.map(f.ext); }
 inline void finsnap_save(R& z) { FinSnap& f = g_finsnap; z.pod(f.have); z.pod(f.actor); z.pod(f.lock); z.pod(f.dec); z.pod(f.lk126); z.pod(f.gen); z.map(f.ext); }
-inline void xas_save(W& z) { z.pod(static_cast<uint32_t>(g_xas.size())); for (const auto& [k, x] : g_xas) { z.pod(k); z.pod(XasPod{x.assist, x.mgr, x.ctl, x.ach, x.acost, x.master_char, x.fid, x.row, x.ready, x.fallback, x.loaded_here, x.forced, x.born, x.down_since}); } }
-inline void xas_save(R& z) { const uint32_t c = z.cnt(); for (uint32_t i = 0; i < c && z.ok; i++) { uint32_t k = 0; XasPod p{}; z.pod(k); z.pod(p); auto it = g_xas.find(k); if (it == g_xas.end()) continue;
-    XAs& x = it->second; x.assist = p.assist; x.mgr = p.mgr; x.ctl = p.ctl; x.ach = p.ach; x.acost = p.acost; x.master_char = p.master_char; x.fid = p.fid; x.row = p.row; x.ready = p.ready; x.fallback = p.fallback; x.loaded_here = p.loaded_here; x.forced = p.forced; x.born = p.born; x.down_since = p.down_since; } }
+// PSPRECOMP_ROLLBACK_XAS_SET_OLD=1: only the per-frame fields of the entries that still exist. A sync repair goes back over an assist's release (nothing is read there, so no loading barrier drops it):
+// the restored memory held the assist again, g_xas did not, so a second one was made and the first stayed on the stage for good.
+inline bool xas_set_old() { static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_XAS_SET_OLD") != nullptr; return old; }
+inline void xas_save(W& z) { z.pod(static_cast<uint32_t>(g_xas.size())); for (const auto& [k, x] : g_xas) { z.pod(k); z.pod(XasPod{x.assist, x.mgr, x.ctl, x.ach, x.acost, x.master_char, x.fid, x.row, x.ready, x.fallback, x.loaded_here, x.forced, x.born, x.down_since}); z.pod(x.no_file); z.vec(x.undo); z.vec(x.own_ids); }
+    z.map(g_xas_files); z.set(g_xas_mgrs); z.map(g_gfx_claimed); }
+inline void xas_save(R& z) { const uint32_t c = z.cnt(); std::map<uint32_t, XAs> m; for (uint32_t i = 0; i < c && z.ok; i++) { uint32_t k = 0; XasPod p{}; z.pod(k); z.pod(p); XAs x;
+    x.assist = p.assist; x.mgr = p.mgr; x.ctl = p.ctl; x.ach = p.ach; x.acost = p.acost; x.master_char = p.master_char; x.fid = p.fid; x.row = p.row; x.ready = p.ready; x.fallback = p.fallback; x.loaded_here = p.loaded_here; x.forced = p.forced; x.born = p.born; x.down_since = p.down_since;
+    z.pod(x.no_file); z.vec(x.undo); z.vec(x.own_ids);
+    if (xas_set_old()) { auto it = g_xas.find(k); if (it == g_xas.end()) continue; x.no_file = it->second.no_file; x.undo = it->second.undo; x.own_ids = it->second.own_ids; it->second = x; continue; }
+    m[k] = x; }
+    std::map<uint32_t, std::vector<uint32_t>> files; std::set<uint32_t> mgrs; std::map<uint32_t, uint32_t> gfx; z.map(files); z.set(mgrs); z.map(gfx);
+    if (xas_set_old() || !z.ok) return;
+    bool same = m.size() == g_xas.size(); for (const auto& [k, x] : m) if (const auto it = g_xas.find(k); it == g_xas.end() || it->second.assist != x.assist) same = false;
+    if (!same) { static int n = 0; if (n++ < 40) std::fprintf(stderr, "[XAS] a restore put the assists back as they were: %zu -> %zu\n", g_xas.size(), m.size()); }
+    g_xas = m; g_xas_files = files; g_xas_mgrs = mgrs; g_gfx_claimed = gfx; }
 // The FFA result tally (g_ffa_stats: damage / KOs / falls per fighter, the end-of-battle list): damage booked in a re-simulated frame was counted again (ttvn8 ffa_lan:
 // 0 differing checks over 1462 frames, but the result said dmg 3547 on one copy and 4623 on the other).
 struct FfaPod { int tag, kos, falls, dmg, by, by_real; float out_age; bool alive, forfeit; };
@@ -22506,6 +22535,7 @@ int ffa_jseat_actor(uint32_t a) {
 }
 int ffa_jseat_key(int akey) { if (comms_battle()) return ffa_seat_of_fid(akey - 100); return akey >= 200 ? akey - 200 : akey - 100; }
 }  // namespace
+void dissidia_ffa_fid_sig(uint32_t& h) { if (g_ffa_fid_gen != g_battle_gen) return; for (const auto& [a, f] : g_ffa_fid) { h = (h ^ a) * 16777619u; h = (h ^ static_cast<uint32_t>(f)) * 16777619u; } }   // (dissidia_tagteam_rb_unsaved_sig)
 void dissidia_tagteam_ffa_job_get(int slot, uint8_t out[2]) { ffa_job_test(); if (slot < 0 || slot > 3) { out[0] = out[1] = 0; return; } out[0] = g_ffa_job[slot][0]; out[1] = g_ffa_job[slot][1]; }
 void dissidia_tagteam_ffa_job_set(int slot, int field, int job) { if (slot < 0 || slot > 3 || field < 0 || field > 1) return; ffa_job_test(); g_ffa_job[slot][field] = static_cast<uint8_t>(slot == 0 ? job & 15 : std::clamp(job, 0, 16));
     std::fprintf(stderr, "[FFAJOB] P%d %s job: %d%s\n", slot + 1, field ? "tag-in" : "main", g_ffa_job[slot][field], g_ffa_job[slot][field] == 16 ? " (Random)" : ""); }

@@ -129,6 +129,7 @@ float dissidia_battle_age();                               // framerate.cpp
 void dissidia_battle_age_set(float a);
 bool dissidia_tagteam_rb_gate();                          // tagteam.cpp: the battle proper runs (not the intro / start loads)
 uint32_t dissidia_tagteam_rb_sig();
+uint32_t dissidia_tagteam_rb_unsaved_sig();
 bool dissidia_tagteam_tagin_due(uint32_t F);                 // tagteam.cpp: a deferred tag-in runs in frame F
 bool dissidia_rb_fight_on();
 uint32_t dissidia_rb_battle_phase();
@@ -1704,6 +1705,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (outside) { dissidia_rb_note_barrier(g_F + 1); static int n = 0; if (n++ < 20) std::fprintf(stderr, "[TTLOCK] frame %u delivered in lock step outside a root pass (a barrier)\n", g_F); }
     if (rbt && g_rbt_proper) rbt_time_sync();
+    { static uint32_t lastF = 0; if (g_F + 20u < lastF && g_F > 20u) std::fprintf(stderr, "[TTLOCK] RSINV delivery of frame %u after frame %u (resim_end put back %u, in a replay %d)\n", g_F, lastF, g_F_real, dissidia_rb_resim_active() ? 1 : 0); lastF = g_F; }
     g_F++; g_delivered++;
     g_mem_watch_tag = g_F - 1;   // ([MEM_WATCH] lines: the frame this pass simulates; re-simulated ones carry bit 31)
     orb_digest(g_F - 1, 'p');
@@ -1997,6 +1999,7 @@ void dissidia_ttrb_rs_finish(uint32_t frame, bool ok) {
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
 }
 uint32_t dissidia_ttrb_sig() { return dissidia_tagteam_rb_sig(); }
+uint32_t dissidia_ttrb_unsaved_sig() { return dissidia_tagteam_rb_unsaved_sig(); }
 // [the tag machinery's bytes][u64 the schedule journal's sequence number]
 void dissidia_ttrb_host_save(std::vector<uint8_t>* out) {
     dissidia_tagteam_rb_host_save(out);

@@ -183,6 +183,7 @@
 "mp_rb_resync_fxheap": 89,
 "mp_rb_resync_models": 90,
 "mp_rb_resync_bones": 70,
+"mp_rb_resync_xas": 200,
 "mp_rb_resync_over_load": 56,
 "mp_rb_scenewait": 78,
 "mp_rb_slow_link": 220,

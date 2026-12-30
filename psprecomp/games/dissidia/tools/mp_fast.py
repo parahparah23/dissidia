@@ -251,6 +251,27 @@ def pick_fighters(S, cs, rights=None, timeout=60.0):
         time.sleep(0.15)
     raise RuntimeError('fighter picks: %s' % ', '.join('%s=%s' % (c.side, 'ok' if st[c.side]['done'] else 'missing') for c in cs))
 
+def room_menu(m, c):
+    """(state, cursor) of the Group Battle main menu (docs/battle-engine/menu-multilobby.md: app *0x08A6D710, its screen stack +0x1B0), None when it is not up.
+    State 1 = it takes input; cursor 0 / 1 = Create Room, 2 = Search for a Room."""
+    def word(a):
+        return guest_word(m, c, a) or 0
+    app = word(0x08A6D710)
+    scr = word(app + 0x1B4) if app and word(app + 0x1B8) == 0 else 0   # (its top screen, and that screen's id)
+    return (word(scr + 0x80), word(scr + 0x78)) if 0x08800000 <= scr < 0x0C000000 else None
+
+
+def open_search(S, c):
+    """Group Battle main menu: Search for a Room. Every press waits for what the menu shows (a Down pressed while it opened was lost, and the Cross made a room)."""
+    def step():
+        r = room_menu(S.m, c)
+        if os.environ.get('MP_DBG'): log('room menu %s' % (r,))
+        if r and r[0] == 1:
+            S.press(c, 'cross' if r[1] == 2 else 'down')
+        return has(c, r'matching \d+ created: mode=2')
+    S.wait(step, 60, '%s: the room search is open' % c.side)
+
+
 def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=False):
 
     """The fast start of two copies into the lock-step battle (mp_test.walk's contract: returns once both copies are in the battle, else RuntimeError)."""
@@ -271,7 +292,7 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
     m.mnap(0.8)
     S.wait(lambda: has(a, r'matching \d+ started'), 20, 'room creation (A)', lambda: S.press(a, 'cross'), 2.5)   # A: Create Room (Custom)
     log('A: room created')
-    S.press(b, 'down', 'down', 'cross')                                                                                 # B: Search for a Room
+    open_search(S, b)
     S.wait(lambda: has(b, r'match \d+ event 1 '), 25, 'B: the room is listed', None)
     log('B: room listed')
     m.mnap(0.25)
@@ -405,7 +426,7 @@ def walk_fast_n(m, cs, mode, shots=None, ff=None, rights=None):
         mp_menus.ffa_flow(fa, cs, S, shots)
         return
     for i, c in enumerate(cs[1:], 1):
-        S.press(c, 'down', 'down', 'cross')
+        open_search(S, c)
         S.wait(lambda c=c: has(c, r'match \d+ event 1 '), 25, 'the room is listed (%s)' % c.side)
         m.mnap(0.25)
         S.wait(lambda i=i: count(a, r'match \d+ event 2 ') >= i, 20, 'entry request (%s)' % c.side, lambda c=c: S.press(c, 'cross'), 2.5)
