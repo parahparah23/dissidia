@@ -108,6 +108,7 @@ bool dissidia_rb_in_root_pass();                           // rollback.cpp: the 
 void dissidia_rb_note_barrier(uint32_t frame);
 bool dissidia_tagteam_rb_unsettled();
 const char* dissidia_tagteam_rb_unsettled_why();
+bool dissidia_tagteam_rb_xas_soon(int frames);
 bool dissidia_tagteam_rb_finish_near();
 bool dissidia_tagteam_rb_intro_due();
 bool dissidia_tagteam_rb_intro_window();
@@ -770,6 +771,9 @@ void rbt_delay_step() {
 // (rb_unsettled_impl, tagteam.cpp): each waits for every player's word. So while such a window is open the input delay
 // is raised at once to how late this copy's words reach the latest player, then drops by one every 2 frames.
 // PSPRECOMP_TTRB_EVDELAY_OLD=1: off.
+// An assist change is known beforehand, so there the delay rises before the window opens, one frame of it every 2 frames:
+// the words of the window's first frame are then already with everyone, and nobody waits (it was a stop of 100 ms and more
+// at 120 ms ping). PSPRECOMP_TTRB_EVDELAY_AHEAD=0: only once the window is open.
 void rbt_event_delay_step() {
     static const bool old = ENV_HOT("PSPRECOMP_TTRB_EVDELAY_OLD") != nullptr;
     static const bool event_predict = ENV_HOT("PSPRECOMP_TTRB_EVENT_PREDICT") != nullptr;
@@ -780,7 +784,19 @@ void rbt_event_delay_step() {
         const uint32_t want = static_cast<uint32_t>(std::clamp(worst, 0, 8));
         if (want > g_ev_delay) { static int nlog = 0; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: tag event window: input delay %u -> %u for it (this copy's words arrive %d frames late)\n", g_F, std::max(g_rbt_delay, g_ev_delay), std::max(g_rbt_delay, want), worst); g_ev_delay = want; }
         g_ev_delay_F = g_F;
-    } else if (g_ev_delay > 0 && g_F >= g_ev_delay_F + 2) { g_ev_delay--; g_ev_delay_F = g_F; }
+        return;
+    }
+    static const bool ahead = !(ENV_HOT("PSPRECOMP_TTRB_EVDELAY_AHEAD") && ENV_HOT("PSPRECOMP_TTRB_EVDELAY_AHEAD")[0] == '0');
+    if (ahead && !event_predict) {
+        const uint32_t want = static_cast<uint32_t>(std::clamp(worst_late(), 0, 8));
+        // (the last step has to be `want` frames old when the window opens: 2 frames for each step still missing, then `want` + 1)
+        const uint32_t missing = want > g_ev_delay ? want - g_ev_delay : 0;
+        if (want > 0 && dissidia_tagteam_rb_xas_soon(static_cast<int>(2 * missing + want + 1))) {
+            if (missing && g_F >= g_ev_delay_F + 2) { g_ev_delay++; g_ev_delay_F = g_F; }
+            return;
+        }
+    }
+    if (g_ev_delay > 0 && g_F >= g_ev_delay_F + 2) { g_ev_delay--; g_ev_delay_F = g_F; }
 }
 
 // Time sync of a rollback tag battle (as comm_battle.cpp's): half the difference between how late a player's frames

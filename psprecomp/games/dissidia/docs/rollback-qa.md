@@ -1102,6 +1102,13 @@ on-screen byte as it was ("patched [1 1 0] final [0 1 0]"); NETSYNC 2855 frames,
 
 Opt-out: `PSPRECOMP_TTRB_EVDELAY_OLD=1`. Check: `tagteam_test.py` `mp_rb_event_delay` (fix PASS; opt-out FAIL with 12.4 s held for tag events).
 
+**A stop every 2 s in 2v2 (30 Dec).** With rollback on at 120 ms ping the picture stopped for 100-130 ms every 2 s, all match long, on every copy (`[HITCH]` at lock-step frames 458, 518, 578 ...; `[TTWAIT]` all xas-due). Two causes:
+- With Assist Off an extra gets the assist file of his own character. One without such a file (char 32) was asked for again every 2 s, each time with 8 frames nobody predicts. The answer is kept now, as the other case is since 22 Dec (`xas_no_file`; `PSPRECOMP_TAGTEAM_XASNONE_FORCED_OLD=1`: old).
+- The input delay rose only when the window was open, so its first frame waited a one-way trip. An assist change is known beforehand: the delay now rises one frame every 2 frames before it (`dissidia_tagteam_rb_xas_soon`, `PSPRECOMP_TTRB_EVDELAY_AHEAD=0`: old).
+
+The frame replay shows its pictures as late as the slowest game frame of the last 2 s, so a stop every 2 s also kept them up to 80 ms behind.
+Check: `tagteam_test.py --only mp_rb_xas_ahead`. Still there: one wait of about 50 ms at a KO, an assist's release and its free (the barrier of `dissidia_tagteam_rb_sig`).
+
 **A slow link and this copy's own words** (28 Dec, a phone and the RP6 on one mobile connection, ping 400-800 ms in bursts: "the game freezes every few seconds and the HUD disappears"). A copy samples no new
 word once its words run `WINDOW_MAX` (16) ahead of what a member has. `dispatch_hook` answered 'wait' at once for such a frame, 18-60 times per 5 s in the bursts. That answer drops the game into its loading loop:
 the picture stands still, the HUD is not drawn, and the next frames are delivered one by one outside a root pass. It now waits in the pass until the member catches up, up to 2 s, as for a late word. The wait covers every word

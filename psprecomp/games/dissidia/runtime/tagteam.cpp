@@ -5362,7 +5362,10 @@ float g_xas_try[10] = {}; uint32_t g_xas_try_gen = ~0u;   // xas_frame: an extra
 int g_xas_none[10] = {};
 int32_t xas_slot_file(uint32_t k) { static const bool none = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_NOSLOTFILE") != nullptr; return none ? -1 : static_cast<int32_t>(rd(g_bs + 2032u + 4u * k)); }   // (test aid: as if no slot fighter had an assist)
 int xas_none_key(int c) { int n = 0; for (uint32_t k = 0; k < 2; k++) if (xas_slot_file(k) > 0) n++; return 1 + 4 * c + n; }   // (a count: the two words are per machine, swapped on the other side's)
-bool xas_no_file(int i, uint32_t actor) { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_XASNONE_OLD") != nullptr; return !old && g_xas_try_gen == g_battle_gen && g_xas_none[i] == xas_none_key(actor_char(actor)); }
+// Assist Off gives an extra the assist file of his own character, and a character without one (32) can never get it: that answer is kept too (the slots' files
+// play no part in it). PSPRECOMP_TAGTEAM_XASNONE_FORCED_OLD=1: asked again every 2 s, as before.
+int xas_none_key_forced(int c) { return 10000 + c; }
+bool xas_no_file(int i, uint32_t actor, bool off) { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_XASNONE_OLD") != nullptr; const int c = actor_char(actor); return !old && g_xas_try_gen == g_battle_gen && g_xas_none[i] == (off ? xas_none_key_forced(c) : xas_none_key(c)); }
 float xas_retry(int i) { return g_xas_none[i] == -1 ? 600.f : 120.f; }   // -1: his own file found no room and no slot has one (room can come back: every 10 s)
 std::vector<std::pair<float, uint32_t>> g_xas_unload_q;   // (battle age, assist file id) whose files are released once no assist uses them
 uint32_t g_amgr = 0;                                 // retail's assist manager object (seen by actl_hook)
@@ -5438,6 +5441,7 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     const uint32_t mgrc = dissidia_camera_manager(), fm = rd(FILE_MGR_PTR);
     if (!ok(mgrc, 0x700) || !ok(fm, 0x10) || !g_amgr) return false;
     int32_t id = x.ach > 0 ? static_cast<int32_t>(call(0x088FB934u, static_cast<uint32_t>(x.ach), static_cast<uint32_t>(x.acost), 1u)) : -1;
+    if (static const bool none = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_NOOWNFILE") != nullptr; none && x.forced) id = -1;   // (test aid: every extra as character 32, who has no assist file)
     bool have = id > 0 && call(FILE_FIND, fm, static_cast<uint32_t>(id)) != 0;
     std::vector<uint32_t> own;
     if (id > 0 && !have && xas_load_enabled()) {   // the member's own assist: load it when the pools keep room for the next member
@@ -5463,7 +5467,9 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     // test aid PSPRECOMP_TAGTEAM_TEST_LAYOUT=1: this copy's extras get no assist and (the allocation above their
     // constructor) sit at other addresses than on the other copies
     if (static const bool none = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_LAYOUT") != nullptr; none) { std::fprintf(stderr, "[XAS] extra %08X: no assist (test)\n", owner); return false; }
-    if (!have && x.forced) { std::fprintf(stderr, "[XAS] extra %08X (char %d): its own assist file %d is not available: no assist move (round 7 attack)\n", owner, x.master_char, id); return false; }
+    if (!have && x.forced) { std::fprintf(stderr, "[XAS] extra %08X (char %d): its own assist file %d is not available: no assist move (round 7 attack)\n", owner, x.master_char, id);
+        static const bool ask_old = ENV_HOT("PSPRECOMP_TAGTEAM_XASNONE_FORCED_OLD") != nullptr;
+        x.no_file = id <= 0 && !ask_old; return false; }   // (no such file at all; one that found no room is tried again)
     if (!have) {   // the slot's retail assist character (its files are loaded by the loading screen)
         int32_t rid = -1;
         for (uint32_t k : {side, side ^ 1u}) { const int32_t r = xas_slot_file(k); if (r > 0 && call(FILE_FIND, fm, static_cast<uint32_t>(r))) { rid = r; break; } }
@@ -5558,7 +5564,7 @@ bool xas_spawn(int idx, bool forced = false) {
         if (ok(row, 0x44) && g_ram[psp_off((row + 6u))] == static_cast<uint32_t>(x.master_char)) { c = g_ram[psp_off((row + 7u))]; how = "its model's entry"; }
         if (const char* oc = ENV_HOT("PSPRECOMP_TTCAM_AO8COSTUME")) { c = std::atoi(oc); how = "env"; }
         x.acost = c; std::fprintf(stderr, "[XAS] extra %08X (char %d): forced assist costume %d (%s, info row %08X)\n", e.actor, x.master_char, c, how, row); }
-    if (!xas_build(x, e.actor, side, e.foe)) { if (x.no_file && idx < 10) g_xas_none[idx] = x.ach > 0 ? -1 : xas_none_key(x.master_char); return false; }
+    if (!xas_build(x, e.actor, side, e.foe)) { if (x.no_file && idx < 10) g_xas_none[idx] = x.forced ? xas_none_key_forced(x.master_char) : x.ach > 0 ? -1 : xas_none_key(x.master_char); return false; }
     g_xas[e.actor] = x;
     return true;
 }
@@ -5668,7 +5674,7 @@ void xas_frame() {
             continue; }
         float* last_try = g_xas_try;
         if (g_xas_try_gen != g_battle_gen) { g_xas_try_gen = g_battle_gen; for (float& t : g_xas_try) t = -1e9f; for (int& n : g_xas_none) n = 0; }   // per battle: the battle age restarts at 0, so a stale try time from the last battle blocked every spawn until the age passed it
-        if (age - last_try[i] < xas_retry(i) || xas_no_file(i, e.actor)) continue; last_try[i] = age;
+        if (age - last_try[i] < xas_retry(i) || xas_no_file(i, e.actor, off)) continue; last_try[i] = age;
         if (xas_spawn(i, off)) break;   // one per frame: each may load its files (the next one is due in the next frame)
     }
 }
@@ -5694,7 +5700,7 @@ bool xas_due(float age, float lead) {
             continue;
         }
         if ((off && !ao8_on()) || age / 60.f < 4.0f || !alive(e.actor) || is_down(e.actor) || exb_running()) continue;
-        if (xas_no_file(i, e.actor)) continue;
+        if (xas_no_file(i, e.actor, off)) continue;
         if (g_xas_try_gen != g_battle_gen || t - g_xas_try[i] >= xas_retry(i)) return true;
     }
     return false;
@@ -21254,6 +21260,9 @@ bool dissidia_tagteam_rb_intro_fire() {
     return (g_intro_pend_A && age >= g_intro_pend_at) || (g_intro_play_at > 0.f && age >= g_intro_play_at) || (g_intro_free_at > 0.f && age >= g_intro_free_at);
 }
 bool dissidia_tagteam_rb_intro_fire_old() { static const bool old = ENV_HOT("PSPRECOMP_TTRB_INTRO_FIRE_OLD") != nullptr; return old; }
+static float xas_lead_ticks() { static const float v = 2.0f * static_cast<float>(ENV_HOT("PSPRECOMP_TTRB_XAS_LEAD") ? std::atoi(ENV_HOT("PSPRECOMP_TTRB_XAS_LEAD")) : 8); return v; }   // how long before an assist change no frame is guessed; 0 = off (old)
+// An assist change comes at a known time: true when its window (UNSETTLED "xas-due") opens within `frames` lock-step frames.
+bool dissidia_tagteam_rb_xas_soon(int frames) { const float l = xas_lead_ticks(); return l > 0.f && xas_due(dissidia_battle_age(), l + 2.0f * static_cast<float>(frames)); }
 static const char* g_unsettled_why = "";   // (diagnostic: which condition holds, printed by tagteam_net.cpp's 'tag event is in flight' line)
 const char* dissidia_tagteam_rb_unsettled_why() { return g_unsettled_why; }
 static bool rb_unsettled_impl();
@@ -21265,7 +21274,7 @@ static bool rb_unsettled_impl() {
     const float age = dissidia_battle_age();
     if (g_rebuild_done_age > age) g_rebuild_done_age = -1.f;   // (a new battle)
     if (g_rebuild_done_age >= 0.f && age - g_rebuild_done_age < settle) UNSETTLED("rebuild-settle");
-    static const float xlead = 2.0f * static_cast<float>(ENV_HOT("PSPRECOMP_TTRB_XAS_LEAD") ? std::atoi(ENV_HOT("PSPRECOMP_TTRB_XAS_LEAD")) : 8);   // frames; 0 = off (old)
+    const float xlead = xas_lead_ticks();
     if (xlead > 0.f && xas_due(age, xlead)) UNSETTLED("xas-due");
     static const bool lq_old = ENV_HOT("PSPRECOMP_TTRB_CALLIN_LEAD") && std::atoi(ENV_HOT("PSPRECOMP_TTRB_CALLIN_LEAD")) == 0;
     if (!lq_old && !g_late_q.empty() && g_late_ready) UNSETTLED("late-q");
