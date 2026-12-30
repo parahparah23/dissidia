@@ -562,6 +562,34 @@ std::vector<std::string> g_generic_guids;   // GUIDs for which adopt_unmapped_jo
 bool is_generic_guid(const std::string& g) { std::lock_guard<std::mutex> lk(g_gen_mu); return std::find(g_generic_guids.begin(), g_generic_guids.end(), g) != g_generic_guids.end(); }
 }  // namespace
 
+// Some adapters report L1 / R1 and L2 / R2 the other way round from the database's entry for them (the same USB id is sold with both orders). Swapped in the
+// mapping itself, so names, prompts and menus are right too. Kept per controller (settings.ini padlr.<guid>).
+static std::vector<std::string> g_lr_done;   // GUIDs whose mapping is swapped now
+bool lr_swapped(const std::string& guid) { return saved("padlr." + guid) == "1"; }
+static void lr_apply(const std::string& guid, bool on) {
+    const auto it = std::find(g_lr_done.begin(), g_lr_done.end(), guid);
+    if (guid.size() != 32 || on == (it != g_lr_done.end())) return;
+    char* const m = SDL_GameControllerMappingForGUID(SDL_JoystickGetGUIDFromString(guid.c_str()));
+    if (!m) return;
+    std::string s = m; SDL_free(m);
+    const size_t c1 = s.find(','), c2 = c1 == std::string::npos ? c1 : s.find(',', c1 + 1);
+    if (c2 == std::string::npos) return;
+    std::string out = guid + s.substr(c1, c2 - c1);
+    for (size_t p = c2 + 1; p < s.size();) {
+        size_t e = s.find(',', p); if (e == std::string::npos) e = s.size();
+        std::string item = s.substr(p, e - p); const size_t k = item.find(':');
+        const std::string n = item.substr(0, k); const char* to = n == "leftshoulder" ? "lefttrigger" : n == "lefttrigger" ? "leftshoulder" : n == "rightshoulder" ? "righttrigger" : n == "righttrigger" ? "rightshoulder" : nullptr;
+        if (to && k != std::string::npos) item = to + item.substr(k);
+        if (!item.empty()) out += "," + item;
+        p = e + 1;
+    }
+    if (SDL_GameControllerAddMapping((out + ",").c_str()) < 0) { std::fprintf(stderr, "[PAD] %s: the swapped mapping was refused: %s\n", guid.c_str(), SDL_GetError()); return; }
+    if (on) g_lr_done.push_back(guid); else g_lr_done.erase(it);
+    std::fprintf(stderr, "[PAD] %s: L1 / R1 and L2 / R2 %s\n", guid.c_str(), on ? "swapped" : "as the database has them");
+}
+void set_lr_swapped(const std::string& guid, bool on) { psp_settings_save_value(("padlr." + guid).c_str(), on ? "1" : ""); lr_apply(guid, on); }
+void lr_connected(int idx) { char g[40] = ""; SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(idx), g, sizeof g); if (lr_swapped(g)) lr_apply(g, true); }
+
 PadInfo describe_pad(SDL_GameController* gc, int idx) {
     PadInfo p;
     SDL_Joystick* js = SDL_GameControllerGetJoystick(gc);

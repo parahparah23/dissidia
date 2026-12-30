@@ -3,7 +3,8 @@
 **Not offered to players at the moment** (27 Dec 2026): the lobby hides its LOCAL PLAYERS row until the feature is polished ([#264](https://github.com/schindlershadow/dissidia/issues/264)). `PSPRECOMP_SPLIT_LOBBY=1` shows it
 for development; `PSPRECOMP_TAGTEAM_SPLIT` works as before.
 
-One game, one battle, one window cut into views: two side by side, three or four in a 2 x 2 grid. Every view has that player's camera,
+One game, one battle, one window cut into views: two side by side (or one above the other: SPLIT VIEW in the Battle Lobby), three or four in a
+2 x 2 grid. A view fills its part of the window, without black bars (up to twice as wide or 3.5 times as tall as the PSP's picture). Every view has that player's camera,
 HUD, lock-on ring and messages. PC only (Windows and Linux); phones and online battles have no split screen.
 
 ## Playing
@@ -25,7 +26,15 @@ The lobby then shows who plays with whom (`P1 + P3 vs P2 + P4`), and the lobby's
 player's fighter carries that player's number, on the badges and the mini map; the CPU fighters' numbers follow. Nobody has to join for a
 battle against CPUs alone: with one player the lobby works as before.
 
-Custom has no LOCAL PLAYERS row. With two or more local players there is no tag-in by choice (SELECT) and its lobby rows are hidden: a member comes in on a KO.
+**Fighter and equipment.** On the players screen everybody chooses on their own row with their own controller, at the same time: Left / Right the fighter,
+Up / Down MAIN / TAG-IN, Triangle / Square the job. Player 1 also has the CPU rows and Done. Cross opens the game's own Player Select, driven by the player who pressed it: fighter, set (Select) and, with
+Triangle, Customization (equipment, abilities, accessories, assist). The fighter then fights with that set of the save, not with a CPU's automatic equipment. The save
+has one set of sets per character, so two players with the same character share it.
+
+**TAG-IN** in the lobby: *On a KO* (a second fighter comes in when one falls) or *Off* (one fighter each; the same as FIGHTERS 1). With two or more local players
+there is no tag-in by choice (SELECT). **ASSIST** in the lobby: *Off* = nobody can call an assist, players and CPUs alike (every offline battle, not only split screen).
+
+Custom has no LOCAL PLAYERS row.
 
 The players stay in from battle to battle, for this run of the program only: the next start is one player again.
 
@@ -71,6 +80,13 @@ and camera buttons move it. The battle start (`FUN_08B0E200`) sets only the two 
 extras with a player: manual input on (`+0x126`), the player's own controller (`+0x120`), and a place behind the fighter. Right after a fighter has come in, until that slot's camera is behind them, the view has a chase camera.
 `camera.cpp` keeps the eye of every view on this side of the stage's walls (the game does that only for the one camera it shows itself).
 
+**Shape of the views.** The displayed buffers get the shape of one view while views are up (`g_split_part`, `part_size`, `psp_ge_draw.cpp`): taller than 480 x 272 for
+halves side by side, wider for halves one above the other, by the ways wide windows and tall phones already have. Pictures for the whole window (intro, EX Burst, finish,
+pause) have the window's shape again.
+
+**Equipment.** `split_owner` says whose fighter a record is for (from the plan's places, `dissidia_split_owner_set`), `split_gear` copies the character's save record over
+the made one and keeps the rest of it (the AI's parameters, for when the player's controller is gone).
+
 **HUD.** What the game makes once per hit or per side is made per view: damage numbers and hit words keep their place in the world and are
 projected with each view's camera, a number is red on the view's own fighter, and messages and "HIT!" amounts appear only in the view they
 belong to. The tag HUD layer is painted for each view at that view's size in the window, at least 2x.
@@ -106,6 +122,9 @@ at the display's rate too, but blended, not ahead.
 | `PSPRECOMP_SPLIT_LOBBY=1` | the lobby shows LOCAL PLAYERS (the join screen) |
 | `PSPRECOMP_TAGTEAM_SPLIT=<2..4>` | so many local players in every offline tag battle, without the lobby |
 | `PSPRECOMP_TAGTEAM_SPLIT_TEAMS=<letters>` | one letter per player, `A` = player 1's side (default `ABAB`; `AABB` = 1 + 2 against 3 + 4; `AA` = two players against CPUs) |
+| `PSPRECOMP_SPLIT_FILL_OLD=1` | 480 x 272 views with black around them |
+| `PSPRECOMP_SPLIT_GEAR_OLD=1` | players 2 to 4 fight with a CPU's automatic equipment |
+| `PSPRECOMP_SPLIT_OWNPICK_OLD=1` | every controller moves the one cursor of the players screen |
 | `PSPRECOMP_SPLIT_VJOY=1` | a vJoy device counts like any controller |
 | `PSPRECOMP_SPLIT_CHASECAM=1` | always the chase camera for players 2 to 4 |
 | `PSPRECOMP_SPLIT_NOWALL=1` | the eye may go through walls |
@@ -127,3 +146,9 @@ are traded. `PSPRECOMP_REPLAY_LOG=1` adds pictures and game frames a second.
 Testing without controllers: the debug socket's `P <player 2..4> <buttons hex> <x> <y> <ms>` holds a local player's buttons and left stick.
 `PSPRECOMP_TEST_VPADS=<1..4>` connects that many virtual controllers, driven by `J <1..4> <buttons hex> <x> <y> <ms>`, so that the real
 controller path is used too. `J <1..4> off` and `on` unplug and connect one. `K <down|up> <key>` is a key of the keyboard (SDL's key names).
+
+## The split choosing screen
+
+With two or more local players (offline only) the fighters are chosen in a split window: two halves (as SPLIT VIEW says) or four quarters. Every player has their own grid and cursor: Cross takes the fighter (MAIN, then TAG-IN), Triangle the next job, Square the game's own Player Select (set and equipment, one player at a time), Circle back.
+A fighter another player has chosen is refused; a CPU, or a player who has not chosen yet, moves to a free one. When everybody is READY the players screen follows (CPU rows, Done), or the battle when no CPU has to be set. In the Free-for-all it opens when players join in the lobby.
+`PSPRECOMP_SPLIT_PANES_OLD=1`: straight to the players screen. Code: `spl_*` in `tagteam_menu.cpp`; log tag `[SPLITPICK]`.

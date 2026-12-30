@@ -132,7 +132,16 @@ static GeTarget g_targets[GE_MAX_TARGETS];
 // Widescreen (PSPRECOMP_WIDESCREEN=1): displayed buffers are wider, the 3D view widens and 2D stays centred
 // (ge_set_wide). -1 = env var not read yet.
 static std::atomic<int> g_wide_state{-1};
+// Split screen: every view fills its part of the window. The displayed buffers get that part's shape while views are up: taller for two halves side by
+// side, wider for two halves one above the other. PSPRECOMP_SPLIT_FILL_OLD=1: 480 x 272 pictures with black around them, as before.
+static std::atomic<bool> g_split_stack{false};
+static std::atomic<int> g_split_part{0};   // the views the buffers are shaped for (0: the whole window)
+static bool split_fill() { static const bool old = ENV_HOT("PSPRECOMP_SPLIT_FILL_OLD") != nullptr; return !old; }
+void ge_draw_set_split_stack(bool on) { g_split_stack.store(on); }
+bool ge_draw_split_stack() { return g_split_stack.load(std::memory_order_relaxed); }
+static void split_grid(int n, int* cols, int* rows) { const bool st = n == 2 && ge_draw_split_stack(); *cols = st ? 1 : 2; *rows = n == 2 && !st ? 1 : 2; }
 static bool wide_on() {
+    if (g_split_part.load(std::memory_order_relaxed) == 2 && ge_draw_split_stack()) return true;
     int v = g_wide_state.load();
     if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_WIDESCREEN"); v = (e && e[0] && e[0] != '0') ? 1 : 0; g_wide_state.store(v); }
     return v != 0;
@@ -11146,15 +11155,16 @@ static void dynamic_scale_tick() {
 }
 // Blit the given front FBO to the window and swap. Common to the routine
 // (page-flip) present and the liveness net.
-// Split screen (ge_draw_split_tag): the frame of view v goes into cell v of the window (2 views: left / right; 3 or 4: a 2 x 2 grid, top
+// Split screen (ge_draw_split_tag): the frame of view v goes into cell v of the window (2 views: left / right, or top / bottom; 3 or 4: a 2 x 2 grid, top
 // row first), fitted to the picture's aspect, and the window is shown after the last view. Each round starts from a copy of the last one
 // (g_split_keep), so a view the game did not draw this round keeps its picture. Other presents (menus) use the whole window as before.
 static PresentRect split_cell(SDL_Window* window, PresentRect r) {
     int dw = 0, dh = 0;
     psp_gl_drawable_size(window, &dw, &dh);
     if (dw <= 0 || dh <= 0) return r;
-    const int rows = g_cur_split_n == 2 ? 1 : 2, cw = dw / 2, ch = dh / rows;
-    const int cx = (g_cur_split_view % 2) * cw, cy = dh - (g_cur_split_view / 2 + 1) * ch;   // GL: y up, the top row first
+    int cols, rows; split_grid(g_cur_split_n, &cols, &rows);
+    const int cw = dw / cols, ch = dh / rows;
+    const int cx = (g_cur_split_view % cols) * cw, cy = dh - (g_cur_split_view / cols + 1) * ch;   // GL: y up, the top row first
     const int pw = std::max(1, g_present_w480), ph = std::max(1, g_present_h272);
     const double s = std::min(cw / double(pw), ch / double(ph));
     const int w = std::max(1, int(pw * s + 0.5)), h = std::max(1, int(ph * s + 0.5));
@@ -11562,12 +11572,16 @@ static void ab_compare_all() {
 
 // Widescreen: the width the displayed buffers should have for the current window (480 when it is off or the window is
 // not wider than 16:9), and the (re)allocation of the displayed buffers when that changes.
+static void part_size(SDL_Window* w, int* dw, int* dh) {   // the window, or one view's part of it
+    psp_gl_drawable_size(w, dw, dh);
+    if (const int n = g_split_part.load(std::memory_order_relaxed); n > 1) { int c, r; split_grid(n, &c, &r); *dw /= c; *dh /= r; }
+}
 static int wide_px_for_window() {
     if (!wide_on() || psp_vr::headset()) return 480;
     SDL_Window* w = psp_get_sdl_window();
     if (!w) return g_wide_px;
     int dw = 0, dh = 0;
-    psp_gl_drawable_size(w, &dw, &dh);
+    part_size(w, &dw, &dh);
     if (dw <= 0 || dh <= 0) return 480;
     int px = int(272.0 * dw / dh + 0.5) & ~1;
     GLint maxtex = 0;
@@ -11577,6 +11591,7 @@ static int wide_px_for_window() {
     return std::max(480, std::min(px, cap));
 }
 static void wide_update() {
+    g_split_part.store(split_fill() && !psp_vr::headset() ? g_split_shown : 0, std::memory_order_relaxed);
     const int px = wide_px_for_window();
     if (px == g_wide_px) return;
     takes_forget();
@@ -11591,8 +11606,8 @@ static int tall_px_for_window() {
     SDL_Window* w = psp_get_sdl_window();
     if (off || !w) return 272;
     int dw = 0, dh = 0;
-    psp_gl_drawable_size(w, &dw, &dh);
-    if (dw <= 0 || dh <= 0 || !psp_touch_tall_layout(dw, dh)) return 272;
+    part_size(w, &dw, &dh);
+    if (dw <= 0 || dh <= 0 || (g_split_part.load(std::memory_order_relaxed) < 2 && !psp_touch_tall_layout(dw, dh))) return 272;
     int px = int(480.0 * dh / dw + 0.5) & ~1;
     GLint maxtex = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxtex);
@@ -11621,7 +11636,7 @@ static void tall_update() {
         g_whud_live = snote && g_present_count - snote < 3 && g_wide_px > 480 && (g_hud_top || g_hud_bottom) && g_hud_sides && ge_draw_wide_hud()
                       && (!g_hud_anchor_n || (g_hud_anchor_seen && g_present_count - g_hud_anchor_seen < 4));
         ge_wide_hud_new_frame();
-        g_hud_top_pin = (g_hud_live && dh > 0) ? int(std::ceil(double(psp_touch_tall_top(dw, dh)) * g_tall_px / dh)) : 0;
+        g_hud_top_pin = (g_hud_live && dh > 0 && g_split_part.load(std::memory_order_relaxed) < 2) ? int(std::ceil(double(psp_touch_tall_top(dw, dh)) * g_tall_px / dh)) : 0;
         if (off != g_band_off) {
             std::fprintf(stderr, "[DRAW] tall window: the picture %s (band at %d of %d PSP rows)\n", off ? "centred (battle view)" : "at the top", off, g_tall_px);
             g_band_off = off;

@@ -701,6 +701,7 @@ bool psp_input_sample(int player, PspInputSample* out) {
 namespace {
 void pad_reconcile();
 void pad_open(int device_index) {
+    padmap::lr_connected(device_index);   // (L1 / R1 and L2 / R2 swapped for this one)
     SDL_GameController* gc = SDL_GameControllerOpen(device_index);
     if (!gc) {
         std::fprintf(stderr, "[RT] Controller open failed (%d): %s\n",

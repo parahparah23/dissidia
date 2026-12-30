@@ -106,6 +106,10 @@ bool launched_by_steam();
 // hats) so it works and can be remapped. Returns true when a mapping was added and the device can now be opened as a
 // game controller.
 bool adopt_unmapped_joystick(int device_index, std::string* log);
+/// L1 / R1 and L2 / R2 of one controller swapped (an adapter whose database entry has them the other way round); saved per controller.
+bool lr_swapped(const std::string& guid);
+void set_lr_swapped(const std::string& guid, bool on);
+void lr_connected(int device_index);   // a controller was found, before it is opened: its saved choice
 bool sdl_would_ignore(int device_index);             // Steam virtual gamepad without the allow hint, SDL_GAMECONTROLLER_IGNORE_DEVICES ...
 // Steam Input: which open pads are duplicates of a Steam virtual one (the real device Steam is already forwarding). `open` = the open pads.
 struct OpenPad { int id; std::string name; int vid, pid; bool steam_virtual; };

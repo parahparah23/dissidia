@@ -239,6 +239,9 @@ void ge_draw_take_check_compare(float t, bool take_first);
 // Height (PSP rows) of the displayed buffers: 272, or more on a tall window. The settings screen draws a canvas that tall; an overlay
 // canvas taller than 480:272 is drawn over the whole picture instead of the PSP's band.
 int ge_draw_tall_rows();
+/// Split screen with two views: one above the other instead of side by side.
+void ge_draw_set_split_stack(bool on);
+bool ge_draw_split_stack();
 
 /// Change the render scale live (settings menu): resizes every render target,
 /// keeping its picture. Main (GL) thread, game paused. False if refused.
