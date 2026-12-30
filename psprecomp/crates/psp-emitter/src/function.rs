@@ -1342,13 +1342,15 @@ fn emit_op(
                  ctx->hi = (uint32_t)(_prod >> 32); ctx->lo = (uint32_t)_prod; }}"
             ));
         }
+        // (by zero: the PSP's fixed result; keeping LO / HI made it depend on the code before)
         MipsOp::Div { rs, rt } => {
             let rs_s = gen.emit_gpr_read(*rs);
             let rt_s = gen.emit_gpr_read(*rt);
             gen.emit_raw(&format!(
                 "if ((uint32_t)({rt_s}) != 0) {{ \
                  ctx->lo = (int32_t)({rs_s}) / (int32_t)({rt_s}); \
-                 ctx->hi = (int32_t)({rs_s}) % (int32_t)({rt_s}); }}"
+                 ctx->hi = (int32_t)({rs_s}) % (int32_t)({rt_s}); }} \
+                 else {{ ctx->hi = (int32_t)({rs_s}); ctx->lo = (int32_t)({rs_s}) < 0 ? 1 : -1; }}"
             ));
         }
         MipsOp::Divu { rs, rt } => {
@@ -1357,7 +1359,8 @@ fn emit_op(
             gen.emit_raw(&format!(
                 "if ((uint32_t)({rt_s}) != 0) {{ \
                  ctx->lo = (uint32_t)({rs_s}) / (uint32_t)({rt_s}); \
-                 ctx->hi = (uint32_t)({rs_s}) % (uint32_t)({rt_s}); }}"
+                 ctx->hi = (uint32_t)({rs_s}) % (uint32_t)({rt_s}); }} \
+                 else {{ ctx->hi = (uint32_t)({rs_s}); ctx->lo = (uint32_t)({rs_s}) <= 0xFFFFu ? 0xFFFFu : 0xFFFFFFFFu; }}"
             ));
         }
 

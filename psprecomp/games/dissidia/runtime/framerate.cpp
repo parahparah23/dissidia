@@ -3212,21 +3212,22 @@ template <int K> void fxactor_hook(uint8_t* rdram, recomp_context* ctx) {
     if (K == 1 && log && dissidia_netplay_ls_frame() && rdf(a0 + 0xD3Cu) > was) std::fprintf(stderr, "[FXTIMER] frame %u %08X reload %.0f\n", dissidia_netplay_ls_frame(), a0, rdf(a0 + 0xD3Cu));
 }
 
-// The ground step FUN_0883B470(actor) passes the floor query FUN_088976E4 a 0x30-byte struct on its stack and copies
-// +0x2C and +8 to actor +0x3C4..+0x3C7. A miss leaves stale stack bytes, which differ per machine and split the copies,
-// so the struct is cleared first for calls from FUN_0883B470: a miss stores 0.
-constexpr uint32_t FLOORQ_FN = 0x088976E4u, GROUNDSTEP_LO = 0x0883B470u, GROUNDSTEP_HI = 0x0883C2E8u;
+// Callers pass the floor query FUN_088976E4 a 0x30-byte result struct on their stack. A miss leaves it as it was, and some callers use it all the same:
+// the ground step FUN_0883B470 copies +0x2C and +8 to actor +0x3C4..+0x3C7, the CPU brain's place record FUN_08A95CC4 takes its +0x5D flag from +0x2C,
+// FUN_08AD4504 returns the surface type. Those stale stack bytes differ per copy (and after a rollback) and split the copies, so the struct is cleared
+// first for every caller, as the query itself does when the stage has no collision: a miss stores 0.
+constexpr uint32_t FLOORQ_FN = 0x088976E4u, GROUNDSTEP_LO = 0x0883B470u, GROUNDSTEP_HI = 0x0883C2E8u, BRAINPLACE_LO = 0x08A95CC4u, BRAINPLACE_HI = 0x08A96350u;
 FuncPtr g_orig_floorq = nullptr;
 void floorq_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t ra = static_cast<uint32_t>(ctx->r[31]), out = static_cast<uint32_t>(ctx->r[5]);
     static const bool old = ENV_HOT("PSPRECOMP_FLOORQ_CLEAR_OLD") != nullptr;
     static const uint32_t junk = [] { const char* e = ENV_HOT("PSPRECOMP_TEST_FLOORQ_JUNK"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0u; }();   // test: these stack leftovers (one copy, --env-a)
-    if (ra >= GROUNDSTEP_LO && ra < GROUNDSTEP_HI && psp_guest_user_ok(out, 0x30u)) {
+    if (out && psp_guest_user_ok(out, 0x30u)) {
         if (junk) for (uint32_t i = 0; i < 0x30u; i += 4) w32(out + i, junk);
         if (!old) for (uint32_t i = 0; i < 0x30u; i += 4) w32(out + i, 0u);
-        // test: every ground-step query of lock-step frames N..N+3 misses (no floor; `out` untouched, f0 = -FLT_MAX like a real miss), the same on every copy
+        // test: every ground-step and CPU brain query of lock-step frames N..N+3 misses (no floor; `out` untouched, f0 = -FLT_MAX like a real miss), the same on every copy
         static const uint32_t miss_at = [] { const char* e = ENV_HOT("PSPRECOMP_TEST_FLOORQ_MISS"); return e ? static_cast<uint32_t>(std::atoi(e)) : 0u; }();
-        const uint32_t lf = miss_at ? dissidia_netplay_ls_frame() : 0u;
+        const uint32_t lf = miss_at && ((ra >= GROUNDSTEP_LO && ra < GROUNDSTEP_HI) || (ra >= BRAINPLACE_LO && ra < BRAINPLACE_HI)) ? dissidia_netplay_ls_frame() : 0u;
         if (miss_at && lf >= miss_at && lf < miss_at + 4u) { ctx->f[0] = -3.40282347e+38f; return; }
     }
     g_orig_floorq(rdram, ctx);

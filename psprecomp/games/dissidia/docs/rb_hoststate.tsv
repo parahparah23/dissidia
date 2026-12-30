@@ -1806,6 +1806,7 @@ test_exfull:last	comm_battle.cpp:933	DIAG	log throttle / change-detect for a log
 test_crystal_stop:only	comm_battle.cpp:980	CONST	env test aid (NETLINK_TEST_CRYSTAL_STOP) selector
 handler_hook:hf	comm_battle.cpp:1162	CONST	env test aid TEST_TS_HITCH parsed once
 build_names:store	netplay.cpp:88	CONST	constant name table, built once
+ring_capture:armed	netplay.cpp:401	DIAG	NETSYNC_XWATCH diagnostic: the address watched now
 ring_frame:armed	netplay.cpp:377	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 ring_frame:done	netplay.cpp:411	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 stall_watch_start:started	netplay.cpp:711	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic

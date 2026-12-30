@@ -141,3 +141,47 @@ int main() {{
     assert!(run.status.success(), "FPU semantics mismatches:\n{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A division by zero has a fixed result on the PSP (PPSSPP Int_MulDivType). Left out, LO / HI kept what the code before
+/// had put there: two copies of an online match read different values.
+#[test]
+fn division_by_zero_matches_ppsspp() {
+    let mut fns = emit("sdiv", vec![MipsOp::Div { rs: Reg::Gpr(4), rt: Reg::Gpr(5) }]);
+    fns += &emit("udiv", vec![MipsOp::Divu { rs: Reg::Gpr(4), rt: Reg::Gpr(5) }]);
+    let recomp_h = CppGenerator::emit_recomp_h();
+    let src = format!(
+        r#"{recomp_h}
+#include <cstdio>
+bool g_func_trace_on = false; void psp_trace_checkpoint_on(uint32_t) {{}}
+void sched_preempt(recomp_context*) {{}}
+{fns}
+typedef void (*Fn)(uint8_t*, recomp_context*);
+static int fails = 0;
+static void check(const char* n, Fn f, uint32_t a, uint32_t b, uint32_t lo, uint32_t hi) {{
+    recomp_context ctx = {{}}; uint8_t r = 0; ctx.r[4] = (int32_t)a; ctx.r[5] = (int32_t)b; ctx.lo = ctx.hi = 0x1234; f(&r, &ctx);
+    if ((uint32_t)ctx.lo != lo || (uint32_t)ctx.hi != hi) {{ std::printf("FAIL %s %08X / %08X: lo %08X hi %08X\n", n, a, b, (uint32_t)ctx.lo, (uint32_t)ctx.hi); fails++; }}
+}}
+int main() {{
+    check("div", sdiv, 0, 0, 0xFFFFFFFFu, 0);
+    check("div", sdiv, 7, 0, 0xFFFFFFFFu, 7);
+    check("div", sdiv, (uint32_t)-7, 0, 1, (uint32_t)-7);
+    check("div", sdiv, (uint32_t)-7, 2, (uint32_t)-3, (uint32_t)-1);
+    check("divu", udiv, 7, 0, 0xFFFF, 7);
+    check("divu", udiv, 0x10000, 0, 0xFFFFFFFFu, 0x10000);
+    check("divu", udiv, 0xFFFFFFFEu, 5, 0x33333332u, 4);
+    if (!fails) std::printf("OK\n");
+    return fails ? 1 : 0;
+}}
+"#
+    );
+    let dir = std::env::temp_dir().join(format!("psprecomp_div_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let (cpp, bin) = (dir.join("div.cpp"), dir.join("div"));
+    std::fs::write(&cpp, &src).expect("write");
+    let cc = Command::new("c++").args(["-std=c++17", "-O1", "-w", "-o"]).arg(&bin).arg(&cpp).output().expect("host c++ compiler");
+    assert!(cc.status.success(), "emitted C++ must compile:\n{}", String::from_utf8_lossy(&cc.stderr));
+    let run = Command::new(&bin).output().expect("run");
+    let out = String::from_utf8_lossy(&run.stdout).to_string();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(run.status.success() && out.contains("OK"), "{out}");
+}

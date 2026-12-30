@@ -1076,7 +1076,7 @@ std::map<uint32_t, int> g_sbrv_last;   // slot fighter -> its BRV at the end of 
 bool breakrule_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_BREAKRULE_OLD") || ENV_HOT("PSPRECOMP_TAGTEAM_FFA_BREAKGUARD_OLD"); return o; }
 bool sbreak_active(uint32_t a, uint32_t h) { return ok(h, 0x310) && rd(h + 16u) == a && (rd(h + 8u) == 3u || rd(h + 8u) == 4u); }
 bool sbreak_same_side_hit(uint32_t a);   // (below hit_last)
-bool brk_log_on(); bool brk_room(); const char* brk_mode(); std::string brk_who(uint32_t a); uint32_t brk_state(uint32_t a);
+bool brk_log_on(); bool brk_room(); const char* brk_mode(); std::string brk_who(uint32_t a); uint32_t brk_state(uint32_t a); uint32_t brk_handler(uint32_t a);
 void brk_note_skip(uint32_t v, uint32_t att, const char* why); uint32_t brk_last_hitter(uint32_t v, int* age); bool brk_unhit_reaction(uint32_t o); void brk_poll(); void brk_hit_log(uint32_t att, uint32_t vic);   // break log (below)
 void sbreak_guard(uint32_t a, uint32_t h) {
     if (g_watch.on) return;
@@ -14982,6 +14982,7 @@ uint32_t dissidia_tagteam_chase_sig() {
     return h;
 }
 // rollback.cpp sim_ranges: the words of every controller a repair takes over (lo, hi pairs; not the prompt handles +0xC / +0x10), and the rates. 0 outside a tag battle.
+uint32_t dissidia_tagteam_damage_handler(uint32_t a) { return brk_handler(a); }   // (netplay.cpp ring dump)
 int dissidia_tagteam_chase_ranges(uint32_t out[14]) {
     if (!chase2_live() || !g_chase_ctl_now) return 0;
     int n = 0;

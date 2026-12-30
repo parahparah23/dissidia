@@ -2420,3 +2420,16 @@ another moment of the battle, or after the run.
 - Single-player checks of the same run: `sp_parked_draw` counts vertex uploads (the draw total moves with the stage), `sp_brkstop_dead` plays three fights at once, `sp_vk_join` runs without
   the dust that moves on in the pause, `sp_ring_wrap` / `sp_ffa_finpose` / `sp_mgrheap_room` / `sp_chase_noslow` read today's log lines. `getenv_hot` found a real one:
   the frame generation quality was read from the environment every frame; it is kept now, as the engine choice next to it.
+
+### 29 Dec: free-for-all split, two values the recompiled game left undefined
+- **Division by zero** (`status+0x28` bit 2, from the frame a fighter fell with max HP 0): `FUN_08842F48` computes hp * 100 / max HP. The PSP gives a fixed result for a zero divisor;
+  the emitted code skipped the division, so LO / HI kept the last product, which differs after a rollback. `psp-emitter` (`MipsOp::Div` / `Divu`) now gives PPSSPP's results
+  (Div: LO = 1 or -1 by the dividend's sign, Divu: LO = 0xFFFF or 0xFFFFFFFF; HI = the dividend). Test: `division_by_zero_matches_ppsspp`. Needs regenerated code, and there is no
+  opt-out: a build with old generated code splits from a new one.
+- **Floor query over a gap** (`extraN.brain`, brain +0x73D): `FUN_08A95CC4` takes that flag from the query's result struct also when nothing was hit, so it stored stack leftovers. It
+  happened in ordinary rollback, with no resync before it (frames 623, 823, 895 of three runs). `floorq_hook` clears the struct for every caller now. Check: `mp_rb_floorq_brain`.
+- With both fixes: two pairs with one late resync (about 2,400 frames each) and `mp_rb_floorq_brain` had 0 mismatches. With the division fix alone, one of the four late-resync
+  pairs of the second batch still showed the brain split.
+- **Open, only seen with a resync forced every 100 frames** (`PSPRECOMP_ROLLBACK_TEST_RS_EVERY=100`): the next fighter to come in after a resync differs (`+0x860`: a list of ids that the
+  repaired copy has empty, `+0x324` one update apart, `extraN.part1`), and once the repaired copy's battle clock was 334 ahead after a slow resync (`battle_clock`, 61 fields).
+- `[NETDUMPX]` also dumps the damage handler and, at 0x340, the status block (`block=D000`).

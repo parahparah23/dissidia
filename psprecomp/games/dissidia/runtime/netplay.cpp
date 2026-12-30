@@ -42,6 +42,7 @@ int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max = 4); 
 uint32_t dissidia_tagteam_actor_side(uint32_t a);   // tagteam.cpp: the battle side of a fighter actor
 uint32_t dissidia_tagteam_chase_sig();   // tagteam.cpp: a hash of the chase controllers
 uint32_t dissidia_camera_manager();   // camera.cpp
+uint32_t dissidia_tagteam_damage_handler(uint32_t a);   // tagteam.cpp
 bool dissidia_ttnet_running();   // tagteam_net.cpp
 bool dissidia_comm_link_active();   // comm_battle.cpp
 FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
@@ -391,11 +392,19 @@ void dump_start(uint32_t frame) {
 // PSPRECOMP_NETSYNC_WIDE=1: the last 64 frames' words of every fighter (slot fighters, then the extras) are kept; once the desync check
 // names the first mismatching frame, that frame's words are logged ([NETDUMPX] lines), so diffing the two players' logs names the words.
 constexpr uint32_t CAM_LEN = 0x1000u;
-struct Snap { uint32_t frame = 0xFFFFFFFFu; uint32_t rng[2] = {}; int n = 0; uint32_t addr[6] = {}, baddr[6] = {}; uint32_t w[6][BLOCK_END / 4]; uint32_t b[6][BRAIN_LEN / 4]; uint32_t laddr[6] = {}; uint32_t l[6][LB_LEN / 4]; uint32_t cam_at = 0; uint32_t cam[CAM_LEN / 4]; };
+struct Snap { uint32_t frame = 0xFFFFFFFFu; uint32_t rng[2] = {}; int n = 0; uint32_t addr[6] = {}, baddr[6] = {}; uint32_t w[6][BLOCK_END / 4]; uint32_t b[6][BRAIN_LEN / 4]; uint32_t laddr[6] = {}; uint32_t l[6][LB_LEN / 4]; uint32_t haddr[6] = {}; uint32_t h[6][0x380 / 4]; uint32_t cam_at = 0; uint32_t cam[CAM_LEN / 4]; };
 Snap g_ring[64];
 void dump_snap(uint32_t bad, uint32_t frame);
 bool g_ring_dumped = false;
 void ring_capture(uint32_t frame) {   // the raw words of the fighters / brains / lock blocks / camera after a frame (dump_snap)
+    if (const char* xw = ENV_HOT("PSPRECOMP_NETSYNC_XWATCH")) {   // "<extra index>:[s|k]<hex offset>": watch that word of that extra fighter (re-armed when its address changes); [MEM_WATCH] lines name the writer
+        static uint32_t armed = 0; const int xi = std::atoi(xw) & 3; const char* c = std::strchr(xw, ':'); const uint32_t st = c && c[1] == 's', brn = c && c[1] == 'k', off = c ? static_cast<uint32_t>(std::strtoul(c + 1 + st + brn, nullptr, 16)) : 0xD3Cu;
+        uint32_t xa2[4] = {}, xf2[4] = {};
+        const int nx2 = dissidia_tagteam_extra_actors(xa2, xf2);
+        if (st && xi < nx2 && ok(xa2[xi])) xa2[xi] = r32(xa2[xi] + 0x52Cu);   // ("s<hex offset>": of its status block)
+        if (brn && xi < nx2 && ok(xa2[xi])) xa2[xi] = r32(xa2[xi] + ACT_BRAIN);   // ("k<hex offset>": of its CPU brain; not b, a hex digit)
+        if (xi < nx2 && ok(xa2[xi]) && xa2[xi] + off != armed) { armed = xa2[xi] + off; ::psp_mem_watch_set(armed); std::fprintf(stderr, "[XWATCH] frame %u: watching %08X (extra %d fighter %08X +%X)\n", frame, armed, xi, xa2[xi], off); }
+    }
     Snap& r = g_ring[frame % 64];
     r.frame = frame; r.n = 0;
     for (int i = 0; i < 2; i++) r.rng[i] = r32(RNG_WORDS[i]);
@@ -410,6 +419,8 @@ void ring_capture(uint32_t frame) {   // the raw words of the fighters / brains 
         for (uint32_t o = 0; o < BRAIN_LEN; o += 4) r.b[r.n][o / 4] = (ok(br) && ok(br + BRAIN_LEN)) ? r32(br + o) : 0;
         const uint32_t lb = ok(a) ? r32(a + ACT_LOCKBLK) : 0; r.laddr[r.n] = lb;
         for (uint32_t o = 0; o < LB_LEN; o += 4) r.l[r.n][o / 4] = (ok(lb) && ok(lb + LB_LEN)) ? r32(lb + o) : 0;
+        const uint32_t dh = ok(a) ? dissidia_tagteam_damage_handler(a) : 0, st = ok(a) ? r32(a + 0x52Cu) : 0; r.haddr[r.n] = dh;   // the damage handler (break state, its timers), then the status block at 0x340
+        for (uint32_t o = 0; o < 0x380u; o += 4) r.h[r.n][o / 4] = o < 0x310u ? (ok(dh) ? r32(dh + o) : 0) : (o >= 0x340u && o < 0x36Cu && ok(st)) ? r32(st + o - 0x340u) : 0;
         r.n++;
     }
     r.cam_at = dissidia_camera_manager();
@@ -428,12 +439,6 @@ void ring_frame(uint32_t frame) {
         const char* c2 = c ? std::strchr(c + 1, ':') : nullptr; const uint32_t from = c2 ? static_cast<uint32_t>(std::strtoul(c2 + 1, nullptr, 0)) : 0u;
         const uint32_t bt = r32(BATTLE_PTR), a = ok(bt) ? r32(bt + 56 + 4 * sl) : 0;
         if (frame >= from && ok(a) && a + off != armed) { armed = a + off; ::psp_mem_watch_set(armed); std::fprintf(stderr, "[ACTWATCH] frame %u: watching %08X (slot %d fighter %08X +%X)\n", frame, armed, sl, a, off); }
-    }
-    if (const char* xw = ENV_HOT("PSPRECOMP_NETSYNC_XWATCH")) {   // "<extra index>:<hex offset>": watch that word of that extra fighter (re-armed when its address changes); [MEM_WATCH] lines name the writer
-        static uint32_t armed = 0; const int xi = std::atoi(xw) & 3; const char* c = std::strchr(xw, ':'); const uint32_t off = c ? static_cast<uint32_t>(std::strtoul(c + 1, nullptr, 16)) : 0xD3Cu;
-        uint32_t xa2[4] = {}, xf2[4] = {};
-        const int nx2 = dissidia_tagteam_extra_actors(xa2, xf2);
-        if (xi < nx2 && ok(xa2[xi]) && xa2[xi] + off != armed) { armed = xa2[xi] + off; ::psp_mem_watch_set(armed); std::fprintf(stderr, "[XWATCH] frame %u: watching %08X (extra %d fighter %08X +%X)\n", frame, armed, xi, xa2[xi], off); }
     }
     {   // [D00LOG] (WIDE only, rate-limited): every word of each fighter's +0xD04..+0xDFF block that changes, with the frame, so a desync there is dated and its word named on each copy
         static uint32_t prev[6][0xFC / 4]; static uint32_t pa[6]; static int logged = 0;
@@ -487,6 +492,10 @@ void dump_snap(uint32_t bad, uint32_t frame) {
             for (uint32_t i = 0; i < BLOCK; i += 4) { std::snprintf(t, sizeof t, " %08X", b.l[f][(o + i) / 4]); line += t; }
             std::fprintf(stderr, "[NETDUMPX] frame=%u fighter=%d addr=%08X block=A%03X%s\n", bad, f, b.laddr[f], o, line.c_str());
         }
+    for (int f = 0; f < b.n; f++) {
+        std::string line; char t[12]; for (uint32_t w : b.h[f]) { std::snprintf(t, sizeof t, " %08X", w); line += t; }
+        std::fprintf(stderr, "[NETDUMPX] frame=%u fighter=%d addr=%08X block=D000%s\n", bad, f, b.haddr[f], line.c_str());
+    }
     for (uint32_t o = 0; o < CAM_LEN; o += BLOCK) {   // the camera manager (fighter=9)
         std::string line; char t[12];
         for (uint32_t i = 0; i < BLOCK; i += 4) { std::snprintf(t, sizeof t, " %08X", b.cam[(o + i) / 4]); line += t; }
