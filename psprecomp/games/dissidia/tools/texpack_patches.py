@@ -4,7 +4,8 @@
     texpack_patches.py <extract dir (texpack_extract.py)> <pack dir (texpack_upscale.py output)>
 
 Patches the PNGs in <pack dir> in place:
-  585ca08f8a5250d3  title atlas: the copyright strip is upscaled with texpack_crisp.py instead of the model ("Righta Reaerved")
+  585ca08f8a5250d3  title atlas: the copyright strip is upscaled with texpack_crisp.py instead of the model ("Righta Reaerved");
+                    the model's grey line along the left edge of both pictures (a seam through "012" on screen) is removed
   ea8da23a5f4cfe83, 01a8235b4aef00cb, 40c5a7313b7c99d5  customization-screen label atlases (TOTAL / BASE, ACCESSORY INFO, CATEGORY,
                     CURRENT, RANK, ITEM INFO, EQUIPMENT, SET A B C ...): each label is drawn again in Cinzel Bold in its original colour
   c6f05e9985eebe31  UI atlas: the grey "YES" (26x9 px cell) / "NO" (20x9 px cell) labels of every confirm prompt are drawn again in Cinzel Bold (OFL,
@@ -28,7 +29,23 @@ def copyright_strip(orig, hd):
     b = (29, 497, 355, 512)                      # opaque white box x31..352, y499..511 with a 2 px margin
     k = hd.width // orig.width
     hd.paste(crisp.crisp(orig.crop(b), s=k), (b[0] * k, b[1] * k))
-    return hd
+    return title_edges(hd, k)
+
+
+def title_edges(hd, k):
+    """The model draws the cut from picture to clear as a grey first column and dark corner specks; the game's sheet is white there."""
+    a = np.array(hd)
+    for x0, y0, x1, y1 in ((1, 213, 160, 446), (161, 213, 334, 418)):   # god and goddess: opaque cells, a clear texel around them
+        x0, y0, x1, y1 = x0 * k, y0 * k, x1 * k, y1 * k
+        a[y0:y1, x0, :3] = a[y0:y1, x0 + 1, :3]
+        for ring in (np.s_[y0 - k // 2:y0, x0 - k:x1 + k], np.s_[y1:y1 + k, x0 - k:x1 + k], np.s_[y0 - k:y1 + k, x0 - k:x0], np.s_[y0 - k:y1 + k, x1:x1 + k]):
+            c = a[ring]
+            c[c[..., 3] < 255, :3] = 255
+        for ys in (np.s_[y0:y0 + k], np.s_[y1 - k:y1]):   # the corners were rounded off
+            for xs in (np.s_[x0:x0 + k], np.s_[x1 - k:x1]):
+                c = a[ys, xs]
+                c[c[..., 3] < 255] = 255
+    return Image.fromarray(a, "RGBA")
 
 
 def _fit_word(txt, box):
